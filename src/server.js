@@ -59,8 +59,13 @@ app.use(wrap(async (req, res, next) => {
     const { rows } = await pool.query('SELECT * FROM users WHERE id=$1', [req.session.uid]);
     req.user = rows[0];
     if (!req.user) delete req.session.uid;
-    else req.user.cart_count = (await pool.query(
-      'SELECT COALESCE(sum(qty),0)::int AS n FROM cart_items WHERE user_id=$1', [req.user.id])).rows[0].n;
+    else {
+      const c = (await pool.query(
+        `SELECT (SELECT COALESCE(sum(qty),0) FROM cart_items WHERE user_id=$1)::int AS cart,
+                (SELECT count(*) FROM inquiries WHERE user_id=$1 AND status='new')::int AS inq`, [req.user.id])).rows[0];
+      req.user.cart_count = c.cart;
+      req.user.new_inquiries = c.inq;
+    }
   }
   next();
 }));
@@ -151,10 +156,15 @@ app.post('/register', wrap(async (req, res) => {
   res.redirect('/app');
 }));
 
+const baseUrl = (req) => process.env.PUBLIC_URL || `${req.protocol}://${req.get('host')}`;
 function inviteLink(req) {
-  const base = process.env.PUBLIC_URL || `${req.protocol}://${req.get('host')}`;
+  const base = baseUrl(req);
   return `${base}/register?ref=${req.user.referral_code}`;
 }
+
+// --- сайт питомника -------------------------------------------------------
+require('./photos').photoRoutes(app);
+require('./site')(app, { wrap, auth, page, flash, clean, toInt, normPhone, EMAIL_RE, isUrl, base: baseUrl });
 
 // --- cabinet -------------------------------------------------------------
 app.get('/app/profile', auth, (req, res) => page(req, res, 'Профиль', V.profilePage({ user: req.user })));

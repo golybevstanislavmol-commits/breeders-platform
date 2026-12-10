@@ -1,0 +1,351 @@
+// Сайт питомника: управление в кабинете (/app/site/...) и публичные страницы (/k/:slug/...).
+const { pool } = require('./db');
+const { upload, savePhotos, MAX_FILES } = require('./photos');
+const SV = require('./siteViews');
+const { notifyManagers } = require('./notify');
+
+const RESERVED = new Set(['app', 'admin', 'login', 'register', 'rules', 'api', 'new', 'edit', 'site', 'kotmatros', 'www']);
+const SLUG_RE = /^[a-z0-9](?:[a-z0-9-]{1,38}[a-z0-9])$/;
+const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+const COLORS = ['#61CCF5', '#1F78B8', '#F35D6B', '#E8913A', '#3FA66A', '#8A6CD8', '#444141', '#B0855B'];
+
+const TR = { а: 'a', б: 'b', в: 'v', г: 'g', д: 'd', е: 'e', ё: 'e', ж: 'zh', з: 'z', и: 'i', й: 'y', к: 'k', л: 'l', м: 'm', н: 'n', о: 'o',
+  п: 'p', р: 'r', с: 's', т: 't', у: 'u', ф: 'f', х: 'h', ц: 'ts', ч: 'ch', ш: 'sh', щ: 'sch', ъ: '', ы: 'y', ь: '', э: 'e', ю: 'yu', я: 'ya' };
+const slugify = (s) => String(s || '').toLowerCase().split('').map(c => TR[c] ?? c).join('')
+  .replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40).replace(/-+$/, '');
+
+module.exports = function siteRoutes(app, h) {
+  const { wrap, auth, page, flash, clean, toInt, normPhone, EMAIL_RE, isUrl } = h;
+
+  const back = (req, fallback) => {
+    try { const u = new URL(req.get('Referer')); if (u.host === req.get('host')) return u.pathname + u.search; } catch { /* нет Referer */ }
+    return fallback;
+  };
+  const mySite = async (uid) => (await pool.query('SELECT * FROM kennel_sites WHERE user_id=$1', [uid])).rows[0];
+  const needSite = (fn) => wrap(async (req, res) => {
+    const site = await mySite(req.user.id);
+    if (!site) return res.redirect('/app/site');
+    req.site = site;
+    return fn(req, res);
+  });
+  const cabinet = (req, res, title, body) => page(req, res, title, SV.cabinetShell({ site: req.site, path: req.path, newCount: req.user.new_inquiries, body }));
+  const files = (mw) => (req, res, next) => mw(req, res, (err) => {
+    if (err) { flash(req, 'error', err.code === 'LIMIT_FILE_SIZE' ? 'Фото больше 15 МБ — уменьшите его' : `Не больше ${MAX_FILES} фото за раз`); return res.redirect(back(req, '/app/site')); }
+    next();
+  });
+  const photosOf = async (where, args) => (await pool.query(`SELECT key, width, height FROM photos WHERE ${where} ORDER BY sort, id`, args)).rows;
+  const url = (s) => { const v = clean(s, 300); if (!v) return null; const w = /^https?:\/\//.test(v) ? v : 'https://' + v; return isUrl(w) ? w : null; };
+  const handle = (s) => clean(String(s || '').replace(/^@/, ''), 200);
+
+  // ---------- кабинет: создание и настройки ----------
+  app.get('/app/site', auth, wrap(async (req, res) => {
+    const site = await mySite(req.user.id);
+    if (!site) {
+      return page(req, res, 'Сайт питомника', SV.createPage({ user: req.user, slug: slugify(req.user.kennel || req.user.name) }));
+    }
+    req.site = site;
+    const n = async (sql) => (await pool.query(sql, [req.user.id])).rows[0].n;
+    const stats = {
+      animals: await n('SELECT count(*)::int n FROM animals WHERE user_id=$1'),
+      litters: await n('SELECT count(*)::int n FROM site_litters WHERE user_id=$1'),
+      photos: await n('SELECT count(*)::int n FROM photos WHERE user_id=$1'),
+      inquiries: await n('SELECT count(*)::int n FROM inquiries WHERE user_id=$1'),
+    };
+    cabinet(req, res, 'Сайт питомника', SV.settingsPage({ site, stats, colors: COLORS, base: h.base(req) }));
+  }));
+
+  app.post('/app/site', auth, wrap(async (req, res) => {
+    if (await mySite(req.user.id)) return res.redirect('/app/site');
+    const title = clean(req.body.title, 120);
+    const slug = slugify(req.body.slug || title);
+    const species = ['dog', 'cat', 'both'].includes(req.body.species) ? req.body.species : 'dog';
+    let err = !title ? 'Укажите название питомника' : !SLUG_RE.test(slug) || RESERVED.has(slug) ? 'Адрес сайта: латиница, цифры и дефис, от 3 до 40 символов' : null;
+    if (!err && (await pool.query('SELECT 1 FROM kennel_sites WHERE slug=$1', [slug])).rowCount) err = 'Такой адрес уже занят — выберите другой';
+    if (err) { flash(req, 'error', err); return page(req, res, 'Сайт питомника', SV.createPage({ user: req.user, slug, title, species })); }
+    const u = req.user;
+    await pool.query(
+      `INSERT INTO kennel_sites (user_id, slug, title, city, breeds, species, phone, email, social_tg, social_vk, social_inst)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
+      [u.id, slug, title, u.city, u.breeds, species, u.phone, u.email, u.social_tg, u.social_vk, u.social_inst]);
+    flash(req, 'ok', 'Сайт создан. Добавьте животных и фото, а когда всё будет готово — опубликуйте.');
+    res.redirect('/app/site');
+  }));
+
+  app.post('/app/site/settings', auth, files(upload.single('cover')), needSite(async (req, res) => {
+    const b = req.body, s = req.site;
+    const title = clean(b.title, 120);
+    const slug = slugify(b.slug);
+    let err = !title ? 'Укажите название питомника' : !SLUG_RE.test(slug) || RESERVED.has(slug) ? 'Адрес сайта: латиница, цифры и дефис, от 3 до 40 символов' : null;
+    if (!err && slug !== s.slug && (await pool.query('SELECT 1 FROM kennel_sites WHERE slug=$1', [slug])).rowCount) err = 'Такой адрес уже занят — выберите другой';
+    const email = clean(b.email, 200);
+    if (!err && email && !EMAIL_RE.test(email)) err = 'Проверьте почту для связи';
+    if (err) { flash(req, 'error', err); return res.redirect('/app/site'); }
+    let cover = s.cover_key;
+    if (req.file) {
+      const { keys } = await savePhotos(req.user.id, [req.file], { album: '_cover' });
+      if (keys[0]) {
+        if (cover) await pool.query('DELETE FROM photos WHERE key=$1 AND user_id=$2', [cover, req.user.id]);
+        cover = keys[0];
+      }
+    }
+    if (b.cover_remove && !req.file && cover) {
+      await pool.query('DELETE FROM photos WHERE key=$1 AND user_id=$2', [cover, req.user.id]);
+      cover = null;
+    }
+    await pool.query(
+      `UPDATE kennel_sites SET slug=$2, title=$3, tagline=$4, about=$5, city=$6, breeds=$7, species=$8, color=$9, cover_key=$10,
+         announcement=$11, phone=$12, email=$13, social_tg=$14, social_vk=$15, social_inst=$16, website=$17,
+         apply_open=$18, apply_note=$19, updated_at=now() WHERE user_id=$1`,
+      [req.user.id, slug, title, clean(b.tagline, 200), clean(b.about, 5000), clean(b.city, 100), clean(b.breeds, 200),
+       ['dog', 'cat', 'both'].includes(b.species) ? b.species : s.species, COLORS.includes(b.color) ? b.color : s.color, cover,
+       clean(b.announcement, 300), b.phone ? normPhone(b.phone) : null, email ? email.toLowerCase() : null,
+       handle(b.social_tg), handle(b.social_vk), handle(b.social_inst), url(b.website),
+       !!b.apply_open, clean(b.apply_note, 500)]);
+    flash(req, 'ok', 'Настройки сайта сохранены');
+    res.redirect('/app/site');
+  }));
+
+  app.post('/app/site/publish', auth, needSite(async (req, res) => {
+    const on = req.body.on === '1';
+    await pool.query('UPDATE kennel_sites SET published=$2, updated_at=now() WHERE user_id=$1', [req.user.id, on]);
+    if (on && !req.site.published) notifyManagers(`Опубликован сайт питомника «${req.site.title}» (${req.user.name}): /k/${req.site.slug}`);
+    flash(req, 'ok', on ? 'Сайт опубликован — им можно делиться' : 'Сайт снят с публикации');
+    res.redirect('/app/site');
+  }));
+
+  // ---------- кабинет: животные ----------
+  const animalFields = (b) => ({
+    name: clean(b.name, 120), species: b.species === 'cat' ? 'cat' : 'dog', breed: clean(b.breed, 100), sex: b.sex === 'm' ? 'm' : 'f',
+    color: clean(b.color, 100), birth_date: DATE_RE.test(b.birth_date || '') ? b.birth_date : null, reg_no: clean(b.reg_no, 100),
+    titles: clean(b.titles, 500), health: clean(b.health, 1000), sire: clean(b.sire, 200), dam: clean(b.dam, 200),
+    about: clean(b.about, 5000), is_public: !!b.is_public, retired: !!b.retired, sort: toInt(b.sort) || 0,
+  });
+  const ANIMAL_COLS = ['name', 'species', 'breed', 'sex', 'color', 'birth_date', 'reg_no', 'titles', 'health', 'sire', 'dam', 'about', 'is_public', 'retired', 'sort'];
+
+  app.get('/app/site/animals', auth, needSite(async (req, res) => {
+    const list = (await pool.query(
+      `SELECT a.*, (SELECT key FROM photos p WHERE p.animal_id=a.id ORDER BY sort, id LIMIT 1) AS cover,
+         (SELECT count(*)::int FROM photos p WHERE p.animal_id=a.id) AS photos
+       FROM animals a WHERE user_id=$1 ORDER BY retired, sort, id`, [req.user.id])).rows;
+    cabinet(req, res, 'Животные', SV.animalsList({ list, site: req.site }));
+  }));
+  app.get('/app/site/animals/new', auth, needSite(async (req, res) => {
+    cabinet(req, res, 'Новое животное', SV.animalForm({ a: { species: req.site.species === 'cat' ? 'cat' : 'dog', breed: (req.site.breeds || '').split(',')[0].trim(), is_public: true }, photos: [] }));
+  }));
+  app.post('/app/site/animals', auth, files(upload.array('photos', MAX_FILES)), needSite(async (req, res) => {
+    const f = animalFields(req.body);
+    if (!f.name) { flash(req, 'error', 'Укажите кличку'); return res.redirect('/app/site/animals/new'); }
+    const id = (await pool.query(
+      `INSERT INTO animals (user_id, ${ANIMAL_COLS.join(',')}) VALUES ($1, ${ANIMAL_COLS.map((_, i) => '$' + (i + 2)).join(',')}) RETURNING id`,
+      [req.user.id, ...ANIMAL_COLS.map(c => f[c])])).rows[0].id;
+    const r = await savePhotos(req.user.id, req.files, { animalId: id });
+    flash(req, 'ok', `Животное добавлено${r.keys.length ? `, фото: ${r.keys.length}` : ''}`);
+    res.redirect(`/app/site/animals/${id}`);
+  }));
+  const ownAnimal = async (req) => (await pool.query('SELECT * FROM animals WHERE id=$1 AND user_id=$2', [toInt(req.params.id), req.user.id])).rows[0];
+  app.get('/app/site/animals/:id', auth, needSite(async (req, res) => {
+    const a = await ownAnimal(req);
+    if (!a) return res.redirect('/app/site/animals');
+    cabinet(req, res, a.name, SV.animalForm({ a, photos: await photosOf('animal_id=$1', [a.id]), site: req.site }));
+  }));
+  app.post('/app/site/animals/:id', auth, files(upload.array('photos', MAX_FILES)), needSite(async (req, res) => {
+    const a = await ownAnimal(req);
+    if (!a) return res.redirect('/app/site/animals');
+    if (req.body.delete) {
+      await pool.query('DELETE FROM animals WHERE id=$1', [a.id]);
+      flash(req, 'ok', `«${a.name}» удалён(а) с сайта`);
+      return res.redirect('/app/site/animals');
+    }
+    const f = animalFields(req.body);
+    if (!f.name) { flash(req, 'error', 'Укажите кличку'); return res.redirect(`/app/site/animals/${a.id}`); }
+    await pool.query(`UPDATE animals SET ${ANIMAL_COLS.map((c, i) => `${c}=$${i + 2}`).join(',')} WHERE id=$1`, [a.id, ...ANIMAL_COLS.map(c => f[c])]);
+    const r = await savePhotos(req.user.id, req.files, { animalId: a.id });
+    flash(req, 'ok', `Сохранено${r.keys.length ? `, добавлено фото: ${r.keys.length}` : ''}`);
+    res.redirect(`/app/site/animals/${a.id}`);
+  }));
+
+  // ---------- кабинет: помёты ----------
+  const litterFields = (b) => ({
+    status: ['planned', 'born', 'closed'].includes(b.status) ? b.status : 'born', breed: clean(b.breed, 100),
+    sire_id: toInt(b.sire_id), dam_id: toInt(b.dam_id), sire_name: clean(b.sire_name, 200), dam_name: clean(b.dam_name, 200),
+    birth_date: DATE_RE.test(b.birth_date || '') ? b.birth_date : null, expected: clean(b.expected, 100),
+    total: Math.max(0, Math.min(toInt(b.total) ?? 0, 30)) || null, available: Math.max(0, Math.min(toInt(b.available) ?? 0, 30)),
+    price: clean(b.price, 100), about: clean(b.about, 5000), is_public: !!b.is_public,
+  });
+  const LITTER_COLS = ['status', 'breed', 'sire_id', 'dam_id', 'sire_name', 'dam_name', 'birth_date', 'expected', 'total', 'available', 'price', 'about', 'is_public'];
+  const myAnimals = async (uid) => (await pool.query('SELECT id, name, sex, breed FROM animals WHERE user_id=$1 ORDER BY sort, id', [uid])).rows;
+  const checkParents = async (uid, f) => {
+    for (const k of ['sire_id', 'dam_id']) {
+      if (f[k] && !(await pool.query('SELECT 1 FROM animals WHERE id=$1 AND user_id=$2', [f[k], uid])).rowCount) f[k] = null;
+    }
+    return f;
+  };
+
+  app.get('/app/site/litters', auth, needSite(async (req, res) => {
+    const list = (await pool.query(
+      `SELECT l.*, s.name AS sire, d.name AS dam, (SELECT key FROM photos p WHERE p.litter_id=l.id ORDER BY sort, id LIMIT 1) AS cover
+       FROM site_litters l LEFT JOIN animals s ON s.id=l.sire_id LEFT JOIN animals d ON d.id=l.dam_id
+       WHERE l.user_id=$1 ORDER BY (l.status='closed'), COALESCE(l.birth_date, l.created_at::date) DESC`, [req.user.id])).rows;
+    cabinet(req, res, 'Помёты на сайте', SV.littersList({ list, site: req.site }));
+  }));
+  app.get('/app/site/litters/new', auth, needSite(async (req, res) => {
+    cabinet(req, res, 'Новый помёт', SV.litterForm({ l: { status: 'born', breed: (req.site.breeds || '').split(',')[0].trim(), is_public: true, available: 0 }, photos: [], animals: await myAnimals(req.user.id), site: req.site }));
+  }));
+  app.post('/app/site/litters', auth, files(upload.array('photos', MAX_FILES)), needSite(async (req, res) => {
+    const f = await checkParents(req.user.id, litterFields(req.body));
+    const id = (await pool.query(
+      `INSERT INTO site_litters (user_id, ${LITTER_COLS.join(',')}) VALUES ($1, ${LITTER_COLS.map((_, i) => '$' + (i + 2)).join(',')}) RETURNING id`,
+      [req.user.id, ...LITTER_COLS.map(c => f[c])])).rows[0].id;
+    await savePhotos(req.user.id, req.files, { litterId: id });
+    flash(req, 'ok', 'Помёт добавлен на сайт');
+    res.redirect(`/app/site/litters/${id}`);
+  }));
+  const ownLitter = async (req) => (await pool.query('SELECT * FROM site_litters WHERE id=$1 AND user_id=$2', [toInt(req.params.id), req.user.id])).rows[0];
+  app.get('/app/site/litters/:id', auth, needSite(async (req, res) => {
+    const l = await ownLitter(req);
+    if (!l) return res.redirect('/app/site/litters');
+    cabinet(req, res, 'Помёт', SV.litterForm({ l, photos: await photosOf('litter_id=$1', [l.id]), animals: await myAnimals(req.user.id), site: req.site }));
+  }));
+  app.post('/app/site/litters/:id', auth, files(upload.array('photos', MAX_FILES)), needSite(async (req, res) => {
+    const l = await ownLitter(req);
+    if (!l) return res.redirect('/app/site/litters');
+    if (req.body.delete) {
+      await pool.query('DELETE FROM site_litters WHERE id=$1', [l.id]);
+      flash(req, 'ok', 'Помёт удалён с сайта');
+      return res.redirect('/app/site/litters');
+    }
+    const f = await checkParents(req.user.id, litterFields(req.body));
+    await pool.query(`UPDATE site_litters SET ${LITTER_COLS.map((c, i) => `${c}=$${i + 2}`).join(',')} WHERE id=$1`, [l.id, ...LITTER_COLS.map(c => f[c])]);
+    const r = await savePhotos(req.user.id, req.files, { litterId: l.id });
+    flash(req, 'ok', `Сохранено${r.keys.length ? `, добавлено фото: ${r.keys.length}` : ''}`);
+    res.redirect(`/app/site/litters/${l.id}`);
+  }));
+
+  // ---------- кабинет: галерея и фото ----------
+  app.get('/app/site/gallery', auth, needSite(async (req, res) => {
+    const photos = (await pool.query(
+      `SELECT key, album FROM photos WHERE user_id=$1 AND album IS NOT NULL AND album <> '_cover' ORDER BY album, sort, id`, [req.user.id])).rows;
+    const used = (await pool.query('SELECT count(*)::int n FROM photos WHERE user_id=$1', [req.user.id])).rows[0].n;
+    cabinet(req, res, 'Галерея', SV.galleryManage({ photos, used, site: req.site }));
+  }));
+  app.post('/app/site/gallery', auth, files(upload.array('photos', MAX_FILES)), needSite(async (req, res) => {
+    const album = clean(req.body.album, 80) || 'Фото';
+    if (album === '_cover') return res.redirect('/app/site/gallery');
+    const r = await savePhotos(req.user.id, req.files, { album });
+    flash(req, r.keys.length ? 'ok' : 'error', r.keys.length ? `Загружено фото: ${r.keys.length}` : 'Выберите фото (JPG, PNG, WEBP, HEIC)');
+    res.redirect('/app/site/gallery');
+  }));
+  app.post('/app/site/photos/:key', auth, wrap(async (req, res) => {
+    const { rows } = await pool.query('SELECT * FROM photos WHERE key=$1 AND user_id=$2', [String(req.params.key), req.user.id]);
+    const p = rows[0];
+    if (p && req.body.action === 'delete') await pool.query('DELETE FROM photos WHERE id=$1', [p.id]);
+    if (p && req.body.action === 'first') {
+      await pool.query(
+        `UPDATE photos SET sort=(SELECT COALESCE(min(sort),0)-1 FROM photos WHERE user_id=$2 AND album IS NOT DISTINCT FROM $3
+           AND animal_id IS NOT DISTINCT FROM $4 AND litter_id IS NOT DISTINCT FROM $5) WHERE id=$1`,
+        [p.id, req.user.id, p.album, p.animal_id, p.litter_id]);
+    }
+    res.redirect(back(req, '/app/site'));
+  }));
+
+  // ---------- кабинет: заявки ----------
+  app.get('/app/site/inquiries', auth, needSite(async (req, res) => {
+    const list = (await pool.query('SELECT * FROM inquiries WHERE user_id=$1 ORDER BY (status=\'new\') DESC, id DESC', [req.user.id])).rows;
+    cabinet(req, res, 'Заявки', SV.inquiriesPage({ list }));
+  }));
+  app.post('/app/site/inquiries/:id', auth, wrap(async (req, res) => {
+    const st = req.body.status === 'new' ? 'new' : 'done';
+    await pool.query('UPDATE inquiries SET status=$3 WHERE id=$1 AND user_id=$2', [toInt(req.params.id), req.user.id, st]);
+    res.redirect('/app/site/inquiries');
+  }));
+
+  // ---------- публичный сайт ----------
+  const loadSite = async (req) => {
+    const s = (await pool.query('SELECT * FROM kennel_sites WHERE slug=$1', [String(req.params.slug).toLowerCase()])).rows[0];
+    if (!s) return null;
+    const owner = req.user && req.user.id === s.user_id;
+    if (!s.published && !owner) return null;
+    s.owner = owner;
+    return s;
+  };
+  const publicAnimals = async (s) => (await pool.query(
+    `SELECT a.*, (SELECT key FROM photos p WHERE p.animal_id=a.id ORDER BY sort, id LIMIT 1) AS cover
+     FROM animals a WHERE user_id=$1 AND is_public ORDER BY retired, sort, id`, [s.user_id])).rows;
+  const publicLitters = async (s, extra = '', args = []) => (await pool.query(
+    `SELECT l.*, sa.name AS sire, da.name AS dam, sa.is_public AS sire_pub, da.is_public AS dam_pub,
+       (SELECT key FROM photos p WHERE p.litter_id=l.id ORDER BY sort, id LIMIT 1) AS cover
+     FROM site_litters l LEFT JOIN animals sa ON sa.id=l.sire_id LEFT JOIN animals da ON da.id=l.dam_id
+     WHERE l.user_id=$1 AND l.is_public ${extra}
+     ORDER BY (l.status='closed'), (l.status='planned'), COALESCE(l.birth_date, l.created_at::date) DESC`, [s.user_id, ...args])).rows;
+  const send = (res, s, view) => { res.set('Cache-Control', s.owner ? 'no-store' : 'public, max-age=60'); res.send(String(view)); };
+  const notFound = (res) => res.status(404).send(String(SV.publicNotFound()));
+  const siteFlash = (req) => { const f = req.session.flash; delete req.session.flash; return f; };
+
+  app.get('/k/:slug', wrap(async (req, res) => {
+    const s = await loadSite(req);
+    if (!s) return notFound(res);
+    const gallery = (await pool.query(
+      `SELECT key FROM photos WHERE user_id=$1 AND album IS NOT NULL AND album <> '_cover' ORDER BY created_at DESC, id DESC LIMIT 8`, [s.user_id])).rows;
+    send(res, s, SV.publicHome({ s, animals: await publicAnimals(s), litters: await publicLitters(s, "AND l.status <> 'closed'"), gallery,
+      flash: siteFlash(req), base: h.base(req) }));
+  }));
+  app.get('/k/:slug/a/:id', wrap(async (req, res) => {
+    const s = await loadSite(req);
+    if (!s) return notFound(res);
+    const a = (await pool.query('SELECT * FROM animals WHERE id=$1 AND user_id=$2 AND is_public', [toInt(req.params.id), s.user_id])).rows[0];
+    if (!a) return notFound(res);
+    send(res, s, SV.publicAnimal({ s, a, photos: await photosOf('animal_id=$1', [a.id]),
+      litters: await publicLitters(s, 'AND (l.sire_id=$2 OR l.dam_id=$2)', [a.id]), base: h.base(req) }));
+  }));
+  app.get('/k/:slug/l/:id', wrap(async (req, res) => {
+    const s = await loadSite(req);
+    if (!s) return notFound(res);
+    const l = (await publicLitters(s, 'AND l.id=$2', [toInt(req.params.id)]))[0];
+    if (!l) return notFound(res);
+    send(res, s, SV.publicLitter({ s, l, photos: await photosOf('litter_id=$1', [l.id]), base: h.base(req) }));
+  }));
+  app.get('/k/:slug/gallery', wrap(async (req, res) => {
+    const s = await loadSite(req);
+    if (!s) return notFound(res);
+    const photos = (await pool.query(
+      `SELECT key, album, width, height FROM photos WHERE user_id=$1 AND album IS NOT NULL AND album <> '_cover' ORDER BY album, sort, id`, [s.user_id])).rows;
+    send(res, s, SV.publicGallery({ s, photos, base: h.base(req) }));
+  }));
+
+  // Заявки: простая защита от спама — скрытое поле и не больше 5 заявок в час с одного адреса.
+  const hits = new Map();
+  const tooMany = (ip) => {
+    const now = Date.now(), list = (hits.get(ip) || []).filter(t => now - t < 3600e3);
+    list.push(now); hits.set(ip, list);
+    if (hits.size > 5000) hits.clear();
+    return list.length > 5;
+  };
+  app.get('/k/:slug/apply', wrap(async (req, res) => {
+    const s = await loadSite(req);
+    if (!s) return notFound(res);
+    const litters = await publicLitters(s, "AND l.status <> 'closed'");
+    send(res, s, SV.publicApply({ s, litters, values: { interest: clean(req.query.about, 200) || '' }, sent: req.query.sent === '1', flash: siteFlash(req), base: h.base(req) }));
+  }));
+  app.post('/k/:slug/apply', wrap(async (req, res) => {
+    const s = await loadSite(req);
+    if (!s) return notFound(res);
+    const b = req.body;
+    const to = `/k/${s.slug}/apply`;
+    if (b.website2) return res.redirect(to + '?sent=1');
+    const name = clean(b.name, 100), phone = b.phone ? normPhone(b.phone) : null, email = clean(b.email, 200);
+    let err = !s.apply_open ? 'Питомник сейчас не принимает заявки'
+      : !name ? 'Укажите имя' : !phone && !email ? 'Оставьте телефон или почту для связи'
+      : email && !EMAIL_RE.test(email) ? 'Проверьте адрес почты' : !b.consent ? 'Нужно согласие на обработку персональных данных' : null;
+    if (!err && tooMany(req.ip)) err = 'Слишком много заявок — попробуйте позже';
+    if (err) {
+      const litters = await publicLitters(s, "AND l.status <> 'closed'");
+      return send(res, s, SV.publicApply({ s, litters, values: b, flash: { type: 'error', text: err }, base: h.base(req) }));
+    }
+    await pool.query(
+      'INSERT INTO inquiries (user_id, name, phone, email, city, interest, message) VALUES ($1,$2,$3,$4,$5,$6,$7)',
+      [s.user_id, name, phone, email ? email.toLowerCase() : null, clean(b.city, 100), clean(b.interest, 200), clean(b.message, 3000)]);
+    res.redirect(to + '?sent=1');
+  }));
+};
+
+module.exports.slugify = slugify;

@@ -96,7 +96,7 @@ function landing() {
       ${PAW('paw paw-1', '#FFC400')}${PAW('paw paw-2', '#2E5BFF')}
       <div class="demo-card">
         <div class="demo-head"><b>Ваш питомник</b><span class="tag">Пример</span></div>
-        <div class="balance"><span>Баллов на балансе</span><b>1 270</b><span>= 1 270 ₽ скидки</span></div>
+        <div class="balance"><span>Баллов на балансе</span><b>970</b><span>= 970 ₽ скидки</span></div>
         <div class="lines">
           <div><span>Видеоотзыв принят</span><b class="plus">+${pts(RULES.reviewVideo)}</b></div>
           <div><span>Друг сделал первый заказ</span><b class="plus">+${pts(RULES.referrer)}</b></div>
@@ -113,7 +113,7 @@ function landing() {
     <div class="grid4">
       <div class="tile"><div class="ic">${ICON.cart}</div><h3>Заказывайте</h3><p>Товары по специальным ценам. Оставили заявку — менеджер подтвердит и отправит.</p></div>
       <div class="tile"><div class="ic">${ICON.gift}</div><h3>Регистрируйте помёты</h3><p>Каждому щенку — набор «Мой малыш» в подарок. Он приедет с ближайшим заказом.</p></div>
-      <div class="tile"><div class="ic">${ICON.play}</div><h3>Рассказывайте</h3><p>Сняли видео с нашими товарами? Выложите у себя и пришлите ссылку — начислим ${pts(RULES.reviewVideo)} баллов.</p></div>
+      <div class="tile"><div class="ic">${ICON.play}</div><h3>Рассказывайте</h3><p>Сняли видео с нашими товарами? Выложите у себя и загрузите ссылку в личном кабинете — начислим ${pts(RULES.reviewVideo)} баллов.</p></div>
       <div class="tile"><div class="ic">${ICON.invite}</div><h3>Приглашайте коллег</h3><p>Друг сделал первый заказ — вам ${pts(RULES.referrer)} баллов, ему ${pts(RULES.referralWelcome)} на старт.</p></div>
     </div>
   </section>

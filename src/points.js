@@ -3,7 +3,7 @@ const RULES = {
   registration: 300,      // заполненный профиль
   firstOrderPercent: 5,   // % от суммы первого доставленного заказа
   nextOrderPercent: 3,    // % от суммы следующих заказов
-  reviewVideo: 500,
+  reviewVideo: 200,
   reviewText: 150,
   referrer: 1000,         // пригласившему, когда приглашённый получил первый заказ
   referralWelcome: 500,   // приглашённому, сразу при регистрации

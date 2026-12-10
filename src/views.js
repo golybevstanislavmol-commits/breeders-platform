@@ -136,7 +136,7 @@ function landing() {
   <section class="wrap section last">
     <div class="dark-cta">
       <h2>Регистрация за минуту</h2>
-      <p>+${pts(RULES.registration)} баллов за заполненный профиль: город, питомник и породы.</p>
+      <p>Нужны только имя, телефон и пароль — остальное можно заполнить позже.</p>
       <div class="btn-row center">
         <a href="/register" class="btn-cta">Зарегистрироваться <span aria-hidden="true">→</span></a>
         <a href="/login" class="btn-ghost-d">У меня есть аккаунт</a>
@@ -149,7 +149,6 @@ function rulesTable() {
   return html`<table class="rules">
     <thead><tr><th>Действие</th><th class="r">Баллы</th></tr></thead>
     <tbody>
-      <tr><td>Заполненный профиль при регистрации</td><td class="r">${pts(RULES.registration)}</td></tr>
       <tr><td>Первый доставленный заказ</td><td class="r">${RULES.firstOrderPercent}% от суммы</td></tr>
       <tr><td>Каждый следующий заказ</td><td class="r">${RULES.nextOrderPercent}% от суммы</td></tr>
       <tr><td>Видеоотзыв в соцсетях</td><td class="r">${pts(RULES.reviewVideo)}</td></tr>
@@ -189,7 +188,6 @@ function authForm({ mode, values = {}, ref }) {
     <label>Город<input name="city" value="${v.city || ''}"></label>
     <label>Название питомника<input name="kennel" value="${v.kennel || ''}"></label>
     <label>Породы (через запятую)<input name="breeds" value="${v.breeds || ''}"></label>
-    <p class="hint">Заполните город, питомник и породы — получите ${pts(RULES.registration)} баллов.</p>
     <label class="check"><input type="checkbox" name="consent" required> <span>Согласен на обработку персональных данных и с <a href="/rules" target="_blank">правилами программы</a></span></label>
     <button class="btn-cta">Зарегистрироваться →</button>
   </form><p class="auth-alt">Уже есть аккаунт? <a href="/login">Войти</a></p></div>`;

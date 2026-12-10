@@ -323,7 +323,7 @@ ${ogImg ? html`<meta property="og:image" content="${ogImg}">` : ''}
 ${s.published ? '' : html`<meta name="robots" content="noindex">`}
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Montserrat:wght@500;600;700;800;900&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="/kennel.css?v=3">
+<link rel="stylesheet" href="/kennel.css?v=4">
 <style>:root{--k:${raw(/^#[0-9A-Fa-f]{6}$/.test(s.color) ? s.color : '#61CCF5')}}</style>
 </head><body>
 ${s.owner && !s.published ? html`<div class="k-draft">Черновик — сайт видите только вы. <a href="/app/site">Вернуться в кабинет</a></div>` : ''}
@@ -342,7 +342,7 @@ ${s.announcement ? html`<div class="k-announce">${s.announcement}</div>` : ''}
   ${s.social_inst ? html`<p class="k-note">* Instagram принадлежит компании Meta Platforms Inc., признанной экстремистской организацией и запрещённой в России.</p>` : ''}
 </div></footer>
 <div class="k-lb" id="lb" hidden><button class="k-lb-x" aria-label="Закрыть">✕</button><button class="k-lb-p" aria-label="Назад">‹</button><img alt=""><button class="k-lb-n" aria-label="Вперёд">›</button></div>
-<script src="/kennel.js?v=1" defer></script>
+<script src="/kennel.js?v=2" defer></script>
 </body></html>`;
 }
 
@@ -403,6 +403,7 @@ function contacts(s) {
   const ig = s.social_inst && (/^https?:/.test(s.social_inst) ? s.social_inst : `https://instagram.com/${s.social_inst}`);
   const list = [
     s.phone && html`<a href="tel:${s.phone}"><span>Телефон</span>${s.phone}</a>`,
+    s.email && html`<div class="k-copy"><a href="mailto:${s.email}"><span>Почта</span>${s.email}</a><button type="button" data-copy="${s.email}">Копировать</button></div>`,
     vk && html`<a href="${vk}" target="_blank" rel="noopener"><span>ВКонтакте</span>${s.social_vk}</a>`,
     ig && html`<a href="${ig}" target="_blank" rel="noopener"><span>Instagram*</span>${s.social_inst}</a>`,
     s.website && html`<a href="${s.website}" target="_blank" rel="noopener"><span>Сайт</span>${s.website.replace(/^https?:\/\//, '')}</a>`,
@@ -564,7 +565,7 @@ function publicApply({ s, litters, values: v, flash, sent, base }) {
 
 function publicNotFound() {
   return html`<!DOCTYPE html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Сайт не найден</title><link rel="stylesheet" href="/kennel.css?v=3"></head>
+  <title>Сайт не найден</title><link rel="stylesheet" href="/kennel.css?v=4"></head>
   <body><div class="k-wrap k-page k-404"><h1>Такого сайта нет</h1><p>Возможно, питомник ещё не опубликовал его или изменил адрес.</p></div></body></html>`;
 }
 

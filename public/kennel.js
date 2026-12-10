@@ -25,3 +25,13 @@
     if (e.key === 'ArrowRight') show(i + 1);
   });
 })();
+
+// Кнопка «Копировать» у почты.
+document.addEventListener('click', function (e) {
+  var b = e.target.closest('[data-copy]');
+  if (!b) return;
+  var t = b.getAttribute('data-copy');
+  var done = function () { b.textContent = 'Скопировано'; b.classList.add('ok'); setTimeout(function () { b.textContent = 'Копировать'; b.classList.remove('ok'); }, 1800); };
+  if (navigator.clipboard && window.isSecureContext) navigator.clipboard.writeText(t).then(done, function () { window.prompt('Скопируйте адрес:', t); });
+  else window.prompt('Скопируйте адрес:', t);
+});

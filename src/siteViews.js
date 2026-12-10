@@ -33,6 +33,9 @@ const items = (t) => String(t || '').split(/\r?\n|;|,(?=\s*[A-ZА-ЯЁ])/).map(s
 const iso = (d) => d ? new Date(d).toISOString().slice(0, 10) : '';
 const initials = (t) => String(t || '').replace(/[«»"']/g, '').split(/\s+/).filter(Boolean).slice(0, 2).map(w => w[0].toUpperCase()).join('') || '•';
 const ext = (h, base) => !h ? null : /^https?:\/\//.test(h) ? h : base + h;
+const KD = () => process.env.KENNEL_DOMAIN;
+const prefixOf = () => KD() ? '' : '<span class="muted">…/k/</span>';
+const suffixOf = () => KD() ? `<span class="muted">.${KD()}</span>` : '';
 const youngOf = (l, s) => YOUNG_GEN[l.species || s.species] || 'малышей';
 
 // ================= кабинет =================
@@ -44,7 +47,7 @@ function cabinetShell({ site, path, newCount, body }) {
   <div class="page-head site-head">
     <div><h1 class="h1">Сайт питомника</h1>
       <p class="sub">${site.published ? html`<span class="badge b-confirmed">Опубликован</span>` : html`<span class="badge b-pending">Черновик</span>`}
-        <a href="/k/${site.slug}" target="_blank" rel="noopener">${site.published ? 'Открыть сайт' : 'Посмотреть, как выглядит'} ↗</a></p></div>
+        <a href="${site.url}" target="_blank" rel="noopener">${site.published ? 'Открыть сайт' : 'Посмотреть, как выглядит'} ↗</a></p></div>
   </div>
   <div class="tabs">${TABS.map(([href, label]) => html`<a href="${href}" class="${path === href || (href !== '/app/site' && path.startsWith(href)) ? 'on' : ''}">${label}${href.endsWith('inquiries') && newCount ? html` <span class="cnt">${newCount}</span>` : ''}</a>`)}</div>
   ${body}`;
@@ -69,7 +72,7 @@ function createPage({ user, slug, title, species }) {
       <h2 class="h3">Создать сайт</h2>
       <label>Название питомника*<input name="title" required maxlength="120" value="${title || user.kennel || ''}" placeholder="Например, Северный ветер"></label>
       <label>Адрес сайта*
-        <span class="slug-row"><span class="muted">…/k/</span><input name="slug" required pattern="[a-z0-9-]{3,40}" maxlength="40" value="${slug || ''}" placeholder="severny-veter"></span>
+        <span class="slug-row">${raw(prefixOf())}<input name="slug" required pattern="[a-z0-9-]{3,40}" maxlength="40" value="${slug || ''}" placeholder="severny-veter">${raw(suffixOf())}</span>
         <span class="muted small">Латиница, цифры и дефис. Можно поменять позже.</span></label>
       <label>Кого разводите<select name="species">${Object.entries(SPECIES).map(([k, v]) => html`<option value="${k}" ${k === (species || 'dog') ? 'selected' : ''}>${v}</option>`)}</select></label>
       <button class="btn-cta">Создать сайт →</button>
@@ -96,7 +99,7 @@ const fileInput = (label = 'Добавить фото') => html`<label class="fi
   <span class="muted small">До ${MAX_FILES} фото за раз, каждое до 15 МБ. Мы сами уменьшим их для быстрой загрузки.</span></label>`;
 
 function settingsPage({ site: s, stats, colors, base }) {
-  const link = `${base}/k/${s.slug}`;
+  const link = s.url;
   const ready = stats.animals || stats.litters;
   return html`
   <div class="site-grid">
@@ -104,7 +107,7 @@ function settingsPage({ site: s, stats, colors, base }) {
       <form method="post" action="/app/site/settings" enctype="multipart/form-data" class="panel form">
         <h2 class="h3">Главная страница</h2>
         <label>Название питомника*<input name="title" required maxlength="120" value="${s.title}"></label>
-        <label>Адрес сайта*<span class="slug-row"><span class="muted">…/k/</span><input name="slug" required pattern="[a-z0-9-]{3,40}" maxlength="40" value="${s.slug}"></span></label>
+        <label>Адрес сайта*<span class="slug-row">${raw(prefixOf())}<input name="slug" required pattern="[a-z0-9-]{3,40}" maxlength="40" value="${s.slug}">${raw(suffixOf())}</span></label>
         <label>Короткий девиз<input name="tagline" maxlength="200" value="${s.tagline || ''}" placeholder="Здоровые щенки с отличной психикой"></label>
         <div class="two">
           <label>Город<input name="city" maxlength="100" value="${s.city || ''}"></label>
@@ -307,9 +310,9 @@ function inquiriesPage({ list }) {
 
 // ================= публичный сайт =================
 function pub({ s, title, desc, image, body, base, path = '' }) {
-  const home = `/k/${s.slug}`;
-  const nav = [[home + '#animals', s.species === 'cat' ? 'Наши кошки' : s.species === 'dog' ? 'Наши собаки' : 'Производители'],
-    [home + '#litters', 'Помёты'], [home + '/gallery', 'Галерея'], [home + '#about', 'О нас'], [home + '#contacts', 'Контакты']];
+  const home = s.base;
+  const nav = [[(home || '/') + '#animals', s.species === 'cat' ? 'Наши кошки' : s.species === 'dog' ? 'Наши собаки' : 'Производители'],
+    [(home || '/') + '#litters', 'Помёты'], [home + '/gallery', 'Галерея'], [(home || '/') + '#about', 'О нас'], [(home || '/') + '#contacts', 'Контакты']];
   const ogImg = ext(image || (s.cover_key && photoUrl(s.cover_key)), base);
   const pageTitle = title ? `${title} — ${s.title}` : `${s.title}${s.city ? ' · ' + s.city : ''}`;
   return html`<!DOCTYPE html>
@@ -330,7 +333,7 @@ ${s.owner && !s.published ? html`<div class="k-draft">Черновик — са�
 ${s.owner && s.published ? html`<div class="k-draft ok">Это ваш сайт. <a href="/app/site">Редактировать</a></div>` : ''}
 ${s.announcement ? html`<div class="k-announce">${s.announcement}</div>` : ''}
 <header class="k-top"><div class="k-wrap k-top-in">
-  <a href="${home}" class="k-brand">${s.cover_key ? html`<img src="${photoUrl(s.cover_key, true)}" alt="">` : html`<span>${initials(s.title)}</span>`}<b>${s.title}</b></a>
+  <a href="${home || '/'}" class="k-brand">${s.cover_key ? html`<img src="${photoUrl(s.cover_key, true)}" alt="">` : html`<span>${initials(s.title)}</span>`}<b>${s.title}</b></a>
   <nav class="k-nav">${nav.map(([href, label]) => html`<a href="${href}" class="${path && href.endsWith(path) ? 'on' : ''}">${label}</a>`)}</nav>
   ${s.apply_open ? html`<a href="${home}/apply" class="k-btn">Оставить заявку</a>`
     : (() => { const m = messengers(s, `Здравствуйте! Пишу с сайта питомника «${s.title}».`)[0]; return m ? html`<a href="${m.href}" class="k-btn" target="_blank" rel="noopener">Написать в ${m.label}</a>` : ''; })()}
@@ -338,7 +341,7 @@ ${s.announcement ? html`<div class="k-announce">${s.announcement}</div>` : ''}
 <main>${body}</main>
 <footer class="k-foot"><div class="k-wrap k-foot-in">
   <div><b>${s.title}</b>${s.city ? html` · ${s.city}` : ''}<br><span class="muted">© ${new Date().getFullYear()}</span></div>
-  <a href="/" class="k-club">Сайт создан в Клубе заводчиков <img src="/brand/logo.svg" alt="КОТМАТРОС" width="96" height="28"></a>
+  <a href="${s.club || '/'}" class="k-club">Сайт создан в Клубе заводчиков <img src="/brand/logo.svg" alt="КОТМАТРОС" width="96" height="28"></a>
   ${s.social_inst ? html`<p class="k-note">* Instagram принадлежит компании Meta Platforms Inc., признанной экстремистской организацией и запрещённой в России.</p>` : ''}
 </div></footer>
 <div class="k-lb" id="lb" hidden><button class="k-lb-x" aria-label="Закрыть">✕</button><button class="k-lb-p" aria-label="Назад">‹</button><img alt=""><button class="k-lb-n" aria-label="Вперёд">›</button></div>
@@ -352,7 +355,7 @@ const healthBadges = (a, max) => {
 };
 
 function animalCard(s, a) {
-  return html`<a class="k-card" href="/k/${s.slug}/a/${a.id}">
+  return html`<a class="k-card" href="${s.base}/a/${a.id}">
     <span class="k-card-img">${a.cover ? html`<img src="${photoUrl(a.cover, true)}" alt="${a.name}" loading="lazy">` : html`<span class="k-noimg">${sexSign(a)}</span>`}
       ${a.retired ? html`<span class="k-tag">На пенсии</span>` : ''}</span>
     <span class="k-card-b"><b>${a.name} <span class="k-sex ${a.sex}">${sexSign(a)}</span></b>
@@ -364,7 +367,7 @@ function animalCard(s, a) {
 
 function litterCard(s, l) {
   const free = l.status === 'born' && l.available > 0;
-  return html`<a class="k-card k-litter" href="/k/${s.slug}/l/${l.id}">
+  return html`<a class="k-card k-litter" href="${s.base}/l/${l.id}">
     <span class="k-card-img">${l.cover ? html`<img src="${photoUrl(l.cover, true)}" alt="" loading="lazy">` : html`<span class="k-noimg">♥</span>`}
       <span class="k-tag ${free ? 'free' : ''}">${free ? `Свободно ${l.available}` : l.status === 'born' ? 'Все забронированы' : LSTATUS[l.status]}</span></span>
     <span class="k-card-b"><b>${pair(l) || l.breed || 'Помёт'}</b>
@@ -422,7 +425,7 @@ function publicHome({ s, animals, litters, gallery, flash, base }) {
       ${s.tagline ? html`<p class="k-lead">${s.tagline}</p>` : ''}
       <div class="k-btns">
         ${litters.length ? html`<a href="#litters" class="k-btn">Смотреть помёты</a>` : ''}
-        ${s.apply_open ? html`<a href="/k/${s.slug}/apply" class="${litters.length ? 'k-btn-o' : 'k-btn'}">Оставить заявку</a>` : ''}
+        ${s.apply_open ? html`<a href="${s.base}/apply" class="${litters.length ? 'k-btn-o' : 'k-btn'}">Оставить заявку</a>` : ''}
       </div>
       ${msgButtons(s, `Здравствуйте! Пишу с сайта питомника «${s.title}».`, { title: 'Написать:' })}
     </div>
@@ -442,7 +445,7 @@ function publicHome({ s, animals, litters, gallery, flash, base }) {
   </div></section>` : ''}
 
   ${gallery.length ? html`<section class="k-sec" id="gallery"><div class="k-wrap">
-    <div class="k-sec-head"><h2>Галерея</h2><a href="/k/${s.slug}/gallery">Все фото →</a></div>
+    <div class="k-sec-head"><h2>Галерея</h2><a href="${s.base}/gallery">Все фото →</a></div>
     <div class="k-photos">${gallery.map(p => html`<a href="${photoUrl(p.key)}" data-lb><img src="${photoUrl(p.key, true)}" alt="" loading="lazy"></a>`)}</div>
   </div></section>` : ''}
 
@@ -451,7 +454,7 @@ function publicHome({ s, animals, litters, gallery, flash, base }) {
   <section class="k-sec" id="contacts"><div class="k-wrap k-cta">
     <div><h2>Свяжитесь с нами</h2>${contacts(s) || html`<p class="muted">Оставьте заявку — мы перезвоним.</p>`}</div>
     ${s.apply_open ? html`<div class="k-cta-box"><h3>Хотите ${s.species === 'cat' ? 'котёнка' : s.species === 'dog' ? 'щенка' : 'малыша'} из нашего питомника?</h3>
-      <p>Расскажите о себе — ответим и расскажем о ближайших помётах.</p><a href="/k/${s.slug}/apply" class="k-btn">Оставить заявку</a></div>` : ''}
+      <p>Расскажите о себе — ответим и расскажем о ближайших помётах.</p><a href="${s.base}/apply" class="k-btn">Оставить заявку</a></div>` : ''}
   </div></section>` });
 }
 
@@ -473,7 +476,7 @@ function publicAnimal({ s, a, photos, litters, base }) {
   return pub({ s, base, title: a.name, desc: [sexLabel(a), a.breed, a.color, a.titles].filter(Boolean).join(' · '),
     image: photos[0] && photoUrl(photos[0].key), body: html`
   <div class="k-wrap k-page">
-    <p class="k-crumbs"><a href="/k/${s.slug}">${s.title}</a> / <a href="/k/${s.slug}#animals">${s.species === 'cat' ? 'Наши кошки' : s.species === 'dog' ? 'Наши собаки' : 'Производители'}</a> / ${a.name}</p>
+    <p class="k-crumbs"><a href="${s.base || '/'}">${s.title}</a> / <a href="${s.base || '/'}#animals">${s.species === 'cat' ? 'Наши кошки' : s.species === 'dog' ? 'Наши собаки' : 'Производители'}</a> / ${a.name}</p>
     <div class="k-detail">
       ${gallery(photos)}
       <div class="k-info">
@@ -482,7 +485,7 @@ function publicAnimal({ s, a, photos, litters, base }) {
         ${healthBadges(a)}
         <dl class="k-dl">${rows.map(([k, v]) => html`<dt>${k}</dt><dd>${v}</dd>`)}</dl>
         ${a.about ? html`<div class="k-text">${paras(a.about)}</div>` : ''}
-        ${s.apply_open ? html`<a href="/k/${s.slug}/apply?about=${encodeURIComponent(`Потомство: ${a.name}`)}" class="k-btn">Хочу ${s.species === 'cat' || a.species === 'cat' ? 'котёнка' : 'щенка'} от ${a.sex === 'm' ? 'него' : 'неё'}</a>` : ''}
+        ${s.apply_open ? html`<a href="${s.base}/apply?about=${encodeURIComponent(`Потомство: ${a.name}`)}" class="k-btn">Хочу ${s.species === 'cat' || a.species === 'cat' ? 'котёнка' : 'щенка'} от ${a.sex === 'm' ? 'него' : 'неё'}</a>` : ''}
         ${msgButtons(s, `Здравствуйте! Пишу с сайта питомника «${s.title}» про ${a.name}.`, { title: s.apply_open ? 'или напишите:' : 'Написать:' })}
       </div>
     </div>
@@ -491,7 +494,7 @@ function publicAnimal({ s, a, photos, litters, base }) {
 }
 
 function publicLitter({ s, l, photos, base }) {
-  const link = (id, name, pubOk) => id && pubOk ? html`<a href="/k/${s.slug}/a/${id}">${name}</a>` : name;
+  const link = (id, name, pubOk) => id && pubOk ? html`<a href="${s.base}/a/${id}">${name}</a>` : name;
   const rows = [
     ['Статус', l.status === 'born' ? (l.available > 0 ? `Свободно ${l.available}${l.total ? ` из ${l.total}` : ''}` : 'Все забронированы') : LSTATUS[l.status]],
     ['Порода', l.breed],
@@ -506,7 +509,7 @@ function publicLitter({ s, l, photos, base }) {
   return pub({ s, base, title: `Помёт ${name}`, desc: rows.map(r => typeof r[1] === 'string' ? `${r[0]}: ${r[1]}` : '').filter(Boolean).join(' · '),
     image: photos[0] && photoUrl(photos[0].key), body: html`
   <div class="k-wrap k-page">
-    <p class="k-crumbs"><a href="/k/${s.slug}">${s.title}</a> / <a href="/k/${s.slug}#litters">Помёты</a> / ${name}</p>
+    <p class="k-crumbs"><a href="${s.base || '/'}">${s.title}</a> / <a href="${s.base || '/'}#litters">Помёты</a> / ${name}</p>
     <div class="k-detail">
       ${gallery(photos)}
       <div class="k-info">
@@ -514,7 +517,7 @@ function publicLitter({ s, l, photos, base }) {
         <h1>Помёт ${name}</h1>
         <dl class="k-dl">${rows.map(([k, v]) => html`<dt>${k}</dt><dd>${v}</dd>`)}</dl>
         ${l.about ? html`<div class="k-text">${paras(l.about)}</div>` : ''}
-        ${s.apply_open && l.status !== 'closed' ? html`<a href="/k/${s.slug}/apply?about=${encodeURIComponent(`Помёт ${name}`)}" class="k-btn">${l.status === 'planned' ? 'Записаться в очередь' : 'Оставить заявку'}</a>` : ''}
+        ${s.apply_open && l.status !== 'closed' ? html`<a href="${s.base}/apply?about=${encodeURIComponent(`Помёт ${name}`)}" class="k-btn">${l.status === 'planned' ? 'Записаться в очередь' : 'Оставить заявку'}</a>` : ''}
         ${l.status !== 'closed' ? msgButtons(s, `Здравствуйте! Интересует помёт ${name} с сайта «${s.title}».`, { title: s.apply_open ? 'или напишите:' : 'Написать:' }) : ''}
       </div>
     </div>
@@ -525,7 +528,7 @@ function publicGallery({ s, photos, base }) {
   const albums = [...new Set(photos.map(p => p.album))];
   return pub({ s, base, title: 'Галерея', path: '/gallery', body: html`
   <div class="k-wrap k-page">
-    <p class="k-crumbs"><a href="/k/${s.slug}">${s.title}</a> / Галерея</p>
+    <p class="k-crumbs"><a href="${s.base || '/'}">${s.title}</a> / Галерея</p>
     <h1>Галерея</h1>
     ${albums.length > 1 ? html`<p class="k-albums">${albums.map(a => html`<a href="#al-${albums.indexOf(a)}">${a}</a>`)}</p>` : ''}
     ${albums.length ? albums.map((a, i) => html`<section class="k-sec-in" id="al-${i}"><h2>${a} <span class="muted">${photos.filter(p => p.album === a).length}</span></h2>
@@ -537,14 +540,14 @@ function publicGallery({ s, photos, base }) {
 function publicApply({ s, litters, values: v, flash, sent, base }) {
   return pub({ s, base, title: 'Заявка', body: html`
   <div class="k-wrap k-page k-apply">
-    <p class="k-crumbs"><a href="/k/${s.slug}">${s.title}</a> / Заявка</p>
-    ${sent ? html`<div class="k-done"><h1>Спасибо, заявка отправлена!</h1><p>${s.title} свяжется с вами в ближайшее время.</p><a href="/k/${s.slug}" class="k-btn">Вернуться на сайт</a></div>`
+    <p class="k-crumbs"><a href="${s.base || '/'}">${s.title}</a> / Заявка</p>
+    ${sent ? html`<div class="k-done"><h1>Спасибо, заявка отправлена!</h1><p>${s.title} свяжется с вами в ближайшее время.</p><a href="${s.base || '/'}" class="k-btn">Вернуться на сайт</a></div>`
     : !s.apply_open ? html`<h1>Заявки временно не принимаются</h1><p>Свяжитесь с питомником напрямую.</p>${contacts(s)}`
     : html`
     <h1>Заявка в питомник «${s.title}»</h1>
     ${s.apply_note ? html`<p class="k-lead">${s.apply_note}</p>` : html`<p class="k-lead">Расскажите немного о себе — заводчик ответит и расскажет о ближайших помётах.</p>`}
     ${flash ? html`<div class="k-flash ${flash.type}">${flash.text}</div>` : ''}
-    <form method="post" action="/k/${s.slug}/apply" class="k-form">
+    <form method="post" action="${s.base}/apply" class="k-form">
       <div class="k-two">
         <label>Как вас зовут*<input name="name" required maxlength="100" value="${v.name || ''}"></label>
         <label>Город<input name="city" maxlength="100" value="${v.city || ''}"></label>

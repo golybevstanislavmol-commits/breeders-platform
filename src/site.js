@@ -4,7 +4,9 @@ const { upload, savePhotos, MAX_FILES } = require('./photos');
 const SV = require('./siteViews');
 const { notifyManagers } = require('./notify');
 
-const RESERVED = new Set(['app', 'admin', 'login', 'register', 'rules', 'api', 'new', 'edit', 'site', 'kotmatros', 'www']);
+const RESERVED = new Set(['app', 'admin', 'login', 'register', 'rules', 'api', 'new', 'edit', 'site', 'kotmatros', 'www',
+  'mail', 'smtp', 'imap', 'pop', 'ftp', 'ns1', 'ns2', 'mx', 'webmail', 'cdn', 'static', 'img', 'media', 'files', 'club', 'shop',
+  'help', 'support', 'blog', 'test', 'dev', 'stage', 'staging', 'demo-admin', 'm', 'my', 'id', 'auth', 'pay', 'status', '_acme-challenge']);
 const SLUG_RE = /^[a-z0-9](?:[a-z0-9-]{1,38}[a-z0-9])$/;
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 const COLORS = ['#61CCF5', '#1F78B8', '#F35D6B', '#E8913A', '#3FA66A', '#8A6CD8', '#444141', '#B0855B'];
@@ -13,6 +15,32 @@ const TR = { а: 'a', б: 'b', в: 'v', г: 'g', д: 'd', е: 'e', ё: 'e', ж: 
   п: 'p', р: 'r', с: 's', т: 't', у: 'u', ф: 'f', х: 'h', ц: 'ts', ч: 'ch', ш: 'sh', щ: 'sch', ъ: '', ы: 'y', ь: '', э: 'e', ю: 'yu', я: 'ya' };
 const slugify = (s) => String(s || '').toLowerCase().split('').map(c => TR[c] ?? c).join('')
   .replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40).replace(/-+$/, '');
+
+// Поддомены сайтов: если задан KENNEL_DOMAIN (например ligalap.ru), сайт питомника открывается
+// по адресу slug.ligalap.ru, а старые ссылки /k/slug перенаправляются туда.
+const kennelDomain = () => (process.env.KENNEL_DOMAIN || '').toLowerCase().replace(/^\.+|\.+$/g, '');
+const siteUrl = (slug, base) => kennelDomain() ? `https://${slug}.${kennelDomain()}` : `${base}/k/${slug}`;
+const SUB_PATH = /^\/(?:|gallery|apply|a\/\d+|l\/\d+)$/;
+
+// Ставится раньше статики и сессий: переписывает адреса поддомена во внутренние /k/slug/...
+function subdomainRouter(req, res, next) {
+  const kd = kennelDomain();
+  if (!kd) return next();
+  const host = String(req.hostname || '').toLowerCase();
+  if (!host.endsWith('.' + kd)) return next();
+  const sub = host.slice(0, -kd.length - 1);
+  if (!sub || sub.includes('.') || RESERVED.has(sub) || !SLUG_RE.test(sub)) return next();
+  const q = req.url.indexOf('?'), path = q < 0 ? req.url : req.url.slice(0, q), qs = q < 0 ? '' : req.url.slice(q);
+  if (SUB_PATH.test(path)) {
+    req.kennelSub = sub;
+    req.url = `/k/${sub}${path === '/' ? '' : path}${qs}`;
+    return next();
+  }
+  // фото, стили, скрипты, логотип — как есть; всё остальное (кабинет и т.п.) — на основной сайт
+  if (/^\/(p|brand)\//.test(path) || /^\/(kennel\.(css|js)|favicon\.ico|robots\.txt)$/.test(path)) return next();
+  const club = process.env.PUBLIC_URL;
+  return club ? res.redirect(302, club + req.url) : res.status(404).send('Не найдено');
+}
 
 module.exports = function siteRoutes(app, h) {
   const { wrap, auth, page, flash, clean, toInt, normPhone, EMAIL_RE, isUrl } = h;
@@ -25,6 +53,7 @@ module.exports = function siteRoutes(app, h) {
   const needSite = (fn) => wrap(async (req, res) => {
     const site = await mySite(req.user.id);
     if (!site) return res.redirect('/app/site');
+    site.url = siteUrl(site.slug, h.base(req));
     req.site = site;
     return fn(req, res);
   });
@@ -53,6 +82,7 @@ module.exports = function siteRoutes(app, h) {
     if (!site) {
       return page(req, res, 'Сайт питомника', SV.createPage({ user: req.user, slug: slugify(req.user.kennel || req.user.name) }));
     }
+    site.url = siteUrl(site.slug, h.base(req));
     req.site = site;
     const n = async (sql) => (await pool.query(sql, [req.user.id])).rows[0].n;
     const stats = {
@@ -121,7 +151,7 @@ module.exports = function siteRoutes(app, h) {
   app.post('/app/site/publish', auth, needSite(async (req, res) => {
     const on = req.body.on === '1';
     await pool.query('UPDATE kennel_sites SET published=$2, updated_at=now() WHERE user_id=$1', [req.user.id, on]);
-    if (on && !req.site.published) notifyManagers(`Опубликован сайт питомника «${req.site.title}» (${req.user.name}): /k/${req.site.slug}`);
+    if (on && !req.site.published) notifyManagers(`Опубликован сайт питомника «${req.site.title}» (${req.user.name}): ${req.site.url}`);
     flash(req, 'ok', on ? 'Сайт опубликован — им можно делиться' : 'Сайт снят с публикации');
     res.redirect('/app/site');
   }));
@@ -279,6 +309,8 @@ module.exports = function siteRoutes(app, h) {
     const owner = req.user && req.user.id === s.user_id;
     if (!s.published && !owner) return null;
     s.owner = owner;
+    s.base = req.kennelSub ? '' : `/k/${s.slug}`;
+    s.club = req.kennelSub ? (process.env.PUBLIC_URL || '') : '/';
     return s;
   };
   const publicAnimals = async (s) => (await pool.query(
@@ -293,6 +325,15 @@ module.exports = function siteRoutes(app, h) {
   const send = (res, s, view) => { res.set('Cache-Control', s.owner ? 'no-store' : 'public, max-age=60'); res.send(String(view)); };
   const notFound = (res) => res.status(404).send(String(SV.publicNotFound()));
   const siteFlash = (req) => { const f = req.session.flash; delete req.session.flash; return f; };
+
+  // Старые адреса /k/slug/... на основном домене → поддомен (если поддомены включены).
+  app.get(/^\/k\/([a-z0-9-]+)(\/.*)?$/, (req, res, next) => {
+    const kd = kennelDomain();
+    if (!kd || req.kennelSub || !SLUG_RE.test(req.params[0])) return next();
+    const rest = req.params[1] || '', q = req.url.indexOf('?');
+    if (rest && !SUB_PATH.test(rest)) return next();
+    res.redirect(301, `https://${req.params[0]}.${kd}${rest}${q < 0 ? '' : req.url.slice(q)}`);
+  });
 
   app.get('/k/:slug', wrap(async (req, res) => {
     const s = await loadSite(req);
@@ -343,7 +384,7 @@ module.exports = function siteRoutes(app, h) {
     const s = await loadSite(req);
     if (!s) return notFound(res);
     const b = req.body;
-    const to = `/k/${s.slug}/apply`;
+    const to = `${s.base}/apply`;
     if (b.website2) return res.redirect(to + '?sent=1');
     const name = clean(b.name, 100), phone = b.phone ? normPhone(b.phone) : null, email = clean(b.email, 200);
     let err = !s.apply_open ? 'Питомник сейчас не принимает заявки'
@@ -362,3 +403,4 @@ module.exports = function siteRoutes(app, h) {
 };
 
 module.exports.slugify = slugify;
+module.exports.subdomainRouter = subdomainRouter;

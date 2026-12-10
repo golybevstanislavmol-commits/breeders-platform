@@ -17,13 +17,14 @@ const { notifyManagers } = require('./notify');
 const app = express();
 const PROD = process.env.NODE_ENV === 'production';
 app.set('trust proxy', 1);
+app.use(require('./site').subdomainRouter);
 app.use(express.urlencoded({ extended: false }));
 app.use(express.static(path.join(__dirname, '..', 'public')));
 app.use(session({
   store: new PgSession({ pool, createTableIfMissing: true }),
   secret: process.env.SESSION_SECRET || 'dev-secret-change-me',
   resave: false, saveUninitialized: false,
-  cookie: { maxAge: 30 * 864e5, httpOnly: true, sameSite: 'lax', secure: PROD },
+  cookie: { maxAge: 30 * 864e5, httpOnly: true, sameSite: 'lax', secure: PROD, domain: process.env.COOKIE_DOMAIN || undefined },
 }));
 
 // --- helpers -------------------------------------------------------------

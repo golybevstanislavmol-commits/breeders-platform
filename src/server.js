@@ -159,17 +159,19 @@ app.get('/app/profile', auth, (req, res) => page(req, res, 'Профиль', V.p
 app.post('/app/profile', auth, wrap(async (req, res) => {
   const b = req.body;
   const name = clean(b.name, 100);
-  if (!name) {
-    flash(req, 'error', 'Укажите имя');
+  const email = clean(b.email, 200);
+  const bad = !name ? 'Укажите имя' : email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) ? 'Проверьте адрес почты' : null;
+  if (bad) {
+    flash(req, 'error', bad);
     return page(req, res, 'Профиль', V.profilePage({ user: req.user, values: { ...b, phone: req.user.phone } }));
   }
   const followers = toInt(b.followers);
   await pool.query(
     `UPDATE users SET name=$2, city=$3, kennel=$4, breeds=$5, address=$6,
-       social_tg=$7, social_vk=$8, social_inst=$9, social_other=$10, followers=$11 WHERE id=$1`,
+       social_tg=$7, social_vk=$8, social_inst=$9, social_other=$10, followers=$11, email=$12 WHERE id=$1`,
     [req.user.id, name, clean(b.city, 100), clean(b.kennel, 150), clean(b.breeds, 200), clean(b.address, 500),
      clean(b.social_tg), clean(b.social_vk), clean(b.social_inst), clean(b.social_other),
-     followers != null && followers >= 0 ? followers : null]);
+     followers != null && followers >= 0 ? followers : null, email ? email.toLowerCase() : null]);
   flash(req, 'ok', 'Профиль сохранён');
   res.redirect('/app/profile');
 }));
@@ -522,7 +524,7 @@ function csv(res, name, rows) {
   res.send('﻿' + body);
 }
 app.get('/admin/export/users.csv', admin, wrap(async (req, res) => csv(res, 'users.csv', (await pool.query(
-  `SELECT u.id, u.name, u.phone, u.city, u.kennel, u.breeds, u.social_tg, u.social_vk, u.social_inst, u.social_other, u.followers,
+  `SELECT u.id, u.name, u.phone, u.email, u.city, u.kennel, u.breeds, u.social_tg, u.social_vk, u.social_inst, u.social_other, u.followers,
      u.source, u.referred_by, u.created_at, (SELECT COALESCE(sum(amount),0) FROM points p WHERE p.user_id=u.id)::int AS balance
    FROM users u ORDER BY u.id`)).rows)));
 app.get('/admin/export/orders.csv', admin, wrap(async (req, res) => csv(res, 'orders.csv', (await pool.query(

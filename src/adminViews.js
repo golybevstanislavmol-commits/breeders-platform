@@ -91,7 +91,7 @@ function user({ u, balance, history, counts }) {
   const soc = [['Telegram', u.social_tg], ['VK', u.social_vk], ['Instagram', u.social_inst], ['Другое', u.social_other]].filter(s => s[1]);
   return html`${tabs('users', counts)}<h1>${u.name}</h1>
   <div class="grid2"><div>
-    <p>${u.phone} · ${u.city || 'город не указан'}<br>Питомник: ${u.kennel || '—'} · Породы: ${u.breeds || '—'}<br>
+    <p>${u.phone}${u.email ? html` · <a href="mailto:${u.email}">${u.email}</a>` : ''} · ${u.city || 'город не указан'}<br>Питомник: ${u.kennel || '—'} · Породы: ${u.breeds || '—'}<br>
     Подписчиков: ${u.followers || '—'} · Источник: ${u.source || '—'} · С ${date(u.created_at)}</p>
     ${soc.length ? html`<p>${soc.map(([n, l]) => html`${n}: ${l}<br>`)}</p>` : ''}
     <p>Реферальный код: ${u.referral_code}</p>

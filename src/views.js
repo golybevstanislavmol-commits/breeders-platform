@@ -203,6 +203,7 @@ function profilePage({ user, values }) {
       <h2 class="h3">Данные заводчика</h2>
       ${f('name', 'Имя и фамилия*', { attrs: 'required maxlength="100"' })}
       <label>Телефон<input value="${user.phone}" disabled><span class="muted small">Чтобы сменить номер, напишите менеджеру клуба.</span></label>
+      ${f('email', 'Электронная почта', { attrs: 'type="email" maxlength="200" autocomplete="email" placeholder="name@example.ru"' })}
       ${f('city', 'Город')}
       ${f('kennel', 'Название питомника')}
       ${f('breeds', 'Породы (через запятую)')}

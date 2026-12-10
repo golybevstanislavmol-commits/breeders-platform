@@ -99,7 +99,7 @@ function landing() {
       ${PAW('paw paw-1', '#FFC400')}${PAW('paw paw-2', '#2E5BFF')}
       <div class="demo-card">
         <div class="demo-head"><b>Ваш питомник</b><span class="tag">Пример</span></div>
-        <div class="balance"><span>Баллов на балансе</span><b>970</b><span>= 970 ₽ скидки</span></div>
+        <div class="balance"><span>Баллов на балансе</span><b>470</b><span>= 470 ₽ скидки</span></div>
         <div class="lines">
           <div><span>Видеоотзыв принят</span><b class="plus">+${pts(RULES.reviewVideo)}</b></div>
           <div><span>Друг сделал первый заказ</span><b class="plus">+${pts(RULES.referrer)}</b></div>

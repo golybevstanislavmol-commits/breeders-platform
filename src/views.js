@@ -45,7 +45,7 @@ function layout({ title, user, flash, body, wide, path = '', bare }) {
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>${title ? title + ' — ' : ''}${BRAND}</title>
 ${FONTS}
-<link rel="stylesheet" href="/style.css?v=4">
+<link rel="stylesheet" href="/style.css?v=5">
 </head><body class="${user ? 'in-app' : 'public'}">
 ${header}
 ${bare ? html`${flash ? html`<div class="wrap"><div class="flash ${flash.type}">${flash.text}</div></div>` : ''}${body}` : html`
@@ -229,14 +229,35 @@ function dashboard({ user, balance, orders, litters, reviews, invited, recent, l
   </div>`;
 }
 
+// Для кого товар и в какую группу его поставить — по названию (подойдёт и для XML-выгрузки).
+function petOf(p) {
+  const n = (p.name || '').toLowerCase();
+  if (/кош|кот/.test(n)) return 'cat';
+  if (/соб|щен/.test(n)) return 'dog';
+  return '';
+}
+const GROUPS = [['Сухой корм', /сух/i], ['Влажный корм', /влажн|консерв|пауч/i], ['Лакомства', /лакомств/i]];
+function productGroups(products) {
+  const out = GROUPS.map(([t]) => [t, []]).concat([['Другое', []]]);
+  for (const p of products) {
+    const i = GROUPS.findIndex(([, re]) => re.test(p.name));
+    out[i < 0 ? out.length - 1 : i][1].push(p);
+  }
+  return out.filter(([, l]) => l.length);
+}
+
 function orderPage({ products, balance, orders }) {
   return html`<h1>Заказ</h1>
   <form method="post" action="/app/order" class="form wide-form" id="orderForm">
-    <table class="t"><tr><th>Товар</th><th>Фасовка</th><th>Цена</th><th>Кол-во</th></tr>
-    ${products.map(p => html`<tr><td><div class="prod">${p.image ? html`<img src="${p.image}" alt="" loading="lazy">` : ''}
+    <div class="seg" id="petFilter">
+      <button type="button" class="on" data-pet="">Все</button><button type="button" data-pet="dog">Собаки</button><button type="button" data-pet="cat">Кошки</button>
+    </div>
+    <table class="t order-t"><tr><th>Товар</th><th class="r">Фасовка</th><th class="r">Цена</th><th>Кол-во</th></tr>
+    ${productGroups(products).map(([title, list]) => html`<tr class="grp" data-grp="${title}"><td colspan="4">${title}</td></tr>
+    ${list.map(p => html`<tr data-pet="${petOf(p)}" data-grp="${title}"><td><div class="prod">${p.image ? html`<img src="${p.image}" alt="" loading="lazy">` : ''}
         <span>${p.url ? html`<a href="${p.url}" target="_blank" rel="noopener">${p.brand} ${p.name}</a>` : html`${p.brand} — ${p.name}`}${p.sku ? html`<br><span class="muted">Арт. ${p.sku}</span>` : ''}</span></div></td>
       <td class="r">${p.pack || ''}</td><td class="r">${rub(p.price)}</td>
-      <td><input type="number" min="0" max="999" name="qty_${p.id}" value="0" class="qty" data-price="${p.price}"></td></tr>`)}
+      <td><input type="number" min="0" max="999" name="qty_${p.id}" value="0" class="qty" data-price="${p.price}"></td></tr>`)}`)}
     </table>
     <p>Сумма: <b id="sum">0 ₽</b></p>
     <label>Списать баллов (на балансе ${pts(balance)})<input type="number" name="points" min="0" max="${balance}" value="0" id="pointsInput"></label>
@@ -252,7 +273,13 @@ function orderPage({ products, balance, orders }) {
   function upd(){var s=0;f.querySelectorAll('.qty').forEach(function(i){s+=(+i.value||0)*(+i.dataset.price);});
   var p=document.getElementById('pointsInput');var max=Math.min(bal,s);p.max=max;if(+p.value>max)p.value=max;
   document.getElementById('sum').textContent=fmt(s);document.getElementById('pay').textContent=fmt(s-(+p.value||0));}
-  f.addEventListener('input',upd);upd();})();
+  f.addEventListener('input',upd);upd();
+  var seg=document.getElementById('petFilter');
+  seg.addEventListener('click',function(e){var b=e.target.closest('button');if(!b)return;
+    seg.querySelectorAll('button').forEach(function(x){x.classList.toggle('on',x===b);});var pet=b.dataset.pet;
+    var shown={};f.querySelectorAll('tr[data-pet]').forEach(function(r){var v=!pet||!r.dataset.pet||r.dataset.pet===pet;r.hidden=!v;if(v)shown[r.dataset.grp]=1;});
+    f.querySelectorAll('tr.grp').forEach(function(r){r.hidden=!shown[r.dataset.grp];});});
+  })();
   </script>
   <h2>Мои заказы</h2>
   ${orders.length ? html`<table class="t"><tr><th>№</th><th>Дата</th><th>Состав</th><th>Сумма</th><th>Баллами</th><th>Статус</th></tr>

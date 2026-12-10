@@ -94,6 +94,7 @@ ALTER TABLE products ADD COLUMN IF NOT EXISTS external_id TEXT;
 ALTER TABLE products ADD COLUMN IF NOT EXISTS sku TEXT;
 ALTER TABLE products ADD COLUMN IF NOT EXISTS url TEXT;
 ALTER TABLE products ADD COLUMN IF NOT EXISTS image TEXT;
+ALTER TABLE products ADD COLUMN IF NOT EXISTS in_stock BOOLEAN NOT NULL DEFAULT true;
 CREATE UNIQUE INDEX IF NOT EXISTS products_external_idx ON products(external_id);
 CREATE INDEX IF NOT EXISTS points_user_idx ON points(user_id);
 CREATE UNIQUE INDEX IF NOT EXISTS points_once_idx ON points(user_id, reason, ref_type, ref_id)

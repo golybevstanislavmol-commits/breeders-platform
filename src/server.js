@@ -162,13 +162,13 @@ app.get('/app', auth, wrap(async (req, res) => {
 }));
 
 app.get('/app/order', auth, wrap(async (req, res) => {
-  const products = (await pool.query('SELECT * FROM products WHERE active ORDER BY sort, id')).rows;
+  const products = (await pool.query('SELECT * FROM products WHERE active AND in_stock ORDER BY sort, id')).rows;
   const orders = (await pool.query('SELECT * FROM orders WHERE user_id=$1 ORDER BY id DESC', [req.user.id])).rows;
   page(req, res, 'Заказ', V.orderPage({ products, orders, balance: await balance(pool, req.user.id) }));
 }));
 
 app.post('/app/order', auth, wrap(async (req, res) => {
-  const products = (await pool.query('SELECT * FROM products WHERE active')).rows;
+  const products = (await pool.query('SELECT * FROM products WHERE active AND in_stock')).rows;
   const items = [];
   for (const p of products) {
     const qty = Math.min(Math.max(toInt(req.body['qty_' + p.id]) || 0, 0), 999);
@@ -383,18 +383,18 @@ app.get('/admin/products', admin, wrap(async (req, res) => {
   adminPage(req, res, 'Каталог', A.products({ list, counts: await counts() }));
 }));
 function productFields(b) {
-  return [clean(b.brand, 60), clean(b.name, 200), clean(b.pack, 60), toInt(b.price), toInt(b.sort) || 0, !!b.active];
+  return [clean(b.brand, 60), clean(b.name, 200), clean(b.pack, 60), toInt(b.price), toInt(b.sort) || 0, !!b.active, !!b.in_stock];
 }
 app.post('/admin/products', admin, wrap(async (req, res) => {
   const f = productFields(req.body);
   if (!f[0] || !f[1] || !f[3]) flash(req, 'error', 'Заполните бренд, название и цену');
-  else await pool.query('INSERT INTO products (brand,name,pack,price,sort,active) VALUES ($1,$2,$3,$4,$5,$6)', f);
+  else await pool.query('INSERT INTO products (brand,name,pack,price,sort,active,in_stock) VALUES ($1,$2,$3,$4,$5,$6,$7)', f);
   res.redirect('/admin/products');
 }));
 app.post('/admin/products/:id', admin, wrap(async (req, res) => {
   const f = productFields(req.body);
   if (!f[0] || !f[1] || !f[3]) flash(req, 'error', 'Заполните бренд, название и цену');
-  else await pool.query('UPDATE products SET brand=$2,name=$3,pack=$4,price=$5,sort=$6,active=$7 WHERE id=$1', [toInt(req.params.id), ...f]);
+  else await pool.query('UPDATE products SET brand=$2,name=$3,pack=$4,price=$5,sort=$6,active=$7,in_stock=$8 WHERE id=$1', [toInt(req.params.id), ...f]);
   res.redirect('/admin/products');
 }));
 

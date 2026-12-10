@@ -112,17 +112,18 @@ function user({ u, balance, history, counts }) {
 
 function products({ list, counts }) {
   return html`${tabs('products', counts)}<h1>Каталог</h1>
-  <table class="t"><tr><th>Бренд</th><th>Название</th><th>Фасовка</th><th>Цена, ₽</th><th>Порядок</th><th>Активен</th><th></th></tr>
+  <table class="t"><tr><th>Бренд</th><th>Название</th><th>Фасовка</th><th>Цена, ₽</th><th>Порядок</th><th>Активен</th><th>В наличии</th><th></th></tr>
   ${list.map(p => { const f = 'pf' + p.id; return html`<tr>
     <td><input form="${f}" name="brand" value="${p.brand}" required></td><td><input form="${f}" name="name" value="${p.name}" required></td>
     <td><input form="${f}" name="pack" value="${p.pack || ''}"></td><td><input form="${f}" name="price" type="number" min="1" value="${p.price}" required></td>
     <td><input form="${f}" name="sort" type="number" value="${p.sort}" class="short"></td>
     <td><input form="${f}" type="checkbox" name="active" ${p.active ? 'checked' : ''}></td>
+    <td><input form="${f}" type="checkbox" name="in_stock" ${p.in_stock ? 'checked' : ''}></td>
     <td><form id="${f}" method="post" action="/admin/products/${p.id}"><button class="btn small">Сохранить</button></form></td></tr>`; })}
   <tr>
     <td><input form="pnew" name="brand" placeholder="Бренд" required></td><td><input form="pnew" name="name" placeholder="Название" required></td>
     <td><input form="pnew" name="pack" placeholder="15 кг"></td><td><input form="pnew" name="price" type="number" min="1" required></td>
-    <td><input form="pnew" name="sort" type="number" value="0" class="short"></td><td><input form="pnew" type="checkbox" name="active" checked></td>
+    <td><input form="pnew" name="sort" type="number" value="0" class="short"></td><td><input form="pnew" type="checkbox" name="active" checked></td><td><input form="pnew" type="checkbox" name="in_stock" checked></td>
     <td><form id="pnew" method="post" action="/admin/products"><button class="btn small">Добавить</button></form></td></tr>
   </table>`;
 }

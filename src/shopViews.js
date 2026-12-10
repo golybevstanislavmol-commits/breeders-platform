@@ -141,7 +141,6 @@ function productPage({ p, facets, related, cart }) {
         <li>${ICON.gift}<span>Вернём ${RULES.firstOrderPercent}% баллами с первого заказа и ${RULES.nextOrderPercent}% — со следующих</span></li>
         <li>${ICON.cart}<span>Оплачивайте баллами до 100% заказа: 1 балл = 1 ₽</span></li>
       </ul>
-      ${p.url ? html`<a class="ext" href="${p.url}" target="_blank" rel="noopener">Карточка товара на kotmatros.ru ↗</a>` : ''}
     </div>
   </div>
   <div class="p-details">

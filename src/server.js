@@ -302,7 +302,15 @@ app.post('/admin/reviews/:id', admin, wrap(async (req, res) => {
   const id = toInt(req.params.id);
   await inTx(async (db) => {
     const r = (await db.query('SELECT * FROM reviews WHERE id=$1 FOR UPDATE', [id])).rows[0];
-    if (!r || r.status !== 'pending') return;
+    if (!r) return;
+    if (req.body.action === 'reopen') {
+      // Отменить решение: вернуть отзыв на проверку и снять начисленные за него баллы.
+      if (r.status === 'pending') return;
+      await db.query(`DELETE FROM points WHERE reason='review' AND ref_type='review' AND ref_id=$1`, [id]);
+      await db.query(`UPDATE reviews SET status='pending', reject_reason=NULL, reviewed_at=NULL WHERE id=$1`, [id]);
+      return;
+    }
+    if (r.status !== 'pending') return;
     if (req.body.action === 'accept') {
       await db.query(`UPDATE reviews SET status='accepted', erid=$2, reviewed_at=now() WHERE id=$1`, [id, clean(req.body.erid, 100)]);
       await award(db, {

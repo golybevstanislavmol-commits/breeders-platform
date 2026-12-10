@@ -53,7 +53,11 @@ function reviews({ list, counts, status }) {
       <form method="post" action="/admin/reviews/${r.id}" class="mini">
         <input name="reason" placeholder="Причина отказа" required>
         <button name="action" value="reject" class="btn small ghost">Отклонить</button>
-      </form>` : ''}</td></tr>`)}
+      </form>` : html`
+      <form method="post" action="/admin/reviews/${r.id}" class="mini"
+        onsubmit="return confirm('${r.status === 'accepted' ? 'Вернуть отзыв на проверку? Начисленные за него баллы будут сняты.' : 'Вернуть отзыв на проверку?'}')">
+        <button name="action" value="reopen" class="btn small ghost">Вернуть на проверку</button>
+      </form>`}</td></tr>`)}
   </table>${list.length ? '' : html`<p class="muted">Нет отзывов.</p>`}`;
 }
 

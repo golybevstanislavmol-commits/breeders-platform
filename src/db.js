@@ -95,6 +95,19 @@ ALTER TABLE products ADD COLUMN IF NOT EXISTS sku TEXT;
 ALTER TABLE products ADD COLUMN IF NOT EXISTS url TEXT;
 ALTER TABLE products ADD COLUMN IF NOT EXISTS image TEXT;
 ALTER TABLE products ADD COLUMN IF NOT EXISTS in_stock BOOLEAN NOT NULL DEFAULT true;
+ALTER TABLE products ADD COLUMN IF NOT EXISTS description TEXT;
+ALTER TABLE products ADD COLUMN IF NOT EXISTS features JSONB NOT NULL DEFAULT '[]';
+ALTER TABLE products ADD COLUMN IF NOT EXISTS images JSONB NOT NULL DEFAULT '[]';
+ALTER TABLE products ADD COLUMN IF NOT EXISTS pet TEXT;
+ALTER TABLE products ADD COLUMN IF NOT EXISTS category TEXT;
+
+CREATE TABLE IF NOT EXISTS cart_items (
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  product_id INTEGER NOT NULL REFERENCES products(id) ON DELETE CASCADE,
+  qty INTEGER NOT NULL CHECK (qty > 0 AND qty <= 999),
+  added_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  PRIMARY KEY (user_id, product_id)
+);
 CREATE UNIQUE INDEX IF NOT EXISTS products_external_idx ON products(external_id);
 CREATE INDEX IF NOT EXISTS points_user_idx ON points(user_id);
 CREATE UNIQUE INDEX IF NOT EXISTS points_once_idx ON points(user_id, reason, ref_type, ref_id)
@@ -104,16 +117,22 @@ CREATE UNIQUE INDEX IF NOT EXISTS points_once_ref_order_idx ON points(user_id, r
 `;
 
 // Тестовый каталог (товары KLATZ! с kotmatros.ru) — до подключения XML-выгрузки.
-// Добавляем только новые товары: правки цен в админке не затираются.
+// Новые товары добавляются; у существующих обновляются описание, фото и характеристики,
+// а цена, название и видимость, заданные в админке, не трогаются.
 async function seedTestCatalog() {
+  const { petOf, categoryOf } = require('./catalog');
   const list = require('../data/test-catalog.json');
   for (const [i, p] of list.entries()) {
     await pool.query(
-      `INSERT INTO products (external_id, sku, brand, name, pack, price, url, image, sort)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) ON CONFLICT (external_id) DO NOTHING`,
-      [p.external_id, p.sku, p.brand, p.name, p.pack, p.price, p.url, p.image, 10 + i]);
+      `INSERT INTO products (external_id, sku, brand, name, pack, price, url, image, sort, description, features, images, pet, category)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)
+       ON CONFLICT (external_id) DO UPDATE SET sku=EXCLUDED.sku, url=EXCLUDED.url, image=EXCLUDED.image,
+         description=EXCLUDED.description, features=EXCLUDED.features, images=EXCLUDED.images,
+         pet=EXCLUDED.pet, category=EXCLUDED.category`,
+      [p.external_id, p.sku, p.brand, p.name, p.pack, p.price, p.url, p.image, 10 + i,
+       p.description || null, JSON.stringify(p.features || []), JSON.stringify(p.images || []), petOf(p), categoryOf(p)]);
   }
-  // Старые товары-заглушки больше не показываем в заказе.
+  // Старые товары-заглушки больше не показываем.
   await pool.query(`UPDATE products SET active=false WHERE external_id IS NULL AND name LIKE '%(пример)'`);
 }
 

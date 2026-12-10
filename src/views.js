@@ -22,7 +22,7 @@ const ICON = {
 };
 const FONTS = raw('<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link href="https://fonts.googleapis.com/css2?family=Onest:wght@400;500;600;700&family=Unbounded:wght@700;800;900&display=swap" rel="stylesheet">');
 
-const NAV = [['/app', 'Кабинет'], ['/app/order', 'Заказ'], ['/app/litters', 'Помёты'], ['/app/reviews', 'Отзывы'], ['/app/invite', 'Пригласить'], ['/app/points', 'Баллы']];
+const NAV = [['/app', 'Кабинет'], ['/app/shop', 'Магазин'], ['/app/orders', 'Заказы'], ['/app/litters', 'Помёты'], ['/app/reviews', 'Отзывы'], ['/app/invite', 'Пригласить'], ['/app/points', 'Баллы']];
 
 function layout({ title, user, flash, body, wide, path = '', bare }) {
   const brand = html`<a href="${user ? '/app' : '/'}" class="brand">${LOGO}<span class="brand-name">КОТМАТРОС</span><span class="brand-sub">Клуб заводчиков</span></a>`;
@@ -30,10 +30,12 @@ function layout({ title, user, flash, body, wide, path = '', bare }) {
   <header class="app-top"><div class="wrap app-top-in">
     ${brand}
     <nav class="app-nav">
-      ${NAV.map(([href, label]) => html`<a href="${href}" class="${path === href ? 'on' : ''}">${label}</a>`)}
+      ${NAV.map(([href, label]) => html`<a href="${href}" class="${path === href || (href === '/app/shop' && path.startsWith('/app/product')) ? 'on' : ''}">${label}</a>`)}
       ${user.is_admin ? html`<a href="/admin" class="admin-link ${path.startsWith('/admin') ? 'on' : ''}">Админка</a>` : ''}
     </nav>
-    <div class="who"><span class="avatar">${initials(user.name)}</span><span class="who-name">${user.name}</span>
+    <div class="who">
+      <a href="/app/cart" class="cart-btn ${path === '/app/cart' ? 'on' : ''}" aria-label="Корзина">${ICON.cart}<span id="cartCount" class="cnt ${user.cart_count ? '' : 'hide'}">${user.cart_count || 0}</span></a>
+      <span class="avatar">${initials(user.name)}</span><span class="who-name">${user.name}</span>
       <form method="post" action="/logout" class="inline"><button class="link">Выйти</button></form></div>
   </div></header>` : html`
   <div class="wrap"><header class="pill-top">
@@ -45,7 +47,7 @@ function layout({ title, user, flash, body, wide, path = '', bare }) {
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>${title ? title + ' — ' : ''}${BRAND}</title>
 ${FONTS}
-<link rel="stylesheet" href="/style.css?v=5">
+<link rel="stylesheet" href="/style.css?v=7">
 </head><body class="${user ? 'in-app' : 'public'}">
 ${header}
 ${bare ? html`${flash ? html`<div class="wrap"><div class="flash ${flash.type}">${flash.text}</div></div>` : ''}${body}` : html`
@@ -57,6 +59,7 @@ ${body}
   <div class="foot-brand">${LOGO}<b>КОТМАТРОС</b><span>· Клуб заводчиков</span></div>
   <div class="foot-links"><a href="/rules">Правила программы</a></div>
 </footer>
+${user ? html`<script src="/shop.js?v=2" defer></script>` : ''}
 </body></html>`;
 }
 
@@ -197,11 +200,11 @@ function dashboard({ user, balance, orders, litters, reviews, invited, recent, l
   return html`
   <div class="page-head">
     <div><h1 class="h1">Здравствуйте, ${user.name.split(' ')[0]}</h1>${sub ? html`<p class="sub">${sub}</p>` : ''}</div>
-    <a href="/app/order" class="btn-cta">Сделать заказ <span aria-hidden="true">→</span></a>
+    <a href="/app/shop" class="btn-cta">В магазин <span aria-hidden="true">→</span></a>
   </div>
   <div class="stat-row">
     <a class="bal-card" href="/app/points"><span>Баллов на балансе</span><b>${pts(balance)}</b><span>1 балл = 1 ₽ · баллы не сгорают</span></a>
-    <a class="stat-card" href="/app/order"><b>${orders}</b><span>${plural(orders, 'заказ', 'заказа', 'заказов')}</span></a>
+    <a class="stat-card" href="/app/orders"><b>${orders}</b><span>${plural(orders, 'заказ', 'заказа', 'заказов')}</span></a>
     <a class="stat-card" href="/app/litters"><b>${litters}</b><span>${plural(litters, 'помёт', 'помёта', 'помётов')}</span></a>
     <a class="stat-card" href="/app/reviews"><b>${reviews}</b><span>${plural(reviews, 'отзыв', 'отзыва', 'отзывов')}</span></a>
     <a class="stat-card" href="/app/invite"><b>${invited}</b><span>${plural(invited, 'приглашённый', 'приглашённых', 'приглашённых')}</span></a>
@@ -213,10 +216,10 @@ function dashboard({ user, balance, orders, litters, reviews, invited, recent, l
   </div>
   <div class="dash-row">
     <div class="panel grow">
-      <div class="panel-head"><h2 class="h3">Последние заказы</h2><a href="/app/order">Все заказы →</a></div>
+      <div class="panel-head"><h2 class="h3">Последние заказы</h2><a href="/app/orders">Все заказы →</a></div>
       ${recent.length ? html`<div class="scroll"><table class="t plain"><thead><tr><th>№</th><th>Состав</th><th class="r">Сумма</th><th>Статус</th></tr></thead><tbody>
         ${recent.map(o => html`<tr><td><b>${o.id}</b></td><td>${o.items.map(i => html`${i.name} × ${i.qty}<br>`)}</td><td class="r"><b>${rub(o.total)}</b></td><td>${badge(o.status, ORDER_STATUS)}</td></tr>`)}
-      </tbody></table></div>` : html`<p class="muted">Заказов пока нет. <a href="/app/order">Сделать первый заказ →</a></p>`}
+      </tbody></table></div>` : html`<p class="muted">Заказов пока нет. <a href="/app/shop">Сделать первый заказ →</a></p>`}
     </div>
     <div class="dark-panel">
       <h2 class="h3">Пригласите коллегу</h2>
@@ -227,66 +230,6 @@ function dashboard({ user, balance, orders, litters, reviews, invited, recent, l
       </div>
     </div>
   </div>`;
-}
-
-// Для кого товар и в какую группу его поставить — по названию (подойдёт и для XML-выгрузки).
-function petOf(p) {
-  const n = (p.name || '').toLowerCase();
-  if (/кош|кот/.test(n)) return 'cat';
-  if (/соб|щен/.test(n)) return 'dog';
-  return '';
-}
-const GROUPS = [['Сухой корм', /сух/i], ['Влажный корм', /влажн|консерв|пауч/i], ['Лакомства', /лакомств/i]];
-function productGroups(products) {
-  const out = GROUPS.map(([t]) => [t, []]).concat([['Другое', []]]);
-  for (const p of products) {
-    const i = GROUPS.findIndex(([, re]) => re.test(p.name));
-    out[i < 0 ? out.length - 1 : i][1].push(p);
-  }
-  return out.filter(([, l]) => l.length);
-}
-
-function orderPage({ products, balance, orders }) {
-  return html`<h1>Заказ</h1>
-  <form method="post" action="/app/order" class="form wide-form" id="orderForm">
-    <div class="seg" id="petFilter">
-      <button type="button" class="on" data-pet="">Все</button><button type="button" data-pet="dog">Собаки</button><button type="button" data-pet="cat">Кошки</button>
-    </div>
-    <table class="t order-t"><tr><th>Товар</th><th class="r">Фасовка</th><th class="r">Цена</th><th>Кол-во</th></tr>
-    ${productGroups(products).map(([title, list]) => html`<tr class="grp" data-grp="${title}"><td colspan="4">${title}</td></tr>
-    ${list.map(p => html`<tr data-pet="${petOf(p)}" data-grp="${title}"><td><div class="prod">${p.image ? html`<img src="${p.image}" alt="" loading="lazy">` : ''}
-        <span>${p.url ? html`<a href="${p.url}" target="_blank" rel="noopener">${p.brand} ${p.name}</a>` : html`${p.brand} — ${p.name}`}${p.sku ? html`<br><span class="muted">Арт. ${p.sku}</span>` : ''}</span></div></td>
-      <td class="r">${p.pack || ''}</td><td class="r">${rub(p.price)}</td>
-      <td><input type="number" min="0" max="999" name="qty_${p.id}" value="0" class="qty" data-price="${p.price}"></td></tr>`)}`)}
-    </table>
-    <p>Сумма: <b id="sum">0 ₽</b></p>
-    <label>Списать баллов (на балансе ${pts(balance)})<input type="number" name="points" min="0" max="${balance}" value="0" id="pointsInput"></label>
-    <p>К оплате: <b id="pay">0 ₽</b></p>
-    <label>Адрес доставки*<textarea name="address" required rows="2"></textarea></label>
-    <label>Комментарий<textarea name="comment" rows="2"></textarea></label>
-    <button class="btn">Отправить заявку</button>
-    <p class="muted">Менеджер подтвердит состав, доставку и сумму. Баллы резервируются сразу и вернутся, если заказ отменят.</p>
-  </form>
-  <script>
-  (function(){var f=document.getElementById('orderForm'),bal=${raw(Number(balance))};
-  function fmt(n){return new Intl.NumberFormat('ru-RU').format(n)+' ₽';}
-  function upd(){var s=0;f.querySelectorAll('.qty').forEach(function(i){s+=(+i.value||0)*(+i.dataset.price);});
-  var p=document.getElementById('pointsInput');var max=Math.min(bal,s);p.max=max;if(+p.value>max)p.value=max;
-  document.getElementById('sum').textContent=fmt(s);document.getElementById('pay').textContent=fmt(s-(+p.value||0));}
-  f.addEventListener('input',upd);upd();
-  var seg=document.getElementById('petFilter');
-  seg.addEventListener('click',function(e){var b=e.target.closest('button');if(!b)return;
-    seg.querySelectorAll('button').forEach(function(x){x.classList.toggle('on',x===b);});var pet=b.dataset.pet;
-    var shown={};f.querySelectorAll('tr[data-pet]').forEach(function(r){var v=!pet||!r.dataset.pet||r.dataset.pet===pet;r.hidden=!v;if(v)shown[r.dataset.grp]=1;});
-    f.querySelectorAll('tr.grp').forEach(function(r){r.hidden=!shown[r.dataset.grp];});});
-  })();
-  </script>
-  <h2>Мои заказы</h2>
-  ${orders.length ? html`<table class="t"><tr><th>№</th><th>Дата</th><th>Состав</th><th>Сумма</th><th>Баллами</th><th>Статус</th></tr>
-  ${orders.map(o => html`<tr><td>${o.id}</td><td>${date(o.created_at)}</td>
-    <td>${o.items.map(i => html`${i.name} × ${i.qty}<br>`)}${o.manager_note ? html`<span class="muted">${o.manager_note}</span>` : ''}</td>
-    <td>${rub(o.total)}</td><td>${pts(o.points_used)}</td><td>${badge(o.status, ORDER_STATUS)}</td></tr>`)}
-  </table>` : html`<p class="muted">Заказов пока нет.</p>`}`;
 }
 
 function littersPage({ litters, user }) {
@@ -354,6 +297,6 @@ function pointsPage({ balance, history }) {
 }
 
 module.exports = {
-  layout, landing, rulesPage, authForm, dashboard, orderPage, littersPage, reviewsPage, invitePage, pointsPage,
-  badge, ORDER_STATUS, REVIEW_STATUS, LITTER_STATUS, BRAND,
+  layout, landing, rulesPage, authForm, dashboard, littersPage, reviewsPage, invitePage, pointsPage,
+  badge, ORDER_STATUS, REVIEW_STATUS, LITTER_STATUS, BRAND, ICON, plural,
 };

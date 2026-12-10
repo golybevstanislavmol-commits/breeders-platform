@@ -9,6 +9,8 @@ const QRCode = require('qrcode');
 const { pool, migrate } = require('./db');
 const { RULES, balance, award, onOrderDelivered } = require('./points');
 const V = require('./views');
+const S = require('./shopViews');
+const C = require('./catalog');
 const A = require('./adminViews');
 const { notifyManagers } = require('./notify');
 
@@ -56,6 +58,8 @@ app.use(wrap(async (req, res, next) => {
     const { rows } = await pool.query('SELECT * FROM users WHERE id=$1', [req.session.uid]);
     req.user = rows[0];
     if (!req.user) delete req.session.uid;
+    else req.user.cart_count = (await pool.query(
+      'SELECT COALESCE(sum(qty),0)::int AS n FROM cart_items WHERE user_id=$1', [req.user.id])).rows[0].n;
   }
   next();
 }));
@@ -161,22 +165,87 @@ app.get('/app', auth, wrap(async (req, res) => {
   }));
 }));
 
-app.get('/app/order', auth, wrap(async (req, res) => {
-  const products = (await pool.query('SELECT * FROM products WHERE active AND in_stock ORDER BY sort, id')).rows;
-  const orders = (await pool.query('SELECT * FROM orders WHERE user_id=$1 ORDER BY id DESC', [req.user.id])).rows;
-  page(req, res, 'Заказ', V.orderPage({ products, orders, balance: await balance(pool, req.user.id) }));
+// --- Магазин --------------------------------------------------------------
+const SOLD_SQL = `SELECT (i->>'product_id')::int AS id, sum((i->>'qty')::int)::int AS n
+  FROM orders o, jsonb_array_elements(o.items) i WHERE o.status <> 'cancelled' GROUP BY 1`;
+
+async function shopProducts() {
+  const [products, sold] = await Promise.all([
+    pool.query('SELECT * FROM products WHERE active AND in_stock ORDER BY sort, id'),
+    pool.query(SOLD_SQL),
+  ]);
+  const n = new Map(sold.rows.map(r => [r.id, r.n]));
+  return products.rows.map(p => ({ ...p, sold: n.get(p.id) || 0 }));
+}
+async function cartMap(userId) {
+  const { rows } = await pool.query('SELECT product_id, qty FROM cart_items WHERE user_id=$1', [userId]);
+  return new Map(rows.map(r => [r.product_id, r.qty]));
+}
+
+app.get('/app/shop', auth, wrap(async (req, res) => {
+  const f = C.parseFilters(req.query);
+  const { list, facets } = C.filterProducts(await shopProducts(), f);
+  page(req, res, 'Магазин', S.shopPage({ list, facets, f, cart: await cartMap(req.user.id) }), { wide: true });
 }));
 
-app.post('/app/order', auth, wrap(async (req, res) => {
-  const products = (await pool.query('SELECT * FROM products WHERE active AND in_stock')).rows;
-  const items = [];
-  for (const p of products) {
-    const qty = Math.min(Math.max(toInt(req.body['qty_' + p.id]) || 0, 0), 999);
-    if (qty) items.push({ product_id: p.id, name: `${p.brand} — ${p.name}${p.pack ? ' (' + p.pack + ')' : ''}`, qty, price: p.price });
+app.get('/app/product/:id', auth, wrap(async (req, res) => {
+  const all = await shopProducts();
+  const p = all.find(x => x.id === toInt(req.params.id));
+  if (!p) return res.status(404).send(String(V.layout({ title: 'Товар не найден', user: req.user,
+    body: S.notFound(), path: '/app/shop' })));
+  const fp = C.facetsOf(p);
+  const related = all.filter(x => x.id !== p.id && C.facetsOf(x).pet === fp.pet)
+    .sort((a, b) => (C.facetsOf(b).category === fp.category) - (C.facetsOf(a).category === fp.category) || b.sold - a.sold)
+    .slice(0, 4);
+  page(req, res, `${p.brand} ${p.name}`, S.productPage({ p, facets: fp, related, cart: await cartMap(req.user.id) }), { wide: true });
+}));
+
+// Добавить в корзину (qty прибавляется) или задать количество (set=1). Отвечает JSON на fetch-запрос.
+app.post('/app/cart', auth, wrap(async (req, res) => {
+  const pid = toInt(req.body.product_id);
+  const qty = Math.min(Math.max(toInt(req.body.qty) || 0, 0), 999);
+  const ok = pid && (await pool.query('SELECT 1 FROM products WHERE id=$1 AND active AND in_stock', [pid])).rowCount;
+  if (ok) {
+    if (req.body.set) {
+      if (qty) await pool.query(`INSERT INTO cart_items (user_id, product_id, qty) VALUES ($1,$2,$3)
+        ON CONFLICT (user_id, product_id) DO UPDATE SET qty=EXCLUDED.qty`, [req.user.id, pid, qty]);
+      else await pool.query('DELETE FROM cart_items WHERE user_id=$1 AND product_id=$2', [req.user.id, pid]);
+    } else if (qty) {
+      await pool.query(`INSERT INTO cart_items (user_id, product_id, qty) VALUES ($1,$2,$3)
+        ON CONFLICT (user_id, product_id) DO UPDATE SET qty=LEAST(cart_items.qty + EXCLUDED.qty, 999)`, [req.user.id, pid, qty]);
+    }
   }
+  if (req.get('Accept') === 'application/json') {
+    const c = await cartMap(req.user.id);
+    return res.json({ ok: !!ok, qty: c.get(pid) || 0, count: [...c.values()].reduce((a, b) => a + b, 0) });
+  }
+  if (!ok) flash(req, 'error', 'Товар недоступен');
+  let back = '/app/cart';
+  try { const u = new URL(req.get('Referer')); if (u.host === req.get('host')) back = u.pathname + u.search; } catch { /* нет Referer */ }
+  res.redirect(back);
+}));
+
+app.get('/app/cart', auth, wrap(async (req, res) => {
+  const { rows } = await pool.query(
+    `SELECT p.*, c.qty FROM cart_items c JOIN products p ON p.id=c.product_id
+     WHERE c.user_id=$1 AND p.active AND p.in_stock ORDER BY c.added_at, p.id`, [req.user.id]);
+  page(req, res, 'Корзина', S.cartPage({ items: rows, balance: await balance(pool, req.user.id), user: req.user }));
+}));
+
+app.get('/app/orders', auth, wrap(async (req, res) => {
+  const orders = (await pool.query('SELECT * FROM orders WHERE user_id=$1 ORDER BY id DESC', [req.user.id])).rows;
+  page(req, res, 'Мои заказы', S.ordersPage({ orders }));
+}));
+app.get('/app/order', auth, (req, res) => res.redirect('/app/shop'));
+
+app.post('/app/order', auth, wrap(async (req, res) => {
+  const { rows: cart } = await pool.query(
+    `SELECT p.*, c.qty FROM cart_items c JOIN products p ON p.id=c.product_id
+     WHERE c.user_id=$1 AND p.active AND p.in_stock ORDER BY c.added_at, p.id`, [req.user.id]);
+  const items = cart.map(p => ({ product_id: p.id, name: `${p.brand} — ${p.name}${p.pack ? ' (' + p.pack + ')' : ''}`, qty: p.qty, price: p.price }));
   const address = clean(req.body.address, 500);
-  if (!items.length) { flash(req, 'error', 'Выберите хотя бы один товар'); return res.redirect('/app/order'); }
-  if (!address) { flash(req, 'error', 'Укажите адрес доставки'); return res.redirect('/app/order'); }
+  if (!items.length) { flash(req, 'error', 'Корзина пуста'); return res.redirect('/app/cart'); }
+  if (!address) { flash(req, 'error', 'Укажите адрес доставки'); return res.redirect('/app/cart'); }
   const total = items.reduce((s, i) => s + i.qty * i.price, 0);
 
   const order = await inTx(async (db) => {
@@ -187,12 +256,13 @@ app.post('/app/order', auth, wrap(async (req, res) => {
       `INSERT INTO orders (user_id, items, address, comment, total, points_used) VALUES ($1,$2,$3,$4,$5,$6) RETURNING *`,
       [req.user.id, JSON.stringify(items), address, clean(req.body.comment, 1000), total, used]);
     if (used) await award(db, { userId: req.user.id, amount: -used, reason: 'redeem', refType: 'order', refId: rows[0].id, comment: `Заказ №${rows[0].id}` });
+    await db.query('DELETE FROM cart_items WHERE user_id=$1', [req.user.id]);
     return rows[0];
   });
   notifyManagers(`Новый заказ №${order.id} от ${req.user.name} (${req.user.phone}), ${req.user.city || ''}\n` +
     items.map(i => `${i.name} × ${i.qty}`).join('\n') + `\nСумма ${total} ₽, баллами ${order.points_used}`);
   flash(req, 'ok', `Заявка №${order.id} отправлена. Менеджер свяжется с вами для подтверждения.`);
-  res.redirect('/app/order');
+  res.redirect('/app/orders');
 }));
 
 app.get('/app/litters', auth, wrap(async (req, res) => {

@@ -457,3 +457,11 @@ input:focus, textarea:focus, select:focus { border-color:var(--blue); box-shadow
   .hero::before { display:none; }
 }
 .app-nav a.admin-link { color:var(--coral); } .app-nav a.admin-link.on { background:var(--coral); color:#fff; }
+/* волны: мягкие края вместо обреза */
+.waves-w::after, .dark-panel::after { top:36%; height:40%;
+  -webkit-mask-image:linear-gradient(transparent, #000 30%, #000 70%, transparent); mask-image:linear-gradient(transparent, #000 30%, #000 70%, transparent); }
+.hero::before {
+  -webkit-mask-image:linear-gradient(to right, transparent, #000 45%), linear-gradient(#000 55%, transparent);
+  -webkit-mask-composite:source-in;
+  mask-image:linear-gradient(to right, transparent, #000 45%), linear-gradient(#000 55%, transparent);
+  mask-composite:intersect; }

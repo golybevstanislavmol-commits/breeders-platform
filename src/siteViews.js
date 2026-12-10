@@ -401,7 +401,6 @@ function contacts(s) {
   const ig = s.social_inst && (/^https?:/.test(s.social_inst) ? s.social_inst : `https://instagram.com/${s.social_inst}`);
   const list = [
     s.phone && html`<a href="tel:${s.phone}"><span>Телефон</span>${s.phone}</a>`,
-    s.email && html`<a href="mailto:${s.email}"><span>Почта</span>${s.email}</a>`,
     vk && html`<a href="${vk}" target="_blank" rel="noopener"><span>ВКонтакте</span>${s.social_vk}</a>`,
     ig && html`<a href="${ig}" target="_blank" rel="noopener"><span>Instagram</span>${s.social_inst}</a>`,
     s.website && html`<a href="${s.website}" target="_blank" rel="noopener"><span>Сайт</span>${s.website.replace(/^https?:\/\//, '')}</a>`,

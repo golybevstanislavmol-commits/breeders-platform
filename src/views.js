@@ -109,7 +109,7 @@ function landing() {
   </section>
 
   <section class="wrap section" id="how">
-    <div class="section-head">${eyebrow('Как это работает')}<h2 class="h2">Четыре действия — и баллы капают сами</h2></div>
+    <div class="section-head">${eyebrow('Как это работает')}<h2 class="h2">Четыре действия — и баллы на вашем счёте</h2></div>
     <div class="grid4">
       <div class="tile"><div class="ic">${ICON.cart}</div><h3>Заказывайте</h3><p>Товары по специальным ценам. Оставили заявку — менеджер подтвердит и отправит.</p></div>
       <div class="tile"><div class="ic">${ICON.gift}</div><h3>Регистрируйте помёты</h3><p>Каждому щенку — стартовый набор в подарок. Он приедет с ближайшим заказом.</p></div>

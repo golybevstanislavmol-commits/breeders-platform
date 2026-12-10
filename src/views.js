@@ -9,6 +9,9 @@ const ORDER_STATUS = {
 const REVIEW_STATUS = { pending: 'На проверке', accepted: 'Принят', rejected: 'Отклонён' };
 const LITTER_STATUS = { pending: 'На проверке', confirmed: 'Подтверждён', rejected: 'Отклонён' };
 const NETWORKS = ['Telegram', 'VK', 'Instagram', 'YouTube', 'Дзен', 'Другое'];
+// Сноска для упоминаний продуктов Meta (обязательна в РФ).
+const META_NOTE = '* Instagram принадлежит компании Meta Platforms Inc., признанной экстремистской организацией и запрещённой в России.';
+const netLabel = (n) => n === 'Instagram' ? 'Instagram*' : n;
 
 const badge = (status, labels) => html`<span class="badge b-${status}">${labels[status] || status}</span>`;
 
@@ -46,7 +49,7 @@ function layout({ title, user, flash, body, wide, path = '', bare }) {
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>${title ? title + ' — ' : ''}${BRAND}</title>
 ${FONTS}
-<link rel="stylesheet" href="/style.css?v=13">
+<link rel="stylesheet" href="/style.css?v=14">
 </head><body class="${user ? 'in-app' : 'public'}">
 ${header}
 ${bare ? html`${flash ? html`<div class="wrap"><div class="flash ${flash.type}">${flash.text}</div></div>` : ''}${body}` : html`
@@ -57,6 +60,7 @@ ${body}
 <footer class="wrap foot">
   <div class="foot-brand"><img src="/brand/logo.svg" alt="КОТМАТРОС" class="logo-i" width="120" height="35"><span class="lbl small">Клуб заводчиков</span></div>
   <div class="foot-links"><a href="/rules">Правила программы</a></div>
+  <p class="foot-note">${META_NOTE}</p>
 </footer>
 ${user ? html`<script src="/shop.js?v=5" defer></script>` : ''}
 </body></html>`;
@@ -214,7 +218,7 @@ function profilePage({ user, values }) {
       <div class="two">
         ${f('social_tg', 'Telegram')}
         ${f('social_vk', 'ВКонтакте')}
-        ${f('social_inst', 'Instagram')}
+        ${f('social_inst', 'Instagram*')}
         ${f('social_other', 'Другое (сайт, YouTube…)')}
       </div>
       ${f('followers', 'Подписчиков всего', { attrs: 'type="number" min="0"' })}
@@ -293,14 +297,14 @@ function reviewsPage({ reviews, products }) {
   </div>
   <form method="post" action="/app/reviews" class="form">
     <label>Ссылка на публикацию*<input name="url" type="url" required placeholder="https://"></label>
-    <label>Соцсеть<select name="network">${NETWORKS.map(n => html`<option>${n}</option>`)}</select></label>
+    <label>Соцсеть<select name="network">${NETWORKS.map(n => html`<option value="${n}">${netLabel(n)}</option>`)}</select></label>
     <label>Товар<select name="product_id"><option value="">—</option>${products.map(p => html`<option value="${p.id}">${p.brand} — ${p.name}</option>`)}</select></label>
     <label>Формат<select name="kind"><option value="video">Видео</option><option value="text">Текст или фото</option></select></label>
     <button class="btn">Отправить на проверку</button>
   </form>
   <h2>Мои отзывы</h2>
   ${reviews.length ? html`<table class="t"><tr><th>Дата</th><th>Ссылка</th><th>Формат</th><th>erid</th><th>Статус</th></tr>
-  ${reviews.map(r => html`<tr><td>${date(r.created_at)}</td><td><a href="${r.url}" target="_blank" rel="noopener">${r.network}</a></td>
+  ${reviews.map(r => html`<tr><td>${date(r.created_at)}</td><td><a href="${r.url}" target="_blank" rel="noopener">${netLabel(r.network)}</a></td>
    <td>${r.kind === 'video' ? 'Видео' : 'Текст/фото'}</td><td>${r.erid || '—'}</td>
    <td>${badge(r.status, REVIEW_STATUS)}${r.reject_reason ? html`<br><span class="muted">${r.reject_reason}</span>` : ''}</td></tr>`)}
   </table>` : html`<p class="muted">Отзывов пока нет.</p>`}`;
@@ -333,5 +337,5 @@ function pointsPage({ balance, history }) {
 
 module.exports = {
   layout, landing, rulesPage, authForm, dashboard, profilePage, littersPage, reviewsPage, invitePage, pointsPage,
-  badge, ORDER_STATUS, REVIEW_STATUS, LITTER_STATUS, BRAND, ICON, plural,
+  badge, ORDER_STATUS, REVIEW_STATUS, LITTER_STATUS, BRAND, ICON, plural, META_NOTE, netLabel,
 };

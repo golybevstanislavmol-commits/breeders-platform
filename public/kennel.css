@@ -164,3 +164,4 @@ h3 { font-size:20px; font-weight:700; }
 .k-cta .k-msg { margin:0 0 14px; }
 .k-cta .k-msg-b { padding:13px 22px 13px 16px; font-size:16px; }
 .k-apply .k-msg { margin-top:24px; }
+.k-note { flex-basis:100%; margin:0; font-size:11px; line-height:1.4; color:var(--muted); }

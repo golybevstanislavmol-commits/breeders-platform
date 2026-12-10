@@ -536,3 +536,4 @@ input:focus, textarea:focus, select:focus { border-color:var(--blue); box-shadow
   .site-grid, .site-intro, .site-grid .two, .gal-up .two { grid-template-columns:1fr; }
   .site-side { position:static; }
 }
+.foot-note { flex-basis:100%; margin:6px 0 0; font-size:11px; line-height:1.4; color:var(--muted); }

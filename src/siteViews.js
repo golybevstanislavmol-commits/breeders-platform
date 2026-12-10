@@ -135,10 +135,11 @@ function settingsPage({ site: s, stats, colors, base }) {
         <div class="two">
           <label>Телефон для звонков<input name="phone" value="${s.phone || ''}" placeholder="+7 900 000-00-00"></label>
           <label>ВКонтакте<input name="social_vk" value="${s.social_vk || ''}" placeholder="ссылка или id"></label>
-          <label>Instagram<input name="social_inst" value="${s.social_inst || ''}"></label>
+          <label>Instagram*<input name="social_inst" value="${s.social_inst || ''}"></label>
           <label>Свой сайт<input name="website" value="${s.website || ''}" placeholder="https://"></label>
         </div>
-        <p class="muted small">Пустые поля на сайте не показываются.</p>
+        <p class="muted small">Пустые поля на сайте не показываются. Если укажете Instagram, внизу сайта автоматически появится обязательная сноска о Meta.</p>
+        <p class="muted small">* Instagram принадлежит компании Meta Platforms Inc., признанной экстремистской организацией и запрещённой в России.</p>
 
         <h2 class="h3">Заявки</h2>
         <label class="check"><input type="checkbox" name="apply_open" value="1" ${s.apply_open ? 'checked' : ''}> <span>Принимать заявки через сайт</span></label>
@@ -322,7 +323,7 @@ ${ogImg ? html`<meta property="og:image" content="${ogImg}">` : ''}
 ${s.published ? '' : html`<meta name="robots" content="noindex">`}
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Montserrat:wght@500;600;700;800;900&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="/kennel.css?v=2">
+<link rel="stylesheet" href="/kennel.css?v=3">
 <style>:root{--k:${raw(/^#[0-9A-Fa-f]{6}$/.test(s.color) ? s.color : '#61CCF5')}}</style>
 </head><body>
 ${s.owner && !s.published ? html`<div class="k-draft">Черновик — сайт видите только вы. <a href="/app/site">Вернуться в кабинет</a></div>` : ''}
@@ -338,6 +339,7 @@ ${s.announcement ? html`<div class="k-announce">${s.announcement}</div>` : ''}
 <footer class="k-foot"><div class="k-wrap k-foot-in">
   <div><b>${s.title}</b>${s.city ? html` · ${s.city}` : ''}<br><span class="muted">© ${new Date().getFullYear()}</span></div>
   <a href="/" class="k-club">Сайт создан в Клубе заводчиков <img src="/brand/logo.svg" alt="КОТМАТРОС" width="96" height="28"></a>
+  ${s.social_inst ? html`<p class="k-note">* Instagram принадлежит компании Meta Platforms Inc., признанной экстремистской организацией и запрещённой в России.</p>` : ''}
 </div></footer>
 <div class="k-lb" id="lb" hidden><button class="k-lb-x" aria-label="Закрыть">✕</button><button class="k-lb-p" aria-label="Назад">‹</button><img alt=""><button class="k-lb-n" aria-label="Вперёд">›</button></div>
 <script src="/kennel.js?v=1" defer></script>
@@ -402,7 +404,7 @@ function contacts(s) {
   const list = [
     s.phone && html`<a href="tel:${s.phone}"><span>Телефон</span>${s.phone}</a>`,
     vk && html`<a href="${vk}" target="_blank" rel="noopener"><span>ВКонтакте</span>${s.social_vk}</a>`,
-    ig && html`<a href="${ig}" target="_blank" rel="noopener"><span>Instagram</span>${s.social_inst}</a>`,
+    ig && html`<a href="${ig}" target="_blank" rel="noopener"><span>Instagram*</span>${s.social_inst}</a>`,
     s.website && html`<a href="${s.website}" target="_blank" rel="noopener"><span>Сайт</span>${s.website.replace(/^https?:\/\//, '')}</a>`,
   ].filter(Boolean);
   const msg = msgButtons(s, `Здравствуйте! Пишу с сайта питомника «${s.title}».`);
@@ -562,7 +564,7 @@ function publicApply({ s, litters, values: v, flash, sent, base }) {
 
 function publicNotFound() {
   return html`<!DOCTYPE html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Сайт не найден</title><link rel="stylesheet" href="/kennel.css?v=2"></head>
+  <title>Сайт не найден</title><link rel="stylesheet" href="/kennel.css?v=3"></head>
   <body><div class="k-wrap k-page k-404"><h1>Такого сайта нет</h1><p>Возможно, питомник ещё не опубликовал его или изменил адрес.</p></div></body></html>`;
 }
 

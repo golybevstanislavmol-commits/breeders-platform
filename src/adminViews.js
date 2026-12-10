@@ -1,5 +1,5 @@
 const { html, rub, pts, date, dateTime } = require('./html');
-const { badge, ORDER_STATUS, REVIEW_STATUS, LITTER_STATUS } = require('./views');
+const { badge, ORDER_STATUS, REVIEW_STATUS, LITTER_STATUS, netLabel } = require('./views');
 const { REASON_LABELS } = require('./points');
 
 const tabs = (active, counts) => html`<div class="tabs">
@@ -41,7 +41,7 @@ function reviews({ list, counts, status }) {
   ${list.map(r => html`<tr>
     <td>${dateTime(r.created_at)}</td>
     <td><a href="/admin/users/${r.user_id}">${r.name}</a><br><span class="muted">${r.kennel || ''}</span></td>
-    <td><a href="${r.url}" target="_blank" rel="noopener">${r.network}: открыть</a><br>${r.kind === 'video' ? 'Видео' : 'Текст/фото'}${r.product ? html` · ${r.product}` : ''}
+    <td><a href="${r.url}" target="_blank" rel="noopener">${netLabel(r.network)}: открыть</a><br>${r.kind === 'video' ? 'Видео' : 'Текст/фото'}${r.product ? html` · ${r.product}` : ''}
       ${r.erid ? html`<br>erid: ${r.erid}` : ''}</td>
     <td>${badge(r.status, REVIEW_STATUS)}${r.reject_reason ? html`<br><span class="muted">${r.reject_reason}</span>` : ''}
       ${r.status === 'accepted' ? html`<br><span class="muted">Перепроверить пост: ${date(new Date(new Date(r.reviewed_at).getTime() + 30 * 864e5))}</span>` : ''}</td>
@@ -88,7 +88,7 @@ function users({ list, counts, q }) {
 }
 
 function user({ u, balance, history, counts }) {
-  const soc = [['Telegram', u.social_tg], ['VK', u.social_vk], ['Instagram', u.social_inst], ['Другое', u.social_other]].filter(s => s[1]);
+  const soc = [['Telegram', u.social_tg], ['VK', u.social_vk], ['Instagram*', u.social_inst], ['Другое', u.social_other]].filter(s => s[1]);
   return html`${tabs('users', counts)}<h1>${u.name}</h1>
   <div class="grid2"><div>
     <p>${u.phone}${u.email ? html` · <a href="mailto:${u.email}">${u.email}</a>` : ''} · ${u.city || 'город не указан'}<br>Питомник: ${u.kennel || '—'} · Породы: ${u.breeds || '—'}<br>

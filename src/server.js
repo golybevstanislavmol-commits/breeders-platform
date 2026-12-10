@@ -130,7 +130,7 @@ app.post('/register', wrap(async (req, res) => {
       row = r.rows[0];
     }
     const id = row.id;
-    const fullProfile = f.city && f.kennel && f.breeds && (f.social_tg || f.social_vk || f.social_inst || f.social_other);
+    const fullProfile = f.city && f.kennel && f.breeds;
     if (fullProfile) await award(db, { userId: id, amount: RULES.registration, reason: 'registration', refType: 'user', refId: id });
     if (referrer) await award(db, { userId: id, amount: RULES.referralWelcome, reason: 'referral_welcome', refType: 'user', refId: referrer.id });
     return id;

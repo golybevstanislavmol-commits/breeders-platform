@@ -105,14 +105,7 @@ function authForm({ mode, values = {}, ref }) {
     <label>Город<input name="city" value="${v.city || ''}"></label>
     <label>Название питомника<input name="kennel" value="${v.kennel || ''}"></label>
     <label>Породы (через запятую)<input name="breeds" value="${v.breeds || ''}"></label>
-    <fieldset><legend>Соцсети (ссылки)</legend>
-      <label>Telegram<input name="social_tg" value="${v.social_tg || ''}"></label>
-      <label>VK<input name="social_vk" value="${v.social_vk || ''}"></label>
-      <label>Instagram<input name="social_inst" value="${v.social_inst || ''}"></label>
-      <label>Другое<input name="social_other" value="${v.social_other || ''}"></label>
-      <label>Всего подписчиков (примерно)<input name="followers" type="number" min="0" value="${v.followers || ''}"></label>
-    </fieldset>
-    <p class="muted">Заполните город, питомник, породы и хотя бы одну соцсеть — получите ${pts(RULES.registration)} баллов.</p>
+    <p class="muted">Заполните город, питомник и породы — получите ${pts(RULES.registration)} баллов.</p>
     <label class="check"><input type="checkbox" name="consent" required> Согласен на обработку персональных данных и с <a href="/rules" target="_blank">правилами программы</a></label>
     <button class="btn">Зарегистрироваться</button>
   </form><p>Уже есть аккаунт? <a href="/login">Войти</a></p></div>`;

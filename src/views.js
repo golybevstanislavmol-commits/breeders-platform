@@ -184,6 +184,7 @@ function authForm({ mode, values = {}, ref }) {
     <input type="hidden" name="src" value="${v.src || ''}">
     <label>Имя и фамилия*<input name="name" required value="${v.name || ''}"></label>
     <label>Телефон*<input name="phone" required value="${v.phone || ''}" placeholder="+7 900 000-00-00"></label>
+    <label>Электронная почта<input name="email" type="email" maxlength="200" autocomplete="email" value="${v.email || ''}" placeholder="name@example.ru"></label>
     <label>Пароль* (не короче 6 символов)<input name="password" type="password" minlength="6" required></label>
     <label>Город<input name="city" value="${v.city || ''}"></label>
     <label>Название питомника<input name="kennel" value="${v.kennel || ''}"></label>

@@ -36,6 +36,7 @@ function normPhone(s) {
   return d.length >= 11 && d.length <= 15 ? '+' + d : null;
 }
 const clean = (s, max = 300) => { const t = String(s || '').trim().slice(0, max); return t || null; };
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const toInt = (s) => { const n = parseInt(s, 10); return Number.isFinite(n) ? n : null; };
 const isUrl = (s) => { try { const u = new URL(s); return u.protocol === 'http:' || u.protocol === 'https:'; } catch { return false; } };
 
@@ -112,6 +113,8 @@ app.post('/register', wrap(async (req, res) => {
   };
   if (!name) return fail('Укажите имя');
   if (!phone) return fail('Проверьте номер телефона');
+  const email = clean(b.email, 200);
+  if (email && !EMAIL_RE.test(email)) return fail('Проверьте адрес почты');
   if (password.length < 6) return fail('Пароль должен быть не короче 6 символов');
   if (!b.consent) return fail('Нужно согласие на обработку персональных данных');
   const exists = await pool.query('SELECT 1 FROM users WHERE phone=$1', [phone]);
@@ -132,10 +135,10 @@ app.post('/register', wrap(async (req, res) => {
     for (let i = 0; i < 5 && !row; i++) {
       code = crypto.randomBytes(4).toString('hex').toUpperCase().slice(0, 7);
       const r = await db.query(
-        `INSERT INTO users (phone,password_hash,name,city,kennel,breeds,social_tg,social_vk,social_inst,social_other,followers,referral_code,referred_by,source)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14) ON CONFLICT (referral_code) DO NOTHING RETURNING id`,
+        `INSERT INTO users (phone,password_hash,name,city,kennel,breeds,social_tg,social_vk,social_inst,social_other,followers,referral_code,referred_by,source,email)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15) ON CONFLICT (referral_code) DO NOTHING RETURNING id`,
         [phone, hash, name, f.city, f.kennel, f.breeds, f.social_tg, f.social_vk, f.social_inst, f.social_other, f.followers,
-         code, referrer ? referrer.id : null, source]);
+         code, referrer ? referrer.id : null, source, email ? email.toLowerCase() : null]);
       row = r.rows[0];
     }
     const id = row.id;
@@ -160,7 +163,7 @@ app.post('/app/profile', auth, wrap(async (req, res) => {
   const b = req.body;
   const name = clean(b.name, 100);
   const email = clean(b.email, 200);
-  const bad = !name ? 'Укажите имя' : email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) ? 'Проверьте адрес почты' : null;
+  const bad = !name ? 'Укажите имя' : email && !EMAIL_RE.test(email) ? 'Проверьте адрес почты' : null;
   if (bad) {
     flash(req, 'error', bad);
     return page(req, res, 'Профиль', V.profilePage({ user: req.user, values: { ...b, phone: req.user.phone } }));

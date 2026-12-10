@@ -172,6 +172,8 @@ a.stat-card:hover, a.stat:hover, a.bal-card:hover, a.act:hover { border-color:va
 .t th { font-size:12px; color:var(--muted); font-weight:600; text-transform:uppercase; letter-spacing:.06em; background:#FAFBFC; }
 .t.plain { border:0; border-radius:0; }
 .t.plain th { background:none; }
+.prod { display:flex; align-items:center; gap:12px; } .prod img { width:52px; height:52px; object-fit:contain; border-radius:10px; background:#fff; flex:none; }
+.prod a { color:var(--ink); }
 .t .r { text-align:right; white-space:nowrap; }
 .t input, .t select { padding:7px 12px; font-size:14px; width:100%; min-width:70px; }
 .t input.short, .t input.qty { width:90px; }

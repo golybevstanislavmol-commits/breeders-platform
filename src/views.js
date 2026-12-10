@@ -45,7 +45,7 @@ function layout({ title, user, flash, body, wide, path = '', bare }) {
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>${title ? title + ' — ' : ''}${BRAND}</title>
 ${FONTS}
-<link rel="stylesheet" href="/style.css?v=3">
+<link rel="stylesheet" href="/style.css?v=4">
 </head><body class="${user ? 'in-app' : 'public'}">
 ${header}
 ${bare ? html`${flash ? html`<div class="wrap"><div class="flash ${flash.type}">${flash.text}</div></div>` : ''}${body}` : html`
@@ -233,7 +233,9 @@ function orderPage({ products, balance, orders }) {
   return html`<h1>Заказ</h1>
   <form method="post" action="/app/order" class="form wide-form" id="orderForm">
     <table class="t"><tr><th>Товар</th><th>Фасовка</th><th>Цена</th><th>Кол-во</th></tr>
-    ${products.map(p => html`<tr><td>${p.brand} — ${p.name}</td><td>${p.pack}</td><td>${rub(p.price)}</td>
+    ${products.map(p => html`<tr><td><div class="prod">${p.image ? html`<img src="${p.image}" alt="" loading="lazy">` : ''}
+        <span>${p.url ? html`<a href="${p.url}" target="_blank" rel="noopener">${p.brand} ${p.name}</a>` : html`${p.brand} — ${p.name}`}${p.sku ? html`<br><span class="muted">Арт. ${p.sku}</span>` : ''}</span></div></td>
+      <td class="r">${p.pack || ''}</td><td class="r">${rub(p.price)}</td>
       <td><input type="number" min="0" max="999" name="qty_${p.id}" value="0" class="qty" data-price="${p.price}"></td></tr>`)}
     </table>
     <p>Сумма: <b id="sum">0 ₽</b></p>

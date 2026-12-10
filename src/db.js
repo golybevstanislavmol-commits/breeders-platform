@@ -90,6 +90,11 @@ CREATE TABLE IF NOT EXISTS points (
   created_by INTEGER REFERENCES users(id),
   created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+ALTER TABLE products ADD COLUMN IF NOT EXISTS external_id TEXT;
+ALTER TABLE products ADD COLUMN IF NOT EXISTS sku TEXT;
+ALTER TABLE products ADD COLUMN IF NOT EXISTS url TEXT;
+ALTER TABLE products ADD COLUMN IF NOT EXISTS image TEXT;
+CREATE UNIQUE INDEX IF NOT EXISTS products_external_idx ON products(external_id);
 CREATE INDEX IF NOT EXISTS points_user_idx ON points(user_id);
 CREATE UNIQUE INDEX IF NOT EXISTS points_once_idx ON points(user_id, reason, ref_type, ref_id)
   WHERE reason IN ('registration','order','review','referral','referral_welcome','redeem','refund');
@@ -97,15 +102,23 @@ CREATE UNIQUE INDEX IF NOT EXISTS points_once_ref_order_idx ON points(user_id, r
   WHERE reason = 'referral_order';
 `;
 
+// Тестовый каталог (товары KLATZ! с kotmatros.ru) — до подключения XML-выгрузки.
+// Добавляем только новые товары: правки цен в админке не затираются.
+async function seedTestCatalog() {
+  const list = require('../data/test-catalog.json');
+  for (const [i, p] of list.entries()) {
+    await pool.query(
+      `INSERT INTO products (external_id, sku, brand, name, pack, price, url, image, sort)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) ON CONFLICT (external_id) DO NOTHING`,
+      [p.external_id, p.sku, p.brand, p.name, p.pack, p.price, p.url, p.image, 10 + i]);
+  }
+  // Старые товары-заглушки больше не показываем в заказе.
+  await pool.query(`UPDATE products SET active=false WHERE external_id IS NULL AND name LIKE '%(пример)'`);
+}
+
 async function migrate() {
   await pool.query(SCHEMA);
-  const { rows } = await pool.query('SELECT count(*)::int AS n FROM products');
-  if (rows[0].n === 0) {
-    await pool.query(`INSERT INTO products (brand, name, pack, price, sort) VALUES
-      ('Клац', 'Сухой корм для взрослых собак (пример)', '15 кг', 6500, 1),
-      ('Клац', 'Сухой корм для щенков (пример)', '15 кг', 7200, 2),
-      ('Клац', 'Консервы для собак (пример)', '12 × 400 г', 2400, 3)`);
-  }
+  await seedTestCatalog();
 }
 
 module.exports = { pool, migrate };

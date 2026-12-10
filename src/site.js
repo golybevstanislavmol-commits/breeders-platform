@@ -36,6 +36,16 @@ module.exports = function siteRoutes(app, h) {
   const photosOf = async (where, args) => (await pool.query(`SELECT key, width, height FROM photos WHERE ${where} ORDER BY sort, id`, args)).rows;
   const url = (s) => { const v = clean(s, 300); if (!v) return null; const w = /^https?:\/\//.test(v) ? v : 'https://' + v; return isUrl(w) ? w : null; };
   const handle = (s) => clean(String(s || '').replace(/^@/, ''), 200);
+  // WhatsApp: номер телефона или ссылка wa.me/… → храним номер.
+  const whatsapp = (s) => { const v = String(s || '').trim(); if (!v) return null; const m = /wa\.me\/(\d+)/.exec(v); return normPhone(m ? m[1] : v); };
+  // MAX: ссылка на профиль или ник → ссылка max.ru.
+  const maxLink = (s) => {
+    const v = clean(s, 300); if (!v) return null;
+    if (/^https?:\/\//.test(v)) return isUrl(v) ? v : null;
+    if (/max\.ru\//.test(v)) return url(v);
+    const nick = v.replace(/^@/, '');
+    return /^[\w.-]{2,64}$/.test(nick) ? `https://max.ru/${nick}` : null;
+  };
 
   // ---------- кабинет: создание и настройки ----------
   app.get('/app/site', auth, wrap(async (req, res) => {
@@ -79,6 +89,9 @@ module.exports = function siteRoutes(app, h) {
     if (!err && slug !== s.slug && (await pool.query('SELECT 1 FROM kennel_sites WHERE slug=$1', [slug])).rowCount) err = 'Такой адрес уже занят — выберите другой';
     const email = clean(b.email, 200);
     if (!err && email && !EMAIL_RE.test(email)) err = 'Проверьте почту для связи';
+    const wa = whatsapp(b.whatsapp), mx = maxLink(b.max_link);
+    if (!err && b.whatsapp && String(b.whatsapp).trim() && !wa) err = 'Проверьте номер WhatsApp';
+    if (!err && b.max_link && String(b.max_link).trim() && !mx) err = 'Проверьте ссылку на MAX';
     if (err) { flash(req, 'error', err); return res.redirect('/app/site'); }
     let cover = s.cover_key;
     if (req.file) {
@@ -95,12 +108,12 @@ module.exports = function siteRoutes(app, h) {
     await pool.query(
       `UPDATE kennel_sites SET slug=$2, title=$3, tagline=$4, about=$5, city=$6, breeds=$7, species=$8, color=$9, cover_key=$10,
          announcement=$11, phone=$12, email=$13, social_tg=$14, social_vk=$15, social_inst=$16, website=$17,
-         apply_open=$18, apply_note=$19, updated_at=now() WHERE user_id=$1`,
+         apply_open=$18, apply_note=$19, whatsapp=$20, max_link=$21, updated_at=now() WHERE user_id=$1`,
       [req.user.id, slug, title, clean(b.tagline, 200), clean(b.about, 5000), clean(b.city, 100), clean(b.breeds, 200),
        ['dog', 'cat', 'both'].includes(b.species) ? b.species : s.species, COLORS.includes(b.color) ? b.color : s.color, cover,
        clean(b.announcement, 300), b.phone ? normPhone(b.phone) : null, email ? email.toLowerCase() : null,
        handle(b.social_tg), handle(b.social_vk), handle(b.social_inst), url(b.website),
-       !!b.apply_open, clean(b.apply_note, 500)]);
+       !!b.apply_open, clean(b.apply_note, 500), wa, mx]);
     flash(req, 'ok', 'Настройки сайта сохранены');
     res.redirect('/app/site');
   }));

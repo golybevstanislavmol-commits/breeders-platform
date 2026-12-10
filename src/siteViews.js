@@ -123,11 +123,17 @@ function settingsPage({ site: s, stats, colors, base }) {
         <div class="fgroup-t">Цвет сайта</div>
         <div class="swatches">${colors.map(c => html`<label class="sw"><input type="radio" name="color" value="${c}" ${c === s.color ? 'checked' : ''}><span style="${raw(`background:${c}`)}"></span></label>`)}</div>
 
-        <h2 class="h3">Контакты на сайте</h2>
+        <h2 class="h3">Мессенджеры и почта</h2>
+        <p class="muted small">Достаточно одного — на сайте появится кнопка «Написать» рядом с помётами и в контактах.</p>
         <div class="two">
-          <label>Телефон<input name="phone" value="${s.phone || ''}" placeholder="+7 900 000-00-00"></label>
-          <label>Почта<input name="email" type="email" value="${s.email || ''}"></label>
+          <label>WhatsApp<input name="whatsapp" value="${s.whatsapp || ''}" placeholder="+7 900 000-00-00"></label>
           <label>Telegram<input name="social_tg" value="${s.social_tg || ''}" placeholder="@username или ссылка"></label>
+          <label>MAX<input name="max_link" value="${s.max_link || ''}" placeholder="Ссылка на профиль в MAX"></label>
+          <label>Почта<input name="email" type="email" value="${s.email || ''}"></label>
+        </div>
+        <h2 class="h3">Другие контакты</h2>
+        <div class="two">
+          <label>Телефон для звонков<input name="phone" value="${s.phone || ''}" placeholder="+7 900 000-00-00"></label>
           <label>ВКонтакте<input name="social_vk" value="${s.social_vk || ''}" placeholder="ссылка или id"></label>
           <label>Instagram<input name="social_inst" value="${s.social_inst || ''}"></label>
           <label>Свой сайт<input name="website" value="${s.website || ''}" placeholder="https://"></label>
@@ -316,7 +322,7 @@ ${ogImg ? html`<meta property="og:image" content="${ogImg}">` : ''}
 ${s.published ? '' : html`<meta name="robots" content="noindex">`}
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Montserrat:wght@500;600;700;800;900&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="/kennel.css?v=1">
+<link rel="stylesheet" href="/kennel.css?v=2">
 <style>:root{--k:${raw(/^#[0-9A-Fa-f]{6}$/.test(s.color) ? s.color : '#61CCF5')}}</style>
 </head><body>
 ${s.owner && !s.published ? html`<div class="k-draft">Черновик — сайт видите только вы. <a href="/app/site">Вернуться в кабинет</a></div>` : ''}
@@ -325,7 +331,8 @@ ${s.announcement ? html`<div class="k-announce">${s.announcement}</div>` : ''}
 <header class="k-top"><div class="k-wrap k-top-in">
   <a href="${home}" class="k-brand">${s.cover_key ? html`<img src="${photoUrl(s.cover_key, true)}" alt="">` : html`<span>${initials(s.title)}</span>`}<b>${s.title}</b></a>
   <nav class="k-nav">${nav.map(([href, label]) => html`<a href="${href}" class="${path && href.endsWith(path) ? 'on' : ''}">${label}</a>`)}</nav>
-  ${s.apply_open ? html`<a href="${home}/apply" class="k-btn">Оставить заявку</a>` : ''}
+  ${s.apply_open ? html`<a href="${home}/apply" class="k-btn">Оставить заявку</a>`
+    : (() => { const m = messengers(s, `Здравствуйте! Пишу с сайта питомника «${s.title}».`)[0]; return m ? html`<a href="${m.href}" class="k-btn" target="_blank" rel="noopener">Написать в ${m.label}</a>` : ''; })()}
 </div></header>
 <main>${body}</main>
 <footer class="k-foot"><div class="k-wrap k-foot-in">
@@ -365,19 +372,42 @@ function litterCard(s, l) {
   </a>`;
 }
 
-function contacts(s) {
+const MSG_ICONS = {
+  wa: '<svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path fill="currentColor" d="M12 2a10 10 0 0 0-8.6 15.1L2 22l5-1.3A10 10 0 1 0 12 2zm0 18.2c-1.5 0-3-.4-4.2-1.2l-.3-.2-3 .8.8-2.9-.2-.3A8.2 8.2 0 1 1 12 20.2zm4.5-6.1c-.2-.1-1.5-.7-1.7-.8-.2-.1-.4-.1-.6.1l-.8 1c-.1.2-.3.2-.5.1a6.7 6.7 0 0 1-3.3-2.9c-.2-.4.2-.4.7-1.2.1-.2 0-.3 0-.4l-.8-1.8c-.2-.5-.4-.4-.6-.4h-.5c-.2 0-.4.1-.6.3-.2.2-.8.8-.8 2s.8 2.3 1 2.5c.1.2 1.7 2.6 4.1 3.6 1.5.7 2.1.7 2.9.6.5-.1 1.5-.6 1.7-1.2.2-.6.2-1.1.1-1.2l-.4-.3z"/></svg>',
+  tg: '<svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path fill="currentColor" d="M21.9 4.3 18.7 19.4c-.2 1-.9 1.3-1.7.8l-4.8-3.5-2.3 2.2c-.3.3-.5.5-1 .5l.3-4.9 8.9-8c.4-.3-.1-.5-.6-.2L6.5 13.2 1.8 11.7c-1-.3-1-1 .2-1.5L20.5 3c.9-.3 1.6.2 1.4 1.3z"/></svg>',
+  max: '<svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path fill="currentColor" d="M12 2.5c-5.5 0-9.5 3.9-9.5 9 0 2.4.9 4.5 2.4 6.1L4 21.5l4.2-1.4c1.2.5 2.5.8 3.8.8 5.5 0 9.5-3.9 9.5-9s-4-9.4-9.5-9.4zM8 15.3V8.6h1.4l2.6 3.4 2.6-3.4H16v6.7h-1.7v-4l-2.3 3-2.3-3v4H8z"/></svg>',
+  mail: '<svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" d="M3 6h18v12H3zM3 7l9 6 9-6"/></svg>',
+};
+// Кнопки «Написать»: WhatsApp (с готовым текстом), Telegram, MAX, почта.
+function messengers(s, text = '') {
   const tg = s.social_tg && (/^https?:/.test(s.social_tg) ? s.social_tg : `https://t.me/${s.social_tg}`);
+  const wa = s.whatsapp && `https://wa.me/${s.whatsapp.replace(/\D/g, '')}${text ? '?text=' + encodeURIComponent(text) : ''}`;
+  const mail = s.email && `mailto:${s.email}${text ? '?subject=' + encodeURIComponent(text) : ''}`;
+  return [
+    wa && { k: 'wa', label: 'WhatsApp', href: wa },
+    tg && { k: 'tg', label: 'Telegram', href: tg },
+    s.max_link && { k: 'max', label: 'MAX', href: s.max_link },
+    mail && { k: 'mail', label: 'Почта', href: mail },
+  ].filter(Boolean);
+}
+function msgButtons(s, text, { title } = {}) {
+  const list = messengers(s, text);
+  if (!list.length) return '';
+  return html`<div class="k-msg">${title ? html`<span class="k-msg-t">${title}</span>` : ''}${list.map(m => html`<a class="k-msg-b ${m.k}" href="${m.href}" ${m.k === 'mail' ? '' : raw('target="_blank" rel="noopener"')}>${raw(MSG_ICONS[m.k])}<span>${m.label}</span></a>`)}</div>`;
+}
+
+function contacts(s) {
   const vk = s.social_vk && (/^https?:/.test(s.social_vk) ? s.social_vk : `https://vk.com/${s.social_vk}`);
   const ig = s.social_inst && (/^https?:/.test(s.social_inst) ? s.social_inst : `https://instagram.com/${s.social_inst}`);
   const list = [
     s.phone && html`<a href="tel:${s.phone}"><span>Телефон</span>${s.phone}</a>`,
     s.email && html`<a href="mailto:${s.email}"><span>Почта</span>${s.email}</a>`,
-    tg && html`<a href="${tg}" target="_blank" rel="noopener"><span>Telegram</span>${s.social_tg}</a>`,
     vk && html`<a href="${vk}" target="_blank" rel="noopener"><span>ВКонтакте</span>${s.social_vk}</a>`,
     ig && html`<a href="${ig}" target="_blank" rel="noopener"><span>Instagram</span>${s.social_inst}</a>`,
     s.website && html`<a href="${s.website}" target="_blank" rel="noopener"><span>Сайт</span>${s.website.replace(/^https?:\/\//, '')}</a>`,
   ].filter(Boolean);
-  return list.length ? html`<div class="k-contacts">${list}</div>` : '';
+  const msg = msgButtons(s, `Здравствуйте! Пишу с сайта питомника «${s.title}».`);
+  return msg || list.length ? html`${msg}${list.length ? html`<div class="k-contacts">${list}</div>` : ''}` : '';
 }
 
 function publicHome({ s, animals, litters, gallery, flash, base }) {
@@ -392,6 +422,7 @@ function publicHome({ s, animals, litters, gallery, flash, base }) {
         ${litters.length ? html`<a href="#litters" class="k-btn">Смотреть помёты</a>` : ''}
         ${s.apply_open ? html`<a href="/k/${s.slug}/apply" class="${litters.length ? 'k-btn-o' : 'k-btn'}">Оставить заявку</a>` : ''}
       </div>
+      ${msgButtons(s, `Здравствуйте! Пишу с сайта питомника «${s.title}».`, { title: 'Написать:' })}
     </div>
     ${s.cover_key ? html`<div class="k-hero-img"><img src="${photoUrl(s.cover_key)}" alt="${s.title}"></div>` : ''}
   </div></section>
@@ -450,6 +481,7 @@ function publicAnimal({ s, a, photos, litters, base }) {
         <dl class="k-dl">${rows.map(([k, v]) => html`<dt>${k}</dt><dd>${v}</dd>`)}</dl>
         ${a.about ? html`<div class="k-text">${paras(a.about)}</div>` : ''}
         ${s.apply_open ? html`<a href="/k/${s.slug}/apply?about=${encodeURIComponent(`Потомство: ${a.name}`)}" class="k-btn">Хочу ${s.species === 'cat' || a.species === 'cat' ? 'котёнка' : 'щенка'} от ${a.sex === 'm' ? 'него' : 'неё'}</a>` : ''}
+        ${msgButtons(s, `Здравствуйте! Пишу с сайта питомника «${s.title}» про ${a.name}.`, { title: s.apply_open ? 'или напишите:' : 'Написать:' })}
       </div>
     </div>
     ${litters.length ? html`<section class="k-sec-in"><h2>Помёты</h2><div class="k-grid">${litters.map(l => litterCard(s, l))}</div></section>` : ''}
@@ -481,6 +513,7 @@ function publicLitter({ s, l, photos, base }) {
         <dl class="k-dl">${rows.map(([k, v]) => html`<dt>${k}</dt><dd>${v}</dd>`)}</dl>
         ${l.about ? html`<div class="k-text">${paras(l.about)}</div>` : ''}
         ${s.apply_open && l.status !== 'closed' ? html`<a href="/k/${s.slug}/apply?about=${encodeURIComponent(`Помёт ${name}`)}" class="k-btn">${l.status === 'planned' ? 'Записаться в очередь' : 'Оставить заявку'}</a>` : ''}
+        ${l.status !== 'closed' ? msgButtons(s, `Здравствуйте! Интересует помёт ${name} с сайта «${s.title}».`, { title: s.apply_open ? 'или напишите:' : 'Написать:' }) : ''}
       </div>
     </div>
   </div>` });
@@ -523,13 +556,14 @@ function publicApply({ s, litters, values: v, flash, sent, base }) {
       <label class="k-check"><input type="checkbox" name="consent" value="1" required> <span>Согласен на обработку персональных данных — заводчик увидит их, чтобы связаться со мной</span></label>
       <p class="muted small">Укажите телефон или почту — хотя бы одно.</p>
       <button class="k-btn">Отправить заявку</button>
-    </form>`}
+    </form>
+    ${msgButtons(s, `Здравствуйте! Пишу с сайта питомника «${s.title}».`, { title: 'Удобнее в мессенджере?' })}`}
   </div>` });
 }
 
 function publicNotFound() {
   return html`<!DOCTYPE html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Сайт не найден</title><link rel="stylesheet" href="/kennel.css?v=1"></head>
+  <title>Сайт не найден</title><link rel="stylesheet" href="/kennel.css?v=2"></head>
   <body><div class="k-wrap k-page k-404"><h1>Такого сайта нет</h1><p>Возможно, питомник ещё не опубликовал его или изменил адрес.</p></div></body></html>`;
 }
 

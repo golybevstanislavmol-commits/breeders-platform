@@ -208,6 +208,8 @@ CREATE TABLE IF NOT EXISTS inquiries (
   created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS inquiries_user_idx ON inquiries(user_id);
+ALTER TABLE kennel_sites ADD COLUMN IF NOT EXISTS whatsapp TEXT;
+ALTER TABLE kennel_sites ADD COLUMN IF NOT EXISTS max_link TEXT;
 `;
 
 // Тестовый каталог (товары KLATZ! с kotmatros.ru) — до подключения XML-выгрузки.

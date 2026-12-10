@@ -36,7 +36,7 @@ function layout({ title, user, flash, body, wide }) {
 ${flash ? html`<div class="flash ${flash.type}">${flash.text}</div>` : ''}
 ${body}
 </main>
-<footer class="wrap foot">${BRAND} · проект kotmatros · <a href="/rules">Правила программы</a></footer>
+<footer class="wrap foot">${BRAND} · <a href="/rules">Правила программы</a></footer>
 </body></html>`;
 }
 

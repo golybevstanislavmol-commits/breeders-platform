@@ -154,6 +154,39 @@ function inviteLink(req) {
 }
 
 // --- cabinet -------------------------------------------------------------
+app.get('/app/profile', auth, (req, res) => page(req, res, 'Профиль', V.profilePage({ user: req.user })));
+
+app.post('/app/profile', auth, wrap(async (req, res) => {
+  const b = req.body;
+  const name = clean(b.name, 100);
+  if (!name) {
+    flash(req, 'error', 'Укажите имя');
+    return page(req, res, 'Профиль', V.profilePage({ user: req.user, values: { ...b, phone: req.user.phone } }));
+  }
+  const followers = toInt(b.followers);
+  await pool.query(
+    `UPDATE users SET name=$2, city=$3, kennel=$4, breeds=$5, address=$6,
+       social_tg=$7, social_vk=$8, social_inst=$9, social_other=$10, followers=$11 WHERE id=$1`,
+    [req.user.id, name, clean(b.city, 100), clean(b.kennel, 150), clean(b.breeds, 200), clean(b.address, 500),
+     clean(b.social_tg), clean(b.social_vk), clean(b.social_inst), clean(b.social_other),
+     followers != null && followers >= 0 ? followers : null]);
+  flash(req, 'ok', 'Профиль сохранён');
+  res.redirect('/app/profile');
+}));
+
+app.post('/app/password', auth, wrap(async (req, res) => {
+  const { current, password, password2 } = req.body;
+  const { rows } = await pool.query('SELECT password_hash FROM users WHERE id=$1', [req.user.id]);
+  let err = null;
+  if (!(await bcrypt.compare(String(current || ''), rows[0].password_hash))) err = 'Текущий пароль указан неверно';
+  else if (String(password || '').length < 6) err = 'Новый пароль должен быть не короче 6 символов';
+  else if (password !== password2) err = 'Новые пароли не совпадают';
+  if (err) { flash(req, 'error', err); return res.redirect('/app/profile'); }
+  await pool.query('UPDATE users SET password_hash=$2 WHERE id=$1', [req.user.id, await bcrypt.hash(String(password), 10)]);
+  flash(req, 'ok', 'Пароль изменён');
+  res.redirect('/app/profile');
+}));
+
 app.get('/app', auth, wrap(async (req, res) => {
   const id = req.user.id;
   const q = async (sql) => (await pool.query(sql, [id])).rows[0].n;
@@ -260,6 +293,8 @@ app.post('/app/order', auth, wrap(async (req, res) => {
       [req.user.id, JSON.stringify(items), address, clean(req.body.comment, 1000), total, used]);
     if (used) await award(db, { userId: req.user.id, amount: -used, reason: 'redeem', refType: 'order', refId: rows[0].id, comment: `Заказ №${rows[0].id}` });
     await db.query('DELETE FROM cart_items WHERE user_id=$1', [req.user.id]);
+    // первый указанный адрес запоминаем в профиле, чтобы не вводить его снова
+    await db.query('UPDATE users SET address=$2 WHERE id=$1 AND address IS NULL', [req.user.id, address]);
     return rows[0];
   });
   notifyManagers(`Новый заказ №${order.id} от ${req.user.name} (${req.user.phone}), ${req.user.city || ''}\n` +

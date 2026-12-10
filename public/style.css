@@ -473,3 +473,11 @@ input:focus, textarea:focus, select:focus { border-color:var(--blue); box-shadow
 .qty-pick input { width:52px; border:0; padding:0; text-align:center; font:inherit; font-weight:800; font-size:18px; color:var(--ink); background:transparent; -moz-appearance:textfield; }
 .qty-pick input:focus { box-shadow:none; outline:none; }
 .qty-pick input::-webkit-outer-spin-button, .qty-pick input::-webkit-inner-spin-button { -webkit-appearance:none; margin:0; }
+/* профиль */
+.who-link { display:flex; align-items:center; gap:8px; color:inherit; text-decoration:none; border-radius:999px; }
+.who-link:hover .avatar, .who-link.on .avatar { background:var(--accent); color:var(--ink); }
+.profile-grid { display:grid; grid-template-columns:minmax(0,1.6fr) minmax(0,1fr); gap:20px; align-items:start; }
+.profile-grid .form .h3 { margin:6px 0 0; }
+.profile-grid .two { display:grid; grid-template-columns:1fr 1fr; gap:0 16px; }
+.profile-grid input:disabled { background:var(--soft); color:var(--muted); }
+@media (max-width:900px) { .profile-grid, .profile-grid .two { grid-template-columns:1fr; } }

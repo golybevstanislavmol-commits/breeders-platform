@@ -34,7 +34,7 @@ function layout({ title, user, flash, body, wide, path = '', bare }) {
     </nav>
     <div class="who">
       <a href="/app/cart" class="cart-btn ${path === '/app/cart' ? 'on' : ''}" aria-label="Корзина">${ICON.cart}<span id="cartCount" class="cnt ${user.cart_count ? '' : 'hide'}">${user.cart_count || 0}</span></a>
-      <span class="avatar">${initials(user.name)}</span><span class="who-name">${user.name}</span>
+      <a href="/app/profile" class="who-link ${path === '/app/profile' ? 'on' : ''}" title="Профиль"><span class="avatar">${initials(user.name)}</span><span class="who-name">${user.name}</span></a>
       <form method="post" action="/logout" class="inline"><button class="link">Выйти</button></form></div>
   </div></header>` : html`
   <div class="wrap"><header class="pill-top">
@@ -46,7 +46,7 @@ function layout({ title, user, flash, body, wide, path = '', bare }) {
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>${title ? title + ' — ' : ''}${BRAND}</title>
 ${FONTS}
-<link rel="stylesheet" href="/style.css?v=11">
+<link rel="stylesheet" href="/style.css?v=12">
 </head><body class="${user ? 'in-app' : 'public'}">
 ${header}
 ${bare ? html`${flash ? html`<div class="wrap"><div class="flash ${flash.type}">${flash.text}</div></div>` : ''}${body}` : html`
@@ -193,11 +193,46 @@ function authForm({ mode, values = {}, ref }) {
   </form><p class="auth-alt">Уже есть аккаунт? <a href="/login">Войти</a></p></div>`;
 }
 
+function profilePage({ user, values }) {
+  const v = values || user;
+  const f = (name, label, extra = {}) => html`<label>${label}<input name="${name}" value="${v[name] ?? ''}" ${raw(extra.attrs || '')}></label>`;
+  return html`
+  <div class="page-head"><div><h1 class="h1">Профиль</h1><p class="sub">Эти данные видит менеджер клуба. Телефон — ваш логин.</p></div></div>
+  <div class="profile-grid">
+    <form method="post" action="/app/profile" class="panel form">
+      <h2 class="h3">Данные заводчика</h2>
+      ${f('name', 'Имя и фамилия*', { attrs: 'required maxlength="100"' })}
+      <label>Телефон<input value="${user.phone}" disabled><span class="muted small">Чтобы сменить номер, напишите менеджеру клуба.</span></label>
+      ${f('city', 'Город')}
+      ${f('kennel', 'Название питомника')}
+      ${f('breeds', 'Породы (через запятую)')}
+      <label>Адрес доставки по умолчанию<textarea name="address" rows="2" placeholder="Город, улица, дом, квартира">${v.address || ''}</textarea>
+        <span class="muted small">Подставим при оформлении заказа.</span></label>
+      <h2 class="h3">Соцсети</h2>
+      <div class="two">
+        ${f('social_tg', 'Telegram')}
+        ${f('social_vk', 'ВКонтакте')}
+        ${f('social_inst', 'Instagram')}
+        ${f('social_other', 'Другое (сайт, YouTube…)')}
+      </div>
+      ${f('followers', 'Подписчиков всего', { attrs: 'type="number" min="0"' })}
+      <button class="btn-cta">Сохранить</button>
+    </form>
+    <form method="post" action="/app/password" class="panel form">
+      <h2 class="h3">Смена пароля</h2>
+      <label>Текущий пароль<input name="current" type="password" required autocomplete="current-password"></label>
+      <label>Новый пароль (не короче 6 символов)<input name="password" type="password" minlength="6" required autocomplete="new-password"></label>
+      <label>Повторите новый пароль<input name="password2" type="password" minlength="6" required autocomplete="new-password"></label>
+      <button class="btn-cta">Сменить пароль</button>
+    </form>
+  </div>`;
+}
+
 function dashboard({ user, balance, orders, litters, reviews, invited, recent, link, qr }) {
   const sub = [user.kennel && `Питомник «${user.kennel}»`, user.breeds, user.city].filter(Boolean).join(' · ');
   return html`
   <div class="page-head">
-    <div><h1 class="h1">Здравствуйте, ${user.name.split(' ')[0]}</h1>${sub ? html`<p class="sub">${sub}</p>` : ''}</div>
+    <div><h1 class="h1">Здравствуйте, ${user.name.split(' ')[0]}</h1><p class="sub">${sub ? html`${sub} · ` : ''}<a href="/app/profile">Редактировать профиль</a></p></div>
     <a href="/app/shop" class="btn-cta">В магазин <span aria-hidden="true">→</span></a>
   </div>
   <div class="stat-row">
@@ -295,6 +330,6 @@ function pointsPage({ balance, history }) {
 }
 
 module.exports = {
-  layout, landing, rulesPage, authForm, dashboard, littersPage, reviewsPage, invitePage, pointsPage,
+  layout, landing, rulesPage, authForm, dashboard, profilePage, littersPage, reviewsPage, invitePage, pointsPage,
   badge, ORDER_STATUS, REVIEW_STATUS, LITTER_STATUS, BRAND, ICON, plural,
 };

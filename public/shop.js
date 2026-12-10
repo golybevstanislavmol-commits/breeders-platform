@@ -3,6 +3,9 @@
   var fmt = function (n) { return new Intl.NumberFormat('ru-RU').format(n) + ' ₽'; };
   var onCartPage = location.pathname === '/app/cart';
 
+  // Если браузер показал страницу из кэша «Назад/Вперёд», данные могли устареть — обновляем.
+  window.addEventListener('pageshow', function (e) { if (e.persisted) location.reload(); });
+
   function renderBuy(form, qty) {
     var big = form.classList.contains('big');
     var pid = form.dataset.pid;

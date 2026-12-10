@@ -63,8 +63,13 @@ app.use(wrap(async (req, res, next) => {
   }
   next();
 }));
-const auth = (req, res, next) => req.user ? next() : res.redirect('/login');
-const admin = (req, res, next) => req.user && req.user.is_admin ? next() : res.status(403).send('Нет доступа');
+// Страницы кабинета не кэшируем: после «Назад» браузер должен показать актуальную корзину и баланс.
+const auth = (req, res, next) => {
+  if (!req.user) return res.redirect('/login');
+  res.set('Cache-Control', 'no-store');
+  next();
+};
+const admin = (req, res, next) => { if (!(req.user && req.user.is_admin)) return res.status(403).send('Нет доступа'); res.set('Cache-Control', 'no-store'); next(); };
 
 // --- public --------------------------------------------------------------
 app.get('/', (req, res) => req.user ? res.redirect('/app') : page(req, res, null, V.landing(), { bare: true }));

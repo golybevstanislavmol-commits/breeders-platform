@@ -112,7 +112,7 @@ function landing() {
     <div class="section-head">${eyebrow('Как это работает')}<h2 class="h2">Четыре действия — и баллы на вашем счёте</h2></div>
     <div class="grid4">
       <div class="tile"><div class="ic">${ICON.cart}</div><h3>Заказывайте</h3><p>Товары по специальным ценам. Оставили заявку — менеджер подтвердит и отправит.</p></div>
-      <div class="tile"><div class="ic">${ICON.gift}</div><h3>Регистрируйте помёты</h3><p>Каждому щенку — стартовый набор в подарок. Он приедет с ближайшим заказом.</p></div>
+      <div class="tile"><div class="ic">${ICON.gift}</div><h3>Регистрируйте помёты</h3><p>Каждому щенку — набор «Мой малыш» в подарок. Он приедет с ближайшим заказом.</p></div>
       <div class="tile"><div class="ic">${ICON.play}</div><h3>Рассказывайте</h3><p>Сняли видео с нашими товарами? Выложите у себя и пришлите ссылку — начислим ${pts(RULES.reviewVideo)} баллов.</p></div>
       <div class="tile"><div class="ic">${ICON.invite}</div><h3>Приглашайте коллег</h3><p>Друг сделал первый заказ — вам ${pts(RULES.referrer)} баллов, ему ${pts(RULES.referralWelcome)} на старт.</p></div>
     </div>
@@ -261,7 +261,7 @@ function orderPage({ products, balance, orders }) {
 
 function littersPage({ litters, user }) {
   return html`<h1>Помёты — программа выкорма</h1>
-  <p>Зарегистрируйте помёт — на каждого щенка положим стартовый набор в ближайший заказ.</p>
+  <p>Зарегистрируйте помёт — на каждого щенка положим набор «Мой малыш» в ближайший заказ.</p>
   <form method="post" action="/app/litters" class="form">
     <label>Порода*<input name="breed" required value="${user.breeds || ''}"></label>
     <label>Дата рождения*<input type="date" name="birth_date" required></label>

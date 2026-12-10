@@ -59,7 +59,7 @@ ${body}
   <div class="foot-brand">${LOGO}<b>КОТМАТРОС</b><span>· Клуб заводчиков</span></div>
   <div class="foot-links"><a href="/rules">Правила программы</a></div>
 </footer>
-${user ? html`<script src="/shop.js?v=2" defer></script>` : ''}
+${user ? html`<script src="/shop.js?v=3" defer></script>` : ''}
 </body></html>`;
 }
 

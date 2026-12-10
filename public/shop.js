@@ -19,21 +19,41 @@
     c.classList.remove('bump'); void c.offsetWidth; c.classList.add('bump');
   }
 
+  // Корзина: пересчитываем строку и итоги на месте.
+  function updateCart(pid, qty) {
+    var row = document.querySelector('.cart-row[data-pid="' + pid + '"]');
+    if (row) {
+      if (!qty) row.remove();
+      else row.querySelector('.c-sum').textContent = fmt(qty * +row.dataset.price);
+    }
+    var rows = document.querySelectorAll('.cart-row');
+    if (!rows.length) { location.reload(); return; } // покажем «Корзина пуста»
+    var total = 0, count = 0;
+    rows.forEach(function (r) { var q = +r.querySelector('.stepper span').textContent; count += q; total += q * +r.dataset.price; });
+    document.getElementById('itemsCount').textContent = count;
+    document.getElementById('itemsTotal').textContent = fmt(total);
+    var co = document.getElementById('checkout');
+    co.dataset.total = total;
+    if (co._upd) co._upd();
+  }
+
   document.addEventListener('submit', function (e) {
     var form = e.target;
-    if (!form.matches('form.buy, form.c-del') || onCartPage) return;
+    if (!form.matches('form.buy, form.c-del')) return;
     e.preventDefault();
     var data = new URLSearchParams(new FormData(form));
     if (e.submitter && e.submitter.name) data.set(e.submitter.name, e.submitter.value);
+    var pid = data.get('product_id');
     form.classList.add('busy');
     fetch(form.action, { method: 'POST', body: data, headers: { Accept: 'application/json' }, credentials: 'same-origin' })
       .then(function (r) { if (!r.ok) throw new Error(r.status); return r.json(); })
       .then(function (j) {
         // одинаковые кнопки одного товара на странице (карточка и «похожие») обновляем вместе
-        document.querySelectorAll('form.buy[data-pid="' + form.dataset.pid + '"]').forEach(function (f) { renderBuy(f, j.qty); });
+        document.querySelectorAll('form.buy[data-pid="' + pid + '"]').forEach(function (f) { renderBuy(f, j.qty); });
         setCount(j.count);
         var to = document.querySelector('.to-cart');
         if (to) to.classList.toggle('hide', !j.qty);
+        if (onCartPage) updateCart(pid, j.qty);
       })
       .catch(function () { form.submit(); })
       .then(function () { form.classList.remove('busy'); });
@@ -45,11 +65,11 @@
     ff.addEventListener('change', function () { ff.submit(); });
     var sort = document.querySelector('select[form="ff"]');
     if (sort) sort.addEventListener('change', function () { ff.submit(); });
-    var sum = ff.closest('details') && ff.closest('details').querySelector('summary');
-    if (sum) sum.addEventListener('click', function (e) { if (!window.matchMedia('(max-width: 900px)').matches) e.preventDefault(); });
-    if (window.matchMedia('(max-width: 900px)').matches) {
-      var det = ff.closest('details');
-      if (det && !location.search.match(/(pet|category|age|taste|pack)=/)) det.removeAttribute('open');
+    var det = ff.closest('details');
+    var mobile = function () { return window.matchMedia('(max-width: 900px)').matches; };
+    if (det) {
+      det.querySelector('summary').addEventListener('click', function (e) { if (!mobile()) e.preventDefault(); });
+      if (mobile() && !location.search.match(/(pet|category|age|taste|pack)=/)) det.removeAttribute('open');
     }
   }
 
@@ -65,15 +85,17 @@
   // Оформление заказа: списание баллов и сумма к оплате.
   var co = document.getElementById('checkout');
   if (co) {
-    var total = +co.dataset.total, p = document.getElementById('pointsInput'), pay = document.getElementById('pay');
-    var upd = function () {
-      var max = Math.min(+co.dataset.balance, total), v = Math.max(0, Math.min(+p.value || 0, max));
+    var p = document.getElementById('pointsInput'), pay = document.getElementById('pay'), all = document.getElementById('allPts');
+    var maxPts = function () { return Math.min(+co.dataset.balance, +co.dataset.total); };
+    co._upd = function () {
+      var max = maxPts();
+      p.max = max;
       if (+p.value > max) p.value = max;
-      pay.textContent = fmt(total - v);
+      if (all) { all.querySelector('span').textContent = new Intl.NumberFormat('ru-RU').format(max); all.classList.toggle('hide', !max); }
+      pay.textContent = fmt(+co.dataset.total - Math.max(0, +p.value || 0));
     };
-    p.addEventListener('input', upd);
-    var all = document.getElementById('allPts');
-    if (all) all.addEventListener('click', function () { p.value = Math.min(+co.dataset.balance, total); upd(); });
-    upd();
+    p.addEventListener('input', co._upd);
+    if (all) all.addEventListener('click', function () { p.value = maxPts(); co._upd(); });
+    co._upd();
   }
 })();

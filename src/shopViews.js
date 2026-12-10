@@ -164,7 +164,7 @@ function cartPage({ items, balance, user }) {
   return html`<h1 class="h1">Корзина</h1>
   <div class="cart">
     <div class="cart-list panel">
-      ${items.map(p => html`<div class="cart-row">
+      ${items.map(p => html`<div class="cart-row" data-pid="${p.id}" data-price="${p.price}">
         <a href="${productUrl(p)}" class="c-img">${pic(p.image, title(p))}</a>
         <div class="c-name"><a href="${productUrl(p)}">${title(p)}</a><span class="muted">${p.pack || ''}${p.sku ? ` · Арт. ${p.sku}` : ''}</span>
           <span class="muted">${rub(p.price)} за шт.</span></div>
@@ -176,10 +176,10 @@ function cartPage({ items, balance, user }) {
     </div>
     <form method="post" action="/app/order" class="cart-sum panel form" id="checkout" data-total="${total}" data-balance="${balance}">
       <h2 class="h3">Оформление</h2>
-      <div class="sum-line"><span>Товары, ${count} шт.</span><b>${rub(total)}</b></div>
+      <div class="sum-line"><span>Товары, <span id="itemsCount">${count}</span> шт.</span><b id="itemsTotal">${rub(total)}</b></div>
       <label>Списать баллы <span class="muted">· на балансе ${pts(balance)}</span>
         <div class="pts-row"><input type="number" name="points" min="0" max="${maxPts}" value="0" id="pointsInput">
-          ${maxPts ? html`<button type="button" class="btn small ghost" id="allPts">Все ${pts(maxPts)}</button>` : ''}</div></label>
+          <button type="button" class="btn small ghost ${maxPts ? '' : 'hide'}" id="allPts">Все <span>${pts(maxPts)}</span></button></div></label>
       <div class="sum-line total"><span>К оплате</span><b id="pay">${rub(total)}</b></div>
       <label>Адрес доставки*<textarea name="address" required rows="2" placeholder="${user.city ? user.city + ', ' : ''}улица, дом">${''}</textarea></label>
       <label>Комментарий<textarea name="comment" rows="2" placeholder="Удобное время, наборы «Мой малыш» и т. п."></textarea></label>

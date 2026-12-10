@@ -12,7 +12,6 @@ const NETWORKS = ['Telegram', 'VK', 'Instagram', 'YouTube', 'Дзен', 'Дру�
 
 const badge = (status, labels) => html`<span class="badge b-${status}">${labels[status] || status}</span>`;
 
-const LOGO = raw('<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="5" r="2.5"/><path d="M12 7.5V21M7 11h10M4 15c0 3.5 3.5 6 8 6s8-2.5 8-6"/></svg>');
 const PAW = (cls, color) => raw(`<svg class="${cls}" width="38" height="38" viewBox="0 0 32 32" fill="${color}" aria-hidden="true"><ellipse cx="16" cy="21" rx="8" ry="6.5"/><ellipse cx="6.5" cy="13" rx="3" ry="4" transform="rotate(-20 6.5 13)"/><ellipse cx="12.5" cy="7.5" rx="3" ry="4.2"/><ellipse cx="19.5" cy="7.5" rx="3" ry="4.2"/><ellipse cx="25.5" cy="13" rx="3" ry="4" transform="rotate(20 25.5 13)"/></svg>`);
 const ICON = {
   cart: raw('<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 4h2l2.4 11h11L21 7H6.2"/><circle cx="9" cy="20" r="1.5"/><circle cx="18" cy="20" r="1.5"/></svg>'),
@@ -20,12 +19,12 @@ const ICON = {
   play: raw('<svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg>'),
   invite: raw('<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c.8-3.5 3.4-5.5 6.5-5.5s5.7 2 6.5 5.5M18 8v6M15 11h6"/></svg>'),
 };
-const FONTS = raw('<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link href="https://fonts.googleapis.com/css2?family=Onest:wght@400;500;600;700&family=Unbounded:wght@700;800;900&display=swap" rel="stylesheet">');
+const FONTS = raw('<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link href="https://fonts.googleapis.com/css2?family=Montserrat:wght@500;600;700;800;900&display=swap" rel="stylesheet">');
 
 const NAV = [['/app', 'Кабинет'], ['/app/shop', 'Магазин'], ['/app/orders', 'Заказы'], ['/app/litters', 'Помёты'], ['/app/reviews', 'Отзывы'], ['/app/invite', 'Пригласить'], ['/app/points', 'Баллы']];
 
 function layout({ title, user, flash, body, wide, path = '', bare }) {
-  const brand = html`<a href="${user ? '/app' : '/'}" class="brand">${LOGO}<span class="brand-name">КОТМАТРОС</span><span class="brand-sub">Клуб заводчиков</span></a>`;
+  const brand = html`<a href="${user ? '/app' : '/'}" class="brand"><img src="/brand/logo.svg" alt="КОТМАТРОС" class="logo-i" width="150" height="44"><span class="brand-sub">Клуб заводчиков</span></a>`;
   const header = user ? html`
   <header class="app-top"><div class="wrap app-top-in">
     ${brand}
@@ -47,7 +46,7 @@ function layout({ title, user, flash, body, wide, path = '', bare }) {
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>${title ? title + ' — ' : ''}${BRAND}</title>
 ${FONTS}
-<link rel="stylesheet" href="/style.css?v=7">
+<link rel="stylesheet" href="/style.css?v=9">
 </head><body class="${user ? 'in-app' : 'public'}">
 ${header}
 ${bare ? html`${flash ? html`<div class="wrap"><div class="flash ${flash.type}">${flash.text}</div></div>` : ''}${body}` : html`
@@ -56,7 +55,7 @@ ${flash ? html`<div class="flash ${flash.type}">${flash.text}</div>` : ''}
 ${body}
 </main>`}
 <footer class="wrap foot">
-  <div class="foot-brand">${LOGO}<b>КОТМАТРОС</b><span>· Клуб заводчиков</span></div>
+  <div class="foot-brand"><img src="/brand/logo.svg" alt="КОТМАТРОС" class="logo-i" width="120" height="35"><span class="lbl small">Клуб заводчиков</span></div>
   <div class="foot-links"><a href="/rules">Правила программы</a></div>
 </footer>
 ${user ? html`<script src="/shop.js?v=4" defer></script>` : ''}
@@ -75,13 +74,13 @@ function initials(name) {
   return String(name || '').split(/\s+/).filter(Boolean).slice(0, 2).map(w => w[0].toUpperCase()).join('') || '•';
 }
 
-const eyebrow = (text) => html`<div class="eyebrow"><span class="dot"></span>${text}</div>`;
+const eyebrow = (text) => html`<div class="lbl">${text}</div>`;
 
 function landing() {
   return html`
   <section class="wrap hero">
     <div class="hero-text">
-      <div class="chip"><span class="dot blue"></span>Для заводчиков собак и кошек</div>
+      <div class="lbl"><span class="ping"></span>Для заводчиков собак и кошек</div>
       <h1 class="display">Всё для питомника — <span class="mark">в одном месте</span></h1>
       <p class="lead">Заказывайте корм без звонков менеджерам, получайте наборы для щенков и баллы за то, что вы и так делаете.</p>
       <ul class="dashes">
@@ -96,7 +95,7 @@ function landing() {
     </div>
     <div class="hero-visual" aria-hidden="true">
       <div class="halo"></div>
-      ${PAW('paw paw-1', '#FFC400')}${PAW('paw paw-2', '#2E5BFF')}
+      ${PAW('paw paw-1', '#61CCF5')}${PAW('paw paw-2', '#F35D6B')}
       <div class="demo-card">
         <div class="demo-head"><b>Ваш питомник</b><span class="tag">Пример</span></div>
         <div class="balance"><span>Баллов на балансе</span><b>470</b><span>= 470 ₽ скидки</span></div>
@@ -124,7 +123,7 @@ function landing() {
   <section class="wrap section">
     <div class="section-head">${eyebrow('Баллы')}<h2 class="h2">Понятные правила. Баллы не сгорают</h2></div>
     <div class="points-row">
-      <div class="yellow-card"><div class="big">1 балл<br>= 1 ₽</div><p>Оплачивайте баллами следующие заказы. Деньгами баллы не выводятся.</p></div>
+      <div class="yellow-card waves-w"><div class="big">1 балл<br>= 1 ₽</div><p>Оплачивайте баллами следующие заказы. Деньгами баллы не выводятся.</p></div>
       <div class="soft-card">${rulesTable()}</div>
     </div>
   </section>
@@ -134,12 +133,13 @@ function landing() {
   </section>
 
   <section class="wrap section last">
-    <div class="dark-cta">
+    <div class="final-cta">
+      <img class="final-cat" src="/brand/cat.svg" alt="" aria-hidden="true">
       <h2>Регистрация за минуту</h2>
       <p>Нужны только имя, телефон и пароль — остальное можно заполнить позже.</p>
       <div class="btn-row center">
         <a href="/register" class="btn-cta">Зарегистрироваться <span aria-hidden="true">→</span></a>
-        <a href="/login" class="btn-ghost-d">У меня есть аккаунт</a>
+        <a href="/login" class="btn-ghost">У меня есть аккаунт</a>
       </div>
     </div>
   </section>`;

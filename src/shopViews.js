@@ -72,7 +72,7 @@ function shopPage({ list, facets, f, cart }) {
     ${Object.entries(PETS).map(([k, v]) => html`<a href="${queryWithout({ ...f, pet: [k] })}" class="${f.pet.length === 1 && f.pet[0] === k ? 'on' : ''}">${v}</a>`)}
   </div>
   <div class="shop">
-    <details class="filters" open>
+    <details class="sfilters" open>
       <summary>Фильтры${chips.length ? html` · ${chips.length}` : ''}</summary>
       <form id="ff" method="get" action="/app/shop" class="filters-form">
         ${f.q ? html`<input type="hidden" name="q" value="${f.q}">` : ''}

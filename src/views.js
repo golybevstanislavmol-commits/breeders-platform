@@ -114,7 +114,7 @@ function landing() {
       <div class="tile"><div class="ic">${ICON.cart}</div><h3>Заказывайте</h3><p>Товары по специальным ценам. Оставили заявку — менеджер подтвердит и отправит.</p></div>
       <div class="tile"><div class="ic">${ICON.gift}</div><h3>Регистрируйте помёты</h3><p>Каждому щенку — набор «Мой малыш» в подарок. Он приедет с ближайшим заказом.</p></div>
       <div class="tile"><div class="ic">${ICON.play}</div><h3>Рассказывайте</h3><p>Сняли видео с нашими товарами? Выложите у себя и загрузите ссылку в личном кабинете — начислим ${pts(RULES.reviewVideo)} баллов.</p></div>
-      <div class="tile"><div class="ic">${ICON.invite}</div><h3>Приглашайте коллег</h3><p>Друг сделал первый заказ — вам ${pts(RULES.referrer)} баллов, ему ${pts(RULES.referralWelcome)} на старт.</p></div>
+      <div class="tile"><div class="ic">${ICON.invite}</div><h3>Приглашайте коллег</h3><p>Друг сделал первый заказ — вам ${pts(RULES.referrer)} баллов, ему ${pts(RULES.referralWelcome)} на старт. И ещё ${RULES.referralOrderPercent}% от всех его заказов первые 3 месяца.</p></div>
     </div>
   </section>
 
@@ -152,6 +152,7 @@ function rulesTable() {
       <tr><td>Видеоотзыв в соцсетях</td><td class="r">${pts(RULES.reviewVideo)}</td></tr>
       <tr><td>Текстовый отзыв или фото</td><td class="r">${pts(RULES.reviewText)}</td></tr>
       <tr><td>Приглашённый сделал первый заказ</td><td class="r">${pts(RULES.referrer)}</td></tr>
+      <tr><td>Заказы приглашённого в первые 3 месяца — пригласившему</td><td class="r">${RULES.referralOrderPercent}% суммы</td></tr>
       <tr><td>Регистрация по приглашению — приглашённому</td><td class="r">${pts(RULES.referralWelcome)}</td></tr>
       <tr><td>Регистрация помёта</td><td class="r">Набор на каждого щенка</td></tr>
     </tbody></table>`;
@@ -219,7 +220,7 @@ function dashboard({ user, balance, orders, litters, reviews, invited, recent, l
     </div>
     <div class="dark-panel">
       <h2 class="h3">Пригласите коллегу</h2>
-      <p>Покажите QR-код на выставке или отправьте ссылку. Коллеге — ${pts(RULES.referralWelcome)} баллов, вам — ${pts(RULES.referrer)} после его первого заказа.</p>
+      <p>Покажите QR-код на выставке или отправьте ссылку. Коллеге — ${pts(RULES.referralWelcome)} баллов, вам — ${pts(RULES.referrer)} после его первого заказа и ${RULES.referralOrderPercent}% от его заказов первые 3 месяца.</p>
       <div class="qr-row"><img src="${qr}" alt="QR-код приглашения" width="110" height="110">
         <div class="qr-text"><span class="muted-d">Ваша ссылка</span><span class="link-text">${link}</span>
         <button type="button" class="btn-cta-s" onclick="navigator.clipboard.writeText(this.parentNode.querySelector('.link-text').textContent);this.textContent='Скопировано'">Скопировать</button></div>
@@ -300,7 +301,7 @@ function reviewsPage({ reviews, products }) {
 
 function invitePage({ link, qr, invited }) {
   return html`<h1>Пригласить коллегу</h1>
-  <p>Коллега регистрируется по вашей ссылке и получает ${pts(RULES.referralWelcome)} баллов на первый заказ. Когда заказ доставлен — вам ${pts(RULES.referrer)} баллов.</p>
+  <p>Коллега регистрируется по вашей ссылке и получает ${pts(RULES.referralWelcome)} баллов на первый заказ. Когда заказ доставлен — вам ${pts(RULES.referrer)} баллов. А первые 3 месяца после его регистрации вы получаете ${RULES.referralOrderPercent}% баллами от каждого его доставленного заказа.</p>
   <div class="invite">
     <div><label>Ваша ссылка<input readonly value="${link}" onclick="this.select()"></label>
     <button class="btn small" type="button" onclick="navigator.clipboard.writeText(this.parentNode.querySelector('input').value);this.textContent='Скопировано'">Скопировать</button></div>

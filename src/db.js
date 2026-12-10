@@ -93,6 +93,8 @@ CREATE TABLE IF NOT EXISTS points (
 CREATE INDEX IF NOT EXISTS points_user_idx ON points(user_id);
 CREATE UNIQUE INDEX IF NOT EXISTS points_once_idx ON points(user_id, reason, ref_type, ref_id)
   WHERE reason IN ('registration','order','review','referral','referral_welcome','redeem','refund');
+CREATE UNIQUE INDEX IF NOT EXISTS points_once_ref_order_idx ON points(user_id, reason, ref_type, ref_id)
+  WHERE reason = 'referral_order';
 `;
 
 async function migrate() {

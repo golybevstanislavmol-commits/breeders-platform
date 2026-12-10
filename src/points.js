@@ -7,6 +7,8 @@ const RULES = {
   reviewText: 150,
   referrer: 1000,         // пригласившему, когда приглашённый получил первый заказ
   referralWelcome: 500,   // приглашённому, сразу при регистрации
+  referralOrderPercent: 1, // пригласившему: % от каждого заказа приглашённого
+  referralOrderMonths: 3,  // ...в течение стольких месяцев с его регистрации
 };
 
 async function balance(db, userId) {
@@ -37,9 +39,20 @@ async function onOrderDelivered(db, order) {
     reason: 'order', refType: 'order', refId: order.id,
     comment: `${pct}% от заказа №${order.id}`,
   });
+  const u = await db.query(
+    `SELECT u.referred_by,
+            o.created_at <= u.created_at + make_interval(months => $3) AS in_window
+       FROM users u JOIN orders o ON o.id=$2 WHERE u.id=$1`,
+    [order.user_id, order.id, RULES.referralOrderMonths]);
+  const referrer = u.rows[0] && u.rows[0].referred_by;
+  if (referrer && u.rows[0].in_window) {
+    await award(db, {
+      userId: referrer, amount: Math.floor(order.total * RULES.referralOrderPercent / 100),
+      reason: 'referral_order', refType: 'order', refId: order.id,
+      comment: `${RULES.referralOrderPercent}% от заказа приглашённого №${order.id}`,
+    });
+  }
   if (isFirst) {
-    const u = await db.query('SELECT referred_by FROM users WHERE id=$1', [order.user_id]);
-    const referrer = u.rows[0] && u.rows[0].referred_by;
     if (referrer) {
       await award(db, {
         userId: referrer, amount: RULES.referrer, reason: 'referral',
@@ -55,6 +68,7 @@ const REASON_LABELS = {
   review: 'Отзыв принят',
   referral: 'Приглашённый друг',
   referral_welcome: 'Бонус по приглашению',
+  referral_order: 'Заказ приглашённого',
   redeem: 'Оплата заказа баллами',
   refund: 'Возврат баллов (заказ отменён)',
   manual: 'Ручная корректировка',

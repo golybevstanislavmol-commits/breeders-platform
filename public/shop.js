@@ -11,7 +11,8 @@
     var pid = form.dataset.pid;
     form.innerHTML = '<input type="hidden" name="product_id" value="' + pid + '">' + (qty
       ? '<input type="hidden" name="set" value="1"><div class="stepper"><button name="qty" value="' + (qty - 1) + '" aria-label="Меньше">−</button><span>' + qty + '</span><button name="qty" value="' + (qty + 1) + '" aria-label="Больше">+</button></div>'
-      : '<button name="qty" value="1" class="btn-add">' + (big ? 'Добавить в корзину' : 'В корзину') + '</button>');
+      : big ? '<div class="qty-pick"><button type="button" data-d="-1" aria-label="Меньше">−</button><input name="qty" type="number" min="1" max="999" value="1" inputmode="numeric" aria-label="Количество"><button type="button" data-d="1" aria-label="Больше">+</button></div><button class="btn-add">Добавить в корзину</button>'
+      : '<button name="qty" value="1" class="btn-add">В корзину</button>');
   }
 
   function setCount(n) {
@@ -60,6 +61,14 @@
       })
       .catch(function () { form.submit(); })
       .then(function () { form.classList.remove('busy'); });
+  });
+
+  // Выбор количества перед добавлением в корзину.
+  document.addEventListener('click', function (e) {
+    var b = e.target.closest('.qty-pick button');
+    if (!b) return;
+    var i = b.parentNode.querySelector('input');
+    i.value = Math.min(999, Math.max(1, (parseInt(i.value, 10) || 1) + +b.dataset.d));
   });
 
   // Фильтры: применяем сразу при изменении.

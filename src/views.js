@@ -46,7 +46,7 @@ function layout({ title, user, flash, body, wide, path = '', bare }) {
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>${title ? title + ' — ' : ''}${BRAND}</title>
 ${FONTS}
-<link rel="stylesheet" href="/style.css?v=10">
+<link rel="stylesheet" href="/style.css?v=11">
 </head><body class="${user ? 'in-app' : 'public'}">
 ${header}
 ${bare ? html`${flash ? html`<div class="wrap"><div class="flash ${flash.type}">${flash.text}</div></div>` : ''}${body}` : html`
@@ -58,7 +58,7 @@ ${body}
   <div class="foot-brand"><img src="/brand/logo.svg" alt="КОТМАТРОС" class="logo-i" width="120" height="35"><span class="lbl small">Клуб заводчиков</span></div>
   <div class="foot-links"><a href="/rules">Правила программы</a></div>
 </footer>
-${user ? html`<script src="/shop.js?v=4" defer></script>` : ''}
+${user ? html`<script src="/shop.js?v=5" defer></script>` : ''}
 </body></html>`;
 }
 

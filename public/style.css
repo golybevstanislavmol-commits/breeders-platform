@@ -465,3 +465,11 @@ input:focus, textarea:focus, select:focus { border-color:var(--blue); box-shadow
   -webkit-mask-composite:source-in;
   mask-image:linear-gradient(to right, transparent, #000 45%), linear-gradient(#000 55%, transparent);
   mask-composite:intersect; }
+/* выбор количества на странице товара */
+.buy.big { display:flex; align-items:center; gap:12px; flex-wrap:wrap; }
+.qty-pick { display:inline-flex; align-items:center; border:2px solid var(--ink); border-radius:999px; padding:3px; background:#fff; }
+.qty-pick button { width:44px; height:44px; border:0; border-radius:50%; background:transparent; color:var(--ink); font-size:22px; font-weight:700; cursor:pointer; line-height:1; }
+.qty-pick button:hover { background:var(--soft); }
+.qty-pick input { width:52px; border:0; padding:0; text-align:center; font:inherit; font-weight:800; font-size:18px; color:var(--ink); background:transparent; -moz-appearance:textfield; }
+.qty-pick input:focus { box-shadow:none; outline:none; }
+.qty-pick input::-webkit-outer-spin-button, .qty-pick input::-webkit-inner-spin-button { -webkit-appearance:none; margin:0; }

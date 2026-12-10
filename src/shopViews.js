@@ -15,7 +15,9 @@ function buy(p, qty, big = false) {
     <input type="hidden" name="product_id" value="${p.id}">
     ${qty ? html`<input type="hidden" name="set" value="1">
       <div class="stepper"><button name="qty" value="${qty - 1}" aria-label="Меньше">−</button><span>${qty}</span><button name="qty" value="${qty + 1}" aria-label="Больше">+</button></div>`
-    : html`<button name="qty" value="1" class="btn-add">${big ? 'Добавить в корзину' : 'В корзину'}</button>`}
+    : big ? html`<div class="qty-pick"><button type="button" data-d="-1" aria-label="Меньше">−</button><input name="qty" type="number" min="1" max="999" value="1" inputmode="numeric" aria-label="Количество"><button type="button" data-d="1" aria-label="Больше">+</button></div>
+      <button class="btn-add">Добавить в корзину</button>`
+    : html`<button name="qty" value="1" class="btn-add">В корзину</button>`}
   </form>`;
 }
 

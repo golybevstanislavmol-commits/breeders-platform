@@ -12,91 +12,171 @@ const NETWORKS = ['Telegram', 'VK', 'Instagram', 'YouTube', 'Дзен', 'Дру�
 
 const badge = (status, labels) => html`<span class="badge b-${status}">${labels[status] || status}</span>`;
 
-function layout({ title, user, flash, body, wide }) {
-  const nav = user ? html`
-    <nav>
-      <a href="/app">Кабинет</a>
-      <a href="/app/order">Заказ</a>
-      <a href="/app/litters">Помёты</a>
-      <a href="/app/reviews">Отзывы</a>
-      <a href="/app/invite">Пригласить</a>
-      <a href="/app/points">Баллы</a>
-      ${user.is_admin ? html`<a href="/admin" class="admin-link">Админка</a>` : ''}
-      <form method="post" action="/logout" class="inline"><button class="link">Выйти</button></form>
-    </nav>` : html`
-    <nav><a href="/login">Войти</a><a href="/register" class="btn small">Присоединиться</a></nav>`;
+const LOGO = raw('<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="5" r="2.5"/><path d="M12 7.5V21M7 11h10M4 15c0 3.5 3.5 6 8 6s8-2.5 8-6"/></svg>');
+const PAW = (cls, color) => raw(`<svg class="${cls}" width="38" height="38" viewBox="0 0 32 32" fill="${color}" aria-hidden="true"><ellipse cx="16" cy="21" rx="8" ry="6.5"/><ellipse cx="6.5" cy="13" rx="3" ry="4" transform="rotate(-20 6.5 13)"/><ellipse cx="12.5" cy="7.5" rx="3" ry="4.2"/><ellipse cx="19.5" cy="7.5" rx="3" ry="4.2"/><ellipse cx="25.5" cy="13" rx="3" ry="4" transform="rotate(20 25.5 13)"/></svg>`);
+const ICON = {
+  cart: raw('<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 4h2l2.4 11h11L21 7H6.2"/><circle cx="9" cy="20" r="1.5"/><circle cx="18" cy="20" r="1.5"/></svg>'),
+  gift: raw('<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="8" width="18" height="13" rx="2"/><path d="M12 8v13M3 12h18M12 8c-2-4-6-4-6-1s6 1 6 1c2-4 6-4 6-1s-6 1-6 1"/></svg>'),
+  play: raw('<svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg>'),
+  invite: raw('<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c.8-3.5 3.4-5.5 6.5-5.5s5.7 2 6.5 5.5M18 8v6M15 11h6"/></svg>'),
+};
+const FONTS = raw('<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link href="https://fonts.googleapis.com/css2?family=Onest:wght@400;500;600;700&family=Unbounded:wght@700;800;900&display=swap" rel="stylesheet">');
+
+const NAV = [['/app', 'Кабинет'], ['/app/order', 'Заказ'], ['/app/litters', 'Помёты'], ['/app/reviews', 'Отзывы'], ['/app/invite', 'Пригласить'], ['/app/points', 'Баллы']];
+
+function layout({ title, user, flash, body, wide, path = '', bare }) {
+  const brand = html`<a href="${user ? '/app' : '/'}" class="brand">${LOGO}<span class="brand-name">КОТМАТРОС</span><span class="brand-sub">Клуб заводчиков</span></a>`;
+  const header = user ? html`
+  <header class="app-top"><div class="wrap app-top-in">
+    ${brand}
+    <nav class="app-nav">
+      ${NAV.map(([href, label]) => html`<a href="${href}" class="${path === href ? 'on' : ''}">${label}</a>`)}
+      ${user.is_admin ? html`<a href="/admin" class="admin-link ${path.startsWith('/admin') ? 'on' : ''}">Админка</a>` : ''}
+    </nav>
+    <div class="who"><span class="avatar">${initials(user.name)}</span><span class="who-name">${user.name}</span>
+      <form method="post" action="/logout" class="inline"><button class="link">Выйти</button></form></div>
+  </div></header>` : html`
+  <div class="wrap"><header class="pill-top">
+    ${brand}
+    <div class="pill-actions"><a href="/login" class="btn-ghost-s">Войти</a><a href="/register" class="btn-cta-s">Присоединиться →</a></div>
+  </header></div>`;
   return html`<!DOCTYPE html>
 <html lang="ru"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>${title ? title + ' — ' : ''}${BRAND}</title>
-<link rel="stylesheet" href="/style.css">
-</head><body>
-<header class="top"><div class="wrap"><a href="${user ? '/app' : '/'}" class="logo">${BRAND}</a>${nav}</div></header>
-<main class="wrap ${wide ? 'wide' : ''}">
+${FONTS}
+<link rel="stylesheet" href="/style.css?v=3">
+</head><body class="${user ? 'in-app' : 'public'}">
+${header}
+${bare ? html`${flash ? html`<div class="wrap"><div class="flash ${flash.type}">${flash.text}</div></div>` : ''}${body}` : html`
+<main class="wrap page ${wide ? 'wide' : ''}">
 ${flash ? html`<div class="flash ${flash.type}">${flash.text}</div>` : ''}
 ${body}
-</main>
-<footer class="wrap foot">${BRAND} · <a href="/rules">Правила программы</a></footer>
+</main>`}
+<footer class="wrap foot">
+  <div class="foot-brand">${LOGO}<b>КОТМАТРОС</b><span>· Клуб заводчиков</span></div>
+  <div class="foot-links"><a href="/rules">Правила программы</a></div>
+</footer>
 </body></html>`;
 }
 
+function plural(n, one, few, many) {
+  const a = Math.abs(n) % 100, b = a % 10;
+  if (a > 10 && a < 20) return many;
+  if (b === 1) return one;
+  if (b >= 2 && b <= 4) return few;
+  return many;
+}
+
+function initials(name) {
+  return String(name || '').split(/\s+/).filter(Boolean).slice(0, 2).map(w => w[0].toUpperCase()).join('') || '•';
+}
+
+const eyebrow = (text) => html`<div class="eyebrow"><span class="dot"></span>${text}</div>`;
+
 function landing() {
   return html`
-  <section class="hero">
-    <h1>Всё для питомника — в одном месте</h1>
-    <p class="lead">Заказывайте корм без звонков менеджерам, получайте наборы для щенков и баллы за то, что вы и так делаете.</p>
-    <a href="/register" class="btn">Присоединиться</a>
+  <section class="wrap hero">
+    <div class="hero-text">
+      <div class="chip"><span class="dot blue"></span>Для заводчиков собак и кошек</div>
+      <h1 class="display">Всё для питомника — <span class="mark">в одном месте</span></h1>
+      <p class="lead">Заказывайте корм без звонков менеджерам, получайте наборы для щенков и баллы за то, что вы и так делаете.</p>
+      <ul class="dashes">
+        <li>Товары по специальным ценам</li>
+        <li>Стартовый набор каждому щенку</li>
+        <li>1 балл = 1 ₽ на следующие заказы</li>
+      </ul>
+      <div class="btn-row">
+        <a href="/register" class="btn-cta">Присоединиться <span aria-hidden="true">→</span></a>
+        <a href="#how" class="btn-ghost">Как это работает</a>
+      </div>
+    </div>
+    <div class="hero-visual" aria-hidden="true">
+      <div class="halo"></div>
+      ${PAW('paw paw-1', '#FFC400')}${PAW('paw paw-2', '#2E5BFF')}
+      <div class="demo-card">
+        <div class="demo-head"><b>Ваш питомник</b><span class="tag">Пример</span></div>
+        <div class="balance"><span>Баллов на балансе</span><b>1 270</b><span>= 1 270 ₽ скидки</span></div>
+        <div class="lines">
+          <div><span>Видеоотзыв принят</span><b class="plus">+${pts(RULES.reviewVideo)}</b></div>
+          <div><span>Друг сделал первый заказ</span><b class="plus">+${pts(RULES.referrer)}</b></div>
+          <div><span>Оплата заказа баллами</span><b class="minus">−230</b></div>
+        </div>
+      </div>
+      <div class="float f1">Помёт: 6 щенков</div>
+      <div class="float f2">Заказ доставлен</div>
+    </div>
   </section>
-  <section class="cards4">
-    <div class="card"><h3>Заказывайте</h3><p>Клац и консервы по цене для заводчиков. Оставили заявку — менеджер подтвердит и отправит.</p></div>
-    <div class="card"><h3>Регистрируйте помёты</h3><p>Каждому щенку — стартовый набор в подарок, он приедет с ближайшим заказом.</p></div>
-    <div class="card"><h3>Рассказывайте</h3><p>Сняли видео, как ваши собаки едят Клац? Выложите у себя и пришлите ссылку — начислим ${pts(RULES.reviewVideo)} баллов.</p></div>
-    <div class="card"><h3>Приглашайте коллег</h3><p>Друг сделал первый заказ — вам ${pts(RULES.referrer)} баллов, ему ${pts(RULES.referralWelcome)}.</p></div>
+
+  <section class="wrap section" id="how">
+    <div class="section-head">${eyebrow('Как это работает')}<h2 class="h2">Четыре действия — и баллы капают сами</h2></div>
+    <div class="grid4">
+      <div class="tile"><div class="ic">${ICON.cart}</div><h3>Заказывайте</h3><p>Товары по специальным ценам. Оставили заявку — менеджер подтвердит и отправит.</p></div>
+      <div class="tile"><div class="ic">${ICON.gift}</div><h3>Регистрируйте помёты</h3><p>Каждому щенку — стартовый набор в подарок. Он приедет с ближайшим заказом.</p></div>
+      <div class="tile"><div class="ic">${ICON.play}</div><h3>Рассказывайте</h3><p>Сняли видео с нашими товарами? Выложите у себя и пришлите ссылку — начислим ${pts(RULES.reviewVideo)} баллов.</p></div>
+      <div class="tile"><div class="ic">${ICON.invite}</div><h3>Приглашайте коллег</h3><p>Друг сделал первый заказ — вам ${pts(RULES.referrer)} баллов, ему ${pts(RULES.referralWelcome)} на старт.</p></div>
+    </div>
   </section>
-  <section class="block">
-    <h2>Баллы</h2>
-    <p>1 балл = 1 ₽. Оплачивайте баллами следующие заказы.</p>
+
+  <section class="wrap section">
+    <div class="section-head">${eyebrow('Баллы')}<h2 class="h2">Понятные правила. Баллы не сгорают</h2></div>
+    <div class="points-row">
+      <div class="yellow-card"><div class="big">1 балл<br>= 1 ₽</div><p>Оплачивайте баллами следующие заказы. Деньгами баллы не выводятся.</p></div>
+      <div class="soft-card">${rulesTable()}</div>
+    </div>
   </section>
-  <section class="block">
-    <h2>Для кого</h2>
-    <p>Для заводчиков, которые уже кормят нашими кормами или хотят попробовать. Мы не скрываем: платформу сделали производители Клац, чтобы работать с питомниками напрямую.</p>
+
+  <section class="wrap section">
+    <div class="outline-card"><h2>Для кого клуб</h2><p>Для заводчиков, которые уже кормят нашими кормами или хотят попробовать.</p></div>
   </section>
-  <section class="hero small">
-    <h2>Регистрация за минуту</h2>
-    <p>+${pts(RULES.registration)} баллов за заполненный профиль</p>
-    <a href="/register" class="btn">Зарегистрироваться</a>
+
+  <section class="wrap section last">
+    <div class="dark-cta">
+      <h2>Регистрация за минуту</h2>
+      <p>+${pts(RULES.registration)} баллов за заполненный профиль: город, питомник и породы.</p>
+      <div class="btn-row center">
+        <a href="/register" class="btn-cta">Зарегистрироваться <span aria-hidden="true">→</span></a>
+        <a href="/login" class="btn-ghost-d">У меня есть аккаунт</a>
+      </div>
+    </div>
   </section>`;
 }
 
+function rulesTable() {
+  return html`<table class="rules">
+    <thead><tr><th>Действие</th><th class="r">Баллы</th></tr></thead>
+    <tbody>
+      <tr><td>Заполненный профиль при регистрации</td><td class="r">${pts(RULES.registration)}</td></tr>
+      <tr><td>Первый доставленный заказ</td><td class="r">${RULES.firstOrderPercent}% от суммы</td></tr>
+      <tr><td>Каждый следующий заказ</td><td class="r">${RULES.nextOrderPercent}% от суммы</td></tr>
+      <tr><td>Видеоотзыв в соцсетях</td><td class="r">${pts(RULES.reviewVideo)}</td></tr>
+      <tr><td>Текстовый отзыв или фото</td><td class="r">${pts(RULES.reviewText)}</td></tr>
+      <tr><td>Приглашённый сделал первый заказ</td><td class="r">${pts(RULES.referrer)}</td></tr>
+      <tr><td>Регистрация по приглашению — приглашённому</td><td class="r">${pts(RULES.referralWelcome)}</td></tr>
+      <tr><td>Регистрация помёта</td><td class="r">Набор на каждого щенка</td></tr>
+    </tbody></table>`;
+}
+
 function rulesPage() {
-  return html`<h1>Правила программы</h1>
-  <p>1 балл = 1 ₽ скидки на товары платформы. Баллы не выводятся деньгами. Баллы начисляются после подтверждения менеджером.</p>
-  <table class="t"><tr><th>Действие</th><th>Баллы</th></tr>
-  <tr><td>Регистрация с заполненным профилем</td><td>${pts(RULES.registration)}</td></tr>
-  <tr><td>Первый доставленный заказ</td><td>${RULES.firstOrderPercent}% от суммы</td></tr>
-  <tr><td>Каждый следующий заказ</td><td>${RULES.nextOrderPercent}% от суммы</td></tr>
-  <tr><td>Видеоотзыв в соцсетях (после модерации)</td><td>${pts(RULES.reviewVideo)}</td></tr>
-  <tr><td>Текстовый отзыв или фото (после модерации)</td><td>${pts(RULES.reviewText)}</td></tr>
-  <tr><td>Приглашённый сделал первый заказ — пригласившему</td><td>${pts(RULES.referrer)}</td></tr>
-  <tr><td>Регистрация по приглашению — приглашённому</td><td>${pts(RULES.referralWelcome)}</td></tr>
-  <tr><td>Регистрация помёта</td><td>Стартовый набор на каждого щенка</td></tr>
-  </table>
+  return html`<h1 class="h1">Правила программы</h1>
+  <p class="muted-p">1 балл = 1 ₽ скидки на товары клуба. Баллы не сгорают и не выводятся деньгами. Начисляются после подтверждения менеджером.</p>
+  <div class="soft-card">${rulesTable()}</div>
   <p class="muted">Публикация, за которую начисляются баллы, является рекламой: в пост нужно добавить пометку «Реклама» и маркер (erid), который выдаст менеджер.</p>`;
 }
 
 function authForm({ mode, values = {}, ref }) {
   const v = values;
   if (mode === 'login') {
-    return html`<div class="narrow"><h1>Вход</h1>
-    <form method="post" action="/login" class="form">
+    return html`<div class="auth"><h1 class="h1">Вход</h1>
+    <form method="post" action="/login" class="form card-form">
       <label>Телефон<input name="phone" required value="${v.phone || ''}" placeholder="+7 900 000-00-00"></label>
       <label>Пароль<input name="password" type="password" required></label>
-      <button class="btn">Войти</button>
-    </form><p>Нет аккаунта? <a href="/register">Зарегистрироваться</a></p></div>`;
+      <button class="btn-cta">Войти</button>
+    </form><p class="auth-alt">Нет аккаунта? <a href="/register">Зарегистрироваться</a></p></div>`;
   }
-  return html`<div class="narrow"><h1>Регистрация заводчика</h1>
+  return html`<div class="auth"><h1 class="h1">Регистрация заводчика</h1>
   ${ref ? html`<p class="note">Вас пригласил коллега — после регистрации получите ${pts(RULES.referralWelcome)} баллов на первый заказ.</p>` : ''}
-  <form method="post" action="/register" class="form">
+  <form method="post" action="/register" class="form card-form">
     <input type="hidden" name="ref" value="${ref || ''}">
     <input type="hidden" name="src" value="${v.src || ''}">
     <label>Имя и фамилия*<input name="name" required value="${v.name || ''}"></label>
@@ -105,26 +185,46 @@ function authForm({ mode, values = {}, ref }) {
     <label>Город<input name="city" value="${v.city || ''}"></label>
     <label>Название питомника<input name="kennel" value="${v.kennel || ''}"></label>
     <label>Породы (через запятую)<input name="breeds" value="${v.breeds || ''}"></label>
-    <p class="muted">Заполните город, питомник и породы — получите ${pts(RULES.registration)} баллов.</p>
-    <label class="check"><input type="checkbox" name="consent" required> Согласен на обработку персональных данных и с <a href="/rules" target="_blank">правилами программы</a></label>
-    <button class="btn">Зарегистрироваться</button>
-  </form><p>Уже есть аккаунт? <a href="/login">Войти</a></p></div>`;
+    <p class="hint">Заполните город, питомник и породы — получите ${pts(RULES.registration)} баллов.</p>
+    <label class="check"><input type="checkbox" name="consent" required> <span>Согласен на обработку персональных данных и с <a href="/rules" target="_blank">правилами программы</a></span></label>
+    <button class="btn-cta">Зарегистрироваться →</button>
+  </form><p class="auth-alt">Уже есть аккаунт? <a href="/login">Войти</a></p></div>`;
 }
 
-function dashboard({ user, balance, orders, litters, reviews, invited }) {
-  return html`<h1>Здравствуйте, ${user.name}</h1>
-  <div class="stats">
-    <a class="stat" href="/app/points"><b>${pts(balance)}</b><span>баллов на балансе</span></a>
-    <a class="stat" href="/app/order"><b>${orders}</b><span>заказов</span></a>
-    <a class="stat" href="/app/litters"><b>${litters}</b><span>помётов</span></a>
-    <a class="stat" href="/app/reviews"><b>${reviews}</b><span>отзывов</span></a>
-    <a class="stat" href="/app/invite"><b>${invited}</b><span>приглашённых</span></a>
+function dashboard({ user, balance, orders, litters, reviews, invited, recent, link, qr }) {
+  const sub = [user.kennel && `Питомник «${user.kennel}»`, user.breeds, user.city].filter(Boolean).join(' · ');
+  return html`
+  <div class="page-head">
+    <div><h1 class="h1">Здравствуйте, ${user.name.split(' ')[0]}</h1>${sub ? html`<p class="sub">${sub}</p>` : ''}</div>
+    <a href="/app/order" class="btn-cta">Сделать заказ <span aria-hidden="true">→</span></a>
   </div>
-  <div class="cards4">
-    <a class="card act" href="/app/order"><h3>Сделать заказ</h3><p>Оплатите часть баллами.</p></a>
-    <a class="card act" href="/app/litters"><h3>Зарегистрировать помёт</h3><p>Наборы для щенков с ближайшим заказом.</p></a>
-    <a class="card act" href="/app/reviews"><h3>Отправить отзыв</h3><p>+${pts(RULES.reviewVideo)} за видео.</p></a>
-    <a class="card act" href="/app/invite"><h3>Пригласить коллегу</h3><p>+${pts(RULES.referrer)} за первый заказ друга.</p></a>
+  <div class="stat-row">
+    <a class="bal-card" href="/app/points"><span>Баллов на балансе</span><b>${pts(balance)}</b><span>1 балл = 1 ₽ · баллы не сгорают</span></a>
+    <a class="stat-card" href="/app/order"><b>${orders}</b><span>${plural(orders, 'заказ', 'заказа', 'заказов')}</span></a>
+    <a class="stat-card" href="/app/litters"><b>${litters}</b><span>${plural(litters, 'помёт', 'помёта', 'помётов')}</span></a>
+    <a class="stat-card" href="/app/reviews"><b>${reviews}</b><span>${plural(reviews, 'отзыв', 'отзыва', 'отзывов')}</span></a>
+    <a class="stat-card" href="/app/invite"><b>${invited}</b><span>${plural(invited, 'приглашённый', 'приглашённых', 'приглашённых')}</span></a>
+  </div>
+  <div class="act-grid">
+    <a class="act" href="/app/litters"><span class="ic-s">${ICON.gift}</span><span><b>Зарегистрировать помёт</b><span>Наборы для щенков с ближайшим заказом</span></span></a>
+    <a class="act" href="/app/reviews"><span class="ic-s">${ICON.play}</span><span><b>Отправить отзыв</b><span>+${pts(RULES.reviewVideo)} баллов за видео</span></span></a>
+    <a class="act" href="/app/invite"><span class="ic-s">${ICON.invite}</span><span><b>Пригласить коллегу</b><span>+${pts(RULES.referrer)} за первый заказ друга</span></span></a>
+  </div>
+  <div class="dash-row">
+    <div class="panel grow">
+      <div class="panel-head"><h2 class="h3">Последние заказы</h2><a href="/app/order">Все заказы →</a></div>
+      ${recent.length ? html`<div class="scroll"><table class="t plain"><thead><tr><th>№</th><th>Состав</th><th class="r">Сумма</th><th>Статус</th></tr></thead><tbody>
+        ${recent.map(o => html`<tr><td><b>${o.id}</b></td><td>${o.items.map(i => html`${i.name} × ${i.qty}<br>`)}</td><td class="r"><b>${rub(o.total)}</b></td><td>${badge(o.status, ORDER_STATUS)}</td></tr>`)}
+      </tbody></table></div>` : html`<p class="muted">Заказов пока нет. <a href="/app/order">Сделать первый заказ →</a></p>`}
+    </div>
+    <div class="dark-panel">
+      <h2 class="h3">Пригласите коллегу</h2>
+      <p>Покажите QR-код на выставке или отправьте ссылку. Коллеге — ${pts(RULES.referralWelcome)} баллов, вам — ${pts(RULES.referrer)} после его первого заказа.</p>
+      <div class="qr-row"><img src="${qr}" alt="QR-код приглашения" width="110" height="110">
+        <div class="qr-text"><span class="muted-d">Ваша ссылка</span><span class="link-text">${link}</span>
+        <button type="button" class="btn-cta-s" onclick="navigator.clipboard.writeText(this.parentNode.querySelector('.link-text').textContent);this.textContent='Скопировано'">Скопировать</button></div>
+      </div>
+    </div>
   </div>`;
 }
 

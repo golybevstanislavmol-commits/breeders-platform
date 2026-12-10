@@ -41,7 +41,7 @@ function flash(req, type, text) { req.session.flash = { type, text }; }
 
 function page(req, res, title, body, opts = {}) {
   const f = req.session.flash; delete req.session.flash;
-  res.send(String(V.layout({ title, user: req.user, flash: f, body, ...opts })));
+  res.send(String(V.layout({ title, user: req.user, flash: f, body, path: req.path, ...opts })));
 }
 
 async function inTx(fn) {
@@ -63,7 +63,7 @@ const auth = (req, res, next) => req.user ? next() : res.redirect('/login');
 const admin = (req, res, next) => req.user && req.user.is_admin ? next() : res.status(403).send('Нет доступа');
 
 // --- public --------------------------------------------------------------
-app.get('/', (req, res) => req.user ? res.redirect('/app') : page(req, res, null, V.landing()));
+app.get('/', (req, res) => req.user ? res.redirect('/app') : page(req, res, null, V.landing(), { bare: true }));
 app.get('/rules', (req, res) => page(req, res, 'Правила', V.rulesPage()));
 app.get('/health', (req, res) => res.send('ok'));
 
@@ -141,6 +141,11 @@ app.post('/register', wrap(async (req, res) => {
   res.redirect('/app');
 }));
 
+function inviteLink(req) {
+  const base = process.env.PUBLIC_URL || `${req.protocol}://${req.get('host')}`;
+  return `${base}/register?ref=${req.user.referral_code}`;
+}
+
 // --- cabinet -------------------------------------------------------------
 app.get('/app', auth, wrap(async (req, res) => {
   const id = req.user.id;
@@ -151,6 +156,8 @@ app.get('/app', auth, wrap(async (req, res) => {
     litters: await q('SELECT count(*)::int n FROM litters WHERE user_id=$1'),
     reviews: await q('SELECT count(*)::int n FROM reviews WHERE user_id=$1'),
     invited: await q('SELECT count(*)::int n FROM users WHERE referred_by=$1'),
+    recent: (await pool.query('SELECT * FROM orders WHERE user_id=$1 ORDER BY id DESC LIMIT 3', [id])).rows,
+    link: inviteLink(req), qr: await QRCode.toDataURL(inviteLink(req), { width: 300, margin: 1 }),
   }));
 }));
 
@@ -225,8 +232,7 @@ app.post('/app/reviews', auth, wrap(async (req, res) => {
 }));
 
 app.get('/app/invite', auth, wrap(async (req, res) => {
-  const base = process.env.PUBLIC_URL || `${req.protocol}://${req.get('host')}`;
-  const link = `${base}/register?ref=${req.user.referral_code}`;
+  const link = inviteLink(req);
   const qr = await QRCode.toDataURL(link, { width: 400, margin: 1 });
   const invited = (await pool.query(
     `SELECT u.name, u.kennel, u.created_at,

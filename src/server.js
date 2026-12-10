@@ -1,0 +1,436 @@
+const path = require('path');
+const crypto = require('crypto');
+const express = require('express');
+const session = require('express-session');
+const PgSession = require('connect-pg-simple')(session);
+const bcrypt = require('bcryptjs');
+const QRCode = require('qrcode');
+
+const { pool, migrate } = require('./db');
+const { RULES, balance, award, onOrderDelivered } = require('./points');
+const V = require('./views');
+const A = require('./adminViews');
+const { notifyManagers } = require('./notify');
+
+const app = express();
+const PROD = process.env.NODE_ENV === 'production';
+app.set('trust proxy', 1);
+app.use(express.urlencoded({ extended: false }));
+app.use(express.static(path.join(__dirname, '..', 'public')));
+app.use(session({
+  store: new PgSession({ pool, createTableIfMissing: true }),
+  secret: process.env.SESSION_SECRET || 'dev-secret-change-me',
+  resave: false, saveUninitialized: false,
+  cookie: { maxAge: 30 * 864e5, httpOnly: true, sameSite: 'lax', secure: PROD },
+}));
+
+// --- helpers -------------------------------------------------------------
+const wrap = (fn) => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
+
+function normPhone(s) {
+  let d = String(s || '').replace(/\D/g, '');
+  if (d.length === 11 && d[0] === '8') d = '7' + d.slice(1);
+  if (d.length === 10) d = '7' + d;
+  return d.length >= 11 && d.length <= 15 ? '+' + d : null;
+}
+const clean = (s, max = 300) => { const t = String(s || '').trim().slice(0, max); return t || null; };
+const toInt = (s) => { const n = parseInt(s, 10); return Number.isFinite(n) ? n : null; };
+const isUrl = (s) => { try { const u = new URL(s); return u.protocol === 'http:' || u.protocol === 'https:'; } catch { return false; } };
+
+function flash(req, type, text) { req.session.flash = { type, text }; }
+
+function page(req, res, title, body, opts = {}) {
+  const f = req.session.flash; delete req.session.flash;
+  res.send(String(V.layout({ title, user: req.user, flash: f, body, ...opts })));
+}
+
+async function inTx(fn) {
+  const client = await pool.connect();
+  try { await client.query('BEGIN'); const r = await fn(client); await client.query('COMMIT'); return r; }
+  catch (e) { await client.query('ROLLBACK'); throw e; }
+  finally { client.release(); }
+}
+
+app.use(wrap(async (req, res, next) => {
+  if (req.session.uid) {
+    const { rows } = await pool.query('SELECT * FROM users WHERE id=$1', [req.session.uid]);
+    req.user = rows[0];
+    if (!req.user) delete req.session.uid;
+  }
+  next();
+}));
+const auth = (req, res, next) => req.user ? next() : res.redirect('/login');
+const admin = (req, res, next) => req.user && req.user.is_admin ? next() : res.status(403).send('Нет доступа');
+
+// --- public --------------------------------------------------------------
+app.get('/', (req, res) => req.user ? res.redirect('/app') : page(req, res, null, V.landing()));
+app.get('/rules', (req, res) => page(req, res, 'Правила', V.rulesPage()));
+app.get('/health', (req, res) => res.send('ok'));
+
+app.get('/login', (req, res) => page(req, res, 'Вход', V.authForm({ mode: 'login' })));
+app.post('/login', wrap(async (req, res) => {
+  const phone = normPhone(req.body.phone);
+  const { rows } = await pool.query('SELECT * FROM users WHERE phone=$1', [phone]);
+  if (!rows[0] || !(await bcrypt.compare(String(req.body.password || ''), rows[0].password_hash))) {
+    flash(req, 'error', 'Неверный телефон или пароль');
+    return res.redirect('/login');
+  }
+  req.session.regenerate((err) => {
+    if (err) throw err;
+    req.session.uid = rows[0].id;
+    res.redirect(rows[0].is_admin ? '/admin' : '/app');
+  });
+}));
+app.post('/logout', (req, res) => req.session.destroy(() => res.redirect('/')));
+
+app.get('/register', (req, res) => {
+  if (req.user) return res.redirect('/app');
+  const ref = clean(req.query.ref, 20);
+  if (ref) req.session.ref = ref;
+  const src = clean(req.query.src || req.query.utm_source, 60);
+  if (src) req.session.src = src;
+  page(req, res, 'Регистрация', V.authForm({ mode: 'register', ref: ref || req.session.ref, values: { src: src || req.session.src } }));
+});
+
+app.post('/register', wrap(async (req, res) => {
+  const b = req.body;
+  const phone = normPhone(b.phone);
+  const name = clean(b.name, 100);
+  const password = String(b.password || '');
+  const fail = (msg) => {
+    flash(req, 'error', msg);
+    return page(req, res, 'Регистрация', V.authForm({ mode: 'register', ref: b.ref, values: b }));
+  };
+  if (!name) return fail('Укажите имя');
+  if (!phone) return fail('Проверьте номер телефона');
+  if (password.length < 6) return fail('Пароль должен быть не короче 6 символов');
+  if (!b.consent) return fail('Нужно согласие на обработку персональных данных');
+  const exists = await pool.query('SELECT 1 FROM users WHERE phone=$1', [phone]);
+  if (exists.rowCount) return fail('Этот телефон уже зарегистрирован — войдите');
+
+  const refCode = clean(b.ref, 20);
+  const referrer = refCode ? (await pool.query('SELECT id FROM users WHERE referral_code=$1', [refCode.toUpperCase()])).rows[0] : null;
+  const f = {
+    city: clean(b.city, 100), kennel: clean(b.kennel, 150), breeds: clean(b.breeds, 200),
+    social_tg: clean(b.social_tg), social_vk: clean(b.social_vk), social_inst: clean(b.social_inst), social_other: clean(b.social_other),
+    followers: toInt(b.followers),
+  };
+  const hash = await bcrypt.hash(password, 10);
+  const source = clean(b.src, 60) || (referrer ? 'referral' : null);
+
+  const uid = await inTx(async (db) => {
+    let code, row;
+    for (let i = 0; i < 5 && !row; i++) {
+      code = crypto.randomBytes(4).toString('hex').toUpperCase().slice(0, 7);
+      const r = await db.query(
+        `INSERT INTO users (phone,password_hash,name,city,kennel,breeds,social_tg,social_vk,social_inst,social_other,followers,referral_code,referred_by,source)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14) ON CONFLICT (referral_code) DO NOTHING RETURNING id`,
+        [phone, hash, name, f.city, f.kennel, f.breeds, f.social_tg, f.social_vk, f.social_inst, f.social_other, f.followers,
+         code, referrer ? referrer.id : null, source]);
+      row = r.rows[0];
+    }
+    const id = row.id;
+    const fullProfile = f.city && f.kennel && f.breeds && (f.social_tg || f.social_vk || f.social_inst || f.social_other);
+    if (fullProfile) await award(db, { userId: id, amount: RULES.registration, reason: 'registration', refType: 'user', refId: id });
+    if (referrer) await award(db, { userId: id, amount: RULES.referralWelcome, reason: 'referral_welcome', refType: 'user', refId: referrer.id });
+    return id;
+  });
+  delete req.session.ref; delete req.session.src;
+  req.session.uid = uid;
+  flash(req, 'ok', 'Добро пожаловать! Ваш кабинет готов.');
+  res.redirect('/app');
+}));
+
+// --- cabinet -------------------------------------------------------------
+app.get('/app', auth, wrap(async (req, res) => {
+  const id = req.user.id;
+  const q = async (sql) => (await pool.query(sql, [id])).rows[0].n;
+  page(req, res, 'Кабинет', V.dashboard({
+    user: req.user, balance: await balance(pool, id),
+    orders: await q('SELECT count(*)::int n FROM orders WHERE user_id=$1'),
+    litters: await q('SELECT count(*)::int n FROM litters WHERE user_id=$1'),
+    reviews: await q('SELECT count(*)::int n FROM reviews WHERE user_id=$1'),
+    invited: await q('SELECT count(*)::int n FROM users WHERE referred_by=$1'),
+  }));
+}));
+
+app.get('/app/order', auth, wrap(async (req, res) => {
+  const products = (await pool.query('SELECT * FROM products WHERE active ORDER BY sort, id')).rows;
+  const orders = (await pool.query('SELECT * FROM orders WHERE user_id=$1 ORDER BY id DESC', [req.user.id])).rows;
+  page(req, res, 'Заказ', V.orderPage({ products, orders, balance: await balance(pool, req.user.id) }));
+}));
+
+app.post('/app/order', auth, wrap(async (req, res) => {
+  const products = (await pool.query('SELECT * FROM products WHERE active')).rows;
+  const items = [];
+  for (const p of products) {
+    const qty = Math.min(Math.max(toInt(req.body['qty_' + p.id]) || 0, 0), 999);
+    if (qty) items.push({ product_id: p.id, name: `${p.brand} — ${p.name}${p.pack ? ' (' + p.pack + ')' : ''}`, qty, price: p.price });
+  }
+  const address = clean(req.body.address, 500);
+  if (!items.length) { flash(req, 'error', 'Выберите хотя бы один товар'); return res.redirect('/app/order'); }
+  if (!address) { flash(req, 'error', 'Укажите адрес доставки'); return res.redirect('/app/order'); }
+  const total = items.reduce((s, i) => s + i.qty * i.price, 0);
+
+  const order = await inTx(async (db) => {
+    await db.query('SELECT pg_advisory_xact_lock($1)', [req.user.id]); // защита от двойного списания
+    const bal = await balance(db, req.user.id);
+    const used = Math.min(Math.max(toInt(req.body.points) || 0, 0), bal, total);
+    const { rows } = await db.query(
+      `INSERT INTO orders (user_id, items, address, comment, total, points_used) VALUES ($1,$2,$3,$4,$5,$6) RETURNING *`,
+      [req.user.id, JSON.stringify(items), address, clean(req.body.comment, 1000), total, used]);
+    if (used) await award(db, { userId: req.user.id, amount: -used, reason: 'redeem', refType: 'order', refId: rows[0].id, comment: `Заказ №${rows[0].id}` });
+    return rows[0];
+  });
+  notifyManagers(`Новый заказ №${order.id} от ${req.user.name} (${req.user.phone}), ${req.user.city || ''}\n` +
+    items.map(i => `${i.name} × ${i.qty}`).join('\n') + `\nСумма ${total} ₽, баллами ${order.points_used}`);
+  flash(req, 'ok', `Заявка №${order.id} отправлена. Менеджер свяжется с вами для подтверждения.`);
+  res.redirect('/app/order');
+}));
+
+app.get('/app/litters', auth, wrap(async (req, res) => {
+  const litters = (await pool.query('SELECT * FROM litters WHERE user_id=$1 ORDER BY id DESC', [req.user.id])).rows;
+  page(req, res, 'Помёты', V.littersPage({ litters, user: req.user }));
+}));
+app.post('/app/litters', auth, wrap(async (req, res) => {
+  const breed = clean(req.body.breed, 100), birth = clean(req.body.birth_date, 10), puppies = toInt(req.body.puppies);
+  if (!breed || !/^\d{4}-\d{2}-\d{2}$/.test(birth || '') || !puppies || puppies < 1 || puppies > 30) {
+    flash(req, 'error', 'Проверьте породу, дату рождения и количество щенков');
+    return res.redirect('/app/litters');
+  }
+  const handover = /^\d{4}-\d{2}-\d{2}$/.test(req.body.handover_date || '') ? req.body.handover_date : null;
+  await pool.query('INSERT INTO litters (user_id, breed, birth_date, puppies, handover_date) VALUES ($1,$2,$3,$4,$5)',
+    [req.user.id, breed, birth, puppies, handover]);
+  notifyManagers(`Новый помёт: ${req.user.name}, ${breed}, ${puppies} щенков`);
+  flash(req, 'ok', 'Помёт отправлен на проверку. После подтверждения наборы приедут с ближайшим заказом.');
+  res.redirect('/app/litters');
+}));
+
+app.get('/app/reviews', auth, wrap(async (req, res) => {
+  const reviews = (await pool.query('SELECT * FROM reviews WHERE user_id=$1 ORDER BY id DESC', [req.user.id])).rows;
+  const products = (await pool.query('SELECT * FROM products WHERE active ORDER BY sort, id')).rows;
+  page(req, res, 'Отзывы', V.reviewsPage({ reviews, products }));
+}));
+app.post('/app/reviews', auth, wrap(async (req, res) => {
+  const url = clean(req.body.url, 500);
+  if (!url || !isUrl(url)) { flash(req, 'error', 'Нужна ссылка на публикацию (https://…)'); return res.redirect('/app/reviews'); }
+  const dup = await pool.query('SELECT 1 FROM reviews WHERE url=$1', [url]);
+  if (dup.rowCount) { flash(req, 'error', 'Эта ссылка уже отправлялась'); return res.redirect('/app/reviews'); }
+  const kind = req.body.kind === 'text' ? 'text' : 'video';
+  await pool.query('INSERT INTO reviews (user_id, product_id, network, url, kind) VALUES ($1,$2,$3,$4,$5)',
+    [req.user.id, toInt(req.body.product_id), clean(req.body.network, 30) || 'Другое', url, kind]);
+  notifyManagers(`Новый отзыв на проверку от ${req.user.name}: ${url}`);
+  flash(req, 'ok', 'Отзыв отправлен на проверку.');
+  res.redirect('/app/reviews');
+}));
+
+app.get('/app/invite', auth, wrap(async (req, res) => {
+  const base = process.env.PUBLIC_URL || `${req.protocol}://${req.get('host')}`;
+  const link = `${base}/register?ref=${req.user.referral_code}`;
+  const qr = await QRCode.toDataURL(link, { width: 400, margin: 1 });
+  const invited = (await pool.query(
+    `SELECT u.name, u.kennel, u.created_at,
+       EXISTS (SELECT 1 FROM orders o WHERE o.user_id=u.id AND o.status='delivered') AS has_order
+     FROM users u WHERE referred_by=$1 ORDER BY u.id DESC`, [req.user.id])).rows;
+  page(req, res, 'Пригласить', V.invitePage({ link, qr, invited }));
+}));
+
+app.get('/app/points', auth, wrap(async (req, res) => {
+  const history = (await pool.query('SELECT * FROM points WHERE user_id=$1 ORDER BY id DESC', [req.user.id])).rows;
+  page(req, res, 'Баллы', V.pointsPage({ balance: await balance(pool, req.user.id), history }));
+}));
+
+// --- admin ---------------------------------------------------------------
+async function counts() {
+  const { rows } = await pool.query(`SELECT
+    (SELECT count(*) FROM orders WHERE status='new')::int AS orders,
+    (SELECT count(*) FROM reviews WHERE status='pending')::int AS reviews,
+    (SELECT count(*) FROM litters WHERE status='pending')::int AS litters`);
+  return rows[0];
+}
+const adminPage = (req, res, title, body) => page(req, res, title, body, { wide: true });
+
+app.get('/admin', admin, (req, res) => res.redirect('/admin/orders'));
+
+app.get('/admin/orders', admin, wrap(async (req, res) => {
+  const status = V.ORDER_STATUS[req.query.status] ? req.query.status : null;
+  const list = (await pool.query(
+    `SELECT o.*, u.name, u.phone, u.city,
+       (SELECT sum(puppies) FROM litters l WHERE l.order_id=o.id)::int AS litters
+     FROM orders o JOIN users u ON u.id=o.user_id
+     WHERE ($1::text IS NULL OR o.status=$1) ORDER BY o.id DESC LIMIT 300`, [status])).rows;
+  adminPage(req, res, 'Заказы', A.orders({ list, counts: await counts(), status }));
+}));
+
+app.post('/admin/orders/:id', admin, wrap(async (req, res) => {
+  const id = toInt(req.params.id);
+  const status = V.ORDER_STATUS[req.body.status] ? req.body.status : null;
+  await inTx(async (db) => {
+    const { rows } = await db.query('SELECT * FROM orders WHERE id=$1 FOR UPDATE', [id]);
+    const o = rows[0];
+    if (!o || ['delivered', 'cancelled'].includes(o.status)) return;
+    const total = Math.max(toInt(req.body.total) || o.total, o.points_used, 1);
+    const newStatus = status || o.status;
+    const upd = await db.query(
+      'UPDATE orders SET status=$2, total=$3, manager_note=$4, updated_at=now() WHERE id=$1 RETURNING *',
+      [id, newStatus, total, clean(req.body.manager_note, 500)]);
+    if (newStatus === 'delivered') await onOrderDelivered(db, upd.rows[0]);
+    if (newStatus === 'cancelled' && o.points_used) {
+      await award(db, { userId: o.user_id, amount: o.points_used, reason: 'refund', refType: 'order', refId: o.id, comment: `Заказ №${o.id}` });
+    }
+  });
+  flash(req, 'ok', `Заказ №${id} обновлён`);
+  res.redirect(req.get('Referer') || '/admin');
+}));
+
+app.get('/admin/reviews', admin, wrap(async (req, res) => {
+  const status = V.REVIEW_STATUS[req.query.status] ? req.query.status : null;
+  const list = (await pool.query(
+    `SELECT r.*, u.name, u.kennel, p.brand || ' ' || p.name AS product
+     FROM reviews r JOIN users u ON u.id=r.user_id LEFT JOIN products p ON p.id=r.product_id
+     WHERE ($1::text IS NULL OR r.status=$1) ORDER BY (r.status='pending') DESC, r.id DESC LIMIT 300`, [status])).rows;
+  adminPage(req, res, 'Отзывы', A.reviews({ list, counts: await counts(), status }));
+}));
+
+app.post('/admin/reviews/:id', admin, wrap(async (req, res) => {
+  const id = toInt(req.params.id);
+  await inTx(async (db) => {
+    const r = (await db.query('SELECT * FROM reviews WHERE id=$1 FOR UPDATE', [id])).rows[0];
+    if (!r || r.status !== 'pending') return;
+    if (req.body.action === 'accept') {
+      await db.query(`UPDATE reviews SET status='accepted', erid=$2, reviewed_at=now() WHERE id=$1`, [id, clean(req.body.erid, 100)]);
+      await award(db, {
+        userId: r.user_id, amount: r.kind === 'video' ? RULES.reviewVideo : RULES.reviewText,
+        reason: 'review', refType: 'review', refId: id, comment: r.url, createdBy: req.user.id,
+      });
+    } else if (req.body.action === 'reject') {
+      await db.query(`UPDATE reviews SET status='rejected', reject_reason=$2, reviewed_at=now() WHERE id=$1`, [id, clean(req.body.reason, 300)]);
+    }
+  });
+  res.redirect(req.get('Referer') || '/admin');
+}));
+
+app.get('/admin/litters', admin, wrap(async (req, res) => {
+  const status = V.LITTER_STATUS[req.query.status] ? req.query.status : null;
+  const list = (await pool.query(
+    `SELECT l.*, u.name, u.kennel FROM litters l JOIN users u ON u.id=l.user_id
+     WHERE ($1::text IS NULL OR l.status=$1) ORDER BY (l.status='pending') DESC, l.id DESC LIMIT 300`, [status])).rows;
+  adminPage(req, res, 'Помёты', A.litters({ list, counts: await counts(), status }));
+}));
+
+app.post('/admin/litters/:id', admin, wrap(async (req, res) => {
+  const id = toInt(req.params.id);
+  const a = req.body.action;
+  if (a === 'confirm') await pool.query(`UPDATE litters SET status='confirmed' WHERE id=$1 AND status='pending'`, [id]);
+  if (a === 'reject') await pool.query(`UPDATE litters SET status='rejected', note=$2 WHERE id=$1 AND status='pending'`, [id, clean(req.body.note, 300)]);
+  if (a === 'attach') {
+    const orderId = toInt(req.body.order_id);
+    const ok = orderId && (await pool.query(
+      'SELECT 1 FROM orders o JOIN litters l ON l.user_id=o.user_id WHERE o.id=$1 AND l.id=$2', [orderId, id])).rowCount;
+    if (!ok) flash(req, 'error', 'Заказ не найден или принадлежит другому заводчику');
+    else await pool.query('UPDATE litters SET order_id=$2 WHERE id=$1', [id, orderId]);
+  }
+  res.redirect(req.get('Referer') || '/admin');
+}));
+
+app.get('/admin/users', admin, wrap(async (req, res) => {
+  const q = clean(req.query.q, 100);
+  const list = (await pool.query(
+    `SELECT u.*, r.name AS referrer,
+       (SELECT COALESCE(sum(amount),0) FROM points p WHERE p.user_id=u.id)::int AS balance,
+       (SELECT count(*) FROM orders o WHERE o.user_id=u.id)::int AS orders
+     FROM users u LEFT JOIN users r ON r.id=u.referred_by
+     WHERE $1::text IS NULL OR u.name ILIKE '%'||$1||'%' OR u.phone ILIKE '%'||$1||'%' OR u.kennel ILIKE '%'||$1||'%' OR u.city ILIKE '%'||$1||'%'
+     ORDER BY u.id DESC LIMIT 500`, [q])).rows;
+  adminPage(req, res, 'Пользователи', A.users({ list, counts: await counts(), q }));
+}));
+
+app.get('/admin/users/:id', admin, wrap(async (req, res) => {
+  const id = toInt(req.params.id);
+  const u = (await pool.query('SELECT * FROM users WHERE id=$1', [id])).rows[0];
+  if (!u) return res.status(404).send('Не найден');
+  const history = (await pool.query(
+    'SELECT p.*, a.name AS admin FROM points p LEFT JOIN users a ON a.id=p.created_by WHERE p.user_id=$1 ORDER BY p.id DESC', [id])).rows;
+  adminPage(req, res, u.name, A.user({ u, balance: await balance(pool, id), history, counts: await counts() }));
+}));
+
+app.post('/admin/users/:id/points', admin, wrap(async (req, res) => {
+  const id = toInt(req.params.id), amount = toInt(req.body.amount), comment = clean(req.body.comment, 300);
+  if (!amount || !comment) flash(req, 'error', 'Нужны сумма и комментарий');
+  else {
+    await award(pool, { userId: id, amount, reason: 'manual', comment, createdBy: req.user.id });
+    flash(req, 'ok', 'Операция проведена');
+  }
+  res.redirect(`/admin/users/${id}`);
+}));
+
+app.get('/admin/products', admin, wrap(async (req, res) => {
+  const list = (await pool.query('SELECT * FROM products ORDER BY sort, id')).rows;
+  adminPage(req, res, 'Каталог', A.products({ list, counts: await counts() }));
+}));
+function productFields(b) {
+  return [clean(b.brand, 60), clean(b.name, 200), clean(b.pack, 60), toInt(b.price), toInt(b.sort) || 0, !!b.active];
+}
+app.post('/admin/products', admin, wrap(async (req, res) => {
+  const f = productFields(req.body);
+  if (!f[0] || !f[1] || !f[3]) flash(req, 'error', 'Заполните бренд, название и цену');
+  else await pool.query('INSERT INTO products (brand,name,pack,price,sort,active) VALUES ($1,$2,$3,$4,$5,$6)', f);
+  res.redirect('/admin/products');
+}));
+app.post('/admin/products/:id', admin, wrap(async (req, res) => {
+  const f = productFields(req.body);
+  if (!f[0] || !f[1] || !f[3]) flash(req, 'error', 'Заполните бренд, название и цену');
+  else await pool.query('UPDATE products SET brand=$2,name=$3,pack=$4,price=$5,sort=$6,active=$7 WHERE id=$1', [toInt(req.params.id), ...f]);
+  res.redirect('/admin/products');
+}));
+
+app.get('/admin/export', admin, wrap(async (req, res) => adminPage(req, res, 'Выгрузка', A.exportPage({ counts: await counts() }))));
+
+function csv(res, name, rows) {
+  const cell = (v) => {
+    if (v === null || v === undefined) return '';
+    let s = v instanceof Date ? v.toISOString().slice(0, 19).replace('T', ' ') : typeof v === 'object' ? JSON.stringify(v) : String(v);
+    if (/^[=+\-@]/.test(s)) s = "'" + s; // защита от формул в Excel
+    return /[";\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
+  };
+  const cols = rows[0] ? Object.keys(rows[0]) : [];
+  const body = [cols.join(';'), ...rows.map(r => cols.map(c => cell(r[c])).join(';'))].join('\r\n');
+  res.set('Content-Type', 'text/csv; charset=utf-8');
+  res.set('Content-Disposition', `attachment; filename="${name}"`);
+  res.send('﻿' + body);
+}
+app.get('/admin/export/users.csv', admin, wrap(async (req, res) => csv(res, 'users.csv', (await pool.query(
+  `SELECT u.id, u.name, u.phone, u.city, u.kennel, u.breeds, u.social_tg, u.social_vk, u.social_inst, u.social_other, u.followers,
+     u.source, u.referred_by, u.created_at, (SELECT COALESCE(sum(amount),0) FROM points p WHERE p.user_id=u.id)::int AS balance
+   FROM users u ORDER BY u.id`)).rows)));
+app.get('/admin/export/orders.csv', admin, wrap(async (req, res) => csv(res, 'orders.csv', (await pool.query(
+  `SELECT o.id, o.created_at, u.name, u.phone, o.items, o.address, o.total, o.points_used, o.status, o.comment, o.manager_note
+   FROM orders o JOIN users u ON u.id=o.user_id ORDER BY o.id`)).rows)));
+app.get('/admin/export/points.csv', admin, wrap(async (req, res) => csv(res, 'points.csv', (await pool.query(
+  `SELECT p.id, p.created_at, u.name, u.phone, p.amount, p.reason, p.ref_type, p.ref_id, p.comment
+   FROM points p JOIN users u ON u.id=p.user_id ORDER BY p.id`)).rows)));
+
+app.use((err, req, res, next) => {
+  console.error(err);
+  res.status(500).send('Ошибка сервера. Попробуйте ещё раз.');
+});
+
+// --- start ---------------------------------------------------------------
+async function ensureAdmin() {
+  const phone = normPhone(process.env.ADMIN_PHONE);
+  const password = process.env.ADMIN_PASSWORD;
+  if (!phone || !password) return;
+  const hash = await bcrypt.hash(password, 10);
+  await pool.query(
+    `INSERT INTO users (phone, password_hash, name, is_admin, role, referral_code)
+     VALUES ($1,$2,'Администратор',true,'admin',$3)
+     ON CONFLICT (phone) DO UPDATE SET password_hash=EXCLUDED.password_hash, is_admin=true`,
+    [phone, hash, 'ADM' + crypto.randomBytes(3).toString('hex').toUpperCase()]);
+}
+
+(async () => {
+  await migrate();
+  await ensureAdmin();
+  const port = process.env.PORT || 3000;
+  app.listen(port, () => console.log(`Listening on ${port}`));
+})().catch((e) => { console.error(e); process.exit(1); });

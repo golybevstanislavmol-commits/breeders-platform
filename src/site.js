@@ -486,7 +486,8 @@ module.exports = function siteRoutes(app, h) {
     const e = (v) => String(v).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
     TG.notifyUser(s.user_id, `📩 <b>Новая заявка — ${e(s.title)}</b>\n${e(name)}${clean(b.city, 100) ? ', ' + e(clean(b.city, 100)) : ''}\n` +
       `${[phone, email].filter(Boolean).map(e).join(' · ')}${interest ? `\nИнтересует: ${e(interest)}` : ''}` +
-      `${process.env.PUBLIC_URL ? `\n\n<a href="${process.env.PUBLIC_URL}/app/site/inquiries?f=new">Открыть заявки</a>` : ''}`).catch(() => {});
+      `${process.env.PUBLIC_URL && !TG.appUrl() ? `\n\n<a href="${process.env.PUBLIC_URL}/app/site/inquiries?f=new">Открыть заявки</a>` : ''}`,
+      TG.appKb('📩 Открыть заявки', 'inquiries')).catch(() => {});
     res.redirect(to + '?sent=1');
   }));
 };

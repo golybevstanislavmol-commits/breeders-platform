@@ -26,10 +26,16 @@ async function api(method, body) {
 const esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 const send = (chat, text, extra = {}) => api('sendMessage', { chat_id: chat, text, parse_mode: 'HTML', disable_web_page_preview: true, ...extra });
 
-async function notifyUser(userId, text) {
+// Кнопка, которая открывает кабинет прямо в Telegram (Mini App) на нужном разделе.
+// Telegram принимает такие кнопки только для сайта на https.
+const appUrl = () => { const b = process.env.PUBLIC_URL || ''; return /^https:\/\//.test(b) ? b.replace(/\/+$/, '') + '/tg' : null; };
+const appButton = (text, to) => appUrl() && { text, web_app: { url: appUrl() + (to ? `?to=${to}` : '') } };
+const appKb = (text, to) => { const b = appButton(text, to); return b ? { reply_markup: { inline_keyboard: [[b]] } } : {}; };
+
+async function notifyUser(userId, text, extra = {}) {
   if (!enabled()) return;
   const u = (await pool.query('SELECT tg_chat_id FROM users WHERE id=$1', [userId])).rows[0];
-  if (u && u.tg_chat_id) await send(u.tg_chat_id, text);
+  if (u && u.tg_chat_id) await send(u.tg_chat_id, text, extra);
 }
 
 // Сводка: просрочено, сегодня, завтра и что будет на неделе.
@@ -65,7 +71,7 @@ async function digest(uid, { force } = {}) {
   if (!blocks.length) return null;
   const base = process.env.PUBLIC_URL || '';
   const head = `🗓 <b>Календарь ${kennels.length > 1 ? 'питомников' : 'питомника'}</b>`;
-  return `${head}\n\n${blocks.join('\n\n')}${base ? `\n\n<a href="${base}/app/site/calendar">Открыть календарь</a>` : ''}`;
+  return `${head}\n\n${blocks.join('\n\n')}${base && !appUrl() ? `\n\n<a href="${base}/app/site/calendar">Открыть календарь</a>` : ''}`;
 }
 
 // Время по Москве: час и день недели (1 — понедельник).
@@ -87,7 +93,7 @@ async function sendDigests() {
     await pool.query('UPDATE users SET tg_digest_date=$2 WHERE id=$1', [u.id, t]);
     const hasKennel = (await pool.query('SELECT 1 FROM kennel_sites WHERE user_id=$1 LIMIT 1', [u.id])).rowCount;
     const text = hasKennel ? await digest(u.id, { force: true }) : null;
-    if (text) await send(u.tg_chat_id, text);
+    if (text) await send(u.tg_chat_id, text, appKb('🗓 Открыть календарь', 'calendar'));
   }
 }
 
@@ -141,19 +147,27 @@ async function onUpdate(upd) {
     if (!u) return send(chat, 'Ссылка устарела. Откройте кабинет → Мой питомник → Календарь и нажмите «Подключить Telegram» ещё раз.');
     await pool.query('UPDATE users SET tg_chat_id=NULL WHERE tg_chat_id=$1 AND id<>$2', [chat, u.id]);
     await pool.query('UPDATE users SET tg_chat_id=$2, tg_link_code=NULL WHERE id=$1', [u.id, chat]);
-    await send(chat, `Готово, ${esc(u.name)}! Telegram подключён к Клубу заводчиков.\n\nСводку календаря пришлю ${tgDescribe(u)}, а о новых заявках с сайта сообщу сразу.\n\n/today — сводка сейчас\n/settings — как часто и во сколько присылать\n/stop — отключить`);
+    await send(chat, `Готово, ${esc(u.name)}! Telegram подключён к Клубу заводчиков.\n\nСводку календаря пришлю ${tgDescribe(u)}, а о новых заявках с сайта сообщу сразу.${appUrl() ? '\n\nВесь кабинет открывается прямо здесь — кнопка «Кабинет» внизу или /app.' : ''}\n\n/today — сводка сейчас\n/settings — как часто и во сколько присылать\n/stop — отключить`, appKb('Открыть кабинет'));
     const d = await digest(u.id, { force: true });
-    if (d) await send(chat, d);
+    if (d) await send(chat, d, appKb('🗓 Открыть календарь', 'calendar'));
     return;
   }
-  if (!linked) return send(chat, 'Это бот Клуба заводчиков КотМатрос. Чтобы получать напоминания, откройте кабинет → Мой питомник → Календарь и нажмите «Подключить Telegram».');
+  if (/^\/app\b/.test(text) || /^кабинет$/i.test(text)) {
+    return appUrl() ? send(chat, 'Кабинет клуба: магазин, заказы, баллы, помёты, сайт питомника, заявки и календарь.', appKb('Открыть кабинет'))
+      : send(chat, 'Кабинет пока открывается только на сайте.');
+  }
+  if (!linked) {
+    return send(chat, appUrl()
+      ? 'Это бот Клуба заводчиков КотМатрос. Здесь открывается весь ваш кабинет: нажмите «Открыть кабинет» и войдите один раз по телефону и паролю.\n\nЧтобы получать сводку календаря и заявки, в кабинете откройте Мой питомник → Календарь → «Подключить Telegram».'
+      : 'Это бот Клуба заводчиков КотМатрос. Чтобы получать напоминания, откройте кабинет → Мой питомник → Календарь и нажмите «Подключить Telegram».', appKb('Открыть кабинет'));
+  }
   if (/^\/stop\b/.test(text)) {
     await pool.query('UPDATE users SET tg_chat_id=NULL WHERE id=$1', [linked.id]);
     return send(chat, 'Напоминания отключены. Подключить снова можно в кабинете, в разделе «Календарь».');
   }
   if (/^\/settings\b/.test(text) || /^настройки$/i.test(text)) { const sm = settingsMsg(linked); return send(chat, sm.text, { reply_markup: sm.reply_markup }); }
-  if (/^\/(today|start)\b/.test(text) || /^сегодня$/i.test(text)) return send(chat, await digest(linked.id, { force: true }));
-  return send(chat, `/today — сводка сейчас\n/settings — как часто присылать сводку (сейчас: ${tgDescribe(linked)})\n/stop — отключить напоминания`);
+  if (/^\/(today|start)\b/.test(text) || /^сегодня$/i.test(text)) return send(chat, await digest(linked.id, { force: true }), appKb('🗓 Открыть календарь', 'calendar'));
+  return send(chat, `${appUrl() ? '/app — открыть кабинет\n' : ''}/today — сводка сейчас\n/settings — как часто присылать сводку (сейчас: ${tgDescribe(linked)})\n/stop — отключить напоминания`);
 }
 
 function telegramRoutes(app, { auth, wrap, flash }) {
@@ -164,6 +178,17 @@ function telegramRoutes(app, { auth, wrap, flash }) {
     onUpdate(req.body || {}).catch(e => console.error('telegram update', e.message));
   });
   app.get('/app/telegram/link', auth, wrap(async (req, res) => {
+    // кабинет открыт в Telegram: подключаем этот же Telegram сразу, без перехода в бота
+    if (enabled() && req.session.tg && req.session.tgId) {
+      const chat = req.session.tgId;
+      const u = (await pool.query('SELECT id, name, tg_freq, tg_hour, tg_wday FROM users WHERE id=$1', [req.user.id])).rows[0];
+      const ok = await send(chat, `Готово, ${esc(u.name)}! Сводку календаря пришлю ${tgDescribe(u)}, а о новых заявках с сайта сообщу сразу.\n\n/today — сводка сейчас\n/settings — как часто присылать\n/stop — отключить`);
+      if (!ok) { flash(req, 'error', 'Бот не может вам написать. Откройте чат с ботом, нажмите «Запустить» и попробуйте ещё раз.'); return res.redirect(back(req)); }
+      await pool.query('UPDATE users SET tg_chat_id=NULL WHERE tg_chat_id=$1 AND id<>$2', [chat, u.id]);
+      await pool.query('UPDATE users SET tg_chat_id=$2, tg_link_code=NULL WHERE id=$1', [u.id, chat]);
+      flash(req, 'ok', 'Telegram подключён: сводка и заявки будут приходить в чат с ботом');
+      return res.redirect(back(req));
+    }
     if (enabled() && !botName) { const me = await api('getMe'); if (me) botName = me.username; }
     if (!enabled() || !botName) { flash(req, 'error', 'Telegram сейчас недоступен — попробуйте через минуту'); return res.redirect(back(req)); }
     const code = crypto.randomBytes(12).toString('base64url');
@@ -191,11 +216,15 @@ async function start() {
   if (me) botName = me.username;
   const base = process.env.PUBLIC_URL;
   const hook = base ? await api('setWebhook', { url: `${base}/tg/hook/${secret()}`, secret_token: secret(), allowed_updates: ['message', 'callback_query'] }) : null;
-  await api('setMyCommands', { commands: [{ command: 'today', description: 'Сводка сейчас' }, { command: 'settings', description: 'Как часто присылать сводку' }, { command: 'stop', description: 'Отключить напоминания' }] });
-  console.log('telegram bot', botName || '(getMe failed)', !base ? 'no PUBLIC_URL' : hook ? 'webhook set' : 'webhook failed');
+  const cmds = [{ command: 'today', description: 'Сводка сейчас' }, { command: 'settings', description: 'Как часто присылать сводку' }, { command: 'stop', description: 'Отключить напоминания' }];
+  if (appUrl()) cmds.unshift({ command: 'app', description: 'Открыть кабинет' });
+  await api('setMyCommands', { commands: cmds });
+  // Кнопка «Кабинет» слева от поля ввода во всех чатах с ботом открывает кабинет как мини-приложение.
+  const menu = appUrl() ? await api('setChatMenuButton', { menu_button: { type: 'web_app', text: 'Кабинет', web_app: { url: appUrl() } } }) : null;
+  console.log('telegram bot', botName || '(getMe failed)', !base ? 'no PUBLIC_URL' : hook ? 'webhook set' : 'webhook failed', menu ? 'menu app set' : 'no menu app');
   const tick = () => sendDigests().catch(e => console.error('digest', e.message));
   setTimeout(tick, 30e3);
   setInterval(tick, 5 * 60e3);
 }
 
-module.exports = { sendDigests, mskNow, due, setPrefs, settingsMsg, enabled, botReady: () => enabled(), telegramRoutes, start, notifyUser, digest, onUpdate, send };
+module.exports = { appKb, appUrl, sendDigests, mskNow, due, setPrefs, settingsMsg, enabled, botReady: () => enabled(), telegramRoutes, start, notifyUser, digest, onUpdate, send };

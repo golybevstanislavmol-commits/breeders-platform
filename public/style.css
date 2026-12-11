@@ -788,3 +788,11 @@ button, .btn, .btn-cta, .btn-cta-s, .btn-add, .tabbar a, .tb-more summary { touc
   .t.cards .mini input, .t.cards .mini select { width:100%; }
 }
 
+
+/* Кабинет внутри Telegram: шапку и подвал даёт сам Telegram, остаётся нижняя панель */
+@media (max-width:900px) {
+  html.tg body.in-app .app-top, html.tg body.in-app .foot { display:none; }
+  html.tg body.in-app .page { padding-top:16px; }
+  html.tg body.in-app { padding-bottom:calc(72px + env(safe-area-inset-bottom)); }
+}
+html.tg .install-hint { display:none; }

@@ -14,6 +14,7 @@ const S = require('./shopViews');
 const C = require('./catalog');
 const A = require('./adminViews');
 const { notifyManagers } = require('./notify');
+const TGA = require('./tgapp');
 
 const app = express();
 const PROD = process.env.NODE_ENV === 'production';
@@ -27,6 +28,7 @@ app.use(session({
   resave: false, saveUninitialized: false,
   cookie: { maxAge: 30 * 864e5, httpOnly: true, sameSite: 'lax', secure: PROD, domain: process.env.COOKIE_DOMAIN || undefined },
 }));
+app.use(TGA.originGuard);
 
 // --- helpers -------------------------------------------------------------
 const wrap = (fn) => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
@@ -46,7 +48,7 @@ function flash(req, type, text) { req.session.flash = { type, text }; }
 
 function page(req, res, title, body, opts = {}) {
   const f = req.session.flash; delete req.session.flash;
-  res.send(String(V.layout({ title, user: req.user, flash: f, body, path: req.path, ...opts })));
+  res.send(String(V.layout({ title, user: req.user, flash: f, body, path: req.path, tg: !!req.session.tg, ...opts })));
 }
 
 async function inTx(fn) {
@@ -97,13 +99,23 @@ app.post('/login', wrap(async (req, res) => {
     flash(req, 'error', 'Неверный телефон или пароль');
     return res.redirect('/login');
   }
-  req.session.regenerate((err) => {
+  // вход из Telegram: запоминаем этот Telegram, чтобы дальше входить без пароля
+  const { tg, tgId, tgPending, tgTo } = req.session;
+  req.session.regenerate(async (err) => {
     if (err) throw err;
     req.session.uid = rows[0].id;
-    res.redirect(rows[0].is_admin ? '/admin' : '/app');
+    if (tg) TGA.markTg(req, tgId);
+    if (tgPending) await TGA.linkLogin(rows[0].id, tgPending).catch(e => console.error('tg link', e.message));
+    const to = tgTo === '/admin' && !rows[0].is_admin ? '/app' : tgTo;
+    res.redirect(to || (rows[0].is_admin ? '/admin' : '/app'));
   });
 }));
-app.post('/logout', (req, res) => req.session.destroy(() => res.redirect('/')));
+// Выход из кабинета в Telegram отвязывает вход: при следующем открытии спросим телефон и пароль.
+app.post('/logout', wrap(async (req, res) => {
+  const fromTg = req.session.tg;
+  if (fromTg && req.user) await pool.query('UPDATE users SET tg_user_id=NULL, tg_auto=false WHERE id=$1', [req.user.id]);
+  req.session.destroy(() => res.redirect(fromTg ? '/tg' : '/'));
+}));
 
 app.get('/register', (req, res) => {
   if (req.user) return res.redirect('/app');
@@ -159,6 +171,7 @@ app.post('/register', wrap(async (req, res) => {
   });
   delete req.session.ref; delete req.session.src;
   req.session.uid = uid;
+  if (req.session.tgPending) { await TGA.linkLogin(uid, req.session.tgPending); delete req.session.tgPending; }
   flash(req, 'ok', 'Добро пожаловать! Ваш кабинет готов.');
   res.redirect('/app');
 }));
@@ -172,6 +185,7 @@ function inviteLink(req) {
 // --- сайт питомника -------------------------------------------------------
 require('./photos').photoRoutes(app);
 require('./telegram').telegramRoutes(app, { wrap, auth, flash });
+TGA.tgAppRoutes(app, { wrap });
 require('./site')(app, { wrap, auth, page, flash, clean, toInt, normPhone, EMAIL_RE, isUrl, base: baseUrl });
 
 // --- cabinet -------------------------------------------------------------

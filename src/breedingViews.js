@@ -115,7 +115,7 @@ function inquiriesPage({ list, filter, counts, freeKids, species }) {
     <form method="post" action="/app/site/inquiries/add" class="form">
       <div class="two">
         <label>Имя*<input name="name" required maxlength="100"></label>
-        <label>Телефон<input name="phone" placeholder="+7 900 000-00-00"></label>
+        <label>Телефон<input name="phone" type="tel" inputmode="tel" placeholder="+7 900 000-00-00"></label>
         <label>Пол<select name="want_sex"><option value="">Не важно</option><option value="m">Мальчик</option><option value="f">Девочка</option></select></label>
         <label>Класс<select name="want_class"><option value="">Не важно</option>${Object.entries(KLASS_LONG).map(([v, t]) => html`<option value="${v}">${t}</option>`)}</select></label>
       </div>

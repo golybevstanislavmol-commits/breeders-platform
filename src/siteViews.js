@@ -147,7 +147,7 @@ function settingsPage({ site: s, stats, colors, base }) {
         </div>
         <h2 class="h3">Другие контакты</h2>
         <div class="two">
-          <label>Телефон для звонков<input name="phone" value="${s.phone || ''}" placeholder="+7 900 000-00-00"></label>
+          <label>Телефон для звонков<input name="phone" type="tel" inputmode="tel" value="${s.phone || ''}" placeholder="+7 900 000-00-00"></label>
           <label>ВКонтакте<input name="social_vk" value="${s.social_vk || ''}" placeholder="ссылка или id"></label>
           <label>Instagram*<input name="social_inst" value="${s.social_inst || ''}"></label>
           <label>Свой сайт<input name="website" value="${s.website || ''}" placeholder="https://"></label>

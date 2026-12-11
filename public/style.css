@@ -704,3 +704,58 @@ section.panel > .h3:first-child { margin:0 0 14px; }
 .tg-alert { background:#FFF4D6; }
 .tg-time { position:absolute; right:12px; bottom:6px; font-size:11px; color:var(--muted); }
 @media (max-width:860px) { .tg-promo { grid-template-columns:1fr; padding:24px; } }
+
+/* ================= Телефон: нижняя панель, установка на рабочий стол ================= */
+a, button, summary, label { -webkit-tap-highlight-color:transparent; }
+/* iPhone в горизонтальном положении: не заезжаем под вырез экрана */
+.wrap { padding-left:max(24px, env(safe-area-inset-left)); padding-right:max(24px, env(safe-area-inset-right)); }
+button, .btn, .btn-cta, .btn-cta-s, .btn-add, .tabbar a, .tb-more summary { touch-action:manipulation; }
+.tabbar { display:none; }
+.install-hint { display:flex; align-items:center; gap:14px; margin-bottom:16px; padding:14px 16px; }
+.install-hint img { border-radius:12px; flex:none; }
+.install-hint > div { flex:1; display:flex; flex-direction:column; gap:2px; font-size:14px; line-height:1.4; }
+.install-hint > div b { font-size:15px; }
+.install-hint svg { vertical-align:-3px; color:var(--blue); }
+.install-x { border:0; background:none; color:var(--muted); font-size:16px; cursor:pointer; padding:6px; align-self:flex-start; }
+
+@media (max-width:900px) {
+  /* поля не мельче 16px, иначе iPhone приближает страницу при вводе */
+  input, select, textarea, .inline-form input, .ks-form select, .kid-foot select, .tg-set select { font-size:16px; }
+  /* шапка: логотип и профиль, разделы — в нижней панели */
+  body.in-app .app-nav, body.in-app .app-top .cart-btn, body.in-app .app-top .who form { display:none; }
+  body.in-app .app-top-in { flex-wrap:nowrap; padding-top:8px; padding-bottom:8px; }
+  body.in-app { padding-bottom:calc(64px + env(safe-area-inset-bottom)); }
+  .app-top { position:sticky; top:0; z-index:30; padding-top:env(safe-area-inset-top); }
+  .page { padding-top:20px; padding-bottom:32px; }
+  /* вкладки «Мой питомник» — одной строкой с прокруткой */
+  .tabs { flex-wrap:nowrap; overflow-x:auto; scrollbar-width:none; margin-left:-24px; margin-right:-24px; padding:0 24px 2px; }
+  .tabs::-webkit-scrollbar { display:none; }
+  .tabs a { white-space:nowrap; flex:none; }
+
+  .tabbar { display:flex; position:fixed; left:0; right:0; bottom:0; z-index:40; background:#fff; border-top:1px solid var(--line);
+    padding:0 max(4px, env(safe-area-inset-right)) env(safe-area-inset-bottom) max(4px, env(safe-area-inset-left)); box-shadow:0 -6px 20px rgba(20,32,46,.06); }
+  .tabbar > a, .tb-more { flex:1 1 0; min-width:0; }
+  .tabbar > a, .tb-more summary { display:flex; flex-direction:column; align-items:center; justify-content:center; gap:2px; height:60px;
+    color:var(--muted); font-size:11px; font-weight:600; line-height:1.1; text-decoration:none; cursor:pointer; list-style:none; }
+  .tb-more summary::-webkit-details-marker { display:none; }
+  .tabbar > a.on, .tb-more summary.on, .tb-more[open] summary { color:var(--ink); }
+  .tabbar > a.on .tb-ic, .tb-more summary.on .tb-ic { background:var(--blue-soft); }
+  .tb-ic { position:relative; display:flex; align-items:center; justify-content:center; width:52px; height:30px; border-radius:999px; }
+  .tb-ic .cnt { position:absolute; top:-3px; right:4px; min-width:18px; height:18px; padding:0 5px; border-radius:99px; font-size:11px; line-height:18px; text-align:center; background:var(--coral); color:#fff; }
+  .tb-ic .cnt.bump { animation:bump .35s ease; }
+  /* «Ещё»: шторка снизу; затемнение — это тот же summary, нажатие по нему закрывает меню */
+  .tb-more[open] summary::before { content:''; position:fixed; inset:0; background:rgba(20,32,46,.35); z-index:-1; }
+  .tb-sheet { position:fixed; left:0; right:0; bottom:calc(60px + env(safe-area-inset-bottom)); background:#fff; border-radius:24px 24px 0 0;
+    padding:12px 12px 8px; box-shadow:0 -10px 30px rgba(20,32,46,.15); display:flex; flex-direction:column; max-height:70vh; overflow-y:auto; }
+  .tb-sheet a, .tb-out { display:flex; align-items:center; min-height:48px; padding:0 14px; border-radius:14px; color:var(--ink); font-weight:600; font-size:16px; text-decoration:none; }
+  .tb-sheet a.on { background:var(--soft); }
+  .tb-sheet a.admin-link { color:var(--coral); }
+  .tb-sheet form { margin:4px 0 0; border-top:1px solid var(--line); padding-top:4px; }
+  .tb-out { width:100%; border:0; background:none; font:inherit; font-weight:600; color:var(--muted); cursor:pointer; }
+  .tb-who { display:flex; align-items:center; gap:12px; padding:6px 14px 12px; margin-bottom:4px; border-bottom:1px solid var(--line); }
+  .tb-who div { display:flex; flex-direction:column; min-width:0; }
+  .tb-who b { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  body.in-app .foot { padding-bottom:12px; }
+}
+/* запущено с рабочего стола: без лишнего подвала */
+.standalone body.in-app .foot-links { display:none; }

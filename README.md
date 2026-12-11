@@ -13,6 +13,7 @@ Node.js 20+, Express, PostgreSQL. Таблицы создаются автома
 | `NODE_ENV` | да | `production` на сервере |
 | `PUBLIC_URL` | нет | Адрес сайта для реферальных ссылок, например `https://club.kotmatros.ru` |
 | `BRAND_NAME` | нет | Название в шапке, по умолчанию «Клуб заводчиков» |
+| `APP_SHORT_NAME` | нет | Подпись под иконкой на рабочем столе телефона, по умолчанию «Котматрос» (лучше до 12 символов) |
 | `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID` | нет | Уведомления менеджерам о новых заказах, помётах и отзывах |
 
 ## Запуск локально
@@ -21,6 +22,13 @@ Node.js 20+, Express, PostgreSQL. Таблицы создаются автома
 npm install
 DATABASE_URL=postgres://... SESSION_SECRET=dev ADMIN_PHONE=79990000000 ADMIN_PASSWORD=admin123 npm start
 ```
+
+## Приложение на телефоне (PWA)
+
+Кабинет можно добавить на рабочий стол: на iPhone — Safari → «Поделиться» → «На экран „Домой“», на Android — Chrome предложит «Установить приложение» (в кабинете есть подсказка).
+Описание приложения отдаёт `/manifest.webmanifest`, иконки лежат в `public/icons/` (пересобрать из `public/brand/cat.svg`: `node scripts/make-icons.js`).
+`public/sw.js` кэширует только общую статику; страницы кабинета всегда грузятся из сети, без связи показывается `offline.html`.
+Меняете список статики в `sw.js` — поднимите `VERSION`, чтобы телефоны обновили кэш.
 
 ## Правила баллов
 

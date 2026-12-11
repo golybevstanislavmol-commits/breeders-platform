@@ -83,6 +83,11 @@ const admin = (req, res, next) => { if (!(req.user && req.user.is_admin)) return
 app.get('/', (req, res) => req.user ? res.redirect('/app') : page(req, res, null, V.landing(), { bare: true }));
 app.get('/rules', (req, res) => page(req, res, 'Правила', V.rulesPage()));
 app.get('/health', (req, res) => res.send('ok'));
+// Описание приложения для установки на рабочий стол телефона (PWA).
+app.get('/manifest.webmanifest', (req, res) => {
+  res.set('Cache-Control', 'public, max-age=3600');
+  res.type('application/manifest+json').send(JSON.stringify(V.manifest()));
+});
 
 app.get('/login', (req, res) => page(req, res, 'Вход', V.authForm({ mode: 'login' })));
 app.post('/login', wrap(async (req, res) => {

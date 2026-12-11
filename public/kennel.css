@@ -171,3 +171,30 @@ h3 { font-size:20px; font-weight:700; }
 .k-copy button { position:absolute; right:12px; top:50%; transform:translateY(-50%); font:inherit; font-size:13px; font-weight:700; border:2px solid var(--ink); background:#fff; color:var(--ink); border-radius:999px; padding:7px 14px; cursor:pointer; }
 .k-copy button:hover { background:var(--ink); color:#fff; }
 .k-copy button.ok { background:#E3F5EA; color:#1E7A45; border-color:#1E7A45; }
+
+/* малыши помёта и анкета */
+.k-kids { display:grid; grid-template-columns:repeat(auto-fill, minmax(220px,1fr)); gap:18px; }
+.k-kid { background:#fff; border:1px solid var(--line); border-radius:24px; overflow:hidden; display:flex; flex-direction:column; }
+.k-kid.off { opacity:.72; }
+.k-kid-img { position:relative; display:block; aspect-ratio:1; background:var(--soft); }
+.k-kid-img img { width:100%; height:100%; object-fit:cover; }
+.k-kid-img .k-noimg { position:absolute; inset:0; display:flex; align-items:center; justify-content:center; font-size:44px; color:var(--k); }
+.k-kid-n { position:absolute; right:10px; bottom:10px; background:rgba(0,0,0,.55); color:#fff; font-size:12px; font-weight:700; border-radius:999px; padding:2px 10px; }
+.k-tag.res { background:#FFF1D6; color:#8A5A00; } .k-tag.sold { background:#E7EEF3; color:#4A5A66; } .k-tag.kept { background:#fff; }
+.k-klass { display:inline-block; align-self:flex-start; font-size:12px; font-weight:700; border:1.5px solid var(--k); border-radius:999px; padding:1px 10px; }
+.k-btn.small { padding:9px 18px; font-size:14px; margin-top:8px; align-self:flex-start; }
+.k-kid .k-msg { margin-top:8px; }
+.k-for { display:flex; gap:16px; align-items:center; background:#fff; border:2px solid var(--k); border-radius:24px; padding:14px; margin-bottom:18px; }
+.k-for img, .k-for .k-noimg { width:84px; height:84px; border-radius:18px; object-fit:cover; flex:none; display:flex; align-items:center; justify-content:center; background:var(--soft); font-size:30px; }
+.k-for div { display:flex; flex-direction:column; }
+.k-for b { font-size:19px; font-weight:800; }
+.k-qs { display:grid; gap:16px; }
+.k-q { border:0; padding:0; margin:0; }
+.k-q legend { font-weight:700; font-size:14px; margin-bottom:8px; padding:0; }
+.k-opts { display:flex; flex-wrap:wrap; gap:8px; }
+.k-opts label { flex-direction:row; font-weight:500; cursor:pointer; }
+.k-opts input { position:absolute; opacity:0; pointer-events:none; }
+.k-opts span { border:1.5px solid #C9DAE5; border-radius:999px; padding:8px 16px; font-size:15px; }
+.k-opts input:checked + span { border-color:var(--k); background:color-mix(in srgb, var(--k) 14%, #fff); font-weight:700; }
+.k-opts input:focus-visible + span { outline:2px solid var(--k); outline-offset:2px; }
+.k-for .k-noimg { position:static; }

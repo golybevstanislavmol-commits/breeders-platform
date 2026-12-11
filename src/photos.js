@@ -13,13 +13,13 @@ const upload = multer({
   fileFilter: (req, file, cb) => cb(null, /^image\//.test(file.mimetype)),
 });
 
-async function savePhotos(userId, files, { album = null, animalId = null, litterId = null } = {}) {
+async function savePhotos(userId, files, { album = null, animalId = null, litterId = null, offspringId = null } = {}) {
   const used = (await pool.query('SELECT count(*)::int n FROM photos WHERE user_id=$1', [userId])).rows[0].n;
   const room = Math.max(0, MAX_PER_USER - used);
   const keys = [];
   let sort = (await pool.query(
-    'SELECT COALESCE(max(sort),0)::int s FROM photos WHERE user_id=$1 AND album IS NOT DISTINCT FROM $2 AND animal_id IS NOT DISTINCT FROM $3 AND litter_id IS NOT DISTINCT FROM $4',
-    [userId, album, animalId, litterId])).rows[0].s;
+    'SELECT COALESCE(max(sort),0)::int s FROM photos WHERE user_id=$1 AND album IS NOT DISTINCT FROM $2 AND animal_id IS NOT DISTINCT FROM $3 AND litter_id IS NOT DISTINCT FROM $4 AND offspring_id IS NOT DISTINCT FROM $5',
+    [userId, album, animalId, litterId, offspringId])).rows[0].s;
   for (const f of (files || []).slice(0, room)) {
     try {
       const img = sharp(f.buffer, { failOn: 'none' }).rotate();
@@ -27,9 +27,9 @@ async function savePhotos(userId, files, { album = null, animalId = null, litter
       const thumb = await img.clone().resize({ width: 640, height: 640, fit: 'cover', position: 'attention' }).webp({ quality: 76 }).toBuffer();
       const key = crypto.randomBytes(9).toString('base64url');
       await pool.query(
-        `INSERT INTO photos (key, user_id, album, animal_id, litter_id, sort, width, height, data, thumb)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
-        [key, userId, album, animalId, litterId, ++sort, big.info.width, big.info.height, big.data, thumb]);
+        `INSERT INTO photos (key, user_id, album, animal_id, litter_id, offspring_id, sort, width, height, data, thumb)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
+        [key, userId, album, animalId, litterId, offspringId, ++sort, big.info.width, big.info.height, big.data, thumb]);
       keys.push(key);
     } catch (e) { console.error('photo skipped:', e.message); }
   }

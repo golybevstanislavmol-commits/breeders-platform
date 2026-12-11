@@ -3,6 +3,9 @@ const { pool } = require('./db');
 const { upload, savePhotos, MAX_FILES } = require('./photos');
 const SV = require('./siteViews');
 const { notifyManagers } = require('./notify');
+const BV = require('./breedingViews');
+const CAL = require('./calendar');
+const { formQuestions, SEX_OF, CLASS_OF } = require('./kennelData');
 
 const RESERVED = new Set(['app', 'admin', 'login', 'register', 'rules', 'api', 'new', 'edit', 'site', 'kotmatros', 'www',
   'mail', 'smtp', 'imap', 'pop', 'ftp', 'ns1', 'ns2', 'mx', 'webmail', 'cdn', 'static', 'img', 'media', 'files', 'club', 'shop',
@@ -55,9 +58,11 @@ module.exports = function siteRoutes(app, h) {
     if (!site) return res.redirect('/app/site');
     site.url = siteUrl(site.slug, h.base(req));
     req.site = site;
+    req.dueCount = await CAL.dueCount(req.user.id);
     return fn(req, res);
   });
-  const cabinet = (req, res, title, body) => page(req, res, title, SV.cabinetShell({ site: req.site, path: req.path, newCount: req.user.new_inquiries, body }));
+  const cabinet = (req, res, title, body) => page(req, res, title, SV.cabinetShell({
+    site: req.site, path: req.path, newCount: req.user.new_inquiries, dueCount: req.dueCount, body }));
   const files = (mw) => (req, res, next) => mw(req, res, (err) => {
     if (err) { flash(req, 'error', err.code === 'LIMIT_FILE_SIZE' ? 'Фото больше 15 МБ — уменьшите его' : `Не больше ${MAX_FILES} фото за раз`); return res.redirect(back(req, '/app/site')); }
     next();
@@ -76,6 +81,21 @@ module.exports = function siteRoutes(app, h) {
     return /^[\w.-]{2,64}$/.test(nick) ? `https://max.ru/${nick}` : null;
   };
 
+  // Малыши помёта: «всего» и «свободно» у помёта пересчитываются по карточкам.
+  const litterKids = async (litterId, onlyPublic) => (await pool.query(
+    `SELECT o.*, i.name AS buyer, (SELECT key FROM photos p WHERE p.offspring_id=o.id ORDER BY sort, id LIMIT 1) AS cover
+       ${onlyPublic ? ", ARRAY(SELECT key FROM photos p WHERE p.offspring_id=o.id ORDER BY sort, id) AS photos" : ''}
+     FROM offspring o LEFT JOIN inquiries i ON i.id=o.inquiry_id
+     WHERE o.litter_id=$1 ${onlyPublic ? 'AND o.is_public' : ''} ORDER BY o.sort, o.id`, [litterId])).rows;
+  const syncLitter = async (litterId) => pool.query(
+    `UPDATE site_litters l SET total=c.total, available=c.free
+     FROM (SELECT count(*)::int total, count(*) FILTER (WHERE status='available' AND is_public)::int free FROM offspring WHERE litter_id=$1) c
+     WHERE l.id=$1 AND c.total > 0`, [litterId]);
+  const litterSpecies = async (l, site) => {
+    if (l.dam_id) { const r = (await pool.query('SELECT species FROM animals WHERE id=$1', [l.dam_id])).rows[0]; if (r) return r.species; }
+    return site.species;
+  };
+
   // ---------- кабинет: создание и настройки ----------
   app.get('/app/site', auth, wrap(async (req, res) => {
     const site = await mySite(req.user.id);
@@ -84,6 +104,7 @@ module.exports = function siteRoutes(app, h) {
     }
     site.url = siteUrl(site.slug, h.base(req));
     req.site = site;
+    req.dueCount = await CAL.dueCount(req.user.id);
     const n = async (sql) => (await pool.query(sql, [req.user.id])).rows[0].n;
     const stats = {
       animals: await n('SELECT count(*)::int n FROM animals WHERE user_id=$1'),
@@ -189,7 +210,10 @@ module.exports = function siteRoutes(app, h) {
   app.get('/app/site/animals/:id', auth, needSite(async (req, res) => {
     const a = await ownAnimal(req);
     if (!a) return res.redirect('/app/site/animals');
-    cabinet(req, res, a.name, SV.animalForm({ a, photos: await photosOf('animal_id=$1', [a.id]), site: req.site }));
+    const ev = await CAL.animalEvents(req.user.id, a.id);
+    const forecast = a.sex === 'f' ? CAL.heatForecast(ev.heats, a.species, CAL.today()) : null;
+    cabinet(req, res, a.name, SV.animalForm({ a, photos: await photosOf('animal_id=$1', [a.id]), site: req.site,
+      calendarHtml: BV.animalCalendar({ a, ev, forecast }) }));
   }));
   app.post('/app/site/animals/:id', auth, files(upload.array('photos', MAX_FILES)), needSite(async (req, res) => {
     const a = await ownAnimal(req);
@@ -214,8 +238,9 @@ module.exports = function siteRoutes(app, h) {
     birth_date: DATE_RE.test(b.birth_date || '') ? b.birth_date : null, expected: clean(b.expected, 100),
     total: Math.max(0, Math.min(toInt(b.total) ?? 0, 30)) || null, available: Math.max(0, Math.min(toInt(b.available) ?? 0, 30)),
     price: clean(b.price, 100), about: clean(b.about, 5000), is_public: !!b.is_public,
+    mating_date: DATE_RE.test(b.mating_date || '') ? b.mating_date : null, gohome_date: DATE_RE.test(b.gohome_date || '') ? b.gohome_date : null,
   });
-  const LITTER_COLS = ['status', 'breed', 'sire_id', 'dam_id', 'sire_name', 'dam_name', 'birth_date', 'expected', 'total', 'available', 'price', 'about', 'is_public'];
+  const LITTER_COLS = ['status', 'breed', 'sire_id', 'dam_id', 'sire_name', 'dam_name', 'birth_date', 'expected', 'total', 'available', 'price', 'about', 'is_public', 'mating_date', 'gohome_date'];
   const myAnimals = async (uid) => (await pool.query('SELECT id, name, sex, breed FROM animals WHERE user_id=$1 ORDER BY sort, id', [uid])).rows;
   const checkParents = async (uid, f) => {
     for (const k of ['sire_id', 'dam_id']) {
@@ -247,7 +272,10 @@ module.exports = function siteRoutes(app, h) {
   app.get('/app/site/litters/:id', auth, needSite(async (req, res) => {
     const l = await ownLitter(req);
     if (!l) return res.redirect('/app/site/litters');
-    cabinet(req, res, 'Помёт', SV.litterForm({ l, photos: await photosOf('litter_id=$1', [l.id]), animals: await myAnimals(req.user.id), site: req.site }));
+    const kids = await litterKids(l.id);
+    const species = await litterSpecies(l, req.site);
+    cabinet(req, res, 'Помёт', SV.litterForm({ l, photos: await photosOf('litter_id=$1', [l.id]), animals: await myAnimals(req.user.id), site: req.site,
+      hasKids: kids.length > 0, kidsHtml: BV.kidsBlock({ l, kids, species }) }));
   }));
   app.post('/app/site/litters/:id', auth, files(upload.array('photos', MAX_FILES)), needSite(async (req, res) => {
     const l = await ownLitter(req);
@@ -259,6 +287,7 @@ module.exports = function siteRoutes(app, h) {
     }
     const f = await checkParents(req.user.id, litterFields(req.body));
     await pool.query(`UPDATE site_litters SET ${LITTER_COLS.map((c, i) => `${c}=$${i + 2}`).join(',')} WHERE id=$1`, [l.id, ...LITTER_COLS.map(c => f[c])]);
+    await syncLitter(l.id);
     const r = await savePhotos(req.user.id, req.files, { litterId: l.id });
     flash(req, 'ok', `Сохранено${r.keys.length ? `, добавлено фото: ${r.keys.length}` : ''}`);
     res.redirect(`/app/site/litters/${l.id}`);
@@ -285,22 +314,14 @@ module.exports = function siteRoutes(app, h) {
     if (p && req.body.action === 'first') {
       await pool.query(
         `UPDATE photos SET sort=(SELECT COALESCE(min(sort),0)-1 FROM photos WHERE user_id=$2 AND album IS NOT DISTINCT FROM $3
-           AND animal_id IS NOT DISTINCT FROM $4 AND litter_id IS NOT DISTINCT FROM $5) WHERE id=$1`,
-        [p.id, req.user.id, p.album, p.animal_id, p.litter_id]);
+           AND animal_id IS NOT DISTINCT FROM $4 AND litter_id IS NOT DISTINCT FROM $5 AND offspring_id IS NOT DISTINCT FROM $6) WHERE id=$1`,
+        [p.id, req.user.id, p.album, p.animal_id, p.litter_id, p.offspring_id]);
     }
     res.redirect(back(req, '/app/site'));
   }));
 
-  // ---------- кабинет: заявки ----------
-  app.get('/app/site/inquiries', auth, needSite(async (req, res) => {
-    const list = (await pool.query('SELECT * FROM inquiries WHERE user_id=$1 ORDER BY (status=\'new\') DESC, id DESC', [req.user.id])).rows;
-    cabinet(req, res, 'Заявки', SV.inquiriesPage({ list }));
-  }));
-  app.post('/app/site/inquiries/:id', auth, wrap(async (req, res) => {
-    const st = req.body.status === 'new' ? 'new' : 'done';
-    await pool.query('UPDATE inquiries SET status=$3 WHERE id=$1 AND user_id=$2', [toInt(req.params.id), req.user.id, st]);
-    res.redirect('/app/site/inquiries');
-  }));
+  // ---------- малыши, заявки и лист ожидания, анкета, календарь ----------
+  require('./breeding')(app, { ...h, needSite, cabinet, files, photosOf, back, syncLitter, litterKids, litterSpecies, myAnimals, DATE_RE });
 
   // ---------- публичный сайт ----------
   const loadSite = async (req) => {
@@ -356,7 +377,9 @@ module.exports = function siteRoutes(app, h) {
     if (!s) return notFound(res);
     const l = (await publicLitters(s, 'AND l.id=$2', [toInt(req.params.id)]))[0];
     if (!l) return notFound(res);
-    send(res, s, SV.publicLitter({ s, l, photos: await photosOf('litter_id=$1', [l.id]), base: h.base(req) }));
+    const kids = await litterKids(l.id, true);
+    l.dam_species = await litterSpecies(l, s);
+    send(res, s, SV.publicLitter({ s, l, kids, photos: await photosOf('litter_id=$1', [l.id]), base: h.base(req) }));
   }));
   app.get('/k/:slug/gallery', wrap(async (req, res) => {
     const s = await loadSite(req);
@@ -374,11 +397,35 @@ module.exports = function siteRoutes(app, h) {
     if (hits.size > 5000) hits.clear();
     return list.length > 5;
   };
+  // Малыш или помёт, на который оставляют заявку (?kid=, ?litter=) — только опубликованные и свободные.
+  const applyTarget = async (s, kidId, litterId) => {
+    if (kidId) {
+      const k = (await pool.query(
+        `SELECT o.*, (SELECT key FROM photos p WHERE p.offspring_id=o.id ORDER BY sort, id LIMIT 1) AS cover
+         FROM offspring o JOIN site_litters l ON l.id=o.litter_id
+         WHERE o.id=$1 AND o.user_id=$2 AND o.is_public AND o.status='available' AND l.is_public AND l.status <> 'closed'`, [kidId, s.user_id])).rows[0];
+      if (k) {
+        const l = (await publicLitters(s, 'AND l.id=$2', [k.litter_id]))[0];
+        k.litter = l ? SV.helpers.pair(l) || l.breed || '' : '';
+        return { kid: k, litterId: k.litter_id };
+      }
+    }
+    if (litterId) {
+      const l = (await publicLitters(s, "AND l.id=$2 AND l.status <> 'closed'", [litterId]))[0];
+      if (l) return { litter: SV.helpers.pair(l) || l.breed || 'Помёт', litterId: l.id };
+    }
+    return {};
+  };
+  const applyPage = async (req, res, s, values, extra = {}) => {
+    const t = await applyTarget(s, toInt(values.kid), toInt(values.litter));
+    const litters = await publicLitters(s, "AND l.status <> 'closed'");
+    send(res, s, SV.publicApply({ s, litters, values: { ...values, litter_id: t.kid ? null : t.litterId }, kid: t.kid, litter: t.litter,
+      flash: siteFlash(req), base: h.base(req), ...extra }));
+  };
   app.get('/k/:slug/apply', wrap(async (req, res) => {
     const s = await loadSite(req);
     if (!s) return notFound(res);
-    const litters = await publicLitters(s, "AND l.status <> 'closed'");
-    send(res, s, SV.publicApply({ s, litters, values: { interest: clean(req.query.about, 200) || '' }, sent: req.query.sent === '1', flash: siteFlash(req), base: h.base(req) }));
+    await applyPage(req, res, s, { interest: clean(req.query.about, 200) || '', kid: req.query.kid, litter: req.query.litter }, { sent: req.query.sent === '1' });
   }));
   app.post('/k/:slug/apply', wrap(async (req, res) => {
     const s = await loadSite(req);
@@ -387,17 +434,31 @@ module.exports = function siteRoutes(app, h) {
     const to = `${s.base}/apply`;
     if (b.website2) return res.redirect(to + '?sent=1');
     const name = clean(b.name, 100), phone = b.phone ? normPhone(b.phone) : null, email = clean(b.email, 200);
+    // ответы на вопросы анкеты
+    const questions = formQuestions(s.form_fields);
+    const answers = [];
+    let qErr = null;
+    for (const q of questions) {
+      let a = clean(b[q.name], 300);
+      if (a && q.type === 'choice' && !q.options.includes(a)) a = null;
+      if (!a && q.req && !qErr) qErr = `Ответьте на вопрос «${q.label}»`;
+      if (a) answers.push({ k: q.name, q: q.label, a });
+    }
+    const ans = (k) => (answers.find(x => x.k === k) || {}).a;
     let err = !s.apply_open ? 'Питомник сейчас не принимает заявки'
       : !name ? 'Укажите имя' : !phone && !email ? 'Оставьте телефон или почту для связи'
-      : email && !EMAIL_RE.test(email) ? 'Проверьте адрес почты' : !b.consent ? 'Нужно согласие на обработку персональных данных' : null;
+      : email && !EMAIL_RE.test(email) ? 'Проверьте адрес почты' : qErr || (!b.consent ? 'Нужно согласие на обработку персональных данных' : null);
     if (!err && tooMany(req.ip)) err = 'Слишком много заявок — попробуйте позже';
-    if (err) {
-      const litters = await publicLitters(s, "AND l.status <> 'closed'");
-      return send(res, s, SV.publicApply({ s, litters, values: b, flash: { type: 'error', text: err }, base: h.base(req) }));
-    }
+    if (err) return applyPage(req, res, s, b, { flash: { type: 'error', text: err } });
+    const t = await applyTarget(s, toInt(b.kid), toInt(b.litter));
+    const interest = t.kid ? `${BV.kidName(t.kid)} ${t.kid.sex === 'f' ? '♀' : '♂'}, помёт ${t.kid.litter}` : t.litter ? `Помёт ${t.litter}` : clean(b.interest, 200);
     await pool.query(
-      'INSERT INTO inquiries (user_id, name, phone, email, city, interest, message) VALUES ($1,$2,$3,$4,$5,$6,$7)',
-      [s.user_id, name, phone, email ? email.toLowerCase() : null, clean(b.city, 100), clean(b.interest, 200), clean(b.message, 3000)]);
+      `INSERT INTO inquiries (user_id, name, phone, email, city, interest, message, answers, want_sex, want_class, want_color, litter_id, offspring_id)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)`,
+      [s.user_id, name, phone, email ? email.toLowerCase() : null, clean(b.city, 100), interest, clean(b.message, 3000),
+       answers.length ? JSON.stringify(answers.map(({ q, a }) => ({ q, a }))) : null,
+       SEX_OF[ans('want_sex')] || (t.kid ? t.kid.sex : null), CLASS_OF[ans('want_class')] || null, ans('want_color') || null,
+       t.litterId || null, t.kid ? t.kid.id : null]);
     res.redirect(to + '?sent=1');
   }));
 };

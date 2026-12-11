@@ -1,6 +1,7 @@
 // Шаблоны «Сайта питомника»: управление в кабинете и публичные страницы /k/:slug.
 const { html, raw, date } = require('./html');
 const { photoUrl, MAX_FILES, MAX_PER_USER } = require('./photos');
+const { KLASS, kidStatus, formQuestions } = require('./kennelData');
 
 const SPECIES = { dog: 'Собаки', cat: 'Кошки', both: 'Собаки и кошки' };
 const YOUNG = { dog: 'щенки', cat: 'котята', both: 'малыши' };
@@ -40,16 +41,16 @@ const youngOf = (l, s) => YOUNG_GEN[l.species || s.species] || 'малышей';
 
 // ================= кабинет =================
 const TABS = [['/app/site', 'Сайт и настройки'], ['/app/site/animals', 'Животные'], ['/app/site/litters', 'Помёты'],
-  ['/app/site/gallery', 'Галерея'], ['/app/site/inquiries', 'Заявки']];
+  ['/app/site/gallery', 'Галерея'], ['/app/site/inquiries', 'Заявки'], ['/app/site/calendar', 'Календарь']];
 
-function cabinetShell({ site, path, newCount, body }) {
+function cabinetShell({ site, path, newCount, dueCount, body }) {
   return html`
   <div class="page-head site-head">
     <div><h1 class="h1">Сайт питомника</h1>
       <p class="sub">${site.published ? html`<span class="badge b-confirmed">Опубликован</span>` : html`<span class="badge b-pending">Черновик</span>`}
         <a href="${site.url}" target="_blank" rel="noopener">${site.published ? 'Открыть сайт' : 'Посмотреть, как выглядит'} ↗</a></p></div>
   </div>
-  <div class="tabs">${TABS.map(([href, label]) => html`<a href="${href}" class="${path === href || (href !== '/app/site' && path.startsWith(href)) ? 'on' : ''}">${label}${href.endsWith('inquiries') && newCount ? html` <span class="cnt">${newCount}</span>` : ''}</a>`)}</div>
+  <div class="tabs">${TABS.map(([href, label]) => html`<a href="${href}" class="${path === href || (href !== '/app/site' && path.startsWith(href)) || (href.endsWith('inquiries') && path.startsWith('/app/site/form')) || (href.endsWith('litters') && path.startsWith('/app/site/kids')) ? 'on' : ''}">${label}${href.endsWith('inquiries') && newCount ? html` <span class="cnt">${newCount}</span>` : ''}${href.endsWith('calendar') && dueCount ? html` <span class="cnt warn">${dueCount}</span>` : ''}</a>`)}</div>
   ${body}`;
 }
 
@@ -188,7 +189,7 @@ function animalsList({ list }) {
   : html`<div class="empty panel"><p><b>Добавьте производителей</b></p><p class="muted">Кличка, порода, окрас, тесты здоровья и пара хороших фото — этого достаточно.</p><a href="/app/site/animals/new" class="btn-cta">Добавить первое животное</a></div>`}`;
 }
 
-function animalForm({ a, photos }) {
+function animalForm({ a, photos, calendarHtml }) {
   const isNew = !a.id;
   return html`
   <p class="crumbs"><a href="/app/site/animals">Животные</a> / ${isNew ? 'Новое' : a.name}</p>
@@ -221,7 +222,7 @@ function animalForm({ a, photos }) {
     </form>
     ${isNew ? '' : html`<aside class="site-side"><div class="panel"><h2 class="h3">Фото</h2>
       ${photoManager(photos, { hint: 'Добавьте их в форме слева.' })}
-      <p class="muted small">★ — сделать главным: оно будет на карточке.</p></div></aside>`}
+      <p class="muted small">★ — сделать главным: оно будет на карточке.</p></div>${calendarHtml || ''}</aside>`}
   </div>`;
 }
 
@@ -245,7 +246,7 @@ function littersList({ list, site }) {
   : html`<div class="empty panel"><p><b>Расскажите о помётах</b></p><p class="muted">Планируемые вязки и родившиеся ${YOUNG[site.species]} — покупатели смогут оставить заявку на конкретный помёт.</p><a href="/app/site/litters/new" class="btn-cta">Добавить помёт</a></div>`}`;
 }
 
-function litterForm({ l, photos, animals }) {
+function litterForm({ l, photos, animals, kidsHtml, hasKids }) {
   const isNew = !l.id;
   const opts = (sex, cur) => html`<option value="">— не из питомника —</option>${animals.filter(a => a.sex === sex).map(a => html`<option value="${a.id}" ${a.id === cur ? 'selected' : ''}>${a.name}${a.breed ? ` (${a.breed})` : ''}</option>`)}`;
   return html`
@@ -260,11 +261,15 @@ function litterForm({ l, photos, animals }) {
         <label>…или кличка матери<input name="dam_name" maxlength="200" value="${l.dam_name || ''}"></label>
         <label>Отец — из ваших<select name="sire_id">${opts('m', l.sire_id)}</select></label>
         <label>…или кличка отца<input name="sire_name" maxlength="200" value="${l.sire_name || ''}" placeholder="Если кобель не из питомника"></label>
+        <label>Дата вязки<input type="date" name="mating_date" value="${iso(l.mating_date)}"><span class="muted small">Посчитаем дату родов для календаря</span></label>
+        <label>Ожидается (текстом, для сайта)<input name="expected" maxlength="100" value="${l.expected || ''}" placeholder="Весна 2027"></label>
         <label>Дата рождения<input type="date" name="birth_date" value="${iso(l.birth_date)}"></label>
-        <label>Ожидается (для планируемых)<input name="expected" maxlength="100" value="${l.expected || ''}" placeholder="Весна 2027"></label>
+        <label>Разъезд по домам<input type="date" name="gohome_date" value="${iso(l.gohome_date)}"><span class="muted small">Если знаете точно</span></label>
+        ${hasKids ? html`<input type="hidden" name="total" value="${l.total ?? ''}"><input type="hidden" name="available" value="${l.available ?? 0}">` : html`
         <label>Всего малышей<input type="number" name="total" min="0" max="30" value="${l.total ?? ''}"></label>
-        <label>Из них свободно<input type="number" name="available" min="0" max="30" value="${l.available ?? 0}"></label>
+        <label>Из них свободно<input type="number" name="available" min="0" max="30" value="${l.available ?? 0}"></label>`}
       </div>
+      ${hasKids ? html`<p class="muted small">Всего: ${l.total || 0}, свободно: ${l.available || 0} — считается по карточкам малышей ниже.</p>` : ''}
       <label>Цена<input name="price" maxlength="100" value="${l.price || ''}" placeholder="от 60 000 ₽ или «по запросу»"></label>
       <label>Описание<textarea name="about" rows="5" maxlength="5000" placeholder="Окрасы, характер, с чем уезжают малыши: документы, прививки, набор «Мой малыш»">${l.about || ''}</textarea></label>
       ${fileInput(isNew ? 'Фото' : 'Добавить фото')}
@@ -272,8 +277,9 @@ function litterForm({ l, photos, animals }) {
       <div class="btn-row"><button class="btn-cta">${isNew ? 'Добавить' : 'Сохранить'}</button>
         ${isNew ? '' : html`<button class="btn-ghost danger" name="delete" value="1" formnovalidate onclick="return confirm('Удалить помёт и его фото?')">Удалить</button>`}</div>
     </form>
-    ${isNew ? '' : html`<aside class="site-side"><div class="panel"><h2 class="h3">Фото</h2>${photoManager(photos)}</div></aside>`}
-  </div>`;
+    ${isNew ? '' : html`<aside class="site-side"><div class="panel"><h2 class="h3">Фото помёта</h2>${photoManager(photos)}</div></aside>`}
+  </div>
+  ${kidsHtml || (isNew ? html`<p class="muted small">После сохранения можно будет добавить каждого малыша отдельно: окрас, класс, цену и фото.</p>` : '')}`;
 }
 
 function galleryManage({ photos, used }) {
@@ -291,21 +297,6 @@ function galleryManage({ photos, used }) {
   ${albums.length ? albums.map(al => html`<section class="panel"><h2 class="h3">${al} <span class="muted">· ${photos.filter(p => p.album === al).length}</span></h2>
     ${photoManager(photos.filter(p => p.album === al))}</section>`)
   : html`<p class="muted">Галерея пуста. Фото выпускников и выставок отлично работают на доверие.</p>`}`;
-}
-
-function inquiriesPage({ list }) {
-  if (!list.length) return html`<div class="empty panel"><p><b>Заявок пока нет</b></p><p class="muted">Когда покупатель заполнит форму на сайте, заявка появится здесь, а в меню загорится счётчик.</p></div>`;
-  return html`<div class="inq-list">${list.map(q => html`
-    <article class="panel inq ${q.status}">
-      <div class="inq-head"><b>${q.name}</b>${q.city ? html`<span class="muted">${q.city}</span>` : ''}<span class="muted small">${date(q.created_at)}</span>
-        ${q.status === 'new' ? html`<span class="badge b-new">Новая</span>` : ''}</div>
-      <p class="inq-contacts">${q.phone ? html`<a href="tel:${q.phone}">${q.phone}</a>` : ''} ${q.email ? html`<a href="mailto:${q.email}">${q.email}</a>` : ''}</p>
-      ${q.interest ? html`<p><span class="muted">Интересует:</span> ${q.interest}</p>` : ''}
-      ${q.message ? paras(q.message) : ''}
-      <form method="post" action="/app/site/inquiries/${q.id}">${q.status === 'new'
-        ? html`<button class="btn small" name="status" value="done">Обработана</button>`
-        : html`<button class="btn small ghost" name="status" value="new">Вернуть в новые</button>`}</form>
-    </article>`)}</div>`;
 }
 
 // ================= публичный сайт =================
@@ -326,7 +317,7 @@ ${ogImg ? html`<meta property="og:image" content="${ogImg}">` : ''}
 ${s.published ? '' : html`<meta name="robots" content="noindex">`}
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Montserrat:wght@500;600;700;800;900&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="/kennel.css?v=4">
+<link rel="stylesheet" href="/kennel.css?v=6">
 <style>:root{--k:${raw(/^#[0-9A-Fa-f]{6}$/.test(s.color) ? s.color : '#61CCF5')}}</style>
 </head><body>
 ${s.owner && !s.published ? html`<div class="k-draft">Черновик — сайт видите только вы. <a href="/app/site">Вернуться в кабинет</a></div>` : ''}
@@ -493,7 +484,7 @@ function publicAnimal({ s, a, photos, litters, base }) {
   </div>` });
 }
 
-function publicLitter({ s, l, photos, base }) {
+function publicLitter({ s, l, photos, kids = [], base }) {
   const link = (id, name, pubOk) => id && pubOk ? html`<a href="${s.base}/a/${id}">${name}</a>` : name;
   const rows = [
     ['Статус', l.status === 'born' ? (l.available > 0 ? `Свободно ${l.available}${l.total ? ` из ${l.total}` : ''}` : 'Все забронированы') : LSTATUS[l.status]],
@@ -521,7 +512,43 @@ function publicLitter({ s, l, photos, base }) {
         ${l.status !== 'closed' ? msgButtons(s, `Здравствуйте! Интересует помёт ${name} с сайта «${s.title}».`, { title: s.apply_open ? 'или напишите:' : 'Написать:' }) : ''}
       </div>
     </div>
+    ${kids.length ? kidsSection(s, l, kids, name) : ''}
   </div>` });
+}
+
+const KIDS_T = { dog: 'Щенки', cat: 'Котята', both: 'Малыши' };
+const rubles = (n) => n ? new Intl.NumberFormat('ru-RU').format(n) + ' ₽' : '';
+const kidTitle = (k, i) => k.name || `${k.sex === 'f' ? 'Девочка' : 'Мальчик'}${i != null ? ' №' + (i + 1) : ''}`;
+const KID_CLS = { available: 'free', reserved: 'res', sold: 'sold', kept: 'kept' };
+
+function kidsSection(s, l, kids, name) {
+  const free = kids.filter(k => k.status === 'available').length;
+  const species = l.dam_species || s.species;
+  return html`<section class="k-sec-in" id="kids"><h2>${KIDS_T[species] || 'Малыши'} <span class="muted">${free ? `свободно ${free} из ${kids.length}` : 'все забронированы'}</span></h2>
+    <div class="k-kids">${kids.map((k, i) => html`
+      <div class="k-kid ${k.status === 'available' ? '' : 'off'}">
+        <span class="k-kid-img">${k.photos && k.photos.length
+          ? html`<a href="${photoUrl(k.photos[0])}" data-lb><img src="${photoUrl(k.photos[0], true)}" alt="${kidTitle(k, i)}" loading="lazy"></a>${k.photos.slice(1).map(p => html`<a href="${photoUrl(p)}" data-lb hidden></a>`)}
+             ${k.photos.length > 1 ? html`<span class="k-kid-n">${k.photos.length} фото</span>` : ''}`
+          : html`<span class="k-noimg">${sexSign(k)}</span>`}
+          <span class="k-tag ${KID_CLS[k.status]}">${kidStatus(k)}</span></span>
+        <span class="k-card-b"><b>${kidTitle(k, i)} <span class="k-sex ${k.sex}">${sexSign(k)}</span></b>
+          <span class="muted">${[k.sex === 'f' ? 'Девочка' : 'Мальчик', k.color].filter(Boolean).join(' · ')}</span>
+          ${k.klass ? html`<span class="k-klass">${KLASS[k.klass]}-класс</span>` : ''}
+          ${k.price && k.status === 'available' ? html`<span class="k-price">${rubles(k.price)}</span>` : ''}
+          ${k.status === 'available' && s.apply_open ? html`<a class="k-btn small" href="${s.base}/apply?kid=${k.id}">Хочу ${k.sex === 'f' ? 'её' : 'его'}</a>` : ''}
+          ${k.status === 'available' && !s.apply_open ? msgButtons(s, `Здравствуйте! Интересует ${kidTitle(k, i)} из помёта ${name} (сайт «${s.title}»).`) : ''}</span>
+      </div>`)}</div></section>`;
+}
+
+function question(q, v) {
+  const val = v[q.name] || '';
+  const req = q.req ? '*' : '';
+  if (q.type === 'choice') {
+    return html`<fieldset class="k-q"><legend>${q.label}${req}</legend><div class="k-opts">${q.options.map((o, i) => html`
+      <label><input type="radio" name="${q.name}" value="${o}" ${val === o ? 'checked' : ''} ${q.req && i === 0 ? 'required' : ''}><span>${o}</span></label>`)}</div></fieldset>`;
+  }
+  return html`<label>${q.label}${req}<input name="${q.name}" maxlength="300" value="${val}" ${q.req ? 'required' : ''} placeholder="${q.ph || ''}"></label>`;
 }
 
 function publicGallery({ s, photos, base }) {
@@ -537,7 +564,8 @@ function publicGallery({ s, photos, base }) {
   </div>` });
 }
 
-function publicApply({ s, litters, values: v, flash, sent, base }) {
+function publicApply({ s, litters, values: v, flash, sent, base, kid, litter }) {
+  const questions = formQuestions(s.form_fields);
   return pub({ s, base, title: 'Заявка', body: html`
   <div class="k-wrap k-page k-apply">
     <p class="k-crumbs"><a href="${s.base || '/'}">${s.title}</a> / Заявка</p>
@@ -547,15 +575,22 @@ function publicApply({ s, litters, values: v, flash, sent, base }) {
     <h1>Заявка в питомник «${s.title}»</h1>
     ${s.apply_note ? html`<p class="k-lead">${s.apply_note}</p>` : html`<p class="k-lead">Расскажите немного о себе — заводчик ответит и расскажет о ближайших помётах.</p>`}
     ${flash ? html`<div class="k-flash ${flash.type}">${flash.text}</div>` : ''}
+    ${kid ? html`<div class="k-for">${kid.cover ? html`<img src="${photoUrl(kid.cover, true)}" alt="">` : html`<span class="k-noimg">${sexSign(kid)}</span>`}
+      <div><span class="muted">Заявка на</span><b>${kidTitle(kid)} ${sexSign(kid)}</b><span class="muted">${[kid.color, kid.klass && KLASS[kid.klass] + '-класс', rubles(kid.price)].filter(Boolean).join(' · ')}</span>
+        <span class="muted">Помёт ${kid.litter}</span></div></div>`
+    : litter ? html`<div class="k-for"><div><span class="muted">Заявка на помёт</span><b>${litter}</b></div></div>` : ''}
     <form method="post" action="${s.base}/apply" class="k-form">
+      ${kid ? html`<input type="hidden" name="kid" value="${kid.id}">` : ''}
+      ${v.litter_id ? html`<input type="hidden" name="litter" value="${v.litter_id}">` : ''}
       <div class="k-two">
         <label>Как вас зовут*<input name="name" required maxlength="100" value="${v.name || ''}"></label>
         <label>Город<input name="city" maxlength="100" value="${v.city || ''}"></label>
         <label>Телефон<input name="phone" type="tel" value="${v.phone || ''}" placeholder="+7 900 000-00-00"></label>
         <label>Почта<input name="email" type="email" value="${v.email || ''}"></label>
       </div>
-      <label>Что интересует<input name="interest" list="lit" maxlength="200" value="${v.interest || ''}" placeholder="Например, девочка для выставок">
-        <datalist id="lit">${litters.map(l => html`<option value="Помёт ${pair(l) || l.breed || ''}">`)}</datalist></label>
+      ${kid || litter ? '' : html`<label>Что интересует<input name="interest" list="lit" maxlength="200" value="${v.interest || ''}" placeholder="Например, помёт весной или девочка для выставок">
+        <datalist id="lit">${litters.map(l => html`<option value="Помёт ${pair(l) || l.breed || ''}">`)}</datalist></label>`}
+      ${questions.length ? html`<div class="k-qs">${questions.map(q => question(q, v))}</div>` : ''}
       <label>Расскажите о себе<textarea name="message" rows="5" maxlength="3000" placeholder="Опыт содержания, условия, кого ищете — в семью, для выставок или разведения">${v.message || ''}</textarea></label>
       <label class="k-hp" aria-hidden="true">Не заполняйте<input name="website2" tabindex="-1" autocomplete="off"></label>
       <label class="k-check"><input type="checkbox" name="consent" value="1" required> <span>Согласен на обработку персональных данных — заводчик увидит их, чтобы связаться со мной</span></label>
@@ -568,11 +603,12 @@ function publicApply({ s, litters, values: v, flash, sent, base }) {
 
 function publicNotFound() {
   return html`<!DOCTYPE html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Сайт не найден</title><link rel="stylesheet" href="/kennel.css?v=4"></head>
+  <title>Сайт не найден</title><link rel="stylesheet" href="/kennel.css?v=6"></head>
   <body><div class="k-wrap k-page k-404"><h1>Такого сайта нет</h1><p>Возможно, питомник ещё не опубликовал его или изменил адрес.</p></div></body></html>`;
 }
 
 module.exports = {
-  cabinetShell, createPage, settingsPage, animalsList, animalForm, littersList, litterForm, galleryManage, inquiriesPage,
+  helpers: { plural, pair, iso, paras, photoManager, fileInput, sexSign, age },
+  cabinetShell, createPage, settingsPage, animalsList, animalForm, littersList, litterForm, galleryManage,
   publicHome, publicAnimal, publicLitter, publicGallery, publicApply, publicNotFound,
 };

@@ -731,6 +731,12 @@ button, .btn, .btn-cta, .btn-cta-s, .btn-add, .tabbar a, .tb-more summary { touc
   .tabs { flex-wrap:nowrap; overflow-x:auto; scrollbar-width:none; margin-left:-24px; margin-right:-24px; padding:0 24px 2px; }
   .tabs::-webkit-scrollbar { display:none; }
   .tabs a { white-space:nowrap; flex:none; }
+  /* вложенные вкладки (периоды календаря, фильтры заявок) — без лишнего отступа слева */
+  .tabs.sub { margin:0; padding:0 0 2px; }
+  .cal-tools { flex-wrap:nowrap; }
+  .cal-tools .tabs.sub { flex:1 1 auto; min-width:0; }
+  .cal-tools .btn-cta { flex:none; padding:9px 16px; font-size:15px; }
+  .cal-tg { margin-top:16px; }
 
   .tabbar { display:flex; position:fixed; left:0; right:0; bottom:0; z-index:40; background:#fff; border-top:1px solid var(--line);
     padding:0 max(4px, env(safe-area-inset-right)) env(safe-area-inset-bottom) max(4px, env(safe-area-inset-left)); box-shadow:0 -6px 20px rgba(20,32,46,.06); }
@@ -744,7 +750,8 @@ button, .btn, .btn-cta, .btn-cta-s, .btn-add, .tabbar a, .tb-more summary { touc
   .tb-ic .cnt { position:absolute; top:-3px; right:4px; min-width:18px; height:18px; padding:0 5px; border-radius:99px; font-size:11px; line-height:18px; text-align:center; background:var(--coral); color:#fff; }
   .tb-ic .cnt.bump { animation:bump .35s ease; }
   /* «Ещё»: шторка снизу; затемнение — это тот же summary, нажатие по нему закрывает меню */
-  .tb-more[open] summary::before { content:''; position:fixed; inset:0; background:rgba(20,32,46,.35); z-index:-1; }
+  /* затемнение до верхнего края панели: сама панель остаётся яркой и нажимается */
+  .tb-more[open] summary::before { content:''; position:fixed; left:0; right:0; top:0; bottom:calc(60px + env(safe-area-inset-bottom)); background:rgba(20,32,46,.35); z-index:-1; }
   .tb-sheet { position:fixed; left:0; right:0; bottom:calc(60px + env(safe-area-inset-bottom)); background:#fff; border-radius:24px 24px 0 0;
     padding:12px 12px 8px; box-shadow:0 -10px 30px rgba(20,32,46,.15); display:flex; flex-direction:column; max-height:70vh; overflow-y:auto; }
   .tb-sheet a, .tb-out { display:flex; align-items:center; min-height:48px; padding:0 14px; border-radius:14px; color:var(--ink); font-weight:600; font-size:16px; text-decoration:none; }
@@ -759,3 +766,20 @@ button, .btn, .btn-cta, .btn-cta-s, .btn-add, .tabbar a, .tb-more summary { touc
 }
 /* запущено с рабочего стола: без лишнего подвала */
 .standalone body.in-app .foot-links { display:none; }
+
+/* Заказы на телефоне: каждая строка таблицы — карточка, статус всегда виден */
+@media (max-width:640px) {
+  .scroll:has(> .t.cards) { overflow:visible; }
+  .t.cards, .t.cards tbody, .t.cards tr, .t.cards td { display:block; width:auto; }
+  .t.cards { border:0; border-radius:0; background:none; overflow:visible; }
+  .t.cards thead, .t.cards tr:has(> th) { display:none; }
+  .t.cards tr { background:#fff; border:1px solid var(--line); border-radius:20px; padding:10px 16px; margin-bottom:12px; }
+  .t.cards td { border:0; padding:5px 0; text-align:left; white-space:normal; }
+  .t.cards td[data-label] { display:flex; justify-content:space-between; align-items:center; gap:12px; }
+  .t.cards td[data-label]::before { content:attr(data-label); color:var(--muted); font-size:13px; font-weight:600; }
+  .t.cards td.c-main { padding:8px 0; border-top:1px solid var(--line); border-bottom:1px solid var(--line); margin:4px 0; }
+  .t.cards td.c-main + td.c-main { border-top:0; margin-top:-4px; }
+  .t.cards .mini { display:flex; flex-direction:column; gap:8px; margin-top:10px; }
+  .t.cards .mini input, .t.cards .mini select { width:100%; }
+}
+

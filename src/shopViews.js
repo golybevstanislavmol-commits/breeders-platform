@@ -193,10 +193,10 @@ function cartPage({ items, balance, user }) {
 
 function ordersPage({ orders }) {
   return html`<div class="page-head"><h1 class="h1">Мои заказы</h1><a href="/app/shop" class="btn-cta">В магазин <span aria-hidden="true">→</span></a></div>
-  ${orders.length ? html`<div class="scroll"><table class="t"><tr><th>№</th><th>Дата</th><th>Состав</th><th class="r">Сумма</th><th class="r">Баллами</th><th>Статус</th></tr>
-  ${orders.map(o => html`<tr><td><b>${o.id}</b></td><td>${date(o.created_at)}</td>
-    <td>${o.items.map(i => html`${i.name} × ${i.qty}<br>`)}${o.manager_note ? html`<span class="muted">${o.manager_note}</span>` : ''}</td>
-    <td class="r">${rub(o.total)}</td><td class="r">${pts(o.points_used)}</td><td>${badge(o.status, ORDER_STATUS)}</td></tr>`)}
+  ${orders.length ? html`<div class="scroll"><table class="t cards"><tr><th>№</th><th>Дата</th><th>Состав</th><th class="r">Сумма</th><th class="r">Баллами</th><th>Статус</th></tr>
+  ${orders.map(o => html`<tr><td data-label="Заказ"><b>№ ${o.id}</b></td><td data-label="Дата">${date(o.created_at)}</td>
+    <td class="c-main">${o.items.map(i => html`${i.name} × ${i.qty}<br>`)}${o.manager_note ? html`<span class="muted">${o.manager_note}</span>` : ''}</td>
+    <td class="r" data-label="Сумма">${rub(o.total)}</td><td class="r" data-label="Баллами">${pts(o.points_used)}</td><td data-label="Статус">${badge(o.status, ORDER_STATUS)}</td></tr>`)}
   </table></div>` : html`<div class="empty"><b>Заказов пока нет</b><p>Соберите первый заказ в магазине.</p><a href="/app/shop" class="btn-cta-s">Перейти в магазин</a></div>`}`;
 }
 

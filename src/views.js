@@ -21,6 +21,12 @@ const ICON = {
   cart: raw('<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 4h2l2.4 11h11L21 7H6.2"/><circle cx="9" cy="20" r="1.5"/><circle cx="18" cy="20" r="1.5"/></svg>'),
   gift: raw('<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="8" width="18" height="13" rx="2"/><path d="M12 8v13M3 12h18M12 8c-2-4-6-4-6-1s6 1 6 1c2-4 6-4 6-1s-6 1-6 1"/></svg>'),
   play: raw('<svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg>'),
+  site: raw('<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M3 9h18M7 6.5h.01M10 6.5h.01"/></svg>'),
+  paw: raw('<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="6.5" cy="10" r="1.8"/><circle cx="10" cy="6" r="1.8"/><circle cx="14" cy="6" r="1.8"/><circle cx="17.5" cy="10" r="1.8"/><path d="M8 17.5c0-2.5 1.8-5 4-5s4 2.5 4 5c0 1.5-1.2 2.5-2.5 2.5h-3C9.2 20 8 19 8 17.5z"/></svg>'),
+  list: raw('<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 6h11M9 12h11M9 18h11"/><path d="M4 6l1 1 2-2M4 12l1 1 2-2M4 18l1 1 2-2"/></svg>'),
+  cal: raw('<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="3"/><path d="M3 10h18M8 3v4M16 3v4M8 14h2M14 14h2M8 17h2"/></svg>'),
+  bell: raw('<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 16v-5a6 6 0 0 0-12 0v5l-2 2h16z"/><path d="M10 21h4"/></svg>'),
+  stack: raw('<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l9 5-9 5-9-5z"/><path d="M3 13l9 5 9-5"/></svg>'),
   invite: raw('<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c.8-3.5 3.4-5.5 6.5-5.5s5.7 2 6.5 5.5M18 8v6M15 11h6"/></svg>'),
 };
 const FONTS = raw('<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link href="https://fonts.googleapis.com/css2?family=Montserrat:wght@500;600;700;800;900&display=swap" rel="stylesheet">');
@@ -50,7 +56,7 @@ function layout({ title, user, flash, body, wide, path = '', bare }) {
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>${title ? title + ' — ' : ''}${BRAND}</title>
 ${FONTS}
-<link rel="stylesheet" href="/style.css?v=28">
+<link rel="stylesheet" href="/style.css?v=29">
 </head><body class="${user ? 'in-app' : 'public'}">
 ${header}
 ${bare ? html`${flash ? html`<div class="wrap"><div class="flash ${flash.type}">${flash.text}</div></div>` : ''}${body}` : html`
@@ -87,15 +93,16 @@ function landing() {
     <div class="hero-text">
       <div class="lbl"><span class="ping"></span>Для заводчиков собак и кошек</div>
       <h1 class="display">Всё для питомника — <span class="mark">в одном месте</span></h1>
-      <p class="lead">Заказывайте корм без звонков менеджерам, получайте наборы для щенков и баллы за то, что вы и так делаете.</p>
+      <p class="lead">Заказывайте корм без звонков менеджерам, получайте наборы для щенков и баллы, а ещё — бесплатный сайт питомника с заявками и календарём.</p>
       <ul class="dashes">
         <li>Товары по специальным ценам</li>
         <li>Специальные программы для заводчиков «Выкорм» и «Малыши»</li>
         <li>1 балл = 1 ₽ на следующие заказы</li>
+        <li>Сайт питомника, лист ожидания и календарь с напоминаниями в Telegram</li>
       </ul>
       <div class="btn-row">
         <a href="/register" class="btn-cta">Присоединиться <span aria-hidden="true">→</span></a>
-        <a href="#how" class="btn-ghost">Как это работает</a>
+        <a href="#tools" class="btn-ghost">Что внутри</a>
       </div>
     </div>
     <div class="hero-visual" aria-hidden="true">
@@ -111,7 +118,7 @@ function landing() {
         </div>
       </div>
       <div class="float f1">Помёт: 6 щенков</div>
-      <div class="float f2">Заказ доставлен</div>
+      <div class="float f2">Новая заявка с сайта</div>
     </div>
   </section>
 
@@ -125,6 +132,37 @@ function landing() {
     </div>
   </section>
 
+  <section class="wrap section" id="tools">
+    <div class="section-head">${eyebrow('Инструменты питомника · бесплатно')}<h2 class="h2">Сайт, заявки и календарь — всё в кабинете</h2>
+      <p class="lead">Участники клуба ведут питомник прямо в личном кабинете: показывают животных и малышей, собирают заявки покупателей и не забывают о прививках.</p></div>
+    <div class="grid3 tools">
+      <div class="tile"><div class="ic">${ICON.site}</div><h3>Сайт питомника</h3><p>Свой адрес вида <b>имя.ligalap.ru</b>: производители с родословной и тестами здоровья, помёты, галерея, отзывы и контакты в мессенджерах. Собирается за вечер, без дизайнера.</p></div>
+      <div class="tile"><div class="ic">${ICON.paw}</div><h3>Карточки малышей</h3><p>У каждого щенка или котёнка — окрас, класс (пет, брид, шоу), цена и фото. Статус «свободен», «бронь» или «продан» сразу виден на сайте.</p></div>
+      <div class="tile"><div class="ic">${ICON.list}</div><h3>Анкета и лист ожидания</h3><p>Покупатель заполняет анкету: пол, класс, окрас, сроки, условия. Заявки встают в очередь, а система подсказывает, какой малыш подходит под пожелания.</p></div>
+      <div class="tile"><div class="ic">${ICON.cal}</div><h3>Календарь питомника</h3><p>Прививки, обработки, течки, выставки — с повтором через нужное число дней. Роды, разъезд и прививки малышей календарь посчитает сам и предложит добавить.</p></div>
+      <div class="tile"><div class="ic">${ICON.bell}</div><h3>Напоминания в Telegram</h3><p>Полная сводка календаря каждый день или раз в неделю — в удобное вам время. О новой заявке с сайта бот сообщит сразу.</p></div>
+      <div class="tile"><div class="ic">${ICON.stack}</div><h3>Несколько питомников</h3><p>Ведёте разные породы или помогаете коллеге? В одном аккаунте можно завести до 10 питомников — у каждого свой сайт, заявки и календарь.</p></div>
+    </div>
+    <div class="tg-promo">
+      <div class="tg-promo-text">
+        <h3>Сводка приходит сама</h3>
+        <p>Подключите Telegram в один клик и выберите, как часто получать сводку: каждый день или раз в неделю, в нужный час. Изменить можно на сайте или прямо в боте.</p>
+        <ul class="dashes"><li>Что просрочено, что сегодня и завтра, что на неделе</li><li>Новые заявки покупателей — сразу</li><li>Без лишних уведомлений: частоту выбираете вы</li></ul>
+      </div>
+      <div class="tg-bubble" aria-hidden="true">
+        <div class="tg-bubble-head"><span class="tg-ava">К</span><b>Клуб заводчиков</b><span>бот</span></div>
+        <div class="tg-msg">
+          <p>🗓 <b>Календарь питомника</b></p>
+          <p><b>Сегодня</b><br>• Обработка от паразитов — Аврора</p>
+          <p><b>Завтра</b><br>• Первая прививка малышам: Аврора × Буран</p>
+          <p><b>На неделе</b><br>• Национальная выставка — 24.01<br>• Разъезд по новым домам — 26.01</p>
+          <span class="tg-time">9:00</span>
+        </div>
+        <div class="tg-msg tg-alert"><p>🐾 <b>Новая заявка</b> — «Северный ветер»<br>Анна, Санкт-Петербург: девочка, шоу, весна</p><span class="tg-time">13:42</span></div>
+      </div>
+    </div>
+  </section>
+
   <section class="wrap section">
     <div class="section-head">${eyebrow('Баллы')}<h2 class="h2">Понятные правила. Баллы не сгорают</h2></div>
     <div class="points-row">
@@ -134,7 +172,7 @@ function landing() {
   </section>
 
   <section class="wrap section">
-    <div class="outline-card"><h2>Для кого клуб</h2><p>Для заводчиков, которые уже кормят нашими кормами или хотят попробовать.</p></div>
+    <div class="outline-card"><h2>Для кого клуб</h2><p>Для заводчиков, которые уже кормят нашими кормами или хотят попробовать, и для тех, кому нужен простой сайт питомника и порядок в заявках и прививках.</p></div>
   </section>
 
   <section class="wrap section last">

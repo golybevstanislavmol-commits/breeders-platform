@@ -241,6 +241,12 @@ module.exports = function breedingRoutes(app, h) {
     const tg = require('./views').tgCard(req.user);
     cabinet(req, res, 'Календарь', BV.calendarPage({ cal, days, type, tg, animals: await myAnimals(req.site.id), litters: await myLitters(req.site.id) }));
   }));
+  app.get('/app/site/calendar/done', auth, needSite(async (req, res) => {
+    const type = EV[req.query.t] ? req.query.t : '';
+    const limit = Math.min(Math.max(toInt(req.query.n) || 50, 50), 1000);
+    const done = await CAL.loadDone(req.site.id, type, limit);
+    cabinet(req, res, 'Выполненные события', BV.donePage({ done, type, limit }));
+  }));
   app.get('/app/site/calendar/new', auth, needSite(async (req, res) => {
     const q = req.query;
     const e = { type: EV[q.type] ? q.type : 'vaccine', date: DATE_RE.test(q.date || '') ? q.date : CAL.today(), animal_id: toInt(q.animal), litter_id: toInt(q.litter), title: clean(q.title, 200) };
@@ -268,15 +274,19 @@ module.exports = function breedingRoutes(app, h) {
     if (e) {
       const a = req.body.action;
       if (a === 'delete') await pool.query('DELETE FROM events WHERE id=$1', [e.id]);
-      if (a === 'undo') await pool.query('UPDATE events SET done=false WHERE id=$1', [e.id]);
+      if (a === 'undo' && e.done) {
+        await pool.query('UPDATE events SET done=false WHERE id=$1', [e.id]);
+        flash(req, 'ok', e.d < CAL.today() ? 'Событие вернулось в календарь — оно в «Просрочено»' : 'Событие вернулось в календарь');
+      }
       if (a === 'done' && !e.done) {
         await pool.query('UPDATE events SET done=true WHERE id=$1', [e.id]);
+        flash(req, 'ok', 'Готово. Событие убрано в «Выполненные» — оттуда его можно вернуть');
         if (e.repeat_days) {
           const t = CAL.today(), next = CAL.addDays(e.d > t ? e.d : t, e.repeat_days);
           await pool.query(
             'INSERT INTO events (user_id, type, title, date, animal_id, litter_id, repeat_days, note, kennel_id) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)',
             [e.user_id, e.type, e.title, next, e.animal_id, e.litter_id, e.repeat_days, e.note, e.kennel_id]);
-          flash(req, 'ok', `Готово. Следующее — ${next.split('-').reverse().join('.')}`);
+          flash(req, 'ok', `Готово. Следующее — ${next.split('-').reverse().join('.')}, а это событие в «Выполненных»`);
         }
       }
     }

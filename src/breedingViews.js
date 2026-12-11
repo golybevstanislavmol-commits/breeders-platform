@@ -261,6 +261,7 @@ function calendarPage({ cal, days, type, tg, animals, litters }) {
   : html`<div class="empty panel"><p><b>В календаре на ближайшие ${days} ${plural(days, 'день', 'дня', 'дней')} пусто</b></p>
     <p class="muted">${cal.suggest.length ? 'Добавьте предложенные события или свои: прививки, обработки, течки, выставки.' : html`Добавьте прививки, обработки, течки и выставки. Роды, разъезд и прививки малышей мы предложим сами по датам вязки и рождения помёта${animals.length || litters.length ? '' : ' — сначала добавьте животных и помёты'}.`}</p>
     <a href="/app/site/calendar/new" class="btn-cta">Добавить событие</a></div>`}
+  ${cal.doneCount ? html`<a class="cal-done-link" href="${'/app/site/calendar/done' + (type ? '?t=' + type : '')}">✓ Выполненные <span class="muted">${cal.doneCount}</span><span class="arr">→</span></a>` : ''}
   </div>
   ${cal.suggest.length ? html`<aside class="cal-side panel">
     <h2 class="h3">Предложено добавить <span class="muted">${cal.suggest.length}</span></h2>
@@ -270,6 +271,30 @@ function calendarPage({ cal, days, type, tg, animals, litters }) {
   </div>
   ${tg ? html`<div class="cal-tg">${tg}</div>` : ''}
   <p class="muted small cal-hint">Сроки родов, разъезда и прививок малышей — ориентиры. Прогноз течки строится по датам прошлых течек: отмечайте их в календаре.</p>`;
+}
+
+const MONTHS_NOM = ['Январь', 'Февраль', 'Март', 'Апрель', 'Май', 'Июнь', 'Июль', 'Август', 'Сентябрь', 'Октябрь', 'Ноябрь', 'Декабрь'];
+function donePage({ done, type, limit }) {
+  const groups = [];
+  done.list.forEach(e => {
+    const t = new Date(e.date + 'T00:00:00Z'), key = e.date.slice(0, 7);
+    const g = groups[groups.length - 1];
+    if (g && g.key === key) g.list.push(e); else groups.push({ key, title: `${MONTHS_NOM[t.getUTCMonth()]} ${t.getUTCFullYear()}`, list: [e] });
+  });
+  const q = (o) => { const p = new URLSearchParams({ ...(type ? { t: type } : {}), ...o }); [...p.keys()].forEach(k => { if (!p.get(k)) p.delete(k); }); const s = p.toString(); return '/app/site/calendar/done' + (s ? '?' + s : ''); };
+  return html`
+  <p class="crumbs"><a href="${'/app/site/calendar' + (type ? '?t=' + type : '')}">← Календарь</a></p>
+  <div class="ev-legend">
+    <a href="${q({ t: '' })}" class="${!type ? 'on' : ''}">Все</a>
+    ${Object.entries(EV).map(([k, v]) => html`<a href="${q({ t: k })}" class="${type === k ? 'on' : ''}" style="${raw(`--ev:${v.color}`)}"><i></i>${v.label}</a>`)}
+  </div>
+  ${groups.length ? html`
+  <p class="muted small">Здесь всё, что отмечено выполненным: ${done.total} ${plural(done.total, 'событие', 'события', 'событий')}. «Вернуть» снимает отметку, и событие снова появляется в календаре.</p>
+  <div class="cal-days cal-archive">${groups.map(g => html`
+    <section class="cal-day"><h3>${g.title}</h3><ul class="ev-list">${g.list.map(e => eventRow(e, { compact: true }))}</ul></section>`)}</div>
+  ${done.more ? html`<p class="cal-more"><a class="btn small ghost" href="${q({ n: limit + 50 })}">Показать ещё</a></p>` : ''}`
+  : html`<div class="empty panel"><p><b>Выполненных событий${type ? ' этого типа' : ''} пока нет</b></p>
+    <p class="muted">Когда вы нажмёте «Выполнено», событие уйдёт сюда, и его всегда можно будет вернуть в календарь.</p></div>`}`;
 }
 
 function eventForm({ e, animals, litters }) {
@@ -315,4 +340,4 @@ function animalCalendar({ a, ev, forecast }) {
   </div>`;
 }
 
-module.exports = { kidsBlock, kidForm, kidName, inquiriesPage, formSettings, calendarPage, eventForm, animalCalendar, rubles };
+module.exports = { kidsBlock, kidForm, kidName, inquiriesPage, formSettings, calendarPage, donePage, eventForm, animalCalendar, rubles };

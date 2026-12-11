@@ -114,7 +114,7 @@ function layout({ title, user, flash, body, wide, path = '', bare }) {
 <title>${title ? title + ' — ' : ''}${BRAND}</title>
 ${PWA_HEAD}
 ${FONTS}
-<link rel="stylesheet" href="/style.css?v=31">
+<link rel="stylesheet" href="/style.css?v=32">
 </head><body class="${user ? 'in-app' : 'public'}">
 ${header}
 ${bare ? html`${flash ? html`<div class="wrap"><div class="flash ${flash.type}">${flash.text}</div></div>` : ''}${body}` : html`

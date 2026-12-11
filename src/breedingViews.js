@@ -230,6 +230,15 @@ function eventRow(e, { compact } = {}) {
   </li>`;
 }
 
+function sugRow(e) {
+  const t = EV[e.type] || EV.other;
+  const href = `/app/site/calendar/new?type=${e.type}&date=${e.date}${e.animal_id ? '&animal=' + e.animal_id : ''}${e.litter_id ? '&litter=' + e.litter_id : ''}${e.forecast ? '' : '&title=' + encodeURIComponent(e.title || '')}`;
+  return html`<li class="sug" style="${raw(`--ev:${t.color}`)}">
+    <div class="sug-b"><span class="sug-d">${shortDate(e.date)} · ${t.label}${e.forecast ? ' · прогноз' : ''}</span>
+      <b>${e.title || t.label}</b>${e.note ? html`<span class="muted small">${e.note}</span>` : ''}</div>
+    <a class="btn small ghost" href="${href}">+ Добавить</a></li>`;
+}
+
 function calendarPage({ cal, days, type, tg, animals, litters }) {
   const groups = [];
   cal.upcoming.forEach(e => { const g = groups[groups.length - 1]; if (g && g.date === e.date) g.list.push(e); else groups.push({ date: e.date, list: [e] }); });
@@ -251,13 +260,22 @@ function calendarPage({ cal, days, type, tg, animals, litters }) {
       : html`<div><b>Напоминания в Telegram</b><span class="muted small">Каждое утро в 9:00 — прививки, обработки, течки и роды на сегодня и завтра. И сразу — новые заявки с сайта.</span></div>
         <a class="btn small" href="/app/telegram/link" target="_blank" rel="noopener">Подключить Telegram</a>`}
   </div>` : ''}
+  <div class="cal-grid ${cal.suggest.length ? '' : 'solo'}">
+  <div class="cal-main">
   ${cal.overdue.length ? html`<section class="panel cal-over"><h2 class="h3">Просрочено <span class="muted">${cal.overdue.length}</span></h2>
     <ul class="ev-list">${cal.overdue.map(e => eventRow(e, { compact: true }))}</ul></section>` : ''}
   ${groups.length ? html`<div class="cal-days">${groups.map(g => html`
     <section class="cal-day"><h3>${dayTitle(g.date, cal.from)}</h3><ul class="ev-list">${g.list.map(e => eventRow(e))}</ul></section>`)}</div>`
-  : html`<div class="empty panel"><p><b>На ближайшие ${days} ${plural(days, 'день', 'дня', 'дней')} событий нет</b></p>
-    <p class="muted">Добавьте прививки, обработки, течки и выставки. Роды, разъезд и прививки малышей посчитаются сами по датам вязки и рождения помёта${animals.length || litters.length ? '' : ' — сначала добавьте животных и помёты'}.</p>
+  : html`<div class="empty panel"><p><b>В календаре на ближайшие ${days} ${plural(days, 'день', 'дня', 'дней')} пусто</b></p>
+    <p class="muted">${cal.suggest.length ? 'Добавьте предложенные события или свои: прививки, обработки, течки, выставки.' : html`Добавьте прививки, обработки, течки и выставки. Роды, разъезд и прививки малышей мы предложим сами по датам вязки и рождения помёта${animals.length || litters.length ? '' : ' — сначала добавьте животных и помёты'}.`}</p>
     <a href="/app/site/calendar/new" class="btn-cta">Добавить событие</a></div>`}
+  </div>
+  ${cal.suggest.length ? html`<aside class="cal-side panel">
+    <h2 class="h3">Предложено добавить <span class="muted">${cal.suggest.length}</span></h2>
+    <p class="muted small">Посчитали по датам вязки, рождения помёта и прошлых течек. Это ещё не в календаре — добавьте нужное, и событие можно будет отметить выполненным.</p>
+    <ul class="sug-list">${cal.suggest.map(sugRow)}</ul>
+  </aside>` : ''}
+  </div>
   <p class="muted small cal-hint">Сроки родов, разъезда и прививок малышей — ориентиры. Прогноз течки строится по датам прошлых течек: отмечайте их в календаре.</p>`;
 }
 

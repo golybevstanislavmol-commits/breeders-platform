@@ -651,3 +651,19 @@ section.panel > .h3:first-child { margin:0 0 14px; }
 
 @media (min-width:901px) and (max-width:1440px) { .app-top-in { gap:12px; } }
 @media (min-width:1200px) and (max-width:1440px) { .app-top-in { flex-wrap:nowrap; } .app-nav { font-size:14px; flex-wrap:nowrap; } .app-nav a { padding:8px 8px; } .who { gap:6px; } }
+
+/* календарь: свои события слева, подсказки справа */
+.cal-grid { display:grid; grid-template-columns:minmax(0,1fr) 360px; gap:16px; align-items:start; }
+.cal-grid.solo { grid-template-columns:1fr; }
+.cal-main > * + * { margin-top:12px; }
+.cal-side { position:sticky; top:16px; background:var(--soft); border-style:dashed; }
+.cal-side .h3 { margin:0 0 6px; }
+.cal-side > p { margin:0 0 12px; }
+.sug-list { list-style:none; margin:0; padding:0; display:flex; flex-direction:column; gap:8px; }
+.sug { display:flex; flex-direction:column; gap:8px; align-items:flex-start; background:#fff; border:1px solid var(--line); border-left:4px solid var(--ev); border-radius:14px; padding:10px 10px 10px 12px; }
+.sug-b { display:flex; flex-direction:column; gap:2px; min-width:0; }
+.sug-b b { font-size:14px; line-height:1.3; }
+.sug-d { font-size:12px; font-weight:700; color:var(--ev); text-transform:none; }
+.sug .btn { white-space:nowrap; }
+@media (max-width:980px) { .cal-grid { grid-template-columns:1fr; } .cal-side { position:static; } }
+.cal-main .cal-over { margin-bottom:0; }

@@ -44,9 +44,9 @@ async function kennelDigest(k, force) {
   const cal = await CAL.loadCalendar(k.id, k.species === 'cat' ? 'cat' : 'dog', 7, '');
   const t = cal.from, tm = CAL.addDays(t, 1);
   const open = (e) => !e.done;
-  const today = cal.upcoming.filter(e => e.date === t && open(e));
-  const tomorrow = cal.upcoming.filter(e => e.date === tm && open(e));
-  const week = cal.upcoming.filter(e => e.date > tm && open(e));
+  const today = cal.all.filter(e => e.date === t && open(e));
+  const tomorrow = cal.all.filter(e => e.date === tm && open(e));
+  const week = cal.all.filter(e => e.date > tm && open(e));
   if (!force && !cal.overdue.length && !today.length && !tomorrow.length) return null;
   const parts = [];
   if (cal.overdue.length) parts.push(`<b>Просрочено</b>\n${cal.overdue.map(e => `${line(e)} (${fmt(e.date)})`).join('\n')}`);

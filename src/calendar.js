@@ -72,13 +72,19 @@ async function loadCalendar(kennelId, species, days, type) {
   const own = (await pool.query(`${EVENT_SQL} WHERE e.kennel_id=$1 AND (e.date BETWEEN $2 AND $3 OR (NOT e.done AND e.date < $2)) ORDER BY e.date, e.id`,
     [kennelId, from, to])).rows.map(withLitter);
   let auto = await autoEvents(kennelId, species, from, to);
-  // если в окне уже есть настоящая течка этой суки — прогноз не показываем
-  auto = auto.filter(a => !(a.forecast && own.some(e => e.type === 'heat' && e.animal_id === a.animal_id && e.date >= from)));
+  // Подсказку не показываем, если такое событие уже есть в календаре (то же животное/помёт, тот же тип, ±21 день).
+  const near = (await pool.query(`SELECT type, animal_id, litter_id, to_char(date,'YYYY-MM-DD') AS date FROM events
+    WHERE kennel_id=$1 AND date BETWEEN $2 AND $3`, [kennelId, addDays(from, -45), addDays(to, 45)])).rows;
+  auto = auto.filter(a => !near.some(e => e.type === a.type
+    && (a.litter_id ? e.litter_id === a.litter_id : e.animal_id === a.animal_id)
+    && (a.forecast ? e.date >= addDays(from, -14) : Math.abs(diffDays(e.date, a.date)) <= 21)));
   let list = [...own, ...auto];
   if (type && EV[type]) list = list.filter(e => e.type === type);
+  const byDate = (a, b) => a.date.localeCompare(b.date) || (a.auto ? 1 : 0) - (b.auto ? 1 : 0);
   const overdue = list.filter(e => !e.auto && !e.done && e.date < from);
-  const upcoming = list.filter(e => e.date >= from).sort((a, b) => a.date.localeCompare(b.date) || (a.auto ? 1 : 0) - (b.auto ? 1 : 0));
-  return { from, to, overdue, upcoming };
+  const all = list.filter(e => e.date >= from).sort(byDate);
+  const upcoming = all.filter(e => !e.auto), suggest = all.filter(e => e.auto);
+  return { from, to, overdue, upcoming, suggest, all };
 }
 
 // Для страницы животного: последние и ближайшие события.

@@ -362,7 +362,7 @@ form.mini input, form.mini select { padding:7px 12px; font-size:14px; max-width:
 
 /* шапка кабинета: магазин добавил пунктов — экономим место */
 .app-top .brand-sub, .app-top .who-name { display:none; }
-.app-nav a { padding:8px 13px; }
+.app-nav a { padding:8px 11px; white-space:nowrap; }
 @media (max-width:1180px) { .app-nav { font-size:14px; } .app-nav a { padding:7px 10px; } }
 @media (max-width:900px) {
   .app-top-in { flex-wrap:wrap; }
@@ -491,7 +491,7 @@ input:focus, textarea:focus, select:focus { border-color:var(--blue); box-shadow
 .lead-s { font-size:18px; color:var(--muted); }
 .slug-row { display:flex; align-items:center; gap:6px; }
 .slug-row input { flex:1; }
-.file-in input[type=file] { border:1.5px dashed #B9D3E2; border-radius:16px; padding:14px; background:var(--soft); cursor:pointer; }
+.file-in input[type=file] { width:100%; max-width:100%; min-width:0; border:1.5px dashed #B9D3E2; border-radius:16px; padding:14px; background:var(--soft); cursor:pointer; }
 .cover-row { display:flex; gap:16px; align-items:center; }
 .cover-prev { width:120px; height:90px; border-radius:16px; object-fit:cover; flex:none; }
 .cover-prev.empty { display:flex; align-items:center; justify-content:center; background:var(--soft); color:var(--muted); font-size:13px; }
@@ -634,3 +634,16 @@ input:focus, textarea:focus, select:focus { border-color:var(--blue); box-shadow
 .profile-side .tg-panel { align-items:flex-start; }
 .profile-side .tg-panel > div { flex:1 1 220px; }
 .profile-side .tg-panel .btn, .profile-side .tg-panel form { margin-left:54px; }
+.kennel-switch { display:flex; align-items:center; gap:12px; flex-wrap:wrap; }
+.kennel-switch .h1 { margin:0; }
+.ks-form select { font:inherit; font-size:14px; padding:7px 14px; border-radius:999px; max-width:280px; }
+.site-head .lbl { margin-bottom:6px; }
+
+/* gallery manage */
+.gal-up { max-width:none; }
+.gal-up .two { align-items:start; }
+.gal-up .gal-foot { display:flex; align-items:center; gap:16px; flex-wrap:wrap; }
+.gal-up .gal-foot p { margin:0; }
+.gal-up .two > * { min-width:0; }
+.gal-up + section.panel, section.panel + section.panel { margin-top:16px; }
+section.panel > .h3:first-child { margin:0 0 14px; }

@@ -43,10 +43,18 @@ const youngOf = (l, s) => YOUNG_GEN[l.species || s.species] || 'малышей';
 const TABS = [['/app/site', 'Сайт и настройки'], ['/app/site/animals', 'Животные'], ['/app/site/litters', 'Помёты'],
   ['/app/site/gallery', 'Галерея'], ['/app/site/inquiries', 'Заявки'], ['/app/site/calendar', 'Календарь']];
 
-function cabinetShell({ site, path, newCount, dueCount, body }) {
+function cabinetShell({ site, kennels = [], path, newCount, dueCount, body }) {
+  const others = kennels.filter(k => k.id !== site.id);
   return html`
   <div class="page-head site-head">
-    <div><h1 class="h1">Сайт питомника</h1>
+    <div><div class="lbl">Мой питомник</div>
+      <div class="kennel-switch">
+        <h1 class="h1">${site.title}</h1>
+        ${others.length ? html`<form method="post" action="/app/site/switch" class="ks-form"><select name="kennel" onchange="this.form.submit()" aria-label="Другой питомник">
+          <option value="">Сменить питомник…</option>${others.map(k => html`<option value="${k.id}">${k.title}${k.new_inq ? ` · ${k.new_inq} ${plural(k.new_inq, 'новая заявка', 'новые заявки', 'новых заявок')}` : ''}</option>`)}</select>
+          <noscript><button class="btn small">OK</button></noscript></form>` : ''}
+        <a href="/app/site/new" class="btn small ghost">+ Ещё питомник</a>
+      </div>
       <p class="sub">${site.published ? html`<span class="badge b-confirmed">Опубликован</span>` : html`<span class="badge b-pending">Черновик</span>`}
         <a href="${site.url}" target="_blank" rel="noopener">${site.published ? 'Открыть сайт' : 'Посмотреть, как выглядит'} ↗</a></p></div>
   </div>
@@ -54,12 +62,14 @@ function cabinetShell({ site, path, newCount, dueCount, body }) {
   ${body}`;
 }
 
-function createPage({ user, slug, title, species }) {
+function createPage({ user, slug, title, species, another }) {
   return html`
+  ${another ? html`<p class="crumbs"><a href="/app/site">Мой питомник</a> / Новый питомник</p>` : ''}
   <div class="site-intro">
     <div>
-      <div class="lbl">Новое в клубе</div>
-      <h1 class="h1">Сайт вашего питомника — бесплатно</h1>
+      <div class="lbl">${another ? 'Ещё один питомник' : 'Новое в клубе'}</div>
+      <h1 class="h1">${another ? 'Добавьте питомник' : 'Ваш питомник и его сайт — бесплатно'}</h1>
+      ${another ? html`<p class="lead-s">У каждого питомника свои животные, помёты, заявки, календарь и отдельный сайт со своим адресом. Переключаться между ними — в шапке раздела «Мой питомник».</p>` : ''}
       <p class="lead-s">Страница, которую не стыдно отправить покупателю: производители с фото и тестами, текущие помёты,
         галерея и форма заявки. Заявки приходят сюда, в кабинет.</p>
       <ul class="dashes">
@@ -70,13 +80,13 @@ function createPage({ user, slug, title, species }) {
       </ul>
     </div>
     <form method="post" action="/app/site" class="panel form">
-      <h2 class="h3">Создать сайт</h2>
-      <label>Название питомника*<input name="title" required maxlength="120" value="${title || user.kennel || ''}" placeholder="Например, Северный ветер"></label>
+      <h2 class="h3">${another ? 'Новый питомник' : 'Создать питомник'}</h2>
+      <label>Название питомника*<input name="title" required maxlength="120" value="${title || (another ? '' : user.kennel || '')}" placeholder="Например, Северный ветер"></label>
       <label>Адрес сайта*
         <span class="slug-row">${raw(prefixOf())}<input name="slug" required pattern="[a-z0-9-]{3,40}" maxlength="40" value="${slug || ''}" placeholder="severny-veter">${raw(suffixOf())}</span>
         <span class="muted small">Латиница, цифры и дефис. Можно поменять позже.</span></label>
       <label>Кого разводите<select name="species">${Object.entries(SPECIES).map(([k, v]) => html`<option value="${k}" ${k === (species || 'dog') ? 'selected' : ''}>${v}</option>`)}</select></label>
-      <button class="btn-cta">Создать сайт →</button>
+      <button class="btn-cta">Создать питомник →</button>
       <p class="muted small">Сайт появится как черновик — его видите только вы, пока не нажмёте «Опубликовать».</p>
     </form>
   </div>`;
@@ -291,8 +301,8 @@ function galleryManage({ photos, used }) {
       <label>Альбом<input name="album" list="albums" maxlength="80" value="${albums[0] || ''}" placeholder="Выставки, Наши выпускники, Будни"><datalist id="albums">${albums.map(a => html`<option value="${a}">`)}</datalist></label>
       ${fileInput('Фото')}
     </div>
-    <button class="btn-cta">Загрузить</button>
-    <p class="muted small">Всего фото на сайте: ${used} из ${MAX_PER_USER}.</p>
+    <div class="gal-foot"><button class="btn-cta">Загрузить</button>
+    <p class="muted small">Фото во всех ваших питомниках: ${used} из ${MAX_PER_USER}</p></div>
   </form>
   ${albums.length ? albums.map(al => html`<section class="panel"><h2 class="h3">${al} <span class="muted">· ${photos.filter(p => p.album === al).length}</span></h2>
     ${photoManager(photos.filter(p => p.album === al))}</section>`)

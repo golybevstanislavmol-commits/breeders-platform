@@ -40,10 +40,8 @@ const line = (e) => {
   const about = !e.auto && [e.animal, e.litter && `помёт ${e.litter}`].filter(Boolean).join(', ');
   return `• ${esc(e.title || t.label)}${about ? ` — ${esc(about)}` : ''}`;
 };
-async function digest(uid, { force } = {}) {
-  const site = (await pool.query('SELECT species FROM kennel_sites WHERE user_id=$1', [uid])).rows[0];
-  if (!site) return force ? 'Сначала создайте сайт питомника в кабинете — календарь находится там.' : null;
-  const cal = await CAL.loadCalendar(uid, site.species === 'cat' ? 'cat' : 'dog', 7, '');
+async function kennelDigest(k, force) {
+  const cal = await CAL.loadCalendar(k.id, k.species === 'cat' ? 'cat' : 'dog', 7, '');
   const t = cal.from, tm = CAL.addDays(t, 1);
   const open = (e) => !e.done;
   const today = cal.upcoming.filter(e => e.date === t && open(e));
@@ -56,8 +54,20 @@ async function digest(uid, { force } = {}) {
   if (tomorrow.length) parts.push(`<b>Завтра</b>\n${tomorrow.map(line).join('\n')}`);
   if (week.length) parts.push(`<b>На неделе</b>\n${week.slice(0, 8).map(e => `${line(e)} — ${fmt(e.date)}`).join('\n')}`);
   if (!parts.length) parts.push('На ближайшую неделю событий нет.');
+  return parts.join('\n\n');
+}
+// Сводка по всем питомникам заводчика; если их несколько — блок на каждый.
+async function digest(uid, { force } = {}) {
+  const kennels = (await pool.query('SELECT id, title, species FROM kennel_sites WHERE user_id=$1 ORDER BY id', [uid])).rows;
+  if (!kennels.length) return force ? 'Сначала создайте питомник в кабинете — календарь находится там.' : null;
+  const blocks = [];
+  for (const k of kennels) {
+    const b = await kennelDigest(k, force);
+    if (b) blocks.push(kennels.length > 1 ? `🐾 <b>${esc(k.title)}</b>\n${b}` : b);
+  }
+  if (!blocks.length) return null;
   const base = process.env.PUBLIC_URL || '';
-  return `🗓 <b>Календарь питомника</b>\n\n${parts.join('\n\n')}${base ? `\n\n<a href="${base}/app/site/calendar">Открыть календарь</a>` : ''}`;
+  return `🗓 <b>Календарь ${kennels.length > 1 ? 'питомников' : 'питомника'}</b>\n\n${blocks.join('\n\n')}${base ? `\n\n<a href="${base}/app/site/calendar">Открыть календарь</a>` : ''}`;
 }
 
 async function sendDigests() {
@@ -82,7 +92,7 @@ async function onUpdate(upd) {
   const start = /^\/start(?:\s+(\S+))?$/.exec(text);
   if (start && start[1]) {
     const u = (await pool.query('SELECT id, name FROM users WHERE tg_link_code=$1', [start[1]])).rows[0];
-    if (!u) return send(chat, 'Ссылка устарела. Откройте кабинет → Мой сайт → Календарь и нажмите «Подключить Telegram» ещё раз.');
+    if (!u) return send(chat, 'Ссылка устарела. Откройте кабинет → Мой питомник → Календарь и нажмите «Подключить Telegram» ещё раз.');
     await pool.query('UPDATE users SET tg_chat_id=NULL WHERE tg_chat_id=$1 AND id<>$2', [chat, u.id]);
     await pool.query('UPDATE users SET tg_chat_id=$2, tg_link_code=NULL WHERE id=$1', [u.id, chat]);
     await send(chat, `Готово, ${esc(u.name)}! Telegram подключён к Клубу заводчиков.\n\nКаждое утро в ${DIGEST_HOUR}:00 пришлю, что запланировано в календаре питомника, и сразу сообщу о новых заявках с сайта.\n\n/today — сводка сейчас\n/stop — отключить`);
@@ -90,7 +100,7 @@ async function onUpdate(upd) {
     if (d) await send(chat, d);
     return;
   }
-  if (!linked) return send(chat, 'Это бот Клуба заводчиков КотМатрос. Чтобы получать напоминания, откройте кабинет → Мой сайт → Календарь и нажмите «Подключить Telegram».');
+  if (!linked) return send(chat, 'Это бот Клуба заводчиков КотМатрос. Чтобы получать напоминания, откройте кабинет → Мой питомник → Календарь и нажмите «Подключить Telegram».');
   if (/^\/stop\b/.test(text)) {
     await pool.query('UPDATE users SET tg_chat_id=NULL WHERE id=$1', [linked.id]);
     return send(chat, 'Напоминания отключены. Подключить снова можно в кабинете, в разделе «Календарь».');

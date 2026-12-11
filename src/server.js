@@ -491,8 +491,8 @@ app.get('/admin/users/:id', admin, wrap(async (req, res) => {
   if (!u) return res.status(404).send('Не найден');
   const history = (await pool.query(
     'SELECT p.*, a.name AS admin FROM points p LEFT JOIN users a ON a.id=p.created_by WHERE p.user_id=$1 ORDER BY p.id DESC', [id])).rows;
-  const site = (await pool.query('SELECT slug, title, published FROM kennel_sites WHERE user_id=$1', [id])).rows[0];
-  adminPage(req, res, u.name, A.user({ u, balance: await balance(pool, id), history, counts: await counts(), site }));
+  const sites = (await pool.query('SELECT id, slug, title, published FROM kennel_sites WHERE user_id=$1 ORDER BY id', [id])).rows;
+  adminPage(req, res, u.name, A.user({ u, balance: await balance(pool, id), history, counts: await counts(), sites }));
 }));
 
 app.post('/admin/users/:id/points', admin, wrap(async (req, res) => {
@@ -507,21 +507,22 @@ app.post('/admin/users/:id/points', admin, wrap(async (req, res) => {
 
 // Передать сайт питомника (со всем содержимым) другому пользователю.
 app.post('/admin/users/:id/transfer-site', admin, wrap(async (req, res) => {
-  const from = toInt(req.params.id), phone = normPhone(req.body.to_phone);
+  const from = toInt(req.params.id), kid = toInt(req.body.kennel_id), phone = normPhone(req.body.to_phone);
   const to = phone && (await pool.query('SELECT id, name FROM users WHERE phone=$1', [phone])).rows[0];
   let err = !to ? 'Пользователь с таким телефоном не найден' : to.id === from ? 'Это тот же пользователь' : null;
-  if (!err && !(await pool.query('SELECT 1 FROM kennel_sites WHERE user_id=$1', [from])).rowCount) err = 'У пользователя нет сайта';
-  if (!err && (await pool.query('SELECT 1 FROM kennel_sites WHERE user_id=$1', [to.id])).rowCount) err = `У ${to.name} уже есть свой сайт`;
+  if (!err && !(await pool.query('SELECT 1 FROM kennel_sites WHERE id=$1 AND user_id=$2', [kid, from])).rowCount) err = 'Питомник не найден';
+  if (!err && (await pool.query('SELECT count(*)::int n FROM kennel_sites WHERE user_id=$1', [to.id])).rows[0].n >= 10) err = `У ${to.name} уже максимум питомников`;
   if (err) { flash(req, 'error', err); return res.redirect(`/admin/users/${from}`); }
   const c = await pool.connect();
   try {
     await c.query('BEGIN');
-    for (const t of ['kennel_sites', 'animals', 'site_litters', 'offspring', 'photos', 'inquiries', 'events']) {
-      await c.query(`UPDATE ${t} SET user_id=$2 WHERE user_id=$1`, [from, to.id]);
+    await c.query('UPDATE kennel_sites SET user_id=$2 WHERE id=$1', [kid, to.id]);
+    for (const t of ['animals', 'site_litters', 'offspring', 'photos', 'inquiries', 'events']) {
+      await c.query(`UPDATE ${t} SET user_id=$2 WHERE kennel_id=$1`, [kid, to.id]);
     }
     await c.query('COMMIT');
   } catch (e) { await c.query('ROLLBACK'); throw e; } finally { c.release(); }
-  flash(req, 'ok', `Сайт передан: ${to.name}`);
+  flash(req, 'ok', `Питомник передан: ${to.name}`);
   res.redirect(`/admin/users/${to.id}`);
 }));
 

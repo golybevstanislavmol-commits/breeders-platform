@@ -49,7 +49,7 @@ function layout({ title, user, flash, body, wide, path = '', bare }) {
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>${title ? title + ' — ' : ''}${BRAND}</title>
 ${FONTS}
-<link rel="stylesheet" href="/style.css?v=17">
+<link rel="stylesheet" href="/style.css?v=19">
 </head><body class="${user ? 'in-app' : 'public'}">
 ${header}
 ${bare ? html`${flash ? html`<div class="wrap"><div class="flash ${flash.type}">${flash.text}</div></div>` : ''}${body}` : html`
@@ -198,6 +198,22 @@ function authForm({ mode, values = {}, ref }) {
   </form><p class="auth-alt">Уже есть аккаунт? <a href="/login">Войти</a></p></div>`;
 }
 
+// Подключение Telegram: напоминания календаря, новые заявки, а админам — заказы и отзывы.
+const TG_SVG = '<svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path fill="currentColor" d="M21.9 4.3 18.7 19.4c-.2 1-.9 1.3-1.7.8l-4.8-3.5-2.3 2.2c-.3.3-.5.5-1 .5l.3-4.9 8.9-8c.4-.3-.1-.5-.6-.2L6.5 13.2 1.8 11.7c-1-.3-1-1 .2-1.5L20.5 3c.9-.3 1.6.2 1.4 1.3z"/></svg>';
+function tgCard(user, { compact } = {}) {
+  if (!process.env.TELEGRAM_BOT_TOKEN || !user) return '';
+  const what = user.is_admin ? 'Новые заказы, помёты и отзывы клуба, заявки с сайта питомника и утренняя сводка календаря.'
+    : 'Новые заявки с сайта питомника и каждое утро в 9:00 — что запланировано в календаре.';
+  if (user.tg_chat_id) {
+    return compact ? '' : html`<div class="panel tg-panel on"><span class="tg-ico">${raw(TG_SVG)}</span>
+      <div><b>Telegram подключён</b><span class="muted small">${what}</span></div>
+      <form method="post" action="/app/telegram/unlink"><button class="btn small ghost">Отключить</button></form></div>`;
+  }
+  return html`<div class="panel tg-panel"><span class="tg-ico">${raw(TG_SVG)}</span>
+    <div><b>Уведомления в Telegram</b><span class="muted small">${what}</span></div>
+    <a class="btn small" href="/app/telegram/link" target="_blank" rel="noopener">Подключить Telegram</a></div>`;
+}
+
 function profilePage({ user, values }) {
   const v = values || user;
   const f = (name, label, extra = {}) => html`<label>${label}<input name="${name}" value="${v[name] ?? ''}" ${raw(extra.attrs || '')}></label>`;
@@ -224,6 +240,8 @@ function profilePage({ user, values }) {
       ${f('followers', 'Подписчиков всего', { attrs: 'type="number" min="0"' })}
       <button class="btn-cta">Сохранить</button>
     </form>
+    <div class="profile-side">
+    ${tgCard(user)}
     <form method="post" action="/app/password" class="panel form">
       <h2 class="h3">Смена пароля</h2>
       <label>Текущий пароль<input name="current" type="password" required autocomplete="current-password"></label>
@@ -231,6 +249,7 @@ function profilePage({ user, values }) {
       <label>Повторите новый пароль<input name="password2" type="password" minlength="6" required autocomplete="new-password"></label>
       <button class="btn-cta">Сменить пароль</button>
     </form>
+    </div>
   </div>`;
 }
 
@@ -248,6 +267,7 @@ function dashboard({ user, balance, orders, litters, reviews, invited, recent, l
     <a class="stat-card" href="/app/reviews"><b>${reviews}</b><span>${plural(reviews, 'отзыв', 'отзыва', 'отзывов')}</span></a>
     <a class="stat-card" href="/app/invite"><b>${invited}</b><span>${plural(invited, 'приглашённый', 'приглашённых', 'приглашённых')}</span></a>
   </div>
+  ${tgCard(user, { compact: true })}
   <div class="act-grid">
     <a class="act" href="/app/litters"><span class="ic-s">${ICON.gift}</span><span><b>Зарегистрировать помёт</b><span>Наборы для щенков с ближайшим заказом</span></span></a>
     <a class="act" href="/app/reviews"><span class="ic-s">${ICON.play}</span><span><b>Отправить отзыв</b><span>+${pts(RULES.reviewVideo)} баллов за видео</span></span></a>
@@ -336,6 +356,7 @@ function pointsPage({ balance, history }) {
 }
 
 module.exports = {
+  tgCard,
   layout, landing, rulesPage, authForm, dashboard, profilePage, littersPage, reviewsPage, invitePage, pointsPage,
   badge, ORDER_STATUS, REVIEW_STATUS, LITTER_STATUS, BRAND, ICON, plural, META_NOTE, netLabel,
 };

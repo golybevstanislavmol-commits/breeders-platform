@@ -9,6 +9,7 @@ const QRCode = require('qrcode');
 const { pool, migrate } = require('./db');
 const { RULES, balance, award, onOrderDelivered } = require('./points');
 const V = require('./views');
+const { raw } = require('./html');
 const S = require('./shopViews');
 const C = require('./catalog');
 const A = require('./adminViews');
@@ -165,7 +166,7 @@ function inviteLink(req) {
 
 // --- сайт питомника -------------------------------------------------------
 require('./photos').photoRoutes(app);
-require('./telegram').telegramRoutes(app, { wrap, auth });
+require('./telegram').telegramRoutes(app, { wrap, auth, flash });
 require('./site')(app, { wrap, auth, page, flash, clean, toInt, normPhone, EMAIL_RE, isUrl, base: baseUrl });
 
 // --- cabinet -------------------------------------------------------------
@@ -379,7 +380,7 @@ async function counts() {
     (SELECT count(*) FROM litters WHERE status='pending')::int AS litters`);
   return rows[0];
 }
-const adminPage = (req, res, title, body) => page(req, res, title, body, { wide: true });
+const adminPage = (req, res, title, body) => page(req, res, title, raw(String(V.tgCard(req.user, { compact: true })) + String(body)), { wide: true });
 
 app.get('/admin', admin, (req, res) => res.redirect('/admin/orders'));
 

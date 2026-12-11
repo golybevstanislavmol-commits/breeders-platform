@@ -629,3 +629,8 @@ input:focus, textarea:focus, select:focus { border-color:var(--blue); box-shadow
 .tg-ico { width:40px; height:40px; border-radius:50%; background:#2AABEE; color:#fff; display:flex; align-items:center; justify-content:center; flex:none; }
 .tg-panel.on { border-color:#9ED9B8; }
 @media (max-width:700px) { .tg-panel { flex-wrap:wrap; } }
+.profile-side { display:grid; gap:20px; }
+.profile-side .tg-panel { margin:0; flex-wrap:wrap; }
+.profile-side .tg-panel { align-items:flex-start; }
+.profile-side .tg-panel > div { flex:1 1 220px; }
+.profile-side .tg-panel .btn, .profile-side .tg-panel form { margin-left:54px; }

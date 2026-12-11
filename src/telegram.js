@@ -99,14 +99,16 @@ async function onUpdate(upd) {
   return send(chat, '/today — сводка календаря\n/stop — отключить напоминания');
 }
 
-function telegramRoutes(app, { auth, wrap }) {
+function telegramRoutes(app, { auth, wrap, flash }) {
+  const back = (req) => { try { const u = new URL(req.get('Referer')); if (u.host === req.get('host')) return u.pathname + u.search; } catch { /* нет Referer */ } return '/app/profile'; };
   app.post('/tg/hook/:secret', express.json({ limit: '1mb' }), (req, res) => {
     if (!enabled() || req.params.secret !== secret() || req.get('X-Telegram-Bot-Api-Secret-Token') !== secret()) return res.sendStatus(404);
     res.sendStatus(200);
     onUpdate(req.body || {}).catch(e => console.error('telegram update', e.message));
   });
   app.get('/app/telegram/link', auth, wrap(async (req, res) => {
-    if (!enabled() || !botName) return res.redirect('/app/site/calendar');
+    if (enabled() && !botName) { const me = await api('getMe'); if (me) botName = me.username; }
+    if (!enabled() || !botName) { flash(req, 'error', 'Telegram сейчас недоступен — попробуйте через минуту'); return res.redirect(back(req)); }
     const code = crypto.randomBytes(12).toString('base64url');
     await pool.query('UPDATE users SET tg_link_code=$2 WHERE id=$1', [req.user.id, code]);
     res.redirect(`https://t.me/${botName}?start=${code}`);
@@ -115,7 +117,7 @@ function telegramRoutes(app, { auth, wrap }) {
     const old = (await pool.query('SELECT tg_chat_id FROM users WHERE id=$1', [req.user.id])).rows[0].tg_chat_id;
     await pool.query('UPDATE users SET tg_chat_id=NULL WHERE id=$1', [req.user.id]);
     if (old) send(old, 'Напоминания отключены из кабинета.');
-    res.redirect('/app/site/calendar');
+    res.redirect(back(req));
   }));
 }
 
@@ -132,4 +134,4 @@ async function start() {
   setInterval(tick, 5 * 60e3);
 }
 
-module.exports = { enabled, botReady: () => enabled() && !!botName, telegramRoutes, start, notifyUser, digest, onUpdate, send };
+module.exports = { enabled, botReady: () => enabled(), telegramRoutes, start, notifyUser, digest, onUpdate, send };

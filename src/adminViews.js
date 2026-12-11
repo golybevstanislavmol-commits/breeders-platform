@@ -87,7 +87,7 @@ function users({ list, counts, q }) {
   </table>`;
 }
 
-function user({ u, balance, history, counts }) {
+function user({ u, balance, history, counts, site }) {
   const soc = [['Telegram', u.social_tg], ['VK', u.social_vk], ['Instagram*', u.social_inst], ['Другое', u.social_other]].filter(s => s[1]);
   return html`${tabs('users', counts)}<h1>${u.name}</h1>
   <div class="grid2"><div>
@@ -95,6 +95,11 @@ function user({ u, balance, history, counts }) {
     Подписчиков: ${u.followers || '—'} · Источник: ${u.source || '—'} · С ${date(u.created_at)}</p>
     ${soc.length ? html`<p>${soc.map(([n, l]) => html`${n}: ${l}<br>`)}</p>` : ''}
     <p>Реферальный код: ${u.referral_code}</p>
+    ${site ? html`<div class="panel"><b>Сайт питомника:</b> ${site.title} <span class="muted">(${site.slug}${site.published ? ', опубликован' : ', черновик'})</span>
+      <form method="post" action="/admin/users/${u.id}/transfer-site" class="form" onsubmit="return confirm('Передать сайт со всеми животными, помётами, фото, заявками и календарём?')">
+        <label>Передать сайт пользователю — телефон<input name="to_phone" required placeholder="+7 900 000-00-00"></label>
+        <button class="btn small">Передать</button>
+      </form></div>` : ''}
   </div><div>
     <div class="stat"><b>${pts(balance)}</b><span>баллов</span></div>
     <form method="post" action="/admin/users/${u.id}/points" class="form">

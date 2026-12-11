@@ -252,7 +252,6 @@ function calendarPage({ cal, days, type, tg, animals, litters }) {
     <a href="${q({ t: '' })}" class="${!type ? 'on' : ''}">Все</a>
     ${Object.entries(EV).map(([k, v]) => html`<a href="${q({ t: k })}" class="${type === k ? 'on' : ''}" style="${raw(`--ev:${v.color}`)}"><i></i>${v.label}</a>`)}
   </div>
-  ${tg || ''}
   <div class="cal-grid ${cal.suggest.length ? '' : 'solo'}">
   <div class="cal-main">
   ${cal.overdue.length ? html`<section class="panel cal-over"><h2 class="h3">Просрочено <span class="muted">${cal.overdue.length}</span></h2>
@@ -269,6 +268,7 @@ function calendarPage({ cal, days, type, tg, animals, litters }) {
     <ul class="sug-list">${cal.suggest.map(sugRow)}</ul>
   </aside>` : ''}
   </div>
+  ${tg ? html`<div class="cal-tg">${tg}</div>` : ''}
   <p class="muted small cal-hint">Сроки родов, разъезда и прививок малышей — ориентиры. Прогноз течки строится по датам прошлых течек: отмечайте их в календаре.</p>`;
 }
 

@@ -14,6 +14,15 @@
     window.addEventListener('pageshow', function () { more.open = false; });
   }
 
+  // Вкладки, которые листаются вбок: прокручиваем к открытой, чтобы её было видно.
+  Array.prototype.forEach.call(document.querySelectorAll('.tabs'), function (t) {
+    var a = t.querySelector('a.on');
+    if (!a || t.scrollWidth <= t.clientWidth) return;
+    var tr = t.getBoundingClientRect(), r = a.getBoundingClientRect();
+    if (r.left >= tr.left && r.right <= tr.right) return;
+    t.scrollLeft += (r.left - tr.left) - (tr.width - r.width) / 2;
+  });
+
   // Подсказка «Установить приложение» — только на главной кабинета, если ещё не установлено
   // и подсказку не закрывали последние 30 дней.
   var KEY = 'pwaHintClosed';

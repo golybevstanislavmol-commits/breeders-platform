@@ -39,19 +39,12 @@ const line = (e) => {
   const about = !e.auto && [e.animal, e.litter && `помёт ${e.litter}`].filter(Boolean).join(', ');
   return `• ${esc(e.title || t.label)}${about ? ` — ${esc(about)}` : ''}`;
 };
-const dayName = (d) => `${WDAYS_SHORT[(new Date(d + 'T00:00:00Z').getUTCDay() + 6) % 7]}, ${fmt(d)}`;
-async function kennelDigest(k, { force, weekly } = {}) {
-  const cal = await CAL.loadCalendar(k.id, k.species === 'cat' ? 'cat' : 'dog', weekly ? 6 : 7, '');
+async function kennelDigest(k, { force } = {}) {
+  const cal = await CAL.loadCalendar(k.id, k.species === 'cat' ? 'cat' : 'dog', 7, '');
   const t = cal.from, tm = CAL.addDays(t, 1);
   const open = cal.all.filter(e => !e.done);
   const parts = [];
   if (cal.overdue.length) parts.push(`<b>Просрочено</b>\n${cal.overdue.map(e => `${line(e)} (${fmt(e.date)})`).join('\n')}`);
-  if (weekly) {
-    const days = [...new Set(open.map(e => e.date))];
-    for (const d of days) parts.push(`<b>${dayName(d)}</b>\n${open.filter(e => e.date === d).map(line).join('\n')}`);
-    if (!parts.length) parts.push('На этой неделе событий нет.');
-    return parts.join('\n\n');
-  }
   const today = open.filter(e => e.date === t), tomorrow = open.filter(e => e.date === tm), week = open.filter(e => e.date > tm);
   if (!force && !cal.overdue.length && !today.length && !tomorrow.length) return null;
   if (today.length) parts.push(`<b>Сегодня</b>\n${today.map(line).join('\n')}`);
@@ -61,18 +54,17 @@ async function kennelDigest(k, { force, weekly } = {}) {
   return parts.join('\n\n');
 }
 // Сводка по всем питомникам заводчика; если их несколько — блок на каждый.
-async function digest(uid, { force, weekly } = {}) {
+async function digest(uid, { force } = {}) {
   const kennels = (await pool.query('SELECT id, title, species FROM kennel_sites WHERE user_id=$1 ORDER BY id', [uid])).rows;
   if (!kennels.length) return force ? 'Сначала создайте питомник в кабинете — календарь находится там.' : null;
   const blocks = [];
   for (const k of kennels) {
-    const b = await kennelDigest(k, { force, weekly });
+    const b = await kennelDigest(k, { force });
     if (b) blocks.push(kennels.length > 1 ? `🐾 <b>${esc(k.title)}</b>\n${b}` : b);
   }
   if (!blocks.length) return null;
   const base = process.env.PUBLIC_URL || '';
-  const many = kennels.length > 1;
-  const head = weekly ? `🗓 <b>Неделя в ${many ? 'питомниках' : 'питомнике'}</b>` : `🗓 <b>Календарь ${many ? 'питомников' : 'питомника'}</b>`;
+  const head = `🗓 <b>Календарь ${kennels.length > 1 ? 'питомников' : 'питомника'}</b>`;
   return `${head}\n\n${blocks.join('\n\n')}${base ? `\n\n<a href="${base}/app/site/calendar">Открыть календарь</a>` : ''}`;
 }
 
@@ -93,8 +85,8 @@ async function sendDigests() {
   for (const u of users.filter(x => due(x, now))) {
     // сначала отмечаем, чтобы при сбое не слать дважды
     await pool.query('UPDATE users SET tg_digest_date=$2 WHERE id=$1', [u.id, t]);
-    const weekly = tgPrefs(u).freq === 'weekly';
-    const text = await digest(u.id, { weekly, force: weekly });
+    const hasKennel = (await pool.query('SELECT 1 FROM kennel_sites WHERE user_id=$1 LIMIT 1', [u.id])).rowCount;
+    const text = hasKennel ? await digest(u.id, { force: true }) : null;
     if (text) await send(u.tg_chat_id, text);
   }
 }
@@ -149,7 +141,7 @@ async function onUpdate(upd) {
     if (!u) return send(chat, 'Ссылка устарела. Откройте кабинет → Мой питомник → Календарь и нажмите «Подключить Telegram» ещё раз.');
     await pool.query('UPDATE users SET tg_chat_id=NULL WHERE tg_chat_id=$1 AND id<>$2', [chat, u.id]);
     await pool.query('UPDATE users SET tg_chat_id=$2, tg_link_code=NULL WHERE id=$1', [u.id, chat]);
-    await send(chat, `Готово, ${esc(u.name)}! Telegram подключён к Клубу заводчиков.\n\nСводку календаря пришлю ${tgDescribe(u)}, а о новых заявках с сайта сообщу сразу.\n\n/today — сводка сейчас\n/week — план на неделю\n/settings — как часто и во сколько присылать\n/stop — отключить`);
+    await send(chat, `Готово, ${esc(u.name)}! Telegram подключён к Клубу заводчиков.\n\nСводку календаря пришлю ${tgDescribe(u)}, а о новых заявках с сайта сообщу сразу.\n\n/today — сводка сейчас\n/settings — как часто и во сколько присылать\n/stop — отключить`);
     const d = await digest(u.id, { force: true });
     if (d) await send(chat, d);
     return;
@@ -160,9 +152,8 @@ async function onUpdate(upd) {
     return send(chat, 'Напоминания отключены. Подключить снова можно в кабинете, в разделе «Календарь».');
   }
   if (/^\/settings\b/.test(text) || /^настройки$/i.test(text)) { const sm = settingsMsg(linked); return send(chat, sm.text, { reply_markup: sm.reply_markup }); }
-  if (/^\/week\b/.test(text) || /^неделя$/i.test(text)) return send(chat, await digest(linked.id, { force: true, weekly: true }));
   if (/^\/(today|start)\b/.test(text) || /^сегодня$/i.test(text)) return send(chat, await digest(linked.id, { force: true }));
-  return send(chat, `/today — сводка на сегодня и завтра\n/week — план на неделю\n/settings — частота и время сводки (сейчас: ${tgDescribe(linked)})\n/stop — отключить напоминания`);
+  return send(chat, `/today — сводка сейчас\n/settings — как часто присылать сводку (сейчас: ${tgDescribe(linked)})\n/stop — отключить напоминания`);
 }
 
 function telegramRoutes(app, { auth, wrap, flash }) {
@@ -200,11 +191,11 @@ async function start() {
   if (me) botName = me.username;
   const base = process.env.PUBLIC_URL;
   const hook = base ? await api('setWebhook', { url: `${base}/tg/hook/${secret()}`, secret_token: secret(), allowed_updates: ['message', 'callback_query'] }) : null;
-  await api('setMyCommands', { commands: [{ command: 'today', description: 'Сводка на сегодня и завтра' }, { command: 'week', description: 'План на неделю' }, { command: 'settings', description: 'Частота и время сводки' }, { command: 'stop', description: 'Отключить напоминания' }] });
+  await api('setMyCommands', { commands: [{ command: 'today', description: 'Сводка сейчас' }, { command: 'settings', description: 'Как часто присылать сводку' }, { command: 'stop', description: 'Отключить напоминания' }] });
   console.log('telegram bot', botName || '(getMe failed)', !base ? 'no PUBLIC_URL' : hook ? 'webhook set' : 'webhook failed');
   const tick = () => sendDigests().catch(e => console.error('digest', e.message));
   setTimeout(tick, 30e3);
   setInterval(tick, 5 * 60e3);
 }
 
-module.exports = { mskNow, due, setPrefs, settingsMsg, enabled, botReady: () => enabled(), telegramRoutes, start, notifyUser, digest, onUpdate, send };
+module.exports = { sendDigests, mskNow, due, setPrefs, settingsMsg, enabled, botReady: () => enabled(), telegramRoutes, start, notifyUser, digest, onUpdate, send };

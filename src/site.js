@@ -5,6 +5,7 @@ const SV = require('./siteViews');
 const { notifyManagers } = require('./notify');
 const BV = require('./breedingViews');
 const CAL = require('./calendar');
+const TG = require('./telegram');
 const { formQuestions, SEX_OF, CLASS_OF } = require('./kennelData');
 
 const RESERVED = new Set(['app', 'admin', 'login', 'register', 'rules', 'api', 'new', 'edit', 'site', 'kotmatros', 'www',
@@ -459,6 +460,10 @@ module.exports = function siteRoutes(app, h) {
        answers.length ? JSON.stringify(answers.map(({ q, a }) => ({ q, a }))) : null,
        SEX_OF[ans('want_sex')] || (t.kid ? t.kid.sex : null), CLASS_OF[ans('want_class')] || null, ans('want_color') || null,
        t.litterId || null, t.kid ? t.kid.id : null]);
+    const e = (v) => String(v).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+    TG.notifyUser(s.user_id, `📩 <b>Новая заявка с сайта</b>\n${e(name)}${clean(b.city, 100) ? ', ' + e(clean(b.city, 100)) : ''}\n` +
+      `${[phone, email].filter(Boolean).map(e).join(' · ')}${interest ? `\nИнтересует: ${e(interest)}` : ''}` +
+      `${process.env.PUBLIC_URL ? `\n\n<a href="${process.env.PUBLIC_URL}/app/site/inquiries?f=new">Открыть заявки</a>` : ''}`).catch(() => {});
     res.redirect(to + '?sent=1');
   }));
 };

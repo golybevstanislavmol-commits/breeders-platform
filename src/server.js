@@ -165,6 +165,7 @@ function inviteLink(req) {
 
 // --- сайт питомника -------------------------------------------------------
 require('./photos').photoRoutes(app);
+require('./telegram').telegramRoutes(app, { wrap, auth });
 require('./site')(app, { wrap, auth, page, flash, clean, toInt, normPhone, EMAIL_RE, isUrl, base: baseUrl });
 
 // --- cabinet -------------------------------------------------------------
@@ -571,4 +572,5 @@ async function ensureAdmin() {
   await ensureAdmin();
   const port = process.env.PORT || 3000;
   app.listen(port, () => console.log(`Listening on ${port}`));
+  require('./telegram').start().catch(e => console.error('telegram start', e.message));
 })().catch((e) => { console.error(e); process.exit(1); });

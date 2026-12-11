@@ -257,6 +257,10 @@ CREATE TABLE IF NOT EXISTS events (
   created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS events_user_date_idx ON events(user_id, date);
+ALTER TABLE users ADD COLUMN IF NOT EXISTS tg_chat_id BIGINT;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS tg_link_code TEXT;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS tg_digest_date DATE;
+CREATE UNIQUE INDEX IF NOT EXISTS users_tg_link_idx ON users(tg_link_code) WHERE tg_link_code IS NOT NULL;
 `;
 
 // Тестовый каталог (товары KLATZ! с kotmatros.ru) — до подключения XML-выгрузки.

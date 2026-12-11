@@ -238,7 +238,8 @@ module.exports = function breedingRoutes(app, h) {
     const days = [30, 60, 120].includes(toInt(req.query.d)) ? toInt(req.query.d) : 60;
     const type = EV[req.query.t] ? req.query.t : '';
     const cal = await CAL.loadCalendar(req.user.id, req.site.species === 'cat' ? 'cat' : 'dog', days, type);
-    cabinet(req, res, 'Календарь', BV.calendarPage({ cal, days, type, animals: await myAnimals(req.user.id), litters: await myLitters(req.user.id) }));
+    const tg = require('./telegram').botReady() ? { linked: !!(await pool.query('SELECT tg_chat_id FROM users WHERE id=$1', [req.user.id])).rows[0].tg_chat_id } : null;
+    cabinet(req, res, 'Календарь', BV.calendarPage({ cal, days, type, tg, animals: await myAnimals(req.user.id), litters: await myLitters(req.user.id) }));
   }));
   app.get('/app/site/calendar/new', auth, needSite(async (req, res) => {
     const q = req.query;

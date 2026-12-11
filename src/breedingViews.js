@@ -285,7 +285,7 @@ function eventForm({ e, animals, litters }) {
   </form>
   <script>(function(){var t=document.getElementById('evType'),r=document.getElementById('evRepeat'),touched=${e.repeat_days ? 'true' : 'false'};
     var c=document.getElementById('evCustom'),ci=c.querySelector('input');
-    function cust(){var on=r.value==='custom';c.hidden=!on;ci.required=on;if(on)ci.focus();}
+    function cust(){var on=r.value==='custom';c.hidden=!on;ci.required=on;if(on)ci.focus();else ci.value='';}
     r.addEventListener('change',function(){touched=true;cust();});
     function upd(){if(touched)return;var d=t.options[t.selectedIndex].getAttribute('data-repeat');r.value=d;cust();}
     t.addEventListener('change',upd);upd();})();</script>`;

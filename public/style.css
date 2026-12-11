@@ -7,6 +7,7 @@
   --text:'Montserrat','Segoe UI',Arial,sans-serif;
 }
 * { box-sizing:border-box; }
+[hidden] { display:none !important; }
 body { margin:0; font:500 17px/1.6 var(--text); color:var(--ink); background:#fff; }
 body.in-app { background:var(--bg-app); font-size:16px; }
 a { color:var(--blue); text-decoration:none; }
@@ -647,3 +648,6 @@ input:focus, textarea:focus, select:focus { border-color:var(--blue); box-shadow
 .gal-up .two > * { min-width:0; }
 .gal-up + section.panel, section.panel + section.panel { margin-top:16px; }
 section.panel > .h3:first-child { margin:0 0 14px; }
+
+@media (min-width:901px) and (max-width:1440px) { .app-top-in { gap:12px; } }
+@media (min-width:1200px) and (max-width:1440px) { .app-top-in { flex-wrap:nowrap; } .app-nav { font-size:14px; flex-wrap:nowrap; } .app-nav a { padding:8px 8px; } .who { gap:6px; } }

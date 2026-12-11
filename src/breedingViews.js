@@ -275,15 +275,19 @@ function eventForm({ e, animals, litters }) {
     </div>
     <label>Название <span class="muted small">— необязательно</span><input name="title" maxlength="200" value="${e.title || ''}" placeholder="Например, комплексная прививка или CACIB Москва"></label>
     <div class="two">
-      <label>Повторить<select name="repeat_days" id="evRepeat">${REPEATS.map(([d, t]) => html`<option value="${d}" ${d === (e.repeat_days || 0) ? 'selected' : ''}>${t}</option>`)}</select></label>
+      <label>Повторить<select name="repeat_days" id="evRepeat">${REPEATS.map(([d, t]) => html`<option value="${d}" ${d === (e.repeat_days || 0) ? 'selected' : ''}>${t}</option>`)}
+        <option value="custom">Своё количество дней…</option></select></label>
+      <label id="evCustom" hidden>Через сколько дней<input type="number" name="repeat_custom" min="1" max="1095" placeholder="Например, 21"></label>
     </div>
     <label>Заметка<textarea name="note" rows="2" maxlength="1000">${e.note || ''}</textarea></label>
     <p class="muted small">Повтор создаётся, когда вы отмечаете событие выполненным: следующая прививка или обработка встанет в календарь сама.</p>
     <button class="btn-cta">Добавить</button>
   </form>
   <script>(function(){var t=document.getElementById('evType'),r=document.getElementById('evRepeat'),touched=${e.repeat_days ? 'true' : 'false'};
-    r.addEventListener('change',function(){touched=true});
-    function upd(){if(touched)return;var d=t.options[t.selectedIndex].getAttribute('data-repeat');r.value=d;}
+    var c=document.getElementById('evCustom'),ci=c.querySelector('input');
+    function cust(){var on=r.value==='custom';c.hidden=!on;ci.required=on;if(on)ci.focus();}
+    r.addEventListener('change',function(){touched=true;cust();});
+    function upd(){if(touched)return;var d=t.options[t.selectedIndex].getAttribute('data-repeat');r.value=d;cust();}
     t.addEventListener('change',upd);upd();})();</script>`;
 }
 

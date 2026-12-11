@@ -251,7 +251,9 @@ module.exports = function breedingRoutes(app, h) {
     const type = EV[b.type] ? b.type : 'other';
     if (!DATE_RE.test(b.date || '')) { flash(req, 'error', 'Укажите дату'); return res.redirect(back(req, '/app/site/calendar')); }
     const own = async (table, id) => id && (await pool.query(`SELECT 1 FROM ${table} WHERE id=$1 AND user_id=$2`, [id, uid])).rowCount ? id : null;
-    const repeat = REPEATS.some(([d]) => d === toInt(b.repeat_days)) ? toInt(b.repeat_days) || null : null;
+    const custom = b.repeat_days === 'custom' ? toInt(b.repeat_custom) : null;
+    const repeat = custom ? Math.max(1, Math.min(custom, 1095))
+      : REPEATS.some(([d]) => d === toInt(b.repeat_days)) ? toInt(b.repeat_days) || null : null;
     // событие в прошлом — это запись о сделанном, а не напоминание
     const done = b.date < CAL.today() || (type === 'heat' && b.date <= CAL.today() && !repeat);
     await pool.query(

@@ -667,6 +667,11 @@ section.panel > .h3:first-child { margin:0 0 14px; }
 .sug .btn { white-space:nowrap; }
 @media (max-width:980px) { .cal-grid { grid-template-columns:1fr; } .cal-side { position:static; } }
 .cal-main .cal-over { margin-bottom:0; }
+.cal-done-link { display:flex; align-items:center; gap:8px; background:#fff; border:1px solid var(--line); border-radius:18px; padding:14px 20px; font-weight:700; color:var(--ink); text-decoration:none; }
+.cal-done-link:hover { background:var(--soft); text-decoration:none; }
+.cal-done-link .arr { margin-left:auto; color:var(--muted); }
+.cal-more { margin-top:12px; text-align:center; }
+.cal-archive .ev.done .ev-b b { text-decoration:none; color:var(--ink); }
 
 /* настройки сводки Telegram */
 .tg-panel.on { flex-wrap:wrap; }

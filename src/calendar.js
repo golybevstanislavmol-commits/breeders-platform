@@ -83,8 +83,21 @@ async function loadCalendar(kennelId, species, days, type) {
   const byDate = (a, b) => a.date.localeCompare(b.date) || (a.auto ? 1 : 0) - (b.auto ? 1 : 0);
   const overdue = list.filter(e => !e.auto && !e.done && e.date < from);
   const all = list.filter(e => e.date >= from).sort(byDate);
-  const upcoming = all.filter(e => !e.auto), suggest = all.filter(e => e.auto);
-  return { from, to, overdue, upcoming, suggest, all };
+  // выполненные уходят из основного списка в «Выполненные», откуда их можно вернуть
+  const upcoming = all.filter(e => !e.auto && !e.done), suggest = all.filter(e => e.auto);
+  const doneCount = await countDone(kennelId, type);
+  return { from, to, overdue, upcoming, suggest, all, doneCount };
+}
+
+// «Выполненные»: отмеченные события, свежие сверху. Ничего не удаляется — «Вернуть» снимает отметку.
+const countDone = async (kennelId, type) => (await pool.query(
+  `SELECT count(*)::int n FROM events WHERE kennel_id=$1 AND done${type && EV[type] ? ' AND type=$2' : ''}`,
+  type && EV[type] ? [kennelId, type] : [kennelId])).rows[0].n;
+async function loadDone(kennelId, type, limit) {
+  const t = type && EV[type] ? type : null;
+  const rows = (await pool.query(`${EVENT_SQL} WHERE e.kennel_id=$1 AND e.done${t ? ' AND e.type=$3' : ''} ORDER BY e.date DESC, e.id DESC LIMIT $2`,
+    t ? [kennelId, limit + 1, t] : [kennelId, limit + 1])).rows.map(withLitter);
+  return { list: rows.slice(0, limit), more: rows.length > limit, total: await countDone(kennelId, t) };
 }
 
 // Для страницы животного: последние и ближайшие события.
@@ -99,4 +112,4 @@ async function animalEvents(kennelId, animalId) {
 
 const dueCount = async (kennelId) => (await pool.query('SELECT count(*)::int n FROM events WHERE kennel_id=$1 AND NOT done AND date <= $2', [kennelId, today()])).rows[0].n;
 
-module.exports = { today, addDays, diffDays, heatForecast, autoEvents, loadCalendar, animalEvents, dueCount };
+module.exports = { today, addDays, diffDays, heatForecast, autoEvents, loadCalendar, loadDone, animalEvents, dueCount };

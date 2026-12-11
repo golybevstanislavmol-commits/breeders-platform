@@ -179,10 +179,10 @@ function cartPage({ items, balance, user }) {
       <h2 class="h3">Оформление</h2>
       <div class="sum-line"><span>Товары, <span id="itemsCount">${count}</span> шт.</span><b id="itemsTotal">${rub(total)}</b></div>
       <label>Списать баллы <span class="muted">· на балансе ${pts(balance)}</span>
-        <div class="pts-row"><input type="number" name="points" min="0" max="${maxPts}" value="0" id="pointsInput">
+        <div class="pts-row"><input type="number" name="points" inputmode="numeric" min="0" max="${maxPts}" value="0" id="pointsInput">
           <button type="button" class="btn small ghost ${maxPts ? '' : 'hide'}" id="allPts">Все <span>${pts(maxPts)}</span></button></div></label>
       <div class="sum-line total"><span>К оплате</span><b id="pay">${rub(total)}</b></div>
-      <label>Адрес доставки*<textarea name="address" required rows="2" placeholder="${user.city ? user.city + ', ' : ''}улица, дом">${user.address || ''}</textarea></label>
+      <label>Адрес доставки*<textarea name="address" required rows="2" autocomplete="street-address" placeholder="${user.city ? user.city + ', ' : ''}улица, дом">${user.address || ''}</textarea></label>
       <label>Комментарий<textarea name="comment" rows="2" placeholder="Удобное время, наборы «Мой малыш» и т. п."></textarea></label>
       <button class="btn-cta">Оформить заказ</button>
       <p class="muted small">Менеджер подтвердит состав, доставку и сумму. Баллы резервируются сразу и вернутся, если заказ отменят.

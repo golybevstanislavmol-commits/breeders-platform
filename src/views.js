@@ -27,9 +27,66 @@ const ICON = {
   cal: raw('<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="3"/><path d="M3 10h18M8 3v4M16 3v4M8 14h2M14 14h2M8 17h2"/></svg>'),
   bell: raw('<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 16v-5a6 6 0 0 0-12 0v5l-2 2h16z"/><path d="M10 21h4"/></svg>'),
   stack: raw('<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l9 5-9 5-9-5z"/><path d="M3 13l9 5 9-5"/></svg>'),
+  home: raw('<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 11l9-7 9 7"/><path d="M5 10v10h5v-6h4v6h5V10"/></svg>'),
+  bag: raw('<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 8h14l-1 12H6z"/><path d="M9 8V6a3 3 0 0 1 6 0v2"/></svg>'),
+  menu: raw('<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg>'),
   invite: raw('<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c.8-3.5 3.4-5.5 6.5-5.5s5.7 2 6.5 5.5M18 8v6M15 11h6"/></svg>'),
 };
 const FONTS = raw('<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link href="https://fonts.googleapis.com/css2?family=Montserrat:wght@500;600;700;800;900&display=swap" rel="stylesheet">');
+
+// Установка на телефон (PWA): название под иконкой на рабочем столе — короткое, иначе обрежется.
+const APP_SHORT = process.env.APP_SHORT_NAME || 'Котматрос';
+const THEME = '#ffffff', APP_BG = '#F6FAFD';
+const PWA_HEAD = html`<meta name="theme-color" content="${THEME}">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="icon" type="image/png" sizes="32x32" href="/icons/favicon-32.png">
+<link rel="apple-touch-icon" href="/icons/apple-touch-icon.png">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="${APP_SHORT}">`;
+
+function manifest() {
+  return {
+    id: '/app', name: BRAND, short_name: APP_SHORT, lang: 'ru', dir: 'ltr',
+    description: 'Кабинет заводчика: заказы, помёты, баллы, сайт питомника, заявки и календарь.',
+    start_url: '/app?source=pwa', scope: '/', display: 'standalone',
+    theme_color: THEME, background_color: APP_BG,
+    icons: [
+      { src: '/icons/icon-192.png', sizes: '192x192', type: 'image/png', purpose: 'any' },
+      { src: '/icons/icon-512.png', sizes: '512x512', type: 'image/png', purpose: 'any' },
+      { src: '/icons/icon-maskable-512.png', sizes: '512x512', type: 'image/png', purpose: 'maskable' },
+    ],
+    shortcuts: [
+      { name: 'Магазин', url: '/app/shop', icons: [{ src: '/icons/icon-192.png', sizes: '192x192' }] },
+      { name: 'Календарь питомника', url: '/app/site/calendar', icons: [{ src: '/icons/icon-192.png', sizes: '192x192' }] },
+      { name: 'Заявки', url: '/app/site/inquiries', icons: [{ src: '/icons/icon-192.png', sizes: '192x192' }] },
+    ],
+  };
+}
+
+// Нижняя панель на телефоне: четыре главных раздела + «Ещё» с остальными.
+const TABS = [['/app', 'Главная', 'home'], ['/app/shop', 'Магазин', 'bag'], ['/app/site', 'Питомник', 'paw'], ['/app/cart', 'Корзина', 'cart']];
+const MORE = [['/app/orders', 'Мои заказы'], ['/app/litters', 'Помёты и наборы'], ['/app/reviews', 'Отзывы'], ['/app/invite', 'Пригласить коллегу'], ['/app/points', 'Баллы'], ['/app/profile', 'Профиль']];
+const navOn = (href, path) => path === href || (href === '/app/shop' && path.startsWith('/app/product')) || (href === '/app/site' && path.startsWith('/app/site'));
+
+function tabbar(user, path) {
+  const moreOn = MORE.some(([href]) => path === href) || path.startsWith('/admin');
+  return html`<nav class="tabbar" aria-label="Разделы">
+    ${TABS.map(([href, label, ic]) => html`<a href="${href}" class="${navOn(href, path) ? 'on' : ''}"${navOn(href, path) ? raw(' aria-current="page"') : ''}>
+      <span class="tb-ic">${ICON[ic]}${href === '/app/cart' ? html`<span class="cnt js-cart ${user.cart_count ? '' : 'hide'}">${user.cart_count || 0}</span>` : ''}${href === '/app/site' && user.new_inquiries ? html`<span class="cnt">${user.new_inquiries}</span>` : ''}</span>${label}</a>`)}
+    <details class="tb-more">
+      <summary class="${moreOn ? 'on' : ''}"><span class="tb-ic">${ICON.menu}</span>Ещё</summary>
+      <div class="tb-sheet">
+        <div class="tb-who"><span class="avatar">${initials(user.name)}</span><div><b>${user.name}</b><span class="muted">${user.phone}</span></div></div>
+        ${MORE.map(([href, label]) => html`<a href="${href}" class="${path === href ? 'on' : ''}">${label}</a>`)}
+        ${user.is_admin ? html`<a href="/admin" class="admin-link ${path.startsWith('/admin') ? 'on' : ''}">Админка</a>` : ''}
+        <a href="/rules">Правила программы</a>
+        <form method="post" action="/logout"><button class="tb-out">Выйти</button></form>
+      </div>
+    </details>
+  </nav>`;
+}
 
 const NAV = [['/app', 'Кабинет'], ['/app/shop', 'Магазин'], ['/app/orders', 'Заказы'], ['/app/litters', 'Помёты'], ['/app/reviews', 'Отзывы'], ['/app/invite', 'Пригласить'], ['/app/points', 'Баллы'], ['/app/site', 'Мой питомник']];
 
@@ -39,11 +96,11 @@ function layout({ title, user, flash, body, wide, path = '', bare }) {
   <header class="app-top"><div class="wrap app-top-in">
     ${brand}
     <nav class="app-nav">
-      ${NAV.map(([href, label]) => html`<a href="${href}" class="${path === href || (href === '/app/shop' && path.startsWith('/app/product')) || (href === '/app/site' && path.startsWith('/app/site')) ? 'on' : ''}">${label}${href === '/app/site' && user.new_inquiries ? html` <span class="cnt">${user.new_inquiries}</span>` : ''}</a>`)}
+      ${NAV.map(([href, label]) => html`<a href="${href}" class="${navOn(href, path) ? 'on' : ''}">${label}${href === '/app/site' && user.new_inquiries ? html` <span class="cnt">${user.new_inquiries}</span>` : ''}</a>`)}
       ${user.is_admin ? html`<a href="/admin" class="admin-link ${path.startsWith('/admin') ? 'on' : ''}">Админка</a>` : ''}
     </nav>
     <div class="who">
-      <a href="/app/cart" class="cart-btn ${path === '/app/cart' ? 'on' : ''}" aria-label="Корзина">${ICON.cart}<span id="cartCount" class="cnt ${user.cart_count ? '' : 'hide'}">${user.cart_count || 0}</span></a>
+      <a href="/app/cart" class="cart-btn ${path === '/app/cart' ? 'on' : ''}" aria-label="Корзина">${ICON.cart}<span id="cartCount" class="cnt js-cart ${user.cart_count ? '' : 'hide'}">${user.cart_count || 0}</span></a>
       <a href="/app/profile" class="who-link ${path === '/app/profile' ? 'on' : ''}" title="Профиль"><span class="avatar">${initials(user.name)}</span><span class="who-name">${user.name}</span></a>
       <form method="post" action="/logout" class="inline"><button class="link">Выйти</button></form></div>
   </div></header>` : html`
@@ -53,10 +110,11 @@ function layout({ title, user, flash, body, wide, path = '', bare }) {
   </header></div>`;
   return html`<!DOCTYPE html>
 <html lang="ru"><head>
-<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>${title ? title + ' — ' : ''}${BRAND}</title>
+${PWA_HEAD}
 ${FONTS}
-<link rel="stylesheet" href="/style.css?v=29">
+<link rel="stylesheet" href="/style.css?v=30">
 </head><body class="${user ? 'in-app' : 'public'}">
 ${header}
 ${bare ? html`${flash ? html`<div class="wrap"><div class="flash ${flash.type}">${flash.text}</div></div>` : ''}${body}` : html`
@@ -69,7 +127,9 @@ ${body}
   <div class="foot-links"><a href="/rules">Правила программы</a></div>
   <p class="foot-note">${META_NOTE}</p>
 </footer>
-${user ? html`<script src="/shop.js?v=5" defer></script>` : ''}
+${user ? tabbar(user, path) : ''}
+${user ? html`<script src="/shop.js?v=6" defer></script>` : ''}
+<script src="/pwa.js?v=1" defer></script>
 </body></html>`;
 }
 
@@ -214,8 +274,8 @@ function authForm({ mode, values = {}, ref }) {
   if (mode === 'login') {
     return html`<div class="auth"><h1 class="h1">Вход</h1>
     <form method="post" action="/login" class="form card-form">
-      <label>Телефон<input name="phone" required value="${v.phone || ''}" placeholder="+7 900 000-00-00"></label>
-      <label>Пароль<input name="password" type="password" required></label>
+      <label>Телефон<input name="phone" type="tel" inputmode="tel" autocomplete="tel" required value="${v.phone || ''}" placeholder="+7 900 000-00-00"></label>
+      <label>Пароль<input name="password" type="password" autocomplete="current-password" required></label>
       <button class="btn-cta">Войти</button>
     </form><p class="auth-alt">Нет аккаунта? <a href="/register">Зарегистрироваться</a></p></div>`;
   }
@@ -224,11 +284,11 @@ function authForm({ mode, values = {}, ref }) {
   <form method="post" action="/register" class="form card-form">
     <input type="hidden" name="ref" value="${ref || ''}">
     <input type="hidden" name="src" value="${v.src || ''}">
-    <label>Имя и фамилия*<input name="name" required value="${v.name || ''}"></label>
-    <label>Телефон*<input name="phone" required value="${v.phone || ''}" placeholder="+7 900 000-00-00"></label>
+    <label>Имя и фамилия*<input name="name" autocomplete="name" required value="${v.name || ''}"></label>
+    <label>Телефон*<input name="phone" type="tel" inputmode="tel" autocomplete="tel" required value="${v.phone || ''}" placeholder="+7 900 000-00-00"></label>
     <label>Электронная почта<input name="email" type="email" maxlength="200" autocomplete="email" value="${v.email || ''}" placeholder="name@example.ru"></label>
-    <label>Пароль* (не короче 6 символов)<input name="password" type="password" minlength="6" required></label>
-    <label>Город<input name="city" value="${v.city || ''}"></label>
+    <label>Пароль* (не короче 6 символов)<input name="password" type="password" minlength="6" autocomplete="new-password" required></label>
+    <label>Город<input name="city" autocomplete="address-level2" value="${v.city || ''}"></label>
     <label>Название питомника<input name="kennel" value="${v.kennel || ''}"></label>
     <label>Породы (через запятую)<input name="breeds" value="${v.breeds || ''}"></label>
     <label class="check"><input type="checkbox" name="consent" required> <span>Согласен на обработку персональных данных и с <a href="/rules" target="_blank">правилами программы</a></span></label>
@@ -273,13 +333,13 @@ function profilePage({ user, values }) {
   <div class="profile-grid">
     <form method="post" action="/app/profile" class="panel form">
       <h2 class="h3">Данные заводчика</h2>
-      ${f('name', 'Имя и фамилия*', { attrs: 'required maxlength="100"' })}
+      ${f('name', 'Имя и фамилия*', { attrs: 'required maxlength="100" autocomplete="name"' })}
       <label>Телефон<input value="${user.phone}" disabled><span class="muted small">Чтобы сменить номер, напишите менеджеру клуба.</span></label>
       ${f('email', 'Электронная почта', { attrs: 'type="email" maxlength="200" autocomplete="email" placeholder="name@example.ru"' })}
-      ${f('city', 'Город')}
+      ${f('city', 'Город', { attrs: 'autocomplete="address-level2"' })}
       ${f('kennel', 'Название питомника')}
       ${f('breeds', 'Породы (через запятую)')}
-      <label>Адрес доставки по умолчанию<textarea name="address" rows="2" placeholder="Город, улица, дом, квартира">${v.address || ''}</textarea>
+      <label>Адрес доставки по умолчанию<textarea name="address" rows="2" autocomplete="street-address" placeholder="Город, улица, дом, квартира">${v.address || ''}</textarea>
         <span class="muted small">Подставим при оформлении заказа.</span></label>
       <h2 class="h3">Соцсети</h2>
       <div class="two">
@@ -288,7 +348,7 @@ function profilePage({ user, values }) {
         ${f('social_inst', 'Instagram*')}
         ${f('social_other', 'Другое (сайт, YouTube…)')}
       </div>
-      ${f('followers', 'Подписчиков всего', { attrs: 'type="number" min="0"' })}
+      ${f('followers', 'Подписчиков всего', { attrs: 'type="number" min="0" inputmode="numeric"' })}
       <button class="btn-cta">Сохранить</button>
     </form>
     <div class="profile-side">
@@ -408,6 +468,6 @@ function pointsPage({ balance, history }) {
 
 module.exports = {
   tgCard,
-  layout, landing, rulesPage, authForm, dashboard, profilePage, littersPage, reviewsPage, invitePage, pointsPage,
+  layout, manifest, landing, rulesPage, authForm, dashboard, profilePage, littersPage, reviewsPage, invitePage, pointsPage,
   badge, ORDER_STATUS, REVIEW_STATUS, LITTER_STATUS, BRAND, ICON, plural, META_NOTE, netLabel,
 };

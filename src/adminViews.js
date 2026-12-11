@@ -15,7 +15,7 @@ const statusFilter = (base, labels, current) => html`<p class="filters">
 
 function orders({ list, counts, status }) {
   return html`${tabs('orders', counts)}<h1>Заказы</h1>${statusFilter('/admin/orders', ORDER_STATUS, status)}
-  <table class="t"><tr><th>№</th><th>Дата</th><th>Клиент</th><th>Состав и адрес</th><th>Сумма / баллами</th><th>Статус и действия</th></tr>
+  <div class="scroll"><table class="t"><tr><th>№</th><th>Дата</th><th>Клиент</th><th>Состав и адрес</th><th>Сумма / баллами</th><th>Статус и действия</th></tr>
   ${list.map(o => html`<tr>
     <td>${o.id}</td><td>${dateTime(o.created_at)}</td>
     <td><a href="/admin/users/${o.user_id}">${o.name}</a><br>${o.phone}<br><span class="muted">${o.city || ''}</span></td>
@@ -32,12 +32,12 @@ function orders({ list, counts, status }) {
         <button class="btn small">Сохранить</button>
       </form>` : (o.manager_note ? html`<br><span class="muted">${o.manager_note}</span>` : '')}
     </td></tr>`)}
-  </table>${list.length ? '' : html`<p class="muted">Нет заказов.</p>`}`;
+  </table></div>${list.length ? '' : html`<p class="muted">Нет заказов.</p>`}`;
 }
 
 function reviews({ list, counts, status }) {
   return html`${tabs('reviews', counts)}<h1>Отзывы</h1>${statusFilter('/admin/reviews', REVIEW_STATUS, status)}
-  <table class="t"><tr><th>Дата</th><th>Автор</th><th>Публикация</th><th>Статус</th><th>Действия</th></tr>
+  <div class="scroll"><table class="t"><tr><th>Дата</th><th>Автор</th><th>Публикация</th><th>Статус</th><th>Действия</th></tr>
   ${list.map(r => html`<tr>
     <td>${dateTime(r.created_at)}</td>
     <td><a href="/admin/users/${r.user_id}">${r.name}</a><br><span class="muted">${r.kennel || ''}</span></td>
@@ -58,12 +58,12 @@ function reviews({ list, counts, status }) {
         onsubmit="return confirm('${r.status === 'accepted' ? 'Вернуть отзыв на проверку? Начисленные за него баллы будут сняты.' : 'Вернуть отзыв на проверку?'}')">
         <button name="action" value="reopen" class="btn small ghost">Вернуть на проверку</button>
       </form>`}</td></tr>`)}
-  </table>${list.length ? '' : html`<p class="muted">Нет отзывов.</p>`}`;
+  </table></div>${list.length ? '' : html`<p class="muted">Нет отзывов.</p>`}`;
 }
 
 function litters({ list, counts, status }) {
   return html`${tabs('litters', counts)}<h1>Помёты</h1>${statusFilter('/admin/litters', LITTER_STATUS, status)}
-  <table class="t"><tr><th>Заводчик</th><th>Порода</th><th>Родились</th><th>Щенков</th><th>Передача</th><th>Статус</th><th>Действия</th></tr>
+  <div class="scroll"><table class="t"><tr><th>Заводчик</th><th>Порода</th><th>Родились</th><th>Щенков</th><th>Передача</th><th>Статус</th><th>Действия</th></tr>
   ${list.map(l => html`<tr>
     <td><a href="/admin/users/${l.user_id}">${l.name}</a><br><span class="muted">${l.kennel || ''}</span></td>
     <td>${l.breed}</td><td>${date(l.birth_date)}</td><td>${l.puppies}</td><td>${date(l.handover_date)}</td>
@@ -74,17 +74,17 @@ function litters({ list, counts, status }) {
       : (l.status === 'confirmed' ? html`
       <form method="post" action="/admin/litters/${l.id}" class="mini"><input name="order_id" type="number" placeholder="№ заказа" value="${l.order_id || ''}"><button name="action" value="attach" class="btn small">Привязать к заказу</button></form>` : '')}
     </td></tr>`)}
-  </table>${list.length ? '' : html`<p class="muted">Нет помётов.</p>`}`;
+  </table></div>${list.length ? '' : html`<p class="muted">Нет помётов.</p>`}`;
 }
 
 function users({ list, counts, q }) {
   return html`${tabs('users', counts)}<h1>Пользователи</h1>
   <form class="mini" method="get"><input name="q" value="${q || ''}" placeholder="Имя, телефон, питомник, город"><button class="btn small">Найти</button></form>
-  <table class="t"><tr><th>Имя</th><th>Телефон</th><th>Город</th><th>Питомник / породы</th><th>Источник</th><th>Баланс</th><th>Заказов</th><th>Дата</th></tr>
+  <div class="scroll"><table class="t"><tr><th>Имя</th><th>Телефон</th><th>Город</th><th>Питомник / породы</th><th>Источник</th><th>Баланс</th><th>Заказов</th><th>Дата</th></tr>
   ${list.map(u => html`<tr><td><a href="/admin/users/${u.id}">${u.name}</a>${u.is_admin ? ' (админ)' : ''}</td><td>${u.phone}</td><td>${u.city || ''}</td>
     <td>${u.kennel || ''}<br><span class="muted">${u.breeds || ''}</span></td><td>${u.source || ''}${u.referrer ? html`<br><span class="muted">от ${u.referrer}</span>` : ''}</td>
     <td>${pts(u.balance)}</td><td>${u.orders}</td><td>${date(u.created_at)}</td></tr>`)}
-  </table>`;
+  </table></div>`;
 }
 
 function user({ u, balance, history, counts, sites = [] }) {
@@ -110,15 +110,15 @@ function user({ u, balance, history, counts, sites = [] }) {
     </form>
   </div></div>
   <h2>История баллов</h2>
-  <table class="t"><tr><th>Дата</th><th>Операция</th><th>Баллы</th></tr>
+  <div class="scroll"><table class="t"><tr><th>Дата</th><th>Операция</th><th>Баллы</th></tr>
   ${history.map(h => html`<tr><td>${dateTime(h.created_at)}</td><td>${REASON_LABELS[h.reason] || h.reason}${h.comment ? html` — ${h.comment}` : ''}${h.admin ? html` <span class="muted">(${h.admin})</span>` : ''}</td>
     <td class="${h.amount > 0 ? 'plus' : 'minus'}">${h.amount > 0 ? '+' : ''}${pts(h.amount)}</td></tr>`)}
-  </table>`;
+  </table></div>`;
 }
 
 function products({ list, counts }) {
   return html`${tabs('products', counts)}<h1>Каталог</h1>
-  <table class="t"><tr><th>Бренд</th><th>Название</th><th>Фасовка</th><th>Цена, ₽</th><th>Порядок</th><th>Активен</th><th>В наличии</th><th></th></tr>
+  <div class="scroll"><table class="t"><tr><th>Бренд</th><th>Название</th><th>Фасовка</th><th>Цена, ₽</th><th>Порядок</th><th>Активен</th><th>В наличии</th><th></th></tr>
   ${list.map(p => { const f = 'pf' + p.id; return html`<tr>
     <td><input form="${f}" name="brand" value="${p.brand}" required></td><td><input form="${f}" name="name" value="${p.name}" required></td>
     <td><input form="${f}" name="pack" value="${p.pack || ''}"></td><td><input form="${f}" name="price" type="number" min="1" value="${p.price}" required></td>
@@ -131,7 +131,7 @@ function products({ list, counts }) {
     <td><input form="pnew" name="pack" placeholder="15 кг"></td><td><input form="pnew" name="price" type="number" min="1" required></td>
     <td><input form="pnew" name="sort" type="number" value="0" class="short"></td><td><input form="pnew" type="checkbox" name="active" checked></td><td><input form="pnew" type="checkbox" name="in_stock" checked></td>
     <td><form id="pnew" method="post" action="/admin/products"><button class="btn small">Добавить</button></form></td></tr>
-  </table>`;
+  </table></div>`;
 }
 
 function exportPage({ counts }) {

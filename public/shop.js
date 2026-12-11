@@ -15,12 +15,13 @@
       : '<button name="qty" value="1" class="btn-add">В корзину</button>');
   }
 
+  // Счётчик корзины есть в шапке и в нижней панели на телефоне — обновляем оба.
   function setCount(n) {
-    var c = document.getElementById('cartCount');
-    if (!c) return;
-    c.textContent = n;
-    c.classList.toggle('hide', !n);
-    c.classList.remove('bump'); void c.offsetWidth; c.classList.add('bump');
+    document.querySelectorAll('.js-cart').forEach(function (c) {
+      c.textContent = n;
+      c.classList.toggle('hide', !n);
+      c.classList.remove('bump'); void c.offsetWidth; c.classList.add('bump');
+    });
   }
 
   // Корзина: пересчитываем строку и итоги на месте.

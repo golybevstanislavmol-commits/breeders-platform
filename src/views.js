@@ -167,8 +167,7 @@ function rulesTable() {
 function rulesPage() {
   return html`<h1 class="h1">Правила программы</h1>
   <p class="muted-p">1 балл = 1 ₽ скидки на товары клуба. Баллы не сгорают и не выводятся деньгами. Начисляются после подтверждения менеджером.</p>
-  <div class="soft-card">${rulesTable()}</div>
-  <p class="muted">Публикация, за которую начисляются баллы, является рекламой: в пост нужно добавить пометку «Реклама» и маркер (erid), который выдаст менеджер.</p>`;
+  <div class="soft-card">${rulesTable()}</div>`;
 }
 
 function authForm({ mode, values = {}, ref }) {

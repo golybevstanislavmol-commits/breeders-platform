@@ -667,3 +667,22 @@ section.panel > .h3:first-child { margin:0 0 14px; }
 .sug .btn { white-space:nowrap; }
 @media (max-width:980px) { .cal-grid { grid-template-columns:1fr; } .cal-side { position:static; } }
 .cal-main .cal-over { margin-bottom:0; }
+
+/* настройки сводки Telegram */
+.tg-panel.on { flex-wrap:wrap; }
+.tg-set { flex-basis:100%; display:flex; flex-wrap:wrap; align-items:flex-end; gap:10px 12px; margin:4px 0 0 54px; padding-top:12px; border-top:1px dashed var(--line); }
+.tg-set label { display:flex; flex-direction:column; gap:4px; font-size:13px; font-weight:600; }
+.tg-set select { min-width:150px; padding:8px 34px 8px 12px; }
+.profile-side .tg-set { margin-left:0; }
+@media (max-width:700px) { .tg-set { margin-left:0; } .tg-set label { flex:1 1 140px; } .tg-set select { min-width:0; width:100%; } }
+.profile-side .tg-panel form.tg-set { margin-left:54px; display:grid; grid-template-columns:1fr 1fr; align-items:end; }
+.profile-side .tg-set select { min-width:0; width:100%; }
+.profile-side .tg-set label[hidden] { display:none; }
+@media (max-width:700px) { .profile-side .tg-panel form.tg-set { margin-left:0; } }
+.profile-side .tg-set label:first-child { grid-column:1 / -1; }
+@media (max-width:700px) {
+  .tg-panel.on > div { flex:1 1 calc(100% - 60px); }
+  .tg-panel.on > form:not(.tg-set) { margin-left:54px; }
+  .tg-set label:first-child { flex-basis:100%; }
+}
+.profile-side .tg-set .btn { justify-self:start; }

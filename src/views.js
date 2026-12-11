@@ -1,5 +1,6 @@
 const { html, raw, rub, pts, date, dateTime } = require('./html');
 const { RULES, REASON_LABELS } = require('./points');
+const { TG_FREQ, TG_HOURS, WDAYS, tgPrefs, tgDescribe } = require('./kennelData');
 
 const BRAND = process.env.BRAND_NAME || 'Клуб заводчиков';
 
@@ -49,7 +50,7 @@ function layout({ title, user, flash, body, wide, path = '', bare }) {
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>${title ? title + ' — ' : ''}${BRAND}</title>
 ${FONTS}
-<link rel="stylesheet" href="/style.css?v=25">
+<link rel="stylesheet" href="/style.css?v=28">
 </head><body class="${user ? 'in-app' : 'public'}">
 ${header}
 ${bare ? html`${flash ? html`<div class="wrap"><div class="flash ${flash.type}">${flash.text}</div></div>` : ''}${body}` : html`
@@ -199,14 +200,27 @@ function authForm({ mode, values = {}, ref }) {
 
 // Подключение Telegram: напоминания календаря, новые заявки, а админам — заказы и отзывы.
 const TG_SVG = '<svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path fill="currentColor" d="M21.9 4.3 18.7 19.4c-.2 1-.9 1.3-1.7.8l-4.8-3.5-2.3 2.2c-.3.3-.5.5-1 .5l.3-4.9 8.9-8c.4-.3-.1-.5-.6-.2L6.5 13.2 1.8 11.7c-1-.3-1-1 .2-1.5L20.5 3c.9-.3 1.6.2 1.4 1.3z"/></svg>';
+function tgSettings(user) {
+  const p = tgPrefs(user);
+  return html`<form method="post" action="/app/telegram/settings" class="tg-set">
+    <label>Сводка<select name="freq" onchange="this.form.querySelector('.tg-wd').hidden=this.value!=='weekly';this.form.querySelector('.tg-hr').hidden=this.value==='off'">
+      ${Object.entries(TG_FREQ).map(([k, t]) => html`<option value="${k}" ${p.freq === k ? 'selected' : ''}>${t}</option>`)}</select></label>
+    <label class="tg-wd" ${p.freq === 'weekly' ? '' : raw('hidden')}>День<select name="wday">
+      ${WDAYS.map((d, i) => html`<option value="${i + 1}" ${p.wday === i + 1 ? 'selected' : ''}>${d[0].toUpperCase() + d.slice(1)}</option>`)}</select></label>
+    <label class="tg-hr" ${p.freq === 'off' ? raw('hidden') : ''}>Время (МСК)<select name="hour">
+      ${TG_HOURS.map(h => html`<option value="${h}" ${p.hour === h ? 'selected' : ''}>${h}:00</option>`)}</select></label>
+    <button class="btn small">Сохранить</button>
+  </form>`;
+}
 function tgCard(user, { compact } = {}) {
   if (!process.env.TELEGRAM_BOT_TOKEN || !user) return '';
-  const what = user.is_admin ? 'Новые заказы, помёты и отзывы клуба, заявки с сайта питомника и утренняя сводка календаря.'
-    : 'Новые заявки с сайта питомника и каждое утро в 9:00 — что запланировано в календаре.';
+  const what = user.is_admin ? 'Новые заказы, помёты и отзывы клуба, заявки с сайта питомника и сводка календаря.'
+    : 'Новые заявки с сайта питомника — сразу, и сводка календаря: каждый день или раз в неделю, в удобное время.';
   if (user.tg_chat_id) {
     return compact ? '' : html`<div class="panel tg-panel on"><span class="tg-ico">${raw(TG_SVG)}</span>
-      <div><b>Telegram подключён</b><span class="muted small">${what}</span></div>
-      <form method="post" action="/app/telegram/unlink"><button class="btn small ghost">Отключить</button></form></div>`;
+      <div><b>Telegram подключён</b><span class="muted small">Сводка календаря: ${tgDescribe(user)}. О новых заявках — сразу. Настроить можно и в боте командой /settings.</span></div>
+      <form method="post" action="/app/telegram/unlink"><button class="btn small ghost">Отключить</button></form>
+      ${tgSettings(user)}</div>`;
   }
   return html`<div class="panel tg-panel"><span class="tg-ico">${raw(TG_SVG)}</span>
     <div><b>Уведомления в Telegram</b><span class="muted small">${what}</span></div>

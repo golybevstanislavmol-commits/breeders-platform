@@ -59,7 +59,20 @@ const GESTATION = { dog: 63, cat: 65 };
 const GOHOME = { dog: 60, cat: 84 };
 const HEAT_DEFAULT = { dog: 183 };
 
-module.exports = {
+// Telegram: как часто и когда присылать сводку календаря.
+const TG_FREQ = { daily: 'Каждый день', weekly: 'Раз в неделю', off: 'Не присылать' };
+const TG_HOURS = [6, 7, 8, 9, 10, 11, 12, 14, 16, 18, 19, 20, 21, 22];
+const WDAYS = ['понедельник', 'вторник', 'среда', 'четверг', 'пятница', 'суббота', 'воскресенье'];
+const WDAYS_SHORT = ['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Вс'];
+const WDAYS_ACC = ['по понедельникам', 'по вторникам', 'по средам', 'по четвергам', 'по пятницам', 'по субботам', 'по воскресеньям'];
+const tgPrefs = (u) => ({
+  freq: TG_FREQ[u.tg_freq] ? u.tg_freq : 'daily',
+  hour: TG_HOURS.includes(u.tg_hour) ? u.tg_hour : 9,
+  wday: u.tg_wday >= 1 && u.tg_wday <= 7 ? u.tg_wday : 1,
+});
+const tgDescribe = (u) => { const p = tgPrefs(u); return p.freq === 'off' ? 'сводка календаря отключена' : `${p.freq === 'weekly' ? WDAYS_ACC[p.wday - 1] : 'каждый день'} в ${p.hour}:00`; };
+
+module.exports = { TG_FREQ, TG_HOURS, WDAYS, WDAYS_SHORT, tgPrefs, tgDescribe,
   KLASS, KLASS_LONG, KID_STATUS, kidStatus, INQ_STATUS, PRESETS, DEFAULT_FORM, MAX_CUSTOM, SEX_OF, CLASS_OF, formQuestions,
   EV, REPEATS, GESTATION, GOHOME, HEAT_DEFAULT,
 };

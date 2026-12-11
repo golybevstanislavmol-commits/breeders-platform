@@ -5,13 +5,12 @@ const crypto = require('crypto');
 const express = require('express');
 const { pool } = require('./db');
 const CAL = require('./calendar');
-const { EV } = require('./kennelData');
+const { EV, TG_FREQ, TG_HOURS, WDAYS_SHORT, tgPrefs, tgDescribe } = require('./kennelData');
 
 const token = () => process.env.TELEGRAM_BOT_TOKEN;
 const enabled = () => !!token();
 const secret = () => crypto.createHash('sha256').update('tg:' + token()).digest('hex').slice(0, 32);
 let botName = null;
-const DIGEST_HOUR = 9; // по Москве
 
 async function api(method, body) {
   if (!enabled()) return null;
@@ -40,16 +39,21 @@ const line = (e) => {
   const about = !e.auto && [e.animal, e.litter && `помёт ${e.litter}`].filter(Boolean).join(', ');
   return `• ${esc(e.title || t.label)}${about ? ` — ${esc(about)}` : ''}`;
 };
-async function kennelDigest(k, force) {
-  const cal = await CAL.loadCalendar(k.id, k.species === 'cat' ? 'cat' : 'dog', 7, '');
+const dayName = (d) => `${WDAYS_SHORT[(new Date(d + 'T00:00:00Z').getUTCDay() + 6) % 7]}, ${fmt(d)}`;
+async function kennelDigest(k, { force, weekly } = {}) {
+  const cal = await CAL.loadCalendar(k.id, k.species === 'cat' ? 'cat' : 'dog', weekly ? 6 : 7, '');
   const t = cal.from, tm = CAL.addDays(t, 1);
-  const open = (e) => !e.done;
-  const today = cal.all.filter(e => e.date === t && open(e));
-  const tomorrow = cal.all.filter(e => e.date === tm && open(e));
-  const week = cal.all.filter(e => e.date > tm && open(e));
-  if (!force && !cal.overdue.length && !today.length && !tomorrow.length) return null;
+  const open = cal.all.filter(e => !e.done);
   const parts = [];
   if (cal.overdue.length) parts.push(`<b>Просрочено</b>\n${cal.overdue.map(e => `${line(e)} (${fmt(e.date)})`).join('\n')}`);
+  if (weekly) {
+    const days = [...new Set(open.map(e => e.date))];
+    for (const d of days) parts.push(`<b>${dayName(d)}</b>\n${open.filter(e => e.date === d).map(line).join('\n')}`);
+    if (!parts.length) parts.push('На этой неделе событий нет.');
+    return parts.join('\n\n');
+  }
+  const today = open.filter(e => e.date === t), tomorrow = open.filter(e => e.date === tm), week = open.filter(e => e.date > tm);
+  if (!force && !cal.overdue.length && !today.length && !tomorrow.length) return null;
   if (today.length) parts.push(`<b>Сегодня</b>\n${today.map(line).join('\n')}`);
   if (tomorrow.length) parts.push(`<b>Завтра</b>\n${tomorrow.map(line).join('\n')}`);
   if (week.length) parts.push(`<b>На неделе</b>\n${week.slice(0, 8).map(e => `${line(e)} — ${fmt(e.date)}`).join('\n')}`);
@@ -57,45 +61,95 @@ async function kennelDigest(k, force) {
   return parts.join('\n\n');
 }
 // Сводка по всем питомникам заводчика; если их несколько — блок на каждый.
-async function digest(uid, { force } = {}) {
+async function digest(uid, { force, weekly } = {}) {
   const kennels = (await pool.query('SELECT id, title, species FROM kennel_sites WHERE user_id=$1 ORDER BY id', [uid])).rows;
   if (!kennels.length) return force ? 'Сначала создайте питомник в кабинете — календарь находится там.' : null;
   const blocks = [];
   for (const k of kennels) {
-    const b = await kennelDigest(k, force);
+    const b = await kennelDigest(k, { force, weekly });
     if (b) blocks.push(kennels.length > 1 ? `🐾 <b>${esc(k.title)}</b>\n${b}` : b);
   }
   if (!blocks.length) return null;
   const base = process.env.PUBLIC_URL || '';
-  return `🗓 <b>Календарь ${kennels.length > 1 ? 'питомников' : 'питомника'}</b>\n\n${blocks.join('\n\n')}${base ? `\n\n<a href="${base}/app/site/calendar">Открыть календарь</a>` : ''}`;
+  const many = kennels.length > 1;
+  const head = weekly ? `🗓 <b>Неделя в ${many ? 'питомниках' : 'питомнике'}</b>` : `🗓 <b>Календарь ${many ? 'питомников' : 'питомника'}</b>`;
+  return `${head}\n\n${blocks.join('\n\n')}${base ? `\n\n<a href="${base}/app/site/calendar">Открыть календарь</a>` : ''}`;
 }
 
+// Время по Москве: час и день недели (1 — понедельник).
+function mskNow(d = new Date()) {
+  const parts = Object.fromEntries(new Intl.DateTimeFormat('en-GB', { timeZone: 'Europe/Moscow', hour: '2-digit', hourCycle: 'h23', weekday: 'short' })
+    .formatToParts(d).map(p => [p.type, p.value]));
+  return { hour: Number(parts.hour), wday: ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].indexOf(parts.weekday) + 1 };
+}
+// Пора ли слать сводку этому пользователю сейчас.
+const due = (u, now) => { const p = tgPrefs(u); return p.freq !== 'off' && now.hour >= p.hour && (p.freq === 'daily' || now.wday === p.wday); };
+
 async function sendDigests() {
-  const t = CAL.today();
-  const hour = Number(new Intl.DateTimeFormat('en-GB', { timeZone: 'Europe/Moscow', hour: '2-digit', hourCycle: 'h23' }).format(new Date()));
-  if (hour < DIGEST_HOUR) return;
+  const t = CAL.today(), now = mskNow();
   const users = (await pool.query(
-    `SELECT id, tg_chat_id FROM users WHERE tg_chat_id IS NOT NULL AND (tg_digest_date IS NULL OR tg_digest_date < $1)`, [t])).rows;
-  for (const u of users) {
+    `SELECT id, tg_chat_id, tg_freq, tg_hour, tg_wday FROM users
+     WHERE tg_chat_id IS NOT NULL AND tg_freq <> 'off' AND (tg_digest_date IS NULL OR tg_digest_date < $1)`, [t])).rows;
+  for (const u of users.filter(x => due(x, now))) {
     // сначала отмечаем, чтобы при сбое не слать дважды
     await pool.query('UPDATE users SET tg_digest_date=$2 WHERE id=$1', [u.id, t]);
-    const text = await digest(u.id);
+    const weekly = tgPrefs(u).freq === 'weekly';
+    const text = await digest(u.id, { weekly, force: weekly });
     if (text) await send(u.tg_chat_id, text);
   }
 }
 
+// Настройки сводки: частота, час, день недели.
+async function setPrefs(uid, { freq, hour, wday }) {
+  const sets = [], vals = [uid];
+  if (TG_FREQ[freq]) { vals.push(freq); sets.push(`tg_freq=$${vals.length}`); }
+  if (TG_HOURS.includes(hour)) { vals.push(hour); sets.push(`tg_hour=$${vals.length}`); }
+  if (wday >= 1 && wday <= 7) { vals.push(wday); sets.push(`tg_wday=$${vals.length}`); }
+  if (sets.length) await pool.query(`UPDATE users SET ${sets.join(', ')} WHERE id=$1`, vals);
+}
+// Сообщение с кнопками в самом боте.
+function settingsMsg(u) {
+  const p = tgPrefs(u), mark = (on, t) => (on ? '✓ ' : '') + t;
+  const kb = [Object.entries(TG_FREQ).map(([k, t]) => ({ text: mark(p.freq === k, t), callback_data: `f:${k}` }))];
+  if (p.freq !== 'off') {
+    const hrs = TG_HOURS.map(h => ({ text: mark(p.hour === h, `${h}:00`), callback_data: `h:${h}` }));
+    for (let i = 0; i < hrs.length; i += 5) kb.push(hrs.slice(i, i + 5));
+    if (p.freq === 'weekly') kb.push(WDAYS_SHORT.map((d, i) => ({ text: mark(p.wday === i + 1, d), callback_data: `d:${i + 1}` })));
+  }
+  const ask = p.freq === 'off' ? 'Выберите, как часто присылать сводку.'
+    : p.freq === 'weekly' ? 'Выберите частоту, время и день недели.' : 'Выберите частоту и время.';
+  return {
+    text: `⚙️ <b>Сводка календаря</b>\nСейчас: ${tgDescribe(u)}${p.freq === 'off' ? '' : ' (по Москве)'}.\n\n${ask} О новых заявках с сайта сообщаю сразу, независимо от этой настройки.`,
+    reply_markup: { inline_keyboard: kb },
+  };
+}
+const userByChat = async (chat) => (await pool.query('SELECT id, name, tg_freq, tg_hour, tg_wday FROM users WHERE tg_chat_id=$1', [chat])).rows[0];
+
+async function onCallback(q) {
+  const chat = q.message && q.message.chat && q.message.chat.id;
+  const u = chat && await userByChat(chat);
+  if (!u) return api('answerCallbackQuery', { callback_query_id: q.id, text: 'Telegram не подключён к кабинету' });
+  const [k, v] = String(q.data || '').split(':');
+  await setPrefs(u.id, { freq: k === 'f' ? v : null, hour: k === 'h' ? Number(v) : null, wday: k === 'd' ? Number(v) : null });
+  const fresh = await userByChat(chat);
+  const m = settingsMsg(fresh);
+  await api('editMessageText', { chat_id: chat, message_id: q.message.message_id, text: m.text, parse_mode: 'HTML', reply_markup: m.reply_markup });
+  return api('answerCallbackQuery', { callback_query_id: q.id, text: `Сохранено: ${tgDescribe(fresh)}` });
+}
+
 async function onUpdate(upd) {
+  if (upd.callback_query) return onCallback(upd.callback_query);
   const m = upd.message;
   if (!m || !m.chat || m.chat.type !== 'private' || typeof m.text !== 'string') return;
   const chat = m.chat.id, text = m.text.trim();
-  const linked = (await pool.query('SELECT id, name FROM users WHERE tg_chat_id=$1', [chat])).rows[0];
+  const linked = await userByChat(chat);
   const start = /^\/start(?:\s+(\S+))?$/.exec(text);
   if (start && start[1]) {
-    const u = (await pool.query('SELECT id, name FROM users WHERE tg_link_code=$1', [start[1]])).rows[0];
+    const u = (await pool.query('SELECT id, name, tg_freq, tg_hour, tg_wday FROM users WHERE tg_link_code=$1', [start[1]])).rows[0];
     if (!u) return send(chat, 'Ссылка устарела. Откройте кабинет → Мой питомник → Календарь и нажмите «Подключить Telegram» ещё раз.');
     await pool.query('UPDATE users SET tg_chat_id=NULL WHERE tg_chat_id=$1 AND id<>$2', [chat, u.id]);
     await pool.query('UPDATE users SET tg_chat_id=$2, tg_link_code=NULL WHERE id=$1', [u.id, chat]);
-    await send(chat, `Готово, ${esc(u.name)}! Telegram подключён к Клубу заводчиков.\n\nКаждое утро в ${DIGEST_HOUR}:00 пришлю, что запланировано в календаре питомника, и сразу сообщу о новых заявках с сайта.\n\n/today — сводка сейчас\n/stop — отключить`);
+    await send(chat, `Готово, ${esc(u.name)}! Telegram подключён к Клубу заводчиков.\n\nСводку календаря пришлю ${tgDescribe(u)}, а о новых заявках с сайта сообщу сразу.\n\n/today — сводка сейчас\n/week — план на неделю\n/settings — как часто и во сколько присылать\n/stop — отключить`);
     const d = await digest(u.id, { force: true });
     if (d) await send(chat, d);
     return;
@@ -105,8 +159,10 @@ async function onUpdate(upd) {
     await pool.query('UPDATE users SET tg_chat_id=NULL WHERE id=$1', [linked.id]);
     return send(chat, 'Напоминания отключены. Подключить снова можно в кабинете, в разделе «Календарь».');
   }
+  if (/^\/settings\b/.test(text) || /^настройки$/i.test(text)) { const sm = settingsMsg(linked); return send(chat, sm.text, { reply_markup: sm.reply_markup }); }
+  if (/^\/week\b/.test(text) || /^неделя$/i.test(text)) return send(chat, await digest(linked.id, { force: true, weekly: true }));
   if (/^\/(today|start)\b/.test(text) || /^сегодня$/i.test(text)) return send(chat, await digest(linked.id, { force: true }));
-  return send(chat, '/today — сводка календаря\n/stop — отключить напоминания');
+  return send(chat, `/today — сводка на сегодня и завтра\n/week — план на неделю\n/settings — частота и время сводки (сейчас: ${tgDescribe(linked)})\n/stop — отключить напоминания`);
 }
 
 function telegramRoutes(app, { auth, wrap, flash }) {
@@ -123,6 +179,13 @@ function telegramRoutes(app, { auth, wrap, flash }) {
     await pool.query('UPDATE users SET tg_link_code=$2 WHERE id=$1', [req.user.id, code]);
     res.redirect(`https://t.me/${botName}?start=${code}`);
   }));
+  app.post('/app/telegram/settings', auth, wrap(async (req, res) => {
+    const b = req.body;
+    await setPrefs(req.user.id, { freq: b.freq, hour: Number(b.hour), wday: Number(b.wday) });
+    const u = (await pool.query('SELECT tg_freq, tg_hour, tg_wday FROM users WHERE id=$1', [req.user.id])).rows[0];
+    flash(req, 'ok', `Сводка в Telegram: ${tgDescribe(u)}`);
+    res.redirect(back(req));
+  }));
   app.post('/app/telegram/unlink', auth, wrap(async (req, res) => {
     const old = (await pool.query('SELECT tg_chat_id FROM users WHERE id=$1', [req.user.id])).rows[0].tg_chat_id;
     await pool.query('UPDATE users SET tg_chat_id=NULL WHERE id=$1', [req.user.id]);
@@ -136,12 +199,12 @@ async function start() {
   const me = await api('getMe');
   if (me) botName = me.username;
   const base = process.env.PUBLIC_URL;
-  const hook = base ? await api('setWebhook', { url: `${base}/tg/hook/${secret()}`, secret_token: secret(), allowed_updates: ['message'] }) : null;
-  await api('setMyCommands', { commands: [{ command: 'today', description: 'Сводка календаря' }, { command: 'stop', description: 'Отключить напоминания' }] });
+  const hook = base ? await api('setWebhook', { url: `${base}/tg/hook/${secret()}`, secret_token: secret(), allowed_updates: ['message', 'callback_query'] }) : null;
+  await api('setMyCommands', { commands: [{ command: 'today', description: 'Сводка на сегодня и завтра' }, { command: 'week', description: 'План на неделю' }, { command: 'settings', description: 'Частота и время сводки' }, { command: 'stop', description: 'Отключить напоминания' }] });
   console.log('telegram bot', botName || '(getMe failed)', !base ? 'no PUBLIC_URL' : hook ? 'webhook set' : 'webhook failed');
   const tick = () => sendDigests().catch(e => console.error('digest', e.message));
   setTimeout(tick, 30e3);
   setInterval(tick, 5 * 60e3);
 }
 
-module.exports = { enabled, botReady: () => enabled(), telegramRoutes, start, notifyUser, digest, onUpdate, send };
+module.exports = { mskNow, due, setPrefs, settingsMsg, enabled, botReady: () => enabled(), telegramRoutes, start, notifyUser, digest, onUpdate, send };

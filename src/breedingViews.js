@@ -252,14 +252,7 @@ function calendarPage({ cal, days, type, tg, animals, litters }) {
     <a href="${q({ t: '' })}" class="${!type ? 'on' : ''}">Все</a>
     ${Object.entries(EV).map(([k, v]) => html`<a href="${q({ t: k })}" class="${type === k ? 'on' : ''}" style="${raw(`--ev:${v.color}`)}"><i></i>${v.label}</a>`)}
   </div>
-  ${tg ? html`<div class="panel tg-panel ${tg.linked ? 'on' : ''}">
-    <span class="tg-ico">${raw('<svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path fill="currentColor" d="M21.9 4.3 18.7 19.4c-.2 1-.9 1.3-1.7.8l-4.8-3.5-2.3 2.2c-.3.3-.5.5-1 .5l.3-4.9 8.9-8c.4-.3-.1-.5-.6-.2L6.5 13.2 1.8 11.7c-1-.3-1-1 .2-1.5L20.5 3c.9-.3 1.6.2 1.4 1.3z"/></svg>')}</span>
-    ${tg.linked
-      ? html`<div><b>Напоминания приходят в Telegram</b><span class="muted small">Каждое утро в 9:00 — что сегодня и завтра, плюс новые заявки с сайта.</span></div>
-        <form method="post" action="/app/telegram/unlink"><button class="btn small ghost">Отключить</button></form>`
-      : html`<div><b>Напоминания в Telegram</b><span class="muted small">Каждое утро в 9:00 — прививки, обработки, течки и роды на сегодня и завтра. И сразу — новые заявки с сайта.</span></div>
-        <a class="btn small" href="/app/telegram/link" target="_blank" rel="noopener">Подключить Telegram</a>`}
-  </div>` : ''}
+  ${tg || ''}
   <div class="cal-grid ${cal.suggest.length ? '' : 'solo'}">
   <div class="cal-main">
   ${cal.overdue.length ? html`<section class="panel cal-over"><h2 class="h3">Просрочено <span class="muted">${cal.overdue.length}</span></h2>

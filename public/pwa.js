@@ -27,7 +27,7 @@
   // и подсказку не закрывали последние 30 дней.
   var KEY = 'pwaHintClosed';
   var page = document.querySelector('body.in-app main.page');
-  if (standalone || !page || location.pathname !== '/app') return;
+  if (standalone || !page || location.pathname !== '/app' || document.documentElement.classList.contains('tg')) return;
   try { if (Date.now() - (+localStorage.getItem(KEY) || 0) < 30 * 864e5) return; } catch (e) { /* приватный режим */ }
 
   var ua = navigator.userAgent;

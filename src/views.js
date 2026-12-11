@@ -90,7 +90,7 @@ function tabbar(user, path) {
 
 const NAV = [['/app', 'Кабинет'], ['/app/shop', 'Магазин'], ['/app/orders', 'Заказы'], ['/app/litters', 'Помёты'], ['/app/reviews', 'Отзывы'], ['/app/invite', 'Пригласить'], ['/app/points', 'Баллы'], ['/app/site', 'Мой питомник']];
 
-function layout({ title, user, flash, body, wide, path = '', bare }) {
+function layout({ title, user, flash, body, wide, path = '', bare, tg }) {
   const brand = html`<a href="${user ? '/app' : '/'}" class="brand"><img src="/brand/logo.svg" alt="КОТМАТРОС" class="logo-i" width="150" height="44"><span class="brand-sub">Клуб заводчиков</span></a>`;
   const header = user ? html`
   <header class="app-top"><div class="wrap app-top-in">
@@ -109,12 +109,13 @@ function layout({ title, user, flash, body, wide, path = '', bare }) {
     <div class="pill-actions"><a href="/login" class="btn-ghost-s">Войти</a><a href="/register" class="btn-cta-s">Присоединиться →</a></div>
   </header></div>`;
   return html`<!DOCTYPE html>
-<html lang="ru"><head>
+<html lang="ru"${tg ? raw(' class="tg"') : ''}><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>${title ? title + ' — ' : ''}${BRAND}</title>
 ${PWA_HEAD}
 ${FONTS}
-<link rel="stylesheet" href="/style.css?v=32">
+${tg ? raw('<script src="https://telegram.org/js/telegram-web-app.js"></script>') : ''}
+<link rel="stylesheet" href="/style.css?v=33">
 </head><body class="${user ? 'in-app' : 'public'}">
 ${header}
 ${bare ? html`${flash ? html`<div class="wrap"><div class="flash ${flash.type}">${flash.text}</div></div>` : ''}${body}` : html`
@@ -129,7 +130,8 @@ ${body}
 </footer>
 ${user ? tabbar(user, path) : ''}
 ${user ? html`<script src="/shop.js?v=6" defer></script>` : ''}
-<script src="/pwa.js?v=2" defer></script>
+<script src="/pwa.js?v=3" defer></script>
+${tg ? raw('<script src="/tg.js?v=1" defer></script>') : ''}
 </body></html>`;
 }
 

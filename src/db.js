@@ -264,6 +264,10 @@ ALTER TABLE users ADD COLUMN IF NOT EXISTS tg_freq TEXT NOT NULL DEFAULT 'daily'
 ALTER TABLE users ADD COLUMN IF NOT EXISTS tg_hour SMALLINT NOT NULL DEFAULT 9;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS tg_wday SMALLINT NOT NULL DEFAULT 1;
 CREATE UNIQUE INDEX IF NOT EXISTS users_tg_link_idx ON users(tg_link_code) WHERE tg_link_code IS NOT NULL;
+-- Вход в кабинет внутри Telegram (Mini App): какой Telegram привязан ко входу.
+ALTER TABLE users ADD COLUMN IF NOT EXISTS tg_user_id BIGINT;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS tg_auto BOOLEAN NOT NULL DEFAULT true;
+CREATE UNIQUE INDEX IF NOT EXISTS users_tg_user_idx ON users(tg_user_id) WHERE tg_user_id IS NOT NULL;
 
 -- Несколько питомников у одного заводчика: у питомника свой id, всё содержимое привязано к нему.
 ALTER TABLE kennel_sites ADD COLUMN IF NOT EXISTS id SERIAL;

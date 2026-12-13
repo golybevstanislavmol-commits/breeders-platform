@@ -796,3 +796,13 @@ button, .btn, .btn-cta, .btn-cta-s, .btn-add, .tabbar a, .tb-more summary { touc
   html.tg body.in-app { padding-bottom:calc(72px + env(safe-area-inset-bottom)); }
 }
 html.tg .install-hint { display:none; }
+
+/* заявки на телефоне: фильтры — лента с прокруткой, подбор малыша не шире экрана */
+@media (max-width:700px) {
+  .inq-tools { flex-wrap:wrap; }
+  .inq-tools .tabs.sub { flex:1 1 100%; min-width:0; flex-wrap:nowrap; overflow-x:auto; scrollbar-width:none; }
+  .inq-tools .tabs.sub::-webkit-scrollbar { display:none; }
+  .inq-tools .tabs.sub a { flex:none; white-space:nowrap; }
+  .match-form { flex-wrap:wrap; width:100%; }
+  .match-form select { flex:1 1 180px; min-width:0; max-width:none; }
+}

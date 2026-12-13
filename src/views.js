@@ -27,11 +27,63 @@ const ICON = {
   cal: raw('<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="3"/><path d="M3 10h18M8 3v4M16 3v4M8 14h2M14 14h2M8 17h2"/></svg>'),
   bell: raw('<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 16v-5a6 6 0 0 0-12 0v5l-2 2h16z"/><path d="M10 21h4"/></svg>'),
   stack: raw('<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l9 5-9 5-9-5z"/><path d="M3 13l9 5 9-5"/></svg>'),
+  home: raw('<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 11l9-7 9 7"/><path d="M5 10v10h14V10"/><path d="M10 20v-5h4v5"/></svg>'),
+  bag: raw('<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 8h14l-1 12H6z"/><path d="M9 8V6a3 3 0 0 1 6 0v2"/></svg>'),
+  menu: raw('<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg>'),
+  download: raw('<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11"/><path d="M7 10l5 5 5-5"/><path d="M5 20h14"/></svg>'),
+  share: raw('<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12"/><path d="M8 7l4-4 4 4"/><path d="M5 12v8h14v-8"/></svg>'),
+  plusbox: raw('<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="4"/><path d="M12 8v8M8 12h8"/></svg>'),
   invite: raw('<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c.8-3.5 3.4-5.5 6.5-5.5s5.7 2 6.5 5.5M18 8v6M15 11h6"/></svg>'),
 };
 const FONTS = raw('<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link href="https://fonts.googleapis.com/css2?family=Montserrat:wght@500;600;700;800;900&display=swap" rel="stylesheet">');
 
 const NAV = [['/app', 'Кабинет'], ['/app/shop', 'Магазин'], ['/app/orders', 'Заказы'], ['/app/litters', 'Помёты'], ['/app/reviews', 'Отзывы'], ['/app/invite', 'Пригласить'], ['/app/points', 'Баллы'], ['/app/site', 'Мой питомник']];
+
+function tabbar(user, path) {
+  const on = (cond) => cond ? 'on' : '';
+  const inSite = path.startsWith('/app/site');
+  const more = [['/app/orders', 'Заказы'], ['/app/litters', 'Помёты'], ['/app/reviews', 'Отзывы'], ['/app/invite', 'Пригласить'], ['/app/points', 'Баллы'], ['/app/profile', 'Профиль']];
+  const moreOn = more.some(([h]) => path === h) || path.startsWith('/admin');
+  return html`
+  <nav class="tabbar" aria-label="Разделы">
+    <a href="/app" class="${on(path === '/app')}">${ICON.home}<span>Кабинет</span></a>
+    <a href="/app/shop" class="${on(path.startsWith('/app/shop') || path.startsWith('/app/product') || path === '/app/cart')}">${ICON.bag}<span>Магазин</span></a>
+    <a href="/app/site" class="${on(inSite && !path.startsWith('/app/site/calendar'))}">${ICON.paw}<span>Питомник</span>${user.new_inquiries ? html`<b class="tb-cnt">${user.new_inquiries}</b>` : ''}</a>
+    <a href="/app/site/calendar" class="${on(path.startsWith('/app/site/calendar'))}">${ICON.cal}<span>Календарь</span></a>
+    <a href="#more" data-sheet="moreSheet" class="${on(moreOn)}">${ICON.menu}<span>Ещё</span></a>
+  </nav>
+  <div class="sheet" id="moreSheet" hidden><div class="sheet-card" role="dialog" aria-label="Ещё">
+    <div class="sheet-grip"></div>
+    <div class="sheet-user"><span class="avatar">${initials(user.name)}</span><div><b>${user.name}</b><span class="muted small">${user.phone}</span></div></div>
+    <div class="sheet-links">
+      ${more.map(([h, l]) => html`<a href="${h}" class="${on(path === h)}">${l}</a>`)}
+      ${user.is_admin ? html`<a href="/admin" class="admin-link ${on(path.startsWith('/admin'))}">Админка</a>` : ''}
+    </div>
+    <button type="button" class="btn-cta sheet-install" data-install hidden>${ICON.download} Установить приложение</button>
+    <div class="sheet-foot"><a href="/rules">Правила программы</a>
+      <form method="post" action="/logout" class="inline"><button class="link">Выйти</button></form></div>
+  </div></div>`;
+}
+// Баннер «поставьте на телефон» и подсказка для iPhone (там нет системной кнопки установки).
+function installUi(user) {
+  return html`
+  ${user ? html`<div class="install-bar" id="installBar" hidden>
+    <img src="/icons/icon-192.png" alt="" width="44" height="44">
+    <div><b>Клуб в телефоне</b><span>Как приложение — в одно касание</span></div>
+    <button type="button" class="btn small" data-install>Установить</button>
+    <button type="button" class="ib-x" data-install-off aria-label="Не сейчас">✕</button>
+  </div>` : ''}
+  <div class="sheet" id="iosSheet" hidden><div class="sheet-card" role="dialog" aria-label="Как установить">
+    <div class="sheet-grip"></div>
+    <h2 class="h3">Установить на iPhone</h2>
+    <ol class="ios-steps">
+      <li><span class="ios-ic">${ICON.share}</span><div>Нажмите <b>«Поделиться»</b> внизу экрана Safari</div></li>
+      <li><span class="ios-ic">${ICON.plusbox}</span><div>Выберите <b>«На экран „Домой“»</b></div></li>
+      <li><span class="ios-ic"><img src="/icons/icon-192.png" alt="" width="28" height="28"></span><div>Нажмите <b>«Добавить»</b> — иконка клуба появится рядом с другими приложениями</div></li>
+    </ol>
+    <button type="button" class="btn-ghost" data-close>Понятно</button>
+  </div></div>`;
+}
 
 function layout({ title, user, flash, body, wide, path = '', bare }) {
   const brand = html`<a href="${user ? '/app' : '/'}" class="brand"><img src="/brand/logo.svg" alt="КОТМАТРОС" class="logo-i" width="150" height="44"><span class="brand-sub">Клуб заводчиков</span></a>`;
@@ -53,10 +105,16 @@ function layout({ title, user, flash, body, wide, path = '', bare }) {
   </header></div>`;
   return html`<!DOCTYPE html>
 <html lang="ru"><head>
-<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#ffffff">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="icon" type="image/png" href="/icons/favicon-64.png">
+<link rel="apple-touch-icon" href="/icons/apple-touch-icon.png">
+<meta name="apple-mobile-web-app-capable" content="yes"><meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Заводчики"><meta name="apple-mobile-web-app-status-bar-style" content="default">
 <title>${title ? title + ' — ' : ''}${BRAND}</title>
 ${FONTS}
-<link rel="stylesheet" href="/style.css?v=29">
+<link rel="stylesheet" href="/style.css?v=32">
 </head><body class="${user ? 'in-app' : 'public'}">
 ${header}
 ${bare ? html`${flash ? html`<div class="wrap"><div class="flash ${flash.type}">${flash.text}</div></div>` : ''}${body}` : html`
@@ -69,7 +127,10 @@ ${body}
   <div class="foot-links"><a href="/rules">Правила программы</a></div>
   <p class="foot-note">${META_NOTE}</p>
 </footer>
+${user ? tabbar(user, path) : ''}
+${installUi(user)}
 ${user ? html`<script src="/shop.js?v=5" defer></script>` : ''}
+<script src="/app.js?v=1" defer></script>
 </body></html>`;
 }
 

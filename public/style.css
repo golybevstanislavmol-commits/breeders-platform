@@ -704,3 +704,82 @@ section.panel > .h3:first-child { margin:0 0 14px; }
 .tg-alert { background:#FFF4D6; }
 .tg-time { position:absolute; right:12px; bottom:6px; font-size:11px; color:var(--muted); }
 @media (max-width:860px) { .tg-promo { grid-template-columns:1fr; padding:24px; } }
+
+/* ================= Телефон: приложение, нижнее меню, компактные экраны ================= */
+.tabbar, .install-bar { display:none; }
+.sheet { position:fixed; inset:0; z-index:60; background:rgba(30,32,36,.38); display:flex; align-items:flex-end; justify-content:center; }
+.sheet[hidden] { display:none; }
+.sheet-card { width:100%; max-width:520px; background:#fff; border-radius:24px 24px 0 0; padding:10px 20px calc(20px + env(safe-area-inset-bottom)); display:flex; flex-direction:column; gap:14px;
+  max-height:85vh; overflow:auto; animation:sheetUp .22s ease-out; }
+@keyframes sheetUp { from { transform:translateY(40px); } to { transform:none; } }
+.sheet-grip { width:42px; height:5px; border-radius:3px; background:#D5DEE5; margin:0 auto 4px; }
+.sheet-user { display:flex; align-items:center; gap:12px; }
+.sheet-user > div { display:flex; flex-direction:column; }
+.sheet-links { display:grid; grid-template-columns:1fr 1fr; gap:8px; }
+.sheet-links a { display:flex; align-items:center; min-height:52px; padding:0 16px; border-radius:16px; background:var(--soft); color:var(--ink); font-weight:600; text-decoration:none; }
+.sheet-links a.on { background:var(--ink); color:#fff; }
+.sheet-links a.admin-link { color:var(--coral); }
+.sheet-install { width:100%; }
+.sheet-foot { display:flex; justify-content:space-between; align-items:center; padding-top:4px; }
+.sheet-foot .link { font-weight:600; color:var(--coral); }
+.ios-steps { list-style:none; margin:0; padding:0; display:flex; flex-direction:column; gap:12px; }
+.ios-steps li { display:flex; align-items:center; gap:14px; }
+.ios-ic { width:44px; height:44px; flex:none; border-radius:12px; background:var(--soft); color:#1F78B8; display:flex; align-items:center; justify-content:center; }
+.ios-ic img { border-radius:7px; }
+body.sheet-open { overflow:hidden; }
+
+@media (max-width:900px) {
+  /* шапка: логотип, корзина, профиль; разделы — в нижнем меню */
+  .in-app .app-top { position:sticky; top:0; z-index:40; padding-top:env(safe-area-inset-top); }
+  .in-app .app-top-in { flex-wrap:nowrap; padding-top:8px; padding-bottom:8px; }
+  .in-app .app-nav, .in-app .who form.inline { display:none; }
+  .in-app .logo-i { width:118px; height:auto; }
+  .in-app { padding-bottom:calc(72px + env(safe-area-inset-bottom)); }
+  .in-app .foot { padding-bottom:12px; }
+  .tabbar { display:grid; grid-template-columns:repeat(5,1fr); position:fixed; left:0; right:0; bottom:0; z-index:50; background:rgba(255,255,255,.97);
+    border-top:1px solid var(--line); padding:6px 4px calc(6px + env(safe-area-inset-bottom)); backdrop-filter:blur(8px); }
+  .tabbar a { position:relative; display:flex; flex-direction:column; align-items:center; gap:2px; padding:4px 0; min-height:52px; justify-content:center;
+    color:#7A8086; font-size:11px; font-weight:600; text-decoration:none; border-radius:14px; -webkit-tap-highlight-color:transparent; }
+  .tabbar a svg { width:24px; height:24px; }
+  .tabbar a.on { color:var(--ink); }
+  .tabbar a.on svg { color:#1F78B8; }
+  .tabbar a:active { background:var(--soft); }
+  .tb-cnt { position:absolute; top:2px; left:calc(50% + 6px); min-width:18px; height:18px; padding:0 5px; border-radius:9px; background:var(--coral); color:#fff; font-size:11px; line-height:18px; text-align:center; }
+  .install-bar { position:fixed; left:10px; right:10px; bottom:calc(76px + env(safe-area-inset-bottom)); z-index:45; display:flex; align-items:center; gap:12px;
+    background:#fff; border:1px solid var(--line); border-radius:20px; padding:10px 10px 10px 12px; box-shadow:0 10px 30px rgba(20,32,46,.16); }
+  .install-bar[hidden] { display:none; }
+  .install-bar img { border-radius:12px; flex:none; }
+  .install-bar > div { flex:1; min-width:0; display:flex; flex-direction:column; font-size:13px; line-height:1.3; }
+  .install-bar > div span { color:var(--muted); }
+  .ib-x { border:0; background:none; font-size:16px; color:var(--muted); padding:8px; }
+  .public .install-bar { bottom:calc(12px + env(safe-area-inset-bottom)); }
+
+  /* поля: 16px — iPhone не приближает страницу при вводе; крупнее зоны касания */
+  input, select, textarea { font-size:16px !important; }
+  .btn.small, .btn-ghost.small, .tabs a { min-height:40px; }
+
+  /* ленты вкладок и фильтров — в одну строку с прокруткой */
+  .tabs, .tabs.sub, .ev-legend { flex-wrap:nowrap; overflow-x:auto; scrollbar-width:none; -webkit-overflow-scrolling:touch;
+    margin-left:-24px; margin-right:-24px; padding:2px 24px; scroll-padding:0 24px; }
+  .tabs::-webkit-scrollbar, .ev-legend::-webkit-scrollbar { display:none; }
+  .tabs a, .ev-legend a { flex:none; white-space:nowrap; display:inline-flex; align-items:center; }
+  .toolbar { flex-wrap:wrap; }
+  .toolbar .tabs.sub { flex:1 1 100%; order:2; }
+
+  /* «Мой питомник»: шапка в две строки вместо половины экрана */
+  .site-head { margin-bottom:10px; }
+  .site-head .lbl { display:none; }
+  .site-head .h1 { font-size:26px; }
+  .kennel-switch { gap:8px; }
+  .ks-form ~ a.btn { display:none; }
+  .ks-form select { max-width:44vw; }
+  .site-head .sub { margin-top:6px; }
+
+  /* заявки: подбор малыша не шире экрана */
+  .match-form { flex-wrap:wrap; width:100%; }
+  .match-form select { flex:1 1 180px; min-width:0; max-width:none; }
+  .page { padding-top:18px; }
+}
+
+.tabs a .muted { margin-left:5px; }
+.sheet-card .btn-ghost { justify-content:center; width:100%; }

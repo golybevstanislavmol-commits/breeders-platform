@@ -50,8 +50,8 @@ function cabinetShell({ site, kennels = [], path, newCount, dueCount, body }) {
     <div><div class="lbl">Мой питомник</div>
       <div class="kennel-switch">
         <h1 class="h1">${site.title}</h1>
-        ${others.length ? html`<form method="post" action="/app/site/switch" class="ks-form"><select name="kennel" onchange="this.form.submit()" aria-label="Другой питомник">
-          <option value="">Сменить питомник…</option>${others.map(k => html`<option value="${k.id}">${k.title}${k.new_inq ? ` · ${k.new_inq} ${plural(k.new_inq, 'новая заявка', 'новые заявки', 'новых заявок')}` : ''}</option>`)}</select>
+        ${others.length ? html`<form method="post" action="/app/site/switch" class="ks-form"><select name="kennel" onchange="if(this.value==='new'){location.href='/app/site/new'}else if(this.value){this.form.submit()}" aria-label="Другой питомник">
+          <option value="">Сменить питомник…</option>${others.map(k => html`<option value="${k.id}">${k.title}${k.new_inq ? ` · ${k.new_inq} ${plural(k.new_inq, 'новая заявка', 'новые заявки', 'новых заявок')}` : ''}</option>`)}<option value="new">+ Добавить питомник</option></select>
           <noscript><button class="btn small">OK</button></noscript></form>` : ''}
         <a href="/app/site/new" class="btn small ghost">+ Ещё питомник</a>
       </div>

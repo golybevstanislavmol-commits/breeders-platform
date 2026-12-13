@@ -1,0 +1,22 @@
+{
+  "name": "Клуб заводчиков КОТМАТРОС",
+  "short_name": "Заводчики",
+  "description": "Заказы, баллы, сайт питомника, заявки и календарь — в телефоне.",
+  "lang": "ru",
+  "start_url": "/app?source=pwa",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#F6FAFD",
+  "theme_color": "#61CCF5",
+  "icons": [
+    { "src": "/icons/icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "/icons/icon-512.png", "sizes": "512x512", "type": "image/png" },
+    { "src": "/icons/maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ],
+  "shortcuts": [
+    { "name": "Заявки", "url": "/app/site/inquiries?source=pwa", "icons": [{ "src": "/icons/icon-192.png", "sizes": "192x192" }] },
+    { "name": "Календарь", "url": "/app/site/calendar?source=pwa", "icons": [{ "src": "/icons/icon-192.png", "sizes": "192x192" }] },
+    { "name": "Магазин", "url": "/app/shop?source=pwa", "icons": [{ "src": "/icons/icon-192.png", "sizes": "192x192" }] }
+  ]
+}

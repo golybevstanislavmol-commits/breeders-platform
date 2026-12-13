@@ -19,8 +19,19 @@ const TGA = require('./tgapp');
 const app = express();
 const PROD = process.env.NODE_ENV === 'production';
 app.set('trust proxy', 1);
+// Один основной адрес. Если PUBLIC_URL — корневой домен (https://ligalap.ru), то www.ligalap.ru
+// и технический *.up.railway.app отправляем туда же. Вебхук Telegram и POST-запросы не трогаем.
+app.use((req, res, next) => {
+  let main;
+  try { main = new URL(process.env.PUBLIC_URL || '').host.toLowerCase(); } catch { return next(); }
+  const host = String(req.get('host') || '').toLowerCase();
+  if (!main || host === main || !['GET', 'HEAD'].includes(req.method) || req.path.startsWith('/tg/hook/')) return next();
+  if (host === 'www.' + main || host.endsWith('.up.railway.app')) return res.redirect(301, `https://${main}${req.originalUrl}`);
+  next();
+});
 app.use(require('./site').subdomainRouter);
 app.use(express.urlencoded({ extended: false }));
+app.use((req, res, next) => { if (!req.body) req.body = {}; next(); }); // пустой POST без формы — не падать
 app.use(express.static(path.join(__dirname, '..', 'public')));
 app.use(session({
   store: new PgSession({ pool, createTableIfMissing: true }),

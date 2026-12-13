@@ -806,3 +806,16 @@ html.tg .install-hint { display:none; }
   .match-form { flex-wrap:wrap; width:100%; }
   .match-form select { flex:1 1 180px; min-width:0; max-width:none; }
 }
+
+/* меню «Ещё»: установка приложения */
+.tb-install { display:flex; align-items:center; justify-content:center; width:100%; min-height:48px; margin:6px 0 2px; border:0; border-radius:14px;
+  background:var(--ink); color:#fff; font:inherit; font-weight:700; font-size:16px; cursor:pointer; }
+.tb-install[hidden], .tb-ios[hidden] { display:none; }
+.tb-ios { margin:4px 14px 8px; font-size:14px; color:var(--muted); line-height:1.45; }
+/* шапка «Мой питомник» на телефоне: без лишней плашки, вкладки выше */
+@media (max-width:700px) {
+  .site-head .lbl { display:none; }
+  .site-head .h1 { font-size:26px; }
+  .ks-form ~ a.btn { display:none; }
+  .ks-form select { max-width:48vw; }
+}

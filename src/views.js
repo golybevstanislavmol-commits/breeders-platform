@@ -81,6 +81,8 @@ function tabbar(user, path) {
         <div class="tb-who"><span class="avatar">${initials(user.name)}</span><div><b>${user.name}</b><span class="muted">${user.phone}</span></div></div>
         ${MORE.map(([href, label]) => html`<a href="${href}" class="${path === href ? 'on' : ''}">${label}</a>`)}
         ${user.is_admin ? html`<a href="/admin" class="admin-link ${path.startsWith('/admin') ? 'on' : ''}">Админка</a>` : ''}
+        <button type="button" class="tb-install" hidden>Установить приложение</button>
+        <p class="tb-ios" hidden>В Safari нажмите «Поделиться» внизу экрана, затем «На экран „Домой“» и «Добавить» — иконка клуба появится рядом с другими приложениями.</p>
         <a href="/rules">Правила программы</a>
         <form method="post" action="/logout"><button class="tb-out">Выйти</button></form>
       </div>
@@ -115,7 +117,7 @@ function layout({ title, user, flash, body, wide, path = '', bare, tg }) {
 ${PWA_HEAD}
 ${FONTS}
 ${tg ? raw('<script src="https://telegram.org/js/telegram-web-app.js"></script>') : ''}
-<link rel="stylesheet" href="/style.css?v=34">
+<link rel="stylesheet" href="/style.css?v=35">
 </head><body class="${user ? 'in-app' : 'public'}">
 ${header}
 ${bare ? html`${flash ? html`<div class="wrap"><div class="flash ${flash.type}">${flash.text}</div></div>` : ''}${body}` : html`
@@ -130,7 +132,7 @@ ${body}
 </footer>
 ${user ? tabbar(user, path) : ''}
 ${user ? html`<script src="/shop.js?v=6" defer></script>` : ''}
-<script src="/pwa.js?v=3" defer></script>
+<script src="/pwa.js?v=4" defer></script>
 ${tg ? raw('<script src="/tg.js?v=1" defer></script>') : ''}
 </body></html>`;
 }

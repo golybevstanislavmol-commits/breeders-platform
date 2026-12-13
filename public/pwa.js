@@ -23,6 +23,21 @@
     t.scrollLeft += (r.left - tr.left) - (tr.width - r.width) / 2;
   });
 
+  // Кнопка «Установить приложение» в меню «Ещё» — доступна на любой странице, пока приложение не установлено.
+  var uaAll = navigator.userAgent;
+  var iosAll = /iphone|ipad|ipod/i.test(uaAll) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  var tbBtn = document.querySelector('.tb-install'), tbIos = document.querySelector('.tb-ios'), deferredAll = null;
+  var inTg = document.documentElement.classList.contains('tg');
+  if (tbBtn && !standalone && !inTg) {
+    if (iosAll) tbBtn.hidden = false;
+    window.addEventListener('beforeinstallprompt', function (e) { e.preventDefault(); deferredAll = e; tbBtn.hidden = false; });
+    tbBtn.addEventListener('click', function () {
+      if (deferredAll) { deferredAll.prompt(); deferredAll.userChoice.then(function () { deferredAll = null; }); }
+      else if (tbIos) tbIos.hidden = !tbIos.hidden;
+    });
+    window.addEventListener('appinstalled', function () { tbBtn.hidden = true; if (tbIos) tbIos.hidden = true; });
+  }
+
   // Подсказка «Установить приложение» — только на главной кабинета, если ещё не установлено
   // и подсказку не закрывали последние 30 дней.
   var KEY = 'pwaHintClosed';
@@ -56,7 +71,7 @@
   }
   // Android, Chrome, Edge: браузер сам предлагает установку — показываем свою кнопку.
   window.addEventListener('beforeinstallprompt', function (e) {
-    e.preventDefault();
+    e.preventDefault(); deferredAll = e;
     var el = show('Открывайте кабинет одним нажатием, как приложение, без адресной строки.', true);
     el.querySelector('.js-install').addEventListener('click', function () {
       e.prompt();

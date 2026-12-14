@@ -121,11 +121,27 @@ function user({ u, balance, history, counts, sites = [], loy }) {
   </table></div>`;
 }
 
-function products({ list, counts }) {
+function feedPanel(feed) {
+  const l = feed.last;
+  return html`<form method="post" action="/admin/products/feed" class="panel form feed-panel">
+    <h2 class="h3">Выгрузка из интернет-магазина (YML)</h2>
+    <label>Ссылка на XML-выгрузку<input name="feed_url" type="url" value="${feed.url}" placeholder="https://…/yandex_market/….xml"></label>
+    <p class="muted small">Каталог обновляется автоматически каждые ${feed.hours} ч. Из выгрузки берутся название, цена, наличие, фото,
+      описание и характеристики; здесь вы управляете только видимостью в клубе и порядком. Товары, пропавшие из выгрузки,
+      снимаются с наличия. Оставьте поле пустым, чтобы отключить обновление.</p>
+    ${l ? html`<p class="${l.ok ? 'feed-ok' : 'feed-err'}">Последняя загрузка: ${dateTime(l.at)} —
+      ${l.ok ? `${l.total} товаров (в наличии ${l.inStock}), новых ${l.added}, обновлено ${l.updated}${l.hidden ? `, снято с наличия ${l.hidden}` : ''}` : `ошибка: ${l.error}`}</p>`
+      : html`<p class="muted small">Выгрузка ещё не загружалась.</p>`}
+    <div class="btn-row"><button class="btn small">Сохранить и загрузить сейчас</button></div>
+  </form>`;
+}
+
+function products({ list, counts, feed }) {
   return html`${tabs('products', counts)}<h1>Каталог</h1>
+  ${feed ? feedPanel(feed) : ''}
   <div class="scroll"><table class="t"><tr><th>Бренд</th><th>Название</th><th>Фасовка</th><th>Цена, ₽</th><th>Порядок</th><th>Активен</th><th>В наличии</th><th></th></tr>
   ${list.map(p => { const f = 'pf' + p.id; return html`<tr>
-    <td><input form="${f}" name="brand" value="${p.brand}" required></td><td><input form="${f}" name="name" value="${p.name}" required></td>
+    <td><input form="${f}" name="brand" value="${p.brand}" required>${p.external_id ? html`<br><span class="muted small" title="Обновляется из выгрузки">из выгрузки · ${p.sku || p.external_id}</span>` : ''}</td><td><input form="${f}" name="name" value="${p.name}" required></td>
     <td><input form="${f}" name="pack" value="${p.pack || ''}"></td><td><input form="${f}" name="price" type="number" min="1" value="${p.price}" required></td>
     <td><input form="${f}" name="sort" type="number" value="${p.sort}" class="short"></td>
     <td><input form="${f}" type="checkbox" name="active" ${p.active ? 'checked' : ''}></td>

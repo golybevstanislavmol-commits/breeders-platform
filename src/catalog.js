@@ -2,7 +2,9 @@
 // поэтому подойдёт и для товаров из будущей XML-выгрузки.
 
 const PETS = { dog: 'Собаки', cat: 'Кошки' };
-const CATEGORIES = { dry: 'Сухой корм', wet: 'Влажный корм', treats: 'Лакомства', other: 'Другое' };
+const CATEGORIES = {
+  dry: 'Сухой корм', wet: 'Влажный корм', treats: 'Лакомства', litter: 'Наполнители', supplements: 'Витамины и добавки', other: 'Другое',
+};
 
 const feature = (p, name) => {
   const f = (p.features || []).find(([n]) => n === name);

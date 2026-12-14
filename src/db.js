@@ -321,6 +321,13 @@ WHERE NOT EXISTS (SELECT 1 FROM loyalty_tiers);
 -- Уровень, закреплённый вручную (иначе считается автоматически).
 ALTER TABLE users ADD COLUMN IF NOT EXISTS tier_id INTEGER REFERENCES loyalty_tiers(id) ON DELETE SET NULL;
 
+-- Настройки, которые меняются из админки (например, ссылка на выгрузку каталога).
+CREATE TABLE IF NOT EXISTS settings (
+  key TEXT PRIMARY KEY,
+  value TEXT,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
 -- Акции: для всех, для выбранных уровней или персонально одному участнику.
 CREATE TABLE IF NOT EXISTS promotions (
   id SERIAL PRIMARY KEY,
@@ -357,7 +364,10 @@ async function seedTestCatalog() {
 
 async function migrate() {
   await pool.query(SCHEMA);
-  await seedTestCatalog();
+  // Тестовый каталог — только пока не подключена настоящая выгрузка.
+  const { rows } = await pool.query("SELECT value FROM settings WHERE key='feed_url'");
+  const feed = rows[0] ? rows[0].value : process.env.CATALOG_FEED_URL;
+  if (!feed) await seedTestCatalog();
 }
 
 module.exports = { pool, migrate };

@@ -870,3 +870,6 @@ details.panel[open] > summary { margin-bottom:12px; }
   .tiers-t td { padding:2px 0 !important; border:0 !important; text-align:left !important; }
   .tiers-t td.r::before { content:attr(data-label) ': '; color:var(--muted); font-size:14px; }
 }
+.feed-panel { margin-bottom:20px; max-width:900px; }
+.feed-ok { color:var(--green); font-weight:600; font-size:15px; margin:0; }
+.feed-err { color:var(--warn); font-weight:600; font-size:15px; margin:0; }

@@ -13,6 +13,7 @@ const { raw } = require('./html');
 const S = require('./shopViews');
 const C = require('./catalog');
 const A = require('./adminViews');
+const FEED = require('./feed');
 const { notifyManagers } = require('./notify');
 const TGA = require('./tgapp');
 
@@ -636,7 +637,18 @@ app.post('/admin/users/:id/transfer-site', admin, wrap(async (req, res) => {
 
 app.get('/admin/products', admin, wrap(async (req, res) => {
   const list = (await pool.query('SELECT * FROM products ORDER BY sort, id')).rows;
-  adminPage(req, res, 'Каталог', A.products({ list, counts: await counts() }));
+  adminPage(req, res, 'Каталог', A.products({ list, counts: await counts(), feed: await FEED.feedStatus() }));
+}));
+// Выгрузка каталога: сохранить ссылку и/или загрузить сейчас.
+app.post('/admin/products/feed', admin, wrap(async (req, res) => {
+  const url = String(req.body.feed_url || '').trim().slice(0, 1000);
+  if (url && !FEED.validUrl(url)) { flash(req, 'error', 'Ссылка должна начинаться с http:// или https://'); return res.redirect('/admin/products'); }
+  if (url !== await FEED.feedUrl()) await FEED.setFeedUrl(url);
+  if (!url) { flash(req, 'ok', 'Выгрузка отключена: каталог больше не обновляется автоматически'); return res.redirect('/admin/products'); }
+  const r = await FEED.importFeed({ url });
+  if (r.ok) flash(req, 'ok', `Каталог обновлён: ${r.total} товаров в выгрузке, новых ${r.added}, обновлено ${r.updated}${r.hidden ? `, снято с наличия ${r.hidden}` : ''}`);
+  else flash(req, 'error', `Не удалось загрузить выгрузку: ${r.error}`);
+  res.redirect('/admin/products');
 }));
 function productFields(b) {
   return [clean(b.brand, 60), clean(b.name, 200), clean(b.pack, 60), toInt(b.price), toInt(b.sort) || 0, !!b.active, !!b.in_stock];
@@ -703,5 +715,6 @@ async function ensureAdmin() {
   await ensureAdmin();
   const port = process.env.PORT || 3000;
   app.listen(port, () => console.log(`Listening on ${port}`));
+  FEED.startFeedSchedule();
   require('./telegram').start().catch(e => console.error('telegram start', e.message));
 })().catch((e) => { console.error(e); process.exit(1); });

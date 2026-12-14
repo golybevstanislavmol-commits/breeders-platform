@@ -102,6 +102,10 @@ ALTER TABLE products ADD COLUMN IF NOT EXISTS features JSONB NOT NULL DEFAULT '[
 ALTER TABLE products ADD COLUMN IF NOT EXISTS images JSONB NOT NULL DEFAULT '[]';
 ALTER TABLE products ADD COLUMN IF NOT EXISTS pet TEXT;
 ALTER TABLE products ADD COLUMN IF NOT EXISTS category TEXT;
+-- Из выгрузки: остаток на складе (NULL — неизвестен, не ограничиваем), вес с упаковкой, штрихкод.
+ALTER TABLE products ADD COLUMN IF NOT EXISTS stock INTEGER;
+ALTER TABLE products ADD COLUMN IF NOT EXISTS weight NUMERIC(10,3);
+ALTER TABLE products ADD COLUMN IF NOT EXISTS barcode TEXT;
 
 CREATE TABLE IF NOT EXISTS cart_items (
   user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,

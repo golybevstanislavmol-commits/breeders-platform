@@ -141,7 +141,7 @@ function products({ list, counts, feed }) {
   ${feed ? feedPanel(feed) : ''}
   <div class="scroll"><table class="t"><tr><th>Бренд</th><th>Название</th><th>Фасовка</th><th>Цена, ₽</th><th>Порядок</th><th>Активен</th><th>В наличии</th><th></th></tr>
   ${list.map(p => { const f = 'pf' + p.id; return html`<tr>
-    <td><input form="${f}" name="brand" value="${p.brand}" required>${p.external_id ? html`<br><span class="muted small" title="Обновляется из выгрузки">из выгрузки · ${p.sku || p.external_id}</span>` : ''}</td><td><input form="${f}" name="name" value="${p.name}" required></td>
+    <td><input form="${f}" name="brand" value="${p.brand}" required>${p.external_id ? html`<br><span class="muted small" title="Обновляется из выгрузки">из выгрузки · ${p.sku || p.external_id}${p.stock != null ? ` · остаток ${p.stock}` : ''}</span>` : ''}</td><td><input form="${f}" name="name" value="${p.name}" required></td>
     <td><input form="${f}" name="pack" value="${p.pack || ''}"></td><td><input form="${f}" name="price" type="number" min="1" value="${p.price}" required></td>
     <td><input form="${f}" name="sort" type="number" value="${p.sort}" class="short"></td>
     <td><input form="${f}" type="checkbox" name="active" ${p.active ? 'checked' : ''}></td>

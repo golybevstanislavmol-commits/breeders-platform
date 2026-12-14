@@ -289,23 +289,29 @@ app.get('/app/product/:id', auth, wrap(async (req, res) => {
 // Добавить в корзину (qty прибавляется) или задать количество (set=1). Отвечает JSON на fetch-запрос.
 app.post('/app/cart', auth, wrap(async (req, res) => {
   const pid = toInt(req.body.product_id);
-  const qty = Math.min(Math.max(toInt(req.body.qty) || 0, 0), 999);
-  const ok = pid && (await pool.query('SELECT 1 FROM products WHERE id=$1 AND active AND in_stock', [pid])).rowCount;
+  const prod = pid && (await pool.query('SELECT stock FROM products WHERE id=$1 AND active AND in_stock', [pid])).rows[0];
+  const ok = !!prod;
+  const max = Math.min(999, prod && prod.stock != null ? prod.stock : 999); // не больше остатка на складе
+  const qty = Math.min(Math.max(toInt(req.body.qty) || 0, 0), max);
+  let capped = (toInt(req.body.qty) || 0) > max;
   if (ok) {
     if (req.body.set) {
       if (qty) await pool.query(`INSERT INTO cart_items (user_id, product_id, qty) VALUES ($1,$2,$3)
         ON CONFLICT (user_id, product_id) DO UPDATE SET qty=EXCLUDED.qty`, [req.user.id, pid, qty]);
       else await pool.query('DELETE FROM cart_items WHERE user_id=$1 AND product_id=$2', [req.user.id, pid]);
     } else if (qty) {
-      await pool.query(`INSERT INTO cart_items (user_id, product_id, qty) VALUES ($1,$2,$3)
-        ON CONFLICT (user_id, product_id) DO UPDATE SET qty=LEAST(cart_items.qty + EXCLUDED.qty, 999)`, [req.user.id, pid, qty]);
+      const r = await pool.query(`INSERT INTO cart_items (user_id, product_id, qty) VALUES ($1,$2,$3)
+        ON CONFLICT (user_id, product_id) DO UPDATE SET qty=LEAST(cart_items.qty + EXCLUDED.qty, $4)
+        RETURNING qty, (xmax <> 0) AS upd`, [req.user.id, pid, qty, max]);
+      if (r.rows[0] && r.rows[0].qty >= max && r.rows[0].upd) capped = true;
     }
   }
   if (req.get('Accept') === 'application/json') {
     const c = await cartMap(req.user.id);
-    return res.json({ ok: !!ok, qty: c.get(pid) || 0, count: [...c.values()].reduce((a, b) => a + b, 0) });
+    return res.json({ ok: !!ok, qty: c.get(pid) || 0, max, capped, count: [...c.values()].reduce((a, b) => a + b, 0) });
   }
   if (!ok) flash(req, 'error', 'Товар недоступен');
+  else if (capped) flash(req, 'error', `На складе только ${max} шт. — больше добавить нельзя`);
   let back = '/app/cart';
   try { const u = new URL(req.get('Referer')); if (u.host === req.get('host')) back = u.pathname + u.search; } catch { /* нет Referer */ }
   res.redirect(back);
@@ -333,6 +339,13 @@ app.post('/app/order', auth, wrap(async (req, res) => {
   const address = clean(req.body.address, 500);
   if (!items.length) { flash(req, 'error', 'Корзина пуста'); return res.redirect('/app/cart'); }
   if (!address) { flash(req, 'error', 'Укажите адрес доставки'); return res.redirect('/app/cart'); }
+  // Остатки могли измениться после обновления выгрузки — не даём заказать больше, чем есть.
+  const short = cart.filter(p => p.stock != null && p.qty > p.stock);
+  if (short.length) {
+    for (const p of short) await pool.query('UPDATE cart_items SET qty=$3 WHERE user_id=$1 AND product_id=$2', [req.user.id, p.id, Math.max(p.stock, 1)]);
+    flash(req, 'error', `Остатки изменились: ${short.map(p => `${p.brand} ${p.name} — ${p.stock} шт.`).join('; ')}. Мы поправили количество, проверьте корзину.`);
+    return res.redirect('/app/cart');
+  }
   const total = items.reduce((s, i) => s + i.qty * i.price, 0);
 
   const order = await inTx(async (db) => {

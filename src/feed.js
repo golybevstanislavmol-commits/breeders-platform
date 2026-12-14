@@ -87,6 +87,9 @@ function parseFeed(xml) {
       image: pictures[0] ? pictures[0].replace(/\.970\.(jpe?g|png|webp)$/i, '.400.$1') : null,
       images: pictures, description: htmlToText(text(o.description)), features,
       in_stock: String(o.available) !== 'false' && (count === null || count > 0),
+      stock: Number.isFinite(count) ? Math.max(0, Math.floor(count)) : null,
+      weight: Number(text(o.weight)) > 0 ? Number(text(o.weight)) : null,
+      barcode: list(o.barcode).map(text).filter(Boolean).join(', ') || null,
     };
     item.pet = PET_BY_TEXT(path[path.length - 1] || '') || PET_BY_TEXT(feats.get('Животное') || '') || PET_BY_TEXT(item.name);
     item.category = (LEAF_CATEGORY.find(([re]) => re.test(leaf)) || [])[1] || categoryOf(item);
@@ -158,20 +161,20 @@ async function applyItems(items) {
       let id = byExt.get(p.external_id);
       if (!id && p.sku && bySku.has(p.sku) && !seen.has(bySku.get(p.sku))) id = bySku.get(p.sku);
       const vals = [p.external_id, p.sku, p.brand, p.name, p.pack, p.price, p.url, p.image, p.description,
-        JSON.stringify(p.features), JSON.stringify(p.images), p.pet, p.category, p.in_stock];
+        JSON.stringify(p.features), JSON.stringify(p.images), p.pet, p.category, p.in_stock, p.stock, p.weight, p.barcode];
       if (id) {
         await client.query(`UPDATE products SET external_id=$2, sku=$3, brand=$4, name=$5, pack=$6, price=$7, url=$8, image=$9,
-          description=$10, features=$11, images=$12, pet=$13, category=$14, in_stock=$15 WHERE id=$1`, [id, ...vals]);
+          description=$10, features=$11, images=$12, pet=$13, category=$14, in_stock=$15, stock=$16, weight=$17, barcode=$18 WHERE id=$1`, [id, ...vals]);
         updated++;
       } else {
-        id = (await client.query(`INSERT INTO products (external_id, sku, brand, name, pack, price, url, image, description, features, images, pet, category, in_stock, sort)
-          VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15) RETURNING id`, [...vals, sort])).rows[0].id;
+        id = (await client.query(`INSERT INTO products (external_id, sku, brand, name, pack, price, url, image, description, features, images, pet, category, in_stock, stock, weight, barcode, sort)
+          VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18) RETURNING id`, [...vals, sort])).rows[0].id;
         added++;
       }
       seen.add(id); sort++;
     }
     // Пропавшие из выгрузки — нет в наличии (не удаляем: на них ссылаются заказы).
-    const r = await client.query(`UPDATE products SET in_stock=false WHERE external_id IS NOT NULL AND in_stock AND NOT (id = ANY($1::int[]))`, [[...seen]]);
+    const r = await client.query(`UPDATE products SET in_stock=false, stock=0 WHERE external_id IS NOT NULL AND in_stock AND NOT (id = ANY($1::int[]))`, [[...seen]]);
     hidden = r.rowCount;
     await client.query('COMMIT');
   } catch (e) {

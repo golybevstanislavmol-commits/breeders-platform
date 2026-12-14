@@ -1,5 +1,5 @@
 // Магазин внутри клуба: каталог с поиском и фильтрами, карточка товара, корзина, история заказов.
-const { html, rub, pts, date } = require('./html');
+const { html, raw, rub, pts, date } = require('./html');
 const { RULES, maxRedeem, fmtPct } = require('./points');
 const { PETS, CATEGORIES, SORTS } = require('./catalog');
 const { badge, ORDER_STATUS, ICON, plural } = require('./views');
@@ -10,12 +10,14 @@ const NO_IMG = html`<span class="no-img">${ICON.cart}</span>`;
 const pic = (src, alt, cls = '') => (src ? html`<img src="${src}" alt="${alt}" loading="lazy" class="${cls}">` : NO_IMG);
 
 // Кнопка «В корзину» / счётчик. Работает и без JavaScript (обычная форма), а shop.js делает это без перезагрузки.
+const maxQty = (p) => Math.min(999, p.stock != null ? p.stock : 999);
 function buy(p, qty, big = false) {
-  return html`<form method="post" action="/app/cart" class="buy ${big ? 'big' : ''}" data-pid="${p.id}">
+  const max = maxQty(p);
+  return html`<form method="post" action="/app/cart" class="buy ${big ? 'big' : ''}" data-pid="${p.id}" data-max="${max}">
     <input type="hidden" name="product_id" value="${p.id}">
     ${qty ? html`<input type="hidden" name="set" value="1">
-      <div class="stepper"><button name="qty" value="${qty - 1}" aria-label="Меньше">−</button><span>${qty}</span><button name="qty" value="${qty + 1}" aria-label="Больше">+</button></div>`
-    : big ? html`<div class="qty-pick"><button type="button" data-d="-1" aria-label="Меньше">−</button><input name="qty" type="number" min="1" max="999" value="1" inputmode="numeric" aria-label="Количество"><button type="button" data-d="1" aria-label="Больше">+</button></div>
+      <div class="stepper"><button name="qty" value="${qty - 1}" aria-label="Меньше">−</button><span>${qty}</span><button name="qty" value="${qty + 1}" aria-label="Больше" ${qty >= max ? raw('disabled title="Больше нет на складе"') : ''}>+</button></div>`
+    : big ? html`<div class="qty-pick"><button type="button" data-d="-1" aria-label="Меньше">−</button><input name="qty" type="number" min="1" max="${max}" value="1" inputmode="numeric" aria-label="Количество"><button type="button" data-d="1" aria-label="Больше">+</button></div>
       <button class="btn-add">Добавить в корзину</button>`
     : html`<button name="qty" value="1" class="btn-add">В корзину</button>`}
   </form>`;
@@ -114,11 +116,23 @@ function descriptionHtml(text) {
 }
 
 const HIDDEN_FEATURES = ['GTIN'];
+// Длинные характеристики показываем отдельными блоками — когда они появятся в выгрузке.
+const SECTIONS = [
+  [/состав|ингредиент/i, 'Состав'],
+  [/анализ|пищевая ценность|питательн|энергетическ/i, 'Пищевая ценность'],
+  [/кормлени|норм[аы] /i, 'Рекомендации по кормлению'],
+];
+const sectionOf = ([n, v]) => { const s = SECTIONS.find(([re]) => re.test(n)); return s ? s[1] : (String(v).length > 160 ? n : null); };
+const stockText = (p) => p.stock == null ? null : p.stock <= 10 ? `Осталось ${p.stock} шт.` : `В наличии ${pts(p.stock)} шт.`;
+const kg = (w) => `${String(Number(w)).replace('.', ',')} кг`;
 
 function productPage({ p, facets, related, cart }) {
   const imgs = (p.images && p.images.length ? p.images : [p.image]).filter(Boolean);
   const qty = cart.get(p.id) || 0;
-  const feats = (p.features || []).filter(([n]) => !HIDDEN_FEATURES.includes(n));
+  const all = (p.features || []).filter(([n]) => !HIDDEN_FEATURES.includes(n));
+  const sections = all.filter(sectionOf).map(f => [sectionOf(f), f[1]]);
+  const feats = [...all.filter(f => !sectionOf(f)),
+    ...(p.weight ? [['Вес с упаковкой', kg(p.weight)]] : []), ...(p.barcode ? [['Штрихкод', p.barcode]] : [])];
   return html`
   <nav class="crumbs"><a href="/app/shop">Магазин</a>
     ${facets.pet ? html`<span>/</span><a href="/app/shop?pet=${facets.pet}">${PETS[facets.pet]}</a>` : ''}
@@ -136,6 +150,7 @@ function productPage({ p, facets, related, cart }) {
       ${p.pack ? html`<div class="p-pack"><span>Фасовка</span><b>${p.pack}</b></div>` : ''}
       <div class="p-buy">
         <div class="p-price">${rub(p.price)}</div>
+        ${stockText(p) ? html`<div class="p-stock ${p.stock <= 10 ? 'low' : ''}">${stockText(p)}</div>` : ''}
         ${buy(p, qty, true)}
         <a href="/app/cart" class="to-cart ${qty ? '' : 'hide'}">Перейти в корзину →</a>
       </div>
@@ -147,6 +162,7 @@ function productPage({ p, facets, related, cart }) {
   </div>
   <div class="p-details">
     ${p.description ? html`<section class="panel"><h2 class="h3">Описание</h2><div class="p-desc">${descriptionHtml(p.description)}</div></section>` : ''}
+    ${sections.map(([t, v]) => html`<section class="panel"><h2 class="h3">${t}</h2><div class="p-desc">${descriptionHtml(v)}</div></section>`)}
     ${feats.length ? html`<section class="panel"><h2 class="h3">Характеристики</h2>
       <dl class="feats">${feats.map(([n, v]) => html`<div><dt>${n}</dt><dd>${v}</dd></div>`)}</dl></section>` : ''}
   </div>

@@ -873,3 +873,7 @@ details.panel[open] > summary { margin-bottom:12px; }
 .feed-panel { margin-bottom:20px; max-width:900px; }
 .feed-ok { color:var(--green); font-weight:600; font-size:15px; margin:0; }
 .feed-err { color:var(--warn); font-weight:600; font-size:15px; margin:0; }
+.p-stock { font-size:15px; font-weight:600; color:var(--green); }
+.p-stock.low { color:var(--warn); }
+.buy-note { font-size:13px; font-weight:600; color:var(--warn); margin-top:6px; }
+.stepper button:disabled { opacity:.35; cursor:not-allowed; }

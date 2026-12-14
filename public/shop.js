@@ -8,10 +8,10 @@
 
   function renderBuy(form, qty) {
     var big = form.classList.contains('big');
-    var pid = form.dataset.pid;
+    var pid = form.dataset.pid, max = +(form.dataset.max || 999);
     form.innerHTML = '<input type="hidden" name="product_id" value="' + pid + '">' + (qty
-      ? '<input type="hidden" name="set" value="1"><div class="stepper"><button name="qty" value="' + (qty - 1) + '" aria-label="Меньше">−</button><span>' + qty + '</span><button name="qty" value="' + (qty + 1) + '" aria-label="Больше">+</button></div>'
-      : big ? '<div class="qty-pick"><button type="button" data-d="-1" aria-label="Меньше">−</button><input name="qty" type="number" min="1" max="999" value="1" inputmode="numeric" aria-label="Количество"><button type="button" data-d="1" aria-label="Больше">+</button></div><button class="btn-add">Добавить в корзину</button>'
+      ? '<input type="hidden" name="set" value="1"><div class="stepper"><button name="qty" value="' + (qty - 1) + '" aria-label="Меньше">−</button><span>' + qty + '</span><button name="qty" value="' + (qty + 1) + '" aria-label="Больше"' + (qty >= max ? ' disabled title="Больше нет на складе"' : '') + '>+</button></div>'
+      : big ? '<div class="qty-pick"><button type="button" data-d="-1" aria-label="Меньше">−</button><input name="qty" type="number" min="1" max="' + max + '" value="1" inputmode="numeric" aria-label="Количество"><button type="button" data-d="1" aria-label="Больше">+</button></div><button class="btn-add">Добавить в корзину</button>'
       : '<button name="qty" value="1" class="btn-add">В корзину</button>');
   }
 
@@ -55,6 +55,10 @@
       .then(function (j) {
         // одинаковые кнопки одного товара на странице (карточка и «похожие») обновляем вместе
         document.querySelectorAll('form.buy[data-pid="' + pid + '"]').forEach(function (f) { renderBuy(f, j.qty); });
+        if (j.capped) { // больше, чем есть на складе
+          var n = document.createElement('div'); n.className = 'buy-note'; n.textContent = 'На складе только ' + j.max + ' шт.';
+          form.after(n); setTimeout(function () { n.remove(); }, 3500);
+        }
         setCount(j.count);
         var to = document.querySelector('.to-cart');
         if (to) to.classList.toggle('hide', !j.qty);
@@ -69,7 +73,7 @@
     var b = e.target.closest('.qty-pick button');
     if (!b) return;
     var i = b.parentNode.querySelector('input');
-    i.value = Math.min(999, Math.max(1, (parseInt(i.value, 10) || 1) + +b.dataset.d));
+    i.value = Math.min(+i.max || 999, Math.max(1, (parseInt(i.value, 10) || 1) + +b.dataset.d));
   });
 
   // Фильтры: применяем сразу при изменении.

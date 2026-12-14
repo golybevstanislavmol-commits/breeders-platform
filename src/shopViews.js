@@ -25,10 +25,8 @@ function buy(p, qty, big = false) {
 }
 
 function card(p, cart) {
-  const f = p.facets || {};
   return html`<article class="pcard ${p.in_stock === false ? 'out' : ''}">
-    <a href="${productUrl(p)}" class="pcard-img">${pic(p.image, title(p))}
-      ${f.pet ? html`<span class="tag">${PETS[f.pet]}</span>` : ''}</a>
+    <a href="${productUrl(p)}" class="pcard-img">${pic(p.image, title(p))}</a>
     <div class="pcard-body">
       <a href="${productUrl(p)}" class="pcard-name">${title(p)}</a>
       <div class="pcard-meta">${p.pack ? html`<span class="pack">${p.pack}</span>` : ''}${p.sku ? html`<span>Арт. ${p.sku}</span>` : ''}</div>
@@ -147,7 +145,7 @@ function productPage({ p, facets, related, cart }) {
     </div>
     <div class="p-info">
       <h1 class="p-title">${title(p)}</h1>
-      <div class="p-meta">${p.sku ? html`<span>Артикул ${p.sku}</span>` : ''}${facets.pet ? html`<span class="tag static">${PETS[facets.pet]}</span>` : ''}</div>
+      <div class="p-meta">${p.sku ? html`<span>Артикул ${p.sku}</span>` : ''}</div>
       ${p.pack ? html`<div class="p-pack"><span>Фасовка</span><b>${p.pack}</b></div>` : ''}
       <div class="p-buy">
         <div class="p-price">${rub(p.price)}</div>

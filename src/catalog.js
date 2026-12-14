@@ -92,7 +92,8 @@ function filterProducts(all, f) {
     expensive: (a, b) => b.price - a.price,
     name: (a, b) => a.name.localeCompare(b.name, 'ru'),
   };
-  list.sort(by[f.sort] || by.popular);
+  const sorter = by[f.sort] || by.popular;
+  list.sort((a, b) => (b.in_stock === false ? 0 : 1) - (a.in_stock === false ? 0 : 1) || sorter(a, b)); // нет в наличии — в конце
   return { list, facets };
 }
 

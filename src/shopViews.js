@@ -13,6 +13,7 @@ const pic = (src, alt, cls = '') => (src ? html`<img src="${src}" alt="${alt}" l
 const maxQty = (p) => Math.min(999, p.stock != null ? p.stock : 999);
 function buy(p, qty, big = false) {
   const max = maxQty(p);
+  if (p.in_stock === false) return html`<span class="no-stock ${big ? 'big' : ''}">Нет в наличии</span>`;
   return html`<form method="post" action="/app/cart" class="buy ${big ? 'big' : ''}" data-pid="${p.id}" data-max="${max}">
     <input type="hidden" name="product_id" value="${p.id}">
     ${qty ? html`<input type="hidden" name="set" value="1">
@@ -25,7 +26,7 @@ function buy(p, qty, big = false) {
 
 function card(p, cart) {
   const f = p.facets || {};
-  return html`<article class="pcard">
+  return html`<article class="pcard ${p.in_stock === false ? 'out' : ''}">
     <a href="${productUrl(p)}" class="pcard-img">${pic(p.image, title(p))}
       ${f.pet ? html`<span class="tag">${PETS[f.pet]}</span>` : ''}</a>
     <div class="pcard-body">
@@ -91,7 +92,7 @@ function shopPage({ list, facets, f, cart }) {
     </details>
     <section class="shop-main">
       <div class="toolbar">
-        <span class="found">${list.length} ${plural(list.length, 'товар', 'товара', 'товаров')}</span>
+        <span class="found">${list.length} ${plural(list.length, 'товар', 'товара', 'товаров')}${list.some(p => p.in_stock === false) ? html`<span class="muted"> · нет в наличии: ${list.filter(p => p.in_stock === false).length}</span>` : ''}</span>
         <div class="chips">${chips.map(([k, v, label]) => html`<a class="chip-x" href="${queryWithout(f, k, v)}">${label} <span aria-label="убрать">×</span></a>`)}</div>
         <label class="sort">Сортировка
           <select name="sort" form="ff">${Object.entries(SORTS).map(([k, v]) => html`<option value="${k}" ${f.sort === k ? 'selected' : ''}>${v}</option>`)}</select>
@@ -138,7 +139,7 @@ function productPage({ p, facets, related, cart }) {
     ${facets.pet ? html`<span>/</span><a href="/app/shop?pet=${facets.pet}">${PETS[facets.pet]}</a>` : ''}
     ${facets.category ? html`<span>/</span><a href="/app/shop?${facets.pet ? `pet=${facets.pet}&` : ''}category=${facets.category}">${CATEGORIES[facets.category]}</a>` : ''}
   </nav>
-  <div class="product">
+  <div class="product ${p.in_stock === false ? 'out' : ''}">
     <div class="gallery">
       <div class="g-main">${pic(imgs[0], title(p), 'g-big')}</div>
       ${imgs.length > 1 ? html`<div class="g-thumbs">${imgs.map((src, i) => html`
@@ -150,7 +151,7 @@ function productPage({ p, facets, related, cart }) {
       ${p.pack ? html`<div class="p-pack"><span>Фасовка</span><b>${p.pack}</b></div>` : ''}
       <div class="p-buy">
         <div class="p-price">${rub(p.price)}</div>
-        ${stockText(p) ? html`<div class="p-stock ${p.stock <= 10 ? 'low' : ''}">${stockText(p)}</div>` : ''}
+        ${p.in_stock !== false && stockText(p) ? html`<div class="p-stock ${p.stock <= 10 ? 'low' : ''}">${stockText(p)}</div>` : ''}
         ${buy(p, qty, true)}
         <a href="/app/cart" class="to-cart ${qty ? '' : 'hide'}">Перейти в корзину →</a>
       </div>

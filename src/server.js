@@ -258,14 +258,15 @@ const SOLD_SQL = `SELECT (i->>'product_id')::int AS id, sum((i->>'qty')::int)::i
 
 async function shopProducts() {
   const [products, sold] = await Promise.all([
-    pool.query('SELECT * FROM products WHERE active AND in_stock ORDER BY sort, id'),
+    pool.query('SELECT * FROM products WHERE active ORDER BY sort, id'), // закончившиеся тоже показываем — в конце, затемнёнными
     pool.query(SOLD_SQL),
   ]);
   const n = new Map(sold.rows.map(r => [r.id, r.n]));
   return products.rows.map(p => ({ ...p, sold: n.get(p.id) || 0 }));
 }
 async function cartMap(userId) {
-  const { rows } = await pool.query('SELECT product_id, qty FROM cart_items WHERE user_id=$1', [userId]);
+  const { rows } = await pool.query(`SELECT c.product_id, c.qty FROM cart_items c JOIN products p ON p.id=c.product_id
+    WHERE c.user_id=$1 AND p.active AND p.in_stock`, [userId]); // в счётчике — только то, что можно заказать
   return new Map(rows.map(r => [r.product_id, r.qty]));
 }
 
@@ -281,7 +282,7 @@ app.get('/app/product/:id', auth, wrap(async (req, res) => {
   if (!p) return res.status(404).send(String(V.layout({ title: 'Товар не найден', user: req.user,
     body: S.notFound(), path: '/app/shop' })));
   const fp = C.facetsOf(p);
-  const related = all.filter(x => x.id !== p.id && C.facetsOf(x).pet === fp.pet)
+  const related = all.filter(x => x.id !== p.id && x.in_stock && C.facetsOf(x).pet === fp.pet)
     .sort((a, b) => (C.facetsOf(b).category === fp.category) - (C.facetsOf(a).category === fp.category) || b.sold - a.sold)
     .slice(0, 4);
   page(req, res, `${p.brand} ${p.name}`, S.productPage({ p, facets: fp, related, cart: await cartMap(req.user.id) }), { wide: true });

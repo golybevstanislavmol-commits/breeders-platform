@@ -877,3 +877,11 @@ details.panel[open] > summary { margin-bottom:12px; }
 .p-stock.low { color:var(--warn); }
 .buy-note { font-size:13px; font-weight:600; color:var(--warn); margin-top:6px; }
 .stepper button:disabled { opacity:.35; cursor:not-allowed; }
+/* Нет в наличии: в конце списка, затемнённые */
+.pcard.out { background:#F4F6F8; }
+.pcard.out .pcard-img, .pcard.out .pcard-name, .pcard.out .price { opacity:.5; }
+.pcard.out .pcard-img img { filter:grayscale(1); }
+.pcard.out:hover { box-shadow:none; transform:none; }
+.no-stock { display:inline-flex; align-items:center; font-size:13px; font-weight:700; color:var(--muted); background:#E6EBEF; border-radius:99px; padding:7px 14px; white-space:nowrap; }
+.no-stock.big { font-size:16px; padding:12px 22px; }
+.product.out .gallery { opacity:.55; filter:grayscale(1); } .product.out .p-price { opacity:.5; }

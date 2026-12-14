@@ -1,6 +1,6 @@
 // Магазин внутри клуба: каталог с поиском и фильтрами, карточка товара, корзина, история заказов.
 const { html, rub, pts, date } = require('./html');
-const { RULES } = require('./points');
+const { RULES, maxRedeem, fmtPct } = require('./points');
 const { PETS, CATEGORIES, SORTS } = require('./catalog');
 const { badge, ORDER_STATUS, ICON, plural } = require('./views');
 
@@ -140,8 +140,8 @@ function productPage({ p, facets, related, cart }) {
         <a href="/app/cart" class="to-cart ${qty ? '' : 'hide'}">Перейти в корзину →</a>
       </div>
       <ul class="p-perks">
-        <li>${ICON.gift}<span>Вернём ${RULES.firstOrderPercent}% баллами с первого заказа и ${RULES.nextOrderPercent}% — со следующих</span></li>
-        <li>${ICON.cart}<span>Оплачивайте баллами до 100% заказа: 1 балл = 1 ₽</span></li>
+        <li>${ICON.gift}<span>Вернём ${RULES.firstOrderPercent}% баллами с первого заказа, дальше — по вашему уровню в клубе</span></li>
+        <li>${ICON.cart}<span>Оплачивайте баллами часть заказа: 1 балл = 1 ₽, доля растёт с уровнем</span></li>
       </ul>
     </div>
   </div>
@@ -153,7 +153,7 @@ function productPage({ p, facets, related, cart }) {
   ${related.length ? html`<h2 class="h2 rel-title">Похожие товары</h2><div class="pgrid four">${related.map(r => card({ ...r, facets: require('./catalog').facetsOf(r) }, cart))}</div>` : ''}`;
 }
 
-function cartPage({ items, balance, user }) {
+function cartPage({ items, balance, user, tier }) {
   if (!items.length) {
     return html`<h1 class="h1">Корзина</h1>
     <div class="empty"><b>В корзине пока пусто</b><p>Загляните в магазин — там корм, консервы и лакомства по специальным ценам.</p>
@@ -161,7 +161,7 @@ function cartPage({ items, balance, user }) {
   }
   const total = items.reduce((s, i) => s + i.qty * i.price, 0);
   const count = items.reduce((s, i) => s + i.qty, 0);
-  const maxPts = Math.min(balance, total);
+  const maxPts = Math.min(balance, maxRedeem(total, tier));
   return html`<h1 class="h1">Корзина</h1>
   <div class="cart">
     <div class="cart-list panel">
@@ -175,10 +175,10 @@ function cartPage({ items, balance, user }) {
           <button name="qty" value="0" class="link" aria-label="Удалить">Удалить</button></form>
       </div>`)}
     </div>
-    <form method="post" action="/app/order" class="cart-sum panel form" id="checkout" data-total="${total}" data-balance="${balance}">
+    <form method="post" action="/app/order" class="cart-sum panel form" id="checkout" data-total="${total}" data-balance="${balance}" data-redeem="${tier.max_redeem_pct}">
       <h2 class="h3">Оформление</h2>
       <div class="sum-line"><span>Товары, <span id="itemsCount">${count}</span> шт.</span><b id="itemsTotal">${rub(total)}</b></div>
-      <label>Списать баллы <span class="muted">· на балансе ${pts(balance)}</span>
+      <label>Списать баллы <span class="muted">· на балансе ${pts(balance)} · уровень «${tier.name}»: до ${tier.max_redeem_pct}% заказа</span>
         <div class="pts-row"><input type="number" name="points" inputmode="numeric" min="0" max="${maxPts}" value="0" id="pointsInput">
           <button type="button" class="btn small ghost ${maxPts ? '' : 'hide'}" id="allPts">Все <span>${pts(maxPts)}</span></button></div></label>
       <div class="sum-line total"><span>К оплате</span><b id="pay">${rub(total)}</b></div>
@@ -186,7 +186,7 @@ function cartPage({ items, balance, user }) {
       <label>Комментарий<textarea name="comment" rows="2" placeholder="Удобное время, наборы «Мой малыш» и т. п."></textarea></label>
       <button class="btn-cta">Оформить заказ</button>
       <p class="muted small">Менеджер подтвердит состав, доставку и сумму. Баллы резервируются сразу и вернутся, если заказ отменят.
-        После доставки начислим ${RULES.firstOrderPercent}% (первый заказ) или ${RULES.nextOrderPercent}% баллами.</p>
+        После доставки начислим ${fmtPct(tier.order_pct)}% баллами по вашему уровню (первый заказ — не меньше ${RULES.firstOrderPercent}%).</p>
     </form>
   </div>`;
 }

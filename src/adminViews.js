@@ -1,10 +1,10 @@
-const { html, rub, pts, date, dateTime } = require('./html');
-const { badge, ORDER_STATUS, REVIEW_STATUS, LITTER_STATUS, netLabel } = require('./views');
-const { REASON_LABELS } = require('./points');
+const { html, raw, rub, pts, date, dateTime } = require('./html');
+const { badge, ORDER_STATUS, REVIEW_STATUS, LITTER_STATUS, netLabel, tierNeeds } = require('./views');
+const { REASON_LABELS, TURNOVER_MONTHS, fmtPct, RULES } = require('./points');
 
 const tabs = (active, counts) => html`<div class="tabs">
   ${[['orders', 'Заказы', counts.orders], ['reviews', 'Отзывы', counts.reviews], ['litters', 'Помёты', counts.litters],
-     ['users', 'Пользователи'], ['products', 'Каталог'], ['export', 'Выгрузка']]
+     ['users', 'Пользователи'], ['loyalty', 'Лояльность'], ['products', 'Каталог'], ['export', 'Выгрузка']]
     .map(([k, l, c]) => html`<a href="/admin/${k}" class="${k === active ? 'on' : ''}">${l}${c ? html` <span class="cnt">${c}</span>` : ''}</a>`)}
 </div>`;
 
@@ -87,7 +87,7 @@ function users({ list, counts, q }) {
   </table></div>`;
 }
 
-function user({ u, balance, history, counts, sites = [] }) {
+function user({ u, balance, history, counts, sites = [], loy }) {
   const soc = [['Telegram', u.social_tg], ['VK', u.social_vk], ['Instagram*', u.social_inst], ['Другое', u.social_other]].filter(s => s[1]);
   return html`${tabs('users', counts)}<h1>${u.name}</h1>
   <div class="grid2"><div>
@@ -103,6 +103,11 @@ function user({ u, balance, history, counts, sites = [] }) {
       </form></div>`)}
   </div><div>
     <div class="stat"><b>${pts(balance)}</b><span>баллов</span></div>
+    ${loy ? html`<div class="panel"><b>Уровень: ${loy.tier.name}</b> ${loy.manual ? html`<span class="muted">(закреплён вручную)</span>` : html`<span class="muted">(автоматически)</span>`}<br>
+      <span class="muted small">Заказов ${loy.stats.orders} · оборот за ${TURNOVER_MONTHS} мес. ${rub(loy.stats.turnover)} · приглашённых с заказом ${loy.stats.referrals} · профиль ${loy.stats.profile}%</span>
+      <form method="post" action="/admin/users/${u.id}/tier" class="mini">
+        <select name="tier_id"><option value="">Автоматически</option>${loy.tiers.map(t => html`<option value="${t.id}" ${u.tier_id === t.id ? 'selected' : ''}>${t.name}</option>`)}</select>
+        <button class="btn small">Закрепить</button></form></div>` : ''}
     <form method="post" action="/admin/users/${u.id}/points" class="form">
       <label>Начислить / списать (отрицательное число — списать)<input name="amount" type="number" required></label>
       <label>Комментарий*<input name="comment" required></label>
@@ -142,4 +147,58 @@ function exportPage({ counts }) {
   <li><a href="/admin/export/points.csv">Операции с баллами</a></li></ul>`;
 }
 
-module.exports = { orders, reviews, litters, users, user, products, exportPage };
+function loyalty({ tiers, promos, counts, tierCounts }) {
+  const fixed = new Map(tierCounts.map(r => [r.tier_id, r.n]));
+  const tierName = new Map(tiers.map(t => [t.id, t.name]));
+  const field = (form, t, name, label, attrs = '') => html`<label>${label}<input form="${form}" name="${name}" value="${t ? t[name] ?? '' : ''}" ${raw(attrs)}></label>`;
+  const tierForm = (t) => { const f = t ? 'tf' + t.id : 'tnew'; return html`<div class="panel tier-edit">
+    <form id="${f}" method="post" action="/admin/loyalty/tiers${t ? '/' + t.id : ''}"></form>
+    <div class="tier-grid">
+      ${field(f, t, 'name', 'Название*', 'required maxlength="60"')}
+      ${field(f, t, 'sort', 'Порядок (выше — лучше)', 'type="number"')}
+      ${field(f, t, 'min_orders', 'Мин. доставленных заказов', 'type="number" min="0"')}
+      ${field(f, t, 'min_turnover', `Мин. оборот за ${TURNOVER_MONTHS} мес., ₽`, 'type="number" min="0"')}
+      ${field(f, t, 'min_referrals', 'Мин. приглашённых с заказом', 'type="number" min="0"')}
+      ${field(f, t, 'min_profile', 'Мин. заполненность профиля, %', 'type="number" min="0" max="100"')}
+      ${field(f, t, 'order_pct', 'Начисление с заказа, %', 'inputmode="decimal"')}
+      ${field(f, t, 'max_redeem_pct', 'Оплата баллами, до % заказа', 'type="number" min="0" max="100"')}
+      <label class="wide">Что ещё даёт уровень (видят участники)<input form="${f}" name="perks" maxlength="300" value="${t ? t.perks || '' : ''}"></label>
+    </div>
+    <div class="btn-row">
+      <button form="${f}" class="btn small">${t ? 'Сохранить' : 'Добавить уровень'}</button>
+      ${t ? html`<button form="${f}" name="delete" value="1" class="btn small ghost" onclick="return confirm('Удалить уровень? Закреплённые за ним участники перейдут на автоматический расчёт.')">Удалить</button>
+        <span class="muted small">${tierNeeds(t)}${fixed.get(t.id) ? ` · закреплён вручную у ${fixed.get(t.id)}` : ''}</span>` : ''}
+    </div></div>`; };
+  const promoTarget = (p) => p.user_id ? html`Персонально: <a href="/admin/users/${p.user_id}">${p.user_name}</a>`
+    : p.tier_ids.length ? `Уровни: ${p.tier_ids.map(id => tierName.get(id) || '—').join(', ')}` : 'Все участники';
+  return html`${tabs('loyalty', counts)}<h1>Программа лояльности</h1>
+  <p class="muted">Уровень участника — самый высокий, все условия которого выполнены (условие 0 не учитывается).
+    Оборот — сумма доставленных заказов за ${TURNOVER_MONTHS} мес. Приглашённые считаются, только если у них есть доставленный заказ.
+    Первый заказ всегда даёт не меньше ${fmtPct(RULES.firstOrderPercent)}%. Уровень можно закрепить вручную на странице участника.</p>
+  <h2>Уровни</h2>
+  ${tiers.map(t => tierForm(t))}
+  <details class="panel"><summary><b>+ Новый уровень</b></summary>${tierForm(null)}</details>
+
+  <h2>Акции</h2>
+  <form method="post" action="/admin/loyalty/promos" class="panel form">
+    <h3 class="h3">Новая акция</h3>
+    <label>Заголовок*<input name="title" required maxlength="150" placeholder="−10% на корм для щенков"></label>
+    <label>Описание<textarea name="body" rows="2" maxlength="2000" placeholder="Условия, промокод, как воспользоваться"></textarea></label>
+    <fieldset class="tier-checks"><legend>Для уровней (ничего не выбрано — для всех)</legend>
+      ${tiers.map(t => html`<label class="check"><input type="checkbox" name="tier_ids" value="${t.id}"> ${t.name}</label>`)}</fieldset>
+    <label>Или персонально — телефон участника<input name="phone" placeholder="+7 900 000-00-00"></label>
+    <div class="two"><label>С<input type="date" name="starts_on"></label><label>По<input type="date" name="ends_on"></label></div>
+    <button class="btn small">Добавить акцию</button>
+  </form>
+  ${promos.length ? html`<div class="scroll"><table class="t cards"><tr><th>Акция</th><th>Для кого</th><th>Сроки</th><th>Статус</th><th></th></tr>
+  ${promos.map(p => html`<tr><td class="c-main"><b>${p.title}</b>${p.body ? html`<br><span class="muted">${p.body}</span>` : ''}</td>
+    <td data-label="Для кого">${promoTarget(p)}</td>
+    <td data-label="Сроки">${p.starts_on || p.ends_on ? `${p.starts_on ? 'с ' + date(p.starts_on) : ''} ${p.ends_on ? 'по ' + date(p.ends_on) : ''}` : 'бессрочно'}</td>
+    <td data-label="Статус">${p.active ? html`<span class="badge b-accepted">Активна</span>` : html`<span class="badge b-rejected">Выключена</span>`}</td>
+    <td><form method="post" action="/admin/loyalty/promos/${p.id}" class="btn-row">
+      <button class="btn small ghost">${p.active ? 'Выключить' : 'Включить'}</button>
+      <button name="delete" value="1" class="btn small ghost" onclick="return confirm('Удалить акцию?')">Удалить</button></form></td></tr>`)}
+  </table></div>` : html`<p class="muted">Акций пока нет.</p>`}`;
+}
+
+module.exports = { orders, reviews, litters, users, user, products, exportPage, loyalty };

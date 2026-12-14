@@ -99,7 +99,8 @@
   var co = document.getElementById('checkout');
   if (co) {
     var p = document.getElementById('pointsInput'), pay = document.getElementById('pay'), all = document.getElementById('allPts');
-    var maxPts = function () { return Math.min(+co.dataset.balance, +co.dataset.total); };
+    // доля заказа, которую можно оплатить баллами, зависит от уровня участника
+    var maxPts = function () { return Math.min(+co.dataset.balance, Math.floor(+co.dataset.total * (co.dataset.redeem == null ? 100 : +co.dataset.redeem) / 100)); };
     co._upd = function () {
       var max = maxPts();
       p.max = max;

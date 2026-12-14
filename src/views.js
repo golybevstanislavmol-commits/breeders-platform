@@ -1,5 +1,5 @@
 const { html, raw, rub, pts, date, dateTime } = require('./html');
-const { RULES, REASON_LABELS } = require('./points');
+const { RULES, REASON_LABELS, TURNOVER_MONTHS, fmtPct } = require('./points');
 const { TG_FREQ, TG_HOURS, WDAYS, tgPrefs, tgDescribe } = require('./kennelData');
 
 const BRAND = process.env.BRAND_NAME || 'Клуб заводчиков';
@@ -117,7 +117,7 @@ function layout({ title, user, flash, body, wide, path = '', bare, tg }) {
 ${PWA_HEAD}
 ${FONTS}
 ${tg ? raw('<script src="https://telegram.org/js/telegram-web-app.js"></script>') : ''}
-<link rel="stylesheet" href="/style.css?v=35">
+<link rel="stylesheet" href="/style.css?v=37">
 </head><body class="${user ? 'in-app' : 'public'}">
 ${header}
 ${bare ? html`${flash ? html`<div class="wrap"><div class="flash ${flash.type}">${flash.text}</div></div>` : ''}${body}` : html`
@@ -131,7 +131,7 @@ ${body}
   <p class="foot-note">${META_NOTE}</p>
 </footer>
 ${user ? tabbar(user, path) : ''}
-${user ? html`<script src="/shop.js?v=6" defer></script>` : ''}
+${user ? html`<script src="/shop.js?v=7" defer></script>` : ''}
 <script src="/pwa.js?v=4" defer></script>
 ${tg ? raw('<script src="/tg.js?v=1" defer></script>') : ''}
 </body></html>`;
@@ -151,7 +151,7 @@ function initials(name) {
 
 const eyebrow = (text) => html`<div class="lbl">${text}</div>`;
 
-function landing() {
+function landing({ tiers = [] } = {}) {
   return html`
   <section class="wrap hero">
     <div class="hero-text">
@@ -231,8 +231,11 @@ function landing() {
     <div class="section-head">${eyebrow('Баллы')}<h2 class="h2">Понятные правила. Баллы не сгорают</h2></div>
     <div class="points-row">
       <div class="yellow-card waves-w"><div class="big">1 балл<br>= 1 ₽</div><p>Оплачивайте баллами следующие заказы. Деньгами баллы не выводятся.</p></div>
-      <div class="soft-card">${rulesTable()}</div>
+      <div class="soft-card">${rulesTable(tiers)}</div>
     </div>
+    ${tiers.length > 1 ? html`<div class="tier-strip">${tiers.map((t, i) => html`<div class="tier-chip t${Math.min(i, 3)}">
+      <b>${t.name}</b><span>${fmtPct(t.order_pct)}% с заказа · до ${t.max_redeem_pct}% баллами</span><span class="muted small">${tierNeeds(t)}</span></div>`)}</div>
+      <p class="muted-p center"><a href="/rules#tiers">Как растёт уровень →</a></p>` : ''}
   </section>
 
   <section class="wrap section">
@@ -252,12 +255,35 @@ function landing() {
   </section>`;
 }
 
-function rulesTable() {
+// Условия уровня одной строкой: «от 3 заказов · оборот от 100 000 ₽ · …».
+function tierNeeds(t) {
+  const n = [
+    t.min_orders && `${t.min_orders} ${plural(t.min_orders, 'доставленный заказ', 'доставленных заказа', 'доставленных заказов')}`,
+    t.min_turnover && `оборот от ${rub(t.min_turnover)} за ${TURNOVER_MONTHS} мес.`,
+    t.min_referrals && `${t.min_referrals} ${plural(t.min_referrals, 'приглашённый', 'приглашённых', 'приглашённых')} с заказом`,
+    t.min_profile && (t.min_profile >= 100 ? 'профиль заполнен полностью' : `профиль заполнен на ${t.min_profile}%`),
+  ].filter(Boolean);
+  return n.length ? n.join(' · ') : 'сразу после регистрации';
+}
+
+function tiersTable(tiers, current) {
+  return html`<div class="scroll"><table class="rules tiers-t">
+    <thead><tr><th>Уровень</th><th>Условия</th><th class="r">Начисление с заказа</th><th class="r">Оплата баллами</th></tr></thead>
+    <tbody>${tiers.map(t => html`<tr class="${current && current.id === t.id ? 'cur' : ''}">
+      <td data-label="Уровень"><b>${t.name}</b>${current && current.id === t.id ? html` <span class="tier-you">ваш</span>` : ''}${t.perks ? html`<br><span class="muted small">${t.perks}</span>` : ''}</td>
+      <td data-label="Условия">${tierNeeds(t)}</td>
+      <td class="r" data-label="Начисление">${fmtPct(t.order_pct)}%</td>
+      <td class="r" data-label="Оплата баллами">до ${t.max_redeem_pct}% заказа</td></tr>`)}</tbody></table></div>`;
+}
+
+function rulesTable(tiers = []) {
+  const low = tiers.length ? Math.min(...tiers.map(t => t.order_pct)) : RULES.nextOrderPercent;
+  const high = tiers.length ? Math.max(...tiers.map(t => t.order_pct)) : RULES.nextOrderPercent;
   return html`<table class="rules">
     <thead><tr><th>Действие</th><th class="r">Баллы</th></tr></thead>
     <tbody>
       <tr><td>Первый доставленный заказ</td><td class="r">${RULES.firstOrderPercent}% от суммы</td></tr>
-      <tr><td>Каждый следующий заказ</td><td class="r">${RULES.nextOrderPercent}% от суммы</td></tr>
+      <tr><td>Каждый следующий заказ — зависит от уровня</td><td class="r">${low === high ? `${fmtPct(low)}%` : `${fmtPct(low)}–${fmtPct(high)}%`} от суммы</td></tr>
       <tr><td>Видеоотзыв в соцсетях</td><td class="r">${pts(RULES.reviewVideo)}</td></tr>
       <tr><td>Текстовый отзыв или фото</td><td class="r">${pts(RULES.reviewText)}</td></tr>
       <tr><td>Приглашённый сделал первый заказ</td><td class="r">${pts(RULES.referrer)}</td></tr>
@@ -267,10 +293,14 @@ function rulesTable() {
     </tbody></table>`;
 }
 
-function rulesPage() {
+function rulesPage({ tiers = [] } = {}) {
   return html`<h1 class="h1">Правила программы</h1>
   <p class="muted-p">1 балл = 1 ₽ скидки на товары клуба. Баллы не сгорают и не выводятся деньгами. Начисляются после подтверждения менеджером.</p>
-  <div class="soft-card">${rulesTable()}</div>`;
+  <div class="soft-card">${rulesTable(tiers)}</div>
+  ${tiers.length ? html`<h2 class="h2" id="tiers">Уровни участника</h2>
+  <p class="muted-p">Уровень растёт сам, когда выполнены все его условия: заказы, оборот, приглашённые коллеги и заполненный профиль.
+    Чем выше уровень — тем больше баллов с каждого заказа, тем большую часть заказа можно оплатить баллами и тем больше персональных акций.</p>
+  <div class="soft-card">${tiersTable(tiers)}</div>` : ''}`;
 }
 
 function authForm({ mode, values = {}, ref }) {
@@ -368,7 +398,37 @@ function profilePage({ user, values }) {
   </div>`;
 }
 
-function dashboard({ user, balance, orders, litters, reviews, invited, recent, link, qr }) {
+// Карточка уровня: что даёт и что осталось до следующего.
+function tierCard(loy, { full = false } = {}) {
+  const { tier, next, progress, manual, profile } = loy;
+  const idx = loy.tiers.findIndex(t => t.id === tier.id);
+  const needProfile = progress.some(p => p.label.startsWith('Заполненность') && !p.done);
+  return html`<div class="panel tier-card t${Math.min(Math.max(idx, 0), 3)}">
+    <div class="tier-top"><span class="tier-badge">${ICON.gift}</span>
+      <div><span class="muted small">Ваш уровень${manual ? ' · закреплён менеджером' : ''}</span><b class="tier-name">${tier.name}</b></div>
+      ${full ? '' : html`<a href="/app/points" class="tier-more">Подробнее →</a>`}</div>
+    <ul class="tier-perks">
+      <li><b>${fmtPct(tier.order_pct)}%</b> баллами с каждого доставленного заказа</li>
+      <li>Оплата баллами — <b>до ${tier.max_redeem_pct}%</b> суммы заказа</li>
+      ${tier.perks ? html`<li>${tier.perks}</li>` : ''}
+    </ul>
+    ${next ? html`<div class="tier-next"><span class="muted small">До уровня «${next.name}»: ${fmtPct(next.order_pct)}% с заказа, до ${next.max_redeem_pct}% баллами</span>
+      ${progress.map(p => html`<div class="tier-prog ${p.done ? 'done' : ''}"><span>${p.label}</span><b>${p.done ? '✓' : `${pts(p.have)} из ${pts(p.need)}`}</b>
+        <i style="--p:${Math.min(100, Math.round(100 * p.have / (p.need || 1)))}%"></i></div>`)}
+      ${needProfile && profile.missing.length ? html`<p class="small">Заполните в <a href="/app/profile">профиле</a>: ${profile.missing.join(', ')}.</p>` : ''}
+    </div>` : html`<p class="muted small">Это максимальный уровень клуба.</p>`}
+  </div>`;
+}
+
+function promoList(promos) {
+  if (!promos.length) return '';
+  return html`<div class="promo-list">${promos.map(p => html`<div class="promo ${p.user_id ? 'personal' : ''}">
+    <span class="promo-tag">${p.user_id ? 'Персонально для вас' : p.tier_ids.length ? 'Для вашего уровня' : 'Акция клуба'}</span>
+    <b>${p.title}</b>${p.body ? html`<p>${p.body}</p>` : ''}
+    ${p.ends_on ? html`<span class="muted small">до ${date(p.ends_on)}</span>` : ''}</div>`)}</div>`;
+}
+
+function dashboard({ user, balance, orders, litters, reviews, invited, recent, link, qr, loy, promos = [] }) {
   const sub = [user.kennel && `Питомник «${user.kennel}»`, user.breeds, user.city].filter(Boolean).join(' · ');
   return html`
   <div class="page-head">
@@ -382,6 +442,7 @@ function dashboard({ user, balance, orders, litters, reviews, invited, recent, l
     <a class="stat-card" href="/app/reviews"><b>${reviews}</b><span>${plural(reviews, 'отзыв', 'отзыва', 'отзывов')}</span></a>
     <a class="stat-card" href="/app/invite"><b>${invited}</b><span>${plural(invited, 'приглашённый', 'приглашённых', 'приглашённых')}</span></a>
   </div>
+  <div class="tier-row">${tierCard(loy)}${promos.length ? html`<div class="tier-promos"><h2 class="h3">Ваши акции</h2>${promoList(promos)}</div>` : ''}</div>
   ${tgCard(user, { compact: true })}
   <div class="act-grid">
     <a class="act" href="/app/litters"><span class="ic-s">${ICON.gift}</span><span><b>Зарегистрировать помёт</b><span>Наборы для щенков с ближайшим заказом</span></span></a>
@@ -460,10 +521,14 @@ function invitePage({ link, qr, invited }) {
   </table>` : html`<p class="muted">Пока никого.</p>`}`;
 }
 
-function pointsPage({ balance, history }) {
+function pointsPage({ balance, history, loy, promos = [] }) {
   return html`<h1>Баллы</h1>
   <div class="stats"><div class="stat"><b>${pts(balance)}</b><span>на балансе · 1 балл = 1 ₽</span></div></div>
+  <div class="tier-row">${tierCard(loy, { full: true })}${promos.length ? html`<div class="tier-promos"><h2 class="h3">Ваши акции</h2>${promoList(promos)}</div>` : ''}</div>
+  <h2 class="h3">Уровни клуба</h2>
+  <div class="soft-card">${tiersTable(loy.tiers, loy.tier)}</div>
   <p><a href="/rules">Правила начисления</a></p>
+  <h2 class="h3">История</h2>
   ${history.length ? html`<table class="t"><tr><th>Дата</th><th>Операция</th><th>Баллы</th></tr>
   ${history.map(h => html`<tr><td>${dateTime(h.created_at)}</td><td>${REASON_LABELS[h.reason] || h.reason}${h.comment ? html`<br><span class="muted">${h.comment}</span>` : ''}</td>
    <td class="${h.amount > 0 ? 'plus' : 'minus'}">${h.amount > 0 ? '+' : ''}${pts(h.amount)}</td></tr>`)}
@@ -472,6 +537,7 @@ function pointsPage({ balance, history }) {
 
 module.exports = {
   tgCard,
+  tierNeeds, tiersTable, tierCard, promoList,
   layout, manifest, landing, rulesPage, authForm, dashboard, profilePage, littersPage, reviewsPage, invitePage, pointsPage,
   badge, ORDER_STATUS, REVIEW_STATUS, LITTER_STATUS, BRAND, ICON, plural, META_NOTE, netLabel,
 };

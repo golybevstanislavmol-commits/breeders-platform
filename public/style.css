@@ -957,3 +957,16 @@ details.panel[open] > summary { margin-bottom:12px; }
 .ws-track input[type=range]:focus-visible::-webkit-slider-thumb { outline:2px solid var(--blue); outline-offset:2px; }
 .ws-ends { display:flex; justify-content:space-between; margin-top:4px; }
 @media (min-width:901px) { .sfilters { position:static; } } /* панель длиннее экрана — прокручивается вместе со страницей */
+.chip-x { white-space:nowrap; }
+@media (max-width:900px) {
+  /* Телефон: «Фильтры» и сортировка в одной строке, ниже — сколько найдено и выбранные фильтры на всю ширину */
+  .toolbar { display:grid; grid-template-columns:auto minmax(0,1fr); gap:10px; align-items:center; }
+  .toolbar .f-open { grid-column:1; grid-row:1; }
+  .toolbar .sort { grid-column:2; grid-row:1; font-size:0; gap:0; min-width:0; }
+  .toolbar .sort select { width:100%; min-height:44px; font-size:14px; padding:0 8px 0 12px; }
+  .toolbar .f-open { padding:0 14px; }
+  .toolbar .found { grid-column:1 / -1; grid-row:2; }
+  .toolbar .chips { grid-column:1 / -1; grid-row:3; }
+  .toolbar .chips:empty { display:none; }
+  .chip-x { font-size:14px; padding:7px 12px; }
+}

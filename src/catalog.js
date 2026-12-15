@@ -99,7 +99,7 @@ function orderValues(key, values, counts, cfg) {
   return v.sort({ size, count, alpha }[mode] || alpha);
 }
 
-const SORTS = { popular: 'Сначала популярные', cheap: 'Сначала дешевле', expensive: 'Сначала дороже', name: 'По названию' };
+const SORTS = { popular: 'Популярные', cheap: 'Дешевле', expensive: 'Дороже', name: 'По названию' };
 
 // Фильтрация и подсчёт вариантов. f: { q, sort, <ключ фильтра>: [значения] }.
 function filterProducts(all, f) {

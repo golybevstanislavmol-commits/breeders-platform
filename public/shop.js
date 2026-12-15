@@ -305,8 +305,12 @@
       var m = val('method'), method = m ? m.value : 'courier';
       co.querySelectorAll('.co-courier, [data-courier]').forEach(function (el) { el.hidden = method !== 'courier'; });
       co.querySelectorAll('.co-pickup').forEach(function (el) { el.hidden = method !== 'pickup'; });
-      var a = val('addr'), nw = co.querySelector('.addr-new');
-      if (nw) nw.hidden = !!a && a.value !== 'new';
+      var w = val('who'), other = !!w && w.value === 'other', wo = co.querySelector('.who-other');
+      if (wo) wo.hidden = !other;
+      var ml = co.querySelectorAll('.js-me-l');
+      if (ml.length === 2) { ml[0].textContent = other ? 'Ваше имя*' : 'Имя и фамилия*'; ml[1].textContent = other ? 'Ваш телефон*' : 'Телефон*'; }
+      var a = val('addr'), nw = co.querySelector('.addr-new'), ed = co.querySelector('[name=addr_edit]');
+      if (nw) nw.hidden = !!a && a.value !== 'new' && !(ed && ed.value === '1');
       var used = 0;
       if (use) {
         inp.disabled = !use.checked; $('ptsRow').hidden = !use.checked;
@@ -317,7 +321,38 @@
       setText('dLine', d === 0 ? 'Бесплатно' : d == null ? 'Рассчитает менеджер' : fmt(d));
       setText('pay', fmt(goods - used + (d || 0))); setText('barTotal', fmt(goods - used + (d || 0)));
     };
+    // Адресная книга: «Изменить» открывает форму с полями адреса, «+ Новый адрес» — пустую.
+    var addrForm = function (data) {
+      var ed = co.querySelector('[name=addr_edit]'), act = co.querySelector('.addr-act');
+      ['city', 'street', 'flat', 'entrance', 'floor', 'intercom'].forEach(function (k) {
+        var f = co.querySelector('[name=' + k + ']'); if (f) { f.value = data ? data[k] || '' : (f.dataset.def || ''); f.classList.remove('invalid'); }
+      });
+      var n = co.querySelector('[name=addr_note]'); if (n) n.value = data ? data.note || '' : '';
+      var lb = co.querySelector('[name=addr_label]'); if (lb) lb.value = data ? data.label || '' : '';
+      if (ed) ed.value = data ? '1' : '0';
+      if (act) act.hidden = !data;
+      var del = $('addrDel'); if (del && data) del.value = data.id;
+      setText('addrTitle', data ? 'Изменить адрес' : 'Новый адрес');
+    };
+    co.addEventListener('click', function (e) {
+      var b = e.target.closest('.addr-edit');
+      if (b) {
+        var data = JSON.parse(b.dataset.a);
+        var r = co.querySelector('input[name=addr][value="' + data.id + '"]'); if (r) r.checked = true;
+        addrForm(data); upd();
+        var st = co.querySelector('[name=street]'); st.focus({ preventScroll: true });
+        co.querySelector('.addr-new').scrollIntoView({ block: 'center', behavior: 'smooth' });
+      } else if (e.target.id === 'addrCancel') {
+        addrForm(null); var ed = co.querySelector('[name=addr_edit]'); if (ed) ed.value = '0';
+        var cur = val('addr'); if (cur && cur.value === 'new') { var first = co.querySelector('input[name=addr]'); if (first) first.checked = true; }
+        upd();
+      }
+    });
     co.addEventListener('change', function (e) {
+      if (e.target.name === 'addr') {
+        var ed = co.querySelector('[name=addr_edit]');
+        if (e.target.value === 'new' || (ed && ed.value === '1')) addrForm(null);
+      }
       if (e.target === use && use.checked && !(+inp.value > 0)) inp.value = maxP;
       upd();
     });
@@ -328,11 +363,12 @@
     if (inp) inp.addEventListener('blur', function () { if (+inp.value > maxP) inp.value = maxP; if (+inp.value < 0 || !inp.value) inp.value = 0; upd(); });
     var allB = $('allPts'); if (allB) allB.addEventListener('click', function () { inp.value = maxP; upd(); });
     co.addEventListener('submit', function (e) {
-      // обязательные поля, которые сейчас видны
-      var bad = [];
-      co.querySelectorAll('[name=city], [name=street], [name=name], [name=phone]').forEach(function (f) {
-        var hidden = f.closest('[hidden]');
-        var ok = hidden || (f.name === 'phone' ? f.value.replace(/\D/g, '').length >= 10 : f.value.trim());
+      if (e.submitter && e.submitter.id === 'addrDel') { if (!confirm('Удалить этот адрес?')) e.preventDefault(); return; }
+      // обязательные поля, которые сейчас видны (город при правке старого адреса не обязателен)
+      var bad = [], editing = (co.querySelector('[name=addr_edit]') || {}).value === '1';
+      co.querySelectorAll('[name=city], [name=street], [name=name], [name=phone], [name=r_name], [name=r_phone]').forEach(function (f) {
+        var hidden = f.closest('[hidden]') || (editing && f.name === 'city');
+        var ok = hidden || (/phone/.test(f.name) ? f.value.replace(/\D/g, '').length >= 10 : f.value.trim());
         f.classList.toggle('invalid', !ok);
         if (!ok) bad.push(f);
       });

@@ -1139,3 +1139,17 @@ button.link.danger { color:var(--warn); font-weight:600; }
   .co-done { padding:24px 18px; }
   .co-done-ic { width:52px; height:52px; }
 }
+/* адресная книга */
+.addr-item { position:relative; }
+.addr-item .co-opt-body { padding-right:110px; }
+.addr-edit { position:absolute; right:14px; top:50%; transform:translateY(-50%); background:none; border:0; color:var(--blue); font:inherit; font-size:14px; font-weight:600; cursor:pointer; padding:6px 4px; }
+.addr-edit:hover { text-decoration:underline; }
+.addr-title { grid-column:1 / -1; font-family:var(--display); font-size:16px; }
+.addr-new .a-note { grid-column:1 / -1; }
+.addr-act { grid-column:1 / -1; display:flex; gap:20px; flex-wrap:wrap; }
+.addr-act button.link { font-weight:600; }
+.o-note { display:block; font-weight:500; }
+@media (max-width:900px) { .addr-item .co-opt-body { padding-right:96px; } }
+.addr-new .a-label { grid-column:1 / -1; }
+.addr-label { display:inline-block; align-self:flex-start; font-size:12px !important; font-weight:700; color:var(--blue); background:var(--blue-soft); border-radius:99px; padding:1px 10px; margin-bottom:3px; }
+.who-other { display:flex; flex-direction:column; gap:10px; } .who-other p { margin:0; }

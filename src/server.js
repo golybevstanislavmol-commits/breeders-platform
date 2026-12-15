@@ -500,15 +500,45 @@ async function cartRows(userId) {
      WHERE c.user_id=$1 ORDER BY c.added_at, p.id`, [userId]);
   return { items: rows.filter(p => p.active && p.in_stock), out: rows.filter(p => !(p.active && p.in_stock)) };
 }
-// Адреса из прошлых заказов (последние сверху) и из профиля — чтобы не вводить заново.
-async function savedAddresses(user) {
-  const { rows } = await pool.query(
-    `SELECT address FROM orders WHERE user_id=$1 AND coalesce(details->>'method','courier')='courier'
-     GROUP BY address ORDER BY max(id) DESC LIMIT 4`, [user.id]);
-  const list = rows.map(r => r.address);
-  if (user.address && !list.includes(user.address)) list.push(user.address);
-  return list.slice(0, 5);
+// Адресная книга: последние использованные сверху. При первом обращении переносим адреса
+// из прошлых заказов и профиля (одной строкой — их можно поправить кнопкой «Изменить»).
+async function addressBook(user) {
+  if (!user.addr_seeded) {
+    await inTx(async (db) => {
+      const u = (await db.query('SELECT addr_seeded FROM users WHERE id=$1 FOR UPDATE', [user.id])).rows[0];
+      if (u.addr_seeded) return;
+      const { rows } = await db.query(
+        `SELECT address FROM orders WHERE user_id=$1 AND coalesce(details->>'method','courier')='courier'
+         GROUP BY address ORDER BY max(id) ASC LIMIT 5`, [user.id]);
+      const list = rows.map(r => r.address);
+      if (user.address && !list.includes(user.address)) list.unshift(user.address);
+      for (const [i, addr] of list.entries()) {
+        await db.query(`INSERT INTO user_addresses (user_id, street, used_at) VALUES ($1,$2, now() - make_interval(mins => $3))`, [user.id, addr, list.length - i]);
+      }
+      await db.query('UPDATE users SET addr_seeded=true WHERE id=$1', [user.id]);
+    });
+    user.addr_seeded = true;
+  }
+  return (await pool.query('SELECT * FROM user_addresses WHERE user_id=$1 ORDER BY used_at DESC, id DESC LIMIT 10', [user.id])).rows;
 }
+const ADDR_COLS = ['city', 'street', 'flat', 'entrance', 'floor', 'intercom', 'note', 'label'];
+async function saveAddress(db, userId, op) {
+  if (!op) return;
+  if (op.type === 'use') return db.query('UPDATE user_addresses SET used_at=now() WHERE id=$1 AND user_id=$2', [op.id, userId]);
+  const vals = ADDR_COLS.map(k => op.a[k] || '');
+  if (op.type === 'update') {
+    return db.query(`UPDATE user_addresses SET ${ADDR_COLS.map((k, i) => `${k}=$${i + 3}`).join(', ')}, used_at=now() WHERE id=$1 AND user_id=$2`, [op.id, userId, ...vals]);
+  }
+  // новый адрес: если такой уже есть в книге — обновим его, а не задвоим
+  const same = (await db.query(`SELECT id FROM user_addresses WHERE user_id=$1 AND ${ADDR_COLS.slice(0, 6).map((k, i) => `lower(${k})=lower($${i + 2})`).join(' AND ')}`, [userId, ...vals.slice(0, 6)])).rows[0];
+  if (same) return db.query("UPDATE user_addresses SET note=$3, label=coalesce(nullif($4,''), label), used_at=now() WHERE id=$1 AND user_id=$2", [same.id, userId, op.a.note || '', op.a.label || '']);
+  return db.query(`INSERT INTO user_addresses (user_id, ${ADDR_COLS.join(', ')}) VALUES ($1, ${ADDR_COLS.map((k, i) => `$${i + 2}`).join(', ')})`, [userId, ...vals]);
+}
+app.post('/app/addresses/delete', auth, wrap(async (req, res) => {
+  const r = await pool.query('DELETE FROM user_addresses WHERE id=$1 AND user_id=$2', [toInt(req.body.addr_del), req.user.id]);
+  if (r.rowCount) flash(req, 'ok', 'Адрес удалён');
+  res.redirect('/app/checkout');
+}));
 const checkoutConfig = async () => CO.config(await FEED.getSetting('checkout'));
 
 app.get('/app/cart', auth, wrap(async (req, res) => {
@@ -526,7 +556,7 @@ async function renderCheckout(req, res, v = {}, errors = []) {
   }
   const { tier } = await loyalty(pool, req.user);
   page(req, res, 'Оформление заказа', CO.checkoutPage({ items: sel, balance: await balance(pool, req.user.id), tier, earn: await earnFor(req.user),
-    cfg: await checkoutConfig(), saved: await savedAddresses(req.user), user: req.user, v, errors }));
+    cfg: await checkoutConfig(), saved: await addressBook(req.user), user: req.user, v, errors }));
 }
 app.get('/app/checkout', auth, wrap((req, res) => renderCheckout(req, res)));
 
@@ -565,7 +595,7 @@ app.post('/app/order', auth, wrap(async (req, res) => {
   const items = cart.map(p => ({ product_id: p.id, name: `${p.brand} — ${p.name}${p.pack ? ' (' + p.pack + ')' : ''}`, qty: p.qty, price: p.price }));
   if (!items.length) { flash(req, 'error', 'Корзина пуста'); return res.redirect('/app/cart'); }
   const cfg = await checkoutConfig();
-  const { errors, details, comment } = CO.parseCheckout(req.body, cfg, req.user, await savedAddresses(req.user));
+  const { errors, details, addrOp, comment } = CO.parseCheckout(req.body, cfg, req.user, await addressBook(req.user));
   if (errors.length) return renderCheckout(req, res, req.body, errors);
   // Остатки могли измениться после обновления выгрузки — не даём заказать больше, чем есть.
   const short = cart.filter(p => p.stock != null && p.qty > p.stock);
@@ -592,6 +622,7 @@ app.post('/app/order', auth, wrap(async (req, res) => {
     await db.query('DELETE FROM cart_items WHERE user_id=$1 AND product_id = ANY($2::int[])', [req.user.id, items.map(i => i.product_id)]);
     // первый указанный адрес запоминаем в профиле, чтобы не вводить его снова
     if (details.method === 'courier') await db.query('UPDATE users SET address=$2 WHERE id=$1 AND address IS NULL', [req.user.id, details.address]);
+    await saveAddress(db, req.user.id, addrOp);
     return rows[0];
   });
   notifyManagers(`Новый заказ №${order.id} от ${req.user.name} (${req.user.phone}), ${req.user.city || ''}\n` +

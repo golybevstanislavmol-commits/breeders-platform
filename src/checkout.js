@@ -19,7 +19,7 @@ const DEFAULTS = {
   courier: true,
   courier_price: null, // null — стоимость рассчитает менеджер
   free_from: null, // бесплатная доставка от суммы
-  courier_note: 'Доставим в течение 1–2 дней, точное время согласует менеджер',
+  courier_note: '', // подсказка под адресом (задаётся в админке)
   pickup: false,
   pickup_points: [], // строки «адрес · часы работы»
   slots: ['9:00–14:00', '14:00–18:00', '18:00–22:00'],
@@ -89,25 +89,41 @@ function composeAddress(a) {
 }
 const phoneDigits = (s) => String(s || '').replace(/\D/g, '');
 
-// Разбор формы оформления. saved — ранее использованные адреса участника.
+// Разбор формы оформления. saved — адресная книга участника (строки user_addresses).
+// addrOp — что сделать с книгой: use (адрес как есть), update (адрес исправили), insert (новый адрес).
 function parseCheckout(body, cfg, user, saved) {
   const str = (v, max) => String(v == null ? '' : v).trim().slice(0, max);
   const errors = [];
   const methods = [cfg.courier && 'courier', cfg.pickup && 'pickup'].filter(Boolean);
   const method = methods.includes(body.method) ? body.method : methods[0];
   const d = { method };
+  let addrOp = null;
   if (method === 'courier') {
     const legacy = str(body.address, 500); // старый вид формы: адрес одной строкой
-    const i = body.addr != null && body.addr !== 'new' ? parseInt(body.addr, 10) : NaN;
-    if (Number.isInteger(i) && saved[i]) d.address = saved[i];
-    else if (body.addr == null && !body.street && legacy) d.address = legacy;
-    else {
+    const row = body.addr != null && body.addr !== 'new' ? saved.find(r => String(r.id) === String(body.addr)) : null;
+    const fromForm = () => {
       const a = {};
       for (const [k, , max] of ADDR_FIELDS) a[k] = str(body[k], max);
+      a.note = str(body.addr_note, 300);
+      a.label = str(body.addr_label, 40);
+      return a;
+    };
+    if (row && body.addr_edit !== '1') {
+      const a = {}; for (const [k] of ADDR_FIELDS) a[k] = row[k] || ''; a.note = row.note || ''; a.label = row.label || '';
+      d.addr = a; addrOp = { type: 'use', id: row.id };
+    } else if (row) {
+      const a = fromForm();
+      if (!a.street) errors.push('Укажите улицу и дом');
+      d.addr = a; addrOp = { type: 'update', id: row.id, a };
+    } else if (body.addr == null && !body.street && legacy) {
+      d.address = legacy;
+    } else {
+      const a = fromForm();
       if (!a.city) errors.push('Укажите город');
       if (!a.street) errors.push('Укажите улицу и дом');
-      d.addr = a; d.address = composeAddress(a);
+      d.addr = a; addrOp = { type: 'insert', a };
     }
+    if (d.addr) { d.address = composeAddress(d.addr); d.addr_note = d.addr.note || ''; d.addr_label = d.addr.label || ''; }
     d.date = dayOptions(cfg).some(o => o.value === body.date) ? body.date : '';
     d.slot = cfg.slots.includes(body.slot) ? body.slot : '';
   } else {
@@ -116,13 +132,20 @@ function parseCheckout(body, cfg, user, saved) {
     else errors.push('Выберите пункт самовывоза');
     d.address = `Самовывоз: ${d.point || '—'}`;
   }
-  d.name = body.name == null ? (user.name || '') : str(body.name, 120);
-  d.phone = body.phone == null ? (user.phone || '') : str(body.phone, 30);
-  if (!d.name) errors.push('Укажите имя получателя');
-  if (phoneDigits(d.phone).length < 10) errors.push('Укажите телефон получателя');
+  // Заказ не себе: контакты получателя отдельно, подтверждение — с заказчиком.
+  const me = { name: body.name == null ? (user.name || '') : str(body.name, 120), phone: body.phone == null ? (user.phone || '') : str(body.phone, 30) };
+  if (!me.name) errors.push('Укажите ваше имя');
+  if (phoneDigits(me.phone).length < 10) errors.push('Укажите ваш телефон');
+  if (body.who === 'other') {
+    d.for_other = true;
+    d.name = str(body.r_name, 120); d.phone = str(body.r_phone, 30);
+    d.buyer = me;
+    if (!d.name) errors.push('Укажите имя получателя');
+    if (phoneDigits(d.phone).length < 10) errors.push('Укажите телефон получателя');
+  } else { d.name = me.name; d.phone = me.phone; }
   d.payment = cfg.payments.includes(body.payment) ? body.payment : cfg.payments[0];
   d.contact = CONTACTS[body.contact] ? body.contact : 'call';
-  return { errors, details: d, comment: str(body.comment, 1000) || null };
+  return { errors, details: d, addrOp, comment: str(body.comment, 1000) || null };
 }
 
 const methodLine = (d) => (d.method === 'pickup' ? `Самовывоз · ${d.point || ''}` : `Курьером · ${d.address || ''}`);
@@ -131,8 +154,10 @@ function detailsText(o) {
   const d = o.details || {};
   if (!d.method) return o.address;
   return [methodLine(d),
+    d.addr_note ? `Комментарий к адресу: ${d.addr_note}` : '',
     d.method === 'courier' ? `Когда: ${dayText(d.date)}${d.slot ? ', ' + d.slot : ''}` : '',
-    `Получатель: ${d.name}, ${d.phone}`,
+    `Получатель: ${d.name}, ${d.phone}${d.for_other ? ' (заказ не себе)' : ''}`,
+    d.for_other && d.buyer ? `Заказчик: ${d.buyer.name}, ${d.buyer.phone}` : '',
     `Оплата: ${(PAYMENTS[d.payment] || [d.payment])[0]}`,
     `Связаться: ${CONTACTS[d.contact] || 'Позвонить'}`,
     d.method === 'courier' ? `Доставка: ${priceText(d.delivery_price)}` : ''].filter(Boolean).join('\n');
@@ -210,7 +235,8 @@ function checkoutPage({ items, balance, tier, earn, cfg, saved, user, v = {}, er
   const method = methods.includes(v.method) ? v.method : methods[0];
   const dp = (m) => deliveryPrice(cfg, m, goods);
   const val = (k, def = '') => (v[k] != null ? v[k] : def);
-  const addrPick = v.addr != null ? String(v.addr) : (saved.length ? '0' : 'new');
+  const addrPick = v.addr != null ? String(v.addr) : (saved.length ? String(saved[0].id) : 'new');
+  const editing = v.addr_edit === '1' && addrPick !== 'new';
   const days = dayOptions(cfg);
   const usePts = v.use_points != null ? !!v.use_points : false;
   const ptsVal = v.points != null ? Math.min(parseInt(v.points, 10) || 0, maxPts) : maxPts;
@@ -230,18 +256,30 @@ function checkoutPage({ items, balance, tier, earn, cfg, saved, user, v = {}, er
         </div>` : html`<input type="hidden" name="method" value="${method}" data-price="${dp(method) == null ? '' : dp(method)}">`}
         ${cfg.courier ? html`<div class="co-courier" ${method === 'courier' ? '' : raw('hidden')}>
           ${saved.length ? html`<div class="co-opts addr-list">
-            ${saved.map((a, i) => radio('addr', i, addrPick === String(i), html`<b>${a}</b>`))}
+            ${saved.map(r => html`<div class="addr-item">
+              ${radio('addr', r.id, addrPick === String(r.id), html`${r.label ? html`<b class="addr-label">${r.label}</b>` : ''}<b>${composeAddress(r)}</b>${r.note ? html`<span class="muted">${r.note}</span>` : ''}`)}
+              <button type="button" class="addr-edit" data-a="${JSON.stringify({ id: r.id, city: r.city, street: r.street, flat: r.flat, entrance: r.entrance, floor: r.floor, intercom: r.intercom, note: r.note, label: r.label })}">Изменить</button>
+            </div>`)}
             ${radio('addr', 'new', addrPick === 'new', html`<b>+ Новый адрес</b>`)}
           </div>` : html`<input type="hidden" name="addr" value="new">`}
-          <div class="addr-new" ${addrPick === 'new' ? '' : raw('hidden')}>
-            <label class="a-city">Город*<input name="city" value="${val('city', user.city || '')}" autocomplete="address-level2"></label>
+          <div class="addr-new" ${addrPick === 'new' || editing ? '' : raw('hidden')}>
+            <input type="hidden" name="addr_edit" value="${editing ? '1' : '0'}">
+            ${saved.length ? html`<b class="addr-title" id="addrTitle">${editing ? 'Изменить адрес' : 'Новый адрес'}</b>` : ''}
+            <label class="a-label">Название адреса <span class="muted">необязательно</span><input name="addr_label" value="${val('addr_label')}" maxlength="40" list="addrLabels" placeholder="Дом, Питомник, Работа…">
+              <datalist id="addrLabels"><option value="Дом"><option value="Питомник"><option value="Работа"><option value="Дача"></datalist></label>
+            <label class="a-city">Город${editing ? '' : '*'}<input name="city" value="${val('city', editing ? '' : user.city || '')}" data-def="${user.city || ''}" autocomplete="address-level2"></label>
             <label class="a-street">Улица и дом*<input name="street" value="${val('street')}" autocomplete="address-line1" placeholder="Ленина, 5 к2"></label>
             <label>Кв. / офис<input name="flat" value="${val('flat')}" inputmode="numeric"></label>
             <label>Подъезд<input name="entrance" value="${val('entrance')}" inputmode="numeric"></label>
             <label>Этаж<input name="floor" value="${val('floor')}" inputmode="numeric"></label>
             <label>Домофон<input name="intercom" value="${val('intercom')}"></label>
+            <label class="a-note">Комментарий к адресу<input name="addr_note" value="${val('addr_note')}" maxlength="300" placeholder="Например: въезд со двора, код калитки 1234, оставить у двери"></label>
+            ${saved.length ? html`<div class="addr-act" ${editing ? '' : raw('hidden')}>
+              <button type="submit" class="link danger" formaction="/app/addresses/delete" formnovalidate name="addr_del" value="${editing ? v.addr : ''}" id="addrDel">Удалить адрес</button>
+              <button type="button" class="link" id="addrCancel">Отменить изменения</button>
+            </div>` : ''}
           </div>
-          ${cfg.courier_note ? html`<p class="muted small">${cfg.courier_note}${cfg.free_from ? html` · бесплатно от ${rub(cfg.free_from)}` : ''}</p>` : ''}
+          ${cfg.courier_note || cfg.free_from ? html`<p class="muted small">${[cfg.courier_note, cfg.free_from ? `Бесплатная доставка от ${rub(cfg.free_from)}` : ''].filter(Boolean).join(' · ')}</p>` : ''}
         </div>` : ''}
         ${cfg.pickup ? html`<div class="co-pickup" ${method === 'pickup' ? '' : raw('hidden')}>
           <div class="co-opts">${cfg.pickup_points.map((p, i) => radio('point', i, String(v.point) === String(i) || (v.point == null && i === 0), html`<b>${p}</b><span class="muted">Бесплатно · менеджер сообщит, когда заказ будет готов</span>`))}</div>
@@ -258,11 +296,22 @@ function checkoutPage({ items, balance, tier, earn, cfg, saved, user, v = {}, er
         </div>` : ''}
         <p class="muted small">Менеджер подтвердит дату и время при звонке или в сообщении.</p>`, `data-courier="1" ${method === 'courier' ? '' : 'hidden'}`) : ''}
       ${sec('Получатель', html`
-        <div class="co-grid">
-          <label>Имя и фамилия*<input name="name" value="${val('name', user.name || '')}" autocomplete="name" required></label>
-          <label>Телефон*<input name="phone" value="${val('phone', user.phone ? '+' + phoneDigits(user.phone) : '')}" type="tel" autocomplete="tel" inputmode="tel" required></label>
+        <div class="chips-r who">
+          ${radio('who', 'me', v.who !== 'other', html`<b>Я</b>`)}
+          ${radio('who', 'other', v.who === 'other', html`<b>Другой человек</b>`)}
         </div>
-        <div class="co-contact"><span class="muted">Как связаться для подтверждения:</span>
+        <div class="co-grid">
+          <label><span class="js-me-l">${v.who === 'other' ? 'Ваше имя*' : 'Имя и фамилия*'}</span><input name="name" value="${val('name', user.name || '')}" autocomplete="name" required></label>
+          <label><span class="js-me-l">${v.who === 'other' ? 'Ваш телефон*' : 'Телефон*'}</span><input name="phone" value="${val('phone', user.phone ? '+' + phoneDigits(user.phone) : '')}" type="tel" autocomplete="tel" inputmode="tel" required></label>
+        </div>
+        <div class="who-other" ${v.who === 'other' ? '' : raw('hidden')}>
+          <p class="muted small">Курьер свяжется с получателем, а подтверждение заказа менеджер согласует с вами.</p>
+          <div class="co-grid">
+            <label>Имя получателя*<input name="r_name" value="${val('r_name')}" autocomplete="off"></label>
+            <label>Телефон получателя*<input name="r_phone" value="${val('r_phone')}" type="tel" inputmode="tel" autocomplete="off" placeholder="+7"></label>
+          </div>
+        </div>
+        <div class="co-contact"><span class="muted">Как связаться с вами для подтверждения:</span>
           <div class="chips-r">${Object.entries(CONTACTS).map(([k, l]) => radio('contact', k, (v.contact || 'call') === k, html`<b>${l}</b>`))}</div></div>`)}
       ${sec('Оплата', html`<div class="co-opts">
         ${cfg.payments.map((k, i) => radio('payment', k, v.payment ? v.payment === k : i === 0, html`<b>${PAYMENTS[k][0]}</b><span class="muted">${PAYMENTS[k][1]}</span>`))}
@@ -312,7 +361,7 @@ function orderPage({ o, products, isNew }) {
   return html`${isNew ? html`<div class="panel co-done">
       <div class="co-done-ic" aria-hidden="true"><svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></div>
       <h1 class="h1">Заказ №${o.id} оформлен</h1>
-      <p>Спасибо! Менеджер ${contact}${d.phone ? html` по номеру <b>${d.phone}</b>` : ''}, чтобы подтвердить заказ.</p>
+      <p>Спасибо! Менеджер ${contact}${(d.buyer || d).phone ? html` по номеру <b>${(d.buyer || d).phone}</b>` : ''}, чтобы подтвердить заказ.</p>
       <ol class="co-steps">${STEPS.map(([h, t], i) => html`<li class="${i === 0 ? 'on' : ''}"><b>${h}</b><span class="muted">${t}</span></li>`)}</ol>
       <div class="co-done-act"><a href="/app/shop" class="btn-cta">Продолжить покупки</a><a href="/app/orders" class="btn-ghost-s bordered">Мои заказы</a></div>
     </div>`
@@ -328,9 +377,10 @@ function orderPage({ o, products, isNew }) {
     <aside class="cart-sum panel o-info">
       ${!isNew ? html`<p class="muted small">Оформлен ${date(o.created_at)}</p>` : ''}
       ${d.method ? html`<dl class="o-dl">
-        <dt>${METHODS[d.method]}</dt><dd>${d.method === 'pickup' ? d.point : d.address}</dd>
+        <dt>${METHODS[d.method]}</dt><dd>${d.method === 'pickup' ? d.point : d.address}${d.addr_note ? html`<span class="muted o-note">${d.addr_note}</span>` : ''}</dd>
         ${d.method === 'courier' ? html`<dt>Когда</dt><dd>${dayText(d.date)}${d.slot ? `, ${d.slot}` : ''}</dd>` : ''}
         <dt>Получатель</dt><dd>${d.name}, ${d.phone}</dd>
+        ${d.for_other && d.buyer ? html`<dt>Заказчик</dt><dd>${d.buyer.name}, ${d.buyer.phone}</dd>` : ''}
         <dt>Оплата</dt><dd>${(PAYMENTS[d.payment] || [d.payment])[0]}</dd>
       </dl>` : html`<dl class="o-dl"><dt>Адрес</dt><dd>${o.address}</dd></dl>`}
       ${o.comment ? html`<p class="muted small">Комментарий: ${o.comment}</p>` : ''}
@@ -380,4 +430,4 @@ function adminSettings({ cfg }) {
   </form>`;
 }
 
-module.exports = { config, configFromForm, deliveryPrice, priceText, parseCheckout, detailsText, dayText, cartPage, checkoutPage, orderPage, ordersPage, adminSettings, PAYMENTS, METHODS };
+module.exports = { composeAddress, ADDR_FIELDS, config, configFromForm, deliveryPrice, priceText, parseCheckout, detailsText, dayText, cartPage, checkoutPage, orderPage, ordersPage, adminSettings, PAYMENTS, METHODS };

@@ -122,6 +122,18 @@ CREATE TABLE IF NOT EXISTS cart_items (
 ALTER TABLE cart_items ADD COLUMN IF NOT EXISTS selected BOOLEAN NOT NULL DEFAULT true;
 -- Способ получения, получатель, дата, оплата — подробности оформления заказа.
 ALTER TABLE orders ADD COLUMN IF NOT EXISTS details JSONB NOT NULL DEFAULT '{}';
+-- Адресная книга участника: адреса можно править, у адреса — комментарий для курьера.
+CREATE TABLE IF NOT EXISTS user_addresses (
+  id SERIAL PRIMARY KEY,
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  city TEXT NOT NULL DEFAULT '', street TEXT NOT NULL DEFAULT '', flat TEXT NOT NULL DEFAULT '',
+  entrance TEXT NOT NULL DEFAULT '', floor TEXT NOT NULL DEFAULT '', intercom TEXT NOT NULL DEFAULT '',
+  note TEXT NOT NULL DEFAULT '',
+  used_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS user_addresses_user_idx ON user_addresses(user_id);
+ALTER TABLE users ADD COLUMN IF NOT EXISTS addr_seeded BOOLEAN NOT NULL DEFAULT false;
+ALTER TABLE user_addresses ADD COLUMN IF NOT EXISTS label TEXT NOT NULL DEFAULT '';
 CREATE UNIQUE INDEX IF NOT EXISTS products_external_idx ON products(external_id);
 CREATE INDEX IF NOT EXISTS points_user_idx ON points(user_id);
 CREATE UNIQUE INDEX IF NOT EXISTS points_once_idx ON points(user_id, reason, ref_type, ref_id)

@@ -1,7 +1,7 @@
 // Магазин внутри клуба: каталог с поиском и фильтрами, карточка товара, корзина, история заказов.
 const { html, raw, rub, pts, date } = require('./html');
 const { RULES, maxRedeem, fmtPct } = require('./points');
-const { PETS, CATEGORIES, SORTS, FILTERS, FILTER_KEYS, filterConfig, orderValues } = require('./catalog');
+const { PETS, CATEGORIES, SORTS, FILTERS, FILTER_KEYS, filterConfig, orderValues, fmtWeight } = require('./catalog');
 const { badge, ORDER_STATUS, ICON, plural } = require('./views');
 
 const title = (p) => `${p.brand} ${p.name}`;
@@ -59,8 +59,9 @@ function card(p, cart, earn) {
 }
 
 // Группа фильтра: список с флажками или плашки, со счётчиками. Лишнее — под «Ещё N».
-function facetGroup(cfg, map, selected) {
+function facetGroup(cfg, map, selected, f = {}, stops = []) {
   const def = FILTERS[cfg.key];
+  if (cfg.view === 'slider' && def.size) return weightSlider(def.label, stops, f);
   const label = (v) => (def.name ? def.name(v) : v);
   let values = orderValues(cfg.key, [...map.keys()], map, cfg);
   if (cfg.hideEmpty) values = values.filter(v => map.get(v) || selected.includes(v));
@@ -78,19 +79,38 @@ function facetGroup(cfg, map, selected) {
   </div>`;
 }
 
+// Ползунок «от — до» по общему весу упаковки; ступени — реальные фасовки каталога.
+function weightSlider(label, stops, f) {
+  if (stops.length < 2) return '';
+  const idx = (g, end) => { if (!g) return end ? stops.length - 1 : 0;
+    const i = stops.findIndex(s => s >= g); return end ? (stops[i] === g ? i : Math.max(0, (i < 0 ? stops.length : i) - 1)) : (i < 0 ? stops.length - 1 : i); };
+  const lo = idx(f.wmin, false), hi = Math.max(lo, idx(f.wmax, true));
+  return html`<div class="fgroup wslider" role="group" aria-label="${label}" data-stops="${stops.join(',')}"><div class="fgroup-t">${label}</div>
+    <div class="ws-val"><span class="ws-lo">${fmtWeight(stops[lo])}</span> — <span class="ws-hi">${fmtWeight(stops[hi])}</span></div>
+    <div class="ws-track"><div class="ws-fill"></div>
+      <input type="range" class="ws-a" min="0" max="${stops.length - 1}" step="1" value="${lo}" aria-label="Вес от">
+      <input type="range" class="ws-b" min="0" max="${stops.length - 1}" step="1" value="${hi}" aria-label="Вес до"></div>
+    <div class="ws-ends muted small"><span>${fmtWeight(stops[0])}</span><span>${fmtWeight(stops[stops.length - 1])}</span></div>
+    <input type="hidden" name="wmin" value="${f.wmin ? stops[lo] : ''}" ${f.wmin ? '' : raw('disabled')}>
+    <input type="hidden" name="wmax" value="${f.wmax ? stops[hi] : ''}" ${f.wmax ? '' : raw('disabled')}>
+  </div>`;
+}
+
 function queryWithout(f, key, value) {
   const q = new URLSearchParams();
   if (f.q && key !== 'q') q.set('q', f.q);
   for (const k of FILTER_KEYS) for (const v of f[k] || []) if (!(k === key && v === value)) q.append(k, v);
+  if (key !== 'w') { if (f.wmin) q.set('wmin', f.wmin); if (f.wmax) q.set('wmax', f.wmax); }
   if (f.sort !== 'popular') q.set('sort', f.sort);
   const s = q.toString();
   return '/app/shop' + (s ? '?' + s : '');
 }
 
-function shopPage({ list, facets, f, cart, earn, filters = filterConfig() }) {
+function shopPage({ list, facets, f, cart, earn, filters = filterConfig(), stops = [] }) {
   const chips = [
     ...(f.q ? [['q', f.q, `«${f.q}»`]] : []),
     ...FILTER_KEYS.flatMap(k => f[k].map(v => [k, v, FILTERS[k].name ? FILTERS[k].name(v) : v])),
+    ...(f.wmin || f.wmax ? [['w', '', f.wmin && f.wmax ? `${fmtWeight(f.wmin)} — ${fmtWeight(f.wmax)}` : f.wmin ? `от ${fmtWeight(f.wmin)}` : `до ${fmtWeight(f.wmax)}`]] : []),
   ];
   return html`
   <div class="shop-head">
@@ -109,7 +129,7 @@ function shopPage({ list, facets, f, cart, earn, filters = filterConfig() }) {
       <summary>Фильтры${chips.length ? html` · ${chips.length}` : ''}</summary>
       <form id="ff" method="get" action="/app/shop" class="filters-form">
         ${f.q ? html`<input type="hidden" name="q" value="${f.q}">` : ''}
-        ${filters.filter(c => c.enabled).map(c => facetGroup(c, facets[c.key], f[c.key]))}
+        ${filters.filter(c => c.enabled).map(c => facetGroup(c, facets[c.key], f[c.key], f, stops))}
         <noscript><button class="btn small">Показать</button></noscript>
         ${chips.length ? html`<a href="/app/shop" class="reset">Сбросить фильтры</a>` : ''}
       </form>

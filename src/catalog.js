@@ -65,7 +65,7 @@ const FILTER_DEFAULTS = [
   { key: 'pet', enabled: true, view: 'list', order: 'auto', limit: 0, hideEmpty: false },
   { key: 'age', enabled: true, view: 'list', order: 'auto', limit: 6, hideEmpty: true },
   { key: 'taste', enabled: true, view: 'list', order: 'count', limit: 6, hideEmpty: true },
-  { key: 'pack', enabled: true, view: 'chips', order: 'size', limit: 12, hideEmpty: true },
+  { key: 'pack', enabled: true, view: 'slider', order: 'size', limit: 12, hideEmpty: true },
 ];
 const VALUE_ORDERS = { auto: 'Автоматически', alpha: 'По алфавиту', count: 'Больше товаров — выше', size: 'По весу/объёму', manual: 'Свой порядок' };
 
@@ -112,6 +112,10 @@ function filterProducts(all, f) {
       const hay = `${p.brand} ${p.name} ${p.pack || ''} ${p.sku || ''} ${x.tastes.join(' ')}`.toLowerCase();
       if (!words.every(w => hay.includes(w))) return false;
     }
+    if (skip !== 'pack' && (f.wmin || f.wmax)) {
+      const w = packSize(p.pack);
+      if (!isFinite(w) || (f.wmin && w < f.wmin) || (f.wmax && w > f.wmax)) return false;
+    }
     for (const k of FILTER_KEYS) {
       if (k === skip || !(f[k] && f[k].length)) continue;
       if (!FILTERS[k].of(x).some(v => f[k].includes(v))) return false;
@@ -142,12 +146,26 @@ function parseFilters(query) {
   const arr = (v) => (Array.isArray(v) ? v : v ? [v] : []).map(String).filter(Boolean).slice(0, 30);
   const f = { q: String(query.q || '').slice(0, 100), sort: SORTS[query.sort] ? query.sort : 'popular' };
   for (const k of FILTER_KEYS) f[k] = arr(query[k]);
+  const g = (v) => { const n = Math.round(Number(v)); return n > 0 && n < 1e7 ? n : 0; };
+  f.wmin = g(query.wmin); f.wmax = g(query.wmax);
   return f;
+}
+
+// Вес для подписей ползунка: 850 г, 1,5 кг.
+function fmtWeight(g) {
+  if (g < 1000) return `${Math.round(g)} г`;
+  return `${String(Math.round(g / 100) / 10).replace('.', ',')} кг`;
+}
+// Ступени ползунка — все общие веса упаковок в каталоге.
+function weightStops(items) {
+  return [...new Set(items.map(p => packSize(p.pack)).filter(isFinite))].sort((a, b) => a - b);
 }
 
 // Числовой размер фасовки для порядка «от меньшей к большей»: «1,5 кг» → 1500, «12 × 400 г» → 4800, «20 л (8 кг)» → 20000.
 function packSize(pack) {
-  const s = String(pack || '').toLowerCase().replace(',', '.');
+  const s = String(pack || '').toLowerCase().replace(/(\d),(\d)/g, '$1.$2');
+  const kg = s.match(/\(([\d.]+)\s*кг\)/); // «20 л (8 кг)» — вес в скобках
+  if (kg) return parseFloat(kg[1]) * 1000;
   const m = s.match(/([\d.]+)\s*(кг|г|л|мл|шт)/);
   if (!m) return Infinity;
   let n = parseFloat(m[1]) * ({ кг: 1000, л: 1000 }[m[2]] || 1);
@@ -192,5 +210,5 @@ function suggestGroups(products) {
 
 module.exports = {
   PETS, CATEGORIES, SORTS, petOf, categoryOf, facetsOf, filterProducts, parseFilters, feature, packSize, byPack, groupVariants, suggestGroups,
-  FILTERS, FILTER_KEYS, FILTER_DEFAULTS, VALUE_ORDERS, filterConfig, orderValues,
+  FILTERS, FILTER_KEYS, FILTER_DEFAULTS, VALUE_ORDERS, filterConfig, orderValues, fmtWeight, weightStops,
 };

@@ -236,7 +236,7 @@ function filters({ config, facets, counts }) {
         <span class="muted small">${map.size} ${map.size % 10 === 1 && map.size % 100 !== 11 ? 'вариант' : [2, 3, 4].includes(map.size % 10) && ![12, 13, 14].includes(map.size % 100) ? 'варианта' : 'вариантов'}</span>
       </div>
       <div class="flt-grid">
-        <label>Вид<select name="view_${c.key}">${opts(VIEWS, c.view)}</select></label>
+        <label>Вид<select name="view_${c.key}">${opts(def.size ? { ...VIEWS, slider: 'Ползунок по общему весу' } : VIEWS, c.view)}</select></label>
         <label>Порядок вариантов<select name="order_${c.key}" class="flt-order">${opts(VALUE_ORDERS, c.order)}</select></label>
         <label>Сколько показать до «Ещё» (0 — все)<input type="number" name="limit_${c.key}" min="0" max="100" value="${c.limit || 0}"></label>
         <label class="check"><input type="checkbox" name="hide_${c.key}" value="1" ${c.hideEmpty ? 'checked' : ''}><span>Скрывать варианты без товаров</span></label>

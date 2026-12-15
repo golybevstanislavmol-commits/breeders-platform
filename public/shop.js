@@ -91,14 +91,44 @@
   // Фильтры: применяем сразу при изменении.
   var ff = document.getElementById('ff');
   if (ff) {
-    ff.addEventListener('change', function () { ff.submit(); });
+    // Ползунок веса: две ручки по ступеням реальных фасовок.
+    [].forEach.call(ff.querySelectorAll('.wslider'), function (w) {
+      var stops = w.dataset.stops.split(',').map(Number), last = stops.length - 1;
+      var A = w.querySelector('.ws-a'), Bh = w.querySelector('.ws-b'), fill = w.querySelector('.ws-fill');
+      var mn = w.querySelector('[name=wmin]'), mx = w.querySelector('[name=wmax]');
+      var fmt = function (g) { return g < 1000 ? Math.round(g) + ' г' : String(Math.round(g / 100) / 10).replace('.', ',') + ' кг'; };
+      var draw = function (e) {
+        var a = +A.value, b = +Bh.value;
+        if (a > b) { if (e && e.target === A) A.value = a = b; else Bh.value = b = a; }
+        w.querySelector('.ws-lo').textContent = fmt(stops[a]); w.querySelector('.ws-hi').textContent = fmt(stops[b]);
+        fill.style.left = 'calc(12px + (100% - 24px) * ' + (a / last) + ')'; fill.style.right = 'calc(12px + (100% - 24px) * ' + (1 - b / last) + ')';
+        mn.value = stops[a]; mn.disabled = a === 0; mx.value = stops[b]; mx.disabled = b === last;
+      };
+      A.addEventListener('input', draw); Bh.addEventListener('input', draw); draw();
+      // Перетаскивание: берём ближайшую ручку и ведём её за пальцем/мышью.
+      var track = w.querySelector('.ws-track'), drag = null;
+      var at = function (e) { var r = track.getBoundingClientRect(); return Math.round(Math.min(1, Math.max(0, (e.clientX - r.left - 12) / (r.width - 24))) * last); };
+      track.addEventListener('pointerdown', function (e) {
+        var i = at(e), a = +A.value, b = +Bh.value;
+        drag = Math.abs(i - a) < Math.abs(i - b) || (Math.abs(i - a) === Math.abs(i - b) && i < a) ? A : Bh;
+        track.setPointerCapture(e.pointerId); drag.focus(); drag.value = i; draw({ target: drag }); e.preventDefault();
+      });
+      track.addEventListener('pointermove', function (e) { if (drag) { drag.value = at(e); draw({ target: drag }); } });
+      var end = function () { if (!drag) return; drag = null; ff.submit(); };
+      track.addEventListener('pointerup', end); track.addEventListener('pointercancel', end);
+    });
+    var wait;
+    ff.addEventListener('change', function (e) {
+      if (e.target.type !== 'range') return ff.submit();
+      clearTimeout(wait); wait = setTimeout(function () { ff.submit(); }, 700); // стрелками — ждём паузу
+    });
     var sort = document.querySelector('select[form="ff"]');
     if (sort) sort.addEventListener('change', function () { ff.submit(); });
     var det = ff.closest('details');
     var mobile = function () { return window.matchMedia('(max-width: 900px)').matches; };
     if (det) {
       det.querySelector('summary').addEventListener('click', function (e) { if (!mobile()) e.preventDefault(); });
-      if (mobile() && !location.search.match(/(pet|category|brand|age|taste|pack)=/)) det.removeAttribute('open');
+      if (mobile() && !location.search.match(/(pet|category|brand|age|taste|pack|wmin|wmax)=/)) det.removeAttribute('open');
     }
   }
 

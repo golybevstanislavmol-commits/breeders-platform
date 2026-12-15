@@ -281,7 +281,7 @@ app.get('/app/shop', auth, wrap(async (req, res) => {
   const all = await shopProducts();
   const { list, facets } = C.filterProducts(all, f);
   page(req, res, 'Магазин', S.shopPage({ list: C.groupVariants(list, all), facets, f, cart: await cartMap(req.user.id), earn: await earnFor(req.user),
-    filters: C.filterConfig(await FEED.getSetting('shop_filters')) }), { wide: true });
+    filters: C.filterConfig(await FEED.getSetting('shop_filters')), stops: C.weightStops(all) }), { wide: true });
 }));
 
 app.get('/app/product/:id', auth, wrap(async (req, res) => {
@@ -680,7 +680,7 @@ app.post('/admin/products/filters', admin, wrap(async (req, res) => {
   const config = keys.map(k => ({
     key: k,
     enabled: !!b['enabled_' + k],
-    view: b['view_' + k] === 'chips' ? 'chips' : 'list',
+    view: ['chips', 'slider'].includes(b['view_' + k]) && (b['view_' + k] !== 'slider' || C.FILTERS[k].size) ? b['view_' + k] : 'list',
     order: C.VALUE_ORDERS[b['order_' + k]] ? b['order_' + k] : 'auto',
     limit: Math.max(0, Math.min(100, toInt(b['limit_' + k]) || 0)),
     hideEmpty: !!b['hide_' + k],

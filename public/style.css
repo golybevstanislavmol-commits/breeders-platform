@@ -661,7 +661,7 @@ input:focus, textarea:focus, select:focus { border-color:var(--blue); box-shadow
 section.panel > .h3:first-child { margin:0 0 14px; }
 
 @media (min-width:901px) and (max-width:1440px) { .app-top-in { gap:12px; } }
-@media (min-width:1200px) and (max-width:1440px) { .app-top-in { flex-wrap:nowrap; } .app-nav { font-size:14px; flex-wrap:nowrap; } .app-nav a { padding:8px 8px; } .who { gap:6px; } }
+@media (min-width:1200px) { .app-top-in { flex-wrap:nowrap; } .app-nav { font-size:14px; flex-wrap:nowrap; } .app-nav a { padding:8px 8px; } .who { gap:6px; } }
 
 /* календарь: свои события слева, подсказки справа */
 .cal-grid { display:grid; grid-template-columns:minmax(0,1fr) 360px; gap:16px; align-items:start; }
@@ -1153,3 +1153,7 @@ button.link.danger { color:var(--warn); font-weight:600; }
 .addr-new .a-label { grid-column:1 / -1; }
 .addr-label { display:inline-block; align-self:flex-start; font-size:12px !important; font-weight:700; color:var(--blue); background:var(--blue-soft); border-radius:99px; padding:1px 10px; margin-bottom:3px; }
 .who-other { display:flex; flex-direction:column; gap:10px; } .who-other p { margin:0; }
+/* карточка заказа: картинка не наезжает на название; шаги «Заказ оформлен» — текст сразу под заголовком */
+.o-row { grid-template-columns:84px minmax(0,1fr) auto !important; }
+.co-steps li { align-content:start; }
+@media (max-width:900px) { .o-row { grid-template-columns:64px minmax(0,1fr) auto !important; } }

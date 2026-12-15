@@ -904,3 +904,4 @@ details.panel[open] > summary { margin-bottom:12px; }
 .var-group li form.inline { display:inline; } button.link { background:none; border:0; color:var(--blue); cursor:pointer; font:inherit; padding:0; }
 .var-pick { display:flex; flex-direction:column; gap:2px; }
 .var-pick-bar { position:sticky; bottom:12px; padding-top:10px; }
+.p-vars .var.on small { color:rgba(255,255,255,.75); }

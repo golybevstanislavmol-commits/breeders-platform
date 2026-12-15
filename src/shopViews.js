@@ -164,7 +164,7 @@ function productPage({ p, facets, related, cart, variants = [] }) {
       <h1 class="p-title">${title(p)}</h1>
       <div class="p-meta">${p.sku ? html`<span>Артикул ${p.sku}</span>` : ''}</div>
       ${variants.length > 1 ? html`<div class="p-vars"><span>Фасовка</span><div>${variants.map(v => v.id === p.id
-        ? html`<b class="var on" aria-current="true">${v.pack || '—'}</b>`
+        ? html`<b class="var on" aria-current="true">${v.pack || '—'}<small>${rub(v.price)}</small></b>`
         : html`<a class="var ${v.in_stock === false ? 'out' : ''}" href="${productUrl(v)}">${v.pack || '—'}<small>${rub(v.price)}</small></a>`)}</div></div>`
       : p.pack ? html`<div class="p-pack"><span>Фасовка</span><b>${p.pack}</b></div>` : ''}
       <div class="p-buy">

@@ -181,6 +181,66 @@
   });
   watch(document.querySelector('[data-more]'));
 
+  // Подсказки под строкой поиска.
+  var sInput = document.querySelector('.search input[name=q]'), sBox = document.getElementById('sugg');
+  if (sInput && sBox) {
+    var sForm = sInput.form, sTimer, sCtl, sActive = -1, sLast = '';
+    var esc = function (s) { return String(s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); };
+    var rub = function (n) { return new Intl.NumberFormat('ru-RU').format(n) + ' ₽'; };
+    var opts = function () { return sBox.querySelectorAll('[role=option]'); };
+    var close = function () { sBox.hidden = true; sInput.setAttribute('aria-expanded', 'false'); sInput.removeAttribute('aria-activedescendant'); sActive = -1; };
+    var mark = function (i) {
+      var o = opts(); if (!o.length) return;
+      sActive = (i + o.length) % o.length;
+      o.forEach(function (x, k) { x.classList.toggle('on', k === sActive); x.setAttribute('aria-selected', k === sActive); });
+      sInput.setAttribute('aria-activedescendant', o[sActive].id); o[sActive].scrollIntoView({ block: 'nearest' });
+    };
+    var ICON = { fix: '✎', smart: '⚲', brand: '★', category: '▦', taste: '•', age: '•', query: '↗' };
+    var render = function (d) {
+      var h = '', n = 0;
+      var opt = function (inner, href, cls) { return '<a role="option" id="sg' + (n++) + '" class="sg ' + (cls || '') + '" href="' + esc(href) + '">' + inner + '</a>'; };
+      d.items.forEach(function (it) {
+        var label = it.type === 'fix' ? 'Возможно, вы искали <b>' + esc(it.label) + '</b>' : esc(it.label);
+        h += opt('<span class="sg-ic" aria-hidden="true">' + (ICON[it.type] || '') + '</span><span class="sg-t">' + label +
+          (it.hint ? ' <small>' + esc(it.hint) + '</small>' : '') + '</span>' + (it.count != null ? '<em>' + it.count + '</em>' : ''), it.href, 'sg-' + it.type);
+      });
+      if (d.products.length) {
+        h += '<div class="sg-h">Товары</div>';
+        d.products.forEach(function (p) {
+          h += opt('<span class="sg-img">' + (p.image ? '<img src="' + esc(p.image) + '" alt="" loading="lazy">' : '') + '</span><span class="sg-t">' + esc(p.label) +
+            (p.pack ? '<small>' + esc(p.pack) + '</small>' : '') + '</span><b class="sg-p' + (p.out ? ' out' : '') + '">' + (p.out ? 'нет' : (p.from ? 'от ' : '') + rub(p.price)) + '</b>', p.href, 'sg-prod');
+        });
+      }
+      if (!d.items.length && !d.products.length) h = '<div class="sg-empty">Ничего не нашлось — попробуйте другое слово</div>';
+      else if (d.allHref) h += opt('Все результаты <em>' + d.total + '</em>', d.allHref, 'sg-all');
+      sBox.innerHTML = h; sBox.hidden = false; sInput.setAttribute('aria-expanded', 'true'); sActive = -1;
+    };
+    var ask = function () {
+      var q = sInput.value.trim();
+      if (q.length < 2) { close(); sLast = ''; return; }
+      if (q === sLast && !sBox.hidden) return;
+      sLast = q;
+      if (sCtl) sCtl.abort();
+      sCtl = 'AbortController' in window ? new AbortController() : null;
+      fetch('/app/shop/suggest?' + new URLSearchParams({ q: q }), { credentials: 'same-origin', signal: sCtl && sCtl.signal })
+        .then(function (r) { return r.json(); })
+        .then(function (d) { if (sInput.value.trim() === q && document.activeElement === sInput) render(d); })
+        .catch(function () {});
+    };
+    sInput.addEventListener('input', function () { clearTimeout(sTimer); sTimer = setTimeout(ask, 150); });
+    sInput.addEventListener('focus', function () { if (sInput.value.trim().length >= 2) { sLast = ''; ask(); } });
+    sInput.addEventListener('keydown', function (e) {
+      if (sBox.hidden) return;
+      if (e.key === 'ArrowDown') { e.preventDefault(); mark(sActive + 1); }
+      else if (e.key === 'ArrowUp') { e.preventDefault(); mark(sActive - 1); }
+      else if (e.key === 'Escape') { e.preventDefault(); close(); } // браузер по Esc стирает поле поиска — оставляем текст
+      else if (e.key === 'Enter' && sActive >= 0) { e.preventDefault(); location.href = opts()[sActive].href; }
+    });
+    sBox.addEventListener('mousedown', function (e) { e.preventDefault(); }); // клик по подсказке не снимает фокус раньше перехода
+    document.addEventListener('click', function (e) { if (!sForm.contains(e.target)) close(); });
+    sInput.addEventListener('blur', function () { setTimeout(close, 150); });
+  }
+
   // Галерея на странице товара.
   document.querySelectorAll('.g-thumbs button').forEach(function (b) {
     b.addEventListener('click', function () {

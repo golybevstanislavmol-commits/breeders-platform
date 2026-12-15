@@ -351,6 +351,73 @@ app.get('/app/shop', auth, wrap(async (req, res) => {
 }));
 
 // Сколько карточек покажет фильтр — для кнопки «Показать N товаров» в мобильных фильтрах.
+// Подсказки под строкой поиска: что поняли из запроса, бренды и типы, частые запросы, первые товары.
+app.get('/app/shop/suggest', auth, wrap(async (req, res) => {
+  const q = String(req.query.q || '').slice(0, 100).trim();
+  if (q.length < 2) return res.json({ items: [] });
+  const all = await shopProducts();
+  const base = C.parseFilters({ q });
+  const smart = await smartSearch(all, base);
+  const f = smart ? smart.f : base;
+  const { cards } = await runShop(all, f);
+  const parsed = SEARCH.parseQuery(q, all);
+  const href = (o) => S.queryWithout(o);
+  const items = [];
+  // исправленный запрос
+  if (parsed.notes.length && parsed.corrected && parsed.corrected !== SEARCH.norm(q).trim()) {
+    items.push({ type: 'fix', label: parsed.corrected, href: '/app/shop?' + new URLSearchParams({ q: parsed.corrected, s: '1' }) });
+  }
+  // что поняли: «Сухой корм · KLATZ! · Для котят» — переход сразу с фильтрами
+  if (smart) {
+    const parts = [];
+    for (const k of ['category', 'brand', 'pet', 'age', 'taste']) for (const v of f[k] || []) parts.push(C.FILTERS[k].name ? C.FILTERS[k].name(v) : v);
+    if (f.wmin) parts.push(f.wmin === f.wmax ? C.fmtWeight(f.wmin) : `от ${C.fmtWeight(f.wmin)}`);
+    if (f.pmax) parts.push(`до ${f.pmax} ₽`);
+    const onlyText = !parts.length;
+    if (f.q) parts.push(`«${f.q}»`);
+    if (parts.length && !(onlyText && items.length)) { // «корм» после «Возможно, вы искали: корм» — лишний повтор
+      const u = href(f);
+      items.push({ type: 'smart', label: parts.join(' · '), count: cards.length, href: u + (u.includes('?') ? '&' : '?') + new URLSearchParams({ qs: q, s: '1' }) });
+    }
+  }
+  // бренды и типы товаров, которые начинаются с введённого
+  const words = SEARCH.norm(q).split(/[^a-zа-я0-9]+/).filter(w => w.length >= 2);
+  const last = words[words.length - 1] || '';
+  const lex = SEARCH.lexicon(all);
+  const seenBrand = new Set(f.brand || []);
+  for (const [alias, brand] of lex.brands) {
+    if (seenBrand.has(brand) || !last || !alias.split(' ').some(a => a.startsWith(last))) continue;
+    seenBrand.add(brand);
+    if (seenBrand.size > 4) break;
+    items.push({ type: 'brand', label: brand, hint: 'бренд', count: all.filter(p => p.brand === brand).length, href: href({ ...C.parseFilters({}), brand: [brand] }) });
+  }
+  for (const [k, label] of Object.entries(C.CATEGORIES)) {
+    if ((f.category || []).includes(k) || !last || !SEARCH.norm(label).split(' ').some(w => w.startsWith(last))) continue;
+    const n = all.filter(p => p.facets.category === k).length;
+    if (n) items.push({ type: 'category', label, hint: 'тип товара', count: n, href: href({ ...C.parseFilters({}), category: [k] }) });
+  }
+  // вкус и возраст: «инд» → «С индейкой»
+  if (last.length >= 3) {
+    for (const [k, hint] of [['taste', 'вкус'], ['age', 'возраст']]) {
+      for (const v of lex.values[k]) {
+        if ((f[k] || []).includes(v) || !SEARCH.norm(v).split(' ').some(w => w.length >= 3 && w.startsWith(last))) continue;
+        const n = all.filter(p => C.FILTERS[k].of(p.facets).includes(v)).length;
+        if (n && items.filter(i => i.type === k).length < 3) items.push({ type: k, label: v, hint, count: n, href: href({ ...C.parseFilters({}), [k]: [v] }) });
+      }
+    }
+  }
+  // частые запросы покупателей, которые начинаются так же и что-то находят
+  const pop = (await pool.query(`SELECT lower(q) AS q, count(*)::int AS n FROM search_log
+    WHERE found > 0 AND lower(q) LIKE $1 AND lower(q) <> $2 AND created_at > now() - interval '90 days'
+    GROUP BY 1 ORDER BY n DESC LIMIT 3`, [SEARCH.norm(q).replace(/[\\%_]/g, (c) => '\\' + c) + '%', SEARCH.norm(q)])).rows;
+  for (const r of pop) items.push({ type: 'query', label: r.q, href: '/app/shop?' + new URLSearchParams({ q: r.q, s: '1' }) });
+  // товары
+  const products = cards.slice(0, 6).map(p => ({ type: 'product', label: `${p.brand} ${p.name}`, pack: p.variants ? p.variants.map(v => v.pack).filter(Boolean).join(' / ') : p.pack,
+    price: p.variants ? Math.min(...p.variants.map(v => v.price)) : p.price, from: !!p.variants, image: p.image || '', out: p.in_stock === false, href: `/app/product/${p.id}` }));
+  const allHref = smart ? items.find(i => i.type === 'smart')?.href : '/app/shop?' + new URLSearchParams({ q, s: '1' });
+  res.json({ items, products, total: cards.length, allHref });
+}));
+
 app.get('/app/shop/count', auth, wrap(async (req, res) => {
   const all = await shopProducts();
   const n = (await runShop(all, C.parseFilters(req.query))).cards.length;

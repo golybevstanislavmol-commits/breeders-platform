@@ -27,6 +27,8 @@ function lat2cyr(w) {
   }
   return out;
 }
+// побуквенно, без сочетаний: klatz → клатз
+const lat2cyrPlain = (w) => [...w].map(c => { const r = LAT.find(([l]) => l === c); return r ? r[1] : c; }).join('');
 const isLat = (w) => /[a-z]/.test(w) && !/[а-я]/.test(w);
 const isCyr = (w) => /[а-я]/.test(w) && !/[a-z]/.test(w);
 const wordsOf = (s) => norm(s).replace(/[^a-zа-я0-9]+/g, ' ').trim().split(' ').filter(Boolean);
@@ -67,7 +69,7 @@ function lexicon(all) {
     for (const w of wordsOf(`${p.name} ${x.tastes.join(' ')} ${x.ages.join(' ')}`)) add(w);
     if (p.brand && !brands.has(norm(p.brand))) {
       const ws = wordsOf(p.brand), alias = ws.join(' ');
-      for (const a of new Set([alias, ws.join(''), isLat(alias) ? lat2cyr(alias) : alias])) brands.set(a, p.brand);
+      for (const a of new Set([alias, ws.join(''), ...(isLat(alias) ? [lat2cyr(alias), lat2cyrPlain(alias)] : [])])) brands.set(a, p.brand);
       for (const w of ws) add(w, 3);
       if (isLat(alias)) for (const w of wordsOf(lat2cyr(alias))) add(w, 3);
     }
@@ -148,12 +150,17 @@ function parseQuery(q, all) {
   for (let n = 3; n >= 1; n--) {
     for (let i = 0; i + n <= tokens.length; i++) {
       if (used.slice(i, i + n).some(Boolean)) continue;
-      const b = lex.brands.get(tokens.slice(i, i + n).join(' ')) || (n > 1 && lex.brands.get(tokens.slice(i, i + n).join('')));
+      const gram = tokens.slice(i, i + n).join(' ');
+      let b = lex.brands.get(gram) || (n > 1 && lex.brands.get(tokens.slice(i, i + n).join('')));
+      if (!b && n > 1) { // бренд из нескольких слов с опечаткой: «фрэш комфорт»
+        const max = maxTypos(gram.replace(/ /g, ''));
+        for (const [a, br] of lex.brands) if (a.includes(' ') && dist(gram, a, max) <= max) { b = br; break; }
+      }
       if (b) { if (!f.brand.includes(b)) f.brand.push(b); used.fill(true, i, i + n); }
     }
   }
   tokens.forEach((w, i) => {
-    if (used[i] || w.length < 4 || known(lex, w) && !lex.brands.has(w)) return;
+    if (used[i] || w.length < 4 || lex.freq.has(w) && !lex.brands.has(w)) return; // точное слово из каталога — не бренд с опечаткой
     const c = closest(lex, w);
     if (c && lex.brands.has(c)) { const b = lex.brands.get(c); if (!f.brand.includes(b)) f.brand.push(b); used[i] = true; } // бренд по-русски — не опечатка, его видно плашкой
   });

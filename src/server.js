@@ -284,6 +284,14 @@ app.get('/app/shop', auth, wrap(async (req, res) => {
     filters: C.filterConfig(await FEED.getSetting('shop_filters')), stops: C.weightStops(all) }), { wide: true });
 }));
 
+// Сколько карточек покажет фильтр — для кнопки «Показать N товаров» в мобильных фильтрах.
+app.get('/app/shop/count', auth, wrap(async (req, res) => {
+  const all = await shopProducts();
+  const { list } = C.filterProducts(all, C.parseFilters(req.query));
+  const n = C.groupVariants(list, all).length;
+  res.json({ n, label: `${n} ${n % 10 === 1 && n % 100 !== 11 ? 'товар' : [2, 3, 4].includes(n % 10) && ![12, 13, 14].includes(n % 100) ? 'товара' : 'товаров'}` });
+}));
+
 app.get('/app/product/:id', auth, wrap(async (req, res) => {
   const all = await shopProducts();
   const p = all.find(x => x.id === toInt(req.params.id));

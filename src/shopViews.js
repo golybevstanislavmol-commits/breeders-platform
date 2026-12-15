@@ -112,6 +112,7 @@ function shopPage({ list, facets, f, cart, earn, filters = filterConfig(), stops
     ...FILTER_KEYS.flatMap(k => f[k].map(v => [k, v, FILTERS[k].name ? FILTERS[k].name(v) : v])),
     ...(f.wmin || f.wmax ? [['w', '', f.wmin && f.wmax ? `${fmtWeight(f.wmin)} — ${fmtWeight(f.wmax)}` : f.wmin ? `от ${fmtWeight(f.wmin)}` : `до ${fmtWeight(f.wmax)}`]] : []),
   ];
+  const filterCount = chips.filter(c => c[0] !== 'q').length;
   return html`
   <div class="shop-head">
     <h1 class="h1">Магазин</h1>
@@ -125,17 +126,22 @@ function shopPage({ list, facets, f, cart, earn, filters = filterConfig(), stops
     ${Object.entries(PETS).map(([k, v]) => html`<a href="${queryWithout({ ...f, pet: [k] })}" class="${f.pet.length === 1 && f.pet[0] === k ? 'on' : ''}">${v}</a>`)}
   </div>
   <div class="shop">
-    <details class="sfilters" open>
-      <summary>Фильтры${chips.length ? html` · ${chips.length}` : ''}</summary>
+    <aside class="sfilters" id="sfilters" aria-label="Фильтры">
+      <div class="sf-head"><span>Фильтры</span><button type="button" class="sf-close" aria-label="Закрыть фильтры">×</button></div>
       <form id="ff" method="get" action="/app/shop" class="filters-form">
         ${f.q ? html`<input type="hidden" name="q" value="${f.q}">` : ''}
         ${filters.filter(c => c.enabled).map(c => facetGroup(c, facets[c.key], f[c.key], f, stops))}
         <noscript><button class="btn small">Показать</button></noscript>
         ${chips.length ? html`<a href="/app/shop" class="reset">Сбросить фильтры</a>` : ''}
       </form>
-    </details>
+      <div class="sf-foot">
+        <a href="${f.sort !== 'popular' ? '/app/shop?sort=' + f.sort : '/app/shop'}" class="btn ghost sf-reset">Сбросить</a>
+        <button form="ff" class="btn sf-apply">Показать ${list.length} ${plural(list.length, 'товар', 'товара', 'товаров')}</button>
+      </div>
+    </aside>
     <section class="shop-main">
       <div class="toolbar">
+        <button type="button" class="f-open" aria-controls="sfilters">Фильтры${filterCount ? html` <b>${filterCount}</b>` : ''}</button>
         <span class="found">${list.length} ${plural(list.length, 'товар', 'товара', 'товаров')}${list.some(p => p.in_stock === false) ? html`<span class="muted"> · нет в наличии: ${list.filter(p => p.in_stock === false).length}</span>` : ''}</span>
         <div class="chips">${chips.map(([k, v, label]) => html`<a class="chip-x" href="${queryWithout(f, k, v)}">${label} <span aria-label="убрать">×</span></a>`)}</div>
         <label class="sort">Сортировка

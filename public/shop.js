@@ -114,21 +114,44 @@
         track.setPointerCapture(e.pointerId); drag.focus(); drag.value = i; draw({ target: drag }); e.preventDefault();
       });
       track.addEventListener('pointermove', function (e) { if (drag) { drag.value = at(e); draw({ target: drag }); } });
-      var end = function () { if (!drag) return; drag = null; ff.submit(); };
+      var end = function () { if (!drag) return; drag = null; if (window.matchMedia('(max-width: 900px)').matches) ff.dispatchEvent(new Event('change')); else ff.submit(); };
       track.addEventListener('pointerup', end); track.addEventListener('pointercancel', end);
     });
-    var wait;
+    var wait, mobile = function () { return window.matchMedia('(max-width: 900px)').matches; };
+    var panel = document.getElementById('sfilters'), apply = panel && panel.querySelector('.sf-apply');
+    // На телефоне фильтры — отдельный экран: выбираем, видим «Показать N товаров», жмём — применяем.
+    var recount = function () {
+      if (!apply) return;
+      var q = new URLSearchParams(new FormData(ff)).toString();
+      apply.disabled = true;
+      fetch('/app/shop/count?' + q, { credentials: 'same-origin' }).then(function (r) { return r.json(); })
+        .then(function (d) { apply.textContent = d.n ? 'Показать ' + d.label : 'Ничего не найдено'; apply.disabled = !d.n; })
+        .catch(function () { apply.disabled = false; apply.textContent = 'Показать'; });
+    };
     ff.addEventListener('change', function (e) {
+      if (mobile()) return recount();
       if (e.target.type !== 'range') return ff.submit();
       clearTimeout(wait); wait = setTimeout(function () { ff.submit(); }, 700); // стрелками — ждём паузу
     });
     var sort = document.querySelector('select[form="ff"]');
     if (sort) sort.addEventListener('change', function () { ff.submit(); });
-    var det = ff.closest('details');
-    var mobile = function () { return window.matchMedia('(max-width: 900px)').matches; };
-    if (det) {
-      det.querySelector('summary').addEventListener('click', function (e) { if (!mobile()) e.preventDefault(); });
-      if (mobile() && !location.search.match(/(pet|category|brand|age|taste|pack|wmin|wmax)=/)) det.removeAttribute('open');
+    if (panel) {
+      var opener = document.querySelector('.f-open'), isOpen = false;
+      var show = function () {
+        isOpen = true; panel.classList.add('open'); document.documentElement.classList.add('sheet-open');
+        history.pushState({ filters: 1 }, ''); panel.querySelector('.sf-close').focus();
+      };
+      var hide = function () {
+        if (!isOpen) return; isOpen = false; panel.classList.remove('open'); document.documentElement.classList.remove('sheet-open');
+        ff.reset(); [].forEach.call(ff.querySelectorAll('.ws-a'), function (i) { i.dispatchEvent(new Event('input')); });
+        if (apply) { apply.disabled = false; apply.textContent = apply.dataset.text; }
+        if (opener) opener.focus();
+      };
+      if (apply) apply.dataset.text = apply.textContent;
+      if (opener) opener.addEventListener('click', show);
+      panel.querySelector('.sf-close').addEventListener('click', function () { history.back(); });
+      window.addEventListener('popstate', hide); // «назад» на телефоне закрывает фильтры
+      document.addEventListener('keydown', function (e) { if (e.key === 'Escape' && isOpen) history.back(); });
     }
   }
 

@@ -113,8 +113,7 @@ function filterProducts(all, f) {
       if (!words.every(w => hay.includes(w))) return false;
     }
     if (skip !== 'pack' && (f.wmin || f.wmax)) {
-      const w = packSize(p.pack);
-      if (!isFinite(w) || (f.wmin && w < f.wmin) || (f.wmax && w > f.wmax)) return false;
+      if (!inWeight(p.pack, f.wmin, f.wmax)) return false;
     }
     for (const k of FILTER_KEYS) {
       if (k === skip || !(f[k] && f[k].length)) continue;
@@ -158,7 +157,7 @@ function fmtWeight(g) {
 }
 // Ступени ползунка — все общие веса упаковок в каталоге.
 function weightStops(items) {
-  return [...new Set(items.map(p => packSize(p.pack)).filter(isFinite))].sort((a, b) => a - b);
+  return [...new Set(items.flatMap(p => [unitSize(p.pack), packSize(p.pack)]).filter(isFinite))].sort((a, b) => a - b);
 }
 
 // Числовой размер фасовки для порядка «от меньшей к большей»: «1,5 кг» → 1500, «12 × 400 г» → 4800, «20 л (8 кг)» → 20000.
@@ -172,6 +171,18 @@ function packSize(pack) {
   const times = s.match(/(\d+)\s*[x×х]\s*[\d.]+|[\d.]+\s*(?:г|мл)\s*[x×х]\s*(\d+)/);
   if (times) n *= Number(times[1] || times[2]) || 1;
   return n;
+}
+// Вес одной штуки: у «850 г х 6 шт» — 850 г (у обычной фасовки совпадает с общим весом).
+function unitSize(pack) {
+  const s = String(pack || '').toLowerCase().replace(/(\d),(\d)/g, '$1.$2');
+  const kg = s.match(/\(([\d.]+)\s*кг\)/);
+  if (kg) return parseFloat(kg[1]) * 1000;
+  const m = s.match(/([\d.]+)\s*(кг|г|л|мл)/);
+  return m ? parseFloat(m[1]) * ({ кг: 1000, л: 1000 }[m[2]] || 1) : Infinity;
+}
+// Набор попадает в диапазон и по весу одной штуки, и по весу всей упаковки.
+function inWeight(pack, min, max) {
+  return [unitSize(pack), packSize(pack)].some(w => isFinite(w) && (!min || w >= min) && (!max || w <= max));
 }
 const byPack = (a, b) => packSize(a.pack) - packSize(b.pack) || a.price - b.price || a.id - b.id;
 
@@ -210,5 +221,5 @@ function suggestGroups(products) {
 
 module.exports = {
   PETS, CATEGORIES, SORTS, petOf, categoryOf, facetsOf, filterProducts, parseFilters, feature, packSize, byPack, groupVariants, suggestGroups,
-  FILTERS, FILTER_KEYS, FILTER_DEFAULTS, VALUE_ORDERS, filterConfig, orderValues, fmtWeight, weightStops,
+  FILTERS, FILTER_KEYS, FILTER_DEFAULTS, VALUE_ORDERS, filterConfig, orderValues, fmtWeight, weightStops, unitSize, inWeight,
 };

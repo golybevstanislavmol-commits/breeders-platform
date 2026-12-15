@@ -280,7 +280,8 @@ app.get('/app/shop', auth, wrap(async (req, res) => {
   const f = C.parseFilters(req.query);
   const all = await shopProducts();
   const { list, facets } = C.filterProducts(all, f);
-  page(req, res, 'Магазин', S.shopPage({ list: C.groupVariants(list, all), facets, f, cart: await cartMap(req.user.id), earn: await earnFor(req.user) }), { wide: true });
+  page(req, res, 'Магазин', S.shopPage({ list: C.groupVariants(list, all), facets, f, cart: await cartMap(req.user.id), earn: await earnFor(req.user),
+    filters: C.filterConfig(await FEED.getSetting('shop_filters')) }), { wide: true });
 }));
 
 app.get('/app/product/:id', auth, wrap(async (req, res) => {
@@ -661,6 +662,33 @@ app.post('/admin/users/:id/transfer-site', admin, wrap(async (req, res) => {
 app.get('/admin/products', admin, wrap(async (req, res) => {
   const list = (await pool.query('SELECT * FROM products ORDER BY sort, id')).rows;
   adminPage(req, res, 'Каталог', A.products({ list, counts: await counts(), feed: await FEED.feedStatus() }));
+}));
+// --- Фильтры магазина: порядок, вид, сортировка значений ---
+app.get('/admin/products/filters', admin, wrap(async (req, res) => {
+  const all = await shopProducts();
+  const { facets } = C.filterProducts(all, C.parseFilters({}));
+  adminPage(req, res, 'Фильтры', A.filters({ config: C.filterConfig(await FEED.getSetting('shop_filters')), facets, counts: await counts() }));
+}));
+app.post('/admin/products/filters', admin, wrap(async (req, res) => {
+  if (req.body.action === 'reset') {
+    await pool.query("DELETE FROM settings WHERE key='shop_filters'");
+    flash(req, 'ok', 'Вернули настройки по умолчанию');
+    return res.redirect('/admin/products/filters');
+  }
+  const b = req.body;
+  const keys = [].concat(b.key || []).filter(k => C.FILTERS[k]);
+  const config = keys.map(k => ({
+    key: k,
+    enabled: !!b['enabled_' + k],
+    view: b['view_' + k] === 'chips' ? 'chips' : 'list',
+    order: C.VALUE_ORDERS[b['order_' + k]] ? b['order_' + k] : 'auto',
+    limit: Math.max(0, Math.min(100, toInt(b['limit_' + k]) || 0)),
+    hideEmpty: !!b['hide_' + k],
+    manual: String(b['manual_' + k] || '').split(/\r?\n/).map(s => s.trim()).filter(Boolean).slice(0, 300),
+  }));
+  await FEED.setSetting('shop_filters', JSON.stringify(config));
+  flash(req, 'ok', 'Фильтры сохранены');
+  res.redirect('/admin/products/filters');
 }));
 // --- Фасовки: объединение одинаковых товаров разного веса в одну карточку ---
 app.get('/admin/products/variants', admin, wrap(async (req, res) => {

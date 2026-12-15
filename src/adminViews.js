@@ -137,7 +137,7 @@ function feedPanel(feed) {
 }
 
 function products({ list, counts, feed }) {
-  return html`${tabs('products', counts)}<div class="page-head"><h1>Каталог</h1><a href="/admin/products/variants" class="btn small ghost">Фасовки: объединить в одну карточку</a></div>
+  return html`${tabs('products', counts)}<div class="page-head"><h1>Каталог</h1><span class="head-links"><a href="/admin/products/filters" class="btn small ghost">Фильтры магазина</a> <a href="/admin/products/variants" class="btn small ghost">Фасовки: объединить в одну карточку</a></span></div>
   ${feed ? feedPanel(feed) : ''}
   <div class="scroll"><table class="t"><tr><th>Бренд</th><th>Название</th><th>Фасовка</th><th>Цена, ₽</th><th>Порядок</th><th>Активен</th><th>В наличии</th><th></th></tr>
   ${list.map(p => { const f = 'pf' + p.id; return html`<tr>
@@ -217,6 +217,47 @@ function loyalty({ tiers, promos, counts, tierCounts }) {
   </table></div>` : html`<p class="muted">Акций пока нет.</p>`}`;
 }
 
+function filters({ config, facets, counts }) {
+  const { FILTERS, VALUE_ORDERS, orderValues } = require('./catalog');
+  const VIEWS = { list: 'Список с галочками', chips: 'Плашки' };
+  const opts = (map, cur) => Object.entries(map).map(([k, v]) => html`<option value="${k}" ${k === cur ? 'selected' : ''}>${v}</option>`);
+  return html`${tabs('products', counts)}<p><a href="/admin/products">← Каталог</a></p><h1>Фильтры магазина</h1>
+  <p class="muted">Порядок групп меняется стрелками. Группа с одним вариантом в магазине не показывается.</p>
+  <form method="post" action="/admin/products/filters" id="flt-form">
+    <div id="flt-list">
+    ${config.map(c => { const def = FILTERS[c.key]; const map = facets[c.key];
+      const values = orderValues(c.key, [...map.keys()], map, { ...c, order: c.order === 'manual' ? 'manual' : c.order });
+      const name = (v) => (def.name ? def.name(v) : v);
+      return html`<div class="panel flt-row" data-key="${c.key}">
+      <input type="hidden" name="key" value="${c.key}">
+      <div class="flt-head">
+        <span class="flt-move"><button type="button" class="btn small ghost" data-mv="-1" aria-label="Выше">↑</button><button type="button" class="btn small ghost" data-mv="1" aria-label="Ниже">↓</button></span>
+        <label class="check flt-on"><input type="checkbox" name="enabled_${c.key}" value="1" ${c.enabled ? 'checked' : ''}><span><b>${def.label}</b></span></label>
+        <span class="muted small">${map.size} ${map.size % 10 === 1 && map.size % 100 !== 11 ? 'вариант' : [2, 3, 4].includes(map.size % 10) && ![12, 13, 14].includes(map.size % 100) ? 'варианта' : 'вариантов'}</span>
+      </div>
+      <div class="flt-grid">
+        <label>Вид<select name="view_${c.key}">${opts(VIEWS, c.view)}</select></label>
+        <label>Порядок вариантов<select name="order_${c.key}" class="flt-order">${opts(VALUE_ORDERS, c.order)}</select></label>
+        <label>Сколько показать до «Ещё» (0 — все)<input type="number" name="limit_${c.key}" min="0" max="100" value="${c.limit || 0}"></label>
+        <label class="check"><input type="checkbox" name="hide_${c.key}" value="1" ${c.hideEmpty ? 'checked' : ''}><span>Скрывать варианты без товаров</span></label>
+      </div>
+      <label class="flt-manual" ${c.order === 'manual' ? '' : raw('hidden')}>Свой порядок — по одному значению в строке; переставьте строки в нужном порядке
+        <textarea name="manual_${c.key}" rows="${Math.min(12, Math.max(4, values.length))}">${values.join('\n')}</textarea>
+        ${def.name ? html`<span class="muted small">Коды: ${values.map(v => `${v} = ${name(v)}`).join(', ')}</span>` : ''}</label>
+      <p class="muted small flt-preview">Сейчас: ${values.slice(0, 12).map(name).join(' · ')}${values.length > 12 ? ` … ещё ${values.length - 12}` : ''}</p>
+    </div>`; })}
+    </div>
+    <div class="row"><button class="btn">Сохранить</button>
+      <button name="action" value="reset" class="btn ghost" onclick="return confirm('Вернуть настройки по умолчанию?')">Сбросить</button></div>
+  </form>
+  <script>(function(){var list=document.getElementById('flt-list');
+    list.addEventListener('click',function(e){var b=e.target.closest('[data-mv]');if(!b)return;var row=b.closest('.flt-row');
+      if(b.dataset.mv==='-1'&&row.previousElementSibling)list.insertBefore(row,row.previousElementSibling);
+      else if(b.dataset.mv==='1'&&row.nextElementSibling)list.insertBefore(row.nextElementSibling,row);});
+    list.addEventListener('change',function(e){if(!e.target.classList.contains('flt-order'))return;
+      e.target.closest('.flt-row').querySelector('.flt-manual').hidden=e.target.value!=='manual';});})();</script>`;
+}
+
 function variants({ list, groups, suggestions, counts }) {
   const row = (p) => html`${p.brand} ${p.name} — <b>${p.pack || 'без фасовки'}</b>, ${rub(p.price)}${p.sku ? html` <span class="muted small">арт. ${p.sku}</span>` : ''}${!p.active ? html` <span class="muted small">(скрыт)</span>` : ''}${p.in_stock === false ? html` <span class="muted small">(нет в наличии)</span>` : ''}`;
   const grouped = new Map(groups.flatMap(g => g.map(p => [p.id, g[0].variant_group])));
@@ -244,4 +285,4 @@ function variants({ list, groups, suggestions, counts }) {
   </form>`;
 }
 
-module.exports = { orders, reviews, litters, users, user, products, exportPage, loyalty, variants };
+module.exports = { orders, reviews, litters, users, user, products, exportPage, loyalty, variants, filters };

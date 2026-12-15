@@ -196,4 +196,4 @@ function startFeedSchedule() {
   setInterval(tick, INTERVAL_HOURS * 3600 * 1000).unref();
 }
 
-module.exports = { parseFeed, htmlToText, importFeed, feedStatus, feedUrl, setFeedUrl: (u) => setSetting('feed_url', u), validUrl, startFeedSchedule, INTERVAL_HOURS };
+module.exports = { getSetting, setSetting, parseFeed, htmlToText, importFeed, feedStatus, feedUrl, setFeedUrl: (u) => setSetting('feed_url', u), validUrl, startFeedSchedule, INTERVAL_HOURS };

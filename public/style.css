@@ -906,3 +906,30 @@ details.panel[open] > summary { margin-bottom:12px; }
 .var-pick-bar { position:sticky; bottom:12px; padding-top:10px; }
 .p-vars .var.on small { color:rgba(255,255,255,.75); }
 .earn { font-size:13px; font-weight:700; color:var(--green); background:var(--green-soft); border-radius:8px; padding:2px 8px; align-self:flex-start; }
+/* Фильтры: плашки, «Ещё N» */
+.fchips { display:flex; flex-wrap:wrap; gap:6px; margin-top:6px; }
+.fmore .fchips { margin-top:6px; }
+.fchip { position:relative; display:inline-flex; align-items:baseline; gap:4px; padding:7px 10px; white-space:nowrap; border:1px solid var(--line); border-radius:12px; font-size:13px; line-height:1.2; text-align:center; cursor:pointer; background:#fff; }
+.fchip input { position:absolute; opacity:0; width:1px; height:1px; }
+.fchip em { font-style:normal; font-size:11px; color:var(--muted); }
+.fchip:hover { border-color:var(--accent); }
+.fchip.on { background:var(--accent); border-color:var(--accent); font-weight:600; }
+.fchip.on em { color:var(--ink); }
+.fchip.off { opacity:.4; cursor:default; }
+.fchip:has(input:focus-visible) { outline:2px solid var(--blue); outline-offset:2px; }
+.fmore summary { cursor:pointer; color:var(--blue); font-size:14px; font-weight:600; padding:6px 0; list-style:none; }
+.fmore summary::-webkit-details-marker { display:none; }
+.fmore summary::after { content:' ▾'; }
+.fmore[open] > summary { display:none; }
+/* Админка фильтров */
+.head-links { display:flex; gap:8px; flex-wrap:wrap; }
+.flt-row { margin-bottom:12px; }
+.flt-head { display:flex; align-items:center; gap:12px; flex-wrap:wrap; }
+.flt-move { display:flex; gap:4px; }
+.flt-move .btn { min-width:36px; padding:4px 8px; }
+.flt-on { flex:0 1 auto; }
+.flt-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(200px,1fr)); gap:10px 16px; margin-top:10px; align-items:end; }
+.flt-grid label:not(.check), .flt-manual { display:flex; flex-direction:column; gap:4px; font-size:14px; }
+.flt-manual { margin-top:10px; }
+.flt-manual textarea { font-family:inherit; font-size:14px; }
+.flt-preview { margin:8px 0 0; }

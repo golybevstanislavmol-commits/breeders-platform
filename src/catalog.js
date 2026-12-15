@@ -26,14 +26,14 @@ function categoryOf(p) {
   return 'other';
 }
 
-// Возраст: из характеристики, а если её нет — из названия.
-function ageOf(p) {
-  const n = (p.name || '').toLowerCase();
-  if (/щен|котят|беремен|кормящ/.test(n)) return 'Для щенков и котят';
+// Возраст: из характеристики (там может быть несколько значений через запятую), а если её нет — из названия.
+function agesOf(p) {
   const f = feature(p, 'Возраст');
-  if (f) return f;
-  if (/взросл/.test(n)) return 'Для взрослых';
-  return 'Для всех возрастов';
+  if (f) return [...new Set(f.split(',').map(s => s.trim()).filter(Boolean).map(s => s[0].toUpperCase() + s.slice(1)))];
+  const n = (p.name || '').toLowerCase();
+  if (/щен|котят|беремен|кормящ/.test(n)) return ['Для щенков и котят'];
+  if (/взросл/.test(n)) return ['Для взрослых'];
+  return ['Для всех возрастов'];
 }
 
 function tastesOf(p) {
@@ -45,12 +45,63 @@ function tastesOf(p) {
 
 // Полный набор полей для фильтрации одного товара.
 function facetsOf(p) {
-  return { pet: p.pet || petOf(p), category: p.category || categoryOf(p), age: ageOf(p), tastes: tastesOf(p), pack: p.pack || null };
+  return { pet: p.pet || petOf(p), category: p.category || categoryOf(p), brand: p.brand || null,
+    ages: agesOf(p), tastes: tastesOf(p), pack: p.pack || null };
+}
+
+// Все фильтры магазина. Порядок, вид и видимость настраиваются в админке (FILTER_DEFAULTS — как без настроек).
+const FILTERS = {
+  category: { label: 'Тип товара', of: x => [x.category], name: v => CATEGORIES[v] || v, fixed: Object.keys(CATEGORIES) },
+  brand: { label: 'Бренд', of: x => [x.brand] },
+  pet: { label: 'Для кого', of: x => [x.pet], name: v => PETS[v] || v, fixed: Object.keys(PETS) },
+  age: { label: 'Возраст', of: x => x.ages },
+  taste: { label: 'Вкус', of: x => x.tastes },
+  pack: { label: 'Фасовка', of: x => [x.pack], size: true },
+};
+const FILTER_KEYS = Object.keys(FILTERS);
+const FILTER_DEFAULTS = [
+  { key: 'category', enabled: true, view: 'list', order: 'auto', limit: 0, hideEmpty: false },
+  { key: 'brand', enabled: true, view: 'list', order: 'auto', limit: 6, hideEmpty: true },
+  { key: 'pet', enabled: true, view: 'list', order: 'auto', limit: 0, hideEmpty: false },
+  { key: 'age', enabled: true, view: 'list', order: 'auto', limit: 6, hideEmpty: true },
+  { key: 'taste', enabled: true, view: 'list', order: 'count', limit: 6, hideEmpty: true },
+  { key: 'pack', enabled: true, view: 'chips', order: 'size', limit: 12, hideEmpty: true },
+];
+const VALUE_ORDERS = { auto: 'Автоматически', alpha: 'По алфавиту', count: 'Больше товаров — выше', size: 'По весу/объёму', manual: 'Свой порядок' };
+
+// Настройки из админки поверх значений по умолчанию; новые фильтры добавляются в конец.
+function filterConfig(saved) {
+  let list = [];
+  try { list = Array.isArray(saved) ? saved : JSON.parse(saved || '[]'); } catch { list = []; }
+  const out = [];
+  for (const c of list) {
+    if (!FILTERS[c.key] || out.some(o => o.key === c.key)) continue;
+    const d = FILTER_DEFAULTS.find(x => x.key === c.key);
+    out.push({ ...d, ...c, manual: Array.isArray(c.manual) ? c.manual.map(String) : [] });
+  }
+  for (const d of FILTER_DEFAULTS) if (!out.some(o => o.key === d.key)) out.push({ ...d, manual: [] });
+  return out;
+}
+
+// Порядок значений внутри фильтра.
+function orderValues(key, values, counts, cfg) {
+  const def = FILTERS[key];
+  const alpha = (a, b) => String(def.name ? def.name(a) : a).localeCompare(String(def.name ? def.name(b) : b), 'ru', { numeric: true });
+  const size = (a, b) => packSize(a) - packSize(b) || alpha(a, b);
+  const count = (a, b) => (counts.get(b) || 0) - (counts.get(a) || 0) || alpha(a, b);
+  const mode = cfg.order === 'auto' ? (def.fixed ? 'fixed' : def.size ? 'size' : 'alpha') : cfg.order;
+  const v = [...values];
+  if (mode === 'fixed') return [...def.fixed.filter(x => v.includes(x)), ...v.filter(x => !def.fixed.includes(x)).sort(alpha)];
+  if (mode === 'manual') {
+    const pos = new Map(cfg.manual.map((x, i) => [x, i]));
+    return v.sort((a, b) => (pos.has(a) ? pos.get(a) : 1e6) - (pos.has(b) ? pos.get(b) : 1e6) || alpha(a, b));
+  }
+  return v.sort({ size, count, alpha }[mode] || alpha);
 }
 
 const SORTS = { popular: 'Сначала популярные', cheap: 'Сначала дешевле', expensive: 'Сначала дороже', name: 'По названию' };
 
-// Фильтрация и подсчёт вариантов. f: { q, pet, category, age, taste, pack, sort } — массивы для множественного выбора.
+// Фильтрация и подсчёт вариантов. f: { q, sort, <ключ фильтра>: [значения] }.
 function filterProducts(all, f) {
   const items = all.map(p => ({ ...p, facets: facetsOf(p) }));
   const q = (f.q || '').toLowerCase().trim();
@@ -61,29 +112,19 @@ function filterProducts(all, f) {
       const hay = `${p.brand} ${p.name} ${p.pack || ''} ${p.sku || ''} ${x.tastes.join(' ')}`.toLowerCase();
       if (!words.every(w => hay.includes(w))) return false;
     }
-    if (skip !== 'pet' && f.pet.length && !f.pet.includes(x.pet)) return false;
-    if (skip !== 'category' && f.category.length && !f.category.includes(x.category)) return false;
-    if (skip !== 'age' && f.age.length && !f.age.includes(x.age)) return false;
-    if (skip !== 'taste' && f.taste.length && !x.tastes.some(t => f.taste.includes(t))) return false;
-    if (skip !== 'pack' && f.pack.length && !f.pack.includes(x.pack)) return false;
+    for (const k of FILTER_KEYS) {
+      if (k === skip || !(f[k] && f[k].length)) continue;
+      if (!FILTERS[k].of(x).some(v => f[k].includes(v))) return false;
+    }
     return true;
   };
   // Счётчики для каждого фильтра считаем с учётом остальных выбранных фильтров.
-  const count = (key, valuesOf) => {
+  const facets = {};
+  for (const k of FILTER_KEYS) {
     const m = new Map();
-    for (const p of items) if (match(p, key)) for (const v of valuesOf(p)) if (v) m.set(v, (m.get(v) || 0) + 1);
-    return m;
-  };
-  const facets = {
-    pet: count('pet', p => [p.facets.pet]),
-    category: count('category', p => [p.facets.category]),
-    age: count('age', p => [p.facets.age]),
-    taste: count('taste', p => p.facets.tastes),
-    pack: count('pack', p => [p.facets.pack]),
-  };
-  // Варианты, которых нет совсем, тоже показываем (с нулём), чтобы список не прыгал.
-  for (const [key, valuesOf] of [['pet', p => [p.facets.pet]], ['category', p => [p.facets.category]], ['age', p => [p.facets.age]], ['taste', p => p.facets.tastes], ['pack', p => [p.facets.pack]]]) {
-    for (const p of items) for (const v of valuesOf(p)) if (v && !facets[key].has(v)) facets[key].set(v, 0);
+    for (const p of items) for (const v of FILTERS[k].of(p.facets)) if (v && !m.has(v)) m.set(v, 0); // варианты с нулём — чтобы список не прыгал
+    for (const p of items) if (match(p, k)) for (const v of FILTERS[k].of(p.facets)) if (v) m.set(v, m.get(v) + 1);
+    facets[k] = m;
   }
   const list = items.filter(p => match(p));
   const by = {
@@ -99,11 +140,9 @@ function filterProducts(all, f) {
 
 function parseFilters(query) {
   const arr = (v) => (Array.isArray(v) ? v : v ? [v] : []).map(String).filter(Boolean).slice(0, 30);
-  return {
-    q: String(query.q || '').slice(0, 100),
-    pet: arr(query.pet), category: arr(query.category), age: arr(query.age), taste: arr(query.taste), pack: arr(query.pack),
-    sort: SORTS[query.sort] ? query.sort : 'popular',
-  };
+  const f = { q: String(query.q || '').slice(0, 100), sort: SORTS[query.sort] ? query.sort : 'popular' };
+  for (const k of FILTER_KEYS) f[k] = arr(query[k]);
+  return f;
 }
 
 // Числовой размер фасовки для порядка «от меньшей к большей»: «1,5 кг» → 1500, «12 × 400 г» → 4800, «20 л (8 кг)» → 20000.
@@ -151,4 +190,7 @@ function suggestGroups(products) {
     .map(g => g.sort(byPack));
 }
 
-module.exports = { PETS, CATEGORIES, SORTS, petOf, categoryOf, facetsOf, filterProducts, parseFilters, feature, packSize, byPack, groupVariants, suggestGroups };
+module.exports = {
+  PETS, CATEGORIES, SORTS, petOf, categoryOf, facetsOf, filterProducts, parseFilters, feature, packSize, byPack, groupVariants, suggestGroups,
+  FILTERS, FILTER_KEYS, FILTER_DEFAULTS, VALUE_ORDERS, filterConfig, orderValues,
+};

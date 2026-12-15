@@ -1,7 +1,7 @@
 // Магазин внутри клуба: каталог с поиском и фильтрами, карточка товара, корзина, история заказов.
 const { html, raw, rub, pts, date } = require('./html');
 const { RULES, maxRedeem, fmtPct } = require('./points');
-const { PETS, CATEGORIES, SORTS } = require('./catalog');
+const { PETS, CATEGORIES, SORTS, FILTERS, FILTER_KEYS, filterConfig, orderValues } = require('./catalog');
 const { badge, ORDER_STATUS, ICON, plural } = require('./views');
 
 const title = (p) => `${p.brand} ${p.name}`;
@@ -58,32 +58,39 @@ function card(p, cart, earn) {
   </article>`;
 }
 
-// Группа фильтра с флажками и счётчиками.
-function facetGroup(name, label, map, selected, labelOf = (v) => v, order) {
-  let values = [...map.keys()];
-  values = order ? order.filter(v => map.has(v)) : values.sort((a, b) => String(a).localeCompare(String(b), 'ru', { numeric: true }));
+// Группа фильтра: список с флажками или плашки, со счётчиками. Лишнее — под «Ещё N».
+function facetGroup(cfg, map, selected) {
+  const def = FILTERS[cfg.key];
+  const label = (v) => (def.name ? def.name(v) : v);
+  let values = orderValues(cfg.key, [...map.keys()], map, cfg);
+  if (cfg.hideEmpty) values = values.filter(v => map.get(v) || selected.includes(v));
   if (values.length < 2 && !selected.length) return '';
-  return html`<div class="fgroup" role="group" aria-label="${label}"><div class="fgroup-t">${label}</div>
-    ${values.map(v => { const n = map.get(v); const on = selected.includes(v); return html`
-      <label class="check ${!n && !on ? 'off' : ''}"><input type="checkbox" name="${name}" value="${v}" ${on ? 'checked' : ''} ${!n && !on ? 'disabled' : ''}>
-        <span>${labelOf(v)}</span><em>${n}</em></label>`; })}
+  const item = (v) => { const n = map.get(v) || 0; const on = selected.includes(v); const off = !n && !on;
+    return cfg.view === 'chips'
+      ? html`<label class="fchip ${on ? 'on' : ''} ${off ? 'off' : ''}"><input type="checkbox" name="${cfg.key}" value="${v}" ${on ? 'checked' : ''} ${off ? 'disabled' : ''}><span>${label(v)}</span><em>${n}</em></label>`
+      : html`<label class="check ${off ? 'off' : ''}"><input type="checkbox" name="${cfg.key}" value="${v}" ${on ? 'checked' : ''} ${off ? 'disabled' : ''}><span>${label(v)}</span><em>${n}</em></label>`; };
+  const limit = cfg.limit > 0 ? cfg.limit : Infinity;
+  const head = values.slice(0, limit), rest = values.slice(limit);
+  const wrap = (items) => cfg.view === 'chips' ? html`<div class="fchips">${items.map(item)}</div>` : items.map(item);
+  return html`<div class="fgroup" role="group" aria-label="${def.label}"><div class="fgroup-t">${def.label}</div>
+    ${wrap(head)}
+    ${rest.length ? html`<details class="fmore" ${rest.some(v => selected.includes(v)) ? raw('open') : ''}><summary>Ещё ${rest.length}</summary>${wrap(rest)}</details>` : ''}
   </div>`;
 }
 
 function queryWithout(f, key, value) {
   const q = new URLSearchParams();
   if (f.q && key !== 'q') q.set('q', f.q);
-  for (const k of ['pet', 'category', 'age', 'taste', 'pack']) for (const v of f[k]) if (!(k === key && v === value)) q.append(k, v);
+  for (const k of FILTER_KEYS) for (const v of f[k] || []) if (!(k === key && v === value)) q.append(k, v);
   if (f.sort !== 'popular') q.set('sort', f.sort);
   const s = q.toString();
   return '/app/shop' + (s ? '?' + s : '');
 }
 
-function shopPage({ list, facets, f, cart, earn }) {
+function shopPage({ list, facets, f, cart, earn, filters = filterConfig() }) {
   const chips = [
     ...(f.q ? [['q', f.q, `«${f.q}»`]] : []),
-    ...f.pet.map(v => ['pet', v, PETS[v] || v]), ...f.category.map(v => ['category', v, CATEGORIES[v] || v]),
-    ...f.age.map(v => ['age', v, v]), ...f.taste.map(v => ['taste', v, v]), ...f.pack.map(v => ['pack', v, v]),
+    ...FILTER_KEYS.flatMap(k => f[k].map(v => [k, v, FILTERS[k].name ? FILTERS[k].name(v) : v])),
   ];
   return html`
   <div class="shop-head">
@@ -102,11 +109,7 @@ function shopPage({ list, facets, f, cart, earn }) {
       <summary>Фильтры${chips.length ? html` · ${chips.length}` : ''}</summary>
       <form id="ff" method="get" action="/app/shop" class="filters-form">
         ${f.q ? html`<input type="hidden" name="q" value="${f.q}">` : ''}
-        ${facetGroup('category', 'Тип товара', facets.category, f.category, v => CATEGORIES[v] || v, Object.keys(CATEGORIES))}
-        ${facetGroup('pet', 'Для кого', facets.pet, f.pet, v => PETS[v] || v, Object.keys(PETS))}
-        ${facetGroup('age', 'Возраст', facets.age, f.age)}
-        ${facetGroup('taste', 'Вкус', facets.taste, f.taste)}
-        ${facetGroup('pack', 'Фасовка', facets.pack, f.pack)}
+        ${filters.filter(c => c.enabled).map(c => facetGroup(c, facets[c.key], f[c.key]))}
         <noscript><button class="btn small">Показать</button></noscript>
         ${chips.length ? html`<a href="/app/shop" class="reset">Сбросить фильтры</a>` : ''}
       </form>

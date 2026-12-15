@@ -98,7 +98,7 @@
     var mobile = function () { return window.matchMedia('(max-width: 900px)').matches; };
     if (det) {
       det.querySelector('summary').addEventListener('click', function (e) { if (!mobile()) e.preventDefault(); });
-      if (mobile() && !location.search.match(/(pet|category|age|taste|pack)=/)) det.removeAttribute('open');
+      if (mobile() && !location.search.match(/(pet|category|brand|age|taste|pack)=/)) det.removeAttribute('open');
     }
   }
 

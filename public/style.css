@@ -945,4 +945,4 @@ details.panel[open] > summary { margin-bottom:12px; }
 .ws-track input[type=range]::-moz-range-thumb { width:22px; height:22px; border-radius:50%; background:#fff; border:2px solid var(--ink); cursor:pointer; }
 .ws-track input[type=range]:focus-visible::-webkit-slider-thumb { outline:2px solid var(--blue); outline-offset:2px; }
 .ws-ends { display:flex; justify-content:space-between; margin-top:4px; }
-@media (min-width:901px) { .sfilters { max-height:calc(100vh - 32px); overflow-y:auto; overscroll-behavior:contain; scrollbar-width:thin; } }
+.sfilters { position:static; } /* панель длиннее экрана — прокручивается вместе со страницей */

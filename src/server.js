@@ -264,6 +264,12 @@ async function shopProducts() {
   const n = new Map(sold.rows.map(r => [r.id, r.n]));
   return products.rows.map(p => ({ ...p, sold: n.get(p.id) || 0 }));
 }
+// Процент баллов, который вернётся с покупки: по уровню, а до первого доставленного заказа — не меньше приветственного.
+async function earnFor(user) {
+  const { tier, stats } = await loyalty(pool, user);
+  const first = stats.orders === 0;
+  return { pct: first ? Math.max(RULES.firstOrderPercent, tier.order_pct) : tier.order_pct, tier: tier.name, first };
+}
 async function cartMap(userId) {
   const { rows } = await pool.query(`SELECT c.product_id, c.qty FROM cart_items c JOIN products p ON p.id=c.product_id
     WHERE c.user_id=$1 AND p.active AND p.in_stock`, [userId]); // в счётчике — только то, что можно заказать
@@ -274,7 +280,7 @@ app.get('/app/shop', auth, wrap(async (req, res) => {
   const f = C.parseFilters(req.query);
   const all = await shopProducts();
   const { list, facets } = C.filterProducts(all, f);
-  page(req, res, 'Магазин', S.shopPage({ list: C.groupVariants(list, all), facets, f, cart: await cartMap(req.user.id) }), { wide: true });
+  page(req, res, 'Магазин', S.shopPage({ list: C.groupVariants(list, all), facets, f, cart: await cartMap(req.user.id), earn: await earnFor(req.user) }), { wide: true });
 }));
 
 app.get('/app/product/:id', auth, wrap(async (req, res) => {
@@ -287,7 +293,7 @@ app.get('/app/product/:id', auth, wrap(async (req, res) => {
   const related = all.filter(x => x.id !== p.id && x.in_stock && C.facetsOf(x).pet === fp.pet && (!p.variant_group || x.variant_group !== p.variant_group))
     .sort((a, b) => (C.facetsOf(b).category === fp.category) - (C.facetsOf(a).category === fp.category) || b.sold - a.sold)
     .slice(0, 4);
-  page(req, res, `${p.brand} ${p.name}`, S.productPage({ p, facets: fp, related: C.groupVariants(related, all).slice(0, 4), variants, cart: await cartMap(req.user.id) }), { wide: true });
+  page(req, res, `${p.brand} ${p.name}`, S.productPage({ p, facets: fp, related: C.groupVariants(related, all).slice(0, 4), variants, cart: await cartMap(req.user.id), earn: await earnFor(req.user) }), { wide: true });
 }));
 
 // Добавить в корзину (qty прибавляется) или задать количество (set=1). Отвечает JSON на fetch-запрос.

@@ -905,3 +905,4 @@ details.panel[open] > summary { margin-bottom:12px; }
 .var-pick { display:flex; flex-direction:column; gap:2px; }
 .var-pick-bar { position:sticky; bottom:12px; padding-top:10px; }
 .p-vars .var.on small { color:rgba(255,255,255,.75); }
+.earn { font-size:13px; font-weight:700; color:var(--green); background:var(--green-soft); border-radius:8px; padding:2px 8px; align-self:flex-start; }

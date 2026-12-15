@@ -25,7 +25,11 @@ function buy(p, qty, big = false) {
 }
 
 // Карточка с несколькими фасовками: переключатель сверху, под каждую фасовку — своя цена и кнопка.
-function variantCard(p, cart) {
+// Сколько баллов вернётся с товара при уровне участника: «+110 баллов · 4%».
+const earnLine = (price, earn) => earn && earn.pct > 0
+  ? html`<div class="earn" title="${earn.first ? 'Первый заказ' : `Уровень «${earn.tier}»`}: ${fmtPct(earn.pct)}% баллами">+${pts(Math.floor(price * earn.pct / 100))} ${plural(Math.floor(price * earn.pct / 100), 'балл', 'балла', 'баллов')} · ${fmtPct(earn.pct)}%</div>` : '';
+
+function variantCard(p, cart, earn) {
   const vs = p.variants;
   return html`<article class="pcard has-vars ${p.in_stock === false ? 'out' : ''}">
     <a href="${productUrl(p)}" class="pcard-img">${pic(p.image, title(p))}</a>
@@ -35,18 +39,20 @@ function variantCard(p, cart) {
         data-vid="${v.id}" data-href="${productUrl(v)}" data-img="${v.image || ''}" aria-pressed="${v.id === p.id ? 'true' : 'false'}">${v.pack || '—'}</button>`)}</div>
       ${vs.map(v => html`<div class="var-pane" data-vid="${v.id}" ${v.id === p.id ? '' : raw('hidden')}>
         <div class="pcard-meta">${v.sku ? html`<span>Арт. ${v.sku}</span>` : ''}</div>
+        ${v.in_stock === false ? '' : earnLine(v.price, earn)}
         <div class="pcard-buy ${v.in_stock === false ? 'out' : ''}"><b class="price">${rub(v.price)}</b>${buy(v, cart.get(v.id) || 0)}</div></div>`)}
     </div>
   </article>`;
 }
 
-function card(p, cart) {
-  if (p.variants && p.variants.length > 1) return variantCard(p, cart);
+function card(p, cart, earn) {
+  if (p.variants && p.variants.length > 1) return variantCard(p, cart, earn);
   return html`<article class="pcard ${p.in_stock === false ? 'out' : ''}">
     <a href="${productUrl(p)}" class="pcard-img">${pic(p.image, title(p))}</a>
     <div class="pcard-body">
       <a href="${productUrl(p)}" class="pcard-name">${title(p)}</a>
       <div class="pcard-meta">${p.pack ? html`<span class="pack">${p.pack}</span>` : ''}${p.sku ? html`<span>Арт. ${p.sku}</span>` : ''}</div>
+      ${p.in_stock === false ? '' : earnLine(p.price, earn)}
       <div class="pcard-buy"><b class="price">${rub(p.price)}</b>${buy(p, cart.get(p.id) || 0)}</div>
     </div>
   </article>`;
@@ -73,7 +79,7 @@ function queryWithout(f, key, value) {
   return '/app/shop' + (s ? '?' + s : '');
 }
 
-function shopPage({ list, facets, f, cart }) {
+function shopPage({ list, facets, f, cart, earn }) {
   const chips = [
     ...(f.q ? [['q', f.q, `«${f.q}»`]] : []),
     ...f.pet.map(v => ['pet', v, PETS[v] || v]), ...f.category.map(v => ['category', v, CATEGORIES[v] || v]),
@@ -113,7 +119,7 @@ function shopPage({ list, facets, f, cart }) {
           <select name="sort" form="ff">${Object.entries(SORTS).map(([k, v]) => html`<option value="${k}" ${f.sort === k ? 'selected' : ''}>${v}</option>`)}</select>
         </label>
       </div>
-      ${list.length ? html`<div class="pgrid">${list.map(p => card(p, cart))}</div>` : html`
+      ${list.length ? html`<div class="pgrid">${list.map(p => card(p, cart, earn))}</div>` : html`
       <div class="empty"><b>Ничего не нашлось</b><p>Попробуйте другой запрос или уберите часть фильтров.</p><a href="/app/shop" class="btn-cta-s">Показать все товары</a></div>`}
     </section>
   </div>`;
@@ -142,7 +148,7 @@ const sectionOf = ([n, v]) => { const s = SECTIONS.find(([re]) => re.test(n)); r
 const stockText = (p) => p.stock == null ? null : p.stock <= 10 ? `Осталось ${p.stock} шт.` : `В наличии ${pts(p.stock)} шт.`;
 const kg = (w) => `${String(Number(w)).replace('.', ',')} кг`;
 
-function productPage({ p, facets, related, cart, variants = [] }) {
+function productPage({ p, facets, related, cart, variants = [], earn }) {
   const imgs = (p.images && p.images.length ? p.images : [p.image]).filter(Boolean);
   const qty = cart.get(p.id) || 0;
   const all = (p.features || []).filter(([n]) => !HIDDEN_FEATURES.includes(n));
@@ -174,7 +180,7 @@ function productPage({ p, facets, related, cart, variants = [] }) {
         <a href="/app/cart" class="to-cart ${qty ? '' : 'hide'}">Перейти в корзину →</a>
       </div>
       <ul class="p-perks">
-        <li>${ICON.gift}<span>Вернём ${RULES.firstOrderPercent}% баллами с первого заказа, дальше — по вашему уровню в клубе</span></li>
+        <li>${ICON.gift}<span>${earn ? html`Вернём <b>${pts(Math.floor(p.price * earn.pct / 100))} ${plural(Math.floor(p.price * earn.pct / 100), 'балл', 'балла', 'баллов')}</b> — ${fmtPct(earn.pct)}% ${earn.first ? 'за первый заказ' : html`на вашем уровне «${earn.tier}»`}. <a href="/app/points">Как повысить</a>` : `Вернём ${RULES.firstOrderPercent}% баллами с первого заказа, дальше — по вашему уровню в клубе`}</span></li>
         <li>${ICON.cart}<span>Оплачивайте баллами часть заказа: 1 балл = 1 ₽, доля растёт с уровнем</span></li>
       </ul>
     </div>
@@ -185,7 +191,7 @@ function productPage({ p, facets, related, cart, variants = [] }) {
     ${feats.length ? html`<section class="panel"><h2 class="h3">Характеристики</h2>
       <dl class="feats">${feats.map(([n, v]) => html`<div><dt>${n}</dt><dd>${v}</dd></div>`)}</dl></section>` : ''}
   </div>
-  ${related.length ? html`<h2 class="h2 rel-title">Похожие товары</h2><div class="pgrid four">${related.map(r => card({ ...r, facets: require('./catalog').facetsOf(r) }, cart))}</div>` : ''}`;
+  ${related.length ? html`<h2 class="h2 rel-title">Похожие товары</h2><div class="pgrid four">${related.map(r => card({ ...r, facets: require('./catalog').facetsOf(r) }, cart, earn))}</div>` : ''}`;
 }
 
 function cartPage({ items, balance, user, tier }) {

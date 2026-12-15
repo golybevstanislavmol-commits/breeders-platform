@@ -118,6 +118,10 @@ CREATE TABLE IF NOT EXISTS cart_items (
   added_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   PRIMARY KEY (user_id, product_id)
 );
+-- Корзина как на маркетплейсах: заказываем только отмеченные товары.
+ALTER TABLE cart_items ADD COLUMN IF NOT EXISTS selected BOOLEAN NOT NULL DEFAULT true;
+-- Способ получения, получатель, дата, оплата — подробности оформления заказа.
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS details JSONB NOT NULL DEFAULT '{}';
 CREATE UNIQUE INDEX IF NOT EXISTS products_external_idx ON products(external_id);
 CREATE INDEX IF NOT EXISTS points_user_idx ON points(user_id);
 CREATE UNIQUE INDEX IF NOT EXISTS points_once_idx ON points(user_id, reason, ref_type, ref_id)

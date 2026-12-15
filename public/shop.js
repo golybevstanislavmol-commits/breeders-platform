@@ -24,23 +24,68 @@
     });
   }
 
-  // Корзина: пересчитываем строку и итоги на месте.
+  var plural = function (n, one, few, many) {
+    var m10 = n % 10, m100 = n % 100;
+    return m10 === 1 && m100 !== 11 ? one : m10 >= 2 && m10 <= 4 && (m100 < 10 || m100 >= 20) ? few : many;
+  };
+  var num = function (n) { return new Intl.NumberFormat('ru-RU').format(n); };
+  var $ = function (id) { return document.getElementById(id); };
+  var setText = function (id, t) { var el = $(id); if (el) el.textContent = t; };
+
+  // Корзина: итоги считаем только по отмеченным товарам.
+  function cartTotals() {
+    var rows = document.querySelectorAll('.cart-row[data-price]');
+    var total = 0, count = 0, sel = 0;
+    rows.forEach(function (r) {
+      var cb = r.querySelector('.js-sel'), on = cb && cb.checked;
+      r.classList.toggle('off', !on);
+      if (!on) return;
+      var q = +r.querySelector('.stepper span').textContent;
+      sel++; count += q; total += q * +r.dataset.price;
+    });
+    setText('itemsCount', count); setText('itemsTotal', fmt(total)); setText('pay', fmt(total));
+    setText('barTotal', fmt(total)); setText('barCount', count + ' ' + plural(count, 'товар', 'товара', 'товаров'));
+    var sum = $('cartSum');
+    if (sum && $('earnPts')) setText('earnPts', num(Math.floor(total * +sum.dataset.earn / 100)));
+    var bar = $('buybar'); if (bar) bar.classList.toggle('hide', !count);
+    document.querySelectorAll('.js-go').forEach(function (a) { a.classList.toggle('disabled', !count); a.setAttribute('aria-disabled', count ? 'false' : 'true'); });
+    document.querySelectorAll('.js-none').forEach(function (x) { x.classList.toggle('hide', !!count); });
+    var del = $('delSel'); if (del) del.classList.toggle('hide', !sel);
+    var all = $('selAll');
+    if (all) { all.checked = rows.length > 0 && sel === rows.length; all.indeterminate = sel > 0 && sel < rows.length; }
+  }
   function updateCart(pid, qty) {
     var row = document.querySelector('.cart-row[data-pid="' + pid + '"]');
     if (row) {
-      if (!qty) row.remove();
-      else row.querySelector('.c-sum').textContent = fmt(qty * +row.dataset.price);
+      if (!qty) {
+        var box = row.closest('.cart-list');
+        row.remove();
+        if (box && !box.querySelector('.cart-row')) box.remove();
+      } else row.querySelector('.c-sum').textContent = fmt(qty * +row.dataset.price);
     }
-    var rows = document.querySelectorAll('.cart-row');
-    if (!rows.length) { location.reload(); return; } // покажем «Корзина пуста»
-    var total = 0, count = 0;
-    rows.forEach(function (r) { var q = +r.querySelector('.stepper span').textContent; count += q; total += q * +r.dataset.price; });
-    document.getElementById('itemsCount').textContent = count;
-    document.getElementById('itemsTotal').textContent = fmt(total);
-    var co = document.getElementById('checkout');
-    co.dataset.total = total;
-    if (co._upd) co._upd();
+    if (!document.querySelector('.cart-row')) { location.reload(); return; } // покажем «Корзина пуста»
+    cartTotals();
   }
+  function postSelect(data) {
+    data.append('_', '1');
+    fetch('/app/cart/select', { method: 'POST', body: data, headers: { Accept: 'application/json' }, credentials: 'same-origin' }).catch(function () {});
+  }
+  document.addEventListener('change', function (e) {
+    var t = e.target;
+    if (t.classList && t.classList.contains('js-sel')) {
+      cartTotals();
+      postSelect(new URLSearchParams({ product_id: t.value, on: t.checked ? '1' : '0' }));
+    } else if (t.id === 'selAll') {
+      document.querySelectorAll('.js-sel').forEach(function (c) { c.checked = t.checked; });
+      cartTotals();
+      postSelect(new URLSearchParams({ all: '1', on: t.checked ? '1' : '0' }));
+    }
+  });
+  document.addEventListener('click', function (e) {
+    var a = e.target.closest && e.target.closest('.js-go.disabled');
+    if (a) e.preventDefault();
+  });
+  if ($('selAll')) cartTotals();
 
   document.addEventListener('submit', function (e) {
     var form = e.target;
@@ -250,21 +295,56 @@
     });
   });
 
-  // Оформление заказа: списание баллов и сумма к оплате.
-  var co = document.getElementById('checkout');
+  // Оформление заказа: способ получения, адрес, баллы и итог пересчитываем на месте.
+  var co = $('co');
   if (co) {
-    var p = document.getElementById('pointsInput'), pay = document.getElementById('pay'), all = document.getElementById('allPts');
-    // доля заказа, которую можно оплатить баллами, зависит от уровня участника
-    var maxPts = function () { return Math.min(+co.dataset.balance, Math.floor(+co.dataset.total * (co.dataset.redeem == null ? 100 : +co.dataset.redeem) / 100)); };
-    co._upd = function () {
-      var max = maxPts();
-      p.max = max;
-      if (+p.value > max) p.value = max;
-      if (all) { all.querySelector('span').textContent = new Intl.NumberFormat('ru-RU').format(max); all.classList.toggle('hide', !max); }
-      pay.textContent = fmt(+co.dataset.total - Math.max(0, +p.value || 0));
+    var goods = +co.dataset.goods, maxP = +co.dataset.max;
+    var use = $('usePts'), inp = $('pointsInput');
+    var val = function (name) { var el = co.querySelector('[name="' + name + '"]:checked') || co.querySelector('input[type=hidden][name="' + name + '"]'); return el; };
+    var upd = function () {
+      var m = val('method'), method = m ? m.value : 'courier';
+      co.querySelectorAll('.co-courier, [data-courier]').forEach(function (el) { el.hidden = method !== 'courier'; });
+      co.querySelectorAll('.co-pickup').forEach(function (el) { el.hidden = method !== 'pickup'; });
+      var a = val('addr'), nw = co.querySelector('.addr-new');
+      if (nw) nw.hidden = !!a && a.value !== 'new';
+      var used = 0;
+      if (use) {
+        inp.disabled = !use.checked; $('ptsRow').hidden = !use.checked;
+        if (use.checked) used = Math.min(Math.max(Math.floor(+inp.value) || 0, 0), maxP);
+      }
+      $('ptsLine').hidden = !used; setText('ptsUsed', num(used));
+      var p = m && m.dataset.price, d = p === '' || p == null ? null : +p;
+      setText('dLine', d === 0 ? 'Бесплатно' : d == null ? 'Рассчитает менеджер' : fmt(d));
+      setText('pay', fmt(goods - used + (d || 0))); setText('barTotal', fmt(goods - used + (d || 0)));
     };
-    p.addEventListener('input', co._upd);
-    if (all) all.addEventListener('click', function () { p.value = maxPts(); co._upd(); });
-    co._upd();
+    co.addEventListener('change', function (e) {
+      if (e.target === use && use.checked && !(+inp.value > 0)) inp.value = maxP;
+      upd();
+    });
+    co.addEventListener('input', function (e) {
+      if (e.target.classList.contains('invalid') && e.target.value.trim()) e.target.classList.remove('invalid');
+      if (e.target === inp) upd();
+    });
+    if (inp) inp.addEventListener('blur', function () { if (+inp.value > maxP) inp.value = maxP; if (+inp.value < 0 || !inp.value) inp.value = 0; upd(); });
+    var allB = $('allPts'); if (allB) allB.addEventListener('click', function () { inp.value = maxP; upd(); });
+    co.addEventListener('submit', function (e) {
+      // обязательные поля, которые сейчас видны
+      var bad = [];
+      co.querySelectorAll('[name=city], [name=street], [name=name], [name=phone]').forEach(function (f) {
+        var hidden = f.closest('[hidden]');
+        var ok = hidden || (f.name === 'phone' ? f.value.replace(/\D/g, '').length >= 10 : f.value.trim());
+        f.classList.toggle('invalid', !ok);
+        if (!ok) bad.push(f);
+      });
+      if (bad.length) {
+        e.preventDefault();
+        bad[0].scrollIntoView({ block: 'center', behavior: 'smooth' }); bad[0].focus({ preventScroll: true });
+        return;
+      }
+      if (co.dataset.sent) { e.preventDefault(); return; } // двойное нажатие
+      co.dataset.sent = '1';
+      document.querySelectorAll('#coSubmit, button[form=co]').forEach(function (b) { b.classList.add('busy'); b.textContent = 'Оформляем…'; });
+    });
+    upd();
   }
 })();

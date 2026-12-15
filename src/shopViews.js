@@ -1,8 +1,8 @@
 // Магазин внутри клуба: каталог с поиском и фильтрами, карточка товара, корзина, история заказов.
-const { html, raw, rub, pts, date } = require('./html');
-const { RULES, maxRedeem, fmtPct } = require('./points');
+const { html, raw, rub, pts } = require('./html');
+const { RULES, fmtPct } = require('./points');
 const { PETS, CATEGORIES, SORTS, FILTERS, FILTER_KEYS, filterConfig, orderValues, fmtWeight } = require('./catalog');
-const { badge, ORDER_STATUS, ICON, plural } = require('./views');
+const { ICON, plural } = require('./views');
 
 const title = (p) => `${p.brand} ${p.name}`;
 const productUrl = (p) => `/app/product/${p.id}`;
@@ -233,55 +233,8 @@ function productPage({ p, facets, related, cart, variants = [], earn }) {
   ${related.length ? html`<h2 class="h2 rel-title">Похожие товары</h2><div class="pgrid four">${related.map(r => card({ ...r, facets: require('./catalog').facetsOf(r) }, cart, earn))}</div>` : ''}`;
 }
 
-function cartPage({ items, balance, user, tier }) {
-  if (!items.length) {
-    return html`<h1 class="h1">Корзина</h1>
-    <div class="empty"><b>В корзине пока пусто</b><p>Загляните в магазин — там корм, консервы и лакомства по специальным ценам.</p>
-      <a href="/app/shop" class="btn-cta-s">Перейти в магазин</a></div>`;
-  }
-  const total = items.reduce((s, i) => s + i.qty * i.price, 0);
-  const count = items.reduce((s, i) => s + i.qty, 0);
-  const maxPts = Math.min(balance, maxRedeem(total, tier));
-  return html`<h1 class="h1">Корзина</h1>
-  <div class="cart">
-    <div class="cart-list panel">
-      ${items.map(p => html`<div class="cart-row" data-pid="${p.id}" data-price="${p.price}">
-        <a href="${productUrl(p)}" class="c-img">${pic(p.image, title(p))}</a>
-        <div class="c-name"><a href="${productUrl(p)}">${title(p)}</a><span class="muted">${p.pack || ''}${p.sku ? ` · Арт. ${p.sku}` : ''}</span>
-          <span class="muted">${rub(p.price)} за шт.</span></div>
-        ${buy(p, p.qty)}
-        <b class="c-sum">${rub(p.qty * p.price)}</b>
-        <form method="post" action="/app/cart" class="c-del"><input type="hidden" name="product_id" value="${p.id}"><input type="hidden" name="set" value="1">
-          <button name="qty" value="0" class="link" aria-label="Удалить">Удалить</button></form>
-      </div>`)}
-    </div>
-    <form method="post" action="/app/order" class="cart-sum panel form" id="checkout" data-total="${total}" data-balance="${balance}" data-redeem="${tier.max_redeem_pct}">
-      <h2 class="h3">Оформление</h2>
-      <div class="sum-line"><span>Товары, <span id="itemsCount">${count}</span> шт.</span><b id="itemsTotal">${rub(total)}</b></div>
-      <label>Списать баллы <span class="muted">· на балансе ${pts(balance)} · уровень «${tier.name}»: до ${tier.max_redeem_pct}% заказа</span>
-        <div class="pts-row"><input type="number" name="points" inputmode="numeric" min="0" max="${maxPts}" value="0" id="pointsInput">
-          <button type="button" class="btn small ghost ${maxPts ? '' : 'hide'}" id="allPts">Все <span>${pts(maxPts)}</span></button></div></label>
-      <div class="sum-line total"><span>К оплате</span><b id="pay">${rub(total)}</b></div>
-      <label>Адрес доставки*<textarea name="address" required rows="2" autocomplete="street-address" placeholder="${user.city ? user.city + ', ' : ''}улица, дом">${user.address || ''}</textarea></label>
-      <label>Комментарий<textarea name="comment" rows="2" placeholder="Удобное время, наборы «Мой малыш» и т. п."></textarea></label>
-      <button class="btn-cta">Оформить заказ</button>
-      <p class="muted small">Менеджер подтвердит состав, доставку и сумму. Баллы резервируются сразу и вернутся, если заказ отменят.
-        После доставки начислим ${fmtPct(tier.order_pct)}% баллами по вашему уровню (первый заказ — не меньше ${RULES.firstOrderPercent}%).</p>
-    </form>
-  </div>`;
-}
-
-function ordersPage({ orders }) {
-  return html`<div class="page-head"><h1 class="h1">Мои заказы</h1><a href="/app/shop" class="btn-cta">В магазин <span aria-hidden="true">→</span></a></div>
-  ${orders.length ? html`<div class="scroll"><table class="t cards"><tr><th>№</th><th>Дата</th><th>Состав</th><th class="r">Сумма</th><th class="r">Баллами</th><th>Статус</th></tr>
-  ${orders.map(o => html`<tr><td data-label="Заказ"><b>№ ${o.id}</b></td><td data-label="Дата">${date(o.created_at)}</td>
-    <td class="c-main">${o.items.map(i => html`${i.name} × ${i.qty}<br>`)}${o.manager_note ? html`<span class="muted">${o.manager_note}</span>` : ''}</td>
-    <td class="r" data-label="Сумма">${rub(o.total)}</td><td class="r" data-label="Баллами">${pts(o.points_used)}</td><td data-label="Статус">${badge(o.status, ORDER_STATUS)}</td></tr>`)}
-  </table></div>` : html`<div class="empty"><b>Заказов пока нет</b><p>Соберите первый заказ в магазине.</p><a href="/app/shop" class="btn-cta-s">Перейти в магазин</a></div>`}`;
-}
-
 function notFound() {
   return html`<div class="empty"><b>Товар не найден</b><p>Возможно, его сняли с продажи.</p><a href="/app/shop" class="btn-cta-s">В магазин</a></div>`;
 }
 
-module.exports = { shopPage, productPage, cartPage, ordersPage, notFound, queryWithout, cardsHtml, moreButton };
+module.exports = { shopPage, productPage, notFound, queryWithout, cardsHtml, moreButton, pic, title, productUrl, buy };

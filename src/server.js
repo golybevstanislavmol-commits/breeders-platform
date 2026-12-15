@@ -11,6 +11,7 @@ const { RULES, balance, award, onOrderDelivered, loyalty, maxRedeem, promotionsF
 const V = require('./views');
 const { raw } = require('./html');
 const S = require('./shopViews');
+const CO = require('./checkout');
 const C = require('./catalog');
 const A = require('./adminViews');
 const FEED = require('./feed');
@@ -452,14 +453,17 @@ app.post('/app/cart', auth, wrap(async (req, res) => {
   const max = Math.min(999, prod && prod.stock != null ? prod.stock : 999); // не больше остатка на складе
   const qty = Math.min(Math.max(toInt(req.body.qty) || 0, 0), max);
   let capped = (toInt(req.body.qty) || 0) > max;
-  if (ok) {
+  if (req.body.set && !(toInt(req.body.qty) > 0)) {
+    // удалить можно и закончившийся товар
+    await pool.query('DELETE FROM cart_items WHERE user_id=$1 AND product_id=$2', [req.user.id, pid]);
+  } else if (ok) {
     if (req.body.set) {
       if (qty) await pool.query(`INSERT INTO cart_items (user_id, product_id, qty) VALUES ($1,$2,$3)
         ON CONFLICT (user_id, product_id) DO UPDATE SET qty=EXCLUDED.qty`, [req.user.id, pid, qty]);
       else await pool.query('DELETE FROM cart_items WHERE user_id=$1 AND product_id=$2', [req.user.id, pid]);
     } else if (qty) {
       const r = await pool.query(`INSERT INTO cart_items (user_id, product_id, qty) VALUES ($1,$2,$3)
-        ON CONFLICT (user_id, product_id) DO UPDATE SET qty=LEAST(cart_items.qty + EXCLUDED.qty, $4)
+        ON CONFLICT (user_id, product_id) DO UPDATE SET qty=LEAST(cart_items.qty + EXCLUDED.qty, $4), selected=true
         RETURNING qty, (xmax <> 0) AS upd`, [req.user.id, pid, qty, max]);
       if (r.rows[0] && r.rows[0].qty >= max && r.rows[0].upd) capped = true;
     }
@@ -468,35 +472,101 @@ app.post('/app/cart', auth, wrap(async (req, res) => {
     const c = await cartMap(req.user.id);
     return res.json({ ok: !!ok, qty: c.get(pid) || 0, max, capped, count: [...c.values()].reduce((a, b) => a + b, 0) });
   }
-  if (!ok) flash(req, 'error', 'Товар недоступен');
+  if (!ok && !(req.body.set && !(toInt(req.body.qty) > 0))) flash(req, 'error', 'Товар недоступен');
   else if (capped) flash(req, 'error', `На складе только ${max} шт. — больше добавить нельзя`);
   let back = '/app/cart';
   try { const u = new URL(req.get('Referer')); if (u.host === req.get('host')) back = u.pathname + u.search; } catch { /* нет Referer */ }
   res.redirect(back);
 }));
 
-app.get('/app/cart', auth, wrap(async (req, res) => {
-  const { rows } = await pool.query(
-    `SELECT p.*, c.qty FROM cart_items c JOIN products p ON p.id=c.product_id
-     WHERE c.user_id=$1 AND p.active AND p.in_stock ORDER BY c.added_at, p.id`, [req.user.id]);
-  const { tier } = await loyalty(pool, req.user);
-  page(req, res, 'Корзина', S.cartPage({ items: rows, balance: await balance(pool, req.user.id), user: req.user, tier }));
+// Отметить товары для заказа: один (product_id) или все (all=1).
+app.post('/app/cart/select', auth, wrap(async (req, res) => {
+  const on = req.body.on === '1' || req.body.on === 'true';
+  if (req.body.all) await pool.query('UPDATE cart_items SET selected=$2 WHERE user_id=$1', [req.user.id, on]);
+  else await pool.query('UPDATE cart_items SET selected=$3 WHERE user_id=$1 AND product_id=$2', [req.user.id, toInt(req.body.product_id), on]);
+  if (req.get('Accept') === 'application/json') return res.json({ ok: true });
+  res.redirect('/app/cart');
 }));
+// Удалить отмеченные (или out=1 — все закончившиеся).
+app.post('/app/cart/remove', auth, wrap(async (req, res) => {
+  if (req.body.out) await pool.query(`DELETE FROM cart_items c USING products p WHERE c.user_id=$1 AND p.id=c.product_id AND NOT (p.active AND p.in_stock)`, [req.user.id]);
+  else await pool.query(`DELETE FROM cart_items c USING products p WHERE c.user_id=$1 AND p.id=c.product_id AND c.selected AND p.active AND p.in_stock`, [req.user.id]);
+  res.redirect('/app/cart');
+}));
+
+async function cartRows(userId) {
+  const { rows } = await pool.query(
+    `SELECT p.*, c.qty, c.selected FROM cart_items c JOIN products p ON p.id=c.product_id
+     WHERE c.user_id=$1 ORDER BY c.added_at, p.id`, [userId]);
+  return { items: rows.filter(p => p.active && p.in_stock), out: rows.filter(p => !(p.active && p.in_stock)) };
+}
+// Адреса из прошлых заказов (последние сверху) и из профиля — чтобы не вводить заново.
+async function savedAddresses(user) {
+  const { rows } = await pool.query(
+    `SELECT address FROM orders WHERE user_id=$1 AND coalesce(details->>'method','courier')='courier'
+     GROUP BY address ORDER BY max(id) DESC LIMIT 4`, [user.id]);
+  const list = rows.map(r => r.address);
+  if (user.address && !list.includes(user.address)) list.push(user.address);
+  return list.slice(0, 5);
+}
+const checkoutConfig = async () => CO.config(await FEED.getSetting('checkout'));
+
+app.get('/app/cart', auth, wrap(async (req, res) => {
+  const { items, out } = await cartRows(req.user.id);
+  const { tier } = await loyalty(pool, req.user);
+  page(req, res, 'Корзина', CO.cartPage({ items, out, balance: await balance(pool, req.user.id), tier, earn: await earnFor(req.user) }));
+}));
+
+async function renderCheckout(req, res, v = {}, errors = []) {
+  const { items } = await cartRows(req.user.id);
+  const sel = items.filter(i => i.selected);
+  if (!sel.length) {
+    flash(req, 'error', items.length ? 'Отметьте товары, которые хотите заказать' : 'Корзина пуста');
+    return res.redirect('/app/cart');
+  }
+  const { tier } = await loyalty(pool, req.user);
+  page(req, res, 'Оформление заказа', CO.checkoutPage({ items: sel, balance: await balance(pool, req.user.id), tier, earn: await earnFor(req.user),
+    cfg: await checkoutConfig(), saved: await savedAddresses(req.user), user: req.user, v, errors }));
+}
+app.get('/app/checkout', auth, wrap((req, res) => renderCheckout(req, res)));
 
 app.get('/app/orders', auth, wrap(async (req, res) => {
   const orders = (await pool.query('SELECT * FROM orders WHERE user_id=$1 ORDER BY id DESC', [req.user.id])).rows;
-  page(req, res, 'Мои заказы', S.ordersPage({ orders }));
+  page(req, res, 'Мои заказы', CO.ordersPage({ orders }));
 }));
-app.get('/app/order', auth, (req, res) => res.redirect('/app/shop'));
+app.get('/app/orders/:id', auth, wrap(async (req, res, next) => {
+  const o = (await pool.query('SELECT * FROM orders WHERE id=$1 AND user_id=$2', [toInt(req.params.id), req.user.id])).rows[0];
+  if (!o) return next();
+  const products = (await pool.query('SELECT id, image, active, in_stock FROM products WHERE id = ANY($1::int[])', [o.items.map(i => i.product_id)])).rows;
+  page(req, res, `Заказ №${o.id}`, CO.orderPage({ o, products, isNew: req.query.new === '1' && o.status === 'new' }));
+}));
+// Повторить заказ: всё, что есть в наличии, — в корзину (сверх остатка не добавляем).
+app.post('/app/orders/:id/repeat', auth, wrap(async (req, res) => {
+  const o = (await pool.query('SELECT * FROM orders WHERE id=$1 AND user_id=$2', [toInt(req.params.id), req.user.id])).rows[0];
+  if (!o) return res.redirect('/app/orders');
+  let added = 0;
+  for (const i of o.items) {
+    const p = (await pool.query('SELECT stock FROM products WHERE id=$1 AND active AND in_stock', [i.product_id])).rows[0];
+    if (!p) continue;
+    const max = Math.min(999, p.stock != null ? p.stock : 999);
+    await pool.query(`INSERT INTO cart_items (user_id, product_id, qty) VALUES ($1,$2,$3)
+      ON CONFLICT (user_id, product_id) DO UPDATE SET qty=LEAST(GREATEST(cart_items.qty, EXCLUDED.qty), $3), selected=true`, [req.user.id, i.product_id, Math.min(i.qty, max)]);
+    added++;
+  }
+  flash(req, added ? 'ok' : 'error', added ? (added < o.items.length ? `Добавили в корзину ${added} из ${o.items.length} — остальных нет в наличии` : 'Товары из заказа в корзине') : 'Товаров из этого заказа сейчас нет в наличии');
+  res.redirect('/app/cart');
+}));
+app.get('/app/order', auth, (req, res) => res.redirect('/app/checkout'));
 
 app.post('/app/order', auth, wrap(async (req, res) => {
   const { rows: cart } = await pool.query(
     `SELECT p.*, c.qty FROM cart_items c JOIN products p ON p.id=c.product_id
-     WHERE c.user_id=$1 AND p.active AND p.in_stock ORDER BY c.added_at, p.id`, [req.user.id]);
+     WHERE c.user_id=$1 AND c.selected AND p.active AND p.in_stock ORDER BY c.added_at, p.id`, [req.user.id]);
   const items = cart.map(p => ({ product_id: p.id, name: `${p.brand} — ${p.name}${p.pack ? ' (' + p.pack + ')' : ''}`, qty: p.qty, price: p.price }));
-  const address = clean(req.body.address, 500);
   if (!items.length) { flash(req, 'error', 'Корзина пуста'); return res.redirect('/app/cart'); }
-  if (!address) { flash(req, 'error', 'Укажите адрес доставки'); return res.redirect('/app/cart'); }
+  const cfg = await checkoutConfig();
+  const { errors, details, comment } = CO.parseCheckout(req.body, cfg, req.user, await savedAddresses(req.user));
+  if (errors.length) return renderCheckout(req, res, req.body, errors);
   // Остатки могли измениться после обновления выгрузки — не даём заказать больше, чем есть.
   const short = cart.filter(p => p.stock != null && p.qty > p.stock);
   if (short.length) {
@@ -505,25 +575,29 @@ app.post('/app/order', auth, wrap(async (req, res) => {
     return res.redirect('/app/cart');
   }
   const total = items.reduce((s, i) => s + i.qty * i.price, 0);
+  details.delivery_price = CO.deliveryPrice(cfg, details.method, total);
+  // переключатель «Списать баллы»: без него баллы не списываем (старая форма присылала только points)
+  const wantPts = req.body.use_points || (req.body.points != null && req.body.method == null) ? toInt(req.body.points) || 0 : 0;
 
   const order = await inTx(async (db) => {
     await db.query('SELECT pg_advisory_xact_lock($1)', [req.user.id]); // защита от двойного списания
     const bal = await balance(db, req.user.id);
     const { tier } = await loyalty(db, req.user);
-    const used = Math.min(Math.max(toInt(req.body.points) || 0, 0), bal, maxRedeem(total, tier));
+    const used = Math.min(Math.max(wantPts, 0), bal, maxRedeem(total, tier));
     const { rows } = await db.query(
-      `INSERT INTO orders (user_id, items, address, comment, total, points_used) VALUES ($1,$2,$3,$4,$5,$6) RETURNING *`,
-      [req.user.id, JSON.stringify(items), address, clean(req.body.comment, 1000), total, used]);
+      `INSERT INTO orders (user_id, items, address, comment, total, points_used, details) VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING *`,
+      [req.user.id, JSON.stringify(items), details.address, comment, total, used, JSON.stringify(details)]);
     if (used) await award(db, { userId: req.user.id, amount: -used, reason: 'redeem', refType: 'order', refId: rows[0].id, comment: `Заказ №${rows[0].id}` });
-    await db.query('DELETE FROM cart_items WHERE user_id=$1', [req.user.id]);
+    // из корзины убираем только заказанное, неотмеченные товары остаются
+    await db.query('DELETE FROM cart_items WHERE user_id=$1 AND product_id = ANY($2::int[])', [req.user.id, items.map(i => i.product_id)]);
     // первый указанный адрес запоминаем в профиле, чтобы не вводить его снова
-    await db.query('UPDATE users SET address=$2 WHERE id=$1 AND address IS NULL', [req.user.id, address]);
+    if (details.method === 'courier') await db.query('UPDATE users SET address=$2 WHERE id=$1 AND address IS NULL', [req.user.id, details.address]);
     return rows[0];
   });
   notifyManagers(`Новый заказ №${order.id} от ${req.user.name} (${req.user.phone}), ${req.user.city || ''}\n` +
-    items.map(i => `${i.name} × ${i.qty}`).join('\n') + `\nСумма ${total} ₽, баллами ${order.points_used}`);
-  flash(req, 'ok', `Заявка №${order.id} отправлена. Менеджер свяжется с вами для подтверждения.`);
-  res.redirect('/app/orders');
+    items.map(i => `${i.name} × ${i.qty}`).join('\n') + `\nСумма ${total} ₽, баллами ${order.points_used}\n` + CO.detailsText(order) +
+    (comment ? `\nКомментарий: ${comment}` : ''));
+  res.redirect(`/app/orders/${order.id}?new=1`);
 }));
 
 app.get('/app/litters', auth, wrap(async (req, res) => {
@@ -624,6 +698,15 @@ app.post('/admin/orders/:id', admin, wrap(async (req, res) => {
   });
   flash(req, 'ok', `Заказ №${id} обновлён`);
   res.redirect(req.get('Referer') || '/admin');
+}));
+
+app.get('/admin/checkout', admin, wrap(async (req, res) => {
+  adminPage(req, res, 'Доставка и оплата', CO.adminSettings({ cfg: await checkoutConfig() }));
+}));
+app.post('/admin/checkout', admin, wrap(async (req, res) => {
+  await FEED.setSetting('checkout', JSON.stringify(CO.configFromForm(req.body)));
+  flash(req, 'ok', 'Настройки оформления сохранены');
+  res.redirect('/admin/checkout');
 }));
 
 app.get('/admin/reviews', admin, wrap(async (req, res) => {

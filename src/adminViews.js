@@ -14,12 +14,12 @@ const statusFilter = (base, labels, current) => html`<p class="filters">
 </p>`;
 
 function orders({ list, counts, status }) {
-  return html`${tabs('orders', counts)}<h1>Заказы</h1>${statusFilter('/admin/orders', ORDER_STATUS, status)}
+  return html`${tabs('orders', counts)}<div class="page-head"><h1>Заказы</h1><a href="/admin/checkout" class="btn small ghost">Доставка и оплата</a></div>${statusFilter('/admin/orders', ORDER_STATUS, status)}
   <div class="scroll"><table class="t cards"><tr><th>№</th><th>Дата</th><th>Клиент</th><th>Состав и адрес</th><th>Сумма / баллами</th><th>Статус и действия</th></tr>
   ${list.map(o => html`<tr>
     <td data-label="Заказ"><b>№ ${o.id}</b></td><td data-label="Дата">${dateTime(o.created_at)}</td>
     <td class="c-main"><a href="/admin/users/${o.user_id}">${o.name}</a><br>${o.phone}<br><span class="muted">${o.city || ''}</span></td>
-    <td class="c-main">${o.items.map(i => html`${i.name} × ${i.qty} (${rub(i.price)})<br>`)}<span class="muted">${o.address}</span>
+    <td class="c-main">${o.items.map(i => html`${i.name} × ${i.qty} (${rub(i.price)})<br>`)}<span class="muted o-det">${require('./checkout').detailsText(o)}</span>
       ${o.comment ? html`<br><i>${o.comment}</i>` : ''}
       ${o.litters ? html`<br><b>Положить наборы: ${o.litters} шт.</b>` : ''}</td>
     <td data-label="Сумма">${rub(o.total)}<br><span class="muted">баллами ${pts(o.points_used)}</span></td>

@@ -121,10 +121,6 @@ function shopPage({ list, facets, f, cart, earn, filters = filterConfig(), stops
       <button class="btn-cta-s">Найти</button>
     </form>
   </div>
-  <div class="pet-tabs">
-    <a href="${queryWithout({ ...f, pet: [] })}" class="${!f.pet.length ? 'on' : ''}">Все товары</a>
-    ${Object.entries(PETS).map(([k, v]) => html`<a href="${queryWithout({ ...f, pet: [k] })}" class="${f.pet.length === 1 && f.pet[0] === k ? 'on' : ''}">${v}</a>`)}
-  </div>
   <div class="shop">
     <aside class="sfilters" id="sfilters" aria-label="Фильтры">
       <div class="sf-head"><span>Фильтры</span><button type="button" class="sf-close" aria-label="Закрыть фильтры">×</button></div>

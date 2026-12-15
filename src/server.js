@@ -409,8 +409,12 @@ app.get('/app/shop/suggest', auth, wrap(async (req, res) => {
   // частые запросы покупателей, которые начинаются так же и что-то находят
   const pop = (await pool.query(`SELECT lower(q) AS q, count(*)::int AS n FROM search_log
     WHERE found > 0 AND lower(q) LIKE $1 AND lower(q) <> $2 AND created_at > now() - interval '90 days'
-    GROUP BY 1 ORDER BY n DESC LIMIT 3`, [SEARCH.norm(q).replace(/[\\%_]/g, (c) => '\\' + c) + '%', SEARCH.norm(q)])).rows;
-  for (const r of pop) items.push({ type: 'query', label: r.q, href: '/app/shop?' + new URLSearchParams({ q: r.q, s: '1' }) });
+    GROUP BY 1 ORDER BY n DESC LIMIT 8`, [SEARCH.norm(q).replace(/[\\%_]/g, (c) => '\\' + c) + '%', SEARCH.norm(q)])).rows;
+  for (const r of pop) {
+    if (SEARCH.parseQuery(r.q, all).notes.length) continue; // с опечаткой или не в той раскладке — не подсказываем
+    if (items.filter(i => i.type === 'query').length >= 3) break;
+    items.push({ type: 'query', label: r.q, href: '/app/shop?' + new URLSearchParams({ q: r.q, s: '1' }) });
+  }
   // товары
   const products = cards.slice(0, 6).map(p => ({ type: 'product', label: `${p.brand} ${p.name}`, pack: p.variants ? p.variants.map(v => v.pack).filter(Boolean).join(' / ') : p.pack,
     price: p.variants ? Math.min(...p.variants.map(v => v.price)) : p.price, from: !!p.variants, image: p.image || '', out: p.in_stock === false, href: `/app/product/${p.id}` }));

@@ -122,6 +122,10 @@ async function downloadOnce(url) {
   } finally { clearTimeout(timer); }
 }
 
+// Кто хочет знать, что каталог обновился (кэш магазина).
+const changeListeners = [];
+const onChange = (fn) => changeListeners.push(fn);
+
 let running = null;
 async function importFeed({ url } = {}) {
   if (running) return running; // два импорта одновременно не запускаем
@@ -133,6 +137,7 @@ async function importFeed({ url } = {}) {
       const items = parseFeed(await download(url));
       if (!items.length) throw new Error('В выгрузке нет ни одного товара — каталог не изменён');
       const res = await applyItems(items);
+      changeListeners.forEach(fn => { try { fn(); } catch (e) { console.error(e); } });
       const result = { ok: true, at: new Date().toISOString(), ms: Date.now() - started, total: items.length, ...res };
       await setSetting('feed_last', JSON.stringify(result));
       return result;
@@ -196,4 +201,4 @@ function startFeedSchedule() {
   setInterval(tick, INTERVAL_HOURS * 3600 * 1000).unref();
 }
 
-module.exports = { getSetting, setSetting, parseFeed, htmlToText, importFeed, feedStatus, feedUrl, setFeedUrl: (u) => setSetting('feed_url', u), validUrl, startFeedSchedule, INTERVAL_HOURS };
+module.exports = { onChange, getSetting, setSetting, parseFeed, htmlToText, importFeed, feedStatus, feedUrl, setFeedUrl: (u) => setSetting('feed_url', u), validUrl, startFeedSchedule, INTERVAL_HOURS };

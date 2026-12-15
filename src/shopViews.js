@@ -101,12 +101,17 @@ function queryWithout(f, key, value) {
   if (f.q && key !== 'q') q.set('q', f.q);
   for (const k of FILTER_KEYS) for (const v of f[k] || []) if (!(k === key && v === value)) q.append(k, v);
   if (key !== 'w') { if (f.wmin) q.set('wmin', f.wmin); if (f.wmax) q.set('wmax', f.wmax); }
-  if (f.sort !== 'popular') q.set('sort', f.sort);
+  if (f.sort && f.sort !== 'popular') q.set('sort', f.sort);
+  if (f.p > 1) q.set('p', f.p);
   const s = q.toString();
   return '/app/shop' + (s ? '?' + s : '');
 }
 
-function shopPage({ list, facets, f, cart, earn, filters = filterConfig(), stops = [] }) {
+// Порция карточек и кнопка «Показать ещё» — для первой загрузки и для подгрузки из shop.js.
+const cardsHtml = (list, cart, earn) => html`${list.map(p => card(p, cart, earn))}`;
+const moreButton = (more) => html`<div class="more-wrap"><a class="btn ghost more-btn" href="${more.href}" data-more>Показать ещё <span class="muted">· осталось ${more.left}</span></a></div>`;
+
+function shopPage({ list, total = list.length, outOfStock = 0, more = null, facets, f, cart, earn, filters = filterConfig(), stops = [] }) {
   const chips = [
     ...(f.q ? [['q', f.q, `«${f.q}»`]] : []),
     ...FILTER_KEYS.flatMap(k => f[k].map(v => [k, v, FILTERS[k].name ? FILTERS[k].name(v) : v])),
@@ -132,19 +137,19 @@ function shopPage({ list, facets, f, cart, earn, filters = filterConfig(), stops
       </form>
       <div class="sf-foot">
         <a href="${f.sort !== 'popular' ? '/app/shop?sort=' + f.sort : '/app/shop'}" class="btn ghost sf-reset">Сбросить</a>
-        <button form="ff" class="btn sf-apply">Показать ${list.length} ${plural(list.length, 'товар', 'товара', 'товаров')}</button>
+        <button form="ff" class="btn sf-apply">Показать ${total} ${plural(total, 'товар', 'товара', 'товаров')}</button>
       </div>
     </aside>
     <section class="shop-main">
       <div class="toolbar">
         <button type="button" class="f-open" aria-controls="sfilters">Фильтры${filterCount ? html` <b>${filterCount}</b>` : ''}</button>
-        <span class="found">${list.length} ${plural(list.length, 'товар', 'товара', 'товаров')}${list.some(p => p.in_stock === false) ? html`<span class="muted"> · нет в наличии: ${list.filter(p => p.in_stock === false).length}</span>` : ''}</span>
+        <span class="found">${total} ${plural(total, 'товар', 'товара', 'товаров')}${outOfStock ? html`<span class="muted"> · нет в наличии: ${outOfStock}</span>` : ''}</span>
         <div class="chips">${chips.map(([k, v, label]) => html`<a class="chip-x" href="${queryWithout(f, k, v)}">${label} <span aria-label="убрать">×</span></a>`)}</div>
         <label class="sort">Сортировка
           <select name="sort" form="ff">${Object.entries(SORTS).map(([k, v]) => html`<option value="${k}" ${f.sort === k ? 'selected' : ''}>${v}</option>`)}</select>
         </label>
       </div>
-      ${list.length ? html`<div class="pgrid">${list.map(p => card(p, cart, earn))}</div>` : html`
+      ${list.length ? html`<div class="pgrid" id="pgrid">${cardsHtml(list, cart, earn)}</div>${more ? moreButton(more) : ''}` : html`
       <div class="empty"><b>Ничего не нашлось</b><p>Попробуйте другой запрос или уберите часть фильтров.</p><a href="/app/shop" class="btn-cta-s">Показать все товары</a></div>`}
     </section>
   </div>`;
@@ -270,4 +275,4 @@ function notFound() {
   return html`<div class="empty"><b>Товар не найден</b><p>Возможно, его сняли с продажи.</p><a href="/app/shop" class="btn-cta-s">В магазин</a></div>`;
 }
 
-module.exports = { shopPage, productPage, cartPage, ordersPage, notFound };
+module.exports = { shopPage, productPage, cartPage, ordersPage, notFound, queryWithout, cardsHtml, moreButton };

@@ -155,6 +155,32 @@
     }
   }
 
+  // «Показать ещё»: дописываем следующую порцию карточек, сама подгружается при прокрутке к кнопке.
+  var loading = false;
+  var loadMore = function (a) {
+    if (loading) return; loading = true; a.classList.add('busy');
+    fetch(a.href + (a.href.indexOf('?') < 0 ? '?' : '&') + 'part=1', { credentials: 'same-origin' })
+      .then(function (r) { if (!r.ok) throw new Error(r.status); return r.json(); })
+      .then(function (d) {
+        var grid = document.getElementById('pgrid'), wrap = a.closest('.more-wrap');
+        grid.insertAdjacentHTML('beforeend', d.html);
+        if (d.more) { wrap.insertAdjacentHTML('afterend', d.more); watch(wrap.nextElementSibling.querySelector('[data-more]')); }
+        wrap.remove();
+        history.replaceState(history.state, '', d.url); // «назад» с карточки товара вернёт на ту же глубину
+      })
+      .catch(function () { location.href = a.href; })
+      .then(function () { loading = false; });
+  };
+  var io = 'IntersectionObserver' in window && new IntersectionObserver(function (es) {
+    es.forEach(function (e) { if (e.isIntersecting) { io.unobserve(e.target); loadMore(e.target); } });
+  }, { rootMargin: '800px 0px' });
+  var watch = function (a) { if (a && io) io.observe(a); };
+  document.addEventListener('click', function (e) {
+    var a = e.target.closest('[data-more]'); if (!a) return;
+    e.preventDefault(); loadMore(a);
+  });
+  watch(document.querySelector('[data-more]'));
+
   // Галерея на странице товара.
   document.querySelectorAll('.g-thumbs button').forEach(function (b) {
     b.addEventListener('click', function () {

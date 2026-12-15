@@ -970,3 +970,11 @@ details.panel[open] > summary { margin-bottom:12px; }
   .toolbar .chips:empty { display:none; }
   .chip-x { font-size:14px; padding:7px 12px; }
 }
+.more-wrap { display:flex; justify-content:center; margin:24px 0 8px; }
+.more-btn { min-width:240px; } .more-btn.busy { opacity:.6; pointer-events:none; }
+.adm-search { display:flex; gap:8px; align-items:center; flex-wrap:wrap; margin:16px 0 8px; }
+.adm-search input[type=search] { flex:1 1 280px; max-width:480px; }
+.pager { display:flex; flex-wrap:wrap; gap:6px; align-items:center; margin:20px 0; }
+.pager a, .pager b, .pager span { min-width:38px; height:38px; display:inline-flex; align-items:center; justify-content:center; border-radius:999px; padding:0 10px; font-weight:600; }
+.pager a { border:1px solid var(--line); background:#fff; text-decoration:none; color:var(--ink); }
+.pager b { background:var(--ink); color:#fff; }

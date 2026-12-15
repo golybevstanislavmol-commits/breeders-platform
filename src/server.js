@@ -256,14 +256,30 @@ app.get('/app', auth, wrap(async (req, res) => {
 const SOLD_SQL = `SELECT (i->>'product_id')::int AS id, sum((i->>'qty')::int)::int AS n
   FROM orders o, jsonb_array_elements(o.items) i WHERE o.status <> 'cancelled' GROUP BY 1`;
 
-async function shopProducts() {
-  const [products, sold] = await Promise.all([
-    pool.query('SELECT * FROM products WHERE active ORDER BY sort, id'), // закончившиеся тоже показываем — в конце, затемнёнными
-    pool.query(SOLD_SQL),
-  ]);
-  const n = new Map(sold.rows.map(r => [r.id, r.n]));
-  return products.rows.map(p => ({ ...p, sold: n.get(p.id) || 0 }));
+// Каталог магазина держим в памяти: тысячи товаров не читаем из базы на каждый запрос.
+// Сбрасываем после выгрузки и правок в админке; продажи (сортировка «популярные») обновляются раз в минуту.
+const CATALOG_TTL = 60 * 1000;
+let catalog = null, catalogLoading = null, catalogGen = 0;
+function invalidateCatalog() { catalog = null; catalogGen++; }
+FEED.onChange(invalidateCatalog);
+async function loadCatalog() {
+  if (catalog && Date.now() - catalog.at < CATALOG_TTL) return catalog;
+  if (catalogLoading) return catalogLoading;
+  const gen = catalogGen;
+  catalogLoading = (async () => {
+    const [products, sold] = await Promise.all([
+      pool.query('SELECT * FROM products WHERE active ORDER BY sort, id'), // закончившиеся тоже показываем — в конце, затемнёнными
+      pool.query(SOLD_SQL),
+    ]);
+    const n = new Map(sold.rows.map(r => [r.id, r.n]));
+    const all = products.rows.map(p => { const x = { ...p, sold: n.get(p.id) || 0 }; x.facets = C.facetsOf(x); return x; });
+    const fresh = { at: Date.now(), all, byId: new Map(all.map(p => [p.id, p])), stops: C.weightStops(all) };
+    if (gen === catalogGen) catalog = fresh;
+    return fresh;
+  })();
+  try { return await catalogLoading; } finally { catalogLoading = null; }
 }
+async function shopProducts() { return (await loadCatalog()).all; }
 // Процент баллов, который вернётся с покупки: по уровню, а до первого доставленного заказа — не меньше приветственного.
 async function earnFor(user) {
   const { tier, stats } = await loyalty(pool, user);
@@ -276,12 +292,25 @@ async function cartMap(userId) {
   return new Map(rows.map(r => [r.product_id, r.qty]));
 }
 
+// Карточки отдаём порциями: ?p=N — показать первые N порций (ссылка «Показать ещё» работает и без JS),
+// ?part=1 — только N-я порция в JSON, её дописывает shop.js.
+const SHOP_PAGE = 36;
 app.get('/app/shop', auth, wrap(async (req, res) => {
   const f = C.parseFilters(req.query);
-  const all = await shopProducts();
+  const { all, stops } = await loadCatalog();
   const { list, facets } = C.filterProducts(all, f);
-  page(req, res, 'Магазин', S.shopPage({ list: C.groupVariants(list, all), facets, f, cart: await cartMap(req.user.id), earn: await earnFor(req.user),
-    filters: C.filterConfig(await FEED.getSetting('shop_filters')), stops: C.weightStops(all) }), { wide: true });
+  const cards = C.groupVariants(list, all);
+  const pages = Math.max(1, Math.min(Math.ceil(cards.length / SHOP_PAGE) || 1, toInt(req.query.p) || 1));
+  const shown = pages * SHOP_PAGE;
+  const more = cards.length > shown ? { href: S.queryWithout({ ...f, p: pages + 1 }), left: cards.length - shown } : null;
+  const [cart, earn] = await Promise.all([cartMap(req.user.id), earnFor(req.user)]);
+  if (req.query.part) {
+    return res.json({ html: String(S.cardsHtml(cards.slice(shown - SHOP_PAGE, shown), cart, earn)), more: more && String(S.moreButton(more)),
+      url: S.queryWithout({ ...f, p: pages > 1 ? pages : undefined }) });
+  }
+  page(req, res, 'Магазин', S.shopPage({ list: cards.slice(0, shown), total: cards.length,
+    outOfStock: cards.reduce((n, p) => n + (p.in_stock === false ? 1 : 0), 0), more, facets, f, cart, earn,
+    filters: C.filterConfig(await FEED.getSetting('shop_filters')), stops }), { wide: true });
 }));
 
 // Сколько карточек покажет фильтр — для кнопки «Показать N товаров» в мобильных фильтрах.
@@ -293,14 +322,17 @@ app.get('/app/shop/count', auth, wrap(async (req, res) => {
 }));
 
 app.get('/app/product/:id', auth, wrap(async (req, res) => {
-  const all = await shopProducts();
-  const p = all.find(x => x.id === toInt(req.params.id));
+  const { all, byId } = await loadCatalog();
+  // сам товар — свежий из базы (цена и остаток точные), продажи и прочее — из кэша каталога
+  const row = (await pool.query('SELECT * FROM products WHERE id=$1 AND active', [toInt(req.params.id)])).rows[0];
+  const p = row && { sold: 0, ...byId.get(row.id), ...row };
+  if (p) p.facets = C.facetsOf(p);
   if (!p) return res.status(404).send(String(V.layout({ title: 'Товар не найден', user: req.user,
     body: S.notFound(), path: '/app/shop' })));
-  const fp = C.facetsOf(p);
+  const fp = p.facets;
   const variants = p.variant_group ? all.filter(x => x.variant_group === p.variant_group).sort(C.byPack) : [];
-  const related = all.filter(x => x.id !== p.id && x.in_stock && C.facetsOf(x).pet === fp.pet && (!p.variant_group || x.variant_group !== p.variant_group))
-    .sort((a, b) => (C.facetsOf(b).category === fp.category) - (C.facetsOf(a).category === fp.category) || b.sold - a.sold)
+  const related = all.filter(x => x.id !== p.id && x.in_stock && x.facets.pet === fp.pet && (!p.variant_group || x.variant_group !== p.variant_group))
+    .sort((a, b) => (b.facets.category === fp.category) - (a.facets.category === fp.category) || b.sold - a.sold)
     .slice(0, 4);
   page(req, res, `${p.brand} ${p.name}`, S.productPage({ p, facets: fp, related: C.groupVariants(related, all).slice(0, 4), variants, cart: await cartMap(req.user.id), earn: await earnFor(req.user) }), { wide: true });
 }));
@@ -407,7 +439,11 @@ app.post('/app/litters', auth, wrap(async (req, res) => {
 
 app.get('/app/reviews', auth, wrap(async (req, res) => {
   const reviews = (await pool.query('SELECT * FROM reviews WHERE user_id=$1 ORDER BY id DESC', [req.user.id])).rows;
-  const products = (await pool.query('SELECT * FROM products WHERE active ORDER BY sort, id')).rows;
+  // В списке — товары из заказов участника (из тысяч позиций выбирать неудобно); без заказов — популярные.
+  let products = (await pool.query(`SELECT p.id, p.brand, p.name, p.pack FROM products p
+    WHERE p.active AND p.id IN (SELECT (i->>'product_id')::int FROM orders o, jsonb_array_elements(o.items) i WHERE o.user_id=$1)
+    ORDER BY p.brand, p.name`, [req.user.id])).rows;
+  if (!products.length) products = [...(await shopProducts())].sort((x, y) => y.sold - x.sold).slice(0, 30);
   page(req, res, 'Отзывы', V.reviewsPage({ reviews, products }));
 }));
 app.post('/app/reviews', auth, wrap(async (req, res) => {
@@ -667,10 +703,39 @@ app.post('/admin/users/:id/transfer-site', admin, wrap(async (req, res) => {
   res.redirect(`/admin/users/${to.id}`);
 }));
 
+// Каталог в админке: поиск, отбор и страницы по 50 — товаров тысячи.
+const ADMIN_PRODUCTS_PAGE = 50;
+const PRODUCT_SHOW = {
+  all: ['Все', 'true'],
+  active: ['В магазине', 'active'],
+  hidden: ['Скрытые', 'NOT active'],
+  out: ['Нет в наличии', 'active AND NOT in_stock'],
+  manual: ['Добавлены вручную', 'external_id IS NULL'],
+};
+const likeArg = (w) => '%' + w.replace(/[\\%_]/g, (c) => '\\' + c) + '%';
+function productsQuery(q) {
+  const show = PRODUCT_SHOW[q.show] ? q.show : 'all';
+  const text = clean(q.q, 100);
+  const where = [PRODUCT_SHOW[show][1]], args = [];
+  if (text) {
+    for (const w of text.toLowerCase().split(/\s+/).slice(0, 6)) {
+      args.push(likeArg(w));
+      where.push(`lower(concat_ws(' ', brand, name, pack, sku, external_id, barcode)) LIKE $${args.length}`);
+    }
+  }
+  return { show, text, where: where.join(' AND '), args };
+}
 app.get('/admin/products', admin, wrap(async (req, res) => {
-  const list = (await pool.query('SELECT * FROM products ORDER BY sort, id')).rows;
-  adminPage(req, res, 'Каталог', A.products({ list, counts: await counts(), feed: await FEED.feedStatus() }));
+  const { show, text, where, args } = productsQuery(req.query);
+  const total = (await pool.query(`SELECT count(*)::int AS n FROM products WHERE ${where}`, args)).rows[0].n;
+  const pages = Math.max(1, Math.ceil(total / ADMIN_PRODUCTS_PAGE));
+  const pageNo = Math.min(pages, Math.max(1, toInt(req.query.page) || 1));
+  const list = (await pool.query(`SELECT * FROM products WHERE ${where} ORDER BY sort, id LIMIT ${ADMIN_PRODUCTS_PAGE} OFFSET ${(pageNo - 1) * ADMIN_PRODUCTS_PAGE}`, args)).rows;
+  const tally = (await pool.query(`SELECT ${Object.entries(PRODUCT_SHOW).map(([k, [, w]]) => `count(*) FILTER (WHERE ${w})::int AS ${k}`).join(', ')} FROM products`)).rows[0];
+  adminPage(req, res, 'Каталог', A.products({ list, total, pageNo, pages, show, text, shows: PRODUCT_SHOW, tally,
+    back: req.originalUrl, counts: await counts(), feed: await FEED.feedStatus() }));
 }));
+const backTo = (b) => (typeof b === 'string' && /^\/admin\/products(\?|$)/.test(b) ? b : '/admin/products');
 // --- Фильтры магазина: порядок, вид, сортировка значений ---
 app.get('/admin/products/filters', admin, wrap(async (req, res) => {
   const all = await shopProducts();
@@ -703,12 +768,37 @@ app.get('/admin/products/variants', admin, wrap(async (req, res) => {
   const list = (await pool.query('SELECT id, brand, name, pack, price, sku, active, in_stock, variant_group FROM products ORDER BY brand, name, id')).rows;
   const groups = new Map();
   for (const p of list) if (p.variant_group) { if (!groups.has(p.variant_group)) groups.set(p.variant_group, []); groups.get(p.variant_group).push(p); }
-  adminPage(req, res, 'Фасовки', A.variants({ list, groups: [...groups.values()].map(g => g.sort(C.byPack)),
-    suggestions: C.suggestGroups(list.filter(p => p.active)), counts: await counts() }));
+  // Товаров тысячи: один поиск сужает все три списка, без поиска — первые 20 подсказок и групп.
+  const q = clean(req.query.q, 100);
+  const words = q ? q.toLowerCase().split(/\s+/) : [];
+  const hit = (p) => words.every(w => `${p.brand} ${p.name} ${p.pack || ''} ${p.sku || ''}`.toLowerCase().includes(w));
+  const allGroups = [...groups.values()].map(g => g.sort(C.byPack));
+  const allSugg = C.suggestGroups(list.filter(p => p.active));
+  const cut = (arr, n) => ({ items: arr.slice(0, n), more: Math.max(0, arr.length - n) });
+  const sugg = cut(words.length ? allSugg.filter(g => g.some(hit)) : allSugg, 20);
+  const grp = cut(words.length ? allGroups.filter(g => g.some(hit)) : allGroups, 20);
+  const pick = cut(words.length ? list.filter(hit) : [], 100);
+  adminPage(req, res, 'Фасовки', A.variants({ q, list: pick.items, more: pick.more,
+    groups: grp.items, groupsMore: grp.more, groupsTotal: allGroups.length, groupedIds: new Set([...groups.keys()].flatMap(k => groups.get(k).map(p => p.id))),
+    suggestions: sugg.items, suggMore: sugg.more, suggTotal: allSugg.length, counts: await counts() }));
 }));
 app.post('/admin/products/variants', admin, wrap(async (req, res) => {
   const ids = [...new Set([].concat(req.body.ids || []).map(toInt).filter(Boolean))];
-  if (req.body.action === 'merge') {
+  if (req.body.action === 'merge_all') {
+    // все подсказки «похоже на один товар» разом
+    const list = (await pool.query('SELECT id, brand, name, pack, price, active, variant_group FROM products WHERE active')).rows;
+    const sugg = C.suggestGroups(list);
+    await inTx(async (db) => {
+      for (const g of sugg) {
+        const gids = g.map(p => p.id);
+        const { rows } = await db.query(`SELECT id FROM products WHERE id = ANY($1::int[])
+          OR variant_group IN (SELECT variant_group FROM products WHERE id = ANY($1::int[]) AND variant_group IS NOT NULL)`, [gids]);
+        const all = rows.map(r => r.id);
+        await db.query('UPDATE products SET variant_group=$2 WHERE id = ANY($1::int[])', [all, Math.min(...all)]);
+      }
+    });
+    flash(req, 'ok', `Объединено карточек: ${sugg.length}`);
+  } else if (req.body.action === 'merge') {
     if (ids.length < 2) flash(req, 'error', 'Отметьте хотя бы два товара');
     else {
       // если кто-то уже в группах — сливаем эти группы целиком в одну
@@ -731,6 +821,7 @@ app.post('/admin/products/variants', admin, wrap(async (req, res) => {
     if (r && r.g) await pool.query(`UPDATE products SET variant_group=NULL WHERE variant_group=$1 AND (SELECT count(*) FROM products WHERE variant_group=$1) < 2`, [r.g]);
     flash(req, 'ok', 'Товар убран из группы');
   }
+  invalidateCatalog();
   res.redirect('/admin/products/variants');
 }));
 
@@ -752,13 +843,15 @@ app.post('/admin/products', admin, wrap(async (req, res) => {
   const f = productFields(req.body);
   if (!f[0] || !f[1] || !f[3]) flash(req, 'error', 'Заполните бренд, название и цену');
   else await pool.query('INSERT INTO products (brand,name,pack,price,sort,active,in_stock) VALUES ($1,$2,$3,$4,$5,$6,$7)', f);
-  res.redirect('/admin/products');
+  invalidateCatalog();
+  res.redirect(backTo(req.body.back));
 }));
 app.post('/admin/products/:id', admin, wrap(async (req, res) => {
   const f = productFields(req.body);
   if (!f[0] || !f[1] || !f[3]) flash(req, 'error', 'Заполните бренд, название и цену');
   else await pool.query('UPDATE products SET brand=$2,name=$3,pack=$4,price=$5,sort=$6,active=$7,in_stock=$8 WHERE id=$1', [toInt(req.params.id), ...f]);
-  res.redirect('/admin/products');
+  invalidateCatalog();
+  res.redirect(backTo(req.body.back));
 }));
 
 app.get('/admin/export', admin, wrap(async (req, res) => adminPage(req, res, 'Выгрузка', A.exportPage({ counts: await counts() }))));

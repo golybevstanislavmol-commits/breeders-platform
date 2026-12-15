@@ -103,7 +103,7 @@ const SORTS = { popular: 'Популярные', cheap: 'Дешевле', expens
 
 // Фильтрация и подсчёт вариантов. f: { q, sort, <ключ фильтра>: [значения] }.
 function filterProducts(all, f) {
-  const items = all.map(p => ({ ...p, facets: facetsOf(p) }));
+  const items = all.map(p => (p.facets ? p : { ...p, facets: facetsOf(p) })); // в кэше магазина facets уже посчитаны
   const q = (f.q || '').toLowerCase().trim();
   const words = q ? q.split(/\s+/) : [];
   const match = (p, skip) => {

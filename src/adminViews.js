@@ -136,9 +136,31 @@ function feedPanel(feed) {
   </form>`;
 }
 
-function products({ list, counts, feed }) {
+// Ссылки на страницы: 1 … 4 5 [6] 7 8 … 60
+function pager(pageNo, pages, href) {
+  if (pages < 2) return '';
+  const nums = [...new Set([1, pages, ...[-2, -1, 0, 1, 2].map(d => pageNo + d)])].filter(n => n >= 1 && n <= pages).sort((a, b) => a - b);
+  const out = []; nums.forEach((n, i) => { if (i && n - nums[i - 1] > 1) out.push(null); out.push(n); });
+  return html`<nav class="pager" aria-label="Страницы">
+    ${pageNo > 1 ? html`<a href="${href(pageNo - 1)}" rel="prev" aria-label="Предыдущая">←</a>` : ''}
+    ${out.map(n => n === null ? html`<span>…</span>` : n === pageNo ? html`<b aria-current="page">${n}</b>` : html`<a href="${href(n)}">${n}</a>`)}
+    ${pageNo < pages ? html`<a href="${href(pageNo + 1)}" rel="next" aria-label="Следующая">→</a>` : ''}
+  </nav>`;
+}
+
+function products({ list, total, pageNo, pages, show, text, shows, tally, back, counts, feed }) {
+  const url = (o) => { const q = new URLSearchParams(); const v = { q: text, show, page: 1, ...o };
+    if (v.q) q.set('q', v.q); if (v.show !== 'all') q.set('show', v.show); if (v.page > 1) q.set('page', v.page);
+    const s = q.toString(); return '/admin/products' + (s ? '?' + s : ''); };
   return html`${tabs('products', counts)}<div class="page-head"><h1>Каталог</h1><span class="head-links"><a href="/admin/products/filters" class="btn small ghost">Фильтры магазина</a> <a href="/admin/products/variants" class="btn small ghost">Фасовки: объединить в одну карточку</a></span></div>
   ${feed ? feedPanel(feed) : ''}
+  <form method="get" action="/admin/products" class="adm-search" role="search">
+    <input type="search" name="q" value="${text}" placeholder="Бренд, название, артикул, штрихкод" aria-label="Поиск по каталогу">
+    ${show !== 'all' ? html`<input type="hidden" name="show" value="${show}">` : ''}
+    <button class="btn small">Найти</button>${text ? html` <a href="${url({ q: '' })}" class="small">сбросить</a>` : ''}
+  </form>
+  <p class="filters">${Object.entries(shows).map(([k, [label]]) => html`<a href="${url({ show: k })}" class="${k === show ? 'on' : ''}">${label} <span class="muted">${tally[k]}</span></a>`)}</p>
+  <p class="muted small">${text || show !== 'all' ? `Найдено: ${total}` : `Всего товаров: ${total}`}${pages > 1 ? ` · страница ${pageNo} из ${pages}` : ''}</p>
   <div class="scroll"><table class="t"><tr><th>Бренд</th><th>Название</th><th>Фасовка</th><th>Цена, ₽</th><th>Порядок</th><th>Активен</th><th>В наличии</th><th></th></tr>
   ${list.map(p => { const f = 'pf' + p.id; return html`<tr>
     <td><input form="${f}" name="brand" value="${p.brand}" required>${p.external_id ? html`<br><span class="muted small" title="Обновляется из выгрузки">из выгрузки · ${p.sku || p.external_id}${p.stock != null ? ` · остаток ${p.stock}` : ''}</span>` : ''}</td><td><input form="${f}" name="name" value="${p.name}" required></td>
@@ -146,13 +168,15 @@ function products({ list, counts, feed }) {
     <td><input form="${f}" name="sort" type="number" value="${p.sort}" class="short"></td>
     <td><input form="${f}" type="checkbox" name="active" ${p.active ? 'checked' : ''}></td>
     <td><input form="${f}" type="checkbox" name="in_stock" ${p.in_stock ? 'checked' : ''}></td>
-    <td><form id="${f}" method="post" action="/admin/products/${p.id}"><button class="btn small">Сохранить</button></form></td></tr>`; })}
+    <td><form id="${f}" method="post" action="/admin/products/${p.id}"><input type="hidden" name="back" value="${back}"><button class="btn small">Сохранить</button></form></td></tr>`; })}
+  ${!list.length ? html`<tr><td colspan="8" class="muted">Ничего не найдено</td></tr>` : ''}
   <tr>
     <td><input form="pnew" name="brand" placeholder="Бренд" required></td><td><input form="pnew" name="name" placeholder="Название" required></td>
     <td><input form="pnew" name="pack" placeholder="15 кг"></td><td><input form="pnew" name="price" type="number" min="1" required></td>
     <td><input form="pnew" name="sort" type="number" value="0" class="short"></td><td><input form="pnew" type="checkbox" name="active" checked></td><td><input form="pnew" type="checkbox" name="in_stock" checked></td>
-    <td><form id="pnew" method="post" action="/admin/products"><button class="btn small">Добавить</button></form></td></tr>
-  </table></div>`;
+    <td><form id="pnew" method="post" action="/admin/products"><input type="hidden" name="back" value="${back}"><button class="btn small">Добавить</button></form></td></tr>
+  </table></div>
+  ${pager(pageNo, pages, (n) => url({ page: n }))}`;
 }
 
 function exportPage({ counts }) {
@@ -258,31 +282,41 @@ function filters({ config, facets, counts }) {
       e.target.closest('.flt-row').querySelector('.flt-manual').hidden=e.target.value!=='manual';});})();</script>`;
 }
 
-function variants({ list, groups, suggestions, counts }) {
+function variants({ list, more = 0, q = '', groups, groupsMore = 0, groupsTotal = groups.length, groupedIds, suggestions, suggMore = 0, suggTotal = suggestions.length, counts }) {
   const row = (p) => html`${p.brand} ${p.name} — <b>${p.pack || 'без фасовки'}</b>, ${rub(p.price)}${p.sku ? html` <span class="muted small">арт. ${p.sku}</span>` : ''}${!p.active ? html` <span class="muted small">(скрыт)</span>` : ''}${p.in_stock === false ? html` <span class="muted small">(нет в наличии)</span>` : ''}`;
-  const grouped = new Map(groups.flatMap(g => g.map(p => [p.id, g[0].variant_group])));
+  const grouped = groupedIds || new Set(groups.flatMap(g => g.map(p => p.id)));
+  const moreNote = (n) => (n ? html`<p class="muted small">И ещё ${n} — найдите нужные поиском выше.</p>` : '');
   return html`${tabs('products', counts)}<p><a href="/admin/products">← Каталог</a></p><h1>Фасовки</h1>
   <p class="muted">Один и тот же товар в разной фасовке можно показать одной карточкой с переключателем «1,5 кг / 10 кг».
     Цены, остатки и заказы у каждой фасовки свои; выгрузка объединение не сбрасывает.</p>
+  <form method="get" action="/admin/products/variants" class="adm-search" role="search">
+    <input type="search" name="q" value="${q}" placeholder="Бренд, название или артикул — например, KLATZ котят" aria-label="Поиск товаров и групп">
+    <button class="btn small">Найти</button>${q ? html` <a href="/admin/products/variants" class="small">сбросить</a>` : ''}
+  </form>
 
-  ${suggestions.length ? html`<h2>Похоже на один товар</h2><p class="muted small">Тот же бренд и название, разная фасовка.</p>
+  ${suggestions.length ? html`<h2>Похоже на один товар <span class="muted">${suggTotal}</span></h2><p class="muted small">Тот же бренд и название, разная фасовка.</p>
+  ${!q && suggTotal > 1 ? html`<form method="post" action="/admin/products/variants" class="row"><input type="hidden" name="action" value="merge_all">
+    <button class="btn small" onclick="return confirm('Объединить все ${suggTotal} подсказок?')">Объединить все ${suggTotal}</button></form>` : ''}
   ${suggestions.map(g => html`<form method="post" action="/admin/products/variants" class="panel var-group">
     <input type="hidden" name="action" value="merge">${g.map(p => html`<input type="hidden" name="ids" value="${p.id}">`)}
-    <ul>${g.map(p => html`<li>${row(p)}</li>`)}</ul><button class="btn small">Объединить</button></form>`)}` : ''}
+    <ul>${g.map(p => html`<li>${row(p)}</li>`)}</ul><button class="btn small">Объединить</button></form>`)}${moreNote(suggMore)}` : ''}
 
-  <h2>Объединённые</h2>
+  <h2>Объединённые <span class="muted">${groupsTotal}</span></h2>
   ${groups.length ? groups.map(g => html`<div class="panel var-group">
     <ul>${g.map(p => html`<li>${row(p)} <form method="post" action="/admin/products/variants" class="inline"><input type="hidden" name="action" value="remove"><input type="hidden" name="ids" value="${p.id}"><button class="link small">убрать</button></form></li>`)}</ul>
     <form method="post" action="/admin/products/variants"><input type="hidden" name="action" value="split"><input type="hidden" name="group" value="${g[0].variant_group}">
-      <button class="btn small ghost">Разъединить</button></form></div>`) : html`<p class="muted">Пока нет.</p>`}
+      <button class="btn small ghost">Разъединить</button></form></div>`) : html`<p class="muted">${q ? 'Среди найденного нет.' : 'Пока нет.'}</p>`}
+  ${moreNote(groupsMore)}
 
   <h2>Объединить вручную</h2>
   <p class="muted small">Если названия отличаются (например, «для котят и кормящих» и «для котят, беременных и кормящих»), отметьте фасовки одного товара и нажмите «Объединить выбранные».</p>
-  <form method="post" action="/admin/products/variants" class="panel var-pick">
+  ${!q ? html`<p class="muted small">Найдите товары поиском вверху страницы — здесь появятся галочки.</p>` : !list.length ? html`<p class="muted">Ничего не найдено.</p>` : ''}
+  ${list.length ? html`<form method="post" action="/admin/products/variants" class="panel var-pick">
     <input type="hidden" name="action" value="merge">
+    ${more ? html`<p class="muted small">Показаны первые 100, ещё ${more} — уточните поиск.</p>` : ''}
     ${list.map(p => html`<label class="check"><input type="checkbox" name="ids" value="${p.id}"><span>${row(p)}${grouped.has(p.id) ? html` <span class="badge b-accepted">в группе</span>` : ''}</span></label>`)}
     <div class="var-pick-bar"><button class="btn small">Объединить выбранные</button></div>
-  </form>`;
+  </form>` : ''}`;
 }
 
 module.exports = { orders, reviews, litters, users, user, products, exportPage, loyalty, variants, filters };

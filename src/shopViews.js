@@ -101,7 +101,9 @@ function queryWithout(f, key, value) {
   if (f.q && key !== 'q') q.set('q', f.q);
   for (const k of FILTER_KEYS) for (const v of f[k] || []) if (!(k === key && v === value)) q.append(k, v);
   if (key !== 'w') { if (f.wmin) q.set('wmin', f.wmin); if (f.wmax) q.set('wmax', f.wmax); }
-  if (f.sort && f.sort !== 'popular') q.set('sort', f.sort);
+  const hasQ = f.q && key !== 'q';
+  if (f.sort && f.sort !== (hasQ ? 'relevance' : 'popular')) q.set('sort', f.sort);
+  if (key !== 'price') { if (f.pmin) q.set('pmin', f.pmin); if (f.pmax) q.set('pmax', f.pmax); }
   if (f.p > 1) q.set('p', f.p);
   const s = q.toString();
   return '/app/shop' + (s ? '?' + s : '');
@@ -115,14 +117,16 @@ function shopPage({ list, total = list.length, outOfStock = 0, more = null, face
   const chips = [
     ...(f.q ? [['q', f.q, `«${f.q}»`]] : []),
     ...FILTER_KEYS.flatMap(k => f[k].map(v => [k, v, FILTERS[k].name ? FILTERS[k].name(v) : v])),
-    ...(f.wmin || f.wmax ? [['w', '', f.wmin && f.wmax ? `${fmtWeight(f.wmin)} — ${fmtWeight(f.wmax)}` : f.wmin ? `от ${fmtWeight(f.wmin)}` : `до ${fmtWeight(f.wmax)}`]] : []),
+    ...(f.pmin || f.pmax ? [['price', '', f.pmin && f.pmax ? `${rub(f.pmin)} — ${rub(f.pmax)}` : f.pmin ? `от ${rub(f.pmin)}` : `до ${rub(f.pmax)}`]] : []),
+    ...(f.wmin || f.wmax ? [['w', '', f.wmin && f.wmin === f.wmax ? fmtWeight(f.wmin) : f.wmin && f.wmax ? `${fmtWeight(f.wmin)} — ${fmtWeight(f.wmax)}` : f.wmin ? `от ${fmtWeight(f.wmin)}` : `до ${fmtWeight(f.wmax)}`]] : []),
   ];
   const filterCount = chips.filter(c => c[0] !== 'q').length;
   return html`
   <div class="shop-head">
     <h1 class="h1">Магазин</h1>
     <form class="search" method="get" action="/app/shop" role="search">
-      <input type="search" name="q" value="${f.q}" placeholder="Поиск: корм для щенков, говядина, 15 кг, артикул…" aria-label="Поиск по товарам">
+      <input type="search" name="q" value="${f.qs || f.q}" placeholder="Поиск: корм для щенков, говядина, 15 кг, артикул…" aria-label="Поиск по товарам">
+      <input type="hidden" name="s" value="1">
       <button class="btn-cta-s">Найти</button>
     </form>
   </div>
@@ -131,22 +135,25 @@ function shopPage({ list, total = list.length, outOfStock = 0, more = null, face
       <div class="sf-head"><span>Фильтры</span><button type="button" class="sf-close" aria-label="Закрыть фильтры">×</button></div>
       <form id="ff" method="get" action="/app/shop" class="filters-form">
         ${f.q ? html`<input type="hidden" name="q" value="${f.q}">` : ''}
+        ${f.pmin ? html`<input type="hidden" name="pmin" value="${f.pmin}">` : ''}${f.pmax ? html`<input type="hidden" name="pmax" value="${f.pmax}">` : ''}
         ${filters.filter(c => c.enabled).map(c => facetGroup(c, facets[c.key], f[c.key], f, stops))}
         <noscript><button class="btn small">Показать</button></noscript>
         ${chips.length ? html`<a href="/app/shop" class="reset">Сбросить фильтры</a>` : ''}
       </form>
       <div class="sf-foot">
-        <a href="${f.sort !== 'popular' ? '/app/shop?sort=' + f.sort : '/app/shop'}" class="btn ghost sf-reset">Сбросить</a>
+        <a href="${!['popular', 'relevance'].includes(f.sort) ? '/app/shop?sort=' + f.sort : '/app/shop'}" class="btn ghost sf-reset">Сбросить</a>
         <button form="ff" class="btn sf-apply">Показать ${total} ${plural(total, 'товар', 'товара', 'товаров')}</button>
       </div>
     </aside>
     <section class="shop-main">
+      ${f.qs && f.qs !== f.q ? html`<p class="q-note">Искали «${f.qs}»${f.fix ? ' — исправили опечатку' : ''}${filterCount ? '. Подобрали фильтры — лишние можно снять.' : '.'}
+        <a href="/app/shop?${new URLSearchParams({ q: f.qs, qs: f.qs })}">Искать только по словам</a></p>` : ''}
       <div class="toolbar">
         <button type="button" class="f-open" aria-controls="sfilters">Фильтры${filterCount ? html` <b>${filterCount}</b>` : ''}</button>
         <span class="found">${total} ${plural(total, 'товар', 'товара', 'товаров')}${outOfStock ? html`<span class="muted"> · нет в наличии: ${outOfStock}</span>` : ''}</span>
         <div class="chips">${chips.map(([k, v, label]) => html`<a class="chip-x" href="${queryWithout(f, k, v)}">${label} <span aria-label="убрать">×</span></a>`)}</div>
         <label class="sort">Сортировка
-          <select name="sort" form="ff">${Object.entries(SORTS).map(([k, v]) => html`<option value="${k}" ${f.sort === k ? 'selected' : ''}>${v}</option>`)}</select>
+          <select name="sort" form="ff">${Object.entries(SORTS).filter(([k]) => k !== 'relevance' || f.q).map(([k, v]) => html`<option value="${k}" ${f.sort === k ? 'selected' : ''}>${v}</option>`)}</select>
         </label>
       </div>
       ${list.length ? html`<div class="pgrid" id="pgrid">${cardsHtml(list, cart, earn)}</div>${more ? moreButton(more) : ''}` : html`

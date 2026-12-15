@@ -99,15 +99,18 @@ function orderValues(key, values, counts, cfg) {
   return v.sort({ size, count, alpha }[mode] || alpha);
 }
 
-const SORTS = { popular: 'Популярные', cheap: 'Дешевле', expensive: 'Дороже', name: 'По названию' };
+const SORTS = { relevance: 'Подходящие', popular: 'Популярные', cheap: 'Дешевле', expensive: 'Дороже', name: 'По названию' };
 
 // Фильтрация и подсчёт вариантов. f: { q, sort, <ключ фильтра>: [значения] }.
 function filterProducts(all, f) {
   const items = all.map(p => (p.facets ? p : { ...p, facets: facetsOf(p) })); // в кэше магазина facets уже посчитаны
-  const q = (f.q || '').toLowerCase().trim();
+  // f.rank — результат умного поиска (id → насколько подходит); без него — простой поиск по вхождению слов.
+  const q = f.rank ? '' : (f.q || '').toLowerCase().trim();
   const words = q ? q.split(/\s+/) : [];
   const match = (p, skip) => {
     const x = p.facets;
+    if (f.rank && !f.rank.has(p.id)) return false;
+    if ((f.pmin && p.price < f.pmin) || (f.pmax && p.price > f.pmax)) return false;
     if (words.length) {
       const hay = `${p.brand} ${p.name} ${p.pack || ''} ${p.sku || ''} ${x.tastes.join(' ')}`.toLowerCase();
       if (!words.every(w => hay.includes(w))) return false;
@@ -131,6 +134,7 @@ function filterProducts(all, f) {
   }
   const list = items.filter(p => match(p));
   const by = {
+    relevance: (a, b) => (f.rank ? (f.rank.get(b.id) || 0) - (f.rank.get(a.id) || 0) : 0) || (b.sold || 0) - (a.sold || 0) || a.id - b.id,
     popular: (a, b) => (b.sold || 0) - (a.sold || 0) || a.sort - b.sort || a.id - b.id,
     cheap: (a, b) => a.price - b.price,
     expensive: (a, b) => b.price - a.price,
@@ -143,10 +147,14 @@ function filterProducts(all, f) {
 
 function parseFilters(query) {
   const arr = (v) => (Array.isArray(v) ? v : v ? [v] : []).map(String).filter(Boolean).slice(0, 30);
-  const f = { q: String(query.q || '').slice(0, 100), sort: SORTS[query.sort] ? query.sort : 'popular' };
+  const q = String(query.q || '').slice(0, 100).trim();
+  // «Подходящие» — только когда есть текст поиска; это и порядок по умолчанию для поиска
+  const sort = SORTS[query.sort] && (query.sort !== 'relevance' || q) ? query.sort : (q ? 'relevance' : 'popular');
+  const f = { q, qs: String(query.qs || '').slice(0, 100), fix: query.fix === '1', sort };
   for (const k of FILTER_KEYS) f[k] = arr(query[k]);
   const g = (v) => { const n = Math.round(Number(v)); return n > 0 && n < 1e7 ? n : 0; };
   f.wmin = g(query.wmin); f.wmax = g(query.wmax);
+  f.pmin = g(query.pmin); f.pmax = g(query.pmax);
   return f;
 }
 

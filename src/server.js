@@ -14,6 +14,7 @@ const S = require('./shopViews');
 const C = require('./catalog');
 const A = require('./adminViews');
 const FEED = require('./feed');
+const SEARCH = require('./search');
 const { notifyManagers } = require('./notify');
 const TGA = require('./tgapp');
 
@@ -262,6 +263,7 @@ const CATALOG_TTL = 60 * 1000;
 let catalog = null, catalogLoading = null, catalogGen = 0;
 function invalidateCatalog() { catalog = null; catalogGen++; }
 FEED.onChange(invalidateCatalog);
+FEED.onChange(() => SEARCH.reindex().catch(e => console.error('search index', e.message)));
 async function loadCatalog() {
   if (catalog && Date.now() - catalog.at < CATALOG_TTL) return catalog;
   if (catalogLoading) return catalogLoading;
@@ -295,11 +297,46 @@ async function cartMap(userId) {
 // Карточки отдаём порциями: ?p=N — показать первые N порций (ссылка «Показать ещё» работает и без JS),
 // ?part=1 — только N-я порция в JSON, её дописывает shop.js.
 const SHOP_PAGE = 36;
+// Текст поиска → ранги товаров из полнотекстового поиска; если база не ответила — простой поиск по словам.
+async function withRank(f) {
+  if (!f.q) return f;
+  try { const rank = await SEARCH.match(f.q); return rank ? { ...f, rank } : f; } catch (e) { console.error('search', e.message); return f; }
+}
+async function runShop(all, f) {
+  const fr = await withRank(f);
+  const { list, facets } = C.filterProducts(all, fr);
+  return { cards: C.groupVariants(list, all), facets };
+}
+const ARR_FILTERS = ['brand', 'category', 'pet', 'age', 'taste'];
+// Умный поиск: понимаем запрос, подставляем фильтры (их видно плашками и можно снять), остаток ищем по тексту.
+// Если с фильтрами ничего не нашлось — ищем просто по тексту (с исправленными опечатками).
+async function smartSearch(all, f) {
+  const parsed = SEARCH.parseQuery(f.q, all);
+  const pf = parsed.filters;
+  const merged = { ...f, q: parsed.rest, sort: 'relevance' };
+  for (const k of ARR_FILTERS) if (pf[k]) merged[k] = [...new Set([...(f[k] || []), ...pf[k]])];
+  for (const k of ['wmin', 'wmax', 'pmin', 'pmax']) if (pf[k]) merged[k] = pf[k];
+  if (!parsed.rest) merged.sort = f.sort === 'relevance' ? 'popular' : f.sort;
+  const same = !Object.keys(pf).length && parsed.rest === SEARCH.norm(f.q).trim().replace(/\s+/g, ' ');
+  if (same) return null;
+  if ((await runShop(all, merged)).cards.length) return { f: merged, fix: parsed.notes.length > 0 };
+  if ((await runShop(all, f)).cards.length) return null; // как написано — находится, оставляем
+  const plain = { ...f, q: parsed.corrected };
+  if (plain.q && plain.q !== SEARCH.norm(f.q).trim() && (await runShop(all, plain)).cards.length) return { f: plain, fix: true };
+  return null;
+}
 app.get('/app/shop', auth, wrap(async (req, res) => {
   const f = C.parseFilters(req.query);
   const { all, stops } = await loadCatalog();
-  const { list, facets } = C.filterProducts(all, f);
-  const cards = C.groupVariants(list, all);
+  if (f.q && !req.query.qs && !req.query.part) {
+    const s = await smartSearch(all, f);
+    if (s) {
+      const url = S.queryWithout(s.f);
+      return res.redirect(url + (url.includes('?') ? '&' : '?') + new URLSearchParams({ qs: f.q, s: '1', ...(s.fix ? { fix: '1' } : {}) }));
+    }
+  }
+  const { cards, facets } = await runShop(all, f);
+  if (req.query.s && !req.query.part) SEARCH.log(f.qs || f.q, cards.length, req.user.id); // журнал: только отправленные из строки поиска
   const pages = Math.max(1, Math.min(Math.ceil(cards.length / SHOP_PAGE) || 1, toInt(req.query.p) || 1));
   const shown = pages * SHOP_PAGE;
   const more = cards.length > shown ? { href: S.queryWithout({ ...f, p: pages + 1 }), left: cards.length - shown } : null;
@@ -316,8 +353,7 @@ app.get('/app/shop', auth, wrap(async (req, res) => {
 // Сколько карточек покажет фильтр — для кнопки «Показать N товаров» в мобильных фильтрах.
 app.get('/app/shop/count', auth, wrap(async (req, res) => {
   const all = await shopProducts();
-  const { list } = C.filterProducts(all, C.parseFilters(req.query));
-  const n = C.groupVariants(list, all).length;
+  const n = (await runShop(all, C.parseFilters(req.query))).cards.length;
   res.json({ n, label: `${n} ${n % 10 === 1 && n % 100 !== 11 ? 'товар' : [2, 3, 4].includes(n % 10) && ![12, 13, 14].includes(n % 100) ? 'товара' : 'товаров'}` });
 }));
 
@@ -736,6 +772,31 @@ app.get('/admin/products', admin, wrap(async (req, res) => {
     back: req.originalUrl, counts: await counts(), feed: await FEED.feedStatus() }));
 }));
 const backTo = (b) => (typeof b === 'string' && /^\/admin\/products(\?|$)/.test(b) ? b : '/admin/products');
+// --- Поиск: синонимы, журнал запросов, индекс ---
+app.get('/admin/products/search', admin, wrap(async (req, res) => {
+  const days = 30;
+  const [top, empty, st, syn] = await Promise.all([
+    pool.query(`SELECT lower(q) AS q, count(*)::int AS n, round(avg(found))::int AS found, max(created_at) AS last
+      FROM search_log WHERE created_at > now() - interval '${days} days' GROUP BY 1 ORDER BY n DESC, last DESC LIMIT 30`),
+    pool.query(`SELECT lower(q) AS q, count(*)::int AS n, max(created_at) AS last
+      FROM search_log WHERE found = 0 AND created_at > now() - interval '${days} days' GROUP BY 1 ORDER BY n DESC, last DESC LIMIT 50`),
+    SEARCH.status(),
+    SEARCH.synonyms(),
+  ]);
+  adminPage(req, res, 'Поиск', A.searchAdmin({ top: top.rows, empty: empty.rows, status: st, synonyms: syn.text, days, counts: await counts() }));
+}));
+app.post('/admin/products/search', admin, wrap(async (req, res) => {
+  if (req.body.action === 'reindex') {
+    const n = await SEARCH.reindex();
+    flash(req, 'ok', `Поисковый индекс пересобран: ${n} товаров`);
+  } else if (req.body.action === 'synonyms') {
+    const text = String(req.body.synonyms || '').replace(/\r/g, '').split('\n').map(l => l.trim()).filter(Boolean).slice(0, 500).join('\n').slice(0, 20000);
+    await FEED.setSetting('search_synonyms', text);
+    flash(req, 'ok', 'Синонимы сохранены');
+  }
+  res.redirect('/admin/products/search');
+}));
+
 // --- Фильтры магазина: порядок, вид, сортировка значений ---
 app.get('/admin/products/filters', admin, wrap(async (req, res) => {
   const all = await shopProducts();
@@ -844,6 +905,7 @@ app.post('/admin/products', admin, wrap(async (req, res) => {
   if (!f[0] || !f[1] || !f[3]) flash(req, 'error', 'Заполните бренд, название и цену');
   else await pool.query('INSERT INTO products (brand,name,pack,price,sort,active,in_stock) VALUES ($1,$2,$3,$4,$5,$6,$7)', f);
   invalidateCatalog();
+  SEARCH.reindexMissing().catch(e => console.error('search index', e.message));
   res.redirect(backTo(req.body.back));
 }));
 app.post('/admin/products/:id', admin, wrap(async (req, res) => {
@@ -851,6 +913,7 @@ app.post('/admin/products/:id', admin, wrap(async (req, res) => {
   if (!f[0] || !f[1] || !f[3]) flash(req, 'error', 'Заполните бренд, название и цену');
   else await pool.query('UPDATE products SET brand=$2,name=$3,pack=$4,price=$5,sort=$6,active=$7,in_stock=$8 WHERE id=$1', [toInt(req.params.id), ...f]);
   invalidateCatalog();
+  SEARCH.reindex([toInt(req.params.id)]).catch(e => console.error('search index', e.message));
   res.redirect(backTo(req.body.back));
 }));
 
@@ -904,5 +967,6 @@ async function ensureAdmin() {
   const port = process.env.PORT || 3000;
   app.listen(port, () => console.log(`Listening on ${port}`));
   FEED.startFeedSchedule();
+  SEARCH.reindex().then(n => console.log(`search index: ${n} products`)).catch(e => console.error('search index', e.message));
   require('./telegram').start().catch(e => console.error('telegram start', e.message));
 })().catch((e) => { console.error(e); process.exit(1); });

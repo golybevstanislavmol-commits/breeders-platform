@@ -152,7 +152,7 @@ function products({ list, total, pageNo, pages, show, text, shows, tally, back, 
   const url = (o) => { const q = new URLSearchParams(); const v = { q: text, show, page: 1, ...o };
     if (v.q) q.set('q', v.q); if (v.show !== 'all') q.set('show', v.show); if (v.page > 1) q.set('page', v.page);
     const s = q.toString(); return '/admin/products' + (s ? '?' + s : ''); };
-  return html`${tabs('products', counts)}<div class="page-head"><h1>Каталог</h1><span class="head-links"><a href="/admin/products/filters" class="btn small ghost">Фильтры магазина</a> <a href="/admin/products/variants" class="btn small ghost">Фасовки: объединить в одну карточку</a></span></div>
+  return html`${tabs('products', counts)}<div class="page-head"><h1>Каталог</h1><span class="head-links"><a href="/admin/products/search" class="btn small ghost">Поиск</a> <a href="/admin/products/filters" class="btn small ghost">Фильтры магазина</a> <a href="/admin/products/variants" class="btn small ghost">Фасовки: объединить в одну карточку</a></span></div>
   ${feed ? feedPanel(feed) : ''}
   <form method="get" action="/admin/products" class="adm-search" role="search">
     <input type="search" name="q" value="${text}" placeholder="Бренд, название, артикул, штрихкод" aria-label="Поиск по каталогу">
@@ -241,6 +241,43 @@ function loyalty({ tiers, promos, counts, tierCounts }) {
   </table></div>` : html`<p class="muted">Акций пока нет.</p>`}`;
 }
 
+function searchAdmin({ top, empty, status, synonyms, days, counts }) {
+  const try_ = (q) => html`<a href="/app/shop?${new URLSearchParams({ q })}" target="_blank" rel="noopener">${q}</a>`;
+  return html`${tabs('products', counts)}<p><a href="/admin/products">← Каталог</a></p><h1>Поиск</h1>
+  <p class="muted">Поиск понимает запрос целиком: «сухой корм для котят клатц 1,5 кг» превращается в фильтры (тип, возраст, бренд, фасовка),
+    остальное ищется по названию, характеристикам и описанию. Учитываются формы слов, опечатки, английская раскладка и транслит брендов.</p>
+
+  <div class="panel">
+    <h2>Синонимы</h2>
+    <p class="muted small">Одна строка — слова, которые означают одно и то же, через запятую. Например: <code>консервы, влажный корм, паучи</code>.
+      Если покупатели ищут слово, которого нет в названиях, добавьте его сюда вместе с тем, как товар называется в каталоге.</p>
+    <form method="post" action="/admin/products/search"><input type="hidden" name="action" value="synonyms">
+      <textarea name="synonyms" rows="${Math.min(16, Math.max(6, synonyms.split('\n').length + 2))}" class="syn">${synonyms}</textarea>
+      <div class="row"><button class="btn small">Сохранить синонимы</button></div>
+    </form>
+  </div>
+
+  <div class="grid2">
+    <div class="panel"><h2>Искали и не нашли <span class="muted">за ${days} дней</span></h2>
+      ${empty.length ? html`<table class="t"><tr><th>Запрос</th><th>Раз</th><th>Последний</th></tr>
+        ${empty.map(r => html`<tr><td>${try_(r.q)}</td><td>${r.n}</td><td>${dateTime(r.last)}</td></tr>`)}</table>
+        <p class="muted small">Подсказка: добавьте синоним или проверьте, есть ли такой товар в выгрузке.</p>`
+        : html`<p class="muted">Пусто — всё, что искали, находилось.</p>`}
+    </div>
+    <div class="panel"><h2>Что ищут чаще всего <span class="muted">за ${days} дней</span></h2>
+      ${top.length ? html`<table class="t"><tr><th>Запрос</th><th>Раз</th><th>Находится</th></tr>
+        ${top.map(r => html`<tr><td>${try_(r.q)}</td><td>${r.n}</td><td>${r.found}</td></tr>`)}</table>`
+        : html`<p class="muted">Запросов пока не было.</p>`}
+    </div>
+  </div>
+
+  <div class="panel">
+    <h2>Индекс</h2>
+    <p>В поиске ${status.indexed} из ${status.total} товаров магазина. Индекс обновляется сам после каждой выгрузки и правки товара.</p>
+    <form method="post" action="/admin/products/search"><input type="hidden" name="action" value="reindex"><button class="btn small ghost">Пересобрать сейчас</button></form>
+  </div>`;
+}
+
 function filters({ config, facets, counts }) {
   const { FILTERS, VALUE_ORDERS, orderValues } = require('./catalog');
   const VIEWS = { list: 'Список с галочками', chips: 'Плашки' };
@@ -319,4 +356,4 @@ function variants({ list, more = 0, q = '', groups, groupsMore = 0, groupsTotal 
   </form>` : ''}`;
 }
 
-module.exports = { orders, reviews, litters, users, user, products, exportPage, loyalty, variants, filters };
+module.exports = { orders, reviews, litters, users, user, products, exportPage, loyalty, variants, filters, searchAdmin };

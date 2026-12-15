@@ -106,6 +106,10 @@ ALTER TABLE products ADD COLUMN IF NOT EXISTS category TEXT;
 ALTER TABLE products ADD COLUMN IF NOT EXISTS stock INTEGER;
 ALTER TABLE products ADD COLUMN IF NOT EXISTS weight NUMERIC(10,3);
 ALTER TABLE products ADD COLUMN IF NOT EXISTS barcode TEXT;
+-- Фасовки одного товара: у вариантов одинаковый номер группы (id первого товара группы). Задаётся в админке,
+-- выгрузка его не трогает.
+ALTER TABLE products ADD COLUMN IF NOT EXISTS variant_group INTEGER;
+CREATE INDEX IF NOT EXISTS products_variant_group_idx ON products(variant_group);
 
 CREATE TABLE IF NOT EXISTS cart_items (
   user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,

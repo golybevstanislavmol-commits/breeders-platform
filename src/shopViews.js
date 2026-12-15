@@ -24,7 +24,24 @@ function buy(p, qty, big = false) {
   </form>`;
 }
 
+// Карточка с несколькими фасовками: переключатель сверху, под каждую фасовку — своя цена и кнопка.
+function variantCard(p, cart) {
+  const vs = p.variants;
+  return html`<article class="pcard has-vars ${p.in_stock === false ? 'out' : ''}">
+    <a href="${productUrl(p)}" class="pcard-img">${pic(p.image, title(p))}</a>
+    <div class="pcard-body">
+      <a href="${productUrl(p)}" class="pcard-name">${title(p)}</a>
+      <div class="vars" role="group" aria-label="Фасовка">${vs.map(v => html`<button type="button" class="var ${v.id === p.id ? 'on' : ''} ${v.in_stock === false ? 'out' : ''}"
+        data-vid="${v.id}" data-href="${productUrl(v)}" data-img="${v.image || ''}" aria-pressed="${v.id === p.id ? 'true' : 'false'}">${v.pack || '—'}</button>`)}</div>
+      ${vs.map(v => html`<div class="var-pane" data-vid="${v.id}" ${v.id === p.id ? '' : raw('hidden')}>
+        <div class="pcard-meta">${v.sku ? html`<span>Арт. ${v.sku}</span>` : ''}</div>
+        <div class="pcard-buy ${v.in_stock === false ? 'out' : ''}"><b class="price">${rub(v.price)}</b>${buy(v, cart.get(v.id) || 0)}</div></div>`)}
+    </div>
+  </article>`;
+}
+
 function card(p, cart) {
+  if (p.variants && p.variants.length > 1) return variantCard(p, cart);
   return html`<article class="pcard ${p.in_stock === false ? 'out' : ''}">
     <a href="${productUrl(p)}" class="pcard-img">${pic(p.image, title(p))}</a>
     <div class="pcard-body">
@@ -125,7 +142,7 @@ const sectionOf = ([n, v]) => { const s = SECTIONS.find(([re]) => re.test(n)); r
 const stockText = (p) => p.stock == null ? null : p.stock <= 10 ? `Осталось ${p.stock} шт.` : `В наличии ${pts(p.stock)} шт.`;
 const kg = (w) => `${String(Number(w)).replace('.', ',')} кг`;
 
-function productPage({ p, facets, related, cart }) {
+function productPage({ p, facets, related, cart, variants = [] }) {
   const imgs = (p.images && p.images.length ? p.images : [p.image]).filter(Boolean);
   const qty = cart.get(p.id) || 0;
   const all = (p.features || []).filter(([n]) => !HIDDEN_FEATURES.includes(n));
@@ -146,7 +163,10 @@ function productPage({ p, facets, related, cart }) {
     <div class="p-info">
       <h1 class="p-title">${title(p)}</h1>
       <div class="p-meta">${p.sku ? html`<span>Артикул ${p.sku}</span>` : ''}</div>
-      ${p.pack ? html`<div class="p-pack"><span>Фасовка</span><b>${p.pack}</b></div>` : ''}
+      ${variants.length > 1 ? html`<div class="p-vars"><span>Фасовка</span><div>${variants.map(v => v.id === p.id
+        ? html`<b class="var on" aria-current="true">${v.pack || '—'}</b>`
+        : html`<a class="var ${v.in_stock === false ? 'out' : ''}" href="${productUrl(v)}">${v.pack || '—'}<small>${rub(v.price)}</small></a>`)}</div></div>`
+      : p.pack ? html`<div class="p-pack"><span>Фасовка</span><b>${p.pack}</b></div>` : ''}
       <div class="p-buy">
         <div class="p-price">${rub(p.price)}</div>
         ${p.in_stock !== false && stockText(p) ? html`<div class="p-stock ${p.stock <= 10 ? 'low' : ''}">${stockText(p)}</div>` : ''}

@@ -137,7 +137,7 @@ function feedPanel(feed) {
 }
 
 function products({ list, counts, feed }) {
-  return html`${tabs('products', counts)}<h1>Каталог</h1>
+  return html`${tabs('products', counts)}<div class="page-head"><h1>Каталог</h1><a href="/admin/products/variants" class="btn small ghost">Фасовки: объединить в одну карточку</a></div>
   ${feed ? feedPanel(feed) : ''}
   <div class="scroll"><table class="t"><tr><th>Бренд</th><th>Название</th><th>Фасовка</th><th>Цена, ₽</th><th>Порядок</th><th>Активен</th><th>В наличии</th><th></th></tr>
   ${list.map(p => { const f = 'pf' + p.id; return html`<tr>
@@ -217,4 +217,31 @@ function loyalty({ tiers, promos, counts, tierCounts }) {
   </table></div>` : html`<p class="muted">Акций пока нет.</p>`}`;
 }
 
-module.exports = { orders, reviews, litters, users, user, products, exportPage, loyalty };
+function variants({ list, groups, suggestions, counts }) {
+  const row = (p) => html`${p.brand} ${p.name} — <b>${p.pack || 'без фасовки'}</b>, ${rub(p.price)}${p.sku ? html` <span class="muted small">арт. ${p.sku}</span>` : ''}${!p.active ? html` <span class="muted small">(скрыт)</span>` : ''}${p.in_stock === false ? html` <span class="muted small">(нет в наличии)</span>` : ''}`;
+  const grouped = new Map(groups.flatMap(g => g.map(p => [p.id, g[0].variant_group])));
+  return html`${tabs('products', counts)}<p><a href="/admin/products">← Каталог</a></p><h1>Фасовки</h1>
+  <p class="muted">Один и тот же товар в разной фасовке можно показать одной карточкой с переключателем «1,5 кг / 10 кг».
+    Цены, остатки и заказы у каждой фасовки свои; выгрузка объединение не сбрасывает.</p>
+
+  ${suggestions.length ? html`<h2>Похоже на один товар</h2><p class="muted small">Тот же бренд и название, разная фасовка.</p>
+  ${suggestions.map(g => html`<form method="post" action="/admin/products/variants" class="panel var-group">
+    <input type="hidden" name="action" value="merge">${g.map(p => html`<input type="hidden" name="ids" value="${p.id}">`)}
+    <ul>${g.map(p => html`<li>${row(p)}</li>`)}</ul><button class="btn small">Объединить</button></form>`)}` : ''}
+
+  <h2>Объединённые</h2>
+  ${groups.length ? groups.map(g => html`<div class="panel var-group">
+    <ul>${g.map(p => html`<li>${row(p)} <form method="post" action="/admin/products/variants" class="inline"><input type="hidden" name="action" value="remove"><input type="hidden" name="ids" value="${p.id}"><button class="link small">убрать</button></form></li>`)}</ul>
+    <form method="post" action="/admin/products/variants"><input type="hidden" name="action" value="split"><input type="hidden" name="group" value="${g[0].variant_group}">
+      <button class="btn small ghost">Разъединить</button></form></div>`) : html`<p class="muted">Пока нет.</p>`}
+
+  <h2>Объединить вручную</h2>
+  <p class="muted small">Если названия отличаются (например, «для котят и кормящих» и «для котят, беременных и кормящих»), отметьте фасовки одного товара и нажмите «Объединить выбранные».</p>
+  <form method="post" action="/admin/products/variants" class="panel var-pick">
+    <input type="hidden" name="action" value="merge">
+    ${list.map(p => html`<label class="check"><input type="checkbox" name="ids" value="${p.id}"><span>${row(p)}${grouped.has(p.id) ? html` <span class="badge b-accepted">в группе</span>` : ''}</span></label>`)}
+    <div class="var-pick-bar"><button class="btn small">Объединить выбранные</button></div>
+  </form>`;
+}
+
+module.exports = { orders, reviews, litters, users, user, products, exportPage, loyalty, variants };

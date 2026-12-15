@@ -106,4 +106,49 @@ function parseFilters(query) {
   };
 }
 
-module.exports = { PETS, CATEGORIES, SORTS, petOf, categoryOf, facetsOf, filterProducts, parseFilters, feature };
+// Числовой размер фасовки для порядка «от меньшей к большей»: «1,5 кг» → 1500, «12 × 400 г» → 4800, «20 л (8 кг)» → 20000.
+function packSize(pack) {
+  const s = String(pack || '').toLowerCase().replace(',', '.');
+  const m = s.match(/([\d.]+)\s*(кг|г|л|мл|шт)/);
+  if (!m) return Infinity;
+  let n = parseFloat(m[1]) * ({ кг: 1000, л: 1000 }[m[2]] || 1);
+  const times = s.match(/(\d+)\s*[x×х]\s*[\d.]+|[\d.]+\s*(?:г|мл)\s*[x×х]\s*(\d+)/);
+  if (times) n *= Number(times[1] || times[2]) || 1;
+  return n;
+}
+const byPack = (a, b) => packSize(a.pack) - packSize(b.pack) || a.price - b.price || a.id - b.id;
+
+// Варианты одного товара (разные фасовки) — одна карточка. list — уже отфильтрованный и отсортированный
+// список, all — все активные товары. Карточка встаёт на место первого подошедшего варианта и
+// открывается на нём; в переключателе — все фасовки группы.
+function groupVariants(list, all) {
+  const members = new Map();
+  for (const p of all) if (p.variant_group) {
+    if (!members.has(p.variant_group)) members.set(p.variant_group, []);
+    members.get(p.variant_group).push(p);
+  }
+  const seen = new Set(), out = [];
+  for (const p of list) {
+    const g = p.variant_group && members.get(p.variant_group);
+    if (!g || g.length < 2) { out.push(p); continue; }
+    if (seen.has(p.variant_group)) continue;
+    seen.add(p.variant_group);
+    const variants = [...g].sort(byPack);
+    out.push({ ...p, variants, in_stock: variants.some(v => v.in_stock !== false) });
+  }
+  return out;
+}
+
+// Подсказки для объединения: тот же бренд и то же название, но разная фасовка.
+function suggestGroups(products) {
+  const m = new Map();
+  for (const p of products) {
+    const k = `${p.brand}\u0000${String(p.name).toLowerCase().replace(/\s+/g, ' ').trim()}`;
+    if (!m.has(k)) m.set(k, []);
+    m.get(k).push(p);
+  }
+  return [...m.values()].filter(g => g.length > 1 && !(g[0].variant_group && g.every(p => p.variant_group === g[0].variant_group)))
+    .map(g => g.sort(byPack));
+}
+
+module.exports = { PETS, CATEGORIES, SORTS, petOf, categoryOf, facetsOf, filterProducts, parseFilters, feature, packSize, byPack, groupVariants, suggestGroups };

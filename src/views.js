@@ -117,7 +117,7 @@ function layout({ title, user, flash, body, wide, path = '', bare, tg }) {
 ${PWA_HEAD}
 ${FONTS}
 ${tg ? raw('<script src="https://telegram.org/js/telegram-web-app.js"></script>') : ''}
-<link rel="stylesheet" href="/style.css?v=40">
+<link rel="stylesheet" href="/style.css?v=41">
 </head><body class="${user ? 'in-app' : 'public'}">
 ${header}
 ${bare ? html`${flash ? html`<div class="wrap"><div class="flash ${flash.type}">${flash.text}</div></div>` : ''}${body}` : html`
@@ -131,7 +131,7 @@ ${body}
   <p class="foot-note">${META_NOTE}</p>
 </footer>
 ${user ? tabbar(user, path) : ''}
-${user ? html`<script src="/shop.js?v=8" defer></script>` : ''}
+${user ? html`<script src="/shop.js?v=9" defer></script>` : ''}
 <script src="/pwa.js?v=4" defer></script>
 ${tg ? raw('<script src="/tg.js?v=1" defer></script>') : ''}
 </body></html>`;

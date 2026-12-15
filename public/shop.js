@@ -68,6 +68,18 @@
       .then(function () { form.classList.remove('busy'); });
   });
 
+  // Карточка с несколькими фасовками: переключаем цену, кнопку, фото и ссылку.
+  document.addEventListener('click', function (e) {
+    var b = e.target.closest('.pcard .var[data-vid]');
+    if (!b) return;
+    var card = b.closest('.pcard');
+    card.querySelectorAll('.var').forEach(function (x) { x.classList.toggle('on', x === b); x.setAttribute('aria-pressed', x === b); });
+    card.querySelectorAll('.var-pane').forEach(function (p) { p.hidden = p.dataset.vid !== b.dataset.vid; });
+    card.querySelectorAll('a.pcard-img, a.pcard-name').forEach(function (a) { a.href = b.dataset.href; });
+    var img = card.querySelector('.pcard-img img');
+    if (img && b.dataset.img) img.src = b.dataset.img;
+  });
+
   // Выбор количества перед добавлением в корзину.
   document.addEventListener('click', function (e) {
     var b = e.target.closest('.qty-pick button');

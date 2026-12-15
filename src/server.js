@@ -272,8 +272,9 @@ async function cartMap(userId) {
 
 app.get('/app/shop', auth, wrap(async (req, res) => {
   const f = C.parseFilters(req.query);
-  const { list, facets } = C.filterProducts(await shopProducts(), f);
-  page(req, res, 'Магазин', S.shopPage({ list, facets, f, cart: await cartMap(req.user.id) }), { wide: true });
+  const all = await shopProducts();
+  const { list, facets } = C.filterProducts(all, f);
+  page(req, res, 'Магазин', S.shopPage({ list: C.groupVariants(list, all), facets, f, cart: await cartMap(req.user.id) }), { wide: true });
 }));
 
 app.get('/app/product/:id', auth, wrap(async (req, res) => {
@@ -282,10 +283,11 @@ app.get('/app/product/:id', auth, wrap(async (req, res) => {
   if (!p) return res.status(404).send(String(V.layout({ title: 'Товар не найден', user: req.user,
     body: S.notFound(), path: '/app/shop' })));
   const fp = C.facetsOf(p);
-  const related = all.filter(x => x.id !== p.id && x.in_stock && C.facetsOf(x).pet === fp.pet)
+  const variants = p.variant_group ? all.filter(x => x.variant_group === p.variant_group).sort(C.byPack) : [];
+  const related = all.filter(x => x.id !== p.id && x.in_stock && C.facetsOf(x).pet === fp.pet && (!p.variant_group || x.variant_group !== p.variant_group))
     .sort((a, b) => (C.facetsOf(b).category === fp.category) - (C.facetsOf(a).category === fp.category) || b.sold - a.sold)
     .slice(0, 4);
-  page(req, res, `${p.brand} ${p.name}`, S.productPage({ p, facets: fp, related, cart: await cartMap(req.user.id) }), { wide: true });
+  page(req, res, `${p.brand} ${p.name}`, S.productPage({ p, facets: fp, related: C.groupVariants(related, all).slice(0, 4), variants, cart: await cartMap(req.user.id) }), { wide: true });
 }));
 
 // Добавить в корзину (qty прибавляется) или задать количество (set=1). Отвечает JSON на fetch-запрос.
@@ -654,6 +656,42 @@ app.get('/admin/products', admin, wrap(async (req, res) => {
   const list = (await pool.query('SELECT * FROM products ORDER BY sort, id')).rows;
   adminPage(req, res, 'Каталог', A.products({ list, counts: await counts(), feed: await FEED.feedStatus() }));
 }));
+// --- Фасовки: объединение одинаковых товаров разного веса в одну карточку ---
+app.get('/admin/products/variants', admin, wrap(async (req, res) => {
+  const list = (await pool.query('SELECT id, brand, name, pack, price, sku, active, in_stock, variant_group FROM products ORDER BY brand, name, id')).rows;
+  const groups = new Map();
+  for (const p of list) if (p.variant_group) { if (!groups.has(p.variant_group)) groups.set(p.variant_group, []); groups.get(p.variant_group).push(p); }
+  adminPage(req, res, 'Фасовки', A.variants({ list, groups: [...groups.values()].map(g => g.sort(C.byPack)),
+    suggestions: C.suggestGroups(list.filter(p => p.active)), counts: await counts() }));
+}));
+app.post('/admin/products/variants', admin, wrap(async (req, res) => {
+  const ids = [...new Set([].concat(req.body.ids || []).map(toInt).filter(Boolean))];
+  if (req.body.action === 'merge') {
+    if (ids.length < 2) flash(req, 'error', 'Отметьте хотя бы два товара');
+    else {
+      // если кто-то уже в группах — сливаем эти группы целиком в одну
+      await inTx(async (db) => {
+        const { rows } = await db.query(`SELECT id FROM products WHERE id = ANY($1::int[])
+          OR variant_group IN (SELECT variant_group FROM products WHERE id = ANY($1::int[]) AND variant_group IS NOT NULL)`, [ids]);
+        const all = rows.map(r => r.id);
+        await db.query('UPDATE products SET variant_group=$2 WHERE id = ANY($1::int[])', [all, Math.min(...all)]);
+      });
+      flash(req, 'ok', 'Товары объединены в одну карточку');
+    }
+  } else if (req.body.action === 'split') {
+    const g = toInt(req.body.group);
+    if (g) await pool.query('UPDATE products SET variant_group=NULL WHERE variant_group=$1', [g]);
+    flash(req, 'ok', 'Группа разъединена — товары снова отдельными карточками');
+  } else if (req.body.action === 'remove') {
+    const id = ids[0];
+    const r = (await pool.query('UPDATE products SET variant_group=NULL WHERE id=$1 RETURNING (SELECT variant_group FROM products WHERE id=$1) AS g', [id])).rows[0];
+    // одна фасовка без пары — уже не группа
+    if (r && r.g) await pool.query(`UPDATE products SET variant_group=NULL WHERE variant_group=$1 AND (SELECT count(*) FROM products WHERE variant_group=$1) < 2`, [r.g]);
+    flash(req, 'ok', 'Товар убран из группы');
+  }
+  res.redirect('/admin/products/variants');
+}));
+
 // Выгрузка каталога: сохранить ссылку и/или загрузить сейчас.
 app.post('/admin/products/feed', admin, wrap(async (req, res) => {
   const url = String(req.body.feed_url || '').trim().slice(0, 1000);

@@ -307,3 +307,19 @@ test('История розницы — дедупликация по всем �
   assert.doesNotMatch(JSON.stringify(data),/900/);
   await assert.rejects(scan(async(...args)=>args[1].length===1?[]:read(...args),'',()=>true,()=>{}),/changed/);
 });
+
+test('Анализ комментариев не возвращает номера или исходные строки и отделяет конфликт от совпадения',async()=>{
+  const {scan}=require('../src/onec/retail');
+  const a='89000000001',b='89000000002',c='89000000003';
+  const rows=[{Комментарий:a},{Комментарий:'Питомник: Пример, Заказчик: '+a+' Получатель: '+b,АдресДоставки:a},
+    {Комментарий:b,АдресДоставки:c},{Комментарий:[a,b,c].join(' ')}].map((r,i)=>({...r,Ref_Key:String(i),Posted:true,DeletionMark:false,Date:'2025-11-26'}));
+  const {analysis:r}=await scan(async(...args)=>args.at(-1)?[]:rows,'',()=>true,()=>{});
+  assert.equal(r.multi.two,2);
+  assert.equal(r.multi.more,1);
+  assert.equal(r.multi.twoConflict,1);
+  assert.equal(r.multi.labelBuyer,1);
+  assert.equal(r.multi.labelRecipient,1);
+  assert.equal(r.history.alsoShared,1);
+  assert.equal(r.comments.namedKennel,1);
+  assert.doesNotMatch(JSON.stringify(r),/8900000|Пример/);
+});

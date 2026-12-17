@@ -108,6 +108,8 @@ function counter(){
 async function scan(read,filter,accept,log){
   const secret=randomBytes(32);
   const all=counter(),posted=counter(),seen=new Set();
+  const token=n=>createHmac('sha256',secret).update(n).digest('hex');
+  const analysis=require('./commentStats').createStats(numbers,token);
   const inputs=['Комментарий','АдресДоставки','ДополнительнаяИнформацияПоДоставке','ДополнительнаяИнформация'];
   const cols=['Ref_Key','Date','Posted','DeletionMark','Партнер_Key','Контрагент_Key',...inputs];
   let offset=0;
@@ -119,9 +121,10 @@ async function scan(read,filter,accept,log){
       if(!r.Ref_Key||seen.has(r.Ref_Key)||!accept(r)||r.DeletionMark!==false||
         typeof r.Posted!=='boolean'||!/^\d{4}-\d\d-\d\d$/.test(date))throw Error('invalid-page');
       seen.add(r.Ref_Key);
+      analysis.add(r);
       const values=new Set();
       for(const field of inputs)for(const number of numbers(r[field])){
-        values.add(createHmac('sha256',secret).update(number).digest('hex'));
+        values.add(token(number));
       }
       all.add(date,values);
       if(r.Posted)posted.add(date,values);
@@ -138,7 +141,7 @@ async function scan(read,filter,accept,log){
     checked+=rows.length;
   }
   if(seen.size||!checked)throw Error('changed');
-  return {all:all.summary(),posted:posted.summary(),checked};
+  return {all:all.summary(),posted:posted.summary(),checked,analysis:analysis.result()};
 }
 async function history(meta,read,condition,log){
   const fields=n=>meta.objects.find(o=>o.name===n)?.fields||[];
@@ -153,7 +156,10 @@ async function history(meta,read,condition,log){
   for(let i=0;i<2;i++){
     try{
       const data=await scan(read,filter,accept,log);
-      log('verified',{until,...data});
+      const {analysis,...counts}=data;
+      log('notes',analysis.comments);
+      log('multi',{...analysis.multi,...analysis.history,pairs:analysis.pairs,maxNeighbors:analysis.maxNeighbors});
+      log('verified',{until,...counts});
       return;
     }catch(e){
       if(i||!['invalid-page','changed'].includes(e.message))throw e;

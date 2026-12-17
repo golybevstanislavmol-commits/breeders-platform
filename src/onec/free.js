@@ -89,6 +89,13 @@ async function inspect(db, meta, items, read, condition, log) {
     return {...r,available,held,blocked,blockedHeld,need,later,ordered,incoming,docs,work,
       missing:!a.length,free:available-held-blocked+blockedHeld};
   });
+  log('stages',{
+    count:calc.length,missing:calc.filter(r=>r.missing).slice(0,3).map(short),
+    firstAssembly:calc.filter(r=>(r.first??0)===r.work[2]+r.work[3]).length,
+    firstAssemblyPending:calc.filter(r=>(r.first??0)===r.work[1]+r.work[2]+r.work[3]).length,
+    reserved:calc.filter(r=>r.reserve>0).slice(0,2).map(short),
+    extraWithStock:supply.filter(r=>+r.ВНаличииBalance!==0&&!fresh.some(s=>s.item===r[key]&&s.warehouse===guid(r))).length
+  });
   const selected=calc.filter(r=>!r.missing);
   for(const [name,arr] of [['covered',selected],['different',selected.filter(r=>r.category==='different')]]) {
     const count=f=>arr.filter(f).length;

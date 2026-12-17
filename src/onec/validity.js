@@ -1,5 +1,5 @@
 // Проверка истории применения. Дата документа не задаёт период действия правила.
-const { decoded }=require('./offers');
+const { decoded,parseFilter }=require('./offers');
 const catalog='Catalog_СкидкиНаценки';
 const storage='ХранилищеНастроекКомпоновкиДанных_Base64Data';
 const sources=['Document_ЗаказКлиента','Document_РеализацияТоваровУслуг','Document_ЧекККМ'];
@@ -32,11 +32,12 @@ async function inspect(db,meta,items,read,condition,log) {
   const all=await read(catalog,['Ref_Key','Description','IsFolder','ЗначениеСкидкиНаценки','ПериодДействия','КоличествоПериодовДействия'],'DeletionMark eq false',1000);
   const rules=all.filter(r=>!r.IsFolder&&target.some(t=>t.name===r.Description));
   if(!rules.length||rules.length>10)throw Error('rules');
-  const label=r=>target.find(t=>t.name===r.Description).products.length;
   const ids=rules.map(r=>r.Ref_Key);
   log('types',meta.offerSources.map(s=>s.name).slice(0,45));
   log('dated',meta.offerSources.filter(s=>s.dates.length&& !s.name.startsWith('Document_')).slice(0,16));
   const rows=await read(catalog,['Ref_Key',storage],condition(ids,'Ref_Key'),10);
+  const verified=[];
+  const prices=await read('Catalog_ВидыЦен',['Ref_Key','Description'],'DeletionMark eq false',100);
   for(const r of rules){
     const xml=decoded(rows.find(s=>s.Ref_Key===r.Ref_Key)?.[storage]);
     const filters=[...xml.matchAll(/<dcsset:filter\b[^>]*>([\s\S]*?)<\/dcsset:filter>/g)].map(([,s])=>({
@@ -44,31 +45,49 @@ async function inspect(db,meta,items,read,condition,log) {
       catalog:[...new Set([...s.matchAll(/CatalogRef\.([А-Яа-яЁё_]+)/g)].map(m=>m[1]))],
       disabled:/<[^>]*use>(false|0)</.test(s)
     }));
-    log('rule',{size:label(r),rate:r.ЗначениеСкидкиНаценки,period:r.ПериодДействия,n:r.КоличествоПериодовДействия,
+    const {refs}=parseFilter(xml,known);
+    const hits=refs.filter(k=>known.has(k)).length;
+    const types=prices.filter(p=>xml.toLowerCase().includes(p.Ref_Key.toLowerCase()));
+    const months=r.Description.match(/январ[а-я]*|феврал[а-я]*|март[а-я]*|апрел[а-я]*|ма[йя]|июн[а-я]*|июл[а-я]*|август[а-я]*|сентябр[а-я]*|октябр[а-я]*|ноябр[а-я]*|декабр[а-я]*|20[12]\d/ig);
+    if(hits) verified.push({id:r.Ref_Key,size:refs.length});
+    log('rule',{size:refs.length,hits,months,prices:types.map(p=>p.Description.match(/опт[а-я]*|розни[а-я]*|ррц|мрц|дилер[а-я]*|базов[а-я]*/ig)),rate:r.ЗначениеСкидкиНаценки,period:r.ПериодДействия,n:r.КоличествоПериодовДействия,
       dates:[...new Set(xml.match(/20\d\d-\d\d-\d\d/g)||[])].slice(0,8),filters});
   }
-  for(const name of sources){
-    const obj=meta.objects.find(o=>o.name===name);
-    if(!obj?.fields.includes('СкидкиНаценки')||!obj.fields.includes('Товары'))continue;
-    const cols=['Date','Posted','DeletionMark','Товары','СкидкиНаценки'];
-    const report=(mode,docs)=>log(name+' '+mode,{docs:docs.length,latest:docs.map(d=>String(d.Date).slice(0,10)).filter(v=>/^20\d\d-\d\d-\d\d$/.test(v)).sort().at(-1),
-      rules:rules.map(r=>({size:label(r),...usage(docs,r.Ref_Key,known)}))});
-    try{
-      const latest=await read(name,cols,'Posted eq true and DeletionMark eq false',200,'Date desc');
-      report('recent',latest);
-    }catch{log(name,'recent failed');}
-    try{
-      const detail=await read(name+'_СкидкиНаценки',['Ref_Key','СкидкаНаценка_Key'],condition(ids,'СкидкаНаценка_Key'),1000);
-      if(detail.some(r=>!ids.includes(r.СкидкаНаценка_Key)))throw Error('filter');
-      const docs=[...new Set(detail.map(d=>d.Ref_Key))];
-      log(name+' links',{records:detail.length,documents:docs.length});
-      const selected=[];
-      for(let i=0;i<Math.min(docs.length,120);i+=8){
-        const batch=docs.slice(i,i+8);
-        selected.push(...await read(name,cols,condition(batch,'Ref_Key'),8));
-      }
-      report('direct',selected);
-    }catch(e){ log(name+' direct',/^HTTP\d+$/.test(e.message)?e.message:'failed'); }
+  for(const {id,size} of verified){
+    for(const name of sources){
+      const detail=name+'_СкидкиНаценки';
+      if(!meta.objects.some(o=>o.name===detail))continue;
+      try{
+        const refs=new Set();
+        let offset=0,complete=false;
+        while(offset<10000){
+          const batch=await read(detail,['Ref_Key','LineNumber','СкидкаНаценка_Key'],
+            condition([id],'СкидкаНаценка_Key'),1000,'Ref_Key,LineNumber',offset);
+          if(!batch.length){complete=true;break;}
+          if(batch.some(r=>r.СкидкаНаценка_Key!==id))throw Error('filter');
+          for(const d of batch)refs.add(d.Ref_Key);
+          offset+=batch.length;
+        }
+        const keys=[...refs];
+        if(keys.length>1000)complete=false;
+        const documents=[];
+        for(let i=0;i<Math.min(keys.length,1000);i+=16){
+          const part=keys.slice(i,i+16);
+          const data=await read(name,['Ref_Key','Date','Posted','DeletionMark'],condition(part,'Ref_Key'),16);
+          if(data.length!==part.length)complete=false;
+          documents.push(...data.filter(d=>d.Posted&&!d.DeletionMark));
+        }
+        documents.sort((a,b)=>b.Date.localeCompare(a.Date));
+        const latest=[];
+        for(let i=0;i<Math.min(documents.length,80);i+=8){
+          const part=documents.slice(i,i+8).map(d=>d.Ref_Key);
+          latest.push(...await read(name,['Date','Posted','DeletionMark','СкидкиНаценки','Товары'],condition(part,'Ref_Key'),8));
+          if(usage(latest,id,known).matched>0)break;
+        }
+        log(name,{size,complete,count:keys.length,posted:documents.length,newest:documents[0]?.Date?.slice(0,10),
+          oldest:documents.at(-1)?.Date?.slice(0,10),tested:latest.length,...usage(latest,id,known)});
+      }catch(e){log(name,{size,error:/^HTTP\d+$/.test(e.message)?e.message:'failed'});}
+    }
   }
   log('done',true);
 }

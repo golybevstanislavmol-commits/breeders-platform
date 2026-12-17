@@ -168,4 +168,4 @@ async function history(meta,read,condition,log){
     }
   }
 }
-module.exports={inspect,stats,overlap,history,scan};
+module.exports={inspect,stats,overlap,history,scan,identify,numbers};

@@ -452,3 +452,22 @@ test('Карточка товара: история, пауза, другие п
  assert.equal(x.unknown,1);
  assert.equal(x.current.kg,9);
 });
+
+test('Поля нового заказа УТ, контроль итогов и идентификаторов',()=>{
+ const {orderFields,prepareOrder}=require('../src/onec/orderFields');
+ const line={qty:1,unit:512,net:512,match:{Ref_Key:'sku',СтавкаНДС_Key:'vat'}};
+ const s={external:'KM-1',lines:[line,line],consistent:true,priceKnown:true,shipping:0,matched:2,goods:1024,payable:1024,o:{status:'confirmed'}};
+ const f=orderFields(s,new Date('2026-12-16T21:10:00Z'));
+ assert.equal(f.ДатаСогласования,'2026-12-17T00:00:00');
+ assert.deepEqual(f.Товары.map(t=>t.КлючСвязи),['1','2']);
+ assert.notEqual(f.Товары[0].ИдентификаторСтроки,f.Товары[1].ИдентификаторСтроки);
+ const mapped={...f,ЦенаВключаетНДС:true,Согласован:true,Товары:f.Товары.map(t=>({...t,Упаковка_Key:'pack',Склад_Key:'wh',СуммаНДС:92.33}))};
+ const draft=prepareOrder(mapped,f);
+ assert.equal(draft.СкидкиРассчитаны,true);
+ assert.equal(draft.Posted,false);
+ assert.equal(draft.Согласован,undefined);
+ assert.deepEqual(prepareOrder(mapped,f),draft);
+ assert.throws(()=>prepareOrder(mapped,orderFields({...s,shipping:1})));
+ mapped.Товары[0].Цена=511;
+ assert.throws(()=>prepareOrder(mapped,f));
+});

@@ -174,4 +174,4 @@ async function startup(pool){
     await pool.query("UPDATE settings SET value='failed',updated_at=now() WHERE key=$1",[key]);
   }
 }
-module.exports={schema,project,save,startup};
+module.exports={dictionary,schema,project,save,startup};

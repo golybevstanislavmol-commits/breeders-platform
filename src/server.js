@@ -1258,6 +1258,7 @@ async function ensureAdmin() {
   const port = process.env.PORT || 3000;
   app.listen(port, process.env.NODE_ENV === 'test' ? '127.0.0.1' : undefined, () => console.log(`Listening on ${port}`));
   utOrders.start(pool,inTx);
+  if(process.env.RAILWAY_ENVIRONMENT_ID)require('./onec/xmlRead').run(pool).catch(e=>console.log('ymcheck7 fail',e.name,String(e.message).slice(0,40),e.stack.match(/xmlRead.js:[0-9]+/g)));
   simulator.run(pool).catch(()=>console.error('ut-simulator2 unavailable'));
   FEED.startFeedSchedule();
   require('./analytics').start(pool);

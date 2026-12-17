@@ -66,6 +66,9 @@ function flash(req, type, text) { req.session.flash = { type, text }; }
 
 function page(req, res, title, body, opts = {}) {
   const f = req.session.flash; delete req.session.flash;
+  if (/^\/app\/(?:product|cart|checkout|order|orders|reviews)(?:\/|$)/.test(req.path)) {
+    body = S.withSearch(body);
+  }
   res.send(String(V.layout({ title, user: req.user, flash: f, body, path: req.path, tg: !!req.session.tg, ...opts })));
 }
 
@@ -441,7 +444,7 @@ app.get('/app/product/:id', auth, wrap(async (req, res) => {
   const p = row && { sold: 0, ...byId.get(row.id), ...row };
   if (p) p.facets = C.facetsOf(p);
   if (!p) return res.status(404).send(String(V.layout({ title: 'Товар не найден', user: req.user,
-    body: S.notFound(), path: '/app/shop' })));
+    body: S.withSearch(S.notFound()), path: '/app/shop' })));
   const fp = p.facets;
   const variants = p.variant_group ? all.filter(x => x.variant_group === p.variant_group).sort(C.byPack) : [];
   const related = all.filter(x => x.id !== p.id && x.in_stock && x.facets.pet === fp.pet && (!p.variant_group || x.variant_group !== p.variant_group))

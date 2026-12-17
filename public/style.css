@@ -1157,3 +1157,19 @@ button.link.danger { color:var(--warn); font-weight:600; }
 .o-row { grid-template-columns:84px minmax(0,1fr) auto !important; }
 .co-steps li { align-content:start; }
 @media (max-width:900px) { .o-row { grid-template-columns:64px minmax(0,1fr) auto !important; } }
+
+/* Узкие экраны: длинные характеристики и название не вытесняют цену и количество. */
+@media (max-width:600px) {
+  .p-details { grid-template-columns:minmax(0,1fr); }
+  .feats { grid-template-columns:minmax(0,1fr); overflow-wrap:anywhere; }
+  .feats div { grid-template-columns:44% minmax(0,1fr); }
+  .cart-tools { flex-wrap:wrap; }
+  .cart-list .c-name { overflow-wrap:anywhere; }
+  .c-img { overflow:hidden; }
+  .cart-main .cart-row { grid-template-columns:28px 64px minmax(0,1fr); }
+  .cart-main .cart-row .c-chk, .cart-main .cart-row .c-img { grid-row:1; }
+  .cart-main .cart-row .c-name { grid-column:3; }
+  .cart-main .cart-row .buy { grid-column:1 / 3; }
+  .cart-main .cart-row .c-sum { grid-column:3; }
+  .cart-main .cart-row .c-del { grid-column:1 / -1; text-align:right; }
+}

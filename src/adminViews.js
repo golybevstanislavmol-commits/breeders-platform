@@ -13,9 +13,33 @@ const statusFilter = (base, labels, current) => html`<p class="filters">
   ${Object.entries(labels).map(([k, l]) => html`<a href="${base}?status=${k}" class="${current === k ? 'on' : ''}">${l}</a>`)}
 </p>`;
 
-function onec(counts, report) {
+function productPreview(result) {
+  if (result.error) return html`<p class="flash error" role="alert">${result.error}</p>`;
+  return html`<h3>Получено позиций — ${result.items.length}</h3>
+    ${!result.foldersFiltered ? html`<p>В выборку могут входить группы номенклатуры.</p>` : ''}
+    <p>Сравнение с активными карточками сайта (${result.active}). Совпадения проверены только в этой выборке.</p>
+    ${result.matches.map(m => html`<p><b>${m.field} → ${m.column}</b> · однозначных совпадений ${m.unique}, неоднозначных ${m.ambiguous}</p>`)}
+    <details><summary>Заполненность полей</summary>
+      ${Object.entries(result.coverage).map(([field, n]) => html`<p>${field} · ${n} из ${result.items.length}</p>`)}
+    </details>
+    <p class="muted">Нажмите на название, чтобы посмотреть реквизиты. Поля с окончанием _Key содержат ссылки на объекты 1С.</p>
+    ${result.items.map(p => html`<details style="padding:12px 0;border-top:1px solid var(--line)">
+      <summary><b>${p.Description || 'Без названия'}</b><br>
+      <span class="muted">Код ${p.Code || '—'} · Артикул ${p.Артикул || '—'}</span></summary>
+      ${Object.keys(result.coverage).filter(k => p[k] && !['Code','Description','Артикул'].includes(k)).map(k =>
+        html`<p><b>${k}</b><br>${p[k] === '00000000-0000-0000-0000-000000000000' ? 'Пустая ссылка' : p[k]}</p>`)}
+    </details>`)}`;
+}
+
+function onec(counts, report, sample) {
   const missing = ['ONEC_ODATA_URL', 'ONEC_USER', 'ONEC_PASSWORD'].filter(k => !process.env[k]);
   return html`${tabs('onec', counts)}<h1>Подключение к 1С</h1>
+    ${missing.length ? '' : html`<section class="panel" style="overflow-wrap:anywhere;margin-bottom:16px">
+      <h2>Товары из 1С</h2>
+      <p>До 100 позиций для проверки. Цены и остатки на сайте не изменятся.</p>
+      <form method="post" action="/admin/onec/products"><button class="btn">Посмотреть товары</button></form>
+      ${sample ? productPreview(sample) : ''}
+    </section>`}
     <section class="panel">
       <h2>Проверка OData</h2>
       <p>Проверка запрашивает только список объектов и их полей. Обмен остатками и заказами выключен.</p>

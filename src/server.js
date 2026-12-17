@@ -19,6 +19,7 @@ const SEARCH = require('./search');
 const { notifyManagers } = require('./notify');
 const TGA = require('./tgapp');
 const ONEC = require('./onec/probe');
+const ONECProducts = require('./onec/products');
 
 const app = express();
 const PROD = process.env.NODE_ENV === 'production';
@@ -716,9 +717,13 @@ const adminPage = (req, res, title, body) => page(req, res, title, raw(String(V.
 
 app.get('/admin', admin, (req, res) => res.redirect('/admin/orders'));
 
-// Только ручная проверка метаданных. Адрес и авторизация берутся с сервера.
+// Обращения к 1С только по адресу и с авторизацией из окружения сервера.
 app.get('/admin/onec', admin, wrap(async (req, res) => {
   adminPage(req, res, '1С', A.onec(await counts()));
+}));
+app.post('/admin/onec/products', admin, wrap(async (req, res) => {
+  const sample = await ONECProducts.preview(pool);
+  adminPage(req, res, 'Товары 1С', A.onec(await counts(), null, sample));
 }));
 app.post('/admin/onec/check', admin, wrap(async (req, res) => {
   const report = await ONEC.check();
@@ -1180,6 +1185,7 @@ async function ensureAdmin() {
   const port = process.env.PORT || 3000;
   app.listen(port, process.env.NODE_ENV === 'test' ? '127.0.0.1' : undefined, () => console.log(`Listening on ${port}`));
   FEED.startFeedSchedule();
+  ONECProducts.startup(pool).catch(() => console.error('onec-products-v1 failed'));
   ONEC.startup(pool).catch(() => console.error('onec-schema failed to run'));
   SEARCH.reindex().then(n => console.log(`search index: ${n} products`)).catch(e => console.error('search index', e.message));
   require('./telegram').start().catch(e => console.error('telegram start', e.message));

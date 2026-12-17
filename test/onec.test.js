@@ -280,3 +280,14 @@ test('Проверка общей карточки возвращает толь
   assert.equal(data.phone,1);
   assert.doesNotMatch(JSON.stringify(data),/900|Тест/);
 });
+
+test('Сверка комментария и доставки нормализует номера и выделяет противоречия',()=>{
+  const {overlap}=require('../src/onec/retail');
+  const r=overlap([{Комментарий:'Заводчик +7 (900) 000-00-01',АдресДоставки:'89000000001'},
+    {Комментарий:'89000000001',АдресДоставки:'89000000002'},{}]);
+  assert.equal(r.same,1);
+  assert.equal(r.conflict,1);
+  assert.equal(r.markedWithOne,1);
+  assert.equal(r.missing,1);
+  assert.doesNotMatch(JSON.stringify(r),/900/);
+});

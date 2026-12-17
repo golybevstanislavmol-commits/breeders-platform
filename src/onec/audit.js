@@ -43,7 +43,7 @@ async function startup(db) {
   const meta = await check();
   if (!meta.ok) throw Error('schema');
   const log = (label, stats) => console.log('kaudit', run, label, JSON.stringify(stats));
-  if (run === 'v18') return require('./retail').inspect(meta,read,condition,log);
+  if (['v18','v19'].includes(run)) return require('./retail').inspect(meta,read,condition,log);
   if (['v16','v17'].includes(run)) return require('./validity').inspect(db,meta,items,read,condition,log);
   if (['v14','v15'].includes(run)) return require('./offers').collect(db,meta,items,read,condition,log);
   if (run === 'v13') return require('./offers').inspect(db,meta,items,read,condition,log);

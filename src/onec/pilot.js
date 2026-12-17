@@ -61,10 +61,12 @@ async function prepare(db,name,phone){
  if(!a.ЦенаВключаетНДС||!filled(a.Организация_Key)||!filled(a.Валюта_Key)||!filled(l.Упаковка_Key)||Math.abs(l.СуммаНДС/l.СуммаСНДС-22/122)>.001||l.СтавкаНДС_Key!==sku.СтавкаНДС_Key)throw Error('verify');
  const token=randomUUID(),rowid=randomUUID();
  const note='ТЕСТ НЕ ОТГРУЖАТЬ. Самовывоз Варшавка, оплата при получении. '+token;
- const recent=await q(O,['Товары'],active+" and Posted eq true and Статус eq 'КОбеспечению'",200,'Date desc');
- const opts=[...new Set(recent.flatMap(r=>r.Товары.map(x=>x.ВариантОбеспечения)))];
- log('opts15',opts);
- const variant=opts.find(x=>/Резерв/i.test(x)&&!/Поступ|Мере|Обособ/i.test(x))||'Резервировать';
+ const held=await read('AccumulationRegister_ТоварыКОтгрузке/Balance',['ДокументОтгрузки','Номенклатура_Key','ВРезервеBalance'],"ВРезервеBalance gt 0",100);
+ const ids=[...new Set(held.map(r=>String(r.ДокументОтгрузки).match(/[a-f0-9-]{36}/i)?.[0]).filter(Boolean))].slice(0,12);
+ const recent=ids.length?await q(O,['Ref_Key','Товары','Статус'],condition(ids,'Ref_Key'),12):[];
+ const opts=[...new Set(recent.flatMap(r=>r.Товары.filter(x=>held.some(h=>String(h.ДокументОтгрузки).includes(r.Ref_Key)&&h.Номенклатура_Key===x.Номенклатура_Key)).map(x=>x.ВариантОбеспечения)))];
+ log('opts16',{n:held.length,orders:recent.length,opts,status:[...new Set(recent.map(x=>x.Статус))]});
+ const variant=opts.find(x=>/Резерв/i.test(x)&&!/Поступ|Мере|Обособ/i.test(x))||'СоСклада';
  const lines=(qty,cancel=false)=>[{LineNumber:1,ВариантОбеспечения:variant,ДатаОтгрузки:now,Номенклатура_Key:sku.Ref_Key,Склад_Key:whid,Упаковка_Key:l.Упаковка_Key,КоличествоУпаковок:qty,Количество:qty,Цена:512,Сумма:512*qty,СуммаСНДС:512*qty,СтавкаНДС_Key:l.СтавкаНДС_Key,СуммаНДС:Math.round(512*qty*22/122*100)/100,Отменено:cancel}];
  const get=async()=>{
    const r=exact(await find());
@@ -133,10 +135,10 @@ async function post(set,body,key,action){
  return r.Ref_Key||r.d?.Ref_Key;
 }
 async function run(db){
- if(process.env.UT_PILOT_INPUT!=='retry15')return;
+ if(process.env.UT_PILOT_INPUT!=='retry16')return;
  const {rows:[{phone,name}={}]}=await db.query("SELECT phone,name FROM users WHERE id=135 AND source='ut-pilot' AND NOT is_admin");
  if(!/^\+7\d{10}$/.test(phone)||!/^\p{L}+ \p{L}+$/u.test(name))return;
- if(!(await db.query("INSERT INTO settings(key,value) VALUES ('ut_pilot_scan_15','started') ON CONFLICT DO NOTHING")).rowCount)return;
+ if(!(await db.query("INSERT INTO settings(key,value) VALUES ('ut_pilot_scan_16','started') ON CONFLICT DO NOTHING")).rowCount)return;
  try{await prepare(db,name,phone);log('scan','done')}catch(e){log('scan',/^(HTTP\d+|schema|count\d+|duplicate|size|target|type|limit|verify)$/.test(e.message)?e.message:'failed')}
 }
 module.exports={run};

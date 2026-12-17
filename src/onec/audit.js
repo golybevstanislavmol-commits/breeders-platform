@@ -42,6 +42,7 @@ async function startup(db) {
   const meta = await check();
   if (!meta.ok) throw Error('schema');
   const log = (label, stats) => console.log('kaudit', run, label, JSON.stringify(stats));
+  if (run === 'v4') return require('./free').inspect(db,meta,items,read,condition,log);
   const result = { date, at: new Date() };
   const error = e => /^(HTTP\d{3}|size|format|filter|limit)$/.test(e.message) ? e.message : 'failed';
   async function step(label, fn) {

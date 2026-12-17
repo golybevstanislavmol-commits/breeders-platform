@@ -109,7 +109,7 @@ test('Оформление на изолированной базе PostgreSQL',
     const today=analytics.day(Date.parse('2025-12-01'));
     const changed=imported.map((r,i)=>i===2?{...r,total:550}:r);
     const result=await analytics.refresh(db,today,changed);
-    assert.equal(result.sources.retail.windows[30].current.rub,700);
+    assert.equal(result.sources.all.windows[30].current.rub,700);
     await analytics.refresh(db,today,changed);
     assert.equal((await one('SELECT count(*)::int AS n FROM analytics_daily')).n,1);
     assert.equal((await one('SELECT count(*)::int AS n FROM archive_orders')).n,4);
@@ -120,7 +120,7 @@ test('Оформление на изолированной базе PostgreSQL',
     const root='/admin/analytics';
     assert.equal((await guest(root)).status,403);
     assert.equal((await buyer(root,{})).status,403);
-    for(const tab of ['overview','clients','lost','forecast','brands','team']){
+    for(const tab of ['overview','clients','lost','forecast','brands','products','team']){
        const page=await manager(root+'?tab='+tab);
        assert.equal(page.status,200,tab);
        assert.match(page.html,/Источники и методика/);

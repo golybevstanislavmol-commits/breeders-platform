@@ -526,9 +526,11 @@ test('Галерея плитки учитывает уникальные фот
  const {cardsHtml}=require('../src/shopViews');
  const p={id:1,brand:'A',name:'B',price:50,image:'a.400.jpg'};
  const render=images=>String(cardsHtml([{...p,images}],new Map()));
- assert.doesNotMatch(render(['a.970.jpg','a.970.jpg']),/photo-next/);
+ assert.doesNotMatch(render(['a.970.jpg','a.970.jpg']),/tile-dots/);
  const gallery=render(['a.970.jpg','b.970.jpg']);
- assert.match(gallery,/photo-next/);
+ assert.match(gallery,/tile-dots/);
+ assert.doesNotMatch(gallery,/tile-thumbs|photo-next/);
+ assert.equal(gallery.match(/Показать фото/g).length,2);
  assert.match(gallery,/b.400.jpg 400w, b.970.jpg 970w/);
  assert.equal(gallery.match(/class="pcard-img"/g).length,2);
 });
@@ -542,7 +544,7 @@ test('Fresh Comfort — вес через запятую и тире, без п�
  assert.equal(items[3].name,'Наполнитель 1,5 кг');
 });
 
-test('Витрина показывает цену за кг только для сухого корма при однозначном весе и миниатюры при нескольких фото',()=>{
+test('Витрина показывает цену за кг только для сухого корма при однозначном весе и точки при нескольких фото',()=>{
  const {cardsHtml}=require('../src/shopViews');
  const render=(pack,images,category='dry',name='Корм')=>String(cardsHtml([{id:1,category,brand:'Марка',name,pack,images,price:512}],new Map()));
  const page=render('1,5 кг',['a.jpg','b.jpg']);
@@ -556,6 +558,6 @@ test('Витрина показывает цену за кг только для
   assert.match(card,/512 ₽/);
  }
  for(const pack of ['5 л','75 г х 12 шт','10 таблеток',null]){
-  assert.doesNotMatch(render(pack,['a.jpg']),/₽\/кг|tile-thumbs/);
+  assert.doesNotMatch(render(pack,['a.jpg']),/₽\/кг|tile-dots/);
  }
 });

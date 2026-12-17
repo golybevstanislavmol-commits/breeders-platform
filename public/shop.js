@@ -294,34 +294,19 @@
   document.addEventListener('scroll', function (e) {
     var strip = e.target;
     if (!strip.classList || !strip.classList.contains('photo-strip') || !strip.clientWidth) return;
-    var n = strip.parentElement.querySelector('.photo-next span');
-    if (!n) return;
+    var dots = strip.parentElement.querySelector('.tile-dots');
+    if (!dots) return;
     var index = Math.round(strip.scrollLeft / strip.clientWidth);
-    if (+n.textContent === index + 1) return;
-    n.textContent = index + 1;
-    var rail = strip.parentElement.querySelector('.tile-thumbs');
-    Array.from(rail.children).forEach(function (thumb, i) {
-      thumb.setAttribute('aria-pressed', String(i === index));
-    });
-    var active = rail.children[index];
-    if (active && rail.clientHeight) {
-      var top = active.offsetTop, end = top + active.offsetHeight;
-      if (top < rail.scrollTop) rail.scrollTop = top;
-      else if (end > rail.scrollTop + rail.clientHeight) rail.scrollTop = end - rail.clientHeight;
-    }
+    var active = dots.children[index];
+    if (!active || active.getAttribute('aria-pressed') === 'true') return;
+    dots.querySelector('[aria-pressed="true"]').setAttribute('aria-pressed', 'false');
+    active.setAttribute('aria-pressed', 'true');
   }, true);
   document.addEventListener('click', function (e) {
-    var thumb = e.target.closest('.tile-thumbs button');
-    if (thumb) {
-      var photos = thumb.closest('.tile-photos').querySelector('.photo-strip');
-      photos.scrollLeft = Array.from(thumb.parentElement.children).indexOf(thumb) * photos.clientWidth;
-      return;
-    }
-    var next = e.target.closest('.photo-next');
-    if (!next) return;
-    var strip = next.parentElement.querySelector('.photo-strip');
-    var index = (Math.round(strip.scrollLeft / strip.clientWidth) + 1) % strip.children.length;
-    strip.scrollLeft = index * strip.clientWidth;
+    var dot = e.target.closest('.tile-dots button');
+    if (!dot) return;
+    var strip = dot.closest('.tile-photos').querySelector('.photo-strip');
+    strip.scrollLeft = Array.from(dot.parentElement.children).indexOf(dot) * strip.clientWidth;
   });
   var sizeButton = document.querySelector('.photo-size');
   if (sizeButton) {

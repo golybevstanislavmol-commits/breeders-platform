@@ -39,11 +39,9 @@ function photos(p) {
       ${src ? html`<img src="${i ? src.replace(/\.970\.(jpe?g|png|webp)$/i,'.400.$1') : p.image || src}"
         ${/\.970\.(jpe?g|png|webp)$/i.test(src) ? html`srcset="${src.replace(/\.970\./i,'.400.')} 400w, ${src} 970w" sizes="auto, (max-width:600px) 90vw, 260px"` : ''}
         alt="${title(p)}" loading="lazy" decoding="async" draggable="false">` : NO_IMG}</a>`)}</div>
-    ${multi ? html`<div class="tile-thumbs" role="group" aria-label="Фотографии товара">
-      ${sources.map((src,i)=>html`<button type="button" aria-label="Показать фото ${i+1}" aria-pressed="${i===0?'true':'false'}">
-        <img loading="lazy" decoding="async" alt="" src="${src.replace(/\.970\.(jpe?g|png|webp)$/i,'.400.$1')}"></button>`)}
+    ${multi ? html`<div class="tile-dots" role="group" aria-label="Фотографии товара">
+      ${sources.map((_,i)=>html`<button type="button" aria-label="Показать фото ${i+1}" aria-pressed="${i===0?'true':'false'}"></button>`)}
     </div>` : ''}
-    ${multi ? html`<button type="button" class="photo-next" aria-label="Следующее фото"><span>1</span> / ${sources.length} ›</button>` : ''}
   </div>`;
 }
 

@@ -68,7 +68,7 @@ async function prepare(db,name,phone){
  log('opts16',{n:held.length,orders:recent.length,opts,status:[...new Set(recent.map(x=>x.Статус))]});
  const fields=obj(O).fields.filter(f=>!f.endsWith('_Type')&&!obj(O).tables.some(t=>t.name===f)&&!f.includes('ЗначенияПолей'));
  const test=exact(await find());
- const docs=await read(O,[...fields,'Товары'],condition([recent[0].Ref_Key,test.Ref_Key],'Ref_Key'),2);
+ const docs=[{},{}];for(let i=0;i<fields.length;i+=14){const chunk=await read(O,['Ref_Key',...(i?[]:['Товары']),...fields.slice(i,i+14),condition([recent[0].Ref_Key,test.Ref_Key],'Ref_Key'),2);for(const d of chunk)Object.assign(docs[+(d.Ref_Key===test.Ref_Key)],d);}
  const ref=docs.find(x=>x.Ref_Key===recent[0].Ref_Key),t=docs.find(x=>x.Ref_Key===test.Ref_Key);
  const missing=(x,y)=>Object.keys(x).filter(k=>filled(x[k])&&x[k]!==false&&x[k]!==0&&!String(x[k]).startsWith('0001-')&&(!filled(y[k])||y[k]===false||y[k]===0||String(y[k]).startsWith('0001-')));
  log('diff17',missing(ref,t));
@@ -76,10 +76,10 @@ async function prepare(db,name,phone){
  log('values17',{org:ref.Организация_Key===a.Организация_Key,agreement:ref.Соглашение_Key===a.Ref_Key,tax:ref.НалогообложениеНДС,pay:ref.ФормаОплаты,operation:ref.ХозяйственнаяОперация});
 }
 async function run(db){
- if(process.env.UT_PILOT_INPUT!=='retry17')return;
+ if(process.env.UT_PILOT_INPUT!=='retry18')return;
  const {rows:[{phone,name}={}]}=await db.query("SELECT phone,name FROM users WHERE id=135 AND source='ut-pilot' AND NOT is_admin");
  if(!/^\+7\d{10}$/.test(phone)||!/^\p{L}+ \p{L}+$/u.test(name))return;
- if(!(await db.query("INSERT INTO settings(key,value) VALUES ('ut_pilot_scan_17','started') ON CONFLICT DO NOTHING")).rowCount)return;
+ if(!(await db.query("INSERT INTO settings(key,value) VALUES ('ut_pilot_scan_18','started') ON CONFLICT DO NOTHING")).rowCount)return;
  try{await prepare(db,name,phone);log('scan','done')}catch(e){log('scan',/^(HTTP\d+|schema|count\d+|duplicate|size|target|type|limit|verify)$/.test(e.message)?e.message:'failed')}
 }
 module.exports={run};

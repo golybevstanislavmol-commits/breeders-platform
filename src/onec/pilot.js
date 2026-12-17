@@ -10,6 +10,7 @@ const exact=a=>{if(a.length!==1)throw Error('count'+a.length);return a[0]};
 async function prepare(db,name,phone){
  const meta=await check();
  if(!meta.ok)throw Error('schema');
+ log('registers8',meta.objects.map(x=>x.name).filter(k=>k.startsWith('InformationRegister_ДополнительныеСведения')));
  const obj=k=>meta.objects.find(o=>o.name===k);
  const q=async(k,keys,filter=active,max=100,sort='')=>read(k,keys.filter(x=>obj(k).fields.includes(x)),filter,max,sort);
  const user=await db.query("SELECT id FROM users WHERE phone=$1 OR lower(name)=lower($2) OR lower(name)=lower($3)",[phone,name,name.split(' ').reverse().join(' ')]);
@@ -95,7 +96,8 @@ async function post(set,body){
  const raw=await res.text();
  if(!res.ok){
    const safe=raw.replace(/[0-9+]{5,}|[a-f0-9-]{20,}|https?:[^ ]+|[a-zA-Z]+@[a-zA-Z.]+/gi,'…');
-   log('cause7',safe.split(/[^а-яА-ЯёЁa-zA-Z]+/).filter(w=>/выполн|прочита|выбра|получи|регистр|дополн|удален|измен|записа|сведен|справоч|выгруз|ошиб|провер|запис|создан|обработ|объект|доступ|прав|заполн|указа|пуст|отказ|значен|менедж|дат|групп|поле|телефон|партнер|расшир|контакт|наимен|вид|формат|данн|свойств|валид|недостат|невер|пользоват|обязат|регистрац|контраген|операци|код|определ|чтени|сериализ|строк|област|уникал|требует|запрещ|роли|категор|исключен|событ|недопуст|метод|конфликт|ссылк|обмен|параметр|модул|приведен|отсутств|перед|тип|сохран|информац|разрешен|дубли|действ|имени|изменен|добавл|xml|json/i.test(w)).slice(0,50));
+   log('detail8',{objects:raw.match(/(?:РегистрСведений|Справочник|ОбщийМодуль)\.[а-яА-ЯёЁa-zA-Z0-9_]+/g)?.slice(0,10),alias:/КАК\s+ДополнительныеСведенияПартнеры/i.test(raw),query:raw.match(/(?:ИЗ|СОЕДИНЕНИЕ)\s+РегистрСведений\.[а-яА-ЯёЁa-zA-Z0-9_]+/gi)?.slice(0,3)});
+   log('cause8',safe.split(/[^а-яА-ЯёЁa-zA-Z]+/).filter(w=>/выполн|прочита|выбра|получи|регистр|дополн|удален|измен|записа|сведен|справоч|выгруз|ошиб|провер|запис|создан|обработ|объект|доступ|прав|заполн|указа|пуст|отказ|значен|менедж|дат|групп|поле|телефон|партнер|расшир|контакт|наимен|вид|формат|данн|свойств|валид|недостат|невер|пользоват|обязат|регистрац|контраген|операци|код|определ|чтени|сериализ|строк|област|уникал|требует|запрещ|роли|категор|исключен|событ|недопуст|метод|конфликт|ссылк|обмен|параметр|модул|приведен|отсутств|перед|тип|сохран|информац|разрешен|дубли|действ|имени|изменен|добавл|xml|json/i.test(w)).slice(0,50));
    log('denied',{set,http:res.status,reasons:['прав','доступ','заполн','значени','формат','контакт','дубл','телефон','реквизит','запис','поле','менеджер','обработчик','ИНН'].filter(k=>raw.toLowerCase().includes(k.toLowerCase()))});
    throw Error('HTTP'+res.status);
  }
@@ -105,10 +107,10 @@ async function post(set,body){
  return r.Ref_Key||r.d?.Ref_Key;
 }
 async function run(db){
- if(process.env.UT_PILOT_INPUT!=='retry7')return;
+ if(process.env.UT_PILOT_INPUT!=='retry8')return;
  const {rows:[{phone,name}={}]}=await db.query("SELECT phone,name FROM users WHERE id=135 AND source='ut-pilot' AND NOT is_admin");
  if(!/^\+7\d{10}$/.test(phone)||!/^\p{L}+ \p{L}+$/u.test(name))return;
- if(!(await db.query("INSERT INTO settings(key,value) VALUES ('ut_pilot_scan_7','started') ON CONFLICT DO NOTHING")).rowCount)return;
+ if(!(await db.query("INSERT INTO settings(key,value) VALUES ('ut_pilot_scan_8','started') ON CONFLICT DO NOTHING")).rowCount)return;
  try{await prepare(db,name,phone);log('scan','done')}catch(e){log('scan',/^(HTTP\d+|schema|count\d+|duplicate|size|target|type|limit|verify)$/.test(e.message)?e.message:'failed')}
 }
 module.exports={run};

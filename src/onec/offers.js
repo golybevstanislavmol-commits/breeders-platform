@@ -64,7 +64,12 @@ function parseFilter(s,known) {
     if(type==='СегментыПартнеров')partners.push(id);
   }
   const refs=[...new Set([...direct,...keys.filter(k=>known.has(k))])];
-  const simple=operations.length===1 && operations[0]==='InList' && !/NotIn|>false<\/[^>]*use>|<[^>]*use>0<|>Not<|Исключить/i.test(s);
+  const blocks=[...s.matchAll(/<dcsset:filter\b[^>]*>([\s\S]*?)<\/dcsset:filter>/g)].map(m=>m[1]);
+  const simple=(blocks.length?blocks:[s]).every(b=>{
+    const ops=b.match(/\b(InListByHierarchy|InList)\b/g)||[];
+    return ops.length===1 && !/NotIn|<(?:\w+:)?use>(false|0)<|>Not<|Исключить/i.test(b) &&
+      refs.every(id=>b.toLowerCase().includes(id)) && (b.match(/<dcsset:comparisonType>/g)||[]).length<=1;
+  });
   return {refs,partners,segments,operations,simple,typed:direct.length,keys:keys.length};
 }
 const date=v=>/^20\d\d-\d\d-\d\d/.test(v)?v.slice(0,10):'';
@@ -84,7 +89,10 @@ async function collect(db,meta,items,read,condition,log) {
       if(!s)continue;
       const parsed=parseFilter(s,known);
       filters.set(row.Ref_Key,parsed);
-      if(klatz(list.find(r=>r.Ref_Key===row.Ref_Key)?.Description)){
+      if(parsed.refs.some(id=>known.has(id))){
+        log('filterParts',[...s.matchAll(/<dcsset:filter\b[^>]*>([\s\S]*?)<\/dcsset:filter>/g)].map(m=>({
+          disabled:/<[^>]*use>(false|0)</.test(m[1]),ops:m[1].match(/\b(InListByHierarchy|InList|Equal|NotEqual|NotInList)\b/g),
+          refs:new Set(m[1].match(uuid)||[]).size,items:[...known.keys()].filter(id=>m[1].toLowerCase().includes(id)).length})));
         const tags=[...new Set([...s.matchAll(/<([a-zA-Z0-9:]+)[ >]/g)].map(m=>m[1]))].slice(0,30);
         log('selection',{tags,ops:parsed.operations,keys:parsed.keys,typed:parsed.typed,refs:parsed.refs.length,
           disabled:/<[^>]*use>(false|0)</.test(s),simple:parsed.simple,sku:parsed.refs.map(id=>known.get(id)?.Артикул).filter(a=>/^\d{1,10}$/.test(a))});
@@ -120,11 +128,29 @@ async function collect(db,meta,items,read,condition,log) {
     const audience=titles(buyers,[...(f?.partners||[]),...linked.map(c=>c.СегментПартнеров_Key)]);
     return {name:r.Description,brand:klatz(r.Description)||products.some(p=>p.brand),mode:r.СпособПредоставления,
       rate:r.ЗначениеСкидкиНаценки,conditions:linked.map(c=>c.Description),segments,audience,products,
-      simple:f?.simple&&f.typed===products.length,filtered:r.УстановленДополнительныйОтбор};
+      simple:f?.simple&&f.typed>=products.length&&products.every(p=>p.name&&!p.folder),filtered:r.УстановленДополнительныйОтбор};
   }).sort((a,b)=>Number(b.brand)-Number(a.brand)||a.name.localeCompare(b.name,'ru'));
   const campaigns=events.map(e=>({name:e.Description,from:date(e.ДатаНачала),until:date(e.ДатаОкончания),
     planFrom:date(e.ПлановаяДатаНачала),planUntil:date(e.ПлановаяДатаОкончания),closed:e.Завершено,
     segments:titles(groups,[e.СегментНоменклатуры_Key]),audience:titles(buyers,[e.СегментПартнеров_Key])}));
+  // Для акции по цене проверяем ссылку в самом регистре, не сопоставляем по совпадению дат.
+  const priced=[];
+  try {
+    const ids=[...known.keys()];
+    for(let i=0;i<ids.length;i+=10){
+      const batch=ids.slice(i,i+10);
+      const rows=await read('InformationRegister_ЦеныНоменклатуры25_RecordType',
+        ['Номенклатура_Key','МаркетинговоеМероприятие_Key','Period','Active'],condition(batch),2000);
+      if(rows.length>=2000||rows.some(r=>!batch.includes(r.Номенклатура_Key)))throw Error('limit');
+      priced.push(...rows);
+    }
+    const linked=priced.filter(r=>filled(r.МаркетинговоеМероприятие_Key));
+    for(const [i,e] of events.entries()){
+      const keys=new Set(linked.filter(r=>r.МаркетинговоеМероприятие_Key===e.Ref_Key).map(r=>r.Номенклатура_Key));
+      campaigns[i].items=[...keys].map(id=>known.get(id).Артикул||known.get(id).Description);
+    }
+    log('eventLinks',{checked:priced.length,linked:linked.length,events:campaigns.map(c=>({from:c.from,until:c.until,planFrom:c.planFrom,planUntil:c.planUntil,closed:c.closed,skus:c.items.length,segments:c.segments.length,audience:c.audience.length})).slice(0,4)});
+  }catch(e){ log('eventLinks',/^HTTP\d+$/.test(e.message)?e.message:'incomplete'); }
   const report={at:new Date(),rules,campaigns};
   await db.query("INSERT INTO settings (key,value) VALUES ('onec_offers',$1) ON CONFLICT (key) DO UPDATE SET value=excluded.value,updated_at=now()",[JSON.stringify(report)]);
   log('offers',{rules:rules.length,parsed:filters.size,extra:missing.length,found:names.size-known.size,

@@ -470,7 +470,7 @@ function offers(counts,report,query) {
     </details>`)}
     ${scope?'':html`<h2>Маркетинговые мероприятия · ${report.campaigns.length}</h2>
       <p class="muted">У мероприятий отдельные сроки. Привязка к правилам скидок не подтверждена.</p>
-      ${report.campaigns.map(c=>html`<p><b>${c.name}</b>${c.closed?' · Завершено':''}<br>План · ${range(c.planFrom,c.planUntil)}<br>Факт · ${range(c.from,c.until)}</p>${labels(c)}`)}`}
+      ${report.campaigns.map(c=>html`<p><b>${c.name}</b>${c.closed?' · Завершено':''}<br>План · ${range(c.planFrom,c.planUntil)}<br>Факт · ${range(c.from,c.until)}</p>${labels(c)}${c.items?html`<p>Связь через цены KLATZ · ${c.items.join(', ')||'не найдена'}</p>`:''}`)}`}
   </section>`;
 }
 

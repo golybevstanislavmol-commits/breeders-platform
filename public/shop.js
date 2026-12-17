@@ -121,7 +121,10 @@
     var card = b.closest('.pcard');
     card.querySelectorAll('.var').forEach(function (x) { x.classList.toggle('on', x === b); x.setAttribute('aria-pressed', x === b); });
     card.querySelectorAll('.var-pane').forEach(function (p) { p.hidden = p.dataset.vid !== b.dataset.vid; });
-    card.querySelectorAll('a.pcard-name').forEach(function (a) { a.href = b.dataset.href; a.textContent = b.dataset.title; });
+    var link = card.querySelector('a.pcard-name');
+    link.href = b.dataset.href;
+    link.querySelector('.tile-brand').textContent = b.dataset.brand;
+    link.querySelector('.tile-name').textContent = b.dataset.name;
     var photos = card.querySelector('.var-pane:not([hidden]) .pack-photos');
     card.querySelector('.tile-photos').replaceWith(photos.content.cloneNode(true));
   });
@@ -292,12 +295,31 @@
     var strip = e.target;
     if (!strip.classList || !strip.classList.contains('photo-strip') || !strip.clientWidth) return;
     var n = strip.parentElement.querySelector('.photo-next span');
-    if (n) n.textContent = 1 + Math.round(strip.scrollLeft / strip.clientWidth);
+    if (!n) return;
+    var index = Math.round(strip.scrollLeft / strip.clientWidth);
+    if (+n.textContent === index + 1) return;
+    n.textContent = index + 1;
+    var rail = strip.parentElement.querySelector('.tile-thumbs');
+    Array.from(rail.children).forEach(function (thumb, i) {
+      thumb.setAttribute('aria-pressed', String(i === index));
+    });
+    var active = rail.children[index];
+    if (active && rail.clientHeight) {
+      var top = active.offsetTop, end = top + active.offsetHeight;
+      if (top < rail.scrollTop) rail.scrollTop = top;
+      else if (end > rail.scrollTop + rail.clientHeight) rail.scrollTop = end - rail.clientHeight;
+    }
   }, true);
   document.addEventListener('click', function (e) {
+    var thumb = e.target.closest('.tile-thumbs button');
+    if (thumb) {
+      var photos = thumb.closest('.tile-photos').querySelector('.photo-strip');
+      photos.scrollLeft = Array.from(thumb.parentElement.children).indexOf(thumb) * photos.clientWidth;
+      return;
+    }
     var next = e.target.closest('.photo-next');
     if (!next) return;
-    var strip = next.previousElementSibling;
+    var strip = next.parentElement.querySelector('.photo-strip');
     var index = (Math.round(strip.scrollLeft / strip.clientWidth) + 1) % strip.children.length;
     strip.scrollLeft = index * strip.clientWidth;
   });
@@ -309,7 +331,7 @@
       sizeButton.textContent = large ? 'По два в ряд' : 'Крупные фото';
     }
     sizeButton.hidden = false;
-    try { setSize(localStorage.getItem('largePhotos') === '1'); } catch (_) {}
+    try { setSize(localStorage.getItem('largePhotos') !== '0'); } catch (_) { setSize(true); }
     sizeButton.addEventListener('click', function () {
       var large = !$('pgrid').classList.contains('large-photos');
       setSize(large);

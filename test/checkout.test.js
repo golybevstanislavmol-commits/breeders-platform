@@ -55,7 +55,7 @@ test('Оформление на изолированной базе PostgreSQL',
     const group=(await one("SELECT id FROM archive_groups ORDER BY id LIMIT 1")).id;
     const c=(await one("SELECT id FROM archive_contacts ORDER BY id LIMIT 1")).id;
     const order=(await one("SELECT id FROM archive_orders ORDER BY id LIMIT 1")).id;
-    for(const url of [root,root+'/group/'+group,root+'/contact/'+c,root+'/order/'+order]){
+    for(const url of [root,root+'/value',root+'/group/'+group,root+'/contact/'+c,root+'/order/'+order]){
       assert.equal((await guest(url)).status,403);
       assert.equal((await buyer(url)).status,403);
       assert.equal((await buyer(url,{})).status,403);

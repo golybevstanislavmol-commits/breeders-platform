@@ -507,14 +507,17 @@ test('Города в подписях складов и пунктов само
  assert.equal(label('ул. Варшавка, 1'),'ул. Варшавка, 1');
 });
 
-test('Покупатель видит свободные остатки по трём складам для каждой фасовки',()=>{
+test('Остатки по складам видны только на странице товара',()=>{
  const {cardsHtml}=require('../src/shopViews');
  const p={id:1,brand:'A',name:'B',stock:9,price:50,store_stock:{Варшавка:4,СПБ:5,Выставка:123}};
  const second={...p,id:2,store_stock:{Краснодар:7}};
  const render=item=>String(cardsHtml([item],new Map()));
- const card=render(p);
+ const detail=item=>String(require('../src/shopViews').productPage({p:item,facets:{},related:[],cart:new Map()}));
+ assert.doesNotMatch(render(p),/store-stock/);
+ assert.doesNotMatch(render({...p,variants:[p,second]}),/store-stock/);
+ const card=detail(p);
  assert.match(card,/Москва.*4 шт.*Краснодар.*Нет.*Санкт-Петербург.*5 шт./s);
  assert.doesNotMatch(card,/Варшавка|Выставка|123 шт./);
- assert.match(render({...p,variants:[p,second]}),/5 шт.*Краснодар.*7 шт./s);
- assert.doesNotMatch(render({...p,store_stock:null}),/store-stock/);
+ assert.match(detail(second),/Краснодар.*7 шт./s);
+ assert.doesNotMatch(detail({...p,store_stock:null}),/store-stock/);
 });

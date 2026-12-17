@@ -18,10 +18,11 @@ async function view(pool,req){
  const {rows:[row]}=await pool.query('SELECT summary,built FROM analytics_daily ORDER BY day DESC LIMIT 1');
  if(!row)return html`<h1>Аналитика</h1><p>Первый отчёт ещё не готов. Обновите страницу через несколько минут.</p>`;
  const {today,sources,clients}=row.summary;
- if(!sources.all)return html`<h1>Аналитика</h1><p>Обновляем сводный отчёт. Обновите страницу через минуту.</p>`;
+ if(!row.summary.history)return html`<h1>Аналитика</h1><p>Обновляем сводный отчёт. Обновите страницу через минуту.</p>`;
  const state=(await pool.query("SELECT value FROM settings WHERE key='analytics_state'")).rows[0]?.value;
  const q=req.query,tab=Object.hasOwn(tabs,q.tab)?q.tab:'overview';
  const span=[30,90,180,365].includes(+q.days)?+q.days:30;
+ const product=tab==="products"&&Object.hasOwn(row.summary.history,q.item)?row.summary.history[q.item]:null;
  const url=opts=>base+'?'+new URLSearchParams({tab,days:span,...opts});
  const nav=(o,v,f)=>html`<div class="filters">${Object.entries(o).map(([key,title])=>html`<a class="${key===v?'on':''}" href="${url(f(key))}">${title}</a>`)}</div>`;
  const window=sources.all.windows[span],{current:m,previous:b,brands}=window;
@@ -33,7 +34,7 @@ async function view(pool,req){
  ${state==='running'?html`<p>Идёт сверка с 1С. Показан предыдущий расчёт.</p>`:state==='failed'||today<day(Date.now()-21600000)?html`<p class="minus">Данные требуют обновления. Показан последний сохранённый расчёт. Повтор автоматический.</p>`:''}
  ${nav(tabs,tab,tab=>({tab}))}
  ${windowed?html`
- ${nav({30:'30 дней',90:'90 дней',180:'180 дней',365:'Год'},String(span),days=>({days}))}
+ ${nav({30:'30 дней',90:'90 дней',180:'180 дней',365:'Год'},String(span),days=>({days,...(product?{item:product.id}:{})}))}
  <p class="muted">${date(today-span+1)} — ${date(today)} · сравнение с предыдущими ${span} днями. Последний заказ · ${date(sources.all.last)}</p>`:''}`;
  let body;
  if(tab==='overview'){
@@ -46,7 +47,7 @@ async function view(pool,req){
     ${kpi('Покупатели',m.buyers,delta(m.buyers,b.buyers))}</div>
     <p class="muted">Без однозначного покупателя · ${m.unknown} заказов. Без веса · ${m.missing} строк кормов.</p>
     ${chart(window,metric,url)}
-    <section class="panel"><h2>Что покупают</h2>${window.products.filter(p=>p.count).slice(0,5).map(p=>strip(p.title,p.rub,window.products[0].rub,money(p.rub)))}
+    <section class="panel"><h2>Что покупают</h2>${window.products.filter(p=>p.count).slice(0,5).map(p=>strip(html`<a href="${url({tab:"products",item:p.id})}">${p.title} →</a>`,p.rub,window.products[0].rub,money(p.rub)))}
     <a href="${url({tab:'products'})}">Все товары и повторные покупки →</a></section>
     <section class="panel"><h2>Лидеры периода</h2>${brands.filter(x=>x.rub).slice(0,5).map(x=>strip(x.name,x.rub,brands[0].rub,money(x.rub)))}
     <a href="${url({tab:'brands'})}">Все бренды →</a></section>
@@ -54,7 +55,7 @@ async function view(pool,req){
     ${Object.entries(states).map(([s,title])=>html`<a class="an-line" href="${url({tab:'clients',state:s})}">${strip(title,clients.filter(c=>c.state===s).length,clients.length,clients.filter(c=>c.state===s).length)}</a>`)}
     <p><a href="${url({tab:'lost'})}">Долгий перерыв · ${money(total(lost,c=>c.rub))} за 30 дней до паузы →</a></p></section>`;
  }else if(tab==='products'){
-   body=productView(window,q,url,span);
+   body=product?await require('./productInsights').detail(pool,product,clients,today,span,q,url,row.summary.history):productView(window,q,url,span,row.summary.history);
  }else if(tab==='brands'){
    body=html`<section class="panel"><h2>Бренды и линейки</h2>
    <details><summary>Смена основной марки корма</summary><p>Сравниваем марки с наибольшим весом покупок за каждый из двух периодов. Показаны десять самых частых переходов.</p>
@@ -203,12 +204,14 @@ function chart(w,metric,url){
  <details><summary>По интервалам · ${metrics[metric]}</summary>
  ${w.trend.map(t=>html`<div class="an-line"><div><span>${date(t.start).slice(0,5)} – ${date(t.end).slice(0,5)}</span><b>${fmt(t[metric])} / ${fmt(t.before[metric])}</b></div></div>`)}</details>`:empty}</section>`;
 }
-function productView(w,q,url,span){
+function productView(w,q,url,span,history){
  const sorters={...metrics,qty:'Количество',repeat:'Повторные покупки',drop:'Падение суммы'};
  const sort=Object.hasOwn(sorters,q.sort)?q.sort:'rub';
  const term=String(q.term||'').trim().slice(0,100);
  const value=p=>sort==='drop'?p.before-p.rub:p[sort];
- const rows=w.products.filter(p=>(sort==='drop'?value(p)>0:p.count)&&
+ const known=new Set(w.products.map(p=>p.id));
+ const past=term?Object.values(history).filter(p=>!known.has(p.id)).map(p=>({...p,count:0,qty:0,rub:0,kg:0,before:0,buyers:0,repeat:0,kept:0,prior:0})):[];
+ const rows=[...w.products,...past].filter(p=>(sort==='drop'?value(p)>0:p.count||term)&&
    [p.title,p.sku,p.brand].some(x=>String(x||'').toLowerCase().includes(term.toLowerCase()))).sort((a,b)=>value(b)-value(a));
  const pages=Math.max(1,Math.ceil(rows.length/20)),page=Math.min(pages,Math.max(1,parseInt(q.page,10)||1));
  const link=page=>url({term,sort,page});
@@ -221,7 +224,7 @@ function productView(w,q,url,span){
  <small>Повторно — покупали в разные дни выбранного периода. Учитываем только определённых покупателей. Количество указано в единицах заказа. Сумма распределена по стоимости строк. ${sort==='drop'?'Полоса показывает снижение в рублях относительно прошлого периода.':''}</small>
  ${rows.length?rows.slice((page-1)*20,page*20).map((p,i)=>html`<article class="an-row">
  <small>№ ${(page-1)*20+i+1} · ${p.brand}${p.sku?' · арт. '+p.sku:''}</small>
- ${strip(p.title,value(p),value(rows[0]),fmt(value(p)))}
+ ${strip(html`<a href="${url({item:p.id,term,sort,page})}">${p.title} →</a>`,value(p),value(rows[0]),fmt(value(p)))}
  <div>${money(p.rub)} · ранее ${money(p.before)} · ${delta(p.rub,p.before)}</div>
  <div>Заказов ${p.count} · Количество ${fmtNum(p.qty)}${p.kg?' · '+kg(p.kg):''}</div>
  <small>Покупателей ${p.buyers} · повторно ${p.repeat} · из прошлого периода вернулись ${p.kept} из ${p.prior}</small></article>`):empty}

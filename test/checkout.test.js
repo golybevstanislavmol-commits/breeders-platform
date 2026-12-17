@@ -125,6 +125,15 @@ test('Оформление на изолированной базе PostgreSQL',
        assert.equal(page.status,200,tab);
        assert.match(page.html,/Источники и методика/);
     }
+    const catalog=await manager(root+'?tab=products');
+    const link=catalog.html.match(/item=([a-f0-9]{24})/);
+    assert.ok(link);
+    const detail=root+'?tab=products&item='+link[1];
+    assert.equal((await guest(detail)).status,403);
+    const chart=await manager(detail+'&m=count');
+    assert.match(chart.html,/Спрос на товар/);
+    assert.match(chart.html,/Перестали брать/);
+    assert.match((await manager(detail+'&from='+chart.html.match(/from=(\d+)/)[1])).html,/Сбросить даты/);
     const uid=(await one('SELECT id FROM users WHERE is_admin LIMIT 1')).id;
     const client={key:'u'+uid,age:30,count:4,life:500,rub:150,kg:1,last:20400,state:'due',brands:[],avg:125};
     await db.query("UPDATE analytics_daily SET summary=jsonb_set(summary,'{clients}',$1::jsonb)",[JSON.stringify([client])]);

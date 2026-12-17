@@ -4,6 +4,31 @@ const segment='Catalog_СегментыПартнеров', child=segment+'_Па
 const order='Document_ЗаказКлиента';
 const retail=/розничн[а-яё]*\s+(?:клиент|покупател)|(?:клиент|покупател)[а-яё]*\s+розничн/i;
 const hasPhone=value=>/(?:^|\D)(?:\+?7|8)?[\s(.-]*9\d{2}[\s).-]*\d{3}[\s.-]*\d{2}[\s.-]*\d{2}(?!\d)/.test(text(value));
+function overlap(rows){
+  const freq=new Map(), notes={same:0,conflict:0,oneField:0,multiple:0,missing:0,breeder:0,club:0,markedWithOne:0};
+  const numbers=s=>new Set([...text(s).matchAll(/(?<!\d)(?:(?:\+?7|8)[\s(.-]*)?9\d{2}[\s).-]*\d{3}[\s.-]*\d{2}[\s.-]*\d{2}(?!\d)/g)]
+    .map(m=>m[0].replace(/\D/g,'').slice(-10)));
+  for(const r of rows){
+    const c=numbers(r.Комментарий),d=numbers([r.АдресДоставки,r.ДополнительнаяИнформацияПоДоставке].join('\n'));
+    const union=new Set([...c,...d]);
+    const note=[r.Комментарий,r.ДополнительнаяИнформацияПоДоставке,r.ДополнительнаяИнформация].join(' ');
+    const marker=/заводчик|питомник|бридер|breeder|kennel/i.test(note);
+    if(marker)notes.breeder++;
+    if(/лига\s*лап|ligalap|клуб\s+завод/i.test(note))notes.club++;
+    if(!union.size)notes.missing++;
+    else if(union.size>1){
+      if(c.size===1&&d.size===1)notes.conflict++;
+      else notes.multiple++;
+    }else{
+      if(marker)notes.markedWithOne++;
+      if(c.size&&d.size)notes.same++;
+      else notes.oneField++;
+      const [n]=union;
+      freq.set(n,(freq.get(n)||0)+1);
+    }
+  }
+  return {...notes,distinct:freq.size,most:Math.max(0,...freq.values())};
+}
 function stats(rows){
   const count=fn=>rows.filter(fn).length;
   const unique=f=>new Set(rows.map(r=>r[f]).filter(filled)).size;
@@ -51,9 +76,9 @@ async function inspect(meta,read,condition,log){
   const clauses=found.map((set,j)=>set.size?condition([...set].slice(0,8),who[j]):'').filter(Boolean);
   if(!clauses.length)return;
   const cols=['Ref_Key',...who,'Соглашение_Key','КартаЛояльности_Key','НомерПоДаннымКлиента','КонтактноеЛицо_Key',
-    'Комментарий','АдресДоставки','ДополнительнаяИнформацияПоДоставке','ДополнительныеРеквизиты',
+    'ДополнительнаяИнформация','Комментарий','АдресДоставки','ДополнительнаяИнформацияПоДоставке','ДополнительныеРеквизиты',
     ...candidates.filter(f=>/телефон|получател/i.test(f)&&!/_Type$/.test(f))];
   const orders=await query(order,[...new Set(cols)],filter+' and ('+clauses.join(' or ')+')',500,'Date desc');
-  if(orders?.every(r=>who.some((k,i)=>found[i].has(r[k]))))log('retail',stats(orders));
+  if(orders?.every(r=>who.some((k,i)=>found[i].has(r[k]))))log('retail',{...stats(orders),...overlap(orders)});
 }
-module.exports={inspect,stats};
+module.exports={inspect,stats,overlap};

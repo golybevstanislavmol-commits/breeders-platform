@@ -291,3 +291,19 @@ test('Сверка комментария и доставки нормализу
   assert.equal(r.missing,1);
   assert.doesNotMatch(JSON.stringify(r),/900/);
 });
+
+test('История розницы — дедупликация по всем годам и контроль полного набора',async()=>{
+  const {scan}=require('../src/onec/retail');
+  const rows=['+7 900 000 00 01','8(900)000-00-01','89000000002, 89000000003',''].map((Комментарий,i)=>({
+    Комментарий,Date:(2020+i)+'-01-02T00:00:00',Ref_Key:String(i),Posted:i!==2,DeletionMark:false}));
+  const read=async(n,f,q,t,sort,skip)=>rows.slice(skip,skip+2);
+  const data=await scan(read,'',()=>true,()=>{});
+  assert.equal(data.checked,4);
+  assert.equal(data.all.unique,3);
+  assert.equal(data.all.uniqueSingle,1);
+  assert.equal(data.all.first,'2020-01-02');
+  assert.equal(data.posted.total,3);
+  assert.equal(data.posted.unique,1);
+  assert.doesNotMatch(JSON.stringify(data),/900/);
+  await assert.rejects(scan(async(...args)=>args[1].length===1?[]:read(...args),'',()=>true,()=>{}),/changed/);
+});

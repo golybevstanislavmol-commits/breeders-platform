@@ -139,6 +139,21 @@ function queryWithout(f, key, value) {
 const cardsHtml = (list, cart, earn) => html`${list.map(p => card(p, cart, earn))}`;
 const moreButton = (more) => html`<div class="more-wrap"><a class="btn ghost more-btn" href="${more.href}" data-more>Показать ещё <span class="muted">· осталось ${more.left}</span></a></div>`;
 
+function searchForm(query = '') {
+  return html`
+    <form class="search" method="get" action="/app/shop" role="search">
+      <input type="search" name="q" value="${query}" placeholder="Поиск: корм для щенков, говядина, 15 кг, артикул…" aria-label="Поиск по товарам"
+        autocomplete="off" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="sugg">
+      <div class="sugg" id="sugg" role="listbox" aria-label="Подсказки" hidden></div>
+      <input type="hidden" name="s" value="1">
+      <button class="btn-cta-s">Найти</button>
+    </form>`;
+}
+
+function withSearch(body) {
+  return html`<div class="shop-head">${searchForm()}</div>${body}`;
+}
+
 function shopPage({ list, total = list.length, more = null, facets, f, cart, earn, filters = filterConfig(), stops = [] }) {
   const chips = [
     ...(f.q ? [['q', f.q, `«${f.q}»`]] : []),
@@ -150,13 +165,7 @@ function shopPage({ list, total = list.length, more = null, facets, f, cart, ear
   return html`
   <div class="shop-head">
     <h1 class="h1">Магазин</h1>
-    <form class="search" method="get" action="/app/shop" role="search">
-      <input type="search" name="q" value="${f.qs || f.q}" placeholder="Поиск: корм для щенков, говядина, 15 кг, артикул…" aria-label="Поиск по товарам"
-        autocomplete="off" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="sugg">
-      <div class="sugg" id="sugg" role="listbox" aria-label="Подсказки" hidden></div>
-      <input type="hidden" name="s" value="1">
-      <button class="btn-cta-s">Найти</button>
-    </form>
+    ${searchForm(f.qs || f.q)}
   </div>
   <div class="shop">
     <aside class="sfilters" id="sfilters" aria-label="Фильтры">
@@ -264,4 +273,4 @@ function notFound() {
   return html`<div class="empty"><b>Товар не найден</b><p>Возможно, его сняли с продажи.</p><a href="/app/shop" class="btn-cta-s">В магазин</a></div>`;
 }
 
-module.exports = { shopPage, productPage, notFound, queryWithout, cardsHtml, moreButton, pic, title, productUrl, buy };
+module.exports = { shopPage, withSearch, productPage, notFound, queryWithout, cardsHtml, moreButton, pic, title, productUrl, buy };

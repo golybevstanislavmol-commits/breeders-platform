@@ -207,6 +207,17 @@ test('Оформление на изолированной базе PostgreSQL',
 
   await adjust(800);
   await add();
+  async function checkSearch(url, status=200) {
+    const page = await buyer(url);
+    assert.equal(page.status,status,url);
+    assert.equal((page.html.match(/role="search"/g)||[]).length,1,url);
+    assert.match(page.html,/<form class="search" method="get" action="\/app\/shop"/);
+    assert.equal((page.html.match(/id="sugg"/g)||[]).length,1,url);
+  }
+  await t.test('Поиск товаров с подсказками на страницах магазина', async () => {
+    for(const url of ['/app/shop','/app/product/'+product.id,'/app/cart','/app/checkout','/app/orders','/app/reviews']) await checkSearch(url);
+    await checkSearch('/app/product/999999999',404);
+  });
   const first = await key();
   await t.test('Пять отправок одной формы, одно списание в пределах 50%', async () => {
     const responses = await Promise.all(Array.from({ length: 5 }, () =>
@@ -215,7 +226,7 @@ test('Оформление на изолированной базе PostgreSQL',
     assert.deepEqual((await db.query('SELECT total, points_used FROM orders')).rows, [{ total: 1000, points_used: 500 }]);
     assert.equal(await balance(), 300);
     assert.equal((await other('/app/orders/1')).status, 404);
-    assert.equal((await buyer('/app/orders/1')).status, 200);
+    await checkSearch('/app/orders/1');
     const exchange='/admin/onec/orders';
     assert.equal((await guest(exchange)).status,403);
     assert.equal((await buyer(exchange+'/1')).status,403);

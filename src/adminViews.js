@@ -4,7 +4,7 @@ const { REASON_LABELS, TURNOVER_MONTHS, fmtPct, RULES } = require('./points');
 
 const tabs = (active, counts) => html`<div class="tabs">
   ${[['orders', 'Заказы', counts.orders], ['reviews', 'Отзывы', counts.reviews], ['litters', 'Помёты', counts.litters],
-     ['users', 'Пользователи'], ['loyalty', 'Лояльность'], ['products', 'Каталог'], ['export', 'Выгрузка']]
+     ['users', 'Пользователи'], ['loyalty', 'Лояльность'], ['products', 'Каталог'], ['export', 'Выгрузка'], ['onec', '1С']]
     .map(([k, l, c]) => html`<a href="/admin/${k}" class="${k === active ? 'on' : ''}">${l}${c ? html` <span class="cnt">${c}</span>` : ''}</a>`)}
 </div>`;
 
@@ -12,6 +12,26 @@ const statusFilter = (base, labels, current) => html`<p class="filters">
   <a href="${base}" class="${!current ? 'on' : ''}">Все</a>
   ${Object.entries(labels).map(([k, l]) => html`<a href="${base}?status=${k}" class="${current === k ? 'on' : ''}">${l}</a>`)}
 </p>`;
+
+function onec(counts, report) {
+  const missing = ['ONEC_ODATA_URL', 'ONEC_USER', 'ONEC_PASSWORD'].filter(k => !process.env[k]);
+  return html`${tabs('onec', counts)}<h1>Подключение к 1С</h1>
+    <section class="panel">
+      <h2>Проверка OData</h2>
+      <p>Проверка запрашивает только список объектов и их полей. Обмен остатками и заказами выключен.</p>
+      ${missing.length ? html`<p>Добавьте в Railway в сервис web переменные ${missing.join(', ')}.</p>` :
+        html`<form method="post" action="/admin/onec/check"><button class="btn">Проверить подключение</button>
+          <button type="submit" class="btn small ghost" name="download" value="1">Скачать схему JSON</button></form>`}
+      ${!report ? '' : !report.ok ? html`<p role="alert">${report.error}</p>` : html`
+        <p>Описание получено. Всего наборов данных — ${report.count}. По названию подходят — ${report.objects.length}.</p>
+        <p class="muted">Наличие объекта в описании не подтверждает права на изменение данных.</p>
+        <div style="overflow-wrap:anywhere">
+          ${report.objects.map(o => html`<details><summary>${o.name}</summary><p>${o.fields.join(', ')}</p>
+            ${o.tables.map(t => html`<p><b>${t.name}</b> — ${t.fields.join(', ')}</p>`)}</details>`)}
+          ${report.functions.map(f => html`<p>${f}</p>`)}
+        </div>`}
+    </section>`;
+}
 
 function orders({ list, counts, status }) {
   return html`${tabs('orders', counts)}<div class="page-head"><h1>Заказы</h1><a href="/admin/checkout" class="btn small ghost">Доставка и оплата</a></div>${statusFilter('/admin/orders', ORDER_STATUS, status)}
@@ -356,4 +376,4 @@ function variants({ list, more = 0, q = '', groups, groupsMore = 0, groupsTotal 
   </form>` : ''}`;
 }
 
-module.exports = { orders, reviews, litters, users, user, products, exportPage, loyalty, variants, filters, searchAdmin };
+module.exports = { onec, orders, reviews, litters, users, user, products, exportPage, loyalty, variants, filters, searchAdmin };

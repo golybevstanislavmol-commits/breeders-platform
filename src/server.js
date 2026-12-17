@@ -18,6 +18,7 @@ const FEED = require('./feed');
 const SEARCH = require('./search');
 const { notifyManagers } = require('./notify');
 const TGA = require('./tgapp');
+const ONEC = require('./onec/metadata');
 
 const app = express();
 const PROD = process.env.NODE_ENV === 'production';
@@ -714,6 +715,18 @@ async function counts() {
 const adminPage = (req, res, title, body) => page(req, res, title, raw(String(V.tgCard(req.user, { compact: true })) + String(body)), { wide: true });
 
 app.get('/admin', admin, (req, res) => res.redirect('/admin/orders'));
+
+// Только ручная проверка метаданных. Адрес и авторизация берутся с сервера.
+app.get('/admin/onec', admin, wrap(async (req, res) => {
+  adminPage(req, res, '1С', A.onec(await counts()));
+}));
+app.post('/admin/onec/check', admin, wrap(async (req, res) => {
+  const report = await ONEC.inspect();
+  if (report.ok && req.body.download === '1') {
+    return res.attachment('onec-schema.json').json(report);
+  }
+  adminPage(req, res, '1С', A.onec(await counts(), report));
+}));
 
 app.get('/admin/orders', admin, wrap(async (req, res) => {
   const status = V.ORDER_STATUS[req.query.status] ? req.query.status : null;

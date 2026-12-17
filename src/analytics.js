@@ -1,3 +1,4 @@
+const insights=require('./productInsights');
 const archive=require('./onec/archive');
 const {source}=require('./onec/frequency');
 const {loadWeights,item}=require('./onec/value');
@@ -28,7 +29,7 @@ function products(current,previous){
    const seen=new Set();
    for(const l of o.lines){
      const id=l.id||l.title||l.name;
-     if(!rows.has(id))rows.set(id,{title:l.title||l.name,sku:l.sku,brand:l.name,rub:0,before:0,qty:0,kg:0,count:0,days:new Map(),prior:new Set()});
+     if(!rows.has(id))rows.set(id,{id:insights.idFor(l),title:l.title||l.name,sku:l.sku,brand:l.name,rub:0,before:0,qty:0,kg:0,count:0,days:new Map(),prior:new Set()});
      const p=rows.get(id);
      if(orders===previous){
        p.before+=l.rub;
@@ -131,7 +132,7 @@ function analyze(orders,today,possible=new Map()){
      next:days.length>=3&&due>=today&&due<today+30&&!uncertain?
       {rub:sum(recent,o=>o.rub)/new Set(recent.map(o=>o.day)).size,kg:volume.kg/new Set(recent.map(o=>o.day)).size}:null});
  }
- return {version:3,today,sources,clients:clients.sort((a,b)=>b.rub-a.rub)};
+ return {version:4,history:insights.history(active),today,sources,clients:clients.sort((a,b)=>b.rub-a.rub)};
 }
 async function calculate(db,today){
  const rows=await source(db);
@@ -185,7 +186,7 @@ async function tick(pool){
    const set=(k,v)=>db.query('INSERT INTO settings(key,value) VALUES($1,$2) ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=now()',[k,v]);
    if(await get('analytics_success')===target){
      const old=(await db.query("SELECT summary->>'version' AS v FROM analytics_daily ORDER BY day DESC LIMIT 1")).rows[0];
-     if(old?.v!=='3'){
+     if(old?.v!=='4'){
        const report=await refresh(db,today);
        console.log('analytics-daily upgraded',report.clients.length);
      }

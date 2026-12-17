@@ -439,3 +439,16 @@ test('Сводка снимает только одну копию, сохран
  assert.equal(r.clients[0].life,300);
  assert.equal(r.sources.all.windows[30].products[0].count,3);
 });
+
+test('Карточка товара: история, пауза, другие покупки и границы графика',()=>{
+ const {analyze}=require('../src/analytics'),{insights}=require('../src/productInsights');
+ const order=(key,day,id='P')=>({key,day,src:'retail',rub:300,kg:3,missing:0,lines:[{id,name:id,kg:3,qty:2,rub:300}]});
+ const r=analyze([order('a',1),order('a',16),order('a',31),order('a',119,'Q'),order('b',92),order('b',92),order(null,121)],121);
+ const p=r.history[r.sources.all.windows[30].products.find(p=>p.title==='P').id];
+ const x=insights(p,r.clients,121,30);
+ assert.deepEqual(x.people.map(c=>[c.state,c.cycle,c.monthly,c.formerKg]),[['other',15,0,3],['once',null,6,2]]);
+ assert.equal(x.buckets[0].buyers,1);
+ assert.equal(x.buckets.at(-1).count,1);
+ assert.equal(x.unknown,1);
+ assert.equal(x.current.kg,9);
+});

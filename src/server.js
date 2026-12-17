@@ -1261,9 +1261,6 @@ async function ensureAdmin() {
   utOrders.start(pool,inTx);
   simulator.run(pool).catch(()=>console.error('ut-simulator2 unavailable'));
   FEED.startFeedSchedule();
-  pool.query("SELECT external_id,variant_group,active AND price>0 AS visible FROM products WHERE external_id ~ '^[0-9]+$' ORDER BY id").then(({rows})=>{
-   for(let i=0;i<rows.length;i+=75)console.log('packs612',i,rows.slice(i,i+75).map(r=>r.external_id+':'+(r.variant_group||0)+':'+Number(r.visible)).join(','));
-  }).catch(()=>console.log('packs612 failed'));
   require('./analytics').start(pool);
   require('./onec/archive').startup(pool).catch(() => console.error('archive-import unavailable'));
   require('./onec/frequency').run(pool).catch(() => console.error('archive-frequency-v1 unavailable'));

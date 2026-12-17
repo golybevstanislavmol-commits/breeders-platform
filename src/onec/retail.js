@@ -4,10 +4,10 @@ const segment='Catalog_СегментыПартнеров', child=segment+'_Па
 const order='Document_ЗаказКлиента';
 const retail=/розничн[а-яё]*\s+(?:клиент|покупател)|(?:клиент|покупател)[а-яё]*\s+розничн/i;
 const hasPhone=value=>/(?:^|\D)(?:\+?7|8)?[\s(.-]*9\d{2}[\s).-]*\d{3}[\s.-]*\d{2}[\s.-]*\d{2}(?!\d)/.test(text(value));
+const numbers=s=>new Set([...text(s).matchAll(/(?<!\d)(?:(?:\+?7|8)[\s(.-]*)?9\d{2}[\s).-]*\d{3}[\s.-]*\d{2}[\s.-]*\d{2}(?!\d)/g)]
+    .map(m=>m[0].replace(/\D/g,'').slice(-10)));
 function overlap(rows){
   const freq=new Map(), notes={same:0,conflict:0,oneField:0,multiple:0,missing:0,breeder:0,club:0,markedWithOne:0};
-  const numbers=s=>new Set([...text(s).matchAll(/(?<!\d)(?:(?:\+?7|8)[\s(.-]*)?9\d{2}[\s).-]*\d{3}[\s.-]*\d{2}[\s.-]*\d{2}(?!\d)/g)]
-    .map(m=>m[0].replace(/\D/g,'').slice(-10)));
   for(const r of rows){
     const c=numbers(r.Комментарий),d=numbers([r.АдресДоставки,r.ДополнительнаяИнформацияПоДоставке].join('\n'));
     const union=new Set([...c,...d]);
@@ -55,12 +55,20 @@ async function inspect(meta,read,condition,log){
     log('breeders',{manual:s.СпособФормирования==='ФормироватьВручную',folder:s.IsFolder,
       embedded:s.ПартнерыПоСегменту?.length,rows:direct?.length,partners:direct&&new Set(direct.filter(r=>r.Ref_Key===s.Ref_Key).map(r=>r.Партнер_Key).filter(filled)).size});
   }
+  const {who,candidates,filter,clauses,found}=await identify(fields,query,condition,log);
+  const cols=['Ref_Key',...who,'Соглашение_Key','КартаЛояльности_Key','НомерПоДаннымКлиента','КонтактноеЛицо_Key',
+    'ДополнительнаяИнформация','Комментарий','АдресДоставки','ДополнительнаяИнформацияПоДоставке','ДополнительныеРеквизиты',
+    ...candidates.filter(f=>/телефон|получател/i.test(f)&&!/_Type$/.test(f))];
+  const orders=await query(order,[...new Set(cols)],filter+' and ('+clauses.join(' or ')+')',500,'Date desc');
+  if(orders?.every(r=>who.some((k,i)=>found[i].has(r[k]))))log('retail',{...stats(orders),...overlap(orders)});
+}
+async function identify(fields,query,condition,log){
   const who=['Партнер_Key','Контрагент_Key'];
   const candidates=fields(order).filter(f=>/телефон|получател|контактноеЛицо|карталоял|комментарий|адресдоставки|даннымклиента|дополнительн|адрес.*почт|идентификатор|внешн|интернет/i.test(f));
   log('orderFields',candidates);
   const filter='DeletionMark eq false and Posted eq true';
   const recent=await query(order,['Ref_Key',...who],filter,500,'Date desc');
-  if(!recent?.length)return;
+  if(!recent?.length)throw Error('missing');
   const found=[new Set(),new Set()];
   for(const [j,name] of ['Catalog_Партнеры','Catalog_Контрагенты'].entries()){
     const keys=[...new Set(recent.map(r=>r[who[j]]).filter(filled))];
@@ -74,11 +82,83 @@ async function inspect(meta,read,condition,log){
     log(name,{unique:keys.length,found:found[j].size,recent:recent.filter(r=>found[j].has(r[who[j]])).length});
   }
   const clauses=found.map((set,j)=>set.size?condition([...set].slice(0,8),who[j]):'').filter(Boolean);
-  if(!clauses.length)return;
-  const cols=['Ref_Key',...who,'Соглашение_Key','КартаЛояльности_Key','НомерПоДаннымКлиента','КонтактноеЛицо_Key',
-    'ДополнительнаяИнформация','Комментарий','АдресДоставки','ДополнительнаяИнформацияПоДоставке','ДополнительныеРеквизиты',
-    ...candidates.filter(f=>/телефон|получател/i.test(f)&&!/_Type$/.test(f))];
-  const orders=await query(order,[...new Set(cols)],filter+' and ('+clauses.join(' or ')+')',500,'Date desc');
-  if(orders?.every(r=>who.some((k,i)=>found[i].has(r[k]))))log('retail',{...stats(orders),...overlap(orders)});
+  if(!clauses.length||found.some(s=>s.size>8))throw Error('identity');
+  return {who,candidates,filter,clauses,found};
 }
-module.exports={inspect,stats,overlap};
+
+const { createHmac,randomBytes }=require('node:crypto');
+function counter(){
+  const phones=new Set(),single=new Set(),years=new Map();
+  let total=0,one=0,multiple=0,missing=0,first,last;
+  function add(date,values){
+    total++;
+    if(!first||date<first)first=date;
+    if(!last||date>last)last=date;
+    const year=date.slice(0,4);
+    years.set(year,(years.get(year)||0)+1);
+    for(const n of values)phones.add(n);
+    if(values.size===1){one++;single.add(values.values().next().value);}
+    else if(values.size>1)multiple++;
+    else missing++;
+  }
+  const summary=()=>({total,first,last,years:Object.fromEntries(years),unique:phones.size,
+    uniqueSingle:single.size,one,multiple,missing});
+  return {add,summary};
+}
+async function scan(read,filter,accept,log){
+  const secret=randomBytes(32);
+  const all=counter(),posted=counter(),seen=new Set();
+  const inputs=['Комментарий','АдресДоставки','ДополнительнаяИнформацияПоДоставке','ДополнительнаяИнформация'];
+  const cols=['Ref_Key','Date','Posted','DeletionMark','Партнер_Key','Контрагент_Key',...inputs];
+  let offset=0;
+  while(true){
+    const rows=await read(order,cols,filter,750,'Date,Ref_Key',offset);
+    if(!rows.length)break;
+    for(const r of rows){
+      const date=String(r.Date).slice(0,10);
+      if(!r.Ref_Key||seen.has(r.Ref_Key)||!accept(r)||r.DeletionMark!==false||
+        typeof r.Posted!=='boolean'||!/^\d{4}-\d\d-\d\d$/.test(date))throw Error('invalid-page');
+      seen.add(r.Ref_Key);
+      const values=new Set();
+      for(const field of inputs)for(const number of numbers(r[field])){
+        values.add(createHmac('sha256',secret).update(number).digest('hex'));
+      }
+      all.add(date,values);
+      if(r.Posted)posted.add(date,values);
+    }
+    offset+=rows.length;
+    if(offset%7500<rows.length)log('progress',{offset});
+  }
+  // Второй проход без контактов, с другой сортировкой. Отсекаем неполную выборку.
+  let checked=0;
+  for(;;){
+    const rows=await read(order,['Ref_Key'],filter,3000,'Ref_Key desc',checked);
+    if(!rows.length)break;
+    for(const r of rows)if(!seen.delete(r.Ref_Key))throw Error('changed');
+    checked+=rows.length;
+  }
+  if(seen.size||!checked)throw Error('changed');
+  return {all:all.summary(),posted:posted.summary(),checked};
+}
+async function history(meta,read,condition,log){
+  const fields=n=>meta.objects.find(o=>o.name===n)?.fields||[];
+  const {who,clauses,found}=await identify(fields,read,condition,log);
+  if(found.some(s=>s.size!==1))throw Error('identity');
+  const customer='('+clauses.join(' or ')+')';
+  const accept=r=>who.some((k,i)=>found[i].has(r[k]));
+  const [last]=await read(order,['Date'],'DeletionMark eq false and '+customer,1,'Date desc');
+  const until=String(last?.Date).slice(0,19);
+  if(!/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d$/.test(until))throw Error('date');
+  const filter="DeletionMark eq false and "+customer+" and Date le datetime'"+until+"'";
+  for(let i=0;i<2;i++){
+    try{
+      const data=await scan(read,filter,accept,log);
+      log('verified',{until,...data});
+      return;
+    }catch(e){
+      if(i||!['invalid-page','changed'].includes(e.message))throw e;
+      log('retry',{changed:true});
+    }
+  }
+}
+module.exports={inspect,stats,overlap,history,scan};

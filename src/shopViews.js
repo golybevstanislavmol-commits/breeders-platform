@@ -100,6 +100,8 @@ function facetGroup(cfg, map, selected, f = {}, stops = []) {
   const head = values.slice(0, limit), rest = values.slice(limit);
   const wrap = (items) => cfg.view === 'chips' ? html`<div class="fchips">${items.map(item)}</div>` : items.map(item);
   return html`<div class="fgroup" role="group" aria-label="${def.label}"><div class="fgroup-t">${def.label}</div>
+    ${cfg.key === 'brand' ? html`<input class="brand-search" type="search" placeholder="Поиск по брендам" aria-label="Поиск по брендам" autocomplete="off" hidden>
+      <div class="brand-empty muted small" role="status" hidden>Бренд не найден</div>` : ''}
     ${wrap(head)}
     ${rest.length ? html`<details class="fmore" ${rest.some(v => selected.includes(v)) ? raw('open') : ''}><summary>Ещё ${rest.length}</summary>${wrap(rest)}</details>` : ''}
   </div>`;

@@ -33,7 +33,7 @@ function productPreview(result) {
 }
 
 const klatzTable = (counts, ...args) => html`${tabs('onec', counts)}${require('./onec/table').table(...args)}`;
-const tableLink = html`<p><a class="btn" href="/admin/breeders">База заводчиков и архив заказов</a></p><p><a class="btn ghost" href="/admin/onec/offers">Скидки и акции 1С</a></p><p><a class="btn" href="/admin/onec/klatz/table">KLATZ! · Сверка цен и остатков</a></p>`;
+const tableLink = html`<p><a class="btn" href="/admin/onec/simulator">Симулятор заказа 1С</a></p><p><a class="btn" href="/admin/breeders">База заводчиков и архив заказов</a></p><p><a class="btn ghost" href="/admin/onec/offers">Скидки и акции 1С</a></p><p><a class="btn" href="/admin/onec/klatz/table">KLATZ! · Сверка цен и остатков</a></p>`;
 
 function klatz(counts, report, scope, query) {
   const top = html`${tabs('onec', counts)}<h1>KLATZ! из 1С</h1>${tableLink}`;
@@ -108,7 +108,7 @@ function orders({ list, counts, status }) {
       ${o.comment ? html`<br><i>${o.comment}</i>` : ''}
       ${o.litters ? html`<br><b>Положить наборы: ${o.litters} шт.</b>` : ''}</td>
     <td data-label="Сумма">${rub(o.total)}<br><span class="muted">баллами ${pts(o.points_used)}</span></td>
-    <td class="c-main">${badge(o.status, ORDER_STATUS)}
+    <td class="c-main">${badge(o.status, ORDER_STATUS)}<p><a href="/admin/onec/simulator?id=${o.id}">Симулятор 1С →</a></p>
       ${o.status !== 'cancelled' && o.status !== 'delivered' ? html`
       <form method="post" action="/admin/orders/${o.id}" class="mini">
         <select name="status">${Object.entries(ORDER_STATUS).map(([k, l]) => html`<option value="${k}" ${k === o.status ? 'selected' : ''}>${l}</option>`)}</select>

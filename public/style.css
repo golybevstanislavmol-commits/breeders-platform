@@ -1215,3 +1215,11 @@ button.link.danger { color:var(--warn); font-weight:600; }
   .kt th,.kt td { text-align:center; font-size:12px }
   .kt thead th:first-child { display:none }
 }
+.kt-plan { margin-top:14px; padding:12px; background:var(--soft); border-radius:14px }
+.kt-plan > b { color:var(--blue) }
+.kt-plan > div { margin-top:8px }
+.kt-plan strong,.kt td.plus { font-weight:700 }
+.kt th { vertical-align:bottom }
+@media(max-width:650px) {
+  .kt th:not(:first-child) { align-self:end; padding:6px 0; font-size:clamp(10px,3vw,12px) }
+}

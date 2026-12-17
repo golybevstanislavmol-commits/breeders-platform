@@ -203,3 +203,19 @@ test('Сверка отгрузок различает нули, пропуск�
   const result=compare([row('a',1),row('a',2),row('b',0),row('c',2)],[row('a',3),row('c',1),row('d',2)]);
   assert.deepEqual(result.map(r=>r.category),['same','missingZero','different','missingOther']);
 });
+
+test('KLATZ — отгрузка учтена один раз, планы отдельно от свободного остатка', () => {
+  const {group}=require('../src/onec/availability');
+  const id={Номенклатура_Key:'n',Склад_Key:'a'};
+  const a={...id,ВНаличииBalance:1544}, b={...id,КОтгрузкеBalance:395,ВРезервеBalance:1};
+  const c={...id,ВНаличииBalance:1149,РезервироватьНаСкладеBalance:1,ПоступитBalance:0,ЗаблокированоВНаличииBalance:0};
+  const future={...c,ВНаличииBalance:0,РезервироватьНаСкладеBalance:0,ПоступитBalance:80,ДатаСобытия:'2027-03-01T00:00:00'};
+  const rows=group([a],[b],[c,future,future,{...future,Склад_Key:'b',ДатаСобытия:'0001-01-01'}]);
+  assert.deepEqual(rows[0].values,[1544,1,395,1148]);
+  assert.deepEqual(rows[0].dates,[['2027-03-01',160]]);
+  assert.deepEqual(rows[1].values,[0,0,0,0]);
+  assert.deepEqual(rows[1].dates,[['',80]]);
+  assert.equal(group([a],[b],[])[0].values[3],null);
+  assert.equal(group([a],[b],[{...c,ЗаблокированоВНаличииBalance:1}])[0].values[3],null);
+  assert.equal(group([a],[{...b,КОтгрузкеBalance:1544,ВРезервеBalance:0}],[])[0].values[3],0);
+});

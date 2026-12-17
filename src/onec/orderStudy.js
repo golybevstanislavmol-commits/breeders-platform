@@ -47,35 +47,66 @@ async function inspect(meta,query,log){
      log(k,choices.slice(0,10).map(v=>[v,list.filter(r=>r[k]===v).length]));
    }
  }
- for(const [i,name] of [partner,party].entries())await step(name,async()=>{
-   const k=fields(name).filter(f=>/^(Партнер_Key|ЮрФизЛицо|Клиент|ФизЛицо|ГоловнойКонтрагент_Key|ОсновнойМенеджер_Key|КонтактнаяИнформация|ИНН|ДополнительныеРеквизиты|ГруппаДоступа_Key|РегистрационныйНомер|ОсновнойКонтрагент_Key)$/.test(f));
-   const retail=await take(name,['Ref_Key',...k],condition([...found[i]],'Ref_Key'),1);
-   const other=await take(name,['Ref_Key',...k],'DeletionMark eq false'+(fields(name).includes('IsFolder')?' and IsFolder eq false':''),50,'Code desc');
-   log(name,{retail:counts(retail,k),sample:counts(other,k),linked:i===1&&found[0].has(retail[0]?.Партнер_Key),
-    contactFields:obj(name).tables.find(t=>t.name==='КонтактнаяИнформация')?.fields});
- });
  const sales='Document_РеализацияТоваровУслуг';
- const state='InformationRegister_СостоянияЗаказовКлиентов';
- for(const name of [sales,state,'Catalog_СоглашенияСКлиентами','Catalog_КонтактныеЛицаПартнеров']){
-   log('links',{name,published:!!obj(name),fields:fields(name).filter(f=>/заказ|состояни|оплач|отгруж|оплат|соглашен|партнер|контрагент|клиент|владелец|цен|организац|валют|менеджер|основани|контакт/i.test(f)).slice(0,30),
-   links:obj(name)?.tables.find(t=>t.name==='Товары')?.fields.filter(k=>/заказ|основани|строк/i.test(k))});
- }
- for(const name of [sales,state]){
-   const k=fields(name).find(f=>/^(ЗаказКлиента|Заказ|ДокументЗаказа)(_Key)?$/.test(f));
-   if(!k)continue;
-   await step(name,async()=>{
-     const polymorph=fields(name).includes(k+'_Type');
-     const f=polymorph?ids.slice(0,10).map(id=>k+" eq cast(guid'"+id+"', 'Document_ЗаказКлиента')").join(' or '):condition(ids.slice(0,10),k);
-     const result=await take(name,[k,'Состояние','Posted','Ref_Key'],'('+f+')',100);
-     log('related',{name,rows:result.length,matched:new Set(result.map(x=>x[k]).filter(x=>ids.includes(x))).size,posted:result.filter(r=>r.Posted).length});
+ log('partyFields',fields(party).filter(k=>/Партнер|Владел|Owner|ЮрФиз|Контакт|Головн|ВидКонтрагента|Контрагент|ИНН/.test(k)));
+ const ref=rows[0].Контрагент_Key,pid=rows[0].Партнер_Key;
+ for(const [name,id] of [[party,ref],[partner,pid]]){
+   const keys=['Партнер_Key','Owner_Key','ЮрФизЛицо','Клиент','ВидКонтрагента','ОсновнойМенеджер_Key','КонтактнаяИнформация'];
+   const readInfo=async(filter,limit)=>take(name,['Ref_Key',...keys],filter,limit);
+   const report=(kind,items)=>{
+     const contacts=items.flatMap(r=>r.КонтактнаяИнформация||[]);
+     log(kind+name,{n:items.length,fields:counts(items,keys.filter(k=>fields(name).includes(k))),
+      retailLink:items.filter(r=>r.Партнер_Key===pid||r.Owner_Key===pid).length,
+      retailBuyer:items.filter(r=>r.Клиент===true).length,contactLines:contacts.length,
+      withPhone:items.filter(r=>r.КонтактнаяИнформация?.some(c=>valid(c.НомерТелефона))).length,
+      legal:items.filter(r=>r.ЮрФизЛицо==='ЮрЛицо').length,personal:items.filter(r=>r.ЮрФизЛицо==='ФизЛицо').length});
+   };
+   await step('retail'+name,async()=>report('retail',await readInfo(condition([id],'Ref_Key'),1)));
+   await step('other'+name,async()=>report('other',await readInfo("DeletionMark eq false",50)));
+   if(name===party)await step('minimal',async()=>{
+     const keys=fields(name).filter(k=>['Партнер_Key','Owner_Key','ЮрФизЛицо','ВидКонтрагента'].includes(k));
+     for(const k of keys){
+       const [value]=await take(name,['Ref_Key',k],condition([id],'Ref_Key'),1);
+       log('direct'+k,{filled:valid(value?.[k]),matches:value?.[k]===pid,person:value?.[k]==='ФизЛицо'});
+     }
    });
  }
+ const agreement='Catalog_СоглашенияСКлиентами';
+ await step('agreement',async()=>{
+   const keys=['Контрагент_Key','Партнер_Key','Организация_Key','Валюта_Key','ВидЦен_Key','ЦенаВключаетНДС','ИспользуютсяДоговорыКонтрагентов','ГрафикОплаты_Key','ФормаОплаты','СегментПартнеров_Key'];
+   const [a]=await take(agreement,['Ref_Key',...keys],condition([rows[0].Соглашение_Key],'Ref_Key'),1);
+   log('agreement',{filled:keys.filter(k=>valid(a[k])),partner:a.Партнер_Key===pid,party:a.Контрагент_Key===ref,usesContract:a.ИспользуютсяДоговорыКонтрагентов===true});
+ });
+ const pay=rows.flatMap(r=>r.ЭтапыГрафикаОплаты||[]);
+ log('pay',{n:pay.length,fields:Object.keys(pay[0]||{}),match:rows.filter(r=>r.ЭтапыГрафикаОплаты?.length===1&&+r.ЭтапыГрафикаОплаты[0].СуммаПлатежа===+r.СуммаДокумента).length});
+ for(const k of ['СпособДоставки25','СпособУказанияДоставки','ВидПланированияДоставки','ТребуетсяДоставка']){
+   const values=rows.map(r=>r[k]).filter(x=>valid(x)&&/^[а-яёА-ЯЁ]{2,60}$|^(true|false)$/.test(x));
+   log(k,[...new Set(values)].slice(0,6).map(v=>[v,values.filter(x=>x===v).length]));
+ }
+ await step('lookup',async()=>{
+   const found=await take(order,['Ref_Key'],"НомерПоДаннымКлиента eq 'LIGALAP-PROBE-NO-ORDER'",1);
+   log('lookup',{supported:true,hits:found.length});
+ });
+ await step('fulfilment',async()=>{
+   const result=[];
+   for(let i=0;i<ids.length;i+=10){
+    const f=ids.slice(i,i+10).map(id=>"ЗаказКлиента eq cast(guid'"+id+"', 'Document_ЗаказКлиента')").join(' or ');
+    const batch=await take(sales,['Ref_Key','Posted','ЗаказКлиента','СуммаДокумента','Товары'],"Posted eq true and DeletionMark eq false and ("+f+")",100);
+    result.push(...batch);
+   }
+   const count=fn=>rows.filter(r=>fn(r,result.filter(x=>x.ЗаказКлиента===r.Ref_Key))).length;
+   const byStatus=status=>count((r,a)=>r.Статус===status&&a.length);
+   const saleLines=result.flatMap(s=>s.Товары||[]);
+   log('fulfilment',{sales:result.length,orders:count((r,a)=>a.length),closed:byStatus('Закрыт'),active:byStatus('КОбеспечению'),
+    multiple:count((r,a)=>a.length>1),equal:count((r,a)=>a.length&&Math.abs(a.reduce((s,x)=>s+Number(x.СуммаДокумента),0)-r.СуммаДокумента)<.01),
+    lines:saleLines.length,linked:saleLines.filter(l=>ids.includes(l.ЗаказКлиента)).length});
+ });
 }
 async function run(db){
  if(!process.env.RAILWAY_ENVIRONMENT_ID)return;
- const r=await db.query("INSERT INTO settings(key,value) VALUES ('order_study_1','started') ON CONFLICT DO NOTHING");
+ const r=await db.query("INSERT INTO settings(key,value) VALUES ('order_study_2','started') ON CONFLICT DO NOTHING");
  if(!r.rowCount)return;
- const log=(k,v)=>console.log('order-study-1',k,JSON.stringify(v));
+ const log=(k,v)=>console.log('order-study-2',k,JSON.stringify(v));
  const meta=await check();
  if(!meta.ok)return log('schema',false);
  await inspect(meta,read,log);

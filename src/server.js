@@ -207,6 +207,7 @@ TGA.tgAppRoutes(app, { wrap });
 require('./site')(app, { wrap, auth, page, flash, clean, toInt, normPhone, EMAIL_RE, isUrl, base: baseUrl });
 
 // --- cabinet -------------------------------------------------------------
+require('./phones').routes(app,{auth,wrap,page,flash,normPhone,pool,inTx});
 app.get('/app/profile', auth, (req, res) => page(req, res, 'Профиль', V.profilePage({ user: req.user })));
 
 app.post('/app/profile', auth, wrap(async (req, res) => {

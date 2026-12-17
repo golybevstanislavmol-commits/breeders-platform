@@ -85,7 +85,7 @@ async function listing(pool,params){
   return html`<h1>База заводчиков</h1>
     <div class="panel"><b>Розничный клиент · 1С</b>
       <p>${stats.orders?html`${date(stats.first)} — ${date(stats.last)} · Заказов с несколькими номерами — ${stats.grouped}`:'История ещё не загружена.'}</p>
-      <p class="muted">Телефоны из заказов — предварительные контакты. Номер может встречаться в нескольких группах. Проверка не открывает историю покупателю.</p>
+      <p class="muted">Телефоны из заказов — предварительные контакты. Номер может встречаться в нескольких группах. Для доступа к заказам нужны статус «Клиент» и подтверждение по СМС. В группе доступ получает только основной номер.</p>
       <p class="filters">${Object.entries(screens).map(([k,[title]])=>html`<a class="${k===view?'on':''}" href="${base}?view=${k}">${title} · ${stats[k]}</a>`)}</p>
       <form method="post" action="${base}" class="ar-search"><input type="hidden" name="view" value="${view}">
         <input type="search" autocomplete="off" aria-label="Поиск" maxlength="100" name="q" value="${query}" placeholder="${placeholder}">
@@ -101,7 +101,7 @@ async function listing(pool,params){
 const hidden=(token,row)=>html`<input type="hidden" name="token" value="${token}"><input type="hidden" name="revision" value="${row.revision}">`;
 const back=view=>html`<p><a href="${base}?view=${view}">← ${screens[view][0]}</a></p>`;
 async function contact(pool,id,token){
-  const {rows:[c]}=await pool.query('SELECT * FROM archive_contacts WHERE id=$1',[id]);
+  const {rows:[c]}=await pool.query('SELECT c.*,v.uid,v.main FROM archive_contacts c LEFT JOIN verified_phones v USING(phone) WHERE c.id=$1',[id]);
   if(!c)return;
   const {rows:orders}=await pool.query(`SELECT ${selectOrder} FROM archive_orders o WHERE o.phones @> ARRAY[$1::text] ORDER BY o.ordered DESC`,[c.phone]);
   const {rows:groups}=await pool.query(groupStats+`SELECT g.*,s.* FROM archive_groups g JOIN stats s ON g.id=s.group_id WHERE $1=ANY(g.phones) ORDER BY mentions DESC`,[c.phone]);
@@ -112,6 +112,7 @@ async function contact(pool,id,token){
   for(const o of single.filter(o=>o.posted))totals.set(o.currency,(totals.get(o.currency)||0)+Math.round(Number(o.total)*100));
   return html`${back('contacts')}<h1>${phone(c.phone)}</h1>
     <section class="panel"><b>${badge(c)}</b>
+    ${c.uid?html`<p>Подтверждён по СМС · кабинет № ${c.uid} · ${c.main?"основной":"дополнительный"}</p>`:""}
     <p>С одним номером · ${single.length} &nbsp; В группах · ${orders.length-single.length}</p>
     ${totals.size?html`<p>Сумма проведённых заказов с одним номером · <b>${[...totals].map(([k,v])=>money(v/100,k)).join(' + ')}</b></p>`:''}
     ${c.suspect?html`<p class="minus">В исходных данных есть подпись менеджера, водителя или курьера. Проверьте назначение номера.</p>`:''}
@@ -122,7 +123,7 @@ async function contact(pool,id,token){
       <label>Питомник<input name="kennel" maxlength="160" value="${c.kennel}"></label>
       <label>Контакт<select name="status">${options(dispositions,c.disposition)}</select></label>
       <button class="btn small">Сохранить</button>
-    </form><p class="muted">Изменения видны только в архиве. Они не подтверждают владение номером.</p></section>
+    </form><p class="muted">Статус «Клиент» разрешает просмотр покупок после проверки по СМС. Для групп также нужна роль «Основной».</p></section>
     ${groups.length?html`<section class="panel"><h2>Группы · ${groups.length}</h2>${groups.map(groupLink)}</section>`:''}
     <section class="panel"><h2>Все упоминания в заказах · ${orders.length}</h2>${orders.map(orderLink)}</section>`;
 }
@@ -138,7 +139,7 @@ async function group(pool,id,token){
       <form method="post">${hidden(token,g)}
         ${contacts.map((c,i)=>html`<div class="ar-member">${contactLink(c)}
           <label>Роль в этой группе<select name="role${i}">${options(roles,g.roles[c.phone]||'pending')}</select></label></div>`)}
-        <p class="muted">Роли относятся только к этой группе. Контакты и кабинеты не объединяются.</p>
+        <p class="muted">После подтверждения по СМС заказы группы увидит только «Основной» со статусом «Клиент». Контакты и кабинеты не объединяются.</p>
         <button class="btn small">Сохранить роли</button>
       </form></section>
     <section class="panel"><h2>Общие заказы</h2>${orders.map(orderLink)}</section>`;

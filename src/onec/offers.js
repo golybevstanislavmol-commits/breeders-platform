@@ -50,4 +50,86 @@ async function inspect(db,meta,items,read,condition,log) {
     }
   }
 }
-module.exports={inspect,decoded};
+const uuid=/[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}/ig;
+function parseFilter(s,known) {
+  const keys=[...new Set((s.match(uuid)||[]).map(id=>id.toLowerCase()))];
+  const operations=s.match(/\b(?:NotInListByHierarchy|InListByHierarchy|NotInList|InList|Equal|NotEqual|GreaterOrEqual|LessOrEqual|Contains|NotContains|InHierarchy|NotInHierarchy)\b/g)||[];
+  const direct=[],partners=[],segments=[];
+  for(const match of s.matchAll(uuid)){
+    const id=match[0].toLowerCase();
+    const prefix=s.slice(Math.max(0,match.index-300),match.index);
+    const type=prefix.match(/(СегментыПартнеров|СегментыНоменклатуры|Номенклатура)[^<>]{0,80}>\s*$/)?.[1];
+    if(type==='Номенклатура')direct.push(id);
+    if(type==='СегментыНоменклатуры')segments.push(id);
+    if(type==='СегментыПартнеров')partners.push(id);
+  }
+  const refs=[...new Set([...direct,...keys.filter(k=>known.has(k))])];
+  const simple=operations.length===1 && operations[0]==='InList' && !/NotIn|>false<\/[^>]*use>|<[^>]*use>0<|>Not<|Исключить/i.test(s);
+  return {refs,partners,segments,operations,simple,typed:direct.length,keys:keys.length};
+}
+const date=v=>/^20\d\d-\d\d-\d\d/.test(v)?v.slice(0,10):'';
+async function collect(db,meta,items,read,condition,log) {
+  const known=new Map(items.map(p=>[p.Ref_Key,p]));
+  const fields=['Ref_Key','Description','IsFolder','СпособПредоставления','ЗначениеСкидкиНаценки',
+    'СегментНоменклатурыОграничения_Key','УстановленДополнительныйОтбор','УсловияПредоставления'];
+  const all=await read(catalog,fields,'DeletionMark eq false',1000);
+  if(!all.length||all.length>=1000)throw Error('limit');
+  const list=all.filter(r=>!r.IsFolder);
+  const filters=new Map();
+  for(let i=0;i<list.length;i+=8){
+    const keys=list.slice(i,i+8).map(r=>r.Ref_Key);
+    const rows=await read(catalog,['Ref_Key',storage+'_Base64Data'],condition(keys,'Ref_Key'),10);
+    for(const row of rows){
+      const s=decoded(row[storage+'_Base64Data']);
+      if(!s)continue;
+      const parsed=parseFilter(s,known);
+      filters.set(row.Ref_Key,parsed);
+      if(klatz(list.find(r=>r.Ref_Key===row.Ref_Key)?.Description)){
+        const tags=[...new Set([...s.matchAll(/<([a-zA-Z0-9:]+)[ >]/g)].map(m=>m[1]))].slice(0,30);
+        log('selection',{tags,ops:parsed.operations,keys:parsed.keys,typed:parsed.typed,refs:parsed.refs.length,
+          disabled:/<[^>]*use>(false|0)</.test(s),simple:parsed.simple,sku:parsed.refs.map(id=>known.get(id)?.Артикул).filter(a=>/^\d{1,10}$/.test(a))});
+      }
+    }
+  }
+  const names=new Map(known);
+  const missing=[...new Set([...filters.values()].flatMap(f=>f.refs))].filter(id=>!names.has(id));
+  for(let i=0;i<Math.min(1200,missing.length);i+=12) {
+    const keys=missing.slice(i,i+12);
+    const rows=await read('Catalog_Номенклатура',['Ref_Key','Description','Артикул','IsFolder','DeletionMark'],condition(keys,'Ref_Key'),12);
+    for(const p of rows)names.set(p.Ref_Key,p);
+  }
+  const lookup=async(name,cols)=>{
+    if(!meta.objects.some(o=>o.name===name))return [];
+    return read(name,cols,'DeletionMark eq false',1000);
+  };
+  const labels=['Ref_Key','Description'];
+  const conditions=await lookup('Catalog_УсловияПредоставленияСкидокНаценок',[...labels,'СегментПартнеров_Key','СегментНоменклатурыОграничения_Key']);
+  const buyers=await lookup('Catalog_СегментыПартнеров',labels);
+  const groups=await lookup('Catalog_СегментыНоменклатуры',labels);
+  const events=await lookup('Catalog_МаркетинговыеМероприятия',[...labels,'ПлановаяДатаНачала','ПлановаяДатаОкончания','ДатаНачала','ДатаОкончания','Завершено','СегментПартнеров_Key','СегментНоменклатуры_Key']);
+  const describe=(rows,id)=>rows.find(r=>r.Ref_Key===id)?.Description||'Название недоступно';
+  const titles=(rows,keys)=>[...new Set(keys.filter(filled))].map(k=>describe(rows,k));
+  const rules=list.map(r=>{
+    const f=filters.get(r.Ref_Key);
+    const linked=(r.УсловияПредоставления||[]).map(c=>conditions.find(t=>t.Ref_Key===c.УсловиеПредоставления_Key)).filter(Boolean);
+    const products=(f?.refs||[]).map(id=>{
+      const p=names.get(id);
+      return {name:p?.Description||'Название недоступно',sku:p?.Артикул,folder:p?.IsFolder,deleted:p?.DeletionMark,brand:known.has(id)};
+    });
+    const segments=titles(groups,[r.СегментНоменклатурыОграничения_Key,...(f?.segments||[]),...linked.map(c=>c.СегментНоменклатурыОграничения_Key)]);
+    const audience=titles(buyers,[...(f?.partners||[]),...linked.map(c=>c.СегментПартнеров_Key)]);
+    return {name:r.Description,brand:klatz(r.Description)||products.some(p=>p.brand),mode:r.СпособПредоставления,
+      rate:r.ЗначениеСкидкиНаценки,conditions:linked.map(c=>c.Description),segments,audience,products,
+      simple:f?.simple&&f.typed===products.length,filtered:r.УстановленДополнительныйОтбор};
+  }).sort((a,b)=>Number(b.brand)-Number(a.brand)||a.name.localeCompare(b.name,'ru'));
+  const campaigns=events.map(e=>({name:e.Description,from:date(e.ДатаНачала),until:date(e.ДатаОкончания),
+    planFrom:date(e.ПлановаяДатаНачала),planUntil:date(e.ПлановаяДатаОкончания),closed:e.Завершено,
+    segments:titles(groups,[e.СегментНоменклатуры_Key]),audience:titles(buyers,[e.СегментПартнеров_Key])}));
+  const report={at:new Date(),rules,campaigns};
+  await db.query("INSERT INTO settings (key,value) VALUES ('onec_offers',$1) ON CONFLICT (key) DO UPDATE SET value=excluded.value,updated_at=now()",[JSON.stringify(report)]);
+  log('offers',{rules:rules.length,parsed:filters.size,extra:missing.length,found:names.size-known.size,
+    withItems:rules.filter(r=>r.products.length).length,withSegment:rules.filter(r=>r.segments.length||r.audience.length).length,
+    klatz:rules.filter(r=>r.brand).map(r=>({rate:r.rate,items:r.products.length,known:r.products.filter(p=>p.brand).length,simple:r.simple})).slice(0,15),
+    events:campaigns.length,dates:campaigns.filter(c=>c.from||c.planFrom).length});
+}
+module.exports={inspect,collect,decoded,parseFilter};

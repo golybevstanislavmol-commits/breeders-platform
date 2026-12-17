@@ -43,7 +43,7 @@ async function startup(db) {
   const meta = await check();
   if (!meta.ok) throw Error('schema');
   const log = (label, stats) => console.log('kaudit', run, label, JSON.stringify(stats));
-  if (['v20','v21'].includes(run)) return require('./retail').history(meta,read,condition,log).catch(e=>log('historyError',/^(HTTP[0-9]{3}|date|changed|identity|missing|invalid-page|format|size)$/.test(e.message)?e.message:'failed'));
+  if (['v20','v21','v22'].includes(run)) return require('./retail').history(meta,read,condition,log).catch(e=>log('historyError',/^(HTTP[0-9]{3}|date|changed|identity|missing|invalid-page|format|size)$/.test(e.message)?e.message:'failed'));
   if (['v18','v19'].includes(run)) return require('./retail').inspect(meta,read,condition,log);
   if (['v16','v17'].includes(run)) return require('./validity').inspect(db,meta,items,read,condition,log);
   if (['v14','v15'].includes(run)) return require('./offers').collect(db,meta,items,read,condition,log);

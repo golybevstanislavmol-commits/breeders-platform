@@ -157,6 +157,7 @@ async function history(meta,read,condition,log){
     try{
       const data=await scan(read,filter,accept,log);
       const {analysis,...counts}=data;
+      log('pairDetails',analysis.detail);
       log('notes',analysis.comments);
       log('multi',{...analysis.multi,...analysis.history,pairs:analysis.pairs,maxNeighbors:analysis.maxNeighbors});
       log('verified',{until,...counts});

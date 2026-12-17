@@ -390,3 +390,23 @@ test('Настройки УТ — ограничения схемы и агре�
  assert.deepEqual(populated([{phone:'private'},{}],['phone']),{phone:1});
  assert.deepEqual(enums([{s:'Действует'},{s:'Действует'},{s:'private#1'}],'s'),[['Действует',2]]);
 });
+
+test('Симулятор отделяет получателя, счёт и баллы, не передаёт контакты при сверке',async()=>{
+ const {lookup,build,view}=require('../src/onec/simulator');
+ const queries=[];
+ const live=await lookup(['230810'],'KM-000015',async(name,fields,filter)=>{
+   queries.push(filter);
+   if(name==='Document_ЗаказКлиента')return [{Ref_Key:'existing'}];
+   if(name==='Catalog_Номенклатура')return [{Артикул:'230810'},{Артикул:'230810'}];
+   return [];
+ });
+ const o={id:15,status:'confirmed',verified:['+79000000001'],details:{buyer:{name:'<А>',phone:'89000000001'},for_other:true,name:'Получатель',phone:'89000000002',payment:'invoice',method:'courier',delivery_price:350},total:1000,points_used:200,items:[{name:'Корм',product_id:7,price:500,qty:2}]};
+ const s=build(o,new Map([[7,{sku:'230810'}]]),live);
+ assert.equal(s.payable,1150);assert.equal(s.matched,0);
+ assert.equal(s.verified,true);assert.equal(s.name,'<А>');
+ assert.equal(s.live.duplicate,true);
+ assert.match(String(view(s,[])),/&lt;А&gt;/);
+ assert.doesNotMatch(queries.join(' '),/8900000000|Получатель/);
+ const offline=await lookup(['230810'],s.external,async()=>{throw Error('offline')});
+ assert.equal(offline.duplicate,null);assert.equal(offline.limited,true);
+});

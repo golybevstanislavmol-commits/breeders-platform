@@ -729,6 +729,19 @@ staff.register({app,pool,admin,auth,wrap,flash,page,inTx});
 require('./analyticsViews').register({app,pool,admin,wrap,flash,inTx,
   render:async(req,res,content)=>adminPage(req,res,'Аналитика',
     html`${A.tabs('analytics',await counts())}${content}`)});
+const simulator=require('./onec/simulator');
+app.get(simulator.base,admin,wrap(async(req,res)=>{
+  res.set('Referrer-Policy','no-referrer');
+  res.set('X-Frame-Options','DENY');
+  const rawId=req.query.id;
+  if(rawId!==undefined&&(typeof rawId!=='string'||!/^[1-9]\d{0,9}$/.test(rawId)||+rawId>2147483647))return res.status(400).send('Проверьте номер заказа');
+  const id=rawId?Number(rawId):null;
+  const s=await simulator.load(pool,id);
+  if(id&&!s)return res.status(404).send('Заказ не найден');
+  const recent=(await pool.query('SELECT id,created_at,total FROM orders ORDER BY id DESC LIMIT 50')).rows;
+  if(s&&!recent.some(r=>r.id===s.o.id))recent.unshift(s.o);
+  adminPage(req,res,'Симулятор заказа 1С',html`${A.tabs('onec',await counts())}${simulator.view(s,recent)}`);
+}));
 app.get('/admin/onec', admin, wrap(async (req, res) => {
   adminPage(req, res, '1С', A.onec(await counts()));
 }));
@@ -1222,6 +1235,7 @@ async function ensureAdmin() {
   await ensureAdmin();
   const port = process.env.PORT || 3000;
   app.listen(port, process.env.NODE_ENV === 'test' ? '127.0.0.1' : undefined, () => console.log(`Listening on ${port}`));
+  simulator.run(pool).catch(()=>console.error('ut-simulator1 unavailable'));
   FEED.startFeedSchedule();
   require('./analytics').start(pool);
   require('./onec/archive').startup(pool).catch(() => console.error('archive-import unavailable'));

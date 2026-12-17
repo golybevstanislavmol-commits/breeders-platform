@@ -207,6 +207,19 @@ test('Оформление на изолированной базе PostgreSQL',
     assert.equal(await balance(), 300);
     assert.equal((await other('/app/orders/1')).status, 404);
     assert.equal((await buyer('/app/orders/1')).status, 200);
+    const preview='/admin/onec/simulator';
+    assert.equal((await guest(preview)).status,403);
+    assert.equal((await buyer(preview+'?id=1')).status,403);
+    assert.equal((await manager(preview+'?id=9999999')).status,404);
+    assert.equal((await manager(preview+'?id=-1')).status,400);
+    const page=await manager(preview+'?id=1');
+    assert.equal(page.status,200);
+    assert.match(page.html,/KM-000001/);
+    assert.match(page.html,/500 ₽/);
+    assert.match(page.html,/Тестовая 1/);
+    assert.doesNotMatch(page.html,/method="post"[^>]+action="[^"]*simulator/);
+    assert.equal(await balance(),300);
+    assert.equal((await one('SELECT count(*)::int AS n FROM orders')).n,1);
   });
   await t.test('Повтор после пополнения корзины и два запроса на отмену', async () => {
     await add();

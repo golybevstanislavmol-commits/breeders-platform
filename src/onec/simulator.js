@@ -1,0 +1,155 @@
+// Read model only. No queue, mutations, partner searches by personal data or document posting.
+const {html,rub}=require('../html');
+const {ORDER_STATUS}=require('../views');
+const {PAYMENTS,METHODS}=require('../checkout');
+const {read}=require('./audit');
+const {filled}=require('./products');
+const base='/admin/onec/simulator';
+const number=id=>'KM-'+String(id).padStart(6,'0');
+const date=v=>new Date(v).toLocaleString('ru-RU',{timeZone:'Europe/Moscow'});
+const skuOf=s=>String(s||'').trim();
+const valid=s=>s.length>0&&s.length<=64&&!/[\x00-\x1f&#+%?]/.test(s);
+const wouldBeId=v=>filled(v)?v:null;
+async function lookup(skus,external,query){
+ const out={items:new Map(),duplicate:null,template:null,limited:false};
+ if(!query)return out;
+ const attempt=async fn=>{try{await fn()}catch{out.limited=true}};
+ await Promise.all([
+  attempt(async()=>{out.duplicate=(await query('Document_ЗаказКлиента',['Ref_Key'],"НомерПоДаннымКлиента eq '"+external+"'",1)).length>0}),
+  attempt(async()=>{
+   const a=await query('Catalog_СоглашенияСКлиентами',['Ref_Key','Статус','Типовое','Организация_Key','Валюта_Key','ВидЦен_Key','ЦенаВключаетНДС','ЭтапыГрафикаОплаты','Партнер_Key','Контрагент_Key','ДатаНачалаДействия','ДатаОкончанияДействия'],"DeletionMark eq false and Типовое eq true",20);
+   const today=new Date(Date.now()+10800000).toISOString().slice(0,10);
+   const usable=a.filter(r=>r.Статус==='Действует'&&!filled(r.Партнер_Key)&&!filled(r.Контрагент_Key)&&
+    (!r.ДатаНачалаДействия||r.ДатаНачалаДействия.slice(0,10)<=today)&&(!r.ДатаОкончанияДействия||r.ДатаОкончанияДействия.startsWith('0001')||r.ДатаОкончанияДействия.slice(0,10)>=today));
+   if(a.length<20&&usable.length===1)out.template=usable[0];
+  }),
+  attempt(async()=>{
+   const keys=[...new Set(skus.filter(valid))];
+   for(let i=0;i<Math.min(keys.length,80);i+=8){
+    const group=keys.slice(i,i+8),filter=group.map(s=>"Артикул eq '"+s.replaceAll("'","''")+"'").join(' or ');
+    const rows=await query('Catalog_Номенклатура',['Ref_Key','Code','Description','Артикул','СтавкаНДС_Key','ЕдиницаИзмерения_Key'],
+      "DeletionMark eq false and IsFolder eq false and ("+filter+")",100);
+    if(rows.length===100){out.limited=true;continue}
+    for(const s of group)out.items.set(s,rows.filter(r=>skuOf(r.Артикул)===s));
+   }
+   if(keys.length>80)out.limited=true;
+  })
+ ]);
+ return out;
+}
+async function load(db,id,query=process.env.ONEC_ODATA_URL?read:null){
+ const {rows:[o]}=await db.query(`SELECT o.id,o.user_id,o.created_at,o.status,o.total,o.points_used,o.items,o.details,o.address,o.comment,
+   u.name,u.phone,u.email,u.kennel,u.is_admin,
+   ARRAY(SELECT phone FROM verified_phones WHERE uid=u.id) verified,
+   (SELECT a.manager FROM analytics_actions a WHERE a.subject='u'||u.id ORDER BY a.id DESC LIMIT 1) manager
+   FROM orders o JOIN users u ON u.id=o.user_id WHERE ($1::int IS NULL OR o.id=$1)
+   ORDER BY (o.status<>'cancelled') DESC, (NOT u.is_admin) DESC,o.id DESC LIMIT 1`,[id]);
+ if(!o)return null;
+ const {rows:products}=await db.query(`SELECT p.id,p.sku,p.pack,p.name,p.brand,
+   (SELECT count(*) FROM products x WHERE x.active AND trim(x.sku)=trim(p.sku)) AS matches
+   FROM products p WHERE p.id=ANY($1::int[])`,[o.items.map(i=>i.product_id).filter(Number.isInteger)]);
+ const byId=new Map(products.map(p=>[p.id,p]));
+ const live=await lookup(products.map(p=>skuOf(p.sku)),number(o.id),query);
+ return build(o,byId,live);
+}
+function build(o,products,live){
+ const d=o.details||{},buyer=d.for_other?(d.buyer||{}):d;
+ const external=number(o.id),name=buyer.name||o.name,phone=buyer.phone||o.phone;
+ const digits=s=>String(s||'').replace(/\D/g,'').replace(/^8(?=\d{10}$)/,'7').replace(/^9(?=\d{9}$)/,'79');
+ const verified=!!digits(phone)&&o.verified.some(n=>digits(n)===digits(phone));
+ const priceKnown=d.method==='pickup'||Number.isFinite(d.delivery_price);
+ const shipping=d.method==='pickup'?0:d.delivery_price;
+ const payable=o.total-o.points_used+(priceKnown?shipping:0);
+ const invoice=d.payment==='invoice';
+ const issues=[];
+ if(o.is_admin)issues.push('Заказ из кабинета администратора. Уточнить, является ли он рабочим.');
+ if(o.status!=='confirmed')issues.push(o.status==='new'?'Заказ ещё не подтверждён.':'Не передавать повторно завершённый, отгруженный или отменённый заказ.');
+ if(live.duplicate!==false)issues.push(live.duplicate?'В 1С найден такой номер. Новый документ создавать нельзя.':'Не удалось проверить внешний номер в 1С.');
+ if(!verified)issues.push('Телефон покупателя не подтверждён в этом кабинете.');
+ if(!buyer.name||!buyer.phone)issues.push('Контакты заказа неполные. Данные профиля могли измениться.');
+ if(!d.method||!d.payment)issues.push('В заказе нет способа получения или оплаты.');
+ if(!priceKnown)issues.push('Стоимость доставки не определена. Итог предварительный.');
+ if(o.points_used)issues.push('Согласовать учёт списанных баллов в 1С.');
+ if(!live.template)issues.push('Нет однозначного действующего типового соглашения.');
+ if(live.limited)issues.push('Часть запросов к 1С не дала полного результата.');
+ const lines=o.items.map(i=>{
+   const p=products.get(i.product_id),sku=skuOf(p?.sku),hits=live.items.get(sku);
+   const changed=p&&i.name!==p.brand+' — '+p.name+(p.pack?' ('+p.pack+')':'');
+   const reason=!valid(sku)?'Нет подходящего артикула':+p.matches>1?'Артикул повторяется на сайте':!hits?'Нет ответа 1С':!hits.length?'Не найдено в 1С':hits.length>1?'Несколько карточек 1С':changed?'Название или фасовка на сайте изменились':'';
+   return {...i,sku,pack:p?.pack,reason,match:hits?.length===1?hits[0]:null,amount:i.price*i.qty};
+ });
+ const matched=lines.filter(l=>!l.reason).length;
+ if(matched!==lines.length)issues.push('Проверить товарные строки без однозначного совпадения.');
+ if(!lines.length||lines.some(l=>!Number.isFinite(l.amount)||l.qty<=0)||lines.reduce((s,l)=>s+l.amount,0)!==o.total)issues.push('Проверить состав и сумму заказа.');
+ issues.push('Проверить дубли клиента, плательщика и связь с партнёром. Старые карточки не изменять.',
+   'Подтвердить соглашение, склад, упаковки, НДС и сопоставление менеджера с 1С.');
+ if(d.method==='courier')issues.push('Проверить точку, зону доставки и дату отгрузки.');
+ if(invoice)issues.push('Уточнить тип и реквизиты плательщика для счёта.');
+ return {o,d,external,name,phone,verified,buyer,priceKnown,shipping,payable,invoice,issues,lines,matched,live};
+}
+const field=(label,value,source)=>html`<div class="sim-field"><span>${label}</span><div><b>${value==null||value===''?'Не указано':value}</b><small>${source}</small></div></div>`;
+const block=(title,body)=>html`<section class="panel"><h2>${title}</h2>${body}</section>`;
+function view(s,recent){
+ const selector=html`<div class="page-head"><h1>Симулятор заказа 1С</h1><a href="/admin/orders">Все заказы →</a></div>
+ <p>Только просмотр. Документы и карточки не создаются. Остатки и баллы не меняются.</p>
+ <form method="get" action="${base}" class="sim-select"><label>Последние заказы сайта<select name="id">
+ ${recent.map(r=>html`<option value="${r.id}" ${s?.o.id===r.id?'selected':''}>№ ${r.id} · ${date(r.created_at)} · ${rub(r.total)}</option>`)}</select></label>
+ <button class="btn small">Показать</button></form>
+ <form method="get" class="sim-select"><input aria-label="Номер заказа" type="number" min="1" max="2147483647" required name="id" placeholder="Номер заказа"><button class="btn small ghost">Найти</button></form>`;
+ if(!s)return html`<div class="sim">${selector}<p>Заказов на сайте пока нет.</p></div>`;
+ const {o,d,external,name,phone,verified,buyer,priceKnown,shipping,payable,invoice,issues,lines,matched,live}=s;
+ const a=live.template,stages=a?.ЭтапыГрафикаОплаты||[];
+ const terms=stages.map(x=>x.ВариантОплаты).filter(Boolean).join(', ');
+ const payer=invoice?'Уточнить физлицо, ИП или организацию':'Физическое лицо · предположение';
+ return html`<div class="sim">${selector}
+ <section class="panel"><h2>Заказ № ${o.id} · ${ORDER_STATUS[o.status]||o.status}</h2>
+ <p>${date(o.created_at)} МСК · <a href="/admin/users/${o.user_id}">Кабинет № ${o.user_id}</a></p>
+ <div class="an-cards"><div><small>${priceKnown?'К оплате по заказу':'Без доставки'}</small><strong>${rub(payable)}</strong></div>
+ <div><small>Совпали по артикулу</small><strong>${matched} из ${lines.length}</strong></div></div>
+ <details open><summary>Нужно проверить · ${issues.length}</summary><ul>${issues.map(x=>html`<li>${x}</li>`)}</ul></details></section>
+ ${block('1. Партнёр',html`
+ ${field('Наименование',[o.kennel,name].filter(Boolean).join(' · '),'Питомник из профиля и имя заказчика')}
+ ${field('Телефон',phone,(buyer.phone?'Заказ':'Профиль')+(verified?' · подтверждён':' · требует проверки'))}
+ ${field('Электронная почта',o.email,'Текущий профиль')}
+ ${field('Клиент','Да · частное лицо','Предлагаемый вариант для заводчика')}
+ ${field('Менеджер',o.manager?'Сотрудник сайта № '+o.manager:null,'Последнее назначение на кабинет. Ссылка на сотрудника 1С не задана')}
+ <p>Поиск дублей по персональным данным не выполнялся. Поле ВА_ИдентификаторСайта не используется.</p>`)}
+ ${block('2. Контрагент',html`${field('Плательщик',payer,'В заказе нет отдельной карточки плательщика')}
+ ${field('Заказчик',name,buyer.name?'Данные оформления':'Текущий профиль')}
+ ${field('Связь с партнёром',null,'Потребуется проверенный идентификатор партнёра 1С')}`)}
+ ${block('3. Соглашение',html`${field('Типовое',a?'Найден один кандидат':'Не определено','Справочник 1С · без привязки к клиенту')}
+ ${field('Условия оплаты',terms,'Этапы графика типового соглашения')}
+ ${field('Выбор покупателя',PAYMENTS[d.payment]?.[0],'Форма заказа')}
+ ${['card','cash'].includes(d.payment)&&/Предоплата/.test(terms)?html`<p class="minus">Оплата при получении расходится с предоплатой типового соглашения.</p>`:''}
+ <details><summary>Ссылки из 1С</summary>${['Ref_Key','Организация_Key','Валюта_Key','ВидЦен_Key'].map(k=>field(k,wouldBeId(a?.[k]),'Типовое соглашение · требует согласования'))}</details>`)}
+ ${block('4. Получение',html`${field('Способ',METHODS[d.method],'Заказ сайта')}
+ ${field('Получатель',[d.name,d.phone].filter(Boolean).join(' · '),d.for_other?'Другой человек · не плательщик по умолчанию':'Контакты из заказа')}
+ ${field(d.method==='pickup'?'Пункт':'Адрес',d.point||d.address||o.address,d.method==='pickup'?'Выбранный пункт самовывоза':'Адрес из заказа')}
+ ${d.method==='courier'?html`${field('Дата и интервал',[d.date,d.slot].filter(Boolean).join(' · '),'Пожелание клиента')}
+ ${field('Инструкция',d.addr_note,'Комментарий к адресу')}${field('Точка и зона',null,'Требуется сопоставление в 1С')}`:''}`)}
+ ${block('5. Заказ клиента',html`${field('Номер по данным клиента',external,live.duplicate===false?'Такой номер не найден в 1С':live.duplicate?'Уже есть в 1С':'Поиск не подтверждён')}
+ ${field('Склад',null,'Склад отгрузки в заказе сайта не сохранён')}${field('Комментарий',o.comment,'Заказ сайта')}
+ ${lines.map((l,i)=>html`<article class="an-row"><b>${i+1}. ${l.name}</b>
+ <p>${l.qty} × ${rub(l.price)} = <b>${rub(l.amount)}</b></p>
+ <small>Артикул текущего каталога · ${l.sku||'—'}</small>
+ <p class="${l.reason?'minus':''}">${l.reason||'Одно совпадение в 1С'}</p>
+ ${l.match?html`<p>${l.match.Description} · код ${l.match.Code}</p><details><summary>Поля номенклатуры 1С</summary>
+ ${['Ref_Key','СтавкаНДС_Key','ЕдиницаИзмерения_Key'].map(k=>field(k,wouldBeId(l.match[k]),'Справочник номенклатуры'))}
+ <p>Единицу хранения и упаковку для отгрузки нужно сверить отдельно.</p></details>`:''}</article>`)}
+ ${field('Товары',rub(o.total),'Сумма при оформлении')}${field('Списано баллов',o.points_used,'Заказ сайта · 1 балл = 1 ₽')}
+ ${field('Доставка',priceKnown?rub(shipping):'Уточнит менеджер','Стоимость при оформлении')}`)}
+ ${block('6. Счёт на оплату',html`${field('Действие',invoice?'Подготовить после проверки плательщика':d.payment?'Счёт не выбран':'Уточнить способ оплаты','Настройки заказа')}
+ ${field('Основание',external,'Пока только проект номера заказа')}
+ ${field(priceKnown?'Итого по заказу':'Предварительно',rub(payable),priceKnown?'Товары минус баллы плюс доставка':'Стоимость доставки не включена')}
+ <p>Оплата и проведение документов в этом режиме не проверяются.</p>`)}
+ </div>`;
+}
+async function run(db){
+ if(!process.env.RAILWAY_ENVIRONMENT_ID||!process.env.ONEC_ODATA_URL)return;
+ if(!(await db.query("INSERT INTO settings(key,value) VALUES ('ut_simulator_check_1','started') ON CONFLICT DO NOTHING")).rowCount)return;
+ const s=await load(db,null);
+ if(!s)return console.log('ut-simulator1 empty');
+ const rendered=String(view(s,[s.o])).includes(s.external);
+ console.log('ut-simulator1',JSON.stringify({rendered,items:s.lines.length,matched:s.matched,template:!!s.live.template,duplicate:s.live.duplicate,limited:s.live.limited,admin:s.o.is_admin,method:!!s.d.method,issues:s.issues.length}));
+}
+module.exports={base,load,lookup,view,build,run};

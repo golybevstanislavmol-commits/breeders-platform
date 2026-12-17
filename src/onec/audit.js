@@ -56,6 +56,32 @@ async function startup(db) {
   }
   const ids = items.map(p => p.Ref_Key);
   const obj = name => meta.objects.find(o => o.name === name);
+  if (run === 'v3') {
+    const sets = meta.objects.filter(o=>/^(Catalog|InformationRegister)_.*Штрихкод[^_]*$/.test(o.name));
+    log('barcodeSets',sets.map(o=>o.name).slice(0,20));
+    for (const o of sets.filter(o=>/^(Catalog_ШтрихкодыУпаковокТоваров|InformationRegister_.*Штрихкод[^_]*)$/.test(o.name))) {
+      const fields = [...o.fields,...o.tables.flatMap(t=>t.fields)];
+      log(o.name,fields.filter(f=>/Номенклатура|Товар|Штрихкод|Владелец|Упаковка|^Code$/.test(f)).slice(0,20));
+      if (!fields.includes(key)) continue;
+      await step(o.name,async()=>{
+        const rows=[];
+        const columns = [key,...['Штрихкод','Code','Упаковка_Key'].filter(k=>fields.includes(k))];
+        for (let i=0;i<ids.length;i+=10) {
+          const batch=ids.slice(i,i+10);
+          const data=await read(o.name+(o.tables.some(t=>t.name==='RecordSet')?'_RecordType':''),columns,condition(batch));
+          if (data.some(r=>!batch.includes(r[key]))) throw Error('filter');
+          rows.push(...data);
+        }
+        return [{ rows:rows.length, items:unique(rows,key), codes:unique(rows,'Штрихкод') }];
+      });
+    }
+    const previous=JSON.parse((await db.query("SELECT value FROM settings WHERE key='klatz_audit'")).rows[0].value);
+    const prices=previous.InformationRegister_ЦеныНоменклатуры25.data;
+    const types=[...new Set(prices.map(r=>r.ВидЦены_Key))];
+    log('periods',{ dated:prices.filter(p=>p.Period).length, groups:types.map(type=>unique(prices.filter(r=>r.ВидЦены_Key===type),key)),
+      characteristics:!!obj('Catalog_ХарактеристикиНоменклатуры'), states:!!obj('InformationRegister_СостоянияЗаказовКлиентов') });
+    return;
+  }
   const dict = meta.objects.map(o => o.name).filter(n => /^(Catalog_(Производители|ВидыЦен|НаборыУпаковок|УпаковкиЕдиницыИзмерения|Марки|ХарактеристикиНоменклатуры)|InformationRegister_(Штрихкоды|ЦеныНоменклатуры|СостоянияЗаказовКлиентов))/.test(n));
   log('other',meta.objects.map(o=>o.name).filter(n=>/штрихкод|^Catalog_ХарактеристикиНоменклатуры$|^InformationRegister_СостоянияЗаказовКлиентов$/i.test(n)).slice(0,10));
   const n = k => items.filter(p => filled(p[k])).length;

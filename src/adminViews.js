@@ -32,9 +32,45 @@ function productPreview(result) {
     </details>`)}`;
 }
 
+function klatz(counts, report, scope, query) {
+  const top = html`${tabs('onec', counts)}<h1>KLATZ! из 1С</h1>`;
+  if (!report) return html`${top}<p>Выгрузка ещё не готова.</p>`;
+  const { stats, items, date } = report;
+  const groups = [
+    ['all', 'Все позиции', items],
+    ['new', 'Без совпадения на сайте', items.filter(p => !p.reasons.includes('артикул сайта') && !p.review)],
+    ['site', 'Совпал артикул', items.filter(p => p.reasons.includes('артикул сайта') && !p.review)],
+    ['review', 'Проверить', items.filter(p => p.review)],
+  ];
+  const group = groups.find(g => g[0] === scope) || groups[0];
+  const found = group[2].filter(p => [p.Description, p.НаименованиеПолное, p.Артикул, p.Code, p.path]
+    .some(v => v?.toLowerCase().includes(query.toLowerCase())));
+  return html`${top}
+    <section class="panel" style="overflow-wrap:anywhere">
+    <p>Получено позиций — ${stats.matched} · ${dateTime(date)}. Цены и наличие в магазине не менялись.</p>
+    ${stats.missingBrandSet ? html`<p>Справочник марок недоступен. Отбор по названиям, папкам и артикулам сайта.</p>` : ''}
+    <p><a class="btn ghost small" href="/admin/onec/klatz.csv">Скачать все позиции в CSV</a></p>
+    <p class="filters">${groups.map(([id, title, list]) => html`<a href="?scope=${id}" class="${id === group[0] ? 'on' : ''}">${title} · ${list.length}</a>`)}</p>
+    <form method="get"><input type="hidden" name="scope" value="${group[0]}">
+      <input type="search" aria-label="Поиск по выборке" name="q" value="${query}" placeholder="Название, артикул, код или папка" maxlength="100">
+      <button class="btn small">Найти</button></form>
+    <p class="muted">Найдено — ${found.length}. Нажмите на название, чтобы открыть карточку.</p>
+    ${found.map(p => html`<details style="padding:12px 0;border-top:1px solid var(--line)">
+      <summary><b>${p.Description || p.НаименованиеПолное || 'Без названия'}</b><br>
+      Артикул ${p.Артикул || '—'} · Код ${p.Code || '—'}
+      ${p.review ? html`<br><b>${p.review}</b>` : ''}</summary>
+      <p>${p.path || 'Без папки'}<br>Совпадение по полям — ${p.reasons.join(', ')}</p>
+      ${Object.entries(p).filter(([k,v]) => v && v !== '00000000-0000-0000-0000-000000000000' &&
+        !['path','reasons','review','Description','Артикул','Code'].includes(k))
+        .map(([k,v]) => html`<p><b>${k}</b><br>${v}</p>`)}
+    </details>`)}
+  </section>`;
+}
+
 function onec(counts, report, sample) {
   const missing = ['ONEC_ODATA_URL', 'ONEC_USER', 'ONEC_PASSWORD'].filter(k => !process.env[k]);
   return html`${tabs('onec', counts)}<h1>Подключение к 1С</h1>
+    <p><a class="btn" href="/admin/onec/klatz">Ассортимент KLATZ!</a></p>
     ${missing.length ? '' : html`<section class="panel" style="overflow-wrap:anywhere;margin-bottom:16px">
       <h2>Товары из 1С</h2>
       <p>До 100 позиций для проверки. Цены и остатки на сайте не изменятся.</p>
@@ -402,4 +438,4 @@ function variants({ list, more = 0, q = '', groups, groupsMore = 0, groupsTotal 
   </form>` : ''}`;
 }
 
-module.exports = { onec, orders, reviews, litters, users, user, products, exportPage, loyalty, variants, filters, searchAdmin };
+module.exports = { klatz, onec, orders, reviews, litters, users, user, products, exportPage, loyalty, variants, filters, searchAdmin };

@@ -146,3 +146,44 @@ test('Адресная сверка экранирует артикул, сох�
   assert.equal(report.matches[0].unique, 1);
   assert.doesNotMatch(JSON.stringify(diagnostics(report, false)), /А'Б/);
 });
+
+test('KLATZ — все страницы, разные основания отбора, сверка состава и выгрузка', async () => {
+  const { collect, csv } = require('../src/onec/klatz');
+  const id = i => '00000000-0000-0000-0000-' + String(i).padStart(12, '0');
+  const item = (i, title, other) => ({ Ref_Key: id(i), Description: title, IsFolder: false,
+    Артикул: String(i), ТипНоменклатуры: 'Товар', ...other });
+  const rows = [
+    item(1, 'KLATZ!', { IsFolder: true }), item(2, 'Корм', { IsFolder: true, Parent_Key: id(1) }),
+    item(3, 'Корм', { Parent_Key: id(2) }), item(4, 'Клатц 10 кг', { Описание: 'я'.repeat(800) }),
+    item(5, 'Корм', { Марка_Key: id(11) }), item(6, 'Другой'), item(7, 'Буклет klatz!'),
+    item(8, 'Корм 1 кг'), item(9, 'SKLATZ'), item(10, 'KLATZ!', { Артикул: '4' }),
+  ];
+  const schema = async () => ({ ok: true, objects: [
+    { name: 'Catalog_Номенклатура', fields: { includes: () => true } }, { name: 'Catalog_Марки' }] });
+  const db = { query: async () => ({ rows: [{ brand: 'KLATZ!', sku: '8' }] }) };
+  let omit = false;
+  const request = async (url, opts) => {
+    assert.equal(opts.method, 'GET');
+    assert.equal(opts.redirect, 'manual');
+    const q = url.searchParams, filter = q.get('$filter');
+    assert.ok(filter.includes('DeletionMark eq false'));
+    if (q.has('$skip')) {
+      assert.equal(q.get('$orderby'), 'Ref_Key');
+      const skip = Number(q.get('$skip'));
+      const source = decodeURI(url.pathname).endsWith('_Марки') ? [item(11, 'Klatz')] : rows;
+      return Response.json({ value: source.slice(skip, skip + 3) });
+    }
+    return Response.json({ value: rows.filter(r => filter.includes(r.Ref_Key)).slice(+omit) });
+  };
+  const report = await collect(db, { env, request, schema });
+  assert.equal(report.stats.matched, 6);
+  assert.equal(report.stats.onSite, 1);
+  assert.equal(report.stats.brand, 1);
+  assert.equal(report.stats.folderOnly, 1);
+  assert.equal(report.stats.repeated, 2);
+  assert.equal(report.stats.review, 4);
+  assert.ok(csv(report.items).includes('я'.repeat(800)));
+  assert.match(csv([{ Description: ' =bad;"' }]), /' =bad;""/);
+  omit = true;
+  await assert.rejects(collect(db, { env, request, schema }), /incomplete/);
+});

@@ -38,10 +38,11 @@ function compare(items, products) {
     return { field, column, unique, ambiguous, repeated: [...remote.values()].filter(n => n > 1).length };
   });
 }
-async function read(env, request, fields, filter) {
+async function page(env, request, fields, filter, { set = catalog, skip, top = limit } = {}) {
   const { url, authorization } = configuration(env);
-  const target = new URL(catalog, url);
-  target.search = '?$format=json&$top=' + limit + '&$select=' + fields.join(',') + '&$filter=' + encodeURIComponent(filter);
+  const target = new URL(set, url);
+  target.search = '?$format=json&$top=' + top + '&$select=' + fields.join(',') + '&$filter=' + encodeURIComponent(filter);
+  if (skip != null) target.search += '&$orderby=Ref_Key&$skip=' + skip;
   const response = await request(target, { method: 'GET', redirect: 'manual', signal: AbortSignal.timeout(20000),
     headers: { Authorization: authorization, Accept: 'application/json' } });
   if (!response.ok) {
@@ -57,9 +58,13 @@ async function read(env, request, fields, filter) {
   }
   const data = JSON.parse(Buffer.concat(chunks).toString('utf8').replace(/^\uFEFF/, ''));
   const rows = data?.value ?? data?.d?.results;
-  if (!Array.isArray(rows) || rows.length > limit || rows.some(row => !row || !row.Ref_Key)) {
+  if (!Array.isArray(rows) || rows.length > top || rows.some(row => !row || !row.Ref_Key)) {
     throw new Failure('Непредвиденный формат ответа');
   }
+  return rows;
+}
+async function read(env, request, fields, filter) {
+  const rows = await page(env, request, fields, filter);
   return rows.filter(r => !r.IsFolder && !r.DeletionMark).map(r =>
     Object.fromEntries(fields.map(f => [f, text(r[f]).slice(0, 500)])));
 }
@@ -149,4 +154,4 @@ async function startup(db) {
 }
 
 const bySku = db => preview(db, check, fetch, process.env, true);
-module.exports = { preview, bySku, diagnostics, startup };
+module.exports = { page, Failure, text, filled, keyCounts, preview, bySku, diagnostics, startup };

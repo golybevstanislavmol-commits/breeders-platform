@@ -66,79 +66,20 @@ async function prepare(db,name,phone){
  const recent=ids.length?await q(O,['Ref_Key','Товары','Статус'],condition(ids,'Ref_Key'),12):[];
  const opts=[...new Set(recent.flatMap(r=>r.Товары.filter(x=>held.some(h=>String(h.ДокументОтгрузки).includes(r.Ref_Key)&&h.Номенклатура_Key===x.Номенклатура_Key)).map(x=>x.ВариантОбеспечения)))];
  log('opts16',{n:held.length,orders:recent.length,opts,status:[...new Set(recent.map(x=>x.Статус))]});
- const variant=opts.find(x=>/Резерв/i.test(x)&&!/Поступ|Мере|Обособ/i.test(x))||'СоСклада';
- const lines=(qty,cancel=false)=>[{LineNumber:1,ВариантОбеспечения:variant,ДатаОтгрузки:now,Номенклатура_Key:sku.Ref_Key,Склад_Key:whid,Упаковка_Key:l.Упаковка_Key,КоличествоУпаковок:qty,Количество:qty,Цена:512,Сумма:512*qty,СуммаСНДС:512*qty,СтавкаНДС_Key:l.СтавкаНДС_Key,СуммаНДС:Math.round(512*qty*22/122*100)/100,Отменено:cancel}];
- const get=async()=>{
-   const r=exact(await find());
-   if(r.Партнер_Key!==partner||r.Товары.length!==1||r.Товары[0].Номенклатура_Key!==sku.Ref_Key||r.Комментарий!==note||r.Контрагент_Key!==party||r.НомерПоДаннымКлиента!==ext||r.Склад_Key!==whid||!r.Ref_Key||key&&r.Ref_Key!==key)throw Error('verify');
-   key=r.Ref_Key;
-   log('order14',{supply:r.Товары[0].ВариантОбеспечения,id:r.Number,status:r.Статус,posted:r.Posted,total:r.СуммаДокумента,qty:r.Товары[0]?.Количество,cancel:r.Товары[0]?.Отменено});
-   return r;
- };
-
- const pay=n=>[{LineNumber:1,ВариантОплаты:'КредитСдвиг',ВариантОтсчета:'ОтДатыОтгрузки',ДатаОтгрузки:now,ДатаПлатежа:now,СуммаПлатежа:512*n,ПроцентПлатежа:100}];
- if((await find()).length||!((await snapshot('before'))>=2))throw Error('verify');
- try{
-   await post(O,{Date:now,Posted:false,Статус:"КОбеспечению",ДатаОтгрузки:now,ЭтапыГрафикаОплаты:pay(1),НомерПоДаннымКлиента:ext,Партнер_Key:partner,Контрагент_Key:party,Соглашение_Key:a.Ref_Key,Организация_Key:a.Организация_Key,Валюта_Key:a.Валюта_Key,Склад_Key:whid,СуммаДокумента:512,ЦенаВключаетНДС:true,НалогообложениеНДС:'ПродажаОблагаетсяНДС',ХозяйственнаяОперация:'РеализацияКлиенту',ФормаОплаты:'Безналичная',СпособДоставки:'Самовывоз',ТребуетсяДоставка:false,Комментарий:note,Товары:lines(1)});
-
-   for(const n of [1,2]){
-     let r=await get();
-     if(n===2){
-       await post(O,{СуммаДокумента:1024,ЭтапыГрафикаОплаты:pay(2),Товары:lines(2)},key);
-       r=await get();
-     }
-     if(r.Товары[0].Количество!==n||r.Товары[0].ВариантОбеспечения!==variant||r.СуммаДокумента!==512*n)throw Error('verify');
-     await post(O,null,key,'Post');
-     r=await get();
-     if(!r.Posted)throw Error('verify');
-     await snapshot(n);
-   }
- }finally{
-   const found=await find();
-   log('exists14',found.length);
-   if(found.length){
-     const x=await get();
-     const close={Статус:'Закрыт',СуммаДокумента:0,ЭтапыГрафикаОплаты:[],Товары:lines(x.Товары[0].Количество,true)};
-     try{
-       await post(O,close,key);
-       if((await get()).Posted)await post(O,null,key,'Post');
-     }catch{log('fallback14',true)}
-     let z=await get();
-     if(z.Posted&&(!z.Товары[0].Отменено||z.Статус!=='Закрыт')){
-       await post(O,null,key,'UndoPosting');
-       z=await get();
-     }
-     if(!z.Posted&&!z.Товары[0].Отменено)await post(O,close,key);
-     z=await get();
-     await snapshot('cancel');
-     if(!z.Товары[0].Отменено||z.Статус!=='Закрыт')throw Error('verify');
-   }
- }
-}
-async function post(set,body,key,action){
- if(set!==O||key&&!/^[a-f0-9-]{36}$/i.test(key))throw Error('type');
- const {url,authorization}=configuration(process.env);
- if(url.origin!=='https://1c.kotmatros.ru'||url.pathname!=='/distr/odata/standard.odata/$metadata')throw Error('target');
- const res=await fetch(new URL(set+(key?"(guid'"+key+"')":"")+(action?'/'+action+(action==='Post'?'?PostingModeOperational=true':''):'?$format=json') ,url),{method:action?'POST':key?'PATCH':'POST',redirect:'error',headers:{Authorization:authorization,Accept:'application/json','Content-Type':'application/json;charset=utf-8'},body:action?undefined:JSON.stringify(body),signal:AbortSignal.timeout(30000)});
- const raw=await res.text();
- if(!res.ok){
-   const safe=raw.replace(/[0-9+]{5,}|[a-f0-9-]{20,}|https?:[^ ]+|[a-zA-Z]+@[a-zA-Z.]+/gi,'…');
-   log('err12',safe.replace(/[a-f0-9-]{8,}/gi,'…').slice(0,320));
-   log('detail9',{objects:raw.match(/(?:РегистрСведений|Справочник|ОбщийМодуль)\.[а-яА-ЯёЁa-zA-Z0-9_]+/g)?.slice(0,10),alias:/КАК\s+ДополнительныеСведенияПартнеры/i.test(raw),query:raw.match(/(?:ИЗ|СОЕДИНЕНИЕ)\s+РегистрСведений\.[а-яА-ЯёЁa-zA-Z0-9_]+/gi)?.slice(0,3)});
-   log('cause8',safe.split(/[^а-яА-ЯёЁa-zA-Z]+/).filter(w=>/выполн|прочита|выбра|получи|регистр|дополн|удален|измен|записа|сведен|справоч|выгруз|ошиб|провер|запис|создан|обработ|объект|доступ|прав|заполн|указа|пуст|отказ|значен|менедж|дат|групп|поле|телефон|партнер|расшир|контакт|наимен|вид|формат|данн|свойств|валид|недостат|невер|пользоват|обязат|регистрац|контраген|операци|код|определ|чтени|сериализ|строк|област|уникал|требует|запрещ|роли|категор|исключен|событ|недопуст|метод|конфликт|ссылк|обмен|параметр|модул|приведен|отсутств|перед|тип|сохран|информац|разрешен|дубли|действ|имени|изменен|добавл|xml|json/i.test(w)).slice(0,50));
-   log('denied',{set,http:res.status,reasons:['прав','доступ','заполн','значени','формат','контакт','дубл','телефон','реквизит','запис','поле','менеджер','обработчик','ИНН'].filter(k=>raw.toLowerCase().includes(k.toLowerCase()))});
-   throw Error('HTTP'+res.status);
- }
- log('created',{set,status:res.status});
- if(action||!raw)return null;
- const r=JSON.parse(raw);
- return r.Ref_Key||r.d?.Ref_Key;
+ const fields=obj(O).fields.filter(f=>!f.endsWith('_Type')&&!obj(O).tables.some(t=>t.name===f)&&!f.includes('ЗначенияПолей'));
+ const test=exact(await find());
+ const docs=await read(O,[...fields,'Товары'],condition([recent[0].Ref_Key,test.Ref_Key],'Ref_Key'),2);
+ const ref=docs.find(x=>x.Ref_Key===recent[0].Ref_Key),t=docs.find(x=>x.Ref_Key===test.Ref_Key);
+ const missing=(x,y)=>Object.keys(x).filter(k=>filled(x[k])&&x[k]!==false&&x[k]!==0&&!String(x[k]).startsWith('0001-')&&(!filled(y[k])||y[k]===false||y[k]===0||String(y[k]).startsWith('0001-')));
+ log('diff17',missing(ref,t));
+ log('line17',missing(ref.Товары.find(x=>x.ВариантОбеспечения==='СоСклада'),t.Товары[0]));
+ log('values17',{org:ref.Организация_Key===a.Организация_Key,agreement:ref.Соглашение_Key===a.Ref_Key,tax:ref.НалогообложениеНДС,pay:ref.ФормаОплаты,operation:ref.ХозяйственнаяОперация});
 }
 async function run(db){
- if(process.env.UT_PILOT_INPUT!=='retry16')return;
+ if(process.env.UT_PILOT_INPUT!=='retry17')return;
  const {rows:[{phone,name}={}]}=await db.query("SELECT phone,name FROM users WHERE id=135 AND source='ut-pilot' AND NOT is_admin");
  if(!/^\+7\d{10}$/.test(phone)||!/^\p{L}+ \p{L}+$/u.test(name))return;
- if(!(await db.query("INSERT INTO settings(key,value) VALUES ('ut_pilot_scan_16','started') ON CONFLICT DO NOTHING")).rowCount)return;
+ if(!(await db.query("INSERT INTO settings(key,value) VALUES ('ut_pilot_scan_17','started') ON CONFLICT DO NOTHING")).rowCount)return;
  try{await prepare(db,name,phone);log('scan','done')}catch(e){log('scan',/^(HTTP\d+|schema|count\d+|duplicate|size|target|type|limit|verify)$/.test(e.message)?e.message:'failed')}
 }
 module.exports={run};

@@ -3,7 +3,7 @@ const { read,condition }=require('./audit');
 const { identify,numbers }=require('./retail');
 const { patterns,labels }=require('./commentStats');
 const { text,filled }=require('./products');
-const schema=`
+const schema=require("./removal").schema+`
 CREATE TABLE IF NOT EXISTS archive_contacts (
  id SERIAL PRIMARY KEY, phone TEXT NOT NULL UNIQUE,
  suspect BOOLEAN NOT NULL DEFAULT false, disposition TEXT NOT NULL DEFAULT 'pending',
@@ -118,9 +118,10 @@ async function enrich(orders,log){
   return {lines:lines.length,unknown:lines.filter(l=>!l.name).length,currencies:new Set(orders.map(d=>d.currency)).size};
 }
 async function save(client,orders){
+  orders=await require("./removal").prepare(client,orders);
   const contacts=new Map();
   for(const d of orders)for(const n of d.phones)contacts.set(n,!!contacts.get(n)||d.data.service.includes(n));
-  if(!contacts.size)throw Error('no-contacts');
+
   await client.query(`INSERT INTO archive_contacts(phone,suspect)
     SELECT * FROM unnest($1::text[],$2::boolean[]) ON CONFLICT(phone) DO UPDATE SET suspect=excluded.suspect`,
     [[...contacts.keys()],[...contacts.values()]]);
@@ -140,7 +141,7 @@ async function save(client,orders){
     count(*) FILTER(WHERE cardinality(phones)=1)::int AS single,count(group_id)::int AS multiple,
     count(distinct group_id)::int AS groups,(SELECT count(*)::int FROM archive_contacts) AS contacts,
     (SELECT count(*)::int FROM archive_contacts WHERE suspect) AS suspect,
-    sum(jsonb_array_length(data->'lines'))::int AS lines FROM archive_orders`);
+    coalesce(sum(jsonb_array_length(data->'lines')),0)::int AS lines FROM archive_orders`);
   if(result.orders!==orders.length||result.contacts!==contacts.size||result.lines!==orders.reduce((s,d)=>s+d.data.lines.length,0))throw Error('verify');
   return result;
 }

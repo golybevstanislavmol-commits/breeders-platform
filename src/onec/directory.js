@@ -124,6 +124,14 @@ async function contact(pool,id,token){
       <label>Контакт<select name="status">${options(dispositions,c.disposition)}</select></label>
       <button class="btn small">Сохранить</button>
     </form><p class="muted">Статус «Клиент» разрешает просмотр покупок после проверки по СМС. Для групп также нужна роль «Основной».</p></section>
+    <details class="panel"><summary class="minus">Удалить из базы — не питомник</summary>
+      <p>Удалить ${phone(c.phone)} и карточку контакта? Заказов только с этим номером будет удалено · ${single.length}.</p>
+      <p>Общих заказов · ${orders.length-single.length}. В них останутся товары и другие номера. Адреса, комментарии и имена будут удалены, доступ покупателям закрыт.</p>
+      <p>Действие необратимо. Повторный импорт пропустит номер. Данные в 1С, учётная запись сайта и подтверждённые телефоны сохранятся.</p>
+      <form method="post">${hidden(token,c)}
+        <label><input type="checkbox" name="confirm" value="yes" required> Подтверждаю удаление из архива сайта</label>
+        <button class="btn small" name="action" value="remove">Удалить безвозвратно</button>
+      </form></details>
     ${groups.length?html`<section class="panel"><h2>Группы · ${groups.length}</h2>${groups.map(groupLink)}</section>`:''}
     <section class="panel"><h2>Все упоминания в заказах · ${orders.length}</h2>${orders.map(orderLink)}</section>`;
 }
@@ -152,6 +160,7 @@ async function order(pool,id){
   return html`${back(o.phones.length?'orders':'missing')}<h1>Заказ № ${o.num}</h1>
     <section class="panel"><b>${date(o.day)} · ${o.status} · ${o.posted?'Проведён':'Не проведён'}</b>
       <p>${o.warehouse} · <strong>${money(o.total,o.currency)}</strong></p>
+      ${d.redacted?html`<p>Часть данных удалена. Заказ скрыт от покупателей.</p>`:''}
       ${o.group_id?html`<p><a class="btn small" href="${base}/group/${o.group_id}">Группа № ${o.group_id} →</a></p>`:''}
       ${contacts.length?contacts.map(c=>html`<p><a href="${base}/contact/${c.id}">${phone(c.phone)}</a> · ${c.display_name||badge(c)}
         ${d.service?.includes(c.phone)?' · служебная подпись':''}</p>`):html`<p>Телефон не найден</p>`}
@@ -190,6 +199,13 @@ function register({app,pool,admin,wrap,render,flash}){
       if(!/^\d{1,9}$/.test(id)||!/^\d{1,9}$/.test(b.revision))return res.sendStatus(400);
       let result;
       if(kind==='contact'){
+        if(b.action==='remove'){
+          if(b.confirm!=='yes')return res.sendStatus(400);
+          const removed=await require('./removal').remove(pool,id,b.revision,req.user.id);
+          if(!removed)return res.status(409).send('Контакт изменён или уже удалён. Обновите страницу.');
+          flash(req,'success','Контакт удалён из базы заводчиков');
+          return res.redirect(base);
+        }
         if(!Object.hasOwn(dispositions,b.status)||typeof b.status!=='string')return res.sendStatus(400);
         const trim=v=>typeof v==='string'?v.trim().slice(0,160):'';
         result=await pool.query(`UPDATE archive_contacts SET disposition=$1,display_name=$2,kennel=$3,

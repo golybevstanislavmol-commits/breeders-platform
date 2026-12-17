@@ -36,12 +36,14 @@ test('Оформление на изолированной базе PostgreSQL',
   const adjust = amount => manager('/admin/users/' + id + '/points', { amount, comment: 'Тест' });
   const balance = async () => (await one('SELECT sum(amount)::int AS n FROM points WHERE user_id=' + id)).n;
 
+  let imported;
   await t.test('Архив не дублирует заказы и не объединяет цепочки номеров',async()=>{
     const archive=require('../src/onec/archive');
     const before=await one('SELECT (SELECT count(*) FROM users) u,(SELECT count(*) FROM orders) o,(SELECT count(*) FROM points) p');
     const docs=['89000000001 89000000002','курьер: 89000000002, 89000000001','89000000002 89000000003','Без контакта','89000000001'].map((note,i)=>archive.project({
       Ref_Key:'00000000-0000-0000-0000-00000000000'+i,Number:'Тест-'+i,Date:'2025-11-30T12:15:00',Статус:'Закрыт',СуммаДокумента:150,
       Товары:[{Количество:2,Цена:75,Сумма:150}],Posted:true,Комментарий:note+' <script>test</script>'}));
+    imported=docs;
     const saved=await archive.save(db,docs);
     assert.deepEqual(await archive.save(db,docs),saved);
     assert.deepEqual(saved,{orders:5,posted:5,groups:2,single:1,multiple:3,missing:1,suspect:1,contacts:3,lines:5});
@@ -78,6 +80,28 @@ test('Оформление на изолированной базе PostgreSQL',
     assert.equal((await manager(root+'/contact/'+c,{token,revision:'0',status:'customer',name:'<test>'})).status,302);
     assert.match((await manager(root+'/contact/'+c)).html,/&lt;test&gt;/);
     assert.doesNotMatch((await buyer('/app/orders')).html,/Тест-0/);
+  });
+
+  await t.test('Удаление из архива, защита общих заказов и повторный импорт',async()=>{
+    const root='/admin/breeders';
+    const {id,revision}=await one("SELECT id,revision FROM archive_contacts WHERE phone='+79000000001'");
+    const url=root+'/contact/'+id;
+    const body=(await manager(url)).html;
+    assert.match(body,/Удалить из базы/);
+    const token=body.match(/name="token" value="([^"]+)"/)[1];
+    const form={action:'remove',confirm:'yes',token,revision};
+    assert.equal((await buyer(url,form)).status,403);
+    assert.equal((await manager(url,{...form,confirm:''})).status,400);
+    assert.equal((await manager(url,{...form,token:'bad'})).status,403);
+    assert.equal((await manager(url,{...form,revision:99})).status,409);
+    assert.equal((await manager(url,form)).location,root);
+    assert.equal((await manager(url)).status,404);
+    const counts=await require('../src/onec/archive').save(db,imported);
+    assert.equal(counts.contacts,2);
+    assert.equal(counts.orders,4);
+    assert.equal(counts.groups,1);
+    assert.equal((await one("SELECT count(*)::int AS n FROM archive_orders WHERE data ? 'redacted' AND NOT data ? 'note' AND phones=ARRAY['+79000000002']")).n,2);
+    assert.equal((await manager(root)).status,200);
   });
 
   await t.test('Гость, участник, администратор', async () => {

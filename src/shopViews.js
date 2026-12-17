@@ -30,15 +30,29 @@ function buy(p, qty, big = false) {
 const earnLine = (price, earn) => earn && earn.pct > 0
   ? html`<div class="earn" title="${earn.first ? 'Первый заказ' : `Уровень «${earn.tier}»`}: ${fmtPct(earn.pct)}% баллами">+${pts(Math.floor(price * earn.pct / 100))} ${plural(Math.floor(price * earn.pct / 100), 'балл', 'балла', 'баллов')} · ${fmtPct(earn.pct)}%</div>` : '';
 
+function photos(p) {
+  const sources = [...new Set((p.images || []).filter(Boolean))];
+  if (!sources.length) sources.push(p.image);
+  const multi = sources.length > 1;
+  return html`<div class="tile-photos">
+    <div class="photo-strip">${sources.map((src,i) => html`<a href="${productUrl(p)}" class="pcard-img" aria-label="${title(p)} · фото ${i+1} из ${sources.length}">
+      ${src ? html`<img src="${i ? src.replace(/\.970\.(jpe?g|png|webp)$/i,'.400.$1') : p.image || src}"
+        ${/\.970\.(jpe?g|png|webp)$/i.test(src) ? html`srcset="${src.replace(/\.970\./i,'.400.')} 400w, ${src} 970w" sizes="auto, (max-width:600px) 90vw, 260px"` : ''}
+        alt="${title(p)}" loading="lazy" decoding="async" draggable="false">` : NO_IMG}</a>`)}</div>
+    ${multi ? html`<button type="button" class="photo-next" aria-label="Следующее фото"><span>1</span> / ${sources.length} ›</button>` : ''}
+  </div>`;
+}
+
 function variantCard(p, cart, earn) {
   const vs = p.variants;
   return html`<article class="pcard has-vars ${p.in_stock === false ? 'out' : ''}">
-    <a href="${productUrl(p)}" class="pcard-img">${pic(p.image, title(p))}</a>
+    ${photos(p)}
     <div class="pcard-body">
       <a href="${productUrl(p)}" class="pcard-name">${title(p)}</a>
       <div class="vars" role="group" aria-label="Фасовка">${vs.map(v => html`<button type="button" class="var ${v.id === p.id ? 'on' : ''} ${v.in_stock === false ? 'out' : ''}"
-        data-vid="${v.id}" data-href="${productUrl(v)}" data-img="${v.image || ''}" aria-pressed="${v.id === p.id ? 'true' : 'false'}">${v.pack || '—'}</button>`)}</div>
+        data-vid="${v.id}" data-href="${productUrl(v)}" aria-pressed="${v.id === p.id ? 'true' : 'false'}">${v.pack || '—'}</button>`)}</div>
       ${vs.map(v => html`<div class="var-pane" data-vid="${v.id}" ${v.id === p.id ? '' : raw('hidden')}>
+        <template class="pack-photos">${photos(v)}</template>
         <div class="pcard-meta">${v.sku ? html`<span>Арт. ${v.sku}</span>` : ''}</div>
         ${v.in_stock === false ? '' : earnLine(v.price, earn)}
         <div class="pcard-buy ${v.in_stock === false ? 'out' : ''}"><b class="price">${rub(v.price)}</b>${buy(v, cart.get(v.id) || 0)}</div></div>`)}
@@ -49,7 +63,7 @@ function variantCard(p, cart, earn) {
 function card(p, cart, earn) {
   if (p.variants && p.variants.length > 1) return variantCard(p, cart, earn);
   return html`<article class="pcard ${p.in_stock === false ? 'out' : ''}">
-    <a href="${productUrl(p)}" class="pcard-img">${pic(p.image, title(p))}</a>
+    ${photos(p)}
     <div class="pcard-body">
       <a href="${productUrl(p)}" class="pcard-name">${title(p)}</a>
       <div class="pcard-meta">${p.pack ? html`<span class="pack">${p.pack}</span>` : ''}${p.sku ? html`<span>Арт. ${p.sku}</span>` : ''}</div>
@@ -159,7 +173,7 @@ function shopPage({ list, total = list.length, outOfStock = 0, more = null, face
           <select name="sort" form="ff">${Object.entries(SORTS).filter(([k]) => k !== 'relevance' || f.q).map(([k, v]) => html`<option value="${k}" ${f.sort === k ? 'selected' : ''}>${v}</option>`)}</select>
         </label>
       </div>
-      ${list.length ? html`<div class="pgrid" id="pgrid">${cardsHtml(list, cart, earn)}</div>${more ? moreButton(more) : ''}` : html`
+      ${list.length ? html`<button class="photo-size" type="button" aria-pressed="false" hidden>Крупные фото</button><div class="pgrid" id="pgrid">${cardsHtml(list, cart, earn)}</div>${more ? moreButton(more) : ''}` : html`
       <div class="empty"><b>Ничего не нашлось</b><p>Попробуйте другой запрос или уберите часть фильтров.</p><a href="/app/shop" class="btn-cta-s">Показать все товары</a></div>`}
     </section>
   </div>`;

@@ -521,3 +521,14 @@ test('Остатки по складам видны только на стран
  assert.match(detail(second),/Краснодар.*7 шт./s);
  assert.doesNotMatch(detail({...p,store_stock:null}),/store-stock/);
 });
+
+test('Галерея плитки учитывает уникальные фото и разрешение оригинала',()=>{
+ const {cardsHtml}=require('../src/shopViews');
+ const p={id:1,brand:'A',name:'B',price:50,image:'a.400.jpg'};
+ const render=images=>String(cardsHtml([{...p,images}],new Map()));
+ assert.doesNotMatch(render(['a.970.jpg','a.970.jpg']),/photo-next/);
+ const gallery=render(['a.970.jpg','b.970.jpg']);
+ assert.match(gallery,/photo-next/);
+ assert.match(gallery,/b.400.jpg 400w, b.970.jpg 970w/);
+ assert.equal(gallery.match(/class="pcard-img"/g).length,2);
+});

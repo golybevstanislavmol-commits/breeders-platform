@@ -121,9 +121,9 @@
     var card = b.closest('.pcard');
     card.querySelectorAll('.var').forEach(function (x) { x.classList.toggle('on', x === b); x.setAttribute('aria-pressed', x === b); });
     card.querySelectorAll('.var-pane').forEach(function (p) { p.hidden = p.dataset.vid !== b.dataset.vid; });
-    card.querySelectorAll('a.pcard-img, a.pcard-name').forEach(function (a) { a.href = b.dataset.href; });
-    var img = card.querySelector('.pcard-img img');
-    if (img && b.dataset.img) img.src = b.dataset.img;
+    card.querySelectorAll('a.pcard-name').forEach(function (a) { a.href = b.dataset.href; });
+    var photos = card.querySelector('.var-pane:not([hidden]) .pack-photos');
+    card.querySelector('.tile-photos').replaceWith(photos.content.cloneNode(true));
   });
 
   // Выбор количества перед добавлением в корзину.
@@ -287,7 +287,57 @@
     sInput.addEventListener('blur', function () { setTimeout(close, 150); });
   }
 
+  // Делегирование работает и для следующих страниц каталога.
+  document.addEventListener('scroll', function (e) {
+    var strip = e.target;
+    if (!strip.classList || !strip.classList.contains('photo-strip') || !strip.clientWidth) return;
+    var n = strip.parentElement.querySelector('.photo-next span');
+    if (n) n.textContent = 1 + Math.round(strip.scrollLeft / strip.clientWidth);
+  }, true);
+  document.addEventListener('click', function (e) {
+    var next = e.target.closest('.photo-next');
+    if (!next) return;
+    var strip = next.previousElementSibling;
+    var index = (Math.round(strip.scrollLeft / strip.clientWidth) + 1) % strip.children.length;
+    strip.scrollLeft = index * strip.clientWidth;
+  });
+  var sizeButton = document.querySelector('.photo-size');
+  if (sizeButton) {
+    function setSize(large) {
+      $('pgrid').classList.toggle('large-photos', large);
+      sizeButton.setAttribute('aria-pressed', String(large));
+      sizeButton.textContent = large ? 'По два в ряд' : 'Крупные фото';
+    }
+    sizeButton.hidden = false;
+    try { setSize(localStorage.getItem('largePhotos') === '1'); } catch (_) {}
+    sizeButton.addEventListener('click', function () {
+      var large = !$('pgrid').classList.contains('large-photos');
+      setSize(large);
+      try { localStorage.setItem('largePhotos', large ? '1' : '0'); } catch (_) {}
+    });
+  }
+
   // Галерея на странице товара.
+  var mainPhoto = document.querySelector('.g-main');
+  if (mainPhoto) {
+    var start;
+    mainPhoto.addEventListener('touchstart', function(e) {
+      start = e.touches.length === 1 ? e.touches[0] : null;
+    }, {passive:true});
+    mainPhoto.addEventListener('touchend', function(e) {
+      if (!start || e.touches.length) return;
+      var dx = e.changedTouches[0].clientX - start.clientX;
+      var dy = e.changedTouches[0].clientY - start.clientY;
+      start = null;
+      if (Math.abs(dx) < Math.max(40, Math.abs(dy)*1.5)) return;
+      var thumbs = Array.from(document.querySelectorAll('.g-thumbs button'));
+      if (thumbs.length < 2) return;
+      var i = thumbs.findIndex(function(b){ return b.classList.contains('on'); });
+      var target = thumbs[(i + (dx < 0 ? 1 : -1) + thumbs.length) % thumbs.length];
+      target.click();
+      target.parentElement.scrollLeft = target.offsetLeft - thumbs[0].offsetLeft;
+    }, {passive:true});
+  }
   document.querySelectorAll('.g-thumbs button').forEach(function (b) {
     b.addEventListener('click', function () {
       var big = document.querySelector('.g-big');

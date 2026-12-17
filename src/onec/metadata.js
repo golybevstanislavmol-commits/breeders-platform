@@ -2,7 +2,7 @@
 const { XMLParser, XMLValidator } = require('fast-xml-parser');
 const MAX_BYTES = 24 * 1024 * 1024;
 const list = x => x == null ? [] : Array.isArray(x) ? x : [x];
-const relevant = /перемещени|поставщик|приобретени|поступлени|свободн|доступн|запас|потребност|распределени|отгрузк|производител|видыцен|наборыупаковок|марки|бренды|номенклатур|склад|остатк|резерв|обеспечени|товарык|заказклиента|заказпокупателя|реализациятоваров|статусзаказ|контрагент|партнер|организаци|соглашени|штрихкод|единицыизмерения|упаковкиноменклатуры/i;
+const relevant = /скидк|наценк|маркетингов|промо|бонус|лояльност|сегмент|условияпредоставления|перемещени|поставщик|приобретени|поступлени|свободн|доступн|запас|потребност|распределени|отгрузк|производител|видыцен|наборыупаковок|марки|бренды|номенклатур|склад|остатк|резерв|обеспечени|товарык|заказклиента|заказпокупателя|реализациятоваров|статусзаказ|контрагент|партнер|организаци|соглашени|штрихкод|единицыизмерения|упаковкиноменклатуры/i;
 const nameOf = item => item['@_Name'];
 const shortType = s => String(s || '').split('.').pop();
 class Diagnostic extends Error {}
@@ -38,7 +38,7 @@ function describe(xml) {
     return { name: nameOf(s), fields: fields(type), fieldTypes: fieldTypes(type), tables };
   });
   const functions = schemas.flatMap(s => list(s.EntityContainer).flatMap(c => list(c.FunctionImport)))
-    .map(nameOf).filter(n => relevant.test(n) && /balance|остат/i.test(n));
+    .map(nameOf).filter(n => (relevant.test(n) && /balance|остат/i.test(n)) || /скид|цен|корзин|расчет|расчёт|рассчит|калькул|discount|price|quote/i.test(n));
   const balanceTypes = [...types.keys()].filter(n => relevant.test(n) && /balance|остат/i.test(n))
     .map(name => ({ name, fieldTypes: fieldTypes(name) }));
   return { count: sets.length, objects, functions, balanceTypes };

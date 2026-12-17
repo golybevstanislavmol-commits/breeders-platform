@@ -61,7 +61,7 @@ function build(o,products,live){
  const verified=!!digits(phone)&&o.verified.some(n=>digits(n)===digits(phone));
  const priceKnown=d.method==='pickup'||Number.isFinite(d.delivery_price);
  const shipping=d.method==='pickup'?0:d.delivery_price;
- const payable=o.total-o.points_used+(priceKnown?shipping:0);
+ const payable=(Math.round(o.total*100)-o.points_used*100)/100+(priceKnown?shipping:0);
  const invoice=d.payment==='invoice';
  const issues=[];
  if(o.is_admin)issues.push('Заказ из кабинета администратора. Уточнить, является ли он рабочим.');
@@ -78,11 +78,11 @@ function build(o,products,live){
    const p=products.get(i.product_id),sku=skuOf(p?.sku),hits=live.items.get(sku);
    const changed=p&&i.name!==p.brand+' — '+p.name+(p.pack?' ('+p.pack+')':'');
    const reason=!valid(sku)?'Нет подходящего артикула':+p.matches>1?'Артикул повторяется на сайте':!hits?'Нет ответа 1С':!hits.length?'Не найдено в 1С':hits.length>1?'Несколько карточек 1С':changed?'Название или фасовка на сайте изменились':'';
-   return {...i,sku,pack:p?.pack,reason,match:hits?.length===1?hits[0]:null,amount:i.price*i.qty};
+   return {...i,sku,pack:p?.pack,reason,match:hits?.length===1?hits[0]:null,amount:Math.round(i.price*100)*i.qty/100};
  });
  // Distribute the website's payable merchandise total by cumulative line share in kopecks.
- const goods=o.total-o.points_used;
- const consistent=lines.length>0&&lines.every(l=>Number.isFinite(l.amount)&&l.amount>=0&&l.qty>0)&&lines.reduce((s,l)=>s+l.amount,0)===o.total&&goods>=0&&goods<=o.total;
+ const goods=(Math.round(o.total*100)-o.points_used*100)/100;
+ const consistent=lines.length>0&&lines.every(l=>Number.isFinite(l.amount)&&l.amount>=0&&l.qty>0)&&require('../money').totalFor(lines)===o.total&&goods>=0&&goods<=o.total;
  let gross=0,allocated=0;
  for(const line of lines){
    if(!consistent)continue;

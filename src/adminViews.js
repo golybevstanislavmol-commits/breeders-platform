@@ -112,7 +112,7 @@ function orders({ list, counts, status }) {
       ${o.status !== 'cancelled' && o.status !== 'delivered' ? html`
       <form method="post" action="/admin/orders/${o.id}" class="mini">
         <select name="status">${Object.entries(ORDER_STATUS).map(([k, l]) => html`<option value="${k}" ${k === o.status ? 'selected' : ''}>${l}</option>`)}</select>
-        <input name="total" type="number" min="1" value="${o.total}" title="Сумма заказа, ₽">
+        <input name="total" type="number" step="0.01" min="0.01" value="${o.total}" title="Сумма заказа, ₽">
         <input name="manager_note" placeholder="Комментарий клиенту" value="${o.manager_note || ''}">
         <button class="btn small">Сохранить</button>
       </form>` : (o.manager_note ? html`<br><span class="muted">${o.manager_note}</span>` : '')}
@@ -211,8 +211,7 @@ function feedPanel(feed) {
   return html`<form method="post" action="/admin/products/feed" class="panel form feed-panel">
     <h2 class="h3">Выгрузка из интернет-магазина (YML)</h2>
     <label>Ссылка на XML-выгрузку<input name="feed_url" type="url" value="${feed.url}" placeholder="https://…/yandex_market/….xml"></label>
-    <p class="muted small">Каталог обновляется автоматически каждые ${feed.hours} ч. Из выгрузки берутся название, цена, наличие, фото,
-      описание и характеристики; здесь вы управляете только видимостью в клубе и порядком. Товары, пропавшие из выгрузки,
+    <p class="muted small">Каталог обновляется автоматически каждые ${feed.hours} ч. Из XML берутся название, фото, описание и характеристики. Цены — «Оптовый прайс» 1С. Свободные остатки — Варшавка, Краснодар и СПБ. Позиции без цены или с неоднозначным артикулом скрыты с витрины. Товары, пропавшие из выгрузки,
       снимаются с наличия. Оставьте поле пустым, чтобы отключить обновление.</p>
     ${l ? html`<p class="${l.ok ? 'feed-ok' : 'feed-err'}">Последняя загрузка: ${dateTime(l.at)} —
       ${l.ok ? `${l.total} товаров (в наличии ${l.inStock}), новых ${l.added}, обновлено ${l.updated}${l.hidden ? `, снято с наличия ${l.hidden}` : ''}` : `ошибка: ${l.error}`}</p>`
@@ -249,15 +248,15 @@ function products({ list, total, pageNo, pages, show, text, shows, tally, back, 
   <div class="scroll"><table class="t"><tr><th>Бренд</th><th>Название</th><th>Фасовка</th><th>Цена, ₽</th><th>Порядок</th><th>Активен</th><th>В наличии</th><th></th></tr>
   ${list.map(p => { const f = 'pf' + p.id; return html`<tr>
     <td><input form="${f}" name="brand" value="${p.brand}" required>${p.external_id ? html`<br><span class="muted small" title="Обновляется из выгрузки">из выгрузки · ${p.sku || p.external_id}${p.stock != null ? ` · остаток ${p.stock}` : ''}</span>` : ''}</td><td><input form="${f}" name="name" value="${p.name}" required></td>
-    <td><input form="${f}" name="pack" value="${p.pack || ''}"></td><td><input form="${f}" name="price" type="number" min="1" value="${p.price}" required></td>
+    <td><input form="${f}" name="pack" value="${p.pack || ''}"></td><td><input form="${f}" name="price" type="number" step="0.01" min="0" value="${p.price}" ${p.external_id ? 'readonly' : 'required'}></td>
     <td><input form="${f}" name="sort" type="number" value="${p.sort}" class="short"></td>
     <td><input form="${f}" type="checkbox" name="active" ${p.active ? 'checked' : ''}></td>
-    <td><input form="${f}" type="checkbox" name="in_stock" ${p.in_stock ? 'checked' : ''}></td>
+    <td><input form="${f}" type="checkbox" name="in_stock" ${p.external_id ? 'disabled' : ''} ${p.in_stock ? 'checked' : ''}></td>
     <td><form id="${f}" method="post" action="/admin/products/${p.id}"><input type="hidden" name="back" value="${back}"><button class="btn small">Сохранить</button></form></td></tr>`; })}
   ${!list.length ? html`<tr><td colspan="8" class="muted">Ничего не найдено</td></tr>` : ''}
   <tr>
     <td><input form="pnew" name="brand" placeholder="Бренд" required></td><td><input form="pnew" name="name" placeholder="Название" required></td>
-    <td><input form="pnew" name="pack" placeholder="15 кг"></td><td><input form="pnew" name="price" type="number" min="1" required></td>
+    <td><input form="pnew" name="pack" placeholder="15 кг"></td><td><input form="pnew" name="price" type="number" step="0.01" min="0.01" required></td>
     <td><input form="pnew" name="sort" type="number" value="0" class="short"></td><td><input form="pnew" type="checkbox" name="active" checked></td><td><input form="pnew" type="checkbox" name="in_stock" checked></td>
     <td><form id="pnew" method="post" action="/admin/products"><input type="hidden" name="back" value="${back}"><button class="btn small">Добавить</button></form></td></tr>
   </table></div>

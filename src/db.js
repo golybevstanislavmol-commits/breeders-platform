@@ -1,6 +1,7 @@
 const { Pool } = require('pg');
 
 const pool = new Pool({
+  types: require('./money').types,
   connectionString: process.env.DATABASE_URL,
   ssl: process.env.PGSSL === 'true' ? { rejectUnauthorized: false } : undefined,
 });
@@ -53,6 +54,14 @@ CREATE TABLE IF NOT EXISTS orders (
   updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
+DO $$ BEGIN
+ IF EXISTS(SELECT 1 FROM information_schema.columns WHERE table_schema=current_schema() AND table_name='products' AND column_name='price' AND data_type='integer') THEN
+   ALTER TABLE products ALTER COLUMN price TYPE numeric(14,2);
+ END IF;
+ IF EXISTS(SELECT 1 FROM information_schema.columns WHERE table_schema=current_schema() AND table_name='orders' AND column_name='total' AND data_type='integer') THEN
+   ALTER TABLE orders ALTER COLUMN total TYPE numeric(14,2);
+ END IF;
+END $$;
 CREATE TABLE IF NOT EXISTS ut_clients (
  uid INTEGER PRIMARY KEY REFERENCES users(id),
  phone TEXT UNIQUE, name TEXT, partner UUID UNIQUE, party UUID UNIQUE,

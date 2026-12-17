@@ -1,6 +1,6 @@
 // Каталог магазина из YML-выгрузки (формат Яндекс.Маркета) интернет-магазина.
 // Ссылка настраивается в админке («Каталог») или переменной CATALOG_FEED_URL.
-// Выгрузка — источник правды по названию, цене, наличию, фото, описанию и характеристикам;
+// Выгрузка — источник правды по названию, фото, описанию и характеристикам;
 // видимость в клубе (active) и порядок (sort) остаются за админкой.
 // Товар ищется по id предложения, затем по артикулу (vendorCode) — так прежние товары
 // сохраняют свою историю заказов. Товары из выгрузки, которых в ней больше нет, снимаются с наличия.
@@ -79,22 +79,22 @@ function parseFeed(xml) {
     const path = chain(o.categoryId); // от листа к корню
     const leaf = path[0] || '';
     const pictures = list(o.picture).map(text).filter(validUrl);
-    const count = o.count == null || o.count === '' ? null : Number(text(o.count));
+
     const item = {
-      external_id: String(o.id), sku: text(o.vendorCode) || null, brand, name: cap(name), pack,
-      price: Math.round(Number(text(o.price)) || 0), url: validUrl(text(o.url)) ? text(o.url) : null,
+      external_id: text(o.id), sku: text(o.vendorCode) || null, brand, name: cap(name), pack,
+      price: 0, url: validUrl(text(o.url)) ? text(o.url) : null,
       // в карточках — уменьшенное фото, в галерее — крупные
       image: pictures[0] ? pictures[0].replace(/\.970\.(jpe?g|png|webp)$/i, '.400.$1') : null,
       images: pictures, description: htmlToText(text(o.description)), features,
-      in_stock: String(o.available) !== 'false' && (count === null || count > 0),
-      stock: Number.isFinite(count) ? Math.max(0, Math.floor(count)) : null,
+      in_stock: false,
+      stock: 0,
       weight: Number(text(o.weight)) > 0 ? Number(text(o.weight)) : null,
       barcode: list(o.barcode).map(text).filter(Boolean).join(', ') || null,
     };
     item.pet = PET_BY_TEXT(path[path.length - 1] || '') || PET_BY_TEXT(feats.get('Животное') || '') || PET_BY_TEXT(item.name);
     item.category = (LEAF_CATEGORY.find(([re]) => re.test(leaf)) || [])[1] || categoryOf(item);
     return item;
-  }).filter(p => p.external_id && p.name && p.price > 0);
+  }).filter(p => p.external_id && p.name);
 }
 
 // --- загрузка -------------------------------------------------------------
@@ -136,9 +136,12 @@ async function importFeed({ url } = {}) {
       if (!validUrl(url)) throw new Error('Ссылка на выгрузку не задана');
       const items = parseFeed(await download(url));
       if (!items.length) throw new Error('В выгрузке нет ни одного товара — каталог не изменён');
+      if(new Set(items.map(p=>p.external_id)).size!==items.length)throw Error('Повторяются ID предложений XML');
+      const stats=await require('./onec/wholesale').wholesale(items);
       const res = await applyItems(items);
+      console.log('wholesale sync',JSON.stringify({...stats,...res,total:items.length}));
       changeListeners.forEach(fn => { try { fn(); } catch (e) { console.error(e); } });
-      const result = { ok: true, at: new Date().toISOString(), ms: Date.now() - started, total: items.length, ...res };
+      const result = { ok: true, at: new Date().toISOString(), ms: Date.now() - started, total: items.length, ...stats, ...res };
       await setSetting('feed_last', JSON.stringify(result));
       return result;
     } catch (e) {
@@ -159,12 +162,13 @@ async function applyItems(items) {
     await client.query('SELECT pg_advisory_xact_lock(7340001)');
     const existing = (await client.query('SELECT id, external_id, sku FROM products')).rows;
     const byExt = new Map(existing.filter(p => p.external_id).map(p => [p.external_id, p.id]));
-    const bySku = new Map(existing.filter(p => p.sku).map(p => [p.sku, p.id]));
+    const bySku=new Map(), incoming=new Set(items.map(p=>p.external_id));
+    for(const r of existing)if(r.sku&&!incoming.has(r.external_id))bySku.set(r.sku,bySku.has(r.sku)?null:r.id);
     const seen = new Set();
     let sort = 10;
     for (const p of items) {
       let id = byExt.get(p.external_id);
-      if (!id && p.sku && bySku.has(p.sku) && !seen.has(bySku.get(p.sku))) id = bySku.get(p.sku);
+      if (!id && p.price>0 && p.sku && bySku.get(p.sku) && !seen.has(bySku.get(p.sku))) id = bySku.get(p.sku);
       const vals = [p.external_id, p.sku, p.brand, p.name, p.pack, p.price, p.url, p.image, p.description,
         JSON.stringify(p.features), JSON.stringify(p.images), p.pet, p.category, p.in_stock, p.stock, p.weight, p.barcode];
       if (id) {
@@ -179,7 +183,7 @@ async function applyItems(items) {
       seen.add(id); sort++;
     }
     // Пропавшие из выгрузки — нет в наличии (не удаляем: на них ссылаются заказы).
-    const r = await client.query(`UPDATE products SET in_stock=false, stock=0 WHERE external_id IS NOT NULL AND in_stock AND NOT (id = ANY($1::int[]))`, [[...seen]]);
+    const r = await client.query(`UPDATE products SET price=0, in_stock=false, stock=0 WHERE external_id IS NOT NULL AND (price>0 OR in_stock) AND NOT (id = ANY($1::int[]))`, [[...seen]]);
     hidden = r.rowCount;
     await client.query('COMMIT');
   } catch (e) {

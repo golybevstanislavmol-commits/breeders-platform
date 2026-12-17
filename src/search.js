@@ -229,7 +229,7 @@ async function match(text) {
   const rest = words.filter(w => !codes.includes(w));
   const { groups } = await synonyms();
   const tq = tsQuery(rest, groups);
-  const args = [], where = ['active'];
+  const args = [], where = ['active','price>0'];
   let rank = '1';
   if (tq) { args.push(tq); where.push(`search_doc @@ to_tsquery('russian', $${args.length})`); rank = `ts_rank_cd('{0.1,0.2,0.4,1.0}', search_doc, to_tsquery('russian', $1), 1)`; }
   for (const c of codes) { args.push(c + '%'); where.push(`(sku LIKE $${args.length} OR barcode LIKE $${args.length} OR external_id LIKE $${args.length})`); }

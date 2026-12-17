@@ -276,7 +276,7 @@ async function loadCatalog() {
   const gen = catalogGen;
   catalogLoading = (async () => {
     const [products, sold] = await Promise.all([
-      pool.query('SELECT * FROM products WHERE active ORDER BY sort, id'), // закончившиеся тоже показываем — в конце, затемнёнными
+      pool.query('SELECT * FROM products WHERE active AND price>0 ORDER BY sort, id'), // закончившиеся тоже показываем — в конце, затемнёнными
       pool.query(SOLD_SQL),
     ]);
     const n = new Map(sold.rows.map(r => [r.id, r.n]));
@@ -437,7 +437,7 @@ app.get('/app/shop/count', auth, wrap(async (req, res) => {
 app.get('/app/product/:id', auth, wrap(async (req, res) => {
   const { all, byId } = await loadCatalog();
   // сам товар — свежий из базы (цена и остаток точные), продажи и прочее — из кэша каталога
-  const row = (await pool.query('SELECT * FROM products WHERE id=$1 AND active', [toInt(req.params.id)])).rows[0];
+  const row = (await pool.query('SELECT * FROM products WHERE id=$1 AND active AND price>0', [toInt(req.params.id)])).rows[0];
   const p = row && { sold: 0, ...byId.get(row.id), ...row };
   if (p) p.facets = C.facetsOf(p);
   if (!p) return res.status(404).send(String(V.layout({ title: 'Товар не найден', user: req.user,
@@ -609,7 +609,7 @@ app.post('/app/order', auth, wrap(async (req, res) => {
     }
     const { rows: cart } = await db.query(
       `SELECT p.*, c.qty FROM cart_items c JOIN products p ON p.id=c.product_id
-       WHERE c.user_id=$1 AND c.selected AND p.active AND p.in_stock ORDER BY c.added_at, p.id FOR UPDATE OF c`, [req.user.id]);
+       WHERE c.user_id=$1 AND c.selected AND p.active AND p.in_stock ORDER BY c.added_at, p.id FOR UPDATE OF c,p`, [req.user.id]);
     const items = cart.map(p => ({ product_id: p.id, name: `${p.brand} — ${p.name}${p.pack ? ' (' + p.pack + ')' : ''}`, qty: p.qty, price: p.price }));
     if (!items.length) return { cartError: 'Корзина пуста' };
     if (errors.length) return { invalid: true };
@@ -619,7 +619,8 @@ app.post('/app/order', auth, wrap(async (req, res) => {
       for (const p of short) await db.query('UPDATE cart_items SET qty=$3 WHERE user_id=$1 AND product_id=$2', [req.user.id, p.id, Math.max(p.stock, 1)]);
       return { cartError: `Остатки изменились: ${short.map(p => `${p.brand} ${p.name} — ${p.stock} шт.`).join('; ')}. Мы поправили количество, проверьте корзину.` };
     }
-    const total = items.reduce((s, i) => s + i.qty * i.price, 0);
+    const total = require('./money').totalFor(items);
+    if (req.body.expected_goods != null && Number(req.body.expected_goods) !== require("./money").cents(total)) return { cartError: "Стоимость товаров изменилась. Проверьте корзину." };
     details.delivery_price = CO.deliveryPrice(cfg, details.method, total);
     // переключатель «Списать баллы»: без него баллы не списываем (старая форма присылала только points)
     const wantPts = req.body.use_points || (req.body.points != null && req.body.method == null) ? toInt(req.body.points) || 0 : 0;
@@ -805,7 +806,7 @@ app.post('/admin/orders/:id', admin, wrap(async (req, res) => {
     const { rows } = await db.query('SELECT * FROM orders WHERE id=$1 FOR UPDATE', [id]);
     const o = rows[0];
     if (!o || ['delivered', 'cancelled'].includes(o.status)) return;
-    const total = Math.max(toInt(req.body.total) || o.total, o.points_used, 1);
+    const total = Math.max(require('./money').money(req.body.total) || +o.total, o.points_used, 0.01);
     const newStatus = status || o.status;
     const link=(await db.query('SELECT state FROM ut_orders WHERE order_id=$1 FOR UPDATE',[id])).rows[0];
     if(link){
@@ -1189,7 +1190,7 @@ app.post('/admin/products/feed', admin, wrap(async (req, res) => {
   res.redirect('/admin/products');
 }));
 function productFields(b) {
-  return [clean(b.brand, 60), clean(b.name, 200), clean(b.pack, 60), toInt(b.price), toInt(b.sort) || 0, !!b.active, !!b.in_stock];
+  return [clean(b.brand, 60), clean(b.name, 200), clean(b.pack, 60), require('./money').money(b.price), toInt(b.sort) || 0, !!b.active, !!b.in_stock];
 }
 app.post('/admin/products', admin, wrap(async (req, res) => {
   const f = productFields(req.body);
@@ -1201,8 +1202,8 @@ app.post('/admin/products', admin, wrap(async (req, res) => {
 }));
 app.post('/admin/products/:id', admin, wrap(async (req, res) => {
   const f = productFields(req.body);
-  if (!f[0] || !f[1] || !f[3]) flash(req, 'error', 'Заполните бренд, название и цену');
-  else await pool.query('UPDATE products SET brand=$2,name=$3,pack=$4,price=$5,sort=$6,active=$7,in_stock=$8 WHERE id=$1', [toInt(req.params.id), ...f]);
+  if (!f[0] || !f[1]) flash(req, 'error', 'Заполните бренд и название');
+  else await pool.query('UPDATE products SET brand=$2,name=$3,pack=$4,price=CASE WHEN external_id IS NULL THEN $5 ELSE price END,sort=$6,active=$7,in_stock=CASE WHEN external_id IS NULL THEN $8 ELSE in_stock END WHERE id=$1 AND (external_id IS NOT NULL OR $5>0)', [toInt(req.params.id), ...f]);
   invalidateCatalog();
   SEARCH.reindex([toInt(req.params.id)]).catch(e => console.error('search index', e.message));
   res.redirect(backTo(req.body.back));

@@ -42,12 +42,12 @@ async function plan(pool,id,body){
  if(row){
   const items=o.items.map((t,i)=>({...t,qty:Number(body['qty'+i])}));
   if(body.add){
-   const p=(await pool.query('SELECT * FROM products WHERE active AND id=$1',[Number(body.add)])).rows[0];
+   const p=(await pool.query('SELECT * FROM products WHERE active AND price>0 AND in_stock AND id=$1',[Number(body.add)])).rows[0];
    check(p&&!items.some(t=>t.product_id===p.id),'Проверьте код товара или измените количество существующей строки');
    items.push({product_id:p.id,qty:Number(body.count),price:p.price,name:p.brand+' — '+p.name+(p.pack?' ('+p.pack+')':'')});
   }
   check(items.every(t=>Number.isSafeInteger(t.qty)&&t.qty>=0&&t.qty<=999),'Неверное количество');
-  const total=items.reduce((n,t)=>n+t.qty*t.price,0);
+  const total=require('../money').totalFor(items);
   check(total>o.points_used&&total<=2147483647,'Проверьте сумму с учётом баллов');
   revision={items:items.filter(t=>t.qty),total};
  }

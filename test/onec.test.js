@@ -471,3 +471,27 @@ test('Поля нового заказа УТ, контроль итогов и 
  mapped.Товары[0].Цена=511;
  assert.throws(()=>prepareOrder(mapped,f));
 });
+
+test('Оптовый прайс сохраняет копейки, исключает будущие цены, дубли и резерв',async()=>{
+ const {wholesale,latest}=require('../src/onec/wholesale');
+ const {totalFor}=require('../src/money');
+ const id=require('node:crypto').randomUUID;
+ const w=id(),p=id(),t=id();
+ const base={Номенклатура_Key:p,Склад_Key:w};
+ const row={...base,ВидЦены_Key:t,Period:'2025-01-01T00:00:00',Цена:11.48};
+ const at=Date.parse('2025-02-01');
+ assert.equal(latest([row,{...row,Цена:12}],t,at).get(p).price,0);
+ const query=async(path,f,c,n,o,skip)=>{
+  if(path==='Catalog_Склады')return ['Варшавка','Краснодар','СПБ'].map((Description,i)=>({Description,Ref_Key:i?id():w}));
+  if(path==='Catalog_ВидыЦен')return [{Description:'Оптовый прайс',Ref_Key:t}];
+  if(path==='Catalog_Номенклатура')return skip?[]:[{Артикул:'A',Ref_Key:p},{Артикул:'B',Ref_Key:id()}];
+  if(path.startsWith('InformationRegister'))return [row,{...row,Period:'2025-03-01T00:00:00',Цена:50}];
+  if(path.includes('ТоварыНа'))return [{...base,ВНаличииBalance:9}];
+  if(path.includes('КОтгрузке'))return [{...base,КОтгрузкеBalance:2,ВРезервеBalance:0}];
+  return [{...base,Склад:w,ВНаличииBalance:7,РезервироватьНаСкладеBalance:3,ЗаблокированоВНаличииBalance:0,ПоступитBalance:0}];
+ };
+ const items=['a','B','B','C'].map(sku=>({sku,price:98,qty:3}));
+ await wholesale(items,query,at);
+ assert.deepEqual(items.map(x=>[x.price,x.stock]),[[11.48,4],[0,0],[0,0],[0,0]]);
+ assert.equal(totalFor(items),34.44);
+});

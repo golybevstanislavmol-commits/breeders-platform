@@ -2,7 +2,7 @@
 const { XMLParser, XMLValidator } = require('fast-xml-parser');
 const MAX_BYTES = 24 * 1024 * 1024;
 const list = x => x == null ? [] : Array.isArray(x) ? x : [x];
-const relevant = /действия|назначениескид|скидк|наценк|маркетингов|промо|бонус|лояльност|сегмент|условияпредоставления|перемещени|поставщик|приобретени|поступлени|свободн|доступн|запас|потребност|распределени|отгрузк|производител|видыцен|наборыупаковок|марки|бренды|номенклатур|склад|остатк|резерв|обеспечени|товарык|заказклиента|заказпокупателя|реализациятоваров|статусзаказ|контрагент|партнер|организаци|соглашени|штрихкод|единицыизмерения|упаковкиноменклатуры/i;
+const relevant = /акции|акция|ценовыегруппы|действия|назначениескид|скидк|наценк|маркетингов|промо|бонус|лояльност|сегмент|условияпредоставления|перемещени|поставщик|приобретени|поступлени|свободн|доступн|запас|потребност|распределени|отгрузк|производител|видыцен|наборыупаковок|марки|бренды|номенклатур|склад|остатк|резерв|обеспечени|товарык|заказклиента|заказпокупателя|реализациятоваров|статусзаказ|контрагент|партнер|организаци|соглашени|штрихкод|единицыизмерения|упаковкиноменклатуры/i;
 const nameOf = item => item['@_Name'];
 const shortType = s => String(s || '').split('.').pop();
 class Diagnostic extends Error {}
@@ -31,7 +31,8 @@ function describe(xml) {
   const properties = type => list(types.get(type)?.Property);
   const fields = type => properties(type).map(nameOf).filter(Boolean);
   const fieldTypes = type => Object.fromEntries(properties(type).filter(nameOf).map(p => [nameOf(p), p['@_Type']]));
-  const objects = sets.filter(s => relevant.test(nameOf(s))).map(s => {
+  const objects = sets.filter(s => relevant.test(nameOf(s)) ||
+    fields(shortType(s['@_EntityType'])).some(f=>/СкидкаНаценка_Key|СкидкаНаценка$|МаркетинговоеМероприятие_Key/i.test(f))).map(s => {
     const type = shortType(s['@_EntityType']);
     const tables = list(types.get(type)?.Property).filter(p => /^Collection\(/.test(p['@_Type']))
       .map(p => ({ name: nameOf(p), fields: fields(shortType(p['@_Type'].slice(11, -1))) }));

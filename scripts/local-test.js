@@ -18,7 +18,7 @@ async function startLocal() {
   await admin.connect();
   await admin.query('CREATE DATABASE ' + database);
   url.pathname = '/' + database;
-  const db = new Client({ connectionString: url.href });
+  const db = new Client({ connectionString: url.href, types: require('../src/money').types });
   const password = randomBytes(16).toString('hex');
   const adminPhone = '70000000000';
   const child = spawn(process.execPath, ['src/server.js'], {

@@ -173,7 +173,7 @@ function cartPage({ items, out, balance, tier, earn }) {
       <a href="/app/shop" class="btn-cta-s">Перейти в магазин</a></div>`;
   }
   const sel = items.filter(i => i.selected);
-  const total = sel.reduce((s, i) => s + i.qty * i.price, 0);
+  const total = require('./money').totalFor(sel);
   const count = sel.reduce((s, i) => s + i.qty, 0);
   const all = items.length && sel.length === items.length;
   const maxPts = Math.min(Math.max(0, balance), maxRedeem(total, tier));
@@ -228,7 +228,7 @@ function cartPage({ items, out, balance, tier, earn }) {
 
 // ---------- Оформление ----------
 function checkoutPage({ checkoutKey, items, balance, tier, earn, cfg, saved, user, v = {}, errors = [] }) {
-  const goods = items.reduce((s, i) => s + i.qty * i.price, 0);
+  const goods = require('./money').totalFor(items);
   const count = items.reduce((s, i) => s + i.qty, 0);
   const maxPts = Math.min(Math.max(0, balance), maxRedeem(goods, tier));
   const methods = [cfg.courier && 'courier', cfg.pickup && 'pickup'].filter(Boolean);
@@ -250,6 +250,7 @@ function checkoutPage({ checkoutKey, items, balance, tier, earn, cfg, saved, use
   <form method="post" action="/app/order" id="co" class="cart co" novalidate
     data-goods="${goods}" data-balance="${balance}" data-max="${maxPts}" data-earn="${ep}">
     <input type="hidden" name="checkout_key" value="${checkoutKey}">
+    <input type="hidden" name="expected_goods" value="${require("./money").cents(goods)}">
     <div class="co-main">
       ${sec('Способ получения', html`
         ${methods.length > 1 ? html`<div class="co-opts two">
@@ -354,7 +355,7 @@ const STEPS = [
 ];
 function orderPage({ o, products, isNew }) {
   const d = o.details || {};
-  const goods = o.items.reduce((s, i) => s + i.qty * i.price, 0);
+  const goods = require('./money').totalFor(o.items);
   const byId = new Map(products.map(p => [p.id, p]));
   const canRepeat = o.items.some(i => { const p = byId.get(i.product_id); return p && p.active && p.in_stock; });
   const pay = o.total - o.points_used + (d.delivery_price || 0);

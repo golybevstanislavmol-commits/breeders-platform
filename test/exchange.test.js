@@ -58,7 +58,7 @@ test('PostgreSQL · подтверждение, изменение, сверка
  // Connect exclusively to the disposable test database created by startLocal.
  const url=new URL(process.env.TEST_DATABASE_URL);
  url.pathname='/'+db.database;
- const pool=new Pool({connectionString:url.href});
+ const pool=new Pool({connectionString:url.href,types:require('../src/money').types});
  t.after(async()=>{await pool.end();await close()});
  assert.equal((await pool.query('select current_database() db')).rows[0].db,db.database);
  assert.notEqual((await fetch(base+'/admin/onec/orders',{redirect:'manual'})).status,200);
@@ -135,7 +135,7 @@ test('Старый покупатель · новая пара карточек,
  const {db,close}=await startLocal();
  const url=new URL(process.env.TEST_DATABASE_URL);
  url.pathname='/'+db.database;
- const pool=new Pool({connectionString:url.href});
+ const pool=new Pool({connectionString:url.href,types:require('../src/money').types});
  t.after(async()=>{await pool.end();await close()});
  const {candidate,provision}=require('../src/onec/newClient');
  const P='Catalog_Партнеры',C='Catalog_Контрагенты';

@@ -41,8 +41,9 @@
       r.classList.toggle('off', !on);
       if (!on) return;
       var q = +r.querySelector('.stepper span').textContent;
-      sel++; count += q; total += q * +r.dataset.price;
+      sel++; count += q; total += q * Math.round(+r.dataset.price * 100);
     });
+    total /= 100;
     setText('itemsCount', count); setText('itemsTotal', fmt(total)); setText('pay', fmt(total));
     setText('barTotal', fmt(total)); setText('barCount', count + ' ' + plural(count, 'товар', 'товара', 'товаров'));
     var sum = $('cartSum');

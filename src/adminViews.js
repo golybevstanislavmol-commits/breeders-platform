@@ -32,8 +32,11 @@ function productPreview(result) {
     </details>`)}`;
 }
 
+const klatzTable = (counts, ...args) => html`${tabs('onec', counts)}${require('./onec/table').table(...args)}`;
+const tableLink = html`<p><a class="btn" href="/admin/onec/klatz/table">KLATZ! · Сверка цен и остатков</a></p>`;
+
 function klatz(counts, report, scope, query) {
-  const top = html`${tabs('onec', counts)}<h1>KLATZ! из 1С</h1>`;
+  const top = html`${tabs('onec', counts)}<h1>KLATZ! из 1С</h1>${tableLink}`;
   if (!report) return html`${top}<p>Выгрузка ещё не готова.</p>`;
   const { stats, items, date } = report;
   const groups = [
@@ -69,7 +72,7 @@ function klatz(counts, report, scope, query) {
 
 function onec(counts, report, sample) {
   const missing = ['ONEC_ODATA_URL', 'ONEC_USER', 'ONEC_PASSWORD'].filter(k => !process.env[k]);
-  return html`${tabs('onec', counts)}<h1>Подключение к 1С</h1>
+  return html`${tabs('onec', counts)}<h1>Подключение к 1С</h1>${tableLink}
     <p><a class="btn" href="/admin/onec/klatz">Ассортимент KLATZ!</a></p>
     ${missing.length ? '' : html`<section class="panel" style="overflow-wrap:anywhere;margin-bottom:16px">
       <h2>Товары из 1С</h2>
@@ -438,4 +441,4 @@ function variants({ list, more = 0, q = '', groups, groupsMore = 0, groupsTotal 
   </form>` : ''}`;
 }
 
-module.exports = { klatz, onec, orders, reviews, litters, users, user, products, exportPage, loyalty, variants, filters, searchAdmin };
+module.exports = { klatzTable, klatz, onec, orders, reviews, litters, users, user, products, exportPage, loyalty, variants, filters, searchAdmin };

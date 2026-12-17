@@ -50,7 +50,7 @@ test('Оформление на изолированной базе PostgreSQL',
 
   await t.test('Диагностика 1С доступна только администратору и не принимает адрес из формы', async () => {
     assert.equal((await guest('/admin/onec')).status, 403);
-    for (const url of ['/admin/onec/klatz','/admin/onec/klatz.csv','/admin/onec/klatz-audit.json']) {
+    for (const url of ['/admin/onec/klatz/table','/admin/onec/klatz','/admin/onec/klatz.csv','/admin/onec/klatz-audit.json']) {
       assert.equal((await guest(url)).status, 403);
       assert.equal((await buyer(url)).status, 403);
     }
@@ -59,6 +59,20 @@ test('Оформление на изолированной базе PostgreSQL',
     await db.query("INSERT INTO settings (key,value) VALUES ('onec_klatz',$1)", [JSON.stringify(snapshot)]);
     assert.match((await manager('/admin/onec/klatz?scope=new')).html, /KLATZ! &lt;script&gt;/);
     assert.doesNotMatch((await manager('/admin/onec/klatz?scope=site')).html, /&lt;script&gt;/);
+    const record = { Номенклатура_Key: 'a', Склад_Key:'w', ВНаличииBalance:10, ВРезервеBalance:2 };
+    snapshot.items[0].Ref_Key='a';
+    await db.query("UPDATE settings SET value=$1 WHERE key='onec_klatz'",[JSON.stringify(snapshot)]);
+    const audit = { at:'2026-03-01T12:00:00Z', Catalog_ВидыЦен:{data:[{Ref_Key:'p', Description:'Клуб'}]},
+      Catalog_Склады:{data:[{Ref_Key:'w',Description:'Север'},{Ref_Key:'x',Description:'Юг'}]},
+      AccumulationRegister_ТоварыНаСкладах:{data:[record]}, AccumulationRegister_ТоварыКОтгрузке:{data:[record]},
+      InformationRegister_ЦеныНоменклатуры25:{data:[{...record,Period:'2026-02-01T00:00:00',ВидЦены_Key:'p',Цена:123}]} };
+    await db.query("INSERT INTO settings (key,value) VALUES ('klatz_audit',$1)",[JSON.stringify(audit)]);
+    const table = await manager('/admin/onec/klatz/table?scope=reserve');
+    assert.equal(table.status,200);
+    assert.match(table.html,/KLATZ! &lt;script&gt;/);
+    assert.match(table.html,/<summary>123<\/summary>/);
+    assert.match(table.html,/class="minus">2<\/td>/);
+    assert.match((await manager('/admin/onec/klatz/table?scope=reserve&store=x')).html,/Показано 0 из 1/);
     assert.match((await manager('/admin/onec/klatz.csv')).html, /KLATZ! <script>/);
     assert.equal((await buyer('/admin/onec/check', {})).status, 403);
     assert.equal((await guest('/admin/onec/products', {})).status, 403);

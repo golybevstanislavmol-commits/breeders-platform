@@ -1184,3 +1184,34 @@ button.link.danger { color:var(--warn); font-weight:600; }
   .cart-main .cart-row .c-sum { grid-column:3; }
   .cart-main .cart-row .c-del { grid-column:1 / -1; text-align:right; }
 }
+
+/* Сверка KLATZ */
+.kt { font-size:14px; line-height:1.45; overflow-wrap:anywhere; font-variant-numeric:tabular-nums }
+.kt form { display:flex; flex-wrap:wrap; gap:10px; align-items:center; margin:16px 0 }
+.kt form :is(input,select) { flex:1 1 190px; min-width:0; max-width:100%; font-size:16px }
+.kt-row { display:grid; grid-template-columns: 25fr 29fr 46fr; gap:22px; background:white; border:1px solid var(--line); padding:18px; border-radius:20px; margin-top:14px }
+.kt-row > div { min-width:0 }
+.kt-row small { display:block; font-size:13px; font-weight:700; color:var(--blue); margin:0 0 8px }
+.kt-row small:not(:first-child) { margin-top:15px }
+.kt-row p { margin:6px 0 }
+.kt-row img { float:left; width:52px; height:60px; object-fit:contain; margin-right:8px }
+.kt-price { display:flex; justify-content:space-between; gap:8px; padding:5px 0; border-top:1px solid var(--line) }
+.kt-price b { text-align:right }
+.kt-price summary { cursor:pointer; color:var(--blue) }
+.kt-price details div { font-size:12px; font-weight:500; margin:6px 0 }
+.kt table { width:100%; border-collapse:collapse; table-layout:fixed; font-size:13px }
+.kt th,.kt td { padding:8px 3px; border-bottom:1px solid var(--line); text-align:right }
+.kt th:first-child { width:34%; text-align:left }
+.kt thead { background:var(--soft) }
+@media(max-width:1050px) {
+  .kt-row { grid-template-columns:1fr 1fr }
+  .kt-row > div:last-child { grid-column:1/-1 }
+}
+@media(max-width:650px) {
+  .kt-row { grid-template-columns:100%; padding:14px }
+  .kt .panel { padding:16px }
+  .kt tr { display:grid; grid-template-columns:repeat(4,1fr) }
+  .kt th:first-child { width:auto; grid-column:1/-1; border:none; padding-bottom:0 }
+  .kt th,.kt td { text-align:center; font-size:12px }
+  .kt thead th:first-child { display:none }
+}

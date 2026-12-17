@@ -272,3 +272,11 @@ test('Дата применения учитывает только провед
   assert.equal(r.matched,1);
   assert.equal(r.last,'2026-03-15');
 });
+
+test('Проверка общей карточки возвращает только статистику, без контактов',()=>{
+  const {stats}=require('../src/onec/retail');
+  const data=stats([{Комментарий:'Тест +7 (900) 000-00-01',ТелефонПолучателя:'89000000002'},{}]);
+  assert.equal(data.commentPhone,1);
+  assert.equal(data.phone,1);
+  assert.doesNotMatch(JSON.stringify(data),/900|Тест/);
+});

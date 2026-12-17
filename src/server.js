@@ -185,7 +185,6 @@ app.post('/register', wrap(async (req, res) => {
       row = r.rows[0];
     }
     const id = row.id;
-    if(process.env.ONEC_NEW_CLIENTS==='1')await db.query('INSERT INTO ut_clients(uid) VALUES($1)',[id]);
     if (referrer) await award(db, { userId: id, amount: RULES.referralWelcome, reason: 'referral_welcome', refType: 'user', refId: referrer.id });
     return id;
   });

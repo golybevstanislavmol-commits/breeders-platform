@@ -130,7 +130,7 @@ test('Входящая отмена распознаётся только для
  assert.equal(io.posts,1);
 });
 
-test('Новый покупатель · первый заказ, защита архива, остановка при неопределённом результате',async t=>{
+test('Старый покупатель · новая пара карточек, сохранность архива, остановка при неопределённом результате',async t=>{
  process.env.TEST_PORT='35447';
  const {db,close}=await startLocal();
  const url=new URL(process.env.TEST_DATABASE_URL);
@@ -149,16 +149,16 @@ test('Новый покупатель · первый заказ, защита �
   ONEC_PICKUP_WAREHOUSES:JSON.stringify({Shop:wh}),ONEC_VAT_RATES:JSON.stringify({[vat]:22})};
  Object.assign(process.env,env);
  t.after(()=>{for(const k of Object.keys(env))delete process.env[k]});
- assert.equal(await candidate(db,o),null);
+ assert.equal(await candidate(db,{...o,status:'new'}),null);
+ assert.equal(await candidate(db,o,{}),null);
+ assert.equal((await db.query('SELECT * FROM ut_clients')).rowCount,0);
+ await db.query('INSERT INTO archive_contacts(phone) VALUES($1)',[phone]);
+ const archive=(await db.query("INSERT INTO archive_orders(ref,num,ordered,posted,status,total,currency,phones,data) VALUES(gen_random_uuid(),'LEGACY',now(),true,'',100,'RUB',$1,'{}') RETURNING *",[[phone]])).rows[0];
  await automatic(db,o,uid);
- assert.equal((await db.query('SELECT * FROM ut_orders')).rowCount,0);
- await db.query('INSERT INTO ut_clients(uid) VALUES($1)',[uid]);
+ assert.equal((await db.query('SELECT * FROM ut_clients')).rowCount,1);
  assert.equal(await candidate(db,{...o,details:{...details,payment:'invoice'}}),null);
  await assert.rejects(provision(db,o,assert.fail,assert.fail),/подтверждённый/);
  await db.query('INSERT INTO verified_phones(uid,phone) VALUES($1,$2)',[uid,phone]);
- await db.query('INSERT INTO archive_contacts(phone) VALUES($1)',[phone]);
- await assert.rejects(provision(db,o,assert.fail,assert.fail),/история/);
- await db.query('DELETE FROM archive_contacts WHERE phone=$1',[phone]);
  const io=fake(),created=[],directory={[P]:[],[C]:[]};
  const sample={Тип:'Телефон',Вид_Key:id(),НомерТелефона:'79000000099',Значение:'{"type":"phone","version":1}'};
  io.read=async(set,fields,filter,top,order,skip)=>{
@@ -177,24 +177,29 @@ test('Новый покупатель · первый заказ, защита �
   directory[set].push({...body,КонтактнаяИнформация:body.КонтактнаяИнформация||[],Ref_Key:key,DeletionMark:false});
   return key;
  };
- directory[C].push({Ref_Key:id(),Description:'Тестовый Покупатель',КонтактнаяИнформация:[]});
- await assert.rejects(provision(db,o,io.read,io.insert),/Совпадение/);
- directory[C]=[];
- directory[P].push({Ref_Key:id(),Description:'Другой',КонтактнаяИнформация:[{Представление:'8 (900) 000-00-42'}]});
- await assert.rejects(provision(db,o,io.read,io.insert),/Совпадение/);
- assert.equal(created.length,0);
- directory[P]=[];
- await automatic(db,o,uid);
+ const legacy={Ref_Key:id(),Description:name,КонтактнаяИнформация:[{Представление:phone}]};
+ const payer={Ref_Key:id(),Description:name,Партнер_Key:legacy.Ref_Key};
+ directory[C].push(structuredClone(payer));
+ directory[P].push(structuredClone(legacy));
  const tx=async f=>{await db.query('BEGIN');try{await f(db);await db.query('COMMIT')}catch(e){await db.query('ROLLBACK');throw e}};
  await tick(pool,tx,io);
  const row=(await db.query('SELECT * FROM ut_orders')).rows[0];
  assert.equal(row.state,'synced',row.error);
  assert.deepEqual(row.job.map,map);
- assert.equal(directory[P][0].Description,name);
- assert.equal(directory[P][0].КонтактнаяИнформация[0].НомерТелефона,phone);
- assert.equal(directory[C][0].Партнер_Key,partner);
+ assert.deepEqual(directory[P][0],legacy);
+ assert.deepEqual(directory[C][0],payer);
+ assert.equal((await db.query('SELECT phone FROM archive_contacts WHERE phone=$1',[phone])).rowCount,1);
+ assert.equal(directory[P][1].Description,name);
+ assert.equal(directory[P][1].КонтактнаяИнформация[0].НомерТелефона,phone);
+ assert.equal(directory[C][1].Партнер_Key,partner);
  assert.equal(io.x.Контрагент_Key,party);
  assert.deepEqual(await provision(db,o,io.read,assert.fail),{partner,party});
+ const repeat=(await db.query("INSERT INTO orders(user_id,items,total,address,status,details) SELECT user_id,items,total,address,status,details FROM orders WHERE id=$1 RETURNING *",[o.id])).rows[0];
+ await automatic(db,repeat,uid);
+ const again=(await db.query('SELECT job FROM ut_orders WHERE order_id=$1',[repeat.id])).rows[0].job;
+ assert.equal(again.newClient,false);
+ assert.deepEqual(again.map,map);
+ assert.deepEqual((await db.query('SELECT * FROM archive_orders WHERE ref=$1',[archive.ref])).rows[0],archive);
  assert.deepEqual(created,[P,C]);
  // Emulate an interruption after saving the attempt but before receiving a key.
  await db.query('DELETE FROM ut_orders');

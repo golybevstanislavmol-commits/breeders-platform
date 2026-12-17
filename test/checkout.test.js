@@ -104,6 +104,18 @@ test('Оформление на изолированной базе PostgreSQL',
     assert.equal((await manager(root)).status,200);
   });
 
+  await t.test('Суточный отчёт обновляет историю без дублей и исключённых номеров',async()=>{
+    const analytics=require('../src/analytics');
+    const today=analytics.day(Date.parse('2025-12-01'));
+    const changed=imported.map((r,i)=>i===2?{...r,total:550}:r);
+    const result=await analytics.refresh(db,today,changed);
+    assert.equal(result.sources.retail.windows[30].current.rub,700);
+    await analytics.refresh(db,today,changed);
+    assert.equal((await one('SELECT count(*)::int AS n FROM analytics_daily')).n,1);
+    assert.equal((await one('SELECT count(*)::int AS n FROM archive_orders')).n,4);
+    assert.equal((await one('SELECT count(*)::int AS n FROM archive_contacts')).n,2);
+  });
+
   await t.test('Гость, участник, администратор', async () => {
     assert.equal((await guest('/app/orders')).location, '/login');
     assert.equal((await guest('/app/order', form)).location, '/login');

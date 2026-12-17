@@ -722,7 +722,7 @@ app.get('/admin/onec', admin, wrap(async (req, res) => {
   adminPage(req, res, '1С', A.onec(await counts()));
 }));
 app.post('/admin/onec/products', admin, wrap(async (req, res) => {
-  const sample = await ONECProducts.preview(pool);
+  const sample = req.body.scope === 'sku' ? await ONECProducts.bySku(pool) : await ONECProducts.preview(pool);
   adminPage(req, res, 'Товары 1С', A.onec(await counts(), null, sample));
 }));
 app.post('/admin/onec/check', admin, wrap(async (req, res) => {

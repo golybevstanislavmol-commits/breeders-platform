@@ -131,3 +131,18 @@ test('Повтор с базовыми полями допускается то�
   assert.equal(calls, 2);
   assert.deepEqual(report.items, []);
 });
+test('Адресная сверка экранирует артикул, сохраняет нули и не дублирует товары', async () => {
+  const skus = ["А'Б&1+", ...Array.from({ length: 10 }, (_, n) => '00' + n)];
+  const filters = [];
+  const report = await preview({ query: async () => ({ rows: skus.map(sku => ({ sku })) }) }, schema, async url => {
+    filters.push(url.searchParams.get('$filter'));
+    return Response.json({ value: [{ Ref_Key: 'key', Code: '001', Артикул: skus[0] }] });
+  }, env, true);
+  assert.equal(filters.length, 2);
+  assert.match(filters.join(' '), /Артикул eq 'А''Б&1\+'/);
+  assert.match(filters[0], /Code eq '001'/);
+  assert.equal(report.checked, 11);
+  assert.equal(report.items.length, 1);
+  assert.equal(report.matches[0].unique, 1);
+  assert.doesNotMatch(JSON.stringify(diagnostics(report, false)), /А'Б/);
+});

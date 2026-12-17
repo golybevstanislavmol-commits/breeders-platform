@@ -50,3 +50,32 @@ test('Перенаправления, ошибки и посторонний XML
     assert.doesNotMatch(report.error, /dummy|example.invalid/);
   }
 });
+
+test('Сводка Railway не содержит произвольных полей, данных входа или ответов 1С', async () => {
+  const { summary } = require('../src/onec/probe');
+  const report = await inspect(env, async () => new Response(xml.replace('Name="Ref_Key"', 'Name="dummy"')));
+  assert.deepEqual(summary(report), ['sets=2', 'Document_ЗаказКлиента Товары', 'Document_ЗаказКлиента.Товары Количество']);
+});
+
+test('Проверка из рабочего потока учитывает запрет HTTP и не сохраняет ошибку как успех', async () => {
+  const { startup } = require('../src/onec/probe');
+  const before = { ...process.env };
+  const queries = [];
+  const db = { query: async sql => { queries.push(sql); return { rowCount: 0 }; } };
+  const warn = console.warn;
+  const messages = [];
+  try {
+    Object.assign(process.env, env, { ONEC_ODATA_URL: 'http://example.invalid/' });
+    console.warn = (...args) => messages.push(args.join(' '));
+    await startup(db);
+    assert.deepEqual(queries, ['SELECT 1 FROM settings WHERE key=$1']);
+    assert.match(messages[0], /HTTPS/);
+    assert.doesNotMatch(messages[0], /dummy|example.invalid/);
+  } finally {
+    console.warn = warn;
+    for (const key of Object.keys(env)) {
+      if (before[key] == null) delete process.env[key];
+      else process.env[key] = before[key];
+    }
+  }
+});

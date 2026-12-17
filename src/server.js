@@ -18,7 +18,7 @@ const FEED = require('./feed');
 const SEARCH = require('./search');
 const { notifyManagers } = require('./notify');
 const TGA = require('./tgapp');
-const ONEC = require('./onec/metadata');
+const ONEC = require('./onec/probe');
 
 const app = express();
 const PROD = process.env.NODE_ENV === 'production';
@@ -721,7 +721,7 @@ app.get('/admin/onec', admin, wrap(async (req, res) => {
   adminPage(req, res, '1С', A.onec(await counts()));
 }));
 app.post('/admin/onec/check', admin, wrap(async (req, res) => {
-  const report = await ONEC.inspect();
+  const report = await ONEC.check();
   if (report.ok && req.body.download === '1') {
     return res.attachment('onec-schema.json').json(report);
   }
@@ -1180,6 +1180,7 @@ async function ensureAdmin() {
   const port = process.env.PORT || 3000;
   app.listen(port, process.env.NODE_ENV === 'test' ? '127.0.0.1' : undefined, () => console.log(`Listening on ${port}`));
   FEED.startFeedSchedule();
+  ONEC.startup(pool).catch(() => console.error('onec-schema failed to run'));
   SEARCH.reindex().then(n => console.log(`search index: ${n} products`)).catch(e => console.error('search index', e.message));
   require('./telegram').start().catch(e => console.error('telegram start', e.message));
 })().catch((e) => { console.error(e); process.exit(1); });

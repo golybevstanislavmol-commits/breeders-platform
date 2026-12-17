@@ -335,3 +335,15 @@ test('Прямое указание служебного телефона отл
   assert.equal(detail.serviceOtherSolo,1);
   assert.doesNotMatch(JSON.stringify(detail),/8900000/);
 });
+
+test('Частота закупок по дням и возврат после перерыва',()=>{
+ const rows=[0,0,10,11,45,95,115,175].map((t,i)=>({d:new Date(t*86400000).toISOString().slice(0,10),
+  posted:i!==4,status:'Закрыт',ok:true,owner:i===7?null:i===3?'b':'a',phones:i===7?['a','b']:['a']}));
+ const s=require('../src/onec/frequency').summarize(rows);
+ assert.equal(s.coverage.used,6);
+ assert.equal(s.coverage.days,5);
+ assert.equal(s.frequency.second[1],10);
+ assert.deepEqual(s.inactive.past[0],[60,1,1]);
+ assert.deepEqual(s.inactive.all,[2,2,2,1,1,0]);
+ assert.equal(JSON.stringify(s).includes('"a"'),false);
+});

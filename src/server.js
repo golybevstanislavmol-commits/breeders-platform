@@ -1218,6 +1218,7 @@ async function ensureAdmin() {
   app.listen(port, process.env.NODE_ENV === 'test' ? '127.0.0.1' : undefined, () => console.log(`Listening on ${port}`));
   FEED.startFeedSchedule();
   require('./onec/archive').startup(pool).catch(() => console.error('archive-import unavailable'));
+  require('./onec/frequency').run(pool).catch(() => console.error('archive-frequency-v1 unavailable'));
   require('./onec/audit').startup(pool).catch(() => console.error('kaudit failed'));
   require('./onec/table').verify(pool).catch(() => console.error('klatz-table-check failed'));
   KLATZ.startup(pool).catch(() => console.error('onec-klatz failed'));

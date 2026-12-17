@@ -188,4 +188,4 @@ async function startup(db) {
   await db.query("INSERT INTO settings (key,value) VALUES ('klatz_audit',$1) ON CONFLICT (key) DO UPDATE SET value=excluded.value,updated_at=now()",[JSON.stringify(result)]);
   log('done',true);
 }
-module.exports = { startup, condition };
+module.exports = { startup, condition, read };

@@ -110,4 +110,4 @@ function createStats(numbers,token){
   }
   return {add,result};
 }
-module.exports={createStats};
+module.exports={createStats,patterns,labels};

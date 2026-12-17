@@ -36,6 +36,18 @@ test('Оформление на изолированной базе PostgreSQL',
   const adjust = amount => manager('/admin/users/' + id + '/points', { amount, comment: 'Тест' });
   const balance = async () => (await one('SELECT sum(amount)::int AS n FROM points WHERE user_id=' + id)).n;
 
+  await t.test('Архив не дублирует заказы и не объединяет цепочки номеров',async()=>{
+    const archive=require('../src/onec/archive');
+    const before=await one('SELECT (SELECT count(*) FROM users) u,(SELECT count(*) FROM orders) o,(SELECT count(*) FROM points) p');
+    const docs=['89000000001 89000000002','курьер: 89000000002, 89000000001','89000000002 89000000003','Без контакта','89000000001'].map((note,i)=>archive.project({
+      Ref_Key:'00000000-0000-0000-0000-00000000000'+i,Number:'Тест-'+i,Date:'2025-11-30T12:15:00',Статус:'Закрыт',СуммаДокумента:150,
+      Товары:[{Количество:2,Цена:75,Сумма:150}],Posted:true,Комментарий:note+' <script>test</script>'}));
+    const saved=await archive.save(db,docs);
+    assert.deepEqual(await archive.save(db,docs),saved);
+    assert.deepEqual(saved,{orders:5,posted:5,groups:2,single:1,multiple:3,missing:1,suspect:1,contacts:3,lines:5});
+    assert.deepEqual(await one('SELECT (SELECT count(*) FROM users) u,(SELECT count(*) FROM orders) o,(SELECT count(*) FROM points) p'),before);
+  });
+
   await t.test('Гость, участник, администратор', async () => {
     assert.equal((await guest('/app/orders')).location, '/login');
     assert.equal((await guest('/app/order', form)).location, '/login');

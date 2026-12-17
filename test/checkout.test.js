@@ -50,7 +50,7 @@ test('Оформление на изолированной базе PostgreSQL',
 
   await t.test('Диагностика 1С доступна только администратору и не принимает адрес из формы', async () => {
     assert.equal((await guest('/admin/onec')).status, 403);
-    for (const url of ['/admin/onec/klatz','/admin/onec/klatz.csv']) {
+    for (const url of ['/admin/onec/klatz','/admin/onec/klatz.csv','/admin/onec/klatz-audit.json']) {
       assert.equal((await guest(url)).status, 403);
       assert.equal((await buyer(url)).status, 403);
     }

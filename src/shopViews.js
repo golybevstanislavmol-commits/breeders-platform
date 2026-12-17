@@ -1,3 +1,4 @@
+const {storeStock}=require("./cities");
 // Магазин внутри клуба: каталог с поиском и фильтрами, карточка товара, корзина, история заказов.
 const { html, raw, rub, pts } = require('./html');
 const { RULES, fmtPct } = require('./points');
@@ -39,6 +40,7 @@ function variantCard(p, cart, earn) {
         data-vid="${v.id}" data-href="${productUrl(v)}" data-img="${v.image || ''}" aria-pressed="${v.id === p.id ? 'true' : 'false'}">${v.pack || '—'}</button>`)}</div>
       ${vs.map(v => html`<div class="var-pane" data-vid="${v.id}" ${v.id === p.id ? '' : raw('hidden')}>
         <div class="pcard-meta">${v.sku ? html`<span>Арт. ${v.sku}</span>` : ''}</div>
+        ${storeStock(v)}
         ${v.in_stock === false ? '' : earnLine(v.price, earn)}
         <div class="pcard-buy ${v.in_stock === false ? 'out' : ''}"><b class="price">${rub(v.price)}</b>${buy(v, cart.get(v.id) || 0)}</div></div>`)}
     </div>
@@ -52,6 +54,7 @@ function card(p, cart, earn) {
     <div class="pcard-body">
       <a href="${productUrl(p)}" class="pcard-name">${title(p)}</a>
       <div class="pcard-meta">${p.pack ? html`<span class="pack">${p.pack}</span>` : ''}${p.sku ? html`<span>Арт. ${p.sku}</span>` : ''}</div>
+      ${storeStock(p)}
       ${p.in_stock === false ? '' : earnLine(p.price, earn)}
       <div class="pcard-buy"><b class="price">${rub(p.price)}</b>${buy(p, cart.get(p.id) || 0)}</div>
     </div>
@@ -215,6 +218,7 @@ function productPage({ p, facets, related, cart, variants = [], earn }) {
       <div class="p-buy">
         <div class="p-price">${rub(p.price)}</div>
         ${p.in_stock !== false && stockText(p) ? html`<div class="p-stock ${p.stock <= 10 ? 'low' : ''}">${stockText(p)}</div>` : ''}
+        ${storeStock(p)}
         ${buy(p, qty, true)}
         <a href="/app/cart" class="to-cart ${qty ? '' : 'hide'}">Перейти в корзину →</a>
       </div>

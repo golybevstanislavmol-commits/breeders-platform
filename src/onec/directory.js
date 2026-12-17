@@ -124,6 +124,7 @@ async function contact(pool,id,token){
       <label>Контакт<select name="status">${options(dispositions,c.disposition)}</select></label>
       <button class="btn small">Сохранить</button>
     </form><p class="muted">Статус «Клиент» разрешает просмотр покупок после проверки по СМС. Для групп также нужна роль «Основной».</p></section>
+    ${c.disposition==='customer'||(!c.suspect&&c.disposition==='pending')?await require('../manager').assignment(pool,'c'+c.id,token):''}
     <details class="panel"><summary class="minus">Удалить из базы — не питомник</summary>
       <p>Удалить ${phone(c.phone)} и карточку контакта? Заказов только с этим номером будет удалено · ${single.length}.</p>
       <p>Общих заказов · ${orders.length-single.length}. В них останутся товары и другие номера. Адреса, комментарии и имена будут удалены, доступ покупателям закрыт.</p>

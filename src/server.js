@@ -122,10 +122,11 @@ app.post('/login', wrap(async (req, res) => {
   req.session.regenerate(async (err) => {
     if (err) throw err;
     req.session.uid = rows[0].id;
+    if(rows[0].role==='manager')req.session.staffEpoch=rows[0].staff_epoch;
     if (tg) TGA.markTg(req, tgId);
     if (tgPending) await TGA.linkLogin(rows[0].id, tgPending).catch(e => console.error('tg link', e.message));
     const to = tgTo === '/admin' && !rows[0].is_admin ? '/app' : tgTo;
-    res.redirect(to || (rows[0].is_admin ? '/admin' : '/app'));
+    res.redirect(rows[0].role==='manager'&&!rows[0].is_admin?'/manager':to || (rows[0].is_admin ? '/admin' : '/app'));
   });
 }));
 // Выход из кабинета в Telegram отвязывает вход: при следующем открытии спросим телефон и пароль.
@@ -723,6 +724,8 @@ app.get('/admin', admin, (req, res) => res.redirect('/admin/orders'));
 require('./onec/directory').register({app,pool,admin,wrap,flash,
   render:async(req,res,content)=>adminPage(req,res,'База заводчиков',
     html`${A.tabs('breeders',await counts())}<div class="archive">${content}</div>`)});
+const staff=require('./manager');
+staff.register({app,pool,admin,auth,wrap,flash,page,inTx});
 require('./analyticsViews').register({app,pool,admin,wrap,flash,inTx,
   render:async(req,res,content)=>adminPage(req,res,'Аналитика',
     html`${A.tabs('analytics',await counts())}${content}`)});
@@ -885,7 +888,7 @@ app.get('/admin/users/:id', admin, wrap(async (req, res) => {
   const history = (await pool.query(
     'SELECT p.*, a.name AS admin FROM points p LEFT JOIN users a ON a.id=p.created_by WHERE p.user_id=$1 ORDER BY p.id DESC', [id])).rows;
   const sites = (await pool.query('SELECT id, slug, title, published FROM kennel_sites WHERE user_id=$1 ORDER BY id', [id])).rows;
-  adminPage(req, res, u.name, A.user({ u, balance: await balance(pool, id), history, counts: await counts(), sites, loy: await loyalty(pool, u) }));
+  adminPage(req, res, u.name, A.user({ u, staffPanel:html`${await staff.rolePanel(pool,req,u)}${!u.is_admin&&u.role==='breeder'?await staff.assignment(pool,'u'+u.id,staff.token(req)):''}`, balance: await balance(pool, id), history, counts: await counts(), sites, loy: await loyalty(pool, u) }));
 }));
 
 app.post('/admin/users/:id/points', admin, wrap(async (req, res) => {

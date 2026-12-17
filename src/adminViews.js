@@ -166,15 +166,15 @@ function users({ list, counts, q }) {
   return html`${tabs('users', counts)}<h1>Пользователи</h1>
   <form class="mini" method="get"><input name="q" value="${q || ''}" placeholder="Имя, телефон, питомник, город"><button class="btn small">Найти</button></form>
   <div class="scroll"><table class="t"><tr><th>Имя</th><th>Телефон</th><th>Город</th><th>Питомник / породы</th><th>Источник</th><th>Баланс</th><th>Заказов</th><th>Дата</th></tr>
-  ${list.map(u => html`<tr><td><a href="/admin/users/${u.id}">${u.name}</a>${u.is_admin ? ' (админ)' : ''}</td><td>${u.phone}</td><td>${u.city || ''}</td>
+  ${list.map(u => html`<tr><td><a href="/admin/users/${u.id}">${u.name}</a>${u.is_admin ? ' (админ)' : u.role==='manager'?' (менеджер)':''}</td><td>${u.phone}</td><td>${u.city || ''}</td>
     <td>${u.kennel || ''}<br><span class="muted">${u.breeds || ''}</span></td><td>${u.source || ''}${u.referrer ? html`<br><span class="muted">от ${u.referrer}</span>` : ''}</td>
     <td>${pts(u.balance)}</td><td>${u.orders}</td><td>${date(u.created_at)}</td></tr>`)}
   </table></div>`;
 }
 
-function user({ u, balance, history, counts, sites = [], loy }) {
+function user({ u, staffPanel, balance, history, counts, sites = [], loy }) {
   const soc = [['Telegram', u.social_tg], ['VK', u.social_vk], ['Instagram*', u.social_inst], ['Другое', u.social_other]].filter(s => s[1]);
-  return html`${tabs('users', counts)}<h1>${u.name}</h1>
+  return html`${tabs('users', counts)}<h1>${u.name}</h1>${staffPanel}
   <div class="grid2"><div>
     <p>${u.phone}${u.email ? html` · <a href="mailto:${u.email}">${u.email}</a>` : ''} · ${u.city || 'город не указан'}<br>Питомник: ${u.kennel || '—'} · Породы: ${u.breeds || '—'}<br>
     Подписчиков: ${u.followers || '—'} · Источник: ${u.source || '—'} · С ${date(u.created_at)}</p>

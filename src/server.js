@@ -352,7 +352,7 @@ app.get('/app/shop', auth, wrap(async (req, res) => {
       url: S.queryWithout({ ...f, p: pages > 1 ? pages : undefined }) });
   }
   page(req, res, 'Магазин', S.shopPage({ list: cards.slice(0, shown), total: cards.length,
-    outOfStock: cards.reduce((n, p) => n + (p.in_stock === false ? 1 : 0), 0), more, facets, f, cart, earn,
+    more, facets, f, cart, earn,
     filters: C.filterConfig(await FEED.getSetting('shop_filters')), stops }), { wide: true });
 }));
 

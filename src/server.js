@@ -1229,7 +1229,7 @@ async function ensureAdmin() {
   require('./onec/value').run(pool).catch(() => console.error('archive-value-v1 unavailable'));
   require('./onec/audit').startup(pool).catch(() => console.error('kaudit failed'));
   require('./onec/orderStudy').run(pool).catch(()=>console.error('order-study-2 failed'));
-  require('./onec/settingsStudy').run(pool).catch(()=>console.error('ut-config2 failed'));
+  require('./onec/settingsStudy').run(pool).catch(()=>console.error('ut-config3 failed'));
   require('./onec/table').verify(pool).catch(() => console.error('klatz-table-check failed'));
   KLATZ.startup(pool).catch(() => console.error('onec-klatz failed'));
   ONECProducts.startup(pool).catch(() => console.error('onec-products-v1 failed'));

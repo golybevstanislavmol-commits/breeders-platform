@@ -22,7 +22,9 @@ async function prepare(db,name,phone){
  }
  const sku=exact(await q('Catalog_Номенклатура',['Ref_Key','Description','ЕдиницаИзмерения_Key','СтавкаНДС_Key'],active+" and IsFolder eq false and Артикул eq '230810'",3));
  const stores=await q('Catalog_Склады',['Description','Ref_Key'],active,100);
- const wh=stores.filter(x=>/варшавк/i.test(x.Description));
+ const all=stores.filter(x=>/варшавк/i.test(x.Description));
+ log('storeNames',all.map(x=>x.Description));
+ const wh=all.filter(x=>x.Description.trim()==='Варшавка');
  log('sku',{title:sku.Description,store:wh.length,unit:filled(sku.ЕдиницаИзмерения_Key)});
  const balance=await read('AccumulationRegister_ЗапасыИПотребности/Balance',['Номенклатура_Key','Склад','ВНаличииBalance','РезервироватьНаСкладеBalance','ЗаблокированоВНаличииBalance','Назначение_Key'],condition([sku.Ref_Key]),2000);
  log('qty',wh.map(x=>balance.filter(b=>String(b.Склад).includes(x.Ref_Key)&&!filled(b.Назначение_Key)).reduce((s,b)=>s+Number(b.ВНаличииBalance)-Number(b.РезервироватьНаСкладеBalance)-Number(b.ЗаблокированоВНаличииBalance),0)));
@@ -36,14 +38,65 @@ async function prepare(db,name,phone){
  const contacts=samples.flatMap(x=>x.КонтактнаяИнформация||[]).filter(x=>filled(x.НомерТелефона));
  const v=contacts[0];
  log('contact',{type:v?.Тип,n:contacts.length,keys:Object.keys(v||{}),json:(()=>{try{return Object.keys(JSON.parse(v.Значение)).filter(k=>/^[a-zA-Zа-яА-Я]+$/.test(k))}catch{return []}})(),kind:filled(v?.Вид_Key),same:v?.Вид_Key===v?.ВидДляСписка_Key});
- const dup=await read(P+'_КонтактнаяИнформация',['Ref_Key','НомерТелефона'],"НомерТелефона eq '"+phone+"' or НомерТелефона eq '"+phone.slice(1)+"' or НомерТелефонаБезКодов eq '"+phone.slice(-10)+"'",2);
- log('phone',{matches:dup.length});
+ const contact={Тип:'Телефон',Вид_Key:v?.Вид_Key,ВидДляСписка_Key:v?.ВидДляСписка_Key,LineNumber:1,Представление:phone,НомерТелефона:phone,НомерТелефонаБезКодов:phone.slice(-10)};
+ if(!v||v.Тип!=='Телефон'||!filled(v.Вид_Key))throw Error('type');
+ const kinds=await q('Catalog_ВидыКонтактнойИнформации',['Description','Ref_Key'],condition([v.Вид_Key],'Ref_Key'),1);
+ log('phoneKind',{phone:/телефон/i.test(kinds[0]?.Description),partner:/партнер/i.test(kinds[0]?.Description)});
+ if(user.rowCount||product.rowCount!==1||product.rows[0].price!==512)throw Error('duplicate');
+ let phoneRows;
+ try{
+   phoneRows=await read(P+'_КонтактнаяИнформация',['Ref_Key','НомерТелефона'],"НомерТелефона eq '"+phone+"' or НомерТелефона eq '"+phone.slice(1)+"' or НомерТелефонаБезКодов eq '"+phone.slice(-10)+"'",2);
+ }catch{
+   phoneRows=[];
+   for(let i=0;i<100;i++){
+     const batch=await read(P,['Ref_Key','КонтактнаяИнформация'],active+' and Клиент eq true',200,'Ref_Key',i*200);
+     if(!batch.length)break;
+     if(batch.some(x=>x.КонтактнаяИнформация?.some(c=>String(c.НомерТелефона||c.Представление).replace(/\D/g,'').endsWith(phone.slice(-10)))))throw Error('duplicate');
+     if(i===99)throw Error('limit');
+   }
+ }
+ log('phone',{matches:phoneRows.length});
+ if(phoneRows.length)throw Error('duplicate');
+ const {rows:[account]}=await db.query(`INSERT INTO users (phone,password_hash,name,referral_code,source)
+ VALUES($1,$2,$3,$4,'ut-pilot') ON CONFLICT DO NOTHING RETURNING id`,[phone,await require('bcryptjs').hash(randomBytes(32).toString('hex'),10),name,randomBytes(6).toString('hex')]);
+ if(!account)throw Error('duplicate');
+ log('account',{id:account.id});
+ const io={read,create:async(set,data)=>{
+   if(set===P){
+     data.КонтактнаяИнформация=[contact];
+   }else if(obj(C).fields.includes('НаименованиеПолное'))data.НаименованиеПолное=name;
+   return post(set,data);
+ },remember:async(set,id)=>{
+   const key='ut_pilot_'+account.id+(set===P?'_partner':'_party');
+   await db.query('INSERT INTO settings(key,value) VALUES($1,$2)',[key,id]);
+   log('verified',{set});
+ }};
+ const pair=await require('./clientPilot').createClient(name,io);
+ const [p]=await q(P,['Code','КонтактнаяИнформация'],condition([pair.partner],'Ref_Key'),1);
+ const [c]=await q(C,['Code','Партнер_Key'],condition([pair.party],'Ref_Key'),1);
+ log('result',{partnerCode:p.Code,partyCode:c.Code,linked:c.Партнер_Key===pair.partner,phone:p.КонтактнаяИнформация.some(x=>x.НомерТелефона?.replace(/\D/g,'').endsWith(phone.slice(-10)))});
+
+}
+async function post(set,body){
+ if(![P,C].includes(set))throw Error('type');
+ const {url,authorization}=configuration(process.env);
+ if(url.origin!=='https://1c.kotmatros.ru'||url.pathname!=='/distr/odata/standard.odata/$metadata')throw Error('target');
+ const res=await fetch(new URL(set+'?$format=json',url),{method:'POST',redirect:'error',headers:{Authorization:authorization,Accept:'application/json','Content-Type':'application/json;charset=utf-8'},body:JSON.stringify(body),signal:AbortSignal.timeout(30000)});
+ const raw=await res.text();
+ if(!res.ok){
+   log('denied',{set,http:res.status,reasons:['прав','доступ','заполн','значени','формат','контакт','дубл','телефон','реквизит','запис','поле','менеджер','обработчик','ИНН'].filter(k=>raw.toLowerCase().includes(k.toLowerCase()))});
+   throw Error('HTTP'+res.status);
+ }
+ log('created',{set,status:res.status});
+ if(!raw)return null;
+ const r=JSON.parse(raw);
+ return r.Ref_Key||r.d?.Ref_Key;
 }
 async function run(db){
  if(!process.env.UT_PILOT_INPUT)return;
  const {phone,name}=JSON.parse(process.env.UT_PILOT_INPUT);
  if(!/^\+7\d{10}$/.test(phone)||!/^\p{L}+ \p{L}+$/u.test(name))return;
- if(!(await db.query("INSERT INTO settings(key,value) VALUES ('ut_pilot_scan_1','started') ON CONFLICT DO NOTHING")).rowCount)return;
- try{await prepare(db,name,phone);log('scan','done')}catch(e){log('scan',/^(HTTP\d+|schema|count\d+|duplicate|size)$/.test(e.message)?e.message:'failed')}
+ if(!(await db.query("INSERT INTO settings(key,value) VALUES ('ut_pilot_scan_2','started') ON CONFLICT DO NOTHING")).rowCount)return;
+ try{await prepare(db,name,phone);log('scan','done')}catch(e){log('scan',/^(HTTP\d+|schema|count\d+|duplicate|size|target|type|limit|verify)$/.test(e.message)?e.message:'failed')}
 }
 module.exports={run};

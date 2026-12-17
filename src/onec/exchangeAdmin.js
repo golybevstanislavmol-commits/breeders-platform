@@ -1,0 +1,108 @@
+const {html,rub,dateTime}=require('../html');
+const {previous,automatic,tick,plan,confirm,cancel,locked,enqueue}=require('./queue');
+const {Stop,check}=require('./exchange');
+const base='/admin/onec/orders';
+const states={queued:'В очереди',working:'Идёт обмен',synced:'Сверено',done:'Завершено',error:'Требуется проверка'};
+const enabled=()=>process.env.ONEC_ORDER_EXCHANGE==='1';
+const phases={new:'Карточки ещё не созданы',partner_pending:'Проверьте результат создания партнёра в 1С',partner:'Партнёр создан',party_pending:'Проверьте результат создания контрагента в 1С',verify:'Контрагент создан, нужна сверка связи',ready:'Связь партнёра и контрагента подтверждена'};
+function panel(o,row,suggestion,client){
+ const j=row?.job,m=j?.map||suggestion||{};
+ const path=base+'/'+o.id;
+ return html`<section class="panel"><h2>Заказ №${o.id} · ${rub(o.total-o.points_used)}</h2>
+ <p>${o.details?.point||o.address} · ${o.details?.payment}</p>
+ ${client?html`<p>Клиент 1С · ${phases[client.phase]}</p>
+ ${client.partner?html`<details><summary>Ссылки на созданные карточки</summary><p>Партнёр · ${client.partner}</p>
+ <p>Контрагент · ${client.party||'Нет подтверждённого идентификатора'}</p></details>`:''}`:''}
+ <a href="/admin/onec/simulator?id=${o.id}">Сверить клиента и товары</a>
+ ${row?html`<p><b>${states[row.state]}</b> · ${dateTime(row.updated_at)}</p>
+ <p>${j.labels?.join(' · ')}</p><p>1С · ${j.number||j.doc?.НомерПоДаннымКлиента} · ${j.remote||'Ожидаем ответ'} ${j.posted?' · проведён':''}</p>
+ ${j.balances?.map((b,i)=>html`<p>${j.names[i]} · резерв ${b.reserved} · к отгрузке ${b.shipping} · свободно ${b.free}</p>`)}
+ <p class="minus">${row.error}</p>`:''}
+ ${!enabled()?html`<p>Запись отключена. Для запуска нужен ONEC_ORDER_EXCHANGE=1 на сервере.</p>`:''}
+ ${enabled()&&row?.state==='error'&&!j.ref&&!j.attempted?html`<form method="post" action="${path}/discard">
+ <button class="btn small ghost">Снять с очереди до отправки</button></form>`:''}
+ ${enabled()&&['error','synced'].includes(row?.state)?html`<form method="post" action="${path}/retry">
+ <button class="btn small ghost">${row.state==='error'?'Повторить с проверкой номера':'Обновить из 1С'}</button></form>`:''}
+ ${o.status==='confirmed'&&(!row||row.state==='synced'&&j.remote==='КОбеспечению')?html`
+ <form method="post" action="${path}/plan">
+ ${row?html`<h3>Изменить состав</h3><p>Ноль убирает позицию. Изменения появятся на сайте после перепроведения.</p>
+ ${o.items.map((t,i)=>html`<label>${t.name} · ${rub(t.price)}<input type="number" min="0" max="999" required name="qty${i}" value="${t.qty}"></label>`)}
+ <label>Добавить товар по ID сайта<input name="add" type="number" min="1"></label>
+ <label>Количество нового товара<input name="count" type="number" min="1" value="1"></label>`:
+ html`<p>${suggestion?'Подставлены ссылки из прошлого заказа. Проверьте их.':'Введите ссылки Ref_Key из 1С.'} Сверим телефон и принадлежность контрагента.</p>
+ ${[['partner','Партнёр'],['party','Контрагент'],['warehouse','Склад самовывоза']].map(([k,label])=>html`<label>${label}<input name="${k}" value="${m[k]||''}" required maxlength="36"></label>`)}`}
+ <button class="btn">Проверить перед отправкой</button></form>`:!row?html`<p>Для отправки подтвердите заказ в разделе заказов.</p>`:''}
+ </section>`;
+}
+function register({app,pool,admin,wrap,flash,inTx,render}){
+ const route=fn=>wrap(async(req,res)=>{
+  const id=Number(req.params.id);
+  if(!Number.isSafeInteger(id)||id<1||id>2147483647)return res.sendStatus(400);
+  if(req.method==='POST'){
+   let host;
+   try{host=new URL(req.get('Origin')||req.get('Referer')).host}catch{}
+   if(host!==req.get('host'))return res.sendStatus(403);
+  }
+  try{return await fn(req,res,id)}
+  catch(e){if(req.method==='GET')throw e;flash(req,'error',e instanceof Stop?e.message:'Ошибка обмена. Проверьте подключение и настройки 1С');
+   res.redirect(base+'/'+id)}
+ });
+ app.get(base,admin,wrap(async(req,res)=>{
+  const rows=(await pool.query('SELECT order_id,state,job->>\'number\' AS number,error,updated_at FROM ut_orders ORDER BY (state=\'error\') DESC,updated_at DESC LIMIT 100')).rows;
+  await render(req,res,html`<section class="panel"><h2>Обмен заказами · ${enabled()?'включён':'отключён'}</h2>
+  <a href="/admin/orders">Выбрать заказ сайта</a>
+  ${rows.map(r=>html`<p><a href="${base}/${r.order_id}">№${r.order_id} · ${r.number||'без номера 1С'}</a> · ${states[r.state]} · ${dateTime(r.updated_at)} ${r.error}</p>`)}
+  </section>`);
+ }));
+ app.get(base+'/:id',admin,route(async(req,res,id)=>{
+  const o=(await pool.query('SELECT * FROM orders WHERE id=$1',[id])).rows[0];
+  if(!o)return res.sendStatus(404);
+  const row=(await pool.query('SELECT * FROM ut_orders WHERE order_id=$1',[id])).rows[0];
+  const client=(await pool.query('SELECT phase,partner,party FROM ut_clients WHERE uid=$1',[o.user_id])).rows[0];
+  await render(req,res,panel(o,row,row?null:await previous(pool,o),client));
+ }));
+ app.post(base+'/:id/plan',admin,route(async(req,res,id)=>{
+  const p=await plan(pool,id,req.body);
+  req.session.utPlan={...p,actor:req.user.id};
+  await render(req,res,html`<section class="panel"><h2>Проверка заказа №${id}</h2>
+  <p>Партнёр, плательщик и склад · ${p.labels.join(' · ')}</p><p>${p.doc.Комментарий}</p>
+  ${p.doc.Товары.map((t,i)=>html`<p>${p.names[i]} · ${t.Количество} × ${rub(t.Цена)} = ${rub(t.Сумма)} · НДС ${rub(t.СуммаНДС)}</p>`)}
+  <b>Итого ${rub(p.doc.СуммаДокумента)}</b><p>Самовывоз · ${p.doc.ФормаОплаты} оплата при получении. Проведение резервирует товары.</p>
+  ${enabled()?html`<form action="${base}/${id}/confirm" method="post"><input type="hidden" name="token" value="${p.token}">
+  <button class="btn">${p.action==='edit'?'Изменить и перепровести':'Создать и провести в 1С'}</button></form>`:'Запись отключена'}
+  <a href="${base}/${id}">Вернуться</a></section>`);
+ }));
+ app.post(base+'/:id/confirm',admin,route(async(req,res,id)=>{
+  const p=req.session.utPlan;
+  check(enabled()&&p&&p.actor===req.user.id&&p.id===id&&p.token===req.body.token,'Проверьте заказ повторно');
+  await inTx(db=>confirm(db,p,req.user.id));
+  delete req.session.utPlan;
+  res.redirect(base+'/'+id);
+ }));
+ app.post(base+'/:id/discard',admin,route(async(req,res,id)=>{
+  await inTx(async db=>{
+   const {row}=await locked(db,id);
+   check(enabled()&&row?.state==='error'&&!row.job.ref&&!row.job.attempted,'Запрос уже отправлялся в 1С');
+   await db.query('DELETE FROM ut_orders WHERE order_id=$1',[id]);
+  });
+  res.redirect(base+'/'+id);
+ }));
+ app.post(base+'/:id/retry',admin,route(async(req,res,id)=>{
+  await inTx(async db=>{
+   const {row}=await locked(db,id);
+   check(enabled()&&['error','synced'].includes(row?.state),'Обмен недоступен');
+   await enqueue(db,id,req.user.id,row.job);
+  });
+  res.redirect(base+'/'+id);
+ }));
+}
+function start(pool,inTx){
+ if(!enabled())return;
+ let busy=false;
+ setInterval(async()=>{
+  if(busy)return;
+  busy=true;
+  try{await tick(pool,inTx)}catch{console.error('ut-orders worker unavailable')}finally{busy=false}
+ },5000).unref();
+}
+module.exports={automatic,register,start,enabled,cancel};

@@ -1,0 +1,208 @@
+const test=require('node:test');
+const assert=require('node:assert/strict');
+const {randomUUID:id}=require('node:crypto');
+const {Pool}=require('pg');
+const {startLocal}=require('../scripts/local-test');
+const {draft,exchange}=require('../src/onec/exchange');
+const {previous,automatic,tick,confirm,cancel,enqueue}=require('../src/onec/queue');
+const {stock}=require('../src/onec/orderStock');
+const item=id(),wh=id(),partner=id(),party=id(),vat=id(),unit=id(),ref=id(),agreement=id(),org=id(),currency=id();
+const map={partner,party,warehouse:wh};
+function fake(){
+ let version=0;
+ const io={creates:0,patches:0,posts:0,
+  lookup:async()=>structuredClone(io.x),
+  create:async d=>{io.creates++;io.x={...structuredClone(d),Number:'UT-91',Ref_Key:ref,DataVersion:String(++version)}},
+  patch:async(k,p)=>{assert.equal(k,ref);io.patches++;Object.assign(io.x,structuredClone(p),{DataVersion:String(++version)})},
+  post:async k=>{assert.equal(k,ref);io.posts++;Object.assign(io.x,{Posted:true,Согласован:true,DataVersion:String(++version)})},
+  stock:async d=>d.Товары.map(t=>({reserved:io.x?.Posted&&!io.x.Товары[0].Отменено?t.Количество:0,free:80,shipping:0}))
+ };
+ return io;
+}
+function job(){
+ return {action:'create',doc:{НомерПоДаннымКлиента:'KM-000123',Партнер_Key:partner,Контрагент_Key:party,Склад_Key:wh,
+  СуммаДокумента:512,СкидкиРассчитаны:true,Статус:'КОбеспечению',ЭтапыГрафикаОплаты:[{СуммаПлатежа:512}],
+  Товары:[{Номенклатура_Key:item,Количество:1,КоличествоУпаковок:1,Цена:512,СуммаСНДС:512,Отменено:false}]}};
+}
+test('Потерянный ответ создания не порождает дубль',async()=>{
+ const io=fake(),j=job(),create=io.create;
+ io.create=async d=>{await create(d);throw Error('timeout')};
+ await assert.rejects(exchange(j,p=>Object.assign(j,p),io),/timeout/);
+ const result=await exchange(j,assert.fail,io);
+ assert.equal(io.creates,1);assert.equal(result.posted,true);
+ io.x=null;
+ await assert.rejects(exchange(j,assert.fail,io),/попытки/);
+ assert.equal(io.creates,1);
+});
+test('Чужой номер, недостаток остатка и параллельная правка блокируют запись',async()=>{
+ const io=fake(),j=job();
+ const stock=io.stock;
+ io.stock=async()=>[{free:0,reserved:0,shipping:0}];
+ await assert.rejects(exchange(j,assert.fail,io),/Недостаточно/);
+ io.stock=stock;
+ await io.create(j.doc);
+ await assert.rejects(exchange(j,assert.fail,io),/занят/);
+ j.ref=ref;j.action='cancel';j.version='old';io.x.Posted=true;
+ await assert.rejects(exchange(j,assert.fail,io),/изменён/);
+ assert.equal(io.patches,0);
+});
+test('Резерв отделён по заказу и складу',async()=>{
+ const rows=await stock(job().doc,ref,async path=>path.includes('Отгрузке')?
+  [[wh,ref,2],[wh,id(),5],[id(),ref,4]].map(([Склад_Key,ДокументОтгрузки,ВРезервеBalance])=>({Склад_Key,ДокументОтгрузки,ВРезервеBalance,КОтгрузкеBalance:0})):
+  [{Склад:wh,ВНаличииBalance:80,РезервироватьНаСкладеBalance:7,ЗаблокированоВНаличииBalance:1}]);
+ assert.equal(rows[0].reserved,2);assert.equal(rows[0].free,72);
+});
+test('PostgreSQL · подтверждение, изменение, сверка и отмена с возвратом баллов',async t=>{
+ process.env.TEST_PORT='35446';
+ const {db,close,base}=await startLocal();
+ // Connect exclusively to the disposable test database created by startLocal.
+ const url=new URL(process.env.TEST_DATABASE_URL);
+ url.pathname='/'+db.database;
+ const pool=new Pool({connectionString:url.href});
+ t.after(async()=>{await pool.end();await close()});
+ assert.equal((await pool.query('select current_database() db')).rows[0].db,db.database);
+ assert.notEqual((await fetch(base+'/admin/onec/orders',{redirect:'manual'})).status,200);
+ const tx=async f=>{await db.query('BEGIN');try{const v=await f(db);await db.query('COMMIT');return v}
+ catch(e){await db.query('ROLLBACK');throw e}};
+ const uid=(await db.query('SELECT id FROM users WHERE is_admin')).rows[0].id;
+ const phone='+79000000011';
+ await db.query('INSERT INTO verified_phones(uid,phone) VALUES($1,$2)',[uid,phone]);
+ const pid=(await db.query("INSERT INTO products(brand,name,sku,price) VALUES('Food','Sample','TEST991',512) RETURNING id")).rows[0].id;
+ const items=[{product_id:pid,name:'Food — Sample',qty:1,price:512}];
+ const oid=(await db.query("INSERT INTO orders(user_id,items,total,address,status,points_used,details) VALUES($1,$2,512,'','confirmed',12,$3) RETURNING id",
+  [uid,JSON.stringify(items),{method:'pickup',payment:'card',name:'Test',phone,point:'Test'}])).rows[0].id;
+ const query=async name=>({
+  Document_ЗаказКлиента:[],
+  Catalog_Номенклатура:[{Артикул:'TEST991',Ref_Key:item,ЕдиницаИзмерения_Key:unit,СтавкаНДС_Key:vat}],
+  Catalog_Партнеры:[{КонтактнаяИнформация:[{НомерТелефона:phone}]}],
+  Catalog_Контрагенты:[{Партнер_Key:partner}],Catalog_Склады:[{}],
+  Catalog_СоглашенияСКлиентами:[{Ref_Key:agreement,Статус:'Действует',ЦенаВключаетНДС:true,Валюта_Key:currency,Организация_Key:org}]
+ })[name];
+ const config={ONEC_VAT_RATES:JSON.stringify({[vat]:22})};
+ const p={map,...await draft(db,oid,map,config,query),action:'create',id:oid,expires:Date.now()+50000};
+ assert.equal(p.doc.СуммаДокумента,500);
+ assert.equal(p.doc.Товары[0].СуммаНДС,90.16);
+ await tx(c=>confirm(c,p,uid));
+ await assert.rejects(tx(c=>confirm(c,p,uid)),/изменён/);
+ const io=fake(),run=()=>tick(pool,tx,io);
+ const row=async()=> (await db.query('SELECT * FROM ut_orders WHERE order_id=$1',[oid])).rows[0];
+ await run();
+ assert.equal((await row()).state,'synced');
+ const j=(await row()).job;
+ const revision={items:[{...items[0],qty:2}],total:1024};
+ const next=await draft(db,oid,map,config,query,revision);
+ await tx(c=>confirm(c,{...j,doc:next.doc,revision,action:'edit'},uid));
+ await run();
+ assert.equal(io.x.СуммаДокумента,1012);
+ assert.equal((await row()).state,'synced');
+ const order=async()=> (await db.query('SELECT * FROM orders WHERE id=$1',[oid])).rows[0];
+ assert.equal((await order()).total,1024);
+ await enqueue(db,oid,uid,(await row()).job);
+ await run();assert.equal(io.posts,2);
+ const fresh=(await db.query("INSERT INTO orders(user_id,items,total,address,status,points_used,details) SELECT user_id,items,total,address,status,points_used,details FROM orders WHERE id=$1 RETURNING *",[oid])).rows[0];
+ assert.deepEqual(await previous(db,fresh),map);
+ assert.equal(await previous(db,{...fresh,details:{...fresh.details,point:'Other'}}),null);
+ await automatic(db,fresh,uid);
+ assert.equal((await db.query('SELECT * FROM ut_orders WHERE order_id=$1',[fresh.id])).rowCount,0);
+ process.env.ONEC_ORDER_EXCHANGE='1';process.env.ONEC_ORDER_AUTO='1';
+ await automatic(db,fresh,uid);
+ assert.equal((await db.query('SELECT job FROM ut_orders WHERE order_id=$1',[fresh.id])).rows[0].job.action,'prepare');
+ delete process.env.ONEC_ORDER_EXCHANGE;delete process.env.ONEC_ORDER_AUTO;
+ await db.query('DELETE FROM ut_orders WHERE order_id=$1',[fresh.id]);
+ await tx(async c=>cancel(c,await order(),uid));
+ assert.equal((await order()).status,'confirmed');
+ await run();await run();
+ assert.equal((await row()).state,'done');
+ assert.equal((await order()).status,'cancelled');
+ assert.equal(io.x.Статус,'Закрыт');
+ assert.equal((await db.query("SELECT amount FROM points WHERE reason='refund' AND ref_id=$1",[oid])).rows[0].amount,12);
+});
+test('Входящая отмена распознаётся только для закрытого документа без резерва',async()=>{
+ const io=fake(),j=job();
+ Object.assign(j,await exchange(j,p=>Object.assign(j,p),io),{action:'poll'});
+ io.x.Статус='Закрыт';
+ assert.equal((await exchange(j,assert.fail,io)).closed,false);
+ io.x.СуммаДокумента=0;
+ io.x.Товары[0].Отменено=true;
+ assert.equal((await exchange(j,assert.fail,io)).closed,true);
+ io.stock=async()=>[{reserved:1,shipping:0}];
+ await assert.rejects(exchange(j,assert.fail,io),/Резерв/);
+ assert.equal(io.posts,1);
+});
+
+test('Старый покупатель · новая пара карточек, сохранность архива, остановка при неопределённом результате',async t=>{
+ process.env.TEST_PORT='35447';
+ const {db,close}=await startLocal();
+ const url=new URL(process.env.TEST_DATABASE_URL);
+ url.pathname='/'+db.database;
+ const pool=new Pool({connectionString:url.href});
+ t.after(async()=>{await pool.end();await close()});
+ const {candidate,provision}=require('../src/onec/newClient');
+ const P='Catalog_Партнеры',C='Catalog_Контрагенты';
+ const phone='+79000000042',name='Покупатель Тестовый';
+ const uid=(await db.query("INSERT INTO users(phone,name,password_hash,referral_code) VALUES($1,$2,'test','test-client') RETURNING id",[phone,name])).rows[0].id;
+ const pid=(await db.query("INSERT INTO products(brand,name,sku,price) VALUES('Food','Sample','TEST991',512) RETURNING id")).rows[0].id;
+ const details={method:'pickup',point:'Shop',payment:'card',for_other:true,name:'Получатель Другой',phone:'+79000000055',buyer:{name,phone}};
+ const o=(await db.query("INSERT INTO orders(user_id,items,total,address,status,details) VALUES($1,$2,512,'','confirmed',$3) RETURNING *",
+  [uid,JSON.stringify([{product_id:pid,name:'Food — Sample',qty:1,price:512}]),details])).rows[0];
+ const env={ONEC_NEW_CLIENTS:'1',ONEC_ORDER_AUTO:'1',ONEC_ORDER_EXCHANGE:'1',
+  ONEC_PICKUP_WAREHOUSES:JSON.stringify({Shop:wh}),ONEC_VAT_RATES:JSON.stringify({[vat]:22})};
+ Object.assign(process.env,env);
+ t.after(()=>{for(const k of Object.keys(env))delete process.env[k]});
+ assert.equal(await candidate(db,{...o,status:'new'}),null);
+ assert.equal(await candidate(db,o,{}),null);
+ assert.equal((await db.query('SELECT * FROM ut_clients')).rowCount,0);
+ await db.query('INSERT INTO archive_contacts(phone) VALUES($1)',[phone]);
+ const archive=(await db.query("INSERT INTO archive_orders(ref,num,ordered,posted,status,total,currency,phones,data) VALUES(gen_random_uuid(),'LEGACY',now(),true,'',100,'RUB',$1,'{}') RETURNING *",[[phone]])).rows[0];
+ await automatic(db,o,uid);
+ assert.equal((await db.query('SELECT * FROM ut_clients')).rowCount,1);
+ assert.equal(await candidate(db,{...o,details:{...details,payment:'invoice'}}),null);
+ await assert.rejects(provision(db,o,assert.fail,assert.fail),/подтверждённый/);
+ await db.query('INSERT INTO verified_phones(uid,phone) VALUES($1,$2)',[uid,phone]);
+ const io=fake(),created=[],directory={[P]:[],[C]:[]};
+ const sample={Тип:'Телефон',Вид_Key:id(),НомерТелефона:'79000000099',Значение:'{"type":"phone","version":1}'};
+ io.read=async(set,fields,filter,top,order,skip)=>{
+  if(set===P&&filter.includes('ЧастноеЛицо'))return [{КонтактнаяИнформация:[sample]}];
+  if(directory[set]){
+   if(!filter)return directory[set].slice(skip,skip+top);
+   return directory[set].filter(x=>filter.includes(x.Ref_Key)||filter.includes(x.Партнер_Key));
+  }
+  return {Document_ЗаказКлиента:[],Catalog_Склады:[{Description:'Shop'}],
+   Catalog_СоглашенияСКлиентами:[{Ref_Key:agreement,Статус:'Действует',ЦенаВключаетНДС:true,Валюта_Key:currency,Организация_Key:org}],
+   Catalog_Номенклатура:[{Артикул:'TEST991',Ref_Key:item,ЕдиницаИзмерения_Key:unit,СтавкаНДС_Key:vat}]}[set];
+ };
+ io.insert=async(set,body)=>{
+  const key=set===P?partner:party;
+  created.push(set);
+  directory[set].push({...body,КонтактнаяИнформация:body.КонтактнаяИнформация||[],Ref_Key:key,DeletionMark:false});
+  return key;
+ };
+ const legacy={Ref_Key:id(),Description:name,КонтактнаяИнформация:[{Представление:phone}]};
+ const payer={Ref_Key:id(),Description:name,Партнер_Key:legacy.Ref_Key};
+ directory[C].push(structuredClone(payer));
+ directory[P].push(structuredClone(legacy));
+ const tx=async f=>{await db.query('BEGIN');try{await f(db);await db.query('COMMIT')}catch(e){await db.query('ROLLBACK');throw e}};
+ await tick(pool,tx,io);
+ const row=(await db.query('SELECT * FROM ut_orders')).rows[0];
+ assert.equal(row.state,'synced',row.error);
+ assert.deepEqual(row.job.map,map);
+ assert.deepEqual(directory[P][0],legacy);
+ assert.deepEqual(directory[C][0],payer);
+ assert.equal((await db.query('SELECT phone FROM archive_contacts WHERE phone=$1',[phone])).rowCount,1);
+ assert.equal(directory[P][1].Description,name);
+ assert.equal(directory[P][1].КонтактнаяИнформация[0].НомерТелефона,phone);
+ assert.equal(directory[C][1].Партнер_Key,partner);
+ assert.equal(io.x.Контрагент_Key,party);
+ assert.deepEqual(await provision(db,o,io.read,assert.fail),{partner,party});
+ const repeat=(await db.query("INSERT INTO orders(user_id,items,total,address,status,details) SELECT user_id,items,total,address,status,details FROM orders WHERE id=$1 RETURNING *",[o.id])).rows[0];
+ await automatic(db,repeat,uid);
+ const again=(await db.query('SELECT job FROM ut_orders WHERE order_id=$1',[repeat.id])).rows[0].job;
+ assert.equal(again.newClient,false);
+ assert.deepEqual(again.map,map);
+ assert.deepEqual((await db.query('SELECT * FROM archive_orders WHERE ref=$1',[archive.ref])).rows[0],archive);
+ assert.deepEqual(created,[P,C]);
+ // Emulate an interruption after saving the attempt but before receiving a key.
+ await db.query('DELETE FROM ut_orders');
+ await db.query("UPDATE ut_clients SET phase='partner_pending',partner=NULL,party=NULL");
+ await assert.rejects(provision(db,o,assert.fail,assert.fail),/Нет подтверждённого/);
+});

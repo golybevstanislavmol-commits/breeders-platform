@@ -38,7 +38,7 @@ async function lookup(skus,external,query){
  ]);
  return out;
 }
-async function load(db,id,query=process.env.ONEC_ODATA_URL?read:null){
+async function load(db,id,query=process.env.ONEC_ODATA_URL?read:null,revision=null){
  const {rows:[o]}=await db.query(`SELECT o.id,o.user_id,o.created_at,o.status,o.total,o.points_used,o.items,o.details,o.address,o.comment,
    u.name,u.phone,u.email,u.kennel,u.is_admin,
    ARRAY(SELECT phone FROM verified_phones WHERE uid=u.id) verified,
@@ -46,6 +46,7 @@ async function load(db,id,query=process.env.ONEC_ODATA_URL?read:null){
    FROM orders o JOIN users u ON u.id=o.user_id WHERE ($1::int IS NULL OR o.id=$1)
    ORDER BY (o.status<>'cancelled') DESC, (NOT u.is_admin) DESC,o.id DESC LIMIT 1`,[id]);
  if(!o)return null;
+ if(revision)Object.assign(o,revision);
  const {rows:products}=await db.query(`SELECT p.id,p.sku,p.pack,p.name,p.brand,
    (SELECT count(*) FROM products x WHERE x.active AND trim(x.sku)=trim(p.sku)) AS matches
    FROM products p WHERE p.id=ANY($1::int[])`,[o.items.map(i=>i.product_id).filter(Number.isInteger)]);

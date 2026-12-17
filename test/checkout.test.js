@@ -116,6 +116,27 @@ test('Оформление на изолированной базе PostgreSQL',
     assert.equal((await one('SELECT count(*)::int AS n FROM archive_contacts')).n,2);
   });
 
+  await t.test('Аналитика только администраторам, запись контакта и защита версий',async()=>{
+    const root='/admin/analytics';
+    assert.equal((await guest(root)).status,403);
+    assert.equal((await buyer(root,{})).status,403);
+    for(const tab of ['overview','clients','lost','forecast','brands','team']){
+       const page=await manager(root+'?tab='+tab);
+       assert.equal(page.status,200,tab);
+       assert.match(page.html,/Источники и методика/);
+    }
+    const uid=(await one('SELECT id FROM users WHERE is_admin LIMIT 1')).id;
+    const client={key:'u'+uid,age:30,count:4,life:500,rub:150,kg:1,last:20400,state:'due',brands:[],avg:125};
+    await db.query("UPDATE analytics_daily SET summary=jsonb_set(summary,'{clients}',$1::jsonb)",[JSON.stringify([client])]);
+    const page=await manager(root+'?tab=clients');
+    const token=page.html.match(/name="token" value="([^"]+)"/)[1];
+    const form={subject:client.key,token,manager:uid,result:'retry',last:0,due:'2026-03-12',note:'<test>'};
+    assert.equal((await manager(root,{...form,token:'error'})).status,403);
+    assert.equal((await manager(root,form)).status,303);
+    assert.equal((await manager(root,form)).status,409);
+    assert.match((await manager(root+'?tab=team')).html,/&lt;test&gt;/);
+  });
+
   await t.test('Гость, участник, администратор', async () => {
     assert.equal((await guest('/app/orders')).location, '/login');
     assert.equal((await guest('/app/order', form)).location, '/login');

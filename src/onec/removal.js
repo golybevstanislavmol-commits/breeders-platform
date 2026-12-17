@@ -30,6 +30,7 @@ async function remove(pool,id,revision,admin){
     const {hash}=await filter(db);
     const {rows:[contact]}=await db.query('DELETE FROM archive_contacts WHERE id=$1 AND revision=$2 RETURNING phone',[id,revision]);
     if(!contact){await db.query('ROLLBACK');return false}
+    await db.query("DELETE FROM analytics_actions WHERE subject=$1",['c'+id]);
     const n=contact.phone;
     await db.query('INSERT INTO archive_exclusions(digest,removed_by) VALUES($1,$2)',[hash(n),admin]);
     await db.query('DELETE FROM archive_orders WHERE phones=ARRAY[$1::text]',[n]);

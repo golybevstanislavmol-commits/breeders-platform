@@ -32,7 +32,27 @@ function stats(orders,today,span){
    if(today-o.day>=span){b.before+=l.rub;if(o.key)b.prior.add(o.key)}
    else {b.kg+=l.kg;b.rub+=l.rub;if(o.key)b.keys.add(o.key)}
  }
- return {current:metrics(current),previous:metrics(previous),
+ const step=span===30?5:span===90?15:span===180?30:31;
+ const trend=[];
+ for(let start=today-span+1;start<=today;start+=step){
+   const end=Math.min(today,start+step-1);
+   trend.push({start,end,...metrics(current.filter(o=>o.day>=start&&o.day<=end))});
+ }
+ const switches=new Map(),old=new Map(),now=new Map();
+ for(const [list,map] of [[previous,old],[current,now]])for(const o of list)if(o.key){
+   if(!map.has(o.key))map.set(o.key,new Map());
+   const totals=map.get(o.key);
+   for(const l of o.lines)if(l.kg>0)totals.set(l.name,(totals.get(l.name)||0)+l.kg);
+ }
+ const top=map=>map&&[...map].sort((a,b)=>b[1]-a[1])[0]?.[0];
+ for(const [key,totals] of now){
+   const a=top(old.get(key)),b=top(totals);
+   if(a&&b&&a!==b){
+     const pair=a+' → '+b;
+     switches.set(pair,1+(switches.get(pair)||0));
+   }
+ }
+ return {trend,changes:[...switches].sort((a,b)=>b[1]-a[1]).slice(0,10),current:metrics(current),previous:metrics(previous),
   brands:[...brands.values()].map(({keys,prior,...b})=>({...b,buyers:keys.size,prior:prior.size,kept:[...keys].filter(k=>prior.has(k)).length})).sort((a,b)=>b.rub-a.rub)};
 }
 function analyze(orders,today,possible=new Map()){
@@ -63,12 +83,12 @@ function analyze(orders,today,possible=new Map()){
    const byBrand=new Map();
    for(const o of recent)for(const l of o.lines)byBrand.set(l.name,(byBrand.get(l.name)||0)+l.kg/3);
    const due=cycle?last+Math.ceil(cycle):null;
-   clients.push({key,age,last,state,cycle,due,count:days.length,life:life.rub,avg:life.avg,
+   clients.push({sales:unique.filter(o=>today-o.day<365).map(o=>[o.day,o.rub]),key,age,last,state,cycle,due,count:days.length,life:life.rub,avg:life.avg,
      rub:volume.rub/3,kg:volume.kg/3,brands:[...byBrand].sort((a,b)=>b[1]-a[1]),
      next:days.length>=3&&due>=today&&due<today+30&&!uncertain?
       {rub:sum(recent,o=>o.rub)/new Set(recent.map(o=>o.day)).size,kg:volume.kg/new Set(recent.map(o=>o.day)).size}:null});
  }
- return {today,sources,clients:clients.sort((a,b)=>b.rub-a.rub)};
+ return {version:2,today,sources,clients:clients.sort((a,b)=>b.rub-a.rub)};
 }
 async function calculate(db,today){
  const rows=await source(db);
@@ -119,7 +139,14 @@ async function tick(pool){
    const now=Date.now(),today=day(now),target=iso(day(now-6*3600000));
    const get=async k=>(await db.query('SELECT value FROM settings WHERE key=$1',[k])).rows[0]?.value;
    const set=(k,v)=>db.query('INSERT INTO settings(key,value) VALUES($1,$2) ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=now()',[k,v]);
-   if(await get('analytics_success')===target)return;
+   if(await get('analytics_success')===target){
+     const old=(await db.query("SELECT summary->>'version' AS v FROM analytics_daily ORDER BY day DESC LIMIT 1")).rows[0];
+     if(old?.v!=='2'){
+       const report=await refresh(db,today);
+       console.log('analytics-daily upgraded',report.clients.length);
+     }
+     return;
+   }
    if(now-Number(await get('analytics_attempt')||0)<3600000)return;
    await set('analytics_attempt',String(now));
    if(!(await db.query('SELECT 1 FROM analytics_daily LIMIT 1')).rowCount)await refresh(db,today);

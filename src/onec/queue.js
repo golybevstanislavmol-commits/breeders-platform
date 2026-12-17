@@ -1,0 +1,136 @@
+const {exchange,Stop,check,fingerprint,draft}=require('./exchange');
+const {award}=require('../points');
+const {randomUUID}=require('node:crypto');
+
+async function enqueue(db,id,actor,job){
+ await db.query(`INSERT INTO ut_orders(order_id,state,actor,job) VALUES ($1,'queued',$2,$3)
+ ON CONFLICT (order_id) DO UPDATE SET state='queued',job=excluded.job,actor=excluded.actor,
+ updated_at=now(),due=now(),error=NULL`,[id,actor,job]);
+}
+async function locked(db,id){
+ const o=(await db.query('SELECT * FROM orders WHERE id=$1 FOR UPDATE',[id])).rows[0];
+ check(o,'Заказ не найден');
+ const row=(await db.query('SELECT * FROM ut_orders WHERE order_id=$1 FOR UPDATE',[id])).rows[0];
+ return {o,row};
+}
+// Reuse only a completed mapping for this account, pickup address and payment method.
+async function previous(db,o){
+ if(o.details?.method!=='pickup'||!o.details.point)return null;
+ const {rows}=await db.query(`SELECT DISTINCT u.job->'map' AS mapping
+ FROM ut_orders u JOIN orders prior ON prior.id=u.order_id
+ WHERE prior.user_id=$1 AND prior.id<>$2 AND prior.status<>'cancelled'
+ AND prior.details->>'method'='pickup' AND prior.details->>'point'=$3
+ AND prior.details->>'payment'=$4 AND u.state IN ('synced','done') AND u.job->>'ref' IS NOT NULL LIMIT 2`,
+ [o.user_id,o.id,o.details.point,o.details.payment]);
+ return rows.length===1?rows[0].mapping:null;
+}
+async function automatic(db,o,actor){
+ if(process.env.ONEC_ORDER_EXCHANGE!=='1'||process.env.ONEC_ORDER_AUTO!=='1'||o.status!=='confirmed')return;
+ const map=await previous(db,o);
+ if(!map)return;
+ await enqueue(db,o.id,actor,{action:'prepare',hash:fingerprint(o),map});
+}
+async function plan(pool,id,body){
+ const o=(await pool.query('SELECT * FROM orders WHERE id=$1',[id])).rows[0];
+ check(o?.status==='confirmed','Сначала подтвердите заказ');
+ const row=(await pool.query('SELECT * FROM ut_orders WHERE order_id=$1',[id])).rows[0];
+ check(!row||row.state==='synced'&&row.job.posted&&row.job.remote==='КОбеспечению','Проверьте состояние обмена');
+ const map=row?.job.map||{partner:body.partner,party:body.party,warehouse:body.warehouse};
+ let revision=null;
+ if(row){
+  const items=o.items.map((t,i)=>({...t,qty:Number(body['qty'+i])}));
+  if(body.add){
+   const p=(await pool.query('SELECT * FROM products WHERE active AND id=$1',[Number(body.add)])).rows[0];
+   check(p&&!items.some(t=>t.product_id===p.id),'Проверьте код товара или измените количество существующей строки');
+   items.push({product_id:p.id,qty:Number(body.count),price:p.price,name:p.brand+' — '+p.name+(p.pack?' ('+p.pack+')':'')});
+  }
+  check(items.every(t=>Number.isSafeInteger(t.qty)&&t.qty>=0&&t.qty<=999),'Неверное количество');
+  const total=items.reduce((n,t)=>n+t.qty*t.price,0);
+  check(total>o.points_used&&total<=2147483647,'Проверьте сумму с учётом баллов');
+  revision={items:items.filter(t=>t.qty),total};
+ }
+ const prepared=await draft(pool,id,map,process.env,undefined,revision);
+ check(prepared.duplicate===!!row,'Номер 1С не соответствует привязке');
+ const doc=prepared.doc;
+ if(row){
+  const old=row.job.doc;
+  check(row.job.hash===fingerprint(o)&&old.Соглашение_Key===doc.Соглашение_Key&&old.Организация_Key===doc.Организация_Key&&old.Валюта_Key===doc.Валюта_Key,'Изменились условия заказа');
+  let next=Math.max(...old.Товары.map(t=>Number(t.КлючСвязи)));
+  for(const t of doc.Товары){
+   const before=old.Товары.find(v=>v.Номенклатура_Key===t.Номенклатура_Key);
+   t.КлючСвязи=before?.КлючСвязи||String(++next);
+   t.ИдентификаторСтроки=before?.ИдентификаторСтроки||t.ИдентификаторСтроки;
+   t.ДатаОтгрузки=old.ДатаОтгрузки;
+  }
+  doc.ЭтапыГрафикаОплаты=[{...old.ЭтапыГрафикаОплаты[0],СуммаПлатежа:doc.СуммаДокумента}];
+  doc.ДатаОтгрузки=old.ДатаОтгрузки;
+ }
+ check(new Set(doc.Товары.map(t=>t.Номенклатура_Key)).size===doc.Товары.length,'Объедините повторяющиеся позиции');
+ return {...row?.job,...prepared,prior:row?.job.doc,map,hash:fingerprint(o),action:row?'edit':'create',revision,
+  names:(revision||o).items.map(t=>t.name),id,token:randomUUID(),expires:Date.now()+300000};
+}
+async function confirm(db,job,actor){
+ const {o,row}=await locked(db,job.id);
+ check(job.expires>Date.now()&&o.status==='confirmed'&&job.hash===fingerprint(o)&&
+  (job.action==='create'?!row:row?.state==='synced'&&row.job.version===job.version),'Заказ изменён или истекло время проверки');
+ await enqueue(db,o.id,actor,job);
+}
+async function cancel(db,o,actor){
+ const row=(await db.query('SELECT * FROM ut_orders WHERE order_id=$1 FOR UPDATE',[o.id])).rows[0];
+ if(!row)return false;
+ check(o.status==='confirmed'&&row.state==='synced'&&row.job.hash===fingerprint(o)&&row.job.remote==='КОбеспечению','Сначала сверьте заказ с 1С');
+ await enqueue(db,o.id,actor,{...row.job,action:'cancel'});
+ return true;
+}
+async function finish(db,id,job,result){
+ const {o}=await locked(db,id);
+ check(job.hash===fingerprint(o),'Состав заказа изменён на сайте');
+ if(result.closed&&o.status==='confirmed'){
+  await db.query("UPDATE orders SET status='cancelled',updated_at=now() WHERE id=$1",[id]);
+  if(o.points_used)await award(db,{userId:o.user_id,amount:o.points_used,reason:'refund',refType:'order',refId:id,comment:'Отмена заказа №'+id});
+ }else if(result.closed&&o.status!=='cancelled')throw new Stop('Отмена после отгрузки требует проверки');
+ else if(job.action==='edit'&&job.revision){
+  const {items,total}=job.revision;
+  await db.query('UPDATE orders SET items=$2,total=$3,updated_at=now() WHERE id=$1',[id,JSON.stringify(items),total]);
+  Object.assign(o,job.revision);
+ }
+ const saved={...job,...result,prior:null,revision:null,action:'poll',hash:fingerprint(o)};
+ await db.query("UPDATE ut_orders SET state=$2,job=$3,updated_at=now(),due=now()+interval '10 minutes',error=NULL WHERE order_id=$1",
+ [id,result.closed||o.status==='delivered'?'done':'synced',saved]);
+}
+// Session lock spans network calls. Durable attempt marker survives a lost response.
+async function tick(pool,inTx,io){
+ const client=await pool.connect();
+ let held=false;
+ try{
+  held=(await client.query('SELECT pg_try_advisory_lock(810153,1) ok')).rows[0].ok;
+  if(!held)return;
+  const row=(await client.query(`UPDATE ut_orders SET state='working',updated_at=now() WHERE order_id=(
+    SELECT order_id FROM ut_orders WHERE state IN ('queued','working','synced') AND due<=now()
+    ORDER BY (state='synced'),due LIMIT 1 FOR UPDATE SKIP LOCKED) RETURNING *`)).rows[0];
+  if(!row)return;
+  const {order_id:id,job}=row;
+  try{
+   const o=(await client.query('SELECT * FROM orders WHERE id=$1',[id])).rows[0];
+   check(job.hash===fingerprint(o)&&(job.action==='poll'||o.status==='confirmed'),'Заказ изменился на сайте');
+   const save=async patch=>{
+    Object.assign(job,patch);
+    await client.query('UPDATE ut_orders SET job=$2 WHERE order_id=$1',[id,job]);
+   };
+   if(job.action==='prepare'){
+    const prepared=await draft(client,id,job.map);
+    check(prepared.hash===job.hash&&!prepared.duplicate,'Изменены данные или номер уже существует');
+    await save({...prepared,names:o.items.map(i=>i.name),action:'create'});
+   }
+   const result=await exchange(job,save,io);
+   await inTx(db=>finish(db,id,job,result));
+  }catch(e){
+   await client.query("UPDATE ut_orders SET state='error',updated_at=now(),error=$2 WHERE order_id=$1",
+    [id,e instanceof Stop?e.message:'Обмен прерван. Проверьте соединение и повторите сверку']);
+  }
+ }finally{
+  if(held)try{await client.query('SELECT pg_advisory_unlock(810153,1)')}catch(e){client.release(e);throw e}
+  client.release();
+ }
+}
+module.exports={previous,automatic,tick,plan,confirm,cancel,locked,enqueue};

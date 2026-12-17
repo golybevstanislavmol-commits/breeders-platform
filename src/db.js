@@ -53,6 +53,14 @@ CREATE TABLE IF NOT EXISTS orders (
   updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
+CREATE TABLE IF NOT EXISTS ut_orders (
+ order_id INTEGER PRIMARY KEY REFERENCES orders(id) ON DELETE RESTRICT,
+ state TEXT NOT NULL, job JSONB NOT NULL, actor INTEGER REFERENCES users(id),
+ error TEXT, updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+ due TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS ut_due ON ut_orders (due) WHERE state IN ('queued','synced','working');
+CREATE UNIQUE INDEX IF NOT EXISTS ut_ref ON ut_orders ((job->>'ref')) WHERE job->>'ref' IS NOT NULL;
 ALTER TABLE orders ADD COLUMN IF NOT EXISTS checkout_key UUID;
 CREATE UNIQUE INDEX IF NOT EXISTS orders_checkout_key_idx ON orders(user_id, checkout_key)
   WHERE checkout_key IS NOT NULL;

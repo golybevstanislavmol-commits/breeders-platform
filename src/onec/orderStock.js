@@ -1,0 +1,21 @@
+const {read,condition}=require('./audit');
+const {filled}=require('./products');
+async function stock(doc,key,query=read){
+ const result=[];
+ for(const t of doc.Товары){
+  const filter=condition([t.Номенклатура_Key]);
+  const wh=doc.Склад_Key;
+  const [lines,balance]=await Promise.all([
+   query('AccumulationRegister_ТоварыКОтгрузке/Balance',['Склад_Key','ДокументОтгрузки','ВРезервеBalance','КОтгрузкеBalance'],filter,2000),
+   query('AccumulationRegister_ЗапасыИПотребности/Balance',['Склад','ВНаличииBalance','РезервироватьНаСкладеBalance','ЗаблокированоВНаличииBalance','Назначение_Key'],filter,2000)
+  ]);
+  if(lines.length>=2000||balance.length>=2000)throw Error('Incomplete stock');
+  const own=lines.filter(x=>key&&x.Склад_Key===wh&&String(x.ДокументОтгрузки).includes(key));
+  const rows=balance.filter(x=>String(x.Склад).includes(wh)&&!filled(x.Назначение_Key));
+  const sum=(arr,k)=>arr.reduce((s,r)=>s+Number(r[k+'Balance']),0);
+  result.push({item:t.Номенклатура_Key,reserved:sum(own,'ВРезерве'),shipping:sum(own,'КОтгрузке'),
+   free:sum(rows,'ВНаличии')-sum(rows,'РезервироватьНаСкладе')-sum(rows,'ЗаблокированоВНаличии')});
+ }
+ return result;
+}
+module.exports={stock};

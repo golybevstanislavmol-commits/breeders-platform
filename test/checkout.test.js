@@ -216,6 +216,12 @@ test('Оформление на изолированной базе PostgreSQL',
     assert.equal(await balance(), 300);
     assert.equal((await other('/app/orders/1')).status, 404);
     assert.equal((await buyer('/app/orders/1')).status, 200);
+    const exchange='/admin/onec/orders';
+    assert.equal((await guest(exchange)).status,403);
+    assert.equal((await buyer(exchange+'/1')).status,403);
+    assert.equal((await buyer(exchange+'/1/confirm',{})).status,403);
+    assert.equal((await manager(exchange)).status,200);
+    assert.match((await manager(exchange+'/1')).html,/Запись отключена/);
     const preview='/admin/onec/simulator';
     assert.equal((await guest(preview)).status,403);
     assert.equal((await buyer(preview+'?id=1')).status,403);

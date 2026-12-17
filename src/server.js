@@ -729,6 +729,9 @@ staff.register({app,pool,admin,auth,wrap,flash,page,inTx});
 require('./analyticsViews').register({app,pool,admin,wrap,flash,inTx,
   render:async(req,res,content)=>adminPage(req,res,'Аналитика',
     html`${A.tabs('analytics',await counts())}${content}`)});
+const utOrders=require('./onec/exchangeAdmin');
+utOrders.register({app,pool,admin,wrap,flash,inTx,render:async(req,res,body)=>
+  adminPage(req,res,'Обмен заказами с 1С',html`${A.tabs('onec',await counts())}<p><a href="/admin/onec/orders">Журнал обмена</a></p>${body}`)});
 const simulator=require('./onec/simulator');
 app.get(simulator.base,admin,wrap(async(req,res)=>{
   res.set('Referrer-Policy','no-referrer');
@@ -797,20 +800,39 @@ app.get('/admin/orders', admin, wrap(async (req, res) => {
 app.post('/admin/orders/:id', admin, wrap(async (req, res) => {
   const id = toInt(req.params.id);
   const status = V.ORDER_STATUS[req.body.status] ? req.body.status : null;
+  let exchangeMessage;
   await inTx(async (db) => {
     const { rows } = await db.query('SELECT * FROM orders WHERE id=$1 FOR UPDATE', [id]);
     const o = rows[0];
     if (!o || ['delivered', 'cancelled'].includes(o.status)) return;
     const total = Math.max(toInt(req.body.total) || o.total, o.points_used, 1);
     const newStatus = status || o.status;
+    const link=(await db.query('SELECT state FROM ut_orders WHERE order_id=$1 FOR UPDATE',[id])).rows[0];
+    if(link){
+      if(!utOrders.enabled()||link.state!=='synced'||total!==o.total||!(o.status==='shipped'?['shipped','delivered']:['confirmed','shipped','delivered','cancelled']).includes(newStatus)){
+        exchangeMessage='Проверьте обмен с 1С. Состав и сумму меняйте через раздел обмена.';
+        return;
+      }
+      if(newStatus==='cancelled'){
+        if(o.status!=='confirmed'){exchangeMessage='Отмена после отгрузки требует проверки';return}
+        try{await utOrders.cancel(db,o,req.user.id);exchangeMessage='Отмена в очереди. Баллы вернутся после подтверждения из 1С.'}
+        catch(e){if(!(e instanceof require('./onec/exchange').Stop))throw e;exchangeMessage=e.message}
+        return;
+      }
+    }
     const upd = await db.query(
       'UPDATE orders SET status=$2, total=$3, manager_note=$4, updated_at=now() WHERE id=$1 RETURNING *',
       [id, newStatus, total, clean(req.body.manager_note, 500)]);
+    if(!link&&o.status==='new'&&newStatus==='confirmed')await utOrders.automatic(db,upd.rows[0],req.user.id);
     if (newStatus === 'delivered') await onOrderDelivered(db, upd.rows[0]);
     if (newStatus === 'cancelled' && o.points_used) {
       await award(db, { userId: o.user_id, amount: o.points_used, reason: 'refund', refType: 'order', refId: o.id, comment: `Заказ №${o.id}` });
     }
   });
+  if(exchangeMessage){
+    flash(req, 'info',exchangeMessage);
+    return res.redirect('/admin/onec/orders/'+id);
+  }
   flash(req, 'ok', `Заказ №${id} обновлён`);
   res.redirect(req.get('Referer') || '/admin');
 }));
@@ -1235,6 +1257,7 @@ async function ensureAdmin() {
   await ensureAdmin();
   const port = process.env.PORT || 3000;
   app.listen(port, process.env.NODE_ENV === 'test' ? '127.0.0.1' : undefined, () => console.log(`Listening on ${port}`));
+  utOrders.start(pool,inTx);
   simulator.run(pool).catch(()=>console.error('ut-simulator2 unavailable'));
   FEED.startFeedSchedule();
   require('./analytics').start(pool);

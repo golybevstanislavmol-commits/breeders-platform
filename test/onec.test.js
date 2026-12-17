@@ -381,3 +381,12 @@ test('Статистика полей заказа не возвращает с�
  assert.deepEqual(counts([{phone:'private',details:[1,2],id:'00000000-0000-0000-0000-000000000000'},{phone:'private',details:[]}],['phone','details','id']),
   {phone:[2,1],details:[1,1],id:[0,0]});
 });
+
+test('Настройки УТ — ограничения схемы и агрегаты без реквизитов',()=>{
+ const {describe}=require('../src/onec/metadata');
+ const {populated,enums}=require('../src/onec/settingsStudy');
+ const m=describe(xml.replace('Name="Ref_Key"','Name="Ref_Key" Nullable="false"'));
+ assert.deepEqual(m.objects[0].notNull,['Ref_Key']);
+ assert.deepEqual(populated([{phone:'private'},{}],['phone']),{phone:1});
+ assert.deepEqual(enums([{s:'Действует'},{s:'Действует'},{s:'private#1'}],'s'),[['Действует',2]]);
+});

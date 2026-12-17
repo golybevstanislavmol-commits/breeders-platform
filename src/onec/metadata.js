@@ -2,7 +2,7 @@
 const { XMLParser, XMLValidator } = require('fast-xml-parser');
 const MAX_BYTES = 24 * 1024 * 1024;
 const list = x => x == null ? [] : Array.isArray(x) ? x : [x];
-const relevant = /акции|акция|ценовыегруппы|действия|назначениескид|скидк|наценк|маркетингов|промо|бонус|лояльност|сегмент|условияпредоставления|перемещени|поставщик|приобретени|поступлени|свободн|доступн|запас|потребност|распределени|отгрузк|производител|видыцен|наборыупаковок|марки|бренды|номенклатур|склад|остатк|резерв|обеспечени|товарык|заказклиента|заказпокупателя|реализациятоваров|статусзаказ|контрагент|партнер|организаци|соглашени|штрихкод|единицыизмерения|упаковкиноменклатуры/i;
+const relevant = /доставк|зоныдоставки|счетнаоплат|счетклиент|счетапокупател|печатн|безналичн|расчетыс|расчетысклиент|платеж|платёж|приходныйкассовый|объектырасчетов|эквайрингов|договорыклиент|видыконтактной|акции|акция|ценовыегруппы|действия|назначениескид|скидк|наценк|маркетингов|промо|бонус|лояльност|сегмент|условияпредоставления|перемещени|поставщик|приобретени|поступлени|свободн|доступн|запас|потребност|распределени|отгрузк|производител|видыцен|наборыупаковок|марки|бренды|номенклатур|склад|остатк|резерв|обеспечени|товарык|заказклиента|заказпокупателя|реализациятоваров|статусзаказ|контрагент|партнер|организаци|соглашени|штрихкод|единицыизмерения|упаковкиноменклатуры/i;
 const nameOf = item => item['@_Name'];
 const shortType = s => String(s || '').split('.').pop();
 class Diagnostic extends Error {}
@@ -36,10 +36,15 @@ function describe(xml) {
     const type = shortType(s['@_EntityType']);
     const tables = list(types.get(type)?.Property).filter(p => /^Collection\(/.test(p['@_Type']))
       .map(p => ({ name: nameOf(p), fields: fields(shortType(p['@_Type'].slice(11, -1))) }));
-    return { name: nameOf(s), fields: fields(type), fieldTypes: fieldTypes(type), tables };
+    const info=/^(Catalog_(Партнеры|Контрагенты|ТочкиДоставки|СоглашенияСКлиентами)|Document_(ЗаказКлиента|СчетНаОплатуКлиенту))$/.test(nameOf(s))?{
+      notNull:properties(type).filter(p=>p['@_Nullable']==='false').map(nameOf),
+      access:Object.keys(s).filter(k=>/creatable|updatable|deletable|insertable|restrictions/i.test(k)),
+      numberLength:properties(type).find(p=>nameOf(p)==='НомерПоДаннымКлиента')?.['@_MaxLength']
+    }:{};
+    return { name: nameOf(s), fields: fields(type), fieldTypes: fieldTypes(type), tables,...info };
   });
   const functions = schemas.flatMap(s => list(s.EntityContainer).flatMap(c => list(c.FunctionImport)))
-    .map(nameOf).filter(n => (relevant.test(n) && /balance|остат/i.test(n)) || /скид|цен|корзин|расчет|расчёт|рассчит|калькул|discount|price|quote/i.test(n));
+    .map(nameOf).filter(n => (relevant.test(n) && /balance|остат/i.test(n)) || /печат|счетнаоплат|праводоступа|правадоступа|скид|цен|корзин|расчет|расчёт|рассчит|калькул|discount|price|quote/i.test(n));
   const balanceTypes = [...types.keys()].filter(n => relevant.test(n) && /balance|остат/i.test(n))
     .map(name => ({ name, fieldTypes: fieldTypes(name) }));
   // Ищем также объекты с нестандартными именами по ссылкам на скидки.

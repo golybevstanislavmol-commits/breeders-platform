@@ -140,6 +140,45 @@
   // Фильтры: применяем сразу при изменении.
   var ff = document.getElementById('ff');
   if (ff) {
+    var brandSearch = ff.querySelector('.brand-search');
+    if (brandSearch) {
+      var group = brandSearch.closest('.fgroup');
+      var brands = group.querySelectorAll('input[name="brand"]');
+      var moreBrands = group.querySelector('.fmore');
+      var wasOpen = null;
+      var normalizeBrand = function (s) {
+        return s.toLowerCase().replace(/ё/g, 'е').replace(/[\s-]+/g, '');
+      };
+      var filterBrands = function () {
+        var query = normalizeBrand(brandSearch.value);
+        var matches = 0;
+        brands.forEach(function (box) {
+          var match = normalizeBrand(box.value).includes(query);
+          box.closest('label').hidden = !match;
+          if (match) matches++;
+        });
+        group.querySelector('.brand-empty').hidden = matches > 0;
+        if (!moreBrands) return;
+        if (query && wasOpen === null) wasOpen = moreBrands.open;
+        if (query) moreBrands.open = true;
+        else if (wasOpen !== null) {
+          moreBrands.open = wasOpen || !!moreBrands.querySelector(':checked');
+          wasOpen = null;
+        }
+      };
+      brandSearch.hidden = false;
+      brandSearch.addEventListener('input', filterBrands);
+      brandSearch.addEventListener('change', function (e) { e.stopPropagation(); });
+      brandSearch.addEventListener('keydown', function (e) {
+        if (e.key === 'Enter') e.preventDefault();
+        if (e.key === 'Escape' && brandSearch.value) {
+          e.preventDefault(); e.stopPropagation();
+          brandSearch.value = '';
+          filterBrands();
+        }
+      });
+      ff.addEventListener('reset', function () { setTimeout(filterBrands, 0); });
+    }
     // Ползунок веса: две ручки по ступеням реальных фасовок.
     [].forEach.call(ff.querySelectorAll('.wslider'), function (w) {
       var stops = w.dataset.stops.split(',').map(Number), last = stops.length - 1;

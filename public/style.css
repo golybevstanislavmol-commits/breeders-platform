@@ -1343,3 +1343,7 @@ button.link.danger { color:var(--warn); font-weight:600; }
   .large-photos .pcard-buy .buy{flex:1;max-width:49%;min-width:119px}
   .large-photos .pcard-buy .btn-add,.large-photos .pcard-buy .stepper{height:48px;border-radius:16px}
 }
+
+.brand-search{display:block;width:100%;min-width:0;margin:8px 0;padding:10px 12px;font:inherit;font-size:16px;color:var(--ink);background:#fff;border:1px solid #aac6d7;border-radius:12px}
+.brand-search:focus{outline:2px solid var(--blue);outline-offset:1px}
+.brand-empty{padding:6px 0}

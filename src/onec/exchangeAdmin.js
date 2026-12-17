@@ -4,11 +4,15 @@ const {Stop,check}=require('./exchange');
 const base='/admin/onec/orders';
 const states={queued:'В очереди',working:'Идёт обмен',synced:'Сверено',done:'Завершено',error:'Требуется проверка'};
 const enabled=()=>process.env.ONEC_ORDER_EXCHANGE==='1';
-function panel(o,row,suggestion){
+const phases={new:'Карточки ещё не созданы',partner_pending:'Проверьте результат создания партнёра в 1С',partner:'Партнёр создан',party_pending:'Проверьте результат создания контрагента в 1С',verify:'Контрагент создан, нужна сверка связи',ready:'Связь партнёра и контрагента подтверждена'};
+function panel(o,row,suggestion,client){
  const j=row?.job,m=j?.map||suggestion||{};
  const path=base+'/'+o.id;
  return html`<section class="panel"><h2>Заказ №${o.id} · ${rub(o.total-o.points_used)}</h2>
  <p>${o.details?.point||o.address} · ${o.details?.payment}</p>
+ ${client?html`<p>Клиент 1С · ${phases[client.phase]}</p>
+ ${client.partner?html`<details><summary>Ссылки на созданные карточки</summary><p>Партнёр · ${client.partner}</p>
+ <p>Контрагент · ${client.party||'Нет подтверждённого идентификатора'}</p></details>`:''}`:''}
  <a href="/admin/onec/simulator?id=${o.id}">Сверить клиента и товары</a>
  ${row?html`<p><b>${states[row.state]}</b> · ${dateTime(row.updated_at)}</p>
  <p>${j.labels?.join(' · ')}</p><p>1С · ${j.number||j.doc?.НомерПоДаннымКлиента} · ${j.remote||'Ожидаем ответ'} ${j.posted?' · проведён':''}</p>
@@ -54,7 +58,8 @@ function register({app,pool,admin,wrap,flash,inTx,render}){
   const o=(await pool.query('SELECT * FROM orders WHERE id=$1',[id])).rows[0];
   if(!o)return res.sendStatus(404);
   const row=(await pool.query('SELECT * FROM ut_orders WHERE order_id=$1',[id])).rows[0];
-  await render(req,res,panel(o,row,row?null:await previous(pool,o)));
+  const client=(await pool.query('SELECT phase,partner,party FROM ut_clients WHERE uid=$1',[o.user_id])).rows[0];
+  await render(req,res,panel(o,row,row?null:await previous(pool,o),client));
  }));
  app.post(base+'/:id/plan',admin,route(async(req,res,id)=>{
   const p=await plan(pool,id,req.body);

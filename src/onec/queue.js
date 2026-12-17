@@ -1,4 +1,5 @@
 const {exchange,Stop,check,fingerprint,draft}=require('./exchange');
+const clients=require('./newClient');
 const {award}=require('../points');
 const {randomUUID}=require('node:crypto');
 
@@ -26,9 +27,10 @@ async function previous(db,o){
 }
 async function automatic(db,o,actor){
  if(process.env.ONEC_ORDER_EXCHANGE!=='1'||process.env.ONEC_ORDER_AUTO!=='1'||o.status!=='confirmed')return;
- const map=await previous(db,o);
+ const prior=await previous(db,o);
+ const map=prior||await clients.candidate(db,o);
  if(!map)return;
- await enqueue(db,o.id,actor,{action:'prepare',hash:fingerprint(o),map});
+ await enqueue(db,o.id,actor,{action:'prepare',newClient:!prior,hash:fingerprint(o),map});
 }
 async function plan(pool,id,body){
  const o=(await pool.query('SELECT * FROM orders WHERE id=$1',[id])).rows[0];
@@ -118,9 +120,15 @@ async function tick(pool,inTx,io){
     await client.query('UPDATE ut_orders SET job=$2 WHERE order_id=$1',[id,job]);
    };
    if(job.action==='prepare'){
-    const prepared=await draft(client,id,job.map);
+    const resolve=job.newClient?async order=>{
+     check(job.hash===fingerprint(order),'Изменился заказ');
+     const allowed=await clients.candidate(client,order);
+     check(allowed?.warehouse===job.map.warehouse,'Проверьте настройки создания клиента и склад');
+     return clients.provision(client,order,io?.read,io?.insert);
+    }:null;
+    const prepared=await draft(client,id,job.map,process.env,io?.read,null,resolve);
     check(prepared.hash===job.hash&&!prepared.duplicate,'Изменены данные или номер уже существует');
-    await save({...prepared,names:o.items.map(i=>i.name),action:'create'});
+    await save({...prepared,map:job.map,names:o.items.map(i=>i.name),action:'create'});
    }
    const result=await exchange(job,save,io);
    await inTx(db=>finish(db,id,job,result));

@@ -1261,22 +1261,7 @@ async function ensureAdmin() {
   utOrders.start(pool,inTx);
   simulator.run(pool).catch(()=>console.error('ut-simulator2 unavailable'));
   FEED.startFeedSchedule();
-  pool.query("SELECT external_id,variant_group,active AND price>0 AS visible FROM products WHERE external_id ~ '^[0-9]+
-  require('./analytics').start(pool);
-  require('./onec/archive').startup(pool).catch(() => console.error('archive-import unavailable'));
-  require('./onec/frequency').run(pool).catch(() => console.error('archive-frequency-v1 unavailable'));
-  require('./onec/value').run(pool).catch(() => console.error('archive-value-v1 unavailable'));
-  require('./onec/audit').startup(pool).catch(() => console.error('kaudit failed'));
-  require('./onec/orderStudy').run(pool).catch(()=>console.error('order-study-2 failed'));
-  require('./onec/settingsStudy').run(pool).catch(()=>console.error('ut-config3 failed'));
-  require('./onec/table').verify(pool).catch(() => console.error('klatz-table-check failed'));
-  KLATZ.startup(pool).catch(() => console.error('onec-klatz failed'));
-  ONECProducts.startup(pool).catch(() => console.error('onec-products-v1 failed'));
-  ONEC.startup(pool).catch(() => console.error('onec-schema failed to run'));
-  SEARCH.reindex().then(n => console.log(`search index: ${n} products`)).catch(e => console.error('search index', e.message));
-  require('./telegram').start().catch(e => console.error('telegram start', e.message));
-})().catch((e) => { console.error(e); process.exit(1); });
- ORDER BY id").then(({rows})=>{
+  pool.query("SELECT external_id,variant_group,active AND price>0 AS visible FROM products WHERE external_id ~ '^[0-9]+$' ORDER BY id").then(({rows})=>{
    for(let i=0;i<rows.length;i+=75)console.log('packs612',i,rows.slice(i,i+75).map(r=>r.external_id+':'+(r.variant_group||0)+':'+Number(r.visible)).join(','));
   }).catch(()=>console.log('packs612 failed'));
   require('./analytics').start(pool);

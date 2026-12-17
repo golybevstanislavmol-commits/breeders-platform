@@ -35,10 +35,10 @@ async function inspect(db,meta,items,read,log) {
   const marked=new Set(prices.filter(p=>breeder.test(p.Description)).map(p=>p.Ref_Key));
   const {rows:[saved]}=await db.query("SELECT value FROM settings WHERE key='klatz_audit'");
   const history=JSON.parse(saved.value).InformationRegister_ЦеныНоменклатуры25.data;
-  const agreements=await safe(agreement,['Ref_Key','Description','ВидЦены_Key','Статус','ДатаНачалаДействия','ДатаОкончанияДействия'],filter,1500);
-  const clubs=new Set(agreements.filter(a=>breeder.test(a.Description)||marked.has(a.ВидЦены_Key)).map(r=>r.Ref_Key));
+  const agreements=await safe(agreement,['Ref_Key','Description','ВидЦен_Key','СегментПартнеров_Key','ПроцентРучнойСкидки','ИндивидуальныйВидЦены_Key','Статус','ДатаНачалаДействия','ДатаОкончанияДействия'],filter,1500);
+  const clubs=new Set(agreements.filter(a=>breeder.test(a.Description)||marked.has(a.ВидЦен_Key)).map(r=>r.Ref_Key));
   log('pricing',{prices:prices.length,marked:marked.size,markedItems:countBy(history.filter(p=>marked.has(p.ВидЦены_Key)),'Номенклатура_Key'),
-    agreements:agreements.length,clubs:clubs.size,clubPriceTypes:countBy(agreements.filter(a=>clubs.has(a.Ref_Key)),'ВидЦены_Key')});
+    agreements:agreements.length,clubs:clubs.size,clubPriceTypes:countBy(agreements.filter(a=>clubs.has(a.Ref_Key)),'ВидЦен_Key')});
   for(const name of sets.filter(n=>/^Catalog_(Скидки|УсловияПредоставления|МаркетинговыеАкции|ВидыСкидок|ГруппыСкидок)|^Document_МаркетинговаяАкция/.test(n)).slice(0,6)){
     const o=get(name);
     log('columns '+name,{f:o.fields.filter(f=>/скид|вид|значен|процент|услов|статус|дата|действ|получат|сегмент|номенклатур/i.test(f)).slice(0,30),tables:o.tables.map(t=>t.name)});
@@ -51,6 +51,49 @@ async function inspect(db,meta,items,read,log) {
   const matches=docs.map(d=>({...d,lines:(d.Товары||[]).filter(p=>ids.has(p.Номенклатура_Key)&&!p.Отменено)})).filter(d=>d.lines.length);
   const lines=matches.flatMap(d=>d.lines);
   const club=matches.flatMap(d=>d.lines.filter(p=>clubs.has(d.Соглашение_Key)||marked.has(p.ВидЦены_Key)));
+  const ruleName='Catalog_СкидкиНаценки';
+  const enumVal=s=>typeof s==='string' && /^[А-Яа-яЁё]{1,60}$/.test(s)?s:null;
+  const rules=await safe(ruleName,['Ref_Key','Description','IsFolder','ЗначениеСкидкиНаценки','СпособПримененияСкидки',
+    'ВариантОтбораНоменклатуры','СегментНоменклатурыОграничения_Key','УсловияПредоставления','ЦеновыеГруппы',
+    'ПериодДействия','КоличествоПериодовДействия','ВидЦены_Key','СпособПредоставления','ПредоставляетсяАвтоматически'],filter,500);
+  const target=rules.filter(r=>brand.test(r.Description));
+  const discounts=get(order).tables.find(t=>t.name==='СкидкиНаценки')?.fields||[];
+  const auto=matches.filter(d=>d.lines.some(p=>Number(p.СуммаАвтоматическойСкидки)>0));
+  const ruleIds=d=>(d.СкидкиНаценки||[]).flatMap(row=>Object.entries(row)
+    .filter(([k,v])=>k.endsWith('_Key')&&rules.some(r=>r.Ref_Key===v)).map(([,v])=>v));
+  log('breakdown',{discounts,autoDocs:auto.length,namedDocs:auto.filter(d=>ruleIds(d).some(id=>target.some(t=>t.Ref_Key===id))).length,
+    only:auto.filter(d=>d.Товары.every(p=>ids.has(p.Номенклатура_Key))).length,
+    actualRules:[...new Set(auto.flatMap(ruleIds))].map(id=>Number(rules.find(r=>r.Ref_Key===id)?.ЗначениеСкидкиНаценки)),
+    article:auto.flatMap(d=>d.lines.filter(p=>+p.СуммаАвтоматическойСкидки>0).map(p=>items.find(i=>i.Ref_Key===p.Номенклатура_Key)?.Артикул)).filter(s=>/^\d{1,10}$/.test(s)).slice(0,5)});
+  log('ruleFields',fields(ruleName));
+  const segments=meta.objects.filter(o=>/^Catalog_Сегменты(Номенклатуры|Партнеров)$|^InformationRegister_(СоставСегмент|.*Действия)/.test(o.name));
+  log('segments',segments.map(o=>o.name).slice(0,20));
+  const bySegment=new Set();
+  for(const s of segments.filter(s=>s.name.startsWith('Catalog_'))){
+    const rows=await safe(s.name,['Description','Ref_Key'],filter,1000);
+    const found=rows.filter(r=>breeder.test(r.Description));
+    if(s.name.endsWith('Партнеров')) for(const r of found)bySegment.add(r.Ref_Key);
+    log(s.name,{rows:rows.length,brand:rows.filter(r=>brand.test(r.Description)).length,club:found.length,
+      target:rows.filter(r=>target.some(t=>t.СегментНоменклатурыОграничения_Key===r.Ref_Key)).length});
+  }
+  for(const r of target) {
+    log('target',{folder:r.IsFolder,rate:Number(r.ЗначениеСкидкиНаценки),method:enumVal(r.СпособПримененияСкидки),
+      mode:enumVal(r.СпособПредоставления),automatic:r.ПредоставляетсяАвтоматически===true,
+      selection:enumVal(r.ВариантОтбораНоменклатуры),segment:filled(r.СегментНоменклатурыОграничения_Key),
+      requirements:r.УсловияПредоставления?.length,groups:r.ЦеновыеГруппы?.length,price:filled(r.ВидЦены_Key),
+      duration:enumVal(r.ПериодДействия),periods:Number(r.КоличествоПериодовДействия),
+      labelDates:r.Description.match(/\d{1,2}[./]\d{1,2}(?:[./]\d{2,4})?/g),labelRates:r.Description.match(/\d+\s*%/g)});
+  }
+  const inUse=agreements.filter(a=>matches.some(d=>d.Соглашение_Key===a.Ref_Key));
+  log('agreements',{breederSegments:agreements.filter(a=>bySegment.has(a.СегментПартнеров_Key)).length,
+    usedBreeder:inUse.filter(a=>bySegment.has(a.СегментПартнеров_Key)).length,
+    usedBase:inUse.filter(a=>filled(a.ВидЦен_Key)).length,manual:inUse.filter(a=>a.ПроцентРучнойСкидки>0).length,
+    usedTypes:countBy(inUse,'ВидЦен_Key'),individual:inUse.filter(a=>filled(a.ИндивидуальныйВидЦены_Key)).length});
+  const events='Catalog_МаркетинговыеМероприятия';
+  if(get(events)){
+    const rows=await safe(events,['Ref_Key','Description'],filter,1000);
+    log('events',{read:rows.length,klatz:rows.filter(r=>brand.test(r.Description)).length});
+  }
   log('orders',{checked:docs.length,matched:matches.length,agreementCount:countBy(matches,'Соглашение_Key'),
     agreementsFound:matches.filter(d=>agreements.some(a=>a.Ref_Key===d.Соглашение_Key)).length,
     discountTable:matches.filter(d=>d.СкидкиНаценки?.length).length,calculated:matches.filter(d=>d.СкидкиРассчитаны).length,

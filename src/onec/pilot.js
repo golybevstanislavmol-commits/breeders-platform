@@ -61,7 +61,11 @@ async function prepare(db,name,phone){
  if(!a.ЦенаВключаетНДС||!filled(a.Организация_Key)||!filled(a.Валюта_Key)||!filled(l.Упаковка_Key)||Math.abs(l.СуммаНДС/l.СуммаСНДС-22/122)>.001||l.СтавкаНДС_Key!==sku.СтавкаНДС_Key)throw Error('verify');
  const token=randomUUID(),rowid=randomUUID();
  const note='ТЕСТ НЕ ОТГРУЖАТЬ. Самовывоз Варшавка, оплата при получении. '+token;
- const lines=(qty,cancel=false)=>[{LineNumber:1,ВариантОбеспечения:"РезервироватьНаСкладе",ДатаОтгрузки:now,Номенклатура_Key:sku.Ref_Key,Склад_Key:whid,Упаковка_Key:l.Упаковка_Key,КоличествоУпаковок:qty,Количество:qty,Цена:512,Сумма:512*qty,СуммаСНДС:512*qty,СтавкаНДС_Key:l.СтавкаНДС_Key,СуммаНДС:Math.round(512*qty*22/122*100)/100,Отменено:cancel}];
+ const recent=await q(O,['Товары'],active+" and Posted eq true and Статус eq 'КОбеспечению'",200,'Date desc');
+ const opts=[...new Set(recent.flatMap(r=>r.Товары.map(x=>x.ВариантОбеспечения)))];
+ log('opts15',opts);
+ const variant=opts.find(x=>/Резерв/i.test(x)&&!/Поступ|Мере|Обособ/i.test(x))||'Резервировать';
+ const lines=(qty,cancel=false)=>[{LineNumber:1,ВариантОбеспечения:variant,ДатаОтгрузки:now,Номенклатура_Key:sku.Ref_Key,Склад_Key:whid,Упаковка_Key:l.Упаковка_Key,КоличествоУпаковок:qty,Количество:qty,Цена:512,Сумма:512*qty,СуммаСНДС:512*qty,СтавкаНДС_Key:l.СтавкаНДС_Key,СуммаНДС:Math.round(512*qty*22/122*100)/100,Отменено:cancel}];
  const get=async()=>{
    const r=exact(await find());
    if(r.Партнер_Key!==partner||r.Товары.length!==1||r.Товары[0].Номенклатура_Key!==sku.Ref_Key||r.Комментарий!==note||r.Контрагент_Key!==party||r.НомерПоДаннымКлиента!==ext||r.Склад_Key!==whid||!r.Ref_Key||key&&r.Ref_Key!==key)throw Error('verify');
@@ -81,7 +85,7 @@ async function prepare(db,name,phone){
        await post(O,{СуммаДокумента:1024,ЭтапыГрафикаОплаты:pay(2),Товары:lines(2)},key);
        r=await get();
      }
-     if(r.Товары[0].Количество!==n||r.Товары[0].ВариантОбеспечения!=='РезервироватьНаСкладе'||r.СуммаДокумента!==512*n)throw Error('verify');
+     if(r.Товары[0].Количество!==n||r.Товары[0].ВариантОбеспечения!==variant||r.СуммаДокумента!==512*n)throw Error('verify');
      await post(O,null,key,'Post');
      r=await get();
      if(!r.Posted)throw Error('verify');
@@ -129,10 +133,10 @@ async function post(set,body,key,action){
  return r.Ref_Key||r.d?.Ref_Key;
 }
 async function run(db){
- if(process.env.UT_PILOT_INPUT!=='retry14')return;
+ if(process.env.UT_PILOT_INPUT!=='retry15')return;
  const {rows:[{phone,name}={}]}=await db.query("SELECT phone,name FROM users WHERE id=135 AND source='ut-pilot' AND NOT is_admin");
  if(!/^\+7\d{10}$/.test(phone)||!/^\p{L}+ \p{L}+$/u.test(name))return;
- if(!(await db.query("INSERT INTO settings(key,value) VALUES ('ut_pilot_scan_14','started') ON CONFLICT DO NOTHING")).rowCount)return;
+ if(!(await db.query("INSERT INTO settings(key,value) VALUES ('ut_pilot_scan_15','started') ON CONFLICT DO NOTHING")).rowCount)return;
  try{await prepare(db,name,phone);log('scan','done')}catch(e){log('scan',/^(HTTP\d+|schema|count\d+|duplicate|size|target|type|limit|verify)$/.test(e.message)?e.message:'failed')}
 }
 module.exports={run};

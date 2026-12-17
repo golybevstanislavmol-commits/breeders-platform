@@ -187,3 +187,12 @@ test('KLATZ — все страницы, разные основания отб�
   omit = true;
   await assert.rejects(collect(db, { env, request, schema }), /incomplete/);
 });
+
+test('Сверка KLATZ разделяет склады, нули, пропуски и периоды цен', () => {
+  const { balances, priceCell } = require('../src/onec/table');
+  const r = { Склад_Key:'a', ВНаличииBalance:'5', ВРезервеBalance:'0', КОтгрузкеBalance:2 };
+  assert.deepEqual(balances([r,r,{...r,Склад_Key:'b'}],[r],'a'), [10,0,4,2]);
+  assert.deepEqual(balances([r],[],'a'), [5,null,2,null]);
+  const prices = [1,3,2].map(n=>({Цена:n,Period:'2026-01-0'+n+'T00:00:00'}));
+  assert.match(String(priceCell(prices, Date.parse('2026-01-02T12:00:00Z'))), /<summary>2<\/summary>/);
+});

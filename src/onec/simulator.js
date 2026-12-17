@@ -69,7 +69,7 @@ function build(o,products,live){
  if(!buyer.name||!buyer.phone)issues.push('Контакты заказа неполные. Данные профиля могли измениться.');
  if(!d.method||!d.payment)issues.push('В заказе нет способа получения или оплаты.');
  if(!priceKnown)issues.push('Стоимость доставки не определена. Итог предварительный.');
- if(o.points_used)issues.push('Согласовать учёт списанных баллов в 1С.');
+
  if(!live.template)issues.push('Нет однозначного действующего типового соглашения.');
  if(live.limited)issues.push('Часть запросов к 1С не дала полного результата.');
  const lines=o.items.map(i=>{
@@ -78,20 +78,34 @@ function build(o,products,live){
    const reason=!valid(sku)?'Нет подходящего артикула':+p.matches>1?'Артикул повторяется на сайте':!hits?'Нет ответа 1С':!hits.length?'Не найдено в 1С':hits.length>1?'Несколько карточек 1С':changed?'Название или фасовка на сайте изменились':'';
    return {...i,sku,pack:p?.pack,reason,match:hits?.length===1?hits[0]:null,amount:i.price*i.qty};
  });
+ // Distribute the website's payable merchandise total by cumulative line share in kopecks.
+ const goods=o.total-o.points_used;
+ const consistent=lines.length>0&&lines.every(l=>Number.isFinite(l.amount)&&l.amount>=0&&l.qty>0)&&lines.reduce((s,l)=>s+l.amount,0)===o.total&&goods>=0&&goods<=o.total;
+ let gross=0,allocated=0;
+ for(const line of lines){
+   if(!consistent)continue;
+   gross+=line.amount;
+   const through=o.total?Math.round(goods*100*(gross/o.total)):0;
+   const cents=through-allocated;
+   allocated=through;
+   line.net=cents/100;
+   line.unit=cents%line.qty===0?cents/line.qty/100:null;
+ }
+ if(consistent&&lines.some(l=>l.unit===null))issues.push('Цена за единицу не делится до копейки. Перед отправкой нужно согласовать округление.');
  const matched=lines.filter(l=>!l.reason).length;
  if(matched!==lines.length)issues.push('Проверить товарные строки без однозначного совпадения.');
- if(!lines.length||lines.some(l=>!Number.isFinite(l.amount)||l.qty<=0)||lines.reduce((s,l)=>s+l.amount,0)!==o.total)issues.push('Проверить состав и сумму заказа.');
+ if(!consistent)issues.push('Проверить состав и сумму заказа.');
  issues.push('Проверить дубли клиента, плательщика и связь с партнёром. Старые карточки не изменять.',
    'Подтвердить соглашение, склад, упаковки, НДС и сопоставление менеджера с 1С.');
  if(d.method==='courier')issues.push('Проверить точку, зону доставки и дату отгрузки.');
  if(invoice)issues.push('Уточнить тип и реквизиты плательщика для счёта.');
- return {o,d,external,name,phone,verified,buyer,priceKnown,shipping,payable,invoice,issues,lines,matched,live};
+ return {goods,consistent,o,d,external,name,phone,verified,buyer,priceKnown,shipping,payable,invoice,issues,lines,matched,live};
 }
 const field=(label,value,source)=>html`<div class="sim-field"><span>${label}</span><div><b>${value==null||value===''?'Не указано':value}</b><small>${source}</small></div></div>`;
 const block=(title,body)=>html`<section class="panel"><h2>${title}</h2>${body}</section>`;
 function view(s,recent){
  const selector=html`<div class="page-head"><h1>Симулятор заказа 1С</h1><a href="/admin/orders">Все заказы →</a></div>
- <p>Только просмотр. Документы и карточки не создаются. Остатки и баллы не меняются.</p>
+ <p>Только просмотр. Документы и карточки не создаются. В 1С ничего не отправляется.</p>
  <form method="get" action="${base}" class="sim-select"><label>Последние заказы сайта<select name="id">
  ${recent.map(r=>html`<option value="${r.id}" ${s?.o.id===r.id?'selected':''}>№ ${r.id} · ${date(r.created_at)} · ${rub(r.total)}</option>`)}</select></label>
  <button class="btn small">Показать</button></form>
@@ -130,26 +144,28 @@ function view(s,recent){
  ${block('5. Заказ клиента',html`${field('Номер по данным клиента',external,live.duplicate===false?'Такой номер не найден в 1С':live.duplicate?'Уже есть в 1С':'Поиск не подтверждён')}
  ${field('Склад',null,'Склад отгрузки в заказе сайта не сохранён')}${field('Комментарий',o.comment,'Заказ сайта')}
  ${lines.map((l,i)=>html`<article class="an-row"><b>${i+1}. ${l.name}</b>
- <p>${l.qty} × ${rub(l.price)} = <b>${rub(l.amount)}</b></p>
+ <p>${l.qty} шт. ${l.unit!=null?html`× ${rub(l.unit)}`:''} · <b>${l.net!=null?rub(l.net):'Проверить сумму'}</b></p>
+ ${l.unit===null?html`<small>Требуется округление цены за единицу</small>`:''}
  <small>Артикул текущего каталога · ${l.sku||'—'}</small>
  <p class="${l.reason?'minus':''}">${l.reason||'Одно совпадение в 1С'}</p>
  ${l.match?html`<p>${l.match.Description} · код ${l.match.Code}</p><details><summary>Поля номенклатуры 1С</summary>
  ${['Ref_Key','СтавкаНДС_Key','ЕдиницаИзмерения_Key'].map(k=>field(k,wouldBeId(l.match[k]),'Справочник номенклатуры'))}
  <p>Единицу хранения и упаковку для отгрузки нужно сверить отдельно.</p></details>`:''}</article>`)}
- ${field('Товары',rub(o.total),'Сумма при оформлении')}${field('Списано баллов',o.points_used,'Заказ сайта · 1 балл = 1 ₽')}
+ ${field('Товары',rub(s.goods),'Итоговая стоимость товаров после расчёта на сайте')}
+ ${o.points_used?html`<details><summary>Сверка с сайтом · только для администратора</summary><p>До списания · ${rub(o.total)}. На сайте списано баллов · ${o.points_used}. В проекте 1С показаны конечные цены с пропорциональным распределением по строкам. Сведения о баллах остаются на сайте.</p></details>`:''}
  ${field('Доставка',priceKnown?rub(shipping):'Уточнит менеджер','Стоимость при оформлении')}`)}
  ${block('6. Счёт на оплату',html`${field('Действие',invoice?'Подготовить после проверки плательщика':d.payment?'Счёт не выбран':'Уточнить способ оплаты','Настройки заказа')}
  ${field('Основание',external,'Пока только проект номера заказа')}
- ${field(priceKnown?'Итого по заказу':'Предварительно',rub(payable),priceKnown?'Товары минус баллы плюс доставка':'Стоимость доставки не включена')}
+ ${field(priceKnown?'Итого по заказу':'Предварительно',rub(payable),priceKnown?'Конечная стоимость товаров и доставка':'Стоимость доставки не включена')}
  <p>Оплата и проведение документов в этом режиме не проверяются.</p>`)}
  </div>`;
 }
 async function run(db){
  if(!process.env.RAILWAY_ENVIRONMENT_ID||!process.env.ONEC_ODATA_URL)return;
- if(!(await db.query("INSERT INTO settings(key,value) VALUES ('ut_simulator_check_1','started') ON CONFLICT DO NOTHING")).rowCount)return;
+ if(!(await db.query("INSERT INTO settings(key,value) VALUES ('ut_simulator_check_2','started') ON CONFLICT DO NOTHING")).rowCount)return;
  const s=await load(db,null);
- if(!s)return console.log('ut-simulator1 empty');
+ if(!s)return console.log('ut-simulator2 empty');
  const rendered=String(view(s,[s.o])).includes(s.external);
- console.log('ut-simulator1',JSON.stringify({rendered,items:s.lines.length,matched:s.matched,template:!!s.live.template,duplicate:s.live.duplicate,limited:s.live.limited,admin:s.o.is_admin,method:!!s.d.method,issues:s.issues.length}));
+ console.log('ut-simulator2',JSON.stringify({rendered,items:s.lines.length,matched:s.matched,template:!!s.live.template,duplicate:s.live.duplicate,limited:s.live.limited,admin:s.o.is_admin,method:!!s.d.method,issues:s.issues.length}));
 }
 module.exports={base,load,lookup,view,build,run};

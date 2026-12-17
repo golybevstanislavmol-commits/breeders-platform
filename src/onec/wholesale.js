@@ -2,7 +2,7 @@ const {read,condition}=require('./audit');
 const {group}=require('./availability');
 
 const priceName='Оптовый прайс';
-const warehouses=['Варшавка','Краснодар','СПБ'];
+const warehouses=require('../cities').stores;
 const sku=x=>String(x||'').trim().toUpperCase();
 const key='Номенклатура_Key',wh='Склад_Key';
 const sets=[
@@ -66,12 +66,12 @@ async function wholesale(items,query=read,at=Date.now()){
    }
    parts.push(rows);
   }
-  for(const id of keys)data.set(id,{price:prices.get(id)?.price||0,stock:0});
+  for(const id of keys)data.set(id,{price:prices.get(id)?.price||0,stock:0,stores:{}});
   for(const r of group(...parts)){
    const name=stores.get(r[wh]),p=data.get(r[key]);
    if(!name||r.mismatch||!p.price)continue;
    const free=Math.floor(r.values[3]);
-   if(free>0){p.stock+=free;stats.byStore[name]++}
+   if(free>0){p.stores[name]=free;p.stock+=free;stats.byStore[name]++}
   }
  }
  let cursor=0,failed=false;
@@ -85,6 +85,7 @@ async function wholesale(items,query=read,at=Date.now()){
  for(const p of items){
   const match=data.get(codes.get(sku(p.sku)));
   p.price=match?.price||0;
+  p.store_stock=match?.stores||{};
   p.stock=match?.stock||0;
   p.in_stock=p.price>0&&p.stock>0;
   if(p.price>0)stats.priced++;

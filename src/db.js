@@ -132,6 +132,7 @@ ALTER TABLE products ADD COLUMN IF NOT EXISTS pet TEXT;
 ALTER TABLE products ADD COLUMN IF NOT EXISTS category TEXT;
 -- Из выгрузки: остаток на складе (NULL — неизвестен, не ограничиваем), вес с упаковкой, штрихкод.
 ALTER TABLE products ADD COLUMN IF NOT EXISTS stock INTEGER;
+ALTER TABLE products ADD COLUMN IF NOT EXISTS store_stock JSONB;
 ALTER TABLE products ADD COLUMN IF NOT EXISTS weight NUMERIC(10,3);
 ALTER TABLE products ADD COLUMN IF NOT EXISTS barcode TEXT;
 -- Фасовки одного товара: у вариантов одинаковый номер группы (id первого товара группы). Задаётся в админке,

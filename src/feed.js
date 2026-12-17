@@ -170,20 +170,20 @@ async function applyItems(items) {
       let id = byExt.get(p.external_id);
       if (!id && p.price>0 && p.sku && bySku.get(p.sku) && !seen.has(bySku.get(p.sku))) id = bySku.get(p.sku);
       const vals = [p.external_id, p.sku, p.brand, p.name, p.pack, p.price, p.url, p.image, p.description,
-        JSON.stringify(p.features), JSON.stringify(p.images), p.pet, p.category, p.in_stock, p.stock, p.weight, p.barcode];
+        JSON.stringify(p.features), JSON.stringify(p.images), p.pet, p.category, p.in_stock, p.stock, p.weight, p.barcode, JSON.stringify(p.store_stock)];
       if (id) {
         await client.query(`UPDATE products SET external_id=$2, sku=$3, brand=$4, name=$5, pack=$6, price=$7, url=$8, image=$9,
-          description=$10, features=$11, images=$12, pet=$13, category=$14, in_stock=$15, stock=$16, weight=$17, barcode=$18 WHERE id=$1`, [id, ...vals]);
+          description=$10, features=$11, images=$12, pet=$13, category=$14, in_stock=$15, stock=$16, weight=$17, barcode=$18, store_stock=$19 WHERE id=$1`, [id, ...vals]);
         updated++;
       } else {
-        id = (await client.query(`INSERT INTO products (external_id, sku, brand, name, pack, price, url, image, description, features, images, pet, category, in_stock, stock, weight, barcode, sort)
-          VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18) RETURNING id`, [...vals, sort])).rows[0].id;
+        id = (await client.query(`INSERT INTO products (external_id, sku, brand, name, pack, price, url, image, description, features, images, pet, category, in_stock, stock, weight, barcode, store_stock, sort)
+          VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19) RETURNING id`, [...vals, sort])).rows[0].id;
         added++;
       }
       seen.add(id); sort++;
     }
     // Пропавшие из выгрузки — нет в наличии (не удаляем: на них ссылаются заказы).
-    const r = await client.query(`UPDATE products SET price=0, in_stock=false, stock=0 WHERE external_id IS NOT NULL AND (price>0 OR in_stock) AND NOT (id = ANY($1::int[]))`, [[...seen]]);
+    const r = await client.query(`UPDATE products SET store_stock='{}', price=0, in_stock=false, stock=0 WHERE external_id IS NOT NULL AND (price>0 OR in_stock) AND NOT (id = ANY($1::int[]))`, [[...seen]]);
     hidden = r.rowCount;
     await client.query('COMMIT');
   } catch (e) {

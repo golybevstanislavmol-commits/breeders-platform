@@ -1290,3 +1290,11 @@ button.link.danger { color:var(--warn); font-weight:600; }
 .pi-chart span{display:flex;justify-content:center;border-bottom:1px solid #c5dbe6;background:repeating-linear-gradient(to top,#e8f1f5 0 1px,transparent 1px 28px)}
 .pi-chart small{display:block;font-size:12px}
 .pi-chart b{white-space:nowrap}
+
+.store-stock{margin:0;font-size:12px;line-height:1.5;color:#535d68;font-variant-numeric:tabular-nums}
+.store-stock>div{display:flex;align-items:baseline;justify-content:space-between;gap:2px 6px;flex-wrap:wrap}
+.store-stock dt{overflow-wrap:anywhere}
+.store-stock dd{margin:0 0 0 auto;white-space:nowrap;color:#707782}
+.store-stock dd.available{font-weight:700;color:#16634e}
+.p-buy .store-stock{flex-basis:100%;font-size:14px;line-height:1.85}
+.p-buy .store-stock>div+div{border-top:1px solid var(--line)}

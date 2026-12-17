@@ -94,13 +94,33 @@ async function inspect(db,meta,items,read,log) {
   log('membership',reg.map(o=>[o.name,[...o.fields,...o.tables.flatMap(t=>t.fields)].filter(f=>/^(Партнер|Сегмент|Владелец|Участник|СпособФормирования)/.test(f)).slice(0,8)]).slice(0,15));
   log('identifiers',{partner:fields('Catalog_Партнеры').filter(f=>/сегмент|групп|категор/i.test(f)),link:columns.filter(f=>/связ/i.test(f))});
   const members=new Set();
-  for(const name of ['InformationRegister_ПартнерыСегмента','InformationRegister_СоставСегментовПартнеров','InformationRegister_СегментыПартнеров','InformationRegister_ПартнерыСегментов','Catalog_СегментыПартнеров_Партнеры']) {
-    const cols=fields(name);
-    const link=['Сегмент_Key','СегментПартнеров_Key','Ref_Key'].find(c=>cols.includes(c));
-    if(!link||!cols.includes('Партнер_Key')||!bySegment.size) continue;
-    const where=require('./audit').condition([...bySegment],link);
-    const part=await safe(name,[link,'Партнер_Key'],where,5000);
-    for(const r of part) if(bySegment.has(r[link])) members.add(r.Партнер_Key);
+  if(bySegment.size){
+    const where=require('./audit').condition([...bySegment],'Ref_Key');
+    const chosen=await safe(seg,['Ref_Key','ПартнерыПоСегменту'],where,10);
+    for(const s of chosen.filter(s=>bySegment.has(s.Ref_Key))) {
+      for(const row of s.ПартнерыПоСегменту||[]) if(filled(row.Партнер_Key)) members.add(row.Партнер_Key);
+    }
+    const selected=[...members].slice(0,100);
+    const historyDocs=[];
+    for(let i=0;i<selected.length;i+=10){
+      const idsBatch=selected.slice(i,i+10);
+      const subset=await safe(order,['Партнер_Key','Соглашение_Key','Товары','СкидкиРассчитаны','СкидкиНаценки'],
+        filter+' and Posted eq true and ('+require('./audit').condition(idsBatch,'Партнер_Key')+')',50,'Date desc');
+      for(const d of subset.filter(d=>members.has(d.Партнер_Key))){
+        const lines=(d.Товары||[]).filter(p=>ids.has(p.Номенклатура_Key)&&!p.Отменено);
+        if(lines.length)historyDocs.push({...d,lines});
+      }
+    }
+    const used=historyDocs.flatMap(d=>d.lines);
+    const typeIds=new Set(used.map(p=>p.ВидЦены_Key).filter(filled));
+    const segmentsUsed=agreements.filter(a=>historyDocs.some(d=>d.Соглашение_Key===a.Ref_Key));
+    const named=historyDocs.flatMap(d=>d.lines.filter(p=>p.КлючСвязи!=null&&(d.СкидкиНаценки||[]).some(x=>
+      p.КлючСвязи===x.КлючСвязи&&target.some(t=>t.Ref_Key===x.СкидкаНаценка_Key))));
+    log('clubStudy',{segments:chosen.length,members:members.size,checked:selected.length,docs:historyDocs.length,
+      clients:countBy(historyDocs,'Партнер_Key'),calculated:historyDocs.filter(d=>d.СкидкиРассчитаны).length,
+      agreements:segmentsUsed.length,priceTypes:typeIds.size,namedLines:named.length,stats:summarize(used),
+      priceLabels:prices.filter(p=>typeIds.has(p.Ref_Key)).map(p=>p.Description.match(/розни[а-я]+|опт[а-я]*|ррц|мрц|дилер[а-я]*|базов[а-я]+|дистриб[а-я]*|клуб[а-я]*/ig)),
+      byRule:historyDocs.flatMap(ruleIds).length});
   }
   const customerDocs=matches.filter(d=>members.has(d.Партнер_Key));
   log('segmentOrders',{members:members.size,docs:customerDocs.length,...summarize(customerDocs.flatMap(d=>d.lines))});

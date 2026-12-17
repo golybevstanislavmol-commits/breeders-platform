@@ -90,25 +90,70 @@ async function inspect(meta,query,log){
  const other=docs.filter(d=>persons.some(x=>x.Ref_Key===d.Контрагент_Key));
  log('personal',{checked:docs.length,clients:clients.length,types:enums(clients,'ЮрФизЛицо'),persons:persons.length,orders:other.length,contracts:n(other,x=>filled(x.Договор_Key)),
    generic:n(other,d=>agreements.some(a=>a.Ref_Key===d.Соглашение_Key&&!filled(a.Партнер_Key)&&!filled(a.Контрагент_Key))),pay:enums(other.flatMap(d=>d.ЭтапыГрафикаОплаты||[]),'ВариантОплаты')});
- for(const name of names.filter(k=>/^Document_(СчетНаОплатуКлиенту|СчетНаОплатуПокупателю|ПоступлениеБезналичныхДенежныхСредств|ПриходныйКассовыйОрдер)$/.test(k))){
-   await step(name,async()=>{
-     const keys=fields(name).filter(f=>/^(Ref_Key|Контрагент_Key|Партнер_Key|ЗаказКлиента(_Type|_Key)?|Основание(_Type|_Key)?|ХозяйственнаяОперация|РасшифровкаПлатежа|СчетНаОплату(_Type|_Key)?|ОбъектРасчетов(_Type|_Key)?)$/.test(f));
-     const sample=await take(name,keys,posted,100,'Date desc');
-     const people=await byId(C,sample.map(x=>x.Контрагент_Key),['ЮрФизЛицо']);
-     const lines=sample.flatMap(x=>x.РасшифровкаПлатежа||[]);
-     const links=[...sample,...lines];
-     const types=Object.keys(links.reduce((a,x)=>Object.assign(a,x),{})).filter(k=>/_Type$/.test(k)&&/Документ|Объект|Заказ|Счет|Основание/.test(k));
-     log('payment',{name,records:sample.length,retail:n(sample,x=>x.Контрагент_Key===first.Контрагент_Key),personal:n(sample,x=>people.some(c=>c.Ref_Key===x.Контрагент_Key&&c.ЮрФизЛицо==='ФизЛицо')),
-       operations:enums(sample,'ХозяйственнаяОперация'),lines:lines.length,refs:types.map(k=>[k,[...new Set(links.map(x=>x[k]).filter(t=>/^(Document|Catalog)_[А-Яа-яЁё]+$/.test(t)))].slice(0,8)])});
-   });
- }
+ const invoice='Document_СчетНаОплатуКлиенту',bank='Document_ПоступлениеБезналичныхДенежныхСредств',settle='Catalog_ОбъектыРасчетов';
+ const classes=(rows,k)=>Object.fromEntries(['ЗаказКлиента','РеализацияТоваровУслуг','СчетНаОплатуКлиенту','ДоговорыКонтрагентов','Партнеры','Контрагенты','Склады','Организации','СоглашенияСКлиентами'].map(label=>[label,n(rows,x=>String(x[k]||'').endsWith('_'+label))]).filter(x=>x[1]));
+ const distinct=(rows,k)=>new Set(rows.map(r=>r[k]).filter(filled)).size;
+ log('available',{partner:fields(P).filter(k=>/ВА_|Пользователь|Группа|Parent|Сайт|Менеджер|Состояние|Клиент/.test(k)),siteType:obj(P).fieldTypes.ВА_ИдентификаторСайта,
+  order:fields(O).filter(k=>/ВА_|Идентификатор|Внешн|^КМД/.test(k)),invoice:fields(invoice).filter(k=>/Документ|Платеж|Оплат|Сумма|Печат|Товар|Основан/.test(k)),point:fields('Catalog_ТочкиДоставки')});
+ await step('template',async()=>{
+   const details=await byId(A,agreements.filter(x=>x.Типовое||(!filled(x.Партнер_Key)&&!filled(x.Контрагент_Key))).map(x=>x.Ref_Key),
+   ['Типовое','Статус','ДатаНачалаДействия','ДатаОкончанияДействия','ВидЦен_Key','Валюта_Key','СегментПартнеров_Key','СегментНоменклатуры_Key','ДоступноВнешнимПользователям','ИспользуютсяДоговорыКонтрагентов','Организация_Key','Партнер_Key','Контрагент_Key','ЦенаВключаетНДС','ЭтапыГрафикаОплаты','ГрафикОплаты_Key','ФормаОплаты']);
+   const free=details.filter(x=>!filled(x.Партнер_Key)&&!filled(x.Контрагент_Key));
+   const a=free[0],r=agreements.find(x=>x.Ref_Key===first.Соглашение_Key);
+   log('template',{typical:n(agreements,x=>x.Типовое),freeTypical:n(free,x=>x.Типовое),based:n(agreements,x=>x.Соглашение_Key===a.Ref_Key),sameOrg:a.Организация_Key===first.Организация_Key,
+    sameCurrency:a.Валюта_Key===r.Валюта_Key,vat:a.ЦенаВключаетНДС,public:a.ДоступноВнешнимПользователям,productSegment:filled(a.СегментНоменклатуры_Key),
+    start:String(a.ДатаНачалаДействия).slice(0,10),end:String(a.ДатаОкончанияДействия).slice(0,10),stages:a.ЭтапыГрафикаОплаты?.length,terms:enums(a.ЭтапыГрафикаОплаты||[],'ВариантОплаты'),
+    usedDirect:n(docs,d=>d.Соглашение_Key===a.Ref_Key),individual:n(docs,d=>agreements.some(x=>x.Ref_Key===d.Соглашение_Key&&x.Партнер_Key===d.Партнер_Key))});
+ });
+ await step('partners',async()=>{
+   const keys=['Parent_Key','ГруппаДоступа_Key','ВА_ИдентификаторСайта','Клиент','ОсновнойМенеджер_Key','ЮрФизЛицо'];
+   const recent=await byId(P,docs.map(d=>d.Партнер_Key),keys);
+   const more=await take(P,keys,active+' and Клиент eq true',1000);
+   log('partners',{sample:more.length,types:enums(more,'ЮрФизЛицо'),set:populated(more,keys),siteDistinct:distinct(more,'ВА_ИдентификаторСайта'),recent:recent.length,recentSet:populated(recent,keys),parents:distinct(recent,'Parent_Key')});
+ });
+ await step('physical',async()=>{
+   const sample=await take(C,['Ref_Key','Партнер_Key','ИНН','КонтактнаяИнформация'],active+" and ЮрФизЛицо eq 'ФизЛицо'",100);
+   const others=sample.filter(x=>x.Ref_Key!==first.Контрагент_Key);
+   const ps=await byId(P,others.map(c=>c.Партнер_Key),['Клиент','ЮрФизЛицо','ОсновнойМенеджер_Key','КонтактнаяИнформация']);
+   log('physical',{n:others.length,contacts:populated(others,['Партнер_Key','ИНН','КонтактнаяИнформация']),linked:ps.length,buyers:n(ps,p=>p.Клиент),types:enums(ps,'ЮрФизЛицо'),phones:n(ps,p=>p.КонтактнаяИнформация?.some(c=>filled(c.НомерТелефона)))});
+   const ids=others.filter(x=>ps.some(p=>p.Ref_Key===x.Партнер_Key&&p.Клиент)).map(x=>x.Ref_Key).slice(0,20);
+   if(ids.length)for(const name of [invoice,O]){
+     await step('individualCheck',async()=>{
+       const matches=await take(name,['Контрагент_Key','Соглашение_Key','Договор_Key','ДокументОснование_Type'],posted+' and ('+condition(ids,'Контрагент_Key')+')',100);
+       log('individualCheck',{name,checked:ids.length,n:matches.length,unique:distinct(matches,'Контрагент_Key'),basis:classes(matches,'ДокументОснование_Type'),withContract:n(matches,m=>filled(m.Договор_Key))});
+     });
+   }
+ });
+ await step('pointOwner',async()=>{
+   const points=await byId('Catalog_ТочкиДоставки',orders.map(x=>x.ТочкаДоставки_Key),['Owner','Owner_Type','ЗонаДоставки_Key','ИдентификаторАдреса']);
+   log('pointOwner',{owners:classes(points,'Owner_Type'),partner:n(points,p=>p.Owner===first.Партнер_Key),party:n(points,p=>p.Owner===first.Контрагент_Key),hasOwner:n(points,p=>filled(p.Owner)),addressIds:distinct(points,'ИдентификаторАдреса'),zone:distinct(points,'ЗонаДоставки_Key'),orderZone:distinct(orders,'ЗонаДоставки_Key')});
+ });
+ await step('bill',async()=>{
+   const bills=await take(invoice,['Ref_Key','Контрагент_Key','ДокументОснование_Type','ДокументОснование','СуммаДокумента','ЧастичнаяОплата','ФормаОплаты'],posted,300,'Date desc');
+   const retailBills=bills.filter(b=>b.Контрагент_Key===first.Контрагент_Key);
+   const linked=await byId(O,retailBills.map(b=>b.ДокументОснование).filter(x=>/^[\da-f-]{36}$/i.test(x)),['Контрагент_Key','СуммаДокумента']);
+   log('bill',{all:bills.length,retail:retailBills.length,basis:classes(bills,'ДокументОснование_Type'),retailBasis:classes(retailBills,'ДокументОснование_Type'),partial:n(retailBills,b=>b.ЧастичнаяОплата),payment:enums(retailBills,'ФормаОплаты'),linked:linked.length,
+   same:n(linked,o=>retailBills.some(b=>b.ДокументОснование===o.Ref_Key&&b.Контрагент_Key===o.Контрагент_Key&&+b.СуммаДокумента===+o.СуммаДокумента))});
+ });
+ for(const name of [bank,'Document_ПриходныйКассовыйОрдер'])await step('settlement',async()=>{
+   const sample=await take(name,['Ref_Key','Контрагент_Key','ДокументОснование_Type','ОбъектРасчетов_Key','РасшифровкаПлатежа','СуммаДокумента','ПроведеноБанком'],posted+' and '+condition([first.Контрагент_Key],'Контрагент_Key'),60,'Date desc');
+   const lines=sample.flatMap(b=>b.РасшифровкаПлатежа||[]);
+   const ids=lines.map(l=>l.ОбъектРасчетов_Key);
+   log('receipt',{name,n:sample.length,bankConfirmed:n(sample,r=>r.ПроведеноБанком),basis:classes(sample,'ДокументОснование_Type'),lines:lines.length,split:n(sample,r=>r.РасшифровкаПлатежа?.length>1),base:classes(lines,'ОснованиеПлатежа_Type'),fields:populated(lines,['ОбъектРасчетов_Key','Сумма','СуммаВзаиморасчетов']),distinct:distinct(lines,'ОбъектРасчетов_Key')});
+   const objects=await byId(settle,ids,['Объект','Объект_Type','Партнер_Key']);
+   log('settle',{name,found:objects.length,partner:n(objects,x=>x.Партнер_Key===first.Партнер_Key),types:classes(objects,'Объект_Type')});
+   const targets=objects.filter(x=>String(x.Объект_Type).endsWith('_ЗаказКлиента'));
+   const matched=await byId(O,targets.map(x=>x.Объект),['СуммаДокумента','Контрагент_Key']);
+   log('reconcile',{name,orders:matched.length,retail:n(matched,x=>x.Контрагент_Key===first.Контрагент_Key),equal:n(matched,x=>Math.abs(lines.filter(l=>targets.some(t=>t.Ref_Key===l.ОбъектРасчетов_Key&&t.Объект===x.Ref_Key)).reduce((v,l)=>v+Number(l.Сумма),0)-x.СуммаДокумента)<.01)});
+ });
+
 }
 async function run(db){
  if(!process.env.RAILWAY_ENVIRONMENT_ID)return;
- if(!(await db.query("INSERT INTO settings(key,value) VALUES ('ut_settings_1','started') ON CONFLICT DO NOTHING")).rowCount)return;
+ if(!(await db.query("INSERT INTO settings(key,value) VALUES ('ut_settings_2','started') ON CONFLICT DO NOTHING")).rowCount)return;
  const meta=await check();
  if(!meta.ok)throw Error('schema');
- await inspect(meta,read,(tag,data)=>console.log('ut-config1',tag,JSON.stringify(data)));
- console.log('ut-config1 done');
+ await inspect(meta,read,(tag,data)=>console.log('ut-config2',tag,JSON.stringify(data)));
+ console.log('ut-config2 done');
 }
 module.exports={run,inspect,enums,populated};

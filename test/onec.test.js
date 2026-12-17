@@ -375,3 +375,9 @@ test('Аналитика различает риск, возврат, прогн
  assert.equal(r.sources.retail.windows[30].brands[0].kept,1);
  assert.equal(iso(day(Date.parse('2026-01-01T21:00:00Z'))),'2026-01-02');
 });
+
+test('Статистика полей заказа не возвращает содержимое контактов',()=>{
+ const {counts}=require('../src/onec/orderStudy');
+ assert.deepEqual(counts([{phone:'private',details:[1,2],id:'00000000-0000-0000-0000-000000000000'},{phone:'private',details:[]}],['phone','details','id']),
+  {phone:[2,1],details:[1,1],id:[0,0]});
+});

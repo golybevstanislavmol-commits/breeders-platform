@@ -31,6 +31,18 @@ function describe(xml) {
   const properties = type => list(types.get(type)?.Property);
   const fields = type => properties(type).map(nameOf).filter(Boolean);
   const fieldTypes = type => Object.fromEntries(properties(type).filter(nameOf).map(p => [nameOf(p), p['@_Type']]));
+  if (process.env.NODE_ENV!=='test' && !require('node:worker_threads').isMainThread) {
+    const va=n=>/(^|_)(ВА|VA)_/i.test(n);
+    const names=sets.map(nameOf).filter(va);
+    const data={count:sets.length,names,extra:{},details:{},sync:sets.map(nameOf).filter(n=>/СинхронизацияЗаказов|ДополнительныеСведенияПартнер/i.test(n))};
+    for(const n of types.keys()){
+      const props=fields(n).filter(va);
+      if(va(n)&&/Партнер|Заказ|Синхрон|Обмен/i.test(n))data.details[n]=fields(n).slice(0,55);
+      else if(props.length)data.extra[n]=props;
+    }
+    const raw=JSON.stringify(data);
+    for(let i=0;i<Math.min(raw.length,32000);i+=1200)console.log('va-study9',i,raw.slice(i,i+1200));
+  }
   const objects = sets.filter(s => relevant.test(nameOf(s)) ||
     fields(shortType(s['@_EntityType'])).some(f=>/СкидкаНаценка_Key|СкидкаНаценка$|МаркетинговоеМероприятие_Key/i.test(f))).map(s => {
     const type = shortType(s['@_EntityType']);

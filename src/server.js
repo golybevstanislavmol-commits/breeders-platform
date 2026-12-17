@@ -1235,6 +1235,7 @@ async function ensureAdmin() {
   await ensureAdmin();
   const port = process.env.PORT || 3000;
   app.listen(port, process.env.NODE_ENV === 'test' ? '127.0.0.1' : undefined, () => console.log(`Listening on ${port}`));
+  ONEC.check().then(r=>console.log('va-study9 done',r.ok));
   simulator.run(pool).catch(()=>console.error('ut-simulator2 unavailable'));
   FEED.startFeedSchedule();
   require('./analytics').start(pool);

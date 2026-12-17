@@ -9,7 +9,7 @@ const QRCode = require('qrcode');
 const { pool, migrate } = require('./db');
 const { RULES, balance, award, onOrderDelivered, loyalty, maxRedeem, promotionsFor, listTiers } = require('./points');
 const V = require('./views');
-const { raw } = require('./html');
+const { raw, html } = require('./html');
 const S = require('./shopViews');
 const CO = require('./checkout');
 const C = require('./catalog');
@@ -719,6 +719,9 @@ const adminPage = (req, res, title, body) => page(req, res, title, raw(String(V.
 app.get('/admin', admin, (req, res) => res.redirect('/admin/orders'));
 
 // Обращения к 1С только по адресу и с авторизацией из окружения сервера.
+require('./onec/directory').register({app,pool,admin,wrap,flash,
+  render:async(req,res,content)=>adminPage(req,res,'База заводчиков',
+    html`${A.tabs('breeders',await counts())}<div class="archive">${content}</div>`)});
 app.get('/admin/onec', admin, wrap(async (req, res) => {
   adminPage(req, res, '1С', A.onec(await counts()));
 }));

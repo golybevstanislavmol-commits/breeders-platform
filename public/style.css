@@ -1223,3 +1223,27 @@ button.link.danger { color:var(--warn); font-weight:600; }
 @media(max-width:650px) {
   .kt th:not(:first-child) { align-self:end; padding:6px 0; font-size:clamp(10px,3vw,12px) }
 }
+
+/* Административный архив 1С */
+.archive { max-width:1000px; margin:auto; overflow-wrap:anywhere; font-size:15px }
+.archive h2 { margin:0 0 12px }
+.archive section + section { margin-top:16px }
+.archive .ar-search,.archive .ar-form { display:flex; gap:10px; align-items:center; flex-wrap:wrap; margin-top:14px }
+.archive .ar-form { align-items:end }
+.archive .ar-form label,.ar-search input { flex:1 1 190px; min-width:0 }
+.archive input,.archive select { width:100%; min-width:0; max-width:100%; font-size:16px; padding:10px; border:1px solid var(--line); border-radius:12px; background:white }
+.archive .ar-entry { display:flex; gap:12px; justify-content:space-between; padding:14px 0; border-top:1px solid var(--line); color:var(--ink); text-decoration:none }
+.ar-entry > * { min-width:0 }
+.archive a.ar-entry strong,.archive summary { color:var(--blue) }
+.archive a.ar-entry:hover { background:var(--soft) }
+.ar-entry small { display:block; font-size:13px; color:var(--muted); line-height:1.55 }
+.ar-entry > :last-child { text-align:right; flex-shrink:0; max-width:43% }
+.ar-member { padding-bottom:18px }
+.ar-info { padding:10px 0; border-top:1px solid var(--line) }
+.ar-info summary { cursor:pointer; font-weight:700 }
+@media(max-width:600px){
+ .archive .panel { padding:16px; border-radius:20px }
+ .archive .ar-entry { flex-direction:column; gap:6px }
+ .ar-entry > :last-child { text-align:left; max-width:100% }
+ .ar-entry > :last-child small { display:inline; margin-left:6px }
+}

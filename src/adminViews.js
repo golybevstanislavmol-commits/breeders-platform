@@ -4,7 +4,7 @@ const { REASON_LABELS, TURNOVER_MONTHS, fmtPct, RULES } = require('./points');
 
 const tabs = (active, counts) => html`<div class="tabs">
   ${[['orders', 'Заказы', counts.orders], ['reviews', 'Отзывы', counts.reviews], ['litters', 'Помёты', counts.litters],
-     ['users', 'Пользователи'], ['loyalty', 'Лояльность'], ['products', 'Каталог'], ['export', 'Выгрузка'], ['onec', '1С']]
+     ['breeders', 'Заводчики'], ['users', 'Пользователи'], ['loyalty', 'Лояльность'], ['products', 'Каталог'], ['export', 'Выгрузка'], ['onec', '1С']]
     .map(([k, l, c]) => html`<a href="/admin/${k}" class="${k === active ? 'on' : ''}">${l}${c ? html` <span class="cnt">${c}</span>` : ''}</a>`)}
 </div>`;
 
@@ -33,7 +33,7 @@ function productPreview(result) {
 }
 
 const klatzTable = (counts, ...args) => html`${tabs('onec', counts)}${require('./onec/table').table(...args)}`;
-const tableLink = html`<p><a class="btn ghost" href="/admin/onec/offers">Скидки и акции 1С</a></p><p><a class="btn" href="/admin/onec/klatz/table">KLATZ! · Сверка цен и остатков</a></p>`;
+const tableLink = html`<p><a class="btn" href="/admin/breeders">База заводчиков и архив заказов</a></p><p><a class="btn ghost" href="/admin/onec/offers">Скидки и акции 1С</a></p><p><a class="btn" href="/admin/onec/klatz/table">KLATZ! · Сверка цен и остатков</a></p>`;
 
 function klatz(counts, report, scope, query) {
   const top = html`${tabs('onec', counts)}<h1>KLATZ! из 1С</h1>${tableLink}`;
@@ -474,4 +474,4 @@ function offers(counts,report,query) {
   </section>`;
 }
 
-module.exports = { offers, klatzTable, klatz, onec, orders, reviews, litters, users, user, products, exportPage, loyalty, variants, filters, searchAdmin };
+module.exports = { tabs, offers, klatzTable, klatz, onec, orders, reviews, litters, users, user, products, exportPage, loyalty, variants, filters, searchAdmin };

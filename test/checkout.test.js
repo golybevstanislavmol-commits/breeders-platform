@@ -48,6 +48,38 @@ test('Оформление на изолированной базе PostgreSQL',
     assert.deepEqual(await one('SELECT (SELECT count(*) FROM users) u,(SELECT count(*) FROM orders) o,(SELECT count(*) FROM points) p'),before);
   });
 
+  await t.test('Архив закрыт, доступен поиск и правки только внутри группы',async()=>{
+    const root='/admin/breeders';
+    const group=(await one("SELECT id FROM archive_groups ORDER BY id LIMIT 1")).id;
+    const c=(await one("SELECT id FROM archive_contacts ORDER BY id LIMIT 1")).id;
+    const order=(await one("SELECT id FROM archive_orders ORDER BY id LIMIT 1")).id;
+    for(const url of [root,root+'/group/'+group,root+'/contact/'+c,root+'/order/'+order]){
+      assert.equal((await guest(url)).status,403);
+      assert.equal((await buyer(url)).status,403);
+      assert.equal((await buyer(url,{})).status,403);
+      assert.equal((await manager(url)).status,200,url);
+    }
+    for(const view of ['groups','contacts','missing','suspect','orders']){
+      const response=await manager(root+'?view='+view);
+      assert.equal(response.status,200,view);
+      assert.doesNotMatch(response.html,/<script>test<\/script>/);
+    }
+    assert.match((await manager(root,{q:'8 (900) 000-00-01'})).html,/Найдено · 1/);
+    const detail=await manager(root+'/order/'+order);
+    assert.match(detail.html,/&lt;script&gt;test/);
+    const url=root+'/group/'+group;
+    const token=(await manager(url)).html.match(/name="token" value="([^"]+)"/)[1];
+    const form={role0:'primary',role1:'delivery',revision:'0',token};
+    assert.equal((await manager(url,{...form,token:'missing'})).status,403);
+    assert.equal((await manager(url,{...form,role1:'primary'})).status,400);
+    assert.equal((await manager(url,form)).status,302);
+    assert.equal((await manager(url,form)).status,409);
+    assert.equal((await one("SELECT count(*)::int AS n FROM archive_groups WHERE revision=1")).n,1);
+    assert.equal((await manager(root+'/contact/'+c,{token,revision:'0',status:'customer',name:'<test>'})).status,302);
+    assert.match((await manager(root+'/contact/'+c)).html,/&lt;test&gt;/);
+    assert.doesNotMatch((await buyer('/app/orders')).html,/Тест-0/);
+  });
+
   await t.test('Гость, участник, администратор', async () => {
     assert.equal((await guest('/app/orders')).location, '/login');
     assert.equal((await guest('/app/order', form)).location, '/login');

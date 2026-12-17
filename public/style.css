@@ -1320,3 +1320,6 @@ button.link.danger { color:var(--warn); font-weight:600; }
   .large-photos .pcard-buy{flex-direction:row;align-items:center}
   .large-photos .buy{width:48%}
 }
+.tile-photos .photo-next{bottom:9px;right:9px;background:#203748e8;color:white;border:1px solid white;padding:9px 13px;font-size:14px;box-shadow:0 1px 5px #132f4426}
+.pcard .var{min-height:36px;overflow-wrap:anywhere;border-color:#aabfca}
+.pcard .var.on{border-color:var(--ink)}

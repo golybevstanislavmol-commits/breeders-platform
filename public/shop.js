@@ -121,7 +121,7 @@
     var card = b.closest('.pcard');
     card.querySelectorAll('.var').forEach(function (x) { x.classList.toggle('on', x === b); x.setAttribute('aria-pressed', x === b); });
     card.querySelectorAll('.var-pane').forEach(function (p) { p.hidden = p.dataset.vid !== b.dataset.vid; });
-    card.querySelectorAll('a.pcard-name').forEach(function (a) { a.href = b.dataset.href; });
+    card.querySelectorAll('a.pcard-name').forEach(function (a) { a.href = b.dataset.href; a.textContent = b.dataset.title; });
     var photos = card.querySelector('.var-pane:not([hidden]) .pack-photos');
     card.querySelector('.tile-photos').replaceWith(photos.content.cloneNode(true));
   });

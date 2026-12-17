@@ -532,3 +532,12 @@ test('Галерея плитки учитывает уникальные фот
  assert.match(gallery,/b.400.jpg 400w, b.970.jpg 970w/);
  assert.equal(gallery.match(/class="pcard-img"/g).length,2);
 });
+
+test('Fresh Comfort — вес через запятую и тире, без потери десятичной части',()=>{
+ const {parseFeed}=require('../src/feed');
+ const items=parseFeed('<yml_catalog><shop><offers>'+[', 4 кг',' - 12 кг',', 1,5 кг',' 1,5 кг'].map((suffix,i)=>
+   `<offer id="${i+1}"><vendor>Fresh Comfort</vendor><name>Fresh Comfort Наполнитель${suffix}</name></offer>`).join('')+'</offers></shop></yml_catalog>');
+ assert.deepEqual(items.map(p=>p.pack),['4 кг','12 кг','1,5 кг',null]);
+ assert.equal(items[0].name,items[1].name);
+ assert.equal(items[3].name,'Наполнитель 1,5 кг');
+});

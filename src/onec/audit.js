@@ -11,11 +11,12 @@ function condition(ids, field = key) {
     return field + " eq guid'" + id + "'";
   }).join(' or ');
 }
-async function read(path, fields, filter, top = 500, order = '') {
+async function read(path, fields, filter, top = 500, order = '', skip = 0) {
   const { url, authorization } = configuration(process.env);
   const target = new URL(path, url);
   target.search = '?$format=json&$top=' + top + '&$select=' + fields.join(',') +
     (filter ? '&$filter=' + encodeURIComponent(filter) : '') + (order ? '&$orderby=' + encodeURIComponent(order) : '');
+  if (skip) target.search += '&$skip='+Number(skip);
   const res = await fetch(target, { redirect: 'manual', signal: AbortSignal.timeout(18000),
     headers: { Authorization: authorization, Accept: 'application/json' } });
   if (!res.ok) {
@@ -42,7 +43,7 @@ async function startup(db) {
   const meta = await check();
   if (!meta.ok) throw Error('schema');
   const log = (label, stats) => console.log('kaudit', run, label, JSON.stringify(stats));
-  if (run === 'v16') return require('./validity').inspect(db,meta,items,read,condition,log);
+  if (['v16','v17'].includes(run)) return require('./validity').inspect(db,meta,items,read,condition,log);
   if (['v14','v15'].includes(run)) return require('./offers').collect(db,meta,items,read,condition,log);
   if (run === 'v13') return require('./offers').inspect(db,meta,items,read,condition,log);
   if (['v9','v10','v11','v12'].includes(run)) return require('./discounts').inspect(db,meta,items,read,log);

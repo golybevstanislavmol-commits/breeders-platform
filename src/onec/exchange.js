@@ -31,22 +31,16 @@ const api={lookup,stock:require('./orderStock').stock,create:d=>request(entity+'
  patch:(id,d)=>request(entity+"(guid'"+id+"')?$format=json",'PATCH',d),
  post:id=>request(entity+"(guid'"+id+"')/Post()",'POST')};
 const one=(rows,msg)=>{check(rows.length===1,msg);return rows[0]};
-async function draft(db,id,m,env=process.env,query=read,revision=null){
+async function draft(db,id,m,env=process.env,query=read,revision=null,resolveClient=null){
  const s=await load(db,id,query,revision);
  check(s&&s.o.status==='confirmed'&&!s.live.limited&&s.live.template,'Проверьте подтверждение, доступ к 1С и типовое соглашение');
  check(s.d.method==='pickup'&&['cash','card'].includes(s.d.payment),'Поддерживается самовывоз с оплатой при получении');
  check(s.fields.СкидкиРассчитаны&&s.goods>0,'Проверьте артикулы, цены и распределение скидок');
  const a=s.live.template;
- check([m.partner,m.party,m.warehouse,a.Ref_Key,a.Организация_Key,a.Валюта_Key].every(guid)&&a.ЦенаВключаетНДС,'Проверьте ссылки и соглашение с НДС');
+ check([m.warehouse,a.Ref_Key,a.Организация_Key,a.Валюта_Key].every(guid)&&a.ЦенаВключаетНДС,'Проверьте ссылки и соглашение с НДС');
  const catalog=async(name,key,fields)=>one(await query('Catalog_'+name,['Ref_Key',...fields],
   'DeletionMark eq false and '+condition([key],'Ref_Key'),2),'Не найден объект 1С · '+name);
- const partner=await catalog('Партнеры',m.partner,['Description','КонтактнаяИнформация']);
- const party=await catalog('Контрагенты',m.party,['Description','Партнер_Key']);
  const wh=await catalog('Склады',m.warehouse,['Description']);
- const digits=v=>String(v||'').replace(/\D/g,'').slice(-10);
- check(party.Партнер_Key===m.partner&&s.verified&&digits(s.phone).length===10&&
-  partner.КонтактнаяИнформация.some(c=>digits(c.НомерТелефона)===digits(s.phone)),
-  'Проверьте связь плательщика с партнёром и подтверждённый телефон покупателя');
  const now=new Date(Date.now()+10800000).toISOString().slice(0,19);
  check(new Set(s.fields.Товары.map(t=>t.Номенклатура_Key)).size===s.lines.length,'Объедините повторяющиеся позиции');
  const rates=JSON.parse(env.ONEC_VAT_RATES||'{}');
@@ -57,6 +51,17 @@ async function draft(db,id,m,env=process.env,query=read,revision=null){
   return {...t,Склад_Key:m.warehouse,Упаковка_Key:unit,ДатаОтгрузки:now,
    СуммаНДС:Math.round(t.Сумма*100*rate/(100+rate))/100};
  });
+ if(resolveClient){
+  check(s.live.duplicate===false&&s.verified,'Проверьте номер заказа и подтверждение телефона');
+  Object.assign(m,await resolveClient(s.o));
+ }
+ check(guid(m.partner)&&guid(m.party),'Проверьте ссылки на клиента');
+ const partner=await catalog('Партнеры',m.partner,['Description','КонтактнаяИнформация']);
+ const party=await catalog('Контрагенты',m.party,['Description','Партнер_Key']);
+ const digits=v=>String(v||'').replace(/\D/g,'').slice(-10);
+ check(party.Партнер_Key===m.partner&&s.verified&&digits(s.phone).length===10&&
+  partner.КонтактнаяИнформация.some(c=>digits(c.НомерТелефона)===digits(s.phone)),
+  'Проверьте связь плательщика с партнёром и подтверждённый телефон покупателя');
  const doc=prepareOrder({...s.fields,Date:now,ДатаОтгрузки:now,Партнер_Key:m.partner,Контрагент_Key:m.party,
   Склад_Key:m.warehouse,Соглашение_Key:a.Ref_Key,Организация_Key:a.Организация_Key,Валюта_Key:a.Валюта_Key,
   ЦенаВключаетНДС:true,НалогообложениеНДС:'ПродажаОблагаетсяНДС',ХозяйственнаяОперация:'РеализацияКлиенту',

@@ -32,15 +32,18 @@ function group(stock,orders,supply) {
     const free = check ? null : c.length ? net-reserved : zero ? 0 : null;
     const plan = new Map();
     for (const r of c) {
+      if (!Number(r[incoming])) continue;
       const d = day(r.ДатаСобытия);
-      plan.set(d,(plan.get(d)||0)+Number(r[incoming]));
+      const k = JSON.stringify([d,r.senderKey||r.sender]);
+      if (!plan.has(k)) plan.set(k,r.sender ? [d,0,r.sender] : [d,0]);
+      plan.get(k)[1]+=Number(r[incoming]);
     }
-    const dates = [...plan].filter(([,n])=>n!==0).sort(([a],[b])=>a.localeCompare(b));
+    const dates = [...plan.values()].filter(([,n])=>n!==0).sort(([a],[b])=>a.localeCompare(b));
     return {...identity,values:[physical,reserved,shipping,free],dates,expected:sum(c,incoming),
       mismatch:free==null || Math.abs(physical-shipping-reserved-free)>0.000001};
   });
 }
-async function refresh(db,items,read,condition,log) {
+async function refresh(db,items,read,condition,log,meta) {
   const ids = items.map(p=>p.Ref_Key);
   const all=[[],[],[]];
   const at=new Date();
@@ -48,7 +51,7 @@ async function refresh(db,items,read,condition,log) {
     const batch=ids.slice(i,i+10);
     for (const [j,[name,field,metrics]] of sets.entries()) {
       const fields=[key,field,...metrics];
-      if (j===2) fields.push('ДатаСобытия','Назначение_Key');
+      if (j===2) fields.push('ДатаСобытия','Назначение_Key','Заказ','Заказ_Type');
       const data=await read('AccumulationRegister_'+name+'/Balance',fields,condition(batch),2000);
       if (data.length>=2000) throw Error('limit');
       for (const row of data) {
@@ -59,6 +62,7 @@ async function refresh(db,items,read,condition,log) {
     }
   }
   if (!all[0].length || !all[2].length) throw Error('empty');
+  await require('./senders').senders(all[2],meta,read,condition,log);
   const rows=group(...all);
   const plans=rows.filter(r=>r.expected>0);
   const data={at,rows};

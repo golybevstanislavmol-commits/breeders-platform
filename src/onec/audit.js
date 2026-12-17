@@ -42,7 +42,7 @@ async function startup(db) {
   const meta = await check();
   if (!meta.ok) throw Error('schema');
   const log = (label, stats) => console.log('kaudit', run, label, JSON.stringify(stats));
-  if (run === 'v7') return require('./availability').refresh(db,items,read,condition,log);
+  if (['v7','v8'].includes(run)) return require('./availability').refresh(db,items,read,condition,log,meta);
   if (['v4','v5','v6'].includes(run)) return require('./free').inspect(db,meta,items,read,condition,log);
   const result = { date, at: new Date() };
   const error = e => /^(HTTP\d{3}|size|format|filter|limit)$/.test(e.message) ? e.message : 'failed';

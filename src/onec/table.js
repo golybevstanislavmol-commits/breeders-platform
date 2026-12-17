@@ -92,7 +92,7 @@ function table(report, audit, products, query) {
           ${values.map((v,i)=>html`<td class="${i===1 && v>0 ? 'minus' : i===3 && v>0 ? 'plus' : ''}">${fmt(v)}</td>`)}</tr>`)}</tbody></table>`}
         ${plans.length ? html`<div class="kt-plan"><b>Ожидается поступление</b>
           ${plans.map(r=>html`<div><strong>${r.name} · ${fmt(r.expected)}</strong>
-            ${r.dates.map(([d,n])=>html`<div>${d ? d.split('-').reverse().join('.') : 'Дата не указана'}${d && d<snapshotDay ? ' · дата прошла' : ''} — ${fmt(n)}</div>`)}
+            ${r.dates.map(([d,n,sender])=>html`<div style="margin-top:5px;border-top:1px solid var(--line);padding-top:5px">${d ? d.split('-').reverse().join('.') : 'Дата не указана'}${d && d<snapshotDay ? ' · дата прошла' : ''} — <b>${fmt(n)}</b>${sender ? html`<div>${sender}</div>` : ''}</div>`)}
           </div>`)}
         </div>` : ''}
       </div>

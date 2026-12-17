@@ -542,13 +542,19 @@ test('Fresh Comfort — вес через запятую и тире, без п�
  assert.equal(items[3].name,'Наполнитель 1,5 кг');
 });
 
-test('Витрина показывает цену за кг только при однозначном весе и миниатюры при нескольких фото',()=>{
+test('Витрина показывает цену за кг только для сухого корма при однозначном весе и миниатюры при нескольких фото',()=>{
  const {cardsHtml}=require('../src/shopViews');
- const render=(pack,images)=>String(cardsHtml([{id:1,brand:'Марка',name:'Корм',pack,images,price:512}],new Map()));
+ const render=(pack,images,category='dry',name='Корм')=>String(cardsHtml([{id:1,category,brand:'Марка',name,pack,images,price:512}],new Map()));
  const page=render('1,5 кг',['a.jpg','b.jpg']);
  assert.match(page,/341,33 ₽\/кг/);
  assert.match(page,/Показать фото 2/);
  assert.match(render('500 г',[]),/1.024 ₽\/кг/);
+ assert.ok(!render('35 г',[],'dry','Сухой шампунь').includes('₽/кг'));
+ for(const category of ['wet','treats','litter','other','supplements',null]){
+  const card=render('1,5 кг',[],category);
+  assert.ok(!card.includes('₽/кг'));
+  assert.match(card,/512 ₽/);
+ }
  for(const pack of ['5 л','75 г х 12 шт','10 таблеток',null]){
   assert.doesNotMatch(render(pack,['a.jpg']),/₽\/кг|tile-thumbs/);
  }

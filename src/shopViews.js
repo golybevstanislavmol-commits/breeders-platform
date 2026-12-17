@@ -50,7 +50,8 @@ function photos(p) {
 const packLabel = v => v.pack || (v.sku ? 'Арт. ' + v.sku : '№ ' + v.id);
 
 function tilePrice(p) {
-  const grams = /^\d+(?:[.,]\d+)?\s*(?:кг|г)$/i.test(p.pack) ? packSize(p.pack) : 0;
+  const dryFood = (p.category || p.facets?.category) === 'dry' && /корм/i.test(p.name);
+  const grams = dryFood && /^\d+(?:[.,]\d+)?\s*(?:кг|г)$/i.test(p.pack) ? packSize(p.pack) : 0;
   return html`<div class="tile-cost"><b class="price">${rub(p.price)}</b>${grams > 0
     ? html`<small>${rub(Math.round(p.price * 100000 / grams) / 100)}/кг</small>` : ''}</div>`;
 }

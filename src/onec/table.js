@@ -41,7 +41,9 @@ function table(report, audit, products, query) {
   const types = audit.Catalog_ВидыЦен?.data, stores = audit.Catalog_Склады?.data;
   if (![stock,reserve,prices,types,stores].every(Array.isArray))
     return html`${title}<p>Выгрузка неполная. Для сверки нужны оба регистра остатков, цены и справочники.</p>`;
-  const warehouses = dictionary(stores, [...stock,...reserve], 'Склад_Key');
+  const current = audit.availability;
+  const warehouses = dictionary(stores, current?.rows || [...stock,...reserve], 'Склад_Key');
+  const snapshotDay = current && new Date(current.at).toLocaleDateString('sv-SE',{timeZone:'Europe/Moscow'});
   const kinds = dictionary(types, prices, 'ВидЦены_Key');
   const codes = keyCounts(items.map(p => p.Артикул));
   const q = typeof query.q === 'string' ? query.q.trim().slice(0,100) : '';
@@ -57,12 +59,22 @@ function table(report, audit, products, query) {
     const review = p.review || conflict || !sku;
     const byId = r => r[key] === p.Ref_Key;
     const a = stock.filter(byId), b = reserve.filter(byId), amounts = prices.filter(byId);
-    const lines = (store ? [store] : warehouses).map(([id,name]) => [name, balances(a,b,id)])
-      .filter(([,values]) => store || values.some(v => v != null));
+    const positions = new Map(current?.rows.filter(byId).map(r=>[r.Склад_Key,r]));
+    const lines = [];
+    for (const [id,name] of store ? [store] : warehouses) {
+      const row = positions.get(id);
+      if (row) lines.push({name,...row});
+      else if (!current) {
+        const [physical,held,,shipping] = balances(a,b,id);
+        if (store || [physical,held,shipping].some(v=>v!=null)) lines.push({name,values:[physical,held,shipping,null]});
+      } else if (store) lines.push({name,values:[null,null,null,null]});
+    }
+    const plans = lines.filter(r=>r.expected>0);
     if (q && ![sku,p.Description,p.Code,p.НаименованиеПолное,site?.name].some(s => s?.toLowerCase().includes(q.toLowerCase()))) continue;
     if ((scope==='review' && !review) || (scope==='site' && !site) ||
-      (scope==='new' && (site || review)) || (scope==='reserve' && !lines.some(([,v])=>v[1]>0)) ||
-      (scope==='stock' && !lines.some(([,v])=>v[0]>0))) continue;
+      (scope==='new' && (site || review)) || (scope==='reserve' && !lines.some(r=>r.values[1]>0)) ||
+      (scope==='incoming' && !plans.length) || (scope==='free' && !lines.some(r=>r.values[3]>0)) ||
+      (scope==='stock' && !lines.some(r=>r.values[0]>0))) continue;
     rows.push(html`<article class="kt-row">
       <div><small>Номенклатура 1С</small><strong>${p.Description || p.НаименованиеПолное}</strong>
         <p>Артикул <b>${sku || '—'}</b> · Код ${p.Code || '—'}</p>
@@ -75,28 +87,38 @@ function table(report, audit, products, query) {
       <div><small>Виды цен 1С</small>${kinds.map(([id,name]) => html`<div class="kt-price"><span>${name}</span>
         <b>${priceCell(amounts.filter(r=>r.ВидЦены_Key===id),at)}</b></div>`)}</div>
       <div><small>По складам</small>${!lines.length ? 'Нет записей' : html`<table><thead><tr>
-        <th>Склад</th><th>Наличие</th><th>Резерв</th><th>Отгр. 1</th><th>Отгр. 2</th></tr></thead>
-        <tbody>${lines.map(([name,values]) => html`<tr><th scope="row">${name}</th>
-          ${values.map((v,i)=>html`<td class="${i===1 && v>0 ? 'minus' : ''}">${fmt(v)}</td>`)}</tr>`)}</tbody></table>`}</div>
+        <th>Склад</th><th>Наличие</th><th>Резерв</th><th>К отгрузке</th><th>Свободно</th></tr></thead>
+        <tbody>${lines.map(({name,values,mismatch}) => html`<tr><th scope="row">${name}${mismatch ? html` <span class="minus">· Сверить</span>` : ''}</th>
+          ${values.map((v,i)=>html`<td class="${i===1 && v>0 ? 'minus' : i===3 && v>0 ? 'plus' : ''}">${fmt(v)}</td>`)}</tr>`)}</tbody></table>`}
+        ${plans.length ? html`<div class="kt-plan"><b>Ожидается поступление</b>
+          ${plans.map(r=>html`<div><strong>${r.name} · ${fmt(r.expected)}</strong>
+            ${r.dates.map(([d,n])=>html`<div>${d ? d.split('-').reverse().join('.') : 'Дата не указана'}${d && d<snapshotDay ? ' · дата прошла' : ''} — ${fmt(n)}</div>`)}
+          </div>`)}
+        </div>` : ''}
+      </div>
     </article>`);
   }
   return html`${title}<div class="kt">
-    <section class="panel"><b>Снимок 1С · ${new Date(at).toLocaleString('ru-RU',{timeZone:'Europe/Moscow'})} МСК</b>
+    <section class="panel"><b>Цены 1С · ${new Date(at).toLocaleString('ru-RU',{timeZone:'Europe/Moscow'})} МСК</b>
       <p>Сопоставление по уникальному артикулу. Показаны последние цены на дату снимка в единицах 1С. Нажмите на цену для истории. Даты без часового пояса считаются московскими.</p>
-      <p>Отгр. 1 — к отгрузке по регистру «Товары на складах». Отгр. 2 — по «Товарам к отгрузке». Прочерк означает отсутствие данных. Без фильтра видны склады с записями.</p>
+      ${current ? html`<p><b>Остатки · ${new Date(current.at).toLocaleString('ru-RU',{timeZone:'Europe/Moscow'})} МСК</b></p>
+      <p>«Наличие» — физический остаток. «Свободно» — наличие из «Запасов и потребностей» за вычетом складского резерва. Отгрузки уже учтены. Прочерк означает, что данных недостаточно.</p>
+      <p><a href="?scope=incoming">Ожидаемые поступления</a> показаны отдельно по плановым датам и не увеличивают свободный остаток.</p>`
+      : html`<p>Снимок «Запасов и потребностей» ещё не получен. Свободный остаток и планы поступлений недоступны.</p>`}
       <form method="get"><input name="q" type="search" aria-label="Поиск" placeholder="Товар, артикул или код" value="${q}" maxlength="100">
       <select aria-label="Склад" name="store"><option value="">Все склады</option>
       ${warehouses.map(([id,name])=>html`<option value="${id}" ${store?.[0]===id?'selected':''}>${name}</option>`)}</select>
-      <select aria-label="Отбор" name="scope">${[['','Все позиции'],['site','Совпал артикул'],['new','Без совпадения'],['review','Проверить'],['stock','Есть остаток'],['reserve','Есть резерв']]
+      <select aria-label="Отбор" name="scope">${[['','Все позиции'],['site','Совпал артикул'],['new','Без совпадения'],['review','Проверить'],['stock','Есть остаток'],['reserve','Есть резерв'],['free','Есть свободный остаток'],['incoming','Ожидается поступление']]
         .map(([id,name])=>html`<option value="${id}" ${scope===id?'selected':''}>${name}</option>`)}</select>
       <button class="btn small">Показать</button><a href="/admin/onec/klatz/table">Сбросить</a></form>
       <b>Показано ${rows.length} из ${items.length} · Видов цен ${kinds.length} · Складов ${warehouses.length}</b>
     </section>${rows}</div>`;
 }
 async function load(db) {
-  const { rows } = await db.query("SELECT key,value FROM settings WHERE key IN ('onec_klatz','klatz_audit')");
+  const { rows } = await db.query("SELECT key,value FROM settings WHERE key IN ('onec_klatz','klatz_audit','klatz_availability')");
   const data = Object.fromEntries(rows.map(r => [r.key, JSON.parse(r.value)]));
   const products = await db.query('SELECT id, sku, name, pack, price, image FROM products WHERE active');
+  if (data.klatz_audit) data.klatz_audit.availability=data.klatz_availability;
   return [data.onec_klatz, data.klatz_audit, products.rows];
 }
 

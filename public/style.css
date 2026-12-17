@@ -1278,3 +1278,8 @@ button.link.danger { color:var(--warn); font-weight:600; }
 .sim-field{display:grid;grid-template-columns:32% 1fr;gap:10px;padding:12px 0;border-bottom:1px solid #e1ebf3}
 .sim small{display:block;color:#54616b;margin-top:3px}
 @media(max-width:540px){.sim-field{grid-template-columns:1fr;gap:3px}.sim h1{font-size:26px}.sim h2{font-size:20px}.sim-select .btn{padding-inline:12px}}
+.an-plot{display:flex;gap:6px;overflow-x:auto;padding:6px 0 10px}
+.an-plot>div{flex:1 0 42px;text-align:center}
+.an-plot>div>div{display:flex;justify-content:center;border-bottom:1px solid #c5dbe6;background:repeating-linear-gradient(to top,#e8f1f5 0 1px,transparent 1px 25px)}
+.an-plot svg{max-width:38px}
+.analytics .an-row,.analytics .an-line{overflow-wrap:anywhere}

@@ -372,7 +372,7 @@ test('Аналитика различает риск, возврат, прогн
  assert.equal(c('c2').state,'back');
  assert.equal(c('c3').next.rub,300);
  assert.equal(c('c4').state,'check');
- assert.equal(r.sources.retail.windows[30].brands[0].kept,1);
+ assert.equal(r.sources.all.windows[30].brands[0].kept,1);
  assert.equal(iso(day(Date.parse('2026-01-01T21:00:00Z'))),'2026-01-02');
 });
 
@@ -421,4 +421,21 @@ test('Симулятор сохраняет итог сайта до копей�
  const fractional=build({...o,total:300,points_used:1,items:[o.items[0]]},new Map(),{items:new Map()});
  assert.equal(fractional.lines[0].unit,null);
  assert.equal(fractional.lines[0].net,299);
+});
+
+test('Товары: разные даты, строки одного заказа, анонимные покупки и прошлый период',()=>{
+ const line={id:'a',title:'Корм',name:'Марка',qty:2,rub:100,kg:3};
+ const order=(day,key,lines=[line])=>({day,key,src:'retail',lines,rub:100*lines.length,kg:3*lines.length,missing:0});
+ const w=require('../src/analytics').analyze([order(70,'c'),order(71,'c',[line,line]),order(71,'d'),order(71,'d'),order(100,'c'),order(99,null)],100).sources.all.windows[30];
+ const p=w.products[0];
+ assert.deepEqual([p.count,p.qty,p.rub,p.before,p.kg,p.buyers,p.repeat,p.kept],[5,12,600,100,18,2,1,1]);
+ assert.equal(w.trend.at(-1).before.rub,100);
+});
+
+test('Сводка снимает только одну копию, сохраняя другие покупки в тот же день',()=>{
+ const order=(src,sku,key='u1')=>({src,key,day:100,rub:100,kg:1,missing:0,lines:[{id:sku,sku,name:'A',qty:1,rub:100,kg:1}]});
+ const r=require('../src/analytics').analyze([order('retail','A'),order('site','A'),order('site','A'),order('site','B'),order('retail','A',null)],100);
+ assert.equal(r.sources.all.windows[30].current.rub,400);
+ assert.equal(r.clients[0].life,300);
+ assert.equal(r.sources.all.windows[30].products[0].count,3);
 });

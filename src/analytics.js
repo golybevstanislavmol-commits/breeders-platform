@@ -22,6 +22,33 @@ function metrics(orders){
   buyers:new Set(orders.map(o=>o.key).filter(Boolean)).size,unknown:orders.filter(o=>!o.key).length,
   missing:sum(orders,o=>o.missing),closed:sum(orders,o=>o.closed?o.rub:0)};
 }
+function products(current,previous){
+ const rows=new Map();
+ for(const orders of [previous,current])for(const o of orders){
+   const seen=new Set();
+   for(const l of o.lines){
+     const id=l.id||l.title||l.name;
+     if(!rows.has(id))rows.set(id,{title:l.title||l.name,sku:l.sku,brand:l.name,rub:0,before:0,qty:0,kg:0,count:0,days:new Map(),prior:new Set()});
+     const p=rows.get(id);
+     if(orders===previous){
+       p.before+=l.rub;
+       if(o.key)p.prior.add(o.key);
+       continue;
+     }
+     p.rub+=l.rub;p.qty+=Number(l.qty)||0;p.kg+=l.kg;
+     if(!seen.has(id))p.count++;
+     seen.add(id);
+     if(o.key){
+       if(!p.days.has(o.key))p.days.set(o.key,new Set());
+       p.days.get(o.key).add(o.day);
+     }
+   }
+ }
+ return [...rows.values()].map(({days,prior,...p})=>({...p,buyers:days.size,
+   repeat:[...days.values()].filter(d=>d.size>1).length,
+   kept:[...prior].filter(k=>days.has(k)).length,prior:prior.size
+ })).sort((a,b)=>b.rub-a.rub);
+}
 function stats(orders,today,span){
  const current=orders.filter(o=>today-o.day<span);
  const previous=orders.filter(o=>today-o.day>=span&&today-o.day<span*2);
@@ -36,7 +63,7 @@ function stats(orders,today,span){
  const trend=[];
  for(let start=today-span+1;start<=today;start+=step){
    const end=Math.min(today,start+step-1);
-   trend.push({start,end,...metrics(current.filter(o=>o.day>=start&&o.day<=end))});
+   trend.push({start,end,before:metrics(previous.filter(o=>o.day>=start-span&&o.day<=end-span)),...metrics(current.filter(o=>o.day>=start&&o.day<=end))});
  }
  const switches=new Map(),old=new Map(),now=new Map();
  for(const [list,map] of [[previous,old],[current,now]])for(const o of list)if(o.key){
@@ -52,19 +79,37 @@ function stats(orders,today,span){
      switches.set(pair,1+(switches.get(pair)||0));
    }
  }
- return {trend,changes:[...switches].sort((a,b)=>b[1]-a[1]).slice(0,10),current:metrics(current),previous:metrics(previous),
+ return {trend,products:products(current,previous),changes:[...switches].sort((a,b)=>b[1]-a[1]).slice(0,10),current:metrics(current),previous:metrics(previous),
   brands:[...brands.values()].map(({keys,prior,...b})=>({...b,buyers:keys.size,prior:prior.size,kept:[...keys].filter(k=>prior.has(k)).length})).sort((a,b)=>b.rub-a.rub)};
 }
 function analyze(orders,today,possible=new Map()){
- const active=orders.filter(o=>o.day<=today).sort((a,b)=>a.day-b.day);
- const sources={},map=new Map();
- for(const src of ['retail','site']){
-   const list=active.filter(o=>o.src===src);
-   sources[src]={last:list.at(-1)?.day,windows:Object.fromEntries([30,90,180,365].map(span=>[span,stats(list,today,span)]))};
-   for(const o of list)if(o.key){
-     if(!map.has(o.key))map.set(o.key,[]);
-     map.get(o.key).push(o);
+ const sorted=orders.filter(o=>o.day<=today).sort((a,b)=>a.day-b.day);
+ // Pair copies one-to-one only when all line SKUs are known.
+ const copies=new Map(),map=new Map();
+ function signature(o){
+   if(!o.key||!o.lines.length)return;
+   const basket=new Map();
+   for(const l of o.lines){
+     if(!l.sku||!(l.qty>0))return;
+     basket.set(l.sku,(basket.get(l.sku)||0)+Number(l.qty));
    }
+   return JSON.stringify([o.key,o.day,Math.round(o.rub*100),[...basket].sort()]);
+ }
+ for(const o of sorted)if(o.src==='retail'){
+   const k=signature(o);
+   if(k)copies.set(k,(copies.get(k)||0)+1);
+ }
+ const active=sorted.filter(o=>{
+   if(o.src!=='site')return true;
+   const k=signature(o);
+   if(!copies.get(k))return true;
+   copies.set(k,copies.get(k)-1);
+   return false;
+ });
+ const sources={all:{last:active.at(-1)?.day,windows:Object.fromEntries([30,90,180,365].map(span=>[span,stats(active,today,span)]))}};
+ for(const o of active)if(o.key){
+   if(!map.has(o.key))map.set(o.key,[]);
+   map.get(o.key).push(o);
  }
  const clients=[];
  for(const [key,list] of map){
@@ -75,9 +120,7 @@ function analyze(orders,today,possible=new Map()){
    const uncertain=(possible.get(key)??-Infinity)>today-90;
    const state=uncertain&&age>=90?'check':risk?'lost':days.length===1?'once':
      gaps.at(-1)>=90&&age<30?'back':age>=2*cycle?'risk':age>cycle?'late':cycle-age<=7?'due':'active';
-   // Use one source per day when both sources cover the same contact.
-   const retailDays=new Set(list.filter(o=>o.src==='retail').map(o=>o.day));
-   const unique=list.filter(o=>o.src==='retail'||!retailDays.has(o.day));
+   const unique=list;
    const recent=unique.filter(o=>last-o.day<90);
    const volume=metrics(recent),life=metrics(unique);
    const byBrand=new Map();
@@ -88,7 +131,7 @@ function analyze(orders,today,possible=new Map()){
      next:days.length>=3&&due>=today&&due<today+30&&!uncertain?
       {rub:sum(recent,o=>o.rub)/new Set(recent.map(o=>o.day)).size,kg:volume.kg/new Set(recent.map(o=>o.day)).size}:null});
  }
- return {version:2,today,sources,clients:clients.sort((a,b)=>b.rub-a.rub)};
+ return {version:3,today,sources,clients:clients.sort((a,b)=>b.rub-a.rub)};
 }
 async function calculate(db,today){
  const rows=await source(db);
@@ -99,22 +142,23 @@ async function calculate(db,today){
  const lines=new Map((await db.query("SELECT id,data->'lines' AS lines FROM archive_orders WHERE posted")).rows.map(x=>[x.id,x.lines]));
  const catalog=new Map((await db.query("SELECT trim(sku) sku,min(brand) brand,min(pack) pack FROM products WHERE trim(sku)<>'' GROUP BY trim(sku) HAVING count(*)=1")).rows.map(p=>[p.sku,p]));
  catalog.refs=await loadWeights(db,[],false);
+ const siteSkus=new Map((await db.query("SELECT id,sku FROM products")).rows.map(p=>[p.id,p.sku]));
  const orders=[],possible=new Map();
  function add(src,key,d,rub,closed,items){
    const amount=sum(items,l=>l.amount);
-   const list=items.map(l=>({name:l.brand,rub:amount?l.amount*rub/amount:rub/items.length,kg:l.kg}));
+   const list=items.map(l=>({id:l.sku?.trim()?"sku:"+l.sku.trim():src+":"+(l.ref||l.product_id||l.title),title:l.title,sku:l.sku?.trim(),qty:l.qty,name:l.brand,rub:amount?l.amount*rub/amount:rub/items.length,kg:l.kg}));
    orders.push({src,key,day:num(d),rub,closed,lines:list,kg:sum(list,l=>l.kg),missing:items.filter(l=>l.food&&!l.kg).length});
  }
  for(const r of valid){
    if(!r.owner&&r.phones.length>1)for(const n of r.phones)possible.set(contacts.get(n),num(r.d));
-   const items=lines.get(r.id).filter(l=>!l.cancelled&&+l.qty>0).map(l=>({...item(l,catalog),amount:Math.max(0,+l.amount||0)}));
+   const items=lines.get(r.id).filter(l=>!l.cancelled&&+l.qty>0).map(l=>({...item(l,catalog),ref:l.ref,title:l.name||l.code,sku:l.sku,qty:l.qty,amount:Math.max(0,+l.amount||0)}));
    add('retail',contacts.get(r.owner),r.d,r.total,r.status==='Закрыт',items);
  }
  const site=await db.query(`SELECT o.user_id,o.items,o.total,o.status,(o.created_at AT TIME ZONE 'Europe/Moscow')::date::text AS d
  FROM orders o JOIN users u ON u.id=o.user_id WHERE o.status IN ('confirmed','shipped','delivered') AND NOT u.is_admin AND o.total>0`);
  for(const r of site.rows)add('site','u'+r.user_id,r.d,r.total,r.status==='delivered',r.items.map(l=>{
    const info=item(l,catalog);
-   return {...info,brand:l.name.split(' — ')[0]||info.brand,amount:l.price*l.qty};
+   return {...info,product_id:l.product_id,title:l.name,sku:siteSkus.get(l.product_id),qty:l.qty,brand:l.name.split(' — ')[0]||info.brand,amount:l.price*l.qty};
  }));
  return analyze(orders,today,possible);
 }
@@ -141,7 +185,7 @@ async function tick(pool){
    const set=(k,v)=>db.query('INSERT INTO settings(key,value) VALUES($1,$2) ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=now()',[k,v]);
    if(await get('analytics_success')===target){
      const old=(await db.query("SELECT summary->>'version' AS v FROM analytics_daily ORDER BY day DESC LIMIT 1")).rows[0];
-     if(old?.v!=='2'){
+     if(old?.v!=='3'){
        const report=await refresh(db,today);
        console.log('analytics-daily upgraded',report.clients.length);
      }

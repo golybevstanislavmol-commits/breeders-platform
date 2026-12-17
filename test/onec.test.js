@@ -196,3 +196,10 @@ test('Сверка KLATZ разделяет склады, нули, пропус
   const prices = [1,3,2].map(n=>({Цена:n,Period:'2026-01-0'+n+'T00:00:00'}));
   assert.match(String(priceCell(prices, Date.parse('2026-01-02T12:00:00Z'))), /<summary>2<\/summary>/);
 });
+
+test('Сверка отгрузок различает нули, пропуски и суммы по одному складу', () => {
+  const {compare}=require('../src/onec/free');
+  const row=(s,n)=>({Номенклатура_Key:'p',Склад_Key:s,КОтгрузкеBalance:n});
+  const result=compare([row('a',1),row('a',2),row('b',0),row('c',2)],[row('a',3),row('c',1),row('d',2)]);
+  assert.deepEqual(result.map(r=>r.category),['same','missingZero','different','missingOther']);
+});

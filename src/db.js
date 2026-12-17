@@ -406,6 +406,7 @@ async function migrate() {
   await pool.query(SCHEMA);
   await pool.query(require('./onec/archive').schema);
   await pool.query(require('./phones').schema);
+  await pool.query(require('./analytics').schema);
   // Тестовый каталог — только пока не подключена настоящая выгрузка.
   const { rows } = await pool.query("SELECT value FROM settings WHERE key='feed_url'");
   const feed = rows[0] ? rows[0].value : process.env.CATALOG_FEED_URL;

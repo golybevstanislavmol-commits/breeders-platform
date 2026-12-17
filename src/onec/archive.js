@@ -117,8 +117,12 @@ async function enrich(orders,log){
   }
   return {lines:lines.length,unknown:lines.filter(l=>!l.name).length,currencies:new Set(orders.map(d=>d.currency)).size};
 }
-async function save(client,orders){
+async function save(client,orders,daily=false){
   orders=await require("./removal").prepare(client,orders);
+  if(daily){
+    if(!orders.length)throw Error('empty');
+    await client.query("UPDATE archive_orders SET posted=false WHERE posted AND NOT(ref=ANY($1::uuid[]))",[orders.map(o=>o.ref)]);
+  }
   const contacts=new Map();
   for(const d of orders)for(const n of d.phones)contacts.set(n,!!contacts.get(n)||d.data.service.includes(n));
 
@@ -134,7 +138,11 @@ async function save(client,orders){
       SELECT d.ref,d.num,d.ordered,d.posted,d.status,d.total,d.currency,d.phones,g.id,d.data
       FROM jsonb_to_recordset($1::jsonb) d(ref uuid,num text,ordered timestamp,posted boolean,status text,total numeric,currency text,phones text[],data jsonb)
       LEFT JOIN archive_groups g USING(phones)
-      ON CONFLICT(ref) DO NOTHING`,[batch]);
+      ON CONFLICT(ref) DO ${daily?`UPDATE SET num=excluded.num,ordered=excluded.ordered,
+      posted=excluded.posted,status=excluded.status,total=excluded.total,currency=excluded.currency,
+      phones=excluded.phones,group_id=excluded.group_id,data=excluded.data
+      WHERE (archive_orders.num,archive_orders.ordered,archive_orders.posted,archive_orders.status,archive_orders.total,archive_orders.currency,archive_orders.phones,archive_orders.data)
+      IS DISTINCT FROM (excluded.num,excluded.ordered,excluded.posted,excluded.status,excluded.total,excluded.currency,excluded.phones,excluded.data)`:'NOTHING'}`,[batch]);
   }
   const {rows:[result]}=await client.query(`SELECT count(*)::int AS orders,
     count(*) FILTER(WHERE posted)::int AS posted, count(*) FILTER(WHERE cardinality(phones)=0)::int AS missing,
@@ -142,6 +150,11 @@ async function save(client,orders){
     count(distinct group_id)::int AS groups,(SELECT count(*)::int FROM archive_contacts) AS contacts,
     (SELECT count(*)::int FROM archive_contacts WHERE suspect) AS suspect,
     coalesce(sum(jsonb_array_length(data->'lines')),0)::int AS lines FROM archive_orders`);
+  if(daily){
+    const checked=await client.query('SELECT count(*) FROM archive_orders WHERE ref=ANY($1::uuid[])',[orders.map(d=>d.ref)]);
+    if(+checked.rows[0].count!==orders.length)throw Error('verify');
+    return result;
+  }
   if(result.orders!==orders.length||result.contacts!==contacts.size||result.lines!==orders.reduce((s,d)=>s+d.data.lines.length,0))throw Error('verify');
   return result;
 }
@@ -174,4 +187,4 @@ async function startup(pool){
     await pool.query("UPDATE settings SET value='failed',updated_at=now() WHERE key=$1",[key]);
   }
 }
-module.exports={dictionary,schema,project,save,startup};
+module.exports={fetchOrders,enrich,dictionary,schema,project,save,startup};

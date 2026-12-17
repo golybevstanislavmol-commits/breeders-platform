@@ -130,4 +130,4 @@ async function view(pool){
  <section class="panel"><h2>Контакты по прежнему обороту</h2>${r.clients.map(c=>html`<div class="ar-entry"><a href="/admin/breeders/contact/${c.id}">Контакт № ${c.id}</a> · ${fmt(c.rub/3)} ₽ / 30 дней · ≈ ${fmt(c.kg/3)} кг
  <div>${[...c.brands].join(', ')}</div><small>Покупок по дням · ${c.count}. Интервал · ${c.cycle} дн. Перерыв · ${c.age} дн.</small></div>`)}</section>`;
 }
-module.exports={run,view,weight,calculate};
+module.exports={item,loadWeights,run,view,weight,calculate};

@@ -359,3 +359,19 @@ test('Оборот по окнам 90 и 180 дней, фасовка и отм�
  assert.equal(s.stats.total,600);
  assert.deepEqual(s.monthly,[['KLATZ',1,200,2,200,2]]);
 });
+
+test('Аналитика различает риск, возврат, прогноз и общий номер',()=>{
+ const {analyze,day,iso}=require('../src/analytics');
+ const orders=[];
+ for(const [key,days] of Object.entries({c1:[0,20,40],c2:[0,10,140],c3:[90,110,130],c4:[0,30,60]})){
+   for(const d of days)orders.push({key,src:'retail',rub:300,kg:2,day:d,closed:true,missing:0,lines:[{name:'KLATZ',rub:300,kg:2}]});
+ }
+ const r=analyze(orders,150,new Map([['c4',145]]));
+ const c=id=>r.clients.find(p=>p.key===id);
+ assert.equal(c('c1').state,'lost');
+ assert.equal(c('c2').state,'back');
+ assert.equal(c('c3').next.rub,300);
+ assert.equal(c('c4').state,'check');
+ assert.equal(r.sources.retail.windows[30].brands[0].kept,1);
+ assert.equal(iso(day(Date.parse('2026-01-01T21:00:00Z'))),'2026-01-02');
+});

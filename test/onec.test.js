@@ -323,3 +323,15 @@ test('Анализ комментариев не возвращает номер
   assert.equal(r.comments.namedKennel,1);
   assert.doesNotMatch(JSON.stringify(r),/8900000|Пример/);
 });
+
+test('Прямое указание служебного телефона отличается от повторения пары',()=>{
+  const {createStats}=require('../src/onec/commentStats');
+  const stats=createStats(s=>new Set((s.match(/8\d{10}/g)||[]).map(n=>n.slice(-10))),n=>n);
+  for (const Комментарий of ['89000000001','89000000001, курьер: 89000000002','89000000002 89000000001'])stats.add({Комментарий});
+  const {detail}=stats.result();
+  assert.equal(detail.serviceDirect,1);
+  assert.equal(detail.serviceExtended,1);
+  assert.equal(detail.repeatPairs,1);
+  assert.equal(detail.serviceOtherSolo,1);
+  assert.doesNotMatch(JSON.stringify(detail),/8900000/);
+});

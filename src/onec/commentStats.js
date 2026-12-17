@@ -27,6 +27,9 @@ function createStats(numbers,token){
   const multi={two:0,more:0,twoComment:0,twoElsewhere:0,twoConflict:0,twoOverlap:0,
     labelBuyer:0,labelRecipient:0,labelService:0,common:0};
   const singles=new Map(),sets=[];
+  const details={nameOrFull:0,withPhoneAndName:0,noPhoneWithName:0,kennelQuoted:0,
+    serviceDirect:0,serviceOtherSolo:0,serviceExtended:0,historyOnly:0,noHint:0,bothHistory:0};
+  const services=new Set();
   const bump=(map,id)=>map.set(id,(map.get(id)||0)+1);
   function add(row){
     const c=String(row.Комментарий||'').trim();
@@ -39,6 +42,12 @@ function createStats(numbers,token){
     if(b.size)comments.delivery++;
     if(!a.size&&b.size)comments.onlyOutside++;
     for(const [k,re] of Object.entries(patterns))if(re.test(c))comments[k]++;
+    if(patterns.patronymic.test(c)||patterns.probableName.test(c)){
+      details.nameOrFull++;
+      if(union.size===1)details.withPhoneAndName++;
+      if(!union.size)details.noPhoneWithName++;
+    }
+    if(/(?:питомник[ау]?|kennel|cattery)\s*[:=-]?\s*[«"“„][^»"”\n]{2,70}[»"”]/iu.test(c))details.kennelQuoted++;
     if(union.size===1)bump(singles,token([...union][0]));
     if(union.size<2)return;
     const common=[...a].filter(v=>b.has(v));
@@ -60,12 +69,14 @@ function createStats(numbers,token){
     if(roles.buyer.size===1)multi.labelBuyer++;
     if(roles.recipient.size===1)multi.labelRecipient++;
     if(roles.service.size===1)multi.labelService++;
-    sets.push({ids:[...union].map(token),shared:common.length===1?token(common[0]):null});
+    for(const n of roles.service)services.add(n);
+    sets.push({service:roles.service,ids:[...union].map(token),shared:common.length===1?token(common[0]):null});
   }
   function result(){
     const history={none:0,onlyOne:0,several:0,oneRepeated:0,alsoShared:0,twoNone:0,twoOne:0,twoBoth:0};
     const pairs=new Map(),neighbors=new Map();
-    for(const {ids,shared} of sets){
+    const marked=new Set();
+    for(const {ids,shared,service} of sets){
       const seen=ids.filter(id=>singles.has(id));
       if(!seen.length)history.none++;
       else if(seen.length===1){
@@ -75,14 +86,27 @@ function createStats(numbers,token){
       }else history.several++;
       if(ids.length===2){
         history[['twoNone','twoOne','twoBoth'][seen.length]]++;
-        bump(pairs,ids.slice().sort().join('/'));
+        const pair=ids.slice().sort().join('/');
+        bump(pairs,pair);
+        const possible=ids.filter(id=>services.has(id));
+        if(service.size===1){
+          details.serviceDirect++;
+          marked.add(pair);
+          if(ids.some(id=>!service.has(id)&&singles.has(id)))details.serviceOtherSolo++;
+        }else if(possible.length===1)details.serviceExtended++;
+        else if(seen.length===1)details.historyOnly++;
+        else if(seen.length===2)details.bothHistory++;
+        else details.noHint++;
         for(const id of ids){
           if(!neighbors.has(id))neighbors.set(id,new Set());
           neighbors.get(id).add(ids.find(x=>x!==id));
         }
       }
     }
-    return {comments,multi,history,pairs:pairs.size,maxNeighbors:Math.max(0,...[...neighbors.values()].map(s=>s.size))};
+    const repeat=[...pairs.values()].filter(n=>n>1);
+    return {comments,multi,history,detail:{...details,services:services.size,markedPairs:marked.size,
+      repeatPairs:repeat.length,repeatOrders:repeat.reduce((a,b)=>a+b,0),
+      frequentService:[...services].filter(id=>neighbors.get(id)?.size>=3).length},pairs:pairs.size,maxNeighbors:Math.max(0,...[...neighbors.values()].map(s=>s.size))};
   }
   return {add,result};
 }

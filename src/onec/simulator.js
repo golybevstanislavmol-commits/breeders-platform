@@ -1,4 +1,5 @@
 // Read model only. No queue, mutations, partner searches by personal data or document posting.
+const {orderFields}=require('./orderFields');
 const {html,rub}=require('../html');
 const {ORDER_STATUS}=require('../views');
 const {PAYMENTS,METHODS}=require('../checkout');
@@ -99,7 +100,8 @@ function build(o,products,live){
    'Подтвердить соглашение, склад, упаковки, НДС и сопоставление менеджера с 1С.');
  if(d.method==='courier')issues.push('Проверить точку, зону доставки и дату отгрузки.');
  if(invoice)issues.push('Уточнить тип и реквизиты плательщика для счёта.');
- return {goods,consistent,o,d,external,name,phone,verified,buyer,priceKnown,shipping,payable,invoice,issues,lines,matched,live};
+ const simulation={goods,consistent,o,d,external,name,phone,verified,buyer,priceKnown,shipping,payable,invoice,issues,lines,matched,live};
+ return {...simulation,fields:orderFields(simulation)};
 }
 const field=(label,value,source)=>html`<div class="sim-field"><span>${label}</span><div><b>${value==null||value===''?'Не указано':value}</b><small>${source}</small></div></div>`;
 const block=(title,body)=>html`<section class="panel"><h2>${title}</h2>${body}</section>`;
@@ -143,6 +145,13 @@ function view(s,recent){
  ${field('Инструкция',d.addr_note,'Комментарий к адресу')}${field('Точка и зона',null,'Требуется сопоставление в 1С')}`:''}`)}
  ${block('5. Заказ клиента',html`${field('Номер по данным клиента',external,live.duplicate===false?'Такой номер не найден в 1С':live.duplicate?'Уже есть в 1С':'Поиск не подтверждён')}
  ${field('Склад',null,'Склад отгрузки в заказе сайта не сохранён')}${field('Комментарий',o.comment,'Заказ сайта')}
+ <details><summary>Поля для проведения в 1С</summary>
+ ${field('Статус',s.fields.Статус,'До проведения')}
+ ${field('Дата согласования',s.fields.ДатаСогласования.slice(0,10),'Если отправить сегодня по Москве')}
+ ${field('Скидки рассчитаны',s.fields.СкидкиРассчитаны?'Да':'Требуется проверка','По итоговым ценам сайта. Платную доставку нужно сверить отдельно.')}
+ <p>Проведение и согласование проверяем после Post(). В примере идентификаторы строк создаются заново при просмотре.</p>
+ ${s.fields.Товары.map(t=>field('Строка '+t.LineNumber+' · ключ связи '+t.КлючСвязи,t.ИдентификаторСтроки,t.ВариантОбеспечения))}
+ </details>
  ${lines.map((l,i)=>html`<article class="an-row"><b>${i+1}. ${l.name}</b>
  <p>${l.qty} шт. ${l.unit!=null?html`× ${rub(l.unit)}`:''} · <b>${l.net!=null?rub(l.net):'Проверить сумму'}</b></p>
  ${l.unit===null?html`<small>Требуется округление цены за единицу</small>`:''}

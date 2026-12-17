@@ -148,12 +148,53 @@ async function inspect(meta,query,log){
  });
 
 }
+async function individual(meta,query,log){
+ const fields=name=>meta.objects.find(o=>o.name===name)?.fields||[];
+ const {found}=await identify(fields,query,condition,()=>{});
+ if(found.some(s=>s.size!==1))throw Error('identity');
+ const groups=await query(S,['Ref_Key','Description','СпособФормирования','ПартнерыПоСегменту'],active,20);
+ log('manual',groups.map(x=>({club:breeder.test(x.Description),members:x.ПартнерыПоСегменту?.length,fields:Object.keys(x.ПартнерыПоСегменту?.[0]||{})})));
+ const physical=new Map();
+ for(let i=0;i<10;i++){
+   const batch=await query(C,['Ref_Key','Партнер_Key'],active+" and ЮрФизЛицо eq 'ФизЛицо'",1000,'Ref_Key',i*1000);
+   for(const c of batch)if(!found[1].has(c.Ref_Key))physical.set(c.Ref_Key,c.Партнер_Key);
+   if(batch.length<1000)break;
+ }
+ const keys=['Ref_Key','Типовое','Контрагент_Key','Партнер_Key','Соглашение_Key','ИспользуютсяДоговорыКонтрагентов','ВидЦен_Key','Статус'];
+ const agreements=await query(A,keys,active,1500,'Ref_Key');
+ const template=agreements.find(x=>x.Типовое);
+ const privateA=agreements.filter(x=>physical.has(x.Контрагент_Key));
+ log('personAgreements',{individuals:physical.size,all:agreements.length,personal:privateA.length,based:n(privateA,x=>x.Соглашение_Key===template?.Ref_Key),
+   genericParty:n(agreements,x=>!filled(x.Контрагент_Key)),contracts:n(privateA,x=>x.ИспользуютсяДоговорыКонтрагентов)});
+ const payment='Document_ПоступлениеБезналичныхДенежныхСредств';
+ const bills='Document_СчетНаОплатуКлиенту';
+ for(const name of [bills,O,payment]){
+   const cols=['Ref_Key','Контрагент_Key','Партнер_Key','Соглашение_Key','Договор_Key','ДокументОснование_Type','ПроведеноБанком'].filter(k=>fields(name).includes(k));
+   const docs=[];
+   const filter=posted+" and Контрагент_Key ne guid'"+[...found[1]][0]+"'";
+   try{
+    for(let i=0;i<6;i++){
+      const part=await query(name,cols,filter,500,'Date desc,Ref_Key',i*500);
+      docs.push(...part);
+      if(part.length<500)break;
+    }
+    const candidates=docs.filter(x=>physical.has(x.Контрагент_Key));
+    const typ=docs.filter(x=>x.Соглашение_Key===template?.Ref_Key);
+    log('nonretail',{name,checked:docs.length,unique:new Set(docs.map(x=>x.Контрагент_Key)).size,privateRecords:candidates.length,
+      privateClients:new Set(candidates.map(x=>x.Контрагент_Key)).size,matching:n(candidates,x=>x.Партнер_Key===physical.get(x.Контрагент_Key)),
+      invoiceOrder:n(candidates,x=>String(x.ДокументОснование_Type).endsWith('_ЗаказКлиента')),
+      confirmed:n(candidates,x=>x.ПроведеноБанком),contracts:n(candidates,x=>filled(x.Договор_Key)),
+      typical:typ.length,personalAgreement:n(candidates,x=>privateA.some(a=>a.Ref_Key===x.Соглашение_Key))});
+   }catch(e){log('unavailable',{name,checked:docs.length,error:/^HTTP\d+$/.test(e.message)?e.message:'failed'})}
+ }
+}
+
 async function run(db){
  if(!process.env.RAILWAY_ENVIRONMENT_ID)return;
- if(!(await db.query("INSERT INTO settings(key,value) VALUES ('ut_settings_2','started') ON CONFLICT DO NOTHING")).rowCount)return;
+ if(!(await db.query("INSERT INTO settings(key,value) VALUES ('ut_settings_3','started') ON CONFLICT DO NOTHING")).rowCount)return;
  const meta=await check();
  if(!meta.ok)throw Error('schema');
- await inspect(meta,read,(tag,data)=>console.log('ut-config2',tag,JSON.stringify(data)));
- console.log('ut-config2 done');
+ await individual(meta,read,(tag,data)=>console.log('ut-config3',tag,JSON.stringify(data)));
+ console.log('ut-config3 done');
 }
 module.exports={run,inspect,enums,populated};

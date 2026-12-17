@@ -33,7 +33,7 @@ function productPreview(result) {
 }
 
 const klatzTable = (counts, ...args) => html`${tabs('onec', counts)}${require('./onec/table').table(...args)}`;
-const tableLink = html`<p><a class="btn" href="/admin/onec/klatz/table">KLATZ! · Сверка цен и остатков</a></p>`;
+const tableLink = html`<p><a class="btn ghost" href="/admin/onec/offers">Скидки и акции 1С</a></p><p><a class="btn" href="/admin/onec/klatz/table">KLATZ! · Сверка цен и остатков</a></p>`;
 
 function klatz(counts, report, scope, query) {
   const top = html`${tabs('onec', counts)}<h1>KLATZ! из 1С</h1>${tableLink}`;
@@ -441,4 +441,37 @@ function variants({ list, more = 0, q = '', groups, groupsMore = 0, groupsTotal 
   </form>` : ''}`;
 }
 
-module.exports = { klatzTable, klatz, onec, orders, reviews, litters, users, user, products, exportPage, loyalty, variants, filters, searchAdmin };
+function offers(counts,report,query) {
+  const title=html`${tabs('onec',counts)}<h1>Скидки и акции 1С</h1>`;
+  if(!report)return html`${title}<p>Выгрузка ещё не готова.</p>`;
+  const q=typeof query.q==='string'?query.q.slice(0,100).trim().toLowerCase():'';
+  const matches=v=>String(v||'').toLowerCase().includes(q);
+  const scope=query.scope==='klatz';
+  const rules=report.rules.filter(r=>(!scope||r.brand)&&(matches(r.name)||r.products.some(p=>matches(p.name)||matches(p.sku))||
+    [...r.audience,...r.segments].some(matches)));
+  const labels=r=>html`${r.segments.length?html`<p>Группы товаров · ${r.segments.join(', ')}</p>`:''}
+    ${r.audience.length?html`<p>Сегменты покупателей · ${r.audience.join(', ')}</p>`:''}`;
+  const range=(from,to)=>[from,to].map(v=>v?v.split('-').reverse().join('.'):'не указано').join(' — ');
+  return html`${title}<section class="panel" style="overflow-wrap:anywhere">
+    <p>Выгрузка от ${dateTime(report.at)} · Правил ${report.rules.length}</p>
+    <p>В справочнике скидок нет дат начала и окончания. Наличие правила не подтверждает, что акция действует. Скидки на сайте не применяются.</p>
+    <p class="filters"><a href="/admin/onec/offers" class="${!scope?'on':''}">Все правила</a>
+      <a href="?scope=klatz" class="${scope?'on':''}">KLATZ</a></p>
+    <form method="get">${scope?html`<input type="hidden" name="scope" value="klatz">`:''}
+      <input type="search" name="q" maxlength="100" value="${q}" aria-label="Поиск" placeholder="Скидка, товар, артикул, сегмент">
+      <button class="btn small">Найти</button></form>
+    <h2>Правила · ${rules.length}</h2>
+    ${rules.map((r,i)=>html`<details ${scope&&i===0?'open':''} style="padding:14px 0;border-top:1px solid var(--line)">
+      <summary><b>${r.name}</b><br>${r.mode==='Процент'?html`${r.rate}%`:r.mode} · Позиций в отборе ${r.products.length}</summary>
+      ${labels(r)}${r.conditions.map(c=>html`<p>Условие · ${c}</p>`)}
+      ${r.products.length?html`<p class="muted">${r.simple?'Товары из списка 1С':'Ссылки из настроек отбора. Среди них могут быть исключения.'}</p>
+        ${r.products.map(p=>html`<p>${p.folder?'Группа · ':''}<b>${p.sku}</b> ${p.name}${p.deleted?' · Пометка удаления':''}</p>`)}`:
+        html`<p>Явный список товаров не получен.</p>`}
+    </details>`)}
+    ${scope?'':html`<h2>Маркетинговые мероприятия · ${report.campaigns.length}</h2>
+      <p class="muted">У мероприятий отдельные сроки. Привязка к правилам скидок не подтверждена.</p>
+      ${report.campaigns.map(c=>html`<p><b>${c.name}</b>${c.closed?' · Завершено':''}<br>План · ${range(c.planFrom,c.planUntil)}<br>Факт · ${range(c.from,c.until)}</p>${labels(c)}`)}`}
+  </section>`;
+}
+
+module.exports = { offers, klatzTable, klatz, onec, orders, reviews, litters, users, user, products, exportPage, loyalty, variants, filters, searchAdmin };

@@ -50,7 +50,7 @@ test('Оформление на изолированной базе PostgreSQL',
 
   await t.test('Диагностика 1С доступна только администратору и не принимает адрес из формы', async () => {
     assert.equal((await guest('/admin/onec')).status, 403);
-    for (const url of ['/admin/onec/klatz/table','/admin/onec/klatz','/admin/onec/klatz.csv','/admin/onec/klatz-audit.json']) {
+    for (const url of ['/admin/onec/offers','/admin/onec/klatz/table','/admin/onec/klatz','/admin/onec/klatz.csv','/admin/onec/klatz-audit.json']) {
       assert.equal((await guest(url)).status, 403);
       assert.equal((await buyer(url)).status, 403);
     }
@@ -67,6 +67,10 @@ test('Оформление на изолированной базе PostgreSQL',
       AccumulationRegister_ТоварыНаСкладах:{data:[record]}, AccumulationRegister_ТоварыКОтгрузке:{data:[record]},
       InformationRegister_ЦеныНоменклатуры25:{data:[{...record,Period:'2026-02-01T00:00:00',ВидЦены_Key:'p',Цена:123}]} };
     await db.query("INSERT INTO settings (key,value) VALUES ('klatz_audit',$1)",[JSON.stringify(audit)]);
+    const offers={at:new Date(),campaigns:[],rules:[{name:'<KLATZ>',brand:true,conditions:[],segments:[],audience:[],products:[{sku:'00123',name:'Корм'}]}]};
+    await db.query("INSERT INTO settings (key,value) VALUES ('onec_offers',$1)",[JSON.stringify(offers)]);
+    assert.match((await manager('/admin/onec/offers?scope=klatz&q=00123')).html,/&lt;KLATZ&gt;/);
+    assert.doesNotMatch((await manager('/admin/onec/offers?q=unknown')).html,/&lt;KLATZ&gt;/);
     const table = await manager('/admin/onec/klatz/table?scope=reserve');
     assert.equal(table.status,200);
     assert.match(table.html,/KLATZ! &lt;script&gt;/);

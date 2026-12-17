@@ -252,3 +252,14 @@ test('Диагностика скидок разделяет ручные и а�
   assert.deepEqual(r.manualRates,[10]);
   assert.doesNotMatch(JSON.stringify(r),/secret|987654/);
 });
+
+test('Отбор скидки отличает список от исключений',()=>{
+  const {decoded,parseFilter}=require('../src/onec/offers');
+  const id='00000000-0000-0000-0000-000000000001';
+  const xml='<filter><comparisonType>InList</comparisonType><value type="CatalogRef.Номенклатура">'+id+'</value></filter>';
+  const data=decoded(require('node:zlib').deflateSync(xml).toString('base64'));
+  const r=parseFilter(data,new Map());
+  assert.equal(r.simple,true);
+  assert.deepEqual(r.refs,[id]);
+  assert.equal(parseFilter(xml.replace('InList','NotInList'),new Map()).simple,false);
+});

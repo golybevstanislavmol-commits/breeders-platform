@@ -722,6 +722,11 @@ app.get('/admin', admin, (req, res) => res.redirect('/admin/orders'));
 app.get('/admin/onec', admin, wrap(async (req, res) => {
   adminPage(req, res, '1С', A.onec(await counts()));
 }));
+app.get('/admin/onec/offers', admin, wrap(async (req,res)=>{
+  res.set('Cache-Control','private, no-store');
+  const data=await FEED.getSetting('onec_offers');
+  adminPage(req,res,'Скидки и акции 1С',A.offers(await counts(),JSON.parse(data),req.query));
+}));
 app.get('/admin/onec/klatz/table', admin, wrap(async (req, res) => {
   res.set('Cache-Control', 'private, no-store');
   const [data, totals] = await Promise.all([require('./onec/table').load(pool), counts()]);

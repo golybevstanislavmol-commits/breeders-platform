@@ -25,7 +25,7 @@ const hash=s=>createHmac('sha256',process.env.SESSION_SECRET).update(s).digest('
 const mobile=n=>/^\+79\d{9}$/.test(n);
 const history=`SELECT o.num,o.ordered::date::text AS day,o.total,o.currency,o.data->'lines' AS lines
  FROM archive_orders o LEFT JOIN archive_groups g ON g.id=o.group_id
- WHERE o.posted AND EXISTS (SELECT 1 FROM verified_phones v JOIN archive_contacts c USING(phone)
+ WHERE o.posted AND NOT (o.data ? 'redacted') AND EXISTS (SELECT 1 FROM verified_phones v JOIN archive_contacts c USING(phone)
  WHERE v.uid=$1 AND v.phone=ANY($2::text[]) AND c.disposition='customer' AND v.phone=ANY(o.phones)
  AND (o.group_id IS NULL OR g.roles->>v.phone='primary'))
  ORDER BY o.ordered DESC,o.id DESC`;

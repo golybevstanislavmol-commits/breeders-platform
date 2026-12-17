@@ -40,7 +40,6 @@ function variantCard(p, cart, earn) {
         data-vid="${v.id}" data-href="${productUrl(v)}" data-img="${v.image || ''}" aria-pressed="${v.id === p.id ? 'true' : 'false'}">${v.pack || '—'}</button>`)}</div>
       ${vs.map(v => html`<div class="var-pane" data-vid="${v.id}" ${v.id === p.id ? '' : raw('hidden')}>
         <div class="pcard-meta">${v.sku ? html`<span>Арт. ${v.sku}</span>` : ''}</div>
-        ${storeStock(v)}
         ${v.in_stock === false ? '' : earnLine(v.price, earn)}
         <div class="pcard-buy ${v.in_stock === false ? 'out' : ''}"><b class="price">${rub(v.price)}</b>${buy(v, cart.get(v.id) || 0)}</div></div>`)}
     </div>
@@ -54,7 +53,6 @@ function card(p, cart, earn) {
     <div class="pcard-body">
       <a href="${productUrl(p)}" class="pcard-name">${title(p)}</a>
       <div class="pcard-meta">${p.pack ? html`<span class="pack">${p.pack}</span>` : ''}${p.sku ? html`<span>Арт. ${p.sku}</span>` : ''}</div>
-      ${storeStock(p)}
       ${p.in_stock === false ? '' : earnLine(p.price, earn)}
       <div class="pcard-buy"><b class="price">${rub(p.price)}</b>${buy(p, cart.get(p.id) || 0)}</div>
     </div>

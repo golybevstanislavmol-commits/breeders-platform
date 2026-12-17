@@ -1,0 +1,283 @@
+const { randomUUID } = require('node:crypto');
+const CO = require('./checkout');
+const { totalFor } = require('./money');
+const { change } = require('./orderFlow');
+
+class DeskError extends Error {
+  constructor(message, status = 400) { super(message); this.status = status; }
+}
+const check = (ok, message, status) => { if (!ok) throw new DeskError(message, status); };
+const text = (value, max = 100) => typeof value === 'string' ? value.replaceAll('\0','').trim().slice(0, max) : '';
+const scope = user => user.is_admin ? null : user.id;
+const phonePart = q => {
+  const d = q.replace(/\D/g, '');
+  return d.length === 11 && d.startsWith('8') ? '7' + d.slice(1) : d || null;
+};
+const latest = `WITH latest AS (
+  SELECT DISTINCT ON(subject) subject,manager,result FROM analytics_actions ORDER BY subject,id DESC
+)`;
+const contactOK = `(c.disposition='customer' OR (c.disposition='pending' AND NOT c.suspect))`;
+
+// A manager order for an archive contact follows the same assignment as the original contact.
+async function clients(db, user, q, subject = null) {
+  if (!subject && q.length < 2) return [];
+  return (await db.query(`${latest}, buyers AS (
+    SELECT 'u'||u.id subject,u.name,CASE WHEN u.desk_guest THEN '+'||u.phone ELSE u.phone END phone,
+      u.kennel,u.city,u.desk_guest guest
+    FROM users u WHERE NOT u.is_admin AND u.role='breeder' AND u.desk_contact_id IS NULL
+    UNION ALL
+    SELECT 'c'||c.id,coalesce(nullif(c.display_name,''),g.name,''),c.phone,c.kennel,g.city,true
+    FROM archive_contacts c LEFT JOIN users g ON g.desk_contact_id=c.id WHERE ${contactOK}
+  )
+  SELECT b.*,l.result='stop' stopped FROM buyers b LEFT JOIN latest l ON l.subject=b.subject
+  WHERE ($1::int IS NULL OR l.manager=$1)
+    AND CASE WHEN $2::text IS NOT NULL THEN b.subject=$2 ELSE
+      strpos(lower(concat_ws(' ',b.name,b.kennel)),lower($3))>0 OR strpos(b.phone,$4)>0 END
+  ORDER BY (right(b.phone,10)=right($4,10)) DESC,b.name,b.subject LIMIT 20`,
+  [scope(user),subject,q,phonePart(q)])).rows;
+}
+async function client(db,user,subject) {
+  check(typeof subject === 'string' && /^[uc]\d{1,10}$/.test(subject),'Выберите клиента');
+  const [buyer] = await clients(db,user,'',subject);
+  check(buyer,'Клиент недоступен. Проверьте назначение менеджера.',404);
+  return buyer;
+}
+const saleable = `active AND in_stock AND price>0 AND (stock IS NULL OR stock>0)`;
+async function products(db,q) {
+  if (q.length < 2) return [];
+  return (await db.query(`SELECT id,brand,name,sku,pack,image,price,stock,store_stock
+    FROM products WHERE ${saleable} AND NOT EXISTS (
+      SELECT FROM unnest($1::text[]) word
+      WHERE strpos(lower(concat_ws(' ',brand,name,pack,sku,barcode)),lower(word))=0)
+    ORDER BY coalesce(sku=$2 OR barcode=$2,false) DESC,brand,name,id LIMIT 25`,[q.split(/\s+/),q])).rows;
+}
+
+const subjectSQL = `coalesce('c'||u.desk_contact_id,'u'||u.id)`;
+const orderSource = `FROM orders o JOIN users u ON u.id=o.user_id
+  LEFT JOIN archive_contacts c ON c.id=u.desk_contact_id
+  LEFT JOIN latest l ON l.subject=${subjectSQL}
+  LEFT JOIN users owner ON owner.id=l.manager
+  LEFT JOIN ut_orders ut ON ut.order_id=o.id
+  WHERE ($1::int IS NULL OR (l.manager=$1 AND NOT u.is_admin AND u.role='breeder'
+    AND (u.desk_contact_id IS NULL OR ${contactOK})))`;
+const fields = `o.*,u.name,CASE WHEN u.desk_guest THEN '+'||u.phone ELSE u.phone END phone,
+  u.desk_guest,u.kennel,owner.name AS owner,l.result='stop' AS stopped,${subjectSQL} subject,
+  ut.state AS exchange,ut.job->>'number' AS remote_number`;
+const views = { open:'В работе',new:'Новые',confirmed:'Подтверждены',shipped:'Отгружены',
+  delivered:'Доставлены',cancelled:'Отменены',all:'Все' };
+const pageSize = 25;
+async function list(db,user,query) {
+  const q = text(query.q), source = ['manager','site'].includes(query.source) ? query.source : '';
+  const subject = text(query.subject,12);
+  const filters = user.is_admin ? {...views,free:'Без ответственного'} : views;
+  const view = typeof query.view==='string' && Object.hasOwn(filters,query.view) ? query.view : 'open';
+  const page = Math.max(1,Math.min(100000,parseInt(query.page,10)||1));
+  const args = [scope(user),q,/^[+0-9() -]{4,}$/.test(q)?phonePart(q):null,source,subject];
+  const where = `${orderSource}
+    AND ($2='' OR o.id::text=trim(leading '№ ' from $2) OR (left($2,1)<>'№' AND
+      (strpos(lower(u.name),lower($2))>0 OR strpos(lower(u.kennel),lower($2))>0 OR strpos(u.phone,$3)>0)))
+    AND ($4='' OR (o.created_by IS NOT NULL)=($4='manager')) AND ($5='' OR ${subjectSQL}=$5)`;
+  const {rows:[counts]} = await db.query(`${latest} SELECT
+      count(*)::int AS "all",count(*) FILTER(WHERE o.status IN ('new','confirmed','shipped'))::int AS open,
+      count(*) FILTER(WHERE l.manager IS NULL AND o.status IN ('new','confirmed','shipped'))::int AS free,
+      ${['new','confirmed','shipped','delivered','cancelled'].map(k=>`count(*) FILTER(WHERE o.status='${k}')::int AS ${k}`)}
+    ${where}`,args);
+  const {rows} = await db.query(`${latest} SELECT ${fields} ${where}
+    AND ($6='all' OR o.status=$6 OR (o.status IN ('new','confirmed','shipped')
+      AND ($6='open' OR ($6='free' AND l.manager IS NULL))))
+    ORDER BY CASE WHEN $6 IN ('open','free') THEN (o.status='new')::int END DESC,o.id DESC
+    LIMIT ${pageSize} OFFSET $7`,[...args,view,(page-1)*pageSize]);
+  return {rows,filters,counts,view,page,pages:Math.ceil(counts[view]/pageSize),q,source,subject};
+}
+async function order(db,user,id,lock=false) {
+  check(/^[1-9]\d{0,9}$/.test(id) && +id<=2147483647,'Заказ не найден',404);
+  const {rows:[o]} = await db.query(`${latest} SELECT ${fields} ${orderSource}
+    AND o.id=$2 ${lock?'FOR UPDATE OF o':''}`,[scope(user),id]);
+  check(o,'Заказ не найден',404);
+  return o;
+}
+async function history(db,id) {
+  return (await db.query(`SELECT e.*,a.name FROM order_events e JOIN users a ON a.id=e.actor
+    WHERE order_id=$1 ORDER BY e.id DESC`,[id])).rows;
+}
+// Read only the items of unambiguous archive orders. Do not import names, addresses or notes from 1C.
+async function archive(db,user,buyer,id=null,page=1) {
+  const key=buyer.subject;
+  return (await db.query(`${latest}, owned AS (
+    SELECT c.phone FROM archive_contacts c LEFT JOIN latest l ON l.subject='c'||c.id
+    WHERE ${contactOK} AND (('c'||c.id=$2 AND ($1::int IS NULL OR l.manager=$1))
+      OR (c.disposition='customer' AND ($1 IS NULL OR l.manager IS NULL OR l.manager=$1)
+        AND EXISTS(SELECT FROM verified_phones v WHERE v.phone=c.phone AND 'u'||v.uid=$2)
+        AND ($1 IS NULL OR EXISTS(SELECT FROM latest WHERE subject=$2 AND manager=$1))))
+  )
+    SELECT a.id,a.num,to_char(a.ordered,'DD.MM.YYYY') AS day,a.data->'lines' items
+    FROM archive_orders a LEFT JOIN archive_groups g ON g.id=a.group_id
+    WHERE a.posted AND a.total>0 AND NOT (a.data ? 'redacted') AND a.status !~* 'отмен|отказ|аннулир'
+      AND ($3::int IS NULL OR a.id=$3)
+      AND a.phones && ARRAY(SELECT phone FROM owned)
+      AND (a.group_id IS NULL OR EXISTS(SELECT FROM owned WHERE phone=ANY(a.phones) AND g.roles->>phone='primary'))
+      AND EXISTS(SELECT FROM jsonb_array_elements(a.data->'lines') l
+        WHERE l->>'cancelled' IS DISTINCT FROM 'true' AND (l->>'qty')::numeric>0)
+    ORDER BY a.ordered DESC,a.id DESC LIMIT 11 OFFSET $4`,[scope(user),key,id,(page-1)*10])).rows;
+}
+
+async function origin(db,user,ref,subject) {
+  check(typeof ref==='string' && /^a?[1-9]\d{0,9}$/.test(ref) && +ref.replace(/^a/,'')<=2147483647,'Заказ не найден',404);
+  if (ref.startsWith('a')) {
+    const buyer=await client(db,user,subject);
+    const [a]=await archive(db,user,buyer,ref.slice(1));
+    check(a,'Заказ не найден',404);
+    return {buyer,label:'1С № '+a.num,items:a.items.filter(l=>!l.cancelled && l.qty>0),details:{}};
+  }
+  const o=await order(db,user,ref);
+  check(!subject||subject===o.subject,'Заказ другого клиента',409);
+  const buyer=await client(db,user,o.subject);
+  const {method,payment,point,addr,for_other}=o.details||{};
+  const cleanAddr=addr&&!for_other ? Object.fromEntries(CO.ADDR_FIELDS.map(([key])=>[key,addr[key]])) : null;
+  return {buyer,label:'№ '+o.id,items:o.items,details:{method,payment,point,addr:cleanAddr}};
+}
+
+async function repeatOrder(db,user,ref,subject,base) {
+  const {buyer,label,items,details}=await origin(db,user,ref,subject);
+  const legacy=ref.startsWith('a');
+  const ids=legacy?[]:items.map(l=>l.product_id).filter(Number.isInteger);
+  const skus=legacy?items.map(l=>text(l.sku)).filter(Boolean):[];
+  const {rows}=await db.query(`SELECT id,brand,name,sku,pack,image,price,stock,store_stock
+    FROM products WHERE (id=ANY($1::int[]) OR trim(sku)=ANY($2::text[])) AND ${saleable}`,[ids,skus]);
+  const lines=[],seen=new Map();
+  for (const l of items) {
+    const match=rows.filter(p=>legacy?text(l.sku)&&text(p.sku)===text(l.sku):p.id===l.product_id);
+    const qty=legacy && l.pack>0 ? Number(l.pack) : Number(l.qty);
+    // A duplicated SKU, a different SKU on a reused card, or fractional units need manual selection.
+    const p=match.length===1 && (!l.sku||text(l.sku)===text(match[0].sku)) && Number.isSafeInteger(qty) && qty>0 ? match[0] : null;
+    if (p && seen.has(p.id)) {
+      const row=seen.get(p.id);
+      row.qty+=qty;
+      if (row.price!==l.price) row.price=null;
+      continue;
+    }
+    const row={p,qty,price:legacy?null:l.price,name:l.name||l.sku||'Неизвестный товар'};
+    lines.push(row);
+    if (p) seen.set(p.id,row);
+  }
+  const href=legacy?base+'?view=all&subject='+buyer.subject:base+'/'+ref;
+  return {client:buyer,repeat:{id:ref,label,href,lines,details}};
+}
+
+
+async function staffLock(db,req) {
+  // Same lock as changing roles and reassigning customers.
+  await db.query('SELECT pg_advisory_xact_lock(915341)');
+  const {rowCount} = await db.query(`SELECT FROM users WHERE id=$1 AND
+    (($2 AND is_admin) OR (NOT $2 AND NOT is_admin AND role='manager' AND staff_epoch=$3))`,
+    [req.user.id,req.user.is_admin,req.session.staffEpoch??-1]);
+  check(rowCount,'Права доступа изменились. Войдите заново.',403);
+}
+
+async function resolveBuyer(db,actor,b,normPhone) {
+  if (b.subject!=='new' && b.subject?.startsWith('u')) {
+    const buyer = await client(db,actor,b.subject);
+    return {...buyer,id:+b.subject.slice(1)};
+  }
+  const fresh = b.subject==='new';
+  if (fresh) check(b.consent==='yes','Подтвердите согласие клиента');
+  const contact = fresh ? null : await client(db,actor,b.subject);
+  const name = contact?.name || text(b.name,120), phone = normPhone(contact?.phone || b.phone);
+  check(name && phone && /^\+7\d{10}$/.test(phone),'Укажите имя и телефон покупателя с кодом +7');
+  const cid = contact ? +contact.subject.slice(1) : null;
+  if (cid) {
+    const {rowCount} = await db.query(`SELECT FROM archive_contacts c WHERE c.id=$1 AND c.phone=$2 AND ${contactOK} FOR SHARE`,[cid,phone]);
+    check(rowCount,'Данные контакта изменились. Выберите его заново.',409);
+    const {rows:[guest]} = await db.query('SELECT id,name FROM users WHERE desk_guest AND desk_contact_id=$1',[cid]);
+    if (guest) return {id:guest.id,name:guest.name,phone};
+  }
+  // Login numbers include '+'. A guest is deliberately separate, even after later self-registration.
+  const digits = phone.slice(1);
+  const {rowCount} = await db.query(`SELECT FROM users WHERE phone IN ($1,$2)
+    UNION ALL SELECT FROM verified_phones WHERE phone=$1
+    UNION ALL SELECT FROM archive_contacts WHERE phone=$1 AND id IS DISTINCT FROM $3 LIMIT 1`,[phone,digits,cid]);
+  check(!rowCount,'Номер уже есть в базе. Выберите клиента в поиске или уточните назначение у администратора.',409);
+  const {rows:[guest]} = await db.query(`INSERT INTO users
+    (phone,name,kennel,password_hash,referral_code,source,desk_guest,desk_contact_id)
+    VALUES($1,$2,$3,'!',$4,'manager',true,$5) RETURNING id`,[digits,name,contact?.kennel||null,randomUUID(),cid]);
+  if (fresh) await db.query(`INSERT INTO analytics_actions(subject,manager,result,note)
+    VALUES($1,$2,'assigned','Создан при оформлении заказа')`,['u'+guest.id,actor.id]);
+  return {id:guest.id,name,phone};
+}
+async function cart(db,json) {
+  let lines;
+  try { lines=JSON.parse(json); } catch { throw new DeskError('Проверьте состав заказа'); }
+  check(Array.isArray(lines) && lines.length>0 && lines.length<=100,'Выберите от 1 до 100 позиций');
+  const ids = new Set();
+  for (const l of lines) {
+    check(Number.isInteger(l?.id) && l.id>0 && l.id<=2147483647 && !ids.has(l.id)
+      && Number.isInteger(l.qty) && l.qty>0 && l.qty<=999,'Проверьте товары и количество');
+    ids.add(l.id);
+  }
+  const {rows} = await db.query(`SELECT id,brand,name,pack,price,stock,sku FROM products
+    WHERE id=ANY($1::int[]) AND ${saleable} ORDER BY id FOR SHARE`,[[...ids]]);
+  const byId = new Map(rows.map(p=>[p.id,p]));
+  return lines.map(l=>{
+    const p = byId.get(l.id);
+    check(p,'Один из товаров больше недоступен. Обновите состав заказа.',409);
+    check(p.price===l.price,`Цена изменилась · ${p.name}. Удалите и добавьте позицию заново.`,409);
+    check(p.stock==null || l.qty<=p.stock,`${p.name} · доступно ${p.stock} шт.`,409);
+    return {product_id:p.id,sku:p.sku,name:`${p.brand} — ${p.name}${p.pack?' ('+p.pack+')':''}`,qty:l.qty,price:p.price};
+  });
+}
+async function create(db,req,cfg,normPhone) {
+  const b = req.body, actor=req.user;
+  check(/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(b.key),'Откройте новую форму заказа');
+  await staffLock(db,req);
+  const {rows:[prior]} = await db.query('SELECT id FROM orders WHERE created_by=$1 AND checkout_key=$2',[actor.id,b.key]);
+  if (prior) return (await order(db,actor,prior.id)).id;
+  const previous = b.repeat_id ? await origin(db,actor,b.repeat_id,b.subject) : null;
+  const items = await cart(db,b.lines), total=totalFor(items);
+  const buyer = await resolveBuyer(db,actor,b,normPhone);
+  const {details,errors,comment} = CO.parseCheckout({...b,addr:'new',address:'',name:buyer.name,phone:buyer.phone},cfg,buyer,[]);
+  if (!['call','telegram','whatsapp'].includes(b.contact)) delete details.contact;
+  check(!errors.length,errors.join('. '));
+  check(details.method===b.method && details.payment===b.payment &&
+    (b.method==='pickup' ? /^\d+$/.test(b.point) && cfg.pickup_points[b.point]===details.point
+     : (b.date||'')===details.date && (b.slot||'')===details.slot),'Проверьте способ получения, время и оплату',409);
+  details.delivery_price=CO.deliveryPrice(cfg,details.method,total);
+  check(String(details.delivery_price??'')===b.expected_delivery,'Стоимость доставки изменилась. Обновите форму.',409);
+  const {rows:[o]} = await db.query(`INSERT INTO orders (user_id,items,address,comment,total,details,checkout_key,created_by)
+    VALUES($1,$2,$3,$4,$5,$6,$7,$8) RETURNING id`,[buyer.id,JSON.stringify(items),details.address,comment,total,details,b.key,actor.id]);
+  await db.query(`INSERT INTO order_events(order_id,actor,status,note) VALUES($1,$2,'new',$3)`,
+    [o.id,actor.id,previous?'На основе заказа '+previous.label:b.subject==='new'?'Менеджер отметил согласие клиента на обработку данных.':null]);
+  return o.id;
+}
+const transitions = {new:['confirmed','cancelled'],confirmed:['shipped','cancelled'],shipped:['delivered']};
+async function update(db,req) {
+  await staffLock(db,req);
+  const o = await order(db,req.user,req.params.id,true);
+  if (!req.user.is_admin && o.subject.startsWith('c')) {
+    const result = await db.query(`SELECT FROM archive_contacts c WHERE c.id=$1 AND ${contactOK} FOR SHARE`,[o.subject.slice(1)]);
+    check(result.rowCount,'Клиент недоступен',404);
+  }
+  const {from,status} = req.body, note=text(req.body.note,1000), actor=req.user.id;
+  check(from===o.status,'Статус изменился. Откройте заказ заново.',409);
+  check(status!=='cancelled' || from===status || note,'Укажите причину во внутренней заметке.',409);
+  const noteOnly = status===from;
+  const fee = text(req.body.fee,30);
+  check(noteOnly ? note || fee : transitions[from]?.includes(status),'Проверьте статус или текст заметки',409);
+  let quote;
+  if (fee && status!=='cancelled') {
+    check(!o.exchange && ['new','confirmed'].includes(from) && o.details?.method==='courier'
+      && o.details.delivery_price==null,'Условия доставки изменились. Обновите заказ.',409);
+    check(/^\d{1,7}([.,]\d{1,2})?$/.test(fee),'Проверьте сумму доставки');
+    const price=Number(fee.replace(',','.'));
+    o.details.delivery_price=price;
+    await db.query('UPDATE orders SET details=$1,updated_at=now() WHERE id=$2',[o.details,o.id]);
+    quote='Согласована доставка · '+require('./html').rub(price);
+  }
+  const result = noteOnly ? {} : await change(db,o,{status,total:o.total,actor});
+  check(!result.error,'Проверьте обмен с 1С вместе с администратором перед сменой статуса.',409);
+  const message = [result.queued,quote,note].filter(Boolean).join('\n') || null;
+  await db.query(`INSERT INTO order_events(order_id,actor,from_status,status,note) VALUES($1,$2,$3,$4,$5)`,
+    [o.id,actor,from,result.queued?from:status,message]);
+  return result.queued || (noteOnly?'Данные сохранены':'Статус заказа обновлён');
+}
+
+module.exports={DeskError,text,clients,client,products,list,order,history,create,update,transitions,archive,repeatOrder};

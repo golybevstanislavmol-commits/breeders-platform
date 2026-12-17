@@ -20,7 +20,7 @@ async function candidate(db,o,env=process.env){
  if(!guid(warehouse))return null;
  // Only a confirmed site order starts enrollment. Never backfill from the archive.
  const {rowCount}=await db.query(`SELECT 1 FROM users u JOIN orders o ON o.user_id=u.id
-  WHERE o.id=$1 AND o.status='confirmed' AND u.id=$2 AND u.role='breeder' AND NOT u.is_admin
+  WHERE o.id=$1 AND o.status='confirmed' AND u.id=$2 AND u.role='breeder' AND NOT u.is_admin AND NOT u.desk_guest
   AND NOT EXISTS (SELECT 1 FROM orders a JOIN ut_orders b ON a.id=b.order_id
    WHERE a.user_id=u.id AND b.job->>'ref' IS NOT NULL AND NOT EXISTS
     (SELECT 1 FROM ut_clients c WHERE c.uid=u.id AND c.phase='ready'))`,[o.id,o.user_id]);

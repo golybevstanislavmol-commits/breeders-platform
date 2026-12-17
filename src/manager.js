@@ -8,7 +8,7 @@ const date=d=>d?d.split('-').reverse().join('.'):'—';
 const terminal=['stop','closed','returned'];
 const options=(labels,selected)=>Object.entries(labels).map(([k,v])=>html`<option value="${k}" ${k===String(selected)?'selected':''}>${v}</option>`);
 async function rolePanel(db,req,u){
- if(u.is_admin||!['manager','breeder'].includes(u.role))return '';
+ if(u.desk_guest||u.is_admin||!['manager','breeder'].includes(u.role))return '';
  const on=u.role==='manager';
  const count=on?(await db.query(current+' SELECT count(*) n FROM latest WHERE manager=$1',[u.id])).rows[0].n:0;
  return html`<details class="panel"><summary>Права доступа · ${on?'Менеджер':'Заводчик'}</summary>
@@ -33,7 +33,7 @@ async function assignment(db,key,csrf){
 }
 async function assigned(db,uid,key=null){
  return (await db.query(current+`
- SELECT l.*,l.due::text AS due,coalesce(c.phone,u.phone) phone,
+ SELECT l.*,l.due::text AS due,coalesce(c.phone,CASE WHEN u.desk_guest THEN '+'||u.phone ELSE u.phone END) phone,
  coalesce(c.display_name,u.name) AS name,coalesce(c.kennel,u.kennel) AS kennel,
  s.info - 'sales' AS info
  FROM latest l
@@ -45,7 +45,7 @@ async function assigned(db,uid,key=null){
  WHERE l.manager=$1 AND ($2::text IS NULL OR l.subject=$2) AND (c.id IS NOT NULL OR u.id IS NOT NULL)
  ORDER BY l.due NULLS LAST,l.id DESC`,[uid,key])).rows;
 }
-function register({app,pool,admin,auth,wrap,flash,page,inTx}){
+function register({app,pool,admin,auth,wrap,flash,page,inTx,normPhone,checkoutConfig}){
  app.post('/admin/users/:id/staff',admin,wrap(async(req,res)=>{
    const b=req.body;
    if(!b.token||b.token!==req.session.staffToken)return res.sendStatus(403);
@@ -53,7 +53,7 @@ function register({app,pool,admin,auth,wrap,flash,page,inTx}){
    const id=+req.params.id;
    const ok=await inTx(async db=>{
      await db.query('SELECT pg_advisory_xact_lock(915341)');
-     const changed=await db.query('UPDATE users SET role=$1,staff_epoch=staff_epoch+1 WHERE id=$2 AND NOT is_admin AND role=$3',[b.role,id,b.role==='manager'?'breeder':'manager']);
+     const changed=await db.query('UPDATE users SET role=$1,staff_epoch=staff_epoch+1 WHERE id=$2 AND NOT is_admin AND NOT desk_guest AND role=$3',[b.role,id,b.role==='manager'?'breeder':'manager']);
      if(!changed.rowCount)return false;
      if(b.role==='breeder')await db.query(current+` INSERT INTO analytics_actions(subject,manager,result,note,due)
        SELECT subject,$2,CASE WHEN result IN ('stop','closed','returned') THEN result ELSE 'assigned' END,
@@ -75,13 +75,16 @@ function register({app,pool,admin,auth,wrap,flash,page,inTx}){
    if(req.session.staffEpoch!==req.user.staff_epoch)return res.redirect('/login');
    token(req);next();
  });
+ require('./desk').register({app,pool,admin,wrap,flash,page,inTx,normPhone,checkoutConfig,token,assignment});
  app.get('/manager',wrap(async(req,res)=>{
    const list=await assigned(pool,req.user.id),today=iso(day(Date.now()));
    const due=a=>a.due&&a.due<=today&&!terminal.includes(a.result);
    const tasks=list.filter(a=>!terminal.includes(a.result));
    const filter=req.query.view;
    const shown=filter==='today'?list.filter(due):filter==='tasks'?tasks:list;
-   page(req,res,'Кабинет менеджера',html`<div class="analytics"><h1>Мои заводчики</h1>
+   page(req,res,'Кабинет менеджера',html`<div class="analytics"><div class="page-head"><h1>Мои заводчики</h1>
+   <a class="btn small ghost" href="/manager/orders">Заказы магазина</a>
+   <a class="btn small" href="/manager/orders/new">+ Создать заказ</a></div>
    <div class="filters">${[['all','Все',list.length],['tasks','Задачи',tasks.length],['today','Сегодня и просрочено',list.filter(due).length]].map(([k,title,n])=>html`<a class="${(filter||'all')===k?'on':''}" href="/manager?view=${k}">${title} · ${n}</a>`)}</div>
    <section class="panel">${shown.length?shown.map(a=>html`<article class="an-row">
      <a href="/manager/${a.subject}"><b>${a.name||a.phone} ${a.kennel}</b> →</a>
@@ -94,6 +97,8 @@ function register({app,pool,admin,auth,wrap,flash,page,inTx}){
    const c=a.info;
    const history=(await pool.query(`SELECT result,created,note FROM analytics_actions WHERE subject=$1 AND manager=$2 ORDER BY id DESC LIMIT 30`,[a.subject,req.user.id])).rows;
    page(req,res,'Карточка заводчика',html`<div class="analytics"><a href="/manager">← Мои заводчики</a>
+     <div class="page-head"><a href="/manager/orders?subject=${a.subject}&view=all">Заказы клиента</a>
+     <a class="btn small" href="/manager/orders/new?subject=${a.subject}">+ Создать заказ</a></div>
      <h1>${a.name||'Контакт'} ${a.kennel}</h1>
      <section class="panel">${a.result==='stop'?html`<b class="minus">Не связываться</b>`:html`<a href="tel:${a.phone}">${a.phone}</a>`}
      ${c?html`<p>Последняя закупка · ${date(iso(c.last))} · интервал ${c.cycle??'—'} дн.</p>

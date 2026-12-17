@@ -155,9 +155,9 @@ async function calculate(db,today){
    const items=lines.get(r.id).filter(l=>!l.cancelled&&+l.qty>0).map(l=>({...item(l,catalog),ref:l.ref,title:l.name||l.code,sku:l.sku,qty:l.qty,amount:Math.max(0,+l.amount||0)}));
    add('retail',contacts.get(r.owner),r.d,r.total,r.status==='Закрыт',items);
  }
- const site=await db.query(`SELECT o.user_id,o.items,o.total,o.status,(o.created_at AT TIME ZONE 'Europe/Moscow')::date::text AS d
+ const site=await db.query(`SELECT o.user_id,u.desk_contact_id,o.items,o.total,o.status,(o.created_at AT TIME ZONE 'Europe/Moscow')::date::text AS d
  FROM orders o JOIN users u ON u.id=o.user_id WHERE o.status IN ('confirmed','shipped','delivered') AND NOT u.is_admin AND o.total>0`);
- for(const r of site.rows)add('site','u'+r.user_id,r.d,r.total,r.status==='delivered',r.items.map(l=>{
+ for(const r of site.rows)add('site',r.desk_contact_id?'c'+r.desk_contact_id:'u'+r.user_id,r.d,r.total,r.status==='delivered',r.items.map(l=>{
    const info=item(l,catalog);
    return {...info,product_id:l.product_id,title:l.name,sku:siteSkus.get(l.product_id),qty:l.qty,brand:l.name.split(' — ')[0]||info.brand,amount:l.price*l.qty};
  }));

@@ -1,0 +1,365 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { randomUUID } = require('node:crypto');
+const { startLocal } = require('../scripts/local-test');
+
+test('Рабочее место менеджера на изолированной базе PostgreSQL', async t => {
+  const { base, db, adminPhone, password, close } = await startLocal();
+  t.after(close);
+  const one = async (sql, args) => (await db.query(sql, args)).rows[0];
+  const desk = '/manager/orders', adminDesk = '/admin/desk';
+  function session() {
+    let cookie = '';
+    return async (url, data) => {
+      const res = await fetch(base + url, {
+        redirect: 'manual', headers: { cookie },
+        method: data ? 'POST' : 'GET', body: data && new URLSearchParams(data),
+      });
+      if (res.headers.has('set-cookie')) cookie = res.headers.get('set-cookie').split(';')[0];
+      const text = await res.text();
+      return { status: res.status, location: res.headers.get('location'), text };
+    };
+  }
+  function denied(res) {
+    assert.ok(res.status >= 400 && res.status < 500, 'Ожидался отказ, HTTP ' + res.status);
+  }
+  function json(res) {
+    assert.ok(res.status === 200 || res.status === 201, res.status + ' ' + res.text.slice(0, 250));
+    return JSON.parse(res.text);
+  }
+  async function login(phone, path) {
+    const request = session();
+    assert.equal((await request('/login', { phone, password })).location, path);
+    return request;
+  }
+  async function tokenOf(request, root) {
+    const page = await request(root + '/new');
+    assert.equal(page.status, 200);
+    return page.text.match(/(?:name="token"\s+value|data-token)="([^"]+)"/)[1];
+  }
+  const user = (phone, name, role = 'breeder') => one(
+    `INSERT INTO users (phone, name, role, password_hash, referral_code)
+     SELECT $1,$2,$3,password_hash,$4 FROM users WHERE is_admin LIMIT 1 RETURNING id,phone,name`,
+    [phone, name, role, randomUUID()]);
+  const assign = (subject, manager) => db.query(
+    "INSERT INTO analytics_actions(subject,manager,result,note) VALUES ($1,$2,'assigned','')", [subject, manager.id]);
+  const first = await user('+79000000011', 'Менеджер А', 'manager');
+  const second = await user('+79000000012', 'Менеджер Б', 'manager');
+  const buyer = await user('+79000000013', 'Покупатель Анна');
+  const other = await user('+79000000014', 'Покупатель Борис');
+  const archived = await one(`INSERT INTO archive_contacts(phone,display_name,disposition)
+    VALUES ('+79000000015','Покупатель Вера','customer') RETURNING id,phone`);
+  const subject = 'u' + buyer.id;
+  await assign(subject, first);
+  await assign('u' + other.id, second);
+  await assign('c' + archived.id, first);
+  const product = await one(`INSERT INTO products(brand,name,sku,pack,price,stock,store_stock)
+    VALUES ('KLATZ!', 'Корм с индейкой', '987654321', '1,5 кг', 512.29, 3, '{"Варшавка":3}')
+    RETURNING id,sku,price,stock`);
+  const admin = await login(adminPhone, '/admin'), customer = await login(buyer.phone, '/app');
+  const a = await login(first.phone, '/manager'), b = await login(second.phone, '/manager');
+  const token = await tokenOf(a, desk), tokenB = await tokenOf(b, desk), adminToken = await tokenOf(admin, adminDesk);
+  const clients = async (request, root, token, q) => json(await request(root + '/clients', { token, q })).items;
+  const line = { id: product.id, qty: 2, price: product.price };
+  const delivery = { method: 'courier', city: 'Москва', street: 'Тестовая 1', payment: 'cash', expected_delivery: '' };
+  const form = (changes = {}) => ({ token, key: randomUUID(), subject,
+    lines: JSON.stringify([line]), ...delivery, comment: '<script>desk()</script>', ...changes });
+  const create = changes => a(desk + '/new', form(changes));
+  const order = id => one('SELECT * FROM orders WHERE id=$1', [id]);
+  const status = (id, from, status, extra) => a(desk + '/' + id + '/status',
+    { token, from, status, note: 'Согласовано с клиентом', ...extra });
+  async function queue(request, query) {
+    const page = await request(desk + '?' + new URLSearchParams({ view: 'all', ...query }));
+    assert.equal(page.status, 200);
+    return [...page.text.matchAll(/href="\/manager\/orders\/(\d+)"/g)].map(m => Number(m[1]));
+  }
+
+  await t.test('Доступ, поиск закреплённых клиентов, архив и остатки товара', async () => {
+    for (const path of [desk, desk + '/new', desk + '/products?q=987654321', adminDesk]) {
+      assert.equal((await customer(path)).status, 403);
+    }
+    assert.equal((await a(adminDesk)).status, 403);
+    assert.equal((await a(desk)).status, 200);
+    assert.equal((await admin(adminDesk)).status, 200);
+    denied(await a(desk + '/clients', { token: tokenB, q: buyer.phone }));
+    const subjects = rows => rows.map(c => c.subject).sort();
+    assert.deepEqual(subjects(await clients(a, desk, token, 'Покупатель')), ['c' + archived.id, subject]);
+    assert.deepEqual(subjects(await clients(a, desk, token, buyer.phone)), [subject]);
+    assert.deepEqual(await clients(b, desk, tokenB, buyer.phone), []);
+    assert.deepEqual(subjects(await clients(admin, adminDesk, adminToken, other.phone)), ['u' + other.id]);
+    const [item] = json(await a(desk + '/products?q=' + product.sku)).items;
+    for (const field of ['id', 'sku', 'price', 'stock']) assert.equal(item[field], product[field]);
+    assert.equal(Object.values(item.store_stock).reduce((x, y) => x + y, 0), 3);
+  });
+
+  await t.test('Проверки на сервере до записи заказа', async () => {
+    denied(await create({ token: tokenB }));
+    denied(await create({ subject: 'u' + other.id, name: other.name, phone: other.phone }));
+    denied(await create({ subject: 'new', phone: '8 (900) 000-00-14', name: 'Борис', consent: 'yes' }));
+    denied(await create({ subject: 'new', phone: '+79000000016', name: 'Наталья', consent: '' }));
+    denied(await create({ street: '' }));
+    for (const lines of [[], [{ ...line, price: 1 }], [{ ...line, qty: 4 }], [line, line],
+      [{ ...line, qty: 0 }], [{ ...line, qty: 1.5 }]]) {
+      const res = await create({ lines: JSON.stringify(lines) });
+      denied(res);
+      assert.ok(JSON.parse(res.text).error);
+    }
+    assert.equal((await one('SELECT count(*)::int n FROM orders')).n, 0);
+  });
+
+  await t.test('Повторная отправка, сумма с копейками, доступ к карточке и начисление один раз', async () => {
+    const body = form();
+    const results = await Promise.all([a(desk + '/new', body), a(desk + '/new', body)]);
+    const { url } = json(results[0]);
+    assert.equal(json(results[1]).url, url);
+    const { id } = await one('SELECT id FROM orders');
+    assert.equal(url, desk + '/' + id);
+    assert.equal((await one('SELECT count(*)::int n FROM orders')).n, 1);
+    const o = await order(id);
+    assert.equal(o.user_id, buyer.id);
+    assert.equal(o.created_by, first.id);
+    assert.equal(o.total, 1024.58);
+    assert.equal(o.status, 'new');
+    assert.equal(o.points_used, 0);
+    assert.equal(o.items[0].qty, 2);
+    assert.equal(o.items[0].product_id, product.id);
+    assert.equal(o.details.payment, 'cash');
+    assert.equal((await customer('/app/orders/' + id)).status, 200);
+    assert.equal((await admin(adminDesk + '/' + id)).status, 200);
+    const detail = await a(url);
+    assert.equal(detail.status, 200);
+    assert.doesNotMatch(detail.text, /<script>desk\(\)<\/script>/);
+    assert.ok((await a(desk)).text.includes(url));
+    assert.ok(!(await b(desk)).text.includes(url));
+    denied(await b(url));
+    denied(await b(url + '/status', { token: tokenB, from: 'new', status: 'cancelled' }));
+    denied(await status(id, 'new', 'confirmed', { token: '' }));
+    denied(await status(id, 'new', 'delivered'));
+    assert.equal((await status(id, 'new', 'confirmed')).status, 303);
+    assert.match((await a(url)).text, /Согласовано с клиентом/);
+    assert.doesNotMatch((await customer('/app/orders/' + id)).text, /Согласовано с клиентом/);
+    denied(await status(id, 'new', 'cancelled'));
+    assert.equal((await status(id, 'confirmed', 'shipped')).status, 303);
+    denied(await status(id, 'shipped', 'cancelled'));
+    assert.equal((await status(id, 'shipped', 'delivered')).status, 303);
+    denied(await status(id, 'shipped', 'delivered'));
+    assert.equal((await order(id)).status, 'delivered');
+    assert.deepEqual((await db.query("SELECT amount FROM points WHERE user_id=$1 AND reason='order'", [buyer.id])).rows,
+      [{ amount: 51 }]);
+  });
+
+  await t.test('Новый клиент без регистрации, СМС и подтверждения номера', async () => {
+    const phone = '+79000000016';
+    const { url } = json(await create({ subject: 'new', name: 'Наталья', phone, consent: 'yes' }));
+    const o = await order(Number(url.split('/').pop()));
+    assert.equal(o.details.phone.replace(/\D/g, ''), phone.slice(1));
+    assert.deepEqual(await one('SELECT phone,desk_guest FROM users WHERE id=$1', [o.user_id]),
+      { phone: phone.slice(1), desk_guest: true });
+    assert.equal((await session()('/login', { phone, password })).location, '/login');
+    assert.ok((await clients(a, desk, token, phone)).some(c => c.subject === 'u' + o.user_id));
+    assert.deepEqual(await clients(b, desk, tokenB, phone), []);
+    assert.equal((await a(url)).status, 200);
+    denied(await b(url));
+    assert.equal((await db.query('SELECT 1 FROM users WHERE phone=$1', [phone])).rowCount, 0);
+    for (const table of ['verified_phones', 'phone_challenges']) {
+      assert.equal((await db.query('SELECT 1 FROM ' + table)).rowCount, 0, table);
+    }
+    denied(await status(o.id, 'new', 'cancelled', { note: ' ' }));
+    assert.equal((await status(o.id, 'new', 'cancelled')).status, 303);
+    assert.equal((await order(o.id)).status, 'cancelled');
+  });
+
+  await t.test('Передача клиента закрывает старую форму и передаёт заказ сайта с возвратом баллов', async () => {
+    await db.query("INSERT INTO points(user_id,reason,amount) VALUES ($1,'manual',500)", [buyer.id]);
+    await customer('/app/cart', { product_id: product.id, qty: 1 });
+    const checkout = await customer('/app/order', { ...delivery, use_points: 1, points: 100 });
+    const id = Number(checkout.location.match(/orders\/(\d+)/)[1]);
+    assert.equal((await order(id)).points_used, 100);
+    const url = desk + '/' + id;
+    assert.equal((await a(url)).status, 200);
+    const stale = form();
+    await assign(subject, second);
+    denied(await a(url));
+    denied(await a(desk + '/new', stale));
+    denied(await status(id, 'new', 'cancelled'));
+    assert.deepEqual(await clients(a, desk, token, buyer.phone), []);
+    assert.equal((await b(url)).status, 200);
+    assert.deepEqual(await queue(b, { q: buyer.phone, source: 'site' }), [id]);
+    const previous = await one('SELECT id FROM orders WHERE user_id=$1 AND created_by=$2', [buyer.id, first.id]);
+    assert.deepEqual(await queue(b, { q: buyer.phone, source: 'manager' }), [previous.id]);
+    assert.deepEqual(await queue(a, { q: buyer.phone }), []);
+    const update = (from, status) => b(url + '/status', { token: tokenB, from, status, note: 'Позвонили' });
+    assert.equal((await update('new', 'confirmed')).status, 303);
+    assert.equal((await update('confirmed', 'cancelled')).status, 303);
+    denied(await update('confirmed', 'cancelled'));
+    assert.equal((await order(id)).status, 'cancelled');
+    assert.deepEqual((await db.query("SELECT amount FROM points WHERE user_id=$1 AND reason='refund'", [buyer.id])).rows,
+      [{ amount: 100 }]);
+  });
+
+  await t.test('Архивный контакт, повторный заказ, история, фильтры очереди и отзыв доступа', async () => {
+    const key = 'c' + archived.id;
+    const newPage = desk + '/new?subject=' + key;
+    const historyPage = desk + '?view=all&subject=' + key;
+    assert.match((await a(newPage)).text, /Покупатель Вера/);
+    denied(await b(newPage));
+    denied(await b(desk + '/new', form({ token: tokenB, subject: key })));
+    const body = form({ subject: key });
+    const firstUrl = json(await a(desk + '/new', body)).url;
+    assert.equal(json(await a(desk + '/new', body)).url, firstUrl);
+    const nextUrl = json(await create({ subject: key })).url;
+    const id = Number(firstUrl.split('/').pop()), next = Number(nextUrl.split('/').pop());
+    assert.notEqual(id, next);
+    const guest = (await order(id)).user_id;
+    assert.equal((await order(next)).user_id, guest);
+    assert.deepEqual((await db.query('SELECT id,desk_guest FROM users WHERE desk_contact_id=$1', [archived.id])).rows,
+      [{ id: guest, desk_guest: true }]);
+    assert.deepEqual((await clients(a, desk, token, archived.phone)).map(c => c.subject), [key]);
+    denied(await create({ subject: 'u' + guest }));
+    denied(await create({ subject: 'new', name: 'Вера', phone: archived.phone, consent: 'yes' }));
+
+    denied(await status(id, 'new', 'new', { fee: '-1' }));
+    assert.equal((await status(id, 'new', 'new', { note: 'Перезвонить <вечером>', fee: '250,50' })).status, 303);
+    assert.equal((await order(id)).details.delivery_price, 250.5);
+    denied(await status(id, 'new', 'new', { fee: '300' }));
+    assert.equal((await status(id, 'new', 'confirmed')).status, 303);
+    const detail = await a(firstUrl);
+    assert.match(detail.text, /Новый → Подтверждён/);
+    assert.match(detail.text, /Перезвонить &lt;вечером&gt;/);
+    assert.match(detail.text, /Заказ создан/);
+    assert.match(detail.text, /Менеджер А/);
+    assert.doesNotMatch((await a(nextUrl)).text, /Перезвонить/);
+    const both = [next, id];
+    assert.deepEqual(await queue(a, { subject: key }), both);
+    assert.deepEqual(await queue(a, { q: '№ ' + next }), [next]);
+    assert.deepEqual(await queue(a, { source: 'manager', q: '8 (900) 000-00-15' }), both);
+    assert.deepEqual(await queue(a, { source: 'site', q: 'Вера' }), []);
+    assert.deepEqual(await queue(a, { q: 'Вера', view: 'confirmed' }), [id]);
+    assert.deepEqual(await queue(a, { q: 'Вера', view: 'new' }), [next]);
+    assert.deepEqual(await queue(b, { q: archived.phone }), []);
+    denied(await b(historyPage));
+
+    const contact = '/admin/breeders/contact/' + archived.id;
+    const archiveToken = (await admin(contact)).text.match(/name="token" value="([^"]+)"/)[1];
+    const exclude = await admin(contact, { token: archiveToken, revision: '0', status: 'service', name: 'Покупатель Вера' });
+    assert.equal(exclude.location, contact);
+    assert.deepEqual(await clients(a, desk, token, archived.phone), []);
+    assert.deepEqual(await queue(a, { q: archived.phone }), []);
+    for (const path of [historyPage, newPage, firstUrl, nextUrl]) denied(await a(path));
+    denied(await a(desk + '/new', body));
+    denied(await create({ subject: key }));
+    denied(await status(id, 'confirmed', 'shipped'));
+    assert.equal((await order(id)).status, 'confirmed');
+    assert.equal((await admin(adminDesk + '/' + id)).status, 200);
+    assert.equal((await one('SELECT count(*)::int n FROM orders WHERE user_id=$1', [guest])).n, 2);
+  });
+
+  await t.test('Контакт без имени в архиве получает имя для заказа, архив остаётся без изменений', async () => {
+    const c = await one("INSERT INTO archive_contacts(phone) VALUES ('+79000000018') RETURNING id");
+    const key = 'c' + c.id;
+    await assign(key, first);
+    denied(await create({ subject: key }));
+    const { url } = json(await create({ subject: key, name: 'Клиент без подписи' }));
+    assert.match((await a(url)).text, /Клиент без подписи/);
+    assert.equal((await one('SELECT display_name FROM archive_contacts WHERE id=$1', [c.id])).display_name, '');
+    assert.equal((await clients(a, desk, token, '+79000000018'))[0].name, 'Клиент без подписи');
+  });
+
+  await t.test('Администратор оформляет заказ, при незавершённом обмене 1С нельзя отменить или отгрузить его локально', async () => {
+    const body = form({ token: adminToken, subject: 'u' + other.id });
+    const { url } = json(await admin(adminDesk + '/new', body));
+    const id = Number(url.split('/').pop());
+    const update = (from, status) => admin(url + '/status', { token: adminToken, from, status, note: 'Договорились' });
+    assert.equal(url, adminDesk + '/' + id);
+    assert.equal((await update('new', 'confirmed')).status, 303);
+    await db.query("INSERT INTO ut_orders(order_id,state,job) VALUES ($1,'working','{}')", [id]);
+    denied(await update('confirmed', 'shipped'));
+    denied(await update('confirmed', 'cancelled'));
+    assert.equal((await order(id)).status, 'confirmed');
+    assert.equal((await one('SELECT state FROM ut_orders WHERE order_id=$1', [id])).state, 'working');
+  });
+
+  await t.test('Повтор заказа сайта привязан к покупателю, цена берётся из действующего каталога', async () => {
+    const u = await user('+79000000021', 'Клиент сайта');
+    const substitute = await user('+79000000022', 'Другой клиент сайта');
+    const key = 'u' + u.id;
+    await assign(key, first);
+    await assign('u' + substitute.id, first);
+    const p = await one(`INSERT INTO products(brand,name,sku,pack,price,stock)
+      VALUES ('KLATZ!', 'Корм для повторного заказа', '88882222', '1 кг', 331, 8)
+      RETURNING id,sku,price`);
+    const web = await login(u.phone, '/app');
+    await web('/app/cart', { product_id: p.id, qty: 2 });
+    const checkout = await web('/app/order', delivery);
+    const id = Number(checkout.location.match(/orders\/(\d+)/)[1]);
+    const original = await order(id);
+    await db.query('UPDATE products SET price=357.55 WHERE id=$1', [p.id]);
+    const path = desk + '/new?repeat=' + id;
+    const page = await a(path);
+    assert.equal(page.status, 200);
+    assert.match(page.text, /Клиент сайта/);
+    assert.match(page.text, /357[.,]55/);
+    denied(await b(path));
+    const lines = price => JSON.stringify([{ id: p.id, qty: 2, price }]);
+    const repeat = { subject: key, repeat_id: String(id), lines: lines(357.55) };
+    denied(await b(desk + '/new', form({ ...repeat, token: tokenB })));
+    denied(await create({ ...repeat, subject: 'u' + substitute.id }));
+    denied(await create({ ...repeat, lines: lines(p.price) }));
+    const { url } = json(await create(repeat));
+    const copy = await order(Number(url.split('/').pop()));
+    assert.notEqual(copy.id, id);
+    assert.equal(copy.user_id, u.id);
+    assert.equal(copy.created_by, first.id);
+    assert.equal(copy.total, 715.10);
+    assert.equal(copy.status, 'new');
+    assert.deepEqual(await order(id), original);
+  });
+
+  await t.test('Повтор из 1С разрешён только для своего контакта с однозначным владельцем заказа', async () => {
+    const contact = (phone, name) => one(`INSERT INTO archive_contacts(phone,display_name,disposition)
+      VALUES ($1,$2,'customer') RETURNING id,phone`, [phone, name]);
+    const c = await contact('+79000000023', 'Владелец заказа');
+    const otherContact = await contact('+79000000024', 'Второй номер');
+    const key = 'c' + c.id, otherKey = 'c' + otherContact.id;
+    await assign(key, first);
+    await assign(otherKey, first);
+    const phones = [c.phone, otherContact.phone];
+    const group = await one('INSERT INTO archive_groups(phones) VALUES ($1) RETURNING id', [phones]);
+    const archive = (num, extra = {}, grouped = false) => one(`INSERT INTO archive_orders
+      (ref,num,ordered,posted,status,total,currency,phones,group_id,data)
+      VALUES ($1,$2,'2025-11-30',true,'Закрыт',800,'RUB',$3,$4,$5) RETURNING *`,
+      [randomUUID(), num, grouped ? phones : [c.phone], grouped ? group.id : null,
+        { lines: [{ qty: 2, pack: 2, price: 400, name: 'Корм с индейкой', sku: product.sku }], ...extra }]);
+    const original = await archive('УТ-112233', { note: 'Служебное из архива', address: 'Старый адрес получателя' });
+    const hidden = await archive('УТ-112234', { redacted: true });
+    const ambiguous = await archive('УТ-112235', {}, true);
+    const path = (o, subject = key) => desk + '/new?repeat=a' + o.id + '&subject=' + subject;
+    const repeat = (o, subject = key) => ({ subject, repeat_id: 'a' + o.id });
+    denied(await b(path(original)));
+    denied(await b(desk + '/new', form({ ...repeat(original), token: tokenB })));
+    denied(await a(path(original, otherKey)));
+    denied(await create(repeat(original, otherKey)));
+    for (const o of [hidden, ambiguous]) {
+      denied(await a(path(o)));
+      denied(await create(repeat(o)));
+    }
+    await db.query('UPDATE archive_groups SET roles=$1 WHERE id=$2',
+      [{ [c.phone]: 'primary', [otherContact.phone]: 'additional' }, group.id]);
+    assert.equal((await a(path(ambiguous))).status, 200);
+    denied(await a(path(ambiguous, otherKey)));
+    const page = await a(path(original));
+    assert.equal(page.status, 200);
+    assert.match(page.text, /Владелец заказа/);
+    assert.match(page.text, /512[.,]29/);
+    assert.doesNotMatch(page.text, /Служебное из архива|Старый адрес получателя/);
+    denied(await create({ ...repeat(original), lines: JSON.stringify([{ ...line, price: 400 }]) }));
+    const { url } = json(await create(repeat(original)));
+    const copy = await order(Number(url.split('/').pop()));
+    const guest = await one('SELECT desk_contact_id FROM users WHERE id=$1', [copy.user_id]);
+    assert.equal(guest.desk_contact_id, c.id);
+    assert.equal(copy.created_by, first.id);
+    assert.equal(copy.total, 1024.58);
+    assert.equal(copy.status, 'new');
+    assert.deepEqual(await one('SELECT * FROM archive_orders WHERE id=$1', [original.id]), original);
+  });
+});

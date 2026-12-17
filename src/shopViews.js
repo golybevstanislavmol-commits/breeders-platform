@@ -43,6 +43,8 @@ function photos(p) {
   </div>`;
 }
 
+const packLabel = v => v.pack || (v.sku ? 'Арт. ' + v.sku : '№ ' + v.id);
+
 function variantCard(p, cart, earn) {
   const vs = p.variants;
   return html`<article class="pcard has-vars ${p.in_stock === false ? 'out' : ''}">
@@ -50,7 +52,7 @@ function variantCard(p, cart, earn) {
     <div class="pcard-body">
       <a href="${productUrl(p)}" class="pcard-name">${title(p)}</a>
       <div class="vars" role="group" aria-label="Фасовка">${vs.map(v => html`<button type="button" class="var ${v.id === p.id ? 'on' : ''} ${v.in_stock === false ? 'out' : ''}"
-        data-vid="${v.id}" data-href="${productUrl(v)}" aria-pressed="${v.id === p.id ? 'true' : 'false'}">${v.pack || '—'}</button>`)}</div>
+        data-title="${title(v)}" data-vid="${v.id}" data-href="${productUrl(v)}" aria-pressed="${v.id === p.id ? 'true' : 'false'}">${packLabel(v)}</button>`)}</div>
       ${vs.map(v => html`<div class="var-pane" data-vid="${v.id}" ${v.id === p.id ? '' : raw('hidden')}>
         <template class="pack-photos">${photos(v)}</template>
         <div class="pcard-meta">${v.sku ? html`<span>Арт. ${v.sku}</span>` : ''}</div>
@@ -224,8 +226,8 @@ function productPage({ p, facets, related, cart, variants = [], earn }) {
       <h1 class="p-title">${title(p)}</h1>
       <div class="p-meta">${p.sku ? html`<span>Артикул ${p.sku}</span>` : ''}</div>
       ${variants.length > 1 ? html`<div class="p-vars"><span>Фасовка</span><div>${variants.map(v => v.id === p.id
-        ? html`<b class="var on" aria-current="true">${v.pack || '—'}<small>${rub(v.price)}</small></b>`
-        : html`<a class="var ${v.in_stock === false ? 'out' : ''}" href="${productUrl(v)}">${v.pack || '—'}<small>${rub(v.price)}</small></a>`)}</div></div>`
+        ? html`<b class="var on" aria-current="true">${packLabel(v)}<small>${rub(v.price)}</small></b>`
+        : html`<a class="var ${v.in_stock === false ? 'out' : ''}" href="${productUrl(v)}">${packLabel(v)}<small>${rub(v.price)}</small></a>`)}</div></div>`
       : p.pack ? html`<div class="p-pack"><span>Фасовка</span><b>${p.pack}</b></div>` : ''}
       <div class="p-buy">
         <div class="p-price">${rub(p.price)}</div>

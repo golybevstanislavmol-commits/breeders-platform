@@ -66,6 +66,14 @@ function parseFeed(xml) {
     let pack = null;
     const dash = full.lastIndexOf(' - ');
     if (dash > 0) { pack = full.slice(dash + 3).trim() || null; full = full.slice(0, dash).trim(); }
+    if (!pack) {
+      // В части предложений фасовка отделена запятой. Не разрезаем десятичную дробь.
+      const suffix = full.match(/,\s*(\d+(?:[.,]\d+)?\s*(?:кг|г|мл|л|шт\.?))$/i);
+      if (suffix && suffix.index > 0 && !/\d,\d/.test(full.slice(suffix.index-1,suffix.index+2))) {
+        pack = suffix[1];
+        full = full.slice(0, suffix.index).trim();
+      }
+    }
     let name = full;
     if (name.toLowerCase().startsWith(brand.toLowerCase() + ' ')) name = name.slice(brand.length + 1);
     // характеристики: одинаковые имена (например, «Размер») склеиваем

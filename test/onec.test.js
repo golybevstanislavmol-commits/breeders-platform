@@ -347,3 +347,15 @@ test('Частота закупок по дням и возврат после �
  assert.deepEqual(s.inactive.all,[2,2,2,1,1,0]);
  assert.equal(JSON.stringify(s).includes('"a"'),false);
 });
+
+test('Оборот по окнам 90 и 180 дней, фасовка и отмена',()=>{
+ const {weight,calculate}=require('../src/onec/value');
+ assert.equal(weight('1,5 кг'),1.5);
+ assert.equal(weight('100 г'),.1);
+ assert.equal(weight('8 л'),0);
+ const rows=[0,90,179].map((t,id)=>({d:new Date(t*86400000).toISOString().slice(0,10),owner:'x',ok:true,posted:true,id,status:id?'Закрыт':'КОбеспечению',total:300}));
+ const s=calculate(rows,new Map([['x',{a:[0,90,179],age:100,first:279}]]),new Map(rows.map(r=>[r.id,[{name:'KLATZ! 1,5 кг',qty:2,amount:300},{qty:3,cancelled:true}]])),new Map());
+ assert.equal(s.stats.half,900);
+ assert.equal(s.stats.total,600);
+ assert.deepEqual(s.monthly,[['KLATZ',1,200,2,200,2]]);
+});

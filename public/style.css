@@ -1323,3 +1323,28 @@ button.link.danger { color:var(--warn); font-weight:600; }
 .tile-photos .photo-next{bottom:9px;right:9px;background:#203748e8;color:white;border:1px solid white;padding:9px 13px;font-size:14px;box-shadow:0 1px 5px #132f4426}
 .pcard .var{min-height:36px;overflow-wrap:anywhere;border-color:#aabfca}
 .pcard .var.on{border-color:var(--ink)}
+
+/* Мобильная витрина */
+.tile-thumbs,.tile-cost small{display:none}
+@media(max-width:600px){
+  .large-photos .tile-photos{display:flex;align-items:center;padding:12px 12px 0;gap:10px}
+  .large-photos .photo-strip{flex:1;min-width:0}
+  .large-photos .photo-strip .pcard-img{height:clamp(240px,76vw,350px);aspect-ratio:auto;max-height:none}
+  .large-photos .photo-next{display:none}
+  .large-photos .tile-thumbs{position:relative;display:flex;flex-direction:column;gap:7px;flex:0 0 52px;max-height:clamp(240px,76vw,350px);overflow-y:auto;scrollbar-width:thin}
+  .tile-thumbs button{flex:none;padding:3px;height:60px;background:white;border:1px solid var(--line);border-radius:11px;cursor:pointer}
+  .tile-thumbs button[aria-pressed=true]{border:2px solid var(--blue);padding:2px}
+  .tile-thumbs img{width:100%;height:100%;object-fit:contain;display:block}
+  .large-photos .pcard .pcard-body{padding:14px 18px 18px;gap:10px}
+  .large-photos .pcard-name{display:block;overflow:visible;overflow-wrap:anywhere;font-size:17px;font-weight:650;letter-spacing:-.3px;line-height:1.32}
+  .large-photos .tile-brand{display:block;color:var(--blue);font-size:12px;letter-spacing:1px;font-weight:800;text-transform:uppercase;margin-bottom:6px}
+  .large-photos .pcard-meta{align-items:center}
+  .large-photos .pcard-meta .pack,.large-photos .var{border-radius:24px;padding:8px 15px;font-size:14px}
+  .large-photos .pcard-meta .pack{background:var(--ink);color:white}
+  .large-photos .var-pane{gap:9px}
+  .large-photos .pcard-buy{flex-wrap:wrap}
+  .large-photos .tile-cost .price{font-size:clamp(19px,5.7vw,24px)}
+  .large-photos .tile-cost small{display:block;color:var(--muted);font-size:12px;margin-top:3px}
+  .large-photos .pcard-buy .buy{flex:1;max-width:49%;min-width:119px}
+  .large-photos .pcard-buy .btn-add,.large-photos .pcard-buy .stepper{height:48px;border-radius:16px}
+}

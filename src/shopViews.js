@@ -2,7 +2,7 @@ const {storeStock}=require("./cities");
 // Магазин внутри клуба: каталог с поиском и фильтрами, карточка товара, корзина, история заказов.
 const { html, raw, rub, pts } = require('./html');
 const { RULES, fmtPct } = require('./points');
-const { PETS, CATEGORIES, SORTS, FILTERS, FILTER_KEYS, filterConfig, orderValues, fmtWeight } = require('./catalog');
+const { PETS, CATEGORIES, SORTS, FILTERS, FILTER_KEYS, filterConfig, orderValues, fmtWeight, packSize } = require('./catalog');
 const { ICON, plural } = require('./views');
 
 const title = (p) => `${p.brand} ${p.name}`;
@@ -39,25 +39,35 @@ function photos(p) {
       ${src ? html`<img src="${i ? src.replace(/\.970\.(jpe?g|png|webp)$/i,'.400.$1') : p.image || src}"
         ${/\.970\.(jpe?g|png|webp)$/i.test(src) ? html`srcset="${src.replace(/\.970\./i,'.400.')} 400w, ${src} 970w" sizes="auto, (max-width:600px) 90vw, 260px"` : ''}
         alt="${title(p)}" loading="lazy" decoding="async" draggable="false">` : NO_IMG}</a>`)}</div>
+    ${multi ? html`<div class="tile-thumbs" role="group" aria-label="Фотографии товара">
+      ${sources.map((src,i)=>html`<button type="button" aria-label="Показать фото ${i+1}" aria-pressed="${i===0?'true':'false'}">
+        <img loading="lazy" decoding="async" alt="" src="${src.replace(/\.970\.(jpe?g|png|webp)$/i,'.400.$1')}"></button>`)}
+    </div>` : ''}
     ${multi ? html`<button type="button" class="photo-next" aria-label="Следующее фото"><span>1</span> / ${sources.length} ›</button>` : ''}
   </div>`;
 }
 
 const packLabel = v => v.pack || (v.sku ? 'Арт. ' + v.sku : '№ ' + v.id);
 
+function tilePrice(p) {
+  const grams = /^\d+(?:[.,]\d+)?\s*(?:кг|г)$/i.test(p.pack) ? packSize(p.pack) : 0;
+  return html`<div class="tile-cost"><b class="price">${rub(p.price)}</b>${grams > 0
+    ? html`<small>${rub(Math.round(p.price * 100000 / grams) / 100)}/кг</small>` : ''}</div>`;
+}
+
 function variantCard(p, cart, earn) {
   const vs = p.variants;
   return html`<article class="pcard has-vars ${p.in_stock === false ? 'out' : ''}">
     ${photos(p)}
     <div class="pcard-body">
-      <a href="${productUrl(p)}" class="pcard-name">${title(p)}</a>
+      <a href="${productUrl(p)}" class="pcard-name"><span class="tile-brand">${p.brand}</span> <span class="tile-name">${p.name}</span></a>
       <div class="vars" role="group" aria-label="Фасовка">${vs.map(v => html`<button type="button" class="var ${v.id === p.id ? 'on' : ''} ${v.in_stock === false ? 'out' : ''}"
-        data-title="${title(v)}" data-vid="${v.id}" data-href="${productUrl(v)}" aria-pressed="${v.id === p.id ? 'true' : 'false'}">${packLabel(v)}</button>`)}</div>
+        data-brand="${v.brand}" data-name="${v.name}" data-vid="${v.id}" data-href="${productUrl(v)}" aria-pressed="${v.id === p.id ? 'true' : 'false'}">${packLabel(v)}</button>`)}</div>
       ${vs.map(v => html`<div class="var-pane" data-vid="${v.id}" ${v.id === p.id ? '' : raw('hidden')}>
         <template class="pack-photos">${photos(v)}</template>
         <div class="pcard-meta">${v.sku ? html`<span>Арт. ${v.sku}</span>` : ''}</div>
         ${v.in_stock === false ? '' : earnLine(v.price, earn)}
-        <div class="pcard-buy ${v.in_stock === false ? 'out' : ''}"><b class="price">${rub(v.price)}</b>${buy(v, cart.get(v.id) || 0)}</div></div>`)}
+        <div class="pcard-buy ${v.in_stock === false ? 'out' : ''}">${tilePrice(v)}${buy(v, cart.get(v.id) || 0)}</div></div>`)}
     </div>
   </article>`;
 }
@@ -67,10 +77,10 @@ function card(p, cart, earn) {
   return html`<article class="pcard ${p.in_stock === false ? 'out' : ''}">
     ${photos(p)}
     <div class="pcard-body">
-      <a href="${productUrl(p)}" class="pcard-name">${title(p)}</a>
+      <a href="${productUrl(p)}" class="pcard-name"><span class="tile-brand">${p.brand}</span> <span class="tile-name">${p.name}</span></a>
       <div class="pcard-meta">${p.pack ? html`<span class="pack">${p.pack}</span>` : ''}${p.sku ? html`<span>Арт. ${p.sku}</span>` : ''}</div>
       ${p.in_stock === false ? '' : earnLine(p.price, earn)}
-      <div class="pcard-buy"><b class="price">${rub(p.price)}</b>${buy(p, cart.get(p.id) || 0)}</div>
+      <div class="pcard-buy">${tilePrice(p)}${buy(p, cart.get(p.id) || 0)}</div>
     </div>
   </article>`;
 }
@@ -175,7 +185,7 @@ function shopPage({ list, total = list.length, more = null, facets, f, cart, ear
           <select name="sort" form="ff">${Object.entries(SORTS).filter(([k]) => k !== 'relevance' || f.q).map(([k, v]) => html`<option value="${k}" ${f.sort === k ? 'selected' : ''}>${v}</option>`)}</select>
         </label>
       </div>
-      ${list.length ? html`<button class="photo-size" type="button" aria-pressed="false" hidden>Крупные фото</button><div class="pgrid" id="pgrid">${cardsHtml(list, cart, earn)}</div>${more ? moreButton(more) : ''}` : html`
+      ${list.length ? html`<button class="photo-size" type="button" aria-pressed="false" hidden>Крупные фото</button><div class="pgrid large-photos" id="pgrid">${cardsHtml(list, cart, earn)}</div>${more ? moreButton(more) : ''}` : html`
       <div class="empty"><b>Ничего не нашлось</b><p>Попробуйте другой запрос или уберите часть фильтров.</p><a href="/app/shop" class="btn-cta-s">Показать все товары</a></div>`}
     </section>
   </div>`;

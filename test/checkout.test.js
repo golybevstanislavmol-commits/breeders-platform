@@ -51,6 +51,9 @@ test('Оформление на изолированной базе PostgreSQL',
   await t.test('Диагностика 1С доступна только администратору и не принимает адрес из формы', async () => {
     assert.equal((await guest('/admin/onec')).status, 403);
     assert.equal((await buyer('/admin/onec/check', {})).status, 403);
+    assert.equal((await guest('/admin/onec/products', {})).status, 403);
+    assert.equal((await buyer('/admin/onec/products', {})).status, 403);
+    assert.equal((await manager('/admin/onec/products', {})).status, 200);
     const res = await manager('/admin/onec/check', { ONEC_ODATA_URL: 'https://example.invalid/' });
     assert.equal(res.status, 200);
     assert.match(res.html, /ONEC_ODATA_URL/);

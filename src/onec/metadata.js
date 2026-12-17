@@ -71,4 +71,4 @@ async function inspect(env = process.env, request = fetch) {
   }
 }
 
-module.exports = { inspect, describe };
+module.exports = { inspect, describe, configuration };

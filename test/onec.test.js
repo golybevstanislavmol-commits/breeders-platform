@@ -79,3 +79,55 @@ test('Проверка из рабочего потока учитывает з�
     }
   }
 });
+
+const { preview, diagnostics } = require('../src/onec/products');
+const schema = async () => ({ ok: true, objects: [{ name: 'Catalog_Номенклатура', fields: [
+  'Description', 'Ref_Key', 'Артикул', 'Code', 'IsFolder', 'ЕдиницаИзмерения_Key', 'Комментарий',
+], fieldTypes: {} }] });
+const db = { query: async sql => {
+  assert.match(sql, /^SELECT sku, external_id FROM products WHERE active$/);
+  return { rows: [{ sku: '001', external_id: 'p' }, { sku: '002' }, { sku: '002' }] };
+} };
+test('Просмотр товаров читает только номенклатуру и не принимает повторы за уникальные совпадения', async () => {
+  const request = async (url, opts) => {
+    assert.equal(decodeURIComponent(url.pathname), '/ut/odata/standard.odata/Catalog_Номенклатура');
+    assert.equal(url.searchParams.get('$top'), '100');
+    assert.equal(url.searchParams.get('$filter'), 'DeletionMark eq false and IsFolder eq false');
+    assert.doesNotMatch(url.searchParams.get('$select'), /Комментарий/);
+    assert.equal(opts.redirect, 'manual');
+    assert.equal(opts.method, 'GET');
+    return Response.json({ value: [
+      { Ref_Key: 'p', Артикул: '001', Description: 'А', Code: '01', Комментарий: 'secret', ЕдиницаИзмерения_Key: 'u' },
+      { Ref_Key: 'q', Артикул: '001', Description: 'Б', Code: '002', ЕдиницаИзмерения_Key: 'u' },
+      { Ref_Key: 'r', IsFolder: true }, { Ref_Key: 's', DeletionMark: true },
+      { Ref_Key: 't', Артикул: '002', Code: '001', ЕдиницаИзмерения_Key: '00000000-0000-0000-0000-000000000000' },
+    ] });
+  };
+  const report = await preview(db, schema, request, env);
+  assert.equal(report.items.length, 3);
+  assert.equal(report.units, 1);
+  assert.equal(report.coverage.ЕдиницаИзмерения_Key, 2);
+  assert.equal(report.matches[0].ambiguous, 2);
+  assert.equal(report.matches[1].unique, 1);
+  assert.equal(report.matches[2].unique, 1);
+  assert.doesNotMatch(JSON.stringify(report), /secret/);
+  assert.equal(diagnostics(report, false).length, 1);
+  assert.equal(diagnostics({ ...report, items: [...report.items, ...report.items] }, true).length, 6);
+  assert.deepEqual(diagnostics(report, true)[1], { name: 'А', sku: '001', code: '01' });
+});
+test('Ошибка авторизации не передаёт тело ответа или секреты и не вызывает повторов', async () => {
+  let calls = 0;
+  const report = await preview(db, schema, async () => { calls++; return new Response('sensitive', { status: 401 }); }, env);
+  assert.deepEqual(report, { error: 'HTTP 401' });
+  assert.equal(calls, 1);
+});
+test('Повтор с базовыми полями допускается только при HTTP 400', async () => {
+  let calls = 0;
+  const report = await preview(db, schema, async url => {
+    if (++calls === 1) return new Response('bad field', { status: 400 });
+    assert.equal(url.searchParams.get('$filter'), 'DeletionMark eq false');
+    return Response.json({ value: [] });
+  }, env);
+  assert.equal(calls, 2);
+  assert.deepEqual(report.items, []);
+});

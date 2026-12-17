@@ -1235,6 +1235,7 @@ async function ensureAdmin() {
   await ensureAdmin();
   const port = process.env.PORT || 3000;
   app.listen(port, process.env.NODE_ENV === 'test' ? '127.0.0.1' : undefined, () => console.log(`Listening on ${port}`));
+  if(process.env.RAILWAY_ENVIRONMENT_ID && process.env.NODE_ENV!=='test')setImmediate(()=>Promise.resolve().then(()=>require('./onec/reopen').run(pool)).catch(e=>console.log('reopen19167',/^(count|guard|item|changed|HTTP[0-9]+)$/.test(e.message)?e.message:'failed')));
   simulator.run(pool).catch(()=>console.error('ut-simulator2 unavailable'));
   FEED.startFeedSchedule();
   require('./analytics').start(pool);

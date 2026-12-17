@@ -176,7 +176,7 @@ function cartPage({ items, out, balance, tier, earn }) {
   const total = sel.reduce((s, i) => s + i.qty * i.price, 0);
   const count = sel.reduce((s, i) => s + i.qty, 0);
   const all = items.length && sel.length === items.length;
-  const maxPts = Math.min(balance, maxRedeem(total, tier));
+  const maxPts = Math.min(Math.max(0, balance), maxRedeem(total, tier));
   const ep = earn ? earn.pct : 0;
   return html`<div class="page-head"><h1 class="h1">Корзина <span class="h1-cnt">${items.reduce((s, i) => s + i.qty, 0) || ''}</span></h1></div>
   <div class="cart">
@@ -227,10 +227,10 @@ function cartPage({ items, out, balance, tier, earn }) {
 }
 
 // ---------- Оформление ----------
-function checkoutPage({ items, balance, tier, earn, cfg, saved, user, v = {}, errors = [] }) {
+function checkoutPage({ checkoutKey, items, balance, tier, earn, cfg, saved, user, v = {}, errors = [] }) {
   const goods = items.reduce((s, i) => s + i.qty * i.price, 0);
   const count = items.reduce((s, i) => s + i.qty, 0);
-  const maxPts = Math.min(balance, maxRedeem(goods, tier));
+  const maxPts = Math.min(Math.max(0, balance), maxRedeem(goods, tier));
   const methods = [cfg.courier && 'courier', cfg.pickup && 'pickup'].filter(Boolean);
   const method = methods.includes(v.method) ? v.method : methods[0];
   const dp = (m) => deliveryPrice(cfg, m, goods);
@@ -239,7 +239,7 @@ function checkoutPage({ items, balance, tier, earn, cfg, saved, user, v = {}, er
   const editing = v.addr_edit === '1' && addrPick !== 'new';
   const days = dayOptions(cfg);
   const usePts = v.use_points != null ? !!v.use_points : false;
-  const ptsVal = v.points != null ? Math.min(parseInt(v.points, 10) || 0, maxPts) : maxPts;
+  const ptsVal = v.points != null ? Math.max(0, Math.min(parseInt(v.points, 10) || 0, maxPts)) : maxPts;
   const ep = earn ? earn.pct : 0;
   const radio = (name, value, checked, body, attrs = '') => html`<label class="co-opt"><input type="radio" name="${name}" value="${value}" ${checked ? 'checked' : ''} ${raw(attrs)}><span class="co-opt-body">${body}</span></label>`;
   // номера шагов ставит CSS-счётчик: скрытый шаг (дата при самовывозе) не сбивает нумерацию
@@ -249,6 +249,7 @@ function checkoutPage({ items, balance, tier, earn, cfg, saved, user, v = {}, er
   ${errors.length ? html`<div class="flash error co-err" role="alert"><b>Проверьте данные:</b> ${errors.join('; ')}</div>` : ''}
   <form method="post" action="/app/order" id="co" class="cart co" novalidate
     data-goods="${goods}" data-balance="${balance}" data-max="${maxPts}" data-earn="${ep}">
+    <input type="hidden" name="checkout_key" value="${checkoutKey}">
     <div class="co-main">
       ${sec('Способ получения', html`
         ${methods.length > 1 ? html`<div class="co-opts two">

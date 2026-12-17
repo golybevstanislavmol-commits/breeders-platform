@@ -1,0 +1,108 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { startLocal } = require('../scripts/local-test');
+
+test('Оформление на изолированной базе PostgreSQL', async t => {
+  const { base, db, adminPhone, password, close } = await startLocal();
+  t.after(close);
+  function session() {
+    let cookie = '';
+    return async (url, data) => {
+      const res = await fetch(base + url, {
+        redirect: 'manual', headers: { cookie },
+        method: data ? 'POST' : 'GET', body: data && new URLSearchParams(data),
+      });
+      if (res.headers.has('set-cookie')) cookie = res.headers.get('set-cookie').split(';')[0];
+      return { status: res.status, location: res.headers.get('location'), html: await res.text() };
+    };
+  }
+  const guest = session(), buyer = session(), manager = session(), other = session();
+  const register = phone => ({ name: 'Тест', phone, password, consent: '1' });
+  assert.equal((await buyer('/register', register('70000000001'))).location, '/app');
+  assert.equal((await other('/register', register('70000000002'))).location, '/app');
+  assert.equal((await manager('/login', { phone: adminPhone, password })).location, '/admin');
+  const one = async sql => (await db.query(sql)).rows[0];
+  const { id } = await one("SELECT id FROM users WHERE phone='+70000000001'");
+  const product = await one('SELECT id FROM products WHERE active AND in_stock ORDER BY id LIMIT 1');
+  await db.query('UPDATE products SET price=1000, stock=10 WHERE id=$1', [product.id]);
+  const add = () => buyer('/app/cart', { product_id: product.id, qty: 1 });
+  async function key() {
+    const page = await buyer('/app/checkout');
+    assert.equal(page.status, 200);
+    return page.html.match(/name="checkout_key" value="([^"]+)"/)[1];
+  }
+  const form = { method: 'courier', city: 'Москва', street: 'Тестовая 1' };
+  const submit = params => buyer('/app/order', { ...form, ...params });
+  const adjust = amount => manager('/admin/users/' + id + '/points', { amount, comment: 'Тест' });
+  const balance = async () => (await one('SELECT sum(amount)::int AS n FROM points WHERE user_id=' + id)).n;
+
+  await t.test('Гость, участник, администратор', async () => {
+    assert.equal((await guest('/app/orders')).location, '/login');
+    assert.equal((await guest('/app/order', form)).location, '/login');
+    assert.equal((await buyer('/admin')).status, 403);
+    for (const type of ['orders', 'points', 'users']) {
+      assert.equal((await buyer('/admin/export/' + type + '.csv')).status, 403);
+    }
+    assert.equal((await buyer('/admin/users/' + id + '/points', { amount: 10, comment: 'Тест' })).status, 403);
+    assert.equal((await manager('/admin')).location, '/admin/orders');
+    assert.equal((await manager('/admin/orders')).status, 200);
+  });
+
+  await t.test('Черновик питомника виден только владельцу', async () => {
+    assert.equal((await buyer('/app/site', { title: 'Питомник', slug: 'test-kennel' })).location, '/app/site');
+    assert.equal((await buyer('/k/test-kennel')).status, 200);
+    assert.equal((await guest('/k/test-kennel')).status, 404);
+    assert.equal((await other('/k/test-kennel')).status, 404);
+  });
+
+  await adjust(800);
+  await add();
+  const first = await key();
+  await t.test('Пять отправок одной формы, одно списание в пределах 50%', async () => {
+    const responses = await Promise.all(Array.from({ length: 5 }, () =>
+      submit({ checkout_key: first, use_points: 1, points: 700 })));
+    for (const r of responses) assert.equal(r.location, '/app/orders/1?new=1');
+    assert.deepEqual((await db.query('SELECT total, points_used FROM orders')).rows, [{ total: 1000, points_used: 500 }]);
+    assert.equal(await balance(), 300);
+    assert.equal((await other('/app/orders/1')).status, 404);
+    assert.equal((await buyer('/app/orders/1')).status, 200);
+  });
+  await t.test('Повтор после пополнения корзины и два запроса на отмену', async () => {
+    await add();
+    assert.equal((await submit({ checkout_key: first })).location, '/app/orders/1?new=1');
+    assert.equal((await one('SELECT qty FROM cart_items')).qty, 1);
+    for (let i = 0; i < 2; i++) await manager('/admin/orders/1', { status: 'cancelled' });
+    assert.equal(await balance(), 800);
+  });
+  await t.test('Отрицательный баланс и две вкладки с разными ключами', async () => {
+    await adjust(-900);
+    const keys = [await key(), await key()];
+    assert.notEqual(keys[0], keys[1]);
+    const responses = await Promise.all(keys.map(checkout_key => submit({ checkout_key })));
+    assert.deepEqual(responses.map(r => r.location).sort(), ['/app/cart', '/app/orders/2?new=1']);
+    assert.deepEqual(await one('SELECT total, points_used FROM orders WHERE id=2'), { total: 1000, points_used: 0 });
+    assert.equal(await balance(), -100);
+  });
+  await t.test('Старая форма, исправление адреса и начисление при доставке', async () => {
+    await add();
+    assert.equal((await submit({ street: '' })).status, 200);
+    assert.equal((await submit({ use_points: 1, points: 100 })).location, '/app/orders/3?new=1');
+    assert.equal((await one('SELECT points_used FROM orders WHERE id=3')).points_used, 0);
+    for (let i = 0; i < 2; i++) await manager('/admin/orders/3', { status: 'delivered' });
+    assert.equal(await balance(), -50);
+  });
+
+  await t.test('Изменение остатка и сохранение неотмеченного товара', async () => {
+    const second = await one('SELECT id FROM products WHERE active AND in_stock ORDER BY id OFFSET 1 LIMIT 1');
+    await buyer('/app/cart', { product_id: second.id, qty: 1 });
+    await buyer('/app/cart/select', { product_id: second.id, on: 0 });
+    await buyer('/app/cart', { product_id: product.id, qty: 3 });
+    const checkout_key = await key();
+    await db.query('UPDATE products SET stock=1 WHERE id=$1', [product.id]);
+    assert.equal((await submit({ checkout_key })).location, '/app/cart');
+    assert.equal((await one('SELECT qty FROM cart_items WHERE selected')).qty, 1);
+    assert.equal((await submit({ checkout_key: await key() })).location, '/app/orders/4?new=1');
+    assert.deepEqual((await db.query('SELECT product_id, selected FROM cart_items')).rows,
+      [{ product_id: second.id, selected: false }]);
+  });
+});

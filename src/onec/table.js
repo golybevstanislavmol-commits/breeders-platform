@@ -1,3 +1,4 @@
+const warehouseLabel = require("../warehouseLabel");
 const { html, rub } = require('../html');
 const { keyCounts, text } = require('./products');
 
@@ -42,7 +43,7 @@ function table(report, audit, products, query) {
   if (![stock,reserve,prices,types,stores].every(Array.isArray))
     return html`${title}<p>Выгрузка неполная. Для сверки нужны оба регистра остатков, цены и справочники.</p>`;
   const current = audit.availability;
-  const warehouses = dictionary(stores, current?.rows || [...stock,...reserve], 'Склад_Key');
+  const warehouses = dictionary(stores, current?.rows || [...stock,...reserve], 'Склад_Key').map(([id,name]) => [id,warehouseLabel(name)]);
   const snapshotDay = current && new Date(current.at).toLocaleDateString('sv-SE',{timeZone:'Europe/Moscow'});
   const kinds = dictionary(types, prices, 'ВидЦены_Key');
   const codes = keyCounts(items.map(p => p.Артикул));

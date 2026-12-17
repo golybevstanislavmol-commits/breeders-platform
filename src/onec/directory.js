@@ -1,3 +1,4 @@
+const warehouseLabel = require("../warehouseLabel");
 const crypto=require('node:crypto');
 const {html}=require('../html');
 const base='/admin/breeders';
@@ -26,7 +27,7 @@ const groupStats=`WITH stats AS (
 ) `;
 function orderLink(o){
   return html`<a class="ar-entry" href="${base}/order/${o.id}"><span><strong>№ ${o.num}</strong> · ${date(o.day)}
-    <small>${o.warehouse} · ${o.status} ${!o.posted?'· Не проведён':''}</small>
+    <small>${warehouseLabel(o.warehouse)} · ${o.status} ${!o.posted?'· Не проведён':''}</small>
     <small>${o.phones.length?o.phones.map(phone).join(' · '):'Без телефона'}${o.guess?' · '+o.guess:''}</small></span>
     <span><b>${money(o.total,o.currency)}</b><small>Строк · ${o.lines}</small></span></a>`;
 }
@@ -160,7 +161,7 @@ async function order(pool,id){
   const d=o.data;
   return html`${back(o.phones.length?'orders':'missing')}<h1>Заказ № ${o.num}</h1>
     <section class="panel"><b>${date(o.day)} · ${o.status} · ${o.posted?'Проведён':'Не проведён'}</b>
-      <p>${o.warehouse} · <strong>${money(o.total,o.currency)}</strong></p>
+      <p>${warehouseLabel(o.warehouse)} · <strong>${money(o.total,o.currency)}</strong></p>
       ${d.redacted?html`<p>Часть данных удалена. Заказ скрыт от покупателей.</p>`:''}
       ${o.group_id?html`<p><a class="btn small" href="${base}/group/${o.group_id}">Группа № ${o.group_id} →</a></p>`:''}
       ${contacts.length?contacts.map(c=>html`<p><a href="${base}/contact/${c.id}">${phone(c.phone)}</a> · ${c.display_name||badge(c)}
@@ -169,7 +170,7 @@ async function order(pool,id){
     </section>
     <section class="panel"><h2>Товарные строки · ${d.lines.length}</h2>
       ${d.lines.map(l=>html`<div class="ar-entry"><span><strong>${l.name||l.ref}</strong>
-        <small>Артикул ${l.sku||'—'} · Код ${l.code||'—'} · ${l.warehouse}</small>
+        <small>Артикул ${l.sku||'—'} · Код ${l.code||'—'} · ${warehouseLabel(l.warehouse)}</small>
         <small>Количество ${l.qty} · Упаковок ${l.pack} · Цена ${money(l.price,o.currency)}</small>
         ${+l.manual||+l.auto?html`<small>Скидки · ручная ${money(l.manual||0,o.currency)}, автоматическая ${money(l.auto||0,o.currency)}</small>`:''}</span>
         <b>${l.cancelled?'Отменено':money(l.amount,o.currency)}</b></div>`)}

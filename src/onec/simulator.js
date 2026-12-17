@@ -1,3 +1,4 @@
+const warehouseLabel = require("../warehouseLabel");
 // Read model only. No queue, mutations, partner searches by personal data or document posting.
 const {orderFields}=require('./orderFields');
 const {html,rub}=require('../html');
@@ -141,7 +142,7 @@ function view(s,recent){
  <details><summary>Ссылки из 1С</summary>${['Ref_Key','Организация_Key','Валюта_Key','ВидЦен_Key'].map(k=>field(k,wouldBeId(a?.[k]),'Типовое соглашение · требует согласования'))}</details>`)}
  ${block('4. Получение',html`${field('Способ',METHODS[d.method],'Заказ сайта')}
  ${field('Получатель',[d.name,d.phone].filter(Boolean).join(' · '),d.for_other?'Другой человек · не плательщик по умолчанию':'Контакты из заказа')}
- ${field(d.method==='pickup'?'Пункт':'Адрес',d.point||d.address||o.address,d.method==='pickup'?'Выбранный пункт самовывоза':'Адрес из заказа')}
+ ${field(d.method==='pickup'?'Пункт':'Адрес',warehouseLabel(d.point)||d.address||o.address,d.method==='pickup'?'Выбранный пункт самовывоза':'Адрес из заказа')}
  ${d.method==='courier'?html`${field('Дата и интервал',[d.date,d.slot].filter(Boolean).join(' · '),'Пожелание клиента')}
  ${field('Инструкция',d.addr_note,'Комментарий к адресу')}${field('Точка и зона',null,'Требуется сопоставление в 1С')}`:''}`)}
  ${block('5. Заказ клиента',html`${field('Номер по данным клиента',external,live.duplicate===false?'Такой номер не найден в 1С':live.duplicate?'Уже есть в 1С':'Поиск не подтверждён')}

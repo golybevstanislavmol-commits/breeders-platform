@@ -1,3 +1,5 @@
+const warehouseLabel = require("../warehouseLabel");
+const displayLabels = labels => labels?.map((v,i)=>i===2?warehouseLabel(v):v).join(" · ");
 const {html,rub,dateTime}=require('../html');
 const {previous,automatic,tick,plan,confirm,cancel,locked,enqueue}=require('./queue');
 const {Stop,check}=require('./exchange');
@@ -15,7 +17,7 @@ function panel(o,row,suggestion,client){
  <p>Контрагент · ${client.party||'Нет подтверждённого идентификатора'}</p></details>`:''}`:''}
  <a href="/admin/onec/simulator?id=${o.id}">Сверить клиента и товары</a>
  ${row?html`<p><b>${states[row.state]}</b> · ${dateTime(row.updated_at)}</p>
- <p>${j.labels?.join(' · ')}</p><p>1С · ${j.number||j.doc?.НомерПоДаннымКлиента} · ${j.remote||'Ожидаем ответ'} ${j.posted?' · проведён':''}</p>
+ <p>${displayLabels(j.labels)}</p><p>1С · ${j.number||j.doc?.НомерПоДаннымКлиента} · ${j.remote||'Ожидаем ответ'} ${j.posted?' · проведён':''}</p>
  ${j.balances?.map((b,i)=>html`<p>${j.names[i]} · резерв ${b.reserved} · к отгрузке ${b.shipping} · свободно ${b.free}</p>`)}
  <p class="minus">${row.error}</p>`:''}
  ${!enabled()?html`<p>Запись отключена. Для запуска нужен ONEC_ORDER_EXCHANGE=1 на сервере.</p>`:''}
@@ -65,7 +67,7 @@ function register({app,pool,admin,wrap,flash,inTx,render}){
   const p=await plan(pool,id,req.body);
   req.session.utPlan={...p,actor:req.user.id};
   await render(req,res,html`<section class="panel"><h2>Проверка заказа №${id}</h2>
-  <p>Партнёр, плательщик и склад · ${p.labels.join(' · ')}</p><p>${p.doc.Комментарий}</p>
+  <p>Партнёр, плательщик и склад · ${displayLabels(p.labels)}</p><p>${p.doc.Комментарий}</p>
   ${p.doc.Товары.map((t,i)=>html`<p>${p.names[i]} · ${t.Количество} × ${rub(t.Цена)} = ${rub(t.Сумма)} · НДС ${rub(t.СуммаНДС)}</p>`)}
   <b>Итого ${rub(p.doc.СуммаДокумента)}</b><p>Самовывоз · ${p.doc.ФормаОплаты} оплата при получении. Проведение резервирует товары.</p>
   ${enabled()?html`<form action="${base}/${id}/confirm" method="post"><input type="hidden" name="token" value="${p.token}">

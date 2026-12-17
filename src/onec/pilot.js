@@ -105,10 +105,10 @@ async function post(set,body){
  return r.Ref_Key||r.d?.Ref_Key;
 }
 async function run(db){
- if(!process.env.UT_PILOT_INPUT)return;
- const {phone,name}=JSON.parse(process.env.UT_PILOT_INPUT);
+ if(process.env.UT_PILOT_INPUT!=='retry5')return;
+ const {rows:[{phone,name}={}]}=await db.query("SELECT phone,name FROM users WHERE id=135 AND source='ut-pilot' AND NOT is_admin");
  if(!/^\+7\d{10}$/.test(phone)||!/^\p{L}+ \p{L}+$/u.test(name))return;
- if(!(await db.query("INSERT INTO settings(key,value) VALUES ('ut_pilot_scan_3','started') ON CONFLICT DO NOTHING")).rowCount)return;
+ if(!(await db.query("INSERT INTO settings(key,value) VALUES ('ut_pilot_scan_5','started') ON CONFLICT DO NOTHING")).rowCount)return;
  try{await prepare(db,name,phone);log('scan','done')}catch(e){log('scan',/^(HTTP\d+|schema|count\d+|duplicate|size|target|type|limit|verify)$/.test(e.message)?e.message:'failed')}
 }
 module.exports={run};

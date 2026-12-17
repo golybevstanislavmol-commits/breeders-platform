@@ -57,7 +57,7 @@ async function startup(db) {
   const ids = items.map(p => p.Ref_Key);
   const obj = name => meta.objects.find(o => o.name === name);
   const dict = meta.objects.map(o => o.name).filter(n => /^(Catalog_(Производители|ВидыЦен|НаборыУпаковок|УпаковкиЕдиницыИзмерения|Марки|ХарактеристикиНоменклатуры)|InformationRegister_(Штрихкоды|ЦеныНоменклатуры|СостоянияЗаказовКлиентов))/.test(n));
-  log('sets', dict.slice(0,20));
+  log('other',meta.objects.map(o=>o.name).filter(n=>/штрихкод|^Catalog_ХарактеристикиНоменклатуры$|^InformationRegister_СостоянияЗаказовКлиентов$/i.test(n)).slice(0,10));
   const n = k => items.filter(p => filled(p[k])).length;
   log('catalog', { count: ids.length, folders: unique(items,'path'), nested: items.filter(p=>p.path.includes(' / ')).length,
     withFolder:n('path'), marks:n('Марка_Key'), makers:unique(items,'Производитель_Key'), withMaker:n('Производитель_Key'),
@@ -79,7 +79,7 @@ async function startup(db) {
   const stock = 'AccumulationRegister_ТоварыНаСкладах', reserve = 'AccumulationRegister_ТоварыКОтгрузке';
   const prices = 'InformationRegister_ЦеныНоменклатуры';
   for (const [name, suffix, metrics] of [[stock,'/Balance',['ВНаличииBalance','КОтгрузкеBalance']],
-    [reserve,'/Balance',['ВРезервеBalance','КОтгрузкеBalance']], [prices,'/SliceLast',['Цена']],
+    [reserve,'/Balance',['ВРезервеBalance','КОтгрузкеBalance']], [prices,'/SliceLast',['Цена']], [prices+'25','/SliceLast',['Цена']],
     ['InformationRegister_ШтрихкодыНоменклатуры','',['Штрихкод']]]) {
     const source = obj(name);
     if (!source) { log(name,'absent'); continue; }
@@ -89,21 +89,53 @@ async function startup(db) {
     log(name+'-fields',fields);
     await step(name, async () => {
       const rows = [];
+      let endpoint = name + suffix;
+      let selected = fields;
+      if (suffix === '/SliceLast') {
+        const sample = items.find(p=>p.reasons.includes('артикул сайта')).Ref_Key;
+        let best = -1;
+        const minimal = [key,'ВидЦены_Key','Цена'];
+        for (const [path, cols] of [[endpoint,minimal],[endpoint+'()',minimal],[name+'_RecordType',[...minimal,'Period']]]) {
+          try {
+            const test = await read(path,cols,condition([sample]),100);
+            log('probe'+path,test.length);
+            if (test.length>best) { best=test.length; endpoint=path; selected=cols; }
+            if (best>0) break;
+          } catch(e) { log('probe'+path,error(e)); }
+        }
+        if (best<0) throw Error('format');
+      }
       for (let i=0;i<ids.length;i+=10) {
         const batch = ids.slice(i,i+10);
-        const data = await read(name+suffix,fields,condition(batch),2000);
+        const data = await read(endpoint,selected,condition(batch),2000);
         if (data.length===2000) throw Error('limit');
         if (data.some(r=>!batch.includes(r[key]))) throw Error('filter');
-        rows.push(...data.map(r=>Object.fromEntries(fields.map(f=>[f,r[f]]))));
+        rows.push(...data.map(r=>Object.fromEntries(selected.map(f=>[f,r[f]]))));
       }
-      return [{ rows:rows.length, items:unique(rows,key), warehouses:unique(rows,'Склад_Key'), types:unique(rows,'ВидЦены_Key'),
+      return [{ endpoint, rows:rows.length, items:unique(rows,key), warehouses:unique(rows,'Склад_Key'), types:unique(rows,'ВидЦены_Key'),
         variants:unique(rows,'Характеристика_Key'), purposes:unique(rows,'Назначение_Key'),
         positive:metrics.map(f=>unique(rows.filter(r=>Number(r[f])>0),key)) },rows];
     });
   }
+  if (result[stock]?.data && result[reserve]?.data) {
+    const totals = new Map();
+    for (const [source, metric] of [[stock,'ВНаличииBalance'],[reserve,'ВРезервеBalance']]) {
+      for (const row of result[source].data) {
+        const id = row[key] + '/' + row.Склад_Key;
+        const rec = totals.get(id) || { stock:0, reserve:0, a:0, b:0 };
+        rec[source===stock?'stock':'reserve'] += Number(row[metric]);
+        rec[source===stock?'a':'b'] += Number(row.КОтгрузкеBalance);
+        totals.set(id,rec);
+      }
+    }
+    const pairs = [...totals.values()];
+    log('pairs',{ count:pairs.length, unequal:pairs.filter(r=>r.a!==r.b).length,
+      reserved:pairs.filter(r=>r.reserve>0).length, both:pairs.filter(r=>r.reserve>0 && r.a>0).length,
+      negative:pairs.filter(r=>r.stock-r.a-r.reserve<0).length });
+  }
   const orders = 'Document_ЗаказКлиента';
   await step(orders,async () => {
-    const rows = await read(orders,['Статус','Posted','Товары'],'DeletionMark eq false',100,'Date desc');
+    const rows = await read(orders,['Статус','Posted','Товары'],'DeletionMark eq false',250,'Date desc');
     const stats = { checked:rows.length, matched:0, posted:0, lines:0, canceled:0, statuses:{} };
     for (const row of rows) {
       if (!Array.isArray(row.Товары)) throw Error('format');

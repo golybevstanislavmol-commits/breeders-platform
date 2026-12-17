@@ -432,7 +432,7 @@ function dashboard({ user, balance, orders, litters, reviews, invited, recent, l
   const sub = [user.kennel && `Питомник «${user.kennel}»`, user.breeds, user.city].filter(Boolean).join(' · ');
   return html`
   <div class="page-head">
-    <div><h1 class="h1">Здравствуйте, ${user.name.split(' ')[0]}</h1><p class="sub">${sub ? html`${sub} · ` : ''}<a href="/app/profile">Редактировать профиль</a></p></div>
+    <div><h1 class="h1">Здравствуйте, ${user.name.split(' ')[0]}</h1><p class="sub">${sub ? html`${sub} · ` : ''}<a href="/app/profile">Редактировать профиль</a> ${require("./phones").enabled()?html` · <a href="/app/phones">Подтвердить телефоны и посмотреть старые заказы</a>`:""}</p></div>
     <a href="/app/shop" class="btn-cta">В магазин <span aria-hidden="true">→</span></a>
   </div>
   <div class="stat-row">

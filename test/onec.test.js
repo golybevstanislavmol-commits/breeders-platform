@@ -219,3 +219,26 @@ test('KLATZ — отгрузка учтена один раз, планы отд
   assert.equal(group([a],[b],[{...c,ЗаблокированоВНаличииBalance:1}])[0].values[3],null);
   assert.equal(group([a],[{...b,КОтгрузкеBalance:1544,ВРезервеBalance:0}],[])[0].values[3],0);
 });
+
+test('Отправители KLATZ — закупка и перемещение в один день показаны отдельно', async () => {
+  const {senders}=require('../src/onec/senders');
+  const {group}=require('../src/onec/availability');
+  const {condition}=require('../src/onec/audit');
+  const id=i=>'00000000-0000-0000-0000-00000000000'+i;
+  const meta={objects:[{name:'Document_ЗаказНаПеремещение',fields:['СкладОтправитель_Key']},
+    {name:'Document_ЗаказПоставщику',fields:['Контрагент_Key']}]};
+  const data={Document_ЗаказНаПеремещение:{Ref_Key:id(1),СкладОтправитель_Key:id(3)},
+    Document_ЗаказПоставщику:{Ref_Key:id(2),Контрагент_Key:id(4)},
+    Catalog_Склады:{Ref_Key:id(3),Description:'Север'},Catalog_Контрагенты:{Ref_Key:id(4),Description:'Фирма'}};
+  const rows=['ЗаказНаПеремещение','ЗаказПоставщику','Неизвестный'].map((name,i)=>({
+    Заказ_Type:'StandardODATA.Document_'+name,Заказ:id(i+1),ДатаСобытия:'2027-01-03',
+    ПоступитBalance:10,Номенклатура_Key:'n',Склад_Key:'w',ВНаличииBalance:0,
+    РезервироватьНаСкладеBalance:0,ЗаблокированоВНаличииBalance:0}));
+  const calls=[],logs=[];
+  await senders(rows,meta,async name=>{calls.push(name);return [data[name]]},condition,(name,x)=>logs.push(x));
+  assert.equal(calls.length,4);
+  assert.doesNotMatch(JSON.stringify(logs),/Фирма|Север/);
+  const [result]=group([],[],rows);
+  assert.equal(result.expected,30);
+  assert.deepEqual(result.dates.map(r=>r[2]),['Со склада · Север','Поставщик · Фирма','Отправитель не определён']);
+});

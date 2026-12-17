@@ -422,3 +422,21 @@ test('Симулятор сохраняет итог сайта до копей�
  assert.equal(fractional.lines[0].unit,null);
  assert.equal(fractional.lines[0].net,299);
 });
+
+test('Новый клиент — проверка дублей до создания и сверка связи контрагента',async()=>{
+ const {createClient}=require('../src/onec/clientPilot');
+ const rows=new Map(),saved=[];
+ const io={read:async name=>rows.has(name)?[rows.get(name)]:[],
+   create:async(name,data)=>{
+     const Ref_Key='00000000-0000-0000-0000-00000000000'+(rows.size+1);
+     rows.set(name,{...data,Ref_Key,DeletionMark:false});return Ref_Key;
+   },remember:async(name,key)=>saved.push(key)};
+ const {partner}=await createClient('ТЕСТ',io);
+ assert.equal(rows.get('Catalog_Контрагенты').Партнер_Key,partner);
+ assert.equal(saved.length,2);
+ await assert.rejects(createClient('ТЕСТ',io),/duplicate/);
+ assert.equal(saved.length,2);
+ rows.clear();
+ await assert.rejects(createClient('ТЕСТ',{...io,read:async()=>[]}),/verify/);
+ assert.equal(rows.size,1);
+});

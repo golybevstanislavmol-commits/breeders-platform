@@ -70,17 +70,18 @@ const TABS = [['/app', 'Главная', 'home'], ['/app/shop', 'Магазин'
 const MORE = [['/app/orders', 'Мои заказы'], ['/app/litters', 'Помёты и наборы'], ['/app/reviews', 'Отзывы'], ['/app/invite', 'Пригласить коллегу'], ['/app/points', 'Баллы'], ['/app/profile', 'Профиль']];
 const navOn = (href, path) => path === href || (href === '/app/shop' && path.startsWith('/app/product')) || (href === '/app/site' && path.startsWith('/app/site'));
 
+const STAFF_TABS = [['/manager/orders','Заказы','list'],['/manager/orders/new','Создать','bag'],['/manager','Клиенты','paw'],['/app','Кабинет','home']];
 function tabbar(user, path) {
   const moreOn = MORE.some(([href]) => path === href) || path.startsWith('/admin');
   return html`<nav class="tabbar" aria-label="Разделы">
-    ${TABS.map(([href, label, ic]) => html`<a href="${href}" class="${navOn(href, path) ? 'on' : ''}"${navOn(href, path) ? raw(' aria-current="page"') : ''}>
+    ${(path.startsWith('/manager')?STAFF_TABS:TABS).map(([href, label, ic]) => html`<a href="${href}" class="${navOn(href, path) ? 'on' : ''}"${navOn(href, path) ? raw(' aria-current="page"') : ''}>
       <span class="tb-ic">${ICON[ic]}${href === '/app/cart' ? html`<span class="cnt js-cart ${user.cart_count ? '' : 'hide'}">${user.cart_count || 0}</span>` : ''}${href === '/app/site' && user.new_inquiries ? html`<span class="cnt">${user.new_inquiries}</span>` : ''}</span>${label}</a>`)}
     <details class="tb-more">
       <summary class="${moreOn ? 'on' : ''}"><span class="tb-ic">${ICON.menu}</span>Ещё</summary>
       <div class="tb-sheet">
         <div class="tb-who"><span class="avatar">${initials(user.name)}</span><div><b>${user.name}</b><span class="muted">${user.phone}</span></div></div>
         ${MORE.map(([href, label]) => html`<a href="${href}" class="${path === href ? 'on' : ''}">${label}</a>`)}
-        ${user.role==='manager'&&!user.is_admin?html`<a href="/manager" class="admin-link">Мои заводчики</a>`:''}
+        ${user.role==='manager'&&!user.is_admin?html`<a href="/manager/orders" class="admin-link">Заказы магазина</a><a href="/manager" class="admin-link">Мои заводчики</a>`:''}
         ${user.is_admin ? html`<a href="/admin" class="admin-link ${path.startsWith('/admin') ? 'on' : ''}">Админка</a>` : ''}
         <button type="button" class="tb-install" hidden>Установить приложение</button>
         <p class="tb-ios" hidden>В Safari нажмите «Поделиться» внизу экрана, затем «На экран „Домой“» и «Добавить» — иконка клуба появится рядом с другими приложениями.</p>
@@ -99,8 +100,8 @@ function layout({ title, user, flash, body, wide, path = '', bare, tg }) {
   <header class="app-top"><div class="wrap app-top-in">
     ${brand}
     <nav class="app-nav">
-      ${NAV.map(([href, label]) => html`<a href="${href}" class="${navOn(href, path) ? 'on' : ''}">${label}${href === '/app/site' && user.new_inquiries ? html` <span class="cnt">${user.new_inquiries}</span>` : ''}</a>`)}
-      ${user.role==='manager'&&!user.is_admin?html`<a href="/manager" class="admin-link">Мои заводчики</a>`:''}
+      ${(path.startsWith('/manager')?STAFF_TABS:NAV).map(([href, label]) => html`<a href="${href}" class="${navOn(href, path) ? 'on' : ''}">${label}${href === '/app/site' && user.new_inquiries ? html` <span class="cnt">${user.new_inquiries}</span>` : ''}</a>`)}
+      ${user.role==='manager'&&!user.is_admin&&!path.startsWith('/manager')?html`<a href="/manager" class="admin-link">Менеджер</a>`:''}
         ${user.is_admin ? html`<a href="/admin" class="admin-link ${path.startsWith('/admin') ? 'on' : ''}">Админка</a>` : ''}
     </nav>
     <div class="who">

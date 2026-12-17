@@ -1,0 +1,88 @@
+.df {
+  display:grid; grid-template-columns:minmax(0,1fr) minmax(286px,32%);
+  align-items:start; gap:20px; font-size:14px; line-height:1.45;
+  overflow-wrap:anywhere; color:var(--ink); margin:16px 0 32px;
+}
+.df-main,.df-box { display:grid; grid-template-columns:minmax(0,1fr); min-width:0; gap:16px }
+.df-box { padding:22px; background:white; border:1px solid var(--line); border-radius:20px; box-shadow:0 6px 20px #254d6905 }
+.df .df-box h2 { display:flex; align-items:center; gap:10px; font:800 18px/1.3 var(--text); margin:0 }
+.df-box h2 span { display:grid; place-items:center; width:30px; height:30px; flex:none; background:var(--soft); border-radius:10px; color:#19689d; font-size:15px }
+.df fieldset { display:grid; grid-template-columns:minmax(0,1fr); min-width:0; border:0; padding:0; margin:0; gap:12px }
+.df label { display:grid; min-width:0; gap:5px; font-size:13px; font-weight:650; margin:0 }
+.df input:not([type=checkbox],[type=radio]),.df select,.df textarea {
+  display:block; font-size:15px; font-weight:500; width:100%; min-height:44px;
+  padding:10px 12px; border-radius:12px; text-overflow:ellipsis; margin:0; line-height:1.45;
+}
+.df label.df-check { display:flex; align-items:flex-start; cursor:pointer; font-weight:500; gap:9px; font-size:14px }
+.df-check input { flex:none; margin:1px 0 0; width:18px; height:18px; accent-color:var(--blue) }
+.df button { cursor:pointer; font:700 14px/1.4 var(--text); border:none; margin:0 }
+.df button:disabled { opacity:.58; cursor:default }
+.df button:focus-visible { outline:3px solid var(--blue); outline-offset:2px }
+.df small,.df-results { display:block; color:var(--muted); font-size:13px; font-weight:500 }
+.df .df-link { color:#176595; background:var(--soft); border-radius:12px; padding:10px 14px; min-height:42px; flex:none }
+.df .df-link:hover:enabled,.df .df-match:hover { background:#dbf1ff }
+.df-row { display:flex; gap:12px; align-items:center; justify-content:space-between }
+.df-info { flex:1; min-width:0 }
+.df-info small,.df-match small { margin-top:4px }
+.df .df-stock { color:var(--green) }
+.df-repeat { display:grid; gap:4px; background:var(--soft); border-radius:16px; padding:14px 18px }
+.df-repeat a { text-decoration:underline; text-underline-offset:3px }
+.df .df-warning { color:#983914; font-weight:600 }
+.df .df-change-price { color:#176595; font-weight:600 }
+.df-controls input[aria-invalid=true] { border-color:#c2410c; background:#fff6f1 }
+#df-cart .df-unavailable { grid-template-columns:minmax(0,1fr) auto; align-items:center }
+#df-cart .df-unavailable .df-info { grid-column:1 }
+.df-results:empty { display:none }
+.df-results:not(:empty) { max-height:330px; overflow-y:auto; overscroll-behavior:contain; margin-top:8px; border:1px solid var(--line); border-radius:12px; padding:8px; background:#f7fbfe }
+.df button.df-match { display:block; width:100%; padding:10px; text-align:left; color:var(--ink); background:transparent; border-radius:8px }
+.df-item { padding:12px 0; color:var(--ink) }
+.df-item+.df-item { border-top:1px solid var(--line) }
+.df-item img { width:52px; height:60px; object-fit:contain; background:white; border-radius:8px }
+#df-cart .df-item { display:grid; grid-template-columns:auto minmax(0,1fr); gap:10px }
+#df-cart .df-item:last-child { padding-bottom:0 }
+#df-cart .df-info:first-child,.df-controls { grid-column:1/-1 }
+.df-controls { display:flex; flex-wrap:wrap; gap:4px; align-items:center }
+.df .df-controls input[type=number] { width:52px; padding:6px; text-align:center; font-weight:700; appearance:textfield }
+.df-controls input::-webkit-inner-spin-button,.df-controls input::-webkit-outer-spin-button { appearance:none; margin:0 }
+.df-controls .df-link { width:40px; font-size:18px; padding:0 }
+.df-line-total { margin-left:auto; padding:0 8px; font-size:16px; font-variant-numeric:tabular-nums }
+.df .df-delete { padding:10px 0 10px 6px; font-size:13px; color:#a83240; background:none }
+.df-switch { display:flex; background:#f0f6f9; padding:4px; border-radius:14px }
+.df-switch label { flex:1; position:relative; cursor:pointer }
+.df-switch input { position:absolute; opacity:0 }
+.df-switch span { display:block; text-align:center; padding:10px 5px; color:var(--muted); border-radius:11px }
+.df-switch input:checked+span { color:#19689d; background:white; box-shadow:0 2px 6px #254d691c }
+.df-switch input:focus-visible+span { outline:2px solid var(--blue) }
+.df-pair,.df-addr { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px }
+.df-pair:empty { display:none }
+.df-addr { grid-template-columns:repeat(4,minmax(0,1fr)) }
+.df-addr label:nth-child(-n+2) { grid-column:span 2 }
+.df-total { position:sticky; top:86px }
+#df-buyer { color:var(--muted); font-weight:600 }
+.df-total .df-row { margin-top:8px; font-variant-numeric:tabular-nums }
+.df-total .df-row b,.df-total strong { text-align:right }
+.df-total .df-sum { border-top:1px solid var(--line); padding-top:16px; margin-top:16px; font-weight:700; font-size:16px }
+.df-total strong { font-size:21px }
+.df .df-submit { padding:14px; border-radius:24px; color:white; background:var(--ink); font-size:15px }
+.df .df-submit:hover:enabled { background:#262526 }
+#df-error { color:#96343f; padding:12px; border-radius:12px; background:#fff0f2 }
+@media(max-width:900px) {
+  .df { grid-template-columns:minmax(0,1fr); gap:16px }
+  .df-total { position:static }
+}
+@media(max-width:600px) {
+  .df-main,.df { gap:12px }
+  .df-box { padding:15px; border-radius:16px; gap:12px }
+  .df .df-box h2 { font-size:16px }
+  .df input:not([type=checkbox],[type=radio]),.df select,.df textarea { font-size:16px }
+  .df-pair,#df-find .df-row { display:grid; grid-template-columns:minmax(0,1fr); gap:8px }
+  .df-addr { grid-template-columns:repeat(2,minmax(0,1fr)); gap:9px }
+  .df-results .df-item { display:grid; grid-template-columns:auto minmax(0,1fr); gap:8px }
+  .df-results .df-info:first-child { grid-column:1/-1 }
+  .df-results .df-link { grid-column:1/-1; width:100% }
+  .df-item img { width:38px; height:50px }
+  .df-line-total { padding:0; font-size:14px }
+  .df .df-delete { flex-basis:100%; text-align:right; padding:6px 0 }
+}
+
+.df-history { display:inline-block; font-size:13px; font-weight:650; margin-top:8px }

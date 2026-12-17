@@ -433,4 +433,4 @@ function adminSettings({ cfg }) {
   </form>`;
 }
 
-module.exports = { composeAddress, ADDR_FIELDS, config, configFromForm, deliveryPrice, priceText, parseCheckout, detailsText, dayText, cartPage, checkoutPage, orderPage, ordersPage, adminSettings, PAYMENTS, METHODS };
+module.exports = { dayOptions, composeAddress, ADDR_FIELDS, config, configFromForm, deliveryPrice, priceText, parseCheckout, detailsText, dayText, cartPage, checkoutPage, orderPage, ordersPage, adminSettings, PAYMENTS, METHODS };

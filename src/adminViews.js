@@ -99,10 +99,10 @@ function onec(counts, report, sample) {
 }
 
 function orders({ list, counts, status }) {
-  return html`${tabs('orders', counts)}<div class="page-head"><h1>Заказы</h1><a href="/admin/checkout" class="btn small ghost">Доставка и оплата</a></div>${statusFilter('/admin/orders', ORDER_STATUS, status)}
+  return html`${tabs('orders', counts)}<div class="page-head"><h1>Заказы</h1><a href="/admin/desk" class="btn small">Рабочее место</a><a href="/admin/desk/new" class="btn small ghost">+ Создать заказ</a><a href="/admin/checkout"  class="btn small ghost">Доставка и оплата</a></div>${statusFilter('/admin/orders', ORDER_STATUS, status)}
   <div class="scroll"><table class="t cards"><tr><th>№</th><th>Дата</th><th>Клиент</th><th>Состав и адрес</th><th>Сумма / баллами</th><th>Статус и действия</th></tr>
   ${list.map(o => html`<tr>
-    <td data-label="Заказ"><b>№ ${o.id}</b></td><td data-label="Дата">${dateTime(o.created_at)}</td>
+    <td data-label="Заказ"><a href="/admin/desk/${o.id}"><b>№ ${o.id}</b></a></td><td data-label="Дата">${dateTime(o.created_at)}</td>
     <td class="c-main"><a href="/admin/users/${o.user_id}">${o.name}</a><br>${o.phone}<br><span class="muted">${o.city || ''}</span></td>
     <td class="c-main">${o.items.map(i => html`${i.name} × ${i.qty} (${rub(i.price)})<br>`)}<span class="muted o-det">${require('./checkout').detailsText(o)}</span>
       ${o.comment ? html`<br><i>${o.comment}</i>` : ''}
@@ -166,7 +166,7 @@ function users({ list, counts, q }) {
   return html`${tabs('users', counts)}<h1>Пользователи</h1>
   <form class="mini" method="get"><input name="q" value="${q || ''}" placeholder="Имя, телефон, питомник, город"><button class="btn small">Найти</button></form>
   <div class="scroll"><table class="t"><tr><th>Имя</th><th>Телефон</th><th>Город</th><th>Питомник / породы</th><th>Источник</th><th>Баланс</th><th>Заказов</th><th>Дата</th></tr>
-  ${list.map(u => html`<tr><td><a href="/admin/users/${u.id}">${u.name}</a>${u.is_admin ? ' (админ)' : u.role==='manager'?' (менеджер)':''}</td><td>${u.phone}</td><td>${u.city || ''}</td>
+  ${list.map(u => html`<tr><td><a href="/admin/users/${u.id}">${u.name}</a>${u.desk_guest ? ' (без кабинета)' : u.is_admin ? ' (админ)' : u.role==='manager'?' (менеджер)':''}</td><td>${u.phone}</td><td>${u.city || ''}</td>
     <td>${u.kennel || ''}<br><span class="muted">${u.breeds || ''}</span></td><td>${u.source || ''}${u.referrer ? html`<br><span class="muted">от ${u.referrer}</span>` : ''}</td>
     <td>${pts(u.balance)}</td><td>${u.orders}</td><td>${date(u.created_at)}</td></tr>`)}
   </table></div>`;

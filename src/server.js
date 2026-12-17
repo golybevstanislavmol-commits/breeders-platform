@@ -7,7 +7,7 @@ const bcrypt = require('bcryptjs');
 const QRCode = require('qrcode');
 
 const { pool, migrate } = require('./db');
-const { RULES, balance, award, onOrderDelivered, loyalty, maxRedeem, promotionsFor, listTiers } = require('./points');
+const { RULES, balance, award, loyalty, maxRedeem, promotionsFor, listTiers } = require('./points');
 const V = require('./views');
 const { raw, html } = require('./html');
 const S = require('./shopViews');
@@ -116,7 +116,7 @@ app.get('/login', (req, res) => page(req, res, 'Вход', V.authForm({ mode: 'l
 app.post('/login', wrap(async (req, res) => {
   const phone = normPhone(req.body.phone);
   const { rows } = await pool.query('SELECT * FROM users WHERE phone=$1', [phone]);
-  if (!rows[0] || !(await bcrypt.compare(String(req.body.password || ''), rows[0].password_hash))) {
+  if (!rows[0] || rows[0].desk_guest || !(await bcrypt.compare(String(req.body.password || ''), rows[0].password_hash))) {
     flash(req, 'error', 'Неверный телефон или пароль');
     return res.redirect('/login');
   }
@@ -729,7 +729,7 @@ require('./onec/directory').register({app,pool,admin,wrap,flash,
   render:async(req,res,content)=>adminPage(req,res,'База заводчиков',
     html`${A.tabs('breeders',await counts())}<div class="archive">${content}</div>`)});
 const staff=require('./manager');
-staff.register({app,pool,admin,auth,wrap,flash,page,inTx});
+staff.register({app,pool,admin,auth,wrap,flash,page,inTx,normPhone,checkoutConfig});
 require('./analyticsViews').register({app,pool,admin,wrap,flash,inTx,
   render:async(req,res,content)=>adminPage(req,res,'Аналитика',
     html`${A.tabs('analytics',await counts())}${content}`)});
@@ -811,26 +811,14 @@ app.post('/admin/orders/:id', admin, wrap(async (req, res) => {
     if (!o || ['delivered', 'cancelled'].includes(o.status)) return;
     const total = Math.max(require('./money').money(req.body.total) || +o.total, o.points_used, 0.01);
     const newStatus = status || o.status;
-    const link=(await db.query('SELECT state FROM ut_orders WHERE order_id=$1 FOR UPDATE',[id])).rows[0];
-    if(link){
-      if(!utOrders.enabled()||link.state!=='synced'||total!==o.total||!(o.status==='shipped'?['shipped','delivered']:['confirmed','shipped','delivered','cancelled']).includes(newStatus)){
-        exchangeMessage='Проверьте обмен с 1С. Состав и сумму меняйте через раздел обмена.';
-        return;
-      }
-      if(newStatus==='cancelled'){
-        if(o.status!=='confirmed'){exchangeMessage='Отмена после отгрузки требует проверки';return}
-        try{await utOrders.cancel(db,o,req.user.id);exchangeMessage='Отмена в очереди. Баллы вернутся после подтверждения из 1С.'}
-        catch(e){if(!(e instanceof require('./onec/exchange').Stop))throw e;exchangeMessage=e.message}
-        return;
-      }
-    }
-    const upd = await db.query(
-      'UPDATE orders SET status=$2, total=$3, manager_note=$4, updated_at=now() WHERE id=$1 RETURNING *',
-      [id, newStatus, total, clean(req.body.manager_note, 500)]);
-    if(!link&&o.status==='new'&&newStatus==='confirmed')await utOrders.automatic(db,upd.rows[0],req.user.id);
-    if (newStatus === 'delivered') await onOrderDelivered(db, upd.rows[0]);
-    if (newStatus === 'cancelled' && o.points_used) {
-      await award(db, { userId: o.user_id, amount: o.points_used, reason: 'refund', refType: 'order', refId: o.id, comment: `Заказ №${o.id}` });
+    const { error, queued } = await require('./orderFlow').change(db, o, {
+      status: newStatus, total, actor: req.user.id, managerNote: clean(req.body.manager_note, 500),
+    });
+    exchangeMessage = error || queued;
+    if (!error && (queued || o.status !== newStatus)) {
+      await db.query(
+        'INSERT INTO order_events(order_id,actor,from_status,status,note) VALUES($1,$2,$3,$4,$5)',
+        [id, req.user.id, o.status, queued ? o.status : newStatus, queued ? 'Отмена передана в очередь 1С' : null]);
     }
   });
   if(exchangeMessage){
@@ -927,7 +915,7 @@ app.get('/admin/users/:id', admin, wrap(async (req, res) => {
   const history = (await pool.query(
     'SELECT p.*, a.name AS admin FROM points p LEFT JOIN users a ON a.id=p.created_by WHERE p.user_id=$1 ORDER BY p.id DESC', [id])).rows;
   const sites = (await pool.query('SELECT id, slug, title, published FROM kennel_sites WHERE user_id=$1 ORDER BY id', [id])).rows;
-  adminPage(req, res, u.name, A.user({ u, staffPanel:html`${await staff.rolePanel(pool,req,u)}${!u.is_admin&&u.role==='breeder'?await staff.assignment(pool,'u'+u.id,staff.token(req)):''}`, balance: await balance(pool, id), history, counts: await counts(), sites, loy: await loyalty(pool, u) }));
+  adminPage(req, res, u.name, A.user({ u, staffPanel:html`${await staff.rolePanel(pool,req,u)}${!u.is_admin&&u.role==='breeder'?await staff.assignment(pool,u.desk_contact_id?'c'+u.desk_contact_id:'u'+u.id,staff.token(req)):''}`, balance: await balance(pool, id), history, counts: await counts(), sites, loy: await loyalty(pool, u) }));
 }));
 
 app.post('/admin/users/:id/points', admin, wrap(async (req, res) => {

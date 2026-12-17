@@ -1,3 +1,4 @@
+const warehouseLabel = require("./warehouseLabel");
 // Корзина и оформление заказа «как на маркетплейсах»: выбор товаров галочками, отдельный шаг оформления
 // (способ получения, сохранённые адреса, дата и время, получатель, оплата, баллы), страница «Заказ оформлен».
 const { html, raw, rub, pts, date } = require('./html');
@@ -148,7 +149,7 @@ function parseCheckout(body, cfg, user, saved) {
   return { errors, details: d, addrOp, comment: str(body.comment, 1000) || null };
 }
 
-const methodLine = (d) => (d.method === 'pickup' ? `Самовывоз · ${d.point || ''}` : `Курьером · ${d.address || ''}`);
+const methodLine = (d) => (d.method === 'pickup' ? `Самовывоз · ${warehouseLabel(d.point) || ''}` : `Курьером · ${d.address || ''}`);
 // Для уведомления менеджерам и админки.
 function detailsText(o) {
   const d = o.details || {};
@@ -284,7 +285,7 @@ function checkoutPage({ checkoutKey, items, balance, tier, earn, cfg, saved, use
           ${cfg.courier_note || cfg.free_from ? html`<p class="muted small">${[cfg.courier_note, cfg.free_from ? `Бесплатная доставка от ${rub(cfg.free_from)}` : ''].filter(Boolean).join(' · ')}</p>` : ''}
         </div>` : ''}
         ${cfg.pickup ? html`<div class="co-pickup" ${method === 'pickup' ? '' : raw('hidden')}>
-          <div class="co-opts">${cfg.pickup_points.map((p, i) => radio('point', i, String(v.point) === String(i) || (v.point == null && i === 0), html`<b>${p}</b><span class="muted">Бесплатно · менеджер сообщит, когда заказ будет готов</span>`))}</div>
+          <div class="co-opts">${cfg.pickup_points.map((p, i) => radio('point', i, String(v.point) === String(i) || (v.point == null && i === 0), html`<b>${warehouseLabel(p)}</b><span class="muted">Бесплатно · менеджер сообщит, когда заказ будет готов</span>`))}</div>
         </div>` : ''}
       `)}
       ${cfg.courier ? sec('Когда доставить', html`
@@ -379,7 +380,7 @@ function orderPage({ o, products, isNew }) {
     <aside class="cart-sum panel o-info">
       ${!isNew ? html`<p class="muted small">Оформлен ${date(o.created_at)}</p>` : ''}
       ${d.method ? html`<dl class="o-dl">
-        <dt>${METHODS[d.method]}</dt><dd>${d.method === 'pickup' ? d.point : d.address}${d.addr_note ? html`<span class="muted o-note">${d.addr_note}</span>` : ''}</dd>
+        <dt>${METHODS[d.method]}</dt><dd>${d.method === 'pickup' ? warehouseLabel(d.point) : d.address}${d.addr_note ? html`<span class="muted o-note">${d.addr_note}</span>` : ''}</dd>
         ${d.method === 'courier' ? html`<dt>Когда</dt><dd>${dayText(d.date)}${d.slot ? `, ${d.slot}` : ''}</dd>` : ''}
         <dt>Получатель</dt><dd>${d.name}, ${d.phone}</dd>
         ${d.for_other && d.buyer ? html`<dt>Заказчик</dt><dd>${d.buyer.name}, ${d.buyer.phone}</dd>` : ''}

@@ -495,3 +495,13 @@ test('Оптовый прайс сохраняет копейки, исключ�
  assert.deepEqual(items.map(x=>[x.price,x.stock]),[[11.48,4],[0,0],[0,0],[0,0]]);
  assert.equal(totalFor(items),34.44);
 });
+
+test('Города в подписях складов и пунктов самовывоза',()=>{
+ const label=require('../src/warehouseLabel');
+ assert.equal(label('Варшавка'),'Москва');
+ assert.equal(label('СПБ'),'Санкт-Петербург');
+ assert.equal(label('СПб · адрес'),'Санкт-Петербург · адрес');
+ assert.equal(label('СПБ (Просрок)'),'Санкт-Петербург (Просрок)');
+ assert.equal(label('Краснодар'),'Краснодар');
+ assert.equal(label('ул. Варшавка, 1'),'ул. Варшавка, 1');
+});

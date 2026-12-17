@@ -41,7 +41,7 @@ function compare(items, products) {
 async function read(env, request, fields, filter) {
   const { url, authorization } = configuration(env);
   const target = new URL(catalog, url);
-  target.search = '?$format=json&$top=' + limit + '&$select=' + fields.join(',') + '&$filter=' + filter;
+  target.search = '?$format=json&$top=' + limit + '&$select=' + fields.join(',') + '&$filter=' + encodeURIComponent(filter);
   const response = await request(target, { method: 'GET', redirect: 'manual', signal: AbortSignal.timeout(20000),
     headers: { Authorization: authorization, Accept: 'application/json' } });
   if (!response.ok) {
@@ -63,7 +63,23 @@ async function read(env, request, fields, filter) {
   return rows.filter(r => !r.IsFolder && !r.DeletionMark).map(r =>
     Object.fromEntries(fields.map(f => [f, text(r[f]).slice(0, 500)])));
 }
-async function preview(db, schema = check, request = fetch, env = process.env) {
+// Ограниченный отбор по артикулам сайта, без загрузки всей базы.
+async function lookup(skus, env, request, fields, filter) {
+  const found = new Map();
+  for (let i = 0; i < skus.length; i += 8) {
+    const group = skus.slice(i, i + 8);
+    const conditions = group.map(sku => {
+      const q = "'" + sku.replaceAll("'", "''") + "'";
+      return 'Артикул eq ' + q + ' or Code eq ' + q;
+    });
+    const batch = await read(env, request, fields, filter + ' and (' + conditions.join(' or ') + ')');
+    if (batch.length >= limit) throw new Failure('Слишком много совпадений, проверка неполная.');
+    for (const row of batch) found.set(row.Ref_Key, row);
+    if (found.size > limit) throw new Failure('Более 100 результатов, проверка неполная.');
+  }
+  return [...found.values()];
+}
+async function preview(db, schema = check, request = fetch, env = process.env, bySku = false) {
   try {
     const meta = await schema();
     if (!meta.ok) return { error: meta.error };
@@ -73,21 +89,27 @@ async function preview(db, schema = check, request = fetch, env = process.env) {
       !/^Collection|Edm.Binary/.test(source.fieldTypes[f]));
     if (!fields.includes('Ref_Key')) return { error: 'Не найден ключ товара.' };
     const filter = 'DeletionMark eq false' + (fields.includes('IsFolder') ? ' and IsFolder eq false' : '');
-    let items;
-    try {
-      items = await read(env, request, fields, filter);
-    } catch (e) {
-      // Некоторые версии OData не поддерживают отбор по папкам или отдельные поля.
-      if (!(e instanceof Failure) || e.message !== 'HTTP 400') throw e;
-      fields = fields.filter(f => basic.includes(f) || f === 'IsFolder');
-      items = await read(env, request, fields, 'DeletionMark eq false');
-    }
     const { rows } = await db.query('SELECT sku, external_id FROM products WHERE active');
+    const skus = [...keyCounts(rows.map(p => p.sku)).keys()].filter(s => s.length <= 64 && !/[\x00-\x1f]/.test(s)).sort().slice(0, 50);
+    let items;
+    if (bySku) {
+      if (!fields.includes('Артикул') || !fields.includes('Code')) return { error: 'В схеме нет артикула или кода.' };
+      items = await lookup(skus, env, request, fields, filter);
+    } else {
+      try {
+        items = await read(env, request, fields, filter);
+      } catch (e) {
+        // Некоторые версии OData не поддерживают отбор по папкам или отдельные поля.
+        if (!(e instanceof Failure) || e.message !== 'HTTP 400') throw e;
+        fields = fields.filter(f => basic.includes(f) || f === 'IsFolder');
+        items = await read(env, request, fields, 'DeletionMark eq false');
+      }
+    }
     const coverage = Object.fromEntries(fields.filter(f => f !== 'IsFolder').map(f =>
       [f, items.filter(row => filled(row[f])).length]));
     const positive = Object.fromEntries(['Вес', 'ВесЧислитель', 'ВесЗнаменатель', 'ВесНетто', 'ВесБрутто', 'Цена']
       .filter(f => fields.includes(f)).map(f => [f, items.filter(row => Number(row[f]) > 0).length]));
-    return { items, coverage, positive, active: rows.length, siteSku: rows.filter(p => filled(p.sku)).length, matches: compare(items, rows),
+    return { items, coverage, positive, checked: bySku ? skus.length : null, active: rows.length, siteSku: rows.filter(p => filled(p.sku)).length, matches: compare(items, rows),
       related: related.filter(name => meta.objects.some(o => o.name === name)),
       units: new Set(items.map(p => p.ЕдиницаИзмерения_Key).filter(filled)).size,
       foldersFiltered: fields.includes('IsFolder') };
@@ -111,6 +133,14 @@ function diagnostics(report, examples) {
 // Однократная проверка в Railway. Ручные просмотры не журналируются.
 async function startup(db) {
   const mode = process.env.ONEC_PRODUCT_PROBE;
+  if (mode === 'sku-summary') {
+    const claim = await db.query("INSERT INTO settings (key,value) VALUES ('onec_sku_probe_v1','started') ON CONFLICT DO NOTHING");
+    if (claim.rowCount) {
+      const report = await bySku(db);
+      console.log('onec-sku-v1', JSON.stringify(diagnostics(report, false)[0]));
+    }
+    return;
+  }
   if (!['summary', 'examples'].includes(mode)) return;
   const claim = await db.query("INSERT INTO settings (key,value) VALUES ('onec_product_probe_v1','started') ON CONFLICT DO NOTHING");
   if (!claim.rowCount) return;
@@ -118,4 +148,5 @@ async function startup(db) {
   for (const row of diagnostics(report, mode === 'examples')) console.log('onec-products-v1', JSON.stringify(row));
 }
 
-module.exports = { preview, diagnostics, startup };
+const bySku = db => preview(db, check, fetch, process.env, true);
+module.exports = { preview, bySku, diagnostics, startup };

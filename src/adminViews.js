@@ -16,6 +16,7 @@ const statusFilter = (base, labels, current) => html`<p class="filters">
 function productPreview(result) {
   if (result.error) return html`<p class="flash error" role="alert">${result.error}</p>`;
   return html`<h3>Получено позиций — ${result.items.length}</h3>
+    ${result.checked != null ? html`<p>Проверено артикулов сайта — ${result.checked}. Ищем по артикулу и коду в 1С.</p>` : ''}
     ${!result.foldersFiltered ? html`<p>В выборку могут входить группы номенклатуры.</p>` : ''}
     <p>Сравнение с активными карточками сайта (${result.active}). Совпадения проверены только в этой выборке.</p>
     ${result.matches.map(m => html`<p><b>${m.field} → ${m.column}</b> · однозначных совпадений ${m.unique}, неоднозначных ${m.ambiguous}</p>`)}
@@ -37,7 +38,8 @@ function onec(counts, report, sample) {
     ${missing.length ? '' : html`<section class="panel" style="overflow-wrap:anywhere;margin-bottom:16px">
       <h2>Товары из 1С</h2>
       <p>До 100 позиций для проверки. Цены и остатки на сайте не изменятся.</p>
-      <form method="post" action="/admin/onec/products"><button class="btn">Посмотреть товары</button></form>
+      <form method="post" action="/admin/onec/products"><button class="btn">Посмотреть товары</button>
+        <button class="btn ghost" name="scope" value="sku">Сверить до 50 артикулов сайта</button></form>
       ${sample ? productPreview(sample) : ''}
     </section>`}
     <section class="panel">

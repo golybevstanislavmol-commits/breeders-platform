@@ -48,6 +48,15 @@ test('Оформление на изолированной базе PostgreSQL',
     assert.equal((await manager('/admin/orders')).status, 200);
   });
 
+  await t.test('Диагностика 1С доступна только администратору и не принимает адрес из формы', async () => {
+    assert.equal((await guest('/admin/onec')).status, 403);
+    assert.equal((await buyer('/admin/onec/check', {})).status, 403);
+    const res = await manager('/admin/onec/check', { ONEC_ODATA_URL: 'https://example.invalid/' });
+    assert.equal(res.status, 200);
+    assert.match(res.html, /ONEC_ODATA_URL/);
+    assert.doesNotMatch(res.html, /example.invalid/);
+  });
+
   await t.test('Черновик питомника виден только владельцу', async () => {
     assert.equal((await buyer('/app/site', { title: 'Питомник', slug: 'test-kennel' })).location, '/app/site');
     assert.equal((await buyer('/k/test-kennel')).status, 200);

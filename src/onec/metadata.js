@@ -1,0 +1,74 @@
+// Проверка публикации 1С. Читаем только описание схемы, без строк таблиц.
+const { XMLParser, XMLValidator } = require('fast-xml-parser');
+const MAX_BYTES = 24 * 1024 * 1024;
+const list = x => x == null ? [] : Array.isArray(x) ? x : [x];
+const relevant = /номенклатур|склад|остатк|резерв|обеспечени|товарык|заказклиента|заказпокупателя|реализациятоваров|статусзаказ|контрагент|партнер|организаци|соглашени|штрихкод|единицыизмерения|упаковкиноменклатуры/i;
+const nameOf = item => item['@_Name'];
+const shortType = s => String(s || '').split('.').pop();
+class Diagnostic extends Error {}
+
+function configuration(env) {
+  const { ONEC_ODATA_URL: address, ONEC_USER: user, ONEC_PASSWORD: password } = env;
+  if (!address || !user || !password) throw new Diagnostic('Нужны ONEC_ODATA_URL, ONEC_USER и ONEC_PASSWORD.');
+  let url;
+  try { url = new URL(address); } catch { throw new Diagnostic('Проверьте адрес OData.'); }
+  if (url.protocol !== 'https:' || url.username || url.password || url.search || url.hash || user.includes(':')) {
+    throw new Diagnostic('Нужна HTTPS-ссылка без параметров и данных входа. Для логина не допускается двоеточие.');
+  }
+  url.pathname = url.pathname.replace(/\/+$/, '').replace(/\/\$metadata$/i, '') + '/$metadata';
+  return { url, authorization: 'Basic ' + Buffer.from(user + ':' + password, 'utf8').toString('base64') };
+}
+
+function describe(xml) {
+  if (Buffer.byteLength(xml) > MAX_BYTES || /<!DOCTYPE|<!ENTITY/i.test(xml)) throw new Diagnostic('Неподдерживаемый размер или формат XML.');
+  const invalid = 'Ответ не похож на описание OData. Проверьте адрес публикации.';
+  if (XMLValidator.validate(xml) !== true) throw new Diagnostic(invalid);
+  const parser = new XMLParser({ ignoreAttributes: false, removeNSPrefix: true, processEntities: false });
+  const schemas = list(parser.parse(xml).Edmx?.DataServices?.Schema);
+  const types = new Map(schemas.flatMap(s => [...list(s.EntityType), ...list(s.ComplexType)]).map(t => [nameOf(t), t]));
+  const sets = schemas.flatMap(s => list(s.EntityContainer).flatMap(c => list(c.EntitySet)));
+  if (!sets.length) throw new Diagnostic(invalid);
+  const properties = type => list(types.get(type)?.Property);
+  const fields = type => properties(type).map(nameOf).filter(Boolean);
+  const fieldTypes = type => Object.fromEntries(properties(type).filter(nameOf).map(p => [nameOf(p), p['@_Type']]));
+  const objects = sets.filter(s => relevant.test(nameOf(s))).map(s => {
+    const type = shortType(s['@_EntityType']);
+    const tables = list(types.get(type)?.Property).filter(p => /^Collection\(/.test(p['@_Type']))
+      .map(p => ({ name: nameOf(p), fields: fields(shortType(p['@_Type'].slice(11, -1))) }));
+    return { name: nameOf(s), fields: fields(type), fieldTypes: fieldTypes(type), tables };
+  });
+  const functions = schemas.flatMap(s => list(s.EntityContainer).flatMap(c => list(c.FunctionImport)))
+    .map(nameOf).filter(n => relevant.test(n) && /balance|остат/i.test(n));
+  const balanceTypes = [...types.keys()].filter(n => relevant.test(n) && /balance|остат/i.test(n))
+    .map(name => ({ name, fieldTypes: fieldTypes(name) }));
+  return { count: sets.length, objects, functions, balanceTypes };
+}
+
+async function inspect(env = process.env, request = fetch) {
+  try {
+    const { url, authorization } = configuration(env);
+    const response = await request(url, {
+      method: 'GET', redirect: 'manual', signal: AbortSignal.timeout(25000),
+      headers: { Authorization: authorization, Accept: 'application/xml' },
+    });
+    if (!response.ok) {
+      await response.body?.cancel();
+      const reason = { 401: 'Проверьте логин и пароль.', 403: 'Проверьте права на OData.', 404: 'Проверьте путь к публикации.' };
+      throw new Diagnostic('HTTP ' + response.status + '. ' + (reason[response.status] ||
+        (response.status < 400 ? 'Перенаправление запрещено. Укажите конечный адрес.' : 'Сервис недоступен.')));
+    }
+    const chunks = [];
+    let bytes = 0;
+    for await (const chunk of response.body) {
+      bytes += chunk.length;
+      if (bytes > MAX_BYTES) throw new Diagnostic('Описание OData превышает 24 МБ. Ограничьте состав публикации.');
+      chunks.push(chunk);
+    }
+    return { ok: true, ...describe(Buffer.concat(chunks).toString('utf8')) };
+  } catch (e) {
+    // Не отдаём в логи или браузер URL, заголовки и тело ошибки 1С.
+    return { ok: false, error: e instanceof Diagnostic ? e.message : 'Не удалось прочитать схему. Проверьте доступность 1С, формат ответа и сертификат HTTPS.' };
+  }
+}
+
+module.exports = { inspect, describe };

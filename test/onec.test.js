@@ -410,3 +410,15 @@ test('Симулятор отделяет получателя, счёт и ба
  const offline=await lookup(['230810'],s.external,async()=>{throw Error('offline')});
  assert.equal(offline.duplicate,null);assert.equal(offline.limited,true);
 });
+
+test('Симулятор сохраняет итог сайта до копейки без отдельной строки баллов',()=>{
+ const {build}=require('../src/onec/simulator');
+ const o={id:1,status:'confirmed',verified:[],details:{method:'pickup'},total:400,points_used:99,items:[{price:100,qty:3},{price:100,qty:1}]};
+ const s=build(o,new Map(),{items:new Map()});
+ assert.deepEqual(s.lines.map(l=>l.net),[225.75,75.25]);
+ assert.equal(s.payable,301);
+ assert.ok(!s.issues.some(v=>/балл/i.test(v)));
+ const fractional=build({...o,total:300,points_used:1,items:[o.items[0]]},new Map(),{items:new Map()});
+ assert.equal(fractional.lines[0].unit,null);
+ assert.equal(fractional.lines[0].net,299);
+});

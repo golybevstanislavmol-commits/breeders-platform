@@ -242,3 +242,13 @@ test('Отправители KLATZ — закупка и перемещение 
   assert.equal(result.expected,30);
   assert.deepEqual(result.dates.map(r=>r[2]),['Со склада · Север','Поставщик · Фирма','Отправитель не определён']);
 });
+
+test('Диагностика скидок разделяет ручные и автоматические и скрывает детали', () => {
+  const {summarize}=require('../src/onec/discounts');
+  const r=summarize([{ПроцентРучнойСкидки:10,СуммаАвтоматическойСкидки:5,Цена:987654,Клиент:'secret'},
+    {ПроцентАвтоматическойСкидки:12}]);
+  assert.equal(r.both,1);
+  assert.equal(r.auto,2);
+  assert.deepEqual(r.manualRates,[10]);
+  assert.doesNotMatch(JSON.stringify(r),/secret|987654/);
+});

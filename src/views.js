@@ -80,6 +80,7 @@ function tabbar(user, path) {
       <div class="tb-sheet">
         <div class="tb-who"><span class="avatar">${initials(user.name)}</span><div><b>${user.name}</b><span class="muted">${user.phone}</span></div></div>
         ${MORE.map(([href, label]) => html`<a href="${href}" class="${path === href ? 'on' : ''}">${label}</a>`)}
+        ${user.role==='manager'&&!user.is_admin?html`<a href="/manager" class="admin-link">Мои заводчики</a>`:''}
         ${user.is_admin ? html`<a href="/admin" class="admin-link ${path.startsWith('/admin') ? 'on' : ''}">Админка</a>` : ''}
         <button type="button" class="tb-install" hidden>Установить приложение</button>
         <p class="tb-ios" hidden>В Safari нажмите «Поделиться» внизу экрана, затем «На экран „Домой“» и «Добавить» — иконка клуба появится рядом с другими приложениями.</p>
@@ -99,7 +100,8 @@ function layout({ title, user, flash, body, wide, path = '', bare, tg }) {
     ${brand}
     <nav class="app-nav">
       ${NAV.map(([href, label]) => html`<a href="${href}" class="${navOn(href, path) ? 'on' : ''}">${label}${href === '/app/site' && user.new_inquiries ? html` <span class="cnt">${user.new_inquiries}</span>` : ''}</a>`)}
-      ${user.is_admin ? html`<a href="/admin" class="admin-link ${path.startsWith('/admin') ? 'on' : ''}">Админка</a>` : ''}
+      ${user.role==='manager'&&!user.is_admin?html`<a href="/manager" class="admin-link">Мои заводчики</a>`:''}
+        ${user.is_admin ? html`<a href="/admin" class="admin-link ${path.startsWith('/admin') ? 'on' : ''}">Админка</a>` : ''}
     </nav>
     <div class="who">
       <a href="/app/cart" class="cart-btn ${path === '/app/cart' ? 'on' : ''}" aria-label="Корзина">${ICON.cart}<span id="cartCount" class="cnt js-cart ${user.cart_count ? '' : 'hide'}">${user.cart_count || 0}</span></a>

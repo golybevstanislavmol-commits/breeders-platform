@@ -65,7 +65,7 @@ async function view(pool,req){
    for(const a of actions)if(!last.has(a.subject))last.set(a.subject,a);
    const names=new Map((await pool.query(`SELECT 'c'||id AS key,display_name AS name,kennel FROM archive_contacts
      UNION ALL SELECT 'u'||id,name,kennel FROM users`)).rows.map(x=>[x.key,x]));
-   const managers=Object.fromEntries((await pool.query('SELECT id,name FROM users WHERE is_admin ORDER BY id')).rows.map(u=>[u.id,u.name]));
+   const managers=Object.fromEntries((await pool.query(`SELECT id,name||' · '||right(phone,4) AS name FROM users WHERE is_admin OR role='manager' ORDER BY id`)).rows.map(u=>[u.id,u.name]));
    const filter=Object.hasOwn(states,q.state)?q.state:'';
    const term=String(q.search||'').trim().toLowerCase().slice(0,80);
    let list=clients.filter(c=>names.has(c.key));
@@ -85,6 +85,8 @@ async function view(pool,req){
      top=html`<div class="an-cards">${kpi('Ближайшие 30 дней',money(total(list,c=>c.next.rub)))}${kpi('Ожидаемый объём',kg(total(list,c=>c.next.kg)))}</div>
      <p>По одной ближайшей закупке для клиентов с тремя и более днями покупок. Дата по медиане интервалов, сумма и вес по среднему за день закупки за последние 90 дней активности.</p>`;
    }else{
+     const keys=new Set(list.map(c=>c.key));
+     for(const key of last.keys())if(!keys.has(key)&&names.has(key))list.push({key,brands:[],rub:0,kg:0,life:0,count:0,avg:0,state:'other'});
      list=list.filter(c=>last.has(c.key)).sort((a,b)=>Number(!!pending(b))-Number(!!pending(a)));
      const follow=new Map();
      const index=new Map(list.map(c=>[c.key,c]));
@@ -116,7 +118,7 @@ async function view(pool,req){
    ${list.length?list.slice((page-1)*25,page*25).map(c=>{
      const a=last.get(c.key);
      const href=(c.key[0]==='c'?'/admin/breeders/contact/':'/admin/users/')+c.key.slice(1);
-     return html`<article class="an-row"><div class="an-line"><div><a href="${href}"><b>${label(c)}</b> ↗</a><b>${states[c.state]}</b></div></div>
+     return html`<article class="an-row"><div class="an-line"><div><a href="${href}"><b>${label(c)}</b> ↗</a><b>${states[c.state]||'Вне расчёта'}</b></div></div>
      <p>${c.next&&tab==='forecast'?html`Ожидается ${date(c.due)} · ${money(c.next.rub)} · ${kg(c.next.kg)}`:html`<b>${money(c.rub)} · ${kg(c.kg)}</b> за 30 дней`}</p>
      <small>Последняя закупка ${date(c.last)} · перерыв ${c.age} дн. · интервал ${c.cycle??'—'} дн.</small>
      <p>${c.brands.slice(0,4).map(x=>x[0]).join(' · ')}</p>
@@ -149,23 +151,34 @@ function register({app,pool,admin,wrap,render,flash,inTx}){
  app.post(base,wrap(async(req,res)=>{
    const b=req.body;
    if(b.token!==req.session.analyticsToken)return res.sendStatus(403);
-   if(!/^[cu]\d{1,9}$/.test(b.subject)||!/^\d{1,9}$/.test(b.manager)||!/^\d{1,9}$/.test(b.last)||
+   await saveAction(req,res,inTx,flash,'analytics');
+ }));
+}
+async function saveAction(req,res,inTx,flash,mode){
+   const b=req.body;
+   if(typeof b.subject!=='string'||typeof b.manager!=='string'||typeof b.last!=='string'||typeof b.due!=='string'||!/^[cu]\d{1,9}$/.test(b.subject)||!/^\d{1,9}$/.test(b.manager)||!/^\d{1,9}$/.test(b.last)||
      typeof b.result!=='string'||!Object.hasOwn(outcomes,b.result)||typeof b.note!=='string'||b.note.length>300||
      (b.due&&(!/^20\d\d-\d\d-\d\d$/.test(b.due)||!Number.isFinite(Date.parse(b.due))||iso(Date.parse(b.due)/86400000)!==b.due)))return res.sendStatus(400);
    const saved=await inTx(async db=>{
      await db.query('SELECT pg_advisory_xact_lock(915341)');
-     const {rows:[current]}=await db.query('SELECT id FROM analytics_actions WHERE subject=$1 ORDER BY id DESC LIMIT 1',[b.subject]);
+     const {rows:[current]}=await db.query('SELECT id,manager,result FROM analytics_actions WHERE subject=$1 ORDER BY id DESC LIMIT 1',[b.subject]);
      if((current?.id||0)!==+b.last)return false;
+     if(mode==='manager'&&(!current||current.manager!==req.user.id||(current.result==='stop'&&b.result!=='stop')))return false;
      const r=await db.query(`INSERT INTO analytics_actions(subject,manager,result,note,due)
-       SELECT $1,id,$3,$4,$5 FROM users WHERE id=$2 AND is_admin AND EXISTS(
+       SELECT $1,id,$3,$4,$5 FROM users WHERE id=$2 AND (is_admin OR role='manager')
+       AND ($6<>'manager' OR (role='manager' AND NOT is_admin AND staff_epoch=$7))
+       AND ($6<>'analytics' OR EXISTS(
          SELECT FROM jsonb_array_elements((SELECT summary->'clients' FROM analytics_daily ORDER BY day DESC LIMIT 1)) c WHERE c->>'key'=$1)
-       AND (EXISTS(SELECT FROM archive_contacts WHERE 'c'||id=$1) OR EXISTS(SELECT FROM users WHERE 'u'||id=$1))`,
-       [b.subject,b.manager,b.result,b.note.trim(),['stop','returned','closed'].includes(b.result)?null:b.due||null]);
+         OR EXISTS(SELECT FROM analytics_actions WHERE subject=$1))
+       AND (EXISTS(SELECT FROM archive_contacts WHERE 'c'||id=$1 AND
+          ($6<>'manager' OR disposition='customer' OR (disposition='pending' AND NOT suspect)))
+         OR EXISTS(SELECT FROM users WHERE 'u'||id=$1 AND ($6<>'manager' OR (role='breeder' AND NOT is_admin))))`,
+       [b.subject,b.manager,b.result,b.note.trim(),['stop','returned','closed'].includes(b.result)?null:b.due||null,mode,req.session.staffEpoch??-1]);
      return !!r.rowCount;
    });
    if(!saved)return res.status(409).send('Данные изменились. Обновите список.');
    flash(req,'success','Результат сохранён');
-   res.redirect(303,base+'?tab=team');
- }));
+   const target=b.subject[0]==='c'?'/admin/breeders/contact/':'/admin/users/';
+   res.redirect(303,mode==='manager'?'/manager/'+b.subject:mode==='assign'?target+b.subject.slice(1):base+'?tab=team');
 }
-module.exports={register};
+module.exports={register,saveAction,outcomes};

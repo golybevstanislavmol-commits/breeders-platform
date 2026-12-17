@@ -246,4 +246,46 @@ test('Оформление на изолированной базе PostgreSQL',
     assert.deepEqual((await db.query('SELECT product_id, selected FROM cart_items')).rows,
       [{ product_id: second.id, selected: false }]);
   });
+  await t.test('Изоляция двух менеджеров, передача контакта и отзыв роли',async()=>{
+    const first=session(),second=session(),root='/manager';
+    const tokenOf=p=>p.html.match(/name="token" value="([^"]+)"/)[1];
+    const role=async(uid,role)=>{
+      const url='/admin/users/'+uid;
+      const token=tokenOf(await manager(url));
+      return manager(url+'/staff',{role,confirm:'yes',token});
+    };
+    assert.equal((await buyer(root)).status,403);
+    const ids=[];
+    for(const [i,s] of [first,second].entries()){
+      const phone='7900000900'+i;
+      await s('/register',register(phone));
+      const uid=(await one("SELECT id FROM users WHERE phone='+"+phone+"'")).id;
+      ids.push(uid);
+      assert.equal((await buyer('/admin/users/'+uid+'/staff',{role:'manager'})).status,403);
+      assert.equal((await role(uid,'manager')).status,303);
+      assert.equal((await s(root)).location,'/login');
+      assert.equal((await s('/login',{phone,password})).location,root);
+      for(const path of ['/admin','/admin/users','/admin/analytics','/admin/breeders'])assert.equal((await s(path)).status,403);
+    }
+    const key='u'+id,url=root+'/'+key;
+    const token=tokenOf(await manager('/admin/users/'+id));
+    const assign=(uid,last)=>manager('/admin/staff/assign',{token,subject:key,manager:uid,last,result:'assigned',note:'Отдельная задача',due:'2026-03-01'});
+    assert.equal((await assign(ids[0],0)).status,303);
+    assert.match((await first(root)).html,/Отдельная задача/);
+    assert.doesNotMatch((await second(root)).html,/Отдельная задача/);
+    assert.equal((await second(url)).status,404);
+    const page=await first(url);
+    const form={token:tokenOf(page),last:page.html.match(/name="last" value="(\d+)"/)[1],result:'call',due:'',note:'Личная заметка'};
+    assert.equal((await first(url,{...form,manager:ids[1]})).status,403);
+    assert.equal((await first(url,form)).status,303);
+    const latest=(await one("SELECT max(id) id FROM analytics_actions WHERE subject='"+key+"'")).id;
+    assert.equal((await assign(ids[1],latest)).status,303);
+    assert.equal((await first(url)).status,404);
+    assert.doesNotMatch((await second(url)).html,/Личная заметка/);
+    const last=(await one("SELECT max(id) id FROM analytics_actions WHERE subject='"+key+"'")).id;
+    assert.equal((await first(url,{...form,last})).status,409);
+    assert.equal((await role(ids[1],'breeder')).status,303);
+    assert.equal((await second(root)).status,403);
+    assert.equal((await one("SELECT is_admin FROM users WHERE id=(SELECT manager FROM analytics_actions WHERE subject='"+key+"' ORDER BY id DESC LIMIT 1)")).is_admin,true);
+  });
 });

@@ -82,7 +82,7 @@ async function listing(pool,params){
   const {rows}=await pool.query(sql+' LIMIT 30 OFFSET $3',[term,num,(page-1)*30]);
   const hits=Number(rows[0]?.hits||0);
   const placeholder=view==='groups'?'Телефон, группа или имя':view==='orders'||view==='missing'?'Заказ, телефон или комментарий':'Телефон, имя или питомник';
-  return html`<h1>База заводчиков</h1><p><a href="${base}/value">Аналитика · Долгий перерыв в закупках →</a></p>
+  return html`<h1>База заводчиков</h1><p><a href="/admin/analytics">Аналитика и возврат клиентов →</a></p>
     <div class="panel"><b>Розничный клиент · 1С</b>
       <p>${stats.orders?html`${date(stats.first)} — ${date(stats.last)} · Заказов с несколькими номерами — ${stats.grouped}`:'История ещё не загружена.'}</p>
       <p class="muted">Телефоны из заказов — предварительные контакты. Номер может встречаться в нескольких группах. Для доступа к заказам нужны статус «Клиент» и подтверждение по СМС. В группе доступ получает только основной номер.</p>

@@ -723,6 +723,9 @@ app.get('/admin', admin, (req, res) => res.redirect('/admin/orders'));
 require('./onec/directory').register({app,pool,admin,wrap,flash,
   render:async(req,res,content)=>adminPage(req,res,'База заводчиков',
     html`${A.tabs('breeders',await counts())}<div class="archive">${content}</div>`)});
+require('./analyticsViews').register({app,pool,admin,wrap,flash,inTx,
+  render:async(req,res,content)=>adminPage(req,res,'Аналитика',
+    html`${A.tabs('analytics',await counts())}${content}`)});
 app.get('/admin/onec', admin, wrap(async (req, res) => {
   adminPage(req, res, '1С', A.onec(await counts()));
 }));

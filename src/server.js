@@ -19,6 +19,7 @@ const SEARCH = require('./search');
 const { notifyManagers } = require('./notify');
 const TGA = require('./tgapp');
 const ONEC = require('./onec/probe');
+const KLATZ = require('./onec/klatz');
 const ONECProducts = require('./onec/products');
 
 const app = express();
@@ -721,6 +722,17 @@ app.get('/admin', admin, (req, res) => res.redirect('/admin/orders'));
 app.get('/admin/onec', admin, wrap(async (req, res) => {
   adminPage(req, res, '1С', A.onec(await counts()));
 }));
+app.get('/admin/onec/klatz', admin, wrap(async (req, res) => {
+  res.set('Cache-Control', 'private, no-store');
+  const q = typeof req.query.q === 'string' ? req.query.q.trim().slice(0, 100) : '';
+  adminPage(req, res, 'KLATZ!', A.klatz(await counts(), await KLATZ.snapshot(pool), req.query.scope, q));
+}));
+app.get('/admin/onec/klatz.csv', admin, wrap(async (req, res) => {
+  res.set('Cache-Control', 'private, no-store');
+  const report = await KLATZ.snapshot(pool);
+  if (!report) return res.sendStatus(404);
+  res.attachment('klatz.csv').type('text/csv').send(KLATZ.csv(report.items));
+}));
 app.post('/admin/onec/products', admin, wrap(async (req, res) => {
   const sample = req.body.scope === 'sku' ? await ONECProducts.bySku(pool) : await ONECProducts.preview(pool);
   adminPage(req, res, 'Товары 1С', A.onec(await counts(), null, sample));
@@ -1185,6 +1197,7 @@ async function ensureAdmin() {
   const port = process.env.PORT || 3000;
   app.listen(port, process.env.NODE_ENV === 'test' ? '127.0.0.1' : undefined, () => console.log(`Listening on ${port}`));
   FEED.startFeedSchedule();
+  KLATZ.startup(pool).catch(() => console.error('onec-klatz failed'));
   ONECProducts.startup(pool).catch(() => console.error('onec-products-v1 failed'));
   ONEC.startup(pool).catch(() => console.error('onec-schema failed to run'));
   SEARCH.reindex().then(n => console.log(`search index: ${n} products`)).catch(e => console.error('search index', e.message));

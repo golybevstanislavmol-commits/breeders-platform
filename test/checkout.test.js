@@ -50,6 +50,16 @@ test('Оформление на изолированной базе PostgreSQL',
 
   await t.test('Диагностика 1С доступна только администратору и не принимает адрес из формы', async () => {
     assert.equal((await guest('/admin/onec')).status, 403);
+    for (const url of ['/admin/onec/klatz','/admin/onec/klatz.csv']) {
+      assert.equal((await guest(url)).status, 403);
+      assert.equal((await buyer(url)).status, 403);
+    }
+    assert.equal((await manager('/admin/onec/klatz.csv')).status, 404);
+    const snapshot = { stats: { matched: 1 }, items: [{ Description: 'KLATZ! <script>', reasons: ['название'] }] };
+    await db.query("INSERT INTO settings (key,value) VALUES ('onec_klatz',$1)", [JSON.stringify(snapshot)]);
+    assert.match((await manager('/admin/onec/klatz?scope=new')).html, /KLATZ! &lt;script&gt;/);
+    assert.doesNotMatch((await manager('/admin/onec/klatz?scope=site')).html, /&lt;script&gt;/);
+    assert.match((await manager('/admin/onec/klatz.csv')).html, /KLATZ! <script>/);
     assert.equal((await buyer('/admin/onec/check', {})).status, 403);
     assert.equal((await guest('/admin/onec/products', {})).status, 403);
     assert.equal((await buyer('/admin/onec/products', {})).status, 403);

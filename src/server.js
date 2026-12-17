@@ -727,6 +727,12 @@ app.get('/admin/onec/klatz', admin, wrap(async (req, res) => {
   const q = typeof req.query.q === 'string' ? req.query.q.trim().slice(0, 100) : '';
   adminPage(req, res, 'KLATZ!', A.klatz(await counts(), await KLATZ.snapshot(pool), req.query.scope, q));
 }));
+app.get('/admin/onec/klatz-audit.json', admin, wrap(async (req, res) => {
+  res.set('Cache-Control', 'private, no-store');
+  const audit = await FEED.getSetting('klatz_audit');
+  if (!audit) return res.sendStatus(404);
+  res.attachment('klatz-audit.json').json(JSON.parse(audit));
+}));
 app.get('/admin/onec/klatz.csv', admin, wrap(async (req, res) => {
   res.set('Cache-Control', 'private, no-store');
   const report = await KLATZ.snapshot(pool);
@@ -1197,6 +1203,7 @@ async function ensureAdmin() {
   const port = process.env.PORT || 3000;
   app.listen(port, process.env.NODE_ENV === 'test' ? '127.0.0.1' : undefined, () => console.log(`Listening on ${port}`));
   FEED.startFeedSchedule();
+  require('./onec/audit').startup(pool).catch(() => console.error('kaudit failed'));
   KLATZ.startup(pool).catch(() => console.error('onec-klatz failed'));
   ONECProducts.startup(pool).catch(() => console.error('onec-products-v1 failed'));
   ONEC.startup(pool).catch(() => console.error('onec-schema failed to run'));

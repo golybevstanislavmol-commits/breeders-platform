@@ -263,3 +263,12 @@ test('Отбор скидки отличает список от исключе�
   assert.deepEqual(r.refs,[id]);
   assert.equal(parseFilter(xml.replace('InList','NotInList'),new Map()).simple,false);
 });
+
+test('Дата применения учитывает только проведённые документы и скидку в нужной строке',()=>{
+  const {usage}=require('../src/onec/validity');
+  const d={Date:'2026-03-15T12:00:00',Posted:true,СкидкиНаценки:[{СкидкаНаценка_Key:'A',Сумма:20,КлючСвязи:1}],
+    Товары:[{Номенклатура_Key:'p',КлючСвязи:1,СуммаАвтоматическойСкидки:20}]};
+  const r=usage([d,{...d,Posted:false},{...d,Date:'2026-04-20',Товары:[{...d.Товары[0],КлючСвязи:2}]}],'A',new Map([['p','100']]));
+  assert.equal(r.matched,1);
+  assert.equal(r.last,'2026-03-15');
+});

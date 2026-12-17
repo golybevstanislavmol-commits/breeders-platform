@@ -42,7 +42,17 @@ function describe(xml) {
     .map(nameOf).filter(n => (relevant.test(n) && /balance|остат/i.test(n)) || /скид|цен|корзин|расчет|расчёт|рассчит|калькул|discount|price|quote/i.test(n));
   const balanceTypes = [...types.keys()].filter(n => relevant.test(n) && /balance|остат/i.test(n))
     .map(name => ({ name, fieldTypes: fieldTypes(name) }));
-  return { count: sets.length, objects, functions, balanceTypes };
+  // Ищем также объекты с нестандартными именами по ссылкам на скидки.
+  const offerSources = [];
+  for (const [name,type] of types) {
+    const links = [...list(type.NavigationProperty), ...list(type.Property)]
+      .filter(p=>/СкидкиНаценки|СкидкаНаценка|ДействиеСкид|СтатусСкид|ДействияСкид/i.test(
+        [nameOf(p),p['@_Type'],p['@_Relationship']].join(' '))).map(nameOf);
+    if (links.length || /скид|нацен|действи.*цен|статус.*акци/i.test(name)) {
+      offerSources.push({name,links,dates:fields(name).filter(f=>/ДатаНачала|ДатаОкончания|Статус|Действует|НачалоДействия|КонецДействия|^Period$/.test(f))});
+    }
+  }
+  return { count: sets.length, objects, functions, balanceTypes, offerSources };
 }
 
 async function inspect(env = process.env, request = fetch) {

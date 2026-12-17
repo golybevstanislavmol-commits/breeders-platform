@@ -130,7 +130,7 @@ function queryWithout(f, key, value) {
 const cardsHtml = (list, cart, earn) => html`${list.map(p => card(p, cart, earn))}`;
 const moreButton = (more) => html`<div class="more-wrap"><a class="btn ghost more-btn" href="${more.href}" data-more>Показать ещё <span class="muted">· осталось ${more.left}</span></a></div>`;
 
-function shopPage({ list, total = list.length, outOfStock = 0, more = null, facets, f, cart, earn, filters = filterConfig(), stops = [] }) {
+function shopPage({ list, total = list.length, more = null, facets, f, cart, earn, filters = filterConfig(), stops = [] }) {
   const chips = [
     ...(f.q ? [['q', f.q, `«${f.q}»`]] : []),
     ...FILTER_KEYS.flatMap(k => f[k].map(v => [k, v, FILTERS[k].name ? FILTERS[k].name(v) : v])),
@@ -169,7 +169,7 @@ function shopPage({ list, total = list.length, outOfStock = 0, more = null, face
         <a href="/app/shop?${new URLSearchParams({ q: f.qs, qs: f.qs })}">Искать только по словам</a></p>` : ''}
       <div class="toolbar">
         <button type="button" class="f-open" aria-controls="sfilters">Фильтры${filterCount ? html` <b>${filterCount}</b>` : ''}</button>
-        <span class="found">${total} ${plural(total, 'товар', 'товара', 'товаров')}${outOfStock ? html`<span class="muted"> · нет в наличии: ${outOfStock}</span>` : ''}</span>
+        <span class="found">${total} ${plural(total, 'товар', 'товара', 'товаров')}</span>
         <div class="chips">${chips.map(([k, v, label]) => html`<a class="chip-x" href="${queryWithout(f, k, v)}">${label} <span aria-label="убрать">×</span></a>`)}</div>
         <label class="sort">Сортировка
           <select name="sort" form="ff">${Object.entries(SORTS).filter(([k]) => k !== 'relevance' || f.q).map(([k, v]) => html`<option value="${k}" ${f.sort === k ? 'selected' : ''}>${v}</option>`)}</select>

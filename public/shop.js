@@ -145,7 +145,9 @@
     var strip = card.querySelector('.photo-strip');
     if (strip) {
       var selected = card.querySelector('.tile-dots [aria-pressed="true"]');
-      if (selected) strip.scrollLeft = Array.from(selected.parentNode.children).indexOf(selected) * strip.clientWidth;
+      var index = selected ? Array.from(selected.parentNode.children).indexOf(selected) : 0;
+      showPhoto(strip, index, 'high');
+      strip.scrollLeft = index * strip.clientWidth;
     }
   });
 
@@ -286,11 +288,15 @@
   var loading = false;
   var loadMore = function (a) {
     if (loading) return; loading = true; a.classList.add('busy');
-    fetch(a.href + (a.href.indexOf('?') < 0 ? '?' : '&') + 'part=1&gallery=2', { credentials: 'same-origin' })
+    fetch(a.href + (a.href.indexOf('?') < 0 ? '?' : '&') + 'part=1&gallery=3', { credentials: 'same-origin' })
       .then(function (r) { if (!r.ok) throw new Error(r.status); return r.json(); })
       .then(function (d) {
         var grid = document.getElementById('pgrid'), wrap = a.closest('.more-wrap');
+        var last = grid.lastElementChild;
         grid.insertAdjacentHTML('beforeend', d.html);
+        for (var item = last ? last.nextElementSibling : grid.firstElementChild; item; item = item.nextElementSibling) {
+          watchCover(item);
+        }
         if (d.more) { wrap.insertAdjacentHTML('afterend', d.more); watch(wrap.nextElementSibling.querySelector('[data-more]')); }
         wrap.remove();
         history.replaceState(history.state, '', d.url); // «назад» с карточки товара вернёт на ту же глубину
@@ -368,12 +374,22 @@
     sInput.addEventListener('blur', function () { setTimeout(close, 150); });
   }
 
-  // В каталоге у остальных слайдов нет src до начала прокрутки.
-  function showPhoto(strip, index) {
+  // Сначала сообщаем ширину в CSS-пикселях. Браузер подберёт вариант с учётом плотности экрана.
+  function sizePhoto(img) {
+    if (img.clientWidth) img.sizes = img.clientWidth + 'px';
+  }
+  function showPhoto(strip, index, priority) {
     var slide = strip.children[index];
     var img = slide && slide.querySelector('img[data-photo-src]');
     if (!img) return;
-    if (img.dataset.photoSrcset) img.srcset = img.dataset.photoSrcset;
+    if (priority) {
+      img.loading = 'eager';
+      img.setAttribute('fetchpriority', priority);
+    }
+    if (img.dataset.photoSrcset) {
+      sizePhoto(img);
+      img.srcset = img.dataset.photoSrcset;
+    }
     img.src = img.dataset.photoSrc;
     delete img.dataset.photoSrc;
     delete img.dataset.photoSrcset;
@@ -435,8 +451,8 @@
     var dots = strip.parentElement.querySelector('.tile-dots');
     if (!dots) return;
     var position = strip.scrollLeft / strip.clientWidth;
-    showPhoto(strip, Math.floor(position));
-    showPhoto(strip, Math.ceil(position));
+    showPhoto(strip, Math.floor(position), 'high');
+    showPhoto(strip, Math.ceil(position), 'high');
     var index = Math.round(position);
     var active = dots.children[index];
     if (!active || active.getAttribute('aria-pressed') === 'true') return;
@@ -448,7 +464,7 @@
     if (!dot) return;
     var strip = dot.closest('.tile-photos').querySelector('.photo-strip');
     var index = Array.from(dot.parentElement.children).indexOf(dot);
-    showPhoto(strip, index);
+    showPhoto(strip, index, 'high');
     strip.scrollLeft = index * strip.clientWidth;
   });
   var sizeButton = document.querySelector('.photo-size');
@@ -463,7 +479,51 @@
     sizeButton.addEventListener('click', function () {
       var large = !$('pgrid').classList.contains('large-photos');
       setSize(large);
+      resizePhotos();
       try { localStorage.setItem('largePhotos', large ? '1' : '0'); } catch (_) {}
+    });
+  }
+
+  // Для обложек отступ равен высоте окна (проценты rootMargin зависят от ширины).
+  // Другие слайды видит только обработчик прокрутки, а скрытые фасовки остаются в template.
+  var coverObserver;
+  function watchCover(card, index) {
+    var strip = card.querySelector('.photo-strip');
+    if (!strip || !strip.querySelector(':first-child > img[data-photo-src]')) return;
+    // Загружаем видимые карточки сразу, не ждём первого уведомления наблюдателя.
+    // Длинную выдачу после «Назад» целиком не измеряем.
+    if (index < 12) {
+      var rect = strip.getBoundingClientRect();
+      if (rect.top < window.innerHeight && rect.bottom > 0) return showPhoto(strip, 0, 'high');
+    }
+    if (coverObserver) coverObserver.observe(strip);
+    else showPhoto(strip, 0); // в старом браузере остаётся встроенный loading=lazy
+  }
+  function observeCovers() {
+    if (coverObserver) coverObserver.disconnect();
+    if (window.IntersectionObserver) {
+      coverObserver = new IntersectionObserver(function (entries, observer) {
+        entries.forEach(function (entry) {
+          if (!entry.isIntersecting) return;
+          observer.unobserve(entry.target);
+          if (!entry.target.isConnected) return;
+          var rect = entry.boundingClientRect;
+          var visible = rect.top < window.innerHeight && rect.bottom > 0;
+          showPhoto(entry.target, 0, visible ? 'high' : 'auto');
+        });
+      }, { rootMargin: window.innerHeight + 'px 0px' });
+    }
+    document.querySelectorAll('.pcard').forEach(watchCover);
+  }
+  function resizePhotos() {
+    document.querySelectorAll('.photo-strip img[srcset]').forEach(sizePhoto);
+  }
+  if (document.querySelector('.pcard')) {
+    observeCovers();
+    var resizeTimer;
+    window.addEventListener('resize', function () {
+      clearTimeout(resizeTimer);
+      resizeTimer = setTimeout(function () { resizePhotos(); observeCovers(); }, 180);
     });
   }
 
@@ -494,6 +554,8 @@
       if (big) {
         resetPhoto(big);
         big.dataset.original = b.dataset.original;
+        if (b.dataset.srcset) big.srcset = b.dataset.srcset;
+        else big.removeAttribute('srcset');
         big.src = b.dataset.src;
       }
       document.querySelectorAll('.g-thumbs button').forEach(function (x) { x.classList.toggle('on', x === b); });

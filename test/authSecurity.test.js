@@ -63,9 +63,14 @@ test('Регистрация и восстановление с имитацие
   const reg = '/register', reset = '/recover';
   const request = { phone, consent: 'on', action: 'send' };
   const resend = { action: 'resend' };
-  const form = { action: 'verify', password, consent: 'on', name: 'Тест' };
+  const verify = code => ({ action: 'verify', code });
+  const form = { action: 'complete', password, consent: 'on', name: 'Тест' };
+  const formId = body => body.match(/name="registrationId" value="(\d+)"/)?.[1];
+  const finish = registrationId => ({ ...form, registrationId });
   const signup = client();
-  const member = () => one('SELECT * FROM users WHERE phone=$1', [phone]);
+  const member = (number = phone) => one('SELECT * FROM users WHERE phone=$1', [number]);
+  const latest = number => one(`SELECT id, attempts, digest, registration_verified_at FROM phone_challenges
+    WHERE purpose='register' AND phone=$1 ORDER BY id DESC LIMIT 1`, [number]);
   const recover = code => ({ action: 'verify', password: changed, password2: changed, code });
 
   await t.test('Без SMSC рабочий режим закрыт, без токена отправок нет', async () => {
@@ -89,33 +94,132 @@ test('Регистрация и восстановление с имитацие
     assert.equal((await signup(reg, request)).to, reg);
     const pin = outbox.at(-1).code;
     const page = await signup(reg);
-    assert.ok(!page.body.includes(pin) && page.body.includes('•• 0042'));
+    assert.ok(!page.body.replace(/name="token" value="[^"]+"/g, '').includes(pin) && page.body.includes('0042'));
+    assert.match(page.body, /name="code"/);
+    assert.doesNotMatch(page.body, /name="(password|name|registrationId)"/);
     assert.equal(await member(), undefined);
     await signup(reg, resend);
     assert.equal(outbox.length, 1);
     const foreign = client();
     await foreign(reg);
-    await foreign(reg, { ...form, code: pin });
-    await signup(reg, { ...form, code: pin, phone: '+79000000043' });
+    await foreign(reg, verify(pin));
+    assert.equal(formId((await foreign(reg)).body), undefined);
+    await signup(reg, { ...verify(pin), phone: '+79000000043' });
     await signup(reset, recover(pin));
+    assert.equal((await latest(phone)).registration_verified_at, null);
     assert.equal(await member(), undefined);
-    for (let i = 0; i < 5; i++) await signup(reg, { ...form, code: '000000' });
-    await signup(reg, { ...form, code: pin });
+    for (let i = 0; i < 5; i++) await signup(reg, verify('000000'));
+    await signup(reg, verify(pin));
     assert.equal(await member(), undefined);
-    assert.equal((await one('SELECT attempts FROM phone_challenges WHERE phone=$1', [phone])).attempts, 5);
+    const challenge = await latest(phone);
+    assert.equal(challenge.attempts, 5);
+    assert.equal(challenge.registration_verified_at, null);
+    assert.equal(formId((await signup(reg)).body), undefined);
   });
 
-  await t.test('Один подтверждённый номер, одно начисление и новый сеанс даже при повторной отправке', async () => {
+  await t.test('Проверка кода открывает анкету, без аккаунта и начислений. Ошибка в анкете сохраняет подтверждение', async () => {
     await age();
-    const before = await signup(reg, resend);
+    assert.equal((await signup(reg, resend)).to, reg);
+    const sent = outbox.length;
     const code = outbox.at(-1).code;
-    const attempts = await Promise.all([signup(reg, { ...form, code }), signup(reg, { ...form, code })]);
+    assert.equal((await signup(reg, verify(code))).to, reg);
+    const proof = await latest(phone);
+    assert.ok(proof.registration_verified_at);
+    assert.equal(proof.digest, null);
+    const page = await signup(reg);
+    assert.match(page.body, /name="name"/);
+    assert.match(page.body, /name="password"/);
+    assert.match(page.body, /name="action" value="complete"/);
+    assert.doesNotMatch(page.body, /name="code"/);
+    assert.equal(formId(page.body), String(proof.id));
+    assert.equal(await member(), undefined);
+    assert.equal(await one('SELECT FROM verified_phones WHERE phone=$1', [phone]), undefined);
+    assert.equal(await one("SELECT FROM points WHERE reason='referral_welcome'"), undefined);
+    const foreign = client();
+    await foreign(reg);
+    await foreign(reg, finish(proof.id));
+    assert.equal(await member(), undefined);
+    const invalid = await signup(reg, { ...finish(proof.id), password: 'short' });
+    assert.equal(formId(invalid.body), String(proof.id));
+    assert.doesNotMatch(invalid.body, /name="code"/);
+    assert.equal(await member(), undefined);
+    assert.equal(outbox.length, sent);
+  });
+
+  await t.test('Анкету можно сохранить спустя 10 минут. Повторная отправка создаёт один кабинет и одно начисление', async t => {
+    const proof = await latest(phone);
+    const later = Date.now() + 10 * 60_000;
+    t.mock.method(Date, 'now', () => later);
+    await db.query(`UPDATE phone_challenges SET created=now()-interval '10 minutes',
+      registration_verified_at=now()-interval '10 minutes' WHERE id=$1`, [proof.id]);
+    const before = await signup(reg);
+    const id = formId(before.body);
+    assert.equal(id, String(proof.id));
+    const attempts = await Promise.all([signup(reg, finish(id)), signup(reg, finish(id))]);
     assert.equal(attempts.filter(x => x.to === '/app').length, 1);
     assert.notEqual(attempts.find(x => x.to === '/app').cookie, before.cookie);
     const user = await member();
+    assert.equal((await latest(phone)).registration_verified_at, null);
     assert.deepEqual(await one('SELECT phone,main FROM verified_phones WHERE uid=$1', [user.id]), { phone, main: true });
     assert.equal((await one("SELECT count(*)::int AS n FROM points WHERE user_id=$1 AND reason='referral_welcome'", [user.id])).n, 1);
-    assert.equal((await one('SELECT digest FROM phone_challenges ORDER BY id DESC LIMIT 1')).digest, null);
+    assert.equal((await one("SELECT sum(amount)::int AS points FROM points WHERE user_id=$1 AND reason='referral_welcome'", [user.id])).points,
+      require('../src/points').RULES.referralWelcome);
+  });
+
+  await t.test('Идентификатора без проверки недостаточно, просроченный код не открывает анкету', async () => {
+    const c = client(), number = '+79000000044';
+    await c(reg);
+    assert.equal((await c(reg, { ...request, phone: number })).to, reg);
+    const id = (await latest(number)).id;
+    await c(reg, finish(id));
+    assert.equal(await member(number), undefined);
+    await db.query("UPDATE phone_challenges SET created=now()-interval '6 minutes' WHERE id=$1", [id]);
+    await c(reg, verify(outbox.at(-1).code));
+    assert.equal((await latest(number)).registration_verified_at, null);
+    assert.equal(formId((await c(reg)).body), undefined);
+  });
+
+  await t.test('Анкету нельзя привязать к другому номеру или чужому подтверждению', async () => {
+    const c = client(), number = '+79000000046', other = '+79000000047';
+    await c(reg);
+    assert.equal((await c(reg, { ...request, phone: number })).to, reg);
+    assert.equal((await c(reg, verify(outbox.at(-1).code))).to, reg);
+    const id = formId((await c(reg)).body);
+    assert.ok(id);
+    await c(reg, { ...finish(id), phone: other });
+    await c(reg, finish((await latest(phone)).id));
+    assert.equal(await member(number), undefined);
+    assert.equal(await member(other), undefined);
+    assert.equal((await c('/app')).to, '/login');
+    assert.equal((await c(reg, { action: 'change', challengeId: id })).to, reg);
+    assert.equal((await latest(number)).registration_verified_at, null);
+    const start = await c(reg);
+    assert.match(start.body, /name="phone"/);
+    assert.doesNotMatch(start.body, /name="(password|code|registrationId)"/);
+    await c(reg, { ...request, phone: other });
+    await c(reg, verify(outbox.at(-1).code));
+    await c(reg, finish(id));
+    assert.equal(await member(number), undefined);
+    assert.equal(await member(other), undefined);
+    assert.equal(formId((await c(reg)).body), String((await latest(other)).id));
+  });
+
+  await t.test('Через час подтверждение истекает, старый код и готовая анкета не дают доступ', async () => {
+    const c = client(), number = '+79000000045';
+    await c(reg);
+    assert.equal((await c(reg, { ...request, phone: number })).to, reg);
+    const pin = outbox.at(-1).code;
+    assert.equal((await c(reg, verify(pin))).to, reg);
+    const id = formId((await c(reg)).body);
+    assert.ok(id);
+    await db.query(`UPDATE phone_challenges SET created=now()-interval '62 minutes',
+      registration_verified_at=now()-interval '61 minutes' WHERE id=$1`, [id]);
+    await c(reg, finish(id));
+    await c(reg, verify(pin));
+    await c(reg, finish(id));
+    assert.equal(await member(number), undefined);
+    assert.equal(await one('SELECT FROM verified_phones WHERE phone=$1', [number]), undefined);
+    assert.equal((await c('/app')).to, '/login');
   });
 
   await t.test('Старый клиент подтверждает номер и возвращается к заказу без ограничения по наличию', async () => {

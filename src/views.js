@@ -306,7 +306,7 @@ function rulesPage({ tiers = [] } = {}) {
   <div class="soft-card">${tiersTable(tiers)}</div>` : ''}`;
 }
 
-function authForm({ mode, values = {}, ref, source, sms, token, ending, unavailable }) {
+function authForm({ mode, values = {}, ref, source, sms, token, ending, challengeId, verified, unavailable }) {
   const v = values;
   const csrf = token ? html`<input type="hidden" name="token" value="${token}">` : '';
   const tel = html`<label>Телефон<input name="phone" type="tel" inputmode="tel" autocomplete="tel" required value="${v.phone || ''}" placeholder="+7 900 000-00-00"></label>`;
@@ -322,13 +322,17 @@ function authForm({ mode, values = {}, ref, source, sms, token, ending, unavaila
   const register = mode === 'register';
   const url = register ? '/register' : '/recover';
   const title = register ? 'Регистрация заводчика' : 'Восстановление пароля';
-  const consent = html`<label class="check"><input type="checkbox" name="consent" required>
+  const consent = html`<label class="check"><input type="checkbox" name="consent" required ${v.consent ? 'checked' : ''}>
     <span>Согласен на обработку персональных данных и с <a href="/rules" target="_blank">правилами программы</a></span></label>`;
   const invite = register && ref ? html`<p class="note">Вас пригласил коллега — после регистрации получите ${pts(RULES.referralWelcome)} баллов на первый заказ.</p>` : '';
   const login = html`<p class="auth-alt"><a href="/login">Войти с паролем</a></p>`;
   if (unavailable) return html`<div class="auth"><h1 class="h1">${title}</h1>
     <p class="note">Подтверждение по СМС сейчас недоступно. Попробуйте позже или обратитесь к менеджеру.</p>${login}</div>`;
-  if (sms && !ending) return html`<div class="auth"><h1 class="h1">${title}</h1>${invite}
+  const step = verified ? 3 : ending ? 2 : 1;
+  const heading = register && sms ? html`<p class="muted">Регистрация · Шаг ${step} из 3</p>
+    <h1 class="h1">${['Номер телефона', 'Подтвердите номер', 'Анкета заводчика'][step - 1]}</h1>`
+    : html`<h1 class="h1">${title}</h1>`;
+  if (sms && !ending) return html`<div class="auth">${heading}${invite}
     <form method="post" action="${url}" class="form card-form">
       ${csrf}<input type="hidden" name="action" value="send">
       <p>${register ? 'Подтвердите российский мобильный номер. На него придёт код для регистрации.'
@@ -336,14 +340,22 @@ function authForm({ mode, values = {}, ref, source, sms, token, ending, unavaila
       ${tel}${consent}
       <button class="btn-cta">Получить код по СМС</button>
     </form>${login}</div>`;
-  const pin = sms ? html`<input type="hidden" name="action" value="verify">
+  const changeNumber = register && sms ? html`<form method="post" action="/register" class="auth-alt">
+    ${csrf}<input type="hidden" name="challengeId" value="${challengeId}">
+    <button class="link" name="action" value="change">Изменить номер</button></form>` : '';
+  const pin = sms && !verified ? html`<input type="hidden" name="action" value="verify">
     <p>${register ? 'Если номер свободен, код придёт на телефон' : 'Если номер подтверждён в кабинете заводчика, код придёт на телефон'} •• ${ending}.
-      <a href="${url}?change=1">Изменить номер</a></p>
+      ${register ? '' : html`<a href="${url}?change=1">Изменить номер</a>`}</p>
     <label>Код из СМС · действует 5 минут<input required name="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" placeholder="6 цифр"></label>` : '';
   const resend = sms ? html`<form method="post" action="${url}" class="auth-alt">
     ${csrf}<input type="hidden" name="action" value="resend">
     <button class="link">Запросить повторно через минуту</button></form>` : '';
-  if (!register) return html`<div class="auth"><h1 class="h1">${title}</h1>
+  if (register && sms && !verified) return html`<div class="auth">${heading}
+    <form method="post" action="/register" class="form card-form">
+      ${csrf}${pin}
+      <button class="btn-cta">Подтвердить номер</button>
+    </form>${resend}${changeNumber}${login}</div>`;
+  if (!register) return html`<div class="auth">${heading}
     <form method="post" action="${url}" class="form card-form">
       ${csrf}${pin}
       <label>Новый пароль (от 8 символов)<input name="password" type="password" minlength="8" autocomplete="new-password" required></label>
@@ -351,9 +363,12 @@ function authForm({ mode, values = {}, ref, source, sms, token, ending, unavaila
       <p class="note">Все сеансы будут завершены. Telegram потребуется подключить заново.</p>
       <button class="btn-cta">Сменить пароль</button>
     </form>${resend}${login}</div>`;
-  return html`<div class="auth"><h1 class="h1">${title}</h1>${invite}
+  return html`<div class="auth">${heading}${invite}
   <form method="post" action="/register" class="form card-form">
-    ${csrf}${pin}
+    ${csrf}
+    ${sms ? html`<input type="hidden" name="action" value="complete">
+      <input type="hidden" name="registrationId" value="${challengeId}">
+      <p class="hint">Номер •• ${ending} подтверждён. На заполнение анкеты есть час с момента подтверждения.</p>` : ''}
     <input type="hidden" name="ref" value="${ref || ''}">
     <input type="hidden" name="src" value="${source || ''}">
     <label>Имя и фамилия*<input name="name" autocomplete="name" required value="${v.name || ''}"></label>
@@ -364,8 +379,8 @@ function authForm({ mode, values = {}, ref, source, sms, token, ending, unavaila
     <label>Название питомника<input name="kennel" value="${v.kennel || ''}"></label>
     <label>Породы (через запятую)<input name="breeds" value="${v.breeds || ''}"></label>
     ${consent}
-    <button class="btn-cta">${sms ? 'Подтвердить и зарегистрироваться' : 'Зарегистрироваться'}</button>
-  </form>${resend}${login}</div>`;
+    <button class="btn-cta">Зарегистрироваться</button>
+  </form>${changeNumber}${login}</div>`;
 }
 
 // Подключение Telegram: напоминания календаря, новые заявки, а админам — заказы и отзывы.

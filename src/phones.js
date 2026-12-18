@@ -14,6 +14,7 @@ CREATE TABLE IF NOT EXISTS phone_challenges(
 ALTER TABLE phone_challenges ALTER COLUMN uid DROP NOT NULL;
 ALTER TABLE phone_challenges ADD COLUMN IF NOT EXISTS purpose text NOT NULL DEFAULT 'archive';
 ALTER TABLE phone_challenges ADD COLUMN IF NOT EXISTS access_epoch integer;
+ALTER TABLE phone_challenges ADD COLUMN IF NOT EXISTS registration_verified_at timestamptz;
 `;
 async function send(phone,code,request=fetch){
  const body=new URLSearchParams({login:process.env.SMSC_LOGIN,psw:process.env.SMSC_PASSWORD,

@@ -78,6 +78,8 @@ test('Логистика, оформление и работа с рейсами
     await post(admin,root,{config,revision},403);
     await post(admin,root+'/check',{query},403);
     await post(admin,root+'/check',{token,query,goods:-1},400);
+    await post(admin,root+'/check',{token,query,compare:true},409);
+    await post(buyer,root+'/check',{token,query,compare:true},403);
     await post(buyer,quote,input,409);
     assert.equal((await check()).quote.zoneId,zone.id);
     assert.equal(config.enabled,false);

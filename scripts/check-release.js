@@ -5,6 +5,7 @@ const { normPhone } = require('../src/input');
 const { configuration } = require('../src/onec/metadata');
 const { guid } = require('../src/onec/exchange');
 const { storage } = require('../src/catalogStorage');
+const { mapKey } = require('../src/delivery/mapKey');
 
 function checkRelease(env) {
   const errors = [], warnings = [];
@@ -54,7 +55,9 @@ function checkRelease(env) {
   if (!has('CATALOG_FEED_URL')) warnings.push('Проверьте адрес XML в настройках каталога');
   const sms = ['SMSC_LOGIN', 'SMSC_PASSWORD'];
   requireKeys(sms);
-  if (!has('DADATA_TOKEN')) warnings.push('Подсказки адресов DaData выключены');
+  if (!has('DADATA_TOKEN') && !has('YANDEX_SUGGEST_KEY')) warnings.push('Подсказки адресов выключены');
+  if (!has('YANDEX_MAPS_KEY')) warnings.push('Для карты зон нужен YANDEX_MAPS_KEY');
+  else if (!mapKey(env)) errors.push('Для YANDEX_MAPS_KEY нужен отдельный браузерный ключ JavaScript API');
   if (has('YANDEX_GEOCODER_ENABLED') && !['0','1'].includes(env.YANDEX_GEOCODER_ENABLED)) {
     errors.push('Укажите 0 или 1 для YANDEX_GEOCODER_ENABLED');
   }

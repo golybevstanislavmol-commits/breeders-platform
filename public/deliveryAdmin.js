@@ -55,6 +55,8 @@
     closePreview?.();
     closePreview = null;
     $('result').hidden = true;
+    $('comparison').hidden = true;
+    $('providers').replaceChildren();
     $('check-status').textContent = '';
   }
   function message(text, isError = false) {
@@ -395,7 +397,7 @@
     dismiss();
     clearResult();
     const value = query.value.trim();
-    if (!state.status.dadata || value.length < 3 || /^[\d,.\s+-]+$/.test(value)) return;
+    if (!(state.status.suggestYandex || state.status.dadata) || value.length < 3 || /^[\d,.\s+-]+$/.test(value)) return;
     suggestTimer = setTimeout(async () => {
       const task = new AbortController();
       suggesting = task;
@@ -426,6 +428,43 @@
     for (const [label, value] of rows) {
       target.append(element('dt', label), element('dd', value || '—'));
     }
+  }
+  function showComparison({ codes, previous, yandex, dadata }) {
+    function response(key) {
+      if (!state.status[key]) return 'Выключен';
+      const code = codes[key];
+      if (code === -1) return 'Пауза после ' + (previous[key] ? 'HTTP ' + previous[key] : 'ошибки соединения') + '. Повторите через минуту.';
+      if (code === 0) return 'Не удалось получить ответ';
+      if (code === 401 || code === 403) return 'Доступ отклонён (HTTP ' + code + ')';
+      if (code === 429) return 'Превышен лимит запросов (HTTP 429)';
+      return code ? 'HTTP ' + code : 'Запрос не выполнялся';
+    }
+    for (const [name, service, key] of [['Яндекс', yandex, 'yandex'], ['DaData', dadata, 'dadata']]) {
+      const box = element('div', ''), list = element('dl', '');
+      const { address: a, quote: q, suggestions } = service;
+      const hintsKey = key === 'yandex' ? 'suggestYandex' : key;
+      box.append(element('h3', name));
+      const rows = [
+        ['Подсказки', codes[hintsKey] === 200 ? 'Найдено вариантов — ' + suggestions.length : response(hintsKey)],
+        ['Адрес', a?.label || (codes[key] === 200 ? 'Нет однозначного совпадения' : response(key))],
+      ];
+      if (a && q) rows.push(
+        ['Район', a.area],
+        ['Координаты', a.exact ? a.lat + ', ' + a.lon : 'Без точных координат'],
+        ['Склад', q.warehouse], ['Маршрут', q.route || q.reason],
+        ['Стоимость', q.price == null ? 'По согласованию' : q.price ? rub(q.price) : 'Бесплатно'],
+        ['Ближайшие даты', q.dates.length ? q.dates.map(date).join(', ') : 'По согласованию'],
+      );
+      details(list, rows);
+      box.append(list);
+      if (suggestions.length) {
+        const ol = element('ol', '');
+        ol.append(...suggestions.map(value => element('li', value)));
+        box.append(element('b', 'Варианты адреса'), ol);
+      }
+      $('providers').append(box);
+    }
+    $('comparison').hidden = false;
   }
   function showResult({ quote: q, address: a }, config, total) {
     const index = config.zones.findIndex(zone => zone.id === q.zoneId);
@@ -479,11 +518,13 @@
     const task = new AbortController();
     checking = task;
     const total = goods.valueAsNumber;
-    $('check-status').textContent = 'Проверяем адрес…';
+    const compare = event.submitter?.id === 'da-compare';
+    $('check-status').textContent = compare ? 'Сравниваем Яндекс и DaData…' : 'Проверяем адрес…';
     try {
-      const response = await post('/admin/delivery/check', { query: text, goods: total, token, config }, task.signal);
+      const response = await post('/admin/delivery/check', { query: text, goods: total, token, config, compare }, task.signal);
       if (task.signal.aborted) return;
-      showResult(response, config, total);
+      if (response.comparison) showComparison(response.comparison);
+      else showResult(response, config, total);
       $('check-status').textContent = '';
     } catch (error) {
       if (!task.signal.aborted) $('check-status').textContent = error.status ? error.message : 'Не удалось проверить адрес. Попробуйте ещё раз.';

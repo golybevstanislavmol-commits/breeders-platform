@@ -1,39 +1,61 @@
-// Карта открывается только по запросу администратора. Координаты храним в порядке GeoJSON.
-// Внешний сервер получает лишь запросы видимых тайлов. Адрес и контур обрабатываются здесь.
+// Только по запросу администратора. API и редактор используют порядок GeoJSON [долгота, широта].
 (function () {
   'use strict';
   const LIMIT = 500;
   const centers = {
-    'Москва': [55.751, 37.618],
-    'Санкт-Петербург': [59.939, 30.316],
-    'Краснодар': [45.035, 38.975],
+    'Москва': [37.618, 55.751],
+    'Санкт-Петербург': [30.316, 59.939],
+    'Краснодар': [38.975, 45.035],
   };
   const instances = new WeakMap();
-  let leaflet;
-  function getLeaflet() {
-    if (leaflet) return leaflet;
-    const css = document.createElement('link'), js = document.createElement('script');
-    css.rel = 'stylesheet';
-    css.href = '/vendor/leaflet/leaflet.css';
-    js.src = '/vendor/leaflet/leaflet.js';
-    leaflet = Promise.all([css, js].map(el => new Promise((resolve, reject) => {
-      el.onload = resolve;
-      el.onerror = reject;
-      document.head.append(el);
-    }))).then(() => window.L).catch(error => {
-      css.remove();
-      js.remove();
-      leaflet = null;
+  let maps, attempt = 0;
+  function getMaps(key) {
+    if (maps) return maps;
+    maps = new Promise((resolve, reject) => {
+      // Свои имена для каждой попытки, чтобы запоздавший ответ не открыл другую карту.
+      const onload = 'deliveryMapsReady' + ++attempt, onerror = 'deliveryMapsError' + attempt;
+      const script = document.createElement('script');
+      const timeout = setTimeout(fail, 15000);
+      function cleanup() {
+        clearTimeout(timeout);
+        delete window[onload];
+        delete window[onerror];
+        script.onerror = null;
+      }
+      function fail() {
+        cleanup();
+        script.remove();
+        reject(new Error('maps'));
+      }
+      window[onload] = api => {
+        if (!api?.Map) return fail();
+        cleanup();
+        resolve(api);
+      };
+      window[onerror] = script.onerror = fail;
+      script.async = true;
+      script.referrerPolicy = 'strict-origin';
+      script.src = 'https://api-maps.yandex.ru/2.1/?' + new URLSearchParams({
+        apikey:key, lang:'ru_RU', coordorder:'longlat', ns:'', onload, onerror,
+      });
+      document.head.append(script);
+    }).catch(error => {
+      maps = null;
       throw error;
     });
-    return leaflet;
+    return maps;
   }
 
-  const latLng = ([x, y]) => [y, x];
-  const coordinates = ({lng, lat}) => [lng, lat].map(n => +n.toFixed(7));
   const isPoint = p => Array.isArray(p) && p.length === 2 && p.every(Number.isFinite)
     && Math.abs(p[0]) <= 180 && Math.abs(p[1]) <= 90;
+  const coordinates = p => isPoint(p) ? p.map(n => +n.toFixed(7)) : null;
   const equal = (p, q) => p[0] === q[0] && p[1] === q[1];
+  const path = line => line.length < 3 ? line : [[...line, line[0]]];
+  function distance([x, y], [a, b], [c, d]) {
+    const dx = c-a, dy = d-b;
+    const t = Math.max(0, Math.min(1, ((x-a)*dx+(y-b)*dy) / (dx*dx+dy*dy || 1)));
+    return Math.hypot(x-a-t*dx, y-b-t*dy);
+  }
   function points(data) {
     if (data?.type === 'Feature') data = data.geometry;
     if (data?.type === 'Polygon') {
@@ -126,7 +148,8 @@
     const canvas = find('.dm-canvas'), editor = find('textarea');
     const point = isPoint(options.point) ? options.point.slice() : null;
     const history = [];
-    let map, L, layers, observer, shape, destroyed = false, didFit = false;
+    const center = centers[options.warehouse] || centers['Москва'];
+    let map, mapsApi, vertexLayout, observer, shape, tileTimer, destroyed = false, didFit = false;
     let ring = [], selected = -1;
 
     function resetEditor() {
@@ -137,9 +160,13 @@
     function fit() {
       if (!map || !canvas.clientWidth) return;
       didFit = true;
-      const all = (point ? [...ring, point] : ring).map(latLng);
-      if (all.length) map.fitBounds(all, { padding:[35,35], maxZoom:15, animate:false });
-      else map.setView(centers[options.warehouse] || centers['Москва'], 10);
+      const all = point ? [...ring, point] : ring;
+      if (!all.length) return map.setCenter(center, 10);
+      if (all.length === 1) return map.setCenter(all[0], 15);
+      const bounds = mapsApi.util.bounds, projection = map.options.get('projection');
+      const view = bounds.getCenterAndZoom(bounds.fromPoints(all, projection), map.container.getSize(),
+        projection, {margin:35});
+      map.setCenter(view.center, Math.min(15, view.zoom));
     }
 
     function select(index) {
@@ -147,32 +174,32 @@
       const del = button('delete');
       del.hidden = index < 0;
       del.textContent = 'Удалить точку №' + (index + 1);
-      root.querySelectorAll('.dm-vertex').forEach(el => el.classList.toggle('dm-selected', +el.dataset.index === index));
+      root.querySelectorAll('.dm-vertex').forEach(el => el.setAttribute('aria-pressed', String(+el.dataset.index === index)));
     }
 
     function vertex(p, index) {
-      const icon = L.divIcon({className:'dm-vertex', iconSize:[26,26]});
       const title = 'Точка №' + (index + 1);
-      const marker = L.marker(latLng(p), {draggable:true, icon, title, riseOnHover:true}).addTo(layers);
-      const el = marker.getElement();
-      el.dataset.index = index;
-      el.setAttribute('aria-label', title);
-      marker.on('click', () => select(selected === index ? -1 : index));
-      marker.on('drag', () => {
-        if (!shape) return;
-        const line = ring.map(latLng);
-        line[index] = marker.getLatLng();
-        shape.setLatLngs(line);
+      const marker = new mapsApi.Placemark(p.slice(), {index, hintContent:title}, {
+        draggable:true, iconLayout:vertexLayout, hasBalloon:false, cursor:'grab',
+        iconShape:{type:'Circle', coordinates:[0,0], radius:13},
       });
-      marker.on('dragend', () => {
+      marker.events.add('click', event => {
+        event.stopPropagation();
+        select(selected === index ? -1 : index);
+      });
+      marker.events.add('drag', () => {
+        if (!shape) return;
+        const line = ring.slice();
+        line[index] = marker.geometry.getCoordinates();
+        shape.geometry.setCoordinates(path(line));
+      });
+      marker.events.add('dragend', () => {
         const updated = ring.slice();
-        updated[index] = coordinates(marker.getLatLng());
-        if (!isPoint(updated[index])) render();
+        updated[index] = coordinates(marker.geometry.getCoordinates());
+        if (!updated[index] || equal(updated[index], p)) render();
         else commit(updated);
       });
-      el.addEventListener('keydown', e => {
-        if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); select(index); }
-      });
+      map.geoObjects.add(marker);
     }
 
     function render() {
@@ -190,19 +217,22 @@
         button('undo').disabled = !history.length;
       }
       if (!map) return;
-      layers.clearLayers();
+      map.geoObjects.removeAll();
       shape = null;
       if (ring.length > 1) {
-        const path = ring.length >= 3 ? L.polygon : L.polyline;
-        shape = path(ring.map(latLng), {
-          interactive:false, smoothFactor:0, weight:3, color:problem && ring.length >= 3 ? '#c2410c' : '#1169ab', fillOpacity:0.16,
-        }).addTo(layers);
+        const Shape = ring.length >= 3 ? mapsApi.Polygon : mapsApi.Polyline;
+        const color = problem && ring.length >= 3 ? '#c2410c' : '#1169ab';
+        shape = new Shape(path(ring.map(p => p.slice())), {}, {
+          interactivityModel:'default#transparent', strokeWidth:3, strokeColor:color,
+          fillColor:color, fillOpacity:0.16,
+        });
+        map.geoObjects.add(shape);
       }
       if (editable) ring.forEach(vertex);
-      if (point) L.circleMarker(latLng(point), {
-        interactive:false, radius:8, color:'white', weight:3, fillOpacity:1,
-        fillColor:!hit ? '#1169ab' : hit === 'внутри контура' ? '#12764a' : '#c2410c',
-      }).addTo(layers);
+      if (point) map.geoObjects.add(new mapsApi.Placemark(point.slice(), {}, {
+        preset:'islands#circleIcon', interactivityModel:'default#transparent',
+        iconColor:!hit ? '#1169ab' : hit === 'внутри контура' ? '#12764a' : '#c2410c',
+      }));
     }
 
     function commit(next, undo = false) {
@@ -217,13 +247,15 @@
 
     function addPoint(event) {
       if (ring.length >= LIMIT) return message(info('shape'), 'В контуре может быть до 500 точек.');
-      const p = coordinates(event.latlng);
-      if (!isPoint(p) || ring.some(q => equal(q,p))) return;
+      const p = coordinates(event.get('coords'));
+      if (!p || ring.some(q => equal(q,p))) return;
       // Рядом со стороной вставляем точку между соседними вершинами, в остальных местах продолжаем контур.
-      const pixels = ring.map(q => map.latLngToLayerPoint(latLng(q)));
+      const projection = map.options.get('projection'), zoom = map.getZoom();
+      const pixel = q => projection.toGlobalPixels(q, zoom);
+      const pixels = ring.map(pixel), click = pixel(p);
       let index = ring.length, nearest = 9;
       for (let i = 0; i < pixels.length && pixels.length >= 3; i++) {
-        const d = L.LineUtil.pointToSegmentDistance(event.layerPoint, pixels[i], pixels[(i+1)%pixels.length]);
+        const d = distance(click, pixels[i], pixels[(i+1)%pixels.length]);
         if (d < nearest) { index = i + 1; nearest = d; }
       }
       commit([...ring.slice(0,index), p, ...ring.slice(index)]);
@@ -272,63 +304,87 @@
       };
     }
 
-    function start(lib) {
+    function tilesChanged(event) {
+      clearTimeout(tileTimer);
+      if (event.get('readyTileNumber') >= event.get('totalTileNumber')) {
+        message(info('tiles'), '');
+        return;
+      }
+      tileTimer = setTimeout(() => {
+        if (destroyed || !canvas.clientWidth) return;
+        message(info('tiles'), 'Карта загрузилась не полностью. Контур и координаты можно проверить вручную.');
+        find('details').open = true;
+      }, 12000);
+    }
+
+    function start(api) {
       if (destroyed) return;
-      L = lib;
-      map = L.map(canvas, {
-        center:centers[options.warehouse] || centers['Москва'], zoom:10,
-        minZoom:2, maxZoom:19, maxBounds:[[-85,-180],[85,180]], doubleClickZoom:!editable,
-        zoomControl:false, zoomAnimation:false, markerZoomAnimation:false,
+      mapsApi = api;
+      map = new api.Map(canvas, {center, zoom:10, controls:['zoomControl']}, {
+        minZoom:2, maxZoom:19, restrictMapArea:[[-180,-85],[180,85]],
+        yandexMapDisablePoiInteractivity:true,
       });
-      L.control.zoom({zoomInTitle:'Приблизить', zoomOutTitle:'Отдалить'}).addTo(map);
-      layers = L.layerGroup().addTo(map);
-      if (editable) map.on('click', addPoint);
+      if (editable) {
+        vertexLayout = api.templateLayoutFactory.createClass(
+          '<div class="dm-vertex" role="button" tabindex="0" aria-pressed="false" ' +
+          'data-index="{{ properties.index }}" aria-label="{{ properties.hintContent }}"></div>');
+        canvas.addEventListener('keydown', event => {
+          if (!event.target.classList.contains('dm-vertex') || !['Enter',' '].includes(event.key)) return;
+          event.preventDefault();
+          event.stopPropagation();
+          const index = +event.target.dataset.index;
+          select(selected === index ? -1 : index);
+        });
+        map.behaviors.disable('dblClickZoom');
+        map.events.add('click', addPoint);
+      }
+      message(info('tiles'), '');
+      map.layers.events.add('tileloadchange', tilesChanged);
       fit();
       render();
       button('fit').disabled = false;
-      const tiles = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
-        maxZoom:19, noWrap:true, referrerPolicy:'strict-origin', crossOrigin:'anonymous',
-        attribution:'© <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">OpenStreetMap</a>',
-      });
-      let failed = false;
-      tiles.on('loading', () => { failed = false; });
-      tiles.on('tileerror', () => {
-        if (destroyed || failed) return;
-        failed = true;
-        message(info('tiles'), 'Подложка загрузилась не полностью. Контур и координаты можно проверить без неё.');
-        find('details').open = true;
-      });
-      tiles.on('load', () => { if (!failed) message(info('tiles'), ''); });
-      tiles.addTo(map);
       if (window.ResizeObserver) {
         observer = new ResizeObserver(() => {
           if (destroyed || !canvas.clientWidth) return;
-          map.invalidateSize();
+          map.container.fitToViewport();
           if (!didFit) fit();
         });
         observer.observe(canvas);
       }
     }
 
+    function stop() {
+      observer?.disconnect();
+      clearTimeout(tileTimer);
+      map?.destroy();
+      map = null;
+    }
+
     function destroy() {
       if (destroyed) return;
       destroyed = true;
-      observer?.disconnect();
-      map?.remove();
+      stop();
       root.remove();
       instances.delete(element);
+    }
+
+    function fallback(reason) {
+      if (destroyed) return;
+      stop();
+      canvas.hidden = true;
+      button('fit').disabled = true;
+      const hint = find('.dm-hint');
+      if (editable) hint.hidden = true;
+      find('details').open = true;
+      message(info('tiles'), reason + ' Можно работать с координатами вручную.');
     }
 
     const api = editable ? {destroy, setPolygon} : {destroy};
     instances.set(element, api);
     setPolygon(options.polygon);
-    getLeaflet().then(start).catch(() => {
-      if (destroyed) return;
-      canvas.hidden = true;
-      button('fit').disabled = true;
-      find('details').open = true;
-      message(info('tiles'), 'Карта недоступна. Можно работать с координатами вручную.');
-    });
+    const key = document.getElementById('delivery-yandex-map')?.dataset.key?.trim();
+    if (key) getMaps(key).then(start).catch(() => fallback('Не удалось загрузить Яндекс Карты. Проверьте соединение и настройки ключа для домена.'));
+    else fallback('Для Яндекс Карт добавьте ключ JavaScript API в YANDEX_MAPS_KEY.');
     return api;
   }
 

@@ -1,19 +1,20 @@
-/* Изолируем слои Leaflet от навигации и остальных полей формы. */
+/* Изолируем карту от навигации и остальных полей формы. */
 .dm {
   display:grid; grid-template-columns:minmax(0,1fr); gap:10px; min-width:0;
   line-height:1.45; font-size:14px; color:var(--ink,#444141);
 }
 .dm .dm-toolbar { display:flex; flex-wrap:wrap; gap:7px; align-items:center; }
 .dm .dm-count { margin-right:auto; font-size:13px; font-variant-numeric:tabular-nums; }
-.dm button {
+.dm .dm-toolbar button {
   min-height:38px; width:auto; padding:7px 13px; border:1px solid #c8dce9; border-radius:11px;
   background:white; color:var(--blue,#1f78b8); font:inherit; font-weight:700; cursor:pointer;
 }
-.dm button:hover:not(:disabled), .dm button[aria-pressed=true] { background:var(--blue-soft,#ddf0fa); border-color:currentColor; }
-.dm button:disabled { opacity:.45; cursor:default; }
-.dm .dm-danger { color:var(--warn,#c2410c); }
-.dm .dm-apply { color:var(--ink,#444141); background:var(--accent,#61ccf5); border-color:transparent; }
+.dm .dm-toolbar button:hover:not(:disabled) { background:var(--blue-soft,#ddf0fa); border-color:currentColor; }
+.dm .dm-toolbar button:disabled { opacity:.45; cursor:default; }
+.dm .dm-toolbar .dm-danger { color:var(--warn,#c2410c); }
+.dm .dm-toolbar .dm-apply { color:var(--ink,#444141); background:var(--accent,#61ccf5); border-color:transparent; }
 .dm .dm-hint { color:var(--muted,#5e6368); font-size:13px; }
+.dm .dm-canvas, .dm .dm-coords textarea { box-sizing:border-box; }
 .dm .dm-canvas {
   position:relative; isolation:isolate; width:100%; min-width:0; height:clamp(300px,49vh,540px);
   border:1px solid var(--line,#d9eaf3); border-radius:16px; overflow:hidden;
@@ -21,15 +22,15 @@
   background-image:linear-gradient(to right,#dceaf2 1px,transparent 1px),linear-gradient(to bottom,#dceaf2 1px,transparent 1px);
 }
 .dm .dm-canvas.dm-edit { cursor:crosshair; }
-.dm .dm-canvas .leaflet-control-zoom a { width:36px; height:36px; line-height:36px; font-size:21px; }
-.dm .dm-canvas .leaflet-control-attribution { white-space:normal; font-size:11px; }
-.dm .dm-canvas .leaflet-control-attribution a { font-size:inherit; }
-.dm .dm-vertex { display:grid; place-items:center; cursor:grab; }
+.dm .dm-vertex {
+  position:absolute; top:-13px; left:-13px; width:26px; height:26px;
+  display:grid; place-items:center; cursor:grab;
+}
 .dm .dm-vertex::before {
   content:""; width:11px; height:11px; border-radius:50%; background:#fff;
   border:2px solid #1169ab; box-shadow:0 1px 5px #0e486955;
 }
-.dm .dm-vertex:is(:focus,.dm-selected)::before {
+.dm .dm-vertex:is(:focus,[aria-pressed=true])::before {
   width:14px; height:14px; background:#1169ab; border-color:white; box-shadow:0 0 0 6px #1169ab42;
 }
 .dm .dm-message { margin:0; font-size:14px; padding:9px 12px; border-radius:10px; overflow-wrap:anywhere; }
@@ -46,6 +47,6 @@
 .dm :is(summary, button, textarea):focus-visible { outline:3px solid #1169ab; outline-offset:2px; }
 @media (max-width:560px) {
   .dm .dm-count { flex-basis:100%; }
-  .dm button { min-height:43px; padding:7px 10px; font-size:13px; }
+  .dm .dm-toolbar button { min-height:43px; padding:7px 10px; font-size:13px; }
   .dm .dm-canvas { height:clamp(275px,45vh,405px); }
 }

@@ -1,0 +1,178 @@
+const { html } = require('../html');
+
+const warehouses = ['Москва', 'Санкт-Петербург', 'Краснодар'];
+const days = ['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Вс'];
+const options = () => warehouses.map(w => html`<option>${w}</option>`);
+const money = (name, label, hint) => html`<label>${label}
+  <input name="${name}" type="number" min="0" max="9999999.99" step="0.01" inputmode="decimal"
+    placeholder="${hint || '0'}" ${hint ? '' : 'required'}></label>`;
+
+function dates(name, label) {
+  return html`<div class="da-calendar" data-calendar="${name}">
+    <label>${label}<input type="date" name="${name}"></label>
+    <button type="button" class="da-secondary">Добавить</button>
+    <div class="da-chips"></div>
+  </div>`;
+}
+
+function zoneTemplate() {
+  return html`<template id="da-template">
+    <section class="panel da-editor">
+      <div class="da-row">
+        <h2>Маршрут</h2>
+        <div class="da-buttons">
+          <button type="button" class="da-secondary" data-duplicate>Создать копию</button>
+          <button type="button" class="da-remove" data-delete>Удалить</button>
+        </div>
+      </div>
+      <div class="da-fields">
+        <label>Название маршрута<input name="name" maxlength="120" required placeholder="Например, Истра и окрестности"></label>
+        <div class="da-columns">
+          <label>Склад<select name="warehouse">${options()}</select></label>
+          <label>Приоритет<input name="priority" type="number" min="-10000" max="10000" step="1" required></label>
+          <label class="da-toggle"><input name="active" type="checkbox">Маршрут активен</label>
+        </div>
+        <p class="da-note">Точка внутри границы важнее совпадения по названию. Среди равных совпадений выбирается больший приоритет.</p>
+
+        <h3>Зона доставки</h3>
+        <p class="da-note">По одному значению на строку. Подойдут город, район, идентификатор ФИАС или название с регионом, например «Московская область / Истра».</p>
+        <div class="da-columns da-two">
+          <label>Куда доставляем<textarea name="include" rows="4" placeholder="Истра&#10;Дедовск"></textarea></label>
+          <label>Исключения<textarea name="exclude" rows="4" placeholder="Города или районы"></textarea></label>
+        </div>
+        <p class="da-note" data-ckad hidden>Для маршрута по ЦКАД сначала нарисуйте границу на карте или укажите её координаты.</p>
+      </div>
+      <div class="da-row">
+        <button type="button" class="da-secondary" data-map-toggle aria-expanded="false">Открыть карту</button>
+        <span class="da-note" data-vertices></span>
+      </div>
+      <div data-map hidden></div>
+      <details class="da-coords">
+        <summary>Указать границу по координатам</summary>
+        <label>Список точек в JSON, сначала долгота, затем широта
+          <textarea rows="3" spellcheck="false" placeholder="[[37.3,55.6],[37.6,55.9],[37.8,55.6]]"></textarea>
+        </label>
+        <p class="da-note">От 3 до 500 точек. Чтобы удалить границу, очистите поле.</p>
+      </details>
+
+      <div class="da-fields">
+        <h3>Расписание</h3>
+        <fieldset class="da-week">
+          <legend>Дни доставки</legend>
+          ${days.map((day, i) => html`<label><input type="checkbox" name="days" value="${i + 1}"><span>${day}</span></label>`)}
+        </fieldset>
+        <label>Заказы на завтра принимаются до, МСК<input type="time" name="cutoff" required></label>
+        <div class="da-columns da-two">
+          ${dates('closed', 'Отменить доставку')}
+          ${dates('extra', 'Добавить рейс')}
+        </div>
+        <h3>Стоимость и ограничения</h3>
+        <div class="da-columns">
+          ${money('price', 'Доставка, ₽', 'По согласованию')}
+          ${money('min', 'Заказ от, ₽')}
+          ${money('freeFrom', 'Бесплатно от, ₽', 'Без порога')}
+        </div>
+        <p class="da-note">Пустая стоимость означает согласование с менеджером, 0 ₽ — бесплатную доставку. Если порога бесплатной доставки нет, оставьте последнее поле пустым.</p>
+      </div>
+    </section>
+  </template>`;
+}
+
+function adminView({ config, revision, token, status }) {
+  return html`<link rel="stylesheet" href="/deliveryAdmin.css?v=1">
+  <link rel="stylesheet" href="/deliveryMap.css?v=1">
+  <section id="delivery-admin" data-state="${JSON.stringify({ config, revision, status })}" data-token="${token}">
+    <noscript>Для проверки адресов и настройки маршрутов включите JavaScript.</noscript>
+    <div id="da-controls">
+      <div class="da-row da-title">
+        <h1>Логистика</h1>
+        <a href="/admin/delivery/runs">Заказы по рейсам →</a>
+      </div>
+      <div class="da-row da-header">
+        <div class="da-switch" role="group" aria-label="Доставка">
+          <button type="button" aria-controls="da-check" aria-pressed="true">Проверка адреса</button>
+          <button type="button" aria-controls="da-zones" aria-pressed="false">Зоны и маршруты</button>
+        </div>
+        <label class="da-toggle"><input id="da-enabled" type="checkbox" ${config.enabled ? 'checked' : ''}>
+          Расчёт доставки в магазине</label>
+      </div>
+      <section id="da-check">
+        <div class="panel da-check-panel">
+          <div class="da-row">
+            <h2>Проверка адреса</h2>
+            <div class="da-buttons">
+              ${[['DaData', status.dadata], ['Яндекс', status.yandex]].map(([name, ok]) =>
+                html`<span class="da-tag ${ok ? 'da-good' : ''}">${name} · ${ok ? 'ключ задан' : 'выключен'}</span>`)}
+            </div>
+          </div>
+          <p class="da-note">Проверка учитывает несохранённые изменения и работает даже при выключенном расчёте в магазине.</p>
+          <form id="da-lookup" autocomplete="off" method="post">
+            <div class="da-query">
+              <label>Адрес или координаты
+                <input name="query" maxlength="300" role="combobox" aria-controls="da-suggestions" aria-expanded="false" aria-autocomplete="list"
+                  placeholder="Рязанская область, Рязань, ул. Ленина, 5" autocomplete="off" required>
+              </label>
+              <div id="da-suggestions" role="listbox" aria-label="Подсказки адреса" hidden></div>
+            </div>
+            ${money('goods', 'Сумма товаров, ₽')}
+            <button type="submit" class="btn">Проверить</button>
+          </form>
+          <div class="da-buttons da-examples"><span class="da-note">Примеры</span>
+            <button type="button" class="da-secondary" data-example="Рязанская область, Рязань, ул. Ленина, 5">Адрес в Рязани</button>
+            <button type="button" class="da-secondary" data-example="55.75, 37.61">55.75, 37.61</button>
+          </div>
+          <p class="da-note">Для проверки точки на карте укажите широту и долготу через запятую.</p>
+          <p id="da-check-status" role="status"></p>
+        </div>
+        <section id="da-result" class="panel" hidden>
+          <div class="da-row">
+            <h2 id="da-verdict"></h2>
+            <button type="button" id="da-edit" class="da-secondary">Открыть маршрут</button>
+          </div>
+          <p id="da-reason" class="da-note"></p>
+          <div class="da-result-grid">
+            <div>
+              <dl id="da-fees"></dl>
+              <h3>Ближайшие даты</h3>
+              <div id="da-dates"></div>
+            </div>
+            <div>
+              <h3 id="da-label"></h3>
+              <dl id="da-address"></dl>
+              <button type="button" id="da-preview" class="da-secondary" aria-expanded="false">Открыть карту</button>
+            </div>
+          </div>
+          <div id="da-preview-map" hidden></div>
+        </section>
+      </section>
+
+      <section id="da-zones" hidden>
+        <aside class="panel da-browser">
+          <div class="da-row">
+            <h2>Маршруты <span id="da-count"></span></h2>
+            <button type="button" id="da-new" class="btn small">+ Добавить</button>
+          </div>
+          <label>Склад<select id="da-filter"><option value="">Все склады</option>${options()}</select></label>
+          <div id="da-list"></div>
+        </aside>
+        <div id="da-zone"></div>
+      </section>
+      ${zoneTemplate()}
+    </div>
+    <div id="da-save-bar" hidden>
+      <div class="da-messages">
+        <p role="status" id="da-save-status"></p>
+        <p role="alert" id="da-error"></p>
+      </div>
+      <div class="da-buttons">
+        <button type="button" class="da-secondary" id="da-export" hidden>Скачать черновик</button>
+        <button type="button" class="da-remove" id="da-reset">Сбросить</button>
+        <button type="button" class="btn" id="da-save">Сохранить</button>
+      </div>
+    </div>
+  </section>
+  <script defer src="/deliveryMap.js?v=1"></script>
+  <script defer src="/deliveryAdmin.js?v=1"></script>`;
+}
+
+module.exports = { adminView };

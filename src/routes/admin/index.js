@@ -24,6 +24,7 @@ module.exports = function register(app) {
 
   require('./onec')(app);
   require('./orders')(app);
+  require('../../delivery/routes')(app);
   require('./moderation')(app);
   require('./users')(app);
   require('./sms')(app);

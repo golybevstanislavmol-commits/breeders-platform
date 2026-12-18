@@ -1,0 +1,277 @@
+// Расчёт один для витрины и рабочего места. В браузере нет правил зон и ключей геокодера.
+(() => {
+  'use strict';
+  const money = n => n.toLocaleString('ru-RU', { maximumFractionDigits: 2 }) + ' ₽';
+  const day = new Intl.DateTimeFormat('ru-RU', { weekday: 'short', timeZone: 'UTC' });
+  const date = new Intl.DateTimeFormat('ru-RU', { day: 'numeric', month: 'short', timeZone: 'UTC' });
+
+  // Для подсказок нужен только адрес до дома, как в delivery/geo.js.
+  function toHouse(value) {
+    return (value || '').replace(/[\s\x00-\x1f]+/g, ' ').trim()
+      .split(/(?:^|[\s,;])(?:кв(?:артира)?|оф(?:ис)?|подъезд|под-д|этаж|эт|домофон|код|помещение|тел(?:ефон)?|комната)(?=[.\s:№\d]|$)|[;#\n]|\+?[78](?:[ ()-]*\d){10}|[\w.+-]+@/iu)[0]
+      .replace(/[ ,]+$/, '');
+  }
+
+  async function post(path, payload, controller) {
+    const timeout = setTimeout(() => controller.abort(), 15000);
+    try {
+      const response = await fetch('/app/delivery/' + path, {
+        method: 'POST', credentials: 'same-origin', signal: controller.signal,
+        headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      if (response.redirected || response.status === 401) return { error: 'Сеанс завершён. Войдите снова.' };
+      const result = await response.json();
+      if (!response.ok && !result.error) throw Error();
+      return result;
+    } catch {
+      return { error: 'Не удалось рассчитать доставку. Повторите попытку.' };
+    } finally { clearTimeout(timeout); }
+  }
+
+  function suggestions(city, street, refresh) {
+    const list = document.createElement('div');
+    list.className = 'dc-suggestions';
+    list.id = 'dc-suggestions';
+    list.hidden = true;
+    list.setAttribute('role', 'listbox');
+    list.setAttribute('aria-label', 'Варианты адреса');
+    for (const input of [city, street]) {
+      input.setAttribute('role', 'combobox');
+      input.setAttribute('aria-autocomplete', 'list');
+      input.setAttribute('aria-controls', list.id);
+      input.setAttribute('aria-expanded', 'false');
+      input.autocomplete = 'off';
+      input.addEventListener('blur', close);
+      input.addEventListener('input', search);
+      input.addEventListener('keydown', navigate);
+    }
+    street.maxLength = 200;
+    city.maxLength = 80;
+    let timer, pending, selected = -1;
+    function close() {
+      clearTimeout(timer);
+      pending?.abort();
+      pending = null;
+      selected = -1;
+      list.hidden = true;
+      list.replaceChildren();
+      for (const input of [city, street]) {
+        input.setAttribute('aria-expanded', 'false');
+        input.removeAttribute('aria-activedescendant');
+      }
+    }
+    function choose(item, input) {
+      close();
+      city.value = item.city;
+      if (input === street) street.value = item.street;
+      for (const field of [city, street]) if (field.value) field.classList.remove('invalid');
+      refresh();
+    }
+    function query(input) {
+      if (input === city) return toHouse(city.value);
+      const value = toHouse(street.value);
+      return value.length >= 2 ? [toHouse(city.value), value].filter(Boolean).join(', ') : '';
+    }
+    function search({ target: input }) {
+      close();
+      const text = query(input);
+      if (text.length < 3) return;
+      timer = setTimeout(async () => {
+        const job = pending = new AbortController();
+        const data = await post('suggest', { query: text }, job);
+        if (job !== pending || query(input) !== text || document.activeElement !== input) return;
+        const seen = new Set();
+        for (const item of data.suggestions || []) {
+          if (!item.city || item.city.length > 80 || (input === street && (!item.street || item.street.length > 200))) continue;
+          const label = input === city ? item.city : item.label;
+          if (!label || seen.has(label)) continue;
+          seen.add(label);
+          const option = document.createElement('div');
+          option.id = 'dc-address-' + list.childElementCount;
+          option.setAttribute('role', 'option');
+          option.textContent = label;
+          option.addEventListener('click', () => choose(item, input));
+          list.append(option);
+        }
+        input.closest('label').after(list);
+        list.hidden = !list.childElementCount;
+        input.setAttribute('aria-expanded', String(!list.hidden));
+      }, 250);
+    }
+    // Сохраняем фокус на поле при выборе мышью или касанием.
+    list.addEventListener('mousedown', e => e.preventDefault());
+    function navigate(e) {
+      if (e.key === 'Escape') return close();
+      if (list.hidden) return;
+      if (e.key === 'Enter' && selected >= 0) {
+        e.preventDefault();
+        list.children[selected].click();
+      }
+      if (!['ArrowDown', 'ArrowUp'].includes(e.key)) return;
+      e.preventDefault();
+      const n = list.childElementCount;
+      selected = e.key === 'ArrowDown' ? (selected + 1) % n : (selected > 0 ? selected : n) - 1;
+      const active = list.children[selected];
+      for (const option of list.children) option.setAttribute('aria-selected', String(option === active));
+      e.target.setAttribute('aria-activedescendant', active.id);
+      active.scrollIntoView({ block: 'nearest' });
+    }
+    return close;
+  }
+
+  window.deliveryCheckout = function (form, refresh) {
+    const panel = form.querySelector('[data-delivery-checkout]');
+    const ticket = panel.querySelector('[name=delivery_ticket]');
+    const status = panel.querySelector('.dc-status');
+    const days = panel.querySelector('.dc-days');
+    const retry = panel.querySelector('.dc-retry');
+    const field = name => form.elements.namedItem(name);
+    const city = field('city'), street = field('street');
+    const closeSuggestions = suggestions(city, street, refresh);
+    let timer, pending, key, lastAddress, selected = panel.dataset.initialDate;
+    let state, current, calculatedAt;
+    function address() {
+      const id = field('addr')?.value;
+      const saved = id && id !== 'new';
+      if (saved && field('addr_edit')?.value !== '1') {
+        const edit = form.querySelector('[name=addr]:checked')?.closest('.addr-item')?.querySelector('.addr-edit');
+        if (!edit) return null;
+        const row = JSON.parse(edit.dataset.a);
+        // Старые адреса могут быть одной строкой. Для подписи передаём ровно
+        // те же два поля, которые сервер возьмёт из сохранённой записи.
+        return { city: row.city || '', street: row.street || '' };
+      }
+      const place = city.value.trim().slice(0, 80);
+      if (!saved && !place) return null;
+      return { city: place, street: street.value.trim().slice(0, 200) };
+    }
+
+    function message(text, warning = false) {
+      status.textContent = text;
+      status.classList.toggle('dc-warn', warning);
+    }
+    function reset(text, caption) {
+      current = null;
+      ticket.value = '';
+      days.replaceChildren();
+      retry.hidden = true;
+      message(text);
+      state = { ready: false, price: null, caption };
+    }
+    function showQuote(result, goods) {
+      const q = result.quote;
+      if (!q || typeof q.matched !== 'boolean' || !result.ticket || !Array.isArray(q.dates)) {
+        message(result.error || 'Не удалось рассчитать доставку.', true);
+        retry.hidden = false;
+        state.caption = 'Нет расчёта';
+        return;
+      }
+      const price = q.matched ? q.price : null;
+      const caption = price == null ? 'По согласованию' : price ? money(price) : 'Бесплатно';
+      const dates = q.matched ? q.dates.slice(0, 3) : [];
+      const notes = [];
+      if (!q.matched) {
+        if (/^(Укажите|Уточните) /.test(q.reason)) notes.push(q.reason);
+        notes.push('Дату и стоимость согласует менеджер.');
+      }
+      else {
+        notes.push(price == null ? 'Стоимость согласует менеджер.' : price ? 'Доставка — ' + caption + '.' : 'Доставка бесплатная.');
+        if (q.freeFrom != null && goods < q.freeFrom && price !== 0) notes.push('Бесплатно от ' + money(q.freeFrom) + '.');
+        if (!dates.length) notes.push('Дату доставки согласует менеджер.');
+      }
+      if (q.belowMinimum) {
+        const left = Math.round((q.min - goods) * 100) / 100;
+        notes.unshift('Минимум для доставки — ' + money(q.min) + '. Добавьте товаров ещё на ' + money(left) + '.');
+      }
+      const text = notes.join(' ');
+      if (!selected && dates.length) selected = dates[0];
+      function commit() {
+        const stale = dates.length && !dates.includes(selected);
+        message(stale ? 'Выбранная дата недоступна. Выберите другую дату. ' + text : text, !!(stale || q.belowMinimum));
+        state = { ready: !stale && !q.belowMinimum, price, caption };
+        ticket.value = state.ready ? result.ticket : '';
+      }
+      current = result;
+      calculatedAt = Date.now();
+      if (!dates.length) {
+        const empty = document.createElement('input');
+        empty.type = 'hidden';
+        empty.name = 'date';
+        empty.value = '';
+        days.append(empty);
+      }
+      for (const iso of dates) {
+        const when = new Date(iso + 'T00:00:00Z');
+        const label = document.createElement('label');
+        const choice = document.createElement('input');
+        const title = document.createElement('span');
+        const weekday = document.createElement('small');
+        weekday.textContent = day.format(when);
+        title.append(weekday, date.format(when));
+        choice.type = 'radio';
+        choice.name = 'date';
+        choice.value = iso;
+        choice.checked = selected === iso;
+        choice.addEventListener('change', () => {
+          if (current !== result || !choice.checked) return;
+          selected = iso;
+          commit();
+          refresh();
+        });
+        label.append(choice, title);
+        days.append(label);
+      }
+      commit();
+    }
+
+    // Ключ не зависит от баллов и номера квартиры. Смена суммы, адреса или
+    // способа получения сразу сбрасывает подпись, даже до следующего запроса.
+    function sync(active, goods) {
+      const addr = active ? address() : null;
+      const place = addr?.street ? JSON.stringify(addr) : '';
+      const next = active ? place + '|' + goods : 'pickup';
+      // Серверная подпись действует полчаса. При возвращении к старой форме
+      // проверяем дату и сумму ещё раз, не подменяя выбор пользователя.
+      if (key === next && (!current || Date.now() - calculatedAt < 29 * 60 * 1000)) return state;
+      key = next;
+      ticket.disabled = !active;
+      clearTimeout(timer);
+      pending?.abort();
+      pending = null;
+      if (!active || field('addr')?.value !== 'new' && field('addr_edit')?.value === '0') closeSuggestions();
+      if (place) {
+        if (lastAddress && lastAddress !== place) selected = '';
+        lastAddress = place;
+      }
+      if (!active || !place) reset('Укажите город, улицу и дом для расчёта доставки.', 'По адресу');
+      else if (!goods) reset('Добавьте товары для расчёта доставки.', 'Нет товаров');
+      else {
+        reset('Рассчитываем стоимость и даты доставки…', 'Расчёт…');
+        timer = setTimeout(async () => {
+          const job = pending = new AbortController();
+          const result = await post('quote', { ...addr, goods }, job);
+          if (pending !== job) return;
+          pending = null;
+          showQuote(result, goods);
+          refresh();
+        }, 450);
+      }
+      return state;
+    }
+
+    function reload() {
+      key = null;
+      refresh();
+    }
+    retry.addEventListener('click', reload);
+    document.addEventListener('visibilitychange', () => {
+      if (!document.hidden && !form.inert && !form.dataset.sent) refresh();
+    });
+    for (const input of [city, street]) {
+      input.addEventListener('input', refresh);
+      input.addEventListener('change', refresh);
+    }
+    return { sync, reload };
+  };
+})();

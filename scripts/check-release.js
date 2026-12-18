@@ -54,6 +54,11 @@ function checkRelease(env) {
   if (!has('CATALOG_FEED_URL')) warnings.push('Проверьте адрес XML в настройках каталога');
   const sms = ['SMSC_LOGIN', 'SMSC_PASSWORD'];
   requireKeys(sms);
+  if (!has('DADATA_TOKEN')) warnings.push('Подсказки адресов DaData выключены');
+  if (has('YANDEX_GEOCODER_ENABLED') && !['0','1'].includes(env.YANDEX_GEOCODER_ENABLED)) {
+    errors.push('Укажите 0 или 1 для YANDEX_GEOCODER_ENABLED');
+  }
+  if (env.YANDEX_GEOCODER_ENABLED === '1') requireKeys(['YANDEX_GEOCODER_KEY']);
   if (has('CATALOG_MAX_LOSS_PERCENT') &&
       !/^(?:[1-9]\d?|100)$/.test(env.CATALOG_MAX_LOSS_PERCENT.trim())) {
     errors.push('Укажите целое число от 1 до 100 для CATALOG_MAX_LOSS_PERCENT');

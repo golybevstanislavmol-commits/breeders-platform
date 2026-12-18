@@ -50,6 +50,7 @@ flowchart TD
 | Работа сотрудника | `manager.js`, `desk.js`, `routes/admin/orders.js` | `deskData.js`, `orderFlow.js`, `points.js` | `deskForm.js`, `adminViews.js` |
 | Администрирование клуба | `routes/admin/users.js`, `transfer.js`, `moderation.js`, `loyalty.js`, `export.js` в той же папке | `http/admin.js`, `points.js` | `adminViews.js` |
 | Тексты СМС | `routes/admin/sms.js` | `smsTemplates.js`, `phones.js`, `authSecurity.js`, общая проверка `public/smsText.js` | `public/smsEditor.js`, `public/smsEditor.css` |
+| [Логистика](delivery.md) | `delivery/routes.js` | `delivery/config.js`, `delivery/geo.js`, `delivery/engine.js`, `delivery/ticket.js`, `delivery/runs.js` | `delivery/adminView.js`, `public/deliveryAdmin.js`, `public/deliveryMap.js`, `public/deliveryCheckout.js` |
 | Аналитика и задачи | `analyticsViews.js`, `manager.js` | `analytics.js`, `productInsights.js`, `onec/archive.js` | `analyticsViews.js` |
 | Интеграция УТ | `routes/admin/onec.js`, `onec/directory.js`, `onec/exchangeAdmin.js` | [Карта файлов 1С](onec.md) | Симулятор, таблицы и журнал в `/admin/onec` |
 | База и настройки | `db.js`, `config.js` | `db/transaction.js`, [схема и миграции](data.md) | Проверки в `scripts/check-release.js` |

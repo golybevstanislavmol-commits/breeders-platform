@@ -8,6 +8,8 @@
   const submit = form.querySelector('.df-submit');
   const cart = new Map();
   const repeat = field('repeat_id');
+  const dynamic = !!form.querySelector('[data-delivery-checkout]');
+  const calculator = dynamic && window.deliveryCheckout?.(form, totals);
   const money = n => n.toLocaleString('ru-RU', { maximumFractionDigits: 2 }) + ' ₽';
   const node = (tag, cls, text) => {
     const n = document.createElement(tag);
@@ -244,21 +246,27 @@
       submit.disabled = blocked;
     }
     const goods = cents / 100;
-    const fee = pickup || (free !== '' && goods >= +free) ? 0 : delivery === '' ? null : +delivery;
+    const calc = calculator && calculator.sync(!pickup, blocked ? 0 : goods);
+    const routed = dynamic && !pickup;
+    const fee = routed ? calc?.price ?? null : pickup || (free !== '' && goods >= +free) ? 0 : delivery === '' ? null : +delivery;
+    if (dynamic) submit.disabled = form.inert || blocked || (routed && !calc?.ready);
     el('buyer').textContent = field('subject').value === 'new' ? field('name').value || 'Новый клиент'
       : field('buyer_name').value || el('selected').querySelector('b')?.textContent || 'Покупатель не выбран';
     el('count').textContent = 'Товары · ' + count + ' шт.';
     el('cost').textContent = money(goods);
     el('method').textContent = pickup ? 'Самовывоз' : 'Доставка';
-    el('fee').textContent = fee == null ? 'Уточнить' : fee ? money(fee) : 'Бесплатно';
+    el('fee').textContent = routed ? calc?.caption || 'Обновите страницу' : fee == null ? 'Уточнить' : fee ? money(fee) : 'Бесплатно';
     el('caption').textContent = blocked ? 'Промежуточно' : fee == null ? 'Без доставки' : 'Итого';
-    el('amount').textContent = money(goods + (fee || 0));
+    el('amount').textContent = money((cents + Math.round((fee || 0) * 100)) / 100);
     return fee;
   }
   form.addEventListener('input', e => {
     error('');
     if (e.target.name === 'who') show('other', field('who').checked);
     if (['method', 'name', 'buyer_name'].includes(e.target.name)) totals();
+  });
+  if (dynamic) form.addEventListener('change', e => {
+    if (e.target.name === 'method') totals();
   });
   form.addEventListener('keydown', e => {
     if (e.key === 'Enter' && e.target.tagName === 'INPUT') e.preventDefault();
@@ -270,6 +278,7 @@
     if (!cart.size) return error('Добавьте хотя бы один товар.', el('product'));
     error('');
     const fee = totals();
+    if (submit.disabled) return;
     const body = new URLSearchParams(new FormData(form));
     if (body.has('buyer_name')) {
       body.set('name', body.get('buyer_name'));
@@ -289,6 +298,7 @@
       form.inert = false;
       submit.disabled = false;
       submit.textContent = 'Создать заказ';
+      if (calculator && /доставк|рейс/i.test(err.message)) calculator.reload();
       error(err instanceof TypeError || err instanceof SyntaxError
         ? 'Нет ответа от сервера. Проверьте список заказов перед повторной отправкой.' : err.message);
     }

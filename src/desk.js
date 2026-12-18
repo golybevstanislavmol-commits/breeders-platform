@@ -65,7 +65,7 @@ function queue(base,{rows,filters,counts,view,page,pages,q,source,subject},buyer
       return html`<a class="ds-line ds-row" href="${base}/${o.id}">
         <div><b>№ ${o.id}</b> · ${channel(o)}<small>${stamp(o.created_at)}</small></div>
         <div class="ds-person"><b>${o.name}</b><small>${o.phone}${base==='/admin/desk'?' · '+(o.owner||'Не назначен'):''}</small></div>
-        <div class="ds-delivery">${pickup?'Самовывоз':d.method==='courier'?'Курьер':'Получение'}<small>${pickup?warehouse(d.point):[d.addr?.city, d.method?CO.dayText(d.date):o.address,d.slot].filter(Boolean).join(' · ')}</small></div>
+        <div class="ds-delivery">${pickup?'Самовывоз':d.method==='courier'?'Курьер':'Получение'}<small>${pickup?warehouse(d.point):[d.addr?.city, d.method?CO.deliveryDay(d):o.address,d.slot].filter(Boolean).join(' · ')}</small></div>
         <div class="ds-badge">${state(o)}${o.exchange==='error' && html`<small class="ds-warn">Проверить 1С</small>`}</div>
         <div class="ds-price"><b>${amount(o)}</b><small>${o.items.reduce((s,i)=>s+i.qty,0)} шт.${unknownFee(o)?' · без доставки':''}</small></div>
       </a>${buyer && html`<div class="ds-again"><span>${o.items[0]?.name}${o.items.length>1?' и ещё '+(o.items.length-1):''}</span>${repeatLink(base,o.id,subject)}</div>`}`;
@@ -89,9 +89,10 @@ function queue(base,{rows,filters,counts,view,page,pages,q,source,subject},buyer
   </section>`:''}`;
 }
 
-function controls(base,o,token) {
+function controls(base,o,token,runs) {
   const next=require('./orderFlow').nextStatuses(o);
   const canQuote=unknownFee(o) && !o.exchange && ['new','confirmed'].includes(o.status);
+  const canSchedule=o.details?.delivery && !o.details.date && !o.exchange && ['new','confirmed'].includes(o.status);
   return html`<form method="post" class="ds-box ds-controls" action="${base}/${o.id}/status">
     <input type="hidden" name="token" value="${token}"><input type="hidden" name="from" value="${o.status}">
     <div class="ds-pair"><h2>Обработка</h2>${state(o)}</div>
@@ -99,13 +100,23 @@ function controls(base,o,token) {
       ${o.exchange==='error' && html`<br>Обратитесь к администратору.`}</p>`}
     ${base==='/admin/desk' && html`<a href="/admin/onec/orders/${o.id}">Обмен с 1С →</a>`}
     ${o.desk_guest && html`<p class="ds-tip">Клиент без кабинета. Номер не подтверждён, автоматическое создание клиента в 1С недоступно.</p>`}
+    ${canSchedule && runs.length > 0 && html`<label>Согласованный рейс
+      <select name="agreed_run" style="width:100%;margin-top:6px">
+        <option value="">Не назначен</option>
+        ${runs.map(r=>html`<optgroup label="${r.warehouse} · ${r.route}">
+          ${r.dates.map(day=>html`<option value="${r.zoneId}/${day}">${CO.dayText(day)} · ${r.warehouse} · ${r.route}</option>`)}
+        </optgroup>`)}
+      </select></label><small>Выберите рейс или укажите отдельную дату ниже. Стоимость согласуйте с клиентом.</small>`}
+    ${canSchedule && html`<label>Согласованная дата доставки
+      <input type="date" name="agreed_day" min="${require('./delivery/runs').moscowDay()}"></label>
+      <small>Укажите день после согласования с клиентом и складом.</small>`}
     ${canQuote && html`<label>Согласованная доставка, ₽
       <input type="text" inputmode="decimal" name="fee" placeholder="Например, 350" maxlength="10" pattern="[0-9]{1,7}([.,][0-9]{1,2})?">
     </label><small>Укажите цену до отгрузки. Для бесплатной доставки введите 0 ₽. Стоимость будет видна покупателю.</small>`}
     <label>Внутренняя заметка
       <textarea name="note" rows="3" maxlength="1000" placeholder="Что уточнили у клиента"></textarea>
     </label><small>Видна только сотрудникам. Сохранится и при смене статуса.</small>
-    <button class="ds-btn ds-soft" name="status" value="${o.status}">${canQuote?'Сохранить изменения':'Сохранить заметку'}</button>
+    <button class="ds-btn ds-soft" name="status" value="${o.status}">${canQuote||canSchedule?'Сохранить изменения':'Сохранить заметку'}</button>
     ${next.map(s=>s==='cancelled'?html`<details class="ds-cancel"><summary>Отменить заказ</summary>
       <p>Укажите причину во внутренней заметке. Отмену нельзя отозвать.</p>
       <button class="ds-btn" name="status" value="cancelled">Отменить заказ № ${o.id}</button>
@@ -122,7 +133,7 @@ function availabilityLine(item, snapshot) {
     ${row.stock_snapshot_at && html`<small>Данные на ${stamp(row.stock_snapshot_at)} МСК</small>`}`;
 }
 
-function detail(base,o,events,token,assign,snapshot) {
+function detail(base,o,events,token,assign,snapshot,runs) {
   const d=o.details||{},admin=base==='/admin/desk';
   const profile=admin?(o.subject.startsWith('c')?'/admin/breeders/contact/'+o.subject.slice(1):'/admin/users/'+o.user_id):'/manager/'+o.subject;
   return html`<p class="ds-sub">${channel(o)} · ${stamp(o.created_at)} МСК · Ответственный — ${o.owner||'Не назначен'}</p>
@@ -142,13 +153,14 @@ function detail(base,o,events,token,assign,snapshot) {
         <b>${rub(Math.round(i.price*100)*i.qty/100)}</b></div>`)}
       <div class="ds-pair">Товары <b>${rub(o.total)}</b></div>
       ${o.points_used>0 && html`<div class="ds-pair">Списано баллами <b>−${rub(o.points_used)}</b></div>`}
-      ${d.method==='courier' && html`<div class="ds-pair">Доставка <b>${CO.priceText(d.delivery_price)}</b></div>`}
+      ${d.method==='courier' && html`<div class="ds-pair">Доставка <b>${CO.deliveryCost(d)}</b></div>`}
       <div class="ds-pair ds-total">${unknownFee(o)?'Без доставки':'К оплате'} <b>${amount(o)}</b></div>
       ${d.payment && html`<p>${CO.PAYMENTS[d.payment]?.[0]||d.payment}</p>`}
     </section>
     <section class="ds-box"><h2>${CO.METHODS[d.method]||'Получение'}</h2>
       <p>${warehouse(d.point)||d.address||o.address}</p>
-      ${d.method==='courier' && html`<p>${CO.dayText(d.date)} ${d.slot}</p>`}
+      ${d.delivery && html`<p>${d.delivery.route ? d.delivery.warehouse+' · '+d.delivery.route : 'Маршрут требует согласования'}</p>`}
+      ${d.method==='courier' && html`<p>${CO.deliveryDay(d)} ${d.slot}</p>`}
       ${d.addr_note && html`<p>${d.addr_note}</p>`}
       ${d.name && html`<p>Получатель · ${d.name} · ${d.phone}</p>`}
       ${d.contact && html`<p>Связь · ${{call:'Телефон',telegram:'Telegram',whatsapp:'WhatsApp'}[d.contact]}</p>`}
@@ -156,7 +168,7 @@ function detail(base,o,events,token,assign,snapshot) {
       ${o.manager_note && html`<p>Сообщение клиенту · ${o.manager_note}</p>`}
     </section>
   </div><aside class="ds-col">
-    ${controls(base,o,token)}
+    ${controls(base,o,token,runs)}
     <section class="ds-box"><h2>История заказа</h2>
       ${events.map(e=>html`<div class="ds-event">
         <b>${!e.from_status?'Заказ создан':e.from_status===e.status?'Заметка':ORDER_STATUS[e.from_status]+' → '+ORDER_STATUS[e.status]}</b>
@@ -221,7 +233,9 @@ function register({app,pool,admin,wrap,flash,page,inTx,normPhone,checkoutConfig,
       const o=await D.order(pool,req.user,req.params.id);
       const events=await D.history(pool,o.id);
       const assign=req.user.is_admin ? await assignment(pool,o.subject,token(req)) : '';
-      show(req,res,'Заказ № '+o.id,detail(base,o,events,token(req),assign,await D.orderAvailability(pool,o)));
+      const runs = o.details?.delivery && !o.details.date && !o.exchange
+        ? await D.deliveryRuns(pool, o.total) : [];
+      show(req,res,'Заказ № '+o.id,detail(base,o,events,token(req),assign,await D.orderAvailability(pool,o),runs));
     }));
     app.post(base+'/:id/status',route(async(req,res)=>{
       const message=await inTx(db=>D.update(db,req));

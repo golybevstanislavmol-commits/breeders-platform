@@ -2,7 +2,7 @@
 
 [Архитектура](architecture.md) · [Роли](club.md) · [Заказы](commerce.md)
 
-В порядке регистрации — 169 обработчиков и 8 подключений middleware по префиксу.
+В порядке регистрации — 175 обработчиков и 9 подключений middleware по префиксу.
 `auth` требует входа, `admin` проверяет признак администратора. `-` обозначает прочий обработчик.
 Проверки на префиксе `USE` действуют и на последующие вложенные маршруты. Права менеджера, владение объектом, токены форм и условия внутри функций здесь не показаны.
 
@@ -10,6 +10,7 @@
 
 | Метод | Путь | Цепочка |
 |---|---|---|
+| USE | `/vendor/leaflet` | `-` |
 | GET | `/catalog-img/:id/:size.webp` | `-` |
 | GET | `/` | `-` |
 | GET | `/rules` | `-` |
@@ -157,6 +158,12 @@
 | POST | `/admin/orders/:id` | `admin,-` |
 | GET | `/admin/checkout` | `admin,-` |
 | POST | `/admin/checkout` | `admin,-` |
+| GET | `/admin/delivery` | `admin,-` |
+| GET | `/admin/delivery/runs` | `admin,-` |
+| POST | `/admin/delivery` | `admin,-,-,-` |
+| POST | `/admin/delivery/check` | `admin,-,-,-,-` |
+| POST | `/app/delivery/suggest` | `auth,-,-,-` |
+| POST | `/app/delivery/quote` | `auth,-,-,-` |
 | GET | `/admin/reviews` | `admin,-` |
 | POST | `/admin/reviews/:id` | `admin,-` |
 | GET | `/admin/litters` | `admin,-` |

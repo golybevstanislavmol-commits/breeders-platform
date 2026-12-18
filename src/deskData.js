@@ -251,13 +251,21 @@ async function create(db,req,normPhone) {
   check(details.method===b.method && details.payment===b.payment &&
     (b.method==='pickup' ? /^\d+$/.test(b.point) && cfg.pickup_points[b.point]===details.point
      : (b.date||'')===details.date && (b.slot||'')===details.slot),'Проверьте способ получения, время и оплату',409);
-  details.delivery_price=CO.deliveryPrice(cfg,details.method,total);
+  const deliveryError = require('./delivery/ticket').applyDelivery(cfg,details,b,total,actor.id);
+  check(!deliveryError,deliveryError,409);
   check(String(details.delivery_price??'')===b.expected_delivery,'Стоимость доставки изменилась. Обновите форму.',409);
   const {rows:[o]} = await db.query(`INSERT INTO orders (user_id,items,address,comment,total,details,checkout_key,created_by)
     VALUES($1,$2,$3,$4,$5,$6,$7,$8) RETURNING id`,[buyer.id,JSON.stringify(items),details.address,comment,total,details,b.key,actor.id]);
   await db.query(`INSERT INTO order_events(order_id,actor,status,note) VALUES($1,$2,'new',$3)`,
     [o.id,actor.id,previous?'На основе заказа '+previous.label:b.subject==='new'?'Менеджер отметил согласие клиента на обработку данных.':null]);
   return o.id;
+}
+async function deliveryRuns(db,total,lock=false) {
+  const {config}=await require('./delivery/config').load(db,lock);
+  if (!config.enabled) return [];
+  const {quoteZone}=require('./delivery/engine');
+  const now=new Date();
+  return config.zones.map(z=>quoteZone(z,total,now)).filter(q=>q.matched && q.dates.length && !q.belowMinimum);
 }
 async function update(db,req) {
   await staffLock(db,req);
@@ -272,7 +280,28 @@ async function update(db,req) {
   check(status!=='cancelled' || from===status || note,'Укажите причину во внутренней заметке.',409);
   const noteOnly = status===from;
   const fee = text(req.body.fee,30);
-  check(noteOnly ? note || fee : transitions[from]?.includes(status),'Проверьте статус или текст заметки',409);
+  const agreed = text(req.body.agreed_day,20);
+  const run = text(req.body.agreed_run,100);
+  check(noteOnly ? note || fee || agreed || run : transitions[from]?.includes(status),'Проверьте статус или текст заметки',409);
+  let schedule;
+  if ((agreed || run) && status!=='cancelled') {
+    const { validDay, moscowDay } = require('./delivery/runs');
+    check(!o.exchange && ['new','confirmed'].includes(from) && o.details?.method==='courier' &&
+      o.details.delivery && !o.details.date, 'Дата доставки уже назначена или заказ передан в 1С.',409);
+    check(!agreed || !run, 'Выберите рейс или укажите отдельную дату.');
+    if (run) {
+      const [zoneId,day]=run.split('/');
+      const q=(await deliveryRuns(db,o.total,true)).find(z=>z.zoneId===zoneId && z.dates.includes(day));
+      check(q && run===zoneId+'/'+day, 'Рейс недоступен. Обновите заказ и выберите другую дату.',409);
+      Object.assign(o.details.delivery,{zoneId,warehouse:q.warehouse,route:q.route,assigned:true});
+      o.details.date=day;
+    } else {
+      check(validDay(agreed) && agreed >= moscowDay(), 'Проверьте согласованную дату.');
+      o.details.date=agreed;
+    }
+    schedule=['Согласована дата доставки',o.details.date.split('-').reverse().join('.'),
+      o.details.delivery.warehouse,o.details.delivery.route].filter(Boolean).join(' · ');
+  }
   let quote;
   if (fee && status!=='cancelled') {
     check(!o.exchange && ['new','confirmed'].includes(from) && o.details?.method==='courier'
@@ -280,15 +309,16 @@ async function update(db,req) {
     check(/^\d{1,7}([.,]\d{1,2})?$/.test(fee),'Проверьте сумму доставки');
     const price=Number(fee.replace(',','.'));
     o.details.delivery_price=price;
-    await db.query('UPDATE orders SET details=$1,updated_at=now() WHERE id=$2',[o.details,o.id]);
+    if (o.details.delivery) o.details.delivery.price=price;
     quote='Согласована доставка · '+require('./html').rub(price);
   }
+  if (quote || schedule) await db.query('UPDATE orders SET details=$1,updated_at=now() WHERE id=$2',[o.details,o.id]);
   const result = noteOnly ? {} : await change(db,o,{status,actor,cancelReason:note});
   check(!result.error,result.error,409);
-  const message = [result.queued,quote,note].filter(Boolean).join('\n') || null;
+  const message = [result.queued,schedule,quote,note].filter(Boolean).join('\n') || null;
   await db.query(`INSERT INTO order_events(order_id,actor,from_status,status,note) VALUES($1,$2,$3,$4,$5)`,
     [o.id,actor,from,result.queued?from:status,message]);
   return result.queued || (noteOnly?'Данные сохранены':'Статус заказа обновлён');
 }
 
-module.exports={DeskError,text,clients,client,products,list,order,orderAvailability,history,create,update,transitions,archive,repeatOrder};
+module.exports={DeskError,text,clients,client,products,list,order,orderAvailability,history,create,update,transitions,archive,repeatOrder,deliveryRuns};

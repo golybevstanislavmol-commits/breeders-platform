@@ -3,9 +3,8 @@ const assert = require('node:assert/strict');
 const { randomUUID } = require('node:crypto');
 const { startLocal } = require('../scripts/local-test');
 const { day, iso } = require('../src/analytics');
-const { dueCount } = require('../src/manager');
 
-test('Клиенты менеджера, сроки и общая история заказов', async t => {
+test('Клиенты менеджера, контакты и общая история заказов', async t => {
   const { base,db,password,close } = await startLocal();
   t.after(close);
   const one = async (sql,args) => (await db.query(sql,args)).rows[0];
@@ -39,19 +38,26 @@ test('Клиенты менеджера, сроки и общая история
     assert.equal(r.status,200,r.html.slice(0,200));
     return r.html;
   };
-  const form = html => ({
+  const credentials = html => ({
     token:html.match(/name="token" value="([^"]+)"/)[1],last:html.match(/name="last" value="(\d+)"/)[1],
-    result:'call',due:'',note:'Итог <звонка>',
   });
+  const form = html => ({...credentials(html),intent:'contact',result:'call',note:'Итог <звонка>'});
+  const owner = (html,id) => ({...credentials(html),intent:'owner',manager:id});
+  const noTasks = html => assert.doesNotMatch(html,
+    /Задачи|Просрочено|Срок контакта|Следующий контакт|view=(?:tasks|today|later|undated)|name="due"|value="task"|value="assigned"/iu);
+  const oldViews=['tasks','today','later','undated'];
   assert.equal((await get('/login',{phone:manager.phone,password})).status,302);
 
-  await t.test('Поиск и сроки учитывают только действующие назначения',async()=>{
-    assert.equal(await dueCount(db,manager.id),2);
-    const tasks = await page('/manager?view=today');
-    assert.match(tasks,/Перезвонить/);
-    assert.match(tasks,/Просрочено/);
-    assert.doesNotMatch(tasks,/Не мой клиент|Без срока/);
-    assert.match(await page('/manager?view=undated'),/Без срока/);
+  await t.test('Поиск по своим клиентам и старые ссылки на задачи открывают обычный список',async()=>{
+    for (const v of oldViews) {
+      const clients=await page('/manager?view='+v);
+      noTasks(clients);
+      assert.match(clients,/Алёна/);
+      assert.match(clients,/Архив/);
+      assert.match(clients,/Без срока/);
+      assert.doesNotMatch(clients,/Перезвонить|Задача из архива|Не мой клиент/);
+    }
+    noTasks(await page('/manager/orders'));
     for(const q of ['МАЙСКИЙ','алена','8 (900) 000-00-13']){
       const rows=await page('/manager?q='+encodeURIComponent(q));
       assert.match(rows,/Алёна/);
@@ -60,20 +66,30 @@ test('Клиенты менеджера, сроки и общая история
     assert.equal((await get('/manager/u'+foreign.id)).status,404);
   });
 
-  await t.test('Сохранение контакта сохраняет фильтр, завершение снимает напоминание',async()=>{
+  await t.test('Сохраняются результат разговора, история, фильтр и запрет связи. Задачи недоступны',async()=>{
     const path='/manager/'+uid+'?view=today&q=900';
-    const body=form(await page(path));
-    assert.equal((await get(path,{...body,due:iso(today+2)})).to,path);
+    const card=await page(path);
+    noTasks(card);
+    assert.match(card,/name="intent" value="contact"/);
+    const body=form(card);
+    const oldForm={...body};
+    delete oldForm.intent;
+    for (const forbidden of [oldForm,{...body,intent:'task'},{...body,result:'assigned'},
+      {...body,due:''},{...body,due:iso(today+2)}]) {
+      assert.equal((await get(path,forbidden)).status,403);
+    }
+    assert.equal((await get(path,body)).to,'/manager/'+uid+'?q=900');
     assert.equal((await get(path,body)).status,409);
-    assert.equal(await dueCount(db,manager.id),1);
-    assert.match(await page('/manager?view=later'),/Итог &lt;звонка&gt;/);
-    assert.equal((await get(path,form(await page(path)))).status,303);
-    assert.doesNotMatch(await page('/manager?view=tasks'),/Алёна/);
+    assert.match(await page(path),/Итог &lt;звонка&gt;/);
+    assert.deepEqual(await one('SELECT note,due::text FROM analytics_actions WHERE id=$1',[body.last]),
+      {note:'Перезвонить',due:iso(today)});
+    assert.deepEqual(await one('SELECT result,note,due FROM analytics_actions WHERE subject=$1 ORDER BY id DESC LIMIT 1',[uid]),
+      {result:'call',note:body.note,due:null});
+    assert.match(await page('/manager?view=tasks'),/Алёна/);
     const stopPath='/manager/c'+legacy.id;
-    assert.equal((await get(stopPath,{...form(await page(stopPath)),result:'stop',due:iso(today+1)})).status,303);
+    assert.equal((await get(stopPath,{...form(await page(stopPath)),result:'stop'})).status,303);
     assert.doesNotMatch(await page(stopPath),/href="tel:|name="result"/);
     assert.doesNotMatch(await page('/manager?view=tasks'),/Задача из архива/);
-    assert.equal(await dueCount(db,manager.id),0);
   });
 
   await t.test('Заказы сайта и 1С идут по дате, совпавший документ один, чужой скрыт',async()=>{
@@ -111,7 +127,7 @@ test('Клиенты менеджера, сроки и общая история
     assert.equal((await get(profile,stale)).status,409);
   });
 
-  await t.test('Главный менеджер ведёт своих клиентов и распределяет задачи по отделу',async()=>{
+  await t.test('Главный менеджер видит клиентов отдела и отдельно меняет ответственного и записывает контакт',async()=>{
     const lead = await one(`INSERT INTO users(staff_login,name,role,password_hash,referral_code)
       SELECT 'team.lead','Руководитель','lead_manager',password_hash,$1 FROM users WHERE is_admin LIMIT 1
       RETURNING id,staff_login,role`,[randomUUID()]);
@@ -138,37 +154,46 @@ test('Клиенты менеджера, сроки и общая история
     cookie='';
     assert.equal((await get('/login',{phone:lead.staff_login,password})).to,'/manager/orders');
     const self=await page('/manager');
+    noTasks(self);
+    noTasks(await page('/manager/orders?team=1'));
     assert.match(self,/Клиент руководителя/);
     assert.doesNotMatch(self,/Не мой клиент|Покупатель без назначения/);
     const team=await page('/manager?team=1');
-    assert.match(team,/Загрузка менеджеров/);
+    noTasks(team);
+    assert.match(team,/Весь отдел/);
     assert.match(team,/Ответственный · Другой менеджер/);
     assert.match(team,/Покупатель без назначения/);
     assert.doesNotMatch(team,/Закреплён за администратором|Исключённый контакт|Свободный архив|Нет заказов/);
     for (const key of ['u'+privateBuyer.id,'u'+noOrder.id,'c'+excluded.id,'c'+outside.id]){
       assert.equal((await get('/manager/'+key+'?team=1')).status,404);
     }
-    assert.equal(await dueCount(db,lead),1);
-    assert.equal(await dueCount(db,lead,true),2);
-    const staffList=await page(ownerPath+'&view=today');
-    assert.match(staffList,/Не мой клиент/);
-    assert.doesNotMatch(staffList,/Клиент руководителя|Покупатель без назначения/);
+    for (const v of oldViews) {
+      const staffList=await page(ownerPath+'&view='+v);
+      noTasks(staffList);
+      assert.match(staffList,/Не мой клиент/);
+      assert.match(staffList,/Алёна/);
+      assert.doesNotMatch(staffList,/Клиент руководителя|Покупатель без назначения/);
+    }
     const profile=await page('/manager/u'+foreign.id);
+    noTasks(profile);
     assert.match(profile,new RegExp('value="'+other.id+'" selected'));
     assert.match(profile,/view=all&subject=u\d+&amp;team=1/);
     const stoppedPath='/manager/c'+legacy.id+'?team=1';
     const stopped=await page(stoppedPath);
     assert.doesNotMatch(stopped,/name="result"|name="note"|name="due"|href="tel:/);
     assert.match(stopped,/Запрет на связь сохранится/);
+    assert.equal((await get(stoppedPath,{...form(stopped),manager:manager.id})).status,409);
     assert.equal((await get(stoppedPath,{...form(stopped),manager:other.id})).status,409);
     const freeCard=await page(freePath);
+    noTasks(freeCard);
     assert.match(freeCard,/Назначить ответственного/);
     const assignForm=freeCard.match(/<details[^>]*id="responsible"[^>]*>[\s\S]*?<\/form>/)[0];
     assert.match(assignForm,/name="intent" value="owner"/);
     assert.doesNotMatch(assignForm,/name="result"|name="note"|name="due"/);
-    assert.match(freeCard,/name="intent" value="task"/);
-    const body={...form(freeCard),manager:manager.id,result:'assigned',due:iso(today),note:'Проверить наличие'};
+    assert.doesNotMatch(freeCard,/name="intent" value="contact"/);
+    const body=owner(freeCard,manager.id);
     assert.equal(body.last,'0');
+    assert.equal((await get(freePath,{...form(freeCard),manager:manager.id})).status,409);
     for(const key of ['u'+noOrder.id,'c'+outside.id]){
       assert.equal((await get('/manager/'+key,body)).status,409);
     }
@@ -176,8 +201,19 @@ test('Клиенты менеджера, сроки и общая история
     assert.equal((await get(freePath,body)).to,freePath);
     assert.equal((await get(freePath,body)).status,409);
     assert.doesNotMatch(await page('/manager?team=1&owner=free'),/Покупатель без назначения/);
-    assert.match(await page('/manager?team=1&owner='+manager.id+'&view=today'),/Проверить наличие/);
-    const transfer={...body,...form(await page(freePath)),manager:other.id,result:'assigned'};
+    assert.match(await page('/manager?team=1&owner='+manager.id+'&view=today'),/Покупатель без назначения/);
+    const named=await page(freePath);
+    noTasks(named);
+    assert.match(named,/name="intent" value="contact"/);
+    const call={...form(named),manager:manager.id,note:'Согласован адрес'};
+    assert.equal((await get(freePath,{...call,manager:other.id})).status,409);
+    for (const forbidden of [{...call,intent:'task'},{...call,result:'assigned'},{...call,due:iso(today)}]) {
+      assert.equal((await get(freePath,forbidden)).status,403);
+    }
+    assert.equal((await get(freePath,call)).status,303);
+    const updated=await page(freePath);
+    assert.match(updated,/Согласован адрес/);
+    const transfer=owner(updated,other.id);
     assert.equal((await get(freePath,transfer)).status,303);
     assert.deepEqual(await one('SELECT manager,actor FROM analytics_actions WHERE subject=$1 ORDER BY id DESC LIMIT 1',['u'+free.id]),
       {manager:other.id,actor:lead.id});

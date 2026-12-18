@@ -46,7 +46,7 @@ function nextStep(o, admin, team) {
   return html`<small>${({new:'Проверить состав',confirmed:'Отметить отгрузку',shipped:'Проверить получение'})[o.status]}</small>`;
 }
 
-function frame(base,title,content,{newOrder=false,data,back,due,team,editing=false}={}) {
+function frame(base,title,content,{newOrder=false,data,back,team,editing=false}={}) {
   const admin = base==='/admin/desk';
   return html`<link rel="stylesheet" href="/desk.css?v=3">
   <script defer src="/desk.js?v=1"></script>
@@ -54,8 +54,7 @@ function frame(base,title,content,{newOrder=false,data,back,due,team,editing=fal
     <nav class="ds-nav ds-toolbar" aria-label="Рабочее место">
       ${data ? html`<a href="${admin?'/admin/orders':'/manager'+search({team,owner:data.owner})}">← ${admin?'Админка':team?'Клиенты отдела':'Мои клиенты'}</a>`
         : html`<a href="${back||base}">← ${editing?'К заказу':'Очередь заказов'}</a>`}
-      ${admin ? html`<a href="/admin/users?role=manager">Менеджеры</a>` :
-        html`<a href="/manager?view=tasks${team?'&team=1':''}" title="В счётчике задачи на сегодня и просроченные">${team?'Задачи отдела':'Задачи'}${due>0?' · '+due:''}</a>`}
+      ${admin && html`<a href="/admin/users?role=manager">Менеджеры</a>`}
       ${data && html`<div class="ds-nav ds-alerts">
         ${special.filter(v=>data.filters[v] && (data.counts[v]>0 || data.view===v || v==='free')).map(v=>html`<a
           class="${v==='delivery'?'ds-attention':v==='free'?'':'ds-warn'}" aria-current="${data.view===v?'page':'false'}"

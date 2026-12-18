@@ -1,4 +1,5 @@
 const SEARCH = require('../search');
+const { searchCatalog, cardsFor, suggestions } = require('../services/productSearch');
 const C = require('../catalog');
 const S = require('../shopViews');
 const FEED = require('../feed');
@@ -15,53 +16,19 @@ module.exports = function register(app) {
   // Карточки отдаём порциями: ?p=N — показать первые N порций (ссылка «Показать ещё» работает и без JS),
   // ?part=1 — только N-я порция в JSON, её дописывает shop.js.
   const SHOP_PAGE = 36;
-  // Текст поиска → ранги товаров из полнотекстового поиска; если база не ответила — простой поиск по словам.
-  async function withRank(f) {
-    if (!f.q) return f;
-    try { const rank = await SEARCH.match(f.q); return rank ? { ...f, rank } : f; } catch (e) { console.error('search', e.message); return f; }
-  }
-  // Общая только выдача без фильтров. Смена массива каталога сбрасывает её автоматически.
-  // Формы корзины, баллы, настройки фильтров и HTML всегда собираем заново.
-  const popular = new WeakMap();
-  async function runShop(all, f, withFacets = false) {
-    const plain = f.sort === 'popular' && !f.q && !f.pmin && !f.pmax && !f.wmin && !f.wmax && !f.vml
-      && !C.FILTER_KEYS.some(k => f[k]?.length);
-    if (plain && popular.has(all)) return popular.get(all);
-    const fr = await withRank(f);
-    const { list, facets } = C.filterProducts(all, fr, { withFacets: plain || withFacets });
-    const result = { cards: C.groupVariants(list, all), facets };
-    if (plain) popular.set(all, result);
-    return result;
-  }
-  const ARR_FILTERS = ['brand', 'category', 'pet', 'age', 'taste'];
-  // Умный поиск: понимаем запрос, подставляем фильтры (их видно плашками и можно снять), остаток ищем по тексту.
-  // Если с фильтрами ничего не нашлось — ищем просто по тексту (с исправленными опечатками).
-  async function smartSearch(all, f) {
-    const parsed = SEARCH.parseQuery(f.q, all);
-    const pf = parsed.filters;
-    const merged = { ...f, q: parsed.rest, sort: 'relevance' };
-    for (const k of ARR_FILTERS) if (pf[k]) merged[k] = [...new Set([...(f[k] || []), ...pf[k]])];
-    for (const k of ['wmin', 'wmax', 'vml', 'pmin', 'pmax']) if (pf[k]) merged[k] = pf[k];
-    if (!parsed.rest) merged.sort = f.sort === 'relevance' ? 'popular' : f.sort;
-    const same = !Object.keys(pf).length && parsed.rest === SEARCH.norm(f.q).trim().replace(/\s+/g, ' ');
-    if (same) return null;
-    if ((!parsed.rest && (pf.wmin || pf.wmax || pf.vml)) || (await runShop(all, merged)).cards.length) return { f: merged, fix: parsed.notes.length > 0 };
-    if ((await runShop(all, f)).cards.length) return null; // как написано — находится, оставляем
-    const plain = { ...f, q: parsed.corrected };
-    if (plain.q && plain.q !== SEARCH.norm(f.q).trim() && (await runShop(all, plain)).cards.length) return { f: plain, fix: true };
-    return null;
-  }
+  const smartLink = (result, q) => {
+    const url = S.queryWithout(result.f);
+    return url + (url.includes('?') ? '&' : '?') + new URLSearchParams({ qs:q, s:'1', ...(result.fix ? { fix:'1' } : {}) });
+  };
   app.get('/app/shop', auth, wrap(async (req, res) => {
     const f = C.parseFilters(req.query);
     const { all, stops } = await loadCatalog();
-    if (f.q && !req.query.qs && !req.query.part) {
-      const s = await smartSearch(all, f);
-      if (s) {
-        const url = S.queryWithout(s.f);
-        return res.redirect(url + (url.includes('?') ? '&' : '?') + new URLSearchParams({ qs: f.q, s: '1', ...(s.fix ? { fix: '1' } : {}) }));
-      }
-    }
-    const { cards, facets } = await runShop(all, f, !req.query.part);
+    const result = await searchCatalog(all, f, {
+      interpret: !req.query.qs && !req.query.part, withFacets: !req.query.part,
+    });
+    if (result.smart) return res.redirect(smartLink(result, f.q));
+    const { facets } = result;
+    const cards = cardsFor(result.list, all);
     if (req.query.s && !req.query.part) SEARCH.log(f.qs || f.q, cards.length, req.user.id); // журнал: только отправленные из строки поиска
     const pages = Math.max(1, Math.min(Math.ceil(cards.length / SHOP_PAGE) || 1, toInt(req.query.p) || 1));
     const shown = pages * SHOP_PAGE;
@@ -80,64 +47,21 @@ module.exports = function register(app) {
       filters: C.filterConfig(filterSettings), stops }), { wide: true });
   }));
 
-  // Сколько карточек покажет фильтр — для кнопки «Показать N товаров» в мобильных фильтрах.
   // Подсказки под строкой поиска: что поняли из запроса, бренды и типы, частые запросы, первые товары.
   app.get('/app/shop/suggest', auth, wrap(async (req, res) => {
-    const q = String(req.query.q || '').slice(0, 100).trim();
-    if (q.length < 2) return res.json({ items: [] });
+    const base = C.parseFilters({ q: req.query.q });
+    const { q } = base;
+    if (q.length < 2) return res.json({ items: [], products: [], total: 0 });
     const all = await shopProducts();
-    const base = C.parseFilters({ q });
-    const smart = await smartSearch(all, base);
-    const f = smart ? smart.f : base;
-    const { cards } = await runShop(all, f);
-    const parsed = SEARCH.parseQuery(q, all);
-    const href = (o) => S.queryWithout(o);
-    const items = [];
-    // исправленный запрос
-    if (parsed.notes.length && parsed.corrected && parsed.corrected !== SEARCH.norm(q).trim()) {
-      items.push({ type: 'fix', label: parsed.corrected, href: '/app/shop?' + new URLSearchParams({ q: parsed.corrected, s: '1' }) });
-    }
-    // что поняли: «Сухой корм · KLATZ! · Для котят» — переход сразу с фильтрами
-    if (smart) {
-      const parts = [];
-      for (const k of ['category', 'brand', 'pet', 'age', 'taste']) for (const v of f[k] || []) parts.push(C.FILTERS[k].name ? C.FILTERS[k].name(v) : v);
-      if (f.wmin) parts.push(f.wmin === f.wmax ? C.fmtWeight(f.wmin) : `от ${C.fmtWeight(f.wmin)}`);
-      if (f.wmax && f.wmax !== f.wmin) parts.push('до ' + C.fmtWeight(f.wmax));
-      if (f.vml) parts.push(C.fmtVolume(f.vml));
-      if (f.pmax) parts.push(`до ${f.pmax} ₽`);
-      const onlyText = !parts.length;
-      if (f.q) parts.push(`«${f.q}»`);
-      if (parts.length && !(onlyText && items.length)) { // «корм» после «Возможно, вы искали: корм» — лишний повтор
-        const u = href(f);
-        items.push({ type: 'smart', label: parts.join(' · '), count: cards.length, href: u + (u.includes('?') ? '&' : '?') + new URLSearchParams({ qs: q, s: '1' }) });
-      }
-    }
-    // бренды и типы товаров, которые начинаются с введённого
-    const words = SEARCH.norm(q).split(/[^a-zа-я0-9]+/).filter(w => w.length >= 2);
-    const last = words[words.length - 1] || '';
-    const lex = SEARCH.lexicon(all);
-    const seenBrand = new Set(f.brand || []);
-    for (const [alias, brand] of lex.brands) {
-      if (seenBrand.has(brand) || !last || !alias.split(' ').some(a => a.startsWith(last))) continue;
-      seenBrand.add(brand);
-      if (seenBrand.size > 4) break;
-      items.push({ type: 'brand', label: brand, hint: 'бренд', count: all.filter(p => p.brand === brand).length, href: href({ ...C.parseFilters({}), brand: [brand] }) });
-    }
-    for (const [k, label] of Object.entries(C.CATEGORIES)) {
-      if ((f.category || []).includes(k) || !last || !SEARCH.norm(label).split(' ').some(w => w.startsWith(last))) continue;
-      const n = all.filter(p => p.facets.category === k).length;
-      if (n) items.push({ type: 'category', label, hint: 'тип товара', count: n, href: href({ ...C.parseFilters({}), category: [k] }) });
-    }
-    // вкус и возраст: «инд» → «С индейкой»
-    if (last.length >= 3) {
-      for (const [k, hint] of [['taste', 'вкус'], ['age', 'возраст']]) {
-        for (const v of lex.values[k]) {
-          if ((f[k] || []).includes(v) || !SEARCH.norm(v).split(' ').some(w => w.length >= 3 && w.startsWith(last))) continue;
-          const n = all.filter(p => C.FILTERS[k].of(p.facets).includes(v)).length;
-          if (n && items.filter(i => i.type === k).length < 3) items.push({ type: k, label: v, hint, count: n, href: href({ ...C.parseFilters({}), [k]: [v] }) });
-        }
-      }
-    }
+    const result = await searchCatalog(all, base);
+    const cards = cardsFor(result.list, all);
+    const queryLink = text => '/app/shop?' + new URLSearchParams({ q:text, s:'1' });
+    const allHref = result.smart ? smartLink(result, q) : queryLink(q);
+    const items = suggestions(all, q, result).map(({ filter, ...item }) => {
+      if (filter) return { ...item, href: S.queryWithout({ [filter.key]: [filter.value] }) };
+      if (item.type === 'smart') return { ...item, count: cards.length, href: allHref };
+      return { ...item, href: queryLink(item.label) };
+    });
     // частые запросы покупателей, которые начинаются так же и что-то находят
     const pop = (await pool.query(`SELECT lower(q) AS q, count(*)::int AS n FROM search_log
     WHERE found > 0 AND lower(q) LIKE $1 AND lower(q) <> $2 AND created_at > now() - interval '90 days'
@@ -145,18 +69,18 @@ module.exports = function register(app) {
     for (const r of pop) {
       if (SEARCH.parseQuery(r.q, all).notes.length) continue; // с опечаткой или не в той раскладке — не подсказываем
       if (items.filter(i => i.type === 'query').length >= 3) break;
-      items.push({ type: 'query', label: r.q, href: '/app/shop?' + new URLSearchParams({ q: r.q, s: '1' }) });
+      items.push({ type: 'query', label: r.q, href: queryLink(r.q) });
     }
     // товары
     const products = cards.slice(0, 6).map(p => ({ type: 'product', label: `${p.brand} ${p.name}`, pack: p.variants ? p.variants.map(v => v.pack).filter(Boolean).join(' / ') : p.pack,
       price: p.variants ? Math.min(...p.variants.map(v => v.price)) : p.price, from: !!p.variants, image: images.url(p.image, 160) || '', out: p.in_stock === false, href: `/app/product/${p.id}` }));
-    const allHref = smart ? items.find(i => i.type === 'smart')?.href : '/app/shop?' + new URLSearchParams({ q, s: '1' });
     res.json({ items, products, total: cards.length, allHref });
   }));
 
   app.get('/app/shop/count', auth, wrap(async (req, res) => {
     const all = await shopProducts();
-    const n = (await runShop(all, C.parseFilters(req.query))).cards.length;
+    const { list } = await searchCatalog(all, C.parseFilters(req.query), { interpret: false });
+    const n = cardsFor(list, all).length;
     res.json({ n, label: `${n} ${n % 10 === 1 && n % 100 !== 11 ? 'товар' : [2, 3, 4].includes(n % 10) && ![12, 13, 14].includes(n % 100) ? 'товара' : 'товаров'}` });
   }));
 

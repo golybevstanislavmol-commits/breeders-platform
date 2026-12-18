@@ -29,7 +29,7 @@ function register({app,pool,admin,auth,wrap,flash,page,inTx,normPhone,checkoutCo
  require('./desk').register({app,pool,admin,wrap,flash,page,inTx,normPhone,checkoutConfig,token,assignment});
  app.get('/manager',wrap(async(req,res)=>{
    const data=await clients.list(pool,req.user,req.query);
-   page(req,res,data.view==='all'?(data.team?'Клиенты отдела':'Мои клиенты'):'Задачи',clients.directory(data),{wide:true});
+   page(req,res,data.team?'Клиенты отдела':'Мои клиенты',clients.directory(data),{wide:true});
  }));
  app.get('/manager/:key',wrap(async(req,res)=>{
    if(!/^[uc]\d{1,9}$/.test(req.params.key))return res.sendStatus(404);
@@ -47,4 +47,4 @@ function register({app,pool,admin,auth,wrap,flash,page,inTx,normPhone,checkoutCo
    await saveAction(req,res,inTx,flash,lead?'lead':'manager',clients.href(clients.params(req.query,req.user),req.params.key));
  }));
 }
-module.exports={register,assignment,token,dueCount:clients.dueCount};
+module.exports={register,assignment,token};

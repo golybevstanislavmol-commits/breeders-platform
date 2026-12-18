@@ -22,7 +22,7 @@ async function loadCatalog() {
     const [products, sold] = await Promise.all([
       // Описание, остатки по складам и поисковый индекс не нужны в списке.
       // Карточка конкретного товара и корзина получают полные актуальные данные отдельно.
-      pool.query(`SELECT id, brand, name, pack, price, sort, sku, image, images,
+      pool.query(`SELECT id, brand, name, pack, price, sort, sku, barcode, image, images,
           in_stock, pet, category, features, variant_group
         FROM products WHERE active AND price>0 ORDER BY sort, id`),
       pool.query(SOLD_SQL),

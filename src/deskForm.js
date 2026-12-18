@@ -64,7 +64,7 @@ function form({ base, token, key, cfg, days, client, repeat = null, edit = null 
   const method = methods.includes(previous.method) ? previous.method : methods[0];
   const address = previous.method === 'courier' ? previous.addr || {} : {};
   const dynamic = cfg.courier && cfg.delivery?.enabled;
-  return html`<link rel="stylesheet" href="/deskForm.css?v=6">
+  return html`<link rel="stylesheet" href="/deskForm.css?v=7">
   ${cfg.courier ? deliveryAssets(dynamic) : ''}
   <form class="df" method="post" action="${base}${edit ? '/' + edit.id + '/edit' : '/new'}" autocomplete="off" data-base="${base}"
     data-delivery="${dynamic ? '' : cfg.courier_price}" data-free="${dynamic ? '' : cfg.free_from}"
@@ -108,8 +108,11 @@ function form({ base, token, key, cfg, days, client, repeat = null, edit = null 
         <h2><span>2</span>Товары</h2>
         ${edit && html`<small>Для товаров из заказа сохраняется их цена. Новые позиции добавляются по цене каталога.</small>`}
         <small>Остатки справочные. Согласуйте с клиентом количество и сроки.</small>
-        <input id="df-product" type="search" placeholder="Название, бренд или артикул" aria-label="Поиск товара" maxlength="100">
-        <div class="df-results" id="df-products" aria-live="polite"></div>
+        <div id="df-picker">
+          <input id="df-product" type="search" placeholder="Корм для щенков, 15 кг, артикул…" aria-label="Поиск товара"
+            aria-controls="df-products" enterkeyhint="search" maxlength="100">
+          <div class="df-results" id="df-products" role="group" aria-label="Результаты поиска товаров"></div>
+        </div>
         <div id="df-cart"></div>
       </section>
       <section class="df-box">
@@ -182,7 +185,7 @@ function form({ base, token, key, cfg, days, client, repeat = null, edit = null 
       ${edit && html`<a class="df-cancel" href="${edit.href}">Вернуться без сохранения</a>`}
     </aside>
   </form>
-  <script src="/deskForm.js?v=10" defer></script>`;
+  <script src="/deskForm.js?v=11" defer></script>`;
 }
 
 module.exports = { form, clientForForm };

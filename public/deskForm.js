@@ -69,6 +69,67 @@
     });
     return data;
   }
+  const searchError = e => e instanceof TypeError ? 'Проверьте соединение и повторите поиск.' : e.message;
+  async function loadProducts(q, filter, signal, render, refine) {
+    const results = el('products');
+    const params = new URLSearchParams({ q });
+    if (filter) {
+      params.set('filter', filter.key);
+      params.set('value', filter.value);
+    }
+    const load = () => request('/products?' + params, { signal });
+    const { items, suggestions = [], total, next } = await load();
+    if (signal.aborted) return;
+
+    const summary = node('div', 'df-found');
+    summary.setAttribute('role', 'status');
+    const smart = suggestions.find(s => s.type === 'smart');
+    if (smart) summary.append(node('span', '', smart.label));
+    summary.append(node('b', '', items.length ? 'Найдено · ' + (total ?? items.length) : 'Товары не найдены'));
+    const hints = node('div', 'df-hints');
+    for (const s of suggestions) {
+      if (!s.filter && s.type !== 'fix') continue;
+      const label = s.type === 'fix' ? 'Возможно, «' + s.label + '»' : s.label;
+      const btn = button(label, () => {
+        el('product').value = s.label;
+        el('product').focus({ preventScroll: true });
+        refine(s.filter);
+      }, 'df-hint');
+      if (s.hint) btn.append(node('small', '', s.hint));
+      hints.append(btn);
+    }
+    results.replaceChildren(summary, hints, ...items.map(render));
+    results.scrollTop = 0;
+    if (next == null) return;
+
+    // У догрузки тот же запрос и сигнал отмены. Новый ввод отменит и её.
+    let offset = next;
+    const message = node('small', 'df-warning');
+    message.setAttribute('role', 'status');
+    const more = button('Показать ещё', async () => {
+      if (more.hasAttribute('aria-disabled')) return;
+      more.setAttribute('aria-disabled', 'true');
+      more.textContent = 'Загружаем…';
+      message.textContent = '';
+      params.set('offset', offset);
+      try {
+        const page = await load();
+        if (signal.aborted) return;
+        const rows = page.items.map(render);
+        message.before(...rows);
+        if (document.activeElement === more) rows[0]?.querySelector('button').focus();
+        offset = page.next;
+        if (offset == null || !rows.length) more.remove();
+      } catch (e) {
+        if (!signal.aborted) message.textContent = searchError(e);
+      } finally {
+        more.removeAttribute('aria-disabled');
+        more.textContent = 'Показать ещё';
+      }
+    }, 'df-link df-more');
+    results.append(message, more);
+  }
+
   function search(input, results, isClient, render) {
     let timer, controller;
     function clear() {
@@ -76,7 +137,7 @@
       controller?.abort();
       results.replaceChildren();
     }
-    input.addEventListener('input', () => {
+    function update(filter) {
       clear();
       const q = input.value.trim();
       if (!q) return;
@@ -89,19 +150,32 @@
         const { signal } = controller;
         results.textContent = 'Ищем…';
         try {
-          const { items } = isClient
-            ? await request('/clients', { signal, method: 'POST', body: new URLSearchParams({ q, token: field('token').value }) })
-            : await request('/products?q=' + encodeURIComponent(q), { signal });
+          if (!isClient) return await loadProducts(q, filter, signal, render, update);
+          const { items } = await request('/clients', { signal, method: 'POST', body: new URLSearchParams({ q, token: field('token').value }) });
           if (signal.aborted) return;
           results.replaceChildren(...items.map(render));
-          if (!items.length) results.textContent = isClient ? 'Среди доступных клиентов совпадений нет.' : 'Товары не найдены';
+          if (!items.length) results.textContent = 'Среди доступных клиентов совпадений нет.';
         } catch (e) {
-          if (!signal.aborted) results.textContent = e instanceof TypeError ? 'Проверьте соединение и повторите поиск.' : e.message;
+          if (!signal.aborted) results.textContent = searchError(e);
         }
-      }, 250);
-    });
-    input.addEventListener('keydown', e => {
-      if (e.key === 'Escape') clear();
+      }, isClient ? 250 : filter ? 0 : 150);
+    }
+    input.addEventListener('input', () => update());
+    (isClient ? input : el('picker')).addEventListener('keydown', e => {
+      if (e.key === 'Escape') {
+        if (!isClient) {
+          e.preventDefault();
+          input.focus();
+        }
+        clear();
+      }
+      // Навигация использует кнопки, Enter выбирает только при фокусе на кнопке.
+      if (isClient || e.isComposing || !['ArrowUp', 'ArrowDown'].includes(e.key)) return;
+      const options = [input, ...results.querySelectorAll('button')];
+      if (options.length === 1) return;
+      e.preventDefault();
+      const index = options.indexOf(e.target) + (e.key === 'ArrowDown' ? 1 : -1);
+      options[(index + options.length) % options.length].focus();
     });
     return () => { input.value = ''; clear(); };
   }
@@ -243,7 +317,10 @@
       info.append(node('small', 'df-warning', 'Товар больше недоступен. Можно оставить прежнее количество, уменьшить его или убрать товар.'));
     } else if (p.store_stock) {
       const stock = node('small', 'df-stock');
-      for (const [id, label] of stores) stock.append(node('span', '', label + ' ' + (p.store_stock[id] ?? 0) + ' шт.'));
+      for (const [id, label] of stores) {
+        const n = p.store_stock[id] ?? 0;
+        stock.append(node('span', n > 0 ? '' : 'df-zero', label + ' ' + n + ' шт.'));
+      }
       info.append(stock);
     } else info.append(node('small', '', p.stock != null ? 'По каталогу · ' + p.stock + ' шт.' : 'Остатки · нет данных'));
     const row = node('div', 'df-row df-item');

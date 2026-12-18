@@ -86,7 +86,7 @@ function tabbar(user, path) {
       <div class="tb-sheet">
         <div class="tb-who"><span class="avatar">${initials(user.name)}</span><div><b>${user.name}</b><span class="muted" style="overflow-wrap:anywhere">${user.staff_login||user.phone}</span></div></div>
         ${!user.staff_login && MORE.map(([href, label]) => html`<a href="${href}" class="${path === href ? 'on' : ''}">${label}</a>`)}
-        ${isStaff(user)?html`<a href="/manager/orders" class="admin-link">Заказы магазина</a><a href="/manager" class="admin-link">Мои клиенты</a><a href="/manager?view=tasks" class="admin-link">Задачи</a>`:''}
+        ${isStaff(user)?html`<a href="/manager/orders" class="admin-link">Заказы магазина</a><a href="/manager" class="admin-link">Мои клиенты</a>`:''}
         ${user.is_admin ? html`<a href="/admin" class="admin-link ${path.startsWith('/admin') ? 'on' : ''}">Админка</a>` : ''}
         <button type="button" class="tb-install" hidden>Установить приложение</button>
         <p class="tb-ios" hidden>В Safari нажмите «Поделиться» внизу экрана, затем «На экран „Домой“» и «Добавить» — иконка клуба появится рядом с другими приложениями.</p>

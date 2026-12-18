@@ -5,7 +5,7 @@ const { startLocal } = require('../scripts/local-test');
 const { list } = require('../src/managerClients');
 const { day, iso } = require('../src/analytics');
 
-test('Смена ответственного отдельно от задач', async t => {
+test('Смена ответственного и сохранность истории клиента', async t => {
   const { base, db, adminPhone, password, close } = await startLocal();
   t.after(close);
   const one = async (sql,args) => (await db.query(sql,args)).rows[0];
@@ -20,7 +20,13 @@ test('Смена ответственного отдельно от задач',
     VALUES ($1,$2) RETURNING 'c'||id AS subject`,['+790000000'+n, 'Архив '+n])).subject;
   const last = subject => one(`SELECT id,manager,actor,result,note,due::text,owner_change
     FROM analytics_actions WHERE subject=$1 ORDER BY id DESC LIMIT 1`,[subject]);
-  const team = () => list(db,lead,{team:'1',view:'tasks'});
+  const team = async () => {
+    const data=await list(db,lead,{team:'1',view:'tasks'});
+    for (const row of [data,...data.staff]) {
+      for (const k of ['tasks','today','later','undated']) assert.equal(Object.hasOwn(row,k),false);
+    }
+    return data;
+  };
   const profile = subject => '/manager/'+subject+'?team=1';
   const session = async (phone,page) => {
     let cookie='';
@@ -53,17 +59,17 @@ test('Смена ответственного отдельно от задач',
     assert.equal(await chief(profile(key),{...form,manager:second.id}),409);
     assert.equal(await transfer(key,first),303);
     assert.equal(await chief(profile(key),{...form,intent:'task',last:record.id,manager:second.id,
-      result:'assigned',note:'Подмена',due:''}),409);
+      result:'assigned',note:'Подмена',due:''}),403);
     const staff=await session(first.phone,profile(key));
     assert.equal(await staff(profile(key),await change(key,second)),403);
     assert.deepEqual(await last(key),record);
     assert.equal(await assign(key,second),303);
     assert.equal(await staff(profile(key)),404);
-    assert.equal((await team()).tasks,0);
+    assert.equal((await team()).all,1);
     assert.equal((await list(db,second,{})).all,1);
   });
 
-  await t.test('Служебные записи не создают задачи без срока, в том числе после передачи',async()=>{
+  await t.test('Старые служебные назначения сохраняют доступ к клиентам и исходную историю',async()=>{
     const pending=await archive(85);
     assert.equal(await chief(profile(pending)),404);
     assert.equal(await transfer(pending,first),409);
@@ -72,28 +78,31 @@ test('Смена ответственного отдельно от задач',
       const subject=await archive(n);
       await db.query("INSERT INTO analytics_actions(subject,manager,result,note) VALUES ($1,$2,'assigned',$3)",
         [subject,lead.id,note]);
-      assert.equal((await team()).undated,0);
+      assert.ok((await team()).rows.some(r=>r.subject===subject));
       assert.equal(await transfer(subject,first),303);
       assert.deepEqual(await one('SELECT result,note FROM analytics_actions WHERE subject=$1 AND actor IS NULL',[subject]),
         {result:'assigned',note});
     }
     const summary=await team();
-    assert.equal(summary.tasks,0);
-    assert.equal(summary.staff.find(m=>m.id===first.id).tasks,0);
+    assert.equal(summary.all,4);
+    assert.equal(summary.staff.find(m=>m.id===first.id).clients,3);
     assert.equal((await list(db,first,{})).all,3);
   });
 
   const task = async (result,due,note) => root('/admin/staff/assign',{
     subject:key,last:(await last(key)).id,manager:second.id,result,due,note,
   });
-  await t.test('Явную задачу передаём один раз вместе с заметкой и просроченной датой',async()=>{
+  await t.test('Смена ответственного сохраняет записи администратора, включая заметку и прошлую дату',async()=>{
     const due=iso(day(Date.now())-3), note='Связаться с клиентом';
     // У явно поставленной задачи тот же префикс, что у старой служебной записи.
     assert.equal(await task('assigned','','На распределение свободных образцов'),303);
-    assert.equal((await team()).undated,1);
+    const assigned=await last(key);
     assert.equal(await transfer(key,first),303);
-    assert.equal((await list(db,first,{})).undated,1);
-    assert.equal((await list(db,second,{})).undated,0);
+    const transferred=await last(key);
+    assert.deepEqual([transferred.manager,transferred.result,transferred.note,transferred.due],
+      [first.id,assigned.result,assigned.note,null]);
+    assert.equal((await list(db,first,{})).all,4);
+    assert.equal((await list(db,second,{})).all,0);
     assert.equal(await task('retry',due,note),303);
     const prior=await last(key);
     const form=await change(key,first);
@@ -102,7 +111,7 @@ test('Смена ответственного отдельно от задач',
     const current=await last(key);
     assert.deepEqual([current.result,current.note,current.due,current.actor,current.owner_change],
       ['retry',note,due,lead.id,true]);
-    assert.equal((await team()).today,1);
+    assert.equal((await team()).all,4);
     assert.equal((await one('SELECT count(*)::int AS n FROM analytics_actions WHERE subject=$1 AND id>$2',[key,prior.id])).n,1);
   });
 
@@ -110,10 +119,10 @@ test('Смена ответственного отдельно от задач',
     assert.equal(await task('closed','','Завершено'),303);
     assert.equal(await transfer(key,first),303);
     assert.equal((await last(key)).result,'closed');
-    assert.equal((await team()).tasks,0);
+    assert.equal((await team()).all,4);
     assert.equal(await task('stop','','Только по запросу'),303);
     assert.equal(await transfer(key,first),303);
     assert.equal((await last(key)).result,'stop');
-    assert.equal((await team()).tasks,0);
+    assert.equal((await team()).all,4);
   });
 });

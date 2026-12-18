@@ -14,3 +14,5 @@ CREATE TABLE IF NOT EXISTS order_events (
   from_status text, status text NOT NULL, note text
 );
 CREATE INDEX IF NOT EXISTS order_history ON order_events(order_id,id DESC);
+-- Номер события с причиной запроса. Решение принимает администратор по этой версии.
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS cancel_request_id bigint;

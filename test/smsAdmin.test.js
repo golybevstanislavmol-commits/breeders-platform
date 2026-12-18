@@ -66,7 +66,7 @@ test('Администратор управляет тремя шаблонам�
       FROM users u CROSS JOIN (VALUES ('+79000000011','SMS11','breeder'),('+79000000012','SMS12','manager')) v(phone,code,role)
       WHERE u.is_admin`);
     const breeder = await login('+79000000011', '/app');
-    const manager = await login('+79000000012', '/manager');
+    const manager = await login('+79000000012', '/manager/orders');
     const { hidden } = await form(admin);
     for (const client of [browser(base), breeder, manager]) {
       const denied = await client(path);

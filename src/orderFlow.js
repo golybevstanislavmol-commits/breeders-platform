@@ -10,18 +10,26 @@ const transitions = {
   shipped: ['delivered'],
 };
 
+// Рабочие заказы пока не связаны с банком. Способ оплаты не подтверждает факт списания.
+const reviewPayment = o => o.points_used > 0 || ['online','invoice'].includes(o.details?.payment);
+
 function nextStatuses(order) {
+  if (order.cancel_request_id) return [];
   if (order.exchange && (order.exchange !== 'synced' || !utOrders.enabled() || order.status === 'new')) return [];
   return transitions[order.status] || [];
 }
 
 // Вызывается внутри транзакции после SELECT заказа FOR UPDATE.
-async function change(db, o, { status, total = o.total, actor, managerNote = o.manager_note, cancelReason }) {
+async function change(db, o, { status, total = o.total, actor, managerNote = o.manager_note, cancelReason, reviewed = false }) {
   const allowed = transitions[o.status];
   if (!allowed || (status !== o.status && !allowed.includes(status))) {
     return { error: 'Такой переход статуса недоступен. Обновите заказ.' };
   }
   if (total !== o.total) return { error: 'Сумму заказа нельзя менять отдельно от товаров.' };
+  if ((o.cancel_request_id && status !== 'cancelled') ||
+      (status === 'cancelled' && (o.cancel_request_id || reviewPayment(o)) && !reviewed)) {
+    return { error: 'Администратору нужно проверить оплату и отмену в рабочем месте.' };
+  }
   if (status === 'cancelled' && !cancelReason?.trim()) return { error: 'Укажите причину отмены.' };
   if (status === 'shipped' && o.status === 'confirmed' && o.details?.method === 'courier' && o.details.delivery_price == null) {
     return { error: 'Сначала согласуйте стоимость доставки в рабочем месте. Для бесплатной доставки укажите 0 ₽.' };
@@ -57,4 +65,4 @@ async function change(db, o, { status, total = o.total, actor, managerNote = o.m
   return {};
 }
 
-module.exports = { change, transitions, nextStatuses };
+module.exports = { change, transitions, nextStatuses, reviewPayment };

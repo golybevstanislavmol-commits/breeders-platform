@@ -147,7 +147,7 @@ async function view(pool,req){
 }
 function register({app,pool,admin,wrap,render,flash,inTx}){
  app.use(base,admin,(req,res,next)=>{
-   res.set('Referrer-Policy','no-referrer');
+   res.set('Referrer-Policy','same-origin');
    res.set('X-Frame-Options','DENY');
    req.session.analyticsToken ||= randomBytes(24).toString('hex');
    next();
@@ -159,13 +159,17 @@ function register({app,pool,admin,wrap,render,flash,inTx}){
    await saveAction(req,res,inTx,flash,'analytics');
  }));
 }
-async function saveAction(req,res,inTx,flash,mode){
+async function saveAction(req,res,inTx,flash,mode,managerPath){
    const b=req.body;
    if(typeof b.subject!=='string'||typeof b.manager!=='string'||typeof b.last!=='string'||typeof b.due!=='string'||!/^[cu]\d{1,9}$/.test(b.subject)||!/^\d{1,9}$/.test(b.manager)||!/^\d{1,9}$/.test(b.last)||
      typeof b.result!=='string'||!Object.hasOwn(outcomes,b.result)||typeof b.note!=='string'||b.note.length>300||
      (b.due&&(!/^20\d\d-\d\d-\d\d$/.test(b.due)||!Number.isFinite(Date.parse(b.due))||iso(Date.parse(b.due)/86400000)!==b.due)))return res.sendStatus(400);
    const saved=await inTx(async db=>{
      await db.query('SELECT pg_advisory_xact_lock(915341)');
+     if(mode!=='manager'){
+       const actor=await db.query('SELECT FROM users WHERE id=$1 AND is_admin AND access_epoch=$2 FOR SHARE',[req.user.id,req.user.access_epoch]);
+       if(!actor.rowCount)return false;
+     }
      const {rows:[current]}=await db.query('SELECT id,manager,result FROM analytics_actions WHERE subject=$1 ORDER BY id DESC LIMIT 1',[b.subject]);
      if((current?.id||0)!==+b.last)return false;
      if(mode==='manager'&&(!current||current.manager!==req.user.id||(current.result==='stop'&&b.result!=='stop')))return false;
@@ -176,15 +180,15 @@ async function saveAction(req,res,inTx,flash,mode){
          SELECT FROM jsonb_array_elements((SELECT summary->'clients' FROM analytics_daily ORDER BY day DESC LIMIT 1)) c WHERE c->>'key'=$1)
          OR EXISTS(SELECT FROM analytics_actions WHERE subject=$1))
        AND (EXISTS(SELECT FROM archive_contacts WHERE 'c'||id=$1 AND
-          ($6<>'manager' OR disposition='customer' OR (disposition='pending' AND NOT suspect)))
-         OR EXISTS(SELECT FROM users WHERE 'u'||id=$1 AND ($6<>'manager' OR (role='breeder' AND NOT is_admin))))`,
+          ($6='analytics' OR disposition='customer' OR (disposition='pending' AND NOT suspect)))
+         OR EXISTS(SELECT FROM users WHERE 'u'||id=$1 AND ($6='analytics' OR (role='breeder' AND NOT is_admin AND desk_contact_id IS NULL))))`,
        [b.subject,b.manager,b.result,b.note.trim(),['stop','returned','closed'].includes(b.result)?null:b.due||null,mode,req.session.staffEpoch??-1]);
      return !!r.rowCount;
    });
    if(!saved)return res.status(409).send('Данные изменились. Обновите список.');
-   flash(req,'success','Результат сохранён');
+   flash(req,'ok','Результат сохранён');
    const target=b.subject[0]==='c'?'/admin/breeders/contact/':'/admin/users/';
-   res.redirect(303,mode==='manager'?'/manager/'+b.subject:mode==='assign'?target+b.subject.slice(1):base+'?tab=team');
+   res.redirect(303,mode==='manager'?managerPath||'/manager/'+b.subject:mode==='assign'?target+b.subject.slice(1):base+'?tab=team');
 }
 module.exports={register,saveAction,outcomes};
 

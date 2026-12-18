@@ -147,7 +147,7 @@ test('Сеансы, права сотрудников и доступ Telegram',
     assert.equal(staff.tg_login_epoch, null);
     assert.equal(await tg.linkLogin(uid, id, staff.access_epoch), false);
     assert.equal((await telegram('/tg/auth', { initData })).go, '/login');
-    assert.equal((await member('/login', { phone, password: updated })).location, '/manager');
+    assert.equal((await member('/login', { phone, password: updated })).location, '/manager/orders');
     assert.equal((await member('/manager')).status, 200);
     await db.query("UPDATE users SET role='breeder' WHERE id=$1", [uid]);
     assert.equal((await member('/manager')).status, 403);

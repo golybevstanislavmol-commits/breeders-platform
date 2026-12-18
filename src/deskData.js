@@ -2,7 +2,7 @@ const { randomUUID } = require('node:crypto');
 const CO = require('./checkout');
 const { checkoutRevision, checkoutConfig } = require('./services/checkoutConfig');
 const { totalFor } = require('./money');
-const { change, transitions } = require('./orderFlow');
+const { change, transitions, nextStatuses, reviewPayment } = require('./orderFlow');
 
 class DeskError extends Error {
   constructor(message, status = 400) { super(message); this.status = status; }
@@ -54,41 +54,51 @@ async function products(db,q) {
 }
 
 const subjectSQL = `coalesce('c'||u.desk_contact_id,'u'||u.id)`;
+const assignable = `(NOT u.is_admin AND u.role='breeder' AND (u.desk_contact_id IS NULL OR ${contactOK}))`;
 const orderSource = `FROM orders o JOIN users u ON u.id=o.user_id
   LEFT JOIN archive_contacts c ON c.id=u.desk_contact_id
   LEFT JOIN latest l ON l.subject=${subjectSQL}
   LEFT JOIN users owner ON owner.id=l.manager
   LEFT JOIN ut_orders ut ON ut.order_id=o.id
-  WHERE ($1::int IS NULL OR (l.manager=$1 AND NOT u.is_admin AND u.role='breeder'
-    AND (u.desk_contact_id IS NULL OR ${contactOK})))`;
+  WHERE ($1::int IS NULL OR (l.manager=$1 AND ${assignable}))`;
 const fields = `o.*,u.name,CASE WHEN u.desk_guest THEN '+'||u.phone ELSE u.phone END phone,
   u.desk_guest,u.kennel,owner.name AS owner,l.result='stop' AS stopped,${subjectSQL} subject,
-  ut.state AS exchange,ut.job->>'number' AS remote_number`;
-const views = { open:'В работе',new:'Новые',confirmed:'Подтверждены',shipped:'Отгружены',
-  delivered:'Доставлены',cancelled:'Отменены',all:'Все' };
+  ${assignable} AS assignable,ut.state AS exchange,ut.job->>'number' AS remote_number`;
+const activeOrder = "o.status IN ('new','confirmed','shipped')";
+// Счётчик и строки используют один и тот же предикат, выбранный по закрытому списку.
+const views = {
+  open:['В работе',activeOrder],
+  new:['Новые',"o.status='new'"], confirmed:['Подтверждены',"o.status='confirmed'"],
+  shipped:['Отгружены',"o.status='shipped'"], delivered:['Доставлены',"o.status='delivered'"],
+  cancelled:['Отменены',"o.status='cancelled'"], all:['Все','TRUE'],
+  delivery:['Согласовать доставку',`o.status IN ('new','confirmed') AND ut.state IS NULL
+    AND o.cancel_request_id IS NULL AND o.details->>'method'='courier'
+    AND (o.details->>'delivery_price' IS NULL OR (o.details->>'delivery' IS NOT NULL AND coalesce(o.details->>'date','')=''))`],
+  error:['Ошибки 1С',"ut.state='error'"],
+  review:['Запросы на отмену',`${activeOrder} AND o.cancel_request_id IS NOT NULL`],
+};
 const pageSize = 25;
 async function list(db,user,query) {
   const q = text(query.q), source = ['manager','site'].includes(query.source) ? query.source : '';
   const subject = text(query.subject,12);
-  const filters = user.is_admin ? {...views,free:'Без ответственного'} : views;
-  const view = typeof query.view==='string' && Object.hasOwn(filters,query.view) ? query.view : 'open';
-  const page = Math.max(1,Math.min(100000,parseInt(query.page,10)||1));
+  const choices = user.is_admin ? {...views,free:['Без ответственного',`${activeOrder} AND l.manager IS NULL AND ${assignable}`]} : views;
+  const filters = Object.fromEntries(Object.entries(choices).map(([k,[label]])=>[k,label]));
+  const view = typeof query.view==='string' && Object.hasOwn(choices,query.view) ? query.view : 'open';
   const args = [scope(user),q,/^[+0-9() -]{4,}$/.test(q)?phonePart(q):null,source,subject];
   const where = `${orderSource}
     AND ($2='' OR o.id::text=trim(leading '№ ' from $2) OR (left($2,1)<>'№' AND
       (strpos(lower(u.name),lower($2))>0 OR strpos(lower(u.kennel),lower($2))>0 OR strpos(u.phone,$3)>0)))
     AND ($4='' OR (o.created_by IS NOT NULL)=($4='manager')) AND ($5='' OR ${subjectSQL}=$5)`;
-  const {rows:[counts]} = await db.query(`${latest} SELECT
-      count(*)::int AS "all",count(*) FILTER(WHERE o.status IN ('new','confirmed','shipped'))::int AS open,
-      count(*) FILTER(WHERE l.manager IS NULL AND o.status IN ('new','confirmed','shipped'))::int AS free,
-      ${['new','confirmed','shipped','delivered','cancelled'].map(k=>`count(*) FILTER(WHERE o.status='${k}')::int AS ${k}`)}
-    ${where}`,args);
+  const columns = Object.entries(choices).map(([k,[,condition]])=>`count(*) FILTER(WHERE ${condition})::int AS "${k}"`);
+  const {rows:[counts]} = await db.query(`${latest} SELECT ${columns.join(',')} ${where}`,args);
+  const pages = Math.ceil(counts[view]/pageSize);
+  const page = Math.max(1,Math.min(pages,parseInt(query.page,10)||1));
+  const fifo = ['new','open','free','delivery','review'].includes(view);
   const {rows} = await db.query(`${latest} SELECT ${fields} ${where}
-    AND ($6='all' OR o.status=$6 OR (o.status IN ('new','confirmed','shipped')
-      AND ($6='open' OR ($6='free' AND l.manager IS NULL))))
-    ORDER BY CASE WHEN $6 IN ('open','free') THEN (o.status='new')::int END DESC,o.id DESC
-    LIMIT ${pageSize} OFFSET $7`,[...args,view,(page-1)*pageSize]);
-  return {rows,filters,counts,view,page,pages:Math.ceil(counts[view]/pageSize),q,source,subject};
+    AND (${choices[view][1]})
+    ORDER BY ${fifo ? "(o.status='new') DESC,o.created_at ASC,o.id ASC" : 'o.id DESC'}
+    LIMIT ${pageSize} OFFSET $6`,[...args,(page-1)*pageSize]);
+  return {rows,filters,counts,view,page,pages,q,source,subject};
 }
 async function order(db,user,id,lock=false) {
   check(/^[1-9]\d{0,9}$/.test(id) && +id<=2147483647,'Заказ не найден',404);
@@ -99,8 +109,8 @@ async function order(db,user,id,lock=false) {
 }
 // Сведения для разговора с клиентом. Старые заказы с заменённым артикулом не связываем с новой карточкой.
 async function orderAvailability(db, o) {
-  if (!['new','confirmed'].includes(o.status)) return null;
   const ids = o.items.map(i => i.product_id).filter(Number.isInteger);
+  if (!ids.length) return new Map();
   const { rows } = await db.query(
     'SELECT id,sku,stock,store_stock,stock_snapshot_at FROM products WHERE id=ANY($1::int[])', [ids]);
   return new Map(rows.map(p => [p.id, p]));
@@ -110,25 +120,48 @@ async function history(db,id) {
   return (await db.query(`SELECT e.*,a.name FROM order_events e JOIN users a ON a.id=e.actor
     WHERE order_id=$1 ORDER BY e.id DESC`,[id])).rows;
 }
-// Read only the items of unambiguous archive orders. Do not import names, addresses or notes from 1C.
-async function archive(db,user,buyer,id=null,page=1) {
-  const key=buyer.subject;
-  return (await db.query(`${latest}, owned AS (
+// The profile, repeat form and archive list use the same ownership check.
+// Exclude every document linked to a site order: its site owner is authoritative,
+// even if a different contact's phone was found in the delivery instructions.
+const visibleArchive = `${latest}, owned AS (
     SELECT c.phone FROM archive_contacts c LEFT JOIN latest l ON l.subject='c'||c.id
     WHERE ${contactOK} AND (('c'||c.id=$2 AND ($1::int IS NULL OR l.manager=$1))
       OR (c.disposition='customer' AND ($1 IS NULL OR l.manager IS NULL OR l.manager=$1)
-        AND EXISTS(SELECT FROM verified_phones v WHERE v.phone=c.phone AND 'u'||v.uid=$2)
+        AND EXISTS(SELECT FROM verified_phones v JOIN users u ON u.id=v.uid
+          WHERE v.phone=c.phone AND 'u'||v.uid=$2 AND u.desk_contact_id IS NULL
+          AND NOT u.is_admin AND u.role='breeder')
         AND ($1 IS NULL OR EXISTS(SELECT FROM latest WHERE subject=$2 AND manager=$1))))
-  )
-    SELECT a.id,a.num,to_char(a.ordered,'DD.MM.YYYY') AS day,a.data->'lines' items
+  ), visible AS (
+    SELECT a.id,a.num,a.ordered,a.total,a.currency,a.data->'lines' items
     FROM archive_orders a LEFT JOIN archive_groups g ON g.id=a.group_id
     WHERE a.posted AND a.total>0 AND NOT (a.data ? 'redacted') AND a.status !~* 'отмен|отказ|аннулир'
-      AND ($3::int IS NULL OR a.id=$3)
       AND a.phones && ARRAY(SELECT phone FROM owned)
       AND (a.group_id IS NULL OR EXISTS(SELECT FROM owned WHERE phone=ANY(a.phones) AND g.roles->>phone='primary'))
+      AND NOT EXISTS(SELECT FROM ut_orders ut WHERE lower(ut.job->>'ref')=a.ref::text)
       AND EXISTS(SELECT FROM jsonb_array_elements(a.data->'lines') l
         WHERE l->>'cancelled' IS DISTINCT FROM 'true' AND (l->>'qty')::numeric>0)
-    ORDER BY a.ordered DESC,a.id DESC LIMIT 11 OFFSET $4`,[scope(user),key,id,(page-1)*10])).rows;
+  )`;
+async function archive(db,user,buyer,id=null,page=1) {
+  return (await db.query(`${visibleArchive}
+    SELECT id,num,to_char(ordered,'DD.MM.YYYY') AS day,items FROM visible
+    WHERE ($3::int IS NULL OR id=$3)
+    ORDER BY ordered DESC,id DESC LIMIT 11 OFFSET $4`,[scope(user),buyer.subject,id,(page-1)*10])).rows;
+}
+
+// Archive timestamps are Moscow wall time. Paginate after combining both sources.
+async function customerHistory(db,user,buyer,page=1) {
+  return (await db.query(`${visibleArchive}, purchases AS (
+    SELECT o.id, o.created_at AT TIME ZONE 'Europe/Moscow' AS ordered,
+      o.created_by IS NOT NULL AS by_staff, o.status, o.items, o.total, 'RUB' AS currency,
+      o.points_used, o.details->>'method' AS method, o.details->>'delivery_price' AS fee,
+      ut.job->>'number' AS num, false AS archived
+    ${orderSource} AND ${subjectSQL}=$2
+    UNION ALL
+    SELECT id,ordered,false,NULL,items,total,currency,0,NULL,NULL,num,true FROM visible
+  )
+    SELECT *,to_char(ordered,'DD.MM.YYYY HH24:MI') AS stamp FROM purchases
+    ORDER BY ordered DESC,archived,id DESC LIMIT 11 OFFSET $3`,
+    [scope(user),buyer.subject,(page-1)*10])).rows;
 }
 
 async function origin(db,user,ref,subject) {
@@ -178,9 +211,9 @@ async function repeatOrder(db,user,ref,subject,base) {
 async function staffLock(db,req) {
   // Same lock as changing roles and reassigning customers.
   await db.query('SELECT pg_advisory_xact_lock(915341)');
-  const {rowCount} = await db.query(`SELECT FROM users WHERE id=$1 AND
-    (($2 AND is_admin) OR (NOT $2 AND NOT is_admin AND role='manager' AND staff_epoch=$3))`,
-    [req.user.id,req.user.is_admin,req.session.staffEpoch??-1]);
+  const {rowCount} = await db.query(`SELECT FROM users WHERE id=$1 AND access_epoch=$4 AND
+    (($2 AND is_admin) OR (NOT $2 AND NOT is_admin AND role='manager' AND staff_epoch=$3)) FOR SHARE`,
+    [req.user.id,req.user.is_admin,req.session.staffEpoch??-1,req.session.accessEpoch]);
   check(rowCount,'Права доступа изменились. Войдите заново.',403);
 }
 
@@ -229,8 +262,13 @@ async function cart(db,json) {
   const byId = new Map(rows.map(p=>[p.id,p]));
   return lines.map(l=>{
     const p = byId.get(l.id);
-    check(p,'Один из товаров больше недоступен. Обновите состав заказа.',409);
-    check(p.price===l.price,`Цена изменилась · ${p.name}. Удалите и добавьте позицию заново.`,409);
+    const same = p && (!Object.hasOwn(l,'sku') || (p.sku||'')===(l.sku||''));
+    if (!same || p.price!==l.price) {
+      const e = new DeskError(same ? `Цена изменилась · ${p.name}. Согласуйте новую сумму.`
+        : 'Товар или артикул больше недоступен. Проверьте состав заказа.',409);
+      e.productChange = {id:l.id,price:same?p.price:null};
+      throw e;
+    }
     return {product_id:p.id,sku:p.sku,name:`${p.brand} — ${p.name}${p.pack?' ('+p.pack+')':''}`,qty:l.qty,price:p.price};
   });
 }
@@ -243,8 +281,8 @@ async function create(db,req,normPhone) {
   const cfg = await checkoutConfig(db);
   check(b.revision === checkoutRevision(cfg, 'desk'), 'Условия оформления изменились. Обновите форму и проверьте адрес, дату и оплату.', 409);
   const previous = b.repeat_id ? await origin(db,actor,b.repeat_id,b.subject) : null;
-  const items = await cart(db,b.lines), total=totalFor(items);
   const buyer = await resolveBuyer(db,actor,b,normPhone);
+  const items = await cart(db,b.lines), total=totalFor(items);
   const {details,errors,comment} = CO.parseCheckout({...b,addr:'new',address:'',name:buyer.name,phone:buyer.phone},cfg,buyer,[]);
   if (!['call','telegram','whatsapp'].includes(b.contact)) delete details.contact;
   check(!errors.length,errors.join('. '));
@@ -277,6 +315,33 @@ async function update(db,req) {
   const {from,status} = req.body, note=text(req.body.note,1000), actor=req.user.id;
   check(req.body.total == null,'Сумму заказа нельзя менять отдельно от товаров.');
   check(from===o.status,'Статус изменился. Откройте заказ заново.',409);
+  if (req.body.last_event!=null) {
+    const last=(await db.query('SELECT id FROM order_events WHERE order_id=$1 ORDER BY id DESC LIMIT 1',[o.id])).rows[0];
+    check(String(last?.id||0)===req.body.last_event,'Заказ уже изменён. Сверьте историю перед продолжением.',409);
+  }
+  if (status==='request_cancel') {
+    check(!req.user.is_admin && reviewPayment(o) && nextStatuses(o).includes('cancelled') && note,
+      'Проверьте статус, причину отмены и предыдущие запросы.',409);
+    const {rows:[event]}=await db.query(`INSERT INTO order_events(order_id,actor,from_status,status,note)
+      VALUES ($1,$2,$3,$3,$4) RETURNING id`,[o.id,actor,from,'Запрос на отмену · '+note]);
+    await db.query('UPDATE orders SET cancel_request_id=$2 WHERE id=$1',[o.id,event.id]);
+    return 'Запрос передан администратору. Статус заказа и баллы не изменились.';
+  }
+  if (o.cancel_request_id || status==='reject_cancel' || req.body.request_id!=null) {
+    check(req.user.is_admin && o.cancel_request_id && req.body.request_id===String(o.cancel_request_id)
+      && ['reject_cancel','cancelled'].includes(status) && note,
+      'Проверьте запрос на отмену и укажите причину решения.',409);
+    await db.query('UPDATE orders SET cancel_request_id=NULL WHERE id=$1',[o.id]);
+    if (status==='reject_cancel') {
+      await db.query(`INSERT INTO order_events(order_id,actor,from_status,status,note)
+        VALUES ($1,$2,$3,$3,$4)`,[o.id,actor,from,'Отмена отклонена · '+note]);
+      return 'Запрос отклонён. Работа с заказом продолжена.';
+    }
+  }
+  const reviewed=req.user.is_admin && req.body.reviewed==='yes';
+  if (status==='cancelled' && status!==from && reviewPayment(o)) {
+    check(reviewed,'Отмена требует проверки оплаты администратором.',403);
+  }
   check(status!=='cancelled' || from===status || note,'Укажите причину во внутренней заметке.',409);
   const noteOnly = status===from;
   const fee = text(req.body.fee,30);
@@ -287,12 +352,12 @@ async function update(db,req) {
   if ((agreed || run) && status!=='cancelled') {
     const { validDay, moscowDay } = require('./delivery/runs');
     check(!o.exchange && ['new','confirmed'].includes(from) && o.details?.method==='courier' &&
-      o.details.delivery && !o.details.date, 'Дата доставки уже назначена или заказ передан в 1С.',409);
+      !o.details.date, 'Дата доставки уже назначена или заказ передан в 1С.',409);
     check(!agreed || !run, 'Выберите рейс или укажите отдельную дату.');
     if (run) {
       const [zoneId,day]=run.split('/');
       const q=(await deliveryRuns(db,o.total,true)).find(z=>z.zoneId===zoneId && z.dates.includes(day));
-      check(q && run===zoneId+'/'+day, 'Рейс недоступен. Обновите заказ и выберите другую дату.',409);
+      check(o.details.delivery && q && run===zoneId+'/'+day, 'Рейс недоступен. Обновите заказ и выберите другую дату.',409);
       Object.assign(o.details.delivery,{zoneId,warehouse:q.warehouse,route:q.route,assigned:true});
       o.details.date=day;
     } else {
@@ -300,7 +365,7 @@ async function update(db,req) {
       o.details.date=agreed;
     }
     schedule=['Согласована дата доставки',o.details.date.split('-').reverse().join('.'),
-      o.details.delivery.warehouse,o.details.delivery.route].filter(Boolean).join(' · ');
+      o.details.delivery?.warehouse,o.details.delivery?.route].filter(Boolean).join(' · ');
   }
   let quote;
   if (fee && status!=='cancelled') {
@@ -313,12 +378,12 @@ async function update(db,req) {
     quote='Согласована доставка · '+require('./html').rub(price);
   }
   if (quote || schedule) await db.query('UPDATE orders SET details=$1,updated_at=now() WHERE id=$2',[o.details,o.id]);
-  const result = noteOnly ? {} : await change(db,o,{status,actor,cancelReason:note});
+  const result = noteOnly ? {} : await change(db,o,{status,actor,cancelReason:note,reviewed});
   check(!result.error,result.error,409);
-  const message = [result.queued,schedule,quote,note].filter(Boolean).join('\n') || null;
+  const message = [result.queued,schedule,quote,reviewed && status==='cancelled' && 'Оплата проверена администратором',note].filter(Boolean).join('\n') || null;
   await db.query(`INSERT INTO order_events(order_id,actor,from_status,status,note) VALUES($1,$2,$3,$4,$5)`,
     [o.id,actor,from,result.queued?from:status,message]);
   return result.queued || (noteOnly?'Данные сохранены':'Статус заказа обновлён');
 }
 
-module.exports={DeskError,text,clients,client,products,list,order,orderAvailability,history,create,update,transitions,archive,repeatOrder,deliveryRuns};
+module.exports={DeskError,text,clients,client,products,list,order,orderAvailability,history,create,update,transitions,archive,customerHistory,repeatOrder,deliveryRuns};

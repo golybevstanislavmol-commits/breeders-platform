@@ -22,7 +22,7 @@
 .ds-search select{max-width:100%;padding-right:25px}
 .ds-orders,.ds-box{background:white;border:1px solid var(--line);border-radius:20px;box-shadow:0 6px 20px #254d6905}
 .ds-orders{overflow:hidden}
-.ds-line{display:grid;grid-template-columns:1.05fr 1.65fr 1.45fr 1fr .85fr;align-items:center;gap:16px;padding:18px 22px}
+.ds-line{display:grid;grid-template-columns:1.15fr 1.45fr 1.25fr 1.35fr minmax(110px,.95fr);align-items:center;gap:16px;padding:18px 22px}
 .ds-line>:last-child,.ds-price{text-align:right}
 .ds-labels{background:var(--soft);font-size:13px;color:var(--deep);font-weight:700;padding-block:12px}
 .ds-row{color:var(--ink);border-top:1px solid var(--line);font-size:14px}
@@ -39,7 +39,7 @@
 .ds-pages{margin:18px 0}
 .ds-empty{padding-block:42px;text-align:center}
 .ds-sub{color:var(--muted);margin:-8px 0 20px;font-size:14px}
-.ds-grid{display:grid;grid-template-columns:minmax(0,1.55fr) minmax(320px,1fr);gap:20px;align-items:start}
+.ds-grid{display:grid;grid-template-columns:minmax(0,35fr) minmax(0,65fr);gap:20px;align-items:start}
 .ds-col{display:grid;gap:16px;min-width:0;grid-template-columns:minmax(0,1fr)}
 .ds-box{display:grid;grid-template-columns:minmax(0,1fr);gap:13px;padding:22px}
 .ds-box p{margin:0;white-space:pre-line}
@@ -80,7 +80,7 @@
  .ds-row+.ds-row{border-top:5px solid var(--bg-app)}
  .ds-row:first-of-type{border-top:0}
  .ds-grid{display:flex;flex-direction:column;align-items:stretch}
- .ds-col{display:contents}
+ .ds-grid .ds-side{display:none}
  .ds-filters{display:none}
  .ds-search{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr) auto;gap:8px}
  .ds-search select{display:block;width:100%;font-size:13px;padding:8px}
@@ -106,3 +106,82 @@
 .ds-old{margin-top:20px;scroll-margin-top:94px}
 .ds-old-row{padding:10px 0;border-top:1px solid var(--line)}
 .ds-old .ds-pages:empty{display:none}
+
+/* Заказы и карточка менеджера */
+.desk :is(a,button,summary):focus-visible{outline:3px solid #1974aa;outline-offset:2px}
+.desk .ds-orders a:focus-visible{outline-offset:-3px}
+.ds-row{scroll-margin:90px 0 110px}
+.ds-row:target{background:var(--soft)}
+.ds-search input{min-width:0}
+.ds-toolbar{margin-bottom:16px}
+.ds-toolbar a,.ds-notes summary,.ds-cancel summary{display:inline-flex;align-items:center;min-height:40px}
+.ds-alerts{margin-left:auto}
+.ds-alerts a[aria-current=page]{text-decoration:underline;text-underline-offset:5px}
+.desk .ds-attention{color:#934512;font-weight:650}
+.desk .ds-warn{color:#ad2c34;font-weight:650}
+.ds-side{position:sticky;top:24px;max-height:calc(100vh - 60px);overflow:auto;border-radius:20px;overscroll-behavior:contain}
+.ds-side .ds-labels{padding:10px 16px}
+.ds-compact{display:grid;grid-template-columns:minmax(0,1fr);gap:8px;padding:15px 16px;color:var(--ink);font-size:14px;border-top:1px solid var(--line)}
+.ds-compact>.ds-pair{gap:6px}
+.ds-compact>.ds-pair:first-child>b{color:#176595}
+.ds-compact>.ds-pair:last-of-type>b:last-child{white-space:nowrap}
+.ds-compact:is(:hover,[aria-current=page]){text-decoration:none;background:var(--soft)}
+.ds-compact .ds-state{padding:5px 8px}
+.ds-summary h1{font-size:clamp(19px,2vw,24px);margin:0}
+.ds-summary .ds-pair+small{margin-top:-6px}
+.ds-summary .ds-nav{font-size:13px}
+.ds-method{display:grid;grid-template-columns:1.55fr 1fr;gap:14px}
+.ds-tabs{display:flex;flex-wrap:wrap;border-bottom:1px solid var(--line);gap:0 18px;font-size:14px;font-weight:700}
+.ds-tabs a{padding:12px 0;min-height:44px;color:var(--muted);border-bottom:2px solid transparent}
+.ds-tabs a[aria-current=true]{color:#176595;border-color:currentColor}
+.ds-pane:not([hidden]),.ds-col .ds-controls{display:grid;gap:14px;grid-template-columns:minmax(0,1fr)}
+.ds-pane{scroll-margin-top:94px}
+.ds-pane[hidden]{display:none}
+.ds-pane .ds-item{display:block}
+.ds-item .ds-pair{align-items:flex-start;gap:4px 12px}
+.ds-item .ds-pair>div{flex:1 1 175px}
+.ds-stock{display:flex;flex-wrap:wrap;gap:5px 8px;font-size:13px;margin:9px 0 2px}
+.ds-stock span{display:inline-flex;flex-wrap:wrap;column-gap:5px;align-items:baseline;color:var(--muted);background:#f3f5f7;border-radius:8px;padding:4px 8px}
+.ds-stock .ds-available{background:#e5f6ef;color:#11604a}
+.ds-controls{margin-top:12px;text-align:left;color:var(--ink)}
+.ds-controls :is(input:not([type=checkbox]),textarea,select){max-width:100%;margin-top:6px;min-width:0;width:100%;display:block;font-size:16px}
+.ds-delivery-editor{border-radius:14px;background:var(--soft);padding:12px 14px;color:var(--deep);font-size:14px}
+.ds-delivery-editor .ds-btn{padding:10px 16px}
+.ds-progress,.ds-footer{padding-top:12px;border-top:1px solid var(--line)}
+.ds-progress{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:10px}
+.ds-progress .ds-notes[open],.ds-footer .ds-cancel[open]{width:100%;padding-inline:0}
+.ds-progress .ds-btn:not(.ds-soft){margin-left:auto}
+.ds-col form[aria-busy=true]{opacity:.65;pointer-events:none}
+.ds-notes summary{color:#176595;font-size:14px}
+.ds-notes summary::before,.ds-cancel summary::before{content:'＋';margin-right:5px}
+.ds-notes[open] summary::before,.ds-cancel[open] summary::before{content:'−'}
+.ds-cancel{padding:0;text-align:left}
+.ds-cancel .ds-check{display:flex;gap:10px;align-items:start}
+.ds-cancel .ds-check input{flex:none;height:20px;width:20px;margin:0}
+.ds-cancel .ds-btn.ds-soft{background:var(--soft)}
+.ds-cancel p{margin:0}
+.ds-summary .panel{margin:0}
+@media(max-width:900px){
+ .ds-side{top:80px;max-height:calc(100dvh - 180px)}
+}
+@media(max-width:820px){
+ .ds-toolbar{gap:2px 18px;margin-bottom:8px;font-size:13px}
+ .ds-alerts{margin-left:0;gap:0 16px}
+ .ds-toolbar a{min-height:36px}
+ .ds-badge{max-width:145px}
+ .ds-badge small{font-size:12px}
+ .ds-line.ds-row{grid-template-columns:minmax(0,1fr) minmax(0,42%)}
+ .ds-price b,.ds-item b{white-space:normal}
+ .ds-delivery-editor .ds-btn,.ds-progress .ds-btn{width:100%}
+ .ds-footer{gap:5px 10px}
+ .ds-summary .ds-pair{gap:8px}
+ .ds-summary h2{font-size:16px}
+ .ds-method{font-size:14px}
+ .ds-progress .ds-btn:not(.ds-soft){order:-1}
+}
+@media(max-width:400px){
+ .ds-col .ds-box{padding:14px;gap:12px}
+ .ds-method{grid-template-columns:1fr;gap:10px}
+ .ds-tabs{font-size:13px;gap:0 12px}
+ .ds-col .ds-item{flex-wrap:wrap;gap:6px}
+}

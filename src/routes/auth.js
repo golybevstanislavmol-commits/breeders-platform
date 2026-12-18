@@ -95,7 +95,7 @@ module.exports = function register(app, { deliver = phones.send } = {}) {
     await pool.query('DELETE FROM login_attempts WHERE id=$1', [attempt]);
     const to = req.session.tgTo === '/admin' && !user.is_admin ? '/app' : req.session.tgTo;
     await signIn(req, user);
-    res.redirect(user.role === 'manager' && !user.is_admin ? '/manager' : to || (user.is_admin ? '/admin' : '/app'));
+    res.redirect(user.role === 'manager' && !user.is_admin ? '/manager/orders' : to || (user.is_admin ? '/admin' : '/app'));
   }));
   app.post('/logout', wrap(async (req, res) => {
     const fromTg = req.session.tg;

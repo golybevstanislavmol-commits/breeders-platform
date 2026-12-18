@@ -26,6 +26,7 @@
 .df-info { flex:1; min-width:0 }
 .df-info small,.df-match small { margin-top:4px }
 .df .df-stock { display:flex; flex-wrap:wrap; gap:4px 12px; color:var(--green) }
+.df-stock .df-zero { color:var(--muted) }
 .df-repeat { display:grid; gap:4px; background:var(--soft); border-radius:16px; padding:14px 18px }
 .df-repeat a { text-decoration:underline; text-underline-offset:3px }
 .df .df-warning { color:#983914; font-weight:600 }
@@ -38,6 +39,16 @@
 #df-cart .df-unavailable .df-info { grid-column:1 }
 .df-results:empty { display:none }
 .df-results:not(:empty) { max-height:330px; overflow-y:auto; overscroll-behavior:contain; margin-top:8px; border:1px solid var(--line); border-radius:12px; padding:8px; background:#f7fbfe }
+.df-found { display:flex; flex-wrap:wrap; gap:4px 12px; justify-content:space-between; padding:2px 4px }
+.df-found b { font-weight:650; color:var(--ink) }
+.df-hints { display:flex; gap:6px; overflow-x:auto; padding:5px; scrollbar-width:thin }
+.df-hints:empty { display:none }
+.df .df-hint { display:flex; flex:none; align-items:center; gap:6px; max-width:100%; min-height:36px; border-radius:10px;
+  padding:6px 10px; text-align:left; font-size:13px; font-weight:650; color:#176595; background:var(--soft) }
+.df-hint small { font-size:12px }
+.df .df-hint:hover,.df-results .df-item:focus-within { background:#dbf1ff }
+.df .df-more { width:100% }
+#df-products button { scroll-margin-block:12px }
 .df button.df-match { display:block; width:100%; padding:10px; text-align:left; color:var(--ink); background:transparent; border-radius:8px }
 .df-item { padding:12px 0; color:var(--ink) }
 .df-item+.df-item { border-top:1px solid var(--line) }

@@ -1,21 +1,19 @@
 const { html, rub } = require('./html');
 const { ORDER_STATUS } = require('./views');
-const { iso, day, actionResult } = require('./analytics');
+const { iso, day } = require('./analytics');
 const { outcomes, labels } = require('./analyticsViews');
 const { customerHistory, text } = require('./deskData');
 const { composeAddress } = require('./checkout');
 const { cents } = require('./money');
 const { isLead, eligible, teamView, ownerFilter } = require('./department');
 
-const today = () => iso(day(Date.now()));
 const date = d => d.split('-').reverse().join('.');
-const filters = { tasks: 'Все задачи', today: 'Сегодня и просрочено', later: 'Позже', undated: 'Без даты' };
 const pageSize = 25;
 
 // An archive contact and the guest attached to it have a single owner, by c<id>.
 function contacts(lead) {
   return `WITH latest AS (
-  SELECT DISTINCT ON(subject) id,subject,manager,${actionResult} AS result,note,due
+  SELECT DISTINCT ON(subject) id,subject,manager,result
   FROM analytics_actions a ORDER BY subject,id DESC
 ), buyers AS (
   SELECT 'u'||u.id AS subject, CASE WHEN u.desk_guest THEN '+'||u.phone ELSE u.phone END AS phone,
@@ -26,8 +24,7 @@ function contacts(lead) {
   FROM archive_contacts c LEFT JOIN users g ON g.desk_contact_id=c.id AND g.desk_guest
   WHERE c.disposition='customer' OR (c.disposition='pending' AND NOT c.suspect)
 ), assigned AS (
-  SELECT b.*,coalesce(l.id,0) id,l.result,l.note,l.manager,staff.name AS owner,
-    CASE WHEN l.result NOT IN ('stop','closed','returned') THEN l.due END AS due
+  SELECT b.*,coalesce(l.id,0) id,l.result,l.manager,staff.name AS owner
   FROM buyers b LEFT JOIN latest l ON l.subject=b.subject
   LEFT JOIN users staff ON staff.id=l.manager
   WHERE ${lead ? `EXISTS(SELECT FROM users viewer WHERE viewer.id=$1 AND viewer.role='lead_manager' AND NOT viewer.is_admin)
@@ -36,23 +33,15 @@ function contacts(lead) {
 )`;
 }
 
-async function dueCount(db, user, team=false) {
-  const department = team && isLead(user);
-  return (await db.query(`${contacts(department)} SELECT count(*)::int AS n FROM assigned WHERE due <= $2`,
-    [user.id??user,today()])).rows[0].n;
-}
-
 function params(query,user) {
-  const view = typeof query.view === 'string' && Object.hasOwn(filters,query.view) ? query.view : 'all';
   const page = Math.max(1,Math.min(100000,parseInt(query.page,10)||1));
-  return { view, page, q:text(query.q), lead:isLead(user), team:teamView(user,query), owner:ownerFilter(user,query) };
+  return { page, q:text(query.q), lead:isLead(user), team:teamView(user,query), owner:ownerFilter(user,query) };
 }
 
-function href({view,page,q,team,owner}, subject, history=1) {
+function href({page,q,team,owner}, subject, history=1) {
   const search = new URLSearchParams();
   if (team) search.set('team','1');
   if (team && owner) search.set('owner',owner);
-  if (view!=='all') search.set('view',view);
   if (q) search.set('q',q);
   if (page>1) search.set('page',page);
   if (history>1) search.set('history',history);
@@ -60,45 +49,31 @@ function href({view,page,q,team,owner}, subject, history=1) {
 }
 
 async function list(db,user,query,key=null) {
-  const state = params(query,user), now = today();
+  const state = params(query,user);
   const digits = /^[+\d ().-]+$/.test(state.q) ? state.q.replace(/\D/g,'').replace(/^8(?=\d{10}$)/,'7') : '';
-  // Только явная открытая задача попадает в «Без даты». Закреплённый
-  // клиент без задачи остаётся в справочнике.
-  // Card access is checked against the whole allowed area. Filtering the list
-  // to a colleague must neither grant nor remove access to a direct link.
-  const {rows:[data]} = await db.query(`${contacts(state.lead)}, periods AS (
-    SELECT *,CASE WHEN due<=$2 THEN 'today' WHEN due>$2 THEN 'later'
-      WHEN result='assigned' THEN 'undated' END AS period
-    FROM assigned
-  ), matching AS (
-    SELECT * FROM periods
-    WHERE ($8='' OR coalesce(manager::text,'free')=$8)
-      AND ($3='' OR strpos(translate(lower(concat_ws(' ',name,kennel,city)),
-      'АБВГДЕЁЖЗИЙКЛМНОПРСТУФХЦЧШЩЪЫЬЭЮЯё','абвгдеежзийклмнопрстуфхцчшщъыьэюяе'),$3)>0
-      OR ($4<>'' AND strpos(phone,$4)>0))
-  ), shown AS (
-    SELECT * FROM matching WHERE $5='all' OR period=$5 OR ($5='tasks' AND period IS NOT NULL)
+  // Область доступа к карточке не зависит от фильтров списка.
+  const {rows:[data]} = await db.query(`${contacts(state.lead)}, matching AS (
+    SELECT * FROM assigned
+    WHERE ($6='' OR coalesce(manager::text,'free')=$6)
+      AND ($2='' OR strpos(translate(lower(concat_ws(' ',name,kennel,city)),
+      'АБВГДЕЁЖЗИЙКЛМНОПРСТУФХЦЧШЩЪЫЬЭЮЯё','абвгдеежзийклмнопрстуфхцчшщъыьэюяе'),$2)>0
+      OR ($3<>'' AND strpos(phone,$3)>0))
   )
-  SELECT count(*)::int AS all,count(period)::int AS tasks,
-    count(*) FILTER(WHERE period='today')::int AS today,
-    count(*) FILTER(WHERE period='later')::int AS later,
-    count(*) FILTER(WHERE period='undated')::int AS undated,
+  SELECT count(*)::int AS all,
     ${state.lead ? `
     (SELECT count(*)::int FROM assigned WHERE manager IS NULL) AS free,
     ARRAY(SELECT row_to_json(s) FROM (
-      SELECT u.id,u.name,count(p.subject)::int AS clients,count(p.period)::int AS tasks,
-        count(*) FILTER(WHERE p.period='today')::int AS today
-      FROM users u LEFT JOIN periods p ON p.manager=u.id
+      SELECT u.id,u.name,count(p.subject)::int AS clients
+      FROM users u LEFT JOIN assigned p ON p.manager=u.id
       WHERE u.role IN ('manager','lead_manager') AND NOT u.is_admin AND NOT u.desk_guest
       GROUP BY u.id ORDER BY u.name,u.id
     ) s) AS staff,` : ''}
-    (SELECT row_to_json(a) FROM assigned a WHERE subject=$6) AS selected,
-    ARRAY(SELECT row_to_json(s) FROM shown s
-      ORDER BY CASE WHEN $5<>'all' THEN due END NULLS LAST, name, subject
-      LIMIT ${pageSize} OFFSET $7) AS rows
-  FROM matching`,[user.id??user,now,state.q.toLowerCase().replaceAll('ё','е'),digits,state.view,key,
+    (SELECT row_to_json(a) FROM assigned a WHERE subject=$4) AS selected,
+    ARRAY(SELECT row_to_json(s) FROM matching s
+      ORDER BY name, subject LIMIT ${pageSize} OFFSET $5) AS rows
+  FROM matching`,[user.id??user,state.q.toLowerCase().replaceAll('ё','е'),digits,key,
     (state.page-1)*pageSize,state.team?state.owner:String(user.id??user)]);
-  return { ...state,...data,now,pages:Math.ceil(data[state.view]/pageSize),
+  return { ...state,...data,pages:Math.ceil(data.all/pageSize),
     teamOrder:state.team || (state.lead && data.selected?.manager!==user.id) };
 }
 
@@ -106,9 +81,9 @@ async function profile(db,user,contact,query) {
   const history = Math.max(1,Math.min(100000,parseInt(query.history,10)||1));
   const [orders,actions,stats,addresses] = await Promise.all([
     customerHistory(db,user,contact,history),
-    db.query(`SELECT ${actionResult} AS result,a.owner_change,a.created,a.note,a.due::text,u.name AS owner FROM analytics_actions a
+    db.query(`SELECT a.result,a.owner_change,a.created,a.note,u.name AS owner FROM analytics_actions a
       JOIN users u ON u.id=a.manager
-      WHERE a.subject=$1 AND (a.manager=$2 OR ($3 AND u.role IN ('manager','lead_manager') AND NOT u.is_admin))
+      WHERE a.subject=$1 AND (a.owner_change OR a.result<>'assigned') AND (a.manager=$2 OR ($3 AND u.role IN ('manager','lead_manager') AND NOT u.is_admin))
       ORDER BY a.id DESC LIMIT 30`, [contact.subject,user.id,isLead(user)]),
     // The daily snapshot can predate today's reassignment. Hide aggregate
     // figures if a contributing archived contact is no longer in scope.
@@ -125,23 +100,19 @@ async function profile(db,user,contact,query) {
   return { orders, history, actions:actions.rows, stats:stats.rows[0]?.client, addresses };
 }
 
-const clientStyles = html`<link rel="stylesheet" href="/managerClients.css?v=3">`;
+const clientStyles = html`<link rel="stylesheet" href="/managerClients.css?v=4">`;
 const styles = html`<link rel="stylesheet" href="/desk.css?v=3">${clientStyles}`;
 const masked = phone => '+7 ··· ··· ' + phone.slice(-4,-2) + ' ' + phone.slice(-2);
-const when = (due,now) => due===now?'Сегодня':due<now?'Просрочено · '+date(due):date(due);
 const name = a => a.name||'Контакт № '+a.subject.slice(1);
 
 function rows(data) {
-  return html`<section class="ds-orders mc-rows" aria-label="${data.view==='all'?'Клиенты':'Задачи'}">
+  return html`<section class="ds-orders mc-rows" aria-label="Клиенты">
     ${data.rows.map(a=>html`<a id="mc-${a.subject}" class="mc-row" href="${href(data,a.subject)}"
       aria-current="${data.selected?.subject===a.subject?'page':'false'}">
-      <span class="ds-pair"><b>${name(a)} →</b>
-      ${a.due?html`<small class="${a.due<data.now?'ds-warn':''}">${when(a.due,data.now)}</small>`:
-        data.view!=='all' && html`<small>Без даты</small>`}</span>
+      <b>${name(a)} →</b>
       ${[a.kennel,a.city].filter(Boolean).join(' · ')}
       <small class="${a.result==='stop'?'ds-warn':''}">${a.result==='stop'?'Не связываться':masked(a.phone)}</small>
       ${data.team&&html`<small class="${!a.manager&&'ds-attention'}">${a.owner?'Ответственный · '+a.owner:'Без ответственного'}</small>`}
-      ${a.note?html`<span class="mc-note">${a.note}</span>`:data.view!=='all' && html`<span>${outcomes[a.result]}</span>`}
     </a>`)}
   </section>`;
 }
@@ -151,43 +122,30 @@ function scope(data) {
   return html`<nav class="ds-filters mc-filters" aria-label="Область работы">
     <a href="${href({...reset,team:false})}" aria-current="${!data.team?'page':'false'}">Мои</a>
     <a href="${href({...reset,team:true})}" aria-current="${data.team&&data.owner!=='free'?'page':'false'}">Весь отдел</a>
-    <a href="${href({team:true,view:'all',owner:'free'})}" aria-current="${data.owner==='free'?'page':'false'}">
+    <a href="${href({team:true,owner:'free'})}" aria-current="${data.owner==='free'?'page':'false'}">
       Без ответственного <b>${data.free}</b></a>
   </nav>`;
 }
 
 function summary(data) {
   return html`<details class="mc-summary ds-orders"><summary>Загрузка менеджеров</summary>
-    <div class="mc-staff mc-labels"><span>Сотрудник</span><span>Клиенты</span><span>Задачи</span><span>На сегодня и просрочено</span></div>
+    <div class="mc-staff mc-labels"><span>Сотрудник</span><span>Клиенты</span></div>
     ${data.staff.map(m=>html`<div class="mc-staff"><b>${m.name}</b>
-      ${[['all','Клиенты',m.clients],['tasks','Задачи',m.tasks],['today','На сегодня и просрочено',m.today]].map(([view,label,n])=>html`
-        <a href="${href({team:true,owner:m.id,view})}" aria-label="${m.name+' · '+label+' · '+n}">
-          <span>${label}</span> ${n}</a>`)}
+      <a href="${href({team:true,owner:m.id})}" aria-label="${m.name+' · Клиенты · '+m.clients}">${m.clients}</a>
     </div>`)}
   </details>`;
 }
 
-function crossLink(data) {
-  const tasks = data.view!=='all';
-  return html`<a href="${href({view:tasks?'all':'tasks',team:data.team,owner:data.owner==='free'?'':data.owner})}">${tasks?(data.team?'Клиенты отдела':'Мои клиенты'):'Задачи'}</a>`;
-}
-
 function directory(data) {
-  const tasks = data.view!=='all';
-  const title = tasks?'Задачи':data.team?'Клиенты отдела':'Мои клиенты';
+  const title = data.team?'Клиенты отдела':'Мои клиенты';
   const teamQuery = data.team?'?team=1'+(data.owner?'&owner='+data.owner:''):'';
   return html`${styles}<div class="desk mc">
-    <nav class="ds-nav"><a href="/manager/orders${teamQuery}">← Заказы магазина</a>${crossLink(data)}</nav>
+    <nav class="ds-nav"><a href="/manager/orders${teamQuery}">← Заказы магазина</a></nav>
     <div class="ds-head"><h1>${title}</h1>
       <a class="ds-btn" href="/manager/orders/new${data.team?'?team=1':''}">＋ Создать заказ</a></div>
     ${data.lead&&scope(data)}
     ${data.team&&summary(data)}
-    ${tasks&&html`<nav class="ds-filters mc-filters" aria-label="Срок контакта">
-      ${Object.entries(filters).map(([view,label])=>html`<a href="${href({...data,view,page:1})}"
-        aria-current="${data.view===view?'page':'false'}">${label} <b>${data[view]}</b></a>`)}
-    </nav>`}
     <form class="ds-search mc-search" method="get" action="/manager" autocomplete="off">
-      ${tasks&&html`<input type="hidden" name="view" value="${data.view}">`}
       ${data.team&&html`<input type="hidden" name="team" value="1">
         <select name="owner" aria-label="Ответственный менеджер">
           <option value="">Весь отдел</option>
@@ -199,8 +157,8 @@ function directory(data) {
       ${(data.q||data.owner)&&html`<a href="${href({...data,page:1,q:'',owner:''})}">Сбросить</a>`}
     </form>
     ${data.rows.length?rows(data):html`<section class="ds-box ds-empty">
-      <h2>${data.q?'Совпадений нет':tasks?'Задач в этом списке пока нет':data.owner==='free'?'Все клиенты распределены':'Закреплённых клиентов пока нет'}</h2>
-      ${data.lead||data.q||tasks||data.page>1?html`<a href="${href({team:data.lead,view:'all'})}">Показать всех клиентов</a>`:
+      <h2>${data.q?'Совпадений нет':data.owner==='free'?'Все клиенты распределены':'Закреплённых клиентов пока нет'}</h2>
+      ${data.lead||data.q||data.page>1?html`<a href="${href({team:data.lead})}">Показать всех клиентов</a>`:
         html`<p>Попросите главного менеджера или администратора назначить вас ответственным.</p>`}
     </section>`}
     ${(data.page>1||data.pages>1)&&html`<nav class="ds-pages" aria-label="Страницы">
@@ -211,42 +169,34 @@ function directory(data) {
   </div>`;
 }
 
-function task(a,{now,lead,staff,assign},csrf) {
-  const active=a.due||a.result==='assigned';
+function contactControls(a,{lead,staff,assign},csrf) {
   const title=a.manager?'Сменить ответственного':'Назначить ответственного';
   const fields=html`<input type="hidden" name="token" value="${csrf}"><input type="hidden" name="last" value="${a.id}">`;
   const picker=lead&&html`<label>Ответственный менеджер<select name="manager" required>
     <option value="">Выберите сотрудника</option>
     ${staff.map(m=>html`<option value="${m.id}" ${m.id===a.manager&&'selected'}>${m.name}</option>`)}
   </select></label>`;
-  const owner=lead&&html`<details class="mc-task" id="responsible" ${(!a.manager||assign)&&'open'}><summary>${title}</summary>
+  const owner=lead&&html`<details class="mc-action" id="responsible" ${(!a.manager||assign)&&'open'}><summary>${title}</summary>
     <form method="post" class="ds-controls">
       ${fields}<input type="hidden" name="intent" value="owner">
       ${picker}
-      <small>${a.result==='stop'?'Запрет на связь сохранится.':active?
-        'Вместе с клиентом перейдут его заказы и текущая задача. Срок сохранится.':
-        'Клиент и его заказы перейдут менеджеру. Новая задача не появится.'}</small>
+      <small>${a.result==='stop'?'Запрет на связь сохранится.':'Клиент и его заказы перейдут выбранному менеджеру.'}</small>
       <button class="ds-btn">${a.manager?'Передать клиента':'Назначить'}</button>
     </form>
   </details>`;
-  if (a.result==='stop') return html`<div class="ds-tip ds-warn">Не связываться · напоминания отключены</div>${owner}`;
-  return html`${a.manager&&html`<div class="ds-tip">
-    <b>${a.due?when(a.due,now):active?'Без даты':'Нет запланированных контактов'}</b>
-    ${(a.note||outcomes[a.result])&&html`<p>${a.note||outcomes[a.result]}</p>`}
-  </div>`}
-  ${owner}
-  <details class="mc-task"><summary>${!a.manager?'Назначить с задачей':active?'Записать результат или изменить задачу':'Поставить задачу или записать результат'}</summary>
+  if (a.result==='stop') return html`<div class="ds-tip ds-warn">Не связываться</div>${owner}`;
+  if (!a.manager) return owner;
+  return html`${owner}
+  <details class="mc-action"><summary>Записать результат разговора</summary>
     <form method="post" class="ds-controls">
-      ${fields}<input type="hidden" name="intent" value="task">
-      ${lead&&(a.manager?html`<input type="hidden" name="manager" value="${a.manager}">`:picker)}
+      ${fields}<input type="hidden" name="intent" value="contact">
+      ${lead&&html`<input type="hidden" name="manager" value="${a.manager}">`}
       <label>Результат<select name="result">
-        ${Object.entries(outcomes).map(([k,label])=>html`<option value="${k}" ${k===(lead?'assigned':'call')?'selected':''}>${label}</option>`)}
+        ${Object.entries(outcomes).filter(([k])=>k!=='assigned').map(([k,label])=>html`<option value="${k}">${label}</option>`)}
       </select></label>
-      <label>Следующий контакт<input type="date" name="due" min="${now}" value="${a.due>now?a.due:''}"></label>
-      <label>${lead?'Задача или заметка':'Заметка о разговоре'}<textarea name="note" rows="2" maxlength="300" placeholder="Например, уточнить количество к пятнице"></textarea></label>
-      <small>Чтобы завершить задачу, укажите результат и оставьте дату пустой. «В работе» сохранит задачу без даты.</small>
-      <small>«Не связываться» отключит напоминания. Снять отметку сможет администратор.</small>
-      <button class="ds-btn">${lead?'Сохранить':'Сохранить результат'}</button>
+      <label>Заметка о разговоре<textarea name="note" rows="2" maxlength="300"></textarea></label>
+      <small>Снять отметку «Не связываться» сможет только администратор.</small>
+      <button class="ds-btn">Сохранить результат</button>
     </form>
   </details>`;
 }
@@ -296,14 +246,12 @@ function addressBook(addresses,adminSubject) {
 function card(data,{orders,history,actions,stats,addresses},csrf) {
   const a=data.selected, back=data.rows.find(r=>r.subject===a.subject)||data.rows[0];
   const ordersLink = h => href(data,a.subject,h)+'#mc-orders';
-  const taskView=data.view!=='all';
   return html`${styles}<div class="desk mc">
     <nav class="ds-nav">
-      <a href="${href(data)}${back?'#mc-'+back.subject:''}">← ${taskView?'Задачи':'Клиенты'}</a>
-      ${crossLink(data)}
+      <a href="${href(data)}${back?'#mc-'+back.subject:''}">← Клиенты</a>
     </nav>
     <div class="mc-layout">
-      <aside>${data.rows.length?rows(data):html`<a href="${href({team:data.team,view:'all'})}">Все клиенты →</a>`}</aside>
+      <aside>${data.rows.length?rows(data):html`<a href="${href({team:data.team})}">Все клиенты →</a>`}</aside>
       <section class="ds-box">
         <div class="ds-pair mc-top">
           <div><h1>${name(a)}</h1><small>${[a.kennel,a.city].filter(Boolean).join(' · ')}</small>
@@ -311,12 +259,12 @@ function card(data,{orders,history,actions,stats,addresses},csrf) {
           <a class="ds-btn ds-soft" href="/manager/orders/new?subject=${a.subject}${data.teamOrder?'&team=1':''}">Оформить заказ</a>
         </div>
         ${a.result!=='stop'&&addressBook(addresses)}
-        <h2>${data.lead?(a.manager?'Ответственный · '+a.owner:'Без ответственного'):'Следующий контакт'}</h2>
-        ${task(a,data,csrf)}
+        ${data.lead&&html`<h2>${a.manager?'Ответственный · '+a.owner:'Без ответственного'}</h2>`}
+        ${contactControls(a,data,csrf)}
         ${actions.length>0&&html`<details><summary>${data.lead?'История контактов отдела':'Моя история контактов'}</summary>
           ${actions.map(x=>html`<div class="ds-event"><b>${date(iso(day(+x.created)))} · ${x.owner_change?labels.owner:labels[x.result]}</b>
             ${data.lead&&html`<small>Ответственный · ${x.owner}</small>`}
-            ${x.note&&(!x.owner_change||x.result==='owner')&&html`<p>${x.note}</p>`}${!x.owner_change&&x.due&&html`<small>Следующий контакт · ${date(x.due)}</small>`}</div>`)}
+            ${x.note&&(!x.owner_change||x.result==='owner')&&html`<p>${x.note}</p>`}</div>`)}
         </details>`}
         ${stats&&html`<details><summary>Статистика покупок</summary>
           <p>Последняя закупка · ${date(iso(stats.last))} · интервал ${stats.cycle??'—'} дн.</p>
@@ -334,4 +282,4 @@ function card(data,{orders,history,actions,stats,addresses},csrf) {
   </div>`;
 }
 
-module.exports = { dueCount, list, profile, params, href, directory, card, addressBook };
+module.exports = { list, profile, params, href, directory, card, addressBook };

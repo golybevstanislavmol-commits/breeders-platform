@@ -44,7 +44,7 @@ flowchart TD
 | Вход, профиль, приглашения | `routes/public.js`, `routes/auth.js`, `routes/account.js`, `routes/club.js` | `input.js`, `authSecurity.js`, `password.js`, `http/origin.js`, `http/access.js`, `phones.js`, `points.js`, `bootstrap.js` | `views.js`, `http/pages.js` |
 | Сайт питомника | `site.js`, `breeding.js` | `kennelData.js`, `calendar.js`, `photos.js` | `siteViews.js`, `breedingViews.js` |
 | Telegram и уведомления | `tgapp.js`, `telegram.js` | `notify.js`, настройки в `users` | `public/tg.js` и `public/tgstart.js` от корня репозитория |
-| Каталог и поиск | `routes/shop.js`, `routes/admin/products.js` | `services/storefront.js`, `feed.js`, `catalog.js`, `search.js`, `cities.js`, `warehouseLabel.js` | `shopViews.js` |
+| Каталог и поиск | `routes/shop.js`, `routes/admin/products.js`, `desk.js` | `services/productSearch.js`, `services/storefront.js`, `feed.js`, `catalog.js`, `search.js`, `cities.js`, `warehouseLabel.js` | `shopViews.js` |
 | Фото товаров | `app.js` | `catalogImages.js`, `catalogStorage.js` | `shopViews.js`, `public/shop.js` от корня |
 | Корзина и покупка | `routes/cart.js`, `routes/checkout.js` | `services/cart.js`, `services/addresses.js`, `services/checkoutConfig.js`, `services/placeOrder.js`, `money.js` | `checkout.js` |
 | Работа сотрудника | `manager.js`, `desk.js`, `routes/admin/orders.js` | `deskData.js`, `orderFlow.js`, `points.js` | `deskForm.js`, `adminViews.js` |

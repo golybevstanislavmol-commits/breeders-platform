@@ -116,7 +116,7 @@ function filterProducts(all, f, { withFacets = true } = {}) {
     if (f.rank && !f.rank.has(p.id)) return false;
     if ((f.pmin && p.price < f.pmin) || (f.pmax && p.price > f.pmax)) return false;
     if (words.length) {
-      const hay = `${p.brand} ${p.name} ${p.pack || ''} ${p.sku || ''} ${x.tastes.join(' ')}`.toLowerCase();
+      const hay = `${p.brand} ${p.name} ${p.pack || ''} ${p.sku || ''} ${p.barcode || ''} ${x.tastes.join(' ')}`.toLowerCase();
       if (!words.every(w => hay.includes(w))) return false;
     }
     if (f.vml) {

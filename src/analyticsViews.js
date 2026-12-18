@@ -180,16 +180,20 @@ function register({app,pool,admin,wrap,render,flash,inTx}){
 }
 async function saveAction(req,res,inTx,flash,mode,managerPath){
    const b=req.body;
+   const staff=mode==='manager'||mode==='lead';
+   // В рабочем месте доступны только передача клиента и итог состоявшегося контакта.
+   // Старую вкладку с формой задачи нельзя использовать для записи срока.
+   const contact=staff && b.intent==='contact';
+   if(staff && b.intent!=='owner' && (!contact || b.due!==undefined || b.result==='assigned'))return res.sendStatus(403);
    if(typeof b.subject!=='string'||typeof b.manager!=='string'||typeof b.last!=='string'||!/^[cu]\d{1,9}$/.test(b.subject)||!/^\d{1,9}$/.test(b.manager)||!/^\d{1,9}$/.test(b.last)||
-     (b.intent!==undefined&&!['owner','task'].includes(b.intent)))return res.sendStatus(400);
+     (b.intent!==undefined&&!contact&&!['owner','task'].includes(b.intent)))return res.sendStatus(400);
    // Старая форма присылала «В работе» при смене менеджера по умолчанию.
    const owner=b.intent==='owner'||(b.intent===undefined&&mode!=='manager'&&b.result==='assigned'&&b.due===''&&b.note==='');
    if(owner&&mode==='manager')return res.sendStatus(403);
    if(b.intent==='owner'&&[b.result,b.note,b.due].some(v=>v!==undefined))return res.sendStatus(400);
    if(!owner&&(typeof b.result!=='string'||!Object.hasOwn(outcomes,b.result)||typeof b.note!=='string'||
-     b.note.length>300||typeof b.due!=='string'||
+     b.note.length>300||(!contact&&typeof b.due!=='string')||
      (b.due&&(!/^20\d\d-\d\d-\d\d$/.test(b.due)||!Number.isFinite(Date.parse(b.due))||iso(Date.parse(b.due)/86400000)!==b.due))))return res.sendStatus(400);
-   const staff=mode==='manager'||mode==='lead';
    const saved=await inTx(async db=>{
      await db.query('SELECT pg_advisory_xact_lock(915341)');
      const actor=await db.query(`SELECT FROM users WHERE id=$1 AND access_epoch=$2 AND NOT desk_guest AND
@@ -199,6 +203,7 @@ async function saveAction(req,res,inTx,flash,mode,managerPath){
      const {rows:[current]}=await db.query(`SELECT a.id,a.manager,${actionResult} AS result,a.due::text,a.note
        FROM analytics_actions a WHERE a.subject=$1 ORDER BY a.id DESC LIMIT 1`,[b.subject]);
      if((current?.id||0)!==+b.last)return false;
+     if(contact && current?.manager!==+b.manager)return false;
      if(!owner && staff && current?.result==='stop' && b.result!=='stop')return false;
      if(b.intent==='task'&&current?.manager&&current.manager!==+b.manager)return false;
      if(mode==='manager' && (current?.manager!==req.user.id || +b.manager!==req.user.id))return false;

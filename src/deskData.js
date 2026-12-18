@@ -4,6 +4,10 @@ const { checkoutRevision, checkoutConfig } = require('./services/checkoutConfig'
 const { totalFor } = require('./money');
 const { change, transitions, nextStatuses, reviewPayment } = require('./orderFlow');
 const { isLead, teamView, ownerFilter, eligible } = require('./department');
+const { shopProducts, invalidateCatalog } = require('./services/storefront');
+const { searchCatalog, suggestions } = require('./services/productSearch');
+const { parseFilters } = require('./catalog');
+const images = require('./catalogImages');
 
 class DeskError extends Error {
   constructor(message, status = 400) { super(message); this.status = status; }
@@ -51,13 +55,32 @@ async function client(db,user,subject) {
   return buyer;
 }
 const saleable = `active AND price>0`;
-async function products(db,q) {
-  if (q.length < 2) return [];
-  return (await db.query(`SELECT id,brand,name,sku,pack,image,price,stock,store_stock
-    FROM products WHERE ${saleable} AND NOT EXISTS (
-      SELECT FROM unnest($1::text[]) word
-      WHERE strpos(lower(concat_ws(' ',brand,name,pack,sku,barcode)),lower(word))=0)
-    ORDER BY coalesce(sku=$2 OR barcode=$2,false) DESC,brand,name,id LIMIT 25`,[q.split(/\s+/),q])).rows;
+async function products(db,query,refresh=true) {
+  const q = text(query.q);
+  if (q.length < 2) return { items:[], suggestions:[], total:0, next:null };
+  const all = await shopProducts();
+  const key = query.filter;
+  const value = text(query.value, 250);
+  const selected = ['brand','category','taste','age'].includes(key) && value;
+  const result = await searchCatalog(all, parseFilters(selected ? { [key]:value } : { q }));
+  const offset = typeof query.offset === 'string' && /^\d{1,8}$/.test(query.offset) ? Number(query.offset) : 0;
+  const page = result.list.slice(offset, offset + 25);
+  const ids = page.map(p => p.id);
+  // Складские данные и цена — из базы на момент подбора. Не отправляем
+  // менеджеру карточки целиком и не включаем соседние фасовки без совпадения.
+  const items = ids.length ? (await db.query(`SELECT id,brand,name,sku,pack,image,price,stock,store_stock
+    FROM products WHERE ${saleable} AND id=ANY($1::int[]) ORDER BY array_position($1::int[], id)`,[ids])).rows : [];
+  // Между поиском и чтением цен мог завершиться обмен. Один раз заново
+  // применяем фильтры, чтобы изменение цены или снятие товара не исказило страницу.
+  if (refresh && (items.length !== page.length || items.some((p,i) =>
+    p.price !== page[i].price || p.sku !== page[i].sku || p.pack !== page[i].pack))) {
+    invalidateCatalog();
+    return products(db, query, false);
+  }
+  for (const p of items) p.image = images.url(p.image, 160);
+  const total = result.list.length;
+  return { items, total, next:offset + ids.length < total ? offset + ids.length : null,
+    suggestions:offset || selected ? [] : suggestions(all, q, result) };
 }
 
 const subjectSQL = `coalesce('c'||u.desk_contact_id,'u'||u.id)`;

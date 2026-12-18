@@ -164,7 +164,31 @@ function boundary(value) {
   return points;
 }
 
-function normalizeZone(zone) {
+function normalizeSplits(value) {
+  const ids = new Set();
+  let total = 0;
+  const splits = list(value, 100, 'Разделения районов').map((part, i) => {
+    try {
+      const { id, parent } = part || {};
+      check(typeof id === 'string' && /^part-[a-zA-Z0-9-]{1,55}$/.test(id) && !ids.has(id),
+        'Укажите уникальный код части района.');
+      check(typeof parent === 'string' && (ids.has(parent) || districts.get(parent)),
+        'Разделить можно только район или уже созданную часть.');
+      const name = cleanText(part.name, 120, 'Название части района');
+      const polygon = boundary(list(part.polygon, 501, 'Точки разделения'));
+      check(polygon.length >= 3 && polygon.length <= 500, 'Для разделения нужно от 3 до 500 точек.');
+      total += polygon.length;
+      check(total <= 10000, 'Сократите общее число точек разделения до 10 000.');
+      ids.add(id);
+      return { id, parent, name, polygon };
+    } catch (error) {
+      throw Error(`Разделение №${i + 1}. ${error.message}`);
+    }
+  });
+  return { splits, ids };
+}
+
+function normalizeZone(zone, partIds) {
   check(zone && typeof zone === 'object' && !Array.isArray(zone), 'Проверьте описание зоны доставки.');
   const { id, warehouse, active = false, priority = 10, cutoff = '14:00', min = 0 } = zone;
   check(typeof id === 'string' && /^[a-zA-Z0-9][a-zA-Z0-9-]{0,63}$/.test(id),
@@ -179,11 +203,19 @@ function normalizeZone(zone) {
   check(days.every(day => Number.isInteger(day) && day >= 1 && day <= 7), 'Дни недели задаются числами от 1 до 7.');
   days.sort((a, b) => a - b);
   const include = rules(zone.include), exclude = rules(zone.exclude), polygon = boundary(zone.polygon);
-  const assigned = [...new Set(list(zone.districts, 1000, 'Районы'))];
-  check(assigned.every(key => typeof key === 'string' && districts.get(key)), 'Неизвестный район. Обновите карту.');
+  function districtIds(input) {
+    const ids = [...new Set(list(input, 1000 + partIds.size, 'Районы'))];
+    check(ids.every(key => typeof key === 'string' && (partIds.has(key) || districts.get(key))),
+      'Неизвестный район или часть. Обновите карту.');
+    return ids;
+  }
+  const assigned = districtIds(zone.districts);
+  const omitted = districtIds(zone.omitDistricts);
+  const omitSet = new Set(omitted);
+  check(!assigned.some(id => omitSet.has(id)), 'Один район нельзя одновременно добавить в рейс и исключить из него.');
   const ring = id === 'mk-ckad' ? 'ЦКАД' : id === 'mk-mkad' ? 'МКАД' : '';
   if (ring) {
-    check(!assigned.length, 'Для ' + ring + ' используется только контур.');
+    check(!assigned.length && !omitted.length, 'Для ' + ring + ' используется только контур.');
     check(!include.length, 'Для ' + ring + ' оставьте поле «Куда доставляем» пустым. Зону задаёт граница на карте.');
   }
   if (active) {
@@ -200,6 +232,7 @@ function normalizeZone(zone) {
     freeFrom: amount(zone.freeFrom, 'Бесплатно от'),
     include, exclude, polygon, closed, extra,
     ...(assigned.length ? { districts: assigned } : {}),
+    ...(omitted.length ? { omitDistricts: omitted } : {}),
   };
 }
 
@@ -208,10 +241,11 @@ function normalize(config) {
   const { enabled = false } = config;
   check(typeof enabled === 'boolean', 'Проверьте признак включения доставки.');
   check(Array.isArray(config.zones) && config.zones.length <= 100, 'Укажите список из не более чем 100 зон.');
+  const { splits, ids: partIds } = normalizeSplits(config.splits);
   const ids = new Set();
   const zones = config.zones.map((zone, i) => {
     try {
-      const result = normalizeZone(zone);
+      const result = normalizeZone(zone, partIds);
       check(!ids.has(result.id), 'Коды зон не должны повторяться.');
       ids.add(result.id);
       return result;
@@ -224,7 +258,10 @@ function normalize(config) {
   if (inner?.length && outer?.length) {
     check(overlap([[inner]], outer) === 'full', 'Граница МКАД должна находиться внутри ЦКАД.');
   }
-  return { enabled, zones };
+  // В настройках хранятся только контуры разрезов. Проверяем, что после
+  // вычитания кольцевых зон каждый из разрезов даёт две реальные части.
+  if (splits.length) districts.forConfig({ zones, splits });
+  return { enabled, zones, ...(splits.length ? { splits } : {}) };
 }
 
 const initial = initialConfig();

@@ -131,9 +131,19 @@
       const key = e => {
         const id = String(e.get('objectId')).split(':')[0];
         const point = e.get('coords');
-        if (!point || (!active.has('mk-mkad') && !active.has('mk-ckad'))) return id;
+        if (!point) return id;
         for (const zone of ['mk-mkad','mk-ckad']) {
           if (active.get(zone)?.polygons.some(p => contains(p, point))) return zone;
+        }
+        // Отделённый участок может целиком лежать внутри исходного района.
+        // Клик сквозь отверстие должен выбрать внутреннюю часть, даже если
+        // менеджер объектов Яндекса вернул внешний полигон.
+        const row = active.get(id);
+        if (row?.baseId && !row.polygons.some(p => contains(p, point))) {
+          for (const other of active.values()) {
+            if (other.baseId === row.baseId && other.polygons.some(p => contains(p, point))) return other.id;
+          }
+          return null;
         }
         return id;
       };

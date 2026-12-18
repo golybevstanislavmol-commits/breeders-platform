@@ -46,6 +46,11 @@ function zoneTemplate() {
           <div class="da-chips"></div>
           <p class="da-note">Крестик убирает только границу района из маршрута. Текстовые правила и нарисованный контур сохраняются.</p>
         </div>
+        <div data-omitted hidden>
+          <strong>Исключены на карте</strong>
+          <div class="da-chips"></div>
+          <p class="da-note">Даже если адрес совпадает с текстом или контуром рейса. Нажмите ×, чтобы снять исключение.</p>
+        </div>
         <div class="da-ckad" data-ckad hidden>
           <strong data-ring-label></strong>
           <p data-outline></p>
@@ -143,6 +148,25 @@ function coverage() {
         </section>
       </aside>
     </div>
+    <dialog id="dc-split-dialog" aria-labelledby="dc-split-title">
+      <div class="dc-split-body">
+        <div class="da-row">
+          <h2 id="dc-split-title">Разделить район</h2>
+          <button type="button" class="da-secondary" id="dc-split-cancel">Отмена</button>
+        </div>
+        <p id="dc-split-origin"></p>
+        <p class="da-note">Можно выходить за границы выбранных районов. Соседние территории останутся без изменений.</p>
+        <div id="dc-split-map" data-map></div>
+        <div class="dc-split-fields">
+          <label>Название новой части<input id="dc-split-name" maxlength="120" required placeholder="Например, северная часть"></label>
+          <label>Рейсы новой части<select id="dc-split-route"></select></label>
+        </div>
+        <div class="da-row">
+          <p id="dc-split-info" role="status"></p>
+          <button type="button" id="dc-split-apply" class="btn" disabled>Разделить в черновике</button>
+        </div>
+      </div>
+    </dialog>
     <div class="dc-notes">
       <span id="dc-caption"></span>
       <details>
@@ -151,6 +175,7 @@ function coverage() {
         <p>МКАД и ЦКАД задают две самостоятельные зоны. По умолчанию обе обслуживаются каждый день, заказы на завтра принимаются до 14:00 МСК. В счётчики районов входят только территории вне колец. Если дорога делит район, для назначения доступна только внешняя часть.</p>
         <p>Показана типовая неделя черновика без разовых дат. Учитываем районы, контуры и совпадения названий. Отдельный город, исключения или пересечение с частью района дают частичное покрытие. Выключенные рейсы не учитываются в днях доставки.</p>
         <p>Назначенный район действует по координатам дома. Для спорных адресов, пересечений рейсов и границ используйте проверку адреса. Кнопка «Примерить ЦКАД» меняет только вид карты.</p>
+        <p>Выберите район и нажмите «Разделить район». Для нескольких районов используйте «Разделить территорию». Обведите новую часть и задайте название. Её можно сразу убрать из одного рейса. Остальная территория сохранит прежние настройки. Чтобы убрать район целиком, нажмите «Убрать из маршрута» у нужного рейса.</p>
         <p>Границы упрощены для карты · <a href="/districts/index.json" target="_blank" rel="noopener">Справочник</a> · <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">© OpenStreetMap contributors · ODbL 1.0</a></p>
       </details>
     </div>
@@ -165,7 +190,7 @@ function adminView({ config, revision, token, status, mapKey = '' }) {
     if (JSON.stringify(current?.polygon) === JSON.stringify(preset.polygon)) delete preset.polygon;
   }
   return html`<link rel="stylesheet" href="/deliveryAdmin.css?v=4">
-  <link rel="stylesheet" href="/deliveryCoverage.css?v=3">
+  <link rel="stylesheet" href="/deliveryCoverage.css?v=4">
   <link rel="stylesheet" href="/deliveryMap.css?v=2">
   <section id="delivery-admin" data-state="${JSON.stringify({ config, revision, status, ckad, mkad, ckadFile, mkadFile, regionalPlan: regionalPlan() })}" data-token="${token}">
     <noscript>Для проверки адресов и настройки маршрутов включите JavaScript.</noscript>
@@ -297,16 +322,18 @@ function adminView({ config, revision, token, status, mapKey = '' }) {
       </div>
     </div>
   </section>
-  <script defer id="delivery-yandex-map" data-key="${mapKey}" src="/deliveryMap.js?v=5"></script>
+  <script defer id="delivery-yandex-map" data-key="${mapKey}" src="/deliveryMap.js?v=6"></script>
   <script defer src="/deliveryNames.js?v=1"></script>
   <script defer src="/deliveryDistricts.js?v=2"></script>
   <script defer src="/deliveryOverlap.js?v=1"></script>
   <script defer src="/vendor/polygon-clipping.umd.min.js?v=0.15.7"></script>
   <script defer src="/deliveryRings.js?v=1"></script>
-  <script defer src="/deliveryCoverageModel.js?v=3"></script>
-  <script defer src="/deliveryAtlas.js?v=3"></script>
-  <script defer src="/deliveryCoverage.js?v=3"></script>
-  <script defer src="/deliveryAdmin.js?v=5"></script>`;
+  <script defer src="/deliveryParts.js?v=1"></script>
+  <script defer src="/deliveryCoverageModel.js?v=4"></script>
+  <script defer src="/deliverySplitEditor.js?v=1"></script>
+  <script defer src="/deliveryAtlas.js?v=4"></script>
+  <script defer src="/deliveryCoverage.js?v=4"></script>
+  <script defer src="/deliveryAdmin.js?v=6"></script>`;
 }
 
 module.exports = { adminView };

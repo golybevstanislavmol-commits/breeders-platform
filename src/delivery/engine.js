@@ -142,12 +142,31 @@ function quote(config, address = {}, goods = 0, now = new Date()) {
   const options = [], uncertain = [];
   let borderPriority = -Infinity;
   const missing = new Map();
+  const district = districts.forConfig({ zones, splits: config?.splits });
   // Флаг включения проверяет оформление. Администратор может рассчитать черновик.
   for (const zone of zones) {
     if (exact && inner?.polygon?.length >= 3 && (zone === inner || zone === outer)) continue;
     if (!zone.active) continue;
     const exclusions = new Map();
     if (matches(zone.exclude, location, exclusions)) continue;
+    // Удаление территории относится только к этому рейсу и имеет приоритет
+    // над текстом, контуром и назначением по ID. Проверяем до выбора тарифа.
+    let omit = 'outside';
+    for (const id of zone.omitDistricts || []) {
+      const d = district(id);
+      if (!d) return manual('Проверьте границы района.');
+      if (!exact) {
+        if (!location.subject || regionKey(d.region) === location.subject) {
+          omit = 'unknown';
+          break;
+        }
+      } else {
+        const hit = districts.position(d, lon, lat);
+        if (hit === 'inside') { omit = hit; break; }
+        if (hit === 'boundary') omit = hit;
+      }
+    }
+    if (omit === 'inside') continue;
     let inside = false;
     if (zone.polygon?.length >= 3) {
       if (exact) {
@@ -160,7 +179,7 @@ function quote(config, address = {}, goods = 0, now = new Date()) {
     }
     if (!inside && zone.districts?.length) {
       for (const id of zone.districts) {
-        const d = districts.get(id);
+        const d = district(id);
         if (!d) return manual('Проверьте границы района.');
         if (!exact) {
           if (!location.subject || regionKey(d.region) === location.subject) {
@@ -181,7 +200,8 @@ function quote(config, address = {}, goods = 0, now = new Date()) {
       }
     }
     if (inside || matches(zone.include, location, missing)) {
-      options.push({ zone, inside, priority: zone.priority || 0, exclusions });
+      if (omit === 'boundary') borderPriority = Math.max(borderPriority, zone.priority || 0);
+      else options.push({ zone, inside, priority: zone.priority || 0, exclusions, needsPoint: omit === 'unknown' });
     }
   }
   options.sort((a, b) => Number(b.inside) - Number(a.inside) || b.priority - a.priority);
@@ -192,6 +212,7 @@ function quote(config, address = {}, goods = 0, now = new Date()) {
   if (!first && missing.size) return manual(regionHint(missing));
   if (!first) return manual('Маршрут для адреса не определён. Доставку согласует менеджер.');
   if (first.exclusions.size) return manual(regionHint(first.exclusions));
+  if (first.needsPoint) return manual('Для проверки исключённой территории нужны точные координаты дома.');
   if (second && first.inside === second.inside && first.priority === second.priority) {
     return manual('Для адреса подходят несколько маршрутов. Доставку согласует менеджер.');
   }

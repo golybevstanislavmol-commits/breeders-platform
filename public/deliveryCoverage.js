@@ -4,7 +4,7 @@
   const model = window.deliveryCoverageModel;
   const labels = {
     all:['Все районы','#487494','#344862'],
-    full:['Весь район','#22b589','#107657'],
+    full:['Полностью','#22b589','#107657'],
     partial:['Частично','#ffb443','#a86509'],
     empty:['Без маршрута','#f47979','#bc5054'],
     off:['Выключено','#9da8be','#617286'],
@@ -37,7 +37,7 @@
     return res.json();
   }
 
-  window.deliveryCoverage = function ({ plan, zones, labelReady, open, assign, schedule }) {
+  window.deliveryCoverage = function ({ plan, zones, splits, editAreas, labelReady, open, assign, schedule }) {
     let catalog, atlas, all, visible, rings = [], shown = [], day = 0, filter = 'all', routes, lines, byId, legend;
     const picked = new Set(), buttons = new Map();
     const region = $('region'), store = $('warehouse'), trial = $('trial');
@@ -45,7 +45,10 @@
     const checks = [...$('new').querySelectorAll('input[type=checkbox]')];
     const isNew = () => target.value === '+';
     const isTrial = () => !$('try').hidden && trial.checked;
-    const districtName = id => catalog?.byId.get(id)?.name;
+    const districtName = id => {
+      const name = catalog?.byId.get(id)?.name || splits().find(s => s.id === id)?.name;
+      return name && splits().some(s => s.parent === id) ? name+' · остаток' : name;
+    };
     // У арктических островов широта до 82°. При общем обзоре они сжимают
     // основную часть карты. «Показать все» и поиск сохраняют полные границы.
     function overview(rows) {
@@ -115,6 +118,68 @@
       box.ontoggle = () => { if (box.open) $('detail').scrollTop = box.offsetTop - $('detail').offsetTop; };
       return box;
     }
+    function afterEdit(ids = []) {
+      if (ids.length) {
+        picked.clear();
+        for (const id of ids) picked.add(id);
+        search.value = '';
+        target.value = '';
+      }
+      filter = 'all';
+      refresh();
+      if (ids.length) fit(ids.map(id => byId.get(id)).filter(Boolean));
+      $('detail').scrollTop = 0;
+    }
+    function removeButton(zone, selection) {
+      const ids = selection.map(r => r.id);
+      const implicit = selection.filter(r => r.hits.some(h => h.zone === zone && h.implicit)).map(r => r.id);
+      const b = action('Убрать из маршрута','da-route-link dc-remove',() => {
+        const name = selection.length === 1 ? '«'+selection[0].name+'»' : 'выбранные территории ('+ids.length+')';
+        const last = zone.active && !zone.include.length && !zone.polygon?.length &&
+          (zone.districts || []).every(id => ids.includes(id));
+        if (!confirm('Убрать '+name+' из рейса «'+zone.name+'» в черновике?'+
+          (last ? ' Это последняя территория. Рейс будет выключен.' : '')+
+          (implicit.length ? ' В пределах исключения перестанут действовать текст и контур этого рейса.' : ''))) return;
+        if (editAreas({ remove:{ zoneId:zone.id, ids, implicit } })) afterEdit();
+      });
+      b.title = zone.name;
+      return b;
+    }
+    function partActions(selection, links) {
+      const history = splits(), row = selection[0];
+      const title = selection.length > 1 ? 'Разделить территорию' : row.baseId ? 'Разделить дальше' : 'Разделить район';
+      const cut = action(title,'da-secondary dc-split',() => {
+        if (selection.some(r => !shown.includes(r)) && !confirm('Часть выбора скрыта фильтром. Открыть все выбранные районы?')) return;
+        window.deliverySplitEditor(selection,history,(cuts,whole,routeId) => {
+          const ids = [...cuts.map(c => c.id), ...whole.map(r => r.id)];
+          const remove = { zoneId:routeId,ids:[],implicit:[] };
+          for (const {id,parent} of [...cuts,...whole]) {
+            const hit = byId.get(parent || id).hits.find(h => h.zone.id === routeId);
+            if (!hit) continue;
+            remove.ids.push(id);
+            if (hit.implicit) remove.implicit.push(id);
+          }
+          if (whole.length && routeId && !confirm('В контур целиком попали территории ('+whole.length+'). Убрать из выбранного рейса также их?')) return false;
+          if (!editAreas({ cuts,remove })) return false;
+          afterEdit(ids);
+          return true;
+        });
+      });
+      cut.disabled = history.length >= 100;
+      links.append(cut);
+      if (cut.disabled) links.append(el('span','Достигнут предел в 100 разделений.','da-warn'));
+      if (selection.length > 1) return;
+      // Соединяем только соседние половины, не затрагивая более поздние разрезы.
+      const i = history.findIndex(s => s.id === row.id);
+      if (i < 0) return;
+      const merge = history[i];
+      links.append(el('span','Часть района · '+catalog.byId.get(row.baseId).name,'da-note'));
+      if (history.slice(i+1).some(s => s.parent === merge.id || s.parent === merge.parent)) return;
+      links.append(action('Объединить с остатком','da-route-link',() => {
+        if (!confirm('Вернуть «'+row.name+'» в «'+districtName(merge.parent)+'»? Для всей территории останутся правила остатка. Рейсы, потерявшие последнюю территорию, будут выключены.')) return;
+        if (editAreas({ merge })) afterEdit([merge.parent]);
+      }));
+    }
     function detail() {
       $('detail').hidden = !picked.size;
       if (!picked.size) return;
@@ -134,6 +199,13 @@
         links.append(el('strong',row.name),el('span',row.region+(row.ring ? '' : ' · '+labels[row.status][0]),'da-note'));
         if (!row.ring && !row.hits.length) links.append(el('span','Склад · '+row.warehouse));
         if (row.clipped) links.append(el('span','Настройки района действуют только за ЦКАД.','da-note'));
+        if (!row.ring) partActions(selection,links);
+        for (const z of row.omitted) {
+          links.append(el('span','Исключено из «'+z.name+'»','da-note'),
+            action('Снять исключение','da-route-link',() => {
+              if (editAreas({ restore:{ zoneId:z.id, id:row.id } })) afterEdit();
+            }));
+        }
         for (const h of row.hits) {
           const z = h.zone;
           const rule = { ring:'Единая зона по границе дороги', explicit:'По границе района', polygon:'Внутри контура',
@@ -143,15 +215,17 @@
           links.append(action((z.name || 'Новый маршрут')+' →','da-route-link',() => open(z.id)),
             el('span',desc.join(' · ')),
             el('span',[rule,h.label,h.exception && 'Есть исключения'].filter(Boolean).join(' · '),'da-note'),quick(z));
+          if (!row.ring) links.append(removeButton(z,selection));
         }
       } else {
+        partActions(selection,links);
         const used = selection.filter(r => r.hits.some(h => h.live)).length;
         const common = selection[0].hits.filter(h => selection.every(r => r.hits.some(x => x.zone.id === h.zone.id)));
         const stores = new Set(selection.map(r => r.warehouse));
         if (stores.size > 1) links.append(el('span','Выбраны районы разных складов. Проверьте склад рейса.','da-warn'));
         else if (!common.length) links.append(el('span','Склад · '+selection[0].warehouse));
         for (const {zone:z} of common) links.append(action((z.name || 'Новый маршрут')+' →','da-route-link',() => open(z.id)),
-          el('span',routeLabel(z)),quick(z));
+          el('span',routeLabel(z)),quick(z),removeButton(z,selection));
         if (used) links.append(el('span','С действующим рейсом · '+used+'. Проверьте пересечения.','da-warn'));
       }
       note();
@@ -250,9 +324,10 @@
     function evaluate(rows) {
       const group = rows.map(r => {
         const row = model.view(r,store.value,day);
+        if (row.baseId) row.name = districtName(row.id);
         const [color,stroke] = row.ring && row.status === 'full'
           ? ringColors[row.id] : labels[row.status].slice(1);
-        return { ...row, color, stroke, search:key([r.name,r.region,...(r.places || []),
+        return { ...row, color, stroke, search:key([row.name,r.region,catalog.byId.get(row.baseId)?.name,...(r.places || []),
           ...r.hits.map(h => h.label || '')].join(' ')) };
       });
       rings = group.filter(r => r.ring);
@@ -285,11 +360,11 @@
       if ([...target.options].some(o => o.value === last)) target.value = last;
       let computed;
       try {
-        computed = model.build(catalog,routes,isTrial());
-      } catch {
+        computed = model.build(catalog,routes,isTrial(),splits());
+      } catch (e) {
         $('board').hidden = true;
         $('rings').replaceChildren();
-        $('info').textContent = 'Не удалось разделить территории. Проверьте границы в разделе «Зоны и маршруты».';
+        $('info').textContent = 'Проверьте границы в разделе «Зоны и маршруты». '+e.message;
         return;
       }
       if ($('board').hidden) {
@@ -401,6 +476,15 @@
       }
     }
     init();
-    return { refresh, name:districtName };
+    function matches(rule, ids) {
+      if (!catalog) return true;
+      const roots = new Set(catalog.lookup(rule).map(h => h.id));
+      const parents = new Map(splits().map(s => [s.id,s.parent]));
+      return ids.some(id => {
+        while (parents.has(id)) id = parents.get(id);
+        return roots.has(id);
+      });
+    }
+    return { refresh, name:districtName, matches };
   };
 })();

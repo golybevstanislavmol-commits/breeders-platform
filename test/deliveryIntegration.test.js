@@ -199,4 +199,35 @@ test('Логистика, оформление и работа с рейсами
     assert.equal(updated.details.date,run);
     assert.equal(updated.details.delivery_price,100.50);
   });
+
+  await t.test('После сохранения рейс исключает только север Майкопа, расчёт магазина остаётся выключенным',async()=>{
+    const readSettings=async()=>{
+      const response=await admin(root);
+      assert.equal(response.status,200);
+      return JSON.parse(response.text.match(/data-state="([^"]+)"/)[1].replaceAll('&quot;','"'));
+    };
+    const current=await readSettings();
+    const north='44.63, 40.10', south='44.60, 40.10';
+    const route={id:'maykop',name:'Майкоп',warehouse:'Краснодар',active:true,days:[2],price:350,
+      polygon:[[40,44.55],[40.2,44.55],[40.2,44.68],[40,44.68]]};
+    const draft={enabled:false,zones:[...current.config.zones,route],splits:[{
+      id:'part-north',parent:'1850091',name:'Майкоп, север',
+      polygon:[[39.7,44.61],[40.6,44.61],[40.6,44.95],[39.7,44.95]],
+    }]};
+    assert.equal((await check({config:draft,query:north})).quote.zoneId,route.id);
+    route.omitDistricts=['part-north'];
+    assert.equal((await check({config:draft,query:north})).quote.matched,false);
+    const saved=await post(admin,root,{config:draft,revision:current.revision,token});
+    const reloaded=await readSettings();
+    assert.equal(reloaded.revision,saved.revision);
+    assert.equal(reloaded.config.enabled,false);
+    assert.deepEqual(reloaded.config.splits,draft.splits);
+    assert.deepEqual(reloaded.config.zones.find(z=>z.id===route.id).omitDistricts,route.omitDistricts);
+    assert.equal((await check({query:north})).quote.matched,false);
+    const result=(await check({query:south})).quote;
+    assert.equal(result.zoneId,route.id);
+    assert.equal(result.warehouse,route.warehouse);
+    assert.equal(result.price,route.price);
+    await post(buyer,quote,input,409);
+  });
 });

@@ -107,3 +107,29 @@ test('Округа распределены по складам, Нижегор�
   assert.ok(!inScope(other,'','Санкт-Петербург'));
   assert.equal(catalog.lookup('Адыгея / Яблоновский')[0].id,'365285');
 });
+
+test('Карта делит покрытие между остатком и частью, исключение действует только в выбранном рейсе', () => {
+  const parent = '1850091';
+  const cut = { parent, id:'part-east', name:'Восток Майкопа',
+    polygon:[[40.10,44.50],[40.25,44.50],[40.25,44.74],[40.10,44.74]] };
+  const shared = { active:true, days:[3], warehouse:'Краснодар', include:[], exclude:[], polygon:[] };
+  const text = { ...shared, id:'text', include:['Адыгея / Майкоп'], omitDistricts:[cut.id] };
+  const explicit = { ...shared, id:'both', districts:[parent,cut.id], warehouse:'Москва' };
+  const eastOnly = { ...shared, id:'east', polygon:cut.polygon };
+  const map = build(catalog,[text,explicit,eastOnly],false,[cut]);
+  const west = map.rows.find(r => r.id === parent), east = map.rows.find(r => r.id === cut.id);
+  assert.equal(east.name,cut.name);
+  assert.equal(east.region,west.region);
+  assert.equal(east.baseId,parent);
+  assert.equal(west.baseId,parent);
+  assert.deepEqual(west.hits.map(h => h.zone.id),['text','both']);
+  assert.deepEqual(east.hits.map(h => h.zone.id),['both','east']);
+  assert.deepEqual(view(east,'Краснодар',0).omitted,[text]);
+  assert.deepEqual(view(east,'Москва',0).omitted,[]);
+  assert.equal(view(east,'Краснодар',0).status,'full');
+  assert.equal(view(west,'Краснодар',0).status,'partial');
+  assert.deepEqual(map.unknown,[]);
+  const restored = build(catalog,[{ ...text,omitDistricts:[] }],false,[cut]);
+  assert.deepEqual(restored.rows.filter(r => r.hits.length).map(r => r.id),[parent,cut.id]);
+  assert.ok(!catalog.byId.has(cut.id));
+});

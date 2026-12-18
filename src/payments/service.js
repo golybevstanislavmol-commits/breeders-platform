@@ -113,7 +113,7 @@ function service({ db=pool, tx=inTx, env=process.env, gateway=createGateway(env)
         case 'approve': {
           // Перепроверяем права в транзакции принятия решения, даже при вызове вне HTTP.
           const access = await client.query(`SELECT 1 FROM users
-            WHERE id=$1 AND is_admin AND role<>'manager' AND NOT desk_guest FOR SHARE`, [actor]);
+            WHERE id=$1 AND is_admin AND role NOT IN ('manager','lead_manager') AND NOT desk_guest FOR SHARE`, [actor]);
           check(access.rowCount === 1, 'Подтвердить возврат может только администратор.');
           check(body.checked === '1', 'Сверьте платёж, сумму и баллы перед подтверждением.');
           const part = body.part === undefined ? 'all' : body.part;

@@ -1,0 +1,129 @@
+const { createHash } = require('node:crypto');
+const { isDeepStrictEqual } = require('node:util');
+const D = require('./deskData');
+const CO = require('./checkout');
+const { editBlock, reviewPayment } = require('./orderFlow');
+const { checkoutConfig, checkoutRevision } = require('./services/checkoutConfig');
+const { applyDelivery } = require('./delivery/ticket');
+const { totalFor } = require('./money');
+const { maxRedeem, loyalty } = require('./points');
+const { rub } = require('./html');
+
+function check(ok,message,status=409) {
+  if (!ok) throw new D.DeskError(message,status);
+}
+
+// Помимо номера правки учитываем смену статуса, ответственного, согласованный
+// тариф и дату. Внутренние заметки можно добавлять независимо от правки состава.
+function version(o) {
+  return createHash('sha256').update(JSON.stringify([o.id,o.edit_revision,o.subject,o.owner_id,
+    o.stopped,o.status,o.items,o.details,o.total,o.points_used,o.address,o.comment,o.manager_note])).digest('hex');
+}
+
+async function prepare(db,user,id,href) {
+  const o=await D.order(db,user,id);
+  const reason=editBlock(o);
+  check(!reason,reason);
+  const [buyer,products,benefits]=await Promise.all([
+    D.client(db,user,o.subject),
+    db.query('SELECT id,brand,name,sku,pack,image,stock,store_stock,price,active FROM products WHERE id=ANY($1::int[])',
+      [o.items.map(i=>i.product_id).filter(Number.isInteger)]),
+    o.points_used ? loyalty(db,o.user_id) : null,
+  ]);
+  const byId=new Map(products.rows.map(p=>[p.id,p]));
+  const lines=o.items.map(({product_id:id,qty,name,sku,price})=>{
+    const current=byId.get(id);
+    const same=current && (current.sku||'')===(sku||'');
+    // Старую позицию можно сохранить или убрать даже после снятия товара с продажи.
+    const p=!Number.isInteger(id) ? null : same && current.active && current.price>0
+      ? {...current,price} : {id,name,sku,price,unavailable:true};
+    return {p,qty,name,price};
+  });
+  return {client:buyer,edit:{id:o.id,href,version:version(o),lines,details:o.details,comment:o.comment,address:o.address,
+    points:o.points_used,total:o.total,maxPct:benefits?.tier.max_redeem_pct??100}};
+}
+
+function parse(o,b,cfg,total,actor) {
+  const prev=o.details||{}, keep=b.keep_delivery==='1';
+  const self=prev.buyer||prev;
+  const input={...b,addr:'new',address:'',addr_label:prev.addr_label||'',
+    name:b.name??(self.name||o.name),phone:b.phone??(self.phone||o.phone)};
+  if (o.stopped) Object.assign(input,{name:self.name||o.name,phone:self.phone||o.phone,who:prev.for_other?'other':'me',
+    r_name:prev.name,r_phone:prev.phone,contact:prev.contact});
+  check(!input.who || ['me','other'].includes(input.who),'Проверьте получателя.',400);
+  check(!input.contact || ['call','telegram','whatsapp'].includes(input.contact),'Проверьте способ связи.',400);
+  if (keep) {
+    check(!b.date && !b.slot && !b.delivery_ticket,'Для смены даты пересчитайте доставку.');
+    input.date=input.slot='';
+  }
+  const {details:d,comment,errors}=CO.parseCheckout(input,cfg,o,[]);
+  check(!errors.length,errors.join('. '),400);
+  if (d.addr && (d.addr.city!==prev.addr?.city || d.addr.street!==prev.addr?.street)) d.addr.label=d.addr_label='';
+  if (!input.contact) delete d.contact;
+  if (prev.payment_review || (prev.payment!==d.payment && reviewPayment(o))) d.payment_review=true;
+  if (keep) {
+    check(d.method==='courier' && prev.method==='courier' && total===o.total &&
+      d.addr.city===prev.addr?.city && d.addr.street===prev.addr?.street,
+      'Изменился адрес или сумма заказа. Пересчитайте доставку.');
+    d.delivery_price=prev.delivery_price??null;
+    d.date=prev.date||'';
+    d.slot=prev.slot||'';
+    if (prev.delivery) d.delivery=prev.delivery;
+  } else {
+    const err=applyDelivery(cfg,d,b,total,actor);
+    check(!err,err);
+  }
+  check(String(d.delivery_price??'')===b.expected_delivery,'Стоимость доставки изменилась. Проверьте сумму.');
+  return {details:d,comment};
+}
+
+// В журнале фиксируем состав и суммы без копий адреса, телефонов и комментария.
+function changes(o,items,total,d,comment) {
+  const before=o.details||{}, log=[];
+  const qty=rows=>new Map(rows.map(i=>[i.product_id+'/' + (i.sku||''),i]));
+  const old=qty(o.items), next=qty(items);
+  for (const id of new Set([...old.keys(),...next.keys()])) {
+    const a=old.get(id), b=next.get(id), item=b||a;
+    if (a?.qty!==b?.qty) log.push((item.sku||item.name)+' · '+(a?.qty||0)+' → '+(b?.qty||0)+' шт.');
+  }
+  if (o.total!==total) log.push('Товары · '+rub(o.total)+' → '+rub(total));
+  if (d.method!==before.method) log.push('Получение · '+CO.METHODS[d.method]);
+  if (d.address!==o.address || (before.addr_note||'')!==(d.addr_note||'')) log.push('Адрес или инструкции для курьера');
+  if (d.payment!==before.payment) log.push('Оплата · '+(CO.PAYMENTS[before.payment]?.[0]||'Не указана')+' → '+CO.PAYMENTS[d.payment][0]);
+  if (d.date!==before.date || d.slot!==before.slot || !isDeepStrictEqual(d.delivery,before.delivery)) log.push('Срок или маршрут доставки');
+  const fee=n=>n==null?'Уточнить':rub(n);
+  if (fee(before.delivery_price)!==fee(d.delivery_price)) log.push('Доставка · '+fee(before.delivery_price)+' → '+fee(d.delivery_price));
+  if (['name','phone','buyer','for_other','contact'].some(k=>!isDeepStrictEqual(before[k],d[k]))) log.push('Получатель или контакты');
+  if ((o.comment||null)!==comment) log.push('Комментарий к заказу');
+  return log;
+}
+
+async function save(db,req) {
+  const b=req.body;
+  const o=await D.lockedOrder(db,req);
+  const reason=editBlock(o);
+  check(!reason,reason);
+  check(b.subject===o.subject && b.version===version(o),'Заказ уже изменён. Откройте его заново и проверьте данные.');
+  check(['total','points_used','user_id','status','created_by','payment_review','manager_note','delivery_price'].every(k=>b[k]==null),
+    'Проверьте поля заказа.',400);
+  const cfg=await checkoutConfig(db);
+  check(b.revision===checkoutRevision(cfg,'desk'),'Условия оформления изменились. Обновите форму заказа.');
+  const items=await D.cart(db,b.lines,o.items);
+  const total=totalFor(items);
+  check(total>0 && total<1e12,'Проверьте сумму товаров.',400);
+  if (o.points_used) {
+    check(total>=o.points_used && (total>=o.total || maxRedeem(total,(await loyalty(db,o.user_id)).tier)>=o.points_used),
+      'Сумма слишком мала для уже списанных баллов. Измените состав или обратитесь к администратору.');
+  }
+  const {details,comment}=parse(o,b,cfg,total,req.user.id);
+  const log=changes(o,items,total,details,comment);
+  if (!log.length) return false;
+  await db.query(`UPDATE orders SET items=$2,total=$3,address=$4,details=$5,comment=$6,
+    updated_at=now(),edit_revision=edit_revision+1 WHERE id=$1`,
+    [o.id,JSON.stringify(items),total,details.address,details,comment]);
+  await db.query(`INSERT INTO order_events(order_id,actor,from_status,status,note)
+    VALUES($1,$2,$3,$3,$4)`,[o.id,req.user.id,o.status,'Заказ изменён\n'+log.join('\n')]);
+  return true;
+}
+
+module.exports={prepare,save};

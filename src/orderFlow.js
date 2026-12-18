@@ -11,7 +11,16 @@ const transitions = {
 };
 
 // Рабочие заказы пока не связаны с банком. Способ оплаты не подтверждает факт списания.
-const reviewPayment = o => o.points_used > 0 || ['online','invoice'].includes(o.details?.payment);
+const reviewPayment = o => o.points_used > 0 || !!o.details?.payment_review || ['online','invoice'].includes(o.details?.payment);
+
+function editBlock(o) {
+  if (o.cancel_request_id) return 'Изменения доступны после решения администратора по запросу на отмену.';
+  if (!['new','confirmed'].includes(o.status)) return 'Изменить заказ можно до отгрузки или отмены.';
+  if (o.exchange) return 'Заказ связан с 1С. Согласуйте изменения с администратором, чтобы сохранить резерв.';
+  if (!o.assignable) return 'Карточка клиента недоступна для изменения заказа.';
+  if (!o.items.length || o.total!==totalFor(o.items)) return 'Сначала сверьте сумму заказа и состав товаров с администратором.';
+  return '';
+}
 
 function nextStatuses(order) {
   if (order.cancel_request_id) return [];
@@ -65,4 +74,4 @@ async function change(db, o, { status, total = o.total, actor, managerNote = o.m
   return {};
 }
 
-module.exports = { change, transitions, nextStatuses, reviewPayment };
+module.exports = { change, transitions, nextStatuses, reviewPayment, editBlock };

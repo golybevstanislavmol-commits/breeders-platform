@@ -2,12 +2,15 @@ const { randomUUID } = require('node:crypto');
 const { html } = require('./html');
 const CO = require('./checkout');
 const D = require('./deskData');
+const editOrder = require('./deskEdit');
 const { form, clientForForm } = require('./deskForm');
 const { frame, queue, detail, search } = require('./deskView');
+const { isLead,teamView,ownerFilter } = require('./department');
 
 const rowIndex = query => Math.max(0,Math.min(24,parseInt(query.row,10)||0));
-function context(query) {
+function context({query,user}) {
   return search({view:D.text(query.view,12),q:D.text(query.q),subject:D.text(query.subject,12),
+    team:teamView(user,query),owner:ownerFilter(user,query),
     source:D.text(query.source,10),page:parseInt(query.page,10)},rowIndex(query));
 }
 
@@ -30,26 +33,28 @@ function register({app,pool,admin,wrap,flash,page,inTx,normPhone,checkoutConfig,
           if (!(e instanceof D.DeskError)) throw e;
           res.status(e.status);
           if (json) return res.json({error:e.message,productChange:e.productChange});
-          const path=req.params.id && e.status===409?base+'/'+req.params.id+context(req.query):base;
+          const path=req.params.id && e.status===409?base+'/'+req.params.id+context(req):base;
           page(req,res,'Проверьте заказ',html`<section class="panel"><h2>${e.message}</h2><a href="${path}">Вернуться к заказам</a></section>`);
         }
       });
     }
     const show = (req,res,title,body,opts)=>page(req,res,title,frame(base,title,body,opts),{wide:true});
-    const due = req => req.user.is_admin ? null : require('./manager').dueCount(pool,req.user.id);
+    const due = (req,q=req.query) => req.user.is_admin ? null : require('./manager').dueCount(pool,req.user,teamView(req.user,q));
     app.get(base,route(async(req,res)=>{
       const buyer=req.query.subject ? await D.client(pool,req.user,req.query.subject) : null;
       const [data,count]=await Promise.all([D.list(pool,req.user,req.query),due(req)]);
       const showArchive=buyer && data.view==='all' && !data.q && !data.source && data.page===1;
       const ap=showArchive ? Math.max(1,Math.min(100000,parseInt(req.query.archivePage,10)||1)) : 1;
       const old=showArchive ? await D.archive(pool,req.user,buyer,null,ap) : [];
-      show(req,res,'Заказы магазина',queue(base,data,buyer,old,ap),{data,due:count});
+      show(req,res,'Заказы магазина',queue(base,data,buyer,old,ap),{data,due:count,team:data.team});
     }));
     app.get(base+'/new',route(async(req,res)=>{
       const {client,repeat}=req.query.repeat ? await D.repeatOrder(pool,req.user,req.query.repeat,req.query.subject,base)
         : {client:req.query.subject ? await D.client(pool,req.user,req.query.subject) : null};
       const cfg=await checkoutConfig();
-      show(req,res,'Новый заказ',form({base,client,repeat,cfg,days:CO.dayOptions(cfg),token:token(req),key:randomUUID()}),{newOrder:true});
+      const team=teamView(req.user,req.query);
+      show(req,res,'Новый заказ',form({base,client,repeat,cfg,days:CO.dayOptions(cfg),token:token(req),key:randomUUID()}),
+        {newOrder:true,team,back:team?base+'?team=1':base});
     }));
     app.get(base+'/products',route(async(req,res)=>{
       res.json({items:await D.products(pool,D.text(req.query.q))});
@@ -63,23 +68,38 @@ function register({app,pool,admin,wrap,flash,page,inTx,normPhone,checkoutConfig,
       const id=await inTx(db=>D.create(db,req,normPhone));
       res.json({url:base+'/'+id});
     },true));
+    app.get(base+'/:id/edit',route(async(req,res)=>{
+      const back=base+'/'+req.params.id+context(req);
+      const [{client,edit},cfg]=await Promise.all([
+        editOrder.prepare(pool,req.user,req.params.id,back),checkoutConfig()
+      ]);
+      show(req,res,'Изменить заказ № '+edit.id,form({base,client,edit,cfg,days:CO.dayOptions(cfg),token:token(req)}),
+        {editing:true,team:teamView(req.user,req.query),back});
+    }));
+    app.post(base+'/:id/edit',route(async(req,res)=>{
+      if (!Object.values(req.body).every(v=>typeof v==='string' && !v.includes('\0'))) throw new D.DeskError('Проверьте поля заказа');
+      const saved=await inTx(db=>editOrder.save(db,req));
+      flash(req,'ok',saved?'Изменения заказа сохранены':'В заказе нет изменений');
+      res.json({url:base+'/'+req.params.id+context(req)});
+    },true));
     app.get(base+'/:id',route(async(req,res)=>{
       const o=await D.order(pool,req.user,req.params.id);
+      const q = isLead(req.user) && o.owner_id!==req.user.id ? {...req.query,team:'1'} : req.query;
       const [events,assign,runs,snapshot,data,count]=await Promise.all([
         D.history(pool,o.id),req.user.is_admin && o.assignable ? assignment(pool,o.subject,token(req)) : '',
         o.details?.delivery && !o.details.date && !o.exchange ? D.deliveryRuns(pool, o.total) : [],
-        D.orderAvailability(pool,o), D.list(pool,req.user,req.query), due(req)
+        D.orderAvailability(pool,o), D.list(pool,req.user,q), due(req,q)
       ]);
       const row = rowIndex(req.query);
       const target = data.rows.find(r=>r.id===o.id) || data.rows[Math.min(row,data.rows.length-1)];
       const back = base+search(data)+(target?'#order-'+target.id:'');
-      show(req,res,'Заказ № '+o.id,detail(base,o,events,token(req),assign,snapshot,runs,data,row),{back,due:count});
+      show(req,res,'Заказ № '+o.id,detail(base,o,events,token(req),assign,snapshot,runs,data,row),{back,due:count,team:data.team});
     }));
     app.post(base+'/:id/status',route(async(req,res)=>{
       if (!Object.values(req.body).every(v=>typeof v==='string' && !v.includes('\0'))) throw new D.DeskError('Проверьте поля заказа');
       const message=await inTx(db=>D.update(db,req));
       flash(req,'ok',message);
-      res.redirect(303,base+'/'+req.params.id+context(req.query));
+      res.redirect(303,base+'/'+req.params.id+context(req));
     }));
   }
 }

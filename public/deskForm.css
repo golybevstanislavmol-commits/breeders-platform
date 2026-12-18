@@ -64,6 +64,10 @@
 .df-total { position:sticky; top:86px }
 #df-buyer { color:var(--muted); font-weight:600 }
 .df-total .df-row { margin-top:8px; font-variant-numeric:tabular-nums }
+.df-total .df-before { margin:0; color:var(--muted); padding-bottom:12px; border-bottom:1px solid var(--line) }
+.df-total .df-cancel { text-align:center; font-weight:650; padding:6px; color:#176595 }
+#df-preserve { margin-top:6px; color:#176595; font-weight:650 }
+#df-reason { color:#983914 }
 .df-total .df-row b,.df-total strong { text-align:right }
 .df-total .df-sum { border-top:1px solid var(--line); padding-top:16px; margin-top:16px; font-weight:700; font-size:16px }
 .df-total strong { font-size:21px }

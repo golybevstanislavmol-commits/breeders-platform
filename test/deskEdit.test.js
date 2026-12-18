@@ -1,0 +1,268 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { randomUUID } = require('node:crypto');
+const { startLocal } = require('../scripts/local-test');
+
+test('Правка существующего заказа в рабочем месте', async t => {
+  const { base, db, adminPhone, password, close } = await startLocal();
+  t.after(close);
+  const one = async (sql, args) => (await db.query(sql, args)).rows[0];
+  const user = (name, n, role = 'breeder') => one(`INSERT INTO users(name,phone,role,password_hash,referral_code)
+    SELECT $1,$2,$3,password_hash,$4 FROM users WHERE is_admin LIMIT 1 RETURNING id,name,phone`,
+    [name, '+790000000' + n, role, randomUUID()]);
+  const manager = await one(`INSERT INTO users(name,staff_login,role,password_hash,referral_code)
+    SELECT 'Менеджер','desk.edit','manager',password_hash,$1 FROM users WHERE is_admin LIMIT 1 RETURNING id,staff_login`,
+    [randomUUID()]);
+  const colleague = await user('Коллега', 82, 'manager');
+  const lead = await user('Главный менеджер', 83, 'lead_manager');
+  const buyer = await user('Покупатель', 84);
+  const subject = 'u' + buyer.id;
+  const assign = staff => db.query("INSERT INTO analytics_actions(subject,manager,result,note) VALUES ($1,$2,'assigned','')",
+    [subject, staff.id]);
+  await assign(manager);
+  await db.query(`INSERT INTO settings(key,value) VALUES ('checkout',$1)
+    ON CONFLICT (key) DO UPDATE SET value=excluded.value`, [JSON.stringify({
+    pickup:true, pickup_points:['Москва'], courier_price:250, payments:['card','cash','online','invoice'],
+  })]);
+  const product = (sku, price) => one(`INSERT INTO products(brand,name,sku,price,stock)
+    VALUES ('Тест','Корм',$1,$2,0) RETURNING id,sku,price,1 AS qty`, [sku,price]);
+  const original = await product('1001', 351.15), added = await product('1002', 163.42);
+  const addr = { city:'Москва', street:'Первая 1' };
+  const day = require('../src/checkout').dayOptions({ days:2 })[1].value;
+  async function seed(payment = 'cash', points = 0, status = 'new') {
+    const details = { method:'courier', payment, addr, address:'Москва, Первая 1', date:day, slot:'9:00–14:00',
+      delivery_price:123.45, name:buyer.name, phone:buyer.phone, contact:'call' };
+    const items = [{ product_id:original.id, sku:original.sku, name:'Корм', qty:1, price:original.price }];
+    return (await one(`INSERT INTO orders(user_id,items,total,address,details,points_used,status,checkout_key)
+      VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING id`,
+      [buyer.id,JSON.stringify(items),original.price,details.address,details,points,status,randomUUID()])).id;
+  }
+  const read = id => one('SELECT * FROM orders WHERE id=$1', [id]);
+  const events = id => db.query('SELECT actor,from_status,status,note FROM order_events WHERE order_id=$1 ORDER BY id', [id]);
+  const denied = res => assert.ok([400,403,404,409].includes(res.status), 'Ожидался отказ, HTTP ' + res.status);
+  const hidden = (body,key) => {
+    const match = body.match(new RegExp('name="' + key + '" value="([^"]+)"'));
+    assert.ok(match, 'Нет поля ' + key);
+    return match[1];
+  };
+  async function login(phone, path = '/manager/orders') {
+    let cookie = '';
+    const request = async (uri, body, json = false) => {
+      const headers = { cookie,origin:base };
+      if (json) headers['content-type'] = 'application/json';
+      const res = await fetch(base + uri, { redirect:'manual', headers,
+        method:body ? 'POST' : 'GET', body:body && (json ? JSON.stringify(body) : new URLSearchParams(body)) });
+      cookie = res.headers.get('set-cookie')?.split(';')[0] || cookie;
+      return { status:res.status, text:await res.text() };
+    };
+    assert.equal((await request('/login', { phone,password })).status,302);
+    const token = hidden((await request(path + '/new')).text,'token');
+    const url = id => path + '/' + id;
+    const edit = (id, body) => request(url(id) + '/edit', body);
+    async function form(id) {
+      const { status,text } = await edit(id);
+      assert.equal(status,200);
+      assert.equal(hidden(text,'token'),token);
+      return { token, version:hidden(text,'version'), revision:hidden(text,'revision'), subject,
+        lines:JSON.stringify([original]), who:'me', name:buyer.name, phone:buyer.phone, contact:'call',
+        method:'courier', ...addr, payment:'cash', expected_delivery:'250', comment:'Изменено в рабочем месте' };
+    }
+    async function save(id, body) {
+      const res = await edit(id,body);
+      assert.equal(res.status,200,res.text.slice(0,200));
+      assert.equal(new URL(JSON.parse(res.text).url,base).pathname,url(id));
+      return read(id);
+    }
+    return { request, token, url, edit, form, save };
+  }
+  const owner = await login(manager.staff_login), other = await login(colleague.phone);
+  const head = await login(lead.phone), admin = await login(adminPhone,'/admin/desk');
+
+  await t.test('Изменение состава, количества, адреса, получателя и оплаты сохраняет номер и исходную цену', async () => {
+    const id = await seed();
+    const before = await read(id);
+    await db.query('UPDATE products SET price=499 WHERE id=$1',[original.id]);
+    const detail = await owner.request(owner.url(id));
+    assert.ok(detail.text.includes(owner.url(id) + '/edit'));
+    assert.match(detail.text,/Изменить заказ/);
+    const body = await owner.form(id);
+    const lines = [{ ...original,qty:2 },{ ...added,qty:3 }];
+    const saved = await owner.save(id,{ ...body, lines:JSON.stringify(lines), payment:'card',
+      city:'Тверь',street:'Вторая 2',flat:'3',addr_note:'Вход со двора',date:day,slot:'14:00–18:00',
+      who:'other',r_name:'Получатель',r_phone:'+79000000085',contact:'telegram' });
+    for (const key of ['user_id','created_by','checkout_key','created_at','status']) assert.deepEqual(saved[key],before[key]);
+    assert.equal((await one('SELECT count(*)::int AS n FROM orders')).n,1);
+    assert.deepEqual(saved.items.map(({ product_id:id,qty,sku,price }) => ({ id,qty,sku,price })),lines);
+    assert.equal(saved.total,1192.56);
+    assert.equal(saved.comment,body.comment);
+    assert.equal(saved.address,'Тверь, Вторая 2, кв. 3');
+    assert.equal(saved.details.address,saved.address);
+    assert.equal(saved.details.addr_note,'Вход со двора');
+    assert.equal(saved.details.delivery_price,250);
+    assert.equal(saved.details.payment,'card');
+    assert.equal(saved.details.date,day);
+    assert.equal(saved.details.slot,'14:00–18:00');
+    assert.equal(saved.details.contact,'telegram');
+    assert.equal(saved.details.name,'Получатель');
+    assert.equal(saved.details.phone,'+79000000085');
+    assert.equal(saved.details.buyer.phone,buyer.phone);
+    assert.equal((await db.query('SELECT FROM user_addresses WHERE user_id=$1',[buyer.id])).rowCount,0);
+    assert.equal((await owner.edit(id,body)).status,409);
+    const stale = await owner.request(owner.url(id) + '/status',
+      { token:owner.token,from:'new',status:'confirmed',edit_revision:before.edit_revision });
+    assert.equal(stale.status,409);
+    const oldAdminForm=await admin.request('/admin/orders/'+id,{ token:admin.token,from:'new',status:'confirmed',edit_revision:'0' });
+    assert.equal(oldAdminForm.status,409);
+    assert.deepEqual(await read(id),saved);
+    const log = await events(id);
+    assert.equal(log.rowCount,1);
+    assert.equal(log.rows[0].actor,manager.id);
+    assert.match(log.rows[0].note,/1001 · 1 → 2/);
+    assert.doesNotMatch(log.rows[0].note,/7900000008|Вторая 2|Вход со двора|Изменено в рабочем месте/);
+
+    const picked = await head.save(id,{ ...await head.form(id), lines:JSON.stringify([added]),
+      method:'pickup',point:'0',expected_delivery:'0' });
+    assert.equal(picked.total,added.price);
+    assert.equal(picked.items.length,1);
+    assert.equal(picked.items[0].product_id,added.id);
+    assert.equal(picked.details.point,'Москва');
+    assert.equal(picked.details.delivery_price,0);
+    for (const k of ['addr','date','slot','delivery','buyer','for_other']) assert.equal(picked.details[k],undefined);
+    assert.equal((await events(id)).rows[1].actor,lead.id);
+    assert.equal((await owner.request(owner.url(id))).status,200);
+    assert.equal((await one('SELECT manager FROM analytics_actions WHERE subject=$1 ORDER BY id DESC',[subject])).manager,manager.id);
+  });
+
+  await t.test('Согласованные дата и стоимость сохраняются только для того же адреса и суммы', async () => {
+    const id = await seed('cash',0,'confirmed');
+    const body = { ...await admin.form(id),keep_delivery:'1',expected_delivery:'123.45',payment:'card' };
+    for (const changes of [{ city:'Клин' },{ street:'Первая 2' },{ expected_delivery:'0' },
+      { lines:JSON.stringify([{ ...original,qty:2 }]) }]) denied(await admin.edit(id,{ ...body,...changes }));
+    const saved = await admin.save(id,body);
+    assert.equal(saved.details.date,day);
+    assert.equal(saved.details.slot,'9:00–14:00');
+    assert.equal(saved.details.delivery_price,123.45);
+    assert.equal(saved.status,'confirmed');
+    assert.equal(saved.details.payment,'card');
+  });
+
+  await t.test('Права, подмена формы, цены или состава проверяются до записи', async () => {
+    const id = await seed();
+    const before = await read(id);
+    const body = await owner.form(id);
+    denied(await other.edit(id));
+    denied(await other.edit(id,{ ...body,token:other.token }));
+    denied(await owner.request(admin.url(id) + '/edit',body));
+    for (const changes of [{ token:other.token },{ version:'' },{ revision:'old' },{ subject:'u' + colleague.id },
+      { total:1 },{ user_id:manager.id },{ status:'delivered' },{ points_used:1 },{ payment_review:'false' },
+      { payment:'invalid' },{ street:'' },{ expected_delivery:'0' }]) denied(await owner.edit(id,{ ...body,...changes }));
+    for (const lines of [[],[original,original],[{ ...original,price:1 }],[{ ...added,price:1 }],
+      [{ ...original,qty:0 }],[{ ...original,qty:1.5 }],[{ ...original,sku:'подмена' }]]) {
+      denied(await owner.edit(id,{ ...body,lines:JSON.stringify(lines) }));
+    }
+    await assign(colleague);
+    denied(await owner.edit(id,body));
+    await assign(manager);
+    assert.deepEqual(await read(id),before);
+    assert.equal((await events(id)).rowCount,0);
+  });
+
+  await t.test('Начало обмена с 1С, отгрузка, отмена и запрос на отмену блокируют правку', async () => {
+    const changes = [
+      ...['working','synced','error'].map(state => id => db.query("INSERT INTO ut_orders(order_id,state,job) VALUES ($1,$2,'{}')",[id,state])),
+      ...['shipped','delivered','cancelled'].map(status => id => db.query('UPDATE orders SET status=$2 WHERE id=$1',[id,status])),
+      id => db.query('UPDATE orders SET cancel_request_id=1 WHERE id=$1',[id]),
+    ];
+    for (const change of changes) {
+      const id = await seed('cash',0,'confirmed');
+      const body = await head.form(id);
+      await change(id);
+      const before = await read(id);
+      denied(await head.edit(id));
+      denied(await head.edit(id,body));
+      assert.deepEqual(await read(id),before);
+      assert.equal((await events(id)).rowCount,0);
+    }
+  });
+
+  await t.test('Старый адрес виден до разбора. Снятую позицию можно сохранить, но нельзя увеличить', async () => {
+    const id=await seed();
+    await db.query("UPDATE orders SET details=details-'addr' WHERE id=$1",[id]);
+    await db.query('UPDATE products SET active=false WHERE id=$1',[original.id]);
+    try {
+      const page=await owner.edit(id);
+      assert.match(page.text,/Москва, Первая 1/);
+      const body=await owner.form(id);
+      denied(await owner.edit(id,{...body,lines:JSON.stringify([{...original,qty:2}])}));
+      const changed=await owner.save(id,{...body,street:'Вторая 22'});
+      assert.equal(changed.address,'Москва, Вторая 22');
+      assert.equal(changed.items[0].price,original.price);
+    } finally { await db.query('UPDATE products SET active=true WHERE id=$1',[original.id]); }
+  });
+
+  await t.test('Два сотрудника не могут одновременно перезаписать один и тот же заказ', async () => {
+    const id = await seed();
+    const first = await owner.form(id), second = await head.form(id);
+    const results = await Promise.all([owner.edit(id,{ ...first,comment:'Первый' }),head.edit(id,{ ...second,comment:'Второй' })]);
+    assert.deepEqual(results.map(r => r.status).sort(),[200,409]);
+    const byOwner = results[0].status === 200;
+    assert.equal((await read(id)).comment,byOwner ? 'Первый' : 'Второй');
+    assert.deepEqual((await events(id)).rows.map(e => e.actor),[byOwner ? manager.id : lead.id]);
+  });
+
+  await t.test('Форма не раскрывает телефон клиента с запретом связи', async () => {
+    const id = await seed();
+    await db.query("INSERT INTO analytics_actions(subject,manager,result,note) VALUES ($1,$2,'stop','')",[subject,manager.id]);
+    try {
+      const page = await owner.edit(id);
+      assert.equal(page.status,200);
+      assert.ok(!page.text.includes(buyer.phone));
+      const body = await owner.form(id);
+      for (const key of ['name','phone','contact','who']) delete body[key];
+      const saved = await owner.save(id,body);
+      assert.equal(saved.details.phone,buyer.phone);
+      assert.equal(saved.details.name,buyer.name);
+    } finally { await assign(manager); }
+  });
+
+  await t.test('Правка не возвращает баллы и не снимает требование проверки оплаты при отмене', async () => {
+    for (const payment of ['online','invoice']) {
+      const id = await seed(payment);
+      const saved = await owner.save(id,await owner.form(id));
+      assert.equal(saved.details.payment,'cash');
+      const cancel = { token:owner.token,from:'new',status:'cancelled',edit_revision:saved.edit_revision,note:'Отмена' };
+      denied(await owner.request(owner.url(id) + '/status',cancel));
+      assert.equal((await read(id)).status,'new');
+      assert.equal((await owner.request(owner.url(id) + '/status',{ ...cancel,status:'request_cancel' })).status,303);
+    }
+    const id = await seed('cash',200);
+    const before = await read(id);
+    denied(await head.edit(id,{ ...await head.form(id),lines:JSON.stringify([added]) }));
+    assert.deepEqual(await read(id),before);
+    assert.equal((await db.query("SELECT FROM points WHERE reason='refund'")).rowCount,0);
+  });
+
+  await t.test('Менеджер без телефона пересчитывает рейс, подпись защищает сумму и адрес', async () => {
+    const zone = { id:'test-run',name:'Рязанский рейс',warehouse:'Москва',active:true,days:[2],
+      price:199.9,include:['Рязанская область / Рязань'] };
+    await db.query("INSERT INTO settings(key,value) VALUES ('delivery_zones',$1)",
+      [JSON.stringify({ enabled:true,zones:[zone] })]);
+    const id = await seed();
+    const address = { city:'Рязанская область, Рязань',street:'Ленина 10' };
+    const res = await owner.request('/app/delivery/quote',{ ...address,goods:original.price },true);
+    assert.equal(res.status,200);
+    const { ticket,quote } = JSON.parse(res.text);
+    assert.equal(quote.zoneId,zone.id);
+    const body = { ...await owner.form(id),...address,delivery_ticket:ticket,date:quote.dates[1],expected_delivery:'199.9' };
+    for (const changes of [{ street:'Ленина 12' },{ delivery_ticket:'' },{ lines:JSON.stringify([added]) }]) {
+      denied(await owner.edit(id,{ ...body,...changes }));
+    }
+    const saved = await owner.save(id,body);
+    assert.equal(saved.details.delivery.zoneId,zone.id);
+    assert.equal(saved.details.delivery_price,zone.price);
+    assert.equal(saved.details.date,body.date);
+    const kept = await owner.save(id,{ ...await owner.form(id),...address,keep_delivery:'1',expected_delivery:'199.9',payment:'card' });
+    assert.deepEqual(kept.details.delivery,saved.details.delivery);
+    assert.equal(kept.details.date,saved.details.date);
+  });
+});

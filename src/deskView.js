@@ -20,8 +20,10 @@ const special = ['delivery','error','review','free'];
 const repeatLink=(base,id,subject)=>html`<a class="ds-repeat" href="${base}/new?repeat=${id}&subject=${subject}">Повторить и изменить</a>`;
 
 // Только параметры нашей очереди, без перенаправлений на произвольный URL.
-function search({view,q,subject,source,page}, row) {
+function search({view,q,subject,source,page,team,owner}, row) {
   const params=new URLSearchParams();
+  if (team) params.set('team','1');
+  if (team && owner) params.set('owner',owner);
   if (view && view!=='open') params.set('view',view);
   if (q) params.set('q',q);
   if (subject) params.set('subject',subject);
@@ -31,59 +33,70 @@ function search({view,q,subject,source,page}, row) {
   return params.size?'?'+params:'';
 }
 
-function nextStep(o, admin) {
+function nextStep(o, admin, team) {
   if (o.cancel_request_id) return html`<small class="ds-warn">${admin?'Проверить отмену':'Отмена на проверке'}</small>`;
   if (o.exchange==='error') return html`<small class="ds-warn">Проверить обмен с 1С</small>`;
   if (['queued','working'].includes(o.exchange)) return html`<small>Ждём ответ 1С</small>`;
   if (['delivered','cancelled'].includes(o.status)) return '';
   if (o.exchange && !flow.nextStatuses(o).length) return html`<small class="ds-warn">Сверить с 1С</small>`;
-  if (admin && o.assignable && !o.owner) return html`<small>Назначить ответственного</small>`;
+  if ((admin||team) && o.assignable && !o.owner_id) return html`<small>Назначить ответственного</small>`;
   if (editable(o) && (unknownFee(o)||missingDay(o))) return html`<small class="ds-attention">Согласовать доставку</small>`;
   return html`<small>${({new:'Проверить состав',confirmed:'Отметить отгрузку',shipped:'Проверить получение'})[o.status]}</small>`;
 }
 
-function frame(base,title,content,{newOrder=false,data,back,due}={}) {
+function frame(base,title,content,{newOrder=false,data,back,due,team,editing=false}={}) {
   const admin = base==='/admin/desk';
-  return html`<link rel="stylesheet" href="/desk.css?v=2">
+  return html`<link rel="stylesheet" href="/desk.css?v=3">
   <script defer src="/desk.js?v=1"></script>
   <div class="desk">
     <nav class="ds-nav ds-toolbar" aria-label="Рабочее место">
-      ${data ? html`<a href="${admin?'/admin/orders':'/manager'}">← ${admin?'Админка':'Мои клиенты'}</a>`
-        : html`<a href="${back||base}">← Очередь заказов</a>`}
+      ${data ? html`<a href="${admin?'/admin/orders':'/manager'+search({team,owner:data.owner})}">← ${admin?'Админка':team?'Клиенты отдела':'Мои клиенты'}</a>`
+        : html`<a href="${back||base}">← ${editing?'К заказу':'Очередь заказов'}</a>`}
       ${admin ? html`<a href="/admin/users?role=manager">Менеджеры</a>` :
-        html`<a href="/manager?view=tasks" title="В счётчике задачи на сегодня и просроченные">Задачи${due>0?' · '+due:''}</a>`}
+        html`<a href="/manager?view=tasks${team?'&team=1':''}" title="В счётчике задачи на сегодня и просроченные">${team?'Задачи отдела':'Задачи'}${due>0?' · '+due:''}</a>`}
       ${data && html`<div class="ds-nav ds-alerts">
         ${special.filter(v=>data.filters[v] && (data.counts[v]>0 || data.view===v || v==='free')).map(v=>html`<a
           class="${v==='delivery'?'ds-attention':v==='free'?'':'ds-warn'}" aria-current="${data.view===v?'page':'false'}"
           href="${base+search({...data,view:v===data.view?'open':v,page:1})}">${data.filters[v]} · ${data.counts[v]}${data.view===v?' ×':''}</a>`)}
       </div>`}
     </nav>
-    ${!back && html`<div class="ds-head"><h1>${title}</h1>
-      ${!newOrder && html`<a class="ds-btn" href="${base}/new${data?.subject?'?subject='+data.subject:''}">＋ Создать заказ</a>`}
+    ${(!back||newOrder||editing) && html`<div class="ds-head"><h1>${title}</h1>
+      ${!newOrder && !editing && html`<a class="ds-btn" href="${base}/new${search({team,subject:data?.subject})}">＋ Создать заказ</a>`}
     </div>`}${content}
   </div>`;
 }
 
 function queue(base,data,buyer,archive,archivePage) {
-  const {rows,filters,counts,view,page,pages,q,source,subject}=data;
+  const {rows,filters,counts,view,page,pages,q,source,subject,lead,team}=data;
   const href=(view,page=1)=>base+search({...data,view,page});
+  const toggle = active => base+search({view:view==='free'?'open':view,team:active,source,q});
   return html`
+  ${lead && html`<nav class="ds-filters ds-team" aria-label="Область работы">
+    <a href="${toggle(false)}" aria-current="${team?'false':'page'}">Мои заказы</a>
+    <a href="${toggle(true)}" aria-current="${team?'page':'false'}">Весь отдел</a>
+  </nav>`}
   ${buyer && html`<div class="ds-banner">Заказы клиента · ${buyer.name||'Контакт № '+buyer.subject.slice(1)}
     <a href="${base}/new?subject=${subject}">Оформить ещё один</a></div>`}
   <nav class="ds-filters" aria-label="Статус заказа">
     ${Object.entries(filters).filter(([v])=>!special.includes(v)).map(([v,label])=>html`<a href="${href(v)}" aria-current="${view===v?'page':'false'}">${label} <b>${counts[v]}</b></a>`)}
   </nav>
-  <form class="ds-search" method="get" action="${base}" autocomplete="off">
+  <form class="ds-search ${team?'ds-team-search':''}" method="get" action="${base}" autocomplete="off">
     <select name="view" class="ds-mobile-view" aria-label="Статус">
       ${Object.entries(filters).map(([v,label])=>html`<option value="${v}" ${v===view?'selected':''}>${label} · ${counts[v]}</option>`)}
     </select>
     ${subject && html`<input type="hidden" name="subject" value="${subject}">`}
+    ${team && html`<input type="hidden" name="team" value="1">
+      <select name="owner" aria-label="Ответственный менеджер">
+        <option value="">Все сотрудники</option>
+        <option value="free" ${data.owner==='free'&&'selected'}>Без ответственного</option>
+        ${data.managers.map(m=>html`<option value="${m.id}" ${data.owner===String(m.id)&&'selected'}>${m.name}</option>`)}
+      </select>`}
     <input type="search" name="q" value="${q}" maxlength="100" placeholder="Номер, имя, телефон" aria-label="Поиск заказа">
     <select name="source" aria-label="Источник заказа">
       ${Object.entries({'':'Все источники',site:'С сайта',manager:'Менеджер'}).map(([v,label])=>html`<option value="${v}" ${v===source?'selected':''}>${label}</option>`)}
     </select>
     <button class="ds-btn">Найти</button>
-    ${(q||source||subject||view!=='open') && html`<a href="${base}">Сбросить</a>`}
+    ${(q||source||subject||data.owner||view!=='open') && html`<a href="${base+search({team})}">Сбросить</a>`}
   </form>
   ${rows.length ? html`<section class="ds-orders">
     <div class="ds-line ds-labels"><span>Заказ · МСК</span><span>Покупатель</span><span>Получение</span><span>Статус и действие</span><span>Сумма</span></div>
@@ -91,14 +104,14 @@ function queue(base,data,buyer,archive,archivePage) {
       const d=o.details||{}, pickup=d.method==='pickup';
       return html`<a class="ds-line ds-row" id="order-${o.id}" href="${base}/${o.id}${search(data,index)}">
         <div><b>№ ${o.id}</b> · ${channel(o)}<small>${stamp(o.created_at)}</small></div>
-        <div class="ds-person"><b>${o.name}</b><small>${o.stopped?'Не связываться':masked(o.phone)}${base==='/admin/desk'?' · '+owner(o):''}</small></div>
+        <div class="ds-person"><b>${o.name}</b><small>${o.stopped?'Не связываться':masked(o.phone)}${base==='/admin/desk'||team?' · '+owner(o):''}</small></div>
         <div class="ds-delivery">${pickup?'Самовывоз':d.method==='courier'?'Курьер':'Получение'}<small>${pickup?warehouse(d.point):[d.addr?.city, d.method?CO.deliveryDay(d):o.address,d.slot].filter(Boolean).join(' · ')}</small></div>
-        <div class="ds-badge">${state(o)}${nextStep(o,base==='/admin/desk')}</div>
+        <div class="ds-badge">${state(o)}${nextStep(o,base==='/admin/desk',team)}</div>
         <div class="ds-price"><b>${amount(o)}</b><small>${o.items.reduce((s,i)=>s+i.qty,0)} шт.${unknownFee(o)?' · без доставки':''}</small></div>
       </a>${buyer && html`<div class="ds-again"><span>${o.items[0]?.name}${o.items.length>1?' и ещё '+(o.items.length-1):''}</span>${repeatLink(base,o.id,subject)}</div>`}`;
     })}
   </section>`:archive.length?'':html`<section class="ds-box ds-empty"><h2>Заказов в этой выборке нет</h2>
-    <a href="${base}?view=all">Показать все доступные заказы</a></section>`}
+    <a href="${base+search({team,view:'all'})}">Показать все доступные заказы</a></section>`}
   ${(pages>1||page>1) && html`<nav class="ds-pages">
     ${page>1 && html`<a href="${href(view,page-1)}">← Назад</a>`}
     <span>${page} из ${pages}</span>
@@ -196,10 +209,12 @@ function cancellation(o,admin,request,fields,url) {
 
 function detail(base,o,events,token,assign,snapshot,runs,data,row) {
   const d=o.details||{},admin=base==='/admin/desk';
-  const profile=admin?(o.subject.startsWith('c')?'/admin/breeders/contact/'+o.subject.slice(1):'/admin/users/'+o.user_id):'/manager/'+o.subject;
+  const profile=admin?(o.subject.startsWith('c')?'/admin/breeders/contact/'+o.subject.slice(1):'/admin/users/'+o.user_id):'/manager/'+o.subject+search({team:data.team,owner:data.owner});
   const url=base+'/'+o.id+'/status'+search(data,row);
   const fields=html`<input type="hidden" name="token" value="${token}"><input type="hidden" name="from" value="${o.status}">
+    <input type="hidden" name="edit_revision" value="${o.edit_revision}">
     <input type="hidden" name="last_event" value="${events[0]?.id||0}">`;
+  const blocked=flow.editBlock(o);
   const next=flow.nextStatuses(o).find(s=>s!=='cancelled');
   const request=events.find(e=>e.id===o.cancel_request_id);
   return html`<div class="ds-grid">
@@ -208,6 +223,9 @@ function detail(base,o,events,token,assign,snapshot,runs,data,row) {
       <section class="ds-box ds-summary">
         <div class="ds-pair"><h1>Заказ № ${o.id}</h1>${state(o)}</div>
         <small>${channel(o)} · ${stamp(o.created_at)} МСК${admin?' · '+owner(o):''}</small>
+        ${blocked ? html`<small>${blocked}</small>` : html`<a class="ds-btn ds-soft" href="${base}/${o.id}/edit${search(data,row)}">Изменить заказ</a>`}
+        ${data.lead && html`<div class="ds-pair ds-tip"><b>${o.owner_id?'Ответственный · '+o.owner:'Без ответственного'}</b>
+          ${!o.stopped && html`<a href="${profile}${profile.includes('?')?'&':'?'}assign=1#responsible">${o.owner_id?'Передать клиента':'Назначить ответственного'} →</a>`}</div>`}
         <div class="ds-pair"><h2><a href="${profile}">${o.name} →</a></h2>
           ${o.stopped?html`<b class="ds-warn">Не связываться</b>`:html`<a href="tel:${o.phone}">${o.phone}</a>`}
         </div>
@@ -226,8 +244,8 @@ function detail(base,o,events,token,assign,snapshot,runs,data,row) {
         ${o.comment && html`<p class="ds-tip">Комментарий · ${o.comment}</p>`}
         ${o.manager_note && html`<p>Сообщение клиенту · ${o.manager_note}</p>`}
         ${o.desk_guest && html`<small>Клиент без кабинета. Телефон не подтверждён, автоматическое создание клиента в 1С недоступно.</small>`}
-        ${o.assignable && html`<div class="ds-nav"><a href="${base}?view=all&subject=${o.subject}">Заказы клиента</a>
-          <a href="${base}/new?subject=${o.subject}">+ Новый заказ</a></div>`}
+        ${o.assignable && html`<div class="ds-nav"><a href="${base+search({team:data.team,view:'all',subject:o.subject})}">Заказы клиента</a>
+          <a href="${base}/new${search({team:data.team,subject:o.subject})}">+ Новый заказ</a></div>`}
         ${assign}
       </section>
       <section class="ds-box">
@@ -265,7 +283,7 @@ function detail(base,o,events,token,assign,snapshot,runs,data,row) {
             : html`<button class="ds-btn" name="status" value="${next}">${actions[next]}</button>`)}
         </form>`}
         <div class="ds-pair ds-footer">
-          ${o.assignable && repeatLink(base,o.id,o.subject)}
+          ${o.assignable && html`<a class="ds-repeat" href="${base}/new?repeat=${o.id}&subject=${o.subject}">Повторить как новый</a>`}
           ${cancellation(o,admin,request,fields,url)}
         </div>
       </section>

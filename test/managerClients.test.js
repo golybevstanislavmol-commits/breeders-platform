@@ -110,4 +110,72 @@ test('Клиенты менеджера, сроки и общая история
     assert.equal((await get(profile)).status,404);
     assert.equal((await get(profile,stale)).status,409);
   });
+
+  await t.test('Главный менеджер ведёт своих клиентов и распределяет задачи по отделу',async()=>{
+    const lead = await one(`INSERT INTO users(staff_login,name,role,password_hash,referral_code)
+      SELECT 'team.lead','Руководитель','lead_manager',password_hash,$1 FROM users WHERE is_admin LIMIT 1
+      RETURNING id,staff_login,role`,[randomUUID()]);
+    const admin = await one('SELECT id FROM users WHERE is_admin LIMIT 1');
+    const own = await user('+79000000019','Клиент руководителя');
+    const free = await user('+79000000020','Покупатель без назначения');
+    const privateBuyer = await user('+79000000021','Закреплён за администратором');
+    const excluded = await archived('+79000000022','Исключённый контакт');
+    const noOrder = await user('+79000000023','Нет заказов');
+    const outside = await archived('+79000000024','Свободный архив');
+    await assign('u'+own.id,lead,iso(today));
+    await assign('u'+privateBuyer.id,admin);
+    await assign('c'+excluded.id,manager);
+    await db.query("UPDATE archive_contacts SET disposition='service' WHERE id=$1",[excluded.id]);
+    await db.query("INSERT INTO orders(user_id,items,address,total) VALUES ($1,'[]','',20),($2,'[]','',21)",[free.id,privateBuyer.id]);
+    const freePath='/manager/u'+free.id+'?team=1&owner=free';
+    const ownerPath='/manager?team=1&owner='+other.id;
+    const forbid=/Покупатель без назначения|Клиент руководителя|Загрузка менеджеров|Весь отдел/;
+    assert.doesNotMatch(await page('/manager?team=1'),forbid);
+    assert.equal((await get(freePath)).status,404);
+    const pendingPath='/manager/c'+pending.id;
+    const ordinary=form(await page(pendingPath));
+    assert.equal((await get(pendingPath,{...ordinary,manager:other.id})).status,403);
+    cookie='';
+    assert.equal((await get('/login',{phone:lead.staff_login,password})).to,'/manager/orders');
+    const self=await page('/manager');
+    assert.match(self,/Клиент руководителя/);
+    assert.doesNotMatch(self,/Не мой клиент|Покупатель без назначения/);
+    const team=await page('/manager?team=1');
+    assert.match(team,/Загрузка менеджеров/);
+    assert.match(team,/Ответственный · Другой менеджер/);
+    assert.match(team,/Покупатель без назначения/);
+    assert.doesNotMatch(team,/Закреплён за администратором|Исключённый контакт|Свободный архив|Нет заказов/);
+    for (const key of ['u'+privateBuyer.id,'u'+noOrder.id,'c'+excluded.id,'c'+outside.id]){
+      assert.equal((await get('/manager/'+key+'?team=1')).status,404);
+    }
+    assert.equal(await dueCount(db,lead),1);
+    assert.equal(await dueCount(db,lead,true),2);
+    const staffList=await page(ownerPath+'&view=today');
+    assert.match(staffList,/Не мой клиент/);
+    assert.doesNotMatch(staffList,/Клиент руководителя|Покупатель без назначения/);
+    const profile=await page('/manager/u'+foreign.id);
+    assert.match(profile,new RegExp('value="'+other.id+'" selected'));
+    assert.match(profile,/view=all&subject=u\d+&amp;team=1/);
+    assert.doesNotMatch(await page('/manager/c'+legacy.id+'?team=1'),/name="manager"|href="tel:/);
+    const freeCard=await page(freePath);
+    assert.match(freeCard,/Назначить ответственного/);
+    const body={...form(freeCard),manager:manager.id,result:'assigned',due:iso(today),note:'Проверить наличие'};
+    assert.equal(body.last,'0');
+    for(const key of ['u'+noOrder.id,'c'+outside.id]){
+      assert.equal((await get('/manager/'+key,body)).status,409);
+    }
+    assert.equal((await get(freePath,{...body,manager:admin.id})).status,409);
+    assert.equal((await get(freePath,body)).to,freePath);
+    assert.equal((await get(freePath,body)).status,409);
+    assert.doesNotMatch(await page('/manager?team=1&owner=free'),/Покупатель без назначения/);
+    assert.match(await page('/manager?team=1&owner='+manager.id+'&view=today'),/Проверить наличие/);
+    const transfer={...body,...form(await page(freePath)),manager:other.id,result:'assigned'};
+    assert.equal((await get(freePath,transfer)).status,303);
+    assert.deepEqual(await one('SELECT manager,actor FROM analytics_actions WHERE subject=$1 ORDER BY id DESC LIMIT 1',['u'+free.id]),
+      {manager:other.id,actor:lead.id});
+    assert.match(await page(ownerPath),/Покупатель без назначения/);
+    cookie='';
+    await get('/login',{phone:manager.phone,password});
+    assert.equal((await get(freePath)).status,404);
+  });
 });

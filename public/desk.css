@@ -20,6 +20,10 @@
 .ds-search input,.ds-search select,.ds-controls textarea{min-height:44px;border-radius:13px;font-size:15px;padding:10px 14px}
 .ds-search input{flex:1}
 .ds-search select{max-width:100%;padding-right:25px}
+.desk .ds-team{display:flex;gap:6px;margin-bottom:16px}
+.ds-team a{justify-content:center;flex:0 1 152px}
+.ds-team-search select[name=owner]{min-width:0;max-width:30%}
+#responsible{scroll-margin-top:94px}
 .ds-orders,.ds-box{background:white;border:1px solid var(--line);border-radius:20px;box-shadow:0 6px 20px #254d6905}
 .ds-orders{overflow:hidden}
 .ds-line{display:grid;grid-template-columns:1.15fr 1.45fr 1.25fr 1.35fr minmax(110px,.95fr);align-items:center;gap:16px;padding:18px 22px}
@@ -86,6 +90,9 @@
  .ds-search select{display:block;width:100%;font-size:13px;padding:8px}
  .ds-search select[name=view]{grid-column:1/2}
  .ds-search select[name=source]{grid-column:2/4;grid-row:1}
+ .ds-team-search select[name=owner]{grid-column:1/-1;grid-row:2;max-width:100%}
+ .ds-team-search input[type=search]{grid-row:3}
+ .ds-team-search button{grid-row:3;grid-column:3}
  .ds-search input{grid-column:1/3;grid-row:2;font-size:16px;padding:8px 10px}
  .ds-search button{padding-inline:13px}
  .ds-search a{grid-column:1/-1}

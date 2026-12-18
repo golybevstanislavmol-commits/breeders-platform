@@ -1,3 +1,4 @@
+const { isStaff, isLead } = require('./department');
 const { html, raw, rub, pts, date, dateTime } = require('./html');
 const { RULES, REASON_LABELS, TURNOVER_MONTHS, fmtPct } = require('./points');
 const { TG_FREQ, TG_HOURS, WDAYS, tgPrefs, tgDescribe } = require('./kennelData');
@@ -73,21 +74,23 @@ const navOn = (href, path) => path === href || (href === '/app/shop' && path.sta
   || (href === '/manager' && /^\/manager\/[uc]\d+$/.test(path));
 
 const STAFF_TABS = [['/manager/orders','Заказы','list'],['/manager/orders/new','Создать','bag'],['/manager','Клиенты','paw'],['/app','Кабинет','home']];
+const WORK_TABS = [...STAFF_TABS.slice(0, 3), ['/app/profile', 'Профиль', 'home']];
+const staffTabs = (user, path) => user?.staff_login ? WORK_TABS : path.startsWith('/manager') ? STAFF_TABS : null;
 function tabbar(user, path) {
-  const moreOn = MORE.some(([href]) => path === href) || path.startsWith('/admin');
+  const moreOn = !user.staff_login && (MORE.some(([href]) => path === href) || path.startsWith('/admin'));
   return html`<nav class="tabbar" aria-label="Разделы">
-    ${(path.startsWith('/manager')?STAFF_TABS:TABS).map(([href, label, ic]) => html`<a href="${href}" class="${navOn(href, path) ? 'on' : ''}"${navOn(href, path) ? raw(' aria-current="page"') : ''}>
+    ${(staffTabs(user,path)||TABS).map(([href, label, ic]) => html`<a href="${href}" class="${navOn(href, path) ? 'on' : ''}"${navOn(href, path) ? raw(' aria-current="page"') : ''}>
       <span class="tb-ic">${ICON[ic]}${href === '/app/cart' ? html`<span class="cnt js-cart ${user.cart_count ? '' : 'hide'}">${user.cart_count || 0}</span>` : ''}${href === '/app/site' && user.new_inquiries ? html`<span class="cnt">${user.new_inquiries}</span>` : ''}</span>${label}</a>`)}
     <details class="tb-more">
       <summary class="${moreOn ? 'on' : ''}"><span class="tb-ic">${ICON.menu}</span>Ещё</summary>
       <div class="tb-sheet">
-        <div class="tb-who"><span class="avatar">${initials(user.name)}</span><div><b>${user.name}</b><span class="muted">${user.phone}</span></div></div>
-        ${MORE.map(([href, label]) => html`<a href="${href}" class="${path === href ? 'on' : ''}">${label}</a>`)}
-        ${user.role==='manager'&&!user.is_admin?html`<a href="/manager/orders" class="admin-link">Заказы магазина</a><a href="/manager" class="admin-link">Мои клиенты</a><a href="/manager?view=tasks" class="admin-link">Задачи</a>`:''}
+        <div class="tb-who"><span class="avatar">${initials(user.name)}</span><div><b>${user.name}</b><span class="muted" style="overflow-wrap:anywhere">${user.staff_login||user.phone}</span></div></div>
+        ${!user.staff_login && MORE.map(([href, label]) => html`<a href="${href}" class="${path === href ? 'on' : ''}">${label}</a>`)}
+        ${isStaff(user)?html`<a href="/manager/orders" class="admin-link">Заказы магазина</a><a href="/manager" class="admin-link">Мои клиенты</a><a href="/manager?view=tasks" class="admin-link">Задачи</a>`:''}
         ${user.is_admin ? html`<a href="/admin" class="admin-link ${path.startsWith('/admin') ? 'on' : ''}">Админка</a>` : ''}
         <button type="button" class="tb-install" hidden>Установить приложение</button>
         <p class="tb-ios" hidden>В Safari нажмите «Поделиться» внизу экрана, затем «На экран „Домой“» и «Добавить» — иконка клуба появится рядом с другими приложениями.</p>
-        <a href="/rules">Правила программы</a>
+        ${!user.staff_login && html`<a href="/rules">Правила программы</a>`}
         <form method="post" action="/logout"><button class="tb-out">Выйти</button></form>
       </div>
     </details>
@@ -97,14 +100,14 @@ function tabbar(user, path) {
 const NAV = [['/app', 'Кабинет'], ['/app/shop', 'Магазин'], ['/app/orders', 'Заказы'], ['/app/litters', 'Помёты'], ['/app/reviews', 'Отзывы'], ['/app/invite', 'Пригласить'], ['/app/points', 'Баллы'], ['/app/site', 'Мой питомник']];
 
 function layout({ title, user, flash, body, wide, path = '', bare, tg }) {
-  const staffPage = path.startsWith('/manager');
+  const staffPage = staffTabs(user,path);
   const brand = html`<a href="${user ? '/app' : '/'}" class="brand"><img src="/brand/logo.svg" alt="КОТМАТРОС" class="logo-i" width="150" height="44"><span class="brand-sub">Клуб заводчиков</span></a>`;
   const header = user ? html`
   <header class="app-top"><div class="wrap app-top-in">
-    ${staffPage ? html`<a href="/manager/orders" class="brand"><b>Кабинет менеджера</b></a>` : brand}
+    ${staffPage ? html`<a href="/manager/orders" class="brand"><b>${isLead(user)?'Главный менеджер':'Кабинет менеджера'}</b></a>` : brand}
     <nav class="app-nav">
-      ${(path.startsWith('/manager')?STAFF_TABS:NAV).map(([href, label]) => html`<a href="${href}" class="${navOn(href, path) ? 'on' : ''}">${label}${href === '/app/site' && user.new_inquiries ? html` <span class="cnt">${user.new_inquiries}</span>` : ''}</a>`)}
-      ${user.role==='manager'&&!user.is_admin&&!staffPage?html`<a href="/manager/orders" class="admin-link">Менеджер</a>`:''}
+      ${(staffPage||NAV).map(([href, label]) => html`<a href="${href}" class="${navOn(href, path) ? 'on' : ''}">${label}${href === '/app/site' && user.new_inquiries ? html` <span class="cnt">${user.new_inquiries}</span>` : ''}</a>`)}
+      ${isStaff(user)&&!staffPage?html`<a href="/manager/orders" class="admin-link">Менеджер</a>`:''}
         ${user.is_admin ? html`<a href="/admin" class="admin-link ${path.startsWith('/admin') ? 'on' : ''}">Админка</a>` : ''}
     </nav>
     <div class="who">
@@ -119,7 +122,7 @@ function layout({ title, user, flash, body, wide, path = '', bare, tg }) {
   return html`<!DOCTYPE html>
 <html lang="ru"${tg ? raw(' class="tg"') : ''}><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>${title ? title + ' — ' : ''}${staffPage ? 'Кабинет менеджера' : BRAND}</title>
+<title>${title ? title + ' — ' : ''}${staffPage ? (isLead(user)?'Главный менеджер':'Кабинет менеджера') : BRAND}</title>
 ${PWA_HEAD}
 ${FONTS}
 ${tg ? raw('<script src="https://telegram.org/js/telegram-web-app.js"></script>') : ''}
@@ -316,7 +319,7 @@ function authForm({ mode, values = {}, ref, source, sms, token, ending, challeng
   if (mode === 'login') {
     return html`<div class="auth"><h1 class="h1">Вход</h1>
     <form method="post" action="/login" class="form card-form">
-      ${csrf}${tel}
+      ${csrf}<label>Телефон или логин<input name="phone" type="text" autocomplete="username" autocapitalize="none" spellcheck="false" required placeholder="+7 900 000-00-00 или логин"></label>
       <label>Пароль<input name="password" type="password" autocomplete="current-password" required></label>
       <button class="btn-cta">Войти</button>
     </form><p class="auth-alt"><a href="/recover">Забыли пароль?</a></p>
@@ -416,6 +419,26 @@ function tgCard(user, { compact } = {}) {
 }
 
 function profilePage({ user, values }) {
+  const passwordForm = html`<form method="post" action="/app/password" class="panel form">
+      <h2 class="h3">Смена пароля</h2>
+      <label>Текущий пароль<input name="current" type="password" required autocomplete="current-password"></label>
+      <label>Новый пароль (не короче 8 символов)<input name="password" type="password" minlength="8" required autocomplete="new-password"></label>
+      <label>Повторите новый пароль<input name="password2" type="password" minlength="8" required autocomplete="new-password"></label>
+      <button class="btn-cta">Сменить пароль</button>
+    </form>`;
+  if (user.staff_login) return html`<div class="auth">
+    <h1 class="h1">Профиль</h1>
+    <div class="form">
+      <div class="panel form" style="overflow-wrap:anywhere">
+        <b>${user.name}</b>
+        <span>${isLead(user) ? 'Главный менеджер' : 'Менеджер'}</span>
+        <div><span class="muted">Логин</span><br>${user.staff_login}</div>
+        <a href="/manager/orders">К заказам →</a>
+      </div>
+      ${passwordForm}
+      <form method="post" action="/logout"><button class="btn ghost">Выйти</button></form>
+    </div>
+  </div>`;
   const v = values || user;
   const f = (name, label, extra = {}) => html`<label>${label}<input name="${name}" value="${v[name] ?? ''}" ${raw(extra.attrs || '')}></label>`;
   return html`
@@ -443,13 +466,7 @@ function profilePage({ user, values }) {
     </form>
     <div class="profile-side">
     ${tgCard(user)}
-    <form method="post" action="/app/password" class="panel form">
-      <h2 class="h3">Смена пароля</h2>
-      <label>Текущий пароль<input name="current" type="password" required autocomplete="current-password"></label>
-      <label>Новый пароль (не короче 8 символов)<input name="password" type="password" minlength="8" required autocomplete="new-password"></label>
-      <label>Повторите новый пароль<input name="password2" type="password" minlength="8" required autocomplete="new-password"></label>
-      <button class="btn-cta">Сменить пароль</button>
-    </form>
+    ${passwordForm}
     </div>
   </div>`;
 }

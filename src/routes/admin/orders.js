@@ -41,6 +41,7 @@ module.exports = function register(app) {
       const o = rows[0];
       if (!o) return { error:'Заказ не найден.', code:404 };
       if (from !== o.status) return { error:'Статус изменился. Откройте заказ заново.' };
+      if ((req.body.edit_revision ?? '0') !== String(o.edit_revision)) return { error:'Заказ изменён. Сверьте данные перед сменой статуса.' };
       const cancelReason = status === 'cancelled' ? clean(req.body.note,1000) : null;
       const { error, queued } = await change(db, o, {
         status, actor: req.user.id, cancelReason,

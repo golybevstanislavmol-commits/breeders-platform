@@ -1,0 +1,88 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { startLocal } = require('../scripts/local-test');
+
+test('Рабочий логин без номера телефона', async t => {
+  const { db, base, password, close, adminPhone } = await startLocal();
+  t.after(close);
+  const session = () => {
+    let cookie = '';
+    return async (url, data) => {
+      const response = await fetch(base + url, {
+        method: data ? 'POST' : 'GET', redirect: 'manual',
+        headers: { cookie, origin: base }, body: data && new URLSearchParams(data),
+      });
+      if (response.headers.has('set-cookie')) cookie = response.headers.get('set-cookie').split(';')[0];
+      return { status: response.status, to: response.headers.get('location'), text: await response.text() };
+    };
+  };
+  const create = (login, role, pending = false) => db.query(
+    `INSERT INTO users (name,staff_login,role,password_hash,referral_code)
+      SELECT 'Сотрудник',$1,$2,CASE WHEN $3 THEN '!' ELSE password_hash END,$1
+      FROM users WHERE is_admin LIMIT 1`, [login, role, pending]);
+  const login = async (client, phone, pass = password) => (await client('/login', { phone, password: pass })).to;
+  await create('shift.one','manager');
+  await create('team.lead','lead_manager');
+  await create('shift.two','manager',true);
+  await create('shift.old','staff_disabled');
+
+  await t.test('Телефон, рабочий логин и незавершённое назначение разделены', async () => {
+    const form = (await session()('/login')).text;
+    assert.match(form,/Телефон или логин/);
+    assert.match(form,/autocomplete="username"/);
+    assert.equal(await login(session(), adminPhone), '/admin');
+    for (const id of ['shift.two','shift.old','shift.unknown','user'+adminPhone]) {
+      assert.equal(await login(session(), id), '/login');
+    }
+    assert.equal(await login(session(),'shift.two','!'), '/login');
+    assert.equal((await db.query('SELECT FROM verified_phones')).rowCount,0);
+    assert.equal((await db.query('SELECT FROM phone_challenges')).rowCount,0);
+  });
+
+  await t.test('У сотрудника есть рабочий профиль, нет кабинета покупателя и прав администратора', async () => {
+    for (const id of ['shift.one','team.lead']) {
+      const c = session();
+      assert.equal(await login(c,'  '+id.toUpperCase()+'  '), '/manager/orders');
+      assert.equal((await c('/app')).to, '/manager/orders');
+      const queue = await c('/manager/orders'), profile = await c('/app/profile');
+      assert.equal(queue.status,200);
+      assert.equal(profile.status,200);
+      for (const html of [queue.text,profile.text]) {
+        assert.ok(html.includes(id));
+        assert.doesNotMatch(html,/href="\/app\/(shop|site|phones|cart|orders|invite|telegram)/);
+      }
+      assert.match(profile.text,/Смена пароля/);
+      for (const path of ['/app/shop','/APP/ORDERS','/app/phones','/app/telegram/link','/admin/users']) {
+        assert.equal((await c(path)).status,403,path);
+      }
+      assert.equal((await c('/app/profile',{name:'Другое имя'})).status,403);
+      assert.equal((await c('/app/cart',{product_id:1,qty:1})).status,403);
+      for (const path of ['/app/delivery/suggest','/app/delivery/quote']) {
+        assert.equal((await c(path,{})).status,415); // Дошли до проверки формата JSON без запроса к геосервису.
+      }
+    }
+  });
+
+  await t.test('Смена пароля сохраняет работу, снятие роли закрывает старый и новый вход', async () => {
+    const c = session(), other = session();
+    assert.equal(await login(c,'shift.one'),'/manager/orders');
+    assert.equal(await login(other,'shift.one'),'/manager/orders');
+    const next = password+'2';
+    const changed = await c('/app/password',{current:password,password:next,password2:next});
+    assert.equal(changed.to,'/app/profile');
+    assert.equal((await c('/manager/orders')).status,200);
+    assert.equal((await other('/app/profile')).to,'/login');
+    assert.equal(await login(session(),'shift.one'),'/login');
+    assert.equal(await login(session(),'shift.one',next),'/manager/orders');
+    await db.query("UPDATE users SET role='staff_disabled' WHERE staff_login='shift.one'");
+    assert.equal((await c('/manager/orders')).status,403);
+    assert.equal(await login(session(),'shift.one',next),'/login');
+  });
+
+  await t.test('Регистр логина не сбрасывает лимит попыток', async () => {
+    const c = session();
+    for (let i=0;i<10;i++) await login(c, i%2 ? ' Team.Lead ' : 'team.lead', 'ошибка');
+    assert.equal(await login(c,'TEAM.LEAD'),'/login');
+    assert.match((await c('/login')).text,/Слишком много попыток/);
+  });
+});

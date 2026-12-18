@@ -1,4 +1,5 @@
 const { html, raw, rub, pts, date, dateTime } = require('./html');
+const { roleNames, roleChoices } = require('./staffRoles');
 const { badge, ORDER_STATUS, REVIEW_STATUS, LITTER_STATUS, netLabel, tierNeeds } = require('./views');
 const { REASON_LABELS, TURNOVER_MONTHS, fmtPct, RULES } = require('./points');
 
@@ -105,6 +106,7 @@ function orderControls(o, token) {
   const unknownFee = o.details?.method === 'courier' && o.details.delivery_price == null;
   const statuses = [o.status, ...next.filter(s => s !== 'cancelled' && !(s === 'shipped' && unknownFee))];
   const fields = html`<input type="hidden" name="token" value="${token}">
+    <input type="hidden" name="edit_revision" value="${o.edit_revision}">
     <input type="hidden" name="from" value="${o.status}">`;
   return html`<form method="post" action="/admin/orders/${o.id}" class="mini">
     ${fields}
@@ -182,8 +184,8 @@ function litters({ list, counts, status }) {
   </table></div>${list.length ? '' : html`<p class="muted">Нет помётов.</p>`}`;
 }
 
-const userStyles = html`<link rel="stylesheet" href="/adminUsers.css?v=1">`;
-const userRoles = { breeder: 'Заводчик', manager: 'Менеджер', admin: 'Администратор', guest: 'Без кабинета' };
+const userStyles = html`<link rel="stylesheet" href="/adminUsers.css?v=3">`;
+const userRoles = { ...roleNames, admin: 'Администратор', guest: 'Без кабинета' };
 const userRole = u => u.is_admin ? 'admin' : u.desk_guest ? 'guest' : u.role;
 const userSource = u => u.source === 'admin' ? 'Админка' : u.source === 'manager' ? 'Менеджер' : u.source;
 function users({ list, counts, q, role = '', page = 1, more }) {
@@ -194,19 +196,20 @@ function users({ list, counts, q, role = '', page = 1, more }) {
   <div class="page-head"><h1 class="h1">Пользователи</h1>
     <a class="btn" href="/admin/users/new">＋ Создать пользователя</a></div>
   <form class="au-search" method="get" action="/admin/users">
-    <input type="search" name="q" value="${q}" maxlength="100" aria-label="Поиск пользователей" placeholder="Имя, телефон, питомник, город">
+    <input type="search" name="q" value="${q}" maxlength="100" aria-label="Поиск пользователей" placeholder="Имя, телефон, логин, питомник, город">
     ${role && html`<input type="hidden" name="role" value="${role}">`}
     <button class="btn">Найти</button>${(q || role) && html`<a href="/admin/users">Сбросить</a>`}
   </form>
   <nav class="filters au-roles" aria-label="Роль">
-    ${Object.entries({'':'Все', manager:'Менеджеры', breeder:'Заводчики', admin:'Администраторы', guest:'Без кабинета'}).map(([v,label]) =>
+    ${Object.entries({'':'Все', manager:'Менеджеры', lead_manager:'Главные менеджеры', breeder:'Заводчики', admin:'Администраторы', guest:'Без кабинета', staff_disabled:'Доступ отключён'}).map(([v,label]) =>
       html`<a class="${role===v?'on':''}" aria-current="${role===v?'page':'false'}" href="${href(v)}">${label}</a>`)}
   </nav>
   ${list.length ? html`<table class="t au-list"><thead><tr><th>Пользователь</th><th>Роль</th><th>Город и питомник</th><th>Клуб</th><th>Регистрация</th></tr></thead>
   <tbody>${list.map(u => html`<tr>
-    <td><a href="/admin/users/${u.id}"><b>${u.name}</b></a><br>${u.desk_guest ? '+' : ''}${u.phone}</td>
+    <td><a href="/admin/users/${u.id}"><b>${u.name}</b></a><br>${u.desk_guest ? '+' : ''}${u.staff_login || u.phone}
+      ${u.staff_login && u.pending_password && u.role !== 'staff_disabled' && html`<a class="au-access" href="/admin/users/${u.id}#first-password">Задать пароль</a>`}</td>
     <td>${userRoles[userRole(u)] || 'Другая роль'}
-      ${['breeder','manager'].includes(userRole(u)) && html`<a class="au-access" href="/admin/users/${u.id}?access=1#access" aria-label="Изменить роль · ${u.name}">Изменить роль</a>`}</td>
+      ${Object.hasOwn(roleNames,userRole(u)) && html`<a class="au-access" href="/admin/users/${u.id}?access=1#access" aria-label="Изменить роль · ${u.name}">Изменить роль</a>`}</td>
     <td>${[u.city,u.kennel].filter(Boolean).join(' · ') || '—'}${u.breeds && html`<br><span class="muted">${u.breeds}</span>`}</td>
     <td>Баллы · ${pts(u.balance)}<br>Заказы · ${u.orders}</td>
     <td>${date(u.created_at)}<br><span class="muted">${userSource(u) || ''}${u.referrer ? html` · от ${u.referrer}` : ''}</span></td>
@@ -226,22 +229,52 @@ function newUser({ counts, token, values = {}, error, field, existing }) {
       ${error && html`<div id="au-error" role="alert" class="flash error">${error}
         ${existing && html`<a href="/admin/users/${existing.id}">Открыть карточку</a>`}</div>`}
       <label>Имя и фамилия<input name="name" required maxlength="100" value="${values.name}" ${focus('name')}></label>
-      <label>Телефон для входа<input type="tel" name="phone" required maxlength="30" value="${values.phone}" placeholder="+7 900 000-00-00" ${focus('phone')}></label>
-      <fieldset><legend>Роль</legend>
-        <label class="check"><input type="radio" name="role" value="breeder" ${values.role !== 'manager' && 'checked'}>
-          <span><b>Заводчик</b>Личный кабинет, свой питомник и покупки</span></label>
-        <label class="check"><input type="radio" name="role" value="manager" ${values.role === 'manager' && 'checked'}>
-          <span><b>Менеджер</b>Личный кабинет и работа с закреплёнными клиентами, их заказами и задачами</span></label>
+      ${roleChoices({ selected: values.role || 'breeder' })}
+      <fieldset class="au-identity">
+        <legend>Данные для входа</legend>
+        <small>Заводчику нужен телефон. Для сотрудника укажите телефон или отдельный логин.</small>
+        <label>Телефон<input type="tel" name="phone" maxlength="30" value="${values.phone}" placeholder="+7 900 000-00-00" ${focus('phone')}></label>
+        <label>Логин сотрудника<input name="staff_login" maxlength="40" autocapitalize="off" spellcheck="false"
+          autocomplete="off" value="${values.login}" placeholder="manager.01" ${field === 'login' ? focus('login') : raw('aria-describedby="au-login-hint"')}>
+          <small id="au-login-hint">От 4 до 40 символов. Начните с латинской буквы. Можно добавить цифры, точку, дефис и подчёркивание.</small>
+        </label>
       </fieldset>
       <div class="grid2">
         <label>Пароль<input type="password" name="password" minlength="8" maxlength="72" autocomplete="new-password" required ${focus('password')}></label>
         <label>Повторите пароль<input type="password" name="password2" minlength="8" maxlength="72" autocomplete="new-password" required></label>
       </div>
-      <div class="muted small">Минимум 8 символов. Передайте пароль лично и попросите сменить его в профиле. СМС не отправляется. Номер владелец подтвердит в кабинете.</div>
+      <div class="muted small">Минимум 8 символов. Передайте пароль лично и попросите сменить его в профиле. СМС не отправляется.</div>
       <label class="check"><input type="checkbox" name="confirm" value="yes" required ${focus('confirm')}>
-        Владелец номера проверен и согласен на создание кабинета с выбранной ролью</label>
+        Данные проверены, пользователь согласен на создание кабинета с выбранной ролью</label>
       <div class="btn-row"><button class="btn">Создать пользователя</button><a class="btn ghost" href="/admin/users">Отмена</a></div>
     </form>`;
+}
+
+function staffUser({ u, access, counts, token }) {
+  const active = ['manager','lead_manager'].includes(u.role);
+  return html`${tabs('users',counts)}${userStyles}<div class="au-card">
+    <p><a href="/admin/users">← Пользователи</a></p>
+    <h1>${u.name}</h1>
+    <p>Логин для входа · <b>${u.staff_login}</b></p>
+    ${!active ? html`<p>Вход отключён. Чтобы вернуть доступ, назначьте сотруднику рабочую роль.</p>`
+      : u.password_hash === '!' ? html`<form class="form panel au-create" method="post" id="first-password"
+          action="/admin/users/${u.id}/first-password" autocomplete="off">
+          <h2>Задать пароль</h2>
+          <input type="hidden" name="token" value="${token}">
+          <input type="hidden" name="epoch" value="${u.access_epoch}">
+          <p>Вход закрыт, пока вы не зададите первый пароль. Передайте его лично сотруднику. СМС не отправляется.</p>
+          <div class="grid2">
+            <label>Пароль<input type="password" name="password" minlength="8" maxlength="72" autocomplete="new-password" required></label>
+            <label>Повторите пароль<input type="password" name="password2" minlength="8" maxlength="72" autocomplete="new-password" required></label>
+          </div>
+          <small>Минимум 8 символов. После сохранения изменить пароль сможет только сам сотрудник.</small>
+          <button class="btn">Задать пароль</button>
+        </form>`
+      : html`<p>Пароль задан. Сотрудник может войти по логину.</p>`}
+    ${access}
+    ${active && html`<p>Чтобы закрепить клиента, откройте <a href="/admin/users?role=breeder">карточку клиента</a>
+      или <a href="/admin/desk">заказ</a> и выберите «Ответственный».</p>`}
+  </div>`;
 }
 
 function user({ u, staffPanel, balance, history, counts, sites = [], loy }) {
@@ -252,7 +285,7 @@ function user({ u, staffPanel, balance, history, counts, sites = [], loy }) {
   ${u.is_admin ? html`<p>Администратор · права защищены</p>`
     : u.desk_guest ? html`<p>Клиент без кабинета · назначение роли недоступно</p>` : ''}
   ${staffPanel}
-  ${userRole(u)==='manager' && html`<p>Чтобы закрепить клиента за менеджером, откройте
+  ${['manager','lead_manager'].includes(userRole(u)) && html`<p>Чтобы закрепить клиента за менеджером, откройте
     <a href="/admin/users?role=breeder">карточку клиента</a> или <a href="/admin/desk">заказ</a> и выберите «Ответственный».</p>`}
   <div class="grid2"><div>
     <p>${u.phone}${u.email ? html` · <a href="mailto:${u.email}">${u.email}</a>` : ''} · ${u.city || 'город не указан'}<br>Питомник: ${u.kennel || '—'} · Породы: ${u.breeds || '—'}<br>
@@ -560,4 +593,4 @@ function offers(counts,report,query) {
   </section>`;
 }
 
-module.exports = { tabs, offers, klatzTable, klatz, onec, orders, reviews, litters, users, user, newUser, products, exportPage, loyalty, variants, filters, searchAdmin };
+module.exports = { tabs, offers, klatzTable, klatz, onec, orders, reviews, litters, users, user, staffUser, newUser, products, exportPage, loyalty, variants, filters, searchAdmin };

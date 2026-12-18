@@ -1,4 +1,5 @@
 const { pool } = require('../db');
+const { isStaff } = require('../department');
 
 const wrap = (fn) => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
 
@@ -6,14 +7,25 @@ const loadUser = wrap(async (req, res, next) => {
   if (req.session.uid) {
     const { rows } = await pool.query('SELECT * FROM users WHERE id=$1', [req.session.uid]);
     const user = rows[0];
-    if (!user || user.desk_guest || req.session.accessEpoch !== user.access_epoch) {
+    if (!user || user.desk_guest || req.session.accessEpoch !== user.access_epoch ||
+        user.role === 'staff_disabled' || (user.staff_login && (!isStaff(user) || req.session.staffEpoch !== user.staff_epoch))) {
       // Не оставляем в прежней сессии проверенные телефоны, коды и привязки.
-      const lostManagerRole = req.session.staffEpoch != null && user?.role !== 'manager';
+      const lostManagerRole = req.session.staffEpoch != null && !isStaff(user);
       await renewSession(req);
       if (lostManagerRole && /^\/manager(?:\/|$)/.test(req.path)) return res.sendStatus(403);
       return next();
     }
     req.user = user;
+    if (user.staff_login) {
+      // Рабочий логин не создаёт кабинет покупателя и не подтверждает номер.
+      const path = req.path.toLowerCase().replace(/\/$/, '');
+      if (path === '/app' && req.method === 'GET') return res.redirect('/manager/orders');
+      // Подсказки адреса и расчёт доставки используются и в рабочем месте.
+      if (req.method === 'POST' && ['/app/delivery/suggest','/app/delivery/quote'].includes(path)) return next();
+      if (/^\/app(?:\/|$)/.test(path) && !(path === '/app/profile' && req.method === 'GET') &&
+          !(path === '/app/password' && req.method === 'POST')) return res.sendStatus(403);
+      return next();
+    }
     const c = (await pool.query(
       `SELECT (SELECT COALESCE(sum(qty),0) FROM cart_items WHERE user_id=$1)::int AS cart,
               (SELECT count(*) FROM inquiries WHERE user_id=$1 AND status='new')::int AS inq`, [req.user.id])).rows[0];

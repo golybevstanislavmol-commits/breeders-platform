@@ -1,0 +1,333 @@
+(function () {
+  'use strict';
+  const $ = id => document.getElementById('dc-'+id);
+  const model = window.deliveryCoverageModel;
+  const labels = {
+    all:['Все районы','#487494','#344862'],
+    full:['Весь район','#22b589','#107657'],
+    partial:['Частично','#ffb443','#a86509'],
+    empty:['Без маршрута','#f47979','#bc5054'],
+    off:['Выключено','#9da8be','#617286'],
+    other:['В другие дни','#ced9e4','#92a5ba'],
+  };
+  const names = ['Пн','Вт','Ср','Чт','Пт','Сб','Вс'];
+  const days = list => list.length === 7 ? 'Ежедневно' : list.map(n => names[n-1]).join(', ');
+  const key = text => window.deliveryNames.words(text).replace(/[\s-]+/g,' ');
+  const collator = new Intl.Collator('ru');
+  const short = row => row.name.replace(/^(городской округ|муниципальный округ|район) /i,'')
+    .replace(/ (городской округ|муниципальный округ|район)$/i,'');
+  const describe = row => [row.name, labels[row.status][0], days(row.days)].filter(Boolean).join(' · ');
+  function el(tag, text, cls = '') {
+    const node = document.createElement(tag);
+    if (tag === 'button') node.type = 'button';
+    node.textContent = text;
+    node.className = cls;
+    return node;
+  }
+  function action(title, cls, fn) {
+    const node = el('button',title,cls);
+    node.onclick = fn;
+    return node;
+  }
+  async function get(name) {
+    const res = await fetch('/districts/'+name+'.json?v=1', {credentials:'omit'});
+    if (!res.ok) throw new Error('districts');
+    return res.json();
+  }
+
+  window.deliveryCoverage = function ({ plan, zones, labelReady, open, assign, schedule }) {
+    let catalog, atlas, all, visible, day = 0, filter = 'all', routes, lines, byId, legend;
+    const picked = new Set(), buttons = new Map();
+    const region = $('region'), store = $('warehouse'), trial = $('trial');
+    const target = $('route'), search = $('search');
+    const checks = [...$('new').querySelectorAll('input[type=checkbox]')];
+    const isNew = () => target.value === '+';
+    const isTrial = () => !$('try').hidden && trial.checked;
+    const districtName = id => catalog?.byId.get(id)?.name;
+    function fit(rows) {
+      atlas.fit(rows.length ? rows : [...catalog.byId.values()]);
+    }
+    function routeLabel(z) {
+      const flags = [z.warehouse,days(z.days) || 'Нет дней',!z.active && 'Выключен'].filter(Boolean);
+      return (z.name || 'Без названия')+' · '+flags.join(' · ');
+    }
+    function note() {
+      const zone = routes.find(z => z.id === target.value);
+      $('new').hidden = !isNew();
+      const unchanged = zone && [...picked].every(id => zone.districts?.includes(id));
+      $('assign').disabled = unchanged || !picked.size || !target.value;
+      $('assign').textContent = isNew() ? 'Создать черновик' : unchanged ? 'Уже добавлено' : 'Добавить в маршрут';
+      $('note').textContent = isNew() ? 'Новый рейс будет выключен. Приём до 14:00 МСК, стоимость по согласованию.'
+        : zone ? routeLabel(zone)+' · до '+(zone.cutoff || '14:00')+' МСК. Добавится вся территория по границе.'
+        : 'Выберите маршрут или создайте новый для отмеченных районов.';
+    }
+    function quick(z) {
+      const box = el('details','','dc-quick');
+      const warehouse = $('store').cloneNode(true);
+      warehouse.removeAttribute('id');
+      warehouse.setAttribute('aria-label','Склад рейса');
+      warehouse.value = z.warehouse;
+      const week = $('new').querySelector('fieldset').cloneNode(true);
+      const boxes = [...week.querySelectorAll('input')];
+      for (const b of boxes) b.checked = z.days.includes(+b.value);
+      function field(title,type,value) {
+        const label = el('label',title);
+        const input = el('input','');
+        input.type = type;
+        input.value = value ?? '';
+        label.append(input);
+        return { label,input };
+      }
+      const time = field('Приём до, МСК','time',z.cutoff);
+      const price = field('Доставка, ₽','number',z.price);
+      Object.assign(price.input,{ min:0,max:9999999.99,step:0.01,placeholder:'Согласовать' });
+      const active = field('Рейс включён','checkbox','');
+      active.input.checked = z.active;
+      active.label.className = 'da-toggle';
+      const error = el('p','','da-warn');
+      const apply = action('Применить к рейсу','da-secondary',() => {
+        const selected = boxes.filter(b => b.checked).map(b => +b.value);
+        if (!time.input.value || !time.input.reportValidity()) return time.input.focus();
+        if (!price.input.reportValidity()) return;
+        if (!selected.length && active.input.checked) {
+          error.textContent = 'Укажите дни доставки.';
+          return;
+        }
+        schedule(z.id,{days:selected, active:active.input.checked, price:price.input.value,
+          warehouse:warehouse.value, cutoff:time.input.value});
+        refresh();
+      });
+      const pair = el('div','','dc-pair');
+      pair.append(time.label,price.label);
+      box.append(el('summary','Изменить рейс на карте'),
+        el('p','Изменения затронут весь рейс. Пустая цена означает согласование.','da-note'),
+        warehouse,week,pair,active.label,error,apply);
+      box.ontoggle = () => { if (box.open) $('detail').scrollTop = box.offsetTop - $('detail').offsetTop; };
+      return box;
+    }
+    function detail() {
+      $('detail').hidden = !picked.size;
+      if (!picked.size) return;
+      const hidden = picked.size - visible.filter(d => picked.has(d.id)).length;
+      $('picked').textContent = 'Выбрано · '+picked.size+(hidden ? ' · вне фильтра '+hidden : '');
+      const selection = [...picked].map(id => byId.get(id));
+      $('chosen').replaceChildren(...selection.map(row => {
+        const b = action(short(row)+' ×','',() => toggle(row.id));
+        b.title = row.region+' · '+row.name;
+        b.setAttribute('aria-label','Убрать из выбора '+b.title);
+        return b;
+      }));
+      const links = $('links');
+      links.replaceChildren();
+      if (selection.length === 1) {
+        const row = selection[0];
+        links.append(el('strong',row.name),el('span',row.region+' · '+labels[row.status][0],'da-note'));
+        for (const h of row.hits) {
+          const z = h.zone;
+          const rule = { explicit:'По границе района', polygon:'Внутри контура',
+            partial:'Часть контура', district:'Район в списке', city:'Указан город или посёлок' }[h.reason];
+          const desc = [z.warehouse,days(z.days) || 'Нет дней',h.simulated ? 'Пробный' : !h.live ? 'Выключен' : '',
+            z.cutoff && 'до '+z.cutoff,z.price == null ? 'По согласованию' : z.price+' ₽'].filter(Boolean);
+          links.append(action((z.name || 'Новый маршрут')+' →','da-route-link',() => open(z.id)),
+            el('span',desc.join(' · ')),
+            el('span',[rule,h.label,h.exception && 'Есть исключения'].filter(Boolean).join(' · '),'da-note'),quick(z));
+        }
+      } else {
+        const used = selection.filter(r => r.hits.some(h => h.live)).length;
+        const common = selection[0].hits.filter(h => selection.every(r => r.hits.some(x => x.zone.id === h.zone.id)));
+        for (const {zone:z} of common) links.append(action((z.name || 'Новый маршрут')+' →','da-route-link',() => open(z.id)),
+          el('span',routeLabel(z)),quick(z));
+        if (used) links.append(el('span','С действующим рейсом · '+used+'. Проверьте пересечения.','da-warn'));
+      }
+      note();
+    }
+    function mark(ids) {
+      for (const id of ids) buttons.get(id)?.setAttribute('aria-pressed',String(picked.has(id)));
+      atlas.mark(ids);
+      $('bulk').textContent = visible.length && visible.every(r => picked.has(r.id)) ? 'Снять видимые' : 'Выбрать все';
+      detail();
+    }
+    function toggle(id) {
+      if (!byId.has(id)) return;
+      if (picked.has(id)) picked.delete(id);
+      else {
+        if (!picked.size) {
+          const first = byId.get(id);
+          $('store').value = store.value || first.hits[0]?.zone.warehouse ||
+            (['Санкт-Петербург','Ленинградская область'].includes(first.region) ? 'Санкт-Петербург' :
+              first.region === 'Краснодарский край' ? 'Краснодар' : 'Москва');
+          for (const c of checks) c.checked = +c.value === day;
+        }
+        picked.add(id);
+      }
+      mark([id]);
+    }
+    function list() {
+      const pos = $('list').scrollTop;
+      buttons.clear();
+      $('list').replaceChildren(...visible.map(row => {
+        const b = action('','dc-result',() => {
+          toggle(row.id);
+          if (picked.has(row.id)) fit([row]);
+        });
+        b.setAttribute('aria-pressed',String(picked.has(row.id)));
+        b.setAttribute('aria-label',row.region+' · '+describe(row));
+        b.dataset.id = row.id;
+        const text = el('span','');
+        text.append(el('strong',short(row)), el('small', [region.value ? '' : row.region, labels[row.status][0]].filter(Boolean).join(' · ')));
+        const dot = el('i','','dc-dot dc-'+row.status);
+        b.append(dot,text,el('b',days(row.days) || '—'));
+        buttons.set(row.id,b);
+        return b;
+      }));
+      if (!visible.length) $('list').append(el('p','Ничего не найдено. Измените фильтры.','da-note'));
+      $('list').scrollTop = pos;
+      $('found').textContent = 'Районы · '+visible.length;
+      $('bulk').disabled = !visible.length;
+      $('bulk').textContent = visible.length && visible.every(r => picked.has(r.id)) ? 'Снять видимые' : 'Выбрать все';
+    }
+    function render(recenter = true) {
+      const q = key(search.value);
+      const subset = all.filter(r => (!region.value || region.value === r.region) &&
+        (!q || r.search.includes(q)));
+      if (!day && filter === 'other') filter = 'all';
+      const counts = { all:subset.length };
+      for (const row of subset) counts[row.status] = (counts[row.status] || 0) + 1;
+      for (const [k,b] of Object.entries(legend)) {
+        b.hidden = k === 'other' && !day;
+        b.setAttribute('aria-pressed',String(k === filter));
+        b.lastChild.textContent = String(counts[k] || 0);
+      }
+      visible = subset.filter(r => filter === 'all' || filter === r.status);
+      atlas.render(visible,picked,lines);
+      if (recenter) fit(visible.length ? visible : subset);
+      list();
+      detail();
+    }
+    function evaluate(rows) {
+      all = rows.map(r => {
+        const row = model.view(r,store.value,day);
+        const [,color,stroke] = labels[row.status];
+        return { ...row, color, stroke, search:key([r.name,r.region,...(r.places || []),
+          ...r.hits.map(h => h.label || '')].join(' ')) };
+      });
+      byId = new Map(all.map(d => [d.id,d]));
+      lines = routes.filter(z => z.polygon?.length >= 3 && (!store.value || z.warehouse === store.value) &&
+        (!day || z.days.includes(day))).map(z => z.id === 'mk-ckad' && isTrial() ? {...z,active:true} : z);
+      $('caption').textContent = (isTrial() ? 'Пробный вид с ЦКАД · ' : '') +
+        'Регулярные рейсы · '+ (day ? names[day-1] : 'вся неделя')+' · '+(store.value || 'все склады')+
+        '. Выберите один или несколько районов.';
+    }
+    let snapshot;
+    function refresh(reset = false) {
+      if (!catalog) return;
+      if (reset) {
+        picked.clear();
+        target.value = '';
+        trial.checked = false;
+        $('name').value = '';
+        if ($('board').closest('#da-coverage').hidden) return;
+      }
+      routes = zones();
+      const ring = routes.find(z => z.id === 'mk-ckad');
+      $('try').hidden = !ring || ring.active || !ring.days.length || !(ring.polygon?.length >= 3);
+      if ($('try').hidden) trial.checked = false;
+      const last = target.value;
+      target.replaceChildren(new Option('Выберите маршрут…',''),new Option('+ Новый маршрут','+'),
+        ...routes.filter(z => z.id !== 'mk-ckad').map(z => new Option(routeLabel(z),z.id)));
+      if ([...target.options].some(o => o.value === last)) target.value = last;
+      const computed = model.build(catalog,routes,isTrial());
+      snapshot = computed.rows;
+      const unknown = $('unmatched');
+      unknown.hidden = !computed.unknown.length;
+      unknown.querySelector('summary').textContent = 'Правила вне карты · '+computed.unknown.length;
+      unknown.querySelector('div').replaceChildren(...computed.unknown.map(({zone,rule}) =>
+        action(rule+' · '+zone.name,'da-route-link',() => open(zone.id))));
+      evaluate(snapshot);
+      render(false);
+    }
+    function setup() {
+      legend = {};
+      for (const [k,[label]] of Object.entries(labels)) {
+        const b = action('','dc-filter',() => { filter = k; render(); });
+        if (k !== 'all') b.append(el('i','','dc-dot dc-'+k));
+        b.append(el('span',label),el('b',''));
+        legend[k] = b;
+        $('filters').append(b);
+      }
+      for (const b of $('day').children) b.onclick = () => {
+        day = +b.dataset.day;
+        for (const btn of $('day').children) btn.setAttribute('aria-pressed',String(b === btn));
+        evaluate(snapshot);
+        render(false);
+      };
+      trial.onchange = () => refresh();
+      store.onchange = () => { evaluate(snapshot); render(false); };
+      region.onchange = () => { search.value = ''; render(); };
+      let timer;
+      search.oninput = () => {
+        clearTimeout(timer);
+        timer = setTimeout(() => render(),170);
+      };
+      $('fit').onclick = () => fit(visible);
+      $('clear').onclick = () => {
+        const ids = [...picked];
+        picked.clear();
+        mark(ids);
+      };
+      $('bulk').onclick = () => {
+        const remove = visible.every(row => picked.has(row.id));
+        if (!remove && !picked.size && visible.length) toggle(visible[0].id);
+        for (const row of visible) remove ? picked.delete(row.id) : picked.add(row.id);
+        mark(visible.map(r => r.id));
+      };
+      target.onchange = note;
+      $('assign').onclick = () => {
+        if (!picked.size || !target.value) return;
+        const ids = [...picked];
+        const hidden = ids.length - visible.filter(d => picked.has(d.id)).length;
+        if (hidden && !confirm('Вне фильтра осталось районов — '+hidden+'. Добавить все выбранные районы ('+ids.length+')?')) return;
+        let create;
+        if (isNew()) {
+          const name = $('name').value.trim();
+          if (!name) { $('name').focus(); $('note').textContent = 'Введите название рейса.'; return; }
+          const chosen = checks.filter(c => c.checked).map(c => +c.value);
+          if (!chosen.length) { $('note').textContent = 'Выберите дни доставки.'; return; }
+          create = { name, warehouse:$('store').value, days:chosen };
+        }
+        const zone = routes.find(z => z.id === target.value);
+        if (zone && snapshot.some(d => picked.has(d.id) && d.hits.some(h => h.live && h.zone !== zone)) &&
+          !confirm('Есть районы с другим действующим рейсом. При равном приоритете может потребоваться согласование. Добавить в черновик?')) return;
+        if (!assign(target.value,ids,create)) return;
+        $('detail').scrollTop = 0;
+        $('name').value = '';
+        target.value = '';
+        filter = 'all';
+        refresh();
+      };
+    }
+    async function init() {
+      try {
+        const {regions} = await get('index');
+        const groups = await Promise.all(Object.entries(regions).map(async ([code,label]) => {
+          const items = await get(code);
+          return items.map(d => window.unpackDistrict(d,label));
+        }));
+        const rows = groups.flat().sort((a,b) => collator.compare(short(a),short(b)));
+        catalog = model.indexDistricts(rows,plan);
+        for (const name of Object.values(regions)) region.add(new Option(name,name));
+        labelReady();
+        $('info').textContent = '';
+        $('board').hidden = false;
+        atlas = window.deliveryAtlas($('map'),rows,toggle,describe,msg => { $('info').textContent = msg; });
+        setup();
+        refresh();
+        atlas.start();
+      } catch {
+        $('info').replaceChildren('Не удалось загрузить районы. ',action('Повторить','da-route-link',init));
+      }
+    }
+    init();
+    return { refresh, name:districtName };
+  };
+})();

@@ -445,6 +445,10 @@
   }
 
   window.deliveryMap = {
+    load() {
+      const key = document.getElementById('delivery-yandex-map')?.dataset.key?.trim();
+      return key ? getMaps(key) : Promise.reject(new Error('key'));
+    },
     mount: (element, options) => create(element, options, true),
     preview: (element, options) => create(element, options, false),
   };

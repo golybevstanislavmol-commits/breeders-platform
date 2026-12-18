@@ -19,7 +19,7 @@
   });
   const weekdays = ['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Вс'];
   let zones = [], current, dirty = false, saving = false, generation = 0;
-  let checking, closePreview;
+  let checking, closePreview, coverage;
   function element(tag, text, cls = '') {
     const node = document.createElement(tag);
     node.textContent = text;
@@ -53,10 +53,9 @@
       target.hidden = target.id !== 'da-' + id;
       tab.setAttribute('aria-pressed', String(!target.hidden));
     }
+    if (id === 'coverage') coverage?.refresh();
   }
-  tabs[0].onclick = () => showTab('check');
-  tabs[1].onclick = () => showTab('zones');
-  tabs[2].onclick = () => showTab('summary');
+  for (const tab of tabs) tab.onclick = () => showTab(tab.getAttribute('aria-controls').slice(3));
 
   function clearResult() {
     checking?.abort();
@@ -166,6 +165,22 @@
     find('[data-ckad]').hidden = z.id !== 'mk-ckad';
     field('include').disabled = z.id === 'mk-ckad';
     if (z.id === 'mk-ckad') field('include').placeholder = 'Только по границе на карте';
+    function renderDistricts() {
+      const host = find('[data-assigned]');
+      host.hidden = !z.districts?.length;
+      host.querySelector('.da-chips').replaceChildren(...(z.districts || []).map(id => {
+        const name = coverage?.name(id) || 'Район №' + id;
+        const btn = element('button', name + ' ×');
+        btn.setAttribute('aria-label', 'Убрать из маршрута ' + name);
+        btn.onclick = () => {
+          entry.data.districts = entry.data.districts.filter(k => k !== id);
+          renderDistricts();
+          changed();
+        };
+        return btn;
+      }));
+    }
+    renderDistricts();
     const closed = calendar(find('[data-calendar="closed"]'), z.closed);
     const extra = calendar(find('[data-calendar="extra"]'), z.extra);
     const coords = find('.da-coords textarea');
@@ -228,14 +243,14 @@
     });
 
     const days = () => week.filter(box => box.checked).map(box => +box.value);
-    const summary = () => ({ name: field('name').value.trim(), warehouse: field('warehouse').value,
+    const summary = () => ({ ...(z.districts?.length ? { districts:[...z.districts] } : {}), name: field('name').value.trim(), warehouse: field('warehouse').value,
       priority: +field('priority').value, days: days(), active: field('active').checked });
     const rules = key => field(key).value.split('\n').map(s => s.trim()).filter(Boolean);
     // Сводка доступна даже во время рисования контура или заполнения полей.
     // Не вызываем read(), который сообщает об ошибках и переводит фокус.
     function inspect() {
       const price = field('price');
-      return { id: z.id, ...summary(), include: rules('include'), exclude: rules('exclude'),
+      return { id: z.id, ...summary(), cutoff:field('cutoff').value, include: rules('include'), exclude: rules('exclude'),
         polygon: polygon(coords), pending: !!mapHost.querySelector('[data-dm-pending]'),
         price: !price.validity.valid ? NaN : price.value === '' ? null : price.valueAsNumber };
     }
@@ -265,7 +280,7 @@
       if (result.active) {
         if (!result.days.length) invalid(week[0], 'Выберите дни доставки.');
         if (z.id === 'mk-ckad' && !points.length) invalid(coords, 'Для ЦКАД нужна граница зоны.');
-        if (!points.length && !rules('include').length) invalid(field('include'), 'Укажите адреса или границу зоны.');
+        if (!points.length && !rules('include').length && !z.districts?.length) invalid(field('include'), 'Укажите адреса или границу зоны.');
       }
       const number = k => field(k).value === '' ? null : field(k).valueAsNumber;
       return { id: z.id, ...result, polygon: points, include: rules('include'), exclude: rules('exclude'),
@@ -286,7 +301,7 @@
         createZone({ ...copy, active: false, name: ('Копия · ' + copy.name).slice(0, 120) });
       } catch (error) { message(error.message, true); }
     };
-    return { panel, read, summary, inspect, field, remove() { closeMap(); panel.remove(); } };
+    return { panel, read, summary, inspect, field, renderDistricts, remove() { closeMap(); panel.remove(); } };
   }
 
   function routeButton(row, label) {
@@ -302,7 +317,7 @@
   function showSummary() {
     const rows = zones.map(item => {
       const z = item.editor ? item.editor.inspect() : item.data;
-      const noZone = !z.include.length && !(z.polygon?.length >= 3);
+      const noZone = !z.districts?.length && !z.include.length && !(z.polygon?.length >= 3);
       const issues = [];
       if (!z.name) issues.push('Без названия');
       if (!z.days.length) issues.push('Нет дней');
@@ -425,7 +440,7 @@
       .filter(row => {
         if (!term) return true;
         const rules = row.item.editor?.field('include').value ?? row.item.data.include.join('\n');
-        return searchKey([row.name, row.warehouse, rules].join('\n')).includes(term);
+        return searchKey([row.name, row.warehouse, rules, ...(row.districts || []).map(id => coverage?.name(id))].join('\n')).includes(term);
       });
     if (!rows.some(row => row.item === current)) current = rows[0]?.item;
     $('count').textContent = rows.length;
@@ -456,18 +471,19 @@
   filter.onchange = refresh;
   search.oninput = refresh;
   $('add-ckad').onclick = () => createZone(ckad, ckad.id);
-  function createZone(data, originalId) {
+  function createZone(data, originalId, stay = false) {
     if (zones.length >= 100) return message('Доступно до 100 маршрутов.', true);
     if (originalId && zones.some(item => item.data.id === originalId)) return;
     const id = originalId || 'zone-' + Array.from(crypto.getRandomValues(new Uint8Array(10)), n => n.toString(16).padStart(2, '0')).join('');
     current = { data: { ...data, id } };
     zones.unshift(current);
     changed();
-    showTab('zones');
+    if (!stay) showTab('zones');
     search.value = '';
     if (filter.value) filter.value = data.warehouse;
     refresh();
     $('list').scrollTop = 0;
+    if (stay) return true;
     current.editor.field('name').focus();
     $('zone').scrollIntoView({ block: 'start' });
   }
@@ -479,11 +495,12 @@
     for (const zone of zones) zone.editor?.remove();
     const id = current?.data.id;
     enabled.checked = state.config.enabled;
-    zones = state.config.zones.map(data => ({ data }));
+    zones = state.config.zones.map(data => ({ data:{ ...data } }));
     current = zones.find(item => item.data.id === id);
     dirty = false;
     refresh();
     updateTrial();
+    coverage?.refresh(true);
     if (!$('summary').hidden) showSummary();
   }
   const draft = () => ({
@@ -719,4 +736,43 @@
   for (const button of root.querySelectorAll('[data-example]')) button.onclick = () => choose(button.dataset.example);
   goods.value = 0;
   hydrate();
+  coverage = window.deliveryCoverage({
+    plan:state.regionalPlan,
+    zones:() => zones.map(item => item.editor?.inspect() || item.data),
+    labelReady:() => zones.forEach(item => item.editor?.renderDistricts()),
+    open(id) {
+      const item = zones.find(item => item.data.id === id);
+      if (item) {
+        focusZone(item);
+        item.editor.field('name').focus();
+      }
+    },
+    schedule(id, changes) {
+      const item = zones.find(item => item.data.id === id);
+      if (!item || saving) return;
+      if (!item.editor) item.editor = createEditor(item);
+      const { field, panel } = item.editor;
+      field('warehouse').value = changes.warehouse;
+      field('active').checked = changes.active;
+      field('cutoff').value = changes.cutoff;
+      field('price').value = changes.price;
+      for (const box of panel.querySelectorAll('[name=days]')) box.checked = changes.days.includes(+box.value);
+      changed();
+      refresh();
+    },
+    assign(id, ids, create) {
+      if (saving) return false;
+      if (create) return createZone({
+        ...create, active:false, cutoff:'14:00', priority:10, districts:ids,
+        include:[], exclude:[], polygon:[], closed:[], extra:[], min:0, price:null, freeFrom:null,
+      }, null, true);
+      const item = zones.find(item => item.data.id === id);
+      if (!item || id === ckad.id) return false;
+      item.data.districts = [...new Set([...(item.data.districts || []), ...ids])];
+      item.editor?.renderDistricts();
+      changed();
+      refresh();
+      return true;
+    },
+  });
 })();

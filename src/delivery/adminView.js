@@ -178,7 +178,7 @@ function adminView({ config, revision, token, status, mapKey = '' }) {
       </div>
     </div>
   </section>
-  <script defer id="delivery-yandex-map" data-key="${mapKey}" src="/deliveryMap.js?v=2"></script>
+  <script defer id="delivery-yandex-map" data-key="${mapKey}" src="/deliveryMap.js?v=3"></script>
   <script defer src="/deliveryAdmin.js?v=2"></script>`;
 }
 

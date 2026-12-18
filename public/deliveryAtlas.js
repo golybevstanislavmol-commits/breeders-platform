@@ -18,7 +18,7 @@
 
   window.deliveryAtlas = function (host, rows, choose, describe, warn) {
     let fitRows = rows, data, selected, active = new Map(), outlines = [];
-    let api, map, objects, fallback, timer, observer;
+    let api, map, objects, fallback, timer, observer, pendingDraw;
     const hint = document.getElementById('dc-hover');
     let parts = [];
     function hover(id) {
@@ -50,6 +50,7 @@
     const project = ([lon,lat]) => [Math.round(lon*10000), Math.round(-lat*17000)];
     function scheme(error) {
       clearTimeout(timer);
+      clearTimeout(pendingDraw);
       observer?.disconnect();
       map?.destroy();
       map = objects = null;
@@ -80,6 +81,14 @@
         svg.append(path);
       }
     }
+    function drawFeatures() {
+      pendingDraw = null;
+      const features = parts.map(part => ({
+        type:'Feature', id:part.id, properties:{},
+        geometry:{ type:'Polygon',coordinates:part.poly }, options:style(part.key),
+      }));
+      if (features.length) objects.add({type:'FeatureCollection', features});
+    }
     function draw() {
       hover(null);
       if (fallback) {
@@ -95,14 +104,11 @@
         }
       }
       if (!objects) return;
-      const features = [];
-      for (const part of parts) {
-        if (!active.has(part.key)) continue;
-        features.push({ type:'Feature', id:part.id, properties:{},
-          geometry:{ type:'Polygon',coordinates:part.poly }, options:style(part.key) });
-      }
+      // При быстрой смене фильтров Яндекс ещё убирает предыдущие полигоны
+      // во время смены масштаба. Добавляем только последний набор после паузы.
+      clearTimeout(pendingDraw);
       objects.removeAll();
-      objects.add({type:'FeatureCollection', features});
+      pendingDraw = setTimeout(drawFeatures, 100);
       for (const line of outlines) map.geoObjects.remove(line);
       outlines = [];
       for (const zone of data.lines) {
@@ -159,6 +165,7 @@
       },
       mark(ids) {
         if (!objects) return draw();
+        if (pendingDraw) return;
         for (const part of parts) {
           if (ids.includes(part.key) && active.has(part.key)) objects.objects.setObjectOptions(part.id,style(part.key));
         }

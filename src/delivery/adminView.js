@@ -95,7 +95,7 @@ function zoneTemplate() {
 function coverage() {
   return html`<section id="da-coverage" class="dc">
     <div class="dc-top">
-      <select id="dc-region" aria-label="Регион"><option value="">Все регионы</option></select>
+      <select id="dc-region" aria-label="Округ или регион"><option value="">Все регионы</option></select>
       <select id="dc-warehouse" aria-label="Склад покрытия"><option value="">Все склады</option>${options()}</select>
       <div id="dc-day" role="group" aria-label="День рейса">
         ${['Вся неделя', ...days].map((day,i) => html`<button type="button" aria-pressed="${i===0?'true':'false'}" data-day="${i}">${day}</button>`)}
@@ -147,6 +147,7 @@ function coverage() {
       <span id="dc-caption"></span>
       <details>
         <summary>Как считаем покрытие</summary>
+        <p>Выберите округ целиком или отдельный регион. Склад показывает свои районы и назначенные ему рейсы в соседних регионах. Для нового рейса склад подставляется автоматически, его можно сменить. До настройки рейса у района нет дней доставки.</p>
         <p>МКАД и ЦКАД задают две самостоятельные зоны. По умолчанию обе обслуживаются каждый день, заказы на завтра принимаются до 14:00 МСК. В счётчики районов входят только территории вне колец. Если дорога делит район, для назначения доступна только внешняя часть.</p>
         <p>Показана типовая неделя черновика без разовых дат. Учитываем районы, контуры и совпадения названий. Отдельный город, исключения или пересечение с частью района дают частичное покрытие. Выключенные рейсы не учитываются в днях доставки.</p>
         <p>Назначенный район действует по координатам дома. Для спорных адресов, пересечений рейсов и границ используйте проверку адреса. Кнопка «Примерить ЦКАД» меняет только вид карты.</p>
@@ -164,7 +165,7 @@ function adminView({ config, revision, token, status, mapKey = '' }) {
     if (JSON.stringify(current?.polygon) === JSON.stringify(preset.polygon)) delete preset.polygon;
   }
   return html`<link rel="stylesheet" href="/deliveryAdmin.css?v=4">
-  <link rel="stylesheet" href="/deliveryCoverage.css?v=2">
+  <link rel="stylesheet" href="/deliveryCoverage.css?v=3">
   <link rel="stylesheet" href="/deliveryMap.css?v=2">
   <section id="delivery-admin" data-state="${JSON.stringify({ config, revision, status, ckad, mkad, ckadFile, mkadFile, regionalPlan: regionalPlan() })}" data-token="${token}">
     <noscript>Для проверки адресов и настройки маршрутов включите JavaScript.</noscript>
@@ -298,13 +299,13 @@ function adminView({ config, revision, token, status, mapKey = '' }) {
   </section>
   <script defer id="delivery-yandex-map" data-key="${mapKey}" src="/deliveryMap.js?v=5"></script>
   <script defer src="/deliveryNames.js?v=1"></script>
-  <script defer src="/deliveryDistricts.js?v=1"></script>
+  <script defer src="/deliveryDistricts.js?v=2"></script>
   <script defer src="/deliveryOverlap.js?v=1"></script>
   <script defer src="/vendor/polygon-clipping.umd.min.js?v=0.15.7"></script>
   <script defer src="/deliveryRings.js?v=1"></script>
-  <script defer src="/deliveryCoverageModel.js?v=2"></script>
-  <script defer src="/deliveryAtlas.js?v=2"></script>
-  <script defer src="/deliveryCoverage.js?v=2"></script>
+  <script defer src="/deliveryCoverageModel.js?v=3"></script>
+  <script defer src="/deliveryAtlas.js?v=3"></script>
+  <script defer src="/deliveryCoverage.js?v=3"></script>
   <script defer src="/deliveryAdmin.js?v=5"></script>`;
 }
 

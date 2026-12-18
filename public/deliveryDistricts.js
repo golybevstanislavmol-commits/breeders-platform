@@ -33,6 +33,11 @@
     const polygons = rings.map(p => p.map(r => decode(r, box)));
     return { ...row, region, box, polygons };
   }
+  // Склад планирования есть и у районов, для которых ещё не создано рейсов.
+  unpack.territories = ({ regions, groups }) =>
+    Object.entries(groups).flatMap(([group, { warehouse, codes }]) =>
+      codes.map(code => ({ code, region:regions[code], group, warehouse })));
+
   if (typeof module !== 'undefined') module.exports = unpack;
   else window.unpackDistrict = unpack;
 })();

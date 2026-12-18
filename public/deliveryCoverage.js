@@ -32,7 +32,7 @@
     return node;
   }
   async function get(name) {
-    const res = await fetch('/districts/'+name+'.json?v=1', {credentials:'omit'});
+    const res = await fetch('/districts/'+name+'.json?v=2', {credentials:'omit'});
     if (!res.ok) throw new Error('districts');
     return res.json();
   }
@@ -46,8 +46,14 @@
     const isNew = () => target.value === '+';
     const isTrial = () => !$('try').hidden && trial.checked;
     const districtName = id => catalog?.byId.get(id)?.name;
-    function fit(rows) {
-      atlas.fit(rows.length ? rows : [...catalog.byId.values()]);
+    // У арктических островов широта до 82°. При общем обзоре они сжимают
+    // основную часть карты. «Показать все» и поиск сохраняют полные границы.
+    function overview(rows) {
+      return rows.length > 50 ? rows.filter(r => r.box[3] < 71) : rows;
+    }
+    function fit(rows, full = false) {
+      const list = rows.length ? rows : [...catalog.byId.values()];
+      atlas.fit(full ? list : overview(list));
     }
     function routeLabel(z) {
       const flags = [z.warehouse,days(z.days) || 'Нет дней',!z.active && 'Выключен'].filter(Boolean);
@@ -126,6 +132,7 @@
       if (selection.length === 1) {
         const row = selection[0];
         links.append(el('strong',row.name),el('span',row.region+(row.ring ? '' : ' · '+labels[row.status][0]),'da-note'));
+        if (!row.ring && !row.hits.length) links.append(el('span','Склад · '+row.warehouse));
         if (row.clipped) links.append(el('span','Настройки района действуют только за ЦКАД.','da-note'));
         for (const h of row.hits) {
           const z = h.zone;
@@ -140,6 +147,9 @@
       } else {
         const used = selection.filter(r => r.hits.some(h => h.live)).length;
         const common = selection[0].hits.filter(h => selection.every(r => r.hits.some(x => x.zone.id === h.zone.id)));
+        const stores = new Set(selection.map(r => r.warehouse));
+        if (stores.size > 1) links.append(el('span','Выбраны районы разных складов. Проверьте склад рейса.','da-warn'));
+        else if (!common.length) links.append(el('span','Склад · '+selection[0].warehouse));
         for (const {zone:z} of common) links.append(action((z.name || 'Новый маршрут')+' →','da-route-link',() => open(z.id)),
           el('span',routeLabel(z)),quick(z));
         if (used) links.append(el('span','С действующим рейсом · '+used+'. Проверьте пересечения.','da-warn'));
@@ -165,9 +175,7 @@
       else {
         if (!picked.size) {
           const first = byId.get(id);
-          $('store').value = store.value || first.hits[0]?.zone.warehouse ||
-            (['Санкт-Петербург','Ленинградская область'].includes(first.region) ? 'Санкт-Петербург' :
-              first.region === 'Краснодарский край' ? 'Краснодар' : 'Москва');
+          $('store').value = store.value || first.hits[0]?.zone.warehouse || first.warehouse;
           for (const c of checks) c.checked = +c.value === day;
         }
         picked.add(id);
@@ -187,7 +195,8 @@
         b.setAttribute('aria-label',row.region+' · '+describe(row));
         b.dataset.id = row.id;
         const text = el('span','');
-        text.append(el('strong',short(row)), el('small', [region.value ? '' : row.region, row.clipped && 'За ЦКАД', labels[row.status][0]].filter(Boolean).join(' · ')));
+        text.append(el('strong',short(row)), el('small', [region.value === row.region ? '' : row.region,
+          row.clipped && 'За ЦКАД', labels[row.status][0]].filter(Boolean).join(' · ')));
         const dot = el('i','','dc-dot dc-'+row.status);
         b.append(dot,text,el('b',days(row.days) || '—'));
         buttons.set(row.id,b);
@@ -201,8 +210,7 @@
     }
     function render(recenter = true) {
       const q = key(search.value);
-      const subset = all.filter(r => (!region.value || region.value === r.region) &&
-        (!q || r.search.includes(q)));
+      const subset = all.filter(r => model.inScope(r,region.value,store.value) && (!q || r.search.includes(q)));
       if (!day && filter === 'other') filter = 'all';
       const counts = { all:subset.length };
       for (const row of subset) counts[row.status] = (counts[row.status] || 0) + 1;
@@ -212,11 +220,11 @@
         b.lastChild.textContent = String(counts[k] || 0);
       }
       visible = subset.filter(r => filter === 'all' || filter === r.status);
-      const local = !region.value || region.value === 'Москва' || region.value === 'Московская область';
+      const local = !region.value || region.value === 'ЦФО' || region.value === 'Москва' || region.value === 'Московская область';
       const nearby = rings.filter(r => local && r.hits.length && (!q || r.search.includes(q)) &&
         (filter === 'all' || filter === r.status));
       shown = [...visible, ...nearby];
-      $('rings').replaceChildren(...rings.map(row => {
+      $('rings').replaceChildren(...rings.filter(r => local && r.hits.length).map(row => {
         const label = row.status === 'full' ? days(row.days) : labels[row.status][0];
         const b = action('', 'dc-ring', () => {
           store.value = '';
@@ -230,7 +238,7 @@
         });
         b.dataset.ring = row.id;
         b.setAttribute('aria-pressed',String(picked.has(row.id)));
-        b.append(el('i','','dc-dot'), el('strong',row.name), el('span',row.hits.length ? label : 'Другой склад'));
+        b.append(el('i','','dc-dot'), el('strong',row.name), el('span',label));
         buttons.set(row.id,b);
         return b;
       }));
@@ -313,14 +321,23 @@
         render(false);
       };
       trial.onchange = () => refresh();
-      store.onchange = () => { evaluate(snapshot); render(false); };
-      region.onchange = () => { search.value = ''; render(); };
+      const compatible = () => snapshot.some(r => !r.ring && model.inScope(r,region.value,store.value));
+      store.onchange = () => {
+        if (!compatible()) region.value = '';
+        evaluate(snapshot);
+        render();
+      };
+      region.onchange = () => {
+        if (!compatible()) { store.value = ''; evaluate(snapshot); }
+        search.value = '';
+        render();
+      };
       let timer;
       search.oninput = () => {
         clearTimeout(timer);
         timer = setTimeout(() => render(),170);
       };
-      $('fit').onclick = () => fit(shown);
+      $('fit').onclick = () => fit(shown,true);
       $('clear').onclick = () => {
         const ids = [...picked];
         picked.clear();
@@ -360,18 +377,22 @@
     }
     async function init() {
       try {
-        const {regions} = await get('index');
-        const groups = await Promise.all(Object.entries(regions).map(async ([code,label]) => {
+        const directory = await get('index');
+        const areas = window.unpackDistrict.territories(directory);
+        const batches = await Promise.all(areas.map(async ({code,region,group,warehouse}) => {
           const items = await get(code);
-          return items.map(d => window.unpackDistrict(d,label));
+          return items.map(d => ({ ...window.unpackDistrict(d,region),group,warehouse }));
         }));
-        const rows = groups.flat().sort((a,b) => collator.compare(short(a),short(b)));
+        const rows = batches.flat().sort((a,b) => collator.compare(short(a),short(b)));
         catalog = model.indexDistricts(rows,plan);
-        for (const name of Object.values(regions)) region.add(new Option(name,name));
+        for (const [group,{codes,warehouse}] of Object.entries(directory.groups)) {
+          if (codes.length > 1) region.add(new Option(group+' · '+warehouse,group));
+        }
+        for (const name of Object.values(directory.regions).sort(collator.compare)) region.add(new Option(name,name));
         labelReady();
         $('info').textContent = '';
         $('board').hidden = false;
-        atlas = window.deliveryAtlas($('map'),rows,toggle,describe,msg => { $('info').textContent = msg; });
+        atlas = window.deliveryAtlas($('map'),overview(rows),toggle,describe,msg => { $('info').textContent = msg; });
         setup();
         refresh();
         atlas.start();

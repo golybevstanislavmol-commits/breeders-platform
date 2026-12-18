@@ -19,7 +19,23 @@ regions = {
     'KOS': 'Костромская область', 'KRS': 'Курская область', 'NIZ': 'Нижегородская область',
     'ORL': 'Орловская область', 'RYA': 'Рязанская область', 'SMO': 'Смоленская область',
     'TVE': 'Тверская область', 'TUL': 'Тульская область', 'YAR': 'Ярославская область',
+    'BEL': 'Белгородская область', 'VOR': 'Воронежская область', 'LIP': 'Липецкая область',
+    'TAM': 'Тамбовская область', 'ARK': 'Архангельская область', 'VLG': 'Вологодская область',
+    'KGD': 'Калининградская область', 'KR': 'Республика Карелия', 'KO': 'Республика Коми',
+    'MUR': 'Мурманская область', 'NEN': 'Ненецкий автономный округ',
+    'NGR': 'Новгородская область', 'PSK': 'Псковская область', 'AD': 'Республика Адыгея',
+    'AST': 'Астраханская область', 'VGG': 'Волгоградская область', 'KL': 'Республика Калмыкия',
+    'ROS': 'Ростовская область', 'CRM': 'Крым', 'SEV': 'Севастополь',
 }
+
+# A warehouse is the default for planning, never an active route or shipping promise.
+groups = {
+    'ЦФО': dict(warehouse='Москва', codes='MOW MOS BEL BRY VLA VOR IVA KLU KOS KRS LIP ORL RYA SMO TAM TVE TUL YAR'.split()),
+    'СЗФО': dict(warehouse='Санкт-Петербург', codes='SPE LEN ARK VLG KGD KR KO MUR NEN NGR PSK'.split()),
+    'ЮФО': dict(warehouse='Краснодар', codes='KDA AD AST VGG KL CRM ROS SEV'.split()),
+    'ПФО': dict(warehouse='Москва', codes=['NIZ']),
+}
+assert sorted(code for group in groups.values() for code in group['codes']) == sorted(regions)
 
 def encode(ring):
     chunks = []
@@ -75,4 +91,4 @@ for feature, original, geo in zip(features, shapes, rounded):
 for code, indices in batches.items():
     write(code, [features[i] for i in indices])
     print(code, len(indices), sum(sh.get_num_coordinates(rounded[i]) for i in indices))
-write('index', dict(source='© OpenStreetMap contributors · ODbL 1.0', regions=regions))
+write('index', dict(source='© OpenStreetMap contributors · ODbL 1.0', regions=regions, groups=groups))

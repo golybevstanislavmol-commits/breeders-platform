@@ -79,6 +79,9 @@
   .dc-dot { width:9px; height:9px; }
   #da-coverage { gap:8px; }
 }
+@media (max-width:480px) {
+  #delivery-admin #dc-region { flex-basis:100%; }
+}
 .dc-quick { margin:4px 0; font-size:13px; }
 .dc-quick > * + * { margin-top:8px; }
 .dc-pair { display:grid; grid-template-columns:1fr 1fr; gap:8px; }

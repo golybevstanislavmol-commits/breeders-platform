@@ -26,12 +26,13 @@ test('Оформление на изолированной базе PostgreSQL',
   const product = await one('SELECT id FROM products WHERE active AND in_stock ORDER BY id LIMIT 1');
   await db.query('UPDATE products SET price=1000, stock=10 WHERE id=$1', [product.id]);
   const add = () => buyer('/app/cart', { product_id: product.id, qty: 1 });
+  const keyOf = page => page.html.match(/name="checkout_key" value="([^"]+)"/)[1];
   async function key() {
     const page = await buyer('/app/checkout');
     assert.equal(page.status, 200);
-    return page.html.match(/name="checkout_key" value="([^"]+)"/)[1];
+    return keyOf(page);
   }
-  const form = { method: 'courier', city: 'Москва', street: 'Тестовая 1' };
+  const form = { method: 'courier', payment: 'card', city: 'Москва', street: 'Тестовая 1' };
   const submit = params => buyer('/app/order', { ...form, ...params });
   const adjust = amount => manager('/admin/users/' + id + '/points', { amount, comment: 'Тест' });
   const balance = async () => (await one('SELECT sum(amount)::int AS n FROM points WHERE user_id=' + id)).n;
@@ -251,7 +252,10 @@ test('Оформление на изолированной базе PostgreSQL',
     await add();
     assert.equal((await submit({ checkout_key: first })).location, '/app/orders/1?new=1');
     assert.equal((await one('SELECT qty FROM cart_items')).qty, 1);
-    for (let i = 0; i < 2; i++) await manager('/admin/orders/1', { status: 'cancelled' });
+    const token = (await manager('/admin/orders')).html.match(/name="token" value="([^"]+)"/)[1];
+    const cancel = () => manager('/admin/orders/1', { token, from: 'new', status: 'cancelled', note: 'Отказ покупателя' });
+    assert.equal((await cancel()).status, 303);
+    assert.equal((await cancel()).status, 409);
     assert.equal(await balance(), 800);
   });
   await t.test('Отрицательный баланс и две вкладки с разными ключами', async () => {
@@ -265,25 +269,40 @@ test('Оформление на изолированной базе PostgreSQL',
   });
   await t.test('Старая форма, исправление адреса и начисление при доставке', async () => {
     await add();
-    assert.equal((await submit({ street: '' })).status, 200);
-    assert.equal((await submit({ use_points: 1, points: 100 })).location, '/app/orders/3?new=1');
+    const updated = await submit({});
+    assert.match(updated.html, /Подтвердите заказ ещё раз/);
+    const corrected = await submit({ checkout_key: keyOf(updated), street: '' });
+    assert.match(corrected.html, /Укажите улицу и дом/);
+    assert.equal((await submit({ checkout_key: keyOf(corrected), use_points: 1, points: 100 })).location, '/app/orders/3?new=1');
     assert.equal((await one('SELECT points_used FROM orders WHERE id=3')).points_used, 0);
-    for (let i = 0; i < 2; i++) await manager('/admin/orders/3', { status: 'delivered' });
+    const token = (await manager('/admin/orders')).html.match(/name="token" value="([^"]+)"/)[1];
+    assert.equal((await manager('/admin/orders/3', { token, from: 'new', status: 'confirmed' })).status, 303);
+    assert.equal((await manager('/admin/desk/3/status', { token, from: 'confirmed', status: 'shipped', fee: '0' })).status, 303);
+    const deliver = () => manager('/admin/orders/3', { token, from: 'shipped', status: 'delivered' });
+    assert.equal((await deliver()).status, 303);
+    assert.equal((await deliver()).status, 409);
     assert.equal(await balance(), -50);
   });
 
-  await t.test('Изменение остатка и сохранение неотмеченного товара', async () => {
+  await t.test('Нулевой остаток не меняет заказ. Сохраняются количество, повтор заказа и неотмеченный товар', async () => {
     const second = await one('SELECT id FROM products WHERE active AND in_stock ORDER BY id OFFSET 1 LIMIT 1');
     await buyer('/app/cart', { product_id: second.id, qty: 1 });
     await buyer('/app/cart/select', { product_id: second.id, on: 0 });
     await buyer('/app/cart', { product_id: product.id, qty: 3 });
     const checkout_key = await key();
-    await db.query('UPDATE products SET stock=1 WHERE id=$1', [product.id]);
-    assert.equal((await submit({ checkout_key })).location, '/app/cart');
-    assert.equal((await one('SELECT qty FROM cart_items WHERE selected')).qty, 1);
-    assert.equal((await submit({ checkout_key: await key() })).location, '/app/orders/4?new=1');
+    await db.query("UPDATE products SET stock=0,in_stock=false,store_stock='{}' WHERE id=$1", [product.id]);
+    assert.equal((await submit({ checkout_key })).location, '/app/orders/4?new=1');
+    const order = await one('SELECT items,total FROM orders WHERE id=4');
+    assert.equal(order.items[0].qty, 3);
+    assert.equal(order.total,3000);
     assert.deepEqual((await db.query('SELECT product_id, selected FROM cart_items')).rows,
       [{ product_id: second.id, selected: false }]);
+    await buyer('/app/orders/4/repeat', {});
+    assert.equal((await one('SELECT qty FROM cart_items WHERE selected')).qty, 3);
+    await buyer('/app/cart', { product_id: product.id, set: 1, qty: 6 });
+    assert.equal((await one('SELECT qty FROM cart_items WHERE selected')).qty, 6);
+    assert.ok(await key());
+    await buyer('/app/cart/remove', {});
   });
   await t.test('Изоляция двух менеджеров, передача контакта и отзыв роли',async()=>{
     const first=session(),second=session(),root='/manager';
@@ -326,5 +345,64 @@ test('Оформление на изолированной базе PostgreSQL',
     assert.equal((await role(ids[1],'breeder')).status,303);
     assert.equal((await second(root)).status,403);
     assert.equal((await one("SELECT is_admin FROM users WHERE id=(SELECT manager FROM analytics_actions WHERE subject='"+key+"' ORDER BY id DESC LIMIT 1)")).is_admin,true);
+  });
+
+  await t.test('Изменение условий требует повторного подтверждения, не затрагивая корзину и баллы', async () => {
+    const uid = (await one("SELECT id FROM users WHERE phone='+70000000002'")).id;
+    await db.query("INSERT INTO points(user_id,reason,amount) VALUES($1,'manual',100)", [uid]);
+    const products = (await db.query(`INSERT INTO products(brand,name,price,stock)
+      VALUES ('А','Корм',100.10,10),('Б','Корм',200.20,10) RETURNING id`)).rows;
+    for (const p of products) await other('/app/cart', { product_id: p.id, qty: 1 });
+    const config = { pickup: true, pickup_points: ['Север', 'Юг'], courier_price: 150, slots: ['10–12'] };
+    const set = fields => db.query(`INSERT INTO settings (key,value) VALUES ('checkout',$1)
+      ON CONFLICT(key) DO UPDATE SET value=excluded.value`, [JSON.stringify({ ...config, ...fields })]);
+    const post = (checkout_key, values = {}) => other('/app/order', {
+      ...form, expected_goods: 30030, use_points: 1, points: 50, comment: 'Позвонить заранее', checkout_key, ...values
+    });
+    const open = async () => keyOf(await other('/app/checkout'));
+    const count = async () => (await db.query('SELECT count(*)::int AS n FROM orders WHERE user_id=$1', [uid])).rows[0].n;
+    const pickup = { method: 'pickup', point: '0' };
+    for (const [changes, selected] of [
+      [{ courier_price: 250 }, {}], [{ free_from: 250 }, {}], [{ payments: ['cash'] }, {}],
+      [{ slots: ['12–14'] }, { slot: '10–12' }], [{ courier: false }, {}],
+      [{ pickup: false }, pickup], [{ pickup_points: ['Юг', 'Север'] }, pickup],
+    ]) {
+      await set({});
+      const old = await open();
+      await set(changes);
+      const refreshed = await post(old, selected);
+      assert.match(refreshed.html, /Подтвердите заказ ещё раз/);
+      assert.match(refreshed.html, /Позвонить заранее/);
+      assert.notEqual(keyOf(refreshed), old);
+      assert.doesNotMatch(refreshed.html, /name="point" value="0" checked/);
+      assert.equal(await count(), 0);
+    }
+
+    await set({});
+    const old = await open();
+    assert.match((await post(old.split('.')[0])).html, /Подтвердите заказ ещё раз/);
+    assert.match((await post(old, { date: '2000-01-01' })).html, /Дата доставки недоступна/);
+    assert.match((await post(old, { slot: 'ночь' })).html, /Интервал доставки недоступен/);
+    assert.match((await post(old, { method: 'post' })).html, /Выберите доступный способ получения/);
+    assert.match((await post(old, { payment: 'unknown' })).html, /Выберите доступный способ оплаты/);
+    assert.match((await post(old, { ...pickup, point: '0x' })).html, /Выберите пункт самовывоза/);
+    // Цена каждой позиции изменилась, но сумма осталась прежней.
+    await db.query('UPDATE products SET price=300.30-price WHERE id=ANY($1::int[])', [products.map(p => p.id)]);
+    assert.equal((await post(old)).location, '/app/cart');
+    assert.equal(await count(), 0);
+    assert.equal((await db.query('SELECT qty FROM cart_items WHERE user_id=$1', [uid])).rowCount, 2);
+    assert.equal((await db.query('SELECT amount FROM points WHERE user_id=$1', [uid])).rowCount, 1);
+    assert.equal((await db.query('SELECT id FROM user_addresses WHERE user_id=$1', [uid])).rowCount, 0);
+    const current = await open();
+    await set({ courier_price: 175 });
+    const confirmedKey = keyOf(await post(current));
+    const a = await post(confirmedKey);
+    assert.match(a.location, /^\/app\/orders\/\d+\?new=1$/);
+    await set({ courier_price: 400 });
+    assert.equal((await post(confirmedKey)).location, a.location);
+    assert.equal(await count(), 1);
+    const saved = (await db.query('SELECT details, points_used FROM orders WHERE user_id=$1', [uid])).rows[0];
+    assert.equal(saved.details.delivery_price, 175);
+    assert.equal(saved.points_used, 50);
   });
 });

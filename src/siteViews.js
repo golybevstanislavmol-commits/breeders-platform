@@ -56,7 +56,7 @@ function cabinetShell({ site, kennels = [], path, newCount, dueCount, body }) {
         <a href="/app/site/new" class="btn small ghost">+ Ещё питомник</a>
       </div>
       <p class="sub">${site.published ? html`<span class="badge b-confirmed">Опубликован</span>` : html`<span class="badge b-pending">Черновик</span>`}
-        <a href="${site.url}" target="_blank" rel="noopener">${site.published ? 'Открыть сайт' : 'Посмотреть, как выглядит'} ↗</a></p></div>
+        <a href="${site.published ? site.url : '/k/' + site.slug + '?preview=1'}" target="_blank" rel="noopener">${site.published ? 'Открыть сайт' : 'Посмотреть, как выглядит'} ↗</a></p></div>
   </div>
   <div class="tabs">${TABS.map(([href, label]) => html`<a href="${href}" class="${path === href || (href !== '/app/site' && path.startsWith(href)) || (href.endsWith('inquiries') && path.startsWith('/app/site/form')) || (href.endsWith('litters') && path.startsWith('/app/site/kids')) ? 'on' : ''}">${label}${href.endsWith('inquiries') && newCount ? html` <span class="cnt">${newCount}</span>` : ''}${href.endsWith('calendar') && dueCount ? html` <span class="cnt warn">${dueCount}</span>` : ''}</a>`)}</div>
   ${body}`;
@@ -236,7 +236,8 @@ function animalForm({ a, photos, calendarHtml }) {
   </div>`;
 }
 
-const parentName = (l, k) => l[k] || l[k + '_name'] || '';
+// Вручную введённая кличка нужна только для родителя без привязки к карточке.
+const parentName = (l, k) => l[k] || (!l[k + '_id'] && l[k + '_name']) || '';
 const pair = (l) => [parentName(l, 'dam'), parentName(l, 'sire')].filter(Boolean).join(' × ');
 
 function littersList({ list, site }) {

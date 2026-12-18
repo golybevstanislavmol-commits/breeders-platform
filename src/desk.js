@@ -90,8 +90,7 @@ function queue(base,{rows,filters,counts,view,page,pages,q,source,subject},buyer
 }
 
 function controls(base,o,token) {
-  const blocked=o.exchange && o.exchange!=='synced';
-  const next=blocked?[]:D.transitions[o.status]||[];
+  const next=require('./orderFlow').nextStatuses(o);
   const canQuote=unknownFee(o) && !o.exchange && ['new','confirmed'].includes(o.status);
   return html`<form method="post" class="ds-box ds-controls" action="${base}/${o.id}/status">
     <input type="hidden" name="token" value="${token}"><input type="hidden" name="from" value="${o.status}">
@@ -102,7 +101,7 @@ function controls(base,o,token) {
     ${o.desk_guest && html`<p class="ds-tip">Клиент без кабинета. Номер не подтверждён, автоматическое создание клиента в 1С недоступно.</p>`}
     ${canQuote && html`<label>Согласованная доставка, ₽
       <input type="text" inputmode="decimal" name="fee" placeholder="Например, 350" maxlength="10" pattern="[0-9]{1,7}([.,][0-9]{1,2})?">
-    </label><small>Стоимость будет видна покупателю. Оставьте пустым, если ещё не согласовали.</small>`}
+    </label><small>Укажите цену до отгрузки. Для бесплатной доставки введите 0 ₽. Стоимость будет видна покупателю.</small>`}
     <label>Внутренняя заметка
       <textarea name="note" rows="3" maxlength="1000" placeholder="Что уточнили у клиента"></textarea>
     </label><small>Видна только сотрудникам. Сохранится и при смене статуса.</small>
@@ -113,7 +112,17 @@ function controls(base,o,token) {
     </details>`:html`<button class="ds-btn" name="status" value="${s}">${actions[s]}</button>`)}
   </form>`;
 }
-function detail(base,o,events,token,assign) {
+function availabilityLine(item, snapshot) {
+  if (!snapshot) return '';
+  const row = snapshot.get(item.product_id);
+  if (!row || (item.sku && row.sku !== item.sku)) return html`<small>Проверьте артикул в каталоге</small>`;
+  if (!row.store_stock) return row.stock == null ? '' : html`<small>По каталогу · ${row.stock} шт.</small>`;
+  const values = require('./cities').stores.map(s => warehouse(s) + ' ' + (row.store_stock[s] ?? 0));
+  return html`<small>${values.join(' · ')} шт.</small>
+    ${row.stock_snapshot_at && html`<small>Данные на ${stamp(row.stock_snapshot_at)} МСК</small>`}`;
+}
+
+function detail(base,o,events,token,assign,snapshot) {
   const d=o.details||{},admin=base==='/admin/desk';
   const profile=admin?(o.subject.startsWith('c')?'/admin/breeders/contact/'+o.subject.slice(1):'/admin/users/'+o.user_id):'/manager/'+o.subject;
   return html`<p class="ds-sub">${channel(o)} · ${stamp(o.created_at)} МСК · Ответственный — ${o.owner||'Не назначен'}</p>
@@ -127,8 +136,9 @@ function detail(base,o,events,token,assign) {
       ${assign}
     </section>
     <section class="ds-box"><div class="ds-pair"><h2>Состав заказа</h2>${repeatLink(base,o.id,o.subject)}</div>
+      ${snapshot && html`<p class="ds-tip">Остатки справочные. Согласуйте с клиентом количество и срок получения.</p>`}
       ${o.items.map(i=>html`<div class="ds-item"><div>${i.name}
-        <small>${i.sku?'Арт. '+i.sku+' · ':''}${i.qty} × ${rub(i.price)}</small></div>
+        <small>${i.sku?'Арт. '+i.sku+' · ':''}${i.qty} × ${rub(i.price)}</small>${availabilityLine(i,snapshot)}</div>
         <b>${rub(Math.round(i.price*100)*i.qty/100)}</b></div>`)}
       <div class="ds-pair">Товары <b>${rub(o.total)}</b></div>
       ${o.points_used>0 && html`<div class="ds-pair">Списано баллами <b>−${rub(o.points_used)}</b></div>`}
@@ -204,15 +214,14 @@ function register({app,pool,admin,wrap,flash,page,inTx,normPhone,checkoutConfig,
     },true));
     app.post(base+'/new',route(async(req,res)=>{
       if (!Object.values(req.body).every(v=>typeof v==='string' && !v.includes('\0'))) throw new D.DeskError('Проверьте поля заказа');
-      const cfg=await checkoutConfig();
-      const id=await inTx(db=>D.create(db,req,cfg,normPhone));
+      const id=await inTx(db=>D.create(db,req,normPhone));
       res.json({url:base+'/'+id});
     },true));
     app.get(base+'/:id',route(async(req,res)=>{
       const o=await D.order(pool,req.user,req.params.id);
       const events=await D.history(pool,o.id);
       const assign=req.user.is_admin ? await assignment(pool,o.subject,token(req)) : '';
-      show(req,res,'Заказ № '+o.id,detail(base,o,events,token(req),assign));
+      show(req,res,'Заказ № '+o.id,detail(base,o,events,token(req),assign,await D.orderAvailability(pool,o)));
     }));
     app.post(base+'/:id/status',route(async(req,res)=>{
       const message=await inTx(db=>D.update(db,req));

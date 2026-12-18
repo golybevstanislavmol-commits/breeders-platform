@@ -4,6 +4,7 @@
 const crypto = require('crypto');
 const express = require('express');
 const { pool } = require('./db');
+const { inTx } = require('./db/transaction');
 const CAL = require('./calendar');
 const { EV, TG_FREQ, TG_HOURS, WDAYS_SHORT, tgPrefs, tgDescribe } = require('./kennelData');
 
@@ -122,6 +123,26 @@ function settingsMsg(u) {
   };
 }
 const userByChat = async (chat) => (await pool.query('SELECT id, name, tg_freq, tg_hour, tg_wday FROM users WHERE tg_chat_id=$1', [chat])).rows[0];
+const codeHash = code => crypto.createHash('sha256').update(code).digest('hex');
+
+// Смена роли, сброс пароля или повторная выдача ссылки делают старую ссылку
+// недействительной. Привязка чата не разрешает автоматический вход в кабинет.
+async function connectChat(chat, { code, uid, epoch }) {
+  return inTx(async db => {
+    await db.query('SELECT pg_advisory_xact_lock(915344)');
+    const user = code
+      ? await db.query(`SELECT id FROM users WHERE tg_link_code=$1 AND tg_link_until > now()
+                        AND NOT desk_guest FOR UPDATE`, [codeHash(code)])
+      : await db.query(`SELECT id FROM users WHERE id=$1 AND access_epoch=$2
+                        AND NOT desk_guest FOR UPDATE`, [uid, epoch]);
+    if (!user.rowCount) return null;
+    const id = user.rows[0].id;
+    await db.query('UPDATE users SET tg_chat_id=NULL WHERE tg_chat_id=$1 AND id<>$2', [chat, id]);
+    return (await db.query(
+      `UPDATE users SET tg_chat_id=$2,tg_link_code=NULL,tg_link_until=NULL WHERE id=$1
+       RETURNING id,name,tg_freq,tg_hour,tg_wday`, [id, chat])).rows[0];
+  });
+}
 
 async function onCallback(q) {
   const chat = q.message && q.message.chat && q.message.chat.id;
@@ -143,10 +164,8 @@ async function onUpdate(upd) {
   const linked = await userByChat(chat);
   const start = /^\/start(?:\s+(\S+))?$/.exec(text);
   if (start && start[1]) {
-    const u = (await pool.query('SELECT id, name, tg_freq, tg_hour, tg_wday FROM users WHERE tg_link_code=$1', [start[1]])).rows[0];
+    const u = await connectChat(chat, { code: start[1] });
     if (!u) return send(chat, 'Ссылка устарела. Откройте кабинет → Мой питомник → Календарь и нажмите «Подключить Telegram» ещё раз.');
-    await pool.query('UPDATE users SET tg_chat_id=NULL WHERE tg_chat_id=$1 AND id<>$2', [chat, u.id]);
-    await pool.query('UPDATE users SET tg_chat_id=$2, tg_link_code=NULL WHERE id=$1', [u.id, chat]);
     await send(chat, `Готово, ${esc(u.name)}! Telegram подключён к Клубу заводчиков.\n\nСводку календаря пришлю ${tgDescribe(u)}, а о новых заявках с сайта сообщу сразу.${appUrl() ? '\n\nВесь кабинет открывается прямо здесь — кнопка «Кабинет» внизу или /app.' : ''}\n\n/today — сводка сейчас\n/settings — как часто и во сколько присылать\n/stop — отключить`, appKb('Открыть кабинет'));
     const d = await digest(u.id, { force: true });
     if (d) await send(chat, d, appKb('🗓 Открыть календарь', 'calendar'));
@@ -162,7 +181,7 @@ async function onUpdate(upd) {
       : 'Это бот Клуба заводчиков КотМатрос. Чтобы получать напоминания, откройте кабинет → Мой питомник → Календарь и нажмите «Подключить Telegram».', appKb('Открыть кабинет'));
   }
   if (/^\/stop\b/.test(text)) {
-    await pool.query('UPDATE users SET tg_chat_id=NULL WHERE id=$1', [linked.id]);
+    await pool.query('UPDATE users SET tg_chat_id=NULL,tg_link_code=NULL,tg_link_until=NULL WHERE id=$1 AND tg_chat_id=$2', [linked.id, chat]);
     return send(chat, 'Напоминания отключены. Подключить снова можно в кабинете, в разделе «Календарь».');
   }
   if (/^\/settings\b/.test(text) || /^настройки$/i.test(text)) { const sm = settingsMsg(linked); return send(chat, sm.text, { reply_markup: sm.reply_markup }); }
@@ -184,15 +203,17 @@ function telegramRoutes(app, { auth, wrap, flash }) {
       const u = (await pool.query('SELECT id, name, tg_freq, tg_hour, tg_wday FROM users WHERE id=$1', [req.user.id])).rows[0];
       const ok = await send(chat, `Готово, ${esc(u.name)}! Сводку календаря пришлю ${tgDescribe(u)}, а о новых заявках с сайта сообщу сразу.\n\n/today — сводка сейчас\n/settings — как часто присылать\n/stop — отключить`);
       if (!ok) { flash(req, 'error', 'Бот не может вам написать. Откройте чат с ботом, нажмите «Запустить» и попробуйте ещё раз.'); return res.redirect(back(req)); }
-      await pool.query('UPDATE users SET tg_chat_id=NULL WHERE tg_chat_id=$1 AND id<>$2', [chat, u.id]);
-      await pool.query('UPDATE users SET tg_chat_id=$2, tg_link_code=NULL WHERE id=$1', [u.id, chat]);
+      if (!await connectChat(chat, { uid: u.id, epoch: req.session.accessEpoch })) return res.redirect('/login');
       flash(req, 'ok', 'Telegram подключён: сводка и заявки будут приходить в чат с ботом');
       return res.redirect(back(req));
     }
     if (enabled() && !botName) { const me = await api('getMe'); if (me) botName = me.username; }
     if (!enabled() || !botName) { flash(req, 'error', 'Telegram сейчас недоступен — попробуйте через минуту'); return res.redirect(back(req)); }
     const code = crypto.randomBytes(12).toString('base64url');
-    await pool.query('UPDATE users SET tg_link_code=$2 WHERE id=$1', [req.user.id, code]);
+    const issued = await pool.query(
+      `UPDATE users SET tg_link_code=$2,tg_link_until=now()+interval '10 minutes'
+       WHERE id=$1 AND access_epoch=$3`, [req.user.id, codeHash(code), req.session.accessEpoch]);
+    if (!issued.rowCount) return res.redirect('/login');
     res.redirect(`https://t.me/${botName}?start=${code}`);
   }));
   app.post('/app/telegram/settings', auth, wrap(async (req, res) => {
@@ -204,7 +225,7 @@ function telegramRoutes(app, { auth, wrap, flash }) {
   }));
   app.post('/app/telegram/unlink', auth, wrap(async (req, res) => {
     const old = (await pool.query('SELECT tg_chat_id FROM users WHERE id=$1', [req.user.id])).rows[0].tg_chat_id;
-    await pool.query('UPDATE users SET tg_chat_id=NULL WHERE id=$1', [req.user.id]);
+    await pool.query('UPDATE users SET tg_chat_id=NULL,tg_link_code=NULL,tg_link_until=NULL WHERE id=$1 AND access_epoch=$2', [req.user.id, req.session.accessEpoch]);
     if (old) send(old, 'Напоминания отключены из кабинета.');
     res.redirect(back(req));
   }));

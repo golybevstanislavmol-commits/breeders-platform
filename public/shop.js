@@ -10,7 +10,7 @@
     var big = form.classList.contains('big');
     var pid = form.dataset.pid, max = +(form.dataset.max || 999);
     form.innerHTML = '<input type="hidden" name="product_id" value="' + pid + '">' + (qty
-      ? '<input type="hidden" name="set" value="1"><div class="stepper"><button name="qty" value="' + (qty - 1) + '" aria-label="Меньше">−</button><span>' + qty + '</span><button name="qty" value="' + (qty + 1) + '" aria-label="Больше"' + (qty >= max ? ' disabled title="Больше нет на складе"' : '') + '>+</button></div>'
+      ? '<input type="hidden" name="set" value="1"><div class="stepper"><button name="qty" value="' + (qty - 1) + '" aria-label="Меньше">−</button><span>' + qty + '</span><button name="qty" value="' + (qty + 1) + '" aria-label="Больше"' + (qty >= max ? ' disabled title="До ' + max + ' шт. на позицию"' : '') + '>+</button></div>'
       : big ? '<div class="qty-pick"><button type="button" data-d="-1" aria-label="Меньше">−</button><input name="qty" type="number" min="1" max="' + max + '" value="1" inputmode="numeric" aria-label="Количество"><button type="button" data-d="1" aria-label="Больше">+</button></div><button class="btn-add">Добавить в корзину</button>'
       : '<button name="qty" value="1" class="btn-add">В корзину</button>');
   }
@@ -32,6 +32,12 @@
   var $ = function (id) { return document.getElementById(id); };
   var setText = function (id, t) { var el = $(id); if (el) el.textContent = t; };
 
+  // Как на сервере, стоимость в копейках, процент в сотых долях.
+  function orderPoints(totalCents, percent) {
+    var rate = Math.round(percent * 100);
+    return Number(BigInt(totalCents) * BigInt(rate) / BigInt(1000000));
+  }
+
   // Корзина: итоги считаем только по отмеченным товарам.
   function cartTotals() {
     var rows = document.querySelectorAll('.cart-row[data-price]');
@@ -43,11 +49,15 @@
       var q = +r.querySelector('.stepper span').textContent;
       sel++; count += q; total += q * Math.round(+r.dataset.price * 100);
     });
+    var sum = $('cartSum');
+    if (sum && $('earnPts')) setText('earnPts', num(orderPoints(total, +sum.dataset.earn)));
+    if (sum && $('maxPts')) {
+      var cap = Math.min(100, Math.max(0, +sum.dataset.redeem));
+      setText('maxPts', num(Math.min(+sum.dataset.balance, orderPoints(total, cap))));
+    }
     total /= 100;
     setText('itemsCount', count); setText('itemsTotal', fmt(total)); setText('pay', fmt(total));
     setText('barTotal', fmt(total)); setText('barCount', count + ' ' + plural(count, 'товар', 'товара', 'товаров'));
-    var sum = $('cartSum');
-    if (sum && $('earnPts')) setText('earnPts', num(Math.floor(total * +sum.dataset.earn / 100)));
     var bar = $('buybar'); if (bar) bar.classList.toggle('hide', !count);
     document.querySelectorAll('.js-go').forEach(function (a) { a.classList.toggle('disabled', !count); a.setAttribute('aria-disabled', count ? 'false' : 'true'); });
     document.querySelectorAll('.js-none').forEach(function (x) { x.classList.toggle('hide', !!count); });
@@ -101,8 +111,8 @@
       .then(function (j) {
         // одинаковые кнопки одного товара на странице (карточка и «похожие») обновляем вместе
         document.querySelectorAll('form.buy[data-pid="' + pid + '"]').forEach(function (f) { renderBuy(f, j.qty); });
-        if (j.capped) { // больше, чем есть на складе
-          var n = document.createElement('div'); n.className = 'buy-note'; n.textContent = 'На складе только ' + j.max + ' шт.';
+        if (j.capped) {
+          var n = document.createElement('div'); n.className = 'buy-note'; n.textContent = 'До ' + j.max + ' шт. на позицию';
           form.after(n); setTimeout(function () { n.remove(); }, 3500);
         }
         setCount(j.count);
@@ -296,7 +306,7 @@
         h += '<div class="sg-h">Товары</div>';
         d.products.forEach(function (p) {
           h += opt('<span class="sg-img">' + (p.image ? '<img src="' + esc(p.image) + '" alt="" loading="lazy">' : '') + '</span><span class="sg-t">' + esc(p.label) +
-            (p.pack ? '<small>' + esc(p.pack) + '</small>' : '') + '</span><b class="sg-p' + (p.out ? ' out' : '') + '">' + (p.out ? 'нет' : (p.from ? 'от ' : '') + rub(p.price)) + '</b>', p.href, 'sg-prod');
+            (p.pack ? '<small>' + esc(p.pack) + '</small>' : '') + '</span><b class="sg-p">' + (p.from ? 'от ' : '') + rub(p.price) + '</b>', p.href, 'sg-prod');
         });
       }
       if (!d.items.length && !d.products.length) h = '<div class="sg-empty">Ничего не нашлось — попробуйте другое слово</div>';

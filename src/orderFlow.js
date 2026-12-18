@@ -1,15 +1,39 @@
 const { award, onOrderDelivered } = require('./points');
+const { totalFor } = require('./money');
 const utOrders = require('./onec/exchangeAdmin');
 const { Stop } = require('./onec/exchange');
 
+// Одни и те же переходы для списка администратора и рабочего места.
+const transitions = {
+  new: ['confirmed', 'cancelled'],
+  confirmed: ['shipped', 'cancelled'],
+  shipped: ['delivered'],
+};
+
+function nextStatuses(order) {
+  if (order.exchange && (order.exchange !== 'synced' || !utOrders.enabled() || order.status === 'new')) return [];
+  return transitions[order.status] || [];
+}
+
 // Вызывается внутри транзакции после SELECT заказа FOR UPDATE.
-// Допустимые для роли переходы проверяет вызывающий обработчик.
-async function change(db, o, { status, total, actor, managerNote = o.manager_note }) {
+async function change(db, o, { status, total = o.total, actor, managerNote = o.manager_note, cancelReason }) {
+  const allowed = transitions[o.status];
+  if (!allowed || (status !== o.status && !allowed.includes(status))) {
+    return { error: 'Такой переход статуса недоступен. Обновите заказ.' };
+  }
+  if (total !== o.total) return { error: 'Сумму заказа нельзя менять отдельно от товаров.' };
+  if (status === 'cancelled' && !cancelReason?.trim()) return { error: 'Укажите причину отмены.' };
+  if (status === 'shipped' && o.status === 'confirmed' && o.details?.method === 'courier' && o.details.delivery_price == null) {
+    return { error: 'Сначала согласуйте стоимость доставки в рабочем месте. Для бесплатной доставки укажите 0 ₽.' };
+  }
+  if (status !== o.status && status !== 'cancelled' &&
+      (!Array.isArray(o.items) || !o.items.length || totalFor(o.items) !== o.total)) {
+    return { error: 'Сумма заказа отличается от суммы товаров. Сверьте заказ до смены статуса.' };
+  }
   const link = (await db.query('SELECT state FROM ut_orders WHERE order_id=$1 FOR UPDATE', [o.id])).rows[0];
   if (link) {
-    const allowed = o.status === 'shipped' ? ['shipped', 'delivered'] : ['confirmed', 'shipped', 'delivered', 'cancelled'];
-    if (!utOrders.enabled() || link.state !== 'synced' || total !== o.total || !allowed.includes(status)) {
-      return { error: 'Проверьте обмен с 1С. Состав и сумму меняйте через раздел обмена.' };
+    if (!utOrders.enabled() || link.state !== 'synced' || o.status === 'new') {
+      return { error: 'Проверьте обмен с 1С вместе с администратором перед сменой статуса.' };
     }
     if (status === 'cancelled') {
       if (o.status !== 'confirmed') return { error: 'Отмена после отгрузки требует проверки' };
@@ -23,8 +47,8 @@ async function change(db, o, { status, total, actor, managerNote = o.manager_not
     }
   }
   const { rows: [updated] } = await db.query(
-    'UPDATE orders SET status=$2, total=$3, manager_note=$4, updated_at=now() WHERE id=$1 RETURNING *',
-    [o.id, status, total, managerNote]);
+    'UPDATE orders SET status=$2, manager_note=$3, updated_at=now() WHERE id=$1 RETURNING *',
+    [o.id, status, managerNote]);
   if (!link && o.status === 'new' && status === 'confirmed') await utOrders.automatic(db, updated, actor);
   if (status === 'delivered') await onOrderDelivered(db, updated);
   if (status === 'cancelled' && o.points_used) {
@@ -33,4 +57,4 @@ async function change(db, o, { status, total, actor, managerNote = o.manager_not
   return {};
 }
 
-module.exports = { change };
+module.exports = { change, transitions, nextStatuses };

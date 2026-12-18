@@ -1,7 +1,8 @@
 const { randomUUID } = require('node:crypto');
 const CO = require('./checkout');
+const { checkoutRevision, checkoutConfig } = require('./services/checkoutConfig');
 const { totalFor } = require('./money');
-const { change } = require('./orderFlow');
+const { change, transitions } = require('./orderFlow');
 
 class DeskError extends Error {
   constructor(message, status = 400) { super(message); this.status = status; }
@@ -42,7 +43,7 @@ async function client(db,user,subject) {
   check(buyer,'Клиент недоступен. Проверьте назначение менеджера.',404);
   return buyer;
 }
-const saleable = `active AND in_stock AND price>0 AND (stock IS NULL OR stock>0)`;
+const saleable = `active AND price>0`;
 async function products(db,q) {
   if (q.length < 2) return [];
   return (await db.query(`SELECT id,brand,name,sku,pack,image,price,stock,store_stock
@@ -96,6 +97,15 @@ async function order(db,user,id,lock=false) {
   check(o,'Заказ не найден',404);
   return o;
 }
+// Сведения для разговора с клиентом. Старые заказы с заменённым артикулом не связываем с новой карточкой.
+async function orderAvailability(db, o) {
+  if (!['new','confirmed'].includes(o.status)) return null;
+  const ids = o.items.map(i => i.product_id).filter(Number.isInteger);
+  const { rows } = await db.query(
+    'SELECT id,sku,stock,store_stock,stock_snapshot_at FROM products WHERE id=ANY($1::int[])', [ids]);
+  return new Map(rows.map(p => [p.id, p]));
+}
+
 async function history(db,id) {
   return (await db.query(`SELECT e.*,a.name FROM order_events e JOIN users a ON a.id=e.actor
     WHERE order_id=$1 ORDER BY e.id DESC`,[id])).rows;
@@ -214,23 +224,24 @@ async function cart(db,json) {
       && Number.isInteger(l.qty) && l.qty>0 && l.qty<=999,'Проверьте товары и количество');
     ids.add(l.id);
   }
-  const {rows} = await db.query(`SELECT id,brand,name,pack,price,stock,sku FROM products
+  const {rows} = await db.query(`SELECT id,brand,name,pack,price,sku FROM products
     WHERE id=ANY($1::int[]) AND ${saleable} ORDER BY id FOR SHARE`,[[...ids]]);
   const byId = new Map(rows.map(p=>[p.id,p]));
   return lines.map(l=>{
     const p = byId.get(l.id);
     check(p,'Один из товаров больше недоступен. Обновите состав заказа.',409);
     check(p.price===l.price,`Цена изменилась · ${p.name}. Удалите и добавьте позицию заново.`,409);
-    check(p.stock==null || l.qty<=p.stock,`${p.name} · доступно ${p.stock} шт.`,409);
     return {product_id:p.id,sku:p.sku,name:`${p.brand} — ${p.name}${p.pack?' ('+p.pack+')':''}`,qty:l.qty,price:p.price};
   });
 }
-async function create(db,req,cfg,normPhone) {
+async function create(db,req,normPhone) {
   const b = req.body, actor=req.user;
   check(/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(b.key),'Откройте новую форму заказа');
   await staffLock(db,req);
   const {rows:[prior]} = await db.query('SELECT id FROM orders WHERE created_by=$1 AND checkout_key=$2',[actor.id,b.key]);
   if (prior) return (await order(db,actor,prior.id)).id;
+  const cfg = await checkoutConfig(db);
+  check(b.revision === checkoutRevision(cfg, 'desk'), 'Условия оформления изменились. Обновите форму и проверьте адрес, дату и оплату.', 409);
   const previous = b.repeat_id ? await origin(db,actor,b.repeat_id,b.subject) : null;
   const items = await cart(db,b.lines), total=totalFor(items);
   const buyer = await resolveBuyer(db,actor,b,normPhone);
@@ -248,7 +259,6 @@ async function create(db,req,cfg,normPhone) {
     [o.id,actor.id,previous?'На основе заказа '+previous.label:b.subject==='new'?'Менеджер отметил согласие клиента на обработку данных.':null]);
   return o.id;
 }
-const transitions = {new:['confirmed','cancelled'],confirmed:['shipped','cancelled'],shipped:['delivered']};
 async function update(db,req) {
   await staffLock(db,req);
   const o = await order(db,req.user,req.params.id,true);
@@ -257,6 +267,7 @@ async function update(db,req) {
     check(result.rowCount,'Клиент недоступен',404);
   }
   const {from,status} = req.body, note=text(req.body.note,1000), actor=req.user.id;
+  check(req.body.total == null,'Сумму заказа нельзя менять отдельно от товаров.');
   check(from===o.status,'Статус изменился. Откройте заказ заново.',409);
   check(status!=='cancelled' || from===status || note,'Укажите причину во внутренней заметке.',409);
   const noteOnly = status===from;
@@ -272,12 +283,12 @@ async function update(db,req) {
     await db.query('UPDATE orders SET details=$1,updated_at=now() WHERE id=$2',[o.details,o.id]);
     quote='Согласована доставка · '+require('./html').rub(price);
   }
-  const result = noteOnly ? {} : await change(db,o,{status,total:o.total,actor});
-  check(!result.error,'Проверьте обмен с 1С вместе с администратором перед сменой статуса.',409);
+  const result = noteOnly ? {} : await change(db,o,{status,actor,cancelReason:note});
+  check(!result.error,result.error,409);
   const message = [result.queued,quote,note].filter(Boolean).join('\n') || null;
   await db.query(`INSERT INTO order_events(order_id,actor,from_status,status,note) VALUES($1,$2,$3,$4,$5)`,
     [o.id,actor,from,result.queued?from:status,message]);
   return result.queued || (noteOnly?'Данные сохранены':'Статус заказа обновлён');
 }
 
-module.exports={DeskError,text,clients,client,products,list,order,history,create,update,transitions,archive,repeatOrder};
+module.exports={DeskError,text,clients,client,products,list,order,orderAvailability,history,create,update,transitions,archive,repeatOrder};

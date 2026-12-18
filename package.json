@@ -5,8 +5,10 @@
   "main": "src/server.js",
   "scripts": {
     "start": "node src/server.js",
-    "test": "node --test --test-concurrency=1 test/catalog.test.js test/catalogImages.test.js test/desk.test.js test/checkout.test.js test/onec.test.js test/phones.test.js test/exchange.test.js",
-    "staging": "node scripts/local-test.js"
+    "test": "node --test --test-concurrency=1 test/*.test.js",
+    "staging": "node scripts/local-test.js",
+    "routes": "node scripts/routes.js",
+    "check:release": "node scripts/check-release.js"
   },
   "author": "",
   "license": "ISC",
@@ -23,7 +25,7 @@
     "sharp": "^0.35.6"
   },
   "engines": {
-    "node": ">=20"
+    "node": ">=20.9.0"
   },
   "private": true
 }

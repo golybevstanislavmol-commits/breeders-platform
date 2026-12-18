@@ -4,23 +4,24 @@
 // видимость в клубе (active) и порядок (sort) остаются за админкой.
 // Товар ищется по id предложения, затем по артикулу (vendorCode) — так прежние товары
 // сохраняют свою историю заказов. Товары из выгрузки, которых в ней больше нет, снимаются с наличия.
-const { XMLParser } = require('fast-xml-parser');
+const { XMLParser, XMLValidator } = require('fast-xml-parser');
+const { CatalogError, checkLoss, lossLimit, planImport } = require('./catalogImportGuard');
 const { pool } = require('./db');
 const { categoryOf } = require('./catalog');
 
 const INTERVAL_HOURS = Number(process.env.CATALOG_FEED_HOURS) || 3;
 const MAX_BYTES = 30 * 1024 * 1024;
 
-async function getSetting(key) {
-  const { rows } = await pool.query('SELECT value FROM settings WHERE key=$1', [key]);
+async function getSetting(key, db = pool) {
+  const { rows } = await db.query('SELECT value FROM settings WHERE key=$1', [key]);
   return rows[0] ? rows[0].value : null;
 }
-async function setSetting(key, value) {
-  await pool.query(`INSERT INTO settings (key, value, updated_at) VALUES ($1,$2,now())
+async function setSetting(key, value, db = pool) {
+  await db.query(`INSERT INTO settings (key, value, updated_at) VALUES ($1,$2,now())
     ON CONFLICT (key) DO UPDATE SET value=EXCLUDED.value, updated_at=now()`, [key, value]);
 }
-async function feedUrl() {
-  const v = await getSetting('feed_url');
+async function feedUrl(db = pool) {
+  const v = await getSetting('feed_url', db);
   return v !== null ? v : (process.env.CATALOG_FEED_URL || '');
 }
 const validUrl = (s) => { try { return ['http:', 'https:'].includes(new URL(s).protocol); } catch { return false; } };
@@ -54,13 +55,16 @@ const LEAF_CATEGORY = [
 const PET_BY_TEXT = (s) => /соб|щен/i.test(s) && !/кош|кот/i.test(s) ? 'dog' : /кош|кот/i.test(s) && !/соб|щен/i.test(s) ? 'cat' : null;
 
 function parseFeed(xml) {
+  // Сам парсер допускает обрыв после последнего закрытого offer.
+  if (/<!ENTITY/i.test(xml) || XMLValidator.validate(xml) !== true)
+    throw new CatalogError('Повреждён XML. Проверьте структуру и окончание файла.');
   const doc = new XMLParser({ ignoreAttributes: false, attributeNamePrefix: '', textNodeName: '#text', parseTagValue: false, trimValues: true })
     .parse(xml);
   const shop = doc && doc.yml_catalog && doc.yml_catalog.shop;
-  if (!shop) throw new Error('Это не YML-выгрузка: нет yml_catalog/shop');
+  if (!shop || Array.isArray(shop)) throw new CatalogError('В XML нужен один раздел yml_catalog/shop');
   const cats = new Map(list(shop.categories && shop.categories.category).map(c => [String(c.id), { name: text(c), parent: c.parentId ? String(c.parentId) : null }]));
   const chain = (id) => { const out = []; for (let i = 0, c = cats.get(String(id)); c && i < 10; i++, c = cats.get(c.parent)) out.push(c.name); return out; };
-  return list(shop.offers && shop.offers.offer).map((o) => {
+  const items = list(shop.offers?.offer).map((o) => {
     const brand = text(o.vendor) || 'Без бренда';
     let full = text(o.name) || text(o.model);
     let pack = null;
@@ -102,7 +106,11 @@ function parseFeed(xml) {
     item.pet = PET_BY_TEXT(path[path.length - 1] || '') || PET_BY_TEXT(feats.get('Животное') || '') || PET_BY_TEXT(item.name);
     item.category = (LEAF_CATEGORY.find(([re]) => re.test(leaf)) || [])[1] || categoryOf(item);
     return item;
-  }).filter(p => p.external_id && p.name);
+  });
+  if (!items.length) throw new CatalogError('В XML нет предложений');
+  if (items.some(p => !p.external_id || !p.name)) throw new CatalogError('В XML есть предложение без ID или названия');
+  if (new Set(items.map(p => p.external_id)).size !== items.length) throw new CatalogError('Повторяются ID предложений XML');
+  return items;
 }
 
 // --- загрузка -------------------------------------------------------------
@@ -120,13 +128,22 @@ async function downloadOnce(url) {
   const timer = setTimeout(() => ctrl.abort(), 60000);
   try {
     const r = await fetch(url, { signal: ctrl.signal, headers: { 'User-Agent': 'breeders-club-catalog/1.0' } });
-    if (!r.ok) throw Object.assign(new Error(`Сервер ответил ${r.status}`), { retry: r.status >= 500 || r.status === 429 });
-    const buf = Buffer.from(await r.arrayBuffer());
-    if (buf.length > MAX_BYTES) throw new Error('Файл слишком большой');
-    return buf.toString('utf8');
+    if (r.status !== 200 || !r.body) {
+      await r.body?.cancel();
+      throw Object.assign(new CatalogError(`Сервер выгрузки ответил HTTP ${r.status}`), { retry: r.status >= 500 || r.status === 429 });
+    }
+    const parts = [];
+    let bytes = 0;
+    for await (const part of r.body) {
+      bytes += part.length;
+      if (bytes > MAX_BYTES) throw new CatalogError('XML превышает 30 МБ');
+      parts.push(part);
+    }
+    try { return new TextDecoder('utf-8', { fatal: true }).decode(Buffer.concat(parts)); }
+    catch { throw new CatalogError('Неверная кодировка XML. Нужен UTF-8.'); }
   } catch (e) {
-    if (e.retry !== undefined) throw e;
-    throw Object.assign(new Error(e.name === 'AbortError' ? 'Не дождались ответа за 60 секунд' : `Нет связи с сервером выгрузки (${e.cause?.code || e.message})`), { retry: true });
+    if (e instanceof CatalogError) throw e;
+    throw Object.assign(new CatalogError(e.name === 'AbortError' ? 'Не дождались ответа за 60 секунд' : 'Нет связи с сервером выгрузки'), { retry: true });
   } finally { clearTimeout(timer); }
 }
 
@@ -134,71 +151,102 @@ async function downloadOnce(url) {
 const changeListeners = [];
 const onChange = (fn) => changeListeners.push(fn);
 
-let running = null;
-async function importFeed({ url } = {}) {
-  if (running) return running; // два импорта одновременно не запускаем
-  running = (async () => {
-    url = url || await feedUrl();
-    const started = Date.now();
-    try {
-      if (!validUrl(url)) throw new Error('Ссылка на выгрузку не задана');
-      const items = parseFeed(await download(url));
-      if (!items.length) throw new Error('В выгрузке нет ни одного товара — каталог не изменён');
-      if(new Set(items.map(p=>p.external_id)).size!==items.length)throw Error('Повторяются ID предложений XML');
-      const stats=await require('./onec/wholesale').wholesale(items);
-      const res = await applyItems(items);
-      console.log('wholesale sync',JSON.stringify({...stats,...res,total:items.length}));
-      changeListeners.forEach(fn => { try { fn(); } catch (e) { console.error(e); } });
-      const result = { ok: true, at: new Date().toISOString(), ms: Date.now() - started, total: items.length, ...stats, ...res };
-      await setSetting('feed_last', JSON.stringify(result));
-      return result;
-    } catch (e) {
-      const result = { ok: false, at: new Date().toISOString(), error: e.message };
-      await setSetting('feed_last', JSON.stringify(result)).catch(() => {});
-      console.error('catalog feed:', e.message);
-      return result;
+let running = false;
+const busy = () => ({ ok: false, error: 'Другая выгрузка уже выполняется. Дождитесь окончания и повторите.' });
+
+async function importFeed({ url, save = false } = {}, database = pool) {
+  if (running) return busy();
+  running = true;
+  let client, locked = false;
+  const started = Date.now();
+  let baseline = {}, stage = 'настройки каталога';
+  try {
+    client = await database.connect();
+    // Блокировка сеанса покрывает и сетевое чтение, и запись. Второй процесс не
+    // сможет записать устаревшие данные поверх новой выгрузки. Транзакция короче.
+    locked = (await client.query('SELECT pg_try_advisory_lock(7340001) AS ok')).rows[0].ok;
+    if (!locked) return busy();
+    if (url === undefined) url = await feedUrl(client);
+    if (url && !validUrl(url)) throw new CatalogError('Проверьте ссылку на выгрузку');
+    if (save && url !== await feedUrl(client)) await setSetting('feed_url', url, client);
+    if (!url) return { ok: true, disabled: true };
+
+    const previous = JSON.parse(await getSetting('feed_last', client));
+    baseline = JSON.parse(await getSetting('feed_baseline', client)) || {
+      at: previous?.ok ? previous.at : previous?.lastSuccessAt,
+      total: previous?.ok ? previous.total : previous?.previousTotal,
+    };
+
+    const limit = lossLimit();
+    stage = 'чтение XML';
+    const items = parseFeed(await download(url));
+    checkLoss('XML, размер выгрузки', baseline.ids?.length ?? baseline.total ?? 0, items.length, limit);
+
+    stage = 'чтение цен и остатков 1С';
+    const coverage = new Map();
+    const { started_at } = (await client.query('SELECT clock_timestamp() AS started_at')).rows[0];
+    const stats = await require('./onec/wholesale').wholesale(items, undefined, Date.now(), coverage);
+
+    stage = 'запись каталога';
+    const result = await applyItems(client, items, { stats, baseline, coverage, limit, started, startedAt: started_at });
+    console.log('wholesale sync', JSON.stringify(result));
+    changeListeners.forEach(fn => { try { fn(); } catch { console.error('Ошибка обновления кэша каталога'); } });
+    return result;
+  } catch (e) {
+    const reason = e instanceof CatalogError ? e.message : `Ошибка на этапе «${stage}»`;
+    const result = {
+      ok: false, at: new Date().toISOString(), lastSuccessAt: baseline.at,
+      previousTotal: baseline.ids?.length ?? baseline.total,
+      error: reason + ' Каталог не обновлён. Проверьте остатки в 1С перед подтверждением заказов.',
+    };
+    if (locked) await setSetting('feed_last', JSON.stringify(result), client).catch(() => {});
+    console.error('catalog feed:', result.error);
+    return result;
+  } finally {
+    if (locked) {
+      try { await client.query('SELECT pg_advisory_unlock(7340001)'); }
+      catch { client.release(true); client = null; }
     }
-  })();
-  try { return await running; } finally { running = null; }
+    client?.release();
+    running = false;
+  }
 }
 
-async function applyItems(items) {
-  const client = await pool.connect();
-  let added = 0, updated = 0, hidden = 0;
+async function applyItems(client, items, { stats, baseline, coverage, limit, started, startedAt }) {
+  let added = 0, updated = 0;
   try {
     await client.query('BEGIN');
-    await client.query('SELECT pg_advisory_xact_lock(7340001)');
-    const existing = (await client.query('SELECT id, external_id, sku FROM products')).rows;
-    const byExt = new Map(existing.filter(p => p.external_id).map(p => [p.external_id, p.id]));
-    const bySku=new Map(), incoming=new Set(items.map(p=>p.external_id));
-    for(const r of existing)if(r.sku&&!incoming.has(r.external_id))bySku.set(r.sku,bySku.has(r.sku)?null:r.id);
+    const existing = (await client.query('SELECT id, external_id, sku, price, in_stock, store_stock FROM products')).rows;
+    const ids = planImport(existing, items, baseline, coverage, limit);
     const seen = new Set();
     let sort = 10;
-    for (const p of items) {
-      let id = byExt.get(p.external_id);
-      if (!id && p.price>0 && p.sku && bySku.get(p.sku) && !seen.has(bySku.get(p.sku))) id = bySku.get(p.sku);
+    for (const [i, p] of items.entries()) {
+      let id = ids[i];
       const vals = [p.external_id, p.sku, p.brand, p.name, p.pack, p.price, p.url, p.image, p.description,
-        JSON.stringify(p.features), JSON.stringify(p.images), p.pet, p.category, p.in_stock, p.stock, p.weight, p.barcode, JSON.stringify(p.store_stock)];
+        JSON.stringify(p.features), JSON.stringify(p.images), p.pet, p.category, p.in_stock, p.stock, p.weight, p.barcode, JSON.stringify(p.store_stock), startedAt];
       if (id) {
         await client.query(`UPDATE products SET external_id=$2, sku=$3, brand=$4, name=$5, pack=$6, price=$7, url=$8, image=$9,
-          description=$10, features=$11, images=$12, pet=$13, category=$14, in_stock=$15, stock=$16, weight=$17, barcode=$18, store_stock=$19 WHERE id=$1`, [id, ...vals]);
+          description=$10, features=$11, images=$12, pet=$13, category=$14, in_stock=$15, stock=$16, weight=$17, barcode=$18, store_stock=$19, stock_snapshot_at=$20 WHERE id=$1`, [id, ...vals]);
         updated++;
       } else {
-        id = (await client.query(`INSERT INTO products (external_id, sku, brand, name, pack, price, url, image, description, features, images, pet, category, in_stock, stock, weight, barcode, store_stock, sort)
-          VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19) RETURNING id`, [...vals, sort])).rows[0].id;
+        id = (await client.query(`INSERT INTO products (external_id, sku, brand, name, pack, price, url, image, description, features, images, pet, category, in_stock, stock, weight, barcode, store_stock, stock_snapshot_at, sort)
+          VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20) RETURNING id`, [...vals, sort])).rows[0].id;
         added++;
       }
       seen.add(id); sort++;
     }
     // Пропавшие из выгрузки — нет в наличии (не удаляем: на них ссылаются заказы).
-    const r = await client.query(`UPDATE products SET store_stock='{}', price=0, in_stock=false, stock=0 WHERE external_id IS NOT NULL AND (price>0 OR in_stock) AND NOT (id = ANY($1::int[]))`, [[...seen]]);
-    hidden = r.rowCount;
+    const r = await client.query(`UPDATE products SET store_stock='{}', price=0, in_stock=false, stock=0, stock_snapshot_at=NULL WHERE external_id IS NOT NULL AND (price>0 OR in_stock OR stock_snapshot_at IS NOT NULL) AND NOT (id = ANY($1::int[]))`, [[...seen]]);
+    const result = { ok: true, at: new Date().toISOString(), ms: Date.now() - started, total: items.length,
+      ...stats, added, updated, hidden: r.rowCount, inStock: items.filter(p => p.in_stock).length };
+    await setSetting('feed_baseline', JSON.stringify({ at: result.at, ids: [...seen] }), client);
+    await setSetting('feed_last', JSON.stringify(result), client);
     await client.query('COMMIT');
+    return result;
   } catch (e) {
     await client.query('ROLLBACK').catch(() => {});
     throw e;
-  } finally { client.release(); }
-  return { added, updated, hidden, inStock: items.filter(p => p.in_stock).length };
+  }
 }
 
 async function feedStatus() {
@@ -208,9 +256,9 @@ async function feedStatus() {
 
 // При старте и затем каждые INTERVAL_HOURS часов.
 function startFeedSchedule() {
-  const tick = () => feedUrl().then(u => u && importFeed()).catch(e => console.error('catalog feed:', e.message));
+  const tick = () => importFeed().catch(() => console.error('Ошибка запуска выгрузки каталога'));
   setTimeout(tick, 5000);
   setInterval(tick, INTERVAL_HOURS * 3600 * 1000).unref();
 }
 
-module.exports = { onChange, getSetting, setSetting, parseFeed, htmlToText, importFeed, feedStatus, feedUrl, setFeedUrl: (u) => setSetting('feed_url', u), validUrl, startFeedSchedule, INTERVAL_HOURS };
+module.exports = { onChange, getSetting, setSetting, parseFeed, htmlToText, importFeed, feedStatus, feedUrl, validUrl, startFeedSchedule, INTERVAL_HOURS };

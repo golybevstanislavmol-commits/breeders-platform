@@ -2,12 +2,39 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const C = require('../src/catalog');
 const search = require('../src/search');
-const { queryWithout } = require('../src/shopViews');
+const { queryWithout, cardsHtml, productPage, buy } = require('../src/shopViews');
 
 const tablet = '2 табл. (1 табл/10-25 кг)';
 const products = [tablet, '10 шт', '500 мл', '500 г', '20 л (8 кг)', '10 кг', '25 кг']
   .map((pack, id) => ({ id, pack, brand: 'Тест', name: id ? 'Товар' : 'Мильбемакс' }));
 const matching = filters => C.filterProducts(products, filters).list.map(p => p.pack);
+
+test('Остатки не влияют на покупку и баллы в каталоге, включая выбор фасовки', () => {
+  const earn = { pct: 3, first: true };
+  const empty = { ...products[3], price: 500, stock: 0, in_stock: false, store_stock: { СПБ: 0 } };
+  const low = { ...products[5], price: 3000, stock: 1, in_stock: true };
+  const render = list => String(cardsHtml(list, new Map([[low.id, 12]]), earn));
+  const single = render([empty]);
+  assert.equal(single, render([{ ...empty, stock: 100, in_stock: true, store_stock: { СПБ: 100 } }]));
+  assert.match(single, /В корзину/);
+  assert.match(single, /\+15 баллов/);
+  const grouped = render([{ ...empty, variants: [empty, low] }]);
+  assert.doesNotMatch(grouped, /\bout\b|no-stock|store-stock|disabled|Нет в наличии/);
+  assert.equal(grouped.match(/class="earn"/g).length, 2);
+  assert.match(grouped, /В корзину/);
+  assert.match(grouped, /name="qty" value="13" aria-label="Больше"/);
+  assert.doesNotMatch(String(buy(empty, 998)), /disabled/);
+  assert.match(String(buy(empty, 999)), /disabled title="До 999 шт. на позицию"/);
+});
+
+test('В карточке доступны заказ до 999 штук и справка по трём складам', () => {
+  const p = { ...products[3], price: 500, stock: 0, in_stock: false, store_stock: { Варшавка: 0, Краснодар: 0, СПБ: 0 } };
+  const page = String(productPage({ p, facets: {}, cart: new Map(), related: [], variants: [p, { ...p, id: 8, pack: '2 кг' }] }));
+  assert.match(page, /Москва[\s\S]*Краснодар[\s\S]*Санкт-Петербург/);
+  assert.match(page, /name="qty" type="number" min="1" max="999"/);
+  assert.match(page, /Добавить в корзину/);
+  assert.doesNotMatch(page, /\bout\b|no-stock|disabled|Осталось 0/);
+});
 
 test('Фасовка не подменяется дозировкой, количеством штук или объёмом', () => {
   for (const pack of [tablet, '10–25 кг', 'до 25 кг', '15 шт', '2 пипетки по 5 мл', '10 л', '1 табл/25 кг']) {

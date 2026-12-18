@@ -20,6 +20,7 @@ function form({ base, token, key, cfg, days, client, repeat = null }) {
     data-delivery="${cfg.courier_price}" data-free="${cfg.free_from}" data-client="${JSON.stringify(client || null)}">
     <input type="hidden" name="token" value="${token}">
     <input type="hidden" name="key" value="${key}">
+    <input type="hidden" name="revision" value="${require('./services/checkoutConfig').checkoutRevision(cfg,'desk')}">
     <input type="hidden" name="subject">
     ${repeat && html`<input type="hidden" name="repeat_id" value="${repeat.id}" data-lines="${JSON.stringify(repeat.lines)}">`}
     <noscript>Для оформления заказа включите JavaScript в браузере.</noscript>
@@ -112,7 +113,7 @@ function form({ base, token, key, cfg, days, client, repeat = null }) {
       <button type="submit" class="df-submit" disabled>Создать заказ</button>
     </aside>
   </form>
-  <script src="/deskForm.js?v=2" defer></script>`;
+  <script src="/deskForm.js?v=3" defer></script>`;
 }
 
 module.exports = { form };

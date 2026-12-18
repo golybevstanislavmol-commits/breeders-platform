@@ -1,5 +1,5 @@
 const { html } = require('../html');
-const { regionalPlan, ckadFile, ckadTemplate } = require('./config');
+const { regionalPlan, ckadFile, ckadTemplate, mkadFile, mkadTemplate } = require('./config');
 
 const warehouses = ['Москва', 'Санкт-Петербург', 'Краснодар'];
 const days = ['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Вс'];
@@ -33,7 +33,7 @@ function zoneTemplate() {
           <label>Приоритет<input name="priority" type="number" min="-10000" max="10000" step="1" required></label>
           <label class="da-toggle"><input name="active" type="checkbox">Маршрут активен</label>
         </div>
-        <p class="da-note">Точка внутри границы важнее совпадения по названию. Среди равных совпадений выбирается больший приоритет.</p>
+        <p class="da-note">Внутри МКАД и между МКАД и ЦКАД действуют отдельные зоны. За их пределами контур важнее названия, среди равных совпадений учитывается приоритет.</p>
 
         <h3>Зона доставки</h3>
         <p class="da-note">По одному значению на строку. Подойдут город, район, идентификатор ФИАС или название с регионом, например «Московская область / Истра».</p>
@@ -47,13 +47,13 @@ function zoneTemplate() {
           <p class="da-note">Крестик убирает только границу района из маршрута. Текстовые правила и нарисованный контур сохраняются.</p>
         </div>
         <div class="da-ckad" data-ckad hidden>
-          <strong>ЦКАД · А-113</strong>
+          <strong data-ring-label></strong>
           <p data-outline></p>
           <div class="da-buttons">
             <button type="button" class="da-secondary" data-restore>Вернуть границу ЦКАД</button>
-            <a href="/${ckadFile}" download>Скачать исходный GeoJSON</a>
+            <a data-ring-file download>Скачать исходный GeoJSON</a>
           </div>
-          <p class="da-note">В «Проверке адреса» можно проверить границу без включения маршрута.</p>
+          <p class="da-note">Граница отделяет зону от районов. Если отключить рейс, его адреса потребуют согласования.</p>
         </div>
       </div>
       <div class="da-row">
@@ -103,6 +103,7 @@ function coverage() {
       <label id="dc-try" class="da-toggle" hidden><input type="checkbox" id="dc-trial">Примерить ЦКАД</label>
     </div>
     <div id="dc-filters" role="group" aria-label="Покрытие районов"></div>
+    <div id="dc-rings" aria-label="Зоны Москвы и Подмосковья"></div>
     <p id="dc-info" role="status">Загружаем границы районов…</p>
     <div id="dc-board" hidden>
       <div class="dc-map">
@@ -126,6 +127,7 @@ function coverage() {
           </div>
           <div id="dc-chosen"></div>
           <div id="dc-links"></div>
+          <div id="dc-assignment">
           <select id="dc-route" aria-label="Назначить на маршрут"></select>
           <div id="dc-new" hidden>
             <input id="dc-name" aria-label="Название нового маршрута" maxlength="120" placeholder="Название маршрута">
@@ -137,6 +139,7 @@ function coverage() {
           </div>
           <p class="da-note" id="dc-note"></p>
           <button type="button" class="btn small" id="dc-assign">Добавить в маршрут</button>
+          </div>
         </section>
       </aside>
     </div>
@@ -144,6 +147,7 @@ function coverage() {
       <span id="dc-caption"></span>
       <details>
         <summary>Как считаем покрытие</summary>
+        <p>МКАД и ЦКАД задают две самостоятельные зоны. По умолчанию обе обслуживаются каждый день, заказы на завтра принимаются до 14:00 МСК. В счётчики районов входят только территории вне колец. Если дорога делит район, для назначения доступна только внешняя часть.</p>
         <p>Показана типовая неделя черновика без разовых дат. Учитываем районы, контуры и совпадения названий. Отдельный город, исключения или пересечение с частью района дают частичное покрытие. Выключенные рейсы не учитываются в днях доставки.</p>
         <p>Назначенный район действует по координатам дома. Для спорных адресов, пересечений рейсов и границ используйте проверку адреса. Кнопка «Примерить ЦКАД» меняет только вид карты.</p>
         <p>Границы упрощены для карты · <a href="/districts/index.json" target="_blank" rel="noopener">Справочник</a> · <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">© OpenStreetMap contributors · ODbL 1.0</a></p>
@@ -154,13 +158,15 @@ function coverage() {
 }
 
 function adminView({ config, revision, token, status, mapKey = '' }) {
-  const ckad = ckadTemplate();
-  const current = config.zones?.find(z => z.id === ckad.id);
-  if (JSON.stringify(current?.polygon) === JSON.stringify(ckad.polygon)) delete ckad.polygon;
+  const ckad = ckadTemplate(), mkad = mkadTemplate();
+  for (const preset of [mkad, ckad]) {
+    const current = config.zones?.find(z => z.id === preset.id);
+    if (JSON.stringify(current?.polygon) === JSON.stringify(preset.polygon)) delete preset.polygon;
+  }
   return html`<link rel="stylesheet" href="/deliveryAdmin.css?v=4">
-  <link rel="stylesheet" href="/deliveryCoverage.css?v=1">
+  <link rel="stylesheet" href="/deliveryCoverage.css?v=2">
   <link rel="stylesheet" href="/deliveryMap.css?v=2">
-  <section id="delivery-admin" data-state="${JSON.stringify({ config, revision, status, ckad, regionalPlan: regionalPlan() })}" data-token="${token}">
+  <section id="delivery-admin" data-state="${JSON.stringify({ config, revision, status, ckad, mkad, ckadFile, mkadFile, regionalPlan: regionalPlan() })}" data-token="${token}">
     <noscript>Для проверки адресов и настройки маршрутов включите JavaScript.</noscript>
     <div id="da-controls">
       <div class="da-row da-title">
@@ -246,6 +252,7 @@ function adminView({ config, revision, token, status, mapKey = '' }) {
           <label>Склад<select id="da-filter"><option value="">Все склады</option>${options()}</select></label>
           <label>Найти маршрут<input type="search" id="da-search" placeholder="Город, район или маршрут" autocomplete="off"></label>
           <div id="da-list"></div>
+          <button type="button" id="da-add-mkad" class="da-secondary" hidden>Вернуть зону МКАД</button>
           <button type="button" id="da-add-ckad" class="da-secondary" hidden>Вернуть зону ЦКАД</button>
         </aside>
         <div id="da-zone"></div>
@@ -275,7 +282,7 @@ function adminView({ config, revision, token, status, mapKey = '' }) {
         </div>
       </section>
       ${zoneTemplate()}
-      <p class="da-note da-credit">Границы районов и ось ЦКАД · <a href="https://www.openstreetmap.org/relation/2615355" target="_blank" rel="noopener noreferrer">© OpenStreetMap contributors</a> · <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">ODbL</a></p>
+      <p class="da-note da-credit">Границы районов и оси <a href="https://www.openstreetmap.org/relation/2094222" target="_blank" rel="noopener noreferrer">МКАД</a> и ЦКАД · <a href="https://www.openstreetmap.org/relation/2615355" target="_blank" rel="noopener noreferrer">© OpenStreetMap contributors</a> · <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">ODbL</a></p>
     </div>
     <div id="da-save-bar" hidden>
       <div class="da-messages">
@@ -293,10 +300,12 @@ function adminView({ config, revision, token, status, mapKey = '' }) {
   <script defer src="/deliveryNames.js?v=1"></script>
   <script defer src="/deliveryDistricts.js?v=1"></script>
   <script defer src="/deliveryOverlap.js?v=1"></script>
-  <script defer src="/deliveryCoverageModel.js?v=1"></script>
-  <script defer src="/deliveryAtlas.js?v=1"></script>
-  <script defer src="/deliveryCoverage.js?v=1"></script>
-  <script defer src="/deliveryAdmin.js?v=4"></script>`;
+  <script defer src="/vendor/polygon-clipping.umd.min.js?v=0.15.7"></script>
+  <script defer src="/deliveryRings.js?v=1"></script>
+  <script defer src="/deliveryCoverageModel.js?v=2"></script>
+  <script defer src="/deliveryAtlas.js?v=2"></script>
+  <script defer src="/deliveryCoverage.js?v=2"></script>
+  <script defer src="/deliveryAdmin.js?v=5"></script>`;
 }
 
 module.exports = { adminView };

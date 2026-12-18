@@ -34,27 +34,35 @@ test('Справочник 18 регионов. 47 остановок в 45 ок
   assert.equal(districtIds.size,37);
   const map = build(catalog, await initial());
   assert.deepEqual(map.unknown,[]);
-  assert.deepEqual(statuses(map.rows), { full:37, partial:17, empty:420, off:177 });
+  assert.deepEqual(statuses(map.rows), { full:37, partial:17, empty:430, off:19 });
   assert.equal(catalog.lookup('Орловская область / Орёл')[0].id ===
     catalog.lookup('Орловская область / Орловский район')[0].id,false);
 });
 
 test('Пробный ЦКАД не меняет ни исходный контур, ни статусы обычной карты',async () => {
   const zones = await initial();
+  zones.find(z => z.id === 'mk-ckad').active = false;
   const copy = structuredClone(zones);
-  const {rows} = build(catalog,zones,true);
-  const perCity = rows.filter(r => r.region === 'Москва');
-  assert.deepEqual(statuses(perCity),{full:129,partial:1,empty:2});
-  const first = perCity.find(r => r.hits[0]?.full);
-  assert.equal(view(first,'Москва',5).status,'full');
-  assert.equal(view(first,'Краснодар',5).status,'empty');
+  const { rows, rings } = build(catalog,zones,true);
+  assert.equal(rings.length,2);
+  assert.equal(rows.length,503);
+  assert.equal(rows.filter(r => r.clipped).length,16);
+  assert.equal(rows.filter(r => r.region === 'Москва').length,3);
+  assert.equal(rows.filter(r => r.region === 'Московская область').length,37);
+  const outer = rings.find(r => r.id === 'mk-ckad');
+  assert.equal(outer.polygons[0].length,2);
+  assert.equal(view(outer,'Москва',5).status,'full');
+  assert.equal(view(outer,'Краснодар',5).status,'empty');
   assert.deepEqual(zones,copy);
-  assert.deepEqual(statuses(build(catalog,zones).rows.filter(r => r.region === 'Москва')),{off:130,empty:2});
+  const normal = build(catalog,zones);
+  assert.equal(view(normal.rings.find(r => r.id === 'mk-ckad'),'',0).status,'off');
+  assert.deepEqual(statuses(normal.rows),statuses(rows));
+  assert.ok(!rows.some(d=>d.hits.some(h=>h.zone.id==='mk-ckad' || h.zone.id==='mk-mkad')));
 });
 
 test('Недельная сводка разделяет выключенные рейсы, другие дни и правила вне карты',async () => {
   const zones = await initial();
-  zones[1].include.push('Чужая область / Пример');
+  zones.find(z => z.id === 'mk-2-1').include.push('Чужая область / Пример');
   const { rows, unknown } = build(catalog,zones);
   assert.deepEqual(unknown.map(m => m.rule),['Чужая область / Пример']);
   const kolomna = rows.find(r => r.id === '181356');
@@ -64,7 +72,7 @@ test('Недельная сводка разделяет выключенные 
   assert.deepEqual(statuses(spb),{off:18});
   const len = rows.filter(r => r.region === 'Ленинградская область');
   assert.deepEqual(statuses(len),{empty:18});
-  const chosen = {...zones[1],include:[], districts:len.slice(0,2).map(d=>d.id)};
+  const chosen = {...zones.find(z => z.id === 'mk-2-1'),include:[], districts:len.slice(0,2).map(d=>d.id)};
   assert.deepEqual(statuses(build(catalog,[chosen]).rows),{full:2, empty:649});
   const guarded = {...chosen,exclude:['Неизвестный посёлок']};
   assert.deepEqual(statuses(build(catalog,[guarded]).rows),{partial:2, empty:649});

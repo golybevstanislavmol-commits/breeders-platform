@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const { randomUUID } = require('node:crypto');
 const { startLocal } = require('../scripts/local-test');
 const { applyDelivery, issueTicket } = require('../src/delivery/ticket');
-const { ckadFile } = require('../src/delivery/config');
+const { ckadFile, mkadFile } = require('../src/delivery/config');
 
 test('После 14:00 МСК старый расчёт не даёт заказать закрытый рейс', () => {
   const before = new Date('2026-12-18T10:59:50Z'), after = new Date('2026-12-18T11:00:00Z');
@@ -77,12 +77,17 @@ test('Логистика, оформление и работа с рейсами
     assert.match(properties.attribution,/OpenStreetMap/);
     const template = config.zones.find(z => z.id === 'mk-ckad');
     assert.deepEqual(geometry.coordinates[0], [...template.polygon,template.polygon[0]]);
+    const inner = config.zones.find(z => z.id === 'mk-mkad');
+    const source = await (await fetch(base + '/' + mkadFile)).json();
+    assert.deepEqual(source.geometry.coordinates[0],[...inner.polygon,inner.polygon[0]]);
     const trial = structuredClone(config);
-    trial.zones.find(z => z.id === template.id).active = true;
+    trial.zones.find(z => z.id === template.id).active = false;
     const inside = {query:'55.75, 37.61'};
-    assert.equal((await check({...inside, config:trial})).quote.zoneId, template.id);
+    assert.equal((await check({...inside, config:trial})).quote.zoneId, inner.id);
+    assert.equal((await check({query:'55.814, 37.079',config:trial})).quote.matched,false);
+    assert.equal((await check({query:'55.814, 37.079'})).quote.zoneId,template.id);
     assert.equal((await check({query:'56.344, 37.556',config:trial})).quote.matched, false);
-    assert.equal((await check(inside)).quote.matched,false);
+    assert.equal((await check(inside)).quote.zoneId,inner.id);
     await post(buyer,quote,input,409);
     assert.equal((await one("SELECT count(*)::int AS n FROM settings WHERE key='delivery_zones'")).n, 0);
   });
@@ -106,11 +111,11 @@ test('Логистика, оформление и работа с рейсами
     const draft=structuredClone(config);
     const ring=draft.zones.find(z=>z.id==='mk-ckad');
     Object.assign(ring,{active:true,price:200,freeFrom:600,polygon:[[37,55],[38,55],[38,56],[37,56]]});
-    const result=await check({config:draft,query:'55.75, 37.61'});
+    const result=await check({config:draft,query:'55.814, 37.079'});
     assert.equal(result.quote.zoneId,ring.id);
     assert.equal(result.quote.price,200);
-    assert.equal((await check({config:draft,query:'55.75, 37.61',goods:600})).quote.price,0);
-    assert.equal((await check({query:'55.75, 37.61'})).quote.matched,false);
+    assert.equal((await check({config:draft,query:'55.814, 37.079',goods:600})).quote.price,0);
+    assert.equal((await check({query:'55.75, 37.61'})).quote.zoneId,'mk-mkad');
     assert.equal((await one("SELECT count(*)::int AS n FROM settings WHERE key='delivery_zones'")).n,0);
     assert.equal((await one('SELECT count(*)::int AS n FROM orders')).n,0);
   });

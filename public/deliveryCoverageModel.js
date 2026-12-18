@@ -3,6 +3,9 @@
   const node = typeof module !== 'undefined';
   const { place, regionKey, words } = node ? require('./deliveryNames') : window.deliveryNames;
   const overlap = node ? require('./deliveryOverlap') : window.deliveryOverlap;
+  const split = node ? require('./deliveryRings') : window.deliveryRings;
+  const ringNames = new Map([['mk-mkad','В пределах МКАД'], ['mk-ckad','От МКАД до ЦКАД']]);
+  const isRing = id => ringNames.has(id);
   const districtType = /(?:^| )(?:городской округ|муниципальный (?:округ|район)|район|р-н|г о|м о)(?: |$)/;
 
   function indexDistricts(rows, plan) {
@@ -49,11 +52,19 @@
 
   function build(catalog, zones, trial = false) {
     const { byId, lookup } = catalog;
-    const entries = new Map([...byId.values()].map(d => [d.id, { ...d, hits: [] }]));
+    const cut = split([...byId.values()], zones);
+    const entries = new Map(cut.outside.map(d => [d.id, { ...d, hits: [] }]));
+    const rings = [];
     const unknown = [];
     for (const z of zones) {
       const simulated = trial && z.id === 'mk-ckad' && !z.active;
       const live = (z.active || simulated) && !!z.days.length;
+      if (isRing(z.id)) {
+        const part = cut.rings.find(row => row.id === z.id);
+        if (part) rings.push({ ...part, ring:true, name:ringNames.get(z.id), region:'Москва и область',
+          hits:[{ zone:z, live, simulated, full:true, reason:'ring', exception:!!z.exclude.length }] });
+        continue;
+      }
       const links = new Map(), exceptions = new Set(), excluded = new Set();
       const rank = { city: 1, partial: 2, district: 3, polygon: 4, explicit: 5 };
       function add(id, reason, label) {
@@ -75,7 +86,7 @@
       }
       for (const id of z.districts || []) add(id, 'explicit');
       if (z.polygon?.length >= 3) {
-        for (const d of byId.values()) {
+        for (const d of entries.values()) {
           const type = overlap(d.polygons, z.polygon);
           if (type !== 'none') add(d.id, type === 'full' ? 'polygon' : 'partial');
         }
@@ -88,7 +99,7 @@
         row.hits.push({ zone:z, ...link, exception, full, live, simulated });
       }
     }
-    return { rows:[...entries.values()], unknown };
+    return { rows:[...entries.values()], unknown, rings };
   }
 
   function view(row, warehouse, day) {
@@ -100,7 +111,7 @@
       : live.length ? 'other' : hits.length ? 'off' : 'empty';
     return { ...row, hits, routes, days, status };
   }
-  const model = { indexDistricts, build, view };
+  const model = { indexDistricts, build, view, isRing };
   if (node) module.exports = model;
   else window.deliveryCoverageModel = model;
 })();

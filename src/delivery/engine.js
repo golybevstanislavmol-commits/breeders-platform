@@ -1,3 +1,4 @@
+const districts = require('./districts');
 const { cents } = require('../money');
 
 const DAY = 86400000;
@@ -23,33 +24,7 @@ function nextDates(zone, now) {
   return [...choices].sort().slice(0, 3);
 }
 
-function words(value) {
-  return String(value || '').normalize('NFKC').toLowerCase().replaceAll('ё', 'е')
-    .replace(/[‐‑‒–—−]/g, '-').replace(/[.\s]+/g, ' ').replace(/ *- */g, '-').trim();
-}
-
-const district = 'городской округ|муниципальный район|муниципальный округ|г о|м о|р-н|р н|район';
-const typePrefix = new RegExp('^(?:' + district + '|город|г|рабочий поселок|рп|поселок городского типа|пгт|поселок|пос|п|село|с|деревня|дер|д|станица|ст-ца|хутор|х) ');
-const districtSuffix = new RegExp(' (?:' + district + ')$');
-const street = /(?:^| )(?:ул|улица|переулок|пер|проспект|пр-кт|бульвар|шоссе|ш|проезд|площадь|набережная|наб|дом)(?: |$)/;
-
-function alias(s) {
-  if (s === 'спб' || s === 'санкт петербург') return 'санкт-петербург';
-  return s === 'мск' ? 'москва' : s;
-}
-
-function place(s) {
-  return alias(words(s).replace(typePrefix, '').replace(districtSuffix, ''));
-}
-
-function region(s) {
-  if (words(s) === 'мо') return 'московская область';
-  return alias(words(s).replace(/^(?:г|город) /, '').replace(/^обл(?:асть)? (.+)$/, '$1 область')
-    .replace(/ обл$/, ' область').replace(/^край (.+)$/, '$1 край').replace(/^респ /, 'республика '));
-}
-
-// В отдельном поле region название может прийти без типа субъекта.
-const regionKey = s => region(s).replace(/ (?:область|край)$/, '').replace(/^республика /, '');
+const { words, place, region, regionKey, street } = require('../../public/deliveryNames');
 const identifier = s => String(s || '').trim().toLowerCase().replace(/^(?:фиас|fias):\s*/, '');
 const fiasId = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/;
 function needsFias(config) {
@@ -141,6 +116,7 @@ function quote(config, address = {}, goods = 0, now = new Date()) {
   const lon = coordinate(address.lon, 180), lat = coordinate(address.lat, 90);
   const exact = address.exact === true && lon !== null && lat !== null;
   const options = [], uncertain = [];
+  let borderPriority = -Infinity;
   const missing = new Map();
   // Флаг включения проверяет оформление. Администратор может рассчитать черновик.
   for (const zone of config?.zones || []) {
@@ -157,12 +133,37 @@ function quote(config, address = {}, goods = 0, now = new Date()) {
         uncertain.push(zone);
       }
     }
+    if (!inside && zone.districts?.length) {
+      for (const id of zone.districts) {
+        const d = districts.get(id);
+        if (!d) return manual('Проверьте границы района.');
+        if (!exact) {
+          if (!location.subject || regionKey(d.region) === location.subject) {
+            uncertain.push(zone);
+            break;
+          }
+          continue;
+        }
+        const hit = districts.position(d, lon, lat);
+        if (hit === 'boundary') {
+          borderPriority = Math.max(borderPriority, zone.priority || 0);
+          continue;
+        }
+        if (hit === 'inside') {
+          inside = true;
+          break;
+        }
+      }
+    }
     if (inside || matches(zone.include, location, missing)) {
       options.push({ zone, inside, priority: zone.priority || 0, exclusions });
     }
   }
   options.sort((a, b) => Number(b.inside) - Number(a.inside) || b.priority - a.priority);
   const [first, second] = options;
+  if (borderPriority !== -Infinity && (!first?.inside || first.priority <= borderPriority)) {
+    return manual('Адрес рядом с границей района. Доставку согласует менеджер.');
+  }
   if (!first && missing.size) return manual(regionHint(missing));
   if (!first) return manual('Маршрут для адреса не определён. Доставку согласует менеджер.');
   if (first.exclusions.size) return manual(regionHint(first.exclusions));
@@ -176,7 +177,7 @@ function quote(config, address = {}, goods = 0, now = new Date()) {
     if (other.id === 'mk-ckad' && location.subject) {
       return location.subject === 'москва' || location.subject === 'московская';
     }
-    return other.warehouse === zone.warehouse;
+    return other.districts?.length || other.warehouse === zone.warehouse;
   })) return manual('Для выбора маршрута нужны точные координаты. Доставку согласует менеджер.');
 
   return quoteZone(zone, goods, now);

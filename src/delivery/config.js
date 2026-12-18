@@ -1,3 +1,4 @@
+const districts = require('./districts');
 const { createHash } = require('node:crypto');
 const { readFileSync } = require('node:fs');
 const { join } = require('node:path');
@@ -173,11 +174,14 @@ function normalizeZone(zone) {
   check(days.every(day => Number.isInteger(day) && day >= 1 && day <= 7), 'Дни недели задаются числами от 1 до 7.');
   days.sort((a, b) => a - b);
   const include = rules(zone.include), exclude = rules(zone.exclude), polygon = boundary(zone.polygon);
+  const assigned = [...new Set(list(zone.districts, 1000, 'Районы'))];
+  check(assigned.every(key => typeof key === 'string' && districts.get(key)), 'Неизвестный район. Обновите карту.');
+  check(id !== 'mk-ckad' || !assigned.length, 'Для ЦКАД используется только контур.');
   check(id !== 'mk-ckad' || !include.length, 'Для ЦКАД оставьте поле «Куда доставляем» пустым. Зону задаёт граница на карте.');
   if (active) {
     check(days.length, 'Выберите дни доставки.');
     check(id !== 'mk-ckad' || polygon.length, 'Перед включением ЦКАД укажите границу зоны на карте.');
-    check(include.length || polygon.length, 'Укажите адреса или границу зоны на карте.');
+    check(include.length || polygon.length || assigned.length, 'Укажите адреса или границу зоны на карте.');
   }
   const closed = dates(zone.closed), extra = dates(zone.extra);
   check(!closed.some(day => extra.includes(day)), 'Дата не может быть одновременно выходным и дополнительным рейсом.');
@@ -187,6 +191,7 @@ function normalizeZone(zone) {
     min: amount(min, 'Минимальная сумма заказа', false),
     freeFrom: amount(zone.freeFrom, 'Бесплатно от'),
     include, exclude, polygon, closed, extra,
+    ...(assigned.length ? { districts: assigned } : {}),
   };
 }
 

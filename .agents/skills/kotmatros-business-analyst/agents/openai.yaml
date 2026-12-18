@@ -1,0 +1,7 @@
+interface:
+  display_name: "КотМатрос · Бизнес-аналитик"
+  short_description: "Бизнес-процессы, права и критерии приёмки"
+  brand_color: "#1F7A4F"
+  default_prompt: "Используй $kotmatros-business-analyst, чтобы разобрать повтор заказа менеджером. Сверь текущие права и цены, опиши исключения и критерии приёмки."
+policy:
+  allow_implicit_invocation: true

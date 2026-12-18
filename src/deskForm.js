@@ -1,5 +1,5 @@
 const { html, rub } = require('./html');
-const { ADDR_FIELDS, METHODS, PAYMENTS } = require('./checkout');
+const { ADDR_FIELDS, METHODS, PAYMENTS, deliveryAssets, deliveryPanel } = require('./checkout');
 const warehouseLabel = require('./warehouseLabel');
 
 function contacts(prefix = '') {
@@ -15,9 +15,11 @@ function form({ base, token, key, cfg, days, client, repeat = null }) {
   const method = methods.includes(previous.method) ? previous.method : methods[0];
   const address = previous.method === 'courier' ? previous.addr || {} : {};
   const pointChanged = previous.method === 'pickup' && !cfg.pickup_points.includes(previous.point);
+  const dynamic = cfg.courier && cfg.delivery?.enabled;
   return html`<link rel="stylesheet" href="/deskForm.css?v=2">
+  ${dynamic ? deliveryAssets() : ''}
   <form class="df" method="post" action="${base}/new" autocomplete="off" data-base="${base}"
-    data-delivery="${cfg.courier_price}" data-free="${cfg.free_from}" data-client="${JSON.stringify(client || null)}">
+    data-delivery="${dynamic ? '' : cfg.courier_price}" data-free="${dynamic ? '' : cfg.free_from}" data-client="${JSON.stringify(client || null)}">
     <input type="hidden" name="token" value="${token}">
     <input type="hidden" name="key" value="${key}">
     <input type="hidden" name="revision" value="${require('./services/checkoutConfig').checkoutRevision(cfg,'desk')}">
@@ -76,16 +78,16 @@ function form({ base, token, key, cfg, days, client, repeat = null }) {
               <input name="${k}" maxlength="${len}" value="${address[k]}" ${i < 2 && 'required'}></label>`)}
           </div>
           <label>Для курьера<input name="addr_note" maxlength="300" placeholder="Как найти подъезд, код ворот"></label>
-          <div class="df-pair">
+          ${dynamic ? deliveryPanel() : html`<div class="df-pair">
             ${days.length > 0 && html`<label>Дата<select name="date"><option value="">Как можно скорее</option>
               ${days.map(d => html`<option value="${d.value}">${d.wd}, ${d.day}</option>`)}
             </select></label>`}
             ${cfg.slots.length > 0 && html`<label>Время<select name="slot"><option value="">Любое</option>
               ${cfg.slots.map(slot => html`<option value="${slot}">${slot}</option>`)}
             </select></label>`}
-          </div>
+          </div>`}
           ${cfg.courier_note && html`<small>${cfg.courier_note}</small>`}
-          ${cfg.free_from != null && html`<small>Бесплатная доставка от ${rub(cfg.free_from)}</small>`}
+          ${!dynamic && cfg.free_from != null && html`<small>Бесплатная доставка от ${rub(cfg.free_from)}</small>`}
         </fieldset>`}
         <label class="df-check"><input type="checkbox" name="who" value="other">Получит другой человек</label>
         <fieldset id="df-other" hidden disabled>${contacts('r_')}</fieldset>
@@ -113,7 +115,7 @@ function form({ base, token, key, cfg, days, client, repeat = null }) {
       <button type="submit" class="df-submit" disabled>Создать заказ</button>
     </aside>
   </form>
-  <script src="/deskForm.js?v=3" defer></script>`;
+  <script src="/deskForm.js?v=4" defer></script>`;
 }
 
 module.exports = { form };

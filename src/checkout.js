@@ -81,6 +81,8 @@ const dayText = (iso) => {
   const d = new Date(iso + 'T00:00:00Z');
   return `${WD[d.getUTCDay()]}, ${d.getUTCDate()} ${MON[d.getUTCMonth()]}`;
 };
+const deliveryDay = d => d.delivery && !d.date ? 'По согласованию' : dayText(d.date);
+const deliveryCost = d => d.delivery && d.delivery_price == null ? 'По согласованию' : priceText(d.delivery_price);
 
 // Адрес из полей формы одной строкой: «Москва, Ленина 5, кв. 12, подъезд 2, этаж 4, домофон 12К».
 const ADDR_FIELDS = [['city', 'Город', 80], ['street', 'Улица и дом', 200], ['flat', 'Кв. / офис', 20], ['entrance', 'Подъезд', 10], ['floor', 'Этаж', 10], ['intercom', 'Домофон', 20]];
@@ -127,10 +129,16 @@ function parseCheckout(body, cfg, user, saved) {
       d.addr = a; addrOp = { type: 'insert', a };
     }
     if (d.addr) { d.address = composeAddress(d.addr); d.addr_note = d.addr.note || ''; d.addr_label = d.addr.label || ''; }
-    d.date = dayOptions(cfg).some(o => o.value === body.date) ? body.date : '';
-    d.slot = cfg.slots.includes(body.slot) ? body.slot : '';
-    if (body.date && !d.date) errors.push('Дата доставки недоступна. Выберите другую дату');
-    if (body.slot && !d.slot) errors.push('Интервал доставки недоступен. Выберите другое время');
+    if (cfg.delivery?.enabled) {
+      // Маршрут, дату и цену проверяет сервис доставки по адресу и сумме всего заказа.
+      d.date = body.date || '';
+      d.slot = '';
+    } else {
+      d.date = dayOptions(cfg).some(o => o.value === body.date) ? body.date : '';
+      d.slot = cfg.slots.includes(body.slot) ? body.slot : '';
+      if (body.date && !d.date) errors.push('Дата доставки недоступна. Выберите другую дату');
+      if (body.slot && !d.slot) errors.push('Интервал доставки недоступен. Выберите другое время');
+    }
   } else {
     const i = /^\d+$/.test(body.point) ? body.point : -1;
     if (cfg.pickup_points[i]) d.point = cfg.pickup_points[i];
@@ -160,13 +168,14 @@ function detailsText(o) {
   const d = o.details || {};
   if (!d.method) return o.address;
   return [methodLine(d),
+    d.delivery?.route ? [d.delivery.warehouse, d.delivery.route].join(' · ') : '',
     d.addr_note ? `Комментарий к адресу: ${d.addr_note}` : '',
-    d.method === 'courier' ? `Когда: ${dayText(d.date)}${d.slot ? ', ' + d.slot : ''}` : '',
+    d.method === 'courier' ? `Когда: ${deliveryDay(d)}${d.slot ? ', ' + d.slot : ''}` : '',
     `Получатель: ${d.name}, ${d.phone}${d.for_other ? ' (заказ не себе)' : ''}`,
     d.for_other && d.buyer ? `Заказчик: ${d.buyer.name}, ${d.buyer.phone}` : '',
     `Оплата: ${(PAYMENTS[d.payment] || [d.payment])[0]}`,
     `Связаться: ${CONTACTS[d.contact] || 'Позвонить'}`,
-    d.method === 'courier' ? `Доставка: ${priceText(d.delivery_price)}` : ''].filter(Boolean).join('\n');
+    d.method === 'courier' ? `Доставка: ${deliveryCost(d)}` : ''].filter(Boolean).join('\n');
 }
 
 const chk = (attrs, label) => html`<label class="cbx"><input type="checkbox" ${raw(attrs)}><span class="cbx-box" aria-hidden="true"></span>${label}</label>`;
@@ -233,25 +242,41 @@ function cartPage({ items, out, balance, tier, earn }) {
 }
 
 // ---------- Оформление ----------
+function deliveryAssets() {
+  return html`<link rel="stylesheet" href="/deliveryCheckout.css?v=1">
+    <script defer src="/deliveryCheckout.js?v=1"></script>`;
+}
+
+function deliveryPanel(date = '') {
+  return html`<div class="dc" data-delivery-checkout data-initial-date="${/^\d{4}-\d{2}-\d{2}$/.test(date) ? date : ''}">
+    <input type="hidden" name="delivery_ticket" value="">
+    <div class="dc-status" role="status" aria-live="polite">Чтобы рассчитать доставку, включите JavaScript и укажите адрес.</div>
+    <div class="dc-days" role="group" aria-label="Дата доставки"></div>
+    <button class="dc-retry" type="button" hidden>Обновить расчёт</button>
+  </div>`;
+}
+
 function checkoutPage({ checkoutKey, items, balance, tier, earn, cfg, saved, user, v = {}, errors = [] }) {
   const goods = require('./money').totalFor(items);
   const count = items.reduce((s, i) => s + i.qty, 0);
   const maxPts = Math.min(Math.max(0, balance), maxRedeem(goods, tier));
   const methods = [cfg.courier && 'courier', cfg.pickup && 'pickup'].filter(Boolean);
   const method = methods.includes(v.method) ? v.method : methods[0];
-  const dp = (m) => deliveryPrice(cfg, m, goods);
+  const dynamic = cfg.courier && cfg.delivery?.enabled;
+  const waiting = dynamic && method === 'courier';
+  const dp = (m) => dynamic && m === 'courier' ? null : deliveryPrice(cfg, m, goods);
   const val = (k, def = '') => (v[k] != null ? v[k] : def);
   const addrPick = v.addr == null && saved.length ? String(saved[0].id)
     : saved.some(r => String(r.id) === String(v.addr)) ? String(v.addr) : 'new';
   const editing = v.addr_edit === '1' && addrPick !== 'new';
-  const days = dayOptions(cfg);
+  const days = dynamic ? [] : dayOptions(cfg);
   const usePts = v.use_points != null ? !!v.use_points : false;
   const ptsVal = v.points != null ? Math.max(0, Math.min(parseInt(v.points, 10) || 0, maxPts)) : maxPts;
   const ep = earn ? earn.pct : 0;
   const radio = (name, value, checked, body, attrs = '') => html`<label class="co-opt"><input type="radio" name="${name}" value="${value}" ${checked ? 'checked' : ''} ${raw(attrs)}><span class="co-opt-body">${body}</span></label>`;
   // номера шагов ставит CSS-счётчик: скрытый шаг (дата при самовывозе) не сбивает нумерацию
   const sec = (h, body, attrs = '') => html`<section class="panel co-sec" ${raw(attrs)}><h2 class="co-h"><span class="co-n" aria-hidden="true"></span>${h}</h2>${body}</section>`;
-  return html`<a href="/app/cart" class="back-link">← Вернуться в корзину</a>
+  return html`${dynamic ? deliveryAssets() : ''}<a href="/app/cart" class="back-link">← Вернуться в корзину</a>
   <h1 class="h1">Оформление заказа</h1>
   ${errors.length ? html`<div class="flash error co-err" role="alert"><b>Проверьте данные:</b> ${errors.join('; ')}</div>` : ''}
   <form method="post" action="/app/order" id="co" class="cart co" novalidate
@@ -261,7 +286,7 @@ function checkoutPage({ checkoutKey, items, balance, tier, earn, cfg, saved, use
     <div class="co-main">
       ${sec('Способ получения', html`
         ${methods.length > 1 ? html`<div class="co-opts two">
-          ${methods.map(m => radio('method', m, m === method, html`<b>${METHODS[m]}</b><span class="muted">${priceText(dp(m))}</span>`, `data-price="${dp(m) == null ? '' : dp(m)}"`))}
+          ${methods.map(m => radio('method', m, m === method, html`<b>${METHODS[m]}</b><span class="muted">${dynamic && m === 'courier' ? 'По адресу' : priceText(dp(m))}</span>`, `data-price="${dp(m) == null ? '' : dp(m)}"`))}
         </div>` : html`<b>${METHODS[method]}</b><input type="hidden" name="method" value="${method}" data-price="${dp(method) == null ? '' : dp(method)}">`}
         ${cfg.courier ? html`<div class="co-courier" ${method === 'courier' ? '' : raw('hidden')}>
           ${saved.length ? html`<div class="co-opts addr-list">
@@ -288,13 +313,13 @@ function checkoutPage({ checkoutKey, items, balance, tier, earn, cfg, saved, use
               <button type="button" class="link" id="addrCancel">Отменить изменения</button>
             </div>` : ''}
           </div>
-          ${cfg.courier_note || cfg.free_from ? html`<p class="muted small">${[cfg.courier_note, cfg.free_from ? `Бесплатная доставка от ${rub(cfg.free_from)}` : ''].filter(Boolean).join(' · ')}</p>` : ''}
+          ${cfg.courier_note || (!dynamic && cfg.free_from) ? html`<p class="muted small">${[cfg.courier_note, !dynamic && cfg.free_from ? `Бесплатная доставка от ${rub(cfg.free_from)}` : ''].filter(Boolean).join(' · ')}</p>` : ''}
         </div>` : ''}
         ${cfg.pickup ? html`<div class="co-pickup" ${method === 'pickup' ? '' : raw('hidden')}>
           <div class="co-opts">${cfg.pickup_points.map((p, i) => radio('point', i, String(v.point) === String(i) || (v.point == null && i === 0), html`<b>${warehouseLabel(p)}</b><span class="muted">Бесплатно · менеджер сообщит, когда заказ будет готов</span>`))}</div>
         </div>` : ''}
       `)}
-      ${cfg.courier ? sec('Когда доставить', html`
+      ${cfg.courier ? sec('Когда доставить', dynamic ? deliveryPanel(v.date) : html`
         <div class="chips-r">
           ${radio('date', '', !days.some(d => d.value === v.date), html`<b>Как можно скорее</b>`)}
           ${days.map(d => radio('date', d.value, v.date === d.value, html`<b>${d.wd}</b><span>${d.day}</span>`))}
@@ -341,16 +366,16 @@ function checkoutPage({ checkoutKey, items, balance, tier, earn, cfg, saved, use
       </div>` : ''}
       <div class="sum-line"><span>Товары, ${count} шт.</span><b>${rub(goods)}</b></div>
       <div class="sum-line minus-line" id="ptsLine" ${usePts && ptsVal ? '' : raw('hidden')}><span>Баллами</span><b>−<span id="ptsUsed">${pts(ptsVal)}</span> ₽</b></div>
-      <div class="sum-line"><span>Доставка</span><b id="dLine">${priceText(dp(method))}</b></div>
-      <div class="sum-line total"><span>Итого</span><b id="pay">${rub(goods - (usePts ? ptsVal : 0) + (dp(method) || 0))}</b></div>
+      <div class="sum-line"><span>Доставка</span><b id="dLine">${waiting ? 'По адресу' : priceText(dp(method))}</b></div>
+      <div class="sum-line total"><span id="coCaption">${waiting ? 'Без доставки' : 'Итого'}</span><b id="pay">${rub(goods - (usePts ? ptsVal : 0) + (dp(method) || 0))}</b></div>
       ${ep > 0 ? html`<div class="earn-box"><b>+${pts(orderPoints(goods, ep))} баллов</b> вернутся после получения · ${fmtPct(ep)}%</div>` : ''}
-      <button class="btn-cta" id="coSubmit">Подтвердить заказ</button>
+      <button class="btn-cta" id="coSubmit" ${waiting ? 'disabled' : ''}>Подтвердить заказ</button>
       <p class="muted small">Оплата — после подтверждения. Менеджер проверит наличие, согласует доставку и итоговую сумму. Списанные баллы вернутся, если заказ отменят.</p>
     </aside>
   </form>
   <div class="buybar" id="buybar">
-    <div class="bb-sum"><b id="barTotal">${rub(goods - (usePts ? ptsVal : 0) + (dp(method) || 0))}</b><span class="muted">${count} ${plural(count, 'товар', 'товара', 'товаров')}</span></div>
-    <button form="co" class="btn-cta">Подтвердить</button>
+    <div class="bb-sum"><b id="barTotal">${rub(goods - (usePts ? ptsVal : 0) + (dp(method) || 0))}</b><span class="muted" id="coBarCaption">${waiting ? 'Без доставки' : `${count} ${plural(count, 'товар', 'товара', 'товаров')}`}</span></div>
+    <button form="co" class="btn-cta" ${waiting ? 'disabled' : ''}>Подтвердить</button>
   </div>`;
 }
 
@@ -387,7 +412,7 @@ function orderPage({ o, products, isNew }) {
       ${!isNew ? html`<p class="muted small">Оформлен ${date(o.created_at)}</p>` : ''}
       ${d.method ? html`<dl class="o-dl">
         <dt>${METHODS[d.method]}</dt><dd>${d.method === 'pickup' ? warehouseLabel(d.point) : d.address}${d.addr_note ? html`<span class="muted o-note">${d.addr_note}</span>` : ''}</dd>
-        ${d.method === 'courier' ? html`<dt>Когда</dt><dd>${dayText(d.date)}${d.slot ? `, ${d.slot}` : ''}</dd>` : ''}
+        ${d.method === 'courier' ? html`<dt>Когда</dt><dd>${deliveryDay(d)}${d.slot ? `, ${d.slot}` : ''}</dd>` : ''}
         <dt>Получатель</dt><dd>${d.name}, ${d.phone}</dd>
         ${d.for_other && d.buyer ? html`<dt>Заказчик</dt><dd>${d.buyer.name}, ${d.buyer.phone}</dd>` : ''}
         <dt>Оплата</dt><dd>${(PAYMENTS[d.payment] || [d.payment])[0]}</dd>
@@ -397,8 +422,8 @@ function orderPage({ o, products, isNew }) {
       <div class="sum-line"><span>Товары</span><b>${rub(goods)}</b></div>
       ${o.total !== goods ? html`<div class="sum-line"><span>После проверки менеджером</span><b>${rub(o.total)}</b></div>` : ''}
       ${o.points_used ? html`<div class="sum-line minus-line"><span>Баллами</span><b>−${pts(o.points_used)} ₽</b></div>` : ''}
-      ${d.method === 'courier' ? html`<div class="sum-line"><span>Доставка</span><b>${priceText(d.delivery_price)}</b></div>` : ''}
-      <div class="sum-line total"><span>Итого</span><b>${rub(pay)}</b></div>
+      ${d.method === 'courier' ? html`<div class="sum-line"><span>Доставка</span><b>${deliveryCost(d)}</b></div>` : ''}
+      <div class="sum-line total"><span>${d.delivery && d.delivery_price == null ? 'Без доставки' : 'Итого'}</span><b>${rub(pay)}</b></div>
       ${canRepeat ? html`<form method="post" action="/app/orders/${o.id}/repeat"><button class="btn-ghost-s bordered wide">Повторить заказ</button></form>` : ''}
     </aside>
   </div>`;
@@ -418,6 +443,9 @@ function ordersPage({ orders }) {
 // ---------- Админка: доставка и оплата ----------
 function adminSettings({ cfg }) {
   return html`<div class="page-head"><h1>Доставка и оплата</h1><a href="/admin/orders" class="btn small ghost">← Заказы</a></div>
+  <p class="panel"><a href="/admin/delivery">Логистика · зоны и маршруты →</a><br>
+    ${cfg.delivery?.enabled ? 'Стоимость и даты курьерской доставки определяются по маршруту. Общий тариф, интервалы и количество дней ниже не используются.'
+      : 'В разделе «Логистика» можно настроить расписания и тарифы по адресам, проверить расчёт и включить его для магазина.'}</p>
   <form method="post" action="/admin/checkout" class="panel form co-admin">
     <h3>Курьер</h3>
     <label class="chk-l"><input type="checkbox" name="courier" value="1" ${cfg.courier ? 'checked' : ''}> Доставка курьером</label>
@@ -439,4 +467,4 @@ function adminSettings({ cfg }) {
   </form>`;
 }
 
-module.exports = { dayOptions, composeAddress, ADDR_FIELDS, config, configFromForm, deliveryPrice, priceText, parseCheckout, detailsText, dayText, cartPage, checkoutPage, orderPage, ordersPage, adminSettings, PAYMENTS, METHODS };
+module.exports = { dayOptions, composeAddress, ADDR_FIELDS, config, configFromForm, deliveryPrice, priceText, parseCheckout, detailsText, dayText, cartPage, checkoutPage, orderPage, ordersPage, adminSettings, PAYMENTS, METHODS, deliveryAssets, deliveryPanel, deliveryDay, deliveryCost };

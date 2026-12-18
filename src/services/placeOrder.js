@@ -1,4 +1,5 @@
 const CO = require('../checkout');
+const { applyDelivery } = require('../delivery/ticket');
 const { requiresSms } = require('../authSecurity');
 const { inTx } = require('../db/transaction');
 const { balance, loyalty, maxRedeem, award } = require('../points');
@@ -35,7 +36,8 @@ function placeOrder({ user, key, revision, expectedCart, body, wantPts }) {
     // Остаток носит справочный характер. Количество подтверждает менеджер.
     const total = require('../money').totalFor(items);
     if (expectedGoods != null && Number(expectedGoods) !== require('../money').cents(total)) return { cartError: "Стоимость товаров изменилась. Проверьте корзину." };
-    details.delivery_price = CO.deliveryPrice(cfg, details.method, total);
+    const deliveryError = applyDelivery(cfg, details, body, total, user.id);
+    if (deliveryError) return { invalid: true, errors: [deliveryError] };
     const bal = await balance(db, user.id);
     const { tier } = await loyalty(db, user);
     const used = Math.max(0, Math.min(wantPts, bal, maxRedeem(total, tier)));

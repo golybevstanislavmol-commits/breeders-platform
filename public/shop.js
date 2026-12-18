@@ -476,6 +476,9 @@
   if (co) {
     var goods = +co.dataset.goods, maxP = +co.dataset.max;
     var use = $('usePts'), inp = $('pointsInput');
+    var deliveryBox = co.querySelector('[data-delivery-checkout]'), delivery;
+    var courierLabel = co.querySelector('[name=method][value=courier] + .co-opt-body .muted');
+    var orderButtons = document.querySelectorAll('#coSubmit, button[form=co]');
     var val = function (name) { var el = co.querySelector('[name="' + name + '"]:checked') || co.querySelector('input[type=hidden][name="' + name + '"]'); return el; };
     var upd = function () {
       var m = val('method'), method = m ? m.value : 'courier';
@@ -494,9 +497,26 @@
       }
       $('ptsLine').hidden = !used; setText('ptsUsed', num(used));
       var p = m && m.dataset.price, d = p === '' || p == null ? null : +p;
-      setText('dLine', d === 0 ? 'Бесплатно' : d == null ? 'Рассчитает менеджер' : fmt(d));
-      setText('pay', fmt(goods - used + (d || 0))); setText('barTotal', fmt(goods - used + (d || 0)));
+      var ready = true, caption = d === 0 ? 'Бесплатно' : d == null ? 'Рассчитает менеджер' : fmt(d);
+      if (deliveryBox) {
+        var courier = method === 'courier';
+        var calc = delivery && delivery.sync(courier, goods);
+        if (courier) {
+          ready = !!(calc && calc.ready);
+          d = calc ? calc.price : null;
+          caption = calc ? calc.caption : 'Обновите страницу';
+        }
+        if (courierLabel) courierLabel.textContent = courier ? caption : 'По адресу';
+        setText('coCaption', d == null ? 'Без доставки' : 'Итого');
+        setText('coBarCaption', d == null ? 'Без доставки' : 'Итого');
+        orderButtons.forEach(function (b) { b.disabled = !ready || !!co.dataset.sent; });
+      }
+      var finalPrice = (Math.round(goods * 100) - used * 100 + Math.round((d || 0) * 100)) / 100;
+      setText('dLine', caption);
+      setText('pay', fmt(finalPrice)); setText('barTotal', fmt(finalPrice));
+      return ready;
     };
+    if (deliveryBox && window.deliveryCheckout) delivery = window.deliveryCheckout(co, upd);
     // Адресная книга: «Изменить» открывает форму с полями адреса, «+ Новый адрес» — пустую.
     var addrForm = function (data) {
       var ed = co.querySelector('[name=addr_edit]'), act = co.querySelector('.addr-act');
@@ -554,8 +574,13 @@
         return;
       }
       if (co.dataset.sent) { e.preventDefault(); return; } // двойное нажатие
+      if (deliveryBox && !upd()) {
+        e.preventDefault();
+        deliveryBox.scrollIntoView({ block: 'center', behavior: 'smooth' });
+        return;
+      }
       co.dataset.sent = '1';
-      document.querySelectorAll('#coSubmit, button[form=co]').forEach(function (b) { b.classList.add('busy'); b.textContent = 'Оформляем…'; });
+      orderButtons.forEach(function (b) { b.classList.add('busy'); b.textContent = 'Оформляем…'; });
     });
     upd();
   }

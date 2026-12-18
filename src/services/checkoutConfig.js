@@ -2,11 +2,20 @@ const { createHmac, randomBytes, randomUUID } = require('node:crypto');
 const CO = require('../checkout');
 const FEED = require('../feed');
 const { cents } = require('../money');
+const delivery = require('../delivery/config');
+const { pool } = require('../db');
 
 async function checkoutConfig(db) {
-  if (!db) return CO.config(await FEED.getSetting('checkout'));
-  const { rows } = await db.query("SELECT value FROM settings WHERE key='checkout' FOR SHARE");
-  return CO.config(rows[0]?.value);
+  const stored = db ? (await db.query("SELECT value FROM settings WHERE key='checkout' FOR SHARE")).rows[0]?.value
+    : await FEED.getSetting('checkout');
+  const cfg = CO.config(stored);
+  const { config, revision } = await delivery.load(db || pool, !!db);
+  if (config.enabled && cfg.courier) {
+    cfg.delivery = { enabled: true, revision };
+    // В подпись условий достаточно включить ревизию. Контуры нужны только на сервере.
+    Object.defineProperty(cfg.delivery, 'zones', { value: config.zones });
+  }
+  return cfg;
 }
 
 // Условия храним в подписи формы, без состояния в сессии. Несколько вкладок

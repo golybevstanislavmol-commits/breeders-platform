@@ -1,0 +1,175 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { randomUUID } = require('node:crypto');
+const { startLocal } = require('../scripts/local-test');
+const { applyDelivery, issueTicket } = require('../src/delivery/ticket');
+
+test('После 14:00 МСК старый расчёт не даёт заказать закрытый рейс', () => {
+  const before = new Date('2026-12-18T10:59:50Z'), after = new Date('2026-12-18T11:00:00Z');
+  const addr = {city:'Москва',street:'Ленина, 10'};
+  const cfg = {delivery:{enabled:true, revision:'test', zones:[{id:'one',active:true,days:[1,2,3,4,5,6,7],price:100}]}};
+  const ticket = { delivery_ticket: issueTicket(1,'test',addr,300,'one',before) };
+  const submit = (date, time) => applyDelivery(cfg, { addr, method:'courier',date }, ticket, 300, 1, time);
+  assert.equal(submit('2026-12-19',before),undefined);
+  assert.match(submit('2026-12-19',after), /рейс недоступен/);
+  assert.equal(submit('2026-12-20',after),undefined);
+  assert.match(submit('2026-12-20',new Date('2026-12-18T11:30:00Z')), /устарел/);
+  const pickup = {method:'pickup'};
+  assert.equal(applyDelivery(cfg, pickup, {}, 300, 1),undefined);
+  assert.equal(pickup.delivery_price,0);
+});
+
+test('Логистика, оформление и работа с рейсами в локальной PostgreSQL', async t => {
+  const { base, db, adminPhone, password, close } = await startLocal();
+  t.after(close);
+  function session() {
+    let cookie = '';
+    return async (url, data, json = false) => {
+      const headers = { cookie, origin:base };
+      if (json) headers['content-type']='application/json';
+      const r = await fetch(base + url, { redirect:'manual', headers, method:data?'POST':'GET',
+        body:data && (json?JSON.stringify(data):new URLSearchParams(data)) });
+      cookie = r.headers.get('set-cookie')?.split(';')[0] || cookie;
+      const text = await r.text();
+      return { status:r.status, to:r.headers.get('location'), text, data:r.headers.get('content-type')?.includes('application/json') ? JSON.parse(text) : null };
+    };
+  }
+  const guest=session(), buyer=session(), admin=session(), manager=session();
+  const post=async(call,url,data,status=200)=>{
+    const r=await call(url,data,true);
+    assert.equal(r.status,status,r.text.slice(0,200));
+    return r.data;
+  };
+  const one=async(sql,params)=>(await db.query(sql,params)).rows[0];
+  const root='/admin/delivery', quote='/app/delivery/quote', desk='/manager/orders';
+  assert.equal((await admin('/login',{phone:adminPhone,password})).to,'/admin');
+  assert.equal((await buyer('/register',{phone:'70000000001',password,consent:1,name:'Тест'})).to,'/app');
+  const {id}=await one("SELECT id FROM users WHERE phone='+70000000001'");
+  const m=await one(`INSERT INTO users (phone, name, role, password_hash, referral_code)
+    SELECT '+79000000011','Менеджер','manager',password_hash,$1 FROM users WHERE is_admin LIMIT 1 RETURNING id,phone`,[randomUUID()]);
+  await db.query("INSERT INTO analytics_actions(subject,manager,result,note) VALUES ($1,$2,'assigned','')",['u'+id,m.id]);
+  assert.equal((await manager('/login',{phone:m.phone,password})).to,'/manager');
+  const p=await one(`INSERT INTO products(brand,name,sku,pack,price,stock,weight)
+    VALUES ('KLATZ!', 'Корм', '987654321', '1,5 кг', 512.29, 0,1.55) RETURNING id,price`);
+  await buyer('/app/cart',{product_id:p.id,qty:1});
+  const page=await admin(root);
+  assert.equal(page.status,200);
+  const token=page.text.match(/id="delivery-admin"[^>]+data-token="([^"]+)"/)[1];
+  const {config, revision}=JSON.parse(page.text.match(/data-state="([^"]+)"/)[1].replaceAll('&quot;','"'));
+  const input={city:'Рязанская область, Рязань', street:'ул. Ленина, д. 5', goods:p.price};
+  const query=input.city+', '+input.street;
+  const check=(data={})=>post(admin,root+'/check',{token,query,goods:input.goods,...data});
+  const zone=config.zones.find(z=>z.id==='mk-2-3');
+  const checkout=async()=>{
+    const page=await buyer('/app/checkout');
+    assert.equal(page.status,200);
+    return page.text.match(/name="checkout_key" value="([^"]+)"/)[1];
+  };
+  const initialKey=await checkout();
+
+  await t.test('Закрытые настройки, проверка черновика без сохранения и без ключей',async()=>{
+    for (const client of [guest,buyer,manager]) {
+      assert.equal((await client(root)).status,403);
+      assert.equal((await client(root+'/runs')).status,403);
+      await post(client,root,{config,revision,token},403);
+      await post(client,root+'/check',{token,query},403);
+    }
+    await post(guest,quote,input,302);
+    await post(admin,root,{config,revision},403);
+    await post(admin,root+'/check',{query},403);
+    await post(admin,root+'/check',{token,query,goods:-1},400);
+    await post(buyer,quote,input,409);
+    assert.equal((await check()).quote.zoneId,zone.id);
+    assert.equal(config.enabled,false);
+    const draft=structuredClone(config);
+    const ring=draft.zones.find(z=>z.id==='mk-ckad');
+    Object.assign(ring,{active:true,price:200,freeFrom:600,polygon:[[37,55],[38,55],[38,56],[37,56]]});
+    const result=await check({config:draft,query:'55.75, 37.61'});
+    assert.equal(result.quote.zoneId,ring.id);
+    assert.equal(result.quote.price,200);
+    assert.equal((await check({config:draft,query:'55.75, 37.61',goods:600})).quote.price,0);
+    assert.equal((await check({query:'55.75, 37.61'})).quote.matched,false);
+    assert.equal((await one("SELECT count(*)::int AS n FROM settings WHERE key='delivery_zones'")).n,0);
+    assert.equal((await one('SELECT count(*)::int AS n FROM orders')).n,0);
+  });
+
+  await t.test('Проверка ревизии, минимума, подписи, суммы и даты при оформлении',async()=>{
+    config.enabled=true;
+    Object.assign(zone,{price:199.90,freeFrom:1000,min:600});
+    const saved=await post(admin,root,{config,token,revision});
+    await post(admin,root,{config,token,revision},409);
+    await post(admin,root,{token,revision:saved.revision,config:{enabled:true,zones:[{}]}},400);
+    const form={method:'courier',payment:'card',addr:'new',city:input.city,street:input.street};
+    const place=fields=>buyer('/app/order',{...form,...fields});
+    const small=await post(buyer,quote,input);
+    assert.match((await place({checkout_key:initialKey})).text,/Условия заказа изменились/);
+    const first={checkout_key:await checkout(),date:small.quote.dates[0],delivery_ticket:small.ticket};
+    assert.match((await place(first)).text,/ниже минимальной/);
+    zone.min=300;
+    await post(admin,root,{config,token,revision:saved.revision});
+    const {quote:q,ticket}=await post(buyer,quote,input);
+    assert.equal(q.warehouse,'Москва');
+    assert.equal(q.price,199.9);
+    assert.equal(q.dates.length,3);
+    const fields={checkout_key:await checkout(),date:q.dates[1],delivery_ticket:ticket};
+    const wrongTotal=await post(buyer,quote,{...input,goods:2000});
+    assert.equal(wrongTotal.quote.price,0);
+    const wrongUser=await post(manager,quote,input);
+    for(const override of [{delivery_ticket:small.ticket},{delivery_ticket:wrongTotal.ticket},
+      {delivery_ticket:wrongUser.ticket},{street:'Другой дом'},{delivery_ticket:''},{slot:'ночью'},
+      {date:'1999-01-01'},{date:''}]) {
+      assert.equal((await place({...fields,...override})).status,200);
+      assert.equal((await one('SELECT count(*)::int AS n FROM orders')).n,0);
+    }
+    const result=await place({...fields,delivery_price:0,warehouse:'Краснодар'});
+    assert.match(result.to,/^\/app\/orders\/\d+/);
+    assert.equal((await place(fields)).to,result.to);
+    const o=await one('SELECT * FROM orders');
+    assert.equal(o.details.date,fields.date);
+    assert.equal(o.details.delivery_price,199.9);
+    assert.equal(o.details.delivery.zoneId,zone.id);
+    assert.equal(o.details.delivery.warehouse,'Москва');
+    assert.doesNotMatch(JSON.stringify(o.details),/delivery_ticket|polygon|geo_lat/);
+    const runs=await admin(root+'/runs?day='+fields.date);
+    assert.equal(runs.status,200);
+    assert.ok(runs.text.includes(q.route));
+    assert.match(runs.text,/1,55 кг/);
+  });
+
+  await t.test('Менеджер оформляет заказ без маршрута и фиксирует согласованные дату и цену',async()=>{
+    const html=(await manager(desk+'/new')).text;
+    const field=k=>html.match(new RegExp('name="'+k+'" value="([^"]+)"'))[1];
+    const addr={city:'Москва',street:'Тестовая 1', goods:1024.58};
+    const {quote:q,ticket}=await post(manager,quote,addr);
+    assert.equal(q.matched,false);
+    assert.equal(q.price,null);
+    const token=field('token');
+    const order={token,key:randomUUID(),revision:field('revision'),subject:'u'+id,method:'courier',
+      lines:JSON.stringify([{id:p.id,qty:2,price:p.price}]),city:addr.city,street:addr.street,payment:'cash',
+      date:'',delivery_ticket:ticket,expected_delivery:''};
+    assert.equal((await manager(desk+'/new',{...order,expected_delivery:'0'})).status,409);
+    const created=await manager(desk+'/new',order);
+    assert.equal(created.status,200,created.text.slice(0,150));
+    const url=created.data.url, number=Number(url.split('/').pop());
+    assert.match((await admin(root+'/runs?day=pending')).text,new RegExp('Заказ № '+number));
+    const run=(await manager(url)).text.match(/value="mk-2-3\/(\d{4}-\d\d-\d\d)"/)[1];
+    const agreed_day=new Date(Date.now()+5*86400000).toISOString().slice(0,10);
+    const change={token,from:'new',status:'new',fee:'100,50',agreed_day};
+    assert.equal((await manager(url+'/status',{...change,agreed_day:'',agreed_run:'mk-2-3/2000-01-01'})).status,409);
+    assert.equal((await manager(url+'/status',change)).status,303);
+    assert.equal((await manager(url+'/status',change)).status,409);
+    const o=await one('SELECT * FROM orders WHERE id=$1',[number]);
+    assert.equal(o.details.date,agreed_day);
+    assert.equal(o.details.delivery_price,100.50);
+    assert.doesNotMatch((await admin(root+'/runs?day=pending')).text,new RegExp('Заказ № '+number));
+    const second=await manager(desk+'/new',{...order,key:randomUUID()});
+    const next=second.data.url;
+    const assign={...change,agreed_day:'',agreed_run:'mk-2-3/'+run};
+    assert.equal((await manager(next+'/status',assign)).status,303);
+    const updated=await one('SELECT details FROM orders WHERE id=$1',[next.split('/').pop()]);
+    assert.equal(updated.details.delivery.route,zone.name);
+    assert.equal(updated.details.delivery.warehouse,'Москва');
+    assert.equal(updated.details.date,run);
+    assert.equal(updated.details.delivery_price,100.50);
+  });
+});

@@ -41,6 +41,15 @@ const env = { NODE_ENV:'production', SESSION_SECRET:'test-value', PUBLIC_URL:'ht
   ONEC_USER:'example', ONEC_PASSWORD:'test-secret' };
 const id = '00000000-0000-0000-0000-000000000001';
 
+test('Геокодеры необязательны, при включении Яндекса проверяется ключ без его вывода', () => {
+  const enabled = { ...env, YANDEX_GEOCODER_ENABLED:'1' };
+  assert.match(checkRelease(enabled).errors.join(), /YANDEX_GEOCODER_KEY/);
+  assert.match(checkRelease({ ...env, YANDEX_GEOCODER_ENABLED:'yes' }).errors.join(), /YANDEX_GEOCODER_ENABLED/);
+  const result = checkRelease({ ...enabled, YANDEX_GEOCODER_KEY:'private-key', DADATA_TOKEN:'private-token' });
+  assert.deepEqual(result.errors, []);
+  assert.doesNotMatch(JSON.stringify(result), /private-key|private-token/);
+});
+
 test('До запуска регистрации нужны оба ключа СМС, порог потерь каталога ограничен', () => {
   const result = checkRelease({ ...env, SMSC_LOGIN:'', SMSC_PASSWORD:'', CATALOG_MAX_LOSS_PERCENT:'120' });
   assert.match(result.errors.join(), /SMSC_LOGIN, SMSC_PASSWORD/);

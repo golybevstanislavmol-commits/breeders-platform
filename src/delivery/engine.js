@@ -1,0 +1,190 @@
+const { cents } = require('../money');
+
+const DAY = 86400000;
+const MSK = 3 * 3600000;
+const iso = time => new Date(time).toISOString().slice(0, 10);
+
+function nextDates(zone, now) {
+  const [hours, minutes] = (zone.cutoff || '14:00').split(':').map(Number);
+  const local = now.getTime() + MSK;
+  const today = Math.floor(local / DAY) * DAY;
+  // В сам момент отсечки завтрашний рейс уже закрыт.
+  const first = today + (local - today < (hours * 60 + minutes) * 60000 ? DAY : 2 * DAY);
+  const closed = new Set(zone.closed);
+  const days = new Set(zone.days);
+  const choices = new Set();
+  // Каждая закрытая дата может убрать не более одного еженедельного рейса.
+  for (let i = 0; days.size && choices.size < 3 && i < 7 * (closed.size + 3); i++) {
+    const time = first + i * DAY;
+    if (days.has(new Date(time).getUTCDay() || 7) && !closed.has(iso(time))) choices.add(iso(time));
+  }
+  const start = iso(first);
+  for (const date of zone.extra || []) if (date >= start && !closed.has(date)) choices.add(date);
+  return [...choices].sort().slice(0, 3);
+}
+
+function words(value) {
+  return String(value || '').normalize('NFKC').toLowerCase().replaceAll('ё', 'е')
+    .replace(/[‐‑‒–—−]/g, '-').replace(/[.\s]+/g, ' ').replace(/ *- */g, '-').trim();
+}
+
+const district = 'городской округ|муниципальный район|муниципальный округ|г о|м о|р-н|р н|район';
+const typePrefix = new RegExp('^(?:' + district + '|город|г|рабочий поселок|рп|поселок городского типа|пгт|поселок|пос|п|село|с|деревня|дер|д|станица|ст-ца|хутор|х) ');
+const districtSuffix = new RegExp(' (?:' + district + ')$');
+const street = /(?:^| )(?:ул|улица|переулок|пер|проспект|пр-кт|бульвар|шоссе|ш|проезд|площадь|набережная|наб|дом)(?: |$)/;
+
+function alias(s) {
+  if (s === 'спб' || s === 'санкт петербург') return 'санкт-петербург';
+  return s === 'мск' ? 'москва' : s;
+}
+
+function place(s) {
+  return alias(words(s).replace(typePrefix, '').replace(districtSuffix, ''));
+}
+
+function region(s) {
+  if (words(s) === 'мо') return 'московская область';
+  return alias(words(s).replace(/^(?:г|город) /, '').replace(/^обл(?:асть)? (.+)$/, '$1 область')
+    .replace(/ обл$/, ' область').replace(/^край (.+)$/, '$1 край').replace(/^респ /, 'республика '));
+}
+
+// В отдельном поле region название может прийти без типа субъекта.
+const regionKey = s => region(s).replace(/ (?:область|край)$/, '').replace(/^республика /, '');
+const identifier = s => String(s || '').trim().toLowerCase().replace(/^(?:фиас|fias):\s*/, '');
+
+function locality(address) {
+  // city бывает составным, например «Московская область, Коломенский г.о., с Пески».
+  // Поле улицы не участвует в подборе района или города.
+  const names = new Set();
+  const ids = new Set([address.regionId, address.areaId, address.cityId, address.settlementId].map(identifier).filter(Boolean));
+  let subject = regionKey(address.region);
+  for (const part of String(address.city || '').split(/[,;/]/)) {
+    const name = words(part);
+    if (!name || name === 'россия') continue;
+    if (street.test(name)) break;
+    const label = region(name);
+    if (/(?: область| край| автономный округ)$|^республика /.test(label)) {
+      if (subject && subject !== regionKey(label)) return null;
+      subject = regionKey(label);
+    } else {
+      names.add(place(name));
+    }
+  }
+  for (const field of [address.area, address.settlement]) {
+    if (field && !street.test(words(field))) names.add(place(field));
+  }
+  names.delete('');
+  return { names, ids, subject };
+}
+
+function matches(list, location, missing) {
+  return (list || []).some(rule => {
+    const parts = rule.split('/');
+    if (parts.length > 2) return false;
+    const name = parts.at(-1).trim();
+    const id = identifier(name);
+    const byId = location.ids.has(id);
+    if (!byId && (/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(id) || !location.names.has(place(name)))) return false;
+    if (parts.length === 1) return true;
+    const subject = regionKey(parts[0]);
+    if (!location.subject && subject) missing.set(subject, { label: parts[0].trim(), name: byId ? '' : name });
+    return !!subject && location.subject === subject;
+  });
+}
+
+function regionHint(missing) {
+  const choices = [...missing.values()];
+  if (choices.length > 1) {
+    return 'Укажите один из подходящих регионов — ' + choices.map(o => o.label).join(', ') + '.';
+  }
+  const { label, name } = choices[0];
+  return name ? 'Укажите регион, например «' + label + ', ' + name + '».'
+    : 'Укажите регион доставки — ' + label + '.';
+}
+
+function coordinate(value, limit) {
+  if (typeof value !== 'number' && !(typeof value === 'string' && value.trim())) return null;
+  return Math.abs(Number(value)) <= limit ? Number(value) : null;
+}
+
+// Пересечения горизонтального луча с рёбрами. Вершина учитывается только
+// на одном конце ребра. Точка на самом ребре требует согласования.
+function position(polygon, lon, lat) {
+  const eps = 1e-8;
+  let inside = false;
+  for (let i = 0, j = polygon.length - 1; i < polygon.length; j = i++) {
+    const [x, y] = polygon[j], [u, v] = polygon[i];
+    if (lon >= Math.min(x, u) - eps && lon <= Math.max(x, u) + eps &&
+        lat >= Math.min(y, v) - eps && lat <= Math.max(y, v) + eps &&
+        Math.abs((lon - x) * (v - y) - (lat - y) * (u - x)) <= eps * Math.hypot(u - x, v - y)) {
+      return 'boundary';
+    }
+    if ((y > lat) !== (v > lat) && lon < x + (u - x) * (lat - y) / (v - y)) inside = !inside;
+  }
+  return inside ? 'inside' : 'outside';
+}
+
+function manual(reason) {
+  return { matched: false, zoneId: '', warehouse: '', route: '', price: null,
+    min: 0, freeFrom: null, belowMinimum: false, dates: [], reason };
+}
+
+function quote(config, address = {}, goods = 0, now = new Date()) {
+  address ||= {};
+  const location = locality(address);
+  if (!location) return manual('Уточните регион доставки.');
+  const lon = coordinate(address.lon, 180), lat = coordinate(address.lat, 90);
+  const exact = address.exact === true && lon !== null && lat !== null;
+  const options = [], uncertain = [];
+  const missing = new Map();
+  // Флаг включения проверяет оформление. Администратор может рассчитать черновик.
+  for (const zone of config?.zones || []) {
+    if (!zone.active) continue;
+    const exclusions = new Map();
+    if (matches(zone.exclude, location, exclusions)) continue;
+    let inside = false;
+    if (zone.polygon?.length >= 3) {
+      if (exact) {
+        const hit = position(zone.polygon, lon, lat);
+        if (hit === 'boundary') return manual('Адрес на границе зон. Доставку согласует менеджер.');
+        inside = hit === 'inside';
+      } else {
+        uncertain.push(zone);
+      }
+    }
+    if (inside || matches(zone.include, location, missing)) {
+      options.push({ zone, inside, priority: zone.priority || 0, exclusions });
+    }
+  }
+  options.sort((a, b) => Number(b.inside) - Number(a.inside) || b.priority - a.priority);
+  const [first, second] = options;
+  if (!first && missing.size) return manual(regionHint(missing));
+  if (!first) return manual('Маршрут для адреса не определён. Доставку согласует менеджер.');
+  if (first.exclusions.size) return manual(regionHint(first.exclusions));
+  if (second && first.inside === second.inside && first.priority === second.priority) {
+    return manual('Для адреса подходят несколько маршрутов. Доставку согласует менеджер.');
+  }
+  const { zone } = first;
+  if (uncertain.some(other => {
+    if (other === zone) return false;
+    // У московского склада есть рейсы в соседние регионы, куда ЦКАД не заходит.
+    if (other.id === 'mk-ckad' && location.subject) {
+      return location.subject === 'москва' || location.subject === 'московская';
+    }
+    return other.warehouse === zone.warehouse;
+  })) return manual('Для выбора маршрута нужны точные координаты. Доставку согласует менеджер.');
+
+  return quoteZone(zone, goods, now);
+}
+
+function quoteZone(zone, goods, now = new Date()) {
+  if (!zone?.active) return manual('Маршрут недоступен. Доставку согласует менеджер.');
+  const { id, name, warehouse, min = 0, freeFrom = null } = zone;
+  const total = cents(goods);
+  const price = freeFrom != null && total >= cents(freeFrom) ? 0 : (zone.price ?? null);
+  const dates = nextDates(zone, now);
+  return { matched: true, warehouse, zoneId: id, route: name, price, min, freeFrom,
+    belowMinimum: total < cents(min), dates, reason: dates.length ? '' : 'Дату доставки согласует менеджер.' };
+}
+
+module.exports = { quote, quoteZone };

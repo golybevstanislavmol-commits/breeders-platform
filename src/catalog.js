@@ -84,9 +84,10 @@ function filterConfig(saved) {
 }
 
 // Порядок значений внутри фильтра.
+const filterCollator = new Intl.Collator('ru', { numeric: true });
 function orderValues(key, values, counts, cfg) {
   const def = FILTERS[key];
-  const alpha = (a, b) => String(def.name ? def.name(a) : a).localeCompare(String(def.name ? def.name(b) : b), 'ru', { numeric: true });
+  const alpha = (a, b) => filterCollator.compare(def.name ? def.name(a) : a, def.name ? def.name(b) : b);
   const size = (a, b) => sortSize(a) - sortSize(b) || alpha(a, b);
   const count = (a, b) => (counts.get(b) || 0) - (counts.get(a) || 0) || alpha(a, b);
   const mode = cfg.order === 'auto' ? (def.fixed ? 'fixed' : def.size ? 'size' : 'alpha') : cfg.order;
@@ -102,11 +103,14 @@ function orderValues(key, values, counts, cfg) {
 const SORTS = { relevance: 'Подходящие', popular: 'Популярные', cheap: 'Дешевле', expensive: 'Дороже', name: 'По названию' };
 
 // Фильтрация и подсчёт вариантов. f: { q, sort, <ключ фильтра>: [значения] }.
-function filterProducts(all, f) {
+function filterProducts(all, f, { withFacets = true } = {}) {
   const items = all.map(p => (p.facets ? p : { ...p, facets: facetsOf(p) })); // в кэше магазина facets уже посчитаны
   // f.rank — результат умного поиска (id → насколько подходит); без него — простой поиск по вхождению слов.
   const q = f.rank ? '' : (f.q || '').toLowerCase().trim();
   const words = q ? q.split(/\s+/) : [];
+  const active = FILTER_KEYS.filter(k => f[k]?.length);
+  // Одинаковая фасовка встречается у десятков товаров и участвует в счётчиках каждого фильтра.
+  const weightMatch = new Map(), volumeMatch = new Map();
   const match = (p, skip) => {
     const x = p.facets;
     if (f.rank && !f.rank.has(p.id)) return false;
@@ -115,19 +119,23 @@ function filterProducts(all, f) {
       const hay = `${p.brand} ${p.name} ${p.pack || ''} ${p.sku || ''} ${x.tastes.join(' ')}`.toLowerCase();
       if (!words.every(w => hay.includes(w))) return false;
     }
-    if (f.vml && !packMeasures(p.pack).volume.includes(f.vml)) return false;
-    if (skip !== 'pack' && (f.wmin || f.wmax)) {
-      if (!inWeight(p.pack, f.wmin, f.wmax)) return false;
+    if (f.vml) {
+      if (!volumeMatch.has(p.pack)) volumeMatch.set(p.pack, packMeasures(p.pack).volume.includes(f.vml));
+      if (!volumeMatch.get(p.pack)) return false;
     }
-    for (const k of FILTER_KEYS) {
-      if (k === skip || !(f[k] && f[k].length)) continue;
+    if (skip !== 'pack' && (f.wmin || f.wmax)) {
+      if (!weightMatch.has(p.pack)) weightMatch.set(p.pack, inWeight(p.pack, f.wmin, f.wmax));
+      if (!weightMatch.get(p.pack)) return false;
+    }
+    for (const k of active) {
+      if (k === skip) continue;
       if (!FILTERS[k].of(x).some(v => f[k].includes(v))) return false;
     }
     return true;
   };
   // Счётчики для каждого фильтра считаем с учётом остальных выбранных фильтров.
   const facets = {};
-  for (const k of FILTER_KEYS) {
+  if (withFacets) for (const k of FILTER_KEYS) {
     const m = new Map();
     for (const p of items) for (const v of FILTERS[k].of(p.facets)) if (v && !m.has(v)) m.set(v, 0); // варианты с нулём — чтобы список не прыгал
     for (const p of items) if (match(p, k)) for (const v of FILTERS[k].of(p.facets)) if (v) m.set(v, m.get(v) + 1);

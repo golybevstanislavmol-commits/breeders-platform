@@ -261,14 +261,21 @@ function docOf(p) {
 let indexing = null;
 async function reindex(ids) {
   const run = async () => {
+    const select = `SELECT id, brand, name, category, pet, pack, sku, features, left(description, 3000) AS description
+      FROM products`;
     const { rows } = ids
-      ? await pool.query('SELECT * FROM products WHERE id = ANY($1::int[])', [ids])
-      : await pool.query('SELECT * FROM products');
+      ? await pool.query(select + ' WHERE id = ANY($1::int[])', [ids])
+      : await pool.query(select);
     for (let i = 0; i < rows.length; i += 500) {
       const chunk = rows.slice(i, i + 500), docs = chunk.map(docOf);
-      await pool.query(`UPDATE products p SET search_doc =
-          setweight(to_tsvector('russian', d.a), 'A') || setweight(to_tsvector('russian', d.b), 'B') || setweight(to_tsvector('russian', d.c), 'C')
-        FROM unnest($1::int[], $2::text[], $3::text[], $4::text[]) AS d(id, a, b, c) WHERE p.id = d.id`,
+      // Вычисляем вектор один раз и не перезаписываем одинаковые строки и индекс GIN.
+      await pool.query(`WITH docs AS MATERIALIZED (
+          SELECT id, setweight(to_tsvector('russian', a), 'A') || setweight(to_tsvector('russian', b), 'B')
+            || setweight(to_tsvector('russian', c), 'C') AS doc
+          FROM unnest($1::int[], $2::text[], $3::text[], $4::text[]) AS d(id, a, b, c)
+        )
+        UPDATE products p SET search_doc = docs.doc FROM docs
+        WHERE p.id = docs.id AND p.search_doc IS DISTINCT FROM docs.doc`,
       [chunk.map(r => r.id), docs.map(d => d[0]), docs.map(d => d[1]), docs.map(d => d[2])]);
     }
     return rows.length;

@@ -20,8 +20,9 @@ function html(strings, ...values) {
   return raw(out);
 }
 
-const rub = (n) => new Intl.NumberFormat('ru-RU').format(n || 0) + ' ₽';
-const pts = (n) => new Intl.NumberFormat('ru-RU').format(n || 0);
+const numbers = new Intl.NumberFormat('ru-RU');
+const rub = (n) => numbers.format(n || 0) + ' ₽';
+const pts = (n) => numbers.format(n || 0);
 const date = (d) => d ? new Date(d).toLocaleDateString('ru-RU') : '';
 const dateTime = (d) => d ? new Date(d).toLocaleString('ru-RU', { dateStyle: 'short', timeStyle: 'short' }) : '';
 

@@ -1,5 +1,6 @@
 const { sessionSecret } = require('./config');
 const express = require('express');
+const compression = require('compression');
 const path = require('path');
 const images = require('./catalogImages');
 const session = require('express-session');
@@ -26,6 +27,14 @@ function createApp({ store, app = express() } = {}) {
   app.use(require('./site').subdomainRouter);
   require('./payments/routes').callback(app);
   app.use(originGuard(process.env));
+  // Сжимаем только каталог и общую статику. Правила доступа и no-store у страниц не меняются.
+  const compressShop = compression({ threshold: 1024, level: 4 });
+  app.use((req, res, next) => {
+    if (req.method === 'GET' && /^(?:\/app\/(?:shop(?:\/(?:count|suggest))?|product\/\d+)\/?|\/(?:style\.css|shop\.js|brand\/[\w.-]+\.svg))$/.test(req.path)) {
+      return compressShop(req, res, next);
+    }
+    next();
+  });
   app.use(express.urlencoded({ extended: false }));
   app.use((req, res, next) => { if (!req.body) req.body = {}; next(); }); // пустой POST без формы — не падать
   app.use(express.static(path.join(__dirname, '..', 'public')));

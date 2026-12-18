@@ -64,7 +64,7 @@ function tilePrice(p) {
     ? html`<small>${rub(Math.round(p.price * 100000 / grams) / 100)}/кг</small>` : ''}</div>`;
 }
 
-function variantCard(p, cart, earn) {
+function variantCard(p, cart, earn, legacyGallery) {
   const vs = p.variants;
   return html`<article class="pcard has-vars">
     ${photos(p)}
@@ -73,7 +73,7 @@ function variantCard(p, cart, earn) {
       <div class="vars" role="group" aria-label="Фасовка">${vs.map(v => html`<button type="button" class="var${v.id === p.id ? ' on' : ''}"
         data-brand="${v.brand}" data-name="${v.name}" data-vid="${v.id}" data-href="${productUrl(v)}" aria-pressed="${v.id === p.id ? 'true' : 'false'}">${packLabel(v)}</button>`)}</div>
       ${vs.map(v => html`<div class="var-pane" data-vid="${v.id}" ${v.id === p.id ? '' : raw('hidden')}>
-        <template class="pack-photos">${photos(v)}</template>
+        <template class="pack-photos">${!legacyGallery && v.id === p.id ? '' : photos(v)}</template>
         <div class="pcard-meta">${v.sku ? html`<span>Арт. ${v.sku}</span>` : ''}</div>
         ${earnLine(v.price, earn)}
         <div class="pcard-buy">${tilePrice(v)}${buy(v, cart.get(v.id) || 0)}</div></div>`)}
@@ -81,8 +81,8 @@ function variantCard(p, cart, earn) {
   </article>`;
 }
 
-function card(p, cart, earn) {
-  if (p.variants && p.variants.length > 1) return variantCard(p, cart, earn);
+function card(p, cart, earn, legacyGallery = false) {
+  if (p.variants && p.variants.length > 1) return variantCard(p, cart, earn, legacyGallery);
   return html`<article class="pcard">
     ${photos(p)}
     <div class="pcard-body">
@@ -149,7 +149,7 @@ function queryWithout(f, key, value) {
 }
 
 // Порция карточек и кнопка «Показать ещё» — для первой загрузки и для подгрузки из shop.js.
-const cardsHtml = (list, cart, earn) => html`${list.map(p => card(p, cart, earn))}`;
+const cardsHtml = (list, cart, earn, {legacyGallery = false} = {}) => html`${list.map(p => card(p, cart, earn, legacyGallery))}`;
 const moreButton = (more) => html`<div class="more-wrap"><a class="btn ghost more-btn" href="${more.href}" data-more>Показать ещё <span class="muted">· осталось ${more.left}</span></a></div>`;
 
 function searchForm(query = '') {
@@ -279,7 +279,7 @@ function productPage({ p, facets, related, cart, variants = [], earn }) {
     ${feats.length ? html`<section class="panel"><h2 class="h3">Характеристики</h2>
       <dl class="feats">${feats.map(([n, v]) => html`<div><dt>${n}</dt><dd>${v}</dd></div>`)}</dl></section>` : ''}
   </div>
-  ${related.length ? html`<h2 class="h2 rel-title">Похожие товары</h2><div class="pgrid four">${related.map(r => card({ ...r, facets: require('./catalog').facetsOf(r) }, cart, earn))}</div>` : ''}`;
+  ${related.length ? html`<h2 class="h2 rel-title">Похожие товары</h2><div class="pgrid four">${related.map(r => card(r.facets ? r : { ...r, facets: require('./catalog').facetsOf(r) }, cart, earn))}</div>` : ''}`;
 }
 
 function notFound() {

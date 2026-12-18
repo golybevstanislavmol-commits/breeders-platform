@@ -127,8 +127,12 @@
   // Карточка с несколькими фасовками: переключаем цену, кнопку, фото и ссылку.
   document.addEventListener('click', function (e) {
     var b = e.target.closest('.pcard .var[data-vid]');
-    if (!b) return;
+    if (!b || b.classList.contains('on')) return;
     var card = b.closest('.pcard');
+    // У выбранной фасовки галерея уже на экране. Убираем её в свой шаблон
+    // на время переключения, чтобы не передавать дубликат с сервера.
+    var previous = card.querySelector('.var-pane:not([hidden]) .pack-photos');
+    var current = card.querySelector('.tile-photos');
     card.querySelectorAll('.var').forEach(function (x) { x.classList.toggle('on', x === b); x.setAttribute('aria-pressed', x === b); });
     card.querySelectorAll('.var-pane').forEach(function (p) { p.hidden = p.dataset.vid !== b.dataset.vid; });
     var link = card.querySelector('a.pcard-name');
@@ -136,7 +140,13 @@
     link.querySelector('.tile-brand').textContent = b.dataset.brand;
     link.querySelector('.tile-name').textContent = b.dataset.name;
     var photos = card.querySelector('.var-pane:not([hidden]) .pack-photos');
-    card.querySelector('.tile-photos').replaceWith(photos.content.cloneNode(true));
+    current.replaceWith(photos.content);
+    previous.content.replaceChildren(current);
+    var strip = card.querySelector('.photo-strip');
+    if (strip) {
+      var selected = card.querySelector('.tile-dots [aria-pressed="true"]');
+      if (selected) strip.scrollLeft = Array.from(selected.parentNode.children).indexOf(selected) * strip.clientWidth;
+    }
   });
 
   // Выбор количества перед добавлением в корзину.
@@ -218,13 +228,31 @@
     var wait, mobile = function () { return window.matchMedia('(max-width: 900px)').matches; };
     var panel = document.getElementById('sfilters'), apply = panel && panel.querySelector('.sf-apply');
     // На телефоне фильтры — отдельный экран: выбираем, видим «Показать N товаров», жмём — применяем.
+    var countTimer, countRequest, countVersion = 0;
+    function stopRecount() {
+      countVersion++;
+      clearTimeout(countTimer);
+      if (countRequest) countRequest.abort();
+      countRequest = null;
+    }
     var recount = function () {
       if (!apply) return;
-      var q = new URLSearchParams(new FormData(ff)).toString();
-      apply.disabled = true;
-      fetch('/app/shop/count?' + q, { credentials: 'same-origin' }).then(function (r) { return r.json(); })
-        .then(function (d) { apply.textContent = d.n ? 'Показать ' + d.label : 'Ничего не найдено'; apply.disabled = !d.n; })
-        .catch(function () { apply.disabled = false; apply.textContent = 'Показать'; });
+      stopRecount();
+      var version = countVersion;
+      apply.disabled = false;
+      apply.textContent = 'Показать';
+      countTimer = setTimeout(function () {
+        var q = new URLSearchParams(new FormData(ff)).toString();
+        countRequest = window.AbortController ? new AbortController() : null;
+        fetch('/app/shop/count?' + q, { credentials: 'same-origin', signal: countRequest && countRequest.signal })
+          .then(function (r) { if (!r.ok) throw new Error(r.status); return r.json(); })
+          .then(function (d) {
+            if (version !== countVersion) return;
+            apply.textContent = d.n ? 'Показать ' + d.label : 'Ничего не найдено';
+            apply.disabled = !d.n;
+          })
+          .catch(function () { /* При сбое подсчёта форма остаётся доступной. */ });
+      }, 150);
     };
     ff.addEventListener('change', function (e) {
       if (mobile()) return recount();
@@ -241,6 +269,7 @@
       };
       var hide = function () {
         if (!isOpen) return; isOpen = false; panel.classList.remove('open'); document.documentElement.classList.remove('sheet-open');
+        stopRecount();
         ff.reset(); [].forEach.call(ff.querySelectorAll('.ws-a'), function (i) { i.dispatchEvent(new Event('input')); });
         if (apply) { apply.disabled = false; apply.textContent = apply.dataset.text; }
         if (opener) opener.focus();
@@ -257,7 +286,7 @@
   var loading = false;
   var loadMore = function (a) {
     if (loading) return; loading = true; a.classList.add('busy');
-    fetch(a.href + (a.href.indexOf('?') < 0 ? '?' : '&') + 'part=1', { credentials: 'same-origin' })
+    fetch(a.href + (a.href.indexOf('?') < 0 ? '?' : '&') + 'part=1&gallery=2', { credentials: 'same-origin' })
       .then(function (r) { if (!r.ok) throw new Error(r.status); return r.json(); })
       .then(function (d) {
         var grid = document.getElementById('pgrid'), wrap = a.closest('.more-wrap');

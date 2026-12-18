@@ -20,10 +20,18 @@ module.exports = function register(app) {
     if (!f.q) return f;
     try { const rank = await SEARCH.match(f.q); return rank ? { ...f, rank } : f; } catch (e) { console.error('search', e.message); return f; }
   }
-  async function runShop(all, f) {
+  // Общая только выдача без фильтров. Смена массива каталога сбрасывает её автоматически.
+  // Формы корзины, баллы, настройки фильтров и HTML всегда собираем заново.
+  const popular = new WeakMap();
+  async function runShop(all, f, withFacets = false) {
+    const plain = f.sort === 'popular' && !f.q && !f.pmin && !f.pmax && !f.wmin && !f.wmax && !f.vml
+      && !C.FILTER_KEYS.some(k => f[k]?.length);
+    if (plain && popular.has(all)) return popular.get(all);
     const fr = await withRank(f);
-    const { list, facets } = C.filterProducts(all, fr);
-    return { cards: C.groupVariants(list, all), facets };
+    const { list, facets } = C.filterProducts(all, fr, { withFacets: plain || withFacets });
+    const result = { cards: C.groupVariants(list, all), facets };
+    if (plain) popular.set(all, result);
+    return result;
   }
   const ARR_FILTERS = ['brand', 'category', 'pet', 'age', 'taste'];
   // Умный поиск: понимаем запрос, подставляем фильтры (их видно плашками и можно снять), остаток ищем по тексту.
@@ -53,19 +61,23 @@ module.exports = function register(app) {
         return res.redirect(url + (url.includes('?') ? '&' : '?') + new URLSearchParams({ qs: f.q, s: '1', ...(s.fix ? { fix: '1' } : {}) }));
       }
     }
-    const { cards, facets } = await runShop(all, f);
+    const { cards, facets } = await runShop(all, f, !req.query.part);
     if (req.query.s && !req.query.part) SEARCH.log(f.qs || f.q, cards.length, req.user.id); // журнал: только отправленные из строки поиска
     const pages = Math.max(1, Math.min(Math.ceil(cards.length / SHOP_PAGE) || 1, toInt(req.query.p) || 1));
     const shown = pages * SHOP_PAGE;
     const more = cards.length > shown ? { href: S.queryWithout({ ...f, p: pages + 1 }), left: cards.length - shown } : null;
-    const [cart, earn] = await Promise.all([cartMap(req.user.id), earnFor(req.user)]);
+    const [cart, earn, filterSettings] = await Promise.all([
+      cartMap(req.user.id), earnFor(req.user), req.query.part ? null : FEED.getSetting('shop_filters'),
+    ]);
     if (req.query.part) {
-      return res.json({ html: String(S.cardsHtml(cards.slice(shown - SHOP_PAGE, shown), cart, earn)), more: more && String(S.moreButton(more)),
+      // Открытым до обновления вкладкам нужен шаблон и для первой фасовки.
+      const options = { legacyGallery: req.query.gallery !== '2' };
+      return res.json({ html: String(S.cardsHtml(cards.slice(shown - SHOP_PAGE, shown), cart, earn, options)), more: more && String(S.moreButton(more)),
         url: S.queryWithout({ ...f, p: pages > 1 ? pages : undefined }) });
     }
     page(req, res, 'Магазин', S.shopPage({ list: cards.slice(0, shown), total: cards.length,
       more, facets, f, cart, earn,
-      filters: C.filterConfig(await FEED.getSetting('shop_filters')), stops }), { wide: true });
+      filters: C.filterConfig(filterSettings), stops }), { wide: true });
   }));
 
   // Сколько карточек покажет фильтр — для кнопки «Показать N товаров» в мобильных фильтрах.

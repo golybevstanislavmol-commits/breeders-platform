@@ -1,5 +1,15 @@
 (function () {
   'use strict';
+  function contains(polygon, [x, y]) {
+    let hit = false;
+    for (const ring of polygon) {
+      for (let i = 1; i < ring.length; i++) {
+        const [ax,ay] = ring[i-1], [bx,by] = ring[i];
+        if ((ay > y) !== (by > y) && x < (bx-ax)*(y-ay)/(by-ay)+ax) hit = !hit;
+      }
+    }
+    return hit;
+  }
   function bounds(rows) {
     const b = rows.map(r => r.box);
     const edge = (i,f) => f(...b.map(x => x[i]));
@@ -10,7 +20,7 @@
     let fitRows = rows, data, selected, active = new Map(), outlines = [];
     let api, map, objects, fallback, timer, observer;
     const hint = document.getElementById('dc-hover');
-    const parts = rows.flatMap(r => r.polygons.map((poly,i) => ({ id:r.id + '-' + i, key:r.id, poly })));
+    let parts = [];
     function hover(id) {
       hint.hidden = !id || !active.has(id);
       hint.textContent = hint.hidden ? '' : describe(active.get(id));
@@ -20,7 +30,7 @@
       return {
         fillColor:row.color, fillOpacity:picked ? 0.71 : 0.43,
         strokeColor:picked ? '#003b84' : row.stroke, strokeOpacity:0.94,
-        strokeWidth:picked ? 3.5 : 1.15, zIndex:picked ? 50 : 2,
+        strokeWidth:picked ? 3.5 : row.ring ? 2 : 1.15, zIndex:id === 'mk-mkad' ? 100 : picked ? 50 : 2,
       };
     }
     function fit(list) {
@@ -47,6 +57,17 @@
       const svg = document.createElementNS('http://www.w3.org/2000/svg','svg');
       svg.setAttribute('width','100%');
       svg.setAttribute('height','100%');
+      host.append(svg);
+      fallback = svg;
+      paths();
+      warn(error?.message === 'key' ? 'Ключ Яндекс Карт не задан. Показана схема районов.' :
+        'Яндекс Карты недоступны. На схеме можно выбирать районы. Для повтора обновите страницу.');
+      draw();
+      fit();
+    }
+    function paths() {
+      const svg = fallback;
+      svg.replaceChildren();
       for (const {key,poly} of parts) {
         const path = document.createElementNS(svg.namespaceURI,'path');
         path.setAttribute('d',poly.map(r => 'M'+r.map(p => project(p).join(',')).join('L')+'Z').join(''));
@@ -58,12 +79,6 @@
         path.onmouseleave = () => hover(null);
         svg.append(path);
       }
-      host.append(svg);
-      fallback = svg;
-      warn(error?.message === 'key' ? 'Ключ Яндекс Карт не задан. Показана схема районов.' :
-        'Яндекс Карты недоступны. На схеме можно выбирать районы. Для повтора обновите страницу.');
-      draw();
-      fit();
     }
     function draw() {
       hover(null);
@@ -105,7 +120,17 @@
         {vector:false,minZoom:2,maxZoom:18,yandexMapDisablePoiInteractivity:true});
       objects = new api.ObjectManager({clusterize:false, geoObjectOpenBalloonOnClick:false,
         geoObjectHasBalloon:false, geoObjectHasHint:false, geoObjectCursor:'pointer', viewportMargin:80});
-      const key = e => String(e.get('objectId')).split('-')[0];
+      // У вложенных полигонов Яндекс может вернуть внешнюю зону при клике
+      // в её отверстие. Проверяем реальные координаты указателя по кольцам.
+      const key = e => {
+        const id = String(e.get('objectId')).split(':')[0];
+        const point = e.get('coords');
+        if (!point || (!active.has('mk-mkad') && !active.has('mk-ckad'))) return id;
+        for (const zone of ['mk-mkad','mk-ckad']) {
+          if (active.get(zone)?.polygons.some(p => contains(p, point))) return zone;
+        }
+        return id;
+      };
       objects.objects.events.add('click',e => choose(key(e)));
       objects.objects.events.add('mouseenter',e => hover(key(e)));
       objects.objects.events.add('mouseleave',() => hover(null));
@@ -125,6 +150,8 @@
       start() { window.deliveryMap.load().then(start).catch(scheme); },
       fit,
       render(list, picked, lines) {
+        parts = list.flatMap(r => r.polygons.map((poly,i) => ({ id:r.id + ':' + i, key:r.id, poly })));
+        if (fallback) paths();
         selected = picked;
         data = { lines };
         active = new Map(list.map(row => [row.id, row]));

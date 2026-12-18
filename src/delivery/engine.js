@@ -115,11 +115,36 @@ function quote(config, address = {}, goods = 0, now = new Date()) {
   if (!location) return manual('Уточните регион доставки.');
   const lon = coordinate(address.lon, 180), lat = coordinate(address.lat, 90);
   const exact = address.exact === true && lon !== null && lat !== null;
+  const zones = config?.zones || [];
+  const inner = zones.find(z => z.id === 'mk-mkad');
+  const outer = zones.find(z => z.id === 'mk-ckad');
+  // Сначала вырезаем две самостоятельные территории. Отключение, исключение
+  // или иной тариф внутри кольца не должны отдавать адрес районному рейсу.
+  if (inner?.polygon?.length >= 3) {
+    if (exact) {
+      for (const ring of [inner, outer]) {
+        if (!ring?.polygon?.length) continue;
+        const hit = position(ring.polygon, lon, lat);
+        if (hit === 'boundary') return manual('Адрес на границе зон. Доставку согласует менеджер.');
+        if (hit !== 'inside') continue;
+        const exclusions = new Map();
+        if (matches(ring.exclude, location, exclusions)) {
+          return manual('Адрес исключён из зоны. Доставку согласует менеджер.');
+        }
+        if (exclusions.size) return manual(regionHint(exclusions));
+        return quoteZone(ring, goods, now);
+      }
+    } else if (location.subject === 'москва' || location.subject === 'московская' ||
+        location.names.has('москва')) {
+      return manual('Для выбора зоны относительно МКАД и ЦКАД нужны точные координаты дома.');
+    }
+  }
   const options = [], uncertain = [];
   let borderPriority = -Infinity;
   const missing = new Map();
   // Флаг включения проверяет оформление. Администратор может рассчитать черновик.
-  for (const zone of config?.zones || []) {
+  for (const zone of zones) {
+    if (exact && inner?.polygon?.length >= 3 && (zone === inner || zone === outer)) continue;
     if (!zone.active) continue;
     const exclusions = new Map();
     if (matches(zone.exclude, location, exclusions)) continue;
@@ -174,7 +199,7 @@ function quote(config, address = {}, goods = 0, now = new Date()) {
   if (uncertain.some(other => {
     if (other === zone) return false;
     // У московского склада есть рейсы в соседние регионы, куда ЦКАД не заходит.
-    if (other.id === 'mk-ckad' && location.subject) {
+    if ((other.id === 'mk-ckad' || other.id === 'mk-mkad') && location.subject) {
       return location.subject === 'москва' || location.subject === 'московская';
     }
     return other.districts?.length || other.warehouse === zone.warehouse;

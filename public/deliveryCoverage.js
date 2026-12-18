@@ -16,7 +16,9 @@
   const collator = new Intl.Collator('ru');
   const short = row => row.name.replace(/^(городской округ|муниципальный округ|район) /i,'')
     .replace(/ (городской округ|муниципальный округ|район)$/i,'');
-  const describe = row => [row.name, labels[row.status][0], days(row.days)].filter(Boolean).join(' · ');
+  const ringColors = { 'mk-mkad':['#8966e4','#4d2e99'], 'mk-ckad':['#369de5','#1368a3'] };
+  const describe = row => [row.name, row.ring && row.status === 'full' ? '' : labels[row.status][0],
+    row.clipped && 'За ЦКАД', days(row.days)].filter(Boolean).join(' · ');
   function el(tag, text, cls = '') {
     const node = document.createElement(tag);
     if (tag === 'button') node.type = 'button';
@@ -36,7 +38,7 @@
   }
 
   window.deliveryCoverage = function ({ plan, zones, labelReady, open, assign, schedule }) {
-    let catalog, atlas, all, visible, day = 0, filter = 'all', routes, lines, byId, legend;
+    let catalog, atlas, all, visible, rings = [], shown = [], day = 0, filter = 'all', routes, lines, byId, legend;
     const picked = new Set(), buttons = new Map();
     const region = $('region'), store = $('warehouse'), trial = $('trial');
     const target = $('route'), search = $('search');
@@ -52,13 +54,15 @@
       return (z.name || 'Без названия')+' · '+flags.join(' · ');
     }
     function note() {
+      $('assignment').hidden = [...picked].some(model.isRing);
+      if ($('assignment').hidden) return;
       const zone = routes.find(z => z.id === target.value);
       $('new').hidden = !isNew();
       const unchanged = zone && [...picked].every(id => zone.districts?.includes(id));
       $('assign').disabled = unchanged || !picked.size || !target.value;
       $('assign').textContent = isNew() ? 'Создать черновик' : unchanged ? 'Уже добавлено' : 'Добавить в маршрут';
       $('note').textContent = isNew() ? 'Новый рейс будет выключен. Приём до 14:00 МСК, стоимость по согласованию.'
-        : zone ? routeLabel(zone)+' · до '+(zone.cutoff || '14:00')+' МСК. Добавится вся территория по границе.'
+        : zone ? routeLabel(zone)+' · до '+(zone.cutoff || '14:00')+' МСК. Добавится территория вне кольцевых зон.'
         : 'Выберите маршрут или создайте новый для отмеченных районов.';
     }
     function quick(z) {
@@ -108,8 +112,8 @@
     function detail() {
       $('detail').hidden = !picked.size;
       if (!picked.size) return;
-      const hidden = picked.size - visible.filter(d => picked.has(d.id)).length;
-      $('picked').textContent = 'Выбрано · '+picked.size+(hidden ? ' · вне фильтра '+hidden : '');
+      const hidden = picked.size - shown.filter(d => picked.has(d.id)).length;
+      $('picked').textContent = [...picked].some(model.isRing) ? 'Зона доставки' : 'Выбрано · '+picked.size+(hidden ? ' · вне фильтра '+hidden : '');
       const selection = [...picked].map(id => byId.get(id));
       $('chosen').replaceChildren(...selection.map(row => {
         const b = action(short(row)+' ×','',() => toggle(row.id));
@@ -121,10 +125,11 @@
       links.replaceChildren();
       if (selection.length === 1) {
         const row = selection[0];
-        links.append(el('strong',row.name),el('span',row.region+' · '+labels[row.status][0],'da-note'));
+        links.append(el('strong',row.name),el('span',row.region+(row.ring ? '' : ' · '+labels[row.status][0]),'da-note'));
+        if (row.clipped) links.append(el('span','Настройки района действуют только за ЦКАД.','da-note'));
         for (const h of row.hits) {
           const z = h.zone;
-          const rule = { explicit:'По границе района', polygon:'Внутри контура',
+          const rule = { ring:'Единая зона по границе дороги', explicit:'По границе района', polygon:'Внутри контура',
             partial:'Часть контура', district:'Район в списке', city:'Указан город или посёлок' }[h.reason];
           const desc = [z.warehouse,days(z.days) || 'Нет дней',h.simulated ? 'Пробный' : !h.live ? 'Выключен' : '',
             z.cutoff && 'до '+z.cutoff,z.price == null ? 'По согласованию' : z.price+' ₽'].filter(Boolean);
@@ -149,7 +154,14 @@
     }
     function toggle(id) {
       if (!byId.has(id)) return;
-      if (picked.has(id)) picked.delete(id);
+      const remove = picked.has(id);
+      const old = [];
+      if (model.isRing(id) || [...picked].some(model.isRing)) {
+        old.push(...picked);
+        picked.clear();
+        target.value = '';
+      }
+      if (remove) picked.delete(id);
       else {
         if (!picked.size) {
           const first = byId.get(id);
@@ -160,11 +172,12 @@
         }
         picked.add(id);
       }
-      mark([id]);
+      mark([...old,id]);
+      $('detail').scrollTop = 0;
     }
     function list() {
       const pos = $('list').scrollTop;
-      buttons.clear();
+      for (const id of buttons.keys()) if (!model.isRing(id)) buttons.delete(id);
       $('list').replaceChildren(...visible.map(row => {
         const b = action('','dc-result',() => {
           toggle(row.id);
@@ -174,7 +187,7 @@
         b.setAttribute('aria-label',row.region+' · '+describe(row));
         b.dataset.id = row.id;
         const text = el('span','');
-        text.append(el('strong',short(row)), el('small', [region.value ? '' : row.region, labels[row.status][0]].filter(Boolean).join(' · ')));
+        text.append(el('strong',short(row)), el('small', [region.value ? '' : row.region, row.clipped && 'За ЦКАД', labels[row.status][0]].filter(Boolean).join(' · ')));
         const dot = el('i','','dc-dot dc-'+row.status);
         b.append(dot,text,el('b',days(row.days) || '—'));
         buttons.set(row.id,b);
@@ -199,24 +212,50 @@
         b.lastChild.textContent = String(counts[k] || 0);
       }
       visible = subset.filter(r => filter === 'all' || filter === r.status);
-      atlas.render(visible,picked,lines);
-      if (recenter) fit(visible.length ? visible : subset);
+      const local = !region.value || region.value === 'Москва' || region.value === 'Московская область';
+      const nearby = rings.filter(r => local && r.hits.length && (!q || r.search.includes(q)) &&
+        (filter === 'all' || filter === r.status));
+      shown = [...visible, ...nearby];
+      $('rings').replaceChildren(...rings.map(row => {
+        const label = row.status === 'full' ? days(row.days) : labels[row.status][0];
+        const b = action('', 'dc-ring', () => {
+          store.value = '';
+          search.value = '';
+          region.value = '';
+          filter = 'all';
+          evaluate(snapshot);
+          render(false);
+          if (!picked.has(row.id)) toggle(row.id);
+          fit([row]);
+        });
+        b.dataset.ring = row.id;
+        b.setAttribute('aria-pressed',String(picked.has(row.id)));
+        b.append(el('i','','dc-dot'), el('strong',row.name), el('span',row.hits.length ? label : 'Другой склад'));
+        buttons.set(row.id,b);
+        return b;
+      }));
+      atlas.render(shown,picked,lines);
+      if (recenter) fit(shown.length ? shown : subset);
       list();
       detail();
     }
     function evaluate(rows) {
-      all = rows.map(r => {
+      const group = rows.map(r => {
         const row = model.view(r,store.value,day);
-        const [,color,stroke] = labels[row.status];
+        const [color,stroke] = row.ring && row.status === 'full'
+          ? ringColors[row.id] : labels[row.status].slice(1);
         return { ...row, color, stroke, search:key([r.name,r.region,...(r.places || []),
           ...r.hits.map(h => h.label || '')].join(' ')) };
       });
-      byId = new Map(all.map(d => [d.id,d]));
-      lines = routes.filter(z => z.polygon?.length >= 3 && (!store.value || z.warehouse === store.value) &&
-        (!day || z.days.includes(day))).map(z => z.id === 'mk-ckad' && isTrial() ? {...z,active:true} : z);
+      rings = group.filter(r => r.ring);
+      all = group.filter(r => !r.ring);
+      byId = new Map(group.map(d => [d.id,d]));
+      for (const id of picked) if (!byId.has(id)) picked.delete(id);
+      lines = routes.filter(z => !model.isRing(z.id) && z.polygon?.length >= 3 && (!store.value || z.warehouse === store.value) &&
+        (!day || z.days.includes(day)));
       $('caption').textContent = (isTrial() ? 'Пробный вид с ЦКАД · ' : '') +
         'Регулярные рейсы · '+ (day ? names[day-1] : 'вся неделя')+' · '+(store.value || 'все склады')+
-        '. Выберите один или несколько районов.';
+        '. В списке только районы вне кольцевых зон.';
     }
     let snapshot;
     function refresh(reset = false) {
@@ -234,10 +273,22 @@
       if ($('try').hidden) trial.checked = false;
       const last = target.value;
       target.replaceChildren(new Option('Выберите маршрут…',''),new Option('+ Новый маршрут','+'),
-        ...routes.filter(z => z.id !== 'mk-ckad').map(z => new Option(routeLabel(z),z.id)));
+        ...routes.filter(z => !model.isRing(z.id)).map(z => new Option(routeLabel(z),z.id)));
       if ([...target.options].some(o => o.value === last)) target.value = last;
-      const computed = model.build(catalog,routes,isTrial());
-      snapshot = computed.rows;
+      let computed;
+      try {
+        computed = model.build(catalog,routes,isTrial());
+      } catch {
+        $('board').hidden = true;
+        $('rings').replaceChildren();
+        $('info').textContent = 'Не удалось разделить территории. Проверьте границы в разделе «Зоны и маршруты».';
+        return;
+      }
+      if ($('board').hidden) {
+        $('board').hidden = false;
+        $('info').textContent = '';
+      }
+      snapshot = [...computed.rings,...computed.rows];
       const unknown = $('unmatched');
       unknown.hidden = !computed.unknown.length;
       unknown.querySelector('summary').textContent = 'Правила вне карты · '+computed.unknown.length;
@@ -269,13 +320,14 @@
         clearTimeout(timer);
         timer = setTimeout(() => render(),170);
       };
-      $('fit').onclick = () => fit(visible);
+      $('fit').onclick = () => fit(shown);
       $('clear').onclick = () => {
         const ids = [...picked];
         picked.clear();
         mark(ids);
       };
       $('bulk').onclick = () => {
+        if ([...picked].some(model.isRing)) $('clear').click();
         const remove = visible.every(row => picked.has(row.id));
         if (!remove && !picked.size && visible.length) toggle(visible[0].id);
         for (const row of visible) remove ? picked.delete(row.id) : picked.add(row.id);
@@ -283,7 +335,7 @@
       };
       target.onchange = note;
       $('assign').onclick = () => {
-        if (!picked.size || !target.value) return;
+        if (!picked.size || !target.value || [...picked].some(model.isRing)) return;
         const ids = [...picked];
         const hidden = ids.length - visible.filter(d => picked.has(d.id)).length;
         if (hidden && !confirm('Вне фильтра осталось районов — '+hidden+'. Добавить все выбранные районы ('+ids.length+')?')) return;

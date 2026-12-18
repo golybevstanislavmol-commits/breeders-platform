@@ -1,4 +1,5 @@
 const districts = require('./districts');
+const overlap = require('../../public/deliveryOverlap');
 const { createHash } = require('node:crypto');
 const { readFileSync } = require('node:fs');
 const { join } = require('node:path');
@@ -6,6 +7,9 @@ const { join } = require('node:path');
 // Один и тот же файл для новой настройки, восстановления в редакторе и выгрузки.
 const ckadFile = 'ckad-a113-v381.geojson';
 const ckad = JSON.parse(readFileSync(join(__dirname, '../../public', ckadFile), 'utf8'));
+
+const mkadFile = 'mkad.geojson';
+const mkad = JSON.parse(readFileSync(join(__dirname, '../../public', mkadFile), 'utf8'));
 
 const warehouses = ['Москва', 'Санкт-Петербург', 'Краснодар'];
 const mo = 'Московская';
@@ -58,10 +62,11 @@ function initialConfig() {
     warehouse: 'Москва', active: true, days: [day],
     include: cities.flatMap(c => [c.rule, c.districtRule, c.aliasRule].filter(Boolean)),
   }));
-  zones.unshift({
-    id: 'mk-ckad', name: 'Москва и область в пределах ЦКАД', warehouse: 'Москва',
-    priority: 100, active: false, days: [1, 2, 3, 4, 5, 6, 7], polygon: ckad.geometry.coordinates[0],
-  });
+  const daily = { warehouse: 'Москва', days: [1, 2, 3, 4, 5, 6, 7], active: true, cutoff: '14:00' };
+  zones.unshift(
+    { ...daily, id: 'mk-mkad', name: 'В пределах МКАД', priority: 200, polygon: mkad.geometry.coordinates[0] },
+    { ...daily, id: 'mk-ckad', name: 'От МКАД до ЦКАД', priority: 100, polygon: ckad.geometry.coordinates[0] },
+  );
   zones.push(
     { id: 'spb', name: 'Санкт-Петербург', warehouse: 'Санкт-Петербург', active: false, include: ['Санкт-Петербург'] },
     { id: 'krd', name: 'Краснодар', warehouse: 'Краснодар', active: false, include: ['Краснодарский край / Краснодар'] },
@@ -176,11 +181,14 @@ function normalizeZone(zone) {
   const include = rules(zone.include), exclude = rules(zone.exclude), polygon = boundary(zone.polygon);
   const assigned = [...new Set(list(zone.districts, 1000, 'Районы'))];
   check(assigned.every(key => typeof key === 'string' && districts.get(key)), 'Неизвестный район. Обновите карту.');
-  check(id !== 'mk-ckad' || !assigned.length, 'Для ЦКАД используется только контур.');
-  check(id !== 'mk-ckad' || !include.length, 'Для ЦКАД оставьте поле «Куда доставляем» пустым. Зону задаёт граница на карте.');
+  const ring = id === 'mk-ckad' ? 'ЦКАД' : id === 'mk-mkad' ? 'МКАД' : '';
+  if (ring) {
+    check(!assigned.length, 'Для ' + ring + ' используется только контур.');
+    check(!include.length, 'Для ' + ring + ' оставьте поле «Куда доставляем» пустым. Зону задаёт граница на карте.');
+  }
   if (active) {
     check(days.length, 'Выберите дни доставки.');
-    check(id !== 'mk-ckad' || polygon.length, 'Перед включением ЦКАД укажите границу зоны на карте.');
+    check(!ring || polygon.length, 'Перед включением ' + ring + ' укажите границу зоны на карте.');
     check(include.length || polygon.length || assigned.length, 'Укажите адреса или границу зоны на карте.');
   }
   const closed = dates(zone.closed), extra = dates(zone.extra);
@@ -211,6 +219,11 @@ function normalize(config) {
       throw Error(`Зона №${i + 1}. ${error.message}`);
     }
   });
+  const inner = zones.find(z => z.id === 'mk-mkad')?.polygon;
+  const outer = zones.find(z => z.id === 'mk-ckad')?.polygon;
+  if (inner?.length && outer?.length) {
+    check(overlap([[inner]], outer) === 'full', 'Граница МКАД должна находиться внутри ЦКАД.');
+  }
   return { enabled, zones };
 }
 
@@ -260,4 +273,8 @@ function ckadTemplate() {
   return structuredClone(initial.zones.find(z => z.id === 'mk-ckad'));
 }
 
-module.exports = { load, save, normalize, regionalPlan, ckadFile, ckadTemplate };
+function mkadTemplate() {
+  return structuredClone(initial.zones.find(z => z.id === 'mk-mkad'));
+}
+
+module.exports = { load, save, normalize, regionalPlan, ckadFile, ckadTemplate, mkadFile, mkadTemplate };

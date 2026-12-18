@@ -84,3 +84,17 @@
 .dc-pair { display:grid; grid-template-columns:1fr 1fr; gap:8px; }
 #delivery-admin .dc-pair input { padding:7px; font-size:14px; min-height:40px; }
 #dc-detail { position:relative; }
+#dc-assignment { display:grid; grid-template-columns:minmax(0,1fr); gap:9px; }
+#dc-rings { display:flex; flex-wrap:wrap; gap:8px; }
+#dc-rings:empty { display:none; }
+.dc-ring { display:flex; gap:8px; align-items:center; font:inherit; font-size:14px; padding:9px 14px; border-radius:12px; }
+.dc-ring[data-ring=mk-mkad] { --ring:#6944bd; color:var(--ring); background:#f3efff; border:1px solid #dcd0ff; }
+.dc-ring[data-ring=mk-ckad] { --ring:#1368a3; color:var(--ring); background:#e8f6ff; border:1px solid #b7def9; }
+.dc-ring .dc-dot { background:var(--ring); }
+.dc-ring:hover,.dc-ring[aria-pressed=true] { border-color:var(--ring); box-shadow:inset 0 0 0 1px var(--ring); }
+.dc-ring span { font-size:13px; }
+@media (max-width:680px) {
+  #dc-rings { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:6px; }
+  .dc-ring { padding:8px; font-size:12px; display:grid; grid-template-columns:auto 1fr; gap:3px 6px; text-align:left; }
+  .dc-ring span { font-size:11px; grid-column:2; }
+}

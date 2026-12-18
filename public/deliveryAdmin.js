@@ -4,9 +4,15 @@
   const $ = id => document.getElementById('da-' + id);
   const state = JSON.parse(root.dataset.state);
   const token = root.dataset.token;
-  const ckad = state.ckad;
-  ckad.polygon ??= state.config.zones.find(z => z.id === ckad.id).polygon;
-  const originalRing = JSON.stringify(ckad.polygon);
+  const { ckad, mkad } = state;
+  const rings = new Map([
+    [mkad.id, { preset:mkad, title:'МКАД', file:state.mkadFile, label:'В пределах МКАД' }],
+    [ckad.id, { preset:ckad, title:'ЦКАД', file:state.ckadFile, label:'От МКАД до ЦКАД · А-113' }],
+  ]);
+  for (const ring of rings.values()) {
+    ring.preset.polygon ??= state.config.zones.find(z => z.id === ring.preset.id).polygon;
+    ring.original = JSON.stringify(ring.preset.polygon);
+  }
   const search = $('search');
   const searchKey = text => text.trim().toLowerCase().replaceAll('ё', 'е').replace(/[-‐‑–—\s]+/g, ' ');
   const enabled = $('enabled'), filter = $('filter'), lookup = $('lookup');
@@ -162,9 +168,16 @@
     for (const key of ['include', 'exclude']) field(key).value = z[key].join('\n');
     week.forEach(box => { box.checked = z.days.includes(+box.value); });
     field('active').checked = z.active;
-    find('[data-ckad]').hidden = z.id !== 'mk-ckad';
-    field('include').disabled = z.id === 'mk-ckad';
-    if (z.id === 'mk-ckad') field('include').placeholder = 'Только по границе на карте';
+    const ring = rings.get(z.id);
+    find('[data-ckad]').hidden = !ring;
+    if (ring) {
+      field('include').disabled = true;
+      field('include').placeholder = 'Только по границе на карте';
+      field('priority').disabled = true;
+      find('[data-ring-label]').textContent = ring.label;
+      find('[data-ring-file]').href = '/' + ring.file;
+      find('[data-duplicate]').hidden = true;
+    }
     function renderDistricts() {
       const host = find('[data-assigned]');
       host.hidden = !z.districts?.length;
@@ -189,11 +202,11 @@
     function describePolygon(points) {
       find('[data-vertices]').textContent = !points ? 'Проверьте координаты'
         : points.length ? 'Точек на границе · ' + points.length : 'Граница не задана';
-      if (z.id === ckad.id) {
-        const preset = JSON.stringify(points) === originalRing;
+      if (ring) {
+        const preset = JSON.stringify(points) === ring.original;
         const restore = find('[data-restore]');
         restore.hidden = preset && !mapHost.querySelector('[data-dm-pending]');
-        restore.textContent = points?.length ? 'Вернуть границу ЦКАД' : 'Нанести границу ЦКАД';
+        restore.textContent = (points?.length ? 'Вернуть границу ' : 'Нанести границу ') + ring.title;
         find('[data-outline]').textContent = preset ? 'Граница нанесена по середине между проезжими частями. Проверьте адреса у развязок.'
           : points?.length ? 'Свой контур. Можно вернуть исходную границу, сохранив расписание и тариф.' : 'Для этой зоны доступна готовая граница.';
       }
@@ -218,9 +231,9 @@
     mapToggle.addEventListener('click', () => { find('.da-coords').hidden = !mapHost.hidden; });
     find('[data-restore]').onclick = () => {
       if ((coords.value.trim() || mapHost.querySelector('[data-dm-pending]')) &&
-        !confirm('Заменить текущий контур исходной границей ЦКАД в черновике? Остальные поля сохранятся.')) return;
+        !confirm('Заменить текущий контур исходной границей ' + ring.title + ' в черновике? Остальные поля сохранятся.')) return;
       if (!mapHost.hidden) closeMap();
-      writePolygon(ckad.polygon);
+      writePolygon(ring.preset.polygon);
       changed();
       mapToggle.click();
     };
@@ -279,7 +292,7 @@
       const result = summary();
       if (result.active) {
         if (!result.days.length) invalid(week[0], 'Выберите дни доставки.');
-        if (z.id === 'mk-ckad' && !points.length) invalid(coords, 'Для ЦКАД нужна граница зоны.');
+        if (ring && !points.length) invalid(coords, 'Для ' + ring.title + ' нужна граница зоны.');
         if (!points.length && !rules('include').length && !z.districts?.length) invalid(field('include'), 'Укажите адреса или границу зоны.');
       }
       const number = k => field(k).value === '' ? null : field(k).valueAsNumber;
@@ -445,6 +458,7 @@
     if (!rows.some(row => row.item === current)) current = rows[0]?.item;
     $('count').textContent = rows.length;
     $('new').disabled = zones.length >= 100;
+    $('add-mkad').hidden = zones.some(item => item.data.id === mkad.id) || (!!filter.value && filter.value !== mkad.warehouse);
     $('add-ckad').hidden = zones.some(item => item.data.id === ckad.id) || (!!filter.value && filter.value !== ckad.warehouse);
     const buttons = rows.map(row => {
       const button = element('button', '', 'da-route');
@@ -470,6 +484,7 @@
   }
   filter.onchange = refresh;
   search.oninput = refresh;
+  $('add-mkad').onclick = () => createZone(mkad, mkad.id);
   $('add-ckad').onclick = () => createZone(ckad, ckad.id);
   function createZone(data, originalId, stay = false) {
     if (zones.length >= 100) return message('Доступно до 100 маршрутов.', true);
@@ -767,7 +782,7 @@
         include:[], exclude:[], polygon:[], closed:[], extra:[], min:0, price:null, freeFrom:null,
       }, null, true);
       const item = zones.find(item => item.data.id === id);
-      if (!item || id === ckad.id) return false;
+      if (!item || rings.has(id)) return false;
       item.data.districts = [...new Set([...(item.data.districts || []), ...ids])];
       item.editor?.renderDistricts();
       changed();

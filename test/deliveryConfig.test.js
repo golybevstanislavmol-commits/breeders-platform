@@ -41,8 +41,8 @@ test('Черновик выключен. Из Москвы 10 рейсов в 47
   const { config: draft, revision } = await load(db);
   assert.match(revision, /^[a-f0-9]{64}$/);
   assert.equal(draft.enabled, false);
-  assert.equal(draft.zones.length, 13);
-  const routes = draft.zones.filter(z => z.active);
+  assert.equal(draft.zones.length, 14);
+  const routes = draft.zones.filter(z => z.active && z.include.length);
   assert.equal(routes.length, 10);
   assert.deepEqual(routes.map(z => z.days), [[2], [2], [2], [3], [3], [3], [4], [4], [4], [4]]);
   assert.ok(routes.every(z => z.warehouse === 'Москва' && z.cutoff === '14:00' && z.priority === 10));
@@ -60,16 +60,20 @@ test('Черновик выключен. Из Москвы 10 рейсов в 47
   assert.ok(rules.includes('Ярославская область / Ростов'));
   assert.ok(rules.includes('Тульская область / Новомосковск'));
   const inactive = draft.zones.filter(z => !z.active);
-  assert.deepEqual(inactive.map(z => z.warehouse), ['Москва', 'Санкт-Петербург', 'Краснодар']);
-  const ring = inactive.find(z => z.id === 'mk-ckad');
+  assert.deepEqual(inactive.map(z => z.warehouse), ['Санкт-Петербург', 'Краснодар']);
+  const inner = draft.zones.find(z => z.id === 'mk-mkad');
+  assert.equal(inner.active,true);
+  assert.equal(inner.priority,200);
+  assert.deepEqual(inner.days,[1,2,3,4,5,6,7]);
+  const ring = draft.zones.find(z => z.id === 'mk-ckad');
   assert.equal(ring.priority, 100);
   assert.equal(ring.polygon.length, 2200);
   assert.deepEqual(ring.days, [1, 2, 3, 4, 5, 6, 7]);
-  ring.active = true;
+  assert.equal(ring.active,true);
   assert.doesNotThrow(() => normalize(draft));
   ring.polygon = [];
   assert.throws(() => normalize(draft), /ЦКАД/);
-  assert.equal((await load(db)).config.zones.find(z => z.id === ring.id).active, false);
+  assert.equal((await load(db)).config.zones.find(z => z.id === ring.id).active, true);
   assert.ok(db.queries.every(sql => sql.startsWith('SELECT')));
 });
 
@@ -79,9 +83,8 @@ test('Контур ЦКАД доступен в черновике, учитыв
   const route = draft.zones.find(z => z.id === 'mk-ckad');
   const check = (lon, lat, time = '10:59:59') => quote(draft, {lon, lat, exact:true}, 0, new Date('2026-12-18T' + time + 'Z'));
   assert.deepEqual(route, ckadTemplate());
-  assert.equal(check(37.62,55.75).matched, false);
-  route.active = true;
-  for (const [lon,lat] of [[37.62,55.75], [37.198,55.99], [37.51,55.43], [37.95,55.8]]) {
+  assert.equal(check(37.62,55.75).zoneId,'mk-mkad');
+  for (const [lon,lat] of [[37.198,55.99], [37.51,55.43], [37.95,55.8]]) {
     const result = check(lon,lat);
     assert.equal(result.zoneId, 'mk-ckad');
     assert.equal(result.dates[0], '2026-12-19');
@@ -97,15 +100,20 @@ test('Контур ЦКАД доступен в черновике, учитыв
   assert.deepEqual(saved.config, draft);
   const custom = saved.config.zones.find(z => z.id === 'mk-ckad');
   custom.polygon = [[37,55],[38,55],[38,56]];
+  assert.throws(() => normalize(saved.config), /МКАД.*внутри ЦКАД/);
+  custom.polygon = [[37,55],[38,55],[38,56],[37,56]];
   assert.equal(await save(db, saved.config, saved.revision), true);
   assert.deepEqual((await load(db)).config, saved.config);
   assert.equal(ckadTemplate().polygon.length, 2200);
-  assert.equal((await load(settings())).config.zones[0].active, false);
+  assert.equal((await load(settings())).config.zones[0].active, true);
 });
 
 test('Сверка расписания сохраняет все исходные названия, районы и псевдонимы', async () => {
   const {config: draft} = await load(settings());
   const plan = regionalPlan();
+  // Сверяем только текстовые правила. Для полноценной проверки дома в
+  // Московской области после разделения зон нужны точные координаты.
+  draft.zones = draft.zones.filter(z => !z.polygon.length);
   assert.deepEqual([2,3,4].map(d => plan.filter(r => r.day === d).flatMap(r => r.cities).length), [14,14,19]);
   assert.equal(plan.flatMap(r => r.cities).filter(c => c.districtRule).length, 37);
   for (const trip of plan) {

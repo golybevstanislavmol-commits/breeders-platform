@@ -101,3 +101,27 @@
   .dc-ring { padding:8px; font-size:12px; display:grid; grid-template-columns:auto 1fr; gap:3px 6px; text-align:left; }
   .dc-ring span { font-size:11px; grid-column:2; }
 }
+
+#dc-split-dialog {
+  box-sizing:border-box; width:min(960px,96vw); max-width:none; max-height:94dvh;
+  border:none; border-radius:22px; background:#fff; color:var(--ink);
+  padding:0; margin:auto; overflow:auto; overscroll-behavior:contain;
+}
+#dc-split-dialog::backdrop { background:#162b43a8; }
+.dc-split-body { display:grid; grid-template-columns:minmax(0,1fr); gap:10px; padding:20px; }
+#dc-split-map .dm-canvas { height:clamp(280px,44dvh,520px); }
+#dc-split-origin { color:var(--blue); font-weight:650; }
+.dc-split-fields { display:grid; gap:10px; grid-template-columns:repeat(2,minmax(0,1fr)); }
+#dc-split-info { flex:1 1 270px; font-size:14px; }
+#dc-split-apply { min-height:44px; }
+#dc-links .dc-remove { color:var(--warn); text-align:left; }
+#dc-links .dc-split { margin:4px 0; }
+@media (max-width:640px) {
+  #dc-split-dialog { width:100%; max-height:100dvh; border-radius:14px; }
+  .dc-split-body { padding:14px; gap:7px; }
+  #dc-split-map { margin:0; }
+  #dc-split-map .dm-canvas { height:clamp(280px,38dvh,410px); }
+  #dc-split-map .dm-toolbar button { font-size:12px; padding:6px 9px; }
+  .dc-split-fields { grid-template-columns:minmax(0,1fr); }
+  #dc-split-apply { width:100%; }
+}

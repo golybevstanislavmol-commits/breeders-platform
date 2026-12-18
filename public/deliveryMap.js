@@ -1,7 +1,6 @@
 // Только по запросу администратора. API и редактор используют порядок GeoJSON [долгота, широта].
 (function () {
   'use strict';
-  const LIMIT = 2500;
   const centers = {
     'Москва': [37.618, 55.751],
     'Санкт-Петербург': [30.316, 59.939],
@@ -56,7 +55,7 @@
     const t = Math.max(0, Math.min(1, ((x-a)*dx+(y-b)*dy) / (dx*dx+dy*dy || 1)));
     return Math.hypot(x-a-t*dx, y-b-t*dy);
   }
-  function points(data) {
+  function points(data, limit) {
     if (data?.type === 'Feature') data = data.geometry;
     if (data?.type === 'Polygon') {
       if (!Array.isArray(data.coordinates) || data.coordinates.length !== 1)
@@ -64,10 +63,10 @@
       data = data.coordinates[0];
     }
     if (!Array.isArray(data)) throw new Error('Используйте GeoJSON Polygon или список пар [долгота, широта].');
-    if (data.length > LIMIT + 1) throw new Error('В контуре может быть до 2500 точек.');
+    if (data.length > limit + 1) throw new Error('В контуре может быть до ' + limit + ' точек.');
     if (!data.every(isPoint)) throw new Error('Проверьте координаты. Долгота от −180 до 180, широта от −90 до 90.');
     if (data.length > 1 && equal(data[0], data.at(-1))) data = data.slice(0, -1);
-    if (data.length > LIMIT) throw new Error('В контуре может быть до 2500 точек.');
+    if (data.length > limit) throw new Error('В контуре может быть до ' + limit + ' точек.');
     return data.map(p => p.slice());
   }
 
@@ -125,6 +124,8 @@
 
   function create(element, options, editable) {
     instances.get(element)?.destroy();
+    const district = editable && options.district;
+    const limit = district ? 500 : 2500;
     const root = document.createElement('section');
     root.className = 'dm';
     root.innerHTML = `
@@ -136,13 +137,14 @@
         <button type="button" data-action="clear" class="dm-danger">Очистить</button>
         <button type="button" data-action="delete" class="dm-danger" hidden></button>` : ''}
       </div>
-      ${editable ? '<div class="dm-hint">Нажмите на карту, чтобы добавить точку, или на сторону, чтобы разделить её. Точку можно перетащить или выбрать для удаления.</div>' : ''}
+      ${district ? '<div class="dm-hint">Фиолетовым показаны границы. Нажимайте на карту, чтобы обвести участок. Зелёным выделится то, что попадёт в новую часть.</div>' : ''}
+      ${editable && !district ? '<div class="dm-hint dm-draw-hint">Нажмите на карту, чтобы добавить точку, или на сторону, чтобы разделить её. Точку можно перетащить или выбрать для удаления.</div>' : ''}
       <div class="dm-canvas${editable ? ' dm-edit' : ''}" aria-label="Карта зоны доставки"></div>
       <div role="status" data-info="tiles">Загружаем карту…</div>
       <div role="status" data-info="shape" hidden></div>
       <details class="dm-coords">
         <summary>Координаты и GeoJSON</summary>
-        <div class="dm-hint">Порядок координат — долгота, широта. ${editable ? 'Вставьте GeoJSON Polygon или список пар [долгота, широта]. До 2500 точек, без отверстий.' : ''}</div>
+        <div class="dm-hint">Порядок координат — долгота, широта. ${editable ? 'Вставьте GeoJSON Polygon или список пар [долгота, широта]. До ' + limit + ' точек, без отверстий.' : ''}</div>
         <textarea spellcheck="false" aria-label="Контур зоны в GeoJSON" maxlength="135000" ${editable ? '' : 'readonly'}></textarea>
         ${editable ? `<div class="dm-toolbar">
           <button type="button" class="dm-apply" data-action="apply">Проверить и применить</button>
@@ -154,14 +156,15 @@
     const button = name => find('[data-action="' + name + '"]');
     const info = name => find('[data-info="' + name + '"]');
     const canvas = find('.dm-canvas'), editor = find('textarea');
-    const point = isPoint(options.point) ? options.point.slice() : null;
+    const point = !district && isPoint(options.point) ? options.point.slice() : null;
     const history = [];
     const center = centers[options.warehouse] || centers['Москва'];
     let map, mapsApi, vertexLayout, observer, shape, tileTimer, destroyed = false, didFit = false;
     let ring = [], selected = -1, editing = false;
     const handles = new Map();
-    const detailed = () => ring.length > 80;
-    const hint = editable && find('.dm-hint');
+    let highlighted = [], previewLayers = [];
+    const detailed = () => !district && ring.length > 80;
+    const hint = editable && find('.dm-draw-hint');
     const drawHint = hint && hint.textContent;
 
     function resetEditor() {
@@ -172,6 +175,12 @@
     function fit() {
       if (!map || !canvas.clientWidth) return;
       didFit = true;
+      if (district) {
+        const [west,south,east,north] = district.box;
+        return map.setBounds([[west,south],[east,north]], {
+          zoomMargin:35, preciseZoom:true, checkZoomRange:false, duration:0,
+        });
+      }
       const all = point ? [...ring, point] : ring;
       if (!all.length) return map.setCenter(center, 10);
       if (all.length === 1) return map.setCenter(all[0], 15);
@@ -179,6 +188,25 @@
       const view = bounds.getCenterAndZoom(bounds.fromPoints(all, projection), map.container.getSize(),
         projection, {margin:35});
       map.setCenter(view.center, Math.min(15, view.zoom));
+    }
+
+    function overlay(polygons, color, opacity, zIndex) {
+      return polygons.map(poly => {
+        const layer = new mapsApi.Polygon(poly, {}, {
+          interactivityModel:'default#transparent', zIndex,
+          strokeColor:color, strokeWidth:2, fillColor:color, fillOpacity:opacity,
+        });
+        map.geoObjects.add(layer);
+        return layer;
+      });
+    }
+
+    function preview(polygons = []) {
+      if (!district || destroyed) return;
+      highlighted = polygons;
+      if (!map) return;
+      for (const layer of previewLayers) map.geoObjects.remove(layer);
+      previewLayers = overlay(polygons, '#00995d', 0.48, 2);
     }
 
     function select(index) {
@@ -226,7 +254,7 @@
       button('edit').setAttribute('aria-pressed', String(editing));
       button('clear').hidden = !canEdit;
       canvas.classList.toggle('dm-edit', canEdit);
-      hint.textContent = !large ? drawHint : !editing
+      if (hint) hint.textContent = !large ? drawHint : !editing
         ? 'Можно приближать и перемещать карту. Для изменения контура нажмите «Править границу».'
         : zoomIn ? 'Нажмите на нужный участок границы, чтобы приблизить его.'
         : 'Перетащите точку или нажмите на линию, чтобы добавить новую. Нажмите на точку для удаления.';
@@ -246,7 +274,7 @@
     function render() {
       const problem = geometryError(ring);
       const hit = !problem && point && position(ring,point);
-      find('.dm-count').textContent = 'Точки · ' + ring.length + (editable ? ' / ' + LIMIT : '');
+      find('.dm-count').textContent = 'Точки · ' + ring.length + (editable ? ' / ' + limit : '');
       const where = point ? 'Точка ' + point.join(', ') : '';
       if (hit) message(info('shape'), where + ' ' + hit + '.', hit === 'внутри контура');
       else if (point) message(info('shape'), where + '. ' + (ring.length ? problem : 'Контур зоны не задан.'));
@@ -258,15 +286,20 @@
         button('undo').disabled = !history.length;
       }
       if (!map) return;
+      if (district) {
+        // Граница района не меняется при добавлении вершин.
+        for (const marker of handles.values()) map.geoObjects.remove(marker);
+        if (shape) map.geoObjects.remove(shape);
+      } else map.geoObjects.removeAll();
       handles.clear();
-      map.geoObjects.removeAll();
       shape = null;
       if (ring.length > 1) {
         const Shape = ring.length >= 3 ? mapsApi.Polygon : mapsApi.Polyline;
         const color = problem && ring.length >= 3 ? '#c2410c' : '#1169ab';
         shape = new Shape(path(ring.map(p => p.slice())), {}, {
           interactivityModel:'default#transparent', strokeWidth:3, strokeColor:color,
-          fillColor:color, fillOpacity:0.16,
+          fillColor:color, fillOpacity:district ? 0.07 : 0.16,
+          ...(district ? { zIndex:3 } : {}),
         });
         map.geoObjects.add(shape);
       }
@@ -283,6 +316,7 @@
         if (history.length > 50) history.shift();
       }
       ring = next;
+      preview();
       render();
       options.onChange?.(ring.map(p => p.slice()));
     }
@@ -291,7 +325,7 @@
       if (detailed() && !editing) return;
       const p = coordinates(event.get('coords'));
       if (p && detailed() && map.getZoom() < 13) return map.setCenter(p, 14);
-      if (ring.length >= LIMIT) return message(info('shape'), 'В контуре может быть до 2500 точек.');
+      if (ring.length >= limit) return message(info('shape'), 'В контуре может быть до ' + limit + ' точек.');
       if (!p || ring.some(q => equal(q,p))) return;
       // Рядом со стороной вставляем точку между соседними вершинами, в остальных местах продолжаем контур.
       const projection = map.options.get('projection'), zoom = map.getZoom();
@@ -309,7 +343,8 @@
     function setPolygon(data) {
       if (destroyed) return;
       try {
-        ring = points(data ?? []);
+        ring = points(data ?? [], limit);
+        preview();
         editing = false;
         resetEditor();
         history.length = 0;
@@ -338,7 +373,7 @@
       };
       button('apply').onclick = () => {
         try {
-          const data = points(JSON.parse(editor.value));
+          const data = points(JSON.parse(editor.value), limit);
           const error = geometryError(data);
           if (error) throw new Error(error);
           editor.removeAttribute('data-dm-pending');
@@ -394,6 +429,10 @@
         map.events.add('boundschange', () => { if (editing && detailed()) showHandles(); });
       }
       map.layers.events.add('tileloadchange', tilesChanged);
+      if (district) {
+        overlay(district.polygons, '#783bc5', 0.17, 1);
+        preview(highlighted);
+      }
       waitForTiles();
       fit();
       render();
@@ -429,13 +468,12 @@
       stop();
       canvas.hidden = true;
       button('fit').disabled = true;
-      const hint = find('.dm-hint');
-      if (editable) hint.hidden = true;
+      for (const node of root.querySelectorAll('.dm > .dm-hint')) node.hidden = true;
       find('details').open = true;
       message(info('tiles'), reason + ' Можно работать с координатами вручную.');
     }
 
-    const api = editable ? {destroy, setPolygon} : {destroy};
+    const api = editable ? {destroy, setPolygon, preview} : {destroy};
     instances.set(element, api);
     setPolygon(options.polygon);
     const key = document.getElementById('delivery-yandex-map')?.dataset.key?.trim();
@@ -445,6 +483,7 @@
   }
 
   window.deliveryMap = {
+    geometryError,
     load() {
       const key = document.getElementById('delivery-yandex-map')?.dataset.key?.trim();
       return key ? getMaps(key) : Promise.reject(new Error('key'));

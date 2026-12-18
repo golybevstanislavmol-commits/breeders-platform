@@ -4,6 +4,7 @@
   const { place, regionKey, words } = node ? require('./deliveryNames') : window.deliveryNames;
   const overlap = node ? require('./deliveryOverlap') : window.deliveryOverlap;
   const split = node ? require('./deliveryRings') : window.deliveryRings;
+  const partition = node ? require('./deliveryParts') : window.deliveryParts;
   const ringNames = new Map([['mk-mkad','В пределах МКАД'], ['mk-ckad','От МКАД до ЦКАД']]);
   const isRing = id => ringNames.has(id);
   const districtType = /(?:^| )(?:городской округ|муниципальный (?:округ|район)|район|р-н|г о|м о)(?: |$)/;
@@ -50,10 +51,21 @@
     return { byId, lookup };
   }
 
-  function build(catalog, zones, trial = false) {
+  function build(catalog, zones, trial = false, splits = []) {
     const { byId, lookup } = catalog;
     const cut = split([...byId.values()], zones);
-    const entries = new Map(cut.outside.map(d => [d.id, { ...d, hits: [] }]));
+    const rows = partition(cut.outside, splits);
+    const entries = new Map(rows.map(d => [d.id, { ...d, hits: [], omitted: [] }]));
+    const children = new Map();
+    for (const row of rows) {
+      if (!row.baseId || row.id === row.baseId) continue;
+      if (!children.has(row.baseId)) children.set(row.baseId, []);
+      children.get(row.baseId).push(row.id);
+    }
+    // Текстовое правило продолжает действовать на обеих сторонах разреза.
+    // Для нарисованного контура проверяем пересечение каждой части отдельно.
+    const lookupParts = rule => lookup(rule).flatMap(hit => [hit,
+      ...(children.get(hit.id) || []).map(id => ({ ...hit,id }))]);
     const rings = [];
     const unknown = [];
     for (const z of zones) {
@@ -65,20 +77,21 @@
           hits:[{ zone:z, live, simulated, full:true, reason:'ring', exception:!!z.exclude.length }] });
         continue;
       }
-      const links = new Map(), exceptions = new Set(), excluded = new Set();
+      const links = new Map(), exceptions = new Set(), excluded = new Set(), implicit = new Set();
       const rank = { city: 1, partial: 2, district: 3, polygon: 4, explicit: 5 };
       function add(id, reason, label) {
+        if (reason !== 'explicit') implicit.add(id);
         const prev = links.get(id);
         if (!prev || rank[prev.reason] < rank[reason]) links.set(id, { reason, label });
       }
       let uncertain = false;
       for (const rule of z.exclude) {
-        const matches = lookup(rule);
+        const matches = lookupParts(rule);
         if (!matches.length) uncertain = true;
         for (const { id, entire } of matches) (entire ? excluded : exceptions).add(id);
       }
       for (const rule of z.include) {
-        const matches = lookup(rule);
+        const matches = lookupParts(rule);
         if (!matches.length) unknown.push({ zone:z, rule });
         for (const { id, entire } of matches) {
           add(id, entire ? 'district' : 'city', rule.split('/').at(-1).trim());
@@ -91,12 +104,14 @@
           if (type !== 'none') add(d.id, type === 'full' ? 'polygon' : 'partial');
         }
       }
+      const omitted = new Set(z.omitDistricts || []);
+      for (const id of omitted) entries.get(id)?.omitted.push(z);
       for (const [id, link] of links) {
         const row = entries.get(id);
-        if (!row || excluded.has(id)) continue;
+        if (!row || excluded.has(id) || omitted.has(id)) continue;
         const exception = uncertain || exceptions.has(id);
         const full = !exception && rank[link.reason] >= rank.district;
-        row.hits.push({ zone:z, ...link, exception, full, live, simulated });
+        row.hits.push({ zone:z, ...link, implicit:implicit.has(id) || !!z.include.length, exception, full, live, simulated });
       }
     }
     return { rows:[...entries.values()], unknown, rings };
@@ -109,12 +124,14 @@
     const days = [...new Set(live.flatMap(h => h.zone.days))].sort();
     const status = routes.some(h => h.full) ? 'full' : routes.length ? 'partial'
       : live.length ? 'other' : hits.length ? 'off' : 'empty';
-    return { ...row, hits, routes, days, status };
+    const omitted = (row.omitted || []).filter(z => !warehouse || z.warehouse === warehouse);
+    return { ...row, hits, omitted, routes, days, status };
   }
   // Сохраняем видимость рейсов, назначенных логистом на соседний склад.
   function inScope(row, area, warehouse) {
     if (area && row.group !== area && row.region !== area) return false;
-    return !warehouse || row.warehouse === warehouse || row.hits.some(h => h.zone.warehouse === warehouse);
+    return !warehouse || row.warehouse === warehouse || row.hits.some(h => h.zone.warehouse === warehouse) ||
+      row.omitted?.some(z => z.warehouse === warehouse) || false;
   }
   const model = { indexDistricts, build, view, isRing, inScope };
   if (node) module.exports = model;

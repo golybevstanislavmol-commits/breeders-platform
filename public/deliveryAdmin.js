@@ -24,7 +24,7 @@
     day: 'numeric', month: 'short', weekday: 'short', timeZone: 'UTC',
   });
   const weekdays = ['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Вс'];
-  let zones = [], current, dirty = false, saving = false, generation = 0;
+  let zones = [], splits = [], current, dirty = false, saving = false, generation = 0;
   let checking, closePreview, coverage;
   function element(tag, text, cls = '') {
     const node = document.createElement(tag);
@@ -179,6 +179,15 @@
       find('[data-duplicate]').hidden = true;
     }
     function renderDistricts() {
+      const omitted = find('[data-omitted]');
+      omitted.hidden = !z.omitDistricts?.length;
+      omitted.querySelector('.da-chips').replaceChildren(...(z.omitDistricts || []).map(id => {
+        const name = coverage?.name(id) || 'Район №' + id;
+        const btn = element('button', name + ' ×');
+        btn.setAttribute('aria-label', 'Снять исключение ' + name);
+        btn.onclick = () => editAreas({ restore:{ zoneId:z.id, id } });
+        return btn;
+      }));
       const host = find('[data-assigned]');
       host.hidden = !z.districts?.length;
       host.querySelector('.da-chips').replaceChildren(...(z.districts || []).map(id => {
@@ -256,7 +265,9 @@
     });
 
     const days = () => week.filter(box => box.checked).map(box => +box.value);
-    const summary = () => ({ ...(z.districts?.length ? { districts:[...z.districts] } : {}), name: field('name').value.trim(), warehouse: field('warehouse').value,
+    const summary = () => ({ ...(z.districts?.length ? { districts:[...z.districts] } : {}),
+      ...(z.omitDistricts?.length ? { omitDistricts:[...z.omitDistricts] } : {}),
+      name: field('name').value.trim(), warehouse: field('warehouse').value,
       priority: +field('priority').value, days: days(), active: field('active').checked });
     const rules = key => field(key).value.split('\n').map(s => s.trim()).filter(Boolean);
     // Сводка доступна даже во время рисования контура или заполнения полей.
@@ -337,6 +348,7 @@
       if (noZone) issues.push('Нет зоны');
       if (!z.active) issues.push('Выключен');
       if (Number.isNaN(z.price)) issues.push('Проверьте цену');
+      if (z.omitDistricts?.length) issues.push('Исключено на карте · '+z.omitDistricts.length);
       if (z.pending || !z.polygon || (z.polygon.length && z.polygon.length < 3)) issues.push('Проверьте контур');
       return { item, ...z, issues, noZone };
     });
@@ -403,14 +415,17 @@
       for (const city of cities) {
         const cityKey = key(city.rule), district = key(city.districtRule || ''), alias = key(city.aliasRule || '');
         const blocked = rule => excluded.has(rule) || excluded.has(rule.split('/').pop());
-        const skipped = blocked(cityKey) || (district && blocked(district)) || (alias && blocked(alias));
+        const limited = row?.omitDistricts?.length && (!coverage?.matches ||
+          [city.rule,city.districtRule].some(rule => rule && coverage.matches(rule,row.omitDistricts)));
+        const skipped = limited || blocked(cityKey) || (district && blocked(district)) || (alias && blocked(alias));
         const cityOK = (included.has(cityKey) || (alias && included.has(alias))) && !skipped;
         const districtOK = !district || included.has(district);
         total++;
         if (scheduled && cityOK && districtOK) matched++;
         let note = '';
         if (row) {
-          if (skipped) note = 'исключение';
+          if (limited) note = 'проверьте исключения на карте';
+          else if (skipped) note = 'исключение';
           else if (!cityOK) note = 'нет правила города';
           else if (!districtOK) note = 'нет правила района';
         }
@@ -510,6 +525,7 @@
     for (const zone of zones) zone.editor?.remove();
     const id = current?.data.id;
     enabled.checked = state.config.enabled;
+    splits = [...(state.config.splits || [])];
     zones = state.config.zones.map(data => ({ data:{ ...data } }));
     current = zones.find(item => item.data.id === id);
     dirty = false;
@@ -519,6 +535,7 @@
     if (!$('summary').hidden) showSummary();
   }
   const draft = () => ({
+    ...(splits.length ? { splits } : {}),
     enabled: enabled.checked, zones: zones.map(item => item.editor ? item.editor.read() : item.data),
   });
   $('reset').onclick = () => {
@@ -750,9 +767,51 @@
   };
   for (const button of root.querySelectorAll('[data-example]')) button.onclick = () => choose(button.dataset.example);
   goods.value = 0;
+  // Меняются только привязки в черновике. Не перезаписываем открытые редакторы
+  // их прежними значениями, чтобы не потерять несохранённые тарифы и календарь.
+  function editAreas({ cuts = [], remove, restore, merge }) {
+    if (saving) return false;
+    if (cuts.length) splits = [...splits, ...cuts];
+    if (merge) splits = splits.filter(s => s.id !== merge.id);
+    for (const entry of zones) {
+      const z = entry.data;
+      if (rings.has(z.id)) continue;
+      const assigned = new Set(z.districts), omitted = new Set(z.omitDistricts);
+      for (const split of cuts) {
+        if (assigned.has(split.parent)) assigned.add(split.id);
+        if (omitted.has(split.parent)) omitted.add(split.id);
+      }
+      if (merge) {
+        assigned.delete(merge.id);
+        omitted.delete(merge.id);
+      }
+      if (restore?.zoneId === z.id) omitted.delete(restore.id);
+      if (remove?.zoneId === z.id) {
+        for (const id of remove.ids) assigned.delete(id);
+        for (const id of remove.implicit) omitted.add(id);
+      }
+      if (z.districts?.length && !assigned.size) {
+        const route = entry.editor?.inspect() || z;
+        if (!route.include.length && !route.polygon?.length) {
+          z.active = false;
+          if (entry.editor) entry.editor.field('active').checked = false;
+        }
+      }
+      if (assigned.size) z.districts = [...assigned];
+      else delete z.districts;
+      if (omitted.size) z.omitDistricts = [...omitted];
+      else delete z.omitDistricts;
+      entry.editor?.renderDistricts();
+    }
+    changed();
+    refresh();
+    return true;
+  }
   hydrate();
   coverage = window.deliveryCoverage({
     plan:state.regionalPlan,
+    splits:() => splits,
+    editAreas,
     zones:() => zones.map(item => item.editor?.inspect() || item.data),
     labelReady:() => zones.forEach(item => item.editor?.renderDistricts()),
     open(id) {
@@ -784,6 +843,7 @@
       const item = zones.find(item => item.data.id === id);
       if (!item || rings.has(id)) return false;
       item.data.districts = [...new Set([...(item.data.districts || []), ...ids])];
+      if (item.data.omitDistricts) item.data.omitDistricts = item.data.omitDistricts.filter(key => !ids.includes(key));
       item.editor?.renderDistricts();
       changed();
       refresh();

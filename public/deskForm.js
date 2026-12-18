@@ -58,6 +58,7 @@
 
   async function request(url, options) {
     const response = await fetch(base + url, { ...options, headers: { Accept: 'application/json' } });
+    if (options.signal?.aborted) throw options.signal.reason;
     if (response.redirected || [401, 403, 404].includes(response.status)) {
       accessLost(response.redirected ? 401 : response.status);
       throw Error('Форма недоступна.');
@@ -105,9 +106,83 @@
     return () => { input.value = ''; clear(); };
   }
 
+  const addressInputs = [...form.querySelectorAll('.df-addr input')];
+  const addressList = el('address-list');
+  let addressRequest, addressRows = [];
+  function markAddress() {
+    if (!addressRows.length) return;
+    const full = addressFields?.read();
+    for (const { address, btn, action } of addressRows) {
+      const current = addressInputs.every(input =>
+        (full?.[input.name] ?? input.value.trim()) === (address[input.name] || ''));
+      if (btn.getAttribute('aria-current') === String(current)) continue;
+      btn.setAttribute('aria-current', String(current));
+      action.textContent = current ? 'Выбран' : 'Подставить';
+    }
+  }
+  function addressRow(address) {
+    const btn = button('', () => {
+      if (btn.getAttribute('aria-current') === 'true') return;
+      // Заменяем все поля, включая пустые. Инструкции для старого адреса не переносим.
+      for (const input of addressInputs) input.value = address[input.name] || '';
+      field('addr_note').value = '';
+      addressFields?.load();
+      error('');
+      totals();
+    }, 'df-address');
+    const info = node('span', 'df-info');
+    const { city, street, flat, entrance, floor, label, day } = address;
+    info.append(node('b', '', [city, street, flat && 'кв. ' + flat].filter(Boolean).join(', ')));
+    const details = [label, entrance && 'подъезд ' + entrance, floor && 'этаж ' + floor, day && 'Заказ от ' + day].filter(Boolean);
+    if (details.length) info.append(node('small', '', details.join(' · ')));
+    const action = node('span', 'df-address-action');
+    btn.append(info, action);
+    return { address, btn, action };
+  }
+  async function loadAddresses(c) {
+    if (!addressList) return;
+    addressRequest?.abort();
+    addressRows = [];
+    addressList.replaceChildren();
+    show('addresses', false);
+    if (!c || c.stopped || c.subject === 'new') return;
+    let items = c.addresses;
+    if (!items && c.hasAddresses) {
+      addressRequest = new AbortController();
+      const { signal } = addressRequest;
+      show('addresses', true);
+      addressList.textContent = 'Загружаем адреса…';
+      try {
+        const body = new URLSearchParams({ token: field('token').value, subject: c.subject });
+        const data = await request('/addresses', { signal, method: 'POST', body });
+        if (signal.aborted) return;
+        items = data.items;
+      } catch {
+        if (!signal.aborted) addressList.replaceChildren(
+          node('small', 'df-warning', 'Не удалось загрузить адреса. Можно ввести адрес вручную.'),
+          button('Повторить', () => loadAddresses(c)));
+        return;
+      }
+    }
+    addressRows = (items || []).map(addressRow);
+    markAddress();
+    const buttons = addressRows.map(row => row.btn);
+    // В повторе и при правке оставляем адрес исходного заказа на виду.
+    const current = buttons.findIndex(btn => btn.getAttribute('aria-current') === 'true');
+    if (current > 1) buttons.unshift(...buttons.splice(current, 1));
+    addressList.replaceChildren(...buttons.slice(0, 2));
+    if (buttons.length > 2) {
+      const more = node('details');
+      more.append(node('summary', '', 'Другие адреса · ' + (buttons.length - 2)), ...buttons.slice(2));
+      addressList.append(more);
+    }
+    show('addresses', buttons.length > 0);
+  }
+
   const clientName = c => c.name?.trim() || 'Контакт № ' + c.subject.slice(1);
   const clientText = c => [!c.stopped && c.phone, c.kennel, c.city,
     c.subject === 'new' ? '' : c.subject.startsWith('c') ? 'Архив' : c.guest ? 'Без кабинета' : 'Есть кабинет',
+    !c.stopped && (c.hasAddresses || c.addresses?.length > 0) && 'Есть адрес доставки',
     c.stopped && 'Не связываться'].filter(Boolean).join(' · ');
   function selectClient(c) {
     clearClients?.();
@@ -129,6 +204,7 @@
       field('city').value = c?.city || '';
       addressFields?.load();
     }
+    loadAddresses(c);
     if (fresh) field('name').focus();
     totals();
   }
@@ -139,6 +215,7 @@
   }) : null;
   el('change')?.addEventListener('click', () => {
     // Адрес и контакты прошлого покупателя не должны попасть в чужой заказ.
+    delete form.dataset.client;
     for (const n of form.querySelectorAll('fieldset input, fieldset select, textarea')) {
       if (n.tagName === 'SELECT') n.selectedIndex = 0;
       else if (n.type === 'checkbox') n.checked = false;
@@ -311,6 +388,7 @@
     const pickup = field('method').value === 'pickup';
     show('pickup', pickup);
     show('courier', !pickup);
+    if (!pickup) markAddress();
     let count = 0, cents = 0, blocked = false;
     for (const { p, qty } of cart.values()) {
       if (!p || !Number.isInteger(qty) || qty < 1 || qty > quantityLimit(p)) {
@@ -347,6 +425,7 @@
   }
   form.addEventListener('input', e => {
     error('');
+    if (addressInputs.includes(e.target)) markAddress();
     if (e.target.name === 'who') show('other', field('who').checked);
     if (['method', 'name', 'buyer_name'].includes(e.target.name) || e.target === el('recalculate') ||
         (!dynamic && edit && ['city', 'street'].includes(e.target.name))) totals();

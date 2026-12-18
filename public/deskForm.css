@@ -57,6 +57,17 @@
 .df-switch span { display:block; text-align:center; padding:10px 5px; color:var(--muted); border-radius:11px }
 .df-switch input:checked+span { color:#19689d; background:white; box-shadow:0 2px 6px #254d691c }
 .df-switch input:focus-visible+span { outline:2px solid var(--blue) }
+#df-address-title { font-size:13px }
+#df-address-list { display:grid; gap:6px; margin:6px 0; color:var(--muted) }
+#df-address-list summary { cursor:pointer; padding:8px 0; color:#176595; font-weight:650 }
+#df-address-list details button { margin-top:6px }
+.df button.df-address {
+  display:flex; width:100%; text-align:left; align-items:center; gap:8px; min-height:46px; padding:10px 12px;
+  background:white; color:var(--ink); border:1px solid var(--line); border-radius:12px;
+}
+.df .df-address:hover { background:#f7fbfe }
+.df .df-address[aria-current=true] { border-color:var(--blue); background:var(--soft); cursor:default }
+.df-address-action { color:#176595; font-size:13px }
 .df-pair,.df-addr { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px }
 .df-pair:empty { display:none }
 .df-addr { grid-template-columns:repeat(4,minmax(0,1fr)) }
@@ -84,6 +95,7 @@
   .df .df-box h2 { font-size:16px }
   .df input:not([type=checkbox],[type=radio]),.df select,.df textarea { font-size:16px }
   .df-pair,#df-find .df-row { display:grid; grid-template-columns:minmax(0,1fr); gap:8px }
+  .df button.df-address { align-items:flex-start; flex-direction:column; gap:4px }
   .df-addr { grid-template-columns:repeat(2,minmax(0,1fr)); gap:9px }
   .df-results .df-item { display:grid; grid-template-columns:auto minmax(0,1fr); gap:8px }
   .df-results .df-info:first-child { grid-column:1/-1 }

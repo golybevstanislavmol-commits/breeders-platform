@@ -3,8 +3,9 @@ const { ADDR_FIELDS, METHODS, PAYMENTS, deliveryAssets, deliveryPanel, deliveryD
 const warehouseLabel = require('./warehouseLabel');
 const stores = require('./cities').stores.map(id => [id, warehouseLabel(id)]);
 
-// Номер нужен для оформления на сервере, но при запрете контакта в браузер не передаётся.
-const clientForForm = client => client?.stopped ? { ...client, phone: undefined } : client;
+// При запрете контакта не передаём в браузер телефон и адресную книгу.
+const clientForForm = client => client?.stopped
+  ? { ...client, phone: undefined, addresses: undefined, hasAddresses: undefined } : client;
 
 function contacts(prefix = '', person = {}) {
   return html`<div class="df-pair">
@@ -34,7 +35,7 @@ function form({ base, token, key, cfg, days, client, repeat = null, edit = null 
   const address = previous.method === 'courier' ? previous.addr || {} : {};
   const pointChanged = previous.method === 'pickup' && !cfg.pickup_points.includes(previous.point);
   const dynamic = cfg.courier && cfg.delivery?.enabled;
-  return html`<link rel="stylesheet" href="/deskForm.css?v=4">
+  return html`<link rel="stylesheet" href="/deskForm.css?v=5">
   ${cfg.courier ? deliveryAssets(dynamic) : ''}
   <form class="df" method="post" action="${base}${edit ? '/' + edit.id + '/edit' : '/new'}" autocomplete="off" data-base="${base}"
     data-delivery="${dynamic ? '' : cfg.courier_price}" data-free="${dynamic ? '' : cfg.free_from}"
@@ -97,6 +98,11 @@ function form({ base, token, key, cfg, days, client, repeat = null, edit = null 
           ${pointChanged && html`<small class="df-warning">Прежнего пункта самовывоза нет в списке. Уточните адрес у клиента.</small>`}
         </fieldset>`}
         ${cfg.courier && html`<fieldset id="df-courier">
+          <div id="df-addresses" role="group" aria-labelledby="df-address-title" hidden>
+            <b id="df-address-title">Адреса клиента</b>
+            <div id="df-address-list" aria-live="polite"></div>
+            <small>Проверьте адрес у клиента. Изменения сохранятся только в этом заказе.</small>
+          </div>
           <div class="df-addr">
             ${ADDR_FIELDS.map(([k, title, len], i) => html`<label>${k === 'street' ? html`<span data-street-title>${title}</span>` : title}
               <input name="${k}" maxlength="${len}" value="${address[k]}" ${i < 2 && 'required'}></label>`)}
@@ -152,7 +158,7 @@ function form({ base, token, key, cfg, days, client, repeat = null, edit = null 
       ${edit && html`<a class="df-cancel" href="${edit.href}">Вернуться без сохранения</a>`}
     </aside>
   </form>
-  <script src="/deskForm.js?v=8" defer></script>`;
+  <script src="/deskForm.js?v=9" defer></script>`;
 }
 
 module.exports = { form, clientForForm };

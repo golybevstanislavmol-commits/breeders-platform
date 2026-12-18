@@ -22,6 +22,14 @@
 .mc-top {border-bottom:1px solid var(--line);padding-bottom:16px}
 .mc-top h1 {font-size:clamp(18px,2vw,24px);margin:0}
 .mc-top a,.mc .ds-pair a {font-weight:700;font-size:14px}
+.mc-addresses {display:grid;gap:8px;font-size:14px;overflow-wrap:anywhere}
+.mc-address-head {display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px}
+.mc-addresses h2,.mc-addresses p,.mc-addresses ul {margin:0}
+.mc-addresses ul {display:grid;gap:6px;list-style:none;padding:0}
+.mc-addresses li {display:grid;gap:2px;background:var(--soft);border-radius:12px;padding:10px 14px}
+.mc-addresses li small {font-size:13px;color:var(--muted);margin:0}
+.mc-addresses summary {color:var(--blue);cursor:pointer;font-weight:650;padding-block:10px;min-height:44px}
+.mc-addresses summary:focus-visible {outline:2px solid var(--blue);outline-offset:2px}
 .mc details summary {padding-block:8px;min-height:40px;color:var(--blue)}
 .mc-task form {display:grid;gap:16px;margin-top:12px}
 .mc-task label {min-width:0}

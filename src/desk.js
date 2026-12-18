@@ -2,6 +2,7 @@ const { randomUUID } = require('node:crypto');
 const { html } = require('./html');
 const CO = require('./checkout');
 const D = require('./deskData');
+const addresses = require('./services/clientAddresses');
 const editOrder = require('./deskEdit');
 const { form, clientForForm } = require('./deskForm');
 const { frame, queue, detail, search } = require('./deskView');
@@ -52,6 +53,7 @@ function register({app,pool,admin,wrap,flash,page,inTx,normPhone,checkoutConfig,
       const {client,repeat}=req.query.repeat ? await D.repeatOrder(pool,req.user,req.query.repeat,req.query.subject,base)
         : {client:req.query.subject ? await D.client(pool,req.user,req.query.subject) : null};
       const cfg=await checkoutConfig();
+      if (client && !client.stopped) client.addresses=await addresses.list(pool,client.subject);
       const team=teamView(req.user,req.query);
       show(req,res,'Новый заказ',form({base,client,repeat,cfg,days:CO.dayOptions(cfg),token:token(req),key:randomUUID()}),
         {newOrder:true,team,back:team?base+'?team=1':base});
@@ -61,7 +63,13 @@ function register({app,pool,admin,wrap,flash,page,inTx,normPhone,checkoutConfig,
     },true));
     app.post(base+'/clients',route(async(req,res)=>{
       const clients=await D.clients(pool,req.user,D.text(req.body.q));
+      const saved=await addresses.available(pool,clients.filter(c=>!c.stopped).map(c=>c.subject));
+      for (const c of clients) c.hasAddresses=saved.has(c.subject);
       res.json({items:clients.map(clientForForm)});
+    },true));
+    app.post(base+'/addresses',route(async(req,res)=>{
+      const buyer=await D.client(pool,req.user,req.body.subject);
+      res.json({items:buyer.stopped?[]:await addresses.list(pool,buyer.subject)});
     },true));
     app.post(base+'/new',route(async(req,res)=>{
       if (!Object.values(req.body).every(v=>typeof v==='string' && !v.includes('\0'))) throw new D.DeskError('Проверьте поля заказа');
@@ -73,6 +81,7 @@ function register({app,pool,admin,wrap,flash,page,inTx,normPhone,checkoutConfig,
       const [{client,edit},cfg]=await Promise.all([
         editOrder.prepare(pool,req.user,req.params.id,back),checkoutConfig()
       ]);
+      if (!client.stopped) client.addresses=await addresses.list(pool,client.subject);
       show(req,res,'Изменить заказ № '+edit.id,form({base,client,edit,cfg,days:CO.dayOptions(cfg),token:token(req)}),
         {editing:true,team:teamView(req.user,req.query),back});
     }));

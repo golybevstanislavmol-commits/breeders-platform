@@ -117,7 +117,12 @@ module.exports = function register(app) {
     const history = (await pool.query(
       'SELECT p.*, a.name AS admin FROM points p LEFT JOIN users a ON a.id=p.created_by WHERE p.user_id=$1 ORDER BY p.id DESC', [id])).rows;
     const sites = (await pool.query('SELECT id, slug, title, published FROM kennel_sites WHERE user_id=$1 ORDER BY id', [id])).rows;
-    adminPage(req, res, u.name, A.user({ u, staffPanel:html`${access}${!u.is_admin&&u.role==='breeder'?await staff.assignment(pool,u.desk_contact_id?'c'+u.desk_contact_id:'u'+u.id,staff.token(req)):''}`, balance: await balance(pool, id), history, counts: await counts(), sites, loy: await loyalty(pool, u) }));
+    const subject = u.desk_contact_id ? 'c'+u.desk_contact_id : 'u'+u.id;
+    const buyer = !u.is_admin && u.role==='breeder';
+    const addresses = buyer ? await require('../../services/clientAddresses').list(pool,subject) : [];
+    const staffPanel=html`${access}${buyer && await staff.assignment(pool,subject,staff.token(req))}
+      ${require('../../managerClients').addressBook(addresses,subject)}`;
+    adminPage(req, res, u.name, A.user({ u, staffPanel, balance: await balance(pool, id), history, counts: await counts(), sites, loy: await loyalty(pool, u) }));
   }));
 
   app.post('/admin/users/:id/first-password', admin, wrap(async (req, res) => {

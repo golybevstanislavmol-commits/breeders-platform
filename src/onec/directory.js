@@ -102,8 +102,13 @@ async function listing(pool,params){
 const hidden=(token,row)=>html`<input type="hidden" name="token" value="${token}"><input type="hidden" name="revision" value="${row.revision}">`;
 const back=view=>html`<p><a href="${base}?view=${view}">← ${screens[view][0]}</a></p>`;
 async function contact(pool,id,token){
-  const {rows:[c]}=await pool.query('SELECT c.*,v.uid,v.main FROM archive_contacts c LEFT JOIN verified_phones v USING(phone) WHERE c.id=$1',[id]);
+  const {rows:[c]}=await pool.query(`SELECT c.*,v.uid,v.main,
+    (SELECT result FROM analytics_actions WHERE subject='c'||c.id ORDER BY id DESC LIMIT 1) AS result
+    FROM archive_contacts c LEFT JOIN verified_phones v USING(phone) WHERE c.id=$1`,[id]);
   if(!c)return;
+  const available=c.disposition==='customer'||(!c.suspect&&c.disposition==='pending');
+  const subject='c'+c.id;
+  const addresses=available&&c.result!=='stop'?await require('../services/clientAddresses').list(pool,subject):[];
   const {rows:orders}=await pool.query(`SELECT ${selectOrder} FROM archive_orders o WHERE o.phones @> ARRAY[$1::text] ORDER BY o.ordered DESC`,[c.phone]);
   const {rows:groups}=await pool.query(groupStats+`SELECT g.*,s.* FROM archive_groups g JOIN stats s ON g.id=s.group_id WHERE $1=ANY(g.phones) ORDER BY mentions DESC`,[c.phone]);
   const single=orders.filter(o=>!o.group_id);
@@ -125,7 +130,8 @@ async function contact(pool,id,token){
       <label>Контакт<select name="status">${options(dispositions,c.disposition)}</select></label>
       <button class="btn small">Сохранить</button>
     </form><p class="muted">Статус «Клиент» разрешает просмотр покупок после проверки по СМС. Для групп также нужна роль «Основной».</p></section>
-    ${c.disposition==='customer'||(!c.suspect&&c.disposition==='pending')?await require('../manager').assignment(pool,'c'+c.id,token):''}
+    ${require('../managerClients').addressBook(addresses,subject)}
+    ${available?await require('../manager').assignment(pool,subject,token):''}
     <details class="panel"><summary class="minus">Удалить из базы — не питомник</summary>
       <p>Удалить ${phone(c.phone)} и карточку контакта? Заказов только с этим номером будет удалено · ${single.length}.</p>
       <p>Общих заказов · ${orders.length-single.length}. В них останутся товары и другие номера. Адреса, комментарии и имена будут удалены, доступ покупателям закрыт.</p>

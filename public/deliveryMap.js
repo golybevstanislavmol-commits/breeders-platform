@@ -36,7 +36,7 @@
       script.async = true;
       script.referrerPolicy = 'strict-origin';
       script.src = 'https://api-maps.yandex.ru/2.1/?' + new URLSearchParams({
-        apikey:key, lang:'ru_RU', coordorder:'longlat', ns:'', onload, onerror,
+        apikey:key, lang:'ru_RU', coordorder:'longlat', onload, onerror,
       });
       document.head.append(script);
     }).catch(error => {
@@ -304,24 +304,31 @@
       };
     }
 
-    function tilesChanged(event) {
-      clearTimeout(tileTimer);
-      if (event.get('readyTileNumber') >= event.get('totalTileNumber')) {
-        message(info('tiles'), '');
-        return;
-      }
+    function waitForTiles() {
+      if (tileTimer) return;
       tileTimer = setTimeout(() => {
+        tileTimer = null;
         if (destroyed || !canvas.clientWidth) return;
         message(info('tiles'), 'Карта загрузилась не полностью. Контур и координаты можно проверить вручную.');
         find('details').open = true;
       }, 12000);
     }
 
+    function tilesChanged(event) {
+      const total = event.get('totalTileNumber');
+      if (!total || event.get('readyTileNumber') !== total) return waitForTiles();
+      clearTimeout(tileTimer);
+      tileTimer = null;
+      message(info('tiles'), '');
+    }
+
     function start(api) {
       if (destroyed) return;
       mapsApi = api;
-      map = new api.Map(canvas, {center, zoom:10, controls:['zoomControl']}, {
-        minZoom:2, maxZoom:19, restrictMapArea:[[-180,-85],[180,85]],
+      // В API 2.1 границы −180° и +180° совпадают. Такое ограничение
+      // переносит карту на линию перемены дат и принудительно увеличивает масштаб.
+      map = new api.Map(canvas, {center, zoom:10, type:'yandex#map', controls:['zoomControl']}, {
+        minZoom:2, maxZoom:19, vector:false,
         yandexMapDisablePoiInteractivity:true,
       });
       if (editable) {
@@ -338,8 +345,8 @@
         map.behaviors.disable('dblClickZoom');
         map.events.add('click', addPoint);
       }
-      message(info('tiles'), '');
       map.layers.events.add('tileloadchange', tilesChanged);
+      waitForTiles();
       fit();
       render();
       button('fit').disabled = false;

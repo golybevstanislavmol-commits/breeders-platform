@@ -23,6 +23,7 @@ function startDiagnostics() {
 }
 
 function startJobs() {
+  require('./payments/routes').start();
   utOrders.start(pool,inTx);
   images.start(pool, FEED);
   FEED.startFeedSchedule();

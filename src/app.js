@@ -24,6 +24,7 @@ function createApp({ store, app = express() } = {}) {
     next();
   });
   app.use(require('./site').subdomainRouter);
+  require('./payments/routes').callback(app);
   app.use(originGuard(process.env));
   app.use(express.urlencoded({ extended: false }));
   app.use((req, res, next) => { if (!req.body) req.body = {}; next(); }); // пустой POST без формы — не падать

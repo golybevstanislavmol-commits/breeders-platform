@@ -1,0 +1,80 @@
+/* Тестовая касса доступна в админке и на странице проверки оплаты. */
+.sb-pay { max-width:620px; margin:auto; }
+.sb-test {
+  display:grid; gap:18px; grid-template-columns:minmax(0,1fr);
+  font-size:15px; line-height:1.45; font-variant-numeric:tabular-nums; overflow-wrap:anywhere;
+}
+.sb-test :is(h1,h2,h3,p,form,dl,dd,ol) { margin:0; }
+.sb-test h1 { font-size:clamp(23px,3vw,32px); }
+.sb-test h2 { font-size:19px; }
+.sb-test h3 { font-size:15px; }
+.sb-test small { display:block; font-size:13px; font-weight:500; color:var(--muted); }
+.sb-test strong + small { margin-top:4px; }
+.sb-test .sb-kicker {
+  margin-bottom:6px; font-size:12px; font-weight:700; color:var(--muted); text-transform:uppercase; letter-spacing:.08em;
+}
+.sb-back { justify-self:start; font-weight:600; }
+.sb-row { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:10px; }
+.sb-badge { border-radius:999px; padding:6px 12px; font-size:13px; font-weight:700; justify-self:start; }
+.sb-notice, .sb-sms { padding:12px 16px; border-radius:16px; }
+.sb-sms { background:var(--soft); user-select:all; }
+.sb-neutral { color:var(--muted); background:#eef1f3; }
+.sb-ok { color:#17633f; background:var(--green-soft); }
+.sb-info { color:#185f91; background:var(--blue-soft); }
+.sb-warn { color:#9f370e; background:var(--warn-soft); }
+
+.sb-grid, .sb-two { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:18px; align-items:start; }
+.sb-dashboard { grid-template-columns:minmax(310px,32%) minmax(0,1fr); }
+.sb-stack, .sb-card { display:grid; grid-template-columns:minmax(0,1fr); gap:16px; }
+.sb-card { padding:22px; border-radius:24px; border:1px solid var(--line); background:white; }
+.sb-review { border-color:#efb39e; }
+.sb-review h2 { color:#a43513; }
+.sb-item { align-items:flex-start; }
+.sb-item > :first-child { flex:1 1 54%; }
+.sb-total { border-top:1px solid var(--line); padding-top:14px; font-weight:700; }
+.sb-total strong { font-size:22px; }
+.sb-test dl { display:grid; gap:10px; }
+.sb-pair { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1.2fr); gap:12px; }
+.sb-pair dt { color:var(--muted); }
+.sb-pair dd { text-align:right; font-weight:600; }
+.sb-list { padding:0; list-style:none; }
+.sb-event, .sb-order {
+  display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:center; gap:8px 14px;
+  padding:15px 0; border-top:1px solid var(--line);
+}
+.sb-event p { grid-column:1/-1; }
+.sb-order { grid-template-columns:minmax(0,1fr) auto minmax(110px,22%); color:var(--ink); }
+.sb-order:hover { color:var(--blue); text-decoration:none; background:var(--bg-app); }
+.sb-price { justify-self:end; text-align:right; }
+.sb-order:last-child, .sb-event:last-child { padding-bottom:0; }
+
+.sb-test label { display:grid; gap:6px; font-size:14px; font-weight:600; }
+.sb-test :is(input:not([type="checkbox"]),select) {
+  min-width:0; width:100%; min-height:46px; font:500 16px/1.35 var(--text);
+  background:white; color:var(--ink); border:1px solid #a6c5d5; border-radius:14px; padding:10px 12px;
+}
+.sb-test label.sb-check { grid-template-columns:20px 1fr; gap:10px; cursor:pointer; }
+.sb-check input { width:20px; height:20px; margin:0; accent-color:var(--blue); }
+.sb-test summary { cursor:pointer; color:var(--blue); font-weight:600; padding:8px 0; }
+.sb-test .sb-cancel { color:#a43513; }
+.sb-btn {
+  display:flex; align-items:center; justify-content:center; min-height:46px; padding:12px 18px;
+  border:0; cursor:pointer; font:700 15px/1.35 var(--text); text-align:center;
+  border-radius:999px; color:#185f91; background:var(--soft);
+}
+.sb-primary { background:var(--ink); color:white; }
+.sb-danger { background:#a43513; color:white; }
+.sb-btn:hover { filter:brightness(.93); text-decoration:none; }
+
+@media (max-width:900px) {
+  .sb-grid { grid-template-columns:minmax(0,1fr); }
+}
+@media (max-width:580px) {
+  .sb-test, .sb-grid, .sb-two, .sb-stack, .sb-card { gap:12px; }
+  .sb-card { padding:16px; border-radius:18px; }
+  .sb-event { grid-template-columns:minmax(0,1fr); }
+  .sb-order { grid-template-columns:minmax(0,1fr) auto; }
+  .sb-order .sb-badge { grid-row:2; grid-column:1/-1; }
+  .sb-total strong { font-size:19px; }
+  .sb-pair { font-size:14px; }
+}

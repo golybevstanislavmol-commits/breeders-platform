@@ -19,6 +19,9 @@ ALTER TABLE phone_challenges ADD COLUMN IF NOT EXISTS registration_verified_at t
 `;
 async function send(phone,code,purpose,request=fetch,db){
  const message=await smsTemplates.message(purpose,code,db);
+ return sendMessage(phone,message,request);
+}
+async function sendMessage(phone,message,request=fetch){
  const body=new URLSearchParams({login:process.env.SMSC_LOGIN,psw:process.env.SMSC_PASSWORD,
   phones:phone.slice(1),mes:message,fmt:'3',charset:'utf-8'});
  if(process.env.SMSC_SENDER)body.set('sender',process.env.SMSC_SENDER);
@@ -157,4 +160,4 @@ function routes(app,{auth,wrap,page,flash,normPhone,pool,inTx,deliver=send}){
   res.redirect(base);
  }));
 }
-module.exports={routes,schema,enabled,send,history,mobile,hash,smsAllowed};
+module.exports={routes,schema,enabled,send,sendMessage,history,mobile,hash,smsAllowed};

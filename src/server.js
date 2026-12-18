@@ -15,6 +15,7 @@ const CO = require('./checkout');
 const C = require('./catalog');
 const A = require('./adminViews');
 const FEED = require('./feed');
+const images = require('./catalogImages');
 const SEARCH = require('./search');
 const { notifyManagers } = require('./notify');
 const TGA = require('./tgapp');
@@ -40,6 +41,7 @@ app.use(require('./site').subdomainRouter);
 app.use(express.urlencoded({ extended: false }));
 app.use((req, res, next) => { if (!req.body) req.body = {}; next(); }); // пустой POST без формы — не падать
 app.use(express.static(path.join(__dirname, '..', 'public')));
+app.get('/catalog-img/:id/:size.webp', images.serve);
 app.use(session({
   store: new PgSession({ pool, createTableIfMissing: true }),
   secret: process.env.SESSION_SECRET || 'dev-secret-change-me',
@@ -428,7 +430,7 @@ app.get('/app/shop/suggest', auth, wrap(async (req, res) => {
   }
   // товары
   const products = cards.slice(0, 6).map(p => ({ type: 'product', label: `${p.brand} ${p.name}`, pack: p.variants ? p.variants.map(v => v.pack).filter(Boolean).join(' / ') : p.pack,
-    price: p.variants ? Math.min(...p.variants.map(v => v.price)) : p.price, from: !!p.variants, image: p.image || '', out: p.in_stock === false, href: `/app/product/${p.id}` }));
+    price: p.variants ? Math.min(...p.variants.map(v => v.price)) : p.price, from: !!p.variants, image: images.url(p.image, 160) || '', out: p.in_stock === false, href: `/app/product/${p.id}` }));
   const allHref = smart ? items.find(i => i.type === 'smart')?.href : '/app/shop?' + new URLSearchParams({ q, s: '1' });
   res.json({ items, products, total: cards.length, allHref });
 }));
@@ -1054,7 +1056,7 @@ app.get('/admin/products', admin, wrap(async (req, res) => {
   const list = (await pool.query(`SELECT * FROM products WHERE ${where} ORDER BY sort, id LIMIT ${ADMIN_PRODUCTS_PAGE} OFFSET ${(pageNo - 1) * ADMIN_PRODUCTS_PAGE}`, args)).rows;
   const tally = (await pool.query(`SELECT ${Object.entries(PRODUCT_SHOW).map(([k, [, w]]) => `count(*) FILTER (WHERE ${w})::int AS ${k}`).join(', ')} FROM products`)).rows[0];
   adminPage(req, res, 'Каталог', A.products({ list, total, pageNo, pages, show, text, shows: PRODUCT_SHOW, tally,
-    back: req.originalUrl, counts: await counts(), feed: await FEED.feedStatus() }));
+    back: req.originalUrl, counts: await counts(), feed: { ...await FEED.feedStatus(), photos: images.status() } }));
 }));
 const backTo = (b) => (typeof b === 'string' && /^\/admin\/products(\?|$)/.test(b) ? b : '/admin/products');
 // --- Поиск: синонимы, журнал запросов, индекс ---
@@ -1253,6 +1255,7 @@ async function ensureAdmin() {
   app.listen(port, process.env.NODE_ENV === 'test' ? '127.0.0.1' : undefined, () => console.log(`Listening on ${port}`));
   utOrders.start(pool,inTx);
   simulator.run(pool).catch(()=>console.error('ut-simulator2 unavailable'));
+  images.start(pool, FEED);
   FEED.startFeedSchedule();
   require('./analytics').start(pool);
   require('./onec/archive').startup(pool).catch(() => console.error('archive-import unavailable'));

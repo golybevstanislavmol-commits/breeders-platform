@@ -216,6 +216,9 @@ function feedPanel(feed) {
     ${l ? html`<p class="${l.ok ? 'feed-ok' : 'feed-err'}">Последняя загрузка: ${dateTime(l.at)} —
       ${l.ok ? `${l.total} товаров (в наличии ${l.inStock}), новых ${l.added}, обновлено ${l.updated}${l.hidden ? `, снято с наличия ${l.hidden}` : ''}` : `ошибка: ${l.error}`}</p>`
       : html`<p class="muted small">Выгрузка ещё не загружалась.</p>`}
+    ${feed.photos ? html`<p class="muted small"><strong>Фото каталога в S3</strong> ·
+      ${feed.photos.unavailable ? 'Не удалось проверить хранилище. Повторим автоматически.' :
+        `Сохранено ${feed.photos.saved} из ${feed.photos.total} уникальных фото. Позиций без ссылки для загрузки — ${feed.photos.missing}.${feed.photos.running ? ' Идёт загрузка.' : ''}${feed.photos.errors ? ' Ошибок — ' + feed.photos.errors + '. Повторим автоматически.' : ''}`}</p>` : ''}
     <div class="btn-row"><button class="btn small">Сохранить и загрузить сейчас</button></div>
   </form>`;
 }

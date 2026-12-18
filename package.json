@@ -5,12 +5,13 @@
   "main": "src/server.js",
   "scripts": {
     "start": "node src/server.js",
-    "test": "node --test --test-concurrency=1 test/catalog.test.js test/desk.test.js test/checkout.test.js test/onec.test.js test/phones.test.js test/exchange.test.js",
+    "test": "node --test --test-concurrency=1 test/catalog.test.js test/catalogImages.test.js test/desk.test.js test/checkout.test.js test/onec.test.js test/phones.test.js test/exchange.test.js",
     "staging": "node scripts/local-test.js"
   },
   "author": "",
   "license": "ISC",
   "dependencies": {
+    "aws4fetch": "^1.0.20",
     "bcryptjs": "^3.0.3",
     "connect-pg-simple": "^10.0.0",
     "express": "^5.3.0",

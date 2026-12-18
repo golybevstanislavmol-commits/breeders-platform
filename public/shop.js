@@ -329,13 +329,76 @@
     sInput.addEventListener('blur', function () { setTimeout(close, 150); });
   }
 
+  // В каталоге у остальных слайдов нет src до начала прокрутки.
+  function showPhoto(strip, index) {
+    var slide = strip.children[index];
+    var img = slide && slide.querySelector('img[data-photo-src]');
+    if (!img) return;
+    if (img.dataset.photoSrcset) img.srcset = img.dataset.photoSrcset;
+    img.src = img.dataset.photoSrc;
+    delete img.dataset.photoSrc;
+    delete img.dataset.photoSrcset;
+  }
+  function failedPhoto(img) {
+    if (!img.matches || !img.matches('img[data-original][src]') || img.retryTimer || img.dataset.failed) return;
+    var attempt = Number(img.dataset.retry || 0);
+    if (attempt < 2) {
+      img.dataset.retry = String(attempt + 1);
+      img.retryTimer = setTimeout(function () {
+        img.retryTimer = null;
+        if (!img.isConnected || img.naturalWidth) return;
+        var src = attempt === 0 ? img.src : img.dataset.original;
+        img.removeAttribute('srcset');
+        img.src = src;
+      }, attempt === 0 ? 500 : 1600);
+      return;
+    }
+    img.dataset.failed = '1';
+    if (!img.closest('.pcard-img,.g-main')) return;
+    var action = document.createElement(img.closest('.g-main') ? 'button' : 'span');
+    action.className = 'photo-retry';
+    action.textContent = 'Загрузить фото ещё раз';
+    img.after(action);
+  }
+  function resetPhoto(img) {
+    clearTimeout(img.retryTimer);
+    img.retryTimer = null;
+    delete img.dataset.retry;
+    delete img.dataset.failed;
+    var action = img.nextElementSibling;
+    if (action && action.classList.contains('photo-retry')) action.remove();
+  }
+  function retryPhoto(img) {
+    resetPhoto(img);
+    img.src = img.getAttribute('src');
+  }
+  document.addEventListener('error', function (e) { failedPhoto(e.target); }, true);
+  document.addEventListener('load', function (e) {
+    if (e.target.matches && e.target.matches('img[data-original]')) resetPhoto(e.target);
+  }, true);
+  document.querySelectorAll('img[data-original][src]').forEach(function (img) {
+    if (img.complete && !img.naturalWidth) failedPhoto(img);
+  });
+  document.addEventListener('click', function (e) {
+    var action = e.target.closest('.photo-retry');
+    if (!action) return;
+    e.preventDefault();
+    retryPhoto(action.previousElementSibling);
+  });
+  window.addEventListener('online', function () {
+    document.querySelectorAll('img[data-failed]').forEach(retryPhoto);
+  });
+
   // Делегирование работает и для следующих страниц каталога.
   document.addEventListener('scroll', function (e) {
     var strip = e.target;
     if (!strip.classList || !strip.classList.contains('photo-strip') || !strip.clientWidth) return;
     var dots = strip.parentElement.querySelector('.tile-dots');
     if (!dots) return;
-    var index = Math.round(strip.scrollLeft / strip.clientWidth);
+    var position = strip.scrollLeft / strip.clientWidth;
+    showPhoto(strip, Math.floor(position));
+    showPhoto(strip, Math.ceil(position));
+    var index = Math.round(position);
     var active = dots.children[index];
     if (!active || active.getAttribute('aria-pressed') === 'true') return;
     dots.querySelector('[aria-pressed="true"]').setAttribute('aria-pressed', 'false');
@@ -345,7 +408,9 @@
     var dot = e.target.closest('.tile-dots button');
     if (!dot) return;
     var strip = dot.closest('.tile-photos').querySelector('.photo-strip');
-    strip.scrollLeft = Array.from(dot.parentElement.children).indexOf(dot) * strip.clientWidth;
+    var index = Array.from(dot.parentElement.children).indexOf(dot);
+    showPhoto(strip, index);
+    strip.scrollLeft = index * strip.clientWidth;
   });
   var sizeButton = document.querySelector('.photo-size');
   if (sizeButton) {
@@ -387,7 +452,11 @@
   document.querySelectorAll('.g-thumbs button').forEach(function (b) {
     b.addEventListener('click', function () {
       var big = document.querySelector('.g-big');
-      if (big) big.src = b.dataset.src;
+      if (big) {
+        resetPhoto(big);
+        big.dataset.original = b.dataset.original;
+        big.src = b.dataset.src;
+      }
       document.querySelectorAll('.g-thumbs button').forEach(function (x) { x.classList.toggle('on', x === b); });
     });
   });

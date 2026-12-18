@@ -51,6 +51,11 @@ function region(s) {
 // В отдельном поле region название может прийти без типа субъекта.
 const regionKey = s => region(s).replace(/ (?:область|край)$/, '').replace(/^республика /, '');
 const identifier = s => String(s || '').trim().toLowerCase().replace(/^(?:фиас|fias):\s*/, '');
+const fiasId = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/;
+function needsFias(config) {
+  return config.zones.some(zone => zone.active && [zone.include, zone.exclude].some(list =>
+    list?.some(rule => fiasId.test(identifier(rule.split('/').at(-1))))));
+}
 
 function locality(address) {
   // city бывает составным, например «Московская область, Коломенский г.о., с Пески».
@@ -84,7 +89,7 @@ function matches(list, location, missing) {
     const name = parts.at(-1).trim();
     const id = identifier(name);
     const byId = location.ids.has(id);
-    if (!byId && (/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(id) || !location.names.has(place(name)))) return false;
+    if (!byId && (fiasId.test(id) || !location.names.has(place(name)))) return false;
     if (parts.length === 1) return true;
     const subject = regionKey(parts[0]);
     if (!location.subject && subject) missing.set(subject, { label: parts[0].trim(), name: byId ? '' : name });
@@ -187,4 +192,4 @@ function quoteZone(zone, goods, now = new Date()) {
     belowMinimum: total < cents(min), dates, reason: dates.length ? '' : 'Дату доставки согласует менеджер.' };
 }
 
-module.exports = { quote, quoteZone };
+module.exports = { quote, quoteZone, needsFias };

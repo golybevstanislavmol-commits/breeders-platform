@@ -78,9 +78,9 @@ function zoneTemplate() {
   </template>`;
 }
 
-function adminView({ config, revision, token, status }) {
-  return html`<link rel="stylesheet" href="/deliveryAdmin.css?v=1">
-  <link rel="stylesheet" href="/deliveryMap.css?v=1">
+function adminView({ config, revision, token, status, mapKey = '' }) {
+  return html`<link rel="stylesheet" href="/deliveryAdmin.css?v=2">
+  <link rel="stylesheet" href="/deliveryMap.css?v=2">
   <section id="delivery-admin" data-state="${JSON.stringify({ config, revision, status })}" data-token="${token}">
     <noscript>Для проверки адресов и настройки маршрутов включите JavaScript.</noscript>
     <div id="da-controls">
@@ -101,7 +101,7 @@ function adminView({ config, revision, token, status }) {
           <div class="da-row">
             <h2>Проверка адреса</h2>
             <div class="da-buttons">
-              ${[['DaData', status.dadata], ['Яндекс', status.yandex]].map(([name, ok]) =>
+              ${[['Яндекс Карты', mapKey], ['Геосаджест', status.suggestYandex], ['Геокодер', status.yandex], ['DaData', status.dadata]].map(([name, ok]) =>
                 html`<span class="da-tag ${ok ? 'da-good' : ''}">${name} · ${ok ? 'ключ задан' : 'выключен'}</span>`)}
             </div>
           </div>
@@ -120,10 +120,17 @@ function adminView({ config, revision, token, status }) {
           <div class="da-buttons da-examples"><span class="da-note">Примеры</span>
             <button type="button" class="da-secondary" data-example="Рязанская область, Рязань, ул. Ленина, 5">Адрес в Рязани</button>
             <button type="button" class="da-secondary" data-example="55.75, 37.61">55.75, 37.61</button>
+            ${status.dadata && (status.yandex || status.suggestYandex) ? html`
+              <button id="da-compare" type="submit" form="da-lookup" class="da-secondary">Сравнить Яндекс и DaData</button>` : ''}
           </div>
           <p class="da-note">Для проверки точки на карте укажите широту и долготу через запятую.</p>
           <p id="da-check-status" role="status"></p>
         </div>
+        <section id="da-comparison" class="panel" hidden aria-live="polite">
+          <h2>Сравнение сервисов</h2>
+          <p class="da-note">Каждый сервис проверяет адрес независимо. В магазине при необходимости используется резервный поиск.</p>
+          <div class="da-result-grid" id="da-providers"></div>
+        </section>
         <section id="da-result" class="panel" hidden>
           <div class="da-row">
             <h2 id="da-verdict"></h2>
@@ -171,8 +178,8 @@ function adminView({ config, revision, token, status }) {
       </div>
     </div>
   </section>
-  <script defer src="/deliveryMap.js?v=1"></script>
-  <script defer src="/deliveryAdmin.js?v=1"></script>`;
+  <script defer id="delivery-yandex-map" data-key="${mapKey}" src="/deliveryMap.js?v=2"></script>
+  <script defer src="/deliveryAdmin.js?v=2"></script>`;
 }
 
 module.exports = { adminView };

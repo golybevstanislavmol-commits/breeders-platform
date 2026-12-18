@@ -35,6 +35,11 @@
 .da-remove:hover { background:var(--warn-soft); }
 .da-secondary:hover,.da-chips button:hover { background:var(--blue-soft); }
 .da-examples button { font-size:13px; padding:6px 10px; }
+#da-compare { margin-left:auto; }
+#da-comparison > .da-note { margin:8px 0 18px; }
+#da-providers h3 { margin:0 0 8px; }
+#da-providers ol { margin:8px 0; padding-left:22px; font-size:14px; }
+#da-providers li + li { margin-top:5px; }
 .da-note { font-size:14px; font-weight:500; color:var(--muted); }
 .da-live { color:var(--green); }
 .da-warn,#da-error,#da-check-status { color:var(--warn); }
@@ -109,6 +114,7 @@
   .da-result-grid > div + div { border-left:0; padding:16px 0 0; border-top:1px solid var(--line); }
 }
 @media(max-width:680px) {
+  #da-compare { width:100%; margin:0; }
   #delivery-admin .panel { padding:16px; border-radius:20px; }
   .da-switch { width:100%; }
   .da-switch button { flex:1; padding:6px 5px; font-size:13px; }

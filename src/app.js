@@ -28,7 +28,6 @@ function createApp({ store, app = express() } = {}) {
   app.use(express.urlencoded({ extended: false }));
   app.use((req, res, next) => { if (!req.body) req.body = {}; next(); }); // пустой POST без формы — не падать
   app.use(express.static(path.join(__dirname, '..', 'public')));
-  app.use('/vendor/leaflet', express.static(path.dirname(require.resolve('leaflet'))));
   app.get('/catalog-img/:id/:size.webp', images.serve);
   const clubSession = session({
     store: store || new PgSession({ pool, createTableIfMissing: true }),

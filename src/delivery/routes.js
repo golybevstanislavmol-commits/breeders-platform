@@ -10,7 +10,9 @@ const { adminView } = require('./adminView');
 const { runs } = require('./runs');
 const settings = require('./config');
 const geo = require('./geo');
-const { quote } = require('./engine');
+const { quote, needsFias } = require('./engine');
+const { mapKey } = require('./mapKey');
+const { compare } = require('./compare');
 const { issueTicket } = require('./ticket');
 
 const fail = (res, code, error) => res.status(code).json({ error });
@@ -58,9 +60,9 @@ function input(value, max = 300) {
   return typeof value === 'string' && value.length <= max ? value.trim() : '';
 }
 
-async function checkAddress(query) {
+async function checkAddress(query, config) {
   const point = /^(-?\d{1,2}(?:\.\d+)?)\s*[,;]\s*(-?\d{1,3}(?:\.\d+)?)$/.exec(query);
-  if (!point) return geo.resolve({ city: '', street: query });
+  if (!point) return geo.resolve({ city: '', street: query }, { needFias: needsFias(config) });
   const [, lat, lon] = point.map(Number);
   if (Math.abs(lat) > 90 || Math.abs(lon) > 180) return null;
   return { label: query, source: 'manual', lat, lon, exact: true };
@@ -72,7 +74,7 @@ module.exports = function register(app) {
     const token = req.session.deliveryToken ||= randomBytes(32).toString('hex');
     const data = await settings.load(pool);
     adminPage(req, res, 'Логистика', html`${tabs('delivery', await counts())}
-      ${adminView({ ...data, token, status: geo.status() })}`);
+      ${adminView({ ...data, token, status: geo.status(), mapKey: mapKey() })}`);
   }));
 
   app.get('/admin/delivery/runs', admin, wrap(async (req, res) => {
@@ -101,14 +103,22 @@ module.exports = function register(app) {
       try { config = settings.normalize(req.body.config); }
       catch (e) { return fail(res, 400, e.message); }
     }
-    const address = await checkAddress(query);
+    if (req.body.compare === true) {
+      const { dadata, yandex, suggestYandex } = geo.status();
+      if (!dadata || !(yandex || suggestYandex)) return fail(res, 409, 'Для сравнения нужны ключи Яндекса и DaData.');
+      if (geo.toHouse(query).length < 3 || !/[а-яёa-z]/i.test(query))
+        return fail(res, 400, 'Для сравнения введите адрес текстом.');
+      return res.json({ comparison: await compare(query, config, goods) });
+    }
+    const address = await checkAddress(query, config);
     if (!address) return fail(res, 400, 'Проверьте широту и долготу.');
     res.json({ quote: quote(config, address, goods), address });
   }));
 
   app.post('/app/delivery/suggest', auth, small, limit, wrap(async (req, res) => {
     const query = input(req.body.query);
-    if (query.length < 3 || !geo.status().dadata ||
+    const status = geo.status();
+    if (query.length < 3 || !(status.suggestYandex || status.dadata) ||
         (!req.user.is_admin && !(await settings.load(pool)).config.enabled)) return res.json({ suggestions: [] });
     const suggestions = (await geo.suggest(query)).map(({ label, city, street }) => ({ label, city, street }));
     res.json({ suggestions });
@@ -122,7 +132,7 @@ module.exports = function register(app) {
     }
     const { config, revision } = await settings.load(pool);
     if (!config.enabled) return fail(res, 409, 'Настройки доставки изменились. Обновите страницу.');
-    const address = await geo.resolve({ city, street });
+    const address = await geo.resolve({ city, street }, { needFias: needsFias(config) });
     const result = quote(config, address, value);
     const ticket = issueTicket(req.user.id, revision, { city, street }, value, result.zoneId);
     res.json({ quote: result, ticket });

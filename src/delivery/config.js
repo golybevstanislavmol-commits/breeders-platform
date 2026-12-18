@@ -1,4 +1,10 @@
 const { createHash } = require('node:crypto');
+const { readFileSync } = require('node:fs');
+const { join } = require('node:path');
+
+// Один и тот же файл для новой настройки, восстановления в редакторе и выгрузки.
+const ckadFile = 'ckad-a113-v381.geojson';
+const ckad = JSON.parse(readFileSync(join(__dirname, '../../public', ckadFile), 'utf8'));
 
 const warehouses = ['Москва', 'Санкт-Петербург', 'Краснодар'];
 const mo = 'Московская';
@@ -32,22 +38,28 @@ const routes = [
     ['Ивановская', 'Иваново', 'Ивановский']],
 ];
 
-function initialConfig() {
-  const zones = routes.map(([day, number, ...stops]) => ({
-    id: `mk-${day}-${number}`,
+// Исходный график служит и для начального заполнения, и для сверки черновика.
+function regionalPlan() {
+  return routes.map(([day, number, ...stops]) => ({
+    id: `mk-${day}-${number}`, day,
     name: `${weekdays[day]} · маршрут №${number} · ${stops[0][1]} — ${stops.at(-1)[1]}`,
-    warehouse: 'Москва', active: true, days: [day],
-    include: stops.flatMap(([region, town, district, alias]) => {
+    cities: stops.map(([region, name, district, alias]) => {
       const area = `${region} область / `;
-      const addresses = [area + town];
-      if (district) addresses.push(area + district + ' район');
-      if (alias) addresses.push(area + alias);
-      return addresses;
+      return { name, rule: area + name, districtRule: district ? area + district + ' район' : '',
+        aliasRule: alias ? area + alias : '' };
     }),
+  }));
+}
+
+function initialConfig() {
+  const zones = regionalPlan().map(({ id, name, day, cities }) => ({
+    id, name,
+    warehouse: 'Москва', active: true, days: [day],
+    include: cities.flatMap(c => [c.rule, c.districtRule, c.aliasRule].filter(Boolean)),
   }));
   zones.unshift({
     id: 'mk-ckad', name: 'Москва и область в пределах ЦКАД', warehouse: 'Москва',
-    priority: 100, active: false, days: [1, 2, 3, 4, 5, 6, 7],
+    priority: 100, active: false, days: [1, 2, 3, 4, 5, 6, 7], polygon: ckad.geometry.coordinates[0],
   });
   zones.push(
     { id: 'spb', name: 'Санкт-Петербург', warehouse: 'Санкт-Петербург', active: false, include: ['Санкт-Петербург'] },
@@ -115,7 +127,7 @@ function intersects(a, b, c, d) {
 }
 
 function boundary(value) {
-  const points = list(value, 500, 'Точки границы').map(point => {
+  const points = list(value, 2501, 'Точки границы').map(point => {
     check(Array.isArray(point) && point.length === 2 && point.every(Number.isFinite) &&
       Math.abs(point[0]) <= 180 && Math.abs(point[1]) <= 90, 'Укажите долготу и широту каждой точки границы.');
     return [...point];
@@ -123,15 +135,24 @@ function boundary(value) {
   if (!points.length) return points;
   if (points.length > 1 && String(points.at(-1)) === String(points[0])) points.pop();
   const n = points.length;
+  check(n <= 2500, 'В контуре может быть до 2500 точек.');
   check(n >= 3 && new Set(points.map(String)).size === n, 'Нужно минимум три точки границы без повторов.');
+  const edges = [];
   for (let i = 0; i < n; i++) {
     const a = points[i], b = points[(i + 1) % n], c = points[(i + 2) % n];
     // Соседние стороны соединяются в вершине, но не должны идти обратно по той же прямой.
     check(side(a, b, c) || (a[0] - b[0]) * (c[0] - b[0]) + (a[1] - b[1]) * (c[1] - b[1]) < 0,
       'Соседние стороны границы накладываются друг на друга.');
-    for (let j = i + 2; j < n; j++) {
-      if (i === 0 && j === n - 1) continue;
-      check(!intersects(a, b, points[j], points[(j + 1) % n]), 'Граница зоны пересекает саму себя.');
+    edges.push({ i, a, b, left: Math.min(a[0], b[0]), right: Math.max(a[0], b[0]) });
+  }
+  // Для длинных контуров проверяем только рёбра с пересечением по долготе.
+  edges.sort((a, b) => a.left - b.left);
+  for (let i = 0; i < n; i++) {
+    const edge = edges[i];
+    for (let j = i + 1; j < n && edges[j].left <= edge.right; j++) {
+      const other = edges[j], gap = Math.abs(edge.i - other.i);
+      if (gap === 1 || gap === n - 1) continue;
+      check(!intersects(edge.a, edge.b, other.a, other.b), 'Граница зоны пересекает саму себя.');
     }
   }
   return points;
@@ -188,13 +209,16 @@ function normalize(config) {
   return { enabled, zones };
 }
 
+const initial = initialConfig();
+const initialRevision = createHash('sha256').update(JSON.stringify(initial)).digest('hex');
 async function current(db, lock = false) {
   // При первом оформлении строка может отсутствовать и FOR SHARE ещё нечего блокировать.
   // В транзакции заказа защищаемся также от первого INSERT из админки.
   if (lock) await db.query('SELECT pg_advisory_xact_lock_shared(915345, 1)');
   const { rows: [row] } = await db.query(`SELECT value, extract(epoch FROM updated_at)::text AS version
     FROM settings WHERE key='delivery_zones'${lock ? ' FOR SHARE' : ''}`);
-  const revision = createHash('sha256').update(String(row?.version)).update('\0').update(row?.value ?? '').digest('hex');
+  const revision = row ? createHash('sha256').update(String(row.version)).update('\0').update(row.value).digest('hex')
+    : initialRevision;
   return { row, revision };
 }
 
@@ -203,7 +227,7 @@ async function current(db, lock = false) {
 let lastValidated;
 async function load(db, lock = false) {
   const { row, revision } = await current(db, lock);
-  if (!row) return { config: initialConfig(), revision };
+  if (!row) return { config: structuredClone(initial), revision };
   if (lastValidated?.revision !== revision) {
     let saved;
     try { saved = JSON.parse(row.value); }
@@ -227,4 +251,8 @@ async function save(db, config, revision) {
   return result.rowCount === 1;
 }
 
-module.exports = { load, save, normalize };
+function ckadTemplate() {
+  return structuredClone(initial.zones.find(z => z.id === 'mk-ckad'));
+}
+
+module.exports = { load, save, normalize, regionalPlan, ckadFile, ckadTemplate };

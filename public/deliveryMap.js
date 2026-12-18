@@ -1,7 +1,7 @@
 // Только по запросу администратора. API и редактор используют порядок GeoJSON [долгота, широта].
 (function () {
   'use strict';
-  const LIMIT = 500;
+  const LIMIT = 2500;
   const centers = {
     'Москва': [37.618, 55.751],
     'Санкт-Петербург': [30.316, 59.939],
@@ -64,10 +64,10 @@
       data = data.coordinates[0];
     }
     if (!Array.isArray(data)) throw new Error('Используйте GeoJSON Polygon или список пар [долгота, широта].');
-    if (data.length > LIMIT + 1) throw new Error('В контуре может быть до 500 точек.');
+    if (data.length > LIMIT + 1) throw new Error('В контуре может быть до 2500 точек.');
     if (!data.every(isPoint)) throw new Error('Проверьте координаты. Долгота от −180 до 180, широта от −90 до 90.');
     if (data.length > 1 && equal(data[0], data.at(-1))) data = data.slice(0, -1);
-    if (data.length > LIMIT) throw new Error('В контуре может быть до 500 точек.');
+    if (data.length > LIMIT) throw new Error('В контуре может быть до 2500 точек.');
     return data.map(p => p.slice());
   }
 
@@ -81,13 +81,20 @@
       return Math.abs(cross) < 1e-12 ? 0 : Math.sign(cross);
     };
     const spans = (a,b,c,d) => Math.max(a,b) >= Math.min(c,d) && Math.max(c,d) >= Math.min(a,b);
+    const edges = [];
     for (let i = 0; i < n; i++) {
       const a = ring[i], b = ring[(i+1)%n], next = ring[(i+2)%n];
       if (!side(a,b,next) && (b[0]-a[0])*(next[0]-b[0]) + (b[1]-a[1])*(next[1]-b[1]) <= 0)
         return 'Две стороны контура накладываются друг на друга.';
-      for (let j = i + 2; j < n; j++) {
-        if (i === 0 && j === n-1) continue;
-        const c = ring[j], d = ring[(j+1)%n];
+      edges.push({i, a, b, left:Math.min(a[0],b[0]), right:Math.max(a[0],b[0])});
+    }
+    edges.sort((a,b) => a.left - b.left);
+    for (let i = 0; i < n; i++) {
+      const {a,b,right} = edges[i];
+      for (let j = i + 1; j < n && edges[j].left <= right; j++) {
+        const gap = Math.abs(edges[i].i - edges[j].i);
+        if (gap === 1 || gap === n-1) continue;
+        const {a:c,b:d} = edges[j];
         if (spans(a[0],b[0],c[0],d[0]) && spans(a[1],b[1],c[1],d[1]) &&
           side(a,b,c)*side(a,b,d) <= 0 && side(c,d,a)*side(c,d,b) <= 0)
           return 'Стороны контура пересекаются. Переместите одну из точек.';
@@ -124,7 +131,8 @@
       <div class="dm-toolbar">
         <b class="dm-count" aria-live="polite"></b>
         <button type="button" data-action="fit" disabled>Обзор</button>
-        ${editable ? `<button type="button" data-action="undo" disabled>Отменить шаг</button>
+        ${editable ? `<button type="button" data-action="edit" aria-pressed="false" hidden>Править границу</button>
+        <button type="button" data-action="undo" disabled>Отменить шаг</button>
         <button type="button" data-action="clear" class="dm-danger">Очистить</button>
         <button type="button" data-action="delete" class="dm-danger" hidden></button>` : ''}
       </div>
@@ -134,8 +142,8 @@
       <div role="status" data-info="shape" hidden></div>
       <details class="dm-coords">
         <summary>Координаты и GeoJSON</summary>
-        <div class="dm-hint">Порядок координат — долгота, широта. ${editable ? 'Вставьте GeoJSON Polygon или список пар [долгота, широта]. До 500 точек, без отверстий.' : ''}</div>
-        <textarea spellcheck="false" aria-label="Контур зоны в GeoJSON" maxlength="80000" ${editable ? '' : 'readonly'}></textarea>
+        <div class="dm-hint">Порядок координат — долгота, широта. ${editable ? 'Вставьте GeoJSON Polygon или список пар [долгота, широта]. До 2500 точек, без отверстий.' : ''}</div>
+        <textarea spellcheck="false" aria-label="Контур зоны в GeoJSON" maxlength="135000" ${editable ? '' : 'readonly'}></textarea>
         ${editable ? `<div class="dm-toolbar">
           <button type="button" class="dm-apply" data-action="apply">Проверить и применить</button>
           <button type="button" data-action="reset">Вернуть текущий контур</button>
@@ -150,7 +158,11 @@
     const history = [];
     const center = centers[options.warehouse] || centers['Москва'];
     let map, mapsApi, vertexLayout, observer, shape, tileTimer, destroyed = false, didFit = false;
-    let ring = [], selected = -1;
+    let ring = [], selected = -1, editing = false;
+    const handles = new Map();
+    const detailed = () => ring.length > 80;
+    const hint = editable && find('.dm-hint');
+    const drawHint = hint && hint.textContent;
 
     function resetEditor() {
       editor.removeAttribute('data-dm-pending');
@@ -200,6 +212,35 @@
         else commit(updated);
       });
       map.geoObjects.add(marker);
+      handles.set(index, marker);
+    }
+
+    // У ЦКАД больше двух тысяч вершин. В обзоре показываем только контур.
+    // При редактировании создаём метки только для видимой части дороги.
+    function showHandles() {
+      if (!editable || !map) return;
+      const large = detailed(), canEdit = !large || editing;
+      const zoomIn = large && map.getZoom() < 13;
+      button('edit').hidden = !large;
+      button('edit').textContent = editing ? 'Завершить правку' : 'Править границу';
+      button('edit').setAttribute('aria-pressed', String(editing));
+      button('clear').hidden = !canEdit;
+      canvas.classList.toggle('dm-edit', canEdit);
+      hint.textContent = !large ? drawHint : !editing
+        ? 'Можно приближать и перемещать карту. Для изменения контура нажмите «Править границу».'
+        : zoomIn ? 'Нажмите на нужный участок границы, чтобы приблизить его.'
+        : 'Перетащите точку или нажмите на линию, чтобы добавить новую. Нажмите на точку для удаления.';
+      const bounds = large && canEdit && !zoomIn && map.getBounds();
+      const visible = ([lon,lat]) => !large || (bounds && lon >= bounds[0][0] &&
+        lon <= bounds[1][0] && lat >= bounds[0][1] && lat <= bounds[1][1]);
+      for (const [i,marker] of handles) {
+        if (visible(ring[i])) continue;
+        map.geoObjects.remove(marker);
+        handles.delete(i);
+        if (selected === i) select(-1);
+      }
+      if (large && !bounds) return;
+      ring.forEach((p,i) => { if (!handles.has(i) && visible(p)) vertex(p,i); });
     }
 
     function render() {
@@ -217,6 +258,7 @@
         button('undo').disabled = !history.length;
       }
       if (!map) return;
+      handles.clear();
       map.geoObjects.removeAll();
       shape = null;
       if (ring.length > 1) {
@@ -228,7 +270,7 @@
         });
         map.geoObjects.add(shape);
       }
-      if (editable) ring.forEach(vertex);
+      showHandles();
       if (point) map.geoObjects.add(new mapsApi.Placemark(point.slice(), {}, {
         preset:'islands#circleIcon', interactivityModel:'default#transparent',
         iconColor:!hit ? '#1169ab' : hit === 'внутри контура' ? '#12764a' : '#c2410c',
@@ -246,18 +288,21 @@
     }
 
     function addPoint(event) {
-      if (ring.length >= LIMIT) return message(info('shape'), 'В контуре может быть до 500 точек.');
+      if (detailed() && !editing) return;
       const p = coordinates(event.get('coords'));
+      if (p && detailed() && map.getZoom() < 13) return map.setCenter(p, 14);
+      if (ring.length >= LIMIT) return message(info('shape'), 'В контуре может быть до 2500 точек.');
       if (!p || ring.some(q => equal(q,p))) return;
       // Рядом со стороной вставляем точку между соседними вершинами, в остальных местах продолжаем контур.
       const projection = map.options.get('projection'), zoom = map.getZoom();
       const pixel = q => projection.toGlobalPixels(q, zoom);
       const pixels = ring.map(pixel), click = pixel(p);
-      let index = ring.length, nearest = 9;
+      let index = ring.length, nearest = detailed() ? 14 : 9;
       for (let i = 0; i < pixels.length && pixels.length >= 3; i++) {
         const d = distance(click, pixels[i], pixels[(i+1)%pixels.length]);
         if (d < nearest) { index = i + 1; nearest = d; }
       }
+      if (detailed() && index === ring.length) return;
       commit([...ring.slice(0,index), p, ...ring.slice(index)]);
     }
 
@@ -265,6 +310,7 @@
       if (destroyed) return;
       try {
         ring = points(data ?? []);
+        editing = false;
         resetEditor();
         history.length = 0;
         render();
@@ -277,6 +323,7 @@
 
     button('fit').onclick = fit;
     if (editable) {
+      button('edit').onclick = () => { editing = !editing; showHandles(); };
       button('clear').onclick = () => {
         if (ring.length && window.confirm('Удалить все точки контура?')) commit([]);
       };
@@ -344,6 +391,7 @@
         });
         map.behaviors.disable('dblClickZoom');
         map.events.add('click', addPoint);
+        map.events.add('boundschange', () => { if (editing && detailed()) showHandles(); });
       }
       map.layers.events.add('tileloadchange', tilesChanged);
       waitForTiles();
@@ -363,6 +411,7 @@
     function stop() {
       observer?.disconnect();
       clearTimeout(tileTimer);
+      handles.clear();
       map?.destroy();
       map = null;
     }

@@ -1,6 +1,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { load, save, normalize } = require('../src/delivery/config');
+const { load, save, normalize, regionalPlan, ckadTemplate } = require('../src/delivery/config');
+const { quote } = require('../src/delivery/engine');
 
 const zone = {
   id: 'm-1', name: 'Запад', warehouse: 'Москва', active: true,
@@ -62,12 +63,61 @@ test('Черновик выключен. Из Москвы 10 рейсов в 47
   assert.deepEqual(inactive.map(z => z.warehouse), ['Москва', 'Санкт-Петербург', 'Краснодар']);
   const ring = inactive.find(z => z.id === 'mk-ckad');
   assert.equal(ring.priority, 100);
-  assert.deepEqual(ring.polygon, []);
+  assert.equal(ring.polygon.length, 2200);
   assert.deepEqual(ring.days, [1, 2, 3, 4, 5, 6, 7]);
   ring.active = true;
+  assert.doesNotThrow(() => normalize(draft));
+  ring.polygon = [];
   assert.throws(() => normalize(draft), /ЦКАД/);
   assert.equal((await load(db)).config.zones.find(z => z.id === ring.id).active, false);
   assert.ok(db.queries.every(sql => sql.startsWith('SELECT')));
+});
+
+test('Контур ЦКАД доступен в черновике, учитывает обе стороны дороги и не перезаписывает правки', async () => {
+  const db = settings();
+  const { config: draft, revision } = await load(db);
+  const route = draft.zones.find(z => z.id === 'mk-ckad');
+  const check = (lon, lat, time = '10:59:59') => quote(draft, {lon, lat, exact:true}, 0, new Date('2026-12-18T' + time + 'Z'));
+  assert.deepEqual(route, ckadTemplate());
+  assert.equal(check(37.62,55.75).matched, false);
+  route.active = true;
+  for (const [lon,lat] of [[37.62,55.75], [37.198,55.99], [37.51,55.43], [37.95,55.8]]) {
+    const result = check(lon,lat);
+    assert.equal(result.zoneId, 'mk-ckad');
+    assert.equal(result.dates[0], '2026-12-19');
+    assert.equal(check(lon,lat,'11:00:00').dates[0], '2026-12-20');
+  }
+  for (const point of [[37.556,56.344],[38.77,55.1],[36.86,55.914],[38.678,55.89]]) {
+    assert.equal(check(...point).matched, false);
+  }
+  assert.match(check(...route.polygon[100]).reason, /границе/);
+  assert.equal(draft.enabled, false);
+  assert.equal(await save(db, draft, revision), true);
+  const saved = await load(db);
+  assert.deepEqual(saved.config, draft);
+  const custom = saved.config.zones.find(z => z.id === 'mk-ckad');
+  custom.polygon = [[37,55],[38,55],[38,56]];
+  assert.equal(await save(db, saved.config, saved.revision), true);
+  assert.deepEqual((await load(db)).config, saved.config);
+  assert.equal(ckadTemplate().polygon.length, 2200);
+  assert.equal((await load(settings())).config.zones[0].active, false);
+});
+
+test('Сверка расписания сохраняет все исходные названия, районы и псевдонимы', async () => {
+  const {config: draft} = await load(settings());
+  const plan = regionalPlan();
+  assert.deepEqual([2,3,4].map(d => plan.filter(r => r.day === d).flatMap(r => r.cities).length), [14,14,19]);
+  assert.equal(plan.flatMap(r => r.cities).filter(c => c.districtRule).length, 37);
+  for (const trip of plan) {
+    const zone = draft.zones.find(z => z.id === trip.id);
+    assert.deepEqual(zone.days, [trip.day]);
+    for (const {rule,districtRule,aliasRule} of trip.cities) {
+      for (const address of [rule, districtRule, aliasRule].filter(Boolean)) {
+        const [region,city] = address.split(' / ');
+        assert.equal(quote(draft, {region,city}).zoneId, zone.id, address);
+      }
+    }
+  }
 });
 
 test('Очистка сохраняет коды, обрабатывает исключения и не меняет входные данные', () => {
@@ -119,8 +169,8 @@ test('Разрешает вогнутую границу и замкнутое �
   assert.deepEqual(one({ include: [], polygon: [...concave, concave[0]] }).polygon, concave);
   assert.deepEqual(one({ id: 'mk-ckad', include: [], polygon: triangle }).polygon, triangle);
   assert.throws(() => one({ id: 'mk-ckad', include: ['Москва'], polygon: triangle }), /ЦКАД/);
-  const circle = Array.from({ length: 500 }, (_, i) => [Math.cos(i * Math.PI / 250), Math.sin(i * Math.PI / 250)]);
-  assert.equal(one({ polygon: circle }).polygon.length, 500);
+  const circle = Array.from({ length: 2500 }, (_, i) => [Math.cos(i * Math.PI / 1250), Math.sin(i * Math.PI / 1250)]);
+  assert.equal(one({ polygon: [...circle,circle[0]] }).polygon.length, 2500);
   for (const polygon of [
     [[0, 0]], [[0, 0], [1, 1]], [[0, 0], [1, 1], [2, 2]], [[0, 0], [1, 1], [1, 1]],
     [[0, 0], [2, 2], [2, 0], [0, 2]], [[0, 0], [4, 0], [4, 2], [2, 0], [0, 2]],

@@ -3,6 +3,7 @@ const assert = require('node:assert/strict');
 const { randomUUID } = require('node:crypto');
 const { startLocal } = require('../scripts/local-test');
 const { applyDelivery, issueTicket } = require('../src/delivery/ticket');
+const { ckadFile } = require('../src/delivery/config');
 
 test('После 14:00 МСК старый расчёт не даёт заказать закрытый рейс', () => {
   const before = new Date('2026-12-18T10:59:50Z'), after = new Date('2026-12-18T11:00:00Z');
@@ -66,6 +67,25 @@ test('Логистика, оформление и работа с рейсами
     return page.text.match(/name="checkout_key" value="([^"]+)"/)[1];
   };
   const initialKey=await checkout();
+
+  await t.test('Сводка и пробный расчёт по исходному контуру ЦКАД не включают расчёт клиентам', async()=>{
+    assert.match(page.text,/Сводка маршрутов/);
+    assert.match(page.text,/Проверить с ЦКАД/);
+    const file = await fetch(base + '/' + ckadFile);
+    assert.equal(file.status,200);
+    const { geometry, properties } = await file.json();
+    assert.match(properties.attribution,/OpenStreetMap/);
+    const template = config.zones.find(z => z.id === 'mk-ckad');
+    assert.deepEqual(geometry.coordinates[0], [...template.polygon,template.polygon[0]]);
+    const trial = structuredClone(config);
+    trial.zones.find(z => z.id === template.id).active = true;
+    const inside = {query:'55.75, 37.61'};
+    assert.equal((await check({...inside, config:trial})).quote.zoneId, template.id);
+    assert.equal((await check({query:'56.344, 37.556',config:trial})).quote.matched, false);
+    assert.equal((await check(inside)).quote.matched,false);
+    await post(buyer,quote,input,409);
+    assert.equal((await one("SELECT count(*)::int AS n FROM settings WHERE key='delivery_zones'")).n, 0);
+  });
 
   await t.test('Закрытые настройки, проверка черновика без сохранения и без ключей',async()=>{
     for (const client of [guest,buyer,manager]) {

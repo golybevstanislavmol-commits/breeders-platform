@@ -3,6 +3,7 @@ const CO = require('./checkout');
 const { checkoutRevision, checkoutConfig } = require('./services/checkoutConfig');
 const { totalFor } = require('./money');
 const { change, transitions, nextStatuses, reviewPayment } = require('./orderFlow');
+const { isLead, teamView, ownerFilter, eligible } = require('./department');
 
 class DeskError extends Error {
   constructor(message, status = 400) { super(message); this.status = status; }
@@ -10,6 +11,11 @@ class DeskError extends Error {
 const check = (ok, message, status) => { if (!ok) throw new DeskError(message, status); };
 const text = (value, max = 100) => typeof value === 'string' ? value.replaceAll('\0','').trim().slice(0, max) : '';
 const scope = user => user.is_admin ? null : user.id;
+// Смена вида очереди сужает выборку. Прямые ссылки и запись всегда сверяются с ролью.
+const allowed = (user,subject,manager,ownOnly=false) => isLead(user) && !ownOnly
+  ? `(EXISTS(SELECT FROM users viewer WHERE viewer.id=$1 AND viewer.role='lead_manager' AND NOT viewer.is_admin AND NOT viewer.desk_guest)
+      AND ${eligible(subject,manager)})`
+  : `($1::int IS NULL OR ${manager}=$1)`;
 const phonePart = q => {
   const d = q.replace(/\D/g, '');
   return d.length === 11 && d.startsWith('8') ? '7' + d.slice(1) : d || null;
@@ -31,7 +37,7 @@ async function clients(db, user, q, subject = null) {
     FROM archive_contacts c LEFT JOIN users g ON g.desk_contact_id=c.id WHERE ${contactOK}
   )
   SELECT b.*,l.result='stop' stopped FROM buyers b LEFT JOIN latest l ON l.subject=b.subject
-  WHERE ($1::int IS NULL OR l.manager=$1)
+  WHERE ${allowed(user,'b.subject','l.manager')}
     AND CASE WHEN $2::text IS NOT NULL THEN b.subject=$2 ELSE
       strpos(lower(concat_ws(' ',b.name,b.kennel)),lower($3))>0 OR strpos(b.phone,$4)>0 END
   ORDER BY (right(b.phone,10)=right($4,10)) DESC,b.name,b.subject LIMIT 20`,
@@ -55,14 +61,14 @@ async function products(db,q) {
 
 const subjectSQL = `coalesce('c'||u.desk_contact_id,'u'||u.id)`;
 const assignable = `(NOT u.is_admin AND u.role='breeder' AND (u.desk_contact_id IS NULL OR ${contactOK}))`;
-const orderSource = `FROM orders o JOIN users u ON u.id=o.user_id
+const orderSource = (user,ownOnly=false) => `FROM orders o JOIN users u ON u.id=o.user_id
   LEFT JOIN archive_contacts c ON c.id=u.desk_contact_id
   LEFT JOIN latest l ON l.subject=${subjectSQL}
   LEFT JOIN users owner ON owner.id=l.manager
   LEFT JOIN ut_orders ut ON ut.order_id=o.id
-  WHERE ($1::int IS NULL OR (l.manager=$1 AND ${assignable}))`;
+  WHERE ($1::int IS NULL OR (${allowed(user,subjectSQL,'l.manager',ownOnly)} AND ${assignable}))`;
 const fields = `o.*,u.name,CASE WHEN u.desk_guest THEN '+'||u.phone ELSE u.phone END phone,
-  u.desk_guest,u.kennel,owner.name AS owner,l.result='stop' AS stopped,${subjectSQL} subject,
+  u.desk_guest,u.kennel,owner.name AS owner,l.manager AS owner_id,l.result='stop' AS stopped,${subjectSQL} subject,
   ${assignable} AS assignable,ut.state AS exchange,ut.job->>'number' AS remote_number`;
 const activeOrder = "o.status IN ('new','confirmed','shipped')";
 // Счётчик и строки используют один и тот же предикат, выбранный по закрытому списку.
@@ -81,11 +87,13 @@ const pageSize = 25;
 async function list(db,user,query) {
   const q = text(query.q), source = ['manager','site'].includes(query.source) ? query.source : '';
   const subject = text(query.subject,12);
-  const choices = user.is_admin ? {...views,free:['Без ответственного',`${activeOrder} AND l.manager IS NULL AND ${assignable}`]} : views;
+  const lead = isLead(user), team = teamView(user,query), owner = ownerFilter(user,query);
+  const choices = user.is_admin || team ? {...views,free:['Без ответственного',`${activeOrder} AND l.manager IS NULL AND ${assignable}`]} : views;
   const filters = Object.fromEntries(Object.entries(choices).map(([k,[label]])=>[k,label]));
   const view = typeof query.view==='string' && Object.hasOwn(choices,query.view) ? query.view : 'open';
-  const args = [scope(user),q,/^[+0-9() -]{4,}$/.test(q)?phonePart(q):null,source,subject];
-  const where = `${orderSource}
+  const args = [scope(user),q,/^[+0-9() -]{4,}$/.test(q)?phonePart(q):null,source,subject,owner];
+  const where = `${orderSource(user,!team)}
+    AND ($6='' OR ($6='free' AND l.manager IS NULL) OR l.manager::text=$6)
     AND ($2='' OR o.id::text=trim(leading '№ ' from $2) OR (left($2,1)<>'№' AND
       (strpos(lower(u.name),lower($2))>0 OR strpos(lower(u.kennel),lower($2))>0 OR strpos(u.phone,$3)>0)))
     AND ($4='' OR (o.created_by IS NOT NULL)=($4='manager')) AND ($5='' OR ${subjectSQL}=$5)`;
@@ -97,12 +105,14 @@ async function list(db,user,query) {
   const {rows} = await db.query(`${latest} SELECT ${fields} ${where}
     AND (${choices[view][1]})
     ORDER BY ${fifo ? "(o.status='new') DESC,o.created_at ASC,o.id ASC" : 'o.id DESC'}
-    LIMIT ${pageSize} OFFSET $6`,[...args,(page-1)*pageSize]);
-  return {rows,filters,counts,view,page,pages,q,source,subject};
+    LIMIT ${pageSize} OFFSET $7`,[...args,(page-1)*pageSize]);
+  const managers = team ? (await db.query(`SELECT id,name FROM users WHERE role IN ('manager','lead_manager')
+    AND NOT is_admin AND NOT desk_guest ORDER BY name,id`)).rows : [];
+  return {rows,filters,counts,view,page,pages,q,source,subject,lead,team,owner,managers};
 }
 async function order(db,user,id,lock=false) {
   check(/^[1-9]\d{0,9}$/.test(id) && +id<=2147483647,'Заказ не найден',404);
-  const {rows:[o]} = await db.query(`${latest} SELECT ${fields} ${orderSource}
+  const {rows:[o]} = await db.query(`${latest} SELECT ${fields} ${orderSource(user)}
     AND o.id=$2 ${lock?'FOR UPDATE OF o':''}`,[scope(user),id]);
   check(o,'Заказ не найден',404);
   return o;
@@ -123,14 +133,14 @@ async function history(db,id) {
 // The profile, repeat form and archive list use the same ownership check.
 // Exclude every document linked to a site order: its site owner is authoritative,
 // even if a different contact's phone was found in the delivery instructions.
-const visibleArchive = `${latest}, owned AS (
+const visibleArchive = user => `${latest}, owned AS (
     SELECT c.phone FROM archive_contacts c LEFT JOIN latest l ON l.subject='c'||c.id
-    WHERE ${contactOK} AND (('c'||c.id=$2 AND ($1::int IS NULL OR l.manager=$1))
-      OR (c.disposition='customer' AND ($1 IS NULL OR l.manager IS NULL OR l.manager=$1)
+    WHERE ${contactOK} AND (('c'||c.id=$2 AND ${allowed(user,"'c'||c.id",'l.manager')})
+      OR (c.disposition='customer' AND ((l.manager IS NULL ${isLead(user) ? 'AND EXISTS(SELECT FROM latest WHERE subject=$2 AND manager IS NOT NULL)' : ''}) OR ${allowed(user,"'c'||c.id",'l.manager')})
         AND EXISTS(SELECT FROM verified_phones v JOIN users u ON u.id=v.uid
           WHERE v.phone=c.phone AND 'u'||v.uid=$2 AND u.desk_contact_id IS NULL
           AND NOT u.is_admin AND u.role='breeder')
-        AND ($1 IS NULL OR EXISTS(SELECT FROM latest WHERE subject=$2 AND manager=$1))))
+        AND ${allowed(user,'$2::text','(SELECT manager FROM latest WHERE subject=$2)')}))
   ), visible AS (
     SELECT a.id,a.num,a.ordered,a.total,a.currency,a.data->'lines' items
     FROM archive_orders a LEFT JOIN archive_groups g ON g.id=a.group_id
@@ -142,7 +152,7 @@ const visibleArchive = `${latest}, owned AS (
         WHERE l->>'cancelled' IS DISTINCT FROM 'true' AND (l->>'qty')::numeric>0)
   )`;
 async function archive(db,user,buyer,id=null,page=1) {
-  return (await db.query(`${visibleArchive}
+  return (await db.query(`${visibleArchive(user)}
     SELECT id,num,to_char(ordered,'DD.MM.YYYY') AS day,items FROM visible
     WHERE ($3::int IS NULL OR id=$3)
     ORDER BY ordered DESC,id DESC LIMIT 11 OFFSET $4`,[scope(user),buyer.subject,id,(page-1)*10])).rows;
@@ -150,12 +160,12 @@ async function archive(db,user,buyer,id=null,page=1) {
 
 // Archive timestamps are Moscow wall time. Paginate after combining both sources.
 async function customerHistory(db,user,buyer,page=1) {
-  return (await db.query(`${visibleArchive}, purchases AS (
+  return (await db.query(`${visibleArchive(user)}, purchases AS (
     SELECT o.id, o.created_at AT TIME ZONE 'Europe/Moscow' AS ordered,
       o.created_by IS NOT NULL AS by_staff, o.status, o.items, o.total, 'RUB' AS currency,
       o.points_used, o.details->>'method' AS method, o.details->>'delivery_price' AS fee,
       ut.job->>'number' AS num, false AS archived
-    ${orderSource} AND ${subjectSQL}=$2
+    ${orderSource(user)} AND ${subjectSQL}=$2
     UNION ALL
     SELECT id,ordered,false,NULL,items,total,currency,0,NULL,NULL,num,true FROM visible
   )
@@ -212,8 +222,9 @@ async function staffLock(db,req) {
   // Same lock as changing roles and reassigning customers.
   await db.query('SELECT pg_advisory_xact_lock(915341)');
   const {rowCount} = await db.query(`SELECT FROM users WHERE id=$1 AND access_epoch=$4 AND
-    (($2 AND is_admin) OR (NOT $2 AND NOT is_admin AND role='manager' AND staff_epoch=$3)) FOR SHARE`,
-    [req.user.id,req.user.is_admin,req.session.staffEpoch??-1,req.session.accessEpoch]);
+    (($2 AND is_admin) OR (NOT $2 AND NOT is_admin AND role IN ('manager','lead_manager')
+      AND role=$5 AND NOT desk_guest AND staff_epoch=$3)) FOR SHARE`,
+    [req.user.id,req.user.is_admin,req.session.staffEpoch??-1,req.session.accessEpoch,req.user.role]);
   check(rowCount,'Права доступа изменились. Войдите заново.',403);
 }
 
@@ -243,11 +254,11 @@ async function resolveBuyer(db,actor,b,normPhone) {
   const {rows:[guest]} = await db.query(`INSERT INTO users
     (phone,name,kennel,password_hash,referral_code,source,desk_guest,desk_contact_id)
     VALUES($1,$2,$3,'!',$4,'manager',true,$5) RETURNING id`,[digits,name,contact?.kennel||null,randomUUID(),cid]);
-  if (fresh) await db.query(`INSERT INTO analytics_actions(subject,manager,result,note)
-    VALUES($1,$2,'assigned','Создан при оформлении заказа')`,['u'+guest.id,actor.id]);
+  if (fresh) await db.query(`INSERT INTO analytics_actions(subject,manager,result,note,actor)
+    VALUES($1,$2,'assigned','Создан при оформлении заказа',$2)`,['u'+guest.id,actor.id]);
   return {id:guest.id,name,phone};
 }
-async function cart(db,json) {
+async function cart(db,json,original=[]) {
   let lines;
   try { lines=JSON.parse(json); } catch { throw new DeskError('Проверьте состав заказа'); }
   check(Array.isArray(lines) && lines.length>0 && lines.length<=100,'Выберите от 1 до 100 позиций');
@@ -257,12 +268,20 @@ async function cart(db,json) {
       && Number.isInteger(l.qty) && l.qty>0 && l.qty<=999,'Проверьте товары и количество');
     ids.add(l.id);
   }
-  const {rows} = await db.query(`SELECT id,brand,name,pack,price,sku FROM products
-    WHERE id=ANY($1::int[]) AND ${saleable} ORDER BY id FOR SHARE`,[[...ids]]);
+  const {rows} = await db.query(`SELECT id,brand,name,pack,price,sku,active FROM products
+    WHERE id=ANY($1::int[]) ORDER BY id FOR SHARE`,[[...ids]]);
   const byId = new Map(rows.map(p=>[p.id,p]));
+  const prior = new Map(original.map(l=>[l.product_id,l]));
   return lines.map(l=>{
     const p = byId.get(l.id);
-    const same = p && (!Object.hasOwn(l,'sku') || (p.sku||'')===(l.sku||''));
+    const old = prior.get(l.id);
+    if (old && (old.sku||'')===(l.sku||'')) {
+      check(l.price===old.price,'Цена позиции отличается от согласованной. Откройте заказ заново.',409);
+      check(l.qty<=old.qty || (p?.active && p.price>0 && (p.sku||'')===(old.sku||'')),
+        'Увеличить количество недоступного товара нельзя. Подберите замену.',409);
+      return {...old,qty:l.qty};
+    }
+    const same = p?.active && p.price>0 && ((!original.length && !Object.hasOwn(l,'sku')) || (p.sku||'')===(l.sku||''));
     if (!same || p.price!==l.price) {
       const e = new DeskError(same ? `Цена изменилась · ${p.name}. Согласуйте новую сумму.`
         : 'Товар или артикул больше недоступен. Проверьте состав заказа.',409);
@@ -305,16 +324,23 @@ async function deliveryRuns(db,total,lock=false) {
   const now=new Date();
   return config.zones.map(z=>quoteZone(z,total,now)).filter(q=>q.matched && q.dates.length && !q.belowMinimum);
 }
-async function update(db,req) {
+async function lockedOrder(db,req) {
   await staffLock(db,req);
   const o = await order(db,req.user,req.params.id,true);
   if (!req.user.is_admin && o.subject.startsWith('c')) {
     const result = await db.query(`SELECT FROM archive_contacts c WHERE c.id=$1 AND ${contactOK} FOR SHARE`,[o.subject.slice(1)]);
     check(result.rowCount,'Клиент недоступен',404);
   }
+  // Пока ждали блокировку заказа, транзакция обмена могла успеть создать задание.
+  o.exchange=(await db.query('SELECT state FROM ut_orders WHERE order_id=$1',[o.id])).rows[0]?.state;
+  return o;
+}
+async function update(db,req) {
+  const o = await lockedOrder(db,req);
   const {from,status} = req.body, note=text(req.body.note,1000), actor=req.user.id;
   check(req.body.total == null,'Сумму заказа нельзя менять отдельно от товаров.');
   check(from===o.status,'Статус изменился. Откройте заказ заново.',409);
+  check((req.body.edit_revision??'0')===String(o.edit_revision),'Заказ изменён. Сверьте данные перед сменой статуса.',409);
   if (req.body.last_event!=null) {
     const last=(await db.query('SELECT id FROM order_events WHERE order_id=$1 ORDER BY id DESC LIMIT 1',[o.id])).rows[0];
     check(String(last?.id||0)===req.body.last_event,'Заказ уже изменён. Сверьте историю перед продолжением.',409);
@@ -386,4 +412,4 @@ async function update(db,req) {
   return result.queued || (noteOnly?'Данные сохранены':'Статус заказа обновлён');
 }
 
-module.exports={DeskError,text,clients,client,products,list,order,orderAvailability,history,create,update,transitions,archive,customerHistory,repeatOrder,deliveryRuns};
+module.exports={DeskError,text,clients,client,products,list,order,orderAvailability,history,create,update,transitions,archive,customerHistory,repeatOrder,deliveryRuns,lockedOrder,cart};

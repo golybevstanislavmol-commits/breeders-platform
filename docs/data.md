@@ -22,7 +22,7 @@
 | --- | --- |
 | [accounts-and-orders.sql](../src/db/accounts-and-orders.sql) | `users` с ролями и ссылкой на пригласившего. `products` и `orders` с переводом старых целочисленных цен и итогов в `numeric(14,2)`. |
 | [onec-exchange.sql](../src/db/onec-exchange.sql) | `ut_clients.uid` указывает на пользователя. `ut_orders.order_id` указывает на заказ сайта. Идентификатор документа в `job.ref` уникален, удаление связанного заказа запрещено внешним ключом. |
-| [order-history.sql](../src/db/order-history.sql) | Ключ повторной отправки `checkout_key`, автор заказа `created_by`, гостевой контакт `desk_guest`. В `order_events` есть ссылки на заказ и сотрудника. |
+| [order-history.sql](../src/db/order-history.sql) | Версия правки `edit_revision`, ключ повторной отправки `checkout_key`, автор заказа `created_by`, гостевой контакт `desk_guest`. В `order_events` есть ссылки на заказ и сотрудника. |
 | [club.sql](../src/db/club.sql) | Заявки по помётам `litters`, отзывы `reviews`, операции по баллам `points` и дополнительные поля профиля. |
 | [storefront.sql](../src/db/storefront.sql) | Свойства товара и складские остатки, `cart_items`, `user_addresses`, данные оформления `orders.details`. Здесь же создаются индексы защиты от повторных операций по баллам. |
 | [kennels.sql](../src/db/kennels.sql) | Публичные сайты `kennel_sites`, животные `animals`, помёты на сайте `site_litters`, фотографии `photos` и обращения `inquiries`. |
@@ -32,7 +32,7 @@
 | [loyalty.sql](../src/db/loyalty.sql) | Уровни `loyalty_tiers` и ручное назначение через `users.tier_id`. При пустой таблице создаются три начальных уровня. |
 | [search-and-settings.sql](../src/db/search-and-settings.sql) | Поисковый индекс `products.search_doc`, журнал `search_log`, ключи настроек и результаты фоновых операций в `settings`. |
 | [promotions.sql](../src/db/promotions.sql) | `promotions` хранит сообщения об акциях для участников и уровней клуба со сроками показа. |
-| [access-security.sql](../src/db/access-security.sql) | Версия доступа и триггер отзыва сеансов, ссылки привязки Telegram с ограничением срока действия. |
+| [access-security.sql](../src/db/access-security.sql) | Уникальный `staff_login` для сотрудников без телефона, ограничение `users_login_kind`, версия доступа и триггер отзыва сеансов, ссылки привязки Telegram с ограничением срока действия. |
 | [auth-security.sql](../src/db/auth-security.sql) | Счётчики попыток входа `login_attempts` с HMAC номера и адреса сети. |
 
 Коды в `phone_challenges` разделены по назначению. Проверка регистрационного кода очищает `digest` и устанавливает `registration_verified_at`. Анкета доступна в том же сеансе в течение часа с момента проверки. При смене номера или создании аккаунта отметка очищается. Код восстановления привязан к действующей версии доступа. Поле `products.stock_snapshot_at` отмечает время начала сверки остатков с 1С. Успешный импорт сохраняет `settings.feed_baseline` и отчёт `settings.feed_last` в той же транзакции.

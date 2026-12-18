@@ -1,0 +1,215 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { randomUUID } = require('node:crypto');
+const { startLocal } = require('../scripts/local-test');
+
+test('Заказы главного менеджера и границы отдела', async t => {
+  const { base, db, password, close } = await startLocal();
+  t.after(close);
+  const desk = '/manager/orders';
+  const one = async (sql, args) => (await db.query(sql, args)).rows[0];
+  const createUser = (name, number, role = 'breeder') => one(`INSERT INTO users(name,phone,password_hash,role,referral_code)
+    SELECT $1,$2,password_hash,$3,$4 FROM users WHERE is_admin LIMIT 1 RETURNING id,phone,'u'||id AS subject`,
+    [name, '+790000000' + number, role, randomUUID()]);
+  const assign = (client, staff) => db.query(`INSERT INTO analytics_actions(subject,manager,result,note)
+    VALUES ($1,$2,'assigned','Перезвонить')`, [client.subject, staff.id]);
+  const lead = await createUser('Главный менеджер', 41, 'lead_manager');
+  const manager = await createUser('Менеджер отдела', 42, 'manager');
+  const admin = await one('SELECT id FROM users WHERE is_admin LIMIT 1');
+  const own = await createUser('Личный клиент', 43);
+  const other = await createUser('Клиент коллеги', 44);
+  const free = await createUser('Свободный клиент', 45);
+  const privateBuyer = await createUser('Клиент администратора', 46);
+  const noOrders = await createUser('Без заказов', 47);
+  const secondLead = await createUser('Заместитель', 48, 'lead_manager');
+  const shared = await createUser('Клиент заместителя', 49);
+  await assign(own, lead);
+  await assign(other, manager);
+  await assign(shared, secondLead);
+  await assign(privateBuyer, admin);
+  const product = await one(`INSERT INTO products(brand,name,sku,price,stock)
+    VALUES ('Тест', 'Сухой корм', 'КО-100', 350, 0) RETURNING id,sku,price`);
+  const order = async (user, payment = 'cash', points = 0) => (await one(`INSERT INTO orders
+    (user_id,items,total,address,details,points_used) VALUES ($1,$2,$3,'Тест',$4,$5) RETURNING id`,
+    [user.id, JSON.stringify([{ name:'Корм', product_id:product.id, sku:product.sku, price:product.price, qty:1 }]),
+      product.price, { method:'courier', payment }, points])).id;
+  const ownId = await order(own);
+  const otherId = await order(other);
+  const freeId = await order(free);
+  const privateId = await order(privateBuyer);
+  const staffId = await order(manager);
+  const sharedId = await order(shared);
+  async function login(user) {
+    let cookie = '';
+    const request = async (path, body) => {
+      const res = await fetch(base + path, { method:body ? 'POST' : 'GET', redirect:'manual',
+        headers:{ cookie, origin:base }, body:body && new URLSearchParams(body) });
+      cookie = res.headers.get('set-cookie')?.split(';')[0] || cookie;
+      return { status:res.status, location:res.headers.get('location'), html:await res.text() };
+    };
+    assert.equal((await request('/login', { phone:user.phone, password })).location, desk);
+    const page = await request(desk + '/new');
+    assert.equal(page.status, 200);
+    const value = name => page.html.match(new RegExp('name="' + name + '" value="([^"]+)"'))[1];
+    const token = value('token'), revision = value('revision');
+    return {
+      request,
+      queue:async (query = '') => {
+        const page = await request(desk + query);
+        assert.equal(page.status, 200);
+        return [...page.html.matchAll(/id="order-(\d+)"/g)].map(m => +m[1]).sort((a,b) => a-b);
+      },
+      search:async q => {
+        const res = await request(desk + '/clients?team=1', { token, q });
+        assert.equal(res.status, 200);
+        return JSON.parse(res.html).items.map(x=>x.subject);
+      },
+      create:(subject, extra = {}) => request(desk + '/new?team=1', {
+        token, revision, key:randomUUID(), subject, lines:JSON.stringify([{ ...product, qty:2 }]),
+        method:'courier', city:'Москва', street:'Тестовая 1', payment:'cash', expected_delivery:'', ...extra,
+      }),
+      change:(id, status, extra = {}) => request(desk + '/' + id + '/status?team=1',
+        { token, from:'new', status, note:'Подтверждение клиента', ...extra }),
+    };
+  }
+  const head = await login(lead), rep = await login(manager);
+  const denied = res => assert.ok([403,404,409].includes(res.status), 'Ожидался отказ, HTTP ' + res.status);
+
+  await t.test('Личные заказы, отдел и ответственный. Подмена параметров не расширяет права', async () => {
+    assert.deepEqual(await head.queue(), [ownId]);
+    assert.deepEqual(await head.queue('?team=1'), [ownId,otherId,freeId,sharedId]);
+    assert.deepEqual(await head.queue('?team=1&owner=' + manager.id), [otherId]);
+    assert.deepEqual(await head.queue('?team=1&owner=free'), [freeId]);
+    assert.deepEqual(await rep.queue('?team=1&owner=' + lead.id), [otherId]);
+    denied(await rep.create(own.subject,{role:'lead_manager', manager:lead.id, owner:lead.id}));
+    assert.deepEqual(await head.search(other.phone), [other.subject]);
+    assert.deepEqual(await head.search(free.phone), [free.subject]);
+    for (const hidden of [privateBuyer, manager, noOrders]) {
+      assert.deepEqual(await head.search(hidden.phone), []);
+      denied(await head.create(hidden.subject));
+    }
+    for (const id of [privateId,staffId]) {
+      denied(await head.request(desk + '/' + id + '?team=1'));
+      denied(await head.change(id, 'confirmed'));
+    }
+    for (const id of [ownId,freeId]) {
+      denied(await rep.request(desk + '/' + id + '?team=1'));
+      denied(await rep.change(id, 'confirmed'));
+    }
+    for (const path of ['/admin/desk','/admin/users/new','/admin/payments']) {
+      assert.equal((await head.request(path)).status,403);
+    }
+  });
+
+  await t.test('Главный обрабатывает и повторяет заказ, постоянный ответственный сохраняется', async () => {
+    assert.equal((await head.request(desk + '/' + otherId + '?team=1')).status,200);
+    assert.equal((await head.change(otherId, 'confirmed')).status,303);
+    assert.equal((await head.request(desk + '/new?repeat=' + otherId + '&subject=' + other.subject)).status,200);
+    for (const extra of [{}, { repeat_id:otherId }]) {
+      const res = await head.create(other.subject, extra);
+      assert.equal(res.status,200,res.html.slice(0,200));
+      const url = JSON.parse(res.html).url;
+      const id = Number(url.split('?')[0].split('/').pop());
+      assert.deepEqual(await one('SELECT user_id,created_by,total FROM orders WHERE id=$1', [id]),
+        { user_id:other.id, created_by:lead.id, total:700 });
+      assert.equal((await rep.request(url)).status,200);
+    }
+    assert.deepEqual((await db.query('SELECT manager,note FROM analytics_actions WHERE subject=$1', [other.subject])).rows,
+      [{ manager:manager.id, note:'Перезвонить' }]);
+    assert.deepEqual(await head.queue(), [ownId]);
+  });
+
+  await t.test('У главного нет права подтверждать возвраты даже по собственному запросу', async () => {
+    for (const id of [await order(other,'online'), await order(other,'cash',50)]) {
+      denied(await head.change(id,'cancelled',{ reviewed:'yes' }));
+      assert.equal((await head.change(id,'request_cancel')).status,303);
+      const check = () => one('SELECT status,cancel_request_id FROM orders WHERE id=$1',[id]);
+      const before = await check();
+      assert.equal(before.status,'new');
+      assert.ok(before.cancel_request_id);
+      for (const status of ['cancelled','reject_cancel']) {
+        denied(await head.change(id,status,{ request_id:before.cancel_request_id, reviewed:'yes' }));
+      }
+      assert.deepEqual(await check(),before);
+    }
+    assert.equal((await db.query("SELECT FROM points WHERE reason='refund'")).rowCount,0);
+  });
+
+  await t.test('История 1С и повтор доступны лишь для контакта отдела до его исключения', async () => {
+    const archive = async (number, suspect = false) => one(`INSERT INTO archive_contacts(phone,display_name,suspect)
+      VALUES ($1,'Контакт 1С',$2) RETURNING id,phone,'c'||id AS subject`, ['+790000000' + number,suspect]);
+    const contact = await archive(51), unknown = await archive(52), suspect = await archive(53,true);
+    await assign(contact,manager);
+    await assign(suspect,manager);
+    const {id} = await one(`INSERT INTO archive_orders(ref,num,ordered,posted,status,total,currency,phones,data)
+      VALUES ($1,'УТ-112',now(),true,'Закрыт',150,'RUB',$2,$3) RETURNING id`,
+      [randomUUID(),[contact.phone],{lines:[{qty:1,name:'Архивная строка',sku:product.sku}]}]);
+    const history = client => head.request(desk + '?view=all&team=1&subject=' + client.subject);
+    const repeat = desk + '/new?repeat=a' + id + '&subject=' + contact.subject;
+    for (const hidden of [unknown,suspect]) {
+      denied(await history(hidden));
+      assert.deepEqual(await head.search(hidden.phone),[]);
+    }
+    // У свободного клиента подтверждённый номер не открывает свободный архив отдела.
+    await db.query("UPDATE archive_contacts SET disposition='customer' WHERE id=$1",[unknown.id]);
+    await db.query('INSERT INTO verified_phones(phone,uid,main) VALUES ($1,$2,true)',[unknown.phone,free.id]);
+    await db.query(`INSERT INTO archive_orders(ref,num,ordered,posted,status,total,currency,phones,data)
+      VALUES ($1,'УТ-113',now(),true,'Закрыт',150,'RUB',$2,$3)`,
+      [randomUUID(),[unknown.phone],{lines:[{qty:1,name:'Архив',sku:product.sku}]}]);
+    const hiddenArchive=await history(free);
+    assert.equal(hiddenArchive.status,200);
+    assert.ok(!hiddenArchive.html.includes('УТ-113'));
+    const orders = await history(contact);
+    assert.equal(orders.status,200);
+    assert.ok(orders.html.includes('УТ-112'));
+    assert.equal((await head.request(repeat)).status,200);
+    const created = await head.create(contact.subject,{repeat_id:'a'+id});
+    assert.equal(created.status,200,created.html.slice(0,150));
+    const {url} = JSON.parse(created.html);
+    assert.equal((await rep.request(url)).status,200);
+    // У клиента сайта есть подтверждённый дополнительный номер из архива.
+    // Переход через профиль сайта не должен обходить запрет на контакт в 1С.
+    await db.query("UPDATE archive_contacts SET disposition='customer' WHERE id=$1",[contact.id]);
+    await db.query('INSERT INTO verified_phones(phone,uid,main) VALUES ($1,$2,true)',[contact.phone,own.id]);
+    assert.ok((await history(own)).html.includes('УТ-112'));
+    await assign(contact,admin);
+    const linked = await history(own);
+    assert.equal(linked.status,200);
+    assert.ok(!linked.html.includes('УТ-112'));
+    denied(await head.create(own.subject,{repeat_id:'a'+id}));
+    await assign(contact,manager);
+    await db.query("UPDATE archive_contacts SET disposition='service' WHERE id=$1",[contact.id]);
+    for (const path of [url,repeat]) denied(await head.request(path));
+    denied(await history(contact));
+    denied(await head.create(contact.subject,{repeat_id:'a'+id}));
+  });
+
+  await t.test('Назначение администратору закрывает доступ даже автору созданного заказа', async () => {
+    const saved = { key:randomUUID() };
+    const created = await head.create(other.subject,saved);
+    assert.equal(created.status,200);
+    const {url} = JSON.parse(created.html);
+    const n = async () => (await one('SELECT count(*)::int AS n FROM orders WHERE user_id=$1',[other.id])).n;
+    const before = await n();
+    await assign(other,admin);
+    denied(await head.request(url));
+    denied(await head.change(otherId,'shipped',{from:'confirmed',fee:0}));
+    denied(await head.create(other.subject,saved));
+    denied(await head.create(other.subject,{repeat_id:otherId}));
+    assert.deepEqual(await head.search(other.phone),[]);
+    assert.equal(await n(),before);
+    assert.equal((await one('SELECT status FROM orders WHERE id=$1',[otherId])).status,'confirmed');
+    await assign(other,manager);
+  });
+
+  await t.test('После понижения роли старый сеанс и сохранённая форма теряют доступ', async () => {
+    await db.query("UPDATE users SET role='manager' WHERE id=$1",[lead.id]);
+    const rejected = await head.change(freeId,'confirmed');
+    assert.ok([302,403].includes(rejected.status));
+    assert.equal((await one('SELECT status FROM orders WHERE id=$1',[freeId])).status,'new');
+    const former = await login(lead);
+    assert.deepEqual(await former.queue('?team=1'),[ownId]);
+    denied(await former.request(desk + '/' + otherId));
+    denied(await former.create(other.subject));
+  });
+});

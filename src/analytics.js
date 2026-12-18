@@ -8,6 +8,7 @@ CREATE TABLE IF NOT EXISTS analytics_daily (
 CREATE TABLE IF NOT EXISTS analytics_actions (
  id serial PRIMARY KEY, subject text NOT NULL, manager integer REFERENCES users(id),
  result text NOT NULL, note text NOT NULL, due date, created timestamptz NOT NULL DEFAULT now());
+ALTER TABLE analytics_actions ADD COLUMN IF NOT EXISTS actor integer REFERENCES users(id);
 CREATE INDEX IF NOT EXISTS analytics_subject ON analytics_actions(subject,created DESC);`;
 const day=ms=>Math.floor((ms+10800000)/86400000);
 const iso=d=>new Date(d*86400000).toISOString().slice(0,10);

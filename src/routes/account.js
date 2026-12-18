@@ -49,8 +49,9 @@ module.exports = function register(app) {
     req.session.uid = changed.id;
     req.session.accessEpoch = changed.access_epoch;
     if (fromTelegram) markTg(req, null);
-    if (changed.role === 'manager') req.session.staffEpoch = changed.staff_epoch;
-    flash(req, 'ok', 'Пароль изменён. Другие сеансы завершены. Telegram нужно подключить заново.');
+    if (require('../department').isStaff(changed)) req.session.staffEpoch = changed.staff_epoch;
+    flash(req, 'ok', 'Пароль изменён. Другие сеансы завершены.' +
+      (req.user.staff_login ? '' : ' Telegram нужно подключить заново.'));
     res.redirect('/app/profile');
   }));
 

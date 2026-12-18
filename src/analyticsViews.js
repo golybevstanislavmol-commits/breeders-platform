@@ -1,6 +1,7 @@
 const {html,rub}=require('./html');
 const {randomBytes}=require('node:crypto');
 const {iso,day}=require('./analytics');
+const {eligible}=require('./department');
 const base='/admin/analytics';
 const tabs={overview:'Обзор',clients:'Клиенты',lost:'Возврат клиентов',products:'Товары',brands:'Бренды',forecast:'Прогноз',team:'Менеджеры'};
 const states={active:'В своём ритме',due:'В течение недели',late:'Задержка',risk:'Пропущено два интервала',lost:'Долгий перерыв',once:'Одна закупка',back:'Вернулись',check:'Проверить группу'};
@@ -70,7 +71,7 @@ async function view(pool,req){
    for(const a of actions)if(!last.has(a.subject))last.set(a.subject,a);
    const names=new Map((await pool.query(`SELECT 'c'||id AS key,display_name AS name,kennel FROM archive_contacts
      UNION ALL SELECT 'u'||id,name,kennel FROM users`)).rows.map(x=>[x.key,x]));
-   const managers=Object.fromEntries((await pool.query(`SELECT id,name||' · '||right(phone,4) AS name FROM users WHERE is_admin OR role='manager' ORDER BY id`)).rows.map(u=>[u.id,u.name]));
+   const managers=Object.fromEntries((await pool.query(`SELECT id,name||' · '||coalesce(staff_login,right(phone,4)) AS name FROM users WHERE NOT desk_guest AND (is_admin OR role IN ('manager','lead_manager')) ORDER BY id`)).rows.map(u=>[u.id,u.name]));
    const filter=Object.hasOwn(states,q.state)?q.state:'';
    const term=String(q.search||'').trim().toLowerCase().slice(0,80);
    let list=clients.filter(c=>names.has(c.key));
@@ -164,31 +165,37 @@ async function saveAction(req,res,inTx,flash,mode,managerPath){
    if(typeof b.subject!=='string'||typeof b.manager!=='string'||typeof b.last!=='string'||typeof b.due!=='string'||!/^[cu]\d{1,9}$/.test(b.subject)||!/^\d{1,9}$/.test(b.manager)||!/^\d{1,9}$/.test(b.last)||
      typeof b.result!=='string'||!Object.hasOwn(outcomes,b.result)||typeof b.note!=='string'||b.note.length>300||
      (b.due&&(!/^20\d\d-\d\d-\d\d$/.test(b.due)||!Number.isFinite(Date.parse(b.due))||iso(Date.parse(b.due)/86400000)!==b.due)))return res.sendStatus(400);
+   const staff=mode==='manager'||mode==='lead';
    const saved=await inTx(async db=>{
      await db.query('SELECT pg_advisory_xact_lock(915341)');
-     if(mode!=='manager'){
-       const actor=await db.query('SELECT FROM users WHERE id=$1 AND is_admin AND access_epoch=$2 FOR SHARE',[req.user.id,req.user.access_epoch]);
-       if(!actor.rowCount)return false;
-     }
+     const actor=await db.query(`SELECT FROM users WHERE id=$1 AND access_epoch=$2 AND NOT desk_guest AND
+       (CASE WHEN $3::text IS NULL THEN is_admin ELSE NOT is_admin AND role=$3 AND staff_epoch=$4 END) FOR SHARE`,
+       [req.user.id,req.session.accessEpoch,staff?(mode==='lead'?'lead_manager':'manager'):null,req.session.staffEpoch??-1]);
+     if(!actor.rowCount)return false;
      const {rows:[current]}=await db.query('SELECT id,manager,result FROM analytics_actions WHERE subject=$1 ORDER BY id DESC LIMIT 1',[b.subject]);
      if((current?.id||0)!==+b.last)return false;
-     if(mode==='manager'&&(!current||current.manager!==req.user.id||(current.result==='stop'&&b.result!=='stop')))return false;
-     const r=await db.query(`INSERT INTO analytics_actions(subject,manager,result,note,due)
-       SELECT $1,id,$3,$4,$5 FROM users WHERE id=$2 AND (is_admin OR role='manager')
-       AND ($6<>'manager' OR (role='manager' AND NOT is_admin AND staff_epoch=$7))
+     if(staff && current?.result==='stop' && b.result!=='stop')return false;
+     if(mode==='manager' && (current?.manager!==req.user.id || +b.manager!==req.user.id))return false;
+     if(mode==='lead'){
+       const allowed=await db.query(`SELECT 1 WHERE ${eligible('$1::text','$2::int')}`,[b.subject,current?.manager??null]);
+       if(!allowed.rowCount)return false;
+     }
+     const r=await db.query(`INSERT INTO analytics_actions(subject,manager,result,note,due,actor)
+       SELECT $1,id,$3,$4,$5,$7 FROM users WHERE id=$2 AND NOT desk_guest
+       AND (CASE WHEN is_admin THEN $6 NOT IN ('manager','lead') ELSE role IN ('manager','lead_manager') END)
        AND ($6<>'analytics' OR EXISTS(
          SELECT FROM jsonb_array_elements((SELECT summary->'clients' FROM analytics_daily ORDER BY day DESC LIMIT 1)) c WHERE c->>'key'=$1)
          OR EXISTS(SELECT FROM analytics_actions WHERE subject=$1))
        AND (EXISTS(SELECT FROM archive_contacts WHERE 'c'||id=$1 AND
           ($6='analytics' OR disposition='customer' OR (disposition='pending' AND NOT suspect)))
          OR EXISTS(SELECT FROM users WHERE 'u'||id=$1 AND ($6='analytics' OR (role='breeder' AND NOT is_admin AND desk_contact_id IS NULL))))`,
-       [b.subject,b.manager,b.result,b.note.trim(),['stop','returned','closed'].includes(b.result)?null:b.due||null,mode,req.session.staffEpoch??-1]);
+       [b.subject,b.manager,b.result,b.note.trim(),['stop','returned','closed'].includes(b.result)?null:b.due||null,mode,req.user.id]);
      return !!r.rowCount;
    });
    if(!saved)return res.status(409).send('Данные изменились. Обновите список.');
    flash(req,'ok','Результат сохранён');
    const target=b.subject[0]==='c'?'/admin/breeders/contact/':'/admin/users/';
-   res.redirect(303,mode==='manager'?managerPath||'/manager/'+b.subject:mode==='assign'?target+b.subject.slice(1):base+'?tab=team');
+   res.redirect(303,staff?managerPath||'/manager/'+b.subject:mode==='assign'?target+b.subject.slice(1):base+'?tab=team');
 }
 module.exports={register,saveAction,outcomes};
 

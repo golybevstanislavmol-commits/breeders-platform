@@ -10,6 +10,7 @@ const { inTx } = require('../db/transaction');
 const { award, RULES } = require('../points');
 const phones = require('../phones');
 const { passwordError } = require('../password');
+const { isStaff, normalizeLogin } = require('../department');
 const { requiresSms, loginAttempt, clearAttempts, issueCode, consumeCode,
   consumeRegistration, registrationWindowMs } = require('../authSecurity');
 
@@ -38,7 +39,8 @@ async function signIn(req, user) {
   await renewSession(req);
   req.session.uid = user.id;
   req.session.accessEpoch = user.access_epoch;
-  if (user.role === 'manager') req.session.staffEpoch = user.staff_epoch;
+  if (isStaff(user)) req.session.staffEpoch = user.staff_epoch;
+  if (user.staff_login) return;
   if (tg) TGA.markTg(req, tgId);
   if (tgPending) await TGA.linkLogin(user.id, tgPending, user.access_epoch)
     .catch(() => console.error('Не удалось привязать вход через Telegram'));
@@ -80,22 +82,31 @@ module.exports = function register(app, { deliver = phones.send } = {}) {
   app.get('/login', protect, (req, res) => page(req, res, titles.login,
     V.authForm({ mode: 'login', token: req.session.authToken })));
   app.post('/login', protect, wrap(async (req, res) => {
-    const phone = normPhone(req.body.phone);
-    const attempt = await loginAttempt(phone, req.ip);
+    // У сотрудников без телефона отдельный идентификатор. Цифры в логине
+    // никогда не подставляются в поиск по номеру, лимит общий для всех регистров.
+    const input = typeof req.body.phone === 'string' ? req.body.phone.trim() : '';
+    const login = normalizeLogin(input);
+    const phone = /^[+\d\s().-]+$/.test(input) ? normPhone(input) : null;
+    const attempt = await loginAttempt(login ? 'staff:' + login : phone, req.ip);
     if (!attempt) {
       flash(req, 'error', 'Слишком много попыток входа. Попробуйте через 15 минут.');
       return res.redirect('/login');
     }
-    const { rows: [user] } = await pool.query('SELECT * FROM users WHERE phone=$1', [phone]);
-    const valid = await bcrypt.compare(String(req.body.password || ''), user && !user.desk_guest ? user.password_hash : dummyHash);
-    if (!user || user.desk_guest || !valid) {
-      flash(req, 'error', 'Неверный телефон или пароль');
+    const { rows: [user] } = login
+      ? await pool.query('SELECT * FROM users WHERE staff_login=$1 AND phone IS NULL', [login])
+      : await pool.query('SELECT * FROM users WHERE phone=$1 AND staff_login IS NULL', [phone]);
+    const allowed = user && !user.desk_guest && user.password_hash !== '!' &&
+      (login ? isStaff(user) : user.role !== 'staff_disabled');
+    const valid = await bcrypt.compare(typeof req.body.password === 'string' ? req.body.password : '',
+      allowed ? user.password_hash : dummyHash);
+    if (!allowed || !valid) {
+      flash(req, 'error', 'Неверный телефон, логин или пароль');
       return res.redirect('/login');
     }
     await pool.query('DELETE FROM login_attempts WHERE id=$1', [attempt]);
     const to = req.session.tgTo === '/admin' && !user.is_admin ? '/app' : req.session.tgTo;
     await signIn(req, user);
-    res.redirect(user.role === 'manager' && !user.is_admin ? '/manager/orders' : to || (user.is_admin ? '/admin' : '/app'));
+    res.redirect(isStaff(user) ? '/manager/orders' : to || (user.is_admin ? '/admin' : '/app'));
   }));
   app.post('/logout', wrap(async (req, res) => {
     const fromTg = req.session.tg;

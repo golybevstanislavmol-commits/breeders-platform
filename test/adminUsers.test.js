@@ -78,10 +78,141 @@ test('Пользователи и роли в админке', async t => {
     for (const phone of ['+79000000012','89000000013']) assert.equal((await submit({phone})).status,409);
     for (const id of [aid,guest.id]) {
       const path='/admin/users/'+id;
-      assert.doesNotMatch((await admin(path)).body,/Назначить менеджером/);
+      assert.doesNotMatch((await admin(path)).body,/id="access"/);
       assert.equal((await admin(path+'/staff',{token,role:'manager',confirm:'yes'})).status,409);
+      assert.equal((await admin(path+'/staff',{token,from:'breeder',role:'lead_manager',confirm:'yes'})).status,409);
     }
     assert.equal((await one('SELECT count(*)::int AS n FROM users')).n,3);
+  });
+
+  await t.test('Главного менеджера создаёт и назначает только администратор',async () => {
+    const number = '+79000000018';
+    const entry = { phone:number, name:'Руководитель отдела', role:'lead_manager' };
+    const bad = await submit({ ...entry, name:'' });
+    assert.equal(bad.status,400);
+    assert.match(bad.body,/value="lead_manager" checked/);
+    assert.doesNotMatch(bad.body,/value="breeder" checked/);
+    const made = await submit(entry);
+    assert.equal(made.status,303);
+    const user = await one('SELECT * FROM users WHERE phone=$1',[number]);
+    assert.equal(user.role,'lead_manager');
+    assert.equal(user.is_admin,false);
+    const list = await admin('/admin/users?role=lead_manager');
+    assert.match(list.body,/Главный менеджер/);
+    assert.match(list.body,/Руководитель отдела/);
+    assert.doesNotMatch(list.body,/Тест &lt;Сотрудник/);
+    assert.doesNotMatch((await admin('/admin/users?role=manager')).body,/Руководитель отдела/);
+    const lead = session();
+    assert.equal((await lead('/login',{phone:number,password:initial})).to,'/manager/orders');
+    for (const url of ['/admin','/admin/users',create,'/admin/payments']) assert.equal((await lead(url)).status,403);
+    assert.equal((await lead(create,form)).status,403);
+    const grant = {token,from:'manager',role:'lead_manager',confirm:'yes'};
+    const target = '/admin/users/'+(await employee()).id+'/staff';
+    assert.equal((await lead(target,grant)).status,403);
+    assert.equal((await staff(target,grant)).status,403);
+    assert.equal((await employee()).role,'manager');
+    const change = (from,role) => admin(made.to+'/staff',{ token,from,role,confirm:'yes' });
+    assert.equal((await change('lead_manager','breeder')).status,303);
+    assert.equal((await lead('/app/profile')).to,'/login');
+    assert.equal((await change('breeder','lead_manager')).status,303);
+  });
+
+  await t.test('При повышении и понижении сохраняются клиенты и задачи, прежние сеансы теряют права',async () => {
+    const original = await employee();
+    const target = '/admin/users/'+original.id;
+    const contact = await one("INSERT INTO archive_contacts(phone,disposition) VALUES ('+79000000019','customer') RETURNING id");
+    const key = 'c'+contact.id;
+    await db.query(`INSERT INTO analytics_actions(subject,manager,result,note,due)
+      VALUES ($1,$2,'assigned','Обсудить доставку','2030-01-03')`,[key,original.id]);
+    const assignment = () => one("SELECT manager,note,due::text FROM analytics_actions WHERE subject=$1 ORDER BY id DESC LIMIT 1",[key]);
+    const before = await assignment();
+    const panel = await admin(target+'?access=1');
+    assert.match(panel.body,/value="lead_manager"/);
+    assert.match(panel.body,/Закреплено клиентов · 1/);
+    const change = fields => admin(target+'/staff',{ token, from:'manager', role:'lead_manager', confirm:'yes', ...fields });
+    for (const fields of [{role:'admin'},{is_admin:1},{confirm:''},{from:'guest'}]) assert.equal((await change(fields)).status,400);
+    assert.equal((await change({token:''})).status,403);
+    assert.equal((await change({epoch:original.access_epoch})).status,303);
+    assert.equal((await change({})).status,409);
+    assert.equal((await staff('/app/profile')).to,'/login');
+    const promoted = await employee();
+    assert.equal(promoted.role,'lead_manager');
+    assert.ok(promoted.staff_epoch > original.staff_epoch);
+    assert.deepEqual(await assignment(),before);
+    assert.equal((await staff('/login',{phone,password:initial})).to,'/manager/orders');
+    assert.equal((await change({from:'lead_manager',role:'manager'})).status,303);
+    assert.equal((await staff('/app/profile')).to,'/login');
+    assert.equal((await change({epoch:original.access_epoch})).status,409);
+    assert.deepEqual(await assignment(),before);
+    assert.equal((await change({})).status,303);
+    assert.equal((await change({from:'lead_manager',role:'breeder'})).status,303);
+    const transferred=await assignment();
+    assert.equal(transferred.manager,(await one('SELECT id FROM users WHERE is_admin')).id);
+    assert.equal(transferred.due,before.due);
+  });
+
+  await t.test('Служебный логин доступен только сотрудникам. Номер телефона и СМС для него не нужны',async()=>{
+    const employeeForm={name:'Дежурный сотрудник',staff_login:'Orders.Test-03',phone:''};
+    for (const fields of [{role:'breeder'},{role:'staff_disabled'},{staff_login:'a-'},
+      {staff_login:'1orders'},{staff_login:'вася'},{staff_login:'a'.repeat(41)},{phone:'+79000000028'}]) {
+      assert.equal((await submit({...employeeForm,...fields})).status,400);
+    }
+    const created=await submit(employeeForm);
+    assert.equal(created.status,303);
+    assert.equal((await submit({...employeeForm,staff_login:'orders.test-03',role:'lead_manager'})).status,409);
+    const u=await one("SELECT * FROM users WHERE staff_login='orders.test-03'");
+    assert.equal(u.phone,null);
+    assert.equal(u.role,'manager');
+    assert.equal((await admin('/admin/users?q=ORDERS.TEST-03')).body.includes(u.name),true);
+    assert.doesNotMatch((await admin(created.to)).body,/Задать пароль|value="breeder"/);
+    const employee=session();
+    assert.equal((await employee('/login',{phone:employeeForm.staff_login,password:initial})).to,'/manager/orders');
+    const change=(from,role)=>admin(created.to+'/staff',{token,from,role,confirm:'yes'});
+    assert.equal((await change('manager','staff_disabled')).status,303);
+    assert.equal((await one('SELECT role FROM users WHERE id=$1',[u.id])).role,'staff_disabled');
+    assert.equal((await employee('/app/profile')).to,'/login');
+    assert.equal((await employee('/login',{phone:u.staff_login,password:initial})).to,'/login');
+    assert.match((await admin('/admin/users?role=staff_disabled')).body,/Дежурный сотрудник/);
+    assert.equal((await change('staff_disabled','lead_manager')).status,303);
+    assert.equal((await employee('/login',{phone:u.staff_login,password:initial})).to,'/manager/orders');
+    assert.equal((await change('lead_manager','breeder')).status,303);
+    assert.equal((await one('SELECT role FROM users WHERE id=$1',[u.id])).role,'staff_disabled');
+  });
+
+  await t.test('Администратор задаёт первый пароль ровно один раз, с защитой от подмены и устаревшей формы', async()=>{
+    const {id}=await one(`INSERT INTO users(staff_login,name,password_hash,role,referral_code)
+      VALUES ('initial.user','Новый сотрудник','!','lead_manager','FIRST') RETURNING id`);
+    const card='/admin/users/'+id;
+    const url=card+'/first-password';
+    const prompt=await admin(card);
+    const body={token:tokenOf(prompt),epoch:prompt.body.match(/name="epoch" value="(\d+)"/)[1],password:initial,password2:initial};
+    const employee=session(),login=()=>employee('/login',{phone:'initial.user',password:initial});
+    assert.match((await admin('/admin/users?q=initial.user')).body,/Задать пароль/);
+    assert.match(prompt.body,/Задать пароль/);
+    assert.equal((await login()).to,'/login');
+    assert.equal((await employee(url,body)).status,403);
+    assert.equal((await admin(url,{...body,token:''})).status,403);
+    for (const fields of [{epoch:''},{password2:'other'},{password:'tiny',password2:'tiny'}]) {
+      const bad=await admin(url,{...body,...fields});
+      assert.equal(bad.status,400);
+      assert.ok(!bad.body.includes(initial));
+    }
+    assert.equal((await admin(url,{...body,epoch:'1000'})).status,409);
+    assert.equal((await admin('/admin/users/'+(await one('SELECT id FROM users WHERE is_admin')).id+'/first-password',body)).status,409);
+    assert.equal((await admin('/admin/users/'+(await one('SELECT id FROM users WHERE desk_guest')).id+'/first-password',body)).status,409);
+    const results=await Promise.all([admin(url,body),admin(url,body)]);
+    assert.deepEqual(results.map(r=>r.status).sort(),[303,409]);
+    const changed=await one('SELECT * FROM users WHERE id=$1',[id]);
+    assert.match(changed.password_hash,/^\$2/);
+    assert.equal(changed.access_epoch,Number(body.epoch)+1);
+    assert.equal((await login()).to,'/manager/orders');
+    assert.equal((await employee(url,body)).status,403);
+    assert.equal((await admin(url,{...body,epoch:changed.access_epoch})).status,409);
+    assert.doesNotMatch((await admin('/admin/users?q=initial.user')).body,/Задать пароль/);
+    const after=await admin(card);
+    assert.doesNotMatch(after.body,/Задать пароль/);
+    assert.ok(!after.body.includes(changed.password_hash));
+    assert.equal((await one('SELECT count(*)::int AS n FROM phone_challenges')).n,0);
   });
 
   await t.test('Созданный заводчик подтверждает номер по СМС и меняет пароль с отзывом других сеансов',async () => {

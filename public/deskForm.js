@@ -6,10 +6,15 @@
   const field = name => form.elements.namedItem(name);
   const el = id => form.querySelector('#df-' + id);
   const submit = form.querySelector('.df-submit');
+  const submitText = submit.textContent;
   const stores = JSON.parse(form.dataset.stores);
   let retryBody = null;
   const cart = new Map();
   const repeat = field('repeat_id');
+  const edit = field('version');
+  const points = Number(edit?.dataset.points) || 0;
+  const initialLines = JSON.parse((edit || repeat)?.dataset.lines || '[]');
+  const savedProducts = new Map(edit ? initialLines.filter(l => l.p).map(({p,qty}) => [p.id, {...p,qty}]) : []);
   const dynamic = !!form.querySelector('[data-delivery-checkout]');
   const addressFields = window.checkoutAddress?.(form);
   const calculator = dynamic && window.deliveryCheckout?.(form, totals, addressFields);
@@ -105,7 +110,7 @@
     c.subject === 'new' ? '' : c.subject.startsWith('c') ? 'Архив' : c.guest ? 'Без кабинета' : 'Есть кабинет',
     c.stopped && 'Не связываться'].filter(Boolean).join(' · ');
   function selectClient(c) {
-    clearClients();
+    clearClients?.();
     error('');
     const fresh = c?.subject === 'new';
     field('subject').value = c?.subject || '';
@@ -115,7 +120,7 @@
     show('missing', !!c && !fresh && !c.name?.trim());
     el('selected').querySelector('.df-info').replaceChildren(
       node('b', '', c && clientName(c)), node('small', '', c && clientText(c)));
-    if (c && !fresh && !repeat) {
+    if (c && !fresh && !repeat && !edit) {
       const orders=node('a','df-history','Выбрать прошлый заказ');
       orders.href=base+'?view=all&subject='+encodeURIComponent(c.subject);
       el('selected').querySelector('.df-info').append(orders);
@@ -127,11 +132,11 @@
     if (fresh) field('name').focus();
     totals();
   }
-  const clearClients = search(el('client'), el('clients'), true, c => {
+  const clearClients = !edit ? search(el('client'), el('clients'), true, c => {
     const btn = button('', () => selectClient(c), 'df-match');
     btn.append(node('b', '', clientName(c)), node('small', '', clientText(c)));
     return btn;
-  });
+  }) : null;
   el('change')?.addEventListener('click', () => {
     // Адрес и контакты прошлого покупателя не должны попасть в чужой заказ.
     for (const n of form.querySelectorAll('fieldset input, fieldset select, textarea')) {
@@ -144,7 +149,7 @@
     selectClient(null);
     el('client').focus();
   });
-  el('create').addEventListener('click', () => {
+  el('create')?.addEventListener('click', () => {
     const q = el('client').value.trim();
     if (/^[+0-9() -]+$/.test(q)) field('phone').value = q.slice(0, 30);
     selectClient({ subject: 'new', name: 'Новый клиент' });
@@ -156,7 +161,9 @@
     info.append(node('b', '', name), node('small', '',
       [p.pack, p.sku && 'Арт. ' + p.sku, money(+p.price)].filter(Boolean).join(' · ')));
     // В снимке 1С отсутствующие строки означают ноль. Без снимка остаток по складам неизвестен.
-    if (p.store_stock) {
+    if (p.unavailable) {
+      info.append(node('small', 'df-warning', 'Товар больше недоступен. Можно оставить прежнее количество, уменьшить его или убрать товар.'));
+    } else if (p.store_stock) {
       const stock = node('small', 'df-stock');
       for (const [id, label] of stores) stock.append(node('span', '', label + ' ' + (p.store_stock[id] ?? 0) + ' шт.'));
       info.append(stock);
@@ -174,14 +181,20 @@
     row.append(info);
     return row;
   }
-  const maxQty = 999;
+  const quantityLimit = p => p.unavailable ? Math.min(savedProducts.get(p.id).qty, 999) : 999;
   const clearProducts = search(el('product'), el('products'), false, p => {
+    const saved = savedProducts.get(p.id);
+    if (saved && (saved.sku || '') === (p.sku || '')) {
+      p.price = saved.price;
+      p.unavailable = saved.unavailable;
+    }
     const row = product(p);
     const add = button('+ Добавить', () => {
       const current = cart.get(p.id);
-      if (current && current.p.sku !== p.sku) return error('Артикул изменился. Удалите прежний товар из заказа.', el('product'));
+      if (current && (current.p.sku || '') !== (p.sku || '')) return error('Артикул изменился. Удалите прежний товар из заказа.', el('product'));
       if (!current && cart.size >= 100) return error('В заказе может быть до 100 позиций.', el('product'));
       const qty = (current?.qty || 0) + 1;
+      const maxQty = quantityLimit(p);
       if (qty > maxQty) return error('В одной строке до ' + maxQty + ' шт.', el('product'));
       if (current && current.p.price !== p.price) current.previousPrice = current.p.price;
       cart.set(p.id, { ...current, p, qty });
@@ -237,6 +250,7 @@
         row.querySelector('.df-info').append(node('small', 'df-change-price',
           'Цена за шт. изменилась с ' + money(+line.price) + ' до ' + money(+p.price)));
       }
+      const maxQty = quantityLimit(p);
       const shortage = node('small', 'df-warning', 'Уменьшите количество до ' + maxQty + ' шт. или удалите товар.');
       row.querySelector('.df-info').append(shortage);
       const controls = node('div', 'df-controls');
@@ -277,13 +291,29 @@
     focus?.focus();
   }
 
+  function keepDelivery(goods) {
+    const toggle = el('recalculate');
+    if (!toggle) return false;
+    // В поле виден населённый пункт, но заказ хранит также область и округ.
+    const address = addressFields?.read();
+    const same = goods === +edit.dataset.total && ['city', 'street'].every(key => {
+      const input = field(key);
+      return (address?.[key] ?? input.value.trim()) === input.defaultValue.trim();
+    });
+    const keep = same && !toggle.checked;
+    show('preserve', same);
+    show('reason', !same);
+    show('schedule', !keep);
+    el('terms').textContent = keep ? 'Сохраняем доставку' : 'Прежние условия доставки';
+    return keep;
+  }
   function totals() {
     const pickup = field('method').value === 'pickup';
     show('pickup', pickup);
     show('courier', !pickup);
     let count = 0, cents = 0, blocked = false;
     for (const { p, qty } of cart.values()) {
-      if (!p || !Number.isInteger(qty) || qty < 1 || qty > maxQty) {
+      if (!p || !Number.isInteger(qty) || qty < 1 || qty > quantityLimit(p)) {
         blocked = true;
         continue;
       }
@@ -291,28 +321,35 @@
       cents += Math.round(+p.price * 100) * qty;
     }
     const priceChanged = [...cart.values()].some(line => line.previousPrice != null);
-    show('blocked', blocked || priceChanged);
-    el('blocked').textContent = priceChanged ? 'Согласуйте новую цену в разделе «Товары».'
-      : blocked ? 'В сумму вошли только доступные позиции. Уберите недоступные товары и проверьте количество.' : '';
     const goods = cents / 100;
-    const calc = calculator && calculator.sync(!pickup, blocked ? 0 : goods);
-    const routed = dynamic && !pickup;
-    const fee = routed ? calc?.price ?? null : pickup || (free !== '' && goods >= +free) ? 0 : delivery === '' ? null : +delivery;
-    submit.disabled = form.inert || (!retryBody && (blocked || priceChanged || (routed && !calc?.ready)));
+    const maxPct = Math.max(0, Math.min(100, Number(edit?.dataset.maxPct || 100)));
+    const limit = Math.floor(cents * Math.round(maxPct * 100) / 1000000);
+    const pointsConflict = points > 0 && (goods < points || (goods < +edit.dataset.total && points > limit));
+    show('blocked', blocked || priceChanged || pointsConflict);
+    el('blocked').textContent = priceChanged ? 'Согласуйте новую цену в разделе «Товары».'
+      : blocked ? 'В сумму вошли только доступные позиции. Уберите недоступные товары и проверьте количество.'
+      : pointsConflict ? 'При такой сумме списано больше баллов, чем разрешено. Проверьте состав заказа или обратитесь к администратору.' : '';
+    const keep = !pickup && keepDelivery(goods);
+    const routed = dynamic && !pickup && !keep;
+    const calc = calculator && calculator.sync(routed, blocked ? 0 : goods);
+    const fee = keep ? (edit.dataset.fee === '' ? null : +edit.dataset.fee)
+      : routed ? calc?.price ?? null : pickup || (free !== '' && goods >= +free) ? 0 : delivery === '' ? null : +delivery;
+    submit.disabled = form.inert || (!retryBody && (blocked || priceChanged || pointsConflict || (routed && !calc?.ready)));
     el('buyer').textContent = field('subject').value === 'new' ? field('name').value || 'Новый клиент'
-      : field('buyer_name').value || el('selected').querySelector('b')?.textContent || 'Покупатель не выбран';
+      : (edit ? field('name') : field('buyer_name'))?.value || el('selected').querySelector('b')?.textContent || 'Покупатель не выбран';
     el('count').textContent = 'Товары · ' + count + ' шт.';
     el('cost').textContent = money(goods);
     el('method').textContent = pickup ? 'Самовывоз' : 'Доставка';
     el('fee').textContent = routed ? calc?.caption || 'Обновите страницу' : fee == null ? 'Уточнить' : fee ? money(fee) : 'Бесплатно';
-    el('caption').textContent = blocked ? 'Промежуточно' : fee == null ? 'Без доставки' : 'Итого';
-    el('amount').textContent = money((cents + Math.round((fee || 0) * 100)) / 100);
-    return fee;
+    el('caption').textContent = blocked ? 'Промежуточно' : fee == null ? 'Без доставки' : edit ? 'К оплате' : 'Итого';
+    el('amount').textContent = pointsConflict ? '—' : money((cents - points * 100 + Math.round((fee || 0) * 100)) / 100);
+    return { fee, keep };
   }
   form.addEventListener('input', e => {
     error('');
     if (e.target.name === 'who') show('other', field('who').checked);
-    if (['method', 'name', 'buyer_name'].includes(e.target.name)) totals();
+    if (['method', 'name', 'buyer_name'].includes(e.target.name) || e.target === el('recalculate') ||
+        (!dynamic && edit && ['city', 'street'].includes(e.target.name))) totals();
   });
   if (dynamic) form.addEventListener('change', e => {
     if (e.target.name === 'method') totals();
@@ -321,7 +358,7 @@
     if (e.key === 'Enter' && e.target.tagName === 'INPUT') e.preventDefault();
   });
   function payload() {
-    const fee = totals();
+    const { fee, keep } = totals();
     if (submit.disabled) return;
     const body = new URLSearchParams(new FormData(form));
     if (body.has('buyer_name')) {
@@ -329,7 +366,8 @@
       body.delete('buyer_name');
     }
     body.set('expected_delivery', fee == null ? '' : String(fee));
-    body.set('who', field('who').checked ? 'other' : 'me');
+    if (keep) body.set('keep_delivery', '1');
+    if (field('who')) body.set('who', field('who').checked ? 'other' : 'me');
     body.set('lines', JSON.stringify([...cart.values()].map(({ p, qty }) => ({ id: p.id, qty, price: +p.price, sku: p.sku }))));
     return body;
   }
@@ -357,9 +395,10 @@
     const timeout = setTimeout(() => controller.abort(), 30000);
     submit.disabled = true;
     form.inert = true;
-    submit.textContent = 'Создаём заказ…';
+    submit.textContent = edit ? 'Сохраняем изменения…' : 'Создаём заказ…';
     try {
-      const { url } = await request('/new', { method: 'POST', body, signal: controller.signal });
+      const path = edit ? form.getAttribute('action').slice(base.length) + location.search : '/new';
+      const { url } = await request(path, { method: 'POST', body, signal: controller.signal });
       if (!url || new URL(url, location.href).origin !== location.origin) throw Error('Не удалось открыть заказ. Проверьте список заказов.');
       location.replace(url);
     } catch (err) {
@@ -369,21 +408,19 @@
       retryBody = err.status === 400 || err.status === 409 ? null : body;
       form.querySelector('.df-main').inert = !!retryBody;
       show('verify', !!retryBody);
-      submit.textContent = retryBody ? 'Повторить отправку' : 'Создать заказ';
+      submit.textContent = retryBody ? 'Повторить отправку' : submitText;
       if (err.productChange && cart.has(err.productChange.id)) return reviewProduct(err.productChange);
       if (!retryBody && calculator && /доставк|рейс/i.test(err.message)) calculator.reload();
       totals();
-      error(retryBody ? 'Ответ не получен. Проверьте список заказов. Если заказа нет, повторите отправку из этой формы.' : err.message);
+      error(!retryBody ? err.message : edit ? 'Ответ не получен. Откройте заказ в новой вкладке и проверьте, сохранились ли изменения.'
+        : 'Ответ не получен. Проверьте список заказов. Если заказа нет, повторите отправку из этой формы.');
       el('error').focus();
     } finally { clearTimeout(timeout); }
   });
-  selectClient(JSON.parse(client));
-  if (repeat) {
-    for (const line of JSON.parse(repeat.dataset.lines)) {
-      // Несопоставленные строки не имеют идентификатора товара и удаляются по отдельности.
-      cart.set(line.p?.id ?? Symbol(), line);
-    }
+  for (const line of initialLines) {
+    // Несопоставленные строки не имеют идентификатора товара и удаляются по отдельности.
+    cart.set(line.p?.id ?? Symbol(), line);
   }
-  submit.disabled = false;
+  selectClient(JSON.parse(client));
   renderCart();
 })();

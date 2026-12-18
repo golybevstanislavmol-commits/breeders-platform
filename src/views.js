@@ -68,7 +68,9 @@ function manifest() {
 // Нижняя панель на телефоне: четыре главных раздела + «Ещё» с остальными.
 const TABS = [['/app', 'Главная', 'home'], ['/app/shop', 'Магазин', 'bag'], ['/app/site', 'Питомник', 'paw'], ['/app/cart', 'Корзина', 'cart']];
 const MORE = [['/app/orders', 'Мои заказы'], ['/app/litters', 'Помёты и наборы'], ['/app/reviews', 'Отзывы'], ['/app/invite', 'Пригласить коллегу'], ['/app/points', 'Баллы'], ['/app/profile', 'Профиль']];
-const navOn = (href, path) => path === href || (href === '/app/shop' && path.startsWith('/app/product')) || (href === '/app/site' && path.startsWith('/app/site'));
+const navOn = (href, path) => path === href || (href === '/app/shop' && path.startsWith('/app/product')) || (href === '/app/site' && path.startsWith('/app/site'))
+  || (href === '/manager/orders' && /^\/manager\/orders\/\d+$/.test(path))
+  || (href === '/manager' && /^\/manager\/[uc]\d+$/.test(path));
 
 const STAFF_TABS = [['/manager/orders','Заказы','list'],['/manager/orders/new','Создать','bag'],['/manager','Клиенты','paw'],['/app','Кабинет','home']];
 function tabbar(user, path) {
@@ -81,7 +83,7 @@ function tabbar(user, path) {
       <div class="tb-sheet">
         <div class="tb-who"><span class="avatar">${initials(user.name)}</span><div><b>${user.name}</b><span class="muted">${user.phone}</span></div></div>
         ${MORE.map(([href, label]) => html`<a href="${href}" class="${path === href ? 'on' : ''}">${label}</a>`)}
-        ${user.role==='manager'&&!user.is_admin?html`<a href="/manager/orders" class="admin-link">Заказы магазина</a><a href="/manager" class="admin-link">Мои заводчики</a>`:''}
+        ${user.role==='manager'&&!user.is_admin?html`<a href="/manager/orders" class="admin-link">Заказы магазина</a><a href="/manager" class="admin-link">Мои клиенты</a><a href="/manager?view=tasks" class="admin-link">Задачи</a>`:''}
         ${user.is_admin ? html`<a href="/admin" class="admin-link ${path.startsWith('/admin') ? 'on' : ''}">Админка</a>` : ''}
         <button type="button" class="tb-install" hidden>Установить приложение</button>
         <p class="tb-ios" hidden>В Safari нажмите «Поделиться» внизу экрана, затем «На экран „Домой“» и «Добавить» — иконка клуба появится рядом с другими приложениями.</p>
@@ -95,17 +97,18 @@ function tabbar(user, path) {
 const NAV = [['/app', 'Кабинет'], ['/app/shop', 'Магазин'], ['/app/orders', 'Заказы'], ['/app/litters', 'Помёты'], ['/app/reviews', 'Отзывы'], ['/app/invite', 'Пригласить'], ['/app/points', 'Баллы'], ['/app/site', 'Мой питомник']];
 
 function layout({ title, user, flash, body, wide, path = '', bare, tg }) {
+  const staffPage = path.startsWith('/manager');
   const brand = html`<a href="${user ? '/app' : '/'}" class="brand"><img src="/brand/logo.svg" alt="КОТМАТРОС" class="logo-i" width="150" height="44"><span class="brand-sub">Клуб заводчиков</span></a>`;
   const header = user ? html`
   <header class="app-top"><div class="wrap app-top-in">
-    ${brand}
+    ${staffPage ? html`<a href="/manager/orders" class="brand"><b>Кабинет менеджера</b></a>` : brand}
     <nav class="app-nav">
       ${(path.startsWith('/manager')?STAFF_TABS:NAV).map(([href, label]) => html`<a href="${href}" class="${navOn(href, path) ? 'on' : ''}">${label}${href === '/app/site' && user.new_inquiries ? html` <span class="cnt">${user.new_inquiries}</span>` : ''}</a>`)}
-      ${user.role==='manager'&&!user.is_admin&&!path.startsWith('/manager')?html`<a href="/manager" class="admin-link">Менеджер</a>`:''}
+      ${user.role==='manager'&&!user.is_admin&&!staffPage?html`<a href="/manager/orders" class="admin-link">Менеджер</a>`:''}
         ${user.is_admin ? html`<a href="/admin" class="admin-link ${path.startsWith('/admin') ? 'on' : ''}">Админка</a>` : ''}
     </nav>
     <div class="who">
-      <a href="/app/cart" class="cart-btn ${path === '/app/cart' ? 'on' : ''}" aria-label="Корзина">${ICON.cart}<span id="cartCount" class="cnt js-cart ${user.cart_count ? '' : 'hide'}">${user.cart_count || 0}</span></a>
+      ${!staffPage && html`<a href="/app/cart" class="cart-btn ${path === '/app/cart' ? 'on' : ''}" aria-label="Корзина">${ICON.cart}<span id="cartCount" class="cnt js-cart ${user.cart_count ? '' : 'hide'}">${user.cart_count || 0}</span></a>`}
       <a href="/app/profile" class="who-link ${path === '/app/profile' ? 'on' : ''}" title="Профиль"><span class="avatar">${initials(user.name)}</span><span class="who-name">${user.name}</span></a>
       <form method="post" action="/logout" class="inline"><button class="link">Выйти</button></form></div>
   </div></header>` : html`
@@ -116,7 +119,7 @@ function layout({ title, user, flash, body, wide, path = '', bare, tg }) {
   return html`<!DOCTYPE html>
 <html lang="ru"${tg ? raw(' class="tg"') : ''}><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>${title ? title + ' — ' : ''}${BRAND}</title>
+<title>${title ? title + ' — ' : ''}${staffPage ? 'Кабинет менеджера' : BRAND}</title>
 ${PWA_HEAD}
 ${FONTS}
 ${tg ? raw('<script src="https://telegram.org/js/telegram-web-app.js"></script>') : ''}
@@ -128,11 +131,11 @@ ${bare ? html`${flash ? html`<div class="wrap"><div class="flash ${flash.type}">
 ${flash ? html`<div class="flash ${flash.type}">${flash.text}</div>` : ''}
 ${body}
 </main>`}
-<footer class="wrap foot">
+${!staffPage && html`<footer class="wrap foot">
   <div class="foot-brand"><img src="/brand/logo.svg" alt="КОТМАТРОС" class="logo-i" width="120" height="35"><span class="lbl small">Клуб заводчиков</span></div>
   <div class="foot-links"><a href="/rules">Правила программы</a></div>
   <p class="foot-note">${META_NOTE}</p>
-</footer>
+</footer>`}
 ${user ? tabbar(user, path) : ''}
 ${user ? html`<script src="/shop.js?v=35" defer></script>` : ''}
 <script src="/pwa.js?v=4" defer></script>

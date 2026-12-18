@@ -99,6 +99,7 @@ function onec(counts, report, sample) {
 }
 
 function orderControls(o, token) {
+  if (o.cancel_request_id) return html`<p><a href="/admin/desk/${o.id}">Проверить запрос на отмену →</a></p>`;
   const next = require('./orderFlow').nextStatuses(o);
   if (!next.length) return o.manager_note ? html`<br><span class="muted">${o.manager_note}</span>` : '';
   const unknownFee = o.details?.method === 'courier' && o.details.delivery_price == null;
@@ -112,13 +113,15 @@ function orderControls(o, token) {
     <button class="btn small">Сохранить</button>
   </form>
   ${unknownFee && next.includes('shipped') && html`<a href="/admin/desk/${o.id}">Согласовать доставку до отгрузки →</a>`}
-  ${next.includes('cancelled') && html`<details><summary>Отменить заказ</summary>
+  ${next.includes('cancelled') && (require('./orderFlow').reviewPayment(o)
+    ? html`<a href="/admin/desk/${o.id}">Проверить оплату и отменить →</a>`
+    : html`<details><summary>Отменить заказ</summary>
     <form method="post" action="/admin/orders/${o.id}" class="mini">
       ${fields}<input type="hidden" name="status" value="cancelled">
       <label>Причина для сотрудников<input name="note" maxlength="1000" required></label>
       <button class="btn small">Отменить заказ № ${o.id}</button>
     </form>
-  </details>`}`;
+  </details>`)}`;
 }
 
 function orders({ list, counts, status, token }) {
@@ -179,22 +182,81 @@ function litters({ list, counts, status }) {
   </table></div>${list.length ? '' : html`<p class="muted">Нет помётов.</p>`}`;
 }
 
-function users({ list, counts, q }) {
-  return html`${tabs('users', counts)}<h1>Пользователи</h1>
-  <form class="mini" method="get"><input name="q" value="${q || ''}" placeholder="Имя, телефон, питомник, город"><button class="btn small">Найти</button></form>
-  <div class="scroll"><table class="t"><tr><th>Имя</th><th>Телефон</th><th>Город</th><th>Питомник / породы</th><th>Источник</th><th>Баланс</th><th>Заказов</th><th>Дата</th></tr>
-  ${list.map(u => html`<tr><td><a href="/admin/users/${u.id}">${u.name}</a>${u.desk_guest ? ' (без кабинета)' : u.is_admin ? ' (админ)' : u.role==='manager'?' (менеджер)':''}</td><td>${u.phone}</td><td>${u.city || ''}</td>
-    <td>${u.kennel || ''}<br><span class="muted">${u.breeds || ''}</span></td><td>${u.source || ''}${u.referrer ? html`<br><span class="muted">от ${u.referrer}</span>` : ''}</td>
-    <td>${pts(u.balance)}</td><td>${u.orders}</td><td>${date(u.created_at)}</td></tr>`)}
-  </table></div>`;
+const userStyles = html`<link rel="stylesheet" href="/adminUsers.css?v=1">`;
+const userRoles = { breeder: 'Заводчик', manager: 'Менеджер', admin: 'Администратор', guest: 'Без кабинета' };
+const userRole = u => u.is_admin ? 'admin' : u.desk_guest ? 'guest' : u.role;
+const userSource = u => u.source === 'admin' ? 'Админка' : u.source === 'manager' ? 'Менеджер' : u.source;
+function users({ list, counts, q, role = '', page = 1, more }) {
+  const href = (r, n = 1) => '/admin/users?' + new URLSearchParams({
+    ...(q && {q}), ...(r && { role: r }), ...(n > 1 && { page: n })
+  });
+  return html`${tabs('users', counts)}${userStyles}
+  <div class="page-head"><h1 class="h1">Пользователи</h1>
+    <a class="btn" href="/admin/users/new">＋ Создать пользователя</a></div>
+  <form class="au-search" method="get" action="/admin/users">
+    <input type="search" name="q" value="${q}" maxlength="100" aria-label="Поиск пользователей" placeholder="Имя, телефон, питомник, город">
+    ${role && html`<input type="hidden" name="role" value="${role}">`}
+    <button class="btn">Найти</button>${(q || role) && html`<a href="/admin/users">Сбросить</a>`}
+  </form>
+  <nav class="filters au-roles" aria-label="Роль">
+    ${Object.entries({'':'Все', manager:'Менеджеры', breeder:'Заводчики', admin:'Администраторы', guest:'Без кабинета'}).map(([v,label]) =>
+      html`<a class="${role===v?'on':''}" aria-current="${role===v?'page':'false'}" href="${href(v)}">${label}</a>`)}
+  </nav>
+  ${list.length ? html`<table class="t au-list"><thead><tr><th>Пользователь</th><th>Роль</th><th>Город и питомник</th><th>Клуб</th><th>Регистрация</th></tr></thead>
+  <tbody>${list.map(u => html`<tr>
+    <td><a href="/admin/users/${u.id}"><b>${u.name}</b></a><br>${u.desk_guest ? '+' : ''}${u.phone}</td>
+    <td>${userRoles[userRole(u)] || 'Другая роль'}
+      ${['breeder','manager'].includes(userRole(u)) && html`<a class="au-access" href="/admin/users/${u.id}?access=1#access" aria-label="Изменить роль · ${u.name}">Изменить роль</a>`}</td>
+    <td>${[u.city,u.kennel].filter(Boolean).join(' · ') || '—'}${u.breeds && html`<br><span class="muted">${u.breeds}</span>`}</td>
+    <td>Баллы · ${pts(u.balance)}<br>Заказы · ${u.orders}</td>
+    <td>${date(u.created_at)}<br><span class="muted">${userSource(u) || ''}${u.referrer ? html` · от ${u.referrer}` : ''}</span></td>
+  </tr>`)}</tbody></table>` : html`<section class="panel">Пользователи не найдены. <a href="/admin/users">Сбросить фильтры</a></section>`}
+  ${(more || page > 1) && html`<nav class="au-roles" aria-label="Страницы">
+    ${page > 1 && html`<a href="${href(role, page-1)}">← Назад</a>`} Страница ${page}
+    ${more && html`<a href="${href(role, page+1)}">Дальше →</a>`}</nav>`}`;
+}
+
+function newUser({ counts, token, values = {}, error, field, existing }) {
+  const focus = name => field === name ? raw('aria-invalid="true" aria-describedby="au-error" autofocus') : '';
+  return html`${tabs('users', counts)}${userStyles}
+    <p><a href="/admin/users">← Пользователи</a></p>
+    <h1>Новый пользователь</h1>
+    <form class="form panel au-create" method="post" autocomplete="off" action="/admin/users/new">
+      <input type="hidden" name="token" value="${token}">
+      ${error && html`<div id="au-error" role="alert" class="flash error">${error}
+        ${existing && html`<a href="/admin/users/${existing.id}">Открыть карточку</a>`}</div>`}
+      <label>Имя и фамилия<input name="name" required maxlength="100" value="${values.name}" ${focus('name')}></label>
+      <label>Телефон для входа<input type="tel" name="phone" required maxlength="30" value="${values.phone}" placeholder="+7 900 000-00-00" ${focus('phone')}></label>
+      <fieldset><legend>Роль</legend>
+        <label class="check"><input type="radio" name="role" value="breeder" ${values.role !== 'manager' && 'checked'}>
+          <span><b>Заводчик</b>Личный кабинет, свой питомник и покупки</span></label>
+        <label class="check"><input type="radio" name="role" value="manager" ${values.role === 'manager' && 'checked'}>
+          <span><b>Менеджер</b>Личный кабинет и работа с закреплёнными клиентами, их заказами и задачами</span></label>
+      </fieldset>
+      <div class="grid2">
+        <label>Пароль<input type="password" name="password" minlength="8" maxlength="72" autocomplete="new-password" required ${focus('password')}></label>
+        <label>Повторите пароль<input type="password" name="password2" minlength="8" maxlength="72" autocomplete="new-password" required></label>
+      </div>
+      <div class="muted small">Минимум 8 символов. Передайте пароль лично и попросите сменить его в профиле. СМС не отправляется. Номер владелец подтвердит в кабинете.</div>
+      <label class="check"><input type="checkbox" name="confirm" value="yes" required ${focus('confirm')}>
+        Владелец номера проверен и согласен на создание кабинета с выбранной ролью</label>
+      <div class="btn-row"><button class="btn">Создать пользователя</button><a class="btn ghost" href="/admin/users">Отмена</a></div>
+    </form>`;
 }
 
 function user({ u, staffPanel, balance, history, counts, sites = [], loy }) {
   const soc = [['Telegram', u.social_tg], ['VK', u.social_vk], ['Instagram*', u.social_inst], ['Другое', u.social_other]].filter(s => s[1]);
-  return html`${tabs('users', counts)}<h1>${u.name}</h1>${staffPanel}
+  return html`${tabs('users', counts)}${userStyles}<div class="au-card">
+  <p><a href="/admin/users">← Пользователи</a></p>
+  <h1>${u.name}</h1>
+  ${u.is_admin ? html`<p>Администратор · права защищены</p>`
+    : u.desk_guest ? html`<p>Клиент без кабинета · назначение роли недоступно</p>` : ''}
+  ${staffPanel}
+  ${userRole(u)==='manager' && html`<p>Чтобы закрепить клиента за менеджером, откройте
+    <a href="/admin/users?role=breeder">карточку клиента</a> или <a href="/admin/desk">заказ</a> и выберите «Ответственный».</p>`}
   <div class="grid2"><div>
     <p>${u.phone}${u.email ? html` · <a href="mailto:${u.email}">${u.email}</a>` : ''} · ${u.city || 'город не указан'}<br>Питомник: ${u.kennel || '—'} · Породы: ${u.breeds || '—'}<br>
-    Подписчиков: ${u.followers || '—'} · Источник: ${u.source || '—'} · С ${date(u.created_at)}</p>
+    Подписчиков: ${u.followers || '—'} · Источник: ${userSource(u) || '—'} · С ${date(u.created_at)}</p>
     ${soc.length ? html`<p>${soc.map(([n, l]) => html`${n}: ${l}<br>`)}</p>` : ''}
     <p>Реферальный код: ${u.referral_code}</p>
     ${sites.map(site => html`<div class="panel"><b>Питомник:</b> ${site.title} <span class="muted">(${site.slug}${site.published ? ', опубликован' : ', черновик'})</span>
@@ -220,7 +282,7 @@ function user({ u, staffPanel, balance, history, counts, sites = [], loy }) {
   <div class="scroll"><table class="t"><tr><th>Дата</th><th>Операция</th><th>Баллы</th></tr>
   ${history.map(h => html`<tr><td>${dateTime(h.created_at)}</td><td>${REASON_LABELS[h.reason] || h.reason}${h.comment ? html` — ${h.comment}` : ''}${h.admin ? html` <span class="muted">(${h.admin})</span>` : ''}</td>
     <td class="${h.amount > 0 ? 'plus' : 'minus'}">${h.amount > 0 ? '+' : ''}${pts(h.amount)}</td></tr>`)}
-  </table></div>`;
+  </table></div></div>`;
 }
 
 function feedPanel(feed) {
@@ -498,4 +560,4 @@ function offers(counts,report,query) {
   </section>`;
 }
 
-module.exports = { tabs, offers, klatzTable, klatz, onec, orders, reviews, litters, users, user, products, exportPage, loyalty, variants, filters, searchAdmin };
+module.exports = { tabs, offers, klatzTable, klatz, onec, orders, reviews, litters, users, user, newUser, products, exportPage, loyalty, variants, filters, searchAdmin };

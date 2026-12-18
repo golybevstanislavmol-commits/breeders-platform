@@ -178,7 +178,7 @@ async function order(pool,id){
 }
 function register({app,pool,admin,wrap,render,flash}){
   app.use(base,admin,(req,res,next)=>{
-    res.set('Referrer-Policy','no-referrer');
+    res.set('Referrer-Policy','same-origin');
     res.set('X-Frame-Options','DENY');
     req.session.archiveToken ||=crypto.randomBytes(24).toString('hex');
     next();

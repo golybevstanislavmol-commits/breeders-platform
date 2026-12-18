@@ -57,7 +57,9 @@ test('Рабочее место менеджера на изолированно
     VALUES ('KLATZ!', 'Корм с индейкой', '987654321', '1,5 кг', 512.29, 3, '{"Варшавка":3}')
     RETURNING id,sku,price,stock`);
   const admin = await login(adminPhone, '/admin'), customer = await login(buyer.phone, '/app');
-  const a = await login(first.phone, '/manager'), b = await login(second.phone, '/manager');
+  await db.query(`INSERT INTO settings(key,value) VALUES ('checkout','{"payments":["cash","card","online","invoice"]}')
+    ON CONFLICT (key) DO UPDATE SET value=excluded.value`);
+  const a = await login(first.phone, '/manager/orders'), b = await login(second.phone, '/manager/orders');
   const token = await tokenOf(a, desk), tokenB = await tokenOf(b, desk), adminToken = await tokenOf(admin, adminDesk);
   const clients = async (request, root, token, q) => json(await request(root + '/clients', { token, q })).items;
   const revision = (await a(desk + '/new')).text.match(/name="revision" value="([^"]+)"/)[1];
@@ -72,7 +74,7 @@ test('Рабочее место менеджера на изолированно
   async function queue(request, query) {
     const page = await request(desk + '?' + new URLSearchParams({ view: 'all', ...query }));
     assert.equal(page.status, 200);
-    return [...page.text.matchAll(/href="\/manager\/orders\/(\d+)"/g)].map(m => Number(m[1]));
+    return [...page.text.matchAll(/href="\/manager\/orders\/(\d+)(?:\?[^"]*)?"/g)].map(m => Number(m[1]));
   }
 
   await t.test('Доступ, поиск закреплённых клиентов, архив и остатки товара', async () => {
@@ -173,7 +175,7 @@ test('Рабочее место менеджера на изолированно
     assert.equal((await order(o.id)).status, 'cancelled');
   });
 
-  await t.test('Передача клиента закрывает старую форму и передаёт заказ сайта с возвратом баллов', async () => {
+  await t.test('Передача клиента закрывает старую форму. Только администратор разрешает возврат баллов', async () => {
     await db.query("INSERT INTO points(user_id,reason,amount) VALUES ($1,'manual',500)", [buyer.id]);
     await customer('/app/cart', { product_id: product.id, qty: 1 });
     const checkout = await customer('/app/order', { ...delivery, checkout_key: (await customer('/app/checkout')).text.match(/name="checkout_key" value="([^"]+)"/)[1], use_points: 1, points: 100 });
@@ -194,11 +196,87 @@ test('Рабочее место менеджера на изолированно
     assert.deepEqual(await queue(a, { q: buyer.phone }), []);
     const update = (from, status) => b(url + '/status', { token: tokenB, from, status, note: 'Позвонили' });
     assert.equal((await update('new', 'confirmed')).status, 303);
-    assert.equal((await update('confirmed', 'cancelled')).status, 303);
     denied(await update('confirmed', 'cancelled'));
+    assert.equal((await update('confirmed', 'request_cancel')).status,303);
+    const current = await order(id);
+    assert.equal(current.status,'confirmed');
+    assert.ok(current.cancel_request_id);
+    assert.equal((await db.query("SELECT FROM points WHERE user_id=$1 AND reason='refund'", [buyer.id])).rowCount,0);
+    const action = { token:adminToken, from:'confirmed', request_id:current.cancel_request_id, status:'cancelled',
+      reviewed:'yes', note:'Возврат баллов согласован' };
+    denied(await b(url+'/status',{...action,token:tokenB}));
+    assert.equal((await admin(adminDesk+'/'+id+'/status',action)).status,303);
+    denied(await admin(adminDesk+'/'+id+'/status',action));
     assert.equal((await order(id)).status, 'cancelled');
     assert.deepEqual((await db.query("SELECT amount FROM points WHERE user_id=$1 AND reason='refund'", [buyer.id])).rows,
       [{ amount: 100 }]);
+  });
+
+  await t.test('Очередь по времени, бесплатная доставка, конфликт правок и ошибки обмена', async () => {
+    const client = await user('+79000000028','Покупатель Дарья');
+    const key='u'+client.id;
+    await assign(key,first);
+    const add = async () => Number(json(await create({subject:key})).url.split('/').pop());
+    const id = await add(), latest = await add();
+    const rows = view => queue(a,{view,subject:key});
+    assert.deepEqual(await rows('new'),[id,latest]);
+    assert.deepEqual(await rows('delivery'),[id,latest]);
+    const {id:event} = await one('SELECT id FROM order_events WHERE order_id=$1 ORDER BY id DESC LIMIT 1',[id]);
+    assert.equal((await status(id,'new','new',{fee:'0',last_event:event})).status,303);
+    assert.equal((await status(id,'new','confirmed',{last_event:event})).status,409);
+    assert.equal((await order(id)).details.delivery_price,0);
+    assert.deepEqual(await rows('delivery'),[latest]);
+    await db.query("INSERT INTO ut_orders(order_id,state,job) VALUES ($1,'error','{}')",[latest]);
+    assert.deepEqual(await rows('error'),[latest]);
+    assert.deepEqual(await queue(b,{view:'error',q:client.phone}),[]);
+    assert.deepEqual(await rows('delivery'),[]);
+  });
+
+  await t.test('Отмена по ссылке или счёту требует проверки, решение связано с конкретным запросом',async()=>{
+    const client = await user('+79000000029','Покупатель Ольга');
+    const key='u'+client.id;
+    await assign(key,first);
+    for (const payment of ['online','invoice']) {
+      const {url}=json(await create({subject:key,payment}));
+      const id=Number(url.split('/').pop());
+      const ask=()=>status(id,'new','request_cancel');
+      const decision=(request_id,status,reviewed='')=>admin(adminDesk+'/'+id+'/status',
+        {token:adminToken,from:'new',status,request_id,reviewed,note:'Решение проверено'});
+      denied(await status(id,'new','cancelled',{reviewed:'yes'}));
+      denied(await status(id,'new','request_cancel',{note:''}));
+      assert.equal((await ask()).status,303);
+      const firstRequest=(await order(id)).cancel_request_id;
+      assert.ok(firstRequest);
+      assert.deepEqual(await queue(a,{subject:key,view:'review'}),[id]);
+      denied(await ask());
+      denied(await status(id,'new','reject_cancel',{request_id:firstRequest}));
+      denied(await admin('/admin/orders/'+id,{token:adminToken,from:'new',status:'confirmed'}));
+      denied(await decision(firstRequest,'cancelled'));
+      assert.equal((await decision(firstRequest,'reject_cancel')).status,303);
+      assert.equal((await order(id)).cancel_request_id,null);
+      assert.equal((await ask()).status,303);
+      denied(await decision(firstRequest,'cancelled','yes'));
+      const current=await order(id);
+      assert.equal(current.status,'new');
+      assert.equal((await decision(current.cancel_request_id,'cancelled','yes')).status,303);
+      assert.equal((await order(id)).status,'cancelled');
+      assert.deepEqual(await queue(a,{subject:key,view:'review'}),[]);
+    }
+  });
+
+  await t.test('Нельзя назначить менеджеру заказ другого сотрудника',async()=>{
+    const client=await user('+79000000030','Участник команды');
+    const {id}=await one("INSERT INTO orders(user_id,items,total,address,status) VALUES($1,'[]',0,'','new') RETURNING id",[client.id]);
+    const free=()=>admin(adminDesk+'?view=free&q='+id);
+    const link=new RegExp('id="order-'+id+'"');
+    assert.match((await free()).text,link);
+    await db.query("UPDATE users SET role='manager' WHERE id=$1",[client.id]);
+    assert.doesNotMatch((await free()).text,link);
+    const page=await admin(adminDesk+'/'+id);
+    assert.match(page.text,/Только администратор/);
+    assert.doesNotMatch(page.text,/staff\/assign|Повторить и изменить/);
+    denied(await admin('/admin/staff/assign',{token:adminToken,subject:'u'+client.id,manager:first.id,
+      result:'assigned',last:0,due:'',note:''}));
   });
 
   await t.test('Архивный контакт, повторный заказ, история, фильтры очереди и отзыв доступа', async () => {
@@ -280,7 +358,9 @@ test('Рабочее место менеджера на изолированно
     const update = (from, status) => admin(url + '/status', { token: adminToken, from, status, note: 'Договорились' });
     assert.equal(url, adminDesk + '/' + id);
     const stockInfo = (await admin(url)).text;
-    assert.match(stockInfo,/Москва 0 · Краснодар 0 · Санкт-Петербург 0/);
+    assert.doesNotMatch(stockInfo,/#ds-stock/);
+    const goods = stockInfo.split('id="ds-goods"')[1].split('id="ds-history"')[0];
+    for (const city of ['Москва','Краснодар','Санкт-Петербург']) assert.ok(goods.includes(city+' <b>0 шт.</b>'));
     assert.match(stockInfo,/Остатки справочные/);
     assert.equal((await update('new', 'confirmed')).status, 303);
     await db.query("INSERT INTO ut_orders(order_id,state,job) VALUES ($1,'working','{}')", [id]);
@@ -311,12 +391,19 @@ test('Рабочее место менеджера на изолированно
     assert.match(page.text, /Клиент сайта/);
     assert.match(page.text, /357[.,]55/);
     denied(await b(path));
-    const lines = price => JSON.stringify([{ id: p.id, qty: 2, price }]);
-    const repeat = { subject: key, repeat_id: String(id), lines: lines(357.55) };
+    const lines = (price, sku = p.sku) => JSON.stringify([{ id: p.id, qty: 2, price, sku }]);
+    const repeat = { key: randomUUID(), subject: key, repeat_id: String(id), lines: lines(357.55) };
     denied(await b(desk + '/new', form({ ...repeat, token: tokenB })));
     denied(await create({ ...repeat, subject: 'u' + substitute.id }));
-    denied(await create({ ...repeat, lines: lines(p.price) }));
+    const priceChange = await create({ ...repeat, lines: lines(p.price) });
+    assert.equal(priceChange.status, 409);
+    assert.deepEqual(JSON.parse(priceChange.text).productChange, { id: p.id, price: 357.55 });
+    const replaced = await create({ ...repeat, lines: lines(357.55, 'старый артикул') });
+    assert.equal(replaced.status, 409);
+    assert.deepEqual(JSON.parse(replaced.text).productChange, { id: p.id, price: null });
+    assert.equal((await db.query('SELECT id FROM orders WHERE checkout_key=$1', [repeat.key])).rowCount, 0);
     const { url } = json(await create(repeat));
+    assert.equal(json(await create(repeat)).url, url);
     const copy = await order(Number(url.split('/').pop()));
     assert.notEqual(copy.id, id);
     assert.equal(copy.user_id, u.id);

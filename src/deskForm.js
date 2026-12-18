@@ -1,6 +1,10 @@
 const { html, rub } = require('./html');
 const { ADDR_FIELDS, METHODS, PAYMENTS, deliveryAssets, deliveryPanel } = require('./checkout');
 const warehouseLabel = require('./warehouseLabel');
+const stores = require('./cities').stores.map(id => [id, warehouseLabel(id)]);
+
+// Номер нужен для оформления на сервере, но при запрете контакта в браузер не передаётся.
+const clientForForm = client => client?.stopped ? { ...client, phone: undefined } : client;
 
 function contacts(prefix = '') {
   return html`<div class="df-pair">
@@ -16,10 +20,11 @@ function form({ base, token, key, cfg, days, client, repeat = null }) {
   const address = previous.method === 'courier' ? previous.addr || {} : {};
   const pointChanged = previous.method === 'pickup' && !cfg.pickup_points.includes(previous.point);
   const dynamic = cfg.courier && cfg.delivery?.enabled;
-  return html`<link rel="stylesheet" href="/deskForm.css?v=2">
+  return html`<link rel="stylesheet" href="/deskForm.css?v=3">
   ${cfg.courier ? deliveryAssets(dynamic) : ''}
   <form class="df" method="post" action="${base}/new" autocomplete="off" data-base="${base}"
-    data-delivery="${dynamic ? '' : cfg.courier_price}" data-free="${dynamic ? '' : cfg.free_from}" data-client="${JSON.stringify(client || null)}">
+    data-delivery="${dynamic ? '' : cfg.courier_price}" data-free="${dynamic ? '' : cfg.free_from}"
+    data-client="${JSON.stringify(clientForForm(client) || null)}" data-stores="${JSON.stringify(stores)}">
     <input type="hidden" name="token" value="${token}">
     <input type="hidden" name="key" value="${key}">
     <input type="hidden" name="revision" value="${require('./services/checkoutConfig').checkoutRevision(cfg,'desk')}">
@@ -29,7 +34,7 @@ function form({ base, token, key, cfg, days, client, repeat = null }) {
     <div class="df-main">
       ${repeat && html`<div class="df-repeat">
         <b>Повтор заказа <a href="${repeat.href || base + '/' + repeat.id}" target="_blank" rel="noopener">${repeat.label || '№ ' + repeat.id}</a></b>
-        <span>Сумма по текущим ценам. Проверьте товары, доставку и оплату перед созданием заказа.</span>
+        <span>Цены обновлены. Исходный заказ останется без изменений.</span>
       </div>`}
       <section class="df-box">
         <h2><span>1</span>Покупатель</h2>
@@ -55,6 +60,7 @@ function form({ base, token, key, cfg, days, client, repeat = null }) {
       </section>
       <section class="df-box">
         <h2><span>2</span>Товары</h2>
+        <small>Остатки справочные. Согласуйте с клиентом количество и сроки.</small>
         <input id="df-product" type="search" placeholder="Название, бренд или артикул" aria-label="Поиск товара" maxlength="100">
         <div class="df-results" id="df-products" aria-live="polite"></div>
         <div id="df-cart"></div>
@@ -62,7 +68,7 @@ function form({ base, token, key, cfg, days, client, repeat = null }) {
       <section class="df-box">
         <h2><span>3</span>Получение</h2>
         ${previous.method && previous.method !== method && html`<small class="df-warning">Прежний способ получения недоступен. Согласуйте новый с клиентом.</small>`}
-        <div class="df-switch">${methods.map(m => html`<label>
+        <div class="df-switch" role="radiogroup" aria-label="Способ получения">${methods.map(m => html`<label>
           <input type="radio" name="method" value="${m}" ${m === method && 'checked'}><span>${METHODS[m]}</span></label>`)}
         </div>
         ${cfg.pickup && html`<fieldset id="df-pickup">
@@ -110,12 +116,13 @@ function form({ base, token, key, cfg, days, client, repeat = null }) {
         <div class="df-row df-sum"><span id="df-caption">Итого</span><strong id="df-amount"></strong></div>
       </div>
       <small>Заказ появится в списке новых. Подтвердите его отдельно после проверки.</small>
-      ${repeat && html`<small class="df-warning" id="df-blocked" role="status" hidden></small>`}
-      <div id="df-error" role="alert" hidden></div>
+      <small class="df-warning" id="df-blocked" role="status" hidden></small>
+      <div id="df-error" role="alert" tabindex="-1" hidden></div>
+      <a id="df-verify" href="${base}?view=all&source=manager" target="_blank" rel="noopener" hidden>Проверить список в новой вкладке ↗</a>
       <button type="submit" class="df-submit" disabled>Создать заказ</button>
     </aside>
   </form>
-  <script src="/deskForm.js?v=5" defer></script>`;
+  <script src="/deskForm.js?v=7" defer></script>`;
 }
 
-module.exports = { form };
+module.exports = { form, clientForForm };

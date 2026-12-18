@@ -6,12 +6,14 @@
   const field = name => form.elements.namedItem(name);
   const el = id => form.querySelector('#df-' + id);
   const submit = form.querySelector('.df-submit');
+  const stores = JSON.parse(form.dataset.stores);
+  let retryBody = null;
   const cart = new Map();
   const repeat = field('repeat_id');
   const dynamic = !!form.querySelector('[data-delivery-checkout]');
   const addressFields = window.checkoutAddress?.(form);
   const calculator = dynamic && window.deliveryCheckout?.(form, totals, addressFields);
-  const money = n => n.toLocaleString('ru-RU', { maximumFractionDigits: 2 }) + ' ₽';
+  const money = n => n.toLocaleString('ru-RU', { minimumFractionDigits: Number.isInteger(n) ? 0 : 2, maximumFractionDigits: 2 }) + ' ₽';
   const node = (tag, cls, text) => {
     const n = document.createElement(tag);
     if (cls) n.className = cls;
@@ -40,11 +42,25 @@
     }
   }
 
+  function accessLost(status) {
+    const notice = node('section', 'df-box');
+    const link = node('a', '', status === 401 ? 'Войти снова' : 'К доступным заказам');
+    link.href = status === 401 ? '/login' : base;
+    notice.append(node('b', '', status === 401 ? 'Сеанс завершён.' : 'Доступ к форме изменился. Проверьте назначение клиента.'), link);
+    form.replaceWith(notice);
+    link.focus();
+  }
+
   async function request(url, options) {
     const response = await fetch(base + url, { ...options, headers: { Accept: 'application/json' } });
-    if (response.redirected || response.status === 401) throw Error('Сеанс завершён. Войдите снова.');
+    if (response.redirected || [401, 403, 404].includes(response.status)) {
+      accessLost(response.redirected ? 401 : response.status);
+      throw Error('Форма недоступна.');
+    }
     const data = await response.json();
-    if (data.error || !response.ok) throw Error(data.error || 'Запрос не выполнен.');
+    if (data.error || !response.ok) throw Object.assign(Error(data.error || 'Запрос не выполнен.'), {
+      status: response.status, productChange: data.productChange,
+    });
     return data;
   }
   function search(input, results, isClient, render) {
@@ -84,7 +100,8 @@
     return () => { input.value = ''; clear(); };
   }
 
-  const clientText = c => [c.name && c.phone, c.kennel, c.city,
+  const clientName = c => c.name?.trim() || 'Контакт № ' + c.subject.slice(1);
+  const clientText = c => [!c.stopped && c.phone, c.kennel, c.city,
     c.subject === 'new' ? '' : c.subject.startsWith('c') ? 'Архив' : c.guest ? 'Без кабинета' : 'Есть кабинет',
     c.stopped && 'Не связываться'].filter(Boolean).join(' · ');
   function selectClient(c) {
@@ -97,7 +114,7 @@
     show('new', fresh);
     show('missing', !!c && !fresh && !c.name?.trim());
     el('selected').querySelector('.df-info').replaceChildren(
-      node('b', '', c?.name || c?.phone), node('small', '', c && clientText(c)));
+      node('b', '', c && clientName(c)), node('small', '', c && clientText(c)));
     if (c && !fresh && !repeat) {
       const orders=node('a','df-history','Выбрать прошлый заказ');
       orders.href=base+'?view=all&subject='+encodeURIComponent(c.subject);
@@ -112,7 +129,7 @@
   }
   const clearClients = search(el('client'), el('clients'), true, c => {
     const btn = button('', () => selectClient(c), 'df-match');
-    btn.append(node('b', '', c.name || c.phone), node('small', '', clientText(c)));
+    btn.append(node('b', '', clientName(c)), node('small', '', clientText(c)));
     return btn;
   });
   el('change')?.addEventListener('click', () => {
@@ -138,12 +155,12 @@
     const name=p.brand && !p.name.toLowerCase().startsWith(p.brand.toLowerCase()) ? p.brand+' · '+p.name : p.name;
     info.append(node('b', '', name), node('small', '',
       [p.pack, p.sku && 'Арт. ' + p.sku, money(+p.price)].filter(Boolean).join(' · ')));
-    const stock = Object.entries(p.store_stock || {}).map(([warehouse, n]) => {
-      const city = ({ Варшавка: 'Москва', СПБ: 'Санкт-Петербург' })[warehouse] || warehouse;
-      return city + ' ' + n;
-    });
-    if (stock.length) info.append(node('small', 'df-stock', stock.join(' · ')));
-    else if (p.stock != null) info.append(node('small', 'df-stock', 'Доступно ' + p.stock + ' шт.'));
+    // В снимке 1С отсутствующие строки означают ноль. Без снимка остаток по складам неизвестен.
+    if (p.store_stock) {
+      const stock = node('small', 'df-stock');
+      for (const [id, label] of stores) stock.append(node('span', '', label + ' ' + (p.store_stock[id] ?? 0) + ' шт.'));
+      info.append(stock);
+    } else info.append(node('small', '', p.stock != null ? 'По каталогу · ' + p.stock + ' шт.' : 'Остатки · нет данных'));
     const row = node('div', 'df-row df-item');
     if (typeof p.image === 'string' && /^(https?:\/\/|\/[^/])/i.test(p.image)) {
       const img = node('img');
@@ -161,37 +178,62 @@
   const clearProducts = search(el('product'), el('products'), false, p => {
     const row = product(p);
     const add = button('+ Добавить', () => {
-      const qty = (cart.get(p.id)?.qty || 0) + 1;
+      const current = cart.get(p.id);
+      if (current && current.p.sku !== p.sku) return error('Артикул изменился. Удалите прежний товар из заказа.', el('product'));
+      if (!current && cart.size >= 100) return error('В заказе может быть до 100 позиций.', el('product'));
+      const qty = (current?.qty || 0) + 1;
       if (qty > maxQty) return error('В одной строке до ' + maxQty + ' шт.', el('product'));
-      cart.set(p.id, { ...cart.get(p.id), p, qty });
+      if (current && current.p.price !== p.price) current.previousPrice = current.p.price;
+      cart.set(p.id, { ...current, p, qty });
       clearProducts();
-      renderCart();
-      el('product').focus({ preventScroll: true });
+      renderCart(current?.previousPrice != null ? p.id : undefined);
+      if (current?.previousPrice == null) el('product').focus({ preventScroll: true });
     });
+    add.setAttribute('aria-label', 'Добавить ' + [p.name, p.pack, p.sku].filter(Boolean).join(' · '));
     row.append(add);
     return row;
   });
 
-  function renderCart() {
+  function renderCart(focusId) {
     error('');
     const list = el('cart');
+    let focus;
     list.replaceChildren();
     if (!cart.size) list.append(node('small', '', 'Найдите товар, чтобы добавить его в заказ.'));
     for (const [id, line] of cart) {
       const { p } = line;
-      const remove = button('Удалить', () => { cart.delete(id); renderCart(); }, 'df-delete');
+      const title = p ? [p.name, p.pack, p.sku].filter(Boolean).join(' · ') : line.name;
+      const remove = button('Убрать', () => {
+        cart.delete(id);
+        renderCart();
+        el('product').focus();
+      }, 'df-delete');
+      remove.setAttribute('aria-label', 'Убрать из заказа ' + title);
       if (!p) {
         const row = node('div', 'df-item df-unavailable');
         const info = node('div', 'df-info');
-        info.append(node('b', '', line.name || p?.name || 'Товар из прошлого заказа'),
+        info.append(node('b', '', line.name || 'Товар из прошлого заказа'),
           node('small', '', ['Количество ' + line.qty, line.price != null && 'Ранее ' + money(+line.price) + ' за шт.'].filter(Boolean).join(' · ')),
-          node('small', 'df-warning', 'Товар недоступен для повтора. Удалите его из нового заказа.'));
+          node('small', 'df-warning', 'Товар недоступен. Уберите его и при необходимости подберите замену.'));
         row.append(info, remove);
         list.append(row);
+        if (focusId === id) focus = remove;
         continue;
       }
       const row = product(p);
-      if (line.price != null && +line.price !== +p.price) {
+      if (line.previousPrice != null) {
+        const accept = button('Согласовано', () => {
+          delete line.previousPrice;
+          renderCart(id);
+        });
+        const notice = node('div', 'df-check-price');
+        const explanation = node('span', '', 'Цена за шт. изменилась с ' + money(+line.previousPrice) + ' до ' + money(+p.price) + '. Согласуйте с клиентом.');
+        explanation.id = 'df-change-' + id;
+        accept.setAttribute('aria-describedby', explanation.id);
+        notice.append(explanation, accept);
+        row.append(notice);
+        if (focusId === id) focus = accept;
+      } else if (line.price != null && +line.price !== +p.price) {
         row.querySelector('.df-info').append(node('small', 'df-change-price',
           'Цена за шт. изменилась с ' + money(+line.price) + ' до ' + money(+p.price)));
       }
@@ -206,9 +248,12 @@
       qty.max = maxQty;
       qty.required = true;
       qty.value = line.qty;
-      qty.setAttribute('aria-label', 'Количество — ' + p.name);
+      qty.setAttribute('aria-label', 'Количество — ' + title);
       const minus = button('−', () => adjust(-1));
       const plus = button('+', () => adjust(1));
+      minus.setAttribute('aria-label', 'Уменьшить количество — ' + title);
+      plus.setAttribute('aria-label', 'Увеличить количество — ' + title);
+      if (focusId === id && !focus) focus = qty;
       function adjust(delta) {
         qty.value = Math.max(1, Math.min(maxQty, line.qty + delta));
         update();
@@ -220,7 +265,7 @@
         qty.setAttribute('aria-invalid', String(!qty.validity.valid));
         minus.disabled = line.qty <= 1;
         plus.disabled = line.qty >= maxQty;
-        amount.textContent = qty.validity.valid ? money(line.qty * p.price) : '—';
+        amount.textContent = qty.validity.valid ? money(line.qty * Math.round(p.price * 100) / 100) : '—';
       }
       qty.addEventListener('input', () => { update(); totals(); });
       controls.append(minus, qty, plus, amount, remove);
@@ -229,6 +274,7 @@
       update();
     }
     totals();
+    focus?.focus();
   }
 
   function totals() {
@@ -244,16 +290,15 @@
       count += qty;
       cents += Math.round(+p.price * 100) * qty;
     }
-    if (repeat) {
-      show('blocked', blocked);
-      el('blocked').textContent = blocked ? 'В сумму вошли только доступные позиции. Удалите недоступные товары и проверьте количество.' : '';
-      submit.disabled = blocked;
-    }
+    const priceChanged = [...cart.values()].some(line => line.previousPrice != null);
+    show('blocked', blocked || priceChanged);
+    el('blocked').textContent = priceChanged ? 'Согласуйте новую цену в разделе «Товары».'
+      : blocked ? 'В сумму вошли только доступные позиции. Уберите недоступные товары и проверьте количество.' : '';
     const goods = cents / 100;
     const calc = calculator && calculator.sync(!pickup, blocked ? 0 : goods);
     const routed = dynamic && !pickup;
     const fee = routed ? calc?.price ?? null : pickup || (free !== '' && goods >= +free) ? 0 : delivery === '' ? null : +delivery;
-    if (dynamic) submit.disabled = form.inert || blocked || (routed && !calc?.ready);
+    submit.disabled = form.inert || (!retryBody && (blocked || priceChanged || (routed && !calc?.ready)));
     el('buyer').textContent = field('subject').value === 'new' ? field('name').value || 'Новый клиент'
       : field('buyer_name').value || el('selected').querySelector('b')?.textContent || 'Покупатель не выбран';
     el('count').textContent = 'Товары · ' + count + ' шт.';
@@ -275,12 +320,7 @@
   form.addEventListener('keydown', e => {
     if (e.key === 'Enter' && e.target.tagName === 'INPUT') e.preventDefault();
   });
-  form.addEventListener('submit', async e => {
-    e.preventDefault();
-    if (submit.disabled) return;
-    if (!field('subject').value) return error('Выберите покупателя или добавьте нового.', el('client'));
-    if (!cart.size) return error('Добавьте хотя бы один товар.', el('product'));
-    error('');
+  function payload() {
     const fee = totals();
     if (submit.disabled) return;
     const body = new URLSearchParams(new FormData(form));
@@ -290,22 +330,52 @@
     }
     body.set('expected_delivery', fee == null ? '' : String(fee));
     body.set('who', field('who').checked ? 'other' : 'me');
-    body.set('lines', JSON.stringify([...cart.values()].map(({ p, qty }) => ({ id: p.id, qty, price: +p.price }))));
+    body.set('lines', JSON.stringify([...cart.values()].map(({ p, qty }) => ({ id: p.id, qty, price: +p.price, sku: p.sku }))));
+    return body;
+  }
+  function reviewProduct({ id, price }) {
+    const line = cart.get(id);
+    clearProducts();
+    line.previousPrice = line.p.price;
+    if (price == null) {
+      // Заменённый артикул можно добавить вручную, только как отдельную строку.
+      cart.delete(id);
+      id = Symbol();
+      cart.set(id, { name: [line.p.name, line.p.pack, line.p.sku].filter(Boolean).join(' · '), qty: line.qty, price: line.previousPrice, p: null });
+    } else line.p.price = price;
+    renderCart(id);
+  }
+  form.addEventListener('submit', async e => {
+    e.preventDefault();
+    if (submit.disabled) return;
+    if (!field('subject').value) return error('Выберите покупателя или добавьте нового.', el('client'));
+    if (!cart.size) return error('Добавьте хотя бы один товар.', el('product'));
+    error('');
+    const body = retryBody || payload();
+    if (!body) return;
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 30000);
     submit.disabled = true;
     form.inert = true;
     submit.textContent = 'Создаём заказ…';
     try {
-      const { url } = await request('/new', { method: 'POST', body });
+      const { url } = await request('/new', { method: 'POST', body, signal: controller.signal });
       if (!url || new URL(url, location.href).origin !== location.origin) throw Error('Не удалось открыть заказ. Проверьте список заказов.');
-      location.assign(url);
+      location.replace(url);
     } catch (err) {
+      if (!form.isConnected) return;
       form.inert = false;
-      submit.disabled = false;
-      submit.textContent = 'Создать заказ';
-      if (calculator && /доставк|рейс/i.test(err.message)) calculator.reload();
-      error(err instanceof TypeError || err instanceof SyntaxError
-        ? 'Нет ответа от сервера. Проверьте список заказов перед повторной отправкой.' : err.message);
-    }
+      // При потере ответа заказ мог сохраниться. Повторяем только исходное тело с тем же ключом.
+      retryBody = err.status === 400 || err.status === 409 ? null : body;
+      form.querySelector('.df-main').inert = !!retryBody;
+      show('verify', !!retryBody);
+      submit.textContent = retryBody ? 'Повторить отправку' : 'Создать заказ';
+      if (err.productChange && cart.has(err.productChange.id)) return reviewProduct(err.productChange);
+      if (!retryBody && calculator && /доставк|рейс/i.test(err.message)) calculator.reload();
+      totals();
+      error(retryBody ? 'Ответ не получен. Проверьте список заказов. Если заказа нет, повторите отправку из этой формы.' : err.message);
+      el('error').focus();
+    } finally { clearTimeout(timeout); }
   });
   selectClient(JSON.parse(client));
   if (repeat) {

@@ -2,7 +2,7 @@
 
 [Архитектура](architecture.md) · [Роли](club.md) · [Заказы](commerce.md)
 
-В порядке регистрации — 181 обработчиков и 8 подключений middleware по префиксу.
+В порядке регистрации — 183 обработчиков и 8 подключений middleware по префиксу.
 `auth` требует входа, `admin` проверяет признак администратора. `-` обозначает прочий обработчик.
 Проверки на префиксе `USE` действуют и на последующие вложенные маршруты. Права менеджера, владение объектом, токены форм и условия внутри функций здесь не показаны.
 
@@ -174,6 +174,8 @@
 | GET | `/admin/litters` | `admin,-` |
 | POST | `/admin/litters/:id` | `admin,-` |
 | GET | `/admin/users` | `admin,-` |
+| GET | `/admin/users/new` | `admin,-` |
+| POST | `/admin/users/new` | `admin,-` |
 | GET | `/admin/users/:id` | `admin,-` |
 | POST | `/admin/users/:id/points` | `admin,-` |
 | POST | `/admin/users/:id/tier` | `admin,-` |

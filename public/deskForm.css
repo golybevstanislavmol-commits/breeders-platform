@@ -17,18 +17,22 @@
 .df-check input { flex:none; margin:1px 0 0; width:18px; height:18px; accent-color:var(--blue) }
 .df button { cursor:pointer; font:700 14px/1.4 var(--text); border:none; margin:0 }
 .df button:disabled { opacity:.58; cursor:default }
-.df button:focus-visible { outline:3px solid var(--blue); outline-offset:2px }
+.df :is(button,a,[tabindex]):focus-visible { outline:3px solid var(--blue); outline-offset:2px }
+.df :is(input,textarea,select,button,a,[tabindex]) { scroll-margin-block:100px }
 .df small,.df-results { display:block; color:var(--muted); font-size:13px; font-weight:500 }
 .df .df-link { color:#176595; background:var(--soft); border-radius:12px; padding:10px 14px; min-height:42px; flex:none }
 .df .df-link:hover:enabled,.df .df-match:hover { background:#dbf1ff }
 .df-row { display:flex; gap:12px; align-items:center; justify-content:space-between }
 .df-info { flex:1; min-width:0 }
 .df-info small,.df-match small { margin-top:4px }
-.df .df-stock { color:var(--green) }
+.df .df-stock { display:flex; flex-wrap:wrap; gap:4px 12px; color:var(--green) }
 .df-repeat { display:grid; gap:4px; background:var(--soft); border-radius:16px; padding:14px 18px }
 .df-repeat a { text-decoration:underline; text-underline-offset:3px }
 .df .df-warning { color:#983914; font-weight:600 }
-.df .df-change-price { color:#176595; font-weight:600 }
+.df .df-change-price { color:#983914; font-weight:600 }
+.df-check-price { grid-column:1/-1; display:flex; flex-wrap:wrap; align-items:center; gap:8px; padding:12px; background:var(--warn-soft); color:#92360e; border-radius:12px; font-weight:600 }
+.df-check-price span { flex:1 1 240px }
+.df .df-check-price button { background:white }
 .df-controls input[aria-invalid=true] { border-color:#c2410c; background:#fff6f1 }
 #df-cart .df-unavailable { grid-template-columns:minmax(0,1fr) auto; align-items:center }
 #df-cart .df-unavailable .df-info { grid-column:1 }
@@ -46,7 +50,7 @@
 .df-controls input::-webkit-inner-spin-button,.df-controls input::-webkit-outer-spin-button { appearance:none; margin:0 }
 .df-controls .df-link { width:40px; font-size:18px; padding:0 }
 .df-line-total { margin-left:auto; padding:0 8px; font-size:16px; font-variant-numeric:tabular-nums }
-.df .df-delete { padding:10px 0 10px 6px; font-size:13px; color:#a83240; background:none }
+.df .df-delete { min-height:44px; padding:10px 0 10px 6px; font-size:13px; color:#a83240; background:none }
 .df-switch { display:flex; background:#f0f6f9; padding:4px; border-radius:14px }
 .df-switch label { flex:1; position:relative; cursor:pointer }
 .df-switch input { position:absolute; opacity:0 }
@@ -82,7 +86,7 @@
   .df-results .df-link { grid-column:1/-1; width:100% }
   .df-item img { width:38px; height:50px }
   .df-line-total { padding:0; font-size:14px }
-  .df .df-delete { flex-basis:100%; text-align:right; padding:6px 0 }
+  .df .df-delete { margin-left:auto; padding:6px 0 }
 }
 
 .df-history { display:inline-block; font-size:13px; font-weight:650; margin-top:8px }

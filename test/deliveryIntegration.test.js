@@ -49,7 +49,7 @@ test('Логистика, оформление и работа с рейсами
   const m=await one(`INSERT INTO users (phone, name, role, password_hash, referral_code)
     SELECT '+79000000011','Менеджер','manager',password_hash,$1 FROM users WHERE is_admin LIMIT 1 RETURNING id,phone`,[randomUUID()]);
   await db.query("INSERT INTO analytics_actions(subject,manager,result,note) VALUES ($1,$2,'assigned','')",['u'+id,m.id]);
-  assert.equal((await manager('/login',{phone:m.phone,password})).to,'/manager');
+  assert.equal((await manager('/login',{phone:m.phone,password})).to,'/manager/orders');
   const p=await one(`INSERT INTO products(brand,name,sku,pack,price,stock,weight)
     VALUES ('KLATZ!', 'Корм', '987654321', '1,5 кг', 512.29, 0,1.55) RETURNING id,price`);
   await buyer('/app/cart',{product_id:p.id,qty:1});

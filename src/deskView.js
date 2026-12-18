@@ -1,0 +1,276 @@
+const { html, rub } = require('./html');
+const { ORDER_STATUS } = require('./views');
+const CO = require('./checkout');
+const flow = require('./orderFlow');
+const warehouse = require('./warehouseLabel');
+
+const fmt = new Intl.DateTimeFormat('ru-RU',{timeZone:'Europe/Moscow',day:'2-digit',month:'2-digit',year:'2-digit',hour:'2-digit',minute:'2-digit'});
+const stamp = date => fmt.format(date);
+const amount = o => rub((Math.round(o.total*100) - o.points_used*100 + Math.round((o.details?.delivery_price||0)*100))/100);
+const unknownFee = o => o.details?.method==='courier' && o.details.delivery_price==null;
+const missingDay = o => o.details?.method==='courier' && !o.details.date && !!o.details.delivery;
+const editable = o => !o.cancel_request_id && !o.exchange && ['new','confirmed'].includes(o.status);
+const state = o => html`<span class="ds-state ds-${o.status}">${ORDER_STATUS[o.status]}</span>`;
+const channel = o => o.created_by?'Менеджер':'Сайт';
+const owner = o => o.assignable ? o.owner||'Без ответственного' : 'Только администратор';
+const masked = phone => '+7 ··· ··· ' + phone.slice(-4,-2) + ' ' + phone.slice(-2);
+const exchange = {queued:'В очереди',working:'Идёт обмен',synced:'Сверено',done:'Завершено',error:'Требуется проверка'};
+const actions = {confirmed:'Подтвердить заказ',shipped:'Отметить отгрузку',delivered:'Подтвердить получение'};
+const special = ['delivery','error','review','free'];
+const repeatLink=(base,id,subject)=>html`<a class="ds-repeat" href="${base}/new?repeat=${id}&subject=${subject}">Повторить и изменить</a>`;
+
+// Только параметры нашей очереди, без перенаправлений на произвольный URL.
+function search({view,q,subject,source,page}, row) {
+  const params=new URLSearchParams();
+  if (view && view!=='open') params.set('view',view);
+  if (q) params.set('q',q);
+  if (subject) params.set('subject',subject);
+  if (source) params.set('source',source);
+  if (page>1) params.set('page',page);
+  if (row>0) params.set('row',row);
+  return params.size?'?'+params:'';
+}
+
+function nextStep(o, admin) {
+  if (o.cancel_request_id) return html`<small class="ds-warn">${admin?'Проверить отмену':'Отмена на проверке'}</small>`;
+  if (o.exchange==='error') return html`<small class="ds-warn">Проверить обмен с 1С</small>`;
+  if (['queued','working'].includes(o.exchange)) return html`<small>Ждём ответ 1С</small>`;
+  if (['delivered','cancelled'].includes(o.status)) return '';
+  if (o.exchange && !flow.nextStatuses(o).length) return html`<small class="ds-warn">Сверить с 1С</small>`;
+  if (admin && o.assignable && !o.owner) return html`<small>Назначить ответственного</small>`;
+  if (editable(o) && (unknownFee(o)||missingDay(o))) return html`<small class="ds-attention">Согласовать доставку</small>`;
+  return html`<small>${({new:'Проверить состав',confirmed:'Отметить отгрузку',shipped:'Проверить получение'})[o.status]}</small>`;
+}
+
+function frame(base,title,content,{newOrder=false,data,back,due}={}) {
+  const admin = base==='/admin/desk';
+  return html`<link rel="stylesheet" href="/desk.css?v=2">
+  <script defer src="/desk.js?v=1"></script>
+  <div class="desk">
+    <nav class="ds-nav ds-toolbar" aria-label="Рабочее место">
+      ${data ? html`<a href="${admin?'/admin/orders':'/manager'}">← ${admin?'Админка':'Мои клиенты'}</a>`
+        : html`<a href="${back||base}">← Очередь заказов</a>`}
+      ${admin ? html`<a href="/admin/users?role=manager">Менеджеры</a>` :
+        html`<a href="/manager?view=tasks" title="В счётчике задачи на сегодня и просроченные">Задачи${due>0?' · '+due:''}</a>`}
+      ${data && html`<div class="ds-nav ds-alerts">
+        ${special.filter(v=>data.filters[v] && (data.counts[v]>0 || data.view===v || v==='free')).map(v=>html`<a
+          class="${v==='delivery'?'ds-attention':v==='free'?'':'ds-warn'}" aria-current="${data.view===v?'page':'false'}"
+          href="${base+search({...data,view:v===data.view?'open':v,page:1})}">${data.filters[v]} · ${data.counts[v]}${data.view===v?' ×':''}</a>`)}
+      </div>`}
+    </nav>
+    ${!back && html`<div class="ds-head"><h1>${title}</h1>
+      ${!newOrder && html`<a class="ds-btn" href="${base}/new${data?.subject?'?subject='+data.subject:''}">＋ Создать заказ</a>`}
+    </div>`}${content}
+  </div>`;
+}
+
+function queue(base,data,buyer,archive,archivePage) {
+  const {rows,filters,counts,view,page,pages,q,source,subject}=data;
+  const href=(view,page=1)=>base+search({...data,view,page});
+  return html`
+  ${buyer && html`<div class="ds-banner">Заказы клиента · ${buyer.name||'Контакт № '+buyer.subject.slice(1)}
+    <a href="${base}/new?subject=${subject}">Оформить ещё один</a></div>`}
+  <nav class="ds-filters" aria-label="Статус заказа">
+    ${Object.entries(filters).filter(([v])=>!special.includes(v)).map(([v,label])=>html`<a href="${href(v)}" aria-current="${view===v?'page':'false'}">${label} <b>${counts[v]}</b></a>`)}
+  </nav>
+  <form class="ds-search" method="get" action="${base}" autocomplete="off">
+    <select name="view" class="ds-mobile-view" aria-label="Статус">
+      ${Object.entries(filters).map(([v,label])=>html`<option value="${v}" ${v===view?'selected':''}>${label} · ${counts[v]}</option>`)}
+    </select>
+    ${subject && html`<input type="hidden" name="subject" value="${subject}">`}
+    <input type="search" name="q" value="${q}" maxlength="100" placeholder="Номер, имя, телефон" aria-label="Поиск заказа">
+    <select name="source" aria-label="Источник заказа">
+      ${Object.entries({'':'Все источники',site:'С сайта',manager:'Менеджер'}).map(([v,label])=>html`<option value="${v}" ${v===source?'selected':''}>${label}</option>`)}
+    </select>
+    <button class="ds-btn">Найти</button>
+    ${(q||source||subject||view!=='open') && html`<a href="${base}">Сбросить</a>`}
+  </form>
+  ${rows.length ? html`<section class="ds-orders">
+    <div class="ds-line ds-labels"><span>Заказ · МСК</span><span>Покупатель</span><span>Получение</span><span>Статус и действие</span><span>Сумма</span></div>
+    ${rows.map((o,index)=>{
+      const d=o.details||{}, pickup=d.method==='pickup';
+      return html`<a class="ds-line ds-row" id="order-${o.id}" href="${base}/${o.id}${search(data,index)}">
+        <div><b>№ ${o.id}</b> · ${channel(o)}<small>${stamp(o.created_at)}</small></div>
+        <div class="ds-person"><b>${o.name}</b><small>${o.stopped?'Не связываться':masked(o.phone)}${base==='/admin/desk'?' · '+owner(o):''}</small></div>
+        <div class="ds-delivery">${pickup?'Самовывоз':d.method==='courier'?'Курьер':'Получение'}<small>${pickup?warehouse(d.point):[d.addr?.city, d.method?CO.deliveryDay(d):o.address,d.slot].filter(Boolean).join(' · ')}</small></div>
+        <div class="ds-badge">${state(o)}${nextStep(o,base==='/admin/desk')}</div>
+        <div class="ds-price"><b>${amount(o)}</b><small>${o.items.reduce((s,i)=>s+i.qty,0)} шт.${unknownFee(o)?' · без доставки':''}</small></div>
+      </a>${buyer && html`<div class="ds-again"><span>${o.items[0]?.name}${o.items.length>1?' и ещё '+(o.items.length-1):''}</span>${repeatLink(base,o.id,subject)}</div>`}`;
+    })}
+  </section>`:archive.length?'':html`<section class="ds-box ds-empty"><h2>Заказов в этой выборке нет</h2>
+    <a href="${base}?view=all">Показать все доступные заказы</a></section>`}
+  ${(pages>1||page>1) && html`<nav class="ds-pages">
+    ${page>1 && html`<a href="${href(view,page-1)}">← Назад</a>`}
+    <span>${page} из ${pages}</span>
+    ${page<pages && html`<a href="${href(view,page+1)}">Дальше →</a>`}
+  </nav>`}
+  ${(archive.length || archivePage>1) ? html`<section id="archive" class="ds-box ds-old"><h2>Прошлые заказы из 1С</h2>
+    ${archive.slice(0,10).map(a=>html`<div class="ds-old-row">
+      <div class="ds-pair"><b>№ ${a.num} · ${a.day}</b>${repeatLink(base,'a'+a.id,subject)}</div>
+      ${a.items.filter(l=>!l.cancelled && l.qty>0).map(l=>html`<small>${l.name||l.sku||'Товар'} × ${l.pack>0?l.pack:l.qty}</small>`)}
+    </div>`)}
+    <nav class="ds-pages">
+      ${archivePage>1 && html`<a href="${href('all')}&archivePage=${archivePage-1}#archive">← Новее</a>`}
+      ${archive.length>10 && html`<a href="${href('all')}&archivePage=${archivePage+1}#archive">Старше →</a>`}
+    </nav>
+  </section>`:''}`;
+}
+
+function availabilityLine(item, snapshot) {
+  if (!snapshot) return '';
+  const row = snapshot.get(item.product_id);
+  if (!row || (item.sku && row.sku !== item.sku)) return html`<small>Проверьте артикул в каталоге</small>`;
+  if (!row.store_stock) return row.stock == null ? html`<small>Остатки · нет данных</small>` : html`<small>По каталогу · ${row.stock} шт.</small>`;
+  return html`<div class="ds-stock" role="group" aria-label="Остатки по складам">
+    ${require('./cities').stores.map(s => {
+      const count = row.store_stock[s] ?? 0;
+      return html`<span class="${count>0?'ds-available':''}">${warehouse(s)} <b>${count} шт.</b></span>`;
+    })}
+    </div>
+    ${row.stock_snapshot_at && html`<small>Данные на ${stamp(row.stock_snapshot_at)} МСК</small>`}`;
+}
+
+
+function sideList(base,data,id) {
+  const {rows,view,page,pages,filters}=data;
+  if (!rows.length) return html`<aside class="ds-side ds-box">В этой выборке больше нет заказов.<a href="${base}">В работу →</a></aside>`;
+  return html`<aside class="ds-side"><nav class="ds-orders" aria-label="Очередь заказов">
+    <div class="ds-pair ds-labels">${filters[view]} · ${data.counts[view]} <a href="${base+search(data)}">Все строки</a></div>
+    ${rows.map((r,index)=>html`<a class="ds-compact" href="${base+'/'+r.id+search(data,index)}" aria-current="${r.id===id?'page':'false'}">
+      <div class="ds-pair"><b>№ ${r.id}</b>${state(r)}</div>
+      <div class="ds-pair"><b>${r.name}</b><b>${amount(r)}</b></div>
+      ${nextStep(r,base==='/admin/desk')}
+    </a>`)}
+  </nav>${pages>1 && html`<div class="ds-pages">
+    ${page>1 && html`<a href="${base+search({...data,page:page-1})}">← Назад</a>`}
+    ${page} из ${pages}
+    ${page<pages && html`<a href="${base+search({...data,page:page+1})}">Дальше →</a>`}
+  </div>`}</aside>`;
+}
+
+function deliveryEditor(o,runs,fields,url) {
+  if (!editable(o) || o.details?.method!=='courier') return '';
+  const fee=unknownFee(o), date=!o.details.date;
+  if (!fee && !date) return '';
+  return html`<details class="ds-delivery-editor">
+    <summary class="ds-pair"><b>${fee||missingDay(o)?'Доставка по согласованию':'Дата не выбрана'}</b>
+      <span class="ds-btn">${fee?'Согласовать доставку':'Назначить дату'}</span>
+    </summary>
+    <form method="post" class="ds-controls" action="${url}">${fields}
+      ${date && runs.length>0 && html`<label>Согласованный рейс
+        <select name="agreed_run"><option value="">Не назначен</option>
+          ${runs.map(r=>html`<optgroup label="${r.warehouse} · ${r.route}">
+            ${r.dates.map(day=>html`<option value="${r.zoneId}/${day}">${CO.dayText(day)} · ${r.warehouse} · ${r.route}</option>`)}
+          </optgroup>`)}
+        </select></label><small>Выберите рейс или укажите отдельную дату.</small>`}
+      ${date && html`<label>Согласованная дата доставки
+        <input type="date" name="agreed_day" min="${require('./delivery/runs').moscowDay()}"></label>`}
+      ${fee && html`<label>Стоимость доставки, ₽
+        <input type="text" inputmode="decimal" name="fee" placeholder="Например, 350" maxlength="10" pattern="[0-9]{1,7}([.,][0-9]{1,2})?">
+      </label><small>Для бесплатной доставки введите 0. Цена будет видна покупателю.</small>`}
+      <button class="ds-btn" name="status" value="${o.status}">Сохранить доставку</button>
+    </form>
+  </details>`;
+}
+
+function cancellation(o,admin,request,fields,url) {
+  const review = flow.reviewPayment(o), ask = review && !admin;
+  if (o.cancel_request_id && !admin) return html`<p class="ds-tip">Запрос на отмену у администратора. Дождитесь решения.</p>`;
+  if (!o.cancel_request_id && !flow.nextStatuses(o).includes('cancelled')) return '';
+  return html`<details class="ds-cancel" ${o.cancel_request_id && 'open'}>
+    <summary>${o.cancel_request_id?'Проверить запрос на отмену':ask?'Запросить отмену':'Отменить заказ'}</summary>
+    <form method="post" class="ds-controls" action="${url}">${fields}
+      ${o.cancel_request_id && html`<input type="hidden" name="request_id" value="${o.cancel_request_id}">
+        <p>${request?.name} · ${request?.note}</p>`}
+      <label>${o.cancel_request_id?'Причина решения':'Причина отмены'}
+        <textarea name="note" rows="2" required maxlength="1000"></textarea></label>
+      ${ask ? html`<small>Администратор проверит оплату. До решения заказ и баллы останутся без изменений.</small>` :
+        html`<small>Отмену нельзя отозвать.${o.points_used?' После отмены клиенту вернутся клубные баллы.':''}</small>
+          ${review && html`<label class="ds-check"><input type="checkbox" name="reviewed" value="yes" required>
+            Оплата проверена. Подтверждаю отмену. Возврат денег оформляется отдельно.</label>`}`}
+      <button class="ds-btn" name="status" value="${ask?'request_cancel':'cancelled'}">${ask?'Передать администратору':'Отменить заказ № '+o.id}</button>
+      ${o.cancel_request_id && html`<button class="ds-btn ds-soft" name="status" value="reject_cancel" formnovalidate>Отклонить запрос</button>`}
+    </form>
+  </details>`;
+}
+
+function detail(base,o,events,token,assign,snapshot,runs,data,row) {
+  const d=o.details||{},admin=base==='/admin/desk';
+  const profile=admin?(o.subject.startsWith('c')?'/admin/breeders/contact/'+o.subject.slice(1):'/admin/users/'+o.user_id):'/manager/'+o.subject;
+  const url=base+'/'+o.id+'/status'+search(data,row);
+  const fields=html`<input type="hidden" name="token" value="${token}"><input type="hidden" name="from" value="${o.status}">
+    <input type="hidden" name="last_event" value="${events[0]?.id||0}">`;
+  const next=flow.nextStatuses(o).find(s=>s!=='cancelled');
+  const request=events.find(e=>e.id===o.cancel_request_id);
+  return html`<div class="ds-grid">
+    ${sideList(base,data,o.id)}
+    <div class="ds-col">
+      <section class="ds-box ds-summary">
+        <div class="ds-pair"><h1>Заказ № ${o.id}</h1>${state(o)}</div>
+        <small>${channel(o)} · ${stamp(o.created_at)} МСК${admin?' · '+owner(o):''}</small>
+        <div class="ds-pair"><h2><a href="${profile}">${o.name} →</a></h2>
+          ${o.stopped?html`<b class="ds-warn">Не связываться</b>`:html`<a href="tel:${o.phone}">${o.phone}</a>`}
+        </div>
+        ${o.kennel && html`<p>${o.kennel}</p>`}
+        <div class="ds-method">
+          <div><b>${CO.METHODS[d.method]||'Получение'}</b>
+            <small>${warehouse(d.point)||d.address||o.address}</small>
+            ${d.delivery && html`<small>${d.delivery.route?d.delivery.warehouse+' · '+d.delivery.route:'Маршрут требует согласования'}</small>`}
+            ${d.method==='courier' && html`<small>${CO.deliveryDay(d)} ${d.slot}</small>`}
+            ${d.addr_note && html`<small>${d.addr_note}</small>`}
+          </div>
+          <div><b>Оплата</b><small>${CO.PAYMENTS[d.payment]?.[0]||d.payment||'Не указана'}</small></div>
+        </div>
+        ${d.name && (d.for_other || d.name!==o.name || d.phone!==o.phone) && html`<p>Получатель · ${d.name} ${!o.stopped && d.phone}</p>`}
+        ${d.contact && !o.stopped && html`<small>Связь · ${{call:'Телефон',telegram:'Telegram',whatsapp:'WhatsApp'}[d.contact]}</small>`}
+        ${o.comment && html`<p class="ds-tip">Комментарий · ${o.comment}</p>`}
+        ${o.manager_note && html`<p>Сообщение клиенту · ${o.manager_note}</p>`}
+        ${o.desk_guest && html`<small>Клиент без кабинета. Телефон не подтверждён, автоматическое создание клиента в 1С недоступно.</small>`}
+        ${o.assignable && html`<div class="ds-nav"><a href="${base}?view=all&subject=${o.subject}">Заказы клиента</a>
+          <a href="${base}/new?subject=${o.subject}">+ Новый заказ</a></div>`}
+        ${assign}
+      </section>
+      <section class="ds-box">
+        ${o.exchange && html`<div class="ds-tip">1С · ${o.remote_number} ${exchange[o.exchange]}
+          ${o.exchange==='error' && !admin && html`<p class="ds-warn">Проверьте обмен с администратором.</p>`}</div>`}
+        ${admin && html`<a href="/admin/onec/orders/${o.id}">Обмен с 1С →</a>`}
+        ${deliveryEditor(o,runs,fields,url)}
+        <nav class="ds-tabs" aria-label="Данные заказа">
+          <a href="#ds-goods">Состав · ${o.items.length}</a>
+          <a href="#ds-history">История</a>
+        </nav>
+        <div id="ds-goods" class="ds-pane">
+          ${o.items.map(i=>html`<div class="ds-item"><div class="ds-pair"><div>${i.name}
+            <small>${i.sku?'Арт. '+i.sku+' · ':''}${i.qty} × ${rub(i.price)}</small></div>
+            <b>${rub(Math.round(i.price*100)*i.qty/100)}</b></div>
+            ${availabilityLine(i,snapshot)}</div>`)}
+          <small>Остатки справочные. Количество и срок получения согласуйте с клиентом.</small>
+          ${o.points_used>0 && html`<div class="ds-pair">Списано баллами <b>−${rub(o.points_used)}</b></div>`}
+          ${d.method==='courier' && html`<div class="ds-pair">Доставка <b>${unknownFee(o)?'Уточнить':CO.deliveryCost(d)}</b></div>`}
+          <div class="ds-pair ds-total">${unknownFee(o)?'Без доставки':'К оплате'} <b>${amount(o)}</b></div>
+        </div>
+        <div id="ds-history" class="ds-pane">
+          ${events.map(e=>html`<div class="ds-event">
+            <b>${!e.from_status?'Заказ создан':e.from_status===e.status?'Запись сотрудника':ORDER_STATUS[e.from_status]+' → '+ORDER_STATUS[e.status]}</b>
+            <small>${stamp(e.created)} · ${e.name}</small>
+            ${e.note && html`<p>${e.note}</p>`}</div>`)}
+          ${!o.created_by && html`<div class="ds-event"><b>Оформлен на сайте</b><small>${stamp(o.created_at)}</small></div>`}
+        </div>
+        ${!o.cancel_request_id && html`<form class="ds-progress" method="post" action="${url}">
+          ${fields}<details class="ds-notes"><summary>Внутренняя заметка</summary><div class="ds-controls">
+            <label>Только для сотрудников<textarea name="note" rows="2" maxlength="1000" placeholder="Что уточнили у клиента"></textarea></label>
+            <button class="ds-btn ds-soft" name="status" value="${o.status}">Сохранить заметку</button>
+          </div></details>
+          ${next && (next==='shipped' && unknownFee(o) ? html`<small>До отгрузки согласуйте стоимость доставки.</small>`
+            : html`<button class="ds-btn" name="status" value="${next}">${actions[next]}</button>`)}
+        </form>`}
+        <div class="ds-pair ds-footer">
+          ${o.assignable && repeatLink(base,o.id,o.subject)}
+          ${cancellation(o,admin,request,fields,url)}
+        </div>
+      </section>
+    </div>
+  </div>`;
+}
+
+module.exports={frame,queue,detail,search};

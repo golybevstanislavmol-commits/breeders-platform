@@ -66,13 +66,15 @@ test('Управление заказами и начисления на изо�
   });
 
   await t.test('Два запроса на отмену возвращают баллы один раз, причина остаётся у сотрудников', async () => {
-    const cancel = () => update(first, 'confirmed', 'cancelled', { note: 'Внутренняя причина' });
+    assert.equal((await update(first, 'confirmed', 'cancelled', { note: 'Прямая отмена' })).status,409);
+    const cancel = () => request('/admin/desk/'+first+'/status', { token, from:'confirmed',
+      status:'cancelled', reviewed:'yes', note: 'Внутренняя причина' });
     const responses = await Promise.all([cancel(), cancel()]);
     assert.deepEqual(responses.map(r => r.status).sort(), [303, 409]);
     assert.deepEqual(await read(first), { status: 'cancelled', total: 5000, manager_note: 'Согласован' });
     assert.equal((await update(first, 'cancelled', 'confirmed')).status, 409);
     const events = await db.query("SELECT note FROM order_events WHERE order_id=$1 AND status='cancelled'", [first]);
-    assert.deepEqual(events.rows, [{ note: 'Внутренняя причина' }]);
+    assert.deepEqual(events.rows, [{ note: 'Оплата проверена администратором\nВнутренняя причина' }]);
     const refunds = await db.query("SELECT amount FROM points WHERE ref_id=$1 AND reason='refund'", [first]);
     assert.deepEqual(refunds.rows, [{ amount: 50 }]);
   });

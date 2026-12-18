@@ -116,7 +116,7 @@ test('Стенд Сбера доступен только администрат
     assert.equal(b.restored,0);
     assert.equal(calls.length,n);
     await t.test('Менеджер не видит платежи и не может подтвердить возврат даже через прямой запрос', async () => {
-      assert.equal((await http('/login',{phone:manager.phone,password})).to,'/manager');
+      assert.equal((await http('/login',{phone:manager.phone,password})).to,'/manager/orders');
       assert.equal((await http(root)).status,403);
       assert.equal((await http(root+'/'+b.id)).status,403);
       for (const operation of ['reverse','refund']) {

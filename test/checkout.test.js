@@ -253,7 +253,7 @@ test('Оформление на изолированной базе PostgreSQL',
     assert.equal((await submit({ checkout_key: first })).location, '/app/orders/1?new=1');
     assert.equal((await one('SELECT qty FROM cart_items')).qty, 1);
     const token = (await manager('/admin/orders')).html.match(/name="token" value="([^"]+)"/)[1];
-    const cancel = () => manager('/admin/orders/1', { token, from: 'new', status: 'cancelled', note: 'Отказ покупателя' });
+    const cancel = () => manager('/admin/desk/1/status', { token, from: 'new', status: 'cancelled', reviewed:'yes', note: 'Отказ покупателя' });
     assert.equal((await cancel()).status, 303);
     assert.equal((await cancel()).status, 409);
     assert.equal(await balance(), 800);
@@ -322,7 +322,7 @@ test('Оформление на изолированной базе PostgreSQL',
       assert.equal((await buyer('/admin/users/'+uid+'/staff',{role:'manager'})).status,403);
       assert.equal((await role(uid,'manager')).status,303);
       assert.equal((await s(root)).location,'/login');
-      assert.equal((await s('/login',{phone,password})).location,root);
+      assert.equal((await s('/login',{phone,password})).location,root+'/orders');
       for(const path of ['/admin','/admin/users','/admin/analytics','/admin/breeders'])assert.equal((await s(path)).status,403);
     }
     const key='u'+id,url=root+'/'+key;

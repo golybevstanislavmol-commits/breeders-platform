@@ -1,12 +1,12 @@
-const { regions } = require('../../public/districts/index.json');
+const directory = require('../../public/districts/index.json');
 const unpack = require('../../public/deliveryDistricts');
 let catalog;
 function get(id) {
   if (!catalog) {
     catalog = new Map();
-    for (const [code, region] of Object.entries(regions)) {
+    for (const { code, region, group, warehouse } of unpack.territories(directory)) {
       for (const item of require('../../public/districts/' + code + '.json')) {
-        catalog.set(item.id, { region, item });
+        catalog.set(item.id, { region, group, warehouse, item });
       }
     }
   }

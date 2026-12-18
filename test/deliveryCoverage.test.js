@@ -1,12 +1,13 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { regions } = require('../public/districts/index.json');
-const { indexDistricts, build, view } = require('../public/deliveryCoverageModel');
+const directory = require('../public/districts/index.json');
+const { indexDistricts, build, view, inScope } = require('../public/deliveryCoverageModel');
 const unpack = require('../public/deliveryDistricts');
+const districts = require('../src/delivery/districts');
 const { regionalPlan, load } = require('../src/delivery/config');
 const plan = regionalPlan();
-const areas = Object.entries(regions).flatMap(([code, region]) =>
-  require('../public/districts/' + code + '.json').map(d => unpack(d, region)));
+const areas = unpack.territories(directory).flatMap(({code, region, group, warehouse}) =>
+  require('../public/districts/' + code + '.json').map(d => ({ ...unpack(d, region), group, warehouse })));
 const catalog = indexDistricts(areas, plan);
 const initial = async () => (await load({query:async () => ({rows:[]})})).config.zones;
 const statuses = rows => rows.reduce((acc,r) => {
@@ -15,9 +16,9 @@ const statuses = rows => rows.reduce((acc,r) => {
   return acc;
 }, {});
 
-test('Справочник 18 регионов. 47 остановок в 45 округах, все 37 правил районов однозначны', async () => {
-  assert.equal(Object.keys(regions).length,18);
-  assert.equal(catalog.byId.size,651);
+test('Справочник 38 регионов. 47 остановок в 45 округах, все 37 правил районов однозначны', async () => {
+  assert.equal(Object.keys(directory.regions).length,38);
+  assert.equal(catalog.byId.size,1096);
   const cityIds = new Set(), districtIds = new Set();
   for (const stop of plan.flatMap(z => z.cities)) {
     const matches = catalog.lookup(stop.rule);
@@ -34,7 +35,7 @@ test('Справочник 18 регионов. 47 остановок в 45 ок
   assert.equal(districtIds.size,37);
   const map = build(catalog, await initial());
   assert.deepEqual(map.unknown,[]);
-  assert.deepEqual(statuses(map.rows), { full:37, partial:17, empty:430, off:19 });
+  assert.deepEqual(statuses(map.rows), { full:37, partial:17, empty:875, off:19 });
   assert.equal(catalog.lookup('Орловская область / Орёл')[0].id ===
     catalog.lookup('Орловская область / Орловский район')[0].id,false);
 });
@@ -45,7 +46,7 @@ test('Пробный ЦКАД не меняет ни исходный конту
   const copy = structuredClone(zones);
   const { rows, rings } = build(catalog,zones,true);
   assert.equal(rings.length,2);
-  assert.equal(rows.length,503);
+  assert.equal(rows.length,948);
   assert.equal(rows.filter(r => r.clipped).length,16);
   assert.equal(rows.filter(r => r.region === 'Москва').length,3);
   assert.equal(rows.filter(r => r.region === 'Московская область').length,37);
@@ -73,7 +74,36 @@ test('Недельная сводка разделяет выключенные 
   const len = rows.filter(r => r.region === 'Ленинградская область');
   assert.deepEqual(statuses(len),{empty:18});
   const chosen = {...zones.find(z => z.id === 'mk-2-1'),include:[], districts:len.slice(0,2).map(d=>d.id)};
-  assert.deepEqual(statuses(build(catalog,[chosen]).rows),{full:2, empty:649});
+  assert.deepEqual(statuses(build(catalog,[chosen]).rows),{full:2, empty:1094});
   const guarded = {...chosen,exclude:['Неизвестный посёлок']};
-  assert.deepEqual(statuses(build(catalog,[guarded]).rows),{partial:2, empty:649});
+  assert.deepEqual(statuses(build(catalog,[guarded]).rows),{partial:2, empty:1094});
+});
+
+test('Округа распределены по складам, Нижегородская область остаётся в московских рейсах', async () => {
+  const { rows } = build(catalog, await initial());
+  const codes = unpack.territories(directory).map(a => a.code);
+  assert.deepEqual(codes.sort(), Object.keys(directory.regions).sort());
+  for (const [group, warehouse, regions, count] of [
+    ['ЦФО','Москва',18,478], ['СЗФО','Санкт-Петербург',11,217],
+    ['ЮФО','Краснодар',8,203], ['ПФО','Москва',1,50],
+  ]) {
+    const subset = rows.filter(r => inScope(r,group,''));
+    assert.equal(new Set(subset.map(d => d.region)).size,regions);
+    assert.equal(subset.length,count);
+    for (const row of subset) {
+      assert.equal(districts.get(row.id).warehouse,warehouse);
+      assert.ok(inScope(row,row.region,warehouse));
+    }
+  }
+  const ad = rows.filter(r => inScope(r,'Республика Адыгея','Краснодар'));
+  assert.deepEqual(statuses(ad),{empty:9});
+  assert.equal(ad.filter(r => /район/.test(r.name)).length,7);
+  assert.equal(rows.filter(r => inScope(r,'','Краснодар')).length,203);
+  assert.equal(rows.filter(r => inScope(r,'','Санкт-Петербург')).length,217);
+  assert.equal(rows.filter(r => inScope(r,'','Москва')).length,528);
+  const other = { ...ad[0], hits:[{ zone:{ warehouse:'Москва' } }] };
+  assert.ok(inScope(other,'','Москва'));
+  assert.ok(!inScope(other,'ЦФО','Москва'));
+  assert.ok(!inScope(other,'','Санкт-Петербург'));
+  assert.equal(catalog.lookup('Адыгея / Яблоновский')[0].id,'365285');
 });

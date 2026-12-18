@@ -24,7 +24,7 @@
       index(d, d.name, 'district');
       if (d.fias) index(d, d.fias, 'district');
       for (const s of d.places || []) index(d, s, 'city');
-      if (d.region === 'Москва' || d.region === 'Санкт-Петербург') index(d, d.region, 'city');
+      if (['Москва', 'Санкт-Петербург', 'Севастополь'].includes(d.region)) index(d, d.region, 'city');
     }
     function lookup(rule) {
       const parts = rule.split('/');
@@ -111,7 +111,12 @@
       : live.length ? 'other' : hits.length ? 'off' : 'empty';
     return { ...row, hits, routes, days, status };
   }
-  const model = { indexDistricts, build, view, isRing };
+  // Сохраняем видимость рейсов, назначенных логистом на соседний склад.
+  function inScope(row, area, warehouse) {
+    if (area && row.group !== area && row.region !== area) return false;
+    return !warehouse || row.warehouse === warehouse || row.hits.some(h => h.zone.warehouse === warehouse);
+  }
+  const model = { indexDistricts, build, view, isRing, inScope };
   if (node) module.exports = model;
   else window.deliveryCoverageModel = model;
 })();

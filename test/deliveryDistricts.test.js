@@ -17,6 +17,30 @@ const monday = new Date('2026-03-02T10:59:59Z');
 const calc = (zones, address = home, goods = 2000, now = monday) =>
   quote(normalize({ enabled: false, zones }), address, goods, now);
 
+test('Рейс по Адыгее учитывает все девять территорий, отдельно от Краснодара', () => {
+  const ad = require('../public/districts/AD.json');
+  const route = { ...zone, warehouse:'Краснодар', districts:ad.map(d => d.id) };
+  for (const [lon,lat,id] of [[40.102,44.609,'1850091'], [39.19,44.88,'1850083'],
+    [38.94,44.99,'365285'], [40.18,44.29,'365277']]) {
+    const addr = point(lon,lat);
+    assert.deepEqual(ad.filter(d => position(get(d.id),lon,lat) === 'inside').map(d=>d.id),[id]);
+    manual(calc([{ ...route, active:false }],addr));
+    assert.equal(calc([route],addr).warehouse,'Краснодар');
+  }
+  manual(calc([route],point(38.976,45.035)));
+});
+
+test('Назначение районов в новых регионах работает по координатам дома', () => {
+  const zones = ['KGD','VOR','ROS'].map((code,i) => ({
+    ...zone, id:code, districts:require('../public/districts/'+code+'.json').map(d=>d.id),
+    warehouse:['Санкт-Петербург','Москва','Краснодар'][i],
+  }));
+  assert.equal(calc(zones,point(20.51058,54.71013)).zoneId,'KGD');
+  assert.equal(calc(zones,point(39.2,51.66)).zoneId,'VOR');
+  assert.equal(calc(zones,point(39.72,47.23)).zoneId,'ROS');
+  manual(calc(zones,point(39.38627,51.826)));
+});
+
 function manual(result) {
   assert.equal(result.matched, false);
   assert.equal(result.zoneId, '');

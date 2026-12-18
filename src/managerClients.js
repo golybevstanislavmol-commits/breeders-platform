@@ -1,7 +1,7 @@
 const { html, rub } = require('./html');
 const { ORDER_STATUS } = require('./views');
-const { iso, day } = require('./analytics');
-const { outcomes } = require('./analyticsViews');
+const { iso, day, actionResult } = require('./analytics');
+const { outcomes, labels } = require('./analyticsViews');
 const { customerHistory, text } = require('./deskData');
 const { composeAddress } = require('./checkout');
 const { cents } = require('./money');
@@ -15,8 +15,8 @@ const pageSize = 25;
 // An archive contact and the guest attached to it have a single owner, by c<id>.
 function contacts(lead) {
   return `WITH latest AS (
-  SELECT DISTINCT ON(subject) id,subject,manager,result,note,due
-  FROM analytics_actions ORDER BY subject,id DESC
+  SELECT DISTINCT ON(subject) id,subject,manager,${actionResult} AS result,note,due
+  FROM analytics_actions a ORDER BY subject,id DESC
 ), buyers AS (
   SELECT 'u'||u.id AS subject, CASE WHEN u.desk_guest THEN '+'||u.phone ELSE u.phone END AS phone,
     u.name,u.kennel,u.city
@@ -62,8 +62,8 @@ function href({view,page,q,team,owner}, subject, history=1) {
 async function list(db,user,query,key=null) {
   const state = params(query,user), now = today();
   const digits = /^[+\d ().-]+$/.test(state.q) ? state.q.replace(/\D/g,'').replace(/^8(?=\d{10}$)/,'7') : '';
-  // An assignment without a due date is actionable. A recorded result without a
-  // next contact completes it while keeping the customer in the main directory.
+  // Только явная открытая задача попадает в «Без даты». Закреплённый
+  // клиент без задачи остаётся в справочнике.
   // Card access is checked against the whole allowed area. Filtering the list
   // to a colleague must neither grant nor remove access to a direct link.
   const {rows:[data]} = await db.query(`${contacts(state.lead)}, periods AS (
@@ -106,7 +106,7 @@ async function profile(db,user,contact,query) {
   const history = Math.max(1,Math.min(100000,parseInt(query.history,10)||1));
   const [orders,actions,stats,addresses] = await Promise.all([
     customerHistory(db,user,contact,history),
-    db.query(`SELECT a.result,a.created,a.note,a.due::text,u.name AS owner FROM analytics_actions a
+    db.query(`SELECT ${actionResult} AS result,a.owner_change,a.created,a.note,a.due::text,u.name AS owner FROM analytics_actions a
       JOIN users u ON u.id=a.manager
       WHERE a.subject=$1 AND (a.manager=$2 OR ($3 AND u.role IN ('manager','lead_manager') AND NOT u.is_admin))
       ORDER BY a.id DESC LIMIT 30`, [contact.subject,user.id,isLead(user)]),
@@ -212,21 +212,33 @@ function directory(data) {
 }
 
 function task(a,{now,lead,staff,assign},csrf) {
-  if (a.result==='stop') return html`<div class="ds-tip ds-warn">Не связываться · напоминания отключены</div>`;
-  const title = lead ? (a.manager?'Передать клиента или изменить задачу':'Назначить ответственного') :
-    (a.due||a.result==='assigned'?'Записать результат':'Назначить контакт');
-  return html`${a.manager&&html`<div class="ds-tip">
-    <b>${a.due?when(a.due,now):a.result==='assigned'?'Без даты':'Нет запланированных контактов'}</b>
-    <p>${a.note||outcomes[a.result]}</p>
-  </div>`}
-  <details class="mc-task" id="responsible" ${(!a.manager||assign)&&'open'}><summary>${title}</summary>
+  const active=a.due||a.result==='assigned';
+  const title=a.manager?'Сменить ответственного':'Назначить ответственного';
+  const fields=html`<input type="hidden" name="token" value="${csrf}"><input type="hidden" name="last" value="${a.id}">`;
+  const picker=lead&&html`<label>Ответственный менеджер<select name="manager" required>
+    <option value="">Выберите сотрудника</option>
+    ${staff.map(m=>html`<option value="${m.id}" ${m.id===a.manager&&'selected'}>${m.name}</option>`)}
+  </select></label>`;
+  const owner=lead&&html`<details class="mc-task" id="responsible" ${(!a.manager||assign)&&'open'}><summary>${title}</summary>
     <form method="post" class="ds-controls">
-      <input type="hidden" name="token" value="${csrf}"><input type="hidden" name="last" value="${a.id}">
-      ${lead&&html`<label>Ответственный менеджер<select name="manager" required>
-        <option value="">Выберите сотрудника</option>
-        ${staff.map(m=>html`<option value="${m.id}" ${m.id===a.manager&&'selected'}>${m.name}</option>`)}
-      </select></label>
-      <small>При смене ответственного клиент и его заказы перейдут выбранному менеджеру.</small>`}
+      ${fields}<input type="hidden" name="intent" value="owner">
+      ${picker}
+      <small>${a.result==='stop'?'Запрет на связь сохранится.':active?
+        'Вместе с клиентом перейдут его заказы и текущая задача. Срок сохранится.':
+        'Клиент и его заказы перейдут менеджеру. Новая задача не появится.'}</small>
+      <button class="ds-btn">${a.manager?'Передать клиента':'Назначить'}</button>
+    </form>
+  </details>`;
+  if (a.result==='stop') return html`<div class="ds-tip ds-warn">Не связываться · напоминания отключены</div>${owner}`;
+  return html`${a.manager&&html`<div class="ds-tip">
+    <b>${a.due?when(a.due,now):active?'Без даты':'Нет запланированных контактов'}</b>
+    ${(a.note||outcomes[a.result])&&html`<p>${a.note||outcomes[a.result]}</p>`}
+  </div>`}
+  ${owner}
+  <details class="mc-task"><summary>${!a.manager?'Назначить с задачей':active?'Записать результат или изменить задачу':'Поставить задачу или записать результат'}</summary>
+    <form method="post" class="ds-controls">
+      ${fields}<input type="hidden" name="intent" value="task">
+      ${lead&&(a.manager?html`<input type="hidden" name="manager" value="${a.manager}">`:picker)}
       <label>Результат<select name="result">
         ${Object.entries(outcomes).map(([k,label])=>html`<option value="${k}" ${k===(lead?'assigned':'call')?'selected':''}>${label}</option>`)}
       </select></label>
@@ -302,9 +314,9 @@ function card(data,{orders,history,actions,stats,addresses},csrf) {
         <h2>${data.lead?(a.manager?'Ответственный · '+a.owner:'Без ответственного'):'Следующий контакт'}</h2>
         ${task(a,data,csrf)}
         ${actions.length>0&&html`<details><summary>${data.lead?'История контактов отдела':'Моя история контактов'}</summary>
-          ${actions.map(x=>html`<div class="ds-event"><b>${date(iso(day(+x.created)))} · ${outcomes[x.result]}</b>
+          ${actions.map(x=>html`<div class="ds-event"><b>${date(iso(day(+x.created)))} · ${x.owner_change?labels.owner:labels[x.result]}</b>
             ${data.lead&&html`<small>Ответственный · ${x.owner}</small>`}
-            <p>${x.note}</p>${x.due&&html`<small>Следующий контакт · ${date(x.due)}</small>`}</div>`)}
+            ${x.note&&(!x.owner_change||x.result==='owner')&&html`<p>${x.note}</p>`}${!x.owner_change&&x.due&&html`<small>Следующий контакт · ${date(x.due)}</small>`}</div>`)}
         </details>`}
         ${stats&&html`<details><summary>Статистика покупок</summary>
           <p>Последняя закупка · ${date(iso(stats.last))} · интервал ${stats.cycle??'—'} дн.</p>

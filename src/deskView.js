@@ -3,6 +3,8 @@ const { ORDER_STATUS } = require('./views');
 const CO = require('./checkout');
 const flow = require('./orderFlow');
 const warehouse = require('./warehouseLabel');
+const { describe } = require('./pickup');
+const pickupView = require('./pickupView');
 
 const fmt = new Intl.DateTimeFormat('ru-RU',{timeZone:'Europe/Moscow',day:'2-digit',month:'2-digit',year:'2-digit',hour:'2-digit',minute:'2-digit'});
 const stamp = date => fmt.format(date);
@@ -69,14 +71,15 @@ function frame(base,title,content,{newOrder=false,data,back,due,team,editing=fal
 function queue(base,data,buyer,archive,archivePage) {
   const {rows,filters,counts,view,page,pages,q,source,subject,lead,team}=data;
   const href=(view,page=1)=>base+search({...data,view,page});
-  const toggle = active => base+search({view:view==='free'?'open':view,team:active,source,q});
+  const toggle = active => base+search({view:view==='free'?'open':view,team:active,source,q,
+    subject:active||!buyer?.teamOrder?subject:''});
   return html`
   ${lead && html`<nav class="ds-filters ds-team" aria-label="Область работы">
     <a href="${toggle(false)}" aria-current="${team?'false':'page'}">Мои заказы</a>
     <a href="${toggle(true)}" aria-current="${team?'page':'false'}">Весь отдел</a>
   </nav>`}
   ${buyer && html`<div class="ds-banner">Заказы клиента · ${buyer.name||'Контакт № '+buyer.subject.slice(1)}
-    <a href="${base}/new?subject=${subject}">Оформить ещё один</a></div>`}
+    <a href="${base}/new?subject=${subject}${team?'&team=1':''}">Оформить ещё один</a></div>`}
   <nav class="ds-filters" aria-label="Статус заказа">
     ${Object.entries(filters).filter(([v])=>!special.includes(v)).map(([v,label])=>html`<a href="${href(v)}" aria-current="${view===v?'page':'false'}">${label} <b>${counts[v]}</b></a>`)}
   </nav>
@@ -105,13 +108,18 @@ function queue(base,data,buyer,archive,archivePage) {
       return html`<a class="ds-line ds-row" id="order-${o.id}" href="${base}/${o.id}${search(data,index)}">
         <div><b>№ ${o.id}</b> · ${channel(o)}<small>${stamp(o.created_at)}</small></div>
         <div class="ds-person"><b>${o.name}</b><small>${o.stopped?'Не связываться':masked(o.phone)}${base==='/admin/desk'||team?' · '+owner(o):''}</small></div>
-        <div class="ds-delivery">${pickup?'Самовывоз':d.method==='courier'?'Курьер':'Получение'}<small>${pickup?warehouse(d.point):[d.addr?.city, d.method?CO.deliveryDay(d):o.address,d.slot].filter(Boolean).join(' · ')}</small></div>
+        <div class="ds-delivery">${pickup?'Самовывоз':d.method==='courier'?'Курьер':'Получение'}
+          <small>${pickup?describe(d):[d.addr?.city, d.method?CO.deliveryDay(d):o.address,d.slot].filter(Boolean).join(' · ')}</small>
+          ${pickup && d.pickup_location?.note && html`<small>${d.pickup_location.note}</small>`}
+        </div>
         <div class="ds-badge">${state(o)}${nextStep(o,base==='/admin/desk',team)}</div>
         <div class="ds-price"><b>${amount(o)}</b><small>${o.items.reduce((s,i)=>s+i.qty,0)} шт.${unknownFee(o)?' · без доставки':''}</small></div>
       </a>${buyer && html`<div class="ds-again"><span>${o.items[0]?.name}${o.items.length>1?' и ещё '+(o.items.length-1):''}</span>${repeatLink(base,o.id,subject)}</div>`}`;
     })}
   </section>`:archive.length?'':html`<section class="ds-box ds-empty"><h2>Заказов в этой выборке нет</h2>
-    <a href="${base+search({team,view:'all'})}">Показать все доступные заказы</a></section>`}
+    ${buyer && (q||source||data.owner||view!=='all')
+      ? html`<a href="${base+search({team,view:'all',subject})}">Показать все заказы клиента</a>`
+      : html`<a href="${base+search({team,view:'all'})}">Показать все доступные заказы</a>`}</section>`}
   ${(pages>1||page>1) && html`<nav class="ds-pages">
     ${page>1 && html`<a href="${href(view,page-1)}">← Назад</a>`}
     <span>${page} из ${pages}</span>
@@ -148,7 +156,7 @@ function sideList(base,data,id) {
   const {rows,view,page,pages,filters}=data;
   if (!rows.length) return html`<aside class="ds-side ds-box">В этой выборке больше нет заказов.<a href="${base}">В работу →</a></aside>`;
   return html`<aside class="ds-side"><nav class="ds-orders" aria-label="Очередь заказов">
-    <div class="ds-pair ds-labels">${filters[view]} · ${data.counts[view]} <a href="${base+search(data)}">Все строки</a></div>
+    <div class="ds-pair ds-labels">${view==='all' && data.subject && !data.source ? 'Без архива 1С' : filters[view]} · ${data.counts[view]} <a href="${base+search(data)}">Все строки</a></div>
     ${rows.map((r,index)=>html`<a class="ds-compact" href="${base+'/'+r.id+search(data,index)}" aria-current="${r.id===id?'page':'false'}">
       <div class="ds-pair"><b>№ ${r.id}</b>${state(r)}</div>
       <div class="ds-pair"><b>${r.name}</b><b>${amount(r)}</b></div>
@@ -232,7 +240,7 @@ function detail(base,o,events,token,assign,snapshot,runs,data,row) {
         ${o.kennel && html`<p>${o.kennel}</p>`}
         <div class="ds-method">
           <div><b>${CO.METHODS[d.method]||'Получение'}</b>
-            <small>${warehouse(d.point)||d.address||o.address}</small>
+            <small>${d.method==='pickup' && d.point ? pickupView.summary(d) : d.address||o.address}</small>
             ${d.delivery && html`<small>${d.delivery.route?d.delivery.warehouse+' · '+d.delivery.route:'Маршрут требует согласования'}</small>`}
             ${d.method==='courier' && html`<small>${CO.deliveryDay(d)} ${d.slot}</small>`}
             ${d.addr_note && html`<small>${d.addr_note}</small>`}

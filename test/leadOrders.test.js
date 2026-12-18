@@ -74,6 +74,7 @@ test('Заказы главного менеджера и границы отд�
   }
   const head = await login(lead), rep = await login(manager);
   const denied = res => assert.ok([403,404,409].includes(res.status), 'Ожидался отказ, HTTP ' + res.status);
+  const clientOrders = (client, filters = '') => desk + '?view=all&subject=' + client.subject + filters;
 
   await t.test('Личные заказы, отдел и ответственный. Подмена параметров не расширяет права', async () => {
     assert.deepEqual(await head.queue(), [ownId]);
@@ -99,6 +100,17 @@ test('Заказы главного менеджера и границы отд�
     for (const path of ['/admin/desk','/admin/users/new','/admin/payments']) {
       assert.equal((await head.request(path)).status,403);
     }
+  });
+
+  await t.test('Прямая ссылка на заказы коллеги или свободного клиента открывает весь отдел', async () => {
+    for (const [client,id] of [[other,otherId],[free,freeId]]) {
+      const page = await head.request(clientOrders(client));
+      assert.equal(page.status,200);
+      assert.match(page.html,/aria-current="page">Весь отдел</);
+      assert.deepEqual([...page.html.matchAll(/id="order-(\d+)"/g)].map(m=>+m[1]),[id]);
+    }
+    denied(await head.request(clientOrders(privateBuyer)));
+    denied(await rep.request(clientOrders(free)));
   });
 
   await t.test('Главный обрабатывает и повторяет заказ, постоянный ответственный сохраняется', async () => {
@@ -144,10 +156,11 @@ test('Заказы главного менеджера и границы отд�
     const {id} = await one(`INSERT INTO archive_orders(ref,num,ordered,posted,status,total,currency,phones,data)
       VALUES ($1,'УТ-112',now(),true,'Закрыт',150,'RUB',$2,$3) RETURNING id`,
       [randomUUID(),[contact.phone],{lines:[{qty:1,name:'Архивная строка',sku:product.sku}]}]);
-    const history = client => head.request(desk + '?view=all&team=1&subject=' + client.subject);
+    const history = client => head.request(clientOrders(client,'&team=1'));
     const repeat = desk + '/new?repeat=a' + id + '&subject=' + contact.subject;
     for (const hidden of [unknown,suspect]) {
       denied(await history(hidden));
+      denied(await head.request(clientOrders(hidden)));
       assert.deepEqual(await head.search(hidden.phone),[]);
     }
     // У свободного клиента подтверждённый номер не открывает свободный архив отдела.
@@ -162,6 +175,17 @@ test('Заказы главного менеджера и границы отд�
     const orders = await history(contact);
     assert.equal(orders.status,200);
     assert.ok(orders.html.includes('УТ-112'));
+    for (const filters of ['', '&q='+encodeURIComponent('УТ-112')]) {
+      const page = await head.request(clientOrders(contact,filters));
+      assert.equal(page.status,200);
+      assert.match(page.html,/Все · 1</);
+      assert.match(page.html,/УТ-112/);
+      assert.match(page.html,/Архивная строка/);
+    }
+    const site = await head.request(clientOrders(contact,'&source=site'));
+    assert.equal(site.status,200);
+    assert.match(site.html,/Все · 0</);
+    assert.doesNotMatch(site.html,/УТ-112|Архивная строка/);
     assert.equal((await head.request(repeat)).status,200);
     const created = await head.create(contact.subject,{repeat_id:'a'+id});
     assert.equal(created.status,200,created.html.slice(0,150));

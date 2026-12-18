@@ -1,6 +1,7 @@
 const { html, rub } = require('./html');
 const { ADDR_FIELDS, METHODS, PAYMENTS, deliveryAssets, deliveryPanel, deliveryDay, deliveryCost } = require('./checkout');
 const warehouseLabel = require('./warehouseLabel');
+const { locations, describe } = require('./pickup');
 const stores = require('./cities').stores.map(id => [id, warehouseLabel(id)]);
 
 // При запрете контакта не передаём в браузер телефон и адресную книгу.
@@ -25,6 +26,35 @@ function buyerFields(client, previous) {
     </select></label>`;
 }
 
+function pickupOptions(cfg, previous) {
+  const points = locations(cfg);
+  const hadPickup = previous.method === 'pickup';
+  const old = previous.pickup_location;
+  const current = hadPickup && points.find(p => p.point === previous.point);
+  // Ключ склада сохраняется даже после переезда. Прежний адрес нельзя подтвердить молча.
+  const moved = old && current && (old.address !== current.address || old.city !== current.city);
+  const reselect = hadPickup && (!current || moved || (!old && current.address));
+  const last = describe(previous);
+  const selected = reselect ? null : current || (points.length === 1 && points[0]);
+  return html`<fieldset id="df-pickup" aria-labelledby="df-warehouse-title">
+    <div class="df-row"><b id="df-warehouse-title">Склад самовывоза</b><small>Бесплатно</small></div>
+    ${reselect && html`<div class="df-repeat df-warning">
+      <b>${!current ? 'Прежний пункт самовывоза недоступен' : moved ? 'Адрес склада изменился' : 'Проверьте адрес склада'}</b>
+      ${last && html`<span>В заказе · ${last}</span>`}
+      <span>Уточните адрес у клиента и выберите склад.</span>
+    </div>`}
+    ${points.map((p, i) => html`<label class="df-warehouse">
+      <input type="radio" name="point" value="${i}" data-place="${[p.city,p.address].filter(Boolean).join(', ')}" required ${p === selected && 'checked'}>
+      <span class="df-location">
+        <b>${p.city}</b>
+        ${p.address && html`<span>${p.address}</span>`}
+        ${p.hours && html`<small>Выдача · ${p.hours}</small>`}
+        ${p.note && html`<small class="df-pickup-note">${p.note}</small>`}
+      </span>
+    </label>`)}
+  </fieldset>`;
+}
+
 function form({ base, token, key, cfg, days, client, repeat = null, edit = null }) {
   const methods = Object.keys(METHODS).filter(m => cfg[m]);
   const previous = edit?.details || repeat?.details || {};
@@ -33,9 +63,8 @@ function form({ base, token, key, cfg, days, client, repeat = null, edit = null 
   const points = edit?.points || 0;
   const method = methods.includes(previous.method) ? previous.method : methods[0];
   const address = previous.method === 'courier' ? previous.addr || {} : {};
-  const pointChanged = previous.method === 'pickup' && !cfg.pickup_points.includes(previous.point);
   const dynamic = cfg.courier && cfg.delivery?.enabled;
-  return html`<link rel="stylesheet" href="/deskForm.css?v=5">
+  return html`<link rel="stylesheet" href="/deskForm.css?v=6">
   ${cfg.courier ? deliveryAssets(dynamic) : ''}
   <form class="df" method="post" action="${base}${edit ? '/' + edit.id + '/edit' : '/new'}" autocomplete="off" data-base="${base}"
     data-delivery="${dynamic ? '' : cfg.courier_price}" data-free="${dynamic ? '' : cfg.free_from}"
@@ -90,13 +119,7 @@ function form({ base, token, key, cfg, days, client, repeat = null, edit = null 
         <div class="df-switch" role="radiogroup" aria-label="Способ получения">${methods.map(m => html`<label>
           <input type="radio" name="method" value="${m}" ${m === method && 'checked'}><span>${METHODS[m]}</span></label>`)}
         </div>
-        ${cfg.pickup && html`<fieldset id="df-pickup">
-          <label>Пункт самовывоза<select name="point" required>
-            ${(cfg.pickup_points.length > 1 || pointChanged) && html`<option value="">Выберите пункт</option>`}
-            ${cfg.pickup_points.map((p, i) => html`<option value="${i}" ${p === previous.point && 'selected'}>${warehouseLabel(p)}</option>`)}
-          </select></label>
-          ${pointChanged && html`<small class="df-warning">Прежнего пункта самовывоза нет в списке. Уточните адрес у клиента.</small>`}
-        </fieldset>`}
+        ${cfg.pickup && pickupOptions(cfg, previous)}
         ${cfg.courier && html`<fieldset id="df-courier">
           <div id="df-addresses" role="group" aria-labelledby="df-address-title" hidden>
             <b id="df-address-title">Адреса клиента</b>
@@ -148,6 +171,7 @@ function form({ base, token, key, cfg, days, client, repeat = null, edit = null 
         <div class="df-row"><span id="df-count"></span><b id="df-cost"></b></div>
         ${points > 0 && html`<div class="df-row"><span>Списано баллами</span><b>−${rub(points)}</b></div>`}
         <div class="df-row"><span id="df-method"></span><b id="df-fee"></b></div>
+        <small id="df-warehouse" hidden></small>
         <div class="df-row df-sum"><span id="df-caption">Итого</span><strong id="df-amount"></strong></div>
       </div>
       ${!edit && html`<small>Заказ появится в списке новых. Подтвердите его отдельно после проверки.</small>`}
@@ -158,7 +182,7 @@ function form({ base, token, key, cfg, days, client, repeat = null, edit = null 
       ${edit && html`<a class="df-cancel" href="${edit.href}">Вернуться без сохранения</a>`}
     </aside>
   </form>
-  <script src="/deskForm.js?v=9" defer></script>`;
+  <script src="/deskForm.js?v=10" defer></script>`;
 }
 
 module.exports = { form, clientForForm };

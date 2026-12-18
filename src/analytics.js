@@ -9,7 +9,15 @@ CREATE TABLE IF NOT EXISTS analytics_actions (
  id serial PRIMARY KEY, subject text NOT NULL, manager integer REFERENCES users(id),
  result text NOT NULL, note text NOT NULL, due date, created timestamptz NOT NULL DEFAULT now());
 ALTER TABLE analytics_actions ADD COLUMN IF NOT EXISTS actor integer REFERENCES users(id);
+ALTER TABLE analytics_actions ADD COLUMN IF NOT EXISTS owner_change boolean NOT NULL DEFAULT false;
 CREATE INDEX IF NOT EXISTS analytics_subject ON analytics_actions(subject,created DESC);`;
+// В старых назначениях служебная запись имела тот же результат, что и
+// открытая задача. Уточняем только известные записи при чтении, без
+// переписывания истории и без потери реальных задач без срока.
+const actionResult = `CASE WHEN a.result='assigned' AND a.due IS NULL AND (
+  (a.actor IS NULL AND (a.note LIKE 'Закреплён по истории 1С%' OR a.note LIKE 'На распределение%'))
+  OR a.note IN ('Создан при оформлении заказа','Передано администратору после снятия роли')
+) THEN 'owner' ELSE a.result END`;
 const day=ms=>Math.floor((ms+10800000)/86400000);
 const iso=d=>new Date(d*86400000).toISOString().slice(0,10);
 const num=d=>Date.parse(d)/86400000;
@@ -226,4 +234,4 @@ function start(pool){
  const run=()=>tick(pool).catch(()=>console.error('analytics-daily unavailable'));
  run();setInterval(run,300000).unref();
 }
-module.exports={schema,analyze,calculate,refresh,day,iso,start};
+module.exports={schema,actionResult,analyze,calculate,refresh,day,iso,start};

@@ -197,6 +197,7 @@ function adminView({ config, revision, token, status, mapKey = '' }) {
     <div id="da-controls">
       <div class="da-row da-title">
         <h1>Логистика</h1>
+        <a href="/admin/checkout#pickup">Склады самовывоза</a>
         <a href="/admin/delivery/runs">Заказы по рейсам →</a>
       </div>
       <div class="da-row da-header">

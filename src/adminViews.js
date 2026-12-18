@@ -3,7 +3,7 @@ const { badge, ORDER_STATUS, REVIEW_STATUS, LITTER_STATUS, netLabel, tierNeeds }
 const { REASON_LABELS, TURNOVER_MONTHS, fmtPct, RULES } = require('./points');
 
 const tabs = (active, counts) => html`<div class="tabs">
-  ${[['orders', 'Заказы', counts.orders], ['delivery','Логистика'], ['analytics','Аналитика'], ['reviews', 'Отзывы', counts.reviews], ['litters', 'Помёты', counts.litters],
+  ${[['orders', 'Заказы', counts.orders], ['payments', 'Платежи · тест'], ['delivery','Логистика'], ['analytics','Аналитика'], ['reviews', 'Отзывы', counts.reviews], ['litters', 'Помёты', counts.litters],
      ['breeders', 'Заводчики'], ['users', 'Пользователи'], ['sms', 'СМС'], ['loyalty', 'Лояльность'], ['products', 'Каталог'], ['export', 'Выгрузка'], ['onec', '1С']]
     .map(([k, l, c]) => html`<a href="/admin/${k}" class="${k === active ? 'on' : ''}">${l}${c ? html` <span class="cnt">${c}</span>` : ''}</a>`)}
 </div>`;

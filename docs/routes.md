@@ -2,7 +2,7 @@
 
 [Архитектура](architecture.md) · [Роли](club.md) · [Заказы](commerce.md)
 
-В порядке регистрации — 175 обработчиков и 8 подключений middleware по префиксу.
+В порядке регистрации — 181 обработчиков и 8 подключений middleware по префиксу.
 `auth` требует входа, `admin` проверяет признак администратора. `-` обозначает прочий обработчик.
 Проверки на префиксе `USE` действуют и на последующие вложенные маршруты. Права менеджера, владение объектом, токены форм и условия внутри функций здесь не показаны.
 
@@ -10,6 +10,7 @@
 
 | Метод | Путь | Цепочка |
 |---|---|---|
+| POST | `/hooks/sber/test/:token` | `-,-` |
 | GET | `/catalog-img/:id/:size.webp` | `-` |
 | GET | `/` | `-` |
 | GET | `/rules` | `-` |
@@ -157,6 +158,11 @@
 | POST | `/admin/orders/:id` | `admin,-` |
 | GET | `/admin/checkout` | `admin,-` |
 | POST | `/admin/checkout` | `admin,-` |
+| GET | `/admin/payments` | `admin,-` |
+| POST | `/admin/payments/new` | `admin,-` |
+| GET | `/admin/payments/:id` | `admin,-` |
+| GET | `/admin/payments/:id/pay` | `admin,-` |
+| POST | `/admin/payments/:id/:action` | `admin,-` |
 | GET | `/admin/delivery` | `admin,-` |
 | GET | `/admin/delivery/runs` | `admin,-` |
 | POST | `/admin/delivery` | `admin,-,-,-` |

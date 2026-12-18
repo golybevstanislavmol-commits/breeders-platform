@@ -4,6 +4,11 @@
   const $ = id => document.getElementById('da-' + id);
   const state = JSON.parse(root.dataset.state);
   const token = root.dataset.token;
+  const ckad = state.ckad;
+  ckad.polygon ??= state.config.zones.find(z => z.id === ckad.id).polygon;
+  const originalRing = JSON.stringify(ckad.polygon);
+  const search = $('search');
+  const searchKey = text => text.trim().toLowerCase().replaceAll('ё', 'е').replace(/[-‐‑–—\s]+/g, ' ');
   const enabled = $('enabled'), filter = $('filter'), lookup = $('lookup');
   const query = lookup.elements.query, goods = lookup.elements.goods;
   const tabs = root.querySelectorAll('.da-switch button');
@@ -41,6 +46,8 @@
   }
 
   function showTab(id) {
+    if (id === 'summary') showSummary();
+    if (id === 'check') updateTrial();
     for (const tab of tabs) {
       const target = document.getElementById(tab.getAttribute('aria-controls'));
       target.hidden = target.id !== 'da-' + id;
@@ -49,6 +56,7 @@
   }
   tabs[0].onclick = () => showTab('check');
   tabs[1].onclick = () => showTab('zones');
+  tabs[2].onclick = () => showTab('summary');
 
   function clearResult() {
     checking?.abort();
@@ -72,7 +80,10 @@
     clearResult();
     message('Есть несохранённые изменения');
   }
-  enabled.onchange = changed;
+  enabled.onchange = () => {
+    changed();
+    if (!$('summary').hidden) showSummary();
+  };
   window.addEventListener('beforeunload', event => {
     if (dirty) { event.preventDefault(); event.returnValue = ''; }
   });
@@ -108,7 +119,7 @@
   function polygon(input) {
     let points;
     try { points = JSON.parse(input.value.trim() || '[]'); } catch { return null; }
-    return Array.isArray(points) && points.length <= 500 && points.every(p =>
+    return Array.isArray(points) && points.length <= 2500 && points.every(p =>
       Array.isArray(p) && p.length === 2 && p.every(Number.isFinite) &&
       Math.abs(p[0]) <= 180 && Math.abs(p[1]) <= 90) ? points : null;
   }
@@ -163,6 +174,14 @@
     function describePolygon(points) {
       find('[data-vertices]').textContent = !points ? 'Проверьте координаты'
         : points.length ? 'Точек на границе · ' + points.length : 'Граница не задана';
+      if (z.id === ckad.id) {
+        const preset = JSON.stringify(points) === originalRing;
+        const restore = find('[data-restore]');
+        restore.hidden = preset && !mapHost.querySelector('[data-dm-pending]');
+        restore.textContent = points?.length ? 'Вернуть границу ЦКАД' : 'Нанести границу ЦКАД';
+        find('[data-outline]').textContent = preset ? 'Граница нанесена по середине между проезжими частями. Проверьте адреса у развязок.'
+          : points?.length ? 'Свой контур. Можно вернуть исходную границу, сохранив расписание и тариф.' : 'Для этой зоны доступна готовая граница.';
+      }
     }
     function writePolygon(points) {
       coords.value = points.length ? JSON.stringify(points) : '';
@@ -182,6 +201,14 @@
       });
     });
     mapToggle.addEventListener('click', () => { find('.da-coords').hidden = !mapHost.hidden; });
+    find('[data-restore]').onclick = () => {
+      if ((coords.value.trim() || mapHost.querySelector('[data-dm-pending]')) &&
+        !confirm('Заменить текущий контур исходной границей ЦКАД в черновике? Остальные поля сохранятся.')) return;
+      if (!mapHost.hidden) closeMap();
+      writePolygon(ckad.polygon);
+      changed();
+      mapToggle.click();
+    };
     field('warehouse').onchange = () => {
       if (!mapHost.hidden && !mapHost.querySelector('[data-dm-pending]')) { closeMap(); mapToggle.click(); }
       if (filter.value) filter.value = field('warehouse').value;
@@ -194,12 +221,24 @@
       }
       if (event.target === coords) describePolygon(polygon(coords));
       changed();
-      if (['name', 'active', 'days', 'priority'].includes(event.target.name)) refresh();
+      if (['name', 'active', 'days', 'priority'].includes(event.target.name)) {
+        if (event.target.name === 'name') search.value = '';
+        refresh();
+      }
     });
 
     const days = () => week.filter(box => box.checked).map(box => +box.value);
     const summary = () => ({ name: field('name').value.trim(), warehouse: field('warehouse').value,
       priority: +field('priority').value, days: days(), active: field('active').checked });
+    const rules = key => field(key).value.split('\n').map(s => s.trim()).filter(Boolean);
+    // Сводка доступна даже во время рисования контура или заполнения полей.
+    // Не вызываем read(), который сообщает об ошибках и переводит фокус.
+    function inspect() {
+      const price = field('price');
+      return { id: z.id, ...summary(), include: rules('include'), exclude: rules('exclude'),
+        polygon: polygon(coords), pending: !!mapHost.querySelector('[data-dm-pending]'),
+        price: !price.validity.valid ? NaN : price.value === '' ? null : price.valueAsNumber };
+    }
     function read() {
       const name = summary().name || 'Новый маршрут';
       function invalid(input, text) {
@@ -219,10 +258,9 @@
       }
       const skip = closed(), add = extra();
       if (skip.some(d => add.includes(d))) invalid(field('extra'), 'Дата одновременно исключена и добавлена.');
-      const rules = key => field(key).value.split('\n').map(s => s.trim()).filter(Boolean);
       const points = polygon(coords);
       if (mapHost.querySelector('[data-dm-pending]')) invalid(coords, 'Проверьте и примените текст координат на карте.');
-      if (!points || (points.length && points.length < 3)) invalid(coords, 'Нужны от 3 до 500 точек в формате JSON или пустое поле.');
+      if (!points || (points.length && points.length < 3)) invalid(coords, 'Нужны от 3 до 2500 точек в формате JSON или пустое поле.');
       const result = summary();
       if (result.active) {
         if (!result.days.length) invalid(week[0], 'Выберите дни доставки.');
@@ -248,21 +286,151 @@
         createZone({ ...copy, active: false, name: ('Копия · ' + copy.name).slice(0, 120) });
       } catch (error) { message(error.message, true); }
     };
-    return { panel, read, summary, field, remove() { closeMap(); panel.remove(); } };
+    return { panel, read, summary, inspect, field, remove() { closeMap(); panel.remove(); } };
+  }
+
+  function routeButton(row, label) {
+    const button = element('button', label, 'da-route-link');
+    button.onclick = () => {
+      focusZone(row.item);
+      $('zone').scrollIntoView({ block: 'start' });
+      row.item.editor.field('name').focus({ preventScroll: true });
+    };
+    return button;
+  }
+
+  function showSummary() {
+    const rows = zones.map(item => {
+      const z = item.editor ? item.editor.inspect() : item.data;
+      const noZone = !z.include.length && !(z.polygon?.length >= 3);
+      const issues = [];
+      if (!z.name) issues.push('Без названия');
+      if (!z.days.length) issues.push('Нет дней');
+      if (noZone) issues.push('Нет зоны');
+      if (!z.active) issues.push('Выключен');
+      if (Number.isNaN(z.price)) issues.push('Проверьте цену');
+      if (z.pending || !z.polygon || (z.polygon.length && z.polygon.length < 3)) issues.push('Проверьте контур');
+      return { item, ...z, issues, noZone };
+    });
+    $('store-status').textContent = 'Расчёт в магазине ' + (state.config.enabled ? 'включён' : 'выключен');
+    $('summary-note').textContent = (dirty ? 'Показан черновик. ' : '') +
+      (enabled.checked !== state.config.enabled ? 'После сохранения расчёт будет ' + (enabled.checked ? 'включён. ' : 'выключен. ') : '') +
+      'Считаем все маршруты, включая выключенные. Пустая цена означает согласование, 0 ₽ — бесплатную доставку. Нажмите на показатель, чтобы открыть список.';
+    const list = $('selection-list'), grid = $('warehouses');
+    function select(label, group, active) {
+      for (const b of grid.querySelectorAll('button')) b.setAttribute('aria-pressed', String(b === active));
+      $('issues').hidden = !active;
+      $('selection').textContent = label + ' · ' + group.length;
+      list.replaceChildren(...group.map(row => {
+        const button = routeButton(row, row.name || 'Новый маршрут');
+        const days = row.days.map(d => weekdays[d - 1]).join(', ');
+        const fee = row.price === null ? 'По согласованию' : row.price === 0 ? 'Бесплатно' : Number.isFinite(row.price) ? rub(row.price) : '';
+        const item = element('div', '', 'da-review');
+        item.append(button, element('span', [row.warehouse, days, fee].filter(Boolean).join(' · ')));
+        if (row.issues.length) item.append(element('b', row.issues.join(' · '), 'da-warn'));
+        return item;
+      }));
+      if (!group.length) list.append(element('p', 'Нет маршрутов по выбранному условию.', 'da-note'));
+    }
+    const metrics = [
+      ['Дни заданы', row => row.days.length], ['Без дней', row => !row.days.length],
+      ['Без зоны', row => row.noZone], ['Выключено', row => !row.active],
+      ['По согласованию', row => row.price === null], ['Бесплатно', row => row.price === 0],
+    ];
+    grid.replaceChildren();
+    for (const option of filter.options) {
+      const group = rows.filter(row => !option.value || row.warehouse === option.value);
+      const card = element('div', '', 'da-warehouse');
+      for (const [label, matches] of [[option.text, () => true], ...metrics]) {
+        const subset = group.filter(matches);
+        const button = element('button', label);
+        button.append(element('strong', subset.length));
+        button.disabled = !subset.length;
+        button.onclick = () => select(label === option.text ? label : option.text + ' · ' + label, subset, button);
+        card.append(button);
+      }
+      grid.append(card);
+    }
+    $('issues').onclick = () => select('Требуют внимания', rows.filter(row => row.issues.length));
+    $('issues').onclick();
+    comparePlan(rows);
+  }
+
+  function comparePlan(rows) {
+    const key = text => text.trim().toLowerCase().replaceAll('ё', 'е').replace(/\s+/g, ' ').replace(/\s*\/\s*/g, '/');
+    let total = 0, matched = 0, complete = 0;
+    $('plan').replaceChildren(...state.regionalPlan.map(({ id, name, day, cities }) => {
+      const row = rows.find(r => r.id === id);
+      const included = new Set(row?.include.map(key));
+      const excluded = new Set(row?.exclude.map(key));
+      const issues = [];
+      if (!row) issues.push('Рейс отсутствует');
+      else {
+        if (!row.active) issues.push('Рейс выключен');
+        if (row.warehouse !== 'Москва') issues.push('Другой склад · ' + row.warehouse);
+        if (!row.days.includes(day)) issues.push(row.days.length ? 'Другой день · ' + row.days.map(d => weekdays[d - 1]).join(', ') : 'Не заданы дни');
+      }
+      const scheduled = !issues.length;
+      const stops = element('div', '', 'da-stops');
+      for (const city of cities) {
+        const cityKey = key(city.rule), district = key(city.districtRule || ''), alias = key(city.aliasRule || '');
+        const blocked = rule => excluded.has(rule) || excluded.has(rule.split('/').pop());
+        const skipped = blocked(cityKey) || (district && blocked(district)) || (alias && blocked(alias));
+        const cityOK = (included.has(cityKey) || (alias && included.has(alias))) && !skipped;
+        const districtOK = !district || included.has(district);
+        total++;
+        if (scheduled && cityOK && districtOK) matched++;
+        let note = '';
+        if (row) {
+          if (skipped) note = 'исключение';
+          else if (!cityOK) note = 'нет правила города';
+          else if (!districtOK) note = 'нет правила района';
+        }
+        stops.append(element('span', city.name + (note ? ' · ' + note : ''), note ? 'da-warn' : ''));
+      }
+      const line = element('div', '', 'da-plan-row');
+      const heading = element('div', '', 'da-plan-day');
+      heading.append(element('b', weekdays[day - 1] + ' · №' + id.split('-').pop()));
+      const ok = scheduled && !stops.querySelector('.da-warn');
+      if (ok) complete++;
+      heading.append(element('span', issues.join(' · ') || (ok ? 'Совпадает' : 'Сверьте правила'), ok ? 'da-live' : 'da-warn'));
+      line.append(heading, stops);
+      if (row) {
+        const button = routeButton(row, 'Открыть →');
+        button.setAttribute('aria-label', 'Открыть маршрут ' + (row.name || id));
+        line.append(button);
+      } else {
+        const restore = element('button', 'Вернуть рейс', 'da-route-link');
+        restore.onclick = () => createZone({ name, warehouse:'Москва', days:[day], cutoff:'14:00', active:false,
+          priority:10, include:cities.flatMap(c => [c.rule, c.districtRule, c.aliasRule].filter(Boolean)),
+          exclude:[], polygon:[], closed:[], extra:[], min:0, price:null, freeFrom:null }, id);
+        line.append(restore);
+      }
+      return line;
+    }));
+    $('matched').textContent = 'Совпало направлений — ' + complete + ' из ' + state.regionalPlan.length + ', остановок — ' + matched + ' из ' + total;
   }
 
   function focusZone(entry) {
     showTab('zones');
+    search.value = '';
     filter.value = '';
     current = entry;
     refresh();
   }
   function refresh() {
+    const term = searchKey(search.value);
     const rows = zones.map(item => ({ item, ...item.editor?.summary() || item.data }))
-      .filter(row => !filter.value || filter.value === row.warehouse);
+      .filter(row => !filter.value || filter.value === row.warehouse)
+      .filter(row => {
+        if (!term) return true;
+        const rules = row.item.editor?.field('include').value ?? row.item.data.include.join('\n');
+        return searchKey([row.name, row.warehouse, rules].join('\n')).includes(term);
+      });
     if (!rows.some(row => row.item === current)) current = rows[0]?.item;
     $('count').textContent = rows.length;
     $('new').disabled = zones.length >= 100;
+    $('add-ckad').hidden = zones.some(item => item.data.id === ckad.id) || (!!filter.value && filter.value !== ckad.warehouse);
     const buttons = rows.map(row => {
       const button = element('button', '', 'da-route');
       button.setAttribute('aria-pressed', String(current === row.item));
@@ -279,19 +447,25 @@
       return button;
     });
     const pos = $('list').scrollTop;
-    $('list').replaceChildren(...(buttons.length ? buttons : [element('p', 'Для этого склада пока нет маршрутов.', 'da-note')]));
+    $('list').replaceChildren(...(buttons.length ? buttons : [element('p', term ? 'Нет совпадений. Проверьте название и склад.' : 'Для этого склада пока нет маршрутов.', 'da-note')]));
     $('list').scrollTop = pos;
     if (current && !current.editor) current.editor = createEditor(current);
     for (const zone of zones) if (zone.editor) zone.editor.panel.hidden = zone !== current;
     $('zone').hidden = !current;
   }
   filter.onchange = refresh;
-  function createZone(data) {
+  search.oninput = refresh;
+  $('add-ckad').onclick = () => createZone(ckad, ckad.id);
+  function createZone(data, originalId) {
     if (zones.length >= 100) return message('Доступно до 100 маршрутов.', true);
-    const id = 'zone-' + Array.from(crypto.getRandomValues(new Uint8Array(10)), n => n.toString(16).padStart(2, '0')).join('');
+    if (originalId && zones.some(item => item.data.id === originalId)) return;
+    const id = originalId || 'zone-' + Array.from(crypto.getRandomValues(new Uint8Array(10)), n => n.toString(16).padStart(2, '0')).join('');
     current = { data: { ...data, id } };
     zones.unshift(current);
     changed();
+    showTab('zones');
+    search.value = '';
+    if (filter.value) filter.value = data.warehouse;
     refresh();
     $('list').scrollTop = 0;
     current.editor.field('name').focus();
@@ -309,6 +483,8 @@
     current = zones.find(item => item.data.id === id);
     dirty = false;
     refresh();
+    updateTrial();
+    if (!$('summary').hidden) showSummary();
   }
   const draft = () => ({
     enabled: enabled.checked, zones: zones.map(item => item.editor ? item.editor.read() : item.data),
@@ -466,7 +642,13 @@
     }
     $('comparison').hidden = false;
   }
-  function showResult({ quote: q, address: a }, config, total) {
+  function updateTrial() {
+    const entry = zones.find(item => item.data.id === ckad.id);
+    const route = entry?.editor?.inspect() || entry?.data;
+    $('try-ckad').hidden = !route || route.active || !route.days.length || !(route.polygon?.length >= 3);
+  }
+  function showResult({ quote: q, address: a }, config, total, trial) {
+    $('simulation').hidden = !trial;
     const index = config.zones.findIndex(zone => zone.id === q.zoneId);
     const zone = config.zones[index];
     const verdict = !q.matched ? 'Доставка по согласованию' : q.belowMinimum ? 'Сумма ниже минимальной'
@@ -500,9 +682,10 @@
       ['Регион', a.region], ['Район', a.area], ['Город', a.city], ['Улица и дом', a.street],
       ...(point ? [['Широта, долгота', a.lat + ', ' + a.lon]] : []),
     ]);
-    $('preview').hidden = !point && !zone?.polygon.length;
+    const display = trial || zone;
+    $('preview').hidden = !point && !display?.polygon.length;
     closePreview = mapButton($('preview'), $('preview-map'), () => window.deliveryMap.preview($('preview-map'), {
-      polygon: zone?.polygon || [], point, warehouse: q.warehouse,
+      polygon: display?.polygon || [], point, warehouse: display?.warehouse || q.warehouse,
     }));
     $('result').hidden = false;
   }
@@ -519,12 +702,15 @@
     checking = task;
     const total = goods.valueAsNumber;
     const compare = event.submitter?.id === 'da-compare';
+    const trial = event.submitter?.id === 'da-try-ckad' && config.zones.find(z => z.id === ckad.id);
+    // В draft() неоткрытые маршруты ссылаются на оригиналы. Меняем только копию для запроса.
+    if (trial) config.zones = config.zones.map(z => z === trial ? { ...z, active:true } : z);
     $('check-status').textContent = compare ? 'Сравниваем Яндекс и DaData…' : 'Проверяем адрес…';
     try {
       const response = await post('/admin/delivery/check', { query: text, goods: total, token, config, compare }, task.signal);
       if (task.signal.aborted) return;
       if (response.comparison) showComparison(response.comparison);
-      else showResult(response, config, total);
+      else showResult(response, config, total, trial);
       $('check-status').textContent = '';
     } catch (error) {
       if (!task.signal.aborted) $('check-status').textContent = error.status ? error.message : 'Не удалось проверить адрес. Попробуйте ещё раз.';

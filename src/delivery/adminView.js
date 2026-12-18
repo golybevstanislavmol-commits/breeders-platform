@@ -1,4 +1,5 @@
 const { html } = require('../html');
+const { regionalPlan, ckadFile, ckadTemplate } = require('./config');
 
 const warehouses = ['Москва', 'Санкт-Петербург', 'Краснодар'];
 const days = ['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Вс'];
@@ -40,7 +41,15 @@ function zoneTemplate() {
           <label>Куда доставляем<textarea name="include" rows="4" placeholder="Истра&#10;Дедовск"></textarea></label>
           <label>Исключения<textarea name="exclude" rows="4" placeholder="Города или районы"></textarea></label>
         </div>
-        <p class="da-note" data-ckad hidden>Для маршрута по ЦКАД сначала нарисуйте границу на карте или укажите её координаты.</p>
+        <div class="da-ckad" data-ckad hidden>
+          <strong>ЦКАД · А-113</strong>
+          <p data-outline></p>
+          <div class="da-buttons">
+            <button type="button" class="da-secondary" data-restore>Вернуть границу ЦКАД</button>
+            <a href="/${ckadFile}" download>Скачать исходный GeoJSON</a>
+          </div>
+          <p class="da-note">В «Проверке адреса» можно проверить границу без включения маршрута.</p>
+        </div>
       </div>
       <div class="da-row">
         <button type="button" class="da-secondary" data-map-toggle aria-expanded="false">Открыть карту</button>
@@ -52,7 +61,7 @@ function zoneTemplate() {
         <label>Список точек в JSON, сначала долгота, затем широта
           <textarea rows="3" spellcheck="false" placeholder="[[37.3,55.6],[37.6,55.9],[37.8,55.6]]"></textarea>
         </label>
-        <p class="da-note">От 3 до 500 точек. Чтобы удалить границу, очистите поле.</p>
+        <p class="da-note">От 3 до 2500 точек. Чтобы удалить границу, очистите поле.</p>
       </details>
 
       <div class="da-fields">
@@ -79,9 +88,12 @@ function zoneTemplate() {
 }
 
 function adminView({ config, revision, token, status, mapKey = '' }) {
-  return html`<link rel="stylesheet" href="/deliveryAdmin.css?v=2">
+  const ckad = ckadTemplate();
+  const current = config.zones?.find(z => z.id === ckad.id);
+  if (JSON.stringify(current?.polygon) === JSON.stringify(ckad.polygon)) delete ckad.polygon;
+  return html`<link rel="stylesheet" href="/deliveryAdmin.css?v=3">
   <link rel="stylesheet" href="/deliveryMap.css?v=2">
-  <section id="delivery-admin" data-state="${JSON.stringify({ config, revision, status })}" data-token="${token}">
+  <section id="delivery-admin" data-state="${JSON.stringify({ config, revision, status, ckad, regionalPlan: regionalPlan() })}" data-token="${token}">
     <noscript>Для проверки адресов и настройки маршрутов включите JavaScript.</noscript>
     <div id="da-controls">
       <div class="da-row da-title">
@@ -92,6 +104,7 @@ function adminView({ config, revision, token, status, mapKey = '' }) {
         <div class="da-switch" role="group" aria-label="Доставка">
           <button type="button" aria-controls="da-check" aria-pressed="true">Проверка адреса</button>
           <button type="button" aria-controls="da-zones" aria-pressed="false">Зоны и маршруты</button>
+          <button type="button" aria-controls="da-summary" aria-pressed="false">Сводка маршрутов</button>
         </div>
         <label class="da-toggle"><input id="da-enabled" type="checkbox" ${config.enabled ? 'checked' : ''}>
           Расчёт доставки в магазине</label>
@@ -120,6 +133,7 @@ function adminView({ config, revision, token, status, mapKey = '' }) {
           <div class="da-buttons da-examples"><span class="da-note">Примеры</span>
             <button type="button" class="da-secondary" data-example="Рязанская область, Рязань, ул. Ленина, 5">Адрес в Рязани</button>
             <button type="button" class="da-secondary" data-example="55.75, 37.61">55.75, 37.61</button>
+            <button type="submit" class="da-secondary" form="da-lookup" id="da-try-ckad" hidden>Проверить с ЦКАД</button>
             ${status.dadata && (status.yandex || status.suggestYandex) ? html`
               <button id="da-compare" type="submit" form="da-lookup" class="da-secondary">Сравнить Яндекс и DaData</button>` : ''}
           </div>
@@ -132,6 +146,7 @@ function adminView({ config, revision, token, status, mapKey = '' }) {
           <div class="da-result-grid" id="da-providers"></div>
         </section>
         <section id="da-result" class="panel" hidden>
+          <b id="da-simulation" class="da-note" hidden>Пробный расчёт с ЦКАД. Маршрут включён только для этой проверки.</b>
           <div class="da-row">
             <h2 id="da-verdict"></h2>
             <button type="button" id="da-edit" class="da-secondary">Открыть маршрут</button>
@@ -160,11 +175,38 @@ function adminView({ config, revision, token, status, mapKey = '' }) {
             <button type="button" id="da-new" class="btn small">+ Добавить</button>
           </div>
           <label>Склад<select id="da-filter"><option value="">Все склады</option>${options()}</select></label>
+          <label>Найти маршрут<input type="search" id="da-search" placeholder="Город, район или маршрут" autocomplete="off"></label>
           <div id="da-list"></div>
+          <button type="button" id="da-add-ckad" class="da-secondary" hidden>Вернуть зону ЦКАД</button>
         </aside>
         <div id="da-zone"></div>
       </section>
+      <section id="da-summary" hidden>
+        <div class="panel">
+          <div class="da-row">
+            <h2>Маршруты по складам</h2>
+            <span class="da-tag" id="da-store-status"></span>
+          </div>
+          <p class="da-note" id="da-summary-note"></p>
+          <div id="da-warehouses"></div>
+          <div class="da-row">
+            <h3 id="da-selection" aria-live="polite"></h3>
+            <button type="button" class="da-secondary" id="da-issues">Что требует внимания</button>
+          </div>
+          <div id="da-selection-list"></div>
+        </div>
+        <div class="panel">
+          <div class="da-row">
+            <h2>Рейсы из Москвы</h2>
+            <strong id="da-matched"></strong>
+          </div>
+          <p class="da-note">Сверяем склад, день недели и текстовые правила городов и районов с исходным графиком.
+            Сверка привязана к исходным рейсам. При переносе города в другой рейс или переходе на полигоны проверьте адреса вручную. Разовые изменения дат здесь не учитываются.</p>
+          <div id="da-plan"></div>
+        </div>
+      </section>
       ${zoneTemplate()}
+      <p class="da-note da-credit">Исходная граница ЦКАД по оси дороги · <a href="https://www.openstreetmap.org/relation/2615355" target="_blank" rel="noopener noreferrer">© OpenStreetMap contributors</a> · <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">ODbL</a></p>
     </div>
     <div id="da-save-bar" hidden>
       <div class="da-messages">
@@ -178,8 +220,8 @@ function adminView({ config, revision, token, status, mapKey = '' }) {
       </div>
     </div>
   </section>
-  <script defer id="delivery-yandex-map" data-key="${mapKey}" src="/deliveryMap.js?v=3"></script>
-  <script defer src="/deliveryAdmin.js?v=2"></script>`;
+  <script defer id="delivery-yandex-map" data-key="${mapKey}" src="/deliveryMap.js?v=4"></script>
+  <script defer src="/deliveryAdmin.js?v=3"></script>`;
 }
 
 module.exports = { adminView };

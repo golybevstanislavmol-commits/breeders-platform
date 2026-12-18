@@ -66,7 +66,11 @@
 #da-zones { display:grid; align-items:start; gap:18px; grid-template-columns:minmax(310px,1fr) minmax(0,2.4fr); }
 .da-browser { position:sticky; top:12px; }
 #da-count { font-weight:500; font-size:16px; color:var(--muted); }
-#da-list { display:grid; gap:5px; max-height:calc(100vh - 295px); min-height:80px; overflow:auto; padding:4px; margin:-4px; }
+#da-list { display:grid; gap:5px; max-height:calc(100vh - 370px); min-height:80px; overflow:auto; padding:4px; margin:-4px; }
+.da-ckad { display:grid; gap:8px; padding:14px; background:var(--soft); border-radius:16px; font-size:14px; }
+.da-ckad a { font-weight:600; }
+.da-ckad .da-secondary { background:white; }
+#delivery-admin .da-credit { margin-top:16px; font-size:12px; }
 .da-route {
   display:grid; gap:4px; font:inherit; text-align:left; border:1px solid transparent; background:white;
   border-radius:16px; padding:12px; color:var(--ink); overflow-wrap:anywhere;
@@ -134,4 +138,55 @@
 @media(max-width:380px) {
   .da-calendar { grid-template-columns:minmax(0,1fr); }
   .da-examples .da-note { width:100%; }
+}
+
+/* Сводка маршрутов */
+#da-summary { display:grid; grid-template-columns:minmax(0,1fr); gap:16px; }
+#da-summary .da-note { margin:10px 0; }
+#da-warehouses { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:10px; margin:16px 0; }
+.da-warehouse { padding:8px; border:1px solid var(--line); border-radius:17px; }
+.da-warehouse:first-child { background:var(--bg-app); }
+.da-warehouse button {
+  display:flex; align-items:center; justify-content:space-between; gap:4px; width:100%;
+  text-align:left; font:inherit; font-size:14px; padding:6px 9px; border:none; background:none;
+  color:var(--ink); border-radius:10px; font-variant-numeric:tabular-nums;
+}
+.da-warehouse button:first-child { font-size:15px; font-weight:700; margin-bottom:5px; }
+#delivery-admin .da-warehouse button:disabled { opacity:1; color:var(--muted); }
+.da-warehouse button:enabled:hover,.da-warehouse button[aria-pressed=true] { background:var(--blue-soft); color:var(--blue); }
+#da-selection-list { margin-top:10px; max-height:310px; overflow:auto; }
+.da-review,.da-plan-row {
+  display:grid; grid-template-columns:minmax(0,4fr) minmax(0,3fr) minmax(0,2fr); align-items:center;
+  gap:12px; padding:8px 0; border-top:1px solid var(--line); font-size:14px;
+}
+.da-review > span { color:var(--muted); }
+.da-route-link { padding:6px 2px; text-align:left; font:inherit; font-weight:700; background:none; color:var(--blue); border:0; }
+.da-route-link:hover { text-decoration:underline; }
+.da-route-link:focus-visible { outline-offset:-2px; }
+#da-matched { color:var(--blue); font-size:14px; }
+.da-plan-row { grid-template-columns:minmax(120px,1fr) minmax(0,5fr) auto; padding:12px 0; }
+.da-plan-day { display:grid; gap:4px; font-size:13px; font-weight:600; }
+.da-stops { display:flex; flex-wrap:wrap; gap:6px; }
+.da-stops span { padding:4px 9px; background:var(--bg-app); border-radius:8px; font-size:13px; }
+.da-stops .da-warn { background:var(--warn-soft); }
+@media(max-width:1050px) {
+  #da-warehouses { grid-template-columns:repeat(2,minmax(0,1fr)); }
+}
+@media(max-width:780px) {
+  .da-review { display:flex; align-items:start; flex-direction:column; gap:3px; }
+  .da-plan-row { grid-template-columns:minmax(0,1fr) auto; gap:6px; }
+  .da-plan-row .da-stops { grid-column:1/-1; grid-row:2; }
+  .da-warehouse button { min-height:40px; }
+}
+@media(max-width:550px) {
+  #da-warehouses { grid-template-columns:minmax(0,1fr); }
+  .da-warehouse { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); padding:6px; column-gap:10px; }
+  .da-warehouse button { font-size:12px; padding:5px; }
+  .da-warehouse button:nth-child(odd):not(:first-child) { position:relative; }
+  .da-warehouse button:nth-child(odd):not(:first-child)::before { content:""; position:absolute; left:-5px; height:70%; border-left:1px solid var(--line); }
+  .da-warehouse button:first-child { grid-column:1/-1; margin:0; font-size:14px; }
+  .da-switch button { font-size:12px; padding:6px 3px; text-wrap:balance; }
+}
+@media(max-width:360px) {
+  .da-switch { margin:0 -8px; width:calc(100% + 16px); }
 }

@@ -67,7 +67,10 @@ async function issueCode({ purpose, phone, ip, sessionId, deliver }) {
   return { challenge: { id: result.id, purpose, phone, until: Date.now() + 300_000 } };
 }
 
-// Погашение кода и изменение учётной записи выполняются в одной транзакции.
+const registrationWindowMs = 60 * 60 * 1000;
+
+// Код гасим при проверке. Для регистрации дальше действует только подтверждение
+// номера, для восстановления пароль меняется в той же транзакции.
 // Неверный код возвращает null без исключения, чтобы попытка не откатилась.
 async function consumeCode(db, purpose, req) {
   const challenge = req.session.authSMS;
@@ -79,6 +82,11 @@ async function consumeCode(db, purpose, req) {
   const code = req.body.code;
   if (!r || typeof code !== 'string' || !/^\d{6}$/.test(code) ||
       !timingSafeEqual(Buffer.from(r.digest), Buffer.from(digest(r.id, sid, purpose, r.phone, code)))) return null;
+  if (purpose === 'register') {
+    const { rows: [proof] } = await db.query(`UPDATE phone_challenges
+      SET digest=NULL, registration_verified_at=now() WHERE id=$1 RETURNING registration_verified_at`, [r.id]);
+    return proof;
+  }
   await db.query('UPDATE phone_challenges SET digest=NULL WHERE id=$1', [r.id]);
   if (purpose === 'recover') {
     const current = (await db.query(eligible + ' FOR UPDATE OF u,v', [r.phone])).rows[0];
@@ -87,4 +95,16 @@ async function consumeCode(db, purpose, req) {
   return r;
 }
 
-module.exports = { requiresSms, loginAttempt, clearAttempts, issueCode, consumeCode };
+// Привязка анкеты к конкретному подтверждению защищает от отправки из старой
+// вкладки после смены номера. Гасим подтверждение при создании пользователя.
+async function consumeRegistration(db, req) {
+  const c = req.session.authSMS;
+  if (c?.purpose !== 'register' || !c.verifiedAt || req.body.registrationId !== String(c.id)) return false;
+  const result = await db.query(`UPDATE phone_challenges SET registration_verified_at=NULL
+    WHERE id=$1 AND sid=$2 AND phone=$3 AND purpose='register' AND digest IS NULL
+      AND registration_verified_at > now() - $4 * interval '1 millisecond'`,
+    [c.id, hash(req.sessionID), c.phone, registrationWindowMs]);
+  return result.rowCount === 1;
+}
+
+module.exports = { requiresSms, loginAttempt, clearAttempts, issueCode, consumeCode, consumeRegistration, registrationWindowMs };

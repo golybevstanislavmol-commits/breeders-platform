@@ -10,9 +10,11 @@ const { inTx } = require('../db/transaction');
 const { award, RULES } = require('../points');
 const phones = require('../phones');
 const { passwordError } = require('../password');
-const { requiresSms, loginAttempt, clearAttempts, issueCode, consumeCode } = require('../authSecurity');
+const { requiresSms, loginAttempt, clearAttempts, issueCode, consumeCode,
+  consumeRegistration, registrationWindowMs } = require('../authSecurity');
 
 const invalidCode = 'Проверьте код. После пяти попыток или через 5 минут понадобится новый код.';
+const confirmAgain = 'Срок подтверждения истёк. Подтвердите номер ещё раз.';
 const unavailable = 'Сейчас отправка СМС недоступна. Попробуйте позже.';
 const titles = { login: 'Вход', register: 'Регистрация', recover: 'Восстановление пароля' };
 
@@ -46,7 +48,7 @@ async function createMember(req, phone, sms) {
   const b = req.body;
   const ref = clean(b.ref || req.session.ref, 20)?.toUpperCase();
   return inTx(async db => {
-    if (sms && !await consumeCode(db, 'register', req)) return null;
+    if (sms && !await consumeRegistration(db, req)) return null;
     if ((await db.query(`SELECT FROM users WHERE phone=$1
       UNION ALL SELECT FROM verified_phones WHERE phone=$1`, [phone])).rowCount) return false;
     const inviter = ref && (await db.query('SELECT id FROM users WHERE referral_code=$1', [ref])).rows[0];
@@ -108,8 +110,9 @@ module.exports = function register(app, { deliver = phones.send } = {}) {
     function render(req, res, values = {}, error) {
       const sms = !registration || requiresSms();
       if (error) flash(req, 'error', error);
-      const challenge = req.method === 'GET' && req.query.change ? null : pending(req);
+      const challenge = !registration && req.method === 'GET' && req.query.change ? null : pending(req);
       page(req, res, titles[mode], V.authForm({ mode, sms, values, unavailable: sms && !phones.enabled(),
+        challengeId: challenge?.id, verified: !!challenge?.verifiedAt,
         token: req.session.authToken, ref: req.session.ref, source: req.session.src, ending: challenge?.phone.slice(-4) }));
     }
     app.get(url, protect, (req, res) => {
@@ -128,8 +131,18 @@ module.exports = function register(app, { deliver = phones.send } = {}) {
       const fail = msg => render(req, res, b, msg);
       const sms = !registration || requiresSms();
       if (sms && !phones.enabled()) return fail(unavailable);
+      const challenge = pending(req);
+      if (registration && sms && b.action === 'change') {
+        if (challenge && b.challengeId === String(challenge.id)) {
+          await pool.query(`UPDATE phone_challenges SET digest=NULL, registration_verified_at=NULL
+            WHERE id=$1 AND sid=$2 AND purpose='register'`, [challenge.id, phones.hash(req.sessionID)]);
+          delete req.session.authSMS;
+        }
+        return res.redirect(url);
+      }
       if (sms && (b.action === 'send' || b.action === 'resend')) {
-        const phone = b.action === 'resend' ? pending(req)?.phone : normPhone(b.phone);
+        if (challenge?.verifiedAt) return res.redirect(url);
+        const phone = b.action === 'resend' ? challenge?.phone : normPhone(b.phone);
         if (!phones.mobile(phone)) return fail('Укажите российский мобильный номер +7 9…');
         if (b.action === 'send' && !b.consent) return fail('Нужно согласие на обработку персональных данных');
         const result = await issueCode({ purpose: mode, phone, ip: req.ip, sessionId: req.sessionID, deliver });
@@ -137,9 +150,25 @@ module.exports = function register(app, { deliver = phones.send } = {}) {
         req.session.authSMS = result.challenge;
         return res.redirect(url);
       }
-      const phone = sms ? pending(req)?.phone : normPhone(b.phone);
-      if (sms && (!phone || b.action !== 'verify' || (b.phone && phone !== normPhone(b.phone)))) return fail('Сначала запросите код на ваш номер.');
+      const phone = sms ? challenge?.phone : normPhone(b.phone);
+      if (sms && (!phone || (b.phone && phone !== normPhone(b.phone)))) {
+        return fail(b.action === 'complete' ? confirmAgain : 'Сначала запросите код на ваш номер.');
+      }
       if (!phone) return fail('Проверьте номер телефона');
+      if (sms && registration) {
+        if (b.action === 'verify') {
+          if (challenge.verifiedAt) return res.redirect(url);
+          const proof = await inTx(db => consumeCode(db, mode, req));
+          if (!proof) return fail(invalidCode);
+          const verifiedAt = proof.registration_verified_at.getTime();
+          req.session.authSMS = { ...challenge, verifiedAt, until: verifiedAt + registrationWindowMs };
+          return res.redirect(url);
+        }
+        if (b.action !== 'complete' || !challenge.verifiedAt || b.registrationId !== String(challenge.id)) {
+          return render(req, res, {}, 'Продолжите регистрацию с текущего шага.');
+        }
+      }
+      if (!registration && b.action !== 'verify') return fail('Сначала запросите код на ваш номер.');
       const error = passwordError(b.password);
       if (error) return fail(error);
       if (!registration) {
@@ -169,13 +198,15 @@ module.exports = function register(app, { deliver = phones.send } = {}) {
         if (e.code !== '23505' || !['users_phone_key','verified_phones_pkey'].includes(e.constraint)) throw e;
         user = false;
       }
-      if (user === null) return fail(invalidCode);
-      if (!user) return fail('Этот телефон уже зарегистрирован — войдите');
+      if (!user) {
+        if (sms) delete req.session.authSMS;
+        return fail(user === null ? confirmAgain : 'Этот телефон уже зарегистрирован — войдите');
+      }
       await signIn(req, user);
-      if (sms) {
+      if (sms && challenge.verifiedAt + 1800000 > Date.now()) {
         req.session.proven = [phone];
         req.session.phoneProof = user.id;
-        req.session.phoneUntil = Date.now() + 1800000;
+        req.session.phoneUntil = challenge.verifiedAt + 1800000;
       }
       flash(req, 'ok', 'Добро пожаловать! Ваш кабинет готов.');
       res.redirect('/app');

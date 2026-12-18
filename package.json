@@ -5,7 +5,7 @@
   "main": "src/server.js",
   "scripts": {
     "start": "node src/server.js",
-    "test": "node --test --test-concurrency=1 test/desk.test.js test/checkout.test.js test/onec.test.js test/phones.test.js test/exchange.test.js",
+    "test": "node --test --test-concurrency=1 test/catalog.test.js test/desk.test.js test/checkout.test.js test/onec.test.js test/phones.test.js test/exchange.test.js",
     "staging": "node scripts/local-test.js"
   },
   "author": "",

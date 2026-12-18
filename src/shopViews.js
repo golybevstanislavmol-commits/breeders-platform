@@ -2,7 +2,7 @@ const {storeStock}=require("./cities");
 // Магазин внутри клуба: каталог с поиском и фильтрами, карточка товара, корзина, история заказов.
 const { html, raw, rub, pts } = require('./html');
 const { RULES, fmtPct } = require('./points');
-const { PETS, CATEGORIES, SORTS, FILTERS, FILTER_KEYS, filterConfig, orderValues, fmtWeight, packSize } = require('./catalog');
+const { PETS, CATEGORIES, SORTS, FILTERS, FILTER_KEYS, filterConfig, orderValues, fmtWeight, fmtVolume, packSize } = require('./catalog');
 const { ICON, plural } = require('./views');
 
 const title = (p) => `${p.brand} ${p.name}`;
@@ -128,6 +128,7 @@ function queryWithout(f, key, value) {
   const q = new URLSearchParams();
   if (f.q && key !== 'q') q.set('q', f.q);
   for (const k of FILTER_KEYS) for (const v of f[k] || []) if (!(k === key && v === value)) q.append(k, v);
+  if (key !== 'vml' && f.vml) q.set('vml', f.vml);
   if (key !== 'w') { if (f.wmin) q.set('wmin', f.wmin); if (f.wmax) q.set('wmax', f.wmax); }
   const hasQ = f.q && key !== 'q';
   if (f.sort && f.sort !== (hasQ ? 'relevance' : 'popular')) q.set('sort', f.sort);
@@ -161,6 +162,7 @@ function shopPage({ list, total = list.length, more = null, facets, f, cart, ear
     ...(f.q ? [['q', f.q, `«${f.q}»`]] : []),
     ...FILTER_KEYS.flatMap(k => f[k].map(v => [k, v, FILTERS[k].name ? FILTERS[k].name(v) : v])),
     ...(f.pmin || f.pmax ? [['price', '', f.pmin && f.pmax ? `${rub(f.pmin)} — ${rub(f.pmax)}` : f.pmin ? `от ${rub(f.pmin)}` : `до ${rub(f.pmax)}`]] : []),
+    ...(f.vml ? [['vml', '', fmtVolume(f.vml)]] : []),
     ...(f.wmin || f.wmax ? [['w', '', f.wmin && f.wmin === f.wmax ? fmtWeight(f.wmin) : f.wmin && f.wmax ? `${fmtWeight(f.wmin)} — ${fmtWeight(f.wmax)}` : f.wmin ? `от ${fmtWeight(f.wmin)}` : `до ${fmtWeight(f.wmax)}`]] : []),
   ];
   const filterCount = chips.filter(c => c[0] !== 'q').length;
@@ -174,6 +176,7 @@ function shopPage({ list, total = list.length, more = null, facets, f, cart, ear
       <div class="sf-head"><span>Фильтры</span><button type="button" class="sf-close" aria-label="Закрыть фильтры">×</button></div>
       <form id="ff" method="get" action="/app/shop" class="filters-form">
         ${f.q ? html`<input type="hidden" name="q" value="${f.q}">` : ''}
+        ${f.vml ? html`<input type="hidden" name="vml" value="${f.vml}">` : ''}
         ${f.pmin ? html`<input type="hidden" name="pmin" value="${f.pmin}">` : ''}${f.pmax ? html`<input type="hidden" name="pmax" value="${f.pmax}">` : ''}
         ${filters.filter(c => c.enabled).map(c => facetGroup(c, facets[c.key], f[c.key], f, stops))}
         <noscript><button class="btn small">Показать</button></noscript>

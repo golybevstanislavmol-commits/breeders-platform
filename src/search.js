@@ -119,18 +119,26 @@ const CATEGORY_WORDS = {
   litter: ['наполнит'], supplements: ['витамин', 'добавк'],
 };
 const AGE_WORDS = [[/котят|котен/, /котят/], [/щен/, /щен/], [/взросл/, /взросл/], [/пожил|стар|сеньор|senior/, /пожил/], [/всех возраст/, /всех/]];
-const toGrams = (n, u) => Math.round(parseFloat(n.replace(',', '.')) * (/^(кг|л)/.test(u) ? 1000 : 1));
 
 function parseQuery(q, all) {
   const lex = lexicon(all);
   const f = { brand: [], category: [], pet: [], age: [], taste: [] };
   let text = norm(q).replace(/[«»"]/g, ' ');
   const notes = [];
+  // Сначала разбираем единицы, чтобы «до 5 кг» не стало ограничением цены.
+  text = text.replace(/(?:(?<![а-яa-z])(от|до)\s+)?(\d+(?:[.,]\d+)?)\s*(кг|килограмм[а-я]*|гр|грамм[а-я]*|г|л|литр[а-я]*|мл)(?![а-яa-z0-9])/g, (m, bound, n, u) => {
+    const value = Number(n.replace(',', '.')) * (/^(кг|килограмм|л)/.test(u) ? 1000 : 1);
+    const size = Math.round(value * 1000) / 1000;
+    if (/^(л|мл)/.test(u)) f.vml = size;
+    else {
+      if (bound !== 'до') f.wmin = size;
+      if (bound !== 'от') f.wmax = size;
+    }
+    return ' ';
+  });
   // цена: «до 1000 ₽», «дешевле 500», «от 300 руб»
   text = text.replace(/(до|дешевле|не дороже|меньше)\s*(\d[\d\s]{0,6}\d|\d)\s*(₽|р(?![а-яa-z0-9])|руб[а-я]*)?/, (m, w, n) => { f.pmax = Number(n.replace(/\s/g, '')); return ' '; });
   text = text.replace(/(от|дороже|больше)\s*(\d[\d\s]{0,6}\d|\d)\s*(₽|р(?![а-яa-z0-9])|руб[а-я]*)/, (m, w, n) => { f.pmin = Number(n.replace(/\s/g, '')); return ' '; });
-  // вес: «1,5 кг», «850 г», «10л» — точно такая фасовка или набор с таким весом одной штуки
-  text = text.replace(/(\d+(?:[.,]\d+)?)\s*(кг|килограмм[а-я]*|гр(?![а-яa-z0-9])|грамм[а-я]*|г(?![а-яa-z0-9])|л(?![а-яa-z0-9])|литр[а-я]*|мл(?![а-яa-z0-9]))/, (m, n, u) => { const g = toGrams(n, u); f.wmin = g; f.wmax = g; return ' '; });
   // в английской раскладке «б», «ю», «ж», «э», «х», «ъ», «ё» — это , . ; ' [ ] ` : переводим такие слова целиком до разбивки
   text = text.split(/\s+/).map(t => (/[a-z]/.test(t) && /^[a-z[\];',.`]+$/.test(t) && /[[\];',.`]/.test(t.replace(/[.,]$/, '')) && known(lex, en2ru(t))
     ? en2ru(t) : t)).join(' ');

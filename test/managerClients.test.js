@@ -156,9 +156,17 @@ test('Клиенты менеджера, сроки и общая история
     const profile=await page('/manager/u'+foreign.id);
     assert.match(profile,new RegExp('value="'+other.id+'" selected'));
     assert.match(profile,/view=all&subject=u\d+&amp;team=1/);
-    assert.doesNotMatch(await page('/manager/c'+legacy.id+'?team=1'),/name="manager"|href="tel:/);
+    const stoppedPath='/manager/c'+legacy.id+'?team=1';
+    const stopped=await page(stoppedPath);
+    assert.doesNotMatch(stopped,/name="result"|name="note"|name="due"|href="tel:/);
+    assert.match(stopped,/Запрет на связь сохранится/);
+    assert.equal((await get(stoppedPath,{...form(stopped),manager:other.id})).status,409);
     const freeCard=await page(freePath);
     assert.match(freeCard,/Назначить ответственного/);
+    const assignForm=freeCard.match(/<details[^>]*id="responsible"[^>]*>[\s\S]*?<\/form>/)[0];
+    assert.match(assignForm,/name="intent" value="owner"/);
+    assert.doesNotMatch(assignForm,/name="result"|name="note"|name="due"/);
+    assert.match(freeCard,/name="intent" value="task"/);
     const body={...form(freeCard),manager:manager.id,result:'assigned',due:iso(today),note:'Проверить наличие'};
     assert.equal(body.last,'0');
     for(const key of ['u'+noOrder.id,'c'+outside.id]){

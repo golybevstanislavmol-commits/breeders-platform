@@ -11,7 +11,8 @@ const { token } = require('../../manager');
 const { change } = require('../../orderFlow');
 const { inTx } = require('../../db/transaction');
 const { flash } = require('../../http/pages');
-const { checkoutConfig } = require('../../services/checkoutConfig');
+const { checkoutConfig, checkoutRevision } = require('../../services/checkoutConfig');
+const pickup = require('../../pickup');
 
 module.exports = function register(app) {
   app.get('/admin/orders', admin, wrap(async (req, res) => {
@@ -67,12 +68,31 @@ module.exports = function register(app) {
     res.redirect(303, result.queued ? '/admin/onec/orders/' + id : '/admin/orders');
   }));
 
+  function settingsPage(req,res,cfg,errors=[],revision=checkoutRevision(cfg,'settings')) {
+    res.set('Cache-Control','no-store');
+    adminPage(req,res,'Доставка и оплата',CO.adminSettings({ cfg,errors,revision,token:token(req) }));
+  }
   app.get('/admin/checkout', admin, wrap(async (req, res) => {
-    adminPage(req, res, 'Доставка и оплата', CO.adminSettings({ cfg: await checkoutConfig() }));
+    settingsPage(req,res,await checkoutConfig());
   }));
   app.post('/admin/checkout', admin, wrap(async (req, res) => {
-    await FEED.setSetting('checkout', JSON.stringify(CO.configFromForm(req.body)));
+    const b=req.body;
+    if (!b.token || b.token!==req.session.staffToken) return res.sendStatus(403);
+    const issue=await inTx(async db=>{
+      // Два администратора могли открыть настройки до создания первой строки.
+      await db.query("SELECT pg_advisory_xact_lock(hashtext('settings.checkout'))");
+      const current=await checkoutConfig(db);
+      const revision=checkoutRevision(current,'settings');
+      if (b.revision!==revision) return {status:409,cfg:current,revision,
+        errors:['Настройки уже изменились. Проверьте актуальные данные и сохраните ещё раз.']};
+      const {errors,values}=pickup.fromForm(current,b);
+      const next={...CO.configFromForm(b),...values};
+      if (!next.payments.length) errors.push('Выберите хотя бы один способ оплаты.');
+      if (errors.length) return {status:400,cfg:{...current,...next},revision,errors};
+      await FEED.setSetting('checkout',JSON.stringify(next),db);
+    });
+    if (issue) return settingsPage(req,res.status(issue.status),issue.cfg,issue.errors,issue.revision);
     flash(req, 'ok', 'Настройки оформления сохранены');
-    res.redirect('/admin/checkout');
+    res.redirect(303,'/admin/checkout');
   }));
 };

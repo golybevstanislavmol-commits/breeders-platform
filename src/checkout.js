@@ -1,4 +1,5 @@
-const warehouseLabel = require("./warehouseLabel");
+const pickup = require('./pickup');
+const pickupView = require('./pickupView');
 // Корзина и оформление заказа «как на маркетплейсах»: выбор товаров галочками, отдельный шаг оформления
 // (способ получения, сохранённые адреса, дата и время, получатель, оплата, баллы), страница «Заказ оформлен».
 const { html, raw, rub, pts, date } = require('./html');
@@ -22,7 +23,7 @@ const DEFAULTS = {
   free_from: null, // бесплатная доставка от суммы
   courier_note: '', // подсказка под адресом (задаётся в админке)
   pickup: false,
-  pickup_points: [], // строки «адрес · часы работы»
+  pickup_points: [], // ключи открытых пунктов в порядке выбора
   slots: ['9:00–14:00', '14:00–18:00', '18:00–22:00'],
   days: 7,
   payments: ['card', 'cash', 'online'],
@@ -35,6 +36,7 @@ function config(stored) {
   cfg.courier_price = num(cfg.courier_price);
   cfg.free_from = num(cfg.free_from);
   cfg.pickup_points = (Array.isArray(cfg.pickup_points) ? cfg.pickup_points : []).map(s => String(s).trim()).filter(Boolean);
+  pickup.configure(cfg);
   cfg.slots = (Array.isArray(cfg.slots) ? cfg.slots : []).map(s => String(s).trim()).filter(Boolean);
   cfg.payments = (Array.isArray(cfg.payments) ? cfg.payments : []).filter(k => PAYMENTS[k]);
   if (!cfg.payments.length) cfg.payments = ['card'];
@@ -50,7 +52,6 @@ function configFromForm(b) {
   return {
     courier: !!b.courier, courier_price: num(b.courier_price), free_from: num(b.free_from),
     courier_note: String(b.courier_note || '').trim().slice(0, 300),
-    pickup: !!b.pickup, pickup_points: lines(b.pickup_points).map(s => s.slice(0, 200)),
     slots: lines(b.slots).map(s => s.slice(0, 40)), days: num(b.days) ?? DEFAULTS.days,
     payments: arr(b.payments).filter(k => PAYMENTS[k]),
   };
@@ -140,10 +141,12 @@ function parseCheckout(body, cfg, user, saved) {
       if (body.slot && !d.slot) errors.push('Интервал доставки недоступен. Выберите другое время');
     }
   } else {
-    const i = /^\d+$/.test(body.point) ? body.point : -1;
-    if (cfg.pickup_points[i]) d.point = cfg.pickup_points[i];
-    else errors.push('Выберите пункт самовывоза');
-    d.address = `Самовывоз: ${d.point || '—'}`;
+    const point = typeof body.point==='string' && /^\d+$/.test(body.point) && pickup.locations(cfg)[body.point];
+    if (point) {
+      d.point = point.point;
+      d.pickup_location = point;
+    } else errors.push('Выберите пункт самовывоза');
+    d.address = `Самовывоз: ${pickup.describe(d) || '—'}`;
   }
   // Заказ не себе: контакты получателя отдельно, подтверждение — с заказчиком.
   const me = { name: body.name == null ? (user.name || '') : str(body.name, 120), phone: body.phone == null ? (user.phone || '') : str(body.phone, 30) };
@@ -162,7 +165,7 @@ function parseCheckout(body, cfg, user, saved) {
   return { errors, details: d, addrOp, comment: str(body.comment, 1000) || null };
 }
 
-const methodLine = (d) => (d.method === 'pickup' ? `Самовывоз · ${warehouseLabel(d.point) || ''}` : `Курьером · ${d.address || ''}`);
+const methodLine = (d) => (d.method === 'pickup' ? `Самовывоз · ${pickup.describe(d)}` : `Курьером · ${d.address || ''}`);
 // Для уведомления менеджерам и админки.
 function detailsText(o) {
   const d = o.details || {};
@@ -316,9 +319,7 @@ function checkoutPage({ checkoutKey, items, balance, tier, earn, cfg, saved, use
           </div>
           ${cfg.courier_note || (!dynamic && cfg.free_from) ? html`<p class="muted small">${[cfg.courier_note, !dynamic && cfg.free_from ? `Бесплатная доставка от ${rub(cfg.free_from)}` : ''].filter(Boolean).join(' · ')}</p>` : ''}
         </div>` : ''}
-        ${cfg.pickup ? html`<div class="co-pickup" ${method === 'pickup' ? '' : raw('hidden')}>
-          <div class="co-opts">${cfg.pickup_points.map((p, i) => radio('point', i, String(v.point) === String(i) || (v.point == null && i === 0), html`<b>${warehouseLabel(p)}</b><span class="muted">Бесплатно · менеджер сообщит, когда заказ будет готов</span>`))}</div>
-        </div>` : ''}
+        ${cfg.pickup && pickupView.chooser(cfg,method,v.point,radio)}
       `)}
       ${cfg.courier ? sec('Когда доставить', dynamic ? deliveryPanel(v.date) : html`
         <div class="chips-r">
@@ -340,7 +341,7 @@ function checkoutPage({ checkoutKey, items, balance, tier, earn, cfg, saved, use
           <label><span class="js-me-l">${v.who === 'other' ? 'Ваш телефон*' : 'Телефон*'}</span><input name="phone" value="${val('phone', user.phone ? '+' + phoneDigits(user.phone) : '')}" type="tel" autocomplete="tel" inputmode="tel" required></label>
         </div>
         <div class="who-other" ${v.who === 'other' ? '' : raw('hidden')}>
-          <p class="muted small">Курьер свяжется с получателем, а подтверждение заказа менеджер согласует с вами.</p>
+          <p class="muted small">Менеджер согласует заказ с вами. Укажите, кто получит товар.</p>
           <div class="co-grid">
             <label>Имя получателя*<input name="r_name" value="${val('r_name')}" autocomplete="off"></label>
             <label>Телефон получателя*<input name="r_phone" value="${val('r_phone')}" type="tel" inputmode="tel" autocomplete="off" placeholder="+7"></label>
@@ -367,11 +368,11 @@ function checkoutPage({ checkoutKey, items, balance, tier, earn, cfg, saved, use
       </div>` : ''}
       <div class="sum-line"><span>Товары, ${count} шт.</span><b>${rub(goods)}</b></div>
       <div class="sum-line minus-line" id="ptsLine" ${usePts && ptsVal ? '' : raw('hidden')}><span>Баллами</span><b>−<span id="ptsUsed">${pts(ptsVal)}</span> ₽</b></div>
-      <div class="sum-line"><span>Доставка</span><b id="dLine">${waiting ? 'По адресу' : priceText(dp(method))}</b></div>
+      <div class="sum-line"><span id="coMethodLabel">${method==='pickup'?'Самовывоз':'Доставка'}</span><b id="dLine">${waiting ? 'По адресу' : priceText(dp(method))}</b></div>
       <div class="sum-line total"><span id="coCaption">${waiting ? 'Без доставки' : 'Итого'}</span><b id="pay">${rub(goods - (usePts ? ptsVal : 0) + (dp(method) || 0))}</b></div>
       ${ep > 0 ? html`<div class="earn-box"><b>+${pts(orderPoints(goods, ep))} баллов</b> вернутся после получения · ${fmtPct(ep)}%</div>` : ''}
       <button class="btn-cta" id="coSubmit" ${waiting ? 'disabled' : ''}>Подтвердить заказ</button>
-      <p class="muted small">Оплата — после подтверждения. Менеджер проверит наличие, согласует доставку и итоговую сумму. Списанные баллы вернутся, если заказ отменят.</p>
+      <p class="muted small">Оплата после подтверждения. Менеджер проверит наличие и согласует с вами получение заказа и итоговую сумму.</p>
     </aside>
   </form>
   <div class="buybar" id="buybar">
@@ -388,6 +389,7 @@ const STEPS = [
 ];
 function orderPage({ o, products, isNew }) {
   const d = o.details || {};
+  const steps = d.method==='pickup' ? [STEPS[0],['Самовывоз','Дождитесь сообщения о готовности заказа на складе'],STEPS[2]] : STEPS;
   const goods = require('./money').totalFor(o.items);
   const byId = new Map(products.map(p => [p.id, p]));
   const canRepeat = o.items.some(i => { const p = byId.get(i.product_id); return p && p.active && p.price > 0 && (!i.sku || i.sku === p.sku); });
@@ -397,7 +399,7 @@ function orderPage({ o, products, isNew }) {
       <div class="co-done-ic" aria-hidden="true"><svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></div>
       <h1 class="h1">Заказ №${o.id} оформлен</h1>
       <p>Спасибо! Менеджер ${contact}${(d.buyer || d).phone ? html` по номеру <b>${(d.buyer || d).phone}</b>` : ''}, чтобы подтвердить заказ.</p>
-      <ol class="co-steps">${STEPS.map(([h, t], i) => html`<li class="${i === 0 ? 'on' : ''}"><b>${h}</b><span class="muted">${t}</span></li>`)}</ol>
+      <ol class="co-steps">${steps.map(([h, t], i) => html`<li class="${i === 0 ? 'on' : ''}"><b>${h}</b><span class="muted">${t}</span></li>`)}</ol>
       <div class="co-done-act"><a href="/app/shop" class="btn-cta">Продолжить покупки</a><a href="/app/orders" class="btn-ghost-s bordered">Мои заказы</a></div>
     </div>`
     : html`<a href="/app/orders" class="back-link">← Мои заказы</a>
@@ -412,7 +414,7 @@ function orderPage({ o, products, isNew }) {
     <aside class="cart-sum panel o-info">
       ${!isNew ? html`<p class="muted small">Оформлен ${date(o.created_at)}</p>` : ''}
       ${d.method ? html`<dl class="o-dl">
-        <dt>${METHODS[d.method]}</dt><dd>${d.method === 'pickup' ? warehouseLabel(d.point) : d.address}${d.addr_note ? html`<span class="muted o-note">${d.addr_note}</span>` : ''}</dd>
+        <dt>${METHODS[d.method]}</dt><dd>${d.method === 'pickup' ? pickupView.summary(d) : d.address}${d.addr_note ? html`<span class="muted o-note">${d.addr_note}</span>` : ''}</dd>
         ${d.method === 'courier' ? html`<dt>Когда</dt><dd>${deliveryDay(d)}${d.slot ? `, ${d.slot}` : ''}</dd>` : ''}
         <dt>Получатель</dt><dd>${d.name}, ${d.phone}</dd>
         ${d.for_other && d.buyer ? html`<dt>Заказчик</dt><dd>${d.buyer.name}, ${d.buyer.phone}</dd>` : ''}
@@ -436,18 +438,23 @@ function ordersPage({ orders }) {
       <div class="o-top"><b>Заказ №${o.id}</b>${badge(o.status, ORDER_STATUS)}</div>
       <span class="muted">${date(o.created_at)} · ${o.items.reduce((s, i) => s + i.qty, 0)} ${plural(o.items.reduce((s, i) => s + i.qty, 0), 'товар', 'товара', 'товаров')} · ${rub(o.total)}${o.points_used ? ` · баллами ${pts(o.points_used)}` : ''}</span>
       <span class="o-names">${o.items.slice(0, 3).map(i => i.name).join(', ')}${o.items.length > 3 ? ` и ещё ${o.items.length - 3}` : ''}</span>
+      ${o.details?.method==='pickup' && html`<span class="muted">Самовывоз · ${pickup.describe(o.details)}</span>`}
       ${o.manager_note ? html`<span class="muted">${o.manager_note}</span>` : ''}
     </a>`)}</div>`
     : html`<div class="empty"><b>Заказов пока нет</b><p>Соберите первый заказ в магазине.</p><a href="/app/shop" class="btn-cta-s">Перейти в магазин</a></div>`}`;
 }
 
 // ---------- Админка: доставка и оплата ----------
-function adminSettings({ cfg }) {
+function adminSettings({ cfg, token, revision, errors = [] }) {
   return html`<div class="page-head"><h1>Доставка и оплата</h1><a href="/admin/orders" class="btn small ghost">← Заказы</a></div>
   <p class="panel"><a href="/admin/delivery">Логистика · зоны и маршруты →</a><br>
     ${cfg.delivery?.enabled ? 'Стоимость и даты курьерской доставки определяются по маршруту. Общий тариф, интервалы и количество дней ниже не используются.'
       : 'В разделе «Логистика» можно настроить расписания и тарифы по адресам, проверить расчёт и включить его для магазина.'}</p>
+  ${errors.length>0 && html`<div role="alert" class="flash error">${errors.map(e=>html`<div>${e}</div>`)}</div>`}
   <form method="post" action="/admin/checkout" class="panel form co-admin">
+    <input type="hidden" name="token" value="${token}">
+    <input type="hidden" name="revision" value="${revision}">
+    ${pickupView.settings(cfg)}
     <h3>Курьер</h3>
     <label class="chk-l"><input type="checkbox" name="courier" value="1" ${cfg.courier ? 'checked' : ''}> Доставка курьером</label>
     <div class="co-grid">
@@ -459,9 +466,6 @@ function adminSettings({ cfg }) {
       <label>Интервалы времени <span class="muted">по одному в строке</span><textarea name="slots" rows="4">${cfg.slots.join('\n')}</textarea></label>
       <label>Сколько дней показывать для выбора даты <span class="muted">0 — не показывать даты</span><input name="days" type="number" min="0" max="14" value="${cfg.days}"></label>
     </div>
-    <h3>Самовывоз</h3>
-    <label class="chk-l"><input type="checkbox" name="pickup" value="1" ${cfg.pickup ? 'checked' : ''}> Самовывоз</label>
-    <label>Пункты самовывоза <span class="muted">по одному в строке: адрес · часы работы</span><textarea name="pickup_points" rows="4" placeholder="Москва, ул. Примерная, 1 · ежедневно 10–21">${cfg.pickup_points.join('\n')}</textarea></label>
     <h3>Оплата</h3>
     ${Object.entries(PAYMENTS).map(([k, [l, hint]]) => html`<label class="chk-l"><input type="checkbox" name="payments" value="${k}" ${cfg.payments.includes(k) ? 'checked' : ''}> ${l} <span class="muted">— ${hint}</span></label>`)}
     <button class="btn">Сохранить</button>

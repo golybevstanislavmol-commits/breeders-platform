@@ -218,6 +218,7 @@
     delete form.dataset.client;
     for (const n of form.querySelectorAll('fieldset input, fieldset select, textarea')) {
       if (n.tagName === 'SELECT') n.selectedIndex = 0;
+      else if (n.type === 'radio') n.checked = n.defaultChecked;
       else if (n.type === 'checkbox') n.checked = false;
       else n.value = '';
     }
@@ -418,6 +419,9 @@
     el('count').textContent = 'Товары · ' + count + ' шт.';
     el('cost').textContent = money(goods);
     el('method').textContent = pickup ? 'Самовывоз' : 'Доставка';
+    show('warehouse', pickup);
+    el('warehouse').textContent = pickup
+      ? form.querySelector('input[name=point]:checked')?.dataset.place || 'Выберите склад самовывоза' : '';
     el('fee').textContent = routed ? calc?.caption || 'Обновите страницу' : fee == null ? 'Уточнить' : fee ? money(fee) : 'Бесплатно';
     el('caption').textContent = blocked ? 'Промежуточно' : fee == null ? 'Без доставки' : edit ? 'К оплате' : 'Итого';
     el('amount').textContent = pointsConflict ? '—' : money((cents - points * 100 + Math.round((fee || 0) * 100)) / 100);
@@ -427,7 +431,7 @@
     error('');
     if (addressInputs.includes(e.target)) markAddress();
     if (e.target.name === 'who') show('other', field('who').checked);
-    if (['method', 'name', 'buyer_name'].includes(e.target.name) || e.target === el('recalculate') ||
+    if (['method', 'point', 'name', 'buyer_name'].includes(e.target.name) || e.target === el('recalculate') ||
         (!dynamic && edit && ['city', 'street'].includes(e.target.name))) totals();
   });
   if (dynamic) form.addEventListener('change', e => {

@@ -575,6 +575,9 @@
       var m = val('method'), method = m ? m.value : 'courier';
       co.querySelectorAll('.co-courier, [data-courier]').forEach(function (el) { el.hidden = method !== 'courier'; });
       co.querySelectorAll('.co-pickup').forEach(function (el) { el.hidden = method !== 'pickup'; });
+      setText('coMethodLabel',method === 'pickup' ? 'Самовывоз' : 'Доставка');
+      var pickupError = $('coPickupError');
+      if (pickupError && (method !== 'pickup' || val('point'))) pickupError.hidden = true;
       var w = val('who'), other = !!w && w.value === 'other', wo = co.querySelector('.who-other');
       if (wo) wo.hidden = !other;
       var ml = co.querySelectorAll('.js-me-l');
@@ -655,6 +658,10 @@
       if (e.submitter && e.submitter.id === 'addrDel') { if (!confirm('Удалить этот адрес?')) e.preventDefault(); return; }
       // обязательные поля, которые сейчас видны (город при правке старого адреса не обязателен)
       var bad = [], editing = (co.querySelector('[name=addr_edit]') || {}).value === '1';
+      if (val('method')?.value === 'pickup' && !val('point')) {
+        $('coPickupError').hidden = false;
+        bad.push(co.querySelector('[name=point]'));
+      }
       co.querySelectorAll('[name=city], [name=street], [name=name], [name=phone], [name=r_name], [name=r_phone]').forEach(function (f) {
         var hidden = f.closest('[hidden]') || (editing && f.name === 'city');
         var ok = hidden || (/phone/.test(f.name) ? f.value.replace(/\D/g, '').length >= 10 : f.value.trim());

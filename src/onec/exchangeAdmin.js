@@ -11,7 +11,7 @@ function panel(o,row,suggestion,client){
  const j=row?.job,m=j?.map||suggestion||{};
  const path=base+'/'+o.id;
  return html`<section class="panel"><h2>Заказ №${o.id} · ${rub(o.total-o.points_used)}</h2>
- <p>${o.details?.point||o.address} · ${o.details?.payment}</p>
+ <p>${require('../pickup').describe(o.details)||o.address} · ${o.details?.payment}</p>
  ${client?html`<p>Клиент 1С · ${phases[client.phase]}</p>
  ${client.partner?html`<details><summary>Ссылки на созданные карточки</summary><p>Партнёр · ${client.partner}</p>
  <p>Контрагент · ${client.party||'Нет подтверждённого идентификатора'}</p></details>`:''}`:''}

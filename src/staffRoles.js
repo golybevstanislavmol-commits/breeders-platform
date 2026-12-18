@@ -1,4 +1,5 @@
 const { html } = require('./html');
+const { actionResult } = require('./analytics');
 
 const roleNames = {
   breeder: 'Заводчик',
@@ -8,7 +9,7 @@ const roleNames = {
 };
 const roles = ['breeder','manager','lead_manager'];
 const latest = `WITH latest AS (
-  SELECT DISTINCT ON(subject) * FROM analytics_actions ORDER BY subject,id DESC
+  SELECT DISTINCT ON(subject) a.*,${actionResult} AS state FROM analytics_actions a ORDER BY subject,id DESC
 )`;
 
 function roleChoices({ from, selected, staffLogin }) {
@@ -70,9 +71,9 @@ function registerRoles({ app, admin, wrap, flash, inTx }) {
         WHERE id=$2 AND NOT is_admin AND NOT desk_guest AND ($1<>'staff_disabled' OR staff_login IS NOT NULL)
         AND role=$3 AND ($4::bigint IS NULL OR access_epoch=$4)`, [b.role,id,from,b.epoch ?? null]);
       if (!changed.rowCount) return false;
-      if (['breeder','staff_disabled'].includes(b.role)) await db.query(latest + ` INSERT INTO analytics_actions(subject,manager,result,note,due,actor)
-        SELECT subject,$2,CASE WHEN result IN ('stop','closed','returned') THEN result ELSE 'assigned' END,
-        'Передано администратору после снятия роли',due,$2 FROM latest WHERE manager=$1`, [id,req.user.id]);
+      if (['breeder','staff_disabled'].includes(b.role)) await db.query(latest + ` INSERT INTO analytics_actions(subject,manager,result,note,due,actor,owner_change)
+        SELECT subject,$2,state,CASE WHEN state='owner' THEN '' ELSE note END,due,$2,true
+        FROM latest WHERE manager=$1`, [id,req.user.id]);
       return true;
     });
     if (!ok) return res.status(409).send('Права уже изменены или назначение недоступно. Откройте карточку заново.');

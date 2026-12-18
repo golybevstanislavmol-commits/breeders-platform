@@ -36,7 +36,8 @@ async function clients(db, user, q, subject = null) {
     SELECT 'c'||c.id,coalesce(nullif(c.display_name,''),g.name,''),c.phone,c.kennel,g.city,true
     FROM archive_contacts c LEFT JOIN users g ON g.desk_contact_id=c.id WHERE ${contactOK}
   )
-  SELECT b.*,l.result='stop' stopped FROM buyers b LEFT JOIN latest l ON l.subject=b.subject
+  SELECT b.*,l.result='stop' stopped,${isLead(user)?'l.manager IS DISTINCT FROM $1::int':'false'} AS "teamOrder"
+  FROM buyers b LEFT JOIN latest l ON l.subject=b.subject
   WHERE ${allowed(user,'b.subject','l.manager')}
     AND CASE WHEN $2::text IS NOT NULL THEN b.subject=$2 ELSE
       strpos(lower(concat_ws(' ',b.name,b.kennel)),lower($3))>0 OR strpos(b.phone,$4)>0 END
@@ -94,7 +95,7 @@ async function list(db,user,query) {
   const args = [scope(user),q,/^[+0-9() -]{4,}$/.test(q)?phonePart(q):null,source,subject,owner];
   const where = `${orderSource(user,!team)}
     AND ($6='' OR ($6='free' AND l.manager IS NULL) OR l.manager::text=$6)
-    AND ($2='' OR o.id::text=trim(leading '№ ' from $2) OR (left($2,1)<>'№' AND
+    AND ($2='' OR o.id::text=trim(leading '№ ' from $2) OR lower(ut.job->>'number')=lower(trim(leading '№ ' from $2)) OR (left($2,1)<>'№' AND
       (strpos(lower(u.name),lower($2))>0 OR strpos(lower(u.kennel),lower($2))>0 OR strpos(u.phone,$3)>0)))
     AND ($4='' OR (o.created_by IS NOT NULL)=($4='manager')) AND ($5='' OR ${subjectSQL}=$5)`;
   const columns = Object.entries(choices).map(([k,[,condition]])=>`count(*) FILTER(WHERE ${condition})::int AS "${k}"`);
@@ -151,11 +152,17 @@ const visibleArchive = user => `${latest}, owned AS (
       AND EXISTS(SELECT FROM jsonb_array_elements(a.data->'lines') l
         WHERE l->>'cancelled' IS DISTINCT FROM 'true' AND (l->>'qty')::numeric>0)
   )`;
-async function archive(db,user,buyer,id=null,page=1) {
+async function archive(db,user,buyer,id=null,page=1,{q='',owner=''}={}) {
+  const phone=/^[+0-9() -]{4,}$/.test(q)?phonePart(q):null;
+  const isClient=!q || !q.startsWith('№') &&
+    ([buyer.name,buyer.kennel].some(s=>s?.toLowerCase().includes(q.toLowerCase())) || (phone&&buyer.phone.includes(phone)));
   return (await db.query(`${visibleArchive(user)}
-    SELECT id,num,to_char(ordered,'DD.MM.YYYY') AS day,items FROM visible
+    SELECT id,num,to_char(ordered,'DD.MM.YYYY') AS day,items,count(*) OVER()::int AS matches FROM visible
     WHERE ($3::int IS NULL OR id=$3)
-    ORDER BY ordered DESC,id DESC LIMIT 11 OFFSET $4`,[scope(user),buyer.subject,id,(page-1)*10])).rows;
+      AND ($5='' OR strpos(lower(num),lower($5))>0)
+      AND ($6='' OR $6=coalesce((SELECT manager::text FROM latest WHERE subject=$2),'free'))
+    ORDER BY ordered DESC,id DESC LIMIT 11 OFFSET $4`,[scope(user),buyer.subject,id,(page-1)*10,
+      isClient?'':q.replace(/^[№ ]+/,'')||q,owner])).rows;
 }
 
 // Archive timestamps are Moscow wall time. Paginate after combining both sources.
@@ -185,9 +192,9 @@ async function origin(db,user,ref,subject) {
   const o=await order(db,user,ref);
   check(!subject||subject===o.subject,'Заказ другого клиента',409);
   const buyer=await client(db,user,o.subject);
-  const {method,payment,point,addr,for_other}=o.details||{};
+  const {method,payment,point,pickup_location,addr,for_other}=o.details||{};
   const cleanAddr=addr&&!for_other ? Object.fromEntries(CO.ADDR_FIELDS.map(([key])=>[key,addr[key]])) : null;
-  return {buyer,label:'№ '+o.id,items:o.items,details:{method,payment,point,addr:cleanAddr}};
+  return {buyer,label:'№ '+o.id,items:o.items,details:{method,payment,point,pickup_location,addr:cleanAddr}};
 }
 
 async function repeatOrder(db,user,ref,subject,base) {
@@ -254,8 +261,8 @@ async function resolveBuyer(db,actor,b,normPhone) {
   const {rows:[guest]} = await db.query(`INSERT INTO users
     (phone,name,kennel,password_hash,referral_code,source,desk_guest,desk_contact_id)
     VALUES($1,$2,$3,'!',$4,'manager',true,$5) RETURNING id`,[digits,name,contact?.kennel||null,randomUUID(),cid]);
-  if (fresh) await db.query(`INSERT INTO analytics_actions(subject,manager,result,note,actor)
-    VALUES($1,$2,'assigned','Создан при оформлении заказа',$2)`,['u'+guest.id,actor.id]);
+  if (fresh) await db.query(`INSERT INTO analytics_actions(subject,manager,result,note,actor,owner_change)
+    VALUES($1,$2,'owner','Создан при оформлении заказа',$2,true)`,['u'+guest.id,actor.id]);
   return {id:guest.id,name,phone};
 }
 async function cart(db,json,original=[]) {

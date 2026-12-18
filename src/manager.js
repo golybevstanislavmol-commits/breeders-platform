@@ -1,23 +1,17 @@
 const {randomBytes}=require('node:crypto');
 const {html}=require('./html');
 const clients=require('./managerClients');
-const {outcomes,saveAction}=require('./analyticsViews');
+const {adminActions,saveAction}=require('./analyticsViews');
+const {actionResult}=require('./analytics');
 const token=req=>req.session.staffToken ||= randomBytes(24).toString('hex');
 const {isStaff,isLead}=require('./department');
 const {registerRoles}=require('./staffRoles');
-const options=(labels,selected)=>Object.entries(labels).map(([k,v])=>html`<option value="${k}" ${k===String(selected)?'selected':''}>${v}</option>`);
 async function assignment(db,key,csrf){
  const {rows}=await db.query("SELECT id,name,coalesce(staff_login,right(phone,4)) AS login FROM users WHERE NOT desk_guest AND (is_admin OR role IN ('manager','lead_manager')) ORDER BY name,id");
- const a=(await db.query('SELECT *,due::text AS due FROM analytics_actions WHERE subject=$1 ORDER BY id DESC LIMIT 1',[key])).rows[0];
+ const a=(await db.query(`SELECT a.id,a.manager,${actionResult} AS result,a.due::text FROM analytics_actions a WHERE subject=$1 ORDER BY id DESC LIMIT 1`,[key])).rows[0];
+ const managers=Object.fromEntries(rows.map(r=>[r.id,r.name+' · '+r.login]));
  return html`<details class="panel"><summary>Ответственный · ${rows.find(r=>r.id===a?.manager)?.name||'не назначен'}</summary>
- <form method="post" class="an-form" action="/admin/staff/assign">
- <input type="hidden" name="token" value="${csrf}"><input type="hidden" name="subject" value="${key}">
- <input type="hidden" name="last" value="${a?.id||0}">
- <label>Менеджер<select required name="manager"><option value="">Выберите сотрудника</option>${options(Object.fromEntries(rows.map(r=>[r.id,r.name+' · '+r.login])),a?.manager)}</select></label>
- <label>Результат<select name="result">${options(outcomes,a?.result||'assigned')}</select></label>
- <label>Следующий контакт<input type="date" name="due" value="${a?.due||''}"></label>
- <label>Задача<input name="note" maxlength="300" placeholder="Задача для нового ответственного"></label>
- <button class="btn small">Сохранить</button></form></details>`;
+ ${adminActions(key,csrf,managers,a,'/admin/staff/assign')}</details>`;
 }
 function register({app,pool,admin,auth,wrap,flash,page,inTx,normPhone,checkoutConfig}){
  registerRoles({app,pool,admin,wrap,flash,inTx,token});

@@ -57,6 +57,20 @@
 .df-switch span { display:block; text-align:center; padding:10px 5px; color:var(--muted); border-radius:11px }
 .df-switch input:checked+span { color:#19689d; background:white; box-shadow:0 2px 6px #254d691c }
 .df-switch input:focus-visible+span { outline:2px solid var(--blue) }
+.df #df-pickup { gap:8px }
+#df-pickup .df-row small { margin:0; color:var(--green); font-weight:650 }
+.df label.df-warehouse {
+  grid-template-columns:18px minmax(0,1fr); align-items:start; gap:10px; min-height:46px;
+  cursor:pointer; padding:12px; border:1px solid var(--line); border-radius:12px; font-size:14px; font-weight:500;
+}
+.df-warehouse input { margin:1px 0 0; width:18px; height:18px; padding:0; accent-color:var(--blue) }
+.df-warehouse:hover { background:#f7fbfe }
+.df label.df-warehouse:has(:checked) { border-color:var(--blue); background:var(--soft) }
+.df label.df-warehouse:has(:focus-visible) { outline:2px solid var(--blue); outline-offset:2px }
+.df-location { display:grid; gap:3px }
+.df-location small { margin:0 }
+.df-location .df-pickup-note { white-space:pre-line }
+#df-warehouse { color:var(--deep) }
 #df-address-title { font-size:13px }
 #df-address-list { display:grid; gap:6px; margin:6px 0; color:var(--muted) }
 #df-address-list summary { cursor:pointer; padding:8px 0; color:#176595; font-weight:650 }

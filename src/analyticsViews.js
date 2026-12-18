@@ -1,11 +1,12 @@
 const {html,rub}=require('./html');
 const {randomBytes}=require('node:crypto');
-const {iso,day}=require('./analytics');
+const {iso,day,actionResult}=require('./analytics');
 const {eligible}=require('./department');
 const base='/admin/analytics';
 const tabs={overview:'Обзор',clients:'Клиенты',lost:'Возврат клиентов',products:'Товары',brands:'Бренды',forecast:'Прогноз',team:'Менеджеры'};
 const states={active:'В своём ритме',due:'В течение недели',late:'Задержка',risk:'Пропущено два интервала',lost:'Долгий перерыв',once:'Одна закупка',back:'Вернулись',check:'Проверить группу'};
 const outcomes={assigned:'В работе',call:'Связались',retry:'Не дозвонились',waiting:'Планирует заказ',price:'Цена',stock:'Нет товара',delivery:'Доставка',other:'Сменил поставщика',feed:'Не подошёл корм',season:'Сезонность',smaller:'Меньше животных',closed:'Питомник закрыт',different:'Другой номер',returned:'Заказ подтверждён',stop:'Не связываться'};
+const labels={owner:'Назначен ответственный',...outcomes};
 const date=d=>d==null?'—':iso(d).split('-').reverse().join('.');
 const money=x=>rub(Math.round(x));
 const kg=x=>Number(x.toFixed(1)).toLocaleString('ru-RU')+' кг';
@@ -15,6 +16,26 @@ const delta=(x,y)=>y?(x>=y?'+':'')+Math.round(100*(x/y-1))+'%':'Нет базы 
 const options=(o,v)=>Object.entries(o).map(([k,label])=>html`<option value="${k}" ${k===v?'selected':''}>${label}</option>`);
 const strip=(label,x,max,v)=>html`<div class="an-line"><div><b>${label}</b><span>${v}</span></div><meter value="${x}" min="0" max="${max||1}"></meter></div>`;
 const empty=html`<p>По этим условиям записей нет.</p>`;
+function adminActions(key,csrf,managers,a,action='') {
+ const token=html`<input type="hidden" name="token" value="${csrf}"><input type="hidden" name="subject" value="${key}"><input type="hidden" name="last" value="${a?.id||0}">`;
+ const picker=html`<label>Ответственный менеджер<select required name="manager"><option value="">Выберите сотрудника</option>${options(managers,String(a?.manager||''))}</select></label>`;
+ const title=a?.manager?'Сменить ответственного':'Назначить ответственного';
+ return html`<form class="an-form" method="post" action="${action}">
+   ${token}<input type="hidden" name="intent" value="owner">
+   ${picker}<button class="btn small">${title}</button>
+ </form>
+ <small>${a?.result==='stop'?'Запрет на связь сохранится.':a?.due||a?.result==='assigned'?'Текущая задача и срок сохранятся.':'Новая задача не появится.'}</small>
+ <details><summary>${a?.manager?'Задача или результат контакта':'Назначить с задачей'}</summary>
+   <form class="an-form" method="post" action="${action}">
+     ${token}<input type="hidden" name="intent" value="task">
+     ${a?.manager?html`<input type="hidden" name="manager" value="${a.manager}">`:picker}
+     <label>Результат<select name="result">${options(outcomes,a?.result==='stop'?'stop':'assigned')}</select></label>
+     <label>Следующий контакт<input type="date" name="due" value="${a?.due||''}"></label>
+     <label>Задача или заметка<input name="note" maxlength="300"></label>
+     <button class="btn small">Сохранить</button>
+   </form>
+ </details>`;
+}
 async function view(pool,req){
  const {rows:[row]}=await pool.query('SELECT summary,built FROM analytics_daily ORDER BY day DESC LIMIT 1');
  if(!row)return html`<h1>Аналитика</h1><p>Первый отчёт ещё не готов. Обновите страницу через несколько минут.</p>`;
@@ -66,7 +87,8 @@ async function view(pool,req){
     <div>${kg(x.kg)} · ${delta(x.rub,x.before)} · покупателей ${x.buyers}</div>
     <small>Ранее ${money(x.before)} · вернулись ${x.kept} из ${x.prior}</small></div>`):empty}</section>`;
  }else{
-   const {rows:actions}=await pool.query('SELECT a.*,a.due::text AS due,u.name FROM analytics_actions a LEFT JOIN users u ON u.id=a.manager ORDER BY a.id DESC');
+   const {rows:actions}=await pool.query(`SELECT a.id,a.subject,a.manager,a.created,a.owner_change,a.note,a.due::text AS due,
+     ${actionResult} AS result,u.name FROM analytics_actions a LEFT JOIN users u ON u.id=a.manager ORDER BY a.id DESC`);
    const last=new Map();
    for(const a of actions)if(!last.has(a.subject))last.set(a.subject,a);
    const names=new Map((await pool.query(`SELECT 'c'||id AS key,display_name AS name,kennel FROM archive_contacts
@@ -98,7 +120,7 @@ async function view(pool,req){
      const index=new Map(list.map(c=>[c.key,c]));
      const attributed=new Set();
      for(const a of actions){
-       if(!['call','waiting','returned'].includes(a.result))continue;
+       if(a.owner_change||!['call','waiting','returned'].includes(a.result))continue;
        const start=day(+a.created),sales=index.get(a.subject)?.sales||[];
        for(const [d,amount] of sales){
          if(d<=start||d>start+30||attributed.has(a.subject+'-'+d))continue;
@@ -108,7 +130,7 @@ async function view(pool,req){
        }
        for(const [d] of sales)if(d>start&&d<=start+30)attributed.add(a.subject+'-'+d);
      }
-     const reasons=Object.entries(outcomes).map(([k,v])=>[v,list.filter(c=>last.get(c.key).result===k)]).filter(x=>x[1].length);
+     const reasons=Object.entries(labels).map(([k,v])=>[v,list.filter(c=>last.get(c.key).result===k)]).filter(x=>x[1].length);
      top=html`<section class="panel"><h2>Работа с клиентами</h2><p>Назначить контакт можно в карточке любой вкладки списка клиентов. Сначала показаны задачи на сегодня и просроченные.</p>
      <p class="muted">Сумма после связи учитывает заказы за последние 365 дней в течение 30 дней со следующего дня после последнего контакта. Это наблюдение, причинная связь не установлена.</p>
      ${Object.entries(managers).map(([id,name])=>{
@@ -128,16 +150,12 @@ async function view(pool,req){
      <p>${c.next&&tab==='forecast'?html`Ожидается ${date(c.due)} · ${money(c.next.rub)} · ${kg(c.next.kg)}`:html`<b>${money(c.rub)} · ${kg(c.kg)}</b> за 30 дней`}</p>
      <small>Последняя закупка ${date(c.last)} · перерыв ${c.age} дн. · интервал ${c.cycle??'—'} дн.</small>
      <p>${c.brands.slice(0,4).map(x=>x[0]).join(' · ')}</p>
-     ${a?html`<p class="${pending(c)||a.result==='stop'?'minus':'muted'}">${a.name} · ${outcomes[a.result]} ${a.due?' · срок '+a.due:''} ${a.note}</p>`:''}
+     ${a?html`<p class="${pending(c)||a.result==='stop'?'minus':'muted'}">${a.name} · ${labels[a.result]} ${a.due?' · срок '+a.due:''} ${a.note}</p>`:''}
      <details><summary>История и работа с клиентом</summary>
      <p>Дней покупок · ${c.count} · сумма ${money(c.life)} · чек ${money(c.avg)}</p>
      ${c.brands.map(([n,w])=>html`<div>${n} · ${kg(w)} за 30 дней</div>`)}
-     ${actions.filter(x=>x.subject===c.key).map(x=>html`<p><small>${date(day(+x.created))} · ${x.name} · ${outcomes[x.result]} · ${x.note}</small></p>`)}
-     <form class="an-form" method="post"><input type="hidden" name="token" value="${req.session.analyticsToken}"><input type="hidden" name="subject" value="${c.key}"><input type="hidden" name="last" value="${a?.id||0}">
-     <label>Ответственный<select name="manager">${options(managers,String(a?.manager||req.user.id))}</select></label>
-     <label>Результат<select name="result">${options(outcomes,a?.result||'assigned')}</select></label>
-     <label>Следующий контакт<input type="date" name="due" value="${a?.due||''}"></label>
-     <label>Заметка<input name="note" maxlength="300"></label><button class="btn small">Сохранить</button></form></details></article>`;
+     ${actions.filter(x=>x.subject===c.key).map(x=>html`<p><small>${date(day(+x.created))} · ${x.name} · ${x.owner_change?labels.owner:labels[x.result]}${x.note&&!x.owner_change?' · '+x.note:''}</small></p>`)}
+     ${adminActions(c.key,req.session.analyticsToken,managers,a,base)}</details></article>`;
    }):empty}
    <p>${page>1?html`<a href="${link(page-1)}">← Назад</a>`:''} · ${page} / ${Math.max(1,Math.ceil(list.length/25))} · ${page*25<list.length?html`<a href="${link(page+1)}">Далее →</a>`:''}</p></section>`;
  }
@@ -162,9 +180,15 @@ function register({app,pool,admin,wrap,render,flash,inTx}){
 }
 async function saveAction(req,res,inTx,flash,mode,managerPath){
    const b=req.body;
-   if(typeof b.subject!=='string'||typeof b.manager!=='string'||typeof b.last!=='string'||typeof b.due!=='string'||!/^[cu]\d{1,9}$/.test(b.subject)||!/^\d{1,9}$/.test(b.manager)||!/^\d{1,9}$/.test(b.last)||
-     typeof b.result!=='string'||!Object.hasOwn(outcomes,b.result)||typeof b.note!=='string'||b.note.length>300||
-     (b.due&&(!/^20\d\d-\d\d-\d\d$/.test(b.due)||!Number.isFinite(Date.parse(b.due))||iso(Date.parse(b.due)/86400000)!==b.due)))return res.sendStatus(400);
+   if(typeof b.subject!=='string'||typeof b.manager!=='string'||typeof b.last!=='string'||!/^[cu]\d{1,9}$/.test(b.subject)||!/^\d{1,9}$/.test(b.manager)||!/^\d{1,9}$/.test(b.last)||
+     (b.intent!==undefined&&!['owner','task'].includes(b.intent)))return res.sendStatus(400);
+   // Старая форма присылала «В работе» при смене менеджера по умолчанию.
+   const owner=b.intent==='owner'||(b.intent===undefined&&mode!=='manager'&&b.result==='assigned'&&b.due===''&&b.note==='');
+   if(owner&&mode==='manager')return res.sendStatus(403);
+   if(b.intent==='owner'&&[b.result,b.note,b.due].some(v=>v!==undefined))return res.sendStatus(400);
+   if(!owner&&(typeof b.result!=='string'||!Object.hasOwn(outcomes,b.result)||typeof b.note!=='string'||
+     b.note.length>300||typeof b.due!=='string'||
+     (b.due&&(!/^20\d\d-\d\d-\d\d$/.test(b.due)||!Number.isFinite(Date.parse(b.due))||iso(Date.parse(b.due)/86400000)!==b.due))))return res.sendStatus(400);
    const staff=mode==='manager'||mode==='lead';
    const saved=await inTx(async db=>{
      await db.query('SELECT pg_advisory_xact_lock(915341)');
@@ -172,16 +196,24 @@ async function saveAction(req,res,inTx,flash,mode,managerPath){
        (CASE WHEN $3::text IS NULL THEN is_admin ELSE NOT is_admin AND role=$3 AND staff_epoch=$4 END) FOR SHARE`,
        [req.user.id,req.session.accessEpoch,staff?(mode==='lead'?'lead_manager':'manager'):null,req.session.staffEpoch??-1]);
      if(!actor.rowCount)return false;
-     const {rows:[current]}=await db.query('SELECT id,manager,result FROM analytics_actions WHERE subject=$1 ORDER BY id DESC LIMIT 1',[b.subject]);
+     const {rows:[current]}=await db.query(`SELECT a.id,a.manager,${actionResult} AS result,a.due::text,a.note
+       FROM analytics_actions a WHERE a.subject=$1 ORDER BY a.id DESC LIMIT 1`,[b.subject]);
      if((current?.id||0)!==+b.last)return false;
-     if(staff && current?.result==='stop' && b.result!=='stop')return false;
+     if(!owner && staff && current?.result==='stop' && b.result!=='stop')return false;
+     if(b.intent==='task'&&current?.manager&&current.manager!==+b.manager)return false;
      if(mode==='manager' && (current?.manager!==req.user.id || +b.manager!==req.user.id))return false;
      if(mode==='lead'){
        const allowed=await db.query(`SELECT 1 WHERE ${eligible('$1::text','$2::int')}`,[b.subject,current?.manager??null]);
        if(!allowed.rowCount)return false;
      }
-     const r=await db.query(`INSERT INTO analytics_actions(subject,manager,result,note,due,actor)
-       SELECT $1,id,$3,$4,$5,$7 FROM users WHERE id=$2 AND NOT desk_guest
+     if(owner&&current?.manager===+b.manager)return 'same';
+     // Храним состояние на момент передачи под блокировкой. Перенос результата
+     // не означает новый звонок и не должен менять атрибуцию продаж.
+     const result=owner?(current?.result||'owner'):b.result;
+     const note=owner?(result==='owner'?'':current.note):b.note.trim();
+     const due=owner?current?.due:['stop','returned','closed'].includes(result)?null:b.due||null;
+     const r=await db.query(`INSERT INTO analytics_actions(subject,manager,result,note,due,actor,owner_change)
+       SELECT $1,id,$3,$4,$5,$7,$8 FROM users WHERE id=$2 AND NOT desk_guest
        AND (CASE WHEN is_admin THEN $6 NOT IN ('manager','lead') ELSE role IN ('manager','lead_manager') END)
        AND ($6<>'analytics' OR EXISTS(
          SELECT FROM jsonb_array_elements((SELECT summary->'clients' FROM analytics_daily ORDER BY day DESC LIMIT 1)) c WHERE c->>'key'=$1)
@@ -189,15 +221,15 @@ async function saveAction(req,res,inTx,flash,mode,managerPath){
        AND (EXISTS(SELECT FROM archive_contacts WHERE 'c'||id=$1 AND
           ($6='analytics' OR disposition='customer' OR (disposition='pending' AND NOT suspect)))
          OR EXISTS(SELECT FROM users WHERE 'u'||id=$1 AND ($6='analytics' OR (role='breeder' AND NOT is_admin AND desk_contact_id IS NULL))))`,
-       [b.subject,b.manager,b.result,b.note.trim(),['stop','returned','closed'].includes(b.result)?null:b.due||null,mode,req.user.id]);
+       [b.subject,b.manager,result,note,due??null,mode,req.user.id,owner]);
      return !!r.rowCount;
    });
    if(!saved)return res.status(409).send('Данные изменились. Обновите список.');
-   flash(req,'ok','Результат сохранён');
+   flash(req,'ok',saved==='same'?'Этот сотрудник уже отвечает за клиента':owner?'Ответственный назначен':'Результат сохранён');
    const target=b.subject[0]==='c'?'/admin/breeders/contact/':'/admin/users/';
    res.redirect(303,staff?managerPath||'/manager/'+b.subject:mode==='assign'?target+b.subject.slice(1):base+'?tab=team');
 }
-module.exports={register,saveAction,outcomes};
+module.exports={register,saveAction,outcomes,labels,adminActions};
 
 const metrics={rub:'Сумма',count:'Заказы',kg:'Вес корма',buyers:'Покупатели'};
 function chart(w,metric,url){

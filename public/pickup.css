@@ -1,0 +1,33 @@
+.pickup-settings {display:grid;gap:14px;scroll-margin-top:96px;min-width:0}
+.pickup-settings h2,.pickup-settings p,.pickup-choice p {margin:0}
+.pickup-settings h2 {font:800 21px/1.3 var(--display)}
+.pickup-settings h2 + p {margin-top:-7px}
+.pickup-store,.pickup-choice {min-width:0;margin:0;padding:0;border:0}
+.pickup-store {display:grid;gap:12px;border:1px solid var(--line);border-radius:20px;padding:15px 18px 18px;background:var(--soft)}
+.pickup-store:has(.pickup-toggle input:checked) {background:#fff;border-color:#86c9ee}
+.pickup-heading {display:flex;align-items:center;justify-content:space-between;gap:4px 14px;flex-wrap:wrap}
+.pickup-heading b {font-weight:750;font-size:17px;overflow-wrap:anywhere}
+.pickup-store label,.pickup-store input,.pickup-store .co-grid {min-width:0}
+.pickup-store small {color:var(--muted)}
+.co-admin .pickup-toggle {display:flex;flex-direction:row;align-items:center;cursor:pointer;gap:8px;min-height:38px;position:relative;font-size:13px;font-weight:650;color:var(--muted)}
+.pickup-toggle input {position:absolute;opacity:0;width:1px;height:1px;left:8px}
+.pickup-toggle input:focus-visible + .co-tgl {outline:3px solid var(--sky-2);outline-offset:2px}
+.pickup-toggle input:checked + .co-tgl {background:var(--blue)}
+.pickup-toggle input:checked + .co-tgl::after {transform:translateX(18px)}
+.pickup-toggle input:not(:checked) ~ .pickup-on,.pickup-toggle input:checked ~ .pickup-off {display:none}
+.pickup-on {color:var(--blue)}
+.pickup-choice {padding-top:10px}
+.pickup-choice legend {font-size:15px;font-weight:700;padding:0}
+.pickup-choice .co-opt-body {gap:5px;overflow-wrap:anywhere}
+.pickup-choice .co-opts {grid-template-columns:minmax(0,1fr)}
+.pickup-address {font-size:15px;font-weight:500}
+.pickup-hours {display:flex;gap:6px;align-items:start;font-size:13px;font-weight:600}
+.pickup-hours svg {flex:none;margin-top:1px;color:var(--blue)}
+.pickup-choice p {margin-top:10px}
+.pickup-error {font-weight:650;font-size:14px;color:#a82d32}
+@media (max-width:560px) {
+  .pickup-store {border-radius:16px;padding:12px;gap:10px}
+  .pickup-heading b {font-size:16px}
+  .co-admin .pickup-toggle {min-height:42px}
+  .pickup-settings {gap:11px}
+}

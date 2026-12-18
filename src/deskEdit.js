@@ -88,7 +88,9 @@ function changes(o,items,total,d,comment) {
   }
   if (o.total!==total) log.push('Товары · '+rub(o.total)+' → '+rub(total));
   if (d.method!==before.method) log.push('Получение · '+CO.METHODS[d.method]);
-  if (d.address!==o.address || (before.addr_note||'')!==(d.addr_note||'')) log.push('Адрес или инструкции для курьера');
+  if (d.method==='pickup') {
+    if (before.point!==d.point || !isDeepStrictEqual(before.pickup_location,d.pickup_location)) log.push('Склад или условия самовывоза');
+  } else if (d.address!==o.address || (before.addr_note||'')!==(d.addr_note||'')) log.push('Адрес или инструкции для курьера');
   if (d.payment!==before.payment) log.push('Оплата · '+(CO.PAYMENTS[before.payment]?.[0]||'Не указана')+' → '+CO.PAYMENTS[d.payment][0]);
   if (d.date!==before.date || d.slot!==before.slot || !isDeepStrictEqual(d.delivery,before.delivery)) log.push('Срок или маршрут доставки');
   const fee=n=>n==null?'Уточнить':rub(n);

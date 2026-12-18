@@ -3,6 +3,7 @@ const { ORDER_STATUS } = require('./views');
 const { iso, day } = require('./analytics');
 const { outcomes } = require('./analyticsViews');
 const { customerHistory, text } = require('./deskData');
+const { composeAddress } = require('./checkout');
 const { cents } = require('./money');
 const { isLead, eligible, teamView, ownerFilter } = require('./department');
 
@@ -103,7 +104,7 @@ async function list(db,user,query,key=null) {
 
 async function profile(db,user,contact,query) {
   const history = Math.max(1,Math.min(100000,parseInt(query.history,10)||1));
-  const [orders,actions,stats] = await Promise.all([
+  const [orders,actions,stats,addresses] = await Promise.all([
     customerHistory(db,user,contact,history),
     db.query(`SELECT a.result,a.created,a.note,a.due::text,u.name AS owner FROM analytics_actions a
       JOIN users u ON u.id=a.manager
@@ -119,11 +120,13 @@ async function profile(db,user,contact,query) {
         WHERE 'u'||v.uid=$1 AND (c.disposition<>'customer' OR
           ${isLead(user) ? `(${eligible("('c'||c.id)",'l.manager')}) IS NOT TRUE` : '$2<>l.manager'})
       ) LIMIT 1`, isLead(user) ? [contact.subject] : [contact.subject,user.id]),
+    contact.result==='stop' ? [] : require('./services/clientAddresses').list(db,contact.subject),
   ]);
-  return { orders, history, actions:actions.rows, stats:stats.rows[0]?.client };
+  return { orders, history, actions:actions.rows, stats:stats.rows[0]?.client, addresses };
 }
 
-const styles = html`<link rel="stylesheet" href="/desk.css?v=3"><link rel="stylesheet" href="/managerClients.css?v=2">`;
+const clientStyles = html`<link rel="stylesheet" href="/managerClients.css?v=3">`;
+const styles = html`<link rel="stylesheet" href="/desk.css?v=3">${clientStyles}`;
 const masked = phone => '+7 ··· ··· ' + phone.slice(-4,-2) + ' ' + phone.slice(-2);
 const when = (due,now) => due===now?'Сегодня':due<now?'Просрочено · '+date(due):date(due);
 const name = a => a.name||'Контакт № '+a.subject.slice(1);
@@ -258,7 +261,27 @@ function purchase(o,subject,team) {
   </article>`;
 }
 
-function card(data,{orders,history,actions,stats},csrf) {
+function addressBook(addresses,adminSubject) {
+  if (!addresses?.length) return '';
+  const list = rows => html`<ul>${rows.map(a=>html`<li>
+    ${a.label&&html`<b>${a.label}</b>`}
+    <span>${composeAddress(a)}</span>
+    ${a.day&&html`<small>Последний заказ на этот адрес · ${a.day}</small>`}
+  </li>`)}</ul>`;
+  return html`${adminSubject&&clientStyles}
+    <section class="mc-addresses${adminSubject?' panel':''}" aria-labelledby="mc-address-title">
+      <div class="mc-address-head">
+        <h2 id="mc-address-title">Адреса доставки · ${addresses.length}</h2>
+        ${adminSubject&&html`<a class="btn small ghost" href="/admin/desk/new?subject=${adminSubject}">Оформить заказ</a>`}
+      </div>
+      <p class="muted">Перед отправкой уточните адрес у клиента.</p>
+      ${list(addresses.slice(0,2))}
+      ${addresses.length>2&&html`<details><summary>Другие адреса · ${addresses.length-2}</summary>
+        ${list(addresses.slice(2))}</details>`}
+    </section>`;
+}
+
+function card(data,{orders,history,actions,stats,addresses},csrf) {
   const a=data.selected, back=data.rows.find(r=>r.subject===a.subject)||data.rows[0];
   const ordersLink = h => href(data,a.subject,h)+'#mc-orders';
   const taskView=data.view!=='all';
@@ -273,8 +296,9 @@ function card(data,{orders,history,actions,stats},csrf) {
         <div class="ds-pair mc-top">
           <div><h1>${name(a)}</h1><small>${[a.kennel,a.city].filter(Boolean).join(' · ')}</small>
             ${a.result!=='stop'&&html`<a href="tel:${a.phone}">${a.phone}</a>`}</div>
-          <a class="ds-btn ds-soft" href="/manager/orders/new?subject=${a.subject}${data.teamOrder?'&team=1':''}">＋ Новый заказ</a>
+          <a class="ds-btn ds-soft" href="/manager/orders/new?subject=${a.subject}${data.teamOrder?'&team=1':''}">Оформить заказ</a>
         </div>
+        ${a.result!=='stop'&&addressBook(addresses)}
         <h2>${data.lead?(a.manager?'Ответственный · '+a.owner:'Без ответственного'):'Следующий контакт'}</h2>
         ${task(a,data,csrf)}
         ${actions.length>0&&html`<details><summary>${data.lead?'История контактов отдела':'Моя история контактов'}</summary>
@@ -298,4 +322,4 @@ function card(data,{orders,history,actions,stats},csrf) {
   </div>`;
 }
 
-module.exports = { dueCount, list, profile, params, href, directory, card };
+module.exports = { dueCount, list, profile, params, href, directory, card, addressBook };

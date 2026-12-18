@@ -24,6 +24,14 @@ CREATE TABLE IF NOT EXISTS archive_orders (
 CREATE INDEX IF NOT EXISTS archive_orders_phones ON archive_orders USING gin(phones);
 CREATE INDEX IF NOT EXISTS archive_orders_groups ON archive_orders(group_id);
 CREATE INDEX IF NOT EXISTS archive_orders_date ON archive_orders(ordered DESC);
+CREATE TABLE IF NOT EXISTS archive_contact_addresses (
+ contact_id INTEGER NOT NULL REFERENCES archive_contacts(id) ON DELETE CASCADE,
+ source_order_id INTEGER PRIMARY KEY REFERENCES archive_orders(id) ON DELETE CASCADE,
+ source_hash TEXT NOT NULL, city TEXT NOT NULL CHECK (length(city) BETWEEN 1 AND 80),
+ street TEXT NOT NULL CHECK (length(street) BETWEEN 1 AND 200),
+ flat TEXT NOT NULL DEFAULT '', entrance TEXT NOT NULL DEFAULT '', floor TEXT NOT NULL DEFAULT '',
+ UNIQUE(contact_id,city,street,flat)
+);
 `;
 const cols=['Ref_Key','Date','Number','Партнер_Key','Контрагент_Key','Posted','DeletionMark','Статус','Склад_Key',
   'СуммаДокумента','Валюта_Key','Комментарий','АдресДоставки','ДополнительнаяИнформацияПоДоставке','ДополнительнаяИнформация','Товары'];

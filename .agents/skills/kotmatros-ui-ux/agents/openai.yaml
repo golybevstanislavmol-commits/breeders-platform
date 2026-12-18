@@ -1,0 +1,7 @@
+interface:
+  display_name: "КотМатрос · UI/UX-дизайнер"
+  short_description: "Макеты, навигация и проверка интерфейсов клуба"
+  brand_color: "#1F78B8"
+  default_prompt: "Используй $kotmatros-ui-ux, чтобы показать, как менеджер повторит заказ с изменением количества на телефоне и компьютере. Учти новую цену и недоступную позицию."
+policy:
+  allow_implicit_invocation: true

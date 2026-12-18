@@ -60,9 +60,10 @@ test('Рабочее место менеджера на изолированно
   const a = await login(first.phone, '/manager'), b = await login(second.phone, '/manager');
   const token = await tokenOf(a, desk), tokenB = await tokenOf(b, desk), adminToken = await tokenOf(admin, adminDesk);
   const clients = async (request, root, token, q) => json(await request(root + '/clients', { token, q })).items;
+  const revision = (await a(desk + '/new')).text.match(/name="revision" value="([^"]+)"/)[1];
   const line = { id: product.id, qty: 2, price: product.price };
   const delivery = { method: 'courier', city: 'Москва', street: 'Тестовая 1', payment: 'cash', expected_delivery: '' };
-  const form = (changes = {}) => ({ token, key: randomUUID(), subject,
+  const form = (changes = {}) => ({ token, key: randomUUID(), revision, subject,
     lines: JSON.stringify([line]), ...delivery, comment: '<script>desk()</script>', ...changes });
   const create = changes => a(desk + '/new', form(changes));
   const order = id => one('SELECT * FROM orders WHERE id=$1', [id]);
@@ -94,11 +95,12 @@ test('Рабочее место менеджера на изолированно
 
   await t.test('Проверки на сервере до записи заказа', async () => {
     denied(await create({ token: tokenB }));
+    denied(await create({ revision: 'устаревшая форма' }));
     denied(await create({ subject: 'u' + other.id, name: other.name, phone: other.phone }));
     denied(await create({ subject: 'new', phone: '8 (900) 000-00-14', name: 'Борис', consent: 'yes' }));
     denied(await create({ subject: 'new', phone: '+79000000016', name: 'Наталья', consent: '' }));
     denied(await create({ street: '' }));
-    for (const lines of [[], [{ ...line, price: 1 }], [{ ...line, qty: 4 }], [line, line],
+    for (const lines of [[], [{ ...line, price: 1 }], [{ ...line, qty: 1000 }], [line, line],
       [{ ...line, qty: 0 }], [{ ...line, qty: 1.5 }]]) {
       const res = await create({ lines: JSON.stringify(lines) });
       denied(res);
@@ -134,12 +136,14 @@ test('Рабочее место менеджера на изолированно
     denied(await b(url));
     denied(await b(url + '/status', { token: tokenB, from: 'new', status: 'cancelled' }));
     denied(await status(id, 'new', 'confirmed', { token: '' }));
+    denied(await status(id, 'new', 'confirmed', { total: 1 }));
     denied(await status(id, 'new', 'delivered'));
     assert.equal((await status(id, 'new', 'confirmed')).status, 303);
     assert.match((await a(url)).text, /Согласовано с клиентом/);
     assert.doesNotMatch((await customer('/app/orders/' + id)).text, /Согласовано с клиентом/);
     denied(await status(id, 'new', 'cancelled'));
-    assert.equal((await status(id, 'confirmed', 'shipped')).status, 303);
+    denied(await status(id, 'confirmed', 'shipped'));
+    assert.equal((await status(id, 'confirmed', 'shipped', { fee: '0' })).status, 303);
     denied(await status(id, 'shipped', 'cancelled'));
     assert.equal((await status(id, 'shipped', 'delivered')).status, 303);
     denied(await status(id, 'shipped', 'delivered'));
@@ -172,7 +176,7 @@ test('Рабочее место менеджера на изолированно
   await t.test('Передача клиента закрывает старую форму и передаёт заказ сайта с возвратом баллов', async () => {
     await db.query("INSERT INTO points(user_id,reason,amount) VALUES ($1,'manual',500)", [buyer.id]);
     await customer('/app/cart', { product_id: product.id, qty: 1 });
-    const checkout = await customer('/app/order', { ...delivery, use_points: 1, points: 100 });
+    const checkout = await customer('/app/order', { ...delivery, checkout_key: (await customer('/app/checkout')).text.match(/name="checkout_key" value="([^"]+)"/)[1], use_points: 1, points: 100 });
     const id = Number(checkout.location.match(/orders\/(\d+)/)[1]);
     assert.equal((await order(id)).points_used, 100);
     const url = desk + '/' + id;
@@ -266,11 +270,18 @@ test('Рабочее место менеджера на изолированно
   });
 
   await t.test('Администратор оформляет заказ, при незавершённом обмене 1С нельзя отменить или отгрузить его локально', async () => {
+    // Справочный ноль не ограничивает ни поиск, ни оформление, ни подтверждение.
+    await db.query("UPDATE products SET stock=0,store_stock='{}',in_stock=false WHERE id=$1",[product.id]);
+    const [item] = json(await admin(adminDesk + '/products?q=' + product.sku)).items;
+    assert.equal(item.stock, 0);
     const body = form({ token: adminToken, subject: 'u' + other.id });
     const { url } = json(await admin(adminDesk + '/new', body));
     const id = Number(url.split('/').pop());
     const update = (from, status) => admin(url + '/status', { token: adminToken, from, status, note: 'Договорились' });
     assert.equal(url, adminDesk + '/' + id);
+    const stockInfo = (await admin(url)).text;
+    assert.match(stockInfo,/Москва 0 · Краснодар 0 · Санкт-Петербург 0/);
+    assert.match(stockInfo,/Остатки справочные/);
     assert.equal((await update('new', 'confirmed')).status, 303);
     await db.query("INSERT INTO ut_orders(order_id,state,job) VALUES ($1,'working','{}')", [id]);
     denied(await update('confirmed', 'shipped'));
@@ -290,7 +301,7 @@ test('Рабочее место менеджера на изолированно
       RETURNING id,sku,price`);
     const web = await login(u.phone, '/app');
     await web('/app/cart', { product_id: p.id, qty: 2 });
-    const checkout = await web('/app/order', delivery);
+    const checkout = await web('/app/order', { ...delivery, checkout_key: (await web('/app/checkout')).text.match(/name="checkout_key" value="([^"]+)"/)[1] });
     const id = Number(checkout.location.match(/orders\/(\d+)/)[1]);
     const original = await order(id);
     await db.query('UPDATE products SET price=357.55 WHERE id=$1', [p.id]);

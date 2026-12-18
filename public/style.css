@@ -280,7 +280,6 @@ form.mini input, form.mini select { padding:7px 12px; font-size:14px; max-width:
 .pcard-meta { display:flex; flex-wrap:wrap; gap:4px 10px; font-size:13px; color:var(--muted); }
 .pcard-meta .pack { font-weight:700; color:var(--ink); background:var(--soft); border-radius:8px; padding:1px 8px; }
 .pcard-buy { margin-top:auto; display:flex; align-items:center; justify-content:space-between; gap:8px; padding-top:6px; }
-.pcard.out .pcard-buy, .pcard-buy.out { flex-wrap:wrap; }
 .price { font-family:var(--display); font-weight:800; font-size:19px; white-space:nowrap; }
 
 .buy { margin:0; }
@@ -899,28 +898,17 @@ details.panel[open] > summary { margin-bottom:12px; }
 .feed-panel { margin-bottom:20px; max-width:900px; }
 .feed-ok { color:var(--green); font-weight:600; font-size:15px; margin:0; }
 .feed-err { color:var(--warn); font-weight:600; font-size:15px; margin:0; }
-.p-stock { font-size:15px; font-weight:600; color:var(--green); }
-.p-stock.low { color:var(--warn); }
 .buy-note { font-size:13px; font-weight:600; color:var(--warn); margin-top:6px; }
 .stepper button:disabled { opacity:.35; cursor:not-allowed; }
-/* Нет в наличии: в конце списка, затемнённые */
-.pcard.out { background:#F4F6F8; }
-.pcard.out .pcard-img, .pcard.out .pcard-name, .pcard.out .price { opacity:.5; }
-.pcard.out .pcard-img img { filter:grayscale(1); }
-.pcard.out:hover { box-shadow:none; transform:none; }
 .no-stock { display:inline-flex; align-items:center; font-size:13px; font-weight:700; color:var(--muted); background:#E6EBEF; border-radius:99px; padding:7px 14px; white-space:nowrap; }
-.no-stock.big { font-size:16px; padding:12px 22px; }
-.product.out .gallery { opacity:.55; filter:grayscale(1); } .product.out .p-price { opacity:.5; }
 /* Фасовки одного товара */
 .vars { display:flex; flex-wrap:wrap; gap:6px; margin:2px 0; }
 .var { font:inherit; font-size:13px; font-weight:700; color:var(--ink); background:#fff; border:1.5px solid var(--line); border-radius:10px; padding:4px 10px; cursor:pointer; text-decoration:none !important; line-height:1.3; }
 .var:hover { border-color:var(--ink); }
 .var.on { border-color:var(--ink); background:var(--ink); color:#fff; }
-.var.out { color:var(--muted); border-style:dashed; }
 .var-pane { display:flex; flex-direction:column; gap:4px; margin-top:auto; }
 .var-pane[hidden] { display:none; }
 .pcard.has-vars .pcard-body { gap:6px; }
-.pcard.out .vars { opacity:.6; }
 .p-vars { margin-bottom:22px; display:flex; flex-direction:column; gap:6px; }
 .p-vars > span { font-size:12px; color:var(--muted); font-weight:600; }
 .p-vars > div { display:flex; flex-wrap:wrap; gap:8px; }
@@ -1012,7 +1000,7 @@ textarea.syn { width:100%; font-family:inherit; font-size:15px; line-height:1.5;
 .sg-img { width:44px; height:44px; flex:none; border-radius:10px; background:var(--soft); overflow:hidden; display:flex; align-items:center; justify-content:center; }
 .sg-img img { width:100%; height:100%; object-fit:contain; }
 .sg-prod .sg-t { display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; white-space:normal; font-size:14px; }
-.sg-p { flex:none; font-size:14px; white-space:nowrap; } .sg-p.out { color:var(--muted); font-weight:500; }
+.sg-p { flex:none; font-size:14px; white-space:nowrap; }
 .sg-all { justify-content:center; font-weight:700; color:var(--blue); border-top:1px solid var(--line); border-radius:0 0 12px 12px; margin-top:4px; }
 .sg-empty { padding:14px; color:var(--muted); font-size:14px; }
 @media (max-width:900px) { .sugg { max-height:calc(100vh - 260px - env(safe-area-inset-bottom)); max-height:calc(100dvh - 260px - env(safe-area-inset-bottom)); } .sg { padding:11px 10px; } }

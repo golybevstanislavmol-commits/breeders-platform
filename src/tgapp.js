@@ -1,11 +1,12 @@
 // Кабинет внутри Telegram (Telegram Mini App).
 // Бот открывает /tg кнопкой меню или кнопкой в сообщении. Страница берёт подписанные данные
 // Telegram (initData), сервер проверяет подпись токеном бота и входит в аккаунт, к которому
-// привязан этот Telegram. Если не привязан — один раз обычный вход или регистрация,
-// после этого кабинет открывается в Telegram сам.
+// привязан этот Telegram. Автовход доступен только заводчикам после явной привязки.
 const crypto = require('crypto');
 const express = require('express');
 const { pool } = require('./db');
+const { inTx } = require('./db/transaction');
+const { renewSession } = require('./http/access');
 
 const PROD = process.env.NODE_ENV === 'production';
 const MAX_AGE = 24 * 3600; // initData старше суток не принимаем
@@ -33,7 +34,7 @@ function verifyInitData(initData, token, now = Date.now() / 1000) {
   if (!authDate || now - authDate > MAX_AGE || authDate - now > 300) return null;
   let user;
   try { user = JSON.parse(params.get('user') || 'null'); } catch { return null; }
-  if (!user || !Number.isSafeInteger(user.id)) return null;
+  if (!user || !Number.isSafeInteger(user.id) || user.id <= 0) return null;
   return { user, startParam: params.get('start_param') || null };
 }
 
@@ -46,17 +47,26 @@ function markTg(req, tgId) {
 }
 
 // Привязать Telegram к аккаунту, чтобы дальше входить без пароля.
-async function linkLogin(uid, tgId) {
-  await pool.query('UPDATE users SET tg_user_id=NULL WHERE tg_user_id=$1 AND id<>$2', [tgId, uid]);
-  await pool.query('UPDATE users SET tg_user_id=$2, tg_auto=true WHERE id=$1', [uid, tgId]);
+async function linkLogin(uid, tgId, epoch) {
+  if (!Number.isSafeInteger(tgId) || tgId <= 0 || !Number.isInteger(epoch)) return false;
+  return inTx(async db => {
+    // Ссылка для уведомлений не подтверждает право входа. Привязка входа
+    // создаётся только для заводчика при регистрации или проверке пароля.
+    await db.query('SELECT pg_advisory_xact_lock(915344)');
+    const { rowCount } = await db.query(
+      `SELECT id FROM users WHERE id=$1 AND access_epoch=$2 AND role='breeder'
+       AND NOT is_admin AND NOT desk_guest FOR UPDATE`, [uid, epoch]);
+    if (!rowCount) return false;
+    await db.query('UPDATE users SET tg_user_id=NULL,tg_auto=false,tg_login_epoch=NULL WHERE tg_user_id=$1 AND id<>$2', [tgId, uid]);
+    await db.query('UPDATE users SET tg_user_id=$2,tg_auto=true,tg_login_epoch=access_epoch WHERE id=$1', [uid, tgId]);
+    return true;
+  });
 }
 
-// Чей это Telegram: сначала по входу из Telegram, затем по подключённым уведомлениям
-// (в личном чате id чата совпадает с id пользователя Telegram).
 async function findUser(tgId) {
-  const byLogin = (await pool.query('SELECT id, is_admin FROM users WHERE tg_user_id=$1', [tgId])).rows[0];
-  if (byLogin) return byLogin;
-  return (await pool.query('SELECT id, is_admin FROM users WHERE tg_chat_id=$1 AND tg_user_id IS NULL AND tg_auto ORDER BY id LIMIT 1', [tgId])).rows[0];
+  return (await pool.query(
+    `SELECT id,access_epoch FROM users WHERE tg_user_id=$1 AND tg_auto AND tg_login_epoch=access_epoch
+     AND role='breeder' AND NOT is_admin AND NOT desk_guest`, [tgId])).rows[0];
 }
 
 // POST из сессии Telegram принимаем только со своего сайта.
@@ -101,22 +111,18 @@ function tgAppRoutes(app, { wrap }) {
     const tgId = data.user.id;
     const to = target((req.body && req.body.to) || data.startParam);
     const u = await findUser(tgId);
+    await renewSession(req);
+    markTg(req, tgId);
     if (!u) {
-      markTg(req, tgId);
       req.session.tgPending = tgId;
       req.session.tgTo = to;
-      req.session.flash = { type: 'ok', text: 'Войдите один раз — дальше кабинет будет открываться в Telegram сам. Нет аккаунта? Зарегистрируйтесь ниже.' };
-      return req.session.save(() => res.json({ go: '/login' }));
-    }
-    req.session.regenerate((err) => {
-      if (err) return res.status(500).json({ error: 'Ошибка входа, попробуйте ещё раз' });
+      req.session.flash = { type: 'ok', text: 'Войдите по телефону и паролю или зарегистрируйтесь. Для сотрудников при каждом новом входе нужен пароль.' };
+    } else {
       req.session.uid = u.id;
-      markTg(req, tgId);
-      // если вошли по подключённым уведомлениям — запоминаем и для входа
-      linkLogin(u.id, tgId).catch(e => console.error('tg link', e.message));
-      const go = to === '/admin' && !u.is_admin ? '/app' : to;
-      req.session.save(() => res.json({ go }));
-    });
+      req.session.accessEpoch = u.access_epoch;
+    }
+    await new Promise((resolve, reject) => req.session.save(err => err ? reject(err) : resolve()));
+    res.json({ go: !u ? '/login' : to === '/admin' ? '/app' : to });
   }));
 }
 

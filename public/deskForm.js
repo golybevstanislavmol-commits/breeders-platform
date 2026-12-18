@@ -151,19 +151,17 @@
     row.append(info);
     return row;
   }
-  const maxQty = p => Math.min(999, Math.floor(p.stock ?? 999));
+  const maxQty = 999;
   const clearProducts = search(el('product'), el('products'), false, p => {
     const row = product(p);
-    const available = maxQty(p) > 0;
-    const add = button(available ? '+ Добавить' : 'Нет в наличии', () => {
+    const add = button('+ Добавить', () => {
       const qty = (cart.get(p.id)?.qty || 0) + 1;
-      if (qty > maxQty(p)) return error('Доступно только ' + maxQty(p) + ' шт.', el('product'));
+      if (qty > maxQty) return error('В одной строке до ' + maxQty + ' шт.', el('product'));
       cart.set(p.id, { ...cart.get(p.id), p, qty });
       clearProducts();
       renderCart();
       el('product').focus({ preventScroll: true });
     });
-    add.disabled = !available;
     row.append(add);
     return row;
   });
@@ -176,7 +174,7 @@
     for (const [id, line] of cart) {
       const { p } = line;
       const remove = button('Удалить', () => { cart.delete(id); renderCart(); }, 'df-delete');
-      if (!p || maxQty(p) < 1) {
+      if (!p) {
         const row = node('div', 'df-item df-unavailable');
         const info = node('div', 'df-info');
         info.append(node('b', '', line.name || p?.name || 'Товар из прошлого заказа'),
@@ -191,7 +189,7 @@
         row.querySelector('.df-info').append(node('small', 'df-change-price',
           'Цена за шт. изменилась с ' + money(+line.price) + ' до ' + money(+p.price)));
       }
-      const shortage = node('small', 'df-warning', 'Уменьшите количество до ' + maxQty(p) + ' шт. или удалите товар.');
+      const shortage = node('small', 'df-warning', 'Уменьшите количество до ' + maxQty + ' шт. или удалите товар.');
       row.querySelector('.df-info').append(shortage);
       const controls = node('div', 'df-controls');
       const amount = node('b', 'df-line-total');
@@ -199,14 +197,14 @@
       qty.type = 'number';
       qty.inputMode = 'numeric';
       qty.min = 1;
-      qty.max = maxQty(p);
+      qty.max = maxQty;
       qty.required = true;
       qty.value = line.qty;
       qty.setAttribute('aria-label', 'Количество — ' + p.name);
       const minus = button('−', () => adjust(-1));
       const plus = button('+', () => adjust(1));
       function adjust(delta) {
-        qty.value = Math.max(1, Math.min(maxQty(p), line.qty + delta));
+        qty.value = Math.max(1, Math.min(maxQty, line.qty + delta));
         update();
         totals();
       }
@@ -215,7 +213,7 @@
         shortage.hidden = !qty.validity.rangeOverflow;
         qty.setAttribute('aria-invalid', String(!qty.validity.valid));
         minus.disabled = line.qty <= 1;
-        plus.disabled = line.qty >= maxQty(p);
+        plus.disabled = line.qty >= maxQty;
         amount.textContent = qty.validity.valid ? money(line.qty * p.price) : '—';
       }
       qty.addEventListener('input', () => { update(); totals(); });
@@ -233,7 +231,7 @@
     show('courier', !pickup);
     let count = 0, cents = 0, blocked = false;
     for (const { p, qty } of cart.values()) {
-      if (!p || !Number.isInteger(qty) || qty < 1 || qty > maxQty(p)) {
+      if (!p || !Number.isInteger(qty) || qty < 1 || qty > maxQty) {
         blocked = true;
         continue;
       }

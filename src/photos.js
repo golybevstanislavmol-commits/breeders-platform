@@ -39,17 +39,37 @@ async function savePhotos(userId, files, { album = null, animalId = null, litter
 function photoRoutes(app) {
   app.get('/p/:key', async (req, res, next) => {
     try {
-      const m = /^([\w-]+?)(-t)?\.webp$/.exec(req.params.key);
+      res.set('Cache-Control', 'private, no-store');
+      // 9 случайных байт дают ключ из 12 знаков, в том числе с окончанием «-t».
+      const m = /^([\w-]{12}|[\w-]+?)(-t)?\.webp$/.exec(req.params.key);
       if (!m) return res.sendStatus(404);
       const col = m[2] ? 'thumb' : 'data';
-      const { rows } = await pool.query(`SELECT ${col} AS b FROM photos WHERE key=$1`, [m[1]]);
+      // Один запрос проверяет видимость до чтения изображения. Публикации
+      // питомника недостаточно, если скрыта карточка животного, помёта или малыша.
+      const { rows } = await pool.query(`
+        SELECT p.${col} AS b, s.user_id=$2 AS owner
+          FROM photos p JOIN kennel_sites s ON s.id=p.kennel_id AND s.user_id=p.user_id
+         WHERE p.key=$1 AND ($3::text IS NULL OR s.slug=$3) AND
+          (s.user_id=$2 OR (s.published AND num_nonnulls(p.album,p.animal_id,p.litter_id,p.offspring_id)=1 AND
+            CASE
+              WHEN p.album IS NOT NULL THEN p.album <> '_cover' OR s.cover_key=p.key
+              WHEN p.animal_id IS NOT NULL THEN EXISTS (
+                SELECT FROM animals WHERE id=p.animal_id AND kennel_id=s.id AND is_public)
+              WHEN p.litter_id IS NOT NULL THEN EXISTS (
+                SELECT FROM site_litters WHERE id=p.litter_id AND kennel_id=s.id AND is_public)
+              WHEN p.offspring_id IS NOT NULL THEN EXISTS (
+                SELECT FROM offspring o JOIN site_litters l ON l.id=o.litter_id
+                 WHERE o.id=p.offspring_id AND o.kennel_id=s.id AND l.kennel_id=s.id AND o.is_public AND l.is_public)
+              ELSE false
+            END))`, [m[1], req.user?.id, req.kennelSub]);
       if (!rows[0]) return res.sendStatus(404);
-      res.set({ 'Content-Type': 'image/webp', 'Cache-Control': 'public, max-age=31536000, immutable' });
-      res.send(rows[0].b);
+      // Браузер может использовать ETag только после новой проверки видимости.
+      if (!rows[0].owner) res.set('Cache-Control', 'private, no-cache, must-revalidate');
+      res.type('image/webp').send(rows[0].b);
     } catch (e) { next(e); }
   });
 }
 
-const photoUrl = (key, thumb = false) => key ? `/p/${key}${thumb ? '-t' : ''}.webp` : null;
+const photoUrl = (key, thumb = false) => key ? `/p/${key}${thumb ? '-t' : ''}.webp?v=2` : null;
 
 module.exports = { upload, savePhotos, photoRoutes, photoUrl, MAX_FILES, MAX_PER_USER };

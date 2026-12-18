@@ -120,7 +120,7 @@ function layout({ title, user, flash, body, wide, path = '', bare, tg }) {
 ${PWA_HEAD}
 ${FONTS}
 ${tg ? raw('<script src="https://telegram.org/js/telegram-web-app.js"></script>') : ''}
-<link rel="stylesheet" href="/style.css?v=79">
+<link rel="stylesheet" href="/style.css?v=80">
 </head><body class="${user ? 'in-app' : 'public'}">
 ${header}
 ${bare ? html`${flash ? html`<div class="wrap"><div class="flash ${flash.type}">${flash.text}</div></div>` : ''}${body}` : html`
@@ -134,7 +134,7 @@ ${body}
   <p class="foot-note">${META_NOTE}</p>
 </footer>
 ${user ? tabbar(user, path) : ''}
-${user ? html`<script src="/shop.js?v=29" defer></script>` : ''}
+${user ? html`<script src="/shop.js?v=31" defer></script>` : ''}
 <script src="/pwa.js?v=4" defer></script>
 ${tg ? raw('<script src="/tg.js?v=1" defer></script>') : ''}
 </body></html>`;
@@ -306,31 +306,66 @@ function rulesPage({ tiers = [] } = {}) {
   <div class="soft-card">${tiersTable(tiers)}</div>` : ''}`;
 }
 
-function authForm({ mode, values = {}, ref }) {
+function authForm({ mode, values = {}, ref, source, sms, token, ending, unavailable }) {
   const v = values;
+  const csrf = token ? html`<input type="hidden" name="token" value="${token}">` : '';
+  const tel = html`<label>Телефон<input name="phone" type="tel" inputmode="tel" autocomplete="tel" required value="${v.phone || ''}" placeholder="+7 900 000-00-00"></label>`;
   if (mode === 'login') {
     return html`<div class="auth"><h1 class="h1">Вход</h1>
     <form method="post" action="/login" class="form card-form">
-      <label>Телефон<input name="phone" type="tel" inputmode="tel" autocomplete="tel" required value="${v.phone || ''}" placeholder="+7 900 000-00-00"></label>
+      ${csrf}${tel}
       <label>Пароль<input name="password" type="password" autocomplete="current-password" required></label>
       <button class="btn-cta">Войти</button>
-    </form><p class="auth-alt">Нет аккаунта? <a href="/register">Зарегистрироваться</a></p></div>`;
+    </form><p class="auth-alt"><a href="/recover">Забыли пароль?</a></p>
+    <p class="auth-alt">Нет аккаунта? <a href="/register">Зарегистрироваться</a></p></div>`;
   }
-  return html`<div class="auth"><h1 class="h1">Регистрация заводчика</h1>
-  ${ref ? html`<p class="note">Вас пригласил коллега — после регистрации получите ${pts(RULES.referralWelcome)} баллов на первый заказ.</p>` : ''}
+  const register = mode === 'register';
+  const url = register ? '/register' : '/recover';
+  const title = register ? 'Регистрация заводчика' : 'Восстановление пароля';
+  const consent = html`<label class="check"><input type="checkbox" name="consent" required>
+    <span>Согласен на обработку персональных данных и с <a href="/rules" target="_blank">правилами программы</a></span></label>`;
+  const invite = register && ref ? html`<p class="note">Вас пригласил коллега — после регистрации получите ${pts(RULES.referralWelcome)} баллов на первый заказ.</p>` : '';
+  const login = html`<p class="auth-alt"><a href="/login">Войти с паролем</a></p>`;
+  if (unavailable) return html`<div class="auth"><h1 class="h1">${title}</h1>
+    <p class="note">Подтверждение по СМС сейчас недоступно. Попробуйте позже или обратитесь к менеджеру.</p>${login}</div>`;
+  if (sms && !ending) return html`<div class="auth"><h1 class="h1">${title}</h1>${invite}
+    <form method="post" action="${url}" class="form card-form">
+      ${csrf}<input type="hidden" name="action" value="send">
+      <p>${register ? 'Подтвердите российский мобильный номер. На него придёт код для регистрации.'
+        : 'Введите подтверждённый номер для входа в кабинет заводчика. Для других аккаунтов обратитесь к администратору.'}</p>
+      ${tel}${consent}
+      <button class="btn-cta">Получить код по СМС</button>
+    </form>${login}</div>`;
+  const pin = sms ? html`<input type="hidden" name="action" value="verify">
+    <p>${register ? 'Если номер свободен, код придёт на телефон' : 'Если номер подтверждён в кабинете заводчика, код придёт на телефон'} •• ${ending}.
+      <a href="${url}?change=1">Изменить номер</a></p>
+    <label>Код из СМС · действует 5 минут<input required name="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" placeholder="6 цифр"></label>` : '';
+  const resend = sms ? html`<form method="post" action="${url}" class="auth-alt">
+    ${csrf}<input type="hidden" name="action" value="resend">
+    <button class="link">Запросить повторно через минуту</button></form>` : '';
+  if (!register) return html`<div class="auth"><h1 class="h1">${title}</h1>
+    <form method="post" action="${url}" class="form card-form">
+      ${csrf}${pin}
+      <label>Новый пароль (от 8 символов)<input name="password" type="password" minlength="8" autocomplete="new-password" required></label>
+      <label>Повторите пароль<input name="password2" type="password" minlength="8" autocomplete="new-password" required></label>
+      <p class="note">Все сеансы будут завершены. Telegram потребуется подключить заново.</p>
+      <button class="btn-cta">Сменить пароль</button>
+    </form>${resend}${login}</div>`;
+  return html`<div class="auth"><h1 class="h1">${title}</h1>${invite}
   <form method="post" action="/register" class="form card-form">
+    ${csrf}${pin}
     <input type="hidden" name="ref" value="${ref || ''}">
-    <input type="hidden" name="src" value="${v.src || ''}">
+    <input type="hidden" name="src" value="${source || ''}">
     <label>Имя и фамилия*<input name="name" autocomplete="name" required value="${v.name || ''}"></label>
-    <label>Телефон*<input name="phone" type="tel" inputmode="tel" autocomplete="tel" required value="${v.phone || ''}" placeholder="+7 900 000-00-00"></label>
+    ${sms ? '' : tel}
     <label>Электронная почта<input name="email" type="email" maxlength="200" autocomplete="email" value="${v.email || ''}" placeholder="name@example.ru"></label>
-    <label>Пароль* (не короче 6 символов)<input name="password" type="password" minlength="6" autocomplete="new-password" required></label>
+    <label>Пароль* (от 8 символов)<input name="password" type="password" minlength="8" autocomplete="new-password" required></label>
     <label>Город<input name="city" autocomplete="address-level2" value="${v.city || ''}"></label>
     <label>Название питомника<input name="kennel" value="${v.kennel || ''}"></label>
     <label>Породы (через запятую)<input name="breeds" value="${v.breeds || ''}"></label>
-    <label class="check"><input type="checkbox" name="consent" required> <span>Согласен на обработку персональных данных и с <a href="/rules" target="_blank">правилами программы</a></span></label>
-    <button class="btn-cta">Зарегистрироваться →</button>
-  </form><p class="auth-alt">Уже есть аккаунт? <a href="/login">Войти</a></p></div>`;
+    ${consent}
+    <button class="btn-cta">${sms ? 'Подтвердить и зарегистрироваться' : 'Зарегистрироваться'}</button>
+  </form>${resend}${login}</div>`;
 }
 
 // Подключение Telegram: напоминания календаря, новые заявки, а админам — заказы и отзывы.
@@ -393,8 +428,8 @@ function profilePage({ user, values }) {
     <form method="post" action="/app/password" class="panel form">
       <h2 class="h3">Смена пароля</h2>
       <label>Текущий пароль<input name="current" type="password" required autocomplete="current-password"></label>
-      <label>Новый пароль (не короче 6 символов)<input name="password" type="password" minlength="6" required autocomplete="new-password"></label>
-      <label>Повторите новый пароль<input name="password2" type="password" minlength="6" required autocomplete="new-password"></label>
+      <label>Новый пароль (не короче 8 символов)<input name="password" type="password" minlength="8" required autocomplete="new-password"></label>
+      <label>Повторите новый пароль<input name="password2" type="password" minlength="8" required autocomplete="new-password"></label>
       <button class="btn-cta">Сменить пароль</button>
     </form>
     </div>

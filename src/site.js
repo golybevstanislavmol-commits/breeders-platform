@@ -30,13 +30,17 @@ const SUB_PATH = /^\/(?:|gallery|apply|a\/\d+|l\/\d+)$/;
 function subdomainRouter(req, res, next) {
   const kd = kennelDomain();
   if (!kd) return next();
-  const host = String(req.hostname || '').toLowerCase();
+  const host = String(req.get('Host') || '').toLowerCase().replace(/:\d+$/, '');
   if (!host.endsWith('.' + kd)) return next();
+  if (process.env.PUBLIC_URL && new URL(process.env.PUBLIC_URL).hostname === host) return next();
   const sub = host.slice(0, -kd.length - 1);
   if (!sub || sub.includes('.') || RESERVED.has(sub) || !SLUG_RE.test(sub)) return next();
   const q = req.url.indexOf('?'), path = q < 0 ? req.url : req.url.slice(0, q), qs = q < 0 ? '' : req.url.slice(q);
+  req.kennelSub = sub;
+  if (!['GET', 'HEAD'].includes(req.method) && !(req.method === 'POST' && path === '/apply')) {
+    return res.sendStatus(403);
+  }
   if (SUB_PATH.test(path)) {
-    req.kennelSub = sub;
     req.url = `/k/${sub}${path === '/' ? '' : path}${qs}`;
     return next();
   }
@@ -364,21 +368,30 @@ module.exports = function siteRoutes(app, h) {
   const publicLitters = async (s, extra = '', args = []) => (await pool.query(
     `SELECT l.*, sa.name AS sire, da.name AS dam, sa.is_public AS sire_pub, da.is_public AS dam_pub,
        (SELECT key FROM photos p WHERE p.litter_id=l.id ORDER BY sort, id LIMIT 1) AS cover
-     FROM site_litters l LEFT JOIN animals sa ON sa.id=l.sire_id LEFT JOIN animals da ON da.id=l.dam_id
+     FROM site_litters l LEFT JOIN animals sa ON sa.id=l.sire_id AND sa.kennel_id=l.kennel_id AND sa.is_public
+       LEFT JOIN animals da ON da.id=l.dam_id AND da.kennel_id=l.kennel_id AND da.is_public
      WHERE l.kennel_id=$1 AND l.is_public ${extra}
      ORDER BY (l.status='closed'), (l.status='planned'), COALESCE(l.birth_date, l.created_at::date) DESC`, [s.id, ...args])).rows;
-  const send = (res, s, view) => { res.set('Cache-Control', s.owner ? 'no-store' : 'public, max-age=60'); res.send(String(view)); };
+  const send = (res, s, view) => {
+    // Уведомления из кабинета не должны попадать в общий кэш публичной страницы.
+    res.set('Cache-Control', s.owner || res.req.session.uid ? 'no-store' : 'private, no-cache, must-revalidate');
+    res.send(String(view));
+  };
   const notFound = (res) => res.status(404).send(String(SV.publicNotFound()));
   const siteFlash = (req) => { const f = req.session.flash; delete req.session.flash; return f; };
 
   // Старые адреса /k/slug/... на основном домене → поддомен (если поддомены включены).
-  app.get(/^\/k\/([a-z0-9-]+)(\/.*)?$/, (req, res, next) => {
+  app.get(/^\/k\/([a-z0-9-]+)(\/.*)?$/, wrap(async (req, res, next) => {
     const kd = kennelDomain();
     if (!kd || req.kennelSub || !SLUG_RE.test(req.params[0])) return next();
     const rest = req.params[1] || '', q = req.url.indexOf('?');
     if (rest && !SUB_PATH.test(rest)) return next();
-    res.redirect(301, `https://${req.params[0]}.${kd}${rest}${q < 0 ? '' : req.url.slice(q)}`);
-  });
+    // Приватный просмотр остаётся на домене с сессией владельца.
+    res.set('Cache-Control', 'no-store');
+    if (req.user && (await pool.query(
+      'SELECT 1 FROM kennel_sites WHERE slug=$1 AND user_id=$2', [req.params[0], req.user.id])).rowCount) return next();
+    res.redirect(302, `https://${req.params[0]}.${kd}${rest}${q < 0 ? '' : req.url.slice(q)}`);
+  }));
 
   app.get('/k/:slug', wrap(async (req, res) => {
     const s = await loadSite(req);
@@ -443,8 +456,11 @@ module.exports = function siteRoutes(app, h) {
   const applyPage = async (req, res, s, values, extra = {}) => {
     const t = await applyTarget(s, toInt(values.kid), toInt(values.litter));
     const litters = await publicLitters(s, "AND l.status <> 'closed'");
-    send(res, s, SV.publicApply({ s, litters, values: { ...values, litter_id: t.kid ? null : t.litterId }, kid: t.kid, litter: t.litter,
-      flash: siteFlash(req), base: h.base(req), ...extra }));
+    // При ошибке в форме остаются имя и контакты посетителя.
+    res.set('Cache-Control', 'no-store').send(String(SV.publicApply({
+      s, litters, values: { ...values, litter_id: t.kid ? null : t.litterId }, kid: t.kid, litter: t.litter,
+      flash: siteFlash(req), base: h.base(req), ...extra
+    })));
   };
   app.get('/k/:slug/apply', wrap(async (req, res) => {
     const s = await loadSite(req);

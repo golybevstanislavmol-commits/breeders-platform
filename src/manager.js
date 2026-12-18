@@ -13,6 +13,7 @@ async function rolePanel(db,req,u){
  const count=on?(await db.query(current+' SELECT count(*) n FROM latest WHERE manager=$1',[u.id])).rows[0].n:0;
  return html`<details class="panel"><summary>Права доступа · ${on?'Менеджер':'Заводчик'}</summary>
  <p>${on?'Закреплено контактов · '+count+'. После снятия роли они перейдут к вам вместе со сроками задач.':'Менеджер получит доступ к телефонам, истории закупок и задачам закреплённых за ним клиентов. Перед назначением проверьте владельца аккаунта.'}</p>
+ <p>Все сеансы будут завершены. Для входа потребуется пароль, Telegram нужно будет подключить заново.</p>
  <form method="post" action="/admin/users/${u.id}/staff">
  <input type="hidden" name="token" value="${token(req)}"><input type="hidden" name="role" value="${on?'breeder':'manager'}">
  <label><input type="checkbox" name="confirm" value="yes" required> Подтверждаю смену прав для ${u.phone}</label>
@@ -53,7 +54,8 @@ function register({app,pool,admin,auth,wrap,flash,page,inTx,normPhone,checkoutCo
    const id=+req.params.id;
    const ok=await inTx(async db=>{
      await db.query('SELECT pg_advisory_xact_lock(915341)');
-     const changed=await db.query('UPDATE users SET role=$1,staff_epoch=staff_epoch+1 WHERE id=$2 AND NOT is_admin AND NOT desk_guest AND role=$3',[b.role,id,b.role==='manager'?'breeder':'manager']);
+     // users_revoke_changed_access отзывает сеансы, привязки и увеличивает staff_epoch.
+     const changed=await db.query('UPDATE users SET role=$1 WHERE id=$2 AND NOT is_admin AND NOT desk_guest AND role=$3',[b.role,id,b.role==='manager'?'breeder':'manager']);
      if(!changed.rowCount)return false;
      if(b.role==='breeder')await db.query(current+` INSERT INTO analytics_actions(subject,manager,result,note,due)
        SELECT subject,$2,CASE WHEN result IN ('stop','closed','returned') THEN result ELSE 'assigned' END,

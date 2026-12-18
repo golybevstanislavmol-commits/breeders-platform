@@ -1,16 +1,19 @@
 const {randomInt,randomBytes,createHmac}=require('node:crypto');
 const {html}=require('./html');
 const base='/app/phones';
-const enabled=()=>!!(process.env.SMSC_LOGIN && process.env.SMSC_PASSWORD && process.env.SESSION_SECRET);
+const enabled=()=>['SMSC_LOGIN','SMSC_PASSWORD','SESSION_SECRET'].every(k=>process.env[k]?.trim());
 const schema=`
 CREATE TABLE IF NOT EXISTS verified_phones(
  phone text PRIMARY KEY, uid integer NOT NULL REFERENCES users(id) ON DELETE CASCADE,
  verified_at timestamptz NOT NULL DEFAULT now(), main boolean NOT NULL DEFAULT false);
 CREATE UNIQUE INDEX IF NOT EXISTS verified_main ON verified_phones(uid) WHERE main;
 CREATE TABLE IF NOT EXISTS phone_challenges(
- id serial PRIMARY KEY, uid integer NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+ id serial PRIMARY KEY, uid integer REFERENCES users(id) ON DELETE CASCADE,
  phone text NOT NULL, sid text NOT NULL, ip text NOT NULL, digest text,
  attempts integer NOT NULL DEFAULT 0, created timestamptz DEFAULT now());
+ALTER TABLE phone_challenges ALTER COLUMN uid DROP NOT NULL;
+ALTER TABLE phone_challenges ADD COLUMN IF NOT EXISTS purpose text NOT NULL DEFAULT 'archive';
+ALTER TABLE phone_challenges ADD COLUMN IF NOT EXISTS access_epoch integer;
 `;
 async function send(phone,code,request=fetch){
  const body=new URLSearchParams({login:process.env.SMSC_LOGIN,psw:process.env.SMSC_PASSWORD,
@@ -23,6 +26,17 @@ async function send(phone,code,request=fetch){
 }
 const hash=s=>createHmac('sha256',process.env.SESSION_SECRET).update(s).digest('hex');
 const mobile=n=>/^\+79\d{9}$/.test(n);
+// Общий лимит SMSC для кабинета, регистрации и восстановления. Вызывать в транзакции.
+async function smsAllowed(db,phone,uid,ip){
+  await db.query('SELECT pg_advisory_xact_lock(915337)');
+  await db.query("DELETE FROM phone_challenges WHERE created<now()-interval '1 day'");
+  const {rows:[r]}=await db.query(`SELECT count(*) AS total,count(*) FILTER(WHERE phone=$1 OR uid=$2) AS personal,
+   count(*) FILTER(WHERE ip=$3) AS network,
+   count(*) FILTER(WHERE (phone=$1 OR uid=$2) AND created>now()-interval '1 minute') AS recent
+   FROM phone_challenges`,[phone,uid,hash(ip)]);
+  if(+r.total>=200 || +r.personal>=10 || +r.network>=30 || +r.recent)return;
+  return true;
+}
 const history=`SELECT o.num,o.ordered::date::text AS day,o.total,o.currency,o.data->'lines' AS lines
  FROM archive_orders o LEFT JOIN archive_groups g ON g.id=o.group_id
  WHERE o.posted AND NOT (o.data ? 'redacted') AND EXISTS (SELECT 1 FROM verified_phones v JOIN archive_contacts c USING(phone)
@@ -89,13 +103,7 @@ function routes(app,{auth,wrap,page,flash,normPhone,pool,inTx,deliver=send}){
    if(!mobile(phone))return finish('Нужен российский мобильный номер');
    const code=String(randomInt(100000,1000000));
    const id=await inTx(async db=>{
-    await db.query('SELECT pg_advisory_xact_lock(915337)');
-    await db.query("DELETE FROM phone_challenges WHERE created<now()-interval '1 day'");
-    const {rows:[r]}=await db.query(`SELECT count(*) AS total,count(*) FILTER(WHERE phone=$1 OR uid=$2) AS personal,
-     count(*) FILTER(WHERE ip=$3) AS network,
-     count(*) FILTER(WHERE (phone=$1 OR uid=$2) AND created>now()-interval '1 minute') AS recent
-     FROM phone_challenges`,[phone,uid,hash(req.ip)]);
-    if(+r.total>=200 || +r.personal>=10 || +r.network>=30 || +r.recent)return;
+    if(!await smsAllowed(db,phone,uid,req.ip))return;
     if(phone!==anchor){
      const allowed=await db.query(`SELECT FROM archive_groups WHERE $1=ANY(phones) AND $2=ANY(phones)
       AND NOT EXISTS(SELECT FROM users WHERE phone=$2)
@@ -105,7 +113,7 @@ function routes(app,{auth,wrap,page,flash,normPhone,pool,inTx,deliver=send}){
       AND coalesce(roles->>$2,'pending') IN ('pending','primary','additional')`,[anchor,phone,uid]);
      if(!allowed.rowCount)return;
     }
-    await db.query('UPDATE phone_challenges SET digest=NULL WHERE uid=$1',[uid]);
+    await db.query("UPDATE phone_challenges SET digest=NULL WHERE uid=$1 AND purpose='archive'",[uid]);
     return (await db.query('INSERT INTO phone_challenges(uid,phone,sid,ip,digest) VALUES($1,$2,$3,$4,$5) RETURNING id',
      [uid,phone,sid,hash(req.ip),hash(sid+phone+code)])).rows[0].id;
    });
@@ -119,8 +127,9 @@ function routes(app,{auth,wrap,page,flash,normPhone,pool,inTx,deliver=send}){
   }
   if(req.params.action==='verify' && req.session.challenge){
    const verified=await inTx(async db=>{
+    await db.query('SELECT pg_advisory_xact_lock(915337)');
     const {rows:[r]}=await db.query(`UPDATE phone_challenges SET attempts=attempts+1
-     WHERE id=$1 AND uid=$2 AND sid=$3 AND digest IS NOT NULL AND attempts<5
+     WHERE id=$1 AND uid=$2 AND sid=$3 AND purpose='archive' AND digest IS NOT NULL AND attempts<5
      AND created>now()-interval '5 minutes' RETURNING *`,[req.session.challenge.id,uid,sid]);
     if(!r || !/^\d{6}$/.test(req.body.code) || hash(sid+r.phone+req.body.code)!==r.digest)return;
     await db.query('UPDATE phone_challenges SET digest=NULL WHERE id=$1',[r.id]);
@@ -135,9 +144,14 @@ function routes(app,{auth,wrap,page,flash,normPhone,pool,inTx,deliver=send}){
    delete req.session.challenge;
    if(verified===anchor){req.session.proven=[];req.session.phoneProof=uid;req.session.phoneUntil=Date.now()+1800000}
    req.session.proven.push(verified);
+   if(verified===anchor && req.session.checkoutAfterPhone>Date.now()){
+    delete req.session.checkoutAfterPhone;
+    flash(req,'ok','Телефон подтверждён. Проверьте заказ.');
+    return res.redirect('/app/checkout');
+   }
    return finish('Телефон подтверждён',true);
   }
   res.redirect(base);
  }));
 }
-module.exports={routes,schema,enabled,send,history};
+module.exports={routes,schema,enabled,send,history,mobile,hash,smsAllowed};

@@ -2,7 +2,7 @@ const warehouseLabel = require("./warehouseLabel");
 // Корзина и оформление заказа «как на маркетплейсах»: выбор товаров галочками, отдельный шаг оформления
 // (способ получения, сохранённые адреса, дата и время, получатель, оплата, баллы), страница «Заказ оформлен».
 const { html, raw, rub, pts, date } = require('./html');
-const { maxRedeem, fmtPct } = require('./points');
+const { maxRedeem, fmtPct, orderPoints } = require('./points');
 const { badge, ORDER_STATUS, plural } = require('./views');
 const { pic, title, productUrl, buy } = require('./shopViews');
 
@@ -97,11 +97,13 @@ function parseCheckout(body, cfg, user, saved) {
   const errors = [];
   const methods = [cfg.courier && 'courier', cfg.pickup && 'pickup'].filter(Boolean);
   const method = methods.includes(body.method) ? body.method : methods[0];
+  if (body.method !== method) errors.push('Выберите доступный способ получения');
   const d = { method };
   let addrOp = null;
   if (method === 'courier') {
     const legacy = str(body.address, 500); // старый вид формы: адрес одной строкой
     const row = body.addr != null && body.addr !== 'new' ? saved.find(r => String(r.id) === String(body.addr)) : null;
+    if (body.addr != null && body.addr !== 'new' && !row) errors.push('Проверьте адрес доставки');
     const fromForm = () => {
       const a = {};
       for (const [k, , max] of ADDR_FIELDS) a[k] = str(body[k], max);
@@ -127,8 +129,10 @@ function parseCheckout(body, cfg, user, saved) {
     if (d.addr) { d.address = composeAddress(d.addr); d.addr_note = d.addr.note || ''; d.addr_label = d.addr.label || ''; }
     d.date = dayOptions(cfg).some(o => o.value === body.date) ? body.date : '';
     d.slot = cfg.slots.includes(body.slot) ? body.slot : '';
+    if (body.date && !d.date) errors.push('Дата доставки недоступна. Выберите другую дату');
+    if (body.slot && !d.slot) errors.push('Интервал доставки недоступен. Выберите другое время');
   } else {
-    const i = parseInt(body.point, 10);
+    const i = /^\d+$/.test(body.point) ? body.point : -1;
     if (cfg.pickup_points[i]) d.point = cfg.pickup_points[i];
     else errors.push('Выберите пункт самовывоза');
     d.address = `Самовывоз: ${d.point || '—'}`;
@@ -145,6 +149,7 @@ function parseCheckout(body, cfg, user, saved) {
     if (phoneDigits(d.phone).length < 10) errors.push('Укажите телефон получателя');
   } else { d.name = me.name; d.phone = me.phone; }
   d.payment = cfg.payments.includes(body.payment) ? body.payment : cfg.payments[0];
+  if (body.payment !== d.payment) errors.push('Выберите доступный способ оплаты');
   d.contact = CONTACTS[body.contact] ? body.contact : 'call';
   return { errors, details: d, addrOp, comment: str(body.comment, 1000) || null };
 }
@@ -199,12 +204,12 @@ function cartPage({ items, out, balance, tier, earn }) {
         </div>`)}
       </div>` : ''}
       ${out.length ? html`<div class="cart-list panel cart-out">
-        <div class="cart-tools"><b>Нет в наличии · ${out.length}</b>
+        <div class="cart-tools"><b>Недоступны для заказа · ${out.length}</b>
           <form method="post" action="/app/cart/remove"><input type="hidden" name="out" value="1"><button class="link danger">Удалить недоступные</button></form></div>
         ${out.map(p => html`<div class="cart-row off" data-out="1" data-pid="${p.id}">
           <span class="c-chk"></span>
           <a href="${productUrl(p)}" class="c-img">${pic(p.image, title(p))}</a>
-          <div class="c-name"><a href="${productUrl(p)}">${title(p)}</a><span class="muted">${p.pack || ''}</span><span class="no-stock">Закончился</span></div>
+          <div class="c-name"><a href="${productUrl(p)}">${title(p)}</a><span class="muted">${p.pack || ''}</span><span class="no-stock">Снят с продажи</span></div>
           <span></span><span></span>
           <form method="post" action="/app/cart" class="c-del plain"><input type="hidden" name="product_id" value="${p.id}"><input type="hidden" name="set" value="1"><input type="hidden" name="any" value="1">
             <button name="qty" value="0" class="link">Удалить</button></form>
@@ -216,8 +221,8 @@ function cartPage({ items, out, balance, tier, earn }) {
       <p class="muted small js-none ${count ? 'hide' : ''}">Отметьте товары, которые хотите заказать</p>
       <div class="sum-line"><span>Товары, <span id="itemsCount">${count}</span> шт.</span><b id="itemsTotal">${rub(total)}</b></div>
       <div class="sum-line total"><span>Итого</span><b id="pay">${rub(total)}</b></div>
-      ${ep > 0 ? html`<div class="earn-box"><b>+<span id="earnPts">${pts(Math.floor(total * ep / 100))}</span> баллов</b> вернутся после получения · ${fmtPct(ep)}%${earn.first ? ' за первый заказ' : ` по уровню «${earn.tier}»`}</div>` : ''}
-      ${balance > 0 ? html`<p class="muted small">На балансе ${pts(balance)} ${plural(balance, 'балл', 'балла', 'баллов')} · уровень «${tier.name}»: можно списать до ${tier.max_redeem_pct}% заказа${maxPts ? ` (сейчас до ${pts(maxPts)})` : ''} — на следующем шаге.</p>`
+      ${ep > 0 ? html`<div class="earn-box"><b>+<span id="earnPts">${pts(orderPoints(total, ep))}</span> баллов</b> вернутся после получения · ${fmtPct(ep)}%${earn.first ? ' за первый заказ' : ` по уровню «${earn.tier}»`}</div>` : ''}
+      ${balance > 0 ? html`<p class="muted small">На балансе ${pts(balance)} ${plural(balance, 'балл', 'балла', 'баллов')} · уровень «${tier.name}»: можно списать до ${tier.max_redeem_pct}% заказа (сейчас до <span id="maxPts">${pts(maxPts)}</span>) — на следующем шаге.</p>`
         : html`<p class="muted small">Способ получения, оплату и списание баллов выберете на следующем шаге. Можно оплатить баллами до ${tier.max_redeem_pct}% заказа.</p>`}
     </aside>
   </div>
@@ -236,7 +241,8 @@ function checkoutPage({ checkoutKey, items, balance, tier, earn, cfg, saved, use
   const method = methods.includes(v.method) ? v.method : methods[0];
   const dp = (m) => deliveryPrice(cfg, m, goods);
   const val = (k, def = '') => (v[k] != null ? v[k] : def);
-  const addrPick = v.addr != null ? String(v.addr) : (saved.length ? String(saved[0].id) : 'new');
+  const addrPick = v.addr == null && saved.length ? String(saved[0].id)
+    : saved.some(r => String(r.id) === String(v.addr)) ? String(v.addr) : 'new';
   const editing = v.addr_edit === '1' && addrPick !== 'new';
   const days = dayOptions(cfg);
   const usePts = v.use_points != null ? !!v.use_points : false;
@@ -256,7 +262,7 @@ function checkoutPage({ checkoutKey, items, balance, tier, earn, cfg, saved, use
       ${sec('Способ получения', html`
         ${methods.length > 1 ? html`<div class="co-opts two">
           ${methods.map(m => radio('method', m, m === method, html`<b>${METHODS[m]}</b><span class="muted">${priceText(dp(m))}</span>`, `data-price="${dp(m) == null ? '' : dp(m)}"`))}
-        </div>` : html`<input type="hidden" name="method" value="${method}" data-price="${dp(method) == null ? '' : dp(method)}">`}
+        </div>` : html`<b>${METHODS[method]}</b><input type="hidden" name="method" value="${method}" data-price="${dp(method) == null ? '' : dp(method)}">`}
         ${cfg.courier ? html`<div class="co-courier" ${method === 'courier' ? '' : raw('hidden')}>
           ${saved.length ? html`<div class="co-opts addr-list">
             ${saved.map(r => html`<div class="addr-item">
@@ -290,11 +296,11 @@ function checkoutPage({ checkoutKey, items, balance, tier, earn, cfg, saved, use
       `)}
       ${cfg.courier ? sec('Когда доставить', html`
         <div class="chips-r">
-          ${radio('date', '', !v.date, html`<b>Как можно скорее</b>`)}
+          ${radio('date', '', !days.some(d => d.value === v.date), html`<b>Как можно скорее</b>`)}
           ${days.map(d => radio('date', d.value, v.date === d.value, html`<b>${d.wd}</b><span>${d.day}</span>`))}
         </div>
         ${cfg.slots.length ? html`<div class="chips-r slots">
-          ${radio('slot', '', !v.slot, html`<b>Любое время</b>`)}
+          ${radio('slot', '', !cfg.slots.includes(v.slot), html`<b>Любое время</b>`)}
           ${cfg.slots.map(s => radio('slot', s, v.slot === s, html`<b>${s}</b>`))}
         </div>` : ''}
         <p class="muted small">Менеджер подтвердит дату и время при звонке или в сообщении.</p>`, `data-courier="1" ${method === 'courier' ? '' : 'hidden'}`) : ''}
@@ -317,7 +323,7 @@ function checkoutPage({ checkoutKey, items, balance, tier, earn, cfg, saved, use
         <div class="co-contact"><span class="muted">Как связаться с вами для подтверждения:</span>
           <div class="chips-r">${Object.entries(CONTACTS).map(([k, l]) => radio('contact', k, (v.contact || 'call') === k, html`<b>${l}</b>`))}</div></div>`)}
       ${sec('Оплата', html`<div class="co-opts">
-        ${cfg.payments.map((k, i) => radio('payment', k, v.payment ? v.payment === k : i === 0, html`<b>${PAYMENTS[k][0]}</b><span class="muted">${PAYMENTS[k][1]}</span>`))}
+        ${cfg.payments.map((k, i) => radio('payment', k, cfg.payments.includes(v.payment) ? v.payment === k : i === 0, html`<b>${PAYMENTS[k][0]}</b><span class="muted">${PAYMENTS[k][1]}</span>`))}
       </div>`)}
       ${sec('Комментарий к заказу', html`<textarea name="comment" rows="2" placeholder="Например: позвонить за час, наборы «Мой малыш» положить в заказ">${val('comment')}</textarea>`)}
     </div>
@@ -337,7 +343,7 @@ function checkoutPage({ checkoutKey, items, balance, tier, earn, cfg, saved, use
       <div class="sum-line minus-line" id="ptsLine" ${usePts && ptsVal ? '' : raw('hidden')}><span>Баллами</span><b>−<span id="ptsUsed">${pts(ptsVal)}</span> ₽</b></div>
       <div class="sum-line"><span>Доставка</span><b id="dLine">${priceText(dp(method))}</b></div>
       <div class="sum-line total"><span>Итого</span><b id="pay">${rub(goods - (usePts ? ptsVal : 0) + (dp(method) || 0))}</b></div>
-      ${ep > 0 ? html`<div class="earn-box"><b>+${pts(Math.floor(goods * ep / 100))} баллов</b> вернутся после получения · ${fmtPct(ep)}%</div>` : ''}
+      ${ep > 0 ? html`<div class="earn-box"><b>+${pts(orderPoints(goods, ep))} баллов</b> вернутся после получения · ${fmtPct(ep)}%</div>` : ''}
       <button class="btn-cta" id="coSubmit">Подтвердить заказ</button>
       <p class="muted small">Оплата — после подтверждения. Менеджер проверит наличие, согласует доставку и итоговую сумму. Списанные баллы вернутся, если заказ отменят.</p>
     </aside>
@@ -358,7 +364,7 @@ function orderPage({ o, products, isNew }) {
   const d = o.details || {};
   const goods = require('./money').totalFor(o.items);
   const byId = new Map(products.map(p => [p.id, p]));
-  const canRepeat = o.items.some(i => { const p = byId.get(i.product_id); return p && p.active && p.in_stock; });
+  const canRepeat = o.items.some(i => { const p = byId.get(i.product_id); return p && p.active && p.price > 0 && (!i.sku || i.sku === p.sku); });
   const pay = o.total - o.points_used + (d.delivery_price || 0);
   const contact = { call: 'позвонит', telegram: 'напишет в Telegram', whatsapp: 'напишет в WhatsApp' }[d.contact] || 'свяжется с вами';
   return html`${isNew ? html`<div class="panel co-done">

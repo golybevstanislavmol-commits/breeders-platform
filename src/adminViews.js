@@ -98,7 +98,30 @@ function onec(counts, report, sample) {
     </section>`;
 }
 
-function orders({ list, counts, status }) {
+function orderControls(o, token) {
+  const next = require('./orderFlow').nextStatuses(o);
+  if (!next.length) return o.manager_note ? html`<br><span class="muted">${o.manager_note}</span>` : '';
+  const unknownFee = o.details?.method === 'courier' && o.details.delivery_price == null;
+  const statuses = [o.status, ...next.filter(s => s !== 'cancelled' && !(s === 'shipped' && unknownFee))];
+  const fields = html`<input type="hidden" name="token" value="${token}">
+    <input type="hidden" name="from" value="${o.status}">`;
+  return html`<form method="post" action="/admin/orders/${o.id}" class="mini">
+    ${fields}
+    <select name="status" aria-label="Статус заказа № ${o.id}">${statuses.map(k => html`<option value="${k}">${ORDER_STATUS[k]}</option>`)}</select>
+    <input name="manager_note" placeholder="Комментарий клиенту" maxlength="500" value="${o.manager_note || ''}">
+    <button class="btn small">Сохранить</button>
+  </form>
+  ${unknownFee && next.includes('shipped') && html`<a href="/admin/desk/${o.id}">Согласовать доставку до отгрузки →</a>`}
+  ${next.includes('cancelled') && html`<details><summary>Отменить заказ</summary>
+    <form method="post" action="/admin/orders/${o.id}" class="mini">
+      ${fields}<input type="hidden" name="status" value="cancelled">
+      <label>Причина для сотрудников<input name="note" maxlength="1000" required></label>
+      <button class="btn small">Отменить заказ № ${o.id}</button>
+    </form>
+  </details>`}`;
+}
+
+function orders({ list, counts, status, token }) {
   return html`${tabs('orders', counts)}<div class="page-head"><h1>Заказы</h1><a href="/admin/desk" class="btn small">Рабочее место</a><a href="/admin/desk/new" class="btn small ghost">+ Создать заказ</a><a href="/admin/checkout"  class="btn small ghost">Доставка и оплата</a></div>${statusFilter('/admin/orders', ORDER_STATUS, status)}
   <div class="scroll"><table class="t cards"><tr><th>№</th><th>Дата</th><th>Клиент</th><th>Состав и адрес</th><th>Сумма / баллами</th><th>Статус и действия</th></tr>
   ${list.map(o => html`<tr>
@@ -109,13 +132,7 @@ function orders({ list, counts, status }) {
       ${o.litters ? html`<br><b>Положить наборы: ${o.litters} шт.</b>` : ''}</td>
     <td data-label="Сумма">${rub(o.total)}<br><span class="muted">баллами ${pts(o.points_used)}</span></td>
     <td class="c-main">${badge(o.status, ORDER_STATUS)}<p><a href="/admin/onec/simulator?id=${o.id}">Симулятор 1С →</a></p><p><a href="/admin/onec/orders/${o.id}">Обмен с 1С →</a></p>
-      ${o.status !== 'cancelled' && o.status !== 'delivered' ? html`
-      <form method="post" action="/admin/orders/${o.id}" class="mini">
-        <select name="status">${Object.entries(ORDER_STATUS).map(([k, l]) => html`<option value="${k}" ${k === o.status ? 'selected' : ''}>${l}</option>`)}</select>
-        <input name="total" type="number" step="0.01" min="0.01" value="${o.total}" title="Сумма заказа, ₽">
-        <input name="manager_note" placeholder="Комментарий клиенту" value="${o.manager_note || ''}">
-        <button class="btn small">Сохранить</button>
-      </form>` : (o.manager_note ? html`<br><span class="muted">${o.manager_note}</span>` : '')}
+      ${orderControls(o,token)}
     </td></tr>`)}
   </table></div>${list.length ? '' : html`<p class="muted">Нет заказов.</p>`}`;
 }
@@ -211,11 +228,12 @@ function feedPanel(feed) {
   return html`<form method="post" action="/admin/products/feed" class="panel form feed-panel">
     <h2 class="h3">Выгрузка из интернет-магазина (YML)</h2>
     <label>Ссылка на XML-выгрузку<input name="feed_url" type="url" value="${feed.url}" placeholder="https://…/yandex_market/….xml"></label>
-    <p class="muted small">Каталог обновляется автоматически каждые ${feed.hours} ч. Из XML берутся название, фото, описание и характеристики. Цены — «Оптовый прайс» 1С. Свободные остатки — Москва, Краснодар и Санкт-Петербург. Позиции без цены или с неоднозначным артикулом скрыты с витрины. Товары, пропавшие из выгрузки,
+    <p class="muted small">Каталог обновляется автоматически каждые ${feed.hours} ч. Из XML берутся название, фото, описание и характеристики. Цены — «Оптовый прайс» 1С. Остатки трёх складов показываем для справки. Покупатель может заказать любое количество в пределах формы, в том числе при нулевом остатке. Позиции без цены или с неоднозначным артикулом скрыты с витрины. Товары, пропавшие из выгрузки,
       снимаются с наличия. Оставьте поле пустым, чтобы отключить обновление.</p>
     ${l ? html`<p class="${l.ok ? 'feed-ok' : 'feed-err'}">Последняя загрузка: ${dateTime(l.at)} —
       ${l.ok ? `${l.total} товаров (в наличии ${l.inStock}), новых ${l.added}, обновлено ${l.updated}${l.hidden ? `, снято с наличия ${l.hidden}` : ''}` : `ошибка: ${l.error}`}</p>`
       : html`<p class="muted small">Выгрузка ещё не загружалась.</p>`}
+    ${l && !l.ok && l.lastSuccessAt ? html`<p class="muted small">Показываем данные от ${dateTime(l.lastSuccessAt)}. Проверьте цены и сроки перед подтверждением заказа.</p>` : ''}
     ${feed.photos ? html`<p class="muted small"><strong>Фото каталога в S3</strong> ·
       ${feed.photos.unavailable ? 'Не удалось проверить хранилище. Повторим автоматически.' :
         `Сохранено ${feed.photos.saved} из ${feed.photos.total} уникальных фото. Позиций без ссылки для загрузки — ${feed.photos.missing}.${feed.photos.running ? ' Идёт загрузка.' : ''}${feed.photos.errors ? ' Ошибок — ' + feed.photos.errors + '. Повторим автоматически.' : ''}`}</p>` : ''}

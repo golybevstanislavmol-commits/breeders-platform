@@ -1,0 +1,16 @@
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS checkout_key UUID;
+CREATE UNIQUE INDEX IF NOT EXISTS orders_checkout_key_idx ON orders(user_id, checkout_key)
+  WHERE checkout_key IS NOT NULL;
+
+-- Гостевые контакты не имеют логина и не подтверждают владение номером.
+ALTER TABLE users ADD COLUMN IF NOT EXISTS desk_guest boolean NOT NULL DEFAULT false;
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS created_by integer REFERENCES users(id);
+CREATE UNIQUE INDEX IF NOT EXISTS desk_checkout_once ON orders(created_by,checkout_key)
+  WHERE created_by IS NOT NULL;
+CREATE INDEX IF NOT EXISTS orders_customer ON orders(user_id,id DESC);
+CREATE TABLE IF NOT EXISTS order_events (
+  id bigserial PRIMARY KEY, order_id integer NOT NULL REFERENCES orders(id) ON DELETE CASCADE,
+  actor integer NOT NULL REFERENCES users(id), created timestamptz NOT NULL DEFAULT now(),
+  from_status text, status text NOT NULL, note text
+);
+CREATE INDEX IF NOT EXISTS order_history ON order_events(order_id,id DESC);

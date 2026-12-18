@@ -1,0 +1,39 @@
+const { createHmac, randomBytes, randomUUID } = require('node:crypto');
+const CO = require('../checkout');
+const FEED = require('../feed');
+const { cents } = require('../money');
+
+async function checkoutConfig(db) {
+  if (!db) return CO.config(await FEED.getSetting('checkout'));
+  const { rows } = await db.query("SELECT value FROM settings WHERE key='checkout' FOR SHARE");
+  return CO.config(rows[0]?.value);
+}
+
+// Условия храним в подписи формы, без состояния в сессии. Несколько вкладок
+// не затирают ключи друг друга. В orders.checkout_key по-прежнему пишем UUID.
+const secret = process.env.SESSION_SECRET || randomBytes(32);
+const sign = data => createHmac('sha256', secret).update(JSON.stringify(data)).digest('base64url');
+function checkoutRevision(cfg, key, saved = []) {
+  const addresses = saved.map(r => [r.id, ...CO.ADDR_FIELDS.map(([k]) => r[k]), r.label, r.note]);
+  return sign(['delivery', key, cfg, addresses]);
+}
+
+function cartRevision(cart, key, userId) {
+  const lines = [...cart].sort((a,b) => a.id-b.id).map(p => [p.id, p.sku, p.brand, p.name, p.pack, p.qty, cents(p.price)]);
+  return sign(['cart', key, userId, lines]);
+}
+
+function checkoutKey(cfg, saved, items, userId) {
+  const key = randomUUID();
+  return [key, checkoutRevision(cfg, key, saved), cartRevision(items, key, userId)].join('.');
+}
+
+function readCheckoutKey(value) {
+  if (value == null) return {};
+  const match = typeof value === 'string' &&
+    /^([0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12})(?:\.([\w-]{43})\.([\w-]{43}))?$/i.exec(value);
+  if (!match) return null;
+  return { key: match[1], revision: match[2], expectedCart: match[3] };
+}
+
+module.exports = { checkoutConfig, checkoutRevision, cartRevision, checkoutKey, readCheckoutKey };

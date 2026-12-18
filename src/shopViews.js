@@ -1,7 +1,7 @@
 const {storeStock}=require("./cities");
 // Магазин внутри клуба: каталог с поиском и фильтрами, карточка товара, корзина, история заказов.
 const { html, raw, rub, pts } = require('./html');
-const { RULES, fmtPct } = require('./points');
+const { RULES, fmtPct, orderPoints } = require('./points');
 const { PETS, CATEGORIES, SORTS, FILTERS, FILTER_KEYS, filterConfig, orderValues, fmtWeight, fmtVolume, packSize } = require('./catalog');
 const { ICON, plural } = require('./views');
 
@@ -12,15 +12,13 @@ const NO_IMG = html`<span class="no-img">${ICON.cart}</span>`;
 const pic = (src, alt, cls = '') => (src ? html`<img src="${images.url(src,970)}" data-original="${src}" alt="${alt}" loading="lazy" class="${cls}">` : NO_IMG);
 
 // Кнопка «В корзину» / счётчик. Работает и без JavaScript (обычная форма), а shop.js делает это без перезагрузки.
-const maxQty = (p) => Math.min(999, p.stock != null ? p.stock : 999);
+const MAX_QTY = 999; // Лимит одной позиции в корзине. Остатки показываем только для справки.
 function buy(p, qty, big = false) {
-  const max = maxQty(p);
-  if (p.in_stock === false) return html`<span class="no-stock ${big ? 'big' : ''}">Нет в наличии</span>`;
-  return html`<form method="post" action="/app/cart" class="buy ${big ? 'big' : ''}" data-pid="${p.id}" data-max="${max}">
+  return html`<form method="post" action="/app/cart" class="buy ${big ? 'big' : ''}" data-pid="${p.id}" data-max="${MAX_QTY}">
     <input type="hidden" name="product_id" value="${p.id}">
     ${qty ? html`<input type="hidden" name="set" value="1">
-      <div class="stepper"><button name="qty" value="${qty - 1}" aria-label="Меньше">−</button><span>${qty}</span><button name="qty" value="${qty + 1}" aria-label="Больше" ${qty >= max ? raw('disabled title="Больше нет на складе"') : ''}>+</button></div>`
-    : big ? html`<div class="qty-pick"><button type="button" data-d="-1" aria-label="Меньше">−</button><input name="qty" type="number" min="1" max="${max}" value="1" inputmode="numeric" aria-label="Количество"><button type="button" data-d="1" aria-label="Больше">+</button></div>
+      <div class="stepper"><button name="qty" value="${qty - 1}" aria-label="Меньше">−</button><span>${qty}</span><button name="qty" value="${qty + 1}" aria-label="Больше" ${qty >= MAX_QTY ? html`disabled title="До ${MAX_QTY} шт. на позицию"` : ''}>+</button></div>`
+    : big ? html`<div class="qty-pick"><button type="button" data-d="-1" aria-label="Меньше">−</button><input name="qty" type="number" min="1" max="${MAX_QTY}" value="1" inputmode="numeric" aria-label="Количество"><button type="button" data-d="1" aria-label="Больше">+</button></div>
       <button class="btn-add">Добавить в корзину</button>`
     : html`<button name="qty" value="1" class="btn-add">В корзину</button>`}
   </form>`;
@@ -29,7 +27,7 @@ function buy(p, qty, big = false) {
 // Карточка с несколькими фасовками: переключатель сверху, под каждую фасовку — своя цена и кнопка.
 // Сколько баллов вернётся с товара при уровне участника: «+110 баллов · 4%».
 const earnLine = (price, earn) => earn && earn.pct > 0
-  ? html`<div class="earn" title="${earn.first ? 'Первый заказ' : `Уровень «${earn.tier}»`}: ${fmtPct(earn.pct)}% баллами">+${pts(Math.floor(price * earn.pct / 100))} ${plural(Math.floor(price * earn.pct / 100), 'балл', 'балла', 'баллов')} · ${fmtPct(earn.pct)}%</div>` : '';
+  ? html`<div class="earn" title="${earn.first ? 'Первый заказ' : `Уровень «${earn.tier}»`}: ${fmtPct(earn.pct)}% баллами">+${pts(orderPoints(price, earn.pct))} ${plural(orderPoints(price, earn.pct), 'балл', 'балла', 'баллов')} · ${fmtPct(earn.pct)}%</div>` : '';
 
 function tileImage(src, p, index) {
   if (!src) return NO_IMG;
@@ -68,29 +66,29 @@ function tilePrice(p) {
 
 function variantCard(p, cart, earn) {
   const vs = p.variants;
-  return html`<article class="pcard has-vars ${p.in_stock === false ? 'out' : ''}">
+  return html`<article class="pcard has-vars">
     ${photos(p)}
     <div class="pcard-body">
       <a href="${productUrl(p)}" class="pcard-name"><span class="tile-brand">${p.brand}</span> <span class="tile-name">${p.name}</span></a>
-      <div class="vars" role="group" aria-label="Фасовка">${vs.map(v => html`<button type="button" class="var ${v.id === p.id ? 'on' : ''} ${v.in_stock === false ? 'out' : ''}"
+      <div class="vars" role="group" aria-label="Фасовка">${vs.map(v => html`<button type="button" class="var${v.id === p.id ? ' on' : ''}"
         data-brand="${v.brand}" data-name="${v.name}" data-vid="${v.id}" data-href="${productUrl(v)}" aria-pressed="${v.id === p.id ? 'true' : 'false'}">${packLabel(v)}</button>`)}</div>
       ${vs.map(v => html`<div class="var-pane" data-vid="${v.id}" ${v.id === p.id ? '' : raw('hidden')}>
         <template class="pack-photos">${photos(v)}</template>
         <div class="pcard-meta">${v.sku ? html`<span>Арт. ${v.sku}</span>` : ''}</div>
-        ${v.in_stock === false ? '' : earnLine(v.price, earn)}
-        <div class="pcard-buy ${v.in_stock === false ? 'out' : ''}">${tilePrice(v)}${buy(v, cart.get(v.id) || 0)}</div></div>`)}
+        ${earnLine(v.price, earn)}
+        <div class="pcard-buy">${tilePrice(v)}${buy(v, cart.get(v.id) || 0)}</div></div>`)}
     </div>
   </article>`;
 }
 
 function card(p, cart, earn) {
   if (p.variants && p.variants.length > 1) return variantCard(p, cart, earn);
-  return html`<article class="pcard ${p.in_stock === false ? 'out' : ''}">
+  return html`<article class="pcard">
     ${photos(p)}
     <div class="pcard-body">
       <a href="${productUrl(p)}" class="pcard-name"><span class="tile-brand">${p.brand}</span> <span class="tile-name">${p.name}</span></a>
       <div class="pcard-meta">${p.pack ? html`<span class="pack">${p.pack}</span>` : ''}${p.sku ? html`<span>Арт. ${p.sku}</span>` : ''}</div>
-      ${p.in_stock === false ? '' : earnLine(p.price, earn)}
+      ${earnLine(p.price, earn)}
       <div class="pcard-buy">${tilePrice(p)}${buy(p, cart.get(p.id) || 0)}</div>
     </div>
   </article>`;
@@ -236,7 +234,6 @@ const SECTIONS = [
   [/кормлени|норм[аы] /i, 'Рекомендации по кормлению'],
 ];
 const sectionOf = ([n, v]) => { const s = SECTIONS.find(([re]) => re.test(n)); return s ? s[1] : (String(v).length > 160 ? n : null); };
-const stockText = (p) => p.stock == null ? null : p.stock <= 10 ? `Осталось ${p.stock} шт.` : `В наличии ${pts(p.stock)} шт.`;
 const kg = (w) => `${String(Number(w)).replace('.', ',')} кг`;
 
 function productPage({ p, facets, related, cart, variants = [], earn }) {
@@ -251,7 +248,7 @@ function productPage({ p, facets, related, cart, variants = [], earn }) {
     ${facets.pet ? html`<span>/</span><a href="/app/shop?pet=${facets.pet}">${PETS[facets.pet]}</a>` : ''}
     ${facets.category ? html`<span>/</span><a href="/app/shop?${facets.pet ? `pet=${facets.pet}&` : ''}category=${facets.category}">${CATEGORIES[facets.category]}</a>` : ''}
   </nav>
-  <div class="product ${p.in_stock === false ? 'out' : ''}">
+  <div class="product">
     <div class="gallery">
       <div class="g-main">${pic(imgs[0], title(p), 'g-big')}</div>
       ${imgs.length > 1 ? html`<div class="g-thumbs">${imgs.map((src, i) => html`
@@ -262,17 +259,16 @@ function productPage({ p, facets, related, cart, variants = [], earn }) {
       <div class="p-meta">${p.sku ? html`<span>Артикул ${p.sku}</span>` : ''}</div>
       ${variants.length > 1 ? html`<div class="p-vars"><span>Фасовка</span><div>${variants.map(v => v.id === p.id
         ? html`<b class="var on" aria-current="true">${packLabel(v)}<small>${rub(v.price)}</small></b>`
-        : html`<a class="var ${v.in_stock === false ? 'out' : ''}" href="${productUrl(v)}">${packLabel(v)}<small>${rub(v.price)}</small></a>`)}</div></div>`
+        : html`<a class="var" href="${productUrl(v)}">${packLabel(v)}<small>${rub(v.price)}</small></a>`)}</div></div>`
       : p.pack ? html`<div class="p-pack"><span>Фасовка</span><b>${p.pack}</b></div>` : ''}
       <div class="p-buy">
         <div class="p-price">${rub(p.price)}</div>
-        ${p.in_stock !== false && stockText(p) ? html`<div class="p-stock ${p.stock <= 10 ? 'low' : ''}">${stockText(p)}</div>` : ''}
         ${storeStock(p)}
         ${buy(p, qty, true)}
         <a href="/app/cart" class="to-cart ${qty ? '' : 'hide'}">Перейти в корзину →</a>
       </div>
       <ul class="p-perks">
-        <li>${ICON.gift}<span>${earn ? html`Вернём <b>${pts(Math.floor(p.price * earn.pct / 100))} ${plural(Math.floor(p.price * earn.pct / 100), 'балл', 'балла', 'баллов')}</b> — ${fmtPct(earn.pct)}% ${earn.first ? 'за первый заказ' : html`на вашем уровне «${earn.tier}»`}. <a href="/app/points">Как повысить</a>` : `Вернём ${RULES.firstOrderPercent}% баллами с первого заказа, дальше — по вашему уровню в клубе`}</span></li>
+        <li>${ICON.gift}<span>${earn ? html`Вернём <b>${pts(orderPoints(p.price, earn.pct))} ${plural(orderPoints(p.price, earn.pct), 'балл', 'балла', 'баллов')}</b> — ${fmtPct(earn.pct)}% ${earn.first ? 'за первый заказ' : html`на вашем уровне «${earn.tier}»`}. <a href="/app/points">Как повысить</a>` : `Вернём ${RULES.firstOrderPercent}% баллами с первого заказа, дальше — по вашему уровню в клубе`}</span></li>
         <li>${ICON.cart}<span>Оплачивайте баллами часть заказа: 1 балл = 1 ₽, доля растёт с уровнем</span></li>
       </ul>
     </div>

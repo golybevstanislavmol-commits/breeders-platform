@@ -1,3 +1,11 @@
+const { cents } = require('./money');
+
+// Ставка хранится с двумя десятичными знаками. Целое деление отбрасывает
+// только дробную часть результата, даже для 5 000 ₽ × 1,14% = 57 баллов.
+function orderPoints(total, pct) {
+  return Number(BigInt(cents(total)) * BigInt(Math.round(pct * 100)) / 1_000_000n);
+}
+
 // Правила начисления баллов (1 балл = 1 ₽). Значения из ТЗ v1.
 const RULES = {
   firstOrderPercent: 5,   // % от суммы первого доставленного заказа
@@ -28,15 +36,18 @@ async function award(db, { userId, amount, reason, refType = null, refId = null,
 
 // Вызывается, когда заказ переходит в статус «Доставлен».
 async function onOrderDelivered(db, order) {
+  // Две доставки одного клиента могут идти из разных очередей одновременно.
+  // Блокировка до конца транзакции даёт приветственную ставку одной из них.
+  await db.query('SELECT pg_advisory_xact_lock(915342, $1)', [order.user_id]);
   const { rows } = await db.query(
     `SELECT count(*)::int AS n FROM orders WHERE user_id=$1 AND status='delivered' AND id<>$2`,
     [order.user_id, order.id]);
   const isFirst = rows[0].n === 0;
-  // Уровень — на момент заказа (без учёта самого заказа). Первый заказ — не меньше приветственного процента.
+  // Уровень на момент доставки без учёта самого заказа.
   const { tier } = await loyalty(db, order.user_id, { exceptOrder: order.id });
   const pct = isFirst ? Math.max(RULES.firstOrderPercent, tier.order_pct) : tier.order_pct;
   await award(db, {
-    userId: order.user_id, amount: Math.floor(order.total * pct / 100),
+    userId: order.user_id, amount: orderPoints(order.total, pct),
     reason: 'order', refType: 'order', refId: order.id,
     comment: `${fmtPct(pct)}% от заказа №${order.id} · уровень «${tier.name}»`,
   });
@@ -48,7 +59,7 @@ async function onOrderDelivered(db, order) {
   const referrer = u.rows[0] && u.rows[0].referred_by;
   if (referrer && u.rows[0].in_window) {
     await award(db, {
-      userId: referrer, amount: Math.floor(order.total * RULES.referralOrderPercent / 100),
+      userId: referrer, amount: orderPoints(order.total, RULES.referralOrderPercent),
       reason: 'referral_order', refType: 'order', refId: order.id,
       comment: `${RULES.referralOrderPercent}% от заказа приглашённого №${order.id}`,
     });
@@ -99,11 +110,11 @@ async function userStats(db, user, exceptOrder = 0) {
   const { rows } = await db.query(`SELECT
     (SELECT count(*) FROM orders WHERE user_id=$1 AND status='delivered' AND id<>$2)::int AS orders,
     (SELECT COALESCE(sum(total),0) FROM orders WHERE user_id=$1 AND status='delivered' AND id<>$2
-       AND created_at > now() - make_interval(months => $3))::int AS turnover,
+       AND created_at > now() - make_interval(months => $3)) AS turnover,
     (SELECT count(*) FROM users r WHERE r.referred_by=$1
        AND EXISTS (SELECT 1 FROM orders o WHERE o.user_id=r.id AND o.status='delivered'))::int AS referrals`,
   [user.id, exceptOrder, TURNOVER_MONTHS]);
-  return { ...rows[0], profile: profileFill(user).pct };
+  return { ...rows[0], turnover: Number(rows[0].turnover), profile: profileFill(user).pct };
 }
 
 const meets = (t, s) => CRITERIA.every(([k, sk]) => s[sk] >= (t[k] || 0));
@@ -124,7 +135,7 @@ async function loyalty(db, user, { exceptOrder = 0 } = {}) {
 }
 
 // Сколько баллов можно списать на заказ при данном уровне.
-const maxRedeem = (total, tier) => Math.floor(total * Math.min(Math.max(tier.max_redeem_pct, 0), 100) / 100);
+const maxRedeem = (total, tier) => orderPoints(total, Math.min(Math.max(tier.max_redeem_pct, 0), 100));
 
 // Действующие акции участника: общие, для его уровня и персональные.
 async function promotionsFor(db, userId, tierId) {
@@ -149,6 +160,6 @@ const REASON_LABELS = {
 };
 
 module.exports = {
-  RULES, balance, award, onOrderDelivered, REASON_LABELS,
+  RULES, balance, award, orderPoints, onOrderDelivered, REASON_LABELS,
   TURNOVER_MONTHS, CRITERIA, PROFILE_FIELDS, profileFill, listTiers, loyalty, maxRedeem, promotionsFor, fmtPct,
 };

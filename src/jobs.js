@@ -9,16 +9,14 @@ const SEARCH = require('./search');
 const { pool } = require('./db');
 const { inTx } = require('./db/transaction');
 
+// Разовые исследования при внедрении 1С. Штатный обмен и аналитика от них не зависят.
 function startDiagnostics() {
+  if (process.env.ONEC_STARTUP_DIAGNOSTICS !== '1') return;
   simulator.run(pool).catch(()=>console.error('ut-simulator2 unavailable'));
   require('./onec/frequency').run(pool).catch(() => console.error('archive-frequency-v1 unavailable'));
   require('./onec/value').run(pool).catch(() => console.error('archive-value-v1 unavailable'));
-  require('./onec/audit').startup(pool).catch(() => console.error('kaudit failed'));
   require('./onec/orderStudy').run(pool).catch(()=>console.error('order-study-2 failed'));
   require('./onec/settingsStudy').run(pool).catch(()=>console.error('ut-config3 failed'));
-  require('./onec/table').verify(pool).catch(() => console.error('klatz-table-check failed'));
-  KLATZ.startup(pool).catch(() => console.error('onec-klatz failed'));
-  ONECProducts.startup(pool).catch(() => console.error('onec-products-v1 failed'));
   ONEC.startup(pool).catch(() => console.error('onec-schema failed to run'));
 }
 
@@ -29,6 +27,11 @@ function startJobs() {
   FEED.startFeedSchedule();
   require('./analytics').start(pool);
   require('./onec/archive').startup(pool).catch(() => console.error('archive-import unavailable'));
+  // Импорт и проверки со своими явными переключателями.
+  require('./onec/audit').startup(pool).catch(() => console.error('kaudit failed'));
+  require('./onec/table').verify(pool).catch(() => console.error('klatz-table-check failed'));
+  KLATZ.startup(pool).catch(() => console.error('onec-klatz failed'));
+  ONECProducts.startup(pool).catch(() => console.error('onec-products-v1 failed'));
   startDiagnostics();
   SEARCH.reindex().then(n => console.log(`search index: ${n} products`)).catch(e => console.error('search index', e.message));
   require('./telegram').start().catch(e => console.error('telegram start', e.message));

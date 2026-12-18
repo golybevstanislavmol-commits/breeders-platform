@@ -1,5 +1,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const { createHash } = require('node:crypto');
+const { setImmediate: nextTurn } = require('node:timers/promises');
 const sharp = require('sharp');
 const { storage, readImage } = require('../src/catalogStorage');
 const { createCatalogImages, download } = require('../src/catalogImages');
@@ -44,6 +46,69 @@ test('Обложки сохраняются первыми, копии проп�
   bucket.get = async () => { throw Error('S3 offline'); };
   assert.deepEqual(await get(800),[302,first]);
   assert.deepEqual(await get(160),[302,small]);
+});
+
+async function burst(get) {
+  const rows = Array.from({length:37}, (_,i) => ({image:first.replaceAll('7071',String(7071+i))}));
+  const ids = rows.map(row => createHash('sha256').update(row.image).digest('hex'));
+  const photos = createCatalogImages({
+    list:async () => new Map(ids.map(id => [id,Date.now()])),
+    get: id => get(ids.indexOf(id))
+  });
+  await photos.sync({query:async () => ({rows})});
+  const res = { type(){return this;}, set(){return this;}, send:data=>data, redirect:(n,url)=>[n,url] };
+  return i => photos.serve({params:{id:ids[i],size:160}},res);
+}
+
+test('36 разных фото и повторные запросы укладываются в очередь с 12 местами обработки', async () => {
+  const image = await photograph(), reads = [];
+  let release;
+  const gate = new Promise(resolve => { release = resolve; });
+  const get = await burst(async i => { reads.push(i); await gate; return image; });
+  const all = Array.from({length:36}, (_,i) => get(i));
+  const duplicate = get(35);
+  const overflow = get(36);
+  await nextTurn();
+  assert.equal(reads.length,12);
+  release();
+  const result = await Promise.all(all);
+  assert.ok(result.every(Buffer.isBuffer));
+  assert.equal(await duplicate,result[35]);
+  assert.deepEqual(await overflow,[302,small.replaceAll('7071','7107')]);
+  assert.deepEqual(reads,Array.from({length:36},(_,i) => i));
+});
+
+test('Долгое ожидание даёт запасной адрес, а просроченные задания не читают S3', {timeout:6000}, async () => {
+  const image = await photograph(), reads = [];
+  let release;
+  const gate = new Promise(resolve => { release = resolve; });
+  const get = await burst(async i => { reads.push(i); await gate; return image; });
+  const active = Array.from({length:12},(_,i) => get(i));
+  const waiting = get(12);
+  let done = false;
+  waiting.then(() => { done = true; });
+  await nextTurn();
+  assert.equal(done,false);
+  assert.deepEqual(await waiting,[302,small.replaceAll('7071','7083')]);
+  release();
+  await Promise.all(active);
+  assert.equal(reads.length,12);
+  assert.ok(Buffer.isBuffer(await get(12)));
+  assert.equal(reads.length,13);
+});
+
+test('Сбой S3 освобождает очередь, повторный запрос отсутствующего файла идёт на источник', async () => {
+  const image = await photograph(), reads = [];
+  const get = await burst(async i => {
+    reads.push(i);
+    if (i < 12) throw new Error('S3 HTTP 404');
+    return image;
+  });
+  const result = await Promise.all(Array.from({length:13},(_,i) => get(i)));
+  assert.deepEqual(result[0],[302,small]);
+  assert.ok(Buffer.isBuffer(result[12]));
+  assert.deepEqual(await get(0),[302,small]);
+  assert.equal(reads.length,13);
 });
 
 test('До сохранения работает источник, оборванный файл не попадает в хранилище', async t => {

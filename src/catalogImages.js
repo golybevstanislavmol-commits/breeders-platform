@@ -6,6 +6,7 @@ const { storage, readImage } = require('./catalogStorage');
 const sourcePattern = /^https:\/\/trade\.kotmatros\.ru\/wa-data\/public\/shop\/products\/(?:\d+\/)+images\/(?:\d+\/)+\d+\.(400|970)\.(jpe?g|png|webp)$/i;
 const sizes = [160, 500, 800, 970];
 const month = 30 * 86400000;
+const renderLimit = 12, waitLimit = 24, waitMs = 1500;
 const original = src => sourcePattern.test(src) ? src.replace(/\.400\./, '.970.') : null;
 const key = src => crypto.createHash('sha256').update(src).digest('hex');
 const decode = bytes => sharp(bytes, { limitInputPixels: 12000000, failOn:'warning' }).rotate();
@@ -21,19 +22,46 @@ async function download(src) {
 }
 
 function createCatalogImages(bucket, load = download, pause = 250) {
-  const cache = new Map(), pending = new Map();
-  let bytes = 0, sources = new Map(), known = new Map();
+  const cache = new Map(), pending = new Map(), waiting = new Map();
+  let running = 0;
+  let bytes = 0, sources = new Map(), idsBySource = new Map(), known = new Map();
   let busy = false, rerun = false, status = null;
 
   function url(src, size) {
     const full = original(src);
     if (!bucket || !full || !sizes.includes(size)) return src;
-    const id = key(full);
-    return sources.has(id) ? `/catalog-img/${id}/${size}.webp` : src;
+    const id = idsBySource.get(full);
+    return id ? `/catalog-img/${id}/${size}.webp` : src;
+  }
+
+  // Очередь хранит только задания. Оригинал читаем из S3, когда освободится место.
+  async function schedule(work) {
+    if (running < renderLimit) running++;
+    else {
+      const acquired = await new Promise(resolve => {
+        const timer = setTimeout(() => {
+          waiting.delete(resolve);
+          resolve(false);
+        }, waitMs);
+        waiting.set(resolve, timer);
+      });
+      if (!acquired) return null;
+    }
+    try { return await work(); }
+    finally {
+      // Передаём место следующему заданию даже после ошибки чтения или конвертации.
+      const next = waiting.keys().next().value;
+      if (next) {
+        clearTimeout(waiting.get(next));
+        waiting.delete(next);
+        next(true);
+      } else running--;
+    }
   }
 
   async function render(id, size) {
-    const cacheKey = `${id}/${known.get(id)}/${size}`;
+    const version = known.get(id);
+    const cacheKey = `${id}/${version}/${size}`;
     const hit = cache.get(cacheKey);
     if (hit) {
       cache.delete(cacheKey);
@@ -41,9 +69,9 @@ function createCatalogImages(bucket, load = download, pause = 250) {
       return hit;
     }
     if (pending.has(cacheKey)) return pending.get(cacheKey);
-    // При всплеске трафика оставляем клиенту исходную ссылку.
-    if (pending.size >= 12) return null;
-    const job = (async () => {
+    if (waiting.size >= waitLimit) return null;
+    const job = schedule(async () => {
+      if (!sources.has(id) || !known.has(id) || known.get(id) !== version) return null;
       const data = await bucket.get(id);
       const output = await decode(data).resize(size,size,{fit:'inside',withoutEnlargement:true})
         .webp({quality: size === 160 ? 78 : 86}).toBuffer();
@@ -55,7 +83,7 @@ function createCatalogImages(bucket, load = download, pause = 250) {
         cache.delete(first);
       }
       return output;
-    })();
+    });
     pending.set(cacheKey, job);
     try { return await job; } finally { pending.delete(cacheKey); }
   }
@@ -93,6 +121,7 @@ function createCatalogImages(bucket, load = download, pause = 250) {
       for (const src of [...covers,...extra]) next.set(key(src), src);
       const saved = await bucket.list();
       sources = next;
+      idsBySource = new Map(Array.from(next, ([id, src]) => [src, id]));
       known = saved;
       const queue = [], refresh = [];
       for (const id of next.keys()) {

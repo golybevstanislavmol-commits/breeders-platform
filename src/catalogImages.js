@@ -2,14 +2,17 @@ const crypto = require('node:crypto');
 const { setTimeout: delay } = require('node:timers/promises');
 const sharp = require('sharp');
 const { storage, readImage } = require('./catalogStorage');
+const { createWebp } = require('./catalogWebp');
 
 const sourcePattern = /^https:\/\/trade\.kotmatros\.ru\/wa-data\/public\/shop\/products\/(?:\d+\/)+images\/(?:\d+\/)+\d+\.(400|970)\.(jpe?g|png|webp)$/i;
-const sizes = [160, 500, 800, 970];
+const sizes = [500, 360, 800, 970, 160];
 const month = 30 * 86400000;
 const renderLimit = 12, waitLimit = 24, waitMs = 1500;
 const original = src => sourcePattern.test(src) ? src.replace(/\.400\./, '.970.') : null;
 const key = src => crypto.createHash('sha256').update(src).digest('hex');
 const decode = bytes => sharp(bytes, { limitInputPixels: 12000000, failOn:'warning' }).rotate();
+const encode = (data,size) => decode(data).resize(size,size,{fit:'inside',withoutEnlargement:true})
+  .webp({quality: size === 160 ? 78 : 86, effort:3}).toBuffer();
 
 async function download(src) {
   const bytes = await readImage(await fetch(src, { signal:AbortSignal.timeout(12000), redirect:'error' }));
@@ -26,12 +29,15 @@ function createCatalogImages(bucket, load = download, pause = 250) {
   let running = 0;
   let bytes = 0, sources = new Map(), idsBySource = new Map(), known = new Map();
   let busy = false, rerun = false, status = null;
+  const webp = bucket?.listWebp && createWebp(bucket,sizes,encode,() => running >= 4);
 
   function url(src, size) {
     const full = original(src);
     if (!bucket || !full || !sizes.includes(size)) return src;
     const id = idsBySource.get(full);
-    return id ? `/catalog-img/${id}/${size}.webp` : src;
+    if (!id) return src;
+    const version = known.get(id);
+    return `/catalog-img/${id}/${size}.webp` + (Number.isFinite(version) ? '?v=' + version : '');
   }
 
   // Очередь хранит только задания. Оригинал читаем из S3, когда освободится место.
@@ -66,15 +72,16 @@ function createCatalogImages(bucket, load = download, pause = 250) {
     if (hit) {
       cache.delete(cacheKey);
       cache.set(cacheKey, hit);
-      return hit;
+      return {data:hit,source:'memory'};
     }
     if (pending.has(cacheKey)) return pending.get(cacheKey);
     if (waiting.size >= waitLimit) return null;
     const job = schedule(async () => {
       if (!sources.has(id) || !known.has(id) || known.get(id) !== version) return null;
-      const data = await bucket.get(id);
-      const output = await decode(data).resize(size,size,{fit:'inside',withoutEnlargement:true})
-        .webp({quality: size === 160 ? 78 : 86}).toBuffer();
+      const prepared = await webp?.get(id,size,version);
+      const output = prepared || await encode(await bucket.get(id),size);
+      if (!prepared) webp?.remember(id,size,version,output);
+      if (known.get(id) !== version) return null;
       cache.set(cacheKey, output);
       bytes += output.length;
       while (bytes > 32 * 1024 * 1024) {
@@ -82,7 +89,7 @@ function createCatalogImages(bucket, load = download, pause = 250) {
         bytes -= cache.get(first).length;
         cache.delete(first);
       }
-      return output;
+      return {data:output,source:prepared ? 's3' : 'resize'};
     });
     pending.set(cacheKey, job);
     try { return await job; } finally { pending.delete(cacheKey); }
@@ -94,8 +101,16 @@ function createCatalogImages(bucket, load = download, pause = 250) {
     if (!src || !sizes.includes(size)) return res.sendStatus(404);
     if (known.has(id)) {
       try {
-        const data = await render(id, size);
-        if (data) return res.type('image/webp').set('Cache-Control','public, max-age=86400, stale-if-error=604800').send(data);
+        const start = performance.now();
+        const result = await render(id, size);
+        if (result) {
+          const current = req.query?.v === String(known.get(id));
+          const duration = (performance.now() - start).toFixed(1);
+          return res.type('image/webp').set('Server-Timing',`photo;desc="${result.source}";dur=${duration}`)
+            .set('Cache-Control',current
+            ? 'public, max-age=2592000, immutable, stale-if-error=604800'
+            : 'public, max-age=86400, stale-if-error=604800').send(result.data);
+        }
       } catch (e) {
         if (e.message === 'S3 HTTP 404') known.delete(id);
       }
@@ -151,8 +166,12 @@ function createCatalogImages(bucket, load = download, pause = 250) {
         }
       }
       await Promise.all([worker(),worker(),worker()]);
+      // Приводим версию только что записанных файлов к времени самого S3.
+      if (webp && (queue.length || refresh.length)) known = await bucket.list();
       status.running = false;
       console.log('catalog-photos done', JSON.stringify(status));
+      // Долгая первая подготовка не блокирует выдачу и следующую синхронизацию оригиналов.
+      if (webp) void webp.update(sources,known);
     } catch (e) {
       status = { unavailable:true };
       console.warn('catalog-photos unavailable', e.message.slice(0,80));
@@ -169,7 +188,7 @@ function createCatalogImages(bucket, load = download, pause = 250) {
     setInterval(run, 30 * 60000).unref();
     void run();
   }
-  return { sync, start, url, serve, status:() => status };
+  return { sync, start, url, serve, status:() => status && webp ? {...status,webp:webp.status()} : status };
 }
 
 let bucket;

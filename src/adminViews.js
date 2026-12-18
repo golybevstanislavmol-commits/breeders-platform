@@ -225,6 +225,7 @@ function user({ u, staffPanel, balance, history, counts, sites = [], loy }) {
 
 function feedPanel(feed) {
   const l = feed.last;
+  const webp = feed.photos?.webp;
   return html`<form method="post" action="/admin/products/feed" class="panel form feed-panel">
     <h2 class="h3">Выгрузка из интернет-магазина (YML)</h2>
     <label>Ссылка на XML-выгрузку<input name="feed_url" type="url" value="${feed.url}" placeholder="https://…/yandex_market/….xml"></label>
@@ -237,6 +238,9 @@ function feedPanel(feed) {
     ${feed.photos ? html`<p class="muted small"><strong>Фото каталога в S3</strong> ·
       ${feed.photos.unavailable ? 'Не удалось проверить хранилище. Повторим автоматически.' :
         `Сохранено ${feed.photos.saved} из ${feed.photos.total} уникальных фото. Позиций без ссылки для загрузки — ${feed.photos.missing}.${feed.photos.running ? ' Идёт загрузка.' : ''}${feed.photos.errors ? ' Ошибок — ' + feed.photos.errors + '. Повторим автоматически.' : ''}`}</p>` : ''}
+    ${webp ? html`<p class="muted small"><strong>Копии WebP в S3</strong> ·
+      ${webp.unavailable ? 'Не удалось прочитать список. Повторим автоматически.' :
+        `Готово ${webp.saved} из ${webp.total}.${webp.running ? ' Подготовка идёт в фоне.' : ''}${webp.errors ? ' Ошибок — ' + webp.errors + '. Повторим автоматически.' : ''}`}</p>` : ''}
     <div class="btn-row"><button class="btn small">Сохранить и загрузить сейчас</button></div>
   </form>`;
 }

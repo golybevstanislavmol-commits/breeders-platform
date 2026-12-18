@@ -71,7 +71,7 @@ module.exports = function register(app) {
     ]);
     if (req.query.part) {
       // Открытым до обновления вкладкам нужен шаблон и для первой фасовки.
-      const options = { legacyGallery: req.query.gallery !== '2' };
+      const options = { legacyGallery: !['2','3'].includes(req.query.gallery), append: true, lazyCovers: req.query.gallery === '3' };
       return res.json({ html: String(S.cardsHtml(cards.slice(shown - SHOP_PAGE, shown), cart, earn, options)), more: more && String(S.moreButton(more)),
         url: S.queryWithout({ ...f, p: pages > 1 ? pages : undefined }) });
     }

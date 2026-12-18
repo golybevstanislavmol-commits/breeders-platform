@@ -29,26 +29,34 @@ function buy(p, qty, big = false) {
 const earnLine = (price, earn) => earn && earn.pct > 0
   ? html`<div class="earn" title="${earn.first ? 'Первый заказ' : `Уровень «${earn.tier}»`}: ${fmtPct(earn.pct)}% баллами">+${pts(orderPoints(price, earn.pct))} ${plural(orderPoints(price, earn.pct), 'балл', 'балла', 'баллов')} · ${fmtPct(earn.pct)}%</div>` : '';
 
-function tileImage(src, p, index) {
-  if (!src) return NO_IMG;
-  const small = src.replace(/\.970\.(jpe?g|png|webp)$/i,'.400.$1');
-  const cover = images.url(index ? small : p.image || src, 500);
-  const set = images.url(src,970) !== src
-    ? [500,800,970].map(w => `${images.url(src,w)} ${w}w`).join(', ')
-    : small !== src ? `${small} 400w, ${src} 970w` : '';
-  const attr = index ? 'data-photo-' : '';
-  return html`<img ${attr}src="${cover}" data-original="${src}"
-    ${set ? html`${attr}srcset="${set}" sizes="auto, (max-width:600px) 90vw, 260px"` : ''}
-    alt="${title(p)}" loading="lazy" decoding="async" draggable="false">`;
+const smallPhoto = src => src.replace(/\.970\.(jpe?g|png|webp)$/i,'.400.$1');
+function photoSet(src) {
+  const full = images.url(src,970);
+  if (full !== src) return [160,360,500,800,970].map(w => `${w === 970 ? full : images.url(src,w)} ${w}w`).join(', ');
+  const small = smallPhoto(src);
+  return small !== src ? `${small} 400w, ${src} 970w` : '';
 }
 
-function photos(p) {
+function tileImage(src, p, index, mode) {
+  if (!src) return NO_IMG;
+  const cover = images.url(index ? smallPhoto(src) : p.image || src, 500);
+  const set = photoSet(src);
+  const first = !index && mode === 'first';
+  // В старых вкладках скрипт умеет сам подставлять src только для слайдов.
+  const attr = first || (!index && mode === 'native') ? '' : 'data-photo-';
+  return html`<img ${attr}src="${cover}" data-original="${src}"
+    ${set ? html`${attr}srcset="${set}" sizes="${first ? '' : 'auto, '}(max-width:600px) 76vw, 260px"` : ''}
+    alt="${title(p)}" ${first ? html`loading="eager" fetchpriority="high"` : html`loading="lazy"`} decoding="async" draggable="false">
+    ${!index && mode === 'near' ? html`<noscript><img src="${cover}" alt="${title(p)}" loading="lazy"></noscript>` : ''}`;
+}
+
+function photos(p, mode) {
   const sources = [...new Set((p.images || []).filter(Boolean))];
   if (!sources.length) sources.push(p.image);
   const multi = sources.length > 1;
   return html`<div class="tile-photos">
     <div class="photo-strip">${sources.map((src,i) => html`<a href="${productUrl(p)}" class="pcard-img" aria-label="${title(p)} · фото ${i+1} из ${sources.length}">
-      ${tileImage(src,p,i)}</a>`)}</div>
+      ${tileImage(src,p,i,mode)}</a>`)}</div>
     ${multi ? html`<div class="tile-dots" role="group" aria-label="Фотографии товара">
       ${sources.map((_,i)=>html`<button type="button" aria-label="Показать фото ${i+1}" aria-pressed="${i===0?'true':'false'}"></button>`)}
     </div>` : ''}
@@ -64,16 +72,16 @@ function tilePrice(p) {
     ? html`<small>${rub(Math.round(p.price * 100000 / grams) / 100)}/кг</small>` : ''}</div>`;
 }
 
-function variantCard(p, cart, earn, legacyGallery) {
+function variantCard(p, cart, earn, mode, legacyGallery) {
   const vs = p.variants;
   return html`<article class="pcard has-vars">
-    ${photos(p)}
+    ${photos(p,mode)}
     <div class="pcard-body">
       <a href="${productUrl(p)}" class="pcard-name"><span class="tile-brand">${p.brand}</span> <span class="tile-name">${p.name}</span></a>
       <div class="vars" role="group" aria-label="Фасовка">${vs.map(v => html`<button type="button" class="var${v.id === p.id ? ' on' : ''}"
         data-brand="${v.brand}" data-name="${v.name}" data-vid="${v.id}" data-href="${productUrl(v)}" aria-pressed="${v.id === p.id ? 'true' : 'false'}">${packLabel(v)}</button>`)}</div>
       ${vs.map(v => html`<div class="var-pane" data-vid="${v.id}" ${v.id === p.id ? '' : raw('hidden')}>
-        <template class="pack-photos">${!legacyGallery && v.id === p.id ? '' : photos(v)}</template>
+        <template class="pack-photos">${!legacyGallery && v.id === p.id ? '' : photos(v,mode === 'native' ? 'native' : 'manual')}</template>
         <div class="pcard-meta">${v.sku ? html`<span>Арт. ${v.sku}</span>` : ''}</div>
         ${earnLine(v.price, earn)}
         <div class="pcard-buy">${tilePrice(v)}${buy(v, cart.get(v.id) || 0)}</div></div>`)}
@@ -81,10 +89,10 @@ function variantCard(p, cart, earn, legacyGallery) {
   </article>`;
 }
 
-function card(p, cart, earn, legacyGallery = false) {
-  if (p.variants && p.variants.length > 1) return variantCard(p, cart, earn, legacyGallery);
+function card(p, cart, earn, mode = 'near', legacyGallery = false) {
+  if (p.variants && p.variants.length > 1) return variantCard(p, cart, earn, mode, legacyGallery);
   return html`<article class="pcard">
-    ${photos(p)}
+    ${photos(p,mode)}
     <div class="pcard-body">
       <a href="${productUrl(p)}" class="pcard-name"><span class="tile-brand">${p.brand}</span> <span class="tile-name">${p.name}</span></a>
       <div class="pcard-meta">${p.pack ? html`<span class="pack">${p.pack}</span>` : ''}${p.sku ? html`<span>Арт. ${p.sku}</span>` : ''}</div>
@@ -149,7 +157,13 @@ function queryWithout(f, key, value) {
 }
 
 // Порция карточек и кнопка «Показать ещё» — для первой загрузки и для подгрузки из shop.js.
-const cardsHtml = (list, cart, earn, {legacyGallery = false} = {}) => html`${list.map(p => card(p, cart, earn, legacyGallery))}`;
+function cardsHtml(list, cart, earn, {legacyGallery = false, append = false, lazyCovers = true} = {}) {
+  const first = append ? -1 : list.findIndex(p => p.image || p.images?.some(Boolean));
+  return html`${list.map((p, index) => {
+    const mode = !lazyCovers ? 'native' : append ? 'manual' : index === first ? 'first' : 'near';
+    return card(p, cart, earn, mode, legacyGallery);
+  })}`;
+}
 const moreButton = (more) => html`<div class="more-wrap"><a class="btn ghost more-btn" href="${more.href}" data-more>Показать ещё <span class="muted">· осталось ${more.left}</span></a></div>`;
 
 function searchForm(query = '') {
@@ -238,6 +252,7 @@ const kg = (w) => `${String(Number(w)).replace('.', ',')} кг`;
 
 function productPage({ p, facets, related, cart, variants = [], earn }) {
   const imgs = (p.images && p.images.length ? p.images : [p.image]).filter(Boolean);
+  const sets = imgs.map(photoSet);
   const qty = cart.get(p.id) || 0;
   const all = (p.features || []).filter(([n]) => !HIDDEN_FEATURES.includes(n));
   const sections = all.filter(sectionOf).map(f => [sectionOf(f), f[1]]);
@@ -250,9 +265,11 @@ function productPage({ p, facets, related, cart, variants = [], earn }) {
   </nav>
   <div class="product">
     <div class="gallery">
-      <div class="g-main">${pic(imgs[0], title(p), 'g-big')}</div>
+      <div class="g-main">${imgs.length ? html`<img class="g-big" src="${images.url(imgs[0],970)}" data-original="${imgs[0]}"
+        ${sets[0] ? html`srcset="${sets[0]}"` : ''} sizes="(max-width:900px) calc(100vw - 86px), (max-width:1400px) calc(51vw - 74px), 645px"
+        alt="${title(p)}" loading="eager" fetchpriority="high" decoding="async">` : NO_IMG}</div>
       ${imgs.length > 1 ? html`<div class="g-thumbs">${imgs.map((src, i) => html`
-        <button type="button" class="${i === 0 ? 'on' : ''}" data-src="${images.url(src,970)}" data-original="${src}" aria-label="Фото ${i + 1}"><img src="${images.url(src,160)}" data-original="${src}" alt="" loading="lazy"></button>`)}</div>` : ''}
+        <button type="button" class="${i === 0 ? 'on' : ''}" data-src="${images.url(src,970)}" data-srcset="${sets[i]}" data-original="${src}" aria-label="Фото ${i + 1}"><img src="${images.url(src,160)}" data-original="${src}" alt="" loading="lazy"></button>`)}</div>` : ''}
     </div>
     <div class="p-info">
       <h1 class="p-title">${title(p)}</h1>

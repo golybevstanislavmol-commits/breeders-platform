@@ -163,7 +163,7 @@ function fromGeosuggest(item) {
   return yandexAddress(parts);
 }
 
-// На время отказа сразу используем резерв. Для каждого API свой таймер,
+// На время отказа пропускаем запросы к этому API. У каждого API свой таймер,
 // в памяти только имя сервиса и срок следующей попытки, без ключей и адресов.
 const pauses = new WeakMap();
 function originHeaders(site) {
@@ -216,18 +216,14 @@ async function fromDadataQuery(query, options) {
 async function suggest(query, options = {}) {
   const { env = process.env } = options;
   const q = toHouse(query);
-  if (q.length < 3 || q.length > 300) return [];
-  if (status(env).suggestYandex) {
-    const body = await call(options, 'suggestYandex', { method: 'GET' }, {
-      apikey: clean(env.YANDEX_SUGGEST_KEY), text: q, lang: 'ru', countries: 'ru',
-      types: 'geo', print_address: '1', results: '5',
-    });
-    if (Array.isArray(body?.results)) {
-      const suggestions = body.results.slice(0,5).map(fromGeosuggest).filter(Boolean);
-      if (suggestions.length) return suggestions;
-    }
-  }
-  return fromDadataQuery(q, options);
+  // Для подсказок вызываем только Геосаджест. DaData доступна
+  // для проверки адреса в resolve и явного сравнения в админке.
+  if (q.length < 3 || q.length > 300 || !status(env).suggestYandex) return [];
+  const body = await call(options, 'suggestYandex', { method: 'GET' }, {
+    apikey: clean(env.YANDEX_SUGGEST_KEY), text: q, lang: 'ru', countries: 'ru',
+    types: 'geo', print_address: '1', results: '5',
+  });
+  return Array.isArray(body?.results) ? body.results.slice(0,5).map(fromGeosuggest).filter(Boolean) : [];
 }
 
 async function geocode(query, options) {

@@ -516,13 +516,15 @@
       setText('pay', fmt(finalPrice)); setText('barTotal', fmt(finalPrice));
       return ready;
     };
-    if (deliveryBox && window.deliveryCheckout) delivery = window.deliveryCheckout(co, upd);
+    var addressFields = window.checkoutAddress?.(co);
+    if (deliveryBox && window.deliveryCheckout) delivery = window.deliveryCheckout(co, upd, addressFields);
     // Адресная книга: «Изменить» открывает форму с полями адреса, «+ Новый адрес» — пустую.
     var addrForm = function (data) {
       var ed = co.querySelector('[name=addr_edit]'), act = co.querySelector('.addr-act');
       ['city', 'street', 'flat', 'entrance', 'floor', 'intercom'].forEach(function (k) {
         var f = co.querySelector('[name=' + k + ']'); if (f) { f.value = data ? data[k] || '' : (f.dataset.def || ''); f.classList.remove('invalid'); }
       });
+      addressFields?.load();
       var n = co.querySelector('[name=addr_note]'); if (n) n.value = data ? data.note || '' : '';
       var lb = co.querySelector('[name=addr_label]'); if (lb) lb.value = data ? data.label || '' : '';
       if (ed) ed.value = data ? '1' : '0';

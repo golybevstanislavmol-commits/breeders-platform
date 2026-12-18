@@ -94,10 +94,13 @@ test('Для проверки города улица необязательна
   assert.equal(toHouse('ул. Ленина д. 2, офис 1'), 'ул. Ленина д. 2');
 });
 
-test('Подсказки ограничены пятью адресами, не передают подъезд, квартиру и комментарий', async () => {
+test('Проверка через DaData читает до пяти адресов и не передаёт подъезд, квартиру и комментарий', async () => {
   const opts = mock(dadata, suggestion(...Array.from({ length: 10 }, (_, n) => ({ house: String(n + 1) }))));
-  const rows = await suggest('Коломна, ул Садовая, д 5, кв. 75, подъезд 2, домофон 123', opts);
+  const rows = [];
+  opts.onSuggestions = items => rows.push(...items);
+  const result = await resolve({ city: 'Коломна', street: 'ул Садовая, д 5, кв. 75, подъезд 2, домофон 123' }, opts);
   assert.equal(rows.length, 5);
+  assert.equal(opts.calls.length, 1);
   assert.doesNotMatch(JSON.stringify(rows), /private|test-token|подъезд|домофон/);
   const { target, init } = opts.calls[0];
   assert.equal(target.href, 'https://suggestions.dadata.ru/suggestions/api/4_1/rs/suggest/address');
@@ -106,7 +109,6 @@ test('Подсказки ограничены пятью адресами, не 
   assert.equal(init.headers.Authorization, 'Token test-token');
   assert.ok(init.signal instanceof AbortSignal);
   assert.equal(JSON.parse(init.body).query, 'Коломна, ул Садовая, д 5');
-  const result = await resolve(input, mock(dadata, suggestion({})));
   assert.deepEqual(result, {
     source: 'dadata', label: 'Московская область, г Коломна, ул Садовая, д 5',
     city: 'Московская область, г Коломна', street: 'ул Садовая, д 5', settlement: '',
@@ -120,7 +122,11 @@ test('ФИАС муниципального района, посёлки и фе
     settlement_with_type: 'с Пески', settlement_fias_id: 'settlement-id',
     divisions: { municipal: { area: { name_with_type: 'Коломенский г.о.', fias_id: 'district-id' } } } };
   const moscow = { region_with_type: 'г Москва', city_with_type: 'г Москва', area_with_type: null };
-  const [v, m] = await suggest('Садовая', mock(dadata, suggestion(village, moscow, { city_with_type: 'а'.repeat(100) })));
+  const opts = mock(dadata, suggestion(village, moscow, { city_with_type: 'а'.repeat(100) }));
+  const rows = [];
+  const v = await resolve({ ...input, city: 'с Пески' }, { ...opts, onSuggestions: items => rows.push(...items) });
+  assert.equal(rows.length, 2);
+  const m = await resolve({ ...input, city: 'Москва' }, mock(dadata, suggestion(moscow)));
   assert.equal(v.city, 'Московская область, Коломенский г.о., с Пески');
   assert.equal(v.areaId, 'district-id');
   assert.equal(v.settlementId, 'settlement-id');
@@ -194,6 +200,25 @@ test('Для московского адреса достаточно отдел
   assert.equal(opts.calls.length, 1);
 });
 
+test('Яндекс сохраняет округ и дом 22 без улицы в деревне Ляхово', async () => {
+  const parts = [['PROVINCE', 'Московская область'], ['AREA', 'городской округ Домодедово'],
+    ['LOCALITY', 'деревня Ляхово'], ['HOUSE', '22']];
+  const house = feature();
+  house.GeoObject.metaDataProperty.GeocoderMetaData.Address.Components = parts.map(([kind, name]) =>
+    ({ kind: kind.toLowerCase(), name }));
+  const opts = mock(all, { results: [result(...parts)] }, geocoded(house));
+  const [row] = await suggest('Ляхово 22', opts);
+  assert.equal(row.city, 'Московская область, городской округ Домодедово, деревня Ляхово');
+  assert.equal(row.street, '22');
+  assert.equal(row.source, 'yandex');
+  noPoint(row);
+  const checked = await resolve({ city: row.city, street: row.street }, opts);
+  assert.equal(checked.source, 'yandex');
+  assert.equal(checked.exact, true);
+  assert.equal(checked.label, row.label);
+  assert.deepEqual(opts.calls.map(c => c.target.hostname), ['suggest-maps.yandex.ru', 'geocode-maps.yandex.ru']);
+});
+
 test('Метро, организации и неполные данные о доме не превращаются в подсказку «Москва»', async () => {
   const moscow = result(['LOCALITY','Москва']);
   const opts = mock(geosuggest, { results: [
@@ -204,16 +229,18 @@ test('Метро, организации и неполные данные о д�
   assert.deepEqual(await suggest('Москва, Тверская', opts), []);
 });
 
-test('При недоступности или пустом ответе Геосаджеста подсказки даёт DaData', async () => {
-  for (const bad of [new Error(), new Response('Error', { status: 403 }), { results: [] }, { results: [{}] }]) {
+test('Без ключа Геосаджеста набор адреса не вызывает другие API', async () => {
+  const opts = mock({ ...yandex, ...dadata }, suggestion({}));
+  assert.deepEqual(await suggest('Коломна, Садовая 5', opts), []);
+  assert.equal(opts.calls.length, 0);
+});
+
+test('При недоступности или пустом ответе Геосаджеста ввод остаётся ручным без обращения к DaData', async () => {
+  for (const bad of [new Error(), new Response('Error', { status: 403 }), new Response('invalid'), {}, { results: [] }, { results: [{}] }]) {
     const opts = mock(all, bad, suggestion({}));
-    const [row] = await suggest('Коломна, Садовая 5', opts);
-    assert.equal(row.source, 'dadata');
-    const { target, init } = opts.calls[1];
-    assert.equal(target.hostname, 'suggestions.dadata.ru');
-    assert.doesNotMatch(JSON.stringify(init), /suggest-key|test-key/);
+    assert.deepEqual(await suggest('Коломна, Садовая 5', opts), []);
+    assert.deepEqual(opts.calls.map(c => c.target.hostname), ['suggest-maps.yandex.ru']);
   }
-  assert.deepEqual(await suggest('Коломна', mock(geosuggest, new Error())), []);
 });
 
 test('Точный дом берём из Геокодера, без запроса к остальным API', async () => {
@@ -300,15 +327,14 @@ test('При запросе ФИАС дополняем только тот же
 });
 
 test('После отказа Геосаджеста не повторяем запрос на каждую букву, Геокодер доступен', async () => {
-  const opts = mock(all, new Response('denied', { status:403 }), suggestion({}), suggestion({}), geocoded(feature()));
+  const opts = mock(all, new Response('denied', { status:403 }), geocoded(feature()));
   const log = [];
   opts.onStatus = (...args) => log.push(args);
-  await suggest('Колом', opts);
-  await suggest('Коломн', opts);
+  assert.deepEqual(await suggest('Колом', opts), []);
+  assert.deepEqual(await suggest('Коломн', opts), []);
   assert.equal((await resolve(input, opts)).source, 'yandex');
-  assert.deepEqual(opts.calls.map(c => c.target.hostname), ['suggest-maps.yandex.ru',
-    'suggestions.dadata.ru', 'suggestions.dadata.ru', 'geocode-maps.yandex.ru']);
-  assert.deepEqual(log, [['suggestYandex',403],['dadata',200],['suggestYandex',-1,403],['dadata',200],['yandex',200]]);
+  assert.deepEqual(opts.calls.map(c => c.target.hostname), ['suggest-maps.yandex.ru', 'geocode-maps.yandex.ru']);
+  assert.deepEqual(log, [['suggestYandex',403],['suggestYandex',-1,403],['yandex',200]]);
 });
 
 test('Для сравнения три отдельных запроса. При отказе Яндекса маршрут DaData не дублируется', async () => {

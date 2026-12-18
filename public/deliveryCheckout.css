@@ -78,7 +78,9 @@
 }
 .dc-suggestions [role=option] {
   display: flex;
-  align-items: center;
+  flex-direction: column;
+  justify-content: center;
+  gap: 2px;
   padding: 10px 13px;
   font-size: 14px;
   line-height: 1.4;
@@ -87,6 +89,16 @@
   cursor: pointer;
   overflow-wrap: anywhere;
 }
+.dc-locality, .dc-suggestions [role=option] small {
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1.4;
+  color: #506977;
+  overflow-wrap: anywhere;
+}
+.co .addr-new label { min-width: 0 }
+.co .a-label .muted { font-weight: 400; font-size: 13px }
+.co .dc-locality { padding-inline: 3px }
 .dc-suggestions [role=option] + [role=option] { border-top: 1px solid var(--line,#d8e6f2) }
 .dc-suggestions [role=option]:hover, .dc-suggestions [aria-selected=true] { background: #eaf6ff; color: #155979 }
 .df-addr label:nth-of-type(-n+2) { grid-column: span 2 }

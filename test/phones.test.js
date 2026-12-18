@@ -21,10 +21,12 @@ test('Подтверждение двух телефонов и фильтрац
  app.use(express.urlencoded({extended:false}));
  routes(app,{auth:(q,r,next)=>{q.user={id:uid,phone:a};q.sessionID='s';q.session=session;next()},
   wrap:f=>f,page:(q,r,title,v)=>r.send(String(v)),flash:()=>{},normPhone:p=>p,pool:db,inTx:f=>f(db),
-  deliver:async(p,c)=>{code=c;return send(p,c,async(url,{body})=>{
+  deliver:async(p,c,purpose)=>{code=c;return send(p,c,purpose,async(url,{body})=>{
    assert.equal(url,'https://smsc.ru/sys/send.php');assert.equal(body.get('phones'),p.slice(1));
-   assert.ok(body.get('mes').includes(c));return {ok:true,json:async()=>({cnt:1,id:1})};
-  })}});
+   assert.equal(body.get('mes'),'Подтверждение телефона '+c);return {ok:true,json:async()=>({cnt:1,id:1})};
+  },db)}});
+ await db.query("INSERT INTO settings (key,value) VALUES ('sms_templates',$1)",
+   [JSON.stringify({archive:'Подтверждение телефона {code}'})]);
  const srv=app.listen(0,'127.0.0.1');
  t.after(()=>srv.close());
  await require('node:events').once(srv,'listening');

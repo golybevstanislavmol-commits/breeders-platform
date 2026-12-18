@@ -1,5 +1,6 @@
 const {randomInt,randomBytes,createHmac}=require('node:crypto');
 const {html}=require('./html');
+const smsTemplates=require('./smsTemplates');
 const base='/app/phones';
 const enabled=()=>['SMSC_LOGIN','SMSC_PASSWORD','SESSION_SECRET'].every(k=>process.env[k]?.trim());
 const schema=`
@@ -16,9 +17,10 @@ ALTER TABLE phone_challenges ADD COLUMN IF NOT EXISTS purpose text NOT NULL DEFA
 ALTER TABLE phone_challenges ADD COLUMN IF NOT EXISTS access_epoch integer;
 ALTER TABLE phone_challenges ADD COLUMN IF NOT EXISTS registration_verified_at timestamptz;
 `;
-async function send(phone,code,request=fetch){
+async function send(phone,code,purpose,request=fetch,db){
+ const message=await smsTemplates.message(purpose,code,db);
  const body=new URLSearchParams({login:process.env.SMSC_LOGIN,psw:process.env.SMSC_PASSWORD,
-  phones:phone.slice(1),mes:'Кот Матрос. Код '+code+'. Никому не сообщайте.',fmt:'3',charset:'utf-8'});
+  phones:phone.slice(1),mes:message,fmt:'3',charset:'utf-8'});
  if(process.env.SMSC_SENDER)body.set('sender',process.env.SMSC_SENDER);
  const r=await request('https://smsc.ru/sys/send.php',{method:'POST',body,redirect:'error',signal:AbortSignal.timeout(8000)});
  if(!r.ok)return false;
@@ -119,7 +121,7 @@ function routes(app,{auth,wrap,page,flash,normPhone,pool,inTx,deliver=send}){
      [uid,phone,sid,hash(req.ip),hash(sid+phone+code)])).rows[0].id;
    });
    if(!id)return finish('Проверьте номер или повторите позже. Между отправками нужна минута.');
-   if(!await deliver(phone,code).catch(()=>false)){
+   if(!await deliver(phone,code,'archive').catch(()=>false)){
     await pool.query('UPDATE phone_challenges SET digest=NULL WHERE id=$1',[id]);
     return finish('Не удалось отправить СМС. Попробуйте позже.');
    }

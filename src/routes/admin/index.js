@@ -26,6 +26,7 @@ module.exports = function register(app) {
   require('./orders')(app);
   require('./moderation')(app);
   require('./users')(app);
+  require('./sms')(app);
   require('./loyalty')(app);
   require('./transfer')(app);
   require('./products')(app);

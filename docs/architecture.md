@@ -49,6 +49,7 @@ flowchart TD
 | Корзина и покупка | `routes/cart.js`, `routes/checkout.js` | `services/cart.js`, `services/addresses.js`, `services/checkoutConfig.js`, `services/placeOrder.js`, `money.js` | `checkout.js` |
 | Работа сотрудника | `manager.js`, `desk.js`, `routes/admin/orders.js` | `deskData.js`, `orderFlow.js`, `points.js` | `deskForm.js`, `adminViews.js` |
 | Администрирование клуба | `routes/admin/users.js`, `transfer.js`, `moderation.js`, `loyalty.js`, `export.js` в той же папке | `http/admin.js`, `points.js` | `adminViews.js` |
+| Тексты СМС | `routes/admin/sms.js` | `smsTemplates.js`, `phones.js`, `authSecurity.js`, общая проверка `public/smsText.js` | `public/smsEditor.js`, `public/smsEditor.css` |
 | Аналитика и задачи | `analyticsViews.js`, `manager.js` | `analytics.js`, `productInsights.js`, `onec/archive.js` | `analyticsViews.js` |
 | Интеграция УТ | `routes/admin/onec.js`, `onec/directory.js`, `onec/exchangeAdmin.js` | [Карта файлов 1С](onec.md) | Симулятор, таблицы и журнал в `/admin/onec` |
 | База и настройки | `db.js`, `config.js` | `db/transaction.js`, [схема и миграции](data.md) | Проверки в `scripts/check-release.js` |

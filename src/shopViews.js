@@ -5,10 +5,11 @@ const { RULES, fmtPct } = require('./points');
 const { PETS, CATEGORIES, SORTS, FILTERS, FILTER_KEYS, filterConfig, orderValues, fmtWeight, fmtVolume, packSize } = require('./catalog');
 const { ICON, plural } = require('./views');
 
+const images = require('./catalogImages');
 const title = (p) => `${p.brand} ${p.name}`;
 const productUrl = (p) => `/app/product/${p.id}`;
 const NO_IMG = html`<span class="no-img">${ICON.cart}</span>`;
-const pic = (src, alt, cls = '') => (src ? html`<img src="${src}" alt="${alt}" loading="lazy" class="${cls}">` : NO_IMG);
+const pic = (src, alt, cls = '') => (src ? html`<img src="${images.url(src,970)}" data-original="${src}" alt="${alt}" loading="lazy" class="${cls}">` : NO_IMG);
 
 // Кнопка «В корзину» / счётчик. Работает и без JavaScript (обычная форма), а shop.js делает это без перезагрузки.
 const maxQty = (p) => Math.min(999, p.stock != null ? p.stock : 999);
@@ -30,15 +31,26 @@ function buy(p, qty, big = false) {
 const earnLine = (price, earn) => earn && earn.pct > 0
   ? html`<div class="earn" title="${earn.first ? 'Первый заказ' : `Уровень «${earn.tier}»`}: ${fmtPct(earn.pct)}% баллами">+${pts(Math.floor(price * earn.pct / 100))} ${plural(Math.floor(price * earn.pct / 100), 'балл', 'балла', 'баллов')} · ${fmtPct(earn.pct)}%</div>` : '';
 
+function tileImage(src, p, index) {
+  if (!src) return NO_IMG;
+  const small = src.replace(/\.970\.(jpe?g|png|webp)$/i,'.400.$1');
+  const cover = images.url(index ? small : p.image || src, 500);
+  const set = images.url(src,970) !== src
+    ? [500,800,970].map(w => `${images.url(src,w)} ${w}w`).join(', ')
+    : small !== src ? `${small} 400w, ${src} 970w` : '';
+  const attr = index ? 'data-photo-' : '';
+  return html`<img ${attr}src="${cover}" data-original="${src}"
+    ${set ? html`${attr}srcset="${set}" sizes="auto, (max-width:600px) 90vw, 260px"` : ''}
+    alt="${title(p)}" loading="lazy" decoding="async" draggable="false">`;
+}
+
 function photos(p) {
   const sources = [...new Set((p.images || []).filter(Boolean))];
   if (!sources.length) sources.push(p.image);
   const multi = sources.length > 1;
   return html`<div class="tile-photos">
     <div class="photo-strip">${sources.map((src,i) => html`<a href="${productUrl(p)}" class="pcard-img" aria-label="${title(p)} · фото ${i+1} из ${sources.length}">
-      ${src ? html`<img src="${i ? src.replace(/\.970\.(jpe?g|png|webp)$/i,'.400.$1') : p.image || src}"
-        ${/\.970\.(jpe?g|png|webp)$/i.test(src) ? html`srcset="${src.replace(/\.970\./i,'.400.')} 400w, ${src} 970w" sizes="auto, (max-width:600px) 90vw, 260px"` : ''}
-        alt="${title(p)}" loading="lazy" decoding="async" draggable="false">` : NO_IMG}</a>`)}</div>
+      ${tileImage(src,p,i)}</a>`)}</div>
     ${multi ? html`<div class="tile-dots" role="group" aria-label="Фотографии товара">
       ${sources.map((_,i)=>html`<button type="button" aria-label="Показать фото ${i+1}" aria-pressed="${i===0?'true':'false'}"></button>`)}
     </div>` : ''}
@@ -243,7 +255,7 @@ function productPage({ p, facets, related, cart, variants = [], earn }) {
     <div class="gallery">
       <div class="g-main">${pic(imgs[0], title(p), 'g-big')}</div>
       ${imgs.length > 1 ? html`<div class="g-thumbs">${imgs.map((src, i) => html`
-        <button type="button" class="${i === 0 ? 'on' : ''}" data-src="${src}" aria-label="Фото ${i + 1}"><img src="${src}" alt="" loading="lazy"></button>`)}</div>` : ''}
+        <button type="button" class="${i === 0 ? 'on' : ''}" data-src="${images.url(src,970)}" data-original="${src}" aria-label="Фото ${i + 1}"><img src="${images.url(src,160)}" data-original="${src}" alt="" loading="lazy"></button>`)}</div>` : ''}
     </div>
     <div class="p-info">
       <h1 class="p-title">${title(p)}</h1>

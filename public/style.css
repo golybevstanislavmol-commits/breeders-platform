@@ -1348,3 +1348,7 @@ button.link.danger { color:var(--warn); font-weight:600; }
 .brand-search{display:block;width:100%;min-width:0;margin:8px 0;padding:10px 12px;font:inherit;font-size:16px;color:var(--ink);background:#fff;border:1px solid #aac6d7;border-radius:12px}
 .brand-search:focus{outline:2px solid var(--blue);outline-offset:1px}
 .brand-empty{padding:6px 0}
+
+.photo-strip img[data-photo-src],img[data-failed]{visibility:hidden}
+.g-main{position:relative}
+.photo-retry{position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);width:max-content;max-width:90%;padding:10px 14px;border:0;border-radius:20px;background:var(--pale,#eaf5fb);color:#175b85;font:inherit;font-size:13px;font-weight:600;cursor:pointer;text-align:center}

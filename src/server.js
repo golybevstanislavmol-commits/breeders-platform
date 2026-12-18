@@ -324,11 +324,11 @@ async function smartSearch(all, f) {
   const pf = parsed.filters;
   const merged = { ...f, q: parsed.rest, sort: 'relevance' };
   for (const k of ARR_FILTERS) if (pf[k]) merged[k] = [...new Set([...(f[k] || []), ...pf[k]])];
-  for (const k of ['wmin', 'wmax', 'pmin', 'pmax']) if (pf[k]) merged[k] = pf[k];
+  for (const k of ['wmin', 'wmax', 'vml', 'pmin', 'pmax']) if (pf[k]) merged[k] = pf[k];
   if (!parsed.rest) merged.sort = f.sort === 'relevance' ? 'popular' : f.sort;
   const same = !Object.keys(pf).length && parsed.rest === SEARCH.norm(f.q).trim().replace(/\s+/g, ' ');
   if (same) return null;
-  if ((await runShop(all, merged)).cards.length) return { f: merged, fix: parsed.notes.length > 0 };
+  if ((!parsed.rest && (pf.wmin || pf.wmax || pf.vml)) || (await runShop(all, merged)).cards.length) return { f: merged, fix: parsed.notes.length > 0 };
   if ((await runShop(all, f)).cards.length) return null; // как написано — находится, оставляем
   const plain = { ...f, q: parsed.corrected };
   if (plain.q && plain.q !== SEARCH.norm(f.q).trim() && (await runShop(all, plain)).cards.length) return { f: plain, fix: true };
@@ -381,6 +381,8 @@ app.get('/app/shop/suggest', auth, wrap(async (req, res) => {
     const parts = [];
     for (const k of ['category', 'brand', 'pet', 'age', 'taste']) for (const v of f[k] || []) parts.push(C.FILTERS[k].name ? C.FILTERS[k].name(v) : v);
     if (f.wmin) parts.push(f.wmin === f.wmax ? C.fmtWeight(f.wmin) : `от ${C.fmtWeight(f.wmin)}`);
+    if (f.wmax && f.wmax !== f.wmin) parts.push('до ' + C.fmtWeight(f.wmax));
+    if (f.vml) parts.push(C.fmtVolume(f.vml));
     if (f.pmax) parts.push(`до ${f.pmax} ₽`);
     const onlyText = !parts.length;
     if (f.q) parts.push(`«${f.q}»`);

@@ -87,7 +87,7 @@ function filterConfig(saved) {
 function orderValues(key, values, counts, cfg) {
   const def = FILTERS[key];
   const alpha = (a, b) => String(def.name ? def.name(a) : a).localeCompare(String(def.name ? def.name(b) : b), 'ru', { numeric: true });
-  const size = (a, b) => packSize(a) - packSize(b) || alpha(a, b);
+  const size = (a, b) => sortSize(a) - sortSize(b) || alpha(a, b);
   const count = (a, b) => (counts.get(b) || 0) - (counts.get(a) || 0) || alpha(a, b);
   const mode = cfg.order === 'auto' ? (def.fixed ? 'fixed' : def.size ? 'size' : 'alpha') : cfg.order;
   const v = [...values];
@@ -115,6 +115,7 @@ function filterProducts(all, f) {
       const hay = `${p.brand} ${p.name} ${p.pack || ''} ${p.sku || ''} ${x.tastes.join(' ')}`.toLowerCase();
       if (!words.every(w => hay.includes(w))) return false;
     }
+    if (f.vml && !packMeasures(p.pack).volume.includes(f.vml)) return false;
     if (skip !== 'pack' && (f.wmin || f.wmax)) {
       if (!inWeight(p.pack, f.wmin, f.wmax)) return false;
     }
@@ -153,46 +154,63 @@ function parseFilters(query) {
   const f = { q, qs: String(query.qs || '').slice(0, 100), fix: query.fix === '1', sort };
   for (const k of FILTER_KEYS) f[k] = arr(query[k]);
   const g = (v) => { const n = Math.round(Number(v)); return n > 0 && n < 1e7 ? n : 0; };
-  f.wmin = g(query.wmin); f.wmax = g(query.wmax);
+  const measure = v => Number(v) > 0 && Number(v) < 1e7 ? roundSize(Number(v)) : 0;
+  f.wmin = measure(query.wmin); f.wmax = measure(query.wmax);
+  f.vml = measure(query.vml);
   f.pmin = g(query.pmin); f.pmax = g(query.pmax);
   return f;
 }
 
-// Вес для подписей ползунка: 850 г, 1,5 кг.
+// Вес и объём храним раздельно, в граммах и миллилитрах.
+const roundSize = n => Math.round(n * 1000) / 1000;
 function fmtWeight(g) {
-  if (g < 1000) return `${Math.round(g)} г`;
-  return `${String(Math.round(g / 100) / 10).replace('.', ',')} кг`;
+  return String(g < 1000 ? g : g / 1000).replace('.', ',') + (g < 1000 ? ' г' : ' кг');
 }
-// Ступени ползунка — все общие веса упаковок в каталоге.
-function weightStops(items) {
-  return [...new Set(items.flatMap(p => [unitSize(p.pack), packSize(p.pack)]).filter(isFinite))].sort((a, b) => a - b);
+function fmtVolume(ml) {
+  return String(ml < 1000 ? ml : ml / 1000).replace('.', ',') + (ml < 1000 ? ' мл' : ' л');
 }
 
-// Числовой размер фасовки для порядка «от меньшей к большей»: «1,5 кг» → 1500, «12 × 400 г» → 4800, «20 л (8 кг)» → 20000.
-function packSize(pack) {
-  const s = String(pack || '').toLowerCase().replace(/(\d),(\d)/g, '$1.$2');
-  const kg = s.match(/\(([\d.]+)\s*кг\)/); // «20 л (8 кг)» — вес в скобках
-  if (kg) return parseFloat(kg[1]) * 1000;
-  const m = s.match(/([\d.]+)\s*(кг|г|л|мл|шт)/);
-  if (!m) return Infinity;
-  let n = parseFloat(m[1]) * ({ кг: 1000, л: 1000 }[m[2]] || 1);
-  const times = s.match(/(\d+)\s*[x×х]\s*[\d.]+|[\d.]+\s*(?:г|мл)\s*[x×х]\s*(\d+)/);
-  if (times) n *= Number(times[1] || times[2]) || 1;
-  return n;
+function packMeasures(pack) {
+  let s = String(pack || '').trim().toLowerCase().replace(/(\d),(\d)/g, '$1.$2').replace(/[х×]/g, 'x');
+  const result = { weight: [], volume: [] };
+  // Разбираем только явную фасовку. Цифры внутри дозировки «1 табл/10-25 кг»
+  // и диапазоны веса питомца не описывают массу содержимого.
+  const wrapper = s.match(/^\d+\s*(?:упаковка|уп\.?|пипетка)\s*\(([^()]+)\)$/);
+  if (wrapper) s = wrapper[1];
+  const prefix = s.match(/^(\d+)\s*(?:(?:шт|пипетк[аи]|пип|флак)\.?\s*)?(?:x|по)\s*/);
+  if (prefix) s = s.slice(prefix[0].length);
+  const primary = s.match(/^(\d+(?:\.\d+)?)\s*(кг|гр?|мл|л)(?=$|x\s*\d|[^\p{L}\d/])/u);
+  if (!primary) return result;
+  const tail = s.slice(primary[0].length).trim();
+  if (/^[-–—/]/.test(tail)) return result;
+  const suffix = tail.match(/^x\s*(\d+)(?:\s*\+\s*(\d+))?(?![\d.,])/);
+  const count = prefix ? Number(prefix[1]) : suffix ? Number(suffix[1]) + Number(suffix[2] || 0) : 1;
+  function add([, number, unit]) {
+    const key = unit === 'л' || unit === 'мл' ? 'volume' : 'weight';
+    const size = roundSize(Number(number) * (unit === 'кг' || unit === 'л' ? 1000 : 1));
+    if (size > 0 && Number.isFinite(size * count) && count > 0 && !result[key].length) result[key] = [size, roundSize(size * count)];
+  }
+  add(primary);
+  // Наполнители с двумя единицами, например «10 л (8,7 кг)».
+  const secondary = tail.match(/^\(\s*(\d+(?:\.\d+)?)\s*(кг|гр?|мл|л)\s*\)$/);
+  if (secondary) add(secondary);
+  return result;
 }
-// Вес одной штуки: у «850 г х 6 шт» — 850 г (у обычной фасовки совпадает с общим весом).
-function unitSize(pack) {
-  const s = String(pack || '').toLowerCase().replace(/(\d),(\d)/g, '$1.$2');
-  const kg = s.match(/\(([\d.]+)\s*кг\)/);
-  if (kg) return parseFloat(kg[1]) * 1000;
-  const m = s.match(/([\d.]+)\s*(кг|г|л|мл)/);
-  return m ? parseFloat(m[1]) * ({ кг: 1000, л: 1000 }[m[2]] || 1) : Infinity;
+
+function weightStops(items) {
+  return [...new Set(items.flatMap(p => packMeasures(p.pack).weight))].sort((a, b) => a - b);
+}
+const unitSize = pack => packMeasures(pack).weight[0] ?? Infinity;
+const packSize = pack => packMeasures(pack).weight[1] ?? Infinity;
+function sortSize(pack) {
+  const { weight, volume } = packMeasures(pack);
+  return weight[1] ?? volume[1] ?? Number(String(pack).match(/^(\d+)\s*шт/i)?.[1] ?? Infinity);
 }
 // Набор попадает в диапазон и по весу одной штуки, и по весу всей упаковки.
 function inWeight(pack, min, max) {
-  return [unitSize(pack), packSize(pack)].some(w => isFinite(w) && (!min || w >= min) && (!max || w <= max));
+  return packMeasures(pack).weight.some(w => (!min || w >= min) && (!max || w <= max));
 }
-const byPack = (a, b) => packSize(a.pack) - packSize(b.pack) || a.price - b.price || a.id - b.id;
+const byPack = (a, b) => sortSize(a.pack) - sortSize(b.pack) || a.price - b.price || a.id - b.id;
 
 // Варианты одного товара (разные фасовки) — одна карточка. list — уже отфильтрованный и отсортированный
 // список, all — все активные товары. Карточка встаёт на место первого подошедшего варианта и
@@ -229,5 +247,5 @@ function suggestGroups(products) {
 
 module.exports = {
   PETS, CATEGORIES, SORTS, petOf, categoryOf, facetsOf, filterProducts, parseFilters, feature, packSize, byPack, groupVariants, suggestGroups,
-  FILTERS, FILTER_KEYS, FILTER_DEFAULTS, VALUE_ORDERS, filterConfig, orderValues, fmtWeight, weightStops, unitSize, inWeight,
+  FILTERS, FILTER_KEYS, FILTER_DEFAULTS, VALUE_ORDERS, filterConfig, orderValues, fmtWeight, fmtVolume, weightStops, unitSize, inWeight,
 };

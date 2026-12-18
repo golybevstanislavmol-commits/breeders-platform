@@ -184,13 +184,13 @@
       var stops = w.dataset.stops.split(',').map(Number), last = stops.length - 1;
       var A = w.querySelector('.ws-a'), Bh = w.querySelector('.ws-b'), fill = w.querySelector('.ws-fill');
       var mn = w.querySelector('[name=wmin]'), mx = w.querySelector('[name=wmax]');
-      var fmt = function (g) { return g < 1000 ? Math.round(g) + ' г' : String(Math.round(g / 100) / 10).replace('.', ',') + ' кг'; };
+      var fmt = function (g) { return String(g < 1000 ? g : g / 1000).replace('.', ',') + (g < 1000 ? ' г' : ' кг'); };
       var draw = function (e) {
         var a = +A.value, b = +Bh.value;
         if (a > b) { if (e && e.target === A) A.value = a = b; else Bh.value = b = a; }
         w.querySelector('.ws-lo').textContent = fmt(stops[a]); w.querySelector('.ws-hi').textContent = fmt(stops[b]);
         fill.style.left = 'calc(12px + (100% - 24px) * ' + (a / last) + ')'; fill.style.right = 'calc(12px + (100% - 24px) * ' + (1 - b / last) + ')';
-        mn.value = stops[a]; mn.disabled = a === 0; mx.value = stops[b]; mx.disabled = b === last;
+        mn.value = stops[a]; mn.disabled = a === 0 && a !== b; mx.value = stops[b]; mx.disabled = b === last && a !== b;
       };
       A.addEventListener('input', draw); Bh.addEventListener('input', draw); draw();
       // Перетаскивание: берём ближайшую ручку и ведём её за пальцем/мышью.

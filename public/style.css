@@ -280,6 +280,7 @@ form.mini input, form.mini select { padding:7px 12px; font-size:14px; max-width:
 .pcard-meta { display:flex; flex-wrap:wrap; gap:4px 10px; font-size:13px; color:var(--muted); }
 .pcard-meta .pack { font-weight:700; color:var(--ink); background:var(--soft); border-radius:8px; padding:1px 8px; }
 .pcard-buy { margin-top:auto; display:flex; align-items:center; justify-content:space-between; gap:8px; padding-top:6px; }
+.pcard.out .pcard-buy, .pcard-buy.out { flex-wrap:wrap; }
 .price { font-family:var(--display); font-weight:800; font-size:19px; white-space:nowrap; }
 
 .buy { margin:0; }

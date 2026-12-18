@@ -25,12 +25,18 @@ test('Регистрация и восстановление с имитацие
   const { loginAttempt, requiresSms } = require('../src/authSecurity');
   const app = express();
   const outbox = [];
+  await db.query("INSERT INTO settings (key,value) VALUES ('sms_templates',$1)",
+    [JSON.stringify({ register: 'Для регистрации {code}', recover: 'Для смены пароля {code}' })]);
   let online = true;
   app.use(express.urlencoded({ extended: false }));
   app.use(session({ secret: process.env.SESSION_SECRET, resave: false, saveUninitialized: false }));
   app.use(loadUser);
   require('../src/routes/auth')(app, {
-    deliver: async (phone, code) => { outbox.push({ phone, code }); return online; },
+    deliver: async (phone, code, purpose) => require('../src/phones').send(phone, code, purpose,
+      async (url, { body }) => {
+        outbox.push({ phone, code, message: body.get('mes') });
+        return { ok: online, json: async () => ({ cnt: 1, id: 1 }) };
+      }),
   });
   delete process.env.TELEGRAM_BOT_TOKEN;
   require('../src/routes/cart')(app);
@@ -93,6 +99,7 @@ test('Регистрация и восстановление с имитацие
     await signup(reg + '?ref=' + owner.referral_code);
     assert.equal((await signup(reg, request)).to, reg);
     const pin = outbox.at(-1).code;
+    assert.equal(outbox.at(-1).message, 'Для регистрации ' + pin);
     const page = await signup(reg);
     assert.ok(!page.body.replace(/name="token" value="[^"]+"/g, '').includes(pin) && page.body.includes('0042'));
     assert.match(page.body, /name="code"/);
@@ -283,6 +290,7 @@ test('Регистрация и восстановление с имитацие
     await age();
     online = false;
     await c(reset, request);
+    assert.equal(outbox.at(-1).message, 'Для смены пароля ' + outbox.at(-1).code);
     assert.equal((await one('SELECT digest FROM phone_challenges ORDER BY id DESC LIMIT 1')).digest, null);
     online = true;
     await age();

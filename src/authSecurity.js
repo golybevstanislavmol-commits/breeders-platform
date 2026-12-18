@@ -60,7 +60,7 @@ async function issueCode({ purpose, phone, ip, sessionId, deliver }) {
   });
   if (!result) return { error: 'Подождите минуту между отправками. Если исчерпан дневной лимит, попробуйте завтра.' };
   // Одинаковая форма и лимиты для существующих и неизвестных номеров.
-  if (result.allowed && !await deliver(phone, code).catch(() => false)) {
+  if (result.allowed && !await deliver(phone, code, purpose).catch(() => false)) {
     await pool.query('UPDATE phone_challenges SET digest=NULL WHERE id=$1', [result.id]);
     return { error: 'Не удалось отправить СМС. Попробуйте позже.' };
   }

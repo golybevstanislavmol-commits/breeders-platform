@@ -1,0 +1,24 @@
+#sms-settings { display:grid; gap:16px; }
+.sms-editor { display:grid; grid-template-columns:minmax(0, 3fr) minmax(0, 2fr); align-items:center; gap:32px; }
+.sms-editor h2 { margin:0; font-size:19px; }
+.sms-editor p { margin:6px 0 12px; }
+.sms-editor textarea { width:100%; display:block; line-height:1.45; border-radius:16px; padding:12px 14px; }
+.sms-editor textarea[aria-invalid=true] { border-color:#b42335; }
+.sms-editor .sms-error { color:#b42335; font-size:14px; margin:6px 0 0; }
+.sms-error:empty { display:none; }
+.sms-tools, .sms-save { display:flex; flex-wrap:wrap; align-items:center; gap:6px 16px; }
+.sms-tools { margin-top:8px; font-size:14px; }
+.sms-tools button.link { font-size:14px; }
+.sms-tools [data-length] { margin-left:auto; font-variant-numeric:tabular-nums; white-space:nowrap; }
+.sms-sample { min-width:0; padding:0 12px; }
+.sms-bubble { margin:8px 0; padding:14px 18px; background:var(--soft); border-radius:20px 20px 20px 4px;
+  width:fit-content; max-width:100%; white-space:pre-wrap; overflow-wrap:anywhere; line-height:1.45; }
+.sms-sample .sms-long { color:#994315; }
+.sms-save { margin-top:4px; }
+@media(max-width:800px) {
+  .sms-editor { grid-template-columns:minmax(0,1fr); gap:16px; padding:18px; }
+  .sms-sample { padding:0; border-top:1px solid var(--line); padding-top:12px; }
+  .sms-tools button.link { min-height:36px; }
+  .sms-save { text-align:center; justify-content:center; }
+  .sms-save .btn { width:100%; }
+}

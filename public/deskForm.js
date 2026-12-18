@@ -9,7 +9,8 @@
   const cart = new Map();
   const repeat = field('repeat_id');
   const dynamic = !!form.querySelector('[data-delivery-checkout]');
-  const calculator = dynamic && window.deliveryCheckout?.(form, totals);
+  const addressFields = window.checkoutAddress?.(form);
+  const calculator = dynamic && window.deliveryCheckout?.(form, totals, addressFields);
   const money = n => n.toLocaleString('ru-RU', { maximumFractionDigits: 2 }) + ' ₽';
   const node = (tag, cls, text) => {
     const n = document.createElement(tag);
@@ -102,7 +103,10 @@
       orders.href=base+'?view=all&subject='+encodeURIComponent(c.subject);
       el('selected').querySelector('.df-info').append(orders);
     }
-    if (field('city') && !field('city').value) field('city').value = c?.city || '';
+    if (field('city') && !field('city').value) {
+      field('city').value = c?.city || '';
+      addressFields?.load();
+    }
     if (fresh) field('name').focus();
     totals();
   }

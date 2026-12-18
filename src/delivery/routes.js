@@ -117,8 +117,7 @@ module.exports = function register(app) {
 
   app.post('/app/delivery/suggest', auth, small, limit, wrap(async (req, res) => {
     const query = input(req.body.query);
-    const status = geo.status();
-    if (query.length < 3 || !(status.suggestYandex || status.dadata) ||
+    if (query.length < 3 || !geo.status().suggestYandex ||
         (!req.user.is_admin && !(await settings.load(pool)).config.enabled)) return res.json({ suggestions: [] });
     const suggestions = (await geo.suggest(query)).map(({ label, city, street }) => ({ label, city, street }));
     res.json({ suggestions });

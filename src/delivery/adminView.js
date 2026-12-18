@@ -333,7 +333,7 @@ function adminView({ config, revision, token, status, mapKey = '' }) {
   <script defer src="/deliverySplitEditor.js?v=1"></script>
   <script defer src="/deliveryAtlas.js?v=4"></script>
   <script defer src="/deliveryCoverage.js?v=4"></script>
-  <script defer src="/deliveryAdmin.js?v=6"></script>`;
+  <script defer src="/deliveryAdmin.js?v=7"></script>`;
 }
 
 module.exports = { adminView };

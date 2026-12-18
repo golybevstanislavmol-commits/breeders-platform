@@ -29,7 +29,7 @@
     } finally { clearTimeout(timeout); }
   }
 
-  function suggestions(city, street, refresh) {
+  function suggestions(city, street, refresh, fields) {
     const list = document.createElement('div');
     list.className = 'dc-suggestions';
     list.id = 'dc-suggestions';
@@ -61,17 +61,21 @@
         input.removeAttribute('aria-activedescendant');
       }
     }
-    function choose(item, input) {
+    function choose(item) {
       close();
-      city.value = item.city;
-      if (input === street) street.value = item.street;
+      // Полный адрес можно найти уже в первом поле. Показываем и переносим
+      // именно выбранный вариант, включая номер дома в деревне без улиц.
+      const line = item.street || '';
+      if (fields) fields.load(item.city, line);
+      else { city.value = item.city; street.value = line; }
       for (const field of [city, street]) if (field.value) field.classList.remove('invalid');
       refresh();
     }
     function query(input) {
       if (input === city) return toHouse(city.value);
       const value = toHouse(street.value);
-      return value.length >= 2 ? [toHouse(city.value), value].filter(Boolean).join(', ') : '';
+      return value.length >= 2 || /^\d$/.test(value) ?
+        [toHouse(fields?.read().city || city.value), value].filter(Boolean).join(', ') : '';
     }
     function search({ target: input }) {
       close();
@@ -83,15 +87,23 @@
         if (job !== pending || query(input) !== text || document.activeElement !== input) return;
         const seen = new Set();
         for (const item of data.suggestions || []) {
-          if (!item.city || item.city.length > 80 || (input === street && (!item.street || item.street.length > 200))) continue;
-          const label = input === city ? item.city : item.label;
+          if (!item.city || item.city.length > 80 || item.street?.length > 200 || (input === street && !item.street)) continue;
+          const label = item.label;
           if (!label || seen.has(label)) continue;
           seen.add(label);
           const option = document.createElement('div');
           option.id = 'dc-address-' + list.childElementCount;
           option.setAttribute('role', 'option');
-          option.textContent = label;
-          option.addEventListener('click', () => choose(item, input));
+          const view = fields?.display(item.city, item.street || '');
+          if (view) {
+            option.textContent = [view.place, view.houseOnly ? 'дом ' + view.line : view.line].filter(Boolean).join(', ');
+            if (view.context) {
+              const context = document.createElement('small');
+              context.textContent = view.context;
+              option.append(context);
+            }
+          } else option.textContent = label;
+          option.addEventListener('click', () => choose(item));
           list.append(option);
         }
         input.closest('label').after(list);
@@ -120,7 +132,7 @@
     return close;
   }
 
-  window.deliveryCheckout = function (form, refresh) {
+  window.deliveryCheckout = function (form, refresh, fields) {
     const panel = form.querySelector('[data-delivery-checkout]');
     const ticket = panel.querySelector('[name=delivery_ticket]');
     const status = panel.querySelector('.dc-status');
@@ -128,7 +140,7 @@
     const retry = panel.querySelector('.dc-retry');
     const field = name => form.elements.namedItem(name);
     const city = field('city'), street = field('street');
-    const closeSuggestions = suggestions(city, street, refresh);
+    const closeSuggestions = suggestions(city, street, refresh, fields);
     let timer, pending, key, lastAddress, selected = panel.dataset.initialDate;
     let state, current, calculatedAt;
     function address() {
@@ -142,9 +154,10 @@
         // те же два поля, которые сервер возьмёт из сохранённой записи.
         return { city: row.city || '', street: row.street || '' };
       }
-      const place = city.value.trim().slice(0, 80);
+      const full = fields?.read();
+      const place = (full?.city ?? city.value).trim().slice(0, 80);
       if (!saved && !place) return null;
-      return { city: place, street: street.value.trim().slice(0, 200) };
+      return { city: place, street: (full?.street ?? street.value).trim().slice(0, 200) };
     }
 
     function message(text, warning = false) {
@@ -244,7 +257,7 @@
         if (lastAddress && lastAddress !== place) selected = '';
         lastAddress = place;
       }
-      if (!active || !place) reset('Укажите город, улицу и дом для расчёта доставки.', 'По адресу');
+      if (!active || !place) reset('Укажите населённый пункт и дом. Если есть улица, добавьте её название.', 'По адресу');
       else if (!goods) reset('Добавьте товары для расчёта доставки.', 'Нет товаров');
       else {
         reset('Рассчитываем стоимость и даты доставки…', 'Расчёт…');

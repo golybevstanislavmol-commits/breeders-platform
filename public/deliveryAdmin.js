@@ -622,7 +622,7 @@
     dismiss();
     clearResult();
     const value = query.value.trim();
-    if (!(state.status.suggestYandex || state.status.dadata) || value.length < 3 || /^[\d,.\s+-]+$/.test(value)) return;
+    if (!state.status.suggestYandex || value.length < 3 || /^[\d,.\s+-]+$/.test(value)) return;
     suggestTimer = setTimeout(async () => {
       const task = new AbortController();
       suggesting = task;

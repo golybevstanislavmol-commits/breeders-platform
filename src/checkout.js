@@ -85,7 +85,7 @@ const deliveryDay = d => d.delivery && !d.date ? 'По согласованию'
 const deliveryCost = d => d.delivery && d.delivery_price == null ? 'По согласованию' : priceText(d.delivery_price);
 
 // Адрес из полей формы одной строкой: «Москва, Ленина 5, кв. 12, подъезд 2, этаж 4, домофон 12К».
-const ADDR_FIELDS = [['city', 'Город', 80], ['street', 'Улица и дом', 200], ['flat', 'Кв. / офис', 20], ['entrance', 'Подъезд', 10], ['floor', 'Этаж', 10], ['intercom', 'Домофон', 20]];
+const ADDR_FIELDS = [['city', 'Населённый пункт', 80], ['street', 'Улица и дом', 200], ['flat', 'Кв. / офис', 20], ['entrance', 'Подъезд', 10], ['floor', 'Этаж', 10], ['intercom', 'Домофон', 20]];
 function composeAddress(a) {
   return [a.city, a.street, a.flat && `кв. ${a.flat}`, a.entrance && `подъезд ${a.entrance}`, a.floor && `этаж ${a.floor}`, a.intercom && `домофон ${a.intercom}`]
     .filter(Boolean).join(', ');
@@ -118,14 +118,14 @@ function parseCheckout(body, cfg, user, saved) {
       d.addr = a; addrOp = { type: 'use', id: row.id };
     } else if (row) {
       const a = fromForm();
-      if (!a.street) errors.push('Укажите улицу и дом');
+      if (!a.street) errors.push('Укажите улицу и дом или только номер дома, если улицы нет');
       d.addr = a; addrOp = { type: 'update', id: row.id, a };
     } else if (body.addr == null && !body.street && legacy) {
       d.address = legacy;
     } else {
       const a = fromForm();
-      if (!a.city) errors.push('Укажите город');
-      if (!a.street) errors.push('Укажите улицу и дом');
+      if (!a.city) errors.push('Укажите населённый пункт');
+      if (!a.street) errors.push('Укажите улицу и дом или только номер дома, если улицы нет');
       d.addr = a; addrOp = { type: 'insert', a };
     }
     if (d.addr) { d.address = composeAddress(d.addr); d.addr_note = d.addr.note || ''; d.addr_label = d.addr.label || ''; }
@@ -242,9 +242,10 @@ function cartPage({ items, out, balance, tier, earn }) {
 }
 
 // ---------- Оформление ----------
-function deliveryAssets() {
-  return html`<link rel="stylesheet" href="/deliveryCheckout.css?v=1">
-    <script defer src="/deliveryCheckout.js?v=1"></script>`;
+function deliveryAssets(dynamic) {
+  return html`<link rel="stylesheet" href="/deliveryCheckout.css?v=2">
+    <script defer src="/checkoutAddress.js?v=1"></script>
+    ${dynamic && html`<script defer src="/deliveryCheckout.js?v=2"></script>`}`;
 }
 
 function deliveryPanel(date = '') {
@@ -276,7 +277,7 @@ function checkoutPage({ checkoutKey, items, balance, tier, earn, cfg, saved, use
   const radio = (name, value, checked, body, attrs = '') => html`<label class="co-opt"><input type="radio" name="${name}" value="${value}" ${checked ? 'checked' : ''} ${raw(attrs)}><span class="co-opt-body">${body}</span></label>`;
   // номера шагов ставит CSS-счётчик: скрытый шаг (дата при самовывозе) не сбивает нумерацию
   const sec = (h, body, attrs = '') => html`<section class="panel co-sec" ${raw(attrs)}><h2 class="co-h"><span class="co-n" aria-hidden="true"></span>${h}</h2>${body}</section>`;
-  return html`${dynamic ? deliveryAssets() : ''}<a href="/app/cart" class="back-link">← Вернуться в корзину</a>
+  return html`${cfg.courier ? deliveryAssets(dynamic) : ''}<a href="/app/cart" class="back-link">← Вернуться в корзину</a>
   <h1 class="h1">Оформление заказа</h1>
   ${errors.length ? html`<div class="flash error co-err" role="alert"><b>Проверьте данные:</b> ${errors.join('; ')}</div>` : ''}
   <form method="post" action="/app/order" id="co" class="cart co" novalidate
@@ -299,10 +300,10 @@ function checkoutPage({ checkoutKey, items, balance, tier, earn, cfg, saved, use
           <div class="addr-new" ${addrPick === 'new' || editing ? '' : raw('hidden')}>
             <input type="hidden" name="addr_edit" value="${editing ? '1' : '0'}">
             ${saved.length ? html`<b class="addr-title" id="addrTitle">${editing ? 'Изменить адрес' : 'Новый адрес'}</b>` : ''}
-            <label class="a-label">Название адреса <span class="muted">необязательно</span><input name="addr_label" value="${val('addr_label')}" maxlength="40" list="addrLabels" placeholder="Дом, Питомник, Работа…">
+            <label class="a-label"><span>Название адреса <span class="muted">необязательно</span></span><input name="addr_label" value="${val('addr_label')}" maxlength="40" list="addrLabels" placeholder="Дом, Питомник, Работа…">
               <datalist id="addrLabels"><option value="Дом"><option value="Питомник"><option value="Работа"><option value="Дача"></datalist></label>
-            <label class="a-city">Город${editing ? '' : '*'}<input name="city" value="${val('city', editing ? '' : user.city || '')}" data-def="${user.city || ''}" autocomplete="address-level2"></label>
-            <label class="a-street">Улица и дом*<input name="street" value="${val('street')}" autocomplete="address-line1" placeholder="Ленина, 5 к2"></label>
+            <label class="a-city">Населённый пункт${editing ? '' : '*'}<input name="city" value="${val('city', editing ? '' : user.city || '')}" data-def="${user.city || ''}" maxlength="80" placeholder="Город, посёлок или деревня" autocomplete="address-level2"></label>
+            <label class="a-street"><span data-street-title>Улица и дом*</span><input name="street" value="${val('street')}" maxlength="200" autocomplete="address-line1" placeholder="Ленина, 5 или просто 22"></label>
             <label>Кв. / офис<input name="flat" value="${val('flat')}" inputmode="numeric"></label>
             <label>Подъезд<input name="entrance" value="${val('entrance')}" inputmode="numeric"></label>
             <label>Этаж<input name="floor" value="${val('floor')}" inputmode="numeric"></label>

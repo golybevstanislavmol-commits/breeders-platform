@@ -17,7 +17,7 @@ function form({ base, token, key, cfg, days, client, repeat = null }) {
   const pointChanged = previous.method === 'pickup' && !cfg.pickup_points.includes(previous.point);
   const dynamic = cfg.courier && cfg.delivery?.enabled;
   return html`<link rel="stylesheet" href="/deskForm.css?v=2">
-  ${dynamic ? deliveryAssets() : ''}
+  ${cfg.courier ? deliveryAssets(dynamic) : ''}
   <form class="df" method="post" action="${base}/new" autocomplete="off" data-base="${base}"
     data-delivery="${dynamic ? '' : cfg.courier_price}" data-free="${dynamic ? '' : cfg.free_from}" data-client="${JSON.stringify(client || null)}">
     <input type="hidden" name="token" value="${token}">
@@ -74,7 +74,7 @@ function form({ base, token, key, cfg, days, client, repeat = null }) {
         </fieldset>`}
         ${cfg.courier && html`<fieldset id="df-courier">
           <div class="df-addr">
-            ${ADDR_FIELDS.map(([k, title, len], i) => html`<label>${title}
+            ${ADDR_FIELDS.map(([k, title, len], i) => html`<label>${k === 'street' ? html`<span data-street-title>${title}</span>` : title}
               <input name="${k}" maxlength="${len}" value="${address[k]}" ${i < 2 && 'required'}></label>`)}
           </div>
           <label>Для курьера<input name="addr_note" maxlength="300" placeholder="Как найти подъезд, код ворот"></label>
@@ -115,7 +115,7 @@ function form({ base, token, key, cfg, days, client, repeat = null }) {
       <button type="submit" class="df-submit" disabled>Создать заказ</button>
     </aside>
   </form>
-  <script src="/deskForm.js?v=4" defer></script>`;
+  <script src="/deskForm.js?v=5" defer></script>`;
 }
 
 module.exports = { form };

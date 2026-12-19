@@ -78,9 +78,11 @@ test('Правка существующего заказа в рабочем м�
       const body = await fields(id);
       const res = await lock(id,'acquire',{ version:body.version });
       assert.equal(res.status,200,res.text.slice(0,200));
-      const { lease,ttl } = JSON.parse(res.text);
+      const { lease,ttl,warnAfter,idleLimit } = JSON.parse(res.text);
       assert.ok(lease);
       assert.equal(ttl,120);
+      assert.equal(warnAfter,300);
+      assert.equal(idleLimit,420);
       return { ...body,lease };
     }
     async function save(id, body) {
@@ -297,6 +299,36 @@ test('Правка существующего заказа в рабочем м�
     const second = await head.form(id);
     assert.equal((await owner.lock(id,'release',{ lease })).status,200);
     await head.save(id,second);
+  });
+
+  await t.test('Фоновое продление ограничено семью минутами с последнего действия', async () => {
+    const id=await seed(), first=await owner.form(id);
+    const {lease,version}=first;
+    const renew=fields=>owner.lock(id,'renew',{lease,version,...fields});
+    const left=()=>one(`SELECT extract(epoch FROM expires_at-last_activity_at) AS duration,
+      extract(epoch FROM now()-last_activity_at) AS idle FROM order_edit_locks WHERE order_id=$1`,[id]);
+    // После 6 минут бездействия обычный запрос и неверные данные не добавляют времени.
+    await db.query("UPDATE order_edit_locks SET last_activity_at=now()-interval '6 minutes' WHERE order_id=$1",[id]);
+    for (const fields of [{},{activityAgeMs:'-1'},{activityAgeMs:'bad'},{activityAgeMs:'370000'}]) {
+      const res=await renew(fields);
+      assert.equal(res.status,200);
+      const {ttl}=JSON.parse(res.text);
+      assert.ok(ttl>50 && ttl<=60);
+      assert.equal(Number((await left()).duration),420);
+    }
+    // Учитываем время ввода, а не время следующего запроса.
+    assert.equal(JSON.parse((await renew({activityAgeMs:'15000'})).text).ttl,120);
+    const {idle}=await left();
+    assert.ok(idle>=15 && idle<20);
+    assert.equal((await renew({})).status,200);
+    assert.ok((await left()).idle>=15);
+    await db.query(`UPDATE order_edit_locks SET last_activity_at=now()-interval '421 seconds',
+      expires_at=now()-interval '1 second' WHERE order_id=$1`,[id]);
+    assert.equal((await renew({activityAgeMs:'0'})).status,409);
+    const next=await head.form(id);
+    assert.ok((await left()).idle<5);
+    assert.equal((await owner.edit(id,first)).status,409);
+    await head.save(id,next);
   });
 
   await t.test('Снятие руководителем и администратором защищено от запоздалых запросов старой вкладки', async () => {

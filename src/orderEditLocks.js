@@ -1,6 +1,8 @@
 const { randomUUID } = require('node:crypto');
 
 const ttl = 120;
+const warnAfter = 5 * 60;
+const idleLimit = warnAfter + 2 * 60;
 const uuid = value => typeof value === 'string' &&
   /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(value);
 
@@ -22,19 +24,27 @@ async function current(db,id) {
 
 async function acquire(db,id,actor) {
   const lease=randomUUID();
-  const result=await db.query(`INSERT INTO order_edit_locks(order_id,editor_id,lock_id,lease,expires_at)
-    VALUES ($1,$2,$3,$4,clock_timestamp()+$5*interval '1 second')
+  const result=await db.query(`INSERT INTO order_edit_locks(order_id,editor_id,lock_id,lease,expires_at,last_activity_at)
+    VALUES ($1,$2,$3,$4,statement_timestamp()+$5*interval '1 second',statement_timestamp())
     ON CONFLICT (order_id) DO UPDATE SET editor_id=excluded.editor_id,lock_id=excluded.lock_id,
-      lease=excluded.lease,expires_at=excluded.expires_at
+      lease=excluded.lease,expires_at=excluded.expires_at,last_activity_at=excluded.last_activity_at
     WHERE order_edit_locks.expires_at<=clock_timestamp()`,[id,actor,randomUUID(),lease,ttl]);
-  return result.rowCount ? {lease,ttl} : null;
+  return result.rowCount ? {lease,ttl,warnAfter,idleLimit} : null;
 }
 
-async function renew(db,id,actor,lease) {
-  if (!uuid(lease)) return false;
-  const result=await db.query(`UPDATE order_edit_locks SET expires_at=clock_timestamp()+$4*interval '1 second'
-    WHERE order_id=$1 AND editor_id=$2 AND lease=$3 AND expires_at>clock_timestamp()`,[id,actor,lease,ttl]);
-  return result.rowCount===1;
+async function renew(db,id,actor,lease,activityAgeMs) {
+  if (!uuid(lease)) return null;
+  // Вкладка сообщает возраст нового действия, а не время на устройстве.
+  // Без действия фоновый запрос подтверждает только наличие связи.
+  const age=typeof activityAgeMs==='string' && /^\d{1,6}$/.test(activityAgeMs) && +activityAgeMs<idleLimit*1000
+    ? +activityAgeMs : null;
+  const activity=`greatest(last_activity_at,statement_timestamp()-$4*interval '1 millisecond')`;
+  const {rows:[result]}=await db.query(`UPDATE order_edit_locks SET last_activity_at=${activity},
+    expires_at=least(statement_timestamp()+$5*interval '1 second',${activity}+$6*interval '1 second')
+    WHERE order_id=$1 AND editor_id=$2 AND lease=$3 AND expires_at>clock_timestamp()
+    RETURNING ceil(extract(epoch FROM expires_at-statement_timestamp()))::int AS ttl`,
+    [id,actor,lease,age,ttl,idleLimit]);
+  return result;
 }
 
 // При сохранении удаление фиксируется только вместе с заказом. Если валидация
@@ -53,4 +63,4 @@ async function revoke(db,id,lockId) {
   return result.rowCount===1;
 }
 
-module.exports={fields,join,busy,current,ttl,acquire,renew,release,revoke};
+module.exports={fields,join,busy,current,acquire,renew,release,revoke};

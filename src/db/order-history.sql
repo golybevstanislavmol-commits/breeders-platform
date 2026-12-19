@@ -27,3 +27,4 @@ CREATE TABLE IF NOT EXISTS order_edit_locks (
   lease uuid NOT NULL,
   expires_at timestamptz NOT NULL
 );
+ALTER TABLE order_edit_locks ADD COLUMN IF NOT EXISTS last_activity_at timestamptz NOT NULL DEFAULT now();

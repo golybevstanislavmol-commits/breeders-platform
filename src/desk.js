@@ -6,6 +6,7 @@ const addresses = require('./services/clientAddresses');
 const editOrder = require('./deskEdit');
 const { form, clientForForm } = require('./deskForm');
 const { frame, queue, detail, search } = require('./deskView');
+const archiveView = require('./managerArchiveView');
 const { isLead,teamView,ownerFilter } = require('./department');
 
 const rowIndex = query => Math.max(0,Math.min(24,parseInt(query.row,10)||0));
@@ -40,6 +41,25 @@ function register({app,pool,admin,wrap,flash,page,inTx,normPhone,checkoutConfig,
       });
     }
     const show = (req,res,title,body,opts)=>page(req,res,title,frame(base,title,body,opts),{wide:true});
+    if (base==='/manager/orders') {
+      app.get(archiveView.base,route(async(req,res)=>{
+        const data=await D.archiveIndex(pool,req.user,req.query);
+        show(req,res,'Архив заказов',archiveView.index(data),{back:base});
+      }));
+      app.get(archiveView.base+'/:id',route(async(req,res)=>{
+        const {id}=req.params;
+        const o=await D.archiveDetail(pool,req.user,id,req.query.subject);
+        const back=req.query.subject ? '/manager/'+req.query.subject+'#mc-orders'
+          : archiveView.href(D.text(req.query.q),parseInt(req.query.page,10),o.readOnly)+'#archive-'+o.id;
+        const nav={back,backLabel:req.query.subject?'К клиенту':'Архив заказов'};
+        if (o.readOnly) {
+          const [events,stock]=await Promise.all([D.history(pool,o.id),D.orderAvailability(pool,o)]);
+          return show(req,res,'Заказ № '+o.id,detail(base,o,events,null,'',stock,[],{}),nav);
+        }
+        const links=await require('./orderProducts').resolve(pool,[],o.items);
+        show(req,res,'Заказ 1С № '+o.num,archiveView.detail(o,links),nav);
+      }));
+    }
     app.get(base,route(async(req,res)=>{
       const buyer=req.query.subject ? await D.client(pool,req.user,req.query.subject) : null;
       // Клиента коллеги или свободного клиента главный выбирает в поиске

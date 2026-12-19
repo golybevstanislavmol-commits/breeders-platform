@@ -49,14 +49,15 @@ function nextStep(o, admin, team) {
   return html`<small>${({new:'Проверить состав',confirmed:'Отметить отгрузку',shipped:'Проверить получение'})[o.status]}</small>`;
 }
 
-function frame(base,title,content,{newOrder=false,data,back,team,editing=false}={}) {
+function frame(base,title,content,{newOrder=false,data,back,backLabel,team,editing=false}={}) {
   const admin = base==='/admin/desk';
-  return html`<link rel="stylesheet" href="/desk.css?v=5">
+  return html`<link rel="stylesheet" href="/desk.css?v=6">
   <script defer src="/desk.js?v=2"></script>
   <div class="desk" data-locks="${base}/locks">
     <nav class="ds-nav ds-toolbar" aria-label="Рабочее место">
       ${data ? html`<a href="${admin?'/admin/orders':'/manager'+search({team,owner:data.owner})}">← ${admin?'Админка':team?'Клиенты отдела':'Мои клиенты'}</a>`
-        : html`<a href="${back||base}">← ${editing?'К заказу':'Очередь заказов'}</a>`}
+        : html`<a href="${back||base}">← ${backLabel||(editing?'К заказу':'Очередь заказов')}</a>`}
+      ${data && !admin && html`<a href="${base}/archive">Архив заказов</a>`}
       ${admin && html`<a href="/admin/users?role=manager">Менеджеры</a>`}
       ${data && html`<div class="ds-nav ds-alerts">
         ${special.filter(v=>data.filters[v] && (data.counts[v]>0 || data.view===v || v==='free')).map(v=>html`<a
@@ -109,7 +110,9 @@ function queue(base,data,buyer,archive,archivePage) {
       const d=o.details||{}, pickup=d.method==='pickup';
       return html`<a class="ds-line ds-row" id="order-${o.id}" href="${base}/${o.id}${search(data,index)}">
         <div><b>№ ${o.id}</b> · ${channel(o)}<small>${stamp(o.created_at)}</small></div>
-        <div class="ds-person"><b>${o.name}</b><small>${o.stopped?'Не связываться':masked(o.phone)}${base==='/admin/desk'||team?' · '+owner(o):''}</small></div>
+        <div class="ds-person"><b>${o.name}</b>
+          ${o.stopped && html`<small class="ds-warn">Не связываться</small>`}
+          <small>${base==='/admin/desk' ? !o.stopped && masked(o.phone) : o.phone}${base==='/admin/desk'||team?' · '+owner(o):''}</small></div>
         <div class="ds-delivery">${pickup?'Самовывоз':d.method==='courier'?'Курьер':'Получение'}
           <small>${pickup?describe(d):[d.addr?.city, d.method?CO.deliveryDay(d):o.address,d.slot].filter(Boolean).join(' · ')}</small>
           ${pickup && d.pickup_location?.note && html`<small>${d.pickup_location.note}</small>`}
@@ -129,8 +132,10 @@ function queue(base,data,buyer,archive,archivePage) {
   </nav>`}
   ${(archive.length || archivePage>1) ? html`<section id="archive" class="ds-box ds-old"><h2>Прошлые заказы из 1С</h2>
     ${archive.slice(0,10).map(a=>html`<div class="ds-old-row">
-      <div class="ds-pair"><b>№ ${a.num} · ${a.day}</b>${repeatLink(base,'a'+a.id,subject)}</div>
-      ${a.items.filter(l=>!l.cancelled && l.qty>0).map(l=>html`<small>${products.title(l,data.links?.get(l))} × ${l.pack>0?l.pack:l.qty}</small>`)}
+      <div class="ds-pair"><a href="${base==='/admin/desk'?'/admin/breeders/order/'+a.id:base+'/archive/'+a.id+'?subject='+subject}"><b>№ ${a.num} · ${a.day} →</b></a>
+        ${a.can_repeat && repeatLink(base,'a'+a.id,subject)}</div>
+      <small>${a.status} · ${a.posted?'Проведён':'Не проведён'}</small>
+      ${a.items.map(l=>html`<small>${products.title(l,data.links?.get(l))} × ${l.pack>0?l.pack:l.qty}${l.cancelled?' · Отменено':''}</small>`)}
     </div>`)}
     <nav class="ds-pages">
       ${archivePage>1 && html`<a href="${href('all')}&archivePage=${archivePage-1}#archive">← Новее</a>`}
@@ -246,7 +251,7 @@ function eventChanges(event,stopped) {
 }
 
 function detail(base,o,events,token,assign,snapshot,runs,data,row) {
-  const d=o.details||{},admin=base==='/admin/desk';
+  const d=o.details||{},admin=base==='/admin/desk',readOnly=!!o.readOnly;
   const profile=admin?(o.subject.startsWith('c')?'/admin/breeders/contact/'+o.subject.slice(1):'/admin/users/'+o.user_id):'/manager/'+o.subject+search({team:data.team,owner:data.owner});
   const url=base+'/'+o.id+'/status'+search(data,row);
   const fields=html`<input type="hidden" name="token" value="${token}"><input type="hidden" name="from" value="${o.status}">
@@ -255,18 +260,18 @@ function detail(base,o,events,token,assign,snapshot,runs,data,row) {
   const blocked=flow.editBlock(o);
   const next=flow.nextStatuses(o).find(s=>s!=='cancelled');
   const request=events.find(e=>e.id===o.cancel_request_id);
-  return html`<div class="ds-grid">
-    ${sideList(base,data,o.id)}
+  return html`<div class="${readOnly?'ds-col':'ds-grid'}">
+    ${!readOnly && sideList(base,data,o.id)}
     <div class="ds-col">
       <section class="ds-box ds-summary">
         <div class="ds-pair"><h1>Заказ № ${o.id}</h1>${state(o)}</div>
         <small>${channel(o)} · ${stamp(o.created_at)} МСК${admin?' · '+owner(o):''}</small>
-        ${lockPanel(base,o,token,data,row)}
-        ${!o.lock_id && (blocked ? html`<small>${blocked}</small>` : html`<a class="ds-btn ds-soft" data-write href="${base}/${o.id}/edit${search(data,row)}">${o.my_draft?'Продолжить редактирование':'Изменить заказ'}</a>`)}
+        ${readOnly ? html`<small>Только просмотр · ${owner(o)}</small>` : lockPanel(base,o,token,data,row)}
+        ${!readOnly && !o.lock_id && (blocked ? html`<small>${blocked}</small>` : html`<a class="ds-btn ds-soft" data-write href="${base}/${o.id}/edit${search(data,row)}">${o.my_draft?'Продолжить редактирование':'Изменить заказ'}</a>`)}
         ${data.lead && html`<div class="ds-pair ds-tip"><b>${o.owner_id?'Ответственный · '+o.owner:'Без ответственного'}</b>
           ${!o.lock_id && !o.stopped && html`<a data-write href="${profile}${profile.includes('?')?'&':'?'}assign=1#responsible">${o.owner_id?'Передать клиента':'Назначить ответственного'} →</a>`}</div>`}
-        <div class="ds-pair"><h2><a href="${profile}">${o.name} →</a></h2>
-          ${o.stopped?html`<b class="ds-warn">Не связываться</b>`:html`<a href="tel:${o.phone}">${o.phone}</a>`}
+        <div class="ds-pair"><h2>${readOnly ? o.name : html`<a href="${profile}">${o.name} →</a>`}</h2>
+          ${o.stopped?html`<b class="ds-warn">Не связываться ${!admin&&o.phone}</b>`:html`<a href="tel:${o.phone}">${o.phone}</a>`}
         </div>
         ${o.kennel && html`<p>${o.kennel}</p>`}
         <div class="ds-method">
@@ -278,20 +283,22 @@ function detail(base,o,events,token,assign,snapshot,runs,data,row) {
           </div>
           <div><b>Оплата</b><small>${CO.PAYMENTS[d.payment]?.[0]||d.payment||'Не указана'}</small></div>
         </div>
-        ${d.name && (d.for_other || d.name!==o.name || d.phone!==o.phone) && html`<p>Получатель · ${d.name} ${!o.stopped && d.phone}</p>`}
-        ${d.contact && !o.stopped && html`<small>Связь · ${{call:'Телефон',telegram:'Telegram',whatsapp:'WhatsApp'}[d.contact]}</small>`}
+        ${d.buyer && html`<p>Заказчик · ${d.buyer.name} ${(!admin||!o.stopped) && d.buyer.phone}</p>`}
+        ${(d.name||d.phone) && (d.for_other || d.name!==o.name || d.phone!==o.phone) && html`<p>Получатель · ${d.name} ${(!admin||!o.stopped) && d.phone}</p>`}
+        ${d.contact && (!admin||!o.stopped) && html`<small>Связь · ${{call:'Телефон',telegram:'Telegram',whatsapp:'WhatsApp'}[d.contact]}</small>`}
         ${o.comment && html`<p class="ds-tip">Комментарий · ${o.comment}</p>`}
         ${o.manager_note && html`<p>Сообщение клиенту · ${o.manager_note}</p>`}
         ${o.desk_guest && html`<small>Клиент без кабинета. Телефон не подтверждён, автоматическое создание клиента в 1С недоступно.</small>`}
-        ${o.assignable && html`<div class="ds-nav"><a href="${base+search({team:data.team,view:'all',subject:o.subject})}">Заказы клиента</a>
+        ${!readOnly && o.assignable && html`<div class="ds-nav"><a href="${base+search({team:data.team,view:'all',subject:o.subject})}">Заказы клиента</a>
           <a href="${base}/new${search({team:data.team,subject:o.subject})}">+ Новый заказ</a></div>`}
         ${!o.lock_id && assign}
       </section>
       <section class="ds-box">
         ${o.exchange && html`<div class="ds-tip">1С · ${o.remote_number} ${exchange[o.exchange]}
+          ${!admin && o.archive_id && html`<a href="${base}/archive/${o.archive_id}">Открыть документ 1С →</a>`}
           ${o.exchange==='error' && !admin && html`<p class="ds-warn">Проверьте обмен с администратором.</p>`}</div>`}
         ${admin && html`<a href="/admin/onec/orders/${o.id}">Обмен с 1С →</a>`}
-        ${!o.lock_id && deliveryEditor(o,runs,fields,url)}
+        ${!readOnly && !o.lock_id && deliveryEditor(o,runs,fields,url)}
         <nav class="ds-tabs" aria-label="Данные заказа">
           <a href="#ds-goods">Состав · ${o.items.length}</a>
           <a href="#ds-history">История</a>
@@ -311,10 +318,10 @@ function detail(base,o,events,token,assign,snapshot,runs,data,row) {
             <b>${!e.from_status?'Заказ создан':e.from_status===e.status?(e.changes?'Заказ изменён':'Запись сотрудника'):ORDER_STATUS[e.from_status]+' → '+ORDER_STATUS[e.status]}</b>
             <small>${stamp(e.created)} · ${e.source==='onec'?'1С'+(e.name?' · инициатор '+e.name:''):e.name}</small>
             ${e.note && !(e.changes && e.note.startsWith('Заказ изменён\n')) && html`<p>${e.note}</p>`}
-            ${eventChanges(e,o.stopped)}</div>`)}
+            ${eventChanges(e,admin && o.stopped)}</div>`)}
           ${!o.created_by && html`<div class="ds-event"><b>Оформлен на сайте</b><small>${stamp(o.created_at)}</small></div>`}
         </div>
-        ${!o.lock_id && !o.cancel_request_id && html`<form class="ds-progress" method="post" action="${url}">
+        ${!readOnly && !o.lock_id && !o.cancel_request_id && html`<form class="ds-progress" method="post" action="${url}">
           ${fields}<details class="ds-notes"><summary>Внутренняя заметка</summary><div class="ds-controls">
             <label>Только для сотрудников<textarea name="note" rows="2" maxlength="1000" placeholder="Что уточнили у клиента"></textarea></label>
             <button class="ds-btn ds-soft" name="status" value="${o.status}">Сохранить заметку</button>
@@ -322,13 +329,13 @@ function detail(base,o,events,token,assign,snapshot,runs,data,row) {
           ${next && (next==='shipped' && unknownFee(o) ? html`<small>До отгрузки согласуйте стоимость доставки.</small>`
             : html`<button class="ds-btn" name="status" value="${next}">${actions[next]}</button>`)}
         </form>`}
-        <div class="ds-pair ds-footer">
+        ${!readOnly && html`<div class="ds-pair ds-footer">
           ${o.assignable && html`<a class="ds-repeat" href="${base}/new?repeat=${o.id}&subject=${o.subject}">Повторить как новый</a>`}
           ${!o.lock_id && cancellation(o,admin,request,fields,url)}
-        </div>
+        </div>`}
       </section>
     </div>
   </div>`;
 }
 
-module.exports={frame,queue,detail,search};
+module.exports={frame,queue,detail,search,amount,unknownFee};

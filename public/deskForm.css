@@ -7,8 +7,9 @@
 .df-lock.is-idle:not(.is-warning) > span { display:none }
 .df-idle { display:flex; flex:1 0 100%; gap:10px; align-items:center; justify-content:space-between; flex-wrap:wrap }
 .df-idle b { font-variant-numeric:tabular-nums }
-.df-idle button { font:inherit; font-weight:700 }
-@media (max-width:520px) { .df-idle button { width:100% } }
+.df-idle button,.df-resume { font:inherit; font-weight:700 }
+.df-resume:disabled { opacity:.65; cursor:progress }
+@media (max-width:520px) { .df-idle button,.df-resume { width:100% } }
 .df-lock a { color:inherit; text-decoration:underline; text-underline-offset:3px; padding:4px 0 }
 .df {
   display:grid; grid-template-columns:minmax(0,1fr) minmax(286px,32%);

@@ -19,6 +19,7 @@ const badge = (status, labels) => html`<span class="badge b-${status}">${labels[
 
 const PAW = (cls, color) => raw(`<svg class="${cls}" width="38" height="38" viewBox="0 0 32 32" fill="${color}" aria-hidden="true"><ellipse cx="16" cy="21" rx="8" ry="6.5"/><ellipse cx="6.5" cy="13" rx="3" ry="4" transform="rotate(-20 6.5 13)"/><ellipse cx="12.5" cy="7.5" rx="3" ry="4.2"/><ellipse cx="19.5" cy="7.5" rx="3" ry="4.2"/><ellipse cx="25.5" cy="13" rx="3" ry="4" transform="rotate(20 25.5 13)"/></svg>`);
 const ICON = {
+  plus: raw('<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>'),
   cart: raw('<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 4h2l2.4 11h11L21 7H6.2"/><circle cx="9" cy="20" r="1.5"/><circle cx="18" cy="20" r="1.5"/></svg>'),
   gift: raw('<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="8" width="18" height="13" rx="2"/><path d="M12 8v13M3 12h18M12 8c-2-4-6-4-6-1s6 1 6 1c2-4 6-4 6-1s-6 1-6 1"/></svg>'),
   play: raw('<svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg>'),
@@ -73,18 +74,20 @@ const navOn = (href, path) => path === href || (href === '/app/shop' && path.sta
   || (href === '/manager/orders' && /^\/manager\/orders\/\d+$/.test(path))
   || (href === '/manager' && /^\/manager\/[uc]\d+$/.test(path));
 
-const STAFF_TABS = [['/manager/orders','Заказы','list'],['/manager/orders/new','Создать','bag'],['/manager','Клиенты','paw'],['/app','Кабинет','home']];
-const WORK_TABS = [...STAFF_TABS.slice(0, 3), ['/app/profile', 'Профиль', 'home']];
-const staffTabs = (user, path) => user?.staff_login ? WORK_TABS : path.startsWith('/manager') ? STAFF_TABS : null;
+const STAFF_TABS = [['/manager/orders','Заказы','list'],['/manager/orders/new','Создать','plus'],['/manager','Клиенты','paw'],['/app/shop','Каталог','bag']];
+const staffTabs = (user, path) => user?.staff_login || path.startsWith('/manager') ? STAFF_TABS : null;
+const catalogTarget = (path,href) => href==='/app/shop' && /^\/manager\/orders\/(?:new|\d+\/edit)\/?$/.test(path)
+  ? html`target="_blank" rel="noopener" title="Открыть каталог в новой вкладке"` : '';
 function tabbar(user, path) {
   const moreOn = !user.staff_login && (MORE.some(([href]) => path === href) || path.startsWith('/admin'));
   return html`<nav class="tabbar" aria-label="Разделы">
-    ${(staffTabs(user,path)||TABS).map(([href, label, ic]) => html`<a href="${href}" class="${navOn(href, path) ? 'on' : ''}"${navOn(href, path) ? raw(' aria-current="page"') : ''}>
+    ${(staffTabs(user,path)||TABS).map(([href, label, ic]) => html`<a href="${href}" class="${navOn(href, path) ? 'on' : ''}"${navOn(href, path) ? raw(' aria-current="page"') : ''} ${catalogTarget(path,href)}>
       <span class="tb-ic">${ICON[ic]}${href === '/app/cart' ? html`<span class="cnt js-cart ${user.cart_count ? '' : 'hide'}">${user.cart_count || 0}</span>` : ''}${href === '/app/site' && user.new_inquiries ? html`<span class="cnt">${user.new_inquiries}</span>` : ''}</span>${label}</a>`)}
     <details class="tb-more">
       <summary class="${moreOn ? 'on' : ''}"><span class="tb-ic">${ICON.menu}</span>Ещё</summary>
       <div class="tb-sheet">
         <div class="tb-who"><span class="avatar">${initials(user.name)}</span><div><b>${user.name}</b><span class="muted" style="overflow-wrap:anywhere">${user.staff_login||user.phone}</span></div></div>
+        ${user.staff_login ? html`<a href="/app/profile">Профиль</a>` : staffTabs(user,path) && html`<a href="/app">Кабинет</a>`}
         ${!user.staff_login && MORE.map(([href, label]) => html`<a href="${href}" class="${path === href ? 'on' : ''}">${label}</a>`)}
         ${isStaff(user)?html`<a href="/manager/orders" class="admin-link">Заказы магазина</a><a href="/manager" class="admin-link">Мои клиенты</a>`:''}
         ${user.is_admin ? html`<a href="/admin" class="admin-link ${path.startsWith('/admin') ? 'on' : ''}">Админка</a>` : ''}
@@ -106,7 +109,8 @@ function layout({ title, user, flash, body, wide, path = '', bare, tg }) {
   <header class="app-top"><div class="wrap app-top-in">
     ${staffPage ? html`<a href="/manager/orders" class="brand"><b>${isLead(user)?'Главный менеджер':'Кабинет менеджера'}</b></a>` : brand}
     <nav class="app-nav">
-      ${(staffPage||NAV).map(([href, label]) => html`<a href="${href}" class="${navOn(href, path) ? 'on' : ''}">${label}${href === '/app/site' && user.new_inquiries ? html` <span class="cnt">${user.new_inquiries}</span>` : ''}</a>`)}
+      ${(staffPage||NAV).map(([href, label]) => html`<a href="${href}" class="${navOn(href, path) ? 'on' : ''}" ${catalogTarget(path,href)}>${label}${href === '/app/site' && user.new_inquiries ? html` <span class="cnt">${user.new_inquiries}</span>` : ''}</a>`)}
+      ${staffPage && !user.staff_login && html`<a href="/app">Кабинет</a>`}
       ${isStaff(user)&&!staffPage?html`<a href="/manager/orders" class="admin-link">Менеджер</a>`:''}
         ${user.is_admin ? html`<a href="/admin" class="admin-link ${path.startsWith('/admin') ? 'on' : ''}">Админка</a>` : ''}
     </nav>

@@ -72,6 +72,9 @@ function tilePrice(p) {
     ? html`<small>${rub(Math.round(p.price * 100000 / grams) / 100)}/кг</small>` : ''}</div>`;
 }
 
+const tileAction = (p,cart) => cart ? buy(p,cart.get(p.id)||0)
+  : html`<a href="${productUrl(p)}" aria-label="Подробнее о товаре ${title(p)} ${p.pack}">Подробнее →</a>`;
+
 function variantCard(p, cart, earn, mode, legacyGallery) {
   const vs = p.variants;
   return html`<article class="pcard has-vars">
@@ -84,7 +87,7 @@ function variantCard(p, cart, earn, mode, legacyGallery) {
         <template class="pack-photos">${!legacyGallery && v.id === p.id ? '' : photos(v,mode === 'native' ? 'native' : 'manual')}</template>
         <div class="pcard-meta">${v.sku ? html`<span>Арт. ${v.sku}</span>` : ''}</div>
         ${earnLine(v.price, earn)}
-        <div class="pcard-buy">${tilePrice(v)}${buy(v, cart.get(v.id) || 0)}</div></div>`)}
+        <div class="pcard-buy">${tilePrice(v)}${tileAction(v,cart)}</div></div>`)}
     </div>
   </article>`;
 }
@@ -97,7 +100,7 @@ function card(p, cart, earn, mode = 'near', legacyGallery = false) {
       <a href="${productUrl(p)}" class="pcard-name"><span class="tile-brand">${p.brand}</span> <span class="tile-name">${p.name}</span></a>
       <div class="pcard-meta">${p.pack ? html`<span class="pack">${p.pack}</span>` : ''}${p.sku ? html`<span>Арт. ${p.sku}</span>` : ''}</div>
       ${earnLine(p.price, earn)}
-      <div class="pcard-buy">${tilePrice(p)}${buy(p, cart.get(p.id) || 0)}</div>
+      <div class="pcard-buy">${tilePrice(p)}${tileAction(p,cart)}</div>
     </div>
   </article>`;
 }
@@ -192,7 +195,7 @@ function shopPage({ list, total = list.length, more = null, facets, f, cart, ear
   const filterCount = chips.filter(c => c[0] !== 'q').length;
   return html`
   <div class="shop-head">
-    <h1 class="h1">Магазин</h1>
+    <h1 class="h1">${cart?'Магазин':'Каталог'}</h1>
     ${searchForm(f.qs || f.q)}
   </div>
   <div class="shop">
@@ -253,7 +256,7 @@ const kg = (w) => `${String(Number(w)).replace('.', ',')} кг`;
 function productPage({ p, facets, related, cart, variants = [], earn }) {
   const imgs = (p.images && p.images.length ? p.images : [p.image]).filter(Boolean);
   const sets = imgs.map(photoSet);
-  const qty = cart.get(p.id) || 0;
+  const qty = cart?.get(p.id) || 0;
   const all = (p.features || []).filter(([n]) => !HIDDEN_FEATURES.includes(n));
   const sections = all.filter(sectionOf).map(f => [sectionOf(f), f[1]]);
   const feats = [...all.filter(f => !sectionOf(f)),
@@ -281,13 +284,13 @@ function productPage({ p, facets, related, cart, variants = [], earn }) {
       <div class="p-buy">
         <div class="p-price">${rub(p.price)}</div>
         ${storeStock(p)}
-        ${buy(p, qty, true)}
-        <a href="/app/cart" class="to-cart ${qty ? '' : 'hide'}">Перейти в корзину →</a>
+        ${cart && html`${buy(p, qty, true)}
+        <a href="/app/cart" class="to-cart ${qty ? '' : 'hide'}">Перейти в корзину →</a>`}
       </div>
-      <ul class="p-perks">
+      ${cart && html`<ul class="p-perks">
         <li>${ICON.gift}<span>${earn ? html`Вернём <b>${pts(orderPoints(p.price, earn.pct))} ${plural(orderPoints(p.price, earn.pct), 'балл', 'балла', 'баллов')}</b> — ${fmtPct(earn.pct)}% ${earn.first ? 'за первый заказ' : html`на вашем уровне «${earn.tier}»`}. <a href="/app/points">Как повысить</a>` : `Вернём ${RULES.firstOrderPercent}% баллами с первого заказа, дальше — по вашему уровню в клубе`}</span></li>
         <li>${ICON.cart}<span>Оплачивайте баллами часть заказа: 1 балл = 1 ₽, доля растёт с уровнем</span></li>
-      </ul>
+      </ul>`}
     </div>
   </div>
   <div class="p-details">

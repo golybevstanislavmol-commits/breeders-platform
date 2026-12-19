@@ -53,6 +53,8 @@ function register({app,pool,admin,wrap,flash,page,inTx,normPhone,checkoutConfig,
       if (!old.length && ap>1) { ap=1; old=await history(); }
       data.counts.all+=old[0]?.matches||0;
       if (data.view!=='all' || data.page!==1) old=[];
+      if (buyer) data.links=await require('./orderProducts').resolve(pool,
+        data.rows.map(o=>o.items[0]).filter(Boolean),old.slice(0,10).flatMap(o=>o.items));
       show(req,res,'Заказы магазина',queue(base,data,buyer,old,ap),{data,team:data.team});
     }));
     app.get(base+'/new',route(async(req,res)=>{

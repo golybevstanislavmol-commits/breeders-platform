@@ -5,6 +5,7 @@ const flow = require('./orderFlow');
 const warehouse = require('./warehouseLabel');
 const { describe } = require('./pickup');
 const pickupView = require('./pickupView');
+const products = require('./orderProducts');
 
 const fmt = new Intl.DateTimeFormat('ru-RU',{timeZone:'Europe/Moscow',day:'2-digit',month:'2-digit',year:'2-digit',hour:'2-digit',minute:'2-digit'});
 const stamp = date => fmt.format(date);
@@ -115,7 +116,7 @@ function queue(base,data,buyer,archive,archivePage) {
         </div>
         <div class="ds-badge">${state(o)}${lockLabel(o)}${nextStep(o,base==='/admin/desk',team)}</div>
         <div class="ds-price"><b>${amount(o)}</b><small>${o.items.reduce((s,i)=>s+i.qty,0)} шт.${unknownFee(o)?' · без доставки':''}</small></div>
-      </a>${buyer && html`<div class="ds-again"><span>${o.items[0]?.name}${o.items.length>1?' и ещё '+(o.items.length-1):''}</span>${repeatLink(base,o.id,subject)}</div>`}`;
+      </a>${buyer && html`<div class="ds-again"><span>${products.title(o.items[0],data.links?.get(o.items[0]))}${o.items.length>1?' и ещё '+(o.items.length-1):''}</span>${repeatLink(base,o.id,subject)}</div>`}`;
     })}
   </section>`:archive.length?'':html`<section class="ds-box ds-empty"><h2>Заказов в этой выборке нет</h2>
     ${buyer && (q||source||data.owner||view!=='all')
@@ -129,7 +130,7 @@ function queue(base,data,buyer,archive,archivePage) {
   ${(archive.length || archivePage>1) ? html`<section id="archive" class="ds-box ds-old"><h2>Прошлые заказы из 1С</h2>
     ${archive.slice(0,10).map(a=>html`<div class="ds-old-row">
       <div class="ds-pair"><b>№ ${a.num} · ${a.day}</b>${repeatLink(base,'a'+a.id,subject)}</div>
-      ${a.items.filter(l=>!l.cancelled && l.qty>0).map(l=>html`<small>${l.name||l.sku||'Товар'} × ${l.pack>0?l.pack:l.qty}</small>`)}
+      ${a.items.filter(l=>!l.cancelled && l.qty>0).map(l=>html`<small>${products.title(l,data.links?.get(l))} × ${l.pack>0?l.pack:l.qty}</small>`)}
     </div>`)}
     <nav class="ds-pages">
       ${archivePage>1 && html`<a href="${href('all')}&archivePage=${archivePage-1}#archive">← Новее</a>`}
@@ -296,7 +297,7 @@ function detail(base,o,events,token,assign,snapshot,runs,data,row) {
           <a href="#ds-history">История</a>
         </nav>
         <div id="ds-goods" class="ds-pane">
-          ${o.items.map(i=>html`<div class="ds-item"><div class="ds-pair"><div>${i.name}
+          ${o.items.map(i=>html`<div class="ds-item"><div class="ds-pair"><div>${products.title(i,snapshot?.get(i.product_id))}
             <small>${i.sku?'Арт. '+i.sku+' · ':''}${i.qty} × ${rub(i.price)}</small></div>
             <b>${rub(Math.round(i.price*100)*i.qty/100)}</b></div>
             ${availabilityLine(i,snapshot)}</div>`)}

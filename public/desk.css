@@ -210,3 +210,7 @@
 .ds-changes span { white-space:pre-wrap }
 .ds-changes span:last-child { color:#12664b }
 .ds-changes small { display:block }
+
+.desk a.ds-product { color:#176595; font-weight:650; overflow-wrap:anywhere; text-underline-offset:3px }
+.desk a.ds-product:hover,.desk a.ds-product:focus-visible { text-decoration:underline }
+.df-info a.ds-product::after { content:" ↗"; font-size:.88em }

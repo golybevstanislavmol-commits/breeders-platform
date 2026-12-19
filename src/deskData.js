@@ -157,7 +157,7 @@ async function orderAvailability(db, o) {
   const ids = o.items.map(i => i.product_id).filter(Number.isInteger);
   if (!ids.length) return new Map();
   const { rows } = await db.query(
-    'SELECT id,sku,stock,store_stock,stock_snapshot_at FROM products WHERE id=ANY($1::int[])', [ids]);
+    'SELECT id,sku,active,price,stock,store_stock,stock_snapshot_at FROM products WHERE id=ANY($1::int[])', [ids]);
   return new Map(rows.map(p => [p.id, p]));
 }
 

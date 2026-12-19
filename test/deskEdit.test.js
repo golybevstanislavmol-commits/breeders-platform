@@ -101,6 +101,7 @@ test('Правка существующего заказа в рабочем м�
     const before = await read(id);
     await db.query('UPDATE products SET price=499 WHERE id=$1',[original.id]);
     const detail = await owner.request(owner.url(id));
+    assert.ok(detail.text.includes('href="/app/product/'+original.id+'" target="_blank" rel="noopener"'));
     assert.ok(detail.text.includes(owner.url(id) + '/edit'));
     assert.match(detail.text,/Изменить заказ/);
     const body = await owner.form(id);

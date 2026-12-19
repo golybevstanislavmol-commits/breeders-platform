@@ -603,7 +603,15 @@
   function product(p) {
     const info = node('div', 'df-info');
     const name=p.brand && !p.name.toLowerCase().startsWith(p.brand.toLowerCase()) ? p.brand+' · '+p.name : p.name;
-    info.append(node('b', '', name), node('small', '',
+    const title = node(p.unavailable ? 'b' : 'a', '', name);
+    if (!p.unavailable) {
+      title.className = 'ds-product';
+      title.href = '/app/product/' + p.id;
+      title.target = '_blank';
+      title.rel = 'noopener';
+      title.title = 'Открыть товар в новой вкладке';
+    }
+    info.append(title, node('small', '',
       [p.pack, p.sku && 'Арт. ' + p.sku, money(+p.price)].filter(Boolean).join(' · ')));
     // В снимке 1С отсутствующие строки означают ноль. Без снимка остаток по складам неизвестен.
     if (p.unavailable) {

@@ -18,3 +18,12 @@ CREATE INDEX IF NOT EXISTS order_history ON order_events(order_id,id DESC);
 ALTER TABLE orders ADD COLUMN IF NOT EXISTS cancel_request_id bigint;
 -- Защита старых форм подтверждения от правки состава без смены статуса.
 ALTER TABLE orders ADD COLUMN IF NOT EXISTS edit_revision integer NOT NULL DEFAULT 0;
+
+-- Одна активная вкладка на заказ. В очереди виден только публичный lock_id.
+CREATE TABLE IF NOT EXISTS order_edit_locks (
+  order_id integer PRIMARY KEY REFERENCES orders(id) ON DELETE CASCADE,
+  editor_id integer NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  lock_id uuid NOT NULL,
+  lease uuid NOT NULL,
+  expires_at timestamptz NOT NULL
+);

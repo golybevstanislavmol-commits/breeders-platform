@@ -59,7 +59,14 @@ test('Правка существующего заказа в рабочем м�
     const token = hidden((await request(path + '/new')).text,'token');
     const url = id => path + '/' + id;
     const edit = (id, body) => request(url(id) + '/edit', body);
-    async function form(id) {
+    const lock = (id,op,fields) => request(url(id) + '/lock',{ token,op,...fields });
+    const unlock = (id,lock_id) => request(url(id) + '/unlock',{ token,lock_id });
+    async function locks(...ids) {
+      const res = await request(path + '/locks?ids=' + ids.join(','));
+      assert.equal(res.status,200);
+      return JSON.parse(res.text).items;
+    }
+    async function fields(id) {
       const { status,text } = await edit(id);
       assert.equal(status,200);
       assert.equal(hidden(text,'token'),token);
@@ -67,13 +74,22 @@ test('Правка существующего заказа в рабочем м�
         lines:JSON.stringify([original]), who:'me', name:buyer.name, phone:buyer.phone, contact:'call',
         method:'courier', ...addr, payment:'cash', expected_delivery:'250', comment:'Изменено в рабочем месте' };
     }
+    async function form(id) {
+      const body = await fields(id);
+      const res = await lock(id,'acquire',{ version:body.version });
+      assert.equal(res.status,200,res.text.slice(0,200));
+      const { lease,ttl } = JSON.parse(res.text);
+      assert.ok(lease);
+      assert.equal(ttl,120);
+      return { ...body,lease };
+    }
     async function save(id, body) {
       const res = await edit(id,body);
       assert.equal(res.status,200,res.text.slice(0,200));
       assert.equal(new URL(JSON.parse(res.text).url,base).pathname,url(id));
       return read(id);
     }
-    return { request, token, url, edit, form, save };
+    return { request, token, url, edit, fields, lock, locks, unlock, form, save };
   }
   const owner = await login(manager.staff_login), other = await login(colleague.phone);
   const head = await login(lead.phone), admin = await login(adminPhone,'/admin/desk');
@@ -162,6 +178,8 @@ test('Правка существующего заказа в рабочем м�
     }
     await assign(colleague);
     denied(await owner.edit(id,body));
+    denied(await owner.lock(id,'renew',{ lease:body.lease,version:body.version }));
+    assert.deepEqual(await owner.locks(id),[]);
     await assign(manager);
     assert.deepEqual(await read(id),before);
     assert.equal((await events(id)).rowCount,0);
@@ -202,12 +220,107 @@ test('Правка существующего заказа в рабочем м�
 
   await t.test('Два сотрудника не могут одновременно перезаписать один и тот же заказ', async () => {
     const id = await seed();
-    const first = await owner.form(id), second = await head.form(id);
-    const results = await Promise.all([owner.edit(id,{ ...first,comment:'Первый' }),head.edit(id,{ ...second,comment:'Второй' })]);
+    const first = await owner.fields(id), second = await head.fields(id);
+    const acquired = await Promise.all([owner.lock(id,'acquire',{ version:first.version }),
+      head.lock(id,'acquire',{ version:second.version })]);
+    assert.deepEqual(acquired.map(r => r.status).sort(),[200,409]);
+    const lease = JSON.parse(acquired.find(r => r.status===200).text).lease;
+    // Даже с ключом победителя второй сотрудник не должен получить право на запись.
+    const results = await Promise.all([owner.edit(id,{ ...first,lease,comment:'Первый' }),
+      head.edit(id,{ ...second,lease,comment:'Второй' })]);
     assert.deepEqual(results.map(r => r.status).sort(),[200,409]);
     const byOwner = results[0].status === 200;
+    assert.equal(byOwner,acquired[0].status===200);
     assert.equal((await read(id)).comment,byOwner ? 'Первый' : 'Второй');
     assert.deepEqual((await events(id)).rows.map(e => e.actor),[byOwner ? manager.id : lead.id]);
+    assert.equal((await head.locks(id))[0].lock_id,null);
+    assert.equal((await head.lock(id,'acquire',{ version:second.version })).status,409);
+  });
+
+  await t.test('Блокировка видна только сотрудникам с доступом и защищает заказ во всех формах', async () => {
+    const id = await seed(), before = await read(id);
+    const body = await owner.fields(id);
+    denied(await owner.edit(id,body));
+    denied(await other.lock(id,'acquire',{ version:body.version }));
+    denied(await owner.lock(id,'acquire',{ version:body.version,token:'' }));
+    assert.equal((await owner.locks(id))[0].lock_id,null);
+    const { lease,version } = await owner.form(id);
+    const [active] = await head.locks(id);
+    assert.ok(active.lock_id && active.lock_id!==lease);
+    assert.deepEqual(active,{ id,lock_name:'Менеджер',lock_id:active.lock_id });
+    assert.deepEqual(await other.locks(id),[]);
+    const page = await head.request(head.url(id));
+    assert.equal(page.status,200);
+    assert.match(page.text,/Редактирует/);
+    assert.ok(page.text.includes('Менеджер') && !page.text.includes(lease));
+    assert.ok(!page.text.includes(head.url(id)+'/edit') && !page.text.includes(head.url(id)+'/status'));
+    assert.equal(hidden(page.text,'lock_id'),active.lock_id);
+    assert.match((await head.request('/manager/orders?team=1&q='+id)).text,/Редактирует/);
+    assert.equal((await head.edit(id)).status,409);
+    assert.equal((await owner.lock(id,'acquire',{ version })).status,409);
+    denied(await owner.edit(id,body));
+    denied(await owner.edit(id,{ ...body,lease:active.lock_id }));
+    denied(await head.lock(id,'renew',{ lease,version }));
+    const status = { from:'new',status:'confirmed',edit_revision:before.edit_revision };
+    for (const user of [head,admin]) {
+      assert.equal((await user.request(user.url(id)+'/status',{ ...status,token:user.token })).status,409);
+    }
+    assert.equal((await admin.request('/admin/orders/'+id,{ ...status,token:admin.token })).status,409);
+    assert.deepEqual(await read(id),before);
+    assert.equal((await events(id)).rowCount,0);
+    assert.equal((await owner.lock(id,'release',{ lease })).status,200);
+    assert.equal((await head.request(head.url(id)+'/status',{ ...status,token:head.token })).status,303);
+  });
+
+  await t.test('Действующий ключ не отменяет проверку версии заказа', async () => {
+    const id = await seed(), body = await owner.form(id);
+    await db.query("UPDATE orders SET comment='Другая правка',edit_revision=edit_revision+1 WHERE id=$1",[id]);
+    assert.equal((await owner.edit(id,body)).status,409);
+    assert.equal((await read(id)).comment,'Другая правка');
+    assert.equal((await events(id)).rowCount,0);
+  });
+
+  await t.test('Продление даёт ещё две минуты, истёкший ключ не позволяет сохранить или продлить правку', async () => {
+    const id = await seed(), first = await owner.form(id);
+    const { lease,version } = first;
+    const setExpiry = seconds => db.query(
+      "UPDATE order_edit_locks SET expires_at=now()+$2*interval '1 second' WHERE order_id=$1",[id,seconds]);
+    await setExpiry(15);
+    assert.equal((await owner.lock(id,'renew',{ lease,version })).status,200);
+    const { remaining } = await one(
+      'SELECT extract(epoch FROM expires_at-now()) AS remaining FROM order_edit_locks WHERE order_id=$1',[id]);
+    assert.ok(remaining>110 && remaining<=120);
+    await setExpiry(-1);
+    assert.equal((await head.locks(id))[0].lock_id,null);
+    assert.equal((await owner.lock(id,'renew',{ lease,version })).status,409);
+    assert.equal((await owner.edit(id,first)).status,409);
+    const second = await head.form(id);
+    assert.equal((await owner.lock(id,'release',{ lease })).status,200);
+    await head.save(id,second);
+  });
+
+  await t.test('Снятие руководителем и администратором защищено от запоздалых запросов старой вкладки', async () => {
+    const id = await seed(), first = await owner.form(id);
+    const [active] = await head.locks(id);
+    denied(await owner.unlock(id,active.lock_id));
+    denied(await other.unlock(id,active.lock_id));
+    assert.equal((await head.unlock(id,active.lock_id)).status,303);
+    const second = await owner.form(id);
+    const [current] = await admin.locks(id);
+    assert.notEqual(current.lock_id,active.lock_id);
+    assert.notEqual(second.lease,first.lease);
+    assert.equal((await head.unlock(id,active.lock_id)).status,409);
+    assert.equal((await owner.lock(id,'renew',{ lease:first.lease,version:first.version })).status,409);
+    assert.equal((await owner.lock(id,'release',{ lease:first.lease })).status,200);
+    assert.equal((await owner.edit(id,first)).status,409);
+    assert.equal((await admin.locks(id))[0].lock_id,current.lock_id);
+    assert.equal((await admin.unlock(id,current.lock_id)).status,303);
+    assert.equal((await owner.edit(id,second)).status,409);
+    const audit=await events(id);
+    assert.equal(audit.rowCount,2);
+    assert.equal(audit.rows[0].actor,lead.id);
+    assert.match(audit.rows[1].note,/снята блокировка/);
+    await head.save(id,await head.form(id));
   });
 
   await t.test('Форма не раскрывает телефон клиента с запретом связи', async () => {

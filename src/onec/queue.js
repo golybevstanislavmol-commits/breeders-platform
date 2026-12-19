@@ -73,6 +73,9 @@ async function plan(pool,id,body){
 }
 async function confirm(db,job,actor){
  const {o,row}=await locked(db,job.id);
+ const locks=require('../orderEditLocks');
+ const editor=await locks.current(db,o.id);
+ if(editor)throw new Stop(locks.busy(editor));
  check(job.expires>Date.now()&&o.status==='confirmed'&&job.hash===fingerprint(o)&&
   (job.action==='create'?!row:row?.state==='synced'&&row.job.version===job.version),'Заказ изменён или истекло время проверки');
  await enqueue(db,o.id,actor,job);

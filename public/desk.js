@@ -58,6 +58,62 @@
     busy = true;
     form.setAttribute('aria-busy','true');
   }));
+  const labels = [...document.querySelectorAll('.ds-lock[data-editor]')];
+  if (labels.length) {
+    const ids = [...new Set(labels.map(el => el.dataset.editor))];
+    const url = document.querySelector('.desk[data-locks]').dataset.locks + '?ids=' + ids.join(',');
+    const panel = document.querySelector('.ds-lock-panel');
+    let request, timer;
+    function update(items) {
+      const byId = new Map(items.map(item => [String(item.id), item]));
+      for (const label of labels) {
+        const order = byId.get(label.dataset.editor);
+        const text = order?.lock_id ? 'Редактирует ' + order.lock_name : '';
+        if (label.textContent !== text) label.textContent = text;
+      }
+      if (!panel) return;
+      const current = byId.get(panel.querySelector('.ds-lock').dataset.editor);
+      const refresh = panel.querySelector('a');
+      if (current && refresh.hidden && (current.lock_id || '') === panel.dataset.lockId) return;
+      // После смены редактора карточка может устареть. Оставляем введённый текст на экране.
+      if (refresh.hidden) {
+        panel.hidden = refresh.hidden = false;
+        document.querySelectorAll('.ds-col [data-write], .ds-unlock').forEach(el => { el.hidden = true; });
+        document.querySelectorAll('.ds-col form').forEach(form => {
+          form.addEventListener('submit', event => event.preventDefault(), true);
+          for (const field of form.elements) field.disabled = true;
+        });
+      }
+      const message = !current ? 'Проверьте доступ к заказу.' : current.lock_id
+        ? 'Заказ доступен только для просмотра.' : 'Блокировка снята. Обновите заказ перед правкой.';
+      const note = panel.querySelector('span');
+      if (note.textContent !== message) note.textContent = message;
+    }
+    async function refreshLocks() {
+      if (document.hidden || busy) return;
+      const controller = new AbortController();
+      request = controller;
+      const { signal } = controller;
+      const timeout = setTimeout(() => controller.abort(), 10000);
+      try {
+        const res = await fetch(url, { signal, cache:'no-store', redirect:'error' });
+        if (!res.ok) return;
+        const { items } = await res.json();
+        if (!signal.aborted && Array.isArray(items)) update(items);
+      } catch {
+        // При потере связи сохраняем последние сведения. Сервер проверит блокировку при записи.
+      } finally { clearTimeout(timeout); }
+    }
+    function watch(immediate) {
+      clearInterval(timer);
+      request?.abort();
+      if (document.hidden) return;
+      if (immediate) refreshLocks();
+      timer = setInterval(refreshLocks, 15000);
+    }
+    watch(false);
+    document.addEventListener('visibilitychange', () => watch(true));
+  }
   window.addEventListener('pageshow', event => {
     if (event.persisted) location.reload();
   });

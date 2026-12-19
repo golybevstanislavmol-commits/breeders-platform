@@ -1,4 +1,5 @@
 const { randomUUID } = require('node:crypto');
+const locks = require('./orderEditLocks');
 const CO = require('./checkout');
 const { checkoutRevision, checkoutConfig } = require('./services/checkoutConfig');
 const { totalFor } = require('./money');
@@ -90,8 +91,9 @@ const orderSource = (user,ownOnly=false) => `FROM orders o JOIN users u ON u.id=
   LEFT JOIN latest l ON l.subject=${subjectSQL}
   LEFT JOIN users owner ON owner.id=l.manager
   LEFT JOIN ut_orders ut ON ut.order_id=o.id
+  ${locks.join}
   WHERE ($1::int IS NULL OR (${allowed(user,subjectSQL,'l.manager',ownOnly)} AND ${assignable}))`;
-const fields = `o.*,u.name,CASE WHEN u.desk_guest THEN '+'||u.phone ELSE u.phone END phone,
+const fields = `o.*,${locks.fields},u.name,CASE WHEN u.desk_guest THEN '+'||u.phone ELSE u.phone END phone,
   u.desk_guest,u.kennel,owner.name AS owner,l.manager AS owner_id,l.result='stop' AS stopped,${subjectSQL} subject,
   ${assignable} AS assignable,ut.state AS exchange,ut.job->>'number' AS remote_number`;
 const activeOrder = "o.status IN ('new','confirmed','shipped')";
@@ -140,6 +142,13 @@ async function order(db,user,id,lock=false) {
     AND o.id=$2 ${lock?'FOR UPDATE OF o':''}`,[scope(user),id]);
   check(o,'Заказ не найден',404);
   return o;
+}
+async function editLocks(db,user,ids) {
+  check(typeof ids==='string' && ids.length<=285,'Проверьте номера заказов.');
+  const keys=ids.split(',');
+  check(keys.length<=26 && keys.every(id=>/^[1-9]\d{0,9}$/.test(id) && +id<=2147483647),'Проверьте номера заказов.');
+  return (await db.query(`${latest} SELECT o.id,${locks.fields} ${orderSource(user)}
+    AND o.id=ANY($2::int[])`,[scope(user),keys])).rows;
 }
 // Сведения для разговора с клиентом. Старые заказы с заменённым артикулом не связываем с новой карточкой.
 async function orderAvailability(db, o) {
@@ -367,6 +376,8 @@ async function lockedOrder(db,req) {
 }
 async function update(db,req) {
   const o = await lockedOrder(db,req);
+  const editor = await locks.current(db,o.id);
+  if (editor) throw new DeskError(locks.busy(editor),409);
   const {from,status} = req.body, note=text(req.body.note,1000), actor=req.user.id;
   check(req.body.total == null,'Сумму заказа нельзя менять отдельно от товаров.');
   check(from===o.status,'Статус изменился. Откройте заказ заново.',409);
@@ -442,4 +453,4 @@ async function update(db,req) {
   return result.queued || (noteOnly?'Данные сохранены':'Статус заказа обновлён');
 }
 
-module.exports={DeskError,text,clients,client,products,list,order,orderAvailability,history,create,update,transitions,archive,customerHistory,repeatOrder,deliveryRuns,lockedOrder,cart};
+module.exports={DeskError,text,clients,client,products,list,order,editLocks,orderAvailability,history,create,update,transitions,archive,customerHistory,repeatOrder,deliveryRuns,lockedOrder,cart};

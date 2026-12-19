@@ -82,6 +82,11 @@ test('PostgreSQL · подтверждение, изменение, сверка
  const p={map,...await draft(db,oid,map,config,query),action:'create',id:oid,expires:Date.now()+50000};
  assert.equal(p.doc.СуммаДокумента,500);
  assert.equal(p.doc.Товары[0].СуммаНДС,90.16);
+ const locks=require('../src/orderEditLocks');
+ const editor=await locks.acquire(db,oid,uid);
+ await assert.rejects(tx(c=>confirm(c,p,uid)),/только просмотр/);
+ assert.equal((await db.query('SELECT FROM ut_orders WHERE order_id=$1',[oid])).rowCount,0);
+ await locks.release(db,oid,uid,editor.lease);
  await tx(c=>confirm(c,p,uid));
  await assert.rejects(tx(c=>confirm(c,p,uid)),/изменён/);
  const io=fake(),run=()=>tick(pool,tx,io);

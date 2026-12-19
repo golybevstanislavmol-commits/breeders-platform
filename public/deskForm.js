@@ -12,6 +12,7 @@
   const cart = new Map();
   const repeat = field('repeat_id');
   const edit = field('version');
+  let lock;
   const points = Number(edit?.dataset.points) || 0;
   const initialLines = JSON.parse((edit || repeat)?.dataset.lines || '[]');
   const savedProducts = new Map(edit ? initialLines.filter(l => l.p).map(({p,qty}) => [p.id, {...p,qty}]) : []);
@@ -48,6 +49,7 @@
   }
 
   function accessLost(status) {
+    lock?.end();
     const notice = node('section', 'df-box');
     const link = node('a', '', status === 401 ? 'Войти снова' : 'К доступным заказам');
     link.href = status === 401 ? '/login' : base;
@@ -65,9 +67,130 @@
     }
     const data = await response.json();
     if (data.error || !response.ok) throw Object.assign(Error(data.error || 'Запрос не выполнен.'), {
-      status: response.status, productChange: data.productChange,
+      status: response.status, productChange: data.productChange, lockLost: data.lockLost,
     });
     return data;
+  }
+
+  // Ключ действителен только в этой вкладке. В другую вкладку с тем же URL
+  // или в восстановленную страницу из кэша право на запись не переходит.
+  function editLock() {
+    const notice = document.getElementById('df-lock');
+    const path = form.getAttribute('action').slice(base.length).replace(/\/edit$/, '/lock');
+    const token = field('token').value;
+    const expired = 'Время редактирования истекло. Проверьте актуальную версию заказа.';
+    let lease, expires, timer, pending = false, saving = false, leaving = false, closed = false;
+
+    function status(message, warning = false) {
+      const label = notice.querySelector('span');
+      if (label.textContent !== message) label.textContent = message;
+      notice.classList.toggle('is-warning', warning);
+      notice.querySelector('a').hidden = !warning;
+    }
+    function release(key) {
+      const body = new URLSearchParams({ token, op: 'release', lease: key });
+      if (!navigator.sendBeacon?.(base + path, body)) {
+        fetch(base + path, { method: 'POST', body, keepalive: true }).catch(() => {});
+      }
+    }
+    function end(message) {
+      if (closed) return;
+      closed = true;
+      clearTimeout(timer);
+      form.inert = true;
+      submit.disabled = true;
+      if (message) status(message, true);
+      else notice.remove();
+      if (lease) release(lease);
+    }
+
+    // При явном выходе сначала снимаем блокировку, иначе карточка успеет
+    // загрузиться со старой отметкой. Для закрытия вкладки остаётся pagehide.
+    const back = form.querySelector('.df-cancel');
+    document.addEventListener('click', async event => {
+      const link = event.target.closest('.df-cancel, .ds-nav a, #df-lock a');
+      if (!link || link.href !== back.href || link.target || event.defaultPrevented ||
+          event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey || closed) return;
+      event.preventDefault();
+      if (leaving || saving) return;
+      leaving = true;
+      form.inert = true;
+      clearTimeout(timer);
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), 1500);
+      try {
+        if (lease) {
+          const body = new URLSearchParams({ token, op: 'release', lease });
+          const result = await fetch(base + path, { method: 'POST', body, signal: controller.signal });
+          if (result.ok) lease = null;
+        }
+      } catch {
+        // Если не дождались ответа, при уходе повторим отправку через sendBeacon.
+      } finally {
+        clearTimeout(timeout);
+        location.assign(link.href);
+      }
+    });
+
+    async function refresh() {
+      if (closed || pending || saving || leaving) return;
+      clearTimeout(timer);
+      const start = Date.now();
+      if (lease && start >= expires) return end(expired);
+      pending = true;
+      const body = new URLSearchParams({ token, version: edit.value, op: lease ? 'renew' : 'acquire' });
+      if (lease) body.set('lease', lease);
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), lease ? Math.min(10000, expires - start) : 10000);
+      try {
+        const data = await request(path, { method: 'POST', body, signal: controller.signal });
+        if (closed || leaving) {
+          if (data.lease) release(data.lease);
+          return;
+        }
+        if (saving) return;
+        expires = start + data.ttl * 1000;
+        if (!lease) {
+          lease = data.lease;
+          if (!lease) return end('Не удалось открыть заказ для редактирования.');
+          form.inert = false;
+          totals();
+        }
+        status('Вы редактируете заказ. Коллегам доступен только просмотр.');
+        timer = setTimeout(refresh, 30000);
+      } catch (err) {
+        if (closed || saving || leaving) return;
+        if (err.status >= 400 && err.status < 500) return end(err.message);
+        if (lease && Date.now() >= expires) return end(expired);
+        status(lease ? 'Не удалось продлить время редактирования. Восстанавливаем связь…'
+          : 'Не удалось связаться с сервером. Повторяем попытку…', true);
+        timer = setTimeout(refresh, lease ? Math.min(5000, expires - Date.now()) : 5000);
+      } finally {
+        clearTimeout(timeout);
+        pending = false;
+      }
+    }
+    window.addEventListener('pagehide', () => end('Редактирование завершено. Откройте заказ заново.'));
+    window.addEventListener('online', refresh);
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) refresh(); });
+    refresh();
+    return {
+      end,
+      saved() { lease = null; },
+      startSave(body) {
+        if (closed || saving || leaving || !lease) return false;
+        if (Date.now() >= expires) return end(expired);
+        saving = true;
+        clearTimeout(timer);
+        body.set('lease', lease);
+        return true;
+      },
+      resume() {
+        saving = false;
+        refresh();
+        return !closed;
+      },
+    };
   }
   const searchError = e => e instanceof TypeError ? 'Проверьте соединение и повторите поиск.' : e.message;
   async function loadProducts(q, filter, signal, render, refine) {
@@ -562,7 +685,7 @@
     if (!cart.size) return error('Добавьте хотя бы один товар.', el('product'));
     error('');
     const body = retryBody || payload();
-    if (!body) return;
+    if (!body || (lock && !lock.startSave(body))) return;
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), 30000);
     submit.disabled = true;
@@ -572,9 +695,12 @@
       const path = edit ? form.getAttribute('action').slice(base.length) + location.search : '/new';
       const { url } = await request(path, { method: 'POST', body, signal: controller.signal });
       if (!url || new URL(url, location.href).origin !== location.origin) throw Error('Не удалось открыть заказ. Проверьте список заказов.');
+      lock?.saved();
       location.replace(url);
     } catch (err) {
       if (!form.isConnected) return;
+      if (lock && err.lockLost) return lock.end(err.message);
+      if (lock && !lock.resume()) return;
       form.inert = false;
       // При потере ответа заказ мог сохраниться. Повторяем только исходное тело с тем же ключом.
       retryBody = err.status === 400 || err.status === 409 ? null : body;
@@ -595,4 +721,5 @@
   }
   selectClient(JSON.parse(client));
   renderCart();
+  if (edit) lock = editLock();
 })();

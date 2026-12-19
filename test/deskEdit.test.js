@@ -181,6 +181,7 @@ test('Правка существующего заказа в рабочем м�
     await assign(colleague);
     denied(await owner.edit(id,body));
     denied(await owner.lock(id,'renew',{ lease:body.lease,version:body.version }));
+    denied(await owner.lock(id,'resume',{ lease:body.lease,version:body.version,revision:body.revision }));
     assert.deepEqual(await owner.locks(id),[]);
     await assign(manager);
     assert.deepEqual(await read(id),before);
@@ -329,6 +330,61 @@ test('Правка существующего заказа в рабочем м�
     assert.ok((await left()).idle<5);
     assert.equal((await owner.edit(id,first)).status,409);
     await head.save(id,next);
+  });
+
+  await t.test('Черновик можно продолжить после таймаута, если заказ не изменён', async () => {
+    const id=await seed(), first=await owner.form(id);
+    const {lease,version,revision}=first;
+    await db.query("UPDATE order_edit_locks SET expires_at=now()-interval '1 second' WHERE order_id=$1",[id]);
+    const expired=await owner.edit(id,first);
+    assert.equal(expired.status,409);
+    assert.equal(JSON.parse(expired.text).canResume,true);
+    const wrong=await owner.lock(id,'resume',{lease,version,revision:'old'});
+    assert.equal(wrong.status,409);
+    assert.equal(JSON.parse(wrong.text).canResume,false);
+    const second=await head.form(id);
+    const busy=await owner.lock(id,'resume',{lease,version,revision});
+    assert.equal(busy.status,409);
+    assert.equal(JSON.parse(busy.text).canResume,true);
+    assert.match(JSON.parse(busy.text).error,/Главный менеджер/);
+    await head.lock(id,'release',{lease:second.lease});
+    const attempts=await Promise.all([1,2].map(()=>owner.lock(id,'resume',{lease,version,revision})));
+    assert.deepEqual(attempts.map(r=>r.status).sort(),[200,409]);
+    const fresh=JSON.parse(attempts.find(r=>r.status===200).text);
+    assert.ok(fresh.lease && fresh.lease!==lease);
+    assert.equal(fresh.warnAfter,300);
+    assert.equal(fresh.idleLimit,420);
+    assert.equal((await read(id)).edit_revision,0);
+    assert.equal((await events(id)).rowCount,0);
+    assert.equal((await owner.edit(id,first)).status,409);
+    await owner.lock(id,'release',{lease});
+    const saved=await owner.save(id,{...first,lease:fresh.lease,comment:'Продолженная правка'});
+    assert.equal(saved.comment,'Продолженная правка');
+    assert.equal(saved.edit_revision,1);
+  });
+
+  await t.test('Сохранённые изменения коллеги закрывают продолжение старого черновика', async () => {
+    const id=await seed(), first=await owner.form(id);
+    const {lease,version,revision}=first;
+    await owner.lock(id,'release',{lease});
+    const saved=await head.save(id,{...await head.form(id),comment:'Правка коллеги'});
+    const stale=await owner.lock(id,'resume',{lease,version,revision});
+    assert.equal(stale.status,409);
+    assert.equal(JSON.parse(stale.text).canResume,false);
+    assert.equal((await owner.locks(id))[0].lock_id,null);
+    assert.deepEqual(await read(id),saved);
+  });
+
+  await t.test('Запоздалый выход из формы не снимает новую блокировку после продолжения', async () => {
+    const id=await seed(), first=await owner.form(id);
+    const {lease,version,revision}=first;
+    const fresh=await owner.lock(id,'resume',{lease,version,revision});
+    assert.equal(fresh.status,200);
+    const renewed=JSON.parse(fresh.text).lease;
+    assert.notEqual(renewed,lease);
+    await owner.lock(id,'release',{lease});
+    assert.equal((await owner.lock(id,'renew',{lease:renewed,version})).status,200);
+    await owner.save(id,{...first,lease:renewed});
   });
 
   await t.test('Снятие руководителем и администратором защищено от запоздалых запросов старой вкладки', async () => {

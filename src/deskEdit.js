@@ -103,11 +103,13 @@ function changes(o,items,total,d,comment) {
   return log;
 }
 
-function lost(message='Блокировка снята или истекла. Откройте заказ заново и сверьте изменения.') {
+function lost(message,canResume=false) {
   const error=new D.DeskError(message,409);
   error.lockLost=true;
+  error.canResume=canResume;
   throw error;
 }
+const leaseLost=()=>lost('Блокировка снята или истекла. Ваши правки остались в этой вкладке.',true);
 function checkVersion(o,b) {
   const reason=editBlock(o);
   if (reason) lost(reason);
@@ -122,17 +124,24 @@ async function lock(db,req) {
     await locks.release(db,o.id,actor,b.lease);
     return {ok:true};
   }
-  check(['acquire','renew'].includes(b.op),'Неизвестное действие.',400);
+  check(['acquire','renew','resume'].includes(b.op),'Неизвестное действие.',400);
   checkVersion(o,b);
   if (b.op==='renew') {
     const renewed=await locks.renew(db,o.id,actor,b.lease,b.activityAgeMs);
-    if (!renewed) lost();
+    if (!renewed) leaseLost();
     return renewed;
+  }
+  if (b.op==='resume') {
+    const cfg=await checkoutConfig(db);
+    if (b.revision!==checkoutRevision(cfg,'desk')) lost('Условия оформления изменились. Сверьте заказ и откройте новую форму.');
+    // Уведомление об уходе могло потеряться. Заменяем только ключ этой
+    // вкладки. Другая вкладка даже того же сотрудника сохраняет свой ключ.
+    await locks.release(db,o.id,actor,b.lease);
   }
   const result=await locks.acquire(db,o.id,actor);
   if (!result) {
     const editor=await locks.current(db,o.id);
-    lost(editor ? locks.busy(editor) : 'Обновите заказ и повторите попытку.');
+    lost(editor ? locks.busy(editor) : 'Заказ освобождается. Повторите попытку.',true);
   }
   return result;
 }
@@ -150,7 +159,7 @@ async function save(db,req) {
   const o=await D.lockedOrder(db,req);
   checkVersion(o,b);
   check(b.subject===o.subject,'Проверьте клиента заказа.');
-  if (!await locks.release(db,o.id,req.user.id,b.lease)) lost();
+  if (!await locks.release(db,o.id,req.user.id,b.lease)) leaseLost();
   check(['total','points_used','user_id','status','created_by','payment_review','manager_note','delivery_price'].every(k=>b[k]==null),
     'Проверьте поля заказа.',400);
   const cfg=await checkoutConfig(db);

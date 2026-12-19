@@ -33,7 +33,7 @@ function register({app,pool,admin,wrap,flash,page,inTx,normPhone,checkoutConfig,
         catch(e) {
           if (!(e instanceof D.DeskError)) throw e;
           res.status(e.status);
-          if (json) return res.json({error:e.message,productChange:e.productChange,lockLost:e.lockLost});
+          if (json) return res.json({error:e.message,productChange:e.productChange,lockLost:e.lockLost,canResume:e.canResume});
           const path=req.params.id && e.status===409?base+'/'+req.params.id+context(req):base;
           page(req,res,'Проверьте заказ',html`<section class="panel"><h2>${e.message}</h2><a href="${path}">${path===base?'Вернуться к заказам':'Открыть карточку заказа'}</a></section>`);
         }

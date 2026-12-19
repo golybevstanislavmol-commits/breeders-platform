@@ -67,7 +67,7 @@
     }
     const data = await response.json();
     if (data.error || !response.ok) throw Object.assign(Error(data.error || 'Запрос не выполнен.'), {
-      status: response.status, productChange: data.productChange, lockLost: data.lockLost,
+      status: response.status, productChange: data.productChange, lockLost: data.lockLost, canResume: data.canResume,
     });
     return data;
   }
@@ -78,7 +78,10 @@
     const notice = document.getElementById('df-lock');
     const path = form.getAttribute('action').slice(base.length).replace(/\/edit$/, '/lock');
     const token = field('token').value;
-    const expired = 'Время редактирования истекло. Проверьте актуальную версию заказа.';
+    const expired = 'Время редактирования истекло. Ваши правки остались в этой вкладке.';
+    const restart = notice.querySelector('.df-resume');
+    const compare = notice.querySelector('a');
+    let previousLease, previousFocus;
     let lease, expires, timer, pending = false, saving = false, leaving = false, closed = false;
     const idle = notice.querySelector('.df-idle');
     const countdown = idle.querySelector('[role=timer]');
@@ -95,7 +98,7 @@
       clearTimeout(idleTimer);
       const elapsed = Date.now() - lastAction;
       const remaining = idleLimit - elapsed;
-      if (remaining <= 0) return end('Блокировка снята из-за бездействия. Изменения не сохранены. Откройте заказ заново.');
+      if (remaining <= 0) return end('Блокировка снята из-за бездействия. Ваши правки остались в этой вкладке.', true);
       if (elapsed < warnAfter) {
         idleTimer = setTimeout(checkIdle, warnAfter - elapsed);
         return;
@@ -110,7 +113,7 @@
       if (!lease || closed || saving || leaving || document.hidden || !event.isTrusted) return;
       const now = Date.now();
       if (now - lastAction >= idleLimit) return checkIdle();
-      if (now >= expires) return end(expired);
+      if (now >= expires) return end(expired, true);
       const resume = !idle.hidden || now - lastAction >= warnAfter;
       lastAction = now;
       if (resume) {
@@ -131,7 +134,7 @@
       const label = notice.querySelector('span');
       if (label.textContent !== message) label.textContent = message;
       notice.classList.toggle('is-warning', warning);
-      notice.querySelector('a').hidden = !warning;
+      compare.hidden = !warning;
     }
     function release(key) {
       const body = new URLSearchParams({ token, op: 'release', lease: key });
@@ -139,17 +142,40 @@
         fetch(base + path, { method: 'POST', body, keepalive: true }).catch(() => {});
       }
     }
-    function end(message) {
-      if (closed) return;
+    function end(message, canResume = false) {
+      if (closed && message) return;
       closed = true;
+      saving = false;
+      renewAgain = false;
       clearTimeout(timer);
       hideIdle();
+      if (form.contains(document.activeElement)) previousFocus = document.activeElement;
       form.inert = true;
       submit.disabled = true;
-      if (message) status(message, true);
-      else notice.remove();
-      if (lease) release(lease);
+      submit.textContent = submitText;
+      restart.hidden = !canResume;
+      restart.disabled = pending;
+      if (message) {
+        status(message, true);
+        compare.target = '_blank';
+        compare.rel = 'noopener';
+        compare.textContent = 'Сверить в новой вкладке';
+      } else notice.remove();
+      if (lease) {
+        previousLease = lease;
+        lease = null;
+        release(previousLease);
+      }
     }
+    // Возвращаем доступ к тому же черновику только после явного нажатия.
+    // Само появление связи или возврат на вкладку не занимают заказ снова.
+    restart.addEventListener('click', () => {
+      if (!closed || pending || leaving || restart.hidden) return;
+      closed = false;
+      restart.disabled = true;
+      status('Проверяем, свободен ли заказ и сохранилась ли его версия…', true);
+      refresh('resume');
+    });
 
     // При явном выходе сначала снимаем блокировку, иначе карточка успеет
     // загрузиться со старой отметкой. Для закрытия вкладки остаётся pagehide.
@@ -180,14 +206,20 @@
       }
     });
 
-    async function refresh() {
+    async function refresh(mode) {
       if (closed || pending || saving || leaving) return;
+      const restarting = mode === 'resume';
       clearTimeout(timer);
       const start = Date.now();
       if (lease && start - lastAction >= idleLimit) return checkIdle();
-      if (lease && start >= expires) return end(expired);
+      if (lease && start >= expires) return end(expired, true);
       pending = true;
-      const body = new URLSearchParams({ token, version: edit.value, op: lease ? 'renew' : 'acquire' });
+      const op = restarting ? 'resume' : lease ? 'renew' : 'acquire';
+      const body = new URLSearchParams({ token, version: edit.value, op });
+      if (restarting) {
+        body.set('revision', field('revision').value);
+        if (previousLease) body.set('lease', previousLease);
+      }
       if (lease) body.set('lease', lease);
       const action = lastAction;
       if (lease && action > reportedAction) body.set('activityAgeMs', Math.max(0, start - action));
@@ -204,26 +236,40 @@
         if (!lease) {
           lease = data.lease;
           if (!lease) return end('Не удалось открыть заказ для редактирования.');
-          if (Date.now() >= expires) return end(expired);
+          if (Date.now() >= expires) return end(expired, true);
           warnAfter = (data.warnAfter ?? 300) * 1000;
           idleLimit = (data.idleLimit ?? 420) * 1000;
           lastAction = reportedAction = start;
           checkIdle();
+          if (restarting) {
+            previousLease = null;
+            restart.hidden = true;
+            compare.removeAttribute('target');
+            compare.textContent = 'Вернуться к заказу';
+            retryBody = null;
+            form.querySelector('.df-main').inert = false;
+            submit.textContent = submitText;
+            show('verify', false);
+            error('');
+          }
           form.inert = false;
           totals();
         } else reportedAction = action;
         status('Вы редактируете заказ. Коллегам доступен только просмотр.');
+        if (restarting && previousFocus?.isConnected) previousFocus.focus({ preventScroll: true });
         timer = setTimeout(refresh, 30000);
       } catch (err) {
         if (closed || saving || leaving) return;
-        if (err.status >= 400 && err.status < 500) return end(err.message);
-        if (lease && Date.now() >= expires) return end(expired);
+        if (err.status >= 400 && err.status < 500) return end(err.message, err.canResume);
+        if (restarting) return end('Не удалось проверить заказ. Проверьте связь и повторите попытку.', true);
+        if (lease && Date.now() >= expires) return end(expired, true);
         status(lease ? 'Не удалось продлить время редактирования. Восстанавливаем связь…'
           : 'Не удалось связаться с сервером. Повторяем попытку…', true);
         timer = setTimeout(refresh, lease ? Math.min(5000, expires - Date.now()) : 5000);
       } finally {
         clearTimeout(timeout);
         pending = false;
+        restart.disabled = false;
         if (renewAgain) {
           renewAgain = false;
           refresh();
@@ -244,7 +290,7 @@
       startSave(body) {
         if (closed || saving || leaving || !lease) return false;
         if (Date.now() - lastAction >= idleLimit) return checkIdle();
-        if (Date.now() >= expires) return end(expired);
+        if (Date.now() >= expires) return end(expired, true);
         saving = true;
         hideIdle();
         clearTimeout(timer);
@@ -766,7 +812,7 @@
       location.replace(url);
     } catch (err) {
       if (!form.isConnected) return;
-      if (lock && err.lockLost) return lock.end(err.message);
+      if (lock && err.lockLost) return lock.end(err.message, err.canResume);
       if (lock && !lock.resume()) return;
       form.inert = false;
       // При потере ответа заказ мог сохраниться. Повторяем только исходное тело с тем же ключом.

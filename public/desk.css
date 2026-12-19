@@ -202,3 +202,11 @@
  .ds-tabs{font-size:13px;gap:0 12px}
  .ds-col .ds-item{flex-wrap:wrap;gap:6px}
 }
+
+.desk .ds-my-draft { color:#176595; font-weight:700 }
+.ds-changes summary { cursor:pointer; color:var(--deep); font-weight:700; padding:8px 0 }
+.ds-changes>div { padding:10px 0; border-top:1px solid var(--line); display:grid; gap:6px 12px; grid-template-columns:repeat(auto-fit,minmax(min(130px,100%),1fr)); overflow-wrap:anywhere }
+.ds-changes b { grid-column:1/-1 }
+.ds-changes span { white-space:pre-wrap }
+.ds-changes span:last-child { color:#12664b }
+.ds-changes small { display:block }

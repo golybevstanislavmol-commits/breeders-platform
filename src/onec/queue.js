@@ -2,6 +2,7 @@ const {exchange,Stop,check,fingerprint,draft}=require('./exchange');
 const clients=require('./newClient');
 const {award}=require('../points');
 const {randomUUID}=require('node:crypto');
+const audit=require('../orderAudit');
 
 async function enqueue(db,id,actor,job){
  await db.query(`INSERT INTO ut_orders(order_id,state,actor,job) VALUES ($1,'queued',$2,$3)
@@ -88,15 +89,18 @@ async function cancel(db,o,actor){
  return true;
 }
 async function finish(db,id,job,result){
- const {o}=await locked(db,id);
+ const {o,row}=await locked(db,id);
  check(job.hash===fingerprint(o),'Состав заказа изменён на сайте');
  if(result.closed&&o.status==='confirmed'){
   await db.query("UPDATE orders SET status='cancelled',updated_at=now() WHERE id=$1",[id]);
+  await audit.record(db,o,job.action==='cancel'?row.actor:null,{status:'cancelled',source:'onec',note:'Отмена подтверждена в 1С'});
   if(o.points_used)await award(db,{userId:o.user_id,amount:o.points_used,reason:'refund',refType:'order',refId:id,comment:'Отмена заказа №'+id});
  }else if(result.closed&&o.status!=='cancelled')throw new Stop('Отмена после отгрузки требует проверки');
  else if(job.action==='edit'&&job.revision){
   const {items,total}=job.revision;
   await db.query('UPDATE orders SET items=$2,total=$3,updated_at=now() WHERE id=$1',[id,JSON.stringify(items),total]);
+  await audit.record(db,o,row.actor,{source:'onec',note:'Изменение состава подтверждено в 1С',
+    changes:audit.diff(o,{...o,items,total})});
   Object.assign(o,job.revision);
  }
  const saved={...job,...result,prior:null,revision:null,action:'poll',hash:fingerprint(o)};

@@ -85,6 +85,16 @@
     let lease, expires, timer, pending = false, saving = false, leaving = false, closed = false;
     const idle = notice.querySelector('.df-idle');
     const countdown = idle.querySelector('[role=timer]');
+    const draft = window.deskDraft({form, el, field, cart, calculator, addressFields, renderCart, show, request, path, end});
+    let firstOpen = true, attempts = 0;
+    // Ушедшая страница оставляет в этой вкладке только одноразовый ключ
+    // завершения. До pagehide даже дубликат вкладки не может его получить.
+    const releaseKey = 'desk:closed:' + base + path;
+    let departed;
+    try {
+      departed = sessionStorage.getItem(releaseKey);
+      sessionStorage.removeItem(releaseKey);
+    } catch { /* Хранилище отключено. Остаются beacon и срок блокировки. */ }
     let lastAction, reportedAction, warnAfter, idleLimit, idleTimer, renewAgain = false;
 
     function hideIdle() {
@@ -137,7 +147,7 @@
       compare.hidden = !warning;
     }
     function release(key) {
-      const body = new URLSearchParams({ token, op: 'release', lease: key });
+      const body = draft.release(key);
       if (!navigator.sendBeacon?.(base + path, body)) {
         fetch(base + path, { method: 'POST', body, keepalive: true }).catch(() => {});
       }
@@ -166,6 +176,7 @@
         lease = null;
         release(previousLease);
       }
+      draft.close();
     }
     // Возвращаем доступ к тому же черновику только после явного нажатия.
     // Само появление связи или возврат на вкладку не занимают заказ снова.
@@ -174,7 +185,29 @@
       closed = false;
       restart.disabled = true;
       status('Проверяем, свободен ли заказ и сохранилась ли его версия…', true);
-      refresh('resume');
+      refresh(firstOpen ? 'retry' : 'resume');
+    });
+
+    draft.remove.addEventListener('click', async () => {
+      if (!lease || saving || closed || leaving || retryBody ||
+          !confirm('Удалить ваш черновик и открыть сохранённый заказ? Введённые правки будут потеряны.')) return;
+      saving = form.inert = true;
+      clearTimeout(timer);
+      hideIdle();
+      const body = new URLSearchParams({token,op:'discard',lease,version:edit.value});
+      try {
+        await request(path,{method:'POST',body,signal:AbortSignal.timeout(10000)});
+        draft.close();
+        lease = null;
+        location.reload();
+      } catch (err) {
+        if (closed) return;
+        if (err.lockLost) return end(err.message,err.canResume);
+        saving = form.inert = false;
+        error('Не удалось подтвердить удаление. Проверьте соединение и повторите попытку.');
+        checkIdle();
+        refresh();
+      }
     });
 
     // При явном выходе сначала снимаем блокировку, иначе карточка успеет
@@ -192,18 +225,27 @@
       hideIdle();
       const controller = new AbortController();
       const timeout = setTimeout(() => controller.abort(), 1500);
+      let dirty = false;
       try {
         if (lease) {
-          const body = new URLSearchParams({ token, op: 'release', lease });
+          const body = draft.release(lease);
+          dirty = body.has('draft');
+          // После финального снимка фоновый таймер не должен выслать ещё один.
+          draft.close();
           const result = await fetch(base + path, { method: 'POST', body, signal: controller.signal });
           if (result.ok) lease = null;
+          else if (dirty) throw Error();
         }
       } catch {
-        // Если не дождались ответа, при уходе повторим отправку через sendBeacon.
+        if (dirty) {
+          leaving = form.inert = false;
+          end('Не удалось подтвердить сохранение черновика. Проверьте соединение и продолжите редактирование.',true);
+          return;
+        }
       } finally {
         clearTimeout(timeout);
-        location.assign(link.href);
       }
+      location.assign(link.href);
     });
 
     async function refresh(mode) {
@@ -215,9 +257,10 @@
       if (lease && start >= expires) return end(expired, true);
       pending = true;
       const op = restarting ? 'resume' : lease ? 'renew' : 'acquire';
-      const body = new URLSearchParams({ token, version: edit.value, op });
+      const body = new URLSearchParams({ token, version: edit.value, op, revision: field('revision').value });
+      if (firstOpen && attempts && departed) body.set('departed',departed);
       if (restarting) {
-        body.set('revision', field('revision').value);
+        draft.resume(body);
         if (previousLease) body.set('lease', previousLease);
       }
       if (lease) body.set('lease', lease);
@@ -241,13 +284,15 @@
           idleLimit = (data.idleLimit ?? 420) * 1000;
           lastAction = reportedAction = start;
           checkIdle();
+          draft.open(data,restarting);
+          firstOpen = false;
+          restart.hidden = true;
+          compare.removeAttribute('target');
+          compare.textContent = 'Вернуться к заказу';
           if (restarting) {
             previousLease = null;
-            restart.hidden = true;
-            compare.removeAttribute('target');
-            compare.textContent = 'Вернуться к заказу';
             retryBody = null;
-            form.querySelector('.df-main').inert = false;
+            form.querySelector('.df-main').inert = draft.blocked;
             submit.textContent = submitText;
             show('verify', false);
             error('');
@@ -260,6 +305,11 @@
         timer = setTimeout(refresh, 30000);
       } catch (err) {
         if (closed || saving || leaving) return;
+        // На перезагрузке даём предыдущей вкладке завершить отправку pagehide.
+        if (firstOpen && !lease && err.canResume && attempts++ < 3) {
+          timer = setTimeout(refresh, 300 * attempts);
+          return;
+        }
         if (err.status >= 400 && err.status < 500) return end(err.message, err.canResume);
         if (restarting) return end('Не удалось проверить заказ. Проверьте связь и повторите попытку.', true);
         if (lease && Date.now() >= expires) return end(expired, true);
@@ -276,19 +326,26 @@
         }
       }
     }
-    window.addEventListener('pagehide', () => end('Редактирование завершено. Откройте заказ заново.'));
+    window.addEventListener('pagehide', () => {
+      if (lease) {
+        try { sessionStorage.setItem(releaseKey,lease); } catch { /* Необязательно */ }
+      }
+      end('Редактирование завершено. Откройте заказ заново.');
+    });
     window.addEventListener('online', refresh);
     document.addEventListener('visibilitychange', () => {
-      if (document.hidden) return;
+      if (document.hidden) return draft.flushLast();
       checkIdle();
       refresh();
     });
     refresh();
     return {
       end,
-      saved() { lease = null; },
+      changed: draft.changed,
+      get blocked() { return draft.blocked; },
+      saved() { draft.close(); lease = null; },
       startSave(body) {
-        if (closed || saving || leaving || !lease) return false;
+        if (closed || saving || leaving || !lease || draft.blocked) return false;
         if (Date.now() - lastAction >= idleLimit) return checkIdle();
         if (Date.now() >= expires) return end(expired, true);
         saving = true;
@@ -738,7 +795,8 @@
     const calc = calculator && calculator.sync(routed, blocked ? 0 : goods);
     const fee = keep ? (edit.dataset.fee === '' ? null : +edit.dataset.fee)
       : routed ? calc?.price ?? null : pickup || (free !== '' && goods >= +free) ? 0 : delivery === '' ? null : +delivery;
-    submit.disabled = form.inert || (!retryBody && (blocked || priceChanged || pointsConflict || (routed && !calc?.ready)));
+    submit.disabled = form.inert || lock?.blocked || (!retryBody && (blocked || priceChanged || pointsConflict || (routed && !calc?.ready)));
+    lock?.changed();
     el('buyer').textContent = field('subject').value === 'new' ? field('name').value || 'Новый клиент'
       : (edit ? field('name') : field('buyer_name'))?.value || el('selected').querySelector('b')?.textContent || 'Покупатель не выбран';
     el('count').textContent = 'Товары · ' + count + ' шт.';

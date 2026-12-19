@@ -1,0 +1,60 @@
+const { rub } = require('./html');
+
+// Журнал доступен в карточке сотрудника. В историю попадают только изменившиеся
+// значения, а не тело HTTP-запроса, подписи или незавершённые правки.
+function diff(before, after) {
+  const changes=[];
+  function add(label,a,b,personal=false) {
+    const from=a??'', to=b??'';
+    if (from!==to) changes.push({label,from,to,...(personal && {personal})});
+  }
+  const lines=items=>new Map((items||[]).map((i,n)=>[(i.product_id??'old'+n)+'/'+(i.sku||''),i]));
+  const old=lines(before.items), next=lines(after.items);
+  for (const id of new Set([...old.keys(),...next.keys()])) {
+    const a=old.get(id), b=next.get(id), item=b||a;
+    const label=[item.name,item.sku].filter(Boolean).join(' · ') || 'Товар № '+item.product_id;
+    const value=i=>i ? i.qty+' шт. × '+rub(i.price) : '';
+    add(label,value(a),value(b));
+  }
+  add('Сумма товаров',rub(before.total),rub(after.total));
+  const a=before.details||{}, b=after.details||{};
+  const field=(title,fn,personal)=>add(title,fn(a),fn(b),personal);
+  const { METHODS, PAYMENTS }=require('./checkout');
+  field('Способ получения',d=>METHODS[d.method]||d.method);
+  field('Оплата',d=>PAYMENTS[d.payment]?.[0]||d.payment);
+  field('Проверка оплаты',d=>d.payment_review?'Требуется':'');
+  field('Пункт самовывоза',d=>d.point);
+  for (const [k,name] of Object.entries({city:'Город склада',address:'Адрес склада',hours:'Часы выдачи',note:'Условия выдачи'})) {
+    field(name,d=>d.pickup_location?.[k]);
+  }
+  add('Адрес доставки',a.method==='pickup'?'':before.address,b.method==='pickup'?'':after.address,true);
+  field('Для курьера',d=>d.addr_note||d.addr?.note,true);
+  field('Доставка',d=>d.delivery_price==null ? (d.method==='courier'?'Уточнить':'') : rub(d.delivery_price));
+  field('Дата доставки',d=>d.date?.split('-').reverse().join('.'));
+  field('Интервал',d=>d.slot);
+  field('Склад',d=>d.delivery?.warehouse);
+  field('Маршрут',d=>d.delivery?.route);
+  if (a.delivery?.route===b.delivery?.route) field('Зона доставки',d=>d.delivery?.zoneId);
+  field('Покупатель',d=>(d.buyer||d).name,true);
+  field('Телефон покупателя',d=>(d.buyer||d).phone,true);
+  field('Связь',d=>({call:'Звонок',telegram:'Telegram',whatsapp:'WhatsApp'})[d.contact]||d.contact);
+  field('Получатель',d=>d.for_other ? d.name : 'Покупатель',true);
+  field('Телефон получателя',d=>d.for_other ? d.phone : '',true);
+  add('Комментарий к заказу',before.comment,after.comment,true);
+  add('Комментарий менеджера',before.manager_note,after.manager_note,true);
+  return changes;
+}
+
+// Вызывается в той же транзакции, что и запись заказа. Сохраняем имя на дату правки.
+async function record(db,order,actor,{status=order.status,note,changes,source}={}) {
+  const {rows:[event]}=await db.query(`INSERT INTO order_events
+    (order_id,actor,actor_name,from_status,status,note,changes,source)
+    VALUES ($1,$2,(SELECT name FROM users WHERE id=$2),$3,$4,$5,$6,$7) RETURNING id`,
+    [order.id,actor,order.status,status,note,changes?.length ? JSON.stringify(changes) : null,source]);
+  if (['shipped','cancelled','delivered'].includes(status)) {
+    await db.query('DELETE FROM order_edit_drafts WHERE order_id=$1',[order.id]);
+  }
+  return event;
+}
+
+module.exports={diff,record};

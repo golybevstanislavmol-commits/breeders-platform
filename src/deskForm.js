@@ -64,7 +64,7 @@ function form({ base, token, key, cfg, days, client, repeat = null, edit = null 
   const method = methods.includes(previous.method) ? previous.method : methods[0];
   const address = previous.method === 'courier' ? previous.addr || {} : {};
   const dynamic = cfg.courier && cfg.delivery?.enabled;
-  return html`<link rel="stylesheet" href="/deskForm.css?v=11">
+  return html`<link rel="stylesheet" href="/deskForm.css?v=12">
   ${cfg.courier ? deliveryAssets(dynamic) : ''}
   ${edit && html`<div class="df-lock" id="df-lock">
     <span role="status">Проверяем, свободен ли заказ…</span>
@@ -89,6 +89,12 @@ function form({ base, token, key, cfg, days, client, repeat = null, edit = null 
     <input type="hidden" name="subject">
     ${repeat && html`<input type="hidden" name="repeat_id" value="${repeat.id}" data-lines="${JSON.stringify(repeat.lines)}">`}
     <noscript>Для оформления заказа включите JavaScript в браузере.</noscript>
+    ${edit && html`<div class="df-draft" id="df-draft">
+      <div><b role="status">Черновик сохранится автоматически</b>
+        <small>Только для вас. Заказ изменится после нажатия «Сохранить изменения».</small></div>
+      <button type="button" class="df-link" hidden>Удалить черновик</button>
+      <details hidden><summary>Посмотреть мой черновик</summary></details>
+    </div>`}
     <div class="df-main">
       ${repeat && html`<div class="df-repeat">
         <b>Повтор заказа <a href="${repeat.href || base + '/' + repeat.id}" target="_blank" rel="noopener">${repeat.label || '№ ' + repeat.id}</a></b>
@@ -189,15 +195,17 @@ function form({ base, token, key, cfg, days, client, repeat = null, edit = null 
         <small id="df-warehouse" hidden></small>
         <div class="df-row df-sum"><span id="df-caption">Итого</span><strong id="df-amount"></strong></div>
       </div>
-      ${!edit && html`<small>Заказ появится в списке новых. Подтвердите его отдельно после проверки.</small>`}
+      ${edit ? html`<small id="df-draft-summary" hidden></small>`
+        : html`<small>Заказ появится в списке новых. Подтвердите его отдельно после проверки.</small>`}
       <small class="df-warning" id="df-blocked" role="status" hidden></small>
       <div id="df-error" role="alert" tabindex="-1" hidden></div>
       <a id="df-verify" href="${edit ? edit.href : base + '?view=all&source=manager'}" target="_blank" rel="noopener" hidden>Проверить ${edit ? 'заказ' : 'список'} в новой вкладке ↗</a>
       <button type="submit" class="df-submit" disabled>${edit ? 'Сохранить изменения' : 'Создать заказ'}</button>
-      ${edit && html`<a class="df-cancel" href="${edit.href}">Вернуться без сохранения</a>`}
+      ${edit && html`<a class="df-cancel" href="${edit.href}">Вернуться к заказу</a>`}
     </aside>
   </form>
-  <script src="/deskForm.js?v=15" defer></script>`;
+  ${edit && html`<script src="/deskDraft.js?v=1" defer></script>`}
+  <script src="/deskForm.js?v=16" defer></script>`;
 }
 
 module.exports = { form, clientForForm };

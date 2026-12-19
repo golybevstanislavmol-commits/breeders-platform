@@ -1,3 +1,10 @@
+.df-lock {
+  display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:6px 12px;
+  padding:12px 16px; border-radius:14px; color:#176595; background:var(--soft);
+  font-size:14px; line-height:1.45; font-weight:600; overflow-wrap:anywhere;
+}
+.df-lock.is-warning { position:sticky; top:72px; z-index:3; color:#92360e; background:var(--warn-soft) }
+.df-lock a { color:inherit; text-decoration:underline; text-underline-offset:3px; padding:4px 0 }
 .df {
   display:grid; grid-template-columns:minmax(0,1fr) minmax(286px,32%);
   align-items:start; gap:20px; font-size:14px; line-height:1.45;

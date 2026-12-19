@@ -100,6 +100,7 @@ function onec(counts, report, sample) {
 }
 
 function orderControls(o, token) {
+  if (o.lock_id) return html`<p>Редактирует ${o.lock_name}</p><a href="/admin/desk/${o.id}">Открыть заказ →</a>`;
   if (o.cancel_request_id) return html`<p><a href="/admin/desk/${o.id}">Проверить запрос на отмену →</a></p>`;
   const next = require('./orderFlow').nextStatuses(o);
   if (!next.length) return o.manager_note ? html`<br><span class="muted">${o.manager_note}</span>` : '';

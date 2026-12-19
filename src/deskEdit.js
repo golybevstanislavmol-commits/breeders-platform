@@ -1,6 +1,8 @@
 const { createHash } = require('node:crypto');
 const { isDeepStrictEqual } = require('node:util');
 const D = require('./deskData');
+const locks = require('./orderEditLocks');
+const { isLead } = require('./department');
 const CO = require('./checkout');
 const { editBlock, reviewPayment } = require('./orderFlow');
 const { checkoutConfig, checkoutRevision } = require('./services/checkoutConfig');
@@ -22,6 +24,7 @@ function version(o) {
 
 async function prepare(db,user,id,href) {
   const o=await D.order(db,user,id);
+  if (o.lock_id) throw new D.DeskError(locks.busy(o.lock_name),409);
   const reason=editBlock(o);
   check(!reason,reason);
   const [buyer,products,benefits]=await Promise.all([
@@ -100,12 +103,53 @@ function changes(o,items,total,d,comment) {
   return log;
 }
 
+function lost(message='Блокировка снята или истекла. Откройте заказ заново и сверьте изменения.') {
+  const error=new D.DeskError(message,409);
+  error.lockLost=true;
+  throw error;
+}
+function checkVersion(o,b) {
+  const reason=editBlock(o);
+  if (reason) lost(reason);
+  if (b.version!==version(o)) lost('Заказ уже изменён. Откройте его заново и проверьте данные.');
+}
+
+async function lock(db,req) {
+  const b=req.body, actor=req.user.id;
+  const o=await D.lockedOrder(db,req);
+  if (b.op==='release') {
+    // Ушедшая вкладка не может снять блокировку следующего редактора.
+    await locks.release(db,o.id,actor,b.lease);
+    return {ok:true};
+  }
+  check(['acquire','renew'].includes(b.op),'Неизвестное действие.',400);
+  checkVersion(o,b);
+  if (b.op==='renew') {
+    if (!await locks.renew(db,o.id,actor,b.lease)) lost();
+    return {ttl:locks.ttl};
+  }
+  const result=await locks.acquire(db,o.id,actor);
+  if (!result) {
+    const editor=await locks.current(db,o.id);
+    lost(editor ? locks.busy(editor) : 'Обновите заказ и повторите попытку.');
+  }
+  return result;
+}
+
+async function unlock(db,req) {
+  check(req.user.is_admin || isLead(req.user),'Недостаточно прав для снятия блокировки.',403);
+  const o=await D.lockedOrder(db,req);
+  check(await locks.revoke(db,o.id,req.body.lock_id),'Блокировка уже изменилась. Откройте заказ заново.');
+  await db.query(`INSERT INTO order_events(order_id,actor,from_status,status,note)
+    VALUES ($1,$2,$3,$3,'Принудительно снята блокировка редактирования')`,[o.id,req.user.id,o.status]);
+}
+
 async function save(db,req) {
   const b=req.body;
   const o=await D.lockedOrder(db,req);
-  const reason=editBlock(o);
-  check(!reason,reason);
-  check(b.subject===o.subject && b.version===version(o),'Заказ уже изменён. Откройте его заново и проверьте данные.');
+  checkVersion(o,b);
+  check(b.subject===o.subject,'Проверьте клиента заказа.');
+  if (!await locks.release(db,o.id,req.user.id,b.lease)) lost();
   check(['total','points_used','user_id','status','created_by','payment_review','manager_note','delivery_price'].every(k=>b[k]==null),
     'Проверьте поля заказа.',400);
   const cfg=await checkoutConfig(db);
@@ -128,4 +172,4 @@ async function save(db,req) {
   return true;
 }
 
-module.exports={prepare,save};
+module.exports={prepare,lock,unlock,save};

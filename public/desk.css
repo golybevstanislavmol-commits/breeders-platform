@@ -126,6 +126,16 @@
 .ds-alerts a[aria-current=page]{text-decoration:underline;text-underline-offset:5px}
 .desk .ds-attention{color:#934512;font-weight:650}
 .desk .ds-warn{color:#ad2c34;font-weight:650}
+.desk .ds-lock{position:relative;padding-left:17px;font-weight:700;color:#815019;text-align:left}
+.ds-lock::before,.ds-lock::after{content:"";position:absolute;box-sizing:border-box;border:1.5px solid currentColor}
+.ds-lock::before{left:2px;top:.18em;width:8px;height:7px;border-radius:4px 4px 0 0;border-bottom:0}
+.ds-lock::after{left:0;top:calc(.18em + 6px);width:12px;height:8px;border-radius:2px}
+.desk .ds-lock:empty,.ds-lock:not(:empty)+small{display:none}
+.ds-lock-panel{display:grid;gap:6px;padding:12px 14px;border-radius:14px;background:#fff5e4;font-size:14px}
+.ds-lock-panel .ds-lock{margin:0;font-size:inherit}
+.ds-lock-panel a,.ds-unlock summary{color:var(--deep);font-weight:700;padding:8px 0}
+.ds-unlock form{display:grid;gap:12px}
+.ds-col form button:disabled{opacity:.55;cursor:not-allowed}
 .ds-side{position:sticky;top:24px;max-height:calc(100vh - 60px);overflow:auto;border-radius:20px;overscroll-behavior:contain}
 .ds-side .ds-labels{padding:10px 16px}
 .ds-compact{display:grid;grid-template-columns:minmax(0,1fr);gap:8px;padding:15px 16px;color:var(--ink);font-size:14px;border-top:1px solid var(--line)}

@@ -13,15 +13,17 @@ const { inTx } = require('../../db/transaction');
 const { flash } = require('../../http/pages');
 const { checkoutConfig, checkoutRevision } = require('../../services/checkoutConfig');
 const pickup = require('../../pickup');
+const locks = require('../../orderEditLocks');
 
 module.exports = function register(app) {
   app.get('/admin/orders', admin, wrap(async (req, res) => {
     const status = typeof req.query.status === 'string' && Object.hasOwn(V.ORDER_STATUS, req.query.status) ? req.query.status : null;
     const list = (await pool.query(
-      `SELECT o.*, u.name, u.phone, u.city, ut.state AS exchange,
+      `SELECT o.*, u.name, u.phone, u.city, ut.state AS exchange, ${locks.fields},
        (SELECT sum(puppies) FROM litters l WHERE l.order_id=o.id)::int AS litters
      FROM orders o JOIN users u ON u.id=o.user_id
      LEFT JOIN ut_orders ut ON ut.order_id=o.id
+     ${locks.join}
      WHERE ($1::text IS NULL OR o.status=$1) ORDER BY o.id DESC LIMIT 300`, [status])).rows;
     adminPage(req, res, 'Заказы', A.orders({ list, counts: await counts(), status, token:token(req) }));
   }));
@@ -41,6 +43,8 @@ module.exports = function register(app) {
       const { rows } = await db.query('SELECT * FROM orders WHERE id=$1 FOR UPDATE', [id]);
       const o = rows[0];
       if (!o) return { error:'Заказ не найден.', code:404 };
+      const editor=await locks.current(db,id);
+      if (editor) return { error:locks.busy(editor) };
       if (from !== o.status) return { error:'Статус изменился. Откройте заказ заново.' };
       if ((req.body.edit_revision ?? '0') !== String(o.edit_revision)) return { error:'Заказ изменён. Сверьте данные перед сменой статуса.' };
       const cancelReason = status === 'cancelled' ? clean(req.body.note,1000) : null;

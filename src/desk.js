@@ -33,9 +33,9 @@ function register({app,pool,admin,wrap,flash,page,inTx,normPhone,checkoutConfig,
         catch(e) {
           if (!(e instanceof D.DeskError)) throw e;
           res.status(e.status);
-          if (json) return res.json({error:e.message,productChange:e.productChange});
+          if (json) return res.json({error:e.message,productChange:e.productChange,lockLost:e.lockLost});
           const path=req.params.id && e.status===409?base+'/'+req.params.id+context(req):base;
-          page(req,res,'Проверьте заказ',html`<section class="panel"><h2>${e.message}</h2><a href="${path}">Вернуться к заказам</a></section>`);
+          page(req,res,'Проверьте заказ',html`<section class="panel"><h2>${e.message}</h2><a href="${path}">${path===base?'Вернуться к заказам':'Открыть карточку заказа'}</a></section>`);
         }
       });
     }
@@ -82,6 +82,17 @@ function register({app,pool,admin,wrap,flash,page,inTx,normPhone,checkoutConfig,
       const id=await inTx(db=>D.create(db,req,normPhone));
       res.json({url:base+'/'+id});
     },true));
+    app.get(base+'/locks',route(async(req,res)=>{
+      res.json({items:await D.editLocks(pool,req.user,req.query.ids)});
+    },true));
+    app.post(base+'/:id/lock',route(async(req,res)=>{
+      res.json(await inTx(db=>editOrder.lock(db,req)));
+    },true));
+    app.post(base+'/:id/unlock',route(async(req,res)=>{
+      await inTx(db=>editOrder.unlock(db,req));
+      flash(req,'ok','Блокировка снята. Заказ можно редактировать.');
+      res.redirect(303,base+'/'+req.params.id+context(req));
+    }));
     app.get(base+'/:id/edit',route(async(req,res)=>{
       const back=base+'/'+req.params.id+context(req);
       const [{client,edit},cfg]=await Promise.all([

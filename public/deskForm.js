@@ -337,6 +337,12 @@
     return row;
   }
   const quantityLimit = p => p.unavailable ? Math.min(savedProducts.get(p.id).qty, 999) : 999;
+  const inOrder = qty => Number.isInteger(qty) && qty > 0 ? 'В заказе ' + qty + ' шт.' : '';
+  function showQuantity(id, qty) {
+    if (typeof id !== 'number') return;
+    const label = el('in-order-' + id);
+    if (label && label.textContent !== inOrder(qty)) label.textContent = inOrder(qty);
+  }
   const clearProducts = search(el('product'), el('products'), false, p => {
     const saved = savedProducts.get(p.id);
     if (saved && (saved.sku || '') === (p.sku || '')) {
@@ -353,10 +359,14 @@
       if (qty > maxQty) return error('В одной строке до ' + maxQty + ' шт.', el('product'));
       if (current && current.p.price !== p.price) current.previousPrice = current.p.price;
       cart.set(p.id, { ...current, p, qty });
-      clearProducts();
+      // Оставляем выдачу, прокрутку и фокус на выбранной позиции.
       renderCart(current?.previousPrice != null ? p.id : undefined);
-      if (current?.previousPrice == null) el('product').focus({ preventScroll: true });
-    });
+    }, 'df-link df-add');
+    const count = node('span', 'df-in-order', inOrder(cart.get(p.id)?.qty));
+    count.id = 'df-in-order-' + p.id;
+    count.setAttribute('aria-live', 'polite');
+    add.append(count);
+    add.setAttribute('aria-describedby', count.id);
     add.setAttribute('aria-label', 'Добавить ' + [p.name, p.pack, p.sku].filter(Boolean).join(' · '));
     row.append(add);
     return row;
@@ -373,6 +383,7 @@
       const title = p ? [p.name, p.pack, p.sku].filter(Boolean).join(' · ') : line.name;
       const remove = button('Убрать', () => {
         cart.delete(id);
+        showQuantity(id, 0);
         renderCart();
         el('product').focus();
       }, 'df-delete');
@@ -430,6 +441,7 @@
       }
       function update() {
         line.qty = qty.valueAsNumber || 0;
+        showQuantity(id, line.qty);
         shortage.hidden = !qty.validity.rangeOverflow;
         qty.setAttribute('aria-invalid', String(!qty.validity.valid));
         minus.disabled = line.qty <= 1;

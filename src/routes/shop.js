@@ -16,6 +16,16 @@ const { isStaff } = require('../department');
 // У рабочего логина нет личной корзины или уровня лояльности.
 const shopper = user => user.staff_login ? [null,null] : [cartMap(user.id),earnFor(user)];
 
+// Карточки и их фасовки общие для всех пользователей. Остатки запрашиваем
+// только для показанной части каталога и не записываем в общий кэш.
+async function stockForCards(user, cards) {
+  if (!isStaff(user) || !cards.length) return null;
+  const ids = cards.flatMap(p => p.variants ? p.variants.map(v => v.id) : [p.id]);
+  const { rows } = await pool.query(
+    'SELECT id, sku, pack, store_stock FROM products WHERE id=ANY($1::int[]) AND active AND price>0', [ids]);
+  return new Map(rows.map(p => [p.id, p]));
+}
+
 module.exports = function register(app) {
   // Карточки отдаём порциями: ?p=N — показать первые N порций (ссылка «Показать ещё» работает и без JS),
   // ?part=1 — только N-я порция в JSON, её дописывает shop.js.
@@ -37,16 +47,17 @@ module.exports = function register(app) {
     const pages = Math.max(1, Math.min(Math.ceil(cards.length / SHOP_PAGE) || 1, toInt(req.query.p) || 1));
     const shown = pages * SHOP_PAGE;
     const more = cards.length > shown ? { href: S.queryWithout({ ...f, p: pages + 1 }), left: cards.length - shown } : null;
-    const [cart, earn, filterSettings] = await Promise.all([
-      ...shopper(req.user), req.query.part ? null : FEED.getSetting('shop_filters'),
+    const list = cards.slice(req.query.part ? shown - SHOP_PAGE : 0, shown);
+    const [cart, earn, filterSettings, stockById] = await Promise.all([
+      ...shopper(req.user), req.query.part ? null : FEED.getSetting('shop_filters'), stockForCards(req.user, list),
     ]);
     if (req.query.part) {
       // Открытым до обновления вкладкам нужен шаблон и для первой фасовки.
-      const options = { legacyGallery: !['2','3'].includes(req.query.gallery), append: true, lazyCovers: req.query.gallery === '3' };
-      return res.json({ html: String(S.cardsHtml(cards.slice(shown - SHOP_PAGE, shown), cart, earn, options)), more: more && String(S.moreButton(more)),
+      const options = { stockById, legacyGallery: !['2','3'].includes(req.query.gallery), append: true, lazyCovers: req.query.gallery === '3' };
+      return res.json({ html: String(S.cardsHtml(list, cart, earn, options)), more: more && String(S.moreButton(more)),
         url: S.queryWithout({ ...f, p: pages > 1 ? pages : undefined }) });
     }
-    page(req, res, 'Магазин', S.shopPage({ list: cards.slice(0, shown), total: cards.length,
+    page(req, res, 'Магазин', S.shopPage({ list, stockById, total: cards.length,
       more, facets, f, cart, earn,
       filters: C.filterConfig(filterSettings), stops }), { wide: true });
   }));
@@ -101,7 +112,8 @@ module.exports = function register(app) {
     const related = all.filter(x => x.id !== p.id && x.in_stock && x.facets.pet === fp.pet && (!p.variant_group || x.variant_group !== p.variant_group))
       .sort((a, b) => (b.facets.category === fp.category) - (a.facets.category === fp.category) || b.sold - a.sold)
       .slice(0, 4);
-    const [cart,earn] = await Promise.all(shopper(req.user));
-    page(req, res, `${p.brand} ${p.name}`, S.productPage({ p, facets: fp, related: C.groupVariants(related, all).slice(0, 4), variants, cart, earn }), { wide: true });
+    const cards = C.groupVariants(related, all).slice(0, 4);
+    const [cart, earn, stockById] = await Promise.all([...shopper(req.user), stockForCards(req.user, cards)]);
+    page(req, res, `${p.brand} ${p.name}`, S.productPage({ p, facets: fp, related: cards, stockById, variants, cart, earn }), { wide: true });
   }));
 };

@@ -79,11 +79,18 @@ test('Рабочий логин без номера телефона', async t =
       for (const res of [shop,part,detail]) assert.equal(res.status,200);
       for (const html of [shop.text,JSON.parse(part.text).html,detail.text]) {
         assert.match(html,/9901001/);
+        assert.match(html,/Доступно по складам/);
+        assert.match(html,/Москва.*8 шт\./s);
         assert.doesNotMatch(html,/\/app\/(cart|points|checkout)|В корзину|Добавить в корзину/);
+      }
+      for (const html of [shop.text,JSON.parse(part.text).html]) {
+        const panes=html.split('class="var-pane"').slice(1);
+        assert.equal(panes.length,2);
+        assert.match(panes[0],/9901001.*Москва.*8 шт\..*Краснодар.*Нет.*Санкт-Петербург.*Нет/s);
+        assert.match(panes[1],/9901002.*Москва.*Нет.*Краснодар.*Нет.*Санкт-Петербург.*4 шт\./s);
       }
       assert.ok(detail.text.includes('/app/product/'+variant.id));
       assert.match(detail.text,/Описание товара/);
-      assert.match(detail.text,/Доступно по складам/);
       assert.equal(JSON.parse((await c('/app/shop/count?q=9901001')).text).n,1);
       assert.equal(JSON.parse((await c('/app/shop/suggest?q=9901001')).text).products[0].href,'/app/product/'+p.id);
       assert.equal((await c('/app/product/'+p.id,{qty:1})).status,403);

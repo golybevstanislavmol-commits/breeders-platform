@@ -119,6 +119,12 @@ test('PostgreSQL · подтверждение, изменение, сверка
  await run();await run();
  assert.equal((await row()).state,'done');
  assert.equal((await order()).status,'cancelled');
+ const log=(await db.query('SELECT actor,source,changes,from_status,status FROM order_events WHERE order_id=$1 ORDER BY id',[oid])).rows;
+ assert.equal(log.length,2);
+ assert.ok(log.every(e=>e.source==='onec' && e.actor===uid));
+ assert.ok(log[0].changes.some(c=>c.label==='Food — Sample' && c.from.startsWith('1 шт.') && c.to.startsWith('2 шт.')));
+ assert.equal(log[1].from_status,'confirmed');
+ assert.equal(log[1].status,'cancelled');
  assert.equal(io.x.Статус,'Закрыт');
  assert.equal((await db.query("SELECT amount FROM points WHERE reason='refund' AND ref_id=$1",[oid])).rows[0].amount,12);
 });

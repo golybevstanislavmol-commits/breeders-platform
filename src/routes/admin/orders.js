@@ -14,6 +14,7 @@ const { flash } = require('../../http/pages');
 const { checkoutConfig, checkoutRevision } = require('../../services/checkoutConfig');
 const pickup = require('../../pickup');
 const locks = require('../../orderEditLocks');
+const audit = require('../../orderAudit');
 
 module.exports = function register(app) {
   app.get('/admin/orders', admin, wrap(async (req, res) => {
@@ -48,15 +49,13 @@ module.exports = function register(app) {
       if (from !== o.status) return { error:'Статус изменился. Откройте заказ заново.' };
       if ((req.body.edit_revision ?? '0') !== String(o.edit_revision)) return { error:'Заказ изменён. Сверьте данные перед сменой статуса.' };
       const cancelReason = status === 'cancelled' ? clean(req.body.note,1000) : null;
-      const { error, queued } = await change(db, o, {
-        status, actor: req.user.id, cancelReason,
-        managerNote: req.body.manager_note == null ? o.manager_note : clean(req.body.manager_note, 500),
-      });
+      const managerNote=req.body.manager_note == null ? o.manager_note : clean(req.body.manager_note,500);
+      const { error, queued } = await change(db, o, {status, actor:req.user.id, cancelReason,managerNote});
       if (error) return { error };
-      if (queued || o.status !== status) {
-        await db.query(
-          'INSERT INTO order_events(order_id,actor,from_status,status,note) VALUES($1,$2,$3,$4,$5)',
-          [id, req.user.id, o.status, queued ? o.status : status, queued ? queued + '\n' + cancelReason : cancelReason]);
+      const changes=queued ? [] : audit.diff(o,{...o,manager_note:managerNote});
+      if (queued || o.status !== status || changes.length) {
+        await audit.record(db,o,req.user.id,{status:queued?o.status:status,changes,
+          note:queued ? queued + '\n' + cancelReason : cancelReason});
       }
       return { queued };
     });

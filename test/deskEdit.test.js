@@ -101,6 +101,7 @@ test('Правка существующего заказа в рабочем м�
     const before = await read(id);
     await db.query('UPDATE products SET price=499 WHERE id=$1',[original.id]);
     const detail = await owner.request(owner.url(id));
+    assert.ok(detail.text.includes('href="/app/product/'+original.id+'" target="_blank" rel="noopener"'));
     assert.ok(detail.text.includes(owner.url(id) + '/edit'));
     assert.match(detail.text,/Изменить заказ/);
     const body = await owner.form(id);
@@ -137,6 +138,17 @@ test('Правка существующего заказа в рабочем м�
     assert.equal(log.rows[0].actor,manager.id);
     assert.match(log.rows[0].note,/1001 · 1 → 2/);
     assert.doesNotMatch(log.rows[0].note,/7900000008|Вторая 2|Вход со двора|Изменено в рабочем месте/);
+    const audit=await one('SELECT actor_name,changes FROM order_events WHERE order_id=$1',[id]);
+    assert.equal(audit.actor_name,'Менеджер');
+    const delta=label=>audit.changes.find(row=>row.label===label);
+    assert.equal(delta('Адрес доставки').from,before.address);
+    assert.equal(delta('Адрес доставки').to,saved.address);
+    assert.equal(delta('Телефон получателя').to,saved.details.phone);
+    assert.equal(delta('Оплата').from,'Наличными при получении');
+    assert.equal(delta('Оплата').to,'Картой при получении');
+    assert.match(delta('Корм · 1001').to,/^2 шт/);
+    assert.equal(delta('Комментарий к заказу').to,body.comment);
+    assert.equal(delta('Комментарий к заказу').personal,true);
 
     const picked = await head.save(id,{ ...await head.form(id), lines:JSON.stringify([added]),
       method:'pickup',point:'0',expected_delivery:'0' });
@@ -149,6 +161,114 @@ test('Правка существующего заказа в рабочем м�
     assert.equal((await events(id)).rows[1].actor,lead.id);
     assert.equal((await owner.request(owner.url(id))).status,200);
     assert.equal((await one('SELECT manager FROM analytics_actions WHERE subject=$1 ORDER BY id DESC',[subject])).manager,manager.id);
+  });
+
+  const snapshot=(b,seq,comment,lines=[original])=>({version:b.version,lease:b.lease,revision:b.revision,seq,
+    draft:JSON.stringify({fields:{comment,street:'Дом 5',query:'Корм'},lines})});
+  const draftRow=id=>one('SELECT * FROM order_edit_drafts WHERE order_id=$1 AND editor_id=$2',[id,manager.id]);
+  const reopen=async id=>{
+    const {version,revision}=await owner.fields(id);
+    const result=await owner.lock(id,'acquire',{version,revision});
+    assert.equal(result.status,200);
+    return {...JSON.parse(result.text),version,revision};
+  };
+  await t.test('Черновик переживает закрытие вкладки, принадлежит автору и не правит заказ или журнал',async()=>{
+    const id=await seed(), before=await read(id), b=await owner.form(id);
+    const fields=snapshot(b,1,'В работе');
+    const expiry=()=>one('SELECT expires_at,last_activity_at FROM order_edit_locks WHERE order_id=$1',[id]);
+    const ttl=await expiry();
+    assert.equal((await owner.edit(id)).status,200);
+    denied(await owner.lock(id,'acquire',{version:b.version}));
+    denied(await other.lock(id,'draft',fields));
+    denied(await head.lock(id,'draft',fields));
+    denied(await owner.lock(id,'draft',{...fields,token:''}));
+    denied(await owner.lock(id,'draft',{...fields,version:'old'}));
+    denied(await owner.lock(id,'draft',{...fields,draft:'{"fields":{"token":"нет"},"lines":[]}'}));
+    denied(await owner.lock(id,'draft',{...fields,draft:'{"fields":{},"lines":[null]}'}));
+    assert.equal(await draftRow(id),undefined);
+    assert.equal((await owner.lock(id,'draft',fields)).status,200);
+    assert.deepEqual(await expiry(),ttl);
+    assert.equal((await owner.lock(id,'draft',snapshot(b,3,'Последний'))).status,200);
+    denied(await owner.lock(id,'draft',snapshot(b,2,'Опоздал')));
+    assert.equal((await draftRow(id)).payload.fields.comment,'Последний');
+    const final=snapshot(b,4,'При закрытии',[{...original,qty:2},added]);
+    assert.equal((await owner.lock(id,'release',final)).status,200);
+    assert.match((await owner.request(owner.url(id))).text,/Мой черновик/);
+    assert.doesNotMatch((await head.request(head.url(id))).text,/Мой черновик|При закрытии/);
+    const second=JSON.parse((await head.lock(id,'acquire',{version:b.version,revision:b.revision})).text);
+    assert.ok(second.lease);
+    assert.equal(second.draft,undefined);
+    await head.lock(id,'release',{lease:second.lease});
+    assert.deepEqual(await read(id),before);
+    assert.equal((await events(id)).rowCount,0);
+    const fresh=await reopen(id);
+    assert.equal(fresh.draft.stale,false);
+    assert.equal(fresh.draft.fields.comment,'При закрытии');
+    assert.equal(fresh.draft.lines[0].qty,2);
+    assert.equal(fresh.draft.lines[0].p.price,original.price);
+    assert.equal(fresh.draft.lines[1].p.sku,added.sku);
+    denied(await owner.lock(id,'release',snapshot(b,5,'Затереть')));
+    denied(await owner.lock(id,'discard',{version:b.version,lease:b.lease}));
+    denied(await owner.edit(id,{...b,lease:fresh.lease,street:''}));
+    assert.equal((await draftRow(id)).payload.fields.comment,'При закрытии');
+    await owner.save(id,{...b,lease:fresh.lease,comment:'Согласован'});
+    assert.equal(await draftRow(id),undefined);
+    denied(await owner.lock(id,'draft',snapshot(fresh,6,'Запоздалый')));
+    assert.equal((await events(id)).rowCount,1);
+  });
+
+  await t.test('Перезагрузка при потерянном выходе, новая цена и явное удаление черновика',async()=>{
+    const id=await seed(), b=await owner.form(id);
+    const change=await product('1005',200);
+    assert.equal((await owner.lock(id,'draft',snapshot(b,1,'Изменения',[change]))).status,200);
+    await db.query('UPDATE products SET price=250 WHERE id=$1',[change.id]);
+    const {version,revision,lease:departed}=b;
+    denied(await head.lock(id,'acquire',{version,revision,departed}));
+    const data=JSON.parse((await owner.lock(id,'acquire',{version,revision,departed})).text);
+    assert.equal(data.draft.lines[0].p.price,250);
+    assert.equal(data.draft.lines[0].previousPrice,200);
+    denied(await owner.lock(id,'acquire',{version,revision,departed}));
+    assert.equal((await owner.lock(id,'discard',{version,lease:data.lease})).status,200);
+    assert.equal(await draftRow(id),undefined);
+    assert.equal((await events(id)).rowCount,0);
+  });
+
+  await t.test('После правки коллеги старый черновик открывается только для сверки',async()=>{
+    const id=await seed(), first=await owner.form(id);
+    await owner.lock(id,'release',snapshot(first,1,'Прежний комментарий',[]));
+    await head.save(id,{...await head.form(id),comment:'Другой комментарий'});
+    const current=await reopen(id);
+    assert.ok(current.draft.stale);
+    assert.equal(current.draft.fields.comment,'Прежний комментарий');
+    denied(await owner.lock(id,'draft',snapshot(current,1,'Нельзя автоматически заменить')));
+    await owner.lock(id,'release',{lease:current.lease});
+    await db.query("INSERT INTO analytics_actions(subject,manager,result,note) VALUES ($1,$2,'stop','')",[subject,manager.id]);
+    try {
+      const stopped=await reopen(id);
+      assert.equal(stopped.draft.fields,undefined);
+      assert.doesNotMatch((await owner.request(owner.url(id))).text,/Прежний комментарий|Дом 5/);
+      await owner.lock(id,'discard',{version:stopped.version,lease:stopped.lease});
+    } finally { await assign(manager); }
+  });
+
+  await t.test('История показывает старые и новые значения, автора правки и заметку без смены статуса',async()=>{
+    const id=await seed();
+    const response=await admin.request('/admin/orders/'+id,{token:admin.token,from:'new',status:'new',manager_note:'<b>Уточнить</b>'});
+    assert.equal(response.status,303);
+    const audit=await one('SELECT actor_name,changes FROM order_events WHERE order_id=$1',[id]);
+    assert.ok(audit.actor_name);
+    assert.equal(audit.changes[0].to,'<b>Уточнить</b>');
+    const page=(await owner.request(owner.url(id))).text;
+    assert.match(page,/Что изменилось/);
+    assert.match(page,/&lt;b&gt;Уточнить&lt;\/b&gt;/);
+    assert.doesNotMatch(page,/<b>Уточнить<\/b>/);
+    await db.query("UPDATE orders SET details=details-'date'-'delivery_price' WHERE id=$1",[id]);
+    const res=await owner.request(owner.url(id)+'/status',{token:owner.token,from:'new',status:'new',fee:'450',agreed_day:day});
+    assert.equal(res.status,303);
+    const last=await one('SELECT actor,changes FROM order_events WHERE order_id=$1 ORDER BY id DESC LIMIT 1',[id]);
+    assert.equal(last.actor,manager.id);
+    assert.ok(last.changes.some(c=>c.label==='Доставка' && c.from==='Уточнить' && c.to==='450 ₽'));
+    assert.ok(last.changes.some(c=>c.label==='Дата доставки' && c.to===day.split('-').reverse().join('.')));
   });
 
   await t.test('Согласованные дата и стоимость сохраняются только для того же адреса и суммы', async () => {

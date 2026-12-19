@@ -444,6 +444,10 @@ test('Рабочее место менеджера на изолированно
     await db.query('UPDATE archive_groups SET roles=$1 WHERE id=$2',
       [{ [c.phone]: 'primary', [otherContact.phone]: 'additional' }, group.id]);
     assert.equal((await a(path(ambiguous))).status, 200);
+    for (const view of [desk+'?view=all&subject='+key,'/manager/'+key]) {
+      const orders=await a(view);
+      assert.ok(orders.text.includes('href="/app/product/'+product.id+'" target="_blank"'),view);
+    }
     denied(await a(path(ambiguous, otherKey)));
     const page = await a(path(original));
     assert.equal(page.status, 200);
@@ -459,5 +463,14 @@ test('Рабочее место менеджера на изолированно
     assert.equal(copy.total, 1024.58);
     assert.equal(copy.status, 'new');
     assert.deepEqual(await one('SELECT * FROM archive_orders WHERE id=$1', [original.id]), original);
+    // В архиве 1С доступен лишь артикул. При дубле не подставляем первую фасовку.
+    await db.query("INSERT INTO products(brand,name,sku,price) VALUES('Другой','Другая фасовка',$1,500)",[product.sku]);
+    const history=await a('/manager/'+key);
+    assert.ok(history.text.includes('href="/app/shop?q='+product.sku+'"'));
+    assert.ok((await a(url)).text.includes('href="/app/product/'+product.id+'"'));
+    await db.query("UPDATE products SET sku='другой' WHERE id=$1",[product.id]);
+    const replaced=await a(url);
+    assert.ok(!replaced.text.includes('href="/app/product/'+product.id+'"'));
+    assert.ok(replaced.text.includes('href="/app/shop?q='+product.sku+'"'));
   });
 });

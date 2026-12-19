@@ -49,18 +49,46 @@ test('Рабочий логин без номера телефона', async t =
       assert.equal(profile.status,200);
       for (const html of [queue.text,profile.text]) {
         assert.ok(html.includes(id));
-        assert.doesNotMatch(html,/href="\/app\/(shop|site|phones|cart|orders|invite|telegram)/);
+        assert.match(html,/href="\/app\/shop"[^>]*>Каталог/);
+        assert.doesNotMatch(html,/href="\/app\/(site|phones|cart|orders|invite|telegram)/);
       }
       assert.match(profile.text,/Смена пароля/);
-      for (const path of ['/app/shop','/APP/ORDERS','/app/phones','/app/telegram/link','/admin/users']) {
+      for (const path of ['/app/shop/admin','/app/product/1/edit','/app/cart','/app/checkout','/APP/ORDERS','/app/phones','/app/telegram/link','/admin/users']) {
         assert.equal((await c(path)).status,403,path);
       }
       assert.equal((await c('/app/profile',{name:'Другое имя'})).status,403);
       assert.equal((await c('/app/cart',{product_id:1,qty:1})).status,403);
+      assert.equal((await c('/app/shop',{q:'запись'})).status,403);
       for (const path of ['/app/delivery/suggest','/app/delivery/quote']) {
         assert.equal((await c(path,{})).status,415); // Дошли до проверки формата JSON без запроса к геосервису.
       }
     }
+  });
+
+  await t.test('Обе рабочие роли видят каталог, фасовки, подсказки и остатки без корзины и личных баллов',async()=>{
+    const {rows:[p,variant]}=await db.query(`INSERT INTO products(brand,name,pack,sku,price,variant_group,store_stock,description)
+      VALUES ('Проверка','Сухой корм','1 кг','9901001',500,905,'{"Варшавка":8}','Описание товара'),
+        ('Проверка','Сухой корм','2 кг','9901002',800,905,'{"СПБ":4}','Большая упаковка') RETURNING id`);
+    const c=session();
+    assert.equal((await c('/app/shop')).to,'/login');
+    for (const loginId of ['shift.one','team.lead']) {
+      await login(c,loginId);
+      const shop=await c('/app/shop?q=9901001&qs=9901001');
+      const part=await c('/app/shop?part=1&gallery=3&q=9901001');
+      const detail=await c('/app/product/'+p.id);
+      for (const res of [shop,part,detail]) assert.equal(res.status,200);
+      for (const html of [shop.text,JSON.parse(part.text).html,detail.text]) {
+        assert.match(html,/9901001/);
+        assert.doesNotMatch(html,/\/app\/(cart|points|checkout)|В корзину|Добавить в корзину/);
+      }
+      assert.ok(detail.text.includes('/app/product/'+variant.id));
+      assert.match(detail.text,/Описание товара/);
+      assert.match(detail.text,/Доступно по складам/);
+      assert.equal(JSON.parse((await c('/app/shop/count?q=9901001')).text).n,1);
+      assert.equal(JSON.parse((await c('/app/shop/suggest?q=9901001')).text).products[0].href,'/app/product/'+p.id);
+      assert.equal((await c('/app/product/'+p.id,{qty:1})).status,403);
+    }
+    assert.equal((await db.query('SELECT FROM cart_items')).rowCount,0);
   });
 
   await t.test('Смена пароля сохраняет работу, снятие роли закрывает старый и новый вход', async () => {

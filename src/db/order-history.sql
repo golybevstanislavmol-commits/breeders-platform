@@ -28,3 +28,25 @@ CREATE TABLE IF NOT EXISTS order_edit_locks (
   expires_at timestamptz NOT NULL
 );
 ALTER TABLE order_edit_locks ADD COLUMN IF NOT EXISTS last_activity_at timestamptz NOT NULL DEFAULT now();
+
+-- Черновики не входят в журнал правок. Писать может только текущая вкладка.
+CREATE TABLE IF NOT EXISTS order_edit_drafts (
+  order_id integer NOT NULL REFERENCES orders(id) ON DELETE CASCADE,
+  editor_id integer NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  version text NOT NULL, revision text NOT NULL,
+  writer uuid NOT NULL, seq integer NOT NULL,
+  payload jsonb NOT NULL, saved_at timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (order_id, editor_id)
+);
+
+ALTER TABLE order_events ADD COLUMN IF NOT EXISTS changes jsonb;
+ALTER TABLE order_events ADD COLUMN IF NOT EXISTS actor_name text;
+ALTER TABLE order_events ADD COLUMN IF NOT EXISTS source text;
+-- У старых заданий обмена может не быть инициатора на сайте.
+ALTER TABLE order_events ALTER COLUMN actor DROP NOT NULL;
+DO $$ BEGIN
+  IF NOT EXISTS (SELECT FROM pg_constraint WHERE conrelid='order_events'::regclass AND conname='order_event_initiator') THEN
+    ALTER TABLE order_events ADD CONSTRAINT order_event_initiator
+      CHECK (actor IS NOT NULL OR source IS NOT DISTINCT FROM 'onec');
+  END IF;
+END $$;

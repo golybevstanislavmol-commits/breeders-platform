@@ -146,3 +146,11 @@
 }
 
 .df-history { display:inline-block; font-size:13px; font-weight:650; margin-top:8px }
+
+.df-draft { grid-column:1/-1; display:flex; align-items:center; flex-wrap:wrap; gap:6px 16px; padding:0 4px; justify-content:space-between }
+.df-draft small { display:block; font-size:13px }
+.df-draft b { color:#176595 }
+.df-draft.is-warning b { color:#92360e }
+.df-draft details { width:100%; padding:12px; background:white; border:1px solid var(--line); border-radius:14px }
+.df-draft summary { color:#176595; cursor:pointer; font-weight:700 }
+.df-draft details div { margin-top:6px; white-space:pre-wrap }

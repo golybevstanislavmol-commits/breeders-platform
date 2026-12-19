@@ -285,6 +285,11 @@
       input.addEventListener('input', refresh);
       input.addEventListener('change', refresh);
     }
-    return { sync, reload };
+    return { sync, reload, selectedDate: () => selected,
+      restoreDate(value) {
+        selected = value;
+        lastAddress = key = null;
+      },
+    };
   };
 })();

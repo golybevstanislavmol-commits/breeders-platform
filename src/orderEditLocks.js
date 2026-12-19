@@ -23,13 +23,13 @@ async function current(db,id) {
 }
 
 async function acquire(db,id,actor) {
-  const lease=randomUUID();
+  const lease=randomUUID(), writer=randomUUID();
   const result=await db.query(`INSERT INTO order_edit_locks(order_id,editor_id,lock_id,lease,expires_at,last_activity_at)
     VALUES ($1,$2,$3,$4,statement_timestamp()+$5*interval '1 second',statement_timestamp())
     ON CONFLICT (order_id) DO UPDATE SET editor_id=excluded.editor_id,lock_id=excluded.lock_id,
       lease=excluded.lease,expires_at=excluded.expires_at,last_activity_at=excluded.last_activity_at
-    WHERE order_edit_locks.expires_at<=clock_timestamp()`,[id,actor,randomUUID(),lease,ttl]);
-  return result.rowCount ? {lease,ttl,warnAfter,idleLimit} : null;
+    WHERE order_edit_locks.expires_at<=clock_timestamp()`,[id,actor,writer,lease,ttl]);
+  return result.rowCount ? {lease,writer,ttl,warnAfter,idleLimit} : null;
 }
 
 async function renew(db,id,actor,lease,activityAgeMs) {
@@ -63,4 +63,4 @@ async function revoke(db,id,lockId) {
   return result.rowCount===1;
 }
 
-module.exports={fields,join,busy,current,acquire,renew,release,revoke};
+module.exports={fields,join,busy,current,acquire,renew,release,revoke,uuid};

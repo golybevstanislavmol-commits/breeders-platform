@@ -2,6 +2,8 @@ const { createHash } = require('node:crypto');
 const { isDeepStrictEqual } = require('node:util');
 const D = require('./deskData');
 const locks = require('./orderEditLocks');
+const drafts = require('./orderDraft');
+const audit = require('./orderAudit');
 const { isLead } = require('./department');
 const CO = require('./checkout');
 const { editBlock, reviewPayment } = require('./orderFlow');
@@ -24,7 +26,8 @@ function version(o) {
 
 async function prepare(db,user,id,href) {
   const o=await D.order(db,user,id);
-  if (o.lock_id) throw new D.DeskError(locks.busy(o.lock_name),409);
+  // При перезагрузке GET может прийти до pagehide. Право записи даст только новый acquire.
+  if (o.lock_id && o.editor_id!==user.id) throw new D.DeskError(locks.busy(o.lock_name),409);
   const reason=editBlock(o);
   check(!reason,reason);
   const [buyer,products,benefits]=await Promise.all([
@@ -119,6 +122,21 @@ function checkVersion(o,b) {
 async function lock(db,req) {
   const b=req.body, actor=req.user.id;
   const o=await D.lockedOrder(db,req);
+  if (b.op==='draft' || (b.op==='release' && b.draft!=null)) {
+    checkVersion(o,b);
+    if (!locks.uuid(b.lease)) leaseLost();
+    const payload=drafts.parse(b);
+    check(payload,'Не удалось сохранить черновик. Проверьте поля и состав заказа.',400);
+    const saved=await drafts.write(db,o.id,actor,b,payload);
+    if (!saved) lost('Черновик или блокировка изменились. Откройте заказ заново.',true);
+    if (b.op==='draft') return {savedAt:saved.saved_at};
+  }
+  if (b.op==='discard') {
+    checkVersion(o,b);
+    if (!await locks.release(db,o.id,actor,b.lease)) leaseLost();
+    await drafts.clear(db,o.id,actor);
+    return {ok:true};
+  }
   if (b.op==='release') {
     // Ушедшая вкладка не может снять блокировку следующего редактора.
     await locks.release(db,o.id,actor,b.lease);
@@ -131,6 +149,8 @@ async function lock(db,req) {
     if (!renewed) leaseLost();
     return renewed;
   }
+  // Запасной выход для перезагрузки, если браузер не доставил pagehide.
+  if (b.op==='acquire' && b.departed) await locks.release(db,o.id,actor,b.departed);
   if (b.op==='resume') {
     const cfg=await checkoutConfig(db);
     if (b.revision!==checkoutRevision(cfg,'desk')) lost('Условия оформления изменились. Сверьте заказ и откройте новую форму.');
@@ -143,6 +163,11 @@ async function lock(db,req) {
     const editor=await locks.current(db,o.id);
     lost(editor ? locks.busy(editor) : 'Заказ освобождается. Повторите попытку.',true);
   }
+  const draft=await drafts.read(db,o,actor,b);
+  if (b.op==='resume') {
+    if (draft && ![b.writer,b.baseWriter].includes(draft.writer)) lost('В другой вкладке есть более новый черновик. Откройте заказ заново.');
+    result.baseWriter=draft?.writer;
+  } else result.draft=draft;
   return result;
 }
 
@@ -150,8 +175,7 @@ async function unlock(db,req) {
   check(req.user.is_admin || isLead(req.user),'Недостаточно прав для снятия блокировки.',403);
   const o=await D.lockedOrder(db,req);
   check(await locks.revoke(db,o.id,req.body.lock_id),'Блокировка уже изменилась. Откройте заказ заново.');
-  await db.query(`INSERT INTO order_events(order_id,actor,from_status,status,note)
-    VALUES ($1,$2,$3,$3,'Принудительно снята блокировка редактирования')`,[o.id,req.user.id,o.status]);
+  await audit.record(db,o,req.user.id,{note:'Принудительно снята блокировка редактирования'});
 }
 
 async function save(db,req) {
@@ -173,12 +197,13 @@ async function save(db,req) {
   }
   const {details,comment}=parse(o,b,cfg,total,req.user.id);
   const log=changes(o,items,total,details,comment);
-  if (!log.length) return false;
+  const delta=audit.diff(o,{...o,items,total,details,comment,address:details.address});
+  await drafts.clear(db,o.id,req.user.id);
+  if (!log.length && !delta.length) return false;
   await db.query(`UPDATE orders SET items=$2,total=$3,address=$4,details=$5,comment=$6,
     updated_at=now(),edit_revision=edit_revision+1 WHERE id=$1`,
     [o.id,JSON.stringify(items),total,details.address,details,comment]);
-  await db.query(`INSERT INTO order_events(order_id,actor,from_status,status,note)
-    VALUES($1,$2,$3,$3,$4)`,[o.id,req.user.id,o.status,'Заказ изменён\n'+log.join('\n')]);
+  await audit.record(db,o,req.user.id,{note:['Заказ изменён',...log].join('\n'),changes:delta});
   return true;
 }
 

@@ -5,6 +5,7 @@ const flow = require('./orderFlow');
 const warehouse = require('./warehouseLabel');
 const { describe } = require('./pickup');
 const pickupView = require('./pickupView');
+const products = require('./orderProducts');
 
 const fmt = new Intl.DateTimeFormat('ru-RU',{timeZone:'Europe/Moscow',day:'2-digit',month:'2-digit',year:'2-digit',hour:'2-digit',minute:'2-digit'});
 const stamp = date => fmt.format(date);
@@ -12,7 +13,8 @@ const amount = o => rub((Math.round(o.total*100) - o.points_used*100 + Math.roun
 const unknownFee = o => o.details?.method==='courier' && o.details.delivery_price==null;
 const missingDay = o => o.details?.method==='courier' && !o.details.date && !!o.details.delivery;
 const editable = o => !o.cancel_request_id && !o.exchange && ['new','confirmed'].includes(o.status);
-const state = o => html`<span class="ds-state ds-${o.status}">${ORDER_STATUS[o.status]}</span>`;
+const state = o => html`<span class="ds-state ds-${o.status}">${ORDER_STATUS[o.status]}</span>
+  ${o.my_draft && editable(o) && html`<small class="ds-my-draft">Мой черновик</small>`}`;
 const channel = o => o.created_by?'Менеджер':'Сайт';
 const owner = o => o.assignable ? o.owner||'Без ответственного' : 'Только администратор';
 const masked = phone => '+7 ··· ··· ' + phone.slice(-4,-2) + ' ' + phone.slice(-2);
@@ -49,7 +51,7 @@ function nextStep(o, admin, team) {
 
 function frame(base,title,content,{newOrder=false,data,back,team,editing=false}={}) {
   const admin = base==='/admin/desk';
-  return html`<link rel="stylesheet" href="/desk.css?v=4">
+  return html`<link rel="stylesheet" href="/desk.css?v=5">
   <script defer src="/desk.js?v=2"></script>
   <div class="desk" data-locks="${base}/locks">
     <nav class="ds-nav ds-toolbar" aria-label="Рабочее место">
@@ -114,7 +116,7 @@ function queue(base,data,buyer,archive,archivePage) {
         </div>
         <div class="ds-badge">${state(o)}${lockLabel(o)}${nextStep(o,base==='/admin/desk',team)}</div>
         <div class="ds-price"><b>${amount(o)}</b><small>${o.items.reduce((s,i)=>s+i.qty,0)} шт.${unknownFee(o)?' · без доставки':''}</small></div>
-      </a>${buyer && html`<div class="ds-again"><span>${o.items[0]?.name}${o.items.length>1?' и ещё '+(o.items.length-1):''}</span>${repeatLink(base,o.id,subject)}</div>`}`;
+      </a>${buyer && html`<div class="ds-again"><span>${products.title(o.items[0],data.links?.get(o.items[0]))}${o.items.length>1?' и ещё '+(o.items.length-1):''}</span>${repeatLink(base,o.id,subject)}</div>`}`;
     })}
   </section>`:archive.length?'':html`<section class="ds-box ds-empty"><h2>Заказов в этой выборке нет</h2>
     ${buyer && (q||source||data.owner||view!=='all')
@@ -128,7 +130,7 @@ function queue(base,data,buyer,archive,archivePage) {
   ${(archive.length || archivePage>1) ? html`<section id="archive" class="ds-box ds-old"><h2>Прошлые заказы из 1С</h2>
     ${archive.slice(0,10).map(a=>html`<div class="ds-old-row">
       <div class="ds-pair"><b>№ ${a.num} · ${a.day}</b>${repeatLink(base,'a'+a.id,subject)}</div>
-      ${a.items.filter(l=>!l.cancelled && l.qty>0).map(l=>html`<small>${l.name||l.sku||'Товар'} × ${l.pack>0?l.pack:l.qty}</small>`)}
+      ${a.items.filter(l=>!l.cancelled && l.qty>0).map(l=>html`<small>${products.title(l,data.links?.get(l))} × ${l.pack>0?l.pack:l.qty}</small>`)}
     </div>`)}
     <nav class="ds-pages">
       ${archivePage>1 && html`<a href="${href('all')}&archivePage=${archivePage-1}#archive">← Новее</a>`}
@@ -233,6 +235,16 @@ function lockPanel(base,o,token,data,row) {
   </div>`;
 }
 
+function eventChanges(event,stopped) {
+  const rows=event.changes?.filter(c=>!c.personal || !stopped);
+  if (!rows?.length) return '';
+  return html`<details class="ds-changes"><summary>Что изменилось · ${rows.length}</summary>
+    ${rows.map(c=>html`<div><b>${c.label}</b>
+      <span><small>Было</small>${c.from||'—'}</span>
+      <span><small>Стало</small>${c.to||'—'}</span></div>`)}
+  </details>`;
+}
+
 function detail(base,o,events,token,assign,snapshot,runs,data,row) {
   const d=o.details||{},admin=base==='/admin/desk';
   const profile=admin?(o.subject.startsWith('c')?'/admin/breeders/contact/'+o.subject.slice(1):'/admin/users/'+o.user_id):'/manager/'+o.subject+search({team:data.team,owner:data.owner});
@@ -250,7 +262,7 @@ function detail(base,o,events,token,assign,snapshot,runs,data,row) {
         <div class="ds-pair"><h1>Заказ № ${o.id}</h1>${state(o)}</div>
         <small>${channel(o)} · ${stamp(o.created_at)} МСК${admin?' · '+owner(o):''}</small>
         ${lockPanel(base,o,token,data,row)}
-        ${!o.lock_id && (blocked ? html`<small>${blocked}</small>` : html`<a class="ds-btn ds-soft" data-write href="${base}/${o.id}/edit${search(data,row)}">Изменить заказ</a>`)}
+        ${!o.lock_id && (blocked ? html`<small>${blocked}</small>` : html`<a class="ds-btn ds-soft" data-write href="${base}/${o.id}/edit${search(data,row)}">${o.my_draft?'Продолжить редактирование':'Изменить заказ'}</a>`)}
         ${data.lead && html`<div class="ds-pair ds-tip"><b>${o.owner_id?'Ответственный · '+o.owner:'Без ответственного'}</b>
           ${!o.lock_id && !o.stopped && html`<a data-write href="${profile}${profile.includes('?')?'&':'?'}assign=1#responsible">${o.owner_id?'Передать клиента':'Назначить ответственного'} →</a>`}</div>`}
         <div class="ds-pair"><h2><a href="${profile}">${o.name} →</a></h2>
@@ -285,7 +297,7 @@ function detail(base,o,events,token,assign,snapshot,runs,data,row) {
           <a href="#ds-history">История</a>
         </nav>
         <div id="ds-goods" class="ds-pane">
-          ${o.items.map(i=>html`<div class="ds-item"><div class="ds-pair"><div>${i.name}
+          ${o.items.map(i=>html`<div class="ds-item"><div class="ds-pair"><div>${products.title(i,snapshot?.get(i.product_id))}
             <small>${i.sku?'Арт. '+i.sku+' · ':''}${i.qty} × ${rub(i.price)}</small></div>
             <b>${rub(Math.round(i.price*100)*i.qty/100)}</b></div>
             ${availabilityLine(i,snapshot)}</div>`)}
@@ -296,9 +308,10 @@ function detail(base,o,events,token,assign,snapshot,runs,data,row) {
         </div>
         <div id="ds-history" class="ds-pane">
           ${events.map(e=>html`<div class="ds-event">
-            <b>${!e.from_status?'Заказ создан':e.from_status===e.status?'Запись сотрудника':ORDER_STATUS[e.from_status]+' → '+ORDER_STATUS[e.status]}</b>
-            <small>${stamp(e.created)} · ${e.name}</small>
-            ${e.note && html`<p>${e.note}</p>`}</div>`)}
+            <b>${!e.from_status?'Заказ создан':e.from_status===e.status?(e.changes?'Заказ изменён':'Запись сотрудника'):ORDER_STATUS[e.from_status]+' → '+ORDER_STATUS[e.status]}</b>
+            <small>${stamp(e.created)} · ${e.source==='onec'?'1С'+(e.name?' · инициатор '+e.name:''):e.name}</small>
+            ${e.note && !(e.changes && e.note.startsWith('Заказ изменён\n')) && html`<p>${e.note}</p>`}
+            ${eventChanges(e,o.stopped)}</div>`)}
           ${!o.created_by && html`<div class="ds-event"><b>Оформлен на сайте</b><small>${stamp(o.created_at)}</small></div>`}
         </div>
         ${!o.lock_id && !o.cancel_request_id && html`<form class="ds-progress" method="post" action="${url}">

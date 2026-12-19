@@ -3,6 +3,7 @@ const { ORDER_STATUS } = require('./views');
 const { iso, day } = require('./analytics');
 const { outcomes, labels } = require('./analyticsViews');
 const { customerHistory, text } = require('./deskData');
+const products = require('./orderProducts');
 const { composeAddress } = require('./checkout');
 const { cents } = require('./money');
 const { isLead, eligible, teamView, ownerFilter } = require('./department');
@@ -97,11 +98,14 @@ async function profile(db,user,contact,query) {
       ) LIMIT 1`, isLead(user) ? [contact.subject] : [contact.subject,user.id]),
     contact.result==='stop' ? [] : require('./services/clientAddresses').list(db,contact.subject),
   ]);
-  return { orders, history, actions:actions.rows, stats:stats.rows[0]?.client, addresses };
+  const visible=orders.slice(0,10);
+  const links=await products.resolve(db,visible.filter(o=>!o.archived).flatMap(o=>o.items),
+    visible.filter(o=>o.archived).flatMap(o=>o.items));
+  return { orders, links, history, actions:actions.rows, stats:stats.rows[0]?.client, addresses };
 }
 
 const clientStyles = html`<link rel="stylesheet" href="/managerClients.css?v=4">`;
-const styles = html`<link rel="stylesheet" href="/desk.css?v=3">${clientStyles}`;
+const styles = html`<link rel="stylesheet" href="/desk.css?v=5">${clientStyles}`;
 const masked = phone => '+7 ··· ··· ' + phone.slice(-4,-2) + ' ' + phone.slice(-2);
 const name = a => a.name||'Контакт № '+a.subject.slice(1);
 
@@ -201,7 +205,7 @@ function contactControls(a,{lead,staff,assign},csrf) {
   </details>`;
 }
 
-function purchase(o,subject,team) {
+function purchase(o,subject,team,links) {
   const unknown = o.method==='courier' && o.fee==null;
   const amount = (cents(o.total)-o.points_used*100+cents(o.fee||0))/100;
   const total = /руб|rub/i.test(o.currency)?rub(amount):amount.toLocaleString('ru-RU')+' '+o.currency;
@@ -215,7 +219,7 @@ function purchase(o,subject,team) {
       </div>
       <b>${total}</b>
     </div>
-    <div>${items.map(i=>html`<div>${i.name||i.sku||'Товар'} × ${o.archived&&i.pack>0?i.pack:i.qty}</div>`)}</div>
+    <div>${items.map(i=>html`<div>${products.title(i,links?.get(i))} × ${o.archived&&i.pack>0?i.pack:i.qty}</div>`)}</div>
     <div class="ds-pair">
       <small>${o.archived?'Архив 1С':o.by_staff?'Менеджер':'Сайт'} · ${o.stamp} МСК${unknown?' · без доставки':''}</small>
       <a class="ds-repeat" href="/manager/orders/new?repeat=${o.archived?'a':''}${o.id}&subject=${subject}${team?'&team=1':''}">Повторить и изменить</a>
@@ -243,7 +247,7 @@ function addressBook(addresses,adminSubject) {
     </section>`;
 }
 
-function card(data,{orders,history,actions,stats,addresses},csrf) {
+function card(data,{orders,links,history,actions,stats,addresses},csrf) {
   const a=data.selected, back=data.rows.find(r=>r.subject===a.subject)||data.rows[0];
   const ordersLink = h => href(data,a.subject,h)+'#mc-orders';
   return html`${styles}<div class="desk mc">
@@ -273,7 +277,7 @@ function card(data,{orders,history,actions,stats,addresses},csrf) {
         <div class="ds-pair mc-heading" id="mc-orders"><h2>История заказов</h2>
           <a href="/manager/orders?view=all&subject=${a.subject}${data.teamOrder?'&team=1':''}">Заказы клиента →</a></div>
         ${!orders.length&&html`<p>Здесь пока нет заказов.</p>`}
-        ${orders.slice(0,10).map(o=>purchase(o,a.subject,data.teamOrder))}
+        ${orders.slice(0,10).map(o=>purchase(o,a.subject,data.teamOrder,links))}
         ${(history>1||orders.length>10)&&html`<nav class="ds-pages" aria-label="История заказов">
           ${history>1&&html`<a href="${ordersLink(history-1)}">← Новее</a>`}
           ${orders.length>10&&html`<a href="${ordersLink(history+1)}">Старше →</a>`}</nav>`}

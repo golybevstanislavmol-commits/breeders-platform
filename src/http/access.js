@@ -20,6 +20,8 @@ const loadUser = wrap(async (req, res, next) => {
       // Рабочий логин не создаёт кабинет покупателя и не подтверждает номер.
       const path = req.path.toLowerCase().replace(/\/$/, '');
       if (path === '/app' && req.method === 'GET') return res.redirect('/manager/orders');
+      // Общая витрина для просмотра. Рабочий логин не получает корзину и оформление покупателя.
+      if (req.method === 'GET' && /^\/app\/(?:shop(?:\/(?:count|suggest))?|product\/[1-9]\d{0,9})$/.test(path)) return next();
       // Подсказки адреса и расчёт доставки используются и в рабочем месте.
       if (req.method === 'POST' && ['/app/delivery/suggest','/app/delivery/quote'].includes(path)) return next();
       if (/^\/app(?:\/|$)/.test(path) && !(path === '/app/profile' && req.method === 'GET') &&

@@ -11,6 +11,10 @@ const { toInt } = require('../input');
 const { cartMap } = require('../services/cart');
 const { page } = require('../http/pages');
 const { pool } = require('../db');
+const { isStaff } = require('../department');
+
+// У рабочего логина нет личной корзины или уровня лояльности.
+const shopper = user => user.staff_login ? [null,null] : [cartMap(user.id),earnFor(user)];
 
 module.exports = function register(app) {
   // Карточки отдаём порциями: ?p=N — показать первые N порций (ссылка «Показать ещё» работает и без JS),
@@ -29,12 +33,12 @@ module.exports = function register(app) {
     if (result.smart) return res.redirect(smartLink(result, f.q));
     const { facets } = result;
     const cards = cardsFor(result.list, all);
-    if (req.query.s && !req.query.part) SEARCH.log(f.qs || f.q, cards.length, req.user.id); // журнал: только отправленные из строки поиска
+    if (req.query.s && !req.query.part && !isStaff(req.user)) SEARCH.log(f.qs || f.q, cards.length, req.user.id);
     const pages = Math.max(1, Math.min(Math.ceil(cards.length / SHOP_PAGE) || 1, toInt(req.query.p) || 1));
     const shown = pages * SHOP_PAGE;
     const more = cards.length > shown ? { href: S.queryWithout({ ...f, p: pages + 1 }), left: cards.length - shown } : null;
     const [cart, earn, filterSettings] = await Promise.all([
-      cartMap(req.user.id), earnFor(req.user), req.query.part ? null : FEED.getSetting('shop_filters'),
+      ...shopper(req.user), req.query.part ? null : FEED.getSetting('shop_filters'),
     ]);
     if (req.query.part) {
       // Открытым до обновления вкладкам нужен шаблон и для первой фасовки.
@@ -97,6 +101,7 @@ module.exports = function register(app) {
     const related = all.filter(x => x.id !== p.id && x.in_stock && x.facets.pet === fp.pet && (!p.variant_group || x.variant_group !== p.variant_group))
       .sort((a, b) => (b.facets.category === fp.category) - (a.facets.category === fp.category) || b.sold - a.sold)
       .slice(0, 4);
-    page(req, res, `${p.brand} ${p.name}`, S.productPage({ p, facets: fp, related: C.groupVariants(related, all).slice(0, 4), variants, cart: await cartMap(req.user.id), earn: await earnFor(req.user) }), { wide: true });
+    const [cart,earn] = await Promise.all(shopper(req.user));
+    page(req, res, `${p.brand} ${p.name}`, S.productPage({ p, facets: fp, related: C.groupVariants(related, all).slice(0, 4), variants, cart, earn }), { wide: true });
   }));
 };

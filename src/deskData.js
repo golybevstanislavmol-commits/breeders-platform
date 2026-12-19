@@ -1,5 +1,6 @@
 const { randomUUID } = require('node:crypto');
 const locks = require('./orderEditLocks');
+const audit = require('./orderAudit');
 const CO = require('./checkout');
 const { checkoutRevision, checkoutConfig } = require('./services/checkoutConfig');
 const { totalFor } = require('./money');
@@ -97,6 +98,7 @@ const fields = `o.*,${locks.fields},u.name,CASE WHEN u.desk_guest THEN '+'||u.ph
   u.desk_guest,u.kennel,owner.name AS owner,l.manager AS owner_id,l.result='stop' AS stopped,${subjectSQL} subject,
   ${assignable} AS assignable,ut.state AS exchange,ut.job->>'number' AS remote_number`;
 const activeOrder = "o.status IN ('new','confirmed','shipped')";
+const myDraft = param => `EXISTS(SELECT FROM order_edit_drafts d WHERE d.order_id=o.id AND d.editor_id=${param}) AS my_draft`;
 // Счётчик и строки используют один и тот же предикат, выбранный по закрытому списку.
 const views = {
   open:['В работе',activeOrder],
@@ -128,18 +130,18 @@ async function list(db,user,query) {
   const pages = Math.ceil(counts[view]/pageSize);
   const page = Math.max(1,Math.min(pages,parseInt(query.page,10)||1));
   const fifo = ['new','open','free','delivery','review'].includes(view);
-  const {rows} = await db.query(`${latest} SELECT ${fields} ${where}
+  const {rows} = await db.query(`${latest} SELECT ${fields},${myDraft('$8')} ${where}
     AND (${choices[view][1]})
     ORDER BY ${fifo ? "(o.status='new') DESC,o.created_at ASC,o.id ASC" : 'o.id DESC'}
-    LIMIT ${pageSize} OFFSET $7`,[...args,(page-1)*pageSize]);
+    LIMIT ${pageSize} OFFSET $7`,[...args,(page-1)*pageSize,user.id]);
   const managers = team ? (await db.query(`SELECT id,name FROM users WHERE role IN ('manager','lead_manager')
     AND NOT is_admin AND NOT desk_guest ORDER BY name,id`)).rows : [];
   return {rows,filters,counts,view,page,pages,q,source,subject,lead,team,owner,managers};
 }
 async function order(db,user,id,lock=false) {
   check(/^[1-9]\d{0,9}$/.test(id) && +id<=2147483647,'Заказ не найден',404);
-  const {rows:[o]} = await db.query(`${latest} SELECT ${fields} ${orderSource(user)}
-    AND o.id=$2 ${lock?'FOR UPDATE OF o':''}`,[scope(user),id]);
+  const {rows:[o]} = await db.query(`${latest} SELECT ${fields},editing.editor_id,${myDraft('$3')} ${orderSource(user)}
+    AND o.id=$2 ${lock?'FOR UPDATE OF o':''}`,[scope(user),id,user.id]);
   check(o,'Заказ не найден',404);
   return o;
 }
@@ -155,12 +157,12 @@ async function orderAvailability(db, o) {
   const ids = o.items.map(i => i.product_id).filter(Number.isInteger);
   if (!ids.length) return new Map();
   const { rows } = await db.query(
-    'SELECT id,sku,stock,store_stock,stock_snapshot_at FROM products WHERE id=ANY($1::int[])', [ids]);
+    'SELECT id,sku,active,price,stock,store_stock,stock_snapshot_at FROM products WHERE id=ANY($1::int[])', [ids]);
   return new Map(rows.map(p => [p.id, p]));
 }
 
 async function history(db,id) {
-  return (await db.query(`SELECT e.*,a.name FROM order_events e JOIN users a ON a.id=e.actor
+  return (await db.query(`SELECT e.*,coalesce(e.actor_name,a.name) AS name FROM order_events e LEFT JOIN users a ON a.id=e.actor
     WHERE order_id=$1 ORDER BY e.id DESC`,[id])).rows;
 }
 // The profile, repeat form and archive list use the same ownership check.
@@ -352,8 +354,8 @@ async function create(db,req,normPhone) {
   check(String(details.delivery_price??'')===b.expected_delivery,'Стоимость доставки изменилась. Обновите форму.',409);
   const {rows:[o]} = await db.query(`INSERT INTO orders (user_id,items,address,comment,total,details,checkout_key,created_by)
     VALUES($1,$2,$3,$4,$5,$6,$7,$8) RETURNING id`,[buyer.id,JSON.stringify(items),details.address,comment,total,details,b.key,actor.id]);
-  await db.query(`INSERT INTO order_events(order_id,actor,status,note) VALUES($1,$2,'new',$3)`,
-    [o.id,actor.id,previous?'На основе заказа '+previous.label:b.subject==='new'?'Менеджер отметил согласие клиента на обработку данных.':null]);
+  await audit.record(db,o,actor.id,{status:'new',
+    note:previous?'На основе заказа '+previous.label:b.subject==='new'?'Менеджер отметил согласие клиента на обработку данных.':null});
   return o.id;
 }
 async function deliveryRuns(db,total,lock=false) {
@@ -389,8 +391,7 @@ async function update(db,req) {
   if (status==='request_cancel') {
     check(!req.user.is_admin && reviewPayment(o) && nextStatuses(o).includes('cancelled') && note,
       'Проверьте статус, причину отмены и предыдущие запросы.',409);
-    const {rows:[event]}=await db.query(`INSERT INTO order_events(order_id,actor,from_status,status,note)
-      VALUES ($1,$2,$3,$3,$4) RETURNING id`,[o.id,actor,from,'Запрос на отмену · '+note]);
+    const event=await audit.record(db,o,actor,{note:'Запрос на отмену · '+note});
     await db.query('UPDATE orders SET cancel_request_id=$2 WHERE id=$1',[o.id,event.id]);
     return 'Запрос передан администратору. Статус заказа и баллы не изменились.';
   }
@@ -400,8 +401,7 @@ async function update(db,req) {
       'Проверьте запрос на отмену и укажите причину решения.',409);
     await db.query('UPDATE orders SET cancel_request_id=NULL WHERE id=$1',[o.id]);
     if (status==='reject_cancel') {
-      await db.query(`INSERT INTO order_events(order_id,actor,from_status,status,note)
-        VALUES ($1,$2,$3,$3,$4)`,[o.id,actor,from,'Отмена отклонена · '+note]);
+      await audit.record(db,o,actor,{note:'Отмена отклонена · '+note});
       return 'Запрос отклонён. Работа с заказом продолжена.';
     }
   }
@@ -415,6 +415,7 @@ async function update(db,req) {
   const agreed = text(req.body.agreed_day,20);
   const run = text(req.body.agreed_run,100);
   check(noteOnly ? note || fee || agreed || run : transitions[from]?.includes(status),'Проверьте статус или текст заметки',409);
+  const before={...o,details:structuredClone(o.details)};
   let schedule;
   if ((agreed || run) && status!=='cancelled') {
     const { validDay, moscowDay } = require('./delivery/runs');
@@ -448,8 +449,7 @@ async function update(db,req) {
   const result = noteOnly ? {} : await change(db,o,{status,actor,cancelReason:note,reviewed});
   check(!result.error,result.error,409);
   const message = [result.queued,schedule,quote,reviewed && status==='cancelled' && 'Оплата проверена администратором',note].filter(Boolean).join('\n') || null;
-  await db.query(`INSERT INTO order_events(order_id,actor,from_status,status,note) VALUES($1,$2,$3,$4,$5)`,
-    [o.id,actor,from,result.queued?from:status,message]);
+  await audit.record(db,o,actor,{status:result.queued?from:status,note:message,changes:audit.diff(before,o)});
   return result.queued || (noteOnly?'Данные сохранены':'Статус заказа обновлён');
 }
 

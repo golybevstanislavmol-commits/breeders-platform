@@ -80,6 +80,52 @@
     const token = field('token').value;
     const expired = 'Время редактирования истекло. Проверьте актуальную версию заказа.';
     let lease, expires, timer, pending = false, saving = false, leaving = false, closed = false;
+    const idle = notice.querySelector('.df-idle');
+    const countdown = idle.querySelector('[role=timer]');
+    let lastAction, reportedAction, warnAfter, idleLimit, idleTimer, renewAgain = false;
+
+    function hideIdle() {
+      clearTimeout(idleTimer);
+      idle.hidden = true;
+      notice.classList.remove('is-idle');
+    }
+    // Считаем от последнего действия. Браузер может приостанавливать таймеры в фоне.
+    function checkIdle() {
+      if (!lease || closed || saving || leaving) return;
+      clearTimeout(idleTimer);
+      const elapsed = Date.now() - lastAction;
+      const remaining = idleLimit - elapsed;
+      if (remaining <= 0) return end('Блокировка снята из-за бездействия. Изменения не сохранены. Откройте заказ заново.');
+      if (elapsed < warnAfter) {
+        idleTimer = setTimeout(checkIdle, warnAfter - elapsed);
+        return;
+      }
+      const seconds = Math.ceil(remaining / 1000);
+      countdown.textContent = Math.floor(seconds / 60) + ':' + String(seconds % 60).padStart(2, '0');
+      idle.hidden = false;
+      notice.classList.add('is-idle');
+      idleTimer = setTimeout(checkIdle, remaining % 1000 || 1000);
+    }
+    function activity(event) {
+      if (!lease || closed || saving || leaving || document.hidden || !event.isTrusted) return;
+      const now = Date.now();
+      if (now - lastAction >= idleLimit) return checkIdle();
+      if (now >= expires) return end(expired);
+      const resume = !idle.hidden || now - lastAction >= warnAfter;
+      lastAction = now;
+      if (resume) {
+        hideIdle();
+        checkIdle();
+        // Сразу продлеваем короткий остаток, даже если предыдущий запрос ещё в пути.
+        if (pending) renewAgain = true;
+        else refresh();
+      }
+    }
+    // Учитываем жест прокрутки, чтобы сдвиг страницы самим интерфейсом
+    // (например, появление предупреждения) не продлевал блокировку.
+    for (const type of ['input', 'keydown', 'click', 'wheel', 'touchmove']) {
+      document.addEventListener(type, activity, {capture:true, passive:true});
+    }
 
     function status(message, warning = false) {
       const label = notice.querySelector('span');
@@ -97,6 +143,7 @@
       if (closed) return;
       closed = true;
       clearTimeout(timer);
+      hideIdle();
       form.inert = true;
       submit.disabled = true;
       if (message) status(message, true);
@@ -116,6 +163,7 @@
       leaving = true;
       form.inert = true;
       clearTimeout(timer);
+      hideIdle();
       const controller = new AbortController();
       const timeout = setTimeout(() => controller.abort(), 1500);
       try {
@@ -136,10 +184,13 @@
       if (closed || pending || saving || leaving) return;
       clearTimeout(timer);
       const start = Date.now();
+      if (lease && start - lastAction >= idleLimit) return checkIdle();
       if (lease && start >= expires) return end(expired);
       pending = true;
       const body = new URLSearchParams({ token, version: edit.value, op: lease ? 'renew' : 'acquire' });
       if (lease) body.set('lease', lease);
+      const action = lastAction;
+      if (lease && action > reportedAction) body.set('activityAgeMs', Math.max(0, start - action));
       const controller = new AbortController();
       const timeout = setTimeout(() => controller.abort(), lease ? Math.min(10000, expires - start) : 10000);
       try {
@@ -153,9 +204,14 @@
         if (!lease) {
           lease = data.lease;
           if (!lease) return end('Не удалось открыть заказ для редактирования.');
+          if (Date.now() >= expires) return end(expired);
+          warnAfter = (data.warnAfter ?? 300) * 1000;
+          idleLimit = (data.idleLimit ?? 420) * 1000;
+          lastAction = reportedAction = start;
+          checkIdle();
           form.inert = false;
           totals();
-        }
+        } else reportedAction = action;
         status('Вы редактируете заказ. Коллегам доступен только просмотр.');
         timer = setTimeout(refresh, 30000);
       } catch (err) {
@@ -168,25 +224,36 @@
       } finally {
         clearTimeout(timeout);
         pending = false;
+        if (renewAgain) {
+          renewAgain = false;
+          refresh();
+        }
       }
     }
     window.addEventListener('pagehide', () => end('Редактирование завершено. Откройте заказ заново.'));
     window.addEventListener('online', refresh);
-    document.addEventListener('visibilitychange', () => { if (!document.hidden) refresh(); });
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden) return;
+      checkIdle();
+      refresh();
+    });
     refresh();
     return {
       end,
       saved() { lease = null; },
       startSave(body) {
         if (closed || saving || leaving || !lease) return false;
+        if (Date.now() - lastAction >= idleLimit) return checkIdle();
         if (Date.now() >= expires) return end(expired);
         saving = true;
+        hideIdle();
         clearTimeout(timer);
         body.set('lease', lease);
         return true;
       },
       resume() {
         saving = false;
+        checkIdle();
         refresh();
         return !closed;
       },

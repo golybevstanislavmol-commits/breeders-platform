@@ -125,8 +125,9 @@ async function lock(db,req) {
   check(['acquire','renew'].includes(b.op),'Неизвестное действие.',400);
   checkVersion(o,b);
   if (b.op==='renew') {
-    if (!await locks.renew(db,o.id,actor,b.lease)) lost();
-    return {ttl:locks.ttl};
+    const renewed=await locks.renew(db,o.id,actor,b.lease,b.activityAgeMs);
+    if (!renewed) lost();
+    return renewed;
   }
   const result=await locks.acquire(db,o.id,actor);
   if (!result) {

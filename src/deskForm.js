@@ -64,10 +64,15 @@ function form({ base, token, key, cfg, days, client, repeat = null, edit = null 
   const method = methods.includes(previous.method) ? previous.method : methods[0];
   const address = previous.method === 'courier' ? previous.addr || {} : {};
   const dynamic = cfg.courier && cfg.delivery?.enabled;
-  return html`<link rel="stylesheet" href="/deskForm.css?v=9">
+  return html`<link rel="stylesheet" href="/deskForm.css?v=10">
   ${cfg.courier ? deliveryAssets(dynamic) : ''}
   ${edit && html`<div class="df-lock" id="df-lock">
     <span role="status">Проверяем, свободен ли заказ…</span>
+    <div class="df-idle" hidden>
+      <div><strong role="alert">Вы ещё редактируете заказ?</strong>
+        <div>Блокировка снимется через <b role="timer"></b></div></div>
+      <button class="ds-btn" type="button">Продолжить работу</button>
+    </div>
     <a href="${edit.href}" hidden>Вернуться к заказу</a>
     <noscript>Для редактирования включите JavaScript в браузере.</noscript>
   </div>`}
@@ -191,7 +196,7 @@ function form({ base, token, key, cfg, days, client, repeat = null, edit = null 
       ${edit && html`<a class="df-cancel" href="${edit.href}">Вернуться без сохранения</a>`}
     </aside>
   </form>
-  <script src="/deskForm.js?v=13" defer></script>`;
+  <script src="/deskForm.js?v=14" defer></script>`;
 }
 
 module.exports = { form, clientForForm };

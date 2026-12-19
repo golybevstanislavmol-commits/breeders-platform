@@ -48,6 +48,8 @@
 .df-hint small { font-size:12px }
 .df .df-hint:hover,.df-results .df-item:focus-within { background:#dbf1ff }
 .df .df-more { width:100% }
+.df .df-add { width:132px; min-height:48px; padding:5px 8px; font-variant-numeric:tabular-nums }
+.df-in-order { display:block; font-size:12px; font-weight:600; color:var(--green) }
 #df-products button { scroll-margin-block:12px }
 .df button.df-match { display:block; width:100%; padding:10px; text-align:left; color:var(--ink); background:transparent; border-radius:8px }
 .df-item { padding:12px 0; color:var(--ink) }

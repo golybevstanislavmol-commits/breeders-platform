@@ -64,7 +64,7 @@ function form({ base, token, key, cfg, days, client, repeat = null, edit = null 
   const method = methods.includes(previous.method) ? previous.method : methods[0];
   const address = previous.method === 'courier' ? previous.addr || {} : {};
   const dynamic = cfg.courier && cfg.delivery?.enabled;
-  return html`<link rel="stylesheet" href="/deskForm.css?v=7">
+  return html`<link rel="stylesheet" href="/deskForm.css?v=8">
   ${cfg.courier ? deliveryAssets(dynamic) : ''}
   <form class="df" method="post" action="${base}${edit ? '/' + edit.id + '/edit' : '/new'}" autocomplete="off" data-base="${base}"
     data-delivery="${dynamic ? '' : cfg.courier_price}" data-free="${dynamic ? '' : cfg.free_from}"
@@ -185,7 +185,7 @@ function form({ base, token, key, cfg, days, client, repeat = null, edit = null 
       ${edit && html`<a class="df-cancel" href="${edit.href}">Вернуться без сохранения</a>`}
     </aside>
   </form>
-  <script src="/deskForm.js?v=11" defer></script>`;
+  <script src="/deskForm.js?v=12" defer></script>`;
 }
 
 module.exports = { form, clientForForm };

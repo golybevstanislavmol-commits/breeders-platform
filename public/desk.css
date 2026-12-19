@@ -120,6 +120,10 @@
 .ds-row{scroll-margin:90px 0 110px}
 .ds-row:target{background:var(--soft)}
 .ds-search input{min-width:0}
+.ds-archive-search input[type=search]{grid-row:1}
+.ds-archive-search button{grid-row:1;grid-column:3}
+.ds-archive-lines .ds-item .ds-pair>div:last-child{flex:0 1 auto;text-align:right}
+.ds-archive-lines .ds-item .ds-product span{display:none}
 .ds-toolbar{margin-bottom:16px}
 .ds-toolbar a,.ds-notes summary,.ds-cancel summary{display:inline-flex;align-items:center;min-height:40px}
 .ds-alerts{margin-left:auto}

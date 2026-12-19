@@ -18,9 +18,9 @@ const check = (ok, message, status) => { if (!ok) throw new DeskError(message, s
 const text = (value, max = 100) => typeof value === 'string' ? value.replaceAll('\0','').trim().slice(0, max) : '';
 const scope = user => user.is_admin ? null : user.id;
 // Смена вида очереди сужает выборку. Прямые ссылки и запись всегда сверяются с ролью.
+const currentLead = `EXISTS(SELECT FROM users viewer WHERE viewer.id=$1 AND viewer.role='lead_manager' AND NOT viewer.is_admin AND NOT viewer.desk_guest)`;
 const allowed = (user,subject,manager,ownOnly=false) => isLead(user) && !ownOnly
-  ? `(EXISTS(SELECT FROM users viewer WHERE viewer.id=$1 AND viewer.role='lead_manager' AND NOT viewer.is_admin AND NOT viewer.desk_guest)
-      AND ${eligible(subject,manager)})`
+  ? `(${currentLead} AND ${eligible(subject,manager)})`
   : `($1::int IS NULL OR ${manager}=$1)`;
 const phonePart = q => {
   const d = q.replace(/\D/g, '');
@@ -87,18 +87,22 @@ async function products(db,query,refresh=true) {
 
 const subjectSQL = `coalesce('c'||u.desk_contact_id,'u'||u.id)`;
 const assignable = `(NOT u.is_admin AND u.role='breeder' AND (u.desk_contact_id IS NULL OR ${contactOK}))`;
-const orderSource = (user,ownOnly=false) => `FROM orders o JOIN users u ON u.id=o.user_id
+const orderJoins = `FROM orders o JOIN users u ON u.id=o.user_id
   LEFT JOIN archive_contacts c ON c.id=u.desk_contact_id
   LEFT JOIN latest l ON l.subject=${subjectSQL}
   LEFT JOIN users owner ON owner.id=l.manager
   LEFT JOIN ut_orders ut ON ut.order_id=o.id
-  ${locks.join}
+  ${locks.join}`;
+const orderSource = (user,ownOnly=false) => `${orderJoins}
   WHERE ($1::int IS NULL OR (${allowed(user,subjectSQL,'l.manager',ownOnly)} AND ${assignable}))`;
 const fields = `o.*,${locks.fields},u.name,CASE WHEN u.desk_guest THEN '+'||u.phone ELSE u.phone END phone,
   u.desk_guest,u.kennel,owner.name AS owner,l.manager AS owner_id,l.result='stop' AS stopped,${subjectSQL} subject,
   ${assignable} AS assignable,ut.state AS exchange,ut.job->>'number' AS remote_number`;
 const activeOrder = "o.status IN ('new','confirmed','shipped')";
 const myDraft = param => `EXISTS(SELECT FROM order_edit_drafts d WHERE d.order_id=o.id AND d.editor_id=${param}) AS my_draft`;
+const linkedArchive = `(SELECT a.id FROM archive_orders a WHERE a.ref=CASE
+  WHEN ut.job->>'ref' ~* '^[a-f0-9]{8}-([a-f0-9]{4}-){3}[a-f0-9]{12}$' THEN (ut.job->>'ref')::uuid END
+  AND NOT (a.data ? 'redacted')) AS archive_id`;
 // Счётчик и строки используют один и тот же предикат, выбранный по закрытому списку.
 const views = {
   open:['В работе',activeOrder],
@@ -140,7 +144,7 @@ async function list(db,user,query) {
 }
 async function order(db,user,id,lock=false) {
   check(/^[1-9]\d{0,9}$/.test(id) && +id<=2147483647,'Заказ не найден',404);
-  const {rows:[o]} = await db.query(`${latest} SELECT ${fields},editing.editor_id,${myDraft('$3')} ${orderSource(user)}
+  const {rows:[o]} = await db.query(`${latest} SELECT ${fields},editing.editor_id,${myDraft('$3')},${linkedArchive} ${orderSource(user)}
     AND o.id=$2 ${lock?'FOR UPDATE OF o':''}`,[scope(user),id,user.id]);
   check(o,'Заказ не найден',404);
   return o;
@@ -165,34 +169,107 @@ async function history(db,id) {
   return (await db.query(`SELECT e.*,coalesce(e.actor_name,a.name) AS name FROM order_events e LEFT JOIN users a ON a.id=e.actor
     WHERE order_id=$1 ORDER BY e.id DESC`,[id])).rows;
 }
-// The profile, repeat form and archive list use the same ownership check.
-// Exclude every document linked to a site order: its site owner is authoritative,
-// even if a different contact's phone was found in the delivery instructions.
-const visibleArchive = user => `${latest}, owned AS (
-    SELECT c.phone FROM archive_contacts c LEFT JOIN latest l ON l.subject='c'||c.id
-    WHERE ${contactOK} AND (('c'||c.id=$2 AND ${allowed(user,"'c'||c.id",'l.manager')})
-      OR (c.disposition='customer' AND ((l.manager IS NULL ${isLead(user) ? 'AND EXISTS(SELECT FROM latest WHERE subject=$2 AND manager IS NOT NULL)' : ''}) OR ${allowed(user,"'c'||c.id",'l.manager')})
-        AND EXISTS(SELECT FROM verified_phones v JOIN users u ON u.id=v.uid
-          WHERE v.phone=c.phone AND 'u'||v.uid=$2 AND u.desk_contact_id IS NULL
-          AND NOT u.is_admin AND u.role='breeder')
-        AND ${allowed(user,'$2::text','(SELECT manager FROM latest WHERE subject=$2)')}))
-  ), visible AS (
-    SELECT a.id,a.num,a.ordered,a.total,a.currency,a.data->'lines' items
-    FROM archive_orders a LEFT JOIN archive_groups g ON g.id=a.group_id
-    WHERE a.posted AND a.total>0 AND NOT (a.data ? 'redacted') AND a.status !~* 'отмен|отказ|аннулир'
-      AND a.phones && ARRAY(SELECT phone FROM owned)
-      AND (a.group_id IS NULL OR EXISTS(SELECT FROM owned WHERE phone=ANY(a.phones) AND g.roles->>phone='primary'))
-      AND NOT EXISTS(SELECT FROM ut_orders ut WHERE lower(ut.job->>'ref')=a.ref::text)
-      AND EXISTS(SELECT FROM jsonb_array_elements(a.data->'lines') l
-        WHERE l->>'cancelled' IS DISTINCT FROM 'true' AND (l->>'qty')::numeric>0)
+// Один и тот же доступ к документам для профиля, списка и прямых ссылок.
+// $2 — конкретная карточка клиента или NULL для поиска по всему доступному архиву.
+const archiveContacts = user => `owned AS (
+    SELECT c.phone,nullif(c.display_name,'') AS name,c.kennel,
+      (l.result='stop' OR ul.result='stop') AS stopped
+    FROM archive_contacts c LEFT JOIN latest l ON l.subject='c'||c.id
+    LEFT JOIN verified_phones v ON v.phone=c.phone AND c.disposition='customer'
+    LEFT JOIN users u ON u.id=v.uid AND u.desk_contact_id IS NULL AND NOT u.is_admin AND u.role='breeder'
+    LEFT JOIN latest ul ON ul.subject='u'||u.id
+    WHERE ${contactOK} AND (
+      (($2::text IS NULL OR 'c'||c.id=$2) AND ${allowed(user,"'c'||c.id",'l.manager')})
+      ${isLead(user) ? `OR ($2 IS NULL AND ${currentLead})` : ''}
+      OR (u.id IS NOT NULL AND ($2 IS NULL OR 'u'||u.id=$2)
+        AND ((l.manager IS NULL ${isLead(user) ? 'AND ul.manager IS NOT NULL' : ''}) OR ${allowed(user,"'c'||c.id",'l.manager')})
+        AND ${allowed(user,"'u'||u.id",'ul.manager')}))
   )`;
+// Упоминание номера получателя или курьера не даёт прав на заказ.
+const primaryPhone = `CASE WHEN a.group_id IS NULL THEN a.phones[1] ELSE
+  (SELECT min(n) FROM unnest(a.phones) n WHERE g.roles->>n='primary' HAVING count(*)=1) END`;
+const repeatable = `a.posted AND a.total>0 AND a.status !~* 'отмен|отказ|аннулир'
+  AND EXISTS(SELECT FROM jsonb_array_elements(a.data->'lines') l
+    WHERE l->>'cancelled' IS DISTINCT FROM 'true' AND (l->>'qty')::numeric>0)`;
+// Связанный с сайтом документ учитывается по владельцу заказа сайта, без дубля в истории.
+const visibleArchive = user => `${latest}, ${archiveContacts(user)}, visible AS (
+    SELECT a.id,a.num,a.ordered,a.total,a.currency,a.data->'lines' items,a.status,a.posted,
+      (${repeatable}) can_repeat
+    FROM archive_orders a LEFT JOIN archive_groups g ON g.id=a.group_id
+    JOIN owned ON owned.phone=${primaryPhone}
+    WHERE NOT (a.data ? 'redacted') AND a.phones && ARRAY(SELECT phone FROM owned)
+      AND NOT EXISTS(SELECT FROM ut_orders ut WHERE lower(ut.job->>'ref')=a.ref::text)
+  )`;
+
+// Архив открывается на чтение отдельно от операций над заказом. Документ,
+// выгруженный сайтом, принадлежит клиенту сайта даже при другом номере в 1С.
+// Это условие применяется только в двух GET-обработчиках архива. Проверки
+// рабочей очереди, назначения, редактирования и повторов остаются прежними.
+const archiveSiteSource = user => `${orderJoins} WHERE ${assignable} AND ${isLead(user) ? currentLead : 'l.manager=$1'}`;
+const archiveReader = user => `${latest}, ${archiveContacts(user)}, site AS (
+    SELECT o.id, u.name, u.kennel, l.result='stop' stopped
+    ${archiveSiteSource(user)} AND ut.job->>'ref' IS NOT NULL AND ($2 IS NULL OR ${subjectSQL}=$2)
+  ), documents AS (
+    SELECT a.id,a.num,a.ordered,to_char(a.ordered,'DD.MM.YYYY HH24:MI') stamp,
+      a.posted,a.status,a.total,a.currency,a.phones,a.data,g.roles,
+      coalesce(s.name,b.name,nullif(a.data->>'name','')) AS name,
+      coalesce(s.kennel,b.kennel) AS kennel,coalesce(s.stopped,b.stopped,false) AS stopped
+    FROM archive_orders a LEFT JOIN archive_groups g ON g.id=a.group_id
+    LEFT JOIN ut_orders ut ON lower(ut.job->>'ref')=a.ref::text
+    LEFT JOIN site s ON s.id=ut.order_id
+    LEFT JOIN owned b ON ut.order_id IS NULL AND b.phone=${primaryPhone}
+    WHERE NOT (a.data ? 'redacted') AND (s.id IS NOT NULL OR b.phone IS NOT NULL
+      ${isLead(user) ? `OR ($2 IS NULL AND ${currentLead})` : ''})
+  )`;
+
+async function archiveIndex(db,user,query) {
+  const shop=query.source==='shop';
+  const q=text(query.q), page=Math.max(1,Math.min(100000,parseInt(query.page,10)||1));
+  const digits=/^[+0-9() .-]{4,}$/.test(q) ? phonePart(q) : null;
+  const offset=(page-1)*pageSize, term=q.replace(/^№\s*/,'')||q;
+  const {rows}=shop ? await db.query(`${latest}
+    SELECT o.id,o.id AS num,to_char(o.created_at AT TIME ZONE 'Europe/Moscow','DD.MM.YYYY HH24:MI') stamp,
+      o.status,o.total,o.details,o.points_used,u.name,u.kennel,l.result='stop' stopped,
+      ARRAY[CASE WHEN u.desk_guest THEN '+'||u.phone ELSE u.phone END] phones,
+      ut.job->>'number' remote_number
+    ${archiveSiteSource(user)}
+      AND ($2='' OR o.id::text=$2 OR strpos(lower(ut.job->>'number'),lower($2))>0
+        OR strpos(lower(concat_ws(' ',u.name,u.kennel,o.address,o.details->>'name',o.details->'buyer'->>'name')),lower($2))>0
+        OR strpos(u.phone,$3)>0 OR strpos(regexp_replace(o.details->>'phone','[^0-9]','','g'),$3)>0
+        OR strpos(regexp_replace(o.details->'buyer'->>'phone','[^0-9]','','g'),$3)>0)
+    ORDER BY o.created_at DESC,o.id DESC LIMIT ${pageSize+1} OFFSET $4`,[user.id,term,digits,offset])
+    : await db.query(`${archiveReader(user)}
+    SELECT id,num,stamp,status,posted,total,currency,phones,name,kennel,stopped,
+      data->>'warehouse' warehouse FROM documents
+    WHERE $3='' OR strpos(lower(num),lower($3))>0
+      OR strpos(lower(concat_ws(' ',name,kennel,data->>'name',data->>'kennel',data->>'address')),lower($3))>0
+      OR strpos(array_to_string(phones,' '),$4)>0
+    ORDER BY ordered DESC,id DESC LIMIT ${pageSize+1} OFFSET $5`,
+    [user.id,null,term,digits,offset]);
+  return {q,page,shop,more:rows.length>pageSize,rows:rows.slice(0,pageSize)};
+}
+
+async function archiveDetail(db,user,id,subject=null) {
+  if (/^s[1-9]\d{0,9}$/.test(id) && +id.slice(1)<=2147483647 && subject===null) {
+    const {rows:[o]}=await db.query(`${latest} SELECT ${fields},${linkedArchive}
+      ${archiveSiteSource(user)} AND o.id=$2`,[user.id,id.slice(1)]);
+    check(o,'Заказ не найден',404);
+    return {...o,readOnly:true};
+  }
+  check(/^[1-9]\d{0,9}$/.test(id) && +id<=2147483647,'Заказ не найден',404);
+  if (subject!==null) check(typeof subject==='string' && /^[uc]\d{1,10}$/.test(subject),'Заказ не найден',404);
+  const {rows:[o]}=await db.query(`${archiveReader(user)}
+    SELECT * FROM documents WHERE id=$3`,[scope(user),subject,id]);
+  check(o,'Заказ не найден',404);
+  return {...o,items:o.data.lines||[]};
+}
 async function archive(db,user,buyer,id=null,page=1,{q='',owner=''}={}) {
   const phone=/^[+0-9() -]{4,}$/.test(q)?phonePart(q):null;
   const isClient=!q || !q.startsWith('№') &&
     ([buyer.name,buyer.kennel].some(s=>s?.toLowerCase().includes(q.toLowerCase())) || (phone&&buyer.phone.includes(phone)));
   return (await db.query(`${visibleArchive(user)}
-    SELECT id,num,to_char(ordered,'DD.MM.YYYY') AS day,items,count(*) OVER()::int AS matches FROM visible
-    WHERE ($3::int IS NULL OR id=$3)
+    SELECT id,num,to_char(ordered,'DD.MM.YYYY') AS day,items,status,posted,can_repeat,count(*) OVER()::int AS matches FROM visible
+    WHERE ($3::int IS NULL OR (id=$3 AND can_repeat))
       AND ($5='' OR strpos(lower(num),lower($5))>0)
       AND ($6='' OR $6=coalesce((SELECT manager::text FROM latest WHERE subject=$2),'free'))
     ORDER BY ordered DESC,id DESC LIMIT 11 OFFSET $4`,[scope(user),buyer.subject,id,(page-1)*10,
@@ -205,10 +282,10 @@ async function customerHistory(db,user,buyer,page=1) {
     SELECT o.id, o.created_at AT TIME ZONE 'Europe/Moscow' AS ordered,
       o.created_by IS NOT NULL AS by_staff, o.status, o.items, o.total, 'RUB' AS currency,
       o.points_used, o.details->>'method' AS method, o.details->>'delivery_price' AS fee,
-      ut.job->>'number' AS num, false AS archived
+      ut.job->>'number' AS num, false AS archived, true AS can_repeat, NULL::boolean AS posted
     ${orderSource(user)} AND ${subjectSQL}=$2
     UNION ALL
-    SELECT id,ordered,false,NULL,items,total,currency,0,NULL,NULL,num,true FROM visible
+    SELECT id,ordered,false,status,items,total,currency,0,NULL,NULL,num,true,can_repeat,posted FROM visible
   )
     SELECT *,to_char(ordered,'DD.MM.YYYY HH24:MI') AS stamp FROM purchases
     ORDER BY ordered DESC,archived,id DESC LIMIT 11 OFFSET $3`,
@@ -453,4 +530,4 @@ async function update(db,req) {
   return result.queued || (noteOnly?'Данные сохранены':'Статус заказа обновлён');
 }
 
-module.exports={DeskError,text,clients,client,products,list,order,editLocks,orderAvailability,history,create,update,transitions,archive,customerHistory,repeatOrder,deliveryRuns,lockedOrder,cart};
+module.exports={DeskError,text,clients,client,products,list,order,editLocks,orderAvailability,history,create,update,transitions,archive,archiveIndex,archiveDetail,customerHistory,repeatOrder,deliveryRuns,lockedOrder,cart};

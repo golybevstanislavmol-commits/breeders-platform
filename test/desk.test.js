@@ -428,9 +428,30 @@ test('Рабочее место менеджера на изолированно
       VALUES ($1,$2,'2025-11-30',true,'Закрыт',800,'RUB',$3,$4,$5) RETURNING *`,
       [randomUUID(), num, grouped ? phones : [c.phone], grouped ? group.id : null,
         { lines: [{ qty: 2, pack: 2, price: 400, name: 'Корм с индейкой', sku: product.sku }], ...extra }]);
-    const original = await archive('УТ-112233', { note: 'Служебное из архива', address: 'Старый адрес получателя' });
+    const original = await archive('УТ-112233', { note: 'Служебное из архива', address: 'Старый адрес получателя',
+      delivery:'Позвонить заранее',extra:'<script>проверка</script>',warehouse:'Варшавка' });
     const hidden = await archive('УТ-112234', { redacted: true });
     const ambiguous = await archive('УТ-112235', {}, true);
+    const historyUrl = desk+'/archive';
+    const open = o => historyUrl+'/'+o.id;
+    const contents = await a(open(original));
+    assert.equal(contents.status,200);
+    assert.match(contents.text,/Служебное из архива/);
+    assert.match(contents.text,/Старый адрес получателя/);
+    assert.match(contents.text,/Позвонить заранее/);
+    assert.match(contents.text,/&lt;script&gt;проверка&lt;\/script&gt;/);
+    assert.match(contents.text,/Склад · Москва/);
+    assert.ok(contents.text.includes(c.phone));
+    assert.match(contents.text,/400 ₽/);
+    assert.doesNotMatch(contents.text,/name="status"|\/edit"|<script>проверка/);
+    const list=await a(historyUrl+'?q=89000000023');
+    assert.equal(list.status,200);
+    assert.match(list.text,/УТ-112233/);
+    assert.doesNotMatch(list.text,/УТ-112234|УТ-112235/);
+    denied(await b(open(original)+'?team=1&subject='+key));
+    denied(await a(open(original)+'?subject='+otherKey));
+    for (const o of [hidden, ambiguous]) denied(await a(open(o)));
+    assert.doesNotMatch((await b(historyUrl+'?team=1&owner='+first.id)).text,/УТ-112233/);
     const path = (o, subject = key) => desk + '/new?repeat=a' + o.id + '&subject=' + subject;
     const repeat = (o, subject = key) => ({ subject, repeat_id: 'a' + o.id });
     denied(await b(path(original)));
@@ -443,9 +464,14 @@ test('Рабочее место менеджера на изолированно
     }
     await db.query('UPDATE archive_groups SET roles=$1 WHERE id=$2',
       [{ [c.phone]: 'primary', [otherContact.phone]: 'additional' }, group.id]);
+    const multiple=await a(open(ambiguous));
+    assert.equal(multiple.status,200);
+    assert.ok(multiple.text.includes(c.phone) && multiple.text.includes(otherContact.phone));
+    denied(await a(open(ambiguous)+'?subject='+otherKey));
     assert.equal((await a(path(ambiguous))).status, 200);
     for (const view of [desk+'?view=all&subject='+key,'/manager/'+key]) {
       const orders=await a(view);
+      assert.ok(orders.text.includes(open(original)+'?subject='+key),view);
       assert.ok(orders.text.includes('href="/app/product/'+product.id+'" target="_blank"'),view);
     }
     denied(await a(path(ambiguous, otherKey)));
@@ -472,5 +498,10 @@ test('Рабочее место менеджера на изолированно
     const replaced=await a(url);
     assert.ok(!replaced.text.includes('href="/app/product/'+product.id+'"'));
     assert.ok(replaced.text.includes('href="/app/shop?q='+product.sku+'"'));
+    await assign(key,second);
+    denied(await a(open(original)));
+    denied(await a(open(ambiguous)));
+    assert.doesNotMatch((await a(historyUrl)).text,/УТ-112233|УТ-112235/);
+    assert.equal((await b(open(ambiguous))).status,200);
   });
 });

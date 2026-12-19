@@ -76,6 +76,71 @@ test('Заказы главного менеджера и границы отд�
   const denied = res => assert.ok([403,404,409].includes(res.status), 'Ожидался отказ, HTTP ' + res.status);
   const clientOrders = (client, filters = '') => desk + '?view=all&subject=' + client.subject + filters;
 
+  await t.test('Архив магазина открывает полные данные только на чтение и перепроверяет назначение',async()=>{
+    const url=desk+'/archive', order=url+'/s'+privateId;
+    await db.query(`UPDATE orders SET comment='Доставка до двери',details=$2 WHERE id=$1`,
+      [privateId,{method:'courier',for_other:true,buyer:{name:'Заказчик',phone:'+79000000660'},name:'Получатель',phone:'+79000000661'}]);
+    const page=await head.request(url+'?source=shop');
+    assert.equal(page.status,200);
+    assert.ok(page.html.includes(privateBuyer.phone) && page.html.includes(free.phone));
+    assert.ok(!page.html.includes(manager.phone));
+    const full=await head.request(order);
+    assert.equal(full.status,200);
+    assert.match(full.html,/Только просмотр/);
+    assert.ok(full.html.includes(privateBuyer.phone) && full.html.includes('+79000000660') && full.html.includes('+79000000661'));
+    assert.match(full.html,/Доставка до двери/);
+    assert.doesNotMatch(full.html,/Повторить как новый|Изменить заказ|Подтвердить заказ|Сохранить заметку|Назначить ответственного|Передать клиента/);
+    denied(await head.request(order+'/edit'));
+    denied(await head.change(privateId,'confirmed'));
+    denied(await rep.request(order+'?team=1'));
+    denied(await rep.request(url+'/s'+freeId));
+    const mine=await rep.request(url+'?source=shop&team=1');
+    assert.ok(mine.html.includes(other.phone) && !mine.html.includes(privateBuyer.phone));
+    assert.equal((await rep.request(url+'/s'+otherId)).status,200);
+    assert.ok((await rep.request(desk)).html.includes(other.phone));
+  });
+
+  await t.test('Поиск и прямая ссылка в архиве 1С. Свободный документ, клиент администратора и связь с сайтом', async()=>{
+    const url=desk+'/archive';
+    const add=async(num,phones,data={})=>one(`INSERT INTO archive_orders(ref,num,ordered,posted,status,total,currency,phones,data)
+      VALUES ($1,$2,now(),false,'Отменён',150,'RUB',$3,$4) RETURNING id,ref`,
+      [randomUUID(),num,phones,{lines:[{qty:1,name:'Архивная строка',sku:product.sku,cancelled:true}],...data}]);
+    const contact=await one(`INSERT INTO archive_contacts(phone,display_name,disposition)
+      VALUES ('+79000000065','Покупатель из архива','customer') RETURNING phone,'c'||id AS subject`);
+    const saved=await add('Номер-165',[contact.phone],{address:'Самара, Дачная 15',note:'Второй вход'});
+    const noPhone=await add('Номер-166',[]);
+    const erased=await add('Номер-167',[contact.phone],{redacted:true});
+    const linked=await add('Номер-168',[contact.phone]);
+    await db.query(`INSERT INTO ut_orders(order_id,state,job) VALUES ($1,'synced',$2)`,[privateId,{ref:linked.ref,number:'Номер-168'}]);
+    const open=doc=>url+'/'+doc.id;
+    assert.ok((await head.request(url+'/s'+privateId)).html.includes(open(linked)));
+    for (const doc of [saved,noPhone,linked]) {
+      assert.equal((await head.request(open(doc))).status,200);
+      denied(await rep.request(open(doc)));
+    }
+    denied(await head.request(open(erased)));
+    await assign(contact,admin);
+    assert.match((await head.request(url+'?q='+encodeURIComponent('Дачная'))).html,/Номер-165/);
+    assert.match((await head.request(open(saved))).html,/Второй вход/);
+    denied(await head.create(contact.subject));
+    await assign(contact,manager);
+    assert.equal((await rep.request(open(saved))).status,200);
+    const history=await rep.request(clientOrders(contact));
+    assert.match(history.html,/Номер-165/);
+    assert.doesNotMatch(history.html,/Номер-167|Номер-168|Повторить и изменить/);
+    denied(await rep.request(open(linked)));
+    const stopped=await add('Номер-169',[contact.phone],{note:'Контакт для доставки'});
+    await db.query("INSERT INTO analytics_actions(subject,manager,result,note) VALUES ($1,$2,'stop','')",[contact.subject,manager.id]);
+    const stoppedPage=await rep.request(open(stopped));
+    assert.ok(stoppedPage.html.includes(contact.phone));
+    assert.match(stoppedPage.html,/Не связываться/);
+    assert.doesNotMatch(stoppedPage.html,/href="tel:/);
+    denied(await rep.request(desk+'/new?repeat=a'+saved.id+'&subject='+contact.subject));
+    await assign(contact,lead);
+    denied(await rep.request(open(saved)));
+    assert.doesNotMatch((await rep.request(url)).html,/Номер-165|Номер-168/);
+  });
+
   await t.test('Личные заказы, отдел и ответственный. Подмена параметров не расширяет права', async () => {
     assert.deepEqual(await head.queue(), [ownId]);
     assert.deepEqual(await head.queue('?team=1'), [ownId,otherId,freeId,sharedId]);

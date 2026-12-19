@@ -105,8 +105,7 @@ async function profile(db,user,contact,query) {
 }
 
 const clientStyles = html`<link rel="stylesheet" href="/managerClients.css?v=4">`;
-const styles = html`<link rel="stylesheet" href="/desk.css?v=5">${clientStyles}`;
-const masked = phone => '+7 ··· ··· ' + phone.slice(-4,-2) + ' ' + phone.slice(-2);
+const styles = html`<link rel="stylesheet" href="/desk.css?v=6">${clientStyles}`;
 const name = a => a.name||'Контакт № '+a.subject.slice(1);
 
 function rows(data) {
@@ -115,7 +114,8 @@ function rows(data) {
       aria-current="${data.selected?.subject===a.subject?'page':'false'}">
       <b>${name(a)} →</b>
       ${[a.kennel,a.city].filter(Boolean).join(' · ')}
-      <small class="${a.result==='stop'?'ds-warn':''}">${a.result==='stop'?'Не связываться':masked(a.phone)}</small>
+      ${a.result==='stop'&&html`<small class="ds-warn">Не связываться</small>`}
+      <small>${a.phone}</small>
       ${data.team&&html`<small class="${!a.manager&&'ds-attention'}">${a.owner?'Ответственный · '+a.owner:'Без ответственного'}</small>`}
     </a>`)}
   </section>`;
@@ -144,7 +144,8 @@ function directory(data) {
   const title = data.team?'Клиенты отдела':'Мои клиенты';
   const teamQuery = data.team?'?team=1'+(data.owner?'&owner='+data.owner:''):'';
   return html`${styles}<div class="desk mc">
-    <nav class="ds-nav"><a href="/manager/orders${teamQuery}">← Заказы магазина</a></nav>
+    <nav class="ds-nav"><a href="/manager/orders${teamQuery}">← Заказы магазина</a>
+      <a href="/manager/orders/archive">Архив заказов</a></nav>
     <div class="ds-head"><h1>${title}</h1>
       <a class="ds-btn" href="/manager/orders/new${data.team?'?team=1':''}">＋ Создать заказ</a></div>
     ${data.lead&&scope(data)}
@@ -209,20 +210,20 @@ function purchase(o,subject,team,links) {
   const unknown = o.method==='courier' && o.fee==null;
   const amount = (cents(o.total)-o.points_used*100+cents(o.fee||0))/100;
   const total = /руб|rub/i.test(o.currency)?rub(amount):amount.toLocaleString('ru-RU')+' '+o.currency;
-  const items = o.archived?o.items.filter(i=>!i.cancelled && i.qty>0):o.items;
   return html`<article class="mc-order">
     <div class="ds-pair">
       <div class="mc-id">
         ${!o.archived&&html`<a href="/manager/orders/${o.id}${team?'?team=1':''}">№ ${o.id} →</a>`}
-        ${o.num&&html`<b>1С № ${o.num}</b>`}
+        ${o.archived ? html`<a href="/manager/orders/archive/${o.id}?subject=${subject}">1С № ${o.num} →</a>` : o.num&&html`<b>1С № ${o.num}</b>`}
+        ${o.archived&&html`<span>${o.status} · ${o.posted?'Проведён':'Не проведён'}</span>`}
         ${!o.archived&&html`<span class="ds-state ds-${o.status}">${ORDER_STATUS[o.status]}</span>`}
       </div>
       <b>${total}</b>
     </div>
-    <div>${items.map(i=>html`<div>${products.title(i,links?.get(i))} × ${o.archived&&i.pack>0?i.pack:i.qty}</div>`)}</div>
+    <div>${o.items.map(i=>html`<div>${products.title(i,links?.get(i))} × ${o.archived&&i.pack>0?i.pack:i.qty}${i.cancelled?' · Отменено':''}</div>`)}</div>
     <div class="ds-pair">
       <small>${o.archived?'Архив 1С':o.by_staff?'Менеджер':'Сайт'} · ${o.stamp} МСК${unknown?' · без доставки':''}</small>
-      <a class="ds-repeat" href="/manager/orders/new?repeat=${o.archived?'a':''}${o.id}&subject=${subject}${team?'&team=1':''}">Повторить и изменить</a>
+      ${o.can_repeat&&html`<a class="ds-repeat" href="/manager/orders/new?repeat=${o.archived?'a':''}${o.id}&subject=${subject}${team?'&team=1':''}">Повторить и изменить</a>`}
     </div>
   </article>`;
 }
@@ -259,7 +260,7 @@ function card(data,{orders,links,history,actions,stats,addresses},csrf) {
       <section class="ds-box">
         <div class="ds-pair mc-top">
           <div><h1>${name(a)}</h1><small>${[a.kennel,a.city].filter(Boolean).join(' · ')}</small>
-            ${a.result!=='stop'&&html`<a href="tel:${a.phone}">${a.phone}</a>`}</div>
+            ${a.result==='stop'?html`<span>${a.phone}</span>`:html`<a href="tel:${a.phone}">${a.phone}</a>`}</div>
           <a class="ds-btn ds-soft" href="/manager/orders/new?subject=${a.subject}${data.teamOrder?'&team=1':''}">Оформить заказ</a>
         </div>
         ${a.result!=='stop'&&addressBook(addresses)}

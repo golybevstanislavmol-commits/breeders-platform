@@ -53,6 +53,7 @@ test('Клиенты менеджера, контакты и общая исто
       const clients=await page('/manager?view='+v);
       noTasks(clients);
       assert.match(clients,/Алёна/);
+      assert.ok(clients.includes(buyer.phone) && !clients.includes(foreign.phone));
       assert.match(clients,/Архив/);
       assert.match(clients,/Без срока/);
       assert.doesNotMatch(clients,/Перезвонить|Задача из архива|Не мой клиент/);
@@ -111,6 +112,13 @@ test('Клиенты менеджера, контакты и общая исто
       await db.query("INSERT INTO ut_orders(order_id,state,job) VALUES ($1,'synced',$2)",[id,{ref,number}]);
     }
     const card=await page(profile);
+    const archiveLink='/manager/orders/archive/'+archivedOrder.id;
+    assert.ok(card.includes(archiveLink+'?subject='+uid));
+    const full=await page(archiveLink+'?subject='+uid);
+    assert.match(full,/Личный адрес/);
+    assert.match(full,/Чужая заметка/);
+    assert.ok(full.includes(buyer.phone));
+    assert.doesNotMatch(await page('/manager/orders/archive'),/УТ-777/);
     assert.match(card,/Покупка сайта[\s\S]*УТ-112/);
     assert.equal(card.match(/УТ-555/g).length,1);
     assert.doesNotMatch(card,/Чужая покупка|Чужая заметка|Личный адрес|УТ-777/);
@@ -120,6 +128,8 @@ test('Клиенты менеджера, контакты и общая исто
       [{clients:[{key:uid,last:today,rub:150,kg:1,brands:[['Архивная марка',1]]}]}]);
     assert.match(await page(profile),/Архивная марка/);
     await assign('c'+contact.id,other);
+    assert.equal((await get(archiveLink)).status,404);
+    assert.equal((await get(archiveLink+'?subject='+uid)).status,404);
     assert.doesNotMatch(await page(profile),/Корм из архива|УТ-112|Архивная марка/);
     const stale=form(await page(profile));
     await assign(uid,other);

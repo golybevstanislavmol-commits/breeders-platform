@@ -75,7 +75,16 @@ function tilePrice(p) {
 const tileAction = (p,cart) => cart ? buy(p,cart.get(p.id)||0)
   : html`<a href="${productUrl(p)}" aria-label="Подробнее о товаре ${title(p)} ${p.pack}">Подробнее →</a>`;
 
-function variantCard(p, cart, earn, mode, legacyGallery) {
+function tileStock(p, stockById) {
+  if (!stockById) return '';
+  const row = stockById.get(p.id);
+  if (!row?.store_stock || row.sku !== p.sku || row.pack !== p.pack) {
+    return html`<small class="muted">Остатки · нет данных</small>`;
+  }
+  return storeStock(row, { compact: true });
+}
+
+function variantCard(p, cart, earn, mode, legacyGallery, stockById) {
   const vs = p.variants;
   return html`<article class="pcard has-vars">
     ${photos(p,mode)}
@@ -86,19 +95,21 @@ function variantCard(p, cart, earn, mode, legacyGallery) {
       ${vs.map(v => html`<div class="var-pane" data-vid="${v.id}" ${v.id === p.id ? '' : raw('hidden')}>
         <template class="pack-photos">${!legacyGallery && v.id === p.id ? '' : photos(v,mode === 'native' ? 'native' : 'manual')}</template>
         <div class="pcard-meta">${v.sku ? html`<span>Арт. ${v.sku}</span>` : ''}</div>
+        ${tileStock(v, stockById)}
         ${earnLine(v.price, earn)}
         <div class="pcard-buy">${tilePrice(v)}${tileAction(v,cart)}</div></div>`)}
     </div>
   </article>`;
 }
 
-function card(p, cart, earn, mode = 'near', legacyGallery = false) {
-  if (p.variants && p.variants.length > 1) return variantCard(p, cart, earn, mode, legacyGallery);
+function card(p, cart, earn, { mode = 'near', legacyGallery = false, stockById } = {}) {
+  if (p.variants && p.variants.length > 1) return variantCard(p, cart, earn, mode, legacyGallery, stockById);
   return html`<article class="pcard">
     ${photos(p,mode)}
     <div class="pcard-body">
       <a href="${productUrl(p)}" class="pcard-name"><span class="tile-brand">${p.brand}</span> <span class="tile-name">${p.name}</span></a>
       <div class="pcard-meta">${p.pack ? html`<span class="pack">${p.pack}</span>` : ''}${p.sku ? html`<span>Арт. ${p.sku}</span>` : ''}</div>
+      ${tileStock(p, stockById)}
       ${earnLine(p.price, earn)}
       <div class="pcard-buy">${tilePrice(p)}${tileAction(p,cart)}</div>
     </div>
@@ -160,11 +171,11 @@ function queryWithout(f, key, value) {
 }
 
 // Порция карточек и кнопка «Показать ещё» — для первой загрузки и для подгрузки из shop.js.
-function cardsHtml(list, cart, earn, {legacyGallery = false, append = false, lazyCovers = true} = {}) {
+function cardsHtml(list, cart, earn, {legacyGallery = false, append = false, lazyCovers = true, stockById} = {}) {
   const first = append ? -1 : list.findIndex(p => p.image || p.images?.some(Boolean));
   return html`${list.map((p, index) => {
     const mode = !lazyCovers ? 'native' : append ? 'manual' : index === first ? 'first' : 'near';
-    return card(p, cart, earn, mode, legacyGallery);
+    return card(p, cart, earn, { mode, legacyGallery, stockById });
   })}`;
 }
 const moreButton = (more) => html`<div class="more-wrap"><a class="btn ghost more-btn" href="${more.href}" data-more>Показать ещё <span class="muted">· осталось ${more.left}</span></a></div>`;
@@ -184,7 +195,7 @@ function withSearch(body) {
   return html`<div class="shop-head">${searchForm()}</div>${body}`;
 }
 
-function shopPage({ list, total = list.length, more = null, facets, f, cart, earn, filters = filterConfig(), stops = [] }) {
+function shopPage({ list, total = list.length, more = null, facets, f, cart, earn, filters = filterConfig(), stops = [], stockById }) {
   const chips = [
     ...(f.q ? [['q', f.q, `«${f.q}»`]] : []),
     ...FILTER_KEYS.flatMap(k => f[k].map(v => [k, v, FILTERS[k].name ? FILTERS[k].name(v) : v])),
@@ -225,7 +236,7 @@ function shopPage({ list, total = list.length, more = null, facets, f, cart, ear
           <select name="sort" form="ff">${Object.entries(SORTS).filter(([k]) => k !== 'relevance' || f.q).map(([k, v]) => html`<option value="${k}" ${f.sort === k ? 'selected' : ''}>${v}</option>`)}</select>
         </label>
       </div>
-      ${list.length ? html`<button class="photo-size" type="button" aria-pressed="false" hidden>Крупные фото</button><div class="pgrid large-photos" id="pgrid">${cardsHtml(list, cart, earn)}</div>${more ? moreButton(more) : ''}` : html`
+      ${list.length ? html`<button class="photo-size" type="button" aria-pressed="false" hidden>Крупные фото</button><div class="pgrid large-photos" id="pgrid">${cardsHtml(list, cart, earn, { stockById })}</div>${more ? moreButton(more) : ''}` : html`
       <div class="empty"><b>Ничего не нашлось</b><p>Попробуйте другой запрос или уберите часть фильтров.</p><a href="/app/shop" class="btn-cta-s">Показать все товары</a></div>`}
     </section>
   </div>`;
@@ -253,7 +264,7 @@ const SECTIONS = [
 const sectionOf = ([n, v]) => { const s = SECTIONS.find(([re]) => re.test(n)); return s ? s[1] : (String(v).length > 160 ? n : null); };
 const kg = (w) => `${String(Number(w)).replace('.', ',')} кг`;
 
-function productPage({ p, facets, related, cart, variants = [], earn }) {
+function productPage({ p, facets, related, cart, variants = [], earn, stockById }) {
   const imgs = (p.images && p.images.length ? p.images : [p.image]).filter(Boolean);
   const sets = imgs.map(photoSet);
   const qty = cart?.get(p.id) || 0;
@@ -299,7 +310,7 @@ function productPage({ p, facets, related, cart, variants = [], earn }) {
     ${feats.length ? html`<section class="panel"><h2 class="h3">Характеристики</h2>
       <dl class="feats">${feats.map(([n, v]) => html`<div><dt>${n}</dt><dd>${v}</dd></div>`)}</dl></section>` : ''}
   </div>
-  ${related.length ? html`<h2 class="h2 rel-title">Похожие товары</h2><div class="pgrid four">${related.map(r => card(r.facets ? r : { ...r, facets: require('./catalog').facetsOf(r) }, cart, earn))}</div>` : ''}`;
+  ${related.length ? html`<h2 class="h2 rel-title">Похожие товары</h2><div class="pgrid four">${related.map(r => card(r.facets ? r : { ...r, facets: require('./catalog').facetsOf(r) }, cart, earn, { stockById }))}</div>` : ''}`;
 }
 
 function notFound() {

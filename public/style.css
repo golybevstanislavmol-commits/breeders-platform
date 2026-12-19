@@ -1288,6 +1288,14 @@ button.link.danger { color:var(--warn); font-weight:600; }
 .store-stock dt{overflow-wrap:anywhere}
 .store-stock dd{margin:0 0 0 auto;white-space:nowrap;color:#707782}
 .store-stock dd.available{font-weight:700;color:#16634e}
+.pcard .store-stock{container-type:inline-size;margin-top:auto;border-block:1px solid var(--line);padding-block:5px;line-height:1.75}
+.pcard .store-stock~.pcard-buy{margin-top:0;flex-wrap:wrap}
+.pcard .store-stock~.pcard-buy>a{font-size:14px;white-space:nowrap}
+.pcard .store-stock abbr{display:none;text-decoration:none}
+@container (max-width:179px){
+  .pcard .store-stock dt span{display:none}
+  .pcard .store-stock abbr{display:inline}
+}
 .p-buy .store-stock{flex-basis:100%;font-size:14px;line-height:1.85}
 .p-buy .store-stock>div+div{border-top:1px solid var(--line)}
 

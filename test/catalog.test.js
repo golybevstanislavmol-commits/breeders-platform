@@ -27,6 +27,19 @@ test('Остатки не влияют на покупку и баллы в ка
   assert.match(String(buy(empty, 999)), /disabled title="До 999 шт. на позицию"/);
 });
 
+test('Остатки в списке менеджера относятся только к актуальному артикулу и фасовке', () => {
+  const p = { ...products[3], sku: 'A001', price: 500 };
+  const render = changes => String(cardsHtml([p], null, null, {
+    stockById: new Map([[p.id, { ...p, store_stock: { Краснодар: 8 }, ...changes }]]),
+  }));
+  assert.match(render({}), /Краснодар.*8 шт\./s);
+  assert.match(render({store_stock:{}}), /Москва.*Нет.*Краснодар.*Нет.*Санкт-Петербург.*Нет/s);
+  for (const changes of [{sku:'A002'}, {pack:'25 кг'}, {store_stock:null}]) {
+    assert.match(render(changes), /Остатки · нет данных/);
+    assert.doesNotMatch(render(changes), /store-stock/);
+  }
+});
+
 test('В карточке доступны заказ до 999 штук и справка по трём складам', () => {
   const p = { ...products[3], price: 500, stock: 0, in_stock: false, store_stock: { Варшавка: 0, Краснодар: 0, СПБ: 0 } };
   const page = String(productPage({ p, facets: {}, cart: new Map(), related: [], variants: [p, { ...p, id: 8, pack: '2 кг' }] }));

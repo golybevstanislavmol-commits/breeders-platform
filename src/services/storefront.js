@@ -20,7 +20,7 @@ async function loadCatalog() {
   const gen = catalogGen;
   const loading = (async () => {
     const [products, sold] = await Promise.all([
-      // Описание, остатки по складам и поисковый индекс не нужны в списке.
+      // Описания, остатки по складам и поисковый индекс не храним в общем кэше.
       // Карточка конкретного товара и корзина получают полные актуальные данные отдельно.
       pool.query(`SELECT id, brand, name, pack, price, sort, sku, barcode, image, images,
           in_stock, pet, category, features, variant_group

@@ -66,6 +66,27 @@ test('Подбор товара в заказе и поиск покупател
     for (const q of ['', 'к', '970004', '970005']) assert.deepEqual(await items(q),[]);
   });
 
+  await t.test('Общий кэш витрины не смешивает остатки менеджера с выдачей покупателя', async () => {
+    const query = {q:'970003', qs:'970003'};
+    const id = rows.find(p => p.sku === query.q).id;
+    for (const request of [buyer, manager, buyer]) {
+      const page = await request('/app/shop', query);
+      assert.equal(page.status,200);
+      const part = await get(request,'/app/shop',{...query,part:1,gallery:3});
+      for (const html of [await page.text(), part.html]) {
+        assert.match(html,/970003/);
+        if (request === manager) assert.match(html,/store-stock.*Санкт-Петербург.*2 шт\./s);
+        else assert.doesNotMatch(html,/store-stock|Доступно по складам|Остатки · нет данных/);
+      }
+      const detail = await (await request('/app/product/'+id)).text();
+      assert.match(detail,/Санкт-Петербург.*2 шт\./s);
+      assert.equal(detail.split('class="store-stock"').length-1,request === manager ? 3 : 1);
+    }
+    const unknown = await get(manager,'/app/shop',{q:'AB-20-456',part:1});
+    assert.match(unknown.html,/Остатки · нет данных/);
+    assert.doesNotMatch(unknown.html,/store-stock/);
+  });
+
   await t.test('Бренд, возраст, раскладка, опечатка, цена и вес дают тот же вариант, что и на витрине', async () => {
     for (const [q,sku] of [
       ['сухой корм для котят клатц 1,5 кг','970001'], ['klatz rjnzn 1500 г','970001'],

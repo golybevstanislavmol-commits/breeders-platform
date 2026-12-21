@@ -299,10 +299,20 @@ test('Правка существующего заказа в рабочем м�
       denied(await owner.edit(id,{ ...body,lines:JSON.stringify(lines) }));
     }
     await assign(await one('SELECT id FROM users WHERE is_admin LIMIT 1'));
-    denied(await owner.edit(id,body));
-    denied(await owner.lock(id,'renew',{ lease:body.lease,version:body.version }));
-    denied(await owner.lock(id,'resume',{ lease:body.lease,version:body.version,revision:body.revision }));
-    assert.deepEqual(await owner.locks(id),[]);
+    // При передаче администратору видимость сохраняется, но версия формы устаревает.
+    assert.equal((await owner.edit(id,body)).status,409);
+    assert.equal((await owner.lock(id,'renew',{lease:body.lease,version:body.version})).status,409);
+    assert.equal((await owner.lock(id,'resume',{lease:body.lease,version:body.version,revision:body.revision})).status,409);
+    assert.equal((await owner.locks(id))[0].id,id);
+    assert.equal((await owner.request(owner.url(id))).status,200);
+    // Заказ сотрудника остаётся скрытым даже при наличии старой блокировки.
+    await db.query("UPDATE users SET role='manager' WHERE id=$1",[buyer.id]);
+    try {
+      denied(await owner.edit(id,body));
+      assert.deepEqual(await owner.locks(id),[]);
+    } finally {
+      await db.query("UPDATE users SET role='breeder' WHERE id=$1",[buyer.id]);
+    }
     await assign(manager);
     assert.deepEqual(await read(id),before);
     assert.equal((await events(id)).rowCount,0);

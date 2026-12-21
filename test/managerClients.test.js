@@ -175,8 +175,10 @@ test('Клиенты менеджера, контакты и общая исто
     assert.match(team,/Весь отдел/);
     assert.match(team,/Ответственный · Другой менеджер/);
     assert.match(team,/Покупатель без назначения/);
-    assert.doesNotMatch(team,/Закреплён за администратором|Исключённый контакт|Свободный архив|Нет заказов/);
-    for (const key of ['u'+privateBuyer.id,'u'+noOrder.id,'c'+excluded.id,'c'+outside.id]){
+    assert.match(team,/Закреплён за администратором/);
+    assert.equal((await get('/manager/u'+privateBuyer.id+'?team=1')).status,200);
+    assert.doesNotMatch(team,/Исключённый контакт|Свободный архив|Нет заказов/);
+    for (const key of ['u'+noOrder.id,'c'+excluded.id,'c'+outside.id]){
       assert.equal((await get('/manager/'+key+'?team=1')).status,404);
     }
     for (const v of oldViews) {

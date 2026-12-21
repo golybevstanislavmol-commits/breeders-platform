@@ -91,11 +91,11 @@ test('Заказы главного менеджера и границы отд�
     assert.match(full.html,/Доставка до двери/);
     assert.doesNotMatch(full.html,/Повторить как новый|Изменить заказ|Подтвердить заказ|Сохранить заметку|Назначить ответственного|Передать клиента/);
     denied(await head.request(order+'/edit'));
-    denied(await head.change(privateId,'confirmed'));
-    denied(await rep.request(order+'?team=1'));
+    denied(await head.change(staffId,'confirmed'));
+    assert.equal((await rep.request(order+'?team=1')).status,200);
     assert.equal((await rep.request(url+'/s'+freeId)).status,200);
     const mine=await rep.request(url+'?source=shop&team=1');
-    assert.ok(mine.html.includes(other.phone) && !mine.html.includes(privateBuyer.phone));
+    assert.ok(mine.html.includes(other.phone) && mine.html.includes(privateBuyer.phone));
     assert.equal((await rep.request(url+'/s'+otherId)).status,200);
     assert.ok((await rep.request(desk)).html.includes(other.phone));
   });
@@ -116,19 +116,20 @@ test('Заказы главного менеджера и границы отд�
     assert.ok((await head.request(url+'/s'+privateId)).html.includes(open(linked)));
     for (const doc of [saved,noPhone,linked]) {
       assert.equal((await head.request(open(doc))).status,200);
-      denied(await rep.request(open(doc)));
+      if (doc===linked) assert.equal((await rep.request(open(doc))).status,200);
+      else denied(await rep.request(open(doc)));
     }
     denied(await head.request(open(erased)));
     await assign(contact,admin);
     assert.match((await head.request(url+'?q='+encodeURIComponent('Дачная'))).html,/Номер-165/);
     assert.match((await head.request(open(saved))).html,/Второй вход/);
-    denied(await head.create(contact.subject));
+    assert.deepEqual(await rep.search(contact.phone),[contact.subject]);
     await assign(contact,manager);
     assert.equal((await rep.request(open(saved))).status,200);
     const history=await rep.request(clientOrders(contact));
     assert.match(history.html,/Номер-165/);
     assert.doesNotMatch(history.html,/Номер-167|Номер-168|Повторить и изменить/);
-    denied(await rep.request(open(linked)));
+    assert.equal((await rep.request(open(linked))).status,200);
     const stopped=await add('Номер-169',[contact.phone],{note:'Контакт для доставки'});
     await db.query("INSERT INTO analytics_actions(subject,manager,result,note) VALUES ($1,$2,'stop','')",[contact.subject,manager.id]);
     const stoppedPage=await rep.request(open(stopped));
@@ -139,26 +140,26 @@ test('Заказы главного менеджера и границы отд�
     await assign(contact,lead);
     assert.equal((await rep.request(open(saved))).status,200);
     assert.match((await rep.request(url)).html,/Номер-165/);
-    assert.doesNotMatch((await rep.request(url)).html,/Номер-168/);
+    assert.match((await rep.request(url)).html,/Номер-168/);
   });
 
   await t.test('Личные заказы, отдел и ответственный. Подмена параметров не расширяет права', async () => {
     assert.deepEqual(await head.queue(), [ownId]);
-    assert.deepEqual(await head.queue('?team=1'), [ownId,otherId,freeId,sharedId]);
+    assert.deepEqual(await head.queue('?team=1'), [ownId,otherId,freeId,privateId,sharedId]);
     assert.deepEqual(await head.queue('?team=1&owner=' + manager.id), [otherId]);
     assert.deepEqual(await head.queue('?team=1&owner=free'), [freeId]);
     assert.deepEqual(await rep.queue('?team=1&owner=' + lead.id), [ownId]);
-    denied(await rep.create(privateBuyer.subject,{role:'lead_manager',manager:lead.id,owner:lead.id}));
+    denied(await rep.create('u'+admin.id,{role:'lead_manager',manager:lead.id,owner:lead.id}));
     assert.deepEqual(await head.search(other.phone), [other.subject]);
     assert.deepEqual(await head.search(free.phone), [free.subject]);
-    for (const hidden of [privateBuyer, manager, noOrders]) {
+    assert.deepEqual(await head.search(noOrders.phone),[noOrders.subject]);
+    assert.deepEqual(await head.search(privateBuyer.phone),[privateBuyer.subject]);
+    for (const hidden of [manager, lead, secondLead]) {
       assert.deepEqual(await head.search(hidden.phone), []);
       denied(await head.create(hidden.subject));
     }
-    for (const id of [privateId,staffId]) {
-      denied(await head.request(desk + '/' + id + '?team=1'));
-      denied(await head.change(id, 'confirmed'));
-    }
+    denied(await head.request(desk + '/' + staffId + '?team=1'));
+    denied(await head.change(staffId, 'confirmed'));
     for (const id of [ownId,freeId]) {
       assert.equal((await rep.request(desk+'/'+id+'?team=1')).status,200);
       assert.equal((await rep.request(desk+'/'+id+'/edit')).status,200);
@@ -175,7 +176,7 @@ test('Заказы главного менеджера и границы отд�
       assert.match(page.html,/aria-current="page">Весь отдел</);
       assert.deepEqual([...page.html.matchAll(/id="order-(\d+)"/g)].map(m=>+m[1]),[id]);
     }
-    denied(await head.request(clientOrders(privateBuyer)));
+    assert.equal((await head.request(clientOrders(privateBuyer))).status,200);
     assert.equal((await rep.request(clientOrders(free))).status,200);
   });
 
@@ -265,8 +266,8 @@ test('Заказы главного менеджера и границы отд�
     await assign(contact,admin);
     const linked = await history(own);
     assert.equal(linked.status,200);
-    assert.ok(!linked.html.includes('УТ-112'));
-    denied(await head.create(own.subject,{repeat_id:'a'+id}));
+    assert.ok(linked.html.includes('УТ-112'));
+    assert.equal((await head.request(repeat)).status,200);
     await assign(contact,manager);
     await db.query("UPDATE archive_contacts SET disposition='service' WHERE id=$1",[contact.id]);
     for (const path of [url,repeat]) denied(await head.request(path));
@@ -274,7 +275,7 @@ test('Заказы главного менеджера и границы отд�
     denied(await head.create(contact.subject,{repeat_id:'a'+id}));
   });
 
-  await t.test('Назначение администратору закрывает доступ даже автору созданного заказа', async () => {
+  await t.test('Назначение администратору сохраняет доступ, повторная отправка формы не дублирует заказ', async () => {
     const saved = { key:randomUUID() };
     const created = await head.create(other.subject,saved);
     assert.equal(created.status,200);
@@ -282,13 +283,14 @@ test('Заказы главного менеджера и границы отд�
     const n = async () => (await one('SELECT count(*)::int AS n FROM orders WHERE user_id=$1',[other.id])).n;
     const before = await n();
     await assign(other,admin);
-    denied(await head.request(url));
-    denied(await head.change(otherId,'shipped',{from:'confirmed',fee:0}));
-    denied(await head.create(other.subject,saved));
-    denied(await head.create(other.subject,{repeat_id:otherId}));
-    assert.deepEqual(await head.search(other.phone),[]);
+    assert.equal((await head.request(url)).status,200);
+    assert.equal((await head.create(other.subject,saved)).status,200);
     assert.equal(await n(),before);
-    assert.equal((await one('SELECT status FROM orders WHERE id=$1',[otherId])).status,'confirmed');
+    assert.equal((await rep.create(other.subject,{repeat_id:otherId})).status,200);
+    assert.deepEqual(await head.search(other.phone),[other.subject]);
+    assert.equal(await n(),before+1);
+    assert.equal((await head.change(otherId,'shipped',{from:'confirmed',fee:0})).status,303);
+    assert.equal((await one('SELECT manager FROM analytics_actions WHERE subject=$1 ORDER BY id DESC LIMIT 1',[other.subject])).manager,admin.id);
     await assign(other,manager);
   });
 
@@ -326,16 +328,39 @@ test('Заказы главного менеджера и границы отд�
     assert.equal((await winner.request(clientOrders(first))).status,200);
     assert.deepEqual(await loser.search(first.phone),[first.subject]);
     assert.equal((await loser.request(clientOrders(first))).status,200);
-    const blocked=await createUser('Закрытый покупатель',82);
-    await verified(blocked);
-    await assign(blocked,admin);
-    assert.deepEqual(await rep.search(blocked.phone),[]);
-    assert.deepEqual(await head.search(blocked.phone),[]);
+    const unverified=await createUser('Первый без СМС',82);
+    assert.deepEqual(await rep.search(unverified.phone),[unverified.subject]);
+    assert.equal((await rep.create(unverified.subject,{first_phone:unverified.phone})).status,200);
+    const conflict=await createUser('Конфликт телефонов',86);
+    await db.query('INSERT INTO verified_phones(phone,uid,main) VALUES($1,$2,false)',[conflict.phone,other.id]);
+    assert.deepEqual(await head.search(conflict.phone),[]);
+    denied(await rep.create(conflict.subject,{first_phone:conflict.phone}));
     const linked=await createUser('Служебный контакт',83);
     await verified(linked);
     await db.query("INSERT INTO archive_contacts(phone,disposition) VALUES ($1,'service')",[linked.phone]);
     assert.deepEqual(await rep.search(linked.phone),[]);
     denied(await head.create(linked.subject,{first_phone:linked.phone}));
+  });
+
+  await t.test('Покупатель администратора без заказов и СМС доступен обоим менеджерам без переназначения',async()=>{
+    const buyer=await createUser('Станислав Тестович',85);
+    await assign(buyer,admin);
+    for (const viewer of [head,rep]) {
+      const response=await viewer.request(desk+'/clients',{token:viewer.token,q:'тестович'});
+      const hit=JSON.parse(response.html).items.find(c=>c.subject===buyer.subject);
+      assert.equal(hit.phone,buyer.phone);
+      assert.equal(hit.firstOrder,false);
+      assert.deepEqual(await viewer.search(buyer.phone),[buyer.subject]);
+      denied(await viewer.create(buyer.subject,{first_phone:buyer.phone}));
+    }
+    const created=await head.create(buyer.subject);
+    assert.equal(created.status,200);
+    const {url}=JSON.parse(created.html);
+    assert.equal((await rep.request(url)).status,200);
+    assert.equal((await rep.request(url.split('?')[0]+'/edit')).status,200);
+    assert.deepEqual((await db.query('SELECT created_by FROM orders WHERE user_id=$1',[buyer.id])).rows,[{created_by:lead.id}]);
+    assert.deepEqual((await db.query('SELECT manager FROM analytics_actions WHERE subject=$1',[buyer.subject])).rows,[{manager:admin.id}]);
+    assert.equal((await db.query('SELECT FROM verified_phones WHERE uid=$1',[buyer.id])).rowCount,0);
   });
 
   await t.test('После понижения роли старый сеанс и сохранённая форма теряют доступ', async () => {
@@ -346,6 +371,6 @@ test('Заказы главного менеджера и границы отд�
     const former = await login(lead);
     assert.ok((await former.queue('?team=1')).includes(ownId));
     assert.equal((await former.request(desk+'/'+otherId)).status,200);
-    denied(await former.request(desk+'/archive/s'+privateId));
+    denied(await former.request(desk+'/archive/s'+staffId));
   });
 });

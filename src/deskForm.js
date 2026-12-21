@@ -37,11 +37,11 @@ function pickupOptions(cfg, previous, linked) {
   const last = describe(previous);
   const selected = reselect ? null : current || (points.length === 1 && points[0]);
   return html`<fieldset id="df-pickup" aria-labelledby="df-warehouse-title">
-    <div class="df-row"><b id="df-warehouse-title">Склад самовывоза</b><small>Бесплатно</small></div>
+    <div class="df-row"><b id="df-warehouse-title">Пункт самовывоза</b><small>Бесплатно</small></div>
     ${reselect && html`<div class="df-repeat df-warning">
       <b>${!current ? 'Прежний пункт самовывоза недоступен' : moved ? 'Адрес склада изменился' : 'Проверьте адрес склада'}</b>
       ${last && html`<span>В заказе · ${last}</span>`}
-      <span>Уточните адрес у клиента и выберите склад.</span>
+      <span>Уточните адрес у клиента и выберите пункт выдачи.</span>
     </div>`}
     ${points.map((p, i) => html`<label class="df-warehouse">
       <input type="radio" name="point" value="${i}" ${linked && p.point!==previous.point && 'disabled'} data-place="${[p.city,p.address].filter(Boolean).join(', ')}" required ${p === selected && 'checked'}>
@@ -55,7 +55,37 @@ function pickupOptions(cfg, previous, linked) {
   </fieldset>`;
 }
 
-function form({ base, token, key, cfg, days, client, repeat = null, edit = null }) {
+function orderFields(previous,linked,routing={divisions:[],defaults:{}}) {
+  const {warehouseFor}=require('./onec/intake');
+  const {warehouse}=require('./onec/orderRouting');
+  const current=previous.orderWarehouse || (linked && warehouse(previous));
+  const division=previous.division;
+  const {defaults,divisions}=routing;
+  const available=stores.filter(([id])=>warehouseFor(id));
+  const found=divisions.some(d=>d.id===division?.id);
+  return html`<section class="df-box">
+    <h2><span>2</span>Данные заказа</h2>
+    <div class="df-pair">
+      <label>Склад заказа
+        <select name="orderWarehouse" ${linked||!available.length?'disabled':'required'}>
+          ${(!linked||!available.some(([key])=>key===current))&&html`<option value="">${linked?warehouseLabel(current)||'По данным 1С':available.length?'Выберите склад':'Нет связи со складами 1С'}</option>`}
+          ${available.map(([id,name])=>html`<option value="${id}" data-division="${defaults[id]}" ${current===id&&'selected'}>${name}</option>`)}
+        </select>
+      </label>
+      <label>Подразделение
+        <select name="division" ${!divisions.length?'disabled':(!linked||division?'required':'')}>
+          <option value="">${!divisions.length?'Справочник недоступен':linked&&!division?'Оставить как в 1С':'Выберите подразделение'}</option>
+          ${division&&!found&&linked&&html`<option value="${division.id}" selected>${division.name}</option>`}
+          ${divisions.map(d=>html`<option value="${d.id}" ${division?.id===d.id&&'selected'}>${d.name}</option>`)}
+        </select>
+      </label>
+    </div>
+    ${!divisions.length&&html`<small class="df-warning">Справочник 1С недоступен. Обновите страницу, чтобы выбрать подразделение.</small>`}
+    <small>${linked?'Склад зафиксирован в проведённом заказе 1С.':'Резерв оформляется на выбранном складе. Пункт выдачи и маршрут выбираются отдельно.'}</small>
+  </section>`;
+}
+
+function form({ base, token, key, cfg, days, client, routing, repeat = null, edit = null }) {
   const methods = Object.keys(METHODS).filter(m => cfg[m]);
   const previous = edit?.details || repeat?.details || {};
   const other = !!edit && !!previous.for_other;
@@ -64,7 +94,7 @@ function form({ base, token, key, cfg, days, client, repeat = null, edit = null 
   const method = methods.includes(previous.method) ? previous.method : methods[0];
   const address = previous.method === 'courier' ? previous.addr || {} : {};
   const dynamic = cfg.courier && cfg.delivery?.enabled;
-  return html`<link rel="stylesheet" href="/deskForm.css?v=12">
+  return html`<link rel="stylesheet" href="/deskForm.css?v=13">
   ${cfg.courier ? deliveryAssets(dynamic) : ''}
   ${edit && html`<div class="df-lock" id="df-lock">
     <span role="status">Проверяем, свободен ли заказ…</span>
@@ -123,8 +153,9 @@ function form({ base, token, key, cfg, days, client, repeat = null, edit = null 
           <small>Без личного кабинета и СМС. Номер останется неподтверждённым.</small>
         </fieldset>`}
       </section>
+      ${orderFields(previous,edit?.linked,routing)}
       <section class="df-box">
-        <h2><span>2</span>Товары</h2>
+        <h2><span>3</span>Товары</h2>
         ${edit && html`<small>Для товаров из заказа сохраняется их цена. Новые позиции добавляются по цене каталога.</small>`}
         <small>Остатки справочные. Согласуйте с клиентом количество и сроки.</small>
         <div id="df-picker">
@@ -135,7 +166,7 @@ function form({ base, token, key, cfg, days, client, repeat = null, edit = null 
         <div id="df-cart"></div>
       </section>
       <section class="df-box">
-        <h2><span>3</span>Получение</h2>
+        <h2><span>4</span>Получение</h2>
         ${edit && edit.address && (!previous.method || (courier && !address.street)) && html`<small class="df-warning">Адрес в заказе · ${edit.address}. Проверьте способ получения и заполните адрес по полям.</small>`}
         ${previous.method && previous.method !== method && html`<small class="df-warning">Прежний способ получения недоступен. Согласуйте новый с клиентом.</small>`}
         <div class="df-switch" role="radiogroup" aria-label="Способ получения">${methods.map(m => html`<label>
@@ -176,7 +207,7 @@ function form({ base, token, key, cfg, days, client, repeat = null, edit = null 
         <fieldset id="df-other" ${!other && 'hidden disabled'}>${contacts('r_', other ? previous : {})}</fieldset>`}
       </section>
       <section class="df-box">
-        <h2><span>4</span>Оплата и комментарий</h2>
+        <h2><span>5</span>Оплата и комментарий</h2>
         <label>Способ оплаты<select name="payment" required>
           ${previous.payment && !cfg.payments.includes(previous.payment) && html`<option value="">Выберите новый способ оплаты</option>`}
           ${cfg.payments.filter(p=>!edit?.linked||['card','cash'].includes(p)).map(p => html`<option value="${p}" ${p === previous.payment && 'selected'}>${PAYMENTS[p][0]}</option>`)}
@@ -187,6 +218,7 @@ function form({ base, token, key, cfg, days, client, repeat = null, edit = null 
     <aside class="df-box df-total">
       <h2>${edit ? 'Заказ № ' + edit.id : 'Сумма заказа'}</h2>
       <div id="df-buyer"></div>
+      <small id="df-routing" hidden></small>
       ${edit && html`<div class="df-row df-before"><span>${courier && previous.delivery_price == null ? 'Было без доставки' : 'Было к оплате'}</span>
         <b>${rub(edit.total - points + (previous.delivery_price || 0))}</b></div>`}
       <div aria-live="polite">
@@ -207,8 +239,8 @@ function form({ base, token, key, cfg, days, client, repeat = null, edit = null 
       ${edit && html`<a class="df-cancel" href="${edit.href}">Вернуться к заказу</a>`}
     </aside>
   </form>
-  ${edit && html`<script src="/deskDraft.js?v=1" defer></script>`}
-  <script src="/deskForm.js?v=18" defer></script>`;
+  ${edit && html`<script src="/deskDraft.js?v=2" defer></script>`}
+  <script src="/deskForm.js?v=19" defer></script>`;
 }
 
 module.exports = { form, clientForForm };

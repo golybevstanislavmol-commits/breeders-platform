@@ -42,7 +42,7 @@ async function automatic(db,o,actor){
  if(o.status!=='confirmed')return;
  const prior=await previous(db,o);
  const map=prior||await clients.candidate(db,o);
- if(!map||map.warehouse!==intake.warehouseFor(o.details.point))return hold('Проверьте связь с партнёром, контрагентом и складом.');
+ if(!map||map.warehouse!==intake.warehouseFor(o.details.orderWarehouse||o.details.point))return hold('Проверьте связь с партнёром, контрагентом и складом.');
  await hold(null);
  await enqueue(db,o.id,actor,{action:'prepare',newClient:!prior,hash:fingerprint(o),map});
 }

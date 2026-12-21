@@ -2,14 +2,9 @@
 const {guid}=require('./identity');
 const enabled=(env=process.env)=>env.ONEC_ORDER_EXCHANGE==='1' && env.ONEC_ORDER_AUTO==='1';
 const retail=(env=process.env)=>env.ONEC_ORDER_MODE==='retail';
-function warehouseFor(point,env=process.env) {
-  try {
-    const id=JSON.parse(env.ONEC_PICKUP_WAREHOUSES||'{}')?.[point];
-    return guid(id)?id:null;
-  } catch {return null}
-}
+const {warehouseFor,warehouse:orderWarehouse}=require('./orderRouting');
 function retailMap(d,env=process.env){
-  const point=d.method==='pickup'?d.point:require('../cities').stores.find(k=>require('../warehouseLabel')(k)===d.delivery?.warehouse);
+  const point=orderWarehouse(d);
   const warehouse=warehouseFor(point,env);
   const {partner,party}=require('./retailAccount').configured(env)||{};
   return warehouse&&guid(partner)&&guid(party)?{warehouse,partner,party,retail:true}:null;
@@ -33,7 +28,7 @@ async function review(db,o,env=process.env){
   if(d.method==='courier'){
     if(!d.delivery?.matched||!d.date||!d.address)return 'Согласуйте склад, маршрут, адрес и дату доставки.';
     if(d.delivery_price!==0)return 'Проверьте стоимость доставки и позицию услуги в 1С.';
-  }else if(d.method!=='pickup'||!warehouseFor(d.point,env))return 'Пункт выдачи не связан со складом 1С.';
+  }else if(d.method!=='pickup'||!warehouseFor(d.orderWarehouse||d.point,env))return d.orderWarehouse?'Проверьте склад заказа в 1С.':'Пункт выдачи не связан со складом 1С.';
   if(!retailMap(d,env))return 'Проверьте настройки розничного покупателя и склада.';
   if(!buyer?.name||!d.name||!contacts(d).every(filledNumber))return 'Не заполнены данные покупателя или получателя.';
   // В рознице у сотрудника телефон идёт в комментарий. Для сайта сохраняем проверку номера и СМС.

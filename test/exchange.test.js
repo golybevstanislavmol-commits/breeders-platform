@@ -427,8 +427,9 @@ test('Розница · сразу проводим новый заказ сот
  const url=new URL(process.env.TEST_DATABASE_URL);
  url.pathname='/'+db.database;
  const pool=new Pool({connectionString:url.href,types:require('../src/money').types});
+ const south=id(),division=id(),alternate=id();
  const env={ONEC_NEW_CLIENTS:'0',ONEC_ORDER_AUTO:'1',ONEC_ORDER_EXCHANGE:'1',ONEC_ORDER_MODE:'retail',
-  ONEC_RETAIL_PARTNER:partner,ONEC_RETAIL_PARTY:party,ONEC_PICKUP_WAREHOUSES:JSON.stringify({Варшавка:wh}),ONEC_VAT_RATES:JSON.stringify({[vat]:22})};
+  ONEC_RETAIL_PARTNER:partner,ONEC_RETAIL_PARTY:party,ONEC_PICKUP_WAREHOUSES:JSON.stringify({Варшавка:wh,Краснодар:south}),ONEC_VAT_RATES:JSON.stringify({[vat]:22})};
  Object.assign(process.env,env);
  t.after(async()=>{for(const k of Object.keys(env))delete process.env[k];await pool.end();await close()});
  const intake=require('../src/onec/intake');
@@ -445,7 +446,7 @@ test('Розница · сразу проводим новый заказ сот
  await intake.record(db,site);
  assert.match((await db.query('SELECT onec_review FROM orders WHERE id=$1',[site.id])).rows[0].onec_review,/не подтверждён/);
  assert.ok(!intake.phoneWarning(o));
- const odd={...d,phone:'123-45',buyer:{...d.buyer,phone:'+7 (495) 000-00-12'}};
+ const odd={...d,orderWarehouse:'Краснодар',division:{id:division,name:'Продажи'},phone:'123-45',buyer:{...d.buyer,phone:'+7 (495) 000-00-12'}};
  assert.ok(intake.phoneWarning({...o,details:odd}));
  assert.match(await intake.review(db,{...site,details:odd}),/номер телефона/);
  for(const missing of [{...odd,phone:'   '},{...odd,buyer:{...odd.buyer,phone:''}}])
@@ -471,6 +472,7 @@ test('Розница · сразу проводим новый заказ сот
    io.x&&filter?.includes(io.x.НомерПоДаннымКлиента)?[{Ref_Key:ref}]:[],
   Catalog_БанковскиеСчетаОрганизаций:[{...valid,Ref_Key:own,Owner_Key:org}],
   Catalog_БанковскиеСчетаКонтрагентов:[{...valid,Ref_Key:other,Owner:party,Owner_Type:'StandardODATA.Catalog_Контрагенты'}],
+  Catalog_СтруктураПредприятия:[{Ref_Key:filter?.includes(alternate)?alternate:division,Description:'Продажи'}],
   Catalog_Пользователи:[{Ref_Key:manager,Description:'Мария Тестовая',Недействителен:false,DeletionMark:false}],
   Catalog_УпаковкиЕдиницыИзмерения:[{Ref_Key:unit,Owner:item,Owner_Type:'StandardODATA.Catalog_Номенклатура',Числитель:1,Знаменатель:1}],
   Catalog_Номенклатура:[{ТипНоменклатуры:'Товар',ИспользованиеХарактеристик:'НеИспользовать',Ref_Key:item,СтавкаНДС_Key:vat}],
@@ -490,7 +492,7 @@ test('Розница · сразу проводим новый заказ сот
  await assert.rejects(staffDraft(),/привязку менеджера/);
  for(const payment of ['cash','online']){
   await db.query('UPDATE orders SET details=$2 WHERE id=$1',[o.id,{...odd,payment}]);
-  const preview=await draft(db,o.id,intake.retailMap(d),env,io.read);
+  const preview=await draft(db,o.id,intake.retailMap(odd),env,io.read);
   assert.equal(preview.doc.ФормаОплаты,payment==='online'?'Безналичная':undefined);
  }
  await db.query('UPDATE orders SET details=$2 WHERE id=$1',[o.id,odd]);
@@ -504,6 +506,9 @@ test('Розница · сразу проводим новый заказ сот
  assert.equal(io.x.Соглашение_Key,agreement);
  assert.equal(io.x.АдресДоставки,'Москва, ул. Тестовая, 4');
  assert.equal(io.x.ТребуетсяДоставка,false);
+ assert.equal(io.x.Склад_Key,south);
+ assert.ok(io.x.Товары.every(t=>t.Склад_Key===south));
+ assert.equal(io.x.Подразделение_Key,division);
  assert.equal(io.x.БанковскийСчет_Key,own);
  assert.equal(io.x.БанковскийСчетКонтрагента_Key,other);
  assert.equal(io.x.НомерПоДаннымКлиента,'KM-'+String(o.id).padStart(6,'0'));
@@ -527,13 +532,14 @@ test('Розница · сразу проводим новый заказ сот
    {exchange:'working'},{retail_edit:false},{details:{payment:'online'}},{remote_version:null}])
   assert.ok(flow.editBlock({...initial,...change}));
  t.mock.method(warehouse,'forDisplay',async()=>io.warehouse());
- const change=async(qty,comment,payment)=>{
+ const change=async(qty,comment,payment,unitId)=>{
   const {client,edit:form}=await edit.prepare(db,editor,String(o.id),'/');
   const req={user:editor,session:{accessEpoch:editor.access_epoch,staffEpoch:editor.staff_epoch},params:request.params,
    body:{op:'acquire',version:form.version,revision,subject:client.subject}};
   const {lease}=await edit.lock(db,req);
   Object.assign(req.body,{lease,lines:JSON.stringify([{id:pid,sku:'TEST991',qty,price:512}]),
     method:'pickup',point:'0',expected_delivery:'0',payment,comment,who:'me',name:'Тестовый клиент',phone:'+79000000077'});
+  if(unitId)req.body.division=unitId;
   assert.equal(await edit.save(db,req),'queued');
   assert.match(flow.editBlock(await card()),/отправлены/);
   return req;
@@ -581,8 +587,14 @@ test('Розница · сразу проводим новый заказ сот
  assert.equal(io.x.БанковскийСчет_Key,own);
  assert.equal((await card()).total,1536);
  await assert.rejects(edit.save(db,first),/уже изменён/);
- await change(3,'Уточнение 2','cash');
+ assert.equal(io.x.Склад_Key,south);
+ assert.equal(io.x.Подразделение_Key,division);
+ t.mock.method(require('../src/onec/orderRouting'),'directory',async()=>({divisions:[{id:alternate,name:'Другой отдел'}]}));
+ await change(3,'Уточнение 2','cash',alternate);
  await run();
+ assert.equal(io.x.Подразделение_Key,alternate);
+ assert.equal(io.x.Склад_Key,south);
+ assert.equal((await card()).details.division.name,'Другой отдел');
  assert.match(io.x.Комментарий,/Уточнение 2/);
  assert.match(io.x.Комментарий,/Наличн/);
  assert.equal(io.creates,1);assert.equal(io.posts,3);assert.equal(io.patches,2);

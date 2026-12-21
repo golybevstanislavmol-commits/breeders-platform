@@ -341,9 +341,9 @@ async function origin(db,user,ref,subject) {
   const o=await order(db,user,ref);
   check(!subject||subject===o.subject,'Заказ другого клиента',409);
   const buyer=await client(db,user,o.subject);
-  const {method,payment,point,pickup_location,addr,for_other}=o.details||{};
+  const {method,payment,point,pickup_location,addr,for_other,orderWarehouse,division}=o.details||{};
   const cleanAddr=addr&&!for_other ? Object.fromEntries(CO.ADDR_FIELDS.map(([key])=>[key,addr[key]])) : null;
-  return {buyer,label:'№ '+o.id,items:o.items,details:{method,payment,point,pickup_location,addr:cleanAddr}};
+  return {buyer,label:'№ '+o.id,items:o.items,details:{method,payment,point,pickup_location,addr:cleanAddr,orderWarehouse,division}};
 }
 
 async function repeatOrder(db,user,ref,subject,base) {
@@ -477,6 +477,8 @@ async function create(db,req,normPhone) {
   const deliveryError = require('./delivery/ticket').applyDelivery(cfg,details,b,total,actor.id);
   check(!deliveryError,deliveryError,409);
   check(String(details.delivery_price??'')===b.expected_delivery,'Стоимость доставки изменилась. Обновите форму.',409);
+  const routingError=await require('./onec/orderRouting').apply(details,b);
+  check(!routingError,routingError,409);
   const {rows:[o]} = await db.query(`INSERT INTO orders (user_id,items,address,comment,total,details,checkout_key,created_by)
     VALUES($1,$2,$3,$4,$5,$6,$7,$8) RETURNING id`,[buyer.id,JSON.stringify(items),details.address,comment,total,details,b.key,actor.id]);
   await require('./onec/intake').record(db,o);

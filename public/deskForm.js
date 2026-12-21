@@ -8,6 +8,16 @@
   const submit = form.querySelector('.df-submit');
   const submitText = submit.textContent;
   const stores = JSON.parse(form.dataset.stores);
+  const orderWarehouse=field('orderWarehouse'), division=field('division');
+  let suggestedDivision=orderWarehouse.selectedOptions[0]?.dataset.division;
+  orderWarehouse.addEventListener('change',()=>{
+    const suggested=orderWarehouse.selectedOptions[0]?.dataset.division;
+    if(!division.disabled && !division.validity.customError && (!division.value || division.value===suggestedDivision))
+      division.value=suggested||'';
+    suggestedDivision=suggested;
+    totals();
+  });
+  division.addEventListener('change',totals);
   let retryBody = null;
   const cart = new Map();
   const repeat = field('repeat_id');
@@ -624,7 +634,10 @@
       const stock = node('small', 'df-stock');
       for (const [id, label] of stores) {
         const n = p.store_stock[id] ?? 0;
-        stock.append(node('span', n > 0 ? '' : 'df-zero', label + ' ' + n + ' шт.'));
+        const badge=node('span', n > 0 ? '' : 'df-zero', label + ' ' + n + ' шт.');
+        badge.dataset.store=id;
+        badge.classList.toggle('df-chosen',id===orderWarehouse.value);
+        stock.append(badge);
       }
       info.append(stock);
     } else info.append(node('small', '', p.stock != null ? 'По каталогу · ' + p.stock + ' шт.' : 'Остатки · нет данных'));
@@ -817,9 +830,14 @@
     el('count').textContent = 'Товары · ' + count + ' шт.';
     el('cost').textContent = money(goods);
     el('method').textContent = pickup ? 'Самовывоз' : 'Доставка';
+    const routing=[orderWarehouse,division].filter(f=>f.value).map(f=>f.selectedOptions[0].textContent);
+    show('routing',!!routing.length);
+    el('routing').textContent=routing.join(' · ');
+    for(const badge of form.querySelectorAll('.df-stock [data-store]'))
+      badge.classList.toggle('df-chosen',badge.dataset.store===orderWarehouse.value);
     show('warehouse', pickup);
     el('warehouse').textContent = pickup
-      ? form.querySelector('input[name=point]:checked')?.dataset.place || 'Выберите склад самовывоза' : '';
+      ? form.querySelector('input[name=point]:checked')?.dataset.place || 'Выберите пункт выдачи' : '';
     el('fee').textContent = routed ? calc?.caption || 'Обновите страницу' : fee == null ? 'Уточнить' : fee ? money(fee) : 'Бесплатно';
     el('caption').textContent = blocked ? 'Промежуточно' : fee == null ? 'Без доставки' : edit ? 'К оплате' : 'Итого';
     el('amount').textContent = pointsConflict ? '—' : money((cents - points * 100 + Math.round((fee || 0) * 100)) / 100);

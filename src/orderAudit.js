@@ -32,7 +32,9 @@ function diff(before, after) {
   field('Доставка',d=>d.delivery_price==null ? (d.method==='courier'?'Уточнить':'') : rub(d.delivery_price));
   field('Дата доставки',d=>d.date?.split('-').reverse().join('.'));
   field('Интервал',d=>d.slot);
-  field('Склад',d=>d.delivery?.warehouse);
+  field('Склад заказа',d=>require('./warehouseLabel')(d.orderWarehouse));
+  field('Подразделение',d=>d.division?.name);
+  field('Склад маршрута',d=>d.delivery?.warehouse);
   field('Маршрут',d=>d.delivery?.route);
   if (a.delivery?.route===b.delivery?.route) field('Зона доставки',d=>d.delivery?.zoneId);
   field('Покупатель',d=>(d.buyer||d).name,true);

@@ -23,13 +23,15 @@ async function review(db,o,env=process.env){
   }else if(d.method!=='pickup'||!warehouseFor(d.point,env))return 'Пункт выдачи не связан со складом 1С.';
   if(!retailMap(d,env))return 'Проверьте настройки розничного покупателя и склада.';
   if(!buyer?.phone||!buyer.name||!d.name||!d.phone)return 'Не заполнены данные покупателя или получателя.';
-  const digits=n=>String(n).replace(/\D/g,'').replace(/^8(?=\d{10}$)/,'7');
+  const digits=n=>require('../input').normPhone(n)?.slice(1)||'';
   if(![buyer.phone,d.phone].every(n=>/^79\d{9}$/.test(digits(n))))return 'Проверьте номер телефона.';
   // created_by устанавливается сервером при заказе из рабочего места.
   if(!o.created_by){
     const {rowCount}=await db.query('SELECT FROM verified_phones WHERE uid=$1 AND phone IN ($2,$3)',[o.user_id,'+'+digits(buyer.phone),digits(buyer.phone)]);
     if(!rowCount)return 'Телефон покупателя не подтверждён.';
   }
+  if(d.method==='courier'&&!(await require('./retailDelivery').references(db,d,retailMap(d,env).warehouse)).length)
+    return 'Нет проверенной точки доставки 1С для этого получателя, адреса и склада.';
   const ids=o.items.map(t=>t.product_id);
   const result=await db.query(`SELECT id FROM products WHERE id=ANY($1::int[]) AND onec_issue IS NULL
     AND onec_ref IS NOT NULL AND onec_pack IS NOT NULL AND onec_units>0`,[ids]);

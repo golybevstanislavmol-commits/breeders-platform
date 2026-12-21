@@ -50,10 +50,11 @@ async function draft(db,id,m,env=process.env,query=read,revision=null,resolveCli
   check(!resolveClient&&intake.retail(env)&&s?.o.onec_auto&&allowed&&
    ['partner','party','warehouse'].every(k=>allowed[k]===m[k]),'Изменились настройки розничной продажи');
  }
- check(s&&(s.o.status==='confirmed'||retail&&s.o.status==='new')&&!s.live.limited&&s.live.template,'Проверьте подтверждение, доступ к 1С и типовое соглашение');
+ check(s&&(s.o.status==='confirmed'||retail&&s.o.status==='new')&&!s.live.limited&&s.live.template,'Проверьте подтверждение, доступ к 1С и соглашение');
  check(retail||s.d.method==='pickup'&&['cash','card'].includes(s.d.payment),'Поддерживается самовывоз с оплатой при получении');
  check(s.fields.СкидкиРассчитаны&&s.goods>0,'Проверьте привязки 1С, цены и распределение скидок');
  const a=s.live.template;
+ if(retail)check(a.Партнер_Key===m.partner&&a.Контрагент_Key===m.party,'Проверьте соглашение розничного покупателя');
  check([m.warehouse,a.Ref_Key,a.Организация_Key,a.Валюта_Key].every(guid)&&a.ЦенаВключаетНДС,'Проверьте ссылки и соглашение с НДС');
  const catalog=async(name,key,fields)=>one(await query('Catalog_'+name,['Ref_Key',...fields],
   'DeletionMark eq false and '+condition([key],'Ref_Key'),2),'Не найден объект 1С · '+name);
@@ -63,6 +64,8 @@ async function draft(db,id,m,env=process.env,query=read,revision=null,resolveCli
  const rates=JSON.parse(env.ONEC_VAT_RATES||'{}');
  const courier=retail&&s.d.method==='courier';
  if(courier)check(/^\d{4}-\d{2}-\d{2}$/.test(s.d.date)&&s.d.date>=now.slice(0,10),'Сверьте дату доставки');
+ const delivery=courier?await require('./retailDelivery').resolve(db,s.d,m,query):{СпособДоставки:'Самовывоз',ТребуетсяДоставка:false};
+ check(delivery,'Проверьте точку, зону и склад доставки в 1С');
  const ship=courier?s.d.date+'T00:00:00':now;
  const lines=s.fields.Товары.map((t,i)=>{
   const unit=t.Упаковка_Key,rate=rates[t.СтавкаНДС_Key];
@@ -93,14 +96,16 @@ async function draft(db,id,m,env=process.env,query=read,revision=null,resolveCli
  const doc=prepareOrder({...s.fields,Date:now,ДатаОтгрузки:ship,Партнер_Key:m.partner,Контрагент_Key:m.party,
   Склад_Key:m.warehouse,Соглашение_Key:a.Ref_Key,Организация_Key:a.Организация_Key,Валюта_Key:a.Валюта_Key,
   ЦенаВключаетНДС:true,НалогообложениеНДС:'ПродажаОблагаетсяНДС',ХозяйственнаяОперация:'РеализацияКлиенту',
-  ФормаОплаты:s.d.payment==='cash'?'Наличная':'Безналичная',СпособДоставки:courier?'':'Самовывоз',ТребуетсяДоставка:false,
+  ФормаОплаты:s.d.payment==='cash'?'Наличная':'Безналичная',...delivery,
   Комментарий:comment,Товары:lines,
-  ЭтапыГрафикаОплаты:[{LineNumber:1,ВариантОплаты:'КредитСдвиг',ВариантОтсчета:'ОтДатыОтгрузки',
+  ЭтапыГрафикаОплаты:[{LineNumber:1,ВариантОплаты:retail?'КредитПослеОтгрузки':'КредитСдвиг',ВариантОтсчета:retail?'ОтДатыЗаказа':'ОтДатыОтгрузки',
    ДатаОтгрузки:ship,ДатаПлатежа:ship,СуммаПлатежа:s.goods,ПроцентПлатежа:100}]},s.fields);
  return {doc,hash:fingerprint(s.o),labels:[partner.Description,party.Description,wh.Description],duplicate:s.live.duplicate};
 }
 const clean=t=>Object.fromEntries(Object.entries(t).filter(([k])=>k!=='Ref_Key'&&!k.includes('@')&&!k.includes('odata.')));
 function same(x,d){
+ if(d.ТребуетсяДоставка&&['ТребуетсяДоставка','ТочкаДоставки_Key','ЗонаДоставки_Key','АдресДоставки','СпособДоставки25']
+  .some(k=>x[k]!==d[k]))return false;
  return ['НомерПоДаннымКлиента','Партнер_Key','Контрагент_Key','Склад_Key','Соглашение_Key','Организация_Key','Валюта_Key','СуммаДокумента'].every(k=>x[k]===d[k])&&
   x.Товары.length===d.Товары.length&&x.Товары.every((t,i)=>lineKey(t)===lineKey(d.Товары[i])&&['ИдентификаторСтроки','Номенклатура_Key','Склад_Key','Количество','КоличествоУпаковок','Цена','СуммаСНДС','СуммаНДС','Отменено'].every(k=>t[k]===d.Товары[i][k]))&&
   x.ЭтапыГрафикаОплаты.length===1&&x.ЭтапыГрафикаОплаты[0].СуммаПлатежа===d.СуммаДокумента;

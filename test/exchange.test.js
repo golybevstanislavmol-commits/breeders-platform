@@ -47,6 +47,36 @@ test('Чужой номер, недостаток остатка и паралл
  await assert.rejects(exchange(j,assert.fail,io),/изменён/);
  assert.equal(io.patches,0);
 });
+test('Правка комментария · версия 1С, потеря ответа PATCH и повтор без дубля',async()=>{
+ const io=fake(),j=job();
+ Object.assign(j.doc,{Комментарий:'До',ТребуетсяДоставка:false});
+ const save=p=>Object.assign(j,p);
+ Object.assign(j,await exchange(j,save,io),{action:'edit',prior:structuredClone(j.doc),revision:{details:{payment:'cash'}}});
+ j.doc.Комментарий='После';
+ io.x.DataVersion='changed';
+ await assert.rejects(exchange(j,save,io),/изменён в 1С/);
+ io.x.DataVersion=j.version;
+ io.x.Статус='Закрыт';
+ await assert.rejects(exchange(j,save,io),/изменён в 1С/);
+ io.x.Статус='КОбеспечению';
+ io.x.Комментарий='Чужая правка';
+ await assert.rejects(exchange(j,save,io),/изменён в 1С/);
+ io.x.Комментарий='До';
+ assert.equal(io.patches,0);
+ const patch=io.patch;
+ io.patch=async(k,p)=>{
+  assert.deepEqual(p,{Комментарий:'После'});
+  await patch(k,p);
+  throw Error('timeout');
+ };
+ await assert.rejects(exchange(j,save,io),/timeout/);
+ const result=await exchange(j,save,io);
+ assert.equal(io.patches,1);
+ assert.equal(io.creates,1);
+ assert.equal(io.posts,2);
+ assert.equal(result.posted,true);
+ assert.equal(result.balances[0].reserved,1);
+});
 test('Ордер при нуле к отгрузке блокирует изменение, отмену и проведение',async()=>{
  for(const action of ['edit','cancel','create']){
   for(const state of ['locked','unknown']){
@@ -306,10 +336,13 @@ test('Розница · сразу проводим новый заказ сот
  const intake=require('../src/onec/intake');
  const uid=(await db.query('SELECT id FROM users WHERE is_admin')).rows[0].id;
  const pid=(await db.query("INSERT INTO products(brand,name,sku,price,onec_ref,onec_pack,onec_units) VALUES('Food','Sample','TEST991',512,$1,$2,1) RETURNING id",[item,unit])).rows[0].id;
- const items=[{product_id:pid,name:'Food',qty:2,price:512}];
+ const items=[{product_id:pid,name:'Food',sku:'TEST991',qty:2,price:512}];
  const d={pickup_location:{point:'Варшавка',city:'Москва',address:'ул. Тестовая, 4',hours:'8–17'},name:'Тестовый Получатель',phone:'+79000000099',method:'pickup',point:'Варшавка',payment:'card',for_other:true,buyer:{name:'Заказчик Тестовый',phone:'+79000000077'}};
  const add=async actor=>(await db.query("INSERT INTO orders(user_id,created_by,items,total,address,details,comment) VALUES($1,$2,$3,1024,'',$4,'Тест') RETURNING *",[uid,actor,JSON.stringify(items),d])).rows[0];
  const old=await add(uid),site=await add(null),o=await add(uid);
+ const buyer=(await db.query(`INSERT INTO users(name,phone,role,password_hash,referral_code)
+   VALUES ('Тестовый клиент','+79000000077','breeder','!','buyer01') RETURNING id`)).rows[0];
+ await db.query('UPDATE orders SET user_id=$2 WHERE id=$1',[o.id,buyer.id]);
  await automatic(db,{...old,status:'confirmed'},uid);
  await intake.record(db,site);
  assert.match((await db.query('SELECT onec_review FROM orders WHERE id=$1',[site.id])).rows[0].onec_review,/не подтверждён/);
@@ -335,8 +368,9 @@ test('Розница · сразу проводим новый заказ сот
  const history={Партнер_Key:partner,Контрагент_Key:party,Организация_Key:org,Соглашение_Key:agreement,Валюта_Key:currency,
   БанковскийСчет_Key:own,БанковскийСчетКонтрагента_Key:other};
  const valid={DeletionMark:false,Закрыт:false,ВалютаДенежныхСредств_Key:currency};
- io.read=async (name,fields)=>({
-  Document_ЗаказКлиента:fields.includes('БанковскийСчет_Key')?[history,history]:[],
+ io.read=async (name,fields,filter)=>({
+  Document_ЗаказКлиента:fields.includes('БанковскийСчет_Key')?[history,history]:
+   io.x&&filter?.includes(io.x.НомерПоДаннымКлиента)?[{Ref_Key:ref}]:[],
   Catalog_БанковскиеСчетаОрганизаций:[{...valid,Ref_Key:own,Owner_Key:org}],
   Catalog_БанковскиеСчетаКонтрагентов:[{...valid,Ref_Key:other,Owner:party,Owner_Type:'StandardODATA.Catalog_Контрагенты'}],
   Catalog_Пользователи:[{Ref_Key:manager,Description:'Мария Тестовая',Недействителен:false,DeletionMark:false}],
@@ -382,11 +416,64 @@ test('Розница · сразу проводим новый заказ сот
  assert.equal((await db.query('SELECT FROM ut_clients')).rowCount,0);
  for(const value of [odd.name,odd.phone,odd.buyer.name,odd.buyer.phone,'Самовывоз','Картой','Тест'])assert.ok(io.x.Комментарий.includes(value),value);
  const flow=require('../src/orderFlow');
- const fresh=(await db.query('SELECT * FROM orders WHERE id=$1',[o.id])).rows[0];
+ const edit=require('../src/deskEdit'),warehouse=require('../src/onec/warehouse');
+ const {checkoutRevision,checkoutConfig}=require('../src/services/checkoutConfig');
+ const editor=(await db.query('SELECT * FROM users WHERE id=$1',[user.id])).rows[0];
+ await db.query(`INSERT INTO settings(key,value) VALUES ('checkout',$1)
+  ON CONFLICT (key) DO UPDATE SET value=excluded.value`,[JSON.stringify({pickup_locations:[{...d.pickup_location,enabled:true}]})]);
+ const revision=checkoutRevision(await checkoutConfig(db),'desk');
+ const card=()=>desk.order(db,editor,String(o.id));
+ const initial=await card();
+ assert.equal(flow.editBlock(initial),'');
+ for(const change of [{warehouse_state:'locked'},{warehouse_state:'unknown'},{status:'shipped'},
+   {exchange:'working'},{retail_edit:false},{details:{payment:'online'}},{remote_version:null}])
+  assert.ok(flow.editBlock({...initial,...change}));
+ t.mock.method(warehouse,'forDisplay',async()=>io.warehouse());
+ const change=async(qty,comment,payment)=>{
+  const {client,edit:form}=await edit.prepare(db,editor,String(o.id),'/');
+  const req={user:editor,session:{accessEpoch:editor.access_epoch,staffEpoch:editor.staff_epoch},params:request.params,
+   body:{op:'acquire',version:form.version,revision,subject:client.subject}};
+  const {lease}=await edit.lock(db,req);
+  Object.assign(req.body,{lease,lines:JSON.stringify([{id:pid,sku:'TEST991',qty,price:512}]),
+    method:'pickup',point:'0',expected_delivery:'0',payment,comment,who:'me',name:'Тестовый клиент',phone:'+79000000077'});
+  assert.equal(await edit.save(db,req),'queued');
+  assert.match(flow.editBlock(await card()),/отправлены/);
+  return req;
+ };
+ const first=await change(3,'Уточнение 1','card');
+ assert.equal((await card()).total,1024);
+ await run();
+ const [changed]=await job();
+ assert.equal(changed.state,'synced',changed.error);
+ assert.equal(changed.job.balances[0].reserved,3);
+ assert.equal(io.x.Товары[0].ИдентификаторСтроки,row.job.doc.Товары[0].ИдентификаторСтроки);
+ assert.equal(io.x.БанковскийСчет_Key,own);
+ assert.equal((await card()).total,1536);
+ await assert.rejects(edit.save(db,first),/уже изменён/);
+ await change(3,'Уточнение 2','cash');
+ await run();
+ assert.match(io.x.Комментарий,/Уточнение 2/);
+ assert.match(io.x.Комментарий,/Наличн/);
+ assert.equal(io.creates,1);assert.equal(io.posts,3);assert.equal(io.patches,2);
+ const fresh=await card();
+ assert.equal(fresh.comment,'Уточнение 2');
+ assert.equal(fresh.edit_revision,2);
+ const events=await db.query("SELECT actor,changes FROM order_events WHERE order_id=$1 AND source='onec'",[o.id]);
+ assert.equal(events.rowCount,2);
+ assert.ok(events.rows.every(e=>e.actor===editor.id&&e.changes.length));
  assert.equal(fresh.status,'new');
  assert.deepEqual(flow.nextStatuses({...fresh,exchange:'synced',warehouse_state:'clear'}),['confirmed','cancelled']);
  assert.deepEqual(await flow.change(db,fresh,{actor:uid,status:'confirmed'}),{});
- await run();assert.equal(io.posts,1);
+ await run();assert.equal(io.posts,3);
+ await change(4,'Не отправлять','cash');
+ io.warehouse=async()=>'locked';
+ await run();
+ const [blocked]=await job();
+ assert.equal(blocked.state,'error');
+ assert.match(blocked.error,/расходный ордер/);
+ assert.equal(blocked.job.action,'poll');
+ assert.equal(io.posts,3);assert.equal(io.patches,2);
+ assert.equal((await card()).total,1536);
  await db.query('INSERT INTO verified_phones(uid,phone) VALUES($1,$2)',[uid,d.buyer.phone]);
  const courier={...d,method:'courier',date:'2035-01-14',address:'ул. Пример, д. 1',delivery_price:0,delivery:{warehouse:'Москва',route:'Тест',matched:true}};
  assert.match(await intake.review(db,{...site,details:courier}),/точки доставки/);

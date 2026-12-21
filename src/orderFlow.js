@@ -18,7 +18,16 @@ function editBlock(o) {
   if (o.exchange && ['new','confirmed'].includes(o.status) && warehouse.reason(o.warehouse_state)) return warehouse.reason(o.warehouse_state);
   if (o.cancel_request_id) return 'Изменения доступны после решения администратора по запросу на отмену.';
   if (!['new','confirmed'].includes(o.status)) return 'Изменить заказ можно до отгрузки или отмены.';
-  if (o.exchange) return 'Заказ связан с 1С. Согласуйте изменения с администратором, чтобы сохранить резерв.';
+  if (o.exchange) {
+    if (['queued','working'].includes(o.exchange)) return o.pending_edit
+      ? 'Изменения отправлены в 1С. Пока показана предыдущая версия заказа.'
+      : 'Дождитесь завершения обмена с 1С.';
+    if (o.exchange!=='synced' || !o.onec_auto || !o.retail_edit || !o.remote_ref || !o.remote_version ||
+      o.warehouse_state!=='clear' || !require('./onec/intake').enabled() || !require('./onec/intake').retail())
+      return 'Заказ связан с 1С. Для правки нужна успешная сверка документа и резерва.';
+    if (o.details?.payment_review || ['online','invoice'].includes(o.details?.payment))
+      return 'Сначала согласуйте изменение оплаты с администратором.';
+  }
   if (!o.assignable) return 'Карточка клиента недоступна для изменения заказа.';
   if (!o.items.length || o.total!==totalFor(o.items)) return 'Сначала сверьте сумму заказа и состав товаров с администратором.';
   return '';

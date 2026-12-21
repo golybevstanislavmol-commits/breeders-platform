@@ -46,6 +46,51 @@ async function automatic(db,o,actor){
  await hold(null);
  await enqueue(db,o.id,actor,{action:'prepare',newClient:!prior,hash:fingerprint(o),map});
 }
+function uniqueLines(doc){
+ check(new Set(doc.Товары.map(lineKey)).size===doc.Товары.length,'Объедините повторяющиеся позиции');
+}
+function alignRevision(job,o,doc,revision){
+ const old=job.doc;
+ uniqueLines(doc);
+ check(job.hash===fingerprint(o)&&['Соглашение_Key','Организация_Key','Валюта_Key','Склад_Key','Партнер_Key','Контрагент_Key','НомерПоДаннымКлиента']
+  .every(k=>old[k]===doc[k]),'Изменились условия заказа');
+ // Сохраняем реквизиты исходного документа, даже если за это время сменился менеджер.
+ const fields=['Менеджер_Key','БанковскийСчет_Key','БанковскийСчетКонтрагента_Key','ФормаОплаты','Date','ДатаСогласования'];
+ if(!revision.details)fields.push('АдресДоставки','Комментарий');
+ if(job.map.retail)for(const key of fields){
+  if(Object.hasOwn(old,key))doc[key]=old[key];
+  else delete doc[key];
+ }
+ const move=revision.details?.method==='courier'&&revision.details.date!==o.details.date;
+ if(!move)doc.ДатаОтгрузки=old.ДатаОтгрузки;
+ let next=Math.max(...old.Товары.map(t=>Number(t.КлючСвязи)));
+ for(const t of doc.Товары){
+  const before=old.Товары.find(v=>lineKey(v)===lineKey(t));
+  t.КлючСвязи=before?.КлючСвязи||String(++next);
+  t.ИдентификаторСтроки=before?.ИдентификаторСтроки||t.ИдентификаторСтроки;
+  t.ДатаОтгрузки=doc.ДатаОтгрузки;
+ }
+ doc.ЭтапыГрафикаОплаты=[{...old.ЭтапыГрафикаОплаты[0],СуммаПлатежа:doc.СуммаДокумента,
+  ...(move?{ДатаОтгрузки:doc.ДатаОтгрузки,ДатаПлатежа:doc.ДатаОтгрузки}:{})}];
+}
+async function reviewRevision(db,o,job,revision){
+ check(intake.enabled()&&intake.retail()&&o.onec_auto&&job.map?.retail&&job.posted&&job.remote==='КОбеспечению'&&
+  ['new','confirmed'].includes(o.status)&&!o.cancel_request_id&&job.hash===fingerprint(o),'Сначала сверьте заказ с 1С');
+ checkWarehouse(job.warehouse,job.ref);
+ check(revision.total>o.points_used&&[o.details,revision.details].every(d=>!d.payment_review&&['card','cash'].includes(d.payment)),
+  'Проверьте оплату при получении и сумму после списания баллов.');
+ check(o.details.method===revision.details.method,'В проведённом заказе нельзя менять способ получения.');
+ const reason=await intake.review(db,{...o,...revision});
+ check(!reason,reason);
+ check(intake.retailMap(revision.details).warehouse===job.map.warehouse,'В проведённом заказе нельзя менять склад.');
+}
+async function deskRevision(db,o,actor,revision){
+ const {rows:[row]}=await db.query('SELECT * FROM ut_orders WHERE order_id=$1 FOR UPDATE',[o.id]);
+ check(row?.state==='synced'&&row.job.action==='poll'&&o.remote_ref&&o.remote_version&&
+  row.job.ref===o.remote_ref&&row.job.version===o.remote_version,'Обновите заказ и проверьте состояние обмена.');
+ await reviewRevision(db,o,row.job,revision);
+ await enqueue(db,o.id,actor,{...row.job,action:'prepareEdit',revision,editActor:actor});
+}
 async function plan(pool,id,body){
  const o=(await pool.query('SELECT * FROM orders WHERE id=$1',[id])).rows[0];
  check(o?.status==='confirmed','Сначала подтвердите заказ');
@@ -70,25 +115,8 @@ async function plan(pool,id,body){
  const prepared=await draft(pool,id,map,process.env,undefined,revision);
  check(prepared.duplicate===!!row,'Номер 1С не соответствует привязке');
  const doc=prepared.doc;
- if(row){
-  const old=row.job.doc;
-  // Правка состава не меняет реквизиты ранее созданного документа.
-  if(map.retail)for(const key of ['Менеджер_Key','БанковскийСчет_Key','БанковскийСчетКонтрагента_Key','АдресДоставки','ФормаОплаты']){
-   if(Object.hasOwn(old,key))doc[key]=old[key];
-   else delete doc[key];
-  }
-  check(row.job.hash===fingerprint(o)&&old.Соглашение_Key===doc.Соглашение_Key&&old.Организация_Key===doc.Организация_Key&&old.Валюта_Key===doc.Валюта_Key,'Изменились условия заказа');
-  let next=Math.max(...old.Товары.map(t=>Number(t.КлючСвязи)));
-  for(const t of doc.Товары){
-   const before=old.Товары.find(v=>lineKey(v)===lineKey(t));
-   t.КлючСвязи=before?.КлючСвязи||String(++next);
-   t.ИдентификаторСтроки=before?.ИдентификаторСтроки||t.ИдентификаторСтроки;
-   t.ДатаОтгрузки=old.ДатаОтгрузки;
-  }
-  doc.ЭтапыГрафикаОплаты=[{...old.ЭтапыГрафикаОплаты[0],СуммаПлатежа:doc.СуммаДокумента}];
-  doc.ДатаОтгрузки=old.ДатаОтгрузки;
- }
- check(new Set(doc.Товары.map(lineKey)).size===doc.Товары.length,'Объедините повторяющиеся позиции');
+ if(row)alignRevision(row.job,o,doc,revision);
+ else uniqueLines(doc);
  return {...row?.job,...prepared,prior:row?.job.doc,priorNames:row?.job.names,map,hash:fingerprint(o),action:row?'edit':'create',revision,
   names:(revision||o).items.map(t=>t.name),id,token:randomUUID(),expires:Date.now()+300000};
 }
@@ -122,13 +150,16 @@ async function finish(db,id,job,result){
   if(o.points_used)await award(db,{userId:o.user_id,amount:o.points_used,reason:'refund',refType:'order',refId:id,comment:'Отмена заказа №'+id});
  }else if(result.closed&&o.status!=='cancelled')throw new Stop('Отмена после отгрузки требует проверки');
  else if(job.action==='edit'&&job.revision){
-  const {items,total}=job.revision;
-  await db.query('UPDATE orders SET items=$2,total=$3,updated_at=now() WHERE id=$1',[id,JSON.stringify(items),total]);
-  await audit.record(db,o,row.actor,{source:'onec',note:'Изменение состава подтверждено в 1С',
-    changes:audit.diff(o,{...o,items,total})});
-  Object.assign(o,job.revision);
+  const actor=job.editActor||row.actor;
+  const {items,total,address,details,comment}={...o,...job.revision};
+  const {rows:[updated]}=await db.query(`UPDATE orders SET items=$2,total=$3,address=$4,details=$5,comment=$6,
+    edit_revision=edit_revision+1,updated_at=now() WHERE id=$1 RETURNING *`,
+    [id,JSON.stringify(items),total,address,details,comment]);
+  await audit.record(db,o,actor,{source:'onec',note:'Изменения заказа подтверждены в 1С',changes:audit.diff(o,updated)});
+  if(job.editActor)await require('../orderDraft').clear(db,id,actor);
+  Object.assign(o,updated);
  }
- const saved={...job,...result,prior:null,priorNames:null,revision:null,action:'poll',hash:fingerprint(o)};
+ const saved={...job,...result,prior:null,priorNames:null,revision:null,editActor:null,editAttempted:false,action:'poll',hash:fingerprint(o)};
  await db.query("UPDATE ut_orders SET state=$2,job=$3,updated_at=now(),due=now()+interval '10 minutes',error=NULL WHERE order_id=$1",
  [id,result.closed||o.status==='delivered'?'done':'synced',saved]);
 }
@@ -141,6 +172,7 @@ async function tick(pool,inTx,io){
   if(!held)return;
   const row=(await client.query(`UPDATE ut_orders SET state='working',updated_at=now() WHERE order_id=(
     SELECT order_id FROM ut_orders WHERE state IN ('queued','working','synced') AND due<=now()
+    AND (state<>'synced' OR NOT EXISTS(SELECT FROM order_edit_locks l WHERE l.order_id=ut_orders.order_id AND l.expires_at>now()))
     ORDER BY (state='synced'),due LIMIT 1 FOR UPDATE SKIP LOCKED) RETURNING *`)).rows[0];
   if(!row)return;
   const {order_id:id,job}=row;
@@ -151,6 +183,14 @@ async function tick(pool,inTx,io){
     Object.assign(job,patch);
     await client.query('UPDATE ut_orders SET job=$2 WHERE order_id=$1',[id,job]);
    };
+   if(job.action==='prepareEdit'){
+    if(!require('./retailAccount').configured())await require('./retailAccount').refresh();
+    await reviewRevision(client,o,job,job.revision);
+    const prepared=await draft(client,id,job.map,process.env,io?.read,job.revision);
+    check(prepared.duplicate===true,'Не найден номер исходного заказа 1С');
+    alignRevision(job,o,prepared.doc,job.revision);
+    await save({doc:prepared.doc,prior:job.doc,priorNames:job.names,names:job.revision.items.map(t=>t.name),action:'edit'});
+   }
    if(job.action==='prepare'){
     if(job.map?.retail){
      if(!require('./retailAccount').configured())await require('./retailAccount').refresh();
@@ -174,7 +214,7 @@ async function tick(pool,inTx,io){
    // If PATCH was already accepted, polling the original snapshot exposes the difference.
    const stopped=e instanceof Stop&&e.warehouse;
    const retry=stopped?{...job,action:'poll',ref:e.ref,warehouse:e.warehouse,
-    doc:job.prior||job.doc,names:job.priorNames||job.names,prior:null,priorNames:null,revision:null}:job;
+    doc:job.prior||job.doc,names:job.priorNames||job.names,prior:null,priorNames:null,revision:null,editActor:null,editAttempted:false}:job;
    await client.query("UPDATE ut_orders SET state='error',updated_at=now(),error=$2,job=$3 WHERE order_id=$1",
     [id,e instanceof Stop?e.message:'Обмен прерван. Проверьте соединение и повторите сверку',retry]);
   }
@@ -183,4 +223,4 @@ async function tick(pool,inTx,io){
   client.release();
  }
 }
-module.exports={previous,automatic,tick,plan,confirm,cancel,locked,enqueue};
+module.exports={deskRevision,previous,automatic,tick,plan,confirm,cancel,locked,enqueue};

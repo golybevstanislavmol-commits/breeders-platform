@@ -21,7 +21,7 @@ function check(ok,message,status=409) {
 // тариф и дату. Внутренние заметки можно добавлять независимо от правки состава.
 function version(o) {
   return createHash('sha256').update(JSON.stringify([o.id,o.edit_revision,o.subject,o.owner_id,
-    o.stopped,o.status,o.items,o.details,o.total,o.points_used,o.address,o.comment,o.manager_note])).digest('hex');
+    o.stopped,o.status,o.items,o.details,o.total,o.points_used,o.address,o.comment,o.manager_note,...(o.exchange?[o.remote_ref,o.remote_version]:[])])).digest('hex');
 }
 
 async function prepare(db,user,id,href) {
@@ -30,6 +30,11 @@ async function prepare(db,user,id,href) {
   if (o.lock_id && o.editor_id!==user.id) throw new D.DeskError(locks.busy(o.lock_name),409);
   const reason=editBlock(o);
   check(!reason,reason);
+  if (o.exchange) {
+    const warehouse=require('./onec/warehouse');
+    const state=await warehouse.forDisplay(o.status,o.exchange,o.remote_ref,o.warehouse_state);
+    check(state==='clear',warehouse.reason(state));
+  }
   const [buyer,products,benefits]=await Promise.all([
     D.client(db,user,o.subject),
     db.query('SELECT id,brand,name,sku,pack,image,stock,store_stock,price,active FROM products WHERE id=ANY($1::int[])',
@@ -45,7 +50,7 @@ async function prepare(db,user,id,href) {
       ? {...current,price} : {id,name,sku,price,unavailable:true};
     return {p,qty,name,price};
   });
-  return {client:buyer,edit:{id:o.id,href,version:version(o),lines,details:o.details,comment:o.comment,address:o.address,
+  return {client:buyer,edit:{id:o.id,linked:!!o.exchange,href,version:version(o),lines,details:o.details,comment:o.comment,address:o.address,
     points:o.points_used,total:o.total,maxPct:benefits?.tier.max_redeem_pct??100}};
 }
 
@@ -198,6 +203,16 @@ async function save(db,req) {
   const {details,comment}=parse(o,b,cfg,total,req.user.id);
   const log=changes(o,items,total,details,comment);
   const delta=audit.diff(o,{...o,items,total,details,comment,address:details.address});
+  if (o.exchange && (log.length || delta.length)) {
+    const revision={items,total,details,comment,address:details.address};
+    try {
+      await require('./onec/queue').deskRevision(db,o,req.user.id,revision);
+    } catch(e) {
+      if (e instanceof require('./onec/exchange').Stop) throw new D.DeskError(e.message,409);
+      throw e;
+    }
+    return 'queued';
+  }
   await drafts.clear(db,o.id,req.user.id);
   if (!log.length && !delta.length) return false;
   await db.query(`UPDATE orders SET items=$2,total=$3,address=$4,details=$5,comment=$6,

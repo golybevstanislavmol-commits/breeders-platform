@@ -111,9 +111,14 @@ const orderJoins = `FROM orders o JOIN users u ON u.id=o.user_id
   ${locks.join}`;
 const orderSource = (user,ownOnly=false) => `${orderJoins}
   WHERE ($1::int IS NULL OR (${allowed(user,subjectSQL,'l.manager',ownOnly)} AND ${assignable}))`;
+const syncFields = `ut.state AS exchange,ut.job->>'warehouse' AS warehouse_state,
+  ut.job->>'ref' AS remote_ref,ut.job->>'version' AS remote_version,ut.job->>'remote' AS remote_status,
+  (ut.job->'map'->>'retail'='true' AND ut.job->>'posted'='true' AND ut.job->>'remote'='КОбеспечению'
+    AND ut.job->>'action'='poll') AS retail_edit,
+  (ut.job->>'action' IN ('prepareEdit','edit')) AS pending_edit`;
 const fields = `o.*,${locks.fields},u.name,CASE WHEN u.desk_guest THEN '+'||u.phone ELSE u.phone END phone,
   u.desk_guest,u.kennel,owner.name AS owner,l.manager AS owner_id,l.result='stop' AS stopped,${subjectSQL} subject,
-  ${assignable} AS assignable,ut.state AS exchange,ut.job->>'number' AS remote_number,ut.job->>'warehouse' AS warehouse_state`;
+  ${assignable} AS assignable,${syncFields},ut.job->>'number' AS remote_number`;
 const activeOrder = "o.status IN ('new','confirmed','shipped')";
 const myDraft = param => `EXISTS(SELECT FROM order_edit_drafts d WHERE d.order_id=o.id AND d.editor_id=${param}) AS my_draft`;
 const linkedArchive = `(SELECT a.id FROM archive_orders a WHERE a.ref=CASE
@@ -161,7 +166,7 @@ async function list(db,user,query) {
 }
 async function order(db,user,id,lock=false) {
   check(/^[1-9]\d{0,9}$/.test(id) && +id<=2147483647,'Заказ не найден',404);
-  const {rows:[o]} = await db.query(`${latest} SELECT ${fields},ut.error AS exchange_error,ut.job->>'ref' AS remote_ref,editing.editor_id,${myDraft('$3')},${linkedArchive} ${orderSource(user)}
+  const {rows:[o]} = await db.query(`${latest} SELECT ${fields},ut.error AS exchange_error,editing.editor_id,${myDraft('$3')},${linkedArchive} ${orderSource(user)}
     AND o.id=$2 ${lock?'FOR UPDATE OF o':''}`,[scope(user),id,user.id]);
   check(o,'Заказ не найден',404);
   return o;
@@ -478,9 +483,8 @@ async function lockedOrder(db,req) {
     check(result.rowCount,'Клиент недоступен',404);
   }
   // Пока ждали блокировку заказа, транзакция обмена могла успеть создать задание.
-  const link=(await db.query("SELECT state,job->>'warehouse' AS warehouse_state FROM ut_orders WHERE order_id=$1",[o.id])).rows[0];
-  o.exchange=link?.state;
-  o.warehouse_state=link?.warehouse_state;
+  const link=(await db.query(`SELECT ${syncFields} FROM ut_orders ut WHERE order_id=$1 FOR UPDATE`,[o.id])).rows[0];
+  Object.assign(o,link||{exchange:null,remote_ref:null,remote_version:null,retail_edit:false});
   return o;
 }
 async function update(db,req) {

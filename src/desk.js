@@ -128,7 +128,7 @@ function register({app,pool,admin,wrap,flash,page,inTx,normPhone,checkoutConfig,
     app.post(base+'/:id/edit',route(async(req,res)=>{
       if (!Object.values(req.body).every(v=>typeof v==='string' && !v.includes('\0'))) throw new D.DeskError('Проверьте поля заказа');
       const saved=await inTx(db=>editOrder.save(db,req));
-      flash(req,'ok',saved?'Изменения заказа сохранены':'В заказе нет изменений');
+      flash(req,'ok',saved==='queued'?'Изменения в очереди. Заказ обновится после проверки резерва в 1С.':saved?'Изменения заказа сохранены':'В заказе нет изменений');
       res.json({url:base+'/'+req.params.id+context(req)});
     },true));
     app.get(base+'/:id',route(async(req,res)=>{

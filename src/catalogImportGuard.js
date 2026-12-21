@@ -18,29 +18,18 @@ function checkLoss(label, before, after, limit) {
   }
 }
 
-// Возвращаем именно те соответствия, по которым будет выполнена запись.
-// При смене ID предложения сохраняем прежний product.id по однозначному артикулу.
+// Связи установлены до запроса цен. Внутри транзакции проверяем именно эти строки.
 function planImport(existing, items, baseline, coverage, limit) {
-  const incoming = new Set(items.map(p => p.external_id));
-  const byExt = new Map(), bySku = new Map();
-  for (const p of existing) {
-    if (p.external_id) byExt.set(p.external_id, p.id);
-    if (p.sku && !incoming.has(p.external_id)) bySku.set(p.sku, bySku.has(p.sku) ? null : p.id);
-  }
   const retained = new Map();
-  const ids = items.map(p => {
-    let id = byExt.get(p.external_id);
-    if (!id && p.price > 0 && p.sku && !retained.has(bySku.get(p.sku))) id = bySku.get(p.sku);
-    if (id) retained.set(id, p);
-    return id;
-  });
+  for (const item of items) {
+    if (!item.id) continue;
+    if (retained.has(item.id)) throw new CatalogError('Повторная привязка карточки');
+    retained.set(item.id, item);
+  }
+  const previous = baseline.ids || existing.filter(p => (p.onec_ref || p.external_id) && (p.price > 0 || p.in_stock)).map(p => p.id);
+  checkLoss('1С, прежние товары', previous.length, previous.filter(id => retained.has(id)).length, limit);
 
-  // При первом запуске после обновления точных границ прошлой XML ещё нет.
-  // Исторические позиции без цены и остатка могли давно покинуть выгрузку.
-  const previous = baseline.ids || existing.filter(p => p.external_id && (p.price > 0 || p.in_stock)).map(p => p.id);
-  checkLoss('XML, прежние товары', previous.length, previous.filter(id => retained.has(id)).length, limit);
-
-  const pairs = existing.filter(p => p.external_id && retained.has(p.id)).map(old => {
+  const pairs = existing.filter(p => retained.has(p.id)).map(old => {
     const next = retained.get(old.id);
     return { old, next, report: coverage.get(next) };
   });
@@ -72,7 +61,7 @@ function planImport(existing, items, baseline, coverage, limit) {
     const old = pairs.filter(p => p.old.store_stock?.[store] > 0);
     verify(`1С, остатки на складе «${store}»`, old, p => p.next.store_stock?.[store] > 0 || p.report?.stores.has(store));
   }
-  return ids;
+  return items.map(p => p.id);
 }
 
 module.exports = { CatalogError, lossLimit, checkLoss, planImport };

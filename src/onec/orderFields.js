@@ -8,7 +8,7 @@ function orderFields(s,now=new Date()){
    Number.isSafeInteger(cents(l.net))&&cents(l.unit)*l.qty===cents(l.net)) &&
    s.lines.reduce((a,l)=>a+cents(l.net),0)===cents(s.goods);
  const pricesReady=checked && s.priceKnown && s.shipping===0 && s.payable===s.goods &&
-   s.matched===s.lines.length && s.o.status==='confirmed';
+   s.matched===s.lines.length && (s.o.status==='confirmed'||s.retail&&s.o.status==='new');
  return {
    Статус:'КОбеспечению', НомерПоДаннымКлиента:s.external,
    СуммаДокумента:s.priceKnown?s.payable:null,
@@ -18,7 +18,9 @@ function orderFields(s,now=new Date()){
      LineNumber:i+1, КлючСвязи:String(i+1), ИдентификаторСтроки:randomUUID(),
      ВариантОбеспечения:'СоСклада', Номенклатура_Key:l.reason?null:l.match?.Ref_Key??null,
      СтавкаНДС_Key:l.reason?null:l.match?.СтавкаНДС_Key??null,
-     КоличествоУпаковок:l.qty, Количество:l.qty, Цена:l.unit??null,
+     ...(l.match?.Упаковка_Key?{Упаковка_Key:l.match.Упаковка_Key}:{}),
+     ...(l.match?.Характеристика_Key?{Характеристика_Key:l.match.Характеристика_Key}:{}),
+     КоличествоУпаковок:l.qty, Количество:l.qty*(l.match?.units??1), Цена:l.unit??null,
      Сумма:l.net??null, СуммаСНДС:l.net??null, Отменено:false
    }))
  };
@@ -34,6 +36,7 @@ function prepareOrder(mapped,fields){
    const row=mapped.Товары[i];
    if(!t.Номенклатура_Key||!t.СтавкаНДС_Key||!row.Упаковка_Key||!row.Склад_Key||
       !Number.isFinite(row.СуммаНДС)||row.Отменено||
+      (t.Упаковка_Key && row.Упаковка_Key!==t.Упаковка_Key)||row.Характеристика_Key!==t.Характеристика_Key||
       ['Номенклатура_Key','СтавкаНДС_Key','Количество','КоличествоУпаковок','Цена','Сумма','СуммаСНДС'].some(k=>row[k]!==t[k]))
      throw Error('Проверьте строку '+(i+1));
    return {...row,...t};

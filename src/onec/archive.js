@@ -34,7 +34,7 @@ CREATE TABLE IF NOT EXISTS archive_contact_addresses (
 );
 `;
 const cols=['Ref_Key','Date','Number','Партнер_Key','Контрагент_Key','Posted','DeletionMark','Статус','Склад_Key',
-  'СуммаДокумента','Валюта_Key','Комментарий','АдресДоставки','ДополнительнаяИнформацияПоДоставке','ДополнительнаяИнформация','Товары'];
+  'СуммаДокумента','Валюта_Key','НомерПоДаннымКлиента','Комментарий','АдресДоставки','ДополнительнаяИнформацияПоДоставке','ДополнительнаяИнформация','Товары'];
 function project(r){
   const note=text(r.Комментарий),address=text(r.АдресДоставки),delivery=text(r.ДополнительнаяИнформацияПоДоставке),extra=text(r.ДополнительнаяИнформация);
   const fields=[note,address,delivery,extra];
@@ -45,7 +45,7 @@ function project(r){
   }
   const name=note.match(patterns.patronymic)?.[0]||note.match(patterns.probableName)?.[0]||'';
   const kennel=note.match(/(?:питомник[ау]?|kennel|cattery)\s*[:=-]?\s*[«"“„]([^»"”\n]{2,70})[»"”]/iu)?.[1]||'';
-  const lines=r.Товары.map(l=>({ref:l.Номенклатура_Key,qty:l.Количество,pack:l.КоличествоУпаковок,
+  const lines=r.Товары.map(l=>({ref:l.Номенклатура_Key,packRef:l.Упаковка_Key,variantRef:l.Характеристика_Key,qty:l.Количество,pack:l.КоличествоУпаковок,
     price:l.Цена,amount:l.Сумма,vatTotal:l.СуммаСНДС,manual:l.СуммаРучнойСкидки,auto:l.СуммаАвтоматическойСкидки,
     cancelled:l.Отменено===true,store:l.Склад_Key}));
   return {ref:r.Ref_Key,num:text(r.Number),ordered:r.Date,posted:r.Posted,status:text(r.Статус),total:r.СуммаДокумента,
@@ -89,7 +89,7 @@ async function fetchOrders(log){
     for(const r of batch){
       if(!r.Ref_Key||docs.has(r.Ref_Key)||r.DeletionMark!==false||!who.some((k,i)=>found[i].has(r[k]))||
         !Array.isArray(r.Товары)||r.СуммаДокумента==null||typeof r.Posted!=='boolean')throw Error('invalid-page');
-      docs.set(r.Ref_Key,project(r));
+      docs.set(r.Ref_Key,{...project(r),site:/^KM-\d+$/.test(r.НомерПоДаннымКлиента)});
     }
     if(docs.size%1200<batch.length)log('progress',{count:docs.size});
   }
@@ -105,7 +105,8 @@ async function fetchOrders(log){
     skip+=rows.length;
   }
   if(remaining.size||docs.size<5001)throw Error('incomplete');
-  return [...docs.values()];
+  // Контакты из комментария заказа сайта не должны создавать вторую историю по телефону.
+  return [...docs.values()].filter(d=>!d.site);
 }
 async function enrich(orders,log){
   const lines=orders.flatMap(d=>d.data.lines);

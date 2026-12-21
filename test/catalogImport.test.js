@@ -21,12 +21,12 @@ test('XML проверяется полностью, даже если посл�
   assert.throws(() => parseFeed('<!DOCTYPE x [<!ENTITY x "x">]>' + valid), /Повреждён XML/);
 });
 
-test('Новые товары не скрывают массовые пропуски старых, смена ID по артикулу допустима', () => {
+test('Новые товары не скрывают массовые пропуски старых, смена ID сохраняет уже привязанные карточки', () => {
   const previous = range(30).map(id => ({ id, external_id:String(id), sku:'A'+id, price:50, in_stock:true }));
   const items = previous.map(p => ({...p, external_id:'new-'+p.id}));
   const plan = (rows, limit=20) => planImport(previous, rows, {}, new Map(), limit);
   assert.deepEqual(plan(items), range(30));
-  const substituted = items.map((p,i) => i < 10 ? {...p, sku:'B'+p.id} : p);
+  const substituted = items.map((p,i) => i < 10 ? {...p, id:null} : p);
   assert.throws(() => plan(substituted), /пропало 10 из 30/);
   assert.equal(plan(substituted, 35).length, 30);
   assert.equal(lossLimit(''), 20);
@@ -47,12 +47,15 @@ test('Пустой ответ на один пакет 1С проверяетс�
 // Настоящие расчёты оптовой цены и остатка, локальные ответы вместо HTTP-запросов к УТ.
 function fixture() {
   const type = randomUUID(), warehouses = ['Варшавка','Краснодар','СПБ'].map(Description => ({Description,Ref_Key:randomUUID()}));
-  const products = range(10).map(i => ({Артикул:'A'+i,Ref_Key:randomUUID()}));
-  const state = { fail:'', calls:0 };
+  const products = range(10).map(i => ({Артикул:'A'+i,Ref_Key:randomUUID(),Description:'Товар '+i,ТипНоменклатуры:'Товар',ИспользованиеХарактеристик:'НеИспользовать'}));
+  const packs = products.map((p,i)=>({Ref_Key:randomUUID(),ВА_ИдентификаторСайта:String(i+1),
+    Owner:p.Ref_Key,Owner_Type:'StandardODATA.Catalog_Номенклатура',Числитель:1,Знаменатель:1}));
+  const state = { products,packs,fail:'', calls:0 };
   state.query = async (path, fields, filter, top, order, skip) => {
     state.calls++;
     if (path === 'Catalog_Склады') return warehouses;
     if (path === 'Catalog_ВидыЦен') return [{Description:'Оптовый прайс', Ref_Key:type}];
+    if (path === 'Catalog_УпаковкиЕдиницыИзмерения') return skip ? [] : packs;
     if (path === 'Catalog_Номенклатура') return skip ? [] : products;
     const batch = products.filter(p => filter.includes(p.Ref_Key));
     if (path.startsWith('InformationRegister')) {
@@ -99,7 +102,7 @@ test('Атомарная публикация XML и 1С, диагностика
     return wholesale(items, source.query, at, coverage);
   });
   onChange(() => { changed++; });
-  const run = () => importFeed({url},pool);
+  const run = () => importFeed({url,query:source.query},pool);
   const snapshot = async () => (await db.query('SELECT * FROM products ORDER BY id')).rows;
 
   await db.query('SELECT pg_advisory_lock(7340001)');
@@ -147,11 +150,55 @@ test('Атомарная публикация XML и 1С, диагностика
   source.fail = 'sold';
   const next = await run();
   assert.equal(next.ok,true,next.error);
-  assert.equal(next.hidden,2);
+  assert.equal(next.hidden,0);
   assert.equal(changed,2);
   const current = await snapshot();
   assert.equal(current.length,10);
   assert.ok(current.slice(0,8).every(p => p.price > 0 && !p.in_stock && !p.stock && p.stock_snapshot_at > good[0].stock_snapshot_at));
-  assert.ok(current.slice(8).every(p => !p.price && !p.in_stock && p.stock_snapshot_at === null));
+  assert.ok(current.slice(8).every(p => p.price && !p.in_stock && p.stock_snapshot_at && p.name));
+  assert.ok(current.every((p,i)=>p.onec_ref===source.products[i].Ref_Key && p.onec_pack===source.packs[i].Ref_Key && !p.active));
   assert.equal((await run()).hidden,0);
+});
+
+test('Миграция не меняет product.id, ручные карточки, историю и активность. Конфликт попадает в отчёт',async t=>{
+  const {db,close}=await startLocal();
+  const target=new URL(process.env.TEST_DATABASE_URL);
+  target.pathname='/'+db.database;
+  const pool=new Pool({connectionString:target.href,types:require('../src/money').types});
+  t.after(async()=>{await pool.end();await close()});
+  await db.query('DELETE FROM products');
+  const {rows:[before,manual,orphan]}=await db.query(`INSERT INTO products
+    (external_id,sku,name,brand,price,active,sort,variant_group) VALUES
+    ('1','A1','Первый','Старый',44,true,891,33),
+    (null,'A1','Ручной','Ручной',22,true,999,null),
+    ('999','A1','Проверить','Дубль',11,true,0,null) RETURNING *`);
+  const source=fixture();
+  const run=()=>importFeed({url:'https://catalog.invalid/feed',query:source.query},pool);
+  const row=async p=>(await db.query('SELECT * FROM products WHERE id=$1',[p.id])).rows[0];
+  t.mock.method(global,'fetch',async()=>new Response(xml(offer(1)+offer(999))));
+  const first=await run();
+  assert.equal(first.ok,true,first.error);
+  assert.equal(first.matchedXML,1);
+  assert.equal(first.added,9);
+  assert.equal(first.review,1);
+  const bound=await row(before);
+  assert.equal(bound.onec_ref,source.products[0].Ref_Key);
+  assert.equal(bound.onec_pack,source.packs[0].Ref_Key);
+  assert.deepEqual([bound.active,bound.sort,bound.variant_group],[true,891,33]);
+  assert.deepEqual(await row(manual),manual);
+  const blocked=await row(orphan);
+  assert.equal(blocked.price,0);
+  assert.equal(blocked.onec_ref,null);
+  assert.match(blocked.onec_issue,/Нет упаковки/);
+  assert.equal(JSON.parse(await getSetting('feed_review',db))[0].id,orphan.id);
+  source.products[0].Артикул='NEW-CODE';
+  assert.equal((await run()).ok,true);
+  assert.equal((await row(before)).sku,'NEW-CODE');
+  source.packs[0].Ref_Key=randomUUID();
+  assert.equal((await run()).ok,true);
+  const quarantined=await row(before);
+  assert.equal(quarantined.onec_pack,bound.onec_pack);
+  assert.equal(quarantined.price,0);
+  assert.match(quarantined.onec_issue,/другой упаковкой/);
+  assert.equal((await db.query('SELECT id FROM products')).rowCount,12);
 });

@@ -19,7 +19,8 @@ module.exports = function register(app) {
     active: ['В магазине', 'active'],
     hidden: ['Скрытые', 'NOT active'],
     out: ['Нет в наличии', 'active AND NOT in_stock'],
-    manual: ['Добавлены вручную', 'external_id IS NULL'],
+    manual: ['Добавлены вручную', 'external_id IS NULL AND onec_ref IS NULL'],
+    review: ['Проверить связь', 'onec_issue IS NOT NULL'],
   };
   const likeArg = (w) => '%' + w.replace(/[\\%_]/g, (c) => '\\' + c) + '%';
   function productsQuery(q) {
@@ -29,7 +30,7 @@ module.exports = function register(app) {
     if (text) {
       for (const w of text.toLowerCase().split(/\s+/).slice(0, 6)) {
         args.push(likeArg(w));
-        where.push(`lower(concat_ws(' ', brand, name, pack, sku, external_id, barcode)) LIKE $${args.length}`);
+        where.push(`lower(concat_ws(' ', brand, name, pack, sku, external_id, barcode, onec_ref, onec_pack)) LIKE $${args.length}`);
       }
     }
     return { show, text, where: where.join(' AND '), args };
@@ -183,7 +184,7 @@ module.exports = function register(app) {
   app.post('/admin/products/:id', admin, wrap(async (req, res) => {
     const f = productFields(req.body);
     if (!f[0] || !f[1]) flash(req, 'error', 'Заполните бренд и название');
-    else await pool.query('UPDATE products SET brand=$2,name=$3,pack=$4,price=CASE WHEN external_id IS NULL THEN $5 ELSE price END,sort=$6,active=$7,in_stock=CASE WHEN external_id IS NULL THEN $8 ELSE in_stock END WHERE id=$1 AND (external_id IS NOT NULL OR $5>0)', [toInt(req.params.id), ...f]);
+    else await pool.query('UPDATE products SET brand=$2,name=$3,pack=$4,price=CASE WHEN external_id IS NULL AND onec_ref IS NULL THEN $5 ELSE price END,sort=$6,active=$7,in_stock=CASE WHEN external_id IS NULL AND onec_ref IS NULL THEN $8 ELSE in_stock END WHERE id=$1 AND (external_id IS NOT NULL OR onec_ref IS NOT NULL OR $5>0)', [toInt(req.params.id), ...f]);
     invalidateCatalog();
     SEARCH.reindex([toInt(req.params.id)]).catch(e => console.error('search index', e.message));
     res.redirect(backTo(req.body.back));

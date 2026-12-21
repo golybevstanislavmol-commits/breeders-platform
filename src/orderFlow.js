@@ -15,7 +15,7 @@ const transitions = {
 const reviewPayment = o => o.points_used > 0 || !!o.details?.payment_review || ['online','invoice'].includes(o.details?.payment);
 
 function editBlock(o) {
-  if (o.exchange && o.status==='confirmed' && warehouse.reason(o.warehouse_state)) return warehouse.reason(o.warehouse_state);
+  if (o.exchange && ['new','confirmed'].includes(o.status) && warehouse.reason(o.warehouse_state)) return warehouse.reason(o.warehouse_state);
   if (o.cancel_request_id) return 'Изменения доступны после решения администратора по запросу на отмену.';
   if (!['new','confirmed'].includes(o.status)) return 'Изменить заказ можно до отгрузки или отмены.';
   if (o.exchange) return 'Заказ связан с 1С. Согласуйте изменения с администратором, чтобы сохранить резерв.';
@@ -26,7 +26,7 @@ function editBlock(o) {
 
 function nextStatuses(order) {
   if (order.cancel_request_id) return [];
-  if (order.exchange && (order.exchange !== 'synced' || !utOrders.enabled() || order.status === 'new')) return [];
+  if (order.exchange && (order.exchange !== 'synced' || !utOrders.enabled() || (order.status === 'new' && !order.onec_auto))) return [];
   const next = transitions[order.status] || [];
   return order.exchange && order.warehouse_state!=='clear' ? next.filter(s=>s!=='cancelled') : next;
 }
@@ -50,13 +50,13 @@ async function change(db, o, { status, total = o.total, actor, managerNote = o.m
       (!Array.isArray(o.items) || !o.items.length || totalFor(o.items) !== o.total)) {
     return { error: 'Сумма заказа отличается от суммы товаров. Сверьте заказ до смены статуса.' };
   }
-  const link = (await db.query('SELECT state FROM ut_orders WHERE order_id=$1 FOR UPDATE', [o.id])).rows[0];
+  const link = (await db.query("SELECT state, job->'map'->>'retail'='true' AS retail FROM ut_orders WHERE order_id=$1 FOR UPDATE", [o.id])).rows[0];
   if (link) {
-    if (!utOrders.enabled() || link.state !== 'synced' || o.status === 'new') {
+    if (!utOrders.enabled() || link.state !== 'synced' || (o.status === 'new' && !link.retail)) {
       return { error: 'Проверьте обмен с 1С вместе с администратором перед сменой статуса.' };
     }
     if (status === 'cancelled') {
-      if (o.status !== 'confirmed') return { error: 'Отмена после отгрузки требует проверки' };
+      if (o.status !== 'confirmed' && !(link.retail && o.status==='new')) return { error: 'Отмена после отгрузки требует проверки' };
       try {
         await utOrders.cancel(db, o, actor);
         return { queued: 'Отмена в очереди. Баллы вернутся после подтверждения из 1С.' };

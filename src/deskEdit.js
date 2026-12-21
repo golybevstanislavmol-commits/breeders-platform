@@ -203,6 +203,7 @@ async function save(db,req) {
   await db.query(`UPDATE orders SET items=$2,total=$3,address=$4,details=$5,comment=$6,
     updated_at=now(),edit_revision=edit_revision+1 WHERE id=$1`,
     [o.id,JSON.stringify(items),total,details.address,details,comment]);
+  if (o.onec_auto && !o.exchange) await require('./onec/intake').record(db,o);
   await audit.record(db,o,req.user.id,{note:['Заказ изменён',...log].join('\n'),changes:delta});
   return true;
 }

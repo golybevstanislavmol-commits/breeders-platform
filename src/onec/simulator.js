@@ -4,16 +4,16 @@ const {orderFields}=require('./orderFields');
 const {html,rub}=require('../html');
 const {ORDER_STATUS}=require('../views');
 const {PAYMENTS,METHODS}=require('../checkout');
-const {read}=require('./audit');
+const {read,condition}=require('./audit');
+const {ref,guid,checkPack,packFields}=require('./identity');
 const {filled}=require('./products');
 const base='/admin/onec/simulator';
 const number=id=>'KM-'+String(id).padStart(6,'0');
 const date=v=>new Date(v).toLocaleString('ru-RU',{timeZone:'Europe/Moscow'});
 const skuOf=s=>String(s||'').trim();
-const valid=s=>s.length>0&&s.length<=64&&!/[\x00-\x1f&#+%?]/.test(s);
 const wouldBeId=v=>filled(v)?v:null;
-async function lookup(skus,external,query){
- const out={items:new Map(),duplicate:null,template:null,limited:false};
+async function lookup(products,external,query){
+ const out={items:new Map(),packs:new Map(),duplicate:null,template:null,limited:false};
  if(!query)return out;
  const attempt=async fn=>{try{await fn()}catch{out.limited=true}};
  await Promise.all([
@@ -26,21 +26,26 @@ async function lookup(skus,external,query){
    if(a.length<20&&usable.length===1)out.template=usable[0];
   }),
   attempt(async()=>{
-   const keys=[...new Set(skus.filter(valid))];
-   for(let i=0;i<Math.min(keys.length,80);i+=8){
-    const group=keys.slice(i,i+8),filter=group.map(s=>"Артикул eq '"+s.replaceAll("'","''")+"'").join(' or ');
-    const rows=await query('Catalog_Номенклатура',['Ref_Key','Code','Description','Артикул','СтавкаНДС_Key','ЕдиницаИзмерения_Key'],
-      "DeletionMark eq false and IsFolder eq false and ("+filter+")",100);
-    if(rows.length===100){out.limited=true;continue}
-    for(const s of group)out.items.set(s,rows.filter(r=>skuOf(r.Артикул)===s));
+   async function find(set,keys,fields,target,filter=''){
+    const ids=[...new Set(keys.filter(guid))];
+    for(let i=0;i<Math.min(ids.length,80);i+=8){
+     const group=ids.slice(i,i+8);
+     const rows=await query(set,fields,'DeletionMark eq false'+filter+' and ('+condition(group,'Ref_Key')+')',100);
+     if(rows.length===100){out.limited=true;continue}
+     for(const key of group)target.set(key,rows.filter(r=>ref(r.Ref_Key)===key));
+    }
+    if(ids.length>80)out.limited=true;
    }
-   if(keys.length>80)out.limited=true;
+   await find('Catalog_Номенклатура',products.map(p=>p.onec_ref),
+    ['Ref_Key','Code','Description','СтавкаНДС_Key','ЕдиницаИзмерения_Key','ИспользованиеХарактеристик','ТипНоменклатуры'],
+    out.items,' and IsFolder eq false');
+   await find('Catalog_УпаковкиЕдиницыИзмерения',products.map(p=>p.onec_pack),packFields,out.packs);
   })
  ]);
  return out;
 }
 async function load(db,id,query=process.env.ONEC_ODATA_URL?read:null,revision=null){
- const {rows:[o]}=await db.query(`SELECT o.id,o.user_id,o.created_at,o.status,o.total,o.points_used,o.items,o.details,o.address,o.comment,
+ const {rows:[o]}=await db.query(`SELECT o.id,o.user_id,o.onec_auto,o.created_by,o.created_at,o.status,o.total,o.points_used,o.items,o.details,o.address,o.comment,
    u.name,u.phone,u.email,u.kennel,u.is_admin,
    ARRAY(SELECT phone FROM verified_phones WHERE uid=u.id) verified,
    (SELECT a.manager FROM analytics_actions a WHERE a.subject='u'||u.id ORDER BY a.id DESC LIMIT 1) manager
@@ -49,10 +54,10 @@ async function load(db,id,query=process.env.ONEC_ODATA_URL?read:null,revision=nu
  if(!o)return null;
  if(revision)Object.assign(o,revision);
  const {rows:products}=await db.query(`SELECT p.id,p.sku,p.pack,p.name,p.brand,
-   (SELECT count(*) FROM products x WHERE x.active AND trim(x.sku)=trim(p.sku)) AS matches
+   p.onec_ref,p.onec_pack,p.onec_variant,p.onec_units,p.onec_issue
    FROM products p WHERE p.id=ANY($1::int[])`,[o.items.map(i=>i.product_id).filter(Number.isInteger)]);
  const byId=new Map(products.map(p=>[p.id,p]));
- const live=await lookup(products.map(p=>skuOf(p.sku)),number(o.id),query);
+ const live=await lookup(products,number(o.id),query);
  return build(o,byId,live);
 }
 function build(o,products,live){
@@ -66,9 +71,10 @@ function build(o,products,live){
  const invoice=d.payment==='invoice';
  const issues=[];
  if(o.is_admin)issues.push('Заказ из кабинета администратора. Уточнить, является ли он рабочим.');
- if(o.status!=='confirmed')issues.push(o.status==='new'?'Заказ ещё не подтверждён.':'Не передавать повторно завершённый, отгруженный или отменённый заказ.');
+ const retail=o.onec_auto&&require('./intake').retail();
+ if(o.status!=='confirmed'&&!(retail&&o.status==='new'))issues.push(o.status==='new'?'Заказ ещё не подтверждён.':'Не передавать повторно завершённый, отгруженный или отменённый заказ.');
  if(live.duplicate!==false)issues.push(live.duplicate?'В 1С найден такой номер. Новый документ создавать нельзя.':'Не удалось проверить внешний номер в 1С.');
- if(!verified)issues.push('Телефон покупателя не подтверждён в этом кабинете.');
+ if(!verified&&!(retail&&o.created_by))issues.push('Телефон покупателя не подтверждён в этом кабинете.');
  if(!buyer.name||!buyer.phone)issues.push('Контакты заказа неполные. Данные профиля могли измениться.');
  if(!d.method||!d.payment)issues.push('В заказе нет способа получения или оплаты.');
  if(!priceKnown)issues.push('Стоимость доставки не определена. Итог предварительный.');
@@ -76,10 +82,14 @@ function build(o,products,live){
  if(!live.template)issues.push('Нет однозначного действующего типового соглашения.');
  if(live.limited)issues.push('Часть запросов к 1С не дала полного результата.');
  const lines=o.items.map(i=>{
-   const p=products.get(i.product_id),sku=skuOf(p?.sku),hits=live.items.get(sku);
-   const changed=p&&i.name!==p.brand+' — '+p.name+(p.pack?' ('+p.pack+')':'');
-   const reason=!valid(sku)?'Нет подходящего артикула':+p.matches>1?'Артикул повторяется на сайте':!hits?'Нет ответа 1С':!hits.length?'Не найдено в 1С':hits.length>1?'Несколько карточек 1С':changed?'Название или фасовка на сайте изменились':'';
-   return {...i,sku,pack:p?.pack,reason,match:hits?.length===1?hits[0]:null,amount:Math.round(i.price*100)*i.qty/100};
+   const p=products.get(i.product_id),sku=skuOf(p?.sku),hits=live.items.get(p?.onec_ref);
+   const packs=live.packs?.get(p?.onec_pack);
+   const reason=p?.onec_issue || (!guid(p?.onec_ref)||!guid(p?.onec_pack)?'Нет привязки GUID 1С':
+     !hits||!packs?'Нет ответа 1С':hits.length!==1||hits[0].ТипНоменклатуры!=='Товар'?'Проверить номенклатуру 1С':
+     packs.length!==1||!checkPack(p,packs[0])?'Проверить упаковку 1С':
+     hits[0].ИспользованиеХарактеристик!=='НеИспользовать'&&!guid(p.onec_variant)?'Требуется характеристика 1С':'');
+   return {...i,sku,pack:p?.pack,reason,match:!reason?{...hits[0],Упаковка_Key:p.onec_pack,
+     Характеристика_Key:p.onec_variant,units:p.onec_units}:null,amount:Math.round(i.price*100)*i.qty/100};
  });
  // Distribute the website's payable merchandise total by cumulative line share in kopecks.
  const goods=(Math.round(o.total*100)-o.points_used*100)/100;
@@ -98,11 +108,12 @@ function build(o,products,live){
  const matched=lines.filter(l=>!l.reason).length;
  if(matched!==lines.length)issues.push('Проверить товарные строки без однозначного совпадения.');
  if(!consistent)issues.push('Проверить состав и сумму заказа.');
- issues.push('Проверить дубли клиента, плательщика и связь с партнёром. Старые карточки не изменять.',
+ if(retail)issues.push('Розничный покупатель. Контакты заказа передаются в комментарии.');
+ else issues.push('Проверить дубли клиента, плательщика и связь с партнёром. Старые карточки не изменять.',
    'Подтвердить соглашение, склад, упаковки, НДС и сопоставление менеджера с 1С.');
  if(d.method==='courier')issues.push('Проверить точку, зону доставки и дату отгрузки.');
  if(invoice)issues.push('Уточнить тип и реквизиты плательщика для счёта.');
- const simulation={goods,consistent,o,d,external,name,phone,verified,buyer,priceKnown,shipping,payable,invoice,issues,lines,matched,live};
+ const simulation={retail,goods,consistent,o,d,external,name,phone,verified,buyer,priceKnown,shipping,payable,invoice,issues,lines,matched,live};
  return {...simulation,fields:orderFields(simulation)};
 }
 const field=(label,value,source)=>html`<div class="sim-field"><span>${label}</span><div><b>${value==null||value===''?'Не указано':value}</b><small>${source}</small></div></div>`;
@@ -123,7 +134,7 @@ function view(s,recent){
  <section class="panel"><h2>Заказ № ${o.id} · ${ORDER_STATUS[o.status]||o.status}</h2>
  <p>${date(o.created_at)} МСК · <a href="/admin/users/${o.user_id}">Кабинет № ${o.user_id}</a></p>
  <div class="an-cards"><div><small>${priceKnown?'К оплате по заказу':'Без доставки'}</small><strong>${rub(payable)}</strong></div>
- <div><small>Совпали по артикулу</small><strong>${matched} из ${lines.length}</strong></div></div>
+ <div><small>Сверены по GUID</small><strong>${matched} из ${lines.length}</strong></div></div>
  <details open><summary>Нужно проверить · ${issues.length}</summary><ul>${issues.map(x=>html`<li>${x}</li>`)}</ul></details></section>
  ${block('1. Партнёр',html`
  ${field('Наименование',[o.kennel,name].filter(Boolean).join(' · '),'Питомник из профиля и имя заказчика')}
@@ -160,8 +171,8 @@ function view(s,recent){
  <small>Артикул текущего каталога · ${l.sku||'—'}</small>
  <p class="${l.reason?'minus':''}">${l.reason||'Одно совпадение в 1С'}</p>
  ${l.match?html`<p>${l.match.Description} · код ${l.match.Code}</p><details><summary>Поля номенклатуры 1С</summary>
- ${['Ref_Key','СтавкаНДС_Key','ЕдиницаИзмерения_Key'].map(k=>field(k,wouldBeId(l.match[k]),'Справочник номенклатуры'))}
- <p>Единицу хранения и упаковку для отгрузки нужно сверить отдельно.</p></details>`:''}</article>`)}
+ ${['Ref_Key','Упаковка_Key','Характеристика_Key','СтавкаНДС_Key','ЕдиницаИзмерения_Key'].map(k=>field(k,wouldBeId(l.match[k]),'Справочник номенклатуры'))}
+ <p>Базовых единиц в упаковке · ${l.match.units}</p></details>`:''}</article>`)}
  ${field('Товары',rub(s.goods),'Итоговая стоимость товаров после расчёта на сайте')}
  ${o.points_used?html`<details><summary>Сверка с сайтом · только для администратора</summary><p>До списания · ${rub(o.total)}. На сайте списано баллов · ${o.points_used}. В проекте 1С показаны конечные цены с пропорциональным распределением по строкам. Сведения о баллах остаются на сайте.</p></details>`:''}
  ${field('Доставка',priceKnown?rub(shipping):'Уточнит менеджер','Стоимость при оформлении')}`)}

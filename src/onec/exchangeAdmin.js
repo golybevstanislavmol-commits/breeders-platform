@@ -4,6 +4,7 @@ const {html,rub,dateTime}=require('../html');
 const {previous,automatic,tick,plan,confirm,cancel,locked,enqueue}=require('./queue');
 const {Stop,check,checkWarehouse}=require('./exchange');
 const warehouse=require('./warehouse');
+const intake=require('./intake');
 const base='/admin/onec/orders';
 const states={queued:'В очереди',working:'Идёт обмен',synced:'Сверено',done:'Завершено',error:'Требуется проверка'};
 const enabled=()=>process.env.ONEC_ORDER_EXCHANGE==='1';
@@ -17,6 +18,8 @@ function panel(o,row,suggestion,client){
  ${client?html`<p>Клиент 1С · ${phases[client.phase]}</p>
  ${client.partner?html`<details><summary>Ссылки на созданные карточки</summary><p>Партнёр · ${client.partner}</p>
  <p>Контрагент · ${client.party||'Нет подтверждённого идентификатора'}</p></details>`:''}`:''}
+ ${!row&&o.onec_review&&html`<p class="minus">Нужна ручная проверка. ${o.onec_review}</p>`}
+ ${!row&&!o.onec_auto&&html`<p>Этот заказ не включён в автоматическую отправку.</p>`}
  <a href="/admin/onec/simulator?id=${o.id}">Сверить клиента и товары</a>
  ${row?html`<p><b>${states[row.state]}</b> · ${dateTime(row.updated_at)}</p>
  <p>${displayLabels(j.labels)}</p><p>1С · ${j.number||j.doc?.НомерПоДаннымКлиента} · ${j.remote||'Ожидаем ответ'} ${j.posted?' · проведён':''}</p>
@@ -55,7 +58,9 @@ function register({app,pool,admin,wrap,flash,inTx,render}){
  app.get(base,admin,wrap(async(req,res)=>{
   const rows=(await pool.query('SELECT order_id,state,job->>\'number\' AS number,error,updated_at FROM ut_orders ORDER BY (state=\'error\') DESC,updated_at DESC LIMIT 100')).rows;
   await render(req,res,html`<section class="panel"><h2>Обмен заказами · ${enabled()?'включён':'отключён'}</h2>
-  <a href="/admin/orders">Выбрать заказ сайта</a>
+  <p>Новые заказы · ${intake.enabled()?(intake.retail()?'сразу на розничного покупателя с проведением':'автоматически после подтверждения'):'вручную'}. Создание клиентов · ${intake.enabled()&&!intake.retail()&&process.env.ONEC_NEW_CLIENTS==='1'?'включено':'выключено'}.</p>
+  <p>Самовывоз и согласованная бесплатная доставка в розничном режиме. Склады · ${require('../cities').stores.filter(n=>intake.warehouseFor(n)).map(warehouseLabel).join(', ')||'нет настроенных складов'}.</p>
+  <nav class="tabs"><a href="/admin/orders">Выбрать заказ сайта</a><a href="/admin/desk?view=manual">Ручная проверка</a><a href="/admin/desk?view=error">Ошибки обмена</a></nav>
   ${rows.map(r=>html`<p><a href="${base}/${r.order_id}">№${r.order_id} · ${r.number||'без номера 1С'}</a> · ${states[r.state]} · ${dateTime(r.updated_at)} ${r.error}</p>`)}
   </section>`);
  }));
@@ -72,7 +77,7 @@ function register({app,pool,admin,wrap,flash,inTx,render}){
   req.session.utPlan={...p,actor:req.user.id};
   await render(req,res,html`<section class="panel"><h2>Проверка заказа №${id}</h2>
   <p>Партнёр, плательщик и склад · ${displayLabels(p.labels)}</p><p>${p.doc.Комментарий}</p>
-  ${p.doc.Товары.map((t,i)=>html`<p>${p.names[i]} · ${t.Количество} × ${rub(t.Цена)} = ${rub(t.Сумма)} · НДС ${rub(t.СуммаНДС)}</p>`)}
+  ${p.doc.Товары.map((t,i)=>html`<p>${p.names[i]} · ${t.КоличествоУпаковок} уп. × ${rub(t.Цена)} = ${rub(t.Сумма)} · НДС ${rub(t.СуммаНДС)}</p>`)}
   <b>Итого ${rub(p.doc.СуммаДокумента)}</b><p>Самовывоз · ${p.doc.ФормаОплаты} оплата при получении. Проведение резервирует товары.</p>
   ${enabled()?html`<form action="${base}/${id}/confirm" method="post"><input type="hidden" name="token" value="${p.token}">
   <button class="btn">${p.action==='edit'?'Изменить и перепровести':'Создать и провести в 1С'}</button></form>`:'Запись отключена'}
@@ -94,6 +99,7 @@ function register({app,pool,admin,wrap,flash,inTx,render}){
    const {row}=await locked(db,id);
    check(enabled()&&row?.state==='error'&&!row.job.ref&&!row.job.attempted,'Запрос уже отправлялся в 1С');
    await db.query('DELETE FROM ut_orders WHERE order_id=$1',[id]);
+   await db.query("UPDATE orders SET onec_auto=false,onec_review='Снято с очереди администратором' WHERE id=$1",[id]);
   });
   res.redirect(base+'/'+id);
  }));
@@ -108,6 +114,12 @@ function register({app,pool,admin,wrap,flash,inTx,render}){
 }
 function start(pool,inTx){
  if(!enabled())return;
+ if(intake.enabled()&&intake.retail()){
+  const account=require('./retailAccount');
+  account.refresh();
+  setInterval(()=>{if(!account.configured())account.refresh()},60000).unref();
+ }
+ console.log('ut-orders worker',JSON.stringify({automatic:intake.enabled(),retail:intake.retail(),warehouses:require('../cities').stores.filter(point=>intake.warehouseFor(point)).length}));
  let busy=false;
  setInterval(async()=>{
   if(busy)return;

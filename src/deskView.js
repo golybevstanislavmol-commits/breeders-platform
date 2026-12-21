@@ -18,9 +18,9 @@ const state = o => html`<span class="ds-state ds-${o.status}">${ORDER_STATUS[o.s
 const channel = o => o.created_by?'Менеджер':'Сайт';
 const owner = o => o.assignable ? o.owner||'Без ответственного' : 'Только администратор';
 const masked = phone => '+7 ··· ··· ' + phone.slice(-4,-2) + ' ' + phone.slice(-2);
-const exchange = {queued:'В очереди',working:'Идёт обмен',synced:'Сверено',done:'Завершено',error:'Требуется проверка'};
+const exchange = {queued:'В очереди',working:'Идёт обмен',synced:'Проведён в 1С',done:'Завершено',error:'Требуется проверка'};
 const actions = {confirmed:'Подтвердить заказ',shipped:'Отметить отгрузку',delivered:'Подтвердить получение'};
-const special = ['delivery','error','review','free'];
+const special = ['delivery','error','manual','review','free'];
 const repeatLink=(base,id,subject)=>html`<a class="ds-repeat" href="${base}/new?repeat=${id}&subject=${subject}">Повторить и изменить</a>`;
 const lockLabel=o=>html`<small class="ds-lock" data-editor="${o.id}">${o.lock_id && 'Редактирует '+o.lock_name}</small>`;
 
@@ -43,6 +43,7 @@ function nextStep(o, admin, team) {
   if (o.exchange==='error') return html`<small class="ds-warn">Проверить обмен с 1С</small>`;
   if (['queued','working'].includes(o.exchange)) return html`<small>Ждём ответ 1С</small>`;
   if (['delivered','cancelled'].includes(o.status)) return '';
+  if (!o.exchange && o.onec_review) return html`<small class="ds-warn">Проверить в 1С</small>`;
   if (o.exchange && !flow.nextStatuses(o).length) return html`<small class="ds-warn">Сверить с 1С</small>`;
   if ((admin||team) && o.assignable && !o.owner_id) return html`<small>Назначить ответственного</small>`;
   if (editable(o) && (unknownFee(o)||missingDay(o))) return html`<small class="ds-attention">Согласовать доставку</small>`;
@@ -294,6 +295,7 @@ function detail(base,o,events,token,assign,snapshot,runs,data,row) {
         ${!o.lock_id && assign}
       </section>
       <section class="ds-box">
+        ${!o.exchange && o.onec_review && ['new','confirmed','shipped'].includes(o.status) && html`<div class="ds-tip">1С · Ручная проверка. ${o.onec_review}</div>`}
         ${o.exchange && html`<div class="ds-tip">1С · ${o.remote_number} ${exchange[o.exchange]}
           ${!admin && o.archive_id && html`<a href="${base}/archive/${o.archive_id}">Открыть документ 1С →</a>`}
           ${o.exchange==='error' && !admin && html`<p class="ds-warn">Проверьте обмен с администратором.</p>`}</div>`}

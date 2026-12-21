@@ -10,6 +10,8 @@ const { shopProducts, invalidateCatalog } = require('./services/storefront');
 const { searchCatalog, suggestions } = require('./services/productSearch');
 const { parseFilters } = require('./catalog');
 const images = require('./catalogImages');
+const { ref: itemRef } = require('./onec/identity');
+const { archived } = require('./orderProducts');
 
 class DeskError extends Error {
   constructor(message, status = 400) { super(message); this.status = status; }
@@ -126,6 +128,7 @@ const views = {
   delivery:['Согласовать доставку',`o.status IN ('new','confirmed') AND ut.state IS NULL
     AND o.cancel_request_id IS NULL AND o.details->>'method'='courier'
     AND (o.details->>'delivery_price' IS NULL OR (o.details->>'delivery' IS NOT NULL AND coalesce(o.details->>'date','')=''))`],
+  manual:['Проверить в 1С',`${activeOrder} AND ut.state IS NULL AND o.onec_review IS NOT NULL`],
   error:['Ошибки 1С',"ut.state='error'"],
   review:['Запросы на отмену',`${activeOrder} AND o.cancel_request_id IS NOT NULL`],
 };
@@ -326,15 +329,15 @@ async function repeatOrder(db,user,ref,subject,base) {
   const {buyer,label,items,details}=await origin(db,user,ref,subject);
   const legacy=ref.startsWith('a');
   const ids=legacy?[]:items.map(l=>l.product_id).filter(Number.isInteger);
-  const skus=legacy?items.map(l=>text(l.sku)).filter(Boolean):[];
-  const {rows}=await db.query(`SELECT id,brand,name,sku,pack,image,price,stock,store_stock
-    FROM products WHERE (id=ANY($1::int[]) OR trim(sku)=ANY($2::text[])) AND ${saleable}`,[ids,skus]);
+  const refs=legacy?items.map(l=>itemRef(l.ref)).filter(Boolean):[];
+  const {rows}=await db.query(`SELECT id,brand,name,sku,pack,image,price,stock,store_stock,active,
+      onec_ref,onec_pack,onec_variant,onec_units
+    FROM products WHERE (id=ANY($1::int[]) AND ${saleable}) OR onec_ref=ANY($2::uuid[])`,[ids,refs]);
   const lines=[],seen=new Map();
   for (const l of items) {
-    const match=rows.filter(p=>legacy?text(l.sku)&&text(p.sku)===text(l.sku):p.id===l.product_id);
+    const match=legacy ? archived(l,rows) : rows.find(p=>p.id===l.product_id);
     const qty=legacy && l.pack>0 ? Number(l.pack) : Number(l.qty);
-    // A duplicated SKU, a different SKU on a reused card, or fractional units need manual selection.
-    const p=match.length===1 && (!l.sku||text(l.sku)===text(match[0].sku)) && Number.isSafeInteger(qty) && qty>0 ? match[0] : null;
+    const p=match && (legacy||!l.sku||text(l.sku)===text(match.sku)) && Number.isSafeInteger(qty) && qty>0 ? match : null;
     if (p && seen.has(p.id)) {
       const row=seen.get(p.id);
       row.qty+=qty;
@@ -455,6 +458,7 @@ async function create(db,req,normPhone) {
   check(String(details.delivery_price??'')===b.expected_delivery,'Стоимость доставки изменилась. Обновите форму.',409);
   const {rows:[o]} = await db.query(`INSERT INTO orders (user_id,items,address,comment,total,details,checkout_key,created_by)
     VALUES($1,$2,$3,$4,$5,$6,$7,$8) RETURNING id`,[buyer.id,JSON.stringify(items),details.address,comment,total,details,b.key,actor.id]);
+  await require('./onec/intake').record(db,o);
   await audit.record(db,o,actor.id,{status:'new',
     note:previous?'На основе заказа '+previous.label:b.subject==='new'?'Менеджер отметил согласие клиента на обработку данных.':null});
   return o.id;

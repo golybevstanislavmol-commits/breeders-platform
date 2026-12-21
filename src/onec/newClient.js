@@ -13,10 +13,9 @@ const matches=(r,phone)=>r.КонтактнаяИнформация.some(c=>
 
 async function candidate(db,o,env=process.env){
  const d=o.details||{};
- if(env.ONEC_NEW_CLIENTS!=='1'||d.method!=='pickup'||!['cash','card'].includes(d.payment)||!d.point)return null;
+ if(require('./intake').retail(env)||env.ONEC_NEW_CLIENTS!=='1'||d.method!=='pickup'||!['cash','card'].includes(d.payment)||!d.point)return null;
  if(o.status!=='confirmed')return null;
- let warehouse;
- try{warehouse=JSON.parse(env.ONEC_PICKUP_WAREHOUSES||'{}')[d.point]}catch{return null}
+ const warehouse=require('./intake').warehouseFor(d.point,env);
  if(!guid(warehouse))return null;
  // Only a confirmed site order starts enrollment. Never backfill from the archive.
  const {rowCount}=await db.query(`SELECT 1 FROM users u JOIN orders o ON o.user_id=u.id

@@ -490,7 +490,7 @@ test('Оптовый прайс сохраняет копейки, исключ�
   if(path.includes('КОтгрузке'))return [{...base,КОтгрузкеBalance:2,ВРезервеBalance:0}];
   return [{...base,Склад:w,ВНаличииBalance:7,РезервироватьНаСкладеBalance:3,ЗаблокированоВНаличииBalance:0,ПоступитBalance:0}];
  };
- const items=['a','B','B','C'].map(sku=>({sku,price:98,qty:3}));
+ const items=['B','B','B','C'].map((sku,i)=>({sku,onec_ref:i?id():p,onec_pack:id(),onec_units:1,price:98,qty:3}));
  await wholesale(items,query,at);
  assert.deepEqual(items.map(x=>[x.price,x.stock]),[[11.48,4],[0,0],[0,0],[0,0]]);
  assert.equal(totalFor(items),34.44);

@@ -44,6 +44,7 @@ function placeOrder({ user, key, revision, expectedCart, body, wantPts }) {
     const { rows } = await db.query(
       `INSERT INTO orders (user_id, items, address, comment, total, points_used, details, checkout_key) VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING *`,
       [user.id, JSON.stringify(items), details.address, comment, total, used, JSON.stringify(details), key]);
+    await require('../onec/intake').record(db,rows[0]);
     if (used) await award(db, { userId: user.id, amount: -used, reason: 'redeem', refType: 'order', refId: rows[0].id, comment: `Заказ №${rows[0].id}` });
     // из корзины убираем только заказанное, неотмеченные товары остаются
     await db.query('DELETE FROM cart_items WHERE user_id=$1 AND product_id = ANY($2::int[])', [user.id, items.map(i => i.product_id)]);

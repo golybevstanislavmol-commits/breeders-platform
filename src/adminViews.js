@@ -323,10 +323,15 @@ function feedPanel(feed) {
   const l = feed.last;
   const webp = feed.photos?.webp;
   return html`<form method="post" action="/admin/products/feed" class="panel form feed-panel">
-    <h2 class="h3">Выгрузка из интернет-магазина (YML)</h2>
+    <h2 class="h3">Номенклатура 1С и контент XML</h2>
     <label>Ссылка на XML-выгрузку<input name="feed_url" type="url" value="${feed.url}" placeholder="https://…/yandex_market/….xml"></label>
-    <p class="muted small">Каталог обновляется автоматически каждые ${feed.hours} ч. Из XML берутся название, фото, описание и характеристики. Цены — «Оптовый прайс» 1С. Остатки трёх складов показываем для справки. Покупатель может заказать любое количество в пределах формы, в том числе при нулевом остатке. Позиции без цены или с неоднозначным артикулом скрыты с витрины. Товары, пропавшие из выгрузки,
-      снимаются с наличия. Оставьте поле пустым, чтобы отключить обновление.</p>
+    <p class="muted small">Каталог обновляется автоматически каждые ${feed.hours} ч. 1С задаёт ассортимент, оптовые цены и остатки. Новые позиции скрыты до включения. XML дополняет карточки по ID упаковки. Без XML сохраняется прежний контент. Нулевой остаток не ограничивает заказ.</p>
+    ${l?.ok && l.matchedXML!=null ? html`<p>Связано с XML · ${l.matchedXML} из ${l.xmlCount ?? 0}. Упаковок 1С · ${l.matched}.</p>` : ''}
+    ${feed.review?.length ? html`<details><summary>Проверить привязки · ${feed.review.length}</summary>
+      <p class="muted small">По последней успешной сверке. Исправьте связь в источнике и повторите загрузку. По артикулу товар автоматически не подставляется.</p>
+      <div class="scroll"><table class="t"><tr><th>ID XML</th><th>Артикул</th><th>Причина</th><th>GUID упаковки или товара</th></tr>
+      ${feed.review.map(r=>html`<tr><td>${r.external_id||'—'}</td><td>${r.sku||'—'}</td><td>${r.reason}</td><td>${r.pack||r.ref||'—'}</td></tr>`)}
+      </table></div></details>` : ''}
     ${l ? html`<p class="${l.ok ? 'feed-ok' : 'feed-err'}">Последняя загрузка: ${dateTime(l.at)} —
       ${l.ok ? `${l.total} товаров (в наличии ${l.inStock}), новых ${l.added}, обновлено ${l.updated}${l.hidden ? `, снято с наличия ${l.hidden}` : ''}` : `ошибка: ${l.error}`}</p>`
       : html`<p class="muted small">Выгрузка ещё не загружалась.</p>`}
@@ -368,11 +373,13 @@ function products({ list, total, pageNo, pages, show, text, shows, tally, back, 
   <p class="muted small">${text || show !== 'all' ? `Найдено: ${total}` : `Всего товаров: ${total}`}${pages > 1 ? ` · страница ${pageNo} из ${pages}` : ''}</p>
   <div class="scroll"><table class="t"><tr><th>Бренд</th><th>Название</th><th>Фасовка</th><th>Цена, ₽</th><th>Порядок</th><th>Активен</th><th>В наличии</th><th></th></tr>
   ${list.map(p => { const f = 'pf' + p.id; return html`<tr>
-    <td><input form="${f}" name="brand" value="${p.brand}" required>${p.external_id ? html`<br><span class="muted small" title="Обновляется из выгрузки">из выгрузки · ${p.sku || p.external_id}${p.stock != null ? ` · остаток ${p.stock}` : ''}</span>` : ''}</td><td><input form="${f}" name="name" value="${p.name}" required></td>
-    <td><input form="${f}" name="pack" value="${p.pack || ''}"></td><td><input form="${f}" name="price" type="number" step="0.01" min="0" value="${p.price}" ${p.external_id ? 'readonly' : 'required'}></td>
+    <td>${p.onec_issue ? html`<span class="feed-err">${p.onec_issue}</span>` : ''}
+    ${p.onec_ref ? html`<details class="small"><summary>Связь с 1С</summary>Номенклатура · ${p.onec_ref}<br>Упаковка · ${p.onec_pack}<br>Единиц · ${p.onec_units}<br>ID XML · ${p.external_id||'—'}</details>` : ''}
+    <input form="${f}" name="brand" value="${p.brand}" required>${p.external_id ? html`<br><span class="muted small" title="Обновляется из выгрузки">из выгрузки · ${p.sku || p.external_id}${p.stock != null ? ` · остаток ${p.stock}` : ''}</span>` : ''}</td><td><input form="${f}" name="name" value="${p.name}" required></td>
+    <td><input form="${f}" name="pack" value="${p.pack || ''}"></td><td><input form="${f}" name="price" type="number" step="0.01" min="0" value="${p.price}" ${p.external_id || p.onec_ref ? 'readonly' : 'required'}></td>
     <td><input form="${f}" name="sort" type="number" value="${p.sort}" class="short"></td>
     <td><input form="${f}" type="checkbox" name="active" ${p.active ? 'checked' : ''}></td>
-    <td><input form="${f}" type="checkbox" name="in_stock" ${p.external_id ? 'disabled' : ''} ${p.in_stock ? 'checked' : ''}></td>
+    <td><input form="${f}" type="checkbox" name="in_stock" ${p.external_id || p.onec_ref ? 'disabled' : ''} ${p.in_stock ? 'checked' : ''}></td>
     <td><form id="${f}" method="post" action="/admin/products/${p.id}"><input type="hidden" name="back" value="${back}"><button class="btn small">Сохранить</button></form></td></tr>`; })}
   ${!list.length ? html`<tr><td colspan="8" class="muted">Ничего не найдено</td></tr>` : ''}
   <tr>

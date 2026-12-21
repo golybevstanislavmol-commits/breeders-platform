@@ -1,9 +1,5 @@
-// Каталог магазина из YML-выгрузки (формат Яндекс.Маркета) интернет-магазина.
-// Ссылка настраивается в админке («Каталог») или переменной CATALOG_FEED_URL.
-// Выгрузка — источник правды по названию, фото, описанию и характеристикам;
-// видимость в клубе (active) и порядок (sort) остаются за админкой.
-// Товар ищется по id предложения, затем по артикулу (vendorCode) — так прежние товары
-// сохраняют свою историю заказов. Товары из выгрузки, которых в ней больше нет, снимаются с наличия.
+// 1С задаёт ассортимент, цены и остатки. XML обогащает карточки по ID упаковки.
+const links = require('./onec/catalogLinks');
 const { XMLParser, XMLValidator } = require('fast-xml-parser');
 const { CatalogError, checkLoss, lossLimit, planImport } = require('./catalogImportGuard');
 const { pool } = require('./db');
@@ -154,7 +150,7 @@ const onChange = (fn) => changeListeners.push(fn);
 let running = false;
 const busy = () => ({ ok: false, error: 'Другая выгрузка уже выполняется. Дождитесь окончания и повторите.' });
 
-async function importFeed({ url, save = false } = {}, database = pool) {
+async function importFeed({ url, save = false, query } = {}, database = pool) {
   if (running) return busy();
   running = true;
   let client, locked = false;
@@ -169,7 +165,7 @@ async function importFeed({ url, save = false } = {}, database = pool) {
     if (url === undefined) url = await feedUrl(client);
     if (url && !validUrl(url)) throw new CatalogError('Проверьте ссылку на выгрузку');
     if (save && url !== await feedUrl(client)) await setSetting('feed_url', url, client);
-    if (!url) return { ok: true, disabled: true };
+    if (!url && !process.env.ONEC_ODATA_URL && !query) return { ok: true, disabled: true };
 
     const previous = JSON.parse(await getSetting('feed_last', client));
     baseline = JSON.parse(await getSetting('feed_baseline', client)) || {
@@ -179,16 +175,21 @@ async function importFeed({ url, save = false } = {}, database = pool) {
 
     const limit = lossLimit();
     stage = 'чтение XML';
-    const items = parseFeed(await download(url));
-    checkLoss('XML, размер выгрузки', baseline.ids?.length ?? baseline.total ?? 0, items.length, limit);
+    const xml = url ? parseFeed(await download(url)) : [];
+    const oldXML = baseline.version === 2 ? baseline.xmlCount : baseline.ids?.length ?? baseline.total;
+    if (url) checkLoss('XML, размер выгрузки', oldXML ?? 0, xml.length, limit);
+    stage = 'сверка номенклатуры и упаковок 1С';
+    const source = await links.catalog(query);
+    const existing = (await client.query('SELECT ' + linkColumns + ' FROM products')).rows;
+    const plan = links.reconcile(source, xml, existing);
 
     stage = 'чтение цен и остатков 1С';
     const coverage = new Map();
     const { started_at } = (await client.query('SELECT clock_timestamp() AS started_at')).rows[0];
-    const stats = await require('./onec/wholesale').wholesale(items, undefined, Date.now(), coverage);
+    const stats = await require('./onec/wholesale').wholesale(plan.items, query, Date.now(), coverage);
 
     stage = 'запись каталога';
-    const result = await applyItems(client, items, { stats, baseline, coverage, limit, started, startedAt: started_at });
+    const result = await applyItems(client, plan, { xmlCount:url ? xml.length : null, stats, baseline, coverage, limit, started, startedAt: started_at });
     console.log('wholesale sync', JSON.stringify(result));
     changeListeners.forEach(fn => { try { fn(); } catch { console.error('Ошибка обновления кэша каталога'); } });
     return result;
@@ -212,35 +213,63 @@ async function importFeed({ url, save = false } = {}, database = pool) {
   }
 }
 
-async function applyItems(client, items, { stats, baseline, coverage, limit, started, startedAt }) {
-  let added = 0, updated = 0;
+const linkColumns = 'id, external_id, sku, price, in_stock, store_stock, onec_ref, onec_pack, onec_variant, onec_units, onec_issue';
+async function applyItems(client, plan, { stats, baseline, coverage, limit, started, startedAt, xmlCount }) {
+  const {items, missing, review, issues, matchedXML} = plan;
   try {
     await client.query('BEGIN');
-    const existing = (await client.query('SELECT id, external_id, sku, price, in_stock, store_stock FROM products')).rows;
-    const ids = planImport(existing, items, baseline, coverage, limit);
-    const seen = new Set();
-    let sort = 10;
-    for (const [i, p] of items.entries()) {
-      let id = ids[i];
-      const vals = [p.external_id, p.sku, p.brand, p.name, p.pack, p.price, p.url, p.image, p.description,
-        JSON.stringify(p.features), JSON.stringify(p.images), p.pet, p.category, p.in_stock, p.stock, p.weight, p.barcode, JSON.stringify(p.store_stock), startedAt];
-      if (id) {
-        await client.query(`UPDATE products SET external_id=$2, sku=$3, brand=$4, name=$5, pack=$6, price=$7, url=$8, image=$9,
-          description=$10, features=$11, images=$12, pet=$13, category=$14, in_stock=$15, stock=$16, weight=$17, barcode=$18, store_stock=$19, stock_snapshot_at=$20 WHERE id=$1`, [id, ...vals]);
-        updated++;
-      } else {
-        id = (await client.query(`INSERT INTO products (external_id, sku, brand, name, pack, price, url, image, description, features, images, pet, category, in_stock, stock, weight, barcode, store_stock, stock_snapshot_at, sort)
-          VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20) RETURNING id`, [...vals, sort])).rows[0].id;
-        added++;
-      }
-      seen.add(id); sort++;
+    const existing = (await client.query('SELECT ' + linkColumns + ' FROM products FOR UPDATE')).rows;
+    planImport(existing, items, baseline, coverage, limit);
+    const seen = [];
+    // Записываем пачками. В транзакции нет запросов к 1С.
+    for (let i=0; i<items.length; i+=300) {
+      const rows = items.slice(i,i+300).map(p=>({
+        ...p.content, id:p.id, sku:p.sku, external_id:p.external_id, onec_ref:p.onec_ref,
+        onec_pack:p.onec_pack, onec_variant:p.onec_variant, onec_units:p.onec_units,
+        price:p.price, stock:p.stock, in_stock:p.in_stock, store_stock:p.store_stock,
+        name:p.name, pack:p.pack, brand:p.brand, keep:p.keepContent
+      }));
+      const result = await client.query(`
+        WITH batch AS (SELECT * FROM jsonb_to_recordset($1::jsonb) AS b(
+          id int, sku text, external_id text, onec_ref uuid, onec_pack uuid, onec_variant uuid, onec_units int,
+          price numeric, stock int, in_stock boolean, store_stock jsonb, name text, brand text, pack text,
+          url text, image text, description text, features jsonb, images jsonb, pet text, category text,
+          weight numeric, barcode text, keep boolean)),
+        updated AS (
+          UPDATE products p SET external_id=b.external_id, sku=b.sku, onec_ref=b.onec_ref,
+            onec_pack=b.onec_pack, onec_variant=b.onec_variant, onec_units=b.onec_units, onec_issue=NULL,
+            price=b.price, stock=b.stock, in_stock=b.in_stock, store_stock=b.store_stock, stock_snapshot_at=$2,
+            name=CASE WHEN b.keep THEN p.name ELSE b.name END, brand=CASE WHEN b.keep THEN p.brand ELSE b.brand END,
+            pack=CASE WHEN b.keep THEN p.pack ELSE b.pack END, url=CASE WHEN b.keep THEN p.url ELSE b.url END,
+            image=CASE WHEN b.keep THEN p.image ELSE b.image END, description=CASE WHEN b.keep THEN p.description ELSE b.description END,
+            features=CASE WHEN b.keep THEN p.features ELSE b.features END, images=CASE WHEN b.keep THEN p.images ELSE b.images END,
+            pet=CASE WHEN b.keep THEN p.pet ELSE b.pet END, category=CASE WHEN b.keep THEN p.category ELSE b.category END,
+            weight=CASE WHEN b.keep THEN p.weight ELSE b.weight END, barcode=CASE WHEN b.keep THEN p.barcode ELSE b.barcode END
+          FROM batch b WHERE p.id=b.id AND
+            ((p.onec_ref IS NULL AND p.external_id=b.external_id) OR
+             (p.onec_ref=b.onec_ref AND p.onec_pack=b.onec_pack AND p.onec_variant IS NOT DISTINCT FROM b.onec_variant AND p.onec_units=b.onec_units))
+          RETURNING p.id),
+        added AS (
+          INSERT INTO products (external_id,sku,onec_ref,onec_pack,onec_variant,onec_units,price,stock,in_stock,store_stock,
+            name,brand,pack,url,image,description,features,images,pet,category,weight,barcode,stock_snapshot_at,active)
+          SELECT external_id,sku,onec_ref,onec_pack,onec_variant,onec_units,price,stock,in_stock,store_stock,
+            name,brand,pack,url,image,description,coalesce(features,'[]'),coalesce(images,'[]'),pet,category,weight,barcode,$2,false
+          FROM batch WHERE id IS NULL RETURNING id)
+        SELECT id FROM added UNION ALL SELECT id FROM updated`,[JSON.stringify(rows),startedAt]);
+      if(result.rowCount!==rows.length) throw new CatalogError('Связи изменились во время загрузки');
+      seen.push(...result.rows.map(r=>r.id));
     }
-    // Пропавшие из выгрузки — нет в наличии (не удаляем: на них ссылаются заказы).
-    const r = await client.query(`UPDATE products SET store_stock='{}', price=0, in_stock=false, stock=0, stock_snapshot_at=NULL WHERE external_id IS NOT NULL AND (price>0 OR in_stock OR stock_snapshot_at IS NOT NULL) AND NOT (id = ANY($1::int[]))`, [[...seen]]);
-    const result = { ok: true, at: new Date().toISOString(), ms: Date.now() - started, total: items.length,
-      ...stats, added, updated, hidden: r.rowCount, inStock: items.filter(p => p.in_stock).length };
-    await setSetting('feed_baseline', JSON.stringify({ at: result.at, ids: [...seen] }), client);
-    await setSetting('feed_last', JSON.stringify(result), client);
+    const lost = await client.query(`UPDATE products p SET onec_issue=m.reason, store_stock='{}', price=0,
+      in_stock=false,stock=0,stock_snapshot_at=NULL FROM unnest($1::int[],$2::text[]) m(id,reason)
+      WHERE p.id=m.id AND (p.onec_issue IS DISTINCT FROM m.reason OR p.price>0 OR p.in_stock OR p.stock_snapshot_at IS NOT NULL)`,
+      [missing.map(p=>p.id),missing.map(p=>issues.get(p.id))]);
+    const added = items.filter(p=>!p.id).length;
+    const result = {ok:true, at:new Date().toISOString(), ms:Date.now()-started, total:items.length,
+      ...stats, xmlCount, matchedXML, review:review.length, added, updated:items.length-added, hidden:lost.rowCount,
+      inStock:items.filter(p=>p.in_stock).length};
+    await setSetting('feed_review',JSON.stringify(review),client);
+    await setSetting('feed_baseline', JSON.stringify({version:2,at:result.at,ids:seen,xmlCount}),client);
+    await setSetting('feed_last',JSON.stringify(result),client);
     await client.query('COMMIT');
     return result;
   } catch (e) {
@@ -248,10 +277,9 @@ async function applyItems(client, items, { stats, baseline, coverage, limit, sta
     throw e;
   }
 }
-
 async function feedStatus() {
   const last = await getSetting('feed_last');
-  return { url: await feedUrl(), last: last ? JSON.parse(last) : null, hours: INTERVAL_HOURS, running: !!running };
+  return { review: JSON.parse(await getSetting('feed_review') || '[]'), url: await feedUrl(), last: last ? JSON.parse(last) : null, hours: INTERVAL_HOURS, running: !!running };
 }
 
 // При старте и затем каждые INTERVAL_HOURS часов.

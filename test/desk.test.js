@@ -424,11 +424,13 @@ test('Рабочее место менеджера на изолированно
     await assign(otherKey, first);
     const phones = [c.phone, otherContact.phone];
     const group = await one('INSERT INTO archive_groups(phones) VALUES ($1) RETURNING id', [phones]);
+    const itemRef=randomUUID();
+    await db.query('UPDATE products SET onec_ref=$1,onec_pack=$2,onec_units=1 WHERE id=$3',[itemRef,randomUUID(),product.id]);
     const archive = (num, extra = {}, grouped = false) => one(`INSERT INTO archive_orders
       (ref,num,ordered,posted,status,total,currency,phones,group_id,data)
       VALUES ($1,$2,'2025-11-30',true,'Закрыт',800,'RUB',$3,$4,$5) RETURNING *`,
       [randomUUID(), num, grouped ? phones : [c.phone], grouped ? group.id : null,
-        { lines: [{ qty: 2, pack: 2, price: 400, name: 'Корм с индейкой', sku: product.sku }], ...extra }]);
+        { lines: [{ ref:itemRef, qty: 2, pack: 2, price: 400, name: 'Корм с индейкой', sku: product.sku }], ...extra }]);
     const original = await archive('УТ-112233', { note: 'Служебное из архива', address: 'Старый адрес получателя',
       delivery:'Позвонить заранее',extra:'<script>проверка</script>',warehouse:'Варшавка' });
     const hidden = await archive('УТ-112234', { redacted: true });
@@ -490,8 +492,8 @@ test('Рабочее место менеджера на изолированно
     assert.equal(copy.total, 1024.58);
     assert.equal(copy.status, 'new');
     assert.deepEqual(await one('SELECT * FROM archive_orders WHERE id=$1', [original.id]), original);
-    // В архиве 1С доступен лишь артикул. При дубле не подставляем первую фасовку.
-    await db.query("INSERT INTO products(brand,name,sku,price) VALUES('Другой','Другая фасовка',$1,500)",[product.sku]);
+    // Старый архив без GUID упаковки. Две фасовки одной номенклатуры требуют ручного выбора.
+    await db.query("INSERT INTO products(brand,name,sku,price,onec_ref,onec_pack,onec_units) VALUES('Другой','Другая фасовка',$1,500,$2,$3,1)",[product.sku,itemRef,randomUUID()]);
     const history=await a('/manager/'+key);
     assert.ok(history.text.includes('href="/app/shop?q='+product.sku+'"'));
     assert.ok((await a(url)).text.includes('href="/app/product/'+product.id+'"'));

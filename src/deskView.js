@@ -1,5 +1,6 @@
 const { html, rub } = require('./html');
 const { ORDER_STATUS } = require('./views');
+const intake = require('./onec/intake');
 const CO = require('./checkout');
 const flow = require('./orderFlow');
 const warehouse = require('./warehouseLabel');
@@ -295,10 +296,14 @@ function detail(base,o,events,token,assign,snapshot,runs,data,row) {
         ${!o.lock_id && assign}
       </section>
       <section class="ds-box">
+        ${intake.phoneWarning(o) && html`<p class="ds-warn">Нестандартный формат телефона. Номер передаётся в комментарии 1С без проверки по СМС.</p>`}
         ${!o.exchange && o.onec_review && ['new','confirmed','shipped'].includes(o.status) && html`<div class="ds-tip">1С · Ручная проверка. ${o.onec_review}</div>`}
+        ${!readOnly && !o.lock_id && intake.canRetry(o) && html`<form method="post" action="${url}">
+          ${fields}<button class="ds-btn ds-soft" name="status" value="retry_onec">Повторить отправку в 1С</button>
+        </form>`}
         ${o.exchange && html`<div class="ds-tip">1С · ${o.remote_number} ${exchange[o.exchange]}
           ${!admin && o.archive_id && html`<a href="${base}/archive/${o.archive_id}">Открыть документ 1С →</a>`}
-          ${o.exchange==='error' && !admin && html`<p class="ds-warn">Проверьте обмен с администратором.</p>`}</div>`}
+          ${o.exchange==='error' && !admin && html`<p class="ds-warn">${o.exchange_error} Проверьте обмен с администратором.</p>`}</div>`}
         ${admin && html`<a href="/admin/onec/orders/${o.id}">Обмен с 1С →</a>`}
         ${!readOnly && !o.lock_id && deliveryEditor(o,runs,fields,url)}
         <nav class="ds-tabs" aria-label="Данные заказа">

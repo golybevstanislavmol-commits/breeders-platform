@@ -62,7 +62,7 @@ function parse(o,b,cfg,total,actor) {
     check(!b.date && !b.slot && !b.delivery_ticket,'Для смены даты пересчитайте доставку.');
     input.date=input.slot='';
   }
-  const {details:d,comment,errors}=CO.parseCheckout(input,cfg,o,[]);
+  const {details:d,comment,errors}=CO.parseCheckout(input,cfg,o,[],{staffOrder:!!o.created_by});
   check(!errors.length,errors.join('. '),400);
   if (d.addr && (d.addr.city!==prev.addr?.city || d.addr.street!==prev.addr?.street)) d.addr.label=d.addr_label='';
   if (!input.contact) delete d.contact;

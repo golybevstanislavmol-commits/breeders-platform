@@ -161,7 +161,7 @@ async function list(db,user,query) {
 }
 async function order(db,user,id,lock=false) {
   check(/^[1-9]\d{0,9}$/.test(id) && +id<=2147483647,'Заказ не найден',404);
-  const {rows:[o]} = await db.query(`${latest} SELECT ${fields},ut.job->>'ref' AS remote_ref,editing.editor_id,${myDraft('$3')},${linkedArchive} ${orderSource(user)}
+  const {rows:[o]} = await db.query(`${latest} SELECT ${fields},ut.error AS exchange_error,ut.job->>'ref' AS remote_ref,editing.editor_id,${myDraft('$3')},${linkedArchive} ${orderSource(user)}
     AND o.id=$2 ${lock?'FOR UPDATE OF o':''}`,[scope(user),id,user.id]);
   check(o,'Заказ не найден',404);
   return o;
@@ -447,7 +447,7 @@ async function create(db,req,normPhone) {
   const previous = b.repeat_id ? await origin(db,actor,b.repeat_id,b.subject) : null;
   const buyer = await resolveBuyer(db,actor,b,normPhone);
   const items = await cart(db,b.lines), total=totalFor(items);
-  const {details,errors,comment} = CO.parseCheckout({...b,addr:'new',address:'',name:buyer.name,phone:buyer.phone},cfg,buyer,[]);
+  const {details,errors,comment} = CO.parseCheckout({...b,addr:'new',address:'',name:buyer.name,phone:buyer.phone},cfg,buyer,[],{staffOrder:true});
   if (!['call','telegram','whatsapp'].includes(b.contact)) delete details.contact;
   check(!errors.length,errors.join('. '));
   check(details.method===b.method && details.payment===b.payment &&
@@ -494,6 +494,16 @@ async function update(db,req) {
   if (req.body.last_event!=null) {
     const last=(await db.query('SELECT id FROM order_events WHERE order_id=$1 ORDER BY id DESC LIMIT 1',[o.id])).rows[0];
     check(String(last?.id||0)===req.body.last_event,'Заказ уже изменён. Сверьте историю перед продолжением.',409);
+  }
+  if (status==='retry_onec') {
+    const intake=require('./onec/intake');
+    check(intake.canRetry(o)&&req.body.last_event!=null&&req.body.edit_revision!=null,
+      'Повторная отправка недоступна. Обновите карточку заказа.',409);
+    await require('./onec/queue').automatic(db,o,actor);
+    const {rows:[current]}=await db.query('SELECT onec_review FROM orders WHERE id=$1',[o.id]);
+    if(current.onec_review)return 'Заказ остался на ручной проверке. '+current.onec_review;
+    await audit.record(db,o,actor,{note:'Повторная отправка заказа в 1С после проверки'});
+    return 'Заказ в очереди на отправку в 1С.';
   }
   if (status==='request_cancel') {
     check(!req.user.is_admin && reviewPayment(o) && nextStatuses(o).includes('cancelled') && note,

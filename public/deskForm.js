@@ -552,7 +552,9 @@
     c.firstOrder && 'Без ответственного · после создания заказа клиент закрепится за вами',
     !c.stopped && (c.hasAddresses || c.addresses?.length > 0) && 'Есть адрес доставки',
     c.stopped && 'Не связываться'].filter(Boolean).join(' · ');
+  let selectedPhone = '';
   function selectClient(c) {
+    selectedPhone = c?.phone || '';
     clearClients?.();
     error('');
     const fresh = c?.subject === 'new';
@@ -809,6 +811,9 @@
     lock?.changed();
     el('buyer').textContent = field('subject').value === 'new' ? field('name').value || 'Новый клиент'
       : (edit ? field('name') : field('buyer_name'))?.value || el('selected').querySelector('b')?.textContent || 'Покупатель не выбран';
+    const phones = [edit || field('subject').value === 'new' ? field('phone')?.value : selectedPhone];
+    if (field('who')?.checked) phones.push(field('r_phone')?.value);
+    el('phone-warning').hidden = !phones.some(v => v?.trim() && !/^[78]?9\d{9}$/.test(v.replace(/\D/g,'')));
     el('count').textContent = 'Товары · ' + count + ' шт.';
     el('cost').textContent = money(goods);
     el('method').textContent = pickup ? 'Самовывоз' : 'Доставка';
@@ -824,7 +829,7 @@
     error('');
     if (addressInputs.includes(e.target)) markAddress();
     if (e.target.name === 'who') show('other', field('who').checked);
-    if (['method', 'point', 'name', 'buyer_name'].includes(e.target.name) || e.target === el('recalculate') ||
+    if (['method', 'point', 'name', 'buyer_name', 'phone', 'r_phone', 'who'].includes(e.target.name) || e.target === el('recalculate') ||
         (!dynamic && edit && ['city', 'street'].includes(e.target.name))) totals();
   });
   if (dynamic) form.addEventListener('change', e => {

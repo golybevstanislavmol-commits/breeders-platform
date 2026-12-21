@@ -313,8 +313,23 @@ test('Розница · сразу проводим новый заказ сот
  await automatic(db,{...old,status:'confirmed'},uid);
  await intake.record(db,site);
  assert.match((await db.query('SELECT onec_review FROM orders WHERE id=$1',[site.id])).rows[0].onec_review,/не подтверждён/);
- await intake.record(db,o);
- await intake.record(db,o);
+ assert.ok(!intake.phoneWarning(o));
+ const odd={...d,phone:'123-45',buyer:{...d.buyer,phone:'+7 (495) 000-00-12'}};
+ assert.ok(intake.phoneWarning({...o,details:odd}));
+ assert.match(await intake.review(db,{...site,details:odd}),/номер телефона/);
+ for(const missing of [{...odd,phone:'   '},{...odd,buyer:{...odd.buyer,phone:''}}])
+  assert.match(await intake.review(db,{...o,details:missing}),/Не заполнены/);
+ assert.equal(await intake.review(db,{...o,details:odd}),null);
+ await db.query("UPDATE orders SET onec_auto=true,onec_review='Проверьте номер телефона.',details=$2 WHERE id=$1",[o.id,odd]);
+ const admin=(await db.query('SELECT id,role,is_admin,access_epoch FROM users WHERE id=$1',[uid])).rows[0];
+ const request={user:admin,session:{accessEpoch:admin.access_epoch},params:{id:String(o.id)},
+  body:{status:'retry_onec',from:'new',edit_revision:'0',last_event:'0'}};
+ const desk=require('../src/deskData');
+ assert.match(await desk.update(db,request),/в очереди/);
+ await assert.rejects(desk.update(db,request),/изменён/);
+ request.body.last_event=String((await db.query('SELECT id FROM order_events WHERE order_id=$1',[o.id])).rows[0].id);
+ await assert.rejects(desk.update(db,request),/недоступна/);
+ assert.equal((await db.query('SELECT onec_review FROM orders WHERE id=$1',[o.id])).rows[0].onec_review,null);
  const io=fake();
  io.read=async name=>({
   Document_ЗаказКлиента:[],
@@ -336,7 +351,7 @@ test('Розница · сразу проводим новый заказ сот
  assert.equal(io.x.Партнер_Key,partner);assert.equal(io.x.Контрагент_Key,party);
  assert.equal(io.posts,1);assert.equal(io.creates,1);
  assert.equal((await db.query('SELECT FROM ut_clients')).rowCount,0);
- for(const value of [d.name,d.phone,d.buyer.name,d.buyer.phone,'Самовывоз','Картой','Тест'])assert.ok(io.x.Комментарий.includes(value),value);
+ for(const value of [odd.name,odd.phone,odd.buyer.name,odd.buyer.phone,'Самовывоз','Картой','Тест'])assert.ok(io.x.Комментарий.includes(value),value);
  const flow=require('../src/orderFlow');
  const fresh=(await db.query('SELECT * FROM orders WHERE id=$1',[o.id])).rows[0];
  assert.equal(fresh.status,'new');

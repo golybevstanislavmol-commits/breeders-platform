@@ -198,6 +198,7 @@ function form({ base, token, key, cfg, days, client, repeat = null, edit = null 
       </div>
       ${edit ? html`<small id="df-draft-summary" hidden></small>`
         : html`<small>Заказ появится в списке новых. Подтвердите его отдельно после проверки.</small>`}
+      <small class="df-warning" id="df-phone-warning" role="status" hidden>Нестандартный формат телефона. Проверьте номер перед отправкой в 1С.</small>
       <small class="df-warning" id="df-blocked" role="status" hidden></small>
       <div id="df-error" role="alert" tabindex="-1" hidden></div>
       <a id="df-verify" href="${edit ? edit.href : base + '?view=all&source=manager'}" target="_blank" rel="noopener" hidden>Проверить ${edit ? 'заказ' : 'список'} в новой вкладке ↗</a>
@@ -206,7 +207,7 @@ function form({ base, token, key, cfg, days, client, repeat = null, edit = null 
     </aside>
   </form>
   ${edit && html`<script src="/deskDraft.js?v=1" defer></script>`}
-  <script src="/deskForm.js?v=17" defer></script>`;
+  <script src="/deskForm.js?v=18" defer></script>`;
 }
 
 module.exports = { form, clientForForm };

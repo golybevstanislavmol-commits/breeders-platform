@@ -7,6 +7,7 @@ const warehouse = require('./warehouseLabel');
 const { describe } = require('./pickup');
 const pickupView = require('./pickupView');
 const products = require('./orderProducts');
+const lineView = require('./orderLineView');
 
 const fmt = new Intl.DateTimeFormat('ru-RU',{timeZone:'Europe/Moscow',day:'2-digit',month:'2-digit',year:'2-digit',hour:'2-digit',minute:'2-digit'});
 const stamp = date => fmt.format(date);
@@ -54,7 +55,7 @@ function nextStep(o, admin, team) {
 
 function frame(base,title,content,{newOrder=false,data,back,backLabel,team,editing=false}={}) {
   const admin = base==='/admin/desk';
-  return html`<link rel="stylesheet" href="/desk.css?v=6">
+  return html`<link rel="stylesheet" href="/desk.css?v=7">
   <script defer src="/desk.js?v=2"></script>
   <div class="desk" data-locks="${base}/locks">
     <nav class="ds-nav ds-toolbar" aria-label="Рабочее место">
@@ -323,9 +324,12 @@ function detail(base,o,events,token,assign,snapshot,runs,data,row) {
           <a href="#ds-history">История</a>
         </nav>
         <div id="ds-goods" class="ds-pane">
+          ${o.line_statuses?.checkedAt ? html`<small>Обеспечение по данным 1С на ${stamp(new Date(o.line_statuses.checkedAt))} МСК</small>`
+            : o.legacy_lines && html`<small>Обеспечение по последним сохранённым данным обмена с 1С</small>`}
           ${o.items.map(i=>html`<div class="ds-item"><div class="ds-pair"><div>${products.title(i,snapshot?.get(i.product_id))}
             <small>${i.sku?'Арт. '+i.sku+' · ':''}${i.qty} × ${rub(i.price)}</small></div>
             <b>${rub(Math.round(i.price*100)*i.qty/100)}</b></div>
+            ${lineView.forItem(o,i,snapshot?.get(i.product_id))}
             ${availabilityLine(i,snapshot)}</div>`)}
           <small>Остатки справочные. Количество и срок получения согласуйте с клиентом.</small>
           ${o.points_used>0 && html`<div class="ds-pair">Списано баллами <b>−${rub(o.points_used)}</b></div>`}

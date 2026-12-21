@@ -1,4 +1,5 @@
-const {exchange,Stop,check,fingerprint,draft}=require('./exchange');
+const {exchange,Stop,check,checkWarehouse,fingerprint,draft}=require('./exchange');
+const warehouse=require('./warehouse');
 const clients=require('./newClient');
 const {award}=require('../points');
 const {randomUUID}=require('node:crypto');
@@ -41,6 +42,8 @@ async function plan(pool,id,body){
  const map=row?.job.map||{partner:body.partner,party:body.party,warehouse:body.warehouse};
  let revision=null;
  if(row){
+  checkWarehouse(row.job.warehouse,row.job.ref);
+  checkWarehouse(await warehouse.inspect(row.job.ref),row.job.ref);
   const items=o.items.map((t,i)=>({...t,qty:Number(body['qty'+i])}));
   if(body.add){
    const p=(await pool.query('SELECT * FROM products WHERE active AND price>0 AND in_stock AND id=$1',[Number(body.add)])).rows[0];
@@ -69,7 +72,7 @@ async function plan(pool,id,body){
   doc.ДатаОтгрузки=old.ДатаОтгрузки;
  }
  check(new Set(doc.Товары.map(t=>t.Номенклатура_Key)).size===doc.Товары.length,'Объедините повторяющиеся позиции');
- return {...row?.job,...prepared,prior:row?.job.doc,map,hash:fingerprint(o),action:row?'edit':'create',revision,
+ return {...row?.job,...prepared,prior:row?.job.doc,priorNames:row?.job.names,map,hash:fingerprint(o),action:row?'edit':'create',revision,
   names:(revision||o).items.map(t=>t.name),id,token:randomUUID(),expires:Date.now()+300000};
 }
 async function confirm(db,job,actor){
@@ -78,13 +81,15 @@ async function confirm(db,job,actor){
  const editor=await locks.current(db,o.id);
  if(editor)throw new Stop(locks.busy(editor));
  check(job.expires>Date.now()&&o.status==='confirmed'&&job.hash===fingerprint(o)&&
-  (job.action==='create'?!row:row?.state==='synced'&&row.job.version===job.version),'Заказ изменён или истекло время проверки');
+  (job.action==='create'?!row:row?.state==='synced'&&row.job.version===job.version&&row.job.ref===job.ref),'Заказ изменён или истекло время проверки');
+ if(row)checkWarehouse(row.job.warehouse,row.job.ref);
  await enqueue(db,o.id,actor,job);
 }
 async function cancel(db,o,actor){
  const row=(await db.query('SELECT * FROM ut_orders WHERE order_id=$1 FOR UPDATE',[o.id])).rows[0];
  if(!row)return false;
  check(o.status==='confirmed'&&row.state==='synced'&&row.job.hash===fingerprint(o)&&row.job.remote==='КОбеспечению','Сначала сверьте заказ с 1С');
+ checkWarehouse(row.job.warehouse,row.job.ref);
  await enqueue(db,o.id,actor,{...row.job,action:'cancel'});
  return true;
 }
@@ -103,7 +108,7 @@ async function finish(db,id,job,result){
     changes:audit.diff(o,{...o,items,total})});
   Object.assign(o,job.revision);
  }
- const saved={...job,...result,prior:null,revision:null,action:'poll',hash:fingerprint(o)};
+ const saved={...job,...result,prior:null,priorNames:null,revision:null,action:'poll',hash:fingerprint(o)};
  await db.query("UPDATE ut_orders SET state=$2,job=$3,updated_at=now(),due=now()+interval '10 minutes',error=NULL WHERE order_id=$1",
  [id,result.closed||o.status==='delivered'?'done':'synced',saved]);
 }
@@ -140,8 +145,13 @@ async function tick(pool,inTx,io){
    const result=await exchange(job,save,io);
    await inTx(db=>finish(db,id,job,result));
   }catch(e){
-   await client.query("UPDATE ut_orders SET state='error',updated_at=now(),error=$2 WHERE order_id=$1",
-    [id,e instanceof Stop?e.message:'Обмен прерван. Проверьте соединение и повторите сверку']);
+   // Never replay a refused change after the warehouse releases an order.
+   // If PATCH was already accepted, polling the original snapshot exposes the difference.
+   const stopped=e instanceof Stop&&e.warehouse;
+   const retry=stopped?{...job,action:'poll',ref:e.ref,warehouse:e.warehouse,
+    doc:job.prior||job.doc,names:job.priorNames||job.names,prior:null,priorNames:null,revision:null}:job;
+   await client.query("UPDATE ut_orders SET state='error',updated_at=now(),error=$2,job=$3 WHERE order_id=$1",
+    [id,e instanceof Stop?e.message:'Обмен прерван. Проверьте соединение и повторите сверку',retry]);
   }
  }finally{
   if(held)try{await client.query('SELECT pg_advisory_unlock(810153,1)')}catch(e){client.release(e);throw e}

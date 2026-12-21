@@ -11,6 +11,7 @@ const map={partner,party,warehouse:wh};
 function fake(){
  let version=0;
  const io={creates:0,patches:0,posts:0,
+  warehouse:async()=> 'clear',
   lookup:async()=>structuredClone(io.x),
   create:async d=>{io.creates++;io.x={...structuredClone(d),Number:'UT-91',Ref_Key:ref,DataVersion:String(++version)}},
   patch:async(k,p)=>{assert.equal(k,ref);io.patches++;Object.assign(io.x,structuredClone(p),{DataVersion:String(++version)})},
@@ -44,6 +45,52 @@ test('Чужой номер, недостаток остатка и паралл
  await assert.rejects(exchange(j,assert.fail,io),/занят/);
  j.ref=ref;j.action='cancel';j.version='old';io.x.Posted=true;
  await assert.rejects(exchange(j,assert.fail,io),/изменён/);
+ assert.equal(io.patches,0);
+});
+test('Ордер при нуле к отгрузке блокирует изменение, отмену и проведение',async()=>{
+ for(const action of ['edit','cancel','create']){
+  for(const state of ['locked','unknown']){
+   const j=job(),io=fake();
+   await io.create(j.doc);
+   if(action==='create')j.attempted=true;
+   else{
+    io.x.Posted=true;
+    Object.assign(j,{action,ref,version:io.x.DataVersion,prior:structuredClone(j.doc)});
+    if(action==='edit')j.doc.Товары[0].Количество=2;
+   }
+   io.warehouse=async key=>{assert.equal(key,ref);return state};
+   await assert.rejects(exchange(j,assert.fail,io),e=>e.warehouse===state);
+   assert.equal(io.patches,0);
+   assert.equal(io.posts,0);
+  }
+ }
+});
+test('Ордер появляется во время сверки остатков или между PATCH и проведением',async()=>{
+ for(const afterPatch of [false,true]){
+  const j=job(),io=fake();
+  await io.create(j.doc);
+  io.x.Posted=true;
+  Object.assign(j,{action:'edit',ref,version:io.x.DataVersion,prior:structuredClone(j.doc)});
+  j.doc.Товары[0].Количество=2;
+  const stock=io.stock;
+  let checked=false;
+  io.stock=async(...args)=>{checked=true;return stock(...args)};
+  io.warehouse=async()=> (afterPatch?io.patches:checked)?'locked':'clear';
+  await assert.rejects(exchange(j,assert.fail,io),/расходный ордер/);
+  assert.equal(io.patches,Number(afterPatch));
+  assert.equal(io.posts,0);
+ }
+});
+test('Сверка видит новый ордер без смены версии заказа и без записи в УТ',async()=>{
+ const j=job(),io=fake();
+ Object.assign(j,await exchange(j,p=>Object.assign(j,p),io),{action:'poll'});
+ for(const state of ['locked','unknown','clear']){
+  io.warehouse=async()=>state;
+  const result=await exchange(j,assert.fail,io);
+  assert.equal(result.warehouse,state);
+  assert.equal(result.version,j.version);
+ }
+ assert.equal(io.posts,1);
  assert.equal(io.patches,0);
 });
 test('Резерв отделён по заказу и складу',async()=>{
@@ -96,6 +143,27 @@ test('PostgreSQL · подтверждение, изменение, сверка
  const j=(await row()).job;
  const revision={items:[{...items[0],qty:2}],total:1024};
  const next=await draft(db,oid,map,config,query,revision);
+ // A pending cancellation or edit must not execute on retry after an order was released.
+ for(const action of ['cancel','edit']){
+  const original=(await row()).job;
+  if(action==='cancel')await tx(async c=>cancel(c,(await c.query('SELECT * FROM orders WHERE id=$1',[oid])).rows[0],uid));
+  else await tx(c=>confirm(c,{...original,prior:original.doc,doc:next.doc,revision,action},uid));
+  io.warehouse=async()=> 'locked';
+  await run();
+  const blocked=await row();
+  assert.equal(blocked.state,'error');
+  assert.equal(blocked.job.action,'poll');
+  assert.equal(blocked.job.warehouse,'locked');
+  assert.equal(blocked.job.revision,null);
+  assert.equal(io.patches,0);
+  assert.equal(io.posts,1);
+  io.warehouse=async()=> 'clear';
+  await enqueue(db,oid,uid,blocked.job);
+  await run();
+  assert.equal((await row()).state,'synced');
+  assert.equal(io.patches,0);
+  assert.equal(io.posts,1);
+ }
  await tx(c=>confirm(c,{...j,doc:next.doc,revision,action:'edit'},uid));
  await run();
  assert.equal(io.x.СуммаДокумента,1012);

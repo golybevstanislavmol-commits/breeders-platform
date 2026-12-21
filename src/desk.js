@@ -2,6 +2,7 @@ const { randomUUID } = require('node:crypto');
 const { html } = require('./html');
 const CO = require('./checkout');
 const D = require('./deskData');
+const warehouse = require('./onec/warehouse');
 const addresses = require('./services/clientAddresses');
 const editOrder = require('./deskEdit');
 const { form, clientForForm } = require('./deskForm');
@@ -133,11 +134,13 @@ function register({app,pool,admin,wrap,flash,page,inTx,normPhone,checkoutConfig,
     app.get(base+'/:id',route(async(req,res)=>{
       const o=await D.order(pool,req.user,req.params.id);
       const q = isLead(req.user) && o.owner_id!==req.user.id ? {...req.query,team:'1'} : req.query;
-      const [events,assign,runs,snapshot,data]=await Promise.all([
+      const [events,assign,runs,snapshot,data,warehouseState]=await Promise.all([
         D.history(pool,o.id),req.user.is_admin && o.assignable ? assignment(pool,o.subject,token(req)) : '',
         o.details?.delivery && !o.details.date && !o.exchange ? D.deliveryRuns(pool, o.total) : [],
-        D.orderAvailability(pool,o), D.list(pool,req.user,q)
+        D.orderAvailability(pool,o), D.list(pool,req.user,q),
+        warehouse.forDisplay(o.status,o.exchange,o.remote_ref,o.warehouse_state)
       ]);
+      o.warehouse_state=warehouseState;
       const row = rowIndex(req.query);
       const target = data.rows.find(r=>r.id===o.id) || data.rows[Math.min(row,data.rows.length-1)];
       const back = base+search(data)+(target?'#order-'+target.id:'');

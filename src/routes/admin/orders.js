@@ -20,7 +20,7 @@ module.exports = function register(app) {
   app.get('/admin/orders', admin, wrap(async (req, res) => {
     const status = typeof req.query.status === 'string' && Object.hasOwn(V.ORDER_STATUS, req.query.status) ? req.query.status : null;
     const list = (await pool.query(
-      `SELECT o.*, u.name, u.phone, u.city, ut.state AS exchange, ${locks.fields},
+      `SELECT o.*, u.name, u.phone, u.city, ut.state AS exchange, ut.job->>'warehouse' AS warehouse_state, ${locks.fields},
        (SELECT sum(puppies) FROM litters l WHERE l.order_id=o.id)::int AS litters
      FROM orders o JOIN users u ON u.id=o.user_id
      LEFT JOIN ut_orders ut ON ut.order_id=o.id

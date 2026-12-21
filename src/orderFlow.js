@@ -2,6 +2,7 @@ const { award, onOrderDelivered } = require('./points');
 const { totalFor } = require('./money');
 const utOrders = require('./onec/exchangeAdmin');
 const { Stop } = require('./onec/exchange');
+const warehouse = require('./onec/warehouse');
 
 // Одни и те же переходы для списка администратора и рабочего места.
 const transitions = {
@@ -14,6 +15,7 @@ const transitions = {
 const reviewPayment = o => o.points_used > 0 || !!o.details?.payment_review || ['online','invoice'].includes(o.details?.payment);
 
 function editBlock(o) {
+  if (o.exchange && o.status==='confirmed' && warehouse.reason(o.warehouse_state)) return warehouse.reason(o.warehouse_state);
   if (o.cancel_request_id) return 'Изменения доступны после решения администратора по запросу на отмену.';
   if (!['new','confirmed'].includes(o.status)) return 'Изменить заказ можно до отгрузки или отмены.';
   if (o.exchange) return 'Заказ связан с 1С. Согласуйте изменения с администратором, чтобы сохранить резерв.';
@@ -25,7 +27,8 @@ function editBlock(o) {
 function nextStatuses(order) {
   if (order.cancel_request_id) return [];
   if (order.exchange && (order.exchange !== 'synced' || !utOrders.enabled() || order.status === 'new')) return [];
-  return transitions[order.status] || [];
+  const next = transitions[order.status] || [];
+  return order.exchange && order.warehouse_state!=='clear' ? next.filter(s=>s!=='cancelled') : next;
 }
 
 // Вызывается внутри транзакции после SELECT заказа FOR UPDATE.

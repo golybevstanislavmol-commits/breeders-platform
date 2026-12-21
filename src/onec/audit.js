@@ -32,7 +32,8 @@ async function read(path, fields, filter, top = 500, order = '', skip = 0) {
   }
   const data = JSON.parse(Buffer.concat(bytes).toString().replace(/^\uFEFF/, ''));
   const rows = data.value ?? data.d?.results;
-  if (!Array.isArray(rows) || rows.length > top) throw Error('format');
+  if (!Array.isArray(rows) || rows.length > top || (!rows.length &&
+    (data['odata.nextLink'] || data['@odata.nextLink'] || data.d?.__next))) throw Error('format');
   return rows;
 }
 async function startup(db) {

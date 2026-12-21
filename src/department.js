@@ -12,11 +12,11 @@ function ownerFilter(user, q) {
 }
 
 // SQL-выражения задаёт вызывающий модуль. Проверку самого контакта (тип, исключения)
-// выполняет каждый запрос. Нераспределённый архив и клиенты администратора закрыты.
+// выполняет каждый запрос. Администратор может быть ответственным за покупателя. Нераспределённый архив остаётся закрытым.
 const currentStaff = `EXISTS(SELECT FROM users viewer WHERE viewer.id=$1 AND viewer.role IN ('manager','lead_manager')
   AND NOT viewer.is_admin AND NOT viewer.desk_guest)`;
 const eligible = (subject, manager) => `(
-  (${manager} IS NOT NULL AND ${manager} IN (SELECT id FROM users WHERE role IN ('manager','lead_manager') AND NOT is_admin AND NOT desk_guest))
+  (${manager} IS NOT NULL AND ${manager} IN (SELECT id FROM users WHERE (is_admin OR role IN ('manager','lead_manager')) AND NOT desk_guest))
   OR (${manager} IS NULL AND ${subject} IN (
     SELECT 'u'||d.user_id FROM orders d JOIN users du ON du.id=d.user_id
     WHERE du.desk_contact_id IS NULL AND du.role='breeder' AND NOT du.is_admin

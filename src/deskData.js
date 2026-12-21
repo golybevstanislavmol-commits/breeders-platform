@@ -37,9 +37,9 @@ async function clients(db, user, q, subject = null, claim = false) {
   // Only the order picker and the first sale can see an unassigned account.
   // A subject alone never grants access to a profile, addresses or order history.
   const first = isStaff(user) && (!subject || claim) ? `(
-    l.manager IS NULL AND l.result IS DISTINCT FROM 'stop' AND b.subject LIKE 'u%' AND NOT b.guest
-    AND EXISTS (SELECT FROM verified_phones v WHERE 'u'||v.uid=b.subject AND v.phone=b.phone
-      AND NOT EXISTS (SELECT FROM orders o WHERE o.user_id=v.uid))
+    l.manager IS NULL AND l.result IS DISTINCT FROM 'stop' AND b.uid IS NOT NULL AND NOT b.guest
+    AND NOT EXISTS (SELECT FROM orders o WHERE o.user_id=b.uid)
+    AND NOT EXISTS (SELECT FROM verified_phones v WHERE v.phone=b.phone AND v.uid<>b.uid)
     AND ${currentStaff}
     AND NOT EXISTS (SELECT FROM archive_contacts c LEFT JOIN latest owner ON owner.subject='c'||c.id
       WHERE c.phone=b.phone AND (${contactOK} IS NOT TRUE OR owner.result='stop'
@@ -47,10 +47,10 @@ async function clients(db, user, q, subject = null, claim = false) {
   )` : 'false';
   return (await db.query(`${latest}, buyers AS (
     SELECT 'u'||u.id subject,u.name,CASE WHEN u.desk_guest THEN '+'||u.phone ELSE u.phone END phone,
-      u.kennel,u.city,u.desk_guest guest
+      u.kennel,u.city,u.desk_guest guest,u.id AS uid
     FROM users u WHERE NOT u.is_admin AND u.role='breeder' AND u.desk_contact_id IS NULL
     UNION ALL
-    SELECT 'c'||c.id,coalesce(nullif(c.display_name,''),g.name,''),c.phone,c.kennel,g.city,true
+    SELECT 'c'||c.id,coalesce(nullif(c.display_name,''),g.name,''),c.phone,c.kennel,g.city,true,NULL
     FROM archive_contacts c LEFT JOIN users g ON g.desk_contact_id=c.id WHERE ${contactOK}
   )
   SELECT b.subject,b.name,b.phone,b.kennel,b.city,b.guest,b.stopped,b."teamOrder",b."firstOrder" FROM (

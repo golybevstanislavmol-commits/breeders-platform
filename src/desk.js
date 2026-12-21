@@ -128,7 +128,7 @@ function register({app,pool,admin,wrap,flash,page,inTx,normPhone,checkoutConfig,
     app.post(base+'/:id/edit',route(async(req,res)=>{
       if (!Object.values(req.body).every(v=>typeof v==='string' && !v.includes('\0'))) throw new D.DeskError('Проверьте поля заказа');
       const saved=await inTx(db=>editOrder.save(db,req));
-      flash(req,'ok',saved==='queued'?'Изменения в очереди. Заказ обновится после проверки резерва в 1С.':saved?'Изменения заказа сохранены':'В заказе нет изменений');
+      flash(req,'ok',saved==='queued'?'Изменения в очереди. Заказ обновится после сверки резерва и потребности в 1С.':saved?'Изменения заказа сохранены':'В заказе нет изменений');
       res.json({url:base+'/'+req.params.id+context(req)});
     },true));
     app.get(base+'/:id',route(async(req,res)=>{
@@ -138,7 +138,7 @@ function register({app,pool,admin,wrap,flash,page,inTx,normPhone,checkoutConfig,
         D.history(pool,o.id),req.user.is_admin && o.assignable ? assignment(pool,o.subject,token(req)) : '',
         o.details?.delivery && !o.details.date && !o.exchange ? D.deliveryRuns(pool, o.total) : [],
         D.orderAvailability(pool,o), D.list(pool,req.user,q),
-        warehouse.forDisplay(o.status,o.exchange,o.remote_ref,o.warehouse_state)
+        warehouse.forDisplay(o.status,o.retry_edit?'synced':o.exchange,o.remote_ref,o.warehouse_state)
       ]);
       o.warehouse_state=warehouseState;
       const row = rowIndex(req.query);

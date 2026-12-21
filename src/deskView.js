@@ -260,7 +260,8 @@ function detail(base,o,events,token,assign,snapshot,runs,data,row) {
   const fields=html`<input type="hidden" name="token" value="${token}"><input type="hidden" name="from" value="${o.status}">
     <input type="hidden" name="edit_revision" value="${o.edit_revision}">
     <input type="hidden" name="last_event" value="${events[0]?.id||0}">`;
-  const blocked=readOnly?null:flow.editBlock(o);
+  const retry=!readOnly&&o.retry_edit&&o.warehouse_state==='clear';
+  const blocked=readOnly||retry?null:flow.editBlock(o);
   const next=flow.nextStatuses(o).find(s=>s!=='cancelled');
   const request=events.find(e=>e.id===o.cancel_request_id);
   return html`<div class="${readOnly?'ds-col':'ds-grid'}">
@@ -270,7 +271,14 @@ function detail(base,o,events,token,assign,snapshot,runs,data,row) {
         <div class="ds-pair"><h1>Заказ № ${o.id}</h1>${state(o)}</div>
         <small>${channel(o)} · ${stamp(o.created_at)} МСК${admin?' · '+owner(o):''}</small>
         ${readOnly ? html`<small>Только просмотр · ${owner(o)}</small>` : lockPanel(base,o,token,data,row)}
-        ${!readOnly && !o.lock_id && (blocked ? html`<small>${blocked} ${['queued','working'].includes(o.exchange)&&html`<a href="${base}/${o.id}${search(data,row)}">Обновить статус</a>`}</small>` : html`<a class="ds-btn ds-soft" data-write href="${base}/${o.id}/edit${search(data,row)}">${o.my_draft?'Продолжить редактирование':'Изменить заказ'}</a>`)}
+        ${retry&&!o.lock_id&&html`<form method="post" action="${url}" class="ds-tip">
+          ${fields}<b>Предыдущая правка не записана в 1С</b>
+          <p>В заказе пока прежний состав. При повторе недостающее количество попадёт в 1С «К обеспечению».</p>
+          ${eventChanges(o.retry_edit,o.stopped)}
+          <p>Товары после правки · ${rub(o.retry_edit.total)}</p>
+          <button class="ds-btn" data-write name="status" value="retry_edit">Повторить отправку правки в 1С</button>
+        </form>`}
+        ${!readOnly && !o.lock_id && !retry && (blocked ? html`<small>${blocked} ${['queued','working'].includes(o.exchange)&&html`<a href="${base}/${o.id}${search(data,row)}">Обновить статус</a>`}</small>` : html`<a class="ds-btn ds-soft" data-write href="${base}/${o.id}/edit${search(data,row)}">${o.my_draft?'Продолжить редактирование':'Изменить заказ'}</a>`)}
         ${!admin && !readOnly && html`<div class="ds-pair ds-tip"><b>${o.owner_id?'Ответственный · '+o.owner:'Без ответственного'}</b>
           ${data.lead && !o.lock_id && !o.stopped && html`<a data-write href="${profile}${profile.includes('?')?'&':'?'}assign=1#responsible">${o.owner_id?'Передать клиента':'Назначить ответственного'} →</a>`}</div>`}
         <div class="ds-pair"><h2>${readOnly ? o.name : html`<a href="${profile}">${o.name} →</a>`}</h2>
@@ -302,10 +310,12 @@ function detail(base,o,events,token,assign,snapshot,runs,data,row) {
         ${!readOnly && !o.lock_id && intake.canRetry(o) && html`<form method="post" action="${url}">
           ${fields}<button class="ds-btn ds-soft" name="status" value="retry_onec">Повторить отправку в 1С</button>
         </form>`}
-        ${o.exchange && html`<div class="ds-tip">1С · ${o.remote_number} ${exchange[o.exchange]}
+        ${o.exchange && html`<div class="ds-tip">1С · ${o.remote_number} ${retry?'Ожидает повтора правки':exchange[o.exchange]}
+          ${o.exchange==='synced'&&o.pending_supply?.length>0&&html`<p><b>К обеспечению</b></p>
+            ${o.pending_supply.map(p=>html`<p>${p.name} · нужно обеспечить ${p.need} ед. · в резерве ${p.reserved} ед.</p>`)}`}
           ${o.remote_status && html`<small>Статус в 1С при последней сверке · ${remoteStatus[o.remote_status]||o.remote_status}</small>`}
           ${!admin && o.archive_id && html`<a href="${base}/archive/${o.archive_id}">Открыть документ 1С →</a>`}
-          ${o.exchange==='error' && !admin && html`<p class="ds-warn">${o.exchange_error} Проверьте обмен с администратором.</p>`}</div>`}
+          ${o.exchange==='error' && !admin && !retry && html`<p class="ds-warn">${o.exchange_error} Проверьте обмен с администратором.</p>`}</div>`}
         ${admin && html`<a href="/admin/onec/orders/${o.id}">Обмен с 1С →</a>`}
         ${!readOnly && !o.lock_id && deliveryEditor(o,runs,fields,url)}
         <nav class="ds-tabs" aria-label="Данные заказа">

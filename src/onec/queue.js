@@ -91,6 +91,25 @@ async function deskRevision(db,o,actor,revision){
  await reviewRevision(db,o,row.job,revision);
  await enqueue(db,o.id,actor,{...row.job,action:'prepareEdit',revision,editActor:actor});
 }
+// Ранее очередь отклоняла дефицит до PATCH. Повтор только вручную,
+// для исходного автора, главного менеджера или администратора.
+async function refusedEdit(db,o,user){
+ if(o.exchange!=='error'||o.exchange_error!=='Недостаточно свободного товара или уже началась отгрузка'||
+  !intake.enabled()||!intake.retail()||!o.onec_auto||o.cancel_request_id||!['new','confirmed'].includes(o.status))return;
+ const {rows:[row]}=await db.query("SELECT job FROM ut_orders WHERE order_id=$1 AND state='error' AND error=$2",[o.id,o.exchange_error]);
+ const j=row?.job;
+ if(!j?.map?.retail||j.action!=='edit'||!j.editActor||j.editAttempted||!j.prior||!j.revision?.details||
+   !j.ref||!j.version||j.ref!==o.remote_ref||j.version!==o.remote_version||!j.posted||j.remote!=='КОбеспечению'||
+   j.warehouse!=='clear'||j.hash!==fingerprint(o)||
+   !(user.is_admin||require('../department').isLead(user)||user.id===j.editActor))return;
+ return j;
+}
+async function retryEdit(db,o,user){
+ const job=await refusedEdit(db,o,user);
+ check(job,'Повторная отправка недоступна. Обновите заказ.');
+ await reviewRevision(db,o,job,job.revision);
+ await enqueue(db,o.id,user.id,{...job,doc:job.prior,names:job.priorNames,prior:null,priorNames:null,action:'prepareEdit'});
+}
 async function plan(pool,id,body){
  const o=(await pool.query('SELECT * FROM orders WHERE id=$1',[id])).rows[0];
  check(o?.status==='confirmed','Сначала подтвердите заказ');
@@ -103,7 +122,7 @@ async function plan(pool,id,body){
   checkWarehouse(await warehouse.inspect(row.job.ref),row.job.ref);
   const items=o.items.map((t,i)=>({...t,qty:Number(body['qty'+i])}));
   if(body.add){
-   const p=(await pool.query('SELECT * FROM products WHERE active AND price>0 AND in_stock AND id=$1',[Number(body.add)])).rows[0];
+   const p=(await pool.query('SELECT * FROM products WHERE active AND price>0 AND (in_stock OR $2) AND id=$1',[Number(body.add),!!map.retail])).rows[0];
    check(p&&!items.some(t=>t.product_id===p.id),'Проверьте код товара или измените количество существующей строки');
    items.push({product_id:p.id,qty:Number(body.count),price:p.price,name:p.brand+' — '+p.name+(p.pack?' ('+p.pack+')':'')});
   }
@@ -223,4 +242,4 @@ async function tick(pool,inTx,io){
   client.release();
  }
 }
-module.exports={deskRevision,previous,automatic,tick,plan,confirm,cancel,locked,enqueue};
+module.exports={refusedEdit,retryEdit,deskRevision,previous,automatic,tick,plan,confirm,cancel,locked,enqueue};

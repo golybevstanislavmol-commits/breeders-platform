@@ -13,6 +13,7 @@ function panel(o,row,suggestion,client){
  const j=row?.job,m=j?.map||suggestion||{};
  const blocked=warehouse.reason(j?.warehouse);
  const path=base+'/'+o.id;
+ const balances=j?.balances&&j.doc?require('./orderSupply').summary(j.prior||j.doc,j.balances,j.priorNames||j.names):[];
  return html`<section class="panel"><h2>Заказ №${o.id} · ${rub(o.total-o.points_used)}</h2>
  <p>${require('../pickup').describe(o.details)||o.address} · ${o.details?.payment}</p>
  ${client?html`<p>Клиент 1С · ${phases[client.phase]}</p>
@@ -23,7 +24,7 @@ function panel(o,row,suggestion,client){
  <a href="/admin/onec/simulator?id=${o.id}">Сверить клиента и товары</a>
  ${row?html`<p><b>${states[row.state]}</b> · ${dateTime(row.updated_at)}</p>
  <p>${displayLabels(j.labels)}</p><p>1С · ${j.number||j.doc?.НомерПоДаннымКлиента} · ${j.remote||'Ожидаем ответ'} ${j.posted?' · проведён':''}</p>
- ${j.balances?.map((b,i)=>html`<p>${j.names[i]} · резерв ${b.reserved} · к отгрузке ${b.shipping} · свободно ${b.free}</p>`)}
+ ${balances.map(b=>html`<p>${b.name} · резерв ${b.reserved} · к обеспечению ${b.need||0} · к отгрузке ${b.shipping} · свободно ${b.free}</p>`)}
  ${blocked&&html`<p class="minus" role="alert">${blocked}</p>`}
  ${row.error&&row.error!==blocked&&html`<p class="minus">${row.error}</p>`}`:''}
  ${!enabled()?html`<p>Запись отключена. Для запуска нужен ONEC_ORDER_EXCHANGE=1 на сервере.</p>`:''}

@@ -121,3 +121,49 @@ test('Рабочий логин без номера телефона', async t =
     assert.match((await c('/login')).text,/Слишком много попыток/);
   });
 });
+
+test('1С · привязки сотрудников, неоднозначность и снятие связи администратором',async t=>{
+ const {db,base,password,adminPhone,close}=await startLocal();
+ t.after(close);
+ const links=require('../src/onec/managerLinks');
+ const {randomUUID}=require('node:crypto');
+ const make=async (name,login)=>(await db.query(`INSERT INTO users(name,staff_login,role,password_hash,referral_code)
+   SELECT $1,$2,'manager',password_hash,$2 FROM users WHERE is_admin RETURNING id`,[name,login])).rows[0].id;
+ const uid=await make('Первая Мария Петровна','vera.m');
+ const second=await make('Иван Второй','roman.m');
+ const unknown=await make('Иван Третий','other.m');
+ const person=Description=>({Description,Ref_Key:randomUUID(),Недействителен:false,DeletionMark:false});
+ const a=person('Мария Первая'),b=person('Иван Второй');
+ const read=async(k,f,where,top,order,skip)=>skip?[]:[a,b,person('Второй Иван'),person('Иван Третий'),{...person(a.Description),Недействителен:true}];
+ assert.equal((await links.setup(db,read)).linked,1);
+ assert.equal((await links.setup(db,read)).linked,1);
+ const get=async id=>(await db.query('SELECT * FROM ut_managers WHERE uid=$1',[id])).rows[0];
+ assert.equal((await get(uid)).manager_ref,a.Ref_Key);
+ assert.equal(await get(second),undefined);
+ assert.equal(await get(unknown),undefined);
+ assert.deepEqual(await links.resolve(db,{created_by:uid,manager:second},async()=>[a]),{Менеджер_Key:a.Ref_Key});
+ assert.deepEqual(await links.resolve(db,{manager:uid},async()=>[a]),{Менеджер_Key:a.Ref_Key});
+ assert.deepEqual(await links.resolve(db,{}),{});
+ assert.equal(await links.resolve(db,{created_by:second,manager:uid},async()=>[a]),null);
+ assert.equal(await links.resolve(db,{created_by:uid},async()=>[b]),null);
+ const path='/admin/users/'+uid;
+ const session=async phone=>{
+  const login=await fetch(base+'/login',{method:'POST',redirect:'manual',headers:{origin:base},body:new URLSearchParams({phone,password})});
+  const cookie=login.headers.get('set-cookie').split(';')[0];
+  return data=>fetch(base+path+(data?'/onec-manager':''),{headers:{cookie,origin:base},redirect:'manual',
+   method:data?'POST':'GET',body:data&&new URLSearchParams(data)});
+ };
+ const admin=await session(adminPhone);
+ const content=await (await admin()).text();
+ assert.match(content,/Менеджер в 1С/);
+ assert.ok(content.includes(a.Ref_Key));
+ const token=content.match(/name="token" value="([^"]+)"/)[1];
+ const change={token,epoch:'0',revision:'1',ref:''};
+ assert.equal((await (await session('vera.m'))(change)).status,403);
+ assert.equal((await admin({...change,token:''})).status,403);
+ assert.equal((await admin({...change,ref:'wrong'})).status,400);
+ assert.equal((await admin(change)).status,303);
+ assert.equal((await admin(change)).status,409);
+ assert.equal((await links.setup(db,read)).linked,0);
+ assert.equal((await get(uid)).manager_ref,null);
+});

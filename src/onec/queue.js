@@ -72,6 +72,11 @@ async function plan(pool,id,body){
  const doc=prepared.doc;
  if(row){
   const old=row.job.doc;
+  // Правка состава не меняет реквизиты ранее созданного документа.
+  if(map.retail)for(const key of ['Менеджер_Key','БанковскийСчет_Key','БанковскийСчетКонтрагента_Key','АдресДоставки','ФормаОплаты']){
+   if(Object.hasOwn(old,key))doc[key]=old[key];
+   else delete doc[key];
+  }
   check(row.job.hash===fingerprint(o)&&old.Соглашение_Key===doc.Соглашение_Key&&old.Организация_Key===doc.Организация_Key&&old.Валюта_Key===doc.Валюта_Key,'Изменились условия заказа');
   let next=Math.max(...old.Товары.map(t=>Number(t.КлючСвязи)));
   for(const t of doc.Товары){

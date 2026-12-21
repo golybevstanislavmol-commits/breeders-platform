@@ -45,10 +45,12 @@ async function rolePanel(db, req, u, token) {
       <label class="check"><input type="checkbox" name="confirm" value="yes" required> Подтверждаю смену прав для ${u.staff_login || u.phone}</label>
       <button class="btn">Сохранить роль</button>
     </form>
-  </details>`;
+  </details>
+  ${await require('./onec/managerLinks').panel(db,req,u,token)}`;
 }
 
 function registerRoles({ app, admin, wrap, flash, inTx }) {
+  require('./onec/managerLinks').register({app,admin,wrap,flash,inTx});
   app.post('/admin/users/:id/staff', admin, wrap(async (req, res) => {
     const b = req.body;
     if (!b.token || b.token !== req.session.staffToken) return res.sendStatus(403);
@@ -71,6 +73,8 @@ function registerRoles({ app, admin, wrap, flash, inTx }) {
         WHERE id=$2 AND NOT is_admin AND NOT desk_guest AND ($1<>'staff_disabled' OR staff_login IS NOT NULL)
         AND role=$3 AND ($4::bigint IS NULL OR access_epoch=$4)`, [b.role,id,from,b.epoch ?? null]);
       if (!changed.rowCount) return false;
+      if (['breeder','staff_disabled'].includes(b.role)) await db.query(`UPDATE ut_managers
+        SET manager_ref=NULL,label=NULL,revision=revision+1,changed_by=$2,updated_at=now() WHERE uid=$1`,[id,req.user.id]);
       if (['breeder','staff_disabled'].includes(b.role)) await db.query(latest + ` INSERT INTO analytics_actions(subject,manager,result,note,due,actor,owner_change)
         SELECT subject,$2,state,CASE WHEN state='owner' THEN '' ELSE note END,due,$2,true
         FROM latest WHERE manager=$1`, [id,req.user.id]);

@@ -78,7 +78,7 @@ function register({app,pool,admin,wrap,flash,inTx,render}){
   await render(req,res,html`<section class="panel"><h2>Проверка заказа №${id}</h2>
   <p>Партнёр, плательщик и склад · ${displayLabels(p.labels)}</p><p>${p.doc.Комментарий}</p>
   ${p.doc.Товары.map((t,i)=>html`<p>${p.names[i]} · ${t.КоличествоУпаковок} уп. × ${rub(t.Цена)} = ${rub(t.Сумма)} · НДС ${rub(t.СуммаНДС)}</p>`)}
-  <b>Итого ${rub(p.doc.СуммаДокумента)}</b><p>Самовывоз · ${p.doc.ФормаОплаты} оплата при получении. Проведение резервирует товары.</p>
+  <b>Итого ${rub(p.doc.СуммаДокумента)}</b><p>${p.doc.ТребуетсяДоставка?'Доставка':'Самовывоз'} · ${p.doc.ФормаОплаты||'Оплата при получении по комментарию'}. Проведение резервирует товары.</p>
   ${enabled()?html`<form action="${base}/${id}/confirm" method="post"><input type="hidden" name="token" value="${p.token}">
   <button class="btn">${p.action==='edit'?'Изменить и перепровести':'Создать и провести в 1С'}</button></form>`:'Запись отключена'}
   <a href="${base}/${id}">Вернуться</a></section>`);
@@ -117,6 +117,8 @@ function start(pool,inTx){
  if(intake.enabled()&&intake.retail()){
   const account=require('./retailAccount');
   account.refresh();
+  require('./managerLinks').setup(pool).then(stats=>console.log('ut-manager links',JSON.stringify(stats)))
+   .catch(()=>console.error('ut-manager setup unavailable'));
   setInterval(()=>{if(!account.configured())account.refresh()},60000).unref();
  }
  console.log('ut-orders worker',JSON.stringify({automatic:intake.enabled(),retail:intake.retail(),warehouses:require('../cities').stores.filter(point=>intake.warehouseFor(point)).length}));

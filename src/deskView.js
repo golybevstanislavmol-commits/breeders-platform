@@ -216,7 +216,7 @@ function cancellation(o,admin,request,fields,url) {
         html`<small>Отмену нельзя отозвать.${o.points_used?' После отмены клиенту вернутся клубные баллы.':''}</small>
           ${review && html`<label class="ds-check"><input type="checkbox" name="reviewed" value="yes" required>
             Оплата проверена. Подтверждаю отмену. Возврат денег оформляется отдельно.</label>`}`}
-      <button class="ds-btn" name="status" value="${ask?'request_cancel':'cancelled'}">${ask?'Передать администратору':'Отменить заказ № '+o.id}</button>
+      ${(!o.exchange||o.warehouse_state==='clear') && html`<button class="ds-btn" name="status" value="${ask?'request_cancel':'cancelled'}">${ask?'Передать администратору':'Отменить заказ № '+o.id}</button>`}
       ${o.cancel_request_id && html`<button class="ds-btn ds-soft" name="status" value="reject_cancel" formnovalidate>Отклонить запрос</button>`}
     </form>
   </details>`;

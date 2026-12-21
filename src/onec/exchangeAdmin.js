@@ -2,13 +2,15 @@ const warehouseLabel = require("../warehouseLabel");
 const displayLabels = labels => labels?.map((v,i)=>i===2?warehouseLabel(v):v).join(" · ");
 const {html,rub,dateTime}=require('../html');
 const {previous,automatic,tick,plan,confirm,cancel,locked,enqueue}=require('./queue');
-const {Stop,check}=require('./exchange');
+const {Stop,check,checkWarehouse}=require('./exchange');
+const warehouse=require('./warehouse');
 const base='/admin/onec/orders';
 const states={queued:'В очереди',working:'Идёт обмен',synced:'Сверено',done:'Завершено',error:'Требуется проверка'};
 const enabled=()=>process.env.ONEC_ORDER_EXCHANGE==='1';
 const phases={new:'Карточки ещё не созданы',partner_pending:'Проверьте результат создания партнёра в 1С',partner:'Партнёр создан',party_pending:'Проверьте результат создания контрагента в 1С',verify:'Контрагент создан, нужна сверка связи',ready:'Связь партнёра и контрагента подтверждена'};
 function panel(o,row,suggestion,client){
  const j=row?.job,m=j?.map||suggestion||{};
+ const blocked=warehouse.reason(j?.warehouse);
  const path=base+'/'+o.id;
  return html`<section class="panel"><h2>Заказ №${o.id} · ${rub(o.total-o.points_used)}</h2>
  <p>${require('../pickup').describe(o.details)||o.address} · ${o.details?.payment}</p>
@@ -19,13 +21,14 @@ function panel(o,row,suggestion,client){
  ${row?html`<p><b>${states[row.state]}</b> · ${dateTime(row.updated_at)}</p>
  <p>${displayLabels(j.labels)}</p><p>1С · ${j.number||j.doc?.НомерПоДаннымКлиента} · ${j.remote||'Ожидаем ответ'} ${j.posted?' · проведён':''}</p>
  ${j.balances?.map((b,i)=>html`<p>${j.names[i]} · резерв ${b.reserved} · к отгрузке ${b.shipping} · свободно ${b.free}</p>`)}
- <p class="minus">${row.error}</p>`:''}
+ ${blocked&&html`<p class="minus" role="alert">${blocked}</p>`}
+ ${row.error&&row.error!==blocked&&html`<p class="minus">${row.error}</p>`}`:''}
  ${!enabled()?html`<p>Запись отключена. Для запуска нужен ONEC_ORDER_EXCHANGE=1 на сервере.</p>`:''}
  ${enabled()&&row?.state==='error'&&!j.ref&&!j.attempted?html`<form method="post" action="${path}/discard">
  <button class="btn small ghost">Снять с очереди до отправки</button></form>`:''}
  ${enabled()&&['error','synced'].includes(row?.state)?html`<form method="post" action="${path}/retry">
- <button class="btn small ghost">${row.state==='error'?'Повторить с проверкой номера':'Обновить из 1С'}</button></form>`:''}
- ${o.status==='confirmed'&&(!row||row.state==='synced'&&j.remote==='КОбеспечению')?html`
+ <button class="btn small ghost">${j.action==='poll'?'Обновить из 1С':'Повторить с проверкой номера'}</button></form>`:''}
+ ${o.status==='confirmed'&&!blocked&&(!row||enabled()&&row.state==='synced'&&j.remote==='КОбеспечению')?html`
  <form method="post" action="${path}/plan">
  ${row?html`<h3>Изменить состав</h3><p>Ноль убирает позицию. Изменения появятся на сайте после перепроведения.</p>
  ${o.items.map((t,i)=>html`<label>${t.name} · ${rub(t.price)}<input type="number" min="0" max="999" required name="qty${i}" value="${t.qty}"></label>`)}
@@ -60,6 +63,7 @@ function register({app,pool,admin,wrap,flash,inTx,render}){
   const o=(await pool.query('SELECT * FROM orders WHERE id=$1',[id])).rows[0];
   if(!o)return res.sendStatus(404);
   const row=(await pool.query('SELECT * FROM ut_orders WHERE order_id=$1',[id])).rows[0];
+  if(row)row.job.warehouse=await warehouse.forDisplay(o.status,row.state,row.job.ref,row.job.warehouse);
   const client=(await pool.query('SELECT phase,partner,party FROM ut_clients WHERE uid=$1',[o.user_id])).rows[0];
   await render(req,res,panel(o,row,row?null:await previous(pool,o),client));
  }));
@@ -77,6 +81,10 @@ function register({app,pool,admin,wrap,flash,inTx,render}){
  app.post(base+'/:id/confirm',admin,route(async(req,res,id)=>{
   const p=req.session.utPlan;
   check(enabled()&&p&&p.actor===req.user.id&&p.id===id&&p.token===req.body.token,'Проверьте заказ повторно');
+  if(p.action==='edit'){
+   delete req.session.utPlan;
+   checkWarehouse(await warehouse.inspect(p.ref),p.ref);
+  }
   await inTx(db=>confirm(db,p,req.user.id));
   delete req.session.utPlan;
   res.redirect(base+'/'+id);

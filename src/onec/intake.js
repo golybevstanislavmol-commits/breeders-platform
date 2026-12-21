@@ -14,6 +14,19 @@ function retailMap(d,env=process.env){
   const {partner,party}=require('./retailAccount').configured(env)||{};
   return warehouse&&guid(partner)&&guid(party)?{warehouse,partner,party,retail:true}:null;
 }
+const {normPhone}=require('../input');
+function contacts(d){
+  return d.for_other?[d.buyer?.phone,d.phone]:[d.phone];
+}
+const filledNumber=n=>typeof n==='string' && n.trim().length>0;
+const mobile=n=>/^\+79\d{9}$/.test(normPhone(n)||'');
+function phoneWarning(o){
+  return o.created_by && contacts(o.details||{}).some(n=>filledNumber(n)&&!mobile(n));
+}
+function canRetry(o){
+  return enabled()&&retail()&&o.onec_auto&&o.created_by&&o.onec_review&&!o.exchange&&
+    !o.cancel_request_id&&['new','confirmed'].includes(o.status);
+}
 async function review(db,o,env=process.env){
   const d=o.details||{},buyer=d.for_other?d.buyer:d;
   if(!['card','cash','online'].includes(d.payment)||d.payment_review)return 'Проверьте способ оплаты и плательщика.';
@@ -22,12 +35,12 @@ async function review(db,o,env=process.env){
     if(d.delivery_price!==0)return 'Проверьте стоимость доставки и позицию услуги в 1С.';
   }else if(d.method!=='pickup'||!warehouseFor(d.point,env))return 'Пункт выдачи не связан со складом 1С.';
   if(!retailMap(d,env))return 'Проверьте настройки розничного покупателя и склада.';
-  if(!buyer?.phone||!buyer.name||!d.name||!d.phone)return 'Не заполнены данные покупателя или получателя.';
-  const digits=n=>require('../input').normPhone(n)?.slice(1)||'';
-  if(![buyer.phone,d.phone].every(n=>/^79\d{9}$/.test(digits(n))))return 'Проверьте номер телефона.';
-  // created_by устанавливается сервером при заказе из рабочего места.
+  if(!buyer?.name||!d.name||!contacts(d).every(filledNumber))return 'Не заполнены данные покупателя или получателя.';
+  // В рознице у сотрудника телефон идёт в комментарий. Для сайта сохраняем проверку номера и СМС.
   if(!o.created_by){
-    const {rowCount}=await db.query('SELECT FROM verified_phones WHERE uid=$1 AND phone IN ($2,$3)',[o.user_id,'+'+digits(buyer.phone),digits(buyer.phone)]);
+    if(!contacts(d).every(mobile))return 'Проверьте номер телефона.';
+    const phone=normPhone(buyer.phone);
+    const {rowCount}=await db.query('SELECT FROM verified_phones WHERE uid=$1 AND phone IN ($2,$3)',[o.user_id,phone,phone.slice(1)]);
     if(!rowCount)return 'Телефон покупателя не подтверждён.';
   }
   if(d.method==='courier'&&!(await require('./retailDelivery').references(db,d,retailMap(d,env).warehouse)).length)
@@ -43,4 +56,4 @@ async function record(db,o){
   const {rows:[order]}=await db.query('UPDATE orders SET onec_auto=true WHERE id=$1 RETURNING *',[o.id]);
   if(retail())await require('./queue').automatic(db,order,order.created_by||order.user_id);
 }
-module.exports={enabled,warehouseFor,review,record,retail,retailMap};
+module.exports={canRetry,phoneWarning,enabled,warehouseFor,review,record,retail,retailMap};

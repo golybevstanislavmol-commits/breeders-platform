@@ -95,7 +95,8 @@ const phoneDigits = (s) => String(s || '').replace(/\D/g, '');
 
 // Разбор формы оформления. saved — адресная книга участника (строки user_addresses).
 // addrOp — что сделать с книгой: use (адрес как есть), update (адрес исправили), insert (новый адрес).
-function parseCheckout(body, cfg, user, saved) {
+function parseCheckout(body, cfg, user, saved, {staffOrder=false} = {}) {
+  const missingPhone = value => staffOrder ? !value.trim() : phoneDigits(value).length < 10;
   const str = (v, max) => String(v == null ? '' : v).trim().slice(0, max);
   const errors = [];
   const methods = [cfg.courier && 'courier', cfg.pickup && 'pickup'].filter(Boolean);
@@ -151,13 +152,13 @@ function parseCheckout(body, cfg, user, saved) {
   // Заказ не себе: контакты получателя отдельно, подтверждение — с заказчиком.
   const me = { name: body.name == null ? (user.name || '') : str(body.name, 120), phone: body.phone == null ? (user.phone || '') : str(body.phone, 30) };
   if (!me.name) errors.push('Укажите ваше имя');
-  if (phoneDigits(me.phone).length < 10) errors.push('Укажите ваш телефон');
+  if (missingPhone(me.phone)) errors.push('Укажите ваш телефон');
   if (body.who === 'other') {
     d.for_other = true;
     d.name = str(body.r_name, 120); d.phone = str(body.r_phone, 30);
     d.buyer = me;
     if (!d.name) errors.push('Укажите имя получателя');
-    if (phoneDigits(d.phone).length < 10) errors.push('Укажите телефон получателя');
+    if (missingPhone(d.phone)) errors.push('Укажите телефон получателя');
   } else { d.name = me.name; d.phone = me.phone; }
   d.payment = cfg.payments.includes(body.payment) ? body.payment : cfg.payments[0];
   if (body.payment !== d.payment) errors.push('Выберите доступный способ оплаты');

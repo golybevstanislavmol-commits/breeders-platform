@@ -322,7 +322,7 @@ test('Розница · сразу проводим новый заказ сот
   Catalog_Номенклатура:[{ТипНоменклатуры:'Товар',ИспользованиеХарактеристик:'НеИспользовать',Ref_Key:item,СтавкаНДС_Key:vat}],
   Catalog_Партнеры:[{Description:'Розничный покупатель'}],
   Catalog_Контрагенты:[{Description:'Розничный покупатель',Партнер_Key:partner}],Catalog_Склады:[{}],
-  Catalog_СоглашенияСКлиентами:[{Ref_Key:agreement,Статус:'Действует',ЦенаВключаетНДС:true,Валюта_Key:currency,Организация_Key:org}]
+  Catalog_СоглашенияСКлиентами:[{Ref_Key:agreement,Партнер_Key:partner,Контрагент_Key:party,Статус:'Действует',ЦенаВключаетНДС:true,Валюта_Key:currency,Организация_Key:org}]
  })[name];
  const run=()=>tick(pool,fn=>fn(db),io);
  const job=async()=>(await db.query('SELECT * FROM ut_orders')).rows;
@@ -331,6 +331,8 @@ test('Розница · сразу проводим новый заказ сот
  const [row]=await job();
  assert.equal(row.state,'synced',row.error);
  assert.equal(row.job.balances[0].reserved,2);
+ assert.equal(io.x.Соглашение_Key,agreement);
+ assert.equal(io.x.ЭтапыГрафикаОплаты[0].ВариантОплаты,'КредитПослеОтгрузки');
  assert.equal(io.x.Партнер_Key,partner);assert.equal(io.x.Контрагент_Key,party);
  assert.equal(io.posts,1);assert.equal(io.creates,1);
  assert.equal((await db.query('SELECT FROM ut_clients')).rowCount,0);
@@ -343,12 +345,28 @@ test('Розница · сразу проводим новый заказ сот
  await run();assert.equal(io.posts,1);
  await db.query('INSERT INTO verified_phones(uid,phone) VALUES($1,$2)',[uid,d.buyer.phone]);
  const courier={...d,method:'courier',date:'2035-01-14',address:'ул. Пример, д. 1',delivery_price:0,delivery:{warehouse:'Москва',route:'Тест',matched:true}};
+ assert.match(await intake.review(db,{...site,details:courier}),/точки доставки/);
+ const previous=id(),zone=id(),point=id();
+ await db.query("INSERT INTO archive_orders(ref,num,ordered,posted,status,total,currency,phones,data) VALUES($1,'OLD',now(),true,'',10,'RUB',$2,$3)",
+  [previous,[courier.phone],{address:courier.address,store:wh}]);
  assert.equal(await intake.review(db,{...site,details:courier}),null);
+ const historical={Ref_Key:previous,Склад_Key:wh,ТочкаДоставки_Key:point,ЗонаДоставки_Key:zone,
+  АдресДоставки:courier.address,Комментарий:courier.phone,СпособДоставки25:'НашимиСилами',
+  СпособУказанияДоставки:'НаВесьДокумент',ВидПланированияДоставки:'ТекущимДокументом',
+  СкладыСведенияДоставки:[{Склад_Key:wh,ТочкаСклада_Key:id(),ЗонаСклада_Key:id()}]};
+ const pointRow={Ref_Key:point,Адрес:courier.address,ЗонаДоставки_Key:zone,Owner:partner,Owner_Type:'StandardODATA.Catalog_Партнеры',АдресЗначение:'{}',АдресЗначенияПолей:'{}'};
+ const baseRead=io.read;
+ io.read=async(k,f)=>k==='Catalog_ТочкиДоставки'?[pointRow]:k==='Document_ЗаказКлиента'&&f.includes('ТочкаДоставки_Key')?[historical]:baseRead(k,f);
  assert.match(await intake.review(db,{...site,details:{...courier,delivery_price:10}}),/стоимость/);
  await db.query('UPDATE orders SET details=$2 WHERE id=$1',[site.id,courier]);
  const plan=await draft(db,site.id,intake.retailMap(courier),env,io.read);
  assert.equal(plan.doc.ДатаОтгрузки,'2035-01-14T00:00:00');
  assert.ok(plan.doc.Комментарий.includes(courier.address));
+ assert.equal(plan.doc.ТребуетсяДоставка,true);
+ assert.equal(plan.doc.ТочкаДоставки_Key,point);
+ assert.equal(plan.doc.АдресДоставки,courier.address);
+ pointRow.Owner=id();
+ await assert.rejects(draft(db,site.id,intake.retailMap(courier),env,io.read),/зону/);
  await assert.rejects(draft(db,site.id,{...intake.retailMap(courier),party:id()},env,io.read),/настройки/);
 });
 
@@ -356,7 +374,8 @@ test('Общая карточка · проверяем связанную па�
  const {verify}=require('../src/onec/retailAccount');
  const rows={Catalog_Партнеры:[{Ref_Key:partner,Description:'Розничный покупатель'}],
   Catalog_Контрагенты:[{Ref_Key:party,Партнер_Key:partner,Description:'Розничный клиент'}],
-  Document_ЗаказКлиента:[{Комментарий:'Москва, ул. Пример, +79000000055'}]};
+  Catalog_СоглашенияСКлиентами:[{Ref_Key:agreement,Статус:'Действует',ЦенаВключаетНДС:true,Партнер_Key:partner,Контрагент_Key:party}],
+  Document_ЗаказКлиента:[{Соглашение_Key:agreement,Комментарий:'Москва, ул. Пример, +79000000055'}]};
  const read=async k=>rows[k];
  const x=await verify(read,{});
  assert.equal(x.partner,partner);assert.equal(x.stats.phoneInNote,1);

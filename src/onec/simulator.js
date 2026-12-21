@@ -12,13 +12,17 @@ const number=id=>'KM-'+String(id).padStart(6,'0');
 const date=v=>new Date(v).toLocaleString('ru-RU',{timeZone:'Europe/Moscow'});
 const skuOf=s=>String(s||'').trim();
 const wouldBeId=v=>filled(v)?v:null;
-async function lookup(products,external,query){
+async function lookup(products,external,query,retail){
  const out={items:new Map(),packs:new Map(),duplicate:null,template:null,limited:false};
  if(!query)return out;
  const attempt=async fn=>{try{await fn()}catch{out.limited=true}};
  await Promise.all([
   attempt(async()=>{out.duplicate=(await query('Document_ЗаказКлиента',['Ref_Key'],"НомерПоДаннымКлиента eq '"+external+"'",1)).length>0}),
   attempt(async()=>{
+   if(retail){
+    out.template=await require('./retailAccount').agreement(query,retail.partner,retail.party);
+    return;
+   }
    const a=await query('Catalog_СоглашенияСКлиентами',['Ref_Key','Статус','Типовое','Организация_Key','Валюта_Key','ВидЦен_Key','ЦенаВключаетНДС','ЭтапыГрафикаОплаты','Партнер_Key','Контрагент_Key','ДатаНачалаДействия','ДатаОкончанияДействия'],"DeletionMark eq false and Типовое eq true",20);
    const today=new Date(Date.now()+10800000).toISOString().slice(0,10);
    const usable=a.filter(r=>r.Статус==='Действует'&&!filled(r.Партнер_Key)&&!filled(r.Контрагент_Key)&&
@@ -57,7 +61,8 @@ async function load(db,id,query=process.env.ONEC_ODATA_URL?read:null,revision=nu
    p.onec_ref,p.onec_pack,p.onec_variant,p.onec_units,p.onec_issue
    FROM products p WHERE p.id=ANY($1::int[])`,[o.items.map(i=>i.product_id).filter(Number.isInteger)]);
  const byId=new Map(products.map(p=>[p.id,p]));
- const live=await lookup(products,number(o.id),query);
+ const account=o.onec_auto&&require('./intake').retail()?require('./retailAccount').configured()||{}:null;
+ const live=await lookup(products,number(o.id),query,account);
  return build(o,byId,live);
 }
 function build(o,products,live){
@@ -79,7 +84,7 @@ function build(o,products,live){
  if(!d.method||!d.payment)issues.push('В заказе нет способа получения или оплаты.');
  if(!priceKnown)issues.push('Стоимость доставки не определена. Итог предварительный.');
 
- if(!live.template)issues.push('Нет однозначного действующего типового соглашения.');
+ if(!live.template)issues.push('Нет однозначного действующего соглашения.');
  if(live.limited)issues.push('Часть запросов к 1С не дала полного результата.');
  const lines=o.items.map(i=>{
    const p=products.get(i.product_id),sku=skuOf(p?.sku),hits=live.items.get(p?.onec_ref);
@@ -147,9 +152,9 @@ function view(s,recent){
  ${field('Заказчик',name,buyer.name?'Данные оформления':'Текущий профиль')}
  ${field('Связь с партнёром',null,'Потребуется проверенный идентификатор партнёра 1С')}`)}
  ${block('3. Соглашение',html`${field('Типовое',a?'Найден один кандидат':'Не определено','Справочник 1С · без привязки к клиенту')}
- ${field('Условия оплаты',terms,'Этапы графика типового соглашения')}
+ ${field('Условия оплаты',terms,'Этапы графика соглашения')}
  ${field('Выбор покупателя',PAYMENTS[d.payment]?.[0],'Форма заказа')}
- ${['card','cash'].includes(d.payment)&&/Предоплата/.test(terms)?html`<p class="minus">Оплата при получении расходится с предоплатой типового соглашения.</p>`:''}
+ ${['card','cash'].includes(d.payment)&&/Предоплата/.test(terms)?html`<p class="minus">Оплата при получении расходится с предоплатой соглашения.</p>`:''}
  <details><summary>Ссылки из 1С</summary>${['Ref_Key','Организация_Key','Валюта_Key','ВидЦен_Key'].map(k=>field(k,wouldBeId(a?.[k]),'Типовое соглашение · требует согласования'))}</details>`)}
  ${block('4. Получение',html`${field('Способ',METHODS[d.method],'Заказ сайта')}
  ${field('Получатель',[d.name,d.phone].filter(Boolean).join(' · '),d.for_other?'Другой человек · не плательщик по умолчанию':'Контакты из заказа')}

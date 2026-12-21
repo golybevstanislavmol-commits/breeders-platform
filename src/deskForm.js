@@ -198,7 +198,7 @@ function form({ base, token, key, cfg, days, client, repeat = null, edit = null 
       </div>
       ${edit ? html`<small id="df-draft-summary" hidden></small>`
         : html`<small>Заказ появится в списке новых. Подтвердите его отдельно после проверки.</small>`}
-      ${edit?.linked&&html`<small>Изменения отправятся в тот же заказ 1С. Склад и способ получения остаются прежними. Сумма и состав обновятся после проверки резерва.</small>`}
+      ${edit?.linked&&html`<small>Изменения отправятся в тот же заказ 1С. Склад и способ получения остаются прежними. Если товара не хватит, недостающее количество уйдёт в 1С «К обеспечению».</small>`}
       <small class="df-warning" id="df-phone-warning" role="status" hidden>Нестандартный формат телефона. Проверьте номер перед отправкой в 1С.</small>
       <small class="df-warning" id="df-blocked" role="status" hidden></small>
       <div id="df-error" role="alert" tabindex="-1" hidden></div>

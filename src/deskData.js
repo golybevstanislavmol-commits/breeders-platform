@@ -166,9 +166,13 @@ async function list(db,user,query) {
 }
 async function order(db,user,id,lock=false) {
   check(/^[1-9]\d{0,9}$/.test(id) && +id<=2147483647,'Заказ не найден',404);
-  const {rows:[o]} = await db.query(`${latest} SELECT ${fields},ut.error AS exchange_error,editing.editor_id,${myDraft('$3')},${linkedArchive} ${orderSource(user)}
+  const {rows:[o]} = await db.query(`${latest} SELECT ${fields},ut.error AS exchange_error,ut.job->'pendingSupply' AS pending_supply,editing.editor_id,${myDraft('$3')},${linkedArchive} ${orderSource(user)}
     AND o.id=$2 ${lock?'FOR UPDATE OF o':''}`,[scope(user),id,user.id]);
   check(o,'Заказ не найден',404);
+  if(!lock&&o.exchange==='error'){
+    const refused=await require('./onec/queue').refusedEdit(db,o,user);
+    if(refused)o.retry_edit={changes:audit.diff(o,{...o,...refused.revision}),total:refused.revision.total};
+  }
   return o;
 }
 async function editLocks(db,user,ids) {
@@ -498,6 +502,16 @@ async function update(db,req) {
   if (req.body.last_event!=null) {
     const last=(await db.query('SELECT id FROM order_events WHERE order_id=$1 ORDER BY id DESC LIMIT 1',[o.id])).rows[0];
     check(String(last?.id||0)===req.body.last_event,'Заказ уже изменён. Сверьте историю перед продолжением.',409);
+  }
+  if (status==='retry_edit') {
+    check(req.body.last_event!=null&&req.body.edit_revision!=null,'Обновите заказ.',409);
+    try { await require('./onec/queue').retryEdit(db,o,req.user); }
+    catch(e) {
+      if(e instanceof require('./onec/exchange').Stop)throw new DeskError(e.message,409);
+      throw e;
+    }
+    await audit.record(db,o,actor,{note:'Запрошена повторная отправка правки в 1С с проверкой обеспечения'});
+    return 'Правка в очереди. После проведения проверьте резерв и потребность в 1С.';
   }
   if (status==='retry_onec') {
     const intake=require('./onec/intake');

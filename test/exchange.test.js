@@ -129,6 +129,85 @@ test('Резерв отделён по заказу и складу',async()=>{
   [{Склад:wh,ВНаличииBalance:80,РезервироватьНаСкладеBalance:7,ЗаблокированоВНаличииBalance:1}]);
  assert.equal(rows[0].reserved,2);assert.equal(rows[0].free,72);
 });
+test('Потребность относится только к этому заказу, складу и характеристике',async()=>{
+ const d=job().doc,variant=id();
+ const type='StandardODATA.Document_ЗаказКлиента';
+ d.Товары[0].Характеристика_Key=variant;
+ const [b]=await stock(d,ref,async path=>path.includes('Отгрузке')?[]:
+  [[wh,ref,variant,type,2],[wh,ref,variant,type,1],[wh,ref,id(),type,8],[id(),ref,variant,type,3],
+   [wh,id(),variant,type,4],[wh,ref,variant,'other',5]].map(([Склад,Заказ,Характеристика_Key,Заказ_Type,КОбеспечениюBalance])=>
+    ({Склад,Заказ,Характеристика_Key,Заказ_Type,КОбеспечениюBalance,ВНаличииBalance:0,РезервироватьНаСкладеBalance:0,ЗаблокированоВНаличииBalance:0})));
+ assert.equal(b.need,3);
+ assert.equal(b.reserved,0);
+});
+function retailJob(){
+ const j=job(),t=j.doc.Товары[0];
+ Object.assign(j,{map:{retail:true},names:['Товар А']});
+ Object.assign(t,{КлючСвязи:'1',ИдентификаторСтроки:id(),ВариантОбеспечения:'СоСклада',Упаковка_Key:unit,
+   Количество:6,КоличествоУпаковок:3,Цена:10.01,Сумма:30.03,СуммаСНДС:30.03,СуммаНДС:5.42});
+ j.doc.СуммаДокумента=j.doc.ЭтапыГрафикаОплаты[0].СуммаПлатежа=30.03;
+ return j;
+}
+test('Розница · полное и частичное отсутствие, целые упаковки, НДС, потеря ответа и отмена',async()=>{
+ for(const free of [0,3,6]){
+  const j=retailJob(),io=fake(),save=p=>Object.assign(j,p);
+  const reserved=2*Math.floor(free/2),need=6-reserved;
+  io.stock=async d=>d.Товары.map(()=>({free,shipping:0,reserved:io.x?.Posted&&!io.x.Товары[0].Отменено?reserved:0,
+   need:io.x?.Posted&&!io.x.Товары[0].Отменено?need:0}));
+  const create=io.create;
+  io.create=async d=>{await create(d);throw Error('timeout')};
+  await assert.rejects(exchange(j,save,io),/timeout/);
+  assert.deepEqual(io.x.Товары,j.doc.Товары);
+  const result=await exchange(j,save,io);
+  assert.equal(io.creates,1);
+  assert.equal(io.posts,1);
+  const lines=io.x.Товары;
+  assert.equal(lines.length,free===3?2:1);
+  for(const key of ['КлючСвязи','ИдентификаторСтроки','LineNumber'])
+   assert.equal(new Set(lines.map(t=>t[key])).size,lines.length);
+  for(const key of ['Сумма','СуммаСНДС','СуммаНДС'])
+   assert.equal(lines.reduce((n,t)=>n+Math.round(t[key]*100),0),key==='СуммаНДС'?542:3003);
+  assert.equal(lines.find(t=>t.ВариантОбеспечения==='КОбеспечению')?.Количество||0,need);
+  assert.equal(lines.find(t=>t.ВариантОбеспечения==='СоСклада')?.Количество||0,reserved);
+  assert.equal(result.pendingSupply[0]?.need||0,need);
+  Object.assign(j,result,{action:'cancel'});
+  assert.equal((await exchange(j,save,io)).closed,true);
+ }
+});
+test('Разные фасовки одного товара делят остаток и сохраняют уже занятые упаковки',()=>{
+ const {allocate,totals}=require('../src/onec/orderSupply');
+ const j=retailJob(),a=j.doc.Товары[0];
+ const b={...a,Упаковка_Key:id(),ИдентификаторСтроки:id(),КлючСвязи:'2',Количество:3};
+ const doc={...j.doc,Товары:[a,b]},balances=[0,1].map(()=>({free:2,reserved:3}));
+ const plan=allocate(doc,balances,{Товары:[b]},['Большая','Малая'],assert.ok);
+ assert.deepEqual(plan.doc.Товары.map(t=>t.Количество),[2,4,3]);
+ assert.equal(plan.doc.Товары[2].ИдентификаторСтроки,b.ИдентификаторСтроки);
+ assert.deepEqual(totals(plan.doc)[0],{reserved:5,need:4});
+ const retry=allocate(doc,balances,plan.doc,['Большая','Малая'],assert.ok);
+ assert.deepEqual(plan.doc,retry.doc);
+});
+test('Правка · замена резервируемого товара отсутствующим, проверка снятия резерва и потребности',async()=>{
+ for(const fail of ['','need','removed','shipping']){
+  const j=retailJob(),io=fake(),save=p=>Object.assign(j,p);
+  await io.create(j.doc);
+  await io.post(ref);
+  Object.assign(j,{ref,version:io.x.DataVersion,action:'edit',prior:structuredClone(j.doc),revision:{details:{}}});
+  const next=id();
+  Object.assign(j.doc.Товары[0],{Номенклатура_Key:next,ИдентификаторСтроки:id(),КлючСвязи:'2'});
+  io.stock=async d=>d.Товары.map(t=>({free:0,shipping:fail==='shipping'?1:0,
+   reserved:t.Номенклатура_Key===item&&(!io.patches||fail==='removed')?6:0,
+   need:t.Номенклатура_Key===next&&io.patches&&fail!=='need'?6:0}));
+  if(fail)await assert.rejects(exchange(j,save,io),/потребность|отгрузка/);
+  else{
+   const result=await exchange(j,save,io);
+   assert.equal(result.pendingSupply[0].need,6);
+   assert.equal(result.balances[0].reserved,0);
+   assert.equal(io.x.Товары[0].ВариантОбеспечения,'КОбеспечению');
+  }
+  assert.equal(io.patches,fail==='shipping'?0:1);
+  assert.equal(io.creates,1);
+ }
+});
 test('PostgreSQL · подтверждение, изменение, сверка и отмена с возвратом баллов',async t=>{
  process.env.TEST_PORT='35446';
  const {db,close,base}=await startLocal();
@@ -441,6 +520,26 @@ test('Розница · сразу проводим новый заказ сот
   return req;
  };
  const first=await change(3,'Уточнение 1','card');
+ // Старый отказ сохранён до PATCH. Перезапуск не повторяет его без действия менеджера.
+ const [outgoing]=await job();
+ const error='Недостаточно свободного товара или уже началась отгрузка';
+ const refused={...outgoing.job,action:'edit',prior:outgoing.job.doc,priorNames:outgoing.job.names};
+ const hold=async j=>db.query("UPDATE ut_orders SET state='error',error=$2,job=$3 WHERE order_id=$1",[o.id,error,j]);
+ await hold({...refused,editAttempted:true});
+ assert.ok(!(await card()).retry_edit);
+ await hold(refused);
+ await run();
+ assert.equal(io.patches,0);
+ const declined=await card();
+ assert.equal(declined.retry_edit.total,1536);
+ const render=order=>String(require('../src/deskView').detail('/manager/orders',order,[],'test','',null,[],{rows:[]},0));
+ assert.match(render(declined),/Повторить отправку правки в 1С/);
+ assert.doesNotMatch(render({...declined,warehouse_state:'locked'}),/Повторить отправку правки в 1С/);
+ assert.match(render({...initial,pending_supply:[{name:'Корм',reserved:1,need:2}]}),/нужно обеспечить 2 ед/);
+ const retry={...first,body:{status:'retry_edit',from:'new',edit_revision:'0',
+  last_event:String((await db.query('SELECT max(id) AS id FROM order_events WHERE order_id=$1',[o.id])).rows[0].id)}};
+ assert.match(await desk.update(db,retry),/очереди/);
+ await assert.rejects(desk.update(db,retry),/изменён/);
  assert.equal((await card()).total,1024);
  await run();
  const [changed]=await job();

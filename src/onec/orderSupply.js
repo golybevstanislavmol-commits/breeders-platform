@@ -1,0 +1,83 @@
+const {randomUUID}=require('node:crypto');
+const {lineKey,stockKey}=require('./identity');
+
+const demand='КОбеспечению', warehouse='СоСклада';
+
+// Остаток общий для всех фасовок одной номенклатуры и характеристики.
+// При правке собственный резерв можно использовать ещё раз, чужой нельзя.
+function totals(doc){
+ const groups=new Map();
+ for(const t of doc.Товары){
+  const key=stockKey(t);
+  if(!groups.has(key))groups.set(key,{reserved:0,need:0});
+  groups.get(key)[t.ВариантОбеспечения===demand?'need':'reserved']+=t.Количество;
+ }
+ return doc.Товары.map(t=>groups.get(stockKey(t)));
+}
+
+function allocate(doc,balances,prior,names,check){
+ const pools=new Map(),before=new Map(),rows=[];
+ let maxKey=0;
+ for(const t of prior?.Товары||[]){
+  if(t.ВариантОбеспечения===warehouse)before.set(lineKey(t),t.Количество);
+  maxKey=Math.max(maxKey,Number(t.КлючСвязи));
+ }
+ for(const [i,t] of doc.Товары.entries()){
+  const b=balances[i],key=stockKey(t),units=t.Количество/t.КоличествоУпаковок;
+  check(Number.isSafeInteger(units)&&units>0&&Number.isSafeInteger(t.КоличествоУпаковок)&&t.КоличествоУпаковок>0,
+   'Проверьте единицы измерения в заказе 1С');
+  maxKey=Math.max(maxKey,Number(t.КлючСвязи));
+  const capacity=Math.max(0,b.free)+b.reserved;
+  const pool=pools.get(key)||{capacity,left:capacity};
+  check(pool.capacity===capacity,'При сверке изменился остаток. Повторите проверку.');
+  pools.set(key,pool);
+  rows.push({t,pool,units,qty:0,name:names?.[i]});
+ }
+ // Прежде всего сохраняем уже зарезервированные упаковки.
+ for(const keep of [true,false])for(const r of rows){
+  const limit=keep?Math.min(before.get(lineKey(r.t))||0,r.t.Количество):r.t.Количество;
+  const count=Math.max(0,Math.floor(Math.min(limit-r.qty*r.units,r.pool.left)/r.units));
+  r.qty+=count;
+  r.pool.left-=count*r.units;
+ }
+ const lines=[],labels=[];
+ for(const {t,units,qty,name} of rows){
+  const rest=t.КоличествоУпаковок-qty;
+  if(!rest||!qty){
+   lines.push({...t,ВариантОбеспечения:rest?demand:warehouse});
+   labels.push(name);
+   continue;
+  }
+  // Две строки в УТ, одна в корзине. Сумма и НДС сохраняются до копейки.
+  const gross=Math.round(t.Сумма*100),vat=Math.round(t.СуммаНДС*100);
+  const part=Math.round(t.Цена*100)*qty,tax=Math.round(vat*qty/t.КоличествоУпаковок);
+  check(Number.isSafeInteger(maxKey)&&Number.isSafeInteger(vat)&&Number.isSafeInteger(gross)&&
+   Math.round(t.Цена*100)*t.КоличествоУпаковок===gross&&Math.round(t.СуммаСНДС*100)===gross,
+   'Не удалось разделить строку по наличию. Проверьте цену и НДС.');
+  const make=(packs,cents,nds,mode)=>({...t,КоличествоУпаковок:packs,Количество:packs*units,
+   Сумма:cents/100,СуммаСНДС:cents/100,СуммаНДС:nds/100,ВариантОбеспечения:mode});
+  const old=prior?.Товары.find(v=>lineKey(v)===lineKey(t)&&v.ВариантОбеспечения===demand&&v.ИдентификаторСтроки!==t.ИдентификаторСтроки);
+  lines.push(make(qty,part,tax,warehouse),{...make(rest,gross-part,vat-tax,demand),
+   КлючСвязи:old?.КлючСвязи||String(++maxKey),ИдентификаторСтроки:old?.ИдентификаторСтроки||randomUUID()});
+  labels.push(name,name);
+ }
+ return {doc:{...doc,Товары:lines.map((t,i)=>({...t,LineNumber:i+1}))},names:labels};
+}
+
+function summary(doc,balances,names){
+ const seen=new Set(),result=[];
+ for(const [i,t] of doc.Товары.entries()){
+  const b=balances[i],key=stockKey(t);
+  if(!b||seen.has(key))continue;
+  seen.add(key);
+  const labels=new Set();
+  for(const [n,line] of doc.Товары.entries())if(stockKey(line)===key)labels.add(names?.[n]);
+  result.push({...b,name:[...labels].filter(Boolean).join(' / ')||names?.[i]||'Строка '+(i+1)});
+ }
+ return result;
+}
+
+function pending(doc,balances,names){
+ return summary(doc,balances,names).filter(b=>b.need>0).map(({name,need,reserved})=>({name,need,reserved}));
+}
+module.exports={allocate,totals,summary,pending};

@@ -39,6 +39,7 @@
 .df-info { flex:1; min-width:0 }
 .df-info small,.df-match small { margin-top:4px }
 .df .df-stock { display:flex; flex-wrap:wrap; gap:4px 12px; color:var(--green) }
+.df-stock .df-chosen { font-weight:800; background:var(--soft); box-shadow:0 0 0 3px var(--soft); border-radius:4px }
 .df-stock .df-zero { color:var(--muted) }
 .df-repeat { display:grid; gap:4px; background:var(--soft); border-radius:16px; padding:14px 18px }
 .df-repeat a { text-decoration:underline; text-underline-offset:3px }

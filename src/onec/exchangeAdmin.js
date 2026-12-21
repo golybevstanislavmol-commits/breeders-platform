@@ -16,6 +16,8 @@ function panel(o,row,suggestion,client){
  const balances=j?.balances&&j.doc?require('./orderSupply').summary(j.prior||j.doc,j.balances,j.priorNames||j.names):[];
  return html`<section class="panel"><h2>Заказ №${o.id} · ${rub(o.total-o.points_used)}</h2>
  <p>${require('../pickup').describe(o.details)||o.address} · ${o.details?.payment}</p>
+ ${o.details?.orderWarehouse&&html`<p>Склад заказа · ${warehouseLabel(o.details.orderWarehouse)}</p>`}
+ ${o.details?.division&&html`<p>Подразделение · ${o.details.division.name}</p>`}
  ${client?html`<p>Клиент 1С · ${phases[client.phase]}</p>
  ${client.partner?html`<details><summary>Ссылки на созданные карточки</summary><p>Партнёр · ${client.partner}</p>
  <p>Контрагент · ${client.party||'Нет подтверждённого идентификатора'}</p></details>`:''}`:''}
@@ -39,7 +41,7 @@ function panel(o,row,suggestion,client){
  <label>Добавить товар по ID сайта<input name="add" type="number" min="1"></label>
  <label>Количество нового товара<input name="count" type="number" min="1" value="1"></label>`:
  html`<p>${suggestion?'Подставлены ссылки из прошлого заказа. Проверьте их.':'Введите ссылки Ref_Key из 1С.'} Сверим телефон и принадлежность контрагента.</p>
- ${[['partner','Партнёр'],['party','Контрагент'],['warehouse','Склад самовывоза']].map(([k,label])=>html`<label>${label}<input name="${k}" value="${m[k]||''}" required maxlength="36"></label>`)}`}
+ ${[['partner','Партнёр'],['party','Контрагент'],['warehouse','Склад заказа']].map(([k,label])=>html`<label>${label}<input name="${k}" value="${m[k]||''}" required maxlength="36"></label>`)}`}
  <button class="btn">Проверить перед отправкой</button></form>`:!row?html`<p>Для отправки подтвердите заказ в разделе заказов.</p>`:''}
  </section>`;
 }
@@ -118,6 +120,8 @@ function start(pool,inTx){
  if(intake.enabled()&&intake.retail()){
   const account=require('./retailAccount');
   account.refresh();
+  require('./orderRouting').directory().then(({divisions,defaults})=>
+   console.log('ut-order-routing',JSON.stringify({divisions:divisions.length,linked:Object.keys(defaults).length})));
   require('./managerLinks').setup(pool).then(stats=>console.log('ut-manager links',JSON.stringify(stats)))
    .catch(()=>console.error('ut-manager setup unavailable'));
   setInterval(()=>{if(!account.configured())account.refresh()},60000).unref();

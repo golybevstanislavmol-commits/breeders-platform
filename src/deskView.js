@@ -286,6 +286,10 @@ function detail(base,o,events,token,assign,snapshot,runs,data,row) {
           ${o.stopped?html`<b class="ds-warn">Не связываться ${!admin&&o.phone}</b>`:html`<a href="tel:${o.phone}">${o.phone}</a>`}
         </div>
         ${o.kennel && html`<p>${o.kennel}</p>`}
+        ${(d.orderWarehouse||d.division) && html`<div class="ds-method">
+          ${d.orderWarehouse && html`<div><b>Склад заказа</b><small>${warehouse(d.orderWarehouse)}</small></div>`}
+          ${d.division && html`<div><b>Подразделение</b><small>${d.division.name}</small></div>`}
+        </div>`}
         <div class="ds-method">
           <div><b>${CO.METHODS[d.method]||'Получение'}</b>
             <small>${d.method==='pickup' && d.point ? pickupView.summary(d) : d.address||o.address}</small>

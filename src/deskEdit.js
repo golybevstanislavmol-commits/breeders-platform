@@ -201,6 +201,8 @@ async function save(db,req) {
       'Сумма слишком мала для уже списанных баллов. Измените состав или обратитесь к администратору.');
   }
   const {details,comment}=parse(o,b,cfg,total,req.user.id);
+  const routingError=await require('./onec/orderRouting').apply(details,b,o);
+  check(!routingError,routingError,409);
   const log=changes(o,items,total,details,comment);
   const delta=audit.diff(o,{...o,items,total,details,comment,address:details.address});
   if (o.exchange && (log.length || delta.length)) {

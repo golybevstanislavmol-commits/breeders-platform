@@ -55,6 +55,7 @@ async function draft(db,id,m,env=process.env,query=read,revision=null,resolveCli
  check([m.warehouse,a.Ref_Key,a.Организация_Key,a.Валюта_Key].every(guid)&&a.ЦенаВключаетНДС,'Проверьте ссылки и соглашение с НДС');
  const catalog=async(name,key,fields)=>one(await query('Catalog_'+name,['Ref_Key',...fields],
   'DeletionMark eq false and '+condition([key],'Ref_Key'),2),'Не найден объект 1С · '+name);
+ if(s.d.orderWarehouse)check(intake.warehouseFor(s.d.orderWarehouse,env)===m.warehouse,'Склад заказа изменился. Проверьте привязку к 1С.');
  const wh=await catalog('Склады',m.warehouse,['Description']);
  const now=new Date(Date.now()+10800000).toISOString().slice(0,19);
  check(new Set(s.fields.Товары.map(lineKey)).size===s.lines.length,'Объедините повторяющиеся позиции');
@@ -64,6 +65,13 @@ async function draft(db,id,m,env=process.env,query=read,revision=null,resolveCli
  const delivery=courier?await require('./retailDelivery').resolve(db,s.d,m,query):{СпособДоставки:'Самовывоз',ТребуетсяДоставка:false};
  check(delivery,'Проверьте точку, зону и склад доставки в 1С');
  const details={};
+ if(s.d.division){
+  const id=s.d.division.id;
+  check(guid(id),'Выберите подразделение 1С');
+  const unit=await catalog('СтруктураПредприятия',id,['Description']);
+  check(unit.Ref_Key?.toLowerCase()===id,'Подразделение заказа недоступно в 1С');
+  details.Подразделение_Key=id;
+ }
  if(retail&&!revision){
   const manager=await require('./managerLinks').resolve(db,s.o,query);
   check(manager,'Проверьте привязку менеджера к действующему пользователю 1С в карточке сотрудника');
@@ -125,7 +133,7 @@ function same(x,d){
 }
 const normalize=v=>String(v||'').replace(/\r\n/g,'\n').trim();
 // Редактор меняет только эти поля шапки, в том числе при неизменном составе.
-const header=['Комментарий','АдресДоставки','ДополнительнаяИнформацияПоДоставке','ДатаОтгрузки',
+const header=['Подразделение_Key','Комментарий','АдресДоставки','ДополнительнаяИнформацияПоДоставке','ДатаОтгрузки',
  'ТочкаДоставки_Key','ЗонаДоставки_Key','АдресДоставкиЗначение','АдресДоставкиЗначенияПолей'];
 function sameHeader(x,d){
  if(d.ТребуетсяДоставка&&x.ДатаОтгрузки!==d.ДатаОтгрузки)return false;
@@ -177,7 +185,7 @@ async function exchange(job,save,io=api){
  const unchanged=async()=>check((await reload()).DataVersion===x.DataVersion,'Параллельное изменение в 1С');
  function checkDetails(y){
   if(!job.map?.retail||action!=='create')return;
-  for(const k of ['Менеджер_Key','БанковскийСчет_Key','БанковскийСчетКонтрагента_Key','АдресДоставки'])
+  for(const k of ['Подразделение_Key','Менеджер_Key','БанковскийСчет_Key','БанковскийСчетКонтрагента_Key','АдресДоставки'])
    if(doc[k])check(y[k]===doc[k],'Проверьте поле в созданном заказе 1С · '+k.replace('_Key',''));
  }
  checkDetails(x);
@@ -187,7 +195,7 @@ async function exchange(job,save,io=api){
  const modes=(y,d)=>!retail||action==='poll'||y.Товары.every((t,i)=>t.ВариантОбеспечения===d.Товары[i].ВариантОбеспечения);
  if(action==='create')check(same(x,doc)&&modes(x,doc),'Номер занят или состав созданного документа отличается');
  const managerEdit=action==='edit'&&!!job.revision?.details;
- const matches=(y,d)=>same(y,d)&&modes(y,d)&&(!managerEdit||sameHeader(y,d));
+ const matches=(y,d)=>same(y,d)&&(!d.Подразделение_Key||y.Подразделение_Key?.toLowerCase()===d.Подразделение_Key)&&modes(y,d)&&(!managerEdit||sameHeader(y,d));
  if(managerEdit){
   check(job.prior&&x.Статус==='КОбеспечению'&&(job.editAttempted||
    x.Posted&&job.version===x.DataVersion&&matches(x,job.prior)),'Заказ изменён в 1С. Сверьте его вручную');

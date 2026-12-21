@@ -15,7 +15,7 @@ async function candidate(db,o,env=process.env){
  const d=o.details||{};
  if(require('./intake').retail(env)||env.ONEC_NEW_CLIENTS!=='1'||d.method!=='pickup'||!['cash','card'].includes(d.payment)||!d.point)return null;
  if(o.status!=='confirmed')return null;
- const warehouse=require('./intake').warehouseFor(d.point,env);
+ const warehouse=require('./intake').warehouseFor(d.orderWarehouse||d.point,env);
  if(!guid(warehouse))return null;
  // Only a confirmed site order starts enrollment. Never backfill from the archive.
  const {rowCount}=await db.query(`SELECT 1 FROM users u JOIN orders o ON o.user_id=u.id

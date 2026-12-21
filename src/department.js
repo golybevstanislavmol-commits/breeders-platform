@@ -5,7 +5,7 @@ function normalizeLogin(raw) {
   const name = typeof raw === 'string' ? raw.trim() : '';
   return /^[a-z][a-z0-9._-]{3,39}$/i.test(name) ? name.toLowerCase() : null;
 }
-const teamView = (user, q) => isLead(user) && q.team === '1';
+const teamView = (user, q) => isStaff(user) && q.team === '1';
 function ownerFilter(user, q) {
   if (!teamView(user,q) || typeof q.owner !== 'string') return '';
   return q.owner==='free' || /^[1-9]\d{0,8}$/.test(q.owner) ? q.owner : '';
@@ -13,6 +13,8 @@ function ownerFilter(user, q) {
 
 // SQL-выражения задаёт вызывающий модуль. Проверку самого контакта (тип, исключения)
 // выполняет каждый запрос. Нераспределённый архив и клиенты администратора закрыты.
+const currentStaff = `EXISTS(SELECT FROM users viewer WHERE viewer.id=$1 AND viewer.role IN ('manager','lead_manager')
+  AND NOT viewer.is_admin AND NOT viewer.desk_guest)`;
 const eligible = (subject, manager) => `(
   (${manager} IS NOT NULL AND ${manager} IN (SELECT id FROM users WHERE role IN ('manager','lead_manager') AND NOT is_admin AND NOT desk_guest))
   OR (${manager} IS NULL AND ${subject} IN (
@@ -21,4 +23,4 @@ const eligible = (subject, manager) => `(
   ))
 )`;
 
-module.exports = {isStaff,isLead,teamView,ownerFilter,eligible,normalizeLogin};
+module.exports = {isStaff,isLead,teamView,ownerFilter,eligible,currentStaff,normalizeLogin};

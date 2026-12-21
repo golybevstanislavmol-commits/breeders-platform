@@ -77,7 +77,7 @@ function queue(base,data,buyer,archive,archivePage) {
   const toggle = active => base+search({view:view==='free'?'open':view,team:active,source,q,
     subject:active||!buyer?.teamOrder?subject:''});
   return html`
-  ${lead && html`<nav class="ds-filters ds-team" aria-label="Область работы">
+  ${base==='/manager/orders' && html`<nav class="ds-filters ds-team" aria-label="Область работы">
     <a href="${toggle(false)}" aria-current="${team?'false':'page'}">Мои заказы</a>
     <a href="${toggle(true)}" aria-current="${team?'page':'false'}">Весь отдел</a>
   </nav>`}
@@ -117,7 +117,7 @@ function queue(base,data,buyer,archive,archivePage) {
           <small>${pickup?describe(d):[d.addr?.city, d.method?CO.deliveryDay(d):o.address,d.slot].filter(Boolean).join(' · ')}</small>
           ${pickup && d.pickup_location?.note && html`<small>${d.pickup_location.note}</small>`}
         </div>
-        <div class="ds-badge">${state(o)}${lockLabel(o)}${nextStep(o,base==='/admin/desk',team)}</div>
+        <div class="ds-badge">${state(o)}${lockLabel(o)}${nextStep(o,base==='/admin/desk',lead&&team)}</div>
         <div class="ds-price"><b>${amount(o)}</b><small>${o.items.reduce((s,i)=>s+i.qty,0)} шт.${unknownFee(o)?' · без доставки':''}</small></div>
       </a>${buyer && html`<div class="ds-again"><span>${products.title(o.items[0],data.links?.get(o.items[0]))}${o.items.length>1?' и ещё '+(o.items.length-1):''}</span>${repeatLink(base,o.id,subject)}</div>`}`;
     })}
@@ -268,8 +268,8 @@ function detail(base,o,events,token,assign,snapshot,runs,data,row) {
         <small>${channel(o)} · ${stamp(o.created_at)} МСК${admin?' · '+owner(o):''}</small>
         ${readOnly ? html`<small>Только просмотр · ${owner(o)}</small>` : lockPanel(base,o,token,data,row)}
         ${!readOnly && !o.lock_id && (blocked ? html`<small>${blocked}</small>` : html`<a class="ds-btn ds-soft" data-write href="${base}/${o.id}/edit${search(data,row)}">${o.my_draft?'Продолжить редактирование':'Изменить заказ'}</a>`)}
-        ${data.lead && html`<div class="ds-pair ds-tip"><b>${o.owner_id?'Ответственный · '+o.owner:'Без ответственного'}</b>
-          ${!o.lock_id && !o.stopped && html`<a data-write href="${profile}${profile.includes('?')?'&':'?'}assign=1#responsible">${o.owner_id?'Передать клиента':'Назначить ответственного'} →</a>`}</div>`}
+        ${!admin && !readOnly && html`<div class="ds-pair ds-tip"><b>${o.owner_id?'Ответственный · '+o.owner:'Без ответственного'}</b>
+          ${data.lead && !o.lock_id && !o.stopped && html`<a data-write href="${profile}${profile.includes('?')?'&':'?'}assign=1#responsible">${o.owner_id?'Передать клиента':'Назначить ответственного'} →</a>`}</div>`}
         <div class="ds-pair"><h2>${readOnly ? o.name : html`<a href="${profile}">${o.name} →</a>`}</h2>
           ${o.stopped?html`<b class="ds-warn">Не связываться ${!admin&&o.phone}</b>`:html`<a href="tel:${o.phone}">${o.phone}</a>`}
         </div>

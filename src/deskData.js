@@ -5,7 +5,7 @@ const CO = require('./checkout');
 const { checkoutRevision, checkoutConfig } = require('./services/checkoutConfig');
 const { totalFor } = require('./money');
 const { change, transitions, nextStatuses, reviewPayment } = require('./orderFlow');
-const { isLead, teamView, ownerFilter, eligible } = require('./department');
+const { isLead, isStaff, teamView, ownerFilter, currentStaff, eligible } = require('./department');
 const { shopProducts, invalidateCatalog } = require('./services/storefront');
 const { searchCatalog, suggestions } = require('./services/productSearch');
 const { parseFilters } = require('./catalog');
@@ -19,8 +19,8 @@ const text = (value, max = 100) => typeof value === 'string' ? value.replaceAll(
 const scope = user => user.is_admin ? null : user.id;
 // Смена вида очереди сужает выборку. Прямые ссылки и запись всегда сверяются с ролью.
 const currentLead = `EXISTS(SELECT FROM users viewer WHERE viewer.id=$1 AND viewer.role='lead_manager' AND NOT viewer.is_admin AND NOT viewer.desk_guest)`;
-const allowed = (user,subject,manager,ownOnly=false) => isLead(user) && !ownOnly
-  ? `(${currentLead} AND ${eligible(subject,manager)})`
+const allowed = (user,subject,manager,ownOnly=false) => isStaff(user) && !ownOnly
+  ? `(${currentStaff} AND ${eligible(subject,manager)})`
   : `($1::int IS NULL OR ${manager}=$1)`;
 const phonePart = q => {
   const d = q.replace(/\D/g, '');
@@ -32,8 +32,19 @@ const latest = `WITH latest AS (
 const contactOK = `(c.disposition='customer' OR (c.disposition='pending' AND NOT c.suspect))`;
 
 // A manager order for an archive contact follows the same assignment as the original contact.
-async function clients(db, user, q, subject = null) {
+async function clients(db, user, q, subject = null, claim = false) {
   if (!subject && q.length < 2) return [];
+  // Only the order picker and the first sale can see an unassigned account.
+  // A subject alone never grants access to a profile, addresses or order history.
+  const first = isStaff(user) && (!subject || claim) ? `(
+    l.manager IS NULL AND l.result IS DISTINCT FROM 'stop' AND b.subject LIKE 'u%' AND NOT b.guest
+    AND EXISTS (SELECT FROM verified_phones v WHERE 'u'||v.uid=b.subject AND v.phone=b.phone
+      AND NOT EXISTS (SELECT FROM orders o WHERE o.user_id=v.uid))
+    AND ${currentStaff}
+    AND NOT EXISTS (SELECT FROM archive_contacts c LEFT JOIN latest owner ON owner.subject='c'||c.id
+      WHERE c.phone=b.phone AND (${contactOK} IS NOT TRUE OR owner.result='stop'
+        OR (owner.manager IS NOT NULL AND (${eligible("'c'||c.id",'owner.manager')}) IS NOT TRUE)))
+  )` : 'false';
   return (await db.query(`${latest}, buyers AS (
     SELECT 'u'||u.id subject,u.name,CASE WHEN u.desk_guest THEN '+'||u.phone ELSE u.phone END phone,
       u.kennel,u.city,u.desk_guest guest
@@ -42,11 +53,14 @@ async function clients(db, user, q, subject = null) {
     SELECT 'c'||c.id,coalesce(nullif(c.display_name,''),g.name,''),c.phone,c.kennel,g.city,true
     FROM archive_contacts c LEFT JOIN users g ON g.desk_contact_id=c.id WHERE ${contactOK}
   )
-  SELECT b.*,l.result='stop' stopped,${isLead(user)?'l.manager IS DISTINCT FROM $1::int':'false'} AS "teamOrder"
-  FROM buyers b LEFT JOIN latest l ON l.subject=b.subject
-  WHERE ${allowed(user,'b.subject','l.manager')}
-    AND CASE WHEN $2::text IS NOT NULL THEN b.subject=$2 ELSE
+  SELECT b.subject,b.name,b.phone,b.kennel,b.city,b.guest,b.stopped,b."teamOrder",b."firstOrder" FROM (
+    SELECT b.*,l.result='stop' stopped,${isStaff(user)?'l.manager IS DISTINCT FROM $1::int':'false'} AS "teamOrder",
+      ${first} AS "firstOrder",l.manager
+    FROM buyers b LEFT JOIN latest l ON l.subject=b.subject
+    WHERE CASE WHEN $2::text IS NOT NULL THEN b.subject=$2 ELSE
       strpos(lower(concat_ws(' ',b.name,b.kennel)),lower($3))>0 OR strpos(b.phone,$4)>0 END
+  ) b
+  WHERE b."firstOrder" OR ${allowed(user,'b.subject','b.manager')}
   ORDER BY (right(b.phone,10)=right($4,10)) DESC,b.name,b.subject LIMIT 20`,
   [scope(user),subject,q,phonePart(q)])).rows;
 }
@@ -182,7 +196,7 @@ const archiveContacts = user => `owned AS (
       (($2::text IS NULL OR 'c'||c.id=$2) AND ${allowed(user,"'c'||c.id",'l.manager')})
       ${isLead(user) ? `OR ($2 IS NULL AND ${currentLead})` : ''}
       OR (u.id IS NOT NULL AND ($2 IS NULL OR 'u'||u.id=$2)
-        AND ((l.manager IS NULL ${isLead(user) ? 'AND ul.manager IS NOT NULL' : ''}) OR ${allowed(user,"'c'||c.id",'l.manager')})
+        AND ((l.manager IS NULL ${isStaff(user) ? 'AND ul.manager IS NOT NULL' : ''}) OR ${allowed(user,"'c'||c.id",'l.manager')})
         AND ${allowed(user,"'u'||u.id",'ul.manager')}))
   )`;
 // Упоминание номера получателя или курьера не даёт прав на заказ.
@@ -205,7 +219,7 @@ const visibleArchive = user => `${latest}, ${archiveContacts(user)}, visible AS 
 // выгруженный сайтом, принадлежит клиенту сайта даже при другом номере в 1С.
 // Это условие применяется только в двух GET-обработчиках архива. Проверки
 // рабочей очереди, назначения, редактирования и повторов остаются прежними.
-const archiveSiteSource = user => `${orderJoins} WHERE ${assignable} AND ${isLead(user) ? currentLead : 'l.manager=$1'}`;
+const archiveSiteSource = user => `${orderJoins} WHERE ${assignable} AND ${isLead(user) ? currentLead : allowed(user,subjectSQL,'l.manager')}`;
 const archiveReader = user => `${latest}, ${archiveContacts(user)}, site AS (
     SELECT o.id, u.name, u.kennel, l.result='stop' stopped
     ${archiveSiteSource(user)} AND ut.job->>'ref' IS NOT NULL AND ($2 IS NULL OR ${subjectSQL}=$2)
@@ -347,6 +361,16 @@ async function staffLock(db,req) {
 }
 
 async function resolveBuyer(db,actor,b,normPhone) {
+  if (b.first_phone) {
+    check(isStaff(actor) && !b.repeat_id && /^u[1-9]\d{0,9}$/.test(b.subject),'Выберите покупателя заново',409);
+    // staffLock serializes this with assignment and other manager orders.
+    const [buyer]=await clients(db,actor,'',b.subject,true);
+    check(buyer?.firstOrder && buyer.phone===b.first_phone,
+      'У покупателя изменились данные или появился ответственный. Выберите покупателя заново.',409);
+    await db.query(`INSERT INTO analytics_actions(subject,manager,result,note,actor,owner_change)
+      VALUES($1,$2,'owner','Назначен при оформлении первого заказа',$2,true)`,[b.subject,actor.id]);
+    return {...buyer,id:+b.subject.slice(1)};
+  }
   if (b.subject!=='new' && b.subject?.startsWith('u')) {
     const buyer = await client(db,actor,b.subject);
     return {...buyer,id:+b.subject.slice(1)};

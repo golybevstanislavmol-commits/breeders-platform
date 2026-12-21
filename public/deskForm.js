@@ -549,6 +549,7 @@
   const clientName = c => c.name?.trim() || 'Контакт № ' + c.subject.slice(1);
   const clientText = c => [!c.stopped && c.phone, c.kennel, c.city,
     c.subject === 'new' ? '' : c.subject.startsWith('c') ? 'Архив' : c.guest ? 'Без кабинета' : 'Есть кабинет',
+    c.firstOrder && 'Без ответственного · после создания заказа клиент закрепится за вами',
     !c.stopped && (c.hasAddresses || c.addresses?.length > 0) && 'Есть адрес доставки',
     c.stopped && 'Не связываться'].filter(Boolean).join(' · ');
   function selectClient(c) {
@@ -556,13 +557,14 @@
     error('');
     const fresh = c?.subject === 'new';
     field('subject').value = c?.subject || '';
+    if (!edit) field('first_phone').value = c?.firstOrder ? c.phone : '';
     show('find', !c);
     show('selected', !!c);
     show('new', fresh);
     show('missing', !!c && !fresh && !c.name?.trim());
     el('selected').querySelector('.df-info').replaceChildren(
       node('b', '', c && clientName(c)), node('small', '', c && clientText(c)));
-    if (c && !fresh && !repeat && !edit) {
+    if (c && !c.firstOrder && !fresh && !repeat && !edit) {
       const orders=node('a','df-history','Выбрать прошлый заказ');
       orders.href=base+'?view=all&subject='+encodeURIComponent(c.subject);
       el('selected').querySelector('.df-info').append(orders);

@@ -8,7 +8,7 @@ const editOrder = require('./deskEdit');
 const { form, clientForForm } = require('./deskForm');
 const { frame, queue, detail, search } = require('./deskView');
 const archiveView = require('./managerArchiveView');
-const { isLead,teamView,ownerFilter } = require('./department');
+const { isStaff,teamView,ownerFilter } = require('./department');
 
 const rowIndex = query => Math.max(0,Math.min(24,parseInt(query.row,10)||0));
 function context({query,user}) {
@@ -63,7 +63,7 @@ function register({app,pool,admin,wrap,flash,page,inTx,normPhone,checkoutConfig,
     }
     app.get(base,route(async(req,res)=>{
       const buyer=req.query.subject ? await D.client(pool,req.user,req.query.subject) : null;
-      // Клиента коллеги или свободного клиента главный выбирает в поиске
+      // Клиента коллеги или свободного клиента выбирают в поиске
       // всего отдела, даже если начал новый заказ из личной очереди.
       const q=buyer?.teamOrder?{...req.query,team:'1'}:req.query;
       const data=await D.list(pool,req.user,q);
@@ -92,7 +92,7 @@ function register({app,pool,admin,wrap,flash,page,inTx,normPhone,checkoutConfig,
     },true));
     app.post(base+'/clients',route(async(req,res)=>{
       const clients=await D.clients(pool,req.user,D.text(req.body.q));
-      const saved=await addresses.available(pool,clients.filter(c=>!c.stopped).map(c=>c.subject));
+      const saved=await addresses.available(pool,clients.filter(c=>!c.stopped&&!c.firstOrder).map(c=>c.subject));
       for (const c of clients) c.hasAddresses=saved.has(c.subject);
       res.json({items:clients.map(clientForForm)});
     },true));
@@ -133,7 +133,7 @@ function register({app,pool,admin,wrap,flash,page,inTx,normPhone,checkoutConfig,
     },true));
     app.get(base+'/:id',route(async(req,res)=>{
       const o=await D.order(pool,req.user,req.params.id);
-      const q = isLead(req.user) && o.owner_id!==req.user.id ? {...req.query,team:'1'} : req.query;
+      const q = isStaff(req.user) && o.owner_id!==req.user.id ? {...req.query,team:'1'} : req.query;
       const [events,assign,runs,snapshot,data,warehouseState]=await Promise.all([
         D.history(pool,o.id),req.user.is_admin && o.assignable ? assignment(pool,o.subject,token(req)) : '',
         o.details?.delivery && !o.details.date && !o.exchange ? D.deliveryRuns(pool, o.total) : [],

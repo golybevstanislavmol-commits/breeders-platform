@@ -64,7 +64,7 @@ test('Смена ответственного и сохранность исто
     assert.equal(await staff(profile(key),await change(key,second)),403);
     assert.deepEqual(await last(key),record);
     assert.equal(await assign(key,second),303);
-    assert.equal(await staff(profile(key)),404);
+    assert.equal(await staff(profile(key)),200);
     assert.equal((await team()).all,1);
     assert.equal((await list(db,second,{})).all,1);
   });

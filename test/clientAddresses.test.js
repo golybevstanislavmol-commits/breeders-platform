@@ -73,15 +73,15 @@ test('Адреса доставки в карточке клиента и раб
     }
   });
 
-  await t.test('Проверяются токен и текущее назначение при каждом обращении', async () => {
+  await t.test('Проверяются токен и доступ отдела при каждом обращении', async () => {
     assert.equal((await own.addresses(contact,other.token)).status,403);
-    assert.deepEqual(items(await other.search(contact.phone)),[]);
+    assert.deepEqual(items(await other.search(contact.phone)).map(c=>c.subject).sort(),[contact.subject,buyer.subject].sort());
     for (const res of [await other.addresses(contact),await other.form(contact),await other.request(profile)]) {
-      assert.equal(res.status,404);
-      assert.doesNotMatch(res.text,/Архивная 18/);
+      assert.equal(res.status,200);
+      assert.match(res.text,/Архивная 18/);
     }
     await assign(contact,colleague);
-    assert.equal((await own.addresses(contact)).status,404);
+    assert.equal((await own.addresses(contact)).status,200);
     assert.equal(items(await other.addresses(contact)).length,1);
     await assign(contact,manager);
   });

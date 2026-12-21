@@ -57,6 +57,8 @@ async function load(db,id,query=process.env.ONEC_ODATA_URL?read:null,revision=nu
    ORDER BY (o.status<>'cancelled') DESC, (NOT u.is_admin) DESC,o.id DESC LIMIT 1`,[id]);
  if(!o)return null;
  if(revision)Object.assign(o,revision);
+ const employee=o.created_by||o.manager;
+ if(employee)o.managerLabel=(await db.query('SELECT label FROM ut_managers WHERE uid=$1',[employee])).rows[0]?.label;
  const {rows:products}=await db.query(`SELECT p.id,p.sku,p.pack,p.name,p.brand,
    p.onec_ref,p.onec_pack,p.onec_variant,p.onec_units,p.onec_issue
    FROM products p WHERE p.id=ANY($1::int[])`,[o.items.map(i=>i.product_id).filter(Number.isInteger)]);
@@ -146,7 +148,7 @@ function view(s,recent){
  ${field('Телефон',phone,(buyer.phone?'Заказ':'Профиль')+(verified?' · подтверждён':' · требует проверки'))}
  ${field('Электронная почта',o.email,'Текущий профиль')}
  ${field('Клиент','Да · частное лицо','Предлагаемый вариант для заводчика')}
- ${field('Менеджер',o.manager?'Сотрудник сайта № '+o.manager:null,'Последнее назначение на кабинет. Ссылка на сотрудника 1С не задана')}
+ ${field('Менеджер',o.managerLabel||'Нет привязки к 1С',o.created_by?'Автор заказа на сайте':'Ответственный за клиента')}
  <p>Поиск дублей по персональным данным не выполнялся. Поле ВА_ИдентификаторСайта не используется.</p>`)}
  ${block('2. Контрагент',html`${field('Плательщик',payer,'В заказе нет отдельной карточки плательщика')}
  ${field('Заказчик',name,buyer.name?'Данные оформления':'Текущий профиль')}

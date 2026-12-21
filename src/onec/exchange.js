@@ -66,6 +66,22 @@ async function draft(db,id,m,env=process.env,query=read,revision=null,resolveCli
  if(courier)check(/^\d{4}-\d{2}-\d{2}$/.test(s.d.date)&&s.d.date>=now.slice(0,10),'Сверьте дату доставки');
  const delivery=courier?await require('./retailDelivery').resolve(db,s.d,m,query):{СпособДоставки:'Самовывоз',ТребуетсяДоставка:false};
  check(delivery,'Проверьте точку, зону и склад доставки в 1С');
+ const details={};
+ if(retail&&!revision){
+  const manager=await require('./managerLinks').resolve(db,s.o,query);
+  check(manager,'Проверьте привязку менеджера к действующему пользователю 1С в карточке сотрудника');
+  const accounts=await require('./retailBanks').resolve(query,a);
+  check(accounts,'Проверьте банковские счета организации и розничного контрагента в 1С');
+  Object.assign(details,manager,accounts);
+  if(!courier){
+   const point=s.d.pickup_location;
+   check(point?.point===s.d.point&&point.address?.trim(),'Проверьте адрес выбранного пункта выдачи');
+   delivery.АдресДоставки=[point.city,point.address].filter(Boolean).join(', ');
+  }
+ }
+ // У розничных заказов с оплатой при получении способ остаётся в комментарии.
+ if(!retail||!['cash','card'].includes(s.d.payment))
+  details.ФормаОплаты=s.d.payment==='cash'?'Наличная':'Безналичная';
  const ship=courier?s.d.date+'T00:00:00':now;
  const lines=s.fields.Товары.map((t,i)=>{
   const unit=t.Упаковка_Key,rate=rates[t.СтавкаНДС_Key];
@@ -96,7 +112,7 @@ async function draft(db,id,m,env=process.env,query=read,revision=null,resolveCli
  const doc=prepareOrder({...s.fields,Date:now,ДатаОтгрузки:ship,Партнер_Key:m.partner,Контрагент_Key:m.party,
   Склад_Key:m.warehouse,Соглашение_Key:a.Ref_Key,Организация_Key:a.Организация_Key,Валюта_Key:a.Валюта_Key,
   ЦенаВключаетНДС:true,НалогообложениеНДС:'ПродажаОблагаетсяНДС',ХозяйственнаяОперация:'РеализацияКлиенту',
-  ФормаОплаты:s.d.payment==='cash'?'Наличная':'Безналичная',...delivery,
+  ...details,...delivery,
   Комментарий:comment,Товары:lines,
   ЭтапыГрафикаОплаты:[{LineNumber:1,ВариантОплаты:retail?'КредитПослеОтгрузки':'КредитСдвиг',ВариантОтсчета:retail?'ОтДатыЗаказа':'ОтДатыОтгрузки',
    ДатаОтгрузки:ship,ДатаПлатежа:ship,СуммаПлатежа:s.goods,ПроцентПлатежа:100}]},s.fields);
@@ -145,6 +161,12 @@ async function exchange(job,save,io=api){
   return y;
  };
  const unchanged=async()=>check((await reload()).DataVersion===x.DataVersion,'Параллельное изменение в 1С');
+ function checkDetails(y){
+  if(!job.map?.retail||action!=='create')return;
+  for(const k of ['Менеджер_Key','БанковскийСчет_Key','БанковскийСчетКонтрагента_Key','АдресДоставки'])
+   if(doc[k])check(y[k]===doc[k],'Проверьте поле в созданном заказе 1С · '+k.replace('_Key',''));
+ }
+ checkDetails(x);
  if(job.map?.retail&&action==='create'){
   const normalize=v=>String(v||'').replace(/\r\n/g,'\n').trim();
   check(normalize(x.Комментарий)===normalize(doc.Комментарий),'Комментарий в 1С отличается. Проверьте реквизиты заказа');
@@ -179,6 +201,7 @@ async function exchange(job,save,io=api){
    await io.post(key);
    x=await reload();
   }
+  checkDetails(x);
   check(x.Posted&&valid(x)&&(action==='cancel'||x.Согласован),'Проведение не подтверждено');
  }
  const closed=cancelled(x)&&x.Posted;

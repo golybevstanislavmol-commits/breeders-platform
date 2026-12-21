@@ -307,7 +307,7 @@ test('Розница · сразу проводим новый заказ сот
  const uid=(await db.query('SELECT id FROM users WHERE is_admin')).rows[0].id;
  const pid=(await db.query("INSERT INTO products(brand,name,sku,price,onec_ref,onec_pack,onec_units) VALUES('Food','Sample','TEST991',512,$1,$2,1) RETURNING id",[item,unit])).rows[0].id;
  const items=[{product_id:pid,name:'Food',qty:2,price:512}];
- const d={name:'Тестовый Получатель',phone:'+79000000099',method:'pickup',point:'Варшавка',payment:'card',for_other:true,buyer:{name:'Заказчик Тестовый',phone:'+79000000077'}};
+ const d={pickup_location:{point:'Варшавка',city:'Москва',address:'ул. Тестовая, 4',hours:'8–17'},name:'Тестовый Получатель',phone:'+79000000099',method:'pickup',point:'Варшавка',payment:'card',for_other:true,buyer:{name:'Заказчик Тестовый',phone:'+79000000077'}};
  const add=async actor=>(await db.query("INSERT INTO orders(user_id,created_by,items,total,address,details,comment) VALUES($1,$2,$3,1024,'',$4,'Тест') RETURNING *",[uid,actor,JSON.stringify(items),d])).rows[0];
  const old=await add(uid),site=await add(null),o=await add(uid);
  await automatic(db,{...old,status:'confirmed'},uid);
@@ -331,14 +331,37 @@ test('Розница · сразу проводим новый заказ сот
  await assert.rejects(desk.update(db,request),/недоступна/);
  assert.equal((await db.query('SELECT onec_review FROM orders WHERE id=$1',[o.id])).rows[0].onec_review,null);
  const io=fake();
- io.read=async name=>({
-  Document_ЗаказКлиента:[],
+ const own=id(),other=id(),manager=id();
+ const history={Партнер_Key:partner,Контрагент_Key:party,Организация_Key:org,Соглашение_Key:agreement,Валюта_Key:currency,
+  БанковскийСчет_Key:own,БанковскийСчетКонтрагента_Key:other};
+ const valid={DeletionMark:false,Закрыт:false,ВалютаДенежныхСредств_Key:currency};
+ io.read=async (name,fields)=>({
+  Document_ЗаказКлиента:fields.includes('БанковскийСчет_Key')?[history,history]:[],
+  Catalog_БанковскиеСчетаОрганизаций:[{...valid,Ref_Key:own,Owner_Key:org}],
+  Catalog_БанковскиеСчетаКонтрагентов:[{...valid,Ref_Key:other,Owner:party,Owner_Type:'StandardODATA.Catalog_Контрагенты'}],
+  Catalog_Пользователи:[{Ref_Key:manager,Description:'Мария Тестовая',Недействителен:false,DeletionMark:false}],
   Catalog_УпаковкиЕдиницыИзмерения:[{Ref_Key:unit,Owner:item,Owner_Type:'StandardODATA.Catalog_Номенклатура',Числитель:1,Знаменатель:1}],
   Catalog_Номенклатура:[{ТипНоменклатуры:'Товар',ИспользованиеХарактеристик:'НеИспользовать',Ref_Key:item,СтавкаНДС_Key:vat}],
   Catalog_Партнеры:[{Description:'Розничный покупатель'}],
   Catalog_Контрагенты:[{Description:'Розничный покупатель',Партнер_Key:partner}],Catalog_Склады:[{}],
   Catalog_СоглашенияСКлиентами:[{Ref_Key:agreement,Партнер_Key:partner,Контрагент_Key:party,Статус:'Действует',ЦенаВключаетНДС:true,Валюта_Key:currency,Организация_Key:org}]
  })[name];
+ const user=(await db.query(`INSERT INTO users(name,staff_login,role,password_hash,referral_code)
+  VALUES ('Тестовая Мария','shift.test','manager','!','tstaff1') RETURNING id`)).rows[0];
+ await db.query('INSERT INTO ut_managers(uid,manager_ref,label) VALUES ($1,$2,$3)',[user.id,manager,'Мария Тестовая']);
+ const staffOrder=await add(user.id);
+ await db.query('UPDATE orders SET onec_auto=true WHERE id=$1',[staffOrder.id]);
+ const staffDraft=()=>draft(db,staffOrder.id,intake.retailMap(d),env,io.read);
+ const prepared=await staffDraft();
+ assert.equal(prepared.doc.Менеджер_Key,manager);
+ await db.query('UPDATE ut_managers SET manager_ref=NULL,label=NULL WHERE uid=$1',[user.id]);
+ await assert.rejects(staffDraft(),/привязку менеджера/);
+ for(const payment of ['cash','online']){
+  await db.query('UPDATE orders SET details=$2 WHERE id=$1',[o.id,{...odd,payment}]);
+  const preview=await draft(db,o.id,intake.retailMap(d),env,io.read);
+  assert.equal(preview.doc.ФормаОплаты,payment==='online'?'Безналичная':undefined);
+ }
+ await db.query('UPDATE orders SET details=$2 WHERE id=$1',[o.id,odd]);
  const run=()=>tick(pool,fn=>fn(db),io);
  const job=async()=>(await db.query('SELECT * FROM ut_orders')).rows;
  assert.equal((await job()).length,1);
@@ -347,6 +370,12 @@ test('Розница · сразу проводим новый заказ сот
  assert.equal(row.state,'synced',row.error);
  assert.equal(row.job.balances[0].reserved,2);
  assert.equal(io.x.Соглашение_Key,agreement);
+ assert.equal(io.x.АдресДоставки,'Москва, ул. Тестовая, 4');
+ assert.equal(io.x.ТребуетсяДоставка,false);
+ assert.equal(io.x.БанковскийСчет_Key,own);
+ assert.equal(io.x.БанковскийСчетКонтрагента_Key,other);
+ assert.equal(io.x.НомерПоДаннымКлиента,'KM-'+String(o.id).padStart(6,'0'));
+ assert.ok(!Object.hasOwn(io.x,'ФормаОплаты'));
  assert.equal(io.x.ЭтапыГрафикаОплаты[0].ВариантОплаты,'КредитПослеОтгрузки');
  assert.equal(io.x.Партнер_Key,partner);assert.equal(io.x.Контрагент_Key,party);
  assert.equal(io.posts,1);assert.equal(io.creates,1);
@@ -397,4 +426,39 @@ test('Общая карточка · проверяем связанную па�
  await assert.rejects(verify(read,{ONEC_RETAIL_PARTY:id()}),/identity/);
  rows.Catalog_Партнеры.push(rows.Catalog_Партнеры[0]);
  await assert.rejects(verify(read,{}),/identity/);
+});
+
+test('Розница · единственная повторяющаяся пара открытых счетов с верными владельцами и валютой',async()=>{
+ const {resolve}=require('../src/onec/retailBanks');
+ const a={Партнер_Key:partner,Контрагент_Key:party,Организация_Key:org,Валюта_Key:currency,Ref_Key:agreement};
+ const keys={БанковскийСчет_Key:id(),БанковскийСчетКонтрагента_Key:id()};
+ const row={...a,Соглашение_Key:agreement,...keys};
+ const valid={ВалютаДенежныхСредств_Key:currency,Закрыт:false,DeletionMark:false};
+ const own={...valid,Owner_Key:org,Ref_Key:keys.БанковскийСчет_Key};
+ const other={...valid,Owner:party,Owner_Type:'StandardODATA.Catalog_Контрагенты',Ref_Key:keys.БанковскийСчетКонтрагента_Key};
+ const check=(rows,o=own,c=other)=>resolve(async(k,fields,filter)=>{
+  if(k==='Document_ЗаказКлиента')assert.ok(filter.includes("НомерПоДаннымКлиента eq ''"));
+  assert.ok(!fields.includes('НомерСчета'));
+  return {Document_ЗаказКлиента:rows,Catalog_БанковскиеСчетаОрганизаций:[o],Catalog_БанковскиеСчетаКонтрагентов:[c]}[k];
+ },a);
+ const list=[row,row,{...row,БанковскийСчет_Key:null}];
+ assert.deepEqual(await check(list),keys);
+ assert.equal(await check([row,{...row,НомерПоДаннымКлиента:'KM-000010'}]),null);
+ assert.equal(await check([...list,{...row,БанковскийСчет_Key:id()}]),null);
+ assert.equal(await check([row,{...row,Контрагент_Key:id()}]),null);
+ for(const patch of [{Owner_Key:id()},{ВалютаДенежныхСредств_Key:id()},{Закрыт:true},{DeletionMark:true}])
+  assert.equal(await check(list,{...own,...patch}),null);
+ for(const patch of [{Owner:id()},{Owner_Type:'StandardODATA.Catalog_Партнеры'},{Закрыт:true}])
+  assert.equal(await check(list,own,{...other,...patch}),null);
+});
+
+test('Розница · не проводим документ, если 1С заменила менеджера, счёт или адрес',async()=>{
+ for(const key of ['Менеджер_Key','БанковскийСчет_Key','БанковскийСчетКонтрагента_Key','АдресДоставки']){
+  const j=job(),io=fake(),create=io.create;
+  j.map={retail:true};
+  j.doc[key]=id();
+  io.create=async d=>{await create(d);delete io.x[key]};
+  await assert.rejects(exchange(j,async()=>{},io),/поле в созданном заказе/);
+  assert.equal(io.creates,1);assert.equal(io.posts,0);
+ }
 });

@@ -47,7 +47,7 @@ function project(r){
   const kennel=note.match(/(?:питомник[ау]?|kennel|cattery)\s*[:=-]?\s*[«"“„]([^»"”\n]{2,70})[»"”]/iu)?.[1]||'';
   const lines=r.Товары.map(l=>({ref:l.Номенклатура_Key,packRef:l.Упаковка_Key,variantRef:l.Характеристика_Key,qty:l.Количество,pack:l.КоличествоУпаковок,
     price:l.Цена,amount:l.Сумма,vatTotal:l.СуммаСНДС,manual:l.СуммаРучнойСкидки,auto:l.СуммаАвтоматическойСкидки,
-    cancelled:l.Отменено===true,store:l.Склад_Key}));
+    cancelled:l.Отменено===true,supplyMode:text(l.ВариантОбеспечения),store:l.Склад_Key}));
   return {ref:r.Ref_Key,num:text(r.Number),ordered:r.Date,posted:r.Posted,status:text(r.Статус),total:r.СуммаДокумента,
     currency:text(r.Валюта_Key),phones,data:{note,address,delivery,extra,name,kennel,service:[...service],store:r.Склад_Key,lines}};
 }

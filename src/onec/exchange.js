@@ -15,6 +15,7 @@ function checkWarehouse(state,key){
 }
 const {guid,lineKey,stockKey}=require('./identity');
 const supply=require('./orderSupply');
+const lineStatus=require('./lineStatus');
 function fingerprint(o){
  return createHash('sha256').update(JSON.stringify([o.user_id,o.items,o.total,o.points_used,o.details,o.comment])).digest('hex');
 }
@@ -244,6 +245,7 @@ async function exchange(job,save,io=api){
  if(closed||action!=='poll')check(balances.length===doc.Товары.length&&balances.every((b,i)=>
    b.reserved===(closed?0:totals[i].reserved)&&(b.need??0)===(closed?0:totals[i].need)&&b.shipping===0),
    'Резерв или потребность не соответствуют заказу. Проверьте движения в 1С');
- return {balances,pendingSupply:supply.pending(doc,balances,names),ref:key,version:x.DataVersion,number:x.Number,remote:x.Статус,posted:x.Posted,closed,warehouse:warehouseState};
+ return {balances,lineStatuses:lineStatus.snapshot(x.Товары,balances),
+  pendingSupply:supply.pending(doc,balances,names),ref:key,version:x.DataVersion,number:x.Number,remote:x.Статус,posted:x.Posted,closed,warehouse:warehouseState};
 }
 module.exports={draft,exchange,fingerprint,guid,Stop,check,checkWarehouse,same};

@@ -11,6 +11,7 @@ const { searchCatalog, suggestions } = require('./services/productSearch');
 const { parseFilters } = require('./catalog');
 const images = require('./catalogImages');
 const { ref: itemRef } = require('./onec/identity');
+const lineStatus = require('./onec/lineStatus');
 const { archived } = require('./orderProducts');
 
 class DeskError extends Error {
@@ -116,6 +117,10 @@ const syncFields = `ut.state AS exchange,ut.job->>'warehouse' AS warehouse_state
   (ut.job->'map'->>'retail'='true' AND ut.job->>'posted'='true' AND ut.job->>'remote'='КОбеспечению'
     AND ut.job->>'action'='poll') AS retail_edit,
   (ut.job->>'action' IN ('prepareEdit','edit')) AS pending_edit`;
+const lineFields = `ut.job->'lineStatuses' AS line_statuses,
+  CASE WHEN NOT (ut.job ? 'lineStatuses') AND ut.job->>'posted'='true' AND ut.job->>'ref' IS NOT NULL
+    THEN jsonb_build_object('lines',coalesce(ut.job->'prior'->'Товары',ut.job->'doc'->'Товары'),
+      'balances',ut.job->'balances','closed',ut.job->'closed') END AS legacy_lines`;
 const fields = `o.*,${locks.fields},u.name,CASE WHEN u.desk_guest THEN '+'||u.phone ELSE u.phone END phone,
   u.desk_guest,u.kennel,owner.name AS owner,l.manager AS owner_id,l.result='stop' AS stopped,${subjectSQL} subject,
   ${assignable} AS assignable,${syncFields},ut.job->>'number' AS remote_number`;
@@ -166,7 +171,7 @@ async function list(db,user,query) {
 }
 async function order(db,user,id,lock=false) {
   check(/^[1-9]\d{0,9}$/.test(id) && +id<=2147483647,'Заказ не найден',404);
-  const {rows:[o]} = await db.query(`${latest} SELECT ${fields},ut.error AS exchange_error,ut.job->'pendingSupply' AS pending_supply,editing.editor_id,${myDraft('$3')},${linkedArchive} ${orderSource(user)}
+  const {rows:[o]} = await db.query(`${latest} SELECT ${fields},${lock?'':lineFields+','}ut.error AS exchange_error,ut.job->'pendingSupply' AS pending_supply,editing.editor_id,${myDraft('$3')},${linkedArchive} ${orderSource(user)}
     AND o.id=$2 ${lock?'FOR UPDATE OF o':''}`,[scope(user),id,user.id]);
   check(o,'Заказ не найден',404);
   if(!lock&&o.exchange==='error'){
@@ -187,8 +192,15 @@ async function orderAvailability(db, o) {
   const ids = o.items.map(i => i.product_id).filter(Number.isInteger);
   if (!ids.length) return new Map();
   const { rows } = await db.query(
-    'SELECT id,sku,active,price,stock,store_stock,stock_snapshot_at FROM products WHERE id=ANY($1::int[])', [ids]);
-  return new Map(rows.map(p => [p.id, p]));
+    'SELECT id,sku,active,price,stock,store_stock,stock_snapshot_at,onec_ref,onec_pack,onec_variant FROM products WHERE id=ANY($1::int[])', [ids]);
+  const legacy=o.legacy_lines;
+  const states=o.line_statuses || (legacy?.lines && lineStatus.snapshot(
+    legacy.closed ? legacy.lines.map(t=>({...t,Отменено:true})) : legacy.lines,legacy.balances,true));
+  return new Map(rows.map(p => {
+    const {onec_ref,onec_pack,onec_variant,...stock}=p;
+    if(states)stock.statuses=lineStatus.forProduct(states,p);
+    return [p.id,stock];
+  }));
 }
 
 async function history(db,id) {
@@ -277,7 +289,7 @@ async function archiveIndex(db,user,query) {
 
 async function archiveDetail(db,user,id,subject=null) {
   if (/^s[1-9]\d{0,9}$/.test(id) && +id.slice(1)<=2147483647 && subject===null) {
-    const {rows:[o]}=await db.query(`${latest} SELECT ${fields},${linkedArchive}
+    const {rows:[o]}=await db.query(`${latest} SELECT ${fields},${lineFields},${linkedArchive}
       ${archiveSiteSource(user)} AND o.id=$2`,[user.id,id.slice(1)]);
     check(o,'Заказ не найден',404);
     return {...o,readOnly:true};

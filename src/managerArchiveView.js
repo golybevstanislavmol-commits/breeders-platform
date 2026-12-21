@@ -3,6 +3,7 @@ const { ORDER_STATUS } = require('./views');
 const { amount,unknownFee } = require('./deskView');
 const warehouse = require('./warehouseLabel');
 const products = require('./orderProducts');
+const lineView = require('./orderLineView');
 
 const base = '/manager/orders/archive';
 const roles = {primary:'Основной',additional:'Дополнительный',delivery:'Получатель',service:'Служебный',separate:'Другой клиент'};
@@ -23,6 +24,7 @@ function lines(o,links) {
         <div>${i.cancelled && html`<span class="ds-warn">Отменено</span> `}<b>${price(i.amount)}</b></div>
       </div>
       <small>Количество · ${i.qty??'—'}${i.pack!=null && ' · Упаковок '+i.pack} · Цена ${price(i.price)}</small>
+      ${!i.cancelled && i.supplyMode && lineView.badges([{mode:i.supplyMode,packs:i.pack}])}
       ${i.vatTotal!=null && html`<small>Сумма с НДС · ${price(i.vatTotal)}</small>`}
       ${(Number(i.manual)||Number(i.auto)) ? html`<small>Скидка вручную · ${price(i.manual||0)} · Автоматическая · ${price(i.auto||0)}</small>` : ''}
     </div>`)}

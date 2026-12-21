@@ -170,9 +170,28 @@ test('Розница · полное и частичное отсутствие,
   assert.equal(lines.find(t=>t.ВариантОбеспечения==='КОбеспечению')?.Количество||0,need);
   assert.equal(lines.find(t=>t.ВариантОбеспечения==='СоСклада')?.Количество||0,reserved);
   assert.equal(result.pendingSupply[0]?.need||0,need);
+  const rows=Object.values(result.lineStatuses.byLine)[0];
+  assert.deepEqual(rows,[
+   {mode:'СоСклада',packs:reserved/2,inReserve:true},
+   {mode:'КОбеспечению',packs:need/2,inReserve:false}
+  ].filter(r=>r.packs));
   Object.assign(j,result,{action:'cancel'});
-  assert.equal((await exchange(j,save,io)).closed,true);
+  const cancelled=await exchange(j,save,io);
+  assert.equal(cancelled.closed,true);
+  assert.deepEqual(Object.values(cancelled.lineStatuses.byLine)[0],[{mode:'Отменено',packs:3,inReserve:false}]);
  }
+});
+test('При сверке вариант строки берётся из УТ даже без изменения статуса заказа',async()=>{
+ const j=retailJob(),io=fake();
+ Object.assign(j,await exchange(j,p=>Object.assign(j,p),io),{action:'poll'});
+ io.x.Товары[0].ВариантОбеспечения='Отгрузить';
+ io.stock=async()=>[{reserved:0,shipping:6,need:0,free:0}];
+ const result=await exchange(j,assert.fail,io);
+ assert.equal(result.remote,j.remote);
+ assert.equal(j.doc.Товары[0].ВариантОбеспечения,'СоСклада');
+ assert.deepEqual(Object.values(result.lineStatuses.byLine)[0],[{mode:'Отгрузить',packs:3,inReserve:false}]);
+ assert.equal(io.patches,0);
+ assert.equal(io.posts,1);
 });
 test('Разные фасовки одного товара делят остаток и сохраняют уже занятые упаковки',()=>{
  const {allocate,totals}=require('../src/onec/orderSupply');
@@ -532,7 +551,20 @@ test('Розница · сразу проводим новый заказ сот
  assert.equal(io.patches,0);
  const declined=await card();
  assert.equal(declined.retry_edit.total,1536);
- const render=order=>String(require('../src/deskView').detail('/manager/orders',order,[],'test','',null,[],{rows:[]},0));
+ const render=(order,stock=null,base='/manager/orders')=>String(require('../src/deskView').detail(base,order,[],'test','',stock,[],{rows:[]},0));
+ const stock=await desk.orderAvailability(db,declined);
+ for(const base of ['/manager/orders','/admin/desk']){
+  const page=render(declined,stock,base);
+  assert.match(page,/Обеспечение по данным 1С на/);
+  assert.match(page,/Со склада · 2 уп. в резерве/);
+  assert.ok(!page.includes(unit));
+ }
+ const legacy={...refused,doc:{...refused.doc,Товары:[]}};
+ delete legacy.lineStatuses;
+ await hold(legacy);
+ const before=await card();
+ assert.match(render(before,await desk.orderAvailability(db,before)),/Со склада · 2 уп. в резерве/);
+ await hold(refused);
  assert.match(render(declined),/Повторить отправку правки в 1С/);
  assert.doesNotMatch(render({...declined,warehouse_state:'locked'}),/Повторить отправку правки в 1С/);
  assert.match(render({...initial,pending_supply:[{name:'Корм',reserved:1,need:2}]}),/нужно обеспечить 2 ед/);

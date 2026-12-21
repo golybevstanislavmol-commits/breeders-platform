@@ -161,6 +161,12 @@
 .ds-pane .ds-item{display:block}
 .ds-item .ds-pair{align-items:flex-start;gap:4px 12px}
 .ds-item .ds-pair>div{flex:1 1 175px}
+.ds-supply{display:flex;flex-wrap:wrap;align-items:center;gap:5px 8px;margin-top:8px;font-size:13px;font-weight:600;color:var(--muted)}
+.ds-supply span{max-width:100%;border-radius:8px;padding:5px 8px;background:#f3f5f7}
+.ds-supply .ds-supply-reserved{background:#def5eb;color:#11604a}
+.ds-supply .ds-supply-need{background:#fff1ce;color:#794605}
+.ds-supply .ds-supply-ship{background:#e4f4ff;color:#195783}
+.ds-supply .ds-supply-cancel{background:#ffebea;color:#963d34}
 .ds-stock{display:flex;flex-wrap:wrap;gap:5px 8px;font-size:13px;margin:9px 0 2px}
 .ds-stock span{display:inline-flex;flex-wrap:wrap;column-gap:5px;align-items:baseline;color:var(--muted);background:#f3f5f7;border-radius:8px;padding:4px 8px}
 .ds-stock .ds-available{background:#e5f6ef;color:#11604a}

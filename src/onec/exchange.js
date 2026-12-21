@@ -73,11 +73,11 @@ async function draft(db,id,m,env=process.env,query=read,revision=null,resolveCli
   const accounts=await require('./retailBanks').resolve(query,a);
   check(accounts,'Проверьте банковские счета организации и розничного контрагента в 1С');
   Object.assign(details,manager,accounts);
-  if(!courier){
+ }
+ if(retail&&!courier&&(!revision||revision.details)){
    const point=s.d.pickup_location;
    check(point?.point===s.d.point&&point.address?.trim(),'Проверьте адрес выбранного пункта выдачи');
    delivery.АдресДоставки=[point.city,point.address].filter(Boolean).join(', ');
-  }
  }
  // У розничных заказов с оплатой при получении способ остаётся в комментарии.
  if(!retail||!['cash','card'].includes(s.d.payment))
@@ -126,6 +126,15 @@ function same(x,d){
   x.Товары.length===d.Товары.length&&x.Товары.every((t,i)=>lineKey(t)===lineKey(d.Товары[i])&&['ИдентификаторСтроки','Номенклатура_Key','Склад_Key','Количество','КоличествоУпаковок','Цена','СуммаСНДС','СуммаНДС','Отменено'].every(k=>t[k]===d.Товары[i][k]))&&
   x.ЭтапыГрафикаОплаты.length===1&&x.ЭтапыГрафикаОплаты[0].СуммаПлатежа===d.СуммаДокумента;
 }
+const normalize=v=>String(v||'').replace(/\r\n/g,'\n').trim();
+// Редактор меняет только эти поля шапки, в том числе при неизменном составе.
+const header=['Комментарий','АдресДоставки','ДополнительнаяИнформацияПоДоставке','ДатаОтгрузки',
+ 'ТочкаДоставки_Key','ЗонаДоставки_Key','АдресДоставкиЗначение','АдресДоставкиЗначенияПолей'];
+function sameHeader(x,d){
+ if(d.ТребуетсяДоставка&&x.ДатаОтгрузки!==d.ДатаОтгрузки)return false;
+ return ['Комментарий','АдресДоставки','ДополнительнаяИнформацияПоДоставке']
+  .every(k=>!Object.hasOwn(d,k)||normalize(x[k])===normalize(d[k]))&&x.ТребуетсяДоставка===d.ТребуетсяДоставка;
+}
 const cancelled=x=>x.Статус==='Закрыт'&&x.СуммаДокумента===0&&x.Товары.length>0&&x.Товары.every(t=>t.Отменено);
 async function exchange(job,save,io=api){
  const {doc,action}=job,external=doc.НомерПоДаннымКлиента;
@@ -168,32 +177,42 @@ async function exchange(job,save,io=api){
  }
  checkDetails(x);
  if(job.map?.retail&&action==='create'){
-  const normalize=v=>String(v||'').replace(/\r\n/g,'\n').trim();
   check(normalize(x.Комментарий)===normalize(doc.Комментарий),'Комментарий в 1С отличается. Проверьте реквизиты заказа');
  }
  if(action==='create')check(same(x,doc),'Номер занят или состав созданного документа отличается');
- if((action==='cancel'&&!cancelled(x))||(action==='edit'&&!same(x,doc))){
+ const managerEdit=action==='edit'&&!!job.revision?.details;
+ const matches=(y,d)=>same(y,d)&&(!managerEdit||sameHeader(y,d));
+ if(managerEdit){
+  check(job.prior&&x.Статус==='КОбеспечению'&&(job.editAttempted||
+   x.Posted&&job.version===x.DataVersion&&matches(x,job.prior)),'Заказ изменён в 1С. Сверьте его вручную');
+ }
+ if((action==='cancel'&&!cancelled(x))||(action==='edit'&&!matches(x,doc))){
   await guard();
-  if(action==='cancel'||job.prior)check(same(x,job.prior||doc),'Заказ изменён в 1С. Сверьте его вручную');
+  if(action==='cancel'||job.prior)check(matches(x,job.prior||doc),'Заказ изменён в 1С. Сверьте его вручную');
   check(job.version===x.DataVersion&&x.Статус==='КОбеспечению'&&x.Posted,'Заказ изменён в 1С. Сверьте его вручную');
   if(action==='edit')await available(key);
   const old=await io.stock(x,key);
   check(old.length===x.Товары.length&&old.every(b=>b.shipping===0),'Есть товар к отгрузке или неполные данные. Нужна ручная проверка');
-  await unchanged();
-  const patch=action==='cancel'?{Статус:'Закрыт',СуммаДокумента:0,Товары:x.Товары.map(t=>({...clean(t),Отменено:true})),ЭтапыГрафикаОплаты:[]}:
+  const onlyHeader=managerEdit&&same(x,doc)&&doc.ДатаОтгрузки===job.prior.ДатаОтгрузки;
+  const patch=onlyHeader?{}:action==='cancel'?{Статус:'Закрыт',СуммаДокумента:0,Товары:x.Товары.map(t=>({...clean(t),Отменено:true})),ЭтапыГрафикаОплаты:[]}:
    {Товары:doc.Товары,СуммаДокумента:doc.СуммаДокумента,ЭтапыГрафикаОплаты:doc.ЭтапыГрафикаОплаты,СкидкиРассчитаны:true};
-  if(action==='edit'){
+  if(action==='edit'&&!onlyHeader){
    patch.Товары=doc.Товары.map(t=>{
     const prior=x.Товары.find(r=>r.ИдентификаторСтроки===t.ИдентификаторСтроки);
     return prior?{...clean(prior),...t}:t;
    });
   }
+  if(managerEdit){
+   for(const k of header)if(Object.hasOwn(doc,k)&&doc[k]!==job.prior[k])patch[k]=doc[k];
+   await save({editAttempted:true});
+  }
+  await unchanged();
   await guard();
   await io.patch(key,patch);
   x=await reload();
  }
  if(action!=='poll'){
-  const valid=y=>action==='cancel'?cancelled(y):same(y,doc)&&y.СкидкиРассчитаны&&y.Статус==='КОбеспечению';
+  const valid=y=>action==='cancel'?cancelled(y):matches(y,doc)&&y.СкидкиРассчитаны&&y.Статус==='КОбеспечению';
   check(valid(x),'Состав, статус или расчёт цен в 1С не совпадает');
   if(action!=='create'||!x.Posted){
    await unchanged();
@@ -207,12 +226,12 @@ async function exchange(job,save,io=api){
  const closed=cancelled(x)&&x.Posted;
  const warehouseState=await inspect();
  if(closed)checkWarehouse(warehouseState,key);
- check(closed||x.Posted&&same(x,doc),'Состав или сумма изменены в 1С');
+ check(closed||x.Posted&&matches(x,doc),'Состав или сумма изменены в 1С');
  if(action==='edit'&&job.prior){
   const removed=job.prior.Товары.filter(t=>!doc.Товары.some(next=>stockKey(next)===stockKey(t)));
   if(removed.length){
    const released=await io.stock({...doc,Товары:removed},key);
-   check(released.every(b=>b.reserved===0&&b.shipping===0),'Резерв удалённых строк не снят');
+   check(released.length===removed.length&&released.every(b=>b.reserved===0&&b.shipping===0),'Резерв удалённых строк не снят');
   }
  }
  const balances=await io.stock(doc,key);

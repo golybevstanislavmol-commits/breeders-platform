@@ -26,7 +26,7 @@ function buyerFields(client, previous) {
     </select></label>`;
 }
 
-function pickupOptions(cfg, previous) {
+function pickupOptions(cfg, previous, linked) {
   const points = locations(cfg);
   const hadPickup = previous.method === 'pickup';
   const old = previous.pickup_location;
@@ -44,7 +44,7 @@ function pickupOptions(cfg, previous) {
       <span>Уточните адрес у клиента и выберите склад.</span>
     </div>`}
     ${points.map((p, i) => html`<label class="df-warehouse">
-      <input type="radio" name="point" value="${i}" data-place="${[p.city,p.address].filter(Boolean).join(', ')}" required ${p === selected && 'checked'}>
+      <input type="radio" name="point" value="${i}" ${linked && p.point!==previous.point && 'disabled'} data-place="${[p.city,p.address].filter(Boolean).join(', ')}" required ${p === selected && 'checked'}>
       <span class="df-location">
         <b>${p.city}</b>
         ${p.address && html`<span>${p.address}</span>`}
@@ -139,9 +139,9 @@ function form({ base, token, key, cfg, days, client, repeat = null, edit = null 
         ${edit && edit.address && (!previous.method || (courier && !address.street)) && html`<small class="df-warning">Адрес в заказе · ${edit.address}. Проверьте способ получения и заполните адрес по полям.</small>`}
         ${previous.method && previous.method !== method && html`<small class="df-warning">Прежний способ получения недоступен. Согласуйте новый с клиентом.</small>`}
         <div class="df-switch" role="radiogroup" aria-label="Способ получения">${methods.map(m => html`<label>
-          <input type="radio" name="method" value="${m}" ${m === method && 'checked'}><span>${METHODS[m]}</span></label>`)}
+          <input type="radio" name="method" value="${m}" ${edit?.linked && m!==previous.method && 'disabled'} ${m === method && 'checked'}><span>${METHODS[m]}</span></label>`)}
         </div>
-        ${cfg.pickup && pickupOptions(cfg, previous)}
+        ${cfg.pickup && pickupOptions(cfg, previous, edit?.linked)}
         ${cfg.courier && html`<fieldset id="df-courier">
           <div id="df-addresses" role="group" aria-labelledby="df-address-title" hidden>
             <b id="df-address-title">Адреса клиента</b>
@@ -179,7 +179,7 @@ function form({ base, token, key, cfg, days, client, repeat = null, edit = null 
         <h2><span>4</span>Оплата и комментарий</h2>
         <label>Способ оплаты<select name="payment" required>
           ${previous.payment && !cfg.payments.includes(previous.payment) && html`<option value="">Выберите новый способ оплаты</option>`}
-          ${cfg.payments.map(p => html`<option value="${p}" ${p === previous.payment && 'selected'}>${PAYMENTS[p][0]}</option>`)}
+          ${cfg.payments.filter(p=>!edit?.linked||['card','cash'].includes(p)).map(p => html`<option value="${p}" ${p === previous.payment && 'selected'}>${PAYMENTS[p][0]}</option>`)}
         </select></label>
         <label>Комментарий к заказу<textarea name="comment" rows="2" maxlength="1000" placeholder="О чём договорились с клиентом">${edit?.comment}</textarea></label>
       </section>
@@ -198,6 +198,7 @@ function form({ base, token, key, cfg, days, client, repeat = null, edit = null 
       </div>
       ${edit ? html`<small id="df-draft-summary" hidden></small>`
         : html`<small>Заказ появится в списке новых. Подтвердите его отдельно после проверки.</small>`}
+      ${edit?.linked&&html`<small>Изменения отправятся в тот же заказ 1С. Склад и способ получения остаются прежними. Сумма и состав обновятся после проверки резерва.</small>`}
       <small class="df-warning" id="df-phone-warning" role="status" hidden>Нестандартный формат телефона. Проверьте номер перед отправкой в 1С.</small>
       <small class="df-warning" id="df-blocked" role="status" hidden></small>
       <div id="df-error" role="alert" tabindex="-1" hidden></div>

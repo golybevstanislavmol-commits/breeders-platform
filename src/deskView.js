@@ -15,10 +15,11 @@ const unknownFee = o => o.details?.method==='courier' && o.details.delivery_pric
 const missingDay = o => o.details?.method==='courier' && !o.details.date && !!o.details.delivery;
 const editable = o => !o.cancel_request_id && !o.exchange && ['new','confirmed'].includes(o.status);
 const state = o => html`<span class="ds-state ds-${o.status}">${ORDER_STATUS[o.status]}</span>
-  ${o.my_draft && editable(o) && html`<small class="ds-my-draft">Мой черновик</small>`}`;
+  ${o.my_draft && !flow.editBlock(o) && html`<small class="ds-my-draft">Мой черновик</small>`}`;
 const channel = o => o.created_by?'Менеджер':'Сайт';
 const owner = o => o.assignable ? o.owner||'Без ответственного' : 'Только администратор';
 const masked = phone => '+7 ··· ··· ' + phone.slice(-4,-2) + ' ' + phone.slice(-2);
+const remoteStatus = {КОбеспечению:'К обеспечению',Закрыт:'Закрыт',КВыполнению:'К выполнению'};
 const exchange = {queued:'В очереди',working:'Идёт обмен',synced:'Проведён в 1С',done:'Завершено',error:'Требуется проверка'};
 const actions = {confirmed:'Подтвердить заказ',shipped:'Отметить отгрузку',delivered:'Подтвердить получение'};
 const special = ['delivery','error','manual','review','free'];
@@ -259,7 +260,7 @@ function detail(base,o,events,token,assign,snapshot,runs,data,row) {
   const fields=html`<input type="hidden" name="token" value="${token}"><input type="hidden" name="from" value="${o.status}">
     <input type="hidden" name="edit_revision" value="${o.edit_revision}">
     <input type="hidden" name="last_event" value="${events[0]?.id||0}">`;
-  const blocked=flow.editBlock(o);
+  const blocked=readOnly?null:flow.editBlock(o);
   const next=flow.nextStatuses(o).find(s=>s!=='cancelled');
   const request=events.find(e=>e.id===o.cancel_request_id);
   return html`<div class="${readOnly?'ds-col':'ds-grid'}">
@@ -269,7 +270,7 @@ function detail(base,o,events,token,assign,snapshot,runs,data,row) {
         <div class="ds-pair"><h1>Заказ № ${o.id}</h1>${state(o)}</div>
         <small>${channel(o)} · ${stamp(o.created_at)} МСК${admin?' · '+owner(o):''}</small>
         ${readOnly ? html`<small>Только просмотр · ${owner(o)}</small>` : lockPanel(base,o,token,data,row)}
-        ${!readOnly && !o.lock_id && (blocked ? html`<small>${blocked}</small>` : html`<a class="ds-btn ds-soft" data-write href="${base}/${o.id}/edit${search(data,row)}">${o.my_draft?'Продолжить редактирование':'Изменить заказ'}</a>`)}
+        ${!readOnly && !o.lock_id && (blocked ? html`<small>${blocked} ${['queued','working'].includes(o.exchange)&&html`<a href="${base}/${o.id}${search(data,row)}">Обновить статус</a>`}</small>` : html`<a class="ds-btn ds-soft" data-write href="${base}/${o.id}/edit${search(data,row)}">${o.my_draft?'Продолжить редактирование':'Изменить заказ'}</a>`)}
         ${!admin && !readOnly && html`<div class="ds-pair ds-tip"><b>${o.owner_id?'Ответственный · '+o.owner:'Без ответственного'}</b>
           ${data.lead && !o.lock_id && !o.stopped && html`<a data-write href="${profile}${profile.includes('?')?'&':'?'}assign=1#responsible">${o.owner_id?'Передать клиента':'Назначить ответственного'} →</a>`}</div>`}
         <div class="ds-pair"><h2>${readOnly ? o.name : html`<a href="${profile}">${o.name} →</a>`}</h2>
@@ -302,6 +303,7 @@ function detail(base,o,events,token,assign,snapshot,runs,data,row) {
           ${fields}<button class="ds-btn ds-soft" name="status" value="retry_onec">Повторить отправку в 1С</button>
         </form>`}
         ${o.exchange && html`<div class="ds-tip">1С · ${o.remote_number} ${exchange[o.exchange]}
+          ${o.remote_status && html`<small>Статус в 1С при последней сверке · ${remoteStatus[o.remote_status]||o.remote_status}</small>`}
           ${!admin && o.archive_id && html`<a href="${base}/archive/${o.archive_id}">Открыть документ 1С →</a>`}
           ${o.exchange==='error' && !admin && html`<p class="ds-warn">${o.exchange_error} Проверьте обмен с администратором.</p>`}</div>`}
         ${admin && html`<a href="/admin/onec/orders/${o.id}">Обмен с 1С →</a>`}

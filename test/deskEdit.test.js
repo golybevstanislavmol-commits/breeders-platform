@@ -288,7 +288,7 @@ test('Правка существующего заказа в рабочем м�
     const id = await seed();
     const before = await read(id);
     const body = await owner.form(id);
-    denied(await other.edit(id));
+    assert.equal((await other.edit(id)).status,409);
     denied(await other.edit(id,{ ...body,token:other.token }));
     denied(await owner.request(admin.url(id) + '/edit',body));
     for (const changes of [{ token:other.token },{ version:'' },{ revision:'old' },{ subject:'u' + colleague.id },
@@ -298,7 +298,7 @@ test('Правка существующего заказа в рабочем м�
       [{ ...original,qty:0 }],[{ ...original,qty:1.5 }],[{ ...original,sku:'подмена' }]]) {
       denied(await owner.edit(id,{ ...body,lines:JSON.stringify(lines) }));
     }
-    await assign(colleague);
+    await assign(await one('SELECT id FROM users WHERE is_admin LIMIT 1'));
     denied(await owner.edit(id,body));
     denied(await owner.lock(id,'renew',{ lease:body.lease,version:body.version }));
     denied(await owner.lock(id,'resume',{ lease:body.lease,version:body.version,revision:body.revision }));
@@ -343,19 +343,19 @@ test('Правка существующего заказа в рабочем м�
 
   await t.test('Два сотрудника не могут одновременно перезаписать один и тот же заказ', async () => {
     const id = await seed();
-    const first = await owner.fields(id), second = await head.fields(id);
+    const first = await owner.fields(id), second = await other.fields(id);
     const acquired = await Promise.all([owner.lock(id,'acquire',{ version:first.version }),
-      head.lock(id,'acquire',{ version:second.version })]);
+      other.lock(id,'acquire',{ version:second.version })]);
     assert.deepEqual(acquired.map(r => r.status).sort(),[200,409]);
     const lease = JSON.parse(acquired.find(r => r.status===200).text).lease;
     // Даже с ключом победителя второй сотрудник не должен получить право на запись.
     const results = await Promise.all([owner.edit(id,{ ...first,lease,comment:'Первый' }),
-      head.edit(id,{ ...second,lease,comment:'Второй' })]);
+      other.edit(id,{ ...second,lease,comment:'Второй' })]);
     assert.deepEqual(results.map(r => r.status).sort(),[200,409]);
     const byOwner = results[0].status === 200;
     assert.equal(byOwner,acquired[0].status===200);
     assert.equal((await read(id)).comment,byOwner ? 'Первый' : 'Второй');
-    assert.deepEqual((await events(id)).rows.map(e => e.actor),[byOwner ? manager.id : lead.id]);
+    assert.deepEqual((await events(id)).rows.map(e => e.actor),[byOwner ? manager.id : colleague.id]);
     assert.equal((await head.locks(id))[0].lock_id,null);
     assert.equal((await head.lock(id,'acquire',{ version:second.version })).status,409);
   });
@@ -364,14 +364,15 @@ test('Правка существующего заказа в рабочем м�
     const id = await seed(), before = await read(id);
     const body = await owner.fields(id);
     denied(await owner.edit(id,body));
-    denied(await other.lock(id,'acquire',{ version:body.version }));
+    denied(await other.lock(id,'acquire',{ version:'stale' }));
     denied(await owner.lock(id,'acquire',{ version:body.version,token:'' }));
     assert.equal((await owner.locks(id))[0].lock_id,null);
     const { lease,version } = await owner.form(id);
     const [active] = await head.locks(id);
     assert.ok(active.lock_id && active.lock_id!==lease);
     assert.deepEqual(active,{ id,lock_name:'Менеджер',lock_id:active.lock_id });
-    assert.deepEqual(await other.locks(id),[]);
+    assert.deepEqual(await other.locks(id),[active]);
+    assert.equal((await other.lock(id,'acquire',{version:body.version})).status,409);
     const page = await head.request(head.url(id));
     assert.equal(page.status,200);
     assert.match(page.text,/Редактирует/);

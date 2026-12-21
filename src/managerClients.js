@@ -6,13 +6,13 @@ const { customerHistory, text } = require('./deskData');
 const products = require('./orderProducts');
 const { composeAddress } = require('./checkout');
 const { cents } = require('./money');
-const { isLead, eligible, teamView, ownerFilter } = require('./department');
+const { isLead, currentStaff, eligible, teamView, ownerFilter } = require('./department');
 
 const date = d => d.split('-').reverse().join('.');
 const pageSize = 25;
 
 // An archive contact and the guest attached to it have a single owner, by c<id>.
-function contacts(lead) {
+function contacts() {
   return `WITH latest AS (
   SELECT DISTINCT ON(subject) id,subject,manager,result
   FROM analytics_actions a ORDER BY subject,id DESC
@@ -28,9 +28,7 @@ function contacts(lead) {
   SELECT b.*,coalesce(l.id,0) id,l.result,l.manager,staff.name AS owner
   FROM buyers b LEFT JOIN latest l ON l.subject=b.subject
   LEFT JOIN users staff ON staff.id=l.manager
-  WHERE ${lead ? `EXISTS(SELECT FROM users viewer WHERE viewer.id=$1 AND viewer.role='lead_manager' AND NOT viewer.is_admin)
-    AND ${eligible('b.subject','l.manager')}` :
-    "l.manager=$1 AND staff.role IN ('manager','lead_manager') AND NOT staff.is_admin"}
+  WHERE ${currentStaff} AND ${eligible('b.subject','l.manager')}
 )`;
 }
 
@@ -53,7 +51,7 @@ async function list(db,user,query,key=null) {
   const state = params(query,user);
   const digits = /^[+\d ().-]+$/.test(state.q) ? state.q.replace(/\D/g,'').replace(/^8(?=\d{10}$)/,'7') : '';
   // Область доступа к карточке не зависит от фильтров списка.
-  const {rows:[data]} = await db.query(`${contacts(state.lead)}, matching AS (
+  const {rows:[data]} = await db.query(`${contacts()}, matching AS (
     SELECT * FROM assigned
     WHERE ($6='' OR coalesce(manager::text,'free')=$6)
       AND ($2='' OR strpos(translate(lower(concat_ws(' ',name,kennel,city)),
@@ -61,21 +59,20 @@ async function list(db,user,query,key=null) {
       OR ($3<>'' AND strpos(phone,$3)>0))
   )
   SELECT count(*)::int AS all,
-    ${state.lead ? `
     (SELECT count(*)::int FROM assigned WHERE manager IS NULL) AS free,
     ARRAY(SELECT row_to_json(s) FROM (
       SELECT u.id,u.name,count(p.subject)::int AS clients
       FROM users u LEFT JOIN assigned p ON p.manager=u.id
       WHERE u.role IN ('manager','lead_manager') AND NOT u.is_admin AND NOT u.desk_guest
       GROUP BY u.id ORDER BY u.name,u.id
-    ) s) AS staff,` : ''}
+    ) s) AS staff,
     (SELECT row_to_json(a) FROM assigned a WHERE subject=$4) AS selected,
     ARRAY(SELECT row_to_json(s) FROM matching s
       ORDER BY name, subject LIMIT ${pageSize} OFFSET $5) AS rows
   FROM matching`,[user.id??user,state.q.toLowerCase().replaceAll('ё','е'),digits,key,
     (state.page-1)*pageSize,state.team?state.owner:String(user.id??user)]);
   return { ...state,...data,pages:Math.ceil(data.all/pageSize),
-    teamOrder:state.team || (state.lead && data.selected?.manager!==user.id) };
+    teamOrder:state.team || data.selected?.manager!==user.id, viewerId:user.id };
 }
 
 async function profile(db,user,contact,query) {
@@ -84,8 +81,8 @@ async function profile(db,user,contact,query) {
     customerHistory(db,user,contact,history),
     db.query(`SELECT a.result,a.owner_change,a.created,a.note,u.name AS owner FROM analytics_actions a
       JOIN users u ON u.id=a.manager
-      WHERE a.subject=$1 AND (a.owner_change OR a.result<>'assigned') AND (a.manager=$2 OR ($3 AND u.role IN ('manager','lead_manager') AND NOT u.is_admin))
-      ORDER BY a.id DESC LIMIT 30`, [contact.subject,user.id,isLead(user)]),
+      WHERE a.subject=$1 AND (a.owner_change OR a.result<>'assigned') AND u.role IN ('manager','lead_manager') AND NOT u.is_admin AND NOT u.desk_guest
+      ORDER BY a.id DESC LIMIT 30`, [contact.subject]),
     // The daily snapshot can predate today's reassignment. Hide aggregate
     // figures if a contributing archived contact is no longer in scope.
     db.query(`SELECT info - 'sales' AS client
@@ -94,8 +91,8 @@ async function profile(db,user,contact,query) {
         SELECT FROM verified_phones v JOIN archive_contacts c ON c.phone=v.phone
         LEFT JOIN LATERAL (SELECT manager FROM analytics_actions WHERE subject='c'||c.id ORDER BY id DESC LIMIT 1) l ON true
         WHERE 'u'||v.uid=$1 AND (c.disposition<>'customer' OR
-          ${isLead(user) ? `(${eligible("('c'||c.id)",'l.manager')}) IS NOT TRUE` : '$2<>l.manager'})
-      ) LIMIT 1`, isLead(user) ? [contact.subject] : [contact.subject,user.id]),
+          (${eligible("('c'||c.id)",'l.manager')}) IS NOT TRUE)
+      ) LIMIT 1`, [contact.subject]),
     contact.result==='stop' ? [] : require('./services/clientAddresses').list(db,contact.subject),
   ]);
   const visible=orders.slice(0,10);
@@ -148,7 +145,7 @@ function directory(data) {
       <a href="/manager/orders/archive">Архив заказов</a></nav>
     <div class="ds-head"><h1>${title}</h1>
       <a class="ds-btn" href="/manager/orders/new${data.team?'?team=1':''}">＋ Создать заказ</a></div>
-    ${data.lead&&scope(data)}
+    ${scope(data)}
     ${data.team&&summary(data)}
     <form class="ds-search mc-search" method="get" action="/manager" autocomplete="off">
       ${data.team&&html`<input type="hidden" name="team" value="1">
@@ -163,8 +160,7 @@ function directory(data) {
     </form>
     ${data.rows.length?rows(data):html`<section class="ds-box ds-empty">
       <h2>${data.q?'Совпадений нет':data.owner==='free'?'Все клиенты распределены':'Закреплённых клиентов пока нет'}</h2>
-      ${data.lead||data.q||data.page>1?html`<a href="${href({team:data.lead})}">Показать всех клиентов</a>`:
-        html`<p>Попросите главного менеджера или администратора назначить вас ответственным.</p>`}
+      <a href="${href({team:true})}">Показать всех клиентов</a>
     </section>`}
     ${(data.page>1||data.pages>1)&&html`<nav class="ds-pages" aria-label="Страницы">
       ${data.page>1&&html`<a href="${href({...data,page:data.page-1})}">← Назад</a>`}
@@ -264,11 +260,11 @@ function card(data,{orders,links,history,actions,stats,addresses},csrf) {
           <a class="ds-btn ds-soft" href="/manager/orders/new?subject=${a.subject}${data.teamOrder?'&team=1':''}">Оформить заказ</a>
         </div>
         ${a.result!=='stop'&&addressBook(addresses)}
-        ${data.lead&&html`<h2>${a.manager?'Ответственный · '+a.owner:'Без ответственного'}</h2>`}
-        ${contactControls(a,data,csrf)}
-        ${actions.length>0&&html`<details><summary>${data.lead?'История контактов отдела':'Моя история контактов'}</summary>
+        <h2>${a.manager?'Ответственный · '+a.owner:'Без ответственного'}</h2>
+        ${(data.lead || data.viewerId===a.manager) && contactControls(a,data,csrf)}
+        ${actions.length>0&&html`<details><summary>История контактов отдела</summary>
           ${actions.map(x=>html`<div class="ds-event"><b>${date(iso(day(+x.created)))} · ${x.owner_change?labels.owner:labels[x.result]}</b>
-            ${data.lead&&html`<small>Ответственный · ${x.owner}</small>`}
+            <small>Ответственный · ${x.owner}</small>
             ${x.note&&(!x.owner_change||x.result==='owner')&&html`<p>${x.note}</p>`}</div>`)}
         </details>`}
         ${stats&&html`<details><summary>Статистика покупок</summary>

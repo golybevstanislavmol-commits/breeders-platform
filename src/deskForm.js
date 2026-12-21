@@ -87,6 +87,7 @@ function form({ base, token, key, cfg, days, client, repeat = null, edit = null 
       : html`<input type="hidden" name="key" value="${key}">`}
     <input type="hidden" name="revision" value="${require('./services/checkoutConfig').checkoutRevision(cfg,'desk')}">
     <input type="hidden" name="subject">
+    ${!edit && html`<input type="hidden" name="first_phone">`}
     ${repeat && html`<input type="hidden" name="repeat_id" value="${repeat.id}" data-lines="${JSON.stringify(repeat.lines)}">`}
     <noscript>Для оформления заказа включите JavaScript в браузере.</noscript>
     ${edit && html`<div class="df-draft" id="df-draft">
@@ -205,7 +206,7 @@ function form({ base, token, key, cfg, days, client, repeat = null, edit = null 
     </aside>
   </form>
   ${edit && html`<script src="/deskDraft.js?v=1" defer></script>`}
-  <script src="/deskForm.js?v=16" defer></script>`;
+  <script src="/deskForm.js?v=17" defer></script>`;
 }
 
 module.exports = { form, clientForForm };

@@ -304,7 +304,7 @@ test('Оформление на изолированной базе PostgreSQL',
     assert.ok(await key());
     await buyer('/app/cart/remove', {});
   });
-  await t.test('Изоляция двух менеджеров, передача контакта и отзыв роли',async()=>{
+  await t.test('Совместный доступ менеджеров, передача контакта и отзыв роли',async()=>{
     const first=session(),second=session(),root='/manager';
     const tokenOf=p=>p.html.match(/name="token" value="([^"]+)"/)[1];
     const role=async(uid,role)=>{
@@ -335,7 +335,7 @@ test('Оформление на изолированной базе PostgreSQL',
     const others=(await second(root)).html;
     assert.doesNotMatch(others,/Отдельная задача|Задачи|Просрочено|view=tasks/);
     assert.ok(!others.includes(url+'"'));
-    assert.equal((await second(url)).status,404);
+    assert.equal((await second(url)).status,200);
     const page=await first(url);
     assert.doesNotMatch(page.html,/name="due"|value="task"|value="assigned"/);
     const form={token:tokenOf(page),last:page.html.match(/name="last" value="(\d+)"/)[1],intent:'contact',result:'call',note:'Личная заметка'};
@@ -344,8 +344,8 @@ test('Оформление на изолированной базе PostgreSQL',
     assert.match((await first(url)).html,/Личная заметка/);
     const latest=(await one("SELECT max(id) id FROM analytics_actions WHERE subject='"+key+"'")).id;
     assert.equal((await assign(ids[1],latest)).status,303);
-    assert.equal((await first(url)).status,404);
-    assert.doesNotMatch((await second(url)).html,/Личная заметка/);
+    assert.equal((await first(url)).status,200);
+    assert.match((await second(url)).html,/Личная заметка/);
     const last=(await one("SELECT max(id) id FROM analytics_actions WHERE subject='"+key+"'")).id;
     assert.equal((await first(url,{...form,last})).status,409);
     assert.equal((await role(ids[1],'breeder')).status,303);

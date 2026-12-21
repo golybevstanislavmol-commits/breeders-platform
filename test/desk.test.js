@@ -86,9 +86,9 @@ test('Рабочее место менеджера на изолированно
     assert.equal((await admin(adminDesk)).status, 200);
     denied(await a(desk + '/clients', { token: tokenB, q: buyer.phone }));
     const subjects = rows => rows.map(c => c.subject).sort();
-    assert.deepEqual(subjects(await clients(a, desk, token, 'Покупатель')), ['c' + archived.id, subject]);
+    assert.deepEqual(subjects(await clients(a, desk, token, 'Покупатель')), ['c' + archived.id, subject, 'u'+other.id].sort());
     assert.deepEqual(subjects(await clients(a, desk, token, buyer.phone)), [subject]);
-    assert.deepEqual(await clients(b, desk, tokenB, buyer.phone), []);
+    assert.deepEqual(subjects(await clients(b,desk,tokenB,buyer.phone)),[subject]);
     assert.deepEqual(subjects(await clients(admin, adminDesk, adminToken, other.phone)), ['u' + other.id]);
     const [item] = json(await a(desk + '/products?q=' + product.sku)).items;
     for (const field of ['id', 'sku', 'price', 'stock']) assert.equal(item[field], product[field]);
@@ -98,7 +98,7 @@ test('Рабочее место менеджера на изолированно
   await t.test('Проверки на сервере до записи заказа', async () => {
     denied(await create({ token: tokenB }));
     denied(await create({ revision: 'устаревшая форма' }));
-    denied(await create({ subject: 'u' + other.id, name: other.name, phone: other.phone }));
+    denied(await create({ subject: 'u' + second.id, name: other.name, phone: other.phone }));
     denied(await create({ subject: 'new', phone: '8 (900) 000-00-14', name: 'Борис', consent: 'yes' }));
     denied(await create({ subject: 'new', phone: '+79000000016', name: 'Наталья', consent: '' }));
     denied(await create({ street: '' }));
@@ -135,12 +135,12 @@ test('Рабочее место менеджера на изолированно
     assert.doesNotMatch(detail.text, /<script>desk\(\)<\/script>/);
     assert.ok((await a(desk)).text.includes(url));
     assert.ok(!(await b(desk)).text.includes(url));
-    denied(await b(url));
+    assert.equal((await b(url)).status,200);
     denied(await b(url + '/status', { token: tokenB, from: 'new', status: 'cancelled' }));
     denied(await status(id, 'new', 'confirmed', { token: '' }));
     denied(await status(id, 'new', 'confirmed', { total: 1 }));
     denied(await status(id, 'new', 'delivered'));
-    assert.equal((await status(id, 'new', 'confirmed')).status, 303);
+    assert.equal((await b(url+'/status',{token:tokenB,from:'new',status:'confirmed',note:'Согласовано с клиентом'})).status,303);
     assert.match((await a(url)).text, /Согласовано с клиентом/);
     assert.doesNotMatch((await customer('/app/orders/' + id)).text, /Согласовано с клиентом/);
     denied(await status(id, 'new', 'cancelled'));
@@ -163,9 +163,9 @@ test('Рабочее место менеджера на изолированно
       { phone: phone.slice(1), desk_guest: true });
     assert.equal((await session()('/login', { phone, password })).location, '/login');
     assert.ok((await clients(a, desk, token, phone)).some(c => c.subject === 'u' + o.user_id));
-    assert.deepEqual(await clients(b, desk, tokenB, phone), []);
+    assert.equal((await clients(b,desk,tokenB,phone))[0].subject,'u'+o.user_id);
     assert.equal((await a(url)).status, 200);
-    denied(await b(url));
+    assert.equal((await b(url)).status,200);
     assert.equal((await db.query('SELECT 1 FROM users WHERE phone=$1', [phone])).rowCount, 0);
     for (const table of ['verified_phones', 'phone_challenges']) {
       assert.equal((await db.query('SELECT 1 FROM ' + table)).rowCount, 0, table);
@@ -175,7 +175,7 @@ test('Рабочее место менеджера на изолированно
     assert.equal((await order(o.id)).status, 'cancelled');
   });
 
-  await t.test('Передача клиента закрывает старую форму. Только администратор разрешает возврат баллов', async () => {
+  await t.test('Передача клиента меняет личную очередь. Только администратор разрешает возврат баллов', async () => {
     await db.query("INSERT INTO points(user_id,reason,amount) VALUES ($1,'manual',500)", [buyer.id]);
     await customer('/app/cart', { product_id: product.id, qty: 1 });
     const checkout = await customer('/app/order', { ...delivery, checkout_key: (await customer('/app/checkout')).text.match(/name="checkout_key" value="([^"]+)"/)[1], use_points: 1, points: 100 });
@@ -185,10 +185,10 @@ test('Рабочее место менеджера на изолированно
     assert.equal((await a(url)).status, 200);
     const stale = form();
     await assign(subject, second);
-    denied(await a(url));
-    denied(await a(desk + '/new', stale));
+    assert.equal((await a(url)).status,200);
+    denied(await a(desk + '/new', {...stale,token:tokenB}));
     denied(await status(id, 'new', 'cancelled'));
-    assert.deepEqual(await clients(a, desk, token, buyer.phone), []);
+    assert.equal((await clients(a,desk,token,buyer.phone))[0].subject,subject);
     assert.equal((await b(url)).status, 200);
     assert.deepEqual(await queue(b, { q: buyer.phone, source: 'site' }), [id]);
     const previous = await one('SELECT id FROM orders WHERE user_id=$1 AND created_by=$2', [buyer.id, first.id]);
@@ -284,8 +284,8 @@ test('Рабочее место менеджера на изолированно
     const newPage = desk + '/new?subject=' + key;
     const historyPage = desk + '?view=all&subject=' + key;
     assert.match((await a(newPage)).text, /Покупатель Вера/);
-    denied(await b(newPage));
-    denied(await b(desk + '/new', form({ token: tokenB, subject: key })));
+    assert.equal((await b(newPage)).status,200);
+    denied(await b(desk + '/new', form({ token, subject: key })));
     const body = form({ subject: key });
     const firstUrl = json(await a(desk + '/new', body)).url;
     assert.equal(json(await a(desk + '/new', body)).url, firstUrl);
@@ -319,7 +319,7 @@ test('Рабочее место менеджера на изолированно
     assert.deepEqual(await queue(a, { q: 'Вера', view: 'confirmed' }), [id]);
     assert.deepEqual(await queue(a, { q: 'Вера', view: 'new' }), [next]);
     assert.deepEqual(await queue(b, { q: archived.phone }), []);
-    denied(await b(historyPage));
+    assert.equal((await b(historyPage)).status,200);
 
     const contact = '/admin/breeders/contact/' + archived.id;
     const archiveToken = (await admin(contact)).text.match(/name="token" value="([^"]+)"/)[1];
@@ -390,10 +390,11 @@ test('Рабочее место менеджера на изолированно
     assert.equal(page.status, 200);
     assert.match(page.text, /Клиент сайта/);
     assert.match(page.text, /357[.,]55/);
-    denied(await b(path));
+    assert.equal((await b(path)).status,200);
     const lines = (price, sku = p.sku) => JSON.stringify([{ id: p.id, qty: 2, price, sku }]);
     const repeat = { key: randomUUID(), subject: key, repeat_id: String(id), lines: lines(357.55) };
-    denied(await b(desk + '/new', form({ ...repeat, token: tokenB })));
+    const teamCopy=json(await b(desk+'/new',form({...repeat,token:tokenB,key:randomUUID()})));
+    assert.equal((await order(Number(teamCopy.url.split('/').pop()))).created_by,second.id);
     denied(await create({ ...repeat, subject: 'u' + substitute.id }));
     const priceChange = await create({ ...repeat, lines: lines(p.price) });
     assert.equal(priceChange.status, 409);
@@ -413,7 +414,7 @@ test('Рабочее место менеджера на изолированно
     assert.deepEqual(await order(id), original);
   });
 
-  await t.test('Повтор из 1С разрешён только для своего контакта с однозначным владельцем заказа', async () => {
+  await t.test('Повтор из 1С доступен отделу при однозначной связи с покупателем', async () => {
     const contact = (phone, name) => one(`INSERT INTO archive_contacts(phone,display_name,disposition)
       VALUES ($1,$2,'customer') RETURNING id,phone`, [phone, name]);
     const c = await contact('+79000000023', 'Владелец заказа');
@@ -448,14 +449,14 @@ test('Рабочее место менеджера на изолированно
     assert.equal(list.status,200);
     assert.match(list.text,/УТ-112233/);
     assert.doesNotMatch(list.text,/УТ-112234|УТ-112235/);
-    denied(await b(open(original)+'?team=1&subject='+key));
+    assert.equal((await b(open(original)+'?team=1&subject='+key)).status,200);
     denied(await a(open(original)+'?subject='+otherKey));
     for (const o of [hidden, ambiguous]) denied(await a(open(o)));
-    assert.doesNotMatch((await b(historyUrl+'?team=1&owner='+first.id)).text,/УТ-112233/);
+    assert.match((await b(historyUrl+'?team=1&owner='+first.id)).text,/УТ-112233/);
     const path = (o, subject = key) => desk + '/new?repeat=a' + o.id + '&subject=' + subject;
     const repeat = (o, subject = key) => ({ subject, repeat_id: 'a' + o.id });
-    denied(await b(path(original)));
-    denied(await b(desk + '/new', form({ ...repeat(original), token: tokenB })));
+    assert.equal((await b(path(original))).status,200);
+    denied(await b(desk + '/new', form({ ...repeat(original), token })));
     denied(await a(path(original, otherKey)));
     denied(await create(repeat(original, otherKey)));
     for (const o of [hidden, ambiguous]) {
@@ -499,9 +500,9 @@ test('Рабочее место менеджера на изолированно
     assert.ok(!replaced.text.includes('href="/app/product/'+product.id+'"'));
     assert.ok(replaced.text.includes('href="/app/shop?q='+product.sku+'"'));
     await assign(key,second);
-    denied(await a(open(original)));
-    denied(await a(open(ambiguous)));
-    assert.doesNotMatch((await a(historyUrl)).text,/УТ-112233|УТ-112235/);
+    assert.equal((await a(open(original))).status,200);
+    assert.equal((await a(open(ambiguous))).status,200);
+    assert.match((await a(historyUrl)).text,/УТ-112233|УТ-112235/);
     assert.equal((await b(open(ambiguous))).status,200);
   });
 });

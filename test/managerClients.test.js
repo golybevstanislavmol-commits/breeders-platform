@@ -64,7 +64,7 @@ test('Клиенты менеджера, контакты и общая исто
       assert.match(rows,/Алёна/);
       assert.doesNotMatch(rows,/Задача из архива|Не мой клиент/);
     }
-    assert.equal((await get('/manager/u'+foreign.id)).status,404);
+    assert.equal((await get('/manager/u'+foreign.id)).status,200);
   });
 
   await t.test('Сохраняются результат разговора, история, фильтр и запрет связи. Задачи недоступны',async()=>{
@@ -118,7 +118,7 @@ test('Клиенты менеджера, контакты и общая исто
     assert.match(full,/Личный адрес/);
     assert.match(full,/Чужая заметка/);
     assert.ok(full.includes(buyer.phone));
-    assert.doesNotMatch(await page('/manager/orders/archive'),/УТ-777/);
+    assert.match(await page('/manager/orders/archive'),/УТ-777/);
     assert.match(card,/Покупка сайта[\s\S]*УТ-112/);
     assert.equal(card.match(/УТ-555/g).length,1);
     assert.doesNotMatch(card,/Чужая покупка|Чужая заметка|Личный адрес|УТ-777/);
@@ -126,14 +126,15 @@ test('Клиенты менеджера, контакты и общая исто
     assert.ok(card.includes('new?repeat='+site.id+'&subject='+uid));
     await db.query('INSERT INTO analytics_daily(day,summary) VALUES (current_date,$1) ON CONFLICT(day) DO UPDATE SET summary=excluded.summary',
       [{clients:[{key:uid,last:today,rub:150,kg:1,brands:[['Архивная марка',1]]}]}]);
-    assert.match(await page(profile),/Архивная марка/);
+    assert.doesNotMatch(await page(profile),/Архивная марка/);
     await assign('c'+contact.id,other);
-    assert.equal((await get(archiveLink)).status,404);
-    assert.equal((await get(archiveLink+'?subject='+uid)).status,404);
-    assert.doesNotMatch(await page(profile),/Корм из архива|УТ-112|Архивная марка/);
+    assert.equal((await get(archiveLink)).status,200);
+    assert.equal((await get(archiveLink+'?subject='+uid)).status,200);
+    assert.match(await page(profile),/Корм из архива/);
+    assert.match(await page(profile),/Архивная марка/);
     const stale=form(await page(profile));
     await assign(uid,other);
-    assert.equal((await get(profile)).status,404);
+    assert.equal((await get(profile)).status,200);
     assert.equal((await get(profile,stale)).status,409);
   });
 
@@ -155,9 +156,10 @@ test('Клиенты менеджера, контакты и общая исто
     await db.query("INSERT INTO orders(user_id,items,address,total) VALUES ($1,'[]','',20),($2,'[]','',21)",[free.id,privateBuyer.id]);
     const freePath='/manager/u'+free.id+'?team=1&owner=free';
     const ownerPath='/manager?team=1&owner='+other.id;
-    const forbid=/Покупатель без назначения|Клиент руководителя|Загрузка менеджеров|Весь отдел/;
-    assert.doesNotMatch(await page('/manager?team=1'),forbid);
-    assert.equal((await get(freePath)).status,404);
+    const forbid=/Сменить ответственного|Назначить ответственного/;
+    assert.match(await page('/manager?team=1'),/Клиент руководителя/);
+    assert.doesNotMatch(await page(freePath),forbid);
+    assert.equal((await get(freePath)).status,200);
     const pendingPath='/manager/c'+pending.id;
     const ordinary=form(await page(pendingPath));
     assert.equal((await get(pendingPath,{...ordinary,manager:other.id})).status,403);
@@ -230,6 +232,6 @@ test('Клиенты менеджера, контакты и общая исто
     assert.match(await page(ownerPath),/Покупатель без назначения/);
     cookie='';
     await get('/login',{phone:manager.phone,password});
-    assert.equal((await get(freePath)).status,404);
+    assert.equal((await get(freePath)).status,200);
   });
 });

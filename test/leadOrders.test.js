@@ -53,7 +53,7 @@ test('Заказы главного менеджера и границы отд�
     const value = name => page.html.match(new RegExp('name="' + name + '" value="([^"]+)"'))[1];
     const token = value('token'), revision = value('revision');
     return {
-      request,
+      request,token,
       queue:async (query = '') => {
         const page = await request(desk + query);
         assert.equal(page.status, 200);
@@ -93,7 +93,7 @@ test('Заказы главного менеджера и границы отд�
     denied(await head.request(order+'/edit'));
     denied(await head.change(privateId,'confirmed'));
     denied(await rep.request(order+'?team=1'));
-    denied(await rep.request(url+'/s'+freeId));
+    assert.equal((await rep.request(url+'/s'+freeId)).status,200);
     const mine=await rep.request(url+'?source=shop&team=1');
     assert.ok(mine.html.includes(other.phone) && !mine.html.includes(privateBuyer.phone));
     assert.equal((await rep.request(url+'/s'+otherId)).status,200);
@@ -137,8 +137,9 @@ test('Заказы главного менеджера и границы отд�
     assert.doesNotMatch(stoppedPage.html,/href="tel:/);
     denied(await rep.request(desk+'/new?repeat=a'+saved.id+'&subject='+contact.subject));
     await assign(contact,lead);
-    denied(await rep.request(open(saved)));
-    assert.doesNotMatch((await rep.request(url)).html,/Номер-165|Номер-168/);
+    assert.equal((await rep.request(open(saved))).status,200);
+    assert.match((await rep.request(url)).html,/Номер-165/);
+    assert.doesNotMatch((await rep.request(url)).html,/Номер-168/);
   });
 
   await t.test('Личные заказы, отдел и ответственный. Подмена параметров не расширяет права', async () => {
@@ -146,8 +147,8 @@ test('Заказы главного менеджера и границы отд�
     assert.deepEqual(await head.queue('?team=1'), [ownId,otherId,freeId,sharedId]);
     assert.deepEqual(await head.queue('?team=1&owner=' + manager.id), [otherId]);
     assert.deepEqual(await head.queue('?team=1&owner=free'), [freeId]);
-    assert.deepEqual(await rep.queue('?team=1&owner=' + lead.id), [otherId]);
-    denied(await rep.create(own.subject,{role:'lead_manager', manager:lead.id, owner:lead.id}));
+    assert.deepEqual(await rep.queue('?team=1&owner=' + lead.id), [ownId]);
+    denied(await rep.create(privateBuyer.subject,{role:'lead_manager',manager:lead.id,owner:lead.id}));
     assert.deepEqual(await head.search(other.phone), [other.subject]);
     assert.deepEqual(await head.search(free.phone), [free.subject]);
     for (const hidden of [privateBuyer, manager, noOrders]) {
@@ -159,8 +160,8 @@ test('Заказы главного менеджера и границы отд�
       denied(await head.change(id, 'confirmed'));
     }
     for (const id of [ownId,freeId]) {
-      denied(await rep.request(desk + '/' + id + '?team=1'));
-      denied(await rep.change(id, 'confirmed'));
+      assert.equal((await rep.request(desk+'/'+id+'?team=1')).status,200);
+      assert.equal((await rep.request(desk+'/'+id+'/edit')).status,200);
     }
     for (const path of ['/admin/desk','/admin/users/new','/admin/payments']) {
       assert.equal((await head.request(path)).status,403);
@@ -175,7 +176,7 @@ test('Заказы главного менеджера и границы отд�
       assert.deepEqual([...page.html.matchAll(/id="order-(\d+)"/g)].map(m=>+m[1]),[id]);
     }
     denied(await head.request(clientOrders(privateBuyer)));
-    denied(await rep.request(clientOrders(free)));
+    assert.equal((await rep.request(clientOrders(free))).status,200);
   });
 
   await t.test('Главный обрабатывает и повторяет заказ, постоянный ответственный сохраняется', async () => {
@@ -291,14 +292,60 @@ test('Заказы главного менеджера и границы отд�
     await assign(other,manager);
   });
 
+  await t.test('Первый заказ · поиск у обоих менеджеров, назначение только после успешной записи', async () => {
+    const first=await createUser('Тестович Станислав',81);
+    const verified=buyer=>db.query('INSERT INTO verified_phones(phone,uid,main) VALUES($1,$2,true)',[buyer.phone,buyer.id]);
+    await verified(first);
+    const params={first_phone:first.phone};
+    for (const viewer of [head,rep]) {
+      const response=await viewer.request(desk+'/clients',{token:viewer.token,q:'тестов'});
+      const [hit]=JSON.parse(response.html).items;
+      assert.equal(hit.subject,first.subject);
+      assert.equal(hit.phone,first.phone);
+      assert.equal(hit.firstOrder,true);
+      assert.equal(hit.hasAddresses,false);
+      assert.deepEqual(await viewer.search('0081'),[first.subject]);
+      denied(await viewer.request(desk+'/addresses',{token:viewer.token,subject:first.subject}));
+      denied(await viewer.request(clientOrders(first)));
+      denied(await viewer.create(first.subject));
+      denied(await viewer.create(first.subject,{first_phone:other.phone}));
+      denied(await viewer.create(privateBuyer.subject,{first_phone:privateBuyer.phone}));
+    }
+    const bad=await rep.create(first.subject,{...params,lines:'[]'});
+    assert.equal(bad.status,400);
+    const owners=()=>db.query('SELECT manager,actor,owner_change FROM analytics_actions WHERE subject=$1',[first.subject]);
+    assert.equal((await owners()).rowCount,0);
+    const otherManager=await createUser('Другой менеджер',84,'manager');
+    const rival=await login(otherManager);
+    const pair=await Promise.all([rep.create(first.subject,params),rival.create(first.subject,params)]);
+    assert.deepEqual(pair.map(r=>r.status).sort(),[200,409]);
+    denied(await head.create(first.subject,params));
+    const [winner,loser,ownerId]=pair[0].status===200?[rep,rival,manager.id]:[rival,rep,otherManager.id];
+    assert.deepEqual((await owners()).rows,[{manager:ownerId,actor:ownerId,owner_change:true}]);
+    assert.equal((await one('SELECT count(*)::int n FROM orders WHERE user_id=$1',[first.id])).n,1);
+    assert.equal((await winner.request(clientOrders(first))).status,200);
+    assert.deepEqual(await loser.search(first.phone),[first.subject]);
+    assert.equal((await loser.request(clientOrders(first))).status,200);
+    const blocked=await createUser('Закрытый покупатель',82);
+    await verified(blocked);
+    await assign(blocked,admin);
+    assert.deepEqual(await rep.search(blocked.phone),[]);
+    assert.deepEqual(await head.search(blocked.phone),[]);
+    const linked=await createUser('Служебный контакт',83);
+    await verified(linked);
+    await db.query("INSERT INTO archive_contacts(phone,disposition) VALUES ($1,'service')",[linked.phone]);
+    assert.deepEqual(await rep.search(linked.phone),[]);
+    denied(await head.create(linked.subject,{first_phone:linked.phone}));
+  });
+
   await t.test('После понижения роли старый сеанс и сохранённая форма теряют доступ', async () => {
     await db.query("UPDATE users SET role='manager' WHERE id=$1",[lead.id]);
     const rejected = await head.change(freeId,'confirmed');
     assert.ok([302,403].includes(rejected.status));
     assert.equal((await one('SELECT status FROM orders WHERE id=$1',[freeId])).status,'new');
     const former = await login(lead);
-    assert.deepEqual(await former.queue('?team=1'),[ownId]);
-    denied(await former.request(desk + '/' + otherId));
-    denied(await former.create(other.subject));
+    assert.ok((await former.queue('?team=1')).includes(ownId));
+    assert.equal((await former.request(desk+'/'+otherId)).status,200);
+    denied(await former.request(desk+'/archive/s'+privateId));
   });
 });

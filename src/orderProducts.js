@@ -1,30 +1,36 @@
 const { html } = require('./html');
 const { productUrl } = require('./shopViews');
 
+const {ref,variant} = require('./onec/identity');
 const sku = item => String(item.sku || '').trim();
 
 // На сайте сверяем также артикул, чтобы не открыть заменённую карточку.
 // Архивные номера 1С не являются идентификаторами товаров магазина.
 function match(item,p) {
-  return p?.active && p.price>0 && (!sku(item) || sku(item)===sku(p)) ? p : null;
+  return p?.active && p.price>0 && (item.ref ? ref(item.ref)===p.onec_ref : !sku(item) || sku(item)===sku(p)) ? p : null;
 }
 
-// Одна выборка для видимой страницы. Не добавляем ссылки в снимки заказов.
+// Старый архив не хранил ключ упаковки. Только единственная подходящая
+// фасовка с тем же коэффициентом годится для автоматического повтора.
+function archived(item, rows) {
+  const key = ref(item.ref);
+  if (!key) return null;
+  const found = rows.filter(p => p.onec_ref===key &&
+    variant(p.onec_variant)===variant(item.variantRef) &&
+    (!item.packRef || ref(item.packRef)===p.onec_pack) &&
+    (item.pack>0 ? p.onec_units*item.pack===+item.qty : p.onec_units===1));
+  return found.length===1 && found[0].active && found[0].price>0 ? found[0] : null;
+}
 async function resolve(db,site,archive) {
   const ids = site.map(i=>i.product_id).filter(Number.isInteger);
-  const codes = [...new Set(archive.map(sku).filter(Boolean))];
+  const refs = [...new Set(archive.map(l=>ref(l.ref)).filter(Boolean))];
   const links = new Map();
-  if (!ids.length && !codes.length) return links;
-  const {rows} = await db.query(`SELECT id,sku,active,price FROM products
-    WHERE active AND price>0 AND (id=ANY($1::int[]) OR trim(sku)=ANY($2::text[]))`,[ids,codes]);
-  const byId = new Map(), bySku = new Map();
-  for (const p of rows) {
-    byId.set(p.id,p);
-    const key=sku(p);
-    if (key) bySku.set(key,bySku.has(key) ? null : p);
-  }
+  if (!ids.length && !refs.length) return links;
+  const {rows} = await db.query(`SELECT id,sku,active,price,onec_ref,onec_pack,onec_variant,onec_units FROM products
+    WHERE id=ANY($1::int[]) OR onec_ref=ANY($2::uuid[])`,[ids,refs]);
+  const byId = new Map(rows.map(p=>[p.id,p]));
   for (const item of site) links.set(item,byId.get(item.product_id));
-  for (const item of archive) links.set(item,bySku.get(sku(item)));
+  for (const item of archive) links.set(item,archived(item,rows));
   return links;
 }
 
@@ -38,4 +44,4 @@ function title(item,row) {
   return html`<a class="ds-product" href="${href}" target="_blank" rel="noopener" title="${hint}">${label}<span aria-hidden="true"> ↗</span></a>`;
 }
 
-module.exports={resolve,title};
+module.exports={resolve,title,archived};

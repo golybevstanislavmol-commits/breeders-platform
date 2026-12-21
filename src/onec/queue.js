@@ -1,5 +1,7 @@
 const {exchange,Stop,check,checkWarehouse,fingerprint,draft}=require('./exchange');
 const warehouse=require('./warehouse');
+const {lineKey}=require('./identity');
+const intake=require('./intake');
 const clients=require('./newClient');
 const {award}=require('../points');
 const {randomUUID}=require('node:crypto');
@@ -23,15 +25,25 @@ async function previous(db,o){
  FROM ut_orders u JOIN orders prior ON prior.id=u.order_id
  WHERE prior.user_id=$1 AND prior.id<>$2 AND prior.status<>'cancelled'
  AND prior.details->>'method'='pickup' AND prior.details->>'point'=$3
- AND prior.details->>'payment'=$4 AND u.state IN ('synced','done') AND u.job->>'ref' IS NOT NULL LIMIT 2`,
+ AND u.job->'map'->>'retail' IS DISTINCT FROM 'true' AND prior.details->>'payment'=$4 AND u.state IN ('synced','done') AND u.job->>'ref' IS NOT NULL LIMIT 2`,
  [o.user_id,o.id,o.details.point,o.details.payment]);
  return rows.length===1?rows[0].mapping:null;
 }
 async function automatic(db,o,actor){
- if(process.env.ONEC_ORDER_EXCHANGE!=='1'||process.env.ONEC_ORDER_AUTO!=='1'||o.status!=='confirmed')return;
+ if(!o.onec_auto||!intake.enabled()||!['new','confirmed'].includes(o.status))return;
+ const hold=reason=>db.query('UPDATE orders SET onec_review=$2 WHERE id=$1',[o.id,reason]);
+ if(intake.retail()){
+  if((await db.query('SELECT FROM ut_orders WHERE order_id=$1',[o.id])).rowCount)return;
+  const reason=await intake.review(db,o);
+  if(reason)return hold(reason);
+  await hold(null);
+  return enqueue(db,o.id,actor,{action:'prepare',hash:fingerprint(o),map:intake.retailMap(o.details)});
+ }
+ if(o.status!=='confirmed')return;
  const prior=await previous(db,o);
  const map=prior||await clients.candidate(db,o);
- if(!map)return;
+ if(!map||map.warehouse!==intake.warehouseFor(o.details.point))return hold('Проверьте связь с партнёром, контрагентом и складом.');
+ await hold(null);
  await enqueue(db,o.id,actor,{action:'prepare',newClient:!prior,hash:fingerprint(o),map});
 }
 async function plan(pool,id,body){
@@ -63,7 +75,7 @@ async function plan(pool,id,body){
   check(row.job.hash===fingerprint(o)&&old.Соглашение_Key===doc.Соглашение_Key&&old.Организация_Key===doc.Организация_Key&&old.Валюта_Key===doc.Валюта_Key,'Изменились условия заказа');
   let next=Math.max(...old.Товары.map(t=>Number(t.КлючСвязи)));
   for(const t of doc.Товары){
-   const before=old.Товары.find(v=>v.Номенклатура_Key===t.Номенклатура_Key);
+   const before=old.Товары.find(v=>lineKey(v)===lineKey(t));
    t.КлючСвязи=before?.КлючСвязи||String(++next);
    t.ИдентификаторСтроки=before?.ИдентификаторСтроки||t.ИдентификаторСтроки;
    t.ДатаОтгрузки=old.ДатаОтгрузки;
@@ -71,7 +83,7 @@ async function plan(pool,id,body){
   doc.ЭтапыГрафикаОплаты=[{...old.ЭтапыГрафикаОплаты[0],СуммаПлатежа:doc.СуммаДокумента}];
   doc.ДатаОтгрузки=old.ДатаОтгрузки;
  }
- check(new Set(doc.Товары.map(t=>t.Номенклатура_Key)).size===doc.Товары.length,'Объедините повторяющиеся позиции');
+ check(new Set(doc.Товары.map(lineKey)).size===doc.Товары.length,'Объедините повторяющиеся позиции');
  return {...row?.job,...prepared,prior:row?.job.doc,priorNames:row?.job.names,map,hash:fingerprint(o),action:row?'edit':'create',revision,
   names:(revision||o).items.map(t=>t.name),id,token:randomUUID(),expires:Date.now()+300000};
 }
@@ -88,7 +100,7 @@ async function confirm(db,job,actor){
 async function cancel(db,o,actor){
  const row=(await db.query('SELECT * FROM ut_orders WHERE order_id=$1 FOR UPDATE',[o.id])).rows[0];
  if(!row)return false;
- check(o.status==='confirmed'&&row.state==='synced'&&row.job.hash===fingerprint(o)&&row.job.remote==='КОбеспечению','Сначала сверьте заказ с 1С');
+ check((o.status==='confirmed'||o.status==='new'&&row.job.map?.retail)&&row.state==='synced'&&row.job.hash===fingerprint(o)&&row.job.remote==='КОбеспечению','Сначала сверьте заказ с 1С');
  checkWarehouse(row.job.warehouse,row.job.ref);
  await enqueue(db,o.id,actor,{...row.job,action:'cancel'});
  return true;
@@ -96,7 +108,10 @@ async function cancel(db,o,actor){
 async function finish(db,id,job,result){
  const {o,row}=await locked(db,id);
  check(job.hash===fingerprint(o),'Состав заказа изменён на сайте');
- if(result.closed&&o.status==='confirmed'){
+ if(result.closed&&job.action!=='cancel'&&(o.points_used||o.cancel_request_id||o.details?.payment_review||['online','invoice'].includes(o.details?.payment))){
+  throw new Stop('Заказ закрыт в 1С. Администратору нужно проверить оплату и баллы перед отменой.');
+ }
+ if(result.closed&&(o.status==='confirmed'||o.status==='new'&&job.map?.retail)){
   await db.query("UPDATE orders SET status='cancelled',updated_at=now() WHERE id=$1",[id]);
   await audit.record(db,o,job.action==='cancel'?row.actor:null,{status:'cancelled',source:'onec',note:'Отмена подтверждена в 1С'});
   if(o.points_used)await award(db,{userId:o.user_id,amount:o.points_used,reason:'refund',refType:'order',refId:id,comment:'Отмена заказа №'+id});
@@ -126,12 +141,17 @@ async function tick(pool,inTx,io){
   const {order_id:id,job}=row;
   try{
    const o=(await client.query('SELECT * FROM orders WHERE id=$1',[id])).rows[0];
-   check(job.hash===fingerprint(o)&&(job.action==='poll'||o.status==='confirmed'),'Заказ изменился на сайте');
+   check(job.hash===fingerprint(o)&&(job.action==='poll'||o.status==='confirmed'||o.status==='new'&&job.map?.retail),'Заказ изменился на сайте');
    const save=async patch=>{
     Object.assign(job,patch);
     await client.query('UPDATE ut_orders SET job=$2 WHERE order_id=$1',[id,job]);
    };
    if(job.action==='prepare'){
+    if(job.map?.retail){
+     if(!require('./retailAccount').configured())await require('./retailAccount').refresh();
+     const reason=await intake.review(client,o);
+     check(intake.retail()&&o.onec_auto&&!reason,reason||'Розничная отправка отключена');
+    }
     const resolve=job.newClient?async order=>{
      check(job.hash===fingerprint(order),'Изменился заказ');
      const allowed=await clients.candidate(client,order);

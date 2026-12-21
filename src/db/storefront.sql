@@ -48,3 +48,13 @@ CREATE UNIQUE INDEX IF NOT EXISTS points_once_idx ON points(user_id, reason, ref
   WHERE reason IN ('registration','order','review','referral','referral_welcome','redeem','refund');
 CREATE UNIQUE INDEX IF NOT EXISTS points_once_ref_order_idx ON points(user_id, reason, ref_type, ref_id)
   WHERE reason = 'referral_order';
+
+-- Один product.id навсегда соответствует одной позиции 1С. external_id — только ключ контента.
+ALTER TABLE products ADD COLUMN IF NOT EXISTS onec_ref uuid;
+ALTER TABLE products ADD COLUMN IF NOT EXISTS onec_pack uuid;
+ALTER TABLE products ADD COLUMN IF NOT EXISTS onec_variant uuid;
+ALTER TABLE products ADD COLUMN IF NOT EXISTS onec_units integer CHECK (onec_units > 0);
+ALTER TABLE products ADD COLUMN IF NOT EXISTS onec_issue text;
+CREATE UNIQUE INDEX IF NOT EXISTS products_onec_idx ON products
+  (onec_ref, onec_pack, coalesce(onec_variant,'00000000-0000-0000-0000-000000000000'::uuid))
+  WHERE onec_ref IS NOT NULL;

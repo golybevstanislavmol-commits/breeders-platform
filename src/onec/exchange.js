@@ -2,6 +2,7 @@ const {configuration}=require('./metadata');
 const {read,condition}=require('./audit');
 const {prepareOrder}=require('./orderFields');
 const {load}=require('./simulator');
+const intake=require('./intake');
 const {createHash}=require('node:crypto');
 
 const entity='Document_ЗаказКлиента';
@@ -12,7 +13,12 @@ function checkWarehouse(state,key){
  if(state!=='clear')throw Object.assign(new Stop(warehouse.reason(state)||warehouse.reason('unknown')),
   {warehouse:state==='locked'?'locked':'unknown',ref:key});
 }
-const {guid}=require('./identity');
+const {guid,lineKey,stockKey}=require('./identity');
+function quantities(doc){
+ const totals=new Map();
+ for(const t of doc.Товары)totals.set(stockKey(t),(totals.get(stockKey(t))||0)+t.Количество);
+ return doc.Товары.map(t=>totals.get(stockKey(t)));
+}
 function fingerprint(o){
  return createHash('sha256').update(JSON.stringify([o.user_id,o.items,o.total,o.points_used,o.details,o.comment])).digest('hex');
 }
@@ -38,22 +44,31 @@ const api={lookup,warehouse:warehouse.inspect,stock:require('./orderStock').stoc
 const one=(rows,msg)=>{check(rows.length===1,msg);return rows[0]};
 async function draft(db,id,m,env=process.env,query=read,revision=null,resolveClient=null){
  const s=await load(db,id,query,revision);
- check(s&&s.o.status==='confirmed'&&!s.live.limited&&s.live.template,'Проверьте подтверждение, доступ к 1С и типовое соглашение');
- check(s.d.method==='pickup'&&['cash','card'].includes(s.d.payment),'Поддерживается самовывоз с оплатой при получении');
- check(s.fields.СкидкиРассчитаны&&s.goods>0,'Проверьте артикулы, цены и распределение скидок');
+ const retail=m.retail===true;
+ if(retail){
+  const allowed=s&&intake.retailMap(s.d,env);
+  check(!resolveClient&&intake.retail(env)&&s?.o.onec_auto&&allowed&&
+   ['partner','party','warehouse'].every(k=>allowed[k]===m[k]),'Изменились настройки розничной продажи');
+ }
+ check(s&&(s.o.status==='confirmed'||retail&&s.o.status==='new')&&!s.live.limited&&s.live.template,'Проверьте подтверждение, доступ к 1С и типовое соглашение');
+ check(retail||s.d.method==='pickup'&&['cash','card'].includes(s.d.payment),'Поддерживается самовывоз с оплатой при получении');
+ check(s.fields.СкидкиРассчитаны&&s.goods>0,'Проверьте привязки 1С, цены и распределение скидок');
  const a=s.live.template;
  check([m.warehouse,a.Ref_Key,a.Организация_Key,a.Валюта_Key].every(guid)&&a.ЦенаВключаетНДС,'Проверьте ссылки и соглашение с НДС');
  const catalog=async(name,key,fields)=>one(await query('Catalog_'+name,['Ref_Key',...fields],
   'DeletionMark eq false and '+condition([key],'Ref_Key'),2),'Не найден объект 1С · '+name);
  const wh=await catalog('Склады',m.warehouse,['Description']);
  const now=new Date(Date.now()+10800000).toISOString().slice(0,19);
- check(new Set(s.fields.Товары.map(t=>t.Номенклатура_Key)).size===s.lines.length,'Объедините повторяющиеся позиции');
+ check(new Set(s.fields.Товары.map(lineKey)).size===s.lines.length,'Объедините повторяющиеся позиции');
  const rates=JSON.parse(env.ONEC_VAT_RATES||'{}');
+ const courier=retail&&s.d.method==='courier';
+ if(courier)check(/^\d{4}-\d{2}-\d{2}$/.test(s.d.date)&&s.d.date>=now.slice(0,10),'Сверьте дату доставки');
+ const ship=courier?s.d.date+'T00:00:00':now;
  const lines=s.fields.Товары.map((t,i)=>{
-  const unit=s.lines[i].match.ЕдиницаИзмерения_Key,rate=rates[t.СтавкаНДС_Key];
+  const unit=t.Упаковка_Key,rate=rates[t.СтавкаНДС_Key];
   check([unit,t.Номенклатура_Key,t.СтавкаНДС_Key].every(guid)&&[0,5,7,10,20,22].includes(rate),
    'Проверьте упаковку и настройку ставки НДС · '+s.lines[i].sku+' · '+t.СтавкаНДС_Key);
-  return {...t,Склад_Key:m.warehouse,Упаковка_Key:unit,ДатаОтгрузки:now,
+  return {...t,Склад_Key:m.warehouse,Упаковка_Key:unit,ДатаОтгрузки:ship,
    СуммаНДС:Math.round(t.Сумма*100*rate/(100+rate))/100};
  });
  if(resolveClient){
@@ -61,34 +76,43 @@ async function draft(db,id,m,env=process.env,query=read,revision=null,resolveCli
   Object.assign(m,await resolveClient(s.o));
  }
  check(guid(m.partner)&&guid(m.party),'Проверьте ссылки на клиента');
- const partner=await catalog('Партнеры',m.partner,['Description','КонтактнаяИнформация']);
+ const partner=await catalog('Партнеры',m.partner,retail?['Description']:['Description','КонтактнаяИнформация']);
  const party=await catalog('Контрагенты',m.party,['Description','Партнер_Key']);
  const digits=v=>String(v||'').replace(/\D/g,'').slice(-10);
- check(party.Партнер_Key===m.partner&&s.verified&&digits(s.phone).length===10&&
+ if(retail){
+  check(party.Партнер_Key===m.partner&&[partner,party].every(r=>require('./retailAccount').accountName(r.Description)),
+   'Проверьте розничного покупателя и его контрагента');
+  check(s.verified||s.o.created_by,'Телефон должен быть подтверждён покупателем или введён сотрудником');
+ }else check(party.Партнер_Key===m.partner&&s.verified&&digits(s.phone).length===10&&
   partner.КонтактнаяИнформация.some(c=>digits(c.НомерТелефона)===digits(s.phone)),
   'Проверьте связь плательщика с партнёром и подтверждённый телефон покупателя');
- const doc=prepareOrder({...s.fields,Date:now,ДатаОтгрузки:now,Партнер_Key:m.partner,Контрагент_Key:m.party,
+ const comment=retail?['Заказ сайта № '+s.external,require('../checkout').detailsText(s.o),
+  s.o.points_used?'Списано баллов: '+s.o.points_used:null,
+  s.o.comment?'Комментарий: '+s.o.comment:null].filter(Boolean).join('\n'):
+  [s.external,s.d.point,s.o.comment].filter(Boolean).join(' · ');
+ const doc=prepareOrder({...s.fields,Date:now,ДатаОтгрузки:ship,Партнер_Key:m.partner,Контрагент_Key:m.party,
   Склад_Key:m.warehouse,Соглашение_Key:a.Ref_Key,Организация_Key:a.Организация_Key,Валюта_Key:a.Валюта_Key,
   ЦенаВключаетНДС:true,НалогообложениеНДС:'ПродажаОблагаетсяНДС',ХозяйственнаяОперация:'РеализацияКлиенту',
-  ФормаОплаты:s.d.payment==='cash'?'Наличная':'Безналичная',СпособДоставки:'Самовывоз',ТребуетсяДоставка:false,
-  Комментарий:[s.external,s.d.point,s.o.comment].filter(Boolean).join(' · '),Товары:lines,
+  ФормаОплаты:s.d.payment==='cash'?'Наличная':'Безналичная',СпособДоставки:courier?'':'Самовывоз',ТребуетсяДоставка:false,
+  Комментарий:comment,Товары:lines,
   ЭтапыГрафикаОплаты:[{LineNumber:1,ВариантОплаты:'КредитСдвиг',ВариантОтсчета:'ОтДатыОтгрузки',
-   ДатаОтгрузки:now,ДатаПлатежа:now,СуммаПлатежа:s.goods,ПроцентПлатежа:100}]},s.fields);
+   ДатаОтгрузки:ship,ДатаПлатежа:ship,СуммаПлатежа:s.goods,ПроцентПлатежа:100}]},s.fields);
  return {doc,hash:fingerprint(s.o),labels:[partner.Description,party.Description,wh.Description],duplicate:s.live.duplicate};
 }
 const clean=t=>Object.fromEntries(Object.entries(t).filter(([k])=>k!=='Ref_Key'&&!k.includes('@')&&!k.includes('odata.')));
 function same(x,d){
  return ['НомерПоДаннымКлиента','Партнер_Key','Контрагент_Key','Склад_Key','Соглашение_Key','Организация_Key','Валюта_Key','СуммаДокумента'].every(k=>x[k]===d[k])&&
-  x.Товары.length===d.Товары.length&&x.Товары.every((t,i)=>['ИдентификаторСтроки','Номенклатура_Key','Склад_Key','Количество','КоличествоУпаковок','Цена','СуммаСНДС','СуммаНДС','Отменено'].every(k=>t[k]===d.Товары[i][k]))&&
+  x.Товары.length===d.Товары.length&&x.Товары.every((t,i)=>lineKey(t)===lineKey(d.Товары[i])&&['ИдентификаторСтроки','Номенклатура_Key','Склад_Key','Количество','КоличествоУпаковок','Цена','СуммаСНДС','СуммаНДС','Отменено'].every(k=>t[k]===d.Товары[i][k]))&&
   x.ЭтапыГрафикаОплаты.length===1&&x.ЭтапыГрафикаОплаты[0].СуммаПлатежа===d.СуммаДокумента;
 }
 const cancelled=x=>x.Статус==='Закрыт'&&x.СуммаДокумента===0&&x.Товары.length>0&&x.Товары.every(t=>t.Отменено);
 async function exchange(job,save,io=api){
  const {doc,action}=job,external=doc.НомерПоДаннымКлиента;
  let x=await io.lookup(external);
+ const totals=quantities(doc);
  const available=async key=>{
   const balances=await io.stock(doc,key);
-  check(balances.length===doc.Товары.length&&balances.every((b,i)=>!b.shipping&&b.free+b.reserved>=doc.Товары[i].Количество),
+  check(balances.length===doc.Товары.length&&balances.every((b,i)=>!b.shipping&&b.free+b.reserved>=totals[i]),
    'Недостаточно свободного товара или уже началась отгрузка');
  };
  if(!x){
@@ -116,6 +140,10 @@ async function exchange(job,save,io=api){
   return y;
  };
  const unchanged=async()=>check((await reload()).DataVersion===x.DataVersion,'Параллельное изменение в 1С');
+ if(job.map?.retail&&action==='create'){
+  const normalize=v=>String(v||'').replace(/\r\n/g,'\n').trim();
+  check(normalize(x.Комментарий)===normalize(doc.Комментарий),'Комментарий в 1С отличается. Проверьте реквизиты заказа');
+ }
  if(action==='create')check(same(x,doc),'Номер занят или состав созданного документа отличается');
  if((action==='cancel'&&!cancelled(x))||(action==='edit'&&!same(x,doc))){
   await guard();
@@ -153,7 +181,7 @@ async function exchange(job,save,io=api){
  if(closed)checkWarehouse(warehouseState,key);
  check(closed||x.Posted&&same(x,doc),'Состав или сумма изменены в 1С');
  if(action==='edit'&&job.prior){
-  const removed=job.prior.Товары.filter(t=>!doc.Товары.some(next=>next.Номенклатура_Key===t.Номенклатура_Key));
+  const removed=job.prior.Товары.filter(t=>!doc.Товары.some(next=>stockKey(next)===stockKey(t)));
   if(removed.length){
    const released=await io.stock({...doc,Товары:removed},key);
    check(released.every(b=>b.reserved===0&&b.shipping===0),'Резерв удалённых строк не снят');
@@ -161,7 +189,7 @@ async function exchange(job,save,io=api){
  }
  const balances=await io.stock(doc,key);
  if(closed||action!=='poll')check(balances.length===doc.Товары.length&&balances.every((b,i)=>
-   b.reserved===(closed?0:doc.Товары[i].Количество)&&b.shipping===0),'Резерв не соответствует заказу. Проверьте движения в 1С');
+   b.reserved===(closed?0:totals[i])&&b.shipping===0),'Резерв не соответствует заказу. Проверьте движения в 1С');
  return {balances,ref:key,version:x.DataVersion,number:x.Number,remote:x.Статус,posted:x.Posted,closed,warehouse:warehouseState};
 }
 module.exports={draft,exchange,fingerprint,guid,Stop,check,checkWarehouse,same};

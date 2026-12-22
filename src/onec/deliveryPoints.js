@@ -3,15 +3,16 @@ const {createHash}=require('node:crypto');
 const {condition}=require('./audit');
 const {guid,zero}=require('./identity');
 const {check}=require('./exchange');
-const {warehouse,historyFilter}=require('./orderRouting');
+const {warehouse,historyFilter,manualCourier}=require('./orderRouting');
 const catalog='Catalog_ТочкиДоставки', orders='Document_ЗаказКлиента';
 const ownerType='StandardODATA.Catalog_Партнеры';
 const zoneNames={Варшавка:'Москва',СПБ:'СПБ',Краснодар:'Краснодар'};
 const normal=s=>String(s||'').toLowerCase().replace(/ё/g,'е').trim().replace(/\s+/g,' ').replace(/\s*,\s*/g,',');
 const pointError='Проверьте адрес и точку доставки розничного покупателя в 1С';
 const routeError='Проверьте зону и точку склада доставки в 1С';
-function eligible(d){
- return !!(d.method==='courier'&&d.delivery?.matched===true&&d.delivery.zoneId&&d.date&&d.delivery_price===0&&
+function eligible(d,createdBy){
+ const routed=d.delivery?.matched===true&&d.delivery.zoneId;
+ return !!(d.method==='courier'&&(routed||manualCourier(d,createdBy))&&d.date&&d.delivery_price===0&&
   d.addr?.city?.trim()&&/\d/.test(d.addr.street)&&d.address===require('../checkout').composeAddress(d.addr));
 }
 function parse(s){try{return JSON.parse(s)}catch{return null}}
@@ -87,8 +88,8 @@ async function recipientZone(p,m,route,query){
 }
 // Только обработчик очереди передаёт writer. Маркер до POST переживает обрыв связи
 // или остановку процесса. Неопределённый результат восстанавливаем только чтением.
-async function resolve(db,d,m,addr,query,writer){
- check(eligible(d)&&[m.partner,m.party,m.warehouse].every(guid)&&addr?.length<=300&&!/[\x00-\x1f]/.test(addr),pointError);
+async function resolve(db,d,m,addr,query,writer,createdBy){
+ check(eligible(d,createdBy)&&[m.partner,m.party,m.warehouse].every(guid)&&addr?.length<=300&&!/[\x00-\x1f]/.test(addr),pointError);
  const args=[m.partner,createHash('sha256').update(normal(addr)).digest('hex')];
  const {rows:[saved]}=await db.query('SELECT point FROM ut_delivery_points WHERE partner=$1 AND address_hash=$2',args);
  const route=await profile(d,m,query);

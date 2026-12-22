@@ -17,10 +17,10 @@ async function references(db,d,warehouse){
  if(rows.length>100)return [];
  return rows.filter(r=>sameAddress(d,r.address)).map(r=>r.ref).slice(0,8);
 }
-async function resolve(db,d,m,query,writer){
+async function resolve(db,d,m,query,writer,createdBy){
  const pointsApi=require('./deliveryPoints');
- if(pointsApi.eligible(d)){
-  const {p,zone,store}=await pointsApi.resolve(db,d,m,address(d),query,writer);
+ if(pointsApi.eligible(d,createdBy)){
+  const {p,zone,store}=await pointsApi.resolve(db,d,m,address(d),query,writer,createdBy);
   return deliveryFields(d,m,p,store,zone);
  }
  const keys=await references(db,d,m.warehouse);

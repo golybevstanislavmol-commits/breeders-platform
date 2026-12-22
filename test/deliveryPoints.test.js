@@ -65,6 +65,16 @@ for(const key of ['Варшавка','СПБ','Краснодар'])test('Зон
  assert.notEqual((await run()).ТочкаДоставки_Key,point.Ref_Key);
  assert.equal(marks.size,2);
 });
+test('Вне рейса нужна явная привязка склада и автор заказа из базы',()=>{
+ const {d}=setup();
+ d.delivery={matched:false,zoneId:''};
+ assert.equal(eligible(d),false);
+ assert.equal(eligible({...d,created_by:1}),false);
+ assert.equal(eligible(d,1),true);
+ assert.equal(eligible({...d,orderWarehouse:null},1),false);
+ assert.equal(eligible({...d,delivery_price:null},1),false);
+ assert.equal(eligible({...d,address:'Другой адрес'},1),false);
+});
 test('Дополнительная информация относится к заказу и обновляется без дублирования текста',async()=>{
  const {run,d,directory}=setup();
  d.addr={city:'Московская область, ТСН Пример-2',street:'Цветочная улица, 11'};

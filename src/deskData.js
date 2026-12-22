@@ -174,7 +174,10 @@ async function list(db,user,query) {
 }
 async function order(db,user,id,lock=false) {
   check(/^[1-9]\d{0,9}$/.test(id) && +id<=2147483647,'Заказ не найден',404);
-  const {rows:[o]} = await db.query(`${latest} SELECT ${fields},${mine} AS in_my_queue,${lock?'':lineFields+','}ut.error AS exchange_error,ut.job->'pendingSupply' AS pending_supply,ut.job->'invoice' AS remote_invoice,editing.editor_id,${myDraft('$3')},${linkedArchive} ${orderSource(user)}
+  const paymentCheck = `(SELECT jsonb_build_object('state',p.state,'checkedAt',p.checked_at,
+      'revision',p.edit_revision,'amount',p.amount_kopecks)
+    FROM order_payment_checks p WHERE p.order_id=o.id) AS payment_check`;
+  const {rows:[o]} = await db.query(`${latest} SELECT ${fields},${mine} AS in_my_queue,${lock?'':lineFields+','+paymentCheck+','}ut.error AS exchange_error,ut.job->'pendingSupply' AS pending_supply,ut.job->'invoice' AS remote_invoice,editing.editor_id,${myDraft('$3')},${linkedArchive} ${orderSource(user)}
     AND o.id=$2 ${lock?'FOR UPDATE OF o':''}`,[scope(user),id,user.id]);
   check(o,'Заказ не найден',404);
   if(!lock&&o.exchange==='error'){

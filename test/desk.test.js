@@ -266,6 +266,51 @@ test('Рабочее место менеджера на изолированно
     }
   });
 
+  await t.test('Номер документа и сверка платежа видны в заказе, способ оплаты и проведение счёта не доказывают списание',async()=>{
+    const {url}=json(await create({payment:'online'}));
+    const id=Number(url.split('/').pop());
+    const bankId=randomUUID(),number='LL-'+randomUUID();
+    const card=async()=> (await a(desk+'/'+id)).text;
+    const job={number:'00УТ-019398',invoice:{number:'000001',posted:true},posted:true,
+      map:{retail:true},remote:'КОбеспечению',warehouse:'clear',ref:randomUUID(),version:'abc',action:'poll'};
+    await db.query(`UPDATE orders SET onec_auto=true,details=details||'{"method":"pickup","phone":"+73332289051"}'::jsonb WHERE id=$1`,[id]);
+    await db.query("INSERT INTO ut_orders(order_id,state,job) VALUES ($1,'synced',$2)",[id,job]);
+    const before=await card();
+    assert.match(before,/ds-order-numbers[^]*?1С № 00УТ-019398/);
+    assert.doesNotMatch(before,/Нестандартный формат телефона|Сначала согласуйте изменение оплаты|>Оплачен</);
+    assert.equal(before.match(/>Оплата не проверена</g)?.length,2);
+    const flow=require('../src/orderFlow');
+    const oldEnv={...process.env};
+    try {
+      Object.assign(process.env,{ONEC_ORDER_EXCHANGE:'1',ONEC_ORDER_AUTO:'1',ONEC_ORDER_MODE:'retail'});
+      const record=await require('../src/deskData').order(db,{id:first.id,role:'manager'},String(id));
+      assert.equal(flow.editBlock(record),flow.paymentEditBlock);
+      const panel=require('../src/deskView').detail(desk,record,[],token,null,new Map(),[],{rows:[]},0);
+      assert.doesNotMatch(String(panel),/Сначала согласуйте изменение оплаты|>Изменить заказ<|Нестандартный формат телефона/);
+    } finally {
+      for (const k of ['ONEC_ORDER_EXCHANGE','ONEC_ORDER_AUTO','ONEC_ORDER_MODE']) {
+        if (oldEnv[k]===undefined) delete process.env[k];
+        else process.env[k]=oldEnv[k];
+      }
+    }
+    await db.query(`INSERT INTO order_payment_checks(order_id,bank_id,bank_number,edit_revision,amount_kopecks,state)
+      SELECT id,$2,$3,edit_revision,total*100,'paid' FROM orders WHERE id=$1`,[id,bankId,number]);
+    const after=await card();
+    assert.equal(after.match(/>Оплачен</g)?.length,2);
+    assert.match(after,/Сверка со Сбером/);
+    assert.ok(!after.includes(bankId)&&!after.includes(number));
+    for(const [state,label] of [['partial','Частичный возврат'],['refunded','Оплата возвращена'],
+      ['reversed','Платёж отменён'],['pending','Ожидает оплаты'],['expired','Не оплачен']]){
+      await db.query('UPDATE order_payment_checks SET state=$2 WHERE order_id=$1',[id,state]);
+      assert.ok((await card()).includes('>'+label+'<'));
+    }
+    await db.query("UPDATE order_payment_checks SET state='paid',amount_kopecks=1 WHERE order_id=$1",[id]);
+    assert.match(await card(),/>Проверить оплату</);
+    await db.query("UPDATE order_payment_checks SET amount_kopecks=$2,edit_revision=edit_revision+1 WHERE order_id=$1",
+      [id,Math.round((await order(id)).total*100)]);
+    assert.doesNotMatch(await card(),/>Оплачен</);
+  });
+
   await t.test('Нельзя назначить менеджеру заказ другого сотрудника',async()=>{
     const client=await user('+79000000030','Участник команды');
     const {id}=await one("INSERT INTO orders(user_id,items,total,address,status) VALUES($1,'[]',0,'','new') RETURNING id",[client.id]);

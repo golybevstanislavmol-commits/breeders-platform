@@ -19,6 +19,17 @@ ALTER TABLE orders ADD COLUMN IF NOT EXISTS cancel_request_id bigint;
 -- Защита старых форм подтверждения от правки состава без смены статуса.
 ALTER TABLE orders ADD COLUMN IF NOT EXISTS edit_revision integer NOT NULL DEFAULT 0;
 
+-- Последняя банковская сверка рабочего заказа. Учебные счета сюда не попадают.
+CREATE TABLE IF NOT EXISTS order_payment_checks (
+  order_id integer PRIMARY KEY REFERENCES orders(id) ON DELETE RESTRICT,
+  bank_id uuid UNIQUE NOT NULL,
+  bank_number text UNIQUE NOT NULL,
+  edit_revision integer NOT NULL,
+  amount_kopecks bigint NOT NULL CHECK (amount_kopecks > 0),
+  state text NOT NULL CHECK (state IN ('paid','pending','expired','reversed','refunded','partial','review')),
+  checked_at timestamptz NOT NULL DEFAULT now()
+);
+
 -- Одна активная вкладка на заказ. В очереди виден только публичный lock_id.
 CREATE TABLE IF NOT EXISTS order_edit_locks (
   order_id integer PRIMARY KEY REFERENCES orders(id) ON DELETE CASCADE,

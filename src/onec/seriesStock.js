@@ -7,7 +7,7 @@ const fields=['Склад_Key','Номенклатура_Key','Характер�
 
 // Доступность товара в целом ограничивает orderSupply. Для распределения по
 // партиям нужен ещё складской остаток за вычетом уже назначенных отгрузок.
-async function inventory(doc,orderId,check,query=read){
+async function balances(doc,orderId,check,query=read){
  const warehouse=ref(doc.Склад_Key),groups=new Map();
  check(warehouse,invalid);
  for(const t of doc.Товары){
@@ -52,6 +52,15 @@ async function inventory(doc,orderId,check,query=read){
    if(guid(orderId)&&ref(r.ДокументОтгрузки)===ref(orderId))lot.own+=out;
   }
  }
+ return groups;
+}
+
+// Сборка на складе входит в общее количество к отгрузке.
+// Учитываем назначения до начала сборки и не вычитаем сборку дважды.
+const free=l=>l.have-Math.max(l.out,l.assigned-l.own)-l.reserved;
+
+async function inventory(doc,orderId,check,query=read){
+ const groups=await balances(doc,orderId,check,query);
  const dates=new Map(),keys=[...new Set([...groups.values()].flatMap(g=>[...g.lots.keys()].filter(guid)))];
  for(let i=0;i<keys.length;i+=20){
   const batch=keys.slice(i,i+20);
@@ -67,12 +76,10 @@ async function inventory(doc,orderId,check,query=read){
  const result=new Map();
  for(const [key,{lots}] of groups){
   check(lots.size>0&&(!lots.has(zero)||lots.size===1),invalid);
-  // Сборка на складе входит в общее количество к отгрузке.
-  // Учитываем назначения до начала сборки и не вычитаем сборку дважды.
   result.set(key,lots.has(zero)?{tracked:false}:
    {tracked:true,lots:[...lots.values()].map(l=>({id:l.id,expiry:dates.get(l.id),
-    free:l.have-Math.max(l.out,l.assigned-l.own)-l.reserved}))});
+    free:free(l)}))});
  }
  return result;
 }
-module.exports={inventory};
+module.exports={inventory,balances,free};

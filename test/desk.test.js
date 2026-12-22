@@ -78,7 +78,7 @@ test('Рабочее место менеджера на изолированно
   }
 
   await t.test('Доступ, поиск закреплённых клиентов, архив и остатки товара', async () => {
-    for (const path of [desk, desk + '/new', desk + '/products?q=987654321', adminDesk]) {
+    for (const path of [desk, desk + '/new', desk + '/products?q=987654321', desk+'/product-series', adminDesk]) {
       assert.equal((await customer(path)).status, 403);
     }
     assert.equal((await a(adminDesk)).status, 403);
@@ -91,6 +91,8 @@ test('Рабочее место менеджера на изолированно
     assert.deepEqual(subjects(await clients(b,desk,tokenB,buyer.phone)),[subject]);
     assert.deepEqual(subjects(await clients(admin, adminDesk, adminToken, other.phone)), ['u' + other.id]);
     const [item] = json(await a(desk + '/products?q=' + product.sku)).items;
+    assert.equal((await a(desk+'/product-series?ids=1&store=invalid')).status,400);
+    assert.equal((await a(desk+'/product-series?ids='+item.id+'&store='+encodeURIComponent('Варшавка'))).status,200);
     for (const field of ['id', 'sku', 'price', 'stock']) assert.equal(item[field], product[field]);
     assert.equal(Object.values(item.store_stock).reduce((x, y) => x + y, 0), 3);
   });

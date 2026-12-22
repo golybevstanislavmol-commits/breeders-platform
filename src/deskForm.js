@@ -88,11 +88,19 @@ function orderFields(previous,linked,routing={divisions:[],defaults:{}}) {
 }
 
 function productPicker() {
-  return html`<div id="df-picker">
+  return html`<button type="button" id="df-picker-open" class="df-link" aria-controls="df-picker" aria-haspopup="dialog">
+    <svg viewBox="0 0 20 20" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
+      <circle cx="8" cy="8" r="6"/><path d="m12.5 12.5 5 5"/>
+    </svg>Подобрать товары
+  </button>
+  <dialog id="df-picker" aria-labelledby="df-picker-title">
+    <header class="df-row">
+      <h2 id="df-picker-title">Подбор товаров</h2>
+      <button type="button" id="df-picker-close" class="df-close" aria-label="Закрыть подбор товаров">×</button>
+    </header>
     <div class="df-find-product">
-      <input id="df-product" type="search" placeholder="Артикул, название…" aria-label="Поиск товара"
-        aria-controls="df-products" enterkeyhint="search" maxlength="100">
-      <button type="button" class="df-link" id="df-browse" aria-controls="df-products">Все товары</button>
+      <input id="df-product" type="search" placeholder="Название, артикул, штрихкод" aria-label="Поиск товара"
+        aria-controls="df-products" enterkeyhint="search" maxlength="100" autofocus>
     </div>
     <div class="df-tools">
       <button type="button" id="df-filters-open" aria-controls="df-filters" aria-haspopup="dialog">
@@ -107,7 +115,11 @@ function productPicker() {
     </div>
     <div id="df-chips" aria-label="Выбранные фильтры"></div>
     <div class="df-results" id="df-products" role="group" aria-label="Результаты поиска товаров"></div>
-  </div>`;
+    <footer class="df-row">
+      <div role="status" aria-atomic="true"><small id="df-picker-count"></small><strong id="df-picker-cost"></strong></div>
+      <button type="button" id="df-picker-done" class="btn">К заказу</button>
+    </footer>
+  </dialog>`;
 }
 
 // У фильтров своя форма. Выбор товара не изменяет поля заказа или его черновик.
@@ -142,7 +154,7 @@ function form({ base, token, key, cfg, client, routing, repeat = null, edit = nu
   const dynamic = cfg.courier && cfg.delivery?.enabled;
   const today = require('./delivery/runs').moscowDay();
   const initialDate = courier && previous.date >= today ? previous.date : '';
-  return html`<link rel="stylesheet" href="/deskForm.css?v=17">
+  return html`<link rel="stylesheet" href="/deskForm.css?v=18">
   ${cfg.courier ? deliveryAssets(dynamic) : ''}
   ${edit && html`<div class="df-lock" id="df-lock">
     <span role="status">Проверяем, свободен ли заказ…</span>
@@ -295,8 +307,8 @@ function form({ base, token, key, cfg, client, routing, repeat = null, edit = nu
   ${edit && html`<script src="/deskDraft.js?v=3" defer></script>`}
   <script src="/deskAddress.js?v=1" defer></script>
   <script src="/deskPrice.js?v=1" defer></script>
-  <script src="/deskFilters.js?v=1" defer></script>
-  <script src="/deskForm.js?v=25" defer></script>`;
+  <script src="/deskFilters.js?v=2" defer></script>
+  <script src="/deskForm.js?v=26" defer></script>`;
 }
 
 module.exports = { form, clientForForm };

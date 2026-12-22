@@ -30,15 +30,12 @@ window.deskFilters = function ({el, node, button, request, orderWarehouse, store
   });
   available.addEventListener('change', change);
   sort.addEventListener('change', () => { explicitSort = true; change(); });
-  el('browse').addEventListener('click', change);
   function sync() {
     const q = input.value.trim();
     warehouse();
     sort.querySelector('[value=relevance]').hidden = !q;
     if (!q && sort.value === 'relevance') explicitSort = false;
     if (!explicitSort) sort.value = q ? 'relevance' : 'popular';
-    el('browse').textContent = q || applied.size || available.checked ? 'Найти' : 'Все товары';
-    return !!(applied.size || available.checked);
   }
   function params(filters = applied) {
     const p = new URLSearchParams(filters);

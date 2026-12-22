@@ -49,7 +49,7 @@ function href({page,q,team,owner}, subject, history=1) {
 
 async function list(db,user,query,key=null) {
   const state = params(query,user);
-  const digits = /^[+\d ().-]+$/.test(state.q) ? state.q.replace(/\D/g,'').replace(/^8(?=\d{10}$)/,'7') : '';
+  const digits = require('./input').phoneSearch(state.q) || '';
   // Область доступа к карточке не зависит от фильтров списка.
   const {rows:[data]} = await db.query(`${contacts()}, matching AS (
     SELECT * FROM assigned

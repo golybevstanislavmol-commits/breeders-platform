@@ -94,7 +94,7 @@ function form({ base, token, key, cfg, days, client, routing, repeat = null, edi
   const method = methods.includes(previous.method) ? previous.method : methods[0];
   const address = previous.method === 'courier' ? previous.addr || {} : {};
   const dynamic = cfg.courier && cfg.delivery?.enabled;
-  return html`<link rel="stylesheet" href="/deskForm.css?v=13">
+  return html`<link rel="stylesheet" href="/deskForm.css?v=14">
   ${cfg.courier ? deliveryAssets(dynamic) : ''}
   ${edit && html`<div class="df-lock" id="df-lock">
     <span role="status">Проверяем, свободен ли заказ…</span>
@@ -179,6 +179,13 @@ function form({ base, token, key, cfg, days, client, routing, repeat = null, edi
             <div id="df-address-list" aria-live="polite"></div>
             <small>Проверьте адрес у клиента. Изменения сохранятся только в этом заказе.</small>
           </div>
+          <div>
+            <div class="df-address-paste">
+              <label>Адрес одной строкой<input id="df-full-address" maxlength="520" autocomplete="off" placeholder="Вставьте адрес до номера дома" aria-describedby="df-address-result"></label>
+              <button class="df-secondary" type="button" id="df-parse-address">Разобрать</button>
+            </div>
+            <small role="status" id="df-address-result"></small>
+          </div>
           <div class="df-addr">
             ${ADDR_FIELDS.map(([k, title, len], i) => html`<label>${k === 'street' ? html`<span data-street-title>${title}</span>` : title}
               <input name="${k}" maxlength="${len}" value="${address[k]}" ${i < 2 && 'required'}></label>`)}
@@ -240,7 +247,8 @@ function form({ base, token, key, cfg, days, client, routing, repeat = null, edi
     </aside>
   </form>
   ${edit && html`<script src="/deskDraft.js?v=2" defer></script>`}
-  <script src="/deskForm.js?v=20" defer></script>`;
+  <script src="/deskAddress.js?v=1" defer></script>
+  <script src="/deskForm.js?v=21" defer></script>`;
 }
 
 module.exports = { form, clientForForm };

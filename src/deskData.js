@@ -25,10 +25,7 @@ const currentLead = `EXISTS(SELECT FROM users viewer WHERE viewer.id=$1 AND view
 const allowed = (user,subject,manager) => isStaff(user)
   ? `(${currentStaff} AND ${eligible(subject,manager)})`
   : `($1::int IS NULL OR ${manager}=$1)`;
-const phonePart = q => {
-  const d = q.replace(/\D/g, '');
-  return d.length === 11 && d.startsWith('8') ? '7' + d.slice(1) : d || null;
-};
+const {phoneSearch:phonePart}=require('./input');
 const latest = `WITH latest AS (
   SELECT DISTINCT ON(subject) subject,manager,result FROM analytics_actions ORDER BY subject,id DESC
 )`;
@@ -152,7 +149,7 @@ async function list(db,user,query) {
   const choices = user.is_admin || team ? {...views,free:['Без ответственного',`${activeOrder} AND l.manager IS NULL AND ${assignable}`]} : views;
   const filters = Object.fromEntries(Object.entries(choices).map(([k,[label]])=>[k,label]));
   const view = typeof query.view==='string' && Object.hasOwn(choices,query.view) ? query.view : 'open';
-  const args = [scope(user),q,/^[+0-9() -]{4,}$/.test(q)?phonePart(q):null,source,subject,owner];
+  const args = [scope(user),q,q.length>=4?phonePart(q):null,source,subject,owner];
   const where = `${orderSource(user)}
     ${isStaff(user) && !team ? 'AND '+mine : ''}
     AND ($6='' OR ($6='free' AND l.manager IS NULL) OR l.manager::text=$6)
@@ -269,7 +266,7 @@ const archiveReader = user => `${latest}, ${archiveContacts(user)}, site AS (
 async function archiveIndex(db,user,query) {
   const shop=query.source==='shop';
   const q=text(query.q), page=Math.max(1,Math.min(100000,parseInt(query.page,10)||1));
-  const digits=/^[+0-9() .-]{4,}$/.test(q) ? phonePart(q) : null;
+  const digits=q.length>=4 ? phonePart(q) : null;
   const offset=(page-1)*pageSize, term=q.replace(/^№\s*/,'')||q;
   const {rows}=shop ? await db.query(`${latest}
     SELECT o.id,o.id AS num,to_char(o.created_at AT TIME ZONE 'Europe/Moscow','DD.MM.YYYY HH24:MI') stamp,
@@ -308,7 +305,7 @@ async function archiveDetail(db,user,id,subject=null) {
   return {...o,items:o.data.lines||[]};
 }
 async function archive(db,user,buyer,id=null,page=1,{q='',owner=''}={}) {
-  const phone=/^[+0-9() -]{4,}$/.test(q)?phonePart(q):null;
+  const phone=q.length>=4?phonePart(q):null;
   const isClient=!q || !q.startsWith('№') &&
     ([buyer.name,buyer.kennel].some(s=>s?.toLowerCase().includes(q.toLowerCase())) || (phone&&buyer.phone.includes(phone)));
   return (await db.query(`${visibleArchive(user)}

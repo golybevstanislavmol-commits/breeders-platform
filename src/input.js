@@ -9,4 +9,9 @@ const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const toInt = (s) => { const n = parseInt(s, 10); return Number.isFinite(n) ? n : null; };
 const isUrl = (s) => { try { const u = new URL(s); return u.protocol === 'http:' || u.protocol === 'https:'; } catch { return false; } };
 
-module.exports = { normPhone, clean, EMAIL_RE, toInt, isUrl };
+// Номера из мессенджеров часто содержат неразрывные пробелы и дефисы.
+function phoneSearch(q) {
+  if (!/^[+\d\s().\p{Pd}\u2212\u00ad]+$/u.test(q)) return null;
+  return q.replace(/\D/g,'').replace(/^8(?=\d{10}$)/,'7') || null;
+}
+module.exports = { normPhone, phoneSearch, clean, EMAIL_RE, toInt, isUrl };

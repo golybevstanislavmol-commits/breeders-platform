@@ -2,7 +2,7 @@
 
 [Архитектура](architecture.md) · [Роли](club.md) · [Заказы](commerce.md)
 
-В порядке регистрации — 199 обработчиков и 8 подключений middleware по префиксу.
+В порядке регистрации — 204 обработчиков и 8 подключений middleware по префиксу.
 `auth` требует входа, `admin` проверяет признак администратора. `-` обозначает прочий обработчик.
 Проверки на префиксе `USE` действуют и на последующие вложенные маршруты. Права менеджера, владение объектом, токены форм и условия внутри функций здесь не показаны.
 
@@ -117,6 +117,9 @@
 | POST | `/admin/users/:id/staff` | `admin,-` |
 | POST | `/admin/staff/assign` | `admin,-` |
 | USE | `/manager` | `auth,-` |
+| GET | `/pay` | `-` |
+| GET | `/pay/result` | `-` |
+| POST | `/pay/open` | `-` |
 | USE | `/admin/desk` | `admin` |
 | USE | `/manager/orders` | `-` |
 | GET | `/manager/orders/archive` | `-` |
@@ -133,6 +136,7 @@
 | GET | `/manager/orders/:id/edit` | `-` |
 | POST | `/manager/orders/:id/edit` | `-` |
 | GET | `/manager/orders/:id` | `-` |
+| POST | `/manager/orders/:id/payment` | `-` |
 | POST | `/manager/orders/:id/status` | `-` |
 | USE | `/admin/desk` | `-` |
 | GET | `/admin/desk` | `-` |
@@ -147,6 +151,7 @@
 | GET | `/admin/desk/:id/edit` | `-` |
 | POST | `/admin/desk/:id/edit` | `-` |
 | GET | `/admin/desk/:id` | `-` |
+| POST | `/admin/desk/:id/payment` | `-` |
 | POST | `/admin/desk/:id/status` | `-` |
 | GET | `/manager` | `-` |
 | GET | `/manager/:key` | `-` |

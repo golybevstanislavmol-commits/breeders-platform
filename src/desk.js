@@ -19,6 +19,9 @@ function context({query,user}) {
 }
 
 function register({app,pool,admin,wrap,flash,page,inTx,normPhone,checkoutConfig,token,assignment}) {
+  const orderLinks=require('./payments/orderLinks');
+  const payments=orderLinks.service({db:pool,tx:inTx});
+  require('./payments/orderLinkView').publicRoutes(app,payments);
   app.use('/admin/desk',admin);
   // /manager middleware has already verified the manager role and session epoch.
   for (const base of ['/manager/orders','/admin/desk']) {
@@ -135,17 +138,29 @@ function register({app,pool,admin,wrap,flash,page,inTx,normPhone,checkoutConfig,
     app.get(base+'/:id',route(async(req,res)=>{
       const o=await D.order(pool,req.user,req.params.id);
       const q = isStaff(req.user) && !o.in_my_queue ? {...req.query,team:'1'} : req.query;
-      const [events,assign,runs,snapshot,data,warehouseState]=await Promise.all([
+      const [events,assign,runs,snapshot,data,warehouseState,checkoutLink]=await Promise.all([
         D.history(pool,o.id),req.user.is_admin && o.assignable ? assignment(pool,o.subject,token(req)) : '',
         o.details?.delivery && !o.details.date && !o.exchange ? D.deliveryRuns(pool, o.total) : [],
         D.orderAvailability(pool,o), D.list(pool,req.user,q),
-        warehouse.forDisplay(o.status,o.retry_edit?'synced':o.exchange,o.remote_ref,o.warehouse_state)
+        warehouse.forDisplay(o.status,o.retry_edit?'synced':o.exchange,o.remote_ref,o.warehouse_state),
+        orderLinks.panel(pool,o)
       ]);
+      o.checkoutLink=checkoutLink;
       o.warehouse_state=warehouseState;
       const row = rowIndex(req.query);
       const target = data.rows.find(r=>r.id===o.id) || data.rows[Math.min(row,data.rows.length-1)];
       const back = base+search(data)+(target?'#order-'+target.id:'');
       show(req,res,'Заказ № '+o.id,detail(base,o,events,token(req),assign,snapshot,runs,data,row),{back,team:data.team});
+    }));
+    app.post(base+'/:id/payment',route(async(req,res)=>{
+      try {
+        flash(req,'ok',await payments.execute(req));
+      } catch(e) {
+        if (e instanceof D.DeskError) throw e;
+        const {PaymentError}=require('./payments/orderBill');
+        flash(req,'error',e instanceof PaymentError?e.message:'Не удалось завершить операцию. Сверьте статус до повтора.');
+      }
+      res.redirect(303,base+'/'+req.params.id+context(req));
     }));
     app.post(base+'/:id/status',route(async(req,res)=>{
       if (!Object.values(req.body).every(v=>typeof v==='string' && !v.includes('\0'))) throw new D.DeskError('Проверьте поля заказа');

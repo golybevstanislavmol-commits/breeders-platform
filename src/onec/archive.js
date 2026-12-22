@@ -1,6 +1,6 @@
 // Отдельный архив 1С. Не создаёт учётные записи, операции с баллами или заказы витрины.
 const { read,condition }=require('./audit');
-const { identify,numbers }=require('./retail');
+const { identify,numbers,phoneMatches }=require('./retail');
 const { patterns,labels }=require('./commentStats');
 const { text,filled }=require('./products');
 const schema=require("./removal").schema+`
@@ -40,7 +40,7 @@ function project(r){
   const fields=[note,address,delivery,extra];
   const phones=[...new Set(fields.flatMap(v=>[...numbers(v)]))].map(n=>'+7'+n).sort();
   const service=new Set();
-  for(const s of fields)for(const m of s.matchAll(/(?<!\d)(?:(?:\+?7|8)[\s(.-]*)?9\d{2}[\s).-]*\d{3}[\s.-]*\d{2}[\s.-]*\d{2}(?!\d)/g)){
+  for(const s of fields)for(const m of phoneMatches(s)){
     if(labels.service.test(s.slice(Math.max(0,m.index-55),m.index)))service.add('+7'+m[0].replace(/\D/g,'').slice(-10));
   }
   const name=note.match(patterns.patronymic)?.[0]||note.match(patterns.probableName)?.[0]||'';

@@ -2,7 +2,7 @@ const https = require('node:https');
 const tls = require('node:tls');
 const { X509Certificate } = require('node:crypto');
 
-// Только тестовый контур. Хост и метод не берём из формы или переменных окружения.
+// Учебные операции всегда остаются на тестовом хосте.
 const origin = 'https://ecomtest.sberbank.ru';
 const paths = {
   register: 'v1/register.do',
@@ -68,7 +68,7 @@ async function readJson(stream) {
 }
 
 // Доверие дополнительному сертификату ограничено конкретным соединением
-// с тестовым шлюзом. Общий агент приложения и глобальный список CA не меняем.
+// со шлюзом. Общий агент приложения и глобальный список CA не меняем.
 function withCertificate(url, options, pem) {
   let ca;
   try {
@@ -96,15 +96,46 @@ function withCertificate(url, options, pem) {
 }
 
 function createGateway(env = process.env, request = fetch) {
+  return gateway({origin,paths,request,validForm,username:env.SBER_TEST_USERNAME,
+    password:env.SBER_TEST_PASSWORD,ca:env.SBER_TEST_CA_PEM});
+}
+
+// Только формы, которые вернул шлюз по HTTPS при регистрации платежа.
+function liveForm(value, id) {
+  if (!uuid(id) || typeof value!=='string' || value.length>1024 || /[\s\\#]/.test(value)) return false;
+  try {
+    const url=new URL(value);
+    const path=url.origin==='https://payeko.ru' && url.pathname==='/new/pay_ru' ||
+      url.origin==='https://epay.sberbank.ru' && url.pathname==='/pp/pay_ru';
+    return path && !url.username && !url.password && url.search==='?orderId='+id;
+  } catch { return false; }
+}
+
+function createOrderGateway(env=process.env,request=fetch) {
+  // Дополнительный корень НУЦ разрешён только при совпадении отпечатка.
+  let ca=env.SBER_PROD_CA_PEM;
+  if (!ca && env.SBER_TEST_CA_PEM) {
+    try {
+      const cert=new X509Certificate(env.SBER_TEST_CA_PEM.replace(/(?:\\r)?\\n/g,'\n').trim());
+      if (cert.ca && cert.fingerprint256==='D2:6D:2D:02:31:B7:C3:9F:92:CC:73:85:12:BA:54:10:35:19:E4:40:5D:68:B5:BD:70:3E:97:88:CA:8E:CF:31')
+        ca=cert.toString();
+    } catch { /* Остаётся системное доверие TLS. */ }
+  }
+  return gateway({origin:'https://epay.sberbank.ru',request,validForm:liveForm,ca,
+    username:env.SBER_PROD_USERNAME,password:env.SBER_PROD_PASSWORD,
+    paths:{register:paths.register,getOrderStatusExtended:paths.getOrderStatusExtended}});
+}
+
+function gateway({origin,paths,request,validForm,username,password,ca}) {
   async function call(operation, data) {
-    if (!configured(env) || typeof operation !== 'string' || !Object.hasOwn(paths, operation) ||
+    if (!username?.trim() || !password?.trim() || typeof operation !== 'string' || !Object.hasOwn(paths, operation) ||
         !object(data) || (data.orderId != null && !uuid(data.orderId))) throw failure();
     const path = paths[operation], url = origin + '/ecomm/gw/partner/api/' + path;
     const signal = AbortSignal.timeout(10000);
     let result;
     try {
       // Шлюз запрещает null. Не отправляем запрос повторно при потере ответа.
-      const body = JSON.stringify({ ...data, userName: env.SBER_TEST_USERNAME, password: env.SBER_TEST_PASSWORD },
+      const body = JSON.stringify({ ...data, userName: username, password },
         function (key, value) {
           if (Array.isArray(this) && value == null) throw failure();
           return value === null ? undefined : value;
@@ -113,8 +144,8 @@ function createGateway(env = process.env, request = fetch) {
         method: 'POST', redirect: 'error', signal,
         headers: { 'Content-Type': 'application/json', Accept: 'application/json' }, body,
       };
-      if (request === fetch && env.SBER_TEST_CA_PEM?.trim()) {
-        result = await withCertificate(url, options, env.SBER_TEST_CA_PEM);
+      if (request === fetch && ca?.trim()) {
+        result = await withCertificate(url, options, ca);
       } else {
         if (request === fetch && process.env.NODE_TLS_REJECT_UNAUTHORIZED === '0') throw failure('tls');
         const res = await request(url, options);
@@ -242,4 +273,4 @@ function statusShape(response) {
   return [...fields].sort();
 }
 
-module.exports = { createGateway, configured, inspectStatus, statusShape, validForm };
+module.exports = { createGateway, configured, inspectStatus, statusShape, validForm, createOrderGateway, liveForm };

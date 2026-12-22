@@ -137,12 +137,19 @@
     const ticket = panel.querySelector('[name=delivery_ticket]');
     const status = panel.querySelector('.dc-status');
     const days = panel.querySelector('.dc-days');
+    const calendar = form.querySelector('[data-desk-date]');
     const retry = panel.querySelector('.dc-retry');
     const field = name => form.elements.namedItem(name);
     const city = field('city'), street = field('street');
     const closeSuggestions = suggestions(city, street, refresh, fields);
     let timer, pending, key, lastAddress, selected = panel.dataset.initialDate;
     let state, current, calculatedAt;
+    // В рабочем месте дата остаётся доступна и при сохранении прежнего тарифа.
+    // В заказ отправляется только значение календаря, рейсы служат подсказками.
+    calendar?.addEventListener('input', () => {
+      selected = calendar.value;
+      for (const choice of days.querySelectorAll('input')) choice.checked = choice.value === selected;
+    });
     function address() {
       const id = field('addr')?.value;
       const saved = id && id !== 'new';
@@ -168,6 +175,7 @@
       current = null;
       ticket.value = '';
       days.replaceChildren();
+      if (calendar) calendar.required = !!calendar.defaultValue;
       retry.hidden = true;
       message(text);
       state = { ready: false, price: null, caption };
@@ -186,12 +194,12 @@
       const notes = [];
       if (!q.matched) {
         if (/^(Укажите|Уточните) /.test(q.reason)) notes.push(q.reason);
-        notes.push('Дату и стоимость согласует менеджер.');
+        notes.push(calendar ? 'Маршрут не найден. Согласуйте стоимость доставки.' : 'Дату и стоимость согласует менеджер.');
       }
       else {
-        notes.push(price == null ? 'Стоимость согласует менеджер.' : price ? 'Доставка — ' + caption + '.' : 'Доставка бесплатная.');
+        notes.push(price == null ? (calendar ? 'Согласуйте стоимость доставки.' : 'Стоимость согласует менеджер.') : price ? 'Доставка — ' + caption + '.' : 'Доставка бесплатная.');
         if (q.freeFrom != null && goods < q.freeFrom && price !== 0) notes.push('Бесплатно от ' + money(q.freeFrom) + '.');
-        if (!dates.length) notes.push('Дату доставки согласует менеджер.');
+        if (!dates.length && !calendar) notes.push('Дату доставки согласует менеджер.');
       }
       if (q.belowMinimum) {
         const left = Math.round((q.min - goods) * 100) / 100;
@@ -199,15 +207,19 @@
       }
       const text = notes.join(' ');
       if (!selected && dates.length) selected = dates[0];
+      if (calendar) {
+        calendar.value = selected;
+        calendar.required = !!(dates.length || calendar.defaultValue);
+      }
       function commit() {
-        const stale = dates.length && !dates.includes(selected);
+        const stale = !calendar && dates.length && !dates.includes(selected);
         message(stale ? 'Выбранная дата недоступна. Выберите другую дату. ' + text : text, !!(stale || q.belowMinimum));
         state = { ready: !stale && !q.belowMinimum, price, caption };
         ticket.value = state.ready ? result.ticket : '';
       }
       current = result;
       calculatedAt = Date.now();
-      if (!dates.length) {
+      if (!dates.length && !calendar) {
         const empty = document.createElement('input');
         empty.type = 'hidden';
         empty.name = 'date';
@@ -223,12 +235,13 @@
         weekday.textContent = day.format(when);
         title.append(weekday, date.format(when));
         choice.type = 'radio';
-        choice.name = 'date';
+        choice.name = calendar ? 'suggested_date' : 'date';
         choice.value = iso;
         choice.checked = selected === iso;
         choice.addEventListener('change', () => {
           if (current !== result || !choice.checked) return;
           selected = iso;
+          if (calendar) calendar.value = iso;
           commit();
           refresh();
         });
@@ -254,7 +267,7 @@
       pending = null;
       if (!active || field('addr')?.value !== 'new' && field('addr_edit')?.value === '0') closeSuggestions();
       if (place) {
-        if (lastAddress && lastAddress !== place) selected = '';
+        if (!calendar && lastAddress && lastAddress !== place) selected = '';
         lastAddress = place;
       }
       if (!active || !place) reset('Укажите населённый пункт и дом. Если есть улица, добавьте её название.', 'По адресу');
@@ -288,6 +301,7 @@
     return { sync, reload, selectedDate: () => selected,
       restoreDate(value) {
         selected = value;
+        if (calendar) calendar.value = value;
         lastAddress = key = null;
       },
     };

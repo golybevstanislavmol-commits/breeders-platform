@@ -585,8 +585,10 @@ test('Правка существующего заказа в рабочем м�
     assert.equal(res.status,200);
     const { ticket,quote } = JSON.parse(res.text);
     assert.equal(quote.zoneId,zone.id);
-    const body = { ...await owner.form(id),...address,delivery_ticket:ticket,date:quote.dates[1],expected_delivery:'199.9' };
-    for (const changes of [{ street:'Ленина 12' },{ delivery_ticket:'' },{ lines:JSON.stringify([added]) }]) {
+    const {moscowDay}=require('../src/delivery/runs');
+    const body = { ...await owner.form(id),...address,delivery_ticket:ticket,date:moscowDay(),expected_delivery:'199.9' };
+    assert.ok(!quote.dates.includes(body.date));
+    for (const changes of [{date:moscowDay(-1)},{date:'2099-02-29'},{date:''},{ street:'Ленина 12' },{ delivery_ticket:'' },{ lines:JSON.stringify([added]) }]) {
       denied(await owner.edit(id,{ ...body,...changes }));
     }
     const saved = await owner.save(id,body);
@@ -596,5 +598,11 @@ test('Правка существующего заказа в рабочем м�
     const kept = await owner.save(id,{ ...await owner.form(id),...address,keep_delivery:'1',expected_delivery:'199.9',payment:'card' });
     assert.deepEqual(kept.details.delivery,saved.details.delivery);
     assert.equal(kept.details.date,saved.details.date);
+    const move={...await owner.form(id),...address,keep_delivery:'1',expected_delivery:'199.9',payment:'card'};
+    denied(await owner.edit(id,{...move,date:moscowDay(-1)}));
+    const moved=await owner.save(id,{...move,date:moscowDay(180)});
+    assert.equal(moved.details.date,moscowDay(180));
+    assert.deepEqual(moved.details.delivery,saved.details.delivery);
+    assert.equal(moved.details.delivery_price,zone.price);
   });
 });

@@ -471,13 +471,13 @@ async function create(db,req,normPhone) {
   const previous = b.repeat_id ? await origin(db,actor,b.repeat_id,b.subject) : null;
   const buyer = await resolveBuyer(db,actor,b,normPhone);
   const items = await cart(db,b.lines), total=totalFor(items);
-  const {details,errors,comment} = CO.parseCheckout({...b,addr:'new',address:'',name:buyer.name,phone:buyer.phone},cfg,buyer,[],{staffOrder:true});
+  const {details,errors,comment} = CO.parseCheckout({...b,addr:'new',address:'',name:buyer.name,phone:buyer.phone},cfg,buyer,[],{staffOrder:true,staffDates:true});
   if (!['call','telegram','whatsapp'].includes(b.contact)) delete details.contact;
   check(!errors.length,errors.join('. '));
   check(details.method===b.method && details.payment===b.payment &&
     (b.method==='pickup' ? /^\d+$/.test(b.point) && cfg.pickup_points[b.point]===details.point
      : (b.date||'')===details.date && (b.slot||'')===details.slot),'Проверьте способ получения, время и оплату',409);
-  const deliveryError = require('./delivery/ticket').applyDelivery(cfg,details,b,total,actor.id);
+  const deliveryError = require('./delivery/ticket').applyDelivery(cfg,details,b,total,actor.id,undefined,{staffDates:true});
   check(!deliveryError,deliveryError,409);
   check(String(details.delivery_price??'')===b.expected_delivery,'Стоимость доставки изменилась. Обновите форму.',409);
   const routingError=await require('./onec/orderRouting').apply(details,b);

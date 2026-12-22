@@ -20,7 +20,7 @@ function issueTicket(actor, revision, address, goods, zoneId, now = new Date()) 
   return [zoneId, until, sign(actor, revision, address, goods, zoneId, until)].join('.');
 }
 
-function applyDelivery(cfg, details, body, goods, actor, now = new Date()) {
+function applyDelivery(cfg, details, body, goods, actor, now = new Date(), {staffDates=false} = {}) {
   if (!cfg.delivery?.enabled || details.method !== 'courier') {
     details.delivery_price = deliveryPrice(cfg, details.method, goods);
     return;
@@ -39,7 +39,9 @@ function applyDelivery(cfg, details, body, goods, actor, now = new Date()) {
   const q = quoteZone(zone, goods, now);
   if (zoneId && !q.matched) return refresh;
   if (q.belowMinimum) return 'Сумма заказа ниже минимальной для этого маршрута. Добавьте товары или выберите другой способ получения.';
-  if (q.dates.length ? !q.dates.includes(details.date) : details.date !== '') {
+  // Рабочее место проверило дату в parseCheckout. Подпись, тариф и минимум обязательны для всех.
+  if (staffDates ? q.dates.length && !details.date :
+      q.dates.length ? !q.dates.includes(details.date) : details.date !== '') {
     return 'Этот рейс недоступен. Выберите одну из ближайших дат доставки.';
   }
   const { warehouse, route, price, matched } = q;

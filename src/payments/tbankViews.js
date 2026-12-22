@@ -84,7 +84,8 @@ function dashboard({ready, token, nonce, bills = []}) {
 }
 
 function detail({ready, token, bill}) {
-  const link = ready && bill.state === 'pending' && paymentURL(bill.url);
+  const link = ready && bill.state === 'pending' && bill.expires_at > Date.now() && paymentURL(bill.url);
+  const issue = bill.issue || (bill.state === 'review' && 'Проверьте результат в банке перед созданием нового платежа.');
   return frame('Тестовый платёж', badge(bill.state), html`
     <a class="sb-back" href="${root}">← Все тестовые платежи</a>
     <div class="sb-grid">
@@ -96,15 +97,23 @@ function detail({ready, token, bill}) {
           <div class="sb-pair"><dt>Последняя сверка</dt><dd>${stamp(bill.checked_at)}</dd></div>
           ${bill.error_code && bill.error_code !== '0' && html`<div class="sb-pair"><dt>Код ошибки</dt><dd>${bill.error_code}</dd></div>`}
         </dl>
+        ${issue && html`<p class="sb-notice sb-warn">${issue}</p>`}
         <div class="sb-row sb-total"><span>Сумма</span><strong>${amount(bill)}</strong></div>
         ${sandbox}
       </section>
       ${ready ? html`<section class="sb-card">
         <h2>${link ? 'Оплата в Т-Банке' : 'Сверка с Т-Банком'}</h2>
-        ${link && html`<p>Введите данные тестовой карты только на странице банка. Затем вернитесь сюда и проверьте статус.</p>
-          <a class="sb-btn sb-primary" href="${link}" target="_blank" rel="noreferrer">Открыть форму Т-Банка ↗</a>`}
+        ${link && html`<div class="sb-stack" data-tbank-link data-expires-at="${bill.expires_at.getTime()}">
+            <p>Введите данные тестовой карты только на странице банка. Затем вернитесь сюда и проверьте статус.</p>
+            <a class="sb-btn sb-primary" data-tbank-open href="${link}" target="_blank" rel="noreferrer">Открыть форму Т-Банка ↗</a>
+            <label>Ссылка на тестовую оплату
+              <input type="text" readonly data-tbank-url value="${link}" autocomplete="off" spellcheck="false">
+            </label>
+            <button class="sb-btn" type="button" data-tbank-copy>Копировать ссылку</button>
+          </div>
+          <small role="status" data-tbank-feedback>Ссылка действует до ${stamp(bill.expires_at)}</small>
+          <script src="/tbank-copy.js?v=1" defer></script>`}
         ${bill.state === 'authorized' && html`<p class="sb-notice sb-info">Банк подтвердил авторизацию. Списание пока не подтверждено.</p>`}
-        ${bill.state === 'review' && html`<p class="sb-notice sb-warn">Проверьте результат в банке перед созданием нового платежа.</p>`}
         <form action="${path(bill)}/sync" method="post" class="sb-stack">
           <input type="hidden" name="token" value="${token}">
           <button class="sb-btn" type="submit">Проверить статус</button>

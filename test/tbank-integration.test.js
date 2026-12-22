@@ -209,5 +209,82 @@ test('Т-Банк DEMO · доступ, создание и сверка пла�
   assert.equal(refused.error_code, '18');
   assert.equal(refused.amount, 1000000);
   assert.ok(!refused.url);
+  // Ошибка соединения до получения PaymentId. Сверка не отправляет Init повторно.
+  const calls = [];
+  const broken = service({ db, env, bank: { async call(op) {
+    calls.push(op);
+    if (op === 'Init') throw Object.assign(new Error('private-detail'), { code: 'tls' });
+    return { Success: false, ErrorCode: 335, Message: 'private-detail', Details: 'private-detail' };
+  } } });
+  const input10 = fields('10');
+  const failed = await broken.create(admin.id, input10);
+  assert.equal(failed.state, 'review');
+  assert.equal(failed.error_code, null);
+  assert.match(failed.issue, /сертификат/);
+  assert.equal((await broken.create(admin.id, input10)).id, failed.id);
+  const missing = await broken.sync(failed.id);
+  assert.equal(missing.error_code, '335');
+  assert.match(missing.issue, /не нашёл заказ/);
+  assert.equal(missing.url, null);
+  assert.deepEqual(calls, ['Init', 'CheckOrder']);
+  assert.equal((await broken.sync(refused.id)).error_code, '18');
+  assert.equal((await db.query("SELECT count(*) AS n FROM tbank_test_bills b WHERE b::text LIKE '%private-detail%'")).rows[0].n, '0');
+
+  const link = 'https://securepayments.tinkoff.ru/1a475df2-3dc3-4d2e-ae6c-e9c78d9b6381';
+  let current, nextId = 78900;
+  const gateway = { async call(op, data) {
+    if (op === 'Init') {
+      current = {
+        Success: true, ErrorCode: '0', Status: 'NEW', TerminalKey: env.TBANK_TEST_TERMINAL_KEY,
+        PaymentId: String(++nextId), OrderId: data.OrderId, Amount: data.Amount,
+      };
+      return { ...current, PaymentURL: this.url };
+    }
+    if (this.offline) throw Object.assign(new Error('private-detail'), { code: 'timeout' });
+    return this.reply || current;
+  } };
+  const demo = service({ db, env, bank: gateway });
+  for (const [url, message] of [[undefined, /не вернул ссылку/], ['https://wrong.example/private-detail', /проверку адреса/]]) {
+    gateway.url = url;
+    const invalidLink = await demo.create(admin.id, fields());
+    assert.equal(invalidLink.url, null);
+    assert.equal(invalidLink.state, 'review');
+    assert.match(invalidLink.issue, message);
+    const pending = await demo.sync(invalidLink.id);
+    assert.equal(pending.url, null);
+    assert.match(pending.issue, message);
+    assert.equal((await db.query('SELECT form_url FROM tbank_test_bills WHERE id=$1', [pending.id])).rows[0].form_url, null);
+    current.PaymentURL = link;
+    assert.equal((await demo.sync(pending.id)).url, link);
+  }
+  gateway.url = link;
+  const active = await demo.create(admin.id, fields());
+  assert.ok(active.expires_at > Date.now());
+  assert.equal(active.url, link);
+  assert.equal(active.issue, null);
+  gateway.offline = true;
+  await assert.rejects(demo.sync(active.id), /не ответил вовремя/);
+  assert.equal((await demo.detail(active.id)).url, link);
+  gateway.offline = false;
+  gateway.reply = { ...current, Amount: 1, PaymentURL: formURL };
+  const mismatch = await demo.sync(active.id);
+  assert.equal(mismatch.url, null);
+  assert.match(mismatch.issue, /не совпали/);
+  gateway.reply = { Success: false, ErrorCode: '123', Message: 'private-detail' };
+  const unavailable = await demo.sync(active.id);
+  assert.equal(unavailable.error_code, '123');
+  assert.equal(unavailable.url, null);
+  assert.doesNotMatch(unavailable.issue, /private-detail/);
+  gateway.reply = null;
+  assert.equal((await demo.sync(active.id)).url, link);
+  await db.query("UPDATE tbank_test_bills SET expires_at=now()-interval '1 second' WHERE id=$1", [active.id]);
+  const expired = await demo.detail(active.id);
+  assert.equal(expired.url, null);
+  assert.match(expired.issue, /Срок ссылки истёк/);
+  current.Status = 'CONFIRMED';
+  const completed = await demo.sync(active.id);
+  assert.equal(completed.state, 'paid');
+  assert.equal(completed.issue, null);
+  assert.equal(completed.url, null);
   assert.deepEqual(await counters(), before);
 });

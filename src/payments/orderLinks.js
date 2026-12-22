@@ -1,4 +1,4 @@
-const { randomBytes,createHmac } = require('node:crypto');
+const { createHmac } = require('node:crypto');
 const { pool } = require('../db');
 const { inTx } = require('../db/transaction');
 const D = require('../deskData');
@@ -7,13 +7,14 @@ const { record } = require('../orderAudit');
 const { sendMessage } = require('../phones');
 const { guid } = require('../onec/identity');
 const { createOrderGateway, inspectStatus, liveForm } = require('./gateway');
-const { check, PaymentError, contacts, amount, eligible, matches, origin, publicLink, message, seller, basket } = require('./orderBill');
+const { check, PaymentError, contacts, amount, eligible, matches, origin, publicLink, message } = require('./orderBill');
 
 const terminal=['paid','refunded','reversed','partial','expired'];
 const unavailable='Ссылка недоступна. Проверьте статус заказа и оплату.';
+// Сбер обслуживает только ранее выданные ссылки и незавершённые попытки.
+// Для проверки статуса нужны данные шлюза, без реквизитов продавца для новых чеков.
 function ready(env) {
-  return !!(origin(env) && env.SBER_PROD_USERNAME?.trim() && env.SBER_PROD_PASSWORD?.trim() &&
-    env.SBER_PROD_COMPANY_EMAIL?.trim() && env.SBER_ORDER_LINKS!=='0');
+  return !!(env.SBER_PROD_USERNAME?.trim() && env.SBER_PROD_PASSWORD?.trim());
 }
 const linkQuery=`SELECT l.*, p.bank_id,p.state,p.checked_at,
   (SELECT max(requested_at) FROM order_payment_sms WHERE code=l.code AND accepted) AS sms_at
@@ -27,80 +28,18 @@ const active=(o,l)=>matches(o,l) && l.state==='pending' && l.expires_at>Date.now
 async function panel(db,o,env=process.env) {
   if (!ready(env)||!eligible(o)||o.lock_id||o.readOnly||o.stopped) return null;
   const link=await linkFor(db,o.id);
-  if (!link) return !o.payment_check || o.payment_check.state==='expired' ? {create:true} : null;
-  if (!matches(o,link)||terminal.includes(link.state)) return null;
-  if (!active(o,link)) return {sync:true,expired:link.expires_at<=Date.now()};
+  if (!link||!matches(o,link)||terminal.includes(link.state)) return null;
+  if (!origin(env)||!active(o,link)) return {sync:true,expired:link.expires_at<=Date.now()};
   return {sync:true,url:publicLink(env,link),expires:link.expires_at,smsAt:link.sms_at,
     contacts:contacts(o),message:message(env,link),code:link.code};
 }
 
-function service({db=pool,tx=inTx,env=process.env,bank=createOrderGateway(env),send=sendMessage,company=seller}={}) {
+function service({db=pool,tx=inTx,env=process.env,bank=createOrderGateway(env),send=sendMessage}={}) {
   async function staff(c,req) {
     const o=await D.lockedOrder(c,req);
     check(ready(env)&&eligible(o)&&!o.stopped&&!await current(c,o.id)&&
       String(o.edit_revision)===req.body.edit_revision&&String(amount(o))===req.body.kopecks,unavailable);
     return o;
-  }
-  async function prepare(req) {
-    return tx(async c=>{
-      const o=await staff(c,req);
-      const link=await linkFor(c,o.id);
-      if (link) return {link,order:o};
-      check(req.body.action==='create','Сначала создайте ссылку.');
-      const {rows:[previous]}=await c.query('SELECT state FROM order_payment_checks WHERE order_id=$1 FOR UPDATE',[o.id]);
-      check(!previous||previous.state==='expired',unavailable);
-      const phone=contacts(o).find(x=>x.key==='buyer')?.phone;
-      check(phone,'Для чека нужен мобильный номер покупателя.');
-      const {rows:[{job}]}=await c.query('SELECT job FROM ut_orders WHERE order_id=$1',[o.id]);
-      const code=randomBytes(16).toString('base64url');
-      const number='LL-KM-'+String(o.id).padStart(6,'0')+'-'+randomBytes(6).toString('hex');
-      const {rows:[attempt]}=await c.query(`INSERT INTO order_payment_links
-        (code,order_id,bank_number,edit_revision,amount_kopecks,actor,expires_at)
-        VALUES($1,$2,$3,$4,$5,$6,now()+interval '30 minutes') RETURNING *`,
-        [code,o.id,number,o.edit_revision,amount(o),req.user.id]);
-      return {link:attempt,o,job,phone};
-    });
-  }
-
-  // До регистрации возможны только чтение и подготовка чека.
-  async function issue(req,{link,o,job,phone}) {
-    let payload;
-    try {
-      const inn=await company(job.doc.Организация_Key);
-      const orderBundle=basket(o,job,env,inn);
-      const back=origin(env)+'/pay/result#'+link.code;
-      payload={orderNumber:link.bank_number,description:'Заказ №'+o.id,amount:amount(o),
-        currency:'643',phone:phone.slice(1),returnUrl:back,failUrl:back,orderBundle,
-        sessionTimeoutSecs:Math.floor((link.expires_at-Date.now())/1000)};
-      await tx(async c=>{
-        const updated=await staff(c,req);
-        check(matches(updated,link)&&payload.sessionTimeoutSecs>60,unavailable);
-      });
-    } catch(e) {
-      await db.query('UPDATE order_payment_links SET closed_at=now() WHERE code=$1 AND form_url IS NULL',[link.code]);
-      if (e instanceof D.DeskError || e instanceof PaymentError) throw e;
-      throw new PaymentError('Не удалось подготовить чек. Проверьте данные организации и НДС в 1С.');
-    }
-    let result;
-    try { result=await bank.call('register',payload); }
-    catch(e) {
-      // Без подтверждённого отказа банка вторую регистрацию не разрешаем.
-      if (['3','4','5'].includes(String(e.code))) {
-        await db.query('UPDATE order_payment_links SET closed_at=now() WHERE code=$1 AND form_url IS NULL',[link.code]);
-        throw new PaymentError('Сбер отклонил регистрацию. Код '+e.code+'. Проверьте реквизиты чека.');
-      }
-      throw new PaymentError('Ответ Сбера не получен. Проверьте оплату по номеру заказа перед повтором.');
-    }
-    check(liveForm(result.formUrl,result.orderId),unavailable);
-    await tx(async c=>{
-      await c.query('SELECT id FROM orders WHERE id=$1 FOR UPDATE',[o.id]);
-      const {rowCount}=await c.query(`UPDATE order_payment_links SET form_url=$2
-        WHERE code=$1 AND closed_at IS NULL AND form_url IS NULL`,[link.code,result.formUrl]);
-      check(rowCount===1);
-      await save(c,link,result.orderId,'pending');
-      await record(c,o,req.user.id,{note:'Создана ссылка на оплату через Сбер'});
-    });
-    return 'Ссылка на оплату готова.';
   }
   async function save(c,link,id,state) {
     const r=await c.query(`INSERT INTO order_payment_checks AS p
@@ -122,7 +61,7 @@ function service({db=pool,tx=inTx,env=process.env,bank=createOrderGateway(env),s
     try {
       x=await bank.call('getOrderStatusExtended',{...(orderId?{orderId}:{orderNumber}),language:'ru'});
     } catch {
-      throw new PaymentError('Сбер не подтвердил статус. Новая ссылка не создавалась. Повторите проверку позже.');
+      throw new PaymentError('Сбер не подтвердил статус. Повторите проверку позже.');
     }
     const result=inspectStatus(x,expected);
     const id=orderId||result.orderId;
@@ -178,12 +117,15 @@ function service({db=pool,tx=inTx,env=process.env,bank=createOrderGateway(env),s
 
   async function execute(req) {
     const b=req.body;
-    check(['create','sync','sms'].includes(b.action));
-    const job=await prepare(req);
-    if (job.o) return issue(req,job);
-    if (b.action==='create') return 'Ссылка уже запрошена. Проверьте её статус.';
-    const link=job.link;
-    if (b.action==='sms') check(link.code===b.code&&contacts(job.order).some(t=>t.key===b.recipient));
+    check(b.action!=='create','Новые ссылки на оплату через Сбер больше не выдаются.');
+    check(['sync','sms'].includes(b.action));
+    const link=await tx(async c=>{
+      const o=await staff(c,req);
+      const existing=await linkFor(c,o.id);
+      check(existing&&matches(o,existing)&&!terminal.includes(existing.state),unavailable);
+      if (b.action==='sms') check(origin(env)&&existing.code===b.code&&contacts(o).some(t=>t.key===b.recipient));
+      return existing;
+    });
     const canPay=await sync(link);
     if (b.action==='sms') {
       check(canPay,'Оплата по этой ссылке недоступна. СМС не отправлено.');

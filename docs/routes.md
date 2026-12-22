@@ -2,7 +2,7 @@
 
 [Архитектура](architecture.md) · [Роли](club.md) · [Заказы](commerce.md)
 
-В порядке регистрации — 206 обработчиков и 8 подключений middleware по префиксу.
+В порядке регистрации — 210 обработчиков и 8 подключений middleware по префиксу.
 `auth` требует входа, `admin` проверяет признак администратора. `-` обозначает прочий обработчик.
 Проверки на префиксе `USE` действуют и на последующие вложенные маршруты. Права менеджера, владение объектом, токены форм и условия внутри функций здесь не показаны.
 
@@ -10,6 +10,7 @@
 
 | Метод | Путь | Цепочка |
 |---|---|---|
+| POST | `/hooks/tbank/test` | `-,-` |
 | POST | `/hooks/sber/test/:token` | `-,-` |
 | GET | `/catalog-img/:id/:size.webp` | `-` |
 | GET | `/` | `-` |
@@ -181,6 +182,9 @@
 | GET | `/admin/checkout` | `admin,-` |
 | POST | `/admin/checkout` | `admin,-` |
 | GET | `/admin/payments` | `admin,-` |
+| POST | `/admin/payments/tbank/new` | `admin,-` |
+| GET | `/admin/payments/tbank/:id` | `admin,-` |
+| POST | `/admin/payments/tbank/:id/sync` | `admin,-` |
 | POST | `/admin/payments/new` | `admin,-` |
 | GET | `/admin/payments/:id` | `admin,-` |
 | GET | `/admin/payments/:id/pay` | `admin,-` |

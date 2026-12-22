@@ -26,6 +26,7 @@ const SCHEMA = [
   'access-security.sql',
   'auth-security.sql',
   'sber-test.sql',
+  'tbank-test.sql',
 ].map(file => readFileSync(join(__dirname, 'db', file), 'utf8')).join('');
 
 // Тестовый каталог (товары KLATZ! с kotmatros.ru) — до подключения XML-выгрузки.

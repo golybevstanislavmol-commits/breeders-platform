@@ -1,6 +1,7 @@
 const { html, rub, pts } = require('../html');
 
 const root = '/admin/payments';
+const archivePath = root + '?bank=sber';
 const endpoint = bill => root + '/' + encodeURIComponent(bill.id);
 const clock = new Intl.DateTimeFormat('ru-RU', {
   timeZone: 'Europe/Moscow', dateStyle: 'short', timeStyle: 'short',
@@ -34,24 +35,27 @@ const status = state => {
   return html`<span class="sb-badge sb-${tone}">${Object.hasOwn(states, state) ? states[state] : 'Неизвестный статус'}</span>`;
 };
 
-function frame(ready, title, content, back = '') {
+function frame(ready, title, content, back = '', archive = false) {
+  const backLabel = back === archivePath ? 'Архив Сбера' : back === root
+    ? (archive ? 'Тестовые платежи Т-Банка' : 'Все тестовые заказы') : 'Карточка заказа';
   return html`<link rel="stylesheet" href="/sber-test.css?v=1">
   <div class="sb-test">
-    ${back && html`<a class="sb-back" href="${back}">← ${back === root ? 'Все тестовые заказы' : 'Карточка заказа'}</a>`}
+    ${back && html`<a class="sb-back" href="${back}">← ${backLabel}</a>`}
     <header class="sb-row">
       <div><p class="sb-kicker">Сбер · Тестовый контур</p><h1>${title}</h1></div>
-      <span class="sb-badge ${ready ? 'sb-ok' : 'sb-warn'}">${ready ? 'Реквизиты заданы' : 'Настройка не завершена'}</span>
+      ${archive ? html`<span class="sb-badge sb-neutral">${ready ? 'Просмотр и сверка' : 'Только просмотр'}</span>`
+        : html`<span class="sb-badge ${ready ? 'sb-ok' : 'sb-warn'}">${ready ? 'Реквизиты заданы' : 'Настройка не завершена'}</span>`}
     </header>
-    ${!ready && html`<p class="sb-notice sb-warn">Для оплаты нужны логин и пароль тестового шлюза Сбера.</p>`}
+    ${!archive && !ready && html`<p class="sb-notice sb-warn">Для оплаты нужны логин и пароль тестового шлюза Сбера.</p>`}
     ${content}
   </div>`;
 }
 
-function dashboard({ ready, token, bills = [], nonce }) {
+function dashboard({ ready, token, bills = [], nonce, archive = false }) {
   const count = bills.filter(b => needsReview(b.state)).length;
-  return frame(ready, 'Тестовые платежи', html`
-    <div class="sb-grid sb-dashboard">
-      <section class="sb-card sb-create">
+  return frame(ready, archive ? 'Архив Сбера' : 'Тестовые платежи', html`
+    <div class="${archive ? 'sb-stack' : 'sb-grid sb-dashboard'}">
+      ${!archive && html`<section class="sb-card sb-create">
         <h2>Новый тестовый заказ</h2>
         <p>Создайте пример с одним товаром. Заказ доступен только администраторам.</p>
         <form action="${root}/new" method="post" autocomplete="off" class="sb-stack">
@@ -66,7 +70,7 @@ function dashboard({ ready, token, bills = [], nonce }) {
           <small>Тестовая почта для чека · buyer@example.com</small>
           <button type="submit" class="sb-btn sb-primary">Создать черновик</button>
         </form>
-      </section>
+      </section>`}
       <section class="sb-card sb-orders">
         <div class="sb-row"><h2>Последние заказы · ${bills.length}</h2>
           ${count > 0 && html`<span class="sb-badge sb-warn">К проверке · ${count}</span>`}</div>
@@ -76,9 +80,10 @@ function dashboard({ ready, token, bills = [], nonce }) {
             ${status(bill.state)}
             <strong class="sb-price">${money(bill.snapshot.amount)}</strong>
           </a>`)}
-        </div>` : html`<p>Здесь появятся тестовые заказы. Откройте заказ, чтобы выставить счёт и проверить оплату.</p>`}
+        </div>` : archive ? html`<p>В архиве нет тестовых заказов.</p>`
+          : html`<p>Здесь появятся тестовые заказы. Откройте заказ, чтобы выставить счёт и проверить оплату.</p>`}
       </section>
-    </div>`);
+    </div>`, archive ? root : '', archive);
 }
 
 function row(label, value) {
@@ -209,7 +214,7 @@ function bank(bill, token, ready) {
   </section>`;
 }
 
-function receipts(bill, token, ready) {
+function receipts(bill, token, ready, archive) {
   const waitForSplit = bill.state === 'paid' && !bill.cancelled && !bill.settlement_at &&
     bill.bonus > 0 && bill.snapshot.delivery > 0;
   return html`<section class="sb-card">
@@ -219,7 +224,7 @@ function receipts(bill, token, ready) {
       ${receiptBadge(check.status)}
     </div>`) : html`<p>Статусы чеков пока не получены.</p>`}
     ${ready && post(bill, token, 'receipts', 'Проверить чеки')}
-    ${waitForSplit && html`<p class="sb-notice sb-warn">Для закрывающего чека нужна разбивка бонусов СберСпасибо между товаром и платной доставкой. Пока её нет, чек недоступен. Для проверки можно создать заказ с бесплатной доставкой.</p>`}
+    ${!archive && waitForSplit && html`<p class="sb-notice sb-warn">Для закрывающего чека нужна разбивка бонусов СберСпасибо между товаром и платной доставкой. Пока её нет, чек недоступен. Для проверки можно создать заказ с бесплатной доставкой.</p>`}
     ${ready && bill.state === 'paid' && !bill.cancelled && !waitForSplit &&
       post(bill, token, 'finish', 'Оформить закрывающий чек', html`<small>Только после выдачи товара.</small>`)}
   </section>`;
@@ -237,7 +242,8 @@ function history(events) {
   </section>`;
 }
 
-function detail({ ready, token, bill, events = [], link }) {
+function detail({ ready, token, bill, events = [], link, archive = false }) {
+  if (archive) bill = {...bill, actions:['sync','receipts'].filter(action => has(bill,action))};
   return frame(ready, 'Заказ № ' + bill.number, html`
     <div class="sb-row">${status(bill.state)}${bill.cancelled && html`<strong>Заказ отменён</strong>`}</div>
     ${bill.error && html`<p class="sb-notice sb-warn" role="alert">${bill.error}</p>`}
@@ -245,17 +251,18 @@ function detail({ ready, token, bill, events = [], link }) {
       <div class="sb-stack">
         ${summary(bill)}
         ${review(bill, token, ready)}
-        ${paymentLink(bill, token, link, ready)}
+        ${!archive && paymentLink(bill, token, link, ready)}
       </div>
       <div class="sb-stack">
         ${bank(bill, token, ready)}
-        ${receipts(bill, token, ready)}
+        ${receipts(bill, token, ready, archive)}
       </div>
     </div>
-    ${history(events)}`, root);
+    ${history(events)}`, archive ? archivePath : root, archive);
 }
 
-function payPage({ bill, token, ready }) {
+function payPage({ bill, token, ready, archive = false }) {
+  if (archive) return detail({bill, token, ready, archive});
   return html`<div class="sb-pay">${frame(ready, 'Оплата заказа № ' + bill.number, html`
     <div class="sb-row">${status(bill.state)}
       ${bill.expires_at && html`<small>Срок оплаты · ${stamp(bill.expires_at)} МСК</small>`}</div>

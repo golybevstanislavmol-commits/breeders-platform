@@ -17,6 +17,12 @@ function warehouse(d){
   return stores.find(k=>label(k)===d.delivery?.warehouse);
 }
 
+// Автор берётся из orders, а не из полей формы. Для ручной доставки склад
+// должен быть выбран в самом заказе, без подстановки из расписания.
+function manualCourier(d,createdBy){
+  return !!createdBy && d.method==='courier' && !d.delivery?.matched && stores.includes(d.orderWarehouse);
+}
+
 function historyFilter({partner,party,warehouse}){
   return "Posted eq true and DeletionMark eq false and ТребуетсяДоставка eq true and СпособДоставки25 eq 'НашимиСилами' and "+
     condition([partner],'Партнер_Key')+' and '+condition([party],'Контрагент_Key')+' and '+condition([warehouse],'Склад_Key');
@@ -102,4 +108,4 @@ async function apply(details,body,order={},get=module.exports.directory,env=proc
   details.division=unit;
 }
 
-module.exports={historyFilter,load,directory,apply,warehouse,warehouseFor};
+module.exports={historyFilter,load,directory,apply,warehouse,warehouseFor,manualCourier};

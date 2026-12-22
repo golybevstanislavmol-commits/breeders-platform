@@ -129,7 +129,7 @@ async function draft(db,id,m,env=process.env,query=read,revision=null,resolveCli
  if(courier){
   if(worker)check(s.live.duplicate===!!revision&&worker.job.hash===fingerprint(revision?worker.original:s.o),
    'Изменены данные или номер заказа в 1С');
-  delivery=await require('./retailDelivery').resolve(db,s.d,m,query,worker&&pointWriter(worker.job,worker.io));
+  delivery=await require('./retailDelivery').resolve(db,s.d,m,query,worker&&pointWriter(worker.job,worker.io),s.o.created_by);
   check(delivery,'Проверьте точку, зону и склад доставки в 1С');
  }
  const comment=retail?['Заказ сайта № '+s.external,require('../checkout').detailsText(s.o),

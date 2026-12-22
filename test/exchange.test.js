@@ -666,9 +666,29 @@ test('Розница · сразу проводим новый заказ сот
  // Реальная очередь PostgreSQL, имитация УТ. При обрыве после POST находим точку повторным GET.
  const addr={city:'Москва',street:'ул. Пример, 11',flat:'23',intercom:'секрет'};
  const details={...courier,payment:'qr',addr,address:require('../src/checkout').composeAddress(addr),delivery:{...courier.delivery,zoneId:'mkad'}};
+ assert.equal(await intake.review(db,{...site,details}),null);
+ const manual={...details,orderWarehouse:'Варшавка',delivery:{matched:false,route:'',warehouse:'',zoneId:'',price:0}};
+ assert.match(await intake.review(db,{...site,details:{...manual,created_by:uid}}),/маршрут/);
+ const staffReview=patch=>intake.review(db,{...o,details:{...manual,...patch}});
+ assert.equal(await staffReview({}),null);
+ assert.match(await staffReview({orderWarehouse:undefined}),/склад/);
+ assert.match(await staffReview({date:'2001-01-01'}),/дату/);
+ assert.match(await staffReview({address:''}),/адрес/);
+ assert.match(await staffReview({delivery_price:null}),/стоимость/);
+ assert.match(await staffReview({delivery_price:15}),/стоимость/);
+ assert.match(await staffReview({addr:{city:'Москва',street:'Ленина'}}),/точки доставки/);
  const freshOrder=await add(uid);
- await db.query('UPDATE orders SET details=$2 WHERE id=$1',[freshOrder.id,details]);
+ await db.query('UPDATE orders SET details=$2 WHERE id=$1',[freshOrder.id,{...manual,delivery:{matched:false},delivery_price:null}]);
  await intake.record(db,freshOrder);
+ const current=()=>desk.order(db,admin,String(freshOrder.id));
+ assert.match((await current()).onec_review,/стоимость/);
+ assert.match(render(await current()),/Доставка вне расписания/);
+ const feeRequest={user:admin,session:request.session,params:{id:String(freshOrder.id)},
+  body:{from:'new',status:'new',fee:'0',edit_revision:'0'}};
+ await desk.update(db,feeRequest);
+ assert.equal((await current()).exchange,'queued');
+ assert.equal((await current()).details.delivery.matched,false);
+ await assert.rejects(desk.update(db,feeRequest));
  const storeKey=id(),pkey=id(),warehousePoint={Ref_Key:storeKey,Owner:wh,Owner_Type:'StandardODATA.Catalog_Склады',НеИспользуется:false};
  const sale={...historical,СкладыСведенияДоставки:[{Склад_Key:wh,ТочкаСклада_Key:storeKey,ЗонаСклада_Key:zone}],
   АдресДоставкиЗначение:JSON.stringify({type:'Адрес',version:5,addressType:'РФ'})};
@@ -696,7 +716,7 @@ test('Розница · сразу проводим новый заказ сот
   directory.push({...body,Ref_Key:pkey,DeletionMark:false});
   throw Error('lost response');
  };
- const previewDelivery=()=>draft(db,freshOrder.id,intake.retailMap(details),env,courierIO.read);
+ const previewDelivery=()=>draft(db,freshOrder.id,intake.retailMap(manual),env,courierIO.read);
  await assert.rejects(previewDelivery(),/создана при отправке/);
  assert.equal((await db.query('SELECT * FROM ut_delivery_points')).rowCount,0);
  await tick(pool,fn=>fn(db),courierIO);
@@ -721,6 +741,14 @@ test('Розница · сразу проводим новый заказ сот
  directory.pop();
  await assert.rejects(previewDelivery(),/точку доставки/);
  assert.equal(writes,1);
+
+ // Заказ, в котором до обновления уже сохранили дату и 0 ₽, отправляется только по кнопке.
+ const pending=await add(uid);
+ await db.query("UPDATE orders SET onec_auto=true,onec_review='Согласуйте склад, маршрут, адрес и дату доставки.',details=$2 WHERE id=$1",[pending.id,manual]);
+ const retryManual={...feeRequest,params:{id:String(pending.id)},body:{status:'retry_onec',from:'new',edit_revision:'0',last_event:'0'}};
+ assert.match(await desk.update(db,retryManual),/в очереди/);
+ await assert.rejects(desk.update(db,retryManual));
+ assert.equal((await job()).filter(r=>r.order_id===pending.id).length,1);
 });
 
 test('Общая карточка · проверяем связанную пару и историю, исключаем неоднозначность',async()=>{

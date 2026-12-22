@@ -614,7 +614,13 @@ async function update(db,req) {
     if (o.details.delivery) o.details.delivery.price=price;
     quote='Согласована доставка · '+require('./html').rub(price);
   }
-  if (quote || schedule) await db.query('UPDATE orders SET details=$1,updated_at=now() WHERE id=$2',[o.details,o.id]);
+  if (quote || schedule) {
+    const {rows:[saved]}=await db.query('UPDATE orders SET details=$1,updated_at=now() WHERE id=$2 RETURNING *',[o.details,o.id]);
+    if (noteOnly && require('./onec/intake').canRetry(o) &&
+        require('./onec/orderRouting').manualCourier(saved.details,saved.created_by)) {
+      await require('./onec/queue').automatic(db,saved,actor);
+    }
+  }
   const result = noteOnly ? {} : await change(db,o,{status,actor,cancelReason:note,reviewed});
   check(!result.error,result.error,409);
   const message = [result.queued,schedule,quote,reviewed && status==='cancelled' && 'Оплата проверена администратором',note].filter(Boolean).join('\n') || null;

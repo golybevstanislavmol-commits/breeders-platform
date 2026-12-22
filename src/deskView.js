@@ -224,6 +224,8 @@ function deliveryEditor(o,runs,fields,url) {
       ${fee && html`<label>Стоимость доставки, ₽
         <input type="text" inputmode="decimal" name="fee" placeholder="Например, 350" maxlength="10" pattern="[0-9]{1,7}([.,][0-9]{1,2})?">
       </label><small>Для бесплатной доставки введите 0. Цена будет видна покупателю.</small>`}
+      ${intake.canRetry(o) && require('./onec/orderRouting').manualCourier(o.details,o.created_by) &&
+        html`<small>После сохранения сайт проверит заказ и отправит его в 1С, если все данные заполнены верно.</small>`}
       <button class="ds-btn" name="status" value="${o.status}">Сохранить доставку</button>
     </form>
   </details>`;
@@ -324,7 +326,8 @@ function detail(base,o,events,token,assign,snapshot,runs,data,row) {
           <div><b>${CO.METHODS[d.method]||'Получение'}</b>
             <small>${d.method==='pickup' && d.point ? pickupView.summary(d) : d.address||o.address}</small>
             ${courierMap(d,o.address)}
-            ${d.delivery && html`<small>${d.delivery.route?d.delivery.warehouse+' · '+d.delivery.route:'Маршрут требует согласования'}</small>`}
+            ${d.delivery && html`<small>${d.delivery.route?d.delivery.warehouse+' · '+d.delivery.route:
+              require('./onec/orderRouting').manualCourier(d,o.created_by)?'Доставка вне расписания':'Маршрут требует согласования'}</small>`}
             ${d.method==='courier' && html`<small>${CO.deliveryDay(d)} ${d.slot}</small>`}
             ${d.addr_note && html`<small>${d.addr_note}</small>`}
           </div>

@@ -3,7 +3,7 @@ const {guid}=require('./identity');
 const {onReceipt}=require('../paymentMethods');
 const enabled=(env=process.env)=>env.ONEC_ORDER_EXCHANGE==='1' && env.ONEC_ORDER_AUTO==='1';
 const retail=(env=process.env)=>env.ONEC_ORDER_MODE==='retail';
-const {warehouseFor,warehouse:orderWarehouse}=require('./orderRouting');
+const {warehouseFor,warehouse:orderWarehouse,manualCourier}=require('./orderRouting');
 function retailMap(d,env=process.env){
   const point=orderWarehouse(d);
   const warehouse=warehouseFor(point,env);
@@ -27,7 +27,12 @@ async function review(db,o,env=process.env){
   const d=o.details||{},buyer=d.for_other?d.buyer:d;
   if((!onReceipt(d.payment)&&d.payment!=='online')||d.payment_review)return 'Проверьте способ оплаты и плательщика.';
   if(d.method==='courier'){
-    if(!d.delivery?.matched||!d.date||!d.address)return 'Согласуйте склад, маршрут, адрес и дату доставки.';
+    if(!d.delivery?.matched&&!manualCourier(d,o.created_by))
+      return o.created_by?'Выберите склад заказа.':'Согласуйте маршрут доставки.';
+    if(!d.address?.trim())return 'Укажите адрес доставки.';
+    const {validDay,moscowDay}=require('../delivery/runs');
+    if(!validDay(d.date)||d.date<moscowDay())return 'Выберите сегодняшнюю или будущую дату доставки.';
+    if(d.delivery_price==null)return 'Согласуйте стоимость доставки.';
     if(d.delivery_price!==0)return 'Проверьте стоимость доставки и позицию услуги в 1С.';
   }else if(d.method!=='pickup'||!warehouseFor(d.orderWarehouse||d.point,env))return d.orderWarehouse?'Проверьте склад заказа в 1С.':'Пункт выдачи не связан со складом 1С.';
   if(!retailMap(d,env))return 'Проверьте настройки розничного покупателя и склада.';
@@ -39,7 +44,7 @@ async function review(db,o,env=process.env){
     const {rowCount}=await db.query('SELECT FROM verified_phones WHERE uid=$1 AND phone IN ($2,$3)',[o.user_id,phone,phone.slice(1)]);
     if(!rowCount)return 'Телефон покупателя не подтверждён.';
   }
-  if(d.method==='courier'&&!require('./deliveryPoints').eligible(d)&&!(await require('./retailDelivery').references(db,d,retailMap(d,env).warehouse)).length)
+  if(d.method==='courier'&&!require('./deliveryPoints').eligible(d,o.created_by)&&!(await require('./retailDelivery').references(db,d,retailMap(d,env).warehouse)).length)
     return 'Нет проверенной точки доставки 1С для этого получателя, адреса и склада.';
   const ids=o.items.map(t=>t.product_id);
   const result=await db.query(`SELECT id FROM products WHERE id=ANY($1::int[]) AND onec_issue IS NULL

@@ -117,6 +117,10 @@ test('Правка существующего заказа в рабочем м�
     assert.equal(saved.address,'Тверь, Вторая 2, кв. 3');
     assert.equal(saved.details.address,saved.address);
     assert.equal(saved.details.addr_note,'Вход со двора');
+    const afterEdit=await head.request(head.url(id));
+    const map=afterEdit.text.match(/href="(https:\/\/yandex\.ru\/maps\/\?text=[^"]+)"\s+target="_blank" rel="noopener noreferrer">Адрес на карте/);
+    assert.ok(map);
+    assert.equal(new URL(map[1]).searchParams.get('text'),'Тверь, Вторая 2');
     assert.equal(saved.details.delivery_price,250);
     assert.equal(saved.details.payment,'card');
     assert.equal(saved.details.date,day);

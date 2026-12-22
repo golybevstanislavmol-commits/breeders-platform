@@ -42,11 +42,22 @@ async function resolve(db,d,m,query,writer){
    !sameAddress(d,p.Адрес)||!p.АдресЗначение||!p.АдресЗначенияПолей||guid(p.ЗонаДоставки_Key)&&p.ЗонаДоставки_Key!==r.ЗонаДоставки_Key)return null;
  return deliveryFields(d,m,p,store,r.ЗонаДоставки_Key);
 }
+// Формируем заново для каждого заказа, даже если точку уже использовали.
+// Контакты и подробности проезда остаются в документе, отдельно от справочника.
+function courierInfo(d){
+ const day=require('../checkout').deliveryDay(d).replace(/^[^,]+(?=,)/,wd=>wd.toUpperCase());
+ return [
+  'Курьером · '+d.address,
+  'Когда: '+[day,d.slot].filter(Boolean).join(', '),
+  [d.name,d.phone].filter(Boolean).join(', '),
+  d.addr_note && 'Для курьера: '+d.addr_note
+ ].filter(Boolean).join('\n');
+}
 function deliveryFields(d,m,p,store,zone){
  return {СпособДоставки:'ДоКлиента',ТребуетсяДоставка:true,СпособДоставки25:'НашимиСилами',СпособУказанияДоставки:'НаВесьДокумент',
   ВидПланированияДоставки:'ТекущимДокументом',ТочкаДоставки_Key:p.Ref_Key,ЗонаДоставки_Key:zone,
   АдресДоставки:p.Адрес,АдресДоставкиЗначение:p.АдресЗначение,АдресДоставкиЗначенияПолей:p.АдресЗначенияПолей,
-  ДополнительнаяИнформацияПоДоставке:[d.name,d.phone,d.addr_note].filter(Boolean).join(' · '),
+  ДополнительнаяИнформацияПоДоставке:courierInfo(d),
   СкладыСведенияДоставки:[{LineNumber:1,Склад_Key:m.warehouse,ТочкаСклада_Key:store.ТочкаСклада_Key,ЗонаСклада_Key:store.ЗонаСклада_Key}]};
 }
 module.exports={references,resolve};

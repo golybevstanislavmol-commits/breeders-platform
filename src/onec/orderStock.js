@@ -9,7 +9,7 @@ async function stock(doc,key,query=read){
   const filter=condition([t.Номенклатура_Key]);
   const wh=doc.Склад_Key;
   const [lines,balance]=await Promise.all([
-   query('AccumulationRegister_ТоварыКОтгрузке/Balance',['Характеристика_Key','Склад_Key','ДокументОтгрузки','ВРезервеBalance','КОтгрузкеBalance'],filter,2000),
+   query('AccumulationRegister_ТоварыКОтгрузке/Balance',['Характеристика_Key','Склад_Key','ДокументОтгрузки','ВРезервеBalance','КОтгрузкеBalance','КОформлениюBalance','КСборкеBalance','СобираетсяBalance','СобраноBalance'],filter,2000),
    query('AccumulationRegister_ЗапасыИПотребности/Balance',['Характеристика_Key','Склад','ВНаличииBalance','РезервироватьНаСкладеBalance','ЗаблокированоВНаличииBalance','Назначение_Key','Заказ','Заказ_Type','КОбеспечениюBalance'],filter,2000)
   ]);
   if(lines.length>=2000||balance.length>=2000)throw Error('Incomplete stock');
@@ -20,6 +20,7 @@ async function stock(doc,key,query=read){
    x.Заказ_Type==='StandardODATA.Document_ЗаказКлиента'&&x.Заказ===key):[];
   const sum=(arr,k)=>arr.reduce((s,r)=>s+Number(r[k+'Balance']),0);
   result.push({item:t.Номенклатура_Key,need:sum(demand,'КОбеспечению'),reserved:sum(own,'ВРезерве'),shipping:sum(own,'КОтгрузке'),
+   paperwork:sum(own,'КОформлению'),picking:own.some(r=>['КСборкеBalance','СобираетсяBalance','СобраноBalance'].some(k=>Number(r[k])!==0)),
    free:sum(rows,'ВНаличии')-sum(rows,'РезервироватьНаСкладе')-sum(rows,'ЗаблокированоВНаличии')});
   cache.set(group,result.at(-1));
  }

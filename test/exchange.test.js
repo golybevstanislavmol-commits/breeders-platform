@@ -10,13 +10,17 @@ const item=id(),wh=id(),partner=id(),party=id(),vat=id(),unit=id(),ref=id(),agre
 const map={partner,party,warehouse:wh};
 function fake(){
  let version=0;
- const io={creates:0,patches:0,posts:0,
+ const io={invoice:require('./invoiceFake')(),creates:0,patches:0,posts:0,
   warehouse:async()=> 'clear',
   lookup:async()=>structuredClone(io.x),
   create:async d=>{io.creates++;io.x={...structuredClone(d),Number:'UT-91',Ref_Key:ref,DataVersion:String(++version)}},
   patch:async(k,p)=>{assert.equal(k,ref);io.patches++;Object.assign(io.x,structuredClone(p),{DataVersion:String(++version)})},
   post:async k=>{assert.equal(k,ref);io.posts++;Object.assign(io.x,{Posted:true,Согласован:true,DataVersion:String(++version)})},
-  stock:async d=>d.Товары.map(t=>({reserved:io.x?.Posted&&!io.x.Товары[0].Отменено?t.Количество:0,free:80,shipping:0}))
+  stock:async d=>d.Товары.map(t=>{
+   const x=io.x?.Posted&&io.x.Товары.find(v=>v.Номенклатура_Key===t.Номенклатура_Key&&!v.Отменено);
+   const shipping=x?.ВариантОбеспечения==='Отгрузить'?x.Количество:0;
+   return {reserved:x&&!shipping?t.Количество:0,free:80,shipping,paperwork:shipping,picking:false,need:0};
+  })
  };
  return io;
 }
@@ -502,7 +506,11 @@ test('Розница · сразу проводим новый заказ сот
  await run();await run();
  const [row]=await job();
  assert.equal(row.state,'synced',row.error);
- assert.equal(row.job.balances[0].reserved,2);
+ assert.equal(row.job.balances[0].shipping,2);
+ assert.equal(row.job.invoice.ref,io.invoice.x.Ref_Key);
+ assert.equal(io.invoice.x.ДокументОснование,io.x.Ref_Key);
+ assert.equal(io.invoice.x.СуммаДокумента,1024);
+ assert.equal(io.invoice.posts,1);
  assert.equal(io.x.Соглашение_Key,agreement);
  assert.equal(io.x.АдресДоставки,'Москва, ул. Тестовая, 4');
  assert.equal(io.x.ТребуетсяДоставка,false);
@@ -562,14 +570,14 @@ test('Розница · сразу проводим новый заказ сот
  for(const base of ['/manager/orders','/admin/desk']){
   const page=render(declined,stock,base);
   assert.match(page,/Обеспечение по данным 1С на/);
-  assert.match(page,/Со склада · 2 уп. в резерве/);
+  assert.match(page,/Отгрузить · 2 уп./);
   assert.ok(!page.includes(unit));
  }
  const legacy={...refused,doc:{...refused.doc,Товары:[]}};
  delete legacy.lineStatuses;
  await hold(legacy);
  const before=await card();
- assert.match(render(before,await desk.orderAvailability(db,before)),/Со склада · 2 уп. в резерве/);
+ assert.match(render(before,await desk.orderAvailability(db,before)),/Отгрузить · 2 уп./);
  await hold(refused);
  assert.match(render(declined),/Повторить отправку правки в 1С/);
  assert.doesNotMatch(render({...declined,warehouse_state:'locked'}),/Повторить отправку правки в 1С/);
@@ -582,7 +590,11 @@ test('Розница · сразу проводим новый заказ сот
  await run();
  const [changed]=await job();
  assert.equal(changed.state,'synced',changed.error);
- assert.equal(changed.job.balances[0].reserved,3);
+ assert.equal(changed.job.balances[0].shipping,3);
+ assert.equal(io.invoice.x.СуммаДокумента,1536);
+ assert.equal(io.invoice.creates,1);
+ assert.equal(io.invoice.posts,2);
+ assert.equal(changed.job.invoice.ref,row.job.invoice.ref);
  assert.equal(io.x.Товары[0].ИдентификаторСтроки,row.job.doc.Товары[0].ИдентификаторСтроки);
  assert.equal(io.x.БанковскийСчет_Key,own);
  assert.equal((await card()).total,1536);
@@ -681,7 +693,9 @@ test('Розница · сразу проводим новый заказ сот
  await tick(pool,fn=>fn(db),courierIO);
  const sent=(await job()).find(r=>r.order_id===freshOrder.id);
  assert.equal(sent.state,'synced',sent.error);
- assert.equal(sent.job.balances[0].reserved,2);
+ assert.equal(sent.job.balances[0].shipping,2);
+ assert.equal(courierIO.invoice.x.ДокументОснование,courierIO.x.Ref_Key);
+ assert.equal(courierIO.invoice.posts,1);
  assert.equal(courierIO.posts,1);
  assert.equal(courierIO.x.ТочкаДоставки_Key,pkey);
  assert.equal(courierIO.x.ЗонаДоставки_Key,zone);

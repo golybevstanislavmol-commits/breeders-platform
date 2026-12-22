@@ -1,0 +1,153 @@
+const test=require('node:test');
+const assert=require('node:assert/strict');
+const {randomUUID:id}=require('node:crypto');
+const {exchange}=require('../src/onec/exchange');
+const {gateway}=require('../src/onec/orderInvoice');
+const {stockKey}=require('../src/onec/identity');
+
+function state(){
+ const line={Номенклатура_Key:id(),Упаковка_Key:id(),Склад_Key:id(),СтавкаНДС_Key:id(),
+  ИдентификаторСтроки:id(),КлючСвязи:'1',Количество:6,КоличествоУпаковок:3,
+  Сумма:30.03,СуммаСНДС:30.03,СуммаНДС:5.42,Цена:10.01,Отменено:false,ВариантОбеспечения:'СоСклада'};
+ const doc={НомерПоДаннымКлиента:'KM-000015',Date:'2026-12-22T10:50:42',Партнер_Key:id(),Контрагент_Key:id(),Склад_Key:line.Склад_Key,
+  Валюта_Key:id(),БанковскийСчет_Key:id(),Организация_Key:id(),Менеджер_Key:id(),Соглашение_Key:id(),
+  СуммаДокумента:30.03,СкидкиРассчитаны:true,Статус:'КОбеспечению',Товары:[line],
+  ЭтапыГрафикаОплаты:[{ПроцентПлатежа:100,ДатаПлатежа:'2026-12-22T00:00:00',СуммаПлатежа:30.03}]};
+ const job={doc,map:{retail:true},dispatch:true,action:'create',names:['Товар']};
+ const io={invoice:require('./invoiceFake')(),free:6,patches:0,posts:0,state:'clear',
+  warehouse:async()=>io.state,
+  create:async body=>{assert.ok(!io.x);io.x={...structuredClone(body),Ref_Key:id(),Number:'00УТ-019406',DataVersion:id()}},
+  lookup:async()=>structuredClone(io.x),
+  patch:async(k,d)=>{io.patches++;Object.assign(io.x,structuredClone(d),{DataVersion:id()})},
+  post:async()=>{io.posts++;Object.assign(io.x,{Posted:true,Согласован:true,DataVersion:id()})},
+  stock:async d=>d.Товары.map(t=>{
+   const own=io.x?.Posted?io.x.Товары.filter(x=>!x.Отменено&&stockKey(x)===stockKey(t)):[];
+   const qty=m=>own.filter(x=>x.ВариантОбеспечения===m).reduce((a,x)=>a+x.Количество,0);
+   const shipping=qty('Отгрузить');
+   return {shipping,paperwork:shipping,need:qty('КОбеспечению'),reserved:0,picking:false,free:io.free,...io.override};
+  })
+ };
+ async function sync(){
+  const result=await exchange(job,p=>Object.assign(job,p),io);
+  Object.assign(job,result,{action:'poll',invoiceStep:null,orderCheckpoint:null,editAttempted:false,prior:null,revision:null});
+  return result;
+ }
+ function edit(packs){
+  const amount=Number((10.01*packs).toFixed(2));
+  const next={...line,Количество:2*packs,КоличествоУпаковок:packs,Сумма:amount,СуммаСНДС:amount,СуммаНДС:Math.round(amount*2200/122)/100};
+  job.action='edit';job.prior=job.doc;job.revision={details:{}};
+  job.doc={...doc,Товары:[next],СуммаДокумента:amount,ЭтапыГрафикаОплаты:[{...doc.ЭтапыГрафикаОплаты[0],СуммаПлатежа:amount}]};
+ }
+ return {io,job,sync,edit};
+}
+
+test('Счёт ищем только по типизированному основанию и отклоняем неполный ответ',async()=>{
+ const id1=id();
+ const io=gateway(async url=>{
+  assert.ok(decodeURIComponent(url).includes("ДокументОснование eq cast(guid'"+id1+"', 'Document_ЗаказКлиента')"));
+  return {value:[],'odata.nextLink':'next'};
+ });
+ assert.equal(await io.find(id1),null);
+});
+
+test('Отгрузить, дефицит и частичная доступность. Счёт на весь заказ, без дубля при сверке',async()=>{
+ for(const free of [0,3,6]){
+  const {io,job,sync}=state();
+  io.free=free;
+  const {balances:[b]}=await sync();
+  assert.equal(b.shipping,Math.floor(free/2)*2);
+  assert.equal(b.need,6-b.shipping);
+  assert.equal(b.reserved,0);
+  const x=io.invoice.x;
+  assert.equal(x.ДокументОснование,io.x.Ref_Key);
+  assert.equal(x.ДокументОснование_Type,'StandardODATA.Document_ЗаказКлиента');
+  assert.equal(x.НазначениеПлатежа,'Оплата по заказу клиента №УТ-19406 от 22.12.2026');
+  assert.equal(x.Товары,undefined);
+  assert.equal(x.СуммаДокумента,30.03);
+  assert.equal(x.ЭтапыГрафикаОплаты[0].СуммаПлатежа,30.03);
+  assert.equal(job.invoice.ref,x.Ref_Key);
+  await sync();
+  assert.deepEqual([io.posts,io.invoice.creates,io.invoice.posts],[1,1,1]);
+ }
+});
+
+test('Редактирование при нулевом остатке использует собственное количество, отмена снимает движения',async()=>{
+ const {io,job,edit,sync}=state();
+ await sync();io.free=0;edit(4);
+ await sync();
+ assert.deepEqual(io.x.Товары.map(t=>[t.ВариантОбеспечения,t.Количество]),[['Отгрузить',6],['КОбеспечению',2]]);
+ assert.equal(io.invoice.x.СуммаДокумента,40.04);
+ edit(1);await sync();
+ assert.equal(job.balances[0].shipping,2);
+ assert.equal(job.balances[0].need,0);
+ assert.equal(io.invoice.x.ЭтапыГрафикаОплаты[0].СуммаПлатежа,10.01);
+ job.action='cancel';await sync();
+ assert.equal(io.invoice.x.Аннулирован,true);
+ assert.equal(job.balances[0].shipping,0);
+ assert.equal(io.invoice.creates,1);
+ assert.equal(io.invoice.posts,4);
+});
+
+test('Сбой после создания, обновления или проведения счёта не дублирует документы и движения',async()=>{
+ for(const op of ['create','post','patch']){
+  const {io,job,sync,edit}=state();
+  if(op==='patch'){await sync();edit(4)}
+  const call=io.invoice[op];
+  io.invoice[op]=async(...a)=>{await call(...a);throw Error('timeout')};
+  await assert.rejects(sync(),/timeout/);
+  assert.ok(job.orderCheckpoint);
+  io.invoice[op]=call;
+  await sync();
+  assert.equal(io.invoice.creates,1);
+  assert.equal(io.invoice.posts,op==='patch'?2:1);
+  assert.equal(io.invoice.patches,op==='patch'?1:0);
+  assert.equal(io.posts,op==='patch'?2:1);
+ }
+});
+
+test('Неясный исход создания без видимого счёта не вызывает повторный POST',async()=>{
+ const {io,sync}=state();
+ let calls=0;
+ io.invoice.create=async()=>{calls++;throw Error('timeout')};
+ await assert.rejects(sync(),/timeout/);
+ await assert.rejects(sync(),/Неизвестен результат/);
+ assert.equal(calls,1);
+});
+
+test('Блокировка до правки при ордере, расхождении движений или изменении счёта',async()=>{
+ for(const reason of ['locked','unknown','picking','paperwork','version','duplicate','absent','another']){
+  const {io,sync,edit}=state();
+  await sync();edit(1);
+  if(['locked','unknown'].includes(reason))io.state=reason;
+  if(reason==='picking')io.override={picking:true};
+  if(reason==='paperwork')io.override={paperwork:0};
+  if(reason==='version')io.invoice.x.DataVersion=id();
+  if(reason==='duplicate')io.invoice.find=async()=>[io.invoice.x,io.invoice.x];
+  if(reason==='absent')io.invoice.find=async()=>[];
+  if(reason==='another')io.invoice.x.Контрагент_Key=id();
+  await assert.rejects(sync(),/ордер|движения|отгрузке|счёт|Счёт/i);
+  assert.equal(io.patches,0);assert.equal(io.invoice.patches,0);
+ }
+});
+
+test('Расхождение после проведения останавливает выставление счёта',async()=>{
+ const {io,job,sync}=state();
+ const post=io.post;
+ io.post=async()=>{await post();io.override={paperwork:0}};
+ await assert.rejects(sync(),/Движения/);
+ assert.equal(io.invoice.creates,0);
+ io.override={};
+ await sync();
+ assert.equal(io.posts,1);
+ assert.equal(job.invoice.posted,true);
+});
+
+test('Заказ из старой очереди остаётся на резерве и не получает счёт при сверке',async()=>{
+ const {io,job,sync}=state();
+ delete job.dispatch;
+ io.stock=async d=>d.Товары.map(t=>({shipping:0,need:0,free:10,reserved:io.x?.Posted?t.Количество:0}));
+ await sync();await sync();
+ assert.equal(io.x.Товары[0].ВариантОбеспечения,'СоСклада');
+ assert.equal(io.invoice.creates,0);
+ assert.equal(io.posts,1);
+});

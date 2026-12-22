@@ -316,8 +316,9 @@ function detail(base,o,events,token,assign,snapshot,runs,data,row) {
           ${fields}<button class="ds-btn ds-soft" name="status" value="retry_onec">Повторить отправку в 1С</button>
         </form>`}
         ${o.exchange && html`<div class="ds-tip">1С · ${o.remote_number} ${retry?'Ожидает повтора правки':exchange[o.exchange]}
+          ${o.remote_invoice?.number&&html`<p>Счёт 1С № ${o.remote_invoice.number} · ${o.remote_invoice.annulled?'аннулирован':'проведён'}</p>`}
           ${o.exchange==='synced'&&o.pending_supply?.length>0&&html`<p><b>К обеспечению</b></p>
-            ${o.pending_supply.map(p=>html`<p>${p.name} · нужно обеспечить ${p.need} ед. · в резерве ${p.reserved} ед.</p>`)}`}
+            ${o.pending_supply.map(p=>html`<p>${p.name} · нужно обеспечить ${p.need} ед. · ${p.shipping?'к отгрузке '+p.shipping:'в резерве '+p.reserved} ед.</p>`)}`}
           ${o.remote_status && html`<small>Статус в 1С при последней сверке · ${remoteStatus[o.remote_status]||o.remote_status}</small>`}
           ${!admin && o.archive_id && html`<a href="${base}/archive/${o.archive_id}">Открыть документ 1С →</a>`}
           ${o.exchange==='error' && !admin && !retry && html`<p class="ds-warn">${o.exchange_error} Проверьте обмен с администратором.</p>`}</div>`}

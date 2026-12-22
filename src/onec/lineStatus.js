@@ -6,23 +6,24 @@ function snapshot(lines,balances,legacy=false) {
   const groups=new Map(), byLine={};
   for(const [i,t] of lines.entries()){
     const key=stockKey(t), b=balances?.[i];
-    const group=groups.get(key)||{reserved:0,need:0,valid:true,b};
-    if(!b||b.reserved!==group.b?.reserved||b.need!==group.b?.need||!(t.Количество>0))group.valid=false;
+    const group=groups.get(key)||{shipping:0,reserved:0,need:0,valid:true,b};
+    if(!b||b.reserved!==group.b?.reserved||b.need!==group.b?.need||b.shipping!==group.b?.shipping||!(t.Количество>0))group.valid=false;
     if(!t.Отменено){
+      if(t.ВариантОбеспечения==='Отгрузить')group.shipping+=t.Количество;
       if(t.ВариантОбеспечения==='СоСклада')group.reserved+=t.Количество;
       if(t.ВариантОбеспечения==='КОбеспечению')group.need+=t.Количество;
     }
     groups.set(key,group);
   }
   for(const t of lines){
-    const {reserved,need,valid,b}=groups.get(stockKey(t));
+    const {reserved,shipping,need,valid,b}=groups.get(stockKey(t));
     const mode=t.Отменено?'Отменено':t.ВариантОбеспечения;
     const packs=t.КоличествоУпаковок;
     const rows=byLine[lineKey(t)] ??= [];
     // До появления снимков сохранялся отправленный документ. При расхождении
     // с движениями не переносим из него устаревший вариант на карточку.
     if(!Number.isSafeInteger(packs)||packs<=0||legacy&&mode!=='Отменено'&&
-      (!valid||b.shipping!==0||reserved!==b.reserved||need!==(b.need??0)))continue;
+      (!valid||b.shipping!==shipping||reserved!==b.reserved||need!==(b.need??0)))continue;
     const existing=rows.find(r=>r.mode===mode);
     if(existing)existing.packs+=packs;
     else rows.push({mode,packs,inReserve:mode==='СоСклада'&&valid&&reserved>0&&reserved===b.reserved});

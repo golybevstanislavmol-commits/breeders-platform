@@ -1,7 +1,7 @@
 const {randomUUID}=require('node:crypto');
 const {lineKey,stockKey}=require('./identity');
 
-const demand='КОбеспечению', warehouse='СоСклада';
+const demand='КОбеспечению', warehouse='СоСклада', ship='Отгрузить';
 
 // Остаток общий для всех фасовок одной номенклатуры и характеристики.
 // При правке собственный резерв можно использовать ещё раз, чужой нельзя.
@@ -10,16 +10,30 @@ function totals(doc){
  for(const t of doc.Товары){
   const key=stockKey(t);
   if(!groups.has(key))groups.set(key,{reserved:0,need:0});
-  groups.get(key)[t.ВариантОбеспечения===demand?'need':'reserved']+=t.Количество;
+  const group=groups.get(key);
+  if(t.ВариантОбеспечения===ship)group.shipping=(group.shipping||0)+t.Количество;
+  else group[t.ВариантОбеспечения===demand?'need':'reserved']+=t.Количество;
  }
  return doc.Товары.map(t=>groups.get(stockKey(t)));
 }
 
-function allocate(doc,balances,prior,names,check){
+// Один итог на номенклатуру и характеристику. К оформлению и к отгрузке
+// относятся к одним и тем же единицам, складывать эти показатели нельзя.
+function matches(doc,balances,closed=false){
+ const expected=totals(doc);
+ return balances.length===expected.length&&balances.every((b,i)=>{
+  const {shipping=0,reserved=0,need=0}=closed?{}:expected[i];
+  return b.shipping===shipping&&b.paperwork===shipping&&b.picking===false&&
+   b.reserved===reserved&&b.need===need;
+ });
+}
+
+function allocate(doc,balances,prior,names,check,dispatch=false){
+ const available=dispatch?ship:warehouse;
  const pools=new Map(),before=new Map(),rows=[];
  let maxKey=0;
  for(const t of prior?.Товары||[]){
-  if(t.ВариантОбеспечения===warehouse)before.set(lineKey(t),t.Количество);
+  if(t.ВариантОбеспечения===available)before.set(lineKey(t),t.Количество);
   maxKey=Math.max(maxKey,Number(t.КлючСвязи));
  }
  for(const [i,t] of doc.Товары.entries()){
@@ -27,7 +41,7 @@ function allocate(doc,balances,prior,names,check){
   check(Number.isSafeInteger(units)&&units>0&&Number.isSafeInteger(t.КоличествоУпаковок)&&t.КоличествоУпаковок>0,
    'Проверьте единицы измерения в заказе 1С');
   maxKey=Math.max(maxKey,Number(t.КлючСвязи));
-  const capacity=Math.max(0,b.free)+b.reserved;
+  const capacity=Math.max(0,b.free)+(dispatch?b.shipping:b.reserved);
   const pool=pools.get(key)||{capacity,left:capacity};
   check(pool.capacity===capacity,'При сверке изменился остаток. Повторите проверку.');
   pools.set(key,pool);
@@ -44,7 +58,7 @@ function allocate(doc,balances,prior,names,check){
  for(const {t,units,qty,name} of rows){
   const rest=t.КоличествоУпаковок-qty;
   if(!rest||!qty){
-   lines.push({...t,ВариантОбеспечения:rest?demand:warehouse});
+   lines.push({...t,ВариантОбеспечения:rest?demand:available});
    labels.push(name);
    continue;
   }
@@ -57,7 +71,7 @@ function allocate(doc,balances,prior,names,check){
   const make=(packs,cents,nds,mode)=>({...t,КоличествоУпаковок:packs,Количество:packs*units,
    Сумма:cents/100,СуммаСНДС:cents/100,СуммаНДС:nds/100,ВариантОбеспечения:mode});
   const old=prior?.Товары.find(v=>lineKey(v)===lineKey(t)&&v.ВариантОбеспечения===demand&&v.ИдентификаторСтроки!==t.ИдентификаторСтроки);
-  lines.push(make(qty,part,tax,warehouse),{...make(rest,gross-part,vat-tax,demand),
+  lines.push(make(qty,part,tax,available),{...make(rest,gross-part,vat-tax,demand),
    КлючСвязи:old?.КлючСвязи||String(++maxKey),ИдентификаторСтроки:old?.ИдентификаторСтроки||randomUUID()});
   labels.push(name,name);
  }
@@ -78,6 +92,6 @@ function summary(doc,balances,names){
 }
 
 function pending(doc,balances,names){
- return summary(doc,balances,names).filter(b=>b.need>0).map(({name,need,reserved})=>({name,need,reserved}));
+ return summary(doc,balances,names).filter(b=>b.need>0).map(({name,need,reserved,shipping})=>({name,need,reserved,shipping}));
 }
-module.exports={allocate,totals,summary,pending};
+module.exports={allocate,totals,summary,pending,matches};

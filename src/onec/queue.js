@@ -37,7 +37,7 @@ async function automatic(db,o,actor){
   const reason=await intake.review(db,o);
   if(reason)return hold(reason);
   await hold(null);
-  return enqueue(db,o.id,actor,{action:'prepare',hash:fingerprint(o),map:intake.retailMap(o.details)});
+  return enqueue(db,o.id,actor,{action:'prepare',dispatch:true,hash:fingerprint(o),map:intake.retailMap(o.details)});
  }
  if(o.status!=='confirmed')return;
  const prior=await previous(db,o);
@@ -178,7 +178,7 @@ async function finish(db,id,job,result){
   if(job.editActor)await require('../orderDraft').clear(db,id,actor);
   Object.assign(o,updated);
  }
- const saved={...job,...result,prior:null,priorNames:null,revision:null,editActor:null,editAttempted:false,action:'poll',hash:fingerprint(o)};
+ const saved={...job,...result,invoiceStep:null,orderCheckpoint:null,prior:null,priorNames:null,revision:null,editActor:null,editAttempted:false,action:'poll',hash:fingerprint(o)};
  await db.query("UPDATE ut_orders SET state=$2,job=$3,updated_at=now(),due=now()+interval '10 minutes',error=NULL WHERE order_id=$1",
  [id,result.closed||o.status==='delivered'?'done':'synced',saved]);
 }

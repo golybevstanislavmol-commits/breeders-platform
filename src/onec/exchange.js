@@ -35,7 +35,8 @@ async function lookup(external){
  check(Array.isArray(value)&&value.length<=1,'В 1С несколько заказов с этим номером');
  return value[0];
 }
-const api={lookup,createPoint:d=>request('Catalog_ТочкиДоставки?$format=json','POST',d),warehouse:warehouse.inspect,stock:require('./orderStock').stock,create:d=>request(entity+'?$format=json','POST',d),
+const invoice=require('./orderInvoice');
+const api={invoice:invoice.gateway(request),lookup,createPoint:d=>request('Catalog_ТочкиДоставки?$format=json','POST',d),warehouse:warehouse.inspect,stock:require('./orderStock').stock,create:d=>request(entity+'?$format=json','POST',d),
  patch:(id,d)=>request(entity+"(guid'"+id+"')?$format=json",'PATCH',d),
  post:id=>request(entity+"(guid'"+id+"')/Post()",'POST')};
 const one=(rows,msg)=>{check(rows.length===1,msg);return rows[0]};
@@ -172,16 +173,27 @@ async function exchange(job,save,io=api){
  let doc=job.doc,names=job.names;
  let x=await io.lookup(external);
  const retail=job.map?.retail===true;
+ // Только новые задания розничной очереди. Старые документы остаются на резерве.
+ const dispatch=retail&&job.dispatch===true;
+ const checkpoint=dispatch&&job.orderCheckpoint;
  const available=async key=>{
   const balances=await io.stock(doc,key);
   check(balances.length===doc.Товары.length&&balances.every(b=>[b.free,b.reserved,b.shipping].every(Number.isFinite)&&b.reserved>=0),
    'Неполные данные об остатках в 1С');
-  check(balances.every(b=>b.shipping===0),'По заказу уже началась отгрузка');
+  if(dispatch){
+   const prior=job.prior,totals=prior?supply.totals(prior):[];
+   const own=new Map(prior?.Товары.map((t,i)=>[stockKey(t),totals[i]])||[]);
+   check(balances.every((b,i)=>{
+    const before=own.get(stockKey(doc.Товары[i]));
+    return b.shipping===(before?.shipping||0)&&b.paperwork===b.shipping&&b.picking===false&&
+     b.reserved===0&&b.need===(before?.need||0);
+   }),'Изменились движения заказа 1С. Сверьте отгрузку перед изменением');
+  }else check(balances.every(b=>b.shipping===0),'По заказу уже началась отгрузка');
   if(retail&&!job.editAttempted){
-   ({doc,names}=supply.allocate(doc,balances,job.prior,names,check));
+   ({doc,names}=supply.allocate(doc,balances,job.prior,names,check,dispatch));
   }else{
    const totals=supply.totals(doc);
-   check(balances.every((b,i)=>b.free+b.reserved>=totals[i].reserved),'Недостаточно свободного товара для резерва');
+   check(balances.every((b,i)=>dispatch?Math.max(0,b.free)+b.shipping>=(totals[i].shipping||0):b.free+b.reserved>=totals[i].reserved),'Недостаточно свободного товара для резерва');
   }
  };
  if(!x){
@@ -195,6 +207,8 @@ async function exchange(job,save,io=api){
   ['НомерПоДаннымКлиента','Партнер_Key','Контрагент_Key','Склад_Key'].every(k=>y[k]===doc[k]);
  check(identity(x),'Документ отсутствует или изменена привязка');
  const key=x.Ref_Key;
+ if(checkpoint)check(checkpoint.ref===key&&checkpoint.version===x.DataVersion&&x.Posted,
+  'Заказ изменился в 1С во время выставления счёта');
  // An order's DataVersion does not track separate warehouse documents.
  const inspect=async()=>{
   try{
@@ -222,17 +236,18 @@ async function exchange(job,save,io=api){
  if(action==='create')check(same(x,doc)&&modes(x,doc),'Номер занят или состав созданного документа отличается');
  const managerEdit=action==='edit'&&!!job.revision?.details;
  const matches=(y,d)=>same(y,d)&&(!d.Подразделение_Key||y.Подразделение_Key?.toLowerCase()===d.Подразделение_Key)&&modes(y,d)&&(!managerEdit||sameHeader(y,d));
- if(managerEdit){
+ if(managerEdit&&!checkpoint){
   check(job.prior&&x.Статус==='КОбеспечению'&&(job.editAttempted||
    x.Posted&&job.version===x.DataVersion&&matches(x,job.prior)),'Заказ изменён в 1С. Сверьте его вручную');
  }
- if((action==='cancel'&&!cancelled(x))||(action==='edit'&&!matches(x,doc))){
+ if(!checkpoint&&((action==='cancel'&&!cancelled(x))||(action==='edit'&&!matches(x,doc)))){
   await guard();
   if(action==='cancel'||job.prior)check(matches(x,job.prior||doc),'Заказ изменён в 1С. Сверьте его вручную');
   check(job.version===x.DataVersion&&x.Статус==='КОбеспечению'&&x.Posted,'Заказ изменён в 1С. Сверьте его вручную');
+  if(dispatch)await invoice.verify(io.invoice,x,job.invoice,check);
   if(action==='edit')await available(key);
   const old=await io.stock(x,key);
-  check(old.length===x.Товары.length&&old.every(b=>b.shipping===0),'Есть товар к отгрузке или неполные данные. Нужна ручная проверка');
+  check(dispatch?supply.matches(x,old):old.length===x.Товары.length&&old.every(b=>b.shipping===0),'Есть товар к отгрузке или неполные данные. Нужна ручная проверка');
   const onlyHeader=managerEdit&&same(x,doc)&&modes(x,doc)&&doc.ДатаОтгрузки===job.prior.ДатаОтгрузки;
   const patch=onlyHeader?{}:action==='cancel'?{Статус:'Закрыт',СуммаДокумента:0,Товары:x.Товары.map(t=>({...clean(t),Отменено:true})),ЭтапыГрафикаОплаты:[]}:
    {Товары:doc.Товары,СуммаДокумента:doc.СуммаДокумента,ЭтапыГрафикаОплаты:doc.ЭтапыГрафикаОплаты,СкидкиРассчитаны:true};
@@ -254,7 +269,7 @@ async function exchange(job,save,io=api){
  if(action!=='poll'){
   const valid=y=>action==='cancel'?cancelled(y):matches(y,doc)&&y.СкидкиРассчитаны&&y.Статус==='КОбеспечению';
   check(valid(x),'Состав, статус или расчёт цен в 1С не совпадает');
-  if(action!=='create'||!x.Posted){
+  if(!checkpoint&&(action!=='create'||!x.Posted)){
    await unchanged();
    await guard();
    await io.post(key);
@@ -271,15 +286,29 @@ async function exchange(job,save,io=api){
   const removed=job.prior.Товары.filter(t=>!doc.Товары.some(next=>stockKey(next)===stockKey(t)));
   if(removed.length){
    const released=await io.stock({...doc,Товары:removed},key);
-   check(released.length===removed.length&&released.every(b=>b.reserved===0&&b.shipping===0&&(b.need??0)===0),'По удалённым строкам остался резерв или потребность');
+   check(dispatch?supply.matches({Товары:removed},released,true):released.length===removed.length&&released.every(b=>b.reserved===0&&b.shipping===0&&(b.need??0)===0),'По удалённым строкам остался резерв или потребность');
   }
  }
  const balances=await io.stock(doc,key);
  const totals=supply.totals(doc);
- if(closed||action!=='poll')check(balances.length===doc.Товары.length&&balances.every((b,i)=>
+ if(dispatch&&(action!=='poll'||closed||warehouseState==='clear')){
+  check(supply.matches(doc,balances,closed),'Движения к отгрузке, оформлению или обеспечению не совпадают с заказом 1С');
+ }else if(closed||action!=='poll')check(balances.length===doc.Товары.length&&balances.every((b,i)=>
    b.reserved===(closed?0:totals[i].reserved)&&(b.need??0)===(closed?0:totals[i].need)&&b.shipping===0),
    'Резерв или потребность не соответствуют заказу. Проверьте движения в 1С');
- return {balances,lineStatuses:lineStatus.snapshot(x.Товары,balances),
+ let bill=job.invoice;
+ if(dispatch){
+  if(action==='poll'){
+   if(!closed&&warehouseState==='clear')await invoice.verify(io.invoice,x,bill,check);
+   if(closed)check(bill?.annulled,'Проверьте счёт по закрытому в 1С заказу');
+  }else{
+   // Сбой работы со счётом не должен повторно проводить уже проверенный заказ.
+   if(!checkpoint)await save({orderCheckpoint:{ref:key,version:x.DataVersion},ref:key,number:x.Number});
+   bill=await invoice.sync(job,x,io.invoice,save,check,unchanged);
+   await unchanged();
+  }
+ }
+ return {...(bill?{invoice:bill}:{}),balances,lineStatuses:lineStatus.snapshot(x.Товары,balances),
   pendingSupply:supply.pending(doc,balances,names),ref:key,version:x.DataVersion,number:x.Number,remote:x.Статус,posted:x.Posted,closed,warehouse:warehouseState};
 }
 module.exports={draft,exchange,fingerprint,guid,Stop,check,checkWarehouse,same};

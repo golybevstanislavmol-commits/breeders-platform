@@ -583,4 +583,15 @@ test('Рабочее место менеджера на изолированно
     assert.match(page.text,/Подарок/);
     assert.match(page.text,/Своя цена/);
   });
+
+  await t.test('Менеджер выбирает QR на месте без платёжной ссылки',async()=>{
+    assert.match((await a(desk+'/new')).text,/value="qr"[^>]*>QR при получении/);
+    const {url}=json(await create({payment:'qr'}));
+    const o=await order(Number(url.split('/').pop()));
+    assert.equal(o.details.payment,'qr');
+    assert.match((await a(url)).text,/QR при получении/);
+    assert.equal(require('../src/payments/orderBill').eligible({...o,status:'confirmed',exchange:'synced',
+      details:{...o.details,delivery_price:0}}),false);
+    assert.equal(require('../src/orderFlow').reviewPayment(o),false);
+  });
 });

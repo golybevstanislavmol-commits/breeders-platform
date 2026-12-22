@@ -402,13 +402,27 @@ test('Оформление на изолированной базе PostgreSQL',
     const current = await open();
     await set({ courier_price: 175 });
     const confirmedKey = keyOf(await post(current));
-    const a = await post(confirmedKey);
+    assert.match((await other('/app/checkout')).html,/QR при получении/);
+    const a = await post(confirmedKey,{payment:'qr'});
     assert.match(a.location, /^\/app\/orders\/\d+\?new=1$/);
     await set({ courier_price: 400 });
-    assert.equal((await post(confirmedKey)).location, a.location);
+    assert.equal((await post(confirmedKey,{payment:'qr'})).location, a.location);
     assert.equal(await count(), 1);
     const saved = (await db.query('SELECT details, points_used FROM orders WHERE user_id=$1', [uid])).rows[0];
     assert.equal(saved.details.delivery_price, 175);
+    assert.equal(saved.details.payment,'qr');
+    assert.match((await other(a.location)).html,/QR при получении/);
     assert.equal(saved.points_used, 50);
   });
+});
+
+test('QR при получении доступен в прежних настройках и отключается администратором',()=>{
+  const {config,configFromForm,parseCheckout}=require('../src/checkout');
+  const read=payments=>config(JSON.stringify({payments}));
+  assert.deepEqual(read(['card','cash','online']).payments,['card','cash','qr','online']);
+  assert.deepEqual(read(['online']).payments,['online']);
+  const cfg=config(JSON.stringify(configFromForm({courier:1,payments:['card','cash']})));
+  assert.deepEqual(cfg.payments,['card','cash']);
+  assert.ok(parseCheckout({method:'courier',payment:'qr'},cfg,{},[]).errors.includes('Выберите доступный способ оплаты'));
+  assert.deepEqual(config(JSON.stringify(configFromForm({payments:['qr']}))).payments,['qr']);
 });

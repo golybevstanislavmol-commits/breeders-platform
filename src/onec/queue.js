@@ -6,6 +6,7 @@ const clients=require('./newClient');
 const {award}=require('../points');
 const {randomUUID}=require('node:crypto');
 const audit=require('../orderAudit');
+const {onReceipt}=require('../paymentMethods');
 
 async function enqueue(db,id,actor,job){
  await db.query(`INSERT INTO ut_orders(order_id,state,actor,job) VALUES ($1,'queued',$2,$3)
@@ -77,7 +78,7 @@ async function reviewRevision(db,o,job,revision){
  check(intake.enabled()&&intake.retail()&&o.onec_auto&&job.map?.retail&&job.posted&&job.remote==='КОбеспечению'&&
   ['new','confirmed'].includes(o.status)&&!o.cancel_request_id&&job.hash===fingerprint(o),'Сначала сверьте заказ с 1С');
  checkWarehouse(job.warehouse,job.ref);
- check(revision.total>o.points_used&&[o.details,revision.details].every(d=>!d.payment_review&&['card','cash'].includes(d.payment)),
+ check(revision.total>o.points_used&&[o.details,revision.details].every(d=>!d.payment_review&&onReceipt(d.payment)),
   'Проверьте оплату при получении и сумму после списания баллов.');
  check(o.details.method===revision.details.method,'В проведённом заказе нельзя менять способ получения.');
  const reason=await intake.review(db,{...o,...revision});

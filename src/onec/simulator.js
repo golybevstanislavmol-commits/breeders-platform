@@ -4,6 +4,7 @@ const {orderFields}=require('./orderFields');
 const {html,rub}=require('../html');
 const {ORDER_STATUS}=require('../views');
 const {PAYMENTS,METHODS}=require('../checkout');
+const {onReceipt}=require('../paymentMethods');
 const {read,condition}=require('./audit');
 const {ref,guid,checkPack,packFields}=require('./identity');
 const {filled}=require('./products');
@@ -156,7 +157,7 @@ function view(s,recent){
  ${block('3. Соглашение',html`${field('Типовое',a?'Найден один кандидат':'Не определено','Справочник 1С · без привязки к клиенту')}
  ${field('Условия оплаты',terms,'Этапы графика соглашения')}
  ${field('Выбор покупателя',PAYMENTS[d.payment]?.[0],'Форма заказа')}
- ${['card','cash'].includes(d.payment)&&/Предоплата/.test(terms)?html`<p class="minus">Оплата при получении расходится с предоплатой соглашения.</p>`:''}
+ ${onReceipt(d.payment)&&/Предоплата/.test(terms)?html`<p class="minus">Оплата при получении расходится с предоплатой соглашения.</p>`:''}
  <details><summary>Ссылки из 1С</summary>${['Ref_Key','Организация_Key','Валюта_Key','ВидЦен_Key'].map(k=>field(k,wouldBeId(a?.[k]),'Типовое соглашение · требует согласования'))}</details>`)}
  ${block('4. Получение',html`${field('Способ',METHODS[d.method],'Заказ сайта')}
  ${field('Получатель',[d.name,d.phone].filter(Boolean).join(' · '),d.for_other?'Другой человек · не плательщик по умолчанию':'Контакты из заказа')}

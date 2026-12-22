@@ -596,4 +596,159 @@ test('Рабочее место менеджера на изолированно
       details:{...o.details,delivery_price:0}}),false);
     assert.equal(require('../src/orderFlow').reviewPayment(o),false);
   });
+
+  const credit=(id,amount)=>db.query("INSERT INTO points(user_id,reason,amount) VALUES ($1,'manual',$2)",[id,amount]);
+  const points=(subject,extra={})=>a(desk+'/clients?info=points',{token,subject,...extra});
+  const debits=async id=>(await db.query(`SELECT user_id,amount,created_by FROM points
+    WHERE ref_type='order' AND ref_id=$1 AND reason='redeem'`,[id])).rows;
+  const created=async res=>order(Number(json(res).url.split('/').pop()));
+
+  await t.test('Просмотр баллов проверяет роль, токен и доступ к первому заказу без назначения клиента',async()=>{
+    const u=await user('+79000000051','Первый заказ');
+    const key='u'+u.id;
+    await credit(u.id,47);
+    const claim={first_phone:u.phone};
+    denied(await customer(desk+'/clients?info=points',{token,subject:key,...claim}));
+    denied(await a(adminDesk+'/clients?info=points',{token,subject:key}));
+    denied(await points(key,{...claim,token:tokenB}));
+    denied(await points('u'+second.id));
+    denied(await points(key));
+    denied(await points(key,{first_phone:buyer.phone}));
+    assert.deepEqual(json(await points(key,claim)),{balance:47,maxPct:50,earnPct:5,tier:'Старт',first:true});
+    const assigned=()=>one('SELECT manager FROM analytics_actions WHERE subject=$1',[key]);
+    assert.equal(await assigned(),undefined);
+    assert.equal((await create({subject:key,...claim,points:'48'})).status,409);
+    assert.equal(await assigned(),undefined);
+    const o=await created(await create({subject:key,...claim,points:'47'}));
+    assert.equal((await assigned()).manager,first.id);
+    assert.deepEqual(await debits(o.id),[{user_id:u.id,amount:-47,created_by:first.id}]);
+    assert.equal(json(await points(key)).balance,0);
+    const phone='+79000000052';
+    const fresh={subject:'new',name:'Новый покупатель',phone,consent:'yes'};
+    assert.equal(json(await points('new')).balance,0);
+    assert.equal((await create({...fresh,points:'1'})).status,409);
+    assert.equal(await one('SELECT id FROM users WHERE phone=$1',[phone.slice(1)]),undefined);
+  });
+
+  await t.test('Списание проверяет сумму после изменения цены, уровень, копейки и повтор одной заявки',async()=>{
+    const payer=await user('+79000000053','Плательщик');
+    const key='u'+payer.id;
+    await assign(key,second);
+    await credit(payer.id,700);
+    const body=fields=>form({subject:key,...fields});
+    const send=fields=>a(desk+'/new',body(fields));
+    for(const points of ['-1','0.5','1e2','100abc','999999999999999999999']){
+      assert.equal((await send({points})).status,400,points);
+    }
+    // 50% от 1 024,58 ₽ дают максимум 512 целых баллов.
+    assert.equal((await send({points:'513'})).status,409);
+    assert.equal((await send({lines:JSON.stringify([{...line,customPrice:'80'}]),points:'81'})).status,409);
+    // После списания 100 ₽ сумма трёх одинаковых упаковок не делится до копейки.
+    const uneven=await send({lines:JSON.stringify([{...line,qty:3}]),points:'100'});
+    assert.equal(uneven.status,409);
+    assert.match(JSON.parse(uneven.text).error,/99 балл/);
+    assert.equal(await one('SELECT id FROM orders WHERE user_id=$1',[payer.id]),undefined);
+    assert.equal(json(await points(key)).balance,700);
+    const full=await created(await send({}));
+    assert.equal(full.points_used,0);
+    assert.deepEqual(await debits(full.id),[]);
+    const request=body({points:'512',who:'other',r_name:other.name,r_phone:other.phone});
+    const [left,right]=await Promise.all([a(desk+'/new',request),a(desk+'/new',request)]);
+    assert.equal(json(left).url,json(right).url);
+    const o=await created(left);
+    assert.deepEqual([o.user_id,o.created_by,o.total,o.points_used],[payer.id,first.id,1024.58,512]);
+    assert.equal(o.details.phone,other.phone);
+    assert.deepEqual(await debits(o.id),[{user_id:payer.id,amount:-512,created_by:first.id}]);
+    assert.equal(json(await points(key)).balance,188);
+    const events=(await db.query('SELECT actor,note,changes FROM order_events WHERE order_id=$1',[o.id])).rows;
+    assert.equal(events.length,1);
+    assert.equal(events[0].actor,first.id);
+    assert.deepEqual(events[0].changes,[{label:'Списано баллов',from:'0',to:'512'}]);
+    const copy=await created(await send({repeat_id:String(o.id)}));
+    assert.equal(copy.points_used,0);
+    assert.deepEqual(await debits(copy.id),[]);
+    denied(await status(o.id,'new','cancelled',{reviewed:'yes'}));
+    assert.equal(json(await points(key)).balance,188);
+  });
+
+  await t.test('Архивная карточка использует только связанный гостевой счёт, даже после регистрации на тот же номер',async()=>{
+    const c=await one(`INSERT INTO archive_contacts(phone,display_name,disposition)
+      VALUES ('+79000000054','Покупатель из архива','customer') RETURNING id,phone`);
+    const key='c'+c.id;
+    denied(await points(key));
+    await assign(key,first);
+    assert.equal(json(await points(key)).balance,0);
+    assert.equal(await one('SELECT id FROM users WHERE desk_contact_id=$1',[c.id]),undefined);
+    const guest=(await created(await create({subject:key}))).user_id;
+    const account=await user(c.phone,'Отдельный кабинет');
+    const self='u'+account.id;
+    await assign(self,first);
+    await credit(guest,93);
+    await credit(account.id,470);
+    denied(await points('u'+guest));
+    assert.equal(json(await points(key)).balance,93);
+    assert.equal(json(await points(self)).balance,470);
+    assert.equal((await create({subject:key,points:'94'})).status,409);
+    const adminId=(await one('SELECT id FROM users WHERE is_admin LIMIT 1')).id;
+    const info=json(await admin(adminDesk+'/clients?info=points',{token:adminToken,subject:key}));
+    assert.equal(info.balance,93);
+    const o=await created(await admin(adminDesk+'/new',form({token:adminToken,subject:key,points:'90'})));
+    assert.equal(o.user_id,guest);
+    assert.deepEqual(await debits(o.id),[{user_id:guest,amount:-90,created_by:adminId}]);
+    assert.equal(json(await points(key)).balance,3);
+    assert.equal(json(await points(self)).balance,470);
+    const standalone=await user('+79000000057','Другой кабинет');
+    await assign('u'+standalone.id,first);
+    await credit(standalone.id,314);
+    const unlinked=await one(`INSERT INTO archive_contacts(phone,display_name,disposition)
+      VALUES ($1,'Только архив','customer') RETURNING id`,[standalone.phone]);
+    await assign('c'+unlinked.id,first);
+    assert.equal(json(await points('u'+standalone.id)).balance,314);
+    assert.equal(json(await points('c'+unlinked.id)).balance,0);
+  });
+
+  await t.test('Изменение доли списания после выбора клиента учитывается при сохранении',async()=>{
+    const u=await user('+79000000086','Проверка лимита');
+    const subject='u'+u.id;
+    await assign(subject,first);
+    await credit(u.id,1000);
+    const tier=await one("INSERT INTO loyalty_tiers(name,min_orders,max_redeem_pct) VALUES ('Особый',999,40) RETURNING id");
+    await db.query('UPDATE users SET tier_id=$2 WHERE id=$1',[u.id,tier.id]);
+    assert.equal(json(await points(subject)).maxPct,40);
+    const body=form({subject,points:'400',maxPct:'100',balance:'999999'});
+    await db.query('UPDATE loyalty_tiers SET max_redeem_pct=15 WHERE id=$1',[tier.id]);
+    assert.equal((await a(desk+'/new',body)).status,409);
+    assert.equal(json(await points(subject)).balance,1000);
+    // 15% от 1 024,58 ₽ = 153,687 балла. Только целые, с округлением вниз.
+    assert.equal((await a(desk+'/new',{...body,points:'154'})).status,409);
+    const saved=await created(await a(desk+'/new',{...body,points:'153'}));
+    assert.equal(saved.points_used,153);
+    assert.equal(json(await points(subject)).balance,847);
+  });
+
+  await t.test('Два менеджера не могут потратить один остаток по разным заказам',async()=>{
+    const u=await user('+79000000055','Участник программы');
+    const key='u'+u.id;
+    await assign(key,first);
+    await db.query("UPDATE users SET tier_id=(SELECT id FROM loyalty_tiers WHERE name='Серебро') WHERE id=$1",[u.id]);
+    await db.query("INSERT INTO orders(user_id,items,address,total,status) VALUES ($1,'[]','',100,'delivered')",[u.id]);
+    await credit(u.id,650);
+    assert.deepEqual(json(await points(key)),{balance:650,maxPct:70,earnPct:4,tier:'Серебро',first:false});
+    const results=await Promise.all([
+      create({subject:key,points:'600'}),
+      b(desk+'/new',form({subject:key,token:tokenB,points:'600'}))
+    ]);
+    assert.deepEqual(results.map(r=>r.status).sort(),[200,409]);
+    const o=await created(results.find(r=>r.status===200));
+    assert.equal(o.created_by,results[0].status===200?first.id:second.id);
+    assert.deepEqual(await debits(o.id),[{user_id:u.id,amount:-600,created_by:o.created_by}]);
+    assert.equal((await db.query('SELECT id FROM orders WHERE user_id=$1 AND points_used>0',[u.id])).rowCount,1);
+    assert.equal(json(await points(key)).balance,50);
+    const lead=await user('+79000000056','Руководитель','lead_manager');
+    const head=await login(lead.phone,desk);
+    const headToken=await tokenOf(head,desk);
+    assert.equal(json(await head(desk+'/clients?info=points',{subject:key,token:headToken})).balance,50);
+    const last=await created(await head(desk+'/new',form({subject:key,token:headToken,points:'50'})));
+    assert.deepEqual(await debits(last.id),[{user_id:u.id,amount:-50,created_by:lead.id}]);
+  });
 });

@@ -203,7 +203,7 @@ async function save(db,req) {
     check(await drafts.write(db,o.id,req.user.id,b,payload),'Черновик уже изменился. Обновите страницу и проверьте состав.');
   }
   if (!await locks.release(db,o.id,req.user.id,b.lease)) leaseLost();
-  check(['total','points_used','user_id','status','created_by','payment_review','manager_note','delivery_price'].every(k=>b[k]==null),
+  check(['total','points_used','points','user_id','status','created_by','payment_review','manager_note','delivery_price'].every(k=>b[k]==null),
     'Проверьте поля заказа.',400);
   const cfg=await checkoutConfig(db);
   check(b.revision===checkoutRevision(cfg,'desk'),'Условия оформления изменились. Обновите форму заказа.');
@@ -213,6 +213,10 @@ async function save(db,req) {
   if (o.points_used) {
     check(total>=o.points_used && (total>=o.total || maxRedeem(total,(await loyalty(db,o.user_id)).tier)>=o.points_used),
       'Сумма слишком мала для уже списанных баллов. Измените состав или обратитесь к администратору.');
+    if (items.length!==o.items.length || items.some((l,i)=>l.price!==o.items[i].price || l.qty!==o.items[i].qty)) {
+      check(require('../public/deskRedemption').fits(items,total,o.points_used),
+        'После списания баллов цена за упаковку должна быть положительной и делиться до копейки. Проверьте состав.');
+    }
   }
   const {details,comment}=parse(o,b,cfg,total,req.user.id);
   const routingError=await require('./onec/orderRouting').apply(details,b,o);

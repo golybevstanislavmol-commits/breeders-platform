@@ -2,7 +2,7 @@ const FEED = require('../feed');
 const SEARCH = require('../search');
 const C = require('../catalog');
 const { pool } = require('../db');
-const { loyalty, RULES } = require('../points');
+const { loyalty, earningRate } = require('../points');
 
 const SOLD_SQL = `SELECT (i->>'product_id')::int AS id, sum((i->>'qty')::int)::int AS n
   FROM orders o, jsonb_array_elements(o.items) i WHERE o.status <> 'cancelled' GROUP BY 1`;
@@ -45,7 +45,7 @@ async function shopProducts() { return (await loadCatalog()).all; }
 async function earnFor(user) {
   const { tier, stats } = await loyalty(pool, user);
   const first = stats.orders === 0;
-  return { pct: first ? Math.max(RULES.firstOrderPercent, tier.order_pct) : tier.order_pct, tier: tier.name, first };
+  return { pct: earningRate(tier, first), tier: tier.name, first };
 }
 
 module.exports = { loadCatalog, invalidateCatalog, shopProducts, earnFor };

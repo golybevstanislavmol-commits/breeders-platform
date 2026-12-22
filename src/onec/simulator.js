@@ -1,6 +1,7 @@
 const {describe} = require("../pickup");
 // Read model only. No queue, mutations, partner searches by personal data or document posting.
 const {orderFields}=require('./orderFields');
+const redemption=require('../../public/deskRedemption');
 const {html,rub}=require('../html');
 const {ORDER_STATUS}=require('../views');
 const {PAYMENTS,METHODS}=require('../checkout');
@@ -102,16 +103,10 @@ function build(o,products,live){
  // Distribute the website's payable merchandise total by cumulative line share in kopecks.
  const goods=(Math.round(o.total*100)-o.points_used*100)/100;
  const consistent=lines.length>0&&lines.every(l=>Number.isFinite(l.amount)&&l.amount>=0&&l.qty>0)&&require('../money').totalFor(lines)===o.total&&goods>=0&&goods<=o.total;
- let gross=0,allocated=0;
- for(const line of lines){
-   if(!consistent)continue;
-   gross+=line.amount;
-   const through=o.total?Math.round(goods*100*(gross/o.total)):0;
-   const cents=through-allocated;
-   allocated=through;
-   line.net=cents/100;
-   line.unit=cents%line.qty===0?cents/line.qty/100:null;
- }
+ if(consistent)redemption.fits(lines,o.total,o.points_used,(line,net,unit)=>{
+   line.net=net;
+   line.unit=unit;
+ });
  if(consistent&&lines.some(l=>l.unit===null))issues.push('Цена за единицу не делится до копейки. Перед отправкой нужно согласовать округление.');
  const matched=lines.filter(l=>!l.reason).length;
  if(matched!==lines.length)issues.push('Проверить товарные строки без однозначного совпадения.');

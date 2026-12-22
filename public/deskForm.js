@@ -30,7 +30,7 @@
   const repeat = field('repeat_id');
   const edit = field('version');
   let lock;
-  const points = Number(edit?.dataset.points) || 0;
+  const spent = Number(edit?.dataset.points) || 0;
   const initialLines = JSON.parse((edit || repeat)?.dataset.lines || '[]');
   const savedProducts = new Map(edit ? initialLines.filter(l => l.p).map(({p,qty}) => [p.id, {...p,qty}]) : []);
   const dynamic = !!form.querySelector('[data-delivery-checkout]');
@@ -688,6 +688,7 @@
     c.firstOrder && 'Без ответственного · после создания заказа клиент закрепится за вами',
     !c.stopped && (c.hasAddresses || c.addresses?.length > 0) && 'Есть адрес доставки',
     c.stopped && 'Не связываться'].filter(Boolean).join(' · ');
+  const loyalty = edit ? null : window.deskPoints({form, field, el, request, totals, money});
   let selectedPhone = '';
   function selectClient(c) {
     selectedPhone = c?.phone || '';
@@ -713,7 +714,8 @@
     }
     loadAddresses(c);
     if (fresh) field('name').focus();
-    totals();
+    if (loyalty) loyalty.refresh(true);
+    else totals();
   }
   const clearClients = !edit ? search(el('client'), el('clients'), true, c => {
     const btn = button('', () => selectClient(c), 'df-match');
@@ -963,6 +965,7 @@
     show('courier', !pickup);
     if (!pickup) markAddress();
     let count = 0, cents = 0, blocked = false, invalidPrice = false;
+    const lines = [];
     for (const line of cart.values()) {
       const { p, qty } = line;
       if (!p || !Number.isInteger(qty) || qty < 1 || qty > quantityLimit(p)) {
@@ -972,7 +975,10 @@
       count += qty;
       const price = unitPrice(line);
       if (price === null) invalidPrice = true;
-      else cents += Math.round(price * 100) * qty;
+      else {
+        cents += Math.round(price * 100) * qty;
+        if (loyalty) lines.push({qty, price});
+      }
     }
     const priceChanged = [...cart.values()].some(line => line.previousPrice != null);
     const goods = cents / 100;
@@ -982,13 +988,17 @@
     if (priceError) blocked = true;
     const maxPct = Math.max(0, Math.min(100, Number(edit?.dataset.maxPct || 100)));
     const limit = Math.floor(cents * Math.round(maxPct * 100) / 1000000);
-    const pointsConflict = points > 0 && (goods < points || (goods < +edit.dataset.total && points > limit));
+    const redemption = loyalty?.sync(blocked || priceChanged ? null : lines, goods);
+    const points = redemption?.amount ?? spent;
+    const pointsConflict = redemption ? redemption.blocked
+      : spent > 0 && (goods < spent || (goods < +edit.dataset.total && spent > limit));
     const lotError = lots.sync(orderWarehouse.value, seriesDate());
     show('blocked', blocked || priceChanged || pointsConflict || lotError);
     el('blocked').textContent = priceChanged ? 'Согласуйте новую цену в разделе «Товары».'
       : priceError ? priceError
       : blocked ? 'В сумму вошли только доступные позиции. Уберите недоступные товары и проверьте количество.'
       : lotError ? lotError
+      : redemption?.blocked ? 'Проверьте списание баллов в разделе «Оплата и комментарий».'
       : pointsConflict ? 'При такой сумме списано больше баллов, чем разрешено. Проверьте состав заказа или обратитесь к администратору.' : '';
     const keep = !pickup && keepDelivery(goods);
     const routed = dynamic && !pickup && !keep;
@@ -1019,7 +1029,7 @@
     el('fee').textContent = routed ? calc?.caption || 'Обновите страницу' : fee == null ? 'Уточнить' : fee ? money(fee) : 'Бесплатно';
     el('caption').textContent = blocked ? 'Промежуточно' : fee == null ? 'Без доставки' : edit ? 'К оплате' : 'Итого';
     el('amount').textContent = pointsConflict ? '—' : money((cents - points * 100 + Math.round((fee || 0) * 100)) / 100);
-    return { fee, keep };
+    return { fee, keep, points };
   }
   form.addEventListener('input', e => {
     error('');
@@ -1032,7 +1042,7 @@
     if (e.key === 'Enter' && e.target.tagName === 'INPUT') e.preventDefault();
   });
   function payload() {
-    const { fee, keep } = totals();
+    const { fee, keep, points } = totals();
     if (submit.disabled) return;
     const body = new URLSearchParams(new FormData(form));
     if (body.has('buyer_name')) {
@@ -1040,6 +1050,7 @@
       body.delete('buyer_name');
     }
     body.set('expected_delivery', fee == null ? '' : String(fee));
+    if (!edit) body.set('points', String(points));
     if (keep) body.set('keep_delivery', '1');
     if (field('who')) body.set('who', field('who').checked ? 'other' : 'me');
     body.set('lines', JSON.stringify([...cart.values()].map(({ p, qty, customPrice, seriesChoice }) =>
@@ -1090,6 +1101,7 @@
       form.querySelector('.df-main').inert = !!retryBody;
       show('verify', !!retryBody);
       submit.textContent = retryBody ? 'Повторить отправку' : submitText;
+      if (!retryBody) loyalty?.refresh();
       if (err.productChange && cart.has(err.productChange.id)) return reviewProduct(err.productChange);
       if (err.status === 409 && err.seriesNotice) {
         resetSeries();

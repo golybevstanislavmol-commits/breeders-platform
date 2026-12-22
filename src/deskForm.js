@@ -181,7 +181,7 @@ function form({ base, token, key, cfg, client, routing, repeat = null, edit = nu
   const dynamic = cfg.courier && cfg.delivery?.enabled;
   const today = require('./delivery/runs').moscowDay();
   const initialDate = courier && previous.date >= today ? previous.date : '';
-  return html`<link rel="stylesheet" href="/deskForm.css?v=19">
+  return html`<link rel="stylesheet" href="/deskForm.css?v=20">
   <link rel="stylesheet" href="/deskLots.css?v=2">
   ${cfg.courier ? deliveryAssets(dynamic) : ''}
   ${edit && html`<div class="df-lock" id="df-lock">
@@ -309,6 +309,24 @@ function form({ base, token, key, cfg, client, routing, repeat = null, edit = nu
           ${previous.payment && !cfg.payments.includes(previous.payment) && html`<option value="">Выберите новый способ оплаты</option>`}
           ${cfg.payments.filter(p=>!edit?.linked||onReceipt(p)).map(p => html`<option value="${p}" ${p === previous.payment && 'selected'}>${PAYMENTS[p][0]}</option>`)}
         </select></label>
+        ${!edit && html`<div id="df-points" hidden>
+          <b id="df-points-balance">Баллы покупателя</b>
+          <small id="df-points-status" role="status"></small>
+          <button type="button" class="df-link" id="df-points-retry" hidden>Обновить баланс</button>
+          <div id="df-points-controls" hidden>
+            <div class="df-row">
+              <label for="df-points-input">Списать баллов</label>
+              <button type="button" id="df-points-clear" hidden>Не списывать</button>
+            </div>
+            <div class="df-row">
+              <input type="text" inputmode="numeric" autocomplete="off" placeholder="0" name="points"
+                id="df-points-input" aria-describedby="df-points-status df-points-error">
+              <button type="button" class="df-link" id="df-points-max">Максимум</button>
+            </div>
+          </div>
+          <small id="df-points-error" class="df-warning" role="status" hidden></small>
+          <button type="button" class="df-link" id="df-points-apply" hidden></button>
+        </div>`}
         <label>Комментарий к заказу<textarea name="comment" rows="2" maxlength="1000" placeholder="О чём договорились с клиентом">${edit?.comment}</textarea></label>
       </section>
     </div>
@@ -321,9 +339,11 @@ function form({ base, token, key, cfg, client, routing, repeat = null, edit = nu
       <div aria-live="polite">
         <div class="df-row"><span id="df-count"></span><b id="df-cost"></b></div>
         ${points > 0 && html`<div class="df-row"><span>Списано баллами</span><b>−${rub(points)}</b></div>`}
+        ${!edit && html`<div class="df-row" id="df-points-used" hidden><span>Баллами</span><b></b></div>`}
         <div class="df-row"><span id="df-method"></span><b id="df-fee"></b></div>
         <small id="df-warehouse" hidden></small>
         <div class="df-row df-sum"><span id="df-caption">Итого</span><strong id="df-amount"></strong></div>
+        ${!edit && html`<small id="df-points-earn" hidden></small>`}
       </div>
       ${edit ? html`<small id="df-draft-summary" hidden></small>`
         : html`<small>Заказ появится в списке новых. Подтвердите его отдельно после проверки.</small>`}
@@ -343,7 +363,10 @@ function form({ base, token, key, cfg, client, routing, repeat = null, edit = nu
   <script src="/deskPrice.js?v=1" defer></script>
   <script src="/deskFilters.js?v=2" defer></script>
   <script src="/deskLots.js?v=2" defer></script>
-  <script src="/deskForm.js?v=30" defer></script>`;
+  ${!edit && html`<script src="/loyaltyPoints.js?v=1" defer></script>
+    <script src="/deskRedemption.js?v=2" defer></script>
+    <script src="/deskPoints.js?v=2" defer></script>`}
+  <script src="/deskForm.js?v=31" defer></script>`;
 }
 
 module.exports = { form, clientForForm };

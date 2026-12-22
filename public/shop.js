@@ -32,11 +32,7 @@
   var $ = function (id) { return document.getElementById(id); };
   var setText = function (id, t) { var el = $(id); if (el) el.textContent = t; };
 
-  // Как на сервере, стоимость в копейках, процент в сотых долях.
-  function orderPoints(totalCents, percent) {
-    var rate = Math.round(percent * 100);
-    return Number(BigInt(totalCents) * BigInt(rate) / BigInt(1000000));
-  }
+  var orderPoints = window.loyaltyPoints;
 
   // Корзина: итоги считаем только по отмеченным товарам.
   function cartTotals() {
@@ -590,6 +586,10 @@
         if (use.checked) used = Math.min(Math.max(Math.floor(+inp.value) || 0, 0), maxP);
       }
       $('ptsLine').hidden = !used; setText('ptsUsed', num(used));
+      if ($('coEarnPts')) {
+        var earned = orderPoints(Math.round(goods * 100), +co.dataset.earn, used);
+        setText('coEarnPts', '+' + num(earned) + ' ' + plural(earned, 'балл', 'балла', 'баллов'));
+      }
       var p = m && m.dataset.price, d = p === '' || p == null ? null : +p;
       var ready = true, caption = d === 0 ? 'Бесплатно' : d == null ? 'Рассчитает менеджер' : fmt(d);
       if (deliveryBox) {

@@ -244,19 +244,53 @@ test('Т-Банк DEMO · доступ, создание и сверка пла�
     return this.reply || current;
   } };
   const demo = service({ db, env, bank: gateway });
-  for (const [url, message] of [[undefined, /не вернул ссылку/], ['https://wrong.example/private-detail', /проверку адреса/]]) {
+  const shortLink = 'https://pay.tbank-online.com/Ab2dE7xY';
+  const foreign = 'https://wrong.example/private-detail';
+  for (const [url, code, message] of [
+    [undefined, 'missing', /не вернул ссылку/],
+    [foreign, 'unsafe_domain', /домен/i],
+    [shortLink + '/private-detail', 'unsafe_path', /путь/i],
+    [shortLink + '?token=private-detail', 'unsafe_query', /параметр/i],
+    ['private-detail', 'unsafe_format', /формат/i],
+  ]) {
     gateway.url = url;
     const invalidLink = await demo.create(admin.id, fields());
     assert.equal(invalidLink.url, null);
     assert.equal(invalidLink.state, 'review');
     assert.match(invalidLink.issue, message);
+    assert.doesNotMatch(invalidLink.issue, /private-detail/);
     const pending = await demo.sync(invalidLink.id);
     assert.equal(pending.url, null);
     assert.match(pending.issue, message);
-    assert.equal((await db.query('SELECT form_url FROM tbank_test_bills WHERE id=$1', [pending.id])).rows[0].form_url, null);
+    gateway.offline = true;
+    await assert.rejects(demo.sync(pending.id), Invalid);
+    gateway.offline = false;
+    assert.match((await demo.detail(pending.id)).issue, message);
+    assert.deepEqual((await db.query('SELECT form_url, error_code FROM tbank_test_bills WHERE id=$1', [pending.id])).rows[0],
+      { form_url: null, error_code: code });
     current.PaymentURL = link;
     assert.equal((await demo.sync(pending.id)).url, link);
   }
+  gateway.url = shortLink;
+  const rotating = await demo.create(admin.id, fields());
+  assert.equal(rotating.url, shortLink);
+  assert.equal((await demo.sync(rotating.id)).url, shortLink);
+  gateway.reply = { ...current, Amount: 1, PaymentURL: link };
+  assert.equal((await demo.sync(rotating.id)).url, null);
+  gateway.reply = null;
+  current.PaymentURL = '';
+  assert.equal((await demo.sync(rotating.id)).url, shortLink);
+  current.PaymentURL = link;
+  assert.equal((await demo.sync(rotating.id)).url, link);
+  current.PaymentURL = foreign;
+  const blocked = await demo.sync(rotating.id);
+  assert.equal(blocked.url, null);
+  assert.match(blocked.issue, /домен/i);
+  assert.doesNotMatch(blocked.issue, /private-detail/);
+  delete current.PaymentURL;
+  assert.equal((await demo.sync(rotating.id)).url, null);
+  assert.equal((await db.query("SELECT count(*) AS n FROM tbank_test_bills b WHERE b::text LIKE '%private-detail%'")).rows[0].n, '0');
+
   gateway.url = link;
   const active = await demo.create(admin.id, fields());
   assert.ok(active.expires_at > Date.now());

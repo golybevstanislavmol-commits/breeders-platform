@@ -63,7 +63,7 @@ test('Т-Банк DEMO · доступ, создание и сверка пла�
     const r = await fetch(base + url, { redirect: 'manual', headers: { cookie, origin },
       method: body ? 'POST' : 'GET', body: body && new URLSearchParams(body) });
     cookie = r.headers.get('set-cookie')?.split(';')[0] || cookie;
-    return { status: r.status, to: r.headers.get('location'), text: await r.text() };
+    return { status: r.status, to: r.headers.get('location'), policy: r.headers.get('referrer-policy'), text: await r.text() };
   }
 
   assert.equal((await http(root)).status, 403);
@@ -71,6 +71,7 @@ test('Т-Банк DEMO · доступ, создание и сверка пла�
   assert.equal((await http('/login', { phone: adminPhone, password })).to, '/admin');
   const dashboard = await http(root);
   assert.equal(dashboard.status, 200);
+  assert.equal(dashboard.policy, 'same-origin');
   assert.match(dashboard.text, /TBANK_TEST_TERMINAL_KEY/);
   assert.match(dashboard.text, /TBANK_TEST_PASSWORD/);
   assert.doesNotMatch(dashboard.text, /action="\/admin\/payments\/tbank\/new"/);
@@ -78,6 +79,19 @@ test('Т-Банк DEMO · доступ, создание и сверка пла�
   const invalid = { token: 'invalid' };
   assert.equal((await http(path + '/new', { ...fields(), ...invalid })).status, 403);
   assert.equal((await http('/hooks/tbank/test', {})).status, 404);
+  // У отключённого терминала формы нет. Проверяем прохождение защит с токеном этой сессии.
+  const { rows: [session] } = await db.query(`SELECT sess->>'paymentToken' AS token FROM "session"
+    WHERE sess->>'paymentToken' IS NOT NULL LIMIT 1`);
+  const posted = { ...fields(), token: session.token };
+  for (const origin of ['null', 'https://other.example']) {
+    const denied = await http(path + '/new', posted, origin);
+    assert.equal(denied.status, 403);
+    assert.match(denied.text, /Запрос отклонён/);
+  }
+  const accepted = await http(path + '/new', posted);
+  assert.equal(accepted.status, 303);
+  assert.equal(accepted.to, root);
+  assert.match((await http(root)).text, /Укажите реквизиты тестового терминала/);
 
   // У локального web нет реквизитов. Для сервиса используем ту же БД и имитацию банка.
   const bank = fakeBank();
@@ -122,6 +136,7 @@ test('Т-Банк DEMO · доступ, создание и сверка пла�
   assert.equal((await http(page + '/sync', {})).status, 403);
   const hidden = await http(page);
   assert.equal(hidden.status, 200);
+  assert.equal(hidden.policy, 'same-origin');
   assert.ok(!hidden.text.includes(formURL));
   cookie = '';
   assert.equal((await http('/login', { phone: manager.phone, password })).status, 302);

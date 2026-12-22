@@ -255,7 +255,7 @@ async function orderAvailability(db, o, series=require('./deskSeries')) {
     }
     return [p.id,stock];
   }));
-  await series.assigned([...result.values()].flatMap(p=>p.statuses||[]));
+  await series.assigned([...result.values()].flatMap(p=>p.statuses||[]),db);
   return result;
 }
 

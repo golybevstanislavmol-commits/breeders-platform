@@ -183,6 +183,71 @@ function seriesState(){
  return {...s,lots};
 }
 
+// Оставляем штатные чтения OData. Подменяем только ответы HTTP и запись документов.
+function liveSeries(t){
+ const s=seriesState(),{io,job}=s,rows=io.read,events=[];
+ const env={ONEC_ODATA_URL:'https://example.invalid/',ONEC_USER:'test',ONEC_PASSWORD:'test'};
+ for(const [key,value] of Object.entries(env)){
+  const old=process.env[key];
+  process.env[key]=value;
+  t.after(()=>{if(old===undefined)delete process.env[key];else process.env[key]=old});
+ }
+ io.stock=require('../src/onec/orderStock').stock;
+ delete io.read;
+ t.mock.method(global,'fetch',async url=>{
+  const path=decodeURIComponent(url.pathname.slice(1));
+  const fields=url.searchParams.get('$select').split(',');
+  const name=path.split('_')[1].split('/')[0]+
+   (path.includes('ТоварыКОтгрузке')&&fields.includes('Назначение_Key')?'ПоСериям':'');
+  events.push(name);
+  const value=name==='ЗапасыИПотребности'?[{Склад:job.doc.Склад_Key,ВНаличииBalance:io.free,
+   РезервироватьНаСкладеBalance:0,ЗаблокированоВНаличииBalance:0}]:
+   await rows(path,fields,url.searchParams.get('$filter'),null,null,null,true);
+  if(name==='ТоварыКОтгрузке')for(const r of value)
+   Object.assign(r,{КОформлениюBalance:r.КОтгрузкеBalance,КСборкеBalance:0,СобираетсяBalance:0,СобраноBalance:0});
+  return Response.json({value,...(io.incomplete===name?{'@odata.nextLink':'more'}:{})});
+ });
+ for(const op of ['create','patch']){
+  const write=io[op];
+  io[op]=async(...args)=>{events.push(op);await write(...args)};
+ }
+ return {...s,events};
+}
+
+const liveReads=['ЗапасыИПотребности','ТоварыКОтгрузке','ТоварыНаСкладах','ТоварыКОтгрузкеПоСериям','СерииНоменклатуры'];
+
+test('Перед созданием и правкой читаем остатки и сроки из 1С заново, даже для того же склада и товара',async t=>{
+ const {io,lots,sync,edit,events}=liveSeries(t);
+ for(const op of ['create','patch']){
+  events.length=0;
+  if(op==='patch'){
+   lots[1].expiry='2020-01-01';
+   io.free=0;
+   edit(2);
+  }
+  await sync();
+  assert.ok(events.includes(op));
+  for(const name of liveReads)assert.ok(events.slice(0,events.indexOf(op)).includes(name),name);
+  assert.deepEqual(io.x.Товары.map(r=>r.Серия_Key),op==='create'?[lots[1].id,lots[0].id]:[lots[0].id]);
+ }
+});
+
+test('Неполный ответ 1С по любому регистру или срокам запрещает запись заказа и счёта',async t=>{
+ const {io,sync,edit,events}=liveSeries(t);
+ for(const op of ['create','patch']){
+  if(op==='patch'){io.incomplete=null;await sync();edit(2)}
+  for(const name of liveReads){
+   events.length=0;
+   io.incomplete=name;
+   await assert.rejects(sync(),/format|серии из 1С/);
+   assert.ok(events.includes(name));
+   assert.ok(!events.includes(op));
+   assert.equal(io.posts,op==='create'?0:1);
+   assert.equal(io.invoice.posts,io.posts);
+  }
+ }
+});
+
 test('Серии · проведение и правка, чужие отгрузки, общий счёт и сверка без повторной записи',async()=>{
  const {io,job,sync,edit,lots}=seriesState();
  await sync();

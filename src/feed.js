@@ -148,7 +148,7 @@ const changeListeners = [];
 const onChange = (fn) => changeListeners.push(fn);
 
 let running = false;
-const busy = () => ({ ok: false, error: 'Другая выгрузка уже выполняется. Дождитесь окончания и повторите.' });
+const busy = () => ({ ok: false, busy: true, error: 'Другая выгрузка уже выполняется. Дождитесь окончания и повторите.' });
 
 async function importFeed({ url, save = false, query } = {}, database = pool) {
   if (running) return busy();
@@ -284,7 +284,14 @@ async function feedStatus() {
 
 // При старте и затем каждые INTERVAL_HOURS часов.
 function startFeedSchedule() {
-  const tick = () => importFeed().catch(() => console.error('Ошибка запуска выгрузки каталога'));
+  let retry;
+  const tick = () => {
+    clearTimeout(retry);
+    importFeed().then(result => {
+      // Не пропускаем плановый импорт, если складской обмен занял общую блокировку.
+      if (result.busy && !running) retry = setTimeout(tick, 30000).unref();
+    }).catch(() => console.error('Ошибка запуска выгрузки каталога'));
+  };
   setTimeout(tick, 5000);
   setInterval(tick, INTERVAL_HOURS * 3600 * 1000).unref();
 }

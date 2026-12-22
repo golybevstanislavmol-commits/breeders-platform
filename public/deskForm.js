@@ -398,12 +398,13 @@
   }
   const searchError = e => e instanceof TypeError ? 'Проверьте соединение и повторите поиск.' : e.message;
   // Сначала отдаём обычный поиск. Чтение партий не задерживает добавление товара.
-  let seriesRequest, seriesKey, seriesTimer, seriesFailed;
+  let seriesRequest, seriesKey, seriesTimer, seriesFailed, seriesStale;
   function resetSeries(){
     clearTimeout(seriesTimer);
     seriesRequest?.abort();
     seriesRequest=null;
     seriesFailed=false;
+    seriesStale=false;
     seriesKey=null;
   }
   function refreshSeries(){
@@ -439,6 +440,7 @@
           const data=await request('/product-series?'+new URLSearchParams({ids,store,date}),{signal});
           if(signal.aborted)return;
           if(data.unavailable){seriesFailed=true;continue}
+          if(data.stale)seriesStale=true;
           for(const box of batch){
             const item=data.items.find(p=>p.id===Number(box.dataset.id)&&(p.sku||'')===box.dataset.sku);
             if(!item)continue;
@@ -451,7 +453,8 @@
           seriesFailed=true;
         }
       }
-      hint.textContent=seriesFailed?'Не все данные о сериях доступны · '+label:'';
+      hint.textContent=seriesStale?'Остатки и серии не обновлялись больше 10 минут · '+label:
+        seriesFailed?'Не все данные о сериях доступны · '+label:'';
       seriesRequest=null;
       refreshSeries();
     },250);

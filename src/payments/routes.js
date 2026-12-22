@@ -50,7 +50,9 @@ function callback(app, payments = service(), test = tbank.service()) {
 function register(app, payments = service(), test = tbank.service()) {
   const handle = fn => wrap(async (req,res) => {
     if (req.kennelSub) return res.sendStatus(403);
-    res.set('Referrer-Policy','no-referrer');
+    // При no-referrer браузер отправляет Origin: null даже у POST с этой же страницы.
+    // Сохраняем Origin для своих форм, внешним сайтам адрес админки не передаём.
+    res.set('Referrer-Policy','same-origin');
     res.set('X-Frame-Options','DENY');
     res.set('Cache-Control','no-store');
     req.session.paymentToken ||= randomBytes(32).toString('hex');

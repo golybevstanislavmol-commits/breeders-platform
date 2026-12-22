@@ -38,7 +38,8 @@ async function automatic(db,o,actor){
   const reason=await intake.review(db,o);
   if(reason)return hold(reason);
   await hold(null);
-  return enqueue(db,o.id,actor,{action:'prepare',dispatch:true,hash:fingerprint(o),map:intake.retailMap(o.details)});
+  const seriesStatus=14; // В УТ серия заполнена в строке заказа к отгрузке.
+  return enqueue(db,o.id,actor,{action:'prepare',dispatch:true,seriesStatus,hash:fingerprint(o),map:intake.retailMap(o.details)});
  }
  if(o.status!=='confirmed')return;
  const prior=await previous(db,o);

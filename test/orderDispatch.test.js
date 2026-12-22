@@ -151,3 +151,117 @@ test('Заказ из старой очереди остаётся на резе
  assert.equal(io.invoice.creates,0);
  assert.equal(io.posts,1);
 });
+
+
+function seriesState(){
+ const s=state(),{io,job}=s;
+ const t=job.doc.Товары[0],zero=require('../src/onec/identity').zero;
+ job.seriesStatus=14;
+ job.doc.ДатаОтгрузки='2030-01-01T00:00:00';
+ const lots=[{id:id(),have:8,expiry:'2099-08-01'},{id:id(),have:4,expiry:'2099-07-01',other:2}];
+ io.read=async(path,fields,filter,limit,order,skip,strict)=>{
+  assert.equal(strict,true);
+  if(path==='Catalog_СерииНоменклатуры'){
+   return lots.map(l=>({Ref_Key:l.id,DeletionMark:false,ГоденДо:l.expiry+'T00:00:00'}));
+  }
+  if(path==='AccumulationRegister_ТоварыКОтгрузке/Balance'){
+   return lots.flatMap(l=>[{
+    Номенклатура_Key:t.Номенклатура_Key,Склад_Key:t.Склад_Key,Характеристика_Key:zero,Назначение_Key:zero,
+    Серия_Key:l.id,ДокументОтгрузки:id(),ВРезервеBalance:0,КОтгрузкеBalance:l.other||0
+   },...(io.x?.Товары||[]).filter(x=>x.Серия_Key===l.id).map(x=>({
+    ...x,Характеристика_Key:zero,Назначение_Key:zero,ДокументОтгрузки:io.x.Ref_Key,КОтгрузкеBalance:x.Количество,ВРезервеBalance:0
+   }))]);
+  }
+  assert.equal(path,'AccumulationRegister_ТоварыНаСкладах/Balance');
+  assert.ok(filter.includes(t.Склад_Key)&&filter.includes(t.Номенклатура_Key));
+  return lots.map(l=>({
+   Номенклатура_Key:t.Номенклатура_Key,Склад_Key:t.Склад_Key,
+   Характеристика_Key:zero,Назначение_Key:zero,Серия_Key:l.id,ВНаличииBalance:l.have,
+   КОтгрузкеBalance:l.picking||0
+  }));
+ };
+ return {...s,lots};
+}
+
+test('Серии · проведение и правка, чужие отгрузки, общий счёт и сверка без повторной записи',async()=>{
+ const {io,job,sync,edit,lots}=seriesState();
+ await sync();
+ assert.deepEqual(io.x.Товары.map(t=>[t.Серия_Key,t.СтатусУказанияСерий,t.Количество]),[[lots[1].id,14,2],[lots[0].id,14,4]]);
+ assert.equal(io.invoice.x.СуммаДокумента,30.03);
+ assert.equal(Object.values(job.lineStatuses.byLine)[0][0].packs,3);
+ await sync();
+ assert.equal(io.posts,1);
+ io.free=0;
+ edit(4);
+ await sync();
+ assert.deepEqual(io.x.Товары.map(t=>[t.Серия_Key,t.Количество]),[[lots[1].id,2],[lots[0].id,4],[undefined,2]]);
+ assert.equal(io.invoice.x.СуммаДокумента,40.04);
+ assert.equal(io.invoice.creates,1);
+});
+
+test('Серии · потеря ответа не приводит к новому подбору и дублированию',async()=>{
+ const {io,sync}=seriesState();
+ const create=io.create;
+ io.create=async body=>{await create(body);throw Error('timeout')};
+ await assert.rejects(sync(),/timeout/);
+ io.read=async()=>{throw Error('лишнее чтение')};
+ await sync();
+ assert.equal(io.posts,1);
+ assert.equal(io.invoice.creates,1);
+});
+
+test('Серии · потеря серии или статуса в УТ останавливает обмен до счёта',async()=>{
+ for(const step of ['create','post']){
+  const {io,sync}=seriesState();
+  const send=io[step];
+  io[step]=async(...a)=>{
+   await send(...a);
+   if(step==='create')delete io.x.Товары[0].Серия_Key;
+   else io.x.Товары[1].СтатусУказанияСерий=0;
+  };
+  await assert.rejects(sync(),/Серии товаров/);
+  assert.equal(io.posts,step==='create'?0:1);
+  assert.equal(io.invoice.creates,0);
+ }
+});
+
+test('Серии · ошибка чтения, просрочка и неверный склад блокируют создание, полная потребность проходит без серий',async()=>{
+ for(const reason of ['failed','expired','wrong','demand','incomplete']){
+  const {io,lots,sync}=seriesState();
+  const read=io.read;
+  if(reason==='expired')lots.forEach(l=>l.expiry='2020-01-01');
+  if(reason==='wrong')io.read=async(...args)=>(await read(...args)).map(r=>({...r,Склад_Key:id()}));
+  if(reason==='incomplete')io.read=async(...args)=>args[0].startsWith('Catalog_')?[]:read(...args);
+  if(reason==='failed'||reason==='demand')io.read=async()=>{throw Error('HTTP400')};
+  if(reason==='demand'){
+   io.free=0;
+   await sync();
+   assert.equal(io.x.Товары[0].ВариантОбеспечения,'КОбеспечению');
+   assert.equal(io.x.Товары[0].Серия_Key,undefined);
+   continue;
+  }
+  await assert.rejects(sync(),/сери/);
+  assert.equal(io.x,undefined);
+ }
+});
+
+test('Серия с остатком на складе уже целиком назначена до начала сборки',async()=>{
+ const {io,lots,sync}=seriesState();
+ lots[1].have=2;
+ lots[1].other=2;
+ lots[1].picking=0;
+ lots[0].other=2;
+ lots[0].picking=2;
+ await sync();
+ assert.equal(io.x.Товары.length,1);
+ assert.equal(io.x.Товары[0].Серия_Key,lots[0].id);
+ assert.equal(io.x.Товары[0].Количество,6);
+});
+
+test('Движение на другую серию при верном количестве останавливает выставление счёта',async()=>{
+ const {io,sync}=seriesState();
+ const post=io.post;
+ io.post=async()=>{await post();io.override={seriesMatch:false}};
+ await assert.rejects(sync(),/Движения по сериям/);
+ assert.equal(io.invoice.creates,0);
+});

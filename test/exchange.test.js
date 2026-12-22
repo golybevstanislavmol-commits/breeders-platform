@@ -467,11 +467,16 @@ test('Розница · сразу проводим новый заказ сот
  await assert.rejects(desk.update(db,request),/недоступна/);
  assert.equal((await db.query('SELECT onec_review FROM orders WHERE id=$1',[o.id])).rows[0].onec_review,null);
  const io=fake();
- const own=id(),other=id(),manager=id();
+ const own=id(),other=id(),manager=id(),seriesId=id();
+ const empty=require('../src/onec/identity').zero;
  const history={Партнер_Key:partner,Контрагент_Key:party,Организация_Key:org,Соглашение_Key:agreement,Валюта_Key:currency,
   БанковскийСчет_Key:own,БанковскийСчетКонтрагента_Key:other};
  const valid={DeletionMark:false,Закрыт:false,ВалютаДенежныхСредств_Key:currency};
  io.read=async (name,fields,filter)=>({
+  'AccumulationRegister_ТоварыНаСкладах/Balance':[{Склад_Key:filter?.includes(south)?south:wh,Номенклатура_Key:item,
+   Характеристика_Key:empty,Назначение_Key:empty,Серия_Key:seriesId,ВНаличииBalance:80,КОтгрузкеBalance:0}],
+  'AccumulationRegister_ТоварыКОтгрузке/Balance':[],
+  Catalog_СерииНоменклатуры:[{Ref_Key:seriesId,ГоденДо:'2099-12-31T00:00:00',DeletionMark:false}],
   Document_ЗаказКлиента:fields.includes('БанковскийСчет_Key')?[history,history]:
    io.x&&filter?.includes(io.x.НомерПоДаннымКлиента)?[{Ref_Key:ref}]:[],
   Catalog_БанковскиеСчетаОрганизаций:[{...valid,Ref_Key:own,Owner_Key:org}],
@@ -516,6 +521,8 @@ test('Розница · сразу проводим новый заказ сот
  assert.equal(io.x.ДополнительнаяИнформацияПоДоставке,undefined);
  assert.equal(io.x.ТребуетсяДоставка,false);
  assert.equal(io.x.Склад_Key,south);
+ assert.equal(io.x.Товары[0].Серия_Key,seriesId);
+ assert.equal(io.x.Товары[0].СтатусУказанияСерий,14);
  assert.ok(io.x.Товары.every(t=>t.Склад_Key===south));
  assert.equal(io.x.Подразделение_Key,division);
  assert.equal(io.x.БанковскийСчет_Key,own);

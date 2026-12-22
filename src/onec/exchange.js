@@ -14,8 +14,9 @@ function checkWarehouse(state,key){
  if(state!=='clear')throw Object.assign(new Stop(warehouse.reason(state)||warehouse.reason('unknown')),
   {warehouse:state==='locked'?'locked':'unknown',ref:key});
 }
-const {guid,lineKey,stockKey}=require('./identity');
+const {guid,lineKey,stockKey,zero}=require('./identity');
 const supply=require('./orderSupply');
+const series=require('./orderSeries');
 const lineStatus=require('./lineStatus');
 function fingerprint(o){
  return createHash('sha256').update(JSON.stringify([o.user_id,o.items,o.total,o.points_used,o.details,o.comment])).digest('hex');
@@ -176,6 +177,10 @@ async function exchange(job,save,io=api){
  const retail=job.map?.retail===true;
  // Только новые задания розничной очереди. Старые документы остаются на резерве.
  const dispatch=retail&&job.dispatch===true;
+ const withSeries=dispatch&&!!job.seriesStatus;
+ const verifySeries=(actual,expected)=>{
+  if(withSeries)check(series.matches(actual,expected),'Серии товаров в 1С не совпадают с подобранными. Проверьте заказ.');
+ };
  const checkpoint=dispatch&&job.orderCheckpoint;
  const available=async key=>{
   const balances=await io.stock(doc,key);
@@ -192,6 +197,16 @@ async function exchange(job,save,io=api){
   }else check(balances.every(b=>b.shipping===0),'По заказу уже началась отгрузка');
   if(retail&&!job.editAttempted){
    ({doc,names}=supply.allocate(doc,balances,job.prior,names,check,dispatch));
+   if(withSeries&&doc.Товары.some(t=>t.ВариантОбеспечения==='Отгрузить')){
+    check(job.seriesStatus===14,'Проверьте настройку статуса серий в 1С.');
+    let inventory;
+    try{inventory=await require('./seriesStock').inventory(doc,key,check,io.read)}
+    catch(e){
+     if(e instanceof Stop)throw e;
+     throw new Stop('Не удалось получить серии из 1С. Проверьте доступ к остаткам и срокам годности.');
+    }
+    ({doc,names}=series.allocate(doc,names,inventory,check,job.seriesStatus));
+   }
   }else{
    const totals=supply.totals(doc);
    check(balances.every((b,i)=>dispatch?Math.max(0,b.free)+b.shipping>=(totals[i].shipping||0):b.free+b.reserved>=totals[i].reserved),'Недостаточно свободного товара для резерва');
@@ -243,18 +258,24 @@ async function exchange(job,save,io=api){
  }
  if(!checkpoint&&((action==='cancel'&&!cancelled(x))||(action==='edit'&&!matches(x,doc)))){
   await guard();
+  if(action==='edit'&&job.prior)verifySeries(x,job.prior);
   if(action==='cancel'||job.prior)check(matches(x,job.prior||doc),'Заказ изменён в 1С. Сверьте его вручную');
   check(job.version===x.DataVersion&&x.Статус==='КОбеспечению'&&x.Posted,'Заказ изменён в 1С. Сверьте его вручную');
   if(dispatch)await invoice.verify(io.invoice,x,job.invoice,check);
   if(action==='edit')await available(key);
   const old=await io.stock(x,key);
+  if(withSeries&&action==='edit')check(old.every(b=>b.seriesMatch!==false),'Изменились серии к отгрузке. Проверьте заказ в 1С.');
   check(dispatch?supply.matches(x,old):old.length===x.Товары.length&&old.every(b=>b.shipping===0),'Есть товар к отгрузке или неполные данные. Нужна ручная проверка');
-  const onlyHeader=managerEdit&&same(x,doc)&&modes(x,doc)&&doc.ДатаОтгрузки===job.prior.ДатаОтгрузки;
+  const onlyHeader=managerEdit&&same(x,doc)&&modes(x,doc)&&doc.ДатаОтгрузки===job.prior.ДатаОтгрузки&&
+   (!withSeries||series.matches(x,doc));
   const patch=onlyHeader?{}:action==='cancel'?{Статус:'Закрыт',СуммаДокумента:0,Товары:x.Товары.map(t=>({...clean(t),Отменено:true})),ЭтапыГрафикаОплаты:[]}:
    {Товары:doc.Товары,СуммаДокумента:doc.СуммаДокумента,ЭтапыГрафикаОплаты:doc.ЭтапыГрафикаОплаты,СкидкиРассчитаны:true};
   if(action==='edit'&&!onlyHeader){
    patch.Товары=doc.Товары.map(t=>{
     const prior=x.Товары.find(r=>r.ИдентификаторСтроки===t.ИдентификаторСтроки);
+    if(withSeries&&guid(prior?.Серия_Key)&&!guid(t.Серия_Key)){
+     return {...clean(prior),...t,Серия_Key:zero,СтатусУказанияСерий:0};
+    }
     return prior?{...clean(prior),...t}:t;
    });
   }
@@ -268,6 +289,7 @@ async function exchange(job,save,io=api){
   x=await reload();
  }
  if(action!=='poll'){
+  if(action!=='cancel')verifySeries(x,doc);
   const valid=y=>action==='cancel'?cancelled(y):matches(y,doc)&&y.СкидкиРассчитаны&&y.Статус==='КОбеспечению';
   check(valid(x),'Состав, статус или расчёт цен в 1С не совпадает');
   if(!checkpoint&&(action!=='create'||!x.Posted)){
@@ -277,10 +299,12 @@ async function exchange(job,save,io=api){
    x=await reload();
   }
   checkDetails(x);
+  if(action!=='cancel')verifySeries(x,doc);
   check(x.Posted&&valid(x)&&(action==='cancel'||x.Согласован),'Проведение не подтверждено');
  }
  const closed=cancelled(x)&&x.Posted;
  const warehouseState=await inspect();
+ if(action==='poll'&&!closed&&warehouseState==='clear')verifySeries(x,doc);
  if(closed)checkWarehouse(warehouseState,key);
  check(closed||x.Posted&&matches(x,doc),'Состав или сумма изменены в 1С');
  if(action==='edit'&&job.prior){
@@ -293,6 +317,7 @@ async function exchange(job,save,io=api){
  const balances=await io.stock(doc,key);
  const totals=supply.totals(doc);
  if(dispatch&&(action!=='poll'||closed||warehouseState==='clear')){
+  if(withSeries&&!closed)check(balances.every(b=>b.seriesMatch!==false),'Движения по сериям не совпадают с заказом 1С.');
   check(supply.matches(doc,balances,closed),'Движения к отгрузке, оформлению или обеспечению не совпадают с заказом 1С');
  }else if(closed||action!=='poll')check(balances.length===doc.Товары.length&&balances.every((b,i)=>
    b.reserved===(closed?0:totals[i].reserved)&&(b.need??0)===(closed?0:totals[i].need)&&b.shipping===0),

@@ -1,4 +1,4 @@
-const { randomUUID } = require('node:crypto');
+const { createHash, randomUUID } = require('node:crypto');
 const { html } = require('./html');
 const D = require('./deskData');
 const warehouse = require('./onec/warehouse');
@@ -15,6 +15,20 @@ function context({query,user}) {
   return search({view:D.text(query.view,12),q:D.text(query.q),subject:D.text(query.subject,12),
     team:teamView(user,query),owner:ownerFilter(user,query),
     source:D.text(query.source,10),page:parseInt(query.page,10)},rowIndex(query));
+}
+
+const warehouseExchange = o => o.retry_edit ? 'synced' : o.exchange;
+const warehouseState = o => warehouse.displayState(o.status,warehouseExchange(o),o.warehouse_state);
+
+// Версия связывает ответ с конкретной карточкой. Права и блокировки проверяем
+// заново после чтения 1С, не удерживая транзакцию на время сетевого запроса.
+function warehouseVersion(o) {
+  if (o.lock_id || warehouseState(o)!=='checking') return '';
+  return createHash('sha256').update(JSON.stringify([
+    o.id,o.status,o.edit_revision,o.updated_at,o.owner_id,o.subject,o.assignable,o.stopped,
+    o.exchange,o.remote_ref,o.remote_version,o.warehouse_state,o.retail_edit,o.onec_auto,
+    o.cancel_request_id,o.series_alert?.at,o.retry_edit,o.details?.payment,o.details?.payment_review,
+  ])).digest('hex');
 }
 
 function register({app,pool,admin,wrap,flash,page,inTx,normPhone,checkoutConfig,token,assignment}) {
@@ -145,18 +159,32 @@ function register({app,pool,admin,wrap,flash,page,inTx,normPhone,checkoutConfig,
       flash(req,'ok',saved==='queued'?'Изменения в очереди. Заказ обновится после сверки резерва и потребности в 1С.':saved?'Изменения заказа сохранены':'В заказе нет изменений');
       res.json({url:base+'/'+req.params.id+context(req)});
     },true));
+    app.get(base+'/:id/warehouse',route(async(req,res)=>{
+      const {version}=req.query;
+      async function current() {
+        const order=await D.order(pool,req.user,req.params.id);
+        if (!version || version!==warehouseVersion(order))
+          throw new D.DeskError('Заказ изменился. Обновите карточку.',409);
+        return order;
+      }
+      const o=await current();
+      const state=await warehouse.forDisplay(o.status,warehouseExchange(o),o.remote_ref,o.warehouse_state);
+      if (state==='clear') await current();
+      res.json({state:state==='clear'||state==='locked'?state:'unknown'});
+    },true));
     app.get(base+'/:id',route(async(req,res)=>{
       const o=await D.order(pool,req.user,req.params.id);
       const q = isStaff(req.user) && !o.in_my_queue ? {...req.query,team:'1'} : req.query;
-      const [events,assign,runs,snapshot,data,warehouseState,checkoutLink]=await Promise.all([
+      const [events,assign,runs,snapshot,data,checkoutLink]=await Promise.all([
         D.history(pool,o.id),req.user.is_admin && o.assignable ? assignment(pool,o.subject,token(req)) : '',
         o.details?.delivery && !o.details.date && !o.exchange ? D.deliveryRuns(pool, o.total) : [],
         D.orderAvailability(pool,o), D.list(pool,req.user,q),
-        warehouse.forDisplay(o.status,o.retry_edit?'synced':o.exchange,o.remote_ref,o.warehouse_state),
         orderLinks.panel(pool,o)
       ]);
       o.checkoutLink=checkoutLink;
-      o.warehouse_state=warehouseState;
+      const version=warehouseVersion(o);
+      if (version) o.warehouse_check=base+'/'+o.id+'/warehouse?version='+version;
+      else if (!o.lock_id) o.warehouse_state=warehouseState(o);
       if (o.series_alert) o.seriesOptions=await require('./deskSeries').alternatives(pool,o);
       const row = rowIndex(req.query);
       const target = data.rows.find(r=>r.id===o.id) || data.rows[Math.min(row,data.rows.length-1)];

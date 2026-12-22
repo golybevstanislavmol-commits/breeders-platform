@@ -192,7 +192,7 @@ const views = {
   new:['Новые',"o.status='new'"], confirmed:['Подтверждены',"o.status='confirmed'"],
   shipped:['Отгружены',"o.status='shipped'"], delivered:['Доставлены',"o.status='delivered'"],
   cancelled:['Отменены',"o.status='cancelled'"], all:['Все','TRUE'],
-  delivery:['Согласовать доставку',`o.status IN ('new','confirmed') AND ut.state IS NULL
+  delivery:['Уточнить доставку',`o.status IN ('new','confirmed') AND ut.state IS NULL
     AND o.cancel_request_id IS NULL AND o.details->>'method'='courier'
     AND (o.details->>'delivery_price' IS NULL OR (o.details->>'delivery' IS NOT NULL AND coalesce(o.details->>'date','')=''))`],
   series:['Заменить серию',needsSeries],

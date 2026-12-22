@@ -58,7 +58,7 @@ function zoneTemplate() {
             <button type="button" class="da-secondary" data-restore>Вернуть границу ЦКАД</button>
             <a data-ring-file download>Скачать исходный GeoJSON</a>
           </div>
-          <p class="da-note">Граница отделяет зону от районов. Если отключить рейс, его адреса потребуют согласования.</p>
+          <p class="da-note">Граница отделяет зону от районов. Если отключить рейс, для этих адресов придётся согласовать маршрут.</p>
         </div>
       </div>
       <div class="da-row">
@@ -87,11 +87,11 @@ function zoneTemplate() {
         </div>
         <h3>Стоимость и ограничения</h3>
         <div class="da-columns">
-          ${money('price', 'Доставка, ₽', 'По согласованию')}
+          ${money('price', 'Доставка, ₽', 'Бесплатно')}
           ${money('min', 'Заказ от, ₽')}
           ${money('freeFrom', 'Бесплатно от, ₽', 'Без порога')}
         </div>
-        <p class="da-note">Пустая стоимость означает согласование с менеджером, 0 ₽ — бесплатную доставку. Если порога бесплатной доставки нет, оставьте последнее поле пустым.</p>
+        <p class="da-note">Для бесплатной доставки оставьте цену пустой или укажите 0 ₽. Если доставка платная, в поле «Бесплатно от» можно задать сумму заказа, при которой доставка станет бесплатной.</p>
       </div>
     </section>
   </template>`;
@@ -333,8 +333,8 @@ function adminView({ config, revision, token, status, mapKey = '' }) {
   <script defer src="/deliveryCoverageModel.js?v=4"></script>
   <script defer src="/deliverySplitEditor.js?v=1"></script>
   <script defer src="/deliveryAtlas.js?v=4"></script>
-  <script defer src="/deliveryCoverage.js?v=4"></script>
-  <script defer src="/deliveryAdmin.js?v=7"></script>`;
+  <script defer src="/deliveryCoverage.js?v=5"></script>
+  <script defer src="/deliveryAdmin.js?v=8"></script>`;
 }
 
 module.exports = { adminView };

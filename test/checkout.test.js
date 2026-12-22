@@ -274,10 +274,12 @@ test('Оформление на изолированной базе PostgreSQL',
     const corrected = await submit({ checkout_key: keyOf(updated), street: '' });
     assert.match(corrected.html, /Укажите улицу и дом/);
     assert.equal((await submit({ checkout_key: keyOf(corrected), use_points: 1, points: 100 })).location, '/app/orders/3?new=1');
-    assert.equal((await one('SELECT points_used FROM orders WHERE id=3')).points_used, 0);
+    const saved = await one('SELECT points_used,details FROM orders WHERE id=3');
+    assert.equal(saved.points_used, 0);
+    assert.equal(saved.details.delivery_price, 0);
     const token = (await manager('/admin/orders')).html.match(/name="token" value="([^"]+)"/)[1];
     assert.equal((await manager('/admin/orders/3', { token, from: 'new', status: 'confirmed' })).status, 303);
-    assert.equal((await manager('/admin/desk/3/status', { token, from: 'confirmed', status: 'shipped', fee: '0' })).status, 303);
+    assert.equal((await manager('/admin/desk/3/status', { token, from: 'confirmed', status: 'shipped' })).status, 303);
     const deliver = () => manager('/admin/orders/3', { token, from: 'shipped', status: 'delivered' });
     assert.equal((await deliver()).status, 303);
     assert.equal((await deliver()).status, 409);
@@ -414,6 +416,16 @@ test('Оформление на изолированной базе PostgreSQL',
     assert.match((await other(a.location)).html,/QR при получении/);
     assert.equal(saved.points_used, 50);
   });
+});
+
+test('Без маршрутизации пустой тариф бесплатный, заданный действует до порога', () => {
+  const { deliveryPrice } = require('../src/checkout');
+  const cfg = { courier_price: 250, free_from: 1000 };
+  assert.equal(deliveryPrice({}, 'courier', 900), 0);
+  assert.equal(deliveryPrice({ ...cfg, courier_price: null }, 'courier', 900), 0);
+  assert.equal(deliveryPrice(cfg, 'courier', 999.99), 250);
+  assert.equal(deliveryPrice(cfg, 'courier', 1000), 0);
+  assert.equal(deliveryPrice(cfg, 'pickup', 900), 0);
 });
 
 test('QR при получении доступен в прежних настройках и отключается администратором',()=>{

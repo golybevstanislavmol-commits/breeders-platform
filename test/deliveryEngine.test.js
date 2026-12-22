@@ -15,7 +15,7 @@ const calc = (zones, address = istra, goods = 2000, now = monday) =>
   quote({ enabled: false, zones }, address, goods, now);
 function manual(q) {
   assert.equal(q.matched, false);
-  assert.equal(q.price, null);
+  assert.equal(q.price, 0);
   assert.deepEqual(q.dates, []);
   assert.ok(q.reason);
 }
@@ -30,7 +30,9 @@ test('Тестер отключённой доставки считает акт
   assert.equal(calc([zone], istra, 1499.99).belowMinimum, false);
   assert.equal(calc([zone], istra, 2999.89).price, 250.50);
   assert.equal(calc([zone], istra, 2999.90).price, 0);
-  assert.equal(calc([{ ...zone, price: null, freeFrom: null }], istra, 5000).price, null);
+  assert.equal(calc([{ ...zone, price: null, freeFrom: null }], istra, 5000).price, 0);
+  assert.equal(calc([{ ...zone, price: null }], istra, 2000).price, 0);
+  assert.equal(calc([{ ...zone, price: null }], istra, 1000).belowMinimum, true);
   manual(calc([{ ...zone, active: false }]));
 });
 

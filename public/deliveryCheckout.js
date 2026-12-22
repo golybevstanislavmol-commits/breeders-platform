@@ -195,19 +195,16 @@
         state.caption = 'Нет расчёта';
         return;
       }
-      const price = q.matched ? q.price : null;
-      const caption = price == null ? 'По согласованию' : price ? money(price) : 'Бесплатно';
+      const price = q.price ?? 0;
+      const caption = price ? money(price) : 'Бесплатно';
       const dates = q.matched ? q.dates.slice(0, 3) : [];
-      const notes = [];
+      const notes = [price ? 'Доставка — ' + caption + '.' : 'Доставка бесплатная.'];
       if (!q.matched) {
         if (/^(Укажите|Уточните) /.test(q.reason)) notes.push(q.reason);
-        notes.push(calendar ? 'Маршрут не найден. Согласуйте стоимость доставки.' : 'Дату и стоимость согласует менеджер.');
+        if (calendar) notes.push('Маршрут не найден. Дату доставки можно выбрать вручную.');
       }
-      else {
-        notes.push(price == null ? (calendar ? 'Согласуйте стоимость доставки.' : 'Стоимость согласует менеджер.') : price ? 'Доставка — ' + caption + '.' : 'Доставка бесплатная.');
-        if (q.freeFrom != null && goods < q.freeFrom && price !== 0) notes.push('Бесплатно от ' + money(q.freeFrom) + '.');
-        if (!dates.length && !calendar) notes.push('Дату доставки согласует менеджер.');
-      }
+      if (q.freeFrom != null && goods < q.freeFrom && price !== 0) notes.push('Бесплатно от ' + money(q.freeFrom) + '.');
+      if (!dates.length && !calendar) notes.push('Дату доставки согласует менеджер.');
       if (q.belowMinimum) {
         const left = Math.round((q.min - goods) * 100) / 100;
         notes.unshift('Минимум для доставки — ' + money(q.min) + '. Добавьте товаров ещё на ' + money(left) + '.');

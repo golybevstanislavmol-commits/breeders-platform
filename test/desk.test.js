@@ -64,11 +64,14 @@ test('Рабочее место менеджера на изолированно
   const clients = async (request, root, token, q) => json(await request(root + '/clients', { token, q })).items;
   const revision = (await a(desk + '/new')).text.match(/name="revision" value="([^"]+)"/)[1];
   const line = { id: product.id, qty: 2, price: product.price };
-  const delivery = { method: 'courier', city: 'Москва', street: 'Тестовая 1', payment: 'cash', expected_delivery: '' };
+  const delivery = { method: 'courier', city: 'Москва', street: 'Тестовая 1', payment: 'cash', expected_delivery: '0' };
   const form = (changes = {}) => ({ token, key: randomUUID(), revision, subject,
     lines: JSON.stringify([line]), ...delivery, comment: '<script>desk()</script>', ...changes });
   const create = changes => a(desk + '/new', form(changes));
   const order = id => one('SELECT * FROM orders WHERE id=$1', [id]);
+  // До перехода на бесплатную доставку цена могла остаться несогласованной.
+  const legacyFee = (...ids) => db.query(
+    "UPDATE orders SET details=jsonb_set(details,'{delivery_price}','null') WHERE id=ANY($1)", [ids]);
   const status = (id, from, status, extra) => a(desk + '/' + id + '/status',
     { token, from, status, note: 'Согласовано с клиентом', ...extra });
   async function queue(request, query) {
@@ -149,8 +152,9 @@ test('Рабочее место менеджера на изолированно
     assert.match((await a(url)).text, /Согласовано с клиентом/);
     assert.doesNotMatch((await customer('/app/orders/' + id)).text, /Согласовано с клиентом/);
     denied(await status(id, 'new', 'cancelled'));
-    denied(await status(id, 'confirmed', 'shipped'));
-    assert.equal((await status(id, 'confirmed', 'shipped', { fee: '0' })).status, 303);
+    assert.equal((await order(id)).details.delivery_price, 0);
+    denied(await status(id, 'confirmed', 'shipped', { fee: '100' }));
+    assert.equal((await status(id, 'confirmed', 'shipped')).status, 303);
     denied(await status(id, 'shipped', 'cancelled'));
     assert.equal((await status(id, 'shipped', 'delivered')).status, 303);
     denied(await status(id, 'shipped', 'delivered'));
@@ -227,6 +231,8 @@ test('Рабочее место менеджера на изолированно
     const id = await add(), latest = await add();
     const rows = view => queue(a,{view,subject:key});
     assert.deepEqual(await rows('new'),[id,latest]);
+    assert.deepEqual(await rows('delivery'),[]);
+    await legacyFee(id,latest);
     assert.deepEqual(await rows('delivery'),[id,latest]);
     const {id:event} = await one('SELECT id FROM order_events WHERE order_id=$1 ORDER BY id DESC LIMIT 1',[id]);
     assert.equal((await status(id,'new','new',{fee:'0',last_event:event})).status,303);
@@ -352,6 +358,7 @@ test('Рабочее место менеджера на изолированно
     denied(await create({ subject: 'u' + guest }));
     denied(await create({ subject: 'new', name: 'Вера', phone: archived.phone, consent: 'yes' }));
 
+    await legacyFee(id);
     denied(await status(id, 'new', 'new', { fee: '-1' }));
     assert.equal((await status(id, 'new', 'new', { note: 'Перезвонить <вечером>', fee: '250,50' })).status, 303);
     assert.equal((await order(id)).details.delivery_price, 250.5);

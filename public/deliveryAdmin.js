@@ -20,6 +20,8 @@
   const tabs = root.querySelectorAll('.da-switch button');
   const amount = new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 2 });
   const rub = n => amount.format(n) + ' ₽';
+  const free = price => price == null || price === 0;
+  const feeLabel = price => free(price) ? 'Бесплатно' : Number.isFinite(price) ? rub(price) : '';
   const date = value => new Date(value + 'T12:00:00Z').toLocaleDateString('ru-RU', {
     day: 'numeric', month: 'short', weekday: 'short', timeZone: 'UTC',
   });
@@ -355,7 +357,7 @@
     $('store-status').textContent = 'Расчёт в магазине ' + (state.config.enabled ? 'включён' : 'выключен');
     $('summary-note').textContent = (dirty ? 'Показан черновик. ' : '') +
       (enabled.checked !== state.config.enabled ? 'После сохранения расчёт будет ' + (enabled.checked ? 'включён. ' : 'выключен. ') : '') +
-      'Считаем все маршруты, включая выключенные. Пустая цена означает согласование, 0 ₽ — бесплатную доставку. Нажмите на показатель, чтобы открыть список.';
+      'Считаем все маршруты, включая выключенные. Если цена не указана или равна 0 ₽, доставка бесплатная. Нажмите на показатель, чтобы открыть список.';
     const list = $('selection-list'), grid = $('warehouses');
     function select(label, group, active) {
       for (const b of grid.querySelectorAll('button')) b.setAttribute('aria-pressed', String(b === active));
@@ -364,9 +366,8 @@
       list.replaceChildren(...group.map(row => {
         const button = routeButton(row, row.name || 'Новый маршрут');
         const days = row.days.map(d => weekdays[d - 1]).join(', ');
-        const fee = row.price === null ? 'По согласованию' : row.price === 0 ? 'Бесплатно' : Number.isFinite(row.price) ? rub(row.price) : '';
         const item = element('div', '', 'da-review');
-        item.append(button, element('span', [row.warehouse, days, fee].filter(Boolean).join(' · ')));
+        item.append(button, element('span', [row.warehouse, days, feeLabel(row.price)].filter(Boolean).join(' · ')));
         if (row.issues.length) item.append(element('b', row.issues.join(' · '), 'da-warn'));
         return item;
       }));
@@ -375,7 +376,7 @@
     const metrics = [
       ['Дни заданы', row => row.days.length], ['Без дней', row => !row.days.length],
       ['Без зоны', row => row.noZone], ['Выключено', row => !row.active],
-      ['По согласованию', row => row.price === null], ['Бесплатно', row => row.price === 0],
+      ['С тарифом', row => row.price > 0], ['Бесплатно', row => free(row.price)],
     ];
     grid.replaceChildren();
     for (const option of filter.options) {
@@ -677,7 +678,7 @@
         ['Район', a.area],
         ['Координаты', a.exact ? a.lat + ', ' + a.lon : 'Без точных координат'],
         ['Склад', q.warehouse], ['Маршрут', q.route || q.reason],
-        ['Стоимость', q.price == null ? 'По согласованию' : q.price ? rub(q.price) : 'Бесплатно'],
+        ['Стоимость', feeLabel(q.price)],
         ['Ближайшие даты', q.dates.length ? q.dates.map(date).join(', ') : 'По согласованию'],
       );
       details(list, rows);
@@ -700,8 +701,7 @@
     $('simulation').hidden = !trial;
     const index = config.zones.findIndex(zone => zone.id === q.zoneId);
     const zone = config.zones[index];
-    const verdict = !q.matched ? 'Доставка по согласованию' : q.belowMinimum ? 'Сумма ниже минимальной'
-      : q.price == null ? 'Маршрут найден · стоимость по согласованию' : 'Маршрут найден';
+    const verdict = !q.matched ? 'Согласуйте маршрут' : q.belowMinimum ? 'Сумма ниже минимальной' : 'Маршрут найден';
     $('verdict').textContent = verdict;
     $('verdict').className = q.matched && !q.belowMinimum ? 'da-live' : 'da-warn';
     $('reason').textContent = [q.reason, q.belowMinimum ? 'До минимального заказа не хватает ' + rub(q.min - total) + '.' : ''].filter(Boolean).join(' ');
@@ -712,7 +712,7 @@
     };
     details($('fees'), [
       ['Склад', q.warehouse], ['Маршрут', q.route],
-      ['Доставка', q.price == null ? 'По согласованию' : q.price === 0 ? 'Бесплатно' : rub(q.price)],
+      ['Доставка', feeLabel(q.price)],
       ['Минимум', !q.matched ? '' : q.min ? rub(q.min) : 'Без ограничений'],
       ['Бесплатно от', q.freeFrom == null ? '' : rub(q.freeFrom)],
     ]);
@@ -810,6 +810,7 @@
   hydrate();
   coverage = window.deliveryCoverage({
     plan:state.regionalPlan,
+    feeLabel,
     splits:() => splits,
     editAreas,
     zones:() => zones.map(item => item.editor?.inspect() || item.data),

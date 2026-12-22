@@ -195,7 +195,7 @@ test('Правка существующего заказа в рабочем м�
     assert.equal((await owner.lock(id,'draft',snapshot(b,3,'Последний'))).status,200);
     denied(await owner.lock(id,'draft',snapshot(b,2,'Опоздал')));
     assert.equal((await draftRow(id)).payload.fields.comment,'Последний');
-    const final=snapshot(b,4,'При закрытии',[{...original,qty:2},added]);
+    const final=snapshot(b,4,'При закрытии',[{...original,qty:2,customPrice:'0'},{...added,customPrice:'120,35'}]);
     assert.equal((await owner.lock(id,'release',final)).status,200);
     assert.match((await owner.request(owner.url(id))).text,/Мой черновик/);
     assert.doesNotMatch((await head.request(head.url(id))).text,/Мой черновик|При закрытии/);
@@ -210,6 +210,8 @@ test('Правка существующего заказа в рабочем м�
     assert.equal(fresh.draft.fields.comment,'При закрытии');
     assert.equal(fresh.draft.lines[0].qty,2);
     assert.equal(fresh.draft.lines[0].p.price,original.price);
+    assert.equal(fresh.draft.lines[0].customPrice,'0');
+    assert.equal(fresh.draft.lines[1].customPrice,'120,35');
     assert.equal(fresh.draft.lines[1].p.sku,added.sku);
     denied(await owner.lock(id,'release',snapshot(b,5,'Затереть')));
     denied(await owner.lock(id,'discard',{version:b.version,lease:b.lease}));
@@ -576,6 +578,21 @@ test('Правка существующего заказа в рабочем м�
     denied(await head.edit(id,{ ...await head.form(id),lines:JSON.stringify([added]) }));
     assert.deepEqual(await read(id),before);
     assert.equal((await db.query("SELECT FROM points WHERE reason='refund'")).rowCount,0);
+  });
+
+  await t.test('Главный менеджер меняет цену, менеджер сохраняет подарок и прежнюю цену при правке количества',async()=>{
+    const id=await seed(), b=await head.form(id);
+    denied(await head.edit(id,{...b,lines:JSON.stringify([{...original,customPrice:'0'}])}));
+    const saved=await head.save(id,{...b,lines:JSON.stringify([{...original,customPrice:'150.55'},{...added,customPrice:'0'}])});
+    assert.equal(saved.total,150.55);
+    const event=await one('SELECT actor,changes FROM order_events WHERE order_id=$1',[id]);
+    assert.equal(event.actor,lead.id);
+    assert.ok(event.changes.some(c=>c.from.includes('351,15')&&c.to.includes('150,55')));
+    const next=await owner.save(id,{...await owner.form(id),lines:JSON.stringify([
+      {...original,qty:3,price:150.55},{...added,price:0}])});
+    assert.equal(next.total,451.65);
+    assert.equal(next.items[1].price,0);
+    assert.equal(next.items[0].base_price,original.price);
   });
 
   await t.test('Менеджер без телефона пересчитывает рейс, подпись защищает сумму и адрес', async () => {

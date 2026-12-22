@@ -31,6 +31,25 @@ const vat=randomUUID(),env={SESSION_SECRET:'fake',PUBLIC_URL:'https://test.examp
   SBER_PROD_USERNAME:'user',SBER_PROD_PASSWORD:'password',SMSC_LOGIN:'mock',SMSC_PASSWORD:'mock',
   SBER_PROD_COMPANY_EMAIL:'seller@example.com',ONEC_VAT_RATES:JSON.stringify({[vat]:22})};
 
+test('Чек предоплаты учитывает только платные позиции после сверки подарков и общей суммы',()=>{
+  const {basket}=require('../src/payments/orderBill');
+  const o={items:[{name:'Пробник',price:0,base_price:35,qty:2},{name:'Корм',price:23.45,qty:2}],total:46.9,points_used:0,details:{}};
+  const gift={Цена:0,Сумма:0,СуммаСНДС:0,СуммаНДС:0,КоличествоУпаковок:1};
+  const paid={Цена:23.45,СуммаСНДС:46.9,КоличествоУпаковок:2,СтавкаНДС_Key:vat};
+  const job={hash:fingerprint(o),action:'poll',posted:true,names:['Пробник','Пробник','Корм'],
+    doc:{ЦенаВключаетНДС:true,СуммаДокумента:46.9,Товары:[gift,gift,paid]}};
+  const bill=()=>basket(o,job,env,'1234567890');
+  assert.equal(bill().total,4690);
+  assert.deepEqual(bill().cartItems.items.map(i=>[i.name,i.itemPrice,i.itemAmount]),[['Корм',2345,4690]]);
+  job.doc.Товары[0]={...gift,КоличествоУпаковок:2};
+  assert.throws(bill,/подарки/);
+  job.doc.Товары[0]={...gift,СуммаСНДС:1};
+  assert.throws(bill);
+  job.doc.Товары[0]=gift;
+  job.doc.Товары[2]={...paid,Цена:23,СуммаСНДС:46};
+  assert.throws(bill,/Сумма/);
+});
+
 test('Рабочий шлюз принимает только известные формы, не даёт доступа к возвратам',async()=>{
   const id=randomUUID(),url='https://payeko.ru/new/pay_ru?orderId='+id;
   assert.ok(liveForm(url,id));

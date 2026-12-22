@@ -366,7 +366,7 @@ function detail(base,o,events,token,assign,snapshot,runs,data,row) {
           ${o.line_statuses?.checkedAt ? html`<small>Обеспечение по данным 1С на ${stamp(new Date(o.line_statuses.checkedAt))} МСК</small>`
             : o.legacy_lines && html`<small>Обеспечение по последним сохранённым данным обмена с 1С</small>`}
           ${o.items.map(i=>html`<div class="ds-item"><div class="ds-pair"><div>${products.title(i,snapshot?.get(i.product_id))}
-            <small>${i.sku?'Арт. '+i.sku+' · ':''}${i.qty} × ${rub(i.price)}</small></div>
+            <small>${i.sku?'Арт. '+i.sku+' · ':''}${i.qty} × ${rub(i.price)}${i.price===0?' · Подарок':i.base_price!=null?' · Своя цена':''}</small></div>
             <b>${rub(Math.round(i.price*100)*i.qty/100)}</b></div>
             ${lineView.forItem(o,i,snapshot?.get(i.product_id))}
             ${availabilityLine(i,snapshot)}</div>`)}

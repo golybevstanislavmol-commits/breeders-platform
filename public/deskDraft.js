@@ -37,8 +37,8 @@ window.deskDraft = function ({form, el, field, cart, calculator, addressFields, 
     if (calculator) fields.date = calculator.selectedDate() || '';
     fields.recalculate = el('recalculate')?.checked ? '1' : '0';
     fields.query = el('product').value;
-    const lines = [...cart.values()].map(({p,qty,name,price,previousPrice}) => p
-      ? {id:p.id,sku:p.sku || '',price:+p.price,qty,previousPrice}
+    const lines = [...cart.values()].map(({p,qty,name,price,previousPrice,customPrice}) => p
+      ? {id:p.id,sku:p.sku || '',price:+p.price,qty,previousPrice,customPrice}
       : {name:(name || '').slice(0,500),qty,price:+price || 0});
     return JSON.stringify({fields,lines});
   }
@@ -89,7 +89,8 @@ window.deskDraft = function ({form, el, field, cart, calculator, addressFields, 
       row.textContent = text;
       details.append(row);
     };
-    for (const {p,name,qty} of lines) add([p?.name||name,p?.pack,p?.sku,qty+' шт.'].filter(Boolean).join(' · '));
+    for (const {p,name,qty,customPrice} of lines) add([p?.name||name,p?.pack,p?.sku,qty+' шт.',
+      customPrice && customPrice+' ₽ за шт.'].filter(Boolean).join(' · '));
     for (const [key,label] of Object.entries(labels)) {
       const value = fields[key];
       if (!value || key === 'point' || key === 'who') continue;

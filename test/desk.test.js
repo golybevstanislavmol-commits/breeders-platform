@@ -557,4 +557,30 @@ test('Рабочее место менеджера на изолированно
     assert.match((await a(historyUrl)).text,/УТ-112233|УТ-112235/);
     assert.equal((await b(open(ambiguous))).status,200);
   });
+
+  await t.test('Цена сотрудника и подарок действуют только в этом заказе', async () => {
+    const gift = await one("INSERT INTO products(brand,name,sku,price) VALUES('Тест','Пробник','sample',100) RETURNING id,price,sku,1 AS qty");
+    const manual = { ...line, customPrice:'2082,50' };
+    const free = { ...gift, customPrice:'0' };
+    const add = (...items) => create({lines:JSON.stringify(items)});
+    for (const customPrice of ['',null,false,{},'-1','1.234','0.','1e3','1000000000000']) {
+      denied(await add(manual,{...gift,customPrice}));
+    }
+    denied(await add(free));
+    denied(await add({...manual,price:0},free));
+    denied(await add({...manual,customPrice:'999999999999.99'}));
+    denied(await customer(desk+'/new',form({lines:JSON.stringify([manual,free])})));
+    const {url}=json(await add(manual,free));
+    const o=await order(Number(url.split('/').pop()));
+    assert.equal(o.total,4165);
+    assert.deepEqual(o.items.map(i=>[i.base_price,i.price]),[[product.price,2082.5],[100,0]]);
+    assert.equal((await one('SELECT price FROM products WHERE id=$1',[gift.id])).price,100);
+    const event=await one('SELECT actor,changes FROM order_events WHERE order_id=$1',[o.id]);
+    assert.equal(event.actor,first.id);
+    assert.equal(event.changes.length,2);
+    assert.equal(event.changes[1].to,'0 ₽');
+    const page=await a(url);
+    assert.match(page.text,/Подарок/);
+    assert.match(page.text,/Своя цена/);
+  });
 });

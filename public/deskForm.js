@@ -62,6 +62,7 @@
   }
 
   function accessLost(status) {
+    document.getElementById('df-filters')?.close();
     lock?.end();
     const notice = node('section', 'df-box');
     const link = node('a', '', status === 401 ? 'Войти снова' : 'К доступным заказам');
@@ -167,6 +168,7 @@
     }
     function end(message, canResume = false) {
       if (closed && message) return;
+      document.getElementById('df-filters')?.close();
       closed = true;
       saving = false;
       renewAgain = false;
@@ -298,6 +300,7 @@
           lastAction = reportedAction = start;
           checkIdle();
           draft.open(data,restarting);
+          productFilters.warehouse();
           firstOpen = false;
           restart.hidden = true;
           compare.removeAttribute('target');
@@ -437,13 +440,9 @@
   }
   field('date')?.addEventListener('input',refreshSeries);
 
-  async function loadProducts(q, filter, signal, render, refine) {
+  async function loadProducts(picker, signal, render) {
     const results = el('products');
-    const params = new URLSearchParams({ q });
-    if (filter) {
-      params.set('filter', filter.key);
-      params.set('value', filter.value);
-    }
+    const params = picker.params();
     const load = () => request('/products?' + params, { signal });
     const { items, suggestions = [], total, next } = await load();
     if (signal.aborted) return;
@@ -457,11 +456,7 @@
     for (const s of suggestions) {
       if (!s.filter && s.type !== 'fix') continue;
       const label = s.type === 'fix' ? 'Возможно, «' + s.label + '»' : s.label;
-      const btn = button(label, () => {
-        el('product').value = s.label;
-        el('product').focus({ preventScroll: true });
-        refine(s.filter);
-      }, 'df-hint');
+      const btn = button(label, () => picker.choose(s), 'df-hint');
       if (s.hint) btn.append(node('small', '', s.hint));
       hints.append(btn);
     }
@@ -502,19 +497,25 @@
     results.append(message, more);
   }
 
+  let productFilters;
   function search(input, results, isClient, render) {
     let timer, controller;
+    const picker = !isClient && window.deskFilters({
+      el, node, button, request, orderWarehouse, stores, change: () => update(true)
+    });
+    if (picker) productFilters = picker;
     function clear() {
       clearTimeout(timer);
       controller?.abort();
       if(!isClient)resetSeries();
       results.replaceChildren();
     }
-    function update(filter) {
+    function update(browse = false) {
       clear();
       const q = input.value.trim();
-      if (!q) return;
-      if (q.length < 2) {
+      const filtered = picker && picker.sync();
+      if (!q && !filtered && !browse) return;
+      if (q.length === 1) {
         results.textContent = 'Введите хотя бы два символа';
         return;
       }
@@ -523,7 +524,7 @@
         const { signal } = controller;
         results.textContent = 'Ищем…';
         try {
-          if (!isClient) return await loadProducts(q, filter, signal, render, update);
+          if (picker) return await loadProducts(picker, signal, render);
           const { items } = await request('/clients', { signal, method: 'POST', body: new URLSearchParams({ q, token: field('token').value }) });
           if (signal.aborted) return;
           results.replaceChildren(...items.map(render));
@@ -531,10 +532,16 @@
         } catch (e) {
           if (!signal.aborted) results.textContent = searchError(e);
         }
-      }, isClient ? 250 : filter ? 0 : 150);
+      }, isClient ? 250 : browse ? 0 : 150);
     }
     input.addEventListener('input', () => update());
     (isClient ? input : el('picker')).addEventListener('keydown', e => {
+      if (picker && e.target !== input && !results.contains(e.target)) return;
+      if (picker && e.target === input && e.key === 'Enter' && !e.isComposing) {
+        e.preventDefault();
+        update(true);
+        return;
+      }
       if (e.key === 'Escape') {
         if (!isClient) {
           e.preventDefault();
@@ -550,7 +557,7 @@
       const index = options.indexOf(e.target) + (e.key === 'ArrowDown' ? 1 : -1);
       options[(index + options.length) % options.length].focus();
     });
-    return () => { input.value = ''; clear(); };
+    return () => { input.value = ''; clear(); if (picker) picker.sync(); };
   }
 
   const addressInputs = [...form.querySelectorAll('.df-addr input')];

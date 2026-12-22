@@ -8,9 +8,11 @@ const { rub } = require('./html');
 const deskPrice = require('../public/deskPrice');
 const { change, transitions, nextStatuses, reviewPayment } = require('./orderFlow');
 const { isLead, isStaff, teamView, ownerFilter, currentStaff, eligible } = require('./department');
-const { shopProducts, invalidateCatalog } = require('./services/storefront');
+const C = require('./catalog');
+const { loadCatalog, invalidateCatalog } = require('./services/storefront');
 const { searchCatalog, suggestions } = require('./services/productSearch');
-const { parseFilters } = require('./catalog');
+const { getSetting } = require('./feed');
+const { stores } = require('./cities');
 const images = require('./catalogImages');
 const { ref: itemRef } = require('./onec/identity');
 const lineStatus = require('./onec/lineStatus');
@@ -73,32 +75,67 @@ async function client(db,user,subject) {
   return buyer;
 }
 const saleable = `active AND price>0`;
+// Справочник и счётчики берём из того же каталога, что и витрина.
+function pickerGroups(settings,facets,filters) {
+  return C.filterConfig(settings).filter(c=>c.enabled).map(({key,view,limit,hideEmpty,...options})=>{
+    const def=C.FILTERS[key], counts=facets[key];
+    const keys=new Set([...counts.keys(),...filters[key]]);
+    const values=C.orderValues(key,keys,counts,options).map(value=>({
+      value,label:def.name?.(value)||value,count:counts.get(value)||0
+    }));
+    return {key,label:def.label,view,limit,hideEmpty,values};
+  });
+}
+
 async function products(db,query,refresh=true) {
-  const q = text(query.q);
-  if (q.length < 2) return { items:[], suggestions:[], total:0, next:null };
-  const all = await shopProducts();
-  const key = query.filter;
-  const value = text(query.value, 250);
-  const selected = ['brand','category','taste','age'].includes(key) && value;
-  const result = await searchCatalog(all, parseFilters(selected ? { [key]:value } : { q }));
-  const offset = typeof query.offset === 'string' && /^\d{1,8}$/.test(query.offset) ? Number(query.offset) : 0;
-  const page = result.list.slice(offset, offset + 25);
+  const q=text(query.q), browse=query.browse==='1', withFacets=query.facets==='1';
+  if(!browse&&q.length<2)return {items:[],suggestions:[],total:0,next:null};
+  const {all,stops}=await loadCatalog();
+  // Поддерживаем подсказки в уже открытых формах при обновлении сайта.
+  const selected=['brand','category','taste','age'].includes(query.filter)&&text(query.value,250);
+  const result=q||selected ? await searchCatalog(all,C.parseFilters(selected?{[query.filter]:selected}:{q})) : null;
+  const offset=typeof query.offset==='string'&&/^\d{1,8}$/.test(query.offset)?Number(query.offset):0;
+  const store=query.available;
+  let list=result?.list || all;
+  if(store){
+    check(stores.includes(store),'Выберите склад заказа.');
+    const stock=await db.query(`SELECT id FROM products WHERE ${saleable}
+      AND jsonb_typeof(store_stock->$1::text)='number' AND store_stock->$1::text > '0'::jsonb`,[store]);
+    const available=new Set(stock.rows.map(p=>p.id));
+    list=list.filter(p=>available.has(p.id));
+  }
+  if(browse){
+    // Применяем ручные ограничения к найденным фасовкам. Например, запрос
+    // «корм до 1000 ₽» не должен расширять выбранный бюджет до 500 ₽.
+    const f=C.parseFilters({...query,q});
+    check(Object.hasOwn(C.SORTS,f.sort),'Проверьте сортировку.');
+    f.q='';
+    if(f.sort==='relevance')f.rank=new Map(list.map((p,i)=>[p.id,list.length-i]));
+    const filtered=C.filterProducts(list,f,{withFacets});
+    list=filtered.list;
+    if(withFacets){
+      const settings=await getSetting('shop_filters',db);
+      return {total:list.length,groups:pickerGroups(settings,filtered.facets,f),stops};
+    }
+  }
+  const page = list.slice(offset, offset + 25);
   const ids = page.map(p => p.id);
   // Складские данные и цена — из базы на момент подбора. Не отправляем
   // менеджеру карточки целиком и не включаем соседние фасовки без совпадения.
-  const items = ids.length ? (await db.query(`SELECT id,brand,name,sku,pack,image,price,stock,store_stock
+  let items = ids.length ? (await db.query(`SELECT id,brand,name,sku,pack,image,price,stock,store_stock
     FROM products WHERE ${saleable} AND id=ANY($1::int[]) ORDER BY array_position($1::int[], id)`,[ids])).rows : [];
   // Между поиском и чтением цен мог завершиться обмен. Один раз заново
   // применяем фильтры, чтобы изменение цены или снятие товара не исказило страницу.
   if (refresh && (items.length !== page.length || items.some((p,i) =>
-    p.price !== page[i].price || p.sku !== page[i].sku || p.pack !== page[i].pack))) {
+    p.price !== page[i].price || p.sku !== page[i].sku || p.pack !== page[i].pack || (store && !(p.store_stock?.[store]>0))))) {
     invalidateCatalog();
     return products(db, query, false);
   }
+  if(store)items=items.filter(p=>p.store_stock?.[store]>0);
   for (const p of items) p.image = images.url(p.image, 160);
-  const total = result.list.length;
+  const total = list.length;
   return { items, total, next:offset + ids.length < total ? offset + ids.length : null,
-    suggestions:offset || selected ? [] : suggestions(all, q, result) };
+    suggestions:offset || selected || !result ? [] : suggestions(all, q, result) };
 }
 
 const subjectSQL = `coalesce('c'||u.desk_contact_id,'u'||u.id)`;

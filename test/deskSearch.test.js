@@ -62,6 +62,7 @@ test('Подбор товара в заказе и поиск покупател
   await t.test('Права на подбор проверяются отдельно от доступа к витрине', async () => {
     for (const [request,path] of [[buyer,desk],[buyer,adminDesk],[manager,adminDesk]]) {
       assert.equal((await request(path,'970001')).status,403);
+      assert.equal((await request(path,{browse:1,facets:1})).status,403);
     }
     for (const q of ['', 'к', '970004', '970005']) assert.deepEqual(await items(q),[]);
   });
@@ -152,6 +153,65 @@ test('Подбор товара в заказе и поиск покупател
     assert.equal(first.items[0].barcode,undefined);
   });
 
+  await t.test('Подбор без текста учитывает несколько значений одного фильтра и пересечение разных фильтров', async () => {
+    const browse = {browse:1,brand:'KLATZ!',pet:'cat',category:'dry',sort:'expensive'};
+    // При любой сортировке отсутствующие позиции идут после доступных.
+    assert.deepEqual(skus(await items(browse)),['970003','970001','970002']);
+    assert.deepEqual(skus((await get(admin,adminDesk,{...browse,sort:'cheap'})).items),['970001','970003','970002']);
+    const selected = new URLSearchParams({...browse,pack:'1,5 кг',age:'Для котят'});
+    assert.deepEqual(skus(await items(selected)),['970001']);
+    selected.append('age','Для взрослых');
+    assert.deepEqual(skus(await items(selected)),['970003','970001']);
+    assert.deepEqual(skus(await items({...browse,wmin:1500,wmax:1500,pmin:600,pmax:900})),['970003']);
+    assert.deepEqual(await items({...browse,pet:'dog'}),[]);
+  });
+
+  await t.test('Текст и точный артикул ограничены текущим подбором, наличие проверяется по выбранному складу', async () => {
+    const selected = {browse:1,brand:'KLATZ!',available:'СПБ'};
+    assert.deepEqual(skus(await items({...selected,q:'клатц для котят'})),['970001']);
+    assert.deepEqual(skus(await items({...selected,q:'970003'})),['970003']);
+    assert.deepEqual(await items({...selected,q:'970002'}),[]);
+    assert.deepEqual(await items({...selected,q:'970001',brand:'Forest'}),[]);
+    assert.deepEqual(await items({...selected,available:'Краснодар'}),[]);
+    assert.deepEqual(skus(await items({browse:1,q:'970002'})),['970002']);
+  });
+
+  await t.test('Счётчики вариантов учитывают соседние фильтры, фасовки и наличие, без выдачи товаров', async () => {
+    const filter = {browse:1,facets:1,brand:'KLATZ!',age:'Для котят'};
+    const counts = (data,key) => Object.fromEntries(data.groups.find(g=>g.key===key).values.map(v=>[v.value,v.count]));
+    const data = await get(manager,desk,filter);
+    assert.equal(data.items,undefined);
+    assert.equal(data.total,2);
+    assert.equal(counts(data,'age')['Для котят'],2);
+    assert.equal(counts(data,'age')['Для взрослых'],1);
+    assert.ok(data.stops.includes(1500) && data.stops.includes(10000));
+    const stock = await get(manager,desk,{...filter,available:'СПБ'});
+    assert.equal(stock.total,1);
+    assert.equal(counts(stock,'age')['Для котят'],1);
+    assert.equal(counts(stock,'age')['Для взрослых'],1);
+    const smart = await get(manager,desk,{browse:1,facets:1,q:'клатц для котят'});
+    assert.equal(smart.total,2);
+    assert.equal(counts(smart,'brand')['KLATZ!'],2);
+  });
+
+  await t.test('Просмотр всего каталога и догрузка с фильтрами не включают скрытые позиции и не пишут в журнал покупателей', async () => {
+    assert.equal((await get(manager,desk,{browse:1})).total,31);
+    const filter = {browse:1,brand:'Forest',taste:'С индейкой',sort:'name'};
+    const first = await get(manager,desk,filter);
+    assert.equal(first.total,28);
+    assert.equal(first.next,25);
+    const last = await get(manager,desk,{...filter,offset:first.next});
+    assert.equal(last.next,null);
+    const all = [...first.items,...last.items];
+    assert.deepEqual(skus(all).sort(),skus(many.rows).sort());
+    const names = all.map(p=>p.name);
+    assert.deepEqual(names,[...names].sort((a,b)=>a.localeCompare(b,'ru')));
+    // Ранее покупатель уже переходил по ссылке из подсказки.
+    const logged=await db.query(`SELECT q FROM search_log WHERE user_id IS DISTINCT FROM
+      (SELECT id FROM users WHERE phone='+79000000012')`);
+    assert.equal(logged.rowCount,0);
+  });
+
   await t.test('При подборе цена и остатки перечитываются из базы', async () => {
     await db.query(`UPDATE products SET price=540.82,store_stock='{"СПБ":8}' WHERE sku='970001'`);
     const limited = await get(manager,desk,'клатц до 530 ₽');
@@ -161,5 +221,15 @@ test('Подбор товара в заказе и поиск покупател
     const [latest] = await items('970001');
     assert.equal(latest.price,540.82);
     assert.deepEqual(latest.store_stock,{СПБ:8});
+  });
+
+  await t.test('Подбор учитывает видимость фильтров и порядок брендов из настроек магазина', async () => {
+    const config = [{key:'brand',order:'manual',manual:['KLATZ!','Forest']},{key:'age',enabled:false}];
+    await db.query("INSERT INTO settings(key,value) VALUES ('shop_filters',$1) ON CONFLICT (key) DO UPDATE SET value=excluded.value",
+      [JSON.stringify(config)]);
+    const {groups} = await get(admin,adminDesk,{browse:1,facets:1});
+    assert.equal(groups.some(g=>g.key==='age'),false);
+    assert.equal(groups[0].key,'brand');
+    assert.deepEqual(groups[0].values.map(v=>v.value),['KLATZ!','Forest']);
   });
 });

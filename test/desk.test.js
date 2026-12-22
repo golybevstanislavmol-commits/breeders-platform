@@ -193,7 +193,9 @@ test('Рабочее место менеджера на изолированно
     assert.deepEqual(await queue(b, { q: buyer.phone, source: 'site' }), [id]);
     const previous = await one('SELECT id FROM orders WHERE user_id=$1 AND created_by=$2', [buyer.id, first.id]);
     assert.deepEqual(await queue(b, { q: buyer.phone, source: 'manager' }), [previous.id]);
-    assert.deepEqual(await queue(a, { q: buyer.phone }), []);
+    assert.deepEqual(await queue(a, { q: buyer.phone }), [previous.id]);
+    assert.deepEqual(await queue(a, { q: buyer.phone, source: 'site' }), []);
+    assert.deepEqual(await queue(a, { q: buyer.phone, source: 'manager' }), [previous.id]);
     const update = (from, status) => b(url + '/status', { token: tokenB, from, status, note: 'Позвонили' });
     assert.equal((await update('new', 'confirmed')).status, 303);
     denied(await update('confirmed', 'cancelled'));

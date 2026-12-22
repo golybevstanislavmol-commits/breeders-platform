@@ -22,7 +22,7 @@ const text = (value, max = 100) => typeof value === 'string' ? value.replaceAll(
 const scope = user => user.is_admin ? null : user.id;
 // Смена вида очереди сужает выборку. Прямые ссылки и запись всегда сверяются с ролью.
 const currentLead = `EXISTS(SELECT FROM users viewer WHERE viewer.id=$1 AND viewer.role='lead_manager' AND NOT viewer.is_admin AND NOT viewer.desk_guest)`;
-const allowed = (user,subject,manager,ownOnly=false) => isStaff(user) && !ownOnly
+const allowed = (user,subject,manager) => isStaff(user)
   ? `(${currentStaff} AND ${eligible(subject,manager)})`
   : `($1::int IS NULL OR ${manager}=$1)`;
 const phonePart = q => {
@@ -110,8 +110,10 @@ const orderJoins = `FROM orders o JOIN users u ON u.id=o.user_id
   LEFT JOIN users owner ON owner.id=l.manager
   LEFT JOIN ut_orders ut ON ut.order_id=o.id
   ${locks.join}`;
-const orderSource = (user,ownOnly=false) => `${orderJoins}
-  WHERE ($1::int IS NULL OR (${allowed(user,subjectSQL,'l.manager',ownOnly)} AND ${assignable}))`;
+// Область доступа отдела общая. Авторство влияет только на личную очередь.
+const mine = '(l.manager=$1 OR o.created_by=$1)';
+const orderSource = user => `${orderJoins}
+  WHERE ($1::int IS NULL OR (${allowed(user,subjectSQL,'l.manager')} AND ${assignable}))`;
 const syncFields = `ut.state AS exchange,ut.job->>'warehouse' AS warehouse_state,
   ut.job->>'ref' AS remote_ref,ut.job->>'version' AS remote_version,ut.job->>'remote' AS remote_status,
   (ut.job->'map'->>'retail'='true' AND ut.job->>'posted'='true' AND ut.job->>'remote'='КОбеспечению'
@@ -151,7 +153,8 @@ async function list(db,user,query) {
   const filters = Object.fromEntries(Object.entries(choices).map(([k,[label]])=>[k,label]));
   const view = typeof query.view==='string' && Object.hasOwn(choices,query.view) ? query.view : 'open';
   const args = [scope(user),q,/^[+0-9() -]{4,}$/.test(q)?phonePart(q):null,source,subject,owner];
-  const where = `${orderSource(user,!team)}
+  const where = `${orderSource(user)}
+    ${isStaff(user) && !team ? 'AND '+mine : ''}
     AND ($6='' OR ($6='free' AND l.manager IS NULL) OR l.manager::text=$6)
     AND ($2='' OR o.id::text=trim(leading '№ ' from $2) OR lower(ut.job->>'number')=lower(trim(leading '№ ' from $2)) OR (left($2,1)<>'№' AND
       (strpos(lower(u.name),lower($2))>0 OR strpos(lower(u.kennel),lower($2))>0 OR strpos(u.phone,$3)>0)))
@@ -167,11 +170,11 @@ async function list(db,user,query) {
     LIMIT ${pageSize} OFFSET $7`,[...args,(page-1)*pageSize,user.id]);
   const managers = team ? (await db.query(`SELECT id,name FROM users WHERE role IN ('manager','lead_manager')
     AND NOT is_admin AND NOT desk_guest ORDER BY name,id`)).rows : [];
-  return {rows,filters,counts,view,page,pages,q,source,subject,lead,team,owner,managers};
+  return {rows,filters,counts,view,page,pages,q,source,subject,lead,team,owner,managers,viewerId:user.id};
 }
 async function order(db,user,id,lock=false) {
   check(/^[1-9]\d{0,9}$/.test(id) && +id<=2147483647,'Заказ не найден',404);
-  const {rows:[o]} = await db.query(`${latest} SELECT ${fields},${lock?'':lineFields+','}ut.error AS exchange_error,ut.job->'pendingSupply' AS pending_supply,editing.editor_id,${myDraft('$3')},${linkedArchive} ${orderSource(user)}
+  const {rows:[o]} = await db.query(`${latest} SELECT ${fields},${mine} AS in_my_queue,${lock?'':lineFields+','}ut.error AS exchange_error,ut.job->'pendingSupply' AS pending_supply,editing.editor_id,${myDraft('$3')},${linkedArchive} ${orderSource(user)}
     AND o.id=$2 ${lock?'FOR UPDATE OF o':''}`,[scope(user),id,user.id]);
   check(o,'Заказ не найден',404);
   if(!lock&&o.exchange==='error'){

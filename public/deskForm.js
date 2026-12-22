@@ -33,7 +33,8 @@
   const savedProducts = new Map(edit ? initialLines.filter(l => l.p).map(({p,qty}) => [p.id, {...p,qty}]) : []);
   const dynamic = !!form.querySelector('[data-delivery-checkout]');
   const addressFields = window.checkoutAddress?.(form);
-  const calculator = dynamic && window.deliveryCheckout?.(form, totals, addressFields);
+  const oneLine = window.deskAddress?.(form,addressFields,()=>{markAddress();error('');totals()});
+  const calculator = dynamic && window.deliveryCheckout?.(form, totals, addressFields, oneLine);
   const money = n => n.toLocaleString('ru-RU', { minimumFractionDigits: Number.isInteger(n) ? 0 : 2, maximumFractionDigits: 2 }) + ' ₽';
   const node = (tag, cls, text) => {
     const n = document.createElement(tag);
@@ -443,7 +444,7 @@
             if(!item)continue;
             if(item.unknown){seriesFailed=true;continue}
             if(item.noneAvailable)box.textContent=label+' · Нет доступных серий на выбранную дату';
-            else box.replaceChildren(...item.series.map(l=>node('div','',label+' · '+l.label+' · '+l.packs+' уп.')));
+            else box.replaceChildren(...item.series.map(l=>node('div','',label+' · '+l.label)));
           }
         }catch{
           if(signal.aborted)return;
@@ -594,7 +595,6 @@
   }
 
   const addressInputs = [...form.querySelectorAll('.df-addr input')];
-  window.deskAddress?.(form,addressFields,()=>{markAddress();error('');totals()});
   const addressList = el('address-list');
   let addressRequest, addressRows = [];
   function markAddress() {

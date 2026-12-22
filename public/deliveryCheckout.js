@@ -8,7 +8,7 @@
   // Для подсказок нужен только адрес до дома, как в delivery/geo.js.
   function toHouse(value) {
     return (value || '').replace(/[\s\x00-\x1f]+/g, ' ').trim()
-      .split(/(?:^|[\s,;])(?:кв(?:артира)?|оф(?:ис)?|подъезд|под-д|этаж|эт|домофон|код|помещение|тел(?:ефон)?|комната)(?=[.\s:№\d]|$)|[;#\n]|\+?[78](?:[ ()-]*\d){10}|[\w.+-]+@/iu)[0]
+      .split(/(?:^|[\s,;]|(?<=\d[а-яёa-z]?))(?:кв(?:артира)?|оф(?:ис)?|подъезд|под-д|под(?=\.|\s*№?\s*\d)|этаж|эт|домофон|код|помещение|тел(?:ефон)?|комната)(?=[.\s:№\d]|$)|[;#]|\+?[78](?:[ ()-]*\d){10}|[\w.+-]+@/iu)[0]
       .replace(/[ ,]+$/, '');
   }
 
@@ -29,14 +29,19 @@
     } finally { clearTimeout(timeout); }
   }
 
-  function suggestions(city, street, refresh, fields) {
+  function suggestions(city, street, refresh, fields, oneLine) {
     const list = document.createElement('div');
     list.className = 'dc-suggestions';
     list.id = 'dc-suggestions';
     list.hidden = true;
     list.setAttribute('role', 'listbox');
     list.setAttribute('aria-label', 'Варианты адреса');
-    for (const input of [city, street]) {
+    const inputs = [city, street];
+    if (oneLine) {
+      inputs.push(oneLine.input);
+      oneLine.input.addEventListener('change', close);
+    }
+    for (const input of inputs) {
       input.setAttribute('role', 'combobox');
       input.setAttribute('aria-autocomplete', 'list');
       input.setAttribute('aria-controls', list.id);
@@ -56,13 +61,14 @@
       selected = -1;
       list.hidden = true;
       list.replaceChildren();
-      for (const input of [city, street]) {
+      for (const input of inputs) {
         input.setAttribute('aria-expanded', 'false');
         input.removeAttribute('aria-activedescendant');
       }
     }
-    function choose(item) {
+    function choose(input, item) {
       close();
+      if (input === oneLine?.input) return oneLine.choose(item);
       // Полный адрес можно найти уже в первом поле. Показываем и переносим
       // именно выбранный вариант, включая номер дома в деревне без улиц.
       const line = item.street || '';
@@ -72,7 +78,7 @@
       refresh();
     }
     function query(input) {
-      if (input === city) return toHouse(city.value);
+      if (input !== street) return toHouse(input.value);
       const value = toHouse(street.value);
       return value.length >= 2 || /^\d$/.test(value) ?
         [toHouse(fields?.read().city || city.value), value].filter(Boolean).join(', ') : '';
@@ -80,7 +86,7 @@
     function search({ target: input }) {
       close();
       const text = query(input);
-      if (text.length < 3) return;
+      if (text.length < 3 || text.length > 300) return;
       timer = setTimeout(async () => {
         const job = pending = new AbortController();
         const data = await post('suggest', { query: text }, job);
@@ -103,10 +109,11 @@
               option.append(context);
             }
           } else option.textContent = label;
-          option.addEventListener('click', () => choose(item));
+          option.addEventListener('click', () => choose(input, item));
           list.append(option);
         }
-        input.closest('label').after(list);
+        if (input === oneLine?.input) input.closest('.df-address-paste').append(list);
+        else input.closest('label').after(list);
         list.hidden = !list.childElementCount;
         input.setAttribute('aria-expanded', String(!list.hidden));
       }, 250);
@@ -132,7 +139,7 @@
     return close;
   }
 
-  window.deliveryCheckout = function (form, refresh, fields) {
+  window.deliveryCheckout = function (form, refresh, fields, oneLine) {
     const panel = form.querySelector('[data-delivery-checkout]');
     const ticket = panel.querySelector('[name=delivery_ticket]');
     const status = panel.querySelector('.dc-status');
@@ -141,7 +148,7 @@
     const retry = panel.querySelector('.dc-retry');
     const field = name => form.elements.namedItem(name);
     const city = field('city'), street = field('street');
-    const closeSuggestions = suggestions(city, street, refresh, fields);
+    const closeSuggestions = suggestions(city, street, refresh, fields, oneLine);
     let timer, pending, key, lastAddress, selected = panel.dataset.initialDate;
     let state, current, calculatedAt;
     // В рабочем месте дата остаётся доступна и при сохранении прежнего тарифа.

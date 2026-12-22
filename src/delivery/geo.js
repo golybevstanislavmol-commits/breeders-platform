@@ -22,7 +22,7 @@ function status(env = process.env) {
 
 // Только город и улица с домом. Отдельные поля квартиры и контактов не читаем.
 // В свободной строке отсекаем распространённые обозначения квартиры и подъезда.
-const privateSuffix = /(?:^|[\s,;]|(?<=\d))(?:кв(?:артира)?|оф(?:ис)?|подъезд|под-д|этаж|эт|домофон|код|помещение|тел(?:ефон)?|комната)(?=[.\s:№\d]|$)|[;#]|\+?[78](?:[ ()-]*\d){10}|[\w.+-]+@/iu;
+const privateSuffix = /(?:^|[\s,;]|(?<=\d[а-яёa-z]?))(?:кв(?:артира)?|оф(?:ис)?|подъезд|под-д|под(?=\.|\s*№?\s*\d)|этаж|эт|домофон|код|помещение|тел(?:ефон)?|комната)(?=[.\s:№\d]|$)|[;#]|\+?[78](?:[ ()-]*\d){10}|[\w.+-]+@/iu;
 function toHouse(value) {
   const raw = typeof value === 'string' ? value.slice(0, 500) : '';
   return clean(raw).split(privateSuffix, 1)[0].replace(/[ ,]+$/, '');
@@ -140,7 +140,7 @@ function yandexAddress(parts, object) {
   }
   const meta = object?.metaDataProperty?.GeocoderMetaData;
   const [lon,lat,extra] = clean(object?.Point?.pos).split(' ');
-  return address('yandex', region, area, city, settlement, join(streets[0], houses[0]), {},
+  return address('yandex', region, area, city, settlement, join(streets[0], houses[0]), object ? {} : { hasHouse: !!houses[0] },
     coordinates(lon, lat, !extra && houses[0] && meta?.kind === 'house' && meta.precision === 'exact'));
 }
 

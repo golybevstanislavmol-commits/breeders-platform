@@ -237,7 +237,7 @@ function form({ base, token, key, cfg, client, routing, repeat = null, edit = nu
           </div>
           <div>
             <div class="df-address-paste">
-              <label>Адрес одной строкой<input id="df-full-address" maxlength="520" autocomplete="off" placeholder="Вставьте адрес до номера дома" aria-describedby="df-address-result"></label>
+              <label>Адрес одной строкой<input id="df-full-address" maxlength="520" autocomplete="off" placeholder="Город, улица, дом" aria-describedby="df-address-result"></label>
               <button class="df-secondary" type="button" id="df-parse-address">Разобрать</button>
             </div>
             <small role="status" id="df-address-result"></small>
@@ -305,10 +305,10 @@ function form({ base, token, key, cfg, client, routing, repeat = null, edit = nu
   </form>
   ${productFilters()}
   ${edit && html`<script src="/deskDraft.js?v=3" defer></script>`}
-  <script src="/deskAddress.js?v=1" defer></script>
+  <script src="/deskAddress.js?v=2" defer></script>
   <script src="/deskPrice.js?v=1" defer></script>
   <script src="/deskFilters.js?v=2" defer></script>
-  <script src="/deskForm.js?v=26" defer></script>`;
+  <script src="/deskForm.js?v=27" defer></script>`;
 }
 
 module.exports = { form, clientForForm };

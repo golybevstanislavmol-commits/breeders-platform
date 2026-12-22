@@ -166,6 +166,9 @@ test('Геосаджест возвращает до пяти подсказок
   assert.equal(rows.length, 5);
   assert.equal(rows[0].city, 'Московская область, муниципальный округ Истра, деревня Падиково');
   assert.equal(rows[0].street, 'Конная улица, 2');
+  assert.equal(rows[0].hasHouse, true);
+  assert.equal(toHouse('Падиково, Конная 2, под. 4, домофон 12'), 'Падиково, Конная 2');
+  assert.equal(toHouse('Москва, Лесная 15Акв. 9'), 'Москва, Лесная 15А');
   assert.equal(rows[0].source, 'yandex');
   noPoint(rows[0]);
   assert.doesNotMatch(JSON.stringify(rows), /private|suggest-key|45/);
@@ -196,6 +199,7 @@ test('Для московского адреса достаточно отдел
   assert.equal(extra, undefined);
   assert.equal(a.city, 'Москва');
   assert.equal(a.street, 'Тверская улица');
+  assert.equal(a.hasHouse, false);
   assert.equal((await resolve(a, opts)).source, 'manual');
   assert.equal(opts.calls.length, 1);
 });
@@ -210,6 +214,7 @@ test('Яндекс сохраняет округ и дом 22 без улицы 
   const [row] = await suggest('Ляхово 22', opts);
   assert.equal(row.city, 'Московская область, городской округ Домодедово, деревня Ляхово');
   assert.equal(row.street, '22');
+  assert.equal(row.hasHouse, true);
   assert.equal(row.source, 'yandex');
   noPoint(row);
   const checked = await resolve({ city: row.city, street: row.street }, opts);

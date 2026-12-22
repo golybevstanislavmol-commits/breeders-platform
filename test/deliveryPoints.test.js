@@ -65,6 +65,22 @@ for(const key of ['Варшавка','СПБ','Краснодар'])test('Зон
  assert.notEqual((await run()).ТочкаДоставки_Key,point.Ref_Key);
  assert.equal(marks.size,2);
 });
+test('Дополнительная информация относится к заказу и обновляется без дублирования текста',async()=>{
+ const {run,d,directory}=setup();
+ d.addr={city:'Московская область, ТСН Пример-2',street:'Цветочная улица, 11'};
+ Object.assign(d,{address:composeAddress(d.addr),date:'2026-12-23',name:'Тестовая Анна',phone:'+79000000001',
+  addr_note:'',for_other:true,buyer:{name:'Заказчик',phone:'+79000000002'}});
+ const first=await run();
+ assert.equal(first.ДополнительнаяИнформацияПоДоставке,
+  'Курьером · Московская область, ТСН Пример-2, Цветочная улица, 11\nКогда: СР, 23 дек\nТестовая Анна, +79000000001');
+ Object.assign(d,{date:'2026-12-24',slot:'10:00–14:00',name:'Другой Получатель',phone:'+79000000003',addr_note:'Вход со двора'});
+ const edited=await run();
+ assert.equal(edited.ТочкаДоставки_Key,first.ТочкаДоставки_Key);
+ assert.equal(edited.ДополнительнаяИнформацияПоДоставке,
+  'Курьером · '+d.address+'\nКогда: ЧТ, 24 дек, 10:00–14:00\nДругой Получатель, +79000000003\nДля курьера: Вход со двора');
+ assert.equal((await run()).ДополнительнаяИнформацияПоДоставке,edited.ДополнительнаяИнформацияПоДоставке);
+ assert.doesNotMatch(JSON.stringify(directory),/Тестовая Анна|Получатель|7900000000|Вход со двора|Когда:/);
+});
 test('Сохраняем действующую зону. При пустой зоне проверяем историю и склад',async()=>{
  const {run,directory,historic,zones,zone}=setup();
  await run();

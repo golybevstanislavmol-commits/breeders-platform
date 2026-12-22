@@ -513,6 +513,7 @@ test('Розница · сразу проводим новый заказ сот
  assert.equal(io.invoice.posts,1);
  assert.equal(io.x.Соглашение_Key,agreement);
  assert.equal(io.x.АдресДоставки,'Москва, ул. Тестовая, 4');
+ assert.equal(io.x.ДополнительнаяИнформацияПоДоставке,undefined);
  assert.equal(io.x.ТребуетсяДоставка,false);
  assert.equal(io.x.Склад_Key,south);
  assert.ok(io.x.Товары.every(t=>t.Склад_Key===south));
@@ -651,6 +652,8 @@ test('Розница · сразу проводим новый заказ сот
  assert.equal(plan.doc.ТребуетсяДоставка,true);
  assert.equal(plan.doc.ТочкаДоставки_Key,point);
  assert.equal(plan.doc.АдресДоставки,courier.address);
+ assert.equal(plan.doc.ДополнительнаяИнформацияПоДоставке,
+  'Курьером · ул. Пример, д. 1\nКогда: ВС, 14 янв\nТестовый Получатель, +79000000099');
  pointRow.Owner=id();
  await assert.rejects(draft(db,site.id,intake.retailMap(courier),env,io.read),/зону/);
  await assert.rejects(draft(db,site.id,{...intake.retailMap(courier),party:id()},env,io.read),/настройки/);
@@ -700,6 +703,8 @@ test('Розница · сразу проводим новый заказ сот
  assert.equal(courierIO.x.ТочкаДоставки_Key,pkey);
  assert.equal(courierIO.x.ЗонаДоставки_Key,zone);
  assert.equal(courierIO.x.АдресДоставки,'Москва, ул. Пример, 11, кв. 23');
+ assert.equal(courierIO.x.ДополнительнаяИнформацияПоДоставке,
+  'Курьером · Москва, ул. Пример, 11, кв. 23, домофон секрет\nКогда: ВС, 14 янв\nТестовый Получатель, +79000000099');
  assert.match(courierIO.x.Комментарий,/секрет/);
  assert.doesNotMatch(JSON.stringify(directory),/секрет/);
  const links=await db.query('SELECT * FROM ut_delivery_points');

@@ -6,6 +6,7 @@ const flow = require('./orderFlow');
 const warehouse = require('./warehouseLabel');
 const { describe } = require('./pickup');
 const pickupView = require('./pickupView');
+const { toHouse } = require('./delivery/geo');
 const products = require('./orderProducts');
 const lineView = require('./orderLineView');
 
@@ -14,6 +15,14 @@ const stamp = date => fmt.format(date);
 const dueKopecks = o => Math.round(o.total*100) - o.points_used*100 + Math.round((o.details?.delivery_price||0)*100);
 const amount = o => rub(dueKopecks(o)/100);
 const unknownFee = o => o.details?.method==='courier' && o.details.delivery_price==null;
+function courierMap(d, address) {
+  if (d.method!=='courier') return '';
+  const {city,street}=d.addr||{};
+  const query=toHouse(city && street ? city+', '+street : d.address||address);
+  if (!query) return '';
+  return html`<small><a href="https://yandex.ru/maps/?text=${encodeURIComponent(query)}"
+    target="_blank" rel="noopener noreferrer">Адрес на карте ↗</a></small>`;
+}
 const paymentStates = {
   paid: ['Оплачен','paid'], pending: ['Ожидает оплаты','pending'],
   expired: ['Не оплачен','pending'], reversed: ['Платёж отменён','reversed'],
@@ -314,6 +323,7 @@ function detail(base,o,events,token,assign,snapshot,runs,data,row) {
         <div class="ds-method">
           <div><b>${CO.METHODS[d.method]||'Получение'}</b>
             <small>${d.method==='pickup' && d.point ? pickupView.summary(d) : d.address||o.address}</small>
+            ${courierMap(d,o.address)}
             ${d.delivery && html`<small>${d.delivery.route?d.delivery.warehouse+' · '+d.delivery.route:'Маршрут требует согласования'}</small>`}
             ${d.method==='courier' && html`<small>${CO.deliveryDay(d)} ${d.slot}</small>`}
             ${d.addr_note && html`<small>${d.addr_note}</small>`}

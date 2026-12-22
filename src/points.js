@@ -1,9 +1,10 @@
 const { cents } = require('./money');
+const loyaltyPoints = require('../public/loyaltyPoints');
 
 // Ставка хранится с двумя десятичными знаками. Целое деление отбрасывает
 // только дробную часть результата, даже для 5 000 ₽ × 1,14% = 57 баллов.
-function orderPoints(total, pct) {
-  return Number(BigInt(cents(total)) * BigInt(Math.round(pct * 100)) / 1_000_000n);
+function orderPoints(total, pct, used = 0) {
+  return loyaltyPoints(cents(total), pct, used);
 }
 
 // Правила начисления баллов (1 балл = 1 ₽). Значения из ТЗ v1.
@@ -17,6 +18,8 @@ const RULES = {
   referralOrderPercent: 1, // пригласившему: % от каждого заказа приглашённого
   referralOrderMonths: 3,  // ...в течение стольких месяцев с его регистрации
 };
+
+const earningRate = (tier, first) => first ? Math.max(RULES.firstOrderPercent, tier.order_pct) : tier.order_pct;
 
 async function balance(db, userId) {
   const { rows } = await db.query(
@@ -45,11 +48,11 @@ async function onOrderDelivered(db, order) {
   const isFirst = rows[0].n === 0;
   // Уровень на момент доставки без учёта самого заказа.
   const { tier } = await loyalty(db, order.user_id, { exceptOrder: order.id });
-  const pct = isFirst ? Math.max(RULES.firstOrderPercent, tier.order_pct) : tier.order_pct;
+  const pct = earningRate(tier, isFirst);
   await award(db, {
-    userId: order.user_id, amount: orderPoints(order.total, pct),
+    userId: order.user_id, amount: orderPoints(order.total, pct, order.points_used),
     reason: 'order', refType: 'order', refId: order.id,
-    comment: `${fmtPct(pct)}% от заказа №${order.id} · уровень «${tier.name}»`,
+    comment: `${fmtPct(pct)}% за оплаченные товары в заказе №${order.id} · уровень «${tier.name}»`,
   });
   const u = await db.query(
     `SELECT u.referred_by,
@@ -59,9 +62,9 @@ async function onOrderDelivered(db, order) {
   const referrer = u.rows[0] && u.rows[0].referred_by;
   if (referrer && u.rows[0].in_window) {
     await award(db, {
-      userId: referrer, amount: orderPoints(order.total, RULES.referralOrderPercent),
+      userId: referrer, amount: orderPoints(order.total, RULES.referralOrderPercent, order.points_used),
       reason: 'referral_order', refType: 'order', refId: order.id,
-      comment: `${RULES.referralOrderPercent}% от заказа приглашённого №${order.id}`,
+      comment: `${RULES.referralOrderPercent}% за оплаченные товары в заказе приглашённого №${order.id}`,
     });
   }
   if (isFirst) {
@@ -124,7 +127,10 @@ const meets = (t, s) => CRITERIA.every(([k, sk]) => s[sk] >= (t[k] || 0));
 async function loyalty(db, user, { exceptOrder = 0 } = {}) {
   if (typeof user !== 'object') user = (await db.query('SELECT * FROM users WHERE id=$1', [user])).rows[0];
   const tiers = await listTiers(db);
-  const stats = await userStats(db, user, exceptOrder);
+  // При оформлении на нового покупателя карточка появится только при сохранении.
+  const stats = user.id === null
+    ? { orders: 0, turnover: 0, referrals: 0, profile: profileFill(user).pct }
+    : await userStats(db, user, exceptOrder);
   const manual = user.tier_id ? tiers.find(t => t.id === user.tier_id) : null;
   let tier = manual || [...tiers].reverse().find(t => meets(t, stats)) || tiers[0] || DEFAULT_TIER;
   const next = tiers.find(t => t.sort > tier.sort && !meets(t, stats)) || null;
@@ -160,6 +166,6 @@ const REASON_LABELS = {
 };
 
 module.exports = {
-  RULES, balance, award, orderPoints, onOrderDelivered, REASON_LABELS,
+  RULES, balance, award, orderPoints, earningRate, onOrderDelivered, REASON_LABELS,
   TURNOVER_MONTHS, CRITERIA, PROFILE_FIELDS, profileFill, listTiers, loyalty, maxRedeem, promotionsFor, fmtPct,
 };

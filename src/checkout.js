@@ -204,7 +204,8 @@ function cartPage({ items, out, balance, tier, earn }) {
   const all = items.length && sel.length === items.length;
   const maxPts = Math.min(Math.max(0, balance), maxRedeem(total, tier));
   const ep = earn ? earn.pct : 0;
-  return html`<div class="page-head"><h1 class="h1">Корзина <span class="h1-cnt">${items.reduce((s, i) => s + i.qty, 0) || ''}</span></h1></div>
+  return html`<script src="/loyaltyPoints.js?v=1" defer></script>
+  <div class="page-head"><h1 class="h1">Корзина <span class="h1-cnt">${items.reduce((s, i) => s + i.qty, 0) || ''}</span></h1></div>
   <div class="cart">
     <div class="cart-main">
       ${items.length ? html`<div class="cart-list panel">
@@ -285,10 +286,12 @@ function checkoutPage({ checkoutKey, items, balance, tier, earn, cfg, saved, use
   const usePts = v.use_points != null ? !!v.use_points : false;
   const ptsVal = v.points != null ? Math.max(0, Math.min(parseInt(v.points, 10) || 0, maxPts)) : maxPts;
   const ep = earn ? earn.pct : 0;
+  const earned = orderPoints(goods, ep, usePts ? ptsVal : 0);
   const radio = (name, value, checked, body, attrs = '') => html`<label class="co-opt"><input type="radio" name="${name}" value="${value}" ${checked ? 'checked' : ''} ${raw(attrs)}><span class="co-opt-body">${body}</span></label>`;
   // номера шагов ставит CSS-счётчик: скрытый шаг (дата при самовывозе) не сбивает нумерацию
   const sec = (h, body, attrs = '') => html`<section class="panel co-sec" ${raw(attrs)}><h2 class="co-h"><span class="co-n" aria-hidden="true"></span>${h}</h2>${body}</section>`;
-  return html`${cfg.courier ? deliveryAssets(dynamic) : ''}<a href="/app/cart" class="back-link">← Вернуться в корзину</a>
+  return html`<script src="/loyaltyPoints.js?v=1" defer></script>
+  ${cfg.courier ? deliveryAssets(dynamic) : ''}<a href="/app/cart" class="back-link">← Вернуться в корзину</a>
   <h1 class="h1">Оформление заказа</h1>
   ${errors.length ? html`<div class="flash error co-err" role="alert"><b>Проверьте данные:</b> ${errors.join('; ')}</div>` : ''}
   <form method="post" action="/app/order" id="co" class="cart co" novalidate
@@ -378,7 +381,7 @@ function checkoutPage({ checkoutKey, items, balance, tier, earn, cfg, saved, use
       <div class="sum-line minus-line" id="ptsLine" ${usePts && ptsVal ? '' : raw('hidden')}><span>Баллами</span><b>−<span id="ptsUsed">${pts(ptsVal)}</span> ₽</b></div>
       <div class="sum-line"><span id="coMethodLabel">${method==='pickup'?'Самовывоз':'Доставка'}</span><b id="dLine">${waiting ? 'По адресу' : priceText(dp(method))}</b></div>
       <div class="sum-line total"><span id="coCaption">${waiting ? 'Без доставки' : 'Итого'}</span><b id="pay">${rub(goods - (usePts ? ptsVal : 0) + (dp(method) || 0))}</b></div>
-      ${ep > 0 ? html`<div class="earn-box"><b>+${pts(orderPoints(goods, ep))} баллов</b> вернутся после получения · ${fmtPct(ep)}%</div>` : ''}
+      ${ep > 0 ? html`<div class="earn-box"><b id="coEarnPts">+${pts(earned)} ${plural(earned,'балл','балла','баллов')}</b> после получения · ${fmtPct(ep)}% от суммы за товары после списания баллов</div>` : ''}
       <button class="btn-cta" id="coSubmit" ${waiting ? 'disabled' : ''}>Подтвердить заказ</button>
       <p class="muted small">Оплата после подтверждения. Менеджер проверит наличие и согласует с вами получение заказа и итоговую сумму.</p>
     </aside>
@@ -393,7 +396,7 @@ function checkoutPage({ checkoutKey, items, balance, tier, earn, cfg, saved, use
 const STEPS = [
   ['Подтверждение', 'Менеджер проверит наличие и свяжется с вами'],
   ['Доставка', 'Привезём заказ в согласованное время'],
-  ['Баллы', 'После получения начислим баллы за покупку'],
+  ['Баллы', 'После получения рассчитаем баллы за товары с учётом списания'],
 ];
 function orderPage({ o, products, isNew }) {
   const d = o.details || {};

@@ -6,6 +6,8 @@ const { checkoutRevision, checkoutConfig } = require('./services/checkoutConfig'
 const { totalFor } = require('./money');
 const { rub } = require('./html');
 const deskPrice = require('../public/deskPrice');
+const deskRedemption = require('../public/deskRedemption');
+const { balance, loyalty, earningRate, award } = require('./points');
 const { change, transitions, nextStatuses, reviewPayment } = require('./orderFlow');
 const { isLead, isStaff, teamView, ownerFilter, currentStaff, eligible } = require('./department');
 const C = require('./catalog');
@@ -457,31 +459,51 @@ async function staffLock(db,req) {
   check(rowCount,'Права доступа изменились. Войдите заново.',403);
 }
 
-async function resolveBuyer(db,actor,b,normPhone) {
+async function selectedBuyer(db,actor,b) {
   if (b.first_phone) {
-    check(isStaff(actor) && !b.repeat_id && /^u[1-9]\d{0,9}$/.test(b.subject),'Выберите покупателя заново',409);
-    // staffLock serializes this with assignment and other manager orders.
+    check(isStaff(actor) && !b.repeat_id && typeof b.subject==='string' && /^u[1-9]\d{0,9}$/.test(b.subject),'Выберите покупателя заново',409);
+    // При оформлении повторяем проверку под блокировкой назначения.
     const [buyer]=await clients(db,actor,'',b.subject,true);
     check(buyer?.firstOrder && buyer.phone===b.first_phone,
       'У покупателя изменились данные или появился ответственный. Выберите покупателя заново.',409);
+    return buyer;
+  }
+  return b.subject==='new' ? null : client(db,actor,b.subject);
+}
+
+// Архивная карточка и кабинет с тем же телефоном могут принадлежать разным людям.
+async function contactAccount(db,subject) {
+  return (await db.query('SELECT id,name FROM users WHERE desk_guest AND desk_contact_id=$1',[+subject.slice(1)])).rows[0];
+}
+async function pointsInfo(db,actor,b) {
+  const buyer=await selectedBuyer(db,actor,b);
+  const id=buyer?.subject.startsWith('u') ? +buyer.subject.slice(1)
+    : buyer && (await contactAccount(db,buyer.subject))?.id;
+  // У нового клиента к моменту оформления обязательно будет заполнено имя.
+  return loyaltyTerms(db,id,{id:null,name:buyer?.name || 'Покупатель',kennel:buyer?.kennel});
+}
+async function loyaltyTerms(db,id,profile) {
+  const {tier,stats}=await loyalty(db,id || profile);
+  const first=stats.orders===0;
+  return {balance:id ? await balance(db,id) : 0, maxPct:tier.max_redeem_pct,
+    earnPct:earningRate(tier,first),tier:tier.name,first};
+}
+async function resolveBuyer(db,actor,b,normPhone) {
+  const contact=await selectedBuyer(db,actor,b);
+  if (b.first_phone) {
     await db.query(`INSERT INTO analytics_actions(subject,manager,result,note,actor,owner_change)
       VALUES($1,$2,'owner','Назначен при оформлении первого заказа',$2,true)`,[b.subject,actor.id]);
-    return {...buyer,id:+b.subject.slice(1)};
   }
-  if (b.subject!=='new' && b.subject?.startsWith('u')) {
-    const buyer = await client(db,actor,b.subject);
-    return {...buyer,id:+b.subject.slice(1)};
-  }
-  const fresh = b.subject==='new';
+  if (contact?.subject.startsWith('u')) return {...contact,id:+contact.subject.slice(1)};
+  const fresh = !contact;
   if (fresh) check(b.consent==='yes','Подтвердите согласие клиента');
-  const contact = fresh ? null : await client(db,actor,b.subject);
   const name = contact?.name || text(b.name,120), phone = normPhone(contact?.phone || b.phone);
   check(name && phone && /^\+7\d{10}$/.test(phone),'Укажите имя и телефон покупателя с кодом +7');
   const cid = contact ? +contact.subject.slice(1) : null;
   if (cid) {
     const {rowCount} = await db.query(`SELECT FROM archive_contacts c WHERE c.id=$1 AND c.phone=$2 AND ${contactOK} FOR SHARE`,[cid,phone]);
     check(rowCount,'Данные контакта изменились. Выберите его заново.',409);
-    const {rows:[guest]} = await db.query('SELECT id,name FROM users WHERE desk_guest AND desk_contact_id=$1',[cid]);
+    const guest=await contactAccount(db,contact.subject);
     if (guest) return {id:guest.id,name:guest.name,phone};
   }
   // Login numbers include '+'. A guest is deliberately separate, even after later self-registration.
@@ -551,8 +573,19 @@ async function create(db,req,normPhone) {
   check(b.revision === checkoutRevision(cfg, 'desk'), 'Условия оформления изменились. Обновите форму и проверьте адрес, дату и оплату.', 409);
   const previous = b.repeat_id ? await origin(db,actor,b.repeat_id,b.subject) : null;
   const buyer = await resolveBuyer(db,actor,b,normPhone);
+  check(b.points==null || /^\d{1,10}$/.test(b.points),'Укажите целое количество баллов от нуля.');
+  const points=Number(b.points||0);
+  // Сайт и менеджеры расходуют один баланс. Проверяем его под той же блокировкой, что и на витрине.
+  if (points) await db.query('SELECT pg_advisory_xact_lock($1)',[buyer.id]);
   const items = await cart(db,b.lines), total=totalFor(items);
   check(total>0 && total<1e12,'Проверьте сумму товаров. В заказе нужен хотя бы один платный товар.');
+  if (points) {
+    const info=await loyaltyTerms(db,buyer.id);
+    const {limit,allowed,alternative}=deskRedemption(items,info,points);
+    check(points<=limit,'Доступно для списания до '+limit+' баллов. Проверьте сумму.',409);
+    check(allowed,'Скидка не делится на упаковки до копейки. '+
+      (alternative?'Можно списать '+alternative+' баллов.':'Измените количество баллов.'),409);
+  }
   const {details,errors,comment} = CO.parseCheckout({...b,addr:'new',address:'',name:buyer.name,phone:buyer.phone},cfg,buyer,[],{staffOrder:true,staffDates:true});
   if (!['call','telegram','whatsapp'].includes(b.contact)) delete details.contact;
   check(!errors.length,errors.join('. '));
@@ -565,13 +598,19 @@ async function create(db,req,normPhone) {
   const routingError=await require('./onec/orderRouting').apply(details,b);
   check(!routingError,routingError,409);
   await require('./deskSeries').apply(db,items,b.lines,details);
-  const {rows:[o]} = await db.query(`INSERT INTO orders (user_id,items,address,comment,total,details,checkout_key,created_by)
-    VALUES($1,$2,$3,$4,$5,$6,$7,$8) RETURNING id`,[buyer.id,JSON.stringify(items),details.address,comment,total,details,b.key,actor.id]);
+  const {rows:[o]} = await db.query(`INSERT INTO orders (user_id,items,address,comment,total,details,checkout_key,created_by,points_used)
+    VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING id`,[buyer.id,JSON.stringify(items),details.address,comment,total,details,b.key,actor.id,points]);
+  if (points) {
+    const spent=await award(db,{userId:buyer.id,amount:-points,reason:'redeem',refType:'order',
+      refId:o.id,comment:'Заказ №'+o.id,createdBy:actor.id});
+    check(spent,'Не удалось списать баллы. Проверьте баланс клиента.',409);
+  }
   await require('./onec/intake').record(db,o);
   await audit.record(db,o,actor.id,{status:'new',
     changes:items.filter(i=>i.base_price!=null).map(i=>({
       label:'Цена за шт. · '+[i.name,i.sku].filter(Boolean).join(' · '),from:rub(i.base_price),to:rub(i.price)
-    })).concat(items.flatMap(i=>audit.seriesChanges(null,i))),
+    })).concat(items.flatMap(i=>audit.seriesChanges(null,i)),
+      points?[{label:'Списано баллов',from:'0',to:String(points)}]:[]),
     note:previous?'На основе заказа '+previous.label:b.subject==='new'?'Менеджер отметил согласие клиента на обработку данных.':null});
   return o.id;
 }
@@ -697,4 +736,4 @@ async function update(db,req) {
   return result.queued || (noteOnly?'Данные сохранены':'Статус заказа обновлён');
 }
 
-module.exports={DeskError,text,clients,client,products,list,order,editLocks,seriesAlerts,orderAvailability,history,create,update,transitions,archive,archiveIndex,archiveDetail,customerHistory,repeatOrder,deliveryRuns,lockedOrder,cart};
+module.exports={DeskError,text,clients,client,pointsInfo,products,list,order,editLocks,seriesAlerts,orderAvailability,history,create,update,transitions,archive,archiveIndex,archiveDetail,customerHistory,repeatOrder,deliveryRuns,lockedOrder,cart};

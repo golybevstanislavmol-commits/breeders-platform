@@ -226,6 +226,16 @@ html:has(#df-picker[open],#df-filters[open],#df-lots[open]) { overflow:hidden }
 #df-address-result { display:block; margin-top:6px }
 @media(max-width:360px){.df-address-paste { grid-template-columns:minmax(0,1fr) }}
 .df-addr label:nth-child(-n+2) { grid-column:span 2 }
+#df-points { display:grid; gap:8px; background:#f5fafd; padding:14px; border-radius:14px; font-variant-numeric:tabular-nums }
+#df-points .df-row { flex-wrap:wrap; gap:6px 10px }
+#df-points-clear { padding:4px 0; color:#176595; background:none; font-size:13px }
+#df-points-controls { display:grid; gap:5px }
+#df-points-controls .df-row:first-child { min-height:27px }
+#df-points .df-row input { min-width:0; flex:1 1 90px }
+#df-points .df-link { justify-self:start; padding-inline:12px; max-width:100%; min-height:44px; font-size:13px }
+#df-points-input[aria-invalid=true] { border-color:#ab441c; background:#fff7f3 }
+#df-points-used,.df #df-points-earn { color:#11684c; font-weight:650 }
+#df-points-earn { margin-top:8px }
 .df-total { position:sticky; top:86px }
 #df-buyer { color:var(--muted); font-weight:600 }
 .df-total .df-row { margin-top:8px; font-variant-numeric:tabular-nums }

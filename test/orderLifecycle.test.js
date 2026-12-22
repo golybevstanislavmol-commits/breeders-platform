@@ -15,7 +15,9 @@ test('Начисление и списание используют копейк
     earn: { pct: 1.14, tier: 'Старт' }, tier: { name: 'Старт', max_redeem_pct: 50 },
   };
   assert.match(String(cartPage(form)), /id="earnPts">57</);
-  assert.match(String(checkoutPage(form)), /\+57 баллов/);
+  const checkout = v => String(checkoutPage({ ...form, v }));
+  assert.match(checkout({ use_points: '1', points: '500' }), /<b id="coEarnPts">\+51 балл<\/b>/);
+  assert.match(checkout({ points: '500' }), /<b id="coEarnPts">\+57 баллов<\/b>/);
 });
 
 test('Управление заказами и начисления на изолированной базе PostgreSQL', async t => {
@@ -103,6 +105,30 @@ test('Управление заказами и начисления на изо�
     assert.equal((await update(a, 'delivered', 'new')).status, 409);
     const points = await db.query("SELECT amount FROM points WHERE user_id=$1 AND reason='order' ORDER BY amount", [buyer]);
     assert.deepEqual(points.rows, [{ amount: 57 }, { amount: 250 }]);
+  });
+
+  await t.test('Проценты покупателю и пригласившему начисляются один раз за товары за вычетом баллов', async () => {
+    const referrer = await user('+79000000020'), userId = await user('+79000000021');
+    await db.query('UPDATE users SET referred_by=$1 WHERE id=$2', [referrer, userId]);
+    const details = { method: 'courier', delivery_price: 700 };
+    const partial = await order('shipped', { userId, price: 10000, used: 2000, details });
+    assert.equal((await update(partial, 'shipped', 'delivered')).status, 303);
+    assert.equal((await update(partial, 'shipped', 'delivered')).status, 409);
+    const bonuses = async () => (await db.query(`SELECT user_id, reason, amount, ref_type, ref_id
+      FROM points WHERE user_id IN ($1,$2) AND reason IN ('order','referral_order','referral')
+      ORDER BY reason`, [userId, referrer])).rows;
+    const expected = [
+      { user_id: userId, reason: 'order', amount: 400, ref_type: 'order', ref_id: partial },
+      { user_id: referrer, reason: 'referral', amount: 500, ref_type: 'user', ref_id: userId },
+      { user_id: referrer, reason: 'referral_order', amount: 80, ref_type: 'order', ref_id: partial },
+    ];
+    assert.deepEqual(await bonuses(), expected);
+
+    // Товары полностью оплачены баллами. За доставку 700 ₽ начислений тоже нет.
+    const full = await order('shipped', { userId, price: 5000, used: 5000, details });
+    assert.equal((await update(full, 'shipped', 'delivered')).status, 303);
+    assert.equal((await read(full)).status, 'delivered');
+    assert.deepEqual(await bonuses(), expected);
   });
 
   await t.test('Оборот 29 999,50 ₽ не достигает порога Серебра', async () => {

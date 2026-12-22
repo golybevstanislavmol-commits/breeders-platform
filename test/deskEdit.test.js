@@ -662,6 +662,18 @@ test('Правка существующего заказа в рабочем м�
     assert.equal((await db.query("SELECT FROM points WHERE reason='refund'")).rowCount,0);
   });
 
+  await t.test('При правке нельзя изменить списание или оставить неделимую цену упаковки', async () => {
+    const id = await seed('cash',100);
+    const before = await read(id);
+    const form = await head.form(id);
+    denied(await head.edit(id,{ ...form,points:'0' }));
+    denied(await head.edit(id,{ ...form,lines:JSON.stringify([{ ...original,qty:3 }]) }));
+    assert.deepEqual(await read(id),before);
+    const saved = await head.save(id,{ ...form,lines:JSON.stringify([{ ...original,qty:2 }]) });
+    assert.equal(saved.points_used,100);
+    assert.equal(saved.total,702.3);
+  });
+
   await t.test('Главный менеджер меняет цену, менеджер сохраняет подарок и прежнюю цену при правке количества',async()=>{
     const id=await seed(), b=await head.form(id);
     denied(await head.edit(id,{...b,lines:JSON.stringify([{...original,customPrice:'0'}])}));

@@ -56,12 +56,14 @@ test('Подбор учитывает срок, фасовку и общий о�
   ]})};
   const search=patch=>desk.search(db,{...args,...patch},name=>name==='СПБ'?other:warehouse);
   const {items}=await search();
-  assert.deepEqual(items[0].series,[{label:'Серия A<1> до 04.05.90',packs:2},{label:'Серия [М] до 15.06.91',packs:3}]);
+  const visible=item=>item.series.map(({label,packs})=>({label,packs}));
+  assert.equal(items[0].limit,5);
+  assert.deepEqual(visible(items[0]),[{label:'Серия A<1> до 04.05.90',packs:2},{label:'Серия [М] до 15.06.91',packs:5}]);
   assert.deepEqual(items[1],{id:2,sku:'A2',series:[]});
   assert.equal(items[2].unknown,true);
   assert.ok(!JSON.stringify(items).includes(a));
   const next=await search({date:'2090-05-04'});
-  assert.deepEqual(next.items[0].series,[{label:'Серия [М] до 15.06.91',packs:5}]);
+  assert.deepEqual(visible(next.items[0]),[{label:'Серия [М] до 15.06.91',packs:5}]);
   assert.ok((await search({date:'2091-06-15'})).items[0].noneAvailable);
   assert.deepEqual((await search({store:'СПБ'})).items[0].series,[]);
 });
@@ -95,4 +97,69 @@ test('Карточка показывает только назначенные 
   assert.equal(await render({byLine:empty.byLine}),page);
   assert.doesNotMatch(await render(snapshot(lines.map(t=>({...t,Отменено:true})))),/ds-series/);
   assert.match(await render(states,[]),/Отгрузить · 3 уп.*временно недоступны/s);
+});
+
+test('Ручной выбор сохраняет серии из снимка, различает замену при неизменной цене и сброс',async()=>{
+  const audit=require('../src/orderAudit');
+  const c=id();
+  const lots=[{...metadata[0],free:4},{...metadata[1],free:8},
+    {id:c,label:'С',expiry:'2092-02-02',free:4}];
+  const db={query:async()=>({rows:[{...p,tracked:true,lots,available:16}]})};
+  const item={product_id:p.id,sku:p.sku,qty:4,price:100,name:'Корм'};
+  const details={orderWarehouse:args.store,date:args.date};
+  const [first,second,third]=(await desk.search(db,args,()=>warehouse)).items[0].series;
+  const rows=[{...third,packs:1},{...first,packs:1,label:'Подмена',id:c},{...second,packs:2}];
+  const save=(i,seriesChoice)=>desk.apply(db,[i],JSON.stringify([{seriesChoice}]),details,null,()=>warehouse);
+  await save(item,rows);
+  assert.deepEqual(item.seriesChoice.map(l=>[l.id,l.packs]),[[a,1],[b,2],[c,1]]);
+  assert.equal(item.seriesChoice[0].label,'Серия A<1> до 04.05.2090');
+  assert.ok(!JSON.stringify(desk.forEditor(item.seriesChoice)).includes(a));
+  await assert.rejects(save({...item},undefined),/заново/);
+  const after={...item};
+  await save(after,[{...second,packs:4}]);
+  const changes=audit.diff({items:[item],total:400},{items:[after],total:400});
+  assert.equal(changes.length,1);
+  assert.match(changes[0].from,/A<1>.*1 уп.*2 уп.*1 уп/);
+  assert.match(changes[0].to,/4 уп/);
+  await save(after,null);
+  assert.ok(!Object.hasOwn(after,'seriesChoice'));
+  assert.equal(audit.seriesChanges(item,after)[0].to,'Автоматически');
+});
+
+test('Заказ не примет чужую, просроченную, повторную серию или неподтверждённое количество',async()=>{
+  const details={orderWarehouse:args.store,date:args.date};
+  const lots=[{...metadata[0],free:4},{...metadata[1],free:8}];
+  const db={query:async()=>({rows:[{...p,tracked:true,lots}]})};
+  const [first,second]=(await desk.search(db,args,()=>warehouse)).items[0].series;
+  const apply=(choice,extra={},params={})=>desk.apply(
+    {query:async()=>({rows:[{...p,tracked:true,lots,...extra}]})},
+    [{product_id:1,sku:p.sku,name:'Корм',qty:3}],JSON.stringify([{seriesChoice:choice}]),
+    {...details,...params},null,()=>warehouse);
+  const valid=[{key:second.key,packs:3}];
+  for(const choice of [[],false,[{key:a,packs:3}],[{...first,packs:1.5},{...second,packs:1.5}],
+    [{...first,packs:2},{...first,packs:1}],[{...second,packs:1}],
+    [{key:'a'.repeat(32),packs:3}],[{...first,packs:3}]])
+    await assert.rejects(apply(choice),{status:409});
+  for(const patch of [{sku:'B'},{tracked:false},{stale:true},{lots:[]},{lots:[lots[0]]}])
+    await assert.rejects(apply(valid,patch),{status:409});
+  await assert.rejects(apply(valid,{}, {date:'2091-06-15'}),/недоступна/);
+  await assert.rejects(apply(valid,{}, {orderWarehouse:null}),/склад/);
+});
+
+test('Общий остаток двух фасовок учитывается в единицах хранения до округления',async()=>{
+  const details={orderWarehouse:args.store};
+  const lots=[{...metadata[0],free:7},{...metadata[1],free:7}];
+  const available=7;
+  const db={query:async()=>({rows:[{...p,tracked:true,lots,available},
+    {...p,id:4,sku:'B',onec_units:1,tracked:true,lots,available}]})};
+  const [one,two]=(await desk.search(db,args,()=>warehouse)).items;
+  assert.equal(one.group,two.group);
+  const save=(qty,lot)=>desk.apply(db,[{product_id:4,sku:'B',qty},{product_id:1,sku:p.sku,qty:3}],
+    JSON.stringify([{seriesChoice:[{key:one.series[0].key,packs:qty}]},
+      {seriesChoice:[{key:one.series[lot].key,packs:3}]}]),details,null,()=>warehouse);
+  await save(1,0);
+  await assert.rejects(save(2,1),/общий остаток/);
+  await assert.rejects(save(2,0),/общий остаток/);
+  lots[0].free=6;
+  await assert.rejects(save(1,0),/доступно 2/);
 });

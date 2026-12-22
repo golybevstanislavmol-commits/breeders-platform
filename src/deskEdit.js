@@ -42,13 +42,13 @@ async function prepare(db,user,id,href) {
     o.points_used ? loyalty(db,o.user_id) : null,
   ]);
   const byId=new Map(products.rows.map(p=>[p.id,p]));
-  const lines=o.items.map(({product_id:id,qty,name,sku,price})=>{
+  const lines=o.items.map(({product_id:id,qty,name,sku,price,seriesChoice})=>{
     const current=byId.get(id);
     const same=current && (current.sku||'')===(sku||'');
     // Старую позицию можно сохранить или убрать даже после снятия товара с продажи.
     const p=!Number.isInteger(id) ? null : same && current.active && current.price>0
       ? {...current,price} : {id,name,sku,price,unavailable:true};
-    return {p,qty,name,price};
+    return {p,qty,name,price,seriesChoice:require('./deskSeries').forEditor(seriesChoice)};
   });
   return {client:buyer,edit:{id:o.id,linked:!!o.exchange,href,version:version(o),lines,details:o.details,comment:o.comment,address:o.address,
     points:o.points_used,total:o.total,maxPct:benefits?.tier.max_redeem_pct??100}};
@@ -205,6 +205,7 @@ async function save(db,req) {
   const {details,comment}=parse(o,b,cfg,total,req.user.id);
   const routingError=await require('./onec/orderRouting').apply(details,b,o);
   check(!routingError,routingError,409);
+  await require('./deskSeries').apply(db,items,b.lines,details,o);
   const log=changes(o,items,total,details,comment);
   const delta=audit.diff(o,{...o,items,total,details,comment,address:details.address});
   if (o.exchange && (log.length || delta.length)) {

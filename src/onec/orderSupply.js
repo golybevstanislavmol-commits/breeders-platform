@@ -28,7 +28,7 @@ function matches(doc,balances,closed=false){
  });
 }
 
-function allocate(doc,balances,prior,names,check,dispatch=false){
+function allocate(doc,balances,prior,names,check,dispatch=false,choices=null){
  const available=dispatch?ship:warehouse;
  const pools=new Map(),before=new Map(),rows=[];
  let maxKey=0;
@@ -45,9 +45,19 @@ function allocate(doc,balances,prior,names,check,dispatch=false){
   const pool=pools.get(key)||{capacity,left:capacity};
   check(pool.capacity===capacity,'При сверке изменился остаток. Повторите проверку.');
   pools.set(key,pool);
-  rows.push({t,pool,units,qty:0,name:names?.[i]});
+  const name=names?.[i];
+  let qty=0;
+  // Сначала откладываем все выбранные вручную упаковки. Ни одна из них
+  // не должна уйти в потребность из-за другой фасовки того же товара.
+  if(choices&&Object.hasOwn(choices,lineKey(t))){
+   qty=t.КоличествоУпаковок;
+   check(pool.left>=t.Количество,(name||'Строка '+(i+1))+' · для выбранных серий на складе доступно '+
+    Math.floor(pool.left/units)+' из '+qty+' уп. Измените количество или выберите автоподбор.',{manualSeries:true});
+   pool.left-=t.Количество;
+  }
+  rows.push({t,pool,units,qty,name});
  }
- // Прежде всего сохраняем уже зарезервированные упаковки.
+ // Из оставшихся прежде всего сохраняем уже зарезервированные упаковки.
  for(const keep of [true,false])for(const r of rows){
   const limit=keep?Math.min(before.get(lineKey(r.t))||0,r.t.Количество):r.t.Количество;
   const count=Math.max(0,Math.floor(Math.min(limit-r.qty*r.units,r.pool.left)/r.units));

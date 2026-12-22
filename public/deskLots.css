@@ -1,0 +1,44 @@
+.df-lot-block {
+  grid-column:1/-1; border-radius:14px; background:#f5fafd; padding:8px 12px 10px;
+  font-size:13px; color:#195783; line-height:1.6; font-variant-numeric:tabular-nums;
+}
+.df-lot-block .df-row { flex-wrap:wrap; gap:4px; margin-bottom:4px }
+.df .df-lot-block .df-link { font-size:13px; padding:7px 12px; min-height:38px }
+.df .df-lot-block > .df-link { margin:4px 6px 0 0 }
+.df-lot-block .df-warning { margin:6px 0 }
+#df-lots .df-filter-panel { line-height:1.45 }
+#df-lot-product { display:block; margin:16px 0 12px }
+#df-lots button { cursor:pointer }
+#df-lots button:disabled { cursor:default }
+#df-lots button:focus-visible { outline:3px solid var(--blue); outline-offset:2px }
+.df-lot-modes {
+  display:grid; grid-template-columns:1.25fr 1fr; background:#eff5f8;
+  padding:4px; border-radius:14px;
+}
+.df-lot-modes button,.df-lot-all {
+  font:700 14px/1.3 var(--text); border:0; border-radius:11px; min-height:42px;
+  background:transparent; color:var(--muted);
+}
+.df-lot-modes button[aria-pressed=true] { color:#176595; background:white; box-shadow:0 2px 8px #193e561a }
+#df-lot-hint { font-size:13px; color:var(--muted); margin:12px 0 }
+.df-lot-row {
+  display:grid; grid-template-columns:minmax(0,1fr) 74px 58px; gap:10px; align-items:center;
+  padding:12px 0; border-top:1px solid var(--line); font-variant-numeric:tabular-nums;
+}
+.df-lot-row small { display:block; color:var(--muted); margin-top:4px; font-size:13px }
+.df-lot-row strong { text-align:center; color:#195783 }
+.df-lot-row input {
+  width:100%; font-size:16px; text-align:center; padding:6px 3px; min-height:44px;
+  border-radius:11px; appearance:textfield; margin:0;
+}
+.df-lot-row input::-webkit-inner-spin-button,.df-lot-row input::-webkit-outer-spin-button { appearance:none }
+.df-lot-row input[aria-invalid=true] { border-color:#c2410c; background:#fff6f1 }
+.df-lot-all { background:var(--soft); color:#176595 }
+#df-lots footer { flex-wrap:wrap }
+#df-lot-count { flex-basis:100%; font-weight:650; font-variant-numeric:tabular-nums }
+#df-lot-count.df-lot-error { color:#983914 }
+@media(max-width:385px) {
+  .df-lot-row { grid-template-columns:minmax(0,1fr) 62px 48px; gap:7px }
+  .df-lot-row b { font-size:13px }
+  .df-lot-modes button { font-size:13px }
+}

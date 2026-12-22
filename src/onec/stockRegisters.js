@@ -29,10 +29,11 @@ async function load([name,field,...metrics],ids,warehouses,query){
   const composite=field==='Склад';
   const dimensions=['Характеристика_Key','Назначение_Key'];
   if(!composite)dimensions.push('Серия_Key');
-  const fields=[item,field,...dimensions,...metrics];
+  const required=[item,field,...dimensions,...metrics];
+  const fields=name==='ТоварыКОтгрузке'?[...required,'ДокументОтгрузки']:required;
 
   function normalize(row){
-    check(row && fields.every(f=>Object.hasOwn(row,f)&&row[f]!==undefined));
+    check(row && required.every(f=>Object.hasOwn(row,f)&&row[f]!==undefined));
     const r={...row,[item]:ref(row[item]),[store]:composite?warehouseRef(row[field]):ref(row[field])};
     check(r[item]&&r[store]);
     for(const k of dimensions){

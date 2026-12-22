@@ -96,6 +96,52 @@ test('Правка существующего заказа в рабочем м�
   const owner = await login(manager.staff_login), other = await login(colleague.phone);
   const head = await login(lead.phone), admin = await login(adminPhone,'/admin/desk');
 
+  await t.test('Менеджер создаёт заказ и меняет только серию. В истории обе операции, внутренняя ссылка остаётся на сервере',async t=>{
+    const D=require('../src/deskData'),edit=require('../src/deskEdit'),series=require('../src/deskSeries');
+    const {checkoutConfig,checkoutRevision}=require('../src/services/checkoutConfig');
+    const wh=randomUUID(),ref=randomUUID(),a=randomUUID(),b=randomUUID();
+    const previous=process.env.ONEC_PICKUP_WAREHOUSES;
+    process.env.ONEC_PICKUP_WAREHOUSES=JSON.stringify({Варшавка:wh});
+    t.mock.method(require('../src/onec/intake'),'record',async()=>{});
+    await db.query('BEGIN');
+    try {
+      await db.query(`UPDATE products SET onec_ref=$2,onec_pack=$3,onec_units=1,store_stock='{"Варшавка":5}'
+         WHERE id=$1`,[original.id,ref,randomUUID()]);
+      await db.query(`INSERT INTO onec_series(id,label,expiry) VALUES
+        ($1,'[М] до 11.02.91 Первый','2091-02-11'),($2,'[М] до 11.02.91 Второй','2091-02-11')`,[a,b]);
+      await db.query(`INSERT INTO onec_series_stock(item,variant,warehouse,tracked,lots,checked_at)
+        VALUES($1,$2,$3,true,$4,now())`,[ref,require('../src/onec/identity').zero,wh,{[a]:2,[b]:3}]);
+      const {items:[p]}=await series.search(db,{ids:String(original.id),store:'Варшавка'});
+      const first=p.series.find(s=>s.label.includes('Первый')),second=p.series.find(s=>s.label.includes('Второй'));
+      const lines=lot=>JSON.stringify([{...original,seriesChoice:[{key:lot.key,packs:1}]}]);
+      const user=await one('SELECT id,role,is_admin,staff_epoch,access_epoch FROM users WHERE id=$1',[manager.id]);
+      const body={key:randomUUID(),subject,method:'courier',...addr,orderWarehouse:'Варшавка',payment:'cash',
+        expected_delivery:'250',revision:checkoutRevision(await checkoutConfig(db),'desk'),lines:lines(first)};
+      const req={user,body,session:{accessEpoch:user.access_epoch,staffEpoch:user.staff_epoch}};
+      const id=await D.create(db,req,require('../src/input').normPhone);
+      assert.equal((await read(id)).items[0].seriesChoice[0].id,a);
+      const editor=(await edit.prepare(db,user,id,owner.url(id))).edit;
+      assert.equal(editor.lines[0].seriesChoice[0].key,first.key);
+      assert.ok(!JSON.stringify(editor).includes(a));
+      req.params={id:String(id)};
+      Object.assign(body,{op:'acquire',version:editor.version});
+      body.lease=(await edit.lock(db,req)).lease;
+      body.lines=lines(second);
+      assert.equal(await edit.save(db,req),true);
+      const saved=await read(id);
+      assert.equal(saved.total,original.price);
+      assert.equal(saved.items[0].seriesChoice[0].id,b);
+      const history=await D.history(db,id);
+      assert.equal(history.length,2);
+      assert.match(history[1].changes[0].to,/Первый/);
+      assert.match(history[0].changes[0].to,/Второй/);
+    } finally {
+      await db.query('ROLLBACK');
+      if(previous===undefined)delete process.env.ONEC_PICKUP_WAREHOUSES;
+      else process.env.ONEC_PICKUP_WAREHOUSES=previous;
+    }
+  });
+
   await t.test('Изменение состава, количества, адреса, получателя и оплаты сохраняет номер и исходную цену', async () => {
     const id = await seed();
     const before = await read(id);
@@ -195,7 +241,9 @@ test('Правка существующего заказа в рабочем м�
     assert.equal((await owner.lock(id,'draft',snapshot(b,3,'Последний'))).status,200);
     denied(await owner.lock(id,'draft',snapshot(b,2,'Опоздал')));
     assert.equal((await draftRow(id)).payload.fields.comment,'Последний');
-    const final=snapshot(b,4,'При закрытии',[{...original,qty:2,customPrice:'0'},{...added,customPrice:'120,35'}]);
+    const seriesChoice=[{key:'a'.repeat(32),packs:1},{key:'b'.repeat(32),packs:1}];
+    denied(await owner.lock(id,'draft',snapshot(b,4,'Ошибка',[{...original,seriesChoice:[{key:'bad',packs:1}]}])));
+    const final=snapshot(b,4,'При закрытии',[{...original,qty:2,customPrice:'0',seriesChoice},{...added,customPrice:'120,35'}]);
     assert.equal((await owner.lock(id,'release',final)).status,200);
     assert.match((await owner.request(owner.url(id))).text,/Мой черновик/);
     assert.doesNotMatch((await head.request(head.url(id))).text,/Мой черновик|При закрытии/);
@@ -209,6 +257,7 @@ test('Правка существующего заказа в рабочем м�
     assert.equal(fresh.draft.stale,false);
     assert.equal(fresh.draft.fields.comment,'При закрытии');
     assert.equal(fresh.draft.lines[0].qty,2);
+    assert.deepEqual(fresh.draft.lines[0].seriesChoice,seriesChoice);
     assert.equal(fresh.draft.lines[0].p.price,original.price);
     assert.equal(fresh.draft.lines[0].customPrice,'0');
     assert.equal(fresh.draft.lines[1].customPrice,'120,35');

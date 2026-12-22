@@ -7,6 +7,7 @@
   const el = id => form.querySelector('#df-' + id);
   const pickerDialog = el('picker');
   const filterDialog = document.getElementById('df-filters');
+  const lotsDialog = document.getElementById('df-lots');
   const submit = form.querySelector('.df-submit');
   const submitText = submit.textContent;
   const stores = JSON.parse(form.dataset.stores);
@@ -25,6 +26,7 @@
   division.addEventListener('change',()=>{manualDivision=!!division.value;totals()});
   let retryBody = null;
   const cart = new Map();
+  const lineSeries = choice => choice?.map(({key, packs}) => ({key, packs})) ?? null;
   const repeat = field('repeat_id');
   const edit = field('version');
   let lock;
@@ -67,12 +69,13 @@
   // На телефоне клавиатура может перекрыть нижнюю часть окна даже при 100dvh.
   function sizePicker() {
     const viewport = window.visualViewport;
-    if (!viewport || !pickerDialog.open) return;
+    if (!viewport || (!pickerDialog.open && !lotsDialog.open)) return;
     const height = viewport.scale === 1 && viewport.height < innerHeight ? viewport.height + 'px' : '';
-    for (const dialog of [pickerDialog, filterDialog]) dialog.style.setProperty('--picker-height', height);
+    for (const dialog of [pickerDialog, filterDialog, lotsDialog]) dialog.style.setProperty('--picker-height', height);
   }
   window.visualViewport?.addEventListener('resize', sizePicker);
   function closePicker() {
+    lotsDialog.close();
     filterDialog.close();
     pickerDialog.close();
   }
@@ -115,7 +118,7 @@
     let lease, expires, timer, pending = false, saving = false, leaving = false, closed = false;
     const idle = notice.querySelector('.df-idle');
     const countdown = idle.querySelector('[role=timer]');
-    const draft = window.deskDraft({form, el, field, cart, calculator, addressFields, renderCart, show, request, path, end});
+    const draft = window.deskDraft({form, el, field, cart, lineSeries, calculator, addressFields, renderCart, show, request, path, end});
     let firstOpen = true, attempts = 0;
     // Ушедшая страница оставляет в этой вкладке только одноразовый ключ
     // завершения. До pagehide даже дубликат вкладки не может его получить.
@@ -397,6 +400,13 @@
     };
   }
   const searchError = e => e instanceof TypeError ? 'Проверьте соединение и повторите поиск.' : e.message;
+  const seriesDate = () => field('method').value === 'courier' ? field('date')?.value || '' : '';
+  function stockSeries(ids, store, date, signal) {
+    const params = new URLSearchParams({ids, store, date});
+    if (edit) params.set('order', edit.dataset.order);
+    return request('/product-series?' + params, {signal});
+  }
+  const lots = window.deskLots({cart, dialog: lotsDialog, form, node, button, stockSeries, totals, sizePicker, stores});
   // Сначала отдаём обычный поиск. Чтение партий не задерживает добавление товара.
   let seriesRequest, seriesKey, seriesTimer, seriesFailed, seriesStale;
   function resetSeries(){
@@ -409,7 +419,7 @@
   }
   function refreshSeries(){
     const results=el('products'), store=orderWarehouse.value;
-    const date=field('method').value==='courier'?field('date')?.value||'':'';
+    const date=seriesDate();
     const key=store+'/'+date;
     if(seriesKey!==key){
       resetSeries();
@@ -437,7 +447,7 @@
         for(const box of batch)box.dataset.loaded='1';
         const ids=batch.map(box=>box.dataset.id).join(',');
         try{
-          const data=await request('/product-series?'+new URLSearchParams({ids,store,date}),{signal});
+          const data=await stockSeries(ids,store,date,signal);
           if(signal.aborted)return;
           if(data.unavailable){seriesFailed=true;continue}
           if(data.stale)seriesStale=true;
@@ -446,7 +456,7 @@
             if(!item)continue;
             if(item.unknown){seriesFailed=true;continue}
             if(item.noneAvailable)box.textContent=label+' · Нет доступных серий на выбранную дату';
-            else box.replaceChildren(...item.series.map(l=>node('div','',label+' · '+l.label)));
+            else box.replaceChildren(...item.series.map(l=>node('div','',label+' · '+l.label+' · '+l.packs+' шт.')));
           }
         }catch{
           if(signal.aborted)return;
@@ -459,7 +469,7 @@
       refreshSeries();
     },250);
   }
-  field('date')?.addEventListener('input',refreshSeries);
+  field('date')?.addEventListener('input',totals);
 
   async function loadProducts(picker, signal, render) {
     const results = el('products');
@@ -918,7 +928,10 @@
       }
       qty.addEventListener('input', () => { update(); totals(); });
       controls.append(minus, qty, plus, amount, remove);
-      row.append(controls);
+      const series = node('div', 'df-lot-block');
+      series.id = 'df-lot-' + id;
+      series.hidden = true;
+      row.append(controls, series);
       list.append(row);
       update();
     }
@@ -968,17 +981,19 @@
     const maxPct = Math.max(0, Math.min(100, Number(edit?.dataset.maxPct || 100)));
     const limit = Math.floor(cents * Math.round(maxPct * 100) / 1000000);
     const pointsConflict = points > 0 && (goods < points || (goods < +edit.dataset.total && points > limit));
-    show('blocked', blocked || priceChanged || pointsConflict);
+    const lotError = lots.sync(orderWarehouse.value, seriesDate());
+    show('blocked', blocked || priceChanged || pointsConflict || lotError);
     el('blocked').textContent = priceChanged ? 'Согласуйте новую цену в разделе «Товары».'
       : priceError ? priceError
       : blocked ? 'В сумму вошли только доступные позиции. Уберите недоступные товары и проверьте количество.'
+      : lotError ? lotError
       : pointsConflict ? 'При такой сумме списано больше баллов, чем разрешено. Проверьте состав заказа или обратитесь к администратору.' : '';
     const keep = !pickup && keepDelivery(goods);
     const routed = dynamic && !pickup && !keep;
     const calc = calculator && calculator.sync(routed, blocked ? 0 : goods);
     const fee = keep ? (edit.dataset.fee === '' ? null : +edit.dataset.fee)
       : routed ? calc?.price ?? null : pickup || (free !== '' && goods >= +free) ? 0 : delivery === '' ? null : +delivery;
-    submit.disabled = form.inert || lock?.blocked || (!retryBody && (blocked || priceChanged || pointsConflict || (routed && !calc?.ready)));
+    submit.disabled = form.inert || lock?.blocked || (!retryBody && (blocked || priceChanged || pointsConflict || lotError || (routed && !calc?.ready)));
     lock?.changed();
     el('buyer').textContent = field('subject').value === 'new' ? field('name').value || 'Новый клиент'
       : (edit ? field('name') : field('buyer_name'))?.value || el('selected').querySelector('b')?.textContent || 'Покупатель не выбран';
@@ -1025,8 +1040,8 @@
     body.set('expected_delivery', fee == null ? '' : String(fee));
     if (keep) body.set('keep_delivery', '1');
     if (field('who')) body.set('who', field('who').checked ? 'other' : 'me');
-    body.set('lines', JSON.stringify([...cart.values()].map(({ p, qty, customPrice }) =>
-      ({ id: p.id, qty, price: +p.price, sku: p.sku, customPrice }))));
+    body.set('lines', JSON.stringify([...cart.values()].map(({ p, qty, customPrice, seriesChoice }) =>
+      ({ id: p.id, qty, price: +p.price, sku: p.sku, customPrice, seriesChoice: lineSeries(seriesChoice) }))));
     return body;
   }
   function reviewProduct({ id, price }) {
@@ -1043,7 +1058,7 @@
   }
   form.addEventListener('submit', async e => {
     e.preventDefault();
-    if (submit.disabled || pickerDialog.open) return;
+    if (submit.disabled || pickerDialog.open || lotsDialog.open) return;
     if (!field('subject').value) return error('Выберите покупателя или добавьте нового.', el('client'));
     if (!cart.size) {
       el('picker-open').click();
@@ -1074,6 +1089,7 @@
       show('verify', !!retryBody);
       submit.textContent = retryBody ? 'Повторить отправку' : submitText;
       if (err.productChange && cart.has(err.productChange.id)) return reviewProduct(err.productChange);
+      if (err.status === 409 && [...cart.values()].some(line => line.seriesChoice)) lots.invalidate();
       if (!retryBody && calculator && /доставк|рейс/i.test(err.message)) calculator.reload();
       totals();
       error(!retryBody ? err.message : edit ? 'Ответ не получен. Откройте заказ в новой вкладке и проверьте, сохранились ли изменения.'

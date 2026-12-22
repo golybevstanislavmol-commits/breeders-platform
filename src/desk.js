@@ -94,7 +94,8 @@ function register({app,pool,admin,wrap,flash,page,inTx,normPhone,checkoutConfig,
       res.json(await D.products(pool,req.query));
     },true));
     app.get(base+'/product-series',route(async(req,res)=>{
-      const result=await require('./deskSeries').search(pool,req.query);
+      const order=req.query.order==null?null:await D.order(pool,req.user,req.query.order);
+      const result=await require('./deskSeries').search(pool,req.query,undefined,order);
       if(!result)throw new D.DeskError('Проверьте товары, склад и дату.');
       res.json(result);
     },true));

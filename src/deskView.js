@@ -348,6 +348,7 @@ function detail(base,o,events,token,assign,snapshot,runs,data,row) {
         ${!o.lock_id && assign}
       </section>
       <section class="ds-box">
+        ${o.series_warning && html`<p class="ds-warn">${o.series_warning}</p>`}
         ${!o.exchange && o.onec_review && ['new','confirmed','shipped'].includes(o.status) && html`<div class="ds-tip">1С · Ручная проверка. ${o.onec_review}</div>`}
         ${!readOnly && !o.lock_id && intake.canRetry(o) && html`<form method="post" action="${url}">
           ${fields}<button class="ds-btn ds-soft" name="status" value="retry_onec">Повторить отправку в 1С</button>
@@ -371,6 +372,9 @@ function detail(base,o,events,token,assign,snapshot,runs,data,row) {
           ${o.items.map(i=>html`<div class="ds-item"><div class="ds-pair"><div>${products.title(i,snapshot?.get(i.product_id))}
             <small>${i.sku?'Арт. '+i.sku+' · ':''}${i.qty} × ${rub(i.price)}${i.price===0?' · Подарок':i.base_price!=null?' · Своя цена':''}</small></div>
             <b>${rub(Math.round(i.price*100)*i.qty/100)}</b></div>
+            ${i.seriesChoice && html`<small>Серии выбраны вручную</small>
+              ${!snapshot?.get(i.product_id)?.statuses?.some(r=>r.series?.length) &&
+                i.seriesChoice.map(l=>html`<small class="ds-series">${l.label} · ${l.packs} уп.</small>`)}`}
             ${lineView.forItem(o,i,snapshot?.get(i.product_id))}
             ${availabilityLine(i,snapshot)}</div>`)}
           <small>Остатки справочные. Количество и срок получения согласуйте с клиентом.</small>

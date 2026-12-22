@@ -100,7 +100,8 @@
     }
     const data = await response.json();
     if (data.error || !response.ok) throw Object.assign(Error(data.error || 'Запрос не выполнен.'), {
-      status: response.status, productChange: data.productChange, lockLost: data.lockLost, canResume: data.canResume,
+      status: response.status, productChange: data.productChange, seriesNotice: data.seriesNotice,
+      lockLost: data.lockLost, canResume: data.canResume,
     });
     return data;
   }
@@ -389,6 +390,7 @@
         hideIdle();
         clearTimeout(timer);
         body.set('lease', lease);
+        if (!body.has('draft') && [...cart.values()].some(line => line.seriesChoice)) draft.attachForSave(body);
         return true;
       },
       resume() {
@@ -1089,6 +1091,13 @@
       show('verify', !!retryBody);
       submit.textContent = retryBody ? 'Повторить отправку' : submitText;
       if (err.productChange && cart.has(err.productChange.id)) return reviewProduct(err.productChange);
+      if (err.status === 409 && err.seriesNotice) {
+        resetSeries();
+        lots.reject(err.seriesNotice);
+        totals();
+        el('series-notice').focus();
+        return;
+      }
       if (err.status === 409 && [...cart.values()].some(line => line.seriesChoice)) lots.invalidate();
       if (!retryBody && calculator && /доставк|рейс/i.test(err.message)) calculator.reload();
       totals();

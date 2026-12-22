@@ -157,6 +157,8 @@ function lotPicker() {
           <button type="button" id="df-lot-manual">Вручную</button>
         </div>
         <p id="df-lot-hint"></p>
+        <p id="df-lot-limit" hidden></p>
+        <p id="df-lot-shortage" role="status" hidden></p>
         <div id="df-lot-rows"></div>
       </div>
       <footer>
@@ -180,7 +182,7 @@ function form({ base, token, key, cfg, client, routing, repeat = null, edit = nu
   const today = require('./delivery/runs').moscowDay();
   const initialDate = courier && previous.date >= today ? previous.date : '';
   return html`<link rel="stylesheet" href="/deskForm.css?v=19">
-  <link rel="stylesheet" href="/deskLots.css?v=1">
+  <link rel="stylesheet" href="/deskLots.css?v=2">
   ${cfg.courier ? deliveryAssets(dynamic) : ''}
   ${edit && html`<div class="df-lock" id="df-lock">
     <span role="status">Проверяем, свободен ли заказ…</span>
@@ -242,6 +244,11 @@ function form({ base, token, key, cfg, client, routing, repeat = null, edit = nu
       ${orderFields(previous,edit?.linked,routing)}
       <section class="df-box">
         <h2><span>3</span>Товары</h2>
+        <div id="df-series-notice" tabindex="-1" role="status" hidden data-notice="${JSON.stringify(edit?.seriesNotice || null)}">
+          <b></b><div></div><small></small>
+          <button id="df-lot-replace" class="df-link" type="button" aria-controls="df-lots" aria-haspopup="dialog">Подобрать замену</button>
+          <button id="df-lot-refresh" class="df-link" type="button" hidden>Обновить остатки</button>
+        </div>
         ${edit && html`<small>Для товаров из заказа сохраняется их цена. Новые позиции добавляются по цене каталога.</small>`}
         <small>Остатки справочные. Согласуйте с клиентом количество и сроки.</small>
         ${productPicker()}
@@ -331,12 +338,12 @@ function form({ base, token, key, cfg, client, routing, repeat = null, edit = nu
   </form>
   ${productFilters()}
   ${lotPicker()}
-  ${edit && html`<script src="/deskDraft.js?v=4" defer></script>`}
+  ${edit && html`<script src="/deskDraft.js?v=5" defer></script>`}
   <script src="/deskAddress.js?v=2" defer></script>
   <script src="/deskPrice.js?v=1" defer></script>
   <script src="/deskFilters.js?v=2" defer></script>
-  <script src="/deskLots.js?v=1" defer></script>
-  <script src="/deskForm.js?v=29" defer></script>`;
+  <script src="/deskLots.js?v=2" defer></script>
+  <script src="/deskForm.js?v=30" defer></script>`;
 }
 
 module.exports = { form, clientForForm };

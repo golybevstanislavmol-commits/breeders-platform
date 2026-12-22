@@ -168,6 +168,18 @@ const fields = `o.*,${locks.fields},u.name,CASE WHEN u.desk_guest THEN '+'||u.ph
   u.desk_guest,u.kennel,owner.name AS owner,l.manager AS owner_id,l.result='stop' AS stopped,${subjectSQL} subject,
   ${assignable} AS assignable,${syncFields},ut.job->>'number' AS remote_number`;
 const activeOrder = "o.status IN ('new','confirmed','shipped')";
+const needsSeries = `o.series_alert IS NOT NULL AND o.status IN ('new','confirmed')
+  AND (ut.state IS NULL OR ut.state='synced')`;
+const sentBy = "o.series_alert->>'actor'=$1::int::text";
+
+// Сотрудник, отправивший правку чужого заказа, также должен увидеть отказ.
+// Список ограничен областью доступа, не зависит от фильтра и страницы очереди.
+async function seriesAlerts(db,user) {
+  return (await db.query(`${latest} SELECT o.id,o.series_alert->>'sku' AS sku,
+    o.series_alert->>'at' AS at ${orderSource(user)}
+    AND ${needsSeries} AND ($1::int IS NULL OR ${mine} OR ${sentBy})
+    ORDER BY o.series_alert->>'at' DESC,o.id DESC LIMIT 5`,[scope(user)])).rows;
+}
 const myDraft = param => `EXISTS(SELECT FROM order_edit_drafts d WHERE d.order_id=o.id AND d.editor_id=${param}) AS my_draft`;
 const linkedArchive = `(SELECT a.id FROM archive_orders a WHERE a.ref=CASE
   WHEN ut.job->>'ref' ~* '^[a-f0-9]{8}-([a-f0-9]{4}-){3}[a-f0-9]{12}$' THEN (ut.job->>'ref')::uuid END
@@ -181,7 +193,8 @@ const views = {
   delivery:['Согласовать доставку',`o.status IN ('new','confirmed') AND ut.state IS NULL
     AND o.cancel_request_id IS NULL AND o.details->>'method'='courier'
     AND (o.details->>'delivery_price' IS NULL OR (o.details->>'delivery' IS NOT NULL AND coalesce(o.details->>'date','')=''))`],
-  manual:['Проверить в 1С',`${activeOrder} AND ut.state IS NULL AND o.onec_review IS NOT NULL`],
+  series:['Заменить серию',needsSeries],
+  manual:['Проверить в 1С',`${activeOrder} AND ut.state IS NULL AND o.onec_review IS NOT NULL AND o.series_alert IS NULL`],
   error:['Ошибки 1С',"ut.state='error'"],
   review:['Запросы на отмену',`${activeOrder} AND o.cancel_request_id IS NOT NULL`],
 };
@@ -195,7 +208,7 @@ async function list(db,user,query) {
   const view = typeof query.view==='string' && Object.hasOwn(choices,query.view) ? query.view : 'open';
   const args = [scope(user),q,q.length>=4?phonePart(q):null,source,subject,owner];
   const where = `${orderSource(user)}
-    ${isStaff(user) && !team ? 'AND '+mine : ''}
+    ${isStaff(user) && !team ? 'AND ('+mine+' OR ('+needsSeries+' AND '+sentBy+'))' : ''}
     AND ($6='' OR ($6='free' AND l.manager IS NULL) OR l.manager::text=$6)
     AND ($2='' OR o.id::text=trim(leading '№ ' from $2) OR lower(ut.job->>'number')=lower(trim(leading '№ ' from $2)) OR (left($2,1)<>'№' AND
       (strpos(lower(u.name),lower($2))>0 OR strpos(lower(u.kennel),lower($2))>0 OR strpos(u.phone,$3)>0)))
@@ -218,7 +231,7 @@ async function order(db,user,id,lock=false) {
   const paymentCheck = `(SELECT jsonb_build_object('state',p.state,'checkedAt',p.checked_at,
       'revision',p.edit_revision,'amount',p.amount_kopecks)
     FROM order_payment_checks p WHERE p.order_id=o.id) AS payment_check`;
-  const {rows:[o]} = await db.query(`${latest} SELECT ${fields},${mine} AS in_my_queue,${lock?'':lineFields+','+paymentCheck+','}ut.error AS exchange_error,ut.job->'pendingSupply' AS pending_supply,ut.job->'invoice' AS remote_invoice,editing.editor_id,${myDraft('$3')},${linkedArchive} ${orderSource(user)}
+  const {rows:[o]} = await db.query(`${latest} SELECT ${fields},(${mine} OR (${needsSeries} AND ${sentBy})) AS in_my_queue,${lock?'':lineFields+','+paymentCheck+','}ut.error AS exchange_error,ut.job->'pendingSupply' AS pending_supply,ut.job->'invoice' AS remote_invoice,editing.editor_id,${myDraft('$3')},${linkedArchive} ${orderSource(user)}
     AND o.id=$2 ${lock?'FOR UPDATE OF o':''}`,[scope(user),id,user.id]);
   check(o,'Заказ не найден',404);
   if(!lock&&o.exchange==='error'){
@@ -227,11 +240,13 @@ async function order(db,user,id,lock=false) {
   }
   return o;
 }
-async function editLocks(db,user,ids) {
+async function editLocks(db,user,ids,alerts=false) {
   check(typeof ids==='string' && ids.length<=285,'Проверьте номера заказов.');
   const keys=ids.split(',');
   check(keys.length<=26 && keys.every(id=>/^[1-9]\d{0,9}$/.test(id) && +id<=2147483647),'Проверьте номера заказов.');
-  return (await db.query(`${latest} SELECT o.id,${locks.fields} ${orderSource(user)}
+  const notice=alerts?`,CASE WHEN ${needsSeries} THEN o.series_alert->>'at' END AS series_at,
+    CASE WHEN ${needsSeries} THEN o.series_alert->>'message' END AS series_message`:'';
+  return (await db.query(`${latest} SELECT o.id,${locks.fields}${notice} ${orderSource(user)}
     AND o.id=ANY($2::int[])`,[scope(user),keys])).rows;
 }
 // Сведения для разговора с клиентом. Старые заказы с заменённым артикулом не связываем с новой карточкой.
@@ -682,4 +697,4 @@ async function update(db,req) {
   return result.queued || (noteOnly?'Данные сохранены':'Статус заказа обновлён');
 }
 
-module.exports={DeskError,text,clients,client,products,list,order,editLocks,orderAvailability,history,create,update,transitions,archive,archiveIndex,archiveDetail,customerHistory,repeatOrder,deliveryRuns,lockedOrder,cart};
+module.exports={DeskError,text,clients,client,products,list,order,editLocks,seriesAlerts,orderAvailability,history,create,update,transitions,archive,archiveIndex,archiveDetail,customerHistory,repeatOrder,deliveryRuns,lockedOrder,cart};

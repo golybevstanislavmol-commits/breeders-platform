@@ -163,3 +163,42 @@ test('Общий остаток двух фасовок учитывается �
   lots[0].free=6;
   await assert.rejects(save(1,0),/доступно 2/);
 });
+
+test('Замена учитывает свежий отказ 1С, дату и склад, затем переходит на новый фоновый снимок',async()=>{
+  const at=new Date(),old=new Date(+at-60000),newer=new Date(+at+1000);
+  const alert={item:p.onec_ref,variant:zero,warehouse,store:args.store,units:2,productId:1,
+    sku:p.sku,at:at.toISOString(),date:args.date,available:12,qty:4,edit:true,
+    choice:[{id:a,packs:4,label:'Исходная серия'}],message:'Свободно 1 из 4 уп.',
+    lots:[{id:a,expiry:metadata[0].expiry,free:3},{id:b,expiry:metadata[1].expiry,free:10}]};
+  const order={status:'new',exchange:'synced',series_alert:alert,series_enabled:true,warehouse_state:'clear',
+    details:{orderWarehouse:args.store,date:args.date},remote_ref:id()};
+  const stock={...p,tracked:true,available:8,own:{[a]:2},lots:[{...metadata[0],free:8}],checked_at:old};
+  const db={query:async sql=>({rows:sql.includes('FROM products')?[{...stock}]:metadata})};
+  const get=async (store=args.store,date=args.date)=>(
+    await desk.search(db,{ids:'1',store,date},s=>s==='СПБ'?other:warehouse,order)).items[0];
+  const live=await get();
+  assert.deepEqual(live.series.map(l=>l.packs),[1,5]);
+  assert.equal(live.limit,6);
+  assert.equal((await get('СПБ')).series.length,1);
+  assert.equal((await get(args.store,'2090-06-01')).series.length,1);
+  const options=await desk.alternatives(db,order,()=>warehouse);
+  assert.deepEqual(options.series.map(l=>l.packs),[1,5]);
+  assert.ok(!JSON.stringify([live,options,desk.notice(alert)]).includes(a));
+  const items=[{product_id:1,sku:p.sku,qty:4,name:'Корм'}];
+  const save=choice=>desk.apply(db,items,JSON.stringify([{seriesChoice:choice}]),order.details,order,()=>warehouse);
+  await assert.rejects(save(desk.notice(alert).choice),e=>e.status===409&&
+    e.seriesNotice.productId===1&&e.seriesNotice.qty===4&&/доступно 1/.test(e.seriesNotice.message));
+  await save(live.series.map(({key},i)=>({key,packs:i?3:1})));
+  assert.deepEqual(items[0].seriesChoice.map(l=>[l.id,l.packs]),[[a,1],[b,3]]);
+  alert.lots=[];
+  assert.equal((await get()).noneAvailable,true);
+  alert.lots=null;
+  alert.available=4;
+  assert.equal((await get()).limit,2);
+  stock.checked_at=newer;
+  assert.deepEqual((await get()).series.map(l=>l.packs),[5]);
+  stock.stale=true;
+  assert.equal(await desk.alternatives(db,order,()=>warehouse),undefined);
+  order.warehouse_state='locked';
+  assert.equal((await get()).disabled,true);
+});

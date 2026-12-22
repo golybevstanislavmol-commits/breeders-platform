@@ -469,18 +469,27 @@ test('Расхождение суммы, ставки или GUID выбранн
 test('Очередь возвращает редактор при отказе до записи, но не после попытки PATCH',async()=>{
  const {tick}=require('../src/onec/queue');
  const {fingerprint}=require('../src/onec/exchange');
- for(const mode of ['create','edit','retry']){
+ for(const mode of ['create','limited','unsupported','edit','retry']){
   const {io,job,lots,sync,edit}=seriesState();
-  const o={id:15,user_id:7,status:'confirmed',items:[{qty:3}]};
-  if(mode!=='create'){
+  const create=['create','limited','unsupported'].includes(mode);
+  const p={qty:3,sku:'123456',name:'Товар',product_id:81};
+  const o={id:15,user_id:7,status:'confirmed',created_by:9,items:[{...p}],
+   details:{orderWarehouse:'Варшавка',phone:'не сохраняем',address:'не сохраняем'}};
+  if(!create){
    await sync();
    job.priorNames=job.names;
    edit(3);
+   job.editActor=22;
+   job.revision.details={...o.details,date:'2030-01-01'};
+   io.free=0;
   }
-  const choice=[{id:lots[0].id,packs:3}];
+  if(mode==='limited')io.free=3;
+  if(mode==='unsupported')delete job.seriesStatus;
+  lots.push({id:id(),expiry:'2030-01-01',have:20});
+  const choice=[{id:lots[1].id,packs:1,label:'А'},{id:lots[0].id,packs:2,label:'Б'}];
   choose(job,choice);
-  if(mode==='create')o.items[0].seriesChoice=choice;
-  else job.revision.items=[{qty:3,seriesChoice:choice}];
+  if(create)o.items[0].seriesChoice=choice;
+  else job.revision.items=[{...p,seriesChoice:choice}];
   if(mode==='retry'){
    io.patch=async()=>{throw Error('timeout')};
    await assert.rejects(sync(),/timeout/);
@@ -488,13 +497,14 @@ test('Очередь возвращает редактор при отказе �
   lots[0].other=5;
   job.hash=fingerprint(o);
   const prior=structuredClone(job.prior);
-  let row={job,state:'working',order_id:o.id};
+  let row={job,state:'working',order_id:o.id,actor:11};
   const db={release(){},async query(sql,args){
    if(sql.includes('pg_try_advisory_lock'))return {rows:[{ok:true}]};
    if(sql.includes('pg_advisory_unlock'))return {};
    if(sql.startsWith('SELECT * FROM orders'))return {rows:[structuredClone(o)]};
    if(sql.includes("SET state='working'")||sql.startsWith('SELECT * FROM ut_orders'))return {rows:[structuredClone(row)]};
-   if(sql.startsWith('UPDATE orders SET onec_review'))o.onec_review=args[1];
+   if(sql.startsWith('UPDATE orders SET onec_review'))Object.assign(o,{onec_review:args[1],series_alert:args[2]});
+   else if(sql.startsWith('UPDATE orders SET series_alert'))o.series_alert=args[1];
    else if(sql.startsWith('DELETE FROM ut_orders'))row=null;
    else if(sql.includes("SET state='synced'"))Object.assign(row,{state:'synced',job:args[1]});
    else if(sql.includes("SET state='error'"))Object.assign(row,{state:'error',error:args[1],job:args[2]});
@@ -502,20 +512,65 @@ test('Очередь возвращает редактор при отказе �
    return {};
   }};
   await tick({connect:async()=>db},fn=>fn(db),io);
-  if(mode==='create'){
+  if(create){
    assert.equal(row,null);
-   assert.match(o.onec_review,/доступно 1 из 3/);
+   assert.match(o.onec_review,mode==='unsupported'?/нет отгрузки/:mode==='limited'?/доступно 1 из 3/:/доступно 1 из 2/);
    assert.ok(!io.x);
   }else if(mode==='edit'){
    assert.equal(row.state,'synced');
-   assert.match(row.job.seriesWarning,/доступно 1 из 3/);
+   assert.match(row.job.seriesWarning,/доступно 1 из 2/);
    assert.deepEqual(row.job.doc,prior);
    assert.equal(row.job.action,'poll');
    assert.ok(!row.job.revision&&!row.job.seriesChoices);
   }else{
    assert.equal(row.state,'error');
    assert.ok(row.job.editAttempted);
-   assert.match(row.error,/доступно 1 из 3/);
+   assert.match(row.error,/доступно 1 из 2/);
+   assert.equal(o.series_alert,undefined);
+   continue;
   }
+  const at=o.series_alert.at;
+  assert.equal(new Date(at).toISOString(),at);
+  const expected={actor:create?11:22,at,message:create?o.onec_review:row.job.seriesWarning,edit:!create};
+  if(mode!=='unsupported')Object.assign(expected,{
+   productId:p.product_id,sku:p.sku,name:p.name,qty:3,choice,store:'Варшавка',date:create?'':'2030-01-01',
+   units:2,available:mode==='limited'?3:6,item:job.doc.Товары[0].Номенклатура_Key,
+   variant:require('../src/onec/identity').zero,warehouse:job.doc.Склад_Key,
+   lots:mode==='limited'?null:[
+    {id:lots[1].id,expiry:lots[1].expiry,free:2},
+    {id:lots[0].id,expiry:lots[0].expiry,free:3}
+   ]
+  });
+  assert.deepEqual(o.series_alert,expected);
+ }
+});
+
+test('Отказ по серии переживает сверку и снимается при успешном создании, правке или отмене',async()=>{
+ const {tick}=require('../src/onec/queue');
+ const {fingerprint}=require('../src/onec/exchange');
+ for(const action of ['create','edit','cancel','poll']){
+  const {io,job,sync,edit}=seriesState();
+  if(action!=='create')await sync();
+  if(action==='edit')edit(2);
+  const o={id:15,user_id:7,status:'confirmed',items:[],details:{payment:'cash'},series_alert:{message:'Проверить'}};
+  Object.assign(job,{action,hash:fingerprint(o),seriesWarning:o.series_alert.message});
+  const row={job,state:'working',order_id:o.id,actor:11};
+  const db={release(){},async query(sql,args){
+   if(sql.includes('pg_try_advisory_lock'))return {rows:[{ok:true}]};
+   if(sql.includes('pg_advisory_unlock'))return {};
+   if(sql.startsWith('SELECT * FROM orders')||sql.startsWith('UPDATE orders SET items'))return {rows:[structuredClone(o)]};
+   if(sql.includes("SET state='working'")||sql.startsWith('SELECT * FROM ut_orders'))return {rows:[structuredClone(row)]};
+   if(sql.startsWith('UPDATE orders SET series_alert=NULL'))o.series_alert=null;
+   else if(sql.startsWith('UPDATE ut_orders SET job='))row.job=args[1];
+   else if(sql.startsWith('UPDATE ut_orders SET state=$2'))Object.assign(row,{job:args[2],state:args[1]});
+   else if(sql.startsWith("UPDATE orders SET status='cancelled'"))o.status='cancelled';
+   else if(sql.startsWith('INSERT INTO order_events')||sql.startsWith('DELETE FROM order_edit_drafts'))return {rows:[{id:1}]};
+   else assert.fail(sql);
+   return {};
+  }};
+  await tick({connect:async()=>db},fn=>fn(db),io);
+  assert.equal(row.state,action==='cancel'?'done':'synced');
+  assert.equal(Boolean(o.series_alert),action==='poll');
+  assert.equal(Boolean(row.job.seriesWarning),action==='poll');
  }
 });

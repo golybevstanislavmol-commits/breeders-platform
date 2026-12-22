@@ -35,6 +35,12 @@ function validChoice(choice){
     new Set(choice.map(l=>l.key)).size===choice.length;
 }
 
+function notice(alert){
+  if(!alert)return;
+  const {at,message,productId,qty,edit}=alert;
+  return {at,message,productId,qty,edit,choice:forEditor(alert.choice)||[]};
+}
+
 function availableUnits(p,store){
   const free=p.available==null?(p.store_stock?.[store]||0)*p.onec_units:Number(p.available);
   return free+Object.values(p.own||{}).reduce((n,v)=>n+v,0);
@@ -50,7 +56,7 @@ function forProduct(p,store,day,disabled){
   Object.assign(result,{tracked:true,units,group,limit,availableUnits:available});
   if(p.stale)result.stale=true;
   if(disabled)result.disabled=true;
-  if(!p.lots?.length)return {...result,unknown:true};
+  if(!p.lots?.length)return p.refusal?{...result,noneAvailable:true}:{...result,unknown:true};
   for(const lot of p.lots){
     const free=lot.free+(p.own?.[lot.id]||0);
     if(free<units)continue;
@@ -78,13 +84,47 @@ function supports(order){
     order.warehouse_state==='clear'&&['new','confirmed'].includes(order.status));
 }
 
+// Ответ по отклонённому заказу новее фоновой выгрузки. Используем его
+// только для той же номенклатуры и склада, не меняя общий каталог.
+async function useRefusal(db,rows,order,wh,store){
+  const a=order?.series_alert;
+  if(!a||a.warehouse!==wh||a.store!==store||!Number.isSafeInteger(a.available)||
+     a.available<0||!ref(a.item)||!Number.isFinite(Date.parse(a.at)))return;
+  const at=Date.parse(a.at);
+  const group=rows.filter(p=>p.onec_ref===a.item&&(p.onec_variant||zero)===a.variant&&
+    (!p.checked_at||+new Date(p.checked_at)<at));
+  if(!group.length)return;
+  const lots=Array.isArray(a.lots)&&a.lots.every(l=>ref(l.id)&&validDay(l.expiry)&&Number.isSafeInteger(l.free))
+    ? a.lots : null;
+  const directory=new Map();
+  if(lots?.length){
+    const {rows:labels}=await db.query('SELECT id,label FROM onec_series WHERE id=ANY($1::uuid[])',[lots.map(l=>l.id)]);
+    for(const l of labels)directory.set(l.id,l.label);
+  }
+  for(const p of group){
+    if(!lots){
+      // Известен только общий дефицит. Не выдаём старый снимок за новую проверку партий.
+      const own=Object.values(p.own||{}).reduce((n,v)=>n+v,0);
+      p.available=Math.min(availableUnits(p,store),a.available)-own;
+      continue;
+    }
+    p.available=a.available;
+    p.own=null; // Собственная отгрузка уже учтена в ответе 1С.
+    p.tracked=true;
+    p.lots=lots.map(l=>({...l,label:directory.get(l.id)||''}))
+      .sort((x,y)=>x.expiry.localeCompare(y.expiry)||x.id.localeCompare(y.id));
+    p.stale=Date.now()-at>600000;
+    p.refusal=true;
+  }
+}
+
 async function inventory(db,ids,store,date,resolveWarehouse,order){
   const wh=ref(resolveWarehouse(store));
   if(!wh)return null;
   const disabled=!supports(order);
   const doc=!disabled&&order?.exchange&&warehouse(order.details)===store?ref(order.remote_ref):null;
   const {rows}=await db.query(`SELECT p.id,p.sku,p.store_stock,p.onec_units,p.onec_ref,p.onec_variant,
-      s.tracked,s.available,s.allocated -> $4::text AS own,
+      s.tracked,s.available,s.checked_at,s.allocated -> $4::text AS own,
       s.checked_at < now()-interval '10 minutes' AS stale,
       (SELECT jsonb_agg(jsonb_build_object('id',lot.key,'label',d.label,'expiry',d.expiry,'free',lot.value)
         ORDER BY d.expiry,lot.key)
@@ -93,8 +133,9 @@ async function inventory(db,ids,store,date,resolveWarehouse,order){
       AND s.variant=coalesce(p.onec_variant,$3::uuid) AND s.warehouse=$2
     WHERE p.id=ANY($1::int[]) AND p.active AND p.price>0 AND p.onec_issue IS NULL
       AND p.onec_ref IS NOT NULL AND p.onec_pack IS NOT NULL AND p.onec_units>0`,[ids,wh,zero,doc]);
+  if(!disabled)await useRefusal(db,rows,order,wh,store);
   const today=moscowDay();
-  return rows.filter(p=>p.own||p.store_stock?.[store]>0)
+  return rows.filter(p=>p.refusal||p.own||p.store_stock?.[store]>0)
     .map(p=>({p,item:forProduct(p,store,date>today?date:today,disabled)}));
 }
 
@@ -109,10 +150,24 @@ async function search(db,{ids,store,date},resolveWarehouse=warehouseFor,order){
   return data.some(r=>r.p.stale)?{items,stale:true}:{items};
 }
 
+async function alternatives(db,order,resolveWarehouse=warehouseFor){
+  const a=order.series_alert;
+  if(!a?.productId||!supports(order)||!['new','confirmed'].includes(order.status))return;
+  const result=await search(db,{ids:String(a.productId),store:a.store,date:a.date},resolveWarehouse,order);
+  const item=result?.items?.find(i=>i.id===a.productId&&(i.sku||'')===(a.sku||''));
+  if(!item?.tracked||item.disabled||item.stale||item.unknown)return;
+  return {limit:item.limit,series:item.series.map(({label,packs})=>({label,packs}))};
+}
+
 // Только явно выбранные строки требуют точного распределения. Автоматические
 // строки получат остаток после ручных при повторной проверке в рабочей 1С.
 async function apply(db,items,json,details,order,resolveWarehouse=warehouseFor){
-  const fail=message=>{throw new (require('./deskData').DeskError)(message,409);};
+  const fail=(message,item,choice)=>{
+    const error=new (require('./deskData').DeskError)(message,409);
+    if(item)error.seriesNotice={message,productId:item.product_id,qty:item.qty,
+      choice:choice.map(({key,packs})=>({key,packs})),edit:!!order};
+    throw error;
+  };
   const pending=[];
   // cart уже проверил уникальность, порядок и количество строк.
   for(const [i,line] of JSON.parse(json).entries()){
@@ -133,10 +188,10 @@ async function apply(db,items,json,details,order,resolveWarehouse=warehouseFor){
   for(const {item,choice} of pending){
     const row=rows?.find(r=>r.item.id===item.product_id&&(r.item.sku||'')===(item.sku||''));
     if(!row?.item.tracked||row.item.unknown||row.p.stale)
-      fail(item.name+' · нет свежих остатков по сериям. Обновите данные или выберите автоматический подбор.');
+      fail(item.name+' · нет свежих остатков по сериям. Обновите данные или выберите автоматический подбор.',item,choice);
     const {group,units,availableUnits:available,series}=row.item;
     const count=(used.get(group)||0)+item.qty*units;
-    if(count>available)fail(item.name+' · превышен общий остаток на складе. Проверьте количество и фасовку.');
+    if(count>available)fail(item.name+' · превышен общий остаток на складе. Проверьте количество и фасовку.',item,choice);
     used.set(group,count);
     const selected=new Map(choice.map(l=>[l.key,l.packs]));
     item.seriesChoice=[];
@@ -146,11 +201,11 @@ async function apply(db,items,json,details,order,resolveWarehouse=warehouseFor){
       const lot=row.p.lots.find(l=>token(l.id)===key);
       const k=group+'/'+key;
       const free=Math.min(max,Math.floor((lot.free+(row.p.own?.[lot.id]||0)-(used.get(k)||0))/units));
-      if(packs>free)fail(item.name+' · '+label+' · доступно '+free+' уп. Выберите серии заново.');
+      if(packs>free)fail(item.name+' · '+label+' · доступно '+free+' уп. Выберите серии заново.',item,choice);
       used.set(k,(used.get(k)||0)+packs*units);
       item.seriesChoice.push({id:lot.id,packs,label:caption(lot)});
     }
-    if(item.seriesChoice.length!==choice.length)fail(item.name+' · серия недоступна на этом складе или на выбранную дату. Выберите серии заново.');
+    if(item.seriesChoice.length!==choice.length)fail(item.name+' · серия недоступна на этом складе или на выбранную дату. Выберите серии заново.',item,choice);
   }
 }
-module.exports={search,assigned,apply,validChoice,forEditor};
+module.exports={search,assigned,apply,validChoice,forEditor,notice,alternatives};

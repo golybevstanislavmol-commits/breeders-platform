@@ -52,9 +52,9 @@ async function review(db,o,env=process.env){
   if(!ids.length||result.rowCount!==ids.length)return 'Проверьте привязки товаров и упаковок к 1С.';
   return null;
 }
-async function record(db,o){
+async function record(db,o,actor){
   if(!enabled())return;
   const {rows:[order]}=await db.query('UPDATE orders SET onec_auto=true WHERE id=$1 RETURNING *',[o.id]);
-  if(retail())await require('./queue').automatic(db,order,order.created_by||order.user_id);
+  if(retail())await require('./queue').automatic(db,order,actor||order.created_by||order.user_id);
 }
 module.exports={canRetry,phoneWarning,enabled,warehouseFor,review,record,retail,retailMap};

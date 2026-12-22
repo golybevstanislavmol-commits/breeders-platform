@@ -50,7 +50,8 @@ async function prepare(db,user,id,href) {
       ? {...current,price} : {id,name,sku,price,unavailable:true};
     return {p,qty,name,price,seriesChoice:require('./deskSeries').forEditor(seriesChoice)};
   });
-  return {client:buyer,edit:{id:o.id,linked:!!o.exchange,href,version:version(o),lines,details:o.details,comment:o.comment,address:o.address,
+  return {client:buyer,edit:{id:o.id,linked:!!o.exchange,href,version:version(o),lines,
+    seriesNotice:require('./deskSeries').notice(o.series_alert),details:o.details,comment:o.comment,address:o.address,
     points:o.points_used,total:o.total,maxPct:benefits?.tier.max_redeem_pct??100}};
 }
 
@@ -190,6 +191,17 @@ async function save(db,req) {
   const o=await D.lockedOrder(db,req);
   checkVersion(o,b);
   check(b.subject===o.subject,'Проверьте клиента заказа.');
+  if (o.exchange && b.draft!=null) {
+    let payload;
+    try {
+      const {fields}=JSON.parse(b.draft);
+      const lines=JSON.parse(b.lines).map(l=>({...l,sku:l.sku??''}));
+      const draft=JSON.stringify({fields,lines});
+      payload=drafts.parse({...b,draft});
+    } catch { /* Некорректный снимок не перезаписывает черновик. */ }
+    check(payload,'Не удалось сохранить черновик с выбранными сериями. Проверьте состав.',400);
+    check(await drafts.write(db,o.id,req.user.id,b,payload),'Черновик уже изменился. Обновите страницу и проверьте состав.');
+  }
   if (!await locks.release(db,o.id,req.user.id,b.lease)) leaseLost();
   check(['total','points_used','user_id','status','created_by','payment_review','manager_note','delivery_price'].every(k=>b[k]==null),
     'Проверьте поля заказа.',400);
@@ -219,11 +231,20 @@ async function save(db,req) {
     return 'queued';
   }
   await drafts.clear(db,o.id,req.user.id);
-  if (!log.length && !delta.length) return false;
+  if (!log.length && !delta.length) {
+    // Автор отклонённой правки сохранил прежний состав. В 1С уже эта версия.
+    if (o.series_alert?.edit && o.series_alert.actor===req.user.id && o.exchange==='synced') {
+      await db.query('UPDATE orders SET series_alert=NULL WHERE id=$1',[o.id]);
+      await db.query("UPDATE ut_orders SET job=job-'seriesWarning' WHERE order_id=$1",[o.id]);
+      await audit.record(db,o,req.user.id,{note:'После отказа по серии сохранён прежний состав заказа 1С'});
+    }
+    return false;
+  }
   await db.query(`UPDATE orders SET items=$2,total=$3,address=$4,details=$5,comment=$6,
+    series_alert=NULL,onec_review=CASE WHEN series_alert IS NULL THEN onec_review END,
     updated_at=now(),edit_revision=edit_revision+1 WHERE id=$1`,
     [o.id,JSON.stringify(items),total,details.address,details,comment]);
-  if (o.onec_auto && !o.exchange) await require('./onec/intake').record(db,o);
+  if (o.onec_auto && !o.exchange) await require('./onec/intake').record(db,o,req.user.id);
   await audit.record(db,o,req.user.id,{note:['Заказ изменён',...log].join('\n'),changes:delta});
   return true;
 }

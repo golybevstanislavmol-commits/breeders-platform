@@ -28,6 +28,8 @@ function matches(doc,balances,closed=false){
  });
 }
 
+const capacity=(balance,dispatch)=>Math.max(0,balance.free)+(dispatch?balance.shipping:balance.reserved);
+
 function allocate(doc,balances,prior,names,check,dispatch=false,choices=null){
  const available=dispatch?ship:warehouse;
  const pools=new Map(),before=new Map(),rows=[];
@@ -41,9 +43,9 @@ function allocate(doc,balances,prior,names,check,dispatch=false,choices=null){
   check(Number.isSafeInteger(units)&&units>0&&Number.isSafeInteger(t.КоличествоУпаковок)&&t.КоличествоУпаковок>0,
    'Проверьте единицы измерения в заказе 1С');
   maxKey=Math.max(maxKey,Number(t.КлючСвязи));
-  const capacity=Math.max(0,b.free)+(dispatch?b.shipping:b.reserved);
-  const pool=pools.get(key)||{capacity,left:capacity};
-  check(pool.capacity===capacity,'При сверке изменился остаток. Повторите проверку.');
+  const limit=capacity(b,dispatch);
+  const pool=pools.get(key)||{capacity:limit,left:limit};
+  check(pool.capacity===limit,'При сверке изменился остаток. Повторите проверку.');
   pools.set(key,pool);
   const name=names?.[i];
   let qty=0;
@@ -52,7 +54,8 @@ function allocate(doc,balances,prior,names,check,dispatch=false,choices=null){
   if(choices&&Object.hasOwn(choices,lineKey(t))){
    qty=t.КоличествоУпаковок;
    check(pool.left>=t.Количество,(name||'Строка '+(i+1))+' · для выбранных серий на складе доступно '+
-    Math.floor(pool.left/units)+' из '+qty+' уп. Измените количество или выберите автоподбор.',{manualSeries:true});
+    Math.floor(pool.left/units)+' из '+qty+' уп. Измените количество или выберите автоподбор.',
+    {manualSeries:true,seriesKey:lineKey(t),available:pool.capacity,lots:null});
    pool.left-=t.Количество;
   }
   rows.push({t,pool,units,qty,name});
@@ -104,4 +107,4 @@ function summary(doc,balances,names){
 function pending(doc,balances,names){
  return summary(doc,balances,names).filter(b=>b.need>0).map(({name,need,reserved,shipping})=>({name,need,reserved,shipping}));
 }
-module.exports={allocate,totals,summary,pending,matches};
+module.exports={allocate,totals,summary,pending,matches,capacity};

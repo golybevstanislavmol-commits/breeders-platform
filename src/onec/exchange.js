@@ -204,7 +204,7 @@ async function exchange(job,save,io=api){
    ({doc,names}=supply.allocate(doc,balances,job.prior,names,check,dispatch,choices));
   }else{
    const totals=supply.totals(doc);
-   check(balances.every((b,i)=>dispatch?Math.max(0,b.free)+b.shipping>=(totals[i].shipping||0):b.free+b.reserved>=totals[i].reserved),'Недостаточно свободного товара для резерва');
+   check(balances.every((b,i)=>dispatch?supply.capacity(b,dispatch)>=(totals[i].shipping||0):b.free+b.reserved>=totals[i].reserved),'Недостаточно свободного товара для резерва');
   }
   if(withSeries&&(choices||doc.Товары.some(t=>t.ВариантОбеспечения==='Отгрузить'))){
    check(job.seriesStatus===14,'Проверьте настройку статуса серий в 1С.');
@@ -215,7 +215,16 @@ async function exchange(job,save,io=api){
     throw new Stop('Не удалось получить серии из 1С. Проверьте доступ к остаткам и срокам годности.');
    }
    if(job.editAttempted)series.recheck(doc,names,inventory,check);
-   else ({doc,names}=series.allocate(doc,names,inventory,check,job.seriesStatus,undefined,choices));
+   else try{
+    ({doc,names}=series.allocate(doc,names,inventory,check,job.seriesStatus,undefined,choices));
+   }catch(e){
+    // Индексы балансов соответствуют исходным строкам, до разбиения на части.
+    if(e.manualSeries&&e.seriesKey){
+     const balance=balances[job.doc.Товары.findIndex(t=>lineKey(t)===e.seriesKey)];
+     if(balance)e.available=supply.capacity(balance,dispatch);
+    }
+    throw e;
+   }
   }
  };
  if(!x){

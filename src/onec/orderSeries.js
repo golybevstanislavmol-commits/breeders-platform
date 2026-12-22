@@ -82,7 +82,17 @@ function allocate(doc,names,inventory,check,status,today=moscowDay(),selected=nu
    const key=lineKey(t);
    if(!Object.hasOwn(selected,key))continue;
    check(t.ВариантОбеспечения===ship&&!t.Отменено,invalid);
-   fixed.set(t,reserve(t,selected[key],pool(t),check,names?.[i]||'Строка '+(i+1)));
+   try{
+    fixed.set(t,reserve(t,selected[key],pool(t),check,names?.[i]||'Строка '+(i+1)));
+   }catch(e){
+    if(e.manualSeries){
+     // Берём исходные остатки того же чтения, без вычета этой или другой фасовки.
+     const initial=lotPool(doc,inventory,check,today)(t);
+     e.seriesKey=key;
+     e.lots=initial?.map(({id,expiry,free})=>({id,expiry,free}))??[];
+    }
+    throw e;
+   }
   }
   check(fixed.size===Object.keys(selected).length,invalid);
  }

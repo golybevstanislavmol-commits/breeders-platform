@@ -116,7 +116,7 @@ function queue(base,data,buyer,archive,archivePage) {
         <div><b>№ ${o.id}</b> · ${channel(o)}<small>${stamp(o.created_at)}</small></div>
         <div class="ds-person"><b>${o.name}</b>
           ${o.stopped && html`<small class="ds-warn">Не связываться</small>`}
-          <small>${base==='/admin/desk' ? !o.stopped && masked(o.phone) : o.phone}${base==='/admin/desk'||team?' · '+owner(o):''}</small></div>
+          <small>${base==='/admin/desk' ? !o.stopped && masked(o.phone) : o.phone}${base==='/admin/desk'||team||o.owner_id!==data.viewerId?' · '+owner(o):''}</small></div>
         <div class="ds-delivery">${pickup?'Самовывоз':d.method==='courier'?'Курьер':'Получение'}
           <small>${pickup?describe(d):[d.addr?.city, d.method?CO.deliveryDay(d):o.address,d.slot].filter(Boolean).join(' · ')}</small>
           ${pickup && d.pickup_location?.note && html`<small>${d.pickup_location.note}</small>`}

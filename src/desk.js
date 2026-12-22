@@ -134,7 +134,7 @@ function register({app,pool,admin,wrap,flash,page,inTx,normPhone,checkoutConfig,
     },true));
     app.get(base+'/:id',route(async(req,res)=>{
       const o=await D.order(pool,req.user,req.params.id);
-      const q = isStaff(req.user) && o.owner_id!==req.user.id ? {...req.query,team:'1'} : req.query;
+      const q = isStaff(req.user) && !o.in_my_queue ? {...req.query,team:'1'} : req.query;
       const [events,assign,runs,snapshot,data,warehouseState]=await Promise.all([
         D.history(pool,o.id),req.user.is_admin && o.assignable ? assignment(pool,o.subject,token(req)) : '',
         o.details?.delivery && !o.details.date && !o.exchange ? D.deliveryRuns(pool, o.total) : [],

@@ -184,18 +184,26 @@ test('Заказы главного менеджера и границы отд�
     assert.equal((await head.request(desk + '/' + otherId + '?team=1')).status,200);
     assert.equal((await head.change(otherId, 'confirmed')).status,303);
     assert.equal((await head.request(desk + '/new?repeat=' + otherId + '&subject=' + other.subject)).status,200);
+    const created=[];
     for (const extra of [{}, { repeat_id:otherId }]) {
       const res = await head.create(other.subject, extra);
       assert.equal(res.status,200,res.html.slice(0,200));
       const url = JSON.parse(res.html).url;
       const id = Number(url.split('?')[0].split('/').pop());
+      created.push(id);
       assert.deepEqual(await one('SELECT user_id,created_by,total FROM orders WHERE id=$1', [id]),
         { user_id:other.id, created_by:lead.id, total:700 });
       assert.equal((await rep.request(url)).status,200);
     }
     assert.deepEqual((await db.query('SELECT manager,note FROM analytics_actions WHERE subject=$1', [other.subject])).rows,
       [{ manager:manager.id, note:'Перезвонить' }]);
-    assert.deepEqual(await head.queue(), [ownId]);
+    assert.deepEqual(await head.queue(), [ownId,...created]);
+    assert.deepEqual(await head.queue('?source=manager'),created);
+    assert.deepEqual(await head.queue('?team=1&owner='+manager.id),[otherId,...created]);
+    assert.deepEqual(await rep.queue(),[otherId,...created]);
+    const page=await head.request(desk+'/'+created[0]);
+    assert.match(page.html,/href="\/manager\/orders#order-\d+">← Очередь заказов/);
+    assert.match((await head.request(desk+'/'+created[0]+'?team=1')).html,/href="\/manager\/orders\?team=1#order-\d+">← Очередь заказов/);
   });
 
   await t.test('У главного нет права подтверждать возвраты даже по собственному запросу', async () => {
@@ -358,6 +366,13 @@ test('Заказы главного менеджера и границы отд�
     const {url}=JSON.parse(created.html);
     assert.equal((await rep.request(url)).status,200);
     assert.equal((await rep.request(url.split('?')[0]+'/edit')).status,200);
+    const id=Number(url.split('?')[0].split('/').pop());
+    assert.deepEqual(await head.queue('?q='+buyer.phone),[id]);
+    assert.deepEqual(await rep.queue('?q='+buyer.phone),[]);
+    assert.deepEqual(await rep.queue('?team=1&q='+buyer.phone),[id]);
+    const mine=await head.request(desk+'?q='+buyer.phone);
+    assert.match(mine.html,/Новые <b>1</);
+    assert.match(mine.html,/Все <b>1</);
     assert.deepEqual((await db.query('SELECT created_by FROM orders WHERE user_id=$1',[buyer.id])).rows,[{created_by:lead.id}]);
     assert.deepEqual((await db.query('SELECT manager FROM analytics_actions WHERE subject=$1',[buyer.subject])).rows,[{manager:admin.id}]);
     assert.equal((await db.query('SELECT FROM verified_phones WHERE uid=$1',[buyer.id])).rowCount,0);

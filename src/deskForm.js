@@ -2,6 +2,7 @@ const { html, rub } = require('./html');
 const { onReceipt } = require('./paymentMethods');
 const { ADDR_FIELDS, METHODS, PAYMENTS, deliveryAssets, deliveryPanel, deliveryDay, deliveryCost } = require('./checkout');
 const warehouseLabel = require('./warehouseLabel');
+const { SORTS } = require('./catalog');
 const { locations, describe } = require('./pickup');
 const stores = require('./cities').stores.map(id => [id, warehouseLabel(id)]);
 
@@ -86,6 +87,50 @@ function orderFields(previous,linked,routing={divisions:[],defaults:{}}) {
   </section>`;
 }
 
+function productPicker() {
+  return html`<div id="df-picker">
+    <div class="df-find-product">
+      <input id="df-product" type="search" placeholder="Артикул, название…" aria-label="Поиск товара"
+        aria-controls="df-products" enterkeyhint="search" maxlength="100">
+      <button type="button" class="df-link" id="df-browse" aria-controls="df-products">Все товары</button>
+    </div>
+    <div class="df-tools">
+      <button type="button" id="df-filters-open" aria-controls="df-filters" aria-haspopup="dialog">
+        <svg viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
+          <path d="M2 6h3m4 0h9M2 14h9m4 0h3"/><circle cx="7" cy="6" r="2"/><circle cx="13" cy="14" r="2"/>
+        </svg>Фильтры<b id="df-filters-count" hidden></b>
+      </button>
+      <select id="df-sort" aria-label="Сортировка товаров">
+        ${Object.entries(SORTS).map(([value,label])=>html`<option value="${value}" ${value==='popular'?'selected':''}>${label}</option>`)}
+      </select>
+      <label class="df-check" id="df-available-wrap" hidden><input type="checkbox" id="df-available"><span></span></label>
+    </div>
+    <div id="df-chips" aria-label="Выбранные фильтры"></div>
+    <div class="df-results" id="df-products" role="group" aria-label="Результаты поиска товаров"></div>
+  </div>`;
+}
+
+// У фильтров своя форма. Выбор товара не изменяет поля заказа или его черновик.
+function productFilters() {
+  return html`<dialog id="df-filters" aria-labelledby="df-filters-title">
+    <form class="df-filter-panel" autocomplete="off">
+      <header><h2 id="df-filters-title">Фильтры</h2>
+        <button type="button" class="df-close" aria-label="Закрыть фильтры" autofocus>×</button></header>
+      <div class="df-filter-context"></div>
+      <div class="df-filter-body">
+        <p role="status" class="df-filter-note"></p>
+        <div class="df-filter-groups"></div>
+        <fieldset class="df-filter-range"><legend>Цена, ₽</legend>
+          <input name="pmin" type="number" min="0" max="9999999" inputmode="numeric" placeholder="От" aria-label="Цена от">
+          <input name="pmax" type="number" min="0" max="9999999" inputmode="numeric" placeholder="До" aria-label="Цена до">
+        </fieldset>
+      </div>
+      <footer><button class="btn ghost" type="button" id="df-filters-reset">Сбросить</button>
+        <button class="btn" id="df-filters-apply" type="submit" aria-live="polite">Показать</button></footer>
+    </form>
+  </dialog>`;
+}
+
 function form({ base, token, key, cfg, client, routing, repeat = null, edit = null }) {
   const methods = Object.keys(METHODS).filter(m => cfg[m]);
   const previous = edit?.details || repeat?.details || {};
@@ -97,7 +142,7 @@ function form({ base, token, key, cfg, client, routing, repeat = null, edit = nu
   const dynamic = cfg.courier && cfg.delivery?.enabled;
   const today = require('./delivery/runs').moscowDay();
   const initialDate = courier && previous.date >= today ? previous.date : '';
-  return html`<link rel="stylesheet" href="/deskForm.css?v=16">
+  return html`<link rel="stylesheet" href="/deskForm.css?v=17">
   ${cfg.courier ? deliveryAssets(dynamic) : ''}
   ${edit && html`<div class="df-lock" id="df-lock">
     <span role="status">Проверяем, свободен ли заказ…</span>
@@ -161,11 +206,7 @@ function form({ base, token, key, cfg, client, routing, repeat = null, edit = nu
         <h2><span>3</span>Товары</h2>
         ${edit && html`<small>Для товаров из заказа сохраняется их цена. Новые позиции добавляются по цене каталога.</small>`}
         <small>Остатки справочные. Согласуйте с клиентом количество и сроки.</small>
-        <div id="df-picker">
-          <input id="df-product" type="search" placeholder="Корм для щенков, 15 кг, артикул…" aria-label="Поиск товара"
-            aria-controls="df-products" enterkeyhint="search" maxlength="100">
-          <div class="df-results" id="df-products" role="group" aria-label="Результаты поиска товаров"></div>
-        </div>
+        ${productPicker()}
         <div id="df-cart"></div>
       </section>
       <section class="df-box">
@@ -250,10 +291,12 @@ function form({ base, token, key, cfg, client, routing, repeat = null, edit = nu
       ${edit && html`<a class="df-cancel" href="${edit.href}">Вернуться к заказу</a>`}
     </aside>
   </form>
+  ${productFilters()}
   ${edit && html`<script src="/deskDraft.js?v=3" defer></script>`}
   <script src="/deskAddress.js?v=1" defer></script>
   <script src="/deskPrice.js?v=1" defer></script>
-  <script src="/deskForm.js?v=24" defer></script>`;
+  <script src="/deskFilters.js?v=1" defer></script>
+  <script src="/deskForm.js?v=25" defer></script>`;
 }
 
 module.exports = { form, clientForForm };

@@ -376,6 +376,67 @@
     };
   }
   const searchError = e => e instanceof TypeError ? 'Проверьте соединение и повторите поиск.' : e.message;
+  // Сначала отдаём обычный поиск. Чтение партий не задерживает добавление товара.
+  let seriesRequest, seriesKey, seriesTimer, seriesFailed;
+  function resetSeries(){
+    clearTimeout(seriesTimer);
+    seriesRequest?.abort();
+    seriesRequest=null;
+    seriesFailed=false;
+    seriesKey=null;
+  }
+  function refreshSeries(){
+    const results=el('products'), store=orderWarehouse.value;
+    const date=field('method').value==='courier'?field('date')?.value||'':'';
+    const key=store+'/'+date;
+    if(seriesKey!==key){
+      resetSeries();
+      seriesKey=key;
+      for(const box of results.querySelectorAll('.df-series')){
+        box.replaceChildren();
+        delete box.dataset.loaded;
+      }
+    }
+    const hint=results.querySelector('.df-series-hint');
+    if(!hint)return;
+    if(!store){
+      hint.textContent='Чтобы увидеть доступные серии, выберите склад заказа.';
+      return;
+    }
+    if(seriesRequest||!results.querySelector('.df-series:not([data-loaded])'))return;
+    seriesRequest=new AbortController();
+    const {signal}=seriesRequest;
+    seriesTimer=setTimeout(async()=>{
+      const boxes=[...results.querySelectorAll('.df-series:not([data-loaded])')];
+      const label=stores.find(([id])=>id===store)?.[1]||store;
+      hint.textContent='Проверяем серии · '+label;
+      for(let i=0;i<boxes.length;i+=25){
+        const batch=boxes.slice(i,i+25);
+        for(const box of batch)box.dataset.loaded='1';
+        const ids=batch.map(box=>box.dataset.id).join(',');
+        try{
+          const data=await request('/product-series?'+new URLSearchParams({ids,store,date}),{signal});
+          if(signal.aborted)return;
+          if(data.unavailable){seriesFailed=true;continue}
+          for(const box of batch){
+            const item=data.items.find(p=>p.id===Number(box.dataset.id)&&(p.sku||'')===box.dataset.sku);
+            if(!item)continue;
+            if(item.unknown){seriesFailed=true;continue}
+            if(item.noneAvailable)box.textContent=label+' · Нет доступных серий на выбранную дату';
+            else box.replaceChildren(...item.series.map(l=>node('div','',label+' · '+l.label+' · '+l.packs+' уп.')));
+          }
+        }catch{
+          if(signal.aborted)return;
+          seriesFailed=true;
+        }
+      }
+      hint.textContent=seriesFailed?'Не все данные о сериях доступны · '+label:'';
+      seriesRequest=null;
+      refreshSeries();
+    },250);
+  }
+  field('date')?.addEventListener('input',refreshSeries);
+
   async function loadProducts(q, filter, signal, render, refine) {
     const results = el('products');
     const params = new URLSearchParams({ q });
@@ -405,6 +466,10 @@
       hints.append(btn);
     }
     results.replaceChildren(summary, hints, ...items.map(render));
+    if(items.length){
+      summary.append(node('span','df-series-hint'));
+      refreshSeries();
+    }
     results.scrollTop = 0;
     if (next == null) return;
 
@@ -423,6 +488,7 @@
         if (signal.aborted) return;
         const rows = page.items.map(render);
         message.before(...rows);
+        refreshSeries();
         if (document.activeElement === more) rows[0]?.querySelector('button').focus();
         offset = page.next;
         if (offset == null || !rows.length) more.remove();
@@ -441,6 +507,7 @@
     function clear() {
       clearTimeout(timer);
       controller?.abort();
+      if(!isClient)resetSeries();
       results.replaceChildren();
     }
     function update(filter) {
@@ -644,6 +711,12 @@
         stock.append(badge);
       }
       info.append(stock);
+      if(!inCart){
+        const series=node('div','df-series');
+        series.dataset.id=p.id;
+        series.dataset.sku=p.sku||'';
+        info.append(series);
+      }
     } else info.append(node('small', '', p.stock != null ? 'По каталогу · ' + p.stock + ' шт.' : 'Остатки · нет данных'));
     const row = node('div', 'df-row df-item');
     if (typeof p.image === 'string' && /^(https?:\/\/|\/[^/])/i.test(p.image)) {
@@ -874,6 +947,7 @@
     el('cost').textContent = money(goods);
     el('method').textContent = pickup ? 'Самовывоз' : 'Доставка';
     const routing=[orderWarehouse,division].filter(f=>f.value).map(f=>f.selectedOptions[0].textContent);
+    refreshSeries();
     show('routing',!!routing.length);
     el('routing').textContent=routing.join(' · ');
     for(const badge of form.querySelectorAll('.df-stock [data-store]'))

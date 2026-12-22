@@ -24,11 +24,21 @@ function snapshot(lines,balances,legacy=false) {
     // с движениями не переносим из него устаревший вариант на карточку.
     if(!Number.isSafeInteger(packs)||packs<=0||legacy&&mode!=='Отменено'&&
       (!valid||b.shipping!==shipping||reserved!==b.reserved||need!==(b.need??0)))continue;
-    const existing=rows.find(r=>r.mode===mode);
-    if(existing)existing.packs+=packs;
-    else rows.push({mode,packs,inReserve:mode==='СоСклада'&&valid&&reserved>0&&reserved===b.reserved});
+    let row=rows.find(r=>r.mode===mode);
+    if(!row){
+      row={mode,packs:0,inReserve:mode==='СоСклада'&&valid&&reserved>0&&reserved===b.reserved};
+      rows.push(row);
+    }
+    row.packs+=packs;
+    const id=ref(t.Серия_Key);
+    if(id&&!t.Отменено&&!legacy){
+      const series=row.series??=[];
+      const lot=series.find(l=>l.id===id);
+      if(lot)lot.packs+=packs;
+      else series.push({id,packs});
+    }
   }
-  return {byLine,checkedAt:legacy?null:new Date().toISOString()};
+  return {byLine,seriesIncluded:!legacy,checkedAt:legacy?null:new Date().toISOString()};
 }
 
 function forProduct(data,p){

@@ -38,6 +38,8 @@
 .df-row { display:flex; gap:12px; align-items:center; justify-content:space-between }
 .df-info { flex:1; min-width:0 }
 .df-info small,.df-match small { margin-top:4px }
+.df-series:not(:empty) { margin-top:5px; color:#195783; font-size:13px; line-height:1.5 }
+.df-series-hint:empty { display:none }
 .df .df-stock { display:flex; flex-wrap:wrap; gap:4px 12px; color:var(--green) }
 .df-stock .df-chosen { font-weight:800; background:var(--soft); box-shadow:0 0 0 3px var(--soft); border-radius:4px }
 .df-stock .df-zero { color:var(--muted) }

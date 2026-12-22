@@ -188,6 +188,7 @@
 .ds-supply .ds-supply-need{background:#fff1ce;color:#794605}
 .ds-supply .ds-supply-ship{background:#e4f4ff;color:#195783}
 .ds-supply .ds-supply-cancel{background:#ffebea;color:#963d34}
+.ds-series{display:block;margin-top:5px;overflow-wrap:anywhere;color:#195783}
 .ds-stock{display:flex;flex-wrap:wrap;gap:5px 8px;font-size:13px;margin:9px 0 2px}
 .ds-stock span{display:inline-flex;flex-wrap:wrap;column-gap:5px;align-items:baseline;color:var(--muted);background:#f3f5f7;border-radius:8px;padding:4px 8px}
 .ds-stock .ds-available{background:#e5f6ef;color:#11604a}

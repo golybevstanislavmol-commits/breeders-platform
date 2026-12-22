@@ -119,6 +119,9 @@ const syncFields = `ut.state AS exchange,ut.job->>'warehouse' AS warehouse_state
     AND ut.job->>'action'='poll') AS retail_edit,
   (ut.job->>'action' IN ('prepareEdit','edit')) AS pending_edit`;
 const lineFields = `ut.job->'lineStatuses' AS line_statuses,
+  CASE WHEN ut.state='synced' AND ut.job->>'action'='poll' AND ut.job->>'seriesStatus'='14'
+    AND NOT (ut.job->'lineStatuses' ? 'seriesIncluded') AND ut.job->>'warehouse'='clear'
+    THEN ut.job->'doc'->'Товары' END AS assigned_lines,
   CASE WHEN NOT (ut.job ? 'lineStatuses') AND ut.job->>'posted'='true' AND ut.job->>'ref' IS NOT NULL
     THEN jsonb_build_object('lines',coalesce(ut.job->'prior'->'Товары',ut.job->'doc'->'Товары'),
       'balances',ut.job->'balances','closed',ut.job->'closed') END AS legacy_lines`;
@@ -193,7 +196,7 @@ async function editLocks(db,user,ids) {
     AND o.id=ANY($2::int[])`,[scope(user),keys])).rows;
 }
 // Сведения для разговора с клиентом. Старые заказы с заменённым артикулом не связываем с новой карточкой.
-async function orderAvailability(db, o) {
+async function orderAvailability(db, o, series=require('./deskSeries')) {
   const ids = o.items.map(i => i.product_id).filter(Number.isInteger);
   if (!ids.length) return new Map();
   const { rows } = await db.query(
@@ -201,11 +204,22 @@ async function orderAvailability(db, o) {
   const legacy=o.legacy_lines;
   const states=o.line_statuses || (legacy?.lines && lineStatus.snapshot(
     legacy.closed ? legacy.lines.map(t=>({...t,Отменено:true})) : legacy.lines,legacy.balances,true));
-  return new Map(rows.map(p => {
+  // До обновления снимка берём серии только из сверенного документа
+  // с теми же вариантами обеспечения и количеством упаковок.
+  const prior=Array.isArray(o.assigned_lines)&&lineStatus.snapshot(o.assigned_lines);
+  const result=new Map(rows.map(p => {
     const {onec_ref,onec_pack,onec_variant,...stock}=p;
-    if(states)stock.statuses=lineStatus.forProduct(states,p);
+    if(states){
+      const previous=prior?lineStatus.forProduct(prior,p):null;
+      stock.statuses=lineStatus.forProduct(states,p)?.map(r=>{
+        const old=previous?.find(t=>t.mode===r.mode&&t.packs===r.packs);
+        return old?.series&&!states.seriesIncluded?{...r,series:old.series}:{...r};
+      });
+    }
     return [p.id,stock];
   }));
+  await series.assigned([...result.values()].flatMap(p=>p.statuses||[]));
+  return result;
 }
 
 async function history(db,id) {

@@ -17,7 +17,7 @@ function badges(rows) {
         modes.get(mode)||['Уточнить в 1С','neutral'];
       return html`<span class="ds-supply-${tone}">${label}${packs>0?' · '+packs+' уп.':''}${tone==='reserved'?' в резерве':''}</span>`;
     })}
-  </div>`;
+  </div>${rows.flatMap(r=>r.series||[]).map(l=>html`<small class="ds-series">${l.label||'Данные серии временно недоступны'} · ${l.packs} уп.</small>`)}`;
 }
 
 function forItem(order,item,product) {

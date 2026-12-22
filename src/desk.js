@@ -93,6 +93,11 @@ function register({app,pool,admin,wrap,flash,page,inTx,normPhone,checkoutConfig,
     app.get(base+'/products',route(async(req,res)=>{
       res.json(await D.products(pool,req.query));
     },true));
+    app.get(base+'/product-series',route(async(req,res)=>{
+      const result=await require('./deskSeries').search(pool,req.query);
+      if(!result)throw new D.DeskError('Проверьте товары, склад и дату.');
+      res.json(result);
+    },true));
     app.post(base+'/clients',route(async(req,res)=>{
       const clients=await D.clients(pool,req.user,D.text(req.body.q));
       const saved=await addresses.available(pool,clients.filter(c=>!c.stopped&&!c.firstOrder).map(c=>c.subject));

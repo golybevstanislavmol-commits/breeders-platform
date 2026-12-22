@@ -642,6 +642,58 @@ test('Розница · сразу проводим новый заказ сот
  pointRow.Owner=id();
  await assert.rejects(draft(db,site.id,intake.retailMap(courier),env,io.read),/зону/);
  await assert.rejects(draft(db,site.id,{...intake.retailMap(courier),party:id()},env,io.read),/настройки/);
+ // Реальная очередь PostgreSQL, имитация УТ. При обрыве после POST находим точку повторным GET.
+ const addr={city:'Москва',street:'ул. Пример, 11',flat:'23',intercom:'секрет'};
+ const details={...courier,addr,address:require('../src/checkout').composeAddress(addr),delivery:{...courier.delivery,zoneId:'mkad'}};
+ const freshOrder=await add(uid);
+ await db.query('UPDATE orders SET details=$2 WHERE id=$1',[freshOrder.id,details]);
+ await intake.record(db,freshOrder);
+ const storeKey=id(),pkey=id(),warehousePoint={Ref_Key:storeKey,Owner:wh,Owner_Type:'StandardODATA.Catalog_Склады',НеИспользуется:false};
+ const sale={...historical,СкладыСведенияДоставки:[{Склад_Key:wh,ТочкаСклада_Key:storeKey,ЗонаСклада_Key:zone}],
+  АдресДоставкиЗначение:JSON.stringify({type:'Адрес',version:5,addressType:'РФ'})};
+ const directory=[{...pointRow,Owner:partner,DeletionMark:false,НеИспользуется:false}];
+ const courierIO=fake(),create=courierIO.create;
+ courierIO.create=async doc=>{await create(doc);courierIO.x.Ref_Key=id()};
+ courierIO.post=async key=>{
+  assert.equal(key,courierIO.x.Ref_Key);
+  courierIO.posts++;
+  Object.assign(courierIO.x,{Posted:true,Согласован:true,DataVersion:'2'});
+ };
+ courierIO.read=async(k,f,filter)=>{
+  if(k==='Catalog_ЗоныДоставки')return [{Description:'Москва',Ref_Key:zone,IsFolder:false}];
+  if(k==='Catalog_ТочкиДоставки'){
+   if(filter.includes(storeKey))return [warehousePoint];
+   if(filter.includes(pkey))return directory.slice(1);
+   return directory;
+  }
+  if(f.includes('СкладыСведенияДоставки'))return [sale,sale];
+  return baseRead(k,f,filter);
+ };
+ let writes=0;
+ courierIO.createPoint=async body=>{
+  writes++;
+  directory.push({...body,Ref_Key:pkey,DeletionMark:false});
+  throw Error('lost response');
+ };
+ const previewDelivery=()=>draft(db,freshOrder.id,intake.retailMap(details),env,courierIO.read);
+ await assert.rejects(previewDelivery(),/создана при отправке/);
+ assert.equal((await db.query('SELECT * FROM ut_delivery_points')).rowCount,0);
+ await tick(pool,fn=>fn(db),courierIO);
+ const sent=(await job()).find(r=>r.order_id===freshOrder.id);
+ assert.equal(sent.state,'synced',sent.error);
+ assert.equal(sent.job.balances[0].reserved,2);
+ assert.equal(courierIO.posts,1);
+ assert.equal(courierIO.x.ТочкаДоставки_Key,pkey);
+ assert.equal(courierIO.x.ЗонаДоставки_Key,zone);
+ assert.equal(courierIO.x.АдресДоставки,'Москва, ул. Пример, 11, кв. 23');
+ assert.match(courierIO.x.Комментарий,/секрет/);
+ assert.doesNotMatch(JSON.stringify(directory),/секрет/);
+ const links=await db.query('SELECT * FROM ut_delivery_points');
+ assert.equal(links.rows[0].point,pkey);
+ assert.equal((await previewDelivery()).doc.ТочкаДоставки_Key,pkey);
+ directory.pop();
+ await assert.rejects(previewDelivery(),/точку доставки/);
+ assert.equal(writes,1);
 });
 
 test('Общая карточка · проверяем связанную пару и историю, исключаем неоднозначность',async()=>{

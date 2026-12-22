@@ -11,7 +11,7 @@ function condition(ids, field = key) {
     return field + " eq guid'" + id + "'";
   }).join(' or ');
 }
-async function read(path, fields, filter, top = 500, order = '', skip = 0) {
+async function read(path, fields, filter, top = 500, order = '', skip = 0, complete = false) {
   const { url, authorization } = configuration(process.env);
   const target = new URL(path, url);
   target.search = '?$format=json&$top=' + top + '&$select=' + fields.join(',') +
@@ -32,7 +32,7 @@ async function read(path, fields, filter, top = 500, order = '', skip = 0) {
   }
   const data = JSON.parse(Buffer.concat(bytes).toString().replace(/^\uFEFF/, ''));
   const rows = data.value ?? data.d?.results;
-  if (!Array.isArray(rows) || rows.length > top || (!rows.length &&
+  if (!Array.isArray(rows) || rows.length > top || ((complete || !rows.length) &&
     (data['odata.nextLink'] || data['@odata.nextLink'] || data.d?.__next))) throw Error('format');
   return rows;
 }

@@ -205,7 +205,7 @@ async function tick(pool,inTx,io){
    if(job.action==='prepareEdit'){
     if(!require('./retailAccount').configured())await require('./retailAccount').refresh();
     await reviewRevision(client,o,job,job.revision);
-    const prepared=await draft(client,id,job.map,process.env,io?.read,job.revision);
+    const prepared=await draft(client,id,job.map,process.env,io?.read,job.revision,null,{job,io,original:o});
     check(prepared.duplicate===true,'Не найден номер исходного заказа 1С');
     alignRevision(job,o,prepared.doc,job.revision);
     await save({doc:prepared.doc,prior:job.doc,priorNames:job.names,names:job.revision.items.map(t=>t.name),action:'edit'});
@@ -222,7 +222,7 @@ async function tick(pool,inTx,io){
      check(allowed?.warehouse===job.map.warehouse,'Проверьте настройки создания клиента и склад');
      return clients.provision(client,order,io?.read,io?.insert);
     }:null;
-    const prepared=await draft(client,id,job.map,process.env,io?.read,null,resolve);
+    const prepared=await draft(client,id,job.map,process.env,io?.read,null,resolve,{job,io});
     check(prepared.hash===job.hash&&!prepared.duplicate,'Изменены данные или номер уже существует');
     await save({...prepared,map:job.map,names:o.items.map(i=>i.name),action:'create'});
    }

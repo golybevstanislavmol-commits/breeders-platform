@@ -28,3 +28,12 @@ CREATE TABLE IF NOT EXISTS ut_managers (
  CHECK ((manager_ref IS NULL) = (label IS NULL)),
  CHECK (manager_ref <> '00000000-0000-0000-0000-000000000000')
 );
+
+-- NULL означает, что POST мог пройти и повторять его до сверки нельзя.
+CREATE TABLE IF NOT EXISTS ut_delivery_points (
+ partner UUID NOT NULL,
+ address_hash TEXT NOT NULL,
+ point UUID,
+ created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+ PRIMARY KEY (partner,address_hash)
+);

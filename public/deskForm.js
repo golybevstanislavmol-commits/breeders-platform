@@ -9,15 +9,18 @@
   const submitText = submit.textContent;
   const stores = JSON.parse(form.dataset.stores);
   const orderWarehouse=field('orderWarehouse'), division=field('division');
-  let suggestedDivision=orderWarehouse.selectedOptions[0]?.dataset.division;
-  orderWarehouse.addEventListener('change',()=>{
-    const suggested=orderWarehouse.selectedOptions[0]?.dataset.division;
-    if(!division.disabled && !division.validity.customError && (!division.value || division.value===suggestedDivision))
-      division.value=suggested||'';
-    suggestedDivision=suggested;
-    totals();
+  let manualDivision=!!division.value, lastSuggestion='';
+  function suggestDivision(){
+    const option=orderWarehouse.selectedOptions[0]?.dataset;
+    if(division.value&&division.value!==lastSuggestion)manualDivision=true;
+    if(division.disabled||manualDivision||division.validity.customError||orderWarehouse.disabled)return;
+    division.value=lastSuggestion=(field('method').value==='courier'?option?.courierDivision:option?.division)||'';
+  }
+  orderWarehouse.addEventListener('change',()=>{suggestDivision();totals()});
+  form.addEventListener('change',e=>{
+    if(e.target.name==='method'){suggestDivision();totals()}
   });
-  division.addEventListener('change',totals);
+  division.addEventListener('change',()=>{manualDivision=!!division.value;totals()});
   let retryBody = null;
   const cart = new Map();
   const repeat = field('repeat_id');
@@ -849,9 +852,6 @@
     if (e.target.name === 'who') show('other', field('who').checked);
     if (['method', 'point', 'name', 'buyer_name', 'phone', 'r_phone', 'who'].includes(e.target.name) || e.target === el('recalculate') ||
         (!dynamic && edit && ['city', 'street'].includes(e.target.name))) totals();
-  });
-  if (dynamic) form.addEventListener('change', e => {
-    if (e.target.name === 'method') totals();
   });
   form.addEventListener('keydown', e => {
     if (e.key === 'Enter' && e.target.tagName === 'INPUT') e.preventDefault();

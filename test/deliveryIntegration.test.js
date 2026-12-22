@@ -144,7 +144,7 @@ test('Логистика, оформление и работа с рейсами
     const wrongUser=await post(manager,quote,input);
     for(const override of [{delivery_ticket:small.ticket},{delivery_ticket:wrongTotal.ticket},
       {delivery_ticket:wrongUser.ticket},{street:'Другой дом'},{delivery_ticket:''},{slot:'ночью'},
-      {date:'1999-01-01'},{date:''}]) {
+      {date:'1999-01-01'},{date:''},{date:'2099-12-01',staffDates:'true'}]) {
       assert.equal((await place({...fields,...override})).status,200);
       assert.equal((await one('SELECT count(*)::int AS n FROM orders')).n,0);
     }
@@ -165,6 +165,7 @@ test('Логистика, оформление и работа с рейсами
 
   await t.test('Менеджер оформляет заказ без маршрута и фиксирует согласованные дату и цену',async()=>{
     const html=(await manager(desk+'/new')).text;
+    assert.match(html,/type="date" name="date" data-desk-date/);
     const field=k=>html.match(new RegExp('name="'+k+'" value="([^"]+)"'))[1];
     const addr={city:'Москва',street:'Тестовая 1', goods:1024.58};
     const {quote:q,ticket}=await post(manager,quote,addr);
@@ -198,6 +199,13 @@ test('Логистика, оформление и работа с рейсами
     assert.equal(updated.details.delivery.warehouse,'Москва');
     assert.equal(updated.details.date,run);
     assert.equal(updated.details.delivery_price,100.50);
+    const date=require('../src/delivery/runs').moscowDay();
+    const manual=await manager(desk+'/new',{...order,key:randomUUID(),date});
+    assert.equal(manual.status,200);
+    const free=await one('SELECT details FROM orders WHERE id=$1',[manual.data.url.split('/').pop()]);
+    assert.equal(free.details.date,date);
+    assert.equal(free.details.delivery.matched,false);
+    assert.equal(free.details.delivery_price,null);
   });
 
   await t.test('После сохранения рейс исключает только север Майкопа, расчёт магазина остаётся выключенным',async()=>{

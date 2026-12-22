@@ -793,7 +793,7 @@
     show('preserve', same);
     show('reason', !same);
     show('schedule', !keep);
-    el('terms').textContent = keep ? 'Сохраняем доставку' : 'Прежние условия доставки';
+    el('terms').textContent = keep ? 'Сохраняем маршрут и стоимость' : 'Прежние условия доставки';
     return keep;
   }
   function totals() {

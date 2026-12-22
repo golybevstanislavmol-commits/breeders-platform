@@ -85,7 +85,7 @@ function orderFields(previous,linked,routing={divisions:[],defaults:{}}) {
   </section>`;
 }
 
-function form({ base, token, key, cfg, days, client, routing, repeat = null, edit = null }) {
+function form({ base, token, key, cfg, client, routing, repeat = null, edit = null }) {
   const methods = Object.keys(METHODS).filter(m => cfg[m]);
   const previous = edit?.details || repeat?.details || {};
   const other = !!edit && !!previous.for_other;
@@ -94,6 +94,8 @@ function form({ base, token, key, cfg, days, client, routing, repeat = null, edi
   const method = methods.includes(previous.method) ? previous.method : methods[0];
   const address = previous.method === 'courier' ? previous.addr || {} : {};
   const dynamic = cfg.courier && cfg.delivery?.enabled;
+  const today = require('./delivery/runs').moscowDay();
+  const initialDate = courier && previous.date >= today ? previous.date : '';
   return html`<link rel="stylesheet" href="/deskForm.css?v=14">
   ${cfg.courier ? deliveryAssets(dynamic) : ''}
   ${edit && html`<div class="df-lock" id="df-lock">
@@ -194,14 +196,11 @@ function form({ base, token, key, cfg, days, client, routing, repeat = null, edi
           ${courier && html`<div class="df-repeat">
             <b id="df-terms">Доставка в заказе</b>
             <span>${[deliveryDay(previous), previous.slot, previous.delivery?.route, deliveryCost(previous)].filter(Boolean).join(' · ')}</span>
-            <label id="df-preserve" class="df-check"><input id="df-recalculate" type="checkbox">Пересчитать доставку${(dynamic || days.length > 0) && ' и выбрать дату'}</label>
+            <label id="df-preserve" class="df-check"><input id="df-recalculate" type="checkbox">Пересчитать доставку</label>
             <small id="df-reason" hidden>После изменения адреса или суммы товаров проверьте новые условия доставки.</small>
           </div>`}
           <fieldset id="df-schedule">
-          ${dynamic ? deliveryPanel(courier && previous.date) : html`<div class="df-pair">
-            ${days.length > 0 && html`<label>Дата<select name="date"><option value="">Как можно скорее</option>
-              ${days.map(d => html`<option value="${d.value}" ${courier && previous.date === d.value && 'selected'}>${d.wd}, ${d.day}</option>`)}
-            </select></label>`}
+          ${dynamic ? deliveryPanel(initialDate) : html`<div class="df-pair">
             ${cfg.slots.length > 0 && html`<label>Время<select name="slot"><option value="">Любое</option>
               ${cfg.slots.map(slot => html`<option value="${slot}" ${courier && previous.slot === slot && 'selected'}>${slot}</option>`)}
             </select></label>`}
@@ -209,6 +208,10 @@ function form({ base, token, key, cfg, days, client, routing, repeat = null, edi
           ${cfg.courier_note && html`<small>${cfg.courier_note}</small>`}
           ${!dynamic && cfg.free_from != null && html`<small>Бесплатная доставка от ${rub(cfg.free_from)}</small>`}
           </fieldset>
+          <label>Дата доставки
+            <input type="date" name="date" data-desk-date min="${today}" value="${initialDate}" ${initialDate && 'required'}>
+            <small>Можно выбрать сегодня или любой будущий день, даже вне графика рейсов.</small>
+          </label>
         </fieldset>`}
         ${(!edit || !client.stopped) && html`<label class="df-check"><input type="checkbox" name="who" value="other" ${other && 'checked'}>Получит другой человек</label>
         <fieldset id="df-other" ${!other && 'hidden disabled'}>${contacts('r_', other ? previous : {})}</fieldset>`}
@@ -248,7 +251,7 @@ function form({ base, token, key, cfg, days, client, routing, repeat = null, edi
   </form>
   ${edit && html`<script src="/deskDraft.js?v=2" defer></script>`}
   <script src="/deskAddress.js?v=1" defer></script>
-  <script src="/deskForm.js?v=21" defer></script>`;
+  <script src="/deskForm.js?v=22" defer></script>`;
 }
 
 module.exports = { form, clientForForm };

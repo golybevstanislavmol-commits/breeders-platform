@@ -102,6 +102,8 @@ test('Рабочее место менеджера на изолированно
     denied(await create({ subject: 'new', phone: '8 (900) 000-00-14', name: 'Борис', consent: 'yes' }));
     denied(await create({ subject: 'new', phone: '+79000000016', name: 'Наталья', consent: '' }));
     denied(await create({ street: '' }));
+    denied(await create({ date:require('../src/delivery/runs').moscowDay(-1) }));
+    denied(await create({ date:'2099-02-29' }));
     for (const lines of [[], [{ ...line, price: 1 }], [{ ...line, qty: 1000 }], [line, line],
       [{ ...line, qty: 0 }], [{ ...line, qty: 1.5 }]]) {
       const res = await create({ lines: JSON.stringify(lines) });
@@ -112,7 +114,7 @@ test('Рабочее место менеджера на изолированно
   });
 
   await t.test('Повторная отправка, сумма с копейками, доступ к карточке и начисление один раз', async () => {
-    const body = form();
+    const body = form({date:require('../src/delivery/runs').moscowDay(180)});
     const results = await Promise.all([a(desk + '/new', body), a(desk + '/new', body)]);
     const { url } = json(results[0]);
     assert.equal(json(results[1]).url, url);
@@ -128,6 +130,7 @@ test('Рабочее место менеджера на изолированно
     assert.equal(o.items[0].qty, 2);
     assert.equal(o.items[0].product_id, product.id);
     assert.equal(o.details.payment, 'cash');
+    assert.equal(o.details.date,body.date);
     assert.equal((await customer('/app/orders/' + id)).status, 200);
     assert.equal((await admin(adminDesk + '/' + id)).status, 200);
     const detail = await a(url);

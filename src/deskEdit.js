@@ -64,10 +64,11 @@ function parse(o,b,cfg,total,actor) {
   check(!input.who || ['me','other'].includes(input.who),'Проверьте получателя.',400);
   check(!input.contact || ['call','telegram','whatsapp'].includes(input.contact),'Проверьте способ связи.',400);
   if (keep) {
-    check(!b.date && !b.slot && !b.delivery_ticket,'Для смены даты пересчитайте доставку.');
-    input.date=input.slot='';
+    check(!b.slot && !b.delivery_ticket,'Для смены интервала пересчитайте доставку.');
+    if (input.date===prev.date) input.date='';
+    input.slot='';
   }
-  const {details:d,comment,errors}=CO.parseCheckout(input,cfg,o,[],{staffOrder:!!o.created_by});
+  const {details:d,comment,errors}=CO.parseCheckout(input,cfg,o,[],{staffOrder:!!o.created_by,staffDates:true});
   check(!errors.length,errors.join('. '),400);
   if (d.addr && (d.addr.city!==prev.addr?.city || d.addr.street!==prev.addr?.street)) d.addr.label=d.addr_label='';
   if (!input.contact) delete d.contact;
@@ -77,11 +78,11 @@ function parse(o,b,cfg,total,actor) {
       d.addr.city===prev.addr?.city && d.addr.street===prev.addr?.street,
       'Изменился адрес или сумма заказа. Пересчитайте доставку.');
     d.delivery_price=prev.delivery_price??null;
-    d.date=prev.date||'';
+    d.date=d.date||prev.date||'';
     d.slot=prev.slot||'';
     if (prev.delivery) d.delivery=prev.delivery;
   } else {
-    const err=applyDelivery(cfg,d,b,total,actor);
+    const err=applyDelivery(cfg,d,b,total,actor,undefined,{staffDates:true});
     check(!err,err);
   }
   check(String(d.delivery_price??'')===b.expected_delivery,'Стоимость доставки изменилась. Проверьте сумму.');

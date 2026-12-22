@@ -1,6 +1,5 @@
 const { randomUUID } = require('node:crypto');
 const { html } = require('./html');
-const CO = require('./checkout');
 const D = require('./deskData');
 const warehouse = require('./onec/warehouse');
 const addresses = require('./services/clientAddresses');
@@ -88,7 +87,7 @@ function register({app,pool,admin,wrap,flash,page,inTx,normPhone,checkoutConfig,
       const [cfg,orderFields]=await Promise.all([checkoutConfig(),routing.directory()]);
       if (client && !client.stopped) client.addresses=await addresses.list(pool,client.subject);
       const team=teamView(req.user,req.query) || !!client?.teamOrder;
-      show(req,res,'Новый заказ',form({base,client,repeat,cfg,routing:orderFields,days:CO.dayOptions(cfg),token:token(req),key:randomUUID()}),
+      show(req,res,'Новый заказ',form({base,client,repeat,cfg,routing:orderFields,token:token(req),key:randomUUID()}),
         {newOrder:true,team,back:team?base+'?team=1':base});
     }));
     app.get(base+'/products',route(async(req,res)=>{
@@ -126,7 +125,7 @@ function register({app,pool,admin,wrap,flash,page,inTx,normPhone,checkoutConfig,
         editOrder.prepare(pool,req.user,req.params.id,back),checkoutConfig(),routing.directory()
       ]);
       if (!client.stopped) client.addresses=await addresses.list(pool,client.subject);
-      show(req,res,'Изменить заказ № '+edit.id,form({base,client,edit,cfg,routing:orderFields,days:CO.dayOptions(cfg),token:token(req)}),
+      show(req,res,'Изменить заказ № '+edit.id,form({base,client,edit,cfg,routing:orderFields,token:token(req)}),
         {editing:true,team:teamView(req.user,req.query),back});
     }));
     app.post(base+'/:id/edit',route(async(req,res)=>{

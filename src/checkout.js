@@ -95,7 +95,7 @@ const phoneDigits = (s) => String(s || '').replace(/\D/g, '');
 
 // Разбор формы оформления. saved — адресная книга участника (строки user_addresses).
 // addrOp — что сделать с книгой: use (адрес как есть), update (адрес исправили), insert (новый адрес).
-function parseCheckout(body, cfg, user, saved, {staffOrder=false} = {}) {
+function parseCheckout(body, cfg, user, saved, {staffOrder=false, staffDates=false} = {}) {
   const missingPhone = value => staffOrder ? !value.trim() : phoneDigits(value).length < 10;
   const str = (v, max) => String(v == null ? '' : v).trim().slice(0, max);
   const errors = [];
@@ -131,7 +131,14 @@ function parseCheckout(body, cfg, user, saved, {staffOrder=false} = {}) {
       d.addr = a; addrOp = { type: 'insert', a };
     }
     if (d.addr) { d.address = composeAddress(d.addr); d.addr_note = d.addr.note || ''; d.addr_label = d.addr.label || ''; }
-    if (cfg.delivery?.enabled) {
+    if (staffDates) {
+      // Право задаёт рабочее место, независимо от того, кто создал заказ.
+      const { validDay, moscowDay } = require('./delivery/runs');
+      d.date = body.date || '';
+      if (d.date && (!validDay(d.date) || d.date < moscowDay())) errors.push('Выберите сегодня или будущую дату доставки');
+      d.slot = !cfg.delivery?.enabled && cfg.slots.includes(body.slot) ? body.slot : '';
+      if (body.slot && !d.slot) errors.push('Интервал доставки недоступен. Выберите другое время');
+    } else if (cfg.delivery?.enabled) {
       // Маршрут, дату и цену проверяет сервис доставки по адресу и сумме всего заказа.
       d.date = body.date || '';
       d.slot = '';
@@ -249,7 +256,7 @@ function cartPage({ items, out, balance, tier, earn }) {
 function deliveryAssets(dynamic) {
   return html`<link rel="stylesheet" href="/deliveryCheckout.css?v=2">
     <script defer src="/checkoutAddress.js?v=1"></script>
-    ${dynamic && html`<script defer src="/deliveryCheckout.js?v=3"></script>`}`;
+    ${dynamic && html`<script defer src="/deliveryCheckout.js?v=4"></script>`}`;
 }
 
 function deliveryPanel(date = '') {

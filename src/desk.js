@@ -38,7 +38,7 @@ function register({app,pool,admin,wrap,flash,page,inTx,normPhone,checkoutConfig,
         catch(e) {
           if (!(e instanceof D.DeskError)) throw e;
           res.status(e.status);
-          if (json) return res.json({error:e.message,productChange:e.productChange,lockLost:e.lockLost,canResume:e.canResume});
+          if (json) return res.json({error:e.message,productChange:e.productChange,seriesNotice:e.seriesNotice,lockLost:e.lockLost,canResume:e.canResume});
           const path=req.params.id && e.status===409?base+'/'+req.params.id+context(req):base;
           page(req,res,'Проверьте заказ',html`<section class="panel"><h2>${e.message}</h2><a href="${path}">${path===base?'Вернуться к заказам':'Открыть карточку заказа'}</a></section>`);
         }
@@ -115,7 +115,10 @@ function register({app,pool,admin,wrap,flash,page,inTx,normPhone,checkoutConfig,
       res.json({url:base+'/'+id});
     },true));
     app.get(base+'/locks',route(async(req,res)=>{
-      res.json({items:await D.editLocks(pool,req.user,req.query.ids)});
+      const watch=req.query.alerts==='1';
+      const items=watch&&req.query.ids===''?[]:await D.editLocks(pool,req.user,req.query.ids,watch);
+      const alerts=watch?await D.seriesAlerts(pool,req.user):undefined;
+      res.json({items,alerts});
     },true));
     app.post(base+'/:id/lock',route(async(req,res)=>{
       res.json(await inTx(db=>editOrder.lock(db,req)));
@@ -152,6 +155,7 @@ function register({app,pool,admin,wrap,flash,page,inTx,normPhone,checkoutConfig,
       ]);
       o.checkoutLink=checkoutLink;
       o.warehouse_state=warehouseState;
+      if (o.series_alert) o.seriesOptions=await require('./deskSeries').alternatives(pool,o);
       const row = rowIndex(req.query);
       const target = data.rows.find(r=>r.id===o.id) || data.rows[Math.min(row,data.rows.length-1)];
       const back = base+search(data)+(target?'#order-'+target.id:'');

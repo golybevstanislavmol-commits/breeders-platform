@@ -1,6 +1,6 @@
 const {exchange,Stop,check,checkWarehouse,fingerprint,draft}=require('./exchange');
 const warehouse=require('./warehouse');
-const {lineKey}=require('./identity');
+const {lineKey,ref,variant}=require('./identity');
 const intake=require('./intake');
 const clients=require('./newClient');
 const {award}=require('../points');
@@ -182,19 +182,43 @@ async function finish(db,id,job,result){
  }
  const saved={...job,...result,invoiceStep:null,orderCheckpoint:null,prior:null,priorNames:null,revision:null,editActor:null,editAttempted:false,action:'poll',hash:fingerprint(o)};
  delete saved.seriesChoices;
- if(job.action==='edit')delete saved.seriesWarning;
+ if(['create','edit','cancel'].includes(job.action)){
+  delete saved.seriesWarning;
+  if(o.series_alert)await db.query('UPDATE orders SET series_alert=NULL WHERE id=$1',[id]);
+ }
  await db.query("UPDATE ut_orders SET state=$2,job=$3,updated_at=now(),due=now()+interval '10 minutes',error=NULL WHERE order_id=$1",
  [id,result.closed||o.status==='delivered'?'done':'synced',saved]);
 }
 
+// В уведомление передаём только отказавшую строку, без шапки заказа и контактов.
+function seriesAlert(o,row,e){
+ const {job}=row,edit=job.action==='edit';
+ const alert={actor:job.editActor||row.actor||o.created_by,at:new Date().toISOString(),message:e.message,edit};
+ if(!e.seriesKey||!Number.isFinite(e.available))return alert;
+ const i=job.doc.Товары.findIndex(t=>lineKey(t)===e.seriesKey);
+ const t=job.doc.Товары[i],p=(job.revision?.items||o.items)[i];
+ const details=job.revision?.details||o.details||{};
+ const store=require('./orderRouting').warehouse(details);
+ if(!t||!Number.isSafeInteger(p?.product_id)||!Array.isArray(p.seriesChoice)||
+    !p.seriesChoice.every(l=>ref(l?.id)&&Number.isSafeInteger(l.packs)&&l.packs>0)||
+    !require('../cities').stores.includes(store))return alert;
+ const units=t.Количество/t.КоличествоУпаковок;
+ const item=ref(t.Номенклатура_Key),v=variant(t.Характеристика_Key),wh=ref(t.Склад_Key);
+ if(!item||!v||!wh||!Number.isSafeInteger(units)||units<=0)return alert;
+ return {...alert,productId:p.product_id,sku:p.sku||'',name:p.name||'',qty:p.qty,
+  choice:p.seriesChoice.map(({id,packs,label})=>({id,packs,label:label||''})),
+  store,date:require('../delivery/runs').validDay(details.date)?details.date:'',
+  units,available:e.available,lots:e.lots,item,variant:v,warehouse:wh};
+}
+
 // Возвращаем доступ к редактированию только при отказе до записи заказа.
 // После любой попытки POST/PATCH остаётся обычная ручная сверка с 1С.
-async function refuseSeries(db,id,message){
+async function refuseSeries(db,id,e){
  const {o,row}=await locked(db,id);
- const job=row?.job;
+ const job=row?.job,{message}=e;
  if(row?.state!=='working'||!job.map?.retail||job.hash!==fingerprint(o)||job.orderCheckpoint)return false;
  if(job.action==='create'&&!job.attempted&&!job.ref){
-  await db.query('UPDATE orders SET onec_review=$2 WHERE id=$1',[id,message]);
+  await db.query('UPDATE orders SET onec_review=$2,series_alert=$3 WHERE id=$1',[id,message,seriesAlert(o,row,e)]);
   await db.query('DELETE FROM ut_orders WHERE order_id=$1',[id]);
   return true;
  }
@@ -202,6 +226,7 @@ async function refuseSeries(db,id,message){
  const prior={...job,action:'poll',doc:job.prior,names:job.priorNames,seriesWarning:message,
   prior:null,priorNames:null,revision:null,editActor:null,editAttempted:false};
  delete prior.seriesChoices;
+ await db.query('UPDATE orders SET series_alert=$2 WHERE id=$1',[id,seriesAlert(o,row,e)]);
  await db.query("UPDATE ut_orders SET state='synced',job=$2,error=NULL,updated_at=now(),due=now()+interval '10 minutes' WHERE order_id=$1",
   [id,prior]);
  return true;
@@ -254,7 +279,7 @@ async function tick(pool,inTx,io){
    const result=await exchange(job,save,io);
    await inTx(db=>finish(db,id,job,result));
   }catch(e){
-   if(e instanceof Stop&&e.manualSeries&&await inTx(db=>refuseSeries(db,id,e.message)))return;
+   if(e instanceof Stop&&e.manualSeries&&await inTx(db=>refuseSeries(db,id,e)))return;
    // Never replay a refused change after the warehouse releases an order.
    // If PATCH was already accepted, polling the original snapshot exposes the difference.
    const stopped=e instanceof Stop&&e.warehouse;

@@ -1,3 +1,19 @@
+#df-series-notice {
+  border:1px solid #efd2a6; border-radius:15px; padding:14px; background:var(--warn-soft);
+  color:#853c12; scroll-margin-top:125px;
+}
+#df-series-notice b { font-size:15px }
+#df-series-notice div { margin:5px 0 }
+#df-series-notice small { color:inherit }
+#df-series-notice .df-link { margin:12px 8px 0 0; background:white }
+#df-series-notice.is-amended { color:#195783; background:var(--soft); border-color:var(--line) }
+#df-lot-limit,#df-lot-shortage { font-size:13px; padding:10px 12px; margin:10px 0; border-radius:12px }
+#df-lot-limit,#df-lot-shortage.is-ready { color:#195783; background:var(--soft) }
+#df-lot-shortage { color:#853c12; background:var(--warn-soft) }
+.df-lot-fill {
+  grid-column:1/-1; min-height:40px; padding:7px 14px; font:700 14px/1.3 var(--text);
+  color:#176595; background:var(--soft); border:none; border-radius:11px;
+}
 .df-lot-block {
   grid-column:1/-1; border-radius:14px; background:#f5fafd; padding:8px 12px 10px;
   font-size:13px; color:#195783; line-height:1.6; font-variant-numeric:tabular-nums;

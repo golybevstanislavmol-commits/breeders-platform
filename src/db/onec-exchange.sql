@@ -16,6 +16,8 @@ CREATE UNIQUE INDEX IF NOT EXISTS ut_ref ON ut_orders ((job->>'ref')) WHERE job-
 -- Снимок режима в момент оформления. У старых заказов автоматическая отправка не включается.
 ALTER TABLE orders ADD COLUMN IF NOT EXISTS onec_auto boolean NOT NULL DEFAULT false;
 ALTER TABLE orders ADD COLUMN IF NOT EXISTS onec_review text;
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS series_alert jsonb;
+CREATE INDEX IF NOT EXISTS orders_series_alert ON orders(id) WHERE series_alert IS NOT NULL;
 
 -- Отключённая вручную связь остаётся пустой и не восстанавливается при старте.
 CREATE TABLE IF NOT EXISTS ut_managers (

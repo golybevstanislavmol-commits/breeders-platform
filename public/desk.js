@@ -72,15 +72,76 @@
     form.setAttribute('aria-busy','true');
   }));
   const labels = [...document.querySelectorAll('.ds-lock[data-editor]')];
-  if (labels.length) {
+  const inbox = document.querySelector('[data-series-inbox]');
+  const issue = document.getElementById('ds-series-note');
+  if (labels.length || inbox) {
     const ids = [...new Set(labels.map(el => el.dataset.editor))];
-    const url = document.querySelector('.desk[data-locks]').dataset.locks + '?ids=' + ids.join(',');
+    const url = document.querySelector('.desk[data-locks]').dataset.locks + '?alerts=1&ids=' + ids.join(',');
     const panel = document.querySelector('.ds-lock-panel');
     let request, timer;
+    function notices(items, alerts) {
+      if (inbox && Array.isArray(alerts)) {
+        const key = alerts.map(a => a.id + '/' + a.at).join(',');
+        if (inbox.dataset.key !== key) {
+          inbox.dataset.key = key;
+          inbox.hidden = !alerts.length;
+          inbox.replaceChildren();
+          if (!inbox.hidden) {
+            const title = document.createElement('b');
+            title.textContent = '1С · проверьте выбранные серии';
+            inbox.append(title);
+            for (const a of alerts) {
+              const link = document.createElement('a');
+              link.href = inbox.dataset.seriesInbox + '/' + a.id + '#ds-series-note';
+              link.textContent = 'Заказ № ' + a.id + (a.sku ? ' · арт. ' + a.sku : '') + ' →';
+              inbox.append(link);
+            }
+            const all = document.createElement('a');
+            all.href = inbox.dataset.seriesInbox + '?view=series';
+            all.textContent = 'Все заказы с заменой';
+            inbox.append(all);
+          }
+        }
+      }
+      if (!issue) return;
+      const row = items.find(r => String(r.id) === issue.dataset.order);
+      if (!row || (row.series_at || '') === issue.dataset.noticeAt) return;
+      // Не перезагружаем карточку с незавершёнными действиями менеджера.
+      issue.dataset.noticeAt = row.series_at || '';
+      issue.hidden = false;
+      const title = document.createElement('b');
+      title.textContent = row.series_at ? '1С · требуется замена серии' : 'Статус заказа изменился';
+      const link = document.createElement('a');
+      link.href = location.pathname + location.search;
+      link.textContent = row.series_at ? 'Посмотреть варианты замены →' : 'Обновить заказ →';
+      issue.replaceChildren(title, row.series_message || '', link);
+    }
+    const filter = document.querySelector('[data-series-count]');
+    const option = document.querySelector('.ds-mobile-view option[value="series"]');
+    function updateStep(label, order) {
+      if (!order || !label.closest('a') || (order.series_at || '') === label.dataset.seriesAt) return;
+      const change = Number(!!order.series_at) - Number(!!label.dataset.seriesAt);
+      label.dataset.seriesAt = order.series_at || '';
+      const step = label.nextElementSibling;
+      if (step?.tagName === 'SMALL') {
+        step.className = order.series_at ? 'ds-warn' : '';
+        step.textContent = order.series_at ? 'Заменить серию' : 'Открыть актуальный заказ';
+      }
+      if (filter && change) {
+        const n = Math.max(0, Number(filter.dataset.seriesCount) + change);
+        const active = filter.getAttribute('aria-current') === 'page';
+        filter.hidden = !n && !active;
+        filter.dataset.seriesCount = n;
+        const text = 'Заменить серию · ' + n;
+        filter.textContent = text + (active ? ' ×' : '');
+        if (option) option.textContent = text;
+      }
+    }
     function update(items) {
       const byId = new Map(items.map(item => [String(item.id), item]));
       for (const label of labels) {
         const order = byId.get(label.dataset.editor);
+        updateStep(label, order);
         const text = order?.lock_id ? 'Редактирует ' + order.lock_name : '';
         if (label.textContent !== text) label.textContent = text;
       }
@@ -111,8 +172,11 @@
       try {
         const res = await fetch(url, { signal, cache:'no-store', redirect:'error' });
         if (!res.ok) return;
-        const { items } = await res.json();
-        if (!signal.aborted && Array.isArray(items)) update(items);
+        const { items, alerts } = await res.json();
+        if (!signal.aborted && Array.isArray(items)) {
+          notices(items, alerts);
+          update(items);
+        }
       } catch {
         // При потере связи сохраняем последние сведения. Сервер проверит блокировку при записи.
       } finally { clearTimeout(timeout); }
@@ -124,7 +188,7 @@
       if (immediate) refreshLocks();
       timer = setInterval(refreshLocks, 15000);
     }
-    watch(false);
+    watch(true);
     document.addEventListener('visibilitychange', () => watch(true));
   }
   window.addEventListener('pageshow', event => {

@@ -157,6 +157,11 @@ window.deskDraft = function ({form, el, field, cart, lineSeries, calculator, add
   window.addEventListener('beforeunload',flushLast);
   return {
     changed,flushLast,remove,
+    // Состав уже есть в теле отправки. Запоминаем остальные поля формы,
+    // даже если менеджер нажал сохранить до очередного автосохранения.
+    attachForSave(body) {
+      attach(body,JSON.stringify({fields:JSON.parse(snapshot()).fields}));
+    },
     get blocked() { return conflict; },
     resume(body) {
       if (writer) body.set('writer',writer);

@@ -213,6 +213,39 @@ test('Правка существующего заказа в рабочем м�
     assert.equal((await one('SELECT manager FROM analytics_actions WHERE subject=$1 ORDER BY id DESC',[subject])).manager,manager.id);
   });
 
+  await t.test('Оповещение об отказе видно автору правки у чужого клиента и ответственному. Обычный опрос замков не меняется',async()=>{
+    const id=await seed(),lot=randomUUID();
+    const message='Осталась 1 упаковка из 3 <проверить>',at=new Date().toISOString();
+    const issue={actor:colleague.id,edit:false,message,at,sku:original.sku,qty:3,store:'Варшавка',
+      productId:original.id,choice:[{id:lot,label:'Партия',packs:3}]};
+    await db.query('UPDATE orders SET series_alert=$2,onec_review=$3 WHERE id=$1',[id,issue,message]);
+    const alerts=async who=>{
+      const res=await who.request('/manager/orders/locks?alerts=1&ids=');
+      assert.equal(res.status,200);
+      return JSON.parse(res.text).alerts;
+    };
+    for(const who of [other,owner]){
+      assert.deepEqual(await alerts(who),[{id,at,sku:original.sku}]);
+      const page=await who.request('/manager/orders?view=series');
+      assert.match(page.text,/Заменить серию/);
+      assert.match(page.text,new RegExp('id="order-'+id+'"'));
+    }
+    assert.deepEqual(await alerts(head),[]);
+    const locks=await other.request('/manager/orders/locks?alerts=1&ids='+id);
+    assert.equal(JSON.parse(locks.text).items[0].series_message,message);
+    assert.deepEqual(await other.locks(id),[{id,lock_name:null,lock_id:null}]);
+    const card=(await other.request(other.url(id))).text;
+    assert.match(card,/Осталась 1 упаковка из 3 &lt;проверить&gt;/);
+    assert.match(card,/Подобрать замену/);
+    assert.ok(!card.includes(lot));
+    const editor=await other.edit(id);
+    assert.match(editor.text,/df-series-notice/);
+    assert.ok(!editor.text.includes(lot));
+    await db.query("UPDATE orders SET status='cancelled' WHERE id=$1",[id]);
+    assert.deepEqual(await alerts(other),[]);
+    assert.doesNotMatch((await other.request(other.url(id))).text,/Осталась 1 упаковка/);
+  });
+
   const snapshot=(b,seq,comment,lines=[original])=>({version:b.version,lease:b.lease,revision:b.revision,seq,
     draft:JSON.stringify({fields:{comment,street:'Дом 5',query:'Корм'},lines})});
   const draftRow=id=>one('SELECT * FROM order_edit_drafts WHERE order_id=$1 AND editor_id=$2',[id,manager.id]);

@@ -47,9 +47,11 @@ const masked = phone => '+7 ··· ··· ' + phone.slice(-4,-2) + ' ' + phone.s
 const remoteStatus = {КОбеспечению:'К обеспечению',Закрыт:'Закрыт',КВыполнению:'К выполнению'};
 const exchange = {queued:'В очереди',working:'Идёт обмен',synced:'Проведён в 1С',done:'Завершено',error:'Требуется проверка'};
 const actions = {confirmed:'Подтвердить заказ',shipped:'Отметить отгрузку',delivered:'Подтвердить получение'};
-const special = ['delivery','error','manual','review','free'];
+const special = ['series','delivery','error','manual','review','free'];
+const seriesIssue=o=>o.series_alert && ['new','confirmed'].includes(o.status) &&
+  (!o.exchange||o.exchange==='synced') ? o.series_alert : null;
 const repeatLink=(base,id,subject)=>html`<a class="ds-repeat" href="${base}/new?repeat=${id}&subject=${subject}">Повторить и изменить</a>`;
-const lockLabel=o=>html`<small class="ds-lock" data-editor="${o.id}">${o.lock_id && 'Редактирует '+o.lock_name}</small>`;
+const lockLabel=o=>html`<small class="ds-lock" data-editor="${o.id}" data-series-at="${seriesIssue(o)?.at||''}">${o.lock_id && 'Редактирует '+o.lock_name}</small>`;
 
 // Только параметры нашей очереди, без перенаправлений на произвольный URL.
 function search({view,q,subject,source,page,team,owner}, row) {
@@ -70,6 +72,7 @@ function nextStep(o, admin, team) {
   if (o.exchange==='error') return html`<small class="ds-warn">Проверить обмен с 1С</small>`;
   if (['queued','working'].includes(o.exchange)) return html`<small>Ждём ответ 1С</small>`;
   if (['delivered','cancelled'].includes(o.status)) return '';
+  if (seriesIssue(o)) return html`<small class="ds-warn">Заменить серию${o.series_alert.sku?' · '+o.series_alert.sku:''}</small>`;
   if (!o.exchange && o.onec_review) return html`<small class="ds-warn">Проверить в 1С</small>`;
   if (o.exchange && !flow.nextStatuses(o).length) return html`<small class="ds-warn">Сверить с 1С</small>`;
   if ((admin||team) && o.assignable && !o.owner_id) return html`<small>Назначить ответственного</small>`;
@@ -79,8 +82,8 @@ function nextStep(o, admin, team) {
 
 function frame(base,title,content,{newOrder=false,data,back,backLabel,team,editing=false}={}) {
   const admin = base==='/admin/desk';
-  return html`<link rel="stylesheet" href="/desk.css?v=10">
-  <script defer src="/desk.js?v=3"></script>
+  return html`<link rel="stylesheet" href="/desk.css?v=11">
+  <script defer src="/desk.js?v=4"></script>
   <div class="desk" data-locks="${base}/locks">
     <nav class="ds-nav ds-toolbar" aria-label="Рабочее место">
       ${data ? html`<a href="${admin?'/admin/orders':'/manager'+search({team,owner:data.owner})}">← ${admin?'Админка':team?'Клиенты отдела':'Мои клиенты'}</a>`
@@ -88,7 +91,8 @@ function frame(base,title,content,{newOrder=false,data,back,backLabel,team,editi
       ${data && !admin && html`<a href="${base}/archive">Архив заказов</a>`}
       ${admin && html`<a href="/admin/users?role=manager">Менеджеры</a>`}
       ${data && html`<div class="ds-nav ds-alerts">
-        ${special.filter(v=>data.filters[v] && (data.counts[v]>0 || data.view===v || v==='free')).map(v=>html`<a
+        ${special.filter(v=>data.filters[v] && (data.counts[v]>0 || data.view===v || v==='free'||v==='series')).map(v=>html`<a
+          ${v==='series'&&html`data-series-count="${data.counts[v]}" ${!data.counts[v]&&data.view!==v&&'hidden'}`}
           class="${v==='delivery'?'ds-attention':v==='free'?'':'ds-warn'}" aria-current="${data.view===v?'page':'false'}"
           href="${base+search({...data,view:v===data.view?'open':v,page:1})}">${data.filters[v]} · ${data.counts[v]}${data.view===v?' ×':''}</a>`)}
       </div>`}
@@ -105,6 +109,7 @@ function queue(base,data,buyer,archive,archivePage) {
   const toggle = active => base+search({view:view==='free'?'open':view,team:active,source,q,
     subject:active||!buyer?.teamOrder?subject:''});
   return html`
+  <aside class="ds-series-note" data-series-inbox="${base}" role="status" aria-live="polite" hidden></aside>
   ${base==='/manager/orders' && html`<nav class="ds-filters ds-team" aria-label="Область работы">
     <a href="${toggle(false)}" aria-current="${team?'false':'page'}">Мои заказы</a>
     <a href="${toggle(true)}" aria-current="${team?'page':'false'}">Весь отдел</a>
@@ -280,6 +285,23 @@ function eventChanges(event,stopped) {
   </details>`;
 }
 
+function seriesPanel(o,href,canEdit) {
+  const issue=seriesIssue(o);
+  const options=o.seriesOptions;
+  return html`<section class="ds-series-note" id="ds-series-note" role="alert" data-order="${o.id}"
+      data-notice-at="${issue?.at||''}" ${!issue&&'hidden'}>
+    ${issue&&html`<b>${issue.edit?'Правка не записана в 1С':'Заказ не отправлен в 1С'} · проверьте серии</b>
+      <div>${issue.message}</div>
+      ${issue.edit&&html`<small>В 1С сохранился прежний состав.${o.my_draft?' Ваши изменения остались в черновике.':''}</small>`}
+      ${options?.series.length>0&&html`<strong>${warehouse(issue.store)} · доступные серии</strong>
+        <ul>${options.series.slice(0,4).map(l=>html`<li>${l.label} · <b>${l.packs} шт.</b></li>`)}</ul>
+        ${options.series.length>4&&html`<small>Ещё ${options.series.length-4} в подборе</small>`}
+        ${options.series.reduce((n,l)=>n+l.packs,0)>options.limit&&html`<small>Общий лимит склада · ${options.limit} шт.</small>`}`}
+      ${options&&(!options.series.length||options.limit<issue.qty)&&html`<small>На весь объём партий не хватает. Уменьшите количество или выберите автоподбор с обеспечением недостающего товара.</small>`}
+      ${canEdit&&html`<a class="ds-btn" data-write href="${href}#df-series-notice">Подобрать замену</a>`}`}
+  </section>`;
+}
+
 function detail(base,o,events,token,assign,snapshot,runs,data,row) {
   const d=o.details||{},admin=base==='/admin/desk',readOnly=!!o.readOnly;
   const profile=admin?(o.subject.startsWith('c')?'/admin/breeders/contact/'+o.subject.slice(1):'/admin/users/'+o.user_id):'/manager/'+o.subject+search({team:data.team,owner:data.owner});
@@ -304,6 +326,7 @@ function detail(base,o,events,token,assign,snapshot,runs,data,row) {
         </div>
         <small>${channel(o)} · ${stamp(o.created_at)} МСК${admin?' · '+owner(o):''}</small>
         ${readOnly ? html`<small>Только просмотр · ${owner(o)}</small>` : lockPanel(base,o,token,data,row)}
+        ${!readOnly&&seriesPanel(o,base+'/'+o.id+'/edit'+search(data,row),!o.lock_id&&!blocked&&!retry)}
         ${retry&&!o.lock_id&&html`<form method="post" action="${url}" class="ds-tip">
           ${fields}<b>Предыдущая правка не записана в 1С</b>
           <p>В заказе пока прежний состав. При повторе недостающее количество попадёт в 1С «К обеспечению».</p>
@@ -311,7 +334,7 @@ function detail(base,o,events,token,assign,snapshot,runs,data,row) {
           <p>Товары после правки · ${rub(o.retry_edit.total)}</p>
           <button class="ds-btn" data-write name="status" value="retry_edit">Повторить отправку правки в 1С</button>
         </form>`}
-        ${!readOnly && !o.lock_id && !retry && blocked!==flow.paymentEditBlock && (blocked ? html`<small>${blocked} ${['queued','working'].includes(o.exchange)&&html`<a href="${base}/${o.id}${search(data,row)}">Обновить статус</a>`}</small>` : html`<a class="ds-btn ds-soft" data-write href="${base}/${o.id}/edit${search(data,row)}">${o.my_draft?'Продолжить редактирование':'Изменить заказ'}</a>`)}
+        ${!readOnly && !o.lock_id && !retry && (!seriesIssue(o)||blocked) && blocked!==flow.paymentEditBlock && (blocked ? html`<small>${blocked} ${['queued','working'].includes(o.exchange)&&html`<a href="${base}/${o.id}${search(data,row)}">Обновить статус</a>`}</small>` : html`<a class="ds-btn ds-soft" data-write href="${base}/${o.id}/edit${search(data,row)}">${o.my_draft?'Продолжить редактирование':'Изменить заказ'}</a>`)}
         ${!admin && !readOnly && html`<div class="ds-pair ds-tip"><b>${o.owner_id?'Ответственный · '+o.owner:'Без ответственного'}</b>
           ${data.lead && !o.lock_id && !o.stopped && html`<a data-write href="${profile}${profile.includes('?')?'&':'?'}assign=1#responsible">${o.owner_id?'Передать клиента':'Назначить ответственного'} →</a>`}</div>`}
         <div class="ds-pair"><h2>${readOnly ? o.name : html`<a href="${profile}">${o.name} →</a>`}</h2>
@@ -348,8 +371,8 @@ function detail(base,o,events,token,assign,snapshot,runs,data,row) {
         ${!o.lock_id && assign}
       </section>
       <section class="ds-box">
-        ${o.series_warning && html`<p class="ds-warn">${o.series_warning}</p>`}
-        ${!o.exchange && o.onec_review && ['new','confirmed','shipped'].includes(o.status) && html`<div class="ds-tip">1С · Ручная проверка. ${o.onec_review}</div>`}
+        ${!o.series_alert && o.series_warning && html`<p class="ds-warn">${o.series_warning}</p>`}
+        ${!o.series_alert && !o.exchange && o.onec_review && ['new','confirmed','shipped'].includes(o.status) && html`<div class="ds-tip">1С · Ручная проверка. ${o.onec_review}</div>`}
         ${!readOnly && !o.lock_id && intake.canRetry(o) && html`<form method="post" action="${url}">
           ${fields}<button class="ds-btn ds-soft" name="status" value="retry_onec">Повторить отправку в 1С</button>
         </form>`}

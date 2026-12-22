@@ -246,3 +246,9 @@
 .desk a.ds-product { color:#176595; font-weight:650; overflow-wrap:anywhere; text-underline-offset:3px }
 .desk a.ds-product:hover,.desk a.ds-product:focus-visible { text-decoration:underline }
 .df-info a.ds-product::after { content:" ↗"; font-size:.88em }
+.desk .ds-series-note{scroll-margin-top:100px;border:1px solid #edd2a5;border-radius:14px;background:#fff7e9;padding:14px 16px;color:#664012;font-size:14px;line-height:1.45}
+.ds-series-note:not([hidden]){display:grid;gap:8px}
+.ds-series-note ul{padding-left:20px;margin:0}
+.ds-series-note .ds-btn{justify-self:start}
+.ds-series-note[data-series-inbox]:not([hidden]){display:flex;align-items:center;gap:8px 18px;flex-wrap:wrap;margin-bottom:16px}
+.ds-series-note[data-series-inbox] a{font-weight:650}

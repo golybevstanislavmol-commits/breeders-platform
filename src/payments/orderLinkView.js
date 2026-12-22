@@ -1,21 +1,21 @@
 const {html,rub}=require('../html');
-const {amount,contacts}=require('./orderBill');
+const {amount}=require('./orderBill');
 const stamp=date=>date.toLocaleString('ru-RU',{timeZone:'Europe/Moscow',day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'})+' МСК';
 
 function paymentPanel(o,action,token) {
   const link=o.checkoutLink;
-  if (!link || !token || o.readOnly || o.lock_id) return '';
-  const phone=contacts(o).find(x=>x.key==='buyer')?.phone;
+  if (!token || o.readOnly || o.lock_id) return '';
+  if (!link) {
+    if (o.details?.payment!=='online' || o.payment_check || o.details.payment_review ||
+        o.status!=='confirmed' || o.cancel_request_id || o.stopped) return '';
+    return html`<small>Ссылку покупателю отправляет менеджер вручную. Оплату проверьте в банке.</small>`;
+  }
   const hidden=html`<input type="hidden" name="token" value="${token}">
     <input type="hidden" name="edit_revision" value="${o.edit_revision}">
     <input type="hidden" name="kopecks" value="${amount(o)}">`;
   return html`<div class="ds-payment-link" id="payment-link" data-write>
     <div class="ds-pair"><b>Ссылка на оплату</b><b>${rub(amount(o)/100)}</b></div>
-    ${link.create ? phone ? html`<form method="post" action="${action}">
-      ${hidden}<small>Чек на номер покупателя ${phone}. Ссылка действует 30 минут.</small>
-      <button class="ds-btn" name="action" value="create">Создать ссылку Сбера</button>
-    </form>` : html`<small>Для чека нужен мобильный номер покупателя.</small>` :
-      html`${link.url ? html`<div class="ds-pay-copy">
+    ${link.url ? html`<div class="ds-pay-copy">
         <input aria-label="Ссылка на оплату" readonly value="${link.url}">
         <button class="ds-btn ds-soft" type="button" data-copy-payment>Копировать</button></div>
         <small>До ${stamp(link.expires)}${link.smsAt?' · СМС принято '+stamp(link.smsAt):''}</small>
@@ -27,10 +27,10 @@ function paymentPanel(o,action,token) {
             </fieldset>
             <p>${link.message}</p>
             <button class="ds-btn" name="action" value="sms">Отправить СМС</button>
-          </form></details>`}` : html`<small>${link.expired?'Срок ссылки истёк. Перед новой ссылкой проверьте статус.':'Нужна сверка со Сбером. Повторный счёт не выставлен.'}</small>`}
-        <form method="post" action="${action}">${hidden}
-          <button class="ds-pay-sync" name="action" value="sync">Проверить оплату</button>
-        </form>`}
+          </form></details>`}` : html`<small>${link.expired?'Срок ссылки истёк. Проверьте статус оплаты.':'Нужна сверка со Сбером.'}</small>`}
+    <form method="post" action="${action}">${hidden}
+      <button class="ds-pay-sync" name="action" value="sync">Проверить оплату</button>
+    </form>
   </div>`;
 }
 

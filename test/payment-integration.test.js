@@ -34,18 +34,26 @@ test('Стенд Сбера доступен только администрат
   assert.equal((await http('/login',{phone:adminPhone,password})).to,'/admin');
   const form = await http(root);
   assert.equal(form.status,200);
-  const token = form.text.match(/name="token" value="([^"]+)"/)[1];
-  const nonce = form.text.match(/name="nonce" value="([^"]+)"/)[1];
-  const data = {...fields,token,nonce};
+  assert.match(form.text,/Т-Банк/);
+  assert.doesNotMatch(form.text,/action="\/admin\/payments\/new"/);
+  const {rows:[{token}]}=await db.query(`SELECT sess->>'paymentToken' AS token FROM "session"
+    WHERE sess->>'paymentToken' IS NOT NULL LIMIT 1`);
+  const data = {...fields,token,nonce:randomUUID()};
   assert.equal((await http(root + '/new',fields)).status,403);
   assert.equal((await http(root + '/new',data,'https://wrong.example')).status,403);
-  const page = (await http(root + '/new',data)).to;
-  assert.ok(page.startsWith(root+'/'));
-  assert.equal((await http(root + '/new',data)).to,page);
-  assert.equal((await http(page + '/issue',{token,version:1})).to,page);
-  assert.doesNotMatch((await http(page + '/pay')).text,/action="[^"]+\/start"/);
-  await http(page + '/start',{token,version:2});
-  assert.equal((await db.query('SELECT state FROM sber_test_bills')).rows[0].state,'issued');
+  assert.equal((await http(root + '/new',data)).status,410);
+  assert.equal((await db.query('SELECT FROM sber_test_bills')).rowCount,0);
+  const legacy=service({db,env,tx:fn=>fn(db)});
+  const actor=(await db.query('SELECT id FROM users WHERE is_admin LIMIT 1')).rows[0].id;
+  const old=await legacy.create(actor,data);
+  assert.equal((await legacy.create(actor,data)).id,old.id);
+  const page=root+'/'+old.id;
+  assert.ok((await http(root+'?bank=sber')).text.includes(page));
+  assert.equal((await http(page + '/pay')).to,page);
+  for (const action of ['issue','start','sms','retry','approve']) {
+    assert.equal((await http(page+'/'+action,{token,version:1})).status,410);
+  }
+  assert.equal((await db.query('SELECT state FROM sber_test_bills')).rows[0].state,'draft');
   cookie = '';
   assert.equal((await http(page+'/pay')).status,403);
 

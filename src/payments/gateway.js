@@ -123,7 +123,7 @@ function createOrderGateway(env=process.env,request=fetch) {
   }
   return gateway({origin:'https://epay.sberbank.ru',request,validForm:liveForm,ca,
     username:env.SBER_PROD_USERNAME,password:env.SBER_PROD_PASSWORD,
-    paths:{register:paths.register,getOrderStatusExtended:paths.getOrderStatusExtended}});
+    paths:{getOrderStatusExtended:paths.getOrderStatusExtended}});
 }
 
 function gateway({origin,paths,request,validForm,username,password,ca}) {

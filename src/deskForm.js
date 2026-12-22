@@ -1,6 +1,6 @@
 const { html, rub } = require('./html');
 const { onReceipt } = require('./paymentMethods');
-const { ADDR_FIELDS, METHODS, PAYMENTS, deliveryAssets, deliveryPanel, deliveryDay, deliveryCost } = require('./checkout');
+const { ADDR_FIELDS, METHODS, PAYMENTS, deliveryAssets, deliveryPanel, deliveryDay, deliveryCost, deliveryPrice } = require('./checkout');
 const warehouseLabel = require('./warehouseLabel');
 const { SORTS } = require('./catalog');
 const { locations, describe } = require('./pickup');
@@ -197,7 +197,7 @@ function form({ base, token, key, cfg, client, routing, repeat = null, edit = nu
   </div>`}
   <form class="df" method="post" action="${base}${edit ? '/' + edit.id + '/edit' : '/new'}" autocomplete="off" data-base="${base}"
     ${edit && 'inert'}
-    data-delivery="${dynamic ? '' : cfg.courier_price}" data-free="${dynamic ? '' : cfg.free_from}"
+    data-delivery="${dynamic ? '' : deliveryPrice(cfg, 'courier', 0)}" data-free="${dynamic ? '' : cfg.free_from}"
     data-client="${JSON.stringify(clientForForm(client) || null)}" data-stores="${JSON.stringify(stores)}">
     <input type="hidden" name="token" value="${token}">
     ${edit ? html`<input type="hidden" name="version" value="${edit.version}" data-order="${edit.id}" data-lines="${JSON.stringify(edit.lines)}"
@@ -293,7 +293,7 @@ function form({ base, token, key, cfg, client, routing, repeat = null, edit = nu
             </select></label>`}
           </div>`}
           ${cfg.courier_note && html`<small>${cfg.courier_note}</small>`}
-          ${!dynamic && cfg.free_from != null && html`<small>Бесплатная доставка от ${rub(cfg.free_from)}</small>`}
+          ${!dynamic && cfg.courier_price > 0 && cfg.free_from > 0 && html`<small>Бесплатная доставка от ${rub(cfg.free_from)}</small>`}
           </fieldset>
           <label>Дата доставки
             <input type="date" name="date" data-desk-date min="${today}" value="${initialDate}" ${initialDate && 'required'}>

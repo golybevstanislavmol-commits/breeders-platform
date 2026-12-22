@@ -105,7 +105,7 @@ function position(polygon, lon, lat) {
 }
 
 function manual(reason) {
-  return { matched: false, zoneId: '', warehouse: '', route: '', price: null,
+  return { matched: false, zoneId: '', warehouse: '', route: '', price: 0,
     min: 0, freeFrom: null, belowMinimum: false, dates: [], reason };
 }
 
@@ -125,11 +125,11 @@ function quote(config, address = {}, goods = 0, now = new Date()) {
       for (const ring of [inner, outer]) {
         if (!ring?.polygon?.length) continue;
         const hit = position(ring.polygon, lon, lat);
-        if (hit === 'boundary') return manual('Адрес на границе зон. Доставку согласует менеджер.');
+        if (hit === 'boundary') return manual('Адрес на границе зон. Дату доставки согласует менеджер.');
         if (hit !== 'inside') continue;
         const exclusions = new Map();
         if (matches(ring.exclude, location, exclusions)) {
-          return manual('Адрес исключён из зоны. Доставку согласует менеджер.');
+          return manual('Адрес исключён из зоны. Дату доставки согласует менеджер.');
         }
         if (exclusions.size) return manual(regionHint(exclusions));
         return quoteZone(ring, goods, now);
@@ -171,7 +171,7 @@ function quote(config, address = {}, goods = 0, now = new Date()) {
     if (zone.polygon?.length >= 3) {
       if (exact) {
         const hit = position(zone.polygon, lon, lat);
-        if (hit === 'boundary') return manual('Адрес на границе зон. Доставку согласует менеджер.');
+        if (hit === 'boundary') return manual('Адрес на границе зон. Дату доставки согласует менеджер.');
         inside = hit === 'inside';
       } else {
         uncertain.push(zone);
@@ -207,14 +207,14 @@ function quote(config, address = {}, goods = 0, now = new Date()) {
   options.sort((a, b) => Number(b.inside) - Number(a.inside) || b.priority - a.priority);
   const [first, second] = options;
   if (borderPriority !== -Infinity && (!first?.inside || first.priority <= borderPriority)) {
-    return manual('Адрес рядом с границей района. Доставку согласует менеджер.');
+    return manual('Адрес рядом с границей района. Дату доставки согласует менеджер.');
   }
   if (!first && missing.size) return manual(regionHint(missing));
-  if (!first) return manual('Маршрут для адреса не определён. Доставку согласует менеджер.');
+  if (!first) return manual('Маршрут для адреса не определён. Дату доставки согласует менеджер.');
   if (first.exclusions.size) return manual(regionHint(first.exclusions));
   if (first.needsPoint) return manual('Для проверки исключённой территории нужны точные координаты дома.');
   if (second && first.inside === second.inside && first.priority === second.priority) {
-    return manual('Для адреса подходят несколько маршрутов. Доставку согласует менеджер.');
+    return manual('Для адреса подходят несколько маршрутов. Дату доставки согласует менеджер.');
   }
   const { zone } = first;
   if (uncertain.some(other => {
@@ -224,16 +224,16 @@ function quote(config, address = {}, goods = 0, now = new Date()) {
       return location.subject === 'москва' || location.subject === 'московская';
     }
     return other.districts?.length || other.warehouse === zone.warehouse;
-  })) return manual('Для выбора маршрута нужны точные координаты. Доставку согласует менеджер.');
+  })) return manual('Для выбора маршрута нужны точные координаты. Дату доставки согласует менеджер.');
 
   return quoteZone(zone, goods, now);
 }
 
 function quoteZone(zone, goods, now = new Date()) {
-  if (!zone?.active) return manual('Маршрут недоступен. Доставку согласует менеджер.');
+  if (!zone?.active) return manual('Маршрут недоступен. Дату доставки согласует менеджер.');
   const { id, name, warehouse, min = 0, freeFrom = null } = zone;
   const total = cents(goods);
-  const price = freeFrom != null && total >= cents(freeFrom) ? 0 : (zone.price ?? null);
+  const price = freeFrom != null && total >= cents(freeFrom) ? 0 : (zone.price ?? 0);
   const dates = nextDates(zone, now);
   return { matched: true, warehouse, zoneId: id, route: name, price, min, freeFrom,
     belowMinimum: total < cents(min), dates, reason: dates.length ? '' : 'Дату доставки согласует менеджер.' };

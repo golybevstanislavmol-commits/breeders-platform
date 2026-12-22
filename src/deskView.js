@@ -76,7 +76,7 @@ function nextStep(o, admin, team) {
   if (!o.exchange && o.onec_review) return html`<small class="ds-warn">Проверить в 1С</small>`;
   if (o.exchange && !flow.nextStatuses(o).length) return html`<small class="ds-warn">Сверить с 1С</small>`;
   if ((admin||team) && o.assignable && !o.owner_id) return html`<small>Назначить ответственного</small>`;
-  if (editable(o) && (unknownFee(o)||missingDay(o))) return html`<small class="ds-attention">Согласовать доставку</small>`;
+  if (editable(o) && (unknownFee(o)||missingDay(o))) return html`<small class="ds-attention">${unknownFee(o)?'Согласовать доставку':'Назначить дату доставки'}</small>`;
   return html`<small>${({new:'Проверить состав',confirmed:'Отметить отгрузку',shipped:'Проверить получение'})[o.status]}</small>`;
 }
 
@@ -214,7 +214,7 @@ function deliveryEditor(o,runs,fields,url) {
   const fee=unknownFee(o), date=!o.details.date;
   if (!fee && !date) return '';
   return html`<details class="ds-delivery-editor">
-    <summary class="ds-pair"><b>${fee||missingDay(o)?'Доставка по согласованию':'Дата не выбрана'}</b>
+    <summary class="ds-pair"><b>${fee?'Доставка по согласованию':'Дата не выбрана'}</b>
       <span class="ds-btn">${fee?'Согласовать доставку':'Назначить дату'}</span>
     </summary>
     <form method="post" class="ds-controls" action="${url}">${fields}

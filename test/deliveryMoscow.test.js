@@ -33,7 +33,7 @@ async function draft(changes = {}) {
 function manual(q) {
   assert.equal(q.matched, false);
   assert.equal(q.zoneId, '');
-  assert.equal(q.price, null);
+  assert.equal(q.price, 0);
   assert.deepEqual(q.dates, []);
   assert.ok(q.reason);
 }

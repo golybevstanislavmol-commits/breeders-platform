@@ -163,36 +163,56 @@ test('Логистика, оформление и работа с рейсами
     assert.match(runs.text,/1,55 кг/);
   });
 
-  await t.test('Менеджер оформляет заказ без маршрута и фиксирует согласованные дату и цену',async()=>{
+  await t.test('Покупатель вне маршрута оформляет бесплатную доставку без даты',async()=>{
+    await buyer('/app/cart',{product_id:p.id,qty:1});
+    const addr={city:'Приморский край, Владивосток',street:'Тестовая 1'};
+    const {quote:q,ticket}=await post(buyer,quote,{...addr,goods:p.price});
+    assert.equal(q.matched,false);
+    assert.equal(q.price,0);
+    const result=await buyer('/app/order',{checkout_key:await checkout(),method:'courier',payment:'card',
+      addr:'new',...addr,delivery_ticket:ticket,date:''});
+    assert.match(result.to,/^\/app\/orders\/\d+/);
+    const {details}=await one('SELECT details FROM orders WHERE id=$1',[new URL(result.to,base).pathname.split('/').pop()]);
+    assert.equal(details.date,'');
+    assert.equal(details.delivery.matched,false);
+    assert.equal(details.delivery.price,0);
+    assert.equal(details.delivery_price,0);
+  });
+
+  await t.test('Менеджер назначает дату без доплаты, цену может согласовать только для старого заказа',async()=>{
     const html=(await manager(desk+'/new')).text;
     assert.match(html,/type="date" name="date" data-desk-date/);
     const field=k=>html.match(new RegExp('name="'+k+'" value="([^"]+)"'))[1];
     const addr={city:'Москва',street:'Тестовая 1', goods:1024.58};
     const {quote:q,ticket}=await post(manager,quote,addr);
     assert.equal(q.matched,false);
-    assert.equal(q.price,null);
+    assert.equal(q.price,0);
     const token=field('token');
     const order={token,key:randomUUID(),revision:field('revision'),subject:'u'+id,method:'courier',
       lines:JSON.stringify([{id:p.id,qty:2,price:p.price}]),city:addr.city,street:addr.street,payment:'cash',
-      date:'',delivery_ticket:ticket,expected_delivery:''};
-    assert.equal((await manager(desk+'/new',{...order,expected_delivery:'0'})).status,409);
+      date:'',delivery_ticket:ticket,expected_delivery:'0'};
+    assert.equal((await manager(desk+'/new',{...order,expected_delivery:'1'})).status,409);
     const created=await manager(desk+'/new',order);
     assert.equal(created.status,200,created.text.slice(0,150));
     const url=created.data.url, number=Number(url.split('/').pop());
     assert.match((await admin(root+'/runs?day=pending')).text,new RegExp('Заказ № '+number));
     const run=(await manager(url)).text.match(/value="mk-2-3\/(\d{4}-\d\d-\d\d)"/)[1];
     const agreed_day=new Date(Date.now()+5*86400000).toISOString().slice(0,10);
-    const change={token,from:'new',status:'new',fee:'100,50',agreed_day};
+    const change={token,from:'new',status:'new',agreed_day};
+    assert.equal((await manager(url+'/status',{...change,fee:'100,50'})).status,409);
     assert.equal((await manager(url+'/status',{...change,agreed_day:'',agreed_run:'mk-2-3/2000-01-01'})).status,409);
     assert.equal((await manager(url+'/status',change)).status,303);
     assert.equal((await manager(url+'/status',change)).status,409);
     const o=await one('SELECT * FROM orders WHERE id=$1',[number]);
     assert.equal(o.details.date,agreed_day);
-    assert.equal(o.details.delivery_price,100.50);
+    assert.equal(o.details.delivery_price,0);
     assert.doesNotMatch((await admin(root+'/runs?day=pending')).text,new RegExp('Заказ № '+number));
     const second=await manager(desk+'/new',{...order,key:randomUUID()});
     const next=second.data.url;
-    const assign={...change,agreed_day:'',agreed_run:'mk-2-3/'+run};
+    // До перехода на бесплатную доставку оба поля могли хранить null.
+    await db.query(`UPDATE orders SET details=jsonb_set(jsonb_set(details,'{delivery_price}','null'),'{delivery,price}','null')
+      WHERE id=$1`,[next.split('/').pop()]);
+    const assign={...change,fee:'100,50',agreed_day:'',agreed_run:'mk-2-3/'+run};
     assert.equal((await manager(next+'/status',assign)).status,303);
     const updated=await one('SELECT details FROM orders WHERE id=$1',[next.split('/').pop()]);
     assert.equal(updated.details.delivery.route,zone.name);
@@ -205,7 +225,7 @@ test('Логистика, оформление и работа с рейсами
     const free=await one('SELECT details FROM orders WHERE id=$1',[manual.data.url.split('/').pop()]);
     assert.equal(free.details.date,date);
     assert.equal(free.details.delivery.matched,false);
-    assert.equal(free.details.delivery_price,null);
+    assert.equal(free.details.delivery_price,0);
   });
 
   await t.test('После сохранения рейс исключает только север Майкопа, расчёт магазина остаётся выключенным',async()=>{

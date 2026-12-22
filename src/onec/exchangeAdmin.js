@@ -64,7 +64,7 @@ function register({app,pool,admin,wrap,flash,inTx,render}){
   const rows=(await pool.query('SELECT order_id,state,job->>\'number\' AS number,error,updated_at FROM ut_orders ORDER BY (state=\'error\') DESC,updated_at DESC LIMIT 100')).rows;
   await render(req,res,html`<section class="panel"><h2>Обмен заказами · ${enabled()?'включён':'отключён'}</h2>
   <p>Новые заказы · ${intake.enabled()?(intake.retail()?'сразу на розничного покупателя с проведением':'автоматически после подтверждения'):'вручную'}. Создание клиентов · ${intake.enabled()&&!intake.retail()&&process.env.ONEC_NEW_CLIENTS==='1'?'включено':'выключено'}.</p>
-  <p>Самовывоз и согласованная бесплатная доставка в розничном режиме. Склады · ${require('../cities').stores.filter(n=>intake.warehouseFor(n)).map(warehouseLabel).join(', ')||'нет настроенных складов'}.</p>
+  <p>Самовывоз и бесплатная доставка в розничном режиме. Склады · ${require('../cities').stores.filter(n=>intake.warehouseFor(n)).map(warehouseLabel).join(', ')||'нет настроенных складов'}.</p>
   <nav class="tabs"><a href="/admin/orders">Выбрать заказ сайта</a><a href="/admin/desk?view=manual">Ручная проверка</a><a href="/admin/desk?view=error">Ошибки обмена</a></nav>
   ${rows.map(r=>html`<p><a href="${base}/${r.order_id}">№${r.order_id} · ${r.number||'без номера 1С'}</a> · ${states[r.state]} · ${dateTime(r.updated_at)} ${r.error}</p>`)}
   </section>`);

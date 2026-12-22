@@ -45,7 +45,7 @@ function manual(result) {
   assert.equal(result.matched, false);
   assert.equal(result.zoneId, '');
   assert.equal(result.warehouse, '');
-  assert.equal(result.price, null);
+  assert.equal(result.price, 0);
   assert.deepEqual(result.dates, []);
   assert.ok(result.reason);
 }

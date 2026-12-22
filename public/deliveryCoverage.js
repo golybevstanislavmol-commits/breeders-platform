@@ -37,7 +37,7 @@
     return res.json();
   }
 
-  window.deliveryCoverage = function ({ plan, zones, splits, editAreas, labelReady, open, assign, schedule }) {
+  window.deliveryCoverage = function ({ plan, feeLabel, zones, splits, editAreas, labelReady, open, assign, schedule }) {
     let catalog, atlas, all, visible, rings = [], shown = [], day = 0, filter = 'all', routes, lines, byId, legend;
     const picked = new Set(), buttons = new Map();
     const region = $('region'), store = $('warehouse'), trial = $('trial');
@@ -70,7 +70,7 @@
       const unchanged = zone && [...picked].every(id => zone.districts?.includes(id));
       $('assign').disabled = unchanged || !picked.size || !target.value;
       $('assign').textContent = isNew() ? 'Создать черновик' : unchanged ? 'Уже добавлено' : 'Добавить в маршрут';
-      $('note').textContent = isNew() ? 'Новый рейс будет выключен. Приём до 14:00 МСК, стоимость по согласованию.'
+      $('note').textContent = isNew() ? 'Новый рейс будет выключен. Приём до 14:00 МСК, доставка бесплатная.'
         : zone ? routeLabel(zone)+' · до '+(zone.cutoff || '14:00')+' МСК. Добавится территория вне кольцевых зон.'
         : 'Выберите маршрут или создайте новый для отмеченных районов.';
     }
@@ -93,7 +93,7 @@
       }
       const time = field('Приём до, МСК','time',z.cutoff);
       const price = field('Доставка, ₽','number',z.price);
-      Object.assign(price.input,{ min:0,max:9999999.99,step:0.01,placeholder:'Согласовать' });
+      Object.assign(price.input,{ min:0,max:9999999.99,step:0.01,placeholder:'Бесплатно' });
       const active = field('Рейс включён','checkbox','');
       active.input.checked = z.active;
       active.label.className = 'da-toggle';
@@ -113,7 +113,7 @@
       const pair = el('div','','dc-pair');
       pair.append(time.label,price.label);
       box.append(el('summary','Изменить рейс на карте'),
-        el('p','Изменения затронут весь рейс. Пустая цена означает согласование.','da-note'),
+        el('p','Изменения затронут весь рейс. Если оставить цену пустой, доставка будет бесплатной.','da-note'),
         warehouse,week,pair,active.label,error,apply);
       box.ontoggle = () => { if (box.open) $('detail').scrollTop = box.offsetTop - $('detail').offsetTop; };
       return box;
@@ -211,7 +211,7 @@
           const rule = { ring:'Единая зона по границе дороги', explicit:'По границе района', polygon:'Внутри контура',
             partial:'Часть контура', district:'Район в списке', city:'Указан город или посёлок' }[h.reason];
           const desc = [z.warehouse,days(z.days) || 'Нет дней',h.simulated ? 'Пробный' : !h.live ? 'Выключен' : '',
-            z.cutoff && 'до '+z.cutoff,z.price == null ? 'По согласованию' : z.price+' ₽'].filter(Boolean);
+            z.cutoff && 'до '+z.cutoff,feeLabel(z.price)].filter(Boolean);
           links.append(action((z.name || 'Новый маршрут')+' →','da-route-link',() => open(z.id)),
             el('span',desc.join(' · ')),
             el('span',[rule,h.label,h.exception && 'Есть исключения'].filter(Boolean).join(' · '),'da-note'),quick(z));

@@ -14,7 +14,7 @@ const METHODS = { courier: 'Курьером', pickup: 'Самовывоз' };
 // Настройки оформления (админка → Заказы → «Доставка и оплата»), хранятся в settings.checkout.
 const DEFAULTS = {
   courier: true,
-  courier_price: null, // null — стоимость рассчитает менеджер
+  courier_price: null, // пустой тариф означает бесплатную доставку
   free_from: null, // бесплатная доставка от суммы
   courier_note: '', // подсказка под адресом (задаётся в админке)
   pickup: false,
@@ -57,11 +57,10 @@ function configFromForm(b) {
   };
 }
 
-// Стоимость доставки: 0 — бесплатно, null — рассчитает менеджер.
 function deliveryPrice(cfg, method, goods) {
   if (method === 'pickup') return 0;
   if (cfg.free_from != null && goods >= cfg.free_from) return 0;
-  return cfg.courier_price;
+  return cfg.courier_price ?? 0;
 }
 const priceText = (p) => (p === 0 ? 'Бесплатно' : p == null ? 'Рассчитает менеджер' : rub(p));
 
@@ -257,7 +256,7 @@ function cartPage({ items, out, balance, tier, earn }) {
 function deliveryAssets(dynamic) {
   return html`<link rel="stylesheet" href="/deliveryCheckout.css?v=2">
     <script defer src="/checkoutAddress.js?v=1"></script>
-    ${dynamic && html`<script defer src="/deliveryCheckout.js?v=5"></script>`}`;
+    ${dynamic && html`<script defer src="/deliveryCheckout.js?v=6"></script>`}`;
 }
 
 function deliveryPanel(date = '') {
@@ -277,6 +276,7 @@ function checkoutPage({ checkoutKey, items, balance, tier, earn, cfg, saved, use
   const method = methods.includes(v.method) ? v.method : methods[0];
   const dynamic = cfg.courier && cfg.delivery?.enabled;
   const waiting = dynamic && method === 'courier';
+  const showFreeFrom = !dynamic && cfg.courier_price > 0 && cfg.free_from > 0;
   const dp = (m) => dynamic && m === 'courier' ? null : deliveryPrice(cfg, m, goods);
   const val = (k, def = '') => (v[k] != null ? v[k] : def);
   const addrPick = v.addr == null && saved.length ? String(saved[0].id)
@@ -328,7 +328,7 @@ function checkoutPage({ checkoutKey, items, balance, tier, earn, cfg, saved, use
               <button type="button" class="link" id="addrCancel">Отменить изменения</button>
             </div>` : ''}
           </div>
-          ${cfg.courier_note || (!dynamic && cfg.free_from) ? html`<p class="muted small">${[cfg.courier_note, !dynamic && cfg.free_from ? `Бесплатная доставка от ${rub(cfg.free_from)}` : ''].filter(Boolean).join(' · ')}</p>` : ''}
+          ${cfg.courier_note || showFreeFrom ? html`<p class="muted small">${[cfg.courier_note, showFreeFrom ? `Бесплатная доставка от ${rub(cfg.free_from)}` : ''].filter(Boolean).join(' · ')}</p>` : ''}
         </div>` : ''}
         ${cfg.pickup && pickupView.chooser(cfg,method,v.point,radio)}
       `)}
@@ -469,7 +469,7 @@ function adminSettings({ cfg, token, revision, errors = [] }) {
     <h3>Курьер</h3>
     <label class="chk-l"><input type="checkbox" name="courier" value="1" ${cfg.courier ? 'checked' : ''}> Доставка курьером</label>
     <div class="co-grid">
-      <label>Стоимость, ₽ <span class="muted">пусто — рассчитает менеджер, 0 — бесплатно</span><input name="courier_price" type="number" min="0" value="${cfg.courier_price ?? ''}"></label>
+      <label>Стоимость, ₽ <span class="muted">пустое поле или 0 ₽ — бесплатная доставка</span><input name="courier_price" type="number" min="0" value="${cfg.courier_price ?? ''}"></label>
       <label>Бесплатно от суммы, ₽ <span class="muted">пусто — без порога</span><input name="free_from" type="number" min="0" value="${cfg.free_from ?? ''}"></label>
     </div>
     <label>Подсказка под адресом<input name="courier_note" value="${cfg.courier_note}" maxlength="300"></label>

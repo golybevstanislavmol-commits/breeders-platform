@@ -58,3 +58,20 @@ ALTER TABLE products ADD COLUMN IF NOT EXISTS onec_issue text;
 CREATE UNIQUE INDEX IF NOT EXISTS products_onec_idx ON products
   (onec_ref, onec_pack, coalesce(onec_variant,'00000000-0000-0000-0000-000000000000'::uuid))
   WHERE onec_ref IS NOT NULL;
+
+-- Справочник сохраняется и после продажи последней упаковки для истории заказов.
+CREATE TABLE IF NOT EXISTS onec_series (
+  id uuid PRIMARY KEY,
+  label text NOT NULL,
+  expiry date NOT NULL
+);
+-- Партии общие для фасовок. Количество по GUID серии хранится в единицах 1С.
+CREATE TABLE IF NOT EXISTS onec_series_stock (
+  item uuid NOT NULL,
+  variant uuid NOT NULL,
+  warehouse uuid NOT NULL,
+  tracked boolean,
+  lots jsonb NOT NULL,
+  checked_at timestamptz NOT NULL,
+  PRIMARY KEY (item, variant, warehouse)
+);

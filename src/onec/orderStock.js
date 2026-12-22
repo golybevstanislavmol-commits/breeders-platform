@@ -16,7 +16,7 @@ async function stock(doc,key,query=read){
   }
   const [lines,balance]=await Promise.all([
    query('AccumulationRegister_ТоварыКОтгрузке/Balance',['Характеристика_Key','Склад_Key','ДокументОтгрузки','ВРезервеBalance','КОтгрузкеBalance','КОформлениюBalance','КСборкеBalance','СобираетсяBalance','СобраноBalance',...(series.size?['Серия_Key']:[])],filter,2000,'',0,true),
-   query('AccumulationRegister_ЗапасыИПотребности/Balance',['Характеристика_Key','Склад','ВНаличииBalance','РезервироватьНаСкладеBalance','ЗаблокированоВНаличииBalance','Назначение_Key','Заказ','Заказ_Type','КОбеспечениюBalance'],filter,2000)
+   query('AccumulationRegister_ЗапасыИПотребности/Balance',['Характеристика_Key','Склад','ВНаличииBalance','РезервироватьНаСкладеBalance','ЗаблокированоВНаличииBalance','Назначение_Key','Заказ','Заказ_Type','КОбеспечениюBalance'],filter,2000,'',0,true)
   ]);
   if(lines.length>=2000||balance.length>=2000)throw Error('Incomplete stock');
   const same=x=>variant(x.Характеристика_Key)===variant(t.Характеристика_Key);

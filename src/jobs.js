@@ -25,6 +25,7 @@ function startJobs() {
   utOrders.start(pool,inTx);
   images.start(pool, FEED);
   FEED.startFeedSchedule();
+  require('./onec/stockSync').start(pool, require('./services/storefront').invalidateCatalog);
   require('./analytics').start(pool);
   require('./onec/archive').startup(pool).catch(() => console.error('archive-import unavailable'));
   // Импорт и проверки со своими явными переключателями.

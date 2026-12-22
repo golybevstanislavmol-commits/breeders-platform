@@ -308,7 +308,7 @@ function form({ base, token, key, cfg, client, routing, repeat = null, edit = nu
   <script src="/deskAddress.js?v=2" defer></script>
   <script src="/deskPrice.js?v=1" defer></script>
   <script src="/deskFilters.js?v=2" defer></script>
-  <script src="/deskForm.js?v=27" defer></script>`;
+  <script src="/deskForm.js?v=28" defer></script>`;
 }
 
 module.exports = { form, clientForForm };

@@ -11,8 +11,23 @@ const lineView = require('./orderLineView');
 
 const fmt = new Intl.DateTimeFormat('ru-RU',{timeZone:'Europe/Moscow',day:'2-digit',month:'2-digit',year:'2-digit',hour:'2-digit',minute:'2-digit'});
 const stamp = date => fmt.format(date);
-const amount = o => rub((Math.round(o.total*100) - o.points_used*100 + Math.round((o.details?.delivery_price||0)*100))/100);
+const dueKopecks = o => Math.round(o.total*100) - o.points_used*100 + Math.round((o.details?.delivery_price||0)*100);
+const amount = o => rub(dueKopecks(o)/100);
 const unknownFee = o => o.details?.method==='courier' && o.details.delivery_price==null;
+const paymentStates = {
+  paid: ['Оплачен','paid'], pending: ['Ожидает оплаты','pending'],
+  expired: ['Не оплачен','pending'], reversed: ['Платёж отменён','reversed'],
+  refunded: ['Оплата возвращена','neutral'], partial: ['Частичный возврат','pending'],
+  review: ['Проверить оплату','pending'],
+};
+function paymentStatus(o) {
+  const p=o.payment_check;
+  if (!p) return ['Оплата не проверена','neutral'];
+  if (o.details?.payment!=='online' || o.details.payment_review || unknownFee(o) ||
+      p.revision!==o.edit_revision || p.amount!==dueKopecks(o) || !Object.hasOwn(paymentStates,p.state))
+    return paymentStates.review;
+  return paymentStates[p.state];
+}
 const missingDay = o => o.details?.method==='courier' && !o.details.date && !!o.details.delivery;
 const editable = o => !o.cancel_request_id && !o.exchange && ['new','confirmed'].includes(o.status);
 const state = o => html`<span class="ds-state ds-${o.status}">${ORDER_STATUS[o.status]}</span>
@@ -55,7 +70,7 @@ function nextStep(o, admin, team) {
 
 function frame(base,title,content,{newOrder=false,data,back,backLabel,team,editing=false}={}) {
   const admin = base==='/admin/desk';
-  return html`<link rel="stylesheet" href="/desk.css?v=7">
+  return html`<link rel="stylesheet" href="/desk.css?v=8">
   <script defer src="/desk.js?v=2"></script>
   <div class="desk" data-locks="${base}/locks">
     <nav class="ds-nav ds-toolbar" aria-label="Рабочее место">
@@ -263,13 +278,19 @@ function detail(base,o,events,token,assign,snapshot,runs,data,row) {
     <input type="hidden" name="last_event" value="${events[0]?.id||0}">`;
   const retry=!readOnly&&o.retry_edit&&o.warehouse_state==='clear';
   const blocked=readOnly||retry?null:flow.editBlock(o);
+  const [paymentLabel,tone]=paymentStatus(o);
   const next=flow.nextStatuses(o).find(s=>s!=='cancelled');
   const request=events.find(e=>e.id===o.cancel_request_id);
   return html`<div class="${readOnly?'ds-col':'ds-grid'}">
     ${!readOnly && sideList(base,data,o.id)}
     <div class="ds-col">
       <section class="ds-box ds-summary">
-        <div class="ds-pair"><h1>Заказ № ${o.id}</h1>${state(o)}</div>
+        <div class="ds-pair ds-order-head">
+          <div class="ds-order-numbers"><h1>Заказ № ${o.id}</h1>
+            ${o.remote_number && html`<b>1С № ${o.remote_number}</b>`}</div>
+          <div class="ds-order-states">${state(o)}
+            <span class="ds-state ds-payment-${tone}">${paymentLabel}</span></div>
+        </div>
         <small>${channel(o)} · ${stamp(o.created_at)} МСК${admin?' · '+owner(o):''}</small>
         ${readOnly ? html`<small>Только просмотр · ${owner(o)}</small>` : lockPanel(base,o,token,data,row)}
         ${retry&&!o.lock_id&&html`<form method="post" action="${url}" class="ds-tip">
@@ -279,7 +300,7 @@ function detail(base,o,events,token,assign,snapshot,runs,data,row) {
           <p>Товары после правки · ${rub(o.retry_edit.total)}</p>
           <button class="ds-btn" data-write name="status" value="retry_edit">Повторить отправку правки в 1С</button>
         </form>`}
-        ${!readOnly && !o.lock_id && !retry && (blocked ? html`<small>${blocked} ${['queued','working'].includes(o.exchange)&&html`<a href="${base}/${o.id}${search(data,row)}">Обновить статус</a>`}</small>` : html`<a class="ds-btn ds-soft" data-write href="${base}/${o.id}/edit${search(data,row)}">${o.my_draft?'Продолжить редактирование':'Изменить заказ'}</a>`)}
+        ${!readOnly && !o.lock_id && !retry && blocked!==flow.paymentEditBlock && (blocked ? html`<small>${blocked} ${['queued','working'].includes(o.exchange)&&html`<a href="${base}/${o.id}${search(data,row)}">Обновить статус</a>`}</small>` : html`<a class="ds-btn ds-soft" data-write href="${base}/${o.id}/edit${search(data,row)}">${o.my_draft?'Продолжить редактирование':'Изменить заказ'}</a>`)}
         ${!admin && !readOnly && html`<div class="ds-pair ds-tip"><b>${o.owner_id?'Ответственный · '+o.owner:'Без ответственного'}</b>
           ${data.lead && !o.lock_id && !o.stopped && html`<a data-write href="${profile}${profile.includes('?')?'&':'?'}assign=1#responsible">${o.owner_id?'Передать клиента':'Назначить ответственного'} →</a>`}</div>`}
         <div class="ds-pair"><h2>${readOnly ? o.name : html`<a href="${profile}">${o.name} →</a>`}</h2>
@@ -297,7 +318,10 @@ function detail(base,o,events,token,assign,snapshot,runs,data,row) {
             ${d.method==='courier' && html`<small>${CO.deliveryDay(d)} ${d.slot}</small>`}
             ${d.addr_note && html`<small>${d.addr_note}</small>`}
           </div>
-          <div><b>Оплата</b><small>${CO.PAYMENTS[d.payment]?.[0]||d.payment||'Не указана'}</small></div>
+          <div><b>Оплата</b><small>${CO.PAYMENTS[d.payment]?.[0]||d.payment||'Не указана'}</small>
+            <strong class="ds-payment-${tone}">${paymentLabel}</strong>
+            ${o.payment_check?.checkedAt && html`<small>Сверка со Сбером · ${stamp(new Date(o.payment_check.checkedAt))} МСК</small>`}
+          </div>
         </div>
         ${d.buyer && html`<p>Заказчик · ${d.buyer.name} ${(!admin||!o.stopped) && d.buyer.phone}</p>`}
         ${(d.name||d.phone) && (d.for_other || d.name!==o.name || d.phone!==o.phone) && html`<p>Получатель · ${d.name} ${(!admin||!o.stopped) && d.phone}</p>`}
@@ -310,7 +334,6 @@ function detail(base,o,events,token,assign,snapshot,runs,data,row) {
         ${!o.lock_id && assign}
       </section>
       <section class="ds-box">
-        ${intake.phoneWarning(o) && html`<p class="ds-warn">Нестандартный формат телефона. Номер передаётся в комментарии 1С без проверки по СМС.</p>`}
         ${!o.exchange && o.onec_review && ['new','confirmed','shipped'].includes(o.status) && html`<div class="ds-tip">1С · Ручная проверка. ${o.onec_review}</div>`}
         ${!readOnly && !o.lock_id && intake.canRetry(o) && html`<form method="post" action="${url}">
           ${fields}<button class="ds-btn ds-soft" name="status" value="retry_onec">Повторить отправку в 1С</button>
@@ -339,7 +362,7 @@ function detail(base,o,events,token,assign,snapshot,runs,data,row) {
           <small>Остатки справочные. Количество и срок получения согласуйте с клиентом.</small>
           ${o.points_used>0 && html`<div class="ds-pair">Списано баллами <b>−${rub(o.points_used)}</b></div>`}
           ${d.method==='courier' && html`<div class="ds-pair">Доставка <b>${unknownFee(o)?'Уточнить':CO.deliveryCost(d)}</b></div>`}
-          <div class="ds-pair ds-total">${unknownFee(o)?'Без доставки':'К оплате'} <b>${amount(o)}</b></div>
+          <div class="ds-pair ds-total">${unknownFee(o)?'Без доставки':o.payment_check?'Итого':'К оплате'} <b>${amount(o)}</b></div>
         </div>
         <div id="ds-history" class="ds-pane">
           ${events.map(e=>html`<div class="ds-event">

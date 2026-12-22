@@ -11,7 +11,8 @@ const transitions = {
   shipped: ['delivered'],
 };
 
-// Рабочие заказы пока не связаны с банком. Способ оплаты не подтверждает факт списания.
+// Сверка платежа не заменяет согласование отмены и возврата.
+const paymentEditBlock = 'Сначала согласуйте изменение оплаты с администратором.';
 const reviewPayment = o => o.points_used > 0 || !!o.details?.payment_review || ['online','invoice'].includes(o.details?.payment);
 
 function editBlock(o) {
@@ -26,7 +27,7 @@ function editBlock(o) {
       o.warehouse_state!=='clear' || !require('./onec/intake').enabled() || !require('./onec/intake').retail())
       return 'Заказ связан с 1С. Для правки нужна успешная сверка документа и резерва.';
     if (o.details?.payment_review || ['online','invoice'].includes(o.details?.payment))
-      return 'Сначала согласуйте изменение оплаты с администратором.';
+      return paymentEditBlock;
   }
   if (!o.assignable) return 'Карточка клиента недоступна для изменения заказа.';
   if (!o.items.length || o.total!==totalFor(o.items)) return 'Сначала сверьте сумму заказа и состав товаров с администратором.';
@@ -86,4 +87,4 @@ async function change(db, o, { status, total = o.total, actor, managerNote = o.m
   return {};
 }
 
-module.exports = { change, transitions, nextStatuses, reviewPayment, editBlock };
+module.exports = { change, transitions, nextStatuses, reviewPayment, editBlock, paymentEditBlock };

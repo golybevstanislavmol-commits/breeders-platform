@@ -149,6 +149,16 @@
 .ds-compact:is(:hover,[aria-current=page]){text-decoration:none;background:var(--soft)}
 .ds-compact .ds-state{padding:5px 8px}
 .ds-summary h1{font-size:clamp(19px,2vw,24px);margin:0}
+.ds-order-numbers,.ds-order-states{display:flex;align-items:center;gap:6px 10px;flex-wrap:wrap}
+.ds-order-numbers b{font-size:14px;color:var(--deep);white-space:nowrap}
+.ds-payment-paid{color:var(--green)}
+.ds-state.ds-payment-paid{background:var(--green-soft)}
+.ds-payment-pending{color:#934512}
+.ds-state.ds-payment-pending{background:#fff0d9}
+.ds-payment-neutral{color:#535c63}
+.ds-payment-reversed{color:#963d34}
+.ds-state.ds-payment-reversed{background:#ffebea}
+.ds-method strong{display:block;font-size:13px;margin-top:4px}
 .ds-summary .ds-pair+small{margin-top:-6px}
 .ds-summary .ds-nav{font-size:13px}
 .ds-method{display:grid;grid-template-columns:1.55fr 1fr;gap:14px}

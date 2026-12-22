@@ -1,6 +1,11 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const {once} = require('node:events');
+const {once,EventEmitter} = require('node:events');
+const {X509Certificate} = require('node:crypto');
+const https = require('node:https');
+const tls = require('node:tls');
+const {Readable} = require('node:stream');
+const {withCertificate,russianRootFingerprint} = require('../src/payments/bankTransport');
 const express = require('express');
 const T = require('../src/payments/tbank');
 const {callback} = require('../src/payments/routes');
@@ -50,6 +55,64 @@ test('Только DEMO, одностадийная оплата и чтение
   await bank.call('GetState',{PaymentId:'123'});
   await bank.call('CheckOrder',{OrderId:'LLT01'});
   assert.deepEqual(requests,['Init','GetState','CheckOrder'].map(p=>'https://securepay.tinkoff.ru/v2/'+p));
+});
+
+test('TLS Т-Банка проверяет имя сервера и отпечаток дополнительного корня только для этого запроса',async t=>{
+  const calls=[];
+  t.mock.method(https,'request',(url,options,receive)=>{
+    const req=new EventEmitter();
+    req.end=body=>{
+      calls.push({url,options,body});
+      const stream=Readable.from([Buffer.from('{"Success":'),Buffer.from('true}')]);
+      receive(Object.assign(stream,{statusCode:200}));
+    };
+    return req;
+  });
+  const bank=T.gateway(env);
+  assert.deepEqual(await bank.call('CheckOrder',{OrderId:'LLT01'}),{Success:true});
+  const {url,options,body}=calls[0];
+  assert.equal(url,'https://securepay.tinkoff.ru/v2/CheckOrder');
+  assert.equal(options.method,'POST');
+  assert.equal(options.headers['Content-Type'],'application/json');
+  assert.equal(JSON.parse(body).OrderId,'LLT01');
+  assert.equal(options.agent,false);
+  assert.equal(options.rejectUnauthorized,true);
+  assert.equal(options.checkServerIdentity,tls.checkServerIdentity);
+  assert.equal(options.minVersion,'TLSv1.2');
+  assert.ok(options.signal instanceof AbortSignal);
+  assert.deepEqual(options.ca.slice(0,-1),tls.rootCertificates);
+  const root=new X509Certificate(options.ca.at(-1));
+  assert.ok(root.ca);
+  assert.equal(root.fingerprint256,russianRootFingerprint);
+  assert.throws(()=>withCertificate(url,options,tls.rootCertificates[0],russianRootFingerprint),{code:'tls'});
+  assert.equal(calls.length,1);
+});
+
+test('TLS Т-Банка различает сбои без выдачи текста ответа, перехода по редиректу или повтора',async t=>{
+  const replies=[
+    ['UNABLE_TO_GET_ISSUER_CERT_LOCALLY','tls'],['ERR_TLS_CERT_ALTNAME_INVALID','tls'],
+    ['ETIMEDOUT','timeout'],[302,'http'],[503,'http'],[200,'response'],
+  ];
+  let cause;
+  const request=t.mock.method(https,'request',(_url,_options,receive)=>{
+    const req=new EventEmitter();
+    req.end=()=>{
+      if (typeof cause==='string') return req.emit('error',Object.assign(new Error('private'),{code:cause}));
+      const stream=Readable.from([Buffer.from('private')]);
+      receive(Object.assign(stream,{statusCode:cause,headers:{location:'https://example.org'}}));
+    };
+    return req;
+  });
+  for (const [failure,expected] of replies) {
+    cause=failure;
+    await assert.rejects(T.gateway(env).call('Init',{PayType:'O',Amount:1000,OrderId:'LLT01'}),err=>{
+      assert.equal(err.code,expected);
+      assert.doesNotMatch(err.message,/private/);
+      assert.equal(err.cause,undefined);
+      return true;
+    });
+  }
+  assert.equal(request.mock.callCount(),replies.length);
 });
 
 test('Переход только на HTTPS-форму оплаты банка',()=>{

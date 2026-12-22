@@ -1,4 +1,8 @@
 const {createHash,timingSafeEqual} = require('node:crypto');
+const {readFileSync} = require('node:fs');
+const {join} = require('node:path');
+const {networkCode,withCertificate,russianRootFingerprint} = require('./bankTransport');
+const {paymentURL} = require('./tbankURL');
 
 // https://developer.tbank.ru/eacq/intro/errors/test-cases
 // Терминал DEMO работает на общем адресе API. Боевые ключи здесь недопустимы.
@@ -22,35 +26,40 @@ function verified(body,env) {
   return timingSafeEqual(Buffer.from(body.Token,'hex'),Buffer.from(token(body,auth.password),'hex'));
 }
 
-function paymentURL(value) {
-  if (typeof value!=='string' || value.length>2048 || /[\s\\]/.test(value)) return null;
-  try {
-    const url=new URL(value);
-    if (url.protocol!=='https:' || url.username || url.password || url.port || url.hash) return null;
-    if (['pay.tbank.ru','pay.tinkoff.ru'].includes(url.hostname) &&
-        /^\/new\/[a-zA-Z0-9_-]+\/?$/.test(url.pathname)) return url.href;
-    if (['securepay.tinkoff.ru','securepay.tbank.ru'].includes(url.hostname) &&
-        /^\/rest\/Authorize\/[a-zA-Z0-9_-]+\/?$/.test(url.pathname)) return url.href;
-  } catch {}
-  return null;
-}
-
-function gateway(env, send=fetch) {
+// Публичный корень https://gu-st.ru/content/Other/doc/russian_trusted_root_ca.cer
+// Подключаем дополнительно только к API Т-Банка, без изменения доверия других клиентов.
+let root;
+function gateway(env, send) {
   return {async call(method,params) {
     const auth=credentials(env);
     if (!auth || !['Init','GetState','CheckOrder'].includes(method)) throw new Error('Недоступная операция Т-Банка');
-    if (send===fetch && process.env.NODE_TLS_REJECT_UNAUTHORIZED==='0') throw new Error('Не настроена проверка сертификата банка');
     const data={...params,TerminalKey:auth.key};
     if (method==='Init' && (data.PayType!=='O' || data.Recurrent || data.CustomerKey || data.Receipt)) {
       throw new Error('Недоступный сценарий оплаты');
     }
     data.Token=token(data,auth.password);
-    const r=await send('https://securepay.tinkoff.ru/v2/'+method,{
+    const url='https://securepay.tinkoff.ru/v2/'+method;
+    const options={
       method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data),
       signal:AbortSignal.timeout(10000),redirect:'error',
-    });
-    if (!r.ok) throw new Error('Нет ответа от банка');
-    return r.json();
+    };
+    try {
+      if (process.env.NODE_TLS_REJECT_UNAUTHORIZED==='0') throw Object.assign(new Error(),{code:'tls'});
+      if (send) {
+        const r=await send(url,options);
+        if (!r.ok || r.redirected) throw Object.assign(new Error(),{code:'http'});
+        return await r.json();
+      }
+      if (!root) {
+        try { root=readFileSync(join(__dirname,'russian-trusted-root.pem'),'utf8'); }
+        catch { throw Object.assign(new Error(),{code:'tls'}); }
+      }
+      return await withCertificate(url,options,root,russianRootFingerprint);
+    } catch (err) {
+      // Не передаём в журнал текст исключения, заголовки или тело ответа.
+      const code=err?.code==='http' ? 'http' : err instanceof SyntaxError ? 'response' : networkCode(err,options.signal);
+      throw Object.assign(new Error('Нет подтверждённого ответа Т-Банка.'),{code});
+    }
   }};
 }
 

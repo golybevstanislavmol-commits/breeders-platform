@@ -4,7 +4,35 @@ const {origin} = require('./orderBill');
 const {check,uuid} = require('./model');
 const T = require('./tbank');
 
-const retry = 'Не удалось подтвердить статус. Повторите сверку позже.';
+// В БД попадают только числовой код банка или собственная категория ошибки.
+// Тексты банка и исключений могут содержать реквизиты и ссылки.
+const issues = {
+  tls:'Не удалось проверить защищённое соединение с Т-Банком. Проверьте сертификат на сервере и повторите сверку.',
+  timeout:'Т-Банк не ответил вовремя. Проверьте статус этого платежа перед созданием нового.',
+  network:'Не удалось связаться с Т-Банком. Повторите проверку статуса позже.',
+  http:'Шлюз Т-Банка вернул ошибку HTTP. Повторите проверку статуса позже.',
+  response:'Не удалось распознать ответ Т-Банка. Сверьте платёж в кабинете банка.',
+  mismatch:'Данные платежа в ответе Т-Банка не совпали с заявкой. Сверьте номер и сумму в кабинете банка.',
+  missing:'Т-Банк зарегистрировал платёж, но не вернул ссылку на оплату. Проверьте статус в банке.',
+  unsafe:'Ссылка Т-Банка не прошла проверку адреса. Сверьте платёж в кабинете банка.',
+  335:'Т-Банк не нашёл заказ на этом тестовом терминале. Проверьте выбранный терминал и номер заказа.',
+};
+function transportCode(err) {
+  return ['tls','timeout','http','response'].includes(err?.code) ? err.code : 'network';
+}
+function bankCode(response) {
+  const code=T.errorCode(response);
+  return code && code!=='0' ? code : null;
+}
+function issueFor(b,url) {
+  if (b.state==='pending' && b.expires_at<=Date.now()) return 'Срок ссылки истёк. Проверьте статус платежа.';
+  if (Object.hasOwn(issues,b.error_code)) return issues[b.error_code];
+  if (b.state==='failed') return 'Т-Банк отклонил создание платежа. Проверьте настройки тестового терминала.';
+  if (b.state==='rejected') return 'Т-Банк отклонил оплату. Проверьте результат в кабинете банка.';
+  if (b.state==='pending' && !url) return b.form_url ? issues.unsafe : issues.missing;
+  if (b.state==='review' && b.error_code) return 'Т-Банк вернул ошибку при сверке. Проверьте платёж в кабинете банка.';
+  return null;
+}
 const terminal = ['paid','partial','refunded','reversed','expired','rejected','failed'];
 
 function service({db=pool,env=process.env,bank=T.gateway(env)}={}) {
@@ -12,12 +40,15 @@ function service({db=pool,env=process.env,bank=T.gateway(env)}={}) {
   const ready=!!(base && auth);
   const keyHash=auth && createHash('sha256').update(auth.key).digest('hex');
   const enabled=b=>ready && b.terminal_hash===keyHash;
-  const view=b=>({
-    id:b.id,number:b.number,amount:b.amount,state:b.state,payment_id:b.payment_id,
-    created_at:b.created_at,checked_at:b.checked_at,error_code:b.error_code,
-    url:enabled(b) && b.state==='pending' && b.expires_at>Date.now() ? T.paymentURL(b.form_url) : null,
-    ready:enabled(b),
-  });
+  function view(b) {
+    const url=b.state==='pending' && b.expires_at>Date.now() ? T.paymentURL(b.form_url) : null;
+    return {
+      id:b.id,number:b.number,amount:b.amount,state:b.state,payment_id:b.payment_id,
+      created_at:b.created_at,checked_at:b.checked_at,expires_at:b.expires_at,
+      error_code:bankCode({ErrorCode:b.error_code}),issue:issueFor(b,url),
+      url:enabled(b) ? url : null,ready:enabled(b),
+    };
+  }
 
   async function find(id) {
     check(uuid(id),'Платёж не найден.');
@@ -33,7 +64,10 @@ function service({db=pool,env=process.env,bank=T.gateway(env)}={}) {
     if (terminal.includes(b.state) && !(
       b.state==='paid' && ['partial','refunded','reversed'].includes(state) ||
       b.state==='partial' && state==='refunded'
-    )) state=b.state;
+    )) {
+      state=b.state;
+      error=b.error_code;
+    }
     if (b.state==='authorized' && state==='pending') state=b.state;
     const again=!terminal.includes(state) && b.expires_at.getTime()+300000>Date.now();
     const {rows:[saved]}=await db.query(`UPDATE tbank_test_bills SET state=$3,
@@ -41,7 +75,7 @@ function service({db=pool,env=process.env,bank=T.gateway(env)}={}) {
       next_check=CASE WHEN next_check IS NOT NULL AND next_check<=now() THEN next_check
         WHEN $7 THEN now()+interval '1 minute' END
       WHERE id=$1 AND version=$2 AND (payment_id IS NULL OR $4::text IS NULL OR payment_id=$4) RETURNING *`,
-      [b.id,b.version,state,id,state==='pending'?url:null,error,again]);
+      [b.id,b.version,state,id,['pending','review'].includes(state)?T.paymentURL(url):null,error,again]);
     return saved ? view(saved) : detail(b.id);
   }
 
@@ -71,12 +105,14 @@ function service({db=pool,env=process.env,bank=T.gateway(env)}={}) {
         DATA:{OperationInitiatorType:'0'},SuccessURL:back,FailURL:back,NotificationURL:base+'/hooks/tbank/test',
         RedirectDueDate:b.expires_at.toISOString().slice(0,19)+'+00:00',
       });
-    } catch { return save(b,'review'); }
-    const code=T.errorCode(result);
-    if (result?.Success===false && code && code!=='0') return save(b,'failed',{error:code});
-    if (!T.success(result) || result.Status!=='NEW' || !T.matches(result,b,auth.key)) return save(b,'review');
+    } catch (err) { return save(b,'review',{error:transportCode(err)}); }
+    const code=bankCode(result);
+    if (result?.Success===false && code) return save(b,'failed',{error:code});
+    if (!T.success(result) || result.Status!=='NEW') return save(b,'review',{error:'response'});
+    if (!T.matches(result,b,auth.key)) return save(b,'review',{error:'mismatch'});
     const url=T.paymentURL(result.PaymentURL);
-    return save(b,url?'pending':'review',{id:T.paymentId(result.PaymentId),url});
+    const error=url ? null : result.PaymentURL ? 'unsafe' : 'missing';
+    return save(b,url?'pending':'review',{id:T.paymentId(result.PaymentId),url,error});
   }
 
   async function sync(id) {
@@ -88,16 +124,33 @@ function service({db=pool,env=process.env,bank=T.gateway(env)}={}) {
         // Восстанавливаем связь после потери ответа Init только по однозначному совпадению.
         const order=await bank.call('CheckOrder',{OrderId:b.number});
         const p=order?.Payments;
-        if (!T.success(order) || order.OrderId!==b.number || order.TerminalKey!==auth.key ||
-            !Array.isArray(p) || p.length!==1 || String(p[0].Amount)!==String(b.amount) ||
-            !T.paymentId(p[0].PaymentId)) return save(b,'review',{error:b.error_code});
+        if (!T.success(order)) return save(b,'review',{error:bankCode(order)||'response'});
+        if (order.OrderId!==b.number || order.TerminalKey!==auth.key ||
+            !Array.isArray(p) || p.length!==1 || String(p[0]?.Amount)!==String(b.amount) ||
+            !T.paymentId(p[0].PaymentId)) return save(b,'review',{error:'mismatch'});
         payment=T.paymentId(p[0].PaymentId);
       }
       result=await bank.call('GetState',{PaymentId:payment});
-    } catch { check(false,retry); }
-    if (!T.matches(result,{...b,payment_id:payment},auth.key)) return save(b,'review');
-    const code=T.errorCode(result);
-    return save(b,T.stateOf(result),{id:payment,error:code==='0'?null:code});
+    } catch (err) {
+      const error=transportCode(err);
+      // При временном сбое сверки сохраняем подтверждённый статус и действующую ссылку.
+      if (terminal.includes(b.state) || b.state==='authorized' ||
+          (b.state==='pending' && b.expires_at>Date.now() && T.paymentURL(b.form_url))) check(false,issues[error]);
+      return save(b,'review',{error});
+    }
+    const code=bankCode(result);
+    if (!T.matches(result,{...b,payment_id:payment},auth.key)) {
+      if (T.success(result)) return save(b,'review',{error:'mismatch'});
+      return save(b,'review',{error:code || 'response'});
+    }
+    const state=T.stateOf(result);
+    const url=T.paymentURL(b.form_url) || (state==='pending' ? T.paymentURL(result.PaymentURL) : null);
+    let error=code;
+    if (state==='review' && !code) error='response';
+    if (state==='pending' && !url) {
+      error=(result.PaymentURL || b.error_code==='unsafe') ? 'unsafe' : 'missing';
+    }
+    return save(b,state,{id:payment,url,error});
   }
 
   // Уведомление лишь запрашивает сверку. Банк ждёт OK до завершения одностадийной оплаты.

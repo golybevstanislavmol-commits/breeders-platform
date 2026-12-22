@@ -10,7 +10,7 @@ function setup(orderWarehouse='Варшавка'){
  const m={partner:id(),party:id(),warehouse:id()};
  const addr={city:'Тест',street:'ул. "А & Б", 8к2',flat:'7',entrance:'5',intercom:'0012'};
  const d={addr,address:composeAddress(addr),orderWarehouse,method:'courier',delivery:{zoneId:'z',matched:true,warehouse:'Москва'},
-  delivery_price:0,date:'2030-01-01',name:'Получатель',phone:'123',addr_note:'Звонить'};
+  delivery_price:0,payment:'qr',date:'2030-01-01',name:'Получатель',phone:'123',addr_note:'Звонить'};
  const zones=['Москва','СПБ','Краснодар','Тверь'].map(Description=>({Ref_Key:id(),Description,IsFolder:false}));
  const zone=zones.find(z=>z.Description===(orderWarehouse==='Варшавка'?'Москва':orderWarehouse)).Ref_Key;
  const wh={Ref_Key:id(),Owner:m.warehouse,Owner_Type:'StandardODATA.Catalog_Склады',НеИспользуется:false};
@@ -42,7 +42,7 @@ function setup(orderWarehouse='Варшавка'){
   return {rowCount:1};
  }};
  const writer={beforeInsert:async()=>{},insert:async body=>directory.push({...body,DeletionMark:false,Ref_Key:id()})};
- const run=(w=writer)=>resolve(db,d,m,query,w);
+ const run=(w=writer,amount=16012)=>resolve(db,d,m,query,w,{amount});
  return {run,wh,sales,zones,zone,d,directory,historic,writer,marks};
 }
 for(const key of ['Варшавка','СПБ','Краснодар'])test('Зона по складу заказа · '+key,async()=>{
@@ -82,14 +82,23 @@ test('Дополнительная информация относится к з
   addr_note:'',for_other:true,buyer:{name:'Заказчик',phone:'+79000000002'}});
  const first=await run();
  assert.equal(first.ДополнительнаяИнформацияПоДоставке,
-  'Курьером · Московская область, ТСН Пример-2, Цветочная улица, 11\nКогда: СР, 23 дек\nТестовая Анна, +79000000001');
- Object.assign(d,{date:'2026-12-24',slot:'10:00–14:00',name:'Другой Получатель',phone:'+79000000003',addr_note:'Вход со двора'});
- const edited=await run();
+  'Курьером · Московская область, ТСН Пример-2, Цветочная улица, 11\nКогда: СР, 23 дек\nТестовая Анна, +79000000001\nОплата: QR при получении\nК получению: 16\u00a0012 ₽');
+ Object.assign(d,{payment:'cash',date:'2026-12-24',slot:'10:00–14:00',name:'Другой Получатель',phone:'+79000000003',addr_note:'Вход со двора'});
+ const edited=await run(undefined,1342.75);
  assert.equal(edited.ТочкаДоставки_Key,first.ТочкаДоставки_Key);
  assert.equal(edited.ДополнительнаяИнформацияПоДоставке,
-  'Курьером · '+d.address+'\nКогда: ЧТ, 24 дек, 10:00–14:00\nДругой Получатель, +79000000003\nДля курьера: Вход со двора');
- assert.equal((await run()).ДополнительнаяИнформацияПоДоставке,edited.ДополнительнаяИнформацияПоДоставке);
- assert.doesNotMatch(JSON.stringify(directory),/Тестовая Анна|Получатель|7900000000|Вход со двора|Когда:/);
+  'Курьером · '+d.address+'\nКогда: ЧТ, 24 дек, 10:00–14:00\nДругой Получатель, +79000000003\nОплата: Наличными при получении\nК получению: 1\u00a0342,75 ₽\nДля курьера: Вход со двора');
+ assert.equal((await run(undefined,1342.75)).ДополнительнаяИнформацияПоДоставке,edited.ДополнительнаяИнформацияПоДоставке);
+ assert.doesNotMatch(JSON.stringify(directory),/Тестовая Анна|Получатель|7900000000|Вход со двора|Когда:|К получению|Оплата:|₽/);
+});
+test('Оплата по ссылке не поручает курьеру получить сумму заказа',async()=>{
+ const {run,d,directory}=setup();
+ d.payment='online';
+ const info=(await run()).ДополнительнаяИнформацияПоДоставке;
+ assert.match(info,/Оплата: Онлайн по ссылке\nСумма заказа: 16\u00a0012 ₽\nПеред выдачей проверьте оплату у менеджера/);
+ assert.match(info,/Деньги при доставке не принимайте/);
+ assert.doesNotMatch(info,/К получению|оплач[её]н/i);
+ assert.doesNotMatch(JSON.stringify(directory),/Сумма заказа|Онлайн|₽/);
 });
 test('Сохраняем действующую зону. При пустой зоне проверяем историю и склад',async()=>{
  const {run,directory,historic,zones,zone}=setup();

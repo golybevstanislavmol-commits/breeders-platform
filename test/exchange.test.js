@@ -658,7 +658,7 @@ test('Розница · сразу проводим новый заказ сот
  const baseRead=io.read;
  io.read=async(k,f)=>k==='Catalog_ТочкиДоставки'?[pointRow]:k==='Document_ЗаказКлиента'&&f.includes('ТочкаДоставки_Key')?[historical]:baseRead(k,f);
  assert.match(await intake.review(db,{...site,details:{...courier,delivery_price:10}}),/стоимость/);
- await db.query('UPDATE orders SET details=$2 WHERE id=$1',[site.id,courier]);
+ await db.query('UPDATE orders SET details=$2,points_used=24 WHERE id=$1',[site.id,courier]);
  const plan=await draft(db,site.id,intake.retailMap(courier),env,io.read);
  assert.equal(plan.doc.ДатаОтгрузки,'2035-01-14T00:00:00');
  assert.ok(plan.doc.Комментарий.includes(courier.address));
@@ -666,7 +666,9 @@ test('Розница · сразу проводим новый заказ сот
  assert.equal(plan.doc.ТочкаДоставки_Key,point);
  assert.equal(plan.doc.АдресДоставки,courier.address);
  assert.equal(plan.doc.ДополнительнаяИнформацияПоДоставке,
-  'Курьером · ул. Пример, д. 1\nКогда: ВС, 14 янв\nТестовый Получатель, +79000000099');
+  'Курьером · ул. Пример, д. 1\nКогда: ВС, 14 янв\nТестовый Получатель, +79000000099\nОплата: Картой при получении\nК получению: 1\u00a0000 ₽');
+ assert.equal(plan.doc.СуммаДокумента,1000);
+ assert.equal(plan.doc.ЭтапыГрафикаОплаты[0].СуммаПлатежа,1000);
  pointRow.Owner=id();
  await assert.rejects(draft(db,site.id,intake.retailMap(courier),env,io.read),/зону/);
  await assert.rejects(draft(db,site.id,{...intake.retailMap(courier),party:id()},env,io.read),/настройки/);
@@ -739,7 +741,7 @@ test('Розница · сразу проводим новый заказ сот
  assert.equal(courierIO.x.ЗонаДоставки_Key,zone);
  assert.equal(courierIO.x.АдресДоставки,'Москва, ул. Пример, 11, кв. 23');
  assert.equal(courierIO.x.ДополнительнаяИнформацияПоДоставке,
-  'Курьером · Москва, ул. Пример, 11, кв. 23, домофон секрет\nКогда: ВС, 14 янв\nТестовый Получатель, +79000000099');
+  'Курьером · Москва, ул. Пример, 11, кв. 23, домофон секрет\nКогда: ВС, 14 янв\nТестовый Получатель, +79000000099\nОплата: QR при получении\nК получению: 1\u00a0024 ₽');
  assert.match(courierIO.x.Комментарий,/секрет/);
  assert.doesNotMatch(JSON.stringify(directory),/секрет/);
  const links=await db.query('SELECT * FROM ut_delivery_points');

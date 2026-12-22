@@ -130,7 +130,9 @@ async function draft(db,id,m,env=process.env,query=read,revision=null,resolveCli
  if(courier){
   if(worker)check(s.live.duplicate===!!revision&&worker.job.hash===fingerprint(revision?worker.original:s.o),
    'Изменены данные или номер заказа в 1С');
-  delivery=await require('./retailDelivery').resolve(db,s.d,m,query,worker&&pointWriter(worker.job,worker.io),s.o.created_by);
+  check(Object.hasOwn(PAYMENTS,s.d.payment),'Проверьте способ оплаты заказа с доставкой');
+  delivery=await require('./retailDelivery').resolve(db,s.d,m,query,worker&&pointWriter(worker.job,worker.io),
+   {createdBy:s.o.created_by,amount:s.fields.СуммаДокумента});
   check(delivery,'Проверьте точку, зону и склад доставки в 1С');
  }
  const comment=retail?['Заказ сайта № '+s.external,require('../checkout').detailsText(s.o),
@@ -163,12 +165,14 @@ function same(x,d){
 }
 const normalize=v=>String(v||'').replace(/\r\n/g,'\n').trim();
 // Редактор меняет только эти поля шапки, в том числе при неизменном составе.
-const header=['Подразделение_Key','Комментарий','АдресДоставки','ДополнительнаяИнформацияПоДоставке','ДатаОтгрузки',
+const deliveryInfo='ДополнительнаяИнформацияПоДоставке';
+const header=['Подразделение_Key','Комментарий','АдресДоставки',deliveryInfo,'ДатаОтгрузки',
  'ТочкаДоставки_Key','ЗонаДоставки_Key','АдресДоставкиЗначение','АдресДоставкиЗначенияПолей'];
 function sameHeader(x,d){
+ if(x.ТребуетсяДоставка!==d.ТребуетсяДоставка)return false;
  if(d.ТребуетсяДоставка&&x.ДатаОтгрузки!==d.ДатаОтгрузки)return false;
- return ['Комментарий','АдресДоставки','ДополнительнаяИнформацияПоДоставке']
-  .every(k=>!Object.hasOwn(d,k)||normalize(x[k])===normalize(d[k]))&&x.ТребуетсяДоставка===d.ТребуетсяДоставка;
+ if((d.ТребуетсяДоставка||Object.hasOwn(d,deliveryInfo))&&normalize(x[deliveryInfo])!==normalize(d[deliveryInfo]))return false;
+ return ['Комментарий','АдресДоставки'].every(k=>!Object.hasOwn(d,k)||normalize(x[k])===normalize(d[k]));
 }
 const cancelled=x=>x.Статус==='Закрыт'&&x.СуммаДокумента===0&&x.Товары.length>0&&x.Товары.every(t=>t.Отменено);
 async function exchange(job,save,io=api){
@@ -256,6 +260,8 @@ async function exchange(job,save,io=api){
  const unchanged=async()=>check((await reload()).DataVersion===x.DataVersion,'Параллельное изменение в 1С');
  function checkDetails(y){
   if(!job.map?.retail||action!=='create')return;
+  if(doc.ТребуетсяДоставка&&Object.hasOwn(doc,deliveryInfo))
+   check(normalize(y[deliveryInfo])===normalize(doc[deliveryInfo]),'Проверьте дополнительную информацию по доставке в 1С');
   for(const k of ['Подразделение_Key','Менеджер_Key','БанковскийСчет_Key','БанковскийСчетКонтрагента_Key','АдресДоставки'])
    if(doc[k])check(y[k]===doc[k],'Проверьте поле в созданном заказе 1С · '+k.replace('_Key',''));
  }
@@ -265,9 +271,12 @@ async function exchange(job,save,io=api){
  }
  const modes=(y,d)=>!retail||action==='poll'||y.Товары.every((t,i)=>t.ВариантОбеспечения===d.Товары[i].ВариантОбеспечения);
  if(action==='create')check(same(x,doc)&&modes(x,doc),'Номер занят или состав созданного документа отличается');
- const managerEdit=action==='edit'&&!!job.revision?.details;
- const matches=(y,d)=>same(y,d)&&(!d.Подразделение_Key||y.Подразделение_Key?.toLowerCase()===d.Подразделение_Key)&&modes(y,d)&&(!managerEdit||sameHeader(y,d));
- if(managerEdit&&!checkpoint){
+ // При правке количества из админки меняется и сумма для курьера.
+ // Остальные поля шапки меняются только при правке данных заказа.
+ const editing=action==='edit'&&job.revision;
+ const editFields=editing?.details?header:editing&&retail&&doc.ТребуетсяДоставка?[deliveryInfo]:[];
+ const matches=(y,d)=>same(y,d)&&(!d.Подразделение_Key||y.Подразделение_Key?.toLowerCase()===d.Подразделение_Key)&&modes(y,d)&&(!editFields.length||sameHeader(y,d));
+ if(editFields.length&&!checkpoint){
   check(job.prior&&x.Статус==='КОбеспечению'&&(job.editAttempted||
    x.Posted&&job.version===x.DataVersion&&matches(x,job.prior)),'Заказ изменён в 1С. Сверьте его вручную');
  }
@@ -285,7 +294,7 @@ async function exchange(job,save,io=api){
   const old=await io.stock(x,key);
   if(withSeries&&action==='edit')check(old.every(b=>b.seriesMatch!==false),'Изменились серии к отгрузке. Проверьте заказ в 1С.');
   check(dispatch?supply.matches(x,old):old.length===x.Товары.length&&old.every(b=>b.shipping===0),'Есть товар к отгрузке или неполные данные. Нужна ручная проверка');
-  const onlyHeader=managerEdit&&same(x,doc)&&modes(x,doc)&&doc.ДатаОтгрузки===job.prior.ДатаОтгрузки&&
+  const onlyHeader=!!editFields.length&&same(x,doc)&&modes(x,doc)&&doc.ДатаОтгрузки===job.prior.ДатаОтгрузки&&
    (!withSeries||series.matches(x,doc));
   const patch=onlyHeader?{}:action==='cancel'?{Статус:'Закрыт',СуммаДокумента:0,Товары:x.Товары.map(t=>({...clean(t),Отменено:true})),ЭтапыГрафикаОплаты:[]}:
    {Товары:doc.Товары,СуммаДокумента:doc.СуммаДокумента,ЭтапыГрафикаОплаты:doc.ЭтапыГрафикаОплаты,СкидкиРассчитаны:true};
@@ -298,12 +307,10 @@ async function exchange(job,save,io=api){
     return prior?{...clean(prior),...t}:t;
    });
   }
-  if(managerEdit){
-   for(const k of header)if(Object.hasOwn(doc,k)&&doc[k]!==job.prior[k])patch[k]=doc[k];
-  }
+  for(const k of editFields)if(Object.hasOwn(doc,k)&&doc[k]!==job.prior[k])patch[k]=doc[k];
   // Смена режима на ручной может оставить прежнюю серию. Не отправляем пустой PATCH.
   noChanges=onlyHeader&&!Object.keys(patch).length;
-  if(action==='edit'&&(managerEdit||retail))await save({editAttempted:!noChanges,doc,names});
+  if(action==='edit'&&(editFields.length||retail))await save({editAttempted:!noChanges,doc,names});
   await unchanged();
   await guard();
   if(!noChanges){

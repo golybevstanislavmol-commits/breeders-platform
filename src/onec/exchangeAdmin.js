@@ -26,6 +26,7 @@ function panel(o,row,suggestion,client){
  <a href="/admin/onec/simulator?id=${o.id}">Сверить клиента и товары</a>
  ${row?html`<p><b>${states[row.state]}</b> · ${dateTime(row.updated_at)}</p>
  <p>${displayLabels(j.labels)}</p><p>1С · ${j.number||j.doc?.НомерПоДаннымКлиента} · ${j.remote||'Ожидаем ответ'} ${j.posted?' · проведён':''}</p>
+ ${j.invoice?.number&&html`<p>Счёт 1С № ${j.invoice.number} · ${j.invoice.annulled?'аннулирован':'проведён'}</p>`}
  ${balances.map(b=>html`<p>${b.name} · резерв ${b.reserved} · к обеспечению ${b.need||0} · к отгрузке ${b.shipping} · свободно ${b.free}</p>`)}
  ${blocked&&html`<p class="minus" role="alert">${blocked}</p>`}
  ${row.error&&row.error!==blocked&&html`<p class="minus">${row.error}</p>`}`:''}
@@ -81,7 +82,7 @@ function register({app,pool,admin,wrap,flash,inTx,render}){
   await render(req,res,html`<section class="panel"><h2>Проверка заказа №${id}</h2>
   <p>Партнёр, плательщик и склад · ${displayLabels(p.labels)}</p><p>${p.doc.Комментарий}</p>
   ${p.doc.Товары.map((t,i)=>html`<p>${p.names[i]} · ${t.КоличествоУпаковок} уп. × ${rub(t.Цена)} = ${rub(t.Сумма)} · НДС ${rub(t.СуммаНДС)}</p>`)}
-  <b>Итого ${rub(p.doc.СуммаДокумента)}</b><p>${p.doc.ТребуетсяДоставка?'Доставка':'Самовывоз'} · ${p.doc.ФормаОплаты||'Оплата при получении по комментарию'}. Проведение резервирует товары.</p>
+  <b>Итого ${rub(p.doc.СуммаДокумента)}</b><p>${p.doc.ТребуетсяДоставка?'Доставка':'Самовывоз'} · ${p.doc.ФормаОплаты||'Оплата при получении по комментарию'}. ${p.dispatch?'Доступный товар пойдёт к отгрузке, недостающий — к обеспечению. Счёт обновится в 1С.':'Проведение резервирует товары.'}</p>
   ${enabled()?html`<form action="${base}/${id}/confirm" method="post"><input type="hidden" name="token" value="${p.token}">
   <button class="btn">${p.action==='edit'?'Изменить и перепровести':'Создать и провести в 1С'}</button></form>`:'Запись отключена'}
   <a href="${base}/${id}">Вернуться</a></section>`);

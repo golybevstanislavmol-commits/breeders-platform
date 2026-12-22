@@ -17,7 +17,12 @@ async function references(db,d,warehouse){
  if(rows.length>100)return [];
  return rows.filter(r=>sameAddress(d,r.address)).map(r=>r.ref).slice(0,8);
 }
-async function resolve(db,d,m,query){
+async function resolve(db,d,m,query,writer){
+ const pointsApi=require('./deliveryPoints');
+ if(pointsApi.eligible(d)){
+  const {p,zone,store}=await pointsApi.resolve(db,d,m,address(d),query,writer);
+  return deliveryFields(d,m,p,store,zone);
+ }
  const keys=await references(db,d,m.warehouse);
  if(!keys.length)return null;
  const fields=['Ref_Key','Склад_Key','ЗонаДоставки_Key','ТочкаДоставки_Key','Комментарий','АдресДоставки',
@@ -30,13 +35,16 @@ async function resolve(db,d,m,query){
  if(!valid.length||new Set(valid.map(r=>r.ТочкаДоставки_Key+'/'+r.ЗонаДоставки_Key)).size!==1)return null;
  const r=valid[0],stores=r.СкладыСведенияДоставки,store=stores?.[0];
  if(stores?.length!==1||store.Склад_Key!==m.warehouse||!guid(store.ТочкаСклада_Key)||!guid(store.ЗонаСклада_Key))return null;
- const points=await query('Catalog_ТочкиДоставки',['Ref_Key','Owner','Owner_Type','ЗонаДоставки_Key','Адрес','АдресЗначение','АдресЗначенияПолей'],
+ const points=await query('Catalog_ТочкиДоставки',['Ref_Key','Owner','Owner_Type','НеИспользуется','ЗонаДоставки_Key','Адрес','АдресЗначение','АдресЗначенияПолей'],
   'DeletionMark eq false and '+condition([r.ТочкаДоставки_Key],'Ref_Key'),2);
  const p=points[0];
- if(points.length!==1||p.Ref_Key!==r.ТочкаДоставки_Key||p.Owner!==m.partner||p.Owner_Type!=='StandardODATA.Catalog_Партнеры'||
+ if(points.length!==1||p.Ref_Key!==r.ТочкаДоставки_Key||p.НеИспользуется||p.Owner!==m.partner||p.Owner_Type!=='StandardODATA.Catalog_Партнеры'||
    !sameAddress(d,p.Адрес)||!p.АдресЗначение||!p.АдресЗначенияПолей||guid(p.ЗонаДоставки_Key)&&p.ЗонаДоставки_Key!==r.ЗонаДоставки_Key)return null;
+ return deliveryFields(d,m,p,store,r.ЗонаДоставки_Key);
+}
+function deliveryFields(d,m,p,store,zone){
  return {СпособДоставки:'ДоКлиента',ТребуетсяДоставка:true,СпособДоставки25:'НашимиСилами',СпособУказанияДоставки:'НаВесьДокумент',
-  ВидПланированияДоставки:'ТекущимДокументом',ТочкаДоставки_Key:p.Ref_Key,ЗонаДоставки_Key:r.ЗонаДоставки_Key,
+  ВидПланированияДоставки:'ТекущимДокументом',ТочкаДоставки_Key:p.Ref_Key,ЗонаДоставки_Key:zone,
   АдресДоставки:p.Адрес,АдресДоставкиЗначение:p.АдресЗначение,АдресДоставкиЗначенияПолей:p.АдресЗначенияПолей,
   ДополнительнаяИнформацияПоДоставке:[d.name,d.phone,d.addr_note].filter(Boolean).join(' · '),
   СкладыСведенияДоставки:[{LineNumber:1,Склад_Key:m.warehouse,ТочкаСклада_Key:store.ТочкаСклада_Key,ЗонаСклада_Key:store.ЗонаСклада_Key}]};

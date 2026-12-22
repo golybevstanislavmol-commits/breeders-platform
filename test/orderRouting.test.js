@@ -59,3 +59,19 @@ test('Реквизиты заказа входят в черновик и фор
   const edit=String(form({...data,client:{},edit:{details,linked:true,lines:[]}}));
   assert.match(edit,/name="orderWarehouse" disabled/);
 });
+
+test('Подсказка для доставки по истории продаж, при равенстве остаётся складская',async()=>{
+ const opts={...env,ONEC_ORDER_MODE:'retail'};
+ const rows=await routing.load(async(k,f,filter)=>{
+  if(k==='Catalog_СтруктураПредприятия')return [{Ref_Key:sales,Description:'Москва'},{Ref_Key:other,Description:'Склад'}];
+  if(k==='Catalog_Склады')return [moscow,south].map(Ref_Key=>({Ref_Key,Подразделение_Key:other}));
+  assert.equal(k,'Document_ЗаказКлиента');
+  assert.match(filter,/Posted eq true.*ТребуетсяДоставка eq true/);
+  return (filter.includes(moscow)?[sales,sales,other]:[sales,other]).map(Подразделение_Key=>({Подразделение_Key}));
+ },opts);
+ assert.deepEqual(rows.defaults,{Варшавка:other,Краснодар:other});
+ assert.deepEqual(rows.courierDefaults,{Варшавка:sales});
+ const order={method:'courier'};
+ await routing.apply(order,{orderWarehouse:'Варшавка',division:other},{},async()=>rows,opts);
+ assert.equal(order.division.id,other);
+});

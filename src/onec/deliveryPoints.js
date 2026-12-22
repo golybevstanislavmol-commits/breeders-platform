@@ -1,0 +1,127 @@
+// Владелец общий для всех розничных заказов. Контакты и инструкции остаются в документе.
+const {createHash}=require('node:crypto');
+const {condition}=require('./audit');
+const {guid,zero}=require('./identity');
+const {check}=require('./exchange');
+const {warehouse,historyFilter}=require('./orderRouting');
+const catalog='Catalog_ТочкиДоставки', orders='Document_ЗаказКлиента';
+const ownerType='StandardODATA.Catalog_Партнеры';
+const zoneNames={Варшавка:'Москва',СПБ:'СПБ',Краснодар:'Краснодар'};
+const normal=s=>String(s||'').toLowerCase().replace(/ё/g,'е').trim().replace(/\s+/g,' ').replace(/\s*,\s*/g,',');
+const pointError='Проверьте адрес и точку доставки розничного покупателя в 1С';
+const routeError='Проверьте зону и точку склада доставки в 1С';
+function eligible(d){
+ return !!(d.method==='courier'&&d.delivery?.matched===true&&d.delivery.zoneId&&d.date&&d.delivery_price===0&&
+  d.addr?.city?.trim()&&/\d/.test(d.addr.street)&&d.address===require('../checkout').composeAddress(d.addr));
+}
+function parse(s){try{return JSON.parse(s)}catch{return null}}
+function validFields(addr,json,xml){
+ const j=parse(json),display=xml?.match(/\sПредставление="([^"]*)"/)?.[1];
+ if(!display||!normal(addr)||j?.type!=='Адрес'||normal(j.value)!==normal(addr))return false;
+ const unescaped=display.replace(/&quot;/g,'"').replace(/&apos;/g,"'").replace(/&gt;/g,'>').replace(/&lt;/g,'<').replace(/&amp;/g,'&');
+ return normal(unescaped)===normal(addr);
+}
+function payload(m,addr,zone,addressType){
+ const escaped=addr.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&apos;');
+ return {Owner:m.partner,Owner_Type:ownerType,Description:addr,Адрес:addr,
+  АдресЗначение:JSON.stringify({version:5,value:addr,type:'Адрес',addressType}),
+  АдресЗначенияПолей:'<КонтактнаяИнформация xmlns="http://www.v8.1c.ru/ssl/contactinfo" xmlns:xs="http://www.w3.org/2001/XMLSchema" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" Представление="'+escaped+'"><Состав xsi:type="Адрес" Страна="РОССИЯ"><Состав xsi:type="АдресРФ"/></Состав></КонтактнаяИнформация>',
+  ЗонаДоставки_Key:zone,НеИспользуется:false,ОсновнаяТочка:false,ИдентификаторПереопределен:false};
+}
+async function profile(d,m,query){
+ const [sales,zones]=await Promise.all([
+  query(orders,['Склад_Key','СкладыСведенияДоставки','АдресДоставкиЗначение','ВидПланированияДоставки','СпособУказанияДоставки'],
+   historyFilter(m),5,'Date desc'),
+  query('Catalog_ЗоныДоставки',['Ref_Key','Description','IsFolder'],'DeletionMark eq false',501,'Ref_Key',0,true)
+ ]);
+ const active=zones.filter(z=>guid(z.Ref_Key)&&z.IsFolder===false);
+ const matches=active.filter(z=>z.Description?.trim()===zoneNames[warehouse(d)]);
+ check(zones.length<501&&matches.length===1&&sales.length>=2,routeError);
+ const zone=matches[0].Ref_Key,store=sales[0].СкладыСведенияДоставки?.[0];
+ check(guid(store?.ТочкаСклада_Key)&&sales.every(r=>{
+  const a=r.СкладыСведенияДоставки;
+  return r.Склад_Key===m.warehouse&&r.ВидПланированияДоставки==='ТекущимДокументом'&&
+   r.СпособУказанияДоставки==='НаВесьДокумент'&&a?.length===1&&a[0].Склад_Key===m.warehouse&&
+   a[0].ТочкаСклада_Key===store.ТочкаСклада_Key&&a[0].ЗонаСклада_Key===zone;
+ }),routeError);
+ const w=await query(catalog,['Ref_Key','Owner','Owner_Type','НеИспользуется'],
+  'DeletionMark eq false and '+condition([store.ТочкаСклада_Key],'Ref_Key'),2);
+ check(w.length===1&&w[0].Ref_Key===store.ТочкаСклада_Key&&w[0].Owner===m.warehouse&&
+  w[0].Owner_Type==='StandardODATA.Catalog_Склады'&&w[0].НеИспользуется===false,routeError);
+ const formats=sales.map(r=>parse(r.АдресДоставкиЗначение)),type=formats[0]?.addressType;
+ return {store,zone,active,type:typeof type==='string'&&type.trim()&&type.length<120&&
+  formats.every(j=>j?.type==='Адрес'&&j.version===5&&j.addressType===type)?type:null};
+}
+const basic=['Ref_Key','Owner','Owner_Type','Адрес','НеИспользуется','DeletionMark'];
+const owned=(p,m)=>guid(p.Ref_Key)&&p.Owner===m.partner&&p.Owner_Type===ownerType&&p.DeletionMark===false;
+async function find(m,addr,query){
+ const filter="DeletionMark eq false and Owner eq cast(guid'"+m.partner+"', 'Catalog_Партнеры')";
+ const seen=new Set();
+ let key;
+ for(let page=0;page<20;page++){
+  const rows=await query(catalog,basic,filter,2000,'Ref_Key',page*2000,true);
+  for(const p of rows){
+   check(owned(p,m)&&!seen.has(p.Ref_Key),pointError);
+   seen.add(p.Ref_Key);
+   if(normal(p.Адрес)!==normal(addr))continue;
+   check(!key&&p.НеИспользуется===false,'В 1С несколько точек по адресу или точка отключена. Проверьте справочник');
+   key=p.Ref_Key;
+  }
+  if(rows.length<2000){
+   // Пустая выборка в действующей розничной базе означает необходимость проверки доступа.
+   check(seen.size>0,pointError);
+   return key;
+  }
+ }
+ check(false,'Справочник точек доставки прочитан не полностью');
+}
+async function recipientZone(p,m,route,query){
+ let zone=p.ЗонаДоставки_Key;
+ if(zone===zero||zone===null){
+  const past=await query(orders,['ЗонаДоставки_Key'],historyFilter(m)+' and '+condition([p.Ref_Key],'ТочкаДоставки_Key'),20,'Date desc');
+  zone=past.length?past[0].ЗонаДоставки_Key:route.zone;
+  check(past.every(r=>r.ЗонаДоставки_Key===zone),'В 1С разные зоны у одной точки доставки. Проверьте зону');
+ }
+ check(route.active.some(z=>z.Ref_Key===zone),'Зона получателя недоступна в 1С');
+ return zone;
+}
+// Только обработчик очереди передаёт writer. Маркер до POST переживает обрыв связи
+// или остановку процесса. Неопределённый результат восстанавливаем только чтением.
+async function resolve(db,d,m,addr,query,writer){
+ check(eligible(d)&&[m.partner,m.party,m.warehouse].every(guid)&&addr?.length<=300&&!/[\x00-\x1f]/.test(addr),pointError);
+ const args=[m.partner,createHash('sha256').update(normal(addr)).digest('hex')];
+ const {rows:[saved]}=await db.query('SELECT point FROM ut_delivery_points WHERE partner=$1 AND address_hash=$2',args);
+ const route=await profile(d,m,query);
+ let key=await find(m,addr,query);
+ const creating=!key;
+ check(!saved?.point||saved.point===key,pointError);
+ if(!key){
+  check(writer,'Новая точка доставки будет создана при отправке заказа');
+  check(!saved,'Проверьте результат предыдущего создания точки в 1С. Повторная запись остановлена');
+  check(route.type,'Проверьте формат адреса в истории доставок склада');
+  const body=payload(m,addr,route.zone,route.type);
+  await writer.beforeInsert();
+  const claim=await db.query('INSERT INTO ut_delivery_points(partner,address_hash) VALUES($1,$2) ON CONFLICT DO NOTHING',args);
+  check(claim.rowCount===1,pointError);
+  try{await writer.insert(body)}catch{
+   // После таймаута 1С уже могла записать точку.
+  }
+  key=await find(m,addr,query);
+  check(key,'Создание точки доставки не подтверждено в 1С. Проверьте справочник перед повтором');
+ }
+ const rows=await query(catalog,[...basic,'ОсновнаяТочка','Description','ЗонаДоставки_Key','АдресЗначение','АдресЗначенияПолей'],
+  'DeletionMark eq false and '+condition([key],'Ref_Key'),2);
+ const p=rows[0];
+ check(rows.length===1&&owned(p,m)&&p.Ref_Key===key&&p.НеИспользуется===false&&normal(p.Адрес)===normal(addr)&&
+  validFields(p.Адрес,p.АдресЗначение,p.АдресЗначенияПолей),pointError);
+ if(creating)check(p.ЗонаДоставки_Key===route.zone&&p.ОсновнаяТочка===false&&p.Description===addr,
+  'В 1С изменились реквизиты созданной точки. Проверьте зону и адрес');
+ const zone=await recipientZone(p,m,route,query);
+ if(writer&&!saved?.point){
+  const link=await db.query('INSERT INTO ut_delivery_points(partner,address_hash,point) VALUES($1,$2,$3) '+
+   'ON CONFLICT(partner,address_hash) DO UPDATE SET point=excluded.point WHERE ut_delivery_points.point IS NULL OR ut_delivery_points.point=excluded.point',[...args,key]);
+  check(link.rowCount===1,pointError);
+ }
+ return {p,zone,store:route.store};
+}
+module.exports={eligible,resolve,validFields};

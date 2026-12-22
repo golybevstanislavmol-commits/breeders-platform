@@ -60,7 +60,7 @@ function orderFields(previous,linked,routing={divisions:[],defaults:{}}) {
   const {warehouse}=require('./onec/orderRouting');
   const current=previous.orderWarehouse || (linked && warehouse(previous));
   const division=previous.division;
-  const {defaults,divisions}=routing;
+  const {defaults,divisions,courierDefaults={}}=routing;
   const available=stores.filter(([id])=>warehouseFor(id));
   const found=divisions.some(d=>d.id===division?.id);
   return html`<section class="df-box">
@@ -69,7 +69,7 @@ function orderFields(previous,linked,routing={divisions:[],defaults:{}}) {
       <label>Склад заказа
         <select name="orderWarehouse" ${linked||!available.length?'disabled':'required'}>
           ${(!linked||!available.some(([key])=>key===current))&&html`<option value="">${linked?warehouseLabel(current)||'По данным 1С':available.length?'Выберите склад':'Нет связи со складами 1С'}</option>`}
-          ${available.map(([id,name])=>html`<option value="${id}" data-division="${defaults[id]}" ${current===id&&'selected'}>${name}</option>`)}
+          ${available.map(([id,name])=>html`<option value="${id}" data-courier-division="${courierDefaults[id]||defaults[id]||''}" data-division="${defaults[id]}" ${current===id&&'selected'}>${name}</option>`)}
         </select>
       </label>
       <label>Подразделение
@@ -240,7 +240,7 @@ function form({ base, token, key, cfg, days, client, routing, repeat = null, edi
     </aside>
   </form>
   ${edit && html`<script src="/deskDraft.js?v=2" defer></script>`}
-  <script src="/deskForm.js?v=19" defer></script>`;
+  <script src="/deskForm.js?v=20" defer></script>`;
 }
 
 module.exports = { form, clientForForm };

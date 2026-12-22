@@ -35,11 +35,26 @@ async function lookup(external){
  check(Array.isArray(value)&&value.length<=1,'В 1С несколько заказов с этим номером');
  return value[0];
 }
-const api={lookup,warehouse:warehouse.inspect,stock:require('./orderStock').stock,create:d=>request(entity+'?$format=json','POST',d),
+const api={lookup,createPoint:d=>request('Catalog_ТочкиДоставки?$format=json','POST',d),warehouse:warehouse.inspect,stock:require('./orderStock').stock,create:d=>request(entity+'?$format=json','POST',d),
  patch:(id,d)=>request(entity+"(guid'"+id+"')?$format=json",'PATCH',d),
  post:id=>request(entity+"(guid'"+id+"')/Post()",'POST')};
 const one=(rows,msg)=>{check(rows.length===1,msg);return rows[0]};
-async function draft(db,id,m,env=process.env,query=read,revision=null,resolveClient=null){
+// Отдельный аргумент есть только у исполнителя очереди, никогда у предпросмотра.
+function pointWriter(job,io=api){
+ return {
+  async beforeInsert(){
+   check(typeof io.createPoint==='function','Нет подключения для создания точки');
+   if(job.action==='prepareEdit'){
+    const x=await io.lookup(job.doc.НомерПоДаннымКлиента);
+    check(x?.Ref_Key===job.ref&&x.Posted&&!x.DeletionMark&&x.DataVersion===job.version&&
+     x.Статус==='КОбеспечению'&&same(x,job.doc),'Заказ изменён в 1С. Сверьте его вручную');
+    checkWarehouse(await io.warehouse(job.ref),job.ref);
+   }
+  },
+  insert:body=>io.createPoint(body)
+ };
+}
+async function draft(db,id,m,env=process.env,query=read,revision=null,resolveClient=null,worker=null){
  const s=await load(db,id,query,revision);
  const retail=m.retail===true;
  if(retail){
@@ -62,8 +77,7 @@ async function draft(db,id,m,env=process.env,query=read,revision=null,resolveCli
  const rates=JSON.parse(env.ONEC_VAT_RATES||'{}');
  const courier=retail&&s.d.method==='courier';
  if(courier)check(/^\d{4}-\d{2}-\d{2}$/.test(s.d.date)&&s.d.date>=now.slice(0,10),'Сверьте дату доставки');
- const delivery=courier?await require('./retailDelivery').resolve(db,s.d,m,query):{СпособДоставки:'Самовывоз',ТребуетсяДоставка:false};
- check(delivery,'Проверьте точку, зону и склад доставки в 1С');
+ let delivery={СпособДоставки:'Самовывоз',ТребуетсяДоставка:false};
  const details={};
  if(s.d.division){
   const id=s.d.division.id;
@@ -110,6 +124,12 @@ async function draft(db,id,m,env=process.env,query=read,revision=null,resolveCli
  }else check(party.Партнер_Key===m.partner&&s.verified&&digits(s.phone).length===10&&
   partner.КонтактнаяИнформация.some(c=>digits(c.НомерТелефона)===digits(s.phone)),
   'Проверьте связь плательщика с партнёром и подтверждённый телефон покупателя');
+ if(courier){
+  if(worker)check(s.live.duplicate===!!revision&&worker.job.hash===fingerprint(revision?worker.original:s.o),
+   'Изменены данные или номер заказа в 1С');
+  delivery=await require('./retailDelivery').resolve(db,s.d,m,query,worker&&pointWriter(worker.job,worker.io));
+  check(delivery,'Проверьте точку, зону и склад доставки в 1С');
+ }
  const comment=retail?['Заказ сайта № '+s.external,require('../checkout').detailsText(s.o),
   s.o.points_used?'Списано баллов: '+s.o.points_used:null,
   s.o.comment?'Комментарий: '+s.o.comment:null].filter(Boolean).join('\n'):
@@ -125,8 +145,14 @@ async function draft(db,id,m,env=process.env,query=read,revision=null,resolveCli
 }
 const clean=t=>Object.fromEntries(Object.entries(t).filter(([k])=>k!=='Ref_Key'&&!k.includes('@')&&!k.includes('odata.')));
 function same(x,d){
- if(d.ТребуетсяДоставка&&['ТребуетсяДоставка','ТочкаДоставки_Key','ЗонаДоставки_Key','АдресДоставки','СпособДоставки25']
-  .some(k=>x[k]!==d[k]))return false;
+ if(d.ТребуетсяДоставка){
+  if(['ТребуетсяДоставка','ТочкаДоставки_Key','ЗонаДоставки_Key','АдресДоставки','СпособДоставки25',
+    'СпособУказанияДоставки','ВидПланированияДоставки','ДатаОтгрузки'].some(k=>x[k]!==d[k]))return false;
+  const row=x.СкладыСведенияДоставки?.[0],expected=d.СкладыСведенияДоставки?.[0];
+  if(x.СкладыСведенияДоставки?.length!==1||!expected||
+    ['Склад_Key','ТочкаСклада_Key','ЗонаСклада_Key'].some(k=>row[k]!==expected[k]))return false;
+  if(!require('./deliveryPoints').validFields(x.АдресДоставки,x.АдресДоставкиЗначение,x.АдресДоставкиЗначенияПолей))return false;
+ }
  return ['НомерПоДаннымКлиента','Партнер_Key','Контрагент_Key','Склад_Key','Соглашение_Key','Организация_Key','Валюта_Key','СуммаДокумента'].every(k=>x[k]===d[k])&&
   x.Товары.length===d.Товары.length&&x.Товары.every((t,i)=>lineKey(t)===lineKey(d.Товары[i])&&['ИдентификаторСтроки','Номенклатура_Key','Склад_Key','Количество','КоличествоУпаковок','Цена','СуммаСНДС','СуммаНДС','Отменено'].every(k=>t[k]===d.Товары[i][k]))&&
   x.ЭтапыГрафикаОплаты.length===1&&x.ЭтапыГрафикаОплаты[0].СуммаПлатежа===d.СуммаДокумента;

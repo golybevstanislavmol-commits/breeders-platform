@@ -17,6 +17,19 @@ function warehouse(d){
   return stores.find(k=>label(k)===d.delivery?.warehouse);
 }
 
+function historyFilter({partner,party,warehouse}){
+  return "Posted eq true and DeletionMark eq false and ТребуетсяДоставка eq true and СпособДоставки25 eq 'НашимиСилами' and "+
+    condition([partner],'Партнер_Key')+' and '+condition([party],'Контрагент_Key')+' and '+condition([warehouse],'Склад_Key');
+}
+function suggestedUnit(rows,divisions){
+  const counts=new Map();
+  for(const row of rows){
+    const id=ref(row.Подразделение_Key);
+    if(id&&divisions.some(d=>d.id===id))counts.set(id,(counts.get(id)||0)+1);
+  }
+  // Только абсолютное большинство по проведённым доставкам. Одна продажа не задаёт правило.
+  return rows.length>=2?[...counts].find(([,n])=>n>rows.length/2)?.[0]:undefined;
+}
 const entity='Catalog_СтруктураПредприятия';
 async function load(query=read,env=process.env){
   const ids=stores.map(k=>warehouseFor(k,env)).filter(Boolean);
@@ -34,7 +47,20 @@ async function load(query=read,env=process.env){
     const unit=ref(warehouses.find(r=>id&&ref(r.Ref_Key)===id)?.Подразделение_Key);
     if(divisions.some(d=>d.id===unit))defaults[key]=unit;
   }
-  return {divisions,defaults};
+  const courierDefaults={};
+  const retail=require('./retailAccount').configured(env);
+  if(retail&&env.ONEC_ORDER_MODE==='retail'){
+    await Promise.all(stores.map(async key=>{
+      const warehouse=warehouseFor(key,env);
+      if(!warehouse)return;
+      try{
+        const sales=await query('Document_ЗаказКлиента',['Подразделение_Key'],historyFilter({...retail,warehouse}),100,'Date desc');
+        const id=suggestedUnit(sales,divisions);
+        if(id)courierDefaults[key]=id;
+      }catch{/* Если история недоступна, оставляем подсказку из карточки склада. */}
+    }));
+  }
+  return {divisions,defaults,courierDefaults};
 }
 
 let cached,until=0,pending;
@@ -76,4 +102,4 @@ async function apply(details,body,order={},get=module.exports.directory,env=proc
   details.division=unit;
 }
 
-module.exports={load,directory,apply,warehouse,warehouseFor};
+module.exports={historyFilter,load,directory,apply,warehouse,warehouseFor};

@@ -38,7 +38,7 @@ async function review(db,o,env=process.env){
     const {rowCount}=await db.query('SELECT FROM verified_phones WHERE uid=$1 AND phone IN ($2,$3)',[o.user_id,phone,phone.slice(1)]);
     if(!rowCount)return 'Телефон покупателя не подтверждён.';
   }
-  if(d.method==='courier'&&!(await require('./retailDelivery').references(db,d,retailMap(d,env).warehouse)).length)
+  if(d.method==='courier'&&!require('./deliveryPoints').eligible(d)&&!(await require('./retailDelivery').references(db,d,retailMap(d,env).warehouse)).length)
     return 'Нет проверенной точки доставки 1С для этого получателя, адреса и склада.';
   const ids=o.items.map(t=>t.product_id);
   const result=await db.query(`SELECT id FROM products WHERE id=ANY($1::int[]) AND onec_issue IS NULL

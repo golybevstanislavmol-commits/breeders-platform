@@ -39,6 +39,13 @@ function caption(row,expiry){
   return ['Серия',label,hasDate?'':suffix].filter(Boolean).join(' ');
 }
 
+// В подборе показываем обозначение партии и срок из справочника.
+// У назначенных серий в карточке заказа остаётся полная подпись 1С.
+function pickerCaption({label,expiry}){
+  const code=label.split(/\s+(?:до\s+)?\d{2}\.\d{2}\.(?:\d{4}|\d{2})(?!\d)/iu,1)[0];
+  return code+' до '+date(expiry.slice(2));
+}
+
 function service(query=read,resolveWarehouse=warehouseFor){
   const directory=cache(15*60000),stock=cache(30000);
   async function describe(ids){
@@ -90,7 +97,7 @@ function service(query=read,resolveWarehouse=warehouseFor){
         .sort((a,b)=>labels.get(a.id).expiry.localeCompare(labels.get(b.id).expiry)||a.id.localeCompare(b.id))){
         const packs=Math.min(remaining,Math.floor(free(lot)/p.onec_units));
         if(!packs)break;
-        result.series.push({label:labels.get(lot.id).label,packs});
+        result.series.push({label:pickerCaption(labels.get(lot.id)),packs});
         remaining-=packs;
       }
       if(!result.series.length)result.noneAvailable=true;

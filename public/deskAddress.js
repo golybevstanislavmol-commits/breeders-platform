@@ -6,21 +6,29 @@
   const details=[['flat',/^(?:кв(?:артира)?|офис|оф)\.?\s*№?\s*(\d[\wа-яё/-]*)$/iu],
     ['entrance',/^(?:подъезд|под)\.?\s*№?\s*(\d+[а-яё]?)$/iu],
     ['floor',/^(?:этаж|эт)\.?\s*(-?\d+)$/iu],['intercom',/^домофон\s*[:№]?\s*(.+)$/iu]];
-  function parse(raw) {
-    const parts=raw.trim().replace(/\s+/g,' ').split(/\s*[,;]\s*/).filter(Boolean);
+  function partsOf(raw) {
+    const parts=raw.trim().replace(/\s+/g,' ')
+      .split(/\s*[,;]\s*|(?<=\d[а-яёa-z]?)\s*(?=(?:кв(?:артира)?|оф(?:ис)?|под(?:ъезд)?|эт(?:аж)?|домофон)[.\s:№\d])/iu)
+      .filter(Boolean);
     if (/^\d{6}$/.test(parts[0])) parts.shift();
     if (parts[0]?.toLowerCase()==='россия') parts.shift();
     const result={flat:'',entrance:'',floor:'',intercom:''};
-    const base=[];
+    const base=[],suffix=[];
     for (const part of parts) {
       const field=details.find(([,pattern])=>pattern.test(part));
       if (!field) base.push(part);
       else {
         if(result[field[0]]) return null;
         result[field[0]]=field[1].exec(part)[1];
+        suffix.push(part);
       }
     }
-    if (base.length<2) return null;
+    return {base,result,suffix};
+  }
+  function parse(raw) {
+    const parts=partsOf(raw);
+    if(!parts || parts.base.length<2) return null;
+    const {base,result}=parts;
     let index=base.findIndex((s,i)=>i>0 && (streetType.test(s)||house.test(s)));
     if(index<0) index=base.length-1;
     if(index>1 && territory.test(base[index-1]) &&
@@ -36,13 +44,30 @@
     return {city,street,...result};
   }
 
+  function selectedAddress(raw,{city,street='',hasHouse}) {
+    const parts=partsOf(raw);
+    if(!parts) return null;
+    if(!(hasHouse ?? street.split(',').some(s=>house.test(s.trim())))) {
+      const prefix=[city,street].filter(Boolean).join(', ')+', ';
+      return {prefix,tail:parts.suffix.length?', '+parts.suffix.join(', '):''};
+    }
+    return {city,street,...parts.result};
+  }
+
   function bind(form,addressFields,refresh) {
     const input=form.querySelector('#df-full-address');
     if(!input) return;
     const note=form.querySelector('#df-address-result');
     const field=k=>form.elements.namedItem(k);
-    function apply(){
-      const row=parse(input.value.trim());
+    function apply(row){
+      if(row?.prefix) {
+        input.value=row.prefix+row.tail;
+        note.textContent='Допишите адрес до номера дома.';
+        input.setCustomValidity(note.textContent);
+        input.focus();
+        input.setSelectionRange(row.prefix.length,row.prefix.length);
+        return;
+      }
       if (!row||Object.entries(row).some(([k,v])=>v.length>field(k).maxLength)) {
         note.textContent='Проверьте населённый пункт, улицу и дом. Разделите части адреса запятыми.';
         input.focus();
@@ -53,6 +78,7 @@
       addressFields?.load(row.city,row.street);
       input.value='';
       input.setCustomValidity('');
+      input.dispatchEvent(new Event('change'));
       note.textContent='Проверьте адрес — '+row.city+', '+row.street;
       field('street').dispatchEvent(new Event('change',{bubbles:true}));
       refresh();
@@ -62,13 +88,17 @@
       note.textContent='';
     });
     input.addEventListener('keydown',e=>{
-      if(e.key==='Enter'){e.preventDefault();apply()}
+      if(e.key==='Enter'&&!e.isComposing&&!input.hasAttribute('aria-activedescendant')){
+        e.preventDefault();
+        apply(parse(input.value));
+      }
     });
     form.addEventListener('input',e=>{
       if (['city','street'].includes(e.target.name)) note.textContent='';
     });
-    form.querySelector('#df-parse-address').addEventListener('click',apply);
+    form.querySelector('#df-parse-address').addEventListener('click',()=>apply(parse(input.value)));
+    return {input,choose:item=>apply(selectedAddress(input.value,item))};
   }
-  if(typeof module!=='undefined')module.exports={parse,bind};
+  if(typeof module!=='undefined')module.exports={parse,selectedAddress,bind};
   else window.deskAddress=bind;
 })();

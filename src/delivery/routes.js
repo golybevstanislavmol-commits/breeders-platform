@@ -119,7 +119,7 @@ module.exports = function register(app) {
     const query = input(req.body.query);
     if (query.length < 3 || !geo.status().suggestYandex ||
         (!req.user.is_admin && !(await settings.load(pool)).config.enabled)) return res.json({ suggestions: [] });
-    const suggestions = (await geo.suggest(query)).map(({ label, city, street }) => ({ label, city, street }));
+    const suggestions = (await geo.suggest(query)).map(({ label, city, street, hasHouse }) => ({ label, city, street, hasHouse }));
     res.json({ suggestions });
   }));
 

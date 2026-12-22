@@ -1,11 +1,30 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { display, checkoutAddress } = require('../public/checkoutAddress');
+const { parse, selectedAddress } = require('../public/deskAddress');
 const { parseCheckout, config } = require('../src/checkout');
 const { issueTicket, applyDelivery } = require('../src/delivery/ticket');
 
 const city = 'Московская область, г Домодедово, деревня Ляхово';
 const street = 'д 22';
+
+test('Подсказка одной строкой заполняет адрес до дома и сохраняет детали из ввода', () => {
+  const choice = { city: 'Москва', street: 'проспект Мира, 188Бк3', hasHouse: true };
+  for (const raw of ['Москва Мира 188к3, кв. 5, под. 4, эт. 2, домофон 5К',
+    'Москва Мира 188к3 кв. 5 под. 4 эт. 2 домофон 5К']) {
+    assert.deepEqual(selectedAddress(raw, choice), { city: choice.city, street: choice.street,
+      flat: '5', entrance: '4', floor: '2', intercom: '5К' });
+  }
+  assert.deepEqual(selectedAddress('Ляхово 22', { city, street, hasHouse: true }), parse(city + ', ' + street));
+  assert.equal(selectedAddress('Москва, кв. 1, кв. 2', choice), null);
+});
+
+test('Неполный вариант оставляет место для продолжения ввода перед квартирой', () => {
+  assert.deepEqual(selectedAddress('Моск', { city: 'Москва', hasHouse: false }), { prefix: 'Москва, ', tail: '' });
+  assert.deepEqual(selectedAddress('Москва, улица 1905, кв. 9',
+    { city: 'Москва', street: 'улица 1905 года', hasHouse: false }),
+    { prefix: 'Москва, улица 1905 года, ', tail: ', кв. 9' });
+});
 
 test('У деревни и номера дома одинаковое сокращение, но разные поля', () => {
   for (const name of ['д Ляхово', 'д. Ляхово', 'деревня Ляхово']) {

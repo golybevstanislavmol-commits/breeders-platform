@@ -16,7 +16,7 @@ const row=(product,lot,count)=>({Склад_Key:warehouse,Номенклатур
   Характеристика_Key:zero,Назначение_Key:zero,Серия_Key:lot,ВНаличииBalance:count,КОтгрузкеBalance:0});
 const metadata=[
   {Ref_Key:a,Номер:'A<1>',ГоденДо:'2090-05-04',DeletionMark:false},
-  {Ref_Key:b,Description:'[М] до 15.06.91',ГоденДо:'2091-06-15T00:00:00',DeletionMark:false},
+  {Ref_Key:b,Description:'[М] до 15.06.91 ООО "БИОТЕХ"',ГоденДо:'2091-06-15T00:00:00',DeletionMark:false},
   {Ref_Key:expired,Номер:'X',ГоденДо:'2020-01-01',DeletionMark:false}
 ];
 const args={ids:'1,2,3',store:'Варшавка',date:'2090-01-01'};
@@ -32,7 +32,7 @@ test('Подбор по складу учитывает срок, отгрузк
     throw Error('unexpected');
   },name=>name==='СПБ'?other:warehouse);
   const {items}=await s.search(db,args);
-  assert.deepEqual(items[0].series,[{label:'Серия A<1> до 04.05.2090',packs:2},{label:'Серия [М] до 15.06.91',packs:3}]);
+  assert.deepEqual(items[0].series,[{label:'Серия A<1> до 04.05.90',packs:2},{label:'Серия [М] до 15.06.91',packs:3}]);
   assert.deepEqual(items[1],{id:2,sku:'A2',series:[]});
   assert.equal(items[2].unknown,true);
   assert.ok(!JSON.stringify(items).includes(a));
@@ -66,7 +66,7 @@ test('Карточка показывает только назначенные 
   }
   const states=snapshot(lines);
   const page=await render(states);
-  assert.match(page,/Отгрузить · 3 уп.*Серия A&lt;1&gt; до 04.05.2090 · 2 уп.*Серия \[М\] до 15.06.91 · 1 уп/s);
+  assert.match(page,/Отгрузить · 3 уп.*Серия A&lt;1&gt; до 04.05.2090 · 2 уп.*Серия \[М\] до 15.06.91 ООО .*БИОТЕХ.* · 1 уп/s);
   const empty=snapshot([line(zero),line(null),line(undefined)]);
   assert.doesNotMatch(await render(empty),/ds-series/);
   assert.equal(await render({byLine:empty.byLine}),page);

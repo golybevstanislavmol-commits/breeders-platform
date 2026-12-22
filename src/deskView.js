@@ -83,7 +83,7 @@ function nextStep(o, admin, team) {
 function frame(base,title,content,{newOrder=false,data,back,backLabel,team,editing=false}={}) {
   const admin = base==='/admin/desk';
   return html`<link rel="stylesheet" href="/desk.css?v=11">
-  <script defer src="/desk.js?v=4"></script>
+  <script defer src="/desk.js?v=5"></script>
   <div class="desk" data-locks="${base}/locks">
     <nav class="ds-nav ds-toolbar" aria-label="Рабочее место">
       ${data ? html`<a href="${admin?'/admin/orders':'/manager'+search({team,owner:data.owner})}">← ${admin?'Админка':team?'Клиенты отдела':'Мои клиенты'}</a>`
@@ -236,11 +236,25 @@ function deliveryEditor(o,runs,fields,url) {
   </details>`;
 }
 
+// Действия из сохранённой карточки недоступны до свежей проверки 1С.
+const warehouseGuard = o => o.warehouse_check && 'data-warehouse-action hidden inert';
+function warehouseNotice(o,href) {
+  if (!o.warehouse_check) return '';
+  const {reason}=require('./onec/warehouse');
+  return html`<div class="ds-tip ds-pair" data-warehouse-check="${o.warehouse_check}"
+      data-locked="${reason('locked')}" data-unknown="${reason('unknown')}">
+    <span role="status">Проверяем в 1С, начал ли склад сборку…</span>
+    <button type="button" class="ds-btn ds-soft" hidden>Проверить ещё раз</button>
+    <a href="${href}" hidden>Обновить заказ</a>
+    <noscript>Для проверки и изменения заказа включите JavaScript.</noscript>
+  </div>`;
+}
+
 function cancellation(o,admin,request,fields,url) {
   const review = flow.reviewPayment(o), ask = review && !admin;
   if (o.cancel_request_id && !admin) return html`<p class="ds-tip">Запрос на отмену у администратора. Дождитесь решения.</p>`;
   if (!o.cancel_request_id && !flow.nextStatuses(o).includes('cancelled')) return '';
-  return html`<details class="ds-cancel" ${o.cancel_request_id && 'open'}>
+  return html`<details class="ds-cancel" ${o.cancel_request_id ? 'open' : warehouseGuard(o)}>
     <summary>${o.cancel_request_id?'Проверить запрос на отмену':ask?'Запросить отмену':'Отменить заказ'}</summary>
     <form method="post" class="ds-controls" action="${url}">${fields}
       ${o.cancel_request_id && html`<input type="hidden" name="request_id" value="${o.cancel_request_id}">
@@ -251,7 +265,7 @@ function cancellation(o,admin,request,fields,url) {
         html`<small>Отмену нельзя отозвать.${o.points_used?' После отмены клиенту вернутся клубные баллы.':''}</small>
           ${review && html`<label class="ds-check"><input type="checkbox" name="reviewed" value="yes" required>
             Оплата проверена. Подтверждаю отмену. Возврат денег оформляется отдельно.</label>`}`}
-      ${(!o.exchange||o.warehouse_state==='clear') && html`<button class="ds-btn" name="status" value="${ask?'request_cancel':'cancelled'}">${ask?'Передать администратору':'Отменить заказ № '+o.id}</button>`}
+      ${(!o.exchange||o.warehouse_state==='clear') && html`<button class="ds-btn" name="status" value="${ask?'request_cancel':'cancelled'}" ${warehouseGuard(o)} ${o.warehouse_check && 'disabled'}>${ask?'Передать администратору':'Отменить заказ № '+o.id}</button>`}
       ${o.cancel_request_id && html`<button class="ds-btn ds-soft" name="status" value="reject_cancel" formnovalidate>Отклонить запрос</button>`}
     </form>
   </details>`;
@@ -293,12 +307,12 @@ function seriesPanel(o,href,canEdit) {
     ${issue&&html`<b>${issue.edit?'Правка не записана в 1С':'Заказ не отправлен в 1С'} · проверьте серии</b>
       <div>${issue.message}</div>
       ${issue.edit&&html`<small>В 1С сохранился прежний состав.${o.my_draft?' Ваши изменения остались в черновике.':''}</small>`}
-      ${options?.series.length>0&&html`<strong>${warehouse(issue.store)} · доступные серии</strong>
-        <ul>${options.series.slice(0,4).map(l=>html`<li>${l.label} · <b>${l.packs} шт.</b></li>`)}</ul>
-        ${options.series.length>4&&html`<small>Ещё ${options.series.length-4} в подборе</small>`}
-        ${options.series.reduce((n,l)=>n+l.packs,0)>options.limit&&html`<small>Общий лимит склада · ${options.limit} шт.</small>`}`}
-      ${options&&(!options.series.length||options.limit<issue.qty)&&html`<small>На весь объём партий не хватает. Уменьшите количество или выберите автоподбор с обеспечением недостающего товара.</small>`}
-      ${canEdit&&html`<a class="ds-btn" data-write href="${href}#df-series-notice">Подобрать замену</a>`}`}
+      ${options?.series.length>0&&html`<strong ${warehouseGuard(o)}>${warehouse(issue.store)} · доступные серии</strong>
+        <ul ${warehouseGuard(o)}>${options.series.slice(0,4).map(l=>html`<li>${l.label} · <b>${l.packs} шт.</b></li>`)}</ul>
+        ${options.series.length>4&&html`<small ${warehouseGuard(o)}>Ещё ${options.series.length-4} в подборе</small>`}
+        ${options.series.reduce((n,l)=>n+l.packs,0)>options.limit&&html`<small ${warehouseGuard(o)}>Общий лимит склада · ${options.limit} шт.</small>`}`}
+      ${options&&(!options.series.length||options.limit<issue.qty)&&html`<small ${warehouseGuard(o)}>На весь объём партий не хватает. Уменьшите количество или выберите автоподбор с обеспечением недостающего товара.</small>`}
+      ${canEdit&&html`<a class="ds-btn" data-write href="${href}#df-series-notice" ${warehouseGuard(o)}>Подобрать замену</a>`}`}
   </section>`;
 }
 
@@ -326,15 +340,16 @@ function detail(base,o,events,token,assign,snapshot,runs,data,row) {
         </div>
         <small>${channel(o)} · ${stamp(o.created_at)} МСК${admin?' · '+owner(o):''}</small>
         ${readOnly ? html`<small>Только просмотр · ${owner(o)}</small>` : lockPanel(base,o,token,data,row)}
+        ${!readOnly&&warehouseNotice(o,base+'/'+o.id+search(data,row))}
         ${!readOnly&&seriesPanel(o,base+'/'+o.id+'/edit'+search(data,row),!o.lock_id&&!blocked&&!retry)}
-        ${retry&&!o.lock_id&&html`<form method="post" action="${url}" class="ds-tip">
+        ${retry&&!o.lock_id&&html`<form method="post" action="${url}" class="ds-tip" ${warehouseGuard(o)}>
           ${fields}<b>Предыдущая правка не записана в 1С</b>
           <p>В заказе пока прежний состав. При повторе недостающее количество попадёт в 1С «К обеспечению».</p>
           ${eventChanges(o.retry_edit,o.stopped)}
           <p>Товары после правки · ${rub(o.retry_edit.total)}</p>
-          <button class="ds-btn" data-write name="status" value="retry_edit">Повторить отправку правки в 1С</button>
+          <button class="ds-btn" data-write name="status" value="retry_edit" ${warehouseGuard(o)} ${o.warehouse_check && 'disabled'}>Повторить отправку правки в 1С</button>
         </form>`}
-        ${!readOnly && !o.lock_id && !retry && (!seriesIssue(o)||blocked) && blocked!==flow.paymentEditBlock && (blocked ? html`<small>${blocked} ${['queued','working'].includes(o.exchange)&&html`<a href="${base}/${o.id}${search(data,row)}">Обновить статус</a>`}</small>` : html`<a class="ds-btn ds-soft" data-write href="${base}/${o.id}/edit${search(data,row)}">${o.my_draft?'Продолжить редактирование':'Изменить заказ'}</a>`)}
+        ${!readOnly && !o.lock_id && !retry && (!seriesIssue(o)||blocked) && blocked!==flow.paymentEditBlock && (blocked ? html`<small>${blocked} ${['queued','working'].includes(o.exchange)&&html`<a href="${base}/${o.id}${search(data,row)}">Обновить статус</a>`}</small>` : html`<a class="ds-btn ds-soft" data-write href="${base}/${o.id}/edit${search(data,row)}" ${warehouseGuard(o)}>${o.my_draft?'Продолжить редактирование':'Изменить заказ'}</a>`)}
         ${!admin && !readOnly && html`<div class="ds-pair ds-tip"><b>${o.owner_id?'Ответственный · '+o.owner:'Без ответственного'}</b>
           ${data.lead && !o.lock_id && !o.stopped && html`<a data-write href="${profile}${profile.includes('?')?'&':'?'}assign=1#responsible">${o.owner_id?'Передать клиента':'Назначить ответственного'} →</a>`}</div>`}
         <div class="ds-pair"><h2>${readOnly ? o.name : html`<a href="${profile}">${o.name} →</a>`}</h2>

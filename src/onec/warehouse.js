@@ -31,12 +31,16 @@ async function inspect(order,query=read) {
 
 // Lists use the last poll. Detail pages may tighten it, never unlock an order
 // without a successful reconciliation of the document and its stock.
-async function forDisplay(order,exchange,key,state) {
+function displayState(order,exchange,state) {
   if(!['new','confirmed'].includes(order)||exchange!=='synced')return state;
   // With writes disabled there is no background polling. Only the card reads UT.
-  if(process.env.ONEC_ORDER_EXCHANGE!=='1')return inspect(key);
-  if(state!=='clear')return state==='locked'?'locked':'unknown';
-  return inspect(key);
+  if(process.env.ONEC_ORDER_EXCHANGE!=='1'||state==='clear')return 'checking';
+  return state==='locked'?'locked':'unknown';
 }
 
-module.exports={inspect,reason,forDisplay};
+async function forDisplay(order,exchange,key,state) {
+  const decision=displayState(order,exchange,state);
+  return decision==='checking'?inspect(key):decision;
+}
+
+module.exports={inspect,reason,displayState,forDisplay};

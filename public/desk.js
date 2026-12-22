@@ -71,6 +71,72 @@
     busy = true;
     form.setAttribute('aria-busy','true');
   }));
+  // Данные заказа уже показаны. Только действия со складом ждут ответа 1С.
+  function checkWarehouse(panel) {
+    const note = panel.querySelector('[role=status]');
+    const pending = note.textContent;
+    const retry = panel.querySelector('button');
+    const reload = panel.querySelector('a');
+    const actions = document.querySelectorAll('[data-warehouse-action]');
+    let stale = false, request;
+    function allow(enabled) {
+      for (const el of actions) {
+        el.hidden = el.inert = !enabled;
+        if (el.tagName === 'BUTTON') el.disabled = !enabled;
+      }
+    }
+    function invalidate() {
+      stale = true;
+      request?.abort();
+      allow(false);
+      panel.hidden = retry.hidden = true;
+    }
+    async function verify() {
+      if (stale || request || busy) return;
+      note.textContent = pending;
+      retry.hidden = true;
+      request = new AbortController();
+      const timeout = setTimeout(() => request.abort(), 22000);
+      try {
+        const res = await fetch(panel.dataset.warehouseCheck, {
+          signal: request.signal, cache: 'no-store', redirect: 'error'
+        });
+        if (stale) return;
+        if ([401,403,404,409].includes(res.status)) {
+          note.textContent = 'Заказ или доступ к нему изменился.';
+          reload.hidden = false;
+          return;
+        }
+        const state = res.ok && (await res.json()).state;
+        if (stale || busy) return;
+        if (state === 'clear' && !request.signal.aborted) {
+          allow(true);
+          panel.hidden = true;
+          return;
+        }
+        if (state === 'locked') {
+          note.textContent = panel.dataset.locked;
+          reload.hidden = false;
+          return;
+        }
+      } catch {
+        // Без подтверждения 1С карточка остаётся доступной для просмотра.
+      } finally {
+        clearTimeout(timeout);
+        request = null;
+      }
+      if (!stale) {
+        note.textContent = panel.dataset.unknown;
+        retry.hidden = false;
+      }
+    }
+    retry.addEventListener('click', verify);
+    window.addEventListener('pagehide', invalidate, { once: true });
+    verify();
+    return invalidate;
+  }
+  const warehouse = document.querySelector('[data-warehouse-check]');
+  const invalidateWarehouse = warehouse && checkWarehouse(warehouse);
   const labels = [...document.querySelectorAll('.ds-lock[data-editor]')];
   const inbox = document.querySelector('[data-series-inbox]');
   const issue = document.getElementById('ds-series-note');
@@ -107,6 +173,7 @@
       const row = items.find(r => String(r.id) === issue.dataset.order);
       if (!row || (row.series_at || '') === issue.dataset.noticeAt) return;
       // Не перезагружаем карточку с незавершёнными действиями менеджера.
+      invalidateWarehouse?.();
       issue.dataset.noticeAt = row.series_at || '';
       issue.hidden = false;
       const title = document.createElement('b');
@@ -151,6 +218,7 @@
       if (current && refresh.hidden && (current.lock_id || '') === panel.dataset.lockId) return;
       // После смены редактора карточка может устареть. Оставляем введённый текст на экране.
       if (refresh.hidden) {
+        invalidateWarehouse?.();
         panel.hidden = refresh.hidden = false;
         document.querySelectorAll('.ds-col [data-write], .ds-unlock').forEach(el => { el.hidden = true; });
         document.querySelectorAll('.ds-col form').forEach(form => {

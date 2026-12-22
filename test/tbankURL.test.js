@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { paymentURL } = require('../src/payments/tbankURL');
+const { paymentURL, inspectPaymentURL } = require('../src/payments/tbankURL');
 
 const id = '1a475df2-3dc3-4d2e-ae6c-e9c78d9b6381';
 const form = 'https://pay.tbank.ru/new/Wq1-o_a';
@@ -16,6 +16,28 @@ test('Т-Банк принимает исходную ссылку формы п
     'https://securepayments.tinkoff.ru/' + id + '?language=ru',
     'https://securepayments.tbank.ru/' + id.toUpperCase() + '/',
   ]) assert.equal(paymentURL(url), url);
+});
+
+test('Короткая ссылка Init сохраняет регистр кода и принимается только на своём домене', () => {
+  const base = 'https://pay.tbank-online.com/';
+  const key = 'Ab2dE7xY';
+  assert.deepEqual(inspectPaymentURL(base + key), { url: base + key, error: null });
+  for (const url of [
+    'http://pay.tbank-online.com/' + key, 'https://pay.tbank.ru/' + key,
+    'https://pay.tbank-online.com.example/' + key, 'https://pay.tbank-online.com:443/' + key,
+    'https://user@pay.tbank-online.com/' + key, 'https://pay.tbank-online.com@other.ru/' + key,
+    base + 'short', base + key + 'a', base + 'Ab2d-7xY', base + 'redirect', base + 'checkout',
+    base + key + '/', base + key + '#', base + key + '?', base + key + '?theme=dark',
+    base + key + '?redirect=https://example.org', base + '%41b2dE7xY', base + '../' + key,
+  ]) assert.equal(paymentURL(url), null, url);
+});
+
+test('Диагностика отбрасывает секретные фрагменты и значения параметров', () => {
+  for (const [value, error] of [
+    [undefined, 'missing'], [form + '#private', 'unsafe_format'],
+    ['https://private.example/new/id', 'unsafe_domain'],
+    ['https://pay.tbank.ru/private', 'unsafe_path'], [form + '?data=private', 'unsafe_query'],
+  ]) assert.deepEqual(inspectPaymentURL(value), { url: null, error });
 });
 
 test('Т-Банк отклоняет другие домены, адреса API и подмену пути', () => {

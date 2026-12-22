@@ -3,18 +3,26 @@ const {pool} = require('../db');
 const {origin} = require('./orderBill');
 const {check,uuid} = require('./model');
 const T = require('./tbank');
+const {inspectPaymentURL} = require('./tbankURL');
 
 // В БД попадают только числовой код банка или собственная категория ошибки.
 // Тексты банка и исключений могут содержать реквизиты и ссылки.
+const linkIssues = {
+  missing:'Т-Банк зарегистрировал платёж, но не вернул ссылку на оплату. Проверьте статус в банке.',
+  unsafe:'Ссылка Т-Банка не прошла проверку адреса и не сохранилась. Проверьте статус в банке.',
+  unsafe_format:'Ссылка на оплату скрыта. Формат адреса не соответствует требованиям безопасности.',
+  unsafe_domain:'Ссылка на оплату скрыта. Домен отсутствует в списке разрешённых адресов Т-Банка.',
+  unsafe_path:'Ссылка на оплату скрыта. Сайт не распознал путь к платёжной форме Т-Банка.',
+  unsafe_query:'Ссылка на оплату скрыта. В адресе есть неподдерживаемые или повторяющиеся параметры.',
+};
 const issues = {
+  ...linkIssues,
   tls:'Не удалось проверить защищённое соединение с Т-Банком. Проверьте сертификат на сервере и повторите сверку.',
   timeout:'Т-Банк не ответил вовремя. Проверьте статус этого платежа перед созданием нового.',
   network:'Не удалось связаться с Т-Банком. Повторите проверку статуса позже.',
   http:'Шлюз Т-Банка вернул ошибку HTTP. Повторите проверку статуса позже.',
   response:'Не удалось распознать ответ Т-Банка. Сверьте платёж в кабинете банка.',
   mismatch:'Данные платежа в ответе Т-Банка не совпали с заявкой. Сверьте номер и сумму в кабинете банка.',
-  missing:'Т-Банк зарегистрировал платёж, но не вернул ссылку на оплату. Проверьте статус в банке.',
-  unsafe:'Ссылка Т-Банка не прошла проверку адреса. Сверьте платёж в кабинете банка.',
   335:'Т-Банк не нашёл заказ на этом тестовом терминале. Проверьте выбранный терминал и номер заказа.',
 };
 function transportCode(err) {
@@ -29,7 +37,7 @@ function issueFor(b,url) {
   if (Object.hasOwn(issues,b.error_code)) return issues[b.error_code];
   if (b.state==='failed') return 'Т-Банк отклонил создание платежа. Проверьте настройки тестового терминала.';
   if (b.state==='rejected') return 'Т-Банк отклонил оплату. Проверьте результат в кабинете банка.';
-  if (b.state==='pending' && !url) return b.form_url ? issues.unsafe : issues.missing;
+  if (b.state==='pending' && !url) return linkIssues[inspectPaymentURL(b.form_url).error];
   if (b.state==='review' && b.error_code) return 'Т-Банк вернул ошибку при сверке. Проверьте платёж в кабинете банка.';
   return null;
 }
@@ -110,8 +118,7 @@ function service({db=pool,env=process.env,bank=T.gateway(env)}={}) {
     if (result?.Success===false && code) return save(b,'failed',{error:code});
     if (!T.success(result) || result.Status!=='NEW') return save(b,'review',{error:'response'});
     if (!T.matches(result,b,auth.key)) return save(b,'review',{error:'mismatch'});
-    const url=T.paymentURL(result.PaymentURL);
-    const error=url ? null : result.PaymentURL ? 'unsafe' : 'missing';
+    const {url,error}=inspectPaymentURL(result.PaymentURL);
     return save(b,url?'pending':'review',{id:T.paymentId(result.PaymentId),url,error});
   }
 
@@ -134,7 +141,7 @@ function service({db=pool,env=process.env,bank=T.gateway(env)}={}) {
     } catch (err) {
       const error=transportCode(err);
       // При временном сбое сверки сохраняем подтверждённый статус и действующую ссылку.
-      if (terminal.includes(b.state) || b.state==='authorized' ||
+      if (terminal.includes(b.state) || b.state==='authorized' || Object.hasOwn(linkIssues,b.error_code) ||
           (b.state==='pending' && b.expires_at>Date.now() && T.paymentURL(b.form_url))) check(false,issues[error]);
       return save(b,'review',{error});
     }
@@ -144,13 +151,15 @@ function service({db=pool,env=process.env,bank=T.gateway(env)}={}) {
       return save(b,'review',{error:code || 'response'});
     }
     const state=T.stateOf(result);
-    const url=T.paymentURL(b.form_url) || (state==='pending' ? T.paymentURL(result.PaymentURL) : null);
-    let error=code;
-    if (state==='review' && !code) error='response';
-    if (state==='pending' && !url) {
-      error=(result.PaymentURL || b.error_code==='unsafe') ? 'unsafe' : 'missing';
+    if (state==='pending') {
+      // GetState обычно не возвращает PaymentURL. В этом случае сохраняем
+      // проверенную ссылку или причину её отклонения при Init.
+      const supplied=result.PaymentURL!=null && result.PaymentURL!=='';
+      const {url,error}=inspectPaymentURL(supplied ? result.PaymentURL : b.form_url);
+      const priorIssue=!supplied && !url && Object.hasOwn(linkIssues,b.error_code);
+      return save(b,state,{id:payment,url,error:priorIssue ? b.error_code : error});
     }
-    return save(b,state,{id:payment,url,error});
+    return save(b,state,{id:payment,error:code || (state==='review' ? 'response' : null)});
   }
 
   // Уведомление лишь запрашивает сверку. Банк ждёт OK до завершения одностадийной оплаты.

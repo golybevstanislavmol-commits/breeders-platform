@@ -61,18 +61,30 @@ function basket(o,job,env,inn) {
   const email=env.SBER_PROD_COMPANY_EMAIL?.trim();
   check(EMAIL_RE.test(email||'') && /^\d{10}$/.test(inn) && origin(env),'Проверьте реквизиты продавца.');
   const rates=JSON.parse(env.ONEC_VAT_RATES||'{}');
-  const items=doc.Товары.map((t,i)=>{
+  // Подарки остаются в УТ. Сверяем их со снимком заказа, включая разделение по наличию.
+  const gifts=new Map();
+  for (const item of o.items) if (item.price===0 && item.base_price>0) {
+    gifts.set(item.name,(gifts.get(item.name)||0)+item.qty);
+  }
+  const items=[];
+  for (const [i,t] of doc.Товары.entries()) {
+    const qty=t.КоличествоУпаковок, price=cents(t.Цена), sum=cents(t.СуммаСНДС);
+    const label=job.names?.[i], name=label?.trim();
+    check(!t.Отменено && name && Number.isSafeInteger(qty) && qty>0,'Проверьте товар и количество в 1С.');
+    if (t.Цена===0 && t.СуммаСНДС===0 && t.Сумма===0 && t.СуммаНДС===0) {
+      check(gifts.get(label)>=qty,'Проверьте подарки в 1С.');
+      gifts.set(label,gifts.get(label)-qty);
+      continue;
+    }
     const rate=rates[t.СтавкаНДС_Key];
     const taxType=new Map([[10,4],[20,7],[22,13]]).get(rate);
     check(taxType!=null,'Проверьте ставку НДС для чека предоплаты.');
-    const qty=t.КоличествоУпаковок, price=cents(t.Цена), sum=cents(t.СуммаСНДС);
-    const name=job.names?.[i]?.trim();
-    check(!t.Отменено && name && Number.isSafeInteger(qty) && qty>0 &&
-      Number.isSafeInteger(price) && price>0 && qty*price===sum,'Проверьте товар и цену в 1С.');
-    return {positionId:String(i+1),itemCode:String(i+1),name:Array.from(name).slice(0,128).join(''),
+    check(Number.isSafeInteger(price) && price>0 && qty*price===sum,'Проверьте товар и цену в 1С.');
+    items.push({positionId:String(items.length+1),itemCode:String(i+1),name:Array.from(name).slice(0,128).join(''),
       quantity:{value:qty,measure:'0'},itemPrice:price,itemAmount:sum,
-      paymentObject:'10',paymentMethod:'full_prepayment',tax:{taxType}};
-  });
+      paymentObject:'10',paymentMethod:'full_prepayment',tax:{taxType}});
+  }
+  check([...gifts.values()].every(n=>n===0),'Проверьте подарки в 1С.');
   check(items.reduce((s,i)=>s+i.itemAmount,0)===total,'Сумма товаров в чеке отличается от суммы заказа.');
   return {ffdVersion:'1.2',receiptType:'sell',total,payments:[{type:1,sum:total}],cartItems:{items},
     company:{email,inn,sno:'osn',paymentAddress:origin(env)}};

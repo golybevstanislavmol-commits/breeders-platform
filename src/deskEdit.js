@@ -96,6 +96,7 @@ function changes(o,items,total,d,comment) {
   const old=qty(o.items), next=qty(items);
   for (const id of new Set([...old.keys(),...next.keys()])) {
     const a=old.get(id), b=next.get(id), item=b||a;
+    if (a && b && a.price!==b.price) log.push((item.sku||item.name)+' · цена за шт. '+rub(a.price)+' → '+rub(b.price));
     if (a?.qty!==b?.qty) log.push((item.sku||item.name)+' · '+(a?.qty||0)+' → '+(b?.qty||0)+' шт.');
   }
   if (o.total!==total) log.push('Товары · '+rub(o.total)+' → '+rub(total));

@@ -4,6 +4,8 @@ const audit = require('./orderAudit');
 const CO = require('./checkout');
 const { checkoutRevision, checkoutConfig } = require('./services/checkoutConfig');
 const { totalFor } = require('./money');
+const { rub } = require('./html');
+const deskPrice = require('../public/deskPrice');
 const { change, transitions, nextStatuses, reviewPayment } = require('./orderFlow');
 const { isLead, isStaff, teamView, ownerFilter, currentStaff, eligible } = require('./department');
 const { shopProducts, invalidateCatalog } = require('./services/storefront');
@@ -427,6 +429,17 @@ async function resolveBuyer(db,actor,b,normPhone) {
     VALUES($1,$2,'owner','Создан при оформлении заказа',$2,true)`,['u'+guest.id,actor.id]);
   return {id:guest.id,name,phone};
 }
+// Сначала сверяем исходную цену. Только затем применяем явную правку сотрудника.
+function priced(item,line) {
+  if (!Object.hasOwn(line,'customPrice')) return item;
+  const price=deskPrice(line.customPrice);
+  check(price!==null,'Укажите цену от 0 ₽ с точностью до копейки.');
+  const base=item.base_price??item.price;
+  if (price===base) delete item.base_price;
+  else item.base_price=base;
+  item.price=price;
+  return item;
+}
 async function cart(db,json,original=[]) {
   let lines;
   try { lines=JSON.parse(json); } catch { throw new DeskError('Проверьте состав заказа'); }
@@ -448,7 +461,7 @@ async function cart(db,json,original=[]) {
       check(l.price===old.price,'Цена позиции отличается от согласованной. Откройте заказ заново.',409);
       check(l.qty<=old.qty || (p?.active && p.price>0 && (p.sku||'')===(old.sku||'')),
         'Увеличить количество недоступного товара нельзя. Подберите замену.',409);
-      return {...old,qty:l.qty};
+      return priced({...old,qty:l.qty},l);
     }
     const same = p?.active && p.price>0 && ((!original.length && !Object.hasOwn(l,'sku')) || (p.sku||'')===(l.sku||''));
     if (!same || p.price!==l.price) {
@@ -457,7 +470,7 @@ async function cart(db,json,original=[]) {
       e.productChange = {id:l.id,price:same?p.price:null};
       throw e;
     }
-    return {product_id:p.id,sku:p.sku,name:`${p.brand} — ${p.name}${p.pack?' ('+p.pack+')':''}`,qty:l.qty,price:p.price};
+    return priced({product_id:p.id,sku:p.sku,name:`${p.brand} — ${p.name}${p.pack?' ('+p.pack+')':''}`,qty:l.qty,price:p.price},l);
   });
 }
 async function create(db,req,normPhone) {
@@ -471,6 +484,7 @@ async function create(db,req,normPhone) {
   const previous = b.repeat_id ? await origin(db,actor,b.repeat_id,b.subject) : null;
   const buyer = await resolveBuyer(db,actor,b,normPhone);
   const items = await cart(db,b.lines), total=totalFor(items);
+  check(total>0 && total<1e12,'Проверьте сумму товаров. В заказе нужен хотя бы один платный товар.');
   const {details,errors,comment} = CO.parseCheckout({...b,addr:'new',address:'',name:buyer.name,phone:buyer.phone},cfg,buyer,[],{staffOrder:true,staffDates:true});
   if (!['call','telegram','whatsapp'].includes(b.contact)) delete details.contact;
   check(!errors.length,errors.join('. '));
@@ -486,6 +500,9 @@ async function create(db,req,normPhone) {
     VALUES($1,$2,$3,$4,$5,$6,$7,$8) RETURNING id`,[buyer.id,JSON.stringify(items),details.address,comment,total,details,b.key,actor.id]);
   await require('./onec/intake').record(db,o);
   await audit.record(db,o,actor.id,{status:'new',
+    changes:items.filter(i=>i.base_price!=null).map(i=>({
+      label:'Цена за шт. · '+[i.name,i.sku].filter(Boolean).join(' · '),from:rub(i.base_price),to:rub(i.price)
+    })),
     note:previous?'На основе заказа '+previous.label:b.subject==='new'?'Менеджер отметил согласие клиента на обработку данных.':null});
   return o.id;
 }

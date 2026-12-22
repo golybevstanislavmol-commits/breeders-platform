@@ -541,12 +541,12 @@ test('Розница · сразу проводим новый заказ сот
    {exchange:'working'},{retail_edit:false},{details:{payment:'online'}},{remote_version:null}])
   assert.ok(flow.editBlock({...initial,...change}));
  t.mock.method(warehouse,'forDisplay',async()=>io.warehouse());
- const change=async(qty,comment,payment,unitId)=>{
+ const change=async(qty,comment,payment,unitId,customPrice)=>{
   const {client,edit:form}=await edit.prepare(db,editor,String(o.id),'/');
   const req={user:editor,session:{accessEpoch:editor.access_epoch,staffEpoch:editor.staff_epoch},params:request.params,
    body:{op:'acquire',version:form.version,revision,subject:client.subject}};
   const {lease}=await edit.lock(db,req);
-  Object.assign(req.body,{lease,lines:JSON.stringify([{id:pid,sku:'TEST991',qty,price:512}]),
+  Object.assign(req.body,{lease,lines:JSON.stringify([{id:pid,sku:'TEST991',qty,price:form.lines[0].p.price,customPrice}]),
     method:'pickup',point:'0',expected_delivery:'0',payment,comment,who:'me',name:'Тестовый клиент',phone:'+79000000077'});
   if(unitId)req.body.division=unitId;
   assert.equal(await edit.save(db,req),'queued');
@@ -603,8 +603,12 @@ test('Розница · сразу проводим новый заказ сот
  assert.equal(io.x.Склад_Key,south);
  assert.equal(io.x.Подразделение_Key,division);
  t.mock.method(require('../src/onec/orderRouting'),'directory',async()=>({divisions:[{id:alternate,name:'Другой отдел'}]}));
- await change(3,'Уточнение 2','cash',alternate);
+ await change(3,'Уточнение 2','cash',alternate,'480,25');
  await run();
+ assert.equal(io.x.Товары[0].Цена,480.25);
+ assert.equal(io.x.Товары[0].КоличествоУпаковок,3);
+ assert.equal(io.invoice.x.СуммаДокумента,1440.75);
+ assert.equal(io.invoice.creates,1);
  assert.equal(io.x.Подразделение_Key,alternate);
  assert.equal(io.x.Склад_Key,south);
  assert.equal((await card()).details.division.name,'Другой отдел');
@@ -629,7 +633,7 @@ test('Розница · сразу проводим новый заказ сот
  assert.match(blocked.error,/расходный ордер/);
  assert.equal(blocked.job.action,'poll');
  assert.equal(io.posts,3);assert.equal(io.patches,2);
- assert.equal((await card()).total,1536);
+ assert.equal((await card()).total,1440.75);
  await db.query('INSERT INTO verified_phones(uid,phone) VALUES($1,$2)',[uid,d.buyer.phone]);
  const courier={...d,method:'courier',date:'2035-01-14',address:'ул. Пример, д. 1',delivery_price:0,delivery:{warehouse:'Москва',route:'Тест',matched:true}};
  assert.match(await intake.review(db,{...site,details:courier}),/точки доставки/);

@@ -22,14 +22,15 @@ function parse(b) {
   for (const l of data.lines) {
     if (!l || !Number.isFinite(l.qty) || !Number.isFinite(l.price) ||
         (l.previousPrice!=null && !Number.isFinite(l.previousPrice))) return;
-    const {id,qty,price,previousPrice}=l;
+    const {id,qty,price,previousPrice,customPrice}=l;
+    if (customPrice!==undefined && !text(customPrice,15)) return;
     if (id==null) {
       if (!text(l.name,500)) return;
       lines.push({name:l.name,qty,price});
     } else {
       if (!Number.isInteger(id) || id<1 || id>2147483647 || ids.has(id) || !text(l.sku,300)) return;
       ids.add(id);
-      lines.push({id,sku:l.sku,qty,price,previousPrice});
+      lines.push({id,sku:l.sku,qty,price,previousPrice,customPrice});
     }
   }
   return {fields,lines};
@@ -65,7 +66,7 @@ async function read(db,o,actor,b) {
     FROM products WHERE id=ANY($1::int[])`,[lines.map(l=>l.id).filter(Boolean)]);
   const products=new Map(rows.map(p=>[p.id,p]));
   const original=new Map(o.items.map(i=>[i.product_id,i]));
-  const restored=lines.map(({id,sku,price,qty,name,previousPrice})=>{
+  const restored=lines.map(({id,sku,price,qty,name,previousPrice,customPrice})=>{
     const old=original.get(id);
     const current=products.get(id);
     const same=current?.active && current.price>0 && (current.sku||'')===sku;
@@ -73,7 +74,7 @@ async function read(db,o,actor,b) {
     if (!prior && !same) return {p:null,name:name||sku||'Товар № '+id,price,qty};
     const p=same ? {...current} : {id,sku,name:old.name,unavailable:true};
     if (prior) p.price=old.price;
-    return {p,qty,previousPrice:previousPrice??(p.price!==price ? price : undefined)};
+    return {p,qty,customPrice,previousPrice:previousPrice??(p.price!==price ? price : undefined)};
   });
   return {...meta,fields,lines:restored,stale};
 }

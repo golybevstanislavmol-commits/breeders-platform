@@ -48,7 +48,7 @@
 .df-check-price { grid-column:1/-1; display:flex; flex-wrap:wrap; align-items:center; gap:8px; padding:12px; background:var(--warn-soft); color:#92360e; border-radius:12px; font-weight:600 }
 .df-check-price span { flex:1 1 240px }
 .df .df-check-price button { background:white }
-.df-controls input[aria-invalid=true] { border-color:#c2410c; background:#fff6f1 }
+.df :is(.df-controls,.df-pricing) input[aria-invalid=true] { border-color:#c2410c; background:#fff6f1 }
 #df-cart .df-unavailable { grid-template-columns:minmax(0,1fr) auto; align-items:center }
 #df-cart .df-unavailable .df-info { grid-column:1 }
 .df-results:empty { display:none }
@@ -73,6 +73,10 @@
 #df-cart .df-item:last-child { padding-bottom:0 }
 #df-cart .df-info:first-child,.df-controls { grid-column:1/-1 }
 .df-controls { display:flex; flex-wrap:wrap; gap:4px; align-items:center }
+.df-pricing { grid-column:1/-1; display:flex; flex-wrap:wrap; gap:8px; align-items:flex-end }
+.df-pricing label { flex:0 1 116px }
+.df .df-pricing .df-link { min-height:44px; padding:8px 12px; max-width:100% }
+.df-pricing small { flex-basis:100% }
 .df .df-controls input[type=number] { width:52px; padding:6px; text-align:center; font-weight:700; appearance:textfield }
 .df-controls input::-webkit-inner-spin-button,.df-controls input::-webkit-outer-spin-button { appearance:none; margin:0 }
 .df-controls .df-link { width:40px; font-size:18px; padding:0 }

@@ -96,7 +96,7 @@ function form({ base, token, key, cfg, client, routing, repeat = null, edit = nu
   const dynamic = cfg.courier && cfg.delivery?.enabled;
   const today = require('./delivery/runs').moscowDay();
   const initialDate = courier && previous.date >= today ? previous.date : '';
-  return html`<link rel="stylesheet" href="/deskForm.css?v=14">
+  return html`<link rel="stylesheet" href="/deskForm.css?v=15">
   ${cfg.courier ? deliveryAssets(dynamic) : ''}
   ${edit && html`<div class="df-lock" id="df-lock">
     <span role="status">Проверяем, свободен ли заказ…</span>
@@ -249,9 +249,10 @@ function form({ base, token, key, cfg, client, routing, repeat = null, edit = nu
       ${edit && html`<a class="df-cancel" href="${edit.href}">Вернуться к заказу</a>`}
     </aside>
   </form>
-  ${edit && html`<script src="/deskDraft.js?v=2" defer></script>`}
+  ${edit && html`<script src="/deskDraft.js?v=3" defer></script>`}
   <script src="/deskAddress.js?v=1" defer></script>
-  <script src="/deskForm.js?v=22" defer></script>`;
+  <script src="/deskPrice.js?v=1" defer></script>
+  <script src="/deskForm.js?v=23" defer></script>`;
 }
 
 module.exports = { form, clientForForm };

@@ -618,7 +618,7 @@
     selectClient({ subject: 'new', name: 'Новый клиент' });
   });
 
-  function product(p) {
+  function product(p, inCart = false) {
     const info = node('div', 'df-info');
     const name=p.brand && !p.name.toLowerCase().startsWith(p.brand.toLowerCase()) ? p.brand+' · '+p.name : p.name;
     const title = node(p.unavailable ? 'b' : 'a', '', name);
@@ -630,7 +630,7 @@
       title.title = 'Открыть товар в новой вкладке';
     }
     info.append(title, node('small', '',
-      [p.pack, p.sku && 'Арт. ' + p.sku, money(+p.price)].filter(Boolean).join(' · ')));
+      [p.pack, p.sku && 'Арт. ' + p.sku, !inCart && money(+p.price)].filter(Boolean).join(' · ')));
     // В снимке 1С отсутствующие строки означают ноль. Без снимка остаток по складам неизвестен.
     if (p.unavailable) {
       info.append(node('small', 'df-warning', 'Товар больше недоступен. Можно оставить прежнее количество, уменьшить его или убрать товар.'));
@@ -694,6 +694,7 @@
     return row;
   });
 
+  const unitPrice = line => line.customPrice === undefined ? +line.p.price : window.deskPrice(line.customPrice);
   function renderCart(focusId) {
     error('');
     const list = el('cart');
@@ -721,7 +722,7 @@
         if (focusId === id) focus = remove;
         continue;
       }
-      const row = product(p);
+      const row = product(p, true);
       if (line.previousPrice != null) {
         const accept = button('Согласовано', () => {
           delete line.previousPrice;
@@ -743,6 +744,29 @@
       row.querySelector('.df-info').append(shortage);
       const controls = node('div', 'df-controls');
       const amount = node('b', 'df-line-total');
+      const pricing = node('div', 'df-pricing');
+      const label = node('label', '', 'Цена за шт., ₽');
+      const price = node('input');
+      price.inputMode = 'decimal';
+      price.autocomplete = 'off';
+      price.required = true;
+      price.setAttribute('aria-label', 'Цена за шт., ₽ — ' + title);
+      const original = String(p.price).replace('.', ',');
+      price.value = line.customPrice ?? original;
+      label.append(price);
+      function setPrice(value) {
+        if (value === original) delete line.customPrice;
+        else line.customPrice = value;
+        price.value = value;
+        update();
+        totals();
+      }
+      const gift = button('В подарок', () => setPrice('0'));
+      const reset = button('Вернуть ' + money(+p.price), () => setPrice(original));
+      const warning = node('small', 'df-warning', 'Введите цену от 0 ₽ с точностью до копейки.');
+      price.addEventListener('input', () => setPrice(price.value));
+      pricing.append(label, gift, reset, warning);
+      row.append(pricing);
       const qty = node('input');
       qty.type = 'number';
       qty.inputMode = 'numeric';
@@ -768,7 +792,14 @@
         qty.setAttribute('aria-invalid', String(!qty.validity.valid));
         minus.disabled = line.qty <= 1;
         plus.disabled = line.qty >= maxQty;
-        amount.textContent = qty.validity.valid ? money(line.qty * Math.round(p.price * 100) / 100) : '—';
+        const value = unitPrice(line);
+        price.setCustomValidity(value === null ? warning.textContent : '');
+        price.setAttribute('aria-invalid', String(value === null));
+        warning.hidden = value !== null;
+        reset.hidden = value === +p.price;
+        gift.hidden = value === 0;
+        amount.textContent = !qty.validity.valid || value === null ? '—'
+          : value === 0 ? 'Подарок' : money(line.qty * Math.round(value * 100) / 100);
       }
       qty.addEventListener('input', () => { update(); totals(); });
       controls.append(minus, qty, plus, amount, remove);
@@ -801,22 +832,30 @@
     show('pickup', pickup);
     show('courier', !pickup);
     if (!pickup) markAddress();
-    let count = 0, cents = 0, blocked = false;
-    for (const { p, qty } of cart.values()) {
+    let count = 0, cents = 0, blocked = false, invalidPrice = false;
+    for (const line of cart.values()) {
+      const { p, qty } = line;
       if (!p || !Number.isInteger(qty) || qty < 1 || qty > quantityLimit(p)) {
         blocked = true;
         continue;
       }
       count += qty;
-      cents += Math.round(+p.price * 100) * qty;
+      const price = unitPrice(line);
+      if (price === null) invalidPrice = true;
+      else cents += Math.round(price * 100) * qty;
     }
     const priceChanged = [...cart.values()].some(line => line.previousPrice != null);
     const goods = cents / 100;
+    const priceError = invalidPrice ? 'Проверьте цены товаров.'
+      : goods >= 1e12 ? 'Сумма товаров слишком велика.'
+      : !blocked && count && !cents ? 'К подарку нужно добавить хотя бы один платный товар.' : '';
+    if (priceError) blocked = true;
     const maxPct = Math.max(0, Math.min(100, Number(edit?.dataset.maxPct || 100)));
     const limit = Math.floor(cents * Math.round(maxPct * 100) / 1000000);
     const pointsConflict = points > 0 && (goods < points || (goods < +edit.dataset.total && points > limit));
     show('blocked', blocked || priceChanged || pointsConflict);
     el('blocked').textContent = priceChanged ? 'Согласуйте новую цену в разделе «Товары».'
+      : priceError ? priceError
       : blocked ? 'В сумму вошли только доступные позиции. Уберите недоступные товары и проверьте количество.'
       : pointsConflict ? 'При такой сумме списано больше баллов, чем разрешено. Проверьте состав заказа или обратитесь к администратору.' : '';
     const keep = !pickup && keepDelivery(goods);
@@ -868,7 +907,8 @@
     body.set('expected_delivery', fee == null ? '' : String(fee));
     if (keep) body.set('keep_delivery', '1');
     if (field('who')) body.set('who', field('who').checked ? 'other' : 'me');
-    body.set('lines', JSON.stringify([...cart.values()].map(({ p, qty }) => ({ id: p.id, qty, price: +p.price, sku: p.sku }))));
+    body.set('lines', JSON.stringify([...cart.values()].map(({ p, qty, customPrice }) =>
+      ({ id: p.id, qty, price: +p.price, sku: p.sku, customPrice }))));
     return body;
   }
   function reviewProduct({ id, price }) {

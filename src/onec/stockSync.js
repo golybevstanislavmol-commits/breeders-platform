@@ -42,20 +42,25 @@ async function publish(client, products, stock, labels, at, stats) {
   const known = new Set(labels.map(r => r.id));
   for (const row of stock) {
     // Старое название сохраняем для истории, но не предлагаем непроверенную партию.
-    if (Object.keys(row.lots).some(id => !known.has(id) && row.lots[id] > 0)) row.lots = {};
+    if (Object.keys(row.lots).some(id => !known.has(id) &&
+        (row.lots[id] > 0 || Object.values(row.allocated).some(own => own[id])))) {
+      row.lots = {};
+      row.allocated = {};
+    }
   }
   await client.query(`INSERT INTO onec_series(id,label,expiry)
     SELECT * FROM jsonb_to_recordset($1) AS b(id uuid,label text,expiry date)
     ON CONFLICT (id) DO UPDATE SET label=excluded.label, expiry=excluded.expiry
     WHERE (onec_series.label,onec_series.expiry) IS DISTINCT FROM (excluded.label,excluded.expiry)`,
     [JSON.stringify(labels)]);
-  await client.query(`INSERT INTO onec_series_stock AS s (item,variant,warehouse,tracked,lots,checked_at)
-    SELECT b.item,b.variant,b.warehouse,CASE WHEN b.observed THEN b.tracked ELSE old.tracked END,b.lots,$2
-    FROM jsonb_to_recordset($1) AS b(item uuid,variant uuid,warehouse uuid,tracked bool,lots jsonb,observed bool)
+  await client.query(`INSERT INTO onec_series_stock AS s (item,variant,warehouse,tracked,lots,allocated,available,checked_at)
+    SELECT b.item,b.variant,b.warehouse,CASE WHEN b.observed THEN b.tracked ELSE old.tracked END,b.lots,b.allocated,b.available,$2
+    FROM jsonb_to_recordset($1) AS b(item uuid,variant uuid,warehouse uuid,tracked bool,lots jsonb,allocated jsonb,available numeric,observed bool)
     LEFT JOIN onec_series_stock old USING (item,variant,warehouse)
     WHERE b.observed OR old.lots <> '{}'::jsonb
     ON CONFLICT (item,variant,warehouse) DO UPDATE
-    SET tracked=excluded.tracked,lots=excluded.lots,checked_at=excluded.checked_at`,
+    SET tracked=excluded.tracked,lots=excluded.lots,allocated=excluded.allocated,
+        available=excluded.available,checked_at=excluded.checked_at`,
     [JSON.stringify(stock),at]);
   // Не переписываем тысячи пустых скрытых карточек без изменений каждые 5 минут.
   const changes = products.filter(p => p.active || p.stock || p.in_stock || !p.store_stock ||

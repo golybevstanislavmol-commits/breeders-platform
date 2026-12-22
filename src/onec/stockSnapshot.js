@@ -31,7 +31,7 @@ function snapshot(products, warehouses, registers) {
         const id = r.Серия_Key;
         const have = r.ВНаличииBalance, out = r.КОтгрузкеBalance;
         if (lots.has(id) || !Number.isSafeInteger(have) || !Number.isSafeInteger(out) || out < 0) ambiguous = true;
-        lots.set(id, { id, have, out, assigned: 0, reserved: 0, own: 0 });
+        lots.set(id, { id, have, out, assigned: 0, reserved: 0, own: 0, orders: new Map() });
         if (id !== zero) directory.add(id);
       }
       for (const r of dispatch) {
@@ -41,12 +41,24 @@ function snapshot(products, warehouses, registers) {
         if (!Number.isSafeInteger(out) || !Number.isSafeInteger(reserved) || out < 0 || reserved < 0) ambiguous = true;
         lot.assigned += out;
         lot.reserved += reserved;
+        const doc = ref(r.ДокументОтгрузки);
+        if (doc && out > 0) lot.orders.set(doc, (lot.orders.get(doc) || 0) + out);
       }
       const plain = lots.has(zero);
       // Смешанные строки нельзя принимать за отсутствие серийного учёта.
       const tracked = !lots.size || ambiguous || (plain && lots.size > 1) ? null : !plain;
       const amounts = tracked ? Object.fromEntries([...lots].map(([id, lot]) => [id, free(lot)])) : {};
-      stock.push({ item, variant, warehouse, tracked, observed: lots.size > 0, lots: amounts });
+      // Для правки возвращаем только долю этого документа из того же снимка.
+      // Уже переданное в сборку количество остаётся недоступным.
+      const allocated = {};
+      const available = !total || total.mismatch ? null : total.values[3];
+      if (tracked && available != null) for (const lot of lots.values()) {
+        for (const [doc, own] of lot.orders) {
+          const n = free({...lot, own}) - amounts[lot.id];
+          if (n > 0) (allocated[doc] ??= {})[lot.id] = n;
+        }
+      }
+      stock.push({ item, variant, warehouse, tracked, observed: lots.size > 0, lots: amounts, allocated, available });
       if (!total || total.mismatch) continue;
       for (const p of entry.products) {
         coverage.get(name).add(p.id);

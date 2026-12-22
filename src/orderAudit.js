@@ -2,6 +2,18 @@ const { rub } = require('./html');
 
 // Журнал доступен в карточке сотрудника. В историю попадают только изменившиеся
 // значения, а не тело HTTP-запроса, подписи или незавершённые правки.
+function seriesChanges(before,after) {
+  const key=item=>JSON.stringify(item?.seriesChoice?.map(l=>[l.id,l.packs]).sort());
+  if(key(before)===key(after)) return [];
+  const item=after||before;
+  const label='Серии · '+[item.name,item.sku].filter(Boolean).join(' · ');
+  const value=(line,showKey=false)=>!line?'':!line.seriesChoice?'Автоматически':
+    require('./deskSeries').forEditor(line.seriesChoice)
+      .map(l=>l.label+(showKey?' ('+l.key.slice(-6)+')':'')+' · '+l.packs+' уп.').join(', ');
+  const same=value(before)===value(after);
+  return [{label,from:value(before,same),to:value(after,same)}];
+}
+
 function diff(before, after) {
   const changes=[];
   function add(label,a,b,personal=false) {
@@ -15,6 +27,7 @@ function diff(before, after) {
     const label=[item.name,item.sku].filter(Boolean).join(' · ') || 'Товар № '+item.product_id;
     const value=i=>i ? i.qty+' шт. × '+rub(i.price) : '';
     add(label,value(a),value(b));
+    changes.push(...seriesChanges(a,b));
   }
   add('Сумма товаров',rub(before.total),rub(after.total));
   const a=before.details||{}, b=after.details||{};
@@ -59,4 +72,4 @@ async function record(db,order,actor,{status=order.status,note,changes,source}={
   return event;
 }
 
-module.exports={diff,record};
+module.exports={diff,record,seriesChanges};

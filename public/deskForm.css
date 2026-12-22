@@ -45,12 +45,12 @@
 .df-stock .df-zero { color:var(--muted) }
 #df-cart:empty { display:none }
 .df #df-picker-open { display:flex; align-items:center; justify-content:center; gap:9px; min-height:48px; font-size:15px }
-html:has(#df-picker[open],#df-filters[open]) { overflow:hidden }
-#df-picker,#df-filters {
+html:has(#df-picker[open],#df-filters[open],#df-lots[open]) { overflow:hidden }
+#df-picker,#df-filters,#df-lots {
   max-width:none; max-height:none; padding:0; border:0; background:white; color:var(--ink);
   border-radius:22px; box-shadow:0 20px 70px #14345233; overscroll-behavior:contain;
 }
-#df-picker::backdrop,#df-filters::backdrop { background:#12283866 }
+#df-picker::backdrop,#df-filters::backdrop,#df-lots::backdrop { background:#12283866 }
 #df-picker {
   --gutter:24px;
   width:min(820px,94vw); height:min(860px,90vh); height:min(860px,90dvh);
@@ -89,7 +89,7 @@ html:has(#df-picker[open],#df-filters[open]) { overflow:hidden }
 #df-products .df-series:empty { display:none }
 #df-products .df-add:has(.df-in-order:not(:empty)) { color:var(--green); background:var(--green-soft) }
 .df #df-products .df-series:not(:empty) { color:#195783; margin-top:8px; font-weight:600; line-height:1.55 }
-#df-filters { width:min(510px,96vw) }
+#df-filters,#df-lots { width:min(510px,96vw) }
 .df-filter-panel { display:grid; grid-template-rows:auto auto minmax(0,1fr) auto; max-height:88vh; max-height:88dvh; font-size:14px; overflow-wrap:anywhere }
 .df-filter-context:not(:empty) { font-size:13px; padding:8px 20px; background:var(--soft); color:#175b88 }
 .df-filter-panel header,.df-filter-panel footer { display:flex; align-items:center; justify-content:space-between; gap:10px; padding:14px 20px; margin:0; background:white }
@@ -97,8 +97,8 @@ html:has(#df-picker[open],#df-filters[open]) { overflow:hidden }
 .df-filter-panel footer { border-top:1px solid var(--line); padding-bottom:calc(14px + env(safe-area-inset-bottom)) }
 .df-filter-panel footer .btn { min-height:46px; padding:10px 16px; border-radius:14px; font-size:14px }
 .df-filter-panel .btn.ghost { color:var(--blue); background:var(--soft); border:0 }
-#df-filters-apply { flex:1; background:var(--ink); color:white }
-#df-filters-apply:disabled { opacity:.55 }
+#df-filters-apply,#df-lot-apply { flex:1; background:var(--ink); color:white }
+#df-filters-apply:disabled,#df-lots button:disabled { opacity:.55 }
 .df-filter-panel h2 { font-size:21px; margin:0 }
 .df-filter-panel .df-close,#df-picker .df-close { font:500 25px/1 var(--text); color:var(--ink); background:var(--soft); border:none; width:40px; height:40px; border-radius:50%; cursor:pointer }
 .df-filter-body { padding:0 20px 18px; overflow:auto; overscroll-behavior:contain; scrollbar-width:thin }
@@ -115,7 +115,7 @@ html:has(#df-picker[open],#df-filters[open]) { overflow:hidden }
 .df-filter-range select,.df-filter-range input { width:100%; border-radius:12px; padding:10px; font-size:16px }
 .df-filter-panel .df-filter-body>.df-filter-range { padding:0; border-bottom:0 }
 @media(max-width:760px){
-  #df-picker,#df-filters { --gutter:16px; margin:0; width:100%; height:100vh; height:var(--picker-height,100dvh); border-radius:0 }
+  #df-picker,#df-filters,#df-lots { --gutter:16px; margin:0; width:100%; height:100vh; height:var(--picker-height,100dvh); border-radius:0 }
   #df-picker header,.df-filter-panel header { padding-top:calc(12px + env(safe-area-inset-top)) }
   #df-picker-done { padding-inline:24px }
   .df-filter-panel { height:100%; max-height:none }

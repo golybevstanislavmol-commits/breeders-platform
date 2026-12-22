@@ -9,7 +9,7 @@ const {createHash}=require('node:crypto');
 const entity='Document_ЗаказКлиента';
 const warehouse=require('./warehouse');
 class Stop extends Error {}
-function check(ok,message){if(!ok)throw new Stop(message)}
+function check(ok,message,flags){if(!ok)throw Object.assign(new Stop(message),flags)}
 function checkWarehouse(state,key){
  if(state!=='clear')throw Object.assign(new Stop(warehouse.reason(state)||warehouse.reason('unknown')),
   {warehouse:state==='locked'?'locked':'unknown',ref:key});
@@ -144,7 +144,8 @@ async function draft(db,id,m,env=process.env,query=read,revision=null,resolveCli
   Комментарий:comment,Товары:lines,
   ЭтапыГрафикаОплаты:[{LineNumber:1,ВариантОплаты:retail?'КредитПослеОтгрузки':'КредитСдвиг',ВариантОтсчета:retail?'ОтДатыЗаказа':'ОтДатыОтгрузки',
    ДатаОтгрузки:ship,ДатаПлатежа:ship,СуммаПлатежа:s.goods,ПроцентПлатежа:100}]},s.fields);
- return {doc,hash:fingerprint(s.o),labels:[partner.Description,party.Description,wh.Description],duplicate:s.live.duplicate};
+ return {doc,seriesChoices:series.choices(doc,s.o.items),hash:fingerprint(s.o),
+  labels:[partner.Description,party.Description,wh.Description],duplicate:s.live.duplicate};
 }
 const clean=t=>Object.fromEntries(Object.entries(t).filter(([k])=>k!=='Ref_Key'&&!k.includes('@')&&!k.includes('odata.')));
 function same(x,d){
@@ -178,11 +179,15 @@ async function exchange(job,save,io=api){
  // Только новые задания розничной очереди. Старые документы остаются на резерве.
  const dispatch=retail&&job.dispatch===true;
  const withSeries=dispatch&&!!job.seriesStatus;
+ const choices=job.seriesChoices;
  const verifySeries=(actual,expected)=>{
   if(withSeries)check(series.matches(actual,expected),'Серии товаров в 1С не совпадают с подобранными. Проверьте заказ.');
+  if(choices)check(expected.Товары.every((t,i)=>['Сумма','СтавкаНДС_Key'].every(k=>actual.Товары[i]?.[k]===t[k])),
+   'Сумма или ставка НДС в строках с сериями отличается от заказа.');
  };
  const checkpoint=dispatch&&job.orderCheckpoint;
  const available=async key=>{
+  check(!choices||withSeries,'В этом заказе нет отгрузки с сериями. Выберите автоподбор.',{manualSeries:true});
   const balances=await io.stock(doc,key);
   check(balances.length===doc.Товары.length&&balances.every(b=>[b.free,b.reserved,b.shipping].every(Number.isFinite)&&b.reserved>=0),
    'Неполные данные об остатках в 1С');
@@ -196,20 +201,21 @@ async function exchange(job,save,io=api){
    }),'Изменились движения заказа 1С. Сверьте отгрузку перед изменением');
   }else check(balances.every(b=>b.shipping===0),'По заказу уже началась отгрузка');
   if(retail&&!job.editAttempted){
-   ({doc,names}=supply.allocate(doc,balances,job.prior,names,check,dispatch));
-   if(withSeries&&doc.Товары.some(t=>t.ВариантОбеспечения==='Отгрузить')){
-    check(job.seriesStatus===14,'Проверьте настройку статуса серий в 1С.');
-    let inventory;
-    try{inventory=await require('./seriesStock').inventory(doc,key,check,io.read)}
-    catch(e){
-     if(e instanceof Stop)throw e;
-     throw new Stop('Не удалось получить серии из 1С. Проверьте доступ к остаткам и срокам годности.');
-    }
-    ({doc,names}=series.allocate(doc,names,inventory,check,job.seriesStatus));
-   }
+   ({doc,names}=supply.allocate(doc,balances,job.prior,names,check,dispatch,choices));
   }else{
    const totals=supply.totals(doc);
    check(balances.every((b,i)=>dispatch?Math.max(0,b.free)+b.shipping>=(totals[i].shipping||0):b.free+b.reserved>=totals[i].reserved),'Недостаточно свободного товара для резерва');
+  }
+  if(withSeries&&(choices||doc.Товары.some(t=>t.ВариантОбеспечения==='Отгрузить'))){
+   check(job.seriesStatus===14,'Проверьте настройку статуса серий в 1С.');
+   let inventory;
+   try{inventory=await require('./seriesStock').inventory(doc,key,check,io.read)}
+   catch(e){
+    if(e instanceof Stop)throw e;
+    throw new Stop('Не удалось получить серии из 1С. Проверьте доступ к остаткам и срокам годности.');
+   }
+   if(job.editAttempted)series.recheck(doc,names,inventory,check);
+   else ({doc,names}=series.allocate(doc,names,inventory,check,job.seriesStatus,undefined,choices));
   }
  };
  if(!x){
@@ -256,7 +262,11 @@ async function exchange(job,save,io=api){
   check(job.prior&&x.Статус==='КОбеспечению'&&(job.editAttempted||
    x.Posted&&job.version===x.DataVersion&&matches(x,job.prior)),'Заказ изменён в 1С. Сверьте его вручную');
  }
- if(!checkpoint&&((action==='cancel'&&!cancelled(x))||(action==='edit'&&!matches(x,doc)))){
+ // У смены серии могут совпасть цена, количество и вся шапка документа.
+ // После потери ответа сравниваем уже подобранные GUID, не повторяя принятый PATCH.
+ const editNeeded=action==='edit'&&(!matches(x,doc)||choices&&!job.editAttempted||withSeries&&!series.matches(x,doc));
+ let noChanges=false;
+ if(!checkpoint&&((action==='cancel'&&!cancelled(x))||editNeeded)){
   await guard();
   if(action==='edit'&&job.prior)verifySeries(x,job.prior);
   if(action==='cancel'||job.prior)check(matches(x,job.prior||doc),'Заказ изменён в 1С. Сверьте его вручную');
@@ -282,17 +292,21 @@ async function exchange(job,save,io=api){
   if(managerEdit){
    for(const k of header)if(Object.hasOwn(doc,k)&&doc[k]!==job.prior[k])patch[k]=doc[k];
   }
-  if(action==='edit'&&(managerEdit||retail))await save({editAttempted:true,doc,names});
+  // Смена режима на ручной может оставить прежнюю серию. Не отправляем пустой PATCH.
+  noChanges=onlyHeader&&!Object.keys(patch).length;
+  if(action==='edit'&&(managerEdit||retail))await save({editAttempted:!noChanges,doc,names});
   await unchanged();
   await guard();
-  await io.patch(key,patch);
-  x=await reload();
+  if(!noChanges){
+   await io.patch(key,patch);
+   x=await reload();
+  }
  }
  if(action!=='poll'){
   if(action!=='cancel')verifySeries(x,doc);
   const valid=y=>action==='cancel'?cancelled(y):matches(y,doc)&&y.СкидкиРассчитаны&&y.Статус==='КОбеспечению';
   check(valid(x),'Состав, статус или расчёт цен в 1С не совпадает');
-  if(!checkpoint&&(action!=='create'||!x.Posted)){
+  if(!checkpoint&&!noChanges&&(action!=='create'||!x.Posted)){
    await unchanged();
    await guard();
    await io.post(key);

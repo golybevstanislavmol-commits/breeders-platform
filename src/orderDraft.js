@@ -30,7 +30,10 @@ function parse(b) {
     } else {
       if (!Number.isInteger(id) || id<1 || id>2147483647 || ids.has(id) || !text(l.sku,300)) return;
       ids.add(id);
-      lines.push({id,sku:l.sku,qty,price,previousPrice,customPrice});
+      const choice=l.seriesChoice;
+      if (choice!=null && !require('./deskSeries').validChoice(choice)) return;
+      lines.push({id,sku:l.sku,qty,price,previousPrice,customPrice,
+        seriesChoice:choice?.map(({key,packs})=>({key,packs}))??choice});
     }
   }
   return {fields,lines};
@@ -66,7 +69,7 @@ async function read(db,o,actor,b) {
     FROM products WHERE id=ANY($1::int[])`,[lines.map(l=>l.id).filter(Boolean)]);
   const products=new Map(rows.map(p=>[p.id,p]));
   const original=new Map(o.items.map(i=>[i.product_id,i]));
-  const restored=lines.map(({id,sku,price,qty,name,previousPrice,customPrice})=>{
+  const restored=lines.map(({id,sku,price,qty,name,previousPrice,customPrice,seriesChoice})=>{
     const old=original.get(id);
     const current=products.get(id);
     const same=current?.active && current.price>0 && (current.sku||'')===sku;
@@ -74,7 +77,7 @@ async function read(db,o,actor,b) {
     if (!prior && !same) return {p:null,name:name||sku||'Товар № '+id,price,qty};
     const p=same ? {...current} : {id,sku,name:old.name,unavailable:true};
     if (prior) p.price=old.price;
-    return {p,qty,customPrice,previousPrice:previousPrice??(p.price!==price ? price : undefined)};
+    return {p,qty,customPrice,seriesChoice,previousPrice:previousPrice??(p.price!==price ? price : undefined)};
   });
   return {...meta,fields,lines:restored,stale};
 }

@@ -75,3 +75,5 @@ CREATE TABLE IF NOT EXISTS onec_series_stock (
   checked_at timestamptz NOT NULL,
   PRIMARY KEY (item, variant, warehouse)
 );
+ALTER TABLE onec_series_stock ADD COLUMN IF NOT EXISTS allocated jsonb NOT NULL DEFAULT '{}';
+ALTER TABLE onec_series_stock ADD COLUMN IF NOT EXISTS available numeric;

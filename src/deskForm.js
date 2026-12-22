@@ -143,6 +143,31 @@ function productFilters() {
   </dialog>`;
 }
 
+function lotPicker() {
+  return html`<dialog id="df-lots" aria-labelledby="df-lots-title">
+    <div class="df-filter-panel">
+      <header><h2 id="df-lots-title">Выбор серий</h2>
+        <button type="button" id="df-lot-close" class="df-close" aria-label="Закрыть без изменений" autofocus>×</button>
+      </header>
+      <div id="df-lot-context" class="df-filter-context"></div>
+      <div class="df-filter-body">
+        <b id="df-lot-product"></b>
+        <div class="df-lot-modes" role="group" aria-label="Подбор серий">
+          <button type="button" id="df-lot-auto">Автоматически</button>
+          <button type="button" id="df-lot-manual">Вручную</button>
+        </div>
+        <p id="df-lot-hint"></p>
+        <div id="df-lot-rows"></div>
+      </div>
+      <footer>
+        <div role="status" id="df-lot-count"></div>
+        <button type="button" class="btn ghost" id="df-lot-reset">Сбросить</button>
+        <button type="button" class="btn" id="df-lot-apply">Применить</button>
+      </footer>
+    </div>
+  </dialog>`;
+}
+
 function form({ base, token, key, cfg, client, routing, repeat = null, edit = null }) {
   const methods = Object.keys(METHODS).filter(m => cfg[m]);
   const previous = edit?.details || repeat?.details || {};
@@ -154,7 +179,8 @@ function form({ base, token, key, cfg, client, routing, repeat = null, edit = nu
   const dynamic = cfg.courier && cfg.delivery?.enabled;
   const today = require('./delivery/runs').moscowDay();
   const initialDate = courier && previous.date >= today ? previous.date : '';
-  return html`<link rel="stylesheet" href="/deskForm.css?v=18">
+  return html`<link rel="stylesheet" href="/deskForm.css?v=19">
+  <link rel="stylesheet" href="/deskLots.css?v=1">
   ${cfg.courier ? deliveryAssets(dynamic) : ''}
   ${edit && html`<div class="df-lock" id="df-lock">
     <span role="status">Проверяем, свободен ли заказ…</span>
@@ -172,7 +198,7 @@ function form({ base, token, key, cfg, client, routing, repeat = null, edit = nu
     data-delivery="${dynamic ? '' : cfg.courier_price}" data-free="${dynamic ? '' : cfg.free_from}"
     data-client="${JSON.stringify(clientForForm(client) || null)}" data-stores="${JSON.stringify(stores)}">
     <input type="hidden" name="token" value="${token}">
-    ${edit ? html`<input type="hidden" name="version" value="${edit.version}" data-lines="${JSON.stringify(edit.lines)}"
+    ${edit ? html`<input type="hidden" name="version" value="${edit.version}" data-order="${edit.id}" data-lines="${JSON.stringify(edit.lines)}"
       data-total="${edit.total}" data-fee="${previous.delivery_price}" data-points="${points}" data-max-pct="${edit.maxPct}">`
       : html`<input type="hidden" name="key" value="${key}">`}
     <input type="hidden" name="revision" value="${require('./services/checkoutConfig').checkoutRevision(cfg,'desk')}">
@@ -294,7 +320,7 @@ function form({ base, token, key, cfg, client, routing, repeat = null, edit = nu
       </div>
       ${edit ? html`<small id="df-draft-summary" hidden></small>`
         : html`<small>Заказ появится в списке новых. Подтвердите его отдельно после проверки.</small>`}
-      ${edit?.linked&&html`<small>Изменения отправятся в тот же заказ 1С. Склад и способ получения остаются прежними. Если товара не хватит, недостающее количество уйдёт в 1С «К обеспечению».</small>`}
+      ${edit?.linked&&html`<small>Изменения отправятся в тот же заказ 1С. Склад и способ получения остаются прежними. При автоматическом подборе недостающее количество уйдёт в 1С «К обеспечению».</small>`}
       <small class="df-warning" id="df-phone-warning" role="status" hidden>Нестандартный формат телефона. Проверьте номер перед отправкой в 1С.</small>
       <small class="df-warning" id="df-blocked" role="status" hidden></small>
       <div id="df-error" role="alert" tabindex="-1" hidden></div>
@@ -304,11 +330,13 @@ function form({ base, token, key, cfg, client, routing, repeat = null, edit = nu
     </aside>
   </form>
   ${productFilters()}
-  ${edit && html`<script src="/deskDraft.js?v=3" defer></script>`}
+  ${lotPicker()}
+  ${edit && html`<script src="/deskDraft.js?v=4" defer></script>`}
   <script src="/deskAddress.js?v=2" defer></script>
   <script src="/deskPrice.js?v=1" defer></script>
   <script src="/deskFilters.js?v=2" defer></script>
-  <script src="/deskForm.js?v=28" defer></script>`;
+  <script src="/deskLots.js?v=1" defer></script>
+  <script src="/deskForm.js?v=29" defer></script>`;
 }
 
 module.exports = { form, clientForForm };

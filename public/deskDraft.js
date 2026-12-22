@@ -1,7 +1,7 @@
 'use strict';
 // Данные остаются на сервере. На общем компьютере следующий сотрудник
 // не должен увидеть чужой черновик через хранилище браузера.
-window.deskDraft = function ({form, el, field, cart, calculator, addressFields, renderCart, show, request, path, end}) {
+window.deskDraft = function ({form, el, field, cart, lineSeries, calculator, addressFields, renderCart, show, request, path, end}) {
   const panel = el('draft');
   const status = panel.querySelector('b');
   const remove = panel.querySelector('button');
@@ -37,8 +37,8 @@ window.deskDraft = function ({form, el, field, cart, calculator, addressFields, 
     if (calculator) fields.date = calculator.selectedDate() || '';
     fields.recalculate = el('recalculate')?.checked ? '1' : '0';
     fields.query = el('product').value;
-    const lines = [...cart.values()].map(({p,qty,name,price,previousPrice,customPrice}) => p
-      ? {id:p.id,sku:p.sku || '',price:+p.price,qty,previousPrice,customPrice}
+    const lines = [...cart.values()].map(({p,qty,name,price,previousPrice,customPrice,seriesChoice}) => p
+      ? {id:p.id,sku:p.sku || '',price:+p.price,qty,previousPrice,customPrice,seriesChoice:lineSeries(seriesChoice)}
       : {name:(name || '').slice(0,500),qty,price:+price || 0});
     return JSON.stringify({fields,lines});
   }
@@ -89,8 +89,9 @@ window.deskDraft = function ({form, el, field, cart, calculator, addressFields, 
       row.textContent = text;
       details.append(row);
     };
-    for (const {p,name,qty,customPrice} of lines) add([p?.name||name,p?.pack,p?.sku,qty+' шт.',
-      customPrice && customPrice+' ₽ за шт.'].filter(Boolean).join(' · '));
+    for (const {p,name,qty,customPrice,seriesChoice} of lines) add([p?.name||name,p?.pack,p?.sku,qty+' шт.',
+      customPrice && customPrice+' ₽ за шт.',
+      seriesChoice?.map(s=>(s.label || 'Серия')+' · '+s.packs+' шт.').join(', ')].filter(Boolean).join(' · '));
     for (const [key,label] of Object.entries(labels)) {
       const value = fields[key];
       if (!value || key === 'point' || key === 'who') continue;

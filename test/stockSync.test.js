@@ -10,7 +10,7 @@ const desk = require('../src/deskSeries');
 
 function fixture() {
   const warehouse = new Map(stores.map(name => [name, id()]));
-  const source = { tracked:id(), plain:id(), lot:id(), moscow:8, calls:0, fail:false };
+  const source = { doc:id(), tracked:id(), plain:id(), lot:id(), moscow:8, calls:0, fail:false };
   source.resolveWarehouse = name => warehouse.get(name);
   source.query = async (path, fields, filter) => {
     source.calls++;
@@ -28,7 +28,11 @@ function fixture() {
     });
     const amount = { Варшавка:source.moscow, Краснодар:4, СПБ:2 }[name];
     const rows = [row(source.tracked, source.lot, amount, name === 'Варшавка' ? 2 : 0), row(source.plain, zero, 5, 0)];
-    if (path.includes('ТоварыКОтгрузке')) return rows.filter(r => !source.gone && r.КОтгрузкеBalance);
+    if (path.includes('ТоварыКОтгрузке')) {
+      assert.ok(fields.includes('ДокументОтгрузки'));
+      return rows.filter(r => !source.gone && r.КОтгрузкеBalance).map(r=>({...r, ДокументОтгрузки:source.doc}));
+    }
+    if (path.includes('ТоварыНаСкладах')) rows[0].КОтгрузкеBalance = 0;
     assert.match(path, /ТоварыНаСкладах|ЗапасыИПотребности/);
     return source.gone && name === 'Варшавка' ? rows.slice(1) : rows;
   };
@@ -89,7 +93,22 @@ test('Фоновый обмен публикует остатки и серии 
   assert.equal(recent.recent, true);
   const result = await search();
   const find = (data, key) => data.items.find(row => row.id === key);
-  assert.deepEqual(find(result, 1).series, [{label:'Серия [М] до 15.06.91', packs:3}]);
+  const [lot]=find(result,1).series;
+  assert.match(lot.key,/^[a-f0-9]{32}$/);
+  assert.deepEqual(lot, {key:lot.key,label:'Серия [М] до 15.06.91', packs:3, freeUnits:6});
+  const order={status:'new',exchange:'synced',warehouse_state:'clear',series_enabled:true,
+    remote_ref:source.doc,details:{orderWarehouse:'Варшавка'}};
+  const selection={ids:'1',store:'Варшавка'};
+  const editing=async patch=>find(await desk.search(pool,selection,resolveWarehouse,{...order,...patch}),1);
+  assert.equal((await editing()).series[0].packs,4);
+  assert.equal((await editing({remote_ref:id()})).series[0].packs,3);
+  assert.equal((await editing({details:{orderWarehouse:'СПБ'}})).limit,3);
+  assert.equal((await editing({series_enabled:false})).disabled,true);
+  const items=[{product_id:1,sku:'A1',qty:4}];
+  const json=JSON.stringify([{seriesChoice:[{key:lot.key,packs:4}]}]);
+  await desk.apply(pool,items,json,order.details,order,resolveWarehouse);
+  assert.deepEqual(items[0].seriesChoice,[{id:source.lot,packs:4,label:'Серия [М] до 15.06.2091'}]);
+  await assert.rejects(desk.apply(pool,items,json,order.details,null,resolveWarehouse),/превышен/);
   assert.deepEqual(find(result, 2), {id:2, sku:'A2', series:[]});
   assert.ok(!JSON.stringify(result).includes(source.lot));
   assert.equal(find(await search('Краснодар'), 1).series[0].packs, 2);

@@ -14,7 +14,7 @@ function sample(path,item,warehouse){
   if(path===paths[2])return {...row,Склад:"StandardODATA.Catalog_Склады(guid'"+warehouse+"')",
     ВНаличииBalance:'5.00',РезервироватьНаСкладеBalance:1,ЗаблокированоВНаличииBalance:'0',ПоступитBalance:'0.5'};
   return {...row,Склад_Key:warehouse,Серия_Key:lot.toUpperCase(),КОтгрузкеBalance:'2',
-    ...(path===paths[0]?{ВНаличииBalance:'7'}:{ВРезервеBalance:1})};
+    ...(path===paths[0]?{ВНаличииBalance:'7'}:{ВРезервеBalance:1,ДокументОтгрузки:a})};
 }
 
 test('Снимок регистров читает каждый склад один раз, отбирает товары и приводит GUID и числа',async()=>{
@@ -113,7 +113,8 @@ test('Снимок отклоняет неполные поля и неверн�
   assert.equal(calls,0);
   for(const path of paths){
     const row=sample(path,a,msk);
-    const invalid=Object.keys(row).map(k=>{
+    // Без документа учитываем отгрузку, но никому не возвращаем её при правке.
+    const invalid=Object.keys(row).filter(k=>k!=='ДокументОтгрузки').map(k=>{
       const copy={...row};delete copy[k];return copy;
     });
     const metric=Object.keys(row).find(k=>k.endsWith('Balance'));

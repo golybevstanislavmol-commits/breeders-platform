@@ -151,6 +151,8 @@ const mine = '(l.manager=$1 OR o.created_by=$1)';
 const orderSource = user => `${orderJoins}
   WHERE ($1::int IS NULL OR (${allowed(user,subjectSQL,'l.manager')} AND ${assignable}))`;
 const syncFields = `ut.state AS exchange,ut.job->>'warehouse' AS warehouse_state,
+  (ut.job->>'dispatch'='true' AND ut.job->>'seriesStatus'='14') AS series_enabled,
+  ut.job->>'seriesWarning' AS series_warning,
   ut.job->>'ref' AS remote_ref,ut.job->>'version' AS remote_version,ut.job->>'remote' AS remote_status,
   (ut.job->'map'->>'retail'='true' AND ut.job->>'posted'='true' AND ut.job->>'remote'='КОбеспечению'
     AND ut.job->>'action'='poll') AS retail_edit,
@@ -547,13 +549,14 @@ async function create(db,req,normPhone) {
   check(String(details.delivery_price??'')===b.expected_delivery,'Стоимость доставки изменилась. Обновите форму.',409);
   const routingError=await require('./onec/orderRouting').apply(details,b);
   check(!routingError,routingError,409);
+  await require('./deskSeries').apply(db,items,b.lines,details);
   const {rows:[o]} = await db.query(`INSERT INTO orders (user_id,items,address,comment,total,details,checkout_key,created_by)
     VALUES($1,$2,$3,$4,$5,$6,$7,$8) RETURNING id`,[buyer.id,JSON.stringify(items),details.address,comment,total,details,b.key,actor.id]);
   await require('./onec/intake').record(db,o);
   await audit.record(db,o,actor.id,{status:'new',
     changes:items.filter(i=>i.base_price!=null).map(i=>({
       label:'Цена за шт. · '+[i.name,i.sku].filter(Boolean).join(' · '),from:rub(i.base_price),to:rub(i.price)
-    })),
+    })).concat(items.flatMap(i=>audit.seriesChanges(null,i))),
     note:previous?'На основе заказа '+previous.label:b.subject==='new'?'Менеджер отметил согласие клиента на обработку данных.':null});
   return o.id;
 }

@@ -181,8 +181,30 @@ async function finish(db,id,job,result){
   Object.assign(o,updated);
  }
  const saved={...job,...result,invoiceStep:null,orderCheckpoint:null,prior:null,priorNames:null,revision:null,editActor:null,editAttempted:false,action:'poll',hash:fingerprint(o)};
+ delete saved.seriesChoices;
+ if(job.action==='edit')delete saved.seriesWarning;
  await db.query("UPDATE ut_orders SET state=$2,job=$3,updated_at=now(),due=now()+interval '10 minutes',error=NULL WHERE order_id=$1",
  [id,result.closed||o.status==='delivered'?'done':'synced',saved]);
+}
+
+// Возвращаем доступ к редактированию только при отказе до записи заказа.
+// После любой попытки POST/PATCH остаётся обычная ручная сверка с 1С.
+async function refuseSeries(db,id,message){
+ const {o,row}=await locked(db,id);
+ const job=row?.job;
+ if(row?.state!=='working'||!job.map?.retail||job.hash!==fingerprint(o)||job.orderCheckpoint)return false;
+ if(job.action==='create'&&!job.attempted&&!job.ref){
+  await db.query('UPDATE orders SET onec_review=$2 WHERE id=$1',[id,message]);
+  await db.query('DELETE FROM ut_orders WHERE order_id=$1',[id]);
+  return true;
+ }
+ if(job.action!=='edit'||job.editAttempted||!job.prior||!job.ref||!job.version)return false;
+ const prior={...job,action:'poll',doc:job.prior,names:job.priorNames,seriesWarning:message,
+  prior:null,priorNames:null,revision:null,editActor:null,editAttempted:false};
+ delete prior.seriesChoices;
+ await db.query("UPDATE ut_orders SET state='synced',job=$2,error=NULL,updated_at=now(),due=now()+interval '10 minutes' WHERE order_id=$1",
+  [id,prior]);
+ return true;
 }
 // Session lock spans network calls. Durable attempt marker survives a lost response.
 async function tick(pool,inTx,io){
@@ -210,7 +232,8 @@ async function tick(pool,inTx,io){
     const prepared=await draft(client,id,job.map,process.env,io?.read,job.revision,null,{job,io,original:o});
     check(prepared.duplicate===true,'Не найден номер исходного заказа 1С');
     alignRevision(job,o,prepared.doc,job.revision);
-    await save({doc:prepared.doc,prior:job.doc,priorNames:job.names,names:job.revision.items.map(t=>t.name),action:'edit'});
+    await save({doc:prepared.doc,seriesChoices:prepared.seriesChoices,seriesWarning:null,
+     prior:job.doc,priorNames:job.names,names:job.revision.items.map(t=>t.name),action:'edit'});
    }
    if(job.action==='prepare'){
     if(job.map?.retail){
@@ -231,6 +254,7 @@ async function tick(pool,inTx,io){
    const result=await exchange(job,save,io);
    await inTx(db=>finish(db,id,job,result));
   }catch(e){
+   if(e instanceof Stop&&e.manualSeries&&await inTx(db=>refuseSeries(db,id,e.message)))return;
    // Never replay a refused change after the warehouse releases an order.
    // If PATCH was already accepted, polling the original snapshot exposes the difference.
    const stopped=e instanceof Stop&&e.warehouse;

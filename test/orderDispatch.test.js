@@ -330,3 +330,192 @@ test('Движение на другую серию при верном коли
  await assert.rejects(sync(),/Движения по сериям/);
  assert.equal(io.invoice.creates,0);
 });
+
+function choose(job,...byLine){
+ job.seriesChoices=require('../src/onec/orderSeries').choices(job.doc,byLine.map(seriesChoice=>({seriesChoice})));
+}
+
+test('Ручной выбор трёх серий сохраняет упаковки, единицы, цену, НДС и один счёт',async t=>{
+ const {job,io,lots,sync,events}=liveSeries(t);
+ lots.push({id:id(),have:2,expiry:'2099-09-01'});
+ choose(job,lots.map(l=>({id:l.id,packs:1,label:'Подпись для истории'})));
+ await sync();
+ for(const name of liveReads)assert.ok(events.slice(0,events.indexOf('create')).includes(name));
+ const lines=io.x.Товары;
+ assert.deepEqual(lines.map(r=>[r.Серия_Key,r.КоличествоУпаковок,r.Количество,r.Цена,r.СтатусУказанияСерий]),
+  lots.map(l=>[l.id,1,2,10.01,14]));
+ assert.equal(new Set(lines.map(r=>r.ИдентификаторСтроки)).size,3);
+ assert.equal(new Set(lines.map(r=>r.КлючСвязи)).size,3);
+ assert.deepEqual(lines.map(r=>r.СуммаНДС),[1.81,1.8,1.81]);
+ assert.doesNotMatch(JSON.stringify(io.x),/seriesChoice|Подпись для истории/);
+ assert.equal(io.invoice.x.СуммаДокумента,30.03);
+ assert.ok(job.balances.every(b=>b.seriesMatch&&b.shipping===6&&b.need===0));
+});
+
+test('При нехватке общий остаток и выбранная серия сначала выделяются ручной фасовке',async()=>{
+ const {job,io,lots,sync}=seriesState();
+ const d=job.doc;
+ d.Товары.push({...d.Товары[0],Упаковка_Key:id(),КлючСвязи:'2',ИдентификаторСтроки:id(),
+  Количество:2,КоличествоУпаковок:2,Сумма:20.02,СуммаСНДС:20.02,СуммаНДС:3.61});
+ d.СуммаДокумента=d.ЭтапыГрафикаОплаты[0].СуммаПлатежа=50.05;
+ job.names.push('Малая упаковка');
+ choose(job,null,[{id:lots[1].id,packs:2}]);
+ await sync();
+ assert.deepEqual(io.x.Товары.map(r=>[r.ВариантОбеспечения,r.Количество,r.КоличествоУпаковок,r.Серия_Key]),[
+  ['Отгрузить',4,2,lots[0].id],['КОбеспечению',2,1,undefined],['Отгрузить',2,2,lots[1].id]
+ ]);
+ assert.equal(io.invoice.x.СуммаДокумента,50.05);
+});
+
+test('Нехватка выбранной партии, истечение срока и неверные назначения не заменяются FEFO или потребностью',async()=>{
+ for(const reason of ['missing','expiry','free','series','invalid','duplicate','fraction','total','untracked']){
+  const {job,io,lots,sync}=seriesState();
+  const list=[{id:lots[0].id,packs:3,label:'[М]'}];
+  if(reason==='missing')list[0].id=id();
+  if(reason==='expiry')lots[0].expiry=job.doc.ДатаОтгрузки.slice(0,10);
+  if(reason==='free')io.free=3;
+  if(reason==='series')lots[0].other=5;
+  if(reason==='invalid')list[0].id='ошибка';
+  if(reason==='duplicate'){list[0].packs=2;list.push({...list[0],packs:1})}
+  if(reason==='fraction')list[0].packs=1.5;
+  if(reason==='total')list[0].packs=1;
+  if(reason==='untracked'){lots.length=1;lots[0].id=require('../src/onec/identity').zero}
+  choose(job,list);
+  await assert.rejects(sync(),err=>{
+   assert.equal(err.manualSeries,true,reason);
+   if(['missing','expiry'].includes(reason))assert.match(err.message,/\[М\].*доступно 0 из 3 уп/);
+   if(['series','free'].includes(reason))assert.match(err.message,/доступно 1 из 3 уп/);
+   return true;
+  });
+  assert.ok(!job.attempted&&!io.x&&!io.invoice.creates);
+ }
+});
+
+test('Смена только серии перепроводит тот же заказ. После потери ответа PATCH не повторяется',async t=>{
+ const {job,io,lots,sync,edit,events}=liveSeries(t);
+ lots[1].have=8;
+ choose(job,[{id:lots[0].id,packs:3}]);
+ await sync();
+ const ref=io.x.Ref_Key,bill=io.invoice.x.Ref_Key;
+ io.free=0;
+ edit(3);
+ choose(job,[{id:lots[1].id,packs:3}]);
+ const patch=io.patch;
+ events.length=0;
+ io.patch=async(...args)=>{await patch(...args);throw Error('timeout')};
+ await assert.rejects(sync(),/timeout/);
+ for(const name of liveReads)assert.ok(events.slice(0,events.indexOf('patch')).includes(name));
+ assert.ok(job.editAttempted);
+ await sync();
+ assert.deepEqual([io.x.Ref_Key,io.invoice.x.Ref_Key,io.x.Товары[0].Серия_Key],[ref,bill,lots[1].id]);
+ assert.deepEqual([io.patches,io.posts,io.invoice.creates,io.invoice.patches],[1,2,1,0]);
+ assert.ok(job.balances[0].seriesMatch);
+});
+
+test('Если PATCH не дошёл, серия проверяется вновь, подмена и повторное использование чужой отгрузки исключены',async()=>{
+ const {job,io,lots,sync,edit}=seriesState();
+ lots[1].have=8;
+ await sync();
+ edit(3);
+ choose(job,[{id:lots[0].id,packs:3}]);
+ const patch=io.patch;
+ io.patch=async()=>{throw Error('timeout')};
+ await assert.rejects(sync(),/timeout/);
+ io.patch=patch;
+ lots[0].other=5;
+ await assert.rejects(sync(),/доступно 1 из 3 уп/);
+ assert.equal(io.patches,0);
+ assert.equal(io.x.Товары[0].Серия_Key,lots[1].id);
+});
+
+test('Собственная партия доступна при правке, её остаток не вычитается повторно',async()=>{
+ const {job,io,lots,sync,edit}=seriesState();
+ lots[0].have=6;
+ choose(job,[{id:lots[0].id,packs:3}]);
+ await sync();
+ io.free=0;
+ edit(2);
+ choose(job,[{id:lots[0].id,packs:2}]);
+ await sync();
+ assert.deepEqual(io.x.Товары.map(t=>[t.Серия_Key,t.Количество]),[[lots[0].id,4]]);
+ assert.equal(io.invoice.x.СуммаДокумента,20.02);
+});
+
+test('Закрепление уже подобранной серии сверяет остаток без пустого PATCH и перепроведения',async()=>{
+ const {job,io,lots,sync,edit}=seriesState();
+ lots[1].have=8;
+ await sync();
+ edit(3);
+ choose(job,[{id:lots[1].id,packs:3}]);
+ lots[1].other=4;
+ await assert.rejects(sync(),/доступно 2 из 3/);
+ lots[1].other=2;
+ await sync();
+ assert.deepEqual([io.patches,io.posts,io.invoice.creates,io.invoice.posts],[0,1,1,1]);
+ assert.equal(job.doc.Товары[0].Серия_Key,lots[1].id);
+});
+
+test('Расхождение суммы, ставки или GUID выбранной серии блокирует счёт',async()=>{
+ for(const field of ['Сумма','СтавкаНДС_Key','Серия_Key']){
+  const {job,io,lots,sync}=seriesState();
+  choose(job,[{id:lots[0].id,packs:3}]);
+  const post=io.post;
+  io.post=async()=>{await post();io.x.Товары[0][field]=field==='Сумма'?31:id()};
+  await assert.rejects(sync(),/Сумма|Серии товаров/);
+  assert.equal(io.invoice.creates,0);
+ }
+});
+
+test('Очередь возвращает редактор при отказе до записи, но не после попытки PATCH',async()=>{
+ const {tick}=require('../src/onec/queue');
+ const {fingerprint}=require('../src/onec/exchange');
+ for(const mode of ['create','edit','retry']){
+  const {io,job,lots,sync,edit}=seriesState();
+  const o={id:15,user_id:7,status:'confirmed',items:[{qty:3}]};
+  if(mode!=='create'){
+   await sync();
+   job.priorNames=job.names;
+   edit(3);
+  }
+  const choice=[{id:lots[0].id,packs:3}];
+  choose(job,choice);
+  if(mode==='create')o.items[0].seriesChoice=choice;
+  else job.revision.items=[{qty:3,seriesChoice:choice}];
+  if(mode==='retry'){
+   io.patch=async()=>{throw Error('timeout')};
+   await assert.rejects(sync(),/timeout/);
+  }
+  lots[0].other=5;
+  job.hash=fingerprint(o);
+  const prior=structuredClone(job.prior);
+  let row={job,state:'working',order_id:o.id};
+  const db={release(){},async query(sql,args){
+   if(sql.includes('pg_try_advisory_lock'))return {rows:[{ok:true}]};
+   if(sql.includes('pg_advisory_unlock'))return {};
+   if(sql.startsWith('SELECT * FROM orders'))return {rows:[structuredClone(o)]};
+   if(sql.includes("SET state='working'")||sql.startsWith('SELECT * FROM ut_orders'))return {rows:[structuredClone(row)]};
+   if(sql.startsWith('UPDATE orders SET onec_review'))o.onec_review=args[1];
+   else if(sql.startsWith('DELETE FROM ut_orders'))row=null;
+   else if(sql.includes("SET state='synced'"))Object.assign(row,{state:'synced',job:args[1]});
+   else if(sql.includes("SET state='error'"))Object.assign(row,{state:'error',error:args[1],job:args[2]});
+   else assert.fail(sql);
+   return {};
+  }};
+  await tick({connect:async()=>db},fn=>fn(db),io);
+  if(mode==='create'){
+   assert.equal(row,null);
+   assert.match(o.onec_review,/доступно 1 из 3/);
+   assert.ok(!io.x);
+  }else if(mode==='edit'){
+   assert.equal(row.state,'synced');
+   assert.match(row.job.seriesWarning,/доступно 1 из 3/);
+   assert.deepEqual(row.job.doc,prior);
+   assert.equal(row.job.action,'poll');
+   assert.ok(!row.job.revision&&!row.job.seriesChoices);
+  }else{
+   assert.equal(row.state,'error');
+   assert.ok(row.job.editAttempted);
+   assert.match(row.error,/доступно 1 из 3/);
+  }
+ }
+});

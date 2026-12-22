@@ -3,9 +3,9 @@ const {filled,text}=require('./products');
 const segment='Catalog_СегментыПартнеров', child=segment+'_ПартнерыПоСегменту';
 const order='Document_ЗаказКлиента';
 const retail=/розничн[а-яё]*\s+(?:клиент|покупател)|(?:клиент|покупател)[а-яё]*\s+розничн/i;
-const hasPhone=value=>/(?:^|\D)(?:\+?7|8)?[\s(.-]*9\d{2}[\s).-]*\d{3}[\s.-]*\d{2}[\s.-]*\d{2}(?!\d)/.test(text(value));
-const numbers=s=>new Set([...text(s).matchAll(/(?<!\d)(?:(?:\+?7|8)[\s(.-]*)?9\d{2}[\s).-]*\d{3}[\s.-]*\d{2}[\s.-]*\d{2}(?!\d)/g)]
-    .map(m=>m[0].replace(/\D/g,'').slice(-10)));
+const phoneMatches=s=>text(s).matchAll(/(?<!\d)(?:(?:\+?7|8)[\s(.\p{Pd}\u2212\u00ad]*)?9\d{2}[\s).\p{Pd}\u2212\u00ad]*\d{3}[\s.\p{Pd}\u2212\u00ad]*\d{2}[\s.\p{Pd}\u2212\u00ad]*\d{2}(?!\d)/gu);
+const numbers=s=>new Set([...phoneMatches(s)].map(m=>m[0].replace(/\D/g,'').slice(-10)));
+const hasPhone=value=>!phoneMatches(value).next().done;
 function overlap(rows){
   const freq=new Map(), notes={same:0,conflict:0,oneField:0,multiple:0,missing:0,breeder:0,club:0,markedWithOne:0};
   for(const r of rows){
@@ -168,4 +168,4 @@ async function history(meta,read,condition,log){
     }
   }
 }
-module.exports={inspect,stats,overlap,history,scan,identify,numbers};
+module.exports={inspect,stats,overlap,history,scan,identify,numbers,phoneMatches};

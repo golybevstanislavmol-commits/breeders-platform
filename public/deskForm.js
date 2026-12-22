@@ -487,6 +487,7 @@
   }
 
   const addressInputs = [...form.querySelectorAll('.df-addr input')];
+  window.deskAddress?.(form,addressFields,()=>{markAddress();error('');totals()});
   const addressList = el('address-list');
   let addressRequest, addressRows = [];
   function markAddress() {

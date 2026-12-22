@@ -30,6 +30,34 @@ CREATE TABLE IF NOT EXISTS order_payment_checks (
   checked_at timestamptz NOT NULL DEFAULT now()
 );
 
+-- Попытку фиксируем до запроса в банк. Потеря ответа не создаёт второй счёт.
+CREATE TABLE IF NOT EXISTS order_payment_links (
+  code text PRIMARY KEY,
+  order_id integer NOT NULL REFERENCES orders(id) ON DELETE RESTRICT,
+  bank_number text NOT NULL UNIQUE,
+  edit_revision integer NOT NULL,
+  amount_kopecks bigint NOT NULL CHECK (amount_kopecks>0),
+  actor integer NOT NULL REFERENCES users(id),
+  created_at timestamptz NOT NULL DEFAULT now(),
+  expires_at timestamptz NOT NULL,
+  form_url text,
+  closed_at timestamptz
+);
+CREATE UNIQUE INDEX IF NOT EXISTS order_payment_open ON order_payment_links(order_id)
+  WHERE closed_at IS NULL;
+CREATE INDEX IF NOT EXISTS order_payment_attempts ON order_payment_links(order_id,created_at);
+
+CREATE TABLE IF NOT EXISTS order_payment_sms (
+  id bigserial PRIMARY KEY,
+  code text NOT NULL REFERENCES order_payment_links(code),
+  actor integer NOT NULL REFERENCES users(id),
+  recipient text NOT NULL CHECK (recipient IN ('buyer','recipient')),
+  phone_hash text NOT NULL,
+  requested_at timestamptz NOT NULL DEFAULT now(),
+  accepted boolean
+);
+CREATE INDEX IF NOT EXISTS order_payment_recent ON order_payment_sms(requested_at);
+
 -- Одна активная вкладка на заказ. В очереди виден только публичный lock_id.
 CREATE TABLE IF NOT EXISTS order_edit_locks (
   order_id integer PRIMARY KEY REFERENCES orders(id) ON DELETE CASCADE,

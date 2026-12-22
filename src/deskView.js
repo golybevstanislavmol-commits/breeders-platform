@@ -70,8 +70,8 @@ function nextStep(o, admin, team) {
 
 function frame(base,title,content,{newOrder=false,data,back,backLabel,team,editing=false}={}) {
   const admin = base==='/admin/desk';
-  return html`<link rel="stylesheet" href="/desk.css?v=8">
-  <script defer src="/desk.js?v=2"></script>
+  return html`<link rel="stylesheet" href="/desk.css?v=9">
+  <script defer src="/desk.js?v=3"></script>
   <div class="desk" data-locks="${base}/locks">
     <nav class="ds-nav ds-toolbar" aria-label="Рабочее место">
       ${data ? html`<a href="${admin?'/admin/orders':'/manager'+search({team,owner:data.owner})}">← ${admin?'Админка':team?'Клиенты отдела':'Мои клиенты'}</a>`
@@ -323,6 +323,7 @@ function detail(base,o,events,token,assign,snapshot,runs,data,row) {
             ${o.payment_check?.checkedAt && html`<small>Сверка со Сбером · ${stamp(new Date(o.payment_check.checkedAt))} МСК</small>`}
           </div>
         </div>
+        ${require('./payments/orderLinkView').paymentPanel(o,base+'/'+o.id+'/payment'+search(data,row),token)}
         ${d.buyer && html`<p>Заказчик · ${d.buyer.name} ${(!admin||!o.stopped) && d.buyer.phone}</p>`}
         ${(d.name||d.phone) && (d.for_other || d.name!==o.name || d.phone!==o.phone) && html`<p>Получатель · ${d.name} ${(!admin||!o.stopped) && d.phone}</p>`}
         ${d.contact && (!admin||!o.stopped) && html`<small>Связь · ${{call:'Телефон',telegram:'Telegram',whatsapp:'WhatsApp'}[d.contact]}</small>`}

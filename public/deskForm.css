@@ -112,6 +112,12 @@
 .df-pair,.df-addr { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px }
 .df-pair:empty { display:none }
 .df-addr { grid-template-columns:repeat(4,minmax(0,1fr)) }
+.df-addr label { align-content:start }
+.df-address-paste { display:grid; grid-template-columns:minmax(0,1fr) auto; gap:8px; align-items:end }
+.df #df-parse-address { min-height:44px; padding:10px 14px; background:var(--soft); color:#176595; border-radius:12px; font-weight:700 }
+#df-address-result:empty { display:none }
+#df-address-result { display:block; margin-top:6px }
+@media(max-width:360px){.df-address-paste { grid-template-columns:minmax(0,1fr) }}
 .df-addr label:nth-child(-n+2) { grid-column:span 2 }
 .df-total { position:sticky; top:86px }
 #df-buyer { color:var(--muted); font-weight:600 }

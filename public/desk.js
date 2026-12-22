@@ -1,4 +1,17 @@
 (() => {
+  const copy=document.querySelector('[data-copy-payment]');
+  copy?.addEventListener('click',async()=>{
+    const input=copy.previousElementSibling;
+    try {
+      await navigator.clipboard.writeText(input.value);
+      copy.textContent='Скопировано';
+    } catch {
+      input.focus();
+      input.select();
+      copy.textContent='Скопируйте вручную';
+    }
+    setTimeout(()=>{copy.textContent='Копировать'},3000);
+  });
   const tabs = document.querySelector('.ds-tabs');
   if (tabs) {
     // Без скриптов ссылки ведут к секциям той же страницы.

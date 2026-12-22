@@ -59,7 +59,7 @@ test('Клиенты менеджера, контакты и общая исто
       assert.doesNotMatch(clients,/Перезвонить|Задача из архива|Не мой клиент/);
     }
     noTasks(await page('/manager/orders'));
-    for(const q of ['МАЙСКИЙ','алена','8 (900) 000-00-13']){
+    for(const q of ['МАЙСКИЙ','алена','8 (900) 000-00-13','+7 (900) 000‑00‑13','8 900 000–00–13']){
       const rows=await page('/manager?q='+encodeURIComponent(q));
       assert.match(rows,/Алёна/);
       assert.doesNotMatch(rows,/Задача из архива|Не мой клиент/);

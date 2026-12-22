@@ -603,7 +603,7 @@ test('Розница · сразу проводим новый заказ сот
  assert.equal(io.x.Склад_Key,south);
  assert.equal(io.x.Подразделение_Key,division);
  t.mock.method(require('../src/onec/orderRouting'),'directory',async()=>({divisions:[{id:alternate,name:'Другой отдел'}]}));
- await change(3,'Уточнение 2','cash',alternate,'480,25');
+ await change(3,'Уточнение 2','qr',alternate,'480,25');
  await run();
  assert.equal(io.x.Товары[0].Цена,480.25);
  assert.equal(io.x.Товары[0].КоличествоУпаковок,3);
@@ -613,9 +613,11 @@ test('Розница · сразу проводим новый заказ сот
  assert.equal(io.x.Склад_Key,south);
  assert.equal((await card()).details.division.name,'Другой отдел');
  assert.match(io.x.Комментарий,/Уточнение 2/);
- assert.match(io.x.Комментарий,/Наличн/);
+ assert.match(io.x.Комментарий,/Оплата: QR при получении/);
+ assert.ok(!Object.hasOwn(io.x,'ФормаОплаты'));
  assert.equal(io.creates,1);assert.equal(io.posts,3);assert.equal(io.patches,2);
  const fresh=await card();
+ assert.equal(fresh.details.payment,'qr');
  assert.equal(fresh.comment,'Уточнение 2');
  assert.equal(fresh.edit_revision,2);
  const events=await db.query("SELECT actor,changes FROM order_events WHERE order_id=$1 AND source='onec'",[o.id]);
@@ -663,7 +665,7 @@ test('Розница · сразу проводим новый заказ сот
  await assert.rejects(draft(db,site.id,{...intake.retailMap(courier),party:id()},env,io.read),/настройки/);
  // Реальная очередь PostgreSQL, имитация УТ. При обрыве после POST находим точку повторным GET.
  const addr={city:'Москва',street:'ул. Пример, 11',flat:'23',intercom:'секрет'};
- const details={...courier,addr,address:require('../src/checkout').composeAddress(addr),delivery:{...courier.delivery,zoneId:'mkad'}};
+ const details={...courier,payment:'qr',addr,address:require('../src/checkout').composeAddress(addr),delivery:{...courier.delivery,zoneId:'mkad'}};
  const freshOrder=await add(uid);
  await db.query('UPDATE orders SET details=$2 WHERE id=$1',[freshOrder.id,details]);
  await intake.record(db,freshOrder);
@@ -703,6 +705,8 @@ test('Розница · сразу проводим новый заказ сот
  assert.equal(sent.job.balances[0].shipping,2);
  assert.equal(courierIO.invoice.x.ДокументОснование,courierIO.x.Ref_Key);
  assert.equal(courierIO.invoice.posts,1);
+ assert.match(courierIO.x.Комментарий,/Оплата: QR при получении/);
+ assert.ok(!Object.hasOwn(courierIO.x,'ФормаОплаты'));
  assert.equal(courierIO.posts,1);
  assert.equal(courierIO.x.ТочкаДоставки_Key,pkey);
  assert.equal(courierIO.x.ЗонаДоставки_Key,zone);

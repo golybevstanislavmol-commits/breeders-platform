@@ -1,4 +1,5 @@
 const { html, rub } = require('./html');
+const { onReceipt } = require('./paymentMethods');
 const { ADDR_FIELDS, METHODS, PAYMENTS, deliveryAssets, deliveryPanel, deliveryDay, deliveryCost } = require('./checkout');
 const warehouseLabel = require('./warehouseLabel');
 const { locations, describe } = require('./pickup');
@@ -220,7 +221,7 @@ function form({ base, token, key, cfg, client, routing, repeat = null, edit = nu
         <h2><span>5</span>Оплата и комментарий</h2>
         <label>Способ оплаты<select name="payment" required>
           ${previous.payment && !cfg.payments.includes(previous.payment) && html`<option value="">Выберите новый способ оплаты</option>`}
-          ${cfg.payments.filter(p=>!edit?.linked||['card','cash'].includes(p)).map(p => html`<option value="${p}" ${p === previous.payment && 'selected'}>${PAYMENTS[p][0]}</option>`)}
+          ${cfg.payments.filter(p=>!edit?.linked||onReceipt(p)).map(p => html`<option value="${p}" ${p === previous.payment && 'selected'}>${PAYMENTS[p][0]}</option>`)}
         </select></label>
         <label>Комментарий к заказу<textarea name="comment" rows="2" maxlength="1000" placeholder="О чём договорились с клиентом">${edit?.comment}</textarea></label>
       </section>

@@ -1,5 +1,6 @@
 // Проверки в транзакции оформления. Запросы в 1С выполняет только очередь.
 const {guid}=require('./identity');
+const {onReceipt}=require('../paymentMethods');
 const enabled=(env=process.env)=>env.ONEC_ORDER_EXCHANGE==='1' && env.ONEC_ORDER_AUTO==='1';
 const retail=(env=process.env)=>env.ONEC_ORDER_MODE==='retail';
 const {warehouseFor,warehouse:orderWarehouse}=require('./orderRouting');
@@ -24,7 +25,7 @@ function canRetry(o){
 }
 async function review(db,o,env=process.env){
   const d=o.details||{},buyer=d.for_other?d.buyer:d;
-  if(!['card','cash','online'].includes(d.payment)||d.payment_review)return 'Проверьте способ оплаты и плательщика.';
+  if((!onReceipt(d.payment)&&d.payment!=='online')||d.payment_review)return 'Проверьте способ оплаты и плательщика.';
   if(d.method==='courier'){
     if(!d.delivery?.matched||!d.date||!d.address)return 'Согласуйте склад, маршрут, адрес и дату доставки.';
     if(d.delivery_price!==0)return 'Проверьте стоимость доставки и позицию услуги в 1С.';

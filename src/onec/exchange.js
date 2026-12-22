@@ -1,6 +1,7 @@
 const {configuration}=require('./metadata');
 const {read,condition}=require('./audit');
 const {prepareOrder}=require('./orderFields');
+const {onReceipt,PAYMENTS}=require('../paymentMethods');
 const {load}=require('./simulator');
 const intake=require('./intake');
 const {createHash}=require('node:crypto');
@@ -64,7 +65,7 @@ async function draft(db,id,m,env=process.env,query=read,revision=null,resolveCli
    ['partner','party','warehouse'].every(k=>allowed[k]===m[k]),'Изменились настройки розничной продажи');
  }
  check(s&&(s.o.status==='confirmed'||retail&&s.o.status==='new')&&!s.live.limited&&s.live.template,'Проверьте подтверждение, доступ к 1С и соглашение');
- check(retail||s.d.method==='pickup'&&['cash','card'].includes(s.d.payment),'Поддерживается самовывоз с оплатой при получении');
+ check(retail||s.d.method==='pickup'&&onReceipt(s.d.payment),'Поддерживается самовывоз с оплатой при получении');
  check(s.fields.СкидкиРассчитаны&&s.goods>0,'Проверьте привязки 1С, цены и распределение скидок');
  const a=s.live.template;
  if(retail)check(a.Партнер_Key===m.partner&&a.Контрагент_Key===m.party,'Проверьте соглашение розничного покупателя');
@@ -100,7 +101,7 @@ async function draft(db,id,m,env=process.env,query=read,revision=null,resolveCli
    delivery.АдресДоставки=[point.city,point.address].filter(Boolean).join(', ');
  }
  // У розничных заказов с оплатой при получении способ остаётся в комментарии.
- if(!retail||!['cash','card'].includes(s.d.payment))
+ if(!retail||!onReceipt(s.d.payment))
   details.ФормаОплаты=s.d.payment==='cash'?'Наличная':'Безналичная';
  const ship=courier?s.d.date+'T00:00:00':now;
  const lines=s.fields.Товары.map((t,i)=>{
@@ -134,7 +135,7 @@ async function draft(db,id,m,env=process.env,query=read,revision=null,resolveCli
  const comment=retail?['Заказ сайта № '+s.external,require('../checkout').detailsText(s.o),
   s.o.points_used?'Списано баллов: '+s.o.points_used:null,
   s.o.comment?'Комментарий: '+s.o.comment:null].filter(Boolean).join('\n'):
-  [s.external,s.d.point,s.o.comment].filter(Boolean).join(' · ');
+  [s.external,s.d.point,s.d.payment==='qr'&&PAYMENTS.qr[0],s.o.comment].filter(Boolean).join(' · ');
  const doc=prepareOrder({...s.fields,Date:now,ДатаОтгрузки:ship,Партнер_Key:m.partner,Контрагент_Key:m.party,
   Склад_Key:m.warehouse,Соглашение_Key:a.Ref_Key,Организация_Key:a.Организация_Key,Валюта_Key:a.Валюта_Key,
   ЦенаВключаетНДС:true,НалогообложениеНДС:'ПродажаОблагаетсяНДС',ХозяйственнаяОперация:'РеализацияКлиенту',

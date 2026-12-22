@@ -7,12 +7,7 @@ const { maxRedeem, fmtPct, orderPoints } = require('./points');
 const { badge, ORDER_STATUS, plural } = require('./views');
 const { pic, title, productUrl, buy } = require('./shopViews');
 
-const PAYMENTS = {
-  card: ['Картой при получении', 'Курьеру или в пункте выдачи'],
-  cash: ['Наличными при получении', 'Подготовьте сумму без сдачи, если можно'],
-  online: ['Онлайн по ссылке', 'Менеджер пришлёт ссылку на оплату после подтверждения'],
-  invoice: ['По счёту для ИП / юрлица', 'Пришлём счёт с реквизитами'],
-};
+const { PAYMENTS, onReceipt } = require('./paymentMethods');
 const CONTACTS = { call: 'Позвонить', telegram: 'Telegram', whatsapp: 'WhatsApp' };
 const METHODS = { courier: 'Курьером', pickup: 'Самовывоз' };
 
@@ -26,7 +21,7 @@ const DEFAULTS = {
   pickup_points: [], // ключи открытых пунктов в порядке выбора
   slots: ['9:00–14:00', '14:00–18:00', '18:00–22:00'],
   days: 7,
-  payments: ['card', 'cash', 'online'],
+  payments: ['card', 'cash', 'qr', 'online'],
 };
 const num = (v) => { const n = parseInt(v, 10); return Number.isFinite(n) && n >= 0 ? n : null; };
 function config(stored) {
@@ -38,8 +33,12 @@ function config(stored) {
   cfg.pickup_points = (Array.isArray(cfg.pickup_points) ? cfg.pickup_points : []).map(s => String(s).trim()).filter(Boolean);
   pickup.configure(cfg);
   cfg.slots = (Array.isArray(cfg.slots) ? cfg.slots : []).map(s => String(s).trim()).filter(Boolean);
-  cfg.payments = (Array.isArray(cfg.payments) ? cfg.payments : []).filter(k => PAYMENTS[k]);
+  cfg.payments = (Array.isArray(cfg.payments) ? cfg.payments : []).filter(k => Object.hasOwn(PAYMENTS,k));
   if (!cfg.payments.length) cfg.payments = ['card'];
+  // В старой форме галочки QR ещё не было. После сохранения уважаем явный выбор администратора.
+  if (!c?.paymentOptionsVersion && cfg.payments.some(onReceipt) && !cfg.payments.includes('qr')) {
+    cfg.payments.splice(cfg.payments.findLastIndex(onReceipt)+1,0,'qr');
+  }
   cfg.days = Math.min(Math.max(num(cfg.days) || 0, 0), 14);
   if (!cfg.pickup_points.length) cfg.pickup = false;
   if (!cfg.pickup) cfg.courier = true; // хотя бы один способ получения должен быть
@@ -53,7 +52,8 @@ function configFromForm(b) {
     courier: !!b.courier, courier_price: num(b.courier_price), free_from: num(b.free_from),
     courier_note: String(b.courier_note || '').trim().slice(0, 300),
     slots: lines(b.slots).map(s => s.slice(0, 40)), days: num(b.days) ?? DEFAULTS.days,
-    payments: arr(b.payments).filter(k => PAYMENTS[k]),
+    paymentOptionsVersion: 2,
+    payments: arr(b.payments).filter(k => Object.hasOwn(PAYMENTS,k)),
   };
 }
 

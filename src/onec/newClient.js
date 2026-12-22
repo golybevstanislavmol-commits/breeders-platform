@@ -1,6 +1,7 @@
 const {configuration}=require('./metadata');
 const {read,condition}=require('./audit');
 const {check,guid}=require('./exchange');
+const {onReceipt}=require('../paymentMethods');
 
 const P='Catalog_Партнеры', C='Catalog_Контрагенты';
 const phoneOf=v=>{
@@ -13,7 +14,7 @@ const matches=(r,phone)=>r.КонтактнаяИнформация.some(c=>
 
 async function candidate(db,o,env=process.env){
  const d=o.details||{};
- if(require('./intake').retail(env)||env.ONEC_NEW_CLIENTS!=='1'||d.method!=='pickup'||!['cash','card'].includes(d.payment)||!d.point)return null;
+ if(require('./intake').retail(env)||env.ONEC_NEW_CLIENTS!=='1'||d.method!=='pickup'||!onReceipt(d.payment)||!d.point)return null;
  if(o.status!=='confirmed')return null;
  const warehouse=require('./intake').warehouseFor(d.orderWarehouse||d.point,env);
  if(!guid(warehouse))return null;

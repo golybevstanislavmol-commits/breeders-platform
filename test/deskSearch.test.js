@@ -59,6 +59,22 @@ test('Подбор товара в заказе и поиск покупател
     return products.map(p => byId.get(Number(p.href.split('/').pop())));
   }
 
+  await t.test('В заказе менеджера и администратора подбор открывается поверх формы и не отправляет её', async () => {
+    for (const [request,path] of [[manager,'/manager/orders/new'],[admin,'/admin/desk/new']]) {
+      const page = await request(path);
+      assert.equal(page.status, 200);
+      const markup = await page.text();
+      assert.match(markup, /<button type="button"[^>]*aria-controls="df-picker"[^>]*aria-haspopup="dialog"/);
+      const picker = markup.match(/<dialog id="df-picker"[^>]*>([\s\S]*?)<\/dialog>/)?.[1];
+      assert.ok(picker);
+      for (const id of ['product','filters-open','sort','available','products','picker-close','picker-done']) {
+        assert.ok(picker.includes('id="df-' + id + '"'), id);
+      }
+      assert.doesNotMatch(picker, /<(?:input|select)[^>]*\sname=|<button(?![^>]*type="button")|<form\b/);
+      assert.match(markup, /<\/dialog>\s*<div id="df-cart">[\s\S]*?<\/form>\s*<dialog id="df-filters"/);
+    }
+  });
+
   await t.test('Права на подбор проверяются отдельно от доступа к витрине', async () => {
     for (const [request,path] of [[buyer,desk],[buyer,adminDesk],[manager,adminDesk]]) {
       assert.equal((await request(path,'970001')).status,403);

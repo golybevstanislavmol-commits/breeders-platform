@@ -5,6 +5,8 @@
   const { base, client, delivery, free } = form.dataset;
   const field = name => form.elements.namedItem(name);
   const el = id => form.querySelector('#df-' + id);
+  const pickerDialog = el('picker');
+  const filterDialog = document.getElementById('df-filters');
   const submit = form.querySelector('.df-submit');
   const submitText = submit.textContent;
   const stores = JSON.parse(form.dataset.stores);
@@ -61,8 +63,21 @@
     }
   }
 
+  // На телефоне клавиатура может перекрыть нижнюю часть окна даже при 100dvh.
+  function sizePicker() {
+    const viewport = window.visualViewport;
+    if (!viewport || !pickerDialog.open) return;
+    const height = viewport.scale === 1 && viewport.height < innerHeight ? viewport.height + 'px' : '';
+    for (const dialog of [pickerDialog, filterDialog]) dialog.style.setProperty('--picker-height', height);
+  }
+  window.visualViewport?.addEventListener('resize', sizePicker);
+  function closePicker() {
+    filterDialog.close();
+    pickerDialog.close();
+  }
+
   function accessLost(status) {
-    document.getElementById('df-filters')?.close();
+    closePicker();
     lock?.end();
     const notice = node('section', 'df-box');
     const link = node('a', '', status === 401 ? 'Войти снова' : 'К доступным заказам');
@@ -128,6 +143,8 @@
         return;
       }
       const seconds = Math.ceil(remaining / 1000);
+      // Предупреждение о снятии блокировки находится в самой форме.
+      if (idle.hidden) closePicker();
       countdown.textContent = Math.floor(seconds / 60) + ':' + String(seconds % 60).padStart(2, '0');
       idle.hidden = false;
       notice.classList.add('is-idle');
@@ -168,7 +185,7 @@
     }
     function end(message, canResume = false) {
       if (closed && message) return;
-      document.getElementById('df-filters')?.close();
+      closePicker();
       closed = true;
       saving = false;
       renewAgain = false;
@@ -401,7 +418,7 @@
       }
     }
     const hint=results.querySelector('.df-series-hint');
-    if(!hint)return;
+    if(!hint || !pickerDialog.open)return;
     if(!store){
       hint.textContent='Чтобы увидеть доступные серии, выберите склад заказа.';
       return;
@@ -503,7 +520,22 @@
     const picker = !isClient && window.deskFilters({
       el, node, button, request, orderWarehouse, stores, change: () => update(true)
     });
-    if (picker) productFilters = picker;
+    if (picker) {
+      productFilters = picker;
+      el('picker-open').addEventListener('click', () => {
+        pickerDialog.showModal();
+        sizePicker();
+        if (!results.hasChildNodes()) update(true);
+        else refreshSeries();
+      });
+      el('picker-close').addEventListener('click', closePicker);
+      el('picker-done').addEventListener('click', closePicker);
+      pickerDialog.addEventListener('click', e => {
+        if (e.target !== pickerDialog) return;
+        const box = pickerDialog.getBoundingClientRect();
+        if (e.clientX < box.left || e.clientX > box.right || e.clientY < box.top || e.clientY > box.bottom) closePicker();
+      });
+    }
     function clear() {
       clearTimeout(timer);
       controller?.abort();
@@ -513,8 +545,11 @@
     function update(browse = false) {
       clear();
       const q = input.value.trim();
-      const filtered = picker && picker.sync();
-      if (!q && !filtered && !browse) return;
+      if (picker) {
+        picker.sync();
+        // Восстановление черновика и смена склада не открывают каталог.
+        if (!pickerDialog.open) return;
+      } else if (!q) return;
       if (q.length === 1) {
         results.textContent = 'Введите хотя бы два символа';
         return;
@@ -535,19 +570,17 @@
       }, isClient ? 250 : browse ? 0 : 150);
     }
     input.addEventListener('input', () => update());
-    (isClient ? input : el('picker')).addEventListener('keydown', e => {
+    (isClient ? input : pickerDialog).addEventListener('keydown', e => {
+      if (e.key === 'Escape' && !e.isComposing) {
+        if (isClient) return clear();
+        e.preventDefault();
+        return closePicker();
+      }
       if (picker && e.target !== input && !results.contains(e.target)) return;
       if (picker && e.target === input && e.key === 'Enter' && !e.isComposing) {
         e.preventDefault();
         update(true);
         return;
-      }
-      if (e.key === 'Escape') {
-        if (!isClient) {
-          e.preventDefault();
-          input.focus();
-        }
-        clear();
       }
       // Навигация использует кнопки, Enter выбирает только при фокусе на кнопке.
       if (isClient || e.isComposing || !['ArrowUp', 'ArrowDown'].includes(e.key)) return;
@@ -780,7 +813,6 @@
     const list = el('cart');
     let focus;
     list.replaceChildren();
-    if (!cart.size) list.append(node('small', '', 'Найдите товар, чтобы добавить его в заказ.'));
     for (const [id, line] of cart) {
       const { p } = line;
       const title = p ? [p.name, p.pack, p.sku].filter(Boolean).join(' · ') : line.name;
@@ -788,7 +820,7 @@
         cart.delete(id);
         showQuantity(id, 0);
         renderCart();
-        el('product').focus();
+        el('picker-open').focus();
       }, 'df-delete');
       remove.setAttribute('aria-label', 'Убрать из заказа ' + title);
       if (!p) {
@@ -952,6 +984,8 @@
     el('phone-warning').hidden = !phones.some(v => v?.trim() && !/^[78]?9\d{9}$/.test(v.replace(/\D/g,'')));
     el('count').textContent = 'Товары · ' + count + ' шт.';
     el('cost').textContent = money(goods);
+    el('picker-count').textContent = 'В заказе · ' + count + ' шт.';
+    el('picker-cost').textContent = blocked ? 'Проверьте состав' : money(goods);
     el('method').textContent = pickup ? 'Самовывоз' : 'Доставка';
     const routing=[orderWarehouse,division].filter(f=>f.value).map(f=>f.selectedOptions[0].textContent);
     refreshSeries();
@@ -1006,9 +1040,12 @@
   }
   form.addEventListener('submit', async e => {
     e.preventDefault();
-    if (submit.disabled) return;
+    if (submit.disabled || pickerDialog.open) return;
     if (!field('subject').value) return error('Выберите покупателя или добавьте нового.', el('client'));
-    if (!cart.size) return error('Добавьте хотя бы один товар.', el('product'));
+    if (!cart.size) {
+      el('picker-open').click();
+      return error('Добавьте хотя бы один товар.', el('product'));
+    }
     error('');
     const body = retryBody || payload();
     if (!body || (lock && !lock.startSave(body))) return;

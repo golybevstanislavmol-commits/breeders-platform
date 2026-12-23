@@ -27,7 +27,7 @@
 .ds-orders,.ds-box{background:white;border:1px solid var(--line);border-radius:20px;box-shadow:0 6px 20px #254d6905}
 .ds-orders{overflow:hidden}
 .ds-line{display:grid;grid-template-columns:1.15fr 1.45fr 1.25fr 1.35fr minmax(110px,.95fr);align-items:center;gap:16px;padding:18px 22px}
-.ds-line>:last-child,.ds-price{text-align:right}
+.ds-labels>:last-child,.ds-price{text-align:right}
 .ds-labels{background:var(--soft);font-size:13px;color:var(--deep);font-weight:700;padding-block:12px}
 .ds-row{color:var(--ink);border-top:1px solid var(--line);font-size:14px}
 .ds-row:hover,.ds-row:focus-visible{background:#f5fbff;text-decoration:none}
@@ -140,6 +140,16 @@
 .ds-alerts a[aria-current=page]{text-decoration:underline;text-underline-offset:5px}
 .desk .ds-attention{color:#934512;font-weight:650}
 .desk .ds-warn{color:#ad2c34;font-weight:650}
+.desk .ds-shipment{color:var(--deep);font-weight:650}
+.ds-amounts{display:flex;flex-wrap:wrap;gap:4px 18px;font-size:14px;background:#fff2ef;color:#83252b;border-radius:12px;padding:12px 14px}
+.ds-amounts b{white-space:nowrap;font-variant-numeric:tabular-nums}
+.ds-row [data-amount-version]{grid-column:1/-1}
+.ds-amounts span{display:flex;justify-content:space-between;align-items:baseline;gap:4px 8px;flex-wrap:wrap}
+.ds-summary .ds-amounts{display:grid;grid-template-columns:minmax(0,1fr)}
+.ds-summary .ds-amounts span:last-child{border-top:1px solid #e8c1be;margin-top:4px;padding-top:8px}
+@media(max-width:600px){
+ .ds-row .ds-amounts{display:grid;grid-template-columns:minmax(0,1fr);font-size:13px}
+}
 .desk .ds-lock{position:relative;padding-left:17px;font-weight:700;color:#815019;text-align:left}
 .ds-lock::before,.ds-lock::after{content:"";position:absolute;box-sizing:border-box;border:1.5px solid currentColor}
 .ds-lock::before{left:2px;top:.18em;width:8px;height:7px;border-radius:4px 4px 0 0;border-bottom:0}

@@ -185,6 +185,24 @@
     }
     const filter = document.querySelector('[data-series-count]');
     const option = document.querySelector('.ds-mobile-view option[value="series"]');
+    function updateAmounts(label, order) {
+      if (!order || order.amount_version === undefined) return;
+      const box = label.closest('.ds-summary, .ds-row, .ds-compact');
+      const note = box?.querySelector('[data-amount-version]');
+      const version = order.amount_version || '';
+      if (!note || note.dataset.amountVersion === version) return;
+      note.dataset.amountVersion = version;
+      note.hidden = false;
+      note.setAttribute('role','status');
+      note.className = version ? 'ds-amounts' : 'ds-tip';
+      note.textContent = version ? 'Сверьте суммы в 1С. ' : 'Данные заказа изменились. ';
+      if (box.matches('.ds-summary')) {
+        const link = document.createElement('a');
+        link.href = location.pathname + location.search;
+        link.textContent = 'Обновить заказ →';
+        note.append(link);
+      }
+    }
     function updateStep(label, order) {
       if (!order || !label.closest('a') || (order.series_at || '') === label.dataset.seriesAt) return;
       const change = Number(!!order.series_at) - Number(!!label.dataset.seriesAt);
@@ -208,6 +226,7 @@
       const byId = new Map(items.map(item => [String(item.id), item]));
       for (const label of labels) {
         const order = byId.get(label.dataset.editor);
+        updateAmounts(label, order);
         updateStep(label, order);
         const text = order?.lock_id ? 'Редактирует ' + order.lock_name : '';
         if (label.textContent !== text) label.textContent = text;

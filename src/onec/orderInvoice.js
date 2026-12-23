@@ -6,18 +6,22 @@ const links=['Организация_Key','Партнер_Key','Контраге
 
 function gateway(request){
  const path=id=>entity+"(guid'"+id+"')";
+ async function lookup(id,active){
+  if(!guid(id))throw Error('invoice order');
+  const filter=encodeURIComponent("ДокументОснование eq cast(guid'"+id+"', 'Document_ЗаказКлиента')"+
+   (active?' and DeletionMark eq false and Аннулирован eq false':''));
+  const r=await request(entity+'?$format=json&$top='+(active?2:32)+'&$filter='+filter);
+  return r['odata.nextLink']||r['@odata.nextLink']||r.value?.length>=32?null:r.value;
+ }
  return {
   async byId(id){
    if(!guid(id))throw Error('invoice id');
-   const r=await request(entity+'?$format=json&$top=2&$select=Ref_Key&$filter='+encodeURIComponent("Ref_Key eq guid'"+id+"'"));
-   if(!Array.isArray(r.value)||r['odata.nextLink']||r['@odata.nextLink'])throw Error('invoice lookup');
+   const r=await request(entity+'?$format=json&$top=2&$select=Ref_Key,DeletionMark,Аннулирован&$filter='+encodeURIComponent("Ref_Key eq guid'"+id+"'"));
+   if(!Array.isArray(r.value)||r.value.length>1||r['odata.nextLink']||r['@odata.nextLink'])throw Error('invoice lookup');
    return r.value.length?r.value[0]:null;
   },
-  async find(id){
-   const filter=encodeURIComponent("ДокументОснование eq cast(guid'"+id+"', 'Document_ЗаказКлиента')");
-   const r=await request(entity+'?$format=json&$top=2&$filter='+filter);
-   return r['odata.nextLink']||r['@odata.nextLink']?null:r.value;
-  },
+  find:id=>lookup(id,false),
+  findActive:id=>lookup(id,true),
   create:body=>request(entity+'?$format=json','POST',body),
   patch:(id,body)=>request(path(id)+'?$format=json','PATCH',body),
   post:id=>request(path(id)+'/Post()','POST')
@@ -58,15 +62,23 @@ function agrees(x,expected){
   b.ДатаПлатежа?.slice(0,10)===a.ДатаПлатежа.slice(0,10)&&b.ПроцентПлатежа===100&&!b.ЭтоЗалогЗаТару;
 }
 
+function fitsOrder(x,order){
+ return guid(order.Ref_Key)&&links.every(k=>guid(order[k]))&&guid(x.Ref_Key)&&x.DataVersion&&x.Number&&
+  !x.DeletionMark&&!x.ЧастичнаяОплата&&x.ДокументОснование_Type===type&&x.ДокументОснование===order.Ref_Key&&
+  links.every(k=>x[k]===order[k])&&(!guid(order.Менеджер_Key)||x.Менеджер_Key===order.Менеджер_Key);
+}
+
 async function find(io,order,previous,check){
  check(guid(order.Ref_Key)&&links.every(k=>guid(order[k])),'Не хватает реквизитов заказа 1С для счёта');
- const rows=await io.find(order.Ref_Key);
+ const found=await io.find(order.Ref_Key);
+ // Старый удалённый счёт не мешает сверке уже известного, но и не даёт
+ // права создавать новый при отсутствии прежней привязки.
+ const rows=previous&&Array.isArray(found)?found.filter(x=>x.Ref_Key===previous.ref||
+  !(x.DeletionMark===true||x.Аннулирован===true)):found;
  check(Array.isArray(rows)&&rows.length<=1,'Не удалось однозначно определить счёт 1С по заказу');
  const x=rows[0];
  check(!previous||x?.Ref_Key===previous.ref,'Привязанный счёт 1С отсутствует или заменён');
- if(x)check(guid(x.Ref_Key)&&x.DataVersion&&x.Number&&!x.DeletionMark&&!x.ЧастичнаяОплата&&
-  x.ДокументОснование_Type===type&&x.ДокументОснование===order.Ref_Key&&links.every(k=>x[k]===order[k])&&
-  (!guid(order.Менеджер_Key)||x.Менеджер_Key===order.Менеджер_Key),
+ if(x)check(fitsOrder(x,order),
   'Счёт 1С изменён или относится к другому заказу');
  return x;
 }
@@ -119,4 +131,4 @@ async function sync(job,order,io,save,check,unchanged){
  check(x?.Posted&&agrees(x,target),'Проведение счёта 1С не подтверждено');
  return {ref:x.Ref_Key,version:x.DataVersion,number:x.Number,posted:true,annulled:cancel};
 }
-module.exports={gateway,verify,sync,find};
+module.exports={gateway,verify,sync,find,fitsOrder};

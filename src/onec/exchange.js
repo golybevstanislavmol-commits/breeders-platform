@@ -386,6 +386,6 @@ async function exchange(job,save,io=api,onPoll,readOrder){
   pendingSupply:supply.pending(doc,balances,names),ref:key,version:x.DataVersion,number:x.Number,remote:x.Статус,posted:x.Posted,closed,warehouse:warehouseState};
 }
 // Только чтение для предпросмотра в рабочем месте.
-const inspection={lookup,stock:api.stock,warehouse:api.warehouse,read,
- invoice:{find:api.invoice.find,byId:api.invoice.byId}};
+const inspection={lookup,stock:api.stock,warehouse:api.warehouse,shipment:warehouse.shipment,read,
+ invoice:{find:api.invoice.find,findActive:api.invoice.findActive,byId:api.invoice.byId}};
 module.exports={draft,exchange,fingerprint,guid,Stop,check,checkWarehouse,same,inspection};

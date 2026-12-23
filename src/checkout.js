@@ -173,19 +173,23 @@ function parseCheckout(body, cfg, user, saved, {staffOrder=false, staffDates=fal
 }
 
 const methodLine = (d) => (d.method === 'pickup' ? `Самовывоз · ${pickup.describe(d)}` : `Курьером · ${d.address || ''}`);
-// Для уведомления менеджерам и админки.
-function detailsText(o) {
+// Для уведомлений и админки оставляем полную сводку, для комментария 1С — краткую.
+function detailsText(o, { forOnec = false } = {}) {
   const d = o.details || {};
   if (!d.method) return o.address;
-  return [methodLine(d),
-    d.delivery?.route ? [d.delivery.warehouse, d.delivery.route].join(' · ') : '',
-    d.addr_note ? `Комментарий к адресу: ${d.addr_note}` : '',
-    d.method === 'courier' ? `Когда: ${deliveryDay(d)}${d.slot ? ', ' + d.slot : ''}` : '',
-    `Получатель: ${d.name}, ${d.phone}${d.for_other ? ' (заказ не себе)' : ''}`,
-    d.for_other && d.buyer ? `Заказчик: ${d.buyer.name}, ${d.buyer.phone}` : '',
-    `Оплата: ${(PAYMENTS[d.payment] || [d.payment])[0]}`,
-    `Связаться: ${CONTACTS[d.contact] || 'Позвонить'}`,
-    d.method === 'courier' ? `Доставка: ${deliveryCost(d)}` : ''].filter(Boolean).join('\n');
+  const address = methodLine(d);
+  const route = d.delivery?.route && [d.delivery.warehouse, d.delivery.route].join(' · ');
+  const note = d.addr_note && `Комментарий к адресу: ${d.addr_note}`;
+  const when = d.method === 'courier' && `Когда: ${deliveryDay(d)}${d.slot ? ', ' + d.slot : ''}`;
+  const recipient = `Получатель: ${d.name}, ${d.phone}${d.for_other ? ' (заказ не себе)' : ''}`;
+  const buyer = d.for_other && d.buyer && `Заказчик: ${d.buyer.name}, ${d.buyer.phone}`;
+  const payment = `Оплата: ${(PAYMENTS[d.payment] || [d.payment])[0]}`;
+  const lines = forOnec
+    ? [recipient, address, when, route, note, buyer, payment]
+    : [address, route, note, when, recipient, buyer, payment,
+       `Связаться: ${CONTACTS[d.contact] || 'Позвонить'}`,
+       d.method === 'courier' && `Доставка: ${deliveryCost(d)}`];
+  return lines.filter(Boolean).join('\n');
 }
 
 const chk = (attrs, label) => html`<label class="cbx"><input type="checkbox" ${raw(attrs)}><span class="cbx-box" aria-hidden="true"></span>${label}</label>`;

@@ -708,6 +708,9 @@ test('Розница · сразу проводим новый заказ сот
  assert.equal(io.posts,1);assert.equal(io.creates,1);
  assert.equal((await db.query('SELECT FROM ut_clients')).rowCount,0);
  for(const value of [odd.name,odd.phone,odd.buyer.name,odd.buyer.phone,'Самовывоз','Картой','Тест'])assert.ok(io.x.Комментарий.includes(value),value);
+ assert.match(io.x.Комментарий,/^Получатель: [^\n]+\nСамовывоз · /);
+ assert.doesNotMatch(io.x.Комментарий,/^(Связаться|Доставка|Когда):/m);
+ assert.ok(io.x.Комментарий.endsWith('\nЗаказ сайта № '+io.x.НомерПоДаннымКлиента));
  const flow=require('../src/orderFlow');
  const edit=require('../src/deskEdit'),warehouse=require('../src/onec/warehouse');
  const {checkoutRevision,checkoutConfig}=require('../src/services/checkoutConfig');
@@ -795,6 +798,8 @@ test('Розница · сразу проводим новый заказ сот
  assert.equal((await card()).details.division.name,'Другой отдел');
  assert.match(io.x.Комментарий,/Уточнение 2/);
  assert.match(io.x.Комментарий,/Оплата: QR при получении/);
+ assert.doesNotMatch(io.x.Комментарий,/^(Связаться|Доставка):/m);
+ assert.ok(io.x.Комментарий.endsWith('Комментарий: Уточнение 2\nЗаказ сайта № '+io.x.НомерПоДаннымКлиента));
  assert.ok(!Object.hasOwn(io.x,'ФормаОплаты'));
  assert.equal(io.creates,1);assert.equal(io.posts,3);assert.equal(io.patches,2);
  const fresh=await card();
@@ -832,15 +837,25 @@ test('Розница · сразу проводим новый заказ сот
  const baseRead=io.read;
  io.read=async(k,f)=>k==='Catalog_ТочкиДоставки'?[pointRow]:k==='Document_ЗаказКлиента'&&f.includes('ТочкаДоставки_Key')?[historical]:baseRead(k,f);
  assert.match(await intake.review(db,{...site,details:{...courier,delivery_price:10}}),/стоимость/);
- await db.query('UPDATE orders SET details=$2,points_used=24 WHERE id=$1',[site.id,courier]);
+ const withNote={...courier,addr_note:'Позвонить за час'};
+ await db.query('UPDATE orders SET details=$2,points_used=24 WHERE id=$1',[site.id,withNote]);
  const plan=await draft(db,site.id,intake.retailMap(courier),env,io.read);
  assert.equal(plan.doc.ДатаОтгрузки,'2035-01-14T00:00:00');
- assert.ok(plan.doc.Комментарий.includes(courier.address));
+ assert.deepEqual(plan.doc.Комментарий.split('\n'),[
+  'Получатель: Тестовый Получатель, +79000000099 (заказ не себе)',
+  'Курьером · ул. Пример, д. 1','Когда: Вс, 14 янв','Москва · Тест',
+  'Комментарий к адресу: Позвонить за час','Заказчик: Заказчик Тестовый, +79000000077',
+  'Оплата: Картой при получении','Списано баллов: 24','Комментарий: Тест',
+  'Заказ сайта № '+plan.doc.НомерПоДаннымКлиента
+ ]);
+ const notification=require('../src/checkout').detailsText({details:withNote});
+ assert.match(notification,/^Курьером · ул. Пример, д. 1\nМосква · Тест\nКомментарий к адресу: Позвонить за час\nКогда:/);
+ assert.match(notification,/Связаться: Позвонить\nДоставка: Бесплатно$/);
  assert.equal(plan.doc.ТребуетсяДоставка,true);
  assert.equal(plan.doc.ТочкаДоставки_Key,point);
  assert.equal(plan.doc.АдресДоставки,courier.address);
  assert.equal(plan.doc.ДополнительнаяИнформацияПоДоставке,
-  'Курьером · ул. Пример, д. 1\nКогда: ВС, 14 янв\nТестовый Получатель, +79000000099\nОплата: Картой при получении\nК получению: 1\u00a0000 ₽');
+  'Курьером · ул. Пример, д. 1\nКогда: ВС, 14 янв\nТестовый Получатель, +79000000099\nОплата: Картой при получении\nК получению: 1\u00a0000 ₽\nДля курьера: Позвонить за час');
  assert.equal(plan.doc.СуммаДокумента,1000);
  assert.equal(plan.doc.ЭтапыГрафикаОплаты[0].СуммаПлатежа,1000);
  pointRow.Owner=id();

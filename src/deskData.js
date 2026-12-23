@@ -225,11 +225,14 @@ async function list(db,user,query) {
   const filters = Object.fromEntries(Object.entries(choices).map(([k,[label]])=>[k,label]));
   const view = typeof query.view==='string' && Object.hasOwn(choices,query.view) ? query.view : 'open';
   const args = [scope(user),q,q.length>=4?phonePart(q):null,source,subject,owner];
+  const number = "trim(leading '№ ' from $2)";
   const where = `${orderSource(user)}
     ${isStaff(user) && !team ? 'AND ('+mine+' OR ('+needsSeries+' AND '+sentBy+'))' : ''}
     AND ($6='' OR ($6='free' AND l.manager IS NULL) OR l.manager::text=$6)
-    AND ($2='' OR o.id::text=trim(leading '№ ' from $2) OR lower(ut.job->>'number')=lower(trim(leading '№ ' from $2)) OR (left($2,1)<>'№' AND
-      (strpos(lower(u.name),lower($2))>0 OR strpos(lower(u.kennel),lower($2))>0 OR strpos(u.phone,$3)>0)))
+    AND ($2='' OR o.id::text=${number} OR lower(ut.job->>'number')=lower(${number})
+      OR (${number} ~ '^[0-9]+$' AND right(ut.job->>'number',length(${number}))=${number})
+      OR (left($2,1)<>'№' AND
+        (strpos(lower(u.name),lower($2))>0 OR strpos(lower(u.kennel),lower($2))>0 OR strpos(u.phone,$3)>0)))
     AND ($4='' OR (o.created_by IS NOT NULL)=($4='manager')) AND ($5='' OR ${subjectSQL}=$5)`;
   const columns = Object.entries(choices).map(([k,[,condition]])=>`count(*) FILTER(WHERE ${condition})::int AS "${k}"`);
   const {rows:[counts]} = await db.query(`${latest} SELECT ${columns.join(',')} ${where}`,args);

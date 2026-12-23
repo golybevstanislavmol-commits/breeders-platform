@@ -131,7 +131,8 @@ function queue(base,data,buyer,archive,archivePage,user) {
         <option value="free" ${data.owner==='free'&&'selected'}>Без ответственного</option>
         ${data.managers.map(m=>html`<option value="${m.id}" ${data.owner===String(m.id)&&'selected'}>${m.name}</option>`)}
       </select>`}
-    <input type="search" name="q" value="${q}" maxlength="100" placeholder="Номер, имя, телефон" aria-label="Поиск заказа">
+    <input type="search" name="q" value="${q}" maxlength="100" placeholder="№ сайта или 1С, имя, телефон" aria-label="Поиск заказа"
+      title="Для поиска по номеру 1С достаточно последних цифр">
     <select name="source" aria-label="Источник заказа">
       ${Object.entries({'':'Все источники',site:'С сайта',manager:'Менеджер'}).map(([v,label])=>html`<option value="${v}" ${v===source?'selected':''}>${label}</option>`)}
     </select>

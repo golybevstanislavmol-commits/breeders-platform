@@ -282,7 +282,7 @@ test('Рабочее место менеджера на изолированно
     const id=Number(url.split('/').pop());
     const bankId=randomUUID(),number='LL-'+randomUUID();
     const card=async()=> (await a(desk+'/'+id)).text;
-    const job={number:'00УТ-019398',invoice:{number:'000001',posted:true},posted:true,
+    const job={number:'00УТ-019398',invoice:{number:'00УТ-023999',posted:true},posted:true,
       map:{retail:true},remote:'КОбеспечению',warehouse:'clear',ref:randomUUID(),version:'abc',action:'poll'};
     await db.query(`UPDATE orders SET onec_auto=true,details=details||'{"method":"pickup","phone":"+73332289051"}'::jsonb WHERE id=$1`,[id]);
     await db.query("INSERT INTO ut_orders(order_id,state,job) VALUES ($1,'synced',$2)",[id,job]);
@@ -291,8 +291,14 @@ test('Рабочее место менеджера на изолированно
       assert.equal(list.status,200);
       assert.ok(list.text.includes('id="order-'+id+'"'));
       assert.match(list.text,/1С № 00УТ-019398/);
-      assert.doesNotMatch(list.text,/1С № 000001/);
+      assert.doesNotMatch(list.text,/1С № 00УТ-023999/);
+      for (const q of ['019398','19398','398','№ 9398',String(id)]) {
+        assert.deepEqual(await queue(a,{q,team}),[id],`Запрос «${q}», отдел ${team || '0'}`);
+      }
     }
+    assert.deepEqual(await queue(a,{q:'1939'}),[],'Середина номера не подходит');
+    assert.deepEqual(await queue(a,{q:'23999'}),[],'Номер счёта не участвует в поиске');
+    assert.deepEqual(await queue(a,{q:'9398',source:'site'}),[],'Поиск учитывает источник заказа');
     const before=await card();
     assert.match(before,/ds-order-numbers[^]*?1С № 00УТ-019398/);
     assert.doesNotMatch(before,/Нестандартный формат телефона|Сначала согласуйте изменение оплаты|>Оплачен</);

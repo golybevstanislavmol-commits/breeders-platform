@@ -34,6 +34,16 @@
 .ds-row>div:first-child b{color:#176595}
 .ds-row b{font-size:15px}
 .desk small{font-size:13px;display:block;color:var(--muted);margin-top:4px}
+.ds-queue-ref{container-type:inline-size}
+/* Разделитель в промежутке между элементами скрывается при переносе. */
+.ds-queue-ref>div,.ds-queue-ref>small{display:flex;align-items:baseline;flex-wrap:wrap;column-gap:11px;overflow:hidden}
+.ds-queue-ref span:last-child{position:relative}
+.ds-queue-ref span:last-child::before{content:"·";position:absolute;left:-7px}
+.ds-queue-number{font-size:13px;font-weight:650;color:var(--deep)}
+@container (max-width:195px){
+ .ds-queue-number,.ds-queue-ref small{font-size:12px;letter-spacing:-.2px}
+ .ds-queue-ref b{font-size:14px}
+}
 .ds-state{display:inline-flex;align-items:center;gap:6px;border-radius:30px;font-size:12px;background:#f1f3f5;padding:6px 10px;font-weight:700}
 .ds-state:before{content:"";width:6px;height:6px;border-radius:100%;background:currentColor}
 .ds-new{color:#934512;background:#fff0d9}

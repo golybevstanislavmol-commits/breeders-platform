@@ -82,7 +82,7 @@ function nextStep(o, admin, team) {
 
 function frame(base,title,content,{newOrder=false,data,back,backLabel,team,editing=false}={}) {
   const admin = base==='/admin/desk';
-  return html`<link rel="stylesheet" href="/desk.css?v=11">
+  return html`<link rel="stylesheet" href="/desk.css?v=12">
   <script defer src="/desk.js?v=5"></script>
   <div class="desk" data-locks="${base}/locks">
     <nav class="ds-nav ds-toolbar" aria-label="Рабочее место">
@@ -143,7 +143,12 @@ function queue(base,data,buyer,archive,archivePage,user) {
     ${rows.map((o,index)=>{
       const d=o.details||{}, pickup=d.method==='pickup';
       return html`<a class="ds-line ds-row" id="order-${o.id}" href="${base}/${o.id}${search(data,index)}">
-        <div><b>№ ${o.id}</b> · ${channel(o)}<small>${stamp(o.created_at)}</small></div>
+        ${o.remote_number
+          ? html`<div class="ds-queue-ref">
+              <div><b>№ ${o.id}</b> <span class="ds-queue-number">1С № ${o.remote_number}</span></div>
+              <small><span>${channel(o)}</span> <span>${stamp(o.created_at)}</span></small>
+            </div>`
+          : html`<div><b>№ ${o.id}</b> · ${channel(o)}<small>${stamp(o.created_at)}</small></div>`}
         <div class="ds-person"><b>${o.name}</b>
           ${o.stopped && html`<small class="ds-warn">Не связываться</small>`}
           <small>${base==='/admin/desk' ? !o.stopped && masked(o.phone) : o.phone}${base==='/admin/desk'||team||o.owner_id!==data.viewerId?' · '+owner(o):''}</small></div>

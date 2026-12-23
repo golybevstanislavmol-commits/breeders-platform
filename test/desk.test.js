@@ -286,6 +286,13 @@ test('Рабочее место менеджера на изолированно
       map:{retail:true},remote:'КОбеспечению',warehouse:'clear',ref:randomUUID(),version:'abc',action:'poll'};
     await db.query(`UPDATE orders SET onec_auto=true,details=details||'{"method":"pickup","phone":"+73332289051"}'::jsonb WHERE id=$1`,[id]);
     await db.query("INSERT INTO ut_orders(order_id,state,job) VALUES ($1,'synced',$2)",[id,job]);
+    for (const team of ['', '1']) {
+      const list=await a(desk+'?'+new URLSearchParams({q:job.number,team}));
+      assert.equal(list.status,200);
+      assert.ok(list.text.includes('id="order-'+id+'"'));
+      assert.match(list.text,/1С № 00УТ-019398/);
+      assert.doesNotMatch(list.text,/1С № 000001/);
+    }
     const before=await card();
     assert.match(before,/ds-order-numbers[^]*?1С № 00УТ-019398/);
     assert.doesNotMatch(before,/Нестандартный формат телефона|Сначала согласуйте изменение оплаты|>Оплачен</);

@@ -501,12 +501,11 @@ async function loyaltyTerms(db,id,profile) {
   return {balance:id ? await balance(db,id) : 0, maxPct:tier.max_redeem_pct,
     earnPct:earningRate(tier,first),tier:tier.name,first};
 }
-async function resolveBuyer(db,actor,b,normPhone) {
+async function resolveBuyer(db,actor,b,normPhone,managerId) {
   const contact=await selectedBuyer(db,actor,b);
-  if (b.first_phone) {
-    await db.query(`INSERT INTO analytics_actions(subject,manager,result,note,actor,owner_change)
-      VALUES($1,$2,'owner','Назначен при оформлении первого заказа',$2,true)`,[b.subject,actor.id]);
-  }
+  const assign=(subject,note)=>db.query(`INSERT INTO analytics_actions(subject,manager,result,note,actor,owner_change)
+    VALUES($1,$2,'owner',$3,$4,true)`,[subject,managerId,note,actor.id]);
+  if (b.first_phone) await assign(b.subject,'Назначен при оформлении первого заказа');
   if (contact?.subject.startsWith('u')) return {...contact,id:+contact.subject.slice(1)};
   const fresh = !contact;
   if (fresh) check(b.consent==='yes','Подтвердите согласие клиента');
@@ -528,8 +527,7 @@ async function resolveBuyer(db,actor,b,normPhone) {
   const {rows:[guest]} = await db.query(`INSERT INTO users
     (phone,name,kennel,password_hash,referral_code,source,desk_guest,desk_contact_id)
     VALUES($1,$2,$3,'!',$4,'manager',true,$5) RETURNING id`,[digits,name,contact?.kennel||null,randomUUID(),cid]);
-  if (fresh) await db.query(`INSERT INTO analytics_actions(subject,manager,result,note,actor,owner_change)
-    VALUES($1,$2,'owner','Создан при оформлении заказа',$2,true)`,['u'+guest.id,actor.id]);
+  if (fresh) await assign('u'+guest.id,'Создан при оформлении заказа');
   return {id:guest.id,name,phone};
 }
 // Сначала сверяем исходную цену. Только затем применяем явную правку сотрудника.
@@ -592,7 +590,7 @@ async function create(db,req,normPhone) {
   const cfg = await checkoutConfig(db);
   check(b.revision === checkoutRevision(cfg, 'desk'), 'Условия оформления изменились. Обновите форму и проверьте адрес, дату и оплату.', 409);
   const previous = b.repeat_id ? await origin(db,actor,b.repeat_id,b.subject) : null;
-  const buyer = await resolveBuyer(db,actor,b,normPhone);
+  const buyer = await resolveBuyer(db,actor,b,normPhone,selected?.id ?? actor.id);
   check(b.points==null || /^\d{1,10}$/.test(b.points),'Укажите целое количество баллов от нуля.');
   const points=Number(b.points||0);
   // Сайт и менеджеры расходуют один баланс. Проверяем его под той же блокировкой, что и на витрине.

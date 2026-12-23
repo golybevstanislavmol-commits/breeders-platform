@@ -441,6 +441,29 @@ test('Заказы главного менеджера и границы отд�
     assert.deepEqual(await rep.queue(query),[id]);
   });
 
+  await t.test('Нового клиента закрепляем за выбранным менеджером 1С, а автором остаётся главный',async()=>{
+    const chosen=await createUser('Выбранный менеджер',92,'manager');
+    await db.query('INSERT INTO ut_managers(uid,manager_ref,label,revision) VALUES ($1,$2,$3,1)',
+      [chosen.id,randomUUID(),'Выбранный менеджер']);
+    const account=await createUser('Клиент без заказов',93);
+    for (const [subject,details] of [
+      ['new',{name:'Новый клиент',phone:'+79000000094',consent:'yes'}],
+      [account.subject,{first_phone:account.phone}]
+    ]) {
+      const form={...details,key:randomUUID(),order_manager:chosen.id+':1'};
+      const created=await head.create(subject,form);
+      assert.equal(created.status,200,created.html.slice(0,200));
+      assert.equal(JSON.parse((await head.create(subject,form)).html).url,JSON.parse(created.html).url);
+      const {user_id,created_by,onec_manager_id}=await one(
+        'SELECT user_id,created_by,onec_manager_id FROM orders WHERE checkout_key=$1',[form.key]);
+      assert.equal(created_by,lead.id);
+      assert.equal(onec_manager_id,chosen.id);
+      if (subject!=='new') assert.equal(user_id,account.id);
+      assert.deepEqual((await db.query('SELECT manager,actor,owner_change FROM analytics_actions WHERE subject=$1',
+        ['u'+user_id])).rows,[{manager:chosen.id,actor:lead.id,owner_change:true}]);
+    }
+  });
+
   await t.test('Сверка с 1С закрыта для обычного менеджера и требует токен и версию',async()=>{
     const url = desk+'/'+otherId+'/reconcile';
     assert.equal((await rep.request(url)).status,403);

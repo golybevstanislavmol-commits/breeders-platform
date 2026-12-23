@@ -72,7 +72,7 @@ function orderFields(previous,linked,routing={divisions:[],defaults:{}},managers
         ${!managers.some(m=>m.id===actorId)&&html`<option value="" disabled selected>Выберите менеджера</option>`}
         ${managers.map(m=>html`<option value="${m.id}:${m.revision}" ${m.id===actorId&&'selected'}>${m.name}</option>`)}
       </select>
-      <small>Будет указан в заказе и счёте 1С. Ответственный за клиента сохранится.</small>
+      <small>Укажем в заказе и счёте 1С. При первом заказе закрепим за ним клиента, если ответственного ещё нет.</small>
     </label>`}
     <div class="df-pair">
       <label>Склад заказа
@@ -373,7 +373,7 @@ function form({ base, token, key, cfg, client, routing, managers, actorId, repea
   ${!edit && html`<script src="/loyaltyPoints.js?v=1" defer></script>
     <script src="/deskRedemption.js?v=2" defer></script>
     <script src="/deskPoints.js?v=2" defer></script>`}
-  <script src="/deskForm.js?v=31" defer></script>`;
+  <script src="/deskForm.js?v=32" defer></script>`;
 }
 
 module.exports = { form, clientForForm };

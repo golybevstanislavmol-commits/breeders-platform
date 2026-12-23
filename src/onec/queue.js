@@ -1,5 +1,6 @@
 const {exchange,Stop,check,checkWarehouse,fingerprint,draft}=require('./exchange');
 const warehouse=require('./warehouse');
+const {observe}=require('./orderWatch');
 const {lineKey,ref,variant}=require('./identity');
 const intake=require('./intake');
 const clients=require('./newClient');
@@ -190,7 +191,7 @@ async function finish(db,id,job,result){
   delete saved.seriesWarning;
   if(o.series_alert)await db.query('UPDATE orders SET series_alert=NULL WHERE id=$1',[id]);
  }
- await db.query("UPDATE ut_orders SET state=$2,job=$3,updated_at=now(),due=now()+interval '10 minutes',error=NULL WHERE order_id=$1",
+ await db.query("UPDATE ut_orders SET state=$2,job=$3,observed_version=NULL,updated_at=now(),due=now()+interval '10 minutes',error=NULL WHERE order_id=$1",
  [id,result.closed||o.status==='delivered'?'done':'synced',saved]);
 }
 
@@ -285,7 +286,7 @@ async function tick(pool,inTx,io){
     check(prepared.hash===job.hash&&!prepared.duplicate,'Изменены данные или номер уже существует');
     await save({...prepared,map:job.map,names:o.items.map(i=>i.name),action:'create'});
    }
-   const result=await exchange(job,save,io);
+   const result=await exchange(job,save,io,x=>observe(row,x,inTx));
    await inTx(db=>finish(db,id,job,result));
   }catch(e){
    if(e instanceof Stop&&e.manualSeries&&await inTx(db=>refuseSeries(db,id,e)))return;

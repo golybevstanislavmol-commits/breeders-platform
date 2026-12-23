@@ -119,6 +119,7 @@ function register({app,pool,admin,wrap,flash,inTx,render}){
 }
 function start(pool,inTx){
  if(!enabled())return;
+ require('./orderWatch').start(pool,inTx);
  if(intake.enabled()&&intake.retail()){
   const account=require('./retailAccount');
   account.refresh();

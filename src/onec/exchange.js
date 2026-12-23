@@ -181,10 +181,12 @@ function sameHeader(x,d){
  return ['Комментарий','АдресДоставки'].every(k=>!Object.hasOwn(d,k)||normalize(x[k])===normalize(d[k]));
 }
 const cancelled=x=>x.Статус==='Закрыт'&&x.СуммаДокумента===0&&x.Товары.length>0&&x.Товары.every(t=>t.Отменено);
-async function exchange(job,save,io=api){
+async function exchange(job,save,io=api,onPoll){
  const {action}=job,external=job.doc.НомерПоДаннымКлиента;
  let doc=job.doc,names=job.names;
  let x=await io.lookup(external);
+ // Запоминаем наблюдение даже при последующем отказе сверки состава или счёта.
+ if(action==='poll')await onPoll?.(x);
  const retail=job.map?.retail===true;
  // Только новые задания розничной очереди. Старые документы остаются на резерве.
  const dispatch=retail&&job.dispatch===true;

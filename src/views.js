@@ -130,7 +130,7 @@ function layout({ title, user, flash, body, wide, path = '', bare, tg }) {
 ${PWA_HEAD}
 ${FONTS}
 ${tg ? raw('<script src="https://telegram.org/js/telegram-web-app.js"></script>') : ''}
-<link rel="stylesheet" href="/style.css?v=81">
+<link rel="stylesheet" href="/style.css?v=82">
 </head><body class="${user ? 'in-app' : 'public'}">
 ${header}
 ${bare ? html`${flash ? html`<div class="wrap"><div class="flash ${flash.type}">${flash.text}</div></div>` : ''}${body}` : html`
@@ -408,17 +408,32 @@ function tgSettings(user) {
     <button class="btn small">Сохранить</button>
   </form>`;
 }
-function tgCard(user, { compact } = {}) {
+function tgCard(user, { compact, home } = {}) {
   if (!process.env.TELEGRAM_BOT_TOKEN || !user) return '';
+  const icon = html`<span class="tg-ico">${raw(TG_SVG)}</span>`;
+  const unlink = html`<form method="post" action="/app/telegram/unlink"><button class="btn small ghost">Отключить${home ? ' Telegram' : ''}</button></form>`;
+  if (home) {
+    const linked = !!user.tg_chat_id;
+    const info = linked ? 'Telegram подключён' : user.is_admin ? 'Заказы, заявки и сводка календаря' : 'Заявки с сайта и сводка календаря';
+    const row = html`${icon}
+      <span class="tg-home-copy"><b>Уведомления в Telegram</b><span class="small ${linked ? 'plus' : 'muted'}">${info}</span></span>
+      <span class="tg-home-action">${linked ? 'Настроить' : 'Подключить'}<span aria-hidden="true">${linked ? '⌄' : '→'}</span></span>`;
+    if (!linked) return html`<a class="panel tg-home tg-home-row" href="/app/telegram/link" target="_blank" rel="noopener">${row}</a>`;
+    return html`<details class="panel tg-home">
+      <summary class="tg-home-row">${row}</summary>
+      ${tgSettings(user)}
+      <div class="tg-home-foot"><span class="muted small">О новых заявках бот сообщит сразу, даже если сводка отключена.</span>${unlink}</div>
+    </details>`;
+  }
   const what = user.is_admin ? 'Новые заказы, помёты и отзывы клуба, заявки с сайта питомника и сводка календаря.'
     : 'Новые заявки с сайта питомника — сразу, и сводка календаря: каждый день или раз в неделю, в удобное время.';
   if (user.tg_chat_id) {
-    return compact ? '' : html`<div class="panel tg-panel on"><span class="tg-ico">${raw(TG_SVG)}</span>
+    return compact ? '' : html`<div class="panel tg-panel on">${icon}
       <div><b>Telegram подключён</b><span class="muted small">Сводка календаря: ${tgDescribe(user)}. О новых заявках — сразу. Настроить можно и в боте командой /settings.</span></div>
-      <form method="post" action="/app/telegram/unlink"><button class="btn small ghost">Отключить</button></form>
+      ${unlink}
       ${tgSettings(user)}</div>`;
   }
-  return html`<div class="panel tg-panel"><span class="tg-ico">${raw(TG_SVG)}</span>
+  return html`<div class="panel tg-panel">${icon}
     <div><b>Уведомления в Telegram</b><span class="muted small">${what}</span></div>
     <a class="btn small" href="/app/telegram/link" target="_blank" rel="noopener">Подключить Telegram</a></div>`;
 }
@@ -513,6 +528,7 @@ function dashboard({ user, balance, orders, litters, reviews, invited, recent, l
     <div><h1 class="h1">Здравствуйте, ${user.name.split(' ')[0]}</h1><p class="sub">${sub ? html`${sub} · ` : ''}<a href="/app/profile">Редактировать профиль</a> ${require("./phones").enabled()?html` · <a href="/app/phones">Подтвердить телефоны и посмотреть старые заказы</a>`:""}</p></div>
     <a href="/app/shop" class="btn-cta">В магазин <span aria-hidden="true">→</span></a>
   </div>
+  ${tgCard(user, { home: true })}
   <div class="stat-row">
     <a class="bal-card" href="/app/points"><span>Баллов на балансе</span><b>${pts(balance)}</b><span>1 балл = 1 ₽ · баллы не сгорают</span></a>
     <a class="stat-card" href="/app/orders"><b>${orders}</b><span>${plural(orders, 'заказ', 'заказа', 'заказов')}</span></a>
@@ -521,7 +537,6 @@ function dashboard({ user, balance, orders, litters, reviews, invited, recent, l
     <a class="stat-card" href="/app/invite"><b>${invited}</b><span>${plural(invited, 'приглашённый', 'приглашённых', 'приглашённых')}</span></a>
   </div>
   <div class="tier-row">${tierCard(loy)}${promos.length ? html`<div class="tier-promos"><h2 class="h3">Ваши акции</h2>${promoList(promos)}</div>` : ''}</div>
-  ${tgCard(user, { compact: true })}
   <div class="act-grid">
     <a class="act" href="/app/litters"><span class="ic-s">${ICON.gift}</span><span><b>Зарегистрировать помёт</b><span>Наборы для щенков с ближайшим заказом</span></span></a>
     <a class="act" href="/app/reviews"><span class="ic-s">${ICON.play}</span><span><b>Отправить отзыв</b><span>+${pts(RULES.reviewVideo)} баллов за видео</span></span></a>

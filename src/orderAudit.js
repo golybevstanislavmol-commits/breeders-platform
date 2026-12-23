@@ -66,7 +66,7 @@ async function record(db,order,actor,{status=order.status,note,changes,source}={
     (order_id,actor,actor_name,from_status,status,note,changes,source)
     VALUES ($1,$2,(SELECT name FROM users WHERE id=$2),$3,$4,$5,$6,$7) RETURNING id`,
     [order.id,actor,order.status,status,note,changes?.length ? JSON.stringify(changes) : null,source]);
-  if (['shipped','cancelled','delivered'].includes(status)) {
+  if (order.status!==status && ['shipped','cancelled','delivered'].includes(status)) {
     await db.query('DELETE FROM order_edit_drafts WHERE order_id=$1',[order.id]);
   }
   return event;

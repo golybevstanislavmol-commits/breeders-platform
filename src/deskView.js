@@ -290,6 +290,19 @@ function lockPanel(base,o,token,data,row) {
   </div>`;
 }
 
+function historyEvent(e,stopped) {
+  const observation=e.source==='onec' && !e.actor && e.from_status===e.status && !e.changes && e.note;
+  if (observation) return html`<div class="ds-event">
+    <b>${e.note}</b><small>Обнаружено ${stamp(e.created)} МСК</small></div>`;
+  const title=!e.from_status?'Заказ создан':e.from_status!==e.status
+    ? ORDER_STATUS[e.from_status]+' → '+ORDER_STATUS[e.status] : e.changes?'Заказ изменён':'Запись сотрудника';
+  return html`<div class="ds-event">
+    <b>${title}</b>
+    <small>${stamp(e.created)} · ${e.source==='onec'?'1С'+(e.name?' · инициатор '+e.name:''):e.name}</small>
+    ${e.note && !(e.changes && e.note.startsWith('Заказ изменён\n')) && html`<p>${e.note}</p>`}
+    ${eventChanges(e,stopped)}</div>`;
+}
+
 function eventChanges(event,stopped) {
   const rows=event.changes?.filter(c=>!c.personal || !stopped);
   if (!rows?.length) return '';
@@ -425,11 +438,7 @@ function detail(base,o,events,token,assign,snapshot,runs,data,row) {
           <div class="ds-pair ds-total">${unknownFee(o)?'Без доставки':o.payment_check?'Итого':'К оплате'} <b>${amount(o)}</b></div>
         </div>
         <div id="ds-history" class="ds-pane">
-          ${events.map(e=>html`<div class="ds-event">
-            <b>${!e.from_status?'Заказ создан':e.from_status===e.status?(e.changes?'Заказ изменён':'Запись сотрудника'):ORDER_STATUS[e.from_status]+' → '+ORDER_STATUS[e.status]}</b>
-            <small>${stamp(e.created)} · ${e.source==='onec'?'1С'+(e.name?' · инициатор '+e.name:''):e.name}</small>
-            ${e.note && !(e.changes && e.note.startsWith('Заказ изменён\n')) && html`<p>${e.note}</p>`}
-            ${eventChanges(e,admin && o.stopped)}</div>`)}
+          ${events.map(e=>historyEvent(e,admin && o.stopped))}
           ${!o.created_by && html`<div class="ds-event"><b>Оформлен на сайте</b><small>${stamp(o.created_at)}</small></div>`}
         </div>
         ${!readOnly && !o.lock_id && !o.cancel_request_id && html`<form class="ds-progress" method="post" action="${url}">

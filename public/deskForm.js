@@ -685,7 +685,8 @@
   const clientName = c => c.name?.trim() || 'Контакт № ' + c.subject.slice(1);
   const clientText = c => [!c.stopped && c.phone, c.kennel, c.city,
     c.subject === 'new' ? '' : c.subject.startsWith('c') ? 'Архив' : c.guest ? 'Без кабинета' : 'Есть кабинет',
-    c.firstOrder && 'Без ответственного · после создания заказа клиент закрепится за вами',
+    c.firstOrder && (field('order_manager') ? 'Без ответственного · закрепим за выбранным менеджером 1С'
+      : 'Без ответственного · после создания заказа клиент закрепится за вами'),
     !c.stopped && (c.hasAddresses || c.addresses?.length > 0) && 'Есть адрес доставки',
     c.stopped && 'Не связываться'].filter(Boolean).join(' · ');
   const loyalty = edit ? null : window.deskPoints({form, field, el, request, totals, money});

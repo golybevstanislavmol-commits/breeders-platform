@@ -597,7 +597,7 @@ test('Очередь возвращает редактор при отказе �
    if(sql.includes('pg_try_advisory_lock'))return {rows:[{ok:true}]};
    if(sql.includes('pg_advisory_unlock'))return {};
    if(sql.startsWith('SELECT * FROM orders'))return {rows:[structuredClone(o)]};
-   if(sql.includes("SET state='working'")||sql.startsWith('SELECT * FROM ut_orders'))return {rows:[structuredClone(row)]};
+   if(sql.includes('FOR UPDATE SKIP LOCKED')||sql.startsWith('SELECT * FROM ut_orders'))return {rows:[structuredClone(row)]};
    if(sql.startsWith('UPDATE orders SET onec_review'))Object.assign(o,{onec_review:args[1],series_alert:args[2]});
    else if(sql.startsWith('UPDATE orders SET series_alert'))o.series_alert=args[1];
    else if(sql.startsWith('DELETE FROM ut_orders'))row=null;
@@ -654,7 +654,7 @@ test('Отказ по серии переживает сверку и снима
    if(sql.includes('pg_try_advisory_lock'))return {rows:[{ok:true}]};
    if(sql.includes('pg_advisory_unlock'))return {};
    if(sql.startsWith('SELECT * FROM orders')||sql.startsWith('UPDATE orders SET items'))return {rows:[structuredClone(o)]};
-   if(sql.includes("SET state='working'")||sql.startsWith('SELECT * FROM ut_orders'))return {rows:[structuredClone(row)]};
+   if(sql.includes('FOR UPDATE SKIP LOCKED')||sql.startsWith('SELECT * FROM ut_orders'))return {rows:[structuredClone(row)]};
    if(sql.startsWith('UPDATE orders SET series_alert=NULL'))o.series_alert=null;
    else if(sql.startsWith('UPDATE ut_orders SET job='))row.job=args[1];
    else if(sql.startsWith('UPDATE ut_orders SET state=$2'))Object.assign(row,{job:args[2],state:args[1]});

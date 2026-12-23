@@ -11,7 +11,10 @@ CREATE TABLE IF NOT EXISTS ut_orders (
  due TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS ut_due ON ut_orders (due) WHERE state IN ('queued','synced','working');
+CREATE INDEX IF NOT EXISTS ut_error_due ON ut_orders (due) WHERE state='error' AND job->>'ref' IS NOT NULL;
 CREATE UNIQUE INDEX IF NOT EXISTS ut_ref ON ut_orders ((job->>'ref')) WHERE job->>'ref' IS NOT NULL;
+-- Версия для истории не даёт разрешения перезаписать документ при расхождении.
+ALTER TABLE ut_orders ADD COLUMN IF NOT EXISTS observed_version text;
 
 -- Снимок режима в момент оформления. У старых заказов автоматическая отправка не включается.
 ALTER TABLE orders ADD COLUMN IF NOT EXISTS onec_auto boolean NOT NULL DEFAULT false;

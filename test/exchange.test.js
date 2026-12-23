@@ -334,6 +334,129 @@ test('PostgreSQL · подтверждение, изменение, сверка
  assert.equal(io.x.Статус,'Закрыт');
  assert.equal((await db.query("SELECT amount FROM points WHERE reason='refund' AND ref_id=$1",[oid])).rows[0].amount,12);
 });
+test('История изменений в 1С · каждую новую версию замечаем один раз, даже после расхождения',async t=>{
+ process.env.TEST_PORT='35446';
+ const {db,close}=await startLocal();
+ const url=new URL(process.env.TEST_DATABASE_URL);
+ url.pathname='/'+db.database;
+ const pool=new Pool({connectionString:url.href,types:require('../src/money').types});
+ t.after(async()=>{await pool.end();await close()});
+ const tx=async f=>{
+  await db.query('BEGIN');
+  try{await f(db);await db.query('COMMIT')}catch(e){await db.query('ROLLBACK');throw e}
+ };
+ const one=async(sql,values)=>(await db.query(sql,values)).rows[0];
+ const {id:uid}=await one('SELECT id FROM users WHERE is_admin');
+ const o=await one(`INSERT INTO orders(user_id,items,total,address,status,details)
+   VALUES($1,$2,512,'','confirmed',$3) RETURNING *`,
+   [uid,JSON.stringify([{name:'Корм',product_id:7,price:512,qty:1}]),{method:'pickup',payment:'cash'}]);
+ const io=fake();
+ const run=()=>tick(pool,tx,io);
+ const due=async()=>{
+  await db.query('UPDATE ut_orders SET due=now() WHERE order_id=$1',[o.id]);
+  await run();
+ };
+ const row=()=>one('SELECT *,due>now() future FROM ut_orders WHERE order_id=$1',[o.id]);
+ const history=()=>require('../src/deskData').history(db,o.id);
+ await enqueue(db,o.id,uid,{...job(),hash:require('../src/onec/exchange').fingerprint(o)});
+ await run();
+ await due();
+ assert.equal((await row()).state,'synced');
+ assert.deepEqual(await history(),[]);
+ io.x.Комментарий='Скрытый текст 1С';
+ io.x.DataVersion='v3';
+ await due();
+ await due();
+ const events=await history();
+ assert.equal(events.length,1);
+ const [event]=events;
+ assert.equal(event.note,'Заказ изменён в 1С');
+ assert.equal(event.actor,null);
+ assert.equal(event.source,'onec');
+ assert.equal(event.from_status,event.status);
+ assert.equal(event.changes,null);
+ const card=String(require('../src/deskView').detail('/manager/orders',{...o,subject:'u'+uid},
+  events,'test','',null,[],{rows:[]},0));
+ assert.equal(card.match(/Заказ изменён в 1С/g)?.length,1);
+ assert.match(card,/Обнаружено .* МСК/);
+ assert.doesNotMatch(card,/Запись сотрудника|Скрытый текст 1С/);
+ const verified=(await row()).job;
+ assert.equal(verified.version,'v3');
+ io.x.DataVersion='v4';
+ io.x.СуммаДокумента=101;
+ await due();
+ const error=await row();
+ assert.equal(error.state,'error');
+ assert.match(error.error,/Состав или сумма/);
+ assert.equal(error.observed_version,'v4');
+ assert.equal(error.future,true);
+ assert.deepEqual(error.job,verified);
+ assert.equal((await history()).length,2);
+ let calls=0;
+ io.read=async(set,fields,filter)=>{
+  calls++;
+  assert.equal(set,'Document_ЗаказКлиента');
+  assert.deepEqual(fields,['Ref_Key','DataVersion']);
+  assert.equal(filter,"Ref_Key eq guid'"+ref+"'");
+  return [{Ref_Key:io.x.Ref_Key,DataVersion:io.x.DataVersion}];
+ };
+ await run();
+ assert.equal(calls,0);
+ await due();
+ assert.equal(calls,1);
+ assert.equal((await history()).length,2);
+ await db.query('UPDATE ut_orders SET due=now() WHERE order_id=$1',[o.id]);
+ await assert.rejects(tick(pool,tx,{read:async()=>{throw Error('timeout')}}),/timeout/);
+ assert.equal((await row()).future,true);
+ assert.equal((await row()).error,error.error);
+ assert.equal((await history()).length,2);
+ io.x.DataVersion='v5';
+ io.x.Ref_Key=id();
+ await due();
+ assert.equal((await history()).length,2);
+ io.x.Ref_Key=ref;
+ await due();
+ await due();
+ const after=await row();
+ assert.equal(after.observed_version,'v5');
+ assert.equal(after.state,'error');
+ assert.equal(after.error,error.error);
+ assert.equal(after.updated_at.valueOf(),error.updated_at.valueOf());
+ assert.deepEqual(after.job,verified);
+ assert.equal((await history()).length,3);
+ assert.deepEqual(await one('SELECT * FROM orders WHERE id=$1',[o.id]),o);
+ // Повторная сверка той же версии из админки не добавляет запись.
+ await enqueue(db,o.id,uid,verified);
+ await run();
+ assert.equal((await history()).length,3);
+ io.x.DataVersion='v6';
+ const reads=calls;
+ // Изменение из 1С во время правки на сайте · отказ до PATCH можно наблюдать,
+ // после начала записи исход неизвестен и автоматические действия исключены.
+ const failedEdit={...verified,map:{...map,retail:true},action:'edit',editAttempted:false};
+ await db.query('UPDATE ut_orders SET job=$2 WHERE order_id=$1',[o.id,failedEdit]);
+ await due();
+ assert.equal((await row()).state,'error');
+ assert.deepEqual((await row()).job,failedEdit);
+ assert.equal(calls,reads+1);
+ assert.equal((await history()).length,4);
+ io.x.DataVersion='v7';
+ await db.query('UPDATE ut_orders SET job=$2 WHERE order_id=$1',[o.id,{...failedEdit,editAttempted:true}]);
+ await due();
+ assert.equal((await row()).state,'error');
+ assert.equal(calls,reads+1);
+ assert.equal((await history()).length,4);
+ assert.deepEqual([io.creates,io.posts,io.patches],[1,1,0]);
+ // Ответ, пришедший после ручного запуска, не трогает новое задание.
+ await db.query('UPDATE ut_orders SET job=$2 WHERE order_id=$1',[o.id,verified]);
+ io.read=async()=>{
+  await enqueue(db,o.id,uid,verified);
+  return [{Ref_Key:ref,DataVersion:'v8'}];
+ };
+ await due();
+ assert.equal((await row()).state,'queued');
+ assert.equal((await history()).length,4);
+});
 test('Входящая отмена распознаётся только для закрытого документа без резерва',async()=>{
  const io=fake(),j=job();
  Object.assign(j,await exchange(j,p=>Object.assign(j,p),io),{action:'poll'});

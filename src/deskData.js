@@ -152,6 +152,18 @@ const orderJoins = `FROM orders o JOIN users u ON u.id=o.user_id
 const mine = '(l.manager=$1 OR o.created_by=$1)';
 const orderSource = user => `${orderJoins}
   WHERE ($1::int IS NULL OR (${allowed(user,subjectSQL,'l.manager')} AND ${assignable}))`;
+
+// Как и в карточке заказа, проверяем доступ отдела независимо от личного фильтра очереди.
+async function orderChats(db, id) {
+  const { rows } = await db.query(`SELECT DISTINCT m.tg_chat_id
+    FROM orders o JOIN users u ON u.id=o.user_id
+    LEFT JOIN archive_contacts c ON c.id=u.desk_contact_id
+    LEFT JOIN LATERAL (SELECT manager FROM analytics_actions WHERE subject=${subjectSQL} ORDER BY id DESC LIMIT 1) l ON true
+    CROSS JOIN users m
+    WHERE o.id=$1 AND ${assignable} AND ${eligible(subjectSQL,'l.manager')}
+      AND m.tg_chat_id>0 AND m.role IN ('manager','lead_manager') AND NOT m.is_admin AND NOT m.desk_guest`, [id]);
+  return rows.map(r => String(r.tg_chat_id));
+}
 const syncFields = `ut.state AS exchange,ut.job->>'warehouse' AS warehouse_state,
   (ut.job->>'dispatch'='true' AND ut.job->>'seriesStatus'='14') AS series_enabled,
   ut.job->>'seriesWarning' AS series_warning,
@@ -736,4 +748,4 @@ async function update(db,req) {
   return result.queued || (noteOnly?'Данные сохранены':'Статус заказа обновлён');
 }
 
-module.exports={DeskError,text,clients,client,pointsInfo,products,list,order,editLocks,seriesAlerts,orderAvailability,history,create,update,transitions,archive,archiveIndex,archiveDetail,customerHistory,repeatOrder,deliveryRuns,lockedOrder,cart};
+module.exports={DeskError,text,clients,client,pointsInfo,products,list,order,orderChats,editLocks,seriesAlerts,orderAvailability,history,create,update,transitions,archive,archiveIndex,archiveDetail,customerHistory,repeatOrder,deliveryRuns,lockedOrder,cart};

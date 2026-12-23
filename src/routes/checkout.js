@@ -90,7 +90,7 @@ module.exports = function register(app) {
     const { comment } = order;
     notifyManagers(`Новый заказ №${order.id} от ${req.user.name} (${req.user.phone}), ${req.user.city || ''}\n` +
       items.map(i => `${i.name} × ${i.qty}`).join('\n') + `\nСумма ${total} ₽, баллами ${order.points_used}\n` + CO.detailsText(order) +
-      (comment ? `\nКомментарий: ${comment}` : ''));
+      (comment ? `\nКомментарий: ${comment}` : ''), order);
     res.redirect(`/app/orders/${order.id}?new=1`);
   }));
 };

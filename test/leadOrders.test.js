@@ -202,6 +202,8 @@ test('Заказы главного менеджера и границы отд�
     assert.deepEqual(await head.queue('?team=1&owner='+manager.id),[otherId,...created]);
     assert.deepEqual(await rep.queue(),[otherId,...created]);
     const page=await head.request(desk+'/'+created[0]);
+    assert.doesNotMatch(page.html,/Подтвердить заказ|name="status" value="confirmed"/);
+    assert.match(page.html,/Внутренняя заметка/);
     assert.match(page.html,/href="\/manager\/orders#order-\d+">← Очередь заказов/);
     assert.match((await head.request(desk+'/'+created[0]+'?team=1')).html,/href="\/manager\/orders\?team=1#order-\d+">← Очередь заказов/);
   });

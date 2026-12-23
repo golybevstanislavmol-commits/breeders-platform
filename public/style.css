@@ -687,6 +687,24 @@ section.panel > .h3:first-child { margin:0 0 14px; }
 .cal-more { margin-top:12px; text-align:center; }
 .cal-archive .ev.done .ev-b b { text-decoration:none; color:var(--ink); }
 
+/* Уведомления на главной кабинета */
+.tg-home { margin-bottom:16px; padding:0; border-radius:22px; }
+.tg-home-row { display:grid; grid-template-columns:auto minmax(0,1fr) auto; align-items:center; gap:4px 14px; padding:15px 20px; color:var(--ink); cursor:pointer; line-height:1.4; }
+.tg-home-row::-webkit-details-marker { display:none; }
+.tg-home-row:hover { text-decoration:none; }
+.tg-home-copy { display:grid; gap:2px; }
+.tg-home-action { display:inline-flex; align-items:center; gap:8px; color:var(--blue); font-size:14px; font-weight:700; }
+.tg-home-row:hover .tg-home-action { color:var(--ink); }
+.tg-home[open] .tg-home-action span { transform:rotate(180deg); }
+.tg-home .tg-set { margin:0 20px; border-top:1px solid var(--line); }
+.tg-home-foot { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:12px; padding:16px 20px; }
+@media (max-width:600px) {
+  .tg-home-row { grid-template-columns:auto minmax(0,1fr); padding:14px; column-gap:12px; font-size:15px; }
+  .tg-home-action { grid-column:2; }
+  .tg-home .tg-set { margin:0 14px; }
+  .tg-home-foot { padding:14px; }
+}
+
 /* настройки сводки Telegram */
 .tg-panel.on { flex-wrap:wrap; }
 .tg-set { flex-basis:100%; display:flex; flex-wrap:wrap; align-items:flex-end; gap:10px 12px; margin:4px 0 0 54px; padding-top:12px; border-top:1px dashed var(--line); }

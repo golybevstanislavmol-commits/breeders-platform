@@ -130,7 +130,7 @@ function layout({ title, user, flash, body, wide, path = '', bare, tg }) {
 ${PWA_HEAD}
 ${FONTS}
 ${tg ? raw('<script src="https://telegram.org/js/telegram-web-app.js"></script>') : ''}
-<link rel="stylesheet" href="/style.css?v=82">
+<link rel="stylesheet" href="/style.css?v=83">
 </head><body class="${user ? 'in-app' : 'public'}">
 ${header}
 ${bare ? html`${flash ? html`<div class="wrap"><div class="flash ${flash.type}">${flash.text}</div></div>` : ''}${body}` : html`
@@ -408,10 +408,17 @@ function tgSettings(user) {
     <button class="btn small">Сохранить</button>
   </form>`;
 }
-function tgCard(user, { compact, home } = {}) {
-  if (!process.env.TELEGRAM_BOT_TOKEN || !user) return '';
+function tgCard(user, { compact, home, orders } = {}) {
+  if (!process.env.TELEGRAM_BOT_TOKEN || !user || (orders && !isStaff(user))) return '';
   const icon = html`<span class="tg-ico">${raw(TG_SVG)}</span>`;
   const unlink = html`<form method="post" action="/app/telegram/unlink"><button class="btn small ghost">Отключить${home ? ' Telegram' : ''}</button></form>`;
+  if (orders) {
+    const copy = html`<span class="tg-home-copy"><b>Новые заказы в Telegram</b>
+      ${user.tg_chat_id && html`<span class="small plus">Уведомления включены</span>`}</span>`;
+    if (user.tg_chat_id) return html`<div class="panel tg-orders">${icon}${copy}${unlink}</div>`;
+    return html`<a class="panel tg-orders" href="/app/telegram/link" target="_blank" rel="noopener">
+      ${icon}${copy}<span class="tg-home-action">Подключить <span aria-hidden="true">→</span></span></a>`;
+  }
   if (home) {
     const linked = !!user.tg_chat_id;
     const info = linked ? 'Telegram подключён' : user.is_admin ? 'Заказы, заявки и сводка календаря' : 'Заявки с сайта и сводка календаря';
@@ -455,6 +462,7 @@ function profilePage({ user, values }) {
         <div><span class="muted">Логин</span><br>${user.staff_login}</div>
         <a href="/manager/orders">К заказам →</a>
       </div>
+      ${tgCard(user, { orders: true })}
       ${passwordForm}
       <form method="post" action="/logout"><button class="btn ghost">Выйти</button></form>
     </div>
@@ -485,7 +493,7 @@ function profilePage({ user, values }) {
       <button class="btn-cta">Сохранить</button>
     </form>
     <div class="profile-side">
-    ${tgCard(user)}
+    ${tgCard(user, { orders: isStaff(user) })}
     ${passwordForm}
     </div>
   </div>`;

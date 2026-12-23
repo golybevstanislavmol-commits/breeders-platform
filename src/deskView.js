@@ -1,5 +1,5 @@
 const { html, rub } = require('./html');
-const { ORDER_STATUS } = require('./views');
+const { ORDER_STATUS, tgCard } = require('./views');
 const intake = require('./onec/intake');
 const CO = require('./checkout');
 const flow = require('./orderFlow');
@@ -103,12 +103,13 @@ function frame(base,title,content,{newOrder=false,data,back,backLabel,team,editi
   </div>`;
 }
 
-function queue(base,data,buyer,archive,archivePage) {
+function queue(base,data,buyer,archive,archivePage,user) {
   const {rows,filters,counts,view,page,pages,q,source,subject,lead,team}=data;
   const href=(view,page=1)=>base+search({...data,view,page});
   const toggle = active => base+search({view:view==='free'?'open':view,team:active,source,q,
     subject:active||!buyer?.teamOrder?subject:''});
   return html`
+  ${base==='/manager/orders' && tgCard(user, { orders: true })}
   <aside class="ds-series-note" data-series-inbox="${base}" role="status" aria-live="polite" hidden></aside>
   ${base==='/manager/orders' && html`<nav class="ds-filters ds-team" aria-label="Область работы">
     <a href="${toggle(false)}" aria-current="${team?'false':'page'}">Мои заказы</a>

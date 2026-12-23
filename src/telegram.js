@@ -5,6 +5,7 @@ const crypto = require('crypto');
 const express = require('express');
 const { pool } = require('./db');
 const { inTx } = require('./db/transaction');
+const { isStaff } = require('./department');
 const CAL = require('./calendar');
 const { EV, TG_FREQ, TG_HOURS, WDAYS_SHORT, tgPrefs, tgDescribe } = require('./kennelData');
 
@@ -32,6 +33,15 @@ const send = (chat, text, extra = {}) => api('sendMessage', { chat_id: chat, tex
 const appUrl = () => { const b = process.env.PUBLIC_URL || ''; return /^https:\/\//.test(b) ? b.replace(/\/+$/, '') + '/tg' : null; };
 const appButton = (text, to) => appUrl() && { text, web_app: { url: appUrl() + (to ? `?to=${to}` : '') } };
 const appKb = (text, to) => { const b = appButton(text, to); return b ? { reply_markup: { inline_keyboard: [[b]] } } : {}; };
+
+// Обычная ссылка на защищённую страницу. Привязка уведомлений не даёт входа в рабочее место.
+function ordersKb(id) {
+  const base = appUrl();
+  if (!base) return {};
+  const url = new URL('/manager/orders' + (id ? '/' + id : ''), base).href;
+  return { reply_markup: { inline_keyboard: [[{ text: id ? 'Открыть заказ' : 'К заказам', url }]] } };
+}
+const staffIntro = 'Уведомления о новых заказах включены. Для отключения отправьте /stop.';
 
 async function notifyUser(userId, text, extra = {}) {
   if (!enabled()) return;
@@ -88,7 +98,7 @@ async function sendDigests() {
   const t = CAL.today(), now = mskNow();
   const users = (await pool.query(
     `SELECT id, tg_chat_id, tg_freq, tg_hour, tg_wday FROM users
-     WHERE tg_chat_id IS NOT NULL AND tg_freq <> 'off' AND (tg_digest_date IS NULL OR tg_digest_date < $1)`, [t])).rows;
+     WHERE staff_login IS NULL AND tg_chat_id IS NOT NULL AND tg_freq <> 'off' AND (tg_digest_date IS NULL OR tg_digest_date < $1)`, [t])).rows;
   for (const u of users.filter(x => due(x, now))) {
     // сначала отмечаем, чтобы при сбое не слать дважды
     await pool.query('UPDATE users SET tg_digest_date=$2 WHERE id=$1', [u.id, t]);
@@ -122,7 +132,7 @@ function settingsMsg(u) {
     reply_markup: { inline_keyboard: kb },
   };
 }
-const userByChat = async (chat) => (await pool.query('SELECT id, name, tg_freq, tg_hour, tg_wday FROM users WHERE tg_chat_id=$1', [chat])).rows[0];
+const userByChat = async (chat) => (await pool.query('SELECT id, name, role, is_admin, desk_guest, staff_login, tg_freq, tg_hour, tg_wday FROM users WHERE tg_chat_id=$1', [chat])).rows[0];
 const codeHash = code => crypto.createHash('sha256').update(code).digest('hex');
 
 // Смена роли, сброс пароля или повторная выдача ссылки делают старую ссылку
@@ -140,13 +150,14 @@ async function connectChat(chat, { code, uid, epoch }) {
     await db.query('UPDATE users SET tg_chat_id=NULL WHERE tg_chat_id=$1 AND id<>$2', [chat, id]);
     return (await db.query(
       `UPDATE users SET tg_chat_id=$2,tg_link_code=NULL,tg_link_until=NULL WHERE id=$1
-       RETURNING id,name,tg_freq,tg_hour,tg_wday`, [id, chat])).rows[0];
+       RETURNING id,name,role,is_admin,desk_guest,tg_freq,tg_hour,tg_wday`, [id, chat])).rows[0];
   });
 }
 
 async function onCallback(q) {
   const chat = q.message && q.message.chat && q.message.chat.id;
   const u = chat && await userByChat(chat);
+  if (u?.staff_login) return api('answerCallbackQuery', { callback_query_id: q.id, text: staffIntro });
   if (!u) return api('answerCallbackQuery', { callback_query_id: q.id, text: 'Telegram не подключён к кабинету' });
   const [k, v] = String(q.data || '').split(':');
   await setPrefs(u.id, { freq: k === 'f' ? v : null, hour: k === 'h' ? Number(v) : null, wday: k === 'd' ? Number(v) : null });
@@ -165,11 +176,20 @@ async function onUpdate(upd) {
   const start = /^\/start(?:\s+(\S+))?$/.exec(text);
   if (start && start[1]) {
     const u = await connectChat(chat, { code: start[1] });
-    if (!u) return send(chat, 'Ссылка устарела. Откройте кабинет → Мой питомник → Календарь и нажмите «Подключить Telegram» ещё раз.');
+    if (!u) return send(chat, 'Ссылка устарела. Откройте профиль на сайте и подключите Telegram ещё раз.');
+    if (isStaff(u)) return send(chat, `Готово, ${esc(u.name)}! ${staffIntro}`, ordersKb());
     await send(chat, `Готово, ${esc(u.name)}! Telegram подключён к Клубу заводчиков.\n\nСводку календаря пришлю ${tgDescribe(u)}, а о новых заявках с сайта сообщу сразу.${appUrl() ? '\n\nВесь кабинет открывается прямо здесь — кнопка «Кабинет» внизу или /app.' : ''}\n\n/today — сводка сейчас\n/settings — как часто и во сколько присылать\n/stop — отключить`, appKb('Открыть кабинет'));
     const d = await digest(u.id, { force: true });
     if (d) await send(chat, d, appKb('🗓 Открыть календарь', 'calendar'));
     return;
+  }
+  if (linked && /^\/stop\b/.test(text)) {
+    await pool.query('UPDATE users SET tg_chat_id=NULL,tg_link_code=NULL,tg_link_until=NULL WHERE id=$1 AND tg_chat_id=$2', [linked.id, chat]);
+    if (isStaff(linked)) return send(chat, 'Уведомления отключены. Подключить их снова можно на странице заказов.', ordersKb());
+    return send(chat, 'Напоминания отключены. Подключить снова можно в кабинете, в разделе «Календарь».');
+  }
+  if (isStaff(linked) && (linked.staff_login || /^\/(app|start)\b/.test(text) || /^кабинет$/i.test(text))) {
+    return send(chat, staffIntro, ordersKb());
   }
   if (/^\/app\b/.test(text) || /^кабинет$/i.test(text)) {
     return appUrl() ? send(chat, 'Кабинет клуба: магазин, заказы, баллы, помёты, сайт питомника, заявки и календарь.', appKb('Открыть кабинет'))
@@ -179,10 +199,6 @@ async function onUpdate(upd) {
     return send(chat, appUrl()
       ? 'Это бот Клуба заводчиков КотМатрос. Здесь открывается весь ваш кабинет: нажмите «Открыть кабинет» и войдите один раз по телефону и паролю.\n\nЧтобы получать сводку календаря и заявки, в кабинете откройте Мой питомник → Календарь → «Подключить Telegram».'
       : 'Это бот Клуба заводчиков КотМатрос. Чтобы получать напоминания, откройте кабинет → Мой питомник → Календарь и нажмите «Подключить Telegram».', appKb('Открыть кабинет'));
-  }
-  if (/^\/stop\b/.test(text)) {
-    await pool.query('UPDATE users SET tg_chat_id=NULL,tg_link_code=NULL,tg_link_until=NULL WHERE id=$1 AND tg_chat_id=$2', [linked.id, chat]);
-    return send(chat, 'Напоминания отключены. Подключить снова можно в кабинете, в разделе «Календарь».');
   }
   if (/^\/settings\b/.test(text) || /^настройки$/i.test(text)) { const sm = settingsMsg(linked); return send(chat, sm.text, { reply_markup: sm.reply_markup }); }
   if (/^\/(today|start)\b/.test(text) || /^сегодня$/i.test(text)) return send(chat, await digest(linked.id, { force: true }), appKb('🗓 Открыть календарь', 'calendar'));
@@ -201,10 +217,12 @@ function telegramRoutes(app, { auth, wrap, flash }) {
     if (enabled() && req.session.tg && req.session.tgId) {
       const chat = req.session.tgId;
       const u = (await pool.query('SELECT id, name, tg_freq, tg_hour, tg_wday FROM users WHERE id=$1', [req.user.id])).rows[0];
-      const ok = await send(chat, `Готово, ${esc(u.name)}! Сводку календаря пришлю ${tgDescribe(u)}, а о новых заявках с сайта сообщу сразу.\n\n/today — сводка сейчас\n/settings — как часто присылать\n/stop — отключить`);
+      const staff = isStaff(req.user);
+      const ok = staff ? await send(chat, staffIntro, ordersKb()) :
+        await send(chat, `Готово, ${esc(u.name)}! Сводку календаря пришлю ${tgDescribe(u)}, а о новых заявках с сайта сообщу сразу.\n\n/today — сводка сейчас\n/settings — как часто присылать\n/stop — отключить`);
       if (!ok) { flash(req, 'error', 'Бот не может вам написать. Откройте чат с ботом, нажмите «Запустить» и попробуйте ещё раз.'); return res.redirect(back(req)); }
       if (!await connectChat(chat, { uid: u.id, epoch: req.session.accessEpoch })) return res.redirect('/login');
-      flash(req, 'ok', 'Telegram подключён: сводка и заявки будут приходить в чат с ботом');
+      flash(req, 'ok', staff ? 'Уведомления о новых заказах включены' : 'Telegram подключён: сводка и заявки будут приходить в чат с ботом');
       return res.redirect(back(req));
     }
     if (enabled() && !botName) { const me = await api('getMe'); if (me) botName = me.username; }
@@ -226,7 +244,7 @@ function telegramRoutes(app, { auth, wrap, flash }) {
   app.post('/app/telegram/unlink', auth, wrap(async (req, res) => {
     const old = (await pool.query('SELECT tg_chat_id FROM users WHERE id=$1', [req.user.id])).rows[0].tg_chat_id;
     await pool.query('UPDATE users SET tg_chat_id=NULL,tg_link_code=NULL,tg_link_until=NULL WHERE id=$1 AND access_epoch=$2', [req.user.id, req.session.accessEpoch]);
-    if (old) send(old, 'Напоминания отключены из кабинета.');
+    if (old) send(old, isStaff(req.user) ? 'Уведомления о новых заказах отключены.' : 'Напоминания отключены из кабинета.');
     res.redirect(back(req));
   }));
 }
@@ -248,4 +266,4 @@ async function start() {
   setInterval(tick, 5 * 60e3);
 }
 
-module.exports = { appKb, appUrl, sendDigests, mskNow, due, setPrefs, settingsMsg, enabled, botReady: () => enabled(), telegramRoutes, start, notifyUser, digest, onUpdate, send };
+module.exports = { appKb, appUrl, ordersKb, sendDigests, mskNow, due, setPrefs, settingsMsg, enabled, botReady: () => enabled(), telegramRoutes, start, notifyUser, digest, onUpdate, send };

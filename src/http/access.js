@@ -24,6 +24,11 @@ const loadUser = wrap(async (req, res, next) => {
       if (req.method === 'GET' && /^\/app\/(?:shop(?:\/(?:count|suggest))?|product\/[1-9]\d{0,9})$/.test(path)) return next();
       // Подсказки адреса и расчёт доставки используются и в рабочем месте.
       if (req.method === 'POST' && ['/app/delivery/suggest','/app/delivery/quote'].includes(path)) return next();
+      // У рабочего логина только подключение и отключение уведомлений о заказах.
+      if (process.env.TELEGRAM_BOT_TOKEN && (
+        (req.method === 'GET' && path === '/app/telegram/link') ||
+        (req.method === 'POST' && path === '/app/telegram/unlink')
+      )) return next();
       if (/^\/app(?:\/|$)/.test(path) && !(path === '/app/profile' && req.method === 'GET') &&
           !(path === '/app/password' && req.method === 'POST')) return res.sendStatus(403);
       return next();
@@ -39,7 +44,12 @@ const loadUser = wrap(async (req, res, next) => {
 
 // Страницы кабинета не кэшируем: после «Назад» браузер должен показать актуальную корзину и баланс.
 const auth = (req, res, next) => {
-  if (!req.user) return res.redirect('/login');
+  if (!req.user) {
+    // Telegram может открыть карточку в новом браузере. Запоминаем только номер заказа.
+    const order = req.method === 'GET' && /^\/manager\/orders\/([1-9]\d{0,9})$/.exec(req.originalUrl);
+    if (order) req.session.afterLoginOrder = { id: order[1], until: Date.now() + 10 * 60_000 };
+    return res.redirect('/login');
+  }
   res.set('Cache-Control', 'no-store');
   next();
 };

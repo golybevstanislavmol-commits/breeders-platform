@@ -705,6 +705,15 @@ section.panel > .h3:first-child { margin:0 0 14px; }
   .tg-home-foot { padding:14px; }
 }
 
+/* Новые заказы в рабочем месте и профиле менеджера */
+.tg-orders { display:flex; flex-wrap:wrap; align-items:center; gap:4px 10px; padding:10px 14px 10px 56px; border-radius:16px; color:var(--ink); font-size:14px; line-height:1.4; }
+.desk .tg-orders { margin-bottom:16px; }
+.tg-orders .tg-ico { width:32px; height:32px; margin-left:-42px; }
+.tg-orders .tg-ico svg { width:18px; height:18px; }
+.tg-orders .tg-home-copy { flex:1 1 190px; }
+.tg-orders:hover { text-decoration:none; }
+.tg-orders:hover .tg-home-action { color:var(--ink); }
+
 /* настройки сводки Telegram */
 .tg-panel.on { flex-wrap:wrap; }
 .tg-set { flex-basis:100%; display:flex; flex-wrap:wrap; align-items:flex-end; gap:10px 12px; margin:4px 0 0 54px; padding-top:12px; border-top:1px dashed var(--line); }

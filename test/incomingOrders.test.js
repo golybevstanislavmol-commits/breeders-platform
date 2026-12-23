@@ -35,9 +35,9 @@ test('Автоматическое получение заказов из 1С ч
  const p=await one(`INSERT INTO products(brand,name,sku,price,stock,onec_ref,onec_pack,onec_units)
   VALUES('Марка','Корм','T100',122,30,$1,$2,1) RETURNING *`,[id(),id()]);
 
- async function setup(sub,{edit=false,error=false,attempted=false}={}){
+ async function setup(sub,{edit=false,error=false,attempted=false,payment='cash'}={}){
   const item={product_id:p.id,sku:p.sku,name:p.name,price:122,qty:1};
-  const details={method:'pickup',point:'Москва',orderWarehouse:'Москва',payment:'cash',delivery_price:0};
+  const details={method:'pickup',point:'Москва',orderWarehouse:'Москва',payment,delivery_price:0};
   const o=await one(`INSERT INTO orders(user_id,items,total,address,status,details,created_by,onec_auto,
     onec_manager_id,onec_manager_ref) VALUES($1,$2,122,'Москва','new',$3,$4,true,$4,$5) RETURNING *`,
    [buyer,JSON.stringify([item]),details,actor,manager]);
@@ -107,7 +107,20 @@ test('Автоматическое получение заказов из 1С ч
    assert.ok(!saved.job.revision&&!saved.job.prior);
    assert.ok((await history()).some(e=>e.source==='onec'&&e.actor===null&&e.changes?.length));
   };
-  return {o,x,job,io,bill,run,minute,state,history,imported,payload};
+  const receipt={number:'УТ-00000123',status:'Подготовлен',posted:true,deleted:false};
+  const lock=()=>{
+   io.warehouse=async()=>'locked';
+   io.shipment=async ref=>{
+    assert.equal(ref,job.ref);
+    return {state:'locked',orders:[{...receipt}]};
+   };
+   io.stock=async()=>[{free:20,shipping:0,paperwork:0,reserved:0,need:0,picking:true,seriesMatch:false}];
+  };
+  const poll=async()=>{
+   await db.query('UPDATE ut_orders SET due=now() WHERE order_id=$1',[o.id]);
+   await run();
+  };
+  return {o,x,job,io,bill,run,minute,state,history,imported,payload,receipt,lock,poll};
  }
 
  await t.test('Изменение версии ускоряет опрос, новые количества, цены и счёт принимаются один раз',async sub=>{
@@ -175,8 +188,109 @@ test('Автоматическое получение заказов из 1С ч
    assert.deepEqual(draft.payload,payload);
   }
  });
+ await t.test('После отгрузки получаем состав, сохраняем блокировку, сверяем три суммы и снимаем предупреждение',async sub=>{
+  const {o,x,bill,job,minute,run,state,history,lock,receipt,poll}=await setup(sub,{error:true});
+  lock();
+  receipt.status='Отгружен';
+  x.ДополнительнаяИнформацияПоДоставке='К получению: 610 ₽';
+  x.Товары[0].Серия_Key=id();
+  x.Товары[0].СтатусУказанияСерий=14;
+  bill.СуммаДокумента=610;
+  bill.ЭтапыГрафикаОплаты=[{...bill.ЭтапыГрафикаОплаты[0],СуммаПлатежа:610}];
+  await minute();
+  await run();
+  const saved=await state();
+  assert.equal(saved.state,'synced',saved.error);
+  assert.equal(saved.status,'new');
+  assert.equal(saved.total,488);
+  assert.equal(saved.items[0].qty,2);
+  assert.equal(saved.job.version,x.DataVersion);
+  assert.equal(saved.job.doc.Товары[0].Серия_Key,x.Товары[0].Серия_Key);
+  assert.deepEqual(saved.job.shipment.orders,[receipt]);
+  assert.deepEqual(saved.job.shipment.warning,{kind:'mismatch',order:488,invoice:610,collect:610});
+  assert.equal(saved.job.warehouse,'locked');
+  const queue=require('../src/onec/queue');
+  await assert.rejects(queue.cancel(db,saved,actor),e=>e.warehouse==='locked');
+  await assert.rejects(queue.deskRevision(db,{...saved,remote_ref:job.ref,remote_version:x.DataVersion},actor,{}),
+   e=>e.warehouse==='locked');
+  const events=await history();
+  await poll();
+  assert.deepEqual(await history(),events);
+  assert.equal((await state()).edit_revision,saved.edit_revision);
+  bill.СуммаДокумента=488;
+  bill.DataVersion='i3';
+  bill.ЭтапыГрафикаОплаты=x.ЭтапыГрафикаОплаты;
+  await poll();
+  assert.equal((await state()).job.shipment.warning.invoice,488);
+  x.ДополнительнаяИнформацияПоДоставке='К получению: 488 ₽';
+  x.DataVersion='v3';
+  await poll();
+  assert.equal((await state()).job.shipment.warning,null);
+  assert.ok((await history()).some(e=>e.changes?.some(c=>c.to==='Расхождений нет')));
+ });
+ await t.test('Заменённый счёт и статус ордера обновляются без новой версии заказа',async sub=>{
+  const {o,x,bill,job,io,state,history,lock,receipt,poll}=await setup(sub);
+  lock();
+  Object.assign(x,job.doc,{DataVersion:job.version,Posted:true});
+  const old={...bill,Posted:false,DeletionMark:true};
+  Object.assign(bill,{Ref_Key:id(),Number:'INV-NEW',СуммаДокумента:o.total,ЭтапыГрафикаОплаты:x.ЭтапыГрафикаОплаты});
+  io.invoice.find=async()=>[old,bill];
+  io.invoice.byId=async()=>old;
+  await poll();
+  const saved=await state();
+  assert.equal(saved.state,'synced',saved.error);
+  assert.equal(saved.job.invoice.ref,bill.Ref_Key);
+  assert.equal(saved.job.version,job.version);
+  assert.equal(saved.edit_revision,o.edit_revision);
+  assert.equal(saved.job.shipment.warning,null);
+  assert.ok((await history()).some(e=>e.changes?.some(c=>c.label==='Счёт 1С'&&c.to===bill.Number)));
+  receipt.status='КОтгрузке';
+  await poll();
+  assert.deepEqual((await state()).job.shipment.orders,[receipt]);
+  assert.equal((await state()).job.warehouse,'locked');
+  assert.ok((await history()).at(-1).changes.some(c=>c.label==='Расходный ордер'));
+ });
+ await t.test('Онлайн-оплата не мешает принять комментарий и отгрузку без изменения корзины и платёжной ревизии',async sub=>{
+  const {o,x,bill,job,state,lock,receipt,minute,run}=await setup(sub,{payment:'online',error:true});
+  lock();
+  receipt.status='Отгружен';
+  Object.assign(x,job.doc,{Posted:true,Комментарий:'Правка из УТ'});
+  Object.assign(bill,{СуммаДокумента:o.total,ЭтапыГрафикаОплаты:x.ЭтапыГрафикаОплаты});
+  await db.query(`INSERT INTO order_payment_checks (order_id,bank_id,bank_number,edit_revision,amount_kopecks,state,checked_at)
+    VALUES($1,$2,$3,0,12200,'paid',now())`,[o.id,id(),id()]);
+  await minute();
+  await run();
+  const saved=await state();
+  assert.equal(saved.state,'synced',saved.error);
+  assert.deepEqual(saved.job.shipment.orders,[receipt]);
+  assert.equal(saved.job.doc.Комментарий,x.Комментарий);
+  assert.equal(saved.comment,o.comment);
+  assert.equal(saved.edit_revision,o.edit_revision);
+  assert.deepEqual(saved.items,o.items);
+  assert.equal(saved.total,o.total);
+  assert.equal((await one('SELECT state FROM order_payment_checks WHERE order_id=$1',[o.id])).state,'paid');
+ });
+ await t.test('Не перепривязываем несколько действующих счетов, предупреждаем и оставляем версию сайта',async sub=>{
+  const {job,io,bill,state,lock,poll}=await setup(sub);
+  lock();
+  io.invoice.find=async()=>[bill,{...bill,Ref_Key:id()}];
+  await poll();
+  const saved=await state();
+  assert.equal(saved.state,'error');
+  assert.equal(saved.job.warehouse,'locked');
+  assert.equal(saved.job.shipment.warning.kind,'ambiguous');
+  assert.deepEqual(saved.job.invoice,job.invoice);
+  assert.equal(saved.job.version,job.version);
+ });
  for(const [name,change] of [
-  ['появился ордер',({io})=>{io.warehouse=async()=>'locked'}],
+  ['нет ответа по ордеру',({io})=>{io.warehouse=async()=>'unknown'}],
+  ['во время чтения ордер исчез',({io,lock})=>{lock();io.warehouse=async()=>'clear'}],
+  ['прежний счёт всё ещё действует',({bill,lock})=>{lock();bill.Ref_Key=id()}],
+  ['после отгрузки появилась оплата и изменилась сумма',async({o,lock})=>{
+   lock();
+   await db.query(`INSERT INTO order_payment_checks (order_id,bank_id,bank_number,edit_revision,amount_kopecks,state,checked_at)
+    VALUES($1,$2,$3,0,12200,'paid',now())`,[o.id,id(),id()]);
+  }],
   ['изменена упаковка без связи',({x})=>{x.Товары[0].Упаковка_Key=id()}],
   ['изменена ссылка на заказ',({x})=>{x.Ref_Key=id()}],
   ['сумма счёта отличается',({bill})=>{bill.СуммаДокумента=122}],
@@ -224,5 +338,22 @@ test('Автоматическое получение заказов из 1С ч
   await minute();
   await run();
   assert.deepEqual(await state(),before);
+ });
+ await t.test('Замену счёта замечаем до записи правки сайта, даже когда версия самого заказа прежняя',async sub=>{
+  const {job,o,x,bill,io,state,run,payload,lock}=await setup(sub,{edit:true});
+  lock();
+  Object.assign(x,job.prior,{DataVersion:job.version,Posted:true});
+  const old={...bill,Аннулирован:true};
+  Object.assign(bill,{Ref_Key:id(),Number:'INV-NEXT',СуммаДокумента:o.total,ЭтапыГрафикаОплаты:x.ЭтапыГрафикаОплаты});
+  io.invoice.byId=async()=>old;
+  await run();
+  const saved=await state();
+  assert.equal(saved.state,'synced',saved.error);
+  assert.equal(saved.job.warehouse,'locked');
+  assert.equal(saved.job.invoice.ref,bill.Ref_Key);
+  assert.equal(saved.job.action,'poll');
+  assert.deepEqual(saved.items,o.items);
+  const draft=await one('SELECT payload FROM order_edit_drafts WHERE order_id=$1 AND editor_id=$2',[o.id,actor]);
+  assert.deepEqual(draft.payload,payload);
  });
 });

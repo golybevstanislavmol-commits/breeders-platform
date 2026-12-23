@@ -182,9 +182,11 @@ const lineFields = `ut.job->'lineStatuses' AS line_statuses,
   CASE WHEN NOT (ut.job ? 'lineStatuses') AND ut.job->>'posted'='true' AND ut.job->>'ref' IS NOT NULL
     THEN jsonb_build_object('lines',coalesce(ut.job->'prior'->'Товары',ut.job->'doc'->'Товары'),
       'balances',ut.job->'balances','closed',ut.job->'closed') END AS legacy_lines`;
+// Для уже открытой вкладки важна смена предупреждения, а не время очередной сверки.
+const amountVersion = "hashtext(ut.job->'shipment'->>'warning')::text AS amount_version";
 const fields = `o.*,${locks.fields},u.name,CASE WHEN u.desk_guest THEN '+'||u.phone ELSE u.phone END phone,
   u.desk_guest,u.kennel,owner.name AS owner,chosen.name AS onec_manager_name,l.manager AS owner_id,l.result='stop' AS stopped,${subjectSQL} subject,
-  ${assignable} AS assignable,${syncFields},ut.job->>'number' AS remote_number`;
+  ${assignable} AS assignable,${syncFields},ut.job->>'number' AS remote_number,ut.job->'shipment' AS remote_shipment,${amountVersion}`;
 const activeOrder = "o.status IN ('new','confirmed','shipped')";
 const needsSeries = `o.series_alert IS NOT NULL AND o.status IN ('new','confirmed')
   AND (ut.state IS NULL OR ut.state='synced')`;
@@ -212,6 +214,7 @@ const views = {
     AND o.cancel_request_id IS NULL AND o.details->>'method'='courier'
     AND (o.details->>'delivery_price' IS NULL OR (o.details->>'delivery' IS NOT NULL AND coalesce(o.details->>'date','')=''))`],
   series:['Заменить серию',needsSeries],
+  amounts:['Сверить суммы',`${activeOrder} AND ut.job->'shipment'->>'warning' IS NOT NULL`],
   manual:['Проверить в 1С',`${activeOrder} AND ut.state IS NULL AND o.onec_review IS NOT NULL AND o.series_alert IS NULL`],
   error:['Ошибки 1С',"ut.state='error'"],
   review:['Запросы на отмену',`${activeOrder} AND o.cancel_request_id IS NOT NULL`],
@@ -265,7 +268,7 @@ async function editLocks(db,user,ids,alerts=false) {
   check(typeof ids==='string' && ids.length<=285,'Проверьте номера заказов.');
   const keys=ids.split(',');
   check(keys.length<=26 && keys.every(id=>/^[1-9]\d{0,9}$/.test(id) && +id<=2147483647),'Проверьте номера заказов.');
-  const notice=alerts?`,CASE WHEN ${needsSeries} THEN o.series_alert->>'at' END AS series_at,
+  const notice=alerts?`,${amountVersion},CASE WHEN ${needsSeries} THEN o.series_alert->>'at' END AS series_at,
     CASE WHEN ${needsSeries} THEN o.series_alert->>'message' END AS series_message`:'';
   return (await db.query(`${latest} SELECT o.id,${locks.fields}${notice} ${orderSource(user)}
     AND o.id=ANY($2::int[])`,[scope(user),keys])).rows;

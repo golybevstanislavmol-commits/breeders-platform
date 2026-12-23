@@ -31,7 +31,7 @@ async function observe(row,x,inTx){
 // отказа до PATCH можно поставить только чтение, никогда прежнюю запись.
 async function schedule(row,x,fresh,inTx){
  const changed=x.DataVersion!==row.job.version;
- if(!changed&&!row.invoice_error)return false;
+ if(!changed&&!row.refresh)return false;
  const {eligible}=require('./incoming');
  return inTx(async db=>{
   const {rows:[o]}=await db.query('SELECT * FROM orders WHERE id=$1 FOR UPDATE',[row.order_id]);
@@ -41,11 +41,13 @@ async function schedule(row,x,fresh,inTx){
     (SELECT FROM order_edit_locks WHERE order_id=$1 AND expires_at>now()) FOR UPDATE`,[o.id,row.state]);
   const j=u?.job;
   if(!j||!eligible(o,j)||j.ref!==row.job.ref||j.version!==row.job.version||
-   j.action!==row.job.action||!require('../paymentMethods').onReceipt(o.details?.payment)||
-   o.details.payment_review||o.points_used||o.cancel_request_id||o.details.delivery_price!==0)return false;
+   j.action!==row.job.action||o.cancel_request_id)return false;
+  if(j.action!=='poll'&&(!require('../paymentMethods').onReceipt(o.details?.payment)||
+   o.details.payment_review||o.points_used||o.details.delivery_price!==0))return false;
   if(u.state==='synced'){
    if(j.action!=='poll')return false;
-   await db.query("UPDATE ut_orders SET due=now() WHERE order_id=$1 AND due>now()",[o.id]);
+   const scheduled=await db.query("UPDATE ut_orders SET due=now() WHERE order_id=$1 AND due>now()",[o.id]);
+   return !!scheduled.rowCount;
   }else{
    if(u.state!=='error'||(!fresh&&!u.retry))return false;
    const next={...j,action:'poll',doc:j.prior||j.doc,names:j.priorNames||j.names,prior:null,priorNames:null,
@@ -64,9 +66,11 @@ async function watch(pool,inTx,query=read){
   if(!held)return;
   const {rows}=await db.query(`SELECT order_id,state,observed_version,
    o.onec_auto AND job->>'dispatch'='true' AND job->'map'->>'retail'='true' AS automatic,
-   state='error' AND job->>'action'='poll' AND (error ILIKE '%счёт%' OR job->>'forceRead' IS NOT NULL) AS invoice_error,
+   job->>'seriesStatus'='14' AND
+    ((state='error' AND u.updated_at<now()-interval '10 minutes' AND (job->>'action'='poll' OR error ILIKE '%счёт%')) OR
+     (state='synced' AND job->>'action'='poll' AND job->'shipment' IS NULL AND due>now())) AS refresh,
    jsonb_build_object('action',job->>'action','ref',job->>'ref','version',job->>'version') AS job
-   FROM ut_orders JOIN orders o ON o.id=order_id
+   FROM ut_orders u JOIN orders o ON o.id=order_id
    WHERE ${active} AND state IN ('synced','error') AND job->>'ref' IS NOT NULL AND job->>'version' IS NOT NULL
    AND (job->>'action'='poll' OR
      (state='error' AND job->'map'->>'retail'='true' AND job->>'action' IN ('prepareEdit','edit')

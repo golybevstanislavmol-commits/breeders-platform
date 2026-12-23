@@ -1,7 +1,8 @@
-const {exchange,Stop,check,checkWarehouse,fingerprint,draft}=require('./exchange');
+const {exchange,Stop,check,checkWarehouse,fingerprint,draft,inspection}=require('./exchange');
 const warehouse=require('./warehouse');
 const {observe}=require('./orderWatch');
 const incoming=require('./incoming');
+const shipment=require('./orderShipment');
 const {lineKey,ref,variant}=require('./identity');
 const intake=require('./intake');
 const clients=require('./newClient');
@@ -188,6 +189,8 @@ async function finish(db,id,job,result){
   Object.assign(o,updated);
  }
  const saved={...job,...result,invoiceStep:null,orderCheckpoint:null,prior:null,priorNames:null,revision:null,editActor:null,editAttempted:false,action:'poll',hash:fingerprint(o)};
+ if(result.shipment)await shipment.record(db,o,job.shipment,result.shipment);
+ if(result.closed||job.action!=='poll')delete saved.shipment;
  delete saved.seriesChoices;
  if(['create','edit','cancel'].includes(job.action)){
   delete saved.seriesWarning;
@@ -251,23 +254,33 @@ async function tick(pool,inTx,io){
     ORDER BY (state='synced'),due LIMIT 1 FOR UPDATE SKIP LOCKED) RETURNING *`)).rows[0];
   if(!row)return;
   const {order_id:id,job}=row;
+  let review;
   try{
    const o=(await client.query('SELECT * FROM orders WHERE id=$1',[id])).rows[0];
    check(job.hash===fingerprint(o)&&(job.action==='poll'||o.status==='confirmed'||o.status==='new'&&job.map?.retail),'Заказ изменился на сайте');
    // Если УТ уже изменила заказ, не готовим даже точку доставки для старой правки.
    // Для исходящей записи exchange дополнительно проверит версию перед PATCH.
    let current;
-   const receive=async()=>{
-    await observe(row,current,inTx);
-    const remote=await incoming.prepare(o,job,current,io);
-    await inTx(db=>incoming.apply(db,row,o,remote));
-    console.log('ut-order incoming',JSON.stringify({order:id,conflict:job.action!=='poll'||job.forceRead==='conflict'}));
-   };
    if(incoming.eligible(o,job)){
-    current=await (io||require('./exchange').inspection).lookup(require('./simulator').number(id));
-    if(current&&current.Статус!=='Закрыт'&&(job.forceRead||current.DataVersion!==job.version)){
-     await receive();
-     return;
+    current=await (io||inspection).lookup(require('./simulator').number(id));
+    if(current&&current.Статус!=='Закрыт'){
+     await observe(row,current,inTx);
+     review=await shipment.review(o,job,current,io);
+     if(job.forceRead||current.DataVersion!==job.version||!review.invoice||review.invoice.ref!==job.invoice.ref||
+        review.invoice.version!==job.invoice.version||review.invoice.number!==job.invoice.number){
+      const remote=await incoming.prepare(o,job,current,io,review);
+      await inTx(db=>incoming.apply(db,row,o,remote));
+      console.log('ut-order incoming',JSON.stringify({order:id,conflict:job.action!=='poll'||job.forceRead==='conflict',
+       invoiceReplaced:review.invoice.ref!==job.invoice.ref}));
+      shipment.report(id,job.shipment,review.shipment);
+      return;
+     }
+     // Только опрос использует сохранённый результат. Перед записью
+     // штатная проверка блокировки выполняется заново.
+     if(job.action!=='poll'){
+      checkWarehouse(review.warehouse,job.ref);
+      review=null;
+     }
     }
    }
    const save=async patch=>{
@@ -304,18 +317,11 @@ async function tick(pool,inTx,io){
     check(prepared.hash===job.hash&&!prepared.duplicate,'Изменены данные или номер уже существует');
     await save({...prepared,map:job.map,names:o.items.map(i=>i.name),action:'create'});
    }
-   let result;
-   try{
-    result=await exchange(job,save,io,x=>observe(row,x,inTx),job.action==='poll'?current:undefined);
-   }catch(e){
-    // У счёта своя DataVersion. Получаем его и без изменения версии заказа.
-    // Только до первой попытки записи, с повторной проверкой обоих документов.
-    if(!e.invoiceChanged||!current||!incoming.eligible(o,job)||!onReceipt(o.details.payment)||
-     o.points_used||o.details.payment_review||o.cancel_request_id||o.details.delivery_price!==0)throw e;
-    await receive();
-    return;
-   }
+   const poll=review?{...(io||inspection),warehouse:async()=>review.warehouse}:io;
+   const result=await exchange(job,save,poll,x=>observe(row,x,inTx),job.action==='poll'?current:undefined);
+   if(review)result.shipment=review.shipment;
    await inTx(db=>finish(db,id,job,result));
+   shipment.report(id,job.shipment,result.shipment);
   }catch(e){
    if(e instanceof Stop&&e.manualSeries&&await inTx(db=>refuseSeries(db,id,e)))return;
    // Never replay a refused change after the warehouse releases an order.
@@ -323,8 +329,25 @@ async function tick(pool,inTx,io){
    const stopped=e instanceof Stop&&e.warehouse;
    const retry=stopped?{...job,action:'poll',ref:e.ref,warehouse:e.warehouse,
     doc:job.prior||job.doc,names:job.priorNames||job.names,prior:null,priorNames:null,revision:null,editActor:null,editAttempted:false}:job;
+   // При отказе проверки не принимаем новую версию или привязку счёта.
+   // Менеджер всё равно должен видеть ордер и расхождение сумм.
+   const failed=e instanceof Stop?e.message:'Обмен прерван. Проверьте соединение и повторите сверку';
+   if(review&&retry.action==='poll'){
+    const snapshot={...retry,shipment:review.shipment,
+     warehouse:review.warehouse==='clear'?'unknown':review.warehouse};
+    await inTx(async db=>{
+     const {o,row:current}=await locked(db,id);
+     if(current?.state!=='working'||current.job.ref!==job.ref||current.job.version!==job.version)return;
+     await shipment.record(db,o,job.shipment,review.shipment);
+     await db.query("UPDATE ut_orders SET state='error',updated_at=now(),error=$2,job=$3 WHERE order_id=$1",
+      [id,failed,snapshot]);
+    });
+    console.log('ut-order review',JSON.stringify({order:id,documents:review.shipment.orders.length,
+     warning:review.shipment.warning?.kind||null}));
+    return;
+   }
    await client.query("UPDATE ut_orders SET state='error',updated_at=now(),error=$2,job=$3 WHERE order_id=$1",
-    [id,e instanceof Stop?e.message:'Обмен прерван. Проверьте соединение и повторите сверку',retry]);
+    [id,failed,retry]);
   }
  }finally{
   if(held)try{await client.query('SELECT pg_advisory_unlock(810153,1)')}catch(e){client.release(e);throw e}

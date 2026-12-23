@@ -254,4 +254,4 @@ async function save(db,req) {
   return true;
 }
 
-module.exports={prepare,lock,unlock,save};
+module.exports={prepare,lock,unlock,save,version};

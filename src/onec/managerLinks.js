@@ -1,4 +1,5 @@
 const {html}=require('../html');
+const {isLead,isStaff}=require('../department');
 const {condition,read}=require('./audit');
 const {ref}=require('./identity');
 const roles=['manager','lead_manager'];
@@ -57,13 +58,26 @@ async function setup(db,query=read){
  return {expected:initial.length,linked:current.filter(r=>r.manager_ref).length};
 }
 
+// В форму отдаём только идентификатор сотрудника и версию привязки.
+async function orderManagers(db,actor,choice=null){
+ if(!isLead(actor))return [];
+ const {rows}=await db.query(`SELECT u.id,u.name,m.revision${choice===null?'':',m.manager_ref'}
+  FROM users u JOIN ut_managers m ON m.uid=u.id
+  WHERE u.role=ANY($1) AND NOT u.is_admin AND NOT u.desk_guest AND m.manager_ref IS NOT NULL
+  ${choice===null?'ORDER BY u.name,u.id':"AND u.id::text||':'||m.revision::text=$2 FOR SHARE OF u,m"}`,
+  choice===null?[roles]:[roles,choice]);
+ return rows;
+}
+const employeeId=order=>order.onec_manager_id||order.created_by||order.manager;
 async function resolve(db,order,query=read){
- const uid=order.created_by||order.manager;
+ const uid=employeeId(order);
+ if(!!order.onec_manager_id!==!!order.onec_manager_ref)return null;
  if(!uid)return {};
- const {rows:[u]}=await db.query(`SELECT u.is_admin,u.role,m.manager_ref FROM users u
+ const {rows:[u]}=await db.query(`SELECT u.is_admin,u.desk_guest,u.role,m.manager_ref FROM users u
   LEFT JOIN ut_managers m ON m.uid=u.id WHERE u.id=$1`,[uid]);
- if(u?.is_admin)return {};
- if(!u||!roles.includes(u.role)||!u.manager_ref||!await byId(u.manager_ref,query))return null;
+ if(order.onec_manager_id&&u?.manager_ref!==order.onec_manager_ref)return null;
+ if(!order.onec_manager_id&&u?.is_admin)return {};
+ if(!isStaff(u)||!u.manager_ref||!await byId(u.manager_ref,query))return null;
  return {Менеджер_Key:u.manager_ref};
 }
 
@@ -92,7 +106,7 @@ async function panel(db,req,u,token){
  return html`<section class="panel" id="onec-manager">
   <h2>Менеджер в 1С</h2>
   <p>${link?.label||'Сотрудник не привязан'} ${link?.manager_ref&&html`<small style="overflow-wrap:anywhere">${link.manager_ref}</small>`}</p>
-  <p>В новых заказах указываем автора. Если заказ оформил покупатель, указываем закреплённого менеджера.</p>
+  <p>По умолчанию указываем автора заказа. Главный менеджер может выбрать другого сотрудника. В заказе покупателя указываем закреплённого менеджера.</p>
   ${!open?html`<a href="${url}?onec=1#onec-manager">${link?.manager_ref?'Изменить привязку':'Найти в 1С'}</a>`:html`
    <form method="get" action="${url}#onec-manager" class="form">
     <input type="hidden" name="onec" value="1">
@@ -142,4 +156,4 @@ function register({app,admin,wrap,flash,inTx}){
   res.redirect(303,'/admin/users/'+uid+'#onec-manager');
  }));
 }
-module.exports={register,panel,setup,resolve,directory,matches};
+module.exports={register,panel,setup,resolve,directory,matches,orderManagers,employeeId};

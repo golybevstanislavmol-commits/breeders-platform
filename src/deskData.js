@@ -146,10 +146,11 @@ const orderJoins = `FROM orders o JOIN users u ON u.id=o.user_id
   LEFT JOIN archive_contacts c ON c.id=u.desk_contact_id
   LEFT JOIN latest l ON l.subject=${subjectSQL}
   LEFT JOIN users owner ON owner.id=l.manager
+  LEFT JOIN users chosen ON chosen.id=o.onec_manager_id
   LEFT JOIN ut_orders ut ON ut.order_id=o.id
   ${locks.join}`;
-// Область доступа отдела общая. Авторство влияет только на личную очередь.
-const mine = '(l.manager=$1 OR o.created_by=$1)';
+// Личная очередь не меняет ни доступ отдела, ни фильтр ответственного за клиента.
+const mine = '(l.manager=$1 OR o.created_by=$1 OR o.onec_manager_id=$1)';
 const orderSource = user => `${orderJoins}
   WHERE ($1::int IS NULL OR (${allowed(user,subjectSQL,'l.manager')} AND ${assignable}))`;
 
@@ -179,7 +180,7 @@ const lineFields = `ut.job->'lineStatuses' AS line_statuses,
     THEN jsonb_build_object('lines',coalesce(ut.job->'prior'->'Товары',ut.job->'doc'->'Товары'),
       'balances',ut.job->'balances','closed',ut.job->'closed') END AS legacy_lines`;
 const fields = `o.*,${locks.fields},u.name,CASE WHEN u.desk_guest THEN '+'||u.phone ELSE u.phone END phone,
-  u.desk_guest,u.kennel,owner.name AS owner,l.manager AS owner_id,l.result='stop' AS stopped,${subjectSQL} subject,
+  u.desk_guest,u.kennel,owner.name AS owner,chosen.name AS onec_manager_name,l.manager AS owner_id,l.result='stop' AS stopped,${subjectSQL} subject,
   ${assignable} AS assignable,${syncFields},ut.job->>'number' AS remote_number`;
 const activeOrder = "o.status IN ('new','confirmed','shipped')";
 const needsSeries = `o.series_alert IS NOT NULL AND o.status IN ('new','confirmed')
@@ -581,6 +582,13 @@ async function create(db,req,normPhone) {
   await staffLock(db,req);
   const {rows:[prior]} = await db.query('SELECT id FROM orders WHERE created_by=$1 AND checkout_key=$2',[actor.id,b.key]);
   if (prior) return (await order(db,actor,prior.id)).id;
+  let selected;
+  if (Object.hasOwn(b,'order_manager')) {
+    check(isLead(actor),'Выбрать менеджера 1С может только главный менеджер.',403);
+    check(typeof b.order_manager==='string' && /^[1-9]\d{0,9}:[1-9]\d{0,9}$/.test(b.order_manager),'Выберите менеджера 1С.');
+    [selected]=await require('./onec/managerLinks').orderManagers(db,actor,b.order_manager);
+    check(selected,'Сотрудник недоступен или его привязка к 1С изменилась. Обновите форму и выберите менеджера заново.',409);
+  }
   const cfg = await checkoutConfig(db);
   check(b.revision === checkoutRevision(cfg, 'desk'), 'Условия оформления изменились. Обновите форму и проверьте адрес, дату и оплату.', 409);
   const previous = b.repeat_id ? await origin(db,actor,b.repeat_id,b.subject) : null;
@@ -610,8 +618,10 @@ async function create(db,req,normPhone) {
   const routingError=await require('./onec/orderRouting').apply(details,b);
   check(!routingError,routingError,409);
   await require('./deskSeries').apply(db,items,b.lines,details);
-  const {rows:[o]} = await db.query(`INSERT INTO orders (user_id,items,address,comment,total,details,checkout_key,created_by,points_used)
-    VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING id`,[buyer.id,JSON.stringify(items),details.address,comment,total,details,b.key,actor.id,points]);
+  const {rows:[o]} = await db.query(`INSERT INTO orders
+    (user_id,items,address,comment,total,details,checkout_key,created_by,points_used,onec_manager_id,onec_manager_ref)
+    VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) RETURNING id`,
+    [buyer.id,JSON.stringify(items),details.address,comment,total,details,b.key,actor.id,points,selected?.id,selected?.manager_ref]);
   if (points) {
     const spent=await award(db,{userId:buyer.id,amount:-points,reason:'redeem',refType:'order',
       refId:o.id,comment:'Заказ №'+o.id,createdBy:actor.id});
@@ -622,7 +632,8 @@ async function create(db,req,normPhone) {
     changes:items.filter(i=>i.base_price!=null).map(i=>({
       label:'Цена за шт. · '+[i.name,i.sku].filter(Boolean).join(' · '),from:rub(i.base_price),to:rub(i.price)
     })).concat(items.flatMap(i=>audit.seriesChanges(null,i)),
-      points?[{label:'Списано баллов',from:'0',to:String(points)}]:[]),
+      points?[{label:'Списано баллов',from:'0',to:String(points)}]:[],
+      selected?[{label:'Менеджер 1С',from:'',to:selected.name}]:[]),
     note:previous?'На основе заказа '+previous.label:b.subject==='new'?'Менеджер отметил согласие клиента на обработку данных.':null});
   return o.id;
 }

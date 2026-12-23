@@ -57,7 +57,7 @@ function pickupOptions(cfg, previous, linked) {
   </fieldset>`;
 }
 
-function orderFields(previous,linked,routing={divisions:[],defaults:{}}) {
+function orderFields(previous,linked,routing={divisions:[],defaults:{}},managers=[],actorId) {
   const {warehouseFor}=require('./onec/intake');
   const {warehouse}=require('./onec/orderRouting');
   const current=previous.orderWarehouse || (linked && warehouse(previous));
@@ -67,6 +67,13 @@ function orderFields(previous,linked,routing={divisions:[],defaults:{}}) {
   const found=divisions.some(d=>d.id===division?.id);
   return html`<section class="df-box">
     <h2><span>2</span>Данные заказа</h2>
+    ${!!managers.length&&html`<label>Менеджер 1С
+      <select name="order_manager" required>
+        ${!managers.some(m=>m.id===actorId)&&html`<option value="" disabled selected>Выберите менеджера</option>`}
+        ${managers.map(m=>html`<option value="${m.id}:${m.revision}" ${m.id===actorId&&'selected'}>${m.name}</option>`)}
+      </select>
+      <small>Будет указан в заказе и счёте 1С. Ответственный за клиента сохранится.</small>
+    </label>`}
     <div class="df-pair">
       <label>Склад заказа
         <select name="orderWarehouse" ${linked||!available.length?'disabled':'required'}>
@@ -170,7 +177,7 @@ function lotPicker() {
   </dialog>`;
 }
 
-function form({ base, token, key, cfg, client, routing, repeat = null, edit = null }) {
+function form({ base, token, key, cfg, client, routing, managers, actorId, repeat = null, edit = null }) {
   const methods = Object.keys(METHODS).filter(m => cfg[m]);
   const previous = edit?.details || repeat?.details || {};
   const other = !!edit && !!previous.for_other;
@@ -241,7 +248,7 @@ function form({ base, token, key, cfg, client, routing, repeat = null, edit = nu
           <small>Без личного кабинета и СМС. Номер останется неподтверждённым.</small>
         </fieldset>`}
       </section>
-      ${orderFields(previous,edit?.linked,routing)}
+      ${orderFields(previous,edit?.linked,routing,edit?[]:managers,actorId)}
       <section class="df-box">
         <h2><span>3</span>Товары</h2>
         <div id="df-series-notice" tabindex="-1" role="status" hidden data-notice="${JSON.stringify(edit?.seriesNotice || null)}">

@@ -378,6 +378,69 @@ test('Заказы главного менеджера и границы отд�
     assert.equal((await db.query('SELECT FROM verified_phones WHERE uid=$1',[buyer.id])).rowCount,0);
   });
 
+  await t.test('Главный выбирает менеджера 1С без смены автора и ответственного за клиента', async () => {
+    const buyer = await createUser('Покупатель с выбором менеджера',90);
+    const disabled = await createUser('Отключённый сотрудник',91,'staff_disabled');
+    await assign(buyer,secondLead);
+    const ref = randomUUID();
+    await db.query(`INSERT INTO ut_managers(uid,manager_ref,label,revision) VALUES
+      ($1,$2,'Главный менеджер',1),($3,$4,'Менеджер отдела',2),($5,$6,'Отключённый сотрудник',1),($7,NULL,NULL,1)`,
+      [lead.id,randomUUID(),manager.id,ref,disabled.id,randomUUID(),secondLead.id]);
+    const owner = await login(secondLead);
+    const select = /<select\b[^>]*name="order_manager"[^>]*>([\s\S]*?)<\/select>/;
+    const options = (await head.request(desk+'/new')).html.match(select)?.[1];
+    assert.ok(options);
+    assert.ok(!options.includes(ref));
+    const self = lead.id+':1', colleague = manager.id+':2';
+    const choices = [...options.matchAll(/<option\b[^>]*>/g)].map(m=>m[0]);
+    assert.ok(choices.some(tag=>tag.includes('value="'+self+'"') && tag.includes('selected')));
+    assert.ok(choices.some(tag=>tag.includes('value="'+colleague+'"') && !tag.includes('selected')));
+    assert.ok(!options.includes('value="'+disabled.id+':') && !options.includes('value="'+secondLead.id+':'));
+    assert.match((await owner.request(desk+'/new')).html,select);
+    assert.doesNotMatch((await rep.request(desk+'/new')).html,select);
+    assert.equal((await rep.create(buyer.subject,{order_manager:self})).status,403);
+    for (const order_manager of [ref,manager.id+':1',disabled.id+':1',secondLead.id+':1']) {
+      const rejected = await head.create(buyer.subject,{order_manager});
+      assert.ok([400,409].includes(rejected.status),'Ожидался отказ, HTTP '+rejected.status);
+    }
+    assert.equal((await db.query('SELECT FROM orders WHERE user_id=$1',[buyer.id])).rowCount,0);
+
+    const form = {key:randomUUID(),order_manager:colleague};
+    const created = await head.create(buyer.subject,form);
+    assert.equal(created.status,200,created.html.slice(0,200));
+    const {url} = JSON.parse(created.html);
+    const path = url.split('?')[0], id = Number(path.split('/').pop());
+    const replay = await head.create(buyer.subject,form);
+    assert.equal(replay.status,200);
+    assert.equal(JSON.parse(replay.html).url,url);
+    assert.deepEqual((await db.query('SELECT id,created_by,onec_manager_id,onec_manager_ref FROM orders WHERE user_id=$1',[buyer.id])).rows,
+      [{id,created_by:lead.id,onec_manager_id:manager.id,onec_manager_ref:ref}]);
+    assert.deepEqual((await db.query('SELECT manager FROM analytics_actions WHERE subject=$1',[buyer.subject])).rows,
+      [{manager:secondLead.id}]);
+    const events = (await db.query('SELECT actor,changes FROM order_events WHERE order_id=$1',[id])).rows;
+    assert.equal(events.length,1);
+    assert.equal(events[0].actor,lead.id);
+    assert.ok(events[0].changes.some(c=>c.label==='Менеджер 1С' && c.to==='Менеджер отдела'));
+    const query = '?q='+buyer.phone+'&source=manager';
+    for (const viewer of [head,rep,owner]) assert.deepEqual(await viewer.queue(query),[id]);
+    assert.deepEqual(await rep.queue(query+'&team=1&owner='+manager.id),[]);
+    assert.deepEqual(await rep.queue(query+'&team=1&owner='+secondLead.id),[id]);
+    const page = await rep.request(path);
+    assert.equal(page.status,200);
+    const summary = page.html.split('<section class="ds-box ds-summary">')[1].split('<section class="ds-box">')[0];
+    assert.match(summary,/Менеджер 1С/);
+    assert.match(summary,/Менеджер отдела/);
+    assert.match(summary,/Ответственный · Заместитель/);
+    assert.match(page.html,/href="\/manager\/orders#order-\d+">← Очередь заказов/);
+
+    const repeat = await head.request(desk+'/new?repeat='+id+'&subject='+buyer.subject);
+    assert.ok(repeat.html.match(select)?.[1].includes('value="'+self+'" selected'));
+    const ownOrder = await head.create(buyer.subject,{order_manager:self});
+    assert.equal(ownOrder.status,200);
+    assert.equal((await one('SELECT onec_manager_id FROM orders WHERE user_id=$1 AND id<>$2',[buyer.id,id])).onec_manager_id,lead.id);
+    assert.deepEqual(await rep.queue(query),[id]);
+  });
+
   await t.test('После понижения роли старый сеанс и сохранённая форма теряют доступ', async () => {
     await db.query("UPDATE users SET role='manager' WHERE id=$1",[lead.id]);
     const rejected = await head.change(freeId,'confirmed');

@@ -19,7 +19,10 @@ const supply=require('./orderSupply');
 const series=require('./orderSeries');
 const lineStatus=require('./lineStatus');
 function fingerprint(o){
- return createHash('sha256').update(JSON.stringify([o.user_id,o.items,o.total,o.points_used,o.details,o.comment])).digest('hex');
+ const values=[o.user_id,o.items,o.total,o.points_used,o.details,o.comment];
+ // У ранее созданных заказов сохраняем исходный отпечаток очереди.
+ if(o.onec_manager_id)values.push(o.onec_manager_id,o.onec_manager_ref);
+ return createHash('sha256').update(JSON.stringify(values)).digest('hex');
 }
 async function request(path,method='GET',data){
  const {url,authorization}=configuration(process.env);
@@ -89,12 +92,15 @@ async function draft(db,id,m,env=process.env,query=read,revision=null,resolveCli
   check(unit.Ref_Key?.toLowerCase()===id,'Подразделение заказа недоступно в 1С');
   details.Подразделение_Key=id;
  }
- if(retail&&!revision){
+ if(!revision&&(retail||s.o.onec_manager_id)){
   const manager=await require('./managerLinks').resolve(db,s.o,query);
   check(manager,'Проверьте привязку менеджера к действующему пользователю 1С в карточке сотрудника');
+  Object.assign(details,manager);
+ }
+ if(retail&&!revision){
   const accounts=await require('./retailBanks').resolve(query,a);
   check(accounts,'Проверьте банковские счета организации и розничного контрагента в 1С');
-  Object.assign(details,manager,accounts);
+  Object.assign(details,accounts);
  }
  if(retail&&!courier&&(!revision||revision.details)){
    const point=s.d.pickup_location;
@@ -259,10 +265,12 @@ async function exchange(job,save,io=api){
  };
  const unchanged=async()=>check((await reload()).DataVersion===x.DataVersion,'Параллельное изменение в 1С');
  function checkDetails(y){
-  if(!job.map?.retail||action!=='create')return;
+  if(action!=='create')return;
+  if(doc.Менеджер_Key)check(y.Менеджер_Key===doc.Менеджер_Key,'Проверьте поле в созданном заказе 1С · Менеджер');
+  if(!job.map?.retail)return;
   if(doc.ТребуетсяДоставка&&Object.hasOwn(doc,deliveryInfo))
    check(normalize(y[deliveryInfo])===normalize(doc[deliveryInfo]),'Проверьте дополнительную информацию по доставке в 1С');
-  for(const k of ['Подразделение_Key','Менеджер_Key','БанковскийСчет_Key','БанковскийСчетКонтрагента_Key','АдресДоставки'])
+  for(const k of ['Подразделение_Key','БанковскийСчет_Key','БанковскийСчетКонтрагента_Key','АдресДоставки'])
    if(doc[k])check(y[k]===doc[k],'Проверьте поле в созданном заказе 1С · '+k.replace('_Key',''));
  }
  checkDetails(x);

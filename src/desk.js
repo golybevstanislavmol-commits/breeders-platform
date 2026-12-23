@@ -98,10 +98,13 @@ function register({app,pool,admin,wrap,flash,page,inTx,normPhone,checkoutConfig,
     app.get(base+'/new',route(async(req,res)=>{
       const {client,repeat}=req.query.repeat ? await D.repeatOrder(pool,req.user,req.query.repeat,req.query.subject,base)
         : {client:req.query.subject ? await D.client(pool,req.user,req.query.subject) : null};
-      const [cfg,orderFields]=await Promise.all([checkoutConfig(),routing.directory()]);
+      const [cfg,orderFields,managers]=await Promise.all([
+        checkoutConfig(),routing.directory(),require('./onec/managerLinks').orderManagers(pool,req.user)
+      ]);
       if (client && !client.stopped) client.addresses=await addresses.list(pool,client.subject);
       const team=teamView(req.user,req.query) || !!client?.teamOrder;
-      show(req,res,'Новый заказ',form({base,client,repeat,cfg,routing:orderFields,token:token(req),key:randomUUID()}),
+      show(req,res,'Новый заказ',form({base,client,repeat,cfg,routing:orderFields,
+        managers,actorId:req.user.id,token:token(req),key:randomUUID()}),
         {newOrder:true,team,back:team?base+'?team=1':base});
     }));
     app.get(base+'/products',route(async(req,res)=>{

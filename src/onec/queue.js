@@ -63,6 +63,10 @@ function alignRevision(job,o,doc,revision){
   if(Object.hasOwn(old,key))doc[key]=old[key];
   else delete doc[key];
  }
+ if(o.onec_manager_ref){
+  check(old.Менеджер_Key===o.onec_manager_ref,'Проверьте менеджера исходного заказа 1С');
+  doc.Менеджер_Key=old.Менеджер_Key;
+ }
  const move=revision.details?.method==='courier'&&revision.details.date!==o.details.date;
  if(!move)doc.ДатаОтгрузки=old.ДатаОтгрузки;
  let next=Math.max(...old.Товары.map(t=>Number(t.КлючСвязи)));
@@ -251,6 +255,11 @@ async function tick(pool,inTx,io){
     Object.assign(job,patch);
     await client.query('UPDATE ut_orders SET job=$2 WHERE order_id=$1',[id,job]);
    };
+   // Ручной план или возобновление после подготовки без попытки записи.
+   if(job.action==='create'&&!job.attempted&&o.onec_manager_id){
+    const manager=await require('./managerLinks').resolve(client,o,io?.read);
+    check(manager&&manager.Менеджер_Key===job.doc.Менеджер_Key,'Проверьте привязку выбранного менеджера к 1С');
+   }
    if(job.action==='prepareEdit'){
     if(!require('./retailAccount').configured())await require('./retailAccount').refresh();
     await reviewRevision(client,o,job,job.revision);

@@ -1,5 +1,6 @@
 const {exchange,Stop,check,checkWarehouse,fingerprint,draft}=require('./exchange');
 const warehouse=require('./warehouse');
+const {observe}=require('./orderWatch');
 const {lineKey,ref,variant}=require('./identity');
 const intake=require('./intake');
 const clients=require('./newClient');
@@ -235,33 +236,6 @@ async function refuseSeries(db,id,e){
   [id,prior]);
  return true;
 }
-// Наблюдение не меняет согласованную job.version. Она нужна для защиты PATCH.
-async function observe(row,x,inTx){
- const {job,order_id:id}=row;
- const version=x?.DataVersion;
- if(!ref(job.ref)||ref(x?.Ref_Key)!==ref(job.ref)||!job.version||
-    typeof version!=='string'||!version.trim()||version===job.version||version===row.observed_version)return;
- await inTx(async db=>{
-  const {o,row:current}=await locked(db,id);
-  // Пока шёл GET, главный менеджер мог принять правку или запустить обмен.
-  if(!current||current.state!==row.state||current.job.action!==job.action||current.job.ref!==job.ref||
-     current.job.version!==job.version||current.observed_version===version||
-     !['new','confirmed','shipped'].includes(o.status))return;
-  await audit.record(db,o,null,{source:'onec',note:'Заказ изменён в 1С'});
-  await db.query('UPDATE ut_orders SET observed_version=$2 WHERE order_id=$1',[id,version]);
- });
-}
-
-// После расхождения или отказа в правке до PATCH читаем только версию по GUID.
-// Задание, блокировка правок и данные последней сверки сохраняются.
-async function observeError(row,inTx,query){
- const key=ref(row.job.ref);
- if(!key)return;
- const {read,condition}=require('./audit');
- const docs=await (query||read)('Document_ЗаказКлиента',['Ref_Key','DataVersion'],condition([key],'Ref_Key'),2);
- if(docs.length===1)await observe(row,docs[0],inTx);
-}
-
 // Session lock spans network calls. Durable attempt marker survives a lost response.
 async function tick(pool,inTx,io){
  const client=await pool.connect();
@@ -269,25 +243,11 @@ async function tick(pool,inTx,io){
  try{
   held=(await client.query('SELECT pg_try_advisory_lock(810153,1) ok')).rows[0].ok;
   if(!held)return;
-  const row=(await client.query(`UPDATE ut_orders SET
-    state=CASE WHEN state='error' THEN state ELSE 'working' END,
-    updated_at=CASE WHEN state='error' THEN updated_at ELSE now() END,
-    due=CASE WHEN state='error' THEN now()+interval '10 minutes' ELSE due END
-    WHERE order_id=(
-      SELECT order_id FROM ut_orders u WHERE due<=now()
-      AND (state IN ('queued','working','synced') OR
-        (state='error' AND job->>'ref' IS NOT NULL AND job->>'version' IS NOT NULL
-         AND (job->>'action'='poll' OR
-           (job->'map'->>'retail'='true' AND job->>'action' IN ('prepareEdit','edit')
-            AND job->>'editAttempted'='false' AND job->>'orderCheckpoint' IS NULL AND job->>'invoiceStep' IS NULL))
-         AND EXISTS(SELECT FROM orders o WHERE o.id=u.order_id AND o.status IN ('new','confirmed','shipped'))))
-      AND (state NOT IN ('synced','error') OR NOT EXISTS(SELECT FROM order_edit_locks l WHERE l.order_id=u.order_id AND l.expires_at>now()))
-      ORDER BY (state IN ('synced','error')),due LIMIT 1 FOR UPDATE SKIP LOCKED) RETURNING *`)).rows[0];
+  const row=(await client.query(`UPDATE ut_orders SET state='working',updated_at=now() WHERE order_id=(
+    SELECT order_id FROM ut_orders WHERE state IN ('queued','working','synced') AND due<=now()
+    AND (state<>'synced' OR NOT EXISTS(SELECT FROM order_edit_locks l WHERE l.order_id=ut_orders.order_id AND l.expires_at>now()))
+    ORDER BY (state='synced'),due LIMIT 1 FOR UPDATE SKIP LOCKED) RETURNING *`)).rows[0];
   if(!row)return;
-  if(row.state==='error'){
-   await observeError(row,inTx,io?.read);
-   return;
-  }
   const {order_id:id,job}=row;
   try{
    const o=(await client.query('SELECT * FROM orders WHERE id=$1',[id])).rows[0];
@@ -335,7 +295,7 @@ async function tick(pool,inTx,io){
    const stopped=e instanceof Stop&&e.warehouse;
    const retry=stopped?{...job,action:'poll',ref:e.ref,warehouse:e.warehouse,
     doc:job.prior||job.doc,names:job.priorNames||job.names,prior:null,priorNames:null,revision:null,editActor:null,editAttempted:false}:job;
-   await client.query("UPDATE ut_orders SET state='error',updated_at=now(),error=$2,job=$3,due=now()+interval '10 minutes' WHERE order_id=$1",
+   await client.query("UPDATE ut_orders SET state='error',updated_at=now(),error=$2,job=$3 WHERE order_id=$1",
     [id,e instanceof Stop?e.message:'Обмен прерван. Проверьте соединение и повторите сверку',retry]);
   }
  }finally{

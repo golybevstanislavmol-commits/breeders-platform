@@ -190,6 +190,7 @@ async function save(db,req) {
   const b=req.body;
   const o=await D.lockedOrder(db,req);
   checkVersion(o,b);
+  check(!Object.hasOwn(b,'order_manager'),'Менеджера 1С можно выбрать только при создании заказа.');
   check(b.subject===o.subject,'Проверьте клиента заказа.');
   if (o.exchange && b.draft!=null) {
     let payload;

@@ -51,7 +51,7 @@ async function lookup(products,external,query,retail){
  return out;
 }
 async function load(db,id,query=process.env.ONEC_ODATA_URL?read:null,revision=null){
- const {rows:[o]}=await db.query(`SELECT o.id,o.user_id,o.onec_auto,o.created_by,o.created_at,o.status,o.total,o.points_used,o.items,o.details,o.address,o.comment,
+ const {rows:[o]}=await db.query(`SELECT o.id,o.user_id,o.onec_auto,o.created_by,o.onec_manager_id,o.onec_manager_ref,o.created_at,o.status,o.total,o.points_used,o.items,o.details,o.address,o.comment,
    u.name,u.phone,u.email,u.kennel,u.is_admin,
    ARRAY(SELECT phone FROM verified_phones WHERE uid=u.id) verified,
    (SELECT a.manager FROM analytics_actions a WHERE a.subject='u'||u.id ORDER BY a.id DESC LIMIT 1) manager
@@ -59,8 +59,9 @@ async function load(db,id,query=process.env.ONEC_ODATA_URL?read:null,revision=nu
    ORDER BY (o.status<>'cancelled') DESC, (NOT u.is_admin) DESC,o.id DESC LIMIT 1`,[id]);
  if(!o)return null;
  if(revision)Object.assign(o,revision);
- const employee=o.created_by||o.manager;
- if(employee)o.managerLabel=(await db.query('SELECT label FROM ut_managers WHERE uid=$1',[employee])).rows[0]?.label;
+ const employee=require('./managerLinks').employeeId(o);
+ if(employee)o.managerLabel=(await db.query('SELECT label FROM ut_managers WHERE uid=$1 AND ($2::uuid IS NULL OR manager_ref=$2)',
+  [employee,o.onec_manager_ref])).rows[0]?.label;
  const {rows:products}=await db.query(`SELECT p.id,p.sku,p.pack,p.name,p.brand,
    p.onec_ref,p.onec_pack,p.onec_variant,p.onec_units,p.onec_issue
    FROM products p WHERE p.id=ANY($1::int[])`,[o.items.map(i=>i.product_id).filter(Number.isInteger)]);
@@ -144,7 +145,7 @@ function view(s,recent){
  ${field('Телефон',phone,(buyer.phone?'Заказ':'Профиль')+(verified?' · подтверждён':' · требует проверки'))}
  ${field('Электронная почта',o.email,'Текущий профиль')}
  ${field('Клиент','Да · частное лицо','Предлагаемый вариант для заводчика')}
- ${field('Менеджер',o.managerLabel||'Нет привязки к 1С',o.created_by?'Автор заказа на сайте':'Ответственный за клиента')}
+ ${field('Менеджер',o.managerLabel||'Нет привязки к 1С',o.onec_manager_id?'Выбран при оформлении':o.created_by?'Автор заказа на сайте':'Ответственный за клиента')}
  <p>Поиск дублей по персональным данным не выполнялся. Поле ВА_ИдентификаторСайта не используется.</p>`)}
  ${block('2. Контрагент',html`${field('Плательщик',payer,'В заказе нет отдельной карточки плательщика')}
  ${field('Заказчик',name,buyer.name?'Данные оформления':'Текущий профиль')}

@@ -380,7 +380,7 @@ test('Правка существующего заказа в рабочем м�
     denied(await other.edit(id,{ ...body,token:other.token }));
     denied(await owner.request(admin.url(id) + '/edit',body));
     for (const changes of [{ token:other.token },{ version:'' },{ revision:'old' },{ subject:'u' + colleague.id },
-      { total:1 },{ user_id:manager.id },{ status:'delivered' },{ points_used:1 },{ payment_review:'false' },
+      { order_manager:colleague.id+':1' },{ total:1 },{ user_id:manager.id },{ status:'delivered' },{ points_used:1 },{ payment_review:'false' },
       { payment:'invalid' },{ street:'' },{ expected_delivery:'0' }]) denied(await owner.edit(id,{ ...body,...changes }));
     for (const lines of [[],[original,original],[{ ...original,price:1 }],[{ ...added,price:1 }],
       [{ ...original,qty:0 }],[{ ...original,qty:1.5 }],[{ ...original,sku:'подмена' }]]) {

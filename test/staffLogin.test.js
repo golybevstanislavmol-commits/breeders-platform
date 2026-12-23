@@ -166,4 +166,22 @@ test('1С · привязки сотрудников, неоднозначнос
  assert.equal((await admin(change)).status,409);
  assert.equal((await links.setup(db,read)).linked,0);
  assert.equal((await get(uid)).manager_ref,null);
+ // У автора есть действующая привязка. Она не должна подменять явный выбор при проблемах с коллегой.
+ await db.query("UPDATE users SET role='lead_manager' WHERE id=$1",[second]);
+ await db.query('INSERT INTO ut_managers(uid,manager_ref,label) VALUES ($1,$2,$3)',[second,b.Ref_Key,b.Description]);
+ const delegated={created_by:second,manager:second,onec_manager_id:uid,onec_manager_ref:a.Ref_Key};
+ const replacement=person('Мария Другая');
+ const directory=async(k,f,where)=>[a,b,replacement].filter(p=>where.includes(p.Ref_Key));
+ assert.deepEqual(await links.resolve(db,{...delegated,onec_manager_id:second,onec_manager_ref:b.Ref_Key},directory),
+  {Менеджер_Key:b.Ref_Key});
+ assert.equal(await links.resolve(db,delegated,directory),null);
+ const rebind=p=>db.query('UPDATE ut_managers SET manager_ref=$2,label=$3,revision=revision+1 WHERE uid=$1',
+  [uid,p.Ref_Key,p.Description]);
+ await rebind(replacement);
+ assert.equal(await links.resolve(db,delegated,directory),null);
+ await rebind(a);
+ assert.deepEqual(await links.resolve(db,delegated,directory),{Менеджер_Key:a.Ref_Key});
+ assert.equal(await links.resolve(db,delegated,async()=>[{...a,Недействителен:true}]),null);
+ await db.query("UPDATE users SET role='staff_disabled' WHERE id=$1",[uid]);
+ assert.equal(await links.resolve(db,delegated,directory),null);
 });

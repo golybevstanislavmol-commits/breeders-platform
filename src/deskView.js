@@ -353,6 +353,7 @@ function detail(base,o,events,token,assign,snapshot,runs,data,row) {
         ${!readOnly && !o.lock_id && !retry && (!seriesIssue(o)||blocked) && blocked!==flow.paymentEditBlock && (blocked ? html`<small>${blocked} ${['queued','working'].includes(o.exchange)&&html`<a href="${base}/${o.id}${search(data,row)}">Обновить статус</a>`}</small>` : html`<a class="ds-btn ds-soft" data-write href="${base}/${o.id}/edit${search(data,row)}" ${warehouseGuard(o)}>${o.my_draft?'Продолжить редактирование':'Изменить заказ'}</a>`)}
         ${!admin && !readOnly && html`<div class="ds-pair ds-tip"><b>${o.owner_id?'Ответственный · '+o.owner:'Без ответственного'}</b>
           ${data.lead && !o.lock_id && !o.stopped && html`<a data-write href="${profile}${profile.includes('?')?'&':'?'}assign=1#responsible">${o.owner_id?'Передать клиента':'Назначить ответственного'} →</a>`}</div>`}
+        ${o.onec_manager_name && html`<p><b>Менеджер 1С</b> · ${o.onec_manager_name}</p>`}
         <div class="ds-pair"><h2>${readOnly ? o.name : html`<a href="${profile}">${o.name} →</a>`}</h2>
           ${o.stopped?html`<b class="ds-warn">Не связываться ${!admin&&o.phone}</b>`:html`<a href="tel:${o.phone}">${o.phone}</a>`}
         </div>

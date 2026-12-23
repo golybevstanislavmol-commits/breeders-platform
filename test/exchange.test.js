@@ -497,6 +497,33 @@ test('Розница · сразу проводим новый заказ сот
  const staffDraft=()=>draft(db,staffOrder.id,intake.retailMap(d),env,io.read);
  const prepared=await staffDraft();
  assert.equal(prepared.doc.Менеджер_Key,manager);
+ await t.test('Главный менеджер создаёт заказ за коллегу · в заказе и счёте 1С выбранный сотрудник, автор сохранён',async()=>{
+  const lead=(await db.query(`INSERT INTO users(name,staff_login,role,password_hash,referral_code)
+   VALUES ('Анна Главная','lead.test','lead_manager','!','tstaff2') RETURNING id`)).rows[0];
+  const leadRef=id();
+  await db.query('INSERT INTO ut_managers(uid,manager_ref,label) VALUES ($1,$2,$3)',[lead.id,leadRef,'Анна Главная']);
+  const delegated=await add(lead.id);
+  await db.query('UPDATE orders SET onec_auto=true,onec_manager_id=$2,onec_manager_ref=$3 WHERE id=$1',
+   [delegated.id,user.id,manager]);
+  const remote=fake();
+  remote.read=async(name,fields,filter)=>name==='Catalog_Пользователи'&&filter.includes(leadRef)?
+   [{Ref_Key:leadRef,Description:'Анна Главная',Недействителен:false,DeletionMark:false}]:io.read(name,fields,filter);
+  const map=intake.retailMap(d);
+  const job={...await draft(db,delegated.id,map,env,remote.read),map,action:'create',dispatch:true};
+  // Подготовленный план не должен уйти от имени другого сотрудника после смены привязки.
+  await db.query("INSERT INTO ut_orders(order_id,state,job,due) VALUES ($1,'queued',$2,'2000-01-01')",[delegated.id,job]);
+  await db.query('UPDATE ut_managers SET manager_ref=$2 WHERE uid=$1',[user.id,id()]);
+  await tick(pool,fn=>fn(db),remote);
+  assert.match((await db.query('SELECT error FROM ut_orders WHERE order_id=$1',[delegated.id])).rows[0].error,/привязку выбранного менеджера/);
+  assert.equal(remote.creates,0);
+  await db.query('DELETE FROM ut_orders WHERE order_id=$1',[delegated.id]);
+  await db.query('UPDATE ut_managers SET manager_ref=$2 WHERE uid=$1',[user.id,manager]);
+  await exchange(job,patch=>Object.assign(job,patch),remote);
+  assert.equal(remote.x.Менеджер_Key,manager);
+  assert.equal(remote.invoice.x.Менеджер_Key,manager);
+  assert.equal(remote.invoice.x.ДокументОснование,remote.x.Ref_Key);
+  assert.equal((await db.query('SELECT created_by FROM orders WHERE id=$1',[delegated.id])).rows[0].created_by,lead.id);
+ });
  await db.query('UPDATE ut_managers SET manager_ref=NULL,label=NULL WHERE uid=$1',[user.id]);
  await assert.rejects(staffDraft(),/привязку менеджера/);
  for(const payment of ['cash','online']){

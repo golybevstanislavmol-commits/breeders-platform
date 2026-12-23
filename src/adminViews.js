@@ -302,7 +302,7 @@ function user({ u, staffPanel, balance, history, counts, sites = [], loy }) {
   </div><div>
     <div class="stat"><b>${pts(balance)}</b><span>баллов</span></div>
     ${loy ? html`<div class="panel"><b>Уровень: ${loy.tier.name}</b> ${loy.manual ? html`<span class="muted">(закреплён вручную)</span>` : html`<span class="muted">(автоматически)</span>`}<br>
-      <span class="muted small">Заказов ${loy.stats.orders} · оборот за ${TURNOVER_MONTHS} мес. ${rub(loy.stats.turnover)} · приглашённых с заказом ${loy.stats.referrals} · профиль ${loy.stats.profile}%</span>
+      <span class="muted small">Доставлено заказов · ${loy.stats.orders} · оборот за ${TURNOVER_MONTHS} мес. ${rub(loy.stats.turnover)} · приглашённых с заказом ${loy.stats.referrals} · профиль ${loy.stats.profile}%</span>
       <form method="post" action="/admin/users/${u.id}/tier" class="mini">
         <select name="tier_id"><option value="">Автоматически</option>${loy.tiers.map(t => html`<option value="${t.id}" ${u.tier_id === t.id ? 'selected' : ''}>${t.name}</option>`)}</select>
         <button class="btn small">Закрепить</button></form></div>` : ''}

@@ -108,7 +108,10 @@ async function contact(pool,id,token){
   if(!c)return;
   const available=c.disposition==='customer'||(!c.suspect&&c.disposition==='pending');
   const subject='c'+c.id;
-  const addresses=available&&c.result!=='stop'?await require('../services/clientAddresses').list(pool,subject):[];
+  const [addresses,shopOrders]=await Promise.all([
+    available&&c.result!=='stop'?require('../services/clientAddresses').list(pool,subject):[],
+    available?require('../adminClientOrders').clientOrders(pool,subject):'',
+  ]);
   const {rows:orders}=await pool.query(`SELECT ${selectOrder} FROM archive_orders o WHERE o.phones @> ARRAY[$1::text] ORDER BY o.ordered DESC`,[c.phone]);
   const {rows:groups}=await pool.query(groupStats+`SELECT g.*,s.* FROM archive_groups g JOIN stats s ON g.id=s.group_id WHERE $1=ANY(g.phones) ORDER BY mentions DESC`,[c.phone]);
   const single=orders.filter(o=>!o.group_id);
@@ -119,7 +122,7 @@ async function contact(pool,id,token){
   return html`${back('contacts')}<h1>${phone(c.phone)}</h1>
     <section class="panel"><b>${badge(c)}</b>
     ${c.uid?html`<p>Подтверждён по СМС · кабинет № ${c.uid} · ${c.main?"основной":"дополнительный"}</p>`:""}
-    <p>С одним номером · ${single.length} &nbsp; В группах · ${orders.length-single.length}</p>
+    <p>В архиве 1С с одним номером · ${single.length} &nbsp; В группах · ${orders.length-single.length}</p>
     ${totals.size?html`<p>Сумма проведённых заказов с одним номером · <b>${[...totals].map(([k,v])=>money(v/100,k)).join(' + ')}</b></p>`:''}
     ${c.suspect?html`<p class="minus">В исходных данных есть подпись менеджера, водителя или курьера. Проверьте назначение номера.</p>`:''}
     ${guesses.length?html`<p>Возможные имена из комментариев · ${guesses.slice(0,8).join(', ')}</p>`:''}
@@ -130,6 +133,7 @@ async function contact(pool,id,token){
       <label>Контакт<select name="status">${options(dispositions,c.disposition)}</select></label>
       <button class="btn small">Сохранить</button>
     </form><p class="muted">Статус «Клиент» разрешает просмотр покупок после проверки по СМС. Для групп также нужна роль «Основной».</p></section>
+    ${shopOrders}
     ${require('../managerClients').addressBook(addresses,subject)}
     ${available?await require('../manager').assignment(pool,subject,token):''}
     <details class="panel"><summary class="minus">Удалить из базы — не питомник</summary>
@@ -141,7 +145,7 @@ async function contact(pool,id,token){
         <button class="btn small" name="action" value="remove">Удалить безвозвратно</button>
       </form></details>
     ${groups.length?html`<section class="panel"><h2>Группы · ${groups.length}</h2>${groups.map(groupLink)}</section>`:''}
-    <section class="panel"><h2>Все упоминания в заказах · ${orders.length}</h2>${orders.map(orderLink)}</section>`;
+    <section class="panel"><h2>Упоминания телефона в архиве 1С · ${orders.length}</h2>${orders.map(orderLink)}</section>`;
 }
 async function group(pool,id,token){
   const {rows:[g]}=await pool.query('SELECT * FROM archive_groups WHERE id=$1',[id]);

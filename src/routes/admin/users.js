@@ -110,7 +110,10 @@ module.exports = function register(app) {
   app.get('/admin/users/:id', admin, wrap(async (req, res) => {
     res.set('X-Frame-Options', 'DENY');
     const id = toInt(req.params.id);
-    const u = (await pool.query('SELECT * FROM users WHERE id=$1', [id])).rows[0];
+    const u = (await pool.query(`SELECT u.*,
+      (u.desk_contact_id IS NULL OR c.disposition='customer' OR
+       (c.disposition='pending' AND NOT c.suspect)) AS order_client
+      FROM users u LEFT JOIN archive_contacts c ON c.id=u.desk_contact_id WHERE u.id=$1`, [id])).rows[0];
     if (!u) return res.status(404).send('Не найден');
     const access = await rolePanel(pool,req,u,staff.token);
     if (u.staff_login) return adminPage(req, res, u.name, A.staffUser({ u, access, counts:await counts(), token:staff.token(req) }));
@@ -119,8 +122,12 @@ module.exports = function register(app) {
     const sites = (await pool.query('SELECT id, slug, title, published FROM kennel_sites WHERE user_id=$1 ORDER BY id', [id])).rows;
     const subject = u.desk_contact_id ? 'c'+u.desk_contact_id : 'u'+u.id;
     const buyer = !u.is_admin && u.role==='breeder';
-    const addresses = buyer ? await require('../../services/clientAddresses').list(pool,subject) : [];
+    const [addresses,shopOrders] = buyer ? await Promise.all([
+      require('../../services/clientAddresses').list(pool,subject),
+      u.order_client && require('../../adminClientOrders').clientOrders(pool,subject),
+    ]) : [[], ''];
     const staffPanel=html`${access}${buyer && await staff.assignment(pool,subject,staff.token(req))}
+      ${shopOrders}
       ${require('../../managerClients').addressBook(addresses,subject)}`;
     adminPage(req, res, u.name, A.user({ u, staffPanel, balance: await balance(pool, id), history, counts: await counts(), sites, loy: await loyalty(pool, u) }));
   }));

@@ -1,6 +1,7 @@
 const {exchange,Stop,check,checkWarehouse,fingerprint,draft}=require('./exchange');
 const warehouse=require('./warehouse');
 const {observe}=require('./orderWatch');
+const incoming=require('./incoming');
 const {lineKey,ref,variant}=require('./identity');
 const intake=require('./intake');
 const clients=require('./newClient');
@@ -79,6 +80,7 @@ function alignRevision(job,o,doc,revision){
  }
  doc.ЭтапыГрафикаОплаты=[{...old.ЭтапыГрафикаОплаты[0],СуммаПлатежа:doc.СуммаДокумента,
   ...(move?{ДатаОтгрузки:doc.ДатаОтгрузки,ДатаПлатежа:doc.ДатаОтгрузки}:{})}];
+ require('./incomingNotes').alignNotes(job,o,doc,revision);
 }
 async function reviewRevision(db,o,job,revision){
  check(intake.enabled()&&intake.retail()&&o.onec_auto&&job.map?.retail&&job.posted&&job.remote==='КОбеспечению'&&
@@ -252,6 +254,22 @@ async function tick(pool,inTx,io){
   try{
    const o=(await client.query('SELECT * FROM orders WHERE id=$1',[id])).rows[0];
    check(job.hash===fingerprint(o)&&(job.action==='poll'||o.status==='confirmed'||o.status==='new'&&job.map?.retail),'Заказ изменился на сайте');
+   // Если УТ уже изменила заказ, не готовим даже точку доставки для старой правки.
+   // Для исходящей записи exchange дополнительно проверит версию перед PATCH.
+   let current;
+   const receive=async()=>{
+    await observe(row,current,inTx);
+    const remote=await incoming.prepare(o,job,current,io);
+    await inTx(db=>incoming.apply(db,row,o,remote));
+    console.log('ut-order incoming',JSON.stringify({order:id,conflict:job.action!=='poll'||job.forceRead==='conflict'}));
+   };
+   if(incoming.eligible(o,job)){
+    current=await (io||require('./exchange').inspection).lookup(require('./simulator').number(id));
+    if(current&&current.Статус!=='Закрыт'&&(job.forceRead||current.DataVersion!==job.version)){
+     await receive();
+     return;
+    }
+   }
    const save=async patch=>{
     Object.assign(job,patch);
     await client.query('UPDATE ut_orders SET job=$2 WHERE order_id=$1',[id,job]);
@@ -286,7 +304,17 @@ async function tick(pool,inTx,io){
     check(prepared.hash===job.hash&&!prepared.duplicate,'Изменены данные или номер уже существует');
     await save({...prepared,map:job.map,names:o.items.map(i=>i.name),action:'create'});
    }
-   const result=await exchange(job,save,io,x=>observe(row,x,inTx));
+   let result;
+   try{
+    result=await exchange(job,save,io,x=>observe(row,x,inTx),job.action==='poll'?current:undefined);
+   }catch(e){
+    // У счёта своя DataVersion. Получаем его и без изменения версии заказа.
+    // Только до первой попытки записи, с повторной проверкой обоих документов.
+    if(!e.invoiceChanged||!current||!incoming.eligible(o,job)||!onReceipt(o.details.payment)||
+     o.points_used||o.details.payment_review||o.cancel_request_id||o.details.delivery_price!==0)throw e;
+    await receive();
+    return;
+   }
    await inTx(db=>finish(db,id,job,result));
   }catch(e){
    if(e instanceof Stop&&e.manualSeries&&await inTx(db=>refuseSeries(db,id,e)))return;

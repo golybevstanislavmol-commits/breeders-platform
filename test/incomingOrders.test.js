@@ -1,0 +1,228 @@
+const test=require('node:test');
+const assert=require('node:assert/strict');
+const {randomUUID:id}=require('node:crypto');
+const {Pool}=require('pg');
+const {startLocal}=require('../scripts/local-test');
+const {fingerprint}=require('../src/onec/exchange');
+const {watch}=require('../src/onec/orderWatch');
+const {tick}=require('../src/onec/queue');
+const {number}=require('../src/onec/simulator');
+
+test('Автоматическое получение заказов из 1С через наблюдатель и очередь',async t=>{
+ const vat=id(),manager=id();
+ const env={TEST_PORT:'35473',ONEC_ORDER_EXCHANGE:'1',ONEC_ORDER_AUTO:'1',
+  ONEC_ORDER_MODE:'retail',ONEC_VAT_RATES:JSON.stringify({[vat]:22})};
+ for(const [key,value] of Object.entries(env)){
+  const prev=process.env[key];
+  process.env[key]=value;
+  t.after(()=>{if(prev==null)delete process.env[key];else process.env[key]=prev});
+ }
+ const {db,close}=await startLocal();
+ const url=new URL(process.env.TEST_DATABASE_URL);
+ url.pathname='/'+db.database;
+ const pool=new Pool({connectionString:url.href,types:require('../src/money').types});
+ t.after(async()=>{await pool.end();await close()});
+ const tx=async f=>{
+  await db.query('BEGIN');
+  try{const r=await f(db);await db.query('COMMIT');return r}
+  catch(e){await db.query('ROLLBACK');throw e}
+ };
+ const one=async(sql,params)=>(await db.query(sql,params)).rows[0];
+ const {id:buyer}=await one('SELECT id FROM users WHERE is_admin LIMIT 1');
+ const {id:actor}=await one(`INSERT INTO users(name,phone,password_hash,role,referral_code)
+  SELECT 'Менеджер','+79000000541',password_hash,'manager',$1 FROM users WHERE id=$2 RETURNING id`,[id(),buyer]);
+ await db.query("INSERT INTO ut_managers(uid,manager_ref,label) VALUES($1,$2,'Менеджер')",[actor,manager]);
+ const p=await one(`INSERT INTO products(brand,name,sku,price,stock,onec_ref,onec_pack,onec_units)
+  VALUES('Марка','Корм','T100',122,30,$1,$2,1) RETURNING *`,[id(),id()]);
+
+ async function setup(sub,{edit=false,error=false,attempted=false}={}){
+  const item={product_id:p.id,sku:p.sku,name:p.name,price:122,qty:1};
+  const details={method:'pickup',point:'Москва',orderWarehouse:'Москва',payment:'cash',delivery_price:0};
+  const o=await one(`INSERT INTO orders(user_id,items,total,address,status,details,created_by,onec_auto,
+    onec_manager_id,onec_manager_ref) VALUES($1,$2,122,'Москва','new',$3,$4,true,$4,$5) RETURNING *`,
+   [buyer,JSON.stringify([item]),details,actor,manager]);
+  // В каждом подтесте только один активный заказ попадает в очередь.
+  sub.after(async()=>{await db.query("UPDATE ut_orders SET state='done' WHERE order_id=$1",[o.id])});
+  const map={retail:true,partner:id(),party:id(),warehouse:id()};
+  const keys={Организация_Key:id(),Партнер_Key:map.partner,Контрагент_Key:map.party,
+   Валюта_Key:id(),БанковскийСчет_Key:id(),БанковскийСчетКонтрагента_Key:id(),Менеджер_Key:manager};
+  const date='2030-01-15T00:00:00';
+  const line={LineNumber:1,КлючСвязи:'1',ИдентификаторСтроки:id(),СтавкаНДС_Key:vat,
+   Номенклатура_Key:p.onec_ref,Упаковка_Key:p.onec_pack,Склад_Key:map.warehouse,ДатаОтгрузки:date,
+   ВариантОбеспечения:'Отгрузить',Отменено:false};
+  const header={...keys,НомерПоДаннымКлиента:number(o.id),ДатаОтгрузки:date,Date:date,Склад_Key:map.warehouse,
+   Соглашение_Key:id(),Подразделение_Key:id(),Статус:'КОбеспечению',СкидкиРассчитаны:true,ЦенаВключаетНДС:true,
+   ТребуетсяДоставка:false,СпособДоставки:'Самовывоз',Комментарий:'Тест',Posted:false};
+  const doc=(qty,price)=>({...header,СуммаДокумента:qty*price,
+   ЭтапыГрафикаОплаты:[{LineNumber:1,ДатаПлатежа:date,ПроцентПлатежа:100,СуммаПлатежа:qty*price,ЭтоЗалогЗаТару:false}],
+   Товары:[{...line,КоличествоУпаковок:qty,Количество:qty,Цена:price,Сумма:qty*price,СуммаСНДС:qty*price,
+    СуммаНДС:Math.round(qty*price*2200/122)/100}]});
+  const job={hash:fingerprint(o),doc:doc(1,122),map,ref:id(),action:'poll',dispatch:true,seriesStatus:14,
+   posted:true,warehouse:'clear',remote:header.Статус,number:'UT-'+o.id,version:'v1',names:[item.name],
+   invoice:{ref:id(),version:'i1',number:'INV-'+o.id,posted:true,annulled:false}};
+  const payload={fields:{},lines:[{id:p.id,sku:p.sku,price:122,qty:3}]};
+  if(edit){
+   Object.assign(job,{action:'edit',editAttempted:attempted,editActor:actor,prior:job.doc,priorNames:job.names,
+    doc:doc(3,122),revision:{items:[{...item,qty:3}],details,total:366,address:o.address,comment:o.comment}});
+   await db.query(`INSERT INTO order_edit_drafts(order_id,editor_id,version,revision,writer,seq,payload)
+    VALUES($1,$2,$3,$4,$5,1,$6)`,[o.id,actor,'a'.repeat(64),'b'.repeat(43),id(),payload]);
+  }
+  const message=edit?'Заказ изменён в 1С. Сверьте его вручную':'Состав или сумма изменены в 1С';
+  await db.query(`INSERT INTO ut_orders(order_id,state,actor,job,due,error,updated_at,observed_version)
+   VALUES($1,$2,$3,$4,now()+$5::interval,$6,now()-interval '1 day',$7)`,
+   [o.id,error?'error':edit?'queued':'synced',actor,job,edit?'0 seconds':'10 minutes',error?message:null,error?'v2':null]);
+  const x={...doc(2,244),Ref_Key:job.ref,Number:job.number,DataVersion:'v2',Posted:true,Согласован:true,DeletionMark:false};
+  const bill={...keys,Ref_Key:job.invoice.ref,Number:job.invoice.number,DataVersion:'i2',Posted:true,DeletionMark:false,
+   ДокументОснование:x.Ref_Key,ДокументОснование_Type:'StandardODATA.Document_ЗаказКлиента',
+   ЧастичнаяОплата:false,Аннулирован:false,СуммаДокумента:488,ЭтапыГрафикаОплаты:x.ЭтапыГрафикаОплаты};
+  const writes=[];
+  const write=async()=>{writes.push('write');throw Error('Запись в УТ не ожидалась')};
+  const io={create:write,patch:write,post:write,createPoint:write,read:assert.fail,
+   lookup:async n=>{assert.equal(n,number(o.id));return structuredClone(x)},
+   warehouse:async()=>'clear',
+   stock:async()=>[{free:20,shipping:2,paperwork:2,reserved:0,need:0,picking:false}],
+   invoice:{create:write,patch:write,post:write,find:async ref=>{
+    assert.equal(ref,x.Ref_Key);return [structuredClone(bill)];
+   },byId:async()=>structuredClone(bill)}};
+  sub.after(()=>assert.deepEqual(writes,[]));
+  const run=()=>tick(pool,tx,io);
+  const minute=()=>watch(pool,tx,async()=>[{Ref_Key:x.Ref_Key,DataVersion:x.DataVersion}]);
+  const state=()=>one(`SELECT o.*,u.job,u.state,u.error FROM orders o JOIN ut_orders u ON u.order_id=o.id
+   WHERE o.id=$1`,[o.id]);
+  const history=async()=>(await db.query('SELECT actor,source,note,changes FROM order_events WHERE order_id=$1 ORDER BY id',[o.id])).rows;
+  const imported=async()=>{
+   const saved=await state();
+   assert.equal(saved.state,'synced',saved.error);
+   assert.equal(saved.total,488);
+   assert.deepEqual(saved.items,[{...item,price:244,qty:2,base_price:122}]);
+   assert.equal(saved.created_by,actor);
+   assert.equal(saved.edit_revision,o.edit_revision+1);
+   assert.equal(saved.job.action,'poll');
+   assert.equal(saved.job.hash,fingerprint(saved));
+   assert.equal(saved.job.version,x.DataVersion);
+   assert.equal(saved.job.invoice.version,bill.DataVersion);
+   assert.equal(saved.job.doc.Товары[0].КоличествоУпаковок,2);
+   assert.equal(saved.job.doc.СуммаДокумента,488);
+   assert.ok(saved.job.lineStatuses?.byLine);
+   assert.ok(!saved.job.revision&&!saved.job.prior);
+   assert.ok((await history()).some(e=>e.source==='onec'&&e.actor===null&&e.changes?.length));
+  };
+  return {o,x,job,io,bill,run,minute,state,history,imported,payload};
+ }
+
+ await t.test('Изменение версии ускоряет опрос, новые количества, цены и счёт принимаются один раз',async sub=>{
+  const {o,minute,run,imported,history}=await setup(sub);
+  await minute();
+  await run();
+  await imported();
+  const events=await history();
+  await minute();
+  await db.query('UPDATE ut_orders SET due=now() WHERE order_id=$1',[o.id]);
+  await run();
+  await imported();
+  assert.deepEqual(await history(),events);
+ });
+ await t.test('Новый менеджер по GUID меняется в заказе и истории, автор остаётся прежним',async sub=>{
+  const {x,bill,minute,run,imported,state,history}=await setup(sub);
+  const next=id();
+  const {id:uid}=await one(`INSERT INTO users(name,phone,password_hash,role,referral_code)
+   SELECT 'Другой менеджер','+79000000542',password_hash,'manager',$1 FROM users WHERE id=$2 RETURNING id`,[id(),buyer]);
+  await db.query("INSERT INTO ut_managers(uid,manager_ref,label) VALUES($1,$2,'Другой менеджер')",[uid,next]);
+  x.Менеджер_Key=bill.Менеджер_Key=next;
+  await minute();
+  await run();
+  await imported();
+  const saved=await state();
+  assert.equal(saved.onec_manager_id,uid);
+  assert.equal(saved.onec_manager_ref,next);
+  assert.equal(saved.job.doc.Менеджер_Key,next);
+  assert.equal(saved.created_by,actor);
+  const changes=(await history()).flatMap(e=>e.changes||[]);
+  assert.deepEqual(changes.find(c=>c.label==='Менеджер 1С'),
+   {label:'Менеджер 1С',from:'Менеджер',to:'Другой менеджер'});
+ });
+ await t.test('Смена версии заказа во время сверки не закрепляет промежуточный состав или счёт',async sub=>{
+  const {o,io,job,minute,run,state}=await setup(sub);
+  const lookup=io.lookup;
+  let reads=0;
+  io.lookup=async n=>{
+   const doc=await lookup(n);
+   if(++reads>1)doc.DataVersion='v3';
+   return doc;
+  };
+  await minute();
+  await run();
+  const saved=await state();
+  assert.ok(reads>=2);
+  assert.equal(saved.state,'error');
+  assert.deepEqual(saved.items,o.items);
+  assert.equal(saved.total,o.total);
+  assert.equal(saved.edit_revision,o.edit_revision);
+  assert.equal(saved.job.version,job.version);
+  assert.deepEqual(saved.job.invoice,job.invoice);
+ });
+ for(const [name,opts] of [
+  ['1С приоритетнее ожидающей отправки правки, черновик автора сохранён',{edit:true}],
+  ['Заказ со старым расхождением получает уже замеченную версию',{error:true}],
+  ['Конфликт до первой записи может разрешиться автоматически',{edit:true,error:true}]
+ ])await t.test(name,async sub=>{
+  const {o,minute,run,imported,payload}=await setup(sub,opts);
+  if(opts.error)await minute();
+  await run();
+  await imported();
+  if(opts.edit){
+   const draft=await one('SELECT payload FROM order_edit_drafts WHERE order_id=$1 AND editor_id=$2',[o.id,actor]);
+   assert.deepEqual(draft.payload,payload);
+  }
+ });
+ for(const [name,change] of [
+  ['появился ордер',({io})=>{io.warehouse=async()=>'locked'}],
+  ['изменена упаковка без связи',({x})=>{x.Товары[0].Упаковка_Key=id()}],
+  ['изменена ссылка на заказ',({x})=>{x.Ref_Key=id()}],
+  ['сумма счёта отличается',({bill})=>{bill.СуммаДокумента=122}],
+  ['цена не включает НДС',({x})=>{x.ЦенаВключаетНДС=false}],
+  ['скидки не рассчитаны',({x})=>{x.СкидкиРассчитаны=false}],
+  ['есть ручная скидка в строке',({x})=>{x.Товары[0].СуммаРучнойСкидки=1}],
+  ['есть автоматическая скидка в строке',({x})=>{x.Товары[0].СуммаАвтоматическойСкидки=1}],
+  ['появилась оплата',({o})=>db.query(`INSERT INTO order_payment_checks
+   (order_id,bank_id,bank_number,edit_revision,amount_kopecks,state,checked_at)
+   VALUES($1,$2,$3,0,12200,'paid',now())`,[o.id,id(),id()])]
+ ])await t.test('Не переносим изменения, если '+name,async sub=>{
+  const data=await setup(sub);
+  await change(data);
+  await db.query('UPDATE ut_orders SET due=now() WHERE order_id=$1',[data.o.id]);
+  await data.run();
+  const saved=await data.state();
+  assert.deepEqual(saved.items,data.o.items);
+  assert.equal(saved.total,data.o.total);
+  assert.equal(saved.edit_revision,data.o.edit_revision);
+ });
+ for(const replace of [false,true])await t.test('Отдельное изменение счёта при той же версии заказа · '+(replace?'замена':'обновление'),async sub=>{
+  const {o,job,x,bill,io,run,state}=await setup(sub);
+  Object.assign(x,job.doc,{DataVersion:job.version,Posted:true});
+  Object.assign(bill,{СуммаДокумента:o.total,ЭтапыГрафикаОплаты:x.ЭтапыГрафикаОплаты});
+  if(replace){
+   bill.Ref_Key=id();
+   bill.Number='REPLACED-'+o.id;
+   io.invoice.byId=async key=>{assert.equal(key,job.invoice.ref);return null};
+  }
+  io.stock=async()=>[{free:20,shipping:1,paperwork:1,reserved:0,need:0,picking:false}];
+  await db.query('UPDATE ut_orders SET due=now() WHERE order_id=$1',[o.id]);
+  await run();
+  const saved=await state();
+  assert.equal(saved.state,'synced',saved.error);
+  assert.equal(saved.job.version,job.version);
+  assert.equal(saved.job.invoice.ref,bill.Ref_Key);
+  assert.equal(saved.job.invoice.version,bill.DataVersion);
+  assert.equal(saved.job.invoice.number,bill.Number);
+  assert.equal(saved.total,o.total);
+  assert.deepEqual(saved.items,o.items);
+ });
+ await t.test('Неизвестный результат PATCH не запускает ни импорт, ни повтор',async sub=>{
+  const {minute,run,state}=await setup(sub,{edit:true,error:true,attempted:true});
+  const before=await state();
+  await minute();
+  await run();
+  assert.deepEqual(await state(),before);
+ });
+});

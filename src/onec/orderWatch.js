@@ -27,8 +27,35 @@ async function observe(row,x,inTx){
  });
 }
 
-// Даже после расхождения или отказа в правке до PATCH можно читать версии.
-// Не берём попытки записи с неизвестным результатом. Очередь не перезапускаем.
+// Работу с документом выполняет обычный исполнитель очереди. Даже после
+// отказа до PATCH можно поставить только чтение, никогда прежнюю запись.
+async function schedule(row,x,fresh,inTx){
+ const changed=x.DataVersion!==row.job.version;
+ if(!changed&&!row.invoice_error)return false;
+ const {eligible}=require('./incoming');
+ return inTx(async db=>{
+  const {rows:[o]}=await db.query('SELECT * FROM orders WHERE id=$1 FOR UPDATE',[row.order_id]);
+  if(!o)return false;
+  const {rows:[u]}=await db.query(`SELECT job,state,error,updated_at<now()-interval '10 minutes' AS retry
+   FROM ut_orders WHERE order_id=$1 AND state=$2 AND NOT EXISTS
+    (SELECT FROM order_edit_locks WHERE order_id=$1 AND expires_at>now()) FOR UPDATE`,[o.id,row.state]);
+  const j=u?.job;
+  if(!j||!eligible(o,j)||j.ref!==row.job.ref||j.version!==row.job.version||
+   j.action!==row.job.action||!require('../paymentMethods').onReceipt(o.details?.payment)||
+   o.details.payment_review||o.points_used||o.cancel_request_id||o.details.delivery_price!==0)return false;
+  if(u.state==='synced'){
+   if(j.action!=='poll')return false;
+   await db.query("UPDATE ut_orders SET due=now() WHERE order_id=$1 AND due>now()",[o.id]);
+  }else{
+   if(u.state!=='error'||(!fresh&&!u.retry))return false;
+   const next={...j,action:'poll',doc:j.prior||j.doc,names:j.priorNames||j.names,prior:null,priorNames:null,
+    editActor:null,revision:null,seriesChoices:null,forceRead:j.action==='poll'?(j.forceRead||'refresh'):'conflict'};
+   await db.query("UPDATE ut_orders SET job=$2,state='queued',due=now(),updated_at=now() WHERE order_id=$1",[o.id,next]);
+  }
+  return true;
+ });
+}
+
 async function watch(pool,inTx,query=read){
  const db=await pool.connect();
  let held=false,discard=false;
@@ -36,6 +63,8 @@ async function watch(pool,inTx,query=read){
   held=(await db.query('SELECT pg_try_advisory_lock(810153,2) ok')).rows[0].ok;
   if(!held)return;
   const {rows}=await db.query(`SELECT order_id,state,observed_version,
+   o.onec_auto AND job->>'dispatch'='true' AND job->'map'->>'retail'='true' AS automatic,
+   state='error' AND job->>'action'='poll' AND (error ILIKE '%счёт%' OR job->>'forceRead' IS NOT NULL) AS invoice_error,
    jsonb_build_object('action',job->>'action','ref',job->>'ref','version',job->>'version') AS job
    FROM ut_orders JOIN orders o ON o.id=order_id
    WHERE ${active} AND state IN ('synced','error') AND job->>'ref' IS NOT NULL AND job->>'version' IS NOT NULL
@@ -53,7 +82,9 @@ async function watch(pool,inTx,query=read){
     const matches=docs.filter(x=>ref(x?.Ref_Key)===ref(row.job.ref));
     if(matches.length!==1||!validVersion(matches[0].DataVersion))continue;
     stats.received++;
-    if(await observe(row,matches[0],inTx))stats.changes++;
+    const fresh=await observe(row,matches[0],inTx);
+    if(fresh)stats.changes++;
+    if(row.automatic&&await schedule(row,matches[0],fresh,inTx))stats.scheduled=(stats.scheduled||0)+1;
    }
   }
   return stats;

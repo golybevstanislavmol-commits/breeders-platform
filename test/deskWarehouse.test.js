@@ -57,6 +57,19 @@ test('Проверка расходного ордера отдельно от �
     posted:true,remote:'КОбеспечению',map:{retail:true},lineStatuses:{byLine:{}}};
   await db.query("INSERT INTO ut_orders(order_id,state,job) VALUES($1,'synced',$2)",[id,job]);
 
+  await t.test('В карточке менеджера нет подтверждения заказа, остальные действия сохранены',async()=>{
+    const card=async()=> (await manager('/manager/orders/'+id)).text();
+    const fresh=await card();
+    assert.doesNotMatch(fresh,/Подтвердить заказ|name="status" value="confirmed"|Отметить отгрузку/);
+    assert.match(fresh,/Сохранить заметку/);
+    assert.match(fresh,/Повторить как новый/);
+    assert.match(await (await admin('/admin/desk/'+id)).text(),/>Подтвердить заказ<\/button>/);
+    await db.query("UPDATE orders SET status='confirmed' WHERE id=$1",[id]);
+    assert.match(await card(),/>Отметить отгрузку<\/button>/);
+    await db.query("UPDATE orders SET status='shipped' WHERE id=$1",[id]);
+    assert.match(await card(),/>Подтвердить получение<\/button>/);
+  });
+
   for (const [read,path,status] of [[manager,'/manager/orders/','new'],[admin,'/admin/desk/','confirmed']]) {
     await t.test(path+id+' · '+status,async()=>{
       await db.query('UPDATE orders SET status=$2 WHERE id=$1',[id,status]);
@@ -139,7 +152,7 @@ test('Проверка расходного ордера отдельно от �
         assert.match(text,/По данным 1С на 23\.12\.26, 15:05 МСК/);
         assert.match(text,/Счёт 1С № 00УТ-000456 · проведён/);
         assert.match(text,/создан расходный ордер/);
-        assert.doesNotMatch(text,/Изменить заказ|Отменить заказ|Оплачен|Доставлен/);
+        assert.doesNotMatch(text,/Подтвердить заказ|Изменить заказ|Отменить заказ|Оплачен|Доставлен/);
       }
     }
     const watch=async()=>{

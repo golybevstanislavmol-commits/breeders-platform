@@ -388,7 +388,7 @@ function detail(base,o,events,token,assign,snapshot,runs,data,row) {
   const reconcile=!admin && !readOnly && data.lead && require('./deskReconcile').available(o);
   const blocked=readOnly||retry?null:flow.editBlock(o);
   const [paymentLabel,tone]=paymentStatus(o);
-  const next=flow.nextStatuses(o).find(s=>s!=='cancelled');
+  const next=flow.nextStatuses(o).find(s=>s!=='cancelled' && (admin || s!=='confirmed'));
   const request=events.find(e=>e.id===o.cancel_request_id);
   return html`<div class="${readOnly?'ds-col':'ds-grid'}">
     ${!readOnly && sideList(base,data,o.id)}

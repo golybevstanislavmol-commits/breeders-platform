@@ -24,7 +24,7 @@ function state(){
    const own=io.x?.Posted?io.x.Товары.filter(x=>!x.Отменено&&stockKey(x)===stockKey(t)):[];
    const qty=m=>own.filter(x=>x.ВариантОбеспечения===m).reduce((a,x)=>a+x.Количество,0);
    const shipping=qty('Отгрузить');
-   return {shipping,paperwork:shipping,need:qty('КОбеспечению'),reserved:0,picking:false,free:io.free,...io.override};
+   return {shipping,paperwork:shipping,need:qty('КОбеспечению'),reserved:qty('СоСклада'),picking:false,free:io.free,...io.override};
   })
  };
  async function sync(){
@@ -181,6 +181,58 @@ test('Редактирование при нулевом остатке испо
  assert.equal(job.balances[0].shipping,0);
  assert.equal(io.invoice.creates,1);
  assert.equal(io.invoice.posts,4);
+});
+
+test('После импорта «СоСклада» собственный резерв учитывается один раз, с проверкой серий и пересчётом счёта',async()=>{
+ for(const [free,expected] of [[0,6],[-2,4],[2,8]]){
+  const {job,io,sync,edit}=seriesState();
+  await sync();
+  const invoice=io.invoice.x.Ref_Key;
+  for(const d of [job.doc,io.x]){
+   const line=d.Товары[0];
+   Object.assign(line,{ВариантОбеспечения:'СоСклада',Количество:6,КоличествоУпаковок:3,
+    Сумма:30.03,СуммаСНДС:30.03,СуммаНДС:5.42,СтатусУказанияСерий:0});
+   delete line.Серия_Key;
+   d.Товары=[line];
+  }
+  io.free=free;
+  edit(5);
+  const {balances:[b]}=await sync();
+  assert.deepEqual([b.shipping,b.need,b.reserved],[expected,10-expected,0]);
+  assert.ok(io.x.Товары.filter(t=>t.ВариантОбеспечения==='Отгрузить').every(t=>t.Серия_Key));
+  assert.deepEqual([io.invoice.x.Ref_Key,io.invoice.x.СуммаДокумента],[invoice,50.05]);
+ }
+});
+
+test('Резерв другого документа или расхождение со старым заказом не увеличивают доступный остаток',async()=>{
+ for(const attempt of ['new','missing','excess','unexpected']){
+  const {job,io,sync,edit}=state();
+  if(attempt!=='new'){
+   await sync();
+   if(attempt!=='unexpected')
+    for(const d of [job.doc,io.x])d.Товары[0].ВариантОбеспечения='СоСклада';
+   edit(4);
+  }
+  io.free=0;
+  io.override={reserved:attempt==='missing'?0:attempt==='excess'?8:6};
+  await assert.rejects(sync(),/Изменились движения/);
+  assert.equal(io.patches,0);
+  if(attempt==='new')assert.ok(!io.x);
+ }
+});
+
+test('Приоритет собственной зарезервированной фасовки сохраняется при добавлении другой фасовки',async()=>{
+ const {job,io,sync,edit}=state();
+ await sync();
+ for(const d of [job.doc,io.x])d.Товары[0].ВариантОбеспечения='СоСклада';
+ io.free=0;
+ edit(3);
+ const d=job.doc;
+ d.Товары.unshift({...d.Товары[0],Упаковка_Key:id(),ИдентификаторСтроки:id(),КлючСвязи:'2'});
+ d.СуммаДокумента=d.ЭтапыГрафикаОплаты[0].СуммаПлатежа=60.06;
+ job.names.unshift('Новая фасовка');
+ await sync();
+ assert.deepEqual(io.x.Товары.map(t=>[t.ВариантОбеспечения,t.Количество]),[['КОбеспечению',6],['Отгрузить',6]]);
 });
 
 test('Сбой после создания, обновления или проведения счёта не дублирует документы и движения',async()=>{

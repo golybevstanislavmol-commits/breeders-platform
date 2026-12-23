@@ -35,7 +35,8 @@ function allocate(doc,balances,prior,names,check,dispatch=false,choices=null){
  const pools=new Map(),before=new Map(),rows=[];
  let maxKey=0;
  for(const t of prior?.Товары||[]){
-  if(t.ВариантОбеспечения===available)before.set(lineKey(t),(before.get(lineKey(t))||0)+t.Количество);
+  if(t.ВариантОбеспечения===available||dispatch&&t.ВариантОбеспечения===warehouse)
+   before.set(lineKey(t),(before.get(lineKey(t))||0)+t.Количество);
   maxKey=Math.max(maxKey,Number(t.КлючСвязи));
  }
  for(const [i,t] of doc.Товары.entries()){

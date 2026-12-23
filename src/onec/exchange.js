@@ -181,10 +181,10 @@ function sameHeader(x,d){
  return ['Комментарий','АдресДоставки'].every(k=>!Object.hasOwn(d,k)||normalize(x[k])===normalize(d[k]));
 }
 const cancelled=x=>x.Статус==='Закрыт'&&x.СуммаДокумента===0&&x.Товары.length>0&&x.Товары.every(t=>t.Отменено);
-async function exchange(job,save,io=api,onPoll){
+async function exchange(job,save,io=api,onPoll,readOrder){
  const {action}=job,external=job.doc.НомерПоДаннымКлиента;
  let doc=job.doc,names=job.names;
- let x=await io.lookup(external);
+ let x=readOrder??await io.lookup(external);
  // Запоминаем наблюдение даже при последующем отказе сверки состава или счёта.
  if(action==='poll')await onPoll?.(x);
  const retail=job.map?.retail===true;
@@ -200,17 +200,23 @@ async function exchange(job,save,io=api,onPoll){
  const checkpoint=dispatch&&job.orderCheckpoint;
  const available=async key=>{
   check(!choices||withSeries,'В этом заказе нет отгрузки с сериями. Выберите автоподбор.',{manualSeries:true});
-  const balances=await io.stock(doc,key);
+  let balances=await io.stock(doc,key);
   check(balances.length===doc.Товары.length&&balances.every(b=>[b.free,b.reserved,b.shipping].every(Number.isFinite)&&b.reserved>=0),
    'Неполные данные об остатках в 1С');
   if(dispatch){
    const prior=job.prior,totals=prior?supply.totals(prior):[];
    const own=new Map(prior?.Товары.map((t,i)=>[stockKey(t),totals[i]])||[]);
+   const editingOwn=action==='edit'&&key&&key===job.ref&&prior?.Склад_Key===doc.Склад_Key&&
+    prior.Товары.every(t=>!t.Отменено&&t.Склад_Key===doc.Склад_Key&&
+     ['СоСклада','Отгрузить','КОбеспечению'].includes(t.ВариантОбеспечения));
    check(balances.every((b,i)=>{
     const before=own.get(stockKey(doc.Товары[i]));
     return b.shipping===(before?.shipping||0)&&b.paperwork===b.shipping&&b.picking===false&&
-     b.reserved===0&&b.need===(before?.need||0);
+     b.reserved===(before?.reserved||0)&&b.need===(before?.need||0)&&(!b.reserved||editingOwn);
    }),'Изменились движения заказа 1С. Сверьте отгрузку перед изменением');
+   // В остатке уже вычтены все резервы. Возвращаем только подтверждённый
+   // резерв этого заказа до округления отрицательного остатка до нуля.
+   balances=balances.map(b=>b.reserved?{...b,free:b.free+b.reserved}:b);
   }else check(balances.every(b=>b.shipping===0),'По заказу уже началась отгрузка');
   if(retail&&!job.editAttempted){
    ({doc,names}=supply.allocate(doc,balances,job.prior,names,check,dispatch,choices));
@@ -260,6 +266,7 @@ async function exchange(job,save,io=api,onPoll){
   }catch{return 'unknown'}
  };
  const guard=async()=>checkWarehouse(await inspect(),key);
+ const verifyInvoice=()=>invoice.verify(io.invoice,x,job.invoice,(ok,msg)=>check(ok,msg,{invoiceChanged:true}));
  const reload=async()=>{
   const y=await io.lookup(external);
   check(identity(y)&&y.Ref_Key===key,'Документ изменён во время обмена');
@@ -299,7 +306,7 @@ async function exchange(job,save,io=api,onPoll){
   if(action==='edit'&&job.prior)verifySeries(x,job.prior);
   if(action==='cancel'||job.prior)check(matches(x,job.prior||doc),'Заказ изменён в 1С. Сверьте его вручную');
   check(job.version===x.DataVersion&&x.Статус==='КОбеспечению'&&x.Posted,'Заказ изменён в 1С. Сверьте его вручную');
-  if(dispatch)await invoice.verify(io.invoice,x,job.invoice,check);
+  if(dispatch)await verifyInvoice();
   if(action==='edit')await available(key);
   const old=await io.stock(x,key);
   if(withSeries&&action==='edit')check(old.every(b=>b.seriesMatch!==false),'Изменились серии к отгрузке. Проверьте заказ в 1С.');
@@ -320,9 +327,9 @@ async function exchange(job,save,io=api,onPoll){
   for(const k of editFields)if(Object.hasOwn(doc,k)&&doc[k]!==job.prior[k])patch[k]=doc[k];
   // Смена режима на ручной может оставить прежнюю серию. Не отправляем пустой PATCH.
   noChanges=onlyHeader&&!Object.keys(patch).length;
-  if(action==='edit'&&(editFields.length||retail))await save({editAttempted:!noChanges,doc,names});
   await unchanged();
   await guard();
+  if(action==='edit'&&(editFields.length||retail))await save({editAttempted:!noChanges,doc,names});
   if(!noChanges){
    await io.patch(key,patch);
    x=await reload();
@@ -365,7 +372,7 @@ async function exchange(job,save,io=api,onPoll){
  let bill=job.invoice;
  if(dispatch){
   if(action==='poll'){
-   if(!closed&&warehouseState==='clear')await invoice.verify(io.invoice,x,bill,check);
+   if(!closed&&warehouseState==='clear')await verifyInvoice();
    if(closed)check(bill?.annulled,'Проверьте счёт по закрытому в 1С заказу');
   }else{
    // Сбой работы со счётом не должен повторно проводить уже проверенный заказ.

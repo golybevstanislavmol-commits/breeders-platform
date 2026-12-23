@@ -194,4 +194,4 @@ async function run(db){
  const rendered=String(view(s,[s.o])).includes(s.external);
  console.log('ut-simulator2',JSON.stringify({rendered,items:s.lines.length,matched:s.matched,template:!!s.live.template,duplicate:s.live.duplicate,limited:s.live.limited,admin:s.o.is_admin,method:!!s.d.method,issues:s.issues.length}));
 }
-module.exports={base,load,lookup,view,build,run};
+module.exports={base,load,lookup,view,build,run,number};

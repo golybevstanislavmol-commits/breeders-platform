@@ -7,6 +7,12 @@ const links=['Организация_Key','Партнер_Key','Контраге
 function gateway(request){
  const path=id=>entity+"(guid'"+id+"')";
  return {
+  async byId(id){
+   if(!guid(id))throw Error('invoice id');
+   const r=await request(entity+'?$format=json&$top=2&$select=Ref_Key&$filter='+encodeURIComponent("Ref_Key eq guid'"+id+"'"));
+   if(!Array.isArray(r.value)||r['odata.nextLink']||r['@odata.nextLink'])throw Error('invoice lookup');
+   return r.value.length?r.value[0]:null;
+  },
   async find(id){
    const filter=encodeURIComponent("ДокументОснование eq cast(guid'"+id+"', 'Document_ЗаказКлиента')");
    const r=await request(entity+'?$format=json&$top=2&$filter='+filter);
@@ -113,4 +119,4 @@ async function sync(job,order,io,save,check,unchanged){
  check(x?.Posted&&agrees(x,target),'Проведение счёта 1С не подтверждено');
  return {ref:x.Ref_Key,version:x.DataVersion,number:x.Number,posted:true,annulled:cancel};
 }
-module.exports={gateway,verify,sync};
+module.exports={gateway,verify,sync,find};

@@ -375,4 +375,7 @@ async function exchange(job,save,io=api){
  return {...(bill?{invoice:bill}:{}),balances,lineStatuses:lineStatus.snapshot(x.Товары,balances),
   pendingSupply:supply.pending(doc,balances,names),ref:key,version:x.DataVersion,number:x.Number,remote:x.Статус,posted:x.Posted,closed,warehouse:warehouseState};
 }
-module.exports={draft,exchange,fingerprint,guid,Stop,check,checkWarehouse,same};
+// Только чтение для предпросмотра в рабочем месте.
+const inspection={lookup,stock:api.stock,warehouse:api.warehouse,read,
+ invoice:{find:api.invoice.find,byId:api.invoice.byId}};
+module.exports={draft,exchange,fingerprint,guid,Stop,check,checkWarehouse,same,inspection};

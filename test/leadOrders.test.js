@@ -441,6 +441,16 @@ test('Заказы главного менеджера и границы отд�
     assert.deepEqual(await rep.queue(query),[id]);
   });
 
+  await t.test('Сверка с 1С закрыта для обычного менеджера и требует токен и версию',async()=>{
+    const url = desk+'/'+otherId+'/reconcile';
+    assert.equal((await rep.request(url)).status,403);
+    assert.equal((await rep.request(url,{token:rep.token,version:'test'})).status,403);
+    assert.equal((await head.request(url,{version:'test'})).status,403);
+    assert.equal((await head.request(url,{token:head.token})).status,400);
+    assert.equal((await head.request(url,{token:head.token,version:'test',price:'1'})).status,400);
+    assert.doesNotMatch((await head.request(desk+'/'+otherId)).html,/Сверить изменения 1С/);
+  });
+
   await t.test('После понижения роли старый сеанс и сохранённая форма теряют доступ', async () => {
     await db.query("UPDATE users SET role='manager' WHERE id=$1",[lead.id]);
     const rejected = await head.change(freeId,'confirmed');

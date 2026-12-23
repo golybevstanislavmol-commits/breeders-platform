@@ -8,7 +8,7 @@ const routing=require('./onec/orderRouting');
 const { form, clientForForm } = require('./deskForm');
 const { frame, queue, detail, search } = require('./deskView');
 const archiveView = require('./managerArchiveView');
-const { isStaff,teamView,ownerFilter } = require('./department');
+const { isStaff,isLead,teamView,ownerFilter } = require('./department');
 
 const rowIndex = query => Math.max(0,Math.min(24,parseInt(query.row,10)||0));
 function context({query,user}) {
@@ -60,6 +60,23 @@ function register({app,pool,admin,wrap,flash,page,inTx,normPhone,checkoutConfig,
     }
     const show = (req,res,title,body,opts)=>page(req,res,title,frame(base,title,body,opts),{wide:true});
     if (base==='/manager/orders') {
+      const reconciliation = base+'/:id/reconcile';
+      app.get(reconciliation,route(async(req,res)=>{
+        if (!isLead(req.user)) throw new D.DeskError('Сверка доступна только главному менеджеру.',403);
+        const changes=await require('./deskReconcile').preview(pool,req);
+        const path=base+'/'+changes.id, query=context(req);
+        show(req,res,'Сверка с 1С',require('./deskReconcileView')(changes,token(req),path+'/reconcile'+query),
+          {back:path+query,backLabel:'К заказу'});
+      }));
+      app.post(reconciliation,route(async(req,res)=>{
+        if (!isLead(req.user)) throw new D.DeskError('Сверка доступна только главному менеджеру.',403);
+        if (typeof req.body.version!=='string' || !req.body.version || req.body.version.includes('\0') ||
+            Object.keys(req.body).some(k=>k!=='token' && k!=='version'))
+          throw new D.DeskError('Откройте сверку заново.');
+        await require('./deskReconcile').accept(pool,inTx,req);
+        flash(req,'ok','Заказ на сайте обновлён по данным 1С. Документы в 1С остались без изменений.');
+        res.redirect(303,base+'/'+req.params.id+context(req));
+      }));
       app.get(archiveView.base,route(async(req,res)=>{
         const data=await D.archiveIndex(pool,req.user,req.query);
         show(req,res,'Архив заказов',archiveView.index(data),{back:base});

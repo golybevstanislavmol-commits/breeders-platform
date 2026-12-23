@@ -325,6 +325,7 @@ function detail(base,o,events,token,assign,snapshot,runs,data,row) {
     <input type="hidden" name="edit_revision" value="${o.edit_revision}">
     <input type="hidden" name="last_event" value="${events[0]?.id||0}">`;
   const retry=!readOnly&&o.retry_edit&&o.warehouse_state==='clear';
+  const reconcile=!admin && !readOnly && data.lead && require('./deskReconcile').available(o);
   const blocked=readOnly||retry?null:flow.editBlock(o);
   const [paymentLabel,tone]=paymentStatus(o);
   const next=flow.nextStatuses(o).find(s=>s!=='cancelled');
@@ -399,7 +400,8 @@ function detail(base,o,events,token,assign,snapshot,runs,data,row) {
             ${o.pending_supply.map(p=>html`<p>${p.name} · нужно обеспечить ${p.need} ед. · ${p.shipping?'к отгрузке '+p.shipping:'в резерве '+p.reserved} ед.</p>`)}`}
           ${o.remote_status && html`<small>Статус в 1С при последней сверке · ${remoteStatus[o.remote_status]||o.remote_status}</small>`}
           ${!admin && o.archive_id && html`<a href="${base}/archive/${o.archive_id}">Открыть документ 1С →</a>`}
-          ${o.exchange==='error' && !admin && !retry && html`<p class="ds-warn">${o.exchange_error} Проверьте обмен с администратором.</p>`}</div>`}
+          ${o.exchange==='error' && !admin && !retry && html`<p class="ds-warn">${o.exchange_error}${!reconcile && ' Проверьте обмен с администратором.'}</p>`}</div>`}
+        ${reconcile && html`<a class="ds-btn" data-write href="${base}/${o.id}/reconcile${search(data,row)}">Сверить изменения 1С</a>`}
         ${admin && html`<a href="/admin/onec/orders/${o.id}">Обмен с 1С →</a>`}
         ${!readOnly && !o.lock_id && deliveryEditor(o,runs,fields,url)}
         <nav class="ds-tabs" aria-label="Данные заказа">

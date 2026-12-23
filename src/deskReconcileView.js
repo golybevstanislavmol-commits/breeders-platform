@@ -6,7 +6,9 @@ module.exports = function reconcileView(changes,token,action) {
     <div class="ds-col">
       <section class="ds-box">
         <h2>Заказ 1С № ${number}</h2>
-        <p class="ds-tip">После подтверждения сайт примет цены, серии товаров и счёт из 1С. Заказ и счёт в 1С останутся без изменений.</p>
+        <p class="ds-tip">${changes.unsent
+          ? 'Состав, цены и счёт совпадают. Сайт обновит версию заказа без повторной отправки. Откройте редактор, проверьте черновик или внесите правки заново и сохраните заказ.'
+          : 'После подтверждения сайт примет цены, серии товаров и счёт из 1С. Заказ и счёт в 1С останутся без изменений.'}</p>
         <div class="ds-pair">
           <div>На сайте · счёт № ${invoiceBefore}<div class="ds-total">${rub(totalBefore)}</div></div>
           <div>В 1С · счёт № ${invoiceAfter}<div class="ds-total">${rub(totalAfter)}</div></div>
@@ -33,7 +35,7 @@ module.exports = function reconcileView(changes,token,action) {
       <form method="post" action="${action}">
         <input type="hidden" name="token" value="${token}">
         <input type="hidden" name="version" value="${version}">
-        <button type="submit" class="ds-btn">Принять данные 1С на сайте</button>
+        <button type="submit" class="ds-btn">${changes.unsent?'Получить актуальный заказ из 1С':'Принять данные 1С на сайте'}</button>
       </form>
     </div>`;
 };

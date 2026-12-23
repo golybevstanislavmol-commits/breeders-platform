@@ -2,7 +2,7 @@ const test=require('node:test');
 const assert=require('node:assert/strict');
 const {randomUUID:id}=require('node:crypto');
 const {fingerprint,Stop}=require('../src/onec/exchange');
-const {inspect}=require('../src/onec/reconcile');
+const {inspect,inspectUnsent}=require('../src/onec/reconcile');
 
 function fixture(){
  const o={id:38,user_id:9,created_by:3,status:'new',onec_auto:true,comment:'До обеда',
@@ -117,4 +117,73 @@ for(const [reason,change] of [
  const data=fixture();
  change(data);
  await assert.rejects(inspect(data.o,data.job,data.io),Stop);
+});
+
+function unsentFixture(){
+ const data=fixture();
+ const {o,job,x,bill,lot,balance,io}=data;
+ // В очереди уже подготовлено удаление второй строки, в УТ всё ещё исходный состав.
+ const prior=structuredClone(job.doc);
+ const revision={items:structuredClone(o.items),total:o.total,details:structuredClone(o.details)};
+ o.items.push({product_id:8,qty:1,sku:'TEST-2',name:'Масло',price:295});
+ o.total+=295;
+ prior.Товары.push({LineNumber:2,КлючСвязи:'2',ИдентификаторСтроки:id(),СтавкаНДС_Key:id(),
+  Номенклатура_Key:id(),Упаковка_Key:id(),Склад_Key:prior.Склад_Key,ДатаОтгрузки:prior.ДатаОтгрузки,
+  КоличествоУпаковок:1,Количество:1,Цена:295,Сумма:295,СуммаСНДС:295,СуммаНДС:53.2,
+  Отменено:false,ВариантОбеспечения:'КОбеспечению'});
+ prior.СуммаДокумента=prior.ЭтапыГрафикаОплаты[0].СуммаПлатежа=o.total;
+ Object.assign(job,{action:'edit',prior,priorNames:o.items.map(i=>i.name),revision,editActor:o.created_by,
+  editAttempted:false,hash:fingerprint(o)});
+ Object.assign(x,structuredClone(prior));
+ Object.assign(x.Товары[1],{ИдентификаторСтроки:id(),Серия_Key:'00000000-0000-0000-0000-000000000000',
+  СтатусУказанияСерий:0});
+ lot.Ref_Key=x.Товары[0].Серия_Key;
+ Object.assign(bill,{Ref_Key:job.invoice.ref,Number:job.invoice.number,DataVersion:job.invoice.version,
+  СуммаДокумента:o.total,ЭтапыГрафикаОплаты:structuredClone(prior.ЭтапыГрафикаОплаты)});
+ const demand={free:0,shipping:0,paperwork:0,reserved:0,need:1,picking:false};
+ io.stock=async()=>[balance,demand];
+ return {...data,demand};
+}
+
+test('Сверка до отправки правки · загружен исходный заказ с новым идентификатором строки к обеспечению',async()=>{
+ const {o,job,x,io}=unsentFixture();
+ const before=structuredClone({o,job});
+ const preview=await inspectUnsent(o,job,io);
+ assert.deepEqual({o,job},before);
+ assert.equal(preview.version,x.DataVersion);
+ assert.deepEqual(preview.invoice,job.invoice);
+ assert.equal(preview.total,o.total);
+ assert.deepEqual(preview.items,o.items);
+ assert.deepEqual(preview.doc.Товары.map(t=>t.ИдентификаторСтроки),x.Товары.map(t=>t.ИдентификаторСтроки));
+ assert.equal(preview.doc.Товары[0].Серия_Key,job.prior.Товары[0].Серия_Key);
+ assert.equal(preview.balances[1].need,1);
+});
+
+for(const [reason,change] of [
+ ['дублирован идентификатор строки',({x})=>{x.Товары[1].ИдентификаторСтроки=x.Товары[0].ИдентификаторСтроки}],
+ ['другой идентификатор у строки к отгрузке',({x})=>{x.Товары[0].ИдентификаторСтроки=id()}],
+ ['иная упаковка',({x})=>{x.Товары[1].Упаковка_Key=id()}],
+ ['другая характеристика',({x})=>{x.Товары[1].Характеристика_Key=id()}],
+ ['иная дата отгрузки в строке',({x})=>{x.Товары[0].ДатаОтгрузки='2026-12-29T00:00:00'}],
+ ['изменён комментарий',({x})=>{x.Комментарий+=' Важная правка'}],
+ ['неясен результат записи',({job})=>{delete job.editAttempted}],
+ ['другая версия между чтениями',({io,x})=>{
+  let version=1;
+  io.lookup=async()=>({...x,DataVersion:String(++version)});
+ }],
+ ['иной склад в строке',({x})=>{x.Товары[1].Склад_Key=id()}],
+ ['изменено количество',({x})=>{x.Товары[1].Количество=2}],
+ ['изменены цены при том же итоге',({x})=>{
+  Object.assign(x.Товары[0],{Цена:123,Сумма:246,СуммаСНДС:246});
+  Object.assign(x.Товары[1],{Цена:293,Сумма:293,СуммаСНДС:293});
+ }],
+ ['назначена другая серия',({x,lot})=>{lot.Ref_Key=x.Товары[0].Серия_Key=id()}],
+ ['появился новый счёт',({bill})=>{bill.Ref_Key=id()}],
+ ['изменилась версия счёта',({bill})=>{bill.DataVersion='4'}],
+ ['есть расходный ордер',({io})=>{io.warehouse=async()=>'locked'}],
+ ['нет потребности по второй строке',({demand})=>{demand.need=0}]
+])test('Сверка до отправки правки отклонена · '+reason,async()=>{
+ const data=unsentFixture();
+ change(data);
+ await assert.rejects(inspectUnsent(data.o,data.job,data.io),Stop);
 });

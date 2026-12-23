@@ -14,8 +14,10 @@ function ensure(ok,message=stale){
  if(!ok)throw new D.DeskError(message,409);
 }
 function available(o){
- return intake.enabled()&&intake.retail()&&o.onec_auto&&o.exchange==='error'&&o.retail_edit&&
-  /^(Состав или сумма изменены в 1С|Привязанный счёт 1С отсутствует или заменён|Счёт изменён в 1С|Серии товаров в 1С)/.test(o.exchange_error)&&
+ const conflict=o.unsent_edit&&o.exchange_error==='Заказ изменён в 1С. Сверьте его вручную';
+ const mismatch=o.retail_edit&&
+  /^(Состав или сумма изменены в 1С|Привязанный счёт 1С отсутствует или заменён|Счёт изменён в 1С|Серии товаров в 1С)/.test(o.exchange_error);
+ return intake.enabled()&&intake.retail()&&o.onec_auto&&o.exchange==='error'&&(conflict||mismatch)&&
   o.remote_ref&&o.remote_invoice?.posted&&!o.lock_id&&!o.stopped&&!o.cancel_request_id&&
   ['new','confirmed'].includes(o.status)&&!o.points_used&&!o.details?.payment_review&&
   onReceipt(o.details?.payment)&&o.details?.delivery_price===0;
@@ -30,14 +32,17 @@ async function local(db,req,lock=false){
   EXISTS(SELECT FROM order_payment_links WHERE order_id=u.order_id)
   OR EXISTS(SELECT FROM order_payment_checks WHERE order_id=u.order_id) AS payment,
   EXISTS(SELECT FROM order_edit_locks WHERE order_id=u.order_id AND expires_at>now())
-  OR EXISTS(SELECT FROM order_edit_drafts WHERE order_id=u.order_id) AS editing
-  FROM ut_orders u WHERE u.order_id=$1 AND u.state='error'`,[o.id]);
+  OR EXISTS(SELECT FROM order_edit_drafts WHERE order_id=u.order_id AND
+   (NOT $3::boolean OR editor_id::text IS DISTINCT FROM u.job->>'editActor')) AS editing
+  FROM ut_orders u WHERE u.order_id=$1 AND u.state='error' AND u.error=$2`,[o.id,o.exchange_error,!!o.unsent_edit]);
  ensure(row);
  ensure(!row.payment,'Перед изменением нужно сверить оплату.');
  ensure(!row.editing,'В заказе есть черновик или активная правка. Завершите редактирование.');
  const j=row.job;
- ensure(j.hash===fingerprint(o)&&j.dispatch&&j.action==='poll'&&!j.orderCheckpoint&&!j.invoiceStep&&
-  !j.closed&&!j.revision&&!j.prior&&!j.editAttempted&&j.ref===o.remote_ref&&j.version===o.remote_version);
+ ensure(j.hash===fingerprint(o)&&j.dispatch&&!j.orderCheckpoint&&!j.invoiceStep&&
+  !j.closed&&!j.editAttempted&&j.ref===o.remote_ref&&j.version===o.remote_version);
+ if(o.unsent_edit)ensure(j.action==='edit'&&j.editAttempted===false&&j.prior&&j.revision?.details&&j.editActor);
+ else ensure(j.action==='poll'&&!j.revision&&!j.prior);
  return {o,job:j,stamp:digest([req.user.id,o.id,o.edit_revision,o.status,o.exchange_error,j])};
 }
 
@@ -45,12 +50,12 @@ async function prepare(db,req){
  const {o,job,stamp}=await local(db,req);
  let state;
  try{
-  state=await reconciliation.inspect(o,job);
+  state=o.unsent_edit?await reconciliation.inspectUnsent(o,job):await reconciliation.inspect(o,job);
  }catch(e){
   throw new D.DeskError(e instanceof Stop?e.message:'Не удалось сверить документы 1С. Повторите проверку позже.',409);
  }
  const version=digest([stamp,state.version,state.invoice,state.doc,state.lines]);
- return {state,stamp,view:{id:o.id,number:job.number,version,
+ return {state,stamp,view:{id:o.id,number:job.number,version,unsent:o.unsent_edit,
   invoiceBefore:job.invoice.number,invoiceAfter:state.invoice.number,totalBefore:o.total,totalAfter:state.total,
   lines:state.lines,commentBefore:state.commentBefore,commentAfter:state.commentAfter}};
 }
@@ -76,6 +81,20 @@ async function accept(pool,inTx,req){
    ensure(p&&p.sku===o.items[i].sku&&lineKey(t)===lineKey({Номенклатура_Key:p.onec_ref,
     Упаковка_Key:p.onec_pack,Характеристика_Key:p.onec_variant})&&p.onec_units*o.items[i].qty===t.Количество,
     'Привязка товара к 1С изменилась. Сверьте упаковку.');
+  }
+  if(o.unsent_edit){
+   // Состав и условия исходного заказа не поменялись. Обновляем только
+   // привязку текущего черновика автора, не меняя поля и устаревшие черновики.
+   const base=reconciliation.original(job);
+   const {version}=require('./deskEdit');
+   await db.query(`UPDATE order_edit_drafts SET version=$4
+    WHERE order_id=$1 AND editor_id=$2 AND version=$3`,
+    [o.id,job.editActor,version(o),version({...o,remote_version:state.version})]);
+   await audit.record(db,o,req.user.id,{source:'onec',
+    note:'Получена актуальная версия заказа 1С № '+job.number+'. Предыдущая правка не отправлена.'});
+   await enqueue(db,o.id,req.user.id,{...base,version:state.version,doc:state.doc,
+    balances:state.balances,lineStatuses:null});
+   return o.id;
   }
   const {rows:[saved]}=await db.query(`UPDATE orders SET items=$2,total=$3,
    edit_revision=edit_revision+1,updated_at=now() WHERE id=$1 RETURNING *`,

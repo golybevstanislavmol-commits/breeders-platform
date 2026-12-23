@@ -1,7 +1,7 @@
 // Явное принятие цен, серий и счёта. Номенклатура, количество, клиент и доставка
 // должны совпадать с последней сверкой. В этом сценарии обращаемся к УТ только за чтением.
 const {inspection,exchange,fingerprint,check,checkWarehouse,same}=require('./exchange');
-const {guid,lineKey}=require('./identity');
+const {guid,lineKey,ref,variant,zero}=require('./identity');
 const {number}=require('./simulator');
 const {condition}=require('./audit');
 const {cents,totalFor}=require('../money');
@@ -29,8 +29,49 @@ async function lotsFor(doc,io){
  return lots;
 }
 
-async function inspect(o,job,io=inspection){
- const d=job.doc,external=number(o.id);
+// В неотправленной правке doc уже содержит предложенный состав. Сверяем
+// только prior и возвращаем задание опроса без возможности повторить правку.
+function original(job){
+ check(job.action==='edit'&&job.editAttempted===false&&job.editActor&&job.revision?.details&&
+  job.prior?.Товары?.length&&job.priorNames?.length===job.prior.Товары.length&&
+  !job.orderCheckpoint&&!job.invoiceStep&&!job.closed&&job.warehouse==='clear'&&
+  job.remote==='КОбеспечению'&&job.seriesStatus===14,manual);
+ return {...job,action:'poll',doc:job.prior,names:job.priorNames,prior:null,priorNames:null,
+  revision:null,editActor:null,seriesChoices:null};
+}
+
+function rebindLines(d,x){
+ check(d.Комментарий===x.Комментарий&&d.СуммаДокумента===x.СуммаДокумента,manual);
+ const ids=rows=>{
+  const keys=new Set(rows.map(t=>ref(t.ИдентификаторСтроки)));
+  check(!keys.has(null)&&keys.size===rows.length&&new Set(rows.map(lineKey)).size===rows.length,manual);
+  return keys;
+ };
+ const old=ids(d.Товары);
+ ids(x.Товары);
+ return {...d,Товары:d.Товары.map((t,i)=>{
+  const row=x.Товары[i];
+  check(t.ДатаОтгрузки===row.ДатаОтгрузки&&t.Цена===row.Цена&&t.СуммаНДС===row.СуммаНДС&&
+   variant(t.Серия_Key)===variant(row.Серия_Key)&&
+   variant(row.Серия_Key)&&variant(row.Характеристика_Key)&&lineKey(t)===lineKey(row),manual);
+  if(t.ИдентификаторСтроки===row.ИдентификаторСтроки)return t;
+  // УТ может пересоздать строку потребности. Никогда не сопоставляем
+  // таким образом отгрузку, назначенную серию или переставленные строки.
+  check(t.ВариантОбеспечения==='КОбеспечению'&&variant(row.Серия_Key)===zero&&
+   !row.СтатусУказанияСерий&&!old.has(ref(row.ИдентификаторСтроки)),manual);
+  return {...t,ИдентификаторСтроки:row.ИдентификаторСтроки};
+ })};
+}
+
+function inspect(o,job,io=inspection){
+ return review(o,job,io,false);
+}
+async function inspectUnsent(o,job,io=inspection){
+ return review(o,original(job),io,true);
+}
+async function review(o,job,io,unsent){
+ let d=job.doc;
+ const external=number(o.id);
  check(job.hash===fingerprint(o)&&job.action==='poll'&&job.posted&&job.dispatch&&job.map?.retail&&
   guid(job.ref)&&guid(job.invoice?.ref)&&job.invoice.posted&&!job.invoice.annulled&&
   d.НомерПоДаннымКлиента===external&&d.СуммаДокумента===o.total&&d.Товары.length===o.items.length,manual);
@@ -42,6 +83,7 @@ async function inspect(o,job,io=inspection){
   'СпособДоставки','ТребуетсяДоставка','АдресДоставки','ДополнительнаяИнформацияПоДоставке']
   .every(k=>!Object.hasOwn(d,k)||d[k]===x[k])&&(!o.onec_manager_ref||o.onec_manager_ref===x.Менеджер_Key),manual);
  checkWarehouse(await io.warehouse(job.ref),job.ref);
+ if(unsent)d=rebindLines(d,x);
  const items=o.items.map((item,i)=>{
   const t=x.Товары[i],prior=d.Товары[i];
   check(guid(t.ИдентификаторСтроки)&&lineKey(t)===lineKey(prior)&&guid(t.Упаковка_Key)&&guid(t.Номенклатура_Key)&&
@@ -68,6 +110,8 @@ async function inspect(o,job,io=inspection){
   Цена:items[i].price,СуммаСНДС:x.Товары[i].СуммаСНДС,СуммаНДС:x.Товары[i].СуммаНДС}))}),manual);
  const bill=await bills.find(io.invoice,x,null,check);
  check(bill?.Posted&&!bill.Аннулирован,'Нужен единственный проведённый счёт 1С.');
+ if(unsent)check(bill.Ref_Key===job.invoice.ref&&bill.DataVersion===job.invoice.version&&
+  bill.Number===job.invoice.number,changed);
  if(bill.Ref_Key!==job.invoice.ref)
   check(await io.invoice.byId(job.invoice.ref)===null,'Прежний счёт ещё существует в 1С. Проверьте оба документа.');
  const invoice={ref:bill.Ref_Key,version:bill.DataVersion,number:bill.Number,posted:true,annulled:false};
@@ -82,4 +126,4 @@ async function inspect(o,job,io=inspection){
  return {doc,invoice,items,total,lines,version:x.DataVersion,balances:result.balances,
   commentBefore:d.Комментарий||'',commentAfter:x.Комментарий||''};
 }
-module.exports={inspect};
+module.exports={inspect,inspectUnsent,original};

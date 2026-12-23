@@ -171,6 +171,9 @@ const syncFields = `ut.state AS exchange,ut.job->>'warehouse' AS warehouse_state
   ut.job->>'ref' AS remote_ref,ut.job->>'version' AS remote_version,ut.job->>'remote' AS remote_status,
   (ut.job->'map'->>'retail'='true' AND ut.job->>'posted'='true' AND ut.job->>'remote'='КОбеспечению'
     AND ut.job->>'action'='poll') AS retail_edit,
+  (ut.job->>'action'='edit' AND ut.job->>'editAttempted'='false'
+    AND ut.job->>'orderCheckpoint' IS NULL AND ut.job->>'invoiceStep' IS NULL
+    AND ut.job->>'editActor' IS NOT NULL AND ut.job->'map'->>'retail'='true') AS unsent_edit,
   (ut.job->>'action' IN ('prepareEdit','edit')) AS pending_edit`;
 const lineFields = `ut.job->'lineStatuses' AS line_statuses,
   CASE WHEN ut.state='synced' AND ut.job->>'action'='poll' AND ut.job->>'seriesStatus'='14'

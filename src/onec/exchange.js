@@ -141,9 +141,10 @@ async function draft(db,id,m,env=process.env,query=read,revision=null,resolveCli
    {createdBy:s.o.created_by,amount:s.fields.СуммаДокумента});
   check(delivery,'Проверьте точку, зону и склад доставки в 1С');
  }
- const comment=retail?['Заказ сайта № '+s.external,require('../checkout').detailsText(s.o),
+ const comment=retail?[require('../checkout').detailsText(s.o,{forOnec:true}),
   s.o.points_used?'Списано баллов: '+s.o.points_used:null,
-  s.o.comment?'Комментарий: '+s.o.comment:null].filter(Boolean).join('\n'):
+  s.o.comment?'Комментарий: '+s.o.comment:null,
+  'Заказ сайта № '+s.external].filter(Boolean).join('\n'):
   [s.external,s.d.point,s.d.payment==='qr'&&PAYMENTS.qr[0],s.o.comment].filter(Boolean).join(' · ');
  const doc=prepareOrder({...s.fields,Date:now,ДатаОтгрузки:ship,Партнер_Key:m.partner,Контрагент_Key:m.party,
   Склад_Key:m.warehouse,Соглашение_Key:a.Ref_Key,Организация_Key:a.Организация_Key,Валюта_Key:a.Валюта_Key,

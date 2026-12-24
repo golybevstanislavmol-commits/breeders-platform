@@ -58,4 +58,10 @@ async function readBill(order,io){
  // Сохраняем проверенную связь и явно показываем расхождение менеджеру.
  return validBill(active[0],order)?result(null,active[0]):result('invalid');
 }
-module.exports={readBill};
+// Получение состава и разрешение на запись — разные решения. Текст
+// предупреждения с суммами остаётся доступен только администратору.
+function writeBlock(shipment){
+ return shipment?.warning?.kind==='mismatch'
+  ?'Изменение и отмена заказа приостановлены до сверки с администратором.':'';
+}
+module.exports={readBill,writeBlock};

@@ -26,6 +26,17 @@ test('Частичное обеспечение и разные упаковки
  assert.equal(view(rows,3,'A',null),'');
 });
 
+test('Частичная отмена той же фасовки сохраняет серии к отгрузке и не завышает количество',()=>{
+ const cancelled={...line,Отменено:true};
+ const active={...line,Отменено:false,ВариантОбеспечения:'Отгрузить',Серия_Key:id()};
+ const rows=forProduct(snapshot([cancelled,active],[]),product);
+ rows.find(r=>r.mode==='Отгрузить').series[0].label='Серия А';
+ assert.match(view(rows),/Отгрузить · 1 уп\.[^]*Серия А · 1 уп\./);
+ assert.doesNotMatch(view(rows),/Отменено/);
+ assert.match(view(rows,2),/не подтверждён/);
+ assert.match(view(forProduct(snapshot([cancelled],[]),product)),/Отменено · 1 уп\./);
+});
+
 test('Без подтверждения нет ложного резерва или отгрузки',()=>{
  const balance={reserved:0,shipping:6};
  assert.deepEqual(forProduct(snapshot([line],[balance],true),product),[]);

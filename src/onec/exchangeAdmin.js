@@ -12,7 +12,7 @@ const enabled=()=>process.env.ONEC_ORDER_EXCHANGE==='1';
 const phases={new:'Карточки ещё не созданы',partner_pending:'Проверьте результат создания партнёра в 1С',partner:'Партнёр создан',party_pending:'Проверьте результат создания контрагента в 1С',verify:'Контрагент создан, нужна сверка связи',ready:'Связь партнёра и контрагента подтверждена'};
 function panel(o,row,suggestion,client){
  const j=row?.job,m=j?.map||suggestion||{};
- const blocked=warehouse.reason(j?.warehouse);
+ const blocked=warehouse.reason(j?.warehouse)||require('./shipmentBill').writeBlock(j?.shipment);
  const path=base+'/'+o.id;
  const balances=j?.balances&&j.doc?require('./orderSupply').summary(j.prior||j.doc,j.balances,j.priorNames||j.names):[];
  return html`<section class="panel"><h2>Заказ №${o.id} · ${rub(o.total-o.points_used)}</h2>

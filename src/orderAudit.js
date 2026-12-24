@@ -27,7 +27,11 @@ function diff(before, after) {
     const a=old.get(id), b=next.get(id), item=b||a;
     const label=[item.name,item.sku].filter(Boolean).join(' · ') || 'Товар № '+item.product_id;
     const value=i=>i ? i.qty+' шт. × '+rub(i.price) : '';
-    add(label,value(a),value(b));
+    // Количество сохраняем отдельно, чтобы отличать изменение состава от
+    // переоценки без разбора названия товара и форматированной суммы.
+    const fromQty=Number(a?.qty??0), toQty=Number(b?.qty??0);
+    if (fromQty!==toQty) changes.push({label,from:value(a),to:value(b),item:{sku:item.sku||'',fromQty,toQty}});
+    else add(label,value(a),value(b));
     changes.push(...seriesChanges(a,b));
   }
   add('Сумма товаров',rub(before.total),rub(after.total));

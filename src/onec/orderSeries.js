@@ -80,7 +80,7 @@ function allocate(doc,names,inventory,check,status,today=moscowDay(),selected=nu
  if(selected){
   for(const [i,t] of doc.Товары.entries()){
    const key=lineKey(t);
-   if(!Object.hasOwn(selected,key))continue;
+   if(t.Отменено||!Object.hasOwn(selected,key))continue;
    check(t.ВариантОбеспечения===ship&&!t.Отменено,invalid);
    try{
     fixed.set(t,reserve(t,selected[key],pool(t),check,names?.[i]||'Строка '+(i+1)));

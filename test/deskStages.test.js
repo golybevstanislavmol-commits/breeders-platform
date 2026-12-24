@@ -103,6 +103,52 @@ test('История показывает менеджеру изменение 
   assert.match(page('/admin/desk'),/Проверьте счёт[^]*Сверка сумм[^]*Сумма из счёта/);
 });
 
+test('В карточке видны изменения состава из 1С, в истории — все товары с количеством и ценой',()=>{
+  const {diff}=require('../src/orderAudit');
+  const line=(product_id,sku,qty,name='Корм')=>({product_id,sku,qty,name,price:150});
+  const before={...sample,items:[line(1,'BS-005436',2,'Наполнитель'),line(2,'230353',6)]};
+  const after={...sample,items:[line(2,'230353',5),line(3,'<230360>',3),line(4,'',1,'Масло')]};
+  const event={id:25,created:sample.created_at,source:'onec',actor:null,from_status:'new',status:'new',
+    changes:JSON.parse(JSON.stringify(diff(before,after)))};
+  assert.deepEqual(event.changes.map(c=>c.item),[
+    {sku:'BS-005436',fromQty:2,toQty:0},{sku:'230353',fromQty:6,toQty:5},
+    {sku:'<230360>',fromQty:0,toQty:3},{sku:'',fromQty:0,toQty:1}
+  ]);
+  const status={...event,id:26,changes:[{label:'Расходный ордер',from:'',to:'Ордер 210'}]};
+  for (const base of [manager,'/admin/desk']) {
+    const page=String(detail(base,after,[status,event],'token','',null,[],data,0));
+    const [summary,history]=page.split('id="ds-history"');
+    assert.match(summary,/Удалено в 1С<\/b> · арт. BS-005436 · 2 шт\./);
+    assert.match(summary,/Количество изменено в 1С<\/b> · арт. 230353 · 6 → 5 шт\./);
+    assert.match(summary,/Добавлено в 1С<\/b> · арт. &lt;230360&gt; · 3 шт\./);
+    assert.match(summary,/Ещё 1 в истории/);
+    assert.doesNotMatch(page,/<230360>/);
+    assert.match(history,/class="ds-changes" open/);
+    assert.match(history,/Удалено в 1С · Наполнитель · BS-005436[^]*?2 шт. × 150 ₽[^]*?Стало<\/small>—/);
+    assert.match(history,/Количество изменено в 1С · Корм · 230353[^]*?6 шт. × 150 ₽[^]*?5 шт. × 150 ₽/);
+    assert.match(history,/Добавлено в 1С · Масло[^]*?Было<\/small>—[^]*?1 шт. × 150 ₽/);
+  }
+});
+
+test('Правка на сайте, пересортировка и изменение цены не выдают себя за изменение количества в 1С',()=>{
+  const {diff}=require('../src/orderAudit');
+  const item={product_id:1,sku:'100',name:'Корм',qty:2,price:150};
+  const second={...item,product_id:2,sku:'200'};
+  const current={...sample,items:[item,second]};
+  const first={...sample,items:[item]};
+  const event={id:12,created:sample.created_at,source:'onec',actor:null,from_status:'new',status:'new',
+    changes:diff(first,current)};
+  const edit={...event,id:13,actor:12,changes:diff(current,first)};
+  const price={...event,changes:diff(current,{...current,items:[{...second,price:100},item]})};
+  assert.equal(price.changes.length,1);
+  const show=events=>String(detail(manager,first,events,'token','',null,[],data,0));
+  assert.doesNotMatch(show([edit,price]),/Добавлено в 1С|Удалено в 1С|Количество изменено в 1С/);
+  const [summary,history]=show([edit,event]).split('id="ds-history"');
+  assert.doesNotMatch(summary,/Добавлено в 1С|Удалено в 1С/);
+  assert.match(history,/Добавлено в 1С · Корм · 200/);
+  assert.doesNotMatch(history,/Удалено в 1С/);
+});
+
 test('Один отгруженный ордер не выдаём за отгрузку всего заказа',()=>{
   const o={...sample,warehouse_status:'partial',remote_shipment:{
     stage:'partial',orders:[{posted:true,number:'УТ-77',status:'Отгружен'}]}};

@@ -44,7 +44,7 @@ function state(){
 function courierState(){
  const s=state(),{job,io,edit}=s;
  const address='Тест, ул. Пример, 1',date='2026-12-23',ship=date+'T00:00:00',zone=id();
- const info=(method,amount)=>'Курьером · '+address+'\nКогда: СР, 23 дек\nОплата: '+method+'\nК получению: '+amount+' ₽';
+ const info=method=>'Курьером · '+address+'\nКогда: СР, 23 дек\nОплата: '+method;
  const cash='Наличными при получении',qr='QR при получении';
  Object.assign(job.doc,{
   ДатаОтгрузки:ship,ТребуетсяДоставка:true,СпособДоставки:'ДоКлиента',СпособДоставки25:'НашимиСилами',
@@ -54,7 +54,7 @@ function courierState(){
   АдресДоставкиЗначенияПолей:'<КонтактнаяИнформация Представление="'+address+'"/>',
   СкладыСведенияДоставки:[{LineNumber:1,Склад_Key:job.doc.Склад_Key,ТочкаСклада_Key:id(),ЗонаСклада_Key:zone}],
   Комментарий:'Заказ сайта № KM-000015\nОплата: '+cash,
-  ДополнительнаяИнформацияПоДоставке:info(cash,'30,03')
+  ДополнительнаяИнформацияПоДоставке:info(cash)
  });
  job.doc.Товары[0].ДатаОтгрузки=ship;
  Object.assign(job.doc.ЭтапыГрафикаОплаты[0],{ДатаПлатежа:ship,ДатаОтгрузки:ship});
@@ -73,7 +73,7 @@ function courierState(){
    job.revision.details={method:'courier',date,address,payment:paymentOnly?'qr':'cash',delivery_price:0};
    if(paymentOnly)job.doc.Комментарий=job.doc.Комментарий.replace(cash,qr);
   }
-  job.doc.ДополнительнаяИнформацияПоДоставке=paymentOnly?info(qr,'30,03'):info(cash,'40,04');
+  job.doc.ДополнительнаяИнформацияПоДоставке=info(paymentOnly?qr:cash);
   return job.doc.ДополнительнаяИнформацияПоДоставке;
  }
  return {...s,revise};
@@ -94,13 +94,13 @@ test('Курьер · смена только способа оплаты мен
 
 for(const role of ['manager','admin']){
  const who=role==='manager'?'менеджер':'администратор';
- test('Курьер · '+who+' меняет количество, сумма к получению и счёт обновляются вместе',async()=>{
+ test('Курьер · '+who+' меняет количество, обновляет заказ и счёт без суммы в инструкции',async()=>{
   const {io,sync,revise}=courierState();
   await sync();
   const bill=io.invoice.x.Ref_Key;
   const expected=revise(role);
   await sync();
-  assert.equal(io.lastPatch.ДополнительнаяИнформацияПоДоставке,expected);
+  assert.ok(!Object.hasOwn(io.lastPatch,'ДополнительнаяИнформацияПоДоставке'));
   assert.equal(io.x.ДополнительнаяИнформацияПоДоставке,expected);
   assert.equal(io.x.Товары[0].КоличествоУпаковок,4);
   assert.deepEqual([io.x.СуммаДокумента,io.invoice.x.СуммаДокумента,io.invoice.x.Ref_Key],[40.04,40.04,bill]);
@@ -128,12 +128,36 @@ test('Курьер · искажение текста при создании и
   const send=io[step];
   io[step]=async(...args)=>{
    await send(...args);
-   io.x.ДополнительнаяИнформацияПоДоставке=io.x.ДополнительнаяИнформацияПоДоставке.replace('30,03','3,03');
+   io.x.ДополнительнаяИнформацияПоДоставке=io.x.ДополнительнаяИнформацияПоДоставке.replace('Наличными','Картой');
   };
   await assert.rejects(sync(),/дополнительную информацию по доставке/i);
   assert.equal(io.posts,step==='create'?0:1);
   assert.equal(io.invoice.creates,0);
  }
+});
+
+test('Следующая правка с сайта сохраняет отменённую в УТ позицию и причину без восстановления потребности',async()=>{
+ const {job,io,sync,edit}=state();
+ await sync();
+ const removed={...io.x.Товары[0],Номенклатура_Key:id(),ИдентификаторСтроки:id(),КлючСвязи:'2',
+   Отменено:true,ПричинаОтмены_Key:id(),ВариантОбеспечения:'КОбеспечению'};
+ io.x.Товары.unshift(removed);
+ const snapshot={...removed};
+ delete snapshot.ПричинаОтмены_Key;
+ job.doc.Товары.unshift(snapshot);
+ job.names.unshift(null);
+ edit(2);
+ await sync();
+ assert.equal(io.patches,1);
+ assert.equal(io.x.Товары.length,2);
+ assert.equal(io.x.Товары[0].Отменено,true);
+ assert.equal(io.x.Товары[0].ИдентификаторСтроки,removed.ИдентификаторСтроки);
+ assert.equal(io.x.Товары[0].ПричинаОтмены_Key,removed.ПричинаОтмены_Key);
+ assert.equal(io.x.Товары[1].КоличествоУпаковок,2);
+ assert.equal(io.x.СуммаДокумента,20.02);
+ assert.deepEqual(job.pendingSupply,[]);
+ await sync();
+ assert.equal(io.patches,1);
 });
 
 test('Счёт ищем только по типизированному основанию и отклоняем неполный ответ',async()=>{

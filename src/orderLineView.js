@@ -22,7 +22,11 @@ function badges(rows) {
 
 function forItem(order,item,product) {
   if(!order.exchange)return '';
-  const rows=product?.statuses;
+  const statuses=product?.statuses;
+  // При частичной отмене в корзине остаётся только действующее количество.
+  // Для полностью отменённого заказа сохраняем исходные значки.
+  const active=statuses?.filter(row=>row.mode!=='Отменено');
+  const rows=active?.length?active:statuses;
   if(rows?.length && (!item.sku||item.sku===product.sku) && rows.reduce((n,row)=>n+row.packs,0)===item.qty)
     return badges(rows);
   const waiting=['queued','working'].includes(order.exchange)&&!order.remote_number;

@@ -3,6 +3,7 @@ const warehouse=require('./warehouse');
 const {observe}=require('./orderWatch');
 const incoming=require('./incoming');
 const shipment=require('./orderShipment');
+const {writeBlock}=require('./shipmentBill');
 const {lineKey,ref,variant}=require('./identity');
 const intake=require('./intake');
 const clients=require('./newClient');
@@ -74,7 +75,7 @@ function alignRevision(job,o,doc,revision){
  if(!move)doc.ДатаОтгрузки=old.ДатаОтгрузки;
  let next=Math.max(...old.Товары.map(t=>Number(t.КлючСвязи)));
  for(const t of doc.Товары){
-  const before=old.Товары.find(v=>lineKey(v)===lineKey(t));
+  const before=old.Товары.find(v=>!v.Отменено&&lineKey(v)===lineKey(t));
   t.КлючСвязи=before?.КлючСвязи||String(++next);
   t.ИдентификаторСтроки=before?.ИдентификаторСтроки||t.ИдентификаторСтроки;
   t.ДатаОтгрузки=doc.ДатаОтгрузки;
@@ -83,10 +84,15 @@ function alignRevision(job,o,doc,revision){
   ...(move?{ДатаОтгрузки:doc.ДатаОтгрузки,ДатаПлатежа:doc.ДатаОтгрузки}:{})}];
  require('./incomingNotes').alignNotes(job,o,doc,revision);
 }
+function checkWritable(job){
+ checkWarehouse(job.warehouse,job.ref);
+ const block=writeBlock(job.shipment);
+ check(!block,block);
+}
 async function reviewRevision(db,o,job,revision){
  check(intake.enabled()&&intake.retail()&&o.onec_auto&&job.map?.retail&&job.posted&&job.remote==='КОбеспечению'&&
   ['new','confirmed'].includes(o.status)&&!o.cancel_request_id&&job.hash===fingerprint(o),'Сначала сверьте заказ с 1С');
- checkWarehouse(job.warehouse,job.ref);
+ checkWritable(job);
  check(revision.total>o.points_used&&[o.details,revision.details].every(d=>!d.payment_review&&onReceipt(d.payment)),
   'Проверьте оплату при получении и сумму после списания баллов.');
  check(o.details.method===revision.details.method,'В проведённом заказе нельзя менять способ получения.');
@@ -128,7 +134,7 @@ async function plan(pool,id,body){
  const map=row?.job.map||{partner:body.partner,party:body.party,warehouse:body.warehouse};
  let revision=null;
  if(row){
-  checkWarehouse(row.job.warehouse,row.job.ref);
+  checkWritable(row.job);
   checkWarehouse(await warehouse.inspect(row.job.ref),row.job.ref);
   const items=o.items.map((t,i)=>({...t,qty:Number(body['qty'+i])}));
   if(body.add){
@@ -156,7 +162,7 @@ async function confirm(db,job,actor){
  if(editor)throw new Stop(locks.busy(editor));
  check(job.expires>Date.now()&&o.status==='confirmed'&&job.hash===fingerprint(o)&&
   (job.action==='create'?!row:row?.state==='synced'&&row.job.version===job.version&&row.job.ref===job.ref),'Заказ изменён или истекло время проверки');
- if(row)checkWarehouse(row.job.warehouse,row.job.ref);
+ if(row)checkWritable(row.job);
  await enqueue(db,o.id,actor,job);
 }
 async function cancel(db,o,actor){
@@ -164,7 +170,7 @@ async function cancel(db,o,actor){
  const row=(await db.query('SELECT * FROM ut_orders WHERE order_id=$1 FOR UPDATE',[o.id])).rows[0];
  if(!row)return false;
  check((o.status==='confirmed'||o.status==='new'&&row.job.map?.retail)&&row.state==='synced'&&row.job.hash===fingerprint(o)&&row.job.remote==='КОбеспечению','Сначала сверьте заказ с 1С');
- checkWarehouse(row.job.warehouse,row.job.ref);
+ checkWritable(row.job);
  await enqueue(db,o.id,actor,{...row.job,action:'cancel'});
  return true;
 }
@@ -283,7 +289,7 @@ async function tick(pool,inTx,io){
      // Только опрос использует сохранённый результат. Перед записью
      // штатная проверка блокировки выполняется заново.
      if(job.action!=='poll'){
-      checkWarehouse(review.warehouse,job.ref);
+      checkWritable({...review,ref:job.ref});
       review=null;
      }
     }
@@ -349,8 +355,9 @@ async function tick(pool,inTx,io){
    // Менеджер всё равно должен видеть ордер и расхождение сумм.
    const failed=e instanceof Stop?e.message:'Обмен прерван. Проверьте соединение и повторите сверку';
    if(review&&retry.action==='poll'){
-    const snapshot={...retry,shipment:review.shipment,
-     warehouse:review.warehouse==='clear'?'unknown':review.warehouse};
+    // Отказ сверки позиций не означает сбой чтения ордеров. Запись
+    // по-прежнему закрыта состоянием error до успешного опроса.
+    const snapshot={...retry,shipment:review.shipment,warehouse:review.warehouse};
     await inTx(async db=>{
      const {o,row:current}=await locked(db,id);
      if(current?.state!=='working'||current.job.ref!==job.ref||current.job.version!==job.version)return;

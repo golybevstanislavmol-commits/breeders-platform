@@ -3,7 +3,6 @@
 const {rub}=require('../html');
 const {onReceipt}=require('../paymentMethods');
 const info='ДополнительнаяИнформацияПоДоставке';
-const amount=/^\s*(?:К получению|Сумма заказа|К оплате)\s*:/iu;
 const lines=text=>text.split(/\r\n?|\n/);
 
 function managerNotes(o){
@@ -35,7 +34,7 @@ function sameDelivery(a,b){
   (a.contact||'call')===(b.contact||'call');
 }
 
-function preserve(old,fresh,collect,delivery){
+function preserve(old,fresh,previousTotal){
  if(!old||!fresh)return fresh;
  const previous=lines(old),next=lines(fresh);
  // Адрес или дату могли исправить в реквизитах УТ, оставив в тексте
@@ -44,20 +43,14 @@ function preserve(old,fresh,collect,delivery){
   const before=previous.find(line=>line.startsWith(field));
   if(before&&before!==next.find(line=>line.startsWith(field)))return fresh;
  }
- const result=[];
- let written=false;
- for(const line of previous){
-  if(!amount.test(line))result.push(line);
-  else if(!written){
-   result.push(collect);
-   written=true;
-  }
- }
- if(!written){
-  if(!delivery)return old;
-  result.push(collect);
- }
- return result.join(old.includes('\r\n')?'\r\n':'\n');
+ // Только для прежнего автоматического шаблона доставки. Сверяем шапку
+ // до способа оплаты и точную сумму старого документа. Приписки не меняем.
+ if(!Number.isFinite(previousTotal))return old;
+ const at=next.findIndex(line=>line.startsWith('Оплата: '))+1;
+ if(!at||!next.slice(0,at).every((line,i)=>line===previous[i])||
+    previous[at]!=='К получению: '+rub(previousTotal))return old;
+ previous.splice(at,1);
+ return previous.join(old.includes('\r\n')?'\r\n':'\n');
 }
 
 function alignNotes(job,o,doc,revision){
@@ -67,11 +60,9 @@ function alignNotes(job,o,doc,revision){
  if(applyNotes({created_by:o.created_by,details},doc))return;
  if(!job.received||!Number.isFinite(doc.СуммаДокумента)||!sameDelivery(o.details,revision.details||o.details)||
   !onReceipt(o.details.payment)||o.details.payment_review)return;
- // Сумму берём из подготовленного документа, а не из произвольного текста.
- const collect='К получению: '+rub(doc.СуммаДокумента);
  if(revision.details&&(!Object.hasOwn(revision,'comment')||(revision.comment||'')===(o.comment||''))){
-  doc.Комментарий=preserve(job.doc.Комментарий,doc.Комментарий,collect,false);
+  doc.Комментарий=preserve(job.doc.Комментарий,doc.Комментарий);
  }
- if(doc[info])doc[info]=preserve(job.doc[info],doc[info],collect,true);
+ if(doc[info])doc[info]=preserve(job.doc[info],doc[info],job.doc.СуммаДокумента);
 }
 module.exports={alignNotes,applyNotes,fromDocument};

@@ -42,7 +42,7 @@ function setup(orderWarehouse='Варшавка'){
   return {rowCount:1};
  }};
  const writer={beforeInsert:async()=>{},insert:async body=>directory.push({...body,DeletionMark:false,Ref_Key:id()})};
- const run=(w=writer,amount=16012)=>resolve(db,d,m,query,w,{amount});
+ const run=(w=writer)=>resolve(db,d,m,query,w,{});
  return {run,wh,sales,zones,zone,d,directory,historic,writer,marks};
 }
 for(const key of ['Варшавка','СПБ','Краснодар'])test('Зона по складу заказа · '+key,async()=>{
@@ -82,22 +82,22 @@ test('Дополнительная информация относится к з
   addr_note:'',for_other:true,buyer:{name:'Заказчик',phone:'+79000000002'}});
  const first=await run();
  assert.equal(first.ДополнительнаяИнформацияПоДоставке,
-  'Курьером · Московская область, ТСН Пример-2, Цветочная улица, 11\nКогда: СР, 23 дек\nТестовая Анна, +79000000001\nОплата: QR при получении\nК получению: 16\u00a0012 ₽');
+  'Курьером · Московская область, ТСН Пример-2, Цветочная улица, 11\nКогда: СР, 23 дек\nТестовая Анна, +79000000001\nОплата: QR при получении');
  Object.assign(d,{payment:'cash',date:'2026-12-24',slot:'10:00–14:00',name:'Другой Получатель',phone:'+79000000003',addr_note:'Вход со двора'});
- const edited=await run(undefined,1342.75);
+ const edited=await run();
  assert.equal(edited.ТочкаДоставки_Key,first.ТочкаДоставки_Key);
  assert.equal(edited.ДополнительнаяИнформацияПоДоставке,
-  'Курьером · '+d.address+'\nКогда: ЧТ, 24 дек, 10:00–14:00\nДругой Получатель, +79000000003\nОплата: Наличными при получении\nК получению: 1\u00a0342,75 ₽\nДля курьера: Вход со двора');
- assert.equal((await run(undefined,1342.75)).ДополнительнаяИнформацияПоДоставке,edited.ДополнительнаяИнформацияПоДоставке);
+  'Курьером · '+d.address+'\nКогда: ЧТ, 24 дек, 10:00–14:00\nДругой Получатель, +79000000003\nОплата: Наличными при получении\nДля курьера: Вход со двора');
+ assert.equal((await run()).ДополнительнаяИнформацияПоДоставке,edited.ДополнительнаяИнформацияПоДоставке);
  assert.doesNotMatch(JSON.stringify(directory),/Тестовая Анна|Получатель|7900000000|Вход со двора|Когда:|К получению|Оплата:|₽/);
 });
 test('Оплата по ссылке не поручает курьеру получить сумму заказа',async()=>{
  const {run,d,directory}=setup();
  d.payment='online';
  const info=(await run()).ДополнительнаяИнформацияПоДоставке;
- assert.match(info,/Оплата: Онлайн по ссылке\nСумма заказа: 16\u00a0012 ₽\nПеред выдачей проверьте оплату у менеджера/);
+ assert.match(info,/Оплата: Онлайн по ссылке\nПеред выдачей проверьте оплату у менеджера/);
  assert.match(info,/Деньги при доставке не принимайте/);
- assert.doesNotMatch(info,/К получению|оплач[её]н/i);
+ assert.doesNotMatch(info,/К получению|Сумма заказа|₽|оплач[её]н/i);
  assert.doesNotMatch(JSON.stringify(directory),/Сумма заказа|Онлайн|₽/);
 });
 test('Сохраняем действующую зону. При пустой зоне проверяем историю и склад',async()=>{

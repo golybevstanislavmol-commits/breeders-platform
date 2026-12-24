@@ -131,4 +131,4 @@ async function sync(job,order,io,save,check,unchanged){
  check(x?.Posted&&agrees(x,target),'Проведение счёта 1С не подтверждено');
  return {ref:x.Ref_Key,version:x.DataVersion,number:x.Number,posted:true,annulled:cancel};
 }
-module.exports={gateway,verify,sync,find,fitsOrder};
+module.exports={gateway,verify,sync,find,fitsOrder,amounts};

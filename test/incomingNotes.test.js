@@ -9,13 +9,13 @@ function setup(){
  const revision={details:{...o.details},comment:o.comment};
  const header='Курьером · Москва\nКогда: ЧТ, 24 дек';
  const doc={Комментарий:header+'\nКомментарий: Позвонить',СуммаДокумента:5060,
-  [info]:header+'\nПокупатель, 123\nОплата: QR при получении\nК получению: '+rub(5060)};
- const job={received:true,doc:{Комментарий:doc.Комментарий+'\nСкладу: проверить упаковку',
-  [info]:doc[info].replace(rub(5060),rub(5355))+'\nВход со двора'}};
+  [info]:header+'\nПокупатель, 123\nОплата: QR при получении'};
+ const job={received:true,doc:{СуммаДокумента:5355,Комментарий:doc.Комментарий+'\nСкладу: проверить упаковку',
+  [info]:doc[info]+'\nК получению: '+rub(5355)+'\nВход со двора'}};
  return {o,revision,doc,job};
 }
 
-test('При изменении состава сохраняются пометки УТ только в обмене и обновляется сумма',()=>{
+test('При изменении состава сохраняются пометки УТ, прежняя шаблонная сумма убирается из доставки',()=>{
  const {o,revision,doc,job}=setup();
  const snapshot=structuredClone({o,revision,job});
  const fresh=doc[info];
@@ -25,16 +25,31 @@ test('При изменении состава сохраняются помет
  assert.deepEqual({o,revision,job},snapshot);
 });
 
-test('Правка количества без реквизитов сохраняет пометки, сумма указывается один раз',()=>{
+test('Правка количества без реквизитов сохраняет пометки без дописывания суммы',()=>{
  const {o,doc,job}=setup();
  job.doc[info]='Оставить на проходной\r\nК оплате: 5355\r\nСумма заказа: 5355';
  const comment=doc.Комментарий;
  alignNotes(job,o,doc,{});
- assert.equal(doc[info],'Оставить на проходной\r\nК получению: '+rub(5060));
+ assert.equal(doc[info],job.doc[info]);
  assert.equal(doc.Комментарий,comment);
  job.doc[info]='Вход со двора';
  alignNotes(job,o,doc,{});
- assert.equal(doc[info],'Вход со двора\nК получению: '+rub(5060));
+ assert.equal(doc[info],'Вход со двора');
+});
+
+test('Автоматическая правка не затрагивает ручные суммы в приписке и комментарии заказа',()=>{
+ const {o,revision,doc,job}=setup();
+ const note='\nДля курьера: позвонить\nК получению: 50 ₽';
+ job.doc.Комментарий+='\nК оплате: 100 ₽';
+ job.doc[info]=(job.doc[info]+note).replaceAll('\n','\r\n');
+ const expected=(doc[info]+'\nВход со двора'+note).replaceAll('\n','\r\n');
+ alignNotes(job,o,doc,revision);
+ assert.equal(doc[info],expected);
+ assert.equal(doc.Комментарий,job.doc.Комментарий);
+ const other=setup();
+ other.job.doc[info]=other.doc[info]+'\nК получению: 90 ₽';
+ alignNotes(other.job,other.o,other.doc,other.revision);
+ assert.equal(other.doc[info],other.job.doc[info]);
 });
 
 test('Правка комментария сайта сохраняет независимую пометку для курьера',()=>{

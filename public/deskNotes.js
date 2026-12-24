@@ -33,7 +33,6 @@
       delivery: {
         place, date: when(day.replace(/^[^,]+(?=,)/, wd => wd.toUpperCase())),
         recipient, payment,
-        amount: d.amount != null && (collect ? 'К получению: ' : 'Сумма заказа: ') + d.amount.toLocaleString('ru-RU') + ' ₽',
         warning: payment && !collect && 'Перед выдачей проверьте оплату у менеджера. Деньги при доставке не принимайте.'
       }
     };
@@ -107,7 +106,7 @@
     const delivery = note('onec_delivery');
     return {
       reset() { order.reset(); delivery?.reset(); },
-      update({pickup, keep, dynamic, points, amount, address, name, phone}) {
+      update({pickup, keep, dynamic, points, address, name, phone}) {
         const point = form.querySelector('input[name=point]:checked')?.dataset;
         const payment = field('payment').selectedOptions[0];
         const data = templates({
@@ -118,7 +117,7 @@
           date: val('date') || (keep && saved.date), slot: keep ? saved.slot : val('slot'),
           payment: payment?.value && payment.textContent, onReceipt: payment?.dataset.receipt === '1',
           review: saved.review || (saved.checkPayment && saved.payment !== payment?.value),
-          amount, points, number: saved.number
+          points, number: saved.number
         });
         order.update(data.order);
         if (delivery) {

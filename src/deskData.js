@@ -250,7 +250,7 @@ async function order(db,user,id,lock=false) {
   }
   return o;
 }
-async function editLocks(db,user,ids,alerts=false,stages=false) {
+async function editLocks(db,user,ids,alerts=false,stages=false,number=false) {
   check(typeof ids==='string' && ids.length<=285,'Проверьте номера заказов.');
   const keys=ids.split(',');
   check(keys.length<=26 && keys.every(id=>/^[1-9]\d{0,9}$/.test(id) && +id<=2147483647),'Проверьте номера заказов.');
@@ -258,7 +258,8 @@ async function editLocks(db,user,ids,alerts=false,stages=false) {
     CASE WHEN ${needsSeries} THEN o.series_alert->>'message' END AS series_message`:'';
   const progress=stages?`,${stage} AS order_status,o.delivery_status,
     ut.job->'shipment'->>'uncertain'='true' AS stage_uncertain`:'';
-  return (await db.query(`${latest} SELECT o.id,${locks.fields}${notice}${progress} ${orderSource(user)}
+  const document=number?",nullif(trim(ut.job->>'number'),'') AS remote_number,ut.state AS exchange":'';
+  return (await db.query(`${latest} SELECT o.id,${locks.fields}${notice}${progress}${document} ${orderSource(user)}
     AND o.id=ANY($2::int[])`,[scope(user),keys])).rows;
 }
 // Сведения для разговора с клиентом. Старые заказы с заменённым артикулом не связываем с новой карточкой.

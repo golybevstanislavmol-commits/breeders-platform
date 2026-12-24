@@ -179,7 +179,12 @@
 .ds-compact .ds-state{padding:5px 8px}
 .ds-summary h1{font-size:clamp(19px,2vw,24px);margin:0}
 .ds-order-numbers,.ds-order-states{display:flex;align-items:center;gap:6px 10px;flex-wrap:wrap}
-.ds-order-numbers b{font-size:14px;color:var(--deep);white-space:nowrap}
+.ds-onec-ref{display:flex;flex-wrap:wrap;gap:6px 12px;align-items:center;justify-content:space-between;color:var(--deep)}
+.ds-onec-ref b{font-size:15px}
+.ds-onec-ref .ds-btn{min-height:40px;padding:8px 12px;font-size:13px;border-radius:12px}
+.ds-onec-ref .ds-btn[hidden],.ds-copy-result:empty{display:none}
+.ds-copy-result{flex-basis:100%;font-size:13px}
+.ds-copy-result input{display:block;width:100%;max-width:20em;padding:8px;margin-top:5px;font-size:16px}
 .ds-payment-paid{color:var(--green)}
 .ds-state.ds-payment-paid{background:var(--green-soft)}
 .ds-payment-pending{color:#934512}

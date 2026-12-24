@@ -159,7 +159,8 @@ function register({app,pool,admin,wrap,flash,page,inTx,normPhone,checkoutConfig,
     },true));
     app.get(base+'/locks',route(async(req,res)=>{
       const watch=req.query.alerts==='1';
-      const items=watch&&req.query.ids===''?[]:await D.editLocks(pool,req.user,req.query.ids,watch,req.query.stages==='1');
+      const items=watch&&req.query.ids===''?[]:await D.editLocks(pool,req.user,req.query.ids,watch,
+        req.query.stages==='1',req.query.number==='1');
       const alerts=watch?await D.seriesAlerts(pool,req.user):undefined;
       res.json({items,alerts});
     },true));

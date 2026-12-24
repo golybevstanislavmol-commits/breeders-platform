@@ -153,8 +153,8 @@ function nextStep(o, admin, team) {
 
 function frame(base,title,content,{newOrder=false,data,back,backLabel,team,editing=false}={}) {
   const admin = base==='/admin/desk';
-  return html`<link rel="stylesheet" href="/desk.css?v=17">
-  <script defer src="/desk.js?v=8"></script>
+  return html`<link rel="stylesheet" href="/desk.css?v=18">
+  <script defer src="/desk.js?v=9"></script>
   <div class="desk" data-locks="${base}/locks">
     <nav class="ds-nav ds-toolbar" aria-label="Рабочее место">
       ${data ? html`<a href="${admin?'/admin/orders':'/manager'+search({team,owner:data.owner})}">← ${admin?'Админка':team?'Клиенты отдела':'Мои клиенты'}</a>`
@@ -393,6 +393,18 @@ function seriesPanel(o,href,canEdit) {
   </section>`;
 }
 
+function orderNumber(o) {
+  const number=o.remote_number?.trim();
+  const pending=!o.readOnly && ['queued','working'].includes(o.exchange);
+  if (!number && !pending) return '';
+  return html`<div class="ds-onec-ref" data-number-order="${o.id}" ${pending&&!number&&'data-await-number'}>
+    <b role="status" aria-live="polite">${number?'1С № '+number:'Ожидаем номер заказа 1С…'}</b>
+    <button class="ds-btn ds-soft" type="button" data-copy-number="${number}" ${!number&&'hidden'}
+      aria-label="Скопировать номер заказа 1С">Скопировать</button>
+    <span role="status" class="ds-copy-result"></span>
+  </div>`;
+}
+
 function detail(base,o,events,token,assign,snapshot,runs,data,row) {
   const d=o.details||{},admin=base==='/admin/desk',readOnly=!!o.readOnly;
   const profile=admin?(o.subject.startsWith('c')?'/admin/breeders/contact/'+o.subject.slice(1):'/admin/users/'+o.user_id):'/manager/'+o.subject+search({team:data.team,owner:data.owner});
@@ -414,11 +426,11 @@ function detail(base,o,events,token,assign,snapshot,runs,data,row) {
     <div class="ds-col">
       <section class="ds-box ds-summary">
         <div class="ds-pair ds-order-head">
-          <div class="ds-order-numbers"><h1>Заказ № ${o.id}</h1>
-            ${o.remote_number && html`<b>1С № ${o.remote_number}</b>`}</div>
+          <div class="ds-order-numbers"><h1>Заказ № ${o.id}</h1></div>
           <div class="ds-order-states">${state(o)}
             ${utPayment.badge(o) || html`<span class="ds-state ds-payment-${tone}">${paymentLabel}</span>`}</div>
         </div>
+        ${orderNumber(o)}
         <small>${channel(o)} · ${stamp(o.created_at)} МСК${admin?' · '+owner(o):''}</small>
         ${amountWarning(o,true)}
         ${shipment(o,true)}
@@ -432,7 +444,7 @@ function detail(base,o,events,token,assign,snapshot,runs,data,row) {
           <p>Товары после правки · ${rub(o.retry_edit.total)}</p>
           <button class="ds-btn" data-write name="status" value="retry_edit" ${warehouseGuard(o)} ${o.warehouse_check && 'disabled'}>Повторить отправку правки в 1С</button>
         </form>`}
-        ${!readOnly && !o.lock_id && !retry && (!seriesIssue(o)||blocked) && blocked!==flow.paymentEditBlock && (blocked ? html`<small>${blocked} ${['queued','working'].includes(o.exchange)&&html`<a href="${base}/${o.id}${search(data,row)}">Обновить статус</a>`}</small>` : html`<a class="ds-btn ds-soft" data-write href="${base}/${o.id}/edit${search(data,row)}" ${warehouseGuard(o)}>${o.my_draft?'Продолжить редактирование':'Изменить заказ'}</a>`)}
+        ${!readOnly && !o.lock_id && !retry && (!seriesIssue(o)||blocked) && blocked!==flow.paymentEditBlock && (blocked ? html`<small>${blocked} ${['queued','working'].includes(o.exchange)&&html`<a data-refresh-exchange href="${base}/${o.id}${search(data,row)}">Обновить статус</a>`}</small>` : html`<a class="ds-btn ds-soft" data-write href="${base}/${o.id}/edit${search(data,row)}" ${warehouseGuard(o)}>${o.my_draft?'Продолжить редактирование':'Изменить заказ'}</a>`)}
         ${!admin && !readOnly && html`<div class="ds-pair ds-tip"><b>${o.owner_id?'Ответственный · '+o.owner:'Без ответственного'}</b>
           ${data.lead && !o.lock_id && !o.stopped && html`<a data-write href="${profile}${profile.includes('?')?'&':'?'}assign=1#responsible">${o.owner_id?'Передать клиента':'Назначить ответственного'} →</a>`}</div>`}
         ${o.onec_manager_name && html`<p><b>Менеджер 1С</b> · ${o.onec_manager_name}</p>`}
@@ -480,7 +492,7 @@ function detail(base,o,events,token,assign,snapshot,runs,data,row) {
         ${!readOnly && !o.lock_id && intake.canRetry(o) && html`<form method="post" action="${url}">
           ${fields}<button class="ds-btn ds-soft" name="status" value="retry_onec">Повторить отправку в 1С</button>
         </form>`}
-        ${o.exchange && html`<div class="ds-tip">1С · ${o.remote_number} ${retry?'Ожидает повтора правки':exchange[o.exchange]}
+        ${o.exchange && html`<div class="ds-tip"><span data-exchange-caption>1С · ${o.remote_number} ${retry?'Ожидает повтора правки':exchange[o.exchange]}</span>
           ${o.remote_invoice?.number&&(o.exchange==='error'||o.remote_shipment?.warning && !Number.isFinite(o.remote_shipment.warning.invoice)
             ?html`<p>Последний связанный счёт 1С № ${o.remote_invoice.number}</p>`
             :html`<p>Счёт 1С № ${o.remote_invoice.number} · ${o.remote_invoice.annulled?'аннулирован':'проведён'}</p>`)}

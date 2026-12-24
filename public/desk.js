@@ -1,4 +1,65 @@
 (() => {
+  const numberPanel = document.querySelector('[data-number-order]');
+  const copyNumber = numberPanel?.querySelector('[data-copy-number]');
+  const numberLabel = numberPanel?.querySelector('b');
+  const feedback = numberPanel?.querySelector('.ds-copy-result');
+  let clearCopy;
+  copyNumber?.addEventListener('click', async () => {
+    const number = copyNumber.dataset.copyNumber;
+    if (!number) return;
+    clearTimeout(clearCopy);
+    try {
+      await navigator.clipboard.writeText(number);
+      feedback.textContent = 'Номер скопирован';
+      clearCopy = setTimeout(() => { feedback.textContent = ''; }, 2500);
+    } catch {
+      // В некоторых мобильных браузерах буфер обмена недоступен.
+      feedback.textContent = 'Выделите номер и скопируйте вручную.';
+      const field = document.createElement('input');
+      field.readOnly = true;
+      field.value = number;
+      field.setAttribute('aria-label', 'Номер заказа 1С');
+      feedback.append(field);
+      field.focus();
+      field.select();
+      field.setSelectionRange(0, number.length);
+    }
+  });
+  let waiting = !!numberPanel?.hasAttribute('data-await-number');
+  const fastUntil = Date.now() + 30000;
+  function showNumber(items) {
+    if (!waiting) return;
+    const order = items.find(row => String(row.id) === numberPanel.dataset.numberOrder);
+    if (order && order.exchange === undefined) return;
+    const number = order?.remote_number?.trim() || '';
+    const busy = ['queued','working'].includes(order?.exchange);
+    if (number && copyNumber.dataset.copyNumber !== number) {
+      numberLabel.textContent = '1С № ' + number;
+      copyNumber.dataset.copyNumber = number;
+      copyNumber.hidden = false;
+    }
+    if (busy && !number) return;
+    waiting = busy;
+    const status = { working:'Идёт обмен', queued:'В очереди', synced:'Проведён в 1С', done:'Завершено' };
+    const caption = document.querySelector('[data-exchange-caption]');
+    if (caption) caption.textContent = ['1С',number,status[order?.exchange] || 'Требуется проверка'].filter(Boolean).join(' · ');
+    if (!busy) {
+      numberPanel.removeAttribute('data-await-number');
+      const refresh = document.querySelector('[data-refresh-exchange]');
+      if (refresh) {
+        refresh.textContent = order?.exchange === 'error' || !number ? 'Проверить обмен с 1С' : 'Обновить данные заказа';
+        refresh.parentElement.replaceChildren(refresh);
+      }
+      if (!number) {
+        numberLabel.textContent = order ? 'Номер 1С не получен. Проверьте обмен.' : 'Проверьте доступ к заказу.';
+        copyNumber.hidden = true;
+        copyNumber.dataset.copyNumber = '';
+        feedback.textContent = '';
+      } else if (order.exchange === 'error') {
+        numberLabel.textContent = '1С № ' + number + ' · Проверьте обмен';
+      }
+    }
+  }
   const copy=document.querySelector('[data-copy-payment]');
   copy?.addEventListener('click',async()=>{
     const input=copy.previousElementSibling;
@@ -140,7 +201,8 @@
   const issue = document.getElementById('ds-series-note');
   if (labels.length || inbox) {
     const ids = [...new Set(labels.map(el => el.dataset.editor))];
-    const url = document.querySelector('.desk[data-locks]').dataset.locks + '?alerts=1&stages=1&ids=' + ids.join(',');
+    const endpoint = document.querySelector('.desk[data-locks]').dataset.locks;
+    const url = endpoint + '?alerts=1&stages=1&ids=' + ids.join(',');
     const panel = document.querySelector('.ds-lock-panel');
     let editing=false;
     document.addEventListener('input', event=>{
@@ -268,17 +330,25 @@
       const note = panel.querySelector('span');
       if (note.textContent !== message) note.textContent = message;
     }
+    let fullCheck = 0;
     async function refreshLocks() {
       if (document.hidden || busy) return;
+      // В первые полминуты между обычными проверками читаем только текущий заказ.
+      const numberOnly = waiting && Date.now() < fullCheck;
+      const path = numberOnly ? endpoint + '?number=1&ids=' + numberPanel.dataset.numberOrder
+        : url + (waiting ? '&number=1' : '');
+      if (!numberOnly) fullCheck = Date.now() + 15000;
       const controller = new AbortController();
       request = controller;
       const { signal } = controller;
       const timeout = setTimeout(() => controller.abort(), 10000);
       try {
-        const res = await fetch(url, { signal, cache:'no-store', redirect:'error' });
+        const res = await fetch(path, { signal, cache:'no-store', redirect:'error' });
         if (!res.ok) return;
         const { items, alerts } = await res.json();
         if (!signal.aborted && Array.isArray(items)) {
+          showNumber(items);
+          if (numberOnly) return;
           notices(items, alerts);
           update(items);
         }
@@ -286,15 +356,24 @@
         // При потере связи сохраняем последние сведения. Сервер проверит блокировку при записи.
       } finally { clearTimeout(timeout); }
     }
-    function watch(immediate) {
-      clearInterval(timer);
+    let generation = 0;
+    function watch() {
+      const cycle = ++generation;
+      clearTimeout(timer);
       request?.abort();
       if (document.hidden) return;
-      if (immediate) refreshLocks();
-      timer = setInterval(refreshLocks, 15000);
+      fullCheck = 0;
+      async function poll() {
+        await refreshLocks();
+        if (document.hidden || cycle !== generation) return;
+        const delay = waiting && !copyNumber.dataset.copyNumber && Date.now()<fastUntil ? 2000 : 15000;
+        if (busy) return;
+        timer = setTimeout(poll, Math.min(delay, Math.max(1000, fullCheck - Date.now())));
+      }
+      poll();
     }
-    watch(true);
-    document.addEventListener('visibilitychange', () => watch(true));
+    watch();
+    document.addEventListener('visibilitychange', watch);
   }
   window.addEventListener('pageshow', event => {
     if (event.persisted) location.reload();

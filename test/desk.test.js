@@ -367,6 +367,43 @@ test('Рабочее место менеджера на изолированно
     assert.doesNotMatch(await card(),/>Оплачен</);
   });
 
+  await t.test('Опрос карточки возвращает номер заказа 1С только по запросу и в пределах доступа',async()=>{
+    const id=Number(json(await create()).url.split('/').pop());
+    // Покупка сотрудника видна только администратору.
+    const {id:hidden}=await one("INSERT INTO orders(user_id,items,total,address,status) VALUES($1,'[]',100,'','new') RETURNING id",[second.id]);
+    const invoice={number:'00УТ-023998'};
+    await db.query("INSERT INTO ut_orders(order_id,state,job) VALUES ($1,'queued',$2),($3,'synced',$4)",
+      [id,{invoice},hidden,{number:'00УТ-019400'}]);
+    const poll='/locks?alerts=1&stages=1&number=1&ids='+id;
+    const pending=json(await a(desk+poll)).items;
+    assert.equal(pending.length,1);
+    assert.equal(pending[0].exchange,'queued');
+    assert.equal(pending[0].remote_number,null,'Номер счёта не заменяет ещё не присвоенный номер заказа');
+    const waiting=(await a(desk+'/'+id)).text;
+    assert.match(waiting,/data-await-number/);
+    assert.doesNotMatch(waiting,/data-copy-number="00УТ-023998"/);
+    await db.query("UPDATE ut_orders SET state='synced',job=$2 WHERE order_id=$1",
+      [id,{number:'  00УТ-019399  ',invoice}]);
+    const lock={id,lock_id:null,lock_name:null};
+    const previous={...lock,amount_version:null,series_at:null,series_message:null,
+      order_status:'new',delivery_status:null,stage_uncertain:null};
+    const current={...previous,remote_number:'00УТ-019399',exchange:'synced'};
+    for (const [request,root] of [[a,desk],[admin,adminDesk]]) {
+      const card=(await request(root+'/'+id)).text;
+      assert.match(card,/1С № 00УТ-019399/);
+      assert.match(card,/<button\b[^>]*data-copy-number="00УТ-019399"[^>]*>Скопировать<\/button>/);
+      assert.doesNotMatch(card,/data-await-number/);
+      assert.deepEqual(json(await request(root+'/locks?ids='+id)),{items:[lock]});
+      const old=json(await request(root+'/locks?alerts=1&stages=1&ids='+id));
+      assert.deepEqual(old.items,[previous]);
+      assert.deepEqual(json(await request(root+poll)),{...old,items:[current]});
+    }
+    assert.deepEqual(json(await a(desk+poll+','+hidden)).items,[current]);
+    assert.equal(json(await admin(adminDesk+poll+','+hidden)).items.find(o=>o.id===hidden).remote_number,'00УТ-019400');
+    assert.equal((await a(adminDesk+poll)).status,403);
+    assert.equal((await customer(desk+poll)).status,403);
+  });
+
   await t.test('Нельзя назначить менеджеру заказ другого сотрудника',async()=>{
     const client=await user('+79000000030','Участник команды');
     const {id}=await one("INSERT INTO orders(user_id,items,total,address,status) VALUES($1,'[]',0,'','new') RETURNING id",[client.id]);

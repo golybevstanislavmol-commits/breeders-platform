@@ -288,9 +288,19 @@ async function tick(pool,inTx,io){
      }
     }
    }
+   // Задержка до первой фиксации номера, включая время в очереди.
+   // Повторные сверки и оформление счёта не должны давать новую метрику.
+   let awaitingNumber=!!o.created_by && !job.number;
+   function recordNumber(number){
+    if(!awaitingNumber||job.action!=='create'||typeof number!=='string'||!number.trim())return;
+    awaitingNumber=false;
+    const ms=Date.now()-new Date(o.created_at).getTime();
+    if(ms>=0)console.log('ut-order number',JSON.stringify({ms}));
+   }
    const save=async patch=>{
     Object.assign(job,patch);
     await client.query('UPDATE ut_orders SET job=$2 WHERE order_id=$1',[id,job]);
+    recordNumber(patch.number);
    };
    // Ручной план или возобновление после подготовки без попытки записи.
    if(job.action==='create'&&!job.attempted&&o.onec_manager_id){
@@ -326,6 +336,7 @@ async function tick(pool,inTx,io){
    const result=await exchange(job,save,poll,x=>observe(row,x,inTx),job.action==='poll'?current:undefined);
    if(review)result.shipment=review.shipment;
    await inTx(db=>finish(db,id,job,result));
+   recordNumber(result.number);
    shipment.report(id,job.shipment,result.shipment);
   }catch(e){
    if(e instanceof Stop&&e.manualSeries&&await inTx(db=>refuseSeries(db,id,e)))return;

@@ -41,6 +41,32 @@ function state(){
  return {io,job,sync,edit};
 }
 
+for(const step of ['create','post'])test('УТ уточнила подразделение на шаге '+step+' · повторная запись не требуется',async()=>{
+ const {job,io,sync}=state();
+ const alternate=id(),send=io[step];
+ job.doc.Подразделение_Key=id();
+ io[step]=async body=>{
+  await send(body);
+  io.x.Подразделение_Key=alternate;
+ };
+ let reads=0;
+ io.read=async(entity,fields,filter)=>{
+  reads++;
+  assert.ok(filter.includes(alternate));
+  return [{Ref_Key:alternate,Description:'Москва',DeletionMark:false}];
+ };
+ const result=await sync();
+ assert.equal(reads,1);
+ assert.deepEqual(result.division,{id:alternate,name:'Москва'});
+ assert.equal(job.doc.Подразделение_Key,alternate);
+ assert.equal(io.patches,0);
+ assert.equal(io.posts,1);
+ assert.equal(io.invoice.posts,1);
+ await sync();
+ assert.equal(io.posts,1);
+ assert.equal(io.invoice.posts,1);
+});
+
 function courierState(){
  const s=state(),{job,io,edit}=s;
  const address='Тест, ул. Пример, 1',date='2026-12-23',ship=date+'T00:00:00',zone=id();

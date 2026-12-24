@@ -214,7 +214,15 @@ async function finish(db,id,job,result){
   if(job.editActor)await require('../orderDraft').clear(db,id,actor);
   Object.assign(o,updated);
  }
+ if(result.division&&job.action==='create'){
+  const {rows:[updated]}=await db.query('UPDATE orders SET details=$2,updated_at=now() WHERE id=$1 RETURNING *',
+   [id,{...o.details,division:result.division}]);
+  await audit.record(db,o,null,{source:'onec',note:'Получено подразделение из 1С',changes:audit.diff(o,updated)});
+  Object.assign(o,updated);
+ }
  const saved={...job,...result,invoiceStep:null,orderCheckpoint:null,prior:null,priorNames:null,revision:null,editActor:null,editAttempted:false,action:'poll',hash:fingerprint(o)};
+ delete saved.division;
+ delete saved.pickupDivision;
  delete saved.cancelCheck;
  delete saved.cancelAttempted;
  delete saved.cancelPostAttempted;
@@ -279,16 +287,30 @@ async function tick(pool,inTx,io){
  try{
   held=(await client.query('SELECT pg_try_advisory_lock(810153,1) ok')).rows[0].ok;
   if(!held)return;
-  const row=(await client.query(`UPDATE ut_orders SET state='working',updated_at=now() WHERE order_id=(
-    SELECT order_id FROM ut_orders WHERE state IN ('queued','working','synced') AND due<=now()
-    AND (state<>'synced' OR NOT EXISTS(SELECT FROM order_edit_locks l WHERE l.order_id=ut_orders.order_id AND l.expires_at>now()))
-    ORDER BY (state='synced'),due LIMIT 1 FOR UPDATE SKIP LOCKED) RETURNING *`)).rows[0];
+  // При старой ошибке подразделения меняем тип задания до сетевых запросов.
+  // После сбоя или ручного повтора возможен только опрос, без повторного create.
+  const row=(await client.query(`UPDATE ut_orders SET state='working',updated_at=now(),
+    job=CASE WHEN state='error' THEN jsonb_set(job,'{action}','"recoverDivision"') ELSE job END
+    WHERE order_id=(
+    SELECT order_id FROM ut_orders WHERE
+    ((state IN ('queued','working','synced') AND due<=now()) OR
+     (state='error' AND error=$1 AND job->>'action'='create' AND job->>'attempted'='true'
+      AND job->>'ref' IS NULL AND job->>'orderCheckpoint' IS NULL AND job->>'invoiceStep' IS NULL
+      AND job->>'dispatch'='true' AND job->'map'->>'retail'='true' AND job->>'seriesStatus'='14'))
+    AND (state NOT IN ('synced','error') OR NOT EXISTS(SELECT FROM order_edit_locks l WHERE l.order_id=ut_orders.order_id AND l.expires_at>now()))
+    ORDER BY (state='synced'),due LIMIT 1 FOR UPDATE SKIP LOCKED) RETURNING *`,[incoming.divisionError])).rows[0];
   if(!row)return;
   const {order_id:id,job}=row;
   let review;
   try{
    const o=(await client.query('SELECT * FROM orders WHERE id=$1',[id])).rows[0];
    check(job.hash===fingerprint(o)&&(job.action==='poll'||o.status==='confirmed'||o.status==='new'&&job.map?.retail),'Заказ изменился на сайте');
+   if(job.action==='recoverDivision'){
+    const remote=await incoming.recover(o,job,io);
+    await inTx(db=>incoming.apply(db,row,o,remote));
+    console.log('ut-order recovered',JSON.stringify({order:id,stage:remote.base.shipment.stage}));
+    return;
+   }
    // Если УТ уже изменила заказ, не готовим даже точку доставки для старой правки.
    // Для исходящей записи exchange дополнительно проверит версию перед PATCH.
    let current;
@@ -305,7 +327,7 @@ async function tick(pool,inTx,io){
       const remote=await incoming.prepare(o,job,current,io,review);
       await inTx(db=>incoming.apply(db,row,o,remote));
       console.log('ut-order incoming',JSON.stringify({order:id,conflict:job.action!=='poll'||job.forceRead==='conflict',
-       invoiceReplaced:review.invoice.ref!==job.invoice.ref}));
+       invoiceReplaced:review.invoice.ref!==job.invoice.ref,division:!!remote.division,fulfillment:!!remote.supply}));
       shipment.report(id,job.shipment,review.shipment);
       return;
      }

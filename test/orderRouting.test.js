@@ -76,7 +76,7 @@ test('Подсказка для доставки по истории прода�
  assert.deepEqual(rows.defaults,{Варшавка:other,Краснодар:other});
  assert.deepEqual(rows.courierDefaults,{Варшавка:sales});
  for(const [method,orderWarehouse,expected] of [
-   ['courier','Варшавка',sales],['pickup','Варшавка',other],['courier','Краснодар',other]
+   ['courier','Варшавка',sales],['pickup','Варшавка',sales],['courier','Краснодар',other]
  ]){
    const details={method};
    assert.equal(await routing.apply(details,{orderWarehouse},{},async()=>rows,opts),undefined);
@@ -88,13 +88,13 @@ test('Подсказка для доставки по истории прода�
 });
 
 test('До обмена смена склада или способа получения пересчитывает подразделение, после привязки оно сохраняется',async()=>{
-  const directory=async()=>({divisions:[{id:sales,name:'Продажи'},{id:other,name:'Склад'}],
+  const directory=async()=>({divisions:[{id:sales,name:'Москва'},{id:other,name:'Склад'}],
     defaults:{Варшавка:other,Краснодар:other},courierDefaults:{Варшавка:sales}});
   const details={method:'courier',orderWarehouse:'Варшавка',division:{id:sales,name:'Продажи'}};
   for(const [method,orderWarehouse] of [['pickup','Варшавка'],['courier','Краснодар']]){
     const changed={method};
     assert.equal(await routing.apply(changed,{orderWarehouse},{details},directory,env),undefined);
-    assert.equal(changed.division.id,other);
+    assert.equal(changed.division.id,method==='pickup'?sales:other);
   }
   for(const division of [undefined,details.division]){
     const changed={method:'courier'};
@@ -104,5 +104,7 @@ test('До обмена смена склада или способа получ
   }
   const missing={method:'pickup'};
   assert.match(await routing.apply(missing,{orderWarehouse:'Варшавка'},{},list,env),/определить подразделение/);
+  const ambiguous=async()=>({divisions:[{id:sales,name:'Москва'},{id:other,name:'Москва'}],defaults:{Варшавка:other}});
+  assert.match(await routing.apply(missing,{orderWarehouse:'Варшавка'},{},ambiguous,env),/однозначно/);
   assert.equal(missing.division,undefined);
 });

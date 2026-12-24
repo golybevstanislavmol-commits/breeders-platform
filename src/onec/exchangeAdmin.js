@@ -112,7 +112,9 @@ function register({app,pool,admin,wrap,flash,inTx,render}){
   await inTx(async db=>{
    const {row}=await locked(db,id);
    check(enabled()&&['error','synced'].includes(row?.state),'Обмен недоступен');
-   await enqueue(db,id,req.user.id,row.job);
+   // Ручной повтор до первого фонового опроса также должен только читать УТ.
+   const recover=row.state==='error'&&row.job.action==='create'&&row.error===require('./incoming').divisionError;
+   await enqueue(db,id,req.user.id,recover?{...row.job,action:'recoverDivision'}:row.job);
   });
   res.redirect(base+'/'+id);
  }));

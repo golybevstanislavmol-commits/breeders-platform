@@ -331,6 +331,109 @@ test('Автоматическое получение заказов из 1С ч
   assert.equal((await filter('shipped')).counts.shipped,1);
   assert.equal((await filter('delivered')).counts.delivered,0);
  });
+ // После POST номер ещё не записан на сайте. Сотрудник УТ сменил
+ // подразделение, провёл и закрыл продажу, затем товар полностью отгрузили.
+ async function failedCreate(sub){
+  const fixture=await setup(sub,{error:true});
+  const {o,job,x,bill,io,receipt,lock,run}=fixture;
+  const details={...o.details,division:{id:job.doc.Подразделение_Key,name:'Склад'}};
+  const original=await one('UPDATE orders SET details=$2 WHERE id=$1 RETURNING *',[o.id,details]);
+  const attempted={action:'create',attempted:true,hash:fingerprint(original),doc:job.doc,map:job.map,
+   names:job.names,dispatch:true,seriesStatus:14};
+  await db.query(`UPDATE ut_orders SET job=$2,observed_version=NULL,due=now()-interval '1 day',
+    error='Проверьте поле в созданном заказе 1С · Подразделение' WHERE order_id=$1`,[o.id,attempted]);
+  const division={id:id(),name:'Продажи'};
+  Object.assign(x,structuredClone(job.doc),{Статус:'Закрыт',Posted:true,Подразделение_Key:division.id});
+  Object.assign(bill,{СуммаДокумента:x.СуммаДокумента,ЭтапыГрафикаОплаты:x.ЭтапыГрафикаОплаты});
+  lock();
+  receipt.status='Отгружен';
+  io.shipment=async ref=>{
+   assert.equal(ref,x.Ref_Key);
+   return {state:'locked',orders:[{...receipt}],coverage:'full'};
+  };
+  io.stock=async()=>[{free:20,shipping:0,paperwork:0,reserved:0,need:0,picking:false}];
+  io.read=async(entity,fields,filter)=>{
+   assert.equal(entity,'Catalog_СтруктураПредприятия');
+   assert.ok(filter.includes("Ref_Key eq guid'"+division.id+"'"));
+   return [{Ref_Key:division.id,DeletionMark:false,IsFolder:false,Description:division.name}];
+  };
+  let reads=0;
+  const lookup=io.lookup;
+  io.lookup=async external=>{reads++;return lookup(external)};
+  const recover=async()=>{
+   await run();
+   assert.ok(reads>0,'Очередь должна проверить документ 1С');
+  };
+  // setup дополнительно проверяет, что create, patch и post заказа, точки
+  // доставки и счёта не вызывались, даже если очередь перехватила исключение.
+  return {...fixture,original,division,recover};
+ }
+ await t.test('После ошибки подразделения при создании привязываем уже закрытую и отгруженную продажу за один опрос',async sub=>{
+  const {original,division,recover,receipt,x,bill,state,history}=await failedCreate(sub);
+  x.ДатаОтгрузки=x.Товары[0].ДатаОтгрузки=x.ЭтапыГрафикаОплаты[0].ДатаПлатежа='2030-01-16T00:00:00';
+  await recover();
+  const s=await state();
+  assert.equal(s.state,'synced',s.error);
+  assert.equal(s.error,null);
+  assert.equal(s.job.action,'poll');
+  assert.equal(s.job.ref,x.Ref_Key);
+  assert.equal(s.job.number,x.Number);
+  assert.equal(s.job.version,x.DataVersion);
+  assert.equal(s.job.posted,true);
+  assert.equal(s.job.remote,'Закрыт');
+  assert.equal(s.job.closed,false);
+  assert.equal(s.job.hash,fingerprint(s));
+  assert.equal(s.job.doc.Подразделение_Key,division.id);
+  assert.equal(s.job.doc.ДатаОтгрузки,x.ДатаОтгрузки);
+  assert.deepEqual(s.details,{...original.details,division});
+  assert.deepEqual(s.job.invoice,{ref:bill.Ref_Key,number:bill.Number,version:bill.DataVersion,posted:true,annulled:false});
+  assert.equal(s.job.warehouse,'locked');
+  assert.deepEqual(s.job.shipment.orders,[receipt]);
+  assert.equal(s.job.shipment.stage,'shipped');
+  assert.equal(s.job.shipment.uncertain,false);
+  assert.equal(s.job.shipment.warning,null);
+  assert.equal(s.warehouse_status,'shipped');
+  assert.equal(s.status,original.status);
+  assert.equal(s.delivery_status,original.delivery_status);
+  assert.deepEqual(s.items,original.items);
+  assert.equal(s.total,original.total);
+  assert.equal(s.points_used,original.points_used);
+  assert.ok((await history()).some(e=>e.source==='onec'&&e.actor===null&&e.changes?.length));
+ });
+ for(const [reason,change] of [
+  ['счёт не проведён',({bill})=>{bill.Posted=false}],
+  ['найдены два счёта',({io,bill})=>{io.invoice.find=async()=>[bill,{...bill,Ref_Key:id()}]}],
+  ['поменялась серия',({x})=>{Object.assign(x.Товары[0],{Серия_Key:id(),СтатусУказанияСерий:14})}],
+  ['нет ордера',({io})=>{
+   io.warehouse=async()=>'clear';
+   io.shipment=async()=>({state:'clear',orders:[]});
+  }],
+  ['ордер не покрывает заказ',({io,receipt})=>{
+   io.shipment=async()=>({state:'locked',orders:[receipt],coverage:'partial'});
+  }],
+  ['другой товар при прежней сумме',({x})=>{x.Товары[0].Номенклатура_Key=id()}],
+  ['другая сумма даже при совпадающем счёте',({x,bill})=>{
+   x.СуммаДокумента=bill.СуммаДокумента=244;
+   x.ЭтапыГрафикаОплаты[0].СуммаПлатежа=244;
+   Object.assign(x.Товары[0],{Цена:244,Сумма:244,СуммаСНДС:244,СуммаНДС:44});
+  }]
+ ])await t.test('Не восстанавливаем связь после ошибки подразделения, если '+reason,async sub=>{
+  const f=await failedCreate(sub);
+  change(f);
+  const before=await f.state();
+  await f.recover();
+  const after=await f.state();
+  assert.equal(after.state,'error');
+  assert.equal(after.job.action,'recoverDivision');
+  assert.equal(after.job.attempted,true);
+  assert.ok(!after.job.ref&&!after.job.invoice&&!after.job.version);
+  assert.deepEqual(after.job.doc,before.job.doc);
+  assert.deepEqual(after.details,before.details);
+  assert.deepEqual(after.items,before.items);
+  assert.equal(after.total,before.total);
+  assert.equal(after.warehouse_status,before.warehouse_status);
+  assert.equal(after.status,before.status);
+ });
  await t.test('Когда в УТ закрыта продажа, продолжаем читать её ордера без подтверждения доставки',async sub=>{
   const {o,io,x,receipt,lock,poll,state,minute}=await setup(sub);
   lock();
@@ -450,6 +553,104 @@ test('Автоматическое получение заказов из 1С ч
   assert.deepEqual((await state()).job.shipment.orders,[receipt]);
   assert.equal((await state()).job.warehouse,'locked');
   assert.ok((await history()).at(-1).changes.some(c=>c.label==='Расходный ордер'));
+ });
+ async function allocation(sub){
+  const f=await setup(sub,{payment:'online',error:true});
+  const {o,x,job,bill,receipt,lock}=f;
+  job.doc.Товары[0].ВариантОбеспечения='КОбеспечению';
+  await db.query('UPDATE ut_orders SET job=$2 WHERE order_id=$1',[o.id,job]);
+  await db.query(`INSERT INTO order_payment_checks (order_id,bank_id,bank_number,edit_revision,amount_kopecks,state,checked_at)
+   VALUES($1,$2,$3,0,12200,'paid',now())`,[o.id,id(),id()]);
+  Object.assign(x,structuredClone(job.doc),{Posted:true});
+  Object.assign(x.Товары[0],{ВариантОбеспечения:'Отгрузить',Серия_Key:id(),СтатусУказанияСерий:14});
+  Object.assign(bill,{СуммаДокумента:o.total,ЭтапыГрафикаОплаты:x.ЭтапыГрафикаОплаты});
+  receipt.status='КОтгрузке';
+  lock();
+  return f;
+ }
+ await t.test('Для заказа по ссылке принимаем отгрузку и серию, не трогая платёж',async sub=>{
+  const {o,x,state,minute,run,history,poll}=await allocation(sub);
+  await minute();
+  await run();
+  const s=await state();
+  assert.equal(s.state,'synced',s.error);
+  assert.equal(s.job.version,x.DataVersion);
+  assert.equal(s.job.action,'poll');
+  assert.equal(s.job.warehouse,'locked');
+  assert.equal(s.warehouse_status,'to_ship');
+  assert.equal(s.job.doc.Товары[0].Серия_Key,x.Товары[0].Серия_Key);
+  assert.equal(s.job.doc.Товары[0].ВариантОбеспечения,'Отгрузить');
+  assert.equal(Object.values(s.job.lineStatuses.byLine)[0][0].series[0].id,x.Товары[0].Серия_Key);
+  assert.deepEqual(s.job.pendingSupply,[]);
+  assert.equal(s.edit_revision,o.edit_revision);
+  assert.deepEqual(s.items,o.items);
+  assert.deepEqual(s.details,o.details);
+  assert.equal(s.total,o.total);
+  assert.equal(s.points_used,o.points_used);
+  assert.equal((await one('SELECT state FROM order_payment_checks WHERE order_id=$1',[o.id])).state,'paid');
+  const events=await history();
+  for(const k of ['Серии','Обеспечение'])assert.ok(events.some(e=>e.changes?.some(c=>c.label.startsWith(k))));
+  await poll();
+  assert.deepEqual(await history(),events);
+ });
+ for(const [reason,change] of [
+  ['цена',({x})=>{x.Товары[0].Цена=121}],
+  ['количество',({x})=>{x.Товары[0].КоличествоУпаковок=2}],
+  ['номенклатура',({x})=>{x.Товары[0].Номенклатура_Key=id()}],
+  ['налог',({x})=>{x.Товары[0].СуммаНДС=0}],
+  ['срок оплаты',({x})=>{x.ЭтапыГрафикаОплаты[0].ДатаПлатежа='2030-02-12T00:00:00'}],
+  ['сумма счёта',({bill})=>{
+   bill.СуммаДокумента=123;
+   bill.ЭтапыГрафикаОплаты=[{...bill.ЭтапыГрафикаОплаты[0],СуммаПлатежа:123}];
+  }]
+ ])await t.test('Не считаем складской правкой онлайн-заказа изменение поля · '+reason,async sub=>{
+  const f=await allocation(sub);
+  change(f);
+  await f.minute();
+  await f.run();
+  const s=await f.state();
+  assert.equal(s.state,'error');
+  assert.equal(s.job.version,f.job.version);
+  assert.deepEqual(s.job.doc,f.job.doc);
+  assert.deepEqual(s.items,f.o.items);
+  assert.equal(s.warehouse_status,null);
+ });
+ await t.test('После списания баллов и смены серии не возвращаем старый ручной выбор в редактор',async sub=>{
+  const {o,x,job,minute,run,state}=await allocation(sub);
+  const lot=id();
+  const items=[{...o.items[0],price:132,seriesChoice:[{id:lot,packs:1,label:'А'}]}];
+  const row=await one('UPDATE orders SET items=$2,total=132,points_used=10 WHERE id=$1 RETURNING *',
+   [o.id,JSON.stringify(items)]);
+  job.hash=fingerprint(row);
+  Object.assign(job.doc.Товары[0],{Серия_Key:lot,СтатусУказанияСерий:14,ВариантОбеспечения:'Отгрузить'});
+  await db.query('UPDATE ut_orders SET job=$2 WHERE order_id=$1',[o.id,job]);
+  await minute();
+  await run();
+  const s=await state();
+  assert.equal(s.state,'synced',s.error);
+  assert.equal(s.job.doc.Товары[0].Серия_Key,x.Товары[0].Серия_Key);
+  assert.equal(s.job.hash,fingerprint(s));
+  assert.deepEqual(s.items,[{...o.items[0],price:132}]);
+  assert.equal(s.total,132);
+  assert.equal(s.points_used,10);
+  assert.equal(s.edit_revision,o.edit_revision);
+ });
+ await t.test('Принимаем подразделение по справочнику без изменения оплаты и реквизитов клиента',async sub=>{
+  const {job,x,io,o,state,minute,run,bill,history}=await setup(sub,{payment:'online',error:true});
+  const division={id:id(),name:'Москва'};
+  Object.assign(x,structuredClone(job.doc),{Posted:true,Подразделение_Key:division.id});
+  io.read=async()=>[{Ref_Key:division.id,Description:division.name,DeletionMark:false}];
+  Object.assign(bill,{СуммаДокумента:o.total,ЭтапыГрафикаОплаты:x.ЭтапыГрафикаОплаты});
+  io.stock=async()=>[{free:20,shipping:1,paperwork:1,reserved:0,need:0,picking:false}];
+  await minute();
+  await run();
+  const s=await state();
+  assert.equal(s.state,'synced',s.error);
+  assert.deepEqual(s.details,{...o.details,division});
+  assert.equal(s.job.doc.Подразделение_Key,division.id);
+  assert.equal(s.job.hash,fingerprint(s));
+  assert.equal(s.edit_revision,o.edit_revision);
+  assert.ok((await history()).some(e=>e.changes?.some(c=>c.label==='Подразделение')));
  });
  await t.test('Онлайн-оплата не мешает принять комментарий и отгрузку без изменения корзины и платёжной ревизии',async sub=>{
   const {o,x,bill,job,state,lock,receipt,minute,run}=await setup(sub,{payment:'online',error:true});

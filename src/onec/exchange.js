@@ -41,7 +41,7 @@ async function lookup(external){
  return value[0];
 }
 const invoice=require('./orderInvoice');
-const api={invoice:invoice.gateway(request),lookup,createPoint:d=>request('Catalog_ТочкиДоставки?$format=json','POST',d),warehouse:warehouse.inspect,stock:require('./orderStock').stock,create:d=>request(entity+'?$format=json','POST',d),
+const api={read,invoice:invoice.gateway(request),lookup,createPoint:d=>request('Catalog_ТочкиДоставки?$format=json','POST',d),warehouse:warehouse.inspect,stock:require('./orderStock').stock,create:d=>request(entity+'?$format=json','POST',d),
  patch:(id,d)=>request(entity+"(guid'"+id+"')?$format=json",'PATCH',d),
  post:id=>request(entity+"(guid'"+id+"')/Post()",'POST')};
 const one=(rows,msg)=>{check(rows.length===1,msg);return rows[0]};
@@ -85,7 +85,18 @@ async function draft(db,id,m,env=process.env,query=read,revision=null,resolveCli
  if(courier)check(/^\d{4}-\d{2}-\d{2}$/.test(s.d.date)&&s.d.date>=now.slice(0,10),'Сверьте дату доставки');
  let delivery={СпособДоставки:'Самовывоз',ТребуетсяДоставка:false};
  const details={};
- if(s.d.division){
+ let pickupDivision;
+ if(retail&&!revision&&!s.live.duplicate&&require('./orderRouting').moscowPickup(s.d)){
+  // У заказов с витрины нет выбранного подразделения. Проверяем также
+  // старые черновики и планы до первой попытки записи документа.
+  const message='Не удалось однозначно определить подразделение «Москва» в 1С.';
+  const unit=one(await query('Catalog_СтруктураПредприятия',['Ref_Key','Description'],
+   "DeletionMark eq false and Description eq 'Москва'",2,'',0,true),message);
+  check(guid(unit.Ref_Key)&&unit.Description?.trim()==='Москва',message);
+  const id=unit.Ref_Key.toLowerCase();
+  details.Подразделение_Key=id;
+  if(s.d.division?.id!==id)pickupDivision={id,name:'Москва'};
+ }else if(s.d.division){
   const id=s.d.division.id;
   check(guid(id),'Выберите подразделение 1С');
   const unit=await catalog('СтруктураПредприятия',id,['Description']);
@@ -157,11 +168,11 @@ async function draft(db,id,m,env=process.env,query=read,revision=null,resolveCli
  const offerRounding=Object.fromEntries(lines.flatMap((t,i)=>s.lines[i].offerRemainder?
   [[lineKey(t),{extra:s.lines[i].offerRemainder,rate:rates[t.СтавкаНДС_Key]}]]:[]));
  const gift=lines.find((_,i)=>s.lines[i].offerGiftQty>0);
- return {doc,...(gift&&{offerGift:lineKey(gift)}),...(Object.keys(offerRounding).length&&{offerRounding}),...(manualNotes&&{manualNotes}),seriesChoices:series.choices(doc,s.o.items),hash:fingerprint(s.o),
+ return {doc,...(pickupDivision&&{pickupDivision}),...(gift&&{offerGift:lineKey(gift)}),...(Object.keys(offerRounding).length&&{offerRounding}),...(manualNotes&&{manualNotes}),seriesChoices:series.choices(doc,s.o.items),hash:fingerprint(s.o),
   labels:[partner.Description,party.Description,wh.Description],duplicate:s.live.duplicate};
 }
 const clean=t=>Object.fromEntries(Object.entries(t).filter(([k])=>k!=='Ref_Key'&&!k.includes('@')&&!k.includes('odata.')));
-function same(x,d){
+function sameTerms(x,d){
  if(d.ТребуетсяДоставка){
   if(['ТребуетсяДоставка','ТочкаДоставки_Key','ЗонаДоставки_Key','АдресДоставки','СпособДоставки25',
     'СпособУказанияДоставки','ВидПланированияДоставки','ДатаОтгрузки'].some(k=>x[k]!==d[k]))return false;
@@ -171,8 +182,10 @@ function same(x,d){
   if(!require('./deliveryPoints').validFields(x.АдресДоставки,x.АдресДоставкиЗначение,x.АдресДоставкиЗначенияПолей))return false;
  }
  return ['НомерПоДаннымКлиента','Партнер_Key','Контрагент_Key','Склад_Key','Соглашение_Key','Организация_Key','Валюта_Key','СуммаДокумента'].every(k=>x[k]===d[k])&&
-  x.Товары.length===d.Товары.length&&x.Товары.every((t,i)=>lineKey(t)===lineKey(d.Товары[i])&&['ИдентификаторСтроки','Номенклатура_Key','Склад_Key','Количество','КоличествоУпаковок','Цена','СуммаСНДС','СуммаНДС','Отменено'].every(k=>t[k]===d.Товары[i][k]))&&
-  x.ЭтапыГрафикаОплаты.length===1&&x.ЭтапыГрафикаОплаты[0].СуммаПлатежа===d.СуммаДокумента;
+  x.ЭтапыГрафикаОплаты?.length===1&&x.ЭтапыГрафикаОплаты[0]?.СуммаПлатежа===d.СуммаДокумента;
+}
+function same(x,d){
+ return sameTerms(x,d)&&x.Товары.length===d.Товары.length&&x.Товары.every((t,i)=>lineKey(t)===lineKey(d.Товары[i])&&['ИдентификаторСтроки','Номенклатура_Key','Склад_Key','Количество','КоличествоУпаковок','Цена','СуммаСНДС','СуммаНДС','Отменено'].every(k=>t[k]===d.Товары[i][k]));
 }
 const noteText=v=>String(v||'').replace(/\r\n/g,'\n');
 const normalize=v=>noteText(v).trim();
@@ -286,7 +299,8 @@ async function exchange(job,save,io=api,onPoll,readOrder,verifyCancel){
  };
  const unchanged=async()=>check((await reload()).DataVersion===x.DataVersion,'Параллельное изменение в 1С');
  const text=job.manualNotes?noteText:normalize;
- function checkDetails(y,afterPost=false){
+ let division=action==='create'?job.pickupDivision:null;
+ async function checkDetails(y,afterPost=false){
   if(action!=='create')return;
   if(doc.Менеджер_Key)check(y.Менеджер_Key===doc.Менеджер_Key,'Проверьте поле в созданном заказе 1С · Менеджер');
   if(!job.map?.retail)return;
@@ -294,17 +308,26 @@ async function exchange(job,save,io=api,onPoll,readOrder,verifyCancel){
    check(text(y.Комментарий)===text(doc.Комментарий),'Комментарий в 1С отличается. Проверьте реквизиты заказа');
   if(doc.ТребуетсяДоставка&&Object.hasOwn(doc,deliveryInfo))
    check(text(y[deliveryInfo])===text(doc[deliveryInfo]),'Проверьте дополнительную информацию по доставке в 1С');
-  for(const k of ['Подразделение_Key','БанковскийСчет_Key','БанковскийСчетКонтрагента_Key','АдресДоставки'])
+  // УТ может уточнить подразделение при создании или проведении.
+  // Не посылаем исправляющий PATCH. Новую ссылку проверяем по справочнику.
+  if(dispatch){
+   const unit=await require('./incomingDivision').resolve(doc,y,io.read);
+   if(unit){
+    division=unit;
+    doc={...doc,Подразделение_Key:unit.id};
+   }
+  }
+  for(const k of ['БанковскийСчет_Key','БанковскийСчетКонтрагента_Key','АдресДоставки'])
    if(doc[k])check(y[k]===doc[k],'Проверьте поле в созданном заказе 1С · '+k.replace('_Key',''));
  }
- checkDetails(x);
+ await checkDetails(x);
  const modes=(y,d)=>!retail||action==='poll'||y.Товары.every((t,i)=>t.ВариантОбеспечения===d.Товары[i].ВариантОбеспечения);
  if(action==='create')check(same(x,doc)&&modes(x,doc),'Номер занят или состав созданного документа отличается');
  // При правке количества сохраняем ручную инструкцию для курьера.
  // Остальные поля шапки меняются только при правке данных заказа.
  const editing=action==='edit'&&job.revision;
  const editFields=editing?.details?header:editing&&retail&&doc.ТребуетсяДоставка?[deliveryInfo]:[];
- const matches=(y,d)=>same(y,d)&&(!d.Подразделение_Key||y.Подразделение_Key?.toLowerCase()===d.Подразделение_Key)&&modes(y,d)&&(!editFields.length||sameHeader(y,d,text));
+ const matches=(y,d)=>same(y,d)&&(!d.Подразделение_Key||y.Подразделение_Key?.toLowerCase()===d.Подразделение_Key.toLowerCase())&&modes(y,d)&&(!editFields.length||sameHeader(y,d,text));
  if(editFields.length&&!checkpoint){
   check(job.prior&&x.Статус==='КОбеспечению'&&(job.editAttempted||
    x.Posted&&job.version===x.DataVersion&&matches(x,job.prior)),'Заказ изменён в 1С. Сверьте его вручную');
@@ -372,7 +395,7 @@ async function exchange(job,save,io=api,onPoll,readOrder,verifyCancel){
    await io.post(key);
    x=await reload();
   }
-  checkDetails(x,true);
+  await checkDetails(x,true);
   if(action!=='cancel')verifySeries(x,doc);
   check(x.Posted&&valid(x)&&(action==='cancel'||x.Согласован),'Проведение не подтверждено');
  }
@@ -419,10 +442,10 @@ async function exchange(job,save,io=api,onPoll,readOrder,verifyCancel){
    await unchanged();
   }
  }
- return {...(bill?{invoice:bill}:{}),balances,lineStatuses:lineStatus.snapshot(x.Товары,balances),
+ return {...(division?{division,doc}:{}),...(bill?{invoice:bill}:{}),balances,lineStatuses:lineStatus.snapshot(x.Товары,balances),
   pendingSupply:supply.pending(doc,balances,names),ref:key,version:x.DataVersion,number:x.Number,remote:x.Статус,posted:x.Posted,closed,warehouse:warehouseState};
 }
 // Только чтение для предпросмотра в рабочем месте.
 const inspection={lookup,stock:api.stock,warehouse:api.warehouse,shipment:warehouse.shipment,read,
  invoice:{find:api.invoice.find,findActive:api.invoice.findActive,byId:api.invoice.byId}};
-module.exports={draft,exchange,fingerprint,guid,Stop,check,checkWarehouse,same,inspection};
+module.exports={draft,exchange,fingerprint,guid,Stop,check,checkWarehouse,same,sameTerms,inspection};

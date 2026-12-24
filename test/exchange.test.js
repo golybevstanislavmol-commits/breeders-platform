@@ -691,7 +691,8 @@ test('Розница · сразу проводим новый заказ сот
    io.x&&filter?.includes(io.x.НомерПоДаннымКлиента)?[{Ref_Key:ref}]:[],
   Catalog_БанковскиеСчетаОрганизаций:[{...valid,Ref_Key:own,Owner_Key:org}],
   Catalog_БанковскиеСчетаКонтрагентов:[{...valid,Ref_Key:other,Owner:party,Owner_Type:'StandardODATA.Catalog_Контрагенты'}],
-  Catalog_СтруктураПредприятия:[{Ref_Key:filter?.includes(alternate)?alternate:division,Description:'Продажи'}],
+  Catalog_СтруктураПредприятия:[{Ref_Key:filter?.includes(alternate)?alternate:division,
+   Description:filter?.includes("Description eq 'Москва'")?'Москва':'Продажи'}],
   Catalog_Пользователи:[{Ref_Key:manager,Description:'Мария Тестовая',Недействителен:false,DeletionMark:false}],
   Catalog_УпаковкиЕдиницыИзмерения:[{Ref_Key:unit,Owner:item,Owner_Type:'StandardODATA.Catalog_Номенклатура',Числитель:1,Знаменатель:1}],
   Catalog_Номенклатура:[{ТипНоменклатуры:'Товар',ИспользованиеХарактеристик:'НеИспользовать',Ref_Key:item,СтавкаНДС_Key:vat}],
@@ -721,6 +722,7 @@ test('Розница · сразу проводим новый заказ сот
    shipping:remote.x?.Posted?3:0,paperwork:remote.x?.Posted?3:0}));
   const job={...await draft(db,promo.id,map,env,remote.read),map,action:'create',dispatch:true,seriesStatus:14};
   await exchange(job,p=>Object.assign(job,p),remote);
+  assert.equal(remote.x.Подразделение_Key,division);
   assert.equal(remote.x.СуммаДокумента,5059.9);
   assert.equal(remote.invoice.x.СуммаДокумента,5059.9);
   assert.deepEqual(remote.x.Товары.map(t=>[t.КоличествоУпаковок,t.Цена,t.Серия_Key]),

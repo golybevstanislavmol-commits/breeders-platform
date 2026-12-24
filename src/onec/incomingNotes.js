@@ -6,6 +6,28 @@ const info='ДополнительнаяИнформацияПоДоставке
 const amount=/^\s*(?:К получению|Сумма заказа|К оплате)\s*:/iu;
 const lines=text=>text.split(/\r\n?|\n/);
 
+function managerNotes(o){
+ return o.created_by&&typeof o.details?.onecNotes?.order==='string'?o.details.onecNotes:null;
+}
+
+// Снимок УТ может быть новее формы. Не меняем исходный заказ и его хеш.
+function fromDocument(o,doc){
+ const notes=managerNotes(o);
+ if(!notes||!doc)return o.details;
+ const current={...notes};
+ if(typeof doc.Комментарий==='string')current.order=doc.Комментарий;
+ if(o.details.method==='courier'&&typeof doc[info]==='string')current.delivery=doc[info];
+ return {...o.details,onecNotes:current};
+}
+
+function applyNotes(o,doc){
+ const notes=managerNotes(o);
+ if(!notes)return false;
+ doc.Комментарий=notes.order;
+ if(doc.ТребуетсяДоставка&&typeof notes.delivery==='string')doc[info]=notes.delivery;
+ return true;
+}
+
 function sameDelivery(a,b){
  return ['method','point','address','date','slot','addr_note','name','phone','for_other','payment','payment_review']
   .every(k=>(a[k]||'')===(b[k]||''))&&
@@ -39,6 +61,10 @@ function preserve(old,fresh,collect,delivery){
 }
 
 function alignNotes(job,o,doc,revision){
+ // Менеджер передаёт оба текста целиком, в том числе пустые строки.
+ // Если меняли только количество, сохраняем последние тексты из УТ.
+ const details=revision.details||fromDocument(o,job.doc);
+ if(applyNotes({created_by:o.created_by,details},doc))return;
  if(!job.received||!Number.isFinite(doc.СуммаДокумента)||!sameDelivery(o.details,revision.details||o.details)||
   !onReceipt(o.details.payment)||o.details.payment_review)return;
  // Сумму берём из подготовленного документа, а не из произвольного текста.
@@ -48,4 +74,4 @@ function alignNotes(job,o,doc,revision){
  }
  if(doc[info])doc[info]=preserve(job.doc[info],doc[info],collect,true);
 }
-module.exports={alignNotes};
+module.exports={alignNotes,applyNotes,fromDocument};

@@ -485,6 +485,8 @@ function detail(base,o,events,token,assign,snapshot,runs,data,row) {
         ${(d.name||d.phone) && (d.for_other || d.name!==o.name || d.phone!==o.phone) && html`<p>Получатель · ${d.name} ${phoneLink(d.phone,o.stopped)}</p>`}
         ${d.contact && (!admin||!o.stopped) && html`<small>Связь · ${{call:'Телефон',telegram:'Telegram',whatsapp:'WhatsApp'}[d.contact]}</small>`}
         ${o.comment && html`<p class="ds-tip">Комментарий · ${o.comment}</p>`}
+        ${!o.stopped && o.displayNotes?.order && html`<p class="ds-tip"><b>Комментарий к заказу в 1С</b><br>${o.displayNotes.order}</p>`}
+        ${!o.stopped && o.displayNotes?.delivery && html`<p class="ds-tip"><b>Дополнительная информация по доставке</b><br>${o.displayNotes.delivery}</p>`}
         ${o.manager_note && html`<p>Сообщение клиенту · ${o.manager_note}</p>`}
         ${o.desk_guest && html`<small>Клиент без кабинета. Телефон не подтверждён, автоматическое создание клиента в 1С недоступно.</small>`}
         ${!readOnly && o.assignable && html`<div class="ds-nav"><a href="${base+search({team:data.team,view:'all',subject:o.subject})}">Заказы клиента</a>

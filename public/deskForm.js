@@ -14,7 +14,7 @@
   const orderWarehouse=field('orderWarehouse');
   orderWarehouse.addEventListener('change',()=>totals());
   form.addEventListener('change',e=>{
-    if(e.target.name==='method')totals();
+    if(['method','payment','point','date','slot'].includes(e.target.name))totals();
   });
   let retryBody = null;
   const cart = new Map();
@@ -621,7 +621,7 @@
       if (btn.getAttribute('aria-current') === 'true') return;
       // Заменяем все поля, включая пустые. Инструкции для старого адреса не переносим.
       for (const input of addressInputs) input.value = address[input.name] || '';
-      field('addr_note').value = '';
+      if (field('addr_note')) field('addr_note').value = '';
       addressFields?.load();
       error('');
       totals();
@@ -691,8 +691,10 @@
     return info;
   }
   const loyalty = edit ? null : window.deskPoints({form, field, el, request, totals, money});
-  let selectedPhone = '';
+  const notes = window.deskNotes?.(form,edit);
+  let selectedPhone = '', selectedName = '';
   function selectClient(c) {
+    selectedName = c?.name?.trim() || '';
     selectedPhone = c?.phone || '';
     clearClients?.();
     error('');
@@ -738,6 +740,7 @@
     }
     field('who').checked = false;
     show('other', false);
+    notes?.reset();
     selectClient(null);
     el('client').focus();
   });
@@ -1015,6 +1018,12 @@
     show('delivery-cost', !empty);
     submit.hidden = empty;
     submit.disabled = empty || form.inert || lock?.blocked || (!retryBody && (blocked || priceChanged || pointsConflict || lotError || (routed && !calc?.ready)));
+    const amount = (cents - points * 100 + Math.round((fee || 0) * 100)) / 100;
+    const person = edit || field('subject').value === 'new';
+    notes?.update({pickup,keep,dynamic,calc,points,address:addressFields?.read(),
+      name:person ? field('name')?.value.trim() : field('buyer_name')?.value.trim() || selectedName,
+      phone:person ? field('phone')?.value.trim() : selectedPhone,
+      amount:empty || blocked || pointsConflict || (routed && !calc?.ready) ? null : amount});
     lock?.changed();
     el('buyer').textContent = field('subject').value === 'new' ? field('name').value || 'Новый клиент'
       : (edit ? field('name') : field('buyer_name'))?.value || el('selected').querySelector('b')?.textContent || 'Покупатель не выбран';
@@ -1036,15 +1045,15 @@
       ? form.querySelector('input[name=point]:checked')?.dataset.place || 'Выберите пункт выдачи' : '';
     el('fee').textContent = routed ? calc?.caption || 'Обновите страницу' : fee == null ? 'Уточнить' : fee ? money(fee) : 'Бесплатно';
     el('caption').textContent = empty ? 'Итого' : blocked ? 'Промежуточно' : fee == null ? 'Без доставки' : edit ? 'К оплате' : 'Итого';
-    el('amount').textContent = pointsConflict ? '—' : money((cents - points * 100 + Math.round((fee || 0) * 100)) / 100);
+    el('amount').textContent = pointsConflict ? '—' : money(amount);
     return { fee, keep, points };
   }
   form.addEventListener('input', e => {
     error('');
     if (addressInputs.includes(e.target)) markAddress();
     if (e.target.name === 'who') show('other', field('who').checked);
-    if (['method', 'point', 'name', 'buyer_name', 'phone', 'r_phone', 'who'].includes(e.target.name) || e.target === el('recalculate') ||
-        (!dynamic && edit && ['city', 'street'].includes(e.target.name))) totals();
+    if (['method', 'point', 'name', 'buyer_name', 'phone', 'r_phone', 'r_name', 'who', 'payment', 'date', 'slot'].includes(e.target.name)
+        || addressInputs.includes(e.target) || e.target === el('recalculate')) totals();
   });
   form.addEventListener('keydown', e => {
     if (e.key === 'Enter' && e.target.tagName === 'INPUT') e.preventDefault();
@@ -1052,6 +1061,7 @@
   function payload() {
     const { fee, keep, points } = totals();
     if (submit.disabled) return;
+    if (!notes && el('notes')) return error('Не удалось загрузить комментарии 1С. Обновите страницу.');
     const body = new URLSearchParams(new FormData(form));
     if (body.has('buyer_name')) {
       body.set('name', body.get('buyer_name'));

@@ -1,6 +1,6 @@
 const test=require('node:test');
 const assert=require('node:assert/strict');
-const {alignNotes}=require('../src/onec/incomingNotes');
+const {alignNotes,applyNotes,fromDocument}=require('../src/onec/incomingNotes');
 const {rub}=require('../src/html');
 const info='ДополнительнаяИнформацияПоДоставке';
 
@@ -74,4 +74,52 @@ test('Без импорта или с оплатой онлайн не пере�
   alignNotes(job,o,doc,revision);
   assert.deepEqual(doc,before);
  }
+});
+
+test('Оба текста сотрудника передаются целиком, без дописывания контактов, суммы или номера заказа',()=>{
+ for(const notes of [{order:'',delivery:''},{order:'Складу\nЗаказ сайта № KM-000022',delivery:'У ворот'},
+  {order:'',delivery:'К получению: 50 ₽'},{order:'Складу',delivery:''}]){
+  const {o,revision,doc,job}=setup();
+  o.created_by=4;
+  doc.ТребуетсяДоставка=true;
+  revision.details.onecNotes=notes;
+  alignNotes(job,o,doc,revision);
+  assert.equal(doc.Комментарий,notes.order);
+  assert.equal(doc[info],notes.delivery);
+ }
+});
+
+test('Правка количества и повторное открытие формы сохраняют исправленные в УТ тексты, включая пустые',()=>{
+ const {o,doc,job}=setup();
+ o.created_by=4;
+ o.details.onecNotes={order:'Старое',delivery:'Старое'};
+ doc.ТребуетсяДоставка=true;
+ job.doc.Комментарий='';
+ job.doc[info]='Исправлено в УТ\r\nДля курьера';
+ const before=structuredClone({o,job});
+ const details=fromDocument(o,job.doc);
+ assert.deepEqual(details.onecNotes,{order:'',delivery:job.doc[info]});
+ alignNotes(job,o,doc,{});
+ assert.equal(doc.Комментарий,'');
+ assert.equal(doc[info],job.doc[info]);
+ assert.deepEqual({o,job},before);
+});
+
+test('В заказах витрины и старых заказах редактор текстов не влияет на шаблоны, самовывоз без инструкций',()=>{
+ const {o,doc,job}=setup();
+ const before={...doc};
+ o.details.onecNotes={order:'',delivery:'Не переносить'};
+ assert.equal(fromDocument(o,job.doc),o.details);
+ assert.equal(applyNotes(o,doc),false);
+ o.created_by=4;
+ delete o.details.onecNotes;
+ assert.equal(fromDocument(o,job.doc),o.details);
+ assert.equal(applyNotes(o,doc),false);
+ assert.deepEqual(doc,before);
+ o.details.method='pickup';
+ o.details.onecNotes={order:'На выдачу'};
+ const pickup={ТребуетсяДоставка:false};
+ applyNotes(o,pickup);
+ assert.deepEqual(pickup,{ТребуетсяДоставка:false,Комментарий:'На выдачу'});
+ assert.deepEqual(fromDocument(o,job.doc).onecNotes,{order:job.doc.Комментарий});
 });

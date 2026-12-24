@@ -27,6 +27,24 @@ class DeskError extends Error {
   constructor(message, status = 400) { super(message); this.status = status; }
 }
 const check = (ok, message, status) => { if (!ok) throw new DeskError(message, status); };
+
+// Тексты для УТ не смешиваем с заметками в личном кабинете покупателя.
+// Отсутствие полей у старой формы отличается от намеренно пустого текста.
+function applyNotes(details,body,id,previous) {
+  if (body.onec_comment==null && body.onec_delivery==null) {
+    if (previous) details.onecNotes=previous;
+    return;
+  }
+  const field=value=>{
+    check(typeof value==='string' && !/[\0\ud800-\udfff]/u.test(value),'Проверьте комментарии для 1С.',400);
+    let text=value.replace(/\r\n?/g,'\n');
+    if (id && text.includes('{номер}')) text=text.replaceAll('{номер}',require('./onec/simulator').number(id));
+    check(text.length<=2000,'Комментарий для 1С не должен превышать 2 000 символов.',400);
+    return text;
+  };
+  details.onecNotes={order:field(body.onec_comment)};
+  if (details.method==='courier') details.onecNotes.delivery=field(body.onec_delivery);
+}
 const text = (value, max = 100) => typeof value === 'string' ? value.replaceAll('\0','').trim().slice(0, max) : '';
 const scope = user => user.is_admin ? null : user.id;
 // Смена вида очереди сужает выборку. Прямые ссылки и запись всегда сверяются с ролью.
@@ -241,9 +259,15 @@ async function list(db,user,query,{preview=false,compact=false}={}) {
 }
 async function order(db,user,id,lock=false) {
   check(/^[1-9]\d{0,9}$/.test(id) && +id<=2147483647,'Заказ не найден',404);
-  const {rows:[o]} = await db.query(`${latest} SELECT ${fields},(${mine} OR (${needsSeries} AND ${sentBy})) AS in_my_queue,${lock?'':lineFields+','+paymentFields+','}ut.error AS exchange_error,ut.job->'pendingSupply' AS pending_supply,ut.job->'invoice' AS remote_invoice,editing.editor_id,${myDraft('$3')},${linkedArchive} ${orderSource(user)}
+  const {rows:[o]} = await db.query(`${latest} SELECT ${fields},(${mine} OR (${needsSeries} AND ${sentBy})) AS in_my_queue,${lock?'':lineFields+','+paymentFields+','}ut.error AS exchange_error,ut.job->'pendingSupply' AS pending_supply,ut.job->'invoice' AS remote_invoice,editing.editor_id,${myDraft('$3')},${linkedArchive},
+    CASE WHEN o.details ? 'onecNotes' AND ut.job->>'ref' IS NOT NULL THEN
+      jsonb_build_object('Комментарий',coalesce(nullif(ut.job->'prior','null'::jsonb),ut.job->'doc')->>'Комментарий',
+      'ДополнительнаяИнформацияПоДоставке',coalesce(nullif(ut.job->'prior','null'::jsonb),ut.job->'doc')->>'ДополнительнаяИнформацияПоДоставке')
+    END AS remote_notes ${orderSource(user)}
     AND o.id=$2 ${lock?'FOR UPDATE OF o':''}`,[scope(user),id,user.id]);
   check(o,'Заказ не найден',404);
+  if (o.details?.onecNotes) o.displayNotes=o.remote_notes
+    ? require('./onec/incomingNotes').fromDocument(o,o.remote_notes).onecNotes : o.details.onecNotes;
   if(!lock&&o.exchange==='error'){
     const refused=await require('./onec/queue').refusedEdit(db,o,user);
     if(refused)o.retry_edit={changes:audit.diff(o,{...o,...refused.revision}),total:refused.revision.total};
@@ -644,11 +668,16 @@ async function create(db,req,normPhone) {
   const routingError=await require('./onec/orderRouting').apply(details,b);
   check(!routingError,routingError,409);
   await require('./deskSeries').apply(db,items,b.lines,details);
+  applyNotes(details,b);
   await saveKennels(db,req,buyer.id,buyer.stopped);
   const {rows:[o]} = await db.query(`INSERT INTO orders
     (user_id,items,address,comment,total,details,checkout_key,created_by,points_used,onec_manager_id,onec_manager_ref)
     VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) RETURNING id`,
     [buyer.id,JSON.stringify(items),details.address,comment,total,details,b.key,actor.id,points,selected?.id,selected?.manager_ref]);
+  if (details.onecNotes && Object.values(details.onecNotes).some(s=>s.includes('{номер}'))) {
+    applyNotes(details,b,o.id);
+    await db.query('UPDATE orders SET details=$2 WHERE id=$1',[o.id,details]);
+  }
   if (points) {
     const spent=await award(db,{userId:buyer.id,amount:-points,reason:'redeem',refType:'order',
       refId:o.id,comment:'Заказ №'+o.id,createdBy:actor.id});
@@ -791,4 +820,4 @@ async function update(db,req) {
   return result.queued || (noteOnly?'Данные сохранены':'Статус заказа обновлён');
 }
 
-module.exports={DeskError,text,clients,client,pointsInfo,products,list,order,orderChats,editLocks,seriesAlerts,orderAvailability,history,create,update,transitions,archive,archiveIndex,archiveDetail,customerHistory,repeatOrder,deliveryRuns,lockedOrder,cart,kennelValue,saveKennels,staffLock};
+module.exports={DeskError,text,clients,client,pointsInfo,products,list,order,orderChats,editLocks,seriesAlerts,orderAvailability,history,create,update,transitions,archive,archiveIndex,archiveDetail,customerHistory,repeatOrder,deliveryRuns,lockedOrder,cart,kennelValue,saveKennels,staffLock,applyNotes};

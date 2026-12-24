@@ -51,7 +51,7 @@ async function prepare(db,user,id,href) {
     return {p,qty,name,price,seriesChoice:require('./deskSeries').forEditor(seriesChoice)};
   });
   return {client:buyer,edit:{id:o.id,linked:!!o.exchange,href,version:version(o),lines,
-    seriesNotice:require('./deskSeries').notice(o.series_alert),details:o.details,comment:o.comment,address:o.address,
+    seriesNotice:require('./deskSeries').notice(o.series_alert),details:o.details,notes:o.displayNotes,comment:o.comment,address:o.address,
     points:o.points_used,total:o.total,maxPct:benefits?.tier.max_redeem_pct??100}};
 }
 
@@ -60,6 +60,10 @@ function parse(o,b,cfg,total,actor) {
   const self=prev.buyer||prev;
   const input={...b,addr:'new',address:'',addr_label:prev.addr_label||'',
     name:b.name??(self.name||o.name),phone:b.phone??(self.phone||o.phone)};
+  if (o.displayNotes) {
+    input.comment??=o.comment;
+    input.addr_note??=prev.addr_note;
+  }
   if (o.stopped) Object.assign(input,{name:self.name||o.name,phone:self.phone||o.phone,who:prev.for_other?'other':'me',
     r_name:prev.name,r_phone:prev.phone,contact:prev.contact});
   check(!input.who || ['me','other'].includes(input.who),'Проверьте получателя.',400);
@@ -220,12 +224,14 @@ async function save(db,req) {
     }
   }
   const {details,comment}=parse(o,b,cfg,total,req.user.id);
+  if (o.displayNotes) D.applyNotes(details,o.stopped?{}:b,o.id,o.displayNotes);
   const routingError=await require('./onec/orderRouting').apply(details,b,o);
   check(!routingError,routingError,409);
   await require('./deskSeries').apply(db,items,b.lines,details,o);
   const kennelsSaved=await D.saveKennels(db,req,o.user_id,o.stopped);
-  const log=changes(o,items,total,details,comment);
-  const delta=audit.diff(o,{...o,items,total,details,comment,address:details.address});
+  const before=o.displayNotes?{...o,details:{...o.details,onecNotes:o.displayNotes}}:o;
+  const log=changes(before,items,total,details,comment);
+  const delta=audit.diff(before,{...o,items,total,details,comment,address:details.address});
   if (o.exchange && (log.length || delta.length)) {
     const revision={items,total,details,comment,address:details.address};
     try {

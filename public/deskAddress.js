@@ -74,7 +74,7 @@
         return;
       }
       for(const [k,v] of Object.entries(row))field(k).value=v;
-      field('addr_note').value='';
+      if (field('addr_note')) field('addr_note').value='';
       addressFields?.load(row.city,row.street);
       input.value='';
       input.setCustomValidity('');

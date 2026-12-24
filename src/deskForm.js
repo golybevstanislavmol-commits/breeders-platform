@@ -46,7 +46,7 @@ function pickupOptions(cfg, previous, linked) {
       <span>Уточните адрес у клиента и выберите пункт выдачи.</span>
     </div>`}
     ${points.map((p, i) => html`<label class="df-warehouse">
-      <input type="radio" name="point" value="${i}" ${linked && p.point!==previous.point && 'disabled'} data-place="${[p.city,p.address].filter(Boolean).join(', ')}" required ${p === selected && 'checked'}>
+      <input type="radio" name="point" value="${i}" ${linked && p.point!==previous.point && 'disabled'} data-place="${[p.city,p.address].filter(Boolean).join(', ')}" data-hours="${p.hours}" required ${p === selected && 'checked'}>
       <span class="df-location">
         <b>${p.city}</b>
         ${p.address && html`<span>${p.address}</span>`}
@@ -164,6 +164,27 @@ function lotPicker() {
   </dialog>`;
 }
 
+function comments(cfg, edit, stopped) {
+  if (edit && !edit.notes) return html`<label>Комментарий к заказу<textarea name="comment" rows="2" maxlength="1000" placeholder="О чём договорились с клиентом">${edit.comment}</textarea></label>`;
+  if (edit && stopped) return '';
+  const d=edit?.details || {};
+  const saved={method:d.method,date:d.date,slot:d.slot,route:d.delivery?.route,warehouse:d.delivery?.warehouse,review:d.payment_review,
+    number:edit && require('./onec/simulator').number(edit.id),
+    payment:d.payment,checkPayment:!!edit && require('./orderFlow').reviewPayment({details:d,points_used:edit.points})};
+  const box=(key,label,value)=>html`<div class="df-note">
+    <label>${label}<textarea name="${key}" rows="5" maxlength="2000" wrap="soft">
+${value}</textarea></label>
+    <button class="df-link" type="button" data-refresh-note="${key}" aria-label="${'Восстановить шаблон поля «'+label+'»'}" hidden>Восстановить шаблон</button>
+  </div>`;
+  return html`<fieldset id="df-notes" data-saved="${JSON.stringify(saved)}">
+    <small>В 1С уйдёт текст из этих полей. Можно изменить или удалить любую строку.${!edit && ' Вместо {номер} подставится номер заказа сайта.'}</small>
+    ${box('onec_comment','Комментарий к заказу в 1С',edit?.notes?.order)}
+    ${cfg.courier && html`<fieldset id="df-delivery-note">
+      ${box('onec_delivery','Дополнительная информация по доставке',edit?.notes?.delivery)}
+    </fieldset>`}
+  </fieldset>`;
+}
+
 function form({ base, token, key, cfg, client, managers, actorId, repeat = null, edit = null }) {
   const methods = Object.keys(METHODS).filter(m => cfg[m]);
   const previous = edit?.details || repeat?.details || {};
@@ -175,7 +196,7 @@ function form({ base, token, key, cfg, client, managers, actorId, repeat = null,
   const dynamic = cfg.courier && cfg.delivery?.enabled;
   const today = require('./delivery/runs').moscowDay();
   const initialDate = courier && previous.date >= today ? previous.date : '';
-  return html`<link rel="stylesheet" href="/deskForm.css?v=22">
+  return html`<link rel="stylesheet" href="/deskForm.css?v=23">
   <link rel="stylesheet" href="/deskLots.css?v=2">
   ${cfg.courier ? deliveryAssets(dynamic) : ''}
   ${edit && html`<div class="df-lock" id="df-lock">
@@ -278,7 +299,7 @@ function form({ base, token, key, cfg, client, managers, actorId, repeat = null,
             ${ADDR_FIELDS.map(([k, title, len], i) => html`<label>${k === 'street' ? html`<span data-street-title>${title}</span>` : title}
               <input name="${k}" maxlength="${len}" value="${address[k]}" ${i < 2 && 'required'}></label>`)}
           </div>
-          <label>Для курьера<input name="addr_note" maxlength="300" value="${courier && (previous.addr_note || address.note)}" placeholder="Как найти подъезд, код ворот"></label>
+          ${edit && !edit.notes && html`<label>Для курьера<input name="addr_note" maxlength="300" value="${courier && (previous.addr_note || address.note)}" placeholder="Как найти подъезд, код ворот"></label>`}
           ${courier && html`<div class="df-repeat">
             <b id="df-terms">Доставка в заказе</b>
             <span>${[deliveryDay(previous), previous.slot, previous.delivery?.route, deliveryCost(previous)].filter(Boolean).join(' · ')}</span>
@@ -306,7 +327,7 @@ function form({ base, token, key, cfg, client, managers, actorId, repeat = null,
         <h2><span>5</span>Оплата и комментарий</h2>
         <label>Способ оплаты<select name="payment" required>
           ${previous.payment && !cfg.payments.includes(previous.payment) && html`<option value="">Выберите новый способ оплаты</option>`}
-          ${cfg.payments.filter(p=>!edit?.linked||onReceipt(p)).map(p => html`<option value="${p}" ${p === previous.payment && 'selected'}>${PAYMENTS[p][0]}</option>`)}
+          ${cfg.payments.filter(p=>!edit?.linked||onReceipt(p)).map(p => html`<option value="${p}" data-receipt="${onReceipt(p)?1:0}" ${p === previous.payment && 'selected'}>${PAYMENTS[p][0]}</option>`)}
         </select></label>
         ${!edit && html`<div id="df-points" hidden>
           <b id="df-points-balance">Баллы покупателя</b>
@@ -326,7 +347,7 @@ function form({ base, token, key, cfg, client, managers, actorId, repeat = null,
           <small id="df-points-error" class="df-warning" role="status" hidden></small>
           <button type="button" class="df-link" id="df-points-apply" hidden></button>
         </div>`}
-        <label>Комментарий к заказу<textarea name="comment" rows="2" maxlength="1000" placeholder="О чём договорились с клиентом">${edit?.comment}</textarea></label>
+        ${comments(cfg,edit,client?.stopped)}
       </section>
     </div>
     <aside class="df-box df-total">
@@ -356,15 +377,16 @@ function form({ base, token, key, cfg, client, managers, actorId, repeat = null,
   </form>
   ${productFilters()}
   ${lotPicker()}
-  ${edit && html`<script src="/deskDraft.js?v=6" defer></script>`}
-  <script src="/deskAddress.js?v=2" defer></script>
+  ${edit && html`<script src="/deskDraft.js?v=7" defer></script>`}
+  <script src="/deskAddress.js?v=3" defer></script>
+  <script src="/deskNotes.js?v=1" defer></script>
   <script src="/deskPrice.js?v=1" defer></script>
   <script src="/deskFilters.js?v=2" defer></script>
   <script src="/deskLots.js?v=2" defer></script>
   ${!edit && html`<script src="/loyaltyPoints.js?v=1" defer></script>
     <script src="/deskRedemption.js?v=2" defer></script>
     <script src="/deskPoints.js?v=3" defer></script>`}
-  <script src="/deskForm.js?v=34" defer></script>`;
+  <script src="/deskForm.js?v=35" defer></script>`;
 }
 
 module.exports = { form, clientForForm };

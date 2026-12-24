@@ -8,9 +8,10 @@ const { rub } = require('./html');
 const deskPrice = require('../public/deskPrice');
 const deskRedemption = require('../public/deskRedemption');
 const { balance, loyalty, earningRate, award } = require('./points');
-const { change, transitions, nextStatuses, reviewPayment } = require('./orderFlow');
+const { change, transitions, nextStatuses } = require('./orderFlow');
+const cancelPayment = require('./cancelPayment');
 const { orderStatus, orderStatusSql } = require('./orderStatus');
-const { isLead, isStaff, teamView, currentStaff, eligible } = require('./department');
+const { isLead, isStaff, teamView, currentStaff, eligible, alternateBuyer } = require('./department');
 const C = require('./catalog');
 const { loadCatalog, invalidateCatalog } = require('./services/storefront');
 const { searchCatalog, suggestions } = require('./services/productSearch');
@@ -59,9 +60,10 @@ const latest = `WITH latest AS (
 const contactOK = `(c.disposition='customer' OR (c.disposition='pending' AND NOT c.suspect))`;
 
 // A manager order for an archive contact follows the same assignment as the original contact.
-async function clients(db, user, q, subject = null, claim = false) {
+async function clients(db, user, q, subject = null, claim = false, exactPhone = false) {
   if (!subject && q.length < 2) return [];
   const digits=phonePart(q);
+  const extra = !subject && /^7?\d{10}$/.test(digits) ? ' OR b.subject='+alternateBuyer('$4') : '';
   // Only the order picker and the first sale can see an unassigned account.
   // A subject alone never grants access to a profile, addresses or order history.
   const first = isStaff(user) && (!subject || claim) ? `(
@@ -86,13 +88,41 @@ async function clients(db, user, q, subject = null, claim = false) {
     SELECT b.*,l.result='stop' stopped,${isStaff(user)?'l.manager IS DISTINCT FROM $1::int':'false'} AS "teamOrder",
       ${first} AS "firstOrder",l.manager
     FROM buyers b LEFT JOIN latest l ON l.subject=b.subject
-    WHERE CASE WHEN $2::text IS NOT NULL THEN b.subject=$2 ELSE
+    WHERE CASE WHEN $2::text IS NOT NULL THEN b.subject=$2
+      WHEN $5::boolean THEN b.phone=$3 ELSE
       strpos(${labels.fold("concat_ws(' ',b.name,b.kennel)")},${labels.fold('$3')})>0
-      OR strpos(b.phone,$4)>0 END
+      OR strpos(b.phone,$4)>0 END${extra}
   ) b
   WHERE b."firstOrder" OR ${allowed(user,'b.subject','b.manager')}
   ORDER BY (right(b.phone,10)=right($4,10)) DESC,nullif(b.name,'') NULLS LAST,b.subject LIMIT 20`,
-  [scope(user),subject,q,digits])).rows.map(labels.display);
+  [scope(user),subject,q,digits,exactPhone])).rows.map(labels.display);
+}
+// Проверка и финальная запись учитывают и гостевые номера без плюса,
+// и подтверждённые дополнительные телефоны. Совпадение само по себе
+// не даёт доступа к карточке и не меняет ответственного.
+async function phoneUsed(db,phone,cid=null) {
+  const {rowCount}=await db.query(`SELECT FROM users WHERE phone IN ($1,$2)
+    UNION ALL SELECT FROM verified_phones WHERE phone=$1
+    UNION ALL SELECT FROM archive_contacts WHERE phone=$1 AND id IS DISTINCT FROM $3 LIMIT 1`,
+    [phone,phone.slice(1),cid]);
+  return rowCount>0;
+}
+async function buyerPhone(db,user,raw,search=false) {
+  const digits=typeof raw==='string' && raw.length<=(search?100:30) && phonePart(raw);
+  const phone=digits && require('./input').normPhone(digits);
+  check(phone && /^\+7\d{10}$/.test(phone),'Проверьте номер телефона.');
+  if (!await phoneUsed(db,phone)) return {conflict:false,items:[]};
+  const matches=await clients(db,user,phone,null,false,true);
+  const items=[];
+  for (const c of matches) {
+    // Поиск, как и раньше, возвращает пометку «Не связываться» без телефона.
+    // В блоке быстрого выбора при создании дубликата такие карточки не предлагаем.
+    if (c.stopped && !search) continue;
+    if (c.subject.startsWith('c') && !await contactAccount(db,c.subject)
+        && await phoneUsed(db,phone,+c.subject.slice(1))) continue;
+    items.push(c.phone===phone ? c : {...c,alternatePhone:true});
+  }
+  return {conflict:true,items};
 }
 async function client(db,user,subject) {
   check(typeof subject === 'string' && /^[uc]\d{1,10}$/.test(subject),'Выберите клиента');
@@ -231,10 +261,7 @@ async function seriesAlerts(db,user) {
 const myDraft = param => `EXISTS(SELECT FROM order_edit_drafts d WHERE d.order_id=o.id AND d.editor_id=${param}) AS my_draft`;
 const linkedArchive = `(SELECT a.id FROM archive_orders a WHERE a.ref=${utPayment.shopRef}
   AND NOT (a.data ? 'redacted')) AS archive_id`;
-const paymentFields = `${utPayment.shopField},
-  (SELECT jsonb_build_object('state',p.state,'checkedAt',p.checked_at,
-      'revision',p.edit_revision,'amount',p.amount_kopecks)
-    FROM order_payment_checks p WHERE p.order_id=o.id) AS payment_check`;
+const paymentFields = `${utPayment.shopField},${cancelPayment.bankFields}`;
 const orderFilters=require('./deskOrderFilters');
 const pageSize = 25;
 async function list(db,user,query,{preview=false,compact=false}={}) {
@@ -555,7 +582,8 @@ async function resolveBuyer(db,actor,b,normPhone,managerId) {
   const assign=(subject,note)=>db.query(`INSERT INTO analytics_actions(subject,manager,result,note,actor,owner_change)
     VALUES($1,$2,'owner',$3,$4,true)`,[subject,managerId,note,actor.id]);
   if (b.first_phone) await assign(b.subject,'Назначен при оформлении первого заказа');
-  if (contact?.subject.startsWith('u')) return {...contact,id:+contact.subject.slice(1)};
+  if (contact?.subject.startsWith('u')) return {...contact,id:+contact.subject.slice(1),
+    name:contact.name?.trim() || text(b.name,120)};
   const fresh = !contact;
   if (fresh) check(b.consent==='yes','Подтвердите согласие клиента');
   const name = contact?.name || text(b.name,120), phone = normPhone(contact?.phone || b.phone);
@@ -571,10 +599,9 @@ async function resolveBuyer(db,actor,b,normPhone,managerId) {
   }
   // Login numbers include '+'. A guest is deliberately separate, even after later self-registration.
   const digits = phone.slice(1);
-  const {rowCount} = await db.query(`SELECT FROM users WHERE phone IN ($1,$2)
-    UNION ALL SELECT FROM verified_phones WHERE phone=$1
-    UNION ALL SELECT FROM archive_contacts WHERE phone=$1 AND id IS DISTINCT FROM $3 LIMIT 1`,[phone,digits,cid]);
-  check(!rowCount,'Номер уже есть в базе. Выберите клиента в поиске или уточните назначение у администратора.',409);
+  if (await phoneUsed(db,phone,cid)) throw Object.assign(
+    new DeskError('Номер уже есть в базе. Выберите клиента или уточните назначение у администратора.',409),
+    {phoneConflict:true});
   const {rows:[guest]} = await db.query(`INSERT INTO users
     (phone,name,kennel,password_hash,referral_code,source,desk_guest,desk_contact_id,city,address,breeds,email)
     VALUES($1,$2,$3,'!',$4,'manager',true,$5,$6,$7,$8,$9) RETURNING id`,
@@ -750,10 +777,9 @@ async function update(db,req) {
     return 'Заказ в очереди на отправку в 1С.';
   }
   if (status==='request_cancel') {
-    check(!req.user.is_admin && reviewPayment(o) && nextStatuses(o).includes('cancelled') && note,
+    check(!req.user.is_admin && nextStatuses(o).includes('cancelled') && note && await cancelPayment.currentReason(db,o),
       'Проверьте статус, причину отмены и предыдущие запросы.',409);
-    const event=await audit.record(db,o,actor,{action:'request_cancel',note:'Запрос на отмену · '+note});
-    await db.query('UPDATE orders SET cancel_request_id=$2 WHERE id=$1',[o.id,event.id]);
+    await cancelPayment.request(db,o,actor,note);
     return 'Запрос передан администратору. Статус заказа и баллы не изменились.';
   }
   if (o.cancel_request_id || status==='reject_cancel' || req.body.request_id!=null) {
@@ -767,9 +793,6 @@ async function update(db,req) {
     }
   }
   const reviewed=req.user.is_admin && req.body.reviewed==='yes';
-  if (status==='cancelled' && status!==from && reviewPayment(o)) {
-    check(reviewed,'Отмена требует проверки оплаты администратором.',403);
-  }
   check(status!=='cancelled' || from===status || note,'Укажите причину отмены.',409);
   const noteOnly = status===from;
   const fee = text(req.body.fee,30);
@@ -820,4 +843,4 @@ async function update(db,req) {
   return result.queued || (noteOnly?'Данные сохранены':'Статус заказа обновлён');
 }
 
-module.exports={DeskError,text,clients,client,pointsInfo,products,list,order,orderChats,editLocks,seriesAlerts,orderAvailability,history,create,update,transitions,archive,archiveIndex,archiveDetail,customerHistory,repeatOrder,deliveryRuns,lockedOrder,cart,kennelValue,saveKennels,staffLock,applyNotes};
+module.exports={DeskError,text,clients,buyerPhone,client,pointsInfo,products,list,order,orderChats,editLocks,seriesAlerts,orderAvailability,history,create,update,transitions,archive,archiveIndex,archiveDetail,customerHistory,repeatOrder,deliveryRuns,lockedOrder,cart,kennelValue,saveKennels,staffLock,applyNotes};

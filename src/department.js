@@ -23,4 +23,19 @@ const eligible = (subject, manager) => `(
   ))
 )`;
 
-module.exports = {isStaff,isLead,teamView,ownerFilter,eligible,currentStaff,normalizeLogin};
+// Только для полного номера. В обоих списках действует тот же доступ к
+// карточке. Дополнительный телефон не открывает свободный или закрытый архив
+// и не связывает профиль с чужим основным или гостевым номером.
+const alternateBuyer = digits => `(
+  SELECT 'u'||v.uid FROM verified_phones v
+  JOIN users u ON u.id=v.uid AND NOT u.is_admin AND u.role='breeder' AND NOT u.desk_guest
+  LEFT JOIN latest a ON a.subject='u'||v.uid
+  WHERE v.phone='+7'||right(${digits},10) AND a.result IS DISTINCT FROM 'stop'
+    AND ${eligible("'u'||v.uid",'a.manager')}
+    AND NOT EXISTS (SELECT FROM users p WHERE p.phone IN (v.phone,substr(v.phone,2)))
+    AND NOT EXISTS (SELECT FROM archive_contacts c LEFT JOIN latest l ON l.subject='c'||c.id
+      WHERE c.phone=v.phone AND (c.disposition IS DISTINCT FROM 'customer' OR l.result='stop'
+        OR ${eligible("'c'||c.id",'l.manager')} IS NOT TRUE))
+)`;
+
+module.exports = {isStaff,isLead,teamView,ownerFilter,eligible,currentStaff,normalizeLogin,alternateBuyer};

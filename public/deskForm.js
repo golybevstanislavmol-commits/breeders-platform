@@ -93,7 +93,7 @@
     const data = await response.json();
     if (data.error || !response.ok) throw Object.assign(Error(data.error || 'Запрос не выполнен.'), {
       status: response.status, productChange: data.productChange, seriesNotice: data.seriesNotice,
-      lockLost: data.lockLost, canResume: data.canResume,
+      lockLost: data.lockLost, canResume: data.canResume, phoneConflict: data.phoneConflict,
     });
     return data;
   }
@@ -569,10 +569,13 @@
         results.textContent = 'Ищем…';
         try {
           if (picker) return await loadProducts(picker, signal, render);
-          const { items } = await request('/clients', { signal, method: 'POST', body: new URLSearchParams({ q, token: field('token').value }) });
+          const phone = window.deskBuyerLookup?.isPhone(q);
+          const body = new URLSearchParams(phone ? {phone:q,search:'1'} : {q});
+          body.set('token',field('token').value);
+          const { items, conflict } = await request(phone ? '/clients?info=phone' : '/clients', { signal, method:'POST', body });
           if (signal.aborted) return;
           results.replaceChildren(...items.map(render));
-          if (!items.length) results.textContent = 'Среди доступных клиентов совпадений нет.';
+          if (!items.length) results.textContent = conflict ? window.deskBuyerLookup.unavailable : 'Среди доступных клиентов совпадений нет.';
         } catch (e) {
           if (!signal.aborted) results.textContent = searchError(e);
         }
@@ -686,14 +689,16 @@
   function clientInfo(c) {
     if (!c) return [];
     const info = [node('b', '', clientName(c)), node('small', '', clientText(c))];
+    if (c.alternatePhone) info.push(node('small','df-warning','Найден по дополнительному номеру. В заказ попадёт основной телефон, указанный выше.'));
     const names = kennelNames(c);
     if (names.length) info.push(node('small', '', (names.length === 1 ? 'Питомник' : 'Питомники') + ' · ' + names.join('; ')));
     return info;
   }
   const loyalty = edit ? null : window.deskPoints({form, field, el, request, totals, money});
   const notes = window.deskNotes?.(form,edit);
-  let selectedPhone = '', selectedName = '';
-  function selectClient(c) {
+  let selectedPhone = '', selectedName = '', buyerLookup;
+  function selectClient(c, matched = false) {
+    buyerLookup?.reset();
     selectedName = c?.name?.trim() || '';
     selectedPhone = c?.phone || '';
     clearClients?.();
@@ -706,7 +711,7 @@
     show('new', fresh);
     const needsName = !!c && !fresh && !c.name?.trim();
     show('missing', needsName);
-    if (!edit) field('buyer_name').value = '';
+    if (!edit) field('buyer_name').value = matched && needsName ? field('name').value : '';
     field('kennel_names').value = '';
     show('kennels', !!c && !c.stopped && !kennelNames(c).length);
     el('selected').querySelector('.df-info').replaceChildren(...clientInfo(c));
@@ -720,7 +725,10 @@
       addressFields?.load();
     }
     loadAddresses(c);
-    if (fresh) field('name').focus();
+    if (fresh) {
+      field('name').focus();
+      buyerLookup?.check();
+    }
     if (loyalty) loyalty.refresh(true);
     else totals();
   }
@@ -729,6 +737,10 @@
     btn.append(...clientInfo(c));
     return btn;
   }) : null;
+  if (!edit && !repeat) {
+    buyerLookup = window.deskBuyerLookup?.({form, field, el, request, selectClient, clientInfo, totals});
+    el('phone-conflict')?.addEventListener('click', () => el('buyer-lookup').focus());
+  }
   el('change')?.addEventListener('click', () => {
     // Адрес и контакты прошлого покупателя не должны попасть в чужой заказ.
     delete form.dataset.client;
@@ -746,7 +758,7 @@
   });
   el('create')?.addEventListener('click', () => {
     const q = el('client').value.trim();
-    if (/^[+0-9() -]+$/.test(q)) field('phone').value = q.slice(0, 30);
+    if (window.deskBuyerLookup?.isPhone(q) || /^[+0-9() -]+$/.test(q)) field('phone').value = q.slice(0, 30);
     selectClient({ subject: 'new', name: 'Новый клиент' });
   });
 
@@ -1016,7 +1028,9 @@
     const empty = !cart.size && !retryBody;
     show('add-products', empty);
     show('delivery-cost', !empty);
-    submit.hidden = empty;
+    const duplicate = !retryBody && !!buyerLookup?.blocked();
+    show('phone-conflict', duplicate);
+    submit.hidden = empty || duplicate;
     submit.disabled = empty || form.inert || lock?.blocked || (!retryBody && (blocked || priceChanged || pointsConflict || lotError || (routed && !calc?.ready)));
     const amount = (cents - points * 100 + Math.round((fee || 0) * 100)) / 100;
     const person = edit || field('subject').value === 'new';
@@ -1088,6 +1102,7 @@
   }
   form.addEventListener('submit', async e => {
     e.preventDefault();
+    if (!retryBody && buyerLookup?.blocked()) return el('buyer-lookup').focus();
     if (submit.disabled || pickerDialog.open || lotsDialog.open) return;
     if (!field('subject').value) return error('Выберите покупателя или добавьте нового.', el('client'));
     if (!cart.size) {
@@ -1119,6 +1134,12 @@
       show('verify', !!retryBody);
       submit.textContent = retryBody ? 'Повторить отправку' : submitText;
       if (!retryBody) loyalty?.refresh();
+      if (!retryBody && err.phoneConflict && buyerLookup && field('subject').value === 'new') {
+        error(err.message);
+        field('phone').focus();
+        await buyerLookup.check();
+        return;
+      }
       if (err.productChange && cart.has(err.productChange.id)) return reviewProduct(err.productChange);
       if (err.status === 409 && err.seriesNotice) {
         resetSeries();

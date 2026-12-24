@@ -122,7 +122,7 @@ function orderControls(o, token) {
     <button class="btn small">Сохранить</button>
   </form>
   ${unknownFee && next.includes('shipped') && html`<a href="/admin/desk/${o.id}">Согласовать доставку до отгрузки →</a>`}
-  ${next.includes('cancelled') && (require('./orderFlow').reviewPayment(o)
+  ${next.includes('cancelled') && (require('./cancelPayment').reason(o,true)
     ? html`<a href="/admin/desk/${o.id}">Проверить оплату и отменить →</a>`
     : html`<details><summary>Отменить заказ</summary>
     <form method="post" action="/admin/orders/${o.id}" class="mini">

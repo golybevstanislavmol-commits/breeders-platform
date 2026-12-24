@@ -172,6 +172,10 @@ html:has(#df-picker[open],#df-filters[open],#df-lots[open]) { overflow:hidden }
 .df-in-order { display:block; font-size:12px; font-weight:600; color:var(--green) }
 #df-products button { scroll-margin-block:12px }
 .df button.df-match { display:block; width:100%; padding:10px; text-align:left; color:var(--ink); background:transparent; border-radius:8px }
+.df-lookup { padding:12px; background:var(--soft); border-radius:12px; color:#175b88; font-weight:600 }
+.df-lookup button.df-match { background:white; margin-top:10px; border:1px solid var(--line) }
+.df-lookup button.df-match:hover { border-color:var(--blue) }
+.df-lookup .df-match span { display:block; margin-top:8px; color:#176595 }
 .df-item { padding:12px 0; color:var(--ink) }
 .df-item+.df-item { border-top:1px solid var(--line) }
 .df-item img { width:52px; height:60px; object-fit:contain; background:white; border-radius:8px }

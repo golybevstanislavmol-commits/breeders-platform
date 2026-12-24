@@ -10,6 +10,7 @@ const clients=require('./newClient');
 const {award}=require('../points');
 const {randomUUID}=require('node:crypto');
 const audit=require('../orderAudit');
+const cancelPayment=require('../cancelPayment');
 const {onReceipt}=require('../paymentMethods');
 
 async function enqueue(db,id,actor,job){
@@ -165,14 +166,30 @@ async function confirm(db,job,actor){
  if(row)checkWritable(row.job);
  await enqueue(db,o.id,actor,job);
 }
-async function cancel(db,o,actor){
+async function cancel(db,o,actor,{verifyPayment=false,note}={}){
  check(o.delivery_status!=='courier','Уточните статус у курьера перед отменой заказа.');
  const row=(await db.query('SELECT * FROM ut_orders WHERE order_id=$1 FOR UPDATE',[o.id])).rows[0];
  if(!row)return false;
  check((o.status==='confirmed'||o.status==='new'&&row.job.map?.retail)&&row.state==='synced'&&row.job.hash===fingerprint(o)&&row.job.remote==='КОбеспечению','Сначала сверьте заказ с 1С');
  checkWritable(row.job);
- await enqueue(db,o.id,actor,{...row.job,action:'cancel'});
+ const job={...row.job,action:'cancel'};
+ if(verifyPayment)job.cancelCheck={actor,note};
+ await enqueue(db,o.id,actor,job);
  return true;
+}
+// До первой попытки записи можно безопасно заменить отмену запросом.
+// Повтор сверки после этого только читает документ.
+async function requestReview(db,id,job){
+ const {o,row}=await locked(db,id);
+ check(!o.cancel_request_id&&row?.state==='working'&&row.job.action==='cancel'&&
+  !row.job.cancelAttempted&&row.job.ref===job.ref&&row.job.version===job.version&&
+  row.job.hash===fingerprint(o),'Обновите заказ перед проверкой отмены.');
+ const {cancelCheck,...prior}=row.job;
+ await cancelPayment.request(db,o,cancelCheck.actor,
+  'Не удалось подтвердить отсутствие оплаты. '+cancelCheck.note);
+ await db.query(`UPDATE ut_orders SET state='synced',job=$2,error=NULL,updated_at=now(),due=now()
+    WHERE order_id=$1`,[id,{...prior,action:'poll'}]);
+ await db.query('UPDATE ut_payment_snapshots SET stale=true,next_check=now() WHERE ref=$1',[job.ref]);
 }
 async function finish(db,id,job,result){
  const {o,row}=await locked(db,id);
@@ -197,6 +214,9 @@ async function finish(db,id,job,result){
   Object.assign(o,updated);
  }
  const saved={...job,...result,invoiceStep:null,orderCheckpoint:null,prior:null,priorNames:null,revision:null,editActor:null,editAttempted:false,action:'poll',hash:fingerprint(o)};
+ delete saved.cancelCheck;
+ delete saved.cancelAttempted;
+ delete saved.cancelPostAttempted;
  if(result.shipment)await shipment.record(db,o,job.shipment,result.shipment);
  if(result.closed||job.action!=='poll')delete saved.shipment;
  delete saved.seriesChoices;
@@ -339,18 +359,28 @@ async function tick(pool,inTx,io){
     await save({...prepared,map:job.map,names:o.items.map(i=>i.name),action:'create'});
    }
    const poll=review?{...(io||inspection),warehouse:async()=>review.warehouse}:io;
-   const result=await exchange(job,save,poll,x=>observe(row,x,inTx),job.action==='poll'?current:undefined);
+   const verifyCancel=()=>cancelPayment.verify(client,o,job,io?.readPayments);
+   const result=await exchange(job,save,poll,x=>observe(row,x,inTx),job.action==='poll'?current:undefined,verifyCancel);
    if(review)result.shipment=review.shipment;
    await inTx(db=>finish(db,id,job,result));
    recordNumber(result.number);
    shipment.report(id,job.shipment,result.shipment);
   }catch(e){
+   if(e instanceof Stop&&e.cancelReview&&job.cancelCheck&&!job.cancelAttempted){
+    await inTx(db=>requestReview(db,id,job));
+    return;
+   }
    if(e instanceof Stop&&e.manualSeries&&await inTx(db=>refuseSeries(db,id,e)))return;
    // Never replay a refused change after the warehouse releases an order.
    // If PATCH was already accepted, polling the original snapshot exposes the difference.
    const stopped=e instanceof Stop&&e.warehouse;
    const retry=stopped?{...job,action:'poll',ref:e.ref,warehouse:e.warehouse,
     doc:job.prior||job.doc,names:job.priorNames||job.names,prior:null,priorNames:null,revision:null,editActor:null,editAttempted:false}:job;
+   if(stopped){
+    delete retry.cancelCheck;
+    delete retry.cancelAttempted;
+    delete retry.cancelPostAttempted;
+   }
    // При отказе проверки не принимаем новую версию или привязку счёта.
    // Менеджер всё равно должен видеть ордер и расхождение сумм.
    const failed=e instanceof Stop?e.message:'Обмен прерван. Проверьте соединение и повторите сверку';

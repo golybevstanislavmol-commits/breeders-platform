@@ -23,7 +23,7 @@ module.exports = function register(app) {
     const status = typeof req.query.status === 'string' && Object.hasOwn(V.ORDER_STATUS, req.query.status) ? req.query.status : null;
     const list = (await pool.query(
       `SELECT o.*, u.name, u.phone, u.desk_guest, u.city, ut.state AS exchange, ut.job->>'dispatch'='true' AS dispatch, ut.job->>'warehouse' AS warehouse_state,
-       ut.job->'shipment' AS remote_shipment, ${locks.fields}, ${utPayment.shopField},
+       ut.job->'shipment' AS remote_shipment, ${locks.fields}, ${utPayment.shopField}, ${require('../../cancelPayment').bankFields},
        (SELECT sum(puppies) FROM litters l WHERE l.order_id=o.id)::int AS litters
      FROM orders o JOIN users u ON u.id=o.user_id
      LEFT JOIN ut_orders ut ON ut.order_id=o.id
@@ -56,7 +56,7 @@ module.exports = function register(app) {
       if ((req.body.edit_revision ?? '0') !== String(o.edit_revision)) return { error:'Заказ изменён. Сверьте данные перед сменой статуса.' };
       const cancelReason = status === 'cancelled' ? clean(req.body.note,1000) : null;
       const managerNote=req.body.manager_note == null ? o.manager_note : clean(req.body.manager_note,500);
-      const { error, queued } = await change(db, o, {status, actor:req.user.id, cancelReason,managerNote});
+      const { error, queued } = await change(db, o, {status, actor:req.user.id, cancelReason,managerNote,adminList:true});
       if (error) return { error };
       const changes=queued ? [] : audit.diff(o,{...o,manager_note:managerNote});
       if (queued || o.status !== status || changes.length) {

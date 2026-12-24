@@ -185,7 +185,7 @@ function sameHeader(x,d,text){
  return !Object.hasOwn(d,'АдресДоставки')||normalize(x.АдресДоставки)===normalize(d.АдресДоставки);
 }
 const cancelled=x=>x.Статус==='Закрыт'&&x.СуммаДокумента===0&&x.Товары.length>0&&x.Товары.every(t=>t.Отменено);
-async function exchange(job,save,io=api,onPoll,readOrder){
+async function exchange(job,save,io=api,onPoll,readOrder,verifyCancel){
  const {action}=job,external=job.doc.НомерПоДаннымКлиента;
  let doc=job.doc,names=job.names;
  let x=readOrder??await io.lookup(external);
@@ -305,6 +305,11 @@ async function exchange(job,save,io=api,onPoll,readOrder){
  // После потери ответа сравниваем уже подобранные GUID, не повторяя принятый PATCH.
  const editNeeded=action==='edit'&&(!matches(x,doc)||choices&&!job.editAttempted||withSeries&&!series.matches(x,doc));
  let noChanges=false;
+ if(action==='cancel'&&job.cancelCheck){
+  // Не проводить чужую отмену и не повторять PATCH после потери ответа.
+  if(job.cancelAttempted)check(cancelled(x),'Проверьте результат отмены в 1С.');
+  else check(!cancelled(x)&&!checkpoint,'Заказ уже закрыт в 1С.',{cancelReview:true});
+ }
  if(!checkpoint&&((action==='cancel'&&!cancelled(x))||editNeeded)){
   await guard();
   if(action==='edit'&&job.prior)verifySeries(x,job.prior);
@@ -331,8 +336,14 @@ async function exchange(job,save,io=api,onPoll,readOrder){
   for(const k of editFields)if(Object.hasOwn(doc,k)&&doc[k]!==job.prior[k])patch[k]=doc[k];
   // Смена режима на ручной может оставить прежнюю серию. Не отправляем пустой PATCH.
   noChanges=onlyHeader&&!Object.keys(patch).length;
+  if(action==='cancel'&&job.cancelCheck){
+   let unpaid=false;
+   try{unpaid=await verifyCancel()}catch{}
+   check(unpaid===true,'Проверьте оплату перед отменой.',{cancelReview:true});
+  }
   await unchanged();
   await guard();
+  if(action==='cancel'&&job.cancelCheck)await save({cancelAttempted:true});
   if(action==='edit'&&(editFields.length||retail))await save({editAttempted:!noChanges,doc,names});
   if(!noChanges){
    await io.patch(key,patch);
@@ -343,9 +354,13 @@ async function exchange(job,save,io=api,onPoll,readOrder){
   if(action!=='cancel')verifySeries(x,doc);
   const valid=y=>action==='cancel'?cancelled(y):matches(y,doc)&&y.СкидкиРассчитаны&&y.Статус==='КОбеспечению';
   check(valid(x),'Состав, статус или расчёт цен в 1С не совпадает');
-  if(!checkpoint&&!noChanges&&(action!=='create'||!x.Posted)){
+  // После потери ответа Post проверяем уже проведённую отмену по
+  // движениям и счёту. Одного Posted после PATCH для этого недостаточно.
+  const postedCancel=action==='cancel'&&job.cancelCheck&&job.cancelPostAttempted&&x.Posted;
+  if(!checkpoint&&!noChanges&&!postedCancel&&(action!=='create'||!x.Posted)){
    await unchanged();
    await guard();
+   if(action==='cancel'&&job.cancelCheck)await save({cancelPostAttempted:true});
    await io.post(key);
    x=await reload();
   }

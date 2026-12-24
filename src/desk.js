@@ -53,7 +53,7 @@ function register({app,pool,admin,wrap,flash,page,inTx,normPhone,checkoutConfig,
         catch(e) {
           if (!(e instanceof D.DeskError)) throw e;
           res.status(e.status);
-          if (json) return res.json({error:e.message,productChange:e.productChange,seriesNotice:e.seriesNotice,lockLost:e.lockLost,canResume:e.canResume});
+          if (json) return res.json({error:e.message,phoneConflict:e.phoneConflict,productChange:e.productChange,seriesNotice:e.seriesNotice,lockLost:e.lockLost,canResume:e.canResume});
           const path=req.params.id && e.status===409?base+'/'+req.params.id+context(req):base;
           page(req,res,'Проверьте заказ',html`<section class="panel"><h2>${e.message}</h2><a href="${path}">${path===base?'Вернуться к заказам':'Открыть карточку заказа'}</a></section>`);
         }
@@ -139,10 +139,11 @@ function register({app,pool,admin,wrap,flash,page,inTx,normPhone,checkoutConfig,
     app.post(base+'/clients',route(async(req,res)=>{
       // Баланс нужен только после выбора конкретного клиента, не для всей выдачи.
       if (req.query.info==='points') return res.json(await D.pointsInfo(pool,req.user,req.body));
-      const clients=await D.clients(pool,req.user,D.text(req.body.q));
+      const lookup=req.query.info==='phone' && await D.buyerPhone(pool,req.user,req.body.phone,req.body.search==='1');
+      const clients=lookup ? lookup.items : await D.clients(pool,req.user,D.text(req.body.q));
       const saved=await addresses.available(pool,clients.filter(c=>!c.stopped&&!c.firstOrder).map(c=>c.subject));
       for (const c of clients) c.hasAddresses=saved.has(c.subject);
-      res.json({items:clients.map(clientForForm)});
+      res.json({items:clients.map(clientForForm),conflict:lookup?lookup.conflict:undefined});
     },true));
     app.post(base+'/addresses',route(async(req,res)=>{
       const buyer=await D.client(pool,req.user,req.body.subject);

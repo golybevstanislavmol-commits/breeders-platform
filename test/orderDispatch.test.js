@@ -207,6 +207,117 @@ test('Редактирование при нулевом остатке испо
  assert.equal(io.invoice.posts,4);
 });
 
+test('Отмена менеджером · перед записью в УТ повторно проверяем оплату, после подтверждения возвращаем баллы',async t=>{
+ const {startLocal}=require('../scripts/local-test');
+ const {fingerprint}=require('../src/onec/exchange');
+ const {cancel,tick}=require('../src/onec/queue');
+ const {number}=require('../src/onec/simulator');
+ const {db,close}=await startLocal();
+ const url=new URL(process.env.TEST_DATABASE_URL);
+ url.pathname='/'+db.database;
+ const pool=new (require('pg').Pool)({connectionString:url.href,types:require('../src/money').types});
+ t.after(async()=>{await pool.end();await close()});
+ const tx=async f=>{
+  await db.query('BEGIN');
+  try{const result=await f(db);await db.query('COMMIT');return result}
+  catch(e){await db.query('ROLLBACK');throw e}
+ };
+ const one=async(sql,params)=>(await db.query(sql,params)).rows[0];
+ const {id:buyer}=await one('SELECT id FROM users WHERE is_admin LIMIT 1');
+ const {id:actor}=await one(`INSERT INTO users(name,phone,password_hash,role,referral_code)
+  SELECT 'Менеджер','+79000000541',password_hash,'manager',$1 FROM users WHERE id=$2 RETURNING id`,[id(),buyer]);
+ const cases={
+  unpaid:{}, paid:{state:'paid',paid:3003,due:0}, partial:{state:'partial',paid:1,due:3002},
+  review:{state:'review',reason:'pending'}, mismatch:{total:3004,due:3004}, missing:null, timeout:null, locked:{},
+  overpaid:{state:'extra',paid:3004,due:-1}, bank:{}, lateLock:{}, lostResponse:{}, lostPost:{}
+ };
+ for(const [mode,changes] of Object.entries(cases))await t.test(mode,async()=>{
+  const {job,io,sync}=state();
+  const items=[{name:'Товар',product_id:1,qty:3,price:11.01}];
+  const o=await one(`INSERT INTO orders(user_id,items,total,address,details,status,points_used,created_by,onec_auto)
+   VALUES($1,$2,33.03,'Москва',$3,'confirmed',3,$4,true) RETURNING *`,
+   [buyer,JSON.stringify(items),{method:'pickup',point:'Москва',payment:'online',delivery_price:0},actor]);
+  job.doc.НомерПоДаннымКлиента=number(o.id);
+  await sync();
+  job.hash=fingerprint(o);
+  await db.query("INSERT INTO ut_orders(order_id,state,actor,job) VALUES($1,'synced',$2,$3)",[o.id,actor,job]);
+  // В карточке все заказы ещё не оплачены. Между нажатием кнопки и обменом данные могут измениться.
+  await db.query(`INSERT INTO ut_payment_snapshots(ref,state,total,paid,due,checked_at,next_check,source_version)
+   VALUES($1,'unpaid',3003,0,3003,now(),now()+interval '5 minutes',$2)`,
+   [job.ref,['s',o.id,o.status,o.edit_revision,job.version].join(':')]);
+  const saved=()=>one(`SELECT o.status,o.cancel_request_id,e.actor,e.note,u.state,u.job,u.error,
+    (SELECT coalesce(sum(amount),0)::int FROM points WHERE user_id=o.user_id AND ref_type='order'
+      AND ref_id=o.id AND reason='refund') AS refunded
+   FROM orders o JOIN ut_orders u ON u.order_id=o.id LEFT JOIN order_events e ON e.id=o.cancel_request_id
+   WHERE o.id=$1`,[o.id]);
+  await tx(c=>cancel(c,o,actor,{verifyPayment:true,note:'Передумал'}));
+  assert.equal((await saved()).refunded,0);
+  const reads=[];
+  io.readPayments=async refs=>{
+   reads.push(refs);
+   if(mode==='timeout')throw Error('timeout');
+   if(mode==='lateLock')io.state='locked';
+   if(mode==='bank')await db.query(`INSERT INTO order_payment_checks
+    (order_id,bank_id,bank_number,edit_revision,amount_kopecks,state)
+    VALUES ($1,$2,$3,0,3003,'paid')`,[o.id,id(),id()]);
+   const payment={state:'unpaid',paid:0,due:3003,total:3003,closed:false,reason:null,...changes};
+   return new Map(mode==='missing'?[]:[[job.ref,payment]]);
+  };
+  if(mode==='locked')io.state='locked';
+  if(mode==='lostResponse'){
+   const patch=io.patch;
+   io.patch=async(...args)=>{await patch(...args);throw Error('timeout')};
+  }
+  if(mode==='lostPost'){
+   const post=io.post;
+   io.post=async(...args)=>{await post(...args);throw Error('timeout')};
+  }
+  const post=io.invoice.post;
+  io.invoice.post=async key=>{
+   assert.equal((await saved()).refunded,0);
+   await post(key);
+  };
+  await tick(pool,tx,io);
+  const r=await saved();
+  if(mode!=='locked')assert.deepEqual(reads,[[job.ref]],r.error);
+  if(mode==='lostResponse'||mode==='lostPost'){
+   assert.equal(r.state,'error');
+   assert.equal(r.status,'confirmed');
+   assert.equal(r.job.cancelAttempted,true);
+   assert.equal(r.refunded,0);
+   await db.query("UPDATE ut_orders SET state='queued',due=now() WHERE order_id=$1",[o.id]);
+   await tick(pool,tx,io);
+   assert.equal((await saved()).refunded,3);
+   assert.equal((await saved()).status,'cancelled');
+   assert.equal(io.posts,2); // Создание и одно проведение отмены.
+   assert.deepEqual([io.patches,io.invoice.patches],[1,1]);
+   return;
+  }
+  if(mode==='unpaid'){
+   assert.equal(r.state,'done',r.error);
+   assert.equal(r.status,'cancelled');
+   assert.equal(r.cancel_request_id,null);
+   assert.equal(io.x.Статус,'Закрыт');
+   assert.equal(io.invoice.x.Аннулирован,true);
+   await tick(pool,tx,io);
+   assert.equal((await saved()).refunded,3);
+   assert.deepEqual([io.patches,io.invoice.patches],[1,1]);
+   return;
+  }
+  assert.deepEqual([io.patches,io.posts,io.invoice.patches,io.invoice.posts],[0,1,0,1]);
+  assert.equal(r.status,'confirmed');
+  assert.equal(r.refunded,0);
+  assert.equal(r.job.action,'poll',r.error);
+  if(mode==='locked'||mode==='lateLock')assert.equal(r.job.warehouse,'locked');
+  else{
+   assert.equal(r.state,'synced',r.error);
+   assert.ok(r.cancel_request_id);
+   assert.equal(r.actor,actor);
+   assert.match(r.note,/Передумал/);
+  }
+ });
+});
+
 test('После импорта «СоСклада» собственный резерв учитывается один раз, с проверкой серий и пересчётом счёта',async()=>{
  for(const [free,expected] of [[0,6],[-2,4],[2,8]]){
   const {job,io,sync,edit}=seriesState();

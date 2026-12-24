@@ -7,7 +7,7 @@ const { customerHistory, text } = require('./deskData');
 const products = require('./orderProducts');
 const { composeAddress } = require('./checkout');
 const { cents } = require('./money');
-const { isLead, currentStaff, eligible, teamView, ownerFilter } = require('./department');
+const { isLead, currentStaff, eligible, teamView, ownerFilter, alternateBuyer } = require('./department');
 
 const date = d => d.split('-').reverse().join('.');
 const pageSize = 25;
@@ -55,12 +55,13 @@ function href({page,q,team,owner}, subject, history=1) {
 async function list(db,user,query,key=null) {
   const state = params(query,user);
   const digits = require('./input').phoneSearch(state.q) || '';
+  const extra = /^7?\d{10}$/.test(digits) ? ' OR subject='+alternateBuyer('$3') : '';
   // Область доступа к карточке не зависит от фильтров списка.
   const {rows:[data]} = await db.query(`${contacts()}, matching AS (
     SELECT * FROM assigned
     WHERE NOT $7::boolean AND ($6='' OR coalesce(manager::text,'free')=$6)
       AND ($2='' OR strpos(${fold("concat_ws(' ',name,kennel,city)")},$2)>0
-      OR ($3<>'' AND strpos(phone,$3)>0))
+      OR ($3<>'' AND strpos(phone,$3)>0)${extra})
   )
   SELECT count(*)::int AS all,
     (SELECT count(*)::int FROM assigned WHERE manager IS NULL) AS free,

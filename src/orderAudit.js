@@ -62,7 +62,7 @@ function diff(before, after) {
 }
 
 // Вызывается в той же транзакции, что и запись заказа. Сохраняем имя на дату правки.
-async function record(db,order,actor,{from=orderStatus(order),status=order.status,note,changes,source}={}) {
+async function record(db,order,actor,{from=orderStatus(order),status=order.status,note,changes,source,action}={}) {
   const next=status===order.status?orderStatus(order):status;
   const {rows:[event]}=await db.query(`INSERT INTO order_events
     (order_id,actor,actor_name,from_status,status,note,changes,source)
@@ -71,6 +71,7 @@ async function record(db,order,actor,{from=orderStatus(order),status=order.statu
   if (order.status!==status && (status==='shipped'&&source!=='onec'||['cancelled','delivered'].includes(status))) {
     await db.query('DELETE FROM order_edit_drafts WHERE order_id=$1',[order.id]);
   }
+  await require('./adminOrderAlerts').changed(db,order.id,{actor,source,from,status:next,changes,action});
   return event;
 }
 

@@ -616,6 +616,7 @@ async function create(db,req,normPhone) {
     check(spent,'Не удалось списать баллы. Проверьте баланс клиента.',409);
   }
   await require('./onec/intake').record(db,o);
+  await require('./adminOrderAlerts').enqueue(db,o.id,{kind:'new',actor:actor.id});
   await audit.record(db,o,actor.id,{status:'new',
     changes:items.filter(i=>i.base_price!=null).map(i=>({
       label:'Цена за шт. · '+[i.name,i.sku].filter(Boolean).join(' · '),from:rub(i.base_price),to:rub(i.price)
@@ -682,7 +683,7 @@ async function update(db,req) {
   if (status==='request_cancel') {
     check(!req.user.is_admin && reviewPayment(o) && nextStatuses(o).includes('cancelled') && note,
       'Проверьте статус, причину отмены и предыдущие запросы.',409);
-    const event=await audit.record(db,o,actor,{note:'Запрос на отмену · '+note});
+    const event=await audit.record(db,o,actor,{action:'request_cancel',note:'Запрос на отмену · '+note});
     await db.query('UPDATE orders SET cancel_request_id=$2 WHERE id=$1',[o.id,event.id]);
     return 'Запрос передан администратору. Статус заказа и баллы не изменились.';
   }
@@ -692,7 +693,7 @@ async function update(db,req) {
       'Проверьте запрос на отмену и укажите причину решения.',409);
     await db.query('UPDATE orders SET cancel_request_id=NULL WHERE id=$1',[o.id]);
     if (status==='reject_cancel') {
-      await audit.record(db,o,actor,{note:'Отмена отклонена · '+note});
+      await audit.record(db,o,actor,{action:'reject_cancel',note:'Отмена отклонена · '+note});
       return 'Запрос отклонён. Работа с заказом продолжена.';
     }
   }

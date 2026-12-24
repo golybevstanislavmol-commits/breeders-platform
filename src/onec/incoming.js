@@ -126,7 +126,8 @@ async function apply(db,row,initial,prepared){
  const conflict=job.action!=='poll'||job.forceRead==='conflict';
  await shipment.record(db,o,job.shipment,base.shipment);
  if(changes.length||conflict||base.invoice.version!==job.invoice.version)
-  await audit.record(db,o,null,{source:'onec',changes,note:conflict?
+  await audit.record(db,o,null,{source:'onec',changes,
+   action:conflict?'conflict':base.invoice.version!==job.invoice.version?'invoice':null,note:conflict?
    'Принята версия 1С. Правка сайта не отправлена. Проверьте черновик.':'Получены изменения из 1С'});
  result.pendingSupply=require('./orderSupply').pending(doc,result.balances,names);
  const next={...base,...result,names,hash:fingerprint(saved)};

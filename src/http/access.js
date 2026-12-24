@@ -53,7 +53,19 @@ const auth = (req, res, next) => {
   res.set('Cache-Control', 'no-store');
   next();
 };
-const admin = (req, res, next) => { if (!(req.user && req.user.is_admin)) return res.status(403).send('Нет доступа'); res.set('Cache-Control', 'no-store'); next(); };
+const admin = (req, res, next) => {
+  // Две ссылки из Telegram. Не сохраняем произвольные адреса или параметры запроса.
+  if (!req.user && req.method === 'GET') {
+    const desk = /^\/admin\/desk(?:\/([1-9]\d{0,9}))?$/.exec(req.originalUrl);
+    if (desk && (!desk[1] || Number(desk[1]) <= 2147483647)) {
+      req.session.afterLoginOrder = { admin: true, id: desk[1] || null, until: Date.now() + 10 * 60_000 };
+      return res.set('Cache-Control', 'no-store').redirect('/login');
+    }
+  }
+  if (!req.user?.is_admin) return res.status(403).send('Нет доступа');
+  res.set('Cache-Control', 'no-store');
+  next();
+};
 
 function renewSession(req) {
   return new Promise((resolve, reject) => {

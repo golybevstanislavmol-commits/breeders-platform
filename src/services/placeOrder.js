@@ -51,6 +51,7 @@ function placeOrder({ user, key, revision, expectedCart, body, wantPts }) {
     // первый указанный адрес запоминаем в профиле, чтобы не вводить его снова
     if (details.method === 'courier') await db.query('UPDATE users SET address=$2 WHERE id=$1 AND address IS NULL', [user.id, details.address]);
     await saveAddress(db, user.id, addrOp);
+    await require('../adminOrderAlerts').enqueue(db,rows[0].id,{kind:'new',source:'С сайта'});
     return { order: rows[0], items, total };
   });
 }

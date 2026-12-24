@@ -64,6 +64,22 @@ test('Уведомления Telegram на главной кабинета', asy
     assert.doesNotMatch(card, /\/app\/telegram\/link/);
   });
 
+  await t.test('Администратор видит расписание заказов отдельно от настроек календаря', () => {
+    for (const prefs of [{}, { ...linked, tg_freq: 'off' }]) {
+      const admin = { ...prefs, is_admin: true };
+      for (const card of [beforeBalance(render(admin)), String(tgCard(admin))]) {
+        assert.match(card, /Новые заказы с сайта и от менеджеров, изменения в заказах/);
+        assert.match(card, /Итоги дня в 21:00 МСК/);
+        if (prefs.tg_chat_id) {
+          assert.match(card, /Настройки календаря не влияют/);
+          assert.match(card, /Сводка календаря<select name="freq"/);
+        }
+      }
+      assert.doesNotMatch(beforeBalance(render(prefs)), /Итоги дня/);
+      assert.doesNotMatch(String(tgCard({ ...prefs, role: 'manager' }, { orders: true })), /Итоги дня/);
+    }
+  });
+
   await t.test('Другие страницы сохраняют полную и компактную версии блока', () => {
     assert.equal(String(tgCard(linked, { compact: true })), '');
     assert.match(String(tgCard({}, { compact: true })), /\/app\/telegram\/link/);

@@ -18,12 +18,13 @@ async function api(method, body) {
   if (!enabled()) return null;
   try {
     const r = await fetch(`https://api.telegram.org/bot${token()}/${method}`, {
+      signal: AbortSignal.timeout(12000),
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body || {}),
     });
     const j = await r.json();
-    if (!j.ok) console.error('telegram', method, j.description);
+    if (!j.ok) console.error('telegram', method, j.error_code);
     return j.ok ? j.result : null;
-  } catch (e) { console.error('telegram', method, e.message); return null; }
+  } catch (e) { console.error('telegram', method, e.name); return null; }
 }
 const esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 const send = (chat, text, extra = {}) => api('sendMessage', { chat_id: chat, text, parse_mode: 'HTML', disable_web_page_preview: true, ...extra });
@@ -42,6 +43,7 @@ function ordersKb(id) {
   return { reply_markup: { inline_keyboard: [[{ text: id ? 'Открыть заказ' : 'К заказам', url }]] } };
 }
 const staffIntro = 'Уведомления о новых заказах включены. Для отключения отправьте /stop.';
+const adminIntro = u => u.is_admin ? 'Новые заказы и изменения пришлю сразу, сводку за день — в 21:00 МСК.\n\n' : '';
 
 async function notifyUser(userId, text, extra = {}) {
   if (!enabled()) return;
@@ -178,7 +180,7 @@ async function onUpdate(upd) {
     const u = await connectChat(chat, { code: start[1] });
     if (!u) return send(chat, 'Ссылка устарела. Откройте профиль на сайте и подключите Telegram ещё раз.');
     if (isStaff(u)) return send(chat, `Готово, ${esc(u.name)}! ${staffIntro}`, ordersKb());
-    await send(chat, `Готово, ${esc(u.name)}! Telegram подключён к Клубу заводчиков.\n\nСводку календаря пришлю ${tgDescribe(u)}, а о новых заявках с сайта сообщу сразу.${appUrl() ? '\n\nВесь кабинет открывается прямо здесь — кнопка «Кабинет» внизу или /app.' : ''}\n\n/today — сводка сейчас\n/settings — как часто и во сколько присылать\n/stop — отключить`, appKb('Открыть кабинет'));
+    await send(chat, `Готово, ${esc(u.name)}! Telegram подключён к Клубу заводчиков.\n\n${adminIntro(u)}Сводку календаря пришлю ${tgDescribe(u)}, а о новых заявках с сайта сообщу сразу.${appUrl() ? '\n\nВесь кабинет открывается прямо здесь — кнопка «Кабинет» внизу или /app.' : ''}\n\n/today — сводка сейчас\n/settings — как часто и во сколько присылать\n/stop — отключить`, appKb('Открыть кабинет'));
     const d = await digest(u.id, { force: true });
     if (d) await send(chat, d, appKb('🗓 Открыть календарь', 'calendar'));
     return;
@@ -219,10 +221,10 @@ function telegramRoutes(app, { auth, wrap, flash }) {
       const u = (await pool.query('SELECT id, name, tg_freq, tg_hour, tg_wday FROM users WHERE id=$1', [req.user.id])).rows[0];
       const staff = isStaff(req.user);
       const ok = staff ? await send(chat, staffIntro, ordersKb()) :
-        await send(chat, `Готово, ${esc(u.name)}! Сводку календаря пришлю ${tgDescribe(u)}, а о новых заявках с сайта сообщу сразу.\n\n/today — сводка сейчас\n/settings — как часто присылать\n/stop — отключить`);
+        await send(chat, `Готово, ${esc(u.name)}! ${adminIntro(req.user)}Сводку календаря пришлю ${tgDescribe(u)}, а о новых заявках с сайта сообщу сразу.\n\n/today — сводка сейчас\n/settings — как часто присылать\n/stop — отключить`);
       if (!ok) { flash(req, 'error', 'Бот не может вам написать. Откройте чат с ботом, нажмите «Запустить» и попробуйте ещё раз.'); return res.redirect(back(req)); }
       if (!await connectChat(chat, { uid: u.id, epoch: req.session.accessEpoch })) return res.redirect('/login');
-      flash(req, 'ok', staff ? 'Уведомления о новых заказах включены' : 'Telegram подключён: сводка и заявки будут приходить в чат с ботом');
+      flash(req, 'ok', staff ? 'Уведомления о новых заказах включены' : req.user.is_admin ? 'Telegram подключён. '+adminIntro(req.user).trim() : 'Telegram подключён: сводка и заявки будут приходить в чат с ботом');
       return res.redirect(back(req));
     }
     if (enabled() && !botName) { const me = await api('getMe'); if (me) botName = me.username; }
@@ -251,6 +253,7 @@ function telegramRoutes(app, { auth, wrap, flash }) {
 
 async function start() {
   if (!enabled()) return;
+  require('./adminOrderWorker').start();
   const me = await api('getMe');
   if (me) botName = me.username;
   const base = process.env.PUBLIC_URL;

@@ -140,6 +140,9 @@ test('Рабочее место менеджера на изолированно
     assert.equal((await customer('/app/orders/' + id)).status, 200);
     assert.equal((await admin(adminDesk + '/' + id)).status, 200);
     const detail = await a(url);
+    for (const page of [await admin(adminDesk),await a(desk),await b(desk+'?team=1')]) {
+      assert.ok(page.text.includes(buyer.phone));
+    }
     assert.equal(detail.status, 200);
     assert.doesNotMatch(detail.text, /<script>desk\(\)<\/script>/);
     assert.ok((await a(desk)).text.includes(url));
@@ -192,6 +195,9 @@ test('Рабочее место менеджера на изолированно
     assert.equal(o.details.phone.replace(/\D/g, ''), phone.slice(1));
     assert.deepEqual(await one('SELECT phone,desk_guest FROM users WHERE id=$1', [o.user_id]),
       { phone: phone.slice(1), desk_guest: true });
+    for (const path of [adminDesk+'?view=all&q='+o.id,'/admin/orders','/admin/users/'+o.user_id,'/admin/users?role=guest']) {
+      assert.ok((await admin(path)).text.includes(phone),path);
+    }
     assert.equal((await session()('/login', { phone, password })).location, '/login');
     assert.ok((await clients(a, desk, token, phone)).some(c => c.subject === 'u' + o.user_id));
     assert.equal((await clients(b,desk,tokenB,phone))[0].subject,'u'+o.user_id);

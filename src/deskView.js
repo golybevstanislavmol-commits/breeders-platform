@@ -47,7 +47,13 @@ function state(o) {
 }
 const channel = o => o.created_by?'Менеджер':'Сайт';
 const owner = o => o.assignable ? o.owner||'Без ответственного' : 'Только администратор';
-const masked = phone => '+7 ··· ··· ' + phone.slice(-4,-2) + ' ' + phone.slice(-2);
+function queueManager(o) {
+  const manager = o.onec_manager_name;
+  const differentOwner = o.owner_id && o.owner_id !== o.onec_manager_id;
+  return html`
+    ${manager && html`<small class="ds-manager">Менеджер · ${manager}</small>`}
+    ${(!manager || differentOwner) && html`<small class="ds-manager">${o.assignable && o.owner ? 'Ответственный · ' : ''}${owner(o)}</small>`}`;
+}
 const remoteStatus = {КОбеспечению:'К обеспечению',Закрыт:'Закрыт',КВыполнению:'К выполнению'};
 const exchange = {queued:'В очереди',working:'Идёт обмен',synced:'Проведён в 1С',done:'Завершено',error:'Требуется проверка'};
 const actions = {confirmed:'Подтвердить заказ',shipped:'Отметить отгрузку'};
@@ -137,12 +143,12 @@ function nextStep(o, admin, team) {
   if (o.exchange && !flow.nextStatuses(o).length) return html`<small class="ds-warn">Сверить с 1С</small>`;
   if (editable(o) && (unknownFee(o)||missingDay(o))) return html`<small class="ds-attention">${unknownFee(o)?'Согласовать доставку':'Назначить дату доставки'}</small>`;
   if (o.dispatch && o.status==='confirmed') return html`<small>Ожидает ордера</small>`;
-  return o.status==='shipped'?'':html`<small>${o.status==='new'?'Проверить состав':'Отметить отгрузку'}</small>`;
+  return o.status==='confirmed'?html`<small>Отметить отгрузку</small>`:'';
 }
 
 function frame(base,title,content,{newOrder=false,data,back,backLabel,team,editing=false}={}) {
   const admin = base==='/admin/desk';
-  return html`<link rel="stylesheet" href="/desk.css?v=14">
+  return html`<link rel="stylesheet" href="/desk.css?v=15">
   <script defer src="/desk.js?v=7"></script>
   <div class="desk" data-locks="${base}/locks">
     <nav class="ds-nav ds-toolbar" aria-label="Рабочее место">
@@ -192,10 +198,11 @@ function queue(base,data,buyer,archive,archivePage,user) {
           : html`<div><b>№ ${o.id}</b> · ${channel(o)}<small>${stamp(o.created_at)}</small></div>`}
         <div class="ds-person"><b>${o.name}</b>
           ${o.stopped && html`<small class="ds-warn">Не связываться</small>`}
-          <small>${base==='/admin/desk' ? !o.stopped && masked(o.phone) : o.phone}${base==='/admin/desk'||team||o.owner_id!==data.viewerId?' · '+owner(o):''}</small></div>
+          ${o.phone && (base!=='/admin/desk'||!o.stopped) && html`<small>${o.phone}</small>`}</div>
         <div class="ds-delivery">${pickup?'Самовывоз':d.method==='courier'?'Курьер':'Получение'}
           <small>${pickup?describe(d):[d.addr?.city, d.method?CO.deliveryDay(d):o.address,d.slot].filter(Boolean).join(' · ')}</small>
           ${pickup && d.pickup_location?.note && html`<small>${d.pickup_location.note}</small>`}
+          ${queueManager(o)}
         </div>
         <div class="ds-badge">${state(o)}${shipment(o)}${lockLabel(o)}${nextStep(o,base==='/admin/desk',lead&&team)}</div>
         <div class="ds-price"><b>${amount(o)}</b><small>${o.items.reduce((s,i)=>s+i.qty,0)} шт.${unknownFee(o)?' · без доставки':''}</small></div>

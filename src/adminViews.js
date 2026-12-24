@@ -3,6 +3,7 @@ const { roleNames, roleChoices } = require('./staffRoles');
 const { orderStatus, deliveryLabel } = require('./orderStatus');
 const { badge, ORDER_STATUS, REVIEW_STATUS, LITTER_STATUS, netLabel, tierNeeds } = require('./views');
 const { REASON_LABELS, TURNOVER_MONTHS, fmtPct, RULES } = require('./points');
+const contactPhone = u => u.desk_guest && /^7\d{10}$/.test(u.phone) ? '+' + u.phone : u.phone;
 
 const tabs = (active, counts) => html`<div class="tabs">
   ${[['orders', 'Заказы', counts.orders], ['payments', 'Платежи · тест'], ['delivery','Логистика'], ['analytics','Аналитика'], ['reviews', 'Отзывы', counts.reviews], ['litters', 'Помёты', counts.litters],
@@ -136,7 +137,7 @@ function orders({ list, counts, status, token }) {
   <div class="scroll"><table class="t cards"><tr><th>№</th><th>Дата</th><th>Клиент</th><th>Состав и адрес</th><th>Сумма / баллами</th><th>Статус и действия</th></tr>
   ${list.map(o => html`<tr>
     <td data-label="Заказ"><a href="/admin/desk/${o.id}"><b>№ ${o.id}</b></a></td><td data-label="Дата">${dateTime(o.created_at)}</td>
-    <td class="c-main"><a href="/admin/users/${o.user_id}">${o.name}</a><br>${o.phone}<br><span class="muted">${o.city || ''}</span></td>
+    <td class="c-main"><a href="/admin/users/${o.user_id}">${o.name}</a><br>${contactPhone(o)}<br><span class="muted">${o.city || ''}</span></td>
     <td class="c-main">${o.items.map(i => html`${i.name} × ${i.qty} (${rub(i.price)})<br>`)}<span class="muted o-det">${require('./checkout').detailsText(o)}</span>
       ${o.comment ? html`<br><i>${o.comment}</i>` : ''}
       ${o.litters ? html`<br><b>Положить наборы: ${o.litters} шт.</b>` : ''}</td>
@@ -213,7 +214,7 @@ function users({ list, counts, q, role = '', page = 1, more }) {
   </nav>
   ${list.length ? html`<table class="t au-list"><thead><tr><th>Пользователь</th><th>Роль</th><th>Город и питомник</th><th>Клуб</th><th>Регистрация</th></tr></thead>
   <tbody>${list.map(u => html`<tr>
-    <td><a href="/admin/users/${u.id}"><b>${u.name}</b></a><br>${u.desk_guest ? '+' : ''}${u.staff_login || u.phone}
+    <td><a href="/admin/users/${u.id}"><b>${u.name}</b></a><br>${u.staff_login || contactPhone(u)}
       ${u.staff_login && u.pending_password && u.role !== 'staff_disabled' && html`<a class="au-access" href="/admin/users/${u.id}#first-password">Задать пароль</a>`}</td>
     <td>${userRoles[userRole(u)] || 'Другая роль'}
       ${Object.hasOwn(roleNames,userRole(u)) && html`<a class="au-access" href="/admin/users/${u.id}?access=1#access" aria-label="Изменить роль · ${u.name}">Изменить роль</a>`}</td>
@@ -295,7 +296,7 @@ function user({ u, staffPanel, balance, history, counts, sites = [], loy }) {
   ${['manager','lead_manager'].includes(userRole(u)) && html`<p>Чтобы закрепить клиента за менеджером, откройте
     <a href="/admin/users?role=breeder">карточку клиента</a> или <a href="/admin/desk">заказ</a> и выберите «Ответственный».</p>`}
   <div class="grid2"><div>
-    <p>${u.phone}${u.email ? html` · <a href="mailto:${u.email}">${u.email}</a>` : ''} · ${u.city || 'город не указан'}<br>Питомник: ${u.kennel || '—'} · Породы: ${u.breeds || '—'}<br>
+    <p>${contactPhone(u)}${u.email ? html` · <a href="mailto:${u.email}">${u.email}</a>` : ''} · ${u.city || 'город не указан'}<br>Питомник: ${u.kennel || '—'} · Породы: ${u.breeds || '—'}<br>
     Подписчиков: ${u.followers || '—'} · Источник: ${userSource(u) || '—'} · С ${date(u.created_at)}</p>
     ${soc.length ? html`<p>${soc.map(([n, l]) => html`${n}: ${l}<br>`)}</p>` : ''}
     <p>Реферальный код: ${u.referral_code}</p>

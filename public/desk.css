@@ -94,7 +94,7 @@
  .ds-line.ds-row{grid-template-columns:minmax(0,1fr) minmax(110px,auto);padding:16px;gap:10px}
  .ds-badge{grid-column:2;grid-row:1;text-align:right}
  .ds-delivery{grid-row:3;grid-column:span 2}
- .ds-delivery small{display:inline;margin-left:6px}
+ .ds-delivery small:not(.ds-manager){display:inline;margin-left:6px}
  .ds-row+.ds-row{border-top:5px solid var(--bg-app)}
  .ds-row:first-of-type{border-top:0}
  .ds-grid{display:flex;flex-direction:column;align-items:stretch}

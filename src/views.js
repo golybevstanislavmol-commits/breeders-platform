@@ -5,9 +5,7 @@ const { TG_FREQ, TG_HOURS, WDAYS, tgPrefs, tgDescribe } = require('./kennelData'
 
 const BRAND = process.env.BRAND_NAME || 'Клуб заводчиков';
 
-const ORDER_STATUS = {
-  new: 'Новый', confirmed: 'Подтверждён', shipped: 'Отгружен', delivered: 'Доставлен', cancelled: 'Отменён',
-};
+const { ORDER_STATUS, orderStatus } = require('./orderStatus');
 const REVIEW_STATUS = { pending: 'На проверке', accepted: 'Принят', rejected: 'Отклонён' };
 const LITTER_STATUS = { pending: 'На проверке', confirmed: 'Подтверждён', rejected: 'Отклонён' };
 const NETWORKS = ['Telegram', 'VK', 'Instagram', 'YouTube', 'Дзен', 'Другое'];
@@ -130,7 +128,7 @@ function layout({ title, user, flash, body, wide, path = '', bare, tg }) {
 ${PWA_HEAD}
 ${FONTS}
 ${tg ? raw('<script src="https://telegram.org/js/telegram-web-app.js"></script>') : ''}
-<link rel="stylesheet" href="/style.css?v=83">
+<link rel="stylesheet" href="/style.css?v=84">
 </head><body class="${user ? 'in-app' : 'public'}">
 ${header}
 ${bare ? html`${flash ? html`<div class="wrap"><div class="flash ${flash.type}">${flash.text}</div></div>` : ''}${body}` : html`
@@ -554,7 +552,7 @@ function dashboard({ user, balance, orders, litters, reviews, invited, recent, l
     <div class="panel grow">
       <div class="panel-head"><h2 class="h3">Последние заказы</h2><a href="/app/orders">Все заказы →</a></div>
       ${recent.length ? html`<div class="scroll"><table class="t plain cards"><thead><tr><th>№</th><th>Состав</th><th class="r">Сумма</th><th>Статус</th></tr></thead><tbody>
-        ${recent.map(o => html`<tr><td data-label="Заказ"><b>№ ${o.id}</b></td><td class="c-main">${o.items.map(i => html`${i.name} × ${i.qty}<br>`)}</td><td class="r" data-label="Сумма"><b>${rub(o.total)}</b></td><td data-label="Статус">${badge(o.status, ORDER_STATUS)}</td></tr>`)}
+        ${recent.map(o => html`<tr><td data-label="Заказ"><b>№ ${o.id}</b></td><td class="c-main">${o.items.map(i => html`${i.name} × ${i.qty}<br>`)}</td><td class="r" data-label="Сумма"><b>${rub(o.total)}</b></td><td data-label="Статус">${badge(orderStatus(o), ORDER_STATUS)}</td></tr>`)}
       </tbody></table></div>` : html`<p class="muted">Заказов пока нет. <a href="/app/shop">Сделать первый заказ →</a></p>`}
     </div>
     <div class="dark-panel">

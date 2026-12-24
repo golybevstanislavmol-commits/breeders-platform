@@ -14,7 +14,7 @@ async function observe(row,x,inTx){
  if(!ref(job.ref)||ref(x?.Ref_Key)!==ref(job.ref)||!validVersion(job.version)||
     !validVersion(version)||version===job.version||version===row.observed_version)return false;
  return inTx(async db=>{
-  const {rows:[o]}=await db.query(`SELECT id,status FROM orders WHERE id=$1 AND ${active} FOR UPDATE`,[id]);
+  const {rows:[o]}=await db.query(`SELECT id,status,warehouse_status FROM orders WHERE id=$1 AND ${active} FOR UPDATE`,[id]);
   if(!o)return false;
   // Пока шёл GET, могла начаться правка или завершиться другая сверка.
   const changed=await db.query(`UPDATE ut_orders SET observed_version=$2
@@ -36,11 +36,11 @@ async function schedule(row,x,fresh,inTx){
  return inTx(async db=>{
   const {rows:[o]}=await db.query('SELECT * FROM orders WHERE id=$1 FOR UPDATE',[row.order_id]);
   if(!o)return false;
-  const {rows:[u]}=await db.query(`SELECT job,state,error,updated_at<now()-interval '10 minutes' AS retry
+  const {rows:[u]}=await db.query(`SELECT job,state,error,updated_at<now()-interval '5 minutes' AS retry
    FROM ut_orders WHERE order_id=$1 AND state=$2 AND NOT EXISTS
     (SELECT FROM order_edit_locks WHERE order_id=$1 AND expires_at>now()) FOR UPDATE`,[o.id,row.state]);
   const j=u?.job;
-  if(!j||!eligible(o,j)||j.ref!==row.job.ref||j.version!==row.job.version||
+  if(!j||(!eligible(o,j)&&!require('./orderShipment').tracks(o,j))||j.ref!==row.job.ref||j.version!==row.job.version||
    j.action!==row.job.action||o.cancel_request_id)return false;
   if(j.action!=='poll'&&(!require('../paymentMethods').onReceipt(o.details?.payment)||
    o.details.payment_review||o.points_used||o.details.delivery_price!==0))return false;
@@ -66,9 +66,9 @@ async function watch(pool,inTx,query=read){
   if(!held)return;
   const {rows}=await db.query(`SELECT order_id,state,observed_version,
    o.onec_auto AND job->>'dispatch'='true' AND job->'map'->>'retail'='true' AS automatic,
-   job->>'seriesStatus'='14' AND
-    ((state='error' AND u.updated_at<now()-interval '10 minutes' AND (job->>'action'='poll' OR error ILIKE '%счёт%')) OR
-     (state='synced' AND job->>'action'='poll' AND job->'shipment' IS NULL AND due>now())) AS refresh,
+   (job->>'seriesStatus'='14' OR job->>'dispatch'='true' AND job->>'action'='poll') AND
+    ((state='error' AND u.updated_at<now()-interval '5 minutes' AND (job->>'action'='poll' OR error ILIKE '%счёт%')) OR
+     (state='synced' AND job->>'action'='poll' AND job->'shipment'->'stage' IS NULL AND due>now())) AS refresh,
    jsonb_build_object('action',job->>'action','ref',job->>'ref','version',job->>'version') AS job
    FROM ut_orders u JOIN orders o ON o.id=order_id
    WHERE ${active} AND state IN ('synced','error') AND job->>'ref' IS NOT NULL AND job->>'version' IS NOT NULL

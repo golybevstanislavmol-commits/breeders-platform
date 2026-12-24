@@ -1,4 +1,5 @@
 const { rub } = require('./html');
+const {orderStatus}=require('./orderStatus');
 
 // Журнал доступен в карточке сотрудника. В историю попадают только изменившиеся
 // значения, а не тело HTTP-запроса, подписи или незавершённые правки.
@@ -61,12 +62,13 @@ function diff(before, after) {
 }
 
 // Вызывается в той же транзакции, что и запись заказа. Сохраняем имя на дату правки.
-async function record(db,order,actor,{status=order.status,note,changes,source}={}) {
+async function record(db,order,actor,{from=orderStatus(order),status=order.status,note,changes,source}={}) {
+  const next=status===order.status?orderStatus(order):status;
   const {rows:[event]}=await db.query(`INSERT INTO order_events
     (order_id,actor,actor_name,from_status,status,note,changes,source)
     VALUES ($1,$2,(SELECT name FROM users WHERE id=$2),$3,$4,$5,$6,$7) RETURNING id`,
-    [order.id,actor,order.status,status,note,changes?.length ? JSON.stringify(changes) : null,source]);
-  if (order.status!==status && ['shipped','cancelled','delivered'].includes(status)) {
+    [order.id,actor,from,next,note,changes?.length ? JSON.stringify(changes) : null,source]);
+  if (order.status!==status && (status==='shipped'&&source!=='onec'||['cancelled','delivered'].includes(status))) {
     await db.query('DELETE FROM order_edit_drafts WHERE order_id=$1',[order.id]);
   }
   return event;

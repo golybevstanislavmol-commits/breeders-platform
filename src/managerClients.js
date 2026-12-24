@@ -102,7 +102,7 @@ async function profile(db,user,contact,query) {
 }
 
 const clientStyles = html`<link rel="stylesheet" href="/managerClients.css?v=4">`;
-const styles = html`<link rel="stylesheet" href="/desk.css?v=6">${clientStyles}`;
+const styles = html`<link rel="stylesheet" href="/desk.css?v=14">${clientStyles}`;
 const name = a => a.name||'Контакт № '+a.subject.slice(1);
 
 function rows(data) {

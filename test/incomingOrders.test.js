@@ -188,6 +188,138 @@ test('Автоматическое получение заказов из 1С ч
    assert.deepEqual(draft.payload,payload);
   }
  });
+ await t.test('Этапы склада следуют ордеру независимо от версии заказа, доставки, платежей и баллов',async sub=>{
+  const {o,io,x,job,receipt,lock,poll,state,history}=await setup(sub);
+  const D=require('../src/deskData');
+  const {orderStatus}=require('../src/orderStatus');
+  const admin=await one('SELECT * FROM users WHERE id=$1',[buyer]);
+  const request=async(status,overrides={})=>{
+   const saved=await state();
+   const {last}=await one('SELECT max(id) AS last FROM order_events WHERE order_id=$1',[o.id]);
+   return tx(db=>D.update(db,{user:admin,params:{id:String(o.id)},session:{accessEpoch:admin.access_epoch},
+    body:{status,from:saved.status,stage:saved.warehouse_status,delivery_stage:saved.delivery_status,
+     edit_revision:String(saved.edit_revision),last_event:String(last),...overrides}}));
+  };
+  const points=async()=>(await db.query("SELECT FROM points WHERE ref_type='order' AND ref_id=$1",[o.id])).rowCount;
+  lock();
+  receipt.posted=false;
+  let coverage;
+  io.shipment=async(ref,_,lines)=>{
+   assert.equal(ref,job.ref);
+   assert.deepEqual(lines,x.Товары);
+   return {state:'locked',orders:[{...receipt}],coverage};
+  };
+  await poll();
+  const start=await state();
+  assert.equal(start.warehouse_status,'warehouse',start.error);
+  assert.equal(start.job.version,x.DataVersion);
+  const filter=async view=>D.list(db,admin,{view,q:'№'+o.id});
+  assert.equal((await filter('new')).counts.new,0);
+  const stages=['warehouse','to_ship','prepared','partial','shipped'];
+  for(const [status,check,expected] of [
+   ['КОтгрузке',undefined,'to_ship'],['Подготовлен',undefined,'prepared'],
+   ['Отгружен','partial','partial'],['Отгружен','unknown','partial'],['Отгружен','full','shipped'],
+   ['Подготовлен',undefined,'prepared'],['Отгружен','full','shipped']]){
+   Object.assign(receipt,{posted:true,status});
+   coverage=check;
+   await poll();
+   const s=await state();
+   assert.equal(s.state,'synced',s.error);
+   assert.equal(orderStatus(s),expected);
+   assert.equal(s.job.shipment.uncertain,check==='unknown');
+   assert.equal(s.edit_revision,start.edit_revision);
+   assert.equal(s.delivery_status,null);
+   assert.equal(s.details.payment,'cash');
+   assert.equal(await points(),0);
+   const list=await filter(expected);
+   assert.deepEqual(list.rows.map(o=>o.id),[o.id]);
+   assert.equal(stages.reduce((n,k)=>n+list.counts[k],0),1);
+   if(expected!=='shipped')await assert.rejects(request('delivered'));
+  }
+  const {mins}=await one('SELECT extract(epoch from (due-updated_at))/60 AS mins FROM ut_orders WHERE order_id=$1',[o.id]);
+  assert.equal(+mins,5);
+  const events=await history();
+  await poll();
+  assert.deepEqual(await history(),events);
+  assert.equal((await db.query('SELECT FROM order_payment_checks WHERE order_id=$1',[o.id])).rowCount,0);
+  await assert.rejects(request('delivery_courier')); // самовывоз
+  await assert.rejects(request('delivered',{stage:'prepared'}));
+  await assert.rejects(request('shipped'));
+  await db.query("UPDATE orders SET details=details||jsonb_build_object('method','courier','date','2030-01-15') WHERE id=$1",[o.id]);
+  await request('delivery_courier');
+  assert.equal((await state()).delivery_status,'courier');
+  await assert.rejects(request('delivery_failed',{delivery_stage:''}));
+  await request('delivery_failed');
+  assert.equal((await state()).delivery_status,'failed');
+  assert.equal(await points(),0);
+  await request('delivery_courier');
+  await request('delivered');
+  assert.equal(orderStatus(await state()),'delivered');
+  assert.equal(await points(),1);
+  await assert.rejects(request('delivery_failed'));
+  assert.equal((await filter('shipped')).counts.shipped,0);
+  assert.equal((await filter('delivered')).counts.delivered,1);
+  const last=await one('SELECT from_status,status FROM order_events WHERE order_id=$1 ORDER BY id DESC LIMIT 1',[o.id]);
+  assert.deepEqual(last,{from_status:'shipped',status:'delivered'});
+ });
+ await t.test('Когда в УТ закрыта продажа, продолжаем читать её ордера без подтверждения доставки',async sub=>{
+  const {o,io,x,receipt,lock,poll,state,minute}=await setup(sub);
+  lock();
+  await poll();
+  x.Статус='Закрыт';
+  x.DataVersion='v3';
+  await minute();
+  const event=await one('SELECT from_status,status,note FROM order_events WHERE order_id=$1 ORDER BY id DESC LIMIT 1',[o.id]);
+  assert.deepEqual(event,{from_status:'prepared',status:'prepared',note:'Заказ изменён в 1С'});
+  await poll();
+  assert.equal((await state()).job.remote,'Закрыт');
+  receipt.status='Отгружен';
+  io.shipment=async()=>({state:'locked',orders:[{...receipt}],coverage:'full'});
+  await poll();
+  const s=await state();
+  assert.equal(s.state,'synced',s.error);
+  assert.equal(s.warehouse_status,'shipped');
+  assert.equal(s.status,'new');
+  assert.equal(s.delivery_status,null);
+ });
+ await t.test('При смене версии между чтением заказа и отгрузки сохраняем прежний этап',async sub=>{
+  const {io,x,lock,poll,state,receipt}=await setup(sub);
+  lock();
+  await poll();
+  receipt.status='Отгружен';
+  io.shipment=async()=>{
+   x.DataVersion='v3';
+   return {state:'locked',orders:[{...receipt}],coverage:'full'};
+  };
+  await poll();
+  const s=await state();
+  assert.equal(s.warehouse_status,'prepared');
+  assert.equal(s.state,'error');
+  assert.equal(s.job.version,'v2');
+ });
+ await t.test('Исчезновение ордера требует второй проверки, сбой не снимает этап',async sub=>{
+  const {io,lock,poll,state,receipt}=await setup(sub);
+  lock();
+  await poll();
+  assert.equal((await state()).warehouse_status,'prepared');
+  let calls=0;
+  io.shipment=async()=> ++calls===1?{state:'clear',orders:[]}:{state:'locked',orders:[receipt]};
+  await poll();
+  assert.equal(calls,2);
+  assert.equal((await state()).warehouse_status,'prepared');
+  assert.equal((await state()).state,'error');
+ });
+ await t.test('Пометка на удаление убирает этап, но связь с ордером сохраняет блокировку',async sub=>{
+  const {lock,poll,state,receipt}=await setup(sub);
+  lock();
+  await poll();
+  receipt.deleted=true;
+  await poll();
+  const s=await state();
+  assert.equal(s.state,'synced',s.error);
+  assert.equal(s.warehouse_status,null);
+  assert.equal(s.job.warehouse,'locked');
+ });
  await t.test('После отгрузки получаем состав, сохраняем блокировку, сверяем три суммы и снимаем предупреждение',async sub=>{
   const {o,x,bill,job,minute,run,state,history,lock,receipt,poll}=await setup(sub,{error:true});
   lock();

@@ -131,7 +131,7 @@ async function apply(db,row,initial,prepared){
  result.pendingSupply=require('./orderSupply').pending(doc,result.balances,names);
  const next={...base,...result,names,hash:fingerprint(saved)};
  await db.query(`UPDATE ut_orders SET state='synced',job=$2,observed_version=NULL,updated_at=now(),
-  due=now()+interval '10 minutes',error=NULL WHERE order_id=$1`,[id,next]);
+  due=now()+interval '5 minutes',error=NULL WHERE order_id=$1`,[id,next]);
 }
 
 module.exports={eligible,prepare,apply};

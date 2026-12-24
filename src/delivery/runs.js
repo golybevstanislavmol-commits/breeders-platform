@@ -1,5 +1,5 @@
 const { html, rub } = require('../html');
-const { ORDER_STATUS } = require('../views');
+const { orderStatus, ORDER_STATUS } = require('../orderStatus');
 const { cents } = require('../money');
 
 function validDay(s) {
@@ -33,7 +33,7 @@ async function runs(db, requested) {
   const deliveries = `FROM orders WHERE status IN ('new','confirmed','shipped') AND details->>'method'='courier'`;
   const { rows: days } = await db.query(`SELECT coalesce(details->>'date','') AS day, count(*)::int AS n
     ${deliveries} GROUP BY 1 ORDER BY 1`);
-  const { rows } = await db.query(`SELECT id,status,total,details,address,items ${deliveries}
+  const { rows } = await db.query(`SELECT id,status,warehouse_status,total,details,address,items ${deliveries}
     AND coalesce(details->>'date','')=$1 ORDER BY details#>>'{delivery,warehouse}',details#>>'{delivery,route}',id`,[day]);
   const ids = [...new Set(rows.flatMap(o=>o.items.map(i=>i.product_id)).filter(Number.isInteger))];
   const weights = new Map((await db.query('SELECT id,sku,weight FROM products WHERE id=ANY($1::int[])',[ids])).rows.map(p=>[p.id,p]));
@@ -56,7 +56,7 @@ async function runs(db, requested) {
       <p><b>Заказов — ${g.orders.length} · ${rub(g.total/100)} · ${weight(g.grams)}</b>
         ${g.missing ? html`<span class="muted"> · без данных о весе — ${g.missing} шт.</span>` : ''}</p>
       ${g.orders.map(o=>html`<p style="border-top:1px solid var(--line);padding-top:12px">
-        <a href="/admin/desk/${o.id}"><b>Заказ № ${o.id}</b></a> · ${ORDER_STATUS[o.status]} · ${rub(o.total)}
+        <a href="/admin/desk/${o.id}"><b>Заказ № ${o.id}</b></a> · ${ORDER_STATUS[orderStatus(o)]} · ${rub(o.total)}
         ${o.details.delivery_price==null?' · согласовать стоимость доставки':''}
         <br>${o.address} ${o.details.slot}</p>`)}
     </section>`)}`;

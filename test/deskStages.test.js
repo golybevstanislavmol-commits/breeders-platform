@@ -14,21 +14,33 @@ const data={rows:[],filters:{open:'В работе'},counts:{open:1},view:'open'
 const card=(order,base=manager)=>String(detail(base,order,[],'token','',null,[],data,0));
 const list=(order,team)=>String(queue(manager,{...data,rows:[order],team,managers:[]},null,[],1));
 
-test('Полный номер в очередях и карточках. При запрете связи администратор видит только ответственного',()=>{
+test('Полный номер в списке и карточке. При запрете связи видна пометка и нет ссылки для звонка',()=>{
   const admin='/admin/desk';
   const adminList=order=>String(queue(admin,{...data,rows:[order],managers:[]},null,[],1));
   const order={...sample,owner:'Сотрудник'};
   for (const page of [adminList(order),list(order,false),list(order,true),card(order),card(order,admin)]) {
-    assert.ok(page.includes(order.phone));
+    assert.ok(page.includes('href="tel:'+order.phone+'"'));
     assert.doesNotMatch(page,/···/);
   }
-  const stopped={...order,stopped:true};
-  for (const page of [adminList(stopped),card(stopped,admin)]) {
+  const stopped={...order,stopped:true,details:{...order.details,buyer:{name:'Клиент',phone:'+79000000012'},
+    for_other:true,name:'Получатель',phone:'+79000000013'}};
+  for (const page of [adminList(stopped),list(stopped,false),list(stopped,true),card(stopped),card(stopped,admin)]) {
     assert.match(page,/Не связываться/);
-    assert.ok(!page.includes(order.phone));
+    assert.ok(page.includes(order.phone));
+    assert.doesNotMatch(page,/href="tel:|···/);
   }
   assert.match(adminList(stopped),/Ответственный · Сотрудник/);
-  assert.ok(list(stopped,true).includes(order.phone));
+  assert.ok(card(stopped,admin).includes(stopped.details.buyer.phone));
+  assert.ok(card(stopped,admin).includes(stopped.details.phone));
+  const active=card({...stopped,stopped:false},admin);
+  for (const phone of [stopped.details.buyer.phone,stopped.details.phone]) assert.ok(active.includes('href="tel:'+phone+'"'));
+});
+
+test('У телефона и карточки разные ссылки, номер для набора очищен от пробелов и дефисов',()=>{
+  const page=list({...sample,phone:'8 (900) 000‑00‑11'},false);
+  assert.match(page,/<a class="ds-order-link" href="\/manager\/orders\/9"[^>]*>[^]*?<\/a>\s*<div class="ds-person">/);
+  assert.match(page,/<a class="ds-phone" href="tel:\+79000000011"[^>]*>8 \(900\) 000‑00‑11<\/a>/);
+  assert.doesNotMatch(list({...sample,phone:'не указан'},true),/href="tel:/);
 });
 
 test('Под способом получения указан менеджер заказа, отдельный ответственный только при отличии',()=>{
@@ -36,7 +48,7 @@ test('Под способом получения указан менеджер �
   for (const method of ['courier','pickup']) {
     const order={...o,details:{...o.details,method}};
     for (const page of [list(order,true),list(order,false),String(queue('/admin/desk',{...data,rows:[order]},null,[],1))]) {
-      assert.match(page,/<div class="ds-person"><b>Покупатель<\/b>\s*<small>\+79000000011<\/small><\/div>/);
+      assert.match(page,/<div class="ds-person"><b>Покупатель<\/b>\s*<small><a [^>]*href="tel:\+79000000011"[^>]*>\+79000000011<\/a><\/small><\/div>/);
       assert.match(page,/<div class="ds-delivery">(?:Курьер|Самовывоз)[\s\S]*?<small class="ds-manager">Менеджер · Петрова<\/small>/);
       assert.equal(page.split('Петрова').length,2);
       assert.doesNotMatch(page,/Проверить состав/);

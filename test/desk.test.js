@@ -258,10 +258,11 @@ test('Рабочее место менеджера на изолированно
     const add = async () => Number(json(await create({subject:key})).url.split('/').pop());
     const id = await add(), latest = await add();
     const rows = view => queue(a,{view,subject:key});
-    assert.deepEqual(await rows('new'),[id,latest]);
+    assert.deepEqual(await rows('new'),[latest,id]);
     assert.deepEqual(await rows('delivery'),[]);
     await legacyFee(id,latest);
-    assert.deepEqual(await rows('delivery'),[id,latest]);
+    assert.deepEqual(await rows('delivery'),[latest,id]);
+    assert.deepEqual(await queue(a,{view:'delivery',subject:key,sort:'oldest'}),[id,latest]);
     const {id:event} = await one('SELECT id FROM order_events WHERE order_id=$1 ORDER BY id DESC LIMIT 1',[id]);
     assert.equal((await status(id,'new','new',{fee:'0',last_event:event})).status,303);
     assert.equal((await status(id,'new','confirmed',{last_event:event})).status,409);

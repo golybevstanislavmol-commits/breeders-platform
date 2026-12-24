@@ -1,5 +1,5 @@
 const {html,rub}=require('./html');
-const {getOptions,names,sorts}=require('./deskOrderFilters');
+const {getOptions,names,sorts,defaultSort}=require('./deskOrderFilters');
 
 function label(n) {
   const end=n%100>10&&n%100<15?'ов':n%10===1?'':n%10>=2&&n%10<=4?'а':'ов';
@@ -52,7 +52,7 @@ function controls(base,data,search){
  const removeClosed=f.stage?.filter(k=>!['cancelled','delivered'].includes(k));
  return html`<link href="/deskOrderFilters.css?v=1" rel="stylesheet">
  <link href="/deskSavedViews.css?v=1" rel="stylesheet">
- <script src="/deskOrderFilters.js?v=1" defer></script><script src="/deskSavedViews.js?v=1" defer></script>
+ <script src="/deskOrderFilters.js?v=2" defer></script><script src="/deskSavedViews.js?v=1" defer></script>
  <form action="${base}" method="get" class="dq-form" autocomplete="off">
   ${team&&html`<input type="hidden" name="team" value="1">`}
   ${subject&&html`<input type="hidden" name="subject" value="${subject}">`}
@@ -65,7 +65,7 @@ function controls(base,data,search){
     <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h3m6 0h9M3 17h9m6 0h3"/><circle cx="9" cy="7" r="2.7"/><circle cx="15" cy="17" r="2.7"/></svg>
     Фильтры ${chips.length>0&&html`<b>${chips.length}</b>`}</button>
    <label class="dq-sort"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 3v18m-4-4 4 4 4-4M17 21V3m-4 4 4-4 4 4"/></svg>
-    <select name="sort" aria-label="Сортировка заказов">${Object.entries(sorts).map(([v,[s]])=>html`<option value="${v}" ${(f.sort||'date')===v&&'selected'}>${s}</option>`)}</select>
+    <select name="sort" data-default="${defaultSort}" aria-label="Сортировка заказов">${Object.entries(sorts).map(([v,[s]])=>html`<option value="${v}" ${(f.sort||defaultSort)===v&&'selected'}>${s}</option>`)}</select>
    </label>
   </div>
   <div class="dq-quick">

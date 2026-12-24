@@ -64,27 +64,38 @@ async function clients(db, user, q, subject = null, claim = false, exactPhone = 
   if (!subject && q.length < 2) return [];
   const digits=phonePart(q);
   const extra = !subject && /^7?\d{10}$/.test(digits) ? ' OR b.subject='+alternateBuyer('$4') : '';
-  // Only the order picker and the first sale can see an unassigned account.
-  // A subject alone never grants access to a profile, addresses or order history.
-  const first = isStaff(user) && (!subject || claim) ? `(
-    l.manager IS NULL AND l.result IS DISTINCT FROM 'stop' AND b.uid IS NOT NULL AND NOT b.guest
+  // Свободный архив доступен только в подборе, без адресов и истории.
+  // Для записи повторяем проверку под блокировкой, уже по ключу и телефону.
+  const archiveSearch = claim || (q.match(/\p{L}/gu)||[]).length>=2 || digits?.length>=4;
+  const freeArchive = archiveSearch ? `(
+    b.cid IS NOT NULL AND b.phone ~ '^[+]7[0-9]{10}$'
+    AND NOT EXISTS (SELECT FROM users u WHERE u.desk_contact_id=b.cid)
+    AND NOT EXISTS (SELECT FROM users u WHERE u.phone IN (b.phone,substr(b.phone,2)))
+    AND NOT EXISTS (SELECT FROM verified_phones v WHERE v.phone=b.phone)
+  )` : 'false';
+  const freeAccount = `(b.uid IS NOT NULL AND NOT b.guest
     AND NOT EXISTS (SELECT FROM orders o WHERE o.user_id=b.uid)
     AND NOT EXISTS (SELECT FROM verified_phones v WHERE v.phone=b.phone AND v.uid<>b.uid)
-    AND ${currentStaff}
     AND NOT EXISTS (SELECT FROM archive_contacts c LEFT JOIN latest owner ON owner.subject='c'||c.id
       WHERE c.phone=b.phone AND (${contactOK} IS NOT TRUE OR owner.result='stop'
         OR (owner.manager IS NOT NULL AND (${eligible("'c'||c.id",'owner.manager')}) IS NOT TRUE)))
+  )`;
+  const first = isStaff(user) && (!subject || claim) ? `(
+    l.manager IS NULL AND l.result IS DISTINCT FROM 'stop' AND ${currentStaff}
+    AND (${freeAccount} OR ${freeArchive})
   )` : 'false';
   return (await db.query(`${latest}, buyers AS (
     SELECT 'u'||u.id subject,u.name,CASE WHEN u.desk_guest THEN '+'||u.phone ELSE u.phone END phone,
-      u.kennel,u.city,u.desk_guest guest,u.id AS uid
+      u.kennel,u.city,u.desk_guest guest,u.id AS uid,NULL::int AS cid
     FROM users u WHERE NOT u.is_admin AND u.role='breeder' AND u.desk_contact_id IS NULL
     UNION ALL
     SELECT 'c'||c.id,coalesce(nullif(trim(c.display_name),''),trim(g.name),''),c.phone,
-      coalesce(nullif(trim(c.kennel),''),g.kennel,''),coalesce(c.city,g.city),true,NULL
+      coalesce(nullif(trim(c.kennel),''),g.kennel,''),coalesce(c.city,g.city),true,NULL,c.id
     FROM archive_contacts c LEFT JOIN users g ON g.desk_contact_id=c.id AND g.desk_guest WHERE ${contactOK}
   )
-  SELECT b.subject,b.name,b.phone,b.kennel,b.city,b.guest,b.stopped,b."teamOrder",b."firstOrder" FROM (
+  SELECT b.subject,b.name,b.phone,b.kennel,
+    CASE WHEN b.cid IS NULL OR NOT b."firstOrder" THEN b.city END AS city,
+    b.guest,b.stopped,b."teamOrder",b."firstOrder" FROM (
     SELECT b.*,l.result='stop' stopped,${isStaff(user)?'l.manager IS DISTINCT FROM $1::int':'false'} AS "teamOrder",
       ${first} AS "firstOrder",l.manager
     FROM buyers b LEFT JOIN latest l ON l.subject=b.subject
@@ -525,7 +536,7 @@ async function staffLock(db,req) {
 
 async function selectedBuyer(db,actor,b) {
   if (b.first_phone) {
-    check(isStaff(actor) && !b.repeat_id && typeof b.subject==='string' && /^u[1-9]\d{0,9}$/.test(b.subject),'Выберите покупателя заново',409);
+    check(isStaff(actor) && !b.repeat_id && typeof b.subject==='string' && /^[uc][1-9]\d{0,9}$/.test(b.subject),'Выберите покупателя заново',409);
     // При оформлении повторяем проверку под блокировкой назначения.
     const [buyer]=await clients(db,actor,'',b.subject,true);
     check(buyer?.firstOrder && buyer.phone===b.first_phone,
@@ -581,7 +592,8 @@ async function resolveBuyer(db,actor,b,normPhone,managerId) {
   const contact=await selectedBuyer(db,actor,b);
   const assign=(subject,note)=>db.query(`INSERT INTO analytics_actions(subject,manager,result,note,actor,owner_change)
     VALUES($1,$2,'owner',$3,$4,true)`,[subject,managerId,note,actor.id]);
-  if (b.first_phone) await assign(b.subject,'Назначен при оформлении первого заказа');
+  if (b.first_phone) await assign(b.subject,b.subject.startsWith('c')
+    ? 'Назначен при оформлении заказа по архивной карточке' : 'Назначен при оформлении первого заказа');
   if (contact?.subject.startsWith('u')) return {...contact,id:+contact.subject.slice(1),
     name:contact.name?.trim() || text(b.name,120)};
   const fresh = !contact;

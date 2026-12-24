@@ -57,9 +57,7 @@
   document.querySelectorAll('.ds-col form').forEach(form => form.addEventListener('submit', event => {
     if (event.defaultPrevented) return;
     if (busy) return event.preventDefault();
-    if (form.matches('.ds-cancel form,.ds-progress') &&
-        (form.matches('.ds-cancel form') || event.submitter?.value === form.elements.from.value)
-        && !form.elements.note.value.trim()) {
+    if (form.matches('.ds-cancel form') && !form.elements.note.value.trim()) {
       event.preventDefault();
       const note = form.elements.note;
       note.closest('details').open = true;
@@ -229,7 +227,7 @@
     function update(items) {
       const byId = new Map(items.map(item => [String(item.id), item]));
       // Перечитываем также фильтры, состав, историю и доступные действия.
-      // При вводе заметки или поискового запроса оставляем текст на экране.
+      // При заполнении формы или поиске оставляем текст на экране.
       const changed = label => {
         const order=byId.get(label.dataset.editor);
         return order?.order_status && (order.order_status!==label.dataset.orderStatus ||

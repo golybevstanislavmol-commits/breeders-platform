@@ -36,6 +36,8 @@ test('Рабочее место менеджера на изолированно
   async function tokenOf(request, root) {
     const page = await request(root + '/new');
     assert.equal(page.status, 200);
+    assert.doesNotMatch(page.text,/Остатки справочные|df-points-earn/);
+    assert.match(page.text,/id="df-points-input"/);
     return page.text.match(/(?:name="token"\s+value|data-token)="([^"]+)"/)[1];
   }
   const user = (phone, name, role = 'breeder') => one(
@@ -462,7 +464,9 @@ test('Рабочее место менеджера на изолированно
     assert.doesNotMatch(stockInfo,/#ds-stock/);
     const goods = stockInfo.split('id="ds-goods"')[1].split('id="ds-history"')[0];
     for (const city of ['Москва','Краснодар','Санкт-Петербург']) assert.ok(goods.includes(city+' <b>0 шт.</b>'));
-    assert.match(stockInfo,/Остатки справочные/);
+    assert.doesNotMatch(stockInfo,/Остатки справочные|Внутренняя заметка|Сохранить заметку/);
+    assert.match(stockInfo,/Подтвердить заказ/);
+    assert.match(stockInfo,/Причина отмены/);
     assert.equal((await update('new', 'confirmed')).status, 303);
     await db.query("INSERT INTO ut_orders(order_id,state,job) VALUES ($1,'working','{}')", [id]);
     denied(await update('confirmed', 'shipped'));
@@ -713,6 +717,10 @@ test('Рабочее место менеджера на изолированно
     assert.equal(events.length,1);
     assert.equal(events[0].actor,first.id);
     assert.deepEqual(events[0].changes,[{label:'Списано баллов',from:'0',to:'512'}]);
+    const repeatForm=await a(desk+'/new?repeat='+o.id+'&subject='+key);
+    assert.equal(repeatForm.status,200);
+    assert.doesNotMatch(repeatForm.text,/Остатки справочные|df-points-earn/);
+    assert.match(repeatForm.text,/id="df-points-used"/);
     const copy=await created(await send({repeat_id:String(o.id)}));
     assert.equal(copy.points_used,0);
     assert.deepEqual(await debits(copy.id),[]);

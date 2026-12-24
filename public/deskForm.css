@@ -234,8 +234,7 @@ html:has(#df-picker[open],#df-filters[open],#df-lots[open]) { overflow:hidden }
 #df-points .df-row input { min-width:0; flex:1 1 90px }
 #df-points .df-link { justify-self:start; padding-inline:12px; max-width:100%; min-height:44px; font-size:13px }
 #df-points-input[aria-invalid=true] { border-color:#ab441c; background:#fff7f3 }
-#df-points-used,.df #df-points-earn { color:#11684c; font-weight:650 }
-#df-points-earn { margin-top:8px }
+#df-points-used { color:#11684c; font-weight:650 }
 .df-total { position:sticky; top:86px }
 #df-buyer { color:var(--muted); font-weight:600 }
 .df-total .df-row { margin-top:8px; font-variant-numeric:tabular-nums }

@@ -77,8 +77,7 @@ test('Очередь и карточка используют этап скла�
       assert.doesNotMatch(html,/Проверить состав|Отметить отгрузку|Подтвердить заказ|Изменить заказ|Отменить заказ/);
     }
     const page=card(o);
-    assert.match(page,/name="from" value="new"/);
-    assert.ok(page.includes('name="stage" value="'+stage+'"'));
+    assert.doesNotMatch(page,/class="ds-progress"|Внутренняя заметка/);
     assert.match(page,/class="ds-delivery-stage">Запланирована/);
     assert.match(page,/Оплата не проверена/);
     assert.doesNotMatch(page,/value="delivered"|value="delivery_courier"|value="delivery_failed"/);
@@ -91,7 +90,8 @@ test('При передаче курьеру, неясном этапе или �
   const o={...sample,warehouse_status:'shipped',delivery_status:'courier',
     remote_shipment:{stage:'shipped',orders:[{posted:true,number:'УТ-77',status:'Отгружен'}]}};
   assert.match(card(o),/class="ds-delivery-stage">Передан курьеру/);
-  assert.match(card(o),/name="delivery_stage" value="courier"/);
+  assert.match(card(o),/data-delivery-status="courier"/);
+  assert.doesNotMatch(card(o),/class="ds-progress"|Внутренняя заметка/);
   assert.doesNotMatch(card(o),/value="delivery_failed"/);
   assert.doesNotMatch(list(o,true),/Ордер · Отгружен/);
   assert.doesNotMatch(card({...o,readOnly:true}),/value="delivery_failed"/);

@@ -139,7 +139,9 @@ test('Рабочие заказы Сбера, запрет выдачи, ран�
     assert.doesNotMatch(page,/Создать ссылку Сбера|value="create"/);
     assert.match(page,/Ссылку покупателю отправляет менеджер вручную/);
     assert.equal(paymentPanel({...o,payment_check:{state:'paid'}},path,'token'),'');
-    const token=page.match(/(?:name="token"\s+value|data-token)="([^"]+)"/)[1];
+    // У карточки без доступных действий нет формы. Берём токен из той же сессии менеджера.
+    const form=await (await fetch(base+'/manager/orders/new',{headers})).text();
+    const token=form.match(/(?:name="token"\s+value|data-token)="([^"]+)"/)[1];
     const body=new URLSearchParams({...req(o,'create').body,token});
     assert.equal((await fetch(base+path+'/payment',{method:'POST',headers,body,redirect:'manual'})).status,303);
     assert.match(await card(),/Новые ссылки на оплату через Сбер больше не выдаются/);

@@ -22,7 +22,7 @@ function contacts() {
     u.name,u.kennel,u.city
   FROM users u WHERE NOT u.is_admin AND u.role='breeder' AND u.desk_contact_id IS NULL
   UNION ALL
-  SELECT 'c'||c.id,c.phone,coalesce(nullif(trim(c.display_name),''),trim(g.name),''),coalesce(nullif(trim(c.kennel),''),g.kennel,''),g.city
+  SELECT 'c'||c.id,c.phone,coalesce(nullif(trim(c.display_name),''),trim(g.name),''),coalesce(nullif(trim(c.kennel),''),g.kennel,''),coalesce(c.city,g.city)
   FROM archive_contacts c LEFT JOIN users g ON g.desk_contact_id=c.id AND g.desk_guest
   WHERE c.disposition='customer' OR (c.disposition='pending' AND NOT c.suspect)
 ), assigned AS (
@@ -191,7 +191,7 @@ function contactControls(a,{lead,staff,assign},csrf) {
       <button class="ds-btn">${a.manager?'Передать клиента':'Назначить'}</button>
     </form>
   </details>`;
-  if (a.result==='stop') return html`<div class="ds-tip ds-warn">Не связываться</div>${owner}`;
+  if (a.result==='stop') return owner;
   if (!a.manager) return owner;
   return html`${owner}
   <details class="mc-action"><summary>Записать результат разговора</summary>
@@ -262,7 +262,7 @@ function card(data,{orders,links,history,actions,stats,addresses},csrf) {
       <section class="ds-box">
         <div class="ds-pair mc-top">
           <div><h1>${name(a)}</h1><small>${[a.kennelNames?.join(' · ')||a.kennel,a.city].filter(Boolean).join(' · ')}</small>
-            ${a.result==='stop'?html`<span>${a.phone}</span>`:html`<a href="tel:${a.phone}">${a.phone}</a>`}</div>
+            ${a.result==='stop'?html`<span>${a.phone}</span><small class="ds-warn">Не связываться</small>`:html`<a href="tel:${a.phone}">${a.phone}</a>`}</div>
           <a class="ds-btn ds-soft" href="/manager/orders/new?subject=${a.subject}${data.teamOrder?'&team=1':''}">Оформить заказ</a>
         </div>
         <details class="mc-action"><summary>Изменить имя</summary>
@@ -271,6 +271,27 @@ function card(data,{orders,links,history,actions,stats,addresses},csrf) {
             <input type="hidden" name="version" value="${data.nameVersion}">
             <label>Имя клиента<input type="text" name="name" value="${a.name||''}" maxlength="100" required autocomplete="off"></label>
             <button type="submit" class="ds-btn">Сохранить имя</button>
+          </form>
+        </details>
+        <details class="mc-action"><summary>${!a.kennelNames?.length?'Добавить питомник':a.kennelNames.length===1?'Изменить питомник':'Изменить питомники'}</summary>
+          <form method="post" class="mc-kennels" action="${href(data,a.subject+'/kennels',history)}">
+            <input type="hidden" name="token" value="${csrf}">
+            <input type="hidden" name="version" value="${data.kennelVersion}">
+            <label>Название питомника<input type="text" name="kennel_names" value="${a.kennelNames?.join('; ')||''}" maxlength="150" required autocomplete="off" aria-describedby="mc-kennel-help"></label>
+            <small id="mc-kennel-help">Несколько названий разделяйте точкой с запятой. Всего до 150 символов.</small>
+            <button type="submit" class="ds-btn">Сохранить</button>
+          </form>
+        </details>
+        <details class="mc-action"><summary>Данные клиента</summary>
+          <form method="post" class="mc-profile" action="${href(data,a.subject+'/profile',history)}" autocomplete="off">
+            <input type="hidden" name="token" value="${csrf}">
+            <input type="hidden" name="version" value="${data.profileVersion}">
+            <label>Город<input type="text" name="city" value="${data.fields.city||''}" maxlength="100"></label>
+            <label>Адрес в профиле<textarea name="address" rows="2" maxlength="500" aria-describedby="mc-address-help">${data.fields.address||''}</textarea></label>
+            <small id="mc-address-help">Изменения не затронут адреса в оформленных заказах.</small>
+            <label>Породы<input type="text" name="breeds" value="${data.fields.breeds||''}" maxlength="200"></label>
+            <label>Электронная почта<input type="email" name="email" value="${data.fields.email||''}" maxlength="200"></label>
+            <button type="submit" class="ds-btn">Сохранить данные</button>
           </form>
         </details>
         ${a.result!=='stop'&&addressBook(addresses)}

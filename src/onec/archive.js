@@ -10,6 +10,11 @@ CREATE TABLE IF NOT EXISTS archive_contacts (
  display_name TEXT NOT NULL DEFAULT '', kennel TEXT NOT NULL DEFAULT '',
  revision INT NOT NULL DEFAULT 0, reviewed_by INTEGER, reviewed_at timestamptz
 );
+ALTER TABLE archive_contacts
+ ADD COLUMN IF NOT EXISTS city TEXT,
+ ADD COLUMN IF NOT EXISTS address TEXT,
+ ADD COLUMN IF NOT EXISTS breeds TEXT,
+ ADD COLUMN IF NOT EXISTS email TEXT;
 CREATE TABLE IF NOT EXISTS archive_groups (
  id SERIAL PRIMARY KEY, phones TEXT[] NOT NULL UNIQUE, roles JSONB NOT NULL DEFAULT '{}',
  revision INT NOT NULL DEFAULT 0, reviewed_by INTEGER, reviewed_at timestamptz

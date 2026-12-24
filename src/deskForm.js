@@ -379,14 +379,14 @@ function form({ base, token, key, cfg, client, managers, actorId, repeat = null,
   ${lotPicker()}
   ${edit && html`<script src="/deskDraft.js?v=7" defer></script>`}
   <script src="/deskAddress.js?v=3" defer></script>
-  <script src="/deskNotes.js?v=2" defer></script>
+  <script src="/deskNotes.js?v=3" defer></script>
   <script src="/deskPrice.js?v=1" defer></script>
   <script src="/deskFilters.js?v=2" defer></script>
   <script src="/deskLots.js?v=2" defer></script>
   ${!edit && html`<script src="/loyaltyPoints.js?v=1" defer></script>
     <script src="/deskRedemption.js?v=2" defer></script>
     <script src="/deskPoints.js?v=3" defer></script>`}
-  <script src="/deskForm.js?v=36" defer></script>`;
+  <script src="/deskForm.js?v=37" defer></script>`;
 }
 
 module.exports = { form, clientForForm };

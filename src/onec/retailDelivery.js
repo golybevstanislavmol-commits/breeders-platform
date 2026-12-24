@@ -5,7 +5,6 @@ const {guid}=require('./identity');
 const {normPhone}=require('../input');
 const {numbers}=require('./retail');
 const {PAYMENTS,onReceipt}=require('../paymentMethods');
-const {rub}=require('../html');
 const clean=s=>String(s||'').trim().toLowerCase().replace(/ё/g,'е').replace(/\s+/g,' ');
 const address=d=>d.addr?.city&&d.addr.street?
  require('../checkout').composeAddress({city:d.addr.city,street:d.addr.street,flat:d.addr.flat}):d.address;
@@ -19,11 +18,11 @@ async function references(db,d,warehouse){
  if(rows.length>100)return [];
  return rows.filter(r=>sameAddress(d,r.address)).map(r=>r.ref).slice(0,8);
 }
-async function resolve(db,d,m,query,writer,{createdBy,amount}){
+async function resolve(db,d,m,query,writer,{createdBy}){
  const pointsApi=require('./deliveryPoints');
  if(pointsApi.eligible(d,createdBy)){
   const {p,zone,store}=await pointsApi.resolve(db,d,m,address(d),query,writer,createdBy);
-  return deliveryFields(d,m,p,store,zone,amount);
+  return deliveryFields(d,m,p,store,zone);
  }
  const keys=await references(db,d,m.warehouse);
  if(!keys.length)return null;
@@ -42,13 +41,11 @@ async function resolve(db,d,m,query,writer,{createdBy,amount}){
  const p=points[0];
  if(points.length!==1||p.Ref_Key!==r.ТочкаДоставки_Key||p.НеИспользуется||p.Owner!==m.partner||p.Owner_Type!=='StandardODATA.Catalog_Партнеры'||
    !sameAddress(d,p.Адрес)||!p.АдресЗначение||!p.АдресЗначенияПолей||guid(p.ЗонаДоставки_Key)&&p.ЗонаДоставки_Key!==r.ЗонаДоставки_Key)return null;
- return deliveryFields(d,m,p,store,r.ЗонаДоставки_Key,amount);
+ return deliveryFields(d,m,p,store,r.ЗонаДоставки_Key);
 }
 // Формируем заново для каждого заказа, даже если точку уже использовали.
 // Контакты и подробности проезда остаются в документе, отдельно от справочника.
-function courierInfo(d,amount){
- // Для оплаты по ссылке документ создаётся раньше платежа. Сумма заказа
- // не означает, что её нужно повторно получить у двери.
+function courierInfo(d){
  const collect=onReceipt(d.payment)&&!d.payment_review;
  const day=require('../checkout').deliveryDay(d).replace(/^[^,]+(?=,)/,wd=>wd.toUpperCase());
  return [
@@ -56,16 +53,15 @@ function courierInfo(d,amount){
   'Когда: '+[day,d.slot].filter(Boolean).join(', '),
   [d.name,d.phone].filter(Boolean).join(', '),
   'Оплата: '+PAYMENTS[d.payment][0],
-  (collect?'К получению: ':'Сумма заказа: ')+rub(amount),
   !collect && 'Перед выдачей проверьте оплату у менеджера. Деньги при доставке не принимайте.',
   d.addr_note && 'Для курьера: '+d.addr_note
  ].filter(Boolean).join('\n');
 }
-function deliveryFields(d,m,p,store,zone,amount){
+function deliveryFields(d,m,p,store,zone){
  return {СпособДоставки:'ДоКлиента',ТребуетсяДоставка:true,СпособДоставки25:'НашимиСилами',СпособУказанияДоставки:'НаВесьДокумент',
   ВидПланированияДоставки:'ТекущимДокументом',ТочкаДоставки_Key:p.Ref_Key,ЗонаДоставки_Key:zone,
   АдресДоставки:p.Адрес,АдресДоставкиЗначение:p.АдресЗначение,АдресДоставкиЗначенияПолей:p.АдресЗначенияПолей,
-  ДополнительнаяИнформацияПоДоставке:courierInfo(d,amount),
+  ДополнительнаяИнформацияПоДоставке:courierInfo(d),
   СкладыСведенияДоставки:[{LineNumber:1,Склад_Key:m.warehouse,ТочкаСклада_Key:store.ТочкаСклада_Key,ЗонаСклада_Key:store.ЗонаСклада_Key}]};
 }
 module.exports={references,resolve};

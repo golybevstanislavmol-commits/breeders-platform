@@ -135,6 +135,82 @@ test('Автоматическое получение заказов из 1С ч
   await imported();
   assert.deepEqual(await history(),events);
  });
+ for(const marked of [true,false])await t.test('Изменение состава из УТ · '+(marked?'отмена строки':'удаление строки')+' и добавление товара',async sub=>{
+  const {o,x,job,io,bill,minute,run,poll,state,history}=await setup(sub,{error:true,payment:'qr'});
+  const extra=await one(`INSERT INTO products(brand,name,sku,price,stock,onec_ref,onec_pack,onec_units)
+   VALUES('Марка','Пробник',$1,244,30,$2,$3,1) RETURNING *`,['A'+o.id,id(),id()]);
+  const removed={...job.doc.Товары[0],Отменено:true,ВариантОбеспечения:'КОбеспечению'};
+  const added={...x.Товары[0],Номенклатура_Key:extra.onec_ref,Упаковка_Key:extra.onec_pack,
+   LineNumber:marked?2:1,КлючСвязи:'2',ИдентификаторСтроки:id(),Серия_Key:id(),СтатусУказанияСерий:14};
+  x.Товары=marked?[removed,added]:[added];
+  x.ДополнительнаяИнформацияПоДоставке='К получению: 122 ₽';
+  bill.Ref_Key=id();
+  bill.Number='NEW-'+o.id;
+  // В заменённом счёте дата платежа может отличаться от даты отгрузки.
+  bill.ЭтапыГрафикаОплаты=[{...x.ЭтапыГрафикаОплаты[0],ДатаПлатежа:'2030-01-14T00:00:00'}];
+  io.invoice.byId=async key=>{assert.equal(key,job.invoice.ref);return {Ref_Key:key,DeletionMark:true}};
+  let need=1;
+  io.stock=async doc=>doc.Товары.map(t=>t.Номенклатура_Key===p.onec_ref?
+   {shipping:0,paperwork:0,reserved:0,need,picking:false,free:0}:
+   {shipping:2,paperwork:2,reserved:0,need:0,picking:false,free:10,seriesMatch:true});
+  // УТ ещё не сняла потребность. Снимок нельзя принять, о сбое ордеров не сообщаем.
+  await minute();
+  await run();
+  const failed=await state();
+  assert.equal(failed.state,'error');
+  assert.equal(failed.job.warehouse,'clear');
+  assert.equal(failed.job.version,job.version);
+  assert.deepEqual(failed.items,o.items);
+  need=0;
+  await db.query("UPDATE ut_orders SET updated_at=now()-interval '6 minutes' WHERE order_id=$1",[o.id]);
+  await minute();
+  await run();
+  const saved=await state();
+  assert.equal(saved.state,'synced',saved.error);
+  assert.equal(saved.job.invoice.number,bill.Number);
+  assert.deepEqual(saved.items.map(i=>[i.sku,i.qty]),[[extra.sku,2]]);
+  assert.equal(saved.total,488);
+  assert.deepEqual(saved.job.names,marked?[null,saved.items[0].name]:[saved.items[0].name]);
+  assert.deepEqual(saved.job.pendingSupply,[]);
+  assert.deepEqual(saved.job.shipment.warning,{order:488,invoice:488,collect:122,kind:'mismatch'});
+  const queue=require('../src/onec/queue');
+  await assert.rejects(queue.cancel(db,saved,actor),/приостановлены/);
+  await assert.rejects(queue.deskRevision(db,{...saved,remote_ref:job.ref,remote_version:x.DataVersion},actor,{}),/приостановлены/);
+  const events=await history();
+  assert.deepEqual(events.filter(e=>e.source==='onec'&&!e.actor).flatMap(e=>e.changes||[]).map(c=>c.item).filter(Boolean),
+   [{sku:p.sku,fromQty:1,toQty:0},{sku:extra.sku,fromQty:0,toQty:2}]);
+  await poll();
+  assert.deepEqual(await history(),events);
+  assert.equal((await state()).state,'synced');
+  assert.equal((await state()).edit_revision,saved.edit_revision);
+  x.ДополнительнаяИнформацияПоДоставке='Оплата: QR при получении';
+  x.DataVersion='v3';
+  bill.ЭтапыГрафикаОплаты=x.ЭтапыГрафикаОплаты;
+  bill.DataVersion='i3';
+  await poll();
+  assert.equal((await state()).job.shipment.warning,null);
+  assert.equal((await state()).edit_revision,saved.edit_revision);
+ });
+ await t.test('Состав принимается при отставании суммы корректного счёта до сборки, запись заблокирована до сверки',async sub=>{
+  const {job,bill,x,state,poll,history}=await setup(sub);
+  bill.СуммаДокумента=job.doc.СуммаДокумента;
+  bill.ЭтапыГрафикаОплаты=job.doc.ЭтапыГрафикаОплаты;
+  await poll();
+  const saved=await state();
+  assert.equal(saved.state,'synced',saved.error);
+  assert.equal(saved.total,488);
+  assert.equal(saved.job.shipment.warning.invoice,122);
+  const events=await history();
+  await poll();
+  assert.equal((await state()).state,'synced');
+  assert.deepEqual(await history(),events);
+  bill.СуммаДокумента=488;
+  bill.ЭтапыГрафикаОплаты=x.ЭтапыГрафикаОплаты;
+  bill.DataVersion='i3';
+  await poll();
+  assert.equal((await state()).job.shipment.warning,null);
+  assert.equal((await state()).edit_revision,saved.edit_revision);
+ });
  await t.test('Новый менеджер по GUID меняется в заказе и истории, автор остаётся прежним',async sub=>{
   const {x,bill,minute,run,imported,state,history}=await setup(sub);
   const next=id();

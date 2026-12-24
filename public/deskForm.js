@@ -1022,8 +1022,7 @@
     const person = edit || field('subject').value === 'new';
     notes?.update({pickup,keep,dynamic,points,address:addressFields?.read(),
       name:person ? field('name')?.value.trim() : field('buyer_name')?.value.trim() || selectedName,
-      phone:person ? field('phone')?.value.trim() : selectedPhone,
-      amount:empty || blocked || pointsConflict || (routed && !calc?.ready) ? null : amount});
+      phone:person ? field('phone')?.value.trim() : selectedPhone});
     lock?.changed();
     el('buyer').textContent = field('subject').value === 'new' ? field('name').value || 'Новый клиент'
       : (edit ? field('name') : field('buyer_name'))?.value || el('selected').querySelector('b')?.textContent || 'Покупатель не выбран';

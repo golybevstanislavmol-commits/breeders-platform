@@ -138,7 +138,7 @@ async function draft(db,id,m,env=process.env,query=read,revision=null,resolveCli
    'Изменены данные или номер заказа в 1С');
   check(Object.hasOwn(PAYMENTS,s.d.payment),'Проверьте способ оплаты заказа с доставкой');
   delivery=await require('./retailDelivery').resolve(db,s.d,m,query,worker&&pointWriter(worker.job,worker.io),
-   {createdBy:s.o.created_by,amount:s.fields.СуммаДокумента});
+   {createdBy:s.o.created_by});
   check(delivery,'Проверьте точку, зону и склад доставки в 1С');
  }
  const comment=retail?[require('../checkout').detailsText(s.o,{forOnec:true}),
@@ -211,8 +211,8 @@ async function exchange(job,save,io=api,onPoll,readOrder){
    const prior=job.prior,totals=prior?supply.totals(prior):[];
    const own=new Map(prior?.Товары.map((t,i)=>[stockKey(t),totals[i]])||[]);
    const editingOwn=action==='edit'&&key&&key===job.ref&&prior?.Склад_Key===doc.Склад_Key&&
-    prior.Товары.every(t=>!t.Отменено&&t.Склад_Key===doc.Склад_Key&&
-     ['СоСклада','Отгрузить','КОбеспечению'].includes(t.ВариантОбеспечения));
+    prior.Товары.every(t=>t.Склад_Key===doc.Склад_Key&&
+     (t.Отменено===true||['СоСклада','Отгрузить','КОбеспечению'].includes(t.ВариантОбеспечения)));
    check(balances.every((b,i)=>{
     const before=own.get(stockKey(doc.Товары[i]));
     return b.shipping===(before?.shipping||0)&&b.paperwork===b.shipping&&b.picking===false&&
@@ -228,7 +228,7 @@ async function exchange(job,save,io=api,onPoll,readOrder){
    const totals=supply.totals(doc);
    check(balances.every((b,i)=>dispatch?supply.capacity(b,dispatch)>=(totals[i].shipping||0):b.free+b.reserved>=totals[i].reserved),'Недостаточно свободного товара для резерва');
   }
-  if(withSeries&&(choices||doc.Товары.some(t=>t.ВариантОбеспечения==='Отгрузить'))){
+  if(withSeries&&(choices||doc.Товары.some(t=>!t.Отменено&&t.ВариантОбеспечения==='Отгрузить'))){
    check(job.seriesStatus===14,'Проверьте настройку статуса серий в 1С.');
    let inventory;
    try{inventory=await require('./seriesStock').inventory(doc,key,check,io.read)}
@@ -292,7 +292,7 @@ async function exchange(job,save,io=api,onPoll,readOrder){
  checkDetails(x);
  const modes=(y,d)=>!retail||action==='poll'||y.Товары.every((t,i)=>t.ВариантОбеспечения===d.Товары[i].ВариантОбеспечения);
  if(action==='create')check(same(x,doc)&&modes(x,doc),'Номер занят или состав созданного документа отличается');
- // При правке количества в шаблонном тексте меняется сумма для курьера.
+ // При правке количества сохраняем ручную инструкцию для курьера.
  // Остальные поля шапки меняются только при правке данных заказа.
  const editing=action==='edit'&&job.revision;
  const editFields=editing?.details?header:editing&&retail&&doc.ТребуетсяДоставка?[deliveryInfo]:[];
@@ -376,7 +376,18 @@ async function exchange(job,save,io=api,onPoll,readOrder){
  let bill=job.invoice;
  if(dispatch){
   if(action==='poll'){
-   if(!closed&&warehouseState==='clear')await verifyInvoice();
+   if(!closed&&warehouseState==='clear'){
+    const warning=job.shipment?.warning;
+    if(job.received&&warning?.kind==='mismatch'){
+     // Проводки заказа и счёта могут обновиться в разное время. При
+     // чтении сверяем неизменность единственного действующего счёта,
+     // перед записью по-прежнему требуем точного совпадения сумм.
+     invoice.amounts(x,check);
+     const checked=await require('./shipmentBill').readBill(x,io.invoice);
+     check(require('node:util').isDeepStrictEqual(checked,{invoice:bill,warning}),
+      'Во время сверки изменился счёт 1С.');
+    }else await verifyInvoice();
+   }
    if(closed)check(bill?.annulled,'Проверьте счёт по закрытому в 1С заказу');
   }else{
    // Сбой работы со счётом не должен повторно проводить уже проверенный заказ.

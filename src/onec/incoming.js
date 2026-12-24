@@ -83,7 +83,7 @@ async function prepare(o,j,x,io=inspection,review){
  if(locked){
   check(isDeepStrictEqual(await readBill(x,io.invoice),{invoice:bill,warning:reviewed.shipment.warning}),
    'Во время сверки изменился счёт 1С.');
- }else check(result.balances.every((b,i)=>!guid(doc.Товары[i].Серия_Key)||b.seriesMatch===true),different);
+ }else check(result.balances.every((b,i)=>doc.Товары[i].Отменено||!guid(doc.Товары[i].Серия_Key)||b.seriesMatch===true),different);
  const keys=new Set(doc.Товары.map(stockKey));
  const removed=prior.Товары.filter(t=>!keys.has(stockKey(t)));
  if(!locked&&removed.length){

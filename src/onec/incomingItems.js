@@ -51,11 +51,14 @@ async function incomingItems(db,o,x,env=process.env){
  const ids=new Set(),groups=new Map();
  for(const t of x.Товары){
   const id=ref(t?.ИдентификаторСтроки);
-  check(id&&!ids.has(id)&&t.Отменено===false&&ref(t.Склад_Key)===ref(x.Склад_Key)&&
+  check(id&&!ids.has(id)&&typeof t.Отменено==='boolean'&&ref(t.Склад_Key)===ref(x.Склад_Key)&&
    guid(t.Номенклатура_Key)&&guid(t.Упаковка_Key)&&variant(t.Характеристика_Key)&&
    Number.isSafeInteger(t.КоличествоУпаковок)&&t.КоличествоУпаковок>0&&
    Number.isSafeInteger(t.Количество)&&t.Количество>0,invalid);
   ids.add(id);
+  // В УТ удаление часто оставляет исходную строку с ценой и количеством.
+  // Она нужна для сверки движений, но не участвует в продаже и расчёте НДС.
+  if(t.Отменено)continue;
   const lot=variant(t.Серия_Key);
   check(['Отгрузить','КОбеспечению','СоСклада'].includes(t.ВариантОбеспечения)&&lot&&
    (lot===zero?!t.СтатусУказанияСерий:t.ВариантОбеспечения==='Отгрузить'&&t.СтатусУказанияСерий===14),
@@ -73,8 +76,8 @@ async function incomingItems(db,o,x,env=process.env){
   g.rows.push(t);
   groups.set(key,g);
  }
- check(groups.size<=100,invalid);
- const refs=[...new Set(x.Товары.map(t=>ref(t.Номенклатура_Key)))];
+ check(groups.size>0&&groups.size<=100,invalid);
+ const refs=[...new Set(x.Товары.filter(t=>!t.Отменено).map(t=>ref(t.Номенклатура_Key)))];
  const {rows}=await db.query(`SELECT id,brand,name,pack,sku,price,onec_ref,onec_pack,onec_variant,onec_units,onec_issue
   FROM products WHERE onec_ref=ANY($1::uuid[]) ORDER BY id FOR SHARE`,[refs]);
  for(const p of rows){
@@ -101,7 +104,7 @@ async function incomingItems(db,o,x,env=process.env){
  }
  const total=totalFor(items);
  check(total===x.СуммаДокумента,'Итог заказа 1С отличается от суммы товаров.');
- return {items,total,names:x.Товары.map(t=>groups.get(lineKey(t)).name)};
+ return {items,total,names:x.Товары.map(t=>t.Отменено?null:groups.get(lineKey(t)).name)};
 }
 
 module.exports={incomingItems};

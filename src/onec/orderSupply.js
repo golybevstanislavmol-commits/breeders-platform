@@ -10,6 +10,9 @@ function totals(doc){
  for(const t of doc.Товары){
   const key=stockKey(t);
   if(!groups.has(key))groups.set(key,{reserved:0,need:0});
+  // Оставляем ключ даже при полной отмене позиции. По нему надо убедиться,
+  // что резерв, отгрузка и потребность действительно сняты.
+  if(t.Отменено)continue;
   const group=groups.get(key);
   if(t.ВариантОбеспечения===ship)group.shipping=(group.shipping||0)+t.Количество;
   else group[t.ВариантОбеспечения===demand?'need':'reserved']+=t.Количество;
@@ -35,9 +38,10 @@ function allocate(doc,balances,prior,names,check,dispatch=false,choices=null){
  const pools=new Map(),before=new Map(),rows=[];
  let maxKey=0;
  for(const t of prior?.Товары||[]){
+  maxKey=Math.max(maxKey,Number(t.КлючСвязи));
+  if(t.Отменено)continue;
   if(t.ВариантОбеспечения===available||dispatch&&t.ВариантОбеспечения===warehouse)
    before.set(lineKey(t),(before.get(lineKey(t))||0)+t.Количество);
-  maxKey=Math.max(maxKey,Number(t.КлючСвязи));
  }
  for(const [i,t] of doc.Товары.entries()){
   const b=balances[i],key=stockKey(t),units=t.Количество/t.КоличествоУпаковок;
@@ -84,10 +88,17 @@ function allocate(doc,balances,prior,names,check,dispatch=false,choices=null){
    'Не удалось разделить строку по наличию. Проверьте цену и НДС.');
   const make=(packs,cents,nds,mode)=>({...t,КоличествоУпаковок:packs,Количество:packs*units,
    Сумма:cents/100,СуммаСНДС:cents/100,СуммаНДС:nds/100,ВариантОбеспечения:mode});
-  const old=prior?.Товары.find(v=>lineKey(v)===lineKey(t)&&v.ВариантОбеспечения===demand&&v.ИдентификаторСтроки!==t.ИдентификаторСтроки);
+  const old=prior?.Товары.find(v=>!v.Отменено&&lineKey(v)===lineKey(t)&&v.ВариантОбеспечения===demand&&v.ИдентификаторСтроки!==t.ИдентификаторСтроки);
   lines.push(make(qty,part,tax,available),{...make(rest,gross-part,vat-tax,demand),
    КлючСвязи:old?.КлючСвязи||String(++maxKey),ИдентификаторСтроки:old?.ИдентификаторСтроки||randomUUID()});
   labels.push(name,name);
+ }
+ // PATCH передаёт табличную часть целиком. Сохраняем отменённые в УТ
+ // строки и их идентификаторы отдельно от нового распределения.
+ for(const [i,t] of (prior?.Товары||[]).entries()){
+  if(!t.Отменено)continue;
+  lines.splice(i,0,t);
+  labels.splice(i,0,null);
  }
  return {doc:{...doc,Товары:lines.map((t,i)=>({...t,LineNumber:i+1}))},names:labels};
 }
@@ -96,10 +107,10 @@ function summary(doc,balances,names){
  const seen=new Set(),result=[];
  for(const [i,t] of doc.Товары.entries()){
   const b=balances[i],key=stockKey(t);
-  if(!b||seen.has(key))continue;
+  if(t.Отменено||!b||seen.has(key))continue;
   seen.add(key);
   const labels=new Set();
-  for(const [n,line] of doc.Товары.entries())if(stockKey(line)===key)labels.add(names?.[n]);
+  for(const [n,line] of doc.Товары.entries())if(!line.Отменено&&stockKey(line)===key)labels.add(names?.[n]);
   result.push({...b,name:[...labels].filter(Boolean).join(' / ')||names?.[i]||'Строка '+(i+1)});
  }
  return result;

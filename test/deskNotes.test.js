@@ -16,10 +16,11 @@ test('Готовые комментарии повторяют формат УТ
     delivery:data, date:data.date, slot:data.slot, payment:'qr'};
   assert.equal(print(order),detailsText({details},{forOnec:true})+'\nСписано баллов: 50\nЗаказ сайта № {номер}');
   assert.equal(print(delivery),['Курьером · '+address, 'Когда: ЧТ, 24 дек, 10–12', 'Получатель, +79000000012',
-    'Оплата: QR при получении','К получению: 1'+'\u00a0'+'000,5 ₽'].join('\n'));
+    'Оплата: QR при получении'].join('\n'));
   const online = print(templates({...data, onReceipt:false, payment:PAYMENTS.online[0]}).delivery);
-  assert.match(online,/Сумма заказа: .*000,5 ₽\nПеред выдачей проверьте оплату/);
-  assert.doesNotMatch(online,/К получению/);
+  assert.match(online,/Оплата: Онлайн по ссылке\nПеред выдачей проверьте оплату/);
+  assert.doesNotMatch(online,/К получению|Сумма заказа|₽/);
+  assert.match(print(templates({...data,review:true}).delivery),/Деньги при доставке не принимайте/);
 });
 
 test('Исправленные строки, удаления, пустые поля и отдельные инструкции сохраняются при пересчёте', () => {
@@ -28,13 +29,21 @@ test('Исправленные строки, удаления, пустые по
   const manual = new Set();
   const custom = print(a.delivery).replace(a.delivery.recipient,'Встречает Иван').replace(a.delivery.place+'\n','')+'\nПозвонить заранее';
   const moved = merge(a.delivery,b.delivery,custom,manual);
-  assert.equal(moved,'Когда: ПТ, 25 дек, 10–12\nВстречает Иван\nОплата: QR при получении\nК получению: 705 ₽\nПозвонить заранее');
+  assert.equal(moved,'Когда: ПТ, 25 дек, 10–12\nВстречает Иван\nОплата: QR при получении\nПозвонить заранее');
   assert.equal(merge(b.delivery,a.delivery,moved,manual),custom);
   assert.equal(merge(a.order,b.order,'',new Set()),'');
   assert.equal(merge(a.delivery,b.delivery,'Свой текст',new Set()),'Свой текст');
 });
 
-test('Строки о доставке и суммах появляются по мере ввода, удалённая дата и номер не возвращаются', () => {
+test('Пересчёт заказа не добавляет сумму и не заменяет текст менеджера в инструкции курьеру', () => {
+  const before = templates(data).delivery;
+  const after = templates({...data,amount:500,points:100}).delivery;
+  assert.deepEqual(before,after);
+  const manual = print(before)+'\nК получению: 100 ₽';
+  assert.equal(merge(before,after,manual,new Set()),manual);
+});
+
+test('Строки о доставке и баллах появляются по мере ввода, удалённая дата и номер не возвращаются', () => {
   const start = templates({...data, date:'', route:'', street:'', city:'', points:0}).order;
   const courier = templates(data).order;
   const pickup = templates({...data,pickup:true,place:'Склад',hours:'9–19'}).order;

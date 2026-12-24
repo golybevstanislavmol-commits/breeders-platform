@@ -353,6 +353,30 @@ function lockPanel(base,o,token,data,row) {
   </div>`;
 }
 
+// Подтверждение правки сотрудника тоже приходит с source='onec', но
+// инициатор у него есть. Пометку ставим только на входящие изменения.
+function incomingItemLabel(event,change) {
+  if (event.source!=='onec' || event.actor || !change.item || change.personal) return '';
+  const {fromQty,toQty}=change.item;
+  return !fromQty?'Добавлено в 1С':!toQty?'Удалено в 1С':'Количество изменено в 1С';
+}
+
+function itemNotice(events) {
+  // История идёт от новых событий к старым. Смена статуса или счёта
+  // не должна скрывать последнее изменение состава.
+  const event=events.find(e=>e.changes?.some(c=>c.item));
+  const rows=event?.changes.filter(c=>incomingItemLabel(event,c));
+  if (!rows?.length) return '';
+  return html`<div class="ds-tip" role="note">
+    ${rows.slice(0,3).map(c=>{
+      const {sku,fromQty,toQty}=c.item;
+      const count=fromQty&&toQty?fromQty+' → '+toQty:fromQty||toQty;
+      return html`<div><b>${incomingItemLabel(event,c)}</b> · ${sku?'арт. '+sku:c.label} · ${count} шт.</div>`;
+    })}
+    <small>${stamp(event.created)} МСК${rows.length>3?' · Ещё '+(rows.length-3)+' в истории':''}</small>
+  </div>`;
+}
+
 function historyEvent(e,stopped,admin) {
   if (!admin && e.source==='onec' && !e.actor) {
     const changes=e.changes?.filter(c=>c.label!=='Сверка сумм');
@@ -374,8 +398,8 @@ function historyEvent(e,stopped,admin) {
 function eventChanges(event,stopped) {
   const rows=event.changes?.filter(c=>!c.personal || !stopped);
   if (!rows?.length) return '';
-  return html`<details class="ds-changes"><summary>Что изменилось · ${rows.length}</summary>
-    ${rows.map(c=>html`<div><b>${c.label}</b>
+  return html`<details class="ds-changes" ${rows.some(c=>incomingItemLabel(event,c)) && 'open'}><summary>Что изменилось · ${rows.length}</summary>
+    ${rows.map(c=>html`<div><b>${[incomingItemLabel(event,c),c.label].filter(Boolean).join(' · ')}</b>
       <span><small>Было</small>${c.from||'—'}</span>
       <span><small>Стало</small>${c.to||'—'}</span></div>`)}
   </details>`;
@@ -437,6 +461,7 @@ function detail(base,o,events,token,assign,snapshot,runs,data,row) {
         </div>
         ${orderNumber(o)}
         <small>${channel(o)} · ${stamp(o.created_at)} МСК${admin?' · '+owner(o):''}</small>
+        ${itemNotice(events)}
         ${admin && amountWarning(o,true)}
         ${shipment(o,true)}
         ${readOnly ? html`<small>Только просмотр · ${owner(o)}</small>` : lockPanel(base,o,token,data,row)}

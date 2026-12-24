@@ -3,6 +3,7 @@ const { totalFor } = require('./money');
 const utOrders = require('./onec/exchangeAdmin');
 const { Stop } = require('./onec/exchange');
 const warehouse = require('./onec/warehouse');
+const {writeBlock} = require('./onec/shipmentBill');
 const {orderStatus} = require('./orderStatus');
 
 // Одни и те же переходы для списка администратора и рабочего места.
@@ -21,6 +22,7 @@ function editBlock(o) {
   if (o.delivery_status==='courier') return 'Заказ передан курьеру. Уточните статус доставки перед изменением.';
   if (o.warehouse_status) return warehouse.reason('locked');
   if (o.exchange && ['new','confirmed'].includes(o.status) && warehouse.reason(o.warehouse_state)) return warehouse.reason(o.warehouse_state);
+  if (o.exchange && writeBlock(o.remote_shipment)) return writeBlock(o.remote_shipment);
   if (o.cancel_request_id) return 'Изменения доступны после решения администратора по запросу на отмену.';
   if (!['new','confirmed'].includes(o.status)) return 'Изменить заказ можно до отгрузки или отмены.';
   if (o.exchange) {
@@ -44,7 +46,8 @@ function nextStatuses(order) {
   if (order.remote_shipment?.uncertain || (order.warehouse_status &&
       (!order.exchange || order.remote_shipment?.stage!==order.warehouse_status))) return [];
   const next = (transitions[orderStatus(order)] || []).filter(s=>s!=='shipped'||!order.dispatch);
-  return order.exchange && order.warehouse_state!=='clear' ? next.filter(s=>s!=='cancelled') : next;
+  return order.exchange && (order.warehouse_state!=='clear' || writeBlock(order.remote_shipment))
+    ? next.filter(s=>s!=='cancelled') : next;
 }
 
 // Вызывается внутри транзакции после SELECT заказа FOR UPDATE.

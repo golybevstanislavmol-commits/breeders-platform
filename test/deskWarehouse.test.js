@@ -57,7 +57,7 @@ test('Проверка расходного ордера отдельно от �
     posted:true,remote:'КОбеспечению',map:{retail:true},lineStatuses:{byLine:{}}};
   await db.query("INSERT INTO ut_orders(order_id,state,job) VALUES($1,'synced',$2)",[id,job]);
 
-  await t.test('В карточке менеджера нет подтверждения заказа, остальные действия сохранены',async()=>{
+  await t.test('В карточке менеджера нет ручного подтверждения заказа и получения',async()=>{
     const card=async()=> (await manager('/manager/orders/'+id)).text();
     const fresh=await card();
     assert.doesNotMatch(fresh,/Подтвердить заказ|name="status" value="confirmed"|Отметить отгрузку/);
@@ -67,7 +67,7 @@ test('Проверка расходного ордера отдельно от �
     await db.query("UPDATE orders SET status='confirmed' WHERE id=$1",[id]);
     assert.match(await card(),/>Отметить отгрузку<\/button>/);
     await db.query("UPDATE orders SET status='shipped' WHERE id=$1",[id]);
-    assert.match(await card(),/>Подтвердить получение<\/button>/);
+    assert.doesNotMatch(await card(),/Подтвердить получение|Проверить получение|delivery_courier|delivery_failed/);
   });
 
   for (const [read,path,status] of [[manager,'/manager/orders/','new'],[admin,'/admin/desk/','confirmed']]) {

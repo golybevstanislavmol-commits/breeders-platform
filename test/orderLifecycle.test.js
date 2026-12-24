@@ -1,7 +1,8 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const { Client } = require('pg');
 const { startLocal } = require('../scripts/local-test');
-const { loyalty, orderPoints, maxRedeem } = require('../src/points');
+const { loyalty, orderPoints, maxRedeem, onOrderDelivered } = require('../src/points');
 
 test('Начисление и списание используют копейки и сотые доли процента', () => {
   assert.equal(orderPoints(5000, 1.14), 57);
@@ -36,6 +37,19 @@ test('Управление заказами и начисления на изо�
       [userId, JSON.stringify(items), total, '', status, used, details])).id;
   };
   const read = id => one('SELECT status, total, manager_note FROM orders WHERE id=$1', [id]);
+  // Готовим факт доставки и начисляем баллы в одной транзакции тестовой базы.
+  async function delivered(id, client = db) {
+    await client.query('BEGIN');
+    try {
+      const { rows: [completed] } = await client.query(
+        "UPDATE orders SET status='delivered' WHERE id=$1 RETURNING *", [id]);
+      await onOrderDelivered(client, completed);
+      await client.query('COMMIT');
+    } catch (error) {
+      await client.query('ROLLBACK');
+      throw error;
+    }
+  }
   const first = await order('new', { used: 50 });
   await db.query("INSERT INTO points(user_id,amount,reason,ref_type,ref_id) VALUES($1,-50,'redeem','order',$2)", [buyer, first]);
   let cookie = '';
@@ -94,13 +108,32 @@ test('Управление заказами и начисления на изо�
     assert.equal((await read(linked)).status, 'confirmed');
   });
 
-  await t.test('Самовывоз с пустой ценой доставки, две одновременные доставки и один приветственный процент', async () => {
+  await t.test('Самовывоз с пустой ценой доставки можно отгрузить, вручную завершить нельзя', async () => {
+    const id = await order('confirmed');
+    assert.equal((await update(id, 'confirmed', 'shipped')).status, 303);
+    const shipped = await request('/admin/orders?status=shipped');
+    assert.equal(shipped.status, 200);
+    assert.ok(shipped.text.includes('/admin/desk/' + id));
+    assert.doesNotMatch(shipped.text, /<option value="delivered"/);
+    assert.equal((await update(id, 'shipped', 'cancelled', { note: 'После отгрузки' })).status, 409);
+    assert.equal((await update(id, 'shipped', 'delivered', { manager_note: 'Вручён' })).status, 409);
+    assert.deepEqual(await read(id), { status: 'shipped', total: 5000, manager_note: null });
+    assert.equal((await db.query("SELECT FROM order_events WHERE order_id=$1 AND status='delivered'", [id])).rowCount, 0);
+    assert.equal((await db.query("SELECT FROM points WHERE ref_type='order' AND ref_id=$1", [id])).rowCount, 0);
+  });
+
+  await t.test('При одновременной доставке двух заказов приветственный процент применяется один раз', async () => {
     await db.query('UPDATE loyalty_tiers SET order_pct=1.14 WHERE sort=0');
-    const a = await order('confirmed'), b = await order('shipped');
-    assert.equal((await update(a, 'confirmed', 'shipped')).status, 303);
-    assert.equal((await update(a, 'shipped', 'cancelled', { note: 'После отгрузки' })).status, 409);
-    const deliveries = await Promise.all([a, b].map(id => update(id, 'shipped', 'delivered')));
-    assert.deepEqual(deliveries.map(r => r.status), [303, 303]);
+    const a = await order('shipped'), b = await order('shipped');
+    const target = new URL(process.env.TEST_DATABASE_URL);
+    target.pathname = '/' + db.database;
+    const second = new Client({ connectionString: target.href, types: require('../src/money').types });
+    await second.connect();
+    try {
+      await Promise.all([delivered(a), delivered(b, second)]);
+    } finally {
+      await second.end();
+    }
     assert.equal((await update(a, 'delivered', 'cancelled', { note: 'После доставки' })).status, 409);
     assert.equal((await update(a, 'delivered', 'new')).status, 409);
     const points = await db.query("SELECT amount FROM points WHERE user_id=$1 AND reason='order' ORDER BY amount", [buyer]);
@@ -112,11 +145,14 @@ test('Управление заказами и начисления на изо�
     await db.query('UPDATE users SET referred_by=$1 WHERE id=$2', [referrer, userId]);
     const details = { method: 'courier', delivery_price: 700 };
     const partial = await order('shipped', { userId, price: 10000, used: 2000, details });
-    assert.equal((await update(partial, 'shipped', 'delivered')).status, 303);
     assert.equal((await update(partial, 'shipped', 'delivered')).status, 409);
     const bonuses = async () => (await db.query(`SELECT user_id, reason, amount, ref_type, ref_id
       FROM points WHERE user_id IN ($1,$2) AND reason IN ('order','referral_order','referral')
       ORDER BY reason`, [userId, referrer])).rows;
+    assert.deepEqual(await bonuses(), []);
+    assert.equal((await read(partial)).status, 'shipped');
+    await delivered(partial);
+    await delivered(partial);
     const expected = [
       { user_id: userId, reason: 'order', amount: 400, ref_type: 'order', ref_id: partial },
       { user_id: referrer, reason: 'referral', amount: 500, ref_type: 'user', ref_id: userId },
@@ -126,7 +162,7 @@ test('Управление заказами и начисления на изо�
 
     // Товары полностью оплачены баллами. За доставку 700 ₽ начислений тоже нет.
     const full = await order('shipped', { userId, price: 5000, used: 5000, details });
-    assert.equal((await update(full, 'shipped', 'delivered')).status, 303);
+    await delivered(full);
     assert.equal((await read(full)).status, 'delivered');
     assert.deepEqual(await bonuses(), expected);
   });

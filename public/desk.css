@@ -184,11 +184,6 @@
 .ds-state.ds-payment-reversed{background:#ffebea}
 .ds-method strong{display:block;font-size:13px;margin-top:4px}
 .ds-delivery-stage{color:var(--deep)}
-.ds-delivery-actions summary{display:flex;align-items:center;min-height:44px;font-size:14px;color:#176595}
-.ds-delivery-actions summary:before{content:'＋';padding-right:5px}
-.ds-delivery-actions[open] summary:before{content:'−'}
-.ds-delivery-actions form{display:flex;gap:8px;flex-wrap:wrap}
-.ds-delivery-actions button{padding:10px 12px;font-size:13px}
 .ds-payment-link{border:1px solid var(--line);border-radius:16px;padding:14px;background:var(--soft)}
 .ds-payment-link form,.ds-payment-link fieldset{display:grid;grid-template-columns:minmax(0,1fr);gap:10px;margin:8px 0 0;border:0;padding:0}
 .ds-payment-link .ds-btn,.ds-pay-sync{justify-self:start}

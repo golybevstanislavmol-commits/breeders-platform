@@ -1,6 +1,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { startLocal } = require('../scripts/local-test');
+const { onOrderDelivered } = require('../src/points');
 
 test('Оформление на изолированной базе PostgreSQL', async t => {
   const { base, db, adminPhone, password, close } = await startLocal();
@@ -280,9 +281,20 @@ test('Оформление на изолированной базе PostgreSQL',
     const token = (await manager('/admin/orders')).html.match(/name="token" value="([^"]+)"/)[1];
     assert.equal((await manager('/admin/orders/3', { token, from: 'new', status: 'confirmed' })).status, 303);
     assert.equal((await manager('/admin/desk/3/status', { token, from: 'confirmed', status: 'shipped' })).status, 303);
-    const deliver = () => manager('/admin/orders/3', { token, from: 'shipped', status: 'delivered' });
-    assert.equal((await deliver()).status, 303);
-    assert.equal((await deliver()).status, 409);
+    const shipped = await one('SELECT * FROM orders WHERE id=3');
+    assert.equal(shipped.status, 'shipped');
+    assert.equal((await manager('/admin/orders/3', { token, from: 'shipped', status: 'delivered' })).status, 409);
+    assert.deepEqual(await one('SELECT * FROM orders WHERE id=3'), shipped);
+    assert.equal(await balance(), -100);
+    await db.query('BEGIN');
+    try {
+      const completed = await one("UPDATE orders SET status='delivered' WHERE id=3 RETURNING *");
+      await onOrderDelivered(db, completed);
+      await db.query('COMMIT');
+    } catch (error) {
+      await db.query('ROLLBACK');
+      throw error;
+    }
     assert.equal(await balance(), -50);
   });
 

@@ -36,8 +36,8 @@ test('Очередь и карточка используют этап скла�
     assert.ok(page.includes('name="stage" value="'+stage+'"'));
     assert.match(page,/class="ds-delivery-stage">Запланирована/);
     assert.match(page,/Оплата не проверена/);
-    assert.equal(page.includes('value="delivered"'),stage==='shipped');
-    assert.equal(page.includes('value="delivery_courier"'),stage==='shipped');
+    assert.doesNotMatch(page,/value="delivered"|value="delivery_courier"|value="delivery_failed"/);
+    assert.doesNotMatch(list(o,false),/Проверить получение/);
   }
 });
 
@@ -47,17 +47,17 @@ test('При передаче курьеру, неясном этапе или �
     remote_shipment:{stage:'shipped',orders:[{posted:true,number:'УТ-77',status:'Отгружен'}]}};
   assert.match(card(o),/class="ds-delivery-stage">Передан курьеру/);
   assert.match(card(o),/name="delivery_stage" value="courier"/);
-  assert.match(card(o),/value="delivery_failed"/);
+  assert.doesNotMatch(card(o),/value="delivery_failed"/);
   assert.doesNotMatch(list(o,true),/Ордер · Отгружен/);
   assert.doesNotMatch(card({...o,readOnly:true}),/value="delivery_failed"/);
   const rollback={...o,warehouse_status:null,warehouse_state:'clear',remote_shipment:{stage:null,orders:[]}};
   assert.match(card(rollback),/Уточните у курьера/);
-  assert.match(card(rollback),/value="delivery_failed"/);
+  assert.doesNotMatch(card(rollback),/value="delivery_failed"/);
   assert.doesNotMatch(card(rollback),/value="delivered"|value="cancelled"|Изменить заказ/);
   const blocked={...o,remote_shipment:{...o.remote_shipment,uncertain:true}};
   for (const html of [list(blocked,true),card(blocked)]) {
     assert.match(html,/Этап склада требует сверки/);
-    assert.doesNotMatch(html,/value="delivery_failed"|value="delivered"/);
+    assert.doesNotMatch(html,/name="status" value="(?:delivery_failed|delivered)"/);
   }
   for (const status of ['cancelled','delivered']) {
     const html=card({...o,status});

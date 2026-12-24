@@ -12,7 +12,7 @@ const { isStaff,isLead,teamView,ownerFilter } = require('./department');
 
 const rowIndex = query => Math.max(0,Math.min(24,parseInt(query.row,10)||0));
 function context({query,user}) {
-  return search({view:D.text(query.view,12),q:D.text(query.q),subject:D.text(query.subject,12),
+  return search({extra:require('./deskOrderFilters').normalize(user,query),view:D.text(query.view,12),q:D.text(query.q),subject:D.text(query.subject,12),
     team:teamView(user,query),owner:ownerFilter(user,query),
     source:D.text(query.source,10),page:parseInt(query.page,10)},rowIndex(query));
 }
@@ -101,12 +101,12 @@ function register({app,pool,admin,wrap,flash,page,inTx,normPhone,checkoutConfig,
       // всего отдела, даже если начал новый заказ из личной очереди.
       const q=buyer?.teamOrder?{...req.query,team:'1'}:req.query;
       const data=await D.list(pool,req.user,q);
-      const showArchive=buyer && !data.source;
+      const showArchive=buyer && !Object.keys(data.extra).some(k=>k!=='owner'||data.extra.owner.length>1);
       let ap=showArchive && data.view==='all' ? Math.max(1,Math.min(100000,parseInt(q.archivePage,10)||1)) : 1;
       const history=()=>D.archive(pool,req.user,buyer,null,ap,data);
       let old=showArchive ? await history() : [];
       if (!old.length && ap>1) { ap=1; old=await history(); }
-      data.counts.all+=old[0]?.matches||0;
+      data.archiveCount=old[0]?.matches||0;
       if (data.view!=='all' || data.page!==1) old=[];
       if (buyer) data.links=await require('./orderProducts').resolve(pool,
         data.rows.map(o=>o.items[0]).filter(Boolean),old.slice(0,10).flatMap(o=>o.items));
@@ -149,6 +149,11 @@ function register({app,pool,admin,wrap,flash,page,inTx,normPhone,checkoutConfig,
       if (!Object.values(req.body).every(v=>typeof v==='string' && !v.includes('\0'))) throw new D.DeskError('Проверьте поля заказа');
       const id=await inTx(db=>D.create(db,req,normPhone));
       res.json({url:base+'/'+id});
+    },true));
+    app.get(base+'/filter-counts',route(async(req,res)=>{
+      const buyer=req.query.subject ? await D.client(pool,req.user,req.query.subject) : null;
+      const q=buyer?.teamOrder?{...req.query,team:'1'}:req.query;
+      res.json(await D.list(pool,req.user,q,{preview:true}));
     },true));
     app.get(base+'/locks',route(async(req,res)=>{
       const watch=req.query.alerts==='1';
@@ -198,7 +203,7 @@ function register({app,pool,admin,wrap,flash,page,inTx,normPhone,checkoutConfig,
       const [events,assign,runs,snapshot,data,checkoutLink]=await Promise.all([
         D.history(pool,o.id),req.user.is_admin && o.assignable ? assignment(pool,o.subject,token(req)) : '',
         o.details?.delivery && !o.details.date && !o.exchange ? D.deliveryRuns(pool, o.total) : [],
-        D.orderAvailability(pool,o), D.list(pool,req.user,q),
+        D.orderAvailability(pool,o), D.list(pool,req.user,q,{compact:true}),
         orderLinks.panel(pool,o)
       ]);
       o.checkoutLink=checkoutLink;

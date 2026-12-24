@@ -8,9 +8,9 @@ const { rub } = require('./html');
 const deskPrice = require('../public/deskPrice');
 const deskRedemption = require('../public/deskRedemption');
 const { balance, loyalty, earningRate, award } = require('./points');
-const { change, changeDelivery, transitions, nextStatuses, reviewPayment } = require('./orderFlow');
+const { change, transitions, nextStatuses, reviewPayment } = require('./orderFlow');
 const { orderStatus, orderStatusSql } = require('./orderStatus');
-const { isLead, isStaff, teamView, ownerFilter, currentStaff, eligible } = require('./department');
+const { isLead, isStaff, teamView, currentStaff, eligible } = require('./department');
 const C = require('./catalog');
 const { loadCatalog, invalidateCatalog } = require('./services/storefront');
 const { searchCatalog, suggestions } = require('./services/productSearch');
@@ -152,7 +152,7 @@ const orderJoins = `FROM orders o JOIN users u ON u.id=o.user_id
   ${locks.join}`;
 // Личная очередь не меняет ни доступ отдела, ни фильтр ответственного за клиента.
 const mine = '(l.manager=$1 OR o.created_by=$1 OR o.onec_manager_id=$1)';
-const orderSource = user => `${orderJoins}
+const orderSource = (user,queue=false) => `${orderJoins}${queue?' LEFT JOIN order_payment_checks pc ON pc.order_id=o.id':''}
   WHERE ($1::int IS NULL OR (${allowed(user,subjectSQL,'l.manager')} AND ${assignable}))`;
 
 // Как и в карточке заказа, проверяем доступ отдела независимо от личного фильтра очереди.
@@ -190,7 +190,6 @@ const amountVersion = "hashtext(ut.job->'shipment'->>'warning')::text AS amount_
 const fields = `o.*,${locks.fields},u.name,CASE WHEN u.desk_guest THEN '+'||u.phone ELSE u.phone END phone,
   u.desk_guest,u.kennel,owner.name AS owner,chosen.name AS onec_manager_name,l.manager AS owner_id,l.result='stop' AS stopped,${subjectSQL} subject,
   ${assignable} AS assignable,${syncFields},ut.job->>'number' AS remote_number,${amountVersion}`;
-const activeOrder = "o.status IN ('new','confirmed','shipped')";
 const stage = orderStatusSql('o');
 const needsSeries = `o.series_alert IS NOT NULL AND o.status IN ('new','confirmed')
   AND (ut.state IS NULL OR ut.state='synced')`;
@@ -208,53 +207,27 @@ const myDraft = param => `EXISTS(SELECT FROM order_edit_drafts d WHERE d.order_i
 const linkedArchive = `(SELECT a.id FROM archive_orders a WHERE a.ref=CASE
   WHEN ut.job->>'ref' ~* '^[a-f0-9]{8}-([a-f0-9]{4}-){3}[a-f0-9]{12}$' THEN (ut.job->>'ref')::uuid END
   AND NOT (a.data ? 'redacted')) AS archive_id`;
-// Счётчик и строки используют один и тот же предикат, выбранный по закрытому списку.
-const views = {
-  open:['В работе',activeOrder],
-  new:['Новые',`${stage}='new'`], confirmed:['Подтверждены',`${stage}='confirmed'`],
-  warehouse:['Переданы на склад',`${stage}='warehouse'`], to_ship:['К отгрузке',`${stage}='to_ship'`],
-  prepared:['Подготовлены',`${stage}='prepared'`], partial:['Частично отгружены',`${stage}='partial'`],
-  shipped:['Отгружены',`${stage}='shipped'`], delivered:['Доставлены',"o.status='delivered'"],
-  cancelled:['Отменены',"o.status='cancelled'"], all:['Все','TRUE'],
-  delivery:['Уточнить доставку',`o.status IN ('new','confirmed') AND ut.state IS NULL
-    AND o.cancel_request_id IS NULL AND o.details->>'method'='courier'
-    AND (o.details->>'delivery_price' IS NULL OR (o.details->>'delivery' IS NOT NULL AND coalesce(o.details->>'date','')=''))`],
-  series:['Заменить серию',needsSeries],
-  amounts:['Сверить суммы',`${activeOrder} AND ut.job->'shipment'->>'warning' IS NOT NULL`],
-  manual:['Проверить в 1С',`${activeOrder} AND ut.state IS NULL AND o.onec_review IS NOT NULL AND o.series_alert IS NULL`],
-  error:['Ошибки 1С',"ut.state='error'"],
-  review:['Запросы на отмену',`${activeOrder} AND o.cancel_request_id IS NOT NULL`],
-};
+const orderFilters=require('./deskOrderFilters');
 const pageSize = 25;
-async function list(db,user,query) {
-  const q = text(query.q), source = ['manager','site'].includes(query.source) ? query.source : '';
-  const subject = text(query.subject,12);
-  const lead = isLead(user), team = teamView(user,query), owner = ownerFilter(user,query);
-  const choices = user.is_admin || team ? {...views,free:['Без ответственного',`${activeOrder} AND l.manager IS NULL AND ${assignable}`]} : views;
-  const filters = Object.fromEntries(Object.entries(choices).map(([k,[label]])=>[k,label]));
-  const view = typeof query.view==='string' && Object.hasOwn(choices,query.view) ? query.view : 'open';
-  const args = [scope(user),q,q.length>=4?phonePart(q):null,source,subject,owner];
-  const number = "trim(leading '№ ' from $2)";
-  const where = `${orderSource(user)}
-    ${isStaff(user) && !team ? 'AND ('+mine+' OR ('+needsSeries+' AND '+sentBy+'))' : ''}
-    AND ($6='' OR ($6='free' AND l.manager IS NULL) OR l.manager::text=$6)
+async function list(db,user,query,{preview=false,compact=false}={}) {
+  const q=text(query.q),subject=text(query.subject,12);
+  const lead=isLead(user),team=teamView(user,query);
+  const personal=isStaff(user)&&!team?` AND (${mine} OR (${needsSeries} AND ${sentBy}))`:'';
+  const number="trim(leading '№ ' from $2)";
+  const where=`${orderSource(user,true)}${personal}
     AND ($2='' OR o.id::text=${number} OR lower(ut.job->>'number')=lower(${number})
       OR (${number} ~ '^[0-9]+$' AND right(ut.job->>'number',length(${number}))=${number})
       OR (left($2,1)<>'№' AND
         (strpos(lower(u.name),lower($2))>0 OR strpos(lower(u.kennel),lower($2))>0 OR strpos(u.phone,$3)>0)))
-    AND ($4='' OR (o.created_by IS NOT NULL)=($4='manager')) AND ($5='' OR ${subjectSQL}=$5)`;
-  const columns = Object.entries(choices).map(([k,[,condition]])=>`count(*) FILTER(WHERE ${condition})::int AS "${k}"`);
-  const {rows:[counts]} = await db.query(`${latest} SELECT ${columns.join(',')} ${where}`,args);
-  const pages = Math.ceil(counts[view]/pageSize);
-  const page = Math.max(1,Math.min(pages,parseInt(query.page,10)||1));
-  const fifo = ['new','open','free','delivery','review'].includes(view);
-  const {rows} = await db.query(`${latest} SELECT ${fields},${myDraft('$8')} ${where}
-    AND (${choices[view][1]})
-    ORDER BY ${fifo ? `(${stage}='new') DESC,o.created_at ASC,o.id ASC` : 'o.id DESC'}
-    LIMIT ${pageSize} OFFSET $7`,[...args,(page-1)*pageSize,user.id]);
-  const managers = team ? (await db.query(`SELECT id,name FROM users WHERE role IN ('manager','lead_manager')
-    AND NOT is_admin AND NOT desk_guest ORDER BY name,id`)).rows : [];
-  return {rows,filters,counts,view,page,pages,q,source,subject,lead,team,owner,managers,viewerId:user.id};
+    AND ($4='' OR ${subjectSQL}=$4)`;
+  const args=[scope(user),q,q.length>=4?phonePart(q):null,subject];
+  const {ids,...data}=await orderFilters.select(db,{user,query,where,latest,args,needsSeries,assignable,pageSize,preview,compact});
+  if(preview)return {total:data.counts[data.view],amount:data.totalAmount,facets:data.facets};
+  const rows=ids.length?(await db.query(`${latest} SELECT ${fields},${myDraft('$3')} ${orderSource(user)}${personal}
+    AND o.id=ANY($2::int[]) ORDER BY array_position($2::int[],o.id)`,[scope(user),ids,user.id])).rows:[];
+  const managers=compact?[]:(await db.query(`SELECT id,name FROM users WHERE role IN ('manager','lead_manager')
+    AND NOT is_admin AND NOT desk_guest ORDER BY name,id`)).rows;
+  return {...data,rows,q,subject,lead,team,managers,viewerId:user.id};
 }
 async function order(db,user,id,lock=false) {
   check(/^[1-9]\d{0,9}$/.test(id) && +id<=2147483647,'Заказ не найден',404);
@@ -684,12 +657,8 @@ async function update(db,req) {
     const last=(await db.query('SELECT id FROM order_events WHERE order_id=$1 ORDER BY id DESC LIMIT 1',[o.id])).rows[0];
     check(String(last?.id||0)===req.body.last_event,'Заказ уже изменён. Сверьте историю перед продолжением.',409);
   }
-  if (status==='delivery_courier'||status==='delivery_failed') {
-    check(req.body.last_event!=null && req.body.edit_revision!=null,'Обновите заказ.',409);
-    const result=await changeDelivery(db,o,actor,status.slice(9));
-    check(!result.error,result.error,409);
-    return 'Статус доставки обновлён.';
-  }
+  check(!['delivered','delivery_courier','delivery_failed'].includes(status)||status===from,
+    'Ручное изменение статуса доставки отключено.',409);
   if (status==='retry_edit') {
     check(req.body.last_event!=null&&req.body.edit_revision!=null,'Обновите заказ.',409);
     try { await require('./onec/queue').retryEdit(db,o,req.user); }

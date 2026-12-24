@@ -50,7 +50,7 @@ const owner = o => o.assignable ? o.owner||'Без ответственного'
 const masked = phone => '+7 ··· ··· ' + phone.slice(-4,-2) + ' ' + phone.slice(-2);
 const remoteStatus = {КОбеспечению:'К обеспечению',Закрыт:'Закрыт',КВыполнению:'К выполнению'};
 const exchange = {queued:'В очереди',working:'Идёт обмен',synced:'Проведён в 1С',done:'Завершено',error:'Требуется проверка'};
-const actions = {confirmed:'Подтвердить заказ',shipped:'Отметить отгрузку',delivered:'Подтвердить получение'};
+const actions = {confirmed:'Подтвердить заказ',shipped:'Отметить отгрузку'};
 const special = ['amounts','series','delivery','error','manual','review','free'];
 const seriesIssue=o=>o.series_alert && ['new','confirmed'].includes(o.status) &&
   (!o.exchange||o.exchange==='synced') ? o.series_alert : null;
@@ -107,14 +107,15 @@ function amountWarning(o,detail=false) {
 }
 
 // Только параметры нашей очереди, без перенаправлений на произвольный URL.
-function search({view,q,subject,source,page,team,owner}, row) {
+function search({view,q,subject,source,page,team,owner,extra}, row) {
   const params=new URLSearchParams();
   if (team) params.set('team','1');
-  if (team && owner) params.set('owner',owner);
+  if (team && owner && !extra?.owner) params.set('owner',owner);
   if (view && view!=='open') params.set('view',view);
   if (q) params.set('q',q);
   if (subject) params.set('subject',subject);
-  if (source) params.set('source',source);
+  if (source && !extra?.source) params.set('source',source);
+  require('./deskOrderFilters').append(params,extra);
   if (page>1) params.set('page',page);
   if (row>0) params.set('row',row);
   return params.size?'?'+params:'';
@@ -130,13 +131,13 @@ function nextStep(o, admin, team) {
   if (o.remote_shipment?.warning || o.remote_shipment?.uncertain) return '';
   if ((admin||team) && o.assignable && !o.owner_id) return html`<small>Назначить ответственного</small>`;
   if (o.warehouse_status || o.warehouse_state==='locked') {
-    if (orderStatus(o)==='shipped') return html`<small>${o.delivery_status?deliveryLabel(o):'Проверить получение'}</small>`;
+    if (orderStatus(o)==='shipped' && o.delivery_status) return html`<small>${deliveryLabel(o)}</small>`;
     return '';
   }
   if (o.exchange && !flow.nextStatuses(o).length) return html`<small class="ds-warn">Сверить с 1С</small>`;
   if (editable(o) && (unknownFee(o)||missingDay(o))) return html`<small class="ds-attention">${unknownFee(o)?'Согласовать доставку':'Назначить дату доставки'}</small>`;
   if (o.dispatch && o.status==='confirmed') return html`<small>Ожидает ордера</small>`;
-  return html`<small>${({new:'Проверить состав',confirmed:'Отметить отгрузку',shipped:'Проверить получение'})[o.status]}</small>`;
+  return o.status==='shipped'?'':html`<small>${o.status==='new'?'Проверить состав':'Отметить отгрузку'}</small>`;
 }
 
 function frame(base,title,content,{newOrder=false,data,back,backLabel,team,editing=false}={}) {
@@ -166,6 +167,7 @@ function queue(base,data,buyer,archive,archivePage,user) {
   const {rows,filters,counts,view,page,pages,q,source,subject,lead,team}=data;
   const href=(view,page=1)=>base+search({...data,view,page});
   const toggle = active => base+search({view:view==='free'?'open':view,team:active,source,q,
+    extra:active?data.extra:{...data.extra,owner:undefined},
     subject:active||!buyer?.teamOrder?subject:''});
   return html`
   ${base==='/manager/orders' && tgCard(user, { orders: true })}
@@ -176,28 +178,7 @@ function queue(base,data,buyer,archive,archivePage,user) {
   </nav>`}
   ${buyer && html`<div class="ds-banner">Заказы клиента · ${buyer.name||'Контакт № '+buyer.subject.slice(1)}
     <a href="${base}/new?subject=${subject}${team?'&team=1':''}">Оформить ещё один</a></div>`}
-  <nav class="ds-filters" aria-label="Статус заказа">
-    ${Object.entries(filters).filter(([v])=>!special.includes(v)).map(([v,label])=>html`<a href="${href(v)}" aria-current="${view===v?'page':'false'}">${label} <b>${counts[v]}</b></a>`)}
-  </nav>
-  <form class="ds-search ${team?'ds-team-search':''}" method="get" action="${base}" autocomplete="off">
-    <select name="view" class="ds-mobile-view" aria-label="Статус">
-      ${Object.entries(filters).map(([v,label])=>html`<option value="${v}" ${v===view?'selected':''}>${label} · ${counts[v]}</option>`)}
-    </select>
-    ${subject && html`<input type="hidden" name="subject" value="${subject}">`}
-    ${team && html`<input type="hidden" name="team" value="1">
-      <select name="owner" aria-label="Ответственный менеджер">
-        <option value="">Все сотрудники</option>
-        <option value="free" ${data.owner==='free'&&'selected'}>Без ответственного</option>
-        ${data.managers.map(m=>html`<option value="${m.id}" ${data.owner===String(m.id)&&'selected'}>${m.name}</option>`)}
-      </select>`}
-    <input type="search" name="q" value="${q}" maxlength="100" placeholder="№ сайта или 1С, имя, телефон" aria-label="Поиск заказа"
-      title="Для поиска по номеру 1С достаточно последних цифр">
-    <select name="source" aria-label="Источник заказа">
-      ${Object.entries({'':'Все источники',site:'С сайта',manager:'Менеджер'}).map(([v,label])=>html`<option value="${v}" ${v===source?'selected':''}>${label}</option>`)}
-    </select>
-    <button class="ds-btn">Найти</button>
-    ${(q||source||subject||data.owner||view!=='open') && html`<a href="${base+search({team})}">Сбросить</a>`}
-  </form>
+  ${require('./deskOrderControls')(base,data,search)}
   ${rows.length ? html`<section class="ds-orders">
     <div class="ds-line ds-labels"><span>Заказ · МСК</span><span>Покупатель</span><span>Получение</span><span>Статус и действие</span><span>Сумма</span></div>
     ${rows.map((o,index)=>{
@@ -230,7 +211,7 @@ function queue(base,data,buyer,archive,archivePage,user) {
     <span>${page} из ${pages}</span>
     ${page<pages && html`<a href="${href(view,page+1)}">Дальше →</a>`}
   </nav>`}
-  ${(archive.length || archivePage>1) ? html`<section id="archive" class="ds-box ds-old"><h2>Прошлые заказы из 1С</h2>
+  ${(archive.length || archivePage>1) ? html`<section id="archive" class="ds-box ds-old"><h2>Прошлые заказы из 1С${data.archiveCount?' · '+data.archiveCount:''}</h2>
     ${archive.slice(0,10).map(a=>html`<div class="ds-old-row">
       <div class="ds-pair"><a href="${base==='/admin/desk'?'/admin/breeders/order/'+a.id:base+'/archive/'+a.id+'?subject='+subject}"><b>№ ${a.num} · ${a.day} →</b></a>
         ${a.can_repeat && repeatLink(base,'a'+a.id,subject)}</div>
@@ -411,7 +392,6 @@ function detail(base,o,events,token,assign,snapshot,runs,data,row) {
   const blocked=readOnly||retry?null:flow.editBlock(o);
   const [paymentLabel,tone]=paymentStatus(o);
   const delivery=deliveryLabel(o);
-  const options=readOnly||o.lock_id||o.cancel_request_id?[]:Object.entries(flow.deliveryOptions(o));
   const next=flow.nextStatuses(o).find(s=>s!=='cancelled' && (admin || s!=='confirmed'));
   const request=events.find(e=>e.id===o.cancel_request_id);
   return html`<div class="${readOnly?'ds-col':'ds-grid'}">
@@ -460,12 +440,6 @@ function detail(base,o,events,token,assign,snapshot,runs,data,row) {
             ${(d.method==='courier'||o.status==='delivered') && html`<strong class="ds-delivery-stage">${delivery}</strong>`}
             ${o.delivery_status==='courier' && !['shipped','delivered','cancelled'].includes(orderStatus(o)) &&
               html`<small class="ds-warn">Склад изменил этап. Уточните у курьера, где заказ.</small>`}
-            ${options.length>0 && html`<details class="ds-delivery-actions">
-              <summary>Статус доставки</summary>
-              <form method="post" action="${url}">${fields}
-                ${options.map(([value,label])=>html`<button class="ds-btn ds-soft" name="status" value="delivery_${value}">${label}</button>`)}
-              </form>
-            </details>`}
           </div>
           <div><b>Оплата</b><small>${CO.PAYMENTS[d.payment]?.[0]||d.payment||'Не указана'}</small>
             <strong class="ds-payment-${tone}">${paymentLabel}</strong>

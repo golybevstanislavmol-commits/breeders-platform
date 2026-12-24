@@ -246,21 +246,14 @@ test('Автоматическое получение заказов из 1С ч
   await assert.rejects(request('delivered',{stage:'prepared'}));
   await assert.rejects(request('shipped'));
   await db.query("UPDATE orders SET details=details||jsonb_build_object('method','courier','date','2030-01-15') WHERE id=$1",[o.id]);
-  await request('delivery_courier');
-  assert.equal((await state()).delivery_status,'courier');
-  await assert.rejects(request('delivery_failed',{delivery_stage:''}));
-  await request('delivery_failed');
-  assert.equal((await state()).delivery_status,'failed');
+  const before=await history();
+  for(const action of ['delivery_courier','delivery_failed','delivered'])await assert.rejects(request(action));
+  assert.equal(orderStatus(await state()),'shipped');
+  assert.equal((await state()).delivery_status,null);
   assert.equal(await points(),0);
-  await request('delivery_courier');
-  await request('delivered');
-  assert.equal(orderStatus(await state()),'delivered');
-  assert.equal(await points(),1);
-  await assert.rejects(request('delivery_failed'));
-  assert.equal((await filter('shipped')).counts.shipped,0);
-  assert.equal((await filter('delivered')).counts.delivered,1);
-  const last=await one('SELECT from_status,status FROM order_events WHERE order_id=$1 ORDER BY id DESC LIMIT 1',[o.id]);
-  assert.deepEqual(last,{from_status:'shipped',status:'delivered'});
+  assert.deepEqual(await history(),before);
+  assert.equal((await filter('shipped')).counts.shipped,1);
+  assert.equal((await filter('delivered')).counts.delivered,0);
  });
  await t.test('Когда в УТ закрыта продажа, продолжаем читать её ордера без подтверждения доставки',async sub=>{
   const {o,io,x,receipt,lock,poll,state,minute}=await setup(sub);

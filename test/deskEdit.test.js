@@ -102,6 +102,10 @@ test('Правка существующего заказа в рабочем м�
     const wh=randomUUID(),ref=randomUUID(),a=randomUUID(),b=randomUUID();
     const previous=process.env.ONEC_PICKUP_WAREHOUSES;
     process.env.ONEC_PICKUP_WAREHOUSES=JSON.stringify({Варшавка:wh});
+    const sales={id:randomUUID(),name:'Доставка'};
+    t.mock.method(require('../src/onec/orderRouting'),'directory',async()=>({
+      divisions:[sales],defaults:{},courierDefaults:{Варшавка:sales.id}
+    }));
     t.mock.method(require('../src/onec/intake'),'record',async()=>{});
     await db.query('BEGIN');
     try {
@@ -119,6 +123,7 @@ test('Правка существующего заказа в рабочем м�
         expected_delivery:'250',revision:checkoutRevision(await checkoutConfig(db),'desk'),lines:lines(first)};
       const req={user,body,session:{accessEpoch:user.access_epoch,staffEpoch:user.staff_epoch}};
       const id=await D.create(db,req,require('../src/input').normPhone);
+      assert.deepEqual((await read(id)).details.division,sales);
       assert.equal((await read(id)).items[0].seriesChoice[0].id,a);
       const editor=(await edit.prepare(db,user,id,owner.url(id))).edit;
       assert.equal(editor.lines[0].seriesChoice[0].key,first.key);
@@ -129,6 +134,7 @@ test('Правка существующего заказа в рабочем м�
       body.lines=lines(second);
       assert.equal(await edit.save(db,req),true);
       const saved=await read(id);
+      assert.deepEqual(saved.details.division,sales);
       assert.equal(saved.total,original.price);
       assert.equal(saved.items[0].seriesChoice[0].id,b);
       const history=await D.history(db,id);
@@ -687,6 +693,25 @@ test('Правка существующего заказа в рабочем м�
     assert.equal(next.total,451.65);
     assert.equal(next.items[1].price,0);
     assert.equal(next.items[0].base_price,original.price);
+  });
+
+  await t.test('Заполнение питомников в правке меняет только профиль покупателя и не отправляет заказ в 1С',async t=>{
+    const id=await seed();
+    const before=await owner.save(id,await owner.form(id));
+    const profile=async()=> (await one('SELECT kennel FROM users WHERE id=$1',[buyer.id])).kennel;
+    const previous=await profile();
+    t.after(()=>db.query('UPDATE users SET kennel=$1 WHERE id=$2',[previous,buyer.id]));
+    const kennel='Северный Ветер; Южная Звезда';
+    const body=await owner.form(id);
+    denied(await owner.edit(id,{...body,kennel_names:kennel,lines:'[]'}));
+    assert.equal(await profile(),previous);
+    const saved=await owner.save(id,{...body,kennel_names:kennel});
+    assert.equal(await profile(),kennel);
+    assert.deepEqual(saved,before);
+    assert.equal(await one('SELECT state FROM ut_orders WHERE order_id=$1',[id]),undefined);
+    assert.equal((await owner.edit(id,{...await owner.form(id),kennel_names:'Другой питомник'})).status,409);
+    assert.equal(await profile(),kennel);
+    assert.deepEqual(await read(id),before);
   });
 
   await t.test('Менеджер без телефона пересчитывает рейс, подпись защищает сумму и адрес', async () => {

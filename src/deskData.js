@@ -20,6 +20,7 @@ const images = require('./catalogImages');
 const { ref: itemRef } = require('./onec/identity');
 const lineStatus = require('./onec/lineStatus');
 const { archived } = require('./orderProducts');
+const labels = require('./services/clientLabels');
 
 class DeskError extends Error {
   constructor(message, status = 400) { super(message); this.status = status; }
@@ -41,6 +42,9 @@ const contactOK = `(c.disposition='customer' OR (c.disposition='pending' AND NOT
 // A manager order for an archive contact follows the same assignment as the original contact.
 async function clients(db, user, q, subject = null, claim = false) {
   if (!subject && q.length < 2) return [];
+  const digits=phonePart(q);
+  const byPhone=!subject && digits?.length>=7;
+  const archiveScope=subject?'a.subject=$2':byPhone?'strpos(a.phone,$4)>0':'true';
   // Only the order picker and the first sale can see an unassigned account.
   // A subject alone never grants access to a profile, addresses or order history.
   const first = isStaff(user) && (!subject || claim) ? `(
@@ -57,19 +61,21 @@ async function clients(db, user, q, subject = null, claim = false) {
       u.kennel,u.city,u.desk_guest guest,u.id AS uid
     FROM users u WHERE NOT u.is_admin AND u.role='breeder' AND u.desk_contact_id IS NULL
     UNION ALL
-    SELECT 'c'||c.id,coalesce(nullif(c.display_name,''),g.name,''),c.phone,c.kennel,g.city,true,NULL
-    FROM archive_contacts c LEFT JOIN users g ON g.desk_contact_id=c.id WHERE ${contactOK}
-  )
-  SELECT b.subject,b.name,b.phone,b.kennel,b.city,b.guest,b.stopped,b."teamOrder",b."firstOrder" FROM (
+    SELECT 'c'||c.id,coalesce(nullif(trim(c.display_name),''),trim(g.name),''),c.phone,
+      coalesce(nullif(trim(c.kennel),''),g.kennel,''),g.city,true,NULL
+    FROM archive_contacts c LEFT JOIN users g ON g.desk_contact_id=c.id AND g.desk_guest WHERE ${contactOK}
+  ), ${labels.withLabels('buyers',archiveScope,!!subject||byPhone)}
+  SELECT b.subject,b.name,b.hint,b.phone,b.kennel,b.archive_kennels,b.city,b.guest,b.stopped,b."teamOrder",b."firstOrder" FROM (
     SELECT b.*,l.result='stop' stopped,${isStaff(user)?'l.manager IS DISTINCT FROM $1::int':'false'} AS "teamOrder",
       ${first} AS "firstOrder",l.manager
-    FROM buyers b LEFT JOIN latest l ON l.subject=b.subject
+    FROM named b LEFT JOIN latest l ON l.subject=b.subject
     WHERE CASE WHEN $2::text IS NOT NULL THEN b.subject=$2 ELSE
-      strpos(lower(concat_ws(' ',b.name,b.kennel)),lower($3))>0 OR strpos(b.phone,$4)>0 END
+      strpos(${labels.fold("concat_ws(' ',b.name,b.hint,b.kennel,array_to_string(b.archive_kennels,' '))")},${labels.fold('$3')})>0
+      OR strpos(b.phone,$4)>0 END
   ) b
   WHERE b."firstOrder" OR ${allowed(user,'b.subject','b.manager')}
-  ORDER BY (right(b.phone,10)=right($4,10)) DESC,b.name,b.subject LIMIT 20`,
-  [scope(user),subject,q,phonePart(q)])).rows;
+  ORDER BY (right(b.phone,10)=right($4,10)) DESC,nullif(coalesce(b.hint,b.name),'') NULLS LAST,b.subject LIMIT 20`,
+  [scope(user),subject,q,digits])).rows.map(labels.display);
 }
 async function client(db,user,subject) {
   check(typeof subject === 'string' && /^[uc]\d{1,10}$/.test(subject),'Выберите клиента');
@@ -419,9 +425,9 @@ async function origin(db,user,ref,subject) {
   const o=await order(db,user,ref);
   check(!subject||subject===o.subject,'Заказ другого клиента',409);
   const buyer=await client(db,user,o.subject);
-  const {method,payment,point,pickup_location,addr,for_other,orderWarehouse,division}=o.details||{};
+  const {method,payment,point,pickup_location,addr,for_other,orderWarehouse}=o.details||{};
   const cleanAddr=addr&&!for_other ? Object.fromEntries(CO.ADDR_FIELDS.map(([key])=>[key,addr[key]])) : null;
-  return {buyer,label:'№ '+o.id,items:o.items,details:{method,payment,point,pickup_location,addr:cleanAddr,orderWarehouse,division}};
+  return {buyer,label:'№ '+o.id,items:o.items,details:{method,payment,point,pickup_location,addr:cleanAddr,orderWarehouse}};
 }
 
 async function repeatOrder(db,user,ref,subject,base) {
@@ -477,6 +483,25 @@ async function selectedBuyer(db,actor,b) {
 // Архивная карточка и кабинет с тем же телефоном могут принадлежать разным людям.
 async function contactAccount(db,subject) {
   return (await db.query('SELECT id,name FROM users WHERE desk_guest AND desk_contact_id=$1',[+subject.slice(1)])).rows[0];
+}
+// Только ручной ввод из успешно сохраняемого заказа. Архивные подсказки в профиль не копируем.
+async function saveKennels(db,req,uid,stopped=false) {
+  const {kennel_names:raw,subject}=req.body;
+  if(!raw?.trim())return false;
+  check(!stopped,'Карточка клиента недоступна для изменения.',403);
+  const value=labels.kennels(raw).join('; ');
+  check(raw.length<=150 && value.length<=150 && value && !/[\x00-\x1f\x7f]/.test(raw),
+    'Укажите названия питомников через точку с запятой, всего до 150 символов.');
+  const conflict='Название питомника уже заполнено. Обновите форму заказа.';
+  if(subject.startsWith('c')){
+    const contact=await client(db,req.user,subject);
+    check(!contact.stopped && !contact.kennelNames.length,conflict,409);
+  }
+  const {rowCount}=await db.query(`UPDATE users SET kennel=$2
+    WHERE id=$1 AND NOT is_admin AND role='breeder' AND coalesce(trim(kennel),'')=''
+      AND ($3='new' OR coalesce('c'||desk_contact_id,'u'||id)=$3)`,[uid,value,subject]);
+  check(rowCount,conflict,409);
+  return true;
 }
 async function pointsInfo(db,actor,b) {
   const buyer=await selectedBuyer(db,actor,b);
@@ -606,6 +631,7 @@ async function create(db,req,normPhone) {
   const routingError=await require('./onec/orderRouting').apply(details,b);
   check(!routingError,routingError,409);
   await require('./deskSeries').apply(db,items,b.lines,details);
+  await saveKennels(db,req,buyer.id,buyer.stopped);
   const {rows:[o]} = await db.query(`INSERT INTO orders
     (user_id,items,address,comment,total,details,checkout_key,created_by,points_used,onec_manager_id,onec_manager_ref)
     VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) RETURNING id`,
@@ -751,4 +777,4 @@ async function update(db,req) {
   return result.queued || (noteOnly?'Данные сохранены':'Статус заказа обновлён');
 }
 
-module.exports={DeskError,text,clients,client,pointsInfo,products,list,order,orderChats,editLocks,seriesAlerts,orderAvailability,history,create,update,transitions,archive,archiveIndex,archiveDetail,customerHistory,repeatOrder,deliveryRuns,lockedOrder,cart};
+module.exports={DeskError,text,clients,client,pointsInfo,products,list,order,orderChats,editLocks,seriesAlerts,orderAvailability,history,create,update,transitions,archive,archiveIndex,archiveDetail,customerHistory,repeatOrder,deliveryRuns,lockedOrder,cart,saveKennels};

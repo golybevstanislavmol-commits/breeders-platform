@@ -57,14 +57,11 @@ function pickupOptions(cfg, previous, linked) {
   </fieldset>`;
 }
 
-function orderFields(previous,linked,routing={divisions:[],defaults:{}},managers=[],actorId) {
+function orderFields(previous,linked,managers=[],actorId) {
   const {warehouseFor}=require('./onec/intake');
   const {warehouse}=require('./onec/orderRouting');
   const current=previous.orderWarehouse || (linked && warehouse(previous));
-  const division=previous.division;
-  const {defaults,divisions,courierDefaults={}}=routing;
   const available=stores.filter(([id])=>warehouseFor(id));
-  const found=divisions.some(d=>d.id===division?.id);
   return html`<section class="df-box">
     <h2><span>2</span>Данные заказа</h2>
     ${!!managers.length&&html`<label>Менеджер 1С
@@ -74,22 +71,12 @@ function orderFields(previous,linked,routing={divisions:[],defaults:{}},managers
       </select>
       <small>Укажем в заказе и счёте 1С. При первом заказе закрепим за ним клиента, если ответственного ещё нет.</small>
     </label>`}
-    <div class="df-pair">
-      <label>Склад заказа
-        <select name="orderWarehouse" ${linked||!available.length?'disabled':'required'}>
-          ${(!linked||!available.some(([key])=>key===current))&&html`<option value="">${linked?warehouseLabel(current)||'По данным 1С':available.length?'Выберите склад':'Нет связи со складами 1С'}</option>`}
-          ${available.map(([id,name])=>html`<option value="${id}" data-courier-division="${courierDefaults[id]||defaults[id]||''}" data-division="${defaults[id]}" ${current===id&&'selected'}>${name}</option>`)}
-        </select>
-      </label>
-      <label>Подразделение
-        <select name="division" ${!divisions.length?'disabled':(!linked||division?'required':'')}>
-          <option value="">${!divisions.length?'Справочник недоступен':linked&&!division?'Оставить как в 1С':'Выберите подразделение'}</option>
-          ${division&&!found&&linked&&html`<option value="${division.id}" selected>${division.name}</option>`}
-          ${divisions.map(d=>html`<option value="${d.id}" ${division?.id===d.id&&'selected'}>${d.name}</option>`)}
-        </select>
-      </label>
-    </div>
-    ${!divisions.length&&html`<small class="df-warning">Справочник 1С недоступен. Обновите страницу, чтобы выбрать подразделение.</small>`}
+    <label>Склад заказа
+      <select name="orderWarehouse" ${linked||!available.length?'disabled':'required'}>
+        ${(!linked||!available.some(([key])=>key===current))&&html`<option value="">${linked?warehouseLabel(current)||'По данным 1С':available.length?'Выберите склад':'Нет связи со складами 1С'}</option>`}
+        ${available.map(([id,name])=>html`<option value="${id}" ${current===id&&'selected'}>${name}</option>`)}
+      </select>
+    </label>
     <small>${linked?'Склад зафиксирован в проведённом заказе 1С.':'Резерв оформляется на выбранном складе. Пункт выдачи и маршрут выбираются отдельно.'}</small>
   </section>`;
 }
@@ -177,7 +164,7 @@ function lotPicker() {
   </dialog>`;
 }
 
-function form({ base, token, key, cfg, client, routing, managers, actorId, repeat = null, edit = null }) {
+function form({ base, token, key, cfg, client, managers, actorId, repeat = null, edit = null }) {
   const methods = Object.keys(METHODS).filter(m => cfg[m]);
   const previous = edit?.details || repeat?.details || {};
   const other = !!edit && !!previous.for_other;
@@ -247,8 +234,14 @@ function form({ base, token, key, cfg, client, routing, managers, actorId, repea
             Клиент согласился на обработку персональных данных для оформления заказа</label>
           <small>Без личного кабинета и СМС. Номер останется неподтверждённым.</small>
         </fieldset>`}
+        <fieldset id="df-kennels" hidden disabled>
+          <label>Название питомника
+            <input name="kennel_names" maxlength="150" aria-describedby="df-kennel-help">
+            <small id="df-kennel-help">Несколько названий через точку с запятой</small>
+          </label>
+        </fieldset>
       </section>
-      ${orderFields(previous,edit?.linked,routing,edit?[]:managers,actorId)}
+      ${orderFields(previous,edit?.linked,edit?[]:managers,actorId)}
       <section class="df-box">
         <h2><span>3</span>Товары</h2>
         <div id="df-series-notice" tabindex="-1" role="status" hidden data-notice="${JSON.stringify(edit?.seriesNotice || null)}">
@@ -350,8 +343,7 @@ function form({ base, token, key, cfg, client, routing, managers, actorId, repea
         <small id="df-warehouse" hidden></small>
         <div class="df-row df-sum"><span id="df-caption">Итого</span><strong id="df-amount"></strong></div>
       </div>
-      ${edit ? html`<small id="df-draft-summary" hidden></small>`
-        : html`<small>Заказ появится в списке новых. Подтвердите его отдельно после проверки.</small>`}
+      ${edit && html`<small id="df-draft-summary" hidden></small>`}
       ${edit?.linked&&html`<small>Изменения отправятся в тот же заказ 1С. Склад и способ получения остаются прежними. При автоматическом подборе недостающее количество уйдёт в 1С «К обеспечению».</small>`}
       <small class="df-warning" id="df-phone-warning" role="status" hidden>Нестандартный формат телефона. Проверьте номер перед отправкой в 1С.</small>
       <small class="df-warning" id="df-blocked" role="status" hidden></small>
@@ -363,7 +355,7 @@ function form({ base, token, key, cfg, client, routing, managers, actorId, repea
   </form>
   ${productFilters()}
   ${lotPicker()}
-  ${edit && html`<script src="/deskDraft.js?v=5" defer></script>`}
+  ${edit && html`<script src="/deskDraft.js?v=6" defer></script>`}
   <script src="/deskAddress.js?v=2" defer></script>
   <script src="/deskPrice.js?v=1" defer></script>
   <script src="/deskFilters.js?v=2" defer></script>
@@ -371,7 +363,7 @@ function form({ base, token, key, cfg, client, routing, managers, actorId, repea
   ${!edit && html`<script src="/loyaltyPoints.js?v=1" defer></script>
     <script src="/deskRedemption.js?v=2" defer></script>
     <script src="/deskPoints.js?v=3" defer></script>`}
-  <script src="/deskForm.js?v=32" defer></script>`;
+  <script src="/deskForm.js?v=33" defer></script>`;
 }
 
 module.exports = { form, clientForForm };

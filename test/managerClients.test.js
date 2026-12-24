@@ -236,4 +236,49 @@ test('Клиенты менеджера, контакты и общая исто
     await get('/login',{phone:manager.phone,password});
     assert.equal((await get(freePath)).status,200);
   });
+
+  await t.test('Архив подсказывает одно имя и несколько питомников только при однозначной связи',async()=>{
+    const contact=await archived('+79000000042','');
+    const subject='c'+contact.id;
+    await assign(subject,manager);
+    const old=(name,kennel,note,extra={},status='Закрыт')=>db.query(
+      `INSERT INTO archive_orders(ref,num,ordered,posted,status,total,currency,phones,data)
+        VALUES ($1,'УТ-55',now(),true,$2,200,'руб',$3,$4)`,
+      [randomUUID(),status,[contact.phone],{name,kennel,note,lines:[{qty:1,name:'Корм'}],...extra}]);
+    const list=q=>page('/manager?q='+encodeURIComponent(q));
+    const card=()=>page('/manager/'+subject);
+    const desk=require('../src/deskData');
+    const employee={...manager,role:'manager'};
+    await old('Иванова Анна','Чужие','Получатель: Иванова Анна');
+    await old('Тестова Вера','Другие','Менеджер Тестова Вера');
+    await old('Смирнова Катя','Закрытые','',{redacted:true});
+    await old('Волкова Ева','Служебные','',{service:[contact.phone]});
+    await old('Сидорова Инна','Отменённые','',{},'Отменён');
+    await old('Московская Область','','Московская Область');
+    assert.ok((await list(contact.phone)).includes('Контакт № '+contact.id));
+    await old('Семёнова Алёна','Белый Лотос','Заводчик Семёнова Алёна\nПитомник «Белый Лотос»');
+    await old('Семенова Алена Юрьевна','','Питомник Горная Заря\nСеменова Алена Юрьевна');
+    for(const q of ['семёнова','ГОРНАЯ ЗАРЯ','лотос',contact.phone]){
+      const result=await list(q);
+      assert.match(result,/Семенова Алена Юрьевна →/);
+      assert.match(result,/Белый Лотос/);
+      assert.match(result,/Горная Заря/);
+      assert.doesNotMatch(result,/Чужие|Другие|Закрытые|Служебные|Отменённые/);
+    }
+    assert.match(await card(),/<h1>Семенова Алена Юрьевна<\/h1>/);
+    assert.match(await card(),/Имя из архива 1С/);
+    const found=await desk.clients(db,employee,'горная заря');
+    assert.equal(found.length,1);
+    assert.equal(found[0].name,'');
+    assert.equal(found[0].hint,'Семенова Алена Юрьевна');
+    assert.deepEqual(found[0].kennelNames.sort(),['Белый Лотос','Горная Заря']);
+    assert.deepEqual(await one('SELECT display_name,kennel FROM archive_contacts WHERE id=$1',[contact.id]),{display_name:'',kennel:''});
+    await old('Семенова Инна','Другая семья','');
+    assert.ok((await list(contact.phone)).includes('Контакт № '+contact.id));
+    assert.ok(!(await list('горная заря')).includes('mc-'+subject+'"'));
+    await db.query("UPDATE archive_contacts SET display_name='Проверенное имя',kennel='Своя запись' WHERE id=$1",[contact.id]);
+    const result=await list('своя запись');
+    assert.match(result,/Проверенное имя →/);
+    assert.doesNotMatch(result,/Чужие|Горная Заря|Другая семья/);
+  });
 });

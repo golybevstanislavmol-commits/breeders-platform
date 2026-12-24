@@ -223,6 +223,7 @@ async function save(db,req) {
   const routingError=await require('./onec/orderRouting').apply(details,b,o);
   check(!routingError,routingError,409);
   await require('./deskSeries').apply(db,items,b.lines,details,o);
+  const kennelsSaved=await D.saveKennels(db,req,o.user_id,o.stopped);
   const log=changes(o,items,total,details,comment);
   const delta=audit.diff(o,{...o,items,total,details,comment,address:details.address});
   if (o.exchange && (log.length || delta.length)) {
@@ -243,7 +244,7 @@ async function save(db,req) {
       await db.query("UPDATE ut_orders SET job=job-'seriesWarning' WHERE order_id=$1",[o.id]);
       await audit.record(db,o,req.user.id,{note:'После отказа по серии сохранён прежний состав заказа 1С'});
     }
-    return false;
+    return kennelsSaved;
   }
   await db.query(`UPDATE orders SET items=$2,total=$3,address=$4,details=$5,comment=$6,
     series_alert=NULL,onec_review=CASE WHEN series_alert IS NULL THEN onec_review END,

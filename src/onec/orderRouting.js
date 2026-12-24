@@ -97,14 +97,20 @@ async function apply(details,body,order={},get=module.exports.directory,env=proc
     if(!stores.includes(key)||!warehouseFor(key,env))return 'Склад заказа не связан с 1С. Проверьте настройки.';
     details.orderWarehouse=key;
   }
-  const id=body.division;
-  if(!id||id===prev.division?.id){
+  // В ранее открытых формах могло остаться явное значение. Проверяем его по тому же справочнику.
+  const requested=ref(body.division);
+  if(body.division&&!requested)return 'Обновите форму заказа, чтобы определить подразделение 1С.';
+  const sameRoute=key===prev.orderWarehouse && details.method===prev.method;
+  const keep=requested ? requested===prev.division?.id : order.exchange || !key || (sameRoute && prev.division);
+  if(keep){
     if(prev.division)details.division=prev.division;
     return;
   }
-  if(!ref(id))return 'Выберите подразделение из справочника 1С.';
-  const unit=(await get()).divisions.find(d=>d.id===ref(id));
-  if(!unit)return 'Подразделение недоступно. Обновите заказ и выберите его заново.';
+  const {divisions,defaults,courierDefaults}=await get();
+  const courier=details.method==='courier' && courierDefaults?.[key];
+  const unitId=requested || courier || defaults?.[key];
+  const unit=divisions.find(d=>d.id===unitId);
+  if(!unit)return 'Не удалось определить подразделение склада в 1С. Обновите страницу и повторите попытку.';
   details.division=unit;
 }
 

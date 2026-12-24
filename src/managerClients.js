@@ -10,6 +10,7 @@ const { isLead, currentStaff, eligible, teamView, ownerFilter } = require('./dep
 
 const date = d => d.split('-').reverse().join('.');
 const pageSize = 25;
+const {fold,display,withLabels} = require('./services/clientLabels');
 
 // An archive contact and the guest attached to it have a single owner, by c<id>.
 function contacts() {
@@ -21,7 +22,7 @@ function contacts() {
     u.name,u.kennel,u.city
   FROM users u WHERE NOT u.is_admin AND u.role='breeder' AND u.desk_contact_id IS NULL
   UNION ALL
-  SELECT 'c'||c.id,c.phone,coalesce(nullif(c.display_name,''),g.name,''),c.kennel,g.city
+  SELECT 'c'||c.id,c.phone,coalesce(nullif(trim(c.display_name),''),trim(g.name),''),coalesce(nullif(trim(c.kennel),''),g.kennel,''),g.city
   FROM archive_contacts c LEFT JOIN users g ON g.desk_contact_id=c.id AND g.desk_guest
   WHERE c.disposition='customer' OR (c.disposition='pending' AND NOT c.suspect)
 ), assigned AS (
@@ -51,11 +52,12 @@ async function list(db,user,query,key=null) {
   const state = params(query,user);
   const digits = require('./input').phoneSearch(state.q) || '';
   // Область доступа к карточке не зависит от фильтров списка.
-  const {rows:[data]} = await db.query(`${contacts()}, matching AS (
-    SELECT * FROM assigned
+  const byPhone=digits.length>=7;
+  const labels=withLabels('assigned',byPhone?"a.subject=$4 OR strpos(a.phone,$3)>0":"a.subject=$4 OR $6='' OR a.manager::text=$6",byPhone);
+  const {rows:[data]} = await db.query(`${contacts()}, ${labels}, matching AS (
+    SELECT * FROM named
     WHERE ($6='' OR coalesce(manager::text,'free')=$6)
-      AND ($2='' OR strpos(translate(lower(concat_ws(' ',name,kennel,city)),
-      'АБВГДЕЁЖЗИЙКЛМНОПРСТУФХЦЧШЩЪЫЬЭЮЯё','абвгдеежзийклмнопрстуфхцчшщъыьэюяе'),$2)>0
+      AND ($2='' OR strpos(${fold("concat_ws(' ',name,hint,kennel,array_to_string(archive_kennels,' '),city)")},$2)>0
       OR ($3<>'' AND strpos(phone,$3)>0))
   )
   SELECT count(*)::int AS all,
@@ -66,12 +68,12 @@ async function list(db,user,query,key=null) {
       WHERE u.role IN ('manager','lead_manager') AND NOT u.is_admin AND NOT u.desk_guest
       GROUP BY u.id ORDER BY u.name,u.id
     ) s) AS staff,
-    (SELECT row_to_json(a) FROM assigned a WHERE subject=$4) AS selected,
+    (SELECT row_to_json(a) FROM named a WHERE subject=$4) AS selected,
     ARRAY(SELECT row_to_json(s) FROM matching s
-      ORDER BY name, subject LIMIT ${pageSize} OFFSET $5) AS rows
+      ORDER BY nullif(coalesce(hint,name),'') NULLS LAST, subject LIMIT ${pageSize} OFFSET $5) AS rows
   FROM matching`,[user.id??user,state.q.toLowerCase().replaceAll('ё','е'),digits,key,
     (state.page-1)*pageSize,state.team?state.owner:String(user.id??user)]);
-  return { ...state,...data,pages:Math.ceil(data.all/pageSize),
+  return { ...state,...data,rows:data.rows.map(display),selected:data.selected&&display(data.selected),pages:Math.ceil(data.all/pageSize),
     teamOrder:state.team || data.selected?.manager!==user.id, viewerId:user.id };
 }
 
@@ -103,14 +105,14 @@ async function profile(db,user,contact,query) {
 
 const clientStyles = html`<link rel="stylesheet" href="/managerClients.css?v=4">`;
 const styles = html`<link rel="stylesheet" href="/desk.css?v=14">${clientStyles}`;
-const name = a => a.name||'Контакт № '+a.subject.slice(1);
+const name = a => a.name||a.hint||'Контакт № '+a.subject.slice(1);
 
 function rows(data) {
   return html`<section class="ds-orders mc-rows" aria-label="Клиенты">
     ${data.rows.map(a=>html`<a id="mc-${a.subject}" class="mc-row" href="${href(data,a.subject)}"
       aria-current="${data.selected?.subject===a.subject?'page':'false'}">
       <b>${name(a)} →</b>
-      ${[a.kennel,a.city].filter(Boolean).join(' · ')}
+      ${[a.kennelNames?.join(' · ')||a.kennel,a.city].filter(Boolean).join(' · ')}
       ${a.result==='stop'&&html`<small class="ds-warn">Не связываться</small>`}
       <small>${a.phone}</small>
       ${data.team&&html`<small class="${!a.manager&&'ds-attention'}">${a.owner?'Ответственный · '+a.owner:'Без ответственного'}</small>`}
@@ -154,7 +156,7 @@ function directory(data) {
           <option value="free" ${data.owner==='free'&&'selected'}>Без ответственного</option>
           ${data.staff.map(m=>html`<option value="${m.id}" ${data.owner===String(m.id)&&'selected'}>${m.name}</option>`)}
         </select>`}
-      <input type="search" aria-label="Поиск клиента" name="q" value="${data.q}" maxlength="100" placeholder="Поиск клиента">
+      <input type="search" aria-label="Поиск клиента" name="q" value="${data.q}" maxlength="100" placeholder="Имя, телефон или питомник">
       <button class="ds-btn">Найти</button>
       ${(data.q||data.owner)&&html`<a href="${href({...data,page:1,q:'',owner:''})}">Сбросить</a>`}
     </form>
@@ -255,7 +257,8 @@ function card(data,{orders,links,history,actions,stats,addresses},csrf) {
       <aside>${data.rows.length?rows(data):html`<a href="${href({team:data.team})}">Все клиенты →</a>`}</aside>
       <section class="ds-box">
         <div class="ds-pair mc-top">
-          <div><h1>${name(a)}</h1><small>${[a.kennel,a.city].filter(Boolean).join(' · ')}</small>
+          <div><h1>${name(a)}</h1><small>${[a.kennelNames?.join(' · ')||a.kennel,a.city].filter(Boolean).join(' · ')}</small>
+            ${a.hint&&html`<small>Имя из архива 1С</small>`}
             ${a.result==='stop'?html`<span>${a.phone}</span>`:html`<a href="tel:${a.phone}">${a.phone}</a>`}</div>
           <a class="ds-btn ds-soft" href="/manager/orders/new?subject=${a.subject}${data.teamOrder?'&team=1':''}">Оформить заказ</a>
         </div>

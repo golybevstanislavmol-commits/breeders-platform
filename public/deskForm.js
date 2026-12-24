@@ -11,19 +11,11 @@
   const submit = form.querySelector('.df-submit');
   const submitText = submit.textContent;
   const stores = JSON.parse(form.dataset.stores);
-  const orderWarehouse=field('orderWarehouse'), division=field('division');
-  let manualDivision=!!division.value, lastSuggestion='';
-  function suggestDivision(){
-    const option=orderWarehouse.selectedOptions[0]?.dataset;
-    if(division.value&&division.value!==lastSuggestion)manualDivision=true;
-    if(division.disabled||manualDivision||division.validity.customError||orderWarehouse.disabled)return;
-    division.value=lastSuggestion=(field('method').value==='courier'?option?.courierDivision:option?.division)||'';
-  }
-  orderWarehouse.addEventListener('change',()=>{suggestDivision();totals()});
+  const orderWarehouse=field('orderWarehouse');
+  orderWarehouse.addEventListener('change',()=>totals());
   form.addEventListener('change',e=>{
-    if(e.target.name==='method'){suggestDivision();totals()}
+    if(e.target.name==='method')totals();
   });
-  division.addEventListener('change',()=>{manualDivision=!!division.value;totals()});
   let retryBody = null;
   const cart = new Map();
   const lineSeries = choice => choice?.map(({key, packs}) => ({key, packs})) ?? null;
@@ -682,13 +674,22 @@
     show('addresses', buttons.length > 0);
   }
 
-  const clientName = c => c.name?.trim() || 'Контакт № ' + c.subject.slice(1);
-  const clientText = c => [!c.stopped && c.phone, c.kennel, c.city,
-    c.subject === 'new' ? '' : c.subject.startsWith('c') ? 'Архив' : c.guest ? 'Без кабинета' : 'Есть кабинет',
+  const clientName = c => c.name?.trim() || c.hint || 'Контакт № ' + c.subject.slice(1);
+  const kennelNames = c => c.kennelNames?.length ? c.kennelNames : (c.kennel || '').split(';').map(n => n.trim()).filter(Boolean);
+  const clientText = c => [!c.stopped && c.phone, c.city,
+    !c.name?.trim() && c.hint ? 'Имя из архива 1С'
+      : c.subject === 'new' ? '' : c.subject.startsWith('c') ? 'Архив' : c.guest ? 'Без кабинета' : 'Есть кабинет',
     c.firstOrder && (field('order_manager') ? 'Без ответственного · закрепим за выбранным менеджером 1С'
       : 'Без ответственного · после создания заказа клиент закрепится за вами'),
     !c.stopped && (c.hasAddresses || c.addresses?.length > 0) && 'Есть адрес доставки',
     c.stopped && 'Не связываться'].filter(Boolean).join(' · ');
+  function clientInfo(c) {
+    if (!c) return [];
+    const info = [node('b', '', clientName(c)), node('small', '', clientText(c))];
+    const names = kennelNames(c);
+    if (names.length) info.push(node('small', '', (names.length === 1 ? 'Питомник' : 'Питомники') + ' · ' + names.join('; ')));
+    return info;
+  }
   const loyalty = edit ? null : window.deskPoints({form, field, el, request, totals, money});
   let selectedPhone = '';
   function selectClient(c) {
@@ -702,8 +703,9 @@
     show('selected', !!c);
     show('new', fresh);
     show('missing', !!c && !fresh && !c.name?.trim());
-    el('selected').querySelector('.df-info').replaceChildren(
-      node('b', '', c && clientName(c)), node('small', '', c && clientText(c)));
+    field('kennel_names').value = '';
+    show('kennels', !!c && !c.stopped && !kennelNames(c).length);
+    el('selected').querySelector('.df-info').replaceChildren(...clientInfo(c));
     if (c && !c.firstOrder && !fresh && !repeat && !edit) {
       const orders=node('a','df-history','Выбрать прошлый заказ');
       orders.href=base+'?view=all&subject='+encodeURIComponent(c.subject);
@@ -720,7 +722,7 @@
   }
   const clearClients = !edit ? search(el('client'), el('clients'), true, c => {
     const btn = button('', () => selectClient(c), 'df-match');
-    btn.append(node('b', '', clientName(c)), node('small', '', clientText(c)));
+    btn.append(...clientInfo(c));
     return btn;
   }) : null;
   el('change')?.addEventListener('click', () => {
@@ -1018,10 +1020,9 @@
     el('picker-count').textContent = 'В заказе · ' + count + ' шт.';
     el('picker-cost').textContent = blocked ? 'Проверьте состав' : money(goods);
     el('method').textContent = pickup ? 'Самовывоз' : 'Доставка';
-    const routing=[orderWarehouse,division].filter(f=>f.value).map(f=>f.selectedOptions[0].textContent);
     refreshSeries();
-    show('routing',!!routing.length);
-    el('routing').textContent=routing.join(' · ');
+    show('routing',!!orderWarehouse.value);
+    el('routing').textContent=orderWarehouse.selectedOptions[0]?.textContent || '';
     for(const badge of form.querySelectorAll('.df-stock [data-store]'))
       badge.classList.toggle('df-chosen',badge.dataset.store===orderWarehouse.value);
     show('warehouse', pickup);

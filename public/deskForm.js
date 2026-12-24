@@ -1020,7 +1020,7 @@
     submit.disabled = empty || form.inert || lock?.blocked || (!retryBody && (blocked || priceChanged || pointsConflict || lotError || (routed && !calc?.ready)));
     const amount = (cents - points * 100 + Math.round((fee || 0) * 100)) / 100;
     const person = edit || field('subject').value === 'new';
-    notes?.update({pickup,keep,dynamic,calc,points,address:addressFields?.read(),
+    notes?.update({pickup,keep,dynamic,points,address:addressFields?.read(),
       name:person ? field('name')?.value.trim() : field('buyer_name')?.value.trim() || selectedName,
       phone:person ? field('phone')?.value.trim() : selectedPhone,
       amount:empty || blocked || pointsConflict || (routed && !calc?.ready) ? null : amount});

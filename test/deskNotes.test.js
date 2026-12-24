@@ -41,7 +41,7 @@ test('Строки о доставке и суммах появляются по
   const manual = new Set();
   const custom = print(start).replace(start.date+'\n','').replace(start.number,'Моя заметка');
   const filled = merge(start,courier,custom,manual);
-  assert.match(filled,/Москва · Север/);
+  assert.doesNotMatch(filled,/Москва|Север/);
   assert.match(filled,/Списано баллов: 50/);
   const atPoint = merge(courier,pickup,filled,manual);
   assert.match(atPoint,/Самовывоз · Склад · 9–19/);
@@ -50,4 +50,13 @@ test('Строки о доставке и суммах появляются по
   assert.doesNotMatch(back,/Когда:|Заказ сайта/);
   assert.match(back,/Моя заметка/);
   assert.match(back,/Курьером · Тверь/);
+});
+
+test('Смена маршрута не добавляет строку в комментарий и не убирает текст менеджера', () => {
+  const before = templates(data);
+  const next = templates({...data, route:'Юг', warehouse:'Краснодар'});
+  assert.deepEqual(next,before);
+  assert.doesNotMatch(print(before.order),/Москва|Север/);
+  const written = print(before.order)+'\nМосква · Север';
+  assert.equal(merge(before.order,next.order,written,new Set()),written);
 });

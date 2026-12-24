@@ -218,7 +218,7 @@
       function commit() {
         const stale = !calendar && dates.length && !dates.includes(selected);
         message(stale ? 'Выбранная дата недоступна. Выберите другую дату. ' + text : text, !!(stale || q.belowMinimum));
-        state = { ready: !stale && !q.belowMinimum, price, caption, route:q.route, warehouse:q.warehouse };
+        state = { ready: !stale && !q.belowMinimum, price, caption };
         ticket.value = state.ready ? result.ticket : '';
       }
       current = result;

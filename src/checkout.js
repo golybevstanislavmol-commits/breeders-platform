@@ -186,7 +186,7 @@ function detailsText(o, { forOnec = false } = {}) {
   const buyer = d.for_other && d.buyer && `Заказчик: ${d.buyer.name}, ${d.buyer.phone}`;
   const payment = `Оплата: ${(PAYMENTS[d.payment] || [d.payment])[0]}`;
   const lines = forOnec
-    ? [recipient, address, when, route, note, buyer, payment]
+    ? [recipient, address, when, note, buyer, payment]
     : [address, route, note, when, recipient, buyer, payment,
        `Связаться: ${CONTACTS[d.contact] || 'Позвонить'}`,
        d.method === 'courier' && `Доставка: ${deliveryCost(d)}`];
@@ -261,7 +261,7 @@ function cartPage({ items, out, balance, tier, earn }) {
 function deliveryAssets(dynamic) {
   return html`<link rel="stylesheet" href="/deliveryCheckout.css?v=2">
     <script defer src="/checkoutAddress.js?v=1"></script>
-    ${dynamic && html`<script defer src="/deliveryCheckout.js?v=8"></script>`}`;
+    ${dynamic && html`<script defer src="/deliveryCheckout.js?v=9"></script>`}`;
 }
 
 function deliveryPanel(date = '') {

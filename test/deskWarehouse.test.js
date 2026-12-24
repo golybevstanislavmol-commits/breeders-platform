@@ -38,7 +38,8 @@ test('Проверка расходного ордера отдельно от �
       body:new URLSearchParams({phone,password})});
     assert.equal(res.status,302);
     const cookie = res.headers.get('set-cookie').split(';')[0];
-    return path=>fetch(base+path,{redirect:'manual',headers:{cookie}});
+    return (path,body)=>fetch(base+path,{redirect:'manual',headers:{cookie,origin:base},
+      method:body?'POST':'GET',body:body&&new URLSearchParams(body)});
   }
 
   const one = async (sql,args)=>(await db.query(sql,args)).rows[0];
@@ -56,6 +57,15 @@ test('Проверка расходного ордера отдельно от �
   const job = {ref:randomUUID(),number:'00УТ-000123',version:'v1',warehouse:'clear',action:'poll',
     posted:true,remote:'КОбеспечению',map:{retail:true},lineStatuses:{byLine:{}}};
   await db.query("INSERT INTO ut_orders(order_id,state,job) VALUES($1,'synced',$2)",[id,job]);
+  const snapshot=async(orderId,{payment='unpaid',paid=0,stale=false}={})=>{
+    await db.query(`INSERT INTO ut_payment_snapshots
+      (ref,state,total,paid,due,stale,checked_at,next_check,source_version)
+      SELECT (u.job->>'ref')::uuid,$2,((o.total-o.points_used)*100)::bigint,$3::bigint,
+        ((o.total-o.points_used)*100)::bigint-$3,$4,now(),now()+interval '5 minutes',
+        concat_ws(':','s',o.id,o.status,o.edit_revision,u.job->>'version',u.observed_version)
+      FROM orders o JOIN ut_orders u ON u.order_id=o.id WHERE o.id=$1`,
+      [orderId,payment,paid,stale]);
+  };
 
   await t.test('В карточке менеджера нет ручного подтверждения заказа и получения',async()=>{
     const card=async()=> (await manager('/manager/orders/'+id)).text();
@@ -73,6 +83,7 @@ test('Проверка расходного ордера отдельно от �
   for (const [read,path,status] of [[manager,'/manager/orders/','new'],[admin,'/admin/desk/','confirmed']]) {
     await t.test(path+id+' · '+status,async()=>{
       await db.query('UPDATE orders SET status=$2 WHERE id=$1',[id,status]);
+      await snapshot(id);
       const before = check.mock.callCount();
       const card = await read(path+id);
       assert.equal(card.status,200);
@@ -111,6 +122,7 @@ test('Проверка расходного ордера отдельно от �
       // Повторный запрос со старой версией отклоняется до обращения в 1С.
       assert.equal((await read(url)).status,409);
       assert.equal(check.mock.callCount(),before+4);
+      await db.query('DELETE FROM ut_payment_snapshots WHERE ref=$1',[job.ref]);
     });
   }
 
@@ -213,5 +225,110 @@ test('Проверка расходного ордера отдельно от �
     assert.match(html,/Счёт <b>нет данных/);
     assert.match(html,/Последний связанный счёт 1С № 00УТ-000456/);
     assert.doesNotMatch(html,/<номер>|К получению курьером|00УТ-000456 · проведён/);
+  });
+
+  const cancellable=async({paymentReview=false,viewer=manager}={})=>{
+    const o=await one(`INSERT INTO orders(user_id,items,total,points_used,address,details,onec_auto,status)
+      VALUES ($1,$2,350,10,'Тестовая 1',$3,true,'confirmed') RETURNING *`,
+      [buyer.id,JSON.stringify([{sku:'A-1',name:'Корм',qty:1,price:350}]),
+        {method:'pickup',delivery_price:0,payment:'online',payment_review:paymentReview}]);
+    const hash=require('../src/onec/exchange').fingerprint(o);
+    await db.query("INSERT INTO ut_orders(order_id,state,job) VALUES($1,'synced',$2)",
+      [o.id,{...job,ref:randomUUID(),number:'00УТ-'+String(o.id).padStart(6,'0'),hash}]);
+    const path='/manager/orders/'+o.id;
+    const card=async()=> (await viewer(path)).text();
+    const post=(html,status,extra={})=>viewer(path+'/status',{
+      token:html.match(/name="token" value="([^"]+)"/)[1],from:o.status,note:'Отказ клиента',
+      edit_revision:o.edit_revision,last_event:0,status,...extra});
+    const read=()=>one(`SELECT o.status,o.cancel_request_id,o.points_used,u.state,u.job
+      FROM orders o JOIN ut_orders u ON u.order_id=o.id WHERE o.id=$1`,[o.id]);
+    return {id:o.id,card,post,read};
+  };
+
+  await t.test('Онлайн по ссылке, списаны баллы, 1С подтверждает отсутствие оплаты. Отмена идёт на повторную сверку',async()=>{
+    const {id,card,post,read}=await cancellable();
+    await snapshot(id);
+    const html=await card();
+    assert.match(html,/value="cancelled"/);
+    assert.doesNotMatch(html,/value="request_cancel"/);
+    assert.equal((await post(html,'cancelled')).status,303);
+    const saved=await read();
+    assert.equal(saved.cancel_request_id,null);
+    assert.equal(saved.status,'confirmed');
+    assert.equal(saved.points_used,10);
+    assert.equal(saved.state,'queued');
+    assert.equal(saved.job.action,'cancel');
+    assert.equal(saved.job.cancelCheck.actor,staff.id);
+    assert.equal(saved.job.cancelCheck.note,'Отказ клиента');
+    assert.equal((await db.query("SELECT FROM points WHERE reason='refund' AND ref_id=$1",[id])).rowCount,0);
+  });
+
+  await t.test('Главный менеджер не может отменить заказ в обход уже поданного запроса при последующем обновлении оплаты',async()=>{
+    const lead=await user('+79000000055','lead_manager');
+    const viewer=await login(lead.phone);
+    const {id,read,card,post}=await cancellable({viewer});
+    await snapshot(id);
+    const before=await card();
+    assert.match(before,/value="cancelled"/);
+    await db.query("UPDATE ut_payment_snapshots SET stale=true WHERE ref=$1",[(await read()).job.ref]);
+    assert.equal((await post(await card(),'request_cancel')).status,303);
+    const pending=await read();
+    await db.query("UPDATE ut_payment_snapshots SET stale=false WHERE ref=$1",[pending.job.ref]);
+    const html=await card();
+    assert.match(html,/Запрос на отмену у администратора/);
+    assert.doesNotMatch(html,/value="cancelled"/);
+    assert.ok([403,409].includes((await post(before,'cancelled',{last_event:pending.cancel_request_id,
+      request_id:pending.cancel_request_id,reviewed:'yes'})).status));
+    assert.deepEqual(await read(),pending);
+    const path='/admin/desk/'+id;
+    const page=await (await admin(path)).text();
+    assert.match(page,/Оплата проверена/);
+    const form={token:page.match(/name="token" value="([^"]+)"/)[1],from:'confirmed',
+      status:'cancelled',request_id:pending.cancel_request_id,note:'Проверено',last_event:pending.cancel_request_id};
+    assert.equal((await admin(path+'/status',form)).status,409);
+    assert.equal((await admin(path+'/status',{...form,reviewed:'yes'})).status,303);
+    const saved=await read();
+    assert.equal(saved.state,'queued');
+    assert.equal(saved.job.action,'cancel');
+    assert.equal(saved.job.cancelCheck,undefined);
+  });
+
+  await t.test('Банк подтвердил оплату после открытия карточки. Отмена из старой формы не проходит',async()=>{
+    const {id,card,post,read}=await cancellable();
+    await snapshot(id);
+    const before=await card();
+    assert.match(before,/value="cancelled"/);
+    await db.query(`INSERT INTO order_payment_checks
+      (order_id,bank_id,bank_number,edit_revision,amount_kopecks,state)
+      VALUES ($1,$2,$3,0,34000,'paid')`,[id,randomUUID(),randomUUID()]);
+    assert.ok([403,409].includes((await post(before,'cancelled')).status));
+    assert.equal((await read()).state,'synced');
+    assert.match(await card(),/value="request_cancel"/);
+  });
+
+  for (const [label,opts] of [
+    ['Полная оплата',{payment:'paid',paid:34000}],
+    ['Частичная оплата',{payment:'partial',paid:200}],
+    ['Устаревшая сверка',{stale:true}],
+    ['Нет сведений об оплате',{missing:true}],
+    ['Открытая ссылка без ответа банка',{link:true}],
+    ['Особая проверка оплаты',{paymentReview:true}],
+  ]) await t.test(label+'. Менеджер передаёт отмену администратору',async()=>{
+    const {id,card,post,read}=await cancellable(opts);
+    if (!opts.missing) await snapshot(id,opts);
+    if (opts.link) await db.query(`INSERT INTO order_payment_links
+      (code,order_id,bank_number,edit_revision,amount_kopecks,actor,expires_at)
+      VALUES ($1,$2,$3,0,34000,$4,now()+interval '1 hour')`,[randomUUID(),id,randomUUID(),staff.id]);
+    const html=await card();
+    assert.match(html,/value="request_cancel"/);
+    assert.doesNotMatch(html,/value="cancelled"/);
+    assert.ok([403,409].includes((await post(html,'cancelled',{reviewed:'yes'})).status));
+    assert.equal((await read()).cancel_request_id,null);
+    assert.equal((await post(html,'request_cancel')).status,303);
+    const saved=await read();
+    assert.ok(saved.cancel_request_id);
+    assert.equal(saved.status,'confirmed');
+    assert.equal(saved.state,'synced');
+    assert.equal(saved.job.action,'poll');
   });
 });

@@ -14,7 +14,8 @@ const transitions = {
   shipped: [], // Факт выдачи со склада не подтверждает вручение.
 };
 
-// Сверка платежа не заменяет согласование отмены и возврата.
+// При смене способа оплаты сохраняем прежнюю отметку для проверки.
+// У отмены отдельные правила, учитывающие взаиморасчёты с заказом.
 const paymentEditBlock = 'Сначала согласуйте изменение оплаты с администратором.';
 const reviewPayment = o => o.points_used > 0 || !!o.details?.payment_review || ['online','invoice'].includes(o.details?.payment);
 
@@ -51,7 +52,7 @@ function nextStatuses(order) {
 }
 
 // Вызывается внутри транзакции после SELECT заказа FOR UPDATE.
-async function change(db, o, { status, total = o.total, actor, managerNote = o.manager_note, cancelReason, reviewed = false }) {
+async function change(db, o, { status, total = o.total, actor, managerNote = o.manager_note, cancelReason, reviewed = false, adminList = false }) {
   const allowed = transitions[orderStatus(o)];
   if (o.delivery_status==='courier' && status!==o.status) {
     return {error:'Заказ передан курьеру. Сначала уточните статус доставки.'};
@@ -61,7 +62,7 @@ async function change(db, o, { status, total = o.total, actor, managerNote = o.m
   }
   if (total !== o.total) return { error: 'Сумму заказа нельзя менять отдельно от товаров.' };
   if ((o.cancel_request_id && status !== 'cancelled') ||
-      (status === 'cancelled' && (o.cancel_request_id || reviewPayment(o)) && !reviewed)) {
+      (status === 'cancelled' && !reviewed && (o.cancel_request_id || await require('./cancelPayment').currentReason(db,o,adminList)))) {
     return { error: 'Администратору нужно проверить оплату и отмену в рабочем месте.' };
   }
   if (status === 'cancelled' && !cancelReason?.trim()) return { error: 'Укажите причину отмены.' };
@@ -86,7 +87,8 @@ async function change(db, o, { status, total = o.total, actor, managerNote = o.m
     if (status === 'cancelled') {
       if (o.status !== 'confirmed' && !(link.retail && o.status==='new')) return { error: 'Отмена после отгрузки требует проверки' };
       try {
-        await utOrders.cancel(db, o, actor);
+        await utOrders.cancel(db, o, actor, {verifyPayment:!reviewed,note:cancelReason});
+        if (!reviewed) return { queued: 'Проверяем оплату и склад в 1С. При оплате или ошибке сверки платежа запрос получит администратор.' };
         return { queued: 'Отмена в очереди. Баллы вернутся после подтверждения из 1С.' };
       } catch (e) {
         if (!(e instanceof Stop)) throw e;

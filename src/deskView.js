@@ -315,7 +315,7 @@ function warehouseNotice(o,href) {
 }
 
 function cancellation(o,admin,request,fields,url) {
-  const review = flow.reviewPayment(o), ask = review && !admin;
+  const review = require('./cancelPayment').reason(o), ask = review && !admin;
   if (o.cancel_request_id && !admin) return html`<p class="ds-tip">Запрос на отмену у администратора. Дождитесь решения.</p>`;
   if (!o.cancel_request_id && !flow.nextStatuses(o).includes('cancelled')) return '';
   return html`<details class="ds-cancel" ${o.cancel_request_id ? 'open' : warehouseGuard(o)}>
@@ -325,8 +325,8 @@ function cancellation(o,admin,request,fields,url) {
         <p>${request?.name} · ${request?.note}</p>`}
       <label>${o.cancel_request_id?'Причина решения':'Причина отмены'}
         <textarea name="note" rows="2" required maxlength="1000"></textarea></label>
-      ${ask ? html`<small>Администратор проверит оплату. До решения заказ и баллы останутся без изменений.</small>` :
-        html`<small>Отмену нельзя отозвать.${o.points_used?' После отмены клиенту вернутся клубные баллы.':''}</small>
+      ${ask ? html`<small>${review} До решения администратора заказ и баллы останутся без изменений.</small>` :
+        html`<small>${!review && o.exchange && 'Перед отменой проверим оплату и склад в 1С. '}Отмену нельзя отозвать.${o.points_used?' После подтверждения отмены клиенту вернутся баллы.':''}</small>
           ${review && html`<label class="ds-check"><input type="checkbox" name="reviewed" value="yes" required>
             Оплата проверена. Подтверждаю отмену. Возврат денег оформляется отдельно.</label>`}`}
       ${(!o.exchange||o.warehouse_state==='clear') && html`<button class="ds-btn" name="status" value="${ask?'request_cancel':'cancelled'}" ${warehouseGuard(o)} ${o.warehouse_check && 'disabled'}>${ask?'Передать администратору':'Отменить заказ № '+o.id}</button>`}

@@ -59,11 +59,14 @@ test('Клиенты менеджера, контакты и общая исто
       assert.doesNotMatch(clients,/Перезвонить|Задача из архива|Не мой клиент/);
     }
     noTasks(await page('/manager/orders'));
-    for(const q of ['МАЙСКИЙ','алена','8 (900) 000-00-13','+7 (900) 000‑00‑13','8 900 000–00–13']){
+    await db.query("INSERT INTO verified_phones(phone,uid) VALUES('+79000000971',$1)",[buyer.id]);
+    assert.doesNotMatch(await page('/manager?q=0971'),/Алёна/);
+    for(const q of ['МАЙСКИЙ','алена','8 (900) 000-00-13','+7 (900) 000‑00‑13','8 900 000–00–13','‎8 900 000–09–71‎']){
       const rows=await page('/manager?q='+encodeURIComponent(q));
       assert.match(rows,/Алёна/);
       assert.doesNotMatch(rows,/Задача из архива|Не мой клиент/);
     }
+    await db.query("DELETE FROM verified_phones WHERE phone='+79000000971'");
     assert.equal((await get('/manager/u'+foreign.id)).status,200);
   });
 

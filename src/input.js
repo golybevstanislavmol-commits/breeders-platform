@@ -11,7 +11,7 @@ const isUrl = (s) => { try { const u = new URL(s); return u.protocol === 'http:'
 
 // Номера из мессенджеров часто содержат неразрывные пробелы и дефисы.
 function phoneSearch(q) {
-  if (!/^[+\d\s().\p{Pd}\u2212\u00ad]+$/u.test(q)) return null;
+  if (!/^[+\d\s().\p{Pd}\u2212\u00ad\u200b-\u200f\u2060]+$/u.test(q)) return null;
   return q.replace(/\D/g,'').replace(/^8(?=\d{10}$)/,'7') || null;
 }
 module.exports = { normPhone, phoneSearch, clean, EMAIL_RE, toInt, isUrl };

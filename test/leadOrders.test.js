@@ -238,11 +238,15 @@ test('Заказы главного менеджера и границы отд�
     for (const hidden of [unknown,suspect]) {
       denied(await history(hidden));
       denied(await head.request(clientOrders(hidden)));
-      assert.deepEqual(await head.search(hidden.phone),[]);
+      denied(await head.request(desk+'/new?subject='+hidden.subject));
     }
+    assert.deepEqual(await head.search(unknown.phone),[unknown.subject]);
+    assert.deepEqual(await head.search(suspect.phone),[]);
     // У свободного клиента подтверждённый номер не открывает свободный архив отдела.
     await db.query("UPDATE archive_contacts SET disposition='customer' WHERE id=$1",[unknown.id]);
     await db.query('INSERT INTO verified_phones(phone,uid,main) VALUES ($1,$2,true)',[unknown.phone,free.id]);
+    assert.deepEqual(await head.search(unknown.phone),[]);
+    denied(await head.create(unknown.subject,{first_phone:unknown.phone}));
     await db.query(`INSERT INTO archive_orders(ref,num,ordered,posted,status,total,currency,phones,data)
       VALUES ($1,'УТ-113',now(),true,'Закрыт',150,'RUB',$2,$3)`,
       [randomUUID(),[unknown.phone],{lines:[{qty:1,name:'Архив',sku:product.sku}]}]);
@@ -464,6 +468,79 @@ test('Заказы главного менеджера и границы отд�
       if (subject!=='new') assert.equal(user_id,account.id);
       assert.deepEqual((await db.query('SELECT manager,actor,owner_change FROM analytics_actions WHERE subject=$1',
         ['u'+user_id])).rows,[{manager:chosen.id,actor:lead.id,owner_change:true}]);
+    }
+  });
+
+  await t.test('Свободный архивный контакт можно выбрать по имени, питомнику и части номера без доступа к истории',async()=>{
+    const contact=await one(`INSERT INTO archive_contacts(phone,display_name,kennel,disposition,city,address,email)
+      VALUES ('+79000009731','Покупательница Тихонова','Белый Иней','customer','Закрытый город','Скрытый адрес','hidden@example.test')
+      RETURNING id,phone,'c'||id AS subject`);
+    const {subject,phone}=contact;
+    const owners=async()=> (await db.query('SELECT manager,actor,owner_change FROM analytics_actions WHERE subject=$1',[subject])).rows;
+    const guests=async()=> (await db.query('SELECT id FROM users WHERE desk_contact_id=$1',[contact.id])).rows;
+    const lookup=desk+'/clients?info=phone', points=desk+'/clients?info=points';
+    const claim={subject,first_phone:phone};
+    denied(await rep.request(lookup,{token:head.token,phone}));
+    denied(await head.request(points,{token:rep.token,...claim}));
+    for (const viewer of [head,rep]) {
+      const {token}=viewer;
+      for (const q of ['тихон','иней','9731']) assert.deepEqual(await viewer.search(q),[subject]);
+      for (const res of [await viewer.request(desk+'/clients',{token,q:'тихон'}),
+        await viewer.request(lookup,{token,phone})]) {
+        assert.equal(res.status,200);
+        assert.doesNotMatch(res.html,/Закрытый город|Скрытый адрес|hidden@example/);
+        const {items}=JSON.parse(res.html);
+        assert.deepEqual(items.map(c=>[c.subject,c.phone,c.firstOrder,c.hasAddresses]),[[subject,phone,true,false]]);
+      }
+      denied(await viewer.request('/manager/'+subject));
+      denied(await viewer.request(clientOrders(contact)));
+      denied(await viewer.request(desk+'/addresses',{token,...claim}));
+      denied(await viewer.request(points,{token,subject}));
+      denied(await viewer.request(points,{token,subject,first_phone:other.phone}));
+      const terms=await viewer.request(points,{token,...claim});
+      assert.equal(terms.status,200);
+      assert.equal(JSON.parse(terms.html).balance,0);
+      denied(await viewer.create(subject));
+      denied(await viewer.create(subject,{first_phone:other.phone}));
+    }
+    const chosen=await createUser('Ответственный за архивного клиента',95,'manager');
+    await db.query('INSERT INTO ut_managers(uid,manager_ref,label,revision) VALUES ($1,$2,$3,1)',
+      [chosen.id,randomUUID(),'Ответственный за архивного клиента']);
+    const form={key:randomUUID(),first_phone:phone,order_manager:chosen.id+':1'};
+    assert.equal((await head.create(subject,{...form,lines:'[]'})).status,400);
+    assert.equal((await head.create(subject,{...form,points:'1'})).status,409);
+    assert.deepEqual(await owners(),[]);
+    assert.deepEqual(await guests(),[]);
+    const created=await head.create(subject,form);
+    assert.equal(created.status,200,created.html.slice(0,200));
+    assert.equal(JSON.parse((await head.create(subject,form)).html).url,JSON.parse(created.html).url);
+    denied(await rep.create(subject,{first_phone:phone}));
+    assert.deepEqual(await owners(),[{manager:chosen.id,actor:lead.id,owner_change:true}]);
+    const orders=(await db.query('SELECT user_id,created_by,onec_manager_id FROM orders WHERE checkout_key=$1',[form.key])).rows;
+    assert.equal(orders.length,1);
+    assert.equal(orders[0].created_by,lead.id);
+    assert.equal(orders[0].onec_manager_id,chosen.id);
+    assert.deepEqual(await guests(),[{id:orders[0].user_id}]);
+    assert.equal((await rep.request(clientOrders(contact))).status,200);
+    assert.equal((await rep.request(desk+'/addresses',{token:rep.token,subject})).status,200);
+  });
+
+  await t.test('Поиск не открывает свободные архивные карточки с ограничениями и конфликтующими номерами',async()=>{
+    const add=async(phone,disposition='pending',suspect=false)=>one(`INSERT INTO archive_contacts(phone,display_name,disposition,suspect)
+      VALUES ($1,'Группа закрытых контактов',$2,$3) RETURNING id,phone,'c'||id AS subject`,[phone,disposition,suspect]);
+    const stopped=await add('+79000009732','customer');
+    await db.query("INSERT INTO analytics_actions(subject,manager,result,note) VALUES ($1,NULL,'stop','')",[stopped.subject]);
+    const linked=await add('+79000009733','customer');
+    await db.query(`INSERT INTO users(name,phone,password_hash,referral_code,desk_guest,desk_contact_id)
+      VALUES ('Гостевой профиль',$1,'!',$2,true,$3)`,[linked.phone.slice(1),randomUUID(),linked.id]);
+    const restricted=[stopped,linked,await add(own.phone,'customer'),await add('+79000009734','service'),
+      await add('+79000009735','pending',true)];
+    for (const viewer of [head,rep]) {
+      assert.deepEqual(await viewer.search('группа закрытых'),[]);
+      for (const c of restricted) {
+        assert.ok(!(await viewer.search(c.phone)).includes(c.subject));
+        denied(await viewer.create(c.subject,{first_phone:c.phone}));
+      }
     }
   });
 

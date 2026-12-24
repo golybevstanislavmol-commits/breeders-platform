@@ -39,6 +39,9 @@ test('Рабочее место менеджера на изолированно
     assert.doesNotMatch(page.text,/Остатки справочные|df-points-earn|Заказ появится в списке новых|Подтвердите его отдельно/);
     assert.match(page.text,/>Создать заказ<\/button>/);
     assert.match(page.text,/id="df-points-input"/);
+    assert.match(page.text,/id="df-buyer-lookup"/);
+    assert.match(page.text,/id="df-phone-conflict"/);
+    assert.match(page.text,/deskBuyerLookup\.js[^]*deskForm\.js/);
     return page.text.match(/(?:name="token"\s+value|data-token)="([^"]+)"/)[1];
   }
   const user = (phone, name, role = 'breeder') => one(
@@ -104,11 +107,61 @@ test('Рабочее место менеджера на изолированно
     assert.equal(Object.values(item.store_stock).reduce((x, y) => x + y, 0), 3);
   });
 
+  const lookupPhone = phone => a(desk + '/clients?info=phone', { token, phone });
+  await t.test('Новый покупатель · поиск по полному номеру возвращает только доступные совпадения', async () => {
+    const path = desk + '/clients?info=phone';
+    denied(await a(path, { token: tokenB, phone: buyer.phone }));
+    denied(await customer(path, { token, phone: buyer.phone }));
+    for (const phone of ['', '000013', '+790000000130', 'тест']) {
+      assert.equal((await lookupPhone(phone)).status, 400);
+    }
+    assert.deepEqual(json(await lookupPhone('+79000000016')), { conflict: false, items: [] });
+    for (const phone of [buyer.phone, '8 (900) 000-00-13', '‎+7 900 000‑00‑13‎', '9000000013']) {
+      const result = json(await lookupPhone(phone));
+      assert.equal(result.conflict, true);
+      assert.deepEqual(result.items.map(c => [c.subject,c.name,c.phone]), [[subject,buyer.name,buyer.phone]]);
+    }
+    const contact = json(await lookupPhone(archived.phone));
+    assert.equal(contact.conflict, true);
+    assert.deepEqual(contact.items.map(c => c.subject), ['c' + archived.id]);
+    const hidden = json(await lookupPhone(second.phone));
+    assert.deepEqual(hidden, { conflict: true, items: [] });
+    assert.deepEqual(json(await admin(adminDesk + '/clients?info=phone', { token:adminToken,phone:buyer.phone }))
+      .items.map(c => c.subject), [subject]);
+  });
+
+  await t.test('Дополнительный номер ищем целиком, без назначения, утечки закрытых карточек и подмены основного', async () => {
+    const phone = '+79000000951';
+    const verified = uid => db.query('INSERT INTO verified_phones(phone,uid) VALUES($1,$2)', [phone, uid]);
+    const clear = () => db.query('DELETE FROM verified_phones WHERE phone=$1', [phone]);
+    const hidden = {conflict:true,items:[]};
+    await verified(buyer.id);
+    const result = json(await lookupPhone('8 (900) 000–09–51'));
+    assert.equal(result.conflict,true);
+    assert.deepEqual(result.items.map(c => [c.subject,c.alternatePhone,c.phone]), [[subject,true,buyer.phone]]);
+    assert.deepEqual((await clients(a,desk,token,phone)).map(c=>c.subject),[subject]);
+    assert.deepEqual(await clients(a,desk,token,'0951'),[]);
+    assert.equal((await one('SELECT manager FROM analytics_actions WHERE subject=$1 ORDER BY id DESC',[subject])).manager,first.id);
+    const add = disposition => db.query('INSERT INTO archive_contacts(phone,disposition) VALUES($1,$2)',[phone,disposition]);
+    await add('customer');
+    assert.deepEqual(json(await lookupPhone(phone)),hidden);
+    await db.query("UPDATE archive_contacts SET disposition='service' WHERE phone=$1",[phone]);
+    assert.deepEqual(json(await lookupPhone(phone)),hidden);
+    await db.query('DELETE FROM archive_contacts WHERE phone=$1',[phone]);
+    await clear();
+    await verified(second.id);
+    assert.deepEqual(json(await lookupPhone(phone)),hidden);
+    await clear();
+  });
+
   await t.test('Проверки на сервере до записи заказа', async () => {
     denied(await create({ token: tokenB }));
     denied(await create({ revision: 'устаревшая форма' }));
     denied(await create({ subject: 'u' + second.id, name: other.name, phone: other.phone }));
-    denied(await create({ subject: 'new', phone: '8 (900) 000-00-14', name: 'Борис', consent: 'yes' }));
+    const duplicate = await create({ subject: 'new', phone: '8 (900) 000-00-14', name: 'Борис', consent: 'yes' });
+    assert.equal(duplicate.status, 409);
+    assert.equal(JSON.parse(duplicate.text).phoneConflict, true);
+    assert.match(JSON.parse(duplicate.text).error, /Номер уже есть/);
     denied(await create({ subject: 'new', phone: '+79000000016', name: 'Наталья', consent: '' }));
     denied(await create({ street: '' }));
     denied(await create({ date:require('../src/delivery/runs').moscowDay(-1) }));
@@ -204,6 +257,9 @@ test('Рабочее место менеджера на изолированно
     assert.equal((await session()('/login', { phone, password })).location, '/login');
     assert.ok((await clients(a, desk, token, phone)).some(c => c.subject === 'u' + o.user_id));
     assert.equal((await clients(b,desk,tokenB,phone))[0].subject,'u'+o.user_id);
+    const match = json(await lookupPhone(phone));
+    assert.equal(match.conflict, true);
+    assert.deepEqual(match.items.map(c => [c.subject,c.phone]), [['u'+o.user_id,phone]]);
     assert.equal((await a(url)).status, 200);
     assert.equal((await b(url)).status,200);
     assert.equal((await db.query('SELECT 1 FROM users WHERE phone=$1', [phone])).rowCount, 0);
@@ -997,5 +1053,35 @@ test('Рабочее место менеджера на изолированно
     assert.equal(json(await head(desk+'/clients?info=points',{subject:key,token:headToken})).balance,50);
     const last=await created(await head(desk+'/new',form({subject:key,token:headToken,points:'50'})));
     assert.deepEqual(await debits(last.id),[{user_id:u.id,amount:-50,created_by:lead.id}]);
+  });
+
+  await t.test('После отказа в дубле тот же заказ можно сохранить для найденной карточки ровно один раз',async()=>{
+    const existing=await user('+79000000967','');
+    const key='u'+existing.id;
+    await assign(key,second);
+    const draft=form({subject:'new',name:'Тестовый покупатель',phone:existing.phone,consent:'yes',
+      lines:JSON.stringify([{...line,customPrice:'3360'}]),street:'Тестовая 71',
+      onec_comment:'Уточнить время',onec_delivery:'Второй подъезд'});
+    const send=()=>a(desk+'/new',draft);
+    assert.equal((await send()).status,409);
+    const match=json(await lookupPhone(draft.phone));
+    assert.deepEqual(match.items.map(c=>c.subject),[key]);
+    draft.subject=match.items[0].subject;
+    delete draft.consent;
+    delete draft.phone;
+    const saved=await created(await send());
+    assert.equal((await created(await send())).id,saved.id);
+    assert.equal(saved.total,6720);
+    assert.equal(saved.user_id,existing.id);
+    assert.equal(saved.details.name,draft.name);
+    assert.equal(saved.details.addr.street,draft.street);
+    assert.deepEqual(saved.details.onecNotes,{order:draft.onec_comment,delivery:draft.onec_delivery});
+    assert.deepEqual((await db.query('SELECT name FROM users WHERE phone IN ($1,$2)',[existing.phone,existing.phone.slice(1)])).rows,[{name:''}]);
+    assert.deepEqual((await db.query('SELECT manager FROM analytics_actions WHERE subject=$1',[key])).rows,[{manager:second.id}]);
+    await db.query("INSERT INTO analytics_actions(subject,manager,result,note) VALUES($1,$2,'stop','')",[key,second.id]);
+    assert.deepEqual(json(await lookupPhone(existing.phone)),{conflict:true,items:[]});
+    const stopped=json(await a(desk+'/clients?info=phone',{phone:existing.phone,search:'1',token})).items[0];
+    assert.equal(stopped.stopped,true);
+    assert.equal(stopped.phone,undefined);
   });
 });

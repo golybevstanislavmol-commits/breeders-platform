@@ -196,7 +196,7 @@ function form({ base, token, key, cfg, client, managers, actorId, repeat = null,
   const dynamic = cfg.courier && cfg.delivery?.enabled;
   const today = require('./delivery/runs').moscowDay();
   const initialDate = courier && previous.date >= today ? previous.date : '';
-  return html`<link rel="stylesheet" href="/deskForm.css?v=23">
+  return html`<link rel="stylesheet" href="/deskForm.css?v=24">
   <link rel="stylesheet" href="/deskLots.css?v=2">
   ${cfg.courier ? deliveryAssets(dynamic) : ''}
   ${edit && html`<div class="df-lock" id="df-lock">
@@ -251,6 +251,7 @@ function form({ base, token, key, cfg, client, managers, actorId, repeat = null,
         </fieldset>
         <fieldset id="df-new" hidden disabled>
           ${contacts()}
+          <div id="df-buyer-lookup" class="df-lookup" role="status" tabindex="-1" hidden></div>
           <label class="df-check"><input type="checkbox" name="consent" value="yes" required>
             Клиент согласился на обработку персональных данных для оформления заказа</label>
           <small>Без личного кабинета и СМС. Номер останется неподтверждённым.</small>
@@ -369,6 +370,7 @@ function form({ base, token, key, cfg, client, managers, actorId, repeat = null,
       <small class="df-warning" id="df-phone-warning" role="status" hidden>Нестандартный формат телефона. Проверьте номер перед отправкой в 1С.</small>
       <small class="df-warning" id="df-blocked" role="status" hidden></small>
       <div id="df-error" role="alert" tabindex="-1" hidden></div>
+      ${!edit && !repeat && html`<button type="button" class="df-link" id="df-phone-conflict" aria-controls="df-buyer-lookup" hidden>Номер уже есть в базе · К покупателю ↑</button>`}
       <a id="df-verify" href="${edit ? edit.href : base + '?view=all&source=manager'}" target="_blank" rel="noopener" hidden>Проверить ${edit ? 'заказ' : 'список'} в новой вкладке ↗</a>
       <button type="button" id="df-add-products" aria-controls="df-picker" aria-haspopup="dialog" hidden>＋ Добавить товары</button>
       <button type="submit" class="df-submit" disabled>${edit ? 'Сохранить изменения' : 'Создать заказ'}</button>
@@ -386,7 +388,8 @@ function form({ base, token, key, cfg, client, managers, actorId, repeat = null,
   ${!edit && html`<script src="/loyaltyPoints.js?v=1" defer></script>
     <script src="/deskRedemption.js?v=2" defer></script>
     <script src="/deskPoints.js?v=3" defer></script>`}
-  <script src="/deskForm.js?v=37" defer></script>`;
+  ${!edit && !repeat && html`<script src="/deskBuyerLookup.js?v=1" defer></script>`}
+  <script src="/deskForm.js?v=38" defer></script>`;
 }
 
 module.exports = { form, clientForForm };

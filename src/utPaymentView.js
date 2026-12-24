@@ -11,7 +11,7 @@ const staleSql = p => `(${p}.stale OR now()>${p}.next_check+interval '15 minutes
     (SELECT last_scan FROM ut_payment_sync WHERE singleton))+interval '36 hours'))`;
 const snapshotField = ref => `(SELECT jsonb_build_object(
     'state',p.state,'total',p.total::text,'paid',p.paid::text,'due',p.due::text,
-    'checked_at',p.checked_at,'stale',${staleSql('p')})
+    'checked_at',p.checked_at,'stale',${staleSql('p')},'closed',p.closed)
   FROM ut_payment_snapshots p WHERE p.ref=${ref}) AS ut_payment`;
 const shopField = snapshotField(shopRef);
 

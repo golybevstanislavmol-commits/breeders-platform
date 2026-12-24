@@ -254,11 +254,12 @@ async function editLocks(db,user,ids,alerts=false,stages=false,number=false) {
   check(typeof ids==='string' && ids.length<=285,'Проверьте номера заказов.');
   const keys=ids.split(',');
   check(keys.length<=26 && keys.every(id=>/^[1-9]\d{0,9}$/.test(id) && +id<=2147483647),'Проверьте номера заказов.');
-  const notice=alerts?`,${amountVersion},CASE WHEN ${needsSeries} THEN o.series_alert->>'at' END AS series_at,
+  const notice=alerts?`,${user.is_admin?amountVersion:'NULL::text AS amount_version'},CASE WHEN ${needsSeries} THEN o.series_alert->>'at' END AS series_at,
     CASE WHEN ${needsSeries} THEN o.series_alert->>'message' END AS series_message`:'';
   const progress=stages?`,${stage} AS order_status,o.delivery_status,
     ut.job->'shipment'->>'uncertain'='true' AS stage_uncertain`:'';
-  const document=number?",nullif(trim(ut.job->>'number'),'') AS remote_number,ut.state AS exchange":'';
+  const document=number?`,nullif(trim(ut.job->>'number'),'') AS remote_number,
+    ${user.is_admin?'ut.state':"nullif(ut.state,'error')"} AS exchange`:'';
   return (await db.query(`${latest} SELECT o.id,${locks.fields}${notice}${progress}${document} ${orderSource(user)}
     AND o.id=ANY($2::int[])`,[scope(user),keys])).rows;
 }
@@ -714,7 +715,8 @@ async function update(db,req) {
       'Повторная отправка недоступна. Обновите карточку заказа.',409);
     await require('./onec/queue').automatic(db,o,actor);
     const {rows:[current]}=await db.query('SELECT onec_review FROM orders WHERE id=$1',[o.id]);
-    if(current.onec_review)return 'Заказ остался на ручной проверке. '+current.onec_review;
+    if(current.onec_review)return req.user.is_admin?'Заказ остался на ручной проверке. '+current.onec_review
+      :'Заказ сохранён на сайте. Передача в 1С не завершена.';
     await audit.record(db,o,actor,{note:'Повторная отправка заказа в 1С после проверки'});
     return 'Заказ в очереди на отправку в 1С.';
   }

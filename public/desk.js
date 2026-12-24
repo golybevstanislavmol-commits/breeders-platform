@@ -40,18 +40,19 @@
     }
     if (busy && !number) return;
     waiting = busy;
-    const status = { working:'Идёт обмен', queued:'В очереди', synced:'Проведён в 1С', done:'Завершено' };
+    const status = { working:'Идёт обмен', queued:'В очереди', synced:'Проведён в 1С', done:'Завершено', error:'Требуется проверка' };
     const caption = document.querySelector('[data-exchange-caption]');
-    if (caption) caption.textContent = ['1С',number,status[order?.exchange] || 'Требуется проверка'].filter(Boolean).join(' · ');
+    if (caption) caption.textContent = ['1С',number,status[order?.exchange] || 'Обмен не завершён'].filter(Boolean).join(' · ');
     if (!busy) {
       numberPanel.removeAttribute('data-await-number');
       const refresh = document.querySelector('[data-refresh-exchange]');
       if (refresh) {
-        refresh.textContent = order?.exchange === 'error' || !number ? 'Проверить обмен с 1С' : 'Обновить данные заказа';
+        refresh.textContent = order?.exchange === 'error' ? 'Проверить обмен с 1С' : 'Обновить данные заказа';
         refresh.parentElement.replaceChildren(refresh);
       }
       if (!number) {
-        numberLabel.textContent = order ? 'Номер 1С не получен. Проверьте обмен.' : 'Проверьте доступ к заказу.';
+        numberLabel.textContent = !order ? 'Проверьте доступ к заказу.' : order.exchange === 'error'
+          ? 'Номер 1С не получен. Проверьте обмен.' : 'Номер 1С пока недоступен.';
         copyNumber.hidden = true;
         copyNumber.dataset.copyNumber = '';
         feedback.textContent = '';

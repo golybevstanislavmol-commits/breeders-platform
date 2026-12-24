@@ -4,8 +4,10 @@ const {fields,options}=require('./deskFilterFields');
 const {teamView}=require('./department');
 const {staleSql}=require('./utPaymentView');
 
-const issues={amounts:'Сверить суммы',series:'Заменить серию',error:'Ошибки 1С',manual:'Проверить в 1С',
-  delivery:'Уточнить доставку',review:'Запросы на отмену',payment:'Проверить оплату',shipment:'Сверить отгрузку'};
+const staffIssues={series:'Заменить серию',delivery:'Уточнить доставку',review:'Запросы на отмену',
+  payment:'Проверить оплату',shipment:'Сверить отгрузку'};
+const adminIssues={amounts:'Сверить суммы',error:'Ошибки 1С',manual:'Проверить в 1С',...staffIssues};
+const issuesFor=admin=>admin?adminIssues:staffIssues;
 const names={wh:'Склад заказа',stage:'Статус заказа',issue:'Что проверить',method:'Способ получения',
   route:'Маршрут',delivery:'Статус доставки',manager:'Менеджер 1С',owner:'Ответственный за клиента',
   author:'Кто оформил',source:'Источник',pay:'Способ оплаты',settlement:'Оплата в 1С',check:'Онлайн-платёж'};
@@ -17,7 +19,7 @@ const sorts={
  stage:['По статусу',`array_position(ARRAY['${Object.keys(ORDER_STATUS).join("','")}'],r.stage)`],
  number:['По номеру 1С','r.num ASC NULLS LAST']
 };
-const labels={...options,stage:ORDER_STATUS,issue:issues,source:{manager:'Менеджер',site:'С сайта'},
+const labels={...options,stage:ORDER_STATUS,source:{manager:'Менеджер',site:'С сайта'},
  settlement:{paid:'Оплачен',unpaid:'Не оплачен',partial:'Оплачен частично',extra:'Переплата',review:'Требуется сверка',unknown:'Нет данных'}};
 const values=x=>Array.isArray(x)?x:x?[x]:[];
 const clean=x=>typeof x==='string'&&!x.includes('\0')?x.trim():'';
@@ -31,6 +33,7 @@ function normalize(user,q) {
   if(key==='owner'&&!team&&!user.is_admin)continue;
   const list=values(q[key]).map(clean).filter(v=>{
    if(!v)return false;
+   if(key==='issue')return Object.hasOwn(issuesFor(user.is_admin),v);
    if(labels[key])return Object.hasOwn(labels[key],v);
    if(key==='route')return v.length<=180;
    return /^[1-9]\d{0,9}$/.test(v)||v===(key==='author'?'site':'free');
@@ -50,16 +53,16 @@ function normalize(user,q) {
 function append(params,extra){
  for(const [key,value] of Object.entries(extra||{}))for(const item of values(value))params.append(key,item);
 }
-function getOptions(managers,routes,team){
+function getOptions(managers,routes,team,admin){
  const staff=Object.fromEntries(managers.map(m=>[m.id,m.name]));
- const result={...labels,route:{...Object.fromEntries(routes.map(r=>[r,r])),__none:'Без маршрута'},
+ const result={...labels,issue:issuesFor(admin),route:{...Object.fromEntries(routes.map(r=>[r,r])),__none:'Без маршрута'},
   author:{...staff,site:'Покупатель'},manager:{...staff,free:'Не выбран'}};
- if(team)result.owner={...staff,free:'Без ответственного'};
+ if(team||admin)result.owner={...staff,free:'Без ответственного'};
  return result;
 }
 
 // Одна строка на заказ. В группировки не попадают контакты, товары и документы УТ.
-function projection(needsSeries,assignable) {
+function projection(needsSeries,assignable,issues) {
  const settlement=`CASE WHEN ps.ref IS NULL THEN 'unknown'
    WHEN ${staleSql('ps')} OR (ps.due>0 AND pc.state='paid')
     OR ps.total IS DISTINCT FROM 100*${fields.amount}
@@ -85,17 +88,21 @@ function projection(needsSeries,assignable) {
   (${active}) AS active,(l.manager IS NULL AND ${assignable}) AS unassigned,
   ${Object.entries(expressions).map(([k,v])=>`(${v}) AS "${k}"`).join(',\n  ')},
   CASE WHEN ${active} THEN array_remove(ARRAY[
-   ${Object.entries(reasons).map(([k,v])=>`CASE WHEN ${v} THEN '${k}' END`).join(',\n   ')}
+   ${Object.keys(issues).map(k=>`CASE WHEN ${reasons[k]} THEN '${k}' END`).join(',\n   ')}
   ],NULL) ELSE '{}'::text[] END AS issue`;
 }
 
-function viewFilters(team) {
+// «Весь отдел» расширяет список заказов, но не открывает причины для администратора.
+function viewFilters(user,query) {
+ const team=teamView(user,query)||user.is_admin;
+ const issues=issuesFor(user.is_admin);
  const views={open:['В работе','r.active'],all:['Все','TRUE']};
  const plural=['Новые','Подтверждены','Переданы на склад','К отгрузке','Подготовлены','Частично отгружены','Отгружены','Доставлены','Отменены'];
  Object.keys(ORDER_STATUS).forEach((key,i)=>{views[key]=[plural[i],`r.stage='${key}'`]});
  for(const [k,name] of Object.entries(issues))views[k]=[name,`'${k}'=ANY(r.issue)`];
  if(team)views.free=['Без ответственного','r.active AND r.unassigned'];
- return views;
+ const view=typeof query.view==='string'&&Object.hasOwn(views,query.view)?query.view:'open';
+ return {team,issues,views,view};
 }
 const calendar=`(now() AT TIME ZONE 'Europe/Moscow')::date`;
 const days={today:`r.day=to_char(${calendar},'YYYY-MM-DD')`,
@@ -119,9 +126,7 @@ function conditions(f,bind){
 // Условия разных групп пересекаются. Счётчик варианта исключает собственную
 // группу, чтобы рядом с выбранным складом можно было добавить ещё один.
 async function select(db,{user,query,where,latest,args,needsSeries,assignable,pageSize,preview,compact}){
- const team=teamView(user,query)||user.is_admin;
- const views=viewFilters(team);
- const view=typeof query.view==='string'&&Object.hasOwn(views,query.view)?query.view:'open';
+ const {team,issues,views,view}=viewFilters(user,query);
  const f=normalize(user,query);
  const bind=v=>'$'+args.push(v);
  const conditionsByKey=conditions(f,bind);
@@ -152,7 +157,7 @@ async function select(db,{user,query,where,latest,args,needsSeries,assignable,pa
   ) by_field`;
  // Курсор страницы, итог и номера строк получаем на одном снимке базы.
  const sql=`${latest},filtered AS MATERIALIZED (
-    SELECT ${projection(needsSeries,assignable)} ${where}
+    SELECT ${projection(needsSeries,assignable,issues)} ${where}
   ),stats AS (
     SELECT ${counts.join(',\n')},coalesce(sum(r.amount) FILTER(WHERE ${selected}),0) AS total_amount
     FROM filtered r
@@ -170,4 +175,4 @@ async function select(db,{user,query,where,latest,args,needsSeries,assignable,pa
    filters:Object.fromEntries(Object.entries(views).map(([k,[v]])=>[k,v])),
    page:Math.max(1,Math.min(pages,requested)),pages,extra:f,source:f.source?.[0]||'',owner:f.owner?.[0]||''};
 }
-module.exports={select,normalize,append,names,sorts,defaultSort,getOptions};
+module.exports={select,normalize,viewFilters,append,names,sorts,defaultSort,getOptions};

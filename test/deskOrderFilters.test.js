@@ -33,8 +33,8 @@ test('Фильтры очереди заказов', async t => {
   }
   const list = query => D.list(db,me,query);
   const ids = data => data.rows.map(o=>o.id);
-  async function matches(query, expected) {
-    const data = await list(query);
+  async function matches(query, expected, viewer=me) {
+    const data = await D.list(db,viewer,query);
     const numeric = (a,b) => a-b;
     assert.deepEqual(ids(data).sort(numeric), [...expected].sort(numeric), JSON.stringify(query));
     assert.equal(data.counts[data.view],expected.length,JSON.stringify(query));
@@ -189,11 +189,48 @@ test('Фильтры очереди заказов', async t => {
     assert.deepEqual(ids(await list({view:'new',sort:'oldest'})),[b,a,c]);
   });
 
+  await scenario('Ошибки обмена, расхождения сумм и ручная проверка отбираются только администратором',async()=>{
+    const admin=await one('SELECT id,is_admin FROM users WHERE is_admin LIMIT 1');
+    // У менеджера клиент, у руководителя заказ. В личной очереди обоих одни и те же заказы.
+    const add=opts=>order({manager:lead,...opts});
+    const amounts=await add({job:{shipment:{warning:{kind:'mismatch'}}}});
+    const error=await add({exchange:'error',job:{}});
+    const manual=await add();
+    await db.query("UPDATE orders SET onec_review='Проверить вручную' WHERE id=$1",[manual]);
+    const shipment=await add({job:{shipment:{uncertain:true}}});
+    const clean=await add(), open=[amounts,error,manual,shipment,clean];
+    await add({status:'delivered'});
+    const restricted={amounts,error,manual};
+    for (const viewer of [me,lead]) for (const team of ['','1']) {
+      for (const issue of Object.keys(restricted)) {
+        const data=await matches({team,view:issue,issue},open,viewer);
+        assert.equal(data.view,'open');
+        assert.equal(data.extra.issue,undefined);
+        assert.equal(data.filters[issue],undefined);
+        assert.equal(data.facets.issue[issue],undefined);
+        assert.equal(data.counts[issue],undefined);
+        assert.equal(data.counts.attention,1);
+      }
+      const selected=await matches({team,issue:['error','shipment','amounts','manual']},[shipment],viewer);
+      assert.deepEqual(selected.extra.issue,['shipment']);
+      await matches({team,attention:'1'},[shipment],viewer);
+    }
+    for (const [issue,id] of Object.entries(restricted)) {
+      const data=await matches({view:issue},[id],admin);
+      assert.equal(data.view,issue);
+      assert.ok(data.filters[issue]);
+      assert.equal(data.facets.issue[issue],1);
+      await matches({issue},[id],admin);
+    }
+    const all=await matches({attention:'1'},[amounts,error,manual,shipment],admin);
+    assert.equal(all.counts.attention,4);
+  });
+
   await scenario('Проблемы и сверка платежа выделяют нужные заказы без дублей', async () => {
     const job = {shipment:{warning:{kind:'mismatch'},uncertain:true}};
     const warning = await order({job});
     await order({job,status:'delivered'});
-    const error = await order({exchange:'error',job:{}});
+    await order({exchange:'error',job:{}});
     const delivery = await order({details:{delivery_price:null}});
     const manual = await order(), series = await order(), review = await order();
     await db.query("UPDATE orders SET onec_review='Проверить' WHERE id=$1",[manual]);
@@ -206,10 +243,10 @@ test('Фильтры очереди заказов', async t => {
       [id,randomUUID(),'B'+id]);
     await matches({pay:'online',check:'paid'},[paid]);
     await matches({check:'review'},[payment]);
-    const issues = {amounts:warning,shipment:warning,error,delivery,manual,series,review,payment};
+    const issues = {shipment:warning,delivery,series,review,payment};
     for (const [issue,id] of Object.entries(issues)) await matches({issue},[id]);
-    await matches({view:'all',issue:['amounts','shipment','error']},[warning,error]);
-    await matches({attention:'1'},[warning,error,delivery,manual,series,review,payment]);
+    await matches({view:'all',issue:['amounts','shipment','error']},[warning]);
+    await matches({attention:'1'},[warning,delivery,series,review,payment]);
     await matches({attention:'1',pay:'online'},[payment]);
   });
 

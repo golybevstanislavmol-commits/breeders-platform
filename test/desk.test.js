@@ -272,9 +272,56 @@ test('Рабочее место менеджера на изолированно
     assert.equal((await order(id)).details.delivery_price,0);
     assert.deepEqual(await rows('delivery'),[latest]);
     await db.query("INSERT INTO ut_orders(order_id,state,job) VALUES ($1,'error','{}')",[latest]);
-    assert.deepEqual(await rows('error'),[latest]);
+    assert.deepEqual(await rows('error'),[latest,id],'У менеджера ссылка на ошибки открывает очередь в работе');
     assert.deepEqual(await queue(b,{view:'error',q:client.phone}),[]);
     assert.deepEqual(await rows('delivery'),[]);
+  });
+
+  await t.test('Уведомления о расхождении сумм, ошибке и ручной сверке остаются только у администратора',async()=>{
+    const lead=await user('+79000000031','Руководитель отдела','lead_manager');
+    const head=await login(lead.phone,desk);
+    const client=await user('+79000000032','Клиент для сверки');
+    const key='u'+client.id;
+    await assign(key,lead);
+    const add=async()=>Number(json(await create({subject:key})).url.split('/').pop());
+    const failed=await add(), manual=await add();
+    const job={number:'00УТ-112699',shipment:{warning:{kind:'mismatch',order:100,invoice:90,collect:80}}};
+    await db.query("INSERT INTO ut_orders(order_id,state,job,error) VALUES ($1,'error',$2,'Отказ синхронизации')",[failed,job]);
+    await db.query("UPDATE orders SET onec_review='Уточнить реквизиты' WHERE id=$1",[manual]);
+    const poll='/locks?alerts=1&stages=1&number=1&ids='+failed;
+    const query='?q='+encodeURIComponent(client.phone);
+    const warnings=/Сверить суммы|Суммы не совпадают|Ошибки 1С|Проверить обмен с 1С|Проверить в 1С|Ручная проверка|Требуется проверка|Отказ синхронизации|Уточнить реквизиты/;
+    for (const request of [a,head]) {
+      for (const team of ['','&team=1']) {
+        const url=query+team+'&view=error&issue=amounts&issue=manual';
+        const list=await request(desk+url);
+        assert.equal(list.status,200);
+        assert.doesNotMatch(list.text,warnings);
+        assert.doesNotMatch(list.text,/name="issue" value="(?:amounts|error|manual)"|view=(?:error|amounts|manual)\b/);
+        for (const id of [failed,manual]) assert.ok(list.text.includes('id="order-'+id+'"'));
+        const preview=json(await request(desk+'/filter-counts'+url));
+        assert.equal(preview.total,2);
+        for (const issue of ['error','amounts','manual']) assert.equal(preview.facets.issue[issue],undefined);
+      }
+      for (const id of [failed,manual]) {
+        const page=await request(desk+'/'+id);
+        assert.equal(page.status,200);
+        assert.doesNotMatch(page.text,warnings);
+      }
+      const {items:[row]}=json(await request(desk+poll));
+      assert.equal(row.remote_number,job.number);
+      assert.equal(row.amount_version,null);
+      assert.equal(row.exchange,null);
+    }
+    const list=await admin(adminDesk+query);
+    for (const text of ['Сверить суммы','Ошибки 1С','Проверить в 1С','Проверить обмен с 1С','Суммы не совпадают']) {
+      assert.ok(list.text.includes(text),text);
+    }
+    assert.match((await admin(adminDesk+'/'+manual)).text,/Уточнить реквизиты/);
+    assert.match((await admin(adminDesk+'/'+failed)).text,/Суммы не совпадают/);
+    const {items:[row]}=json(await admin(adminDesk+poll));
+    assert.equal(row.exchange,'error');
+    assert.ok(row.amount_version);
   });
 
   await t.test('Отмена по ссылке или счёту требует проверки, решение связано с конкретным запросом',async()=>{

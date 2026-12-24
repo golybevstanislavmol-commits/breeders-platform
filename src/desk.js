@@ -1,6 +1,7 @@
 const { createHash, randomUUID } = require('node:crypto');
 const { html } = require('./html');
 const D = require('./deskData');
+const orderFilters = require('./deskOrderFilters');
 const warehouse = require('./onec/warehouse');
 const addresses = require('./services/clientAddresses');
 const editOrder = require('./deskEdit');
@@ -12,7 +13,7 @@ const { isStaff,isLead,teamView,ownerFilter } = require('./department');
 
 const rowIndex = query => Math.max(0,Math.min(24,parseInt(query.row,10)||0));
 function context({query,user}) {
-  return search({extra:require('./deskOrderFilters').normalize(user,query),view:D.text(query.view,12),q:D.text(query.q),subject:D.text(query.subject,12),
+  return search({extra:orderFilters.normalize(user,query),view:orderFilters.viewFilters(user,query).view,q:D.text(query.q),subject:D.text(query.subject,12),
     team:teamView(user,query),owner:ownerFilter(user,query),
     source:D.text(query.source,10),page:parseInt(query.page,10)},rowIndex(query));
 }

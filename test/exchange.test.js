@@ -906,11 +906,13 @@ test('Розница · сразу проводим новый заказ сот
  assert.equal(plan.doc.ДатаОтгрузки,'2035-01-14T00:00:00');
  assert.deepEqual(plan.doc.Комментарий.split('\n'),[
   'Получатель: Тестовый Получатель, +79000000099 (заказ не себе)',
-  'Курьером · ул. Пример, д. 1','Когда: Вс, 14 янв','Москва · Тест',
+  'Курьером · ул. Пример, д. 1','Когда: Вс, 14 янв',
   'Комментарий к адресу: Позвонить за час','Заказчик: Заказчик Тестовый, +79000000077',
   'Оплата: Картой при получении','Списано баллов: 24','Комментарий: Тест',
   'Заказ сайта № '+plan.doc.НомерПоДаннымКлиента
  ]);
+ // Маршрут остаётся в полной сводке, но не дописывается в комментарий УТ.
+ assert.doesNotMatch(plan.doc.Комментарий,/Москва · Тест/);
  const notification=require('../src/checkout').detailsText({details:withNote});
  assert.match(notification,/^Курьером · ул. Пример, д. 1\nМосква · Тест\nКомментарий к адресу: Позвонить за час\nКогда:/);
  assert.match(notification,/Связаться: Позвонить\nДоставка: Бесплатно$/);
@@ -999,8 +1001,10 @@ test('Розница · сразу проводим новый заказ сот
  const links=await db.query('SELECT * FROM ut_delivery_points');
  assert.equal(links.rows[0].point,pkey);
  assert.equal((await previewDelivery()).doc.ТочкаДоставки_Key,pkey);
- for(const onecNotes of [{order:'',delivery:''},{order:'Складу\nЗаказ сайта № KM-000022',delivery:'Позвонить за час'}]){
-  const {doc,manualNotes}=await draft(db,freshOrder.id,intake.retailMap(manual),env,courierIO.read,{details:{...manual,onecNotes}});
+ // Написанный менеджером маршрут не вырезаем и не дублируем.
+ for(const onecNotes of [{order:'',delivery:''},{order:'Складу\nЗаказ сайта № KM-000022',delivery:'Позвонить за час'},
+  {order:'Передать лично\nМосква · Тест\nВторой рейс',delivery:'  Вход через двор\nЗа час предупредить  '}]){
+  const {doc,manualNotes}=await draft(db,freshOrder.id,intake.retailMap(manual),env,courierIO.read,{details:{...manual,delivery:details.delivery,onecNotes}});
   assert.equal(manualNotes,true);
   assert.equal(doc.Комментарий,onecNotes.order);
   assert.equal(doc.ДополнительнаяИнформацияПоДоставке,onecNotes.delivery);

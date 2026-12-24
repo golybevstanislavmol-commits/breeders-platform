@@ -168,7 +168,7 @@ function comments(cfg, edit, stopped) {
   if (edit && !edit.notes) return html`<label>Комментарий к заказу<textarea name="comment" rows="2" maxlength="1000" placeholder="О чём договорились с клиентом">${edit.comment}</textarea></label>`;
   if (edit && stopped) return '';
   const d=edit?.details || {};
-  const saved={method:d.method,date:d.date,slot:d.slot,route:d.delivery?.route,warehouse:d.delivery?.warehouse,review:d.payment_review,
+  const saved={method:d.method,date:d.date,slot:d.slot,review:d.payment_review,
     number:edit && require('./onec/simulator').number(edit.id),
     payment:d.payment,checkPayment:!!edit && require('./orderFlow').reviewPayment({details:d,points_used:edit.points})};
   const box=(key,label,value)=>html`<div class="df-note">
@@ -379,14 +379,14 @@ function form({ base, token, key, cfg, client, managers, actorId, repeat = null,
   ${lotPicker()}
   ${edit && html`<script src="/deskDraft.js?v=7" defer></script>`}
   <script src="/deskAddress.js?v=3" defer></script>
-  <script src="/deskNotes.js?v=1" defer></script>
+  <script src="/deskNotes.js?v=2" defer></script>
   <script src="/deskPrice.js?v=1" defer></script>
   <script src="/deskFilters.js?v=2" defer></script>
   <script src="/deskLots.js?v=2" defer></script>
   ${!edit && html`<script src="/loyaltyPoints.js?v=1" defer></script>
     <script src="/deskRedemption.js?v=2" defer></script>
     <script src="/deskPoints.js?v=3" defer></script>`}
-  <script src="/deskForm.js?v=35" defer></script>`;
+  <script src="/deskForm.js?v=36" defer></script>`;
 }
 
 module.exports = { form, clientForForm };

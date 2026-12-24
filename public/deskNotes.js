@@ -25,7 +25,6 @@
         recipient: recipient && 'Получатель: ' + recipient + (d.other ? ' (заказ не себе)' : ''),
         place,
         date: !d.pickup && when(day),
-        route: !d.pickup && d.route && [d.warehouse, d.route].filter(Boolean).join(' · '),
         buyer: d.other && buyer && 'Заказчик: ' + buyer,
         payment,
         points: d.points > 0 && 'Списано баллов: ' + d.points,
@@ -108,17 +107,15 @@
     const delivery = note('onec_delivery');
     return {
       reset() { order.reset(); delivery?.reset(); },
-      update({pickup, keep, dynamic, calc, points, amount, address, name, phone}) {
+      update({pickup, keep, dynamic, points, amount, address, name, phone}) {
         const point = form.querySelector('input[name=point]:checked')?.dataset;
         const payment = field('payment').selectedOptions[0];
-        const route = keep ? saved : calc;
         const data = templates({
           name, phone, other: field('who')?.checked, recipient: val('r_name'), recipientPhone: val('r_phone'),
           pickup, place: point?.place, hours: point?.hours, dynamic,
           city: address?.city ?? val('city'), street: address?.street ?? val('street'),
           flat: val('flat'), entrance: val('entrance'), floor: val('floor'), intercom: val('intercom'),
           date: val('date') || (keep && saved.date), slot: keep ? saved.slot : val('slot'),
-          warehouse: route?.warehouse, route: route?.route,
           payment: payment?.value && payment.textContent, onReceipt: payment?.dataset.receipt === '1',
           review: saved.review || (saved.checkPayment && saved.payment !== payment?.value),
           amount, points, number: saved.number

@@ -8,7 +8,7 @@ function label(n) {
 function controls(base,data,search){
  const {team,subject,q,view='open',counts={},extra:f={},facets={},managers=[],viewerId}=data;
  const n=counts[view]||0;
- const options=getOptions(managers,Object.keys(facets.route||{}).filter(x=>x!=='__none').sort((a,b)=>a.localeCompare(b,'ru')),team||base==='/admin/desk');
+ const options=getOptions(managers,Object.keys(facets.route||{}).filter(x=>x!=='__none').sort((a,b)=>a.localeCompare(b,'ru')),team,base==='/admin/desk');
  const url=(extra,v=view)=>base+search({team,subject,q,extra,view:v});
  const active=!['open','all'].includes(view);
  const section=(title,body,open=false,count)=>html`<details ${open&&'open'}>

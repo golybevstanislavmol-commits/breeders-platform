@@ -56,7 +56,51 @@ test('Под способом получения указан менеджер �
   }
   const other=list({...o,owner_id:3,owner:'Сидоров'},true);
   assert.match(other,/Менеджер · Петрова[\s\S]*Ответственный · Сидоров/);
-  assert.match(list({...o,exchange:'error'},true),/Проверить обмен с 1С/);
+  assert.doesNotMatch(list({...o,exchange:'error'},true),/Проверить обмен с 1С/);
+});
+
+test('Ошибки обмена и ручная проверка не видны менеджерам в списке, карточке или боковой панели',()=>{
+  const error={...sample,exchange:'error',exchange_error:'Техническая ошибка обмена',remote_number:'00УТ-900401'};
+  const manual={...sample,id:10,exchange:null,warehouse_state:null,onec_review:'Не удалось сопоставить склад'};
+  const hidden=/Проверить обмен с 1С|Проверить в 1С|Ручная проверка|Техническая ошибка обмена|Не удалось сопоставить склад|Проверьте обмен с администратором|Требуется проверка|Ошибки 1С|Сверить суммы/;
+  const admin='/admin/desk';
+  const detailWithSide=(base,o,context)=>String(detail(base,o,[],'token','',null,[],context,0));
+  const rows=[error,manual];
+  for (const lead of [false,true]) {
+    const context={...data,rows,lead,team:true,managers:[],counts:{open:2}};
+    const page=String(queue(manager,context,null,[],1));
+    assert.match(page,/id="order-9"/);
+    assert.match(page,/id="order-10"/);
+    assert.doesNotMatch(page,hidden);
+    assert.doesNotMatch(page,/name="issue" value="(?:amounts|error|manual)"/);
+    for (const o of rows) {
+      const card=detailWithSide(manager,o,context);
+      assert.match(card,/class="ds-compact"/);
+      assert.match(card,/Корм/);
+      assert.doesNotMatch(card,hidden);
+      if(o===error)assert.doesNotMatch(card,/Изменить заказ|Отменить заказ|value="cancelled"/);
+    }
+  }
+  const context={...data,rows,managers:[],counts:{open:2}};
+  for(const page of [String(queue(admin,context,null,[],1)),detailWithSide(admin,error,context)]){
+    assert.match(page,/Проверить обмен с 1С/);
+    assert.match(page,/Проверить в 1С/);
+  }
+  assert.match(card(manual,admin),/Ручная проверка\. Не удалось сопоставить склад/);
+  assert.match(card(error,admin),/Требуется проверка/);
+});
+
+test('История показывает менеджеру изменение ордера без сверки сумм, сохраняя версию последнего события',()=>{
+  const event={id:81,created:new Date(),source:'onec',actor:null,from_status:'new',status:'new',
+    changes:[{label:'Сверка сумм',from:'',to:'Сумма из счёта'}],note:'Проверьте счёт и сумму к получению'};
+  const mixed={...event,id:80,changes:[...event.changes,{label:'Расходный ордер',to:'Ордер 210'}]};
+  const editable={...sample,exchange:null,warehouse_state:null};
+  const page=base=>String(detail(base,editable,[event,mixed],'token','',null,[],data,0));
+  const managerCard=page(manager);
+  assert.match(managerCard,/name="last_event" value="81"/);
+  assert.match(managerCard,/Ордер 210/);
+  assert.doesNotMatch(managerCard,/Сумма из счёта|Сверка сумм|Проверьте счёт/);
+  assert.match(page('/admin/desk'),/Проверьте счёт[^]*Сверка сумм[^]*Сумма из счёта/);
 });
 
 test('Один отгруженный ордер не выдаём за отгрузку всего заказа',()=>{

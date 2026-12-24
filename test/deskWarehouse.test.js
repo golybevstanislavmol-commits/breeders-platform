@@ -127,7 +127,8 @@ test('Проверка расходного ордера отдельно от �
     assert.equal(check.mock.callCount(),before);
   });
 
-  await t.test('Ордера и расхождение сумм видны в очереди и карточке без разблокировки заказа',async()=>{
+  await t.test('Ордера видны всем сотрудникам, расхождение сумм и его версия доступны администратору',async()=>{
+    const lead=await login((await user('+79000000053','lead_manager')).phone);
     const shipment={checkedAt:'2026-12-23T12:05:00Z',orders:[
       {number:'УТ-000100',status:'Отгружен',posted:true,deleted:false},
       {number:'УТ-000101',status:'КОтгрузке',posted:false,deleted:false},
@@ -135,47 +136,67 @@ test('Проверка расходного ордера отдельно от �
     const sync={...job,warehouse:'locked',shipment,invoice:{posted:true,number:'00УТ-000456'}};
     await db.query("UPDATE orders SET status='new' WHERE id=$1",[id]);
     await db.query("UPDATE ut_orders SET job=$2 WHERE order_id=$1",[id,sync]);
-    const view=async path=>{
-      const res=await manager('/manager/orders'+path);
+    const view=async(read,path)=>{
+      const res=await read((read===admin?'/admin/desk':'/manager/orders')+path);
       assert.equal(res.status,200);
-      return (await res.text()).replace(/<[^>]*>/g,' ').replace(/\s+/g,' ');
+      return res.text();
     };
-    for (const path of ['?view=amounts','?team=1&view=amounts','/'+id]) {
-      const text=await view(path);
-      assert.match(text,/Суммы не совпадают Заказ 1С 350 ₽ Счёт 390,5 ₽ К получению курьером 390,5 ₽/);
-      if (path[0]==='?') {
-        assert.match(text,/Сверить суммы · 1/);
-        assert.match(text,/Ордера · Отгружен, Черновик/);
-      } else {
-        assert.match(text,/Расходный ордер № УТ-000100 · Отгружен/);
-        assert.match(text,/Расходный ордер № УТ-000101 · Черновик/);
-        assert.match(text,/По данным 1С на 23\.12\.26, 15:05 МСК/);
-        assert.match(text,/Счёт 1С № 00УТ-000456 · проведён/);
-        assert.match(text,/создан расходный ордер/);
-        assert.doesNotMatch(text,/Подтвердить заказ|Изменить заказ|Отменить заказ|Оплачен|Доставлен/);
-      }
-    }
-    const watch=async()=>{
-      const state=await manager('/manager/orders/locks?alerts=1&ids='+id);
-      assert.equal(state.status,200);
-      const {items:[row]}=await state.json();
+    const plain=html=>html.replace(/<[^>]*>/g,' ').replace(/\s+/g,' ');
+    const watch=async read=>{
+      const {items:[row]}=JSON.parse(await view(read,'/locks?alerts=1&ids='+id));
       assert.deepEqual(Object.keys(row).sort(),['amount_version','id','lock_id','lock_name','series_at','series_message']);
       return row.amount_version;
     };
-    const version=await watch();
+    const version=await watch(admin);
     assert.ok(version);
-    assert.ok((await (await manager('/manager/orders/'+id)).text()).includes('data-amount-version="'+version+'"'));
+    for (const read of [manager,lead,admin]) {
+      const paths=read===admin?['?view=amounts']:['?team=1&view=amounts','?team=1&issue=amounts'];
+      if(read===manager)paths.push('?view=amounts');
+      for (const path of [...paths,'/'+id+'?team=1']) {
+        const html=await view(read,path);
+        const text=plain(html);
+        if (read===admin) {
+          assert.match(text,/Суммы не совпадают Заказ 1С 350 ₽ Счёт 390,5 ₽ К получению курьером 390,5 ₽/);
+          assert.ok(html.includes('data-amount-version="'+version+'"'));
+          if(path[0]==='?')assert.match(text,/Сверить суммы · 1/);
+        } else {
+          assert.doesNotMatch(html,/Сверить суммы|Суммы не совпадают|К получению курьером|390,5|view=amounts|value="amounts"/);
+          assert.ok(!html.includes('data-amount-version="'+version+'"'));
+          if(path[0]==='?')assert.match(html,/<option value="open"\s+selected>/);
+        }
+        if (path[0]==='?') {
+          assert.match(text,/Ордера · Отгружен, Черновик/);
+        } else {
+          assert.match(text,/Расходный ордер № УТ-000100 · Отгружен/);
+          assert.match(text,/Расходный ордер № УТ-000101 · Черновик/);
+          assert.match(text,/По данным 1С на 23\.12\.26, 15:05 МСК/);
+          assert.match(text,/Счёт 1С № 00УТ-000456 · проведён/);
+          assert.match(text,/создан расходный ордер/);
+          assert.doesNotMatch(text,/Изменить заказ|Отменить заказ|Оплачен|Доставлен/);
+          if(read!==admin)assert.doesNotMatch(text,/Подтвердить заказ/);
+        }
+      }
+      const {facets,total}=JSON.parse(await view(read,'/filter-counts?team=1&attention=1'));
+      assert.equal(total,read===admin?1:0);
+      if(read!==admin){
+        assert.equal(await watch(read),null);
+        for(const issue of ['amounts','error','manual'])assert.ok(!Object.hasOwn(facets.issue||{},issue));
+      }
+    }
     shipment.checkedAt='2026-12-23T12:15:00Z';
     await db.query("UPDATE ut_orders SET job=$2 WHERE order_id=$1",[id,sync]);
-    assert.equal(await watch(),version);
+    assert.equal(await watch(admin),version);
     shipment.warning.collect=360;
     await db.query("UPDATE ut_orders SET job=$2 WHERE order_id=$1",[id,sync]);
-    assert.notEqual(await watch(),version);
+    assert.notEqual(await watch(admin),version);
+    assert.equal(await watch(manager),null);
+    assert.equal(await watch(lead),null);
     shipment.warning=null;
     await db.query("UPDATE ut_orders SET job=$2 WHERE order_id=$1",[id,sync]);
-    assert.equal(await watch(),null);
-    assert.match(await view('?view=amounts'),/Сверить суммы · 0/);
-    assert.doesNotMatch(await view('/'+id),/Суммы не совпадают/);
+    assert.equal(await watch(admin),null);
+    assert.match(plain(await view(admin,'?view=amounts')),/Сверить суммы · 0/);
+    assert.doesNotMatch(await view(admin,'/'+id),/Суммы не совпадают/);
+    assert.match(plain(await view(manager,'?view=amounts')),/Ордера · Отгружен, Черновик/);
   });
 
   await t.test('Неизвестный счёт не превращается в 0 ₽, при оплате по ссылке нет сбора денег у двери',async()=>{
@@ -183,7 +204,10 @@ test('Проверка расходного ордера отдельно от �
       warning:{kind:'ambiguous',order:350,invoice:null,collect:null}};
     await db.query("UPDATE orders SET details=details || $2::jsonb WHERE id=$1",[id,{payment:'online'}]);
     await db.query("UPDATE ut_orders SET job=$2 WHERE order_id=$1",[id,{...job,warehouse:'locked',shipment,invoice:{number:'00УТ-000456'}}]);
-    const html=await (await manager('/manager/orders/'+id)).text();
+    const card=await (await manager('/manager/orders/'+id)).text();
+    assert.match(card,/&lt;номер&gt; · <b>К отгрузке/);
+    assert.doesNotMatch(card,/Найдено несколько счетов|Счёт <b>нет данных|К получению курьером|00УТ-000456 · проведён/);
+    const html=await (await admin('/admin/desk/'+id)).text();
     assert.match(html,/&lt;номер&gt; · <b>К отгрузке/);
     assert.match(html,/Найдено несколько счетов/);
     assert.match(html,/Счёт <b>нет данных/);

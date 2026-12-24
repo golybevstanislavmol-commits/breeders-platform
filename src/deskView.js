@@ -134,18 +134,18 @@ function search({view,q,subject,source,page,team,owner,extra}, row) {
 
 function nextStep(o, admin, team) {
   if (o.cancel_request_id) return html`<small class="ds-warn">${admin?'Проверить отмену':'Отмена на проверке'}</small>`;
-  if (o.exchange==='error') return html`<small class="ds-warn">Проверить обмен с 1С</small>`;
+  if (o.exchange==='error') return admin?html`<small class="ds-warn">Проверить обмен с 1С</small>`:'';
   if (['queued','working'].includes(o.exchange)) return html`<small>Ждём ответ 1С</small>`;
   if (['delivered','cancelled'].includes(o.status)) return '';
   if (seriesIssue(o)) return html`<small class="ds-warn">Заменить серию${o.series_alert.sku?' · '+o.series_alert.sku:''}</small>`;
-  if (!o.exchange && o.onec_review) return html`<small class="ds-warn">Проверить в 1С</small>`;
-  if (o.remote_shipment?.warning || o.remote_shipment?.uncertain) return '';
+  if (admin && !o.exchange && o.onec_review) return html`<small class="ds-warn">Проверить в 1С</small>`;
+  if ((admin && o.remote_shipment?.warning) || o.remote_shipment?.uncertain) return '';
   if ((admin||team) && o.assignable && !o.owner_id) return html`<small>Назначить ответственного</small>`;
   if (o.warehouse_status || o.warehouse_state==='locked') {
     if (orderStatus(o)==='shipped' && o.delivery_status) return html`<small>${deliveryLabel(o)}</small>`;
     return '';
   }
-  if (o.exchange && !flow.nextStatuses(o).length) return html`<small class="ds-warn">Сверить с 1С</small>`;
+  if (o.exchange && !flow.nextStatuses(o).length) return admin?html`<small class="ds-warn">Сверить с 1С</small>`:'';
   if (editable(o) && (unknownFee(o)||missingDay(o))) return html`<small class="ds-attention">${unknownFee(o)?'Согласовать доставку':'Назначить дату доставки'}</small>`;
   if (o.dispatch && o.status==='confirmed') return html`<small>Ожидает ордера</small>`;
   return o.status==='confirmed'?html`<small>Отметить отгрузку</small>`:'';
@@ -154,7 +154,7 @@ function nextStep(o, admin, team) {
 function frame(base,title,content,{newOrder=false,data,back,backLabel,team,editing=false}={}) {
   const admin = base==='/admin/desk';
   return html`<link rel="stylesheet" href="/desk.css?v=18">
-  <script defer src="/desk.js?v=9"></script>
+  <script defer src="/desk.js?v=10"></script>
   <div class="desk" data-locks="${base}/locks">
     <nav class="ds-nav ds-toolbar" aria-label="Рабочее место">
       ${data ? html`<a href="${admin?'/admin/orders':'/manager'+search({team,owner:data.owner})}">← ${admin?'Админка':team?'Клиенты отдела':'Мои клиенты'}</a>`
@@ -213,7 +213,7 @@ function queue(base,data,buyer,archive,archivePage,user) {
         </div>
         <div class="ds-badge">${state(o)}${utPayment.render(o)}${shipment(o)}${lockLabel(o)}${nextStep(o,base==='/admin/desk',lead&&team)}</div>
         <div class="ds-price"><b>${amount(o)}</b><small>${o.items.reduce((s,i)=>s+i.qty,0)} шт.${unknownFee(o)?' · без доставки':''}</small></div>
-        ${amountWarning(o)}
+        ${base==='/admin/desk' && amountWarning(o)}
       </div>${buyer && html`<div class="ds-again"><span>${products.title(o.items[0],data.links?.get(o.items[0]))}${o.items.length>1?' и ещё '+(o.items.length-1):''}</span>${repeatLink(base,o.id,subject)}</div>`}`;
     })}
   </section>`:archive.length?'':html`<section class="ds-box ds-empty"><h2>Заказов в этой выборке нет</h2>
@@ -264,7 +264,7 @@ function sideList(base,data,id) {
       <div class="ds-pair"><b>№ ${r.id}</b>${state(r)}</div>
       <div class="ds-pair"><b>${r.name}</b><b>${amount(r)}</b></div>
       ${utPayment.render(r)}${shipment(r)}${lockLabel(r)}${nextStep(r,base==='/admin/desk')}
-      <strong class="ds-warn" data-amount-version="${r.amount_version}" ${!r.remote_shipment?.warning && 'hidden'}>${r.remote_shipment?.warning && 'Сверить суммы'}</strong>
+      ${base==='/admin/desk' && html`<strong class="ds-warn" data-amount-version="${r.amount_version}" ${!r.remote_shipment?.warning && 'hidden'}>${r.remote_shipment?.warning && 'Сверить суммы'}</strong>`}
     </a>`)}
   </nav>${pages>1 && html`<div class="ds-pages">
     ${page>1 && html`<a href="${base+search({...data,page:page-1})}">← Назад</a>`}
@@ -353,7 +353,12 @@ function lockPanel(base,o,token,data,row) {
   </div>`;
 }
 
-function historyEvent(e,stopped) {
+function historyEvent(e,stopped,admin) {
+  if (!admin && e.source==='onec' && !e.actor) {
+    const changes=e.changes?.filter(c=>c.label!=='Сверка сумм');
+    if (e.changes?.length && !changes.length && e.from_status===e.status) return '';
+    e={...e,changes,note:e.note==='Проверьте счёт и сумму к получению'?'Сверка документов 1С':e.note};
+  }
   const observation=e.source==='onec' && !e.actor && e.from_status===e.status && !e.changes && e.note;
   if (observation) return html`<div class="ds-event">
     <b>${e.note}</b><small>Обнаружено ${stamp(e.created)} МСК</small></div>`;
@@ -432,7 +437,7 @@ function detail(base,o,events,token,assign,snapshot,runs,data,row) {
         </div>
         ${orderNumber(o)}
         <small>${channel(o)} · ${stamp(o.created_at)} МСК${admin?' · '+owner(o):''}</small>
-        ${amountWarning(o,true)}
+        ${admin && amountWarning(o,true)}
         ${shipment(o,true)}
         ${readOnly ? html`<small>Только просмотр · ${owner(o)}</small>` : lockPanel(base,o,token,data,row)}
         ${!readOnly&&warehouseNotice(o,base+'/'+o.id+search(data,row))}
@@ -488,11 +493,11 @@ function detail(base,o,events,token,assign,snapshot,runs,data,row) {
       </section>
       <section class="ds-box">
         ${!o.series_alert && o.series_warning && html`<p class="ds-warn">${o.series_warning}</p>`}
-        ${!o.series_alert && !o.exchange && o.onec_review && ['new','confirmed','shipped'].includes(o.status) && html`<div class="ds-tip">1С · Ручная проверка. ${o.onec_review}</div>`}
+        ${admin && !o.series_alert && !o.exchange && o.onec_review && ['new','confirmed','shipped'].includes(o.status) && html`<div class="ds-tip">1С · Ручная проверка. ${o.onec_review}</div>`}
         ${!readOnly && !o.lock_id && intake.canRetry(o) && html`<form method="post" action="${url}">
           ${fields}<button class="ds-btn ds-soft" name="status" value="retry_onec">Повторить отправку в 1С</button>
         </form>`}
-        ${o.exchange && html`<div class="ds-tip"><span data-exchange-caption>1С · ${o.remote_number} ${retry?'Ожидает повтора правки':exchange[o.exchange]}</span>
+        ${o.exchange && html`<div class="ds-tip"><span data-exchange-caption>1С · ${o.remote_number} ${retry?'Ожидает повтора правки':!admin&&o.exchange==='error'?'Обмен не завершён':exchange[o.exchange]}</span>
           ${o.remote_invoice?.number&&(o.exchange==='error'||o.remote_shipment?.warning && !Number.isFinite(o.remote_shipment.warning.invoice)
             ?html`<p>Последний связанный счёт 1С № ${o.remote_invoice.number}</p>`
             :html`<p>Счёт 1С № ${o.remote_invoice.number} · ${o.remote_invoice.annulled?'аннулирован':'проведён'}</p>`)}
@@ -500,7 +505,7 @@ function detail(base,o,events,token,assign,snapshot,runs,data,row) {
             ${o.pending_supply.map(p=>html`<p>${p.name} · нужно обеспечить ${p.need} ед. · ${p.shipping?'к отгрузке '+p.shipping:'в резерве '+p.reserved} ед.</p>`)}`}
           ${o.remote_status && html`<small>Статус в 1С при последней сверке · ${remoteStatus[o.remote_status]||o.remote_status}</small>`}
           ${!admin && o.archive_id && html`<a href="${base}/archive/${o.archive_id}">Открыть документ 1С →</a>`}
-          ${o.exchange==='error' && !admin && !retry && html`<p class="ds-warn">${o.exchange_error}${!reconcile && ' Проверьте обмен с администратором.'}</p>`}</div>`}
+          ${admin && o.exchange==='error' && o.exchange_error && html`<p class="ds-warn">${o.exchange_error}</p>`}</div>`}
         ${reconcile && html`<a class="ds-btn" data-write href="${base}/${o.id}/reconcile${search(data,row)}">Сверить изменения 1С</a>`}
         ${admin && html`<a href="/admin/onec/orders/${o.id}">Обмен с 1С →</a>`}
         ${!readOnly && !o.lock_id && deliveryEditor(o,runs,fields,url)}
@@ -524,7 +529,7 @@ function detail(base,o,events,token,assign,snapshot,runs,data,row) {
           <div class="ds-pair ds-total">${unknownFee(o)?'Без доставки':o.payment_check||o.ut_payment?'Итого':'К оплате'} <b>${amount(o)}</b></div>
         </div>
         <div id="ds-history" class="ds-pane">
-          ${events.map(e=>historyEvent(e,admin && o.stopped))}
+          ${events.map(e=>historyEvent(e,admin && o.stopped,admin))}
           ${!o.created_by && html`<div class="ds-event"><b>Оформлен на сайте</b><small>${stamp(o.created_at)}</small></div>`}
         </div>
         ${next && !readOnly && !o.lock_id && !o.cancel_request_id && html`<form class="ds-progress" method="post" action="${url}">

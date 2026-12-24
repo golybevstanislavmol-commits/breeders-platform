@@ -261,7 +261,7 @@ function cartPage({ items, out, balance, tier, earn }) {
 function deliveryAssets(dynamic) {
   return html`<link rel="stylesheet" href="/deliveryCheckout.css?v=2">
     <script defer src="/checkoutAddress.js?v=1"></script>
-    ${dynamic && html`<script defer src="/deliveryCheckout.js?v=6"></script>`}`;
+    ${dynamic && html`<script defer src="/deliveryCheckout.js?v=7"></script>`}`;
 }
 
 function deliveryPanel(date = '') {

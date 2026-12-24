@@ -1,4 +1,5 @@
 const { html, rub } = require('./html');
+const utPayment = require('./utPaymentView');
 const { ORDER_STATUS } = require('./views');
 const { iso, day } = require('./analytics');
 const { outcomes, labels } = require('./analyticsViews');
@@ -222,6 +223,7 @@ function purchase(o,subject,team,links) {
       </div>
       <b>${total}</b>
     </div>
+    ${utPayment.render(o,{archive:o.archived})}
     <div>${o.items.map(i=>html`<div>${products.title(i,links?.get(i))} × ${o.archived&&i.pack>0?i.pack:i.qty}${i.cancelled?' · Отменено':''}</div>`)}</div>
     <div class="ds-pair">
       <small>${o.archived?'Архив 1С':o.by_staff?'Менеджер':'Сайт'} · ${o.stamp} МСК${unknown?' · без доставки':''}</small>

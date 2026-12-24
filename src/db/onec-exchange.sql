@@ -16,6 +16,35 @@ CREATE UNIQUE INDEX IF NOT EXISTS ut_ref ON ut_orders ((job->>'ref')) WHERE job-
 -- Версия для истории не даёт разрешения перезаписать документ при расхождении.
 ALTER TABLE ut_orders ADD COLUMN IF NOT EXISTS observed_version text;
 
+-- Расчёты УТ читаются отдельно от банковских операций и от очереди записи заказов.
+CREATE TABLE IF NOT EXISTS ut_payment_snapshots (
+ ref uuid PRIMARY KEY,
+ object uuid,
+ state text NOT NULL CHECK(state IN ('paid','unpaid','partial','extra','review')),
+ total bigint, paid bigint, due bigint,
+ reason text,
+ closed boolean NOT NULL DEFAULT false,
+ closed_since timestamptz,
+ checked_at timestamptz NOT NULL,
+ stale boolean NOT NULL DEFAULT false,
+ next_check timestamptz NOT NULL,
+ source_version text NOT NULL DEFAULT '',
+ analytics uuid[] NOT NULL DEFAULT '{}',
+ CHECK (state='review' OR (total IS NOT NULL AND paid IS NOT NULL AND due IS NOT NULL
+   AND total>0 AND paid>=0 AND paid+due=total))
+);
+CREATE INDEX IF NOT EXISTS ut_payment_schedule ON ut_payment_snapshots(next_check);
+CREATE TABLE IF NOT EXISTS ut_payment_sync (
+ singleton boolean PRIMARY KEY DEFAULT true CHECK (singleton),
+ not_before timestamptz,
+ batch_size integer NOT NULL DEFAULT 40 CHECK(batch_size BETWEEN 1 AND 40),
+ delay_seconds integer NOT NULL DEFAULT 0,
+ last_scan timestamptz,
+ scan_retry timestamptz,
+ scan_cursor uuid
+);
+INSERT INTO ut_payment_sync(singleton) VALUES (true) ON CONFLICT DO NOTHING;
+
 -- Снимок режима в момент оформления. У старых заказов автоматическая отправка не включается.
 ALTER TABLE orders ADD COLUMN IF NOT EXISTS onec_auto boolean NOT NULL DEFAULT false;
 ALTER TABLE orders ADD COLUMN IF NOT EXISTS onec_review text;

@@ -2,12 +2,13 @@
 const {ORDER_STATUS,orderStatusSql}=require('./orderStatus');
 const {fields,options}=require('./deskFilterFields');
 const {teamView}=require('./department');
+const {staleSql}=require('./utPaymentView');
 
 const issues={amounts:'Сверить суммы',series:'Заменить серию',error:'Ошибки 1С',manual:'Проверить в 1С',
   delivery:'Уточнить доставку',review:'Запросы на отмену',payment:'Проверить оплату',shipment:'Сверить отгрузку'};
 const names={wh:'Склад заказа',stage:'Статус заказа',issue:'Что проверить',method:'Способ получения',
   route:'Маршрут',delivery:'Статус доставки',manager:'Менеджер 1С',owner:'Ответственный за клиента',
-  author:'Кто оформил',source:'Источник',pay:'Способ оплаты',check:'Статус оплаты'};
+  author:'Кто оформил',source:'Источник',pay:'Способ оплаты',settlement:'Оплата в 1С',check:'Онлайн-платёж'};
 const defaultSort='newest';
 const sorts={
  newest:['Сначала свежие','r.placed DESC'],oldest:['Сначала старые','r.placed ASC'],
@@ -16,7 +17,8 @@ const sorts={
  stage:['По статусу',`array_position(ARRAY['${Object.keys(ORDER_STATUS).join("','")}'],r.stage)`],
  number:['По номеру 1С','r.num ASC NULLS LAST']
 };
-const labels={...options,stage:ORDER_STATUS,issue:issues,source:{manager:'Менеджер',site:'С сайта'}};
+const labels={...options,stage:ORDER_STATUS,issue:issues,source:{manager:'Менеджер',site:'С сайта'},
+ settlement:{paid:'Оплачен',unpaid:'Не оплачен',partial:'Оплачен частично',extra:'Переплата',review:'Требуется сверка',unknown:'Нет данных'}};
 const values=x=>Array.isArray(x)?x:x?[x]:[];
 const clean=x=>typeof x==='string'&&!x.includes('\0')?x.trim():'';
 function date(x) {
@@ -58,8 +60,13 @@ function getOptions(managers,routes,team){
 
 // Одна строка на заказ. В группировки не попадают контакты, товары и документы УТ.
 function projection(needsSeries,assignable) {
+ const settlement=`CASE WHEN ps.ref IS NULL THEN 'unknown'
+   WHEN ${staleSql('ps')} OR (ps.due>0 AND pc.state='paid')
+    OR ps.total IS DISTINCT FROM 100*${fields.amount}
+    OR (o.details->>'method'='courier' AND o.details->>'delivery_price' IS NULL) THEN 'review'
+   ELSE ps.state END`;
  const expressions={
-  ...fields,stage:orderStatusSql(),manager:`coalesce(o.onec_manager_id::text,'free')`,
+  ...fields,settlement,stage:orderStatusSql(),manager:`coalesce(o.onec_manager_id::text,'free')`,
   owner:`coalesce(l.manager::text,'free')`,author:`coalesce(o.created_by::text,'site')`,
   source:`CASE WHEN o.created_by IS NULL THEN 'site' ELSE 'manager' END`,
  };
@@ -71,7 +78,7 @@ function projection(needsSeries,assignable) {
   delivery:`o.status IN ('new','confirmed') AND ut.state IS NULL AND o.cancel_request_id IS NULL
     AND o.details->>'method'='courier' AND (o.details->>'delivery_price' IS NULL OR
     (o.details->>'delivery' IS NOT NULL AND coalesce(o.details->>'date','')=''))`,
-  review:'o.cancel_request_id IS NOT NULL',payment:`(${fields.check})='review'`,
+  review:'o.cancel_request_id IS NOT NULL',payment:`(${fields.check})='review' OR (${settlement}) IN ('review','extra')`,
   shipment:`ut.job->'shipment'->>'uncertain'='true'`
  };
  return `o.id,o.created_at AS placed,nullif(ut.job->>'number','') AS num,

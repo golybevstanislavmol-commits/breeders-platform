@@ -154,7 +154,7 @@ async function save(client,orders,daily=false){
       LEFT JOIN archive_groups g USING(phones)
       ON CONFLICT(ref) DO ${daily?`UPDATE SET num=excluded.num,ordered=excluded.ordered,
       posted=excluded.posted,status=excluded.status,total=excluded.total,currency=excluded.currency,
-      phones=excluded.phones,group_id=excluded.group_id,data=excluded.data
+      phones=excluded.phones,group_id=excluded.group_id,data=excluded.data,imported_at=now()
       WHERE (archive_orders.num,archive_orders.ordered,archive_orders.posted,archive_orders.status,archive_orders.total,archive_orders.currency,archive_orders.phones,archive_orders.data)
       IS DISTINCT FROM (excluded.num,excluded.ordered,excluded.posted,excluded.status,excluded.total,excluded.currency,excluded.phones,excluded.data)`:'NOTHING'}`,[batch]);
   }

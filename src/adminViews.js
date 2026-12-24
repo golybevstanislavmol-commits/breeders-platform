@@ -1,4 +1,5 @@
 const { html, raw, rub, pts, date, dateTime } = require('./html');
+const utPayment = require('./utPaymentView');
 const { roleNames, roleChoices, roles } = require('./staffRoles');
 const { orderStatus, deliveryLabel } = require('./orderStatus');
 const { badge, ORDER_STATUS, REVIEW_STATUS, LITTER_STATUS, netLabel, tierNeeds } = require('./views');
@@ -141,7 +142,8 @@ function orders({ list, counts, status, token }) {
     <td class="c-main">${o.items.map(i => html`${i.name} × ${i.qty} (${rub(i.price)})<br>`)}<span class="muted o-det">${require('./checkout').detailsText(o)}</span>
       ${o.comment ? html`<br><i>${o.comment}</i>` : ''}
       ${o.litters ? html`<br><b>Положить наборы: ${o.litters} шт.</b>` : ''}</td>
-    <td data-label="Сумма">${rub(o.total)}<br><span class="muted">баллами ${pts(o.points_used)}</span></td>
+    <td data-label="Сумма">${rub(o.total)}<br><span class="muted">баллами ${pts(o.points_used)}</span>
+      ${o.ut_payment && html`<br>${utPayment.render(o)}`}</td>
     <td class="c-main">${badge(orderStatus(o), ORDER_STATUS)}
       ${o.details?.method === 'courier' && html`<p>Доставка · ${deliveryLabel(o)}</p>`}
       <p><a href="/admin/onec/simulator?id=${o.id}">Симулятор 1С →</a></p><p><a href="/admin/onec/orders/${o.id}">Обмен с 1С →</a></p>

@@ -16,13 +16,14 @@ const { checkoutConfig, checkoutRevision } = require('../../services/checkoutCon
 const pickup = require('../../pickup');
 const locks = require('../../orderEditLocks');
 const audit = require('../../orderAudit');
+const utPayment = require('../../utPaymentView');
 
 module.exports = function register(app) {
   app.get('/admin/orders', admin, wrap(async (req, res) => {
     const status = typeof req.query.status === 'string' && Object.hasOwn(V.ORDER_STATUS, req.query.status) ? req.query.status : null;
     const list = (await pool.query(
       `SELECT o.*, u.name, u.phone, u.desk_guest, u.city, ut.state AS exchange, ut.job->>'dispatch'='true' AS dispatch, ut.job->>'warehouse' AS warehouse_state,
-       ut.job->'shipment' AS remote_shipment, ${locks.fields},
+       ut.job->'shipment' AS remote_shipment, ${locks.fields}, ${utPayment.shopField},
        (SELECT sum(puppies) FROM litters l WHERE l.order_id=o.id)::int AS litters
      FROM orders o JOIN users u ON u.id=o.user_id
      LEFT JOIN ut_orders ut ON ut.order_id=o.id

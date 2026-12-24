@@ -530,6 +530,7 @@
     });
     if (picker) {
       productFilters = picker;
+      el('add-products').addEventListener('click', () => el('picker-open').click());
       el('picker-open').addEventListener('click', () => {
         pickerDialog.showModal();
         sizePicker();
@@ -674,11 +675,10 @@
     show('addresses', buttons.length > 0);
   }
 
-  const clientName = c => c.name?.trim() || c.hint || 'Контакт № ' + c.subject.slice(1);
+  const clientName = c => c.name?.trim() || 'Контакт № ' + c.subject.slice(1);
   const kennelNames = c => c.kennelNames?.length ? c.kennelNames : (c.kennel || '').split(';').map(n => n.trim()).filter(Boolean);
   const clientText = c => [!c.stopped && c.phone, c.city,
-    !c.name?.trim() && c.hint ? 'Имя из архива 1С'
-      : c.subject === 'new' ? '' : c.subject.startsWith('c') ? 'Архив' : c.guest ? 'Без кабинета' : 'Есть кабинет',
+    c.subject === 'new' ? '' : c.subject.startsWith('c') ? 'Архив' : c.guest ? 'Без кабинета' : 'Есть кабинет',
     c.firstOrder && (field('order_manager') ? 'Без ответственного · закрепим за выбранным менеджером 1С'
       : 'Без ответственного · после создания заказа клиент закрепится за вами'),
     !c.stopped && (c.hasAddresses || c.addresses?.length > 0) && 'Есть адрес доставки',
@@ -702,7 +702,9 @@
     show('find', !c);
     show('selected', !!c);
     show('new', fresh);
-    show('missing', !!c && !fresh && !c.name?.trim());
+    const needsName = !!c && !fresh && !c.name?.trim();
+    show('missing', needsName);
+    if (!edit) field('buyer_name').value = '';
     field('kennel_names').value = '';
     show('kennels', !!c && !c.stopped && !kennelNames(c).length);
     el('selected').querySelector('.df-info').replaceChildren(...clientInfo(c));
@@ -1008,7 +1010,11 @@
     const calc = calculator && calculator.sync(routed, blocked ? 0 : goods);
     const fee = keep ? (edit.dataset.fee === '' ? null : +edit.dataset.fee)
       : routed ? calc?.price ?? null : pickup || (free !== '' && goods >= +free) ? 0 : delivery === '' ? null : +delivery;
-    submit.disabled = form.inert || lock?.blocked || (!retryBody && (blocked || priceChanged || pointsConflict || lotError || (routed && !calc?.ready)));
+    const empty = !cart.size && !retryBody;
+    show('add-products', empty);
+    show('delivery-cost', !empty);
+    submit.hidden = empty;
+    submit.disabled = empty || form.inert || lock?.blocked || (!retryBody && (blocked || priceChanged || pointsConflict || lotError || (routed && !calc?.ready)));
     lock?.changed();
     el('buyer').textContent = field('subject').value === 'new' ? field('name').value || 'Новый клиент'
       : (edit ? field('name') : field('buyer_name'))?.value || el('selected').querySelector('b')?.textContent || 'Покупатель не выбран';
@@ -1029,7 +1035,7 @@
     el('warehouse').textContent = pickup
       ? form.querySelector('input[name=point]:checked')?.dataset.place || 'Выберите пункт выдачи' : '';
     el('fee').textContent = routed ? calc?.caption || 'Обновите страницу' : fee == null ? 'Уточнить' : fee ? money(fee) : 'Бесплатно';
-    el('caption').textContent = blocked ? 'Промежуточно' : fee == null ? 'Без доставки' : edit ? 'К оплате' : 'Итого';
+    el('caption').textContent = empty ? 'Итого' : blocked ? 'Промежуточно' : fee == null ? 'Без доставки' : edit ? 'К оплате' : 'Итого';
     el('amount').textContent = pointsConflict ? '—' : money((cents - points * 100 + Math.round((fee || 0) * 100)) / 100);
     return { fee, keep, points };
   }

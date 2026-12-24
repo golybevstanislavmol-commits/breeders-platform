@@ -43,8 +43,6 @@ const contactOK = `(c.disposition='customer' OR (c.disposition='pending' AND NOT
 async function clients(db, user, q, subject = null, claim = false) {
   if (!subject && q.length < 2) return [];
   const digits=phonePart(q);
-  const byPhone=!subject && digits?.length>=7;
-  const archiveScope=subject?'a.subject=$2':byPhone?'strpos(a.phone,$4)>0':'true';
   // Only the order picker and the first sale can see an unassigned account.
   // A subject alone never grants access to a profile, addresses or order history.
   const first = isStaff(user) && (!subject || claim) ? `(
@@ -64,17 +62,17 @@ async function clients(db, user, q, subject = null, claim = false) {
     SELECT 'c'||c.id,coalesce(nullif(trim(c.display_name),''),trim(g.name),''),c.phone,
       coalesce(nullif(trim(c.kennel),''),g.kennel,''),g.city,true,NULL
     FROM archive_contacts c LEFT JOIN users g ON g.desk_contact_id=c.id AND g.desk_guest WHERE ${contactOK}
-  ), ${labels.withLabels('buyers',archiveScope,!!subject||byPhone)}
-  SELECT b.subject,b.name,b.hint,b.phone,b.kennel,b.archive_kennels,b.city,b.guest,b.stopped,b."teamOrder",b."firstOrder" FROM (
+  )
+  SELECT b.subject,b.name,b.phone,b.kennel,b.city,b.guest,b.stopped,b."teamOrder",b."firstOrder" FROM (
     SELECT b.*,l.result='stop' stopped,${isStaff(user)?'l.manager IS DISTINCT FROM $1::int':'false'} AS "teamOrder",
       ${first} AS "firstOrder",l.manager
-    FROM named b LEFT JOIN latest l ON l.subject=b.subject
+    FROM buyers b LEFT JOIN latest l ON l.subject=b.subject
     WHERE CASE WHEN $2::text IS NOT NULL THEN b.subject=$2 ELSE
-      strpos(${labels.fold("concat_ws(' ',b.name,b.hint,b.kennel,array_to_string(b.archive_kennels,' '))")},${labels.fold('$3')})>0
+      strpos(${labels.fold("concat_ws(' ',b.name,b.kennel)")},${labels.fold('$3')})>0
       OR strpos(b.phone,$4)>0 END
   ) b
   WHERE b."firstOrder" OR ${allowed(user,'b.subject','b.manager')}
-  ORDER BY (right(b.phone,10)=right($4,10)) DESC,nullif(coalesce(b.hint,b.name),'') NULLS LAST,b.subject LIMIT 20`,
+  ORDER BY (right(b.phone,10)=right($4,10)) DESC,nullif(b.name,'') NULLS LAST,b.subject LIMIT 20`,
   [scope(user),subject,q,digits])).rows.map(labels.display);
 }
 async function client(db,user,subject) {
@@ -484,7 +482,7 @@ async function selectedBuyer(db,actor,b) {
 async function contactAccount(db,subject) {
   return (await db.query('SELECT id,name FROM users WHERE desk_guest AND desk_contact_id=$1',[+subject.slice(1)])).rows[0];
 }
-// Только ручной ввод из успешно сохраняемого заказа. Архивные подсказки в профиль не копируем.
+// Только ручной ввод из успешно сохраняемого заказа.
 async function saveKennels(db,req,uid,stopped=false) {
   const {kennel_names:raw,subject}=req.body;
   if(!raw?.trim())return false;
@@ -531,7 +529,7 @@ async function resolveBuyer(db,actor,b,normPhone,managerId) {
     const {rowCount} = await db.query(`SELECT FROM archive_contacts c WHERE c.id=$1 AND c.phone=$2 AND ${contactOK} FOR SHARE`,[cid,phone]);
     check(rowCount,'Данные контакта изменились. Выберите его заново.',409);
     const guest=await contactAccount(db,contact.subject);
-    if (guest) return {id:guest.id,name:guest.name,phone};
+    if (guest) return {id:guest.id,name:contact.name||guest.name||name,phone};
   }
   // Login numbers include '+'. A guest is deliberately separate, even after later self-registration.
   const digits = phone.slice(1);
@@ -777,4 +775,4 @@ async function update(db,req) {
   return result.queued || (noteOnly?'Данные сохранены':'Статус заказа обновлён');
 }
 
-module.exports={DeskError,text,clients,client,pointsInfo,products,list,order,orderChats,editLocks,seriesAlerts,orderAvailability,history,create,update,transitions,archive,archiveIndex,archiveDetail,customerHistory,repeatOrder,deliveryRuns,lockedOrder,cart,saveKennels};
+module.exports={DeskError,text,clients,client,pointsInfo,products,list,order,orderChats,editLocks,seriesAlerts,orderAvailability,history,create,update,transitions,archive,archiveIndex,archiveDetail,customerHistory,repeatOrder,deliveryRuns,lockedOrder,cart,saveKennels,staffLock};

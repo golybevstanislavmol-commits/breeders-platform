@@ -741,6 +741,87 @@ test('Рабочее место менеджера на изолированно
     WHERE ref_type='order' AND ref_id=$1 AND reason='redeem'`,[id])).rows;
   const created=async res=>order(Number(json(res).url.split('/').pop()));
 
+  await t.test('Менеджер и администратор создают и меняют только тексты для 1С, покупатель их не видит',async()=>{
+    const visible={comment:'Выдать одним заказом',addr_note:'Вход со двора'};
+    const initial={onec_comment:'Склад <А> & Б\nОдин короб',onec_delivery:'Логисту </textarea>\nПозвонить заранее'};
+    const changed={onec_comment:'Для сборки <В>',onec_delivery:'Для рейса <Г>'};
+    for (const [request,root,csrf] of [[a,desk,token],[admin,adminDesk,adminToken]]) {
+      const add=notes=>request(root+'/new',form({token:csrf,...visible,...notes}));
+      const o=await created(await add(initial));
+      const path=root+'/'+o.id;
+      async function verify(saved,notes) {
+        assert.deepEqual(saved.details.onecNotes,{order:notes.onec_comment,delivery:notes.onec_delivery});
+        assert.equal(saved.comment,visible.comment);
+        assert.equal(saved.details.addr_note,visible.addr_note);
+        assert.equal(saved.details.addr.note,visible.addr_note);
+        assert.deepEqual(saved.items,o.items);
+        assert.equal(saved.total,o.total);
+        const page=await customer('/app/orders/'+o.id);
+        assert.equal(page.status,200);
+        assert.ok(page.text.includes(visible.comment)&&page.text.includes(visible.addr_note));
+        assert.doesNotMatch(page.text,/Склад (?:<|&lt;)А|Логисту|Для сборки|Для рейса/);
+      }
+      await verify(o,initial);
+      const edit=async()=>{
+        const page=await request(path+'/edit');
+        assert.equal(page.status,200);
+        const version=page.text.match(/name="version" value="([^"]+)"/)[1];
+        const {lease}=json(await request(path+'/lock',{token:csrf,op:'acquire',version}));
+        const lines=JSON.stringify([{...line,sku:o.items[0].sku}]);
+        const save=notes=>request(path+'/edit',{token:csrf,subject,version,lease,revision,lines,...delivery,...visible,...notes});
+        return {text:page.text,save};
+      };
+      const firstEdit=await edit();
+      for (const text of [(await request(path)).text,firstEdit.text]) {
+        assert.match(text,/Склад &lt;А&gt; &amp; Б/);
+        assert.match(text,/Логисту &lt;\/textarea&gt;/);
+        assert.doesNotMatch(text,/Склад <А>|Логисту <\/textarea>/);
+      }
+      for (const field of Object.keys(initial)) {
+        const tooLong={...initial,[field]:'Я'.repeat(2001)};
+        denied(await add(tooLong));
+        denied(await firstEdit.save(tooLong));
+      }
+      assert.deepEqual(await order(o.id),o);
+      json(await firstEdit.save(changed));
+      const saved=await order(o.id);
+      await verify(saved,changed);
+      assert.equal(saved.edit_revision,o.edit_revision+1);
+      const nextEdit=await edit();
+      assert.match(nextEdit.text,/Для сборки &lt;В&gt;/);
+      assert.match(nextEdit.text,/Для рейса &lt;Г&gt;/);
+      const blank={onec_comment:'',onec_delivery:''};
+      json(await nextEdit.save(blank));
+      await verify(await order(o.id),blank);
+    }
+  });
+
+  await t.test('Тексты 1С принимают по 2000 символов, пустые поля отличаются от прежней формы',async()=>{
+    const numbered=await created(await create({onec_comment:'Телефон у диспетчера\r\nЗаказ сайта № {номер}',onec_delivery:'Для курьера'}));
+    assert.deepEqual(numbered.details.onecNotes,{order:'Телефон у диспетчера\nЗаказ сайта № KM-'+String(numbered.id).padStart(6,'0'),delivery:'Для курьера'});
+    const notes={order:'Я'.repeat(2000),delivery:'Д'.repeat(2000)};
+    const full=await created(await create({onec_comment:notes.order,onec_delivery:notes.delivery}));
+    assert.deepEqual(full.details.onecNotes,notes);
+    const blank=await created(await create({onec_comment:'',onec_delivery:''}));
+    assert.deepEqual(blank.details.onecNotes,{order:'',delivery:''});
+    const legacy=await created(await create());
+    assert.equal(legacy.details.onecNotes,undefined);
+  });
+
+  await t.test('При самовывозе в заказе остаётся только комментарий 1С',async t=>{
+    const {value}=await one("SELECT value FROM settings WHERE key='checkout'");
+    const replace=cfg=>db.query("UPDATE settings SET value=$1 WHERE key='checkout'",[cfg]);
+    t.after(()=>replace(value));
+    await replace(JSON.stringify({...JSON.parse(value),pickup:true,pickup_points:['Москва']}));
+    const page=await a(desk+'/new');
+    const revision=page.text.match(/name="revision" value="([^"]+)"/)[1];
+    const o=await created(await create({method:'pickup',point:'0',revision,
+      onec_comment:'Выдать на складе',onec_delivery:'Не сохранять при самовывозе'}));
+    assert.equal(o.details.method,'pickup');
+    assert.deepEqual(o.details.onecNotes,{order:'Выдать на складе'});
+    assert.doesNotMatch((await a(desk+'/'+o.id)).text,/Не сохранять при самовывозе/);
+  });
+
   await t.test('Питомники архивного клиента сохраняются в профиле гостя и находятся по второму названию',async()=>{
     const contact=await one(`INSERT INTO archive_contacts(phone,display_name,disposition,city,address,breeds,email)
       VALUES ('+79000000095','Тестовый заводчик','customer','Клин','Дом 9','Корги','test95@example.org')

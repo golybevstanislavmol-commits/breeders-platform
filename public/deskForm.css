@@ -26,6 +26,9 @@
   display:block; font-size:15px; font-weight:500; width:100%; min-height:44px;
   padding:10px 12px; border-radius:12px; text-overflow:ellipsis; margin:0; line-height:1.45;
 }
+.df-note { display:grid; gap:6px; min-width:0 }
+.df-note textarea { min-height:9em; max-height:55vh; resize:vertical; overflow-wrap:anywhere; field-sizing:content }
+.df-note .df-link { justify-self:start; font-size:13px }
 .df label.df-check { display:flex; align-items:flex-start; cursor:pointer; font-weight:500; gap:9px; font-size:14px }
 .df-check input { flex:none; margin:1px 0 0; width:18px; height:18px; accent-color:var(--blue) }
 .df button { cursor:pointer; font:700 14px/1.4 var(--text); border:none; margin:0 }

@@ -11,6 +11,7 @@ window.deskDraft = function ({form, el, field, cart, lineSeries, calculator, add
     city:'Населённый пункт', street:'Улица и дом', flat:'Квартира', entrance:'Подъезд', floor:'Этаж',
     intercom:'Домофон', addr_note:'Для курьера', date:'Дата', slot:'Время', who:'Другой получатель',
     r_name:'Имя получателя', r_phone:'Телефон получателя', payment:'Оплата', comment:'Комментарий',
+    onec_comment:'Комментарий к заказу в 1С', onec_delivery:'Дополнительная информация по доставке в 1С',
   };
   const time = stamp => new Date(stamp).toLocaleString('ru-RU', {
     day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit',timeZone:'Europe/Moscow',

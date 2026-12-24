@@ -152,6 +152,67 @@ function retailJob(){
  j.doc.СуммаДокумента=j.doc.ЭтапыГрафикаОплаты[0].СуммаПлатежа=30.03;
  return j;
 }
+test('Тексты 1С · пустые поля при создании и правке, повтор после потери ответа без дублей',async()=>{
+ const info='ДополнительнаяИнформацияПоДоставке';
+ for(const clear of [false,true]){
+  const j=retailJob(),io=fake(),save=p=>Object.assign(j,p);
+  j.manualNotes=true;
+  Object.assign(j.doc,{Комментарий:clear?'Складу':'',[info]:clear?'Курьеру':'',ТребуетсяДоставка:true,
+   АдресДоставки:'Москва',АдресДоставкиЗначение:'{"type":"Адрес","value":"Москва"}',
+   АдресДоставкиЗначенияПолей:'<КонтактнаяИнформация Представление="Москва"/>',
+   СкладыСведенияДоставки:[{Склад_Key:wh,ТочкаСклада_Key:id(),ЗонаСклада_Key:id()}]});
+  const create=io.create;
+  io.create=async d=>{await create(d);throw Error('timeout')};
+  await assert.rejects(exchange(j,save,io),/timeout/);
+  const result=await exchange(j,save,io);
+  assert.equal(io.creates,1);
+  assert.equal(io.posts,1);
+  if(clear){
+   Object.assign(j,result,{action:'edit',prior:structuredClone(j.doc),revision:{details:{onecNotes:{order:'',delivery:''}}}});
+   j.doc.Комментарий=j.doc[info]='';
+   const patch=io.patch;
+   io.patch=async(k,p)=>{
+    assert.deepEqual(p,{Комментарий:'',[info]:''});
+    await patch(k,p);
+    throw Error('timeout');
+   };
+   await assert.rejects(exchange(j,save,io),/timeout/);
+   assert.equal((await exchange(j,save,io)).posted,true);
+   assert.equal(io.patches,1);
+   assert.equal(io.posts,2);
+  }
+  assert.equal(io.x.Комментарий,'');
+  assert.equal(io.x[info],'');
+  assert.equal(io.x.НомерПоДаннымКлиента,'KM-000123');
+ }
+});
+test('Тексты 1С · сверка ручного комментария после проведения не пропускает скрытые дописки',async()=>{
+ const j=retailJob(),io=fake(),save=p=>Object.assign(j,p);
+ j.manualNotes=true;
+ j.doc.Комментарий='';
+ const post=io.post;
+ io.post=async key=>{
+  await post(key);
+  io.x.Комментарий='Заказ сайта № KM-000123';
+ };
+ await assert.rejects(exchange(j,save,io),/Комментарий в 1С отличается/);
+ await assert.rejects(exchange(j,save,io),/Комментарий в 1С отличается/);
+ assert.equal(io.creates,1);
+ assert.equal(io.posts,1);
+});
+test('Тексты 1С · значимые пробелы сохраняются, переводы строк УТ не вызывают лишнего PATCH',async()=>{
+ const j=retailJob(),io=fake(),save=p=>Object.assign(j,p);
+ j.manualNotes=true;
+ Object.assign(j.doc,{Комментарий:'Складу\nПроверить',ТребуетсяДоставка:false});
+ Object.assign(j,await exchange(j,save,io),{action:'edit',prior:structuredClone(j.doc),revision:{details:{}}});
+ io.x.Комментарий='Складу\r\nПроверить';
+ Object.assign(j,await exchange(j,save,io));
+ assert.equal(io.patches,0);
+ j.doc.Комментарий='  Складу\nПроверить';
+ await exchange(j,save,io);
+ assert.equal(io.patches,1);
+ assert.equal(io.x.Комментарий,j.doc.Комментарий);
+});
 test('Розница · полное и частичное отсутствие, целые упаковки, НДС, потеря ответа и отмена',async()=>{
  for(const free of [0,3,6]){
   const j=retailJob(),io=fake(),save=p=>Object.assign(j,p);
@@ -938,6 +999,13 @@ test('Розница · сразу проводим новый заказ сот
  const links=await db.query('SELECT * FROM ut_delivery_points');
  assert.equal(links.rows[0].point,pkey);
  assert.equal((await previewDelivery()).doc.ТочкаДоставки_Key,pkey);
+ for(const onecNotes of [{order:'',delivery:''},{order:'Складу\nЗаказ сайта № KM-000022',delivery:'Позвонить за час'}]){
+  const {doc,manualNotes}=await draft(db,freshOrder.id,intake.retailMap(manual),env,courierIO.read,{details:{...manual,onecNotes}});
+  assert.equal(manualNotes,true);
+  assert.equal(doc.Комментарий,onecNotes.order);
+  assert.equal(doc.ДополнительнаяИнформацияПоДоставке,onecNotes.delivery);
+  assert.equal(doc.НомерПоДаннымКлиента,courierIO.x.НомерПоДаннымКлиента);
+ }
  directory.pop();
  await assert.rejects(previewDelivery(),/точку доставки/);
  assert.equal(writes,1);

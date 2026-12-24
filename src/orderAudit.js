@@ -43,6 +43,8 @@ function diff(before, after) {
   }
   add('Адрес доставки',a.method==='pickup'?'':before.address,b.method==='pickup'?'':after.address,true);
   field('Для курьера',d=>d.addr_note||d.addr?.note,true);
+  field('Комментарий к заказу в 1С',d=>d.onecNotes?.order?.replace(/\r\n?/g,'\n'),true);
+  field('Дополнительная информация по доставке в 1С',d=>d.onecNotes?.delivery?.replace(/\r\n?/g,'\n'),true);
   field('Доставка',d=>d.delivery_price==null ? (d.method==='courier'?'Уточнить':'') : rub(d.delivery_price));
   field('Дата доставки',d=>d.date?.split('-').reverse().join('.'));
   field('Интервал',d=>d.slot);

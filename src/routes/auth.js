@@ -107,7 +107,11 @@ module.exports = function register(app, { deliver = phones.send } = {}) {
     const to = req.session.tgTo === '/admin' && !user.is_admin ? '/app' : req.session.tgTo;
     const order = req.session.afterLoginOrder;
     await signIn(req, user);
-    if (isStaff(user)) return res.redirect(order?.until > Date.now() ? '/manager/orders/' + order.id : '/manager/orders');
+    if (order?.until > Date.now()) {
+      if (order.admin && user.is_admin) return res.redirect(order.id ? '/admin/desk/' + order.id : '/admin/desk');
+      if (!order.admin && isStaff(user)) return res.redirect('/manager/orders/' + order.id);
+    }
+    if (isStaff(user)) return res.redirect('/manager/orders');
     res.redirect(to || (user.is_admin ? '/admin' : '/app'));
   }));
   app.post('/logout', wrap(async (req, res) => {

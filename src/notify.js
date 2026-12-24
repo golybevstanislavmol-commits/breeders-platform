@@ -27,9 +27,11 @@ async function notifyManagers(text, order) {
     console.error('telegram order recipients unavailable');
     return [];
   }) : [];
-  // Если служебным чатом указан личный чат подписчика, отправляем туда только короткую версию.
+  // При оформлении у администраторов своя очередь. Длинная версия заказа
+  // предназначена только для явно настроенной служебной группы.
   await Promise.all([
-    !chats.includes(channel) && notifyClub(text, channel).catch(() => console.error('telegram club notification failed')),
+    (!order || channel && !/^\+?\d+$/.test(channel)) &&
+      notifyClub(text, channel).catch(() => console.error('telegram club notification failed')),
     chats.length && notifyOrder(order, chats).catch(() => console.error('telegram order notification failed')),
   ]);
 }

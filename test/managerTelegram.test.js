@@ -7,6 +7,7 @@ const { pool } = require('../src/db');
 const { createApp } = require('../src/app');
 const { onUpdate } = require('../src/telegram');
 const { notifyManagers } = require('../src/notify');
+const { drain } = require('../src/adminOrderWorker');
 const { linkLogin } = require('../src/tgapp');
 
 test('Telegram в рабочем месте менеджера', async t => {
@@ -118,7 +119,7 @@ test('Telegram в рабочем месте менеджера', async t => {
         ('silent.m','manager',NULL),('disabled.m','staff_disabled',103)) v(login,role,chat)
       WHERE is_admin`);
     await query('UPDATE users SET tg_chat_id=CASE WHEN is_admin THEN 104 ELSE 105 END WHERE is_admin OR phone=$1', ['+' + phone]);
-    const {rows:[product]} = await query('UPDATE products SET price=235.50 WHERE id=(SELECT min(id) FROM products WHERE active) RETURNING id');
+    const {rows:[product]} = await query('UPDATE products SET price=235.50 WHERE id=(SELECT min(id) FROM products WHERE active) RETURNING id,sku,price');
     await buyer('/app/cart', {product_id: product.id, qty: 2});
     const key = (await buyer('/app/checkout')).html.match(/name="checkout_key" value="([^"]+)"/)[1];
     const form = {checkout_key:key, method:'courier', payment:'qr', city:'Москва', street:'Тестовая 1', comment:'Секрет'};
@@ -136,6 +137,12 @@ test('Telegram в рабочем месте менеджера', async t => {
       assert.equal(m.reply_markup.inline_keyboard[0][0].url, 'https://shop.example/manager/orders/1');
       assert.doesNotMatch(JSON.stringify(m), /Покупатель|70000000012|Тестовая|Секрет/);
     }
+    messages.length = 0;
+    await drain(pool);
+    await drain(pool);
+    assert.deepEqual(recipients(), ['104']);
+    assert.equal(messages[0].text,'Новый заказ № 1\nС сайта · 471 ₽');
+    assert.equal(messages[0].reply_markup.inline_keyboard[0][0].url, 'https://shop.example/admin/desk/1');
     const staff = browser(), customer = browser();
     const path = '/manager/orders/1';
     assert.equal((await staff(path)).to, '/login');
@@ -153,11 +160,33 @@ test('Telegram в рабочем месте менеджера', async t => {
     await query(`INSERT INTO analytics_actions(subject,manager,result,note)
       SELECT $1,id,'assigned','' FROM users WHERE staff_login='first.m'`, ['u' + order.user_id]);
     await notifyManagers('Заказ', order);
-    assert.deepEqual(recipients(), ['101','102','104']);
+    assert.deepEqual(recipients(), ['101','102']);
+    // Уведомления администратору идут из зафиксированной транзакции,
+    // повторное оповещение отдела не порождает дубликат.
+    messages.length=0;
+    process.env.TELEGRAM_CHAT_ID='104';
+    await notifyManagers('Секрет',order);
+    await drain(pool);
+    assert.deepEqual(recipients(), ['101','102']);
+    delete process.env.TELEGRAM_CHAT_ID;
+    const page=await staff('/manager/orders/new');
+    const value=name=>page.html.match(new RegExp('name="'+name+'" value="([^"]+)"'))[1];
+    const data={token:value('token'),revision:value('revision'),key:require('node:crypto').randomUUID(),
+      subject:'u'+order.user_id,lines:JSON.stringify([{...product,qty:1}]),method:'courier',
+      city:'Москва',street:'Тестовая 1',payment:'cash',expected_delivery:'0'};
+    messages.length=0;
+    const submit=()=>staff('/manager/orders/new',data);
+    const created=await submit();
+    assert.equal(created.status,200,created.html.slice(0,200));
+    assert.equal(JSON.parse(created.html).url,'/manager/orders/2');
+    await submit();
+    await drain(pool);
+    assert.deepEqual(recipients(), ['104']);
+    assert.equal(messages[0].text,'Новый заказ № 2\nМенеджер · 235,5 ₽');
     messages.length = 0;
     await query("UPDATE users SET role='staff_disabled' WHERE staff_login='head.m'");
     await notifyManagers('Заказ', {...order, points_used: 50, details: {delivery_price: 120}});
-    assert.deepEqual(recipients(), ['101','104']);
+    assert.deepEqual(recipients(), ['101']);
     assert.match(messages.find(m => m.chat_id === '101').text, /541 ₽/);
     messages.length = 0;
     process.env.TELEGRAM_CHAT_ID = '101';
@@ -169,6 +198,6 @@ test('Telegram в рабочем месте менеджера', async t => {
     messages.length = 0;
     await query("UPDATE users SET role='manager' WHERE phone=$1", ['+' + phone]);
     await notifyManagers('Заказ', order);
-    assert.deepEqual(recipients(), ['104']);
+    assert.deepEqual(recipients(), []);
   });
 });

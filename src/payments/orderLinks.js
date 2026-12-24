@@ -51,6 +51,7 @@ function service({db=pool,tx=inTx,env=process.env,bank=createOrderGateway(env),s
         OR (p.state='expired' AND p.bank_number<>excluded.bank_number)`,
       [link.order_id,id,link.bank_number,link.edit_revision,link.amount_kopecks,state]);
     check(r.rowCount===1,unavailable);
+    if (link.state!==state) await require('../adminOrderAlerts').payment(c,link.order_id);
     if (terminal.includes(state)) await c.query('UPDATE order_payment_links SET closed_at=now(),form_url=NULL WHERE code=$1',[link.code]);
   }
 

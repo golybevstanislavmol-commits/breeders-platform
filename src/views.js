@@ -397,7 +397,7 @@ const TG_SVG = '<svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="tru
 function tgSettings(user) {
   const p = tgPrefs(user);
   return html`<form method="post" action="/app/telegram/settings" class="tg-set">
-    <label>Сводка<select name="freq" onchange="this.form.querySelector('.tg-wd').hidden=this.value!=='weekly';this.form.querySelector('.tg-hr').hidden=this.value==='off'">
+    <label>${user.is_admin ? 'Сводка календаря' : 'Сводка'}<select name="freq" onchange="this.form.querySelector('.tg-wd').hidden=this.value!=='weekly';this.form.querySelector('.tg-hr').hidden=this.value==='off'">
       ${Object.entries(TG_FREQ).map(([k, t]) => html`<option value="${k}" ${p.freq === k ? 'selected' : ''}>${t}</option>`)}</select></label>
     <label class="tg-wd" ${p.freq === 'weekly' ? '' : raw('hidden')}>День<select name="wday">
       ${WDAYS.map((d, i) => html`<option value="${i + 1}" ${p.wday === i + 1 ? 'selected' : ''}>${d[0].toUpperCase() + d.slice(1)}</option>`)}</select></label>
@@ -417,9 +417,11 @@ function tgCard(user, { compact, home, orders } = {}) {
     return html`<a class="panel tg-orders" href="/app/telegram/link" target="_blank" rel="noopener">
       ${icon}${copy}<span class="tg-home-action">Подключить <span aria-hidden="true">→</span></span></a>`;
   }
+  const orderInfo = 'Новые заказы с сайта и от менеджеров, изменения в заказах. Итоги дня в 21:00 МСК.';
+  const calendarNote = 'Настройки календаря не влияют на уведомления о заказах и итоги дня.';
   if (home) {
     const linked = !!user.tg_chat_id;
-    const info = linked ? 'Telegram подключён' : user.is_admin ? 'Заказы, заявки и сводка календаря' : 'Заявки с сайта и сводка календаря';
+    const info = linked ? 'Telegram подключён' : user.is_admin ? orderInfo : 'Заявки с сайта и сводка календаря';
     const row = html`${icon}
       <span class="tg-home-copy"><b>Уведомления в Telegram</b><span class="small ${linked ? 'plus' : 'muted'}">${info}</span></span>
       <span class="tg-home-action">${linked ? 'Настроить' : 'Подключить'}<span aria-hidden="true">${linked ? '⌄' : '→'}</span></span>`;
@@ -427,14 +429,16 @@ function tgCard(user, { compact, home, orders } = {}) {
     return html`<details class="panel tg-home">
       <summary class="tg-home-row">${row}</summary>
       ${tgSettings(user)}
-      <div class="tg-home-foot"><span class="muted small">О новых заявках бот сообщит сразу, даже если сводка отключена.</span>${unlink}</div>
+      <div class="tg-home-foot"><span class="muted small">${user.is_admin ? orderInfo + ' ' + calendarNote : 'О новых заявках бот сообщит сразу, даже если сводка отключена.'}</span>${unlink}</div>
     </details>`;
   }
-  const what = user.is_admin ? 'Новые заказы, помёты и отзывы клуба, заявки с сайта питомника и сводка календаря.'
+  const what = user.is_admin ? orderInfo + ' Помёты и отзывы клуба, заявки с сайта питомника и сводка календаря.'
     : 'Новые заявки с сайта питомника — сразу, и сводка календаря: каждый день или раз в неделю, в удобное время.';
   if (user.tg_chat_id) {
     return compact ? '' : html`<div class="panel tg-panel on">${icon}
-      <div><b>Telegram подключён</b><span class="muted small">Сводка календаря: ${tgDescribe(user)}. О новых заявках — сразу. Настроить можно и в боте командой /settings.</span></div>
+      <div><b>Telegram подключён</b>
+        ${user.is_admin && html`<span class="muted small">${orderInfo} ${calendarNote}</span>`}
+        <span class="muted small">Сводка календаря: ${tgDescribe(user)}. О новых заявках — сразу. Настроить можно и в боте командой /settings.</span></div>
       ${unlink}
       ${tgSettings(user)}</div>`;
   }

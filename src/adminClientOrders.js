@@ -1,4 +1,5 @@
 const { html } = require('./html');
+const utPayment = require('./utPaymentView');
 const { badge, ORDER_STATUS } = require('./views');
 const { orderStatus } = require('./orderStatus');
 const { amount, unknownFee, search } = require('./deskView');
@@ -12,7 +13,7 @@ async function clientOrders(db, subject) {
   const { rows } = await db.query(`SELECT o.id,o.status,o.warehouse_status,o.total,o.points_used,o.created_by,
       to_char(o.created_at AT TIME ZONE 'Europe/Moscow','DD.MM.YYYY, HH24:MI') AS stamp,
       jsonb_build_object('method',o.details->'method','delivery_price',o.details->'delivery_price') AS details,
-      ut.job->>'number' AS number
+      ut.job->>'number' AS number,${utPayment.shopField}
     FROM users u JOIN orders o ON o.user_id=u.id
     LEFT JOIN ut_orders ut ON ut.order_id=o.id
     WHERE ${owner} AND NOT u.is_admin AND u.role='breeder'
@@ -24,7 +25,8 @@ async function clientOrders(db, subject) {
     ${!rows.length && html`<p class="muted">На сайте пока нет заказов.</p>`}
     ${rows.map(o=>html`<a class="ar-entry" href="/admin/desk/${o.id}${query}">
       <span><strong>№ ${o.id}</strong>${o.number && html` · 1С № ${o.number}`}
-        <small>${o.created_by?'Менеджер':'Сайт'} · ${o.stamp} МСК</small></span>
+        <small>${o.created_by?'Менеджер':'Сайт'} · ${o.stamp} МСК</small>
+        ${utPayment.render(o)}</span>
       <span><b>${amount(o)}</b>${unknownFee(o) && html`<small>Без доставки</small>`}
         <small>${badge(orderStatus(o),ORDER_STATUS)}</small></span>
     </a>`)}

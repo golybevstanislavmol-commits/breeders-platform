@@ -1,6 +1,7 @@
 const warehouseLabel = require("../warehouseLabel");
 const crypto=require('node:crypto');
 const {html}=require('../html');
+const utPayment=require('../utPaymentView');
 const base='/admin/breeders';
 const roles={pending:'Не определён',primary:'Основной',additional:'Дополнительный',delivery:'Получатель',service:'Служебный',separate:'Другой клиент'};
 const dispositions={pending:'На проверке',customer:'Клиент',service:'Служебный',disputed:'Спорный'};
@@ -10,6 +11,7 @@ const phone=n=>n.replace(/^\+7(\d{3})(\d{3})(\d\d)(\d\d)$/,'+7 $1 $2-$3-$4');
 const options=(labels,value)=>Object.entries(labels).map(([v,label])=>html`<option value="${v}" ${v===value?'selected':''}>${label}</option>`);
 const badge=c=>c.suspect&&c.disposition==='pending'?'Возможно, служебный':dispositions[c.disposition];
 const selectOrder=`o.id,o.num,o.ordered::text AS day,o.status,o.posted,o.total,o.currency,o.phones,o.group_id,
+  ${utPayment.snapshotField("CASE WHEN NOT (o.data ? 'redacted') THEN o.ref END")},
   o.data->>'name' AS guess,o.data->>'kennel' AS kennel,o.data->>'warehouse' AS warehouse,jsonb_array_length(o.data->'lines') AS lines`;
 const contactStats=`WITH stats AS (
   SELECT n.phone, count(*)::int AS mentions, max(ordered)::text AS last_day,
@@ -28,6 +30,7 @@ const groupStats=`WITH stats AS (
 function orderLink(o){
   return html`<a class="ar-entry" href="${base}/order/${o.id}"><span><strong>№ ${o.num}</strong> · ${date(o.day)}
     <small>${warehouseLabel(o.warehouse)} · ${o.status} ${!o.posted?'· Не проведён':''}</small>
+    ${utPayment.render(o,{archive:true})}
     <small>${o.phones.length?o.phones.map(phone).join(' · '):'Без телефона'}${o.guess?' · '+o.guess:''}</small></span>
     <span><b>${money(o.total,o.currency)}</b><small>Строк · ${o.lines}</small></span></a>`;
 }
@@ -172,6 +175,7 @@ async function order(pool,id){
   return html`${back(o.phones.length?'orders':'missing')}<h1>Заказ № ${o.num}</h1>
     <section class="panel"><b>${date(o.day)} · ${o.status} · ${o.posted?'Проведён':'Не проведён'}</b>
       <p>${warehouseLabel(o.warehouse)} · <strong>${money(o.total,o.currency)}</strong></p>
+      ${utPayment.render(o,{archive:true,detail:true})}
       ${d.redacted?html`<p>Часть данных удалена. Заказ скрыт от покупателей.</p>`:''}
       ${o.group_id?html`<p><a class="btn small" href="${base}/group/${o.group_id}">Группа № ${o.group_id} →</a></p>`:''}
       ${contacts.length?contacts.map(c=>html`<p><a href="${base}/contact/${c.id}">${phone(c.phone)}</a> · ${c.display_name||badge(c)}

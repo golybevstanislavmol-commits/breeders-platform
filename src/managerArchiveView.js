@@ -1,4 +1,5 @@
 const { html, rub } = require('./html');
+const utPayment = require('./utPaymentView');
 const { ORDER_STATUS } = require('./views');
 const { amount,unknownFee } = require('./deskView');
 const warehouse = require('./warehouseLabel');
@@ -40,6 +41,7 @@ function detail(o,links) {
       <div><h1>Заказ 1С № ${o.num}</h1><small>${o.stamp} МСК · Только просмотр</small></div>
       <div>${[o.status,o.posted?'Проведён':'Не проведён'].filter(Boolean).join(' · ')}
         ${d.warehouse && html`<small>Склад · ${warehouse(d.warehouse)}</small>`}</div>
+      ${utPayment.render(o,{archive:true,detail:true})}
       <div><h2>${o.name||d.name||'Контакты заказа'}</h2>
         ${d.name && o.name && d.name!==o.name && html`<p>В заказе · ${d.name}</p>`}
         ${[...new Set([o.kennel,d.kennel].filter(Boolean))].map(k=>html`<p>${k}</p>`)}
@@ -84,7 +86,8 @@ function index({rows,q,page,more,shop}) {
           ${[...new Set([...o.phones,o.details?.buyer?.phone,o.details?.phone].filter(Boolean))].map(n=>html`<small>${n}</small>`)}
         </div>
         <div class="ds-delivery">${shop ? o.remote_number&&'1С № '+o.remote_number : warehouse(o.warehouse)}</div>
-        <div class="ds-badge">${shop ? ORDER_STATUS[o.status] : o.status}${!shop && html`<small>${o.posted?'Проведён':'Не проведён'}</small>`}</div>
+        <div class="ds-badge">${shop ? ORDER_STATUS[o.status] : o.status}${!shop && html`<small>${o.posted?'Проведён':'Не проведён'}</small>`}
+          ${utPayment.render(o,{archive:!shop})}</div>
         <div class="ds-price"><b>${shop ? amount(o) : money(o.total,o.currency)}</b>
           ${shop && unknownFee(o) && html`<small>Без доставки</small>`}</div>
       </a>`)}

@@ -213,6 +213,81 @@ test('Фильтры очереди заказов', async t => {
     await matches({attention:'1',pay:'online'},[payment]);
   });
 
+  async function settlement(state,opts={}, {total=10000,stale=false,minutes=5}={}){
+    const ref=randomUUID();
+    const id=await order({...opts,job:{ref}});
+    const paid={paid:total,unpaid:0,partial:3001,extra:total+5,review:null}[state];
+    await db.query(`INSERT INTO ut_payment_snapshots(ref,object,state,total,paid,due,stale,checked_at,next_check)
+      VALUES ($1,$2,$3,$4,$5,$6,$7,now()-interval '30 minutes',now()+$8::int * interval '1 minute')`,
+      [ref,randomUUID(),state,total,paid,paid==null?null:total-paid,stale,minutes]);
+    return id;
+  }
+
+  await scenario('Статус расчётов 1С и онлайн-платёж фильтруются независимо с учётом доступа к заказам',async()=>{
+    const bank=await order({details:{payment:'online'}});
+    const noSnapshot=await order({job:{ref:randomUUID()}});
+    const badRef=await order({job:{ref:'не ссылка'}});
+    const paid=await settlement('paid',{details:{payment:'online',delivery_price:0.25},points:10},{total:9025});
+    const unpaid=await settlement('unpaid');
+    const partial=await settlement('partial',{details:{payment:'qr'}});
+    const extra=await settlement('extra');
+    const review=await settlement('review');
+    const colleague=await settlement('paid',{client:other,author:peer});
+    await settlement('paid',{client:peer,author:me});
+    for (const [id,state,amount] of [[bank,'paid',10000],[paid,'pending',9025]]){
+      await db.query(`INSERT INTO order_payment_checks
+        (order_id,bank_id,bank_number,edit_revision,amount_kopecks,state) VALUES($1,$2,$3,0,$4,$5)`,
+        [id,randomUUID(),'B'+id,amount,state]);
+    }
+    await matches({settlement:'unknown'},[bank,noSnapshot,badRef]);
+    await matches({check:'paid',settlement:'unknown'},[bank]);
+    await matches({check:'paid',settlement:'paid'},[]);
+    await matches({check:'pending',settlement:'paid'},[paid]);
+    const personal=await matches({settlement:'paid'},[paid]);
+    assert.equal(personal.totalAmount,90.25);
+    assert.deepEqual(personal.facets.settlement,{unknown:3,paid:1,unpaid:1,partial:1,extra:1,review:1});
+    assert.equal(personal.facets.issue.payment,0);
+    assert.equal(personal.rows[0].ut_payment.paid,'9025');
+    const department=await matches({team:'1',settlement:'paid'},[paid,colleague]);
+    assert.equal(department.totalAmount,190.25);
+    assert.equal(department.facets.settlement.paid,2);
+    await matches({team:'1',owner:String(peer.id),settlement:'paid'},[colleague]);
+    for(const [state,id] of Object.entries({unpaid,partial,extra,review})){
+      await matches({settlement:state},[id]);
+    }
+    const debts=await matches({settlement:['partial','unpaid']},[partial,unpaid]);
+    assert.equal(debts.totalAmount,200);
+    await matches({settlement:['partial','unpaid'],pay:'qr'},[partial]);
+    await matches({issue:'payment'},[review,extra]);
+    await matches({view:'payment'},[review,extra]);
+    await matches({attention:'1',settlement:'partial'},[]);
+    const conflict=await settlement('unpaid',{details:{payment:'online'}});
+    await db.query(`INSERT INTO order_payment_checks
+      (order_id,bank_id,bank_number,edit_revision,amount_kopecks,state) VALUES($1,$2,'collision',0,10000,'paid')`,
+      [conflict,randomUUID()]);
+    await matches({check:'paid',issue:'payment',settlement:'review'},[conflict]);
+  });
+
+  await scenario('Расхождение на копейку, неизвестная доставка и просроченные данные направляют оплату на сверку',async()=>{
+    const opts={points:10,details:{delivery_price:1.55}};
+    const grace=await settlement('paid',opts,{total:9155,minutes:-15});
+    const mismatch=await settlement('paid',opts,{total:9154});
+    const missingFee=await settlement('paid',{details:{delivery_price:null}});
+    const stale=await settlement('unpaid',{},{stale:true});
+    const overdue=await settlement('paid',{},{minutes:-16});
+    const completed=await settlement('review',{status:'delivered'});
+    const issues=[mismatch,missingFee,stale,overdue];
+    await matches({settlement:'paid'},[grace]);
+    await matches({settlement:'unpaid'},[]);
+    const review=await matches({settlement:'review'},issues);
+    assert.equal(review.totalAmount,391.55);
+    assert.equal(review.facets.issue.payment,4);
+    assert.deepEqual(review.rows.filter(o=>o.ut_payment.stale).map(o=>o.id).sort(),[stale,overdue].sort());
+    await matches({view:'all',settlement:'review'},[...issues,completed]);
+    await matches({view:'all',issue:'payment'},issues);
+    await matches({issue:'payment',max:'91.55'},[mismatch]);
+  });
+
   await scenario('Итог включает все 27 совпадений независимо от страницы', async () => {
     const selected = [];
     for (let n=1; n<=27; n++) selected.push(await order({total:110.19,points:10,

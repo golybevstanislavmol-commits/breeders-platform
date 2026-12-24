@@ -20,6 +20,7 @@ const images = require('./catalogImages');
 const { ref: itemRef } = require('./onec/identity');
 const lineStatus = require('./onec/lineStatus');
 const { archived } = require('./orderProducts');
+const utPayment = require('./utPaymentView');
 const labels = require('./services/clientLabels');
 
 class DeskError extends Error {
@@ -156,7 +157,9 @@ const orderJoins = `FROM orders o JOIN users u ON u.id=o.user_id
   ${locks.join}`;
 // Личная очередь не меняет ни доступ отдела, ни фильтр ответственного за клиента.
 const mine = '(l.manager=$1 OR o.created_by=$1 OR o.onec_manager_id=$1)';
-const orderSource = (user,queue=false) => `${orderJoins}${queue?' LEFT JOIN order_payment_checks pc ON pc.order_id=o.id':''}
+const orderSource = (user,queue=false) => `${orderJoins}${queue?`
+  LEFT JOIN order_payment_checks pc ON pc.order_id=o.id
+  LEFT JOIN ut_payment_snapshots ps ON ps.ref=${utPayment.shopRef}`:''}
   WHERE ($1::int IS NULL OR (${allowed(user,subjectSQL,'l.manager')} AND ${assignable}))`;
 
 // Как и в карточке заказа, проверяем доступ отдела независимо от личного фильтра очереди.
@@ -208,9 +211,12 @@ async function seriesAlerts(db,user) {
     ORDER BY o.series_alert->>'at' DESC,o.id DESC LIMIT 5`,[scope(user)])).rows;
 }
 const myDraft = param => `EXISTS(SELECT FROM order_edit_drafts d WHERE d.order_id=o.id AND d.editor_id=${param}) AS my_draft`;
-const linkedArchive = `(SELECT a.id FROM archive_orders a WHERE a.ref=CASE
-  WHEN ut.job->>'ref' ~* '^[a-f0-9]{8}-([a-f0-9]{4}-){3}[a-f0-9]{12}$' THEN (ut.job->>'ref')::uuid END
+const linkedArchive = `(SELECT a.id FROM archive_orders a WHERE a.ref=${utPayment.shopRef}
   AND NOT (a.data ? 'redacted')) AS archive_id`;
+const paymentFields = `${utPayment.shopField},
+  (SELECT jsonb_build_object('state',p.state,'checkedAt',p.checked_at,
+      'revision',p.edit_revision,'amount',p.amount_kopecks)
+    FROM order_payment_checks p WHERE p.order_id=o.id) AS payment_check`;
 const orderFilters=require('./deskOrderFilters');
 const pageSize = 25;
 async function list(db,user,query,{preview=false,compact=false}={}) {
@@ -227,7 +233,7 @@ async function list(db,user,query,{preview=false,compact=false}={}) {
   const args=[scope(user),q,q.length>=4?phonePart(q):null,subject];
   const {ids,...data}=await orderFilters.select(db,{user,query,where,latest,args,needsSeries,assignable,pageSize,preview,compact});
   if(preview)return {total:data.counts[data.view],amount:data.totalAmount,facets:data.facets};
-  const rows=ids.length?(await db.query(`${latest} SELECT ${fields},${myDraft('$3')} ${orderSource(user)}${personal}
+  const rows=ids.length?(await db.query(`${latest} SELECT ${fields},${myDraft('$3')},${paymentFields} ${orderSource(user)}${personal}
     AND o.id=ANY($2::int[]) ORDER BY array_position($2::int[],o.id)`,[scope(user),ids,user.id])).rows:[];
   const managers=compact?[]:(await db.query(`SELECT id,name FROM users WHERE role IN ('manager','lead_manager')
     AND NOT is_admin AND NOT desk_guest ORDER BY name,id`)).rows;
@@ -235,10 +241,7 @@ async function list(db,user,query,{preview=false,compact=false}={}) {
 }
 async function order(db,user,id,lock=false) {
   check(/^[1-9]\d{0,9}$/.test(id) && +id<=2147483647,'Заказ не найден',404);
-  const paymentCheck = `(SELECT jsonb_build_object('state',p.state,'checkedAt',p.checked_at,
-      'revision',p.edit_revision,'amount',p.amount_kopecks)
-    FROM order_payment_checks p WHERE p.order_id=o.id) AS payment_check`;
-  const {rows:[o]} = await db.query(`${latest} SELECT ${fields},(${mine} OR (${needsSeries} AND ${sentBy})) AS in_my_queue,${lock?'':lineFields+','+paymentCheck+','}ut.error AS exchange_error,ut.job->'pendingSupply' AS pending_supply,ut.job->'invoice' AS remote_invoice,editing.editor_id,${myDraft('$3')},${linkedArchive} ${orderSource(user)}
+  const {rows:[o]} = await db.query(`${latest} SELECT ${fields},(${mine} OR (${needsSeries} AND ${sentBy})) AS in_my_queue,${lock?'':lineFields+','+paymentFields+','}ut.error AS exchange_error,ut.job->'pendingSupply' AS pending_supply,ut.job->'invoice' AS remote_invoice,editing.editor_id,${myDraft('$3')},${linkedArchive} ${orderSource(user)}
     AND o.id=$2 ${lock?'FOR UPDATE OF o':''}`,[scope(user),id,user.id]);
   check(o,'Заказ не найден',404);
   if(!lock&&o.exchange==='error'){
@@ -313,7 +316,7 @@ const repeatable = `a.posted AND a.total>0 AND a.status !~* 'отмен|отка
     WHERE l->>'cancelled' IS DISTINCT FROM 'true' AND (l->>'qty')::numeric>0)`;
 // Связанный с сайтом документ учитывается по владельцу заказа сайта, без дубля в истории.
 const visibleArchive = user => `${latest}, ${archiveContacts(user)}, visible AS (
-    SELECT a.id,a.num,a.ordered,a.total,a.currency,a.data->'lines' items,a.status,a.posted,
+    SELECT a.id,a.ref,a.num,a.ordered,a.total,a.currency,a.data->'lines' items,a.status,a.posted,
       (${repeatable}) can_repeat
     FROM archive_orders a LEFT JOIN archive_groups g ON g.id=a.group_id
     JOIN owned ON owned.phone=${primaryPhone}
@@ -330,7 +333,7 @@ const archiveReader = user => `${latest}, ${archiveContacts(user)}, site AS (
     SELECT o.id, u.name, u.kennel, l.result='stop' stopped
     ${archiveSiteSource(user)} AND ut.job->>'ref' IS NOT NULL AND ($2 IS NULL OR ${subjectSQL}=$2)
   ), documents AS (
-    SELECT a.id,a.num,a.ordered,to_char(a.ordered,'DD.MM.YYYY HH24:MI') stamp,
+    SELECT a.id,a.ref,a.num,a.ordered,to_char(a.ordered,'DD.MM.YYYY HH24:MI') stamp,
       a.posted,a.status,a.total,a.currency,a.phones,a.data,g.roles,
       coalesce(s.name,b.name,nullif(a.data->>'name','')) AS name,
       coalesce(s.kennel,b.kennel) AS kennel,coalesce(s.stopped,b.stopped,false) AS stopped
@@ -351,7 +354,7 @@ async function archiveIndex(db,user,query) {
     SELECT o.id,o.id AS num,to_char(o.created_at AT TIME ZONE 'Europe/Moscow','DD.MM.YYYY HH24:MI') stamp,
       ${stage} AS status,o.total,o.details,o.points_used,u.name,u.kennel,l.result='stop' stopped,
       ARRAY[CASE WHEN u.desk_guest THEN '+'||u.phone ELSE u.phone END] phones,
-      ut.job->>'number' remote_number
+      ut.job->>'number' remote_number,${utPayment.shopField}
     ${archiveSiteSource(user)}
       AND ($2='' OR o.id::text=$2 OR strpos(lower(ut.job->>'number'),lower($2))>0
         OR strpos(lower(concat_ws(' ',u.name,u.kennel,o.address,o.details->>'name',o.details->'buyer'->>'name')),lower($2))>0
@@ -360,7 +363,7 @@ async function archiveIndex(db,user,query) {
     ORDER BY o.created_at DESC,o.id DESC LIMIT ${pageSize+1} OFFSET $4`,[user.id,term,digits,offset])
     : await db.query(`${archiveReader(user)}
     SELECT id,num,stamp,status,posted,total,currency,phones,name,kennel,stopped,
-      data->>'warehouse' warehouse FROM documents
+      data->>'warehouse' warehouse,${utPayment.snapshotField('documents.ref')} FROM documents
     WHERE $3='' OR strpos(lower(num),lower($3))>0
       OR strpos(lower(concat_ws(' ',name,kennel,data->>'name',data->>'kennel',data->>'address')),lower($3))>0
       OR strpos(array_to_string(phones,' '),$4)>0
@@ -371,7 +374,7 @@ async function archiveIndex(db,user,query) {
 
 async function archiveDetail(db,user,id,subject=null) {
   if (/^s[1-9]\d{0,9}$/.test(id) && +id.slice(1)<=2147483647 && subject===null) {
-    const {rows:[o]}=await db.query(`${latest} SELECT ${fields},${lineFields},${linkedArchive}
+    const {rows:[o]}=await db.query(`${latest} SELECT ${fields},${lineFields},${linkedArchive},${paymentFields}
       ${archiveSiteSource(user)} AND o.id=$2`,[user.id,id.slice(1)]);
     check(o,'Заказ не найден',404);
     return {...o,readOnly:true};
@@ -379,7 +382,7 @@ async function archiveDetail(db,user,id,subject=null) {
   check(/^[1-9]\d{0,9}$/.test(id) && +id<=2147483647,'Заказ не найден',404);
   if (subject!==null) check(typeof subject==='string' && /^[uc]\d{1,10}$/.test(subject),'Заказ не найден',404);
   const {rows:[o]}=await db.query(`${archiveReader(user)}
-    SELECT * FROM documents WHERE id=$3`,[scope(user),subject,id]);
+    SELECT *,${utPayment.snapshotField('documents.ref')} FROM documents WHERE id=$3`,[scope(user),subject,id]);
   check(o,'Заказ не найден',404);
   return {...o,items:o.data.lines||[]};
 }
@@ -388,7 +391,8 @@ async function archive(db,user,buyer,id=null,page=1,{q='',owner=''}={}) {
   const isClient=!q || !q.startsWith('№') &&
     ([buyer.name,buyer.kennel].some(s=>s?.toLowerCase().includes(q.toLowerCase())) || (phone&&buyer.phone.includes(phone)));
   return (await db.query(`${visibleArchive(user)}
-    SELECT id,num,to_char(ordered,'DD.MM.YYYY') AS day,items,status,posted,can_repeat,count(*) OVER()::int AS matches FROM visible
+    SELECT id,num,to_char(ordered,'DD.MM.YYYY') AS day,items,status,posted,can_repeat,count(*) OVER()::int AS matches
+      ${id===null?',total,currency,'+utPayment.snapshotField('visible.ref'):''} FROM visible
     WHERE ($3::int IS NULL OR (id=$3 AND can_repeat))
       AND ($5='' OR strpos(lower(num),lower($5))>0)
       AND ($6='' OR $6=coalesce((SELECT manager::text FROM latest WHERE subject=$2),'free'))
@@ -402,12 +406,12 @@ async function customerHistory(db,user,buyer,page=1) {
     SELECT o.id, o.created_at AT TIME ZONE 'Europe/Moscow' AS ordered,
       o.created_by IS NOT NULL AS by_staff, ${stage} AS status, o.items, o.total, 'RUB' AS currency,
       o.points_used, o.details->>'method' AS method, o.details->>'delivery_price' AS fee,
-      ut.job->>'number' AS num, false AS archived, true AS can_repeat, NULL::boolean AS posted
+      ut.job->>'number' AS num, false AS archived, true AS can_repeat, NULL::boolean AS posted,${utPayment.shopRef} AS payment_ref
     ${orderSource(user)} AND ${subjectSQL}=$2
     UNION ALL
-    SELECT id,ordered,false,status,items,total,currency,0,NULL,NULL,num,true,can_repeat,posted FROM visible
+    SELECT id,ordered,false,status,items,total,currency,0,NULL,NULL,num,true,can_repeat,posted,ref FROM visible
   )
-    SELECT *,to_char(ordered,'DD.MM.YYYY HH24:MI') AS stamp FROM purchases
+    SELECT *,to_char(ordered,'DD.MM.YYYY HH24:MI') AS stamp,${utPayment.snapshotField('purchases.payment_ref')} FROM purchases
     ORDER BY ordered DESC,archived,id DESC LIMIT 11 OFFSET $3`,
     [scope(user),buyer.subject,(page-1)*10])).rows;
 }

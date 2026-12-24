@@ -8,7 +8,7 @@
   const storageKey = 'ligalap:desk:views:v1:' + viewer + ':' + base;
   const allowed = new Set([
     'team', 'view', 'source', 'owner', 'wh', 'stage', 'issue', 'method', 'route', 'delivery',
-    'pay', 'check', 'manager', 'author', 'day', 'attention', 'from', 'to', 'start', 'end', 'min', 'max', 'sort',
+    'pay', 'check', 'settlement', 'manager', 'author', 'day', 'attention', 'from', 'to', 'start', 'end', 'min', 'max', 'sort',
   ]);
   // Отбираем параметры и при чтении хранилища. Повторяющиеся значения важны для мультивыбора.
   function filters(search) {

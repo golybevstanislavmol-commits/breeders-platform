@@ -23,7 +23,7 @@ function controls(base,data,search){
    const picks=f[key]||[],dict={...options[key]};
    for(const v of picks){
      if(!Object.hasOwn(dict,v))Object.defineProperty(dict,v,{value:key==='route'?v:'Сотрудник № '+v,enumerable:true});
-     const title=['manager','owner','author','delivery','check'].includes(key)?name+' · '+dict[v]:dict[v];
+     const title=['manager','owner','author','delivery','check','settlement'].includes(key)?name+' · '+dict[v]:dict[v];
      const next=picks.filter(item=>item!==v);
      chip(title,{[key]:next});
    }
@@ -52,7 +52,7 @@ function controls(base,data,search){
  const removeClosed=f.stage?.filter(k=>!['cancelled','delivered'].includes(k));
  return html`<link href="/deskOrderFilters.css?v=1" rel="stylesheet">
  <link href="/deskSavedViews.css?v=1" rel="stylesheet">
- <script src="/deskOrderFilters.js?v=2" defer></script><script src="/deskSavedViews.js?v=1" defer></script>
+ <script src="/deskOrderFilters.js?v=2" defer></script><script src="/deskSavedViews.js?v=2" defer></script>
  <form action="${base}" method="get" class="dq-form" autocomplete="off">
   ${team&&html`<input type="hidden" name="team" value="1">`}
   ${subject&&html`<input type="hidden" name="subject" value="${subject}">`}

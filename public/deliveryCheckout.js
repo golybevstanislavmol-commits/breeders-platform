@@ -69,9 +69,9 @@
     function choose(input, item) {
       close();
       if (input === oneLine?.input) return oneLine.choose(item);
-      // Полный адрес можно найти уже в первом поле. Показываем и переносим
-      // именно выбранный вариант, включая номер дома в деревне без улиц.
-      const line = item.street || '';
+      // В рабочем месте часто уточняют только город из прошлого заказа.
+      // read() сохраняет и исходное написание дома, если в поле виден лишь номер.
+      const line = item.street || (input === city && oneLine ? fields?.read().street ?? street.value : '');
       if (fields) fields.load(item.city, line);
       else { city.value = item.city; street.value = line; }
       for (const field of [city, street]) if (field.value) field.classList.remove('invalid');

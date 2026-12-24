@@ -87,6 +87,12 @@ async function directory(){
   }finally{clearTimeout(timer)}
 }
 
+// В карточке московского склада указано подразделение «Склад».
+// Для новой розничной продажи с самовывозом нужен отдел «Москва».
+function moscowPickup(details,key=warehouse(details)){
+  return details.method==='pickup'&&key==='Варшавка';
+}
+
 async function apply(details,body,order={},get=module.exports.directory,env=process.env){
   const prev=order.details||{};
   const selected=body.orderWarehouse;
@@ -107,6 +113,12 @@ async function apply(details,body,order={},get=module.exports.directory,env=proc
     return;
   }
   const {divisions,defaults,courierDefaults}=await get();
+  if(!order.exchange&&moscowPickup(details,key)){
+    const units=divisions.filter(d=>d.name==='Москва');
+    if(units.length!==1)return 'Не удалось однозначно определить подразделение «Москва» в 1С.';
+    details.division=units[0];
+    return;
+  }
   const courier=details.method==='courier' && courierDefaults?.[key];
   const unitId=requested || courier || defaults?.[key];
   const unit=divisions.find(d=>d.id===unitId);
@@ -114,4 +126,4 @@ async function apply(details,body,order={},get=module.exports.directory,env=proc
   details.division=unit;
 }
 
-module.exports={historyFilter,load,directory,apply,warehouse,warehouseFor,manualCourier};
+module.exports={moscowPickup,historyFilter,load,directory,apply,warehouse,warehouseFor,manualCourier};

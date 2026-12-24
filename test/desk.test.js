@@ -36,7 +36,8 @@ test('Рабочее место менеджера на изолированно
   async function tokenOf(request, root) {
     const page = await request(root + '/new');
     assert.equal(page.status, 200);
-    assert.doesNotMatch(page.text,/Остатки справочные|df-points-earn/);
+    assert.doesNotMatch(page.text,/Остатки справочные|df-points-earn|Заказ появится в списке новых|Подтвердите его отдельно/);
+    assert.match(page.text,/>Создать заказ<\/button>/);
     assert.match(page.text,/id="df-points-input"/);
     return page.text.match(/(?:name="token"\s+value|data-token)="([^"]+)"/)[1];
   }
@@ -656,6 +657,26 @@ test('Рабочее место менеджера на изолированно
     WHERE ref_type='order' AND ref_id=$1 AND reason='redeem'`,[id])).rows;
   const created=async res=>order(Number(json(res).url.split('/').pop()));
 
+  await t.test('Питомники архивного клиента сохраняются в профиле гостя и находятся по второму названию',async()=>{
+    const contact=await one(`INSERT INTO archive_contacts(phone,display_name,disposition)
+      VALUES ('+79000000095','Тестовый заводчик','customer') RETURNING id`);
+    const subject='c'+contact.id;
+    await assign(subject,first);
+    const profile=()=>one('SELECT id,kennel FROM users WHERE desk_guest AND desk_contact_id=$1',[contact.id]);
+    denied(await create({subject,kennel_names:'Я'.repeat(151)}));
+    assert.equal(await profile(),undefined);
+    const o=await created(await create({subject,kennel_names:'Белая Ёлка; Горная Заря; белая елка'}));
+    const kennel='Белая Ёлка; Горная Заря';
+    assert.deepEqual(await profile(),{id:o.user_id,kennel});
+    const found=await clients(a,desk,token,'Горная Заря');
+    assert.deepEqual(found.map(c=>c.subject),[subject]);
+    assert.equal(found[0].kennel,kennel);
+    assert.deepEqual(found[0].kennelNames,['Белая Ёлка','Горная Заря']);
+    assert.equal((await create({subject,kennel_names:'Другое название'})).status,409);
+    assert.deepEqual(await profile(),{id:o.user_id,kennel});
+    assert.equal((await db.query('SELECT id FROM orders WHERE user_id=$1',[o.user_id])).rowCount,1);
+  });
+
   await t.test('Просмотр баллов проверяет роль, токен и доступ к первому заказу без назначения клиента',async()=>{
     const u=await user('+79000000051','Первый заказ');
     const key='u'+u.id;
@@ -719,7 +740,8 @@ test('Рабочее место менеджера на изолированно
     assert.deepEqual(events[0].changes,[{label:'Списано баллов',from:'0',to:'512'}]);
     const repeatForm=await a(desk+'/new?repeat='+o.id+'&subject='+key);
     assert.equal(repeatForm.status,200);
-    assert.doesNotMatch(repeatForm.text,/Остатки справочные|df-points-earn/);
+    assert.doesNotMatch(repeatForm.text,/Остатки справочные|df-points-earn|Заказ появится в списке новых|Подтвердите его отдельно/);
+    assert.match(repeatForm.text,/>Создать заказ<\/button>/);
     assert.match(repeatForm.text,/id="df-points-used"/);
     const copy=await created(await send({repeat_id:String(o.id)}));
     assert.equal(copy.points_used,0);

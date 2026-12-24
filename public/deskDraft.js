@@ -6,7 +6,8 @@ window.deskDraft = function ({form, el, field, cart, lineSeries, calculator, add
   const status = panel.querySelector('b');
   const remove = panel.querySelector('button');
   const labels = {
-    orderWarehouse:'Склад заказа', division:'Подразделение', name:'Покупатель', phone:'Телефон', contact:'Способ связи', method:'Получение', point:'Пункт',
+    orderWarehouse:'Склад заказа', name:'Покупатель', phone:'Телефон', contact:'Способ связи', method:'Получение', point:'Пункт',
+    ...(!el('kennels').disabled && {kennel_names:'Название питомника'}),
     city:'Населённый пункт', street:'Улица и дом', flat:'Квартира', entrance:'Подъезд', floor:'Этаж',
     intercom:'Домофон', addr_note:'Для курьера', date:'Дата', slot:'Время', who:'Другой получатель',
     r_name:'Имя получателя', r_phone:'Телефон получателя', payment:'Оплата', comment:'Комментарий',
@@ -96,7 +97,7 @@ window.deskDraft = function ({form, el, field, cart, lineSeries, calculator, add
       const value = fields[key];
       if (!value || key === 'point' || key === 'who') continue;
       const option = [...(field(key)?.options||[])].find(o=>o.value===value);
-      add(label+' · '+(option?.textContent || (key==='division'?'Недоступно':'') || ({pickup:'Самовывоз',courier:'Курьером'})[value] || value));
+      add(label+' · '+(option?.textContent || ({pickup:'Самовывоз',courier:'Курьером'})[value] || value));
     }
   }
 

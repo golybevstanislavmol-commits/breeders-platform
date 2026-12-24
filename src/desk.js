@@ -4,7 +4,7 @@ const D = require('./deskData');
 const warehouse = require('./onec/warehouse');
 const addresses = require('./services/clientAddresses');
 const editOrder = require('./deskEdit');
-const routing=require('./onec/orderRouting');
+const routing = require('./onec/orderRouting');
 const { form, clientForForm } = require('./deskForm');
 const { frame, queue, detail, search } = require('./deskView');
 const archiveView = require('./managerArchiveView');
@@ -115,12 +115,14 @@ function register({app,pool,admin,wrap,flash,page,inTx,normPhone,checkoutConfig,
     app.get(base+'/new',route(async(req,res)=>{
       const {client,repeat}=req.query.repeat ? await D.repeatOrder(pool,req.user,req.query.repeat,req.query.subject,base)
         : {client:req.query.subject ? await D.client(pool,req.user,req.query.subject) : null};
-      const [cfg,orderFields,managers]=await Promise.all([
-        checkoutConfig(),routing.directory(),require('./onec/managerLinks').orderManagers(pool,req.user)
+      // Прогреваем справочник для сохранения, не задерживая открытие формы.
+      void routing.directory();
+      const [cfg,managers]=await Promise.all([
+        checkoutConfig(),require('./onec/managerLinks').orderManagers(pool,req.user)
       ]);
       if (client && !client.stopped) client.addresses=await addresses.list(pool,client.subject);
       const team=teamView(req.user,req.query) || !!client?.teamOrder;
-      show(req,res,'Новый заказ',form({base,client,repeat,cfg,routing:orderFields,
+      show(req,res,'Новый заказ',form({base,client,repeat,cfg,
         managers,actorId:req.user.id,token:token(req),key:randomUUID()}),
         {newOrder:true,team,back:team?base+'?team=1':base});
     }));
@@ -171,11 +173,12 @@ function register({app,pool,admin,wrap,flash,page,inTx,normPhone,checkoutConfig,
     }));
     app.get(base+'/:id/edit',route(async(req,res)=>{
       const back=base+'/'+req.params.id+context(req);
-      const [{client,edit},cfg,orderFields]=await Promise.all([
-        editOrder.prepare(pool,req.user,req.params.id,back),checkoutConfig(),routing.directory()
+      const [{client,edit},cfg]=await Promise.all([
+        editOrder.prepare(pool,req.user,req.params.id,back),checkoutConfig()
       ]);
+      if(!edit.linked)void routing.directory();
       if (!client.stopped) client.addresses=await addresses.list(pool,client.subject);
-      show(req,res,'Изменить заказ № '+edit.id,form({base,client,edit,cfg,routing:orderFields,token:token(req)}),
+      show(req,res,'Изменить заказ № '+edit.id,form({base,client,edit,cfg,token:token(req)}),
         {editing:true,team:teamView(req.user,req.query),back});
     }));
     app.post(base+'/:id/edit',route(async(req,res)=>{
@@ -200,12 +203,14 @@ function register({app,pool,admin,wrap,flash,page,inTx,normPhone,checkoutConfig,
     app.get(base+'/:id',route(async(req,res)=>{
       const o=await D.order(pool,req.user,req.params.id);
       const q = isStaff(req.user) && !o.in_my_queue ? {...req.query,team:'1'} : req.query;
-      const [events,assign,runs,snapshot,data,checkoutLink]=await Promise.all([
+      const [events,assign,runs,snapshot,data,checkoutLink,archiveBuyer]=await Promise.all([
         D.history(pool,o.id),req.user.is_admin && o.assignable ? assignment(pool,o.subject,token(req)) : '',
         o.details?.delivery && !o.details.date && !o.exchange ? D.deliveryRuns(pool, o.total) : [],
         D.orderAvailability(pool,o), D.list(pool,req.user,q,{compact:true}),
-        orderLinks.panel(pool,o)
+        orderLinks.panel(pool,o),
+        o.assignable && o.subject.startsWith('c') ? D.client(pool,req.user,o.subject) : null
       ]);
+      o.kennelNames=archiveBuyer?.kennelNames || require('./services/clientLabels').kennels(o.kennel);
       o.checkoutLink=checkoutLink;
       const version=warehouseVersion(o);
       if (version) o.warehouse_check=base+'/'+o.id+'/warehouse?version='+version;

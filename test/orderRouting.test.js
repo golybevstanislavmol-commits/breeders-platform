@@ -42,22 +42,26 @@ test('Не сохраняем неизвестные склады и подме�
   assert.equal(d.division.name,'Продажи');
 });
 
-test('Реквизиты заказа входят в черновик и форму повтора до списка товаров',async t=>{
+test('У нового заказа, повтора и правки виден только склад. Старые черновики читаются',async t=>{
   const old=process.env.ONEC_PICKUP_WAREHOUSES;
   process.env.ONEC_PICKUP_WAREHOUSES=env.ONEC_PICKUP_WAREHOUSES;
   t.after(()=>{if(old)process.env.ONEC_PICKUP_WAREHOUSES=old;else delete process.env.ONEC_PICKUP_WAREHOUSES});
   const fields={division:other,orderWarehouse:'Краснодар'};
   const draft=require('../src/orderDraft').parse({revision:'x'.repeat(43),seq:'1',draft:JSON.stringify({fields,lines:[]})});
   assert.deepEqual(draft.fields,fields);
-  const data={cfg:config(),days:[],base:'/manager/orders',routing:await list()};
+  const data={cfg:config(),days:[],base:'/manager/orders'};
   const details={orderWarehouse:'Краснодар',division:{id:other,name:'Другое'}};
   const page=String(form({...data,repeat:{details,lines:[]}}));
-  assert.match(page,/Данные заказа.*Склад заказа.*Подразделение.*Товары.*Получение/s);
-  assert.ok(page.includes('data-division="'+sales+'" selected>Краснодар'));
-  assert.ok(page.includes('value="'+other+'" selected>Другое'));
-  assert.ok(!page.includes(south));
   const edit=String(form({...data,client:{},edit:{details,linked:true,lines:[]}}));
+  for(const view of [String(form(data)),page,edit]){
+    assert.match(view,/Данные заказа.*Склад заказа.*Товары.*Получение/s);
+    assert.doesNotMatch(view,/подразделение|division|Заказ появится в списке новых|Подтвердите его отдельно/i);
+    for(const key of [other,south,sales])assert.ok(!view.includes(key));
+  }
+  assert.ok(page.includes('value="Краснодар" selected>Краснодар'));
   assert.match(edit,/name="orderWarehouse" disabled/);
+  assert.match(edit,/id="df-draft-summary"/);
+  assert.match(edit,/Сохранить изменения/);
 });
 
 test('Подсказка для доставки по истории продаж, при равенстве остаётся складская',async()=>{
@@ -71,7 +75,34 @@ test('Подсказка для доставки по истории прода�
  },opts);
  assert.deepEqual(rows.defaults,{Варшавка:other,Краснодар:other});
  assert.deepEqual(rows.courierDefaults,{Варшавка:sales});
+ for(const [method,orderWarehouse,expected] of [
+   ['courier','Варшавка',sales],['pickup','Варшавка',other],['courier','Краснодар',other]
+ ]){
+   const details={method};
+   assert.equal(await routing.apply(details,{orderWarehouse},{},async()=>rows,opts),undefined);
+   assert.equal(details.division.id,expected);
+ }
  const order={method:'courier'};
  await routing.apply(order,{orderWarehouse:'Варшавка',division:other},{},async()=>rows,opts);
  assert.equal(order.division.id,other);
+});
+
+test('До обмена смена склада или способа получения пересчитывает подразделение, после привязки оно сохраняется',async()=>{
+  const directory=async()=>({divisions:[{id:sales,name:'Продажи'},{id:other,name:'Склад'}],
+    defaults:{Варшавка:other,Краснодар:other},courierDefaults:{Варшавка:sales}});
+  const details={method:'courier',orderWarehouse:'Варшавка',division:{id:sales,name:'Продажи'}};
+  for(const [method,orderWarehouse] of [['pickup','Варшавка'],['courier','Краснодар']]){
+    const changed={method};
+    assert.equal(await routing.apply(changed,{orderWarehouse},{details},directory,env),undefined);
+    assert.equal(changed.division.id,other);
+  }
+  for(const division of [undefined,details.division]){
+    const changed={method:'courier'};
+    const linked={exchange:'synced',details:{...details,division}};
+    assert.equal(await routing.apply(changed,{},linked,assert.fail,env),undefined);
+    assert.deepEqual(changed.division,division);
+  }
+  const missing={method:'pickup'};
+  assert.match(await routing.apply(missing,{orderWarehouse:'Варшавка'},{},list,env),/определить подразделение/);
+  assert.equal(missing.division,undefined);
 });

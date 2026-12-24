@@ -438,7 +438,8 @@ function detail(base,o,events,token,assign,snapshot,runs,data,row) {
         <div class="ds-pair"><h2>${readOnly ? o.name : html`<a href="${profile}">${o.name} →</a>`}</h2>
           ${o.stopped?html`<b class="ds-warn">Не связываться ${o.phone}</b>`:phoneLink(o.phone,o.stopped)}
         </div>
-        ${o.kennel && html`<p>${o.kennel}</p>`}
+        ${o.kennelNames?.length ? html`<p><b>${o.kennelNames.length===1?'Питомник':'Питомники'}</b> · ${o.kennelNames.join('; ')}</p>`
+          : o.kennel && html`<p>${o.kennel}</p>`}
         ${(d.orderWarehouse||d.division) && html`<div class="ds-method">
           ${d.orderWarehouse && html`<div><b>Склад заказа</b><small>${warehouse(d.orderWarehouse)}</small></div>`}
           ${d.division && html`<div><b>Подразделение</b><small>${d.division.name}</small></div>`}

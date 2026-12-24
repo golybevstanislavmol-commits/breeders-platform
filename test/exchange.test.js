@@ -597,7 +597,9 @@ test('Розница · сразу проводим новый заказ сот
  await intake.record(db,site);
  assert.match((await db.query('SELECT onec_review FROM orders WHERE id=$1',[site.id])).rows[0].onec_review,/не подтверждён/);
  assert.ok(!intake.phoneWarning(o));
- const odd={...d,orderWarehouse:'Краснодар',division:{id:division,name:'Продажи'},phone:'123-45',buyer:{...d.buyer,phone:'+7 (495) 000-00-12'}};
+ const odd={...d,phone:'123-45',buyer:{...d.buyer,phone:'+7 (495) 000-00-12'}};
+ const salesDirectory=async()=>({divisions:[{id:division,name:'Продажи'}],defaults:{Краснодар:division}});
+ assert.equal(await require('../src/onec/orderRouting').apply(odd,{orderWarehouse:'Краснодар'},{},salesDirectory,env),undefined);
  assert.ok(intake.phoneWarning({...o,details:odd}));
  assert.match(await intake.review(db,{...site,details:odd}),/номер телефона/);
  for(const missing of [{...odd,phone:'   '},{...odd,buyer:{...odd.buyer,phone:''}}])

@@ -215,6 +215,71 @@ test('Пользователи и роли в админке', async t => {
     assert.equal((await one('SELECT count(*)::int AS n FROM phone_challenges')).n,0);
   });
 
+  await t.test('Смена пароля по телефону и рабочему логину завершает сеансы, отзывает Telegram и сохраняет роль',async()=>{
+    for (const fields of [{role:'breeder',phone:'+79000000041'}, {role:'manager',phone:'+79000000042'},
+      {role:'lead_manager',phone:'',staff_login:'change.lead'}]) {
+      const login=fields.phone || fields.staff_login;
+      const {to:card}=await submit({...fields,name:'Смена пароля'});
+      const url=card+'/password', owner=session();
+      const home=fields.role==='breeder'?'/app':'/manager/orders';
+      assert.equal((await owner('/login',{phone:login,password:initial})).to,home);
+      assert.match((await admin('/admin/users?q='+encodeURIComponent(login))).body,/Сменить пароль/);
+      const panel=(await admin(card)).body.match(/id="change-password"[\s\S]*?<\/details>/)[0];
+      assert.match(panel,/Сменить пароль/);
+      assert.ok(panel.includes('action="'+url+'"'));
+      const next=randomBytes(14).toString('hex');
+      const body={token:tokenOf({body:panel}),epoch:panel.match(/name="epoch" value="(\d+)"/)[1],
+        current:password,password:next,password2:next};
+      const id=Number(card.split('/').pop());
+      await db.query('UPDATE users SET tg_user_id=id,tg_chat_id=id,tg_auto=true,tg_login_epoch=access_epoch WHERE id=$1',[id]);
+      assert.equal((await owner(url,body)).status,403);
+      if (fields.role==='manager') {
+        for (const [invalid,status] of [[{token:''},403],[{current:''},403],[{current:initial},403],[{epoch:''},400],
+          [{password2:'other'},400],[{password:'tiny',password2:'tiny'},400],[{password,password2:password},400]]) {
+          const denied=await admin(url,{...body,...invalid});
+          assert.equal(denied.status,status);
+          assert.ok(!denied.body.includes(next) && !denied.body.includes(password));
+        }
+        assert.equal((await owner('/app/profile')).status,200);
+      }
+      // Ошибки входа до смены пароля не блокируют новый пароль. Лимиты остальных сохраняются.
+      const attempts=async()=> (await one('SELECT count(*)::int AS n FROM login_attempts')).n;
+      const before=await attempts();
+      assert.equal((await session()('/login',{phone:login,password:'incorrect'})).to,'/login');
+      assert.equal(await attempts(),before+1);
+      const changed=await admin(url,body);
+      assert.equal(changed.status,303);
+      assert.equal(changed.to,card);
+      assert.equal(await attempts(),before);
+      const user=await one('SELECT * FROM users WHERE id=$1',[id]);
+      assert.equal(user.access_epoch,Number(body.epoch)+1);
+      assert.equal(user.role,fields.role);
+      assert.deepEqual([user.tg_user_id,user.tg_chat_id,user.tg_auto,user.tg_login_epoch],[null,null,false,null]);
+      const saved=await admin(card);
+      for (const secret of [password,next,user.password_hash]) assert.ok(!saved.body.includes(secret));
+      assert.equal((await admin(url,body)).status,409);
+      assert.equal((await owner('/app/profile')).to,'/login');
+      assert.equal((await owner('/login',{phone:login,password:initial})).to,'/login');
+      assert.equal((await owner('/login',{phone:login,password:next})).to,home);
+    }
+  });
+
+  await t.test('Смена пароля недоступна для администратора, гостя, отключённого и ещё не активированного логина',async()=>{
+    const actor=await one('SELECT id,access_epoch,password_hash FROM users WHERE is_admin');
+    const {rows}=await db.query(`INSERT INTO users(name,staff_login,phone,role,desk_guest,password_hash,referral_code) VALUES
+      ('Без пароля','change.pending',NULL,'manager',false,'!','PENDING'),
+      ('Гость',NULL,'79000000043','breeder',true,$1,'CHANGEG'),
+      ('Отключён','change.off',NULL,'staff_disabled',false,$1,'CHANGEO')
+      RETURNING id,access_epoch`,[actor.password_hash]);
+    for (const user of [actor,...rows]) {
+      const card='/admin/users/'+user.id;
+      assert.doesNotMatch((await admin(card)).body,/id="change-password"/);
+      const body={token,current:password,epoch:user.access_epoch,password:initial,password2:initial};
+      assert.equal((await admin(card+'/password',body)).status,409);
+      assert.equal((await one('SELECT access_epoch FROM users WHERE id=$1',[user.id])).access_epoch,user.access_epoch);
+    }
+  });
+
   await t.test('Созданный заводчик подтверждает номер по СМС и меняет пароль с отзывом других сеансов',async () => {
     const number = '+79000000014';
     const result = await submit({name:'Новый участник',role:'breeder',phone:number});

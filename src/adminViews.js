@@ -1,5 +1,5 @@
 const { html, raw, rub, pts, date, dateTime } = require('./html');
-const { roleNames, roleChoices } = require('./staffRoles');
+const { roleNames, roleChoices, roles } = require('./staffRoles');
 const { orderStatus, deliveryLabel } = require('./orderStatus');
 const { badge, ORDER_STATUS, REVIEW_STATUS, LITTER_STATUS, netLabel, tierNeeds } = require('./views');
 const { REASON_LABELS, TURNOVER_MONTHS, fmtPct, RULES } = require('./points');
@@ -192,9 +192,10 @@ function litters({ list, counts, status }) {
   </table></div>${list.length ? '' : html`<p class="muted">Нет помётов.</p>`}`;
 }
 
-const userStyles = html`<link rel="stylesheet" href="/adminUsers.css?v=3">`;
+const userStyles = html`<link rel="stylesheet" href="/adminUsers.css?v=4">`;
 const userRoles = { ...roleNames, admin: 'Администратор', guest: 'Без кабинета' };
 const userRole = u => u.is_admin ? 'admin' : u.desk_guest ? 'guest' : u.role;
+const canChangePassword = u => roles.includes(userRole(u)) && !u.pending_password && u.password_hash !== '!';
 const userSource = u => u.source === 'admin' ? 'Админка' : u.source === 'manager' ? 'Менеджер' : u.source;
 function users({ list, counts, q, role = '', page = 1, more }) {
   const href = (r, n = 1) => '/admin/users?' + new URLSearchParams({
@@ -215,7 +216,8 @@ function users({ list, counts, q, role = '', page = 1, more }) {
   ${list.length ? html`<table class="t au-list"><thead><tr><th>Пользователь</th><th>Роль</th><th>Город и питомник</th><th>Клуб</th><th>Регистрация</th></tr></thead>
   <tbody>${list.map(u => html`<tr>
     <td><a href="/admin/users/${u.id}"><b>${u.name}</b></a><br>${u.staff_login || contactPhone(u)}
-      ${u.staff_login && u.pending_password && u.role !== 'staff_disabled' && html`<a class="au-access" href="/admin/users/${u.id}#first-password">Задать пароль</a>`}</td>
+      ${u.staff_login && u.pending_password && u.role !== 'staff_disabled' && html`<a class="au-access" href="/admin/users/${u.id}#first-password">Задать пароль</a>`}
+      ${canChangePassword(u) && html`<a class="au-access" href="/admin/users/${u.id}?password=1#change-password" aria-label="Сменить пароль · ${u.name}">Сменить пароль</a>`}</td>
     <td>${userRoles[userRole(u)] || 'Другая роль'}
       ${Object.hasOwn(roleNames,userRole(u)) && html`<a class="au-access" href="/admin/users/${u.id}?access=1#access" aria-label="Изменить роль · ${u.name}">Изменить роль</a>`}</td>
     <td>${[u.city,u.kennel].filter(Boolean).join(' · ') || '—'}${u.breeds && html`<br><span class="muted">${u.breeds}</span>`}</td>
@@ -258,6 +260,27 @@ function newUser({ counts, token, values = {}, error, field, existing }) {
     </form>`;
 }
 
+function changePassword(u, token, open) {
+  if (!canChangePassword(u)) return '';
+  return html`<details class="panel" id="change-password" ${open && 'open'}>
+    <summary>Сменить пароль</summary>
+    <form class="form au-create" method="post" action="/admin/users/${u.id}/password" autocomplete="off">
+      <input type="hidden" name="token" value="${token}">
+      <input type="hidden" name="epoch" value="${u.access_epoch}">
+      <p><b>${u.name}</b> · ${u.staff_login || u.phone}</p>
+      <div class="grid2">
+        <label>Новый пароль пользователя<input type="password" name="password" minlength="8" maxlength="72" autocomplete="new-password" required></label>
+        <label>Повторите новый пароль<input type="password" name="password2" minlength="8" maxlength="72" autocomplete="new-password" required></label>
+      </div>
+      <small>Минимум 8 символов. Передайте пароль лично. СМС не отправляется.</small>
+      <label>Ваш пароль администратора<input type="password" name="current" autocomplete="current-password" required></label>
+      <p>Все сеансы пользователя завершатся. Telegram нужно будет подключить заново.</p>
+      <div class="btn-row"><button class="btn">Сохранить новый пароль</button>
+        <a class="btn ghost" href="/admin/users/${u.id}">Отмена</a></div>
+    </form>
+  </details>`;
+}
+
 function staffUser({ u, access, counts, token }) {
   const active = ['manager','lead_manager'].includes(u.role);
   return html`${tabs('users',counts)}${userStyles}<div class="au-card">
@@ -275,7 +298,7 @@ function staffUser({ u, access, counts, token }) {
             <label>Пароль<input type="password" name="password" minlength="8" maxlength="72" autocomplete="new-password" required></label>
             <label>Повторите пароль<input type="password" name="password2" minlength="8" maxlength="72" autocomplete="new-password" required></label>
           </div>
-          <small>Минимум 8 символов. После сохранения изменить пароль сможет только сам сотрудник.</small>
+          <small>Минимум 8 символов. После входа сотрудник сможет сменить пароль в профиле.</small>
           <button class="btn">Задать пароль</button>
         </form>`
       : html`<p>Пароль задан. Сотрудник может войти по логину.</p>`}
@@ -608,4 +631,4 @@ function offers(counts,report,query) {
   </section>`;
 }
 
-module.exports = { tabs, offers, klatzTable, klatz, onec, orders, reviews, litters, users, user, staffUser, newUser, products, exportPage, loyalty, variants, filters, searchAdmin };
+module.exports = { tabs, offers, klatzTable, klatz, onec, orders, reviews, litters, users, user, staffUser, newUser, changePassword, products, exportPage, loyalty, variants, filters, searchAdmin };

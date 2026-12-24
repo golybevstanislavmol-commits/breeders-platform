@@ -8,6 +8,7 @@ const { admin, wrap } = require('../../http/access');
 const { clean, toInt, normPhone } = require('../../input');
 const { mobile } = require('../../phones');
 const { passwordError } = require('../../password');
+const { loginAttempt, clearAttempts } = require('../../authSecurity');
 const { pool } = require('../../db');
 const { inTx } = require('../../db/transaction');
 const { adminPage, counts } = require('../../http/admin');
@@ -115,7 +116,8 @@ module.exports = function register(app) {
        (c.disposition='pending' AND NOT c.suspect)) AS order_client
       FROM users u LEFT JOIN archive_contacts c ON c.id=u.desk_contact_id WHERE u.id=$1`, [id])).rows[0];
     if (!u) return res.status(404).send('Не найден');
-    const access = await rolePanel(pool,req,u,staff.token);
+    const access = html`${A.changePassword(u, staff.token(req), req.query.password==='1')}
+      ${await rolePanel(pool,req,u,staff.token)}`;
     if (u.staff_login) return adminPage(req, res, u.name, A.staffUser({ u, access, counts:await counts(), token:staff.token(req) }));
     const history = (await pool.query(
       'SELECT p.*, a.name AS admin FROM points p LEFT JOIN users a ON a.id=p.created_by WHERE p.user_id=$1 ORDER BY p.id DESC', [id])).rows;
@@ -132,35 +134,52 @@ module.exports = function register(app) {
     adminPage(req, res, u.name, A.user({ u, staffPanel, balance: await balance(pool, id), history, counts: await counts(), sites, loy: await loyalty(pool, u) }));
   }));
 
-  app.post('/admin/users/:id/first-password', admin, wrap(async (req, res) => {
+  const setPassword = first => wrap(async (req, res) => {
     res.set('X-Frame-Options', 'DENY');
     const b = req.body;
     if (!req.session.staffToken || req.session.staffToken !== b.token) return res.sendStatus(403);
-    if (!/^\d{1,9}$/.test(req.params.id) || typeof b.epoch !== 'string' || !/^\d{1,10}$/.test(b.epoch) ||
+    if (!/^[1-9]\d{0,8}$/.test(req.params.id) || typeof b.epoch !== 'string' || !/^\d{1,10}$/.test(b.epoch) ||
         !Object.values(b).every(v=>typeof v==='string' && !v.includes('\0'))) return res.sendStatus(400);
     const id = Number(req.params.id);
     const fail = async (status, error) => adminPage(req,res.status(status),'Пароль не изменён',html`
       <section class="panel"><h1>Пароль не изменён</h1><p role="alert">${error}</p>
-        <a href="/admin/users/${id}#first-password">Вернуться к сотруднику</a>
+        <a href="/admin/users/${id}${first?'#first-password':'?password=1#change-password'}">Вернуться к пользователю</a>
       </section>`);
     const error = passwordError(b.password);
     if (error || b.password !== b.password2) return fail(400,error || 'Пароли не совпадают.');
+    if (!first) {
+      if (!b.current) return fail(403,'Введите свой пароль администратора.');
+      const attempt = await loginAttempt(req.user.phone, req.ip);
+      if (!attempt) return fail(429,'Слишком много попыток. Попробуйте через 15 минут.');
+      if (!await bcrypt.compare(b.current,req.user.password_hash)) return fail(403,'Неверный пароль администратора.');
+      await pool.query('DELETE FROM login_attempts WHERE id=$1',[attempt]);
+      if (b.current === b.password) return fail(400,'Выберите для пользователя пароль, отличный от вашего.');
+    }
     const hash = await bcrypt.hash(b.password,10);
     const changed = await inTx(async db => {
       await db.query('SELECT pg_advisory_xact_lock(915341)');
       const actor = await db.query('SELECT FROM users WHERE id=$1 AND is_admin AND access_epoch=$2 FOR SHARE',
         [req.user.id, req.user.access_epoch]);
       if (!actor.rowCount) return false;
-      const result = await db.query(`UPDATE users SET password_hash=$3
-        WHERE id=$1 AND access_epoch=$2::bigint AND role IN ('manager','lead_manager')
-          AND NOT is_admin AND NOT desk_guest AND staff_login IS NOT NULL AND phone IS NULL AND password_hash='!'`,
-        [id,b.epoch,hash]);
-      return result.rowCount === 1;
+      // Режим выбирает маршрут. Триггер users_revoke_changed_access отзывает сеансы и привязку Telegram.
+      const {rows:[user]} = await db.query(`UPDATE users SET password_hash=$3
+        WHERE id=$1 AND access_epoch=$2::bigint AND NOT is_admin AND NOT desk_guest
+          AND CASE WHEN $4::boolean THEN
+            role IN ('manager','lead_manager') AND staff_login IS NOT NULL AND phone IS NULL AND password_hash='!'
+          ELSE role IN ('breeder','manager','lead_manager') AND password_hash<>'!' END
+        RETURNING phone,staff_login`,[id,b.epoch,hash,first]);
+      if (!user) return false;
+      await clearAttempts(db, user.staff_login ? 'staff:'+user.staff_login : user.phone);
+      return true;
     });
-    if (!changed) return fail(409,'Пароль уже задан или доступ изменён. Проверьте карточку сотрудника.');
-    flash(req,'ok','Пароль задан. Передайте его сотруднику лично и попросите сменить в профиле.');
+    if (!changed) return fail(409,'Доступ изменился или смена пароля недоступна. Откройте карточку заново.');
+    if (!first) console.info('admin password change',{actor:req.user.id,user:id});
+    flash(req,'ok',first ? 'Пароль задан. Передайте его сотруднику лично и попросите сменить в профиле.'
+      : 'Пароль изменён. Все сеансы пользователя завершены. Передайте новый пароль лично. Telegram нужно подключить заново.');
     res.redirect(303,'/admin/users/'+id);
-  }));
+  });
+  app.post('/admin/users/:id/first-password', admin, setPassword(true));
+  app.post('/admin/users/:id/password', admin, setPassword(false));
 
   app.post('/admin/users/:id/points', admin, wrap(async (req, res) => {
     const id = toInt(req.params.id), amount = toInt(req.body.amount), comment = clean(req.body.comment, 300);

@@ -41,6 +41,7 @@ test('Рабочее место менеджера на изолированно
     assert.match(page.text,/id="df-points-input"/);
     assert.match(page.text,/id="df-buyer-lookup"/);
     assert.match(page.text,/id="df-phone-conflict"/);
+    assert.doesNotMatch(page.text,/name="consent"|Клиент согласился|Без личного кабинета и СМС/);
     assert.match(page.text,/deskBuyerLookup\.js[^]*deskForm\.js/);
     return page.text.match(/(?:name="token"\s+value|data-token)="([^"]+)"/)[1];
   }
@@ -162,7 +163,7 @@ test('Рабочее место менеджера на изолированно
     assert.equal(duplicate.status, 409);
     assert.equal(JSON.parse(duplicate.text).phoneConflict, true);
     assert.match(JSON.parse(duplicate.text).error, /Номер уже есть/);
-    denied(await create({ subject: 'new', phone: '+79000000016', name: 'Наталья', consent: '' }));
+    denied(await create({ subject: 'new', phone: '+79000000016', name: '' }));
     denied(await create({ street: '' }));
     denied(await create({ date:require('../src/delivery/runs').moscowDay(-1) }));
     denied(await create({ date:'2099-02-29' }));
@@ -246,7 +247,8 @@ test('Рабочее место менеджера на изолированно
 
   await t.test('Новый клиент без регистрации, СМС и подтверждения номера', async () => {
     const phone = '+79000000016';
-    const { url } = json(await create({ subject: 'new', name: 'Наталья', phone, consent: 'yes' }));
+    const { url } = json(await create({ subject: 'new', name: 'Наталья', phone }));
+    assert.doesNotMatch((await a(url)).text,/Менеджер отметил согласие/);
     const o = await order(Number(url.split('/').pop()));
     assert.equal(o.details.phone.replace(/\D/g, ''), phone.slice(1));
     assert.deepEqual(await one('SELECT phone,desk_guest FROM users WHERE id=$1', [o.user_id]),

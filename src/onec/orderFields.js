@@ -5,7 +5,9 @@ function orderFields(s,now=new Date()){
  const cents=n=>Math.round(n*100);
  const checked=s.consistent && s.lines.length>0 && s.lines.every(l=>
    Number.isSafeInteger(l.qty)&&l.qty>0&&Number.isFinite(l.unit)&&l.unit>=0&&
-   Number.isSafeInteger(cents(l.net))&&cents(l.unit)*l.qty===cents(l.net)) &&
+   Number.isSafeInteger(cents(l.net))&&(cents(l.unit)*l.qty===cents(l.net)||
+    s.o.details?.offer&&l.unit>0&&Number.isSafeInteger(l.offerRemainder)&&l.offerRemainder>0&&
+    l.offerRemainder<l.qty&&cents(l.unit)*l.qty+l.offerRemainder===cents(l.net))) &&
    s.lines.reduce((a,l)=>a+cents(l.net),0)===cents(s.goods);
  const pricesReady=checked && s.priceKnown && s.shipping===0 && s.payable===s.goods &&
    s.matched===s.lines.length && (s.o.status==='confirmed'||s.retail&&s.o.status==='new');

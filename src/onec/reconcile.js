@@ -84,6 +84,7 @@ async function review(o,job,io,unsent){
   .every(k=>!Object.hasOwn(d,k)||d[k]===x[k])&&(!o.onec_manager_ref||o.onec_manager_ref===x.Менеджер_Key),manual);
  checkWarehouse(await io.warehouse(job.ref),job.ref);
  if(unsent)d=rebindLines(d,x);
+ check(!o.details?.offer,manual);
  const items=o.items.map((item,i)=>{
   const t=x.Товары[i],prior=d.Товары[i];
   check(guid(t.ИдентификаторСтроки)&&lineKey(t)===lineKey(prior)&&guid(t.Упаковка_Key)&&guid(t.Номенклатура_Key)&&

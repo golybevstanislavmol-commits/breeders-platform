@@ -99,14 +99,15 @@ function build(o,products,live){
      packs.length!==1||!checkPack(p,packs[0])?'Проверить упаковку 1С':
      hits[0].ИспользованиеХарактеристик!=='НеИспользовать'&&!guid(p.onec_variant)?'Требуется характеристика 1С':'');
    return {...i,sku,pack:p?.pack,reason,match:!reason?{...hits[0],Упаковка_Key:p.onec_pack,
-     Характеристика_Key:p.onec_variant,units:p.onec_units}:null,amount:Math.round(i.price*100)*i.qty/100};
+     Характеристика_Key:p.onec_variant,units:p.onec_units}:null,amount:require('../money').lineCents(i)/100};
  });
  // Distribute the website's payable merchandise total by cumulative line share in kopecks.
  const goods=(Math.round(o.total*100)-o.points_used*100)/100;
  const consistent=lines.length>0&&lines.every(l=>Number.isFinite(l.amount)&&l.amount>=0&&l.qty>0)&&require('../money').totalFor(lines)===o.total&&goods>=0&&goods<=o.total;
- if(consistent)redemption.fits(lines,o.total,o.points_used,(line,net,unit)=>{
+ if(consistent)redemption.fits(lines,o.total,o.points_used,(line,net,unit,remainder)=>{
+   if(remainder&&unit&&o.details?.offer)line.offerRemainder=remainder;
    line.net=net;
-   line.unit=unit;
+   line.unit=o.details?.offer&&line.price>0&&unit===0?null:unit;
  });
  if(consistent&&lines.some(l=>l.unit===null))issues.push('Цена за единицу не делится до копейки. Перед отправкой нужно согласовать округление.');
  const matched=lines.filter(l=>!l.reason).length;

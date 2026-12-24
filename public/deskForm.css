@@ -284,3 +284,17 @@ html:has(#df-picker[open],#df-filters[open],#df-lots[open]) { overflow:hidden }
 .df-draft details { width:100%; padding:12px; background:white; border:1px solid var(--line); border-radius:14px }
 .df-draft summary { color:#176595; cursor:pointer; font-weight:700 }
 .df-draft details div { margin-top:6px; white-space:pre-wrap }
+
+.df .df-offer {
+  display:block; padding:9px 12px; border-radius:12px; background:#e5f7f3; color:#146151;
+  font-size:13px; line-height:1.45; overflow-wrap:anywhere;
+}
+.df .df-offer[hidden],.df #df-picker-open[hidden] { display:none }
+.df .df-offers { margin:8px 0 }
+.df .df-offers span { display:block }
+.df .df-offers > span + span { border-top:1px solid #c8e6df; margin-top:7px; padding-top:7px }
+.df .df-offers.df-warning { background:var(--warn-soft); color:#92360e }
+.df #df-offer { margin-top:8px }
+.df #df-offer .df-row { margin-top:3px; font-weight:600 }
+.df #df-offer small,.df #df-picker-offer { color:#146151 }
+.df .df-fixed-price { display:block; padding-top:6px }

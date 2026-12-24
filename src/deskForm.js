@@ -110,7 +110,8 @@ function productPicker() {
     <div id="df-chips" aria-label="Выбранные фильтры"></div>
     <div class="df-results" id="df-products" role="group" aria-label="Результаты поиска товаров"></div>
     <footer class="df-row">
-      <div role="status" aria-atomic="true"><small id="df-picker-count"></small><strong id="df-picker-cost"></strong></div>
+      <div role="status" aria-atomic="true"><small id="df-picker-count"></small><strong id="df-picker-cost"></strong>
+        <small id="df-picker-offer" hidden></small></div>
       <button type="button" id="df-picker-done" class="btn">К заказу</button>
     </footer>
   </dialog>`;
@@ -196,7 +197,7 @@ function form({ base, token, key, cfg, client, managers, actorId, repeat = null,
   const dynamic = cfg.courier && cfg.delivery?.enabled;
   const today = require('./delivery/runs').moscowDay();
   const initialDate = courier && previous.date >= today ? previous.date : '';
-  return html`<link rel="stylesheet" href="/deskForm.css?v=24">
+  return html`<link rel="stylesheet" href="/deskForm.css?v=25">
   <link rel="stylesheet" href="/deskLots.css?v=2">
   ${cfg.courier ? deliveryAssets(dynamic) : ''}
   ${edit && html`<div class="df-lock" id="df-lock">
@@ -216,7 +217,8 @@ function form({ base, token, key, cfg, client, managers, actorId, repeat = null,
     data-client="${JSON.stringify(clientForForm(client) || null)}" data-stores="${JSON.stringify(stores)}">
     <input type="hidden" name="token" value="${token}">
     ${edit ? html`<input type="hidden" name="version" value="${edit.version}" data-order="${edit.id}" data-lines="${JSON.stringify(edit.lines)}"
-      data-total="${edit.total}" data-fee="${previous.delivery_price}" data-points="${points}" data-max-pct="${edit.maxPct}">`
+      data-total="${edit.total}" data-fee="${previous.delivery_price}" data-points="${points}" data-max-pct="${edit.maxPct}"
+      data-offer="${JSON.stringify(previous.offer || null)}">`
       : html`<input type="hidden" name="key" value="${key}">`}
     <input type="hidden" name="revision" value="${require('./services/checkoutConfig').checkoutRevision(cfg,'desk')}">
     <input type="hidden" name="subject">
@@ -252,9 +254,6 @@ function form({ base, token, key, cfg, client, managers, actorId, repeat = null,
         <fieldset id="df-new" hidden disabled>
           ${contacts()}
           <div id="df-buyer-lookup" class="df-lookup" role="status" tabindex="-1" hidden></div>
-          <label class="df-check"><input type="checkbox" name="consent" value="yes" required>
-            Клиент согласился на обработку персональных данных для оформления заказа</label>
-          <small>Без личного кабинета и СМС. Номер останется неподтверждённым.</small>
         </fieldset>`}
         <fieldset id="df-kennels" hidden disabled>
           <label>Название питомника
@@ -271,9 +270,13 @@ function form({ base, token, key, cfg, client, managers, actorId, repeat = null,
           <button id="df-lot-replace" class="df-link" type="button" aria-controls="df-lots" aria-haspopup="dialog">Подобрать замену</button>
           <button id="df-lot-refresh" class="df-link" type="button" hidden>Обновить остатки</button>
         </div>
-        ${edit && html`<small>Для товаров из заказа сохраняется их цена. Новые позиции добавляются по цене каталога.</small>`}
+        ${edit && (previous.offer
+          ? html`<small class="df-offer">Состав, склад и цены закреплены по акции «${previous.offer.title}». Чтобы изменить товары, повторите заказ с актуальными акциями.</small>`
+          : html`<small>Для товаров из заказа сохраняется их цена. Новые позиции добавляются по цене каталога.</small>`)}
+        ${!edit && html`<small id="df-offer-status" role="status" hidden></small>`}
         ${productPicker()}
         <div id="df-cart"></div>
+        ${!edit && html`<div id="df-offer-gift" class="df-offer" hidden></div>`}
       </section>
       <section class="df-box">
         <h2><span>4</span>Получение</h2>
@@ -359,6 +362,7 @@ function form({ base, token, key, cfg, client, managers, actorId, repeat = null,
         <b>${rub(edit.total - points + (previous.delivery_price || 0))}</b></div>`}
       <div aria-live="polite">
         <div class="df-row"><span id="df-count"></span><b id="df-cost"></b></div>
+        <div id="df-offer" class="df-offer" hidden></div>
         ${points > 0 && html`<div class="df-row"><span>Списано баллами</span><b>−${rub(points)}</b></div>`}
         ${!edit && html`<div class="df-row" id="df-points-used" hidden><span>Баллами</span><b></b></div>`}
         <div class="df-row" id="df-delivery-cost"><span id="df-method"></span><b id="df-fee"></b></div>
@@ -384,12 +388,14 @@ function form({ base, token, key, cfg, client, managers, actorId, repeat = null,
   <script src="/deskNotes.js?v=3" defer></script>
   <script src="/deskPrice.js?v=1" defer></script>
   <script src="/deskFilters.js?v=2" defer></script>
-  <script src="/deskLots.js?v=2" defer></script>
+  <script src="/deskLots.js?v=3" defer></script>
   ${!edit && html`<script src="/loyaltyPoints.js?v=1" defer></script>
-    <script src="/deskRedemption.js?v=2" defer></script>
-    <script src="/deskPoints.js?v=3" defer></script>`}
+    <script src="/deskRedemption.js?v=3" defer></script>
+    <script src="/productOffers.js?v=1" defer></script>
+    <script src="/deskPoints.js?v=4" defer></script>`}
+  <script src="/deskOffers.js?v=1" defer></script>
   ${!edit && !repeat && html`<script src="/deskBuyerLookup.js?v=1" defer></script>`}
-  <script src="/deskForm.js?v=38" defer></script>`;
+  <script src="/deskForm.js?v=39" defer></script>`;
 }
 
 module.exports = { form, clientForForm };

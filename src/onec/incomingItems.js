@@ -68,7 +68,7 @@ async function incomingItems(db,o,x,env=process.env){
   checkPrice(t,rate);
   const g=groups.get(key)||{price:t.Цена,vat,rate,qty:0,units:t.Количество/t.КоличествоУпаковок,
    lots:new Map(),rows:[]};
-  check(g.price===t.Цена&&g.vat===vat,prices);
+  check(g.vat===vat,prices);
   check(Number.isSafeInteger(g.units)&&g.units*t.КоличествоУпаковок===t.Количество,invalid);
   g.qty+=t.КоличествоУпаковок;
   check(g.qty<=999,invalid);
@@ -91,8 +91,22 @@ async function incomingItems(db,o,x,env=process.env){
  for(const g of groups.values()){
   const {product:p,qty,price}=g;
   check(p,invalid);
-  check(taxMatches(g),prices);
   const old=prior.get(p.id);
+  if(o.details?.offer&&old?.offerTotal!=null){
+   // Для одной позиции набора в УТ допустимы соседние цены, если число
+   // упаковок и точная сумма совпадают с сохранённым расчётом сайта.
+   const gross=cents(old.offerTotal),low=Math.floor(gross/qty),high=Math.ceil(gross/qty);
+   check(qty===old.qty&&g.rows.every(t=>[low,high].includes(cents(t.Цена)))&&
+    g.rows.reduce((s,t)=>s+cents(t.Сумма),0)===gross&&
+    (low===high?taxMatches(g):g.rows.every(t=>tax(cents(t.Сумма),g.rate)===cents(t.СуммаНДС))),
+    'В 1С изменилась акционная позиция. Проверьте цены и количество.');
+   const item={...old};
+   if(!sameChoice(old,qty,g.lots))delete item.seriesChoice;
+   g.name=item.name;
+   items.push(item);
+   continue;
+  }
+  check(g.rows.every(t=>t.Цена===price)&&taxMatches(g),prices);
   const item=old?{...old,price,qty}:{product_id:p.id,sku:p.sku,
    name:p.brand+' — '+p.name+(p.pack?' ('+p.pack+')':''),qty,price};
   const base=old?.base_price??old?.price??p.price;
@@ -102,6 +116,10 @@ async function incomingItems(db,o,x,env=process.env){
   g.name=item.name;
   items.push(item);
  }
+ if(o.details?.offer)check(items.length===o.items.length&&items.every(i=>{
+  const old=prior.get(i.product_id);
+  return old&&old.qty===i.qty&&old.price===i.price;
+ }),'В 1С изменился состав акционного заказа. Проверьте условия акции.');
  const total=totalFor(items);
  check(total===x.СуммаДокумента,'Итог заказа 1С отличается от суммы товаров.');
  return {items,total,names:x.Товары.map(t=>t.Отменено?null:groups.get(lineKey(t)).name)};

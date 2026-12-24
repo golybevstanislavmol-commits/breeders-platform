@@ -7,6 +7,8 @@ const { totalFor } = require('./money');
 const { rub } = require('./html');
 const deskPrice = require('../public/deskPrice');
 const deskRedemption = require('../public/deskRedemption');
+const offers = require('./productOffers');
+const offerStamp = require('../public/deskOffers');
 const { balance, loyalty, earningRate, award } = require('./points');
 const { change, transitions, nextStatuses } = require('./orderFlow');
 const cancelPayment = require('./cancelPayment');
@@ -493,7 +495,14 @@ async function origin(db,user,ref,subject) {
   const buyer=await client(db,user,o.subject);
   const {method,payment,point,pickup_location,addr,for_other,orderWarehouse}=o.details||{};
   const cleanAddr=addr&&!for_other ? Object.fromEntries(CO.ADDR_FIELDS.map(([key])=>[key,addr[key]])) : null;
-  return {buyer,label:'№ '+o.id,items:o.items,details:{method,payment,point,pickup_location,addr:cleanAddr,orderWarehouse}};
+  // В повтор попадает только заказанное количество. Дополнительный подарок
+  // рассчитает действующая акция, даже если раньше он совпадал с товаром.
+  const items=o.items.flatMap(i=>{
+    if (i.offerPrice==null && !i.offerGift) return [i];
+    const qty=i.qty-(i.offerGiftQty || (i.offerGift?i.qty:0));
+    return qty>0 ? [{...i,qty,price:i.offerPrice??i.price}] : [];
+  });
+  return {buyer,label:'№ '+o.id,items,details:{method,payment,point,pickup_location,addr:cleanAddr,orderWarehouse}};
 }
 
 async function repeatOrder(db,user,ref,subject,base) {
@@ -580,7 +589,13 @@ async function pointsInfo(db,actor,b) {
   // До первого заказа у архивной карточки ещё нет гостевого профиля.
   const fields=!id && buyer && (await db.query('SELECT city,address,breeds,email FROM archive_contacts WHERE id=$1',
     [+buyer.subject.slice(1)])).rows[0];
-  return loyaltyTerms(db,id,{...fields,id:null,name:buyer?.name || 'Покупатель',kennel:buyer?.kennel});
+  const info=await loyaltyTerms(db,id,{...fields,id:null,name:buyer?.name || 'Покупатель',kennel:buyer?.kennel});
+  if (Object.hasOwn(b,'warehouse')) {
+    check(b.warehouse==='' || stores.includes(b.warehouse),'Выберите склад заказа.');
+    const rules=await offers.active(db,{channel:'desk',userId:id||null,warehouse:b.warehouse});
+    info.offers=rules.map(offers.publicRule);
+  }
+  return info;
 }
 async function loyaltyTerms(db,id,profile) {
   const {tier,stats}=await loyalty(db,id || profile);
@@ -597,7 +612,6 @@ async function resolveBuyer(db,actor,b,normPhone,managerId) {
   if (contact?.subject.startsWith('u')) return {...contact,id:+contact.subject.slice(1),
     name:contact.name?.trim() || text(b.name,120)};
   const fresh = !contact;
-  if (fresh) check(b.consent==='yes','Подтвердите согласие клиента');
   const name = contact?.name || text(b.name,120), phone = normPhone(contact?.phone || b.phone);
   check(name && phone && /^\+7\d{10}$/.test(phone),'Укажите имя и телефон покупателя с кодом +7');
   const cid = contact ? +contact.subject.slice(1) : null;
@@ -662,7 +676,9 @@ async function cart(db,json,original=[]) {
       e.productChange = {id:l.id,price:same?p.price:null};
       throw e;
     }
-    return priced({product_id:p.id,sku:p.sku,name:`${p.brand} — ${p.name}${p.pack?' ('+p.pack+')':''}`,qty:l.qty,price:p.price},l);
+    const item=priced({product_id:p.id,sku:p.sku,name:`${p.brand} — ${p.name}${p.pack?' ('+p.pack+')':''}`,qty:l.qty,price:p.price},l);
+    if (!original.length) Object.assign(item,{brand:p.brand,manual:item.base_price!=null});
+    return item;
   });
 }
 async function create(db,req,normPhone) {
@@ -684,9 +700,15 @@ async function create(db,req,normPhone) {
   const buyer = await resolveBuyer(db,actor,b,normPhone,selected?.id ?? actor.id);
   check(b.points==null || /^\d{1,10}$/.test(b.points),'Укажите целое количество баллов от нуля.');
   const points=Number(b.points||0);
-  // Сайт и менеджеры расходуют один баланс. Проверяем его под той же блокировкой, что и на витрине.
-  if (points) await db.query('SELECT pg_advisory_xact_lock($1)',[buyer.id]);
-  const items = await cart(db,b.lines), total=totalFor(items);
+  // Оформления с сайта и из отдела идут по очереди для одного покупателя.
+  // Иначе скидка за первый заказ может сработать и там, и там.
+  await db.query('SELECT pg_advisory_xact_lock($1)',[buyer.id]);
+  const selectedItems=await cart(db,b.lines);
+  const rules=await offers.active(db,{channel:'desk',userId:buyer.id,warehouse:b.orderWarehouse||'',lock:true});
+  const quote=offers.calculate(selectedItems,rules);
+  check((b.expected_offer??'')===offerStamp(quote),
+    'Условия акции изменились. Проверьте состав и новую сумму перед отправкой.',409);
+  const items=offers.orderItems(quote.items), total=totalFor(items);
   check(total>0 && total<1e12,'Проверьте сумму товаров. В заказе нужен хотя бы один платный товар.');
   if (points) {
     const info=await loyaltyTerms(db,buyer.id);
@@ -706,6 +728,7 @@ async function create(db,req,normPhone) {
   check(String(details.delivery_price??'')===b.expected_delivery,'Стоимость доставки изменилась. Обновите форму.',409);
   const routingError=await require('./onec/orderRouting').apply(details,b);
   check(!routingError,routingError,409);
+  if (quote.offer) details.offer=quote.offer;
   await require('./deskSeries').apply(db,items,b.lines,details);
   applyNotes(details,b);
   await saveKennels(db,req,buyer.id,buyer.stopped);
@@ -728,9 +751,10 @@ async function create(db,req,normPhone) {
     changes:items.filter(i=>i.base_price!=null).map(i=>({
       label:'Цена за шт. · '+[i.name,i.sku].filter(Boolean).join(' · '),from:rub(i.base_price),to:rub(i.price)
     })).concat(items.flatMap(i=>audit.seriesChanges(null,i)),
+      quote.offer?[{label:'Акция · '+quote.offer.title,from:rub(quote.subtotal),to:rub(total)}]:[],
       points?[{label:'Списано баллов',from:'0',to:String(points)}]:[],
       selected?[{label:'Менеджер 1С',from:'',to:selected.name}]:[]),
-    note:previous?'На основе заказа '+previous.label:b.subject==='new'?'Менеджер отметил согласие клиента на обработку данных.':null});
+    note:previous?'На основе заказа '+previous.label:null});
   return o.id;
 }
 async function deliveryRuns(db,total,lock=false) {

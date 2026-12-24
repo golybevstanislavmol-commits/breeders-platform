@@ -136,6 +136,7 @@ async function plan(pool,id,body){
  let revision=null;
  if(row){
   checkWritable(row.job);
+  check(!o.details?.offer,'Изменение количества по акции недоступно. Повторите заказ с актуальными ценами.');
   checkWarehouse(await warehouse.inspect(row.job.ref),row.job.ref);
   const items=o.items.map((t,i)=>({...t,qty:Number(body['qty'+i])}));
   if(body.add){
@@ -220,6 +221,8 @@ async function finish(db,id,job,result){
  if(result.shipment)await shipment.record(db,o,job.shipment,result.shipment);
  if(result.closed||job.action!=='poll')delete saved.shipment;
  delete saved.seriesChoices;
+ delete saved.offerRounding;
+ delete saved.offerGift;
  if(['create','edit','cancel'].includes(job.action)){
   delete saved.seriesWarning;
   if(o.series_alert)await db.query('UPDATE orders SET series_alert=NULL WHERE id=$1',[id]);
@@ -340,6 +343,7 @@ async function tick(pool,inTx,io){
     check(prepared.duplicate===true,'Не найден номер исходного заказа 1С');
     alignRevision(job,o,prepared.doc,job.revision);
     await save({doc:prepared.doc,seriesChoices:prepared.seriesChoices,seriesWarning:null,
+     offerRounding:prepared.offerRounding||null,offerGift:prepared.offerGift||null,
      prior:job.doc,priorNames:job.names,names:job.revision.items.map(t=>t.name),action:'edit'});
    }
    if(job.action==='prepare'){

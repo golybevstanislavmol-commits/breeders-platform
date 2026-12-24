@@ -1,0 +1,22 @@
+.shop-offers, .shop-benefit {
+  overflow-wrap:anywhere;
+  font-size:14px;
+  line-height:1.5;
+  border-radius:18px;
+  padding:15px 17px;
+  background:var(--green-soft);
+  color:#195c46;
+}
+.shop-offers { margin-top:16px; }
+.shop-offers h2 { display:flex; gap:8px; align-items:center; font-size:16px; margin:0; }
+.shop-offers h2 svg { flex:none; }
+.shop-offers article { margin-top:12px; }
+.shop-offers article + article { padding-top:12px; border-top:1px solid #195c462b; }
+.shop-offers strong, .shop-offers time, .shop-benefit small { display:block; }
+.shop-offers time, .shop-offers footer, .shop-benefit small { font-size:13px; margin-top:4px; }
+.shop-offers footer { margin-top:12px; }
+.shop-offers .shop-unit { display:inline-block; padding:1px 8px; border-radius:8px; background:white; font-weight:700; }
+.shop-benefit div { display:flex; justify-content:space-between; gap:8px; }
+.shop-benefit div strong { white-space:nowrap; }
+.shop-benefit small:empty { display:none; }
+.shop-benefit.hint { background:var(--soft); color:var(--ink); }

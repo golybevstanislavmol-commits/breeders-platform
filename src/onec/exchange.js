@@ -154,7 +154,10 @@ async function draft(db,id,m,env=process.env,query=read,revision=null,resolveCli
   ЭтапыГрафикаОплаты:[{LineNumber:1,ВариантОплаты:retail?'КредитПослеОтгрузки':'КредитСдвиг',ВариантОтсчета:retail?'ОтДатыЗаказа':'ОтДатыОтгрузки',
    ДатаОтгрузки:ship,ДатаПлатежа:ship,СуммаПлатежа:s.goods,ПроцентПлатежа:100}]},s.fields);
  const manualNotes=require('./incomingNotes').applyNotes(s.o,doc);
- return {doc,...(manualNotes&&{manualNotes}),seriesChoices:series.choices(doc,s.o.items),hash:fingerprint(s.o),
+ const offerRounding=Object.fromEntries(lines.flatMap((t,i)=>s.lines[i].offerRemainder?
+  [[lineKey(t),{extra:s.lines[i].offerRemainder,rate:rates[t.СтавкаНДС_Key]}]]:[]));
+ const gift=lines.find((_,i)=>s.lines[i].offerGiftQty>0);
+ return {doc,...(gift&&{offerGift:lineKey(gift)}),...(Object.keys(offerRounding).length&&{offerRounding}),...(manualNotes&&{manualNotes}),seriesChoices:series.choices(doc,s.o.items),hash:fingerprint(s.o),
   labels:[partner.Description,party.Description,wh.Description],duplicate:s.live.duplicate};
 }
 const clean=t=>Object.fromEntries(Object.entries(t).filter(([k])=>k!=='Ref_Key'&&!k.includes('@')&&!k.includes('odata.')));
@@ -222,6 +225,8 @@ async function exchange(job,save,io=api,onPoll,readOrder,verifyCancel){
    // резерв этого заказа до округления отрицательного остатка до нуля.
    balances=balances.map(b=>b.reserved?{...b,free:b.free+b.reserved}:b);
   }else check(balances.every(b=>b.shipping===0),'По заказу уже началась отгрузка');
+  const prices=!job.editAttempted&&job.offerRounding&&require('./offerRounding')(doc,job.offerRounding,check);
+  if(prices)doc=prices.basis;
   if(retail&&!job.editAttempted){
    ({doc,names}=supply.allocate(doc,balances,job.prior,names,check,dispatch,choices));
   }else{
@@ -248,6 +253,9 @@ async function exchange(job,save,io=api,onPoll,readOrder,verifyCancel){
     throw e;
    }
   }
+  if(prices)({doc,names}=prices.finish(doc,names));
+  if(job.offerGift)check(!doc.Товары.some(t=>!t.Отменено&&lineKey(t)===job.offerGift&&
+   t.ВариантОбеспечения==='КОбеспечению'),'На складе недостаточно подарков по акции. Проверьте остатки.');
  };
  if(!x){
   check(action==='create'&&!job.attempted&&!job.ref,'Заказ не найден после попытки отправки. Проверьте номер в 1С перед повтором');

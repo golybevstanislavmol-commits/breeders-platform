@@ -707,6 +707,26 @@ test('Розница · сразу проводим новый заказ сот
  const staffDraft=()=>draft(db,staffOrder.id,intake.retailMap(d),env,io.read);
  const prepared=await staffDraft();
  assert.equal(prepared.doc.Менеджер_Key,manager);
+ await t.test('Акция, баллы и ручная серия · итог без потери копеек в заказе и счёте',async()=>{
+  const offers=require('../src/productOffers');
+  const quote=offers.calculate([{...items[0],price:2530.45,qty:3,seriesChoice:[{id:seriesId,packs:3}]}],
+   [{mode:'two',group:'sku',id:2,ids:[pid],title:'Третья в подарок'}]);
+  assert.equal(quote.total,5060.90);
+  const promo=await add(user.id);
+  await db.query('UPDATE orders SET onec_auto=true,items=$2,details=$3,total=$4,points_used=1 WHERE id=$1',
+   [promo.id,JSON.stringify(offers.orderItems(quote.items)),{...d,offer:quote.offer},quote.total]);
+  const remote=fake(),map=intake.retailMap(d);
+  remote.read=io.read;
+  remote.stock=async doc=>doc.Товары.map(()=>({reserved:0,free:80,need:0,picking:false,seriesMatch:true,
+   shipping:remote.x?.Posted?3:0,paperwork:remote.x?.Posted?3:0}));
+  const job={...await draft(db,promo.id,map,env,remote.read),map,action:'create',dispatch:true,seriesStatus:14};
+  await exchange(job,p=>Object.assign(job,p),remote);
+  assert.equal(remote.x.СуммаДокумента,5059.9);
+  assert.equal(remote.invoice.x.СуммаДокумента,5059.9);
+  assert.deepEqual(remote.x.Товары.map(t=>[t.КоличествоУпаковок,t.Цена,t.Серия_Key]),
+   [[1,1686.64,seriesId],[2,1686.63,seriesId]]);
+  assert.equal(remote.x.offerRounding,undefined);
+ });
  await t.test('Главный менеджер создаёт заказ за коллегу · в заказе и счёте 1С выбранный сотрудник, автор сохранён',async()=>{
   const lead=(await db.query(`INSERT INTO users(name,staff_login,role,password_hash,referral_code)
    VALUES ('Анна Главная','lead.test','lead_manager','!','tstaff2') RETURNING id`)).rows[0];

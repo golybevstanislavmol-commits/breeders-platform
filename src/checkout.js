@@ -7,6 +7,9 @@ const { maxRedeem, fmtPct, orderPoints } = require('./points');
 const { badge, ORDER_STATUS, plural } = require('./views');
 const { orderStatus, deliveryLabel } = require('./orderStatus');
 const { pic, title, productUrl, buy } = require('./shopViews');
+const { cents, lineCents, totalFor } = require('./money');
+const offers = require('./productOffers');
+const shopOffers = require('../public/shopOffers');
 
 const { PAYMENTS, onReceipt } = require('./paymentMethods');
 const CONTACTS = { call: 'Позвонить', telegram: 'Telegram', whatsapp: 'WhatsApp' };
@@ -196,17 +199,34 @@ function detailsText(o, { forOnec = false } = {}) {
 const chk = (attrs, label) => html`<label class="cbx"><input type="checkbox" ${raw(attrs)}><span class="cbx-box" aria-hidden="true"></span>${label}</label>`;
 
 // ---------- Корзина ----------
-function cartPage({ items, out, balance, tier, earn }) {
+function benefit(offer, items, rules = [], selected = []) {
+  if (!offer && !rules.length) return '';
+  const hint = offer ? '' : shopOffers.hint(selected, rules);
+  const live = rules.length > 0;
+  return html`<link rel="stylesheet" href="/shopOffers.css?v=1">
+    ${live && html`<script src="/deskRedemption.js?v=3" defer></script>
+      <script src="/productOffers.js?v=1" defer></script>
+      <script src="/shopOffers.js?v=1" defer></script>`}
+    <div class="shop-benefit ${hint ? 'hint' : ''}" aria-live="polite"
+      ${live && html`id="cartOffer" data-rules="${JSON.stringify(rules.map(offers.publicRule))}"`}
+      ${!offer && !hint ? 'hidden' : ''}>
+      <div><b>${offer?.title || hint}</b><strong>${offer && '−' + rub(offer.saving)}</strong></div>
+      <small>${offer && shopOffers.gift(offer, items)}</small>
+    </div>`;
+}
+
+function cartPage({ items, out, balance, tier, earn, rules = [] }) {
   if (!items.length && !out.length) {
     return html`<h1 class="h1">Корзина</h1>
     <div class="empty"><b>В корзине пока пусто</b><p>Загляните в магазин — там корм, консервы и лакомства по специальным ценам.</p>
       <a href="/app/shop" class="btn-cta-s">Перейти в магазин</a></div>`;
   }
   const sel = items.filter(i => i.selected);
-  const total = require('./money').totalFor(sel);
-  const count = sel.reduce((s, i) => s + i.qty, 0);
+  const pricing = offers.calculate(sel, rules);
+  const { total, subtotal, offer } = pricing;
+  const count = pricing.items.reduce((s, i) => s + i.qty, 0);
   const all = items.length && sel.length === items.length;
-  const maxPts = Math.min(Math.max(0, balance), maxRedeem(total, tier));
+  const maxPts = shopOffers.maxPoints(offer, pricing.items, total, Math.min(Math.max(0, balance), maxRedeem(total, tier)));
   const ep = earn ? earn.pct : 0;
   return html`<script src="/loyaltyPoints.js?v=1" defer></script>
   <div class="page-head"><h1 class="h1">Корзина <span class="h1-cnt">${items.reduce((s, i) => s + i.qty, 0) || ''}</span></h1></div>
@@ -217,7 +237,7 @@ function cartPage({ items, out, balance, tier, earn }) {
           ${chk(`id="selAll" ${all ? 'checked' : ''}`, 'Выбрать все')}
           <form method="post" action="/app/cart/remove" id="delSel" class="${sel.length ? '' : 'hide'}"><button class="link danger">Удалить выбранные</button></form>
         </div>
-        ${items.map(p => html`<div class="cart-row ${p.selected ? '' : 'off'}" data-pid="${p.id}" data-price="${p.price}">
+        ${items.map(p => html`<div class="cart-row ${p.selected ? '' : 'off'}" data-pid="${p.id}" data-price="${p.price}" data-brand="${p.brand}">
           <label class="cbx c-chk" title="Заказать этот товар"><input type="checkbox" class="js-sel" value="${p.id}" ${p.selected ? 'checked' : ''} aria-label="Выбрать: ${title(p)}"><span class="cbx-box" aria-hidden="true"></span></label>
           <a href="${productUrl(p)}" class="c-img">${pic(p.image, title(p))}</a>
           <div class="c-name"><a href="${productUrl(p)}">${title(p)}</a><span class="muted">${p.pack || ''}${p.sku ? ` · Арт. ${p.sku}` : ''}</span>
@@ -244,7 +264,8 @@ function cartPage({ items, out, balance, tier, earn }) {
     <aside class="cart-sum panel" id="cartSum" data-earn="${ep}" data-balance="${balance}" data-redeem="${tier.max_redeem_pct}">
       <a href="/app/checkout" class="btn-cta js-go ${count ? '' : 'disabled'}" aria-disabled="${count ? 'false' : 'true'}">Перейти к оформлению</a>
       <p class="muted small js-none ${count ? 'hide' : ''}">Отметьте товары, которые хотите заказать</p>
-      <div class="sum-line"><span>Товары, <span id="itemsCount">${count}</span> шт.</span><b id="itemsTotal">${rub(total)}</b></div>
+      <div class="sum-line"><span>Товары, <span id="itemsCount">${count}</span> шт.</span><b id="itemsTotal">${rub(subtotal)}</b></div>
+      ${benefit(offer, pricing.items, rules, sel)}
       <div class="sum-line total"><span>Итого</span><b id="pay">${rub(total)}</b></div>
       ${ep > 0 ? html`<div class="earn-box"><b>+<span id="earnPts">${pts(orderPoints(total, ep))}</span> баллов</b> вернутся после получения · ${fmtPct(ep)}%${earn.first ? ' за первый заказ' : ` по уровню «${earn.tier}»`}</div>` : ''}
       ${balance > 0 ? html`<p class="muted small">На балансе ${pts(balance)} ${plural(balance, 'балл', 'балла', 'баллов')} · уровень «${tier.name}»: можно списать до ${tier.max_redeem_pct}% заказа (сейчас до <span id="maxPts">${pts(maxPts)}</span>) — на следующем шаге.</p>`
@@ -273,10 +294,10 @@ function deliveryPanel(date = '') {
   </div>`;
 }
 
-function checkoutPage({ checkoutKey, items, balance, tier, earn, cfg, saved, user, v = {}, errors = [] }) {
-  const goods = require('./money').totalFor(items);
+function checkoutPage({ checkoutKey, items, offer, balance, tier, earn, cfg, saved, user, v = {}, errors = [] }) {
+  const goods = totalFor(items);
   const count = items.reduce((s, i) => s + i.qty, 0);
-  const maxPts = Math.min(Math.max(0, balance), maxRedeem(goods, tier));
+  const maxPts = shopOffers.maxPoints(offer, items, goods, Math.min(Math.max(0, balance), maxRedeem(goods, tier)));
   const methods = [cfg.courier && 'courier', cfg.pickup && 'pickup'].filter(Boolean);
   const method = methods.includes(v.method) ? v.method : methods[0];
   const dynamic = cfg.courier && cfg.delivery?.enabled;
@@ -302,7 +323,7 @@ function checkoutPage({ checkoutKey, items, balance, tier, earn, cfg, saved, use
   <form method="post" action="/app/order" id="co" class="cart co" novalidate
     data-goods="${goods}" data-balance="${balance}" data-max="${maxPts}" data-earn="${ep}">
     <input type="hidden" name="checkout_key" value="${checkoutKey}">
-    <input type="hidden" name="expected_goods" value="${require("./money").cents(goods)}">
+    <input type="hidden" name="expected_goods" value="${cents(goods)}">
     <div class="co-main">
       ${sec('Способ получения', html`
         ${methods.length > 1 ? html`<div class="co-opts two">
@@ -382,7 +403,8 @@ function checkoutPage({ checkoutKey, items, balance, tier, earn, cfg, saved, use
         <div class="pts-row" id="ptsRow" ${usePts ? '' : raw('hidden')}><input type="number" name="points" inputmode="numeric" min="0" max="${maxPts}" value="${ptsVal}" id="pointsInput" aria-label="Сколько баллов списать" ${usePts ? '' : 'disabled'}>
           <button type="button" class="btn small ghost" id="allPts">Все <span>${pts(maxPts)}</span></button></div>
       </div>` : ''}
-      <div class="sum-line"><span>Товары, ${count} шт.</span><b>${rub(goods)}</b></div>
+      <div class="sum-line"><span>Товары, ${count} шт.</span><b>${rub(offer?.subtotal ?? goods)}</b></div>
+      ${benefit(offer, items)}
       <div class="sum-line minus-line" id="ptsLine" ${usePts && ptsVal ? '' : raw('hidden')}><span>Баллами</span><b>−<span id="ptsUsed">${pts(ptsVal)}</span> ₽</b></div>
       <div class="sum-line"><span id="coMethodLabel">${method==='pickup'?'Самовывоз':'Доставка'}</span><b id="dLine">${waiting ? 'По адресу' : priceText(dp(method))}</b></div>
       <div class="sum-line total"><span id="coCaption">${waiting ? 'Без доставки' : 'Итого'}</span><b id="pay">${rub(goods - (usePts ? ptsVal : 0) + (dp(method) || 0))}</b></div>
@@ -407,9 +429,12 @@ function orderPage({ o, products, isNew }) {
   const d = o.details || {};
   const delivery = d.method === 'courier' && deliveryLabel(o);
   const steps = d.method==='pickup' ? [STEPS[0],['Самовывоз','Дождитесь сообщения о готовности заказа на складе'],STEPS[2]] : STEPS;
-  const goods = require('./money').totalFor(o.items);
+  const goods = totalFor(o.items);
   const byId = new Map(products.map(p => [p.id, p]));
-  const canRepeat = o.items.some(i => { const p = byId.get(i.product_id); return p && p.active && p.price > 0 && (!i.sku || i.sku === p.sku); });
+  const canRepeat = o.items.some(i => {
+    const p = byId.get(i.product_id);
+    return i.qty > (i.offerGiftQty || 0) && p?.active && p.price > 0 && (!i.sku || i.sku === p.sku);
+  });
   const pay = o.total - o.points_used + (d.delivery_price || 0);
   const contact = { call: 'позвонит', telegram: 'напишет в Telegram', whatsapp: 'напишет в WhatsApp' }[d.contact] || 'свяжется с вами';
   return html`${isNew ? html`<div class="panel co-done">
@@ -426,8 +451,10 @@ function orderPage({ o, products, isNew }) {
     <div class="cart-list panel">
       ${o.items.map(i => { const p = byId.get(i.product_id); return html`<div class="cart-row o-row">
         <a href="${p ? productUrl(p) : '#'}" class="c-img">${pic(p && p.image, i.name)}</a>
-        <div class="c-name">${p ? html`<a href="${productUrl(p)}">${i.name}</a>` : i.name}<span class="muted">${rub(i.price)} × ${i.qty}</span></div>
-        <b class="c-sum">${rub(i.qty * i.price)}</b></div>`; })}
+        <div class="c-name">${p ? html`<a href="${productUrl(p)}">${i.name}</a>` : i.name}
+          <span class="muted">${i.offerTotal != null ? `${i.qty} шт. · с учётом акции` : `${rub(i.price)} × ${i.qty}`}</span>
+          ${i.offerGiftQty > 0 && html`<span class="plus">В подарок · ${i.offerGiftQty} шт.</span>`}</div>
+        <b class="c-sum">${rub(lineCents(i)/100)}</b></div>`; })}
     </div>
     <aside class="cart-sum panel o-info">
       ${!isNew ? html`<p class="muted small">Оформлен ${date(o.created_at)}</p>` : ''}
@@ -441,7 +468,8 @@ function orderPage({ o, products, isNew }) {
       </dl>` : html`<dl class="o-dl"><dt>Адрес</dt><dd>${o.address}</dd></dl>`}
       ${o.comment ? html`<p class="muted small">Комментарий: ${o.comment}</p>` : ''}
       ${o.manager_note ? html`<div class="note-box"><b>Менеджер:</b> ${o.manager_note}</div>` : ''}
-      <div class="sum-line"><span>Товары</span><b>${rub(goods)}</b></div>
+      <div class="sum-line"><span>${d.offer ? 'Товары до скидки' : 'Товары'}</span><b>${rub(d.offer?.subtotal ?? goods)}</b></div>
+      ${benefit(d.offer, o.items)}
       ${o.total !== goods ? html`<div class="sum-line"><span>После проверки менеджером</span><b>${rub(o.total)}</b></div>` : ''}
       ${o.points_used ? html`<div class="sum-line minus-line"><span>Баллами</span><b>−${pts(o.points_used)} ₽</b></div>` : ''}
       ${d.method === 'courier' ? html`<div class="sum-line"><span>Доставка</span><b>${deliveryCost(d)}</b></div>` : ''}

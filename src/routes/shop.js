@@ -12,6 +12,7 @@ const { cartMap } = require('../services/cart');
 const { page } = require('../http/pages');
 const { pool } = require('../db');
 const { isStaff } = require('../department');
+const offers = require('../productOffers');
 
 // У рабочего логина нет личной корзины или уровня лояльности.
 const shopper = user => user.staff_login ? [null,null] : [cartMap(user.id),earnFor(user)];
@@ -113,7 +114,9 @@ module.exports = function register(app) {
       .sort((a, b) => (b.facets.category === fp.category) - (a.facets.category === fp.category) || b.sold - a.sold)
       .slice(0, 4);
     const cards = C.groupVariants(related, all).slice(0, 4);
-    const [cart, earn, stockById] = await Promise.all([...shopper(req.user), stockForCards(req.user, cards)]);
-    page(req, res, `${p.brand} ${p.name}`, S.productPage({ p, facets: fp, related: cards, stockById, variants, cart, earn }), { wide: true });
+    const [cart, earn, stockById, active] = await Promise.all([...shopper(req.user), stockForCards(req.user, cards),
+      req.user.staff_login ? [] : offers.active(pool, { channel: 'shop', userId: req.user.id })]);
+    const rules = active.filter(rule => offers.applies(rule, p));
+    page(req, res, `${p.brand} ${p.name}`, S.productPage({ p, facets: fp, related: cards, stockById, variants, cart, earn, rules }), { wide: true });
   }));
 };

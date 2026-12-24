@@ -2,6 +2,8 @@
 
 // Снимок нужен для предварительного подбора. Окончательная проверка — в 1С.
 window.deskLots = function ({cart, dialog, form, node, button, stockSeries, totals, sizePicker, stores}) {
+  // Если подарок уже был в заказе, для отгрузки учитываем обе части строки.
+  const lotQty = line => line.offerQty ?? line.qty;
   const el = name => dialog.querySelector('#df-lot-' + name);
   const stock = new Map();
   const rendered = new WeakMap();
@@ -38,7 +40,7 @@ window.deskLots = function ({cart, dialog, form, node, button, stockSeries, tota
       (!line.seriesChoice || (entry && !warning(entry)));
     let hint = '';
     if (done) hint = 'Проверьте состав и нажмите «' + submitText + '».';
-    else if (!line?.p || line.p.unavailable || line.qty !== qty) {
+    else if (!line?.p || line.p.unavailable || lotQty(line) !== qty) {
       hint = 'Состав или количество изменились. Сверьте заказ и при необходимости восстановите черновик или исправьте товары вручную.';
     } else if (!warehouse) hint = 'Выберите склад заказа.';
     else if (!item) hint = 'Проверяем остатки по сериям…';
@@ -55,7 +57,7 @@ window.deskLots = function ({cart, dialog, form, node, button, stockSeries, tota
       if (target.textContent !== text) target.textContent = text;
     };
     set('b', done ? 'Выбор серий изменён в форме' : 'Проверьте выбранные серии');
-    set('div', done ? [line.p.name, line.qty + ' шт.'].join(' · ') : message);
+    set('div', done ? [line.p.name, lotQty(line) + ' шт.'].join(' · ') : message);
     set('small', hint || 'Покажем отклонённый вариант. Для переноса замены в форму нажмите «Применить».');
   }
   replace.onclick = () => open(notice.productId, notice.choice);
@@ -140,7 +142,7 @@ window.deskLots = function ({cart, dialog, form, node, button, stockSeries, tota
     for (const entry of result.values()) {
       if (entry.manual) continue;
       const {options, limit} = availability(entry);
-      const qty = Number.isInteger(entry.line.qty) && entry.line.qty > 0 ? entry.line.qty : 0;
+      const qty = Number.isInteger(lotQty(entry.line)) && lotQty(entry.line) > 0 ? lotQty(entry.line) : 0;
       let left = Math.min(limit, qty);
       entry.shortage = qty - left;
       entry.choice = [];
@@ -161,8 +163,8 @@ window.deskLots = function ({cart, dialog, form, node, button, stockSeries, tota
     if (!warehouse) return 'Выберите склад для проверки серий.';
     if (!item) return 'Проверяем выбранные серии…';
     if (item.stale || item.unknown || item.disabled) return 'Не удалось проверить серии. Обновите остатки или вернитесь к автоподбору.';
-    if (count(manual) !== line.qty) return 'Распределите по сериям все ' + line.qty + ' шт.';
-    if (line.qty > limit || manual.some(s => s.packs > options.find(o => o.key === s.key)?.packs))
+    if (count(manual) !== lotQty(line)) return 'Распределите по сериям все ' + lotQty(line) + ' шт.';
+    if (lotQty(line) > limit || manual.some(s => s.packs > options.find(o => o.key === s.key)?.packs))
       return 'Выбранных серий не хватает на эту дату. Измените распределение.';
     return '';
   }
@@ -170,7 +172,7 @@ window.deskLots = function ({cart, dialog, form, node, button, stockSeries, tota
   function display(box, entry) {
     const {line, item, manual, choice} = entry;
     const problem = warning(entry);
-    const state = JSON.stringify([context, line.qty, manual, choice, problem, entry.shortage, item?.stale, item?.unknown, item?.noneAvailable]);
+    const state = JSON.stringify([context, lotQty(line), manual, choice, problem, entry.shortage, item?.stale, item?.unknown, item?.noneAvailable]);
     if (rendered.get(box) === state) return problem;
     rendered.set(box, state);
     const head = node('div', 'df-row');
@@ -178,7 +180,7 @@ window.deskLots = function ({cart, dialog, form, node, button, stockSeries, tota
     const edit = button('Изменить', () => open(line.p.id), 'df-link df-lot-edit');
     edit.setAttribute('aria-haspopup', 'dialog');
     edit.setAttribute('aria-controls', dialog.id);
-    edit.disabled = !item || item.unknown || item.stale || item.disabled || !Number.isInteger(line.qty) || line.qty < 1;
+    edit.disabled = !item || item.unknown || item.stale || item.disabled || !Number.isInteger(lotQty(line)) || lotQty(line) < 1;
     if (manual || !item?.noneAvailable) head.append(edit);
     box.replaceChildren(head);
     for (const lot of choice) box.append(node('div', '', lot.label + ' · ' + lot.packs + ' шт.'));
@@ -191,7 +193,7 @@ window.deskLots = function ({cart, dialog, form, node, button, stockSeries, tota
     if (problem) box.append(node('small', 'df-warning', problem));
     if (item?.stale) box.append(node('small', 'df-warning', 'Остатки не обновлялись больше 10 минут.'));
     if (problem) box.append(button('Вернуться к автоподбору', () => apply(line, null)));
-    if (item?.stale || item?.unknown || (problem && item && count(choice) === line.qty))
+    if (item?.stale || item?.unknown || (problem && item && count(choice) === lotQty(line)))
       box.append(button('Обновить остатки', () => { invalidate(); totals(); }));
     return problem;
   }
@@ -226,7 +228,7 @@ window.deskLots = function ({cart, dialog, form, node, button, stockSeries, tota
     const autoPlan = manual ? plan(line).get(id) : entry;
     const auto = autoPlan?.choice || [];
     el('product').textContent = [line.p.name, line.p.pack, line.p.sku].filter(Boolean).join(' · ');
-    el('context').textContent = warehouse + ' · Необходимо ' + line.qty + ' шт.';
+    el('context').textContent = warehouse + ' · Необходимо ' + lotQty(line) + ' шт.';
     const table = el('rows');
     table.replaceChildren();
     el('limit').hidden = count(options) <= limit;
@@ -239,17 +241,17 @@ window.deskLots = function ({cart, dialog, form, node, button, stockSeries, tota
       const input = node('input');
       input.type = 'number';
       input.min = 0;
-      input.max = Math.min(lot.packs, line.qty);
+      input.max = Math.min(lot.packs, lotQty(line));
       input.inputMode = 'numeric';
       input.placeholder = '0';
       input.setAttribute('aria-label', 'Количество · ' + lot.label);
       input.value = initial.find(c => c.key === lot.key)?.packs ?? '';
       input.addEventListener('input', update);
       const all = button('Всё', () => {
-        for (const field of inputs) field.input.value = field.input === input ? line.qty : '';
+        for (const field of inputs) field.input.value = field.input === input ? lotQty(line) : '';
         mode(true);
       }, 'df-lot-all');
-      all.disabled = lot.packs < line.qty;
+      all.disabled = lot.packs < lotQty(line);
       all.setAttribute('aria-label', 'Всё количество · ' + lot.label);
       const preview = node('strong', '', (auto.find(c => c.key === lot.key)?.packs || 0) + ' шт.');
       const fill = button('', () => {
@@ -278,9 +280,9 @@ window.deskLots = function ({cart, dialog, form, node, button, stockSeries, tota
       }
       // При замене оставляем всё доступное в выбранных партиях. Добавляем
       // недостающее только из партии, на которую указал менеджер.
-      const deficit = line.qty - available;
-      const suggest = isManual && !malformed && deficit > 0 && selected <= line.qty &&
-        line.qty <= limit && !!(rejected || (manual && warning(entry)));
+      const deficit = lotQty(line) - available;
+      const suggest = isManual && !malformed && deficit > 0 && selected <= lotQty(line) &&
+        lotQty(line) <= limit && !!(rejected || (manual && warning(entry)));
       for (const field of inputs) {
         const free = field.lot.packs - (field.input.valueAsNumber || 0);
         field.add = suggest ? Math.min(free, deficit) : 0;
@@ -293,22 +295,22 @@ window.deskLots = function ({cart, dialog, form, node, button, stockSeries, tota
       }
       const note = el('shortage');
       note.hidden = !suggest && !rejected;
-      note.classList.toggle('is-ready', !isManual || (!invalid && selected === line.qty && selected <= limit));
+      note.classList.toggle('is-ready', !isManual || (!invalid && selected === lotQty(line) && selected <= limit));
       if (!note.hidden) {
         if (!isManual) note.textContent = 'Автоподбор заново распределит всю строку при отправке в 1С.';
-        else if (line.qty > limit) note.textContent = 'Общего остатка не хватает. Выберите автоподбор или измените количество в заказе.';
-        else if (suggest) note.textContent = 'Можно сохранить ' + available + ' из ' + line.qty + ' шт. ' +
-          (count(options) < line.qty ? 'Других годных серий не хватает.' : 'Выберите, из какой серии добавить ещё ' + deficit + ' шт.');
+        else if (lotQty(line) > limit) note.textContent = 'Общего остатка не хватает. Выберите автоподбор или измените количество в заказе.';
+        else if (suggest) note.textContent = 'Можно сохранить ' + available + ' из ' + lotQty(line) + ' шт. ' +
+          (count(options) < lotQty(line) ? 'Других годных серий не хватает.' : 'Выберите, из какой серии добавить ещё ' + deficit + ' шт.');
         else note.textContent = 'Проверьте распределение перед применением. Заказ пока не изменится.';
       }
       const amount = isManual ? selected : count(auto);
       const sum = el('count');
-      const blocked = isManual && (invalid || amount !== line.qty || amount > limit || seriesCount > 100);
-      sum.textContent = 'Распределено ' + amount + ' из ' + line.qty + ' шт.';
+      const blocked = isManual && (invalid || amount !== lotQty(line) || amount > limit || seriesCount > 100);
+      sum.textContent = 'Распределено ' + amount + ' из ' + lotQty(line) + ' шт.';
       if (isManual && seriesCount > 100) sum.textContent += ' Можно выбрать до 100 серий.';
-      else if (isManual && line.qty > limit) sum.textContent = 'На складе доступно ' + limit + ' из ' + line.qty + ' шт.';
+      else if (isManual && lotQty(line) > limit) sum.textContent = 'На складе доступно ' + limit + ' из ' + lotQty(line) + ' шт.';
       else if (isManual && invalid) sum.textContent = suggest
-        ? 'Из выбранных серий доступно ' + available + ' из ' + line.qty + ' шт.' : 'Проверьте количество в строках.';
+        ? 'Из выбранных серий доступно ' + available + ' из ' + lotQty(line) + ' шт.' : 'Проверьте количество в строках.';
       else if (!isManual && autoPlan?.unassigned) sum.textContent += ' Не хватает годных серий.';
       else if (!isManual && autoPlan?.shortage) sum.textContent += ' К обеспечению · ' + autoPlan.shortage + ' шт.';
       sum.classList.toggle('df-lot-error', !!blocked);

@@ -1,4 +1,5 @@
 const insights=require('./productInsights');
+const {lineCents}=require('./money');
 const archive=require('./onec/archive');
 const {source}=require('./onec/frequency');
 const {loadWeights,item}=require('./onec/value');
@@ -168,7 +169,7 @@ async function calculate(db,today){
  FROM orders o JOIN users u ON u.id=o.user_id WHERE o.status IN ('confirmed','shipped','delivered') AND NOT u.is_admin AND o.total>0`);
  for(const r of site.rows)add('site',r.desk_contact_id?'c'+r.desk_contact_id:'u'+r.user_id,r.d,r.total,r.status==='delivered',r.items.map(l=>{
    const info=item(l,catalog);
-   return {...info,product_id:l.product_id,title:l.name,sku:siteSkus.get(l.product_id),qty:l.qty,brand:l.name.split(' — ')[0]||info.brand,amount:l.price*l.qty};
+   return {...info,product_id:l.product_id,title:l.name,sku:siteSkus.get(l.product_id),qty:l.qty,brand:l.name.split(' — ')[0]||info.brand,amount:lineCents(l)/100};
  }));
  return analyze(orders,today,possible);
 }

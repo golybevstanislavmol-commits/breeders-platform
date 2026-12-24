@@ -856,3 +856,39 @@ test('Отказ по серии переживает сверку и снима
   assert.equal(Boolean(row.job.seriesWarning),action==='poll');
  }
 });
+
+test('Акция 2 + 1 · проверка цен в УТ и счёта при полном и частичном наличии',async()=>{
+ for(const free of [0,2,4,6]){
+  const {io,job,sync}=state(),d=job.doc,t=d.Товары[0];
+  io.free=free;
+  const net=5060.90;
+  Object.assign(t,{Цена:1686.96,Сумма:net,СуммаСНДС:net,СуммаНДС:912.62});
+  d.СуммаДокумента=d.ЭтапыГрафикаОплаты[0].СуммаПлатежа=net;
+  job.offerRounding={[require('../src/onec/identity').lineKey(t)]:{rate:22,extra:2}};
+  await sync();
+  const rows=io.x.Товары;
+  assert.equal(io.invoice.x.СуммаДокумента,net);
+  assert.equal(rows.reduce((n,r)=>n+Math.round(r.Сумма*100),0),506090);
+  assert.equal(rows.reduce((n,r)=>n+(r.ВариантОбеспечения==='Отгрузить'?r.Количество:0),0),free);
+  assert.equal(new Set(rows.map(t=>t.ИдентификаторСтроки)).size,rows.length);
+  assert.equal(new Set(rows.map(t=>t.КлючСвязи)).size,rows.length);
+  for(const t of rows){
+   assert.ok([1686.96,1686.97].includes(t.Цена));
+   assert.equal(Math.round(t.Цена*100)*t.КоличествоУпаковок,Math.round(t.Сумма*100));
+   assert.equal(t.Сумма,t.СуммаСНДС);
+   assert.equal(t.Количество,t.КоличествоУпаковок*2);
+   assert.equal(t.СуммаНДС,Math.round(t.Сумма*2200/122)/100);
+  }
+  await sync();
+  assert.equal(io.posts,1);
+  assert.equal(io.invoice.creates,1);
+ }
+});
+
+test('Подарок · при нехватке в 1С отправка останавливается до записи документа',async()=>{
+ const {io,job,sync}=state();
+ io.free=2;
+ job.offerGift=require('../src/onec/identity').lineKey(job.doc.Товары[0]);
+ await assert.rejects(sync,/недостаточно подарков/);
+ assert.equal(io.x,undefined);
+});

@@ -658,14 +658,17 @@ test('Рабочее место менеджера на изолированно
   const created=async res=>order(Number(json(res).url.split('/').pop()));
 
   await t.test('Питомники архивного клиента сохраняются в профиле гостя и находятся по второму названию',async()=>{
-    const contact=await one(`INSERT INTO archive_contacts(phone,display_name,disposition)
-      VALUES ('+79000000095','Тестовый заводчик','customer') RETURNING id`);
+    const contact=await one(`INSERT INTO archive_contacts(phone,display_name,disposition,city,address,breeds,email)
+      VALUES ('+79000000095','Тестовый заводчик','customer','Клин','Дом 9','Корги','test95@example.org')
+      RETURNING id,city,address,breeds,email`);
     const subject='c'+contact.id;
     await assign(subject,first);
     const profile=()=>one('SELECT id,kennel FROM users WHERE desk_guest AND desk_contact_id=$1',[contact.id]);
     denied(await create({subject,kennel_names:'Я'.repeat(151)}));
     assert.equal(await profile(),undefined);
     const o=await created(await create({subject,kennel_names:'Белая Ёлка; Горная Заря; белая елка'}));
+    assert.deepEqual(await one('SELECT desk_contact_id AS id,city,address,breeds,email FROM users WHERE id=$1',[o.user_id]),contact);
+    assert.doesNotMatch(JSON.stringify(o.details),/Дом 9|test95@example|Корги/);
     const kennel='Белая Ёлка; Горная Заря';
     assert.deepEqual(await profile(),{id:o.user_id,kennel});
     const found=await clients(a,desk,token,'Горная Заря');

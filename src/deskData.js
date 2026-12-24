@@ -60,7 +60,7 @@ async function clients(db, user, q, subject = null, claim = false) {
     FROM users u WHERE NOT u.is_admin AND u.role='breeder' AND u.desk_contact_id IS NULL
     UNION ALL
     SELECT 'c'||c.id,coalesce(nullif(trim(c.display_name),''),trim(g.name),''),c.phone,
-      coalesce(nullif(trim(c.kennel),''),g.kennel,''),g.city,true,NULL
+      coalesce(nullif(trim(c.kennel),''),g.kennel,''),coalesce(c.city,g.city),true,NULL
     FROM archive_contacts c LEFT JOIN users g ON g.desk_contact_id=c.id AND g.desk_guest WHERE ${contactOK}
   )
   SELECT b.subject,b.name,b.phone,b.kennel,b.city,b.guest,b.stopped,b."teamOrder",b."firstOrder" FROM (
@@ -482,14 +482,18 @@ async function selectedBuyer(db,actor,b) {
 async function contactAccount(db,subject) {
   return (await db.query('SELECT id,name FROM users WHERE desk_guest AND desk_contact_id=$1',[+subject.slice(1)])).rows[0];
 }
+function kennelValue(raw) {
+  const value=typeof raw==='string' && labels.kennels(raw).join('; ');
+  check(value && raw.length<=150 && value.length<=150 && !/\p{Cc}/u.test(raw),
+    'Укажите названия питомников через точку с запятой, всего до 150 символов.');
+  return value;
+}
 // Только ручной ввод из успешно сохраняемого заказа.
 async function saveKennels(db,req,uid,stopped=false) {
   const {kennel_names:raw,subject}=req.body;
-  if(!raw?.trim())return false;
+  if(raw==null || (typeof raw==='string'&&!raw.trim()))return false;
   check(!stopped,'Карточка клиента недоступна для изменения.',403);
-  const value=labels.kennels(raw).join('; ');
-  check(raw.length<=150 && value.length<=150 && value && !/[\x00-\x1f\x7f]/.test(raw),
-    'Укажите названия питомников через точку с запятой, всего до 150 символов.');
+  const value=kennelValue(raw);
   const conflict='Название питомника уже заполнено. Обновите форму заказа.';
   if(subject.startsWith('c')){
     const contact=await client(db,req.user,subject);
@@ -505,8 +509,10 @@ async function pointsInfo(db,actor,b) {
   const buyer=await selectedBuyer(db,actor,b);
   const id=buyer?.subject.startsWith('u') ? +buyer.subject.slice(1)
     : buyer && (await contactAccount(db,buyer.subject))?.id;
-  // У нового клиента к моменту оформления обязательно будет заполнено имя.
-  return loyaltyTerms(db,id,{id:null,name:buyer?.name || 'Покупатель',kennel:buyer?.kennel});
+  // До первого заказа у архивной карточки ещё нет гостевого профиля.
+  const fields=!id && buyer && (await db.query('SELECT city,address,breeds,email FROM archive_contacts WHERE id=$1',
+    [+buyer.subject.slice(1)])).rows[0];
+  return loyaltyTerms(db,id,{...fields,id:null,name:buyer?.name || 'Покупатель',kennel:buyer?.kennel});
 }
 async function loyaltyTerms(db,id,profile) {
   const {tier,stats}=await loyalty(db,id || profile);
@@ -525,9 +531,11 @@ async function resolveBuyer(db,actor,b,normPhone,managerId) {
   const name = contact?.name || text(b.name,120), phone = normPhone(contact?.phone || b.phone);
   check(name && phone && /^\+7\d{10}$/.test(phone),'Укажите имя и телефон покупателя с кодом +7');
   const cid = contact ? +contact.subject.slice(1) : null;
+  let profile;
   if (cid) {
-    const {rowCount} = await db.query(`SELECT FROM archive_contacts c WHERE c.id=$1 AND c.phone=$2 AND ${contactOK} FOR SHARE`,[cid,phone]);
-    check(rowCount,'Данные контакта изменились. Выберите его заново.',409);
+    profile=(await db.query(`SELECT city,address,breeds,email,kennel FROM archive_contacts c
+      WHERE c.id=$1 AND c.phone=$2 AND ${contactOK} FOR SHARE`,[cid,phone])).rows[0];
+    check(profile,'Данные контакта изменились. Выберите его заново.',409);
     const guest=await contactAccount(db,contact.subject);
     if (guest) return {id:guest.id,name:contact.name||guest.name||name,phone};
   }
@@ -538,8 +546,9 @@ async function resolveBuyer(db,actor,b,normPhone,managerId) {
     UNION ALL SELECT FROM archive_contacts WHERE phone=$1 AND id IS DISTINCT FROM $3 LIMIT 1`,[phone,digits,cid]);
   check(!rowCount,'Номер уже есть в базе. Выберите клиента в поиске или уточните назначение у администратора.',409);
   const {rows:[guest]} = await db.query(`INSERT INTO users
-    (phone,name,kennel,password_hash,referral_code,source,desk_guest,desk_contact_id)
-    VALUES($1,$2,$3,'!',$4,'manager',true,$5) RETURNING id`,[digits,name,contact?.kennel||null,randomUUID(),cid]);
+    (phone,name,kennel,password_hash,referral_code,source,desk_guest,desk_contact_id,city,address,breeds,email)
+    VALUES($1,$2,$3,'!',$4,'manager',true,$5,$6,$7,$8,$9) RETURNING id`,
+    [digits,name,profile?.kennel||null,randomUUID(),cid,profile?.city,profile?.address,profile?.breeds,profile?.email]);
   if (fresh) await assign('u'+guest.id,'Создан при оформлении заказа');
   return {id:guest.id,name,phone};
 }
@@ -775,4 +784,4 @@ async function update(db,req) {
   return result.queued || (noteOnly?'Данные сохранены':'Статус заказа обновлён');
 }
 
-module.exports={DeskError,text,clients,client,pointsInfo,products,list,order,orderChats,editLocks,seriesAlerts,orderAvailability,history,create,update,transitions,archive,archiveIndex,archiveDetail,customerHistory,repeatOrder,deliveryRuns,lockedOrder,cart,saveKennels,staffLock};
+module.exports={DeskError,text,clients,client,pointsInfo,products,list,order,orderChats,editLocks,seriesAlerts,orderAvailability,history,create,update,transitions,archive,archiveIndex,archiveDetail,customerHistory,repeatOrder,deliveryRuns,lockedOrder,cart,kennelValue,saveKennels,staffLock};

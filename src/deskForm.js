@@ -175,7 +175,7 @@ function form({ base, token, key, cfg, client, managers, actorId, repeat = null,
   const dynamic = cfg.courier && cfg.delivery?.enabled;
   const today = require('./delivery/runs').moscowDay();
   const initialDate = courier && previous.date >= today ? previous.date : '';
-  return html`<link rel="stylesheet" href="/deskForm.css?v=21">
+  return html`<link rel="stylesheet" href="/deskForm.css?v=22">
   <link rel="stylesheet" href="/deskLots.css?v=2">
   ${cfg.courier ? deliveryAssets(dynamic) : ''}
   ${edit && html`<div class="df-lock" id="df-lock">
@@ -339,7 +339,7 @@ function form({ base, token, key, cfg, client, managers, actorId, repeat = null,
         <div class="df-row"><span id="df-count"></span><b id="df-cost"></b></div>
         ${points > 0 && html`<div class="df-row"><span>Списано баллами</span><b>−${rub(points)}</b></div>`}
         ${!edit && html`<div class="df-row" id="df-points-used" hidden><span>Баллами</span><b></b></div>`}
-        <div class="df-row"><span id="df-method"></span><b id="df-fee"></b></div>
+        <div class="df-row" id="df-delivery-cost"><span id="df-method"></span><b id="df-fee"></b></div>
         <small id="df-warehouse" hidden></small>
         <div class="df-row df-sum"><span id="df-caption">Итого</span><strong id="df-amount"></strong></div>
       </div>
@@ -349,6 +349,7 @@ function form({ base, token, key, cfg, client, managers, actorId, repeat = null,
       <small class="df-warning" id="df-blocked" role="status" hidden></small>
       <div id="df-error" role="alert" tabindex="-1" hidden></div>
       <a id="df-verify" href="${edit ? edit.href : base + '?view=all&source=manager'}" target="_blank" rel="noopener" hidden>Проверить ${edit ? 'заказ' : 'список'} в новой вкладке ↗</a>
+      <button type="button" id="df-add-products" aria-controls="df-picker" aria-haspopup="dialog" hidden>＋ Добавить товары</button>
       <button type="submit" class="df-submit" disabled>${edit ? 'Сохранить изменения' : 'Создать заказ'}</button>
       ${edit && html`<a class="df-cancel" href="${edit.href}">Вернуться к заказу</a>`}
     </aside>
@@ -363,7 +364,7 @@ function form({ base, token, key, cfg, client, managers, actorId, repeat = null,
   ${!edit && html`<script src="/loyaltyPoints.js?v=1" defer></script>
     <script src="/deskRedemption.js?v=2" defer></script>
     <script src="/deskPoints.js?v=3" defer></script>`}
-  <script src="/deskForm.js?v=33" defer></script>`;
+  <script src="/deskForm.js?v=34" defer></script>`;
 }
 
 module.exports = { form, clientForForm };

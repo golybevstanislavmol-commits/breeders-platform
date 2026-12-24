@@ -56,6 +56,11 @@ async function migrate() {
     REFERENCES archive_contacts(id) ON DELETE SET NULL`);
   await pool.query(require('./phones').schema);
   await pool.query(require('./analytics').schema);
+  const client=await pool.connect();
+  try{
+    const counts=await require('./services/clientLabels').fillOnce(client);
+    if(counts)console.log('archive-client-labels',JSON.stringify(counts));
+  }finally{client.release()}
   // Тестовый каталог — только пока не подключена настоящая выгрузка.
   const { rows } = await pool.query("SELECT value FROM settings WHERE key='feed_url'");
   const feed = rows[0] ? rows[0].value : process.env.CATALOG_FEED_URL;

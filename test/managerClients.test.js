@@ -67,6 +67,31 @@ test('Клиенты менеджера, контакты и общая исто
     assert.equal((await get('/manager/u'+foreign.id)).status,200);
   });
 
+  await t.test('Менеджер видит своих клиентов сразу, а клиентов отдела находит только через поиск',async()=>{
+    const team='/manager?team=1';
+    const direct='/manager/u'+foreign.id+'?team=1';
+    const {list}=require('../src/managerClients');
+    const data=await list(db,{...manager,role:'manager'},{team:'1',owner:String(other.id)});
+    assert.deepEqual(data.rows,[]);
+    assert.equal(data.all,0);
+    for (const suffix of ['', '&owner='+other.id, '&page=2', '&q=а', '&q=%2B7', '&q=900', '&q=---', '&q=Ал&q=Не']) {
+      const empty=await page(team+suffix);
+      assert.match(empty,/минимум 2 буквы или 4 цифры/);
+      assert.doesNotMatch(empty,/class="mc-row"|Показать всех клиентов|Загрузка менеджеров|Не мой клиент|Алёна/);
+    }
+    const card=await page(direct);
+    assert.match(card,/<h1>Не мой клиент<\/h1>/);
+    assert.doesNotMatch(card,/class="mc-row"|Алёна|Майский Ветер/);
+    assert.match(await page(team+'&q=Ал'),/Алёна →/);
+    assert.match(await page(team+'&q=майский'),/Алёна →/);
+    assert.match(await page(team+'&q=00-14'),/Не мой клиент →/);
+    assert.match(await page(team+'&q='+encodeURIComponent(foreign.phone)),/Не мой клиент →/);
+    assert.match(await page(team+'&owner='+other.id+'&q=клиент'),/Не мой клиент →/);
+    assert.doesNotMatch(await page(team+'&owner='+manager.id+'&q=клиент'),/Не мой клиент →/);
+    assert.doesNotMatch(await page(direct+'&q=клиент'),/Алёна|Майский Ветер/);
+    assert.match(await page('/manager'),/Алёна →/);
+  });
+
   await t.test('Сохраняются результат разговора, история, фильтр и запрет связи. Задачи недоступны',async()=>{
     const path='/manager/'+uid+'?view=today&q=900';
     const card=await page(path);
@@ -157,7 +182,8 @@ test('Клиенты менеджера, контакты и общая исто
     const freePath='/manager/u'+free.id+'?team=1&owner=free';
     const ownerPath='/manager?team=1&owner='+other.id;
     const forbid=/Сменить ответственного|Назначить ответственного/;
-    assert.match(await page('/manager?team=1'),/Клиент руководителя/);
+    assert.doesNotMatch(await page('/manager?team=1&owner=free'),/Покупатель без назначения/);
+    assert.match(await page('/manager?team=1&owner=free&q=Покупатель'),/Покупатель без назначения →/);
     assert.doesNotMatch(await page(freePath),forbid);
     assert.equal((await get(freePath)).status,200);
     const pendingPath='/manager/c'+pending.id;
@@ -173,6 +199,8 @@ test('Клиенты менеджера, контакты и общая исто
     const team=await page('/manager?team=1');
     noTasks(team);
     assert.match(team,/Весь отдел/);
+    assert.match(team,/Клиент руководителя →/);
+    assert.match(team,/Загрузка менеджеров/);
     assert.match(team,/Ответственный · Другой менеджер/);
     assert.match(team,/Покупатель без назначения/);
     assert.match(team,/Закреплён за администратором/);
@@ -237,48 +265,197 @@ test('Клиенты менеджера, контакты и общая исто
     assert.equal((await get(freePath)).status,200);
   });
 
-  await t.test('Архив подсказывает одно имя и несколько питомников только при однозначной связи',async()=>{
-    const contact=await archived('+79000000042','');
+  async function renameForm(path){
+    const card=await page(path);
+    assert.match(card,/\bmc-rename\b/);
+    const fields=card.match(/<form\b[^>]*action="\/manager\/[uc]\d+\/name(?:\?[^"]*)?"[^>]*>[\s\S]*?<\/form>/)?.[0];
+    assert.ok(fields,'В карточке есть форма исправления имени');
+    assert.match(fields,/<input\b[^>]*name="name"/);
+    const action=fields.match(/action="([^"]+)"/)[1].replaceAll('&amp;','&');
+    const token=fields.match(/name="token" value="([^"]+)"/)[1];
+    const version=fields.match(/name="version" value="([^"]+)"/)[1];
+    return {action,body:{token,version}};
+  }
+  const person=id=>one('SELECT phone,name FROM users WHERE id=$1',[id]);
+  const assignment=subject=>one('SELECT manager,result FROM analytics_actions WHERE subject=$1 ORDER BY id DESC LIMIT 1',[subject]);
+
+  await t.test('Менеджер исправляет имя клиента коллеги. Сохраняются фильтры, назначение и защита от устаревшей формы',async()=>{
+    const profile=await user('+79000000064','Первое имя');
+    const duplicate=await archived(profile.phone,'Другой человек');
+    const subject='u'+profile.id;
+    await assign(subject,other);
+    await assign('c'+duplicate.id,manager);
+    const query='?team=1&owner='+other.id+'&q=0064&page=2';
+    const path='/manager/'+subject;
+    const {action,body}=await renameForm(path+query);
+    assert.equal(action,path+'/name'+query);
+    assert.equal((await get(action,{...body,name:'Нина',token:'invalid'})).status,403);
+    for (const name of ['  ','Я'.repeat(101),'Ира\nИванова','Анна\x01']){
+      assert.equal((await get(action,{...body,name})).status,400);
+    }
+    const repeated=new URLSearchParams({...body,name:'Нина'});
+    repeated.append('name','Ева');
+    assert.equal((await get(action,repeated)).status,400);
+    const outside=await archived('+79000000065','Вне отдела');
+    assert.equal((await get('/manager/c'+outside.id+'/name',{...body,name:'Новое имя'})).status,404);
+    assert.deepEqual(await person(profile.id),{phone:profile.phone,name:'Первое имя'});
+    const names=['Миронова Нина','Майорова Ева'];
+    const results=await Promise.all(names.map(name=>get(action,{...body,name})));
+    assert.deepEqual(results.map(r=>r.status).sort(),[303,409]);
+    const winner=results.findIndex(r=>r.status===303);
+    assert.equal(results[winner].to,path+query);
+    assert.deepEqual(await person(profile.id),{phone:profile.phone,name:names[winner]});
+    assert.deepEqual(await assignment(subject),{manager:other.id,result:'assigned'});
+    assert.deepEqual(await assignment('c'+duplicate.id),{manager:manager.id,result:'assigned'});
+    assert.equal((await one('SELECT display_name FROM archive_contacts WHERE id=$1',[duplicate.id])).display_name,'Другой человек');
+    const found=await require('../src/deskData').clients(db,{...manager,role:'manager'},names[winner]);
+    assert.deepEqual(found.map(r=>r.subject),[subject]);
+    assert.ok((await page(path)).includes('<h1>'+names[winner]+'</h1>'));
+  });
+
+  await t.test('Главный менеджер меняет имя архивного клиента и связанного гостя с сохранением запрета на связь',async()=>{
+    const lead=await user('+79000000066','Руководитель смены','lead_manager');
+    const contact=await archived('+79000000067','Прежнее имя');
+    const profile=await user(contact.phone,'Другой профиль');
+    const guest=await one('INSERT INTO users(phone,name,password_hash,referral_code,desk_guest,desk_contact_id) '+
+      "SELECT $1,'Старое имя',password_hash,$2,true,$3 FROM users WHERE is_admin LIMIT 1 RETURNING id,phone",
+      [contact.phone.slice(1),randomUUID(),contact.id]);
     const subject='c'+contact.id;
+    await assign(subject,other,null,'Без звонков','stop');
+    await assign('u'+profile.id,manager);
+    const before=cookie;
+    cookie='';
+    try {
+      assert.equal((await get('/login',{phone:lead.phone,password})).status,302);
+      const path='/manager/'+subject+'?team=1';
+      const {action,body}=await renameForm(path);
+      const saved=await get(action,{...body,name:'Лапина Ольга'});
+      assert.equal(saved.status,303);
+      assert.equal(saved.to,path);
+      assert.equal((await get(action,{...body,name:'Чужое имя'})).status,409);
+      assert.equal((await one('SELECT display_name FROM archive_contacts WHERE id=$1',[contact.id])).display_name,'Лапина Ольга');
+      assert.deepEqual(await person(guest.id),{phone:guest.phone,name:'Лапина Ольга'});
+      assert.deepEqual(await person(profile.id),{phone:profile.phone,name:'Другой профиль'});
+      assert.deepEqual(await assignment(subject),{manager:other.id,result:'stop'});
+      assert.deepEqual(await assignment('u'+profile.id),{manager:manager.id,result:'assigned'});
+      const card=await page(path);
+      assert.match(card,/<h1>Лапина Ольга<\/h1>/);
+      assert.doesNotMatch(card,/href="tel:/);
+      const found=await require('../src/deskData').clients(db,{...lead,role:'lead_manager'},'Лапина');
+      assert.deepEqual(found.map(r=>[r.subject,r.name,r.stopped]),[[subject,'Лапина Ольга',true]]);
+    } finally {cookie=before}
+  });
+
+  const {fillOnce}=require('../src/services/clientLabels');
+  const desk=require('../src/deskData');
+  const employee={...manager,role:'manager'};
+  const list=q=>page('/manager?q='+encodeURIComponent(q));
+  const resetFill=()=>db.query("DELETE FROM settings WHERE key='archive_client_labels_v1'");
+  const saved=c=>one('SELECT display_name,kennel FROM archive_contacts WHERE id=$1',[c.id]);
+  const old=(c,name,kennel='',note='',extra={},status='Закрыт')=>db.query(
+    `INSERT INTO archive_orders(ref,num,ordered,posted,status,total,currency,phones,data)
+      VALUES ($1,'УТ-55',now(),true,$2,200,'руб',$3,$4)`,
+    [randomUUID(),status,[c.phone],{name,kennel,note,lines:[{qty:1,name:'Корм'}],...extra}]);
+
+  await t.test('Имя и несколько питомников берутся из архива один раз. Новые заказы и повторный запуск их не меняют',async()=>{
+    await resetFill();
+    const c=await archived('+79000000042','');
+    const subject='c'+c.id;
     await assign(subject,manager);
-    const old=(name,kennel,note,extra={},status='Закрыт')=>db.query(
-      `INSERT INTO archive_orders(ref,num,ordered,posted,status,total,currency,phones,data)
-        VALUES ($1,'УТ-55',now(),true,$2,200,'руб',$3,$4)`,
-      [randomUUID(),status,[contact.phone],{name,kennel,note,lines:[{qty:1,name:'Корм'}],...extra}]);
-    const list=q=>page('/manager?q='+encodeURIComponent(q));
-    const card=()=>page('/manager/'+subject);
-    const desk=require('../src/deskData');
-    const employee={...manager,role:'manager'};
-    await old('Иванова Анна','Чужие','Получатель: Иванова Анна');
-    await old('Тестова Вера','Другие','Менеджер Тестова Вера');
-    await old('Смирнова Катя','Закрытые','',{redacted:true});
-    await old('Волкова Ева','Служебные','',{service:[contact.phone]});
-    await old('Сидорова Инна','Отменённые','',{},'Отменён');
-    await old('Московская Область','','Московская Область');
-    assert.ok((await list(contact.phone)).includes('Контакт № '+contact.id));
-    await old('Семёнова Алёна','Белый Лотос','Заводчик Семёнова Алёна\nПитомник «Белый Лотос»');
-    await old('Семенова Алена Юрьевна','','Питомник Горная Заря\nСеменова Алена Юрьевна');
-    for(const q of ['семёнова','ГОРНАЯ ЗАРЯ','лотос',contact.phone]){
+    await old(c,'Иванова Анна','Чужие','Получатель: Иванова Анна');
+    await old(c,'Тестова Вера','Другие','Менеджер Тестова Вера');
+    await old(c,'Смирнова Катя','Закрытые','',{redacted:true});
+    await old(c,'Волкова Ева','Служебные','',{service:[c.phone]});
+    await old(c,'Сидорова Инна','Отменённые','',{},'Отменён');
+    await old(c,'Московская Область','','Московская Область');
+    await old(c,'Семёнова Алёна','Белый Лотос','Заводчик Семёнова Алёна\nПитомник «Белый Лотос»');
+    await old(c,'Семенова Алена Юрьевна','','Питомник Горная Заря\nСеменова Алена Юрьевна');
+    assert.ok((await list(c.phone)).includes('Контакт № '+c.id));
+    assert.deepEqual(await desk.clients(db,employee,'горная заря'),[]);
+    await fillOnce(db);
+    const initial=await saved(c);
+    assert.equal(initial.display_name,'Семенова Алена Юрьевна');
+    assert.deepEqual(initial.kennel.split(';').map(s=>s.trim()).sort(),['Белый Лотос','Горная Заря']);
+    for(const q of ['семёнова','ГОРНАЯ ЗАРЯ','лотос',c.phone]){
       const result=await list(q);
       assert.match(result,/Семенова Алена Юрьевна →/);
       assert.match(result,/Белый Лотос/);
       assert.match(result,/Горная Заря/);
       assert.doesNotMatch(result,/Чужие|Другие|Закрытые|Служебные|Отменённые/);
     }
-    assert.match(await card(),/<h1>Семенова Алена Юрьевна<\/h1>/);
-    assert.match(await card(),/Имя из архива 1С/);
+    const card=await page('/manager/'+subject);
+    assert.match(card,/<h1>Семенова Алена Юрьевна<\/h1>/);
+    assert.doesNotMatch(card,/Имя из архива 1С/);
     const found=await desk.clients(db,employee,'горная заря');
     assert.equal(found.length,1);
-    assert.equal(found[0].name,'');
-    assert.equal(found[0].hint,'Семенова Алена Юрьевна');
+    assert.equal(found[0].name,initial.display_name);
+    assert.ok(!Object.hasOwn(found[0],'hint'));
     assert.deepEqual(found[0].kennelNames.sort(),['Белый Лотос','Горная Заря']);
-    assert.deepEqual(await one('SELECT display_name,kennel FROM archive_contacts WHERE id=$1',[contact.id]),{display_name:'',kennel:''});
-    await old('Семенова Инна','Другая семья','');
-    assert.ok((await list(contact.phone)).includes('Контакт № '+contact.id));
-    assert.ok(!(await list('горная заря')).includes('mc-'+subject+'"'));
-    await db.query("UPDATE archive_contacts SET display_name='Проверенное имя',kennel='Своя запись' WHERE id=$1",[contact.id]);
+    await old(c,'Семенова Инна','Другая семья');
+    await fillOnce(db);
+    assert.deepEqual(await saved(c),initial);
+    assert.equal((await desk.client(db,employee,subject)).name,initial.display_name);
+    assert.deepEqual(await desk.clients(db,employee,'Другая семья'),[]);
+    await db.query("UPDATE archive_contacts SET display_name='Проверенное имя',kennel='Своя запись' WHERE id=$1",[c.id]);
     const result=await list('своя запись');
     assert.match(result,/Проверенное имя →/);
     assert.doesNotMatch(result,/Чужие|Горная Заря|Другая семья/);
+  });
+
+  await t.test('Город, питомник и чужой телефон не становятся именем. Пустое после ручной очистки поле остаётся пустым',async()=>{
+    await resetFill();
+    const c=await archived('+79000000043','');
+    const subject='c'+c.id;
+    await assign(subject,manager);
+    await old(c,'Павловский Посад','','Питомник Вива Стич\r\nОльга\r\n8 (900) 000-00-43\r\nПавловский Посад',{address:'г Павловский Посад'});
+    const city=await archived('+79000000044','');
+    await old(city,'Нижний Новгород','','Курьер:\nОльга\n'+city.phone,{address:'Нижний Новгород, Лесная улица, 5'});
+    await old(city,'Старый Оскол','','г. Старый Оскол\nИрина\n+7 900 000-00-42');
+    await old(city,'Вива Стич','Вива Стич','Наличные\n'+city.phone);
+    const full=await archived('+79000000045','');
+    await old(full,'Петрова Ольга');
+    await old(full,'','','Ольга\n'+full.phone);
+    const ambiguous=await archived('+79000000046','');
+    await old(ambiguous,'Петрова Ольга','Белый луг');
+    await old(ambiguous,'','Другая семья','Ирина\n'+ambiguous.phone);
+    await fillOnce(db);
+    assert.equal((await saved(city)).display_name,'');
+    assert.equal((await saved(full)).display_name,'Петрова Ольга');
+    assert.deepEqual(await saved(ambiguous),{display_name:'',kennel:''});
+    const buyer=await desk.client(db,employee,subject);
+    assert.equal(buyer.name,'Ольга');
+    assert.deepEqual(buyer.kennelNames,['Вива Стич']);
+    assert.match(await page('/manager/'+subject),/<h1>Ольга<\/h1>/);
+    assert.match(await list('ольга'),/Ольга →/);
+    assert.match(await list('Вива Стич'),/Ольга →/);
+    assert.doesNotMatch(await list('Посад'),/Павловский Посад →/);
+    await db.query("UPDATE archive_contacts SET display_name='',kennel='' WHERE id=$1",[c.id]);
+    const later=await archived('+79000000047','');
+    await old(later,'Петрова Нина','Новый питомник');
+    await fillOnce(db);
+    assert.deepEqual(await saved(c),{display_name:'',kennel:''});
+    assert.deepEqual(await saved(later),{display_name:'',kennel:''});
+    assert.ok((await list(c.phone)).includes('Контакт № '+c.id));
+    assert.ok(!(await desk.clients(db,employee,'Вива Стич')).some(r=>r.subject===subject));
+  });
+
+  await t.test('Заполняются только пустые поля контакта, включая проверку связанного профиля',async()=>{
+    await resetFill();
+    const manual=await archived('+79000000048','Своё имя');
+    await db.query("UPDATE archive_contacts SET kennel='Свой питомник' WHERE id=$1",[manual.id]);
+    await old(manual,'Петрова Ольга','Название из архива');
+    const partial=await archived('+79000000049','');
+    await db.query("UPDATE archive_contacts SET kennel='Уже заполнено' WHERE id=$1",[partial.id]);
+    await old(partial,'Смирнова Светлана','Другой питомник');
+    const linked=await archived('+79000000050','');
+    const guest=await one(`INSERT INTO users(phone,name,kennel,password_hash,referral_code,desk_guest,desk_contact_id)
+      SELECT $1,'Имя гостя','Питомник гостя',password_hash,$2,true,$3 FROM users WHERE is_admin LIMIT 1 RETURNING id`,
+      [linked.phone.slice(1),randomUUID(),linked.id]);
+    await old(linked,'Лапина Ольга','Архивный питомник');
+    await fillOnce(db);
+    assert.deepEqual(await saved(manual),{display_name:'Своё имя',kennel:'Свой питомник'});
+    assert.deepEqual(await saved(partial),{display_name:'Смирнова Светлана',kennel:'Уже заполнено'});
+    assert.deepEqual(await saved(linked),{display_name:'',kennel:''});
+    assert.deepEqual(await one('SELECT name,kennel FROM users WHERE id=$1',[guest.id]),{name:'Имя гостя',kennel:'Питомник гостя'});
   });
 });

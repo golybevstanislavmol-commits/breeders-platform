@@ -245,8 +245,8 @@ html:has(#df-picker[open],#df-filters[open],#df-lots[open]) { overflow:hidden }
 .df-total .df-row b,.df-total strong { text-align:right }
 .df-total .df-sum { border-top:1px solid var(--line); padding-top:16px; margin-top:16px; font-weight:700; font-size:16px }
 .df-total strong { font-size:21px }
-.df .df-submit { padding:14px; border-radius:24px; color:white; background:var(--ink); font-size:15px }
-.df .df-submit:hover:enabled { background:#262526 }
+.df .df-submit,.df #df-add-products { padding:14px; border-radius:24px; color:white; background:var(--ink); font-size:15px }
+.df .df-submit:hover:enabled,.df #df-add-products:hover { background:#262526 }
 #df-error { color:#96343f; padding:12px; border-radius:12px; background:#fff0f2 }
 @media(max-width:900px) {
   .df { grid-template-columns:minmax(0,1fr); gap:16px }

@@ -10,7 +10,7 @@ const { isLead, currentStaff, eligible, teamView, ownerFilter } = require('./dep
 
 const date = d => d.split('-').reverse().join('.');
 const pageSize = 25;
-const {fold,display,withLabels} = require('./services/clientLabels');
+const {fold,display} = require('./services/clientLabels');
 
 // An archive contact and the guest attached to it have a single owner, by c<id>.
 function contacts() {
@@ -35,7 +35,10 @@ function contacts() {
 
 function params(query,user) {
   const page = Math.max(1,Math.min(100000,parseInt(query.page,10)||1));
-  return { page, q:text(query.q), lead:isLead(user), team:teamView(user,query), owner:ownerFilter(user,query) };
+  const q = text(query.q), lead = isLead(user), team = teamView(user,query);
+  // Одного фильтра по сотруднику или префикса +79 для поиска по отделу недостаточно.
+  const needsSearch = team && !lead && (q.match(/\p{L}/gu)||[]).length<2 && q.replace(/\D/g,'').length<4;
+  return { page:needsSearch?1:page, q, lead, team, needsSearch, owner:ownerFilter(user,query) };
 }
 
 function href({page,q,team,owner}, subject, history=1) {
@@ -52,12 +55,10 @@ async function list(db,user,query,key=null) {
   const state = params(query,user);
   const digits = require('./input').phoneSearch(state.q) || '';
   // Область доступа к карточке не зависит от фильтров списка.
-  const byPhone=digits.length>=7;
-  const labels=withLabels('assigned',byPhone?"a.subject=$4 OR strpos(a.phone,$3)>0":"a.subject=$4 OR $6='' OR a.manager::text=$6",byPhone);
-  const {rows:[data]} = await db.query(`${contacts()}, ${labels}, matching AS (
-    SELECT * FROM named
-    WHERE ($6='' OR coalesce(manager::text,'free')=$6)
-      AND ($2='' OR strpos(${fold("concat_ws(' ',name,hint,kennel,array_to_string(archive_kennels,' '),city)")},$2)>0
+  const {rows:[data]} = await db.query(`${contacts()}, matching AS (
+    SELECT * FROM assigned
+    WHERE NOT $7::boolean AND ($6='' OR coalesce(manager::text,'free')=$6)
+      AND ($2='' OR strpos(${fold("concat_ws(' ',name,kennel,city)")},$2)>0
       OR ($3<>'' AND strpos(phone,$3)>0))
   )
   SELECT count(*)::int AS all,
@@ -68,11 +69,11 @@ async function list(db,user,query,key=null) {
       WHERE u.role IN ('manager','lead_manager') AND NOT u.is_admin AND NOT u.desk_guest
       GROUP BY u.id ORDER BY u.name,u.id
     ) s) AS staff,
-    (SELECT row_to_json(a) FROM named a WHERE subject=$4) AS selected,
+    (SELECT row_to_json(a) FROM assigned a WHERE subject=$4) AS selected,
     ARRAY(SELECT row_to_json(s) FROM matching s
-      ORDER BY nullif(coalesce(hint,name),'') NULLS LAST, subject LIMIT ${pageSize} OFFSET $5) AS rows
+      ORDER BY nullif(name,'') NULLS LAST, subject LIMIT ${pageSize} OFFSET $5) AS rows
   FROM matching`,[user.id??user,state.q.toLowerCase().replaceAll('ё','е'),digits,key,
-    (state.page-1)*pageSize,state.team?state.owner:String(user.id??user)]);
+    (state.page-1)*pageSize,state.team?state.owner:String(user.id??user),state.needsSearch]);
   return { ...state,...data,rows:data.rows.map(display),selected:data.selected&&display(data.selected),pages:Math.ceil(data.all/pageSize),
     teamOrder:state.team || data.selected?.manager!==user.id, viewerId:user.id };
 }
@@ -105,7 +106,7 @@ async function profile(db,user,contact,query) {
 
 const clientStyles = html`<link rel="stylesheet" href="/managerClients.css?v=4">`;
 const styles = html`<link rel="stylesheet" href="/desk.css?v=14">${clientStyles}`;
-const name = a => a.name||a.hint||'Контакт № '+a.subject.slice(1);
+const name = a => a.name||'Контакт № '+a.subject.slice(1);
 
 function rows(data) {
   return html`<section class="ds-orders mc-rows" aria-label="Клиенты">
@@ -148,7 +149,7 @@ function directory(data) {
     <div class="ds-head"><h1>${title}</h1>
       <a class="ds-btn" href="/manager/orders/new${data.team?'?team=1':''}">＋ Создать заказ</a></div>
     ${scope(data)}
-    ${data.team&&summary(data)}
+    ${data.team&&data.lead&&summary(data)}
     <form class="ds-search mc-search" method="get" action="/manager" autocomplete="off">
       ${data.team&&html`<input type="hidden" name="team" value="1">
         <select name="owner" aria-label="Ответственный менеджер">
@@ -156,13 +157,16 @@ function directory(data) {
           <option value="free" ${data.owner==='free'&&'selected'}>Без ответственного</option>
           ${data.staff.map(m=>html`<option value="${m.id}" ${data.owner===String(m.id)&&'selected'}>${m.name}</option>`)}
         </select>`}
-      <input type="search" aria-label="Поиск клиента" name="q" value="${data.q}" maxlength="100" placeholder="Имя, телефон или питомник">
+      <input type="search" aria-label="Поиск клиента" name="q" value="${data.q}" maxlength="100" placeholder="Имя, телефон или питомник"
+        ${data.team&&!data.lead&&html`required minlength="2"`} ${data.needsSearch&&html`aria-describedby="mc-search-help"`}>
       <button class="ds-btn">Найти</button>
       ${(data.q||data.owner)&&html`<a href="${href({...data,page:1,q:'',owner:''})}">Сбросить</a>`}
     </form>
-    ${data.rows.length?rows(data):html`<section class="ds-box ds-empty">
+    ${data.needsSearch?html`<p class="ds-tip" id="mc-search-help">Введите минимум 2 буквы или 4 цифры для поиска по отделу.</p>`
+      :data.rows.length?rows(data):html`<section class="ds-box ds-empty">
       <h2>${data.q?'Совпадений нет':data.owner==='free'?'Все клиенты распределены':'Закреплённых клиентов пока нет'}</h2>
-      <a href="${href({team:true})}">Показать всех клиентов</a>
+      ${data.lead?html`<a href="${href({team:true})}">Показать всех клиентов</a>`
+        :!data.team&&html`<a href="${href({team:true,q:data.q})}">Искать по отделу</a>`}
     </section>`}
     ${(data.page>1||data.pages>1)&&html`<nav class="ds-pages" aria-label="Страницы">
       ${data.page>1&&html`<a href="${href({...data,page:data.page-1})}">← Назад</a>`}
@@ -254,14 +258,21 @@ function card(data,{orders,links,history,actions,stats,addresses},csrf) {
       <a href="${href(data)}${back?'#mc-'+back.subject:''}">← Клиенты</a>
     </nav>
     <div class="mc-layout">
-      <aside>${data.rows.length?rows(data):html`<a href="${href({team:data.team})}">Все клиенты →</a>`}</aside>
+      <aside>${data.rows.length?rows(data):html`<a href="${href({team:data.team})}">${data.team&&!data.lead?'Поиск по отделу':'Все клиенты'} →</a>`}</aside>
       <section class="ds-box">
         <div class="ds-pair mc-top">
           <div><h1>${name(a)}</h1><small>${[a.kennelNames?.join(' · ')||a.kennel,a.city].filter(Boolean).join(' · ')}</small>
-            ${a.hint&&html`<small>Имя из архива 1С</small>`}
             ${a.result==='stop'?html`<span>${a.phone}</span>`:html`<a href="tel:${a.phone}">${a.phone}</a>`}</div>
           <a class="ds-btn ds-soft" href="/manager/orders/new?subject=${a.subject}${data.teamOrder?'&team=1':''}">Оформить заказ</a>
         </div>
+        <details class="mc-action"><summary>Изменить имя</summary>
+          <form method="post" class="mc-rename" action="${href(data,a.subject+'/name',history)}">
+            <input type="hidden" name="token" value="${csrf}">
+            <input type="hidden" name="version" value="${data.nameVersion}">
+            <label>Имя клиента<input type="text" name="name" value="${a.name||''}" maxlength="100" required autocomplete="off"></label>
+            <button type="submit" class="ds-btn">Сохранить имя</button>
+          </form>
+        </details>
         ${a.result!=='stop'&&addressBook(addresses)}
         <h2>${a.manager?'Ответственный · '+a.owner:'Без ответственного'}</h2>
         ${(data.lead || data.viewerId===a.manager) && contactControls(a,data,csrf)}

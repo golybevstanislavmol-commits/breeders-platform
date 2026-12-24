@@ -142,8 +142,12 @@
   const issue = document.getElementById('ds-series-note');
   if (labels.length || inbox) {
     const ids = [...new Set(labels.map(el => el.dataset.editor))];
-    const url = document.querySelector('.desk[data-locks]').dataset.locks + '?alerts=1&ids=' + ids.join(',');
+    const url = document.querySelector('.desk[data-locks]').dataset.locks + '?alerts=1&stages=1&ids=' + ids.join(',');
     const panel = document.querySelector('.ds-lock-panel');
+    let editing=false;
+    document.addEventListener('input', event=>{
+      if (event.target.closest('.desk form')) editing=true;
+    });
     let request, timer;
     function notices(items, alerts) {
       if (inbox && Array.isArray(alerts)) {
@@ -224,6 +228,21 @@
     }
     function update(items) {
       const byId = new Map(items.map(item => [String(item.id), item]));
+      // Перечитываем также фильтры, состав, историю и доступные действия.
+      // При вводе заметки или поискового запроса оставляем текст на экране.
+      const changed = label => {
+        const order=byId.get(label.dataset.editor);
+        return order?.order_status && (order.order_status!==label.dataset.orderStatus ||
+          !!order.stage_uncertain!==label.hasAttribute('data-stage-uncertain') ||
+          (order.delivery_status||'')!==label.dataset.deliveryStatus);
+      };
+      const currentLabel=panel?.querySelector('.ds-lock');
+      const stale=currentLabel && changed(currentLabel);
+      if (!busy && !editing && !document.hidden && !document.querySelector('.desk form :focus') &&
+          (stale || labels.some(changed))) {
+        location.reload();
+        return;
+      }
       for (const label of labels) {
         const order = byId.get(label.dataset.editor);
         updateAmounts(label, order);
@@ -232,9 +251,9 @@
         if (label.textContent !== text) label.textContent = text;
       }
       if (!panel) return;
-      const current = byId.get(panel.querySelector('.ds-lock').dataset.editor);
+      const current = byId.get(currentLabel.dataset.editor);
       const refresh = panel.querySelector('a');
-      if (current && refresh.hidden && (current.lock_id || '') === panel.dataset.lockId) return;
+      if (!stale && current && refresh.hidden && (current.lock_id || '') === panel.dataset.lockId) return;
       // После смены редактора карточка может устареть. Оставляем введённый текст на экране.
       if (refresh.hidden) {
         invalidateWarehouse?.();
@@ -245,7 +264,8 @@
           for (const field of form.elements) field.disabled = true;
         });
       }
-      const message = !current ? 'Проверьте доступ к заказу.' : current.lock_id
+      const message = !current ? 'Проверьте доступ к заказу.' : stale
+        ? 'Статус изменился. Скопируйте несохранённый текст и обновите заказ.' : current.lock_id
         ? 'Заказ доступен только для просмотра.' : 'Блокировка снята. Обновите заказ перед правкой.';
       const note = panel.querySelector('span');
       if (note.textContent !== message) note.textContent = message;

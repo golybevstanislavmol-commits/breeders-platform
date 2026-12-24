@@ -2,10 +2,11 @@ const V = require('../views');
 const { pool } = require('../db');
 const { page } = require('./pages');
 const { raw } = require('../html');
+const { orderStatusSql } = require('../orderStatus');
 
 async function counts() {
   const { rows } = await pool.query(`SELECT
-    (SELECT count(*) FROM orders WHERE status='new')::int AS orders,
+    (SELECT count(*) FROM orders o WHERE ${orderStatusSql('o')}='new')::int AS orders,
     (SELECT count(*) FROM reviews WHERE status='pending')::int AS reviews,
     (SELECT count(*) FROM litters WHERE status='pending')::int AS litters`);
   return rows[0];

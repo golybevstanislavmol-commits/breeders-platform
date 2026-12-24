@@ -5,6 +5,7 @@ const pickupView = require('./pickupView');
 const { html, raw, rub, pts, date } = require('./html');
 const { maxRedeem, fmtPct, orderPoints } = require('./points');
 const { badge, ORDER_STATUS, plural } = require('./views');
+const { orderStatus, deliveryLabel } = require('./orderStatus');
 const { pic, title, productUrl, buy } = require('./shopViews');
 
 const { PAYMENTS, onReceipt } = require('./paymentMethods');
@@ -398,12 +399,13 @@ function checkoutPage({ checkoutKey, items, balance, tier, earn, cfg, saved, use
 
 // ---------- Заказ: «Заказ оформлен» и подробности ----------
 const STEPS = [
-  ['Подтверждение', 'Менеджер проверит наличие и свяжется с вами'],
+  ['Заказ принят', 'Следите за сборкой и отгрузкой в разделе «Мои заказы»'],
   ['Доставка', 'Привезём заказ в согласованное время'],
   ['Баллы', 'После получения рассчитаем баллы за товары с учётом списания'],
 ];
 function orderPage({ o, products, isNew }) {
   const d = o.details || {};
+  const delivery = d.method === 'courier' && deliveryLabel(o);
   const steps = d.method==='pickup' ? [STEPS[0],['Самовывоз','Дождитесь сообщения о готовности заказа на складе'],STEPS[2]] : STEPS;
   const goods = require('./money').totalFor(o.items);
   const byId = new Map(products.map(p => [p.id, p]));
@@ -413,12 +415,13 @@ function orderPage({ o, products, isNew }) {
   return html`${isNew ? html`<div class="panel co-done">
       <div class="co-done-ic" aria-hidden="true"><svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></div>
       <h1 class="h1">Заказ №${o.id} оформлен</h1>
-      <p>Спасибо! Менеджер ${contact}${(d.buyer || d).phone ? html` по номеру <b>${(d.buyer || d).phone}</b>` : ''}, чтобы подтвердить заказ.</p>
+      ${badge(orderStatus(o), ORDER_STATUS)}
+      <p>Спасибо! Если нужно будет уточнить детали, менеджер ${contact}${(d.buyer || d).phone ? html` по номеру <b>${(d.buyer || d).phone}</b>` : ''}.</p>
       <ol class="co-steps">${steps.map(([h, t], i) => html`<li class="${i === 0 ? 'on' : ''}"><b>${h}</b><span class="muted">${t}</span></li>`)}</ol>
       <div class="co-done-act"><a href="/app/shop" class="btn-cta">Продолжить покупки</a><a href="/app/orders" class="btn-ghost-s bordered">Мои заказы</a></div>
     </div>`
     : html`<a href="/app/orders" class="back-link">← Мои заказы</a>
-    <div class="page-head"><h1 class="h1">Заказ №${o.id}</h1>${badge(o.status, ORDER_STATUS)}</div>`}
+    <div class="page-head"><h1 class="h1">Заказ №${o.id}</h1>${badge(orderStatus(o), ORDER_STATUS)}</div>`}
   <div class="cart order-view">
     <div class="cart-list panel">
       ${o.items.map(i => { const p = byId.get(i.product_id); return html`<div class="cart-row o-row">
@@ -431,6 +434,7 @@ function orderPage({ o, products, isNew }) {
       ${d.method ? html`<dl class="o-dl">
         <dt>${METHODS[d.method]}</dt><dd>${d.method === 'pickup' ? pickupView.summary(d) : d.address}${d.addr_note ? html`<span class="muted o-note">${d.addr_note}</span>` : ''}</dd>
         ${d.method === 'courier' ? html`<dt>Когда</dt><dd>${deliveryDay(d)}${d.slot ? `, ${d.slot}` : ''}</dd>` : ''}
+        ${delivery && html`<dt>Доставка</dt><dd>${delivery}</dd>`}
         <dt>Получатель</dt><dd>${d.name}, ${d.phone}</dd>
         ${d.for_other && d.buyer ? html`<dt>Заказчик</dt><dd>${d.buyer.name}, ${d.buyer.phone}</dd>` : ''}
         <dt>Оплата</dt><dd>${(PAYMENTS[d.payment] || [d.payment])[0]}</dd>
@@ -450,7 +454,7 @@ function orderPage({ o, products, isNew }) {
 function ordersPage({ orders }) {
   return html`<div class="page-head"><h1 class="h1">Мои заказы</h1><a href="/app/shop" class="btn-cta">В магазин <span aria-hidden="true">→</span></a></div>
   ${orders.length ? html`<div class="o-list">${orders.map(o => html`<a href="/app/orders/${o.id}" class="panel o-card">
-      <div class="o-top"><b>Заказ №${o.id}</b>${badge(o.status, ORDER_STATUS)}</div>
+      <div class="o-top"><b>Заказ №${o.id}</b>${badge(orderStatus(o), ORDER_STATUS)}</div>
       <span class="muted">${date(o.created_at)} · ${o.items.reduce((s, i) => s + i.qty, 0)} ${plural(o.items.reduce((s, i) => s + i.qty, 0), 'товар', 'товара', 'товаров')} · ${rub(o.total)}${o.points_used ? ` · баллами ${pts(o.points_used)}` : ''}</span>
       <span class="o-names">${o.items.slice(0, 3).map(i => i.name).join(', ')}${o.items.length > 3 ? ` и ещё ${o.items.length - 3}` : ''}</span>
       ${o.details?.method==='pickup' && html`<span class="muted">Самовывоз · ${pickup.describe(o.details)}</span>`}

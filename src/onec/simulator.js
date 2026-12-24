@@ -3,7 +3,7 @@ const {describe} = require("../pickup");
 const {orderFields}=require('./orderFields');
 const redemption=require('../../public/deskRedemption');
 const {html,rub}=require('../html');
-const {ORDER_STATUS}=require('../views');
+const {ORDER_STATUS,orderStatus}=require('../orderStatus');
 const {PAYMENTS,METHODS}=require('../checkout');
 const {onReceipt}=require('../paymentMethods');
 const {read,condition}=require('./audit');
@@ -51,7 +51,7 @@ async function lookup(products,external,query,retail){
  return out;
 }
 async function load(db,id,query=process.env.ONEC_ODATA_URL?read:null,revision=null){
- const {rows:[o]}=await db.query(`SELECT o.id,o.user_id,o.onec_auto,o.created_by,o.onec_manager_id,o.onec_manager_ref,o.created_at,o.status,o.total,o.points_used,o.items,o.details,o.address,o.comment,
+ const {rows:[o]}=await db.query(`SELECT o.id,o.user_id,o.onec_auto,o.created_by,o.onec_manager_id,o.onec_manager_ref,o.created_at,o.status,o.warehouse_status,o.total,o.points_used,o.items,o.details,o.address,o.comment,
    u.name,u.phone,u.email,u.kennel,u.is_admin,
    ARRAY(SELECT phone FROM verified_phones WHERE uid=u.id) verified,
    (SELECT a.manager FROM analytics_actions a WHERE a.subject='u'||u.id ORDER BY a.id DESC LIMIT 1) manager
@@ -135,7 +135,7 @@ function view(s,recent){
  const terms=stages.map(x=>x.ВариантОплаты).filter(Boolean).join(', ');
  const payer=invoice?'Уточнить физлицо, ИП или организацию':'Физическое лицо · предположение';
  return html`<div class="sim">${selector}
- <section class="panel"><h2>Заказ № ${o.id} · ${ORDER_STATUS[o.status]||o.status}</h2>
+ <section class="panel"><h2>Заказ № ${o.id} · ${ORDER_STATUS[orderStatus(o)]||o.status}</h2>
  <p>${date(o.created_at)} МСК · <a href="/admin/users/${o.user_id}">Кабинет № ${o.user_id}</a></p>
  <div class="an-cards"><div><small>${priceKnown?'К оплате по заказу':'Без доставки'}</small><strong>${rub(payable)}</strong></div>
  <div><small>Сверены по GUID</small><strong>${matched} из ${lines.length}</strong></div></div>

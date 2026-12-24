@@ -1,4 +1,5 @@
 const A = require('../../adminViews');
+const { orderStatusSql } = require('../../orderStatus');
 const { admin, wrap } = require('../../http/access');
 const { adminPage, counts } = require('../../http/admin');
 const { pool } = require('../../db');
@@ -24,7 +25,7 @@ module.exports = function register(app) {
      u.source, u.referred_by, u.created_at, (SELECT COALESCE(sum(amount),0) FROM points p WHERE p.user_id=u.id)::int AS balance
    FROM users u ORDER BY u.id`)).rows)));
   app.get('/admin/export/orders.csv', admin, wrap(async (req, res) => csv(res, 'orders.csv', (await pool.query(
-    `SELECT o.id, o.created_at, u.name, u.phone, o.items, o.address, o.total, o.points_used, o.status, o.comment, o.manager_note
+    `SELECT o.id, o.created_at, u.name, u.phone, o.items, o.address, o.total, o.points_used, ${orderStatusSql('o')} AS status, o.comment, o.manager_note
    FROM orders o JOIN users u ON u.id=o.user_id ORDER BY o.id`)).rows)));
   app.get('/admin/export/points.csv', admin, wrap(async (req, res) => csv(res, 'points.csv', (await pool.query(
     `SELECT p.id, p.created_at, u.name, u.phone, p.amount, p.reason, p.ref_type, p.ref_id, p.comment

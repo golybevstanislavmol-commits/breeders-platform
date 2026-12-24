@@ -3,6 +3,7 @@ const { ORDER_STATUS, tgCard } = require('./views');
 const intake = require('./onec/intake');
 const CO = require('./checkout');
 const flow = require('./orderFlow');
+const { orderStatus, deliveryLabel } = require('./orderStatus');
 const warehouse = require('./warehouseLabel');
 const { describe } = require('./pickup');
 const pickupView = require('./pickupView');
@@ -39,8 +40,11 @@ function paymentStatus(o) {
 }
 const missingDay = o => o.details?.method==='courier' && !o.details.date && !!o.details.delivery;
 const editable = o => !o.cancel_request_id && !o.exchange && ['new','confirmed'].includes(o.status);
-const state = o => html`<span class="ds-state ds-${o.status}">${ORDER_STATUS[o.status]}</span>
-  ${o.my_draft && !flow.editBlock(o) && html`<small class="ds-my-draft">Мой черновик</small>`}`;
+function state(o) {
+  const status=orderStatus(o);
+  return html`<span class="ds-state ds-${status}">${ORDER_STATUS[status]}</span>
+    ${o.my_draft && !flow.editBlock(o) && html`<small class="ds-my-draft">Мой черновик</small>`}`;
+}
 const channel = o => o.created_by?'Менеджер':'Сайт';
 const owner = o => o.assignable ? o.owner||'Без ответственного' : 'Только администратор';
 const masked = phone => '+7 ··· ··· ' + phone.slice(-4,-2) + ' ' + phone.slice(-2);
@@ -51,7 +55,9 @@ const special = ['amounts','series','delivery','error','manual','review','free']
 const seriesIssue=o=>o.series_alert && ['new','confirmed'].includes(o.status) &&
   (!o.exchange||o.exchange==='synced') ? o.series_alert : null;
 const repeatLink=(base,id,subject)=>html`<a class="ds-repeat" href="${base}/new?repeat=${id}&subject=${subject}">Повторить и изменить</a>`;
-const lockLabel=o=>html`<small class="ds-lock" data-editor="${o.id}" data-series-at="${seriesIssue(o)?.at||''}">${o.lock_id && 'Редактирует '+o.lock_name}</small>`;
+const lockLabel=o=>html`<small class="ds-lock" data-editor="${o.id}" data-series-at="${seriesIssue(o)?.at||''}"
+  data-order-status="${orderStatus(o)}" data-delivery-status="${o.delivery_status||''}"
+  ${o.remote_shipment?.uncertain && 'data-stage-uncertain'}>${o.lock_id && 'Редактирует '+o.lock_name}</small>`;
 
 const shipmentStatuses = {
   КОтгрузке:'К отгрузке', КОтбору:'К отбору', ВОтборе:'В отборе', КСборке:'К сборке',
@@ -64,11 +70,20 @@ function shipmentStatus(r) {
 }
 function shipment(o,detail=false) {
   const s=o.remote_shipment;
-  if (!s?.orders?.length) return '';
-  if (!detail) return html`<small class="ds-shipment">${s.orders.length===1?'Ордер':'Ордера'} · ${[...new Set(s.orders.map(shipmentStatus))].join(', ')}</small>`;
+  const warning=s?.uncertain && html`<small class="ds-warn">Этап склада требует сверки</small>`;
+  if (!s?.orders?.length) return warning;
+  if (!detail) {
+    if (warning) return warning;
+    if (orderStatus(o)==='partial') return '';
+    const labels=[...new Set(s.orders.map(shipmentStatus))];
+    if (labels.length===1 && labels[0]===ORDER_STATUS[orderStatus(o)]) return '';
+    return html`<small class="ds-shipment">${s.orders.length===1?'Ордер':'Ордера'} · ${labels.join(', ')}</small>`;
+  }
   const time=new Date(s.checkedAt);
   return html`<div class="ds-tip">
+    ${warning}
     ${s.orders.map(r=>html`<p>Расходный ордер${r.number && ' № '+r.number} · <b>${shipmentStatus(r)}</b></p>`)}
+    ${!warning && orderStatus(o)==='partial' && html`<small>По проведённым ордерам отгружена только часть товаров.</small>`}
     ${s.checkedAt && Number.isFinite(+time) && html`<small>По данным 1С на ${stamp(time)} МСК</small>`}
   </div>`;
 }
@@ -112,17 +127,22 @@ function nextStep(o, admin, team) {
   if (['delivered','cancelled'].includes(o.status)) return '';
   if (seriesIssue(o)) return html`<small class="ds-warn">Заменить серию${o.series_alert.sku?' · '+o.series_alert.sku:''}</small>`;
   if (!o.exchange && o.onec_review) return html`<small class="ds-warn">Проверить в 1С</small>`;
-  if (o.exchange && !flow.nextStatuses(o).length) return html`<small class="ds-warn">Сверить с 1С</small>`;
-  if (o.remote_shipment?.warning) return '';
+  if (o.remote_shipment?.warning || o.remote_shipment?.uncertain) return '';
   if ((admin||team) && o.assignable && !o.owner_id) return html`<small>Назначить ответственного</small>`;
+  if (o.warehouse_status || o.warehouse_state==='locked') {
+    if (orderStatus(o)==='shipped') return html`<small>${o.delivery_status?deliveryLabel(o):'Проверить получение'}</small>`;
+    return '';
+  }
+  if (o.exchange && !flow.nextStatuses(o).length) return html`<small class="ds-warn">Сверить с 1С</small>`;
   if (editable(o) && (unknownFee(o)||missingDay(o))) return html`<small class="ds-attention">${unknownFee(o)?'Согласовать доставку':'Назначить дату доставки'}</small>`;
+  if (o.dispatch && o.status==='confirmed') return html`<small>Ожидает ордера</small>`;
   return html`<small>${({new:'Проверить состав',confirmed:'Отметить отгрузку',shipped:'Проверить получение'})[o.status]}</small>`;
 }
 
 function frame(base,title,content,{newOrder=false,data,back,backLabel,team,editing=false}={}) {
   const admin = base==='/admin/desk';
-  return html`<link rel="stylesheet" href="/desk.css?v=13">
-  <script defer src="/desk.js?v=6"></script>
+  return html`<link rel="stylesheet" href="/desk.css?v=14">
+  <script defer src="/desk.js?v=7"></script>
   <div class="desk" data-locks="${base}/locks">
     <nav class="ds-nav ds-toolbar" aria-label="Рабочее место">
       ${data ? html`<a href="${admin?'/admin/orders':'/manager'+search({team,owner:data.owner})}">← ${admin?'Админка':team?'Клиенты отдела':'Мои клиенты'}</a>`
@@ -382,12 +402,16 @@ function detail(base,o,events,token,assign,snapshot,runs,data,row) {
   const profile=admin?(o.subject.startsWith('c')?'/admin/breeders/contact/'+o.subject.slice(1):'/admin/users/'+o.user_id):'/manager/'+o.subject+search({team:data.team,owner:data.owner});
   const url=base+'/'+o.id+'/status'+search(data,row);
   const fields=html`<input type="hidden" name="token" value="${token}"><input type="hidden" name="from" value="${o.status}">
+    <input type="hidden" name="stage" value="${o.warehouse_status||''}">
+    <input type="hidden" name="delivery_stage" value="${o.delivery_status||''}">
     <input type="hidden" name="edit_revision" value="${o.edit_revision}">
     <input type="hidden" name="last_event" value="${events[0]?.id||0}">`;
   const retry=!readOnly&&o.retry_edit&&o.warehouse_state==='clear';
   const reconcile=!admin && !readOnly && data.lead && require('./deskReconcile').available(o);
   const blocked=readOnly||retry?null:flow.editBlock(o);
   const [paymentLabel,tone]=paymentStatus(o);
+  const delivery=deliveryLabel(o);
+  const options=readOnly||o.lock_id||o.cancel_request_id?[]:Object.entries(flow.deliveryOptions(o));
   const next=flow.nextStatuses(o).find(s=>s!=='cancelled' && (admin || s!=='confirmed'));
   const request=events.find(e=>e.id===o.cancel_request_id);
   return html`<div class="${readOnly?'ds-col':'ds-grid'}">
@@ -433,6 +457,15 @@ function detail(base,o,events,token,assign,snapshot,runs,data,row) {
               require('./onec/orderRouting').manualCourier(d,o.created_by)?'Доставка вне расписания':'Маршрут требует согласования'}</small>`}
             ${d.method==='courier' && html`<small>${CO.deliveryDay(d)} ${d.slot}</small>`}
             ${d.addr_note && html`<small>${d.addr_note}</small>`}
+            ${(d.method==='courier'||o.status==='delivered') && html`<strong class="ds-delivery-stage">${delivery}</strong>`}
+            ${o.delivery_status==='courier' && !['shipped','delivered','cancelled'].includes(orderStatus(o)) &&
+              html`<small class="ds-warn">Склад изменил этап. Уточните у курьера, где заказ.</small>`}
+            ${options.length>0 && html`<details class="ds-delivery-actions">
+              <summary>Статус доставки</summary>
+              <form method="post" action="${url}">${fields}
+                ${options.map(([value,label])=>html`<button class="ds-btn ds-soft" name="status" value="delivery_${value}">${label}</button>`)}
+              </form>
+            </details>`}
           </div>
           <div><b>Оплата</b><small>${CO.PAYMENTS[d.payment]?.[0]||d.payment||'Не указана'}</small>
             <strong class="ds-payment-${tone}">${paymentLabel}</strong>

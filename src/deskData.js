@@ -8,7 +8,8 @@ const { rub } = require('./html');
 const deskPrice = require('../public/deskPrice');
 const deskRedemption = require('../public/deskRedemption');
 const { balance, loyalty, earningRate, award } = require('./points');
-const { change, transitions, nextStatuses, reviewPayment } = require('./orderFlow');
+const { change, changeDelivery, transitions, nextStatuses, reviewPayment } = require('./orderFlow');
+const { orderStatus, orderStatusSql } = require('./orderStatus');
 const { isLead, isStaff, teamView, ownerFilter, currentStaff, eligible } = require('./department');
 const C = require('./catalog');
 const { loadCatalog, invalidateCatalog } = require('./services/storefront');
@@ -166,6 +167,8 @@ async function orderChats(db, id) {
   return rows.map(r => String(r.tg_chat_id));
 }
 const syncFields = `ut.state AS exchange,ut.job->>'warehouse' AS warehouse_state,
+  ut.job->>'dispatch'='true' AS dispatch,
+  ut.job->'shipment' AS remote_shipment,
   (ut.job->>'dispatch'='true' AND ut.job->>'seriesStatus'='14') AS series_enabled,
   ut.job->>'seriesWarning' AS series_warning,
   ut.job->>'ref' AS remote_ref,ut.job->>'version' AS remote_version,ut.job->>'remote' AS remote_status,
@@ -186,8 +189,9 @@ const lineFields = `ut.job->'lineStatuses' AS line_statuses,
 const amountVersion = "hashtext(ut.job->'shipment'->>'warning')::text AS amount_version";
 const fields = `o.*,${locks.fields},u.name,CASE WHEN u.desk_guest THEN '+'||u.phone ELSE u.phone END phone,
   u.desk_guest,u.kennel,owner.name AS owner,chosen.name AS onec_manager_name,l.manager AS owner_id,l.result='stop' AS stopped,${subjectSQL} subject,
-  ${assignable} AS assignable,${syncFields},ut.job->>'number' AS remote_number,ut.job->'shipment' AS remote_shipment,${amountVersion}`;
+  ${assignable} AS assignable,${syncFields},ut.job->>'number' AS remote_number,${amountVersion}`;
 const activeOrder = "o.status IN ('new','confirmed','shipped')";
+const stage = orderStatusSql('o');
 const needsSeries = `o.series_alert IS NOT NULL AND o.status IN ('new','confirmed')
   AND (ut.state IS NULL OR ut.state='synced')`;
 const sentBy = "o.series_alert->>'actor'=$1::int::text";
@@ -207,8 +211,10 @@ const linkedArchive = `(SELECT a.id FROM archive_orders a WHERE a.ref=CASE
 // Счётчик и строки используют один и тот же предикат, выбранный по закрытому списку.
 const views = {
   open:['В работе',activeOrder],
-  new:['Новые',"o.status='new'"], confirmed:['Подтверждены',"o.status='confirmed'"],
-  shipped:['Отгружены',"o.status='shipped'"], delivered:['Доставлены',"o.status='delivered'"],
+  new:['Новые',`${stage}='new'`], confirmed:['Подтверждены',`${stage}='confirmed'`],
+  warehouse:['Переданы на склад',`${stage}='warehouse'`], to_ship:['К отгрузке',`${stage}='to_ship'`],
+  prepared:['Подготовлены',`${stage}='prepared'`], partial:['Частично отгружены',`${stage}='partial'`],
+  shipped:['Отгружены',`${stage}='shipped'`], delivered:['Доставлены',"o.status='delivered'"],
   cancelled:['Отменены',"o.status='cancelled'"], all:['Все','TRUE'],
   delivery:['Уточнить доставку',`o.status IN ('new','confirmed') AND ut.state IS NULL
     AND o.cancel_request_id IS NULL AND o.details->>'method'='courier'
@@ -244,7 +250,7 @@ async function list(db,user,query) {
   const fifo = ['new','open','free','delivery','review'].includes(view);
   const {rows} = await db.query(`${latest} SELECT ${fields},${myDraft('$8')} ${where}
     AND (${choices[view][1]})
-    ORDER BY ${fifo ? "(o.status='new') DESC,o.created_at ASC,o.id ASC" : 'o.id DESC'}
+    ORDER BY ${fifo ? `(${stage}='new') DESC,o.created_at ASC,o.id ASC` : 'o.id DESC'}
     LIMIT ${pageSize} OFFSET $7`,[...args,(page-1)*pageSize,user.id]);
   const managers = team ? (await db.query(`SELECT id,name FROM users WHERE role IN ('manager','lead_manager')
     AND NOT is_admin AND NOT desk_guest ORDER BY name,id`)).rows : [];
@@ -264,13 +270,15 @@ async function order(db,user,id,lock=false) {
   }
   return o;
 }
-async function editLocks(db,user,ids,alerts=false) {
+async function editLocks(db,user,ids,alerts=false,stages=false) {
   check(typeof ids==='string' && ids.length<=285,'Проверьте номера заказов.');
   const keys=ids.split(',');
   check(keys.length<=26 && keys.every(id=>/^[1-9]\d{0,9}$/.test(id) && +id<=2147483647),'Проверьте номера заказов.');
   const notice=alerts?`,${amountVersion},CASE WHEN ${needsSeries} THEN o.series_alert->>'at' END AS series_at,
     CASE WHEN ${needsSeries} THEN o.series_alert->>'message' END AS series_message`:'';
-  return (await db.query(`${latest} SELECT o.id,${locks.fields}${notice} ${orderSource(user)}
+  const progress=stages?`,${stage} AS order_status,o.delivery_status,
+    ut.job->'shipment'->>'uncertain'='true' AS stage_uncertain`:'';
+  return (await db.query(`${latest} SELECT o.id,${locks.fields}${notice}${progress} ${orderSource(user)}
     AND o.id=ANY($2::int[])`,[scope(user),keys])).rows;
 }
 // Сведения для разговора с клиентом. Старые заказы с заменённым артикулом не связываем с новой карточкой.
@@ -364,7 +372,7 @@ async function archiveIndex(db,user,query) {
   const offset=(page-1)*pageSize, term=q.replace(/^№\s*/,'')||q;
   const {rows}=shop ? await db.query(`${latest}
     SELECT o.id,o.id AS num,to_char(o.created_at AT TIME ZONE 'Europe/Moscow','DD.MM.YYYY HH24:MI') stamp,
-      o.status,o.total,o.details,o.points_used,u.name,u.kennel,l.result='stop' stopped,
+      ${stage} AS status,o.total,o.details,o.points_used,u.name,u.kennel,l.result='stop' stopped,
       ARRAY[CASE WHEN u.desk_guest THEN '+'||u.phone ELSE u.phone END] phones,
       ut.job->>'number' remote_number
     ${archiveSiteSource(user)}
@@ -415,7 +423,7 @@ async function archive(db,user,buyer,id=null,page=1,{q='',owner=''}={}) {
 async function customerHistory(db,user,buyer,page=1) {
   return (await db.query(`${visibleArchive(user)}, purchases AS (
     SELECT o.id, o.created_at AT TIME ZONE 'Europe/Moscow' AS ordered,
-      o.created_by IS NOT NULL AS by_staff, o.status, o.items, o.total, 'RUB' AS currency,
+      o.created_by IS NOT NULL AS by_staff, ${stage} AS status, o.items, o.total, 'RUB' AS currency,
       o.points_used, o.details->>'method' AS method, o.details->>'delivery_price' AS fee,
       ut.job->>'number' AS num, false AS archived, true AS can_repeat, NULL::boolean AS posted
     ${orderSource(user)} AND ${subjectSQL}=$2
@@ -669,11 +677,18 @@ async function update(db,req) {
   if (editor) throw new DeskError(locks.busy(editor),409);
   const {from,status} = req.body, note=text(req.body.note,1000), actor=req.user.id;
   check(req.body.total == null,'Сумму заказа нельзя менять отдельно от товаров.');
-  check(from===o.status,'Статус изменился. Откройте заказ заново.',409);
+  check(from===o.status && (req.body.stage||'')===(o.warehouse_status||'') &&
+    (req.body.delivery_stage||'')===(o.delivery_status||''),'Статус изменился. Откройте заказ заново.',409);
   check((req.body.edit_revision??'0')===String(o.edit_revision),'Заказ изменён. Сверьте данные перед сменой статуса.',409);
   if (req.body.last_event!=null) {
     const last=(await db.query('SELECT id FROM order_events WHERE order_id=$1 ORDER BY id DESC LIMIT 1',[o.id])).rows[0];
     check(String(last?.id||0)===req.body.last_event,'Заказ уже изменён. Сверьте историю перед продолжением.',409);
+  }
+  if (status==='delivery_courier'||status==='delivery_failed') {
+    check(req.body.last_event!=null && req.body.edit_revision!=null,'Обновите заказ.',409);
+    const result=await changeDelivery(db,o,actor,status.slice(9));
+    check(!result.error,result.error,409);
+    return 'Статус доставки обновлён.';
   }
   if (status==='retry_edit') {
     check(req.body.last_event!=null&&req.body.edit_revision!=null,'Обновите заказ.',409);
@@ -721,7 +736,7 @@ async function update(db,req) {
   const fee = text(req.body.fee,30);
   const agreed = text(req.body.agreed_day,20);
   const run = text(req.body.agreed_run,100);
-  check(noteOnly ? note || fee || agreed || run : transitions[from]?.includes(status),'Проверьте статус или текст заметки',409);
+  check(noteOnly ? note || fee || agreed || run : transitions[orderStatus(o)]?.includes(status),'Проверьте статус или текст заметки',409);
   const before={...o,details:structuredClone(o.details)};
   let schedule;
   if ((agreed || run) && status!=='cancelled') {

@@ -1,4 +1,5 @@
 const CO = require('../checkout');
+const { orderStatus } = require('../orderStatus');
 const phones = require('../phones');
 const { requiresSms } = require('../authSecurity');
 
@@ -48,7 +49,7 @@ module.exports = function register(app) {
     const o = (await pool.query('SELECT * FROM orders WHERE id=$1 AND user_id=$2', [toInt(req.params.id), req.user.id])).rows[0];
     if (!o) return next();
     const products = (await pool.query('SELECT id, image, active, price, sku FROM products WHERE id = ANY($1::int[])', [o.items.map(i => i.product_id)])).rows;
-    page(req, res, `Заказ №${o.id}`, CO.orderPage({ o, products, isNew: req.query.new === '1' && o.status === 'new' }));
+    page(req, res, `Заказ №${o.id}`, CO.orderPage({ o, products, isNew: req.query.new === '1' && orderStatus(o) === 'new' }));
   }));
   // Берём актуальную цену. Недоступные и заменённые позиции пропускаем.
   app.post('/app/orders/:id/repeat', auth, wrap(async (req, res) => {

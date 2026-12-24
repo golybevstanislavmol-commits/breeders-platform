@@ -1,5 +1,6 @@
 const { html, raw, rub, pts, date, dateTime } = require('./html');
 const { roleNames, roleChoices } = require('./staffRoles');
+const { orderStatus, deliveryLabel } = require('./orderStatus');
 const { badge, ORDER_STATUS, REVIEW_STATUS, LITTER_STATUS, netLabel, tierNeeds } = require('./views');
 const { REASON_LABELS, TURNOVER_MONTHS, fmtPct, RULES } = require('./points');
 
@@ -102,16 +103,19 @@ function onec(counts, report, sample) {
 function orderControls(o, token) {
   if (o.lock_id) return html`<p>Редактирует ${o.lock_name}</p><a href="/admin/desk/${o.id}">Открыть заказ →</a>`;
   if (o.cancel_request_id) return html`<p><a href="/admin/desk/${o.id}">Проверить запрос на отмену →</a></p>`;
+  if (o.remote_shipment?.uncertain) return html`<p><a href="/admin/desk/${o.id}">Сверить отгрузку с 1С →</a></p>`;
   const next = require('./orderFlow').nextStatuses(o);
   if (!next.length) return o.manager_note ? html`<br><span class="muted">${o.manager_note}</span>` : '';
   const unknownFee = o.details?.method === 'courier' && o.details.delivery_price == null;
   const statuses = [o.status, ...next.filter(s => s !== 'cancelled' && !(s === 'shipped' && unknownFee))];
   const fields = html`<input type="hidden" name="token" value="${token}">
     <input type="hidden" name="edit_revision" value="${o.edit_revision}">
-    <input type="hidden" name="from" value="${o.status}">`;
+    <input type="hidden" name="from" value="${o.status}">
+    <input type="hidden" name="stage" value="${o.warehouse_status || ''}">
+    <input type="hidden" name="delivery_stage" value="${o.delivery_status || ''}">`;
   return html`<form method="post" action="/admin/orders/${o.id}" class="mini">
     ${fields}
-    <select name="status" aria-label="Статус заказа № ${o.id}">${statuses.map(k => html`<option value="${k}">${ORDER_STATUS[k]}</option>`)}</select>
+    <select name="status" aria-label="Статус заказа № ${o.id}">${statuses.map(k => html`<option value="${k}">${k === o.status ? ORDER_STATUS[orderStatus(o)] : ORDER_STATUS[k]}</option>`)}</select>
     <input name="manager_note" placeholder="Комментарий клиенту" maxlength="500" value="${o.manager_note || ''}">
     <button class="btn small">Сохранить</button>
   </form>
@@ -137,7 +141,9 @@ function orders({ list, counts, status, token }) {
       ${o.comment ? html`<br><i>${o.comment}</i>` : ''}
       ${o.litters ? html`<br><b>Положить наборы: ${o.litters} шт.</b>` : ''}</td>
     <td data-label="Сумма">${rub(o.total)}<br><span class="muted">баллами ${pts(o.points_used)}</span></td>
-    <td class="c-main">${badge(o.status, ORDER_STATUS)}<p><a href="/admin/onec/simulator?id=${o.id}">Симулятор 1С →</a></p><p><a href="/admin/onec/orders/${o.id}">Обмен с 1С →</a></p>
+    <td class="c-main">${badge(orderStatus(o), ORDER_STATUS)}
+      ${o.details?.method === 'courier' && html`<p>Доставка · ${deliveryLabel(o)}</p>`}
+      <p><a href="/admin/onec/simulator?id=${o.id}">Симулятор 1С →</a></p><p><a href="/admin/onec/orders/${o.id}">Обмен с 1С →</a></p>
       ${orderControls(o,token)}
     </td></tr>`)}
   </table></div>${list.length ? '' : html`<p class="muted">Нет заказов.</p>`}`;

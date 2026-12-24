@@ -19,6 +19,11 @@ ALTER TABLE ut_orders ADD COLUMN IF NOT EXISTS observed_version text;
 -- Снимок режима в момент оформления. У старых заказов автоматическая отправка не включается.
 ALTER TABLE orders ADD COLUMN IF NOT EXISTS onec_auto boolean NOT NULL DEFAULT false;
 ALTER TABLE orders ADD COLUMN IF NOT EXISTS onec_review text;
+-- Этап склада из последней успешной проверки и отдельные отметки курьера.
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS warehouse_status text
+ CHECK (warehouse_status IN ('warehouse','to_ship','prepared','partial','shipped'));
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS delivery_status text
+ CHECK (delivery_status IN ('courier','failed'));
 -- Выбор при оформлении сохраняется независимо от автора и текущей привязки клиента.
 ALTER TABLE orders ADD COLUMN IF NOT EXISTS onec_manager_id integer REFERENCES users(id);
 ALTER TABLE orders ADD COLUMN IF NOT EXISTS onec_manager_ref uuid

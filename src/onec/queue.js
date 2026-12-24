@@ -160,6 +160,7 @@ async function confirm(db,job,actor){
  await enqueue(db,o.id,actor,job);
 }
 async function cancel(db,o,actor){
+ check(o.delivery_status!=='courier','Уточните статус у курьера перед отменой заказа.');
  const row=(await db.query('SELECT * FROM ut_orders WHERE order_id=$1 FOR UPDATE',[o.id])).rows[0];
  if(!row)return false;
  check((o.status==='confirmed'||o.status==='new'&&row.job.map?.retail)&&row.state==='synced'&&row.job.hash===fingerprint(o)&&row.job.remote==='КОбеспечению','Сначала сверьте заказ с 1С');
@@ -170,6 +171,7 @@ async function cancel(db,o,actor){
 async function finish(db,id,job,result){
  const {o,row}=await locked(db,id);
  check(job.hash===fingerprint(o),'Состав заказа изменён на сайте');
+ if(result.closed&&o.delivery_status==='courier')throw new Stop('Перед отменой заказа уточните статус у курьера.');
  if(result.closed&&job.action!=='cancel'&&(o.points_used||o.cancel_request_id||o.details?.payment_review||['online','invoice'].includes(o.details?.payment))){
   throw new Stop('Заказ закрыт в 1С. Администратору нужно проверить оплату и баллы перед отменой.');
  }
@@ -196,7 +198,7 @@ async function finish(db,id,job,result){
   delete saved.seriesWarning;
   if(o.series_alert)await db.query('UPDATE orders SET series_alert=NULL WHERE id=$1',[id]);
  }
- await db.query("UPDATE ut_orders SET state=$2,job=$3,observed_version=NULL,updated_at=now(),due=now()+interval '10 minutes',error=NULL WHERE order_id=$1",
+ await db.query("UPDATE ut_orders SET state=$2,job=$3,observed_version=NULL,updated_at=now(),due=now()+interval '5 minutes',error=NULL WHERE order_id=$1",
  [id,result.closed||o.status==='delivered'?'done':'synced',saved]);
 }
 
@@ -237,7 +239,7 @@ async function refuseSeries(db,id,e){
   prior:null,priorNames:null,revision:null,editActor:null,editAttempted:false};
  delete prior.seriesChoices;
  await db.query('UPDATE orders SET series_alert=$2 WHERE id=$1',[id,seriesAlert(o,row,e)]);
- await db.query("UPDATE ut_orders SET state='synced',job=$2,error=NULL,updated_at=now(),due=now()+interval '10 minutes' WHERE order_id=$1",
+ await db.query("UPDATE ut_orders SET state='synced',job=$2,error=NULL,updated_at=now(),due=now()+interval '5 minutes' WHERE order_id=$1",
   [id,prior]);
  return true;
 }
@@ -261,13 +263,16 @@ async function tick(pool,inTx,io){
    // Если УТ уже изменила заказ, не готовим даже точку доставки для старой правки.
    // Для исходящей записи exchange дополнительно проверит версию перед PATCH.
    let current;
-   if(incoming.eligible(o,job)){
+   const canImport=incoming.eligible(o,job);
+   const watchShipment=shipment.tracks(o,job);
+   if(canImport||watchShipment){
     current=await (io||inspection).lookup(require('./simulator').number(id));
-    if(current&&current.Статус!=='Закрыт'){
+    if(current&&((canImport&&current.Статус!=='Закрыт')||(watchShipment&&current.СуммаДокумента>0))){
      await observe(row,current,inTx);
      review=await shipment.review(o,job,current,io);
-     if(job.forceRead||current.DataVersion!==job.version||!review.invoice||review.invoice.ref!==job.invoice.ref||
-        review.invoice.version!==job.invoice.version||review.invoice.number!==job.invoice.number){
+     if(canImport&&current.Статус!=='Закрыт'&&(job.forceRead||current.DataVersion!==job.version||
+        !review.invoice||review.invoice.ref!==job.invoice.ref||
+        review.invoice.version!==job.invoice.version||review.invoice.number!==job.invoice.number)){
       const remote=await incoming.prepare(o,job,current,io,review);
       await inTx(db=>incoming.apply(db,row,o,remote));
       console.log('ut-order incoming',JSON.stringify({order:id,conflict:job.action!=='poll'||job.forceRead==='conflict',
@@ -338,7 +343,7 @@ async function tick(pool,inTx,io){
     await inTx(async db=>{
      const {o,row:current}=await locked(db,id);
      if(current?.state!=='working'||current.job.ref!==job.ref||current.job.version!==job.version)return;
-     await shipment.record(db,o,job.shipment,review.shipment);
+     await shipment.record(db,o,job.shipment,review.shipment,false);
      await db.query("UPDATE ut_orders SET state='error',updated_at=now(),error=$2,job=$3 WHERE order_id=$1",
       [id,failed,snapshot]);
     });

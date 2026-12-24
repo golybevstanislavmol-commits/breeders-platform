@@ -1,5 +1,6 @@
 const { html } = require('./html');
 const { badge, ORDER_STATUS } = require('./views');
+const { orderStatus } = require('./orderStatus');
 const { amount, unknownFee, search } = require('./deskView');
 
 // Заказ принадлежит учётной записи или гостю, привязанному к контакту.
@@ -8,7 +9,7 @@ async function clientOrders(db, subject) {
   const owner = subject.startsWith('c')
     ? 'u.desk_contact_id=$1'
     : 'u.id=$1 AND u.desk_contact_id IS NULL';
-  const { rows } = await db.query(`SELECT o.id,o.status,o.total,o.points_used,o.created_by,
+  const { rows } = await db.query(`SELECT o.id,o.status,o.warehouse_status,o.total,o.points_used,o.created_by,
       to_char(o.created_at AT TIME ZONE 'Europe/Moscow','DD.MM.YYYY, HH24:MI') AS stamp,
       jsonb_build_object('method',o.details->'method','delivery_price',o.details->'delivery_price') AS details,
       ut.job->>'number' AS number
@@ -25,7 +26,7 @@ async function clientOrders(db, subject) {
       <span><strong>№ ${o.id}</strong>${o.number && html` · 1С № ${o.number}`}
         <small>${o.created_by?'Менеджер':'Сайт'} · ${o.stamp} МСК</small></span>
       <span><b>${amount(o)}</b>${unknownFee(o) && html`<small>Без доставки</small>`}
-        <small>${badge(o.status,ORDER_STATUS)}</small></span>
+        <small>${badge(orderStatus(o),ORDER_STATUS)}</small></span>
     </a>`)}
   </section>`;
 }

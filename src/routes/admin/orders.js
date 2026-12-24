@@ -9,6 +9,7 @@ const { html } = require('../../html');
 const { clean } = require('../../input');
 const { token } = require('../../manager');
 const { change } = require('../../orderFlow');
+const { orderStatusSql } = require('../../orderStatus');
 const { inTx } = require('../../db/transaction');
 const { flash } = require('../../http/pages');
 const { checkoutConfig, checkoutRevision } = require('../../services/checkoutConfig');
@@ -20,12 +21,13 @@ module.exports = function register(app) {
   app.get('/admin/orders', admin, wrap(async (req, res) => {
     const status = typeof req.query.status === 'string' && Object.hasOwn(V.ORDER_STATUS, req.query.status) ? req.query.status : null;
     const list = (await pool.query(
-      `SELECT o.*, u.name, u.phone, u.city, ut.state AS exchange, ut.job->>'warehouse' AS warehouse_state, ${locks.fields},
+      `SELECT o.*, u.name, u.phone, u.city, ut.state AS exchange, ut.job->>'dispatch'='true' AS dispatch, ut.job->>'warehouse' AS warehouse_state,
+       ut.job->'shipment' AS remote_shipment, ${locks.fields},
        (SELECT sum(puppies) FROM litters l WHERE l.order_id=o.id)::int AS litters
      FROM orders o JOIN users u ON u.id=o.user_id
      LEFT JOIN ut_orders ut ON ut.order_id=o.id
      ${locks.join}
-     WHERE ($1::text IS NULL OR o.status=$1) ORDER BY o.id DESC LIMIT 300`, [status])).rows;
+     WHERE ($1::text IS NULL OR ${orderStatusSql('o')}=$1) ORDER BY o.id DESC LIMIT 300`, [status])).rows;
     adminPage(req, res, 'Заказы', A.orders({ list, counts: await counts(), status, token:token(req) }));
   }));
 
@@ -33,7 +35,7 @@ module.exports = function register(app) {
     const { status, from, token: submitted } = req.body || {};
     if (!submitted || submitted !== req.session.staffToken) return res.sendStatus(403);
     if (!/^[1-9]\d{0,9}$/.test(req.params.id) || +req.params.id > 2147483647) return res.sendStatus(404);
-    if (typeof status !== 'string' || !Object.hasOwn(V.ORDER_STATUS, status) ||
+    if (!['new','confirmed','shipped','delivered','cancelled'].includes(status) ||
         typeof from !== 'string' || req.body.total != null ||
         ['note','manager_note'].some(k => req.body[k] != null &&
           (typeof req.body[k] !== 'string' || req.body[k].includes('\0')))) {
@@ -46,7 +48,10 @@ module.exports = function register(app) {
       if (!o) return { error:'Заказ не найден.', code:404 };
       const editor=await locks.current(db,id);
       if (editor) return { error:locks.busy(editor) };
-      if (from !== o.status) return { error:'Статус изменился. Откройте заказ заново.' };
+      if (from !== o.status || (req.body.stage || '') !== (o.warehouse_status || '') ||
+          (req.body.delivery_stage || '') !== (o.delivery_status || '')) {
+        return { error:'Статус изменился. Откройте заказ заново.' };
+      }
       if ((req.body.edit_revision ?? '0') !== String(o.edit_revision)) return { error:'Заказ изменён. Сверьте данные перед сменой статуса.' };
       const cancelReason = status === 'cancelled' ? clean(req.body.note,1000) : null;
       const managerNote=req.body.manager_note == null ? o.manager_note : clean(req.body.manager_note,500);

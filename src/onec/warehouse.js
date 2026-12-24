@@ -1,5 +1,6 @@
+const {isDeepStrictEqual}=require('node:util');
 const {read,condition}=require('./audit');
-const {guid,ref}=require('./identity');
+const {guid,ref,variant,stockKey}=require('./identity');
 
 const entity='Document_РасходныйОрдерНаТовары';
 const lines=entity+'_ТоварыПоРаспоряжениям';
@@ -12,14 +13,14 @@ function reason(state) {
 }
 
 // UT uses a polymorphic reference. A plain string filter can return a false empty result.
-async function linked(order,query,firstOnly) {
+async function linked(order,query,firstOnly,details=[]) {
   const id=ref(order);
   if(!id)throw Error('order reference');
   const filter="Распоряжение eq cast(guid'"+id+"', 'Document_ЗаказКлиента')";
-  const rows=await query(lines,['Ref_Key','Распоряжение','Распоряжение_Type'],filter,firstOnly?1:2001,'',0,!firstOnly);
+  const rows=await query(lines,['Ref_Key','Распоряжение','Распоряжение_Type',...details],filter,firstOnly?1:2001,'',0,!firstOnly);
   if(!Array.isArray(rows)||rows.length>2000||!rows.every(row=>guid(row?.Ref_Key)&&ref(row.Распоряжение)===id&&
     row.Распоряжение_Type==='StandardODATA.Document_ЗаказКлиента'))throw Error('warehouse lines');
-  return [...new Set(rows.map(row=>ref(row.Ref_Key)))];
+  return rows;
 }
 
 // A single matching row locks the whole order, including unposted warehouse documents.
@@ -31,26 +32,88 @@ async function inspect(order,query=read) {
   }
 }
 
+async function headers(ids,query,versioned) {
+  const fields=['Ref_Key','Number','Статус','Posted','DeletionMark'];
+  if(versioned)fields.push('DataVersion');
+  const result=new Map();
+  for(let i=0;i<ids.length;i+=20){
+    const batch=ids.slice(i,i+20),pending=new Set(batch);
+    const rows=await query(entity,fields,condition(batch,'Ref_Key'),batch.length+1,'',0,true);
+    if(!Array.isArray(rows)||rows.length!==batch.length)throw Error('warehouse count');
+    for(const row of rows){
+      const id=ref(row?.Ref_Key);
+      if(!pending.delete(id)||typeof row.Posted!=='boolean'||typeof row.DeletionMark!=='boolean'||
+        typeof row.Number!=='string'||!row.Number.trim()||typeof row.Статус!=='string'||
+        (row.Posted&&!row.DeletionMark&&!row.Статус.trim()))throw Error('warehouse header');
+      result.set(id,{number:row.Number.trim(),status:row.Статус.trim(),posted:row.Posted,
+        deleted:row.DeletionMark,version:row.DataVersion});
+    }
+  }
+  return result;
+}
+
+// Сопоставляем базовые единицы, включая строки к обеспечению. Одна
+// номенклатура с характеристикой может быть разбита на серии и ордера.
+async function coverage(order,query,items,links,shipped,before) {
+  if(!Array.isArray(items)||!items.length)return 'unknown';
+  for(const {version} of before.values())if(typeof version!=='string'||!version.trim())return 'unknown';
+  const left=new Map();
+  function apply(row,sign){
+    if(!guid(row?.Номенклатура_Key)||!variant(row.Характеристика_Key)||
+      !Number.isSafeInteger(row.Количество)||row.Количество<=0)return false;
+    const key=stockKey(row),qty=(left.get(key)||0)+sign*row.Количество;
+    if(!Number.isSafeInteger(qty)||qty<0)return false;
+    left.set(key,qty);
+    return true;
+  }
+  for(const item of items){
+    if(item?.Отменено===true)continue;
+    if(item?.Отменено!==false||!apply(item,1))return 'unknown';
+  }
+  // Запрашиваем количества отдельно. Если УТ не отдаёт реквизиты,
+  // сохраняем проверенные шапки ордеров и блокировку редактирования.
+  const rows=await linked(order,query,false,['LineNumber','Номенклатура_Key','Характеристика_Key','Количество']);
+  if(rows.length!==links.length)return 'unknown';
+  const counts=new Map(),seen=new Set();
+  for(const row of links){
+    const id=ref(row.Ref_Key);
+    counts.set(id,(counts.get(id)||0)+1);
+  }
+  for(const row of rows){
+    const id=ref(row.Ref_Key);
+    if(!counts.get(id))return 'unknown';
+    counts.set(id,counts.get(id)-1);
+    if(!shipped.has(id))continue;
+    const n=typeof row.LineNumber==='string'&&/^[1-9]\d*$/.test(row.LineNumber)?Number(row.LineNumber):row.LineNumber;
+    const line=id+'/'+n;
+    if(!Number.isSafeInteger(n)||n<1||seen.has(line)||
+      !Object.hasOwn(row,'Характеристика_Key')||!apply(row,-1))return 'unknown';
+    seen.add(line);
+  }
+  // Пока читались строки, склад мог изменить количество, распровести
+  // ордер или провести ещё один. Подтверждаем версии и статусы всех шапок.
+  const after=await headers([...before.keys()],query,true);
+  if(!isDeepStrictEqual(before,after))return 'unknown';
+  return [...left.values()].some(qty=>qty>0)?'partial':'full';
+}
+
 // Статус меняется независимо от версии заказа. Для фоновой сверки читаем
 // шапки всех ордеров пакетами, в том числе черновики и помеченные на удаление.
-async function shipment(order,query=read) {
+async function shipment(order,query=read,items) {
   try {
-    const ids=await linked(order,query,false);
-    const orders=[];
-    for(let i=0;i<ids.length;i+=20){
-      const batch=ids.slice(i,i+20),pending=new Set(batch);
-      const rows=await query(entity,['Ref_Key','Number','Статус','Posted','DeletionMark'],
-        condition(batch,'Ref_Key'),batch.length+1,'',0,true);
-      if(!Array.isArray(rows)||rows.length!==batch.length)throw Error('warehouse count');
-      for(const row of rows){
-        if(!pending.delete(ref(row?.Ref_Key))||typeof row.Posted!=='boolean'||typeof row.DeletionMark!=='boolean'||
-          typeof row.Number!=='string'||!row.Number.trim()||typeof row.Статус!=='string'||
-          (row.Posted&&!row.DeletionMark&&!row.Статус.trim()))throw Error('warehouse header');
-        orders.push({number:row.Number.trim(),status:row.Статус.trim(),posted:row.Posted,deleted:row.DeletionMark});
-      }
+    const links=await linked(order,query,false);
+    const ids=[...new Set(links.map(row=>ref(row.Ref_Key)))];
+    const before=await headers(ids,query,items!==undefined);
+    const orders=[],shipped=new Set();
+    for(const [id,{version,...doc}] of before){
+      if(doc.posted&&!doc.deleted&&doc.status==='Отгружен')shipped.add(id);
+      orders.push(doc);
     }
     orders.sort((a,b)=>a.number.localeCompare(b.number,'ru'));
-    return {state:orders.length?'locked':'clear',orders};
+    const result={state:orders.length?'locked':'clear',orders};
+    if(items!==undefined&&shipped.size)
+      result.coverage=await coverage(order,query,items,links,shipped,before).catch(()=>'unknown');
+    return result;
   } catch {
     return {state:'unknown',orders:[]};
   }

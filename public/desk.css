@@ -45,10 +45,14 @@
  .ds-queue-ref b{font-size:14px}
 }
 .ds-state{display:inline-flex;align-items:center;gap:6px;border-radius:30px;font-size:12px;background:#f1f3f5;padding:6px 10px;font-weight:700}
-.ds-state:before{content:"";width:6px;height:6px;border-radius:100%;background:currentColor}
+.ds-state:before{content:"";width:6px;height:6px;border-radius:100%;background:currentColor;flex:none}
 .ds-new{color:#934512;background:#fff0d9}
 .ds-confirmed{color:#176595;background:var(--blue-soft)}
-.ds-shipped{color:#594493;background:#f1edfc}
+.ds-warehouse{color:#785418;background:#fff2c6}
+.ds-to_ship{color:#984010;background:#ffe8d9}
+.ds-prepared{color:#594493;background:#f1edfc}
+.ds-partial{color:#125867;background:#dbf5f8}
+.ds-shipped{color:#14654c;background:#ddf5ea}
 .ds-delivered{color:var(--green);background:var(--green-soft)}
 .ds-pages{margin:18px 0}
 .ds-empty{padding-block:42px;text-align:center}
@@ -179,6 +183,12 @@
 .ds-payment-reversed{color:#963d34}
 .ds-state.ds-payment-reversed{background:#ffebea}
 .ds-method strong{display:block;font-size:13px;margin-top:4px}
+.ds-delivery-stage{color:var(--deep)}
+.ds-delivery-actions summary{display:flex;align-items:center;min-height:44px;font-size:14px;color:#176595}
+.ds-delivery-actions summary:before{content:'＋';padding-right:5px}
+.ds-delivery-actions[open] summary:before{content:'−'}
+.ds-delivery-actions form{display:flex;gap:8px;flex-wrap:wrap}
+.ds-delivery-actions button{padding:10px 12px;font-size:13px}
 .ds-payment-link{border:1px solid var(--line);border-radius:16px;padding:14px;background:var(--soft)}
 .ds-payment-link form,.ds-payment-link fieldset{display:grid;grid-template-columns:minmax(0,1fr);gap:10px;margin:8px 0 0;border:0;padding:0}
 .ds-payment-link .ds-btn,.ds-pay-sync{justify-self:start}

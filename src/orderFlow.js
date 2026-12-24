@@ -1,16 +1,16 @@
-const { award, onOrderDelivered } = require('./points');
+const { award } = require('./points');
 const { totalFor } = require('./money');
 const utOrders = require('./onec/exchangeAdmin');
 const { Stop } = require('./onec/exchange');
 const warehouse = require('./onec/warehouse');
-const {orderStatus,deliveryLabel,deliveryStages} = require('./orderStatus');
+const {orderStatus} = require('./orderStatus');
 
 // Одни и те же переходы для списка администратора и рабочего места.
 const transitions = {
   new: ['confirmed', 'cancelled'],
   confirmed: ['shipped', 'cancelled'],
   warehouse: [], to_ship: [], prepared: [], partial: [],
-  shipped: ['delivered'],
+  shipped: [], // Факт выдачи со склада не подтверждает вручение.
 };
 
 // Сверка платежа не заменяет согласование отмены и возврата.
@@ -47,29 +47,10 @@ function nextStatuses(order) {
   return order.exchange && order.warehouse_state!=='clear' ? next.filter(s=>s!=='cancelled') : next;
 }
 
-// Подтверждение вручения остаётся отдельным действием через change.
-function deliveryOptions(o) {
-  if (o.details?.method!=='courier'||o.cancel_request_id||o.remote_shipment?.uncertain) return {};
-  if (o.delivery_status==='courier' && ['new','confirmed','shipped'].includes(o.status))
-    return {failed:deliveryStages.failed};
-  if (!nextStatuses(o).includes('delivered')) return {};
-  return Object.fromEntries(Object.entries(deliveryStages).filter(([s])=>s!==o.delivery_status));
-}
-
-// Обе строки уже заблокированы в deskData.lockedOrder.
-async function changeDelivery(db,o,actor,value) {
-  if (!Object.hasOwn(deliveryOptions(o),value)) return {error:'Обновите заказ и проверьте этап доставки.'};
-  await db.query('UPDATE orders SET delivery_status=$2,updated_at=now() WHERE id=$1',[o.id,value]);
-  await require('./orderAudit').record(db,o,actor,{changes:[
-    {label:'Доставка',from:deliveryLabel(o),to:deliveryStages[value]}
-  ]});
-  return {};
-}
-
 // Вызывается внутри транзакции после SELECT заказа FOR UPDATE.
 async function change(db, o, { status, total = o.total, actor, managerNote = o.manager_note, cancelReason, reviewed = false }) {
   const allowed = transitions[orderStatus(o)];
-  if (o.delivery_status==='courier' && status!==o.status && status!=='delivered') {
+  if (o.delivery_status==='courier' && status!==o.status) {
     return {error:'Заказ передан курьеру. Сначала уточните статус доставки.'};
   }
   if (!allowed || (status !== o.status && !allowed.includes(status))) {
@@ -114,11 +95,10 @@ async function change(db, o, { status, total = o.total, actor, managerNote = o.m
     'UPDATE orders SET status=$2, manager_note=$3, updated_at=now() WHERE id=$1 RETURNING *',
     [o.id, status, managerNote]);
   if (!link && o.status === 'new' && status === 'confirmed') await utOrders.automatic(db, updated, actor);
-  if (status === 'delivered') await onOrderDelivered(db, updated);
   if (status === 'cancelled' && o.points_used) {
     await award(db, { userId: o.user_id, amount: o.points_used, reason: 'refund', refType: 'order', refId: o.id, comment: `Заказ №${o.id}` });
   }
   return {};
 }
 
-module.exports = { change, transitions, nextStatuses, reviewPayment, editBlock, paymentEditBlock, deliveryOptions, changeDelivery };
+module.exports = { change, transitions, nextStatuses, reviewPayment, editBlock, paymentEditBlock };

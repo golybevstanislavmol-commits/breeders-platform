@@ -35,7 +35,7 @@ test('Складской этап виден в списке и карточке
   }
 });
 
-test('В админке у отгруженного заказа можно подтвердить вручение отдельно от склада', t => {
+test('В админке у отгруженного заказа нет действия для ручного подтверждения вручения', t => {
   t.mock.method(require('../src/onec/exchangeAdmin'),'enabled',()=>true);
   const orders = require('../src/adminViews').orders;
   const render = (stage,uncertain=false) => String(orders({counts:{},token:'test',list:[{
@@ -44,11 +44,9 @@ test('В админке у отгруженного заказа можно по
     exchange:'synced',onec_auto:true,remote_shipment:{stage,uncertain},
   }]}));
   const shipped = render('shipped');
-  assert.match(shipped,/name="stage" value="shipped"/);
-  assert.match(shipped,/name="delivery_stage" value="courier"/);
   assert.match(shipped,/Доставка · Передан курьеру/);
-  assert.match(shipped,/<option value="new">Отгружен<\/option>/);
-  assert.match(shipped,/<option value="delivered">Доставлен<\/option>/);
+  assert.match(shipped,/class="badge b-shipped">Отгружен/);
+  assert.doesNotMatch(shipped,/name="status"|option value="delivered"/);
   assert.doesNotMatch(shipped,/option value="confirmed"|option value="shipped"/);
   for (const page of [render('partial'),render('prepared'),render('shipped',true)]) {
     assert.doesNotMatch(page,/name="status"/);

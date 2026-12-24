@@ -255,7 +255,8 @@ test('Заказы главного менеджера и границы отд�
     for (const filters of ['', '&q='+encodeURIComponent('УТ-112')]) {
       const page = await head.request(clientOrders(contact,filters));
       assert.equal(page.status,200);
-      assert.match(page.html,/Все · 1</);
+      assert.match(page.html,/Прошлые заказы из 1С · 1</);
+      assert.match(page.html,/Все · 0</);
       assert.match(page.html,/УТ-112/);
       assert.match(page.html,/Архивная строка/);
     }
@@ -373,8 +374,8 @@ test('Заказы главного менеджера и границы отд�
     assert.deepEqual(await rep.queue('?q='+buyer.phone),[]);
     assert.deepEqual(await rep.queue('?team=1&q='+buyer.phone),[id]);
     const mine=await head.request(desk+'?q='+buyer.phone);
-    assert.match(mine.html,/Новые <b>1</);
-    assert.match(mine.html,/Все <b>1</);
+    assert.match(mine.html,/name="stage" value="new"[^>]*>\s*<span>Новый<\/span><small>1</);
+    assert.match(mine.html,/Все · 1</);
     assert.deepEqual((await db.query('SELECT created_by FROM orders WHERE user_id=$1',[buyer.id])).rows,[{created_by:lead.id}]);
     assert.deepEqual((await db.query('SELECT manager FROM analytics_actions WHERE subject=$1',[buyer.subject])).rows,[{manager:admin.id}]);
     assert.equal((await db.query('SELECT FROM verified_phones WHERE uid=$1',[buyer.id])).rowCount,0);

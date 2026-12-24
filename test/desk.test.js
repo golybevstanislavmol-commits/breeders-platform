@@ -2,6 +2,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { randomUUID } = require('node:crypto');
 const { startLocal } = require('../scripts/local-test');
+const { onOrderDelivered } = require('../src/points');
 
 test('Рабочее место менеджера на изолированной базе PostgreSQL', async t => {
   const { base, db, adminPhone, password, close } = await startLocal();
@@ -156,9 +157,30 @@ test('Рабочее место менеджера на изолированно
     denied(await status(id, 'confirmed', 'shipped', { fee: '100' }));
     assert.equal((await status(id, 'confirmed', 'shipped')).status, 303);
     denied(await status(id, 'shipped', 'cancelled'));
-    assert.equal((await status(id, 'shipped', 'delivered')).status, 303);
-    denied(await status(id, 'shipped', 'delivered'));
-    assert.equal((await order(id)).status, 'delivered');
+    const shipped = await order(id);
+    assert.equal(shipped.status, 'shipped');
+    const events = () => db.query('SELECT id FROM order_events WHERE order_id=$1 ORDER BY id', [id]);
+    const before = (await events()).rows;
+    for (const [request, path, csrf] of [[a, url, token], [admin, adminDesk + '/' + id, adminToken]]) {
+      const card = await request(path);
+      assert.equal(card.status, 200);
+      assert.doesNotMatch(card.text, /name="status" value="delivered"|Подтвердить получение/);
+      const res = await request(path + '/status', { token: csrf, from: 'shipped', status: 'delivered' });
+      assert.equal(res.status, 409);
+    }
+    assert.deepEqual(await order(id), shipped);
+    assert.deepEqual((await events()).rows, before);
+    assert.equal((await db.query("SELECT FROM points WHERE ref_type='order' AND ref_id=$1", [id])).rowCount, 0);
+    await db.query('BEGIN');
+    try {
+      const completed = await one("UPDATE orders SET status='delivered' WHERE id=$1 RETURNING *", [id]);
+      await onOrderDelivered(db, completed);
+      await onOrderDelivered(db, completed);
+      await db.query('COMMIT');
+    } catch (error) {
+      await db.query('ROLLBACK');
+      throw error;
+    }
     assert.deepEqual((await db.query("SELECT amount FROM points WHERE user_id=$1 AND reason='order'", [buyer.id])).rows,
       [{ amount: 51 }]);
   });

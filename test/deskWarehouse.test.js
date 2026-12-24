@@ -61,7 +61,7 @@ test('Проверка расходного ордера отдельно от �
     const card=async()=> (await manager('/manager/orders/'+id)).text();
     const fresh=await card();
     assert.doesNotMatch(fresh,/Подтвердить заказ|name="status" value="confirmed"|Отметить отгрузку/);
-    assert.match(fresh,/Сохранить заметку/);
+    assert.doesNotMatch(fresh,/Сохранить заметку|Внутренняя заметка|ds-progress|Остатки справочные/);
     assert.match(fresh,/Повторить как новый/);
     assert.match(await (await admin('/admin/desk/'+id)).text(),/>Подтвердить заказ<\/button>/);
     await db.query("UPDATE orders SET status='confirmed' WHERE id=$1",[id]);

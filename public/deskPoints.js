@@ -8,7 +8,6 @@ window.deskPoints = function ({form, field, el, request, totals, money}) {
   const retry = el('points-retry');
   const status = el('points-status');
   const used = el('points-used');
-  const earn = el('points-earn');
   const fmt = n => n.toLocaleString('ru-RU');
   const plural = new Intl.PluralRules('ru-RU');
   const points = n => fmt(n) + ' ' + ({one:'балл',few:'балла'}[plural.select(n)] || 'баллов');
@@ -27,8 +26,7 @@ window.deskPoints = function ({form, field, el, request, totals, money}) {
     const timer = setTimeout(() => controller.abort(), 10000);
     try {
       const data = await request('/clients?info=points', {method:'POST', body, signal:controller.signal});
-      if (pending === controller && Number.isSafeInteger(data.balance) &&
-          Number.isFinite(data.maxPct) && Number.isFinite(data.earnPct)) info = data;
+      if (pending === controller && Number.isSafeInteger(data.balance) && Number.isFinite(data.maxPct)) info = data;
     } catch {
       // Без подтверждённого баланса можно оформить только без списания.
     } finally {
@@ -43,7 +41,7 @@ window.deskPoints = function ({form, field, el, request, totals, money}) {
   function sync(lines, goods) {
     const panel = el('points');
     panel.hidden = !field('subject').value;
-    used.hidden = earn.hidden = true;
+    used.hidden = true;
     if (panel.hidden) return {amount:0, blocked:false};
     const raw = input.value.trim();
     const value = Number(raw);
@@ -74,11 +72,6 @@ window.deskPoints = function ({form, field, el, request, totals, money}) {
     el('points-error').hidden = !error;
     apply.hidden = !alternative;
     apply.textContent = alternative ? 'Списать ' + points(alternative) : '';
-    if (valid && result?.allowed && lines?.length && info.earnPct > 0) {
-      earn.hidden = false;
-      earn.textContent = 'Ожидается после получения · +' + points(result.earn) + ' (' +
-        fmt(info.earnPct) + '%' + (info.first ? ' за первый заказ' : '') + ')';
-    }
     const blocked = !!error || (wanted && !info);
     const amount = blocked ? 0 : value;
     used.hidden = !amount;

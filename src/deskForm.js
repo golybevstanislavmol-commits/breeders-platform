@@ -188,7 +188,7 @@ function form({ base, token, key, cfg, client, routing, managers, actorId, repea
   const dynamic = cfg.courier && cfg.delivery?.enabled;
   const today = require('./delivery/runs').moscowDay();
   const initialDate = courier && previous.date >= today ? previous.date : '';
-  return html`<link rel="stylesheet" href="/deskForm.css?v=20">
+  return html`<link rel="stylesheet" href="/deskForm.css?v=21">
   <link rel="stylesheet" href="/deskLots.css?v=2">
   ${cfg.courier ? deliveryAssets(dynamic) : ''}
   ${edit && html`<div class="df-lock" id="df-lock">
@@ -257,7 +257,6 @@ function form({ base, token, key, cfg, client, routing, managers, actorId, repea
           <button id="df-lot-refresh" class="df-link" type="button" hidden>Обновить остатки</button>
         </div>
         ${edit && html`<small>Для товаров из заказа сохраняется их цена. Новые позиции добавляются по цене каталога.</small>`}
-        <small>Остатки справочные. Согласуйте с клиентом количество и сроки.</small>
         ${productPicker()}
         <div id="df-cart"></div>
       </section>
@@ -350,7 +349,6 @@ function form({ base, token, key, cfg, client, routing, managers, actorId, repea
         <div class="df-row"><span id="df-method"></span><b id="df-fee"></b></div>
         <small id="df-warehouse" hidden></small>
         <div class="df-row df-sum"><span id="df-caption">Итого</span><strong id="df-amount"></strong></div>
-        ${!edit && html`<small id="df-points-earn" hidden></small>`}
       </div>
       ${edit ? html`<small id="df-draft-summary" hidden></small>`
         : html`<small>Заказ появится в списке новых. Подтвердите его отдельно после проверки.</small>`}
@@ -372,7 +370,7 @@ function form({ base, token, key, cfg, client, routing, managers, actorId, repea
   <script src="/deskLots.js?v=2" defer></script>
   ${!edit && html`<script src="/loyaltyPoints.js?v=1" defer></script>
     <script src="/deskRedemption.js?v=2" defer></script>
-    <script src="/deskPoints.js?v=2" defer></script>`}
+    <script src="/deskPoints.js?v=3" defer></script>`}
   <script src="/deskForm.js?v=32" defer></script>`;
 }
 

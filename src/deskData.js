@@ -701,7 +701,7 @@ async function update(db,req) {
   if (status==='cancelled' && status!==from && reviewPayment(o)) {
     check(reviewed,'Отмена требует проверки оплаты администратором.',403);
   }
-  check(status!=='cancelled' || from===status || note,'Укажите причину во внутренней заметке.',409);
+  check(status!=='cancelled' || from===status || note,'Укажите причину отмены.',409);
   const noteOnly = status===from;
   const fee = text(req.body.fee,30);
   const agreed = text(req.body.agreed_day,20);

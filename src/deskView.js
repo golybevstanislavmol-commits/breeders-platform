@@ -153,8 +153,8 @@ function nextStep(o, admin, team) {
 
 function frame(base,title,content,{newOrder=false,data,back,backLabel,team,editing=false}={}) {
   const admin = base==='/admin/desk';
-  return html`<link rel="stylesheet" href="/desk.css?v=16">
-  <script defer src="/desk.js?v=7"></script>
+  return html`<link rel="stylesheet" href="/desk.css?v=17">
+  <script defer src="/desk.js?v=8"></script>
   <div class="desk" data-locks="${base}/locks">
     <nav class="ds-nav ds-toolbar" aria-label="Рабочее место">
       ${data ? html`<a href="${admin?'/admin/orders':'/manager'+search({team,owner:data.owner})}">← ${admin?'Админка':team?'Клиенты отдела':'Мои клиенты'}</a>`
@@ -504,7 +504,6 @@ function detail(base,o,events,token,assign,snapshot,runs,data,row) {
                 i.seriesChoice.map(l=>html`<small class="ds-series">${l.label} · ${l.packs} уп.</small>`)}`}
             ${lineView.forItem(o,i,snapshot?.get(i.product_id))}
             ${availabilityLine(i,snapshot)}</div>`)}
-          <small>Остатки справочные. Количество и срок получения согласуйте с клиентом.</small>
           ${o.points_used>0 && html`<div class="ds-pair">Списано баллами <b>−${rub(o.points_used)}</b></div>`}
           ${d.method==='courier' && html`<div class="ds-pair">Доставка <b>${unknownFee(o)?'Уточнить':CO.deliveryCost(d)}</b></div>`}
           <div class="ds-pair ds-total">${unknownFee(o)?'Без доставки':o.payment_check?'Итого':'К оплате'} <b>${amount(o)}</b></div>
@@ -513,13 +512,10 @@ function detail(base,o,events,token,assign,snapshot,runs,data,row) {
           ${events.map(e=>historyEvent(e,admin && o.stopped))}
           ${!o.created_by && html`<div class="ds-event"><b>Оформлен на сайте</b><small>${stamp(o.created_at)}</small></div>`}
         </div>
-        ${!readOnly && !o.lock_id && !o.cancel_request_id && html`<form class="ds-progress" method="post" action="${url}">
-          ${fields}<details class="ds-notes"><summary>Внутренняя заметка</summary><div class="ds-controls">
-            <label>Только для сотрудников<textarea name="note" rows="2" maxlength="1000" placeholder="Что уточнили у клиента"></textarea></label>
-            <button class="ds-btn ds-soft" name="status" value="${o.status}">Сохранить заметку</button>
-          </div></details>
-          ${next && (next==='shipped' && unknownFee(o) ? html`<small>До отгрузки согласуйте стоимость доставки.</small>`
-            : html`<button class="ds-btn" name="status" value="${next}">${actions[next]}</button>`)}
+        ${next && !readOnly && !o.lock_id && !o.cancel_request_id && html`<form class="ds-progress" method="post" action="${url}">
+          ${fields}
+          ${next==='shipped' && unknownFee(o) ? html`<small>До отгрузки согласуйте стоимость доставки.</small>`
+            : html`<button class="ds-btn" name="status" value="${next}">${actions[next]}</button>`}
         </form>`}
         ${!readOnly && html`<div class="ds-pair ds-footer">
           ${o.assignable && html`<a class="ds-repeat" href="${base}/new?repeat=${o.id}&subject=${o.subject}">Повторить как новый</a>`}

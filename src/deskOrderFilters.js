@@ -8,9 +8,10 @@ const issues={amounts:'Сверить суммы',series:'Заменить се�
 const names={wh:'Склад заказа',stage:'Статус заказа',issue:'Что проверить',method:'Способ получения',
   route:'Маршрут',delivery:'Статус доставки',manager:'Менеджер 1С',owner:'Ответственный за клиента',
   author:'Кто оформил',source:'Источник',pay:'Способ оплаты',check:'Статус оплаты'};
+const defaultSort='newest';
 const sorts={
- date:['По дате доставки','r.day ASC NULLS LAST'],newest:['Сначала свежие','r.placed DESC,r.id DESC'],
- oldest:['Сначала старые','r.placed ASC,r.id ASC'],high:['Сначала дороже','r.amount DESC'],
+ newest:['Сначала свежие','r.placed DESC'],oldest:['Сначала старые','r.placed ASC'],
+ date:['По дате доставки','r.day ASC NULLS LAST'],high:['Сначала дороже','r.amount DESC'],
  low:['Сначала дешевле','r.amount ASC'],route:['По маршруту',`nullif(r.route,'__none') ASC NULLS LAST,r.day ASC NULLS LAST`],
  stage:['По статусу',`array_position(ARRAY['${Object.keys(ORDER_STATUS).join("','")}'],r.stage)`],
  number:['По номеру 1С','r.num ASC NULLS LAST']
@@ -41,7 +42,7 @@ function normalize(user,q) {
  }
  if(['today','tomorrow','none'].includes(q.day)){f.day=q.day;delete f.from;delete f.to}
  if(q.attention==='1')f.attention='1';
- if(typeof q.sort==='string'&&q.sort!=='date'&&Object.hasOwn(sorts,q.sort))f.sort=q.sort;
+ if(typeof q.sort==='string'&&q.sort!==defaultSort&&Object.hasOwn(sorts,q.sort))f.sort=q.sort;
  return f;
 }
 function append(params,extra){
@@ -128,8 +129,9 @@ async function select(db,{user,query,where,latest,args,needsSeries,assignable,pa
   attention:`(${base}) AND ${and('attention')} AND ${attention}`
  };
  for(const [k,v] of Object.entries(quick))counts.push(`count(*) FILTER(WHERE ${v})::int AS "${k}"`);
- const fifo=!f.sort&&['new','delivery','review','free'].includes(view);
- const ordering=sorts[f.sort||'date'][1]+(fifo?',r.placed ASC,r.id ASC':',r.id DESC');
+ const sort=f.sort||defaultSort;
+ const fifo=sort==='date'&&['new','delivery','review','free'].includes(view);
+ const ordering=sorts[sort][1]+(fifo?',r.placed ASC,r.id ASC':sort==='oldest'?',r.id ASC':',r.id DESC');
  const requested=Math.max(1,Math.min(10000000,parseInt(query.page,10)||1));
  const groups=Object.keys(names).filter(k=>k!=='issue'&&(k!=='owner'||team)).map(k=>
   `('${k}',r."${k}",(${scopeFor(k)}) AND ${and(k)})`);
@@ -161,4 +163,4 @@ async function select(db,{user,query,where,latest,args,needsSeries,assignable,pa
    filters:Object.fromEntries(Object.entries(views).map(([k,[v]])=>[k,v])),
    page:Math.max(1,Math.min(pages,requested)),pages,extra:f,source:f.source?.[0]||'',owner:f.owner?.[0]||''};
 }
-module.exports={select,normalize,append,names,sorts,getOptions};
+module.exports={select,normalize,append,names,sorts,defaultSort,getOptions};

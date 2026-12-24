@@ -1,4 +1,5 @@
 const { html, rub } = require('./html');
+const { normPhone, phoneSearch } = require('./input');
 const { ORDER_STATUS, tgCard } = require('./views');
 const intake = require('./onec/intake');
 const CO = require('./checkout');
@@ -46,6 +47,10 @@ function state(o) {
     ${o.my_draft && !flow.editBlock(o) && html`<small class="ds-my-draft">Мой черновик</small>`}`;
 }
 const channel = o => o.created_by?'Менеджер':'Сайт';
+function phoneLink(phone, stopped) {
+  const number = !stopped && phoneSearch(phone) && normPhone(phone);
+  return number ? html`<a class="ds-phone" href="tel:${number}" aria-label="Позвонить ${phone}">${phone}</a>` : phone;
+}
 const owner = o => o.assignable ? o.owner||'Без ответственного' : 'Только администратор';
 function queueManager(o) {
   const manager = o.onec_manager_name;
@@ -148,7 +153,7 @@ function nextStep(o, admin, team) {
 
 function frame(base,title,content,{newOrder=false,data,back,backLabel,team,editing=false}={}) {
   const admin = base==='/admin/desk';
-  return html`<link rel="stylesheet" href="/desk.css?v=15">
+  return html`<link rel="stylesheet" href="/desk.css?v=16">
   <script defer src="/desk.js?v=7"></script>
   <div class="desk" data-locks="${base}/locks">
     <nav class="ds-nav ds-toolbar" aria-label="Рабочее место">
@@ -189,16 +194,18 @@ function queue(base,data,buyer,archive,archivePage,user) {
     <div class="ds-line ds-labels"><span>Заказ · МСК</span><span>Покупатель</span><span>Получение</span><span>Статус и действие</span><span>Сумма</span></div>
     ${rows.map((o,index)=>{
       const d=o.details||{}, pickup=d.method==='pickup';
-      return html`<a class="ds-line ds-row" id="order-${o.id}" href="${base}/${o.id}${search(data,index)}">
-        ${o.remote_number
-          ? html`<div class="ds-queue-ref">
-              <div><b>№ ${o.id}</b> <span class="ds-queue-number">1С № ${o.remote_number}</span></div>
-              <small><span>${channel(o)}</span> <span>${stamp(o.created_at)}</span></small>
-            </div>`
-          : html`<div><b>№ ${o.id}</b> · ${channel(o)}<small>${stamp(o.created_at)}</small></div>`}
+      return html`<div class="ds-line ds-row" id="order-${o.id}">
+        <a class="ds-order-link" href="${base}/${o.id}${search(data,index)}">
+          ${o.remote_number
+            ? html`<div class="ds-queue-ref">
+                <div><b>№ ${o.id}</b> <span class="ds-queue-number">1С № ${o.remote_number}</span></div>
+                <small><span>${channel(o)}</span> <span>${stamp(o.created_at)}</span></small>
+              </div>`
+            : html`<b>№ ${o.id}</b> · ${channel(o)}<small>${stamp(o.created_at)}</small>`}
+        </a>
         <div class="ds-person"><b>${o.name}</b>
           ${o.stopped && html`<small class="ds-warn">Не связываться</small>`}
-          ${o.phone && (base!=='/admin/desk'||!o.stopped) && html`<small>${o.phone}</small>`}</div>
+          ${o.phone && html`<small>${phoneLink(o.phone,o.stopped)}</small>`}</div>
         <div class="ds-delivery">${pickup?'Самовывоз':d.method==='courier'?'Курьер':'Получение'}
           <small>${pickup?describe(d):[d.addr?.city, d.method?CO.deliveryDay(d):o.address,d.slot].filter(Boolean).join(' · ')}</small>
           ${pickup && d.pickup_location?.note && html`<small>${d.pickup_location.note}</small>`}
@@ -207,7 +214,7 @@ function queue(base,data,buyer,archive,archivePage,user) {
         <div class="ds-badge">${state(o)}${shipment(o)}${lockLabel(o)}${nextStep(o,base==='/admin/desk',lead&&team)}</div>
         <div class="ds-price"><b>${amount(o)}</b><small>${o.items.reduce((s,i)=>s+i.qty,0)} шт.${unknownFee(o)?' · без доставки':''}</small></div>
         ${amountWarning(o)}
-      </a>${buyer && html`<div class="ds-again"><span>${products.title(o.items[0],data.links?.get(o.items[0]))}${o.items.length>1?' и ещё '+(o.items.length-1):''}</span>${repeatLink(base,o.id,subject)}</div>`}`;
+      </div>${buyer && html`<div class="ds-again"><span>${products.title(o.items[0],data.links?.get(o.items[0]))}${o.items.length>1?' и ещё '+(o.items.length-1):''}</span>${repeatLink(base,o.id,subject)}</div>`}`;
     })}
   </section>`:archive.length?'':html`<section class="ds-box ds-empty"><h2>Заказов в этой выборке нет</h2>
     ${buyer && (q||source||data.owner||view!=='all')
@@ -429,7 +436,7 @@ function detail(base,o,events,token,assign,snapshot,runs,data,row) {
           ${data.lead && !o.lock_id && !o.stopped && html`<a data-write href="${profile}${profile.includes('?')?'&':'?'}assign=1#responsible">${o.owner_id?'Передать клиента':'Назначить ответственного'} →</a>`}</div>`}
         ${o.onec_manager_name && html`<p><b>Менеджер 1С</b> · ${o.onec_manager_name}</p>`}
         <div class="ds-pair"><h2>${readOnly ? o.name : html`<a href="${profile}">${o.name} →</a>`}</h2>
-          ${o.stopped?html`<b class="ds-warn">Не связываться ${!admin&&o.phone}</b>`:html`<a href="tel:${o.phone}">${o.phone}</a>`}
+          ${o.stopped?html`<b class="ds-warn">Не связываться ${o.phone}</b>`:phoneLink(o.phone,o.stopped)}
         </div>
         ${o.kennel && html`<p>${o.kennel}</p>`}
         ${(d.orderWarehouse||d.division) && html`<div class="ds-method">
@@ -454,8 +461,8 @@ function detail(base,o,events,token,assign,snapshot,runs,data,row) {
           </div>
         </div>
         ${require('./payments/orderLinkView').paymentPanel(o,base+'/'+o.id+'/payment'+search(data,row),token)}
-        ${d.buyer && html`<p>Заказчик · ${d.buyer.name} ${(!admin||!o.stopped) && d.buyer.phone}</p>`}
-        ${(d.name||d.phone) && (d.for_other || d.name!==o.name || d.phone!==o.phone) && html`<p>Получатель · ${d.name} ${(!admin||!o.stopped) && d.phone}</p>`}
+        ${d.buyer && html`<p>Заказчик · ${d.buyer.name} ${phoneLink(d.buyer.phone,o.stopped)}</p>`}
+        ${(d.name||d.phone) && (d.for_other || d.name!==o.name || d.phone!==o.phone) && html`<p>Получатель · ${d.name} ${phoneLink(d.phone,o.stopped)}</p>`}
         ${d.contact && (!admin||!o.stopped) && html`<small>Связь · ${{call:'Телефон',telegram:'Telegram',whatsapp:'WhatsApp'}[d.contact]}</small>`}
         ${o.comment && html`<p class="ds-tip">Комментарий · ${o.comment}</p>`}
         ${o.manager_note && html`<p>Сообщение клиенту · ${o.manager_note}</p>`}

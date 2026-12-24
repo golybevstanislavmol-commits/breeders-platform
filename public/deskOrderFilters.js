@@ -17,7 +17,7 @@
   const params=()=>{
     const p=new URLSearchParams();
     for(const [k,v] of new FormData(form)){
-      if(!v || k==='view'&&v==='open'|| k==='sort'&&v==='date')continue;
+      if(!v || k==='view'&&v==='open'|| k==='sort'&&v===fields.sort.dataset.default)continue;
       p.append(k,v);
     }
     return p;

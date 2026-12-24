@@ -166,12 +166,27 @@ test('Фильтры очереди заказов', async t => {
     const c = await order({created:'2030-01-02',status:'confirmed',details:{delivery:{route:'Восток'}}});
     const d = await order({created:'2030-01-04',total:115,job:{number:'УТ-002'},
       details:{date:'2030-01-02',delivery:{route:'Юг'}}});
-    assert.deepEqual(ids(await list({})),[d,b,a,c]);
+    for (const query of [{},{team:'1'},{view:'all'},{sort:'invalid'}]) {
+      assert.deepEqual(ids(await list(query)),[d,a,c,b]);
+    }
+    const admin=await one('SELECT id,is_admin FROM users WHERE is_admin LIMIT 1');
+    assert.deepEqual(ids(await D.list(db,admin,{})),[d,a,c,b]);
+    assert.equal((await list({sort:'date'})).extra.sort,'date');
+    assert.equal((await list({sort:'newest'})).extra.sort,undefined);
     for (const [sort, expected] of Object.entries({
       date:[d,b,a,c], newest:[d,a,c,b], oldest:[b,c,a,d], high:[d,b,c,a], low:[a,c,b,d],
       route:[c,b,a,d], stage:[d,c,a,b], number:[b,d,a,c],
     })) assert.deepEqual(ids(await list({sort})),expected,sort);
     assert.equal((await matches({min:'91.55',max:'100'},[a,c])).totalAmount,191.55);
+  });
+
+  await scenario('Свежие заказы первыми при отборе новых и при одинаковом времени создания', async () => {
+    const a=await order({created:'2030-01-03',details:{date:'2030-01-10'}});
+    const b=await order({created:'2030-01-01',details:{date:'2030-01-07'}});
+    const c=await order({created:'2030-01-03',details:{date:'2030-01-10'}});
+    assert.deepEqual(ids(await list({view:'new'})),[c,a,b]);
+    assert.deepEqual(ids(await list({view:'new',sort:'date'})),[b,a,c]);
+    assert.deepEqual(ids(await list({view:'new',sort:'oldest'})),[b,a,c]);
   });
 
   await scenario('Проблемы и сверка платежа выделяют нужные заказы без дублей', async () => {
@@ -213,7 +228,7 @@ test('Фильтры очереди заказов', async t => {
       assert.equal(data.pages,2);
       assert.equal(data.counts[data.view],27);
       assert.equal(data.totalAmount,2705.67);
-      assert.deepEqual(ids(data),selected.slice((page-1)*25,page*25));
+      assert.deepEqual(ids(data),[...selected].reverse().slice((page-1)*25,page*25));
     }
     assert.equal((await list({...query,page:'999'})).page,2);
     assert.equal((await matches({min:'120'},[])).totalAmount,0);

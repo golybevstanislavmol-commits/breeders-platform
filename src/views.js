@@ -124,6 +124,7 @@ function layout({ title, user, flash, body, wide, path = '', bare, tg }) {
   return html`<!DOCTYPE html>
 <html lang="ru"${tg ? raw(' class="tg"') : ''}><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+${/^\/(?:admin\/desk|manager\/orders)(?:\/|$)/.test(path) && html`<meta name="format-detection" content="telephone=no">`}
 <title>${title ? title + ' — ' : ''}${staffPage ? (isLead(user)?'Главный менеджер':'Кабинет менеджера') : BRAND}</title>
 ${PWA_HEAD}
 ${FONTS}

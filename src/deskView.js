@@ -161,6 +161,7 @@ function frame(base,title,content,{newOrder=false,data,back,backLabel,team,editi
         : html`<a href="${back||base}">← ${backLabel||(editing?'К заказу':'Очередь заказов')}</a>`}
       ${data && !admin && html`<a href="${base}/archive">Архив заказов</a>`}
       ${admin && html`<a href="/admin/users?role=manager">Менеджеры</a>`}
+      ${(admin || data?.lead) && html`<a href="/manager/offers">Акции</a>`}
       ${data && html`<div class="ds-nav ds-alerts">
         ${special.filter(v=>data.filters[v] && (data.counts[v]>0 || data.view===v || v==='free'||v==='series')).map(v=>html`<a
           ${v==='series'&&html`data-series-count="${data.counts[v]}" ${!data.counts[v]&&data.view!==v&&'hidden'}`}
@@ -541,11 +542,17 @@ function detail(base,o,events,token,assign,snapshot,runs,data,row) {
           <a href="#ds-history">История</a>
         </nav>
         <div id="ds-goods" class="ds-pane">
+          ${d.offer && html`<div class="ds-tip"><b>Акция · ${d.offer.title}</b>
+            <div>Экономия при оформлении · ${rub(d.offer.saving)}</div>
+            ${d.offer.freeQty && html`<small>Бесплатно в наборе · ${d.offer.freeQty} шт.</small>`}
+            ${(d.offer.freeQty || d.offer.giftQty) && html`<small>Скидка распределена между товарами набора.</small>`}</div>`}
           ${o.line_statuses?.checkedAt ? html`<small>Обеспечение по данным 1С на ${stamp(new Date(o.line_statuses.checkedAt))} МСК</small>`
             : o.legacy_lines && html`<small>Обеспечение по последним сохранённым данным обмена с 1С</small>`}
           ${o.items.map(i=>html`<div class="ds-item"><div class="ds-pair"><div>${products.title(i,snapshot?.get(i.product_id))}
-            <small>${i.sku?'Арт. '+i.sku+' · ':''}${i.qty} × ${rub(i.price)}${i.price===0?' · Подарок':i.base_price!=null?' · Своя цена':''}</small></div>
-            <b>${rub(Math.round(i.price*100)*i.qty/100)}</b></div>
+            <small>${i.sku?'Арт. '+i.sku+' · ':''}${i.offerTotal!=null
+              ? i.qty+' шт. · по акции' : i.qty+' × '+rub(i.price)}${i.price===0?' · Подарок':i.base_price!=null?' · Своя цена':''}</small>
+            ${(i.offerGiftQty || i.offerGift) && html`<small>В подарок · ${i.offerGiftQty || i.qty} шт.</small>`}</div>
+            <b>${rub(i.offerTotal??Math.round(i.price*100)*i.qty/100)}</b></div>
             ${i.seriesChoice && html`<small>Серии выбраны вручную</small>
               ${!snapshot?.get(i.product_id)?.statuses?.some(r=>r.series?.length) &&
                 i.seriesChoice.map(l=>html`<small class="ds-series">${l.label} · ${l.packs} уп.</small>`)}`}

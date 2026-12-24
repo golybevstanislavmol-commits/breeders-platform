@@ -115,3 +115,20 @@ for(const [reason,change] of [
  change(data);
  await assert.rejects(data.run(),Stop);
 });
+
+test('Акционная цена из 1С · две цены одной серии в одном товаре, без допуска по итогу',async()=>{
+ const {x,t,o,run}=fixture();
+ o.details={offer:{mode:'two'}};
+ Object.assign(o.items[0],{qty:3,price:10.01,offerTotal:30.02,offerPrice:15.01});
+ delete o.items[0].base_price;
+ o.items[0].seriesChoice[0].packs=3;
+ o.items.length=1;
+ Object.assign(t,{Количество:12,КоличествоУпаковок:2,Сумма:20.02,СуммаСНДС:20.02,СуммаНДС:3.61});
+ x.Товары=[t,{...t,ИдентификаторСтроки:id(),Количество:6,КоличествоУпаковок:1,
+  Цена:10,Сумма:10,СуммаСНДС:10,СуммаНДС:1.8}];
+ x.СуммаДокумента=30.02;
+ assert.deepEqual((await run()).items,o.items);
+ x.СуммаДокумента=30.03;
+ Object.assign(x.Товары[1],{Цена:10.01,Сумма:10.01,СуммаСНДС:10.01,СуммаНДС:1.81});
+ await assert.rejects(run,Stop);
+});

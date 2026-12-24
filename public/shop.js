@@ -38,21 +38,40 @@
   function cartTotals() {
     var rows = document.querySelectorAll('.cart-row[data-price]');
     var total = 0, count = 0, sel = 0;
+    var panel = $('cartOffer'), selected = [];
     rows.forEach(function (r) {
       var cb = r.querySelector('.js-sel'), on = cb && cb.checked;
       r.classList.toggle('off', !on);
       if (!on) return;
       var q = +r.querySelector('.stepper span').textContent;
       sel++; count += q; total += q * Math.round(+r.dataset.price * 100);
+      if (panel) selected.push({id:+r.dataset.pid, brand:r.dataset.brand, price:+r.dataset.price, qty:q});
     });
+    var subtotal = total / 100;
+    if (panel) {
+      if (!window.ProductOffers || !window.ShopOffers || !window.deskRedemption) return;
+      var rules = JSON.parse(panel.dataset.rules);
+      var result = window.ProductOffers.calculate(selected, rules);
+      var offer = result.offer, hint = offer ? '' : window.ShopOffers.hint(selected, rules);
+      panel.hidden = !offer && !hint;
+      panel.classList.toggle('hint', !!hint);
+      panel.querySelector('b').textContent = offer ? offer.title : hint;
+      panel.querySelector('strong').textContent = offer ? '−' + fmt(offer.saving) : '';
+      panel.querySelector('small').textContent = window.ShopOffers.gift(offer, result.items, rules);
+      subtotal = result.subtotal;
+      total = Math.round(result.total * 100);
+      count += offer && offer.giftQty || 0;
+    }
     var sum = $('cartSum');
     if (sum && $('earnPts')) setText('earnPts', num(orderPoints(total, +sum.dataset.earn)));
     if (sum && $('maxPts')) {
       var cap = Math.min(100, Math.max(0, +sum.dataset.redeem));
-      setText('maxPts', num(Math.min(+sum.dataset.balance, orderPoints(total, cap))));
+      var limit = Math.min(+sum.dataset.balance, orderPoints(total, cap));
+      if (panel) limit = window.ShopOffers.maxPoints(offer, result.items, result.total, limit);
+      setText('maxPts', num(limit));
     }
     total /= 100;
-    setText('itemsCount', count); setText('itemsTotal', fmt(total)); setText('pay', fmt(total));
+    setText('itemsCount', count); setText('itemsTotal', fmt(subtotal)); setText('pay', fmt(total));
     setText('barTotal', fmt(total)); setText('barCount', count + ' ' + plural(count, 'товар', 'товара', 'товаров'));
     var bar = $('buybar'); if (bar) bar.classList.toggle('hide', !count);
     document.querySelectorAll('.js-go').forEach(function (a) { a.classList.toggle('disabled', !count); a.setAttribute('aria-disabled', count ? 'false' : 'true'); });

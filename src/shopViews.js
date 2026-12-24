@@ -264,7 +264,27 @@ const SECTIONS = [
 const sectionOf = ([n, v]) => { const s = SECTIONS.find(([re]) => re.test(n)); return s ? s[1] : (String(v).length > 160 ? n : null); };
 const kg = (w) => `${String(Number(w)).replace('.', ',')} кг`;
 
-function productPage({ p, facets, related, cart, variants = [], earn, stockById }) {
+function productOffers(p, rules) {
+  if (!rules.length) return '';
+  const offers = require('./productOffers');
+  return html`<link rel="stylesheet" href="/shopOffers.css?v=1">
+    <section class="shop-offers" aria-label="Действующие акции">
+      <h2>${ICON.gift} Действующие акции</h2>
+      ${rules.map(r => {
+        const until = new Date(r.end).toLocaleDateString('ru-RU', { day:'numeric', month:'long', year:'numeric', timeZone:'UTC' });
+        const direct = ['pct','fixed'].includes(r.mode) && offers.calculate([{...p,qty:1}], [r]);
+        return html`<article>
+          <strong>${r.title}</strong>
+          ${offers.describe(r)}
+          ${direct?.offer && html`<span class="shop-unit">${rub(direct.total)} за шт.</span>`}
+          <time datetime="${r.end}">До ${until} включительно</time>
+        </article>`;
+      })}
+      <footer>В корзине автоматически применится одна самая выгодная акция.</footer>
+    </section>`;
+}
+
+function productPage({ p, facets, related, cart, variants = [], earn, stockById, rules = [] }) {
   const imgs = (p.images && p.images.length ? p.images : [p.image]).filter(Boolean);
   const sets = imgs.map(photoSet);
   const qty = cart?.get(p.id) || 0;
@@ -298,8 +318,9 @@ function productPage({ p, facets, related, cart, variants = [], earn, stockById 
         ${cart && html`${buy(p, qty, true)}
         <a href="/app/cart" class="to-cart ${qty ? '' : 'hide'}">Перейти в корзину →</a>`}
       </div>
+      ${productOffers(p, rules)}
       ${cart && html`<ul class="p-perks">
-        <li>${ICON.gift}<span>${earn ? html`Вернём <b>${pts(orderPoints(p.price, earn.pct))} ${plural(orderPoints(p.price, earn.pct), 'балл', 'балла', 'баллов')}</b> — ${fmtPct(earn.pct)}% ${earn.first ? 'за первый заказ' : html`на вашем уровне «${earn.tier}»`}. <a href="/app/points">Как повысить</a>` : `Вернём ${RULES.firstOrderPercent}% баллами с первого заказа, дальше — по вашему уровню в клубе`}</span></li>
+        <li>${ICON.gift}<span>${rules.length && earn ? html`Вернём <b>${fmtPct(earn.pct)}%</b> баллами от стоимости товаров после скидок и списания баллов. <a href="/app/points">Как повысить</a>` : earn ? html`Вернём <b>${pts(orderPoints(p.price, earn.pct))} ${plural(orderPoints(p.price, earn.pct), 'балл', 'балла', 'баллов')}</b> — ${fmtPct(earn.pct)}% ${earn.first ? 'за первый заказ' : html`на вашем уровне «${earn.tier}»`}. <a href="/app/points">Как повысить</a>` : `Вернём ${RULES.firstOrderPercent}% баллами с первого заказа, дальше — по вашему уровню в клубе`}</span></li>
         <li>${ICON.cart}<span>Оплачивайте баллами часть заказа: 1 балл = 1 ₽, доля растёт с уровнем</span></li>
       </ul>`}
     </div>

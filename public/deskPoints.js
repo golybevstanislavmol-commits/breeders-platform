@@ -19,9 +19,9 @@ window.deskPoints = function ({form, field, el, request, totals, money}) {
     // Только смена покупателя сбрасывает выбор. Новый лимит требует проверки менеджером.
     if (newBuyer) input.value = '';
     const subject = field('subject').value;
-    if (!subject) return totals();
     const controller = pending = new AbortController();
-    const body = new URLSearchParams({token:field('token').value, subject, first_phone:field('first_phone').value});
+    const body = new URLSearchParams({token:field('token').value, subject:subject || 'new',
+      first_phone:field('first_phone').value,warehouse:field('orderWarehouse').value});
     totals();
     const timer = setTimeout(() => controller.abort(), 10000);
     try {
@@ -88,5 +88,5 @@ window.deskPoints = function ({form, field, el, request, totals, money}) {
   apply.addEventListener('click', () => choose(alternative));
   clear.addEventListener('click', () => choose(0));
   retry.addEventListener('click', () => refresh());
-  return {sync, refresh};
+  return {sync, refresh, get offers() { return info?.offers; }, get pending() { return !!pending; }};
 };

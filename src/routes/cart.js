@@ -6,6 +6,7 @@ const { cartMap, cartRows } = require('../services/cart');
 const { flash, page } = require('../http/pages');
 const { loyalty, balance } = require('../points');
 const { earnFor } = require('../services/storefront');
+const offers = require('../productOffers');
 
 module.exports = function register(app) {
   // Добавить в корзину (qty прибавляется) или задать количество (set=1). Отвечает JSON на fetch-запрос.
@@ -66,6 +67,8 @@ module.exports = function register(app) {
   app.get('/app/cart', auth, wrap(async (req, res) => {
     const { items, out } = await cartRows(req.user.id);
     const { tier } = await loyalty(pool, req.user);
-    page(req, res, 'Корзина', CO.cartPage({ items, out, balance: await balance(pool, req.user.id), tier, earn: await earnFor(req.user) }));
+    const active = await offers.active(pool, { channel: 'shop', userId: req.user.id, tierId: tier.id });
+    const rules = active.filter(rule => items.some(p => offers.applies(rule, p)));
+    page(req, res, 'Корзина', CO.cartPage({ items, out, rules, balance: await balance(pool, req.user.id), tier, earn: await earnFor(req.user) }));
   }));
 };

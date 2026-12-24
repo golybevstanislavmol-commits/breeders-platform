@@ -143,7 +143,7 @@ ${!staffPage && html`<footer class="wrap foot">
   <p class="foot-note">${META_NOTE}</p>
 </footer>`}
 ${user ? tabbar(user, path) : ''}
-${user ? html`<script src="/shop.js?v=37" defer></script>` : ''}
+${user ? html`<script src="/shop.js?v=38" defer></script>` : ''}
 <script src="/pwa.js?v=4" defer></script>
 ${tg ? raw('<script src="/tg.js?v=1" defer></script>') : ''}
 </body></html>`;

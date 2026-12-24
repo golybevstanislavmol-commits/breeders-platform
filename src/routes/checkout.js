@@ -21,6 +21,7 @@ const { auth, wrap } = require('../http/access');
 const { toInt } = require('../input');
 const { placeOrder } = require('../services/placeOrder');
 const { notifyManagers } = require('../notify');
+const offers = require('../productOffers');
 
 module.exports = function register(app) {
   async function renderCheckout(req, res, v = {}, errors = []) {
@@ -28,15 +29,17 @@ module.exports = function register(app) {
       return verifyLoginPhone(req, res);
     }
     const { items } = await cartRows(req.user.id);
-    const sel = items.filter(i => i.selected);
+    const sel = items.filter(i => i.selected).sort((a,b) => a.id-b.id);
     if (!sel.length) {
       flash(req, 'error', items.length ? 'Отметьте товары, которые хотите заказать' : 'Корзина пуста');
       return res.redirect('/app/cart');
     }
     const { tier } = await loyalty(pool, req.user);
+    const rules = await offers.active(pool, { channel: 'shop', userId: req.user.id, tierId: tier.id });
+    const pricing = offers.calculate(sel, rules);
     const cfg = await checkoutConfig(), saved = await addressBook(req.user);
-    page(req, res, 'Оформление заказа', CO.checkoutPage({ checkoutKey: checkoutKey(cfg, saved, sel, req.user.id),
-      items: sel, balance: await balance(pool, req.user.id), tier, earn: await earnFor(req.user),
+    page(req, res, 'Оформление заказа', CO.checkoutPage({ checkoutKey: checkoutKey(cfg, saved, sel, req.user.id, pricing),
+      items: pricing.items, offer: pricing.offer, balance: await balance(pool, req.user.id), tier, earn: await earnFor(req.user),
       cfg, saved, user: req.user, v, errors }));
   }
   app.get('/app/checkout', auth, wrap((req, res) => renderCheckout(req, res)));
@@ -56,15 +59,16 @@ module.exports = function register(app) {
     const o = (await pool.query('SELECT * FROM orders WHERE id=$1 AND user_id=$2', [toInt(req.params.id), req.user.id])).rows[0];
     if (!o) return res.redirect('/app/orders');
     let added = 0;
-    for (const i of o.items) {
+    const original = o.items.filter(i => i.qty > (i.offerGiftQty || 0));
+    for (const i of original) {
       const [p] = (await pool.query('SELECT id,sku FROM products WHERE id=$1 AND active AND price>0', [i.product_id])).rows;
       if (!p || (i.sku && i.sku !== p.sku)) continue;
       const max = 999;
       await pool.query(`INSERT INTO cart_items (user_id, product_id, qty) VALUES ($1,$2,$3)
-      ON CONFLICT (user_id, product_id) DO UPDATE SET qty=GREATEST(cart_items.qty, EXCLUDED.qty), selected=true`, [req.user.id, i.product_id, Math.min(i.qty, max)]);
+      ON CONFLICT (user_id, product_id) DO UPDATE SET qty=GREATEST(cart_items.qty, EXCLUDED.qty), selected=true`, [req.user.id, i.product_id, Math.min(i.qty - (i.offerGiftQty || 0), max)]);
       added++;
     }
-    flash(req, added ? 'ok' : 'error', added ? (added < o.items.length ? `Добавили в корзину ${added} из ${o.items.length} — остальные позиции недоступны для повтора` : 'Товары из заказа в корзине') : 'Товаров из этого заказа сейчас нет в наличии');
+    flash(req, added ? 'ok' : 'error', added ? (added < original.length ? `Добавили в корзину ${added} из ${original.length} — остальные позиции недоступны для повтора` : 'Товары из заказа в корзине') : 'Товаров из этого заказа сейчас нет в наличии');
     res.redirect('/app/cart');
   }));
   app.get('/app/order', auth, (req, res) => res.redirect('/app/checkout'));

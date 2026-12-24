@@ -139,7 +139,7 @@ function orders({ list, counts, status, token }) {
   ${list.map(o => html`<tr>
     <td data-label="Заказ"><a href="/admin/desk/${o.id}"><b>№ ${o.id}</b></a></td><td data-label="Дата">${dateTime(o.created_at)}</td>
     <td class="c-main"><a href="/admin/users/${o.user_id}">${o.name}</a><br>${contactPhone(o)}<br><span class="muted">${o.city || ''}</span></td>
-    <td class="c-main">${o.items.map(i => html`${i.name} × ${i.qty} (${rub(i.price)})<br>`)}<span class="muted o-det">${require('./checkout').detailsText(o)}</span>
+    <td class="c-main">${o.items.map(i => html`${i.name} × ${i.qty} (${i.offerTotal == null ? rub(i.price) : 'по акции за строку ' + rub(i.offerTotal)})<br>`)}<span class="muted o-det">${require('./checkout').detailsText(o)}</span>
       ${o.comment ? html`<br><i>${o.comment}</i>` : ''}
       ${o.litters ? html`<br><b>Положить наборы: ${o.litters} шт.</b>` : ''}</td>
     <td data-label="Сумма">${rub(o.total)}<br><span class="muted">баллами ${pts(o.points_used)}</span>
@@ -463,7 +463,8 @@ function loyalty({ tiers, promos, counts, tierCounts }) {
   ${tiers.map(t => tierForm(t))}
   <details class="panel"><summary><b>+ Новый уровень</b></summary>${tierForm(null)}</details>
 
-  <h2>Акции</h2>
+  <h2>Акции</h2><p><a class="btn small" href="/manager/offers">Акции на товары →</a></p>
+  <h3>Объявления для участников</h3>
   <form method="post" action="/admin/loyalty/promos" class="panel form">
     <h3 class="h3">Новая акция</h3>
     <label>Заголовок*<input name="title" required maxlength="150" placeholder="−10% на корм для щенков"></label>

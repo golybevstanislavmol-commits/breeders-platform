@@ -12,7 +12,7 @@
   const submitText = submit.textContent;
   const stores = JSON.parse(form.dataset.stores);
   const orderWarehouse=field('orderWarehouse');
-  orderWarehouse.addEventListener('change',()=>totals());
+  orderWarehouse.addEventListener('change',()=>loyalty ? loyalty.refresh() : totals());
   form.addEventListener('change',e=>{
     if(['method','payment','point','date','slot'].includes(e.target.name))totals();
   });
@@ -21,6 +21,11 @@
   const lineSeries = choice => choice?.map(({key, packs}) => ({key, packs})) ?? null;
   const repeat = field('repeat_id');
   const edit = field('version');
+  const savedOffer = JSON.parse(edit?.dataset.offer || 'null');
+  if (savedOffer) {
+    orderWarehouse.disabled = true;
+    el('picker-open').hidden = true;
+  }
   let lock;
   const spent = Number(edit?.dataset.points) || 0;
   const initialLines = JSON.parse((edit || repeat)?.dataset.lines || '[]');
@@ -695,6 +700,7 @@
     return info;
   }
   const loyalty = edit ? null : window.deskPoints({form, field, el, request, totals, money});
+  const offers = window.deskOffers({form, el, node, money, cart, loyalty, saved:savedOffer});
   const notes = window.deskNotes?.(form,edit);
   let selectedPhone = '', selectedName = '', buyerLookup;
   function selectClient(c, matched = false) {
@@ -775,6 +781,7 @@
     }
     info.append(title, node('small', '',
       [p.pack, p.sku && 'Арт. ' + p.sku, !inCart && money(+p.price)].filter(Boolean).join(' · ')));
+    offers.attach(info,p,inCart);
     // В снимке 1С отсутствующие строки означают ноль. Без снимка остаток по складам неизвестен.
     if (p.unavailable) {
       info.append(node('small', 'df-warning', 'Товар больше недоступен. Можно оставить прежнее количество, уменьшить его или убрать товар.'));
@@ -872,6 +879,18 @@
         continue;
       }
       const row = product(p, true);
+      const series = node('div', 'df-lot-block');
+      series.id = 'df-lot-' + id;
+      series.hidden = true;
+      if (savedOffer) {
+        const original = initialLines.find(l=>l.p?.id===id);
+        const total = original?.offerTotal ?? line.qty * Math.round(p.price * 100) / 100;
+        row.querySelector('.df-info').append(node('b', 'df-fixed-price', line.qty+' шт. · '+money(total)+
+          (original?.offerGiftQty?' · В подарок '+original.offerGiftQty+' шт.':'')));
+        row.append(series);
+        list.append(row);
+        continue;
+      }
       if (line.previousPrice != null) {
         const accept = button('Согласовано', () => {
           delete line.previousPrice;
@@ -893,6 +912,7 @@
       row.querySelector('.df-info').append(shortage);
       const controls = node('div', 'df-controls');
       const amount = node('b', 'df-line-total');
+      amount.id = 'df-amount-' + id;
       const pricing = node('div', 'df-pricing');
       const label = node('label', '', 'Цена за шт., ₽');
       const price = node('input');
@@ -947,14 +967,11 @@
         warning.hidden = value !== null;
         reset.hidden = value === +p.price;
         gift.hidden = value === 0;
-        amount.textContent = !qty.validity.valid || value === null ? '—'
+        amount.textContent = amount.dataset.original = !qty.validity.valid || value === null ? '—'
           : value === 0 ? 'Подарок' : money(line.qty * Math.round(value * 100) / 100);
       }
       qty.addEventListener('input', () => { update(); totals(); });
       controls.append(minus, qty, plus, amount, remove);
-      const series = node('div', 'df-lot-block');
-      series.id = 'df-lot-' + id;
-      series.hidden = true;
       row.append(controls, series);
       list.append(row);
       update();
@@ -997,10 +1014,15 @@
       if (price === null) invalidPrice = true;
       else {
         cents += Math.round(price * 100) * qty;
-        if (loyalty) lines.push({qty, price});
+        if (loyalty) lines.push({id:p.id,brand:p.brand,name:p.name,pack:p.pack,sku:p.sku,qty,price,manual:price!==+p.price});
       }
     }
     const priceChanged = [...cart.values()].some(line => line.previousPrice != null);
+    const quote = offers.sync(lines,!blocked && !invalidPrice && !priceChanged && cents<1e14);
+    if (quote?.offer) {
+      cents = Math.round(quote.total*100);
+      count += quote.offer.giftQty || 0;
+    } else if (savedOffer) cents = Math.round(+edit.dataset.total*100);
     const goods = cents / 100;
     const priceError = invalidPrice ? 'Проверьте цены товаров.'
       : goods >= 1e12 ? 'Сумма товаров слишком велика.'
@@ -1008,7 +1030,7 @@
     if (priceError) blocked = true;
     const maxPct = Math.max(0, Math.min(100, Number(edit?.dataset.maxPct || 100)));
     const limit = Math.floor(cents * Math.round(maxPct * 100) / 1000000);
-    const redemption = loyalty?.sync(blocked || priceChanged ? null : lines, goods);
+    const redemption = loyalty?.sync(blocked || priceChanged ? null : quote?.items || lines, goods);
     const points = redemption?.amount ?? spent;
     const pointsConflict = redemption ? redemption.blocked
       : spent > 0 && (goods < spent || (goods < +edit.dataset.total && spent > limit));
@@ -1031,7 +1053,7 @@
     const duplicate = !retryBody && !!buyerLookup?.blocked();
     show('phone-conflict', duplicate);
     submit.hidden = empty || duplicate;
-    submit.disabled = empty || form.inert || lock?.blocked || (!retryBody && (blocked || priceChanged || pointsConflict || lotError || (routed && !calc?.ready)));
+    submit.disabled = empty || form.inert || lock?.blocked || (!retryBody && (blocked || priceChanged || pointsConflict || lotError || loyalty?.pending || (routed && !calc?.ready)));
     const amount = (cents - points * 100 + Math.round((fee || 0) * 100)) / 100;
     const person = edit || field('subject').value === 'new';
     notes?.update({pickup,keep,dynamic,points,address:addressFields?.read(),
@@ -1043,8 +1065,8 @@
     const phones = [edit || field('subject').value === 'new' ? field('phone')?.value : selectedPhone];
     if (field('who')?.checked) phones.push(field('r_phone')?.value);
     el('phone-warning').hidden = !phones.some(v => v?.trim() && !/^[78]?9\d{9}$/.test(v.replace(/\D/g,'')));
-    el('count').textContent = 'Товары · ' + count + ' шт.';
-    el('cost').textContent = money(goods);
+    el('count').textContent = (quote?.offer || savedOffer ? 'До скидки · ' : 'Товары · ') + count + ' шт.';
+    el('cost').textContent = money(savedOffer?.subtotal ?? quote?.subtotal ?? goods);
     el('picker-count').textContent = 'В заказе · ' + count + ' шт.';
     el('picker-cost').textContent = blocked ? 'Проверьте состав' : money(goods);
     el('method').textContent = pickup ? 'Самовывоз' : 'Доставка';
@@ -1059,7 +1081,7 @@
     el('fee').textContent = routed ? calc?.caption || 'Обновите страницу' : fee == null ? 'Уточнить' : fee ? money(fee) : 'Бесплатно';
     el('caption').textContent = empty ? 'Итого' : blocked ? 'Промежуточно' : fee == null ? 'Без доставки' : edit ? 'К оплате' : 'Итого';
     el('amount').textContent = pointsConflict ? '—' : money(amount);
-    return { fee, keep, points };
+    return { fee, keep, points, quote };
   }
   form.addEventListener('input', e => {
     error('');
@@ -1072,7 +1094,7 @@
     if (e.key === 'Enter' && e.target.tagName === 'INPUT') e.preventDefault();
   });
   function payload() {
-    const { fee, keep, points } = totals();
+    const { fee, keep, points, quote } = totals();
     if (submit.disabled) return;
     if (!notes && el('notes')) return error('Не удалось загрузить комментарии 1С. Обновите страницу.');
     const body = new URLSearchParams(new FormData(form));
@@ -1082,6 +1104,7 @@
     }
     body.set('expected_delivery', fee == null ? '' : String(fee));
     if (!edit) body.set('points', String(points));
+    if (quote?.offer) body.set('expected_offer', offerStamp(quote));
     if (keep) body.set('keep_delivery', '1');
     if (field('who')) body.set('who', field('who').checked ? 'other' : 'me');
     body.set('lines', JSON.stringify([...cart.values()].map(({ p, qty, customPrice, seriesChoice }) =>

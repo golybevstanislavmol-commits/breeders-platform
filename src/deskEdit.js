@@ -42,13 +42,13 @@ async function prepare(db,user,id,href) {
     o.points_used ? loyalty(db,o.user_id) : null,
   ]);
   const byId=new Map(products.rows.map(p=>[p.id,p]));
-  const lines=o.items.map(({product_id:id,qty,name,sku,price,seriesChoice})=>{
+  const lines=o.items.map(({product_id:id,qty,name,sku,price,seriesChoice,offerTotal,offerGiftQty})=>{
     const current=byId.get(id);
     const same=current && (current.sku||'')===(sku||'');
     // Старую позицию можно сохранить или убрать даже после снятия товара с продажи.
     const p=!Number.isInteger(id) ? null : same && current.active && current.price>0
       ? {...current,price} : {id,name,sku,price,unavailable:true};
-    return {p,qty,name,price,seriesChoice:require('./deskSeries').forEditor(seriesChoice)};
+    return {p,qty,name,price,offerTotal,offerGiftQty,seriesChoice:require('./deskSeries').forEditor(seriesChoice)};
   });
   return {client:buyer,edit:{id:o.id,linked:!!o.exchange,href,version:version(o),lines,
     seriesNotice:require('./deskSeries').notice(o.series_alert),details:o.details,notes:o.displayNotes,comment:o.comment,address:o.address,
@@ -214,6 +214,13 @@ async function save(db,req) {
   check(b.revision===checkoutRevision(cfg,'desk'),'Условия оформления изменились. Обновите форму заказа.');
   const items=await D.cart(db,b.lines,o.items);
   const total=totalFor(items);
+  const offer=o.details?.offer;
+  if (offer) {
+    // Условия могли измениться или истечь. Для правки адреса, оплаты и серий
+    // сохраняем исходное распределение скидки вплоть до копейки.
+    check(items.length===o.items.length && total===o.total && items.every((line,i)=>isDeepStrictEqual(line,o.items[i])),
+      'Состав и цены акционного заказа закреплены. Чтобы изменить товары, повторите заказ с актуальными акциями.');
+  }
   check(total>0 && total<1e12,'Проверьте сумму товаров.',400);
   if (o.points_used) {
     check(total>=o.points_used && (total>=o.total || maxRedeem(total,(await loyalty(db,o.user_id)).tier)>=o.points_used),
@@ -227,6 +234,10 @@ async function save(db,req) {
   if (o.displayNotes) D.applyNotes(details,o.stopped?{}:b,o.id,o.displayNotes);
   const routingError=await require('./onec/orderRouting').apply(details,b,o);
   check(!routingError,routingError,409);
+  if (offer) {
+    check(details.orderWarehouse===o.details.orderWarehouse,'Для заказа с акцией нельзя менять склад.');
+    details.offer=offer;
+  }
   await require('./deskSeries').apply(db,items,b.lines,details,o);
   const kennelsSaved=await D.saveKennels(db,req,o.user_id,o.stopped);
   const before=o.displayNotes?{...o,details:{...o.details,onecNotes:o.displayNotes}}:o;

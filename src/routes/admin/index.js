@@ -17,6 +17,7 @@ module.exports = function register(app) {
     render:async(req,res,content)=>adminPage(req,res,'База заводчиков',
       html`${A.tabs('breeders',await counts())}<div class="archive">${content}</div>`)});
 
+  require('./productOffers')(app);
   staff.register({app,pool,admin,auth,wrap,flash,page,inTx,normPhone,checkoutConfig});
   require('../../analyticsViews').register({app,pool,admin,wrap,flash,inTx,
     render:async(req,res,content)=>adminPage(req,res,'Аналитика',

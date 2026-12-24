@@ -36,7 +36,7 @@ function panel(o,row,suggestion,client){
  <button class="btn small ghost">Снять с очереди до отправки</button></form>`:''}
  ${enabled()&&['error','synced'].includes(row?.state)?html`<form method="post" action="${path}/retry">
  <button class="btn small ghost">${j.action==='poll'?'Обновить из 1С':'Повторить с проверкой номера'}</button></form>`:''}
- ${o.status==='confirmed'&&!blocked&&(!row||enabled()&&row.state==='synced'&&j.remote==='КОбеспечению')?html`
+ ${o.status==='confirmed'&&!blocked&&(!row||!o.details?.offer&&enabled()&&row.state==='synced'&&j.remote==='КОбеспечению')?html`
  <form method="post" action="${path}/plan">
  ${row?html`<h3>Изменить состав</h3><p>Ноль убирает позицию. Изменения появятся на сайте после перепроведения.</p>
  ${o.items.map((t,i)=>html`<label>${t.name} · ${rub(t.price)}<input type="number" min="0" max="999" required name="qty${i}" value="${t.qty}"></label>`)}

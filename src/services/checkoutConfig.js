@@ -1,7 +1,7 @@
 const { createHmac, randomBytes, randomUUID } = require('node:crypto');
 const CO = require('../checkout');
 const FEED = require('../feed');
-const { cents } = require('../money');
+const { cents, lineCents } = require('../money');
 const delivery = require('../delivery/config');
 const { pool } = require('../db');
 
@@ -27,14 +27,22 @@ function checkoutRevision(cfg, key, saved = []) {
   return sign(['delivery', key, cfg, addresses]);
 }
 
-function cartRevision(cart, key, userId) {
-  const lines = [...cart].sort((a,b) => a.id-b.id).map(p => [p.id, p.sku, p.brand, p.name, p.pack, p.qty, cents(p.price)]);
-  return sign(['cart', key, userId, lines]);
+function cartRevision(cart, key, userId, pricing) {
+  const sorted = items => [...items].sort((a,b) => a.id-b.id);
+  const fields = p => [p.id, p.sku, p.brand, p.name, p.pack, p.qty, cents(p.price)];
+  const snapshot = ['cart', key, userId, sorted(cart).map(fields)];
+  // Даже при равном итоге могут измениться акция, подарок или распределение скидки.
+  if (pricing?.offer) {
+    snapshot.push(pricing.offer, sorted(pricing.items).map(p => [
+      ...fields(p), p.offerGiftQty || 0, cents(p.offerPrice ?? p.price), lineCents(p)
+    ]));
+  }
+  return sign(snapshot);
 }
 
-function checkoutKey(cfg, saved, items, userId) {
+function checkoutKey(cfg, saved, items, userId, pricing) {
   const key = randomUUID();
-  return [key, checkoutRevision(cfg, key, saved), cartRevision(items, key, userId)].join('.');
+  return [key, checkoutRevision(cfg, key, saved), cartRevision(items, key, userId, pricing)].join('.');
 }
 
 function readCheckoutKey(value) {

@@ -26,7 +26,7 @@ function diff(before, after) {
   for (const id of new Set([...old.keys(),...next.keys()])) {
     const a=old.get(id), b=next.get(id), item=b||a;
     const label=[item.name,item.sku].filter(Boolean).join(' · ') || 'Товар № '+item.product_id;
-    const value=i=>i ? i.qty+' шт. × '+rub(i.price) : '';
+    const value=i=>!i ? '' : i.offerTotal==null ? i.qty+' шт. × '+rub(i.price) : i.qty+' шт. · по акции '+rub(i.offerTotal);
     // Количество сохраняем отдельно, чтобы отличать изменение состава от
     // переоценки без разбора названия товара и форматированной суммы.
     const fromQty=Number(a?.qty??0), toQty=Number(b?.qty??0);
@@ -38,6 +38,7 @@ function diff(before, after) {
   const a=before.details||{}, b=after.details||{};
   const field=(title,fn,personal)=>add(title,fn(a),fn(b),personal);
   const { METHODS, PAYMENTS }=require('./checkout');
+  field('Акция',d=>d.offer?.title);
   field('Способ получения',d=>METHODS[d.method]||d.method);
   field('Оплата',d=>PAYMENTS[d.payment]?.[0]||d.payment);
   field('Проверка оплаты',d=>d.payment_review?'Требуется':'');

@@ -10,8 +10,9 @@
 .au-card .panel { margin-bottom:16px; }
 .au-card .grid2 > div, .au-create .grid2 > label { min-width:0; }
 .au-card .mini select { width:100%; }
-.au-card #first-password, .au-card #access { scroll-margin-top:70px; }
-.au-card #access form { margin-top:16px; }
+.au-card #first-password, .au-card #change-password, .au-card #access { scroll-margin-top:70px; }
+.au-card #change-password form, .au-card #access form { margin-top:16px; }
+.au-card #change-password summary { color:var(--blue); cursor:pointer; }
 .au-card summary { font-weight:700; }
 .au-card summary span { color:var(--blue); font-size:14px; margin-left:8px; }
 .au-identity, .au-choices { display:grid; grid-template-columns:minmax(0,1fr); border:0; padding:0; gap:8px; margin:0; min-width:0; }

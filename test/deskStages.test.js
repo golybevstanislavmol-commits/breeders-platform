@@ -147,6 +147,30 @@ test('В карточке видны изменения состава из 1С,
   }
 });
 
+test('Автор правки цены на сайте виден и после подтверждения в 1С, включая старые записи',()=>{
+  const {diff}=require('../src/orderAudit');
+  const item={product_id:1,sku:'230346',name:'Корм',qty:6,price:1980};
+  const before={...sample,items:[item],total:11880};
+  const after={...sample,items:[{...item,price:1683}],total:10098};
+  const event={created:sample.created_at,source:'onec',actor:12,name:'Ирина <Тест>',
+    from_status:'new',status:'new',changes:diff(before,after),note:'Изменения заказа подтверждены в 1С'};
+  for(const base of [manager,'/admin/desk']){
+    const history=change=>String(detail(base,after,[{...event,...change}],'token','',null,[],data,0))
+      .split('id="ds-history"')[1].replace(/\s+/g,' ');
+    const edit=history({});
+    assert.match(edit,/Заказ изменён на сайте<\/b> <small>[^<]+ · Ирина &lt;Тест&gt;<\/small> <p>Изменения заказа подтверждены в 1С<\/p>/);
+    assert.doesNotMatch(edit,/инициатор|<Тест>/);
+    assert.match(edit,/6 шт\. × 1 980 ₽[^]*6 шт\. × 1 683 ₽[^]*11 880 ₽[^]*10 098 ₽/);
+    assert.match(history({name:null}),/Заказ изменён на сайте[^]* · Сотрудник<\/small>/);
+    const incoming=history({actor:null,name:null,note:'Заказ изменён в 1С'});
+    assert.match(incoming,/ · 1С<\/small>/);
+    assert.doesNotMatch(incoming,/Заказ изменён на сайте/);
+    const reconcile=history({note:'Приняты данные из заказа 1С № 00УТ-000123'});
+    assert.match(reconcile,/ · 1С · инициатор Ирина &lt;Тест&gt;/);
+    assert.doesNotMatch(reconcile,/Заказ изменён на сайте/);
+  }
+});
+
 test('Правка на сайте, пересортировка и изменение цены не выдают себя за изменение количества в 1С',()=>{
   const {diff}=require('../src/orderAudit');
   const item={product_id:1,sku:'100',name:'Корм',qty:2,price:150};

@@ -210,7 +210,7 @@ async function finish(db,id,job,result,review){
   const {rows:[updated]}=await db.query(`UPDATE orders SET items=$2,total=$3,address=$4,details=$5,comment=$6,
     edit_revision=edit_revision+1,updated_at=now() WHERE id=$1 RETURNING *`,
     [id,JSON.stringify(items),total,address,details,comment]);
-  await audit.record(db,o,actor,{source:'onec',note:'Изменения заказа подтверждены в 1С',changes:audit.diff(o,updated)});
+  await audit.record(db,o,actor,{source:'onec',note:audit.siteEditConfirmation,changes:audit.diff(o,updated)});
   if(job.editActor)await require('../orderDraft').clear(db,id,actor);
   Object.assign(o,updated);
  }

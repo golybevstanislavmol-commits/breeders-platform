@@ -72,6 +72,22 @@ test('Личные сообщения администратору о заказ
     out.length=0;
   });
 
+  await t.test('Подтверждение правки сайта сохраняет роль автора, принятие данных из 1С сохраняет источник',async()=>{
+    const manager=await one("SELECT id FROM users WHERE tg_chat_id=203");
+    const confirmed='Изменения заказа подтверждены в 1С';
+    for (const [actor,note,origin] of [[manager.id,confirmed,'Менеджер'],[admin.id,confirmed,'Администратор'],
+      [manager.id,'Приняты данные из заказа 1С № 00УТ-019777','1С']]) {
+      await record(db,order,actor,{source:'onec',note,changes});
+      await flush();
+      assert.deepEqual(chats(),both);
+      for (const m of out) {
+        assert.equal(m.text.split('\n')[1],origin+' · 116,25 ₽');
+        assert.doesNotMatch(m.text,/Тест|Секрет|Номер телефона/);
+      }
+      out.length=0;
+    }
+  });
+
   await t.test('Сводка с 21:00 МСК один раз на пользователя независимо от расписания питомника',async()=>{
     await schedule(db,new Date(+current-1));
     await flush();

@@ -3,7 +3,7 @@ const tls = require('node:tls');
 const { X509Certificate } = require('node:crypto');
 
 const russianRootFingerprint = 'D2:6D:2D:02:31:B7:C3:9F:92:CC:73:85:12:BA:54:10:35:19:E4:40:5D:68:B5:BD:70:3E:97:88:CA:8E:CF:31';
-const failure = code => Object.assign(new Error('Не получен ответ платёжного шлюза.'), {code});
+const failure = (code,status) => Object.assign(new Error('Не получен ответ платёжного шлюза.'), {code,status});
 
 function networkCode(err, signal) {
   const code = err?.cause?.code || err?.code;
@@ -46,7 +46,7 @@ function withCertificate(url, options, pem, fingerprint) {
     }, response => {
       if (response.statusCode !== 200) {
         response.destroy();
-        reject(failure('http'));
+        reject(failure('http',response.statusCode));
         return;
       }
       readJson(response).then(resolve, reject);

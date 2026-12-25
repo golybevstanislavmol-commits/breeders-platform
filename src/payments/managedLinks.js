@@ -2,7 +2,7 @@ const {randomBytes}=require('node:crypto');
 const {current}=require('../orderEditLocks');
 const {ref}=require('../onec/identity');
 const {rub}=require('../html');
-const {liveForm}=require('./gateway');
+const {liveForm,diagnostic}=require('./gateway');
 const {check,amount,numberLink,publicLink,message,contacts}=require('./orderBill');
 const {expiry,registration,verifyCallback}=require('./sberRegistration');
 const {enabled,error,validCode,snapshot,ledger,last,ready,sameOrder,validateUt,received,
@@ -104,27 +104,34 @@ function managed({db,tx,env,bank,readState,verify,readPayments,notify=notifyMana
       return {link,data};
     });
     if (!reserved) return false;
-    const {link,data}=reserved;
+    return register(reserved);
+  }
+
+  async function register({link,data},retry=false) {
+    const id=link.order_id, started=Date.now();
     let answer;
     try {
       answer=await bank.call('register',data);
       check(liveForm(answer?.formUrl,answer?.orderId));
     } catch (err) {
-      const refused=/^[1-9]\d{0,3}$/.test(err?.code);
+      const {code,reason}=diagnostic(err);
+      const refused=/^[1-9]\d{0,3}$/.test(code);
+      console.warn('sber orders register unresolved',id,code,reason,Date.now()-started+'ms');
       await tx(async c=>{
         const o=await snapshot(c,id,true);
-        await c.query(`UPDATE order_payment_links SET failed_at=now(),refused=$2,
-          next_check=CASE WHEN $2 THEN NULL ELSE next_check END WHERE code=$1`,[link.code,refused]);
+        const saved=await c.query(`UPDATE order_payment_links SET failed_at=coalesce(failed_at,now()),refused=$2,
+          next_check=CASE WHEN $2 THEN NULL ELSE next_check END WHERE code=$1
+          AND bank_id IS NULL AND bank_state IS NULL AND closed_at IS NULL`,[link.code,refused]);
+        if (!saved.rowCount) return;
         await history(c,o,'Сбер не подтвердил выдачу ссылки. Проверьте статус платежа.',true);
       });
-      console.warn('sber orders register unresolved',id,refused?err.code:'unknown');
       return false;
     }
-    return tx(async c=>{
+    const issued=await tx(async c=>{
       const o=await snapshot(c,id,true);
       const l=await last(c,id);
-      check(l?.code===link.code && !l.state,error);
-      await c.query(`UPDATE order_payment_links SET form_url=$2,bank_id=$3,bank_checked_at=clock_timestamp(),
+      check(l?.code===link.code && !l.state && !l.bank_id && !l.closed_at && !l.refused,error);
+      await c.query(`UPDATE order_payment_links SET form_url=$2,bank_id=$3,failed_at=NULL,bank_checked_at=clock_timestamp(),
         bank_state='pending',next_check=now()+interval '5 minutes' WHERE code=$1`,[l.code,answer.formUrl,answer.orderId]);
       const b=await project(c,o,env);
       if (!sameOrder(o,l) || o.job?.shipment?.paymentConflict || b.unsafe || b.due!==Number(l.amount_kopecks)) {
@@ -132,13 +139,60 @@ function managed({db,tx,env,bank,readState,verify,readPayments,notify=notifyMana
         await c.query('UPDATE order_payment_links SET next_check=now() WHERE code=$1',[l.code]);
         return false;
       }
-      await history(c,o,(b.paid?'Готова доплата':'Готова оплата')+' · '+l.bank_number+' · '+rub(b.due/100),!!old);
+      await history(c,o,(b.paid?'Готова доплата':'Готова оплата')+' · '+l.bank_number+' · '+rub(b.due/100),l.code!==l.public_code);
       return true;
     });
+    console.log('sber orders register',id,retry?'retry':'new',issued?'ready':'blocked',Date.now()-started+'ms');
+    return issued;
+  }
+
+  // Только первая несостоявшаяся регистрация. Платежи, доплаты и явные отказы
+  // не переоткрываем. Публичная ссылка, номер в банке и срок остаются прежними.
+  function retryable(o,rows,code) {
+    const l=rows[0];
+    if (!ready(o) || o.onec_review || rows.length!==1 || l.code!==code || l.public_code!==code ||
+        !l.managed || !sameOrder(o,l) || l.bank_number!==o.job.number || l.page_ref!==l.ut_ref ||
+        !l.failed_at || l.refused || l.closed_at || l.paid_at || l.invalidated_at || l.decline_attempted_at ||
+        l.bank_id || l.form_url || l.state || l.checked_at || l.sms_at || !l.retry_started_at ||
+        Number(l.credit_kopecks)!==0 || Number(l.refunded_kopecks)!==0 || Number(l.amount_kopecks)!==amount(o) ||
+        Date.now()-l.retry_started_at>90000 ||
+        Date.now()-l.created_at<60000 || l.expires_at<=Date.now()+60000) return false;
+    const b=balance(o,rows);
+    return !b.unsafe && !b.paid && b.due===amount(o);
+  }
+
+  async function recover({order_id:id,code}) {
+    const initial=await snapshot(db,id);
+    const stop=reason=>console.warn('sber orders retry blocked',id,reason);
+    if (!retryable(initial,await ledger(db,id),code)) return stop('order');
+    const p=await inspect(initial);
+    if (!p || p.paid || p.state!=='unpaid' || !Array.isArray(p.credits) || p.credits.length) return stop('settlement');
+    try {
+      await bank.call('getOrderStatusExtended',{orderNumber:initial.job.number,language:'ru'});
+      return stop('bank_record_exists');
+    } catch (err) {
+      const verdict=diagnostic(err);
+      if (verdict.code!=='5' || verdict.reason!=='order_not_found') return stop(verdict.reason);
+    }
+    const reserved=await tx(async c=>{
+      const o=await snapshot(c,id,true);
+      const rows=await ledger(c,id), l=rows[0];
+      if (!enabled(env) || !retryable(o,rows,code) || o.job.version!==initial.job.version ||
+          o.job.ref!==initial.job.ref || o.job.hash!==initial.job.hash || o.job.number!==initial.job.number ||
+          amount(o)!==p.due || await current(c,id) ||
+          (await c.query('SELECT FROM order_payment_checks WHERE order_id=$1',[id])).rowCount) return;
+      await remember(c,o,p,rows);
+      await history(c,o,'Повторная регистрация оплаты после сверки с 1С и Сбером · '+l.bank_number);
+      return {link:l,data:registration({...l,buyer_email:o.buyer_email},env)};
+    });
+    if (!reserved) return stop('changed');
+    return register(reserved,true);
   }
 
   async function sync(link,{opening=false,allowDecline=true}={}) {
     check(link?.managed && !link.refused && (link.bank_id || link.failed_at || Date.now()-link.created_at>60000),error);
+    // Пока идёт повтор, ручной опрос не должен привязать номер без URL раньше ответа register.
+    check(link.bank_id || !link.retry_started_at || Date.now()-link.retry_started_at>=120000,error);
     const r=await readState(link);
     const before=await snapshot(db,link.order_id);
     const preflight=opening && enabled(env) && !link.closed_at && r.registered && ready(before) &&
@@ -148,7 +202,8 @@ function managed({db,tx,env,bank,readState,verify,readPayments,notify=notifyMana
       const o=await snapshot(c,link.order_id,true);
       const rows=await ledger(c,link.order_id);
       const l=rows.find(t=>t.code===link.code);
-      check(o && l && l.bank_id===link.bank_id && l.state===link.state &&
+      check(o && l && !l.refused && l.bank_id===link.bank_id && l.state===link.state &&
+        l.retry_started_at?.getTime()===link.retry_started_at?.getTime() &&
         l.checked_at?.getTime()===link.checked_at?.getTime(),error);
       const credited=await saveBank(c,o,l,r);
       const updated=await ledger(c,o.id), active=updated.at(-1);
@@ -284,7 +339,30 @@ function managed({db,tx,env,bank,readState,verify,readPayments,notify=notifyMana
     });
   }
 
+  let retryChecked=false;
+  async function requestedRetry() {
+    // Только по разовой команде оператора. Номер сайта, номер документа и сумма
+    // должны совпасть с одной попыткой, уже существовавшей в момент команды.
+    const match=/^([1-9]\d{0,9})\|([A-ZА-ЯЁ0-9-]{1,36})\|([1-9]\d{0,11})\|(\d{10})$/u.exec(env.SBER_ORDER_RETRY);
+    if (!match || Number(match[1])>2147483647) return console.warn('sber orders invalid retry request');
+    const [,id,number,kopecks,issued]=match;
+    const {rows:[retry]}=await db.query(`UPDATE order_payment_links SET retry_started_at=clock_timestamp(),
+      next_check=clock_timestamp()+interval '2 minutes'
+      WHERE order_id=$1 AND bank_number=$2 AND amount_kopecks=$3 AND total_kopecks=$3
+        AND retry_started_at IS NULL AND failed_at<=to_timestamp($4)
+        AND to_timestamp($4) BETWEEN clock_timestamp()-interval '15 minutes' AND clock_timestamp()
+        AND managed AND NOT refused AND bank_id IS NULL AND closed_at IS NULL
+      RETURNING order_id,code`,[id,number,kopecks,issued]);
+    if (!retry) return console.warn('sber orders retry skipped',id);
+    return recover(retry);
+  }
+
   async function tick() {
+    if (!retryChecked && enabled(env) && env.SBER_ORDER_RETRY) {
+      retryChecked=true;
+      try { await requestedRetry(); }
+      catch { console.warn('sber orders retry verification failed'); }
+    }
     const due=await db.query(`UPDATE order_payment_links SET next_check=now()+interval '5 minutes'
       WHERE code IN (SELECT code FROM order_payment_links WHERE managed AND next_check<=now()
          ORDER BY next_check LIMIT 10 FOR UPDATE SKIP LOCKED) RETURNING order_id,code`);
@@ -297,7 +375,10 @@ function managed({db,tx,env,bank,readState,verify,readPayments,notify=notifyMana
           continue;
         }
         await sync(l);
-      } catch { console.warn('sber orders pending status',row.order_id); }
+      } catch (err) {
+        const {code,reason}=diagnostic(err);
+        console.warn('sber orders pending status',row.order_id,code,reason);
+      }
     }
     if (!enabled(env)) return;
     const {rows:[row]}=await db.query(`UPDATE orders SET sber_next_try=now()+interval '5 minutes' WHERE id=(

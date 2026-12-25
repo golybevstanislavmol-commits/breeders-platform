@@ -1,5 +1,6 @@
 const { networkCode, readJson, withCertificate, russianRootFingerprint } = require('./bankTransport');
-const { X509Certificate } = require('node:crypto');
+const { readFileSync } = require('node:fs');
+const { join } = require('node:path');
 
 // Учебные операции всегда остаются на тестовом хосте.
 const origin = 'https://ecomtest.sberbank.ru';
@@ -38,9 +39,31 @@ function validForm(value, orderId) {
   }
 }
 
-function failure(code = 'unknown') {
+function failure(code = 'unknown', reason = code) {
   // Тексты ошибок банка и fetch могут содержать платёжные данные и пароль.
-  return Object.assign(new Error('Не удалось подтвердить результат запроса к Сберу.'), { code });
+  return Object.assign(new Error('Не удалось подтвердить результат запроса к Сберу.'), { code, reason });
+}
+
+// Ошибка 5 также приходит при отказе в доступе и неверных параметрах.
+// Разрешение на повтор даёт только однозначный ответ на запрос по номеру.
+function bankReason(operation, data, result) {
+  if (String(result.errorCode) === '5' && typeof result.errorMessage === 'string') {
+    const message = result.errorMessage.trim();
+    if (operation === 'getOrderStatusExtended' && data.orderNumber && !data.orderId &&
+        /^Заказ не найден\.?$/i.test(message) &&
+        Object.keys(result).every(key => ['errorCode','errorMessage'].includes(key))) return 'order_not_found';
+    if (/^Доступ запрещен\.?$/i.test(message)) return 'access_denied';
+  }
+  return 'bank_rejected';
+}
+
+// Не переносим в журнал произвольные поля исключений, номера карт, URL или тексты ответов.
+function diagnostic(err) {
+  const code = typeof err?.code === 'string' && /^(?:[1-9]\d{0,3}|timeout|tls)$/.test(err.code) ? err.code : 'unknown';
+  const reason = typeof err?.reason === 'string' &&
+    /^(?:http_[1-5]\d\d|invalid_json|invalid_response|invalid_form|invalid_id|number_mismatch|order_not_found|bank_rejected|access_denied|network|timeout|tls)$/.test(err.reason)
+    ? err.reason : 'unknown';
+  return {code,reason};
 }
 
 function createGateway(env = process.env, request = fetch) {
@@ -55,25 +78,18 @@ function liveForm(value, id) {
 }
 
 function createOrderGateway(env=process.env,request=fetch) {
-  // Дополнительный корень НУЦ разрешён только при совпадении отпечатка.
-  let ca=env.SBER_PROD_CA_PEM;
-  if (!ca && env.SBER_TEST_CA_PEM) {
-    try {
-      const cert=new X509Certificate(env.SBER_TEST_CA_PEM.replace(/(?:\\r)?\\n/g,'\n').trim());
-      if (cert.ca && cert.fingerprint256===russianRootFingerprint)
-        ca=cert.toString();
-    } catch { /* Остаётся системное доверие TLS. */ }
-  }
+  // Рабочее соединение не зависит от переменных тестового банка.
+  const ca=env.SBER_PROD_CA_PEM?.trim();
   const allowed = { getOrderStatusExtended: paths.getOrderStatusExtended };
   if (env.SBER_ORDER_LINKS === '1') {
     allowed.register = paths.register;
     allowed.decline = paths.decline;
   }
-  return gateway({origin:'https://epay.sberbank.ru',request,validForm:liveForm,ca,
+  return gateway({origin:'https://epay.sberbank.ru',request,validForm:liveForm,ca,production:true,
     username:env.SBER_PROD_USERNAME,password:env.SBER_PROD_PASSWORD,paths:allowed});
 }
 
-function gateway({origin,paths,request,validForm,username,password,ca}) {
+function gateway({origin,paths,request,validForm,username,password,ca,production=false}) {
   async function call(operation, data) {
     if (!username?.trim() || !password?.trim() || typeof operation !== 'string' || !Object.hasOwn(paths, operation) ||
         !object(data) || (data.orderId != null && !uuid(data.orderId))) throw failure();
@@ -91,35 +107,41 @@ function gateway({origin,paths,request,validForm,username,password,ca}) {
         method: 'POST', redirect: 'error', signal,
         headers: { 'Content-Type': 'application/json', Accept: 'application/json' }, body,
       };
-      if (request === fetch && ca?.trim()) {
-        result = await withCertificate(url, options, ca);
+      if (request === fetch && (production || ca?.trim())) {
+        const root = ca || readFileSync(join(__dirname,'russian-trusted-root.pem'),'utf8');
+        result = await withCertificate(url, options, root, ca ? undefined : russianRootFingerprint);
       } else {
         if (request === fetch && process.env.NODE_TLS_REJECT_UNAUTHORIZED === '0') throw failure('tls');
         const res = await request(url, options);
-        if (!res.ok || res.redirected || res.status !== 200) throw failure();
+        if (!res.ok || res.redirected || res.status !== 200) throw Object.assign(new Error(),{code:'http',status:res.status});
         result = res.body ? await readJson(res.body) : await res.json();
       }
     } catch (e) {
-      throw failure(networkCode(e, signal));
+      if (e?.code === 'http' && Number.isInteger(e.status) && e.status>=100 && e.status<600)
+        throw failure('unknown','http_'+e.status);
+      if (e instanceof SyntaxError) throw failure('unknown','invalid_json');
+      const code = networkCode(e, signal);
+      throw failure(code,code==='unknown'?'network':code);
     }
 
-    if (!object(result)) throw failure();
+    if (!object(result)) throw failure('unknown','invalid_response');
     if (Object.hasOwn(result, 'errorCode') && !success(result.errorCode)) {
       const code = result.errorCode;
       if ((typeof code === 'string' || Number.isInteger(code)) && /^[1-9]\d{0,3}$/.test(String(code))) {
-        throw failure(String(code));
+        throw failure(String(code),bankReason(operation,data,result));
       }
-      throw failure();
+      throw failure('unknown','invalid_response');
     }
     // У API кассы успешный ответ без errorCode. Состояние конкретного чека
     // проверяет вызывающий код, успешный HTTP-ответ его не гарантирует.
-    if (result.success === false || (path.startsWith('v1/') && !success(result.errorCode))) throw failure();
+    if (result.success === false || (path.startsWith('v1/') && !success(result.errorCode))) throw failure('unknown','invalid_response');
     if (operation === 'getReceiptStatus' && !Array.isArray(result.receipts) ||
         operation === 'retryReceipt' && !Array.isArray(result.retryResult) ||
         operation === 'doReceipt' && !uuid(result.orderId)) throw failure();
-    if (result.orderId !== undefined && (!uuid(result.orderId) || (data.orderId && data.orderId !== result.orderId))) throw failure();
-    if (result.orderNumber !== undefined && data.orderNumber && data.orderNumber !== result.orderNumber) throw failure();
-    if (operation === 'register' && (!uuid(result.orderId) || !validForm(result.formUrl, result.orderId))) throw failure();
+    if (result.orderId !== undefined && (!uuid(result.orderId) || (data.orderId && data.orderId !== result.orderId))) throw failure('unknown','invalid_id');
+    if (result.orderNumber !== undefined && data.orderNumber && data.orderNumber !== result.orderNumber) throw failure('unknown','number_mismatch');
+    if (operation === 'register' && !uuid(result.orderId)) throw failure('unknown','invalid_id');
+    if (operation === 'register' && !validForm(result.formUrl, result.orderId)) throw failure('unknown','invalid_form');
     return result;
   }
   return { call };
@@ -220,4 +242,4 @@ function statusShape(response) {
   return [...fields].sort();
 }
 
-module.exports = { createGateway, configured, inspectStatus, statusShape, validForm, createOrderGateway, liveForm };
+module.exports = { createGateway, configured, inspectStatus, statusShape, validForm, createOrderGateway, liveForm, diagnostic };

@@ -3,7 +3,7 @@ const {amount}=require('./orderBill');
 const {validCode}=require('./orderBalance');
 const stamp=date=>new Date(date).toLocaleString('ru-RU',{timeZone:'Europe/Moscow',day:'2-digit',month:'2-digit',year:'2-digit',hour:'2-digit',minute:'2-digit'})+' МСК';
 const states={
-  waiting:['Ждём склад','neutral'],
+  waiting:['Заказ согласовывается','neutral'],
   registering:['Готовим ссылку','neutral'],
   pending:['Ожидает оплаты','pending'],
   review:['Нужна проверка оплаты','pending'],
@@ -20,7 +20,7 @@ const money=kopecks=>rub(kopecks/100);
 const known=value=>Number.isSafeInteger(value) && value>=0;
 const permanent=link=>known(link.total);
 
-function status(link) {
+function status(link,audience='customer') {
   // Старые ссылки передавали только url или признак истечения срока.
   let state=link.state || (link.expired?'expired':link.url?'pending':'review');
   if (!Object.hasOwn(states,state)) state='review';
@@ -32,13 +32,14 @@ function status(link) {
     known(link.due) && link.due>0 && !link.overpaid));
   const url=(managed || canPay) &&
     /^https:\/\/[^/\s]+\/pay#[\w-]{22}$/.test(link.url) && link.url;
-  const title=managed && state==='pending' && link.paid>0 ? 'Частично оплачено' :
+  const title=audience==='staff' && state==='waiting' ? 'Ждем расходник' :
+    managed && state==='pending' && link.paid>0 ? 'Частично оплачено' :
     managed && state==='expired' ? 'Срок оплаты истёк' : label;
-  return {state,label:title,tone,url,canPay,managed};
+  return {state,label:title,tone,url,canPay,managed,audience};
 }
 
 function paymentBadge(link) {
-  const {label,tone,managed}=status(link);
+  const {label,tone,managed}=status(link,'staff');
   return html`<span class="ds-state ds-payment-${tone}">${managed?'Оплата':'Сбер'} · ${label}</span>`;
 }
 
@@ -52,12 +53,13 @@ function amounts(link,view) {
   </dl>`;
 }
 
-function guidance(link,{state,canPay,url},staff=false) {
+function guidance(link,{state,canPay,url,audience}) {
+  const staff=audience==='staff';
   if (canPay) return link.expires && 'Оплатить можно до '+stamp(link.expires);
   if (state==='waiting') {
     if (staff) return 'Оплата станет доступна после оформления расходного ордера на весь заказ.';
-    return url || permanent(link) ? 'Склад готовит заказ. Вернитесь к оплате позже.' :
-      'Ссылка на оплату появится здесь, когда склад подготовит весь заказ.';
+    return audience==='customer' && !url ? 'Ссылка на оплату появится здесь после согласования.' :
+      'Вернитесь к оплате позже.';
   }
   if (state==='registering' || state==='updating') return 'Обновите статус через минуту.';
   if (state==='review' || state==='pending') return staff ? 'Сверьте платёж с банком до повторной оплаты.'
@@ -109,9 +111,9 @@ function paymentPanel(o,action,token) {
         o.status!=='confirmed' || o.cancel_request_id || o.details.sberLink) return '';
     return html`<small>Ссылку покупателю отправляет менеджер вручную. Оплату проверьте в банке.</small>`;
   }
-  const view=status(link);
+  const view=status(link,'staff');
   const {state,label,tone,url,canPay,managed}=view;
-  const note=guidance(link,view,true);
+  const note=guidance(link,view);
   const value=link.total??link.amount??amount(o);
   const renew=state==='expired' && link.renew && link.code;
   const hidden=html`<input type="hidden" name="token" value="${token}">
@@ -158,7 +160,7 @@ const page=(title,content)=>String(html`<!doctype html><html lang="ru"><head>
   </main></body></html>`);
 
 function paymentSummary(code,data,{changed=false,back=false}={}) {
-  const view=status(data);
+  const view=status(data,'public');
   const canPay=view.managed && view.canPay && typeof data.ticket==='string' && data.ticket.length>0;
   const note=guidance(data,view);
   const hidden=html`<input type="hidden" name="code" value="${code}">`;

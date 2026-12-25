@@ -59,8 +59,17 @@ test('Переход на постоянную страницу и конкур�
     assert.equal((await one('SELECT bank_state FROM order_payment_links WHERE code=$1',[code])).bank_state,'paid');
     assert.equal((await one('SELECT bank_state FROM order_payment_links WHERE bank_number=$1',['00УТ-012345/2'])).bank_state,null);
   });
-  await t.test('Два воркера не регистрируют вторую попытку, пока первый ждёт ответа',async()=>{
-    const o=await order('00УТ-012347');
+  for (const retry of [false,true]) await t.test('Два воркера отправляют только одну регистрацию · '+(retry?'повтор':'новая'),async()=>{
+    const o=await order(retry?'00УТ-012348':'00УТ-012347');
+    if (retry) {
+      const code=randomBytes(16).toString('base64url');
+      await db.query(`INSERT INTO order_payment_links
+        (code,order_id,bank_number,edit_revision,amount_kopecks,total_kopecks,managed,order_hash,ut_ref,
+          created_at,expires_at,failed_at,next_check)
+        VALUES($1,$2,$3,0,2300,2300,true,$4,$5,now()-interval '2 minutes',now()+interval '6 days',
+          now()-interval '100 seconds',now())`,[code,o.id,o.job.number,o.job.hash,o.job.ref]);
+      await db.query('INSERT INTO order_payment_pages(order_id,code,ut_ref) VALUES($1,$2,$3)',[o.id,code,o.job.ref]);
+    }
     const {host,port,database,user,password}=db.connectionParameters;
     const second=new Client({host,port,database,user,password,types:require('../src/money').types});
     await second.connect();
@@ -69,13 +78,14 @@ test('Переход на постоянную страницу и конкур�
       const pending=new Promise(resolve=>{release=resolve;});
       const started=new Promise(resolve=>{entered=resolve;});
       const worker=client=>service({
-        env,db:client,tx:async fn=>{
+        env:retry?{...env,SBER_ORDER_RETRY:[o.id,o.job.number,2300,Math.floor(Date.now()/1000)].join('|')}:env,db:client,tx:async fn=>{
           await client.query('BEGIN');
           try {const result=await fn(client); await client.query('COMMIT');return result;}
           catch (err) {await client.query('ROLLBACK');throw err;}
         },
-        verify:async()=>true,readPayments:async([id])=>new Map([[id,{state:'unpaid',closed:false,paid:0,total:2300,due:2300}]]),
+        verify:async()=>true,readPayments:async([id])=>new Map([[id,{state:'unpaid',closed:false,paid:0,total:2300,due:2300,credits:[]}]]),
         bank:{async call(op){
+          if (retry && op==='getOrderStatusExtended') throw Object.assign(Error(),{code:'5',reason:'order_not_found'});
           assert.equal(op,'register'); calls++;
           entered();
           if (calls===1) await pending;

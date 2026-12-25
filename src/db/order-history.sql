@@ -54,6 +54,8 @@ ALTER TABLE order_payment_links ADD COLUMN IF NOT EXISTS managed boolean NOT NUL
 ALTER TABLE order_payment_links ADD COLUMN IF NOT EXISTS next_check timestamptz;
 ALTER TABLE order_payment_links ADD COLUMN IF NOT EXISTS invalidated_at timestamptz;
 ALTER TABLE order_payment_links ADD COLUMN IF NOT EXISTS failed_at timestamptz;
+-- Одно разрешение на повторную сверку и регистрацию той же операции.
+ALTER TABLE order_payment_links ADD COLUMN IF NOT EXISTS retry_started_at timestamptz;
 ALTER TABLE order_payment_links ADD COLUMN IF NOT EXISTS refused boolean NOT NULL DEFAULT false;
 ALTER TABLE order_payment_links ADD COLUMN IF NOT EXISTS paid_at timestamptz;
 ALTER TABLE order_payment_links ADD COLUMN IF NOT EXISTS order_hash text;

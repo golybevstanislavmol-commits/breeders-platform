@@ -1,6 +1,12 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { createOrderGateway, liveForm } = require('../src/payments/gateway');
+const { createOrderGateway, liveForm, diagnostic } = require('../src/payments/gateway');
+const { russianRootFingerprint } = require('../src/payments/bankTransport');
+const { X509Certificate } = require('node:crypto');
+const { EventEmitter } = require('node:events');
+const { Readable } = require('node:stream');
+const https = require('node:https');
+const tls = require('node:tls');
 const { expiry, registration, verifyCallback } = require('../src/payments/sberRegistration');
 
 const env = {
@@ -14,6 +20,67 @@ const link = {
 const orderId = 'a67b0ced-c9a4-4cfb-bce3-b9595afaafc1';
 const formUrl = 'https://epay.sberbank.ru/pp/pay_ru?orderId=' + orderId;
 const callback = data => new URL(data.dynamicCallbackUrl).pathname.split('/').at(-1);
+
+test('Рабочий Сбер использует проверенный корень независимо от тестовой среды', async t => {
+  let calls=0;
+  t.mock.method(https,'request',(url,options,handle)=>{
+    const req=new EventEmitter();
+    calls++;
+    assert.equal(url,'https://epay.sberbank.ru/ecomm/gw/partner/api/v1/register.do');
+    assert.equal(options.rejectUnauthorized,true);
+    assert.equal(options.checkServerIdentity,tls.checkServerIdentity);
+    assert.equal(new X509Certificate(options.ca.at(-1)).fingerprint256,russianRootFingerprint);
+    req.end=body=>{
+      assert.equal(JSON.parse(body).orderNumber,link.bank_number);
+      handle(Object.assign(Readable.from([Buffer.from(JSON.stringify({errorCode:'0',orderId,formUrl}))]),{statusCode:200}));
+    };
+    return req;
+  });
+  const request=registration(link,env);
+  for (const SBER_TEST_CA_PEM of [undefined,'invalid',tls.rootCertificates[0]]) {
+    assert.equal((await createOrderGateway({...env,SBER_TEST_CA_PEM}).call('register',request)).formUrl,formUrl);
+  }
+  await assert.rejects(createOrderGateway({...env,SBER_PROD_CA_PEM:'invalid'}).call('register',request),{code:'tls'});
+  assert.equal(calls,3);
+});
+
+test('Отсутствие заказа подтверждается только явным ответом по его номеру', async () => {
+  const data={orderNumber:link.bank_number,language:'ru'};
+  const missing={errorCode:'5',errorMessage:'Заказ не найден'};
+  for (const [patch,reason='bank_rejected',name='getOrderStatusExtended',body=data] of [
+    [{},'order_not_found'],
+    [{errorCode:5,errorMessage:'Заказ не найден.'},'order_not_found'],
+    [{errorMessage:'Доступ запрещен'},'access_denied'],
+    [{errorMessage:'Мерчант не найден в системе'}], [{errorMessage:'Терминал не найден в системе'}],
+    [{errorMessage:'Заказ не найден, подробности'}], [{errorMessage:undefined}], [{errorCode:7}],
+    [{orderId}], [{orderStatus:0}], [{amount:657550}], [{attributes:[{name:'mdOrder',value:orderId}]}],
+    [{paymentAmountInfo:{depositedAmount:657550}}], [{},'bank_rejected','getOrderStatusExtended',{orderId}],
+    [{},'bank_rejected','register',registration(link,env)],
+  ]) {
+    const gateway=createOrderGateway(env,async()=>Response.json({...missing,...patch}));
+    await assert.rejects(gateway.call(name,body),err=>diagnostic(err).reason===reason);
+  }
+});
+
+test('Диагностика различает ошибки транспорта и формы без данных запроса и ответа', async () => {
+  const privateText='secret-bank-payload';
+  for (const [response,reason] of [
+    [new Response(privateText,{status:429}),'http_429'],
+    [new Response(privateText),'invalid_json'],
+    [Response.json({errorCode:0,orderId,formUrl:privateText}),'invalid_form'],
+    [Response.json({errorCode:0,orderId:privateText,formUrl}),'invalid_id'],
+    [Response.json({errorCode:5,errorMessage:privateText}),'bank_rejected'],
+    [Response.json({errorCode:0,orderId,orderNumber:privateText,formUrl}),'number_mismatch'],
+  ]) {
+    const bank=createOrderGateway(env,async()=>response);
+    await assert.rejects(bank.call('register',registration(link,env)),err=>{
+      assert.equal(diagnostic(err).reason,reason);
+      assert.doesNotMatch(JSON.stringify(err)+err.stack,/secret-bank-payload|example-pass|example-user/);
+      return true;
+    });
+  }
+  assert.deepEqual(diagnostic({code:privateText,reason:privateText}),{code:'unknown',reason:'unknown'});
+});
 
 test('Срок ссылки заканчивается в 23:59:59 МСК через семь календарных дней', () => {
   for (const [now, end] of [

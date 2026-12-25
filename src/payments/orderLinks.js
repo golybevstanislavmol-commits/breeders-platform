@@ -6,7 +6,7 @@ const { current } = require('../orderEditLocks');
 const { record } = require('../orderAudit');
 const { sendMessage } = require('../phones');
 const { guid } = require('../onec/identity');
-const { createOrderGateway, inspectStatus, liveForm } = require('./gateway');
+const { createOrderGateway, inspectStatus, liveForm, diagnostic } = require('./gateway');
 const { check, PaymentError, contacts, amount, eligible, matches, origin, publicLink, message } = require('./orderBill');
 
 const terminal=['paid','refunded','reversed','partial','expired'];
@@ -72,8 +72,8 @@ function service({db=pool,tx=inTx,env=process.env,bank=createOrderGateway(env),s
     let x;
     try {
       x=await bank.call('getOrderStatusExtended',{...(orderId?{orderId}:{orderNumber}),language:'ru'});
-    } catch {
-      throw new PaymentError('Сбер не подтвердил статус. Повторите проверку позже.');
+    } catch (err) {
+      throw Object.assign(new PaymentError('Сбер не подтвердил статус. Повторите проверку позже.'),diagnostic(err));
     }
     const result=inspectStatus(x,expected);
     const id=orderId||result.orderId;

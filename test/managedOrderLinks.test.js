@@ -122,6 +122,7 @@ function mockBank() {
     async call(op, data) {
       calls.push({ op, data });
       if (op === 'register') {
+        if (this.missingRegistration) throw Object.assign(Error('no response'), { code: 'unknown' });
         const orderId = randomUUID(), formUrl = 'https://epay.sberbank.ru/pp/pay_ru?orderId=' + orderId;
         const attempt = { orderId, formUrl, orderNumber: data.orderNumber, amount: data.amount, state: 'pending' };
         attempts.set(orderId, attempt);
@@ -140,6 +141,7 @@ function mockBank() {
       }
       assert.equal(op, 'getOrderStatusExtended');
       if (this.timeout) throw Object.assign(Error('timeout'), { code: 'timeout' });
+      if (!attempt) throw Object.assign(Error('lookup'), this.lookupError || { code: '5', reason: 'order_not_found' });
       const { orderId, orderNumber, amount, state } = attempt;
       const result = { orderId, orderNumber, amount, errorCode: '0', currency: '643' };
       if (state === 'paid') return { ...result, orderStatus: 2, actionCode: 0,
@@ -193,8 +195,9 @@ test('Автоматические ссылки Сбера после прове
       body: { action, edit_revision: String(o.edit_revision), kopecks: String(o.total * 100), code, ...body },
     });
     const bank = mockBank(), sent = [], notifications = [], verified = [], reads = [], payments = new Map();
+    const settings = {...env};
     const makeApi = (options = {}) => service({
-      db, tx, env, bank,
+      db, tx, env:settings, bank,
       verify: async (o, job) => { verified.push([o.id, job.ref]); return true; },
       readPayments: async refs => { reads.push(...refs); return new Map(refs.map(ref => [ref, payments.get(ref) || unpaid])); },
       send: async (...args) => { sent.push(args); return true; },
@@ -232,7 +235,7 @@ test('Автоматические ссылки Сбера после прове
     };
     const link = o => first('SELECT * FROM order_payment_links WHERE order_id=$1 AND closed_at IS NULL', [o.id]);
     const status = o => first('SELECT * FROM order_payment_checks WHERE order_id=$1', [o.id]);
-    await run({ sub, api, makeApi, order, req, bank, sent, verified, reads, notifications, due, link, status, resize, poll });
+    await run({ sub, api, makeApi, order, req, bank, sent, verified, reads, notifications, due, link, status, resize, poll, payments, settings });
   });
 
   async function checkItems(ctx, routes, o, { digits=buyer.phone.slice(-4), status=200, code } = {}) {
@@ -644,6 +647,158 @@ test('Автоматические ссылки Сбера после прове
     assert.equal(sent.length, 0);
     assert.equal(bank.registrations().length, 1);
   });
+
+  // Потерянный ответ сам по себе не даёт разрешения на повторную регистрацию.
+  async function failedRegistration(ctx, { existing, requested = true } = {}) {
+    const { order, payments, bank, api, link } = ctx;
+    const o = await order();
+    payments.set(o.job.ref, { ...unpaid, credits: [] });
+    bank.missingRegistration = !existing;
+    bank.timeout = !!existing;
+    await api.tick();
+    bank.missingRegistration = bank.timeout = false;
+    if (existing) bank.attempt(o.job.number).state = existing;
+    const row = await link(o);
+    assert.ok(row.failed_at && !row.bank_id && !row.form_url && !row.refused);
+    await db.query(`UPDATE order_payment_links SET created_at=now()-interval '10 minutes',
+      failed_at=now()-interval '9 minutes' WHERE code=$1`, [row.code]);
+    if (requested) ctx.settings.SBER_ORDER_RETRY=[o.id,o.job.number,2300,Math.floor(Date.now()/1000)].join('|');
+    return { o, code: row.code };
+  }
+
+  await scenario('Разовая заявка повторно проверяет ордер, расчёты и банк, сохраняя номер и адрес оплаты', async ctx => {
+    const { api, bank, verified, reads, status, link, sent, poll } = ctx;
+    const { o, code } = await failedRegistration(ctx);
+    await api.tick();
+    const current = await link(o);
+    assert.ok(current.retry_started_at && !current.failed_at && current.form_url);
+    assert.equal(current.code, code);
+    assert.equal(current.bank_id, bank.attempt(o.job.number).orderId);
+    assert.equal((await status(o)).state, 'pending');
+    assert.deepEqual(verified, [[o.id, o.job.ref], [o.id, o.job.ref]]);
+    assert.deepEqual(reads, [o.job.ref, o.job.ref]);
+    const retry = bank.calls.findIndex((call, i) => i > 0 && call.op === 'register');
+    assert.ok(retry > 1);
+    assert.deepEqual(bank.calls[retry - 1], { op: 'getOrderStatusExtended', data: { orderNumber: o.job.number, language: 'ru' } });
+    const [original, repeated] = bank.registrations();
+    assert.equal(repeated.orderNumber, original.orderNumber);
+    assert.equal(repeated.amount, original.amount);
+    assert.equal(repeated.returnUrl, original.returnUrl);
+    assert.equal(await api.resolveNumber(String(o.id)), code);
+    assert.equal((await api.preview(String(o.id))).canPay, true);
+    await poll(o);
+    assert.equal(bank.registrations().length, 2);
+    assert.equal((await db.query('SELECT 1 FROM order_payment_links WHERE order_id=$1', [o.id])).rowCount, 1);
+    assert.deepEqual(sent, []);
+  });
+
+  await scenario('Без заявки даже несколько ответов «Заказ не найден» не создают новую оплату', async ctx => {
+    const { o } = await failedRegistration(ctx, { requested: false });
+    await ctx.poll(o);
+    assert.equal(ctx.bank.registrations().length, 1);
+    assert.equal((await ctx.link(o)).retry_started_at, null);
+  });
+
+  await scenario('Устаревшая команда и несовпадающие номер или сумма не разрешают регистрацию',async ctx=>{
+    const {o}=await failedRegistration(ctx);
+    const now=Math.floor(Date.now()/1000);
+    for(const value of [
+      [o.id,o.job.number,2300,now-901],[o.id,o.job.number,2300,now+600],
+      [o.id+1,o.job.number,2300,now],[o.id,'00УТ-012345',2300,now],
+      [o.id,o.job.number,2301,now],[o.id,o.job.number,2300,'invalid']
+    ]){
+      ctx.settings.SBER_ORDER_RETRY=value.join('|');
+      await ctx.makeApi().tick();
+      assert.equal((await ctx.link(o)).retry_started_at,null);
+    }
+    assert.equal(ctx.bank.registrations().length,1);
+  });
+
+  await scenario('Запоздалый ответ старой проверки не подменяет результат повторной регистрации', async ctx => {
+    const { api, req, link, bank, makeApi, status }=ctx;
+    const { o,code }=await failedRegistration(ctx,{existing:'pending',requested:false});
+    const late=makeApi({bank:{async call(op,data) {
+      const answer=await bank.call(op,data);
+      await db.query('UPDATE order_payment_links SET retry_started_at=now() WHERE code=$1',[code]);
+      return answer;
+    }}});
+    await assert.rejects(late.execute(req(o,'sync',code)),PaymentError);
+    assert.equal((await link(o)).bank_id,null);
+    const before=bank.calls.length;
+    await assert.rejects(api.execute(req(o,'sync',code)),PaymentError);
+    assert.equal(bank.calls.length,before);
+    assert.equal(await status(o),undefined);
+    await db.query("UPDATE order_payment_links SET retry_started_at=now()-interval '3 minutes' WHERE code=$1",[code]);
+    bank.attempt(o.job.number).state='paid';
+    await api.execute(req(o,'sync',code));
+    assert.equal((await status(o)).state,'paid');
+  });
+
+  await scenario('После повторного сбоя перезапуск и опросы не повторяют регистрацию', async ctx => {
+    const { o } = await failedRegistration(ctx);
+    ctx.bank.missingRegistration = true;
+    await ctx.api.tick();
+    const row = await ctx.link(o);
+    assert.ok(row.retry_started_at && row.failed_at && !row.form_url);
+    ctx.bank.missingRegistration = false;
+    await ctx.due(o);
+    await ctx.makeApi().tick();
+    await ctx.poll(o);
+    assert.equal(ctx.bank.registrations().length, 2);
+    assert.equal((await ctx.api.preview(String(o.id))).canPay, false);
+  });
+
+  await scenario('Отказ Сбера при повторе не позволяет привязать чужую оплату с тем же номером', async ctx => {
+    const { o } = await failedRegistration(ctx);
+    ctx.bank.refused = true;
+    await ctx.api.tick();
+    assert.equal(ctx.bank.registrations().length, 2);
+    ctx.bank.attempt(o.job.number).state = 'paid';
+    await ctx.poll(o);
+    const row = await ctx.link(o);
+    assert.ok(row.retry_started_at && row.refused && !row.bank_id && !row.form_url);
+    assert.equal(await ctx.status(o), undefined);
+    assert.equal(ctx.bank.registrations().length, 2);
+  });
+
+  for (const [reason, changes] of [
+    ['код 5 без уточнения', { lookupError: { code: '5' } }],
+    ['банк запретил доступ', { lookupError: { code: '5', reason: 'access_denied' } }],
+    ['таймаут проверки', { lookupError: { code: 'timeout' } }],
+    ['есть неоплаченная операция', { existing: 'pending' }],
+    ['есть оплаченная операция', { existing: 'paid' }],
+    ['не прошла минута с регистрации', { guard: 'created_at=now(), failed_at=now()' }],
+    ['срок оплаты истёк', { guard: "expires_at=now()-interval '1 minute'" }],
+    ['уже был явный отказ', { guard: 'refused=true' }],
+    ['сумма в заявке изменена', { guard: 'amount_kopecks=2400' }],
+    ['уже была попытка повторной регистрации', { guard: 'retry_started_at=now()' }],
+    ['1С вернула другую сумму', { settlement: { total: 2400, due: 2400 } }],
+    ['есть частичная оплата', { settlement: { state: 'partial', paid: 500, due: 1800 } }],
+    ['нет детализации поступлений', { settlement: { credits: undefined } }],
+    ['есть движения при нулевом итоге', { settlement: { credits: [{ amount: 100 }, { amount: -100 }] } }],
+    ['склад не подтвердил состав', { verify: async () => false }],
+    ['номер 1С изменился', { changeNumber: true }],
+    ['заказ изменился во время сверки', { changeRevision: true }],
+  ]) {
+    await scenario('Разовая регистрация заблокирована — ' + reason, async ctx => {
+      const { o, code } = await failedRegistration(ctx, changes);
+      ctx.bank.lookupError = changes.lookupError;
+      if (changes.guard) await db.query('UPDATE order_payment_links SET ' + changes.guard + ' WHERE code=$1', [code]);
+      if (changes.settlement) ctx.payments.set(o.job.ref, { ...unpaid, credits: [], ...changes.settlement });
+      if (changes.changeNumber) await db.query(`UPDATE ut_orders
+        SET job=jsonb_set(job,'{number}',to_jsonb('00УТ-019571'::text)) WHERE order_id=$1`, [o.id]);
+      const options = {};
+      if (changes.verify) options.verify = changes.verify;
+      if (changes.changeRevision) options.verify = async () => {
+        await db.query('UPDATE orders SET edit_revision=edit_revision+1 WHERE id=$1', [o.id]);
+        return true;
+      };
+      await ctx.makeApi(options).tick();
+      assert.equal(ctx.bank.registrations().length, 1);
+      assert.equal((await ctx.api.preview(String(o.id))).canPay, false);
+      assert.deepEqual(ctx.sent, []);
+    });
+  }
 
   await scenario('После изменения суммы ссылка блокируется. Банк проверяется до и после единственного decline', async ctx => {
     const { api, order, req, bank, sent, due, link } = ctx;

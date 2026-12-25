@@ -930,13 +930,10 @@
         update();
         totals();
       }
-      const gift = edit && button('В подарок', () => setPrice('0'));
       const reset = button('Вернуть ' + money(+p.price), () => setPrice(original));
       const warning = node('small', 'df-warning', 'Введите цену от 0 ₽ с точностью до копейки.');
       price.addEventListener('input', () => setPrice(price.value));
-      pricing.append(label);
-      if (gift) pricing.append(gift);
-      pricing.append(reset, warning);
+      pricing.append(label, reset, warning);
       row.append(pricing);
       const qty = node('input');
       qty.type = 'number';
@@ -968,7 +965,6 @@
         price.setAttribute('aria-invalid', String(value === null));
         warning.hidden = value !== null;
         reset.hidden = value === +p.price;
-        if (gift) gift.hidden = value === 0;
         amount.textContent = amount.dataset.original = !qty.validity.valid || value === null ? '—'
           : value === 0 ? 'Подарок' : money(line.qty * Math.round(value * 100) / 100);
       }

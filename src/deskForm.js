@@ -404,7 +404,7 @@ function form({ base, token, key, cfg, client, managers, actorId, repeat = null,
     <script src="/deskPoints.js?v=4" defer></script>`}
   <script src="/deskOffers.js?v=1" defer></script>
   ${!edit && !repeat && html`<script src="/deskBuyerLookup.js?v=1" defer></script>`}
-  <script src="/deskForm.js?v=40" defer></script>`;
+  <script src="/deskForm.js?v=41" defer></script>`;
 }
 
 module.exports = { form, clientForForm };

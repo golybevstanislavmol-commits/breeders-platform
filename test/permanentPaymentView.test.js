@@ -74,6 +74,47 @@ test('Открытие и обновление показывают остато
   assert.deepEqual(calls.at(-1),[code,bill.ticket]);
 });
 
+test('При возврате из банка и повторном открытии по номеру видны иллюстрация и расчёт оплаты',async()=>{
+  const number='101';
+  for (const change of [
+    {state:'pending'},
+    {state:'paid',paid:50075,due:0,canPay:false},
+    {state:'overpaid',paid:55075,due:0,overpaid:5000,canPay:false},
+  ]) {
+    const data={...bill,...change,siteNumber:number};
+    const run=routes({preview:async()=>data,summary:async()=>data});
+    for (const response of [await run('/pay/open',{code,back:'1'}),await run('/p/:number',{},false,{number})]) {
+      assert.equal(response.code,200);
+      assert.equal(response.location,undefined);
+      const html=response.html;
+      assert.match(html,/\/brand\/cat\.svg/);
+      assert.match(html,/Обновить статус/);
+      assert.match(html,/500,75 ₽/);
+      assert.doesNotMatch(html,/00УТ-012345|name="code"/);
+      if (data.state==='pending') {
+        assert.match(html,/Частично оплачено/);
+        assert.match(html,/300 ₽/);
+        assert.match(html,/Доплатить 200,75 ₽/);
+        assert.match(html,/01\.01\.99, 22:40 МСК/);
+        assert.match(html,/action="\/pay\/confirm"/);
+        assert.match(html,/name="ticket" value="approved-amount"/);
+      } else {
+        assert.doesNotMatch(html,/\/pay\/confirm|name="ticket"|Доплатить/);
+        if (data.state==='paid') {
+          assert.match(html,/Оплачено/);
+          assert.match(html,/Остаток[^]*>0 ₽/);
+        } else {
+          assert.match(html,/Переплата/);
+          assert.match(html,/550,75 ₽/);
+          assert.match(html,/>50 ₽/);
+          assert.match(html,/менеджер/i);
+          assert.match(html,/возврат/i);
+        }
+      }
+    }
+  }
+});
+
 test('Изменение суммы показывает новое подтверждение. Ошибка сверки не открывает прежний путь в банк',async()=>{
   let confirmed=0, legacy=0;
   const run=routes({
@@ -130,6 +171,7 @@ test('Старые ссылки сохраняют переход, а подтв
   assert.equal((await run('/pay/open',{code})).location,redirect);
   for (const response of [await run('/pay/open',{code,back:'1'}),await run('/pay/confirm',{code,ticket:bill.ticket})]) {
     assert.match(response.html,/Оплата подтверждена/);
+    assert.match(response.html,/\/brand\/cat\.svg/);
     assert.equal(response.location,undefined);
     assert.doesNotMatch(response.html,/\/pay\/confirm/);
   }

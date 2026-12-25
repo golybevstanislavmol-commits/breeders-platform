@@ -26,14 +26,18 @@ async function panel(db,order,env,customer=false) {
   }
   if (!l.managed || !l.public_code) return null;
   const data=view(o,rows,env);
-  if (enabled(env) && !l.refused && (!customer || data.canPay)) data.url=publicLink(env,l);
+  // В момент первого запроса в Сбер страница уже зарезервирована, но ещё не открывается.
+  // При доплате прежняя страница остаётся доступной для просмотра статуса.
+  const issued=!l.by_number || (o.details.sberNumberLink===true && o.details.payment==='online' &&
+    rows.some(r=>r.managed && r.bank_id && !r.refused && r.ut_ref===l.page_ref));
+  if (issued && enabled(env) && !l.refused && (!customer || data.canPay)) data.url=publicLink(env,l);
   if (!customer) {
     const b=balance(o,rows);
     Object.assign(data,{code:l.code,sync:data.state!=='registering' && !l.refused,
       renew:canRenew(o,l,b,env),bankPaid:b.bankPaid,utPaid:b.utPaid,
       history:rows.map(r=>({number:r.bank_number,amount:Number(r.amount_kopecks),paid:received(r),
         state:r.state || (r.failed_at?'review':'registering'),paidAt:r.paid_at,createdAt:r.created_at}))});
-    if (data.canPay) Object.assign(data,{smsAt:l.sms_at,contacts:contacts(order),message:message(env,l)});
+    if (data.canPay && data.url) Object.assign(data,{smsAt:l.sms_at,contacts:contacts(order),message:message(env,l)});
   }
   return data;
 }

@@ -466,6 +466,8 @@ test('Автоматические ссылки Сбера после прове
     const attempt = await link(o);
     assert.equal(attempt.form_url, null);
     assert.ok(!(await customerPanel(db, o, env))?.url);
+    assert.ok(!(await panel(db, o, env))?.url);
+    assert.equal(await api.preview(String(o.id)), null);
     await assert.rejects(api.execute(req(o, 'renew', attempt.code)));
     await due(o);
     await api.tick();
@@ -475,6 +477,8 @@ test('Автоматические ссылки Сбера после прове
     await api.tick();
     assert.ok(bank.calls.some(c => c.op === 'getOrderStatusExtended' && c.data.orderNumber === o.job.number));
     assert.equal((await status(o)).state, 'paid');
+    assert.equal((await panel(db, o, env)).url, publicUrl(o.id));
+    assert.equal((await api.preview(String(o.id))).state, 'paid');
     assert.equal(sent.length, 0);
     assert.equal(bank.registrations().length, 1);
   });

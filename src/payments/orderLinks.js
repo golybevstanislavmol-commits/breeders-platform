@@ -11,8 +11,11 @@ const { check, PaymentError, contacts, amount, eligible, matches, origin, public
 
 const terminal=['paid','refunded','reversed','partial','expired'];
 const unavailable='Ссылка недоступна. Проверьте статус заказа и оплату.';
-// Сбер обслуживает только ранее выданные ссылки и незавершённые попытки.
-// Для проверки статуса нужны данные шлюза, без реквизитов продавца для новых чеков.
+const auto=require('./managedLinks');
+async function customerPanel(db,o,env=process.env) {
+  if (!ready(env) || o.details?.sberLink!==true || o.details.payment!=='online') return null;
+  return auto.panel(db,o,env,true);
+}
 function ready(env) {
   return !!(env.SBER_PROD_USERNAME?.trim() && env.SBER_PROD_PASSWORD?.trim());
 }
@@ -26,17 +29,25 @@ async function linkFor(db,id) {
 const active=(o,l)=>matches(o,l) && l.state==='pending' && l.expires_at>Date.now() && liveForm(l.form_url,l.bank_id);
 
 async function panel(db,o,env=process.env) {
+  if (ready(env) && o.details?.sberLink===true && o.details.payment==='online') return auto.panel(db,o,env);
   if (!ready(env)||!eligible(o)||o.lock_id||o.readOnly||o.stopped) return null;
   const link=await linkFor(db,o.id);
-  if (!link||!matches(o,link)||terminal.includes(link.state)) return null;
+  if (!link||link.managed||!matches(o,link)||terminal.includes(link.state)) return null;
   if (!origin(env)||!active(o,link)) return {sync:true,expired:link.expires_at<=Date.now()};
   return {sync:true,url:publicLink(env,link),expires:link.expires_at,smsAt:link.sms_at,
     contacts:contacts(o),message:message(env,link),code:link.code};
 }
 
-function service({db=pool,tx=inTx,env=process.env,bank=createOrderGateway(env),send=sendMessage}={}) {
+function service({db=pool,tx=inTx,env=process.env,bank=createOrderGateway(env),send=sendMessage,
+    verify=require('../onec/orderShipment').verifyPaymentReady,
+    readPayments=require('../onec/paymentRead').readPayments,notify}={}) {
+  const managed=auto.managed({db,tx,env,bank,readState,save,verify,readPayments,notify});
   async function staff(c,req) {
     const o=await D.lockedOrder(c,req);
+    if (o.details?.sberLink===true && req.body.action==='sync') {
+      check(ready(env) && !o.stopped && String(o.edit_revision)===req.body.edit_revision,unavailable);
+      return o;
+    }
     check(ready(env)&&eligible(o)&&!o.stopped&&!await current(c,o.id)&&
       String(o.edit_revision)===req.body.edit_revision&&String(amount(o))===req.body.kopecks,unavailable);
     return o;
@@ -47,15 +58,15 @@ function service({db=pool,tx=inTx,env=process.env,bank=createOrderGateway(env),s
       VALUES ($1,$2,$3,$4,$5,$6)
       ON CONFLICT (order_id) DO UPDATE SET bank_id=excluded.bank_id,bank_number=excluded.bank_number,
         amount_kopecks=excluded.amount_kopecks,edit_revision=excluded.edit_revision,state=excluded.state,checked_at=now()
-      WHERE (p.bank_number=excluded.bank_number AND p.bank_id=excluded.bank_id AND p.state IN ('pending','review'))
+      WHERE (p.bank_number=excluded.bank_number AND p.bank_id=excluded.bank_id AND ($7 OR p.state IN ('pending','review')))
         OR (p.state='expired' AND p.bank_number<>excluded.bank_number)`,
-      [link.order_id,id,link.bank_number,link.edit_revision,link.amount_kopecks,state]);
+      [link.order_id,id,link.bank_number,link.edit_revision,link.amount_kopecks,state,!!link.managed]);
     check(r.rowCount===1,unavailable);
-    if (link.state!==state) await require('../adminOrderAlerts').payment(c,link.order_id);
-    if (terminal.includes(state)) await c.query('UPDATE order_payment_links SET closed_at=now(),form_url=NULL WHERE code=$1',[link.code]);
+    if (link.state!==state && !(link.managed && !link.state && state==='pending')) await require('../adminOrderAlerts').payment(c,link.order_id);
+    if (terminal.includes(state)) await c.query('UPDATE order_payment_links SET closed_at=coalesce(closed_at,now()),form_url=NULL WHERE code=$1',[link.code]);
   }
 
-  async function sync(link) {
+  async function readState(link) {
     const {bank_number:orderNumber,bank_id:orderId}=link;
     const expected={orderNumber,amount:Number(link.amount_kopecks),orderId:orderId||undefined};
     let x;
@@ -75,13 +86,18 @@ function service({db=pool,tx=inTx,env=process.env,bank=createOrderGateway(env),s
         (!x.orderId||x.orderId===id) && (!x.mdOrder||x.mdOrder===id) &&
         (!x.attributes || Array.isArray(x.attributes) && x.attributes.every(t=>t?.name!=='mdOrder'||t.value===id)))
       result.state='reversed';
+    return {id,state:result.state,registered:result.state==='pending' && x.orderStatus===0 &&
+      (!link.managed || !a?.approvedAmount && [undefined,'CREATED','REGISTERED'].includes(a?.paymentState))};
+  }
+  async function sync(link) {
+    const result=await readState(link);
     await tx(async c=>{
       await c.query('SELECT id FROM orders WHERE id=$1 FOR UPDATE',[link.order_id]);
       const latest=await linkFor(c,link.order_id);
       check(latest?.code===link.code && latest.checked_at?.getTime()===link.checked_at?.getTime(),unavailable);
-      await save(c,link,id,result.state);
+      await save(c,link,result.id,result.state);
     });
-    return result.state==='pending' && x.orderStatus===0;
+    return result.registered;
   }
 
   async function sms(req,link) {
@@ -90,6 +106,7 @@ function service({db=pool,tx=inTx,env=process.env,bank=createOrderGateway(env),s
       const o=await staff(c,req);
       const latest=await linkFor(c,o.id);
       check(latest?.code===link.code&&active(o,latest)&&latest.expires_at>Date.now()+60000,unavailable);
+      if (latest.managed) check(auto.usable(await auto.snapshot(c,o.id),latest,env),unavailable);
       const to=contacts(o).find(t=>t.key===recipient);
       check(to&&env.SMSC_LOGIN&&env.SMSC_PASSWORD,'Проверьте номер и подключение СМСЦ.');
       const digest=createHmac('sha256',env.SESSION_SECRET).update(to.phone).digest('hex');
@@ -119,15 +136,29 @@ function service({db=pool,tx=inTx,env=process.env,bank=createOrderGateway(env),s
   async function execute(req) {
     const b=req.body;
     check(b.action!=='create','Новые ссылки на оплату через Сбер больше не выдаются.');
-    check(['sync','sms'].includes(b.action));
+    check(['sync','sms','renew'].includes(b.action));
     const link=await tx(async c=>{
       const o=await staff(c,req);
+      if (o.details?.sberLink===true) {
+        const existing=await auto.last(c,o.id);
+        check(existing?.managed && existing.code===b.code &&
+          (b.action==='sync' ? b.kopecks===String(existing.amount_kopecks) : matches(o,existing)),unavailable);
+        if (b.action==='sms') check(active(o,existing) && contacts(o).some(t=>t.key===b.recipient),unavailable);
+        if (b.action==='renew') check(existing.state==='expired' && existing.closed_at,unavailable);
+        return existing;
+      }
+      check(b.action!=='renew',unavailable);
       const existing=await linkFor(c,o.id);
-      check(existing&&matches(o,existing)&&!terminal.includes(existing.state),unavailable);
+      check(existing&&!existing.managed&&matches(o,existing)&&!terminal.includes(existing.state),unavailable);
       if (b.action==='sms') check(origin(env)&&existing.code===b.code&&contacts(o).some(t=>t.key===b.recipient));
       return existing;
     });
-    const canPay=await sync(link);
+    const result=link.managed && await managed.sync(link,{opening:b.action==='sms'});
+    if (b.action==='renew') {
+      check(await managed.issue(link.order_id,link.code,req.user.id),'Сбер не подтвердил новую ссылку. Проверьте статус оплаты.');
+      return 'Новая ссылка на оплату готова.';
+    }
+    const canPay=link.managed ? result.url : await sync(link);
     if (b.action==='sms') {
       check(canPay,'Оплата по этой ссылке недоступна. СМС не отправлено.');
       return sms(req,link);
@@ -137,7 +168,19 @@ function service({db=pool,tx=inTx,env=process.env,bank=createOrderGateway(env),s
 
   async function customer(code,back) {
     check(ready(env)&&typeof code==='string'&&/^[a-zA-Z0-9_-]{22}$/.test(code));
-    const {rows:[link]}=await db.query(linkQuery+'l.code=$1',[code]);
+    const {rows:[row]}=await db.query('SELECT order_id FROM order_payment_links WHERE code=$1 AND managed',[code]);
+    if (row) {
+      const l=await auto.last(db,row.order_id);
+      check(l?.code===code && (l.state || l.failed_at || Date.now()-l.created_at>60000));
+      const result=await managed.sync(l,{opening:!back});
+      const latest=await auto.last(db,row.order_id);
+      check(latest?.code===code && !latest.invalidated_at);
+      if (latest.state==='paid') return {paid:true};
+      if (back) return {paid:false};
+      check(result.url && latest.state==='pending' && result.url===latest.form_url);
+      return {redirect:result.url};
+    }
+    const {rows:[link]}=await db.query(linkQuery+'l.code=$1 AND NOT l.managed',[code]);
     check(link);
     const pending=await sync(link);
     const {rows:[o]}=await db.query(`SELECT o.*,ut.state AS exchange,p.state AS payment_state
@@ -150,6 +193,22 @@ function service({db=pool,tx=inTx,env=process.env,bank=createOrderGateway(env),s
     check(pending && o.payment_state==='pending' && active(o,link) && link.expires_at>Date.now());
     return {redirect:link.form_url};
   }
-  return {execute,customer};
+  return {execute,customer,tick:async()=>{if (ready(env)) await managed.tick();}};
 }
-module.exports={panel,service};
+function start() {
+  if (!ready(process.env)) {
+    if (process.env.SBER_ORDER_LINKS==='1') console.error('sber orders missing credentials');
+    return;
+  }
+  const payments=service();
+  console.log('sber orders worker',auto.enabled(process.env)?'enabled for new orders':'status only');
+  let busy=false;
+  setInterval(async()=>{
+    if (busy) return;
+    busy=true;
+    try { await payments.tick(); }
+    catch { console.error('sber orders worker unavailable'); }
+    finally { busy=false; }
+  },15000).unref();
+}
+module.exports={panel,customerPanel,service,start};

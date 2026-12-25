@@ -30,6 +30,40 @@ const item=(qty,product=id(),variant=zero)=>({
 const sent=(doc,n,t,qty)=>({...line(doc),LineNumber:n,Номенклатура_Key:t.Номенклатура_Key,
   Характеристика_Key:t.Характеристика_Key,Количество:qty});
 
+test('Перед оплатой учитываются только целые проведённые ордера по всем товарам и характеристикам',async()=>{
+  const a=doc(1),b=doc(2,'КОтбору'),c={...doc(3),DeletionMark:true};
+  const x=item(4),y=item(2,x.Номенклатура_Key,id());
+  const rows=[sent(a,1,x,1),sent(b,1,x,3),sent(b,2,y,2),sent(c,1,x,4)];
+  const query=async path=>path===entity?[a,b,c]:rows;
+  const run=async()=>shipment(order,query,[x,y],true);
+  assert.equal((await shipment(order,query,[x,y])).paymentCoverage,undefined);
+  assert.equal((await run()).paymentCoverage,'full');
+  assert.equal((await run()).coverage,undefined);
+  rows[2].Количество=1;
+  assert.equal((await run()).paymentCoverage,'partial');
+  rows[2].Количество=2;
+  rows[2].Характеристика_Key=zero;
+  assert.equal((await run()).paymentCoverage,'unknown');
+  rows[2].Характеристика_Key=y.Характеристика_Key;
+  rows[2].LineNumber=1;
+  assert.equal((await run()).paymentCoverage,'unknown');
+  rows[2].LineNumber=2;
+  b.Posted=false;
+  assert.notEqual((await run()).paymentCoverage,'full');
+  b.Posted=true;
+  a.Статус='Отгружен';
+  assert.equal((await run()).coverage,'partial');
+  assert.notEqual((await run()).paymentCoverage,'full');
+  b.Статус='Отгружен';
+  assert.equal((await run()).paymentCoverage,'full');
+  let reads=0;
+  const changed=await shipment(order,async path=>{
+    if(path===entity&&++reads===2)return [a,{...b,DataVersion:'changed'},c];
+    return query(path);
+  },[x,y],true);
+  assert.equal(changed.paymentCoverage,'unknown');
+});
+
 test('Отгрузка сверяет единицы по номенклатуре и характеристике по всем сериям и ордерам',async()=>{
   const a=doc(1,'Отгружен'),b=doc(2,'Отгружен');
   const x=item(12),y=item(3,x.Номенклатура_Key,id());
@@ -219,5 +253,10 @@ test('Для шапок, связей и количеств использует
   assert.equal(incomplete.state,'locked');
   assert.equal(incomplete.coverage,'unknown');
   assert.equal(fetch.mock.callCount(),6);
+  const {inspection}=require('../src/onec/exchange');
+  for(const key of ['odata.nextLink','@odata.nextLink']){
+    replies.push({value:[{Ref_Key:order}],[key]:'more'});
+    await assert.rejects(inspection.lookup('KM-000123'),/неполный ответ/);
+  }
   for(const call of fetch.mock.calls)assert.equal(call.arguments[1].method||'GET','GET');
 });

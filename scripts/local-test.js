@@ -6,7 +6,7 @@ const { once } = require('node:events');
 const { setTimeout: delay } = require('node:timers/promises');
 const path = require('node:path');
 
-async function startLocal() {
+async function startLocal({ sberOrderLinks } = {}) {
   const port = Number(process.env.TEST_PORT || 35439);
   const base = 'http://127.0.0.1:' + port;
   const url = new URL(process.env.TEST_DATABASE_URL);
@@ -24,6 +24,7 @@ async function startLocal() {
   const child = spawn(process.execPath, ['src/server.js'], {
     cwd: path.join(__dirname, '..'), stdio: ['ignore', 'pipe', 'inherit'],
     env: { NODE_ENV: 'test', DATABASE_URL: url.href, SESSION_SECRET: randomBytes(32).toString('hex'),
+      ...(sberOrderLinks != null && { SBER_ORDER_LINKS: sberOrderLinks === true ? '1' : '0' }),
       PORT: String(port), ADMIN_PHONE: adminPhone, ADMIN_PASSWORD: password, PUBLIC_URL: base },
   });
   async function close() {

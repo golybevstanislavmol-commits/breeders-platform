@@ -3,7 +3,8 @@
 const {isDeepStrictEqual}=require('node:util');
 const {readBill}=require('./shipmentBill');
 const {number}=require('./simulator');
-const {check,inspection,same}=require('./exchange');
+const {check,inspection,same,fingerprint}=require('./exchange');
+const {cents,totalFor}=require('../money');
 const audit=require('../orderAudit');
 const {rub}=require('../html');
 const {orderStatus}=require('../orderStatus');
@@ -34,13 +35,32 @@ function stage(wh) {
  return states.includes('warehouse')?'warehouse':states.includes('to_ship')?'to_ship':'prepared';
 }
 
+// Проверка склада не заменяет сверку фактической оплаты с банком и УТ.
+// Старые заказы могли получить ссылку вручную вне сайта.
+function linkOrder(o){
+ return o.details?.sberLink===true&&o.details.payment==='online'&&!o.details.payment_review&&
+  o.details.delivery_price===0&&!o.cancel_request_id&&o.onec_auto===true;
+}
+function paymentTerms(prior,x){
+ const previous=prior.ЭтапыГрафикаОплаты?.[0],stage=x.ЭтапыГрафикаОплаты?.[0];
+ return x.Статус==='КОбеспечению'&&x.Согласован===true&&x.Posted===true&&x.DeletionMark===false&&
+  ['ФормаОплаты','НалогообложениеНДС'].every(k=>!Object.hasOwn(prior,k)||prior[k]===x[k])&&
+  previous&&stage&&x.ЭтапыГрафикаОплаты.length===1&&stage.СуммаПлатежа===x.СуммаДокумента&&
+  stage.ПроцентПлатежа===100&&!stage.ЭтоЗалогЗаТару&&
+  ['ВариантОплаты','ВариантОтсчета'].every(k=>previous[k]===stage[k]);
+}
+
 async function review(o,j,x,io=inspection){
  const prior=j.prior||j.doc;
  check(x.Ref_Key===j.ref&&x.Number===j.number&&x.НомерПоДаннымКлиента===number(o.id)&&
   ['Организация_Key','Партнер_Key','Контрагент_Key','Склад_Key','Валюта_Key']
    .every(k=>x[k]===prior[k])&&!x.DeletionMark&&x.Posted&&x.DataVersion,
   'Проверьте проведение и привязку заказа 1С.');
- const read=()=>io.shipment?io.shipment(j.ref,undefined,x.Товары):
+ const linked=linkOrder(o)&&j.action==='poll';
+ const forPayment=linked&&paymentTerms(prior,x)&&Array.isArray(x.Товары)&&
+  x.Товары.some(t=>t.Отменено===false)&&x.Товары.every(t=>t.Отменено===true||
+   t.Отменено===false&&t.Склад_Key===x.Склад_Key&&['Отгрузить','СоСклада'].includes(t.ВариантОбеспечения));
+ const read=()=>io.shipment?io.shipment(j.ref,undefined,x.Товары,forPayment):
   Promise.resolve(io.warehouse(j.ref)).then(state=>({state,orders:[]}));
  const [wh,bill]=await Promise.all([
   read(),
@@ -48,25 +68,63 @@ async function review(o,j,x,io=inspection){
  ]);
  check(wh.state==='clear'||wh.state==='locked','Не удалось проверить расходные ордера в 1С.');
  const current=stage(wh);
- if((current==='shipped'||current==='partial')&&
-    (current!==o.warehouse_status||x.DataVersion!==j.version)){
-  const latest=await io.lookup(number(o.id));
-  check(latest?.Ref_Key===x.Ref_Key&&latest.DataVersion===x.DataVersion&&latest.Posted&&!latest.DeletionMark,
-   'Состав заказа изменился при проверке отгрузки. Дождитесь повторной сверки.');
- }
- if(current===null&&(o.warehouse_status||j.shipment?.orders?.some(t=>!t.deleted))){
-  // Ордер мог быть заменён между запросами. Не снимаем этап и блокировку
-  // по единственному пустому ответу.
+ const covered=!!(forPayment&&bill.invoice&&!bill.warning&&wh.state==='locked'&&
+  wh.orders.every(d=>d.deleted||d.posted)&&wh.paymentCoverage==='full'&&current&&current!=='partial');
+ const removed=current===null&&(o.warehouse_status||j.shipment?.paymentReady||j.shipment?.orders?.some(t=>!t.deleted));
+ const partial=linked&&(current==='partial'||wh.paymentCoverage==='partial');
+ if(removed||partial){
+  // Ордер мог быть заменён между запросами. Для снятия ордера и неполного
+  // состава нужно второе подтверждение, в том числе во время сборки.
   const again=await read();
   check(isDeepStrictEqual(wh,again),'Изменились расходные ордера. Дождитесь повторной сверки.');
  }
+ const total=cents(x.СуммаДокумента);
+ const amountChanged=Number.isSafeInteger(total)&&total>=0&&total/100===x.СуммаДокумента&&
+  total!==cents(o.total)-cents(o.points_used);
+ const conflict=linked&&(removed||partial||amountChanged);
+ if(covered||conflict||(current==='shipped'||current==='partial')&&
+    (current!==o.warehouse_status||x.DataVersion!==j.version)){
+  const latest=await io.lookup(number(o.id));
+  check(latest?.Ref_Key===x.Ref_Key&&latest.DataVersion===x.DataVersion&&latest.Posted&&!latest.DeletionMark&&
+   (!linked||latest.СуммаДокумента===x.СуммаДокумента),
+   'Состав заказа изменился при проверке отгрузки. Дождитесь повторной сверки.');
+ }
  const shipment={orders:wh.orders,warning:bill.warning,checkedAt:new Date().toISOString(),
   stage:current,uncertain:current===undefined};
+ if(conflict)shipment.paymentConflict=true;
  if(shipment.uncertain){
   // Полная отгрузка прежнего состава не подтверждает выдачу новых строк.
   shipment.stage=o.warehouse_status&&(x.DataVersion===j.version||same(x,prior))?o.warehouse_status:'warehouse';
  }
- return {shipment,warehouse:wh.state,invoice:bill.invoice};
+ return {shipment,warehouse:wh.state,invoice:bill.invoice,covered};
+}
+
+// Только после успешной сверки состава и движений фиксируем разрешение.
+// При ошибке опроса в очереди тоже сохраняются ордера, но без разрешения.
+function paymentReady(o,j,review){
+ return !!(review?.covered&&linkOrder(o)&&tracks(o,j)&&j.remote==='КОбеспечению'&&
+  j.hash===fingerprint(o)&&j.warehouse==='locked'&&!review.shipment.uncertain&&!review.shipment.warning&&
+  isDeepStrictEqual(j.invoice,review.invoice)&&j.invoice?.posted&&!j.invoice.annulled&&
+  j.balances?.length===j.doc.Товары.length&&j.balances.every(b=>b.need===0)&&
+  totalFor(o.items)===o.total&&cents(o.total)-cents(o.points_used)===cents(j.doc.СуммаДокумента));
+}
+
+// Вызов перед регистрацией и при переходе по ссылке. Данные склада и счёта
+// могут измениться независимо от DataVersion самого заказа.
+async function verifyPaymentReady(o,j,io=inspection){
+ const pending='Дождитесь сверки заказа, расходных ордеров и счёта в 1С.';
+ check(linkOrder(o)&&tracks(o,j)&&j.shipment?.paymentReady===true&&!j.shipment.warning&&
+  !j.shipment.uncertain&&!j.shipment.paymentConflict&&j.hash===fingerprint(o),pending);
+ const x=await io.lookup(number(o.id));
+ check(x,pending);
+ const latest=await review(o,j,x,io);
+ // false означает подтверждённое расхождение. При любой неопределённости
+ // останавливаем переход, не давая основания отменять платёж в банке.
+ if(latest.shipment.paymentConflict)return false;
+ check(x.DataVersion===j.version&&same(x,j.doc)&&paymentReady(o,j,latest),pending);
+ // Счёт могли заменить, пока сверяли строки нескольких ордеров.
+ check(isDeepStrictEqual(await readBill(x,io.invoice),{invoice:j.invoice,warning:null}),pending);
+ return true;
 }
 
 function description(s){
@@ -106,4 +164,4 @@ function report(id,before,s){
  console.log('ut-order shipment',JSON.stringify({order:id,documents:s.orders.length,warning:s.warning?.kind||null,
   stage:s.stage,uncertain:s.uncertain}));
 }
-module.exports={review,record,report,stage,tracks};
+module.exports={review,record,report,stage,tracks,linkOrder,paymentTerms,paymentReady,verifyPaymentReady};

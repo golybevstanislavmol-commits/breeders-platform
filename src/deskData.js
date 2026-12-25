@@ -732,6 +732,7 @@ async function create(db,req,normPhone) {
   await require('./deskSeries').apply(db,items,b.lines,details);
   applyNotes(details,b);
   await saveKennels(db,req,buyer.id,buyer.stopped);
+  if (details.payment==='online' && process.env.SBER_ORDER_LINKS==='1') details.sberLink=true;
   const {rows:[o]} = await db.query(`INSERT INTO orders
     (user_id,items,address,comment,total,details,checkout_key,created_by,points_used,onec_manager_id,onec_manager_ref)
     VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) RETURNING id`,

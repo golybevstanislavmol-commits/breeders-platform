@@ -1,37 +1,100 @@
 const {html,rub}=require('../html');
 const {amount}=require('./orderBill');
-const stamp=date=>date.toLocaleString('ru-RU',{timeZone:'Europe/Moscow',day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'})+' МСК';
+const stamp=date=>new Date(date).toLocaleString('ru-RU',{timeZone:'Europe/Moscow',day:'2-digit',month:'2-digit',year:'2-digit',hour:'2-digit',minute:'2-digit'})+' МСК';
+const states={
+  waiting:['Ждём склад','neutral'],
+  registering:['Готовим ссылку','neutral'],
+  pending:['Ожидает оплаты','pending'],
+  review:['Нужна проверка оплаты','pending'],
+  paid:['Оплачено','paid'],
+  expired:['Срок ссылки истёк','pending'],
+  refunded:['Оплата возвращена','neutral'],
+  reversed:['Платёж отменён','reversed'],
+  partial:['Частичный возврат','pending'],
+};
+
+function status(link) {
+  // Старые ссылки передавали только url или признак истечения срока.
+  let state=link.state || (link.expired?'expired':link.url?'pending':'review');
+  if (!Object.hasOwn(states,state)) state='review';
+  const valid=link.expires && new Date(link.expires)>Date.now();
+  if (state==='pending' && link.expires && !valid) state='expired';
+  const [label,tone]=states[state];
+  const url=state==='pending' && valid &&
+    /^https:\/\/[^/\s]+\/pay#[\w-]{22}$/.test(link.url) && link.url;
+  return {state,label,tone,url};
+}
+
+function paymentBadge(link) {
+  const {label,tone}=status(link);
+  return html`<span class="ds-state ds-payment-${tone}">Сбер · ${label}</span>`;
+}
+
+function customerPayment(link) {
+  if (!link) return '';
+  const {state,label,tone,url}=status(link);
+  const note={
+    waiting:'Ссылка на оплату появится здесь, когда склад подготовит весь заказ.',
+    registering:'Обновите страницу через минуту.',
+    pending:url?'Ссылка действует до '+stamp(link.expires):'Уточните статус оплаты у менеджера.',
+    review:'Уточните статус у менеджера. Не оплачивайте заказ повторно.',
+    paid:link.paidAt && stamp(link.paidAt),
+    expired:'Попросите менеджера прислать новую ссылку. Если деньги уже списаны, не платите повторно.',
+  }[state];
+  return html`<section class="panel o-payment o-payment-${tone}" aria-label="Оплата по ссылке">
+    <div>
+      <b>${label}${(state==='paid'||url) && html` · ${rub(link.amount/100)}`}</b>
+      ${note && html`<div class="muted">${note}</div>`}
+    </div>
+    ${url && html`<a class="btn-cta" href="${url}" rel="noreferrer">Оплатить заказ</a>`}
+  </section>`;
+}
 
 function paymentPanel(o,action,token) {
   const link=o.checkoutLink;
-  if (!token || o.readOnly || o.lock_id) return '';
+  const canAct=!!token && !o.readOnly && !o.lock_id && !o.stopped;
   if (!link) {
-    if (o.details?.payment!=='online' || o.payment_check || o.details.payment_review ||
-        o.status!=='confirmed' || o.cancel_request_id || o.stopped) return '';
+    if (!canAct || o.details?.payment!=='online' || o.payment_check || o.details.payment_review ||
+        o.status!=='confirmed' || o.cancel_request_id || o.details.sberLink) return '';
     return html`<small>Ссылку покупателю отправляет менеджер вручную. Оплату проверьте в банке.</small>`;
   }
+  const {state,label,tone,url}=status(link);
+  const value=link.amount??amount(o);
+  const renew=state==='expired' && link.renew && link.code;
   const hidden=html`<input type="hidden" name="token" value="${token}">
     <input type="hidden" name="edit_revision" value="${o.edit_revision}">
-    <input type="hidden" name="kopecks" value="${amount(o)}">`;
-  return html`<div class="ds-payment-link" id="payment-link" data-write>
-    <div class="ds-pair"><b>Ссылка на оплату</b><b>${rub(amount(o)/100)}</b></div>
-    ${link.url ? html`<div class="ds-pay-copy">
-        <input aria-label="Ссылка на оплату" readonly value="${link.url}">
-        <button class="ds-btn ds-soft" type="button" data-copy-payment>Копировать</button></div>
-        <small>До ${stamp(link.expires)}${link.smsAt?' · СМС принято '+stamp(link.smsAt):''}</small>
-        ${link.contacts.length>0 && html`<details><summary>Отправить по СМС</summary>
+    <input type="hidden" name="kopecks" value="${value}">
+    ${link.code && html`<input type="hidden" name="code" value="${link.code}">`}`;
+  return html`<section class="ds-payment-link" id="payment-link" aria-label="Оплата через Сбер">
+    <div class="ds-pair"><b class="ds-payment-${tone}">Сбер · ${label}</b>
+      ${Number.isSafeInteger(value) && value>0 && html`<b>${rub(value/100)}</b>`}</div>
+    ${state==='waiting' && html`<small>Ссылка появится после оформления расходного ордера на весь заказ.</small>`}
+    ${state==='registering' && html`<small>Обновите карточку через минуту.</small>`}
+    ${state==='review' && html`<small>Сверьте платёж с банком до повторной оплаты.</small>`}
+    ${state==='paid' && link.paidAt && html`<small>Оплата · ${stamp(link.paidAt)}</small>`}
+    ${link.checkedAt && html`<small>Сверка со Сбером · ${stamp(link.checkedAt)}</small>`}
+    ${link.smsAt && html`<small>СМС принято · ${stamp(link.smsAt)}</small>`}
+    ${canAct && url && html`<div data-write>
+        <small>Ссылка действует до ${stamp(link.expires)}</small>
+        <div class="ds-pay-copy">
+          <input aria-label="Ссылка на оплату" readonly value="${url}">
+          <button class="ds-btn ds-soft" type="button" data-copy-payment aria-live="polite">Копировать</button>
+        </div>
+        ${link.code && link.contacts?.length>0 && html`<details><summary>Отправить по СМС</summary>
           <form method="post" action="${action}">
-            ${hidden}<input type="hidden" name="code" value="${link.code}">
+            ${hidden}
             <fieldset><legend>Кому отправить</legend>
               ${link.contacts.map((p,i)=>html`<label><input type="radio" name="recipient" value="${p.key}" ${!i?'checked':''} required> ${p.label} · ${p.phone}</label>`)}
             </fieldset>
             <p>${link.message}</p>
             <button class="ds-btn" name="action" value="sms">Отправить СМС</button>
-          </form></details>`}` : html`<small>${link.expired?'Срок ссылки истёк. Проверьте статус оплаты.':'Нужна сверка со Сбером.'}</small>`}
-    <form method="post" action="${action}">${hidden}
-      <button class="ds-pay-sync" name="action" value="sync">Проверить оплату</button>
-    </form>
-  </div>`;
+          </form></details>`}
+    </div>`}
+    ${canAct && (link.sync || renew) && html`<form method="post" action="${action}" data-write>${hidden}
+      ${link.sync && html`<button class="ds-pay-sync" name="action" value="sync">Проверить оплату</button>`}
+      ${renew && html`<button class="ds-btn" name="action" value="renew">Выпустить новую ссылку</button>`}
+    </form>`}
+  </section>`;
 }
 
 function publicRoutes(app,service) {
@@ -67,4 +130,4 @@ function publicRoutes(app,service) {
     }
   });
 }
-module.exports={paymentPanel,publicRoutes};
+module.exports={paymentBadge,paymentPanel,customerPayment,publicRoutes};

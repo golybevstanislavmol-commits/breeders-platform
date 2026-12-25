@@ -13,6 +13,7 @@ const { toHouse } = require('./delivery/geo');
 const products = require('./orderProducts');
 const lineView = require('./orderLineView');
 const utPayment = require('./utPaymentView');
+const { paymentBadge, paymentPanel } = require('./payments/orderLinkView');
 
 const fmt = new Intl.DateTimeFormat('ru-RU',{timeZone:'Europe/Moscow',day:'2-digit',month:'2-digit',year:'2-digit',hour:'2-digit',minute:'2-digit'});
 const stamp = date => fmt.format(date);
@@ -154,7 +155,7 @@ function nextStep(o, admin, team) {
 
 function frame(base,title,content,{newOrder=false,data,back,backLabel,team,editing=false}={}) {
   const admin = base==='/admin/desk';
-  return html`<link rel="stylesheet" href="/desk.css?v=18">
+  return html`<link rel="stylesheet" href="/desk.css?v=19">
   <script defer src="/desk.js?v=10"></script>
   <div class="desk" data-locks="${base}/locks">
     <nav class="ds-nav ds-toolbar" aria-label="Рабочее место">
@@ -459,7 +460,8 @@ function detail(base,o,events,token,assign,snapshot,runs,data,row) {
         <div class="ds-pair ds-order-head">
           <div class="ds-order-numbers"><h1>Заказ № ${o.id}</h1></div>
           <div class="ds-order-states">${state(o)}
-            ${utPayment.badge(o) || html`<span class="ds-state ds-payment-${tone}">${statusLabel}</span>`}</div>
+            ${utPayment.badge(o)}
+            ${o.checkoutLink ? paymentBadge(o.checkoutLink) : !o.ut_payment && html`<span class="ds-state ds-payment-${tone}">${statusLabel}</span>`}</div>
         </div>
         ${orderNumber(o)}
         <small>${channel(o)} · ${stamp(o.created_at)} МСК${admin?' · '+owner(o):''}</small>
@@ -503,11 +505,11 @@ function detail(base,o,events,token,assign,snapshot,runs,data,row) {
           </div>
           <div><b>Оплата</b><small>${paymentLabel(d)||'Не указана'}</small>
             ${utPayment.render(o,{detail:true})}
-            ${(!o.ut_payment || o.payment_check) && html`<strong class="ds-payment-${tone}">${o.ut_payment && 'Сбер · '}${statusLabel}</strong>`}
-            ${o.payment_check?.checkedAt && html`<small>Сверка со Сбером · ${stamp(new Date(o.payment_check.checkedAt))} МСК</small>`}
+            ${!o.checkoutLink && (!o.ut_payment || o.payment_check) && html`<strong class="ds-payment-${tone}">${o.ut_payment && 'Сбер · '}${statusLabel}</strong>`}
+            ${!o.checkoutLink && o.payment_check?.checkedAt && html`<small>Сверка со Сбером · ${stamp(new Date(o.payment_check.checkedAt))} МСК</small>`}
           </div>
         </div>
-        ${require('./payments/orderLinkView').paymentPanel(o,base+'/'+o.id+'/payment'+search(data,row),token)}
+        ${paymentPanel(o,base+'/'+o.id+'/payment'+search(data,row),token)}
         ${d.buyer && html`<p>Заказчик · ${d.buyer.name} ${phoneLink(d.buyer.phone,o.stopped)}</p>`}
         ${(d.name||d.phone) && (d.for_other || d.name!==o.name || d.phone!==o.phone) && html`<p>Получатель · ${d.name} ${phoneLink(d.phone,o.stopped)}</p>`}
         ${d.contact && (!admin||!o.stopped) && html`<small>Связь · ${{call:'Телефон',telegram:'Telegram',whatsapp:'WhatsApp'}[d.contact]}</small>`}
@@ -561,7 +563,7 @@ function detail(base,o,events,token,assign,snapshot,runs,data,row) {
             ${availabilityLine(i,snapshot)}</div>`)}
           ${o.points_used>0 && html`<div class="ds-pair">Списано баллами <b>−${rub(o.points_used)}</b></div>`}
           ${d.method==='courier' && html`<div class="ds-pair">Доставка <b>${unknownFee(o)?'Уточнить':CO.deliveryCost(d)}</b></div>`}
-          <div class="ds-pair ds-total">${unknownFee(o)?'Без доставки':o.payment_check||o.ut_payment?'Итого':'К оплате'} <b>${amount(o)}</b></div>
+          <div class="ds-pair ds-total">${unknownFee(o)?'Без доставки':o.payment_check||o.ut_payment||o.checkoutLink?'Итого':'К оплате'} <b>${amount(o)}</b></div>
         </div>
         <div id="ds-history" class="ds-pane">
           ${events.map(e=>historyEvent(e,admin && o.stopped,admin))}

@@ -52,6 +52,7 @@ function placeOrder({ user, key, revision, expectedCart, body, wantPts }) {
         ? `Не удалось распределить баллы между товарами акции. Укажите ${alternative} баллов или меньше.`
         : 'Для этого набора оформите заказ без списания баллов.'] };
     }
+    if (details.payment==='online' && process.env.SBER_ORDER_LINKS==='1') details.sberLink=true;
     const { rows } = await db.query(
       `INSERT INTO orders (user_id, items, address, comment, total, points_used, details, checkout_key) VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING *`,
       [user.id, JSON.stringify(items), details.address, comment, total, used, JSON.stringify(details), key]);

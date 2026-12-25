@@ -54,7 +54,7 @@ async function headers(ids,query,versioned) {
 
 // Сопоставляем базовые единицы, включая строки к обеспечению. Одна
 // номенклатура с характеристикой может быть разбита на серии и ордера.
-async function coverage(order,query,items,links,shipped,before) {
+async function coverage(order,query,items,links,included,before) {
   if(!Array.isArray(items)||!items.length)return 'unknown';
   for(const {version} of before.values())if(typeof version!=='string'||!version.trim())return 'unknown';
   const left=new Map();
@@ -83,7 +83,7 @@ async function coverage(order,query,items,links,shipped,before) {
     const id=ref(row.Ref_Key);
     if(!counts.get(id))return 'unknown';
     counts.set(id,counts.get(id)-1);
-    if(!shipped.has(id))continue;
+    if(!included.has(id))continue;
     const n=typeof row.LineNumber==='string'&&/^[1-9]\d*$/.test(row.LineNumber)?Number(row.LineNumber):row.LineNumber;
     const line=id+'/'+n;
     if(!Number.isSafeInteger(n)||n<1||seen.has(line)||
@@ -99,13 +99,14 @@ async function coverage(order,query,items,links,shipped,before) {
 
 // Статус меняется независимо от версии заказа. Для фоновой сверки читаем
 // шапки всех ордеров пакетами, в том числе черновики и помеченные на удаление.
-async function shipment(order,query=read,items) {
+async function shipment(order,query=read,items,forPayment=false) {
   try {
     const links=await linked(order,query,false);
     const ids=[...new Set(links.map(row=>ref(row.Ref_Key)))];
     const before=await headers(ids,query,items!==undefined);
-    const orders=[],shipped=new Set();
+    const orders=[],shipped=new Set(),active=new Set();
     for(const [id,{version,...doc}] of before){
+      if(!doc.deleted)active.add(id);
       if(doc.posted&&!doc.deleted&&doc.status==='Отгружен')shipped.add(id);
       orders.push(doc);
     }
@@ -113,6 +114,13 @@ async function shipment(order,query=read,items) {
     const result={state:orders.length?'locked':'clear',orders};
     if(items!==undefined&&shipped.size)
       result.coverage=await coverage(order,query,items,links,shipped,before).catch(()=>'unknown');
+    // До отгрузки сверяем все проведённые ордера только для оплаты по ссылке.
+    // После начала отгрузки нельзя добирать недостающее ещё не отгруженными строками.
+    if(forPayment&&active.size&&orders.every(d=>d.deleted||d.posted)){
+      result.paymentCoverage=shipped.size
+        ?(shipped.size===active.size?result.coverage:'unknown')
+        :await coverage(order,query,items,links,active,before).catch(()=>'unknown');
+    }
     return result;
   } catch {
     return {state:'unknown',orders:[]};

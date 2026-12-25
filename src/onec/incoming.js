@@ -1,7 +1,8 @@
 // Входящий обмен только читает 1С. Изменения заказа, версии и истории
 // фиксируются вместе на сайте. Здесь нет продолжения прерванной записи.
 const {isDeepStrictEqual}=require('node:util');
-const {guid,stockKey}=require('./identity');
+const {guid,ref,stockKey}=require('./identity');
+const {readPayments}=require('./paymentRead');
 const {check,exchange,inspection,fingerprint,same,sameTerms}=require('./exchange');
 const {number}=require('./simulator');
 const shipment=require('./orderShipment');
@@ -137,7 +138,10 @@ async function prepare(o,j,x,io=inspection,review){
  const supply=warehouse?.changes.length?warehouse:null;
  if(division&&unchanged)check(warehouse,blocked);
  const metadata=!!(unchanged||supply);
- check(metadata||!o.points_used&&!o.details?.payment_review&&onReceipt(o.details?.payment)&&o.details.delivery_price===0,blocked);
+ const online=shipment.linkOrder(o)&&j.action==='poll'&&j.forceRead!=='conflict';
+ if(online)check(shipment.paymentTerms(prior,x),blocked);
+ check(metadata||!o.points_used&&!o.details?.payment_review&&o.details.delivery_price===0&&
+  (onReceipt(o.details.payment)||online&&!reviewed.shipment.warning&&!reviewed.shipment.uncertain),blocked);
  const doc=snapshot(prior,x);
  if(division)doc.Подразделение_Key=division.id;
  const base={...j,action:'poll',doc,received:true,prior:null,priorNames:null,revision:null,editActor:null,
@@ -162,9 +166,17 @@ async function prepare(o,j,x,io=inspection,review){
   const old={...prior,Товары:removed};
   check(require('./orderSupply').matches(old,await io.stock(old,j.ref),true),'По удалённым строкам остались движения в 1С.');
  }
+ // До первого выставления ссылки можно принять новую продажу, только если
+ // по актуальной сумме в УТ нет ни оплаты, ни незавершённых расчётов.
+ // Отсутствие попыток в банке проверяется в apply под блокировкой заказа.
+ if(online&&!metadata){
+  const id=ref(j.ref),total=cents(x.СуммаДокумента);
+  const p=(await (io.readPayments||readPayments)([id],io.read)).get(id);
+  check(p?.state==='unpaid'&&!p.reason&&p.closed===false&&p.paid===0&&p.total===total&&p.due===total,blocked);
+ }
  // Для проверки скидок и НДС берём исходные реквизиты УТ, а не значения
  // предыдущего снимка. Полный ответ остаётся только в памяти этой сверки.
- return {doc,prior,base,result,source:x,metadata,division,supply};
+ return {doc,prior,base,result,source:x,metadata,division,supply,reviewed};
 }
 
 async function apply(db,row,initial,prepared){
@@ -211,6 +223,11 @@ async function apply(db,row,initial,prepared){
    'Принята версия 1С. Правка сайта не отправлена. Проверьте черновик.':'Получены изменения из 1С'});
  result.pendingSupply=require('./orderSupply').pending(doc,result.balances,names);
  const next={...base,...result,names,hash:fingerprint(saved)};
+ if(saved.details?.sberLink===true){
+  next.shipment={...next.shipment,paymentReady:shipment.paymentReady(saved,next,prepared.reviewed)};
+  // При успешном переносе корзины из УТ расхождение с прежней суммой уже устранено.
+  if(!metadata||next.shipment.paymentReady)delete next.shipment.paymentConflict;
+ }
  await db.query(`UPDATE ut_orders SET state='synced',job=$2,observed_version=NULL,updated_at=now(),
   due=now()+interval '5 minutes',error=NULL WHERE order_id=$1`,[id,next]);
 }

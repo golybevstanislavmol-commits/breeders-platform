@@ -17,7 +17,9 @@ async function observe(row,x,inTx){
   const {rows:[o]}=await db.query(`SELECT id,status,warehouse_status FROM orders WHERE id=$1 AND ${active} FOR UPDATE`,[id]);
   if(!o)return false;
   // Пока шёл GET, могла начаться правка или завершиться другая сверка.
-  const changed=await db.query(`UPDATE ut_orders SET observed_version=$2
+  const changed=await db.query(`UPDATE ut_orders SET observed_version=$2,
+    job=CASE WHEN state='synced' AND job->'shipment'->>'paymentReady'='true'
+      THEN jsonb_set(job,'{shipment,paymentReady}','false') ELSE job END
     WHERE order_id=$1 AND state=$3 AND job->>'action'=$4 AND job->>'ref'=$5 AND job->>'version'=$6
     AND observed_version IS NOT DISTINCT FROM $7`,
     [id,version,row.state,job.action,job.ref,job.version,row.observed_version]);

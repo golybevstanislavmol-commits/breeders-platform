@@ -95,7 +95,58 @@ function reconcile(snapshot,currency,id,lines,rows){
   return null;
 }
 
-async function readPayments(refs,query=read){
+// Номера заказов, поля *_Key, комментарии и произвольные вложенные строки
+// не подтверждают связь с банковской операцией.
+const paymentFields=[
+  'ИдентификаторПлатежа','ИдентификаторПлатежнойОперации','ИдентификаторБанковскойОперации',
+  'ИдентификаторОперации','ИдентификаторТранзакции','ВнешнийИдентификаторПлатежа',
+  'ИдентификаторЗаказаВБанке','ИдентификаторПлатежаВБанке','НомерТранзакции',
+  'НомерОперации','НазначениеПлатежа','НазначениеПлатежаПоДаннымБанка',
+  'mdOrder','orderId','paymentId','transactionId'
+];
+const uuid=/(?<![\p{L}\p{N}_-])[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}(?![\p{L}\p{N}_-])/giu;
+function paymentId(doc,allowed){
+  const found=new Set();
+  for(const field of paymentFields){
+    const text=doc[field];
+    if(typeof text!=='string')continue;
+    for(const [token] of text.matchAll(uuid)){
+      found.add(token.toLowerCase());
+      if(found.size>1)return null;
+    }
+  }
+  const [id]=found;
+  return allowed.has(id)?id:null;
+}
+
+// Включается только при точечной сверке с банком. Архив и фоновый обмен
+// по-прежнему читают пакет четырьмя запросами. Не сохраняем текст документов.
+async function identifyCredits(query,documents,bankIds){
+  if(!Array.isArray(bankIds)||!bankIds.length||!documents.size||documents.size>8)return;
+  const allowed=new Set(bankIds.map(ref).filter(Boolean)),seen=new Map();
+  if(!allowed.size)return;
+  for(const [source,entry] of documents){
+    if(!entry)continue; // Один регистратор распределён между заказами.
+    const [kind,id]=source.split(':');
+    const {credit,order}=entry;
+    let rows;
+    try{
+      rows=await query(kind,['*'],condition([id],'Ref_Key'),1,'',0,true);
+    }catch{continue}
+    const doc=Array.isArray(rows)&&rows.length===1&&rows[0];
+    if(!doc||ref(doc.Ref_Key)!==id||doc.Posted!==true||doc.DeletionMark!==false||
+       doc.ПроведеноБанком===false||money(doc.СуммаДокумента)!==credit.amount||
+       ['Валюта_Key','Организация_Key',key].some(k=>Object.hasOwn(doc,k)&&ref(doc[k])!==ref(order[k])))continue;
+    const bankId=paymentId(doc,allowed);
+    if(!bankId)continue;
+    // Два разных документа с одним номером нельзя зачесть как один платёж.
+    if(seen.has(bankId)){seen.get(bankId).bankId=null;continue}
+    credit.bankId=bankId;
+    seen.set(bankId,credit);
+  }
+}
+
+async function readPayments(refs,query=read,{breakdown=false,bankIds=[]}={}){
   if(!Array.isArray(refs) || refs.length>40 || new Set(refs).size!==refs.length ||
      refs.some(id=>!id || ref(id)!==id))throw Error('ids');
   const docs=await batch(query,order,refs,header,65);
@@ -129,12 +180,37 @@ async function readPayments(refs,query=read){
   const movements=await batch(query,register+'_RecordType',valid,entries,1600,key,
     ' and Active eq true and (Сумма ne 0 or КОплате ne 0)');
   const rest=await batch(query,register+'/Balance',valid,balances,500,key);
+  const documents=new Map();
   for(const object of valid){
     const id=wanted.get(object),r=result.get(id),lines=movements.get(object)||[];
     r.analytics=[...new Set(lines.map(l=>ref(l[analyticsKey])).filter(Boolean))].sort();
     r.reason=reconcile(r,ref(docs.get(id).Валюта_Key),id,lines,rest.get(object)||[]);
+    if (breakdown && !r.reason) {
+      const receipts=new Map();
+      for (const l of lines) {
+        const kind=type(l.Recorder_Type);
+        if (!payments.has(kind) || !money(l.Сумма)) continue;
+        const key=kind+':'+ref(l.Recorder);
+        const credit=receipts.get(key)||{cash:kind==='Document_ПриходныйКассовыйОрдер',amount:0,bankId:null};
+        credit.amount+=(l.RecordType==='Expense'?1:-1)*money(l.Сумма);
+        receipts.set(key,credit);
+      }
+      r.credits=[...receipts.values()];
+      for(const [source,credit] of receipts){
+        if(!credit.cash)documents.set(source,documents.has(source)?null:{credit,order:docs.get(id)});
+      }
+    }
   }
+  if(breakdown)await identifyCredits(query,documents,bankIds);
   return result;
 }
 
-module.exports={readPayments};
+// Проверяем согласованность сумм в копейках и статуса. Допустимость
+// закрытого заказа зависит от операции, её проверяет вызывающая сторона.
+function validSettlement(p){
+  if(!p||p.reason||typeof p.closed!=='boolean'||![p.total,p.paid,p.due].every(Number.isSafeInteger)||
+     p.total<=0||p.paid<0||p.total-p.paid!==p.due)return false;
+  return p.state===(p.paid===0?'unpaid':p.due===0?'paid':p.due>0?'partial':'extra');
+}
+
+module.exports={readPayments,validSettlement};

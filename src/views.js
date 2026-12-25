@@ -129,7 +129,7 @@ ${/^\/(?:admin\/desk|manager\/orders)(?:\/|$)/.test(path) && html`<meta name="fo
 ${PWA_HEAD}
 ${FONTS}
 ${tg ? raw('<script src="https://telegram.org/js/telegram-web-app.js"></script>') : ''}
-<link rel="stylesheet" href="/style.css?v=87">
+<link rel="stylesheet" href="/style.css?v=88">
 </head><body class="${user ? 'in-app' : 'public'}">
 ${header}
 ${bare ? html`${flash ? html`<div class="wrap"><div class="flash ${flash.type}">${flash.text}</div></div>` : ''}${body}` : html`

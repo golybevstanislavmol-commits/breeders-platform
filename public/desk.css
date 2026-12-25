@@ -197,6 +197,11 @@
 .ds-payment-link{display:grid;grid-template-columns:minmax(0,1fr);gap:6px;border:1px solid var(--line);border-radius:16px;padding:14px;background:var(--soft)}
 .ds-payment-link .ds-pair{align-items:baseline;gap:4px 10px;flex-wrap:wrap}
 .ds-payment-link .ds-pair b:last-child{white-space:nowrap}
+.ds-payment-link .pay-amounts{border-radius:12px;background:white;padding:10px 14px;margin:4px 0}
+.ds-pay-history ol{margin:0;padding:0 12px;background:white;border-radius:12px;list-style:none}
+.ds-pay-history li{padding:10px 0;overflow-wrap:anywhere;font-size:14px}
+.ds-pay-history li+li{border-top:1px solid var(--line)}
+.ds-pay-history small{display:block}
 .ds-payment-link form,.ds-payment-link fieldset{display:grid;grid-template-columns:minmax(0,1fr);gap:10px;margin:8px 0 0;border:0;padding:0}
 .ds-payment-link .ds-btn,.ds-pay-sync{justify-self:start}
 .ds-pay-copy{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:10px}

@@ -1128,6 +1128,28 @@ button.link.danger { color:var(--warn); font-weight:600; }
 .o-payment b { font-size:18px; }
 .o-payment-paid b { color:var(--green); }
 .o-payment-reversed b { color:var(--warn); }
+.pay-amounts { display:grid; gap:8px; margin:10px 0; font-size:15px; }
+.pay-amounts > div { display:flex; align-items:baseline; justify-content:space-between; gap:4px 12px; flex-wrap:wrap; }
+.pay-amounts dt { color:var(--muted); }
+.pay-amounts dd { margin:0; font-weight:700; font-variant-numeric:tabular-nums; }
+.pay-amounts > div:last-child { border-top:1px solid var(--line); padding-top:10px; font-size:17px; }
+.pay-amounts > div:last-child dt { color:var(--ink); font-weight:700; }
+.o-payment .pay-amounts { max-width:440px; }
+.pay-page { background:var(--bg-app); font-size:16px; }
+.pay-page main { width:min(100%,480px); padding:clamp(20px,8vh,72px) 16px 24px; margin:auto; }
+.pay-page main > img { display:block; margin:0 auto 24px; }
+.pay-page .panel { display:grid; grid-template-columns:minmax(0,1fr); gap:14px; padding:clamp(18px,6vw,30px); box-shadow:0 6px 28px #254d690a; }
+.pay-page h1 { font-size:clamp(22px,5vw,26px); margin:0; overflow-wrap:anywhere; }
+.pay-page p { margin:0; }
+.pay-page .pay-amounts { gap:12px; }
+.pay-page .pay-amounts > div:last-child { font-size:20px; padding-top:14px; }
+.pay-page button { width:100%; padding-inline:12px; }
+.pay-page .btn-ghost-s { justify-content:center; border:0; background:transparent; font-family:inherit; color:var(--blue); cursor:pointer; }
+.pay-page .btn-ghost-s:hover { background:var(--soft); }
+.pay-status { justify-self:start; border-radius:24px; padding:5px 13px; font-weight:700; font-size:14px; background:var(--soft); color:#195d80; }
+.pay-status-paid { color:var(--green); background:var(--green-soft); }
+.pay-status-reversed,.pay-alert { color:var(--warn); background:var(--warn-soft); }
+.pay-alert { padding:12px 14px; border-radius:14px; font-size:14px; }
 @media (max-width:600px) { .o-payment .btn-cta { width:100%; } }
 .o-row { grid-template-columns:64px minmax(0,1fr) auto !important; }
 .o-dl { display:grid; grid-template-columns:auto 1fr; gap:6px 14px; margin:0; font-size:14px; }

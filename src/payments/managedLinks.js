@@ -1,144 +1,105 @@
-const { randomBytes } = require('node:crypto');
-const { current } = require('../orderEditLocks');
-const { orderStatus } = require('../orderStatus');
-const { fingerprint } = require('../onec/exchange');
-const { ref } = require('../onec/identity');
-const { cents } = require('../money');
-const { rub } = require('../html');
-const { shopField } = require('../utPaymentView');
-const alerts = require('../adminOrderAlerts');
-const { liveForm } = require('./gateway');
-const { check, amount, eligible, origin, publicLink, message, contacts } = require('./orderBill');
-const { expiry, registration, verifyCallback } = require('./sberRegistration');
+const {randomBytes}=require('node:crypto');
+const {current}=require('../orderEditLocks');
+const {ref}=require('../onec/identity');
+const {rub}=require('../html');
+const {liveForm}=require('./gateway');
+const {check,amount,publicLink,message,contacts}=require('./orderBill');
+const {expiry,registration,verifyCallback}=require('./sberRegistration');
+const {enabled,error,validCode,snapshot,ledger,last,ready,sameOrder,validateUt,received,
+  balance,usable,canRenew,stateFor,ticket}=require('./orderBalance');
+const {project,remember,history,notifyManagers,invalidate,saveBank}=require('./orderLedger');
 
-const enabled = env => env.SBER_ORDER_LINKS==='1' && !!(origin(env) && env.SESSION_SECRET?.trim());
-const error = 'Проверьте состояние заказа, расходные ордера и оплату. Повторная оплата недоступна.';
-const states = {paid:'Оплата подтверждена',expired:'Срок ссылки истёк',refunded:'Оплата возвращена',
-  reversed:'Платёж отменён',partial:'Частичный возврат',review:'Требуется сверка с банком',pending:'Ссылка на оплату готова'};
-
-async function snapshot(db,id,lock=false) {
-  if (lock) await db.query('SELECT id FROM orders WHERE id=$1 FOR UPDATE',[id]);
-  const {rows:[o]}=await db.query(`SELECT o.*,ut.state AS exchange,ut.job,ut.observed_version,${shopField},
-      (SELECT email FROM users WHERE id=o.user_id) AS buyer_email
-    FROM orders o JOIN ut_orders ut ON ut.order_id=o.id WHERE o.id=$1${lock?' FOR UPDATE OF ut':''}`,[id]);
-  return o;
+function view(o,rows,env) {
+  const l=rows.at(-1), b=balance(o,rows);
+  const state=stateFor(o,l,b,env);
+  return {state,total:b.total,amount:b.total,paid:b.paid,due:b.due,overpaid:b.overpaid,
+    canPay:state==='pending',expires:l?.expires_at,checkedAt:l?.checked_at,paidAt:l?.paid_at};
 }
-async function last(db,id) {
-  return (await db.query(`SELECT l.*,p.bank_id,p.state,p.checked_at,
-      (SELECT max(requested_at) FROM order_payment_sms WHERE code=l.code AND accepted) AS sms_at
-    FROM order_payment_links l LEFT JOIN order_payment_checks p ON p.order_id=l.order_id AND p.bank_number=l.bank_number
-    WHERE l.order_id=$1 ORDER BY l.created_at DESC,l.code LIMIT 1`,[id])).rows[0];
-}
-function unchanged(o,l) {
-  return !!o && o.details?.sberLink===true && o.details.payment==='online' && !o.details.payment_review &&
-    ['new','confirmed','shipped','delivered'].includes(o.status) && !o.cancel_request_id &&
-    o.edit_revision===l.edit_revision && amount(o)===Number(l.amount_kopecks) &&
-    ref(o.job?.ref)===l.ut_ref && fingerprint(o)===l.order_hash;
-}
-function blocked(o) {
-  const p=o.ut_payment;
-  return p && !p.stale && (p.closed || p.state!=='unpaid' || Number(p.total)!==amount(o) ||
-    Number(p.paid)!==0 || Number(p.due)!==amount(o));
-}
-function ready(o) {
-  const j=o?.job;
-  return o?.details?.sberLink===true && eligible(o) && !blocked(o) && !o.observed_version &&
-    j?.action==='poll' && j.posted && !j.closed && j.version && j.number && ref(j.ref) && j.hash===fingerprint(o) &&
-    j.shipment?.paymentReady===true && !j.shipment.paymentConflict && !j.shipment.warning && !j.shipment.uncertain &&
-    cents(j.doc?.СуммаДокумента)===amount(o);
-}
-function usable(o,l,env) {
-  return enabled(env) && ready(o) && unchanged(o,l) && !l.invalidated_at && !l.failed_at;
-}
-async function history(db,o,note,alert=false) {
-  await db.query(`INSERT INTO order_events(order_id,actor_name,from_status,status,note,source)
-    VALUES ($1,'Сбер',$2,$2,$3,'sber')`,[o.id,orderStatus(o),note]);
-  if (alert) await alerts.enqueue(db,o.id,{kind:'change',source:'Сбер',parts:[note]});
-}
-async function notifyManagers(o) {
-  const telegram=require('../telegram');
-  if (!telegram.enabled()) return;
-  const chats=await require('../deskData').orderChats(require('../db').pool,o.id);
-  const text='Сбер · заказ № '+o.id+' оплачен · '+rub(amount(o)/100);
-  await Promise.all(chats.map(chat=>telegram.send(chat,text,telegram.ordersKb(o.id))));
-}
-
 async function panel(db,order,env,customer=false) {
   const o=await snapshot(db,order.id);
-  const l=await last(db,order.id);
-  if (!o && l) return {state:'review',amount:amount(order)};
-  if (!l) {
+  const rows=await ledger(db,order.id), l=rows.at(-1);
+  if (!o || !l) {
     if (!enabled(env) || !['new','confirmed','shipped'].includes(order.status) || order.cancel_request_id) return null;
-    const waitingReview=order.onec_review || o && (blocked(o)||o.exchange==='error'||o.job?.shipment?.paymentConflict ||
+    const waitingReview=order.onec_review || o && (o.exchange==='error'||o.job?.shipment?.paymentConflict ||
       ready(o) && o.sber_next_try>Date.now());
-    return {state:waitingReview?'review':ready(o)?'registering':'waiting',amount:amount(order)};
+    return {state:waitingReview?'review':ready(o)?'registering':'waiting',amount:amount(order),total:amount(order)};
   }
-  if (!l.managed) return null;
-  const ok=usable(o,l,env);
-  let state=l.state || (l.failed_at || Date.now()-l.created_at>60000?'review':'registering');
-  const url=ok && state==='pending' && !l.closed_at && l.expires_at>Date.now() &&
-    liveForm(l.form_url,l.bank_id) && publicLink(env,l);
-  if (state==='pending' && !url && l.expires_at>Date.now() || l.invalidated_at && !['refunded','reversed','partial'].includes(state) ||
-      state==='paid' && !unchanged(o,l)) state='review';
-  const data={state,expires:l.expires_at,amount:Number(l.amount_kopecks),paidAt:l.paid_at,checkedAt:l.checked_at};
-  if (url) data.url=url;
+  if (!l.managed || !l.public_code) return null;
+  const data=view(o,rows,env);
+  if (enabled(env) && !l.refused && (!customer || data.canPay)) data.url=publicLink(env,l);
   if (!customer) {
-    data.sync=state!=='registering' && !l.refused;
-    data.code=l.code;
-    data.renew=ok && state==='expired' && l.expires_at<=Date.now() && !!l.closed_at;
-    if (url) Object.assign(data,{smsAt:l.sms_at,contacts:contacts(order),message:message(env,l)});
+    const b=balance(o,rows);
+    Object.assign(data,{code:l.code,sync:data.state!=='registering' && !l.refused,
+      renew:canRenew(o,l,b,env),bankPaid:b.bankPaid,utPaid:b.utPaid,
+      history:rows.map(r=>({number:r.bank_number,amount:Number(r.amount_kopecks),paid:received(r),
+        state:r.state || (r.failed_at?'review':'registering'),paidAt:r.paid_at,createdAt:r.created_at}))});
+    if (data.canPay) Object.assign(data,{smsAt:l.sms_at,contacts:contacts(order),message:message(env,l)});
   }
   return data;
 }
 
-async function invalidate(c,o,l) {
-  if (l.invalidated_at) return;
-  await c.query(`UPDATE order_payment_links SET invalidated_at=now(),form_url=NULL WHERE code=$1`,[l.code]);
-  await history(c,o,'Ссылка заблокирована. Проверьте заказ и оплату в банке.',true);
-}
-
-function managed({db,tx,env,bank,readState,save,verify,readPayments,notify=notifyManagers}) {
-  // Внешние запросы выполняются без блокировки базы. Перед записью заново проверяем версию.
+function managed({db,tx,env,bank,readState,verify,readPayments,notify=notifyManagers}) {
   async function inspect(o) {
     check(ready(o),error);
-    if (!await verify(o,o.job)) return false;
+    if (!await verify(o,o.job)) return null;
     const id=ref(o.job.ref);
-    const p=(await readPayments([id])).get(id);
-    // Неполный ответ на время закрывает переход. Отзывать ссылку можно
-    // только при подтверждённом изменении заказа или поступлении денег.
-    check(p && !p.reason && ['unpaid','paid','partial','extra'].includes(p.state) &&
-      [p.total,p.due,p.paid].every(Number.isSafeInteger) && p.total===p.paid+p.due,error);
-    check(typeof p.closed==='boolean' && p.total>0 && p.paid>=0,error);
-    return p.state==='unpaid' && !p.closed && p.paid===0 && p.total===amount(o);
+    const bankIds=(await ledger(db,o.id)).filter(r=>r.state==='paid' && r.bank_id).map(r=>r.bank_id);
+    const p=validateUt((await readPayments([id],undefined,{breakdown:true,bankIds})).get(id));
+    return p.closed || p.total!==amount(o) ? null : p;
   }
+
+  // До внешнего запроса фиксируем попытку. При таймауте сверяем именно её.
+  // Все попытки одного заказа сериализованы блокировкой orders и уникальным индексом.
   async function issue(id,previous,actor) {
-    const before=await snapshot(db,id);
-    check(enabled(env) && await inspect(before),error);
-    const {link,data}=await tx(async c=>{
+    const initial=await snapshot(db,id);
+    if (!enabled(env) || !ready(initial)) return false;
+    const prior=await ledger(db,id);
+    const old=prior.at(-1);
+    if (old) {
+      if (!old.closed_at || prior.some(r=>!r.managed || r.refused || !r.closed_at)) return false;
+      if (!previous && sameOrder(initial,old) && !old.invalidated_at && old.state==='expired') return false;
+      // Перед доплатой подтверждаем предыдущие поступления и окончательное
+      // закрытие заменяемой попытки. Ни один запрос в банк не держит транзакцию.
+      for (const r of prior) if (r.bank_id && ['paid','expired','reversed'].includes(r.state)) await sync(r);
+    }
+    const p=await inspect(initial);
+    if (!p || !old && p.paid) return false;
+    const reserved=await tx(async c=>{
       const o=await snapshot(c,id,true);
-      check(ready(o) && o.job.version===before.job.version && o.job.ref===before.job.ref &&
-        o.job.hash===before.job.hash && o.job.number===before.job.number && !await current(c,id),error);
-      const old=await last(c,id);
-      if (previous) {
-        check(old?.code===previous && old.managed && old.closed_at && old.state==='expired' && old.expires_at<=Date.now() && usable(o,old,env),error);
-      } else {
-        check(!old && !(await c.query('SELECT FROM order_payment_checks WHERE order_id=$1',[id])).rowCount,error);
+      check(ready(o) && o.job.version===initial.job.version && o.job.ref===initial.job.ref &&
+        o.job.hash===initial.job.hash && o.job.number===initial.job.number && !await current(c,id),error);
+      const rows=await ledger(c,id), l=rows.at(-1);
+      check(l?.code===old?.code && !rows.some(r=>!r.managed || !r.closed_at),error);
+      if (!l) check(!(await c.query('SELECT FROM order_payment_checks WHERE order_id=$1',[id])).rowCount,error);
+      const b=balance(o,rows,p);
+      if (previous) check(l?.code===previous && canRenew(o,l,b,env),error);
+      if (b.unsafe || !b.due) {
+        if (l) {
+          await remember(c,o,p,rows);
+          await project(c,o,env,p);
+        }
+        return null;
       }
       const code=randomBytes(16).toString('base64url');
-      const number=previous ? o.job.number+'-'+randomBytes(5).toString('hex') : o.job.number;
+      // Пример для одного заказа в Сбере — 00УТ-018522, 00УТ-018522/1, 00УТ-018522/2.
+      const number=o.job.number+(rows.length?'/'+rows.length:'');
       const {rows:[link]}=await c.query(`INSERT INTO order_payment_links
-        (code,order_id,bank_number,edit_revision,amount_kopecks,actor,expires_at,managed,order_hash,ut_ref,next_check,created_at)
-        VALUES($1,$2,$3,$4,$5,$6,$7,true,$8,$9,now()+interval '1 minute',clock_timestamp()) RETURNING *`,
-        [code,id,number,o.edit_revision,amount(o),actor,expiry(),o.job.hash,o.job.ref]);
-      return {link,data:registration({...link,buyer_email:o.buyer_email},env)};
+        (code,order_id,bank_number,edit_revision,amount_kopecks,actor,expires_at,managed,order_hash,ut_ref,
+          next_check,created_at,credit_kopecks,total_kopecks)
+        VALUES($1,$2,$3,$4,$5,$6,$7,true,$8,$9,now()+interval '1 minute',clock_timestamp(),$10,$11) RETURNING *`,
+        [code,id,number,o.edit_revision,b.due,actor,expiry(),o.job.hash,o.job.ref,b.paid,b.total]);
+      if (!l) await c.query('INSERT INTO order_payment_pages(order_id,code,ut_ref) VALUES($1,$2,$3)',[id,code,o.job.ref]);
+      await remember(c,o,p,rows);
+      const data=registration({...link,code:l?.public_code||code,buyer_email:o.buyer_email},env);
+      return {link,data};
     });
+    if (!reserved) return false;
+    const {link,data}=reserved;
     let answer;
     try {
       answer=await bank.call('register',data);
       check(liveForm(answer?.formUrl,answer?.orderId));
     } catch (err) {
-      // После явного отказа номер уже может принадлежать другой операции.
-      // По номеру восстанавливаем только попытки с неизвестным исходом.
       const refused=/^[1-9]\d{0,3}$/.test(err?.code);
       await tx(async c=>{
         const o=await snapshot(c,id,true);
@@ -146,105 +107,165 @@ function managed({db,tx,env,bank,readState,save,verify,readPayments,notify=notif
           next_check=CASE WHEN $2 THEN NULL ELSE next_check END WHERE code=$1`,[link.code,refused]);
         await history(c,o,'Сбер не подтвердил выдачу ссылки. Проверьте статус платежа.',true);
       });
-      console.warn('sber orders register unresolved',id,/^\d{1,4}$/.test(err?.code)?err.code:'unknown');
+      console.warn('sber orders register unresolved',id,refused?err.code:'unknown');
       return false;
     }
     return tx(async c=>{
       const o=await snapshot(c,id,true);
       const l=await last(c,id);
       check(l?.code===link.code && !l.state,error);
-      await save(c,l,answer.orderId,'pending');
-      await c.query(`UPDATE order_payment_links SET form_url=$2,next_check=now()+interval '5 minutes'
-        WHERE code=$1`,[l.code,answer.formUrl]);
-      if (!unchanged(o,l) || o.job?.shipment?.paymentConflict) {
+      await c.query(`UPDATE order_payment_links SET form_url=$2,bank_id=$3,bank_checked_at=clock_timestamp(),
+        bank_state='pending',next_check=now()+interval '5 minutes' WHERE code=$1`,[l.code,answer.formUrl,answer.orderId]);
+      const b=await project(c,o,env);
+      if (!sameOrder(o,l) || o.job?.shipment?.paymentConflict || b.unsafe || b.due!==Number(l.amount_kopecks)) {
         await invalidate(c,o,l);
+        await c.query('UPDATE order_payment_links SET next_check=now() WHERE code=$1',[l.code]);
         return false;
       }
-      await history(c,o,states.pending+' · '+rub(amount(o)/100));
+      await history(c,o,(b.paid?'Готова доплата':'Готова оплата')+' · '+l.bank_number+' · '+rub(b.due/100),!!old);
       return true;
     });
   }
+
   async function sync(link,{opening=false,allowDecline=true}={}) {
-    check(link?.managed && !link.refused,error);
-    const {state,id,registered}=await readState(link);
+    check(link?.managed && !link.refused && (link.bank_id || link.failed_at || Date.now()-link.created_at>60000),error);
+    const r=await readState(link);
     const before=await snapshot(db,link.order_id);
-    const preflight=opening && !link.closed_at && registered && usable(before,link,env) && link.expires_at>Date.now();
-    let valid=false;
-    if (preflight) valid=await inspect(before);
+    const preflight=opening && enabled(env) && !link.closed_at && r.registered && ready(before) &&
+      sameOrder(before,link) && !link.invalidated_at && !link.failed_at && link.expires_at>Date.now();
+    const fresh=preflight ? await inspect(before) : undefined;
     const result=await tx(async c=>{
       const o=await snapshot(c,link.order_id,true);
-      const l=await last(c,link.order_id);
-      check(o && l?.code===link.code && l.bank_id===link.bank_id &&
+      const rows=await ledger(c,link.order_id);
+      const l=rows.find(t=>t.code===link.code);
+      check(o && l && l.bank_id===link.bank_id && l.state===link.state &&
         l.checked_at?.getTime()===link.checked_at?.getTime(),error);
-      // Просроченный ответ не должен отменить подтверждённое зачисление.
-      if (l.state==='paid') check(['paid','refunded','partial','reversed'].includes(state),error);
-      if (l.state==='partial') check(['partial','refunded','reversed'].includes(state),error);
-      if (['refunded','reversed'].includes(l.state)) check(state===l.state,error);
-      if (l.state==='expired') check(state!=='pending' && state!=='review',error);
-      const changed=!unchanged(o,l);
-      const mismatch=changed || !l.closed_at && state==='pending' && (preflight && !valid ||
-        o.job?.shipment?.paymentConflict===true ||
-        o.ut_payment && !o.ut_payment.stale && (o.ut_payment.closed || Number(o.ut_payment.paid)>0));
-      if (mismatch) await invalidate(c,o,l);
-      const final=state==='pending' && (mismatch || !registered || l.invalidated_at || l.failed_at || !l.form_url)?'review':state;
-      await save(c,l,id,final);
-      const paid=final==='paid' && l.state!=='paid';
-      await c.query(`UPDATE order_payment_links SET paid_at=CASE WHEN $2 THEN coalesce(paid_at,now()) ELSE paid_at END,
-        next_check=CASE WHEN closed_at IS NULL THEN now()+interval '5 minutes' ELSE NULL END WHERE code=$1`,[l.code,paid]);
-      if (l.state!==final) await history(c,o,states[final]+' · '+rub(Number(l.amount_kopecks)/100));
-      const decline=allowDecline && enabled(env) && (mismatch || l.invalidated_at) && registered &&
-        l.bank_id && !l.failed_at && !l.decline_attempted_at && !l.closed_at;
+      const credited=await saveBank(c,o,l,r);
+      const updated=await ledger(c,o.id), active=updated.at(-1);
+      if (fresh && before.job.version===o.job.version) await remember(c,o,fresh,updated);
+      const b=balance(o,updated,fresh);
+      const latest=l.code===active.code;
+      const mismatch=!active.closed_at && (!sameOrder(o,active) || o.job?.shipment?.paymentConflict===true ||
+        latest && preflight && !fresh || b.bankPaid!==Number(active.credit_kopecks) ||
+        b.utPaid>0 && !b.bankPaid && !b.ambiguous || updated.some(t=>['partial','refunded'].includes(t.state)));
+      if (mismatch) {
+        await invalidate(c,o,active);
+        if (!latest) await c.query('UPDATE order_payment_links SET next_check=now() WHERE code=$1',[active.code]);
+      }
+      const decline=latest && allowDecline && enabled(env) && (mismatch || active.invalidated_at) &&
+        r.registered && l.bank_id && !l.failed_at && !l.decline_attempted_at && !l.closed_at;
       if (decline) await c.query('UPDATE order_payment_links SET decline_attempted_at=now() WHERE code=$1',[l.code]);
-      return {o,decline,paid:paid && !changed && !l.invalidated_at,
-        url:valid && final==='pending' && usable(o,l,env) && before.job.version===o.job.version &&
-          l.expires_at>Date.now() && liveForm(l.form_url,id) && !await current(c,o.id) && l.form_url};
+      await project(c,o,env,fresh);
+      const url=latest && !mismatch && fresh && r.registered && usable(o,active,b,env) &&
+        before.job.version===o.job.version && !await current(c,o.id) && active.form_url;
+      return {o,b,credited,decline,url};
     });
-    if (result.paid) {
-      try { await notify(result.o); } catch { console.warn('sber orders notification unavailable',link.order_id); }
+    if (result.credited) {
+      try { await notify(result.o,result.credited,result.b); }
+      catch { console.warn('sber orders notification unavailable',link.order_id); }
     }
     if (result.decline) {
-      try { await bank.call('decline',{orderId:id}); } catch { /* Только повторное чтение статуса. */ }
-      await sync(await last(db,link.order_id),{allowDecline:false});
+      try { await bank.call('decline',{orderId:r.id}); } catch { /* Ответ проверяем чтением. */ }
+      const latest=await last(db,link.order_id);
+      if (latest?.code===link.code) await sync(latest,{allowDecline:false});
     }
     return result;
   }
+
+  async function resolve(code) {
+    check(validCode(code));
+    return (await db.query('SELECT order_id FROM order_payment_pages WHERE code=$1',[code])).rows[0]?.order_id;
+  }
+  async function refresh(id,opening) {
+    const rows=await ledger(db,id), l=rows.at(-1);
+    if (opening) {
+      for (const r of rows) if (r!==l && r.bank_id && ['paid','expired','reversed'].includes(r.state)) await sync(r);
+    }
+    return sync(l,{opening});
+  }
+  async function summary(code) {
+    const id=await resolve(code);
+    if (!id) return null;
+    let confirmed=false;
+    try {
+      const result=await sync(await last(db,id),{opening:true});
+      confirmed=result.url;
+    } catch { /* При недоступности банка или УТ оставляем сводку без перехода. */ }
+    const o=await snapshot(db,id);
+    const rows=await ledger(db,id), l=rows.at(-1);
+    check(o && l?.public_code===code && l.page_ref===ref(o.job?.ref));
+    const data=view(o,rows,env);
+    data.number=o.job.number;
+    if (data.canPay && confirmed && confirmed===l.form_url) data.ticket=ticket(env,l,data);
+    else if (data.canPay) {
+      data.canPay=false;
+      data.state='review';
+    }
+    return data;
+  }
+
+  async function confirm(code,proof) {
+    const id=await resolve(code);
+    check(id && enabled(env) && typeof proof==='string' && proof.length===43,error);
+    const rows=await ledger(db,id), l=rows.at(-1);
+    const o=await snapshot(db,id);
+    check(o && l?.public_code===code && ticket(env,l,{total:Number(l.total_kopecks),paid:Number(l.credit_kopecks),due:Number(l.amount_kopecks)})===proof,error);
+    const result=await refresh(id,true);
+    return tx(async c=>{
+      const currentOrder=await snapshot(c,id,true);
+      const all=await ledger(c,id), active=all.at(-1);
+      const b=balance(currentOrder,all);
+      if (stateFor(currentOrder,active,b,env)==='paid') return {paid:true};
+      check(active.code===l.code && usable(currentOrder,active,b,env) &&
+        proof===ticket(env,active,b) && result.url===active.form_url &&
+        currentOrder.job.version===result.o.job.version && !await current(c,id),error);
+      return {redirect:active.form_url};
+    });
+  }
+
   async function tick() {
     const due=await db.query(`UPDATE order_payment_links SET next_check=now()+interval '5 minutes'
       WHERE code IN (SELECT code FROM order_payment_links WHERE managed AND next_check<=now()
          ORDER BY next_check LIMIT 10 FOR UPDATE SKIP LOCKED) RETURNING order_id,code`);
     for (const row of due.rows) {
       try {
-        const l=await last(db,row.order_id);
-        if (l?.code===row.code) await sync(l);
+        const rows=await ledger(db,row.order_id);
+        const l=rows.find(t=>t.code===row.code);
+        if (l?.refused) {
+          await db.query('UPDATE order_payment_links SET next_check=NULL WHERE code=$1',[row.code]);
+          continue;
+        }
+        await sync(l);
       } catch { console.warn('sber orders pending status',row.order_id); }
     }
     if (!enabled(env)) return;
     const {rows:[row]}=await db.query(`UPDATE orders SET sber_next_try=now()+interval '5 minutes' WHERE id=(
       SELECT o.id FROM orders o JOIN ut_orders u ON u.order_id=o.id
+      LEFT JOIN order_payment_pages p ON p.order_id=o.id
       WHERE o.status IN ('new','confirmed','shipped') AND o.details->>'payment'='online'
         AND o.details->'sberLink'='true'::jsonb AND o.cancel_request_id IS NULL AND u.state='synced'
         AND u.observed_version IS NULL AND u.job->'shipment'->'paymentReady'='true'::jsonb
         AND u.job->'shipment'->'paymentConflict' IS DISTINCT FROM 'true'::jsonb
         AND (o.sber_next_try IS NULL OR o.sber_next_try<=now())
-        AND NOT EXISTS(SELECT FROM order_payment_links l WHERE l.order_id=o.id)
-        AND NOT EXISTS(SELECT FROM order_payment_checks p WHERE p.order_id=o.id)
+        AND p.settled_revision IS DISTINCT FROM o.edit_revision
+        AND NOT EXISTS(SELECT FROM order_payment_links l WHERE l.order_id=o.id
+          AND (NOT l.managed OR l.closed_at IS NULL OR l.refused))
+        AND (p.order_id IS NOT NULL OR NOT EXISTS(SELECT FROM order_payment_checks pc WHERE pc.order_id=o.id))
       ORDER BY o.sber_next_try NULLS FIRST,o.id LIMIT 1 FOR UPDATE OF o SKIP LOCKED) RETURNING id`);
     if (row) {
       try { await issue(row.id); }
       catch { console.warn('sber orders awaiting verification',row.id); }
     }
   }
-  return {sync,issue,tick};
+  return {sync,refresh,issue,tick,summary,confirm};
 }
 
 async function callback(token,db,env=process.env) {
   const number=verifyCallback(token,env);
   if (!number) return false;
-  // Даже подписанное уведомление лишь ускоряет очередной запрос к банку.
+  // Уведомление о более раннем поступлении также может сообщать о возврате.
   await db.query(`UPDATE order_payment_links SET next_check=now() WHERE bank_number=$1 AND managed AND NOT refused
-    AND (form_url IS NOT NULL OR created_at<now()-interval '30 seconds')
-    AND NOT EXISTS (SELECT 1 FROM order_payment_links newer WHERE newer.order_id=order_payment_links.order_id
-      AND newer.created_at>order_payment_links.created_at)`,[number]);
+    AND (bank_id IS NOT NULL OR created_at<now()-interval '30 seconds')`,[number]);
   return true;
 }
-module.exports={managed,panel,last,callback,enabled,usable,snapshot};
+module.exports={managed,panel,last,ledger,callback,enabled,usable,snapshot,balance};

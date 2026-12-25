@@ -40,8 +40,11 @@ function origin(env) {
   } catch {}
   return '';
 }
-const publicLink=(env,link)=>origin(env)+'/pay#'+link.code;
-const message=(env,link)=>'Заказ №'+link.order_id+' на '+rub(Number(link.amount_kopecks)/100)+' · Оплатить '+publicLink(env,link);
+const publicLink=(env,link)=>origin(env)+'/pay#'+(link.public_code||link.code);
+const message=(env,link)=>link.managed
+  ? 'Заказ №'+link.order_id+' · '+(Number(link.credit_kopecks)>0?'Доплатить ':'Оплатить ')+
+    rub(Number(link.amount_kopecks)/100)+' · '+publicLink(env,link)
+  : 'Заказ №'+link.order_id+' на '+rub(Number(link.amount_kopecks)/100)+' · Оплатить '+publicLink(env,link);
 
 async function seller(id,query=read) {
   check(guid(id),'Не определена организация заказа.');

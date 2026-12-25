@@ -41,15 +41,22 @@ function status(o,{archive=false}={}) {
     ? !o.posted || /отмен|отказ|аннулир/i.test(o.status) || !/^(?:rub|руб\.?|(?:российский )?рубль|₽)$/i.test(o.currency?.trim())
     : unknownFee(order) || fee!=null && !/^\d{1,12}(?:\.\d{1,2})?$/.test(fee);
   const state=paid===0?'unpaid':due===0?'paid':due<0?'extra':'partial';
+  const link=o.checkoutLink;
+  const managed=o.details?.sberLink===true && !o.details.payment_review && o.details.payment==='online';
+  // После доплаты последняя банковская операция покрывает только часть заказа.
+  const aggregate=managed && link?.total===expected && Number.isSafeInteger(link.bankPaid) && link.bankPaid>=0;
   let reason='', awaiting=false;
   if (p.stale!==false || !stamp) reason='Данные устарели';
   else if (uncertain || !(total>0)) reason='Сумма заказа не подтверждена';
   else if (total!==expected) reason='Сумма заказа отличается от суммы в 1С';
   else if (!(paid>=0) || total-paid!==due || p.state!==state) reason='Платёж не подтверждён';
-  else if (!archive && due>0 && o.payment_check?.state==='paid') {
+  else if (!archive && due>0 && aggregate && link.bankPaid>paid) {
+    awaiting=true;
+    reason=link.bankPaid>=expected ? 'Банк подтвердил оплату. Ждём отражения в 1С. Повторно деньги не принимайте.'
+      :'Банк подтвердил '+rub(link.bankPaid/100)+'. Ждём отражения в 1С. Не принимайте эту сумму повторно.';
+  } else if (!archive && due>0 && !aggregate && o.payment_check?.state==='paid') {
     // Разводим статусы банка и 1С на экране. Для отмены расхождение остаётся блокирующим.
-    awaiting=o.details?.sberLink===true && !o.details.payment_review && o.details.payment==='online' &&
-      o.payment_check.revision===o.edit_revision && o.payment_check.amount===expected;
+    awaiting=managed && o.payment_check.revision===o.edit_revision && o.payment_check.amount===expected;
     reason=awaiting?'Банк подтвердил оплату. Ждём отражения в 1С. Повторно деньги не принимайте.'
       :'Банк подтвердил оплату. Проверьте расхождение с 1С до получения денег.';
   }

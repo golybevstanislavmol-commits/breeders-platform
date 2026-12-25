@@ -6,12 +6,38 @@ const { startLocal } = require('../scripts/local-test');
 const { fingerprint } = require('../src/onec/exchange');
 const { service, panel, customerPanel } = require('../src/payments/orderLinks');
 const { callback } = require('../src/payments/managedLinks');
+const { PaymentError } = require('../src/payments/orderBill');
 
 const env = {
   SESSION_SECRET: 'test-only', PUBLIC_URL: 'https://shop.example', SBER_ORDER_LINKS: '1',
   SBER_PROD_USERNAME: 'example', SBER_PROD_PASSWORD: 'example', SMSC_LOGIN: 'mock', SMSC_PASSWORD: 'mock',
 };
 const unpaid = { state: 'unpaid', closed: false, paid: 0, total: 2300, due: 2300 };
+const publicUrl = code => env.PUBLIC_URL + '/pay#' + code;
+const callbackToken = registration => new URL(registration.dynamicCallbackUrl).pathname.split('/').at(-1);
+
+function checkTotals(summary, total, paid) {
+  assert.equal(summary.total, total);
+  assert.equal(summary.paid, paid);
+  assert.equal(summary.due, Math.max(total - paid, 0));
+  assert.equal(summary.overpaid, Math.max(paid - total, 0));
+  assert.ok(!summary.redirect);
+}
+
+async function offer(api, code, total = 2300, paid = 0) {
+  const summary = await api.summary(code, false);
+  checkTotals(summary, total, paid);
+  assert.equal(summary.canPay, true);
+  assert.ok(summary.ticket);
+  return summary.ticket;
+}
+
+async function blocked(api, code, ticket) {
+  await assert.rejects(api.confirm(code, ticket), PaymentError);
+  const summary = await api.summary(code, false);
+  assert.equal(summary.canPay, false);
+  assert.ok(!summary.ticket && !summary.redirect);
+}
 
 async function callbackRoute(t, db) {
   const app = require('express')();
@@ -57,6 +83,7 @@ function mockBank() {
       if (op === 'decline') {
         assert.equal(data.orderId, attempt.orderId);
         assert.equal(attempt.state, 'pending');
+        if (this.declineFails) throw Object.assign(Error('timeout'), { code: 'timeout' });
         attempt.state = 'expired';
         return { errorCode: '0' };
       }
@@ -66,8 +93,12 @@ function mockBank() {
       const result = { orderId, orderNumber, amount, errorCode: '0', currency: '643' };
       if (state === 'paid') return { ...result, orderStatus: 2, actionCode: 0,
         paymentAmountInfo: { paymentState: 'DEPOSITED', depositedAmount: amount, refundedAmount: 0 } };
+      if (state === 'partial') return { ...result, orderStatus: 2, actionCode: 0,
+        paymentAmountInfo: { paymentState: 'PARTIALLY_REFUNDED', depositedAmount: amount, refundedAmount: 300 } };
       if (state === 'expired') return { ...result, orderStatus: 6, paymentAmountInfo: { paymentState: 'EXPIRED' } };
       if (state === 'processing') return { ...result, orderStatus: 5, paymentAmountInfo: { paymentState: 'PENDING' } };
+      if (state === 'approved') return { ...result, orderStatus: 1,
+        paymentAmountInfo: { paymentState: 'APPROVED', approvedAmount: amount } };
       return { ...result, orderStatus: 0, actionCode: -100, paymentAmountInfo: { paymentState: 'CREATED' } };
     },
   };
@@ -108,11 +139,11 @@ test('Автоматические ссылки Сбера после прове
       session: { accessEpoch: manager.access_epoch, staffEpoch: manager.staff_epoch },
       body: { action, edit_revision: String(o.edit_revision), kopecks: String(o.total * 100), code, ...body },
     });
-    const bank = mockBank(), sent = [], notifications = [], verified = [], reads = [];
+    const bank = mockBank(), sent = [], notifications = [], verified = [], reads = [], payments = new Map();
     const makeApi = (options = {}) => service({
       db, tx, env, bank,
       verify: async (o, job) => { verified.push([o.id, job.ref]); return true; },
-      readPayments: async refs => { reads.push(...refs); return new Map(refs.map(ref => [ref, unpaid])); },
+      readPayments: async refs => { reads.push(...refs); return new Map(refs.map(ref => [ref, payments.get(ref) || unpaid])); },
       send: async (...args) => { sent.push(args); return true; },
       notify: async o => { notifications.push(o.id); },
       ...options,
@@ -121,9 +152,34 @@ test('Автоматические ссылки Сбера после прове
       await db.query('UPDATE orders SET sber_next_try=NULL WHERE id=$1', [o.id]);
       await db.query('UPDATE order_payment_links SET next_check=now() WHERE order_id=$1', [o.id]);
     };
+    // Тот же документ УТ после очередного импорта. Снимок и ответ при свежем чтении
+    // отражают сумму в 1С независимо от того, что уже подтвердил Сбер.
+    const resize = async (o, total, paid = 0, credits = paid ? [{ cash: false, amount: paid }] : []) => {
+      const updated = await first(`UPDATE orders SET total=$2::numeric,
+        items=jsonb_set(items,'{0,price}',to_jsonb($2::numeric)),
+        edit_revision=edit_revision+1 WHERE id=$1 RETURNING *`, [o.id, total / 100]);
+      const job = { ...o.job, hash: fingerprint(updated), version: 'v' + (updated.edit_revision + 1),
+        doc: { ...o.job.doc, СуммаДокумента: updated.total } };
+      await db.query('UPDATE ut_orders SET job=$2 WHERE order_id=$1', [o.id, job]);
+      const state = !paid ? 'unpaid' : paid < total ? 'partial' : paid === total ? 'paid' : 'extra';
+      payments.set(job.ref, { state, closed: false, paid, total, due: total - paid, credits });
+      await db.query(`INSERT INTO ut_payment_snapshots(ref,state,total,paid,due,source_version,checked_at,next_check)
+        VALUES($1,$2,$3,$4,$5,$6,now(),now()+interval '5 minutes')
+        ON CONFLICT (ref) DO UPDATE SET state=EXCLUDED.state,total=EXCLUDED.total,paid=EXCLUDED.paid,
+          due=EXCLUDED.due,source_version=EXCLUDED.source_version`,
+        [job.ref, state, total, paid, total - paid, job.version]);
+      return { ...o, ...updated, job };
+    };
+    const api = makeApi();
+    const poll = async o => {
+      for (let i = 0; i < 3; i++) {
+        await due(o);
+        await api.tick();
+      }
+    };
     const link = o => first('SELECT * FROM order_payment_links WHERE order_id=$1 AND closed_at IS NULL', [o.id]);
     const status = o => first('SELECT * FROM order_payment_checks WHERE order_id=$1', [o.id]);
-    await run({ sub, api: makeApi(), makeApi, order, req, bank, sent, verified, reads, notifications, due, link, status });
+    await run({ sub, api, makeApi, order, req, bank, sent, verified, reads, notifications, due, link, status, resize, poll });
   });
 
   await scenario('Старые заказы и неполная готовность склада не запускают регистрацию', async ({ api, order, bank }) => {
@@ -164,12 +220,13 @@ test('Автоматические ссылки Сбера после прове
     assert.equal(current.managed, true);
     assert.equal(current.bank_number, o.job.number);
     assert.equal((await status(o)).state, 'pending');
-    const { code } = current, url = env.PUBLIC_URL + '/pay#' + code;
+    const { code } = current, url = publicUrl(code);
     assert.equal(bank.registrations()[0].amount, 2300);
     assert.equal(bank.registrations()[0].orderNumber, o.job.number);
     const staff = await panel(db, o, env), buyerView = await customerPanel(db, o, env);
     for (const view of [staff, buyerView]) {
       assert.equal(view.state, 'pending');
+      assert.equal(view.canPay, true);
       assert.equal(view.amount, 2300);
       assert.equal(view.url, url);
     }
@@ -178,8 +235,11 @@ test('Автоматические ссылки Сбера после прове
     await due(o);
     await api.tick();
     await api.execute(req(o, 'sync', code));
-    assert.equal((await api.customer(code, false)).redirect, current.form_url);
-    assert.equal((await api.customer(code, true)).paid, false);
+    await assert.rejects(api.customer(code, false), PaymentError);
+    const ticket = await offer(api, code);
+    await assert.rejects(api.confirm(code, ticket + 'x'), PaymentError);
+    assert.equal((await api.confirm(code, ticket)).redirect, current.form_url);
+    checkTotals(await api.summary(code, true), 2300, 0);
     await assert.rejects(api.execute(req(o, 'renew', code)));
     await assert.rejects(api.execute(req(o, 'sms', code, { recipient: 'buyer', kopecks: '1' })));
     assert.equal(sent.length, 0);
@@ -196,19 +256,30 @@ test('Автоматические ссылки Сбера после прове
     const o = await order();
     await api.tick();
     const { code } = await link(o);
-    const token = new URL(bank.registrations()[0].dynamicCallbackUrl).pathname.split('/').at(-1);
+    const ticket = await offer(api, code);
+    const token = callbackToken(bank.registrations()[0]);
     const disabled = { ...env, SBER_ORDER_LINKS: '0' };
     const readonly = makeApi({ env: disabled });
     assert.ok(!(await customerPanel(db, o, disabled))?.url);
-    await assert.rejects(readonly.customer(code, false));
+    await blocked(readonly, code, ticket);
+    // Ограничение выдачи меняет доступность оплаты на сайте. Статус конкретной
+    // операции Сбера и сводка на сайте меняются только после опроса банка.
+    const before = await status(o);
+    const calls = bank.calls.length;
+    assert.equal(before.state, 'pending');
+    assert.equal((await link(o)).bank_state, 'pending');
     bank.attempt(o.job.number).state = 'paid';
     assert.equal((await post(token + 'x')).status, 404);
     await readonly.tick();
-    assert.equal((await status(o)).state, 'pending');
+    assert.deepEqual(await status(o), before);
+    assert.equal((await link(o)).bank_state, 'pending');
     assert.equal((await post(token)).status, 200);
     assert.equal((await post(token)).status, 200);
-    assert.equal((await status(o)).state, 'pending');
+    assert.deepEqual(await status(o), before);
+    assert.equal((await link(o)).bank_state, 'pending');
+    assert.equal(bank.calls.length, calls);
     await readonly.tick();
+    assert.deepEqual(bank.calls.slice(calls).map(c => c.op), ['getOrderStatusExtended']);
     assert.equal((await status(o)).state, 'paid');
     assert.deepEqual(notifications, [o.id]);
     assert.equal(bank.registrations().length, 1);
@@ -219,12 +290,21 @@ test('Автоматические ссылки Сбера после прове
     const o = await order();
     await api.tick();
     const { code } = await link(o);
+    const ticket = await offer(api, code);
     bank.attempt(o.job.number).state = 'paid';
     await due(o);
     await api.tick();
     assert.equal((await status(o)).state, 'paid');
-    assert.equal((await customerPanel(db, o, env)).state, 'paid');
-    assert.ok(!(await panel(db, o, env)).url);
+    const paidView = await customerPanel(db, o, env);
+    assert.equal(paidView.state, 'paid');
+    assert.equal(paidView.canPay, false);
+    const staff = await panel(db, o, env);
+    assert.equal(staff.url, publicUrl(code));
+    assert.equal(staff.canPay, false);
+    assert.equal((await api.confirm(code, ticket)).paid, true);
+    const summary = await api.summary(code, true);
+    checkTotals(summary, 2300, 2300);
+    assert.equal(summary.canPay, false);
     await assert.rejects(api.execute(req(o, 'renew', code)));
     await due(o);
     await api.tick();
@@ -253,10 +333,11 @@ test('Автоматические ссылки Сбера после прове
     const o = await order();
     await api.tick();
     const l = await link(o);
+    const ticket = await offer(api, l.code);
     const temporary = makeApi({ readPayments: async () => new Map([[o.job.ref, { state: 'review', reason: 'pending' }]]) });
-    await assert.rejects(temporary.customer(l.code, false));
+    await blocked(temporary, l.code, ticket);
     assert.equal((await link(o)).invalidated_at, null);
-    assert.equal((await api.customer(l.code, false)).redirect, l.form_url);
+    assert.equal((await api.confirm(l.code, await offer(api, l.code))).redirect, l.form_url);
     assert.equal(bank.calls.some(c => c.op === 'decline'), false);
   });
 
@@ -265,10 +346,11 @@ test('Автоматические ссылки Сбера после прове
     const o = await order();
     await api.tick();
     const l = await link(o);
+    const ticket = await offer(api, l.code);
     await db.query("UPDATE ut_orders SET state='error',job=jsonb_set(job,'{shipment,paymentConflict}','true') WHERE order_id=$1", [o.id]);
     await due(o);
     await api.tick();
-    await assert.rejects(api.customer(l.code, false));
+    await blocked(api, l.code, ticket);
     assert.equal(bank.calls.filter(c => c.op === 'decline').length, 1);
     assert.equal(bank.registrations().length, 1);
   });
@@ -299,8 +381,9 @@ test('Автоматические ссылки Сбера после прове
     const o = await order();
     await api.tick();
     const { code } = await link(o);
+    const ticket = await offer(api, code);
     await db.query("UPDATE orders SET total=24,items=jsonb_set(items,'{0,price}','24'),edit_revision=edit_revision+1 WHERE id=$1", [o.id]);
-    await assert.rejects(api.customer(code, false));
+    await blocked(api, code, ticket);
     await assert.rejects(api.execute(req(o, 'sms', code, { recipient: 'buyer' })));
     await due(o);
     await api.tick();
@@ -320,12 +403,13 @@ test('Автоматические ссылки Сбера после прове
     const o = await order();
     await api.tick();
     const { code } = await link(o);
+    const ticket = await offer(api, code);
     bank.attempt(o.job.number).state = 'processing';
     await db.query("UPDATE ut_orders SET job=jsonb_set(jsonb_set(job,'{shipment,paymentReady}','false'),'{shipment,paymentConflict}','true') WHERE order_id=$1", [o.id]);
     await due(o);
     await api.tick();
     assert.ok(!(await customerPanel(db, o, env))?.url);
-    await assert.rejects(api.customer(code, false));
+    await blocked(api, code, ticket);
     assert.equal(bank.calls.some(c => c.op === 'decline'), false);
     assert.equal(bank.registrations().length, 1);
   });
@@ -335,6 +419,7 @@ test('Автоматические ссылки Сбера после прове
     const o = await order();
     await api.tick();
     const { code } = await link(o);
+    const ticket = await offer(api, code);
     bank.attempt(o.job.number).state = 'expired';
     await db.query("UPDATE order_payment_links SET created_at=now()-interval '8 days', expires_at=now()-interval '1 minute' WHERE code=$1", [code]);
     await due(o);
@@ -347,15 +432,245 @@ test('Автоматические ссылки Сбера после прове
     await api.tick();
     const latest = await link(o);
     assert.notEqual(latest.code, code);
-    assert.ok(latest.bank_number.startsWith(o.job.number + '-'));
-    const previousToken = new URL(bank.registrations()[0].dynamicCallbackUrl).pathname.split('/').at(-1);
+    assert.equal(latest.bank_number, o.job.number + '/1');
+    const previousToken = callbackToken(bank.registrations()[0]);
     const calls = bank.calls.length;
     await callback(previousToken, db, env);
     await api.tick();
-    assert.equal(bank.calls.length, calls);
+    assert.equal(bank.calls.length, calls+1);
+    assert.equal(bank.calls.at(-1).op, 'getOrderStatusExtended');
+    assert.equal(bank.calls.at(-1).data.orderId, bank.attempt(o.job.number).orderId);
     assert.equal((await link(o)).code, latest.code);
     await assert.rejects(api.execute(req(o, 'renew', code)));
-    await assert.rejects(api.customer(code, false));
+    await assert.rejects(api.confirm(code, ticket), PaymentError);
+    assert.equal((await panel(db, o, env)).url, publicUrl(code));
+    assert.equal((await api.confirm(code, await offer(api, code))).redirect, latest.form_url);
     assert.equal(bank.registrations().length, 2);
   });
+
+  await scenario('Позднее зачисление прежней попытки блокирует новый переход и засчитывается однократно', async ctx => {
+    const { api, order, bank, resize, poll, link } = ctx;
+    const o=await order();
+    await api.tick();
+    const initial=await link(o);
+    const updated=await resize(o,3000);
+    await poll(updated);
+    const latest=await link(updated);
+    const ticket=await offer(api,initial.code,3000);
+    bank.attempt(o.job.number).state='paid';
+    await assert.rejects(api.confirm(initial.code,ticket), PaymentError);
+    assert.ok((await first('SELECT invalidated_at FROM order_payment_links WHERE code=$1',[latest.code])).invalidated_at);
+    await poll(updated);
+    checkTotals(await api.summary(initial.code,false),3000,2300);
+    assert.deepEqual(bank.registrations().map(r=>r.amount),[2300,3000,700]);
+    assert.equal(bank.registrations()[2].orderNumber,o.job.number+'/2');
+  });
+
+  await scenario('До оплаты новая сумма доступна по первой ссылке только после отмены прежней попытки', async ctx => {
+    const { api, order, bank, resize, poll, link } = ctx;
+    const o = await order();
+    await api.tick();
+    const old = await link(o);
+    const ticket = await offer(api, old.code);
+    const updated = await resize(o, 3000);
+    await assert.rejects(api.confirm(old.code, ticket), PaymentError);
+    await poll(updated);
+    const current = await link(updated);
+    assert.notEqual(current.code, old.code);
+    assert.equal(current.bank_number, o.job.number + '/1');
+    assert.deepEqual(bank.registrations().map(r => r.amount), [2300, 3000]);
+    const ops = bank.calls.map(c => c.op);
+    const decline = ops.indexOf('decline');
+    assert.equal(ops.filter(op => op === 'decline').length, 1);
+    assert.equal(ops[decline - 1], 'getOrderStatusExtended');
+    assert.ok(ops.slice(decline + 1, ops.lastIndexOf('register')).includes('getOrderStatusExtended'));
+    const closed = await first('SELECT * FROM order_payment_links WHERE code=$1', [old.code]);
+    assert.ok(closed.closed_at && closed.decline_attempted_at);
+    assert.equal(closed.bank_state, 'expired');
+    assert.equal((await customerPanel(db, updated, env)).url, publicUrl(old.code));
+    await assert.rejects(api.confirm(old.code, ticket), PaymentError);
+    const fresh = await offer(api, old.code, 3000);
+    assert.notEqual(fresh, ticket);
+    assert.equal((await api.confirm(old.code, fresh)).redirect, current.form_url);
+  });
+
+  await scenario('После замены суммы и последующей доплаты нумерация Сбера продолжается через косую черту', async ctx => {
+    const { api, order, bank, resize, poll, link } = ctx;
+    const o = await order();
+    await api.tick();
+    const { code } = await link(o);
+    const changed = await resize(o, 3000);
+    await poll(changed);
+    const replaced = await link(changed);
+    assert.equal(replaced.bank_number, '00УТ-019570/1');
+    bank.attempt(replaced.bank_number).state = 'paid';
+    await poll(changed);
+    const changedAgain = await resize(changed, 3400, 3000,
+      [{cash:false, amount:3000, bankId:bank.attempt(replaced.bank_number).orderId}]);
+    await poll(changedAgain);
+    assert.deepEqual(bank.registrations().map(r => [r.orderNumber, r.amount]), [
+      ['00УТ-019570', 2300], ['00УТ-019570/1', 3000], ['00УТ-019570/2', 400],
+    ]);
+    const current = await link(changedAgain);
+    assert.equal(current.bank_number, '00УТ-019570/2');
+    const staff = await panel(db, changedAgain, env);
+    assert.equal(staff.url, publicUrl(code));
+    assert.equal(staff.code, current.code);
+    assert.deepEqual(staff.history.map(h => [h.number, h.amount]), [
+      ['00УТ-019570', 2300], ['00УТ-019570/1', 3000], ['00УТ-019570/2', 400],
+    ]);
+    const ticket = await offer(api, code, 3400, 3000);
+    assert.equal((await api.confirm(code, ticket)).redirect, current.form_url);
+  });
+
+  for (const approved of [false, true]) {
+    const title = approved ? 'Банк уже заблокировал деньги' : 'Банк не подтвердил отмену';
+    await scenario(title + '. После изменения цены повторная регистрация запрещена', async ctx => {
+      const { api, order, bank, resize, poll, link } = ctx;
+      const o = await order();
+      await api.tick();
+      const { code } = await link(o);
+      const ticket = await offer(api, code);
+      if (approved) bank.attempt(o.job.number).state = 'approved';
+      else bank.declineFails = true;
+      const updated = await resize(o, 3000);
+      await poll(updated);
+      await blocked(api, code, ticket);
+      assert.equal(bank.calls.filter(c => c.op === 'decline').length, approved ? 0 : 1);
+      assert.equal(bank.registrations().length, 1);
+      assert.equal((await link(updated)).code, code);
+    });
+  }
+
+  for (const reflected of [0, 2300]) {
+    const title = reflected ? '1С уже отражает первый платёж' : '1С ещё не отражает платёж';
+    await scenario(title + '. По постоянной ссылке доплачивается только разница', async ctx => {
+      const { api, order, bank, resize, poll, link, req, sent, status } = ctx;
+      const o = await order();
+      await api.tick();
+      const { code } = await link(o);
+      const originalTicket = await offer(api, code);
+      bank.attempt(o.job.number).state = 'paid';
+      await poll(o);
+      assert.equal((await status(o)).state, 'paid');
+      const updated = await resize(o, 3000, reflected, reflected ?
+        [{cash:false,amount:reflected,bankId:bank.attempt(o.job.number).orderId}] : []);
+      await poll(updated);
+      const extra = await link(updated);
+      assert.deepEqual(bank.registrations().map(r => r.amount), [2300, 700]);
+      assert.equal(extra.bank_number, o.job.number + '/1');
+      assert.equal(bank.registrations()[1].returnUrl, env.PUBLIC_URL + '/pay/result#' + code);
+      assert.equal(Number(extra.total_kopecks), 3000);
+      assert.equal(Number(extra.credit_kopecks), 2300);
+      assert.equal(Number(extra.amount_kopecks), 700);
+      assert.notEqual(extra.bank_id, bank.attempt(o.job.number).orderId);
+      assert.notEqual(extra.code, code);
+      const staff = await panel(db, updated, env);
+      assert.equal(staff.code, extra.code);
+      assert.equal(staff.url, publicUrl(code));
+      assert.equal(staff.amount, 3000);
+      assert.equal(staff.history.length, 2);
+      assert.equal((await customerPanel(db, updated, env)).url, staff.url);
+      await assert.rejects(api.execute(req(updated, 'sms', code, { recipient: 'buyer' })), PaymentError);
+      await api.execute(req(updated, 'sms', extra.code, { recipient: 'buyer' }));
+      assert.equal(sent.length, 1);
+      assert.match(sent[0][1], /Доплатить 7\s*₽/);
+      assert.ok(sent[0][1].includes(publicUrl(code)));
+      assert.ok(!sent[0][1].includes(extra.code));
+      await assert.rejects(api.confirm(code, originalTicket), PaymentError);
+      const ticket = await offer(api, code, 3000, 2300);
+      assert.equal((await api.confirm(code, ticket)).redirect, extra.form_url);
+      bank.attempt(extra.bank_number).state = 'paid';
+      const token = callbackToken(bank.registrations()[1]);
+      await callback(token, db, env);
+      await callback(token, db, env);
+      await api.tick();
+      const paid = await api.summary(code, true);
+      checkTotals(paid, 3000, 3000);
+      assert.equal(paid.canPay, false);
+      assert.ok(!paid.ticket);
+      assert.equal((await api.confirm(code, ticket)).paid, true);
+      const firstToken = callbackToken(bank.registrations()[0]);
+      const before = bank.calls.length;
+      await callback(firstToken, db, env);
+      await api.tick();
+      assert.ok(bank.calls.slice(before).some(c => c.op === 'getOrderStatusExtended' &&
+        c.data.orderId === bank.attempt(o.job.number).orderId));
+      await poll(updated);
+      const summary = await status(updated);
+      assert.equal(summary.state, 'paid');
+      assert.equal(Number(summary.amount_kopecks), 3000);
+      assert.equal(summary.edit_revision, updated.edit_revision);
+      assert.equal(await link(updated), undefined);
+      const records = await db.query(`SELECT bank_state,bank_checked_at,amount_kopecks,refunded_kopecks
+        FROM order_payment_links WHERE order_id=$1 ORDER BY amount_kopecks DESC`, [o.id]);
+      assert.deepEqual(records.rows.map(r => Number(r.amount_kopecks)), [2300, 700]);
+      assert.ok(records.rows.every(r => r.bank_state === 'paid' && r.bank_checked_at && Number(r.refunded_kopecks) === 0));
+      assert.equal(bank.registrations().length, 2);
+      assert.equal(bank.calls.some(c => c.op === 'decline'), false);
+    });
+  }
+
+  await scenario('При уменьшении цены видна переплата без повторного списания и автоматического возврата', async ctx => {
+    const { api, order, bank, resize, poll, link } = ctx;
+    const o = await order();
+    await api.tick();
+    const { code } = await link(o);
+    bank.attempt(o.job.number).state = 'paid';
+    await poll(o);
+    const updated = await resize(o, 2000);
+    await poll(updated);
+    const summary = await api.summary(code, false);
+    checkTotals(summary, 2000, 2300);
+    assert.equal(summary.canPay, false);
+    assert.ok(!summary.ticket);
+    assert.equal(await link(updated), undefined);
+    assert.equal(bank.registrations().length, 1);
+    assert.ok(bank.calls.every(c => ['register', 'getOrderStatusExtended'].includes(c.op)));
+    const events = await db.query("SELECT note FROM order_events WHERE order_id=$1 AND source='sber' AND note LIKE 'Переплата%'", [o.id]);
+    assert.equal(events.rowCount, 1);
+  });
+
+  await scenario('После частичного возврата сайт не запрашивает возвращённую сумму заново', async ctx => {
+    const { api, order, bank, poll, link, status } = ctx;
+    const o = await order();
+    await api.tick();
+    const { code } = await link(o);
+    bank.attempt(o.job.number).state = 'paid';
+    await poll(o);
+    bank.attempt(o.job.number).state = 'partial';
+    await poll(o);
+    const summary = await api.summary(code, false);
+    checkTotals(summary, 2300, 2000);
+    assert.equal(summary.canPay, false);
+    assert.ok(!summary.ticket);
+    assert.equal((await status(o)).state, 'partial');
+    const attempt = await first('SELECT refunded_kopecks FROM order_payment_links WHERE code=$1', [code]);
+    assert.equal(Number(attempt.refunded_kopecks), 300);
+    assert.equal(bank.registrations().length, 1);
+  });
+
+  for (const [reason, paid, credits] of [
+    ['В 1С другая сумма оплаты', 500],
+    ['В 1С безналичный перевод той же суммы без идентификатора', 2300],
+    ['В 1С другой банковский платёж той же суммы', 2300, [{cash:false,amount:2300,bankId:randomUUID()}]],
+    ['В 1С такая же сумма наличными', 2300, [{ cash: true, amount: 2300 }]],
+    ['В 1С та же сумма двумя другими платежами', 2300, [{ cash: false, amount: 300 }, { cash: false, amount: 2000 }]],
+  ]) {
+    await scenario(reason + '. Доплата заблокирована до сверки', async ctx => {
+      const { api, order, bank, resize, poll, link } = ctx;
+      const o = await order();
+      await api.tick();
+      const { code } = await link(o);
+      const ticket = await offer(api, code);
+      bank.attempt(o.job.number).state = 'paid';
+      await poll(o);
+      const updated = await resize(o, 3000, paid, credits);
+      await poll(updated);
+      await blocked(api, code, ticket);
+      assert.equal((await panel(db, updated, env)).state, 'review');
+      assert.equal(await link(updated), undefined);
+      assert.equal(bank.registrations().length, 1);
+    });
+  }
 });

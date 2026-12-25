@@ -2,7 +2,7 @@
 // фиксируются вместе на сайте. Здесь нет продолжения прерванной записи.
 const {isDeepStrictEqual}=require('node:util');
 const {guid,ref,stockKey}=require('./identity');
-const {readPayments}=require('./paymentRead');
+const {readPayments,validSettlement}=require('./paymentRead');
 const {check,exchange,inspection,fingerprint,same,sameTerms}=require('./exchange');
 const {number}=require('./simulator');
 const shipment=require('./orderShipment');
@@ -150,6 +150,12 @@ async function prepare(o,j,x,io=inspection,review){
  delete base.seriesChoices;
  delete base.seriesWarning;
  delete base.forceRead;
+ const managedEdit=online&&!metadata;
+ if(managedEdit){
+  const id=ref(j.ref),total=cents(x.СуммаДокумента);
+  const p=(await (io.readPayments||readPayments)([id],io.read)).get(id);
+  check(validSettlement(p)&&!p.closed&&p.total===total,blocked);
+ }
  // Обычный poll повторно читает документ, проверяет движения и тот же счёт.
  const result=await exchange(base,()=>check(false,different),io);
  check(result.warehouse===reviewed.warehouse&&result.version===x.DataVersion&&result.posted&&!result.closed&&
@@ -166,31 +172,28 @@ async function prepare(o,j,x,io=inspection,review){
   const old={...prior,Товары:removed};
   check(require('./orderSupply').matches(old,await io.stock(old,j.ref),true),'По удалённым строкам остались движения в 1С.');
  }
- // До первого выставления ссылки можно принять новую продажу, только если
- // по актуальной сумме в УТ нет ни оплаты, ни незавершённых расчётов.
- // Отсутствие попыток в банке проверяется в apply под блокировкой заказа.
- if(online&&!metadata){
-  const id=ref(j.ref),total=cents(x.СуммаДокумента);
-  const p=(await (io.readPayments||readPayments)([id],io.read)).get(id);
-  check(p?.state==='unpaid'&&!p.reason&&p.closed===false&&p.paid===0&&p.total===total&&p.due===total,blocked);
- }
  // Для проверки скидок и НДС берём исходные реквизиты УТ, а не значения
  // предыдущего снимка. Полный ответ остаётся только в памяти этой сверки.
- return {doc,prior,base,result,source:x,metadata,division,supply,reviewed};
+ return {doc,prior,base,result,source:x,metadata,division,supply,reviewed,managedEdit};
 }
 
 async function apply(db,row,initial,prepared){
  const {doc,prior,base,result,metadata,division,supply,recover}=prepared;
  const {order_id:id,job}=row;
  const {rows:[o]}=await db.query('SELECT * FROM orders WHERE id=$1 FOR UPDATE',[id]);
+ const managed=prepared.managedEdit===true&&shipment.linkOrder(o)&&job.action==='poll'&&!metadata;
+ // Сводка банка относится к заказу, а не к сумме отдельной попытки.
+ // Не принимаем правку, если есть ручные ссылки или неизвестная операция.
  const {rows:[current]}=await db.query(`SELECT state,job,
-  EXISTS(SELECT FROM order_payment_links WHERE order_id=$1) OR
-  EXISTS(SELECT FROM order_payment_checks WHERE order_id=$1) AS payment,
+  EXISTS(SELECT FROM order_payment_links WHERE order_id=$1 AND (NOT $2::boolean OR NOT managed)) OR
+  EXISTS(SELECT FROM order_payment_checks p WHERE p.order_id=$1 AND NOT EXISTS(
+    SELECT FROM order_payment_links l WHERE l.order_id=p.order_id AND l.managed
+      AND l.bank_number=p.bank_number AND l.bank_id=p.bank_id)) AS blocked_payment,
   EXISTS(SELECT FROM order_edit_locks WHERE order_id=$1 AND expires_at>now()) AS busy
-  FROM ut_orders WHERE order_id=$1 FOR UPDATE`,[id]);
+  FROM ut_orders WHERE order_id=$1 FOR UPDATE`,[id,managed]);
  // В памяти подготовленной правки могут быть необязательные поля undefined,
  // которые не попадают в JSON очереди.
- check(current?.state==='working'&&!current.busy&&(metadata||!current.payment)&&isDeepStrictEqual(current.job,JSON.parse(JSON.stringify(job)))&&
+ check(current?.state==='working'&&!current.busy&&(metadata||!current.blocked_payment)&&isDeepStrictEqual(current.job,JSON.parse(JSON.stringify(job)))&&
   (recover?recoverable(o,job):eligible(o,job))&&!o.cancel_request_id&&o.edit_revision===initial.edit_revision&&o.status===initial.status&&
   fingerprint(o)===job.hash,blocked);
  const linked=await db.query("SELECT FROM ut_orders WHERE order_id<>$1 AND (job->'invoice'->>'ref'=$2 OR job->>'ref'=$3)",[id,base.invoice.ref,base.ref]);
@@ -206,9 +209,12 @@ async function apply(db,row,initial,prepared){
  let saved=o;
  if(!metadata){
   const update=await db.query(`UPDATE orders SET items=$2,total=$3,details=$4,address=$5,
-   onec_manager_id=$6,onec_manager_ref=$7,series_alert=NULL,edit_revision=edit_revision+1,updated_at=now()
-   WHERE id=$1 RETURNING *`,[id,JSON.stringify(items),total,header.details,header.address,header.onec_manager_id,header.onec_manager_ref]);
+   onec_manager_id=$6,onec_manager_ref=$7,series_alert=NULL,edit_revision=edit_revision+1,updated_at=now(),
+   sber_next_try=CASE WHEN $8 THEN NULL ELSE sber_next_try END
+   WHERE id=$1 RETURNING *`,[id,JSON.stringify(items),total,header.details,header.address,header.onec_manager_id,header.onec_manager_ref,managed]);
   saved=update.rows[0];
+  if(managed)await db.query(`UPDATE order_payment_links SET next_check=now()
+    WHERE order_id=$1 AND managed AND closed_at IS NULL`,[id]);
  }else if(division||items!==o.items){
   const update=await db.query('UPDATE orders SET details=$2,items=$3,updated_at=now() WHERE id=$1 RETURNING *',
    [id,header.details||o.details,JSON.stringify(items)]);

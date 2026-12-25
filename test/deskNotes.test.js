@@ -1,24 +1,25 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const {templates, merge, print} = require('../public/deskNotes');
-const {composeAddress, detailsText, PAYMENTS} = require('../src/checkout');
+const {composeAddress, detailsText} = require('../src/checkout');
+const {paymentNote, onReceipt} = require('../src/paymentMethods');
 
 const data = {
   name:'Заказчик', phone:'+79000000011', other:true, recipient:'Получатель', recipientPhone:'+79000000012',
   city:'Тверь', street:'Первая, 7', flat:'2', entrance:'1', floor:'3', intercom:'2К', date:'2026-12-24',
-  slot:'10–12', dynamic:true, warehouse:'Москва', route:'Север', payment:PAYMENTS.qr[0], onReceipt:true, points:50, amount:1000.5
+  slot:'10–12', dynamic:true, warehouse:'Москва', route:'Север', payment:paymentNote('qr_cash'), onReceipt:onReceipt('qr_cash'), points:50, amount:1000.5
 };
 
 test('Готовые комментарии повторяют формат УТ с разными заказчиком и получателем', () => {
   const {order,delivery} = templates(data);
   const address = composeAddress(data);
   const details = {method:'courier', for_other:true, name:data.recipient, phone:data.recipientPhone, buyer:data, address,
-    delivery:data, date:data.date, slot:data.slot, payment:'qr'};
+    delivery:data, date:data.date, slot:data.slot, payment:'qr_cash'};
   assert.equal(print(order),detailsText({details},{forOnec:true})+'\nСписано баллов: 50\nЗаказ сайта № {номер}');
   assert.equal(print(delivery),['Курьером · '+address, 'Когда: ЧТ, 24 дек, 10–12', 'Получатель, +79000000012',
-    'Оплата: QR при получении'].join('\n'));
-  const online = print(templates({...data, onReceipt:false, payment:PAYMENTS.online[0]}).delivery);
-  assert.match(online,/Оплата: Онлайн по ссылке\nПеред выдачей проверьте оплату/);
+    'Оплата: QR или наличные при получении'].join('\n'));
+  const online = print(templates({...data, onReceipt:onReceipt('online'), payment:paymentNote('online')}).delivery);
+  assert.match(online,/Оплата: По ссылке\nПеред выдачей проверьте оплату/);
   assert.doesNotMatch(online,/К получению|Сумма заказа|₽/);
   assert.match(print(templates({...data,review:true}).delivery),/Деньги при доставке не принимайте/);
 });
@@ -29,7 +30,7 @@ test('Исправленные строки, удаления, пустые по
   const manual = new Set();
   const custom = print(a.delivery).replace(a.delivery.recipient,'Встречает Иван').replace(a.delivery.place+'\n','')+'\nПозвонить заранее';
   const moved = merge(a.delivery,b.delivery,custom,manual);
-  assert.equal(moved,'Когда: ПТ, 25 дек, 10–12\nВстречает Иван\nОплата: QR при получении\nПозвонить заранее');
+  assert.equal(moved,'Когда: ПТ, 25 дек, 10–12\nВстречает Иван\nОплата: QR или наличные при получении\nПозвонить заранее');
   assert.equal(merge(b.delivery,a.delivery,moved,manual),custom);
   assert.equal(merge(a.order,b.order,'',new Set()),'');
   assert.equal(merge(a.delivery,b.delivery,'Свой текст',new Set()),'Свой текст');

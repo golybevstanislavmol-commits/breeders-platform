@@ -72,7 +72,7 @@ test('Рабочее место менеджера на изолированно
   const clients = async (request, root, token, q) => json(await request(root + '/clients', { token, q })).items;
   const revision = (await a(desk + '/new')).text.match(/name="revision" value="([^"]+)"/)[1];
   const line = { id: product.id, qty: 2, price: product.price };
-  const delivery = { method: 'courier', city: 'Москва', street: 'Тестовая 1', payment: 'cash', expected_delivery: '0' };
+  const delivery = { method: 'courier', city: 'Москва', street: 'Тестовая 1', payment: 'qr_cash', expected_delivery: '0' };
   const form = (changes = {}) => ({ token, key: randomUUID(), revision, subject,
     lines: JSON.stringify([line]), ...delivery, comment: '<script>desk()</script>', ...changes });
   const create = changes => a(desk + '/new', form(changes));
@@ -192,7 +192,7 @@ test('Рабочее место менеджера на изолированно
     assert.equal(o.points_used, 0);
     assert.equal(o.items[0].qty, 2);
     assert.equal(o.items[0].product_id, product.id);
-    assert.equal(o.details.payment, 'cash');
+    assert.equal(o.details.payment, 'qr_cash');
     assert.equal(o.details.date,body.date);
     assert.equal((await customer('/app/orders/' + id)).status, 200);
     assert.equal((await admin(adminDesk + '/' + id)).status, 200);
@@ -387,8 +387,10 @@ test('Рабочее место менеджера на изолированно
     const key='u'+client.id;
     await assign(key,first);
     for (const payment of ['online','invoice']) {
-      const {url}=json(await create({subject:key,payment}));
+      const {url}=json(await create({subject:key,payment:'online'}));
       const id=Number(url.split('/').pop());
+      // Счёт можно встретить только у ранее оформленных заказов.
+      if(payment==='invoice') await db.query("UPDATE orders SET details=details || $2::jsonb WHERE id=$1",[id,{payment}]);
       const ask=()=>status(id,'new','request_cancel');
       const decision=(request_id,status,reviewed='')=>admin(adminDesk+'/'+id+'/status',
         {token:adminToken,from:'new',status,request_id,reviewed,note:'Решение проверено'});
@@ -782,12 +784,18 @@ test('Рабочее место менеджера на изолированно
     assert.match(page.text,/Своя цена/);
   });
 
-  await t.test('Менеджер выбирает QR на месте без платёжной ссылки',async()=>{
-    assert.match((await a(desk+'/new')).text,/value="qr"[^>]*>QR при получении/);
-    const {url}=json(await create({payment:'qr'}));
+  await t.test('Для нового заказа доступны QR или наличные по умолчанию и оплата по ссылке',async()=>{
+    for(const page of [await a(desk+'/new'),await admin(adminDesk+'/new')]){
+      const select=page.text.match(/<select name="payment"[^>]*>([^]*?)<\/select>/)[1];
+      assert.deepEqual([...select.matchAll(/<option value="([^"]*)"/g)].map(m=>m[1]),['qr_cash','online']);
+      assert.match(select,/value="qr_cash" data-receipt="1"[^>]* selected>QR или наличные при получении/);
+      assert.match(select,/value="online" data-receipt="0" data-payment-note="По ссылке"[^>]*>Оплата по ссылке/);
+    }
+    for(const payment of ['qr','cash','card','invoice',''])denied(await create({payment}));
+    const {url}=json(await create({payment:'qr_cash'}));
     const o=await order(Number(url.split('/').pop()));
-    assert.equal(o.details.payment,'qr');
-    assert.match((await a(url)).text,/QR при получении/);
+    assert.equal(o.details.payment,'qr_cash');
+    assert.match((await a(url)).text,/QR или наличные при получении/);
     assert.equal(require('../src/payments/orderBill').eligible({...o,status:'confirmed',exchange:'synced',
       details:{...o.details,delivery_price:0}}),false);
     assert.equal(require('../src/orderFlow').reviewPayment(o),false);

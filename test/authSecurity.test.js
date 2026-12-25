@@ -247,7 +247,7 @@ test('Регистрация и восстановление с имитацие
     assert.equal(proof.to, '/app/checkout');
     const page = await session(proof.to);
     const checkout_key = page.body.match(/name="checkout_key" value="([^"]+)"/)[1];
-    const fields = {checkout_key,method:'courier',payment:'card',city:'Москва',street:'Тестовая 1'};
+    const fields = {checkout_key,method:'courier',payment:'qr_cash',city:'Москва',street:'Тестовая 1'};
     const created = await session('/app/order', fields);
     assert.match(created.to,/^\/app\/orders\/\d+\?new=1$/);
     const order = await one('SELECT items,total FROM orders WHERE user_id=$1',[u.id]);

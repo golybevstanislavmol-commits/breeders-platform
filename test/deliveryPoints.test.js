@@ -91,11 +91,18 @@ test('Дополнительная информация относится к з
  assert.equal((await run()).ДополнительнаяИнформацияПоДоставке,edited.ДополнительнаяИнформацияПоДоставке);
  assert.doesNotMatch(JSON.stringify(directory),/Тестовая Анна|Получатель|7900000000|Вход со двора|Когда:|К получению|Оплата:|₽/);
 });
+test('QR или наличные оставляет курьеру возможность принять оплату даже с привязкой 1С',async()=>{
+ const {run,d}=setup();
+ Object.assign(d,{payment:'qr_cash',onecPaymentForm:'СистемаБыстрыхПлатежей'});
+ const info=(await run()).ДополнительнаяИнформацияПоДоставке;
+ assert.match(info,/Оплата: QR или наличные при получении/);
+ assert.doesNotMatch(info,/не принимайте|К получению|₽|СистемаБыстрыхПлатежей/);
+});
 test('Оплата по ссылке не поручает курьеру получить сумму заказа',async()=>{
  const {run,d,directory}=setup();
  d.payment='online';
  const info=(await run()).ДополнительнаяИнформацияПоДоставке;
- assert.match(info,/Оплата: Онлайн по ссылке\nПеред выдачей проверьте оплату у менеджера/);
+ assert.match(info,/Оплата: По ссылке\nПеред выдачей проверьте оплату у менеджера/);
  assert.match(info,/Деньги при доставке не принимайте/);
  assert.doesNotMatch(info,/К получению|Сумма заказа|₽|оплач[её]н/i);
  assert.doesNotMatch(JSON.stringify(directory),/Сумма заказа|Онлайн|₽/);

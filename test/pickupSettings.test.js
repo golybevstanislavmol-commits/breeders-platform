@@ -46,21 +46,24 @@ test('Самовывоз со складов магазина', async t => {
   const settings = async () => {
     const page = await admin(url);
     assert.equal(page.status,200);
-    return { token:input(page,'token'), revision:input(page,'revision'), courier:1, courier_price:450, payments:'card' };
+    return { token:input(page,'token'), revision:input(page,'revision'), courier:1, courier_price:450, payments:'qr_cash' };
   };
   const moscow = { pickup_enabled_0:1, pickup_address_0:'Тестовый проезд, 4', pickup_hours_0:'Пн–пт 10–18',
     pickup_note_0:'Въезд <А>' };
   const store = { ...moscow, pickup_address_1:'Скрытый адрес, 2', pickup_enabled_2:1, pickup_address_2:'Пробная улица, 9',
     pickup_hours_2:'Вт–сб 12–19', pickup_note_2:'Вторые ворота' };
   const submit = (page,point) => buyer('/app/order',{ checkout_key:input(page,'checkout_key'),
-    method:'pickup', payment:'card', point, expected_goods:50000, city:'Другой город', street:'Другая улица, 3',
+    method:'pickup', payment:'qr_cash', point, expected_goods:50000, city:'Другой город', street:'Другая улица, 3',
     pickup_address_0:'Подмена', pickup_location:'Подмена', delivery_price:1000 });
 
   await t.test('Изменение настроек требует прав, токена, актуальной формы и адреса открытого склада', async () => {
     const form = { ...await settings(), ...store };
+    const options = [...(await admin(url)).html.matchAll(/name="payments" value="([^"]+)"/g)];
+    assert.deepEqual(options.map(m=>m[1]), ['qr_cash','online']);
     assert.equal((await buyer(url)).status,403);
     assert.equal((await buyer(url,form)).status,403);
     assert.equal((await admin(url,{ ...form,token:'bad' })).status,403);
+    assert.equal((await admin(url,{ ...form,payments:'invoice' })).status,400);
     assert.equal((await admin(url,{ ...form,pickup_address_0:'  ' })).status,400);
     assert.equal((await admin(url,{ ...form,courier:'',pickup_enabled_0:'',pickup_enabled_2:'' })).status,400);
     assert.equal((await admin(url,form)).status,303);
@@ -71,6 +74,8 @@ test('Самовывоз со складов магазина', async t => {
   await t.test('У покупателя видны только открытые пункты. Выдача бесплатна и не требует наличия или личного адреса', async () => {
     await add();
     const page = await buyer('/app/checkout');
+    assert.match(page.html,/name="payment" value="qr_cash" checked/);
+    assert.doesNotMatch(page.html,/name="payment" value="online"/);
     assert.match(page.html,/Тестовый проезд, 4/);
     assert.match(page.html,/Въезд &lt;А&gt;/);
     assert.match(page.html,/Пробная улица, 9/);
@@ -135,7 +140,7 @@ test('Самовывоз со складов магазина', async t => {
     assert.equal(input(page,'method'),'pickup');
     assert.match(page.html,/name="point" value="0" checked/);
     assert.doesNotMatch(page.html,/name="street"|name="method" value="courier"/);
-    const placed = await buyer('/app/order',{ checkout_key:input(page,'checkout_key'),method:'pickup',point:0,payment:'card' });
+    const placed = await buyer('/app/order',{ checkout_key:input(page,'checkout_key'),method:'pickup',point:0,payment:'qr_cash' });
     assert.match(placed.location,/^\/app\/orders\//);
     const detail = await buyer(placed.location);
     assert.equal(detail.status,200);
@@ -153,5 +158,57 @@ test('Самовывоз со складов магазина', async t => {
     const { details } = await one('SELECT details FROM orders ORDER BY id DESC LIMIT 1');
     assert.equal(details.point,'Москва');
     assert.equal(details.pickup_location.city,'Москва');
+  });
+
+  await t.test('Форму оплаты 1С задаёт администратор. При повторе заказа берётся текущая настройка', async () => {
+    const form = async fields => {
+      const params = new URLSearchParams({ ...await settings(), ...moscow, ...fields });
+      params.append('payments','online');
+      return params;
+    };
+    const mapping = async () => JSON.parse((await one("SELECT value FROM settings WHERE key='checkout'")).value).onecPaymentForms;
+    const optionsFor = (page,key) => page.html.match(new RegExp('<select[^>]*name="onec_form_'+key+'"[^>]*>([\\s\\S]*?)</select>'))[1];
+    const page = await admin(url);
+    assert.deepEqual(await mapping(), {qr_cash:'',online:''});
+    for (const key of ['qr_cash','online']) {
+      const options = optionsFor(page,key);
+      const values = [...options.matchAll(/<option[^>]*value="([^"]*)"/g)].map(m=>m[1]);
+      assert.deepEqual(values.sort(), ['', 'Безналичная', 'БонусныеБаллы', 'Взаимозачет', 'Наличная',
+        'ПлатежнаяКарта', 'ПодарочныйСертификат', 'СистемаБыстрыхПлатежей'].sort());
+      assert.match(options, /value="" selected>Не заполнять/);
+    }
+    const fields = { onec_form_qr_cash:'СистемаБыстрыхПлатежей', onec_form_online:'Безналичная' };
+    assert.equal((await admin(url,await form(fields))).status,303);
+    assert.equal((await admin(url,await form({onec_form_online:'Некорректно'}))).status,400);
+    const duplicate = await form(fields);
+    duplicate.append('onec_form_qr_cash','Наличная');
+    assert.equal((await admin(url,duplicate)).status,400);
+    // Сохранение прежней формы без этих полей не должно сбросить привязки.
+    assert.equal((await admin(url,await form({}))).status,303);
+    assert.deepEqual(await mapping(), {qr_cash:'СистемаБыстрыхПлатежей',online:'Безналичная'});
+    const saved = await admin(url);
+    assert.match(optionsFor(saved,'qr_cash'),/value="СистемаБыстрыхПлатежей" selected/);
+    assert.match(optionsFor(saved,'online'),/value="Безналичная" selected/);
+
+    const place = async payment => {
+      const checkout = await buyer('/app/checkout');
+      assert.doesNotMatch(checkout.html, /name="onec_form_|name="onecPaymentForm"/);
+      const placed = await buyer('/app/order',{ checkout_key:input(checkout,'checkout_key'),
+        method:'pickup', point:0, payment, onecPaymentForm:'Наличная', ['onec_form_'+payment]:'Наличная' });
+      assert.match(placed.location,/^\/app\/orders\/\d+\?new=1$/);
+      const id = placed.location.match(/orders\/(\d+)/)[1];
+      return one('SELECT id,details FROM orders WHERE id=$1',[id]);
+    };
+    await add();
+    assert.equal((await place('qr_cash')).details.onecPaymentForm,'СистемаБыстрыхПлатежей');
+    await add();
+    const original = await place('online');
+    assert.equal(original.details.onecPaymentForm,'Безналичная');
+
+    assert.equal((await admin(url,await form({onec_form_online:''}))).status,303);
+    assert.deepEqual(await mapping(), {qr_cash:'СистемаБыстрыхПлатежей',online:''});
+    await buyer('/app/orders/'+original.id+'/repeat',{});
+    assert.equal((await place('online')).details.onecPaymentForm,undefined);
+    assert.deepEqual((await one('SELECT details FROM orders WHERE id=$1',[original.id])).details,original.details);
   });
 });

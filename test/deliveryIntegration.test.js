@@ -126,7 +126,7 @@ test('Логистика, оформление и работа с рейсами
     const saved=await post(admin,root,{config,token,revision});
     await post(admin,root,{config,token,revision},409);
     await post(admin,root,{token,revision:saved.revision,config:{enabled:true,zones:[{}]}},400);
-    const form={method:'courier',payment:'card',addr:'new',city:input.city,street:input.street};
+    const form={method:'courier',payment:'qr_cash',addr:'new',city:input.city,street:input.street};
     const place=fields=>buyer('/app/order',{...form,...fields});
     const small=await post(buyer,quote,input);
     assert.match((await place({checkout_key:initialKey})).text,/Условия заказа изменились/);
@@ -169,7 +169,7 @@ test('Логистика, оформление и работа с рейсами
     const {quote:q,ticket}=await post(buyer,quote,{...addr,goods:p.price});
     assert.equal(q.matched,false);
     assert.equal(q.price,0);
-    const result=await buyer('/app/order',{checkout_key:await checkout(),method:'courier',payment:'card',
+    const result=await buyer('/app/order',{checkout_key:await checkout(),method:'courier',payment:'qr_cash',
       addr:'new',...addr,delivery_ticket:ticket,date:''});
     assert.match(result.to,/^\/app\/orders\/\d+/);
     const {details}=await one('SELECT details FROM orders WHERE id=$1',[new URL(result.to,base).pathname.split('/').pop()]);
@@ -189,7 +189,7 @@ test('Логистика, оформление и работа с рейсами
     assert.equal(q.price,0);
     const token=field('token');
     const order={token,key:randomUUID(),revision:field('revision'),subject:'u'+id,method:'courier',
-      lines:JSON.stringify([{id:p.id,qty:2,price:p.price}]),city:addr.city,street:addr.street,payment:'cash',
+      lines:JSON.stringify([{id:p.id,qty:2,price:p.price}]),city:addr.city,street:addr.street,payment:'qr_cash',
       date:'',delivery_ticket:ticket,expected_delivery:'0'};
     assert.equal((await manager(desk+'/new',{...order,expected_delivery:'1'})).status,409);
     const created=await manager(desk+'/new',order);

@@ -66,7 +66,7 @@ test('Заказы главного менеджера и границы отд�
       },
       create:(subject, extra = {}) => request(desk + '/new?team=1', {
         token, revision, key:randomUUID(), subject, lines:JSON.stringify([{ ...product, qty:2 }]),
-        method:'courier', city:'Москва', street:'Тестовая 1', payment:'cash', expected_delivery:'0', ...extra,
+        method:'courier', city:'Москва', street:'Тестовая 1', payment:'qr_cash', expected_delivery:'0', ...extra,
       }),
       change:(id, status, extra = {}) => request(desk + '/' + id + '/status?team=1',
         { token, from:'new', status, note:'Подтверждение клиента', ...extra }),

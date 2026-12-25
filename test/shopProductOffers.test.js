@@ -35,7 +35,7 @@ test('Акции покупателя от карточки до повторн�
   await db.query('UPDATE products SET stock=100,price=100 WHERE id IN ($1,$2)', [a,b]);
   const set = (product_id, qty) => buyer('/app/cart', { product_id, qty, set:1 });
   const key = page => page.match(/name="checkout_key" value="([^"]+)"/)[1];
-  const submit = checkout_key => buyer('/app/order', { checkout_key, method:'courier', payment:'card',
+  const submit = checkout_key => buyer('/app/order', { checkout_key, method:'courier', payment:'qr_cash',
     city:'Москва', street:'Улица, 3', use_points:1, points:1000, offer:'fake' });
   const add = async (name, rule) => (await one(`INSERT INTO product_offers (title,rule,starts_on,ends_on)
     VALUES ($1,$2,current_date-2,current_date+2) RETURNING id`, [name, { channel:'shop', ids:[a], ...rule }])).id;

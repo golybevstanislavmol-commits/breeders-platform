@@ -95,7 +95,7 @@ module.exports = function register(app) {
       if (b.revision!==revision) return {status:409,cfg:current,revision,
         errors:['Настройки уже изменились. Проверьте актуальные данные и сохраните ещё раз.']};
       const {errors,values}=pickup.fromForm(current,b);
-      const next={...CO.configFromForm(b),...values};
+      const next={...CO.configFromForm(b,current,errors),...values};
       if (!next.payments.length) errors.push('Выберите хотя бы один способ оплаты.');
       if (errors.length) return {status:400,cfg:{...current,...next},revision,errors};
       await FEED.setSetting('checkout',JSON.stringify(next),db);

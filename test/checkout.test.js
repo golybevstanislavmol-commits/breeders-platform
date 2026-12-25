@@ -33,7 +33,7 @@ test('Оформление на изолированной базе PostgreSQL',
     assert.equal(page.status, 200);
     return keyOf(page);
   }
-  const form = { method: 'courier', payment: 'card', city: 'Москва', street: 'Тестовая 1' };
+  const form = { method: 'courier', payment: 'qr_cash', city: 'Москва', street: 'Тестовая 1' };
   const submit = params => buyer('/app/order', { ...form, ...params });
   const adjust = amount => manager('/admin/users/' + id + '/points', { amount, comment: 'Тест' });
   const balance = async () => (await one('SELECT sum(amount)::int AS n FROM points WHERE user_id=' + id)).n;
@@ -220,6 +220,14 @@ test('Оформление на изолированной базе PostgreSQL',
     for(const url of ['/app/shop','/app/product/'+product.id,'/app/cart','/app/checkout','/app/orders','/app/reviews']) await checkSearch(url);
     await checkSearch('/app/product/999999999',404);
   });
+  await t.test('Покупатель выбирает между оплатой при получении и ссылкой', async () => {
+    const page = await buyer('/app/checkout');
+    const choices = [...page.html.matchAll(/name="payment" value="([^"]+)"([^>]*)>/g)];
+    assert.deepEqual(choices.map(([,value,attrs]) => [value, attrs.includes('checked')]),
+      [['qr_cash', true], ['online', false]]);
+    assert.match(page.html, /QR или наличные при получении/);
+    assert.match(page.html, /Оплата по ссылке/);
+  });
   const first = await key();
   await t.test('Пять отправок одной формы, одно списание в пределах 50%', async () => {
     const responses = await Promise.all(Array.from({ length: 5 }, () =>
@@ -311,7 +319,13 @@ test('Оформление на изолированной базе PostgreSQL',
     assert.equal(order.total,3000);
     assert.deepEqual((await db.query('SELECT product_id, selected FROM cart_items')).rows,
       [{ product_id: second.id, selected: false }]);
+    // Имитируем сохранённый заказ с прежним способом оплаты.
+    await db.query(`UPDATE orders SET details=jsonb_set(details,'{payment}','"invoice"') WHERE id=4`);
+    assert.match((await buyer('/app/orders/4')).html, /По счёту для ИП/);
     await buyer('/app/orders/4/repeat', {});
+    const repeat = await buyer('/app/checkout');
+    assert.doesNotMatch(repeat.html, /name="payment" value="invoice"/);
+    assert.match(repeat.html, /name="payment" value="qr_cash" checked/);
     assert.equal((await one('SELECT qty FROM cart_items WHERE selected')).qty, 3);
     await buyer('/app/cart', { product_id: product.id, set: 1, qty: 6 });
     assert.equal((await one('SELECT qty FROM cart_items WHERE selected')).qty, 6);
@@ -383,7 +397,7 @@ test('Оформление на изолированной базе PostgreSQL',
     const count = async () => (await db.query('SELECT count(*)::int AS n FROM orders WHERE user_id=$1', [uid])).rows[0].n;
     const pickup = { method: 'pickup', point: '0' };
     for (const [changes, selected] of [
-      [{ courier_price: 250 }, {}], [{ free_from: 250 }, {}], [{ payments: ['cash'] }, {}],
+      [{ courier_price: 250 }, {}], [{ free_from: 250 }, {}], [{ paymentOptionsVersion: 3, payments: ['online'] }, {}],
       [{ slots: ['12–14'] }, { slot: '10–12' }], [{ courier: false }, {}],
       [{ pickup: false }, pickup], [{ pickup_points: ['Юг', 'Север'] }, pickup],
     ]) {
@@ -404,7 +418,10 @@ test('Оформление на изолированной базе PostgreSQL',
     assert.match((await post(old, { date: '2000-01-01' })).html, /Дата доставки недоступна/);
     assert.match((await post(old, { slot: 'ночь' })).html, /Интервал доставки недоступен/);
     assert.match((await post(old, { method: 'post' })).html, /Выберите доступный способ получения/);
-    assert.match((await post(old, { payment: 'unknown' })).html, /Выберите доступный способ оплаты/);
+    for (const payment of ['unknown','invoice','card','cash','qr']) {
+      assert.match((await post(old, { payment })).html, /Выберите доступный способ оплаты/);
+      assert.equal(await count(), 0);
+    }
     assert.match((await post(old, { ...pickup, point: '0x' })).html, /Выберите пункт самовывоза/);
     // Цена каждой позиции изменилась, но сумма осталась прежней.
     await db.query('UPDATE products SET price=300.30-price WHERE id=ANY($1::int[])', [products.map(p => p.id)]);
@@ -416,16 +433,15 @@ test('Оформление на изолированной базе PostgreSQL',
     const current = await open();
     await set({ courier_price: 175 });
     const confirmedKey = keyOf(await post(current));
-    assert.match((await other('/app/checkout')).html,/QR при получении/);
-    const a = await post(confirmedKey,{payment:'qr'});
+    const a = await post(confirmedKey,{payment:'online'});
     assert.match(a.location, /^\/app\/orders\/\d+\?new=1$/);
     await set({ courier_price: 400 });
-    assert.equal((await post(confirmedKey,{payment:'qr'})).location, a.location);
+    assert.equal((await post(confirmedKey,{payment:'online'})).location, a.location);
     assert.equal(await count(), 1);
     const saved = (await db.query('SELECT details, points_used FROM orders WHERE user_id=$1', [uid])).rows[0];
     assert.equal(saved.details.delivery_price, 175);
-    assert.equal(saved.details.payment,'qr');
-    assert.match((await other(a.location)).html,/QR при получении/);
+    assert.equal(saved.details.payment,'online');
+    assert.match((await other(a.location)).html,/Оплата по ссылке/);
     assert.equal(saved.points_used, 50);
   });
 });
@@ -440,13 +456,19 @@ test('Без маршрутизации пустой тариф бесплатн
   assert.equal(deliveryPrice(cfg, 'pickup', 900), 0);
 });
 
-test('QR при получении доступен в прежних настройках и отключается администратором',()=>{
+test('Старые настройки переходят на два способа оплаты, администратор может оставить один',()=>{
   const {config,configFromForm,parseCheckout}=require('../src/checkout');
-  const read=payments=>config(JSON.stringify({payments}));
-  assert.deepEqual(read(['card','cash','online']).payments,['card','cash','qr','online']);
-  assert.deepEqual(read(['online']).payments,['online']);
-  const cfg=config(JSON.stringify(configFromForm({courier:1,payments:['card','cash']})));
-  assert.deepEqual(cfg.payments,['card','cash']);
-  assert.ok(parseCheckout({method:'courier',payment:'qr'},cfg,{},[]).errors.includes('Выберите доступный способ оплаты'));
-  assert.deepEqual(config(JSON.stringify(configFromForm({payments:['qr']}))).payments,['qr']);
+  const both=['qr_cash','online'];
+  assert.deepEqual(config().payments,both);
+  assert.deepEqual(config(JSON.stringify({payments:['card','cash','online']})).payments,both);
+  assert.deepEqual(config(JSON.stringify({paymentOptionsVersion:2,payments:['qr','cash','invoice']})).payments,both);
+  for (const payment of both) {
+    const settings=configFromForm({courier:1,payments:payment});
+    assert.equal(settings.paymentOptionsVersion,3);
+    const cfg=config(JSON.stringify(settings));
+    assert.deepEqual(cfg.payments,[payment]);
+    const other=both.find(k=>k!==payment);
+    assert.ok(parseCheckout({method:'courier',payment:other},cfg,{},[]).errors.includes('Выберите доступный способ оплаты'));
+  }
+  assert.deepEqual(configFromForm({payments:['invoice','card','cash','qr']}).payments,[]);
 });

@@ -4,7 +4,7 @@ const {condition}=require('./audit');
 const {guid}=require('./identity');
 const {normPhone}=require('../input');
 const {numbers}=require('./retail');
-const {PAYMENTS,onReceipt}=require('../paymentMethods');
+const {paymentNote,onReceipt}=require('../paymentMethods');
 const clean=s=>String(s||'').trim().toLowerCase().replace(/ё/g,'е').replace(/\s+/g,' ');
 const address=d=>d.addr?.city&&d.addr.street?
  require('../checkout').composeAddress({city:d.addr.city,street:d.addr.street,flat:d.addr.flat}):d.address;
@@ -52,7 +52,7 @@ function courierInfo(d){
   'Курьером · '+d.address,
   'Когда: '+[day,d.slot].filter(Boolean).join(', '),
   [d.name,d.phone].filter(Boolean).join(', '),
-  'Оплата: '+PAYMENTS[d.payment][0],
+  'Оплата: '+paymentNote(d.payment),
   !collect && 'Перед выдачей проверьте оплату у менеджера. Деньги при доставке не принимайте.',
   d.addr_note && 'Для курьера: '+d.addr_note
  ].filter(Boolean).join('\n');

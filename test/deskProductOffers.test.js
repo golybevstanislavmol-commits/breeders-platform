@@ -45,7 +45,7 @@ test('Акции в рабочем месте менеджера и админи
     const rules=async(warehouse='')=>parse(await request('/clients?info=points',{token,subject,warehouse})).offers;
     const form=(items,offer,params={})=>({token,subject,revision,lines:JSON.stringify(items),
       expected_offer:stamp(offer),method:'courier',city:'Москва',street:'Тестовая 1',
-      payment:'cash',expected_delivery:'0',...params});
+      payment:'qr_cash',expected_delivery:'0',...params});
     const create=(items,offer,params)=>request('/new',{key:randomUUID(),...form(items,offer,params)});
     return {request,rules,create,form,token};
   }

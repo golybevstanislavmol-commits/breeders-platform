@@ -4,7 +4,6 @@ const { mobile } = require('../phones');
 const { guid } = require('../onec/identity');
 const { read, condition } = require('../onec/audit');
 const { fingerprint } = require('../onec/exchange');
-const { rub } = require('../html');
 
 class PaymentError extends Error {}
 function check(ok, message='Обновите карточку заказа и проверьте оплату.') {
@@ -41,10 +40,8 @@ function origin(env) {
   return '';
 }
 const publicLink=(env,link)=>origin(env)+'/pay#'+(link.public_code||link.code);
-const message=(env,link)=>link.managed
-  ? 'Заказ №'+link.order_id+' · '+(Number(link.credit_kopecks)>0?'Доплатить ':'Оплатить ')+
-    rub(Number(link.amount_kopecks)/100)+' · '+publicLink(env,link)
-  : 'Заказ №'+link.order_id+' на '+rub(Number(link.amount_kopecks)/100)+' · Оплатить '+publicLink(env,link);
+// Сумма на странице оплаты может меняться после отправки СМС.
+const message=(env,link)=>'№'+link.order_id+' '+publicLink(env,link);
 
 async function seller(id,query=read) {
   check(guid(id),'Не определена организация заказа.');

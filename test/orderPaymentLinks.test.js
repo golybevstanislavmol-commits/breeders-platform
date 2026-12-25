@@ -172,7 +172,8 @@ test('Рабочие заказы Сбера, запрет выдачи, ран�
     await assert.rejects(sms('custom'));
     await sms('recipient');
     assert.equal(sent[0][0],'+79000000003');
-    assert.ok(sent[0][1].includes(link.url));
+    assert.equal(link.message,'№'+o.id+' '+link.url);
+    assert.equal(sent[0][1],link.message);
     await assert.rejects(sms('buyer'),/минуту/);
     await db.query("UPDATE order_payment_sms SET requested_at=now()-interval '2 minutes'");
     await sms('buyer');assert.equal(sent[1][0],'+79000000002');

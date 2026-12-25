@@ -6,7 +6,8 @@ const { startLocal } = require('../scripts/local-test');
 const { fingerprint } = require('../src/onec/exchange');
 const { service, panel, customerPanel } = require('../src/payments/orderLinks');
 const { callback } = require('../src/payments/managedLinks');
-const { PaymentError } = require('../src/payments/orderBill');
+const { PaymentError, message } = require('../src/payments/orderBill');
+const { parts } = require('../public/smsText');
 
 const env = {
   SESSION_SECRET: 'test-only', PUBLIC_URL: 'https://shop.example', SBER_ORDER_LINKS: '1',
@@ -15,6 +16,17 @@ const env = {
 const unpaid = { state: 'unpaid', closed: false, paid: 0, total: 2300, due: 2300 };
 const publicUrl = code => env.PUBLIC_URL + '/pay#' + code;
 const callbackToken = registration => new URL(registration.dynamicCallbackUrl).pathname.split('/').at(-1);
+
+test('СМС с номером заказа и постоянной ссылкой помещается в одну часть даже при доплате', () => {
+  const domain = 'https://www.ligalap.ru';
+  const code = 'aB_9-'.repeat(4) + 'AZ';
+  for (const order_id of [101, 2147483647]) {
+    const sms = message({ PUBLIC_URL: domain }, { order_id, managed: true, public_code: code,
+      code: 'B'.repeat(22), credit_kopecks: 606000, amount_kopecks: 151500 });
+    assert.equal(sms, '№' + order_id + ' ' + domain + '/pay#' + code);
+    assert.equal(parts(sms), 1);
+  }
+});
 
 function checkTotals(summary, total, paid) {
   assert.equal(summary.total, total);
@@ -246,7 +258,8 @@ test('Автоматические ссылки Сбера после прове
     await api.execute(req(o, 'sms', code, { recipient: 'buyer', phone: '+79000009999' }));
     assert.equal(sent.length, 1);
     assert.equal(sent[0][0], buyer.phone);
-    assert.ok(sent[0][1].includes(url));
+    assert.equal(staff.message, '№' + o.id + ' ' + url);
+    assert.equal(sent[0][1], staff.message);
     assert.equal(bank.registrations().length, 1);
   });
 
@@ -574,8 +587,8 @@ test('Автоматические ссылки Сбера после прове
       await assert.rejects(api.execute(req(updated, 'sms', code, { recipient: 'buyer' })), PaymentError);
       await api.execute(req(updated, 'sms', extra.code, { recipient: 'buyer' }));
       assert.equal(sent.length, 1);
-      assert.match(sent[0][1], /Доплатить 7\s*₽/);
-      assert.ok(sent[0][1].includes(publicUrl(code)));
+      assert.equal(staff.message, '№' + o.id + ' ' + publicUrl(code));
+      assert.equal(sent[0][1], staff.message);
       assert.ok(!sent[0][1].includes(extra.code));
       await assert.rejects(api.confirm(code, originalTicket), PaymentError);
       const ticket = await offer(api, code, 3000, 2300);

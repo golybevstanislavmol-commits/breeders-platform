@@ -291,7 +291,13 @@ async function list(db,user,query,{preview=false,compact=false}={}) {
   const args=[scope(user),q,q.length>=4?phonePart(q):null,subject];
   const {ids,...data}=await orderFilters.select(db,{user,query,where,latest,args,needsSeries,assignable,pageSize,preview,compact});
   if(preview)return {total:data.counts[data.view],amount:data.totalAmount,facets:data.facets};
-  const rows=ids.length?(await db.query(`${latest} SELECT ${fields},${myDraft('$3')},${paymentFields} ${orderSource(user)}${personal}
+  // Сводный статус учитывает также поступления из 1С. Для подписи «Сбер»
+  // нужны именно подтверждённые банком списания, включая доплаты.
+  const rows=ids.length?(await db.query(`${latest} SELECT ${fields},${myDraft('$3')},${paymentFields},
+    (SELECT sum(b.amount_kopecks)::text FROM order_payment_links b
+      WHERE b.order_id=o.id AND b.ut_ref=${utPayment.shopRef} AND b.managed
+        AND b.bank_id IS NOT NULL AND b.bank_state='paid' AND b.refunded_kopecks=0) AS sber_paid
+    ${orderSource(user)}${personal}
     AND o.id=ANY($2::int[]) ORDER BY array_position($2::int[],o.id)`,[scope(user),ids,user.id])).rows:[];
   const managers=compact?[]:(await db.query(`SELECT id,name FROM users WHERE role IN ('manager','lead_manager')
     AND NOT is_admin AND NOT desk_guest ORDER BY name,id`)).rows;

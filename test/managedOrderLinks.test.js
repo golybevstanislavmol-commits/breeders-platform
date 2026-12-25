@@ -287,8 +287,7 @@ test('Автоматические ссылки Сбера после прове
     assert.equal(response.headers.get('cache-control'), 'no-store');
     const html = await response.text();
     if (!attempt) assert.match(html, /Заказ согласовывается/);
-    assert.match(html, /Обновить статус/);
-    assert.ok(html.includes('action="' + path + '"'));
+    assert.doesNotMatch(html, /Обновить статус|Проверить оплату/);
     assert.doesNotMatch(html, /\/pay\/(confirm|open)|ticket|name="code"|>Оплатить|>Доплатить|СМС|1С|sberbank\.ru/i);
     for (const value of [o.job.number, buyer.phone, 'Корм', '231244', attempt?.code].filter(Boolean))
       assert.ok(!html.includes(value));
@@ -315,6 +314,8 @@ test('Автоматические ссылки Сбера после прове
     const o = await order({ byNumber: false });
     await api.tick();
     const { code } = await link(o);
+    assert.equal(ctx.bank.registrations()[0].returnUrl, env.PUBLIC_URL + '/pay/result#' + code);
+    assert.equal(await api.returnNumber((await link(o)).bank_id),null);
     const url = env.PUBLIC_URL + '/pay#' + code;
     assert.equal((await panel(db, o, env)).url, url);
     assert.equal((await customerPanel(db, o, env)).url, url);
@@ -397,7 +398,7 @@ test('Автоматические ссылки Сбера после прове
     for (const invalid of ['0', '0' + o.id, code, '2147483648', [String(o.id)], String(o.id) + '.webp']) {
       await assert.rejects(api.resolveNumber(invalid));
     }
-    assert.equal(bank.registrations()[0].returnUrl, env.PUBLIC_URL + '/pay/result#' + code);
+    assert.equal(bank.registrations()[0].returnUrl, url);
     for (const view of [staff, buyerView]) {
       assert.equal(view.state, 'pending');
       assert.equal(view.canPay, true);
@@ -483,7 +484,8 @@ test('Автоматические ссылки Сбера после прове
       assert.equal(response.headers.get('cache-control'),'no-store');
       const html=await response.text();
       assert.ok(html.includes('Заказ № '+number+' — 19570<'));
-      assert.ok(html.includes('name="number" value="'+number+'"'));
+      if (html.includes('action="/pay/')) assert.ok(html.includes('name="number" value="'+number+'"'));
+      assert.doesNotMatch(html,/Обновить статус|Проверить оплату/);
       for (const secret of [o.job.number,issued.code,buyer.phone,'Корм','231244','name="code"','История платежей','epay.sberbank.ru'])
         assert.ok(!html.includes(secret),secret);
       return html;
@@ -512,11 +514,49 @@ test('Автоматические ссылки Сбера после прове
     assert.equal(confirmed.status,303);
     assert.equal(confirmed.headers.get('location'),(await link(updated)).form_url);
     bank.attempt(o.job.number+'/1').state='paid';
-    const paidPage=await read(await post('/pay/open',{number,back:'1'}));
+    const paidReturn=await post('/pay/open',{number,back:'1'});
+    assert.equal(paidReturn.status,303);
+    assert.equal(paidReturn.headers.get('location'),'/p/'+number);
+    const paidPage=await read(await fetch(url));
     assert.match(paidPage,/Оплачено/);
     assert.doesNotMatch(paidPage,/\/pay\/confirm/);
     await checkItems(ctx, routes, updated, { code:issued.code });
     await read(await fetch(url));
+  });
+
+  await scenario('Возврат Сбера по ID операции проверяет привязку, дожидается подтверждения и возвращает на номер', async ctx => {
+    const {api,bank,order,link,reads,notifications}=ctx;
+    const {post,base}=await numberRoute(ctx);
+    const o=await order(), number=String(o.id);
+    await api.tick();
+    const {bank_id:bankId,code}=await link(o);
+    assert.equal(await api.returnNumber(bankId),number);
+    const before=bank.calls.length, utReads=reads.length;
+    for (const params of [{bankId,number:String(o.id+1)},{bankId,code},{bankId:randomUUID()},
+      {bankId,back:'0'},{bankId:'bad'},{bankId:[bankId,bankId]}]) {
+      const r=await post('/pay/open',{back:'1',...params});
+      assert.equal(r.status,409);
+      assert.equal(r.headers.get('location'),null);
+    }
+    await fetch(base+'/p/'+number+'?orderId='+bankId+'&status=paid');
+    assert.equal(bank.calls.length,before);
+    const call=bank.call.bind(bank);
+    bank.call=async(op,data)=>{
+      const response=await call(op,data);
+      bank.attempt(o.job.number).state='paid';
+      return response;
+    };
+    const response=await post('/pay/open',{bankId,back:'1'});
+    assert.equal(response.status,303);
+    assert.equal(response.headers.get('location'),'/p/'+number);
+    assert.deepEqual(bank.calls.slice(before).map(c=>c.op),['getOrderStatusExtended','getOrderStatusExtended']);
+    assert.equal(reads.length,utReads);
+    assert.deepEqual(notifications,[o.id]);
+    assert.match(await (await fetch(base+'/p/'+number)).text(),/Спасибо за заказ/);
+    const legacy=await post('/pay/open',{code,back:'1'});
+    assert.equal(legacy.status,303);
+    assert.equal(legacy.headers.get('location'),'/p/'+number);
+    assert.deepEqual(notifications,[o.id]);
   });
 
   await scenario('Отключение выдачи блокирует переход, уведомление банка запускает только сверку', async ctx => {
@@ -993,7 +1033,7 @@ test('Автоматические ссылки Сбера после прове
       const extra = await link(updated);
       assert.deepEqual(bank.registrations().map(r => r.amount), [2300, 700]);
       assert.equal(extra.bank_number, o.job.number + '/1');
-      assert.equal(bank.registrations()[1].returnUrl, env.PUBLIC_URL + '/pay/result#' + code);
+      assert.equal(bank.registrations()[1].returnUrl, publicUrl(o.id));
       assert.equal(Number(extra.total_kopecks), 3000);
       assert.equal(Number(extra.credit_kopecks), 2300);
       assert.equal(Number(extra.amount_kopecks), 700);

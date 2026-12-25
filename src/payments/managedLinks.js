@@ -10,6 +10,10 @@ const {enabled,error,validCode,snapshot,ledger,last,ready,sameOrder,validateUt,r
 const {project,remember,history,notifyManagers,invalidate,saveBank}=require('./orderLedger');
 const {readContents}=require('./orderContents');
 
+// В заголовок попадает только числовая часть номера документа, без префикса и ведущих нулей.
+const shortNumber=value=>typeof value==='string'
+  ? /^(?:[0-9a-zа-яё]+-)?0*([1-9]\d{0,9})$/i.exec(value.trim())?.[1] : undefined;
+
 function view(o,rows,env) {
   const l=rows.at(-1), b=balance(o,rows);
   const state=stateFor(o,l,b,env);
@@ -187,6 +191,7 @@ function managed({db,tx,env,bank,readState,verify,readPayments,notify=notifyMana
     // До первого обмена могут отсутствовать и документ УТ, и банковская попытка.
     // Без подтверждения регистрации публичный номер не разрешает никаких действий по платежу.
     const {rows:[page]}=await db.query(`SELECT o.status,o.total,o.points_used,o.cancel_request_id,
+        (SELECT u.job->>'number' FROM ut_orders u WHERE u.order_id=o.id) AS ut_number,
         ${withItems ? `o.id,o.items,CASE WHEN o.details->'for_other'='true'::jsonb
           THEN o.details#>>'{buyer,phone}' ELSE o.details->>'phone' END AS buyer_phone,` : ''}
         jsonb_build_object('delivery_price',o.details->'delivery_price') AS details,
@@ -218,7 +223,10 @@ function managed({db,tx,env,bank,readState,verify,readPayments,notify=notifyMana
     if (preview) check(l.by_number && o.details.sberNumberLink===true && o.details.payment==='online');
     const data=view(o,rows,env);
     data.number=l.by_number ? String(id) : o.job.number;
-    if (l.by_number) data.siteNumber=String(id);
+    if (l.by_number) {
+      data.siteNumber=String(id);
+      data.utNumber=shortNumber(o.job.number);
+    }
     if (data.canPay && (preview || confirmed && confirmed===l.form_url)) data.ticket=ticket(env,l,data);
     else if (data.canPay) {
       data.canPay=false;
@@ -235,7 +243,7 @@ function managed({db,tx,env,bank,readState,verify,readPayments,notify=notifyMana
     const state=page.status==='cancelled'?'cancelled':
       page.failed || page.review || page.cancel_request_id || !['new','confirmed','shipped'].includes(page.status)
         ? 'review' : 'waiting';
-    return {siteNumber:number,state,total:amount(page),registered:false,canPay:false};
+    return {siteNumber:number,utNumber:shortNumber(page.ut_number),state,total:amount(page),registered:false,canPay:false};
   }
   async function preview(number) {
     return previewData(number,await numberPage(number));

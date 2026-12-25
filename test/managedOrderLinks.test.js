@@ -465,10 +465,12 @@ test('Автоматические ссылки Сбера после прове
     const routes=await numberRoute(ctx), {base, post}=routes;
     const o=await order({synced:false}), number=String(o.id), url=base+'/p/'+number;
     await checkWaiting(ctx, routes, o);
+    assert.ok((await (await fetch(url)).text()).includes('Заказ № '+number+'<'));
     await checkItems(ctx, routes, o);
     await db.query("INSERT INTO ut_orders(order_id,state,job) VALUES($1,'synced',$2)",
       [o.id, {...o.job, shipment:{ paymentReady:false }}]);
     await checkWaiting(ctx, routes, o);
+    assert.ok((await (await fetch(url)).text()).includes('Заказ № '+number+' — 19570<'));
     await db.query('UPDATE ut_orders SET job=$2 WHERE order_id=$1', [o.id, o.job]);
     await api.tick();
     const issued=await link(o);
@@ -477,7 +479,7 @@ test('Автоматические ссылки Сбера после прове
     const read=async(response)=>{
       assert.equal(response.headers.get('cache-control'),'no-store');
       const html=await response.text();
-      assert.ok(html.includes('Заказ № '+number+'<'));
+      assert.ok(html.includes('Заказ № '+number+' — 19570<'));
       assert.ok(html.includes('name="number" value="'+number+'"'));
       for (const secret of [o.job.number,issued.code,buyer.phone,'Корм','231244','name="code"','История платежей','epay.sberbank.ru'])
         assert.ok(!html.includes(secret),secret);

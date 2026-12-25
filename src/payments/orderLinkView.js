@@ -215,8 +215,12 @@ function illustration(scene) {
     </div>`;
 }
 
+const orderTitle=(number,data)=>number
+  ? 'Заказ № '+number+(data.utNumber?' — '+data.utNumber:'')
+  : data.number?'Заказ № '+data.number:'Оплата заказа';
+
 function waitingPage(number,data,view,alert) {
-  return page('Заказ № '+number,html`
+  return page(orderTitle(number,data),html`
     <h1>Заказ согласовывается</h1>
     ${alert}
     <p>Проверяем состав и сумму заказа. После согласования на этой странице появится кнопка ${data.paid>0?'доплаты':'оплаты'}.</p>
@@ -232,13 +236,12 @@ function paymentSummary(code,data,{changed=false,back=false,number=data.siteNumb
   if (number && view.state==='waiting') return waitingPage(number,data,view,alert);
   const canPay=view.managed && view.canPay && typeof data.ticket==='string' && data.ticket.length>0;
   const note=guidance(number ? {...data,paidAt:null} : data,view);
-  // На открытой странице используем только номер сайта. Код страницы и номер 1С не выдаём.
+  // Для действий используется только номер сайта, независимо от подписи в шапке.
   const hidden=number ? html`<input type="hidden" name="number" value="${number}">` :
     html`<input type="hidden" name="code" value="${code}">`;
-  const label=number || data.number;
   const scene=canPay ? (data.paid>0 ? 'extra' : 'pending') :
     ['paid','overpaid'].includes(view.state) ? view.state : null;
-  return page(label?'Заказ № '+label:'Оплата заказа',html`
+  return page(orderTitle(number,data),html`
     ${scene ? html`<h1>${view.label}</h1>` : html`<span class="pay-status pay-status-${view.tone}">${view.label}</span>`}
     ${alert}
     ${scene==='paid' && html`<p>Спасибо за заказ!</p>`}

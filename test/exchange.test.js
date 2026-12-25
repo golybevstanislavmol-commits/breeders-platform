@@ -758,11 +758,23 @@ test('Розница · сразу проводим новый заказ сот
  });
  await db.query('UPDATE ut_managers SET manager_ref=NULL,label=NULL WHERE uid=$1',[user.id]);
  await assert.rejects(staffDraft(),/привязку менеджера/);
- for(const payment of ['cash','online']){
-  await db.query('UPDATE orders SET details=$2 WHERE id=$1',[o.id,{...odd,payment}]);
-  const preview=await draft(db,o.id,intake.retailMap(odd),env,io.read);
-  assert.equal(preview.doc.ФормаОплаты,payment==='online'?'Безналичная':undefined);
- }
+ await t.test('Форму оплаты новых заказов и счетов задаёт привязка в момент оформления',async()=>{
+  for(const [payment,form] of [['cash'],['online'],['qr_cash'],['online','Безналичная'],['qr_cash','СистемаБыстрыхПлатежей']]){
+   const details={...odd,payment,onecPaymentForm:form};
+   assert.equal(await intake.review(db,{...o,details}),null);
+   await db.query('UPDATE orders SET details=$2 WHERE id=$1',[o.id,details]);
+   const remote=fake(),map=intake.retailMap(odd);
+   remote.read=io.read;
+   const job={...await draft(db,o.id,map,env,remote.read),map,action:'create',dispatch:true};
+   assert.equal(job.doc.ФормаОплаты,form);
+   await exchange(job,patch=>Object.assign(job,patch),remote);
+   assert.equal(remote.x.ФормаОплаты,form);
+   assert.equal(remote.invoice.x.ФормаОплаты,form||'');
+   if(payment==='online')assert.match(remote.x.Комментарий,/Оплата: По ссылке/);
+  }
+  await db.query('UPDATE orders SET details=$2 WHERE id=$1',[o.id,{...odd,payment:'online',onecPaymentForm:'НетТакойФормы'}]);
+  await assert.rejects(draft(db,o.id,intake.retailMap(odd),env,io.read),/форму оплаты 1С/);
+ });
  await db.query('UPDATE orders SET details=$2 WHERE id=$1',[o.id,odd]);
  const run=()=>tick(pool,fn=>fn(db),io);
  const job=async()=>(await db.query('SELECT * FROM ut_orders')).rows;
@@ -801,7 +813,8 @@ test('Розница · сразу проводим новый заказ сот
  const {checkoutRevision,checkoutConfig}=require('../src/services/checkoutConfig');
  const editor=(await db.query('SELECT * FROM users WHERE id=$1',[user.id])).rows[0];
  await db.query(`INSERT INTO settings(key,value) VALUES ('checkout',$1)
-  ON CONFLICT (key) DO UPDATE SET value=excluded.value`,[JSON.stringify({pickup_locations:[{...d.pickup_location,enabled:true}]})]);
+  ON CONFLICT (key) DO UPDATE SET value=excluded.value`,[JSON.stringify({pickup_locations:[{...d.pickup_location,enabled:true}],
+   onecPaymentForms:{qr_cash:'Наличная'}})]);
  const revision=checkoutRevision(await checkoutConfig(db),'desk');
  const card=()=>desk.order(db,editor,String(o.id));
  const initial=await card();
@@ -872,7 +885,7 @@ test('Розница · сразу проводим новый заказ сот
  assert.equal(io.x.Склад_Key,south);
  assert.equal(io.x.Подразделение_Key,division);
  t.mock.method(require('../src/onec/orderRouting'),'directory',async()=>({divisions:[{id:alternate,name:'Другой отдел'}]}));
- await change(3,'Уточнение 2','qr',alternate,'480,25');
+ await change(3,'Уточнение 2','qr_cash',alternate,'480,25');
  await run();
  assert.equal(io.x.Товары[0].Цена,480.25);
  assert.equal(io.x.Товары[0].КоличествоУпаковок,3);
@@ -882,13 +895,14 @@ test('Розница · сразу проводим новый заказ сот
  assert.equal(io.x.Склад_Key,south);
  assert.equal((await card()).details.division.name,'Другой отдел');
  assert.match(io.x.Комментарий,/Уточнение 2/);
- assert.match(io.x.Комментарий,/Оплата: QR при получении/);
+ assert.match(io.x.Комментарий,/Оплата: QR или наличные при получении/);
  assert.doesNotMatch(io.x.Комментарий,/^(Связаться|Доставка):/m);
  assert.ok(io.x.Комментарий.endsWith('Комментарий: Уточнение 2\nЗаказ сайта № '+io.x.НомерПоДаннымКлиента));
  assert.ok(!Object.hasOwn(io.x,'ФормаОплаты'));
  assert.equal(io.creates,1);assert.equal(io.posts,3);assert.equal(io.patches,2);
  const fresh=await card();
- assert.equal(fresh.details.payment,'qr');
+ assert.equal(fresh.details.payment,'qr_cash');
+ assert.equal(fresh.details.onecPaymentForm,undefined); // старый документ остаётся без формы
  assert.equal(fresh.comment,'Уточнение 2');
  assert.equal(fresh.edit_revision,2);
  const events=await db.query("SELECT actor,changes FROM order_events WHERE order_id=$1 AND source='onec'",[o.id]);
@@ -898,7 +912,7 @@ test('Розница · сразу проводим новый заказ сот
  assert.deepEqual(flow.nextStatuses({...fresh,exchange:'synced',warehouse_state:'clear'}),['confirmed','cancelled']);
  assert.deepEqual(await flow.change(db,fresh,{actor:uid,status:'confirmed'}),{});
  await run();assert.equal(io.posts,3);
- await change(4,'Не отправлять','cash');
+ await change(4,'Не отправлять','qr_cash');
  io.warehouse=async()=>'locked';
  await run();
  const [blocked]=await job();

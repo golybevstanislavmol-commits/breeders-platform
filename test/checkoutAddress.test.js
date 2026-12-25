@@ -76,7 +76,7 @@ test('Сокращённый адрес сохраняет исходные по
   assert.equal(title.textContent, 'Дом*');
   assert.deepEqual(view.read(), { city, street });
   const cfg = { ...config(), delivery: { enabled: true, revision: 'r', zones: [] } };
-  const body = { ...submit(), addr: 'new', method: 'courier', payment: 'card',
+  const body = { ...submit(), addr: 'new', method: 'courier', payment: 'qr_cash',
     delivery_ticket: issueTicket(100, 'r', view.read(), 300, '') };
   const { details, addrOp, errors } = parseCheckout(body, cfg, { name: 'Тест', phone: '70000000000' }, []);
   assert.deepEqual(errors, []);

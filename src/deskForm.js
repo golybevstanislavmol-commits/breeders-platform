@@ -1,5 +1,6 @@
 const { html, rub } = require('./html');
-const { onReceipt } = require('./paymentMethods');
+const { onReceipt, paymentNote } = require('./paymentMethods');
+const { editPayments } = require('./deskPayments');
 const { ADDR_FIELDS, METHODS, PAYMENTS, deliveryAssets, deliveryPanel, deliveryDay, deliveryCost, deliveryPrice } = require('./checkout');
 const warehouseLabel = require('./warehouseLabel');
 const { SORTS } = require('./catalog');
@@ -189,6 +190,9 @@ ${value}</textarea></label>
 function form({ base, token, key, cfg, client, managers, actorId, repeat = null, edit = null }) {
   const methods = Object.keys(METHODS).filter(m => cfg[m]);
   const previous = edit?.details || repeat?.details || {};
+  const payments = edit ? editPayments(cfg.payments, previous.payment, edit.linked) : cfg.payments;
+  const preferred = repeat && ['cash', 'qr'].includes(previous.payment) ? 'qr_cash' : previous.payment;
+  const payment = preferred || payments[0];
   const other = !!edit && !!previous.for_other;
   const courier = !!edit && previous.method === 'courier';
   const points = edit?.points || 0;
@@ -330,8 +334,8 @@ function form({ base, token, key, cfg, client, managers, actorId, repeat = null,
       <section class="df-box">
         <h2><span>5</span>Оплата и комментарий</h2>
         <label>Способ оплаты<select name="payment" required>
-          ${previous.payment && !cfg.payments.includes(previous.payment) && html`<option value="">Выберите новый способ оплаты</option>`}
-          ${cfg.payments.filter(p=>!edit?.linked||onReceipt(p)).map(p => html`<option value="${p}" data-receipt="${onReceipt(p)?1:0}" ${p === previous.payment && 'selected'}>${PAYMENTS[p][0]}</option>`)}
+          ${!payments.includes(payment) && html`<option value="" disabled selected>Выберите новый способ оплаты</option>`}
+          ${payments.map(p => html`<option value="${p}" data-receipt="${onReceipt(p)?1:0}" data-payment-note="${paymentNote(p)}" ${p === payment && 'selected'}>${PAYMENTS[p][0]}</option>`)}
         </select></label>
         ${!edit && html`<div id="df-points" hidden>
           <b id="df-points-balance">Баллы покупателя</b>
@@ -383,9 +387,9 @@ function form({ base, token, key, cfg, client, managers, actorId, repeat = null,
   </form>
   ${productFilters()}
   ${lotPicker()}
-  ${edit && html`<script src="/deskDraft.js?v=7" defer></script>`}
+  ${edit && html`<script src="/deskDraft.js?v=8" defer></script>`}
   <script src="/deskAddress.js?v=3" defer></script>
-  <script src="/deskNotes.js?v=3" defer></script>
+  <script src="/deskNotes.js?v=4" defer></script>
   <script src="/deskPrice.js?v=1" defer></script>
   <script src="/deskFilters.js?v=2" defer></script>
   <script src="/deskLots.js?v=3" defer></script>

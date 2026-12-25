@@ -72,7 +72,9 @@ test('Правка существующего заказа в рабочем м�
       assert.equal(hidden(text,'token'),token);
       return { token, version:hidden(text,'version'), revision:hidden(text,'revision'), subject,
         lines:JSON.stringify([original]), who:'me', name:buyer.name, phone:buyer.phone, contact:'call',
-        method:'courier', ...addr, payment:'cash', expected_delivery:'250', comment:'Изменено в рабочем месте' };
+        method:'courier', ...addr, payment:text.match(/<select name="payment"[^>]*>([^]*?)<\/select>/)[1]
+          .match(/<option value="([^"]+)"[^>]* selected>/)[1],
+        expected_delivery:'250', comment:'Изменено в рабочем месте' };
     }
     async function form(id) {
       const body = await fields(id);
@@ -119,7 +121,7 @@ test('Правка существующего заказа в рабочем м�
       const first=p.series.find(s=>s.label.includes('Первый')),second=p.series.find(s=>s.label.includes('Второй'));
       const lines=lot=>JSON.stringify([{...original,seriesChoice:[{key:lot.key,packs:1}]}]);
       const user=await one('SELECT id,role,is_admin,staff_epoch,access_epoch FROM users WHERE id=$1',[manager.id]);
-      const body={key:randomUUID(),subject,method:'courier',...addr,orderWarehouse:'Варшавка',payment:'cash',
+      const body={key:randomUUID(),subject,method:'courier',...addr,orderWarehouse:'Варшавка',payment:'qr_cash',
         expected_delivery:'250',revision:checkoutRevision(await checkoutConfig(db),'desk'),lines:lines(first)};
       const req={user,body,session:{accessEpoch:user.access_epoch,staffEpoch:user.staff_epoch}};
       const id=await D.create(db,req,require('../src/input').normPhone);
@@ -158,7 +160,7 @@ test('Правка существующего заказа в рабочем м�
     assert.match(detail.text,/Изменить заказ/);
     const body = await owner.form(id);
     const lines = [{ ...original,qty:2 },{ ...added,qty:3 }];
-    const saved = await owner.save(id,{ ...body, lines:JSON.stringify(lines), payment:'card',
+    const saved = await owner.save(id,{ ...body, lines:JSON.stringify(lines), payment:'qr_cash',
       city:'Тверь',street:'Вторая 2',flat:'3',addr_note:'Вход со двора',date:day,slot:'14:00–18:00',
       who:'other',r_name:'Получатель',r_phone:'+79000000085',contact:'telegram' });
     for (const key of ['user_id','created_by','checkout_key','created_at','status']) assert.deepEqual(saved[key],before[key]);
@@ -174,7 +176,7 @@ test('Правка существующего заказа в рабочем м�
     assert.ok(map);
     assert.equal(new URL(map[1]).searchParams.get('text'),'Тверь, Вторая 2');
     assert.equal(saved.details.delivery_price,250);
-    assert.equal(saved.details.payment,'card');
+    assert.equal(saved.details.payment,'qr_cash');
     assert.equal(saved.details.date,day);
     assert.equal(saved.details.slot,'14:00–18:00');
     assert.equal(saved.details.contact,'telegram');
@@ -201,7 +203,7 @@ test('Правка существующего заказа в рабочем м�
     assert.equal(delta('Адрес доставки').to,saved.address);
     assert.equal(delta('Телефон получателя').to,saved.details.phone);
     assert.equal(delta('Оплата').from,'Наличными при получении');
-    assert.equal(delta('Оплата').to,'Картой при получении');
+    assert.equal(delta('Оплата').to,'QR или наличные при получении');
     assert.match(delta('Корм · 1001').to,/^2 шт/);
     assert.equal(delta('Комментарий к заказу').to,body.comment);
     assert.equal(delta('Комментарий к заказу').personal,true);
@@ -217,6 +219,27 @@ test('Правка существующего заказа в рабочем м�
     assert.equal((await events(id)).rows[1].actor,lead.id);
     assert.equal((await owner.request(owner.url(id))).status,200);
     assert.equal((await one('SELECT manager FROM analytics_actions WHERE subject=$1 ORDER BY id DESC',[subject])).manager,manager.id);
+  });
+
+  await t.test('Правка адреса сохраняет прежнюю оплату, при повторе доступны только новые варианты',async()=>{
+    for (const payment of ['card','invoice','qr','cash','online','qr_cash']) {
+      const id=await seed(payment);
+      const body=await owner.form(id);
+      assert.equal(body.payment,payment);
+      for (const other of ['card','invoice','cash','qr']) {
+        if (other!==payment) denied(await owner.edit(id,{...body,payment:other}));
+      }
+      const saved=await owner.save(id,{...body,flat:'21'});
+      assert.equal(saved.details.payment,payment);
+      assert.equal(saved.details.addr.flat,'21');
+      const copy=await owner.request('/manager/orders/new?repeat='+id);
+      assert.equal(copy.status,200);
+      const select=copy.text.match(/<select name="payment"[^>]*>([^]*?)<\/select>/)[1];
+      const choices=[...select.matchAll(/<option value="([^"]+)"[^>]*>/g)].map(m=>m[1]);
+      assert.deepEqual(choices,['qr_cash','online']);
+      const chosen=select.match(/<option value="([^"]*)"[^>]* selected>/)[1];
+      assert.equal(chosen,['card','invoice'].includes(payment)?'':payment==='online'?'online':'qr_cash');
+    }
   });
 
   await t.test('Оповещение об отказе видно автору правки у чужого клиента и ответственному. Обычный опрос замков не меняется',async()=>{
@@ -367,7 +390,7 @@ test('Правка существующего заказа в рабочем м�
 
   await t.test('Согласованные дата и стоимость сохраняются только для того же адреса и суммы', async () => {
     const id = await seed('cash',0,'confirmed');
-    const body = { ...await admin.form(id),keep_delivery:'1',expected_delivery:'123.45',payment:'card' };
+    const body = { ...await admin.form(id),keep_delivery:'1',expected_delivery:'123.45',payment:'qr_cash' };
     for (const changes of [{ city:'Клин' },{ street:'Первая 2' },{ expected_delivery:'0' },
       { lines:JSON.stringify([{ ...original,qty:2 }]) }]) denied(await admin.edit(id,{ ...body,...changes }));
     const saved = await admin.save(id,body);
@@ -375,7 +398,7 @@ test('Правка существующего заказа в рабочем м�
     assert.equal(saved.details.slot,'9:00–14:00');
     assert.equal(saved.details.delivery_price,123.45);
     assert.equal(saved.status,'confirmed');
-    assert.equal(saved.details.payment,'card');
+    assert.equal(saved.details.payment,'qr_cash');
   });
 
   await t.test('Права, подмена формы, цены или состава проверяются до записи', async () => {
@@ -654,8 +677,8 @@ test('Правка существующего заказа в рабочем м�
   await t.test('Правка не возвращает баллы и не снимает требование проверки оплаты при отмене', async () => {
     for (const payment of ['online','invoice']) {
       const id = await seed(payment);
-      const saved = await owner.save(id,await owner.form(id));
-      assert.equal(saved.details.payment,'cash');
+      const saved = await owner.save(id,{...await owner.form(id),payment:'qr_cash'});
+      assert.equal(saved.details.payment,'qr_cash');
       const cancel = { token:owner.token,from:'new',status:'cancelled',edit_revision:saved.edit_revision,note:'Отмена' };
       denied(await owner.request(owner.url(id) + '/status',cancel));
       assert.equal((await read(id)).status,'new');
@@ -735,10 +758,10 @@ test('Правка существующего заказа в рабочем м�
     assert.equal(saved.details.delivery.zoneId,zone.id);
     assert.equal(saved.details.delivery_price,zone.price);
     assert.equal(saved.details.date,body.date);
-    const kept = await owner.save(id,{ ...await owner.form(id),...address,keep_delivery:'1',expected_delivery:'199.9',payment:'card' });
+    const kept = await owner.save(id,{ ...await owner.form(id),...address,keep_delivery:'1',expected_delivery:'199.9',payment:'qr_cash' });
     assert.deepEqual(kept.details.delivery,saved.details.delivery);
     assert.equal(kept.details.date,saved.details.date);
-    const move={...await owner.form(id),...address,keep_delivery:'1',expected_delivery:'199.9',payment:'card'};
+    const move={...await owner.form(id),...address,keep_delivery:'1',expected_delivery:'199.9',payment:'qr_cash'};
     denied(await owner.edit(id,{...move,date:moscowDay(-1)}));
     const moved=await owner.save(id,{...move,date:moscowDay(180)});
     assert.equal(moved.details.date,moscowDay(180));

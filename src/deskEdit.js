@@ -6,6 +6,7 @@ const drafts = require('./orderDraft');
 const audit = require('./orderAudit');
 const { isLead } = require('./department');
 const CO = require('./checkout');
+const { editPayments } = require('./deskPayments');
 const { editBlock, reviewPayment } = require('./orderFlow');
 const { checkoutConfig, checkoutRevision } = require('./services/checkoutConfig');
 const { applyDelivery } = require('./delivery/ticket');
@@ -73,8 +74,14 @@ function parse(o,b,cfg,total,actor) {
     if (input.date===prev.date) input.date='';
     input.slot='';
   }
-  const {details:d,comment,errors}=CO.parseCheckout(input,cfg,o,[],{staffOrder:!!o.created_by,staffDates:true});
+  const payments=editPayments(cfg.payments,prev.payment,o.exchange);
+  const {details:d,comment,errors}=CO.parseCheckout(input,{...cfg,payments},o,[],{staffOrder:!!o.created_by,staffDates:true});
   check(!errors.length,errors.join('. '),400);
+  // В связанном документе форма оплаты сохраняется при любой правке (queue.alignRevision).
+  if (o.exchange || prev.payment===d.payment) {
+    if (prev.onecPaymentForm) d.onecPaymentForm=prev.onecPaymentForm;
+    else delete d.onecPaymentForm;
+  }
   if (d.addr && (d.addr.city!==prev.addr?.city || d.addr.street!==prev.addr?.street)) d.addr.label=d.addr_label='';
   if (!input.contact) delete d.contact;
   if (prev.payment_review || (prev.payment!==d.payment && reviewPayment(o))) d.payment_review=true;

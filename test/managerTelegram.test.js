@@ -122,7 +122,7 @@ test('Telegram в рабочем месте менеджера', async t => {
     const {rows:[product]} = await query('UPDATE products SET price=235.50 WHERE id=(SELECT min(id) FROM products WHERE active) RETURNING id,sku,price');
     await buyer('/app/cart', {product_id: product.id, qty: 2});
     const key = (await buyer('/app/checkout')).html.match(/name="checkout_key" value="([^"]+)"/)[1];
-    const form = {checkout_key:key, method:'courier', payment:'qr', city:'Москва', street:'Тестовая 1', comment:'Секрет'};
+    const form = {checkout_key:key, method:'courier', payment:'qr_cash', city:'Москва', street:'Тестовая 1', comment:'Секрет'};
     process.env.PUBLIC_URL = 'https://shop.example';
     process.env.TELEGRAM_CHAT_ID = '-202';
     messages.length = 0;
@@ -173,7 +173,7 @@ test('Telegram в рабочем месте менеджера', async t => {
     const value=name=>page.html.match(new RegExp('name="'+name+'" value="([^"]+)"'))[1];
     const data={token:value('token'),revision:value('revision'),key:require('node:crypto').randomUUID(),
       subject:'u'+order.user_id,lines:JSON.stringify([{...product,qty:1}]),method:'courier',
-      city:'Москва',street:'Тестовая 1',payment:'cash',expected_delivery:'0'};
+      city:'Москва',street:'Тестовая 1',payment:'qr_cash',expected_delivery:'0'};
     messages.length=0;
     const submit=()=>staff('/manager/orders/new',data);
     const created=await submit();

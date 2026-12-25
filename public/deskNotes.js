@@ -115,7 +115,7 @@
           city: address?.city ?? val('city'), street: address?.street ?? val('street'),
           flat: val('flat'), entrance: val('entrance'), floor: val('floor'), intercom: val('intercom'),
           date: val('date') || (keep && saved.date), slot: keep ? saved.slot : val('slot'),
-          payment: payment?.value && payment.textContent, onReceipt: payment?.dataset.receipt === '1',
+          payment: payment?.value && (payment.dataset.paymentNote || payment.textContent), onReceipt: payment?.dataset.receipt === '1',
           review: saved.review || (saved.checkPayment && saved.payment !== payment?.value),
           points, number: saved.number
         });

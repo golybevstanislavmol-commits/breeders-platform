@@ -1,7 +1,7 @@
 const {configuration}=require('./metadata');
 const {read,condition}=require('./audit');
 const {prepareOrder}=require('./orderFields');
-const {onReceipt,PAYMENTS}=require('../paymentMethods');
+const {onReceipt,PAYMENTS,validOnecForm}=require('../paymentMethods');
 const {load}=require('./simulator');
 const intake=require('./intake');
 const {createHash}=require('node:crypto');
@@ -118,9 +118,15 @@ async function draft(db,id,m,env=process.env,query=read,revision=null,resolveCli
    check(point?.point===s.d.point&&point.address?.trim(),'Проверьте адрес выбранного пункта выдачи');
    delivery.АдресДоставки=[point.city,point.address].filter(Boolean).join(', ');
  }
- // В рознице при оплате на месте способ по умолчанию указан в шаблоне.
- if(!retail||!onReceipt(s.d.payment))
+ // Для правки проведённого документа очередь сохраняет форму исходного заказа.
+ if(retail){
+  if(s.d.onecPaymentForm){
+   check(validOnecForm(s.d.onecPaymentForm),'Проверьте форму оплаты 1С.');
+   details.ФормаОплаты=s.d.onecPaymentForm;
+  }
+ }else{
   details.ФормаОплаты=s.d.payment==='cash'?'Наличная':'Безналичная';
+ }
  const ship=courier?s.d.date+'T00:00:00':now;
  const lines=s.fields.Товары.map((t,i)=>{
   const unit=t.Упаковка_Key,rate=rates[t.СтавкаНДС_Key];

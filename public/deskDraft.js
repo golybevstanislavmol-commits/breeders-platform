@@ -46,7 +46,7 @@ window.deskDraft = function ({form, el, field, cart, lineSeries, calculator, add
   }
 
   function restore({fields,lines,savedAt}) {
-    let unavailable = false;
+    let unavailable = false, paymentUnavailable = false;
     for (const key of Object.keys(labels)) {
       const input = field(key);
       if (!input || fields[key] == null || (calculator && key === 'date')) continue;
@@ -55,7 +55,13 @@ window.deskDraft = function ({form, el, field, cart, lineSeries, calculator, add
       } else if (key === 'who') input.checked = fields.who === 'other';
       else {
         input.value = fields[key];
-        if (input.tagName === 'SELECT' && input.value !== fields[key]) {
+        if (key === 'payment' && !input.value) {
+          // Не отправляем старый способ оплаты и не подставляем его в инструкцию курьеру.
+          const placeholder = new Option('Выберите способ оплаты', '', false, true);
+          placeholder.disabled = true;
+          input.add(placeholder, 0);
+          paymentUnavailable = true;
+        } else if (input.tagName === 'SELECT' && input.value !== fields[key]) {
           // Не заменяем устаревшую дату на «как можно скорее» без подтверждения.
           input.add(new Option('Недоступно · выберите заново',fields[key],false,true));
           input.setCustomValidity('Выберите доступный вариант.');
@@ -75,7 +81,8 @@ window.deskDraft = function ({form, el, field, cart, lineSeries, calculator, add
       el('product').value = fields.query;
       el('product').dispatchEvent(new Event('input'));
     }
-    message('Черновик восстановлен · '+time(savedAt)+(unavailable?' · Проверьте дату и условия доставки.':''),unavailable);
+    message('Черновик восстановлен · '+time(savedAt)+(paymentUnavailable?' · Выберите способ оплаты.':'')+
+      (unavailable?' · Проверьте дату и условия доставки.':''),unavailable || paymentUnavailable);
   }
 
   function compare({fields,lines,savedAt}) {

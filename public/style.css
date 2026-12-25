@@ -1137,6 +1137,16 @@ button.link.danger { color:var(--warn); font-weight:600; }
 .co-admin h3 { margin:12px 0 0; font-family:var(--display); }
 .co-admin .chk-l { flex-direction:row; align-items:center; gap:10px; font-weight:600; }
 .co-admin .chk-l input { width:20px; height:20px; accent-color:var(--blue); }
+.co-pay-note { margin:0; }
+.co-pay-row { display:grid; grid-template-columns:minmax(0,1fr) minmax(264px,38%); align-items:center; gap:12px 20px; border-top:1px solid var(--line); padding:14px 0 4px; }
+.co-pay-row .chk-l { cursor:pointer; }
+.co-pay-row .chk-l input { margin:0; flex:none; }
+.co-pay-row small { display:block; margin-top:4px; font-size:13px; font-weight:400; }
+.co-pay-row label,.co-pay-row select { min-width:0; width:100%; }
+.co-pay-row select { border-radius:14px; padding:12px; }
+@media (max-width:720px) {
+  .co-pay-row { grid-template-columns:minmax(0,1fr); }
+}
 
 @media (max-width:900px) {
   .cart-row { grid-template-columns:28px 64px minmax(0,1fr) auto; gap:10px 12px; }

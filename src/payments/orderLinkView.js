@@ -151,49 +151,68 @@ function paymentPanel(o,action,token) {
   </section>`;
 }
 
-const page=(title,content,waiting=false)=>String(html`<!doctype html><html lang="ru"><head>
+const page=(title,content,scene)=>String(html`<!doctype html><html lang="ru"><head>
   <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
   <title>Оплата заказа · КотМатрос</title><link rel="stylesheet" href="/style.css?v=88">
-  <link rel="stylesheet" href="/paymentPage.css?v=1">
+  <link rel="stylesheet" href="/paymentPage.css?v=2">
   </head><body class="pay-page"><main>
     <header><img src="/brand/logo.svg" width="136" height="40" alt="КотМатрос">
-      ${waiting && html`<span>${title}</span>`}</header>
-    <section class="panel ${waiting?'pay-wait':''}">${!waiting && html`<h1>${title}</h1>`}${content}</section>
+      ${scene && title && html`<span>${title}</span>`}</header>
+    <section class="panel ${scene?'pay-art pay-art-'+scene:''}">
+      ${scene ? illustration(scene) : html`<h1>${title}</h1>`}${content}
+    </section>
   </main></body></html>`);
 
-function refreshPage(number) {
-  return html`<form method="get" action="/p/${number}">
-    <button class="pay-reload" type="submit">
+const reloadButton=html`<button class="pay-reload" type="submit">
       <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none"
         stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
         <path d="M20 10a8 8 0 1 0-1 6M20 4v6h-6"/>
       </svg>Обновить статус
-    </button>
-  </form>`;
+    </button>`;
+
+function refreshPage(number) {
+  return html`<form method="get" action="/p/${number}">${reloadButton}</form>`;
 }
 
-function waitingPage(number,data,view,alert) {
-  return page('Заказ № '+number,html`
-    <div class="pay-sky" aria-hidden="true">
+const symbols={
+  waiting:html`<circle r="29" stroke="#197bb5" stroke-width="5"/>
+    <path d="M0-16V0l11 6" stroke="#1e5274" stroke-width="4"/>
+    <circle r="4" fill="#f35d6b"/>`,
+  paid:html`<circle r="30" fill="#16835e"/>
+    <path d="m-14 0 9 10 20-21" stroke="white" stroke-width="6"/>`,
+  extra:html`<circle r="30" fill="#187db8"/>
+    <path d="M0-14v28M-14 0h28" stroke="white" stroke-width="6"/>`,
+  overpaid:html`<circle r="30" fill="#ffbf49"/>
+    <g stroke="#663b0a" stroke-width="3.2">
+      <path d="M12-8V-15L-14-10Q-17-9-17-6V10Q-17 14-13 14H12Q16 14 16 10V-4Q16-8 12-8H-15"/>
+      <path d="M17-2H9a5 5 0 0 0 0 10h8Z" fill="#fff4dc"/>
+    </g>`,
+};
+
+function illustration(scene) {
+  return html`<div class="pay-sky" aria-hidden="true">
       <img src="/brand/cat.svg" width="132" height="112" alt="">
       <svg viewBox="0 0 300 158" width="300" height="158" fill="none">
         <path fill="#fff" d="M8 103a12 12 0 0 1 12-12 18 18 0 0 1 35 4 8 8 0 0 1 8 8Z
           M214 55a9 9 0 0 1 10-10 15 15 0 0 1 29-3 13 13 0 0 1 15 13Z"/>
         <path fill="#ffb438" d="m53 28 4 11 10 4-10 4-4 11-4-11-10-4 10-4ZM250 96l3 7 7 3-7 3-3 7-3-7-7-3 7-3Z"/>
         <g stroke="#61c1ed" stroke-width="3" stroke-linecap="round"><path d="M205 20v10m-5-5h10M63 124v9m-4-4h8"/></g>
-        <circle cx="192" cy="112" r="35" fill="white"/>
-        <circle cx="192" cy="112" r="29" stroke="#197bb5" stroke-width="5"/>
-        <path d="M192 96v16l11 6" stroke="#1e5274" stroke-linecap="round" stroke-linejoin="round" stroke-width="4"/>
-        <circle cx="192" cy="112" r="4" fill="#f35d6b"/>
+        <g transform="translate(192 112)" stroke-linecap="round" stroke-linejoin="round">
+          <circle r="35" fill="white"/>${symbols[scene]}
+        </g>
       </svg>
-    </div>
+    </div>`;
+}
+
+function waitingPage(number,data,view,alert) {
+  return page('Заказ № '+number,html`
     <h1>Заказ согласовывается</h1>
     ${alert}
     <p>Проверяем состав и сумму заказа. После согласования на этой странице появится кнопка ${data.paid>0?'доплаты':'оплаты'}.</p>
     ${data.paid>0 ? amounts(data,view) : html`<dl class="pay-estimate">
       <dt>Сумма заказа</dt><dd>${money(data.total)}</dd>
     </dl>`}
-    ${refreshPage(number)}`,true);
+    ${refreshPage(number)}`,'waiting');
 }
 
 function paymentSummary(code,data,{changed=false,back=false,number=data.siteNumber}={}) {
@@ -206,11 +225,15 @@ function paymentSummary(code,data,{changed=false,back=false,number=data.siteNumb
   const hidden=number ? html`<input type="hidden" name="number" value="${number}">` :
     html`<input type="hidden" name="code" value="${code}">`;
   const label=number || data.number;
+  const scene=view.state==='paid' || view.state==='overpaid' ? view.state :
+    canPay && data.paid>0 ? 'extra' : null;
   return page(label?'Заказ № '+label:'Оплата заказа',html`
-    <span class="pay-status pay-status-${view.tone}">${view.label}</span>
+    ${scene ? html`<h1>${view.label}</h1>` : html`<span class="pay-status pay-status-${view.tone}">${view.label}</span>`}
     ${alert}
+    ${scene==='paid' && html`<p>Спасибо за заказ!</p>`}
+    ${scene==='overpaid' && html`<p>${note}</p>`}
     ${amounts(data,view)}
-    ${note && html`<p class="muted">${note}</p>`}
+    ${note && scene!=='overpaid' && html`<p class="muted">${note}</p>`}
     ${(back || changed) && canPay && html`<p class="muted">Если деньги уже списаны, не платите повторно. Обновите статус через минуту.</p>`}
     ${canPay && html`<form method="post" action="/pay/confirm">
       ${hidden}<input type="hidden" name="ticket" value="${data.ticket}">
@@ -218,8 +241,8 @@ function paymentSummary(code,data,{changed=false,back=false,number=data.siteNumb
     </form>`}
     ${number && data.registered===false ? refreshPage(number) : html`<form method="post" action="/pay/open">
       ${hidden}<input type="hidden" name="back" value="1">
-      <button class="btn-ghost-s" type="submit">Обновить статус</button>
-    </form>`}`);
+      ${scene && !canPay ? reloadButton : html`<button class="btn-ghost-s" type="submit">Обновить статус</button>`}
+    </form>`}`,scene);
 }
 
 function publicRoutes(app,service) {
@@ -245,9 +268,9 @@ function publicRoutes(app,service) {
       'X-Frame-Options':'DENY','Content-Security-Policy':"default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; base-uri 'none'; frame-ancestors 'none'"});
   }
   const unavailable=res=>res.status(409).send(page('Ссылка недоступна','Уточните статус платежа у менеджера. Не оплачивайте заказ повторно.'));
-  const result=(res,r)=>r.redirect ? res.redirect(303,r.redirect) :
-    res.send(page(r.paid?'Оплата подтверждена':'Оплата пока не подтверждена',
-      r.paid?'Спасибо за заказ.':'Уточните статус у менеджера перед повторной оплатой.'));
+  const result=(res,r)=>r.redirect ? res.redirect(303,r.redirect) : res.send(r.paid
+    ? page(null,html`<h1>Оплата подтверждена</h1><p>Спасибо за заказ.</p>`,'paid')
+    : page('Оплата пока не подтверждена','Уточните статус у менеджера перед повторной оплатой.'));
   function open(req,res) {
     if(req.kennelSub) return res.sendStatus(404);
     headers(res);

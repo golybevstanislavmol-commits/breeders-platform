@@ -26,7 +26,7 @@
   font-family:inherit; font-size:16px; line-height:1.35; font-weight:650; cursor:pointer;
 }
 .pay-page .btn-cta:hover,.pay-reload:hover { background:#12537c; }
-.pay-page .pay-wait { overflow:hidden; text-align:center; }
+.pay-page .pay-art { overflow:hidden; text-align:center; }
 .pay-sky {
   position:relative; margin:calc(-1 * var(--edge)) calc(-1 * var(--edge)) 4px;
   background:linear-gradient(150deg,#d6f5ff,#bee6fd); isolation:isolate;
@@ -44,8 +44,21 @@
   position:relative; z-index:2; display:block;
   width:min(100%,clamp(264px,45vh,360px)); height:auto; margin:8px auto 0;
 }
-.pay-wait p { margin:-6px auto 0; max-width:37ch; color:#50677a; font-size:16px; line-height:1.5; text-wrap:pretty; }
-.pay-wait p.pay-alert { color:var(--warn); }
+.pay-art p { margin:-6px auto 0; max-width:37ch; color:#50677a; font-size:16px; line-height:1.5; text-wrap:pretty; }
+.pay-art p.pay-alert { color:var(--warn); }
+.pay-art p.muted { font-size:14px; text-wrap:balance; }
+.pay-art-paid { --result:#116c4d; }
+.pay-art-overpaid { --result:#8d500c; }
+.pay-art-extra { --result:#165d8b; }
+.pay-art-paid .pay-sky { background:linear-gradient(150deg,#dcfaef,#b6ece9); }
+.pay-art-overpaid .pay-sky { background:linear-gradient(150deg,#fff3d6,#ffdfbb); }
+.pay-art h1 { color:var(--result,#193f5a); }
+.pay-art .pay-amounts { margin:4px 0 0; text-align:left; gap:8px; }
+.pay-art .pay-amounts dt { color:#50677a; }
+.pay-art .pay-amounts dd { color:#193f5a; }
+.pay-art .pay-amounts > div:last-child { padding-top:10px; margin-top:2px; }
+.pay-art .pay-amounts > div:last-child :is(dt,dd) { color:var(--result,#193f5a); }
+.pay-art-extra .btn-ghost-s { margin-top:-8px; padding-block:9px; }
 .pay-estimate {
   display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between;
   margin:4px 0 0; gap:4px 12px; border-top:1px solid var(--line); padding-top:16px;
@@ -55,5 +68,13 @@
 @media(max-width:360px) {
   .pay-page main { padding-inline:12px; }
   .pay-page .panel { --edge:16px; }
-  .pay-wait p { font-size:15px; }
+  .pay-art p:not(.muted) { font-size:15px; }
+}
+@media(max-height:700px) {
+  .pay-page main:has(.pay-art) { padding-block:14px; }
+  .pay-page main:has(.pay-art) header { margin-bottom:12px; }
+  .pay-page .pay-art { gap:13px; }
+  .pay-art .pay-sky svg { width:min(100%,clamp(196px,36vh,252px)); }
+  .pay-art .pay-amounts { gap:5px; }
+  .pay-art .pay-amounts > div:last-child { padding-top:6px; }
 }

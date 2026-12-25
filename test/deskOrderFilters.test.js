@@ -133,6 +133,35 @@ test('Фильтры очереди заказов', async t => {
     await matches({view:'all',delivery:'received'},[done]);
   });
 
+  await scenario('Способы оплаты из заказов сохраняются в фильтрах и видны только в своей очереди', async () => {
+    const receive='custom_r_0123456789abcdef',prepay='custom_p_fedcba9876543210';
+    const first=await order({details:{payment:receive,paymentLabel:'Старая подпись'}});
+    const last=await order({details:{payment:receive,paymentLabel:'Оплата <курьеру>'}});
+    const hidden=await order({client:other,details:{payment:prepay,paymentLabel:'Перевод отдела'}});
+    const legacy=await order({details:{payment:'cash',paymentLabel:'Подмена наличных'}});
+    const controls=require('../src/deskOrderControls');
+    const render=data=>String(controls('/manager/orders',data,require('../src/deskView').search));
+    const team=await matches({team:'1',pay:[receive,prepay]},[first,last,hidden]);
+    assert.equal(team.paymentLabels[prepay],'Перевод отдела');
+    assert.match(render(team),/Перевод отдела/);
+    const personal=await matches({pay:[receive,'custom_r_bad','cash']},[first,last,legacy]);
+    assert.deepEqual(personal.extra.pay,[receive,'cash']);
+    assert.deepEqual(personal.paymentLabels,{[receive]:'Оплата <курьеру>'});
+    assert.equal(personal.facets.pay[receive],2);
+    const page=render(personal);
+    assert.match(page,/Оплата &lt;курьеру&gt;/);
+    assert.doesNotMatch(page,/<курьеру>|Старая подпись|Перевод отдела|Подмена наличных/);
+    assert.ok(page.includes('name="pay" value="'+receive+'" checked'));
+    const saved=await matches({pay:prepay},[]);
+    assert.deepEqual(saved.extra.pay,[prepay]);
+    assert.match(render(saved),/Другой способ оплаты/);
+    assert.doesNotMatch(render(saved),/Сотрудник № custom_|Перевод отдела/);
+    const preview=await D.list(db,me,{pay:receive},{preview:true});
+    assert.equal(preview.total,2);
+    assert.equal(preview.facets.pay.cash,1);
+    assert.equal(require('../src/deskFilterFields').options.pay[receive],undefined);
+  });
+
   await scenario('Даты доставки и создания включают обе границы по Москве', async () => {
     await db.query("SET LOCAL TIME ZONE 'America/New_York'");
     const a = await order({created:'2030-01-01T20:59:59.999Z',details:{date:'2030-01-04'}});

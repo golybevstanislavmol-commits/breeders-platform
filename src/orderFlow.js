@@ -5,6 +5,7 @@ const { Stop } = require('./onec/exchange');
 const warehouse = require('./onec/warehouse');
 const {writeBlock} = require('./onec/shipmentBill');
 const {orderStatus} = require('./orderStatus');
+const {requiresPaymentReview} = require('./paymentMethods');
 
 // Одни и те же переходы для списка администратора и рабочего места.
 const transitions = {
@@ -17,7 +18,7 @@ const transitions = {
 // При смене способа оплаты сохраняем прежнюю отметку для проверки.
 // У отмены отдельные правила, учитывающие взаиморасчёты с заказом.
 const paymentEditBlock = 'Сначала согласуйте изменение оплаты с администратором.';
-const reviewPayment = o => o.points_used > 0 || !!o.details?.payment_review || ['online','invoice'].includes(o.details?.payment);
+const reviewPayment = o => o.points_used > 0 || !!o.details?.payment_review || requiresPaymentReview(o.details?.payment);
 
 function editBlock(o) {
   if (o.delivery_status==='courier') return 'Заказ передан курьеру. Уточните статус доставки перед изменением.';
@@ -33,7 +34,7 @@ function editBlock(o) {
     if (o.exchange!=='synced' || !o.onec_auto || !o.retail_edit || !o.remote_ref || !o.remote_version ||
       o.warehouse_state!=='clear' || !require('./onec/intake').enabled() || !require('./onec/intake').retail())
       return 'Заказ связан с 1С. Для правки нужна успешная сверка документа и резерва.';
-    if (o.details?.payment_review || ['online','invoice'].includes(o.details?.payment))
+    if (o.details?.payment_review || requiresPaymentReview(o.details?.payment))
       return paymentEditBlock;
   }
   if (!o.assignable) return 'Карточка клиента недоступна для изменения заказа.';

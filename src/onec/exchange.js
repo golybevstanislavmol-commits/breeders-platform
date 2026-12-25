@@ -1,7 +1,7 @@
 const {configuration}=require('./metadata');
 const {read,condition}=require('./audit');
 const {prepareOrder}=require('./orderFields');
-const {onReceipt,PAYMENTS,validOnecForm}=require('../paymentMethods');
+const {onReceipt,PAYMENTS,validOnecForm,hasSavedCustomPayment,isCustomPayment}=require('../paymentMethods');
 const {load}=require('./simulator');
 const intake=require('./intake');
 const {createHash}=require('node:crypto');
@@ -120,6 +120,7 @@ async function draft(db,id,m,env=process.env,query=read,revision=null,resolveCli
  }
  // Для правки проведённого документа очередь сохраняет форму исходного заказа.
  if(retail){
+  if(isCustomPayment(s.d.payment))check(hasSavedCustomPayment(s.d),'Проверьте название способа оплаты.');
   if(s.d.onecPaymentForm){
    check(validOnecForm(s.d.onecPaymentForm),'Проверьте форму оплаты 1С.');
    details.ФормаОплаты=s.d.onecPaymentForm;
@@ -153,7 +154,7 @@ async function draft(db,id,m,env=process.env,query=read,revision=null,resolveCli
  if(courier){
   if(worker)check(s.live.duplicate===!!revision&&worker.job.hash===fingerprint(revision?worker.original:s.o),
    'Изменены данные или номер заказа в 1С');
-  check(Object.hasOwn(PAYMENTS,s.d.payment),'Проверьте способ оплаты заказа с доставкой');
+  check(Object.hasOwn(PAYMENTS,s.d.payment)||hasSavedCustomPayment(s.d),'Проверьте способ оплаты заказа с доставкой');
   delivery=await require('./retailDelivery').resolve(db,s.d,m,query,worker&&pointWriter(worker.job,worker.io),
    {createdBy:s.o.created_by});
   check(delivery,'Проверьте точку, зону и склад доставки в 1С');

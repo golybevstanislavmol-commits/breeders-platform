@@ -807,6 +807,37 @@ test('Рабочее место менеджера на изолированно
     WHERE ref_type='order' AND ref_id=$1 AND reason='redeem'`,[id])).rows;
   const created=async res=>order(Number(json(res).url.split('/').pop()));
 
+  await t.test('Менеджер оформляет заказ с выбранным способом из настроек. При повторе берутся текущее имя и форма 1С',async t=>{
+    const {value}=await one("SELECT value FROM settings WHERE key='checkout'");
+    const replace=cfg=>db.query("UPDATE settings SET value=$1 WHERE key='checkout'",[cfg]);
+    t.after(()=>replace(value));
+    const payment='custom_r_0123456789abcdef', prepaid='custom_p_0123456789abcdef';
+    const configure=(label,form)=>replace(JSON.stringify({
+      ...require('../src/checkout').configFromForm({courier:'1',payments:'qr_cash'}),
+      customPayments:[{key:payment,label,hint:''},{key:prepaid,label:'Перевод до выдачи',hint:''}],
+      payments:['qr_cash',payment,prepaid],onecPaymentForms:{[payment]:form}
+    }));
+    const revisionOf=page=>page.text.match(/name="revision" value="([^"]+)"/)[1];
+    const select=page=>page.text.match(/<select name="payment"[^>]*>([^]*?)<\/select>/)[1];
+    await configure('Терминал курьера','ПлатежнаяКарта');
+    const page=await a(desk+'/new');
+    assert.match(select(page),/data-receipt="1" data-payment-note="Терминал курьера"[^>]*>Терминал курьера/);
+    assert.match(select(page),/data-receipt="0" data-payment-note="Перевод до выдачи"[^>]*>Перевод до выдачи/);
+    const body={payment,revision:revisionOf(page),paymentLabel:'Подмена',onecPaymentForm:'Наличная'};
+    const o=await created(await create(body));
+    assert.equal(o.details.payment,payment);
+    assert.equal(o.details.paymentLabel,'Терминал курьера');
+    assert.equal(o.details.onecPaymentForm,'ПлатежнаяКарта');
+    await configure('Терминал по QR','СистемаБыстрыхПлатежей');
+    denied(await create(body));
+    assert.match((await a(desk+'/'+o.id)).text,/<b>Оплата<\/b><small>Терминал курьера<\/small>/);
+    const repeat=await a(desk+'/new?repeat='+o.id);
+    assert.match(select(repeat),/data-payment-note="Терминал по QR" selected>Терминал по QR/);
+    const copy=await created(await create({repeat_id:o.id,payment,revision:revisionOf(repeat)}));
+    assert.equal(copy.details.paymentLabel,'Терминал по QR');
+    assert.equal(copy.details.onecPaymentForm,'СистемаБыстрыхПлатежей');
+  });
+
   await t.test('Менеджер и администратор создают и меняют только тексты для 1С, покупатель их не видит',async()=>{
     const visible={comment:'Выдать одним заказом',addr_note:'Вход со двора'};
     const initial={onec_comment:'Склад <А> & Б\nОдин короб',onec_delivery:'Логисту </textarea>\nПозвонить заранее'};

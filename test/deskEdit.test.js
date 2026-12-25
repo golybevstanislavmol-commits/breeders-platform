@@ -3,6 +3,19 @@ const assert = require('node:assert/strict');
 const { randomUUID } = require('node:crypto');
 const { startLocal } = require('../scripts/local-test');
 
+test('В проведённом заказе доступны только способы при получении и сохраняется исходный выбор',()=>{
+  const {editPaymentConfig}=require('../src/deskPayments');
+  const payment='custom_r_1111111111111111', other='custom_r_2222222222222222', prepaid='custom_p_3333333333333333';
+  const cfg={payments:['online',other,prepaid],customPayments:[
+    {key:other,label:'Другой терминал',hint:''},{key:prepaid,label:'Предоплата',hint:''}
+  ]};
+  const edit=editPaymentConfig(cfg,{payment,paymentLabel:'Терминал при выдаче'},true);
+  assert.deepEqual(edit.payments,[other,payment]);
+  assert.equal(edit.customPayments.find(p=>p.key===payment).label,'Терминал при выдаче');
+  assert.deepEqual(cfg.payments,['online',other,prepaid]);
+  assert.equal(cfg.customPayments.length,2);
+});
+
 test('Правка существующего заказа в рабочем месте', async t => {
   const { base, db, adminPhone, password, close } = await startLocal();
   t.after(close);
@@ -240,6 +253,42 @@ test('Правка существующего заказа в рабочем м�
       const chosen=select.match(/<option value="([^"]*)"[^>]* selected>/)[1];
       assert.equal(chosen,['card','invoice'].includes(payment)?'':payment==='online'?'online':'qr_cash');
     }
+  });
+
+  await t.test('Правка сохраняет прежнее название и форму 1С. Смена оплаты попадает в историю по названиям',async t=>{
+    const {value}=await one("SELECT value FROM settings WHERE key='checkout'");
+    const replace=cfg=>db.query("UPDATE settings SET value=$1 WHERE key='checkout'",[cfg]);
+    t.after(()=>replace(value));
+    const payment='custom_r_0123456789abcdef', prepaid='custom_p_0123456789abcdef';
+    const id=await seed(payment);
+    const original={paymentLabel:'Старый терминал',onecPaymentForm:'ПлатежнаяКарта'};
+    await db.query('UPDATE orders SET details=details || $2::jsonb WHERE id=$1',[id,original]);
+    const cfg={
+      ...JSON.parse(value),...require('../src/checkout').configFromForm({courier:'1',courier_price:'250',payments:'qr_cash'}),
+      customPayments:[{key:payment,label:'Новый терминал',hint:''},{key:prepaid,label:'Банковский перевод',hint:''}],
+      onecPaymentForms:{[payment]:'Наличная',[prepaid]:'Безналичная'}
+    };
+    for (const enabled of [true,false]) {
+      await replace(JSON.stringify({...cfg,payments:enabled?['qr_cash',prepaid,payment]:['qr_cash',prepaid]}));
+      const form=await owner.edit(id);
+      assert.match(form.text,/data-payment-note="Старый терминал" selected>Старый терминал/);
+      const body=await owner.form(id);
+      assert.equal(body.payment,payment);
+      const saved=await owner.save(id,{...body,flat:enabled?'21':'22'});
+      assert.equal(saved.details.paymentLabel,original.paymentLabel);
+      assert.equal(saved.details.onecPaymentForm,original.onecPaymentForm);
+    }
+    const repeat=await owner.request('/manager/orders/new?repeat='+id);
+    const select=repeat.text.match(/<select name="payment"[^>]*>([^]*?)<\/select>/)[1];
+    assert.doesNotMatch(select,/терминал/);
+    assert.match(select,/value="" disabled selected>Выберите новый способ оплаты/);
+    const saved=await owner.save(id,{...await owner.form(id),payment:prepaid});
+    assert.equal(saved.details.paymentLabel,'Банковский перевод');
+    assert.equal(saved.details.onecPaymentForm,'Безналичная');
+    const event=await one('SELECT note,changes FROM order_events WHERE order_id=$1 ORDER BY id DESC LIMIT 1',[id]);
+    assert.match(event.note,/Оплата · Старый терминал → Банковский перевод/);
+    assert.deepEqual(event.changes.find(c=>c.label==='Оплата'),{label:'Оплата',from:'Старый терминал',to:'Банковский перевод'});
+    denied(await owner.edit(id,{...await owner.form(id),payment}));
   });
 
   await t.test('Оповещение об отказе видно автору правки у чужого клиента и ответственному. Обычный опрос замков не меняется',async()=>{

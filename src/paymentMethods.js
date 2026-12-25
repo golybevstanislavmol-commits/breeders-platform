@@ -9,31 +9,35 @@ const PAYMENTS = {
 };
 
 const checkoutPayments = ['qr_cash', 'online'];
-const onReceipt = method => ['qr_cash', 'card', 'cash', 'qr'].includes(method);
-const paymentNote = key => key === 'online' ? 'По ссылке' : PAYMENTS[key]?.[0] || key;
+// Тип оплаты закреплён в ключе, чтобы отключение или переименование способа
+// не повлияло на инструкции курьеру, правку и отмену уже созданных заказов.
+const isCustomPayment = key => typeof key === 'string' && /^custom_[rp]_[0-9a-f]{16}$/.test(key);
+const onReceipt = key => ['qr_cash', 'card', 'cash', 'qr'].includes(key) ||
+  (isCustomPayment(key) && key.startsWith('custom_r_'));
+const requiresPaymentReview = key => ['online', 'invoice'].includes(key) ||
+  (isCustomPayment(key) && !onReceipt(key));
+
+function paymentOption(cfg, key) {
+  if (Object.hasOwn(PAYMENTS, key)) return PAYMENTS[key];
+  const custom = cfg.customPayments?.find(p => p.key === key);
+  return custom && [custom.label, custom.hint];
+}
+function paymentLabel(details) {
+  const key = details?.payment;
+  return isCustomPayment(key) ? details.paymentLabel : PAYMENTS[key]?.[0] || key;
+}
+const paymentNote = (key, label) => key === 'online' ? 'По ссылке' : paymentLabel({payment:key, paymentLabel:label});
 
 // Имена перечисления ФормыОплаты в УТ. На статус взаиморасчётов не влияют.
 const onecForms = {
-  '': 'Не заполнять',
   Наличная: 'Наличная',
   Безналичная: 'Безналичная',
+  ПлатежнаяКарта: 'Платежная карта',
   СистемаБыстрыхПлатежей: 'СБП',
-  ПлатежнаяКарта: 'Платёжная карта',
-  БонусныеБаллы: 'Бонусные баллы',
-  Взаимозачет: 'Взаимозачёт',
-  ПодарочныйСертификат: 'Подарочный сертификат',
+  '': 'Любая',
 };
 const validOnecForm = value => typeof value === 'string' && Object.hasOwn(onecForms, value);
-
-function paymentForms(stored, body, errors) {
-  return Object.fromEntries(checkoutPayments.map(key => {
-    const current = validOnecForm(stored?.[key]) ? stored[key] : '';
-    const value = body?.['onec_form_' + key];
-    if (value === undefined) return [key, current];
-    if (validOnecForm(value)) return [key, value];
-    errors.push(`Выберите форму оплаты в 1С для способа «${PAYMENTS[key][0]}».`);
-    return [key, current];
-  }));
-}
-
-module.exports = { PAYMENTS, checkoutPayments, onReceipt, paymentNote, onecForms, paymentForms, validOnecForm };
+const hasSavedCustomPayment = d => isCustomPayment(d?.payment) &&
+  typeof d.paymentLabel === 'string' && !!d.paymentLabel.trim();
+module.exports = { PAYMENTS, checkoutPayments, onReceipt, requiresPaymentReview, isCustomPayment,
+  paymentOption, paymentLabel, paymentNote, onecForms, validOnecForm, hasSavedCustomPayment };

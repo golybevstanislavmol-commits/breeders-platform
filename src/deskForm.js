@@ -1,7 +1,7 @@
 const { html, rub } = require('./html');
-const { onReceipt, paymentNote } = require('./paymentMethods');
-const { editPayments } = require('./deskPayments');
-const { ADDR_FIELDS, METHODS, PAYMENTS, deliveryAssets, deliveryPanel, deliveryDay, deliveryCost, deliveryPrice } = require('./checkout');
+const { isCustomPayment, onReceipt, paymentNote, paymentOption } = require('./paymentMethods');
+const { editPaymentConfig } = require('./deskPayments');
+const { ADDR_FIELDS, METHODS, deliveryAssets, deliveryPanel, deliveryDay, deliveryCost, deliveryPrice } = require('./checkout');
 const warehouseLabel = require('./warehouseLabel');
 const { SORTS } = require('./catalog');
 const { locations, describe } = require('./pickup');
@@ -190,7 +190,8 @@ ${value}</textarea></label>
 function form({ base, token, key, cfg, client, managers, actorId, repeat = null, edit = null }) {
   const methods = Object.keys(METHODS).filter(m => cfg[m]);
   const previous = edit?.details || repeat?.details || {};
-  const payments = edit ? editPayments(cfg.payments, previous.payment, edit.linked) : cfg.payments;
+  const paymentCfg = edit ? editPaymentConfig(cfg, previous, edit.linked) : cfg;
+  const { payments } = paymentCfg;
   const preferred = repeat && ['cash', 'qr'].includes(previous.payment) ? 'qr_cash' : previous.payment;
   const payment = preferred || payments[0];
   const other = !!edit && !!previous.for_other;
@@ -335,7 +336,11 @@ function form({ base, token, key, cfg, client, managers, actorId, repeat = null,
         <h2><span>5</span>Оплата и комментарий</h2>
         <label>Способ оплаты<select name="payment" required>
           ${!payments.includes(payment) && html`<option value="" disabled selected>Выберите новый способ оплаты</option>`}
-          ${payments.map(p => html`<option value="${p}" data-receipt="${onReceipt(p)?1:0}" data-payment-note="${paymentNote(p)}" ${p === payment && 'selected'}>${PAYMENTS[p][0]}</option>`)}
+          ${payments.map(p => {
+            const [label] = paymentOption(paymentCfg, p);
+            const note = paymentNote(p, isCustomPayment(p) ? label : undefined);
+            return html`<option value="${p}" data-receipt="${onReceipt(p)?1:0}" data-payment-note="${note}" ${p === payment && 'selected'}>${label}</option>`;
+          })}
         </select></label>
         ${!edit && html`<div id="df-points" hidden>
           <b id="df-points-balance">Баллы покупателя</b>

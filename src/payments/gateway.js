@@ -51,7 +51,10 @@ function bankReason(operation, data, result) {
     const message = result.errorMessage.trim();
     if (operation === 'getOrderStatusExtended' && data.orderNumber && !data.orderId &&
         /^Заказ не найден\.?$/i.test(message) &&
-        Object.keys(result).every(key => ['errorCode','errorMessage'].includes(key))) return 'order_not_found';
+        // Рабочий шлюз добавляет пустой attributes. В непустом может быть mdOrder.
+        Object.keys(result).every(key => ['errorCode','errorMessage'].includes(key) ||
+          (key === 'attributes' && Array.isArray(result.attributes) && result.attributes.length === 0)))
+      return 'order_not_found';
     if (/^Доступ запрещен\.?$/i.test(message)) return 'access_denied';
   }
   return 'bank_rejected';

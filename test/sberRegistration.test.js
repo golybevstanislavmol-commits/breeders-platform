@@ -49,6 +49,9 @@ test('Отсутствие заказа подтверждается тольк�
   const missing={errorCode:'5',errorMessage:'Заказ не найден'};
   for (const [patch,reason='bank_rejected',name='getOrderStatusExtended',body=data] of [
     [{},'order_not_found'],
+    [{attributes:[]},'order_not_found'],
+    [{attributes:null}], [{attributes:{}}], [{attributes:[{}]}], [{attributes:[],orderStatus:0}],
+    [{attributes:[],errorMessage:'Терминал не найден в системе'}],
     [{errorCode:5,errorMessage:'Заказ не найден.'},'order_not_found'],
     [{errorMessage:'Доступ запрещен'},'access_denied'],
     [{errorMessage:'Мерчант не найден в системе'}], [{errorMessage:'Терминал не найден в системе'}],

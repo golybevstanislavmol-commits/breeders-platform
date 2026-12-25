@@ -86,6 +86,19 @@ test('Изменение суммы показывает новое подтве
   }
 });
 
+test('До оформления ордера сотрудники видят ожидание расходника, покупатель — согласование заказа',async()=>{
+  const link={state:'waiting',total:50075,amount:50075};
+  const panel=String(paymentPanel({checkoutLink:link},'/payment','token'));
+  assert.match(String(paymentBadge(link)),/Оплата · Ждем расходник/);
+  assert.match(panel,/Оплата · Ждем расходник/);
+  assert.match(panel,/расходного ордера на весь заказ/);
+  const page=await routes({summary:async()=>link})('/pay/open',{code});
+  for (const view of [String(customerPayment(link)),page.html]) {
+    assert.match(view,/Заказ согласовывается/);
+    assert.doesNotMatch(view,/расходник|склад|готовится|\/pay\/confirm|Оплатить заказ/i);
+  }
+});
+
 test('До первой оплаты показывается полная сумма. Без разрешения сервиса или подтверждения перейти в банк нельзя',async()=>{
   const first={...bill,paid:0,due:bill.total};
   const summary=data=>routes({summary:async()=>data})('/pay/open',{code});

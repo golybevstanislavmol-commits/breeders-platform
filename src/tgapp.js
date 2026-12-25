@@ -7,6 +7,7 @@ const express = require('express');
 const { pool } = require('./db');
 const { inTx } = require('./db/transaction');
 const { renewSession } = require('./http/access');
+const { brandIcons, iconUrl } = require('./brandIcons');
 
 const PROD = process.env.NODE_ENV === 'production';
 const MAX_AGE = 24 * 3600; // initData старше суток не принимаем
@@ -85,6 +86,7 @@ const PAGE = `<!DOCTYPE html>
 <html lang="ru"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Клуб заводчиков</title>
+${brandIcons}
 <script src="https://telegram.org/js/telegram-web-app.js"></script>
 <style>
   body { margin:0; min-height:100vh; display:flex; align-items:center; justify-content:center; background:#F6FAFD;
@@ -94,7 +96,7 @@ const PAGE = `<!DOCTYPE html>
   @keyframes s { to { transform:rotate(360deg); } }
   a { color:#2a8bd8; font-weight:600; }
 </style></head>
-<body><div class="box"><img src="/icons/icon-192.png" width="72" height="72" alt="" style="border-radius:18px;margin-bottom:16px">
+<body><div class="box"><img src="${iconUrl('/icons/icon-192.png')}" width="72" height="72" alt="" style="border-radius:18px;margin-bottom:16px">
 <div class="spin"></div><p id="msg">Открываем кабинет…</p></div>
 <script src="/tgstart.js?v=1"></script>
 </body></html>`;

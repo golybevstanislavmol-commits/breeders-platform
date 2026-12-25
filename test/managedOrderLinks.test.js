@@ -235,6 +235,31 @@ test('Автоматические ссылки Сбера после прове
     await run({ sub, api, makeApi, order, req, bank, sent, verified, reads, notifications, due, link, status, resize, poll });
   });
 
+  async function checkItems(ctx, routes, o, { digits=buyer.phone.slice(-4), status=200, code } = {}) {
+    const calls = () => [ctx.bank.calls.length, ctx.reads.length, ctx.verified.length, ctx.sent.length];
+    const before = calls();
+    const response = await routes.post('/p/' + o.id + '/items', { digits });
+    const html = await response.text();
+    assert.deepEqual(calls(), before);
+    assert.equal(response.status, status);
+    assert.equal(response.headers.get('cache-control'), 'no-store');
+    assert.equal(response.headers.get('set-cookie'), null);
+    for (const secret of [buyer.phone, o.job.number, o.job.ref, code].filter(Boolean))
+      assert.ok(!html.includes(secret), secret);
+    assert.doesNotMatch(html, /1С|name="code"|ticket|История платежей|epay\.sberbank\.ru|Своя цена|seriesChoice|base_price/);
+    if (status !== 200) {
+      assert.doesNotMatch(html, /Корм|231244/);
+      return html;
+    }
+    const text = html.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ');
+    assert.match(text, /Состав заказа.*Корм/);
+    assert.match(text, /\b231244\b/);
+    assert.match(text, /\b1\s*(?:шт|×)/);
+    assert.match(text, new RegExp('\\b' + o.items[0].price + '\\s*₽'));
+    if (o.items[0].price === 30) assert.doesNotMatch(text, /\b23\s*₽/);
+    return html;
+  }
+
   // До первой регистрации копируется постоянный адрес, а действия с деньгами закрыты.
   async function checkWaiting(ctx, routes, o, attempt) {
     const { api, bank, reads, verified, sent } = ctx;
@@ -292,6 +317,11 @@ test('Автоматические ссылки Сбера после прове
     assert.equal((await customerPanel(db, o, env)).url, url);
     assert.equal(await api.resolveNumber(String(o.id)), null);
     await offer(api, code);
+    const routes = await numberRoute(ctx);
+    await checkItems(ctx, routes, o, { status:404, code });
+    const legacy = await routes.post('/pay/open', { code, digits:buyer.phone.slice(-4) });
+    assert.equal(legacy.status, 200);
+    assert.doesNotMatch(await legacy.text(), /Корм|231244/);
   });
 
   await scenario('До регистрации страница по номеру недоступна старым заказам и оплате при получении', async ctx => {
@@ -301,6 +331,7 @@ test('Автоматические ссылки Сбера после прове
       const o = await order({ ...options, ready:false });
       const number = String(o.id);
       assert.equal((await fetch(base + '/p/' + number)).status, 404);
+      await checkItems(ctx, { post }, o, { status:404 });
       assert.equal((await post('/pay/confirm', { number, ticket:'A'.repeat(43) })).status, 409);
       assert.equal(await api.resolveNumber(number), null);
       assert.ok(!(await panel(db, o, env))?.url);
@@ -386,11 +417,55 @@ test('Автоматические ссылки Сбера после прове
     assert.equal(bank.registrations().length, 1);
   });
 
+  await scenario('При заказе для другого человека состав доступен только по четырём цифрам покупателя', async ctx => {
+    const o = await ctx.order({ synced:false });
+    const item = { ...o.items[0], name:'Корм <i>тест</i>', base_price:873,
+      seriesChoice:[{ id:randomUUID(), label:'СкрытаяСерия', packs:1 }] };
+    const details = { ...o.details, name:'СкрытоеИмя', email:'hidden@example.org',
+      for_other:true, phone:'+79000001234', buyer:{ phone:'+79000000008', name:'СкрытыйПокупатель' } };
+    await db.query(`UPDATE orders SET items=$2, address='СкрытыйАдрес', comment='СкрытаяЗаметка',
+      details=$3 WHERE id=$1`, [o.id, JSON.stringify([item]), details]);
+    const routes = await numberRoute(ctx);
+    for (const digits of ['', '008', '00008', '000х', ' 0008'])
+      await checkItems(ctx, routes, o, { digits, status:400 });
+    const repeated = await routes.post('/p/' + o.id + '/items', [['digits','0008'], ['digits','0008']]);
+    assert.equal(repeated.status, 400);
+    assert.doesNotMatch(await repeated.text(), /Корм|231244/);
+    await checkItems(ctx, routes, o, { digits:'1234', status:403 });
+    await checkItems(ctx, routes, o, { status:403 });
+    const html = await checkItems(ctx, routes, o, { digits:'0008' });
+    assert.match(html, /Корм &lt;i&gt;тест/);
+    assert.doesNotMatch(html, /<i>тест|Скрыт[аоы]|hidden@example\.org|873\s*₽|79000001234|79000000008|value="0008"/);
+    assert.ok(!html.includes(item.seriesChoice[0].id));
+    await checkItems(ctx, routes, o, { digits:'1234', status:403 });
+  });
+
+  await scenario('Пять ошибок закрывают только состав одного заказа, в том числе после перезапуска', async ctx => {
+    const o = await ctx.order();
+    await ctx.api.tick();
+    const routes = await numberRoute(ctx);
+    for (let i = 0; i < 5; i++)
+      await checkItems(ctx, routes, o, { digits:'9999', status:403 });
+    const restart = await numberRoute({ ...ctx, api:ctx.makeApi() });
+    await checkItems(ctx, restart, o, { status:429 });
+    await checkItems(ctx, restart, await ctx.order({ synced:false }));
+    const number = String(o.id);
+    const page = await (await fetch(restart.base + '/p/' + number)).text();
+    assert.doesNotMatch(page, /Корм|231244/);
+    const ticket = page.match(/name="ticket" value="([^"]+)"/)[1];
+    const payment = await restart.post('/pay/confirm', { number, ticket });
+    assert.equal(payment.status, 303);
+    assert.equal(payment.headers.get('location'), (await ctx.link(o)).form_url);
+    await db.query("UPDATE order_item_attempts SET created=created-interval '16 minutes' WHERE order_id=$1", [o.id]);
+    await checkItems(ctx, restart, o);
+  });
+
   await scenario('Открытая страница по номеру сайта показывает только оплату. Устаревшая сумма не ведёт в банк', async ctx => {
     const {api, order, bank, reads, link, resize, poll} = ctx;
     const routes=await numberRoute(ctx), {base, post}=routes;
     const o=await order({synced:false}), number=String(o.id), url=base+'/p/'+number;
     await checkWaiting(ctx, routes, o);
+    await checkItems(ctx, routes, o);
     await db.query("INSERT INTO ut_orders(order_id,state,job) VALUES($1,'synced',$2)",
       [o.id, {...o.job, shipment:{ paymentReady:false }}]);
     await checkWaiting(ctx, routes, o);
@@ -409,6 +484,9 @@ test('Автоматические ссылки Сбера после прове
       return html;
     };
     const page=await read(await fetch(url));
+    const digits=buyer.phone.slice(-4);
+    await checkItems(ctx, routes, o, { code:issued.code });
+    await read(await fetch(url+'?digits='+digits));
     assert.match(page,/Оплатить 23\s*₽/);
     const ticket=page.match(/name="ticket" value="([^"]+)"/)[1];
     assert.equal((await fetch(base+'/p/0'+number)).status,404);
@@ -416,9 +494,11 @@ test('Автоматические ссылки Сбера после прове
     assert.deepEqual([bank.calls.length,reads.length],before);
     assert.equal((await post('/pay/open',{number,code:issued.code})).status,409);
     await read(await post('/pay/open',{number,back:'1'}));
+    await read(await post('/pay/open',{number,back:'1',digits}));
     const updated=await resize(o,3000);
     await poll(updated);
-    const stale=await post('/pay/confirm',{number,ticket});
+    await checkItems(ctx, routes, updated, { code:issued.code });
+    const stale=await post('/pay/confirm',{number,ticket,digits});
     assert.equal(stale.status,409);
     assert.equal(stale.headers.get('location'),null);
     const fresh=await read(stale);
@@ -430,6 +510,8 @@ test('Автоматические ссылки Сбера после прове
     const paidPage=await read(await post('/pay/open',{number,back:'1'}));
     assert.match(paidPage,/Оплачено/);
     assert.doesNotMatch(paidPage,/\/pay\/confirm/);
+    await checkItems(ctx, routes, updated, { code:issued.code });
+    await read(await fetch(url));
   });
 
   await scenario('Отключение выдачи блокирует переход, уведомление банка запускает только сверку', async ctx => {

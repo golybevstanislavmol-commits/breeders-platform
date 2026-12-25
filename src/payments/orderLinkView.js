@@ -1,6 +1,8 @@
 const {html,rub}=require('../html');
+const {brandIcons}=require('../brandIcons');
 const {amount}=require('./orderBill');
 const {validCode}=require('./orderBalance');
+const {lockedItems,itemList}=require('./orderContentsView');
 const stamp=date=>new Date(date).toLocaleString('ru-RU',{timeZone:'Europe/Moscow',day:'2-digit',month:'2-digit',year:'2-digit',hour:'2-digit',minute:'2-digit'})+' МСК';
 const states={
   waiting:['Заказ согласовывается','neutral'],
@@ -151,16 +153,18 @@ function paymentPanel(o,action,token) {
   </section>`;
 }
 
-const page=(title,content,scene)=>String(html`<!doctype html><html lang="ru"><head>
+const page=(title,content,scene,number)=>String(html`<!doctype html><html lang="ru"><head>
   <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
   <title>Оплата заказа · КотМатрос</title><link rel="stylesheet" href="/style.css?v=88">
-  <link rel="stylesheet" href="/paymentPage.css?v=3">
+  ${brandIcons}
+  <link rel="stylesheet" href="/paymentPage.css?v=4">
   </head><body class="pay-page"><main>
     <header><img src="/brand/logo.svg" width="136" height="40" alt="КотМатрос">
       ${scene && title && html`<span>${title}</span>`}</header>
     <section class="panel ${scene?'pay-art pay-art-'+scene:''}">
       ${scene ? illustration(scene) : html`<h1>${title}</h1>`}${content}
     </section>
+    ${number && lockedItems(number)}
   </main></body></html>`);
 
 const reloadButton=html`<button class="pay-reload" type="submit">
@@ -219,7 +223,7 @@ function waitingPage(number,data,view,alert) {
     ${data.paid>0 ? amounts(data,view) : html`<dl class="pay-estimate">
       <dt>Сумма заказа</dt><dd>${money(data.total)}</dd>
     </dl>`}
-    ${refreshPage(number)}`,'waiting');
+    ${refreshPage(number)}`,'waiting',number);
 }
 
 function paymentSummary(code,data,{changed=false,back=false,number=data.siteNumber}={}) {
@@ -249,7 +253,7 @@ function paymentSummary(code,data,{changed=false,back=false,number=data.siteNumb
     ${number && data.registered===false ? refreshPage(number) : html`<form method="post" action="/pay/open">
       ${hidden}<input type="hidden" name="back" value="1">
       ${scene && !canPay ? reloadButton : html`<button class="btn-ghost-s" type="submit">Обновить статус</button>`}
-    </form>`}`,scene);
+    </form>`}`,scene,number);
 }
 
 function publicRoutes(app,service) {
@@ -272,7 +276,7 @@ function publicRoutes(app,service) {
   function headers(res) {
     // Формам на этом же сайте нужен Origin, при переходе в банк адрес не передаём.
     res.set({'Referrer-Policy':'same-origin','Cache-Control':'no-store','X-Robots-Tag':'noindex',
-      'X-Frame-Options':'DENY','Content-Security-Policy':"default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; base-uri 'none'; frame-ancestors 'none'"});
+      'X-Frame-Options':'DENY','Content-Security-Policy':"default-src 'none'; script-src 'self'; connect-src 'self'; style-src 'self'; img-src 'self'; base-uri 'none'; frame-ancestors 'none'"});
   }
   const unavailable=res=>res.status(409).send(page('Ссылка недоступна','Уточните статус платежа у менеджера. Не оплачивайте заказ повторно.'));
   const result=(res,r)=>r.redirect ? res.redirect(303,r.redirect) : res.send(r.paid
@@ -298,6 +302,29 @@ function publicRoutes(app,service) {
       if (data) return res.send(paymentSummary(null,data,{number}));
     } catch { /* Не раскрываем причину недоступности заказа. */ }
     return res.status(404).send(page('Заказ не найден','Проверьте ссылку или запросите её у менеджера.'));
+  });
+  app.post('/p/:number/items',async(req,res)=>{
+    if (req.kennelSub) return res.sendStatus(404);
+    headers(res);
+    if (limited(req,res,'items')) return;
+    const {number}=req.params;
+    if (!/^[1-9]\d{0,9}$/.test(number) || Number(number)>2147483647) return res.sendStatus(404);
+    let result;
+    try { result=await service.contents(number,req.body?.digits,req.ip); }
+    catch { result={status:503}; }
+    const messages={
+      400:'Введите ровно 4 цифры.',
+      403:'Цифры не совпали. Проверьте телефон покупателя.',
+      404:'Состав заказа недоступен.',
+      409:'Состав заказа обновляется. Попробуйте позже.',
+      429:'Слишком много попыток. Попробуйте позже или свяжитесь с менеджером.',
+      503:'Не удалось загрузить состав. Попробуйте ещё раз.',
+    };
+    const content=result.status===200 ? itemList(result) :
+      html`<p data-pay-error>${messages[result.status]}</p>`;
+    return res.status(result.status).send(page('Заказ № '+number,html`
+      ${content}
+      <a href="/p/${number}">Вернуться к заказу</a>`));
   });
   async function pageCode(body) {
     if (body.number===undefined) return body.code;

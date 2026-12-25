@@ -1,5 +1,6 @@
 // Шаблоны «Сайта питомника»: управление в кабинете и публичные страницы /k/:slug.
 const { html, raw, date } = require('./html');
+const { brandIcons } = require('./brandIcons');
 const { photoUrl, MAX_FILES, MAX_PER_USER } = require('./photos');
 const { KLASS, kidStatus, formQuestions } = require('./kennelData');
 
@@ -321,6 +322,7 @@ function pub({ s, title, desc, image, body, base, path = '' }) {
 <html lang="ru"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>${pageTitle}</title>
+${brandIcons}
 <meta name="description" content="${desc || s.tagline || [s.title, s.breeds, s.city].filter(Boolean).join(' · ')}">
 <meta property="og:type" content="website"><meta property="og:title" content="${pageTitle}">
 <meta property="og:description" content="${desc || s.tagline || s.breeds || ''}">
@@ -614,7 +616,7 @@ function publicApply({ s, litters, values: v, flash, sent, base, kid, litter }) 
 
 function publicNotFound() {
   return html`<!DOCTYPE html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Сайт не найден</title><link rel="stylesheet" href="/kennel.css?v=6"></head>
+  <title>Сайт не найден</title>${brandIcons}<link rel="stylesheet" href="/kennel.css?v=6"></head>
   <body><div class="k-wrap k-page k-404"><h1>Такого сайта нет</h1><p>Возможно, питомник ещё не опубликовал его или изменил адрес.</p></div></body></html>`;
 }
 

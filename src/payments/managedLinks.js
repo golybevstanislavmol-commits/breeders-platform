@@ -8,6 +8,7 @@ const {expiry,registration,verifyCallback}=require('./sberRegistration');
 const {enabled,error,validCode,snapshot,ledger,last,ready,sameOrder,validateUt,received,
   balance,usable,canRenew,stateFor,ticket}=require('./orderBalance');
 const {project,remember,history,notifyManagers,invalidate,saveBank}=require('./orderLedger');
+const {readContents}=require('./orderContents');
 
 function view(o,rows,env) {
   const l=rows.at(-1), b=balance(o,rows);
@@ -181,11 +182,13 @@ function managed({db,tx,env,bank,readState,verify,readPayments,notify=notifyMana
     check(validCode(code));
     return (await db.query('SELECT order_id FROM order_payment_pages WHERE code=$1',[code])).rows[0]?.order_id;
   }
-  async function numberPage(number) {
+  async function numberPage(number,withItems=false) {
     check(typeof number==='string' && /^[1-9]\d{0,9}$/.test(number) && Number(number)<=2147483647);
     // До первого обмена могут отсутствовать и документ УТ, и банковская попытка.
     // Без подтверждения регистрации публичный номер не разрешает никаких действий по платежу.
     const {rows:[page]}=await db.query(`SELECT o.status,o.total,o.points_used,o.cancel_request_id,
+        ${withItems ? `o.id,o.items,CASE WHEN o.details->'for_other'='true'::jsonb
+          THEN o.details#>>'{buyer,phone}' ELSE o.details->>'phone' END AS buyer_phone,` : ''}
         jsonb_build_object('delivery_price',o.details->'delivery_price') AS details,
         o.details->'payment_review' AS review,
         CASE WHEN EXISTS (SELECT FROM order_payment_links l WHERE l.order_id=p.order_id
@@ -225,8 +228,7 @@ function managed({db,tx,env,bank,readState,verify,readPayments,notify=notifyMana
   }
   // Предпросмотр ссылки (в том числе в мессенджере) не запускает обмен.
   // Перед переходом в банк confirm заново проверяет сумму, попытку, Сбер и 1С.
-  async function preview(number) {
-    const page=await numberPage(number);
+  async function previewData(number,page) {
     if (!page) return null;
     if (page.code) return describe(Number(number),page.code,{preview:true});
     if (!enabled(env)) return null;
@@ -234,6 +236,15 @@ function managed({db,tx,env,bank,readState,verify,readPayments,notify=notifyMana
       page.failed || page.review || page.cancel_request_id || !['new','confirmed','shipped'].includes(page.status)
         ? 'review' : 'waiting';
     return {siteNumber:number,state,total:amount(page),registered:false,canPay:false};
+  }
+  async function preview(number) {
+    return previewData(number,await numberPage(number));
+  }
+  async function contents(number,digits,ip) {
+    if (typeof digits!=='string' || !/^[0-9]{4}$/.test(digits)) return {status:400};
+    const page=await numberPage(number,true);
+    if (!await previewData(number,page)) return {status:404};
+    return readContents({db,tx,env},page,digits,ip);
   }
   async function summary(code) {
     const id=await resolve(code);
@@ -299,7 +310,7 @@ function managed({db,tx,env,bank,readState,verify,readPayments,notify=notifyMana
       catch { console.warn('sber orders awaiting verification',row.id); }
     }
   }
-  return {sync,refresh,issue,tick,summary,confirm,resolveNumber,preview};
+  return {sync,refresh,issue,tick,summary,confirm,resolveNumber,preview,contents};
 }
 
 async function callback(token,db,env=process.env) {

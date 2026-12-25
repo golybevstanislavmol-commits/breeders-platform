@@ -45,6 +45,7 @@ function subdomainRouter(req, res, next) {
     return next();
   }
   // фото, стили, скрипты, логотип — как есть; всё остальное (кабинет и т.п.) — на основной сайт
+  if (path === '/icons/favicon-32.png' || path === '/icons/apple-touch-icon.png') return next();
   if (/^\/(p|brand)\//.test(path) || /^\/(kennel\.(css|js)|favicon\.ico|robots\.txt)$/.test(path)) return next();
   const club = process.env.PUBLIC_URL;
   return club ? res.redirect(302, club + req.url) : res.status(404).send('Не найдено');

@@ -414,18 +414,23 @@ async function tick(pool,inTx,io){
    const failed=e instanceof Stop?e.message:'Обмен прерван. Проверьте соединение и повторите сверку';
    if(retry.shipment?.paymentReady)retry.shipment.paymentReady=false;
    if(retry.shipment?.paymentConflict)delete retry.shipment.paymentConflict;
-   if(review&&retry.action==='poll'){
+   if((review||e instanceof Stop&&e.shipmentReason)&&retry.action==='poll'){
     // Отказ сверки позиций не означает сбой чтения ордеров. Запись
     // по-прежнему закрыта состоянием error до успешного опроса.
-    const snapshot={...retry,shipment:review.shipment,warehouse:review.warehouse};
-    await inTx(async db=>{
+    const snapshot=review?{...retry,shipment:review.shipment,warehouse:review.warehouse}:
+     {...retry,shipment:{...retry.shipment}};
+    const recorded=await inTx(async db=>{
      const {o,row:current}=await locked(db,id);
      if(current?.state!=='working'||current.job.ref!==job.ref||current.job.version!==job.version)return;
-     await shipment.record(db,o,job.shipment,review.shipment,false);
+     if(review)await shipment.record(db,o,job.shipment,review.shipment,false);
+     // Сбой чтения не означает, что прежние ордера сняты или этап изменился.
+     else await shipment.recordFailure(db,id,job.shipment,snapshot.shipment,e.shipmentReason);
      await db.query("UPDATE ut_orders SET state='error',updated_at=now(),error=$2,job=$3 WHERE order_id=$1",
       [id,failed,snapshot]);
+     return true;
     });
-    console.log('ut-order review',JSON.stringify({order:id,documents:review.shipment.orders.length,
+    if(recorded)shipment.report(id,job.shipment,snapshot.shipment,!review);
+    if(review)console.log('ut-order review',JSON.stringify({order:id,documents:review.shipment.orders.length,
      warning:review.shipment.warning?.kind||null}));
     return;
    }

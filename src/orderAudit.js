@@ -2,6 +2,14 @@ const { rub } = require('./html');
 const {orderStatus}=require('./orderStatus');
 const {paymentLabel}=require('./paymentMethods');
 
+const siteEditConfirmation='Изменения заказа подтверждены в 1С';
+
+// В журнале source указывает, откуда пришло подтверждение. При ручной
+// сверке тоже есть actor, но тогда сотрудник принимает данные из 1С.
+function eventOrigin({source,actor,note}) {
+  return source==='onec' && actor && note===siteEditConfirmation ? 'site' : source;
+}
+
 // Журнал доступен в карточке сотрудника. В историю попадают только изменившиеся
 // значения, а не тело HTTP-запроса, подписи или незавершённые правки.
 function seriesChanges(before,after) {
@@ -79,8 +87,9 @@ async function record(db,order,actor,{from=orderStatus(order),status=order.statu
   if (order.status!==status && (status==='shipped'&&source!=='onec'||['cancelled','delivered'].includes(status))) {
     await db.query('DELETE FROM order_edit_drafts WHERE order_id=$1',[order.id]);
   }
-  await require('./adminOrderAlerts').changed(db,order.id,{actor,source,from,status:next,changes,action});
+  const origin=eventOrigin({source,actor,note});
+  await require('./adminOrderAlerts').changed(db,order.id,{actor,source:origin,from,status:next,changes,action});
   return event;
 }
 
-module.exports={diff,record,seriesChanges};
+module.exports={diff,record,seriesChanges,siteEditConfirmation,eventOrigin};

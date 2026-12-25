@@ -6,6 +6,7 @@ const CO = require('./checkout');
 const { paymentLabel, onReceipt } = require('./paymentMethods');
 const flow = require('./orderFlow');
 const { orderStatus, deliveryLabel } = require('./orderStatus');
+const { eventOrigin } = require('./orderAudit');
 const warehouse = require('./warehouseLabel');
 const { describe } = require('./pickup');
 const pickupView = require('./pickupView');
@@ -389,11 +390,15 @@ function historyEvent(e,stopped,admin) {
   const observation=e.source==='onec' && !e.actor && e.from_status===e.status && !e.changes && e.note;
   if (observation) return html`<div class="ds-event">
     <b>${e.note}</b><small>Обнаружено ${stamp(e.created)} МСК</small></div>`;
+  const origin=eventOrigin(e);
+  const author=origin==='onec'?'1С'+(e.name?' · инициатор '+e.name:'')
+    : origin==='site'?e.name||'Сотрудник':e.name;
   const title=!e.from_status?'Заказ создан':e.from_status!==e.status
-    ? ORDER_STATUS[e.from_status]+' → '+ORDER_STATUS[e.status] : e.changes?'Заказ изменён':'Запись сотрудника';
+    ? ORDER_STATUS[e.from_status]+' → '+ORDER_STATUS[e.status]
+    : origin==='site'?'Заказ изменён на сайте':e.changes?'Заказ изменён':'Запись сотрудника';
   return html`<div class="ds-event">
     <b>${title}</b>
-    <small>${stamp(e.created)} · ${e.source==='onec'?'1С'+(e.name?' · инициатор '+e.name:''):e.name}</small>
+    <small>${stamp(e.created)} · ${author}</small>
     ${e.note && !(e.changes && e.note.startsWith('Заказ изменён\n')) && html`<p>${e.note}</p>`}
     ${eventChanges(e,stopped)}</div>`;
 }

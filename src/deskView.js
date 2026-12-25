@@ -3,6 +3,7 @@ const { normPhone, phoneSearch } = require('./input');
 const { ORDER_STATUS, tgCard } = require('./views');
 const intake = require('./onec/intake');
 const CO = require('./checkout');
+const { paymentLabel, onReceipt } = require('./paymentMethods');
 const flow = require('./orderFlow');
 const { orderStatus, deliveryLabel } = require('./orderStatus');
 const warehouse = require('./warehouseLabel');
@@ -107,7 +108,7 @@ function amountWarning(o,detail=false) {
   const w=o.remote_shipment?.warning;
   if (!w) return html`<div data-amount-version="" hidden></div>`;
   const money=n=>Number.isFinite(n)?rub(n):'нет данных';
-  const collect=Number.isFinite(w.collect) || (o.details?.method==='courier' && require('./paymentMethods').onReceipt(o.details.payment));
+  const collect=Number.isFinite(w.collect) || (o.details?.method==='courier' && onReceipt(o.details.payment));
   return html`<div class="ds-amounts" data-amount-version="${o.amount_version}" role="note">
     <strong>${warningText[w.kind]||'Проверьте суммы в 1С'}</strong>
     <span>Заказ 1С <b>${money(w.order)}</b></span>
@@ -447,7 +448,7 @@ function detail(base,o,events,token,assign,snapshot,runs,data,row) {
   const retry=!readOnly&&o.retry_edit&&o.warehouse_state==='clear';
   const reconcile=!admin && !readOnly && data.lead && require('./deskReconcile').available(o);
   const blocked=readOnly||retry?null:flow.editBlock(o);
-  const [paymentLabel,tone]=paymentStatus(o);
+  const [statusLabel,tone]=paymentStatus(o);
   const delivery=deliveryLabel(o);
   const next=flow.nextStatuses(o).find(s=>s!=='cancelled' && (admin || s!=='confirmed'));
   const request=events.find(e=>e.id===o.cancel_request_id);
@@ -458,7 +459,7 @@ function detail(base,o,events,token,assign,snapshot,runs,data,row) {
         <div class="ds-pair ds-order-head">
           <div class="ds-order-numbers"><h1>Заказ № ${o.id}</h1></div>
           <div class="ds-order-states">${state(o)}
-            ${utPayment.badge(o) || html`<span class="ds-state ds-payment-${tone}">${paymentLabel}</span>`}</div>
+            ${utPayment.badge(o) || html`<span class="ds-state ds-payment-${tone}">${statusLabel}</span>`}</div>
         </div>
         ${orderNumber(o)}
         <small>${channel(o)} · ${stamp(o.created_at)} МСК${admin?' · '+owner(o):''}</small>
@@ -500,9 +501,9 @@ function detail(base,o,events,token,assign,snapshot,runs,data,row) {
             ${o.delivery_status==='courier' && !['shipped','delivered','cancelled'].includes(orderStatus(o)) &&
               html`<small class="ds-warn">Склад изменил этап. Уточните у курьера, где заказ.</small>`}
           </div>
-          <div><b>Оплата</b><small>${CO.PAYMENTS[d.payment]?.[0]||d.payment||'Не указана'}</small>
+          <div><b>Оплата</b><small>${paymentLabel(d)||'Не указана'}</small>
             ${utPayment.render(o,{detail:true})}
-            ${(!o.ut_payment || o.payment_check) && html`<strong class="ds-payment-${tone}">${o.ut_payment && 'Сбер · '}${paymentLabel}</strong>`}
+            ${(!o.ut_payment || o.payment_check) && html`<strong class="ds-payment-${tone}">${o.ut_payment && 'Сбер · '}${statusLabel}</strong>`}
             ${o.payment_check?.checkedAt && html`<small>Сверка со Сбером · ${stamp(new Date(o.payment_check.checkedAt))} МСК</small>`}
           </div>
         </div>

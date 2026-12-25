@@ -472,3 +472,31 @@ test('Старые настройки переходят на два спосо�
   }
   assert.deepEqual(configFromForm({payments:['invoice','card','cash','qr']}).payments,[]);
 });
+
+test('Способ с предоплатой можно добавить выключенным и затем включить без смены ключа',()=>{
+  const {config,configFromForm,parseCheckout}=require('../src/checkout');
+  const {onReceipt}=require('../src/paymentMethods');
+  const errors=[];
+  const fields={courier:'1',payments:'qr_cash'};
+  const created=configFromForm({...fields,new_payment_label:'Перевод до выдачи',new_payment_hint:'Дождитесь подтверждения',
+    new_payment_mode:'prepaid',new_payment_onec:'Безналичная'},config(),errors);
+  assert.deepEqual(errors,[]);
+  const disabled=config(JSON.stringify(created));
+  const [{key}]=disabled.customPayments;
+  assert.match(key,/^custom_p_[0-9a-f]{16}$/);
+  assert.equal(onReceipt(key),false);
+  assert.deepEqual(disabled.payments,['qr_cash']);
+  const checkout=(cfg,payment)=>parseCheckout({method:'courier',city:'Москва',street:'Тестовая 1',payment,
+    paymentLabel:'Подмена',onecPaymentForm:'Наличная'},cfg,{name:'Тест',phone:'+79000000001'},[]);
+  assert.ok(checkout(disabled,key).errors.includes('Выберите доступный способ оплаты'));
+  const updated=configFromForm({...fields,payments:['qr_cash',key]},disabled,errors);
+  assert.deepEqual(errors,[]);
+  const enabled=config(JSON.stringify(updated));
+  assert.deepEqual(enabled.customPayments,disabled.customPayments);
+  const placed=checkout(enabled,key);
+  assert.deepEqual(placed.errors,[]);
+  assert.equal(placed.details.payment,key);
+  assert.equal(placed.details.paymentLabel,'Перевод до выдачи');
+  assert.equal(placed.details.onecPaymentForm,'Безналичная');
+  assert.ok(checkout(enabled,key.replace('custom_p_','custom_r_')).errors.includes('Выберите доступный способ оплаты'));
+});

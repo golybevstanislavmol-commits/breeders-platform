@@ -98,6 +98,18 @@ test('QR или наличные оставляет курьеру возмож�
  assert.match(info,/Оплата: QR или наличные при получении/);
  assert.doesNotMatch(info,/не принимайте|К получению|₽|СистемаБыстрыхПлатежей/);
 });
+test('Для собственных способов инструкцию курьеру определяет условие выдачи, а не форма 1С',async()=>{
+ const {run,d}=setup();
+ Object.assign(d,{payment:'custom_r_1234567890abcdef',paymentLabel:'Терминал курьера',onecPaymentForm:'Безналичная'});
+ const collect=(await run()).ДополнительнаяИнформацияПоДоставке;
+ assert.match(collect,/Оплата: Терминал курьера/);
+ assert.doesNotMatch(collect,/не принимайте|custom_r_|Безналичная/);
+ Object.assign(d,{payment:'custom_p_1234567890abcdef',paymentLabel:'Перевод заранее'});
+ const prepaid=(await run()).ДополнительнаяИнформацияПоДоставке;
+ assert.match(prepaid,/Оплата: Перевод заранее\nПеред выдачей проверьте оплату у менеджера/);
+ assert.match(prepaid,/Деньги при доставке не принимайте/);
+ assert.doesNotMatch(prepaid,/custom_p_|Безналичная/);
+});
 test('Оплата по ссылке не поручает курьеру получить сумму заказа',async()=>{
  const {run,d,directory}=setup();
  d.payment='online';

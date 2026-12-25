@@ -11,7 +11,7 @@ const {award}=require('../points');
 const {randomUUID}=require('node:crypto');
 const audit=require('../orderAudit');
 const cancelPayment=require('../cancelPayment');
-const {onReceipt}=require('../paymentMethods');
+const {onReceipt,requiresPaymentReview}=require('../paymentMethods');
 
 async function enqueue(db,id,actor,job){
  await db.query(`INSERT INTO ut_orders(order_id,state,actor,job) VALUES ($1,'queued',$2,$3)
@@ -196,7 +196,7 @@ async function finish(db,id,job,result){
  const {o,row}=await locked(db,id);
  check(job.hash===fingerprint(o),'Состав заказа изменён на сайте');
  if(result.closed&&o.delivery_status==='courier')throw new Stop('Перед отменой заказа уточните статус у курьера.');
- if(result.closed&&job.action!=='cancel'&&(o.points_used||o.cancel_request_id||o.details?.payment_review||['online','invoice'].includes(o.details?.payment))){
+ if(result.closed&&job.action!=='cancel'&&(o.points_used||o.cancel_request_id||o.details?.payment_review||requiresPaymentReview(o.details?.payment))){
   throw new Stop('Заказ закрыт в 1С. Администратору нужно проверить оплату и баллы перед отменой.');
  }
  if(result.closed&&(o.status==='confirmed'||o.status==='new'&&job.map?.retail)){

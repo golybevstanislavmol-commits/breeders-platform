@@ -759,8 +759,9 @@ test('Розница · сразу проводим новый заказ сот
  await db.query('UPDATE ut_managers SET manager_ref=NULL,label=NULL WHERE uid=$1',[user.id]);
  await assert.rejects(staffDraft(),/привязку менеджера/);
  await t.test('Форму оплаты новых заказов и счетов задаёт привязка в момент оформления',async()=>{
-  for(const [payment,form] of [['cash'],['online'],['qr_cash'],['online','Безналичная'],['qr_cash','СистемаБыстрыхПлатежей']]){
-   const details={...odd,payment,onecPaymentForm:form};
+  for(const [payment,form,paymentLabel] of [['cash'],['online'],['qr_cash'],['online','Безналичная'],['qr_cash','СистемаБыстрыхПлатежей'],
+   ['custom_r_0123456789abcdef','ПлатежнаяКарта','Терминал'],['custom_p_0123456789abcdef',undefined,'Оплачивается заранее']]){
+   const details={...odd,payment,onecPaymentForm:form,paymentLabel};
    assert.equal(await intake.review(db,{...o,details}),null);
    await db.query('UPDATE orders SET details=$2 WHERE id=$1',[o.id,details]);
    const remote=fake(),map=intake.retailMap(odd);
@@ -771,6 +772,11 @@ test('Розница · сразу проводим новый заказ сот
    assert.equal(remote.x.ФормаОплаты,form);
    assert.equal(remote.invoice.x.ФормаОплаты,form||'');
    if(payment==='online')assert.match(remote.x.Комментарий,/Оплата: По ссылке/);
+   if(paymentLabel){
+    assert.ok(remote.x.Комментарий.includes('Оплата: '+paymentLabel));
+    assert.ok(!remote.x.Комментарий.includes(payment));
+    assert.ok(await intake.review(db,{...o,details:{...details,paymentLabel:''}}));
+   }
   }
   await db.query('UPDATE orders SET details=$2 WHERE id=$1',[o.id,{...odd,payment:'online',onecPaymentForm:'НетТакойФормы'}]);
   await assert.rejects(draft(db,o.id,intake.retailMap(odd),env,io.read),/форму оплаты 1С/);

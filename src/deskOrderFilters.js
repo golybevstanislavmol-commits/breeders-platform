@@ -1,6 +1,7 @@
 // Параметры очереди используются и в списке, и при возврате из карточки.
 const {ORDER_STATUS,orderStatusSql}=require('./orderStatus');
 const {fields,options}=require('./deskFilterFields');
+const {isCustomPayment}=require('./paymentMethods');
 const {teamView}=require('./department');
 const {staleSql}=require('./utPaymentView');
 
@@ -34,6 +35,7 @@ function normalize(user,q) {
   const list=values(q[key]).map(clean).filter(v=>{
    if(!v)return false;
    if(key==='issue')return Object.hasOwn(issuesFor(user.is_admin),v);
+   if(key==='pay'&&isCustomPayment(v))return true;
    if(labels[key])return Object.hasOwn(labels[key],v);
    if(key==='route')return v.length<=180;
    return /^[1-9]\d{0,9}$/.test(v)||v===(key==='author'?'site':'free');
@@ -85,6 +87,7 @@ function projection(needsSeries,assignable,issues) {
   shipment:`ut.job->'shipment'->>'uncertain'='true'`
  };
  return `o.id,o.created_at AS placed,nullif(ut.job->>'number','') AS num,
+  nullif(trim(o.details->>'paymentLabel'),'') AS payment_label,
   (${active}) AS active,(l.manager IS NULL AND ${assignable}) AS unassigned,
   ${Object.entries(expressions).map(([k,v])=>`(${v}) AS "${k}"`).join(',\n  ')},
   CASE WHEN ${active} THEN array_remove(ARRAY[
@@ -155,6 +158,13 @@ async function select(db,{user,query,where,latest,args,needsSeries,assignable,pa
     WHERE key IS NOT NULL GROUP BY name,key
    ) by_key GROUP BY name
   ) by_field`;
+ // Берём последнее сохранённое название в области доступа, включая заказы
+ // с других страниц и способы, которые уже убраны из оформления.
+ const payLabelsSQL=`SELECT jsonb_object_agg(pay,payment_label) FROM (
+   SELECT DISTINCT ON (pay) pay,payment_label FROM filtered
+   WHERE pay IS NOT NULL AND payment_label IS NOT NULL
+   ORDER BY pay,placed DESC,id DESC
+  ) by_payment`;
  // Курсор страницы, итог и номера строк получаем на одном снимке базы.
  const sql=`${latest},filtered AS MATERIALIZED (
     SELECT ${projection(needsSeries,assignable,issues)} ${where}
@@ -164,14 +174,16 @@ async function select(db,{user,query,where,latest,args,needsSeries,assignable,pa
   )
   SELECT stats.*,
     ${compact?'NULL':'('+facetSQL+')'} AS facets,
+    ${compact||preview?'NULL':'('+payLabelsSQL+')'} AS pay_labels,
     ${preview?'NULL':`ARRAY(SELECT r.id FROM filtered r WHERE ${selected}
        ORDER BY ${ordering} LIMIT ${pageSize}
        OFFSET (SELECT least(${requested-1},greatest(0,("${view}"-1)/${pageSize}))*${pageSize} FROM stats))`} AS ids
     FROM stats`;
  const {rows:[result]}=await db.query(sql,args);
- const {ids,facets,total_amount,...totals}=result;
+ const {ids,facets,total_amount,pay_labels,...totals}=result;
+ const paymentLabels=Object.fromEntries(Object.entries(pay_labels||{}).filter(([key])=>isCustomPayment(key)));
  const pages=Math.ceil(totals[view]/pageSize);
- return {ids,facets:facets||{},totalAmount:Number(total_amount),view,counts:totals,
+ return {ids,facets:facets||{},paymentLabels,totalAmount:Number(total_amount),view,counts:totals,
    filters:Object.fromEntries(Object.entries(views).map(([k,[v]])=>[k,v])),
    page:Math.max(1,Math.min(pages,requested)),pages,extra:f,source:f.source?.[0]||'',owner:f.owner?.[0]||''};
 }

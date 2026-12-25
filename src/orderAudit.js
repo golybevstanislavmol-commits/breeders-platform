@@ -1,5 +1,6 @@
 const { rub } = require('./html');
 const {orderStatus}=require('./orderStatus');
+const {paymentLabel}=require('./paymentMethods');
 
 // Журнал доступен в карточке сотрудника. В историю попадают только изменившиеся
 // значения, а не тело HTTP-запроса, подписи или незавершённые правки.
@@ -37,10 +38,10 @@ function diff(before, after) {
   add('Сумма товаров',rub(before.total),rub(after.total));
   const a=before.details||{}, b=after.details||{};
   const field=(title,fn,personal)=>add(title,fn(a),fn(b),personal);
-  const { METHODS, PAYMENTS }=require('./checkout');
+  const { METHODS }=require('./checkout');
   field('Акция',d=>d.offer?.title);
   field('Способ получения',d=>METHODS[d.method]||d.method);
-  field('Оплата',d=>PAYMENTS[d.payment]?.[0]||d.payment);
+  field('Оплата',paymentLabel);
   field('Проверка оплаты',d=>d.payment_review?'Требуется':'');
   field('Пункт самовывоза',d=>d.point);
   for (const [k,name] of Object.entries({city:'Город склада',address:'Адрес склада',hours:'Часы выдачи',note:'Условия выдачи'})) {

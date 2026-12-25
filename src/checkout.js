@@ -11,7 +11,9 @@ const { cents, lineCents, totalFor } = require('./money');
 const offers = require('./productOffers');
 const shopOffers = require('../public/shopOffers');
 
-const { PAYMENTS, checkoutPayments, paymentNote, onecForms, paymentForms } = require('./paymentMethods');
+const { PAYMENTS, paymentNote, paymentOption, paymentLabel, isCustomPayment } = require('./paymentMethods');
+const paymentSettings = require('./paymentSettings');
+const paymentSettingsView = require('./paymentSettingsView');
 const CONTACTS = { call: 'Позвонить', telegram: 'Telegram', whatsapp: 'WhatsApp' };
 const METHODS = { courier: 'Курьером', pickup: 'Самовывоз' };
 
@@ -25,10 +27,7 @@ const DEFAULTS = {
   pickup_points: [], // ключи открытых пунктов в порядке выбора
   slots: ['9:00–14:00', '14:00–18:00', '18:00–22:00'],
   days: 7,
-  payments: checkoutPayments,
 };
-const paymentOptionsVersion = 3;
-const availablePayments = values => checkoutPayments.filter(key => Array.isArray(values) && values.includes(key));
 const num = (v) => { const n = parseInt(v, 10); return Number.isFinite(n) && n >= 0 ? n : null; };
 function config(stored) {
   let c = {};
@@ -40,9 +39,7 @@ function config(stored) {
   pickup.configure(cfg);
   cfg.slots = (Array.isArray(cfg.slots) ? cfg.slots : []).map(s => String(s).trim()).filter(Boolean);
   // Новое меню действует сразу, в том числе до первого сохранения настроек.
-  const enabled = c?.paymentOptionsVersion === paymentOptionsVersion ? availablePayments(cfg.payments) : [];
-  cfg.payments = enabled.length ? enabled : [...checkoutPayments];
-  cfg.onecPaymentForms = paymentForms(c?.onecPaymentForms);
+  Object.assign(cfg, paymentSettings.configure(c));
   cfg.days = Math.min(Math.max(num(cfg.days) || 0, 0), 14);
   if (!cfg.pickup_points.length) cfg.pickup = false;
   if (!cfg.pickup) cfg.courier = true; // хотя бы один способ получения должен быть
@@ -51,14 +48,11 @@ function config(stored) {
 // Настройки из формы админки.
 function configFromForm(b, current = {}, errors = []) {
   const lines = (s) => String(s || '').split(/\r?\n/).map(x => x.trim()).filter(Boolean).slice(0, 30);
-  const arr = (v) => (Array.isArray(v) ? v : v ? [v] : []);
   return {
     courier: !!b.courier, courier_price: num(b.courier_price), free_from: num(b.free_from),
     courier_note: String(b.courier_note || '').trim().slice(0, 300),
     slots: lines(b.slots).map(s => s.slice(0, 40)), days: num(b.days) ?? DEFAULTS.days,
-    paymentOptionsVersion,
-    payments: availablePayments(arr(b.payments)),
-    onecPaymentForms: paymentForms(current.onecPaymentForms, b, errors),
+    ...paymentSettings.fromForm(b, current, errors),
   };
 }
 
@@ -173,6 +167,10 @@ function parseCheckout(body, cfg, user, saved, {staffOrder=false, staffDates=fal
   } else { d.name = me.name; d.phone = me.phone; }
   d.payment = cfg.payments.includes(body.payment) ? body.payment : cfg.payments[0];
   if (body.payment !== d.payment) errors.push('Выберите доступный способ оплаты');
+  if (isCustomPayment(d.payment)) {
+    d.paymentLabel = paymentOption(cfg, d.payment)?.[0];
+    if (!d.paymentLabel) errors.push('Проверьте название способа оплаты.');
+  }
   // Сохраняем выбор администратора вместе с заказом, до передачи в очередь 1С.
   const form = cfg.onecPaymentForms?.[d.payment];
   if (form) d.onecPaymentForm = form;
@@ -191,7 +189,7 @@ function detailsText(o, { forOnec = false } = {}) {
   const when = d.method === 'courier' && `Когда: ${deliveryDay(d)}${d.slot ? ', ' + d.slot : ''}`;
   const recipient = `Получатель: ${d.name}, ${d.phone}${d.for_other ? ' (заказ не себе)' : ''}`;
   const buyer = d.for_other && d.buyer && `Заказчик: ${d.buyer.name}, ${d.buyer.phone}`;
-  const payment = `Оплата: ${paymentNote(d.payment)}`;
+  const payment = `Оплата: ${paymentNote(d.payment, d.paymentLabel)}`;
   const lines = forOnec
     ? [recipient, address, when, note, buyer, payment]
     : [address, route, note, when, recipient, buyer, payment,
@@ -391,7 +389,11 @@ function checkoutPage({ checkoutKey, items, offer, balance, tier, earn, cfg, sav
         <div class="co-contact"><span class="muted">Как связаться с вами для подтверждения:</span>
           <div class="chips-r">${Object.entries(CONTACTS).map(([k, l]) => radio('contact', k, (v.contact || 'call') === k, html`<b>${l}</b>`))}</div></div>`)}
       ${sec('Оплата', html`<div class="co-opts">
-        ${cfg.payments.map((k, i) => radio('payment', k, cfg.payments.includes(v.payment) ? v.payment === k : i === 0, html`<b>${PAYMENTS[k][0]}</b><span class="muted">${PAYMENTS[k][1]}</span>`))}
+        ${cfg.payments.map((k, i) => {
+          const [label, hint] = paymentOption(cfg, k);
+          return radio('payment', k, cfg.payments.includes(v.payment) ? v.payment === k : i === 0,
+            html`<b>${label}</b>${hint && html`<span class="muted">${hint}</span>`}`);
+        })}
       </div>`)}
       ${sec('Комментарий к заказу', html`<textarea name="comment" rows="2" placeholder="Например: позвонить за час, наборы «Мой малыш» положить в заказ">${val('comment')}</textarea>`)}
     </div>
@@ -468,7 +470,7 @@ function orderPage({ o, products, isNew }) {
         ${delivery && html`<dt>Доставка</dt><dd>${delivery}</dd>`}
         <dt>Получатель</dt><dd>${d.name}, ${d.phone}</dd>
         ${d.for_other && d.buyer ? html`<dt>Заказчик</dt><dd>${d.buyer.name}, ${d.buyer.phone}</dd>` : ''}
-        <dt>Оплата</dt><dd>${(PAYMENTS[d.payment] || [d.payment])[0]}</dd>
+        <dt>Оплата</dt><dd>${paymentLabel(d)}</dd>
       </dl>` : html`<dl class="o-dl"><dt>Адрес</dt><dd>${o.address}</dd></dl>`}
       ${o.comment ? html`<p class="muted small">Комментарий: ${o.comment}</p>` : ''}
       ${o.manager_note ? html`<div class="note-box"><b>Менеджер:</b> ${o.manager_note}</div>` : ''}
@@ -517,18 +519,7 @@ function adminSettings({ cfg, token, revision, errors = [] }) {
       <label>Интервалы времени <span class="muted">по одному в строке</span><textarea name="slots" rows="4">${cfg.slots.join('\n')}</textarea></label>
       <label>Сколько дней показывать для выбора даты <span class="muted">0 — не показывать даты</span><input name="days" type="number" min="0" max="14" value="${cfg.days}"></label>
     </div>
-    <h3>Оплата</h3>
-    <p class="muted small co-pay-note">Отметьте способы, доступные покупателям и менеджерам. Выбранная форма оплаты попадёт в новые заказы и счета 1С.</p>
-    ${checkoutPayments.map(k => html`<div class="co-pay-row">
-      <label class="chk-l"><input type="checkbox" name="payments" value="${k}" ${cfg.payments.includes(k) ? 'checked' : ''}>
-        <span>${PAYMENTS[k][0]}<small class="muted">${PAYMENTS[k][1]}</small></span>
-      </label>
-      <label>Форма оплаты в 1С
-        <select name="onec_form_${k}" aria-label="Форма оплаты в 1С для способа «${PAYMENTS[k][0]}»">
-          ${Object.entries(onecForms).map(([value, label]) => html`<option value="${value}" ${(cfg.onecPaymentForms?.[k] || '') === value && 'selected'}>${label}</option>`)}
-        </select>
-      </label>
-    </div>`)}
+    ${paymentSettingsView.settings(cfg)}
     <button class="btn">Сохранить</button>
   </form>`;
 }

@@ -4,7 +4,7 @@ const { ADDR_FIELDS } = require('./checkout');
 const limits = {
   ...Object.fromEntries(ADDR_FIELDS.map(([key,,length])=>[key,length])),
   orderWarehouse:32,division:36,name:120,kennel_names:150,phone:30,contact:20,method:10,point:10,addr_note:300,date:10,slot:40,
-  who:10,r_name:120,r_phone:30,payment:20,comment:1000,query:300,recalculate:1,
+  who:10,r_name:120,r_phone:30,payment:25,comment:1000,query:300,recalculate:1,
   onec_comment:2000,onec_delivery:2000,
 };
 const text = (value,max) => typeof value==='string' && value.length<=max && !/[\0\ud800-\udfff]/u.test(value);

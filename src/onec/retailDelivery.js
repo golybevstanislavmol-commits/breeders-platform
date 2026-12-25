@@ -52,7 +52,7 @@ function courierInfo(d){
   'Курьером · '+d.address,
   'Когда: '+[day,d.slot].filter(Boolean).join(', '),
   [d.name,d.phone].filter(Boolean).join(', '),
-  'Оплата: '+paymentNote(d.payment),
+  'Оплата: '+paymentNote(d.payment,d.paymentLabel),
   !collect && 'Перед выдачей проверьте оплату у менеджера. Деньги при доставке не принимайте.',
   d.addr_note && 'Для курьера: '+d.addr_note
  ].filter(Boolean).join('\n');

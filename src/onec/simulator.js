@@ -4,8 +4,8 @@ const {orderFields}=require('./orderFields');
 const redemption=require('../../public/deskRedemption');
 const {html,rub}=require('../html');
 const {ORDER_STATUS,orderStatus}=require('../orderStatus');
-const {PAYMENTS,METHODS}=require('../checkout');
-const {onReceipt}=require('../paymentMethods');
+const {METHODS}=require('../checkout');
+const {onReceipt,paymentLabel}=require('../paymentMethods');
 const {read,condition}=require('./audit');
 const {ref,guid,checkPack,packFields}=require('./identity');
 const {filled}=require('./products');
@@ -153,7 +153,7 @@ function view(s,recent){
  ${field('Связь с партнёром',null,'Потребуется проверенный идентификатор партнёра 1С')}`)}
  ${block('3. Соглашение',html`${field('Типовое',a?'Найден один кандидат':'Не определено','Справочник 1С · без привязки к клиенту')}
  ${field('Условия оплаты',terms,'Этапы графика соглашения')}
- ${field('Выбор покупателя',PAYMENTS[d.payment]?.[0],'Форма заказа')}
+ ${field('Выбор покупателя',paymentLabel(d),'Форма заказа')}
  ${onReceipt(d.payment)&&/Предоплата/.test(terms)?html`<p class="minus">Оплата при получении расходится с предоплатой соглашения.</p>`:''}
  <details><summary>Ссылки из 1С</summary>${['Ref_Key','Организация_Key','Валюта_Key','ВидЦен_Key'].map(k=>field(k,wouldBeId(a?.[k]),'Типовое соглашение · требует согласования'))}</details>`)}
  ${block('4. Получение',html`${field('Способ',METHODS[d.method],'Заказ сайта')}

@@ -1144,8 +1144,17 @@ button.link.danger { color:var(--warn); font-weight:600; }
 .co-pay-row small { display:block; margin-top:4px; font-size:13px; font-weight:400; }
 .co-pay-row label,.co-pay-row select { min-width:0; width:100%; }
 .co-pay-row select { border-radius:14px; padding:12px; }
+.co-pay-row .chk-l span, .co-pay-add .chk-l { overflow-wrap:anywhere; }
+.co-pay-add, .co-pay-edit { min-width:0; grid-column:1/-1; }
+.co-pay-add { border-radius:16px; background:var(--soft); padding:14px 16px; margin:4px 0; }
+.co-pay-add summary, .co-pay-edit summary { cursor:pointer; font-weight:700; color:var(--blue); }
+.co-pay-edit summary { font-size:14px; }
+.co-pay-fields { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); align-items:end; gap:14px; margin:14px 0; }
+.co-pay-fields :is(label, input, select) { min-width:0; width:100%; }
+.co-pay-add .chk-l input { margin:0; flex:none; }
+.co-pay-add .co-pay-note { margin-top:10px; }
 @media (max-width:720px) {
-  .co-pay-row { grid-template-columns:minmax(0,1fr); }
+  .co-pay-row, .co-pay-fields { grid-template-columns:minmax(0,1fr); }
 }
 
 @media (max-width:900px) {

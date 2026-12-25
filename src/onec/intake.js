@@ -1,6 +1,6 @@
 // Проверки в транзакции оформления. Запросы в 1С выполняет только очередь.
 const {guid}=require('./identity');
-const {onReceipt}=require('../paymentMethods');
+const {onReceipt,isCustomPayment,hasSavedCustomPayment}=require('../paymentMethods');
 const enabled=(env=process.env)=>env.ONEC_ORDER_EXCHANGE==='1' && env.ONEC_ORDER_AUTO==='1';
 const retail=(env=process.env)=>env.ONEC_ORDER_MODE==='retail';
 const {warehouseFor,warehouse:orderWarehouse,manualCourier}=require('./orderRouting');
@@ -25,7 +25,8 @@ function canRetry(o){
 }
 async function review(db,o,env=process.env){
   const d=o.details||{},buyer=d.for_other?d.buyer:d;
-  if((!onReceipt(d.payment)&&d.payment!=='online')||d.payment_review)return 'Проверьте способ оплаты и плательщика.';
+  const allowed = isCustomPayment(d.payment) ? hasSavedCustomPayment(d) : onReceipt(d.payment) || d.payment==='online';
+  if(!allowed||d.payment_review)return 'Проверьте способ оплаты и плательщика.';
   if(d.method==='courier'){
     if(!d.delivery?.matched&&!manualCourier(d,o.created_by))
       return o.created_by?'Выберите склад заказа.':'Согласуйте маршрут доставки.';

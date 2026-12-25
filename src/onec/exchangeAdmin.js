@@ -1,5 +1,5 @@
 const warehouseLabel = require("../warehouseLabel");
-const {PAYMENTS}=require('../paymentMethods');
+const {paymentLabel}=require('../paymentMethods');
 const displayLabels = labels => labels?.map((v,i)=>i===2?warehouseLabel(v):v).join(" · ");
 const {html,rub,dateTime}=require('../html');
 const {previous,automatic,tick,plan,confirm,cancel,locked,enqueue}=require('./queue');
@@ -16,7 +16,7 @@ function panel(o,row,suggestion,client){
  const path=base+'/'+o.id;
  const balances=j?.balances&&j.doc?require('./orderSupply').summary(j.prior||j.doc,j.balances,j.priorNames||j.names):[];
  return html`<section class="panel"><h2>Заказ №${o.id} · ${rub(o.total-o.points_used)}</h2>
- <p>${require('../pickup').describe(o.details)||o.address} · ${PAYMENTS[o.details?.payment]?.[0]||o.details?.payment}</p>
+ <p>${require('../pickup').describe(o.details)||o.address} · ${paymentLabel(o.details)}</p>
  ${o.details?.orderWarehouse&&html`<p>Склад заказа · ${warehouseLabel(o.details.orderWarehouse)}</p>`}
  ${o.details?.division&&html`<p>Подразделение · ${o.details.division.name}</p>`}
  ${client?html`<p>Клиент 1С · ${phases[client.phase]}</p>

@@ -21,8 +21,12 @@ function controls(base,data,search){
  for(const [key,name] of Object.entries(names)){
    if(!options[key])continue;
    const picks=f[key]||[],dict={...options[key]};
+   if(key==='pay')Object.assign(dict,data.paymentLabels);
    for(const v of picks){
-     if(!Object.hasOwn(dict,v))Object.defineProperty(dict,v,{value:key==='route'?v:'Сотрудник № '+v,enumerable:true});
+     if(!Object.hasOwn(dict,v)){
+       const value=key==='route'?v:key==='pay'?'Другой способ оплаты':'Сотрудник № '+v;
+       Object.defineProperty(dict,v,{value,enumerable:true});
+     }
      const title=['manager','owner','author','delivery','check','settlement'].includes(key)?name+' · '+dict[v]:dict[v];
      const next=picks.filter(item=>item!==v);
      chip(title,{[key]:next});

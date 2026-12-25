@@ -84,8 +84,13 @@ function build(o,products,live){
  const retail=o.onec_auto&&require('./intake').retail();
  if(o.status!=='confirmed'&&!(retail&&o.status==='new'))issues.push(o.status==='new'?'Заказ ещё не подтверждён.':'Не передавать повторно завершённый, отгруженный или отменённый заказ.');
  if(live.duplicate!==false)issues.push(live.duplicate?'В 1С найден такой номер. Новый документ создавать нельзя.':'Не удалось проверить внешний номер в 1С.');
- if(!verified&&!(retail&&o.created_by))issues.push('Телефон покупателя не подтверждён в этом кабинете.');
- if(!buyer.name||!buyer.phone)issues.push('Контакты заказа неполные. Данные профиля могли измениться.');
+ if(retail){
+  const issue=require('./intake').retailContactIssue(o);
+  if(issue)issues.push(issue);
+ }else{
+  if(!verified)issues.push('Телефон покупателя не подтверждён в этом кабинете.');
+  if(!buyer.name||!buyer.phone)issues.push('Контакты заказа неполные. Данные профиля могли измениться.');
+ }
  if(!d.method||!d.payment)issues.push('В заказе нет способа получения или оплаты.');
  if(!priceKnown)issues.push('Стоимость доставки не определена. Итог предварительный.');
 
@@ -143,7 +148,7 @@ function view(s,recent){
  <details open><summary>Нужно проверить · ${issues.length}</summary><ul>${issues.map(x=>html`<li>${x}</li>`)}</ul></details></section>
  ${block('1. Партнёр',html`
  ${field('Наименование',[o.kennel,name].filter(Boolean).join(' · '),'Питомник из профиля и имя заказчика')}
- ${field('Телефон',phone,(buyer.phone?'Заказ':'Профиль')+(verified?' · подтверждён':' · требует проверки'))}
+ ${field('Телефон',phone,(buyer.phone?'Заказ':'Профиль')+(verified?' · подтверждён':s.retail?' · без подтверждения':' · требует проверки'))}
  ${field('Электронная почта',o.email,'Текущий профиль')}
  ${field('Клиент','Да · частное лицо','Предлагаемый вариант для заводчика')}
  ${field('Менеджер',o.managerLabel||'Нет привязки к 1С',o.onec_manager_id?'Выбран при оформлении':o.created_by?'Автор заказа на сайте':'Ответственный за клиента')}

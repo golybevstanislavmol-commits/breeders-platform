@@ -150,11 +150,6 @@ function routes(app,{auth,wrap,page,flash,normPhone,pool,inTx,deliver=send}){
    delete req.session.challenge;
    if(verified===anchor){req.session.proven=[];req.session.phoneProof=uid;req.session.phoneUntil=Date.now()+1800000}
    req.session.proven.push(verified);
-   if(verified===anchor && req.session.checkoutAfterPhone>Date.now()){
-    delete req.session.checkoutAfterPhone;
-    flash(req,'ok','Телефон подтверждён. Проверьте заказ.');
-    return res.redirect('/app/checkout');
-   }
    return finish('Телефон подтверждён',true);
   }
   res.redirect(base);

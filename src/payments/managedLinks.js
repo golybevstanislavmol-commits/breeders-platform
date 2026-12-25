@@ -88,7 +88,8 @@ function managed({db,tx,env,bank,readState,verify,readPayments,notify=notifyMana
           next_check,created_at,credit_kopecks,total_kopecks)
         VALUES($1,$2,$3,$4,$5,$6,$7,true,$8,$9,now()+interval '1 minute',clock_timestamp(),$10,$11) RETURNING *`,
         [code,id,number,o.edit_revision,b.due,actor,expiry(),o.job.hash,o.job.ref,b.paid,b.total]);
-      if (!l) await c.query('INSERT INTO order_payment_pages(order_id,code,ut_ref) VALUES($1,$2,$3)',[id,code,o.job.ref]);
+      if (!l) await c.query('INSERT INTO order_payment_pages(order_id,code,ut_ref,by_number) VALUES($1,$2,$3,$4)',
+        [id,code,o.job.ref,o.details.sberNumberLink===true]);
       await remember(c,o,p,rows);
       const data=registration({...link,code:l?.public_code||code,buyer_email:o.buyer_email},env);
       return {link,data};
@@ -176,12 +177,44 @@ function managed({db,tx,env,bank,readState,verify,readPayments,notify=notifyMana
     check(validCode(code));
     return (await db.query('SELECT order_id FROM order_payment_pages WHERE code=$1',[code])).rows[0]?.order_id;
   }
+  async function resolveNumber(number) {
+    check(typeof number==='string' && /^[1-9]\d{0,9}$/.test(number) && Number(number)<=2147483647);
+    const {rows:[page]}=await db.query(`SELECT p.code FROM order_payment_pages p
+      JOIN orders o ON o.id=p.order_id
+      WHERE p.order_id=$1 AND p.by_number
+        AND o.details @> '{"payment":"online","sberLink":true,"sberNumberLink":true}'::jsonb
+        AND EXISTS (SELECT FROM order_payment_links l WHERE l.order_id=p.order_id
+          AND l.managed AND l.ut_ref=p.ut_ref AND l.bank_id IS NOT NULL AND NOT l.refused)`,[number]);
+    return page?.code || null;
+  }
   async function refresh(id,opening) {
     const rows=await ledger(db,id), l=rows.at(-1);
     if (opening) {
       for (const r of rows) if (r!==l && r.bank_id && ['paid','expired','reversed'].includes(r.state)) await sync(r);
     }
     return sync(l,{opening});
+  }
+  async function describe(id,code,{preview=false,confirmed}={}) {
+    const o=await snapshot(db,id);
+    const rows=await ledger(db,id), l=rows.at(-1);
+    check(o && l?.public_code===code && l.page_ref===ref(o.job?.ref));
+    if (preview) check(l.by_number && o.details.sberNumberLink===true && o.details.payment==='online');
+    const data=view(o,rows,env);
+    data.number=l.by_number ? String(id) : o.job.number;
+    if (l.by_number) data.siteNumber=String(id);
+    if (data.canPay && (preview || confirmed && confirmed===l.form_url)) data.ticket=ticket(env,l,data);
+    else if (data.canPay) {
+      data.canPay=false;
+      data.state='review';
+    }
+    return data;
+  }
+  // Предпросмотр ссылки (в том числе в мессенджере) не запускает обмен.
+  // Перед переходом в банк confirm заново проверяет сумму, попытку, Сбер и 1С.
+  async function preview(number) {
+    const code=await resolveNumber(number);
+    if (!code) return null;
+    return describe(Number(number),code,{preview:true});
   }
   async function summary(code) {
     const id=await resolve(code);
@@ -191,17 +224,7 @@ function managed({db,tx,env,bank,readState,verify,readPayments,notify=notifyMana
       const result=await sync(await last(db,id),{opening:true});
       confirmed=result.url;
     } catch { /* При недоступности банка или УТ оставляем сводку без перехода. */ }
-    const o=await snapshot(db,id);
-    const rows=await ledger(db,id), l=rows.at(-1);
-    check(o && l?.public_code===code && l.page_ref===ref(o.job?.ref));
-    const data=view(o,rows,env);
-    data.number=o.job.number;
-    if (data.canPay && confirmed && confirmed===l.form_url) data.ticket=ticket(env,l,data);
-    else if (data.canPay) {
-      data.canPay=false;
-      data.state='review';
-    }
-    return data;
+    return describe(id,code,{confirmed});
   }
 
   async function confirm(code,proof) {
@@ -257,7 +280,7 @@ function managed({db,tx,env,bank,readState,verify,readPayments,notify=notifyMana
       catch { console.warn('sber orders awaiting verification',row.id); }
     }
   }
-  return {sync,refresh,issue,tick,summary,confirm};
+  return {sync,refresh,issue,tick,summary,confirm,resolveNumber,preview};
 }
 
 async function callback(token,db,env=process.env) {

@@ -41,5 +41,12 @@ const onecForms = {
 const validOnecForm = value => typeof value === 'string' && Object.hasOwn(onecForms, value);
 const hasSavedCustomPayment = d => isCustomPayment(d?.payment) &&
   typeof d.paymentLabel === 'string' && !!d.paymentLabel.trim();
-module.exports = { PAYMENTS, checkoutPayments, onReceipt, requiresPaymentReview, isCustomPayment,
+// Публичный адрес по номеру доступен только для новых заказов с оплатой по ссылке.
+function markNewPayment(details) {
+  if (details.payment==='online' && process.env.SBER_ORDER_LINKS==='1') {
+    details.sberLink=true;
+    details.sberNumberLink=true;
+  }
+}
+module.exports = { PAYMENTS, checkoutPayments, onReceipt, requiresPaymentReview, isCustomPayment, markNewPayment,
   paymentOption, paymentLabel, paymentNote, onecForms, validOnecForm, hasSavedCustomPayment };

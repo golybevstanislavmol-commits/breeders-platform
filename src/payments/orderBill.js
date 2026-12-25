@@ -39,7 +39,8 @@ function origin(env) {
   } catch {}
   return '';
 }
-const publicLink=(env,link)=>origin(env)+'/pay#'+(link.public_code||link.code);
+const publicLink=(env,link)=>origin(env)+(link.managed && link.public_code && link.by_number===true
+  ? '/p/'+link.order_id : '/pay#'+(link.public_code||link.code));
 // Сумма на странице оплаты может меняться после отправки СМС.
 const message=(env,link)=>'№'+link.order_id+' '+publicLink(env,link);
 

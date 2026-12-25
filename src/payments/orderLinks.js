@@ -185,7 +185,9 @@ function service({db=pool,tx=inTx,env=process.env,bank=createOrderGateway(env),s
     check(pending && o.payment_state==='pending' && active(o,link) && link.expires_at>Date.now());
     return {redirect:link.form_url};
   }
-  return {execute,customer,summary:managed.summary,confirm:managed.confirm,tick:async()=>{if (ready(env)) await managed.tick();}};
+  return {execute,customer,summary:managed.summary,confirm:managed.confirm,
+    resolveNumber:managed.resolveNumber,preview:managed.preview,
+    tick:async()=>{if (ready(env)) await managed.tick();}};
 }
 function start() {
   if (!ready(process.env)) {

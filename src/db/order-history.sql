@@ -78,6 +78,9 @@ CREATE TABLE IF NOT EXISTS order_payment_pages (
   settled_revision integer
 );
 
+-- У ранее выданных ссылок остаётся только доступ по длинному коду.
+ALTER TABLE order_payment_pages ADD COLUMN IF NOT EXISTS by_number boolean NOT NULL DEFAULT false;
+
 -- При переходе сохраняем адрес последней выданной ссылки. Дальше он неизменен.
 INSERT INTO order_payment_pages(order_id,code,ut_ref)
   SELECT DISTINCT ON (order_id) order_id,code,ut_ref FROM order_payment_links

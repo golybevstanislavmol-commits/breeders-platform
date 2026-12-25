@@ -12,7 +12,7 @@ const redirect='https://bank.example/pay';
 function routes(service) {
   const handlers={};
   publicRoutes({get:(path,f)=>{handlers[path]=f;},post:(path,f)=>{handlers[path]=f;}},service);
-  return async(path,body={},kennelSub=false)=>{
+  return async(path,body={},kennelSub=false,params={})=>{
     const res={code:200,headers:{},
       set(h){Object.assign(this.headers,h);},
       status(n){this.code=n;return this;},
@@ -20,10 +20,24 @@ function routes(service) {
       send(html){this.html=html;},
       redirect(n,target){this.code=n;this.location=target;}
     };
-    await handlers[path]({path,body,kennelSub},res);
+    await handlers[path]({path,body,kennelSub,params},res);
     return res;
   };
 }
+
+test('Короткий адрес не работает на поддоменах и ограничивает запросы по номеру',async t=>{
+  t.mock.method(Date,'now',()=>10000);
+  let views=0,reads=0;
+  const run=routes({preview:async()=>{views++;return null;},resolveNumber:async()=>{reads++;return null;}});
+  assert.equal((await run('/p/:number',{},true,{number:'101'})).code,404);
+  assert.equal(views,0);
+  for(let i=0;i<12;i++) assert.equal((await run('/pay/open',{number:String(i+1)})).code,409);
+  const blocked=await run('/pay/open',{number:'101'});
+  assert.equal(blocked.code,429);
+  assert.equal(blocked.headers['Retry-After'],'60');
+  assert.equal(reads,12);
+  assert.equal((await run('/pay')).code,200);
+});
 
 test('Открытие и обновление показывают остаток. Переход в банк возможен только после подтверждения',async()=>{
   const calls=[];

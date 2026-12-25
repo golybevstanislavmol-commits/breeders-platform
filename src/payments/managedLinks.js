@@ -3,7 +3,7 @@ const {current}=require('../orderEditLocks');
 const {ref}=require('../onec/identity');
 const {rub}=require('../html');
 const {liveForm}=require('./gateway');
-const {check,amount,publicLink,message,contacts}=require('./orderBill');
+const {check,amount,numberLink,publicLink,message,contacts}=require('./orderBill');
 const {expiry,registration,verifyCallback}=require('./sberRegistration');
 const {enabled,error,validCode,snapshot,ledger,last,ready,sameOrder,validateUt,received,
   balance,usable,canRenew,stateFor,ticket}=require('./orderBalance');
@@ -22,15 +22,15 @@ async function panel(db,order,env,customer=false) {
     if (!enabled(env) || !['new','confirmed','shipped'].includes(order.status) || order.cancel_request_id) return null;
     const waitingReview=order.onec_review || o && (o.exchange==='error'||o.job?.shipment?.paymentConflict ||
       ready(o) && o.sber_next_try>Date.now());
-    return {state:waitingReview?'review':ready(o)?'registering':'waiting',amount:amount(order),total:amount(order)};
+    const data={state:waitingReview?'review':ready(o)?'registering':'waiting',amount:amount(order),total:amount(order)};
+    if (!customer && order.details.sberNumberLink===true) data.url=numberLink(env,order.id);
+    return data;
   }
   if (!l.managed || !l.public_code) return null;
   const data=view(o,rows,env);
-  // В момент первого запроса в Сбер страница уже зарезервирована, но ещё не открывается.
-  // При доплате прежняя страница остаётся доступной для просмотра статуса.
-  const issued=!l.by_number || (o.details.sberNumberLink===true && o.details.payment==='online' &&
-    rows.some(r=>r.managed && r.bank_id && !r.refused && r.ut_ref===l.page_ref));
-  if (issued && enabled(env) && !l.refused && (!customer || data.canPay)) data.url=publicLink(env,l);
+  // Адрес страницы известен с момента заказа. Переход в банк и СМС зависят от готовности оплаты.
+  if (enabled(env) && (!l.by_number || o.details.sberNumberLink===true && o.details.payment==='online') &&
+      !l.refused && (!customer || data.canPay)) data.url=publicLink(env,l);
   if (!customer) {
     const b=balance(o,rows);
     Object.assign(data,{code:l.code,sync:data.state!=='registering' && !l.refused,
@@ -181,15 +181,25 @@ function managed({db,tx,env,bank,readState,verify,readPayments,notify=notifyMana
     check(validCode(code));
     return (await db.query('SELECT order_id FROM order_payment_pages WHERE code=$1',[code])).rows[0]?.order_id;
   }
-  async function resolveNumber(number) {
+  async function numberPage(number) {
     check(typeof number==='string' && /^[1-9]\d{0,9}$/.test(number) && Number(number)<=2147483647);
-    const {rows:[page]}=await db.query(`SELECT p.code FROM order_payment_pages p
-      JOIN orders o ON o.id=p.order_id
-      WHERE p.order_id=$1 AND p.by_number
-        AND o.details @> '{"payment":"online","sberLink":true,"sberNumberLink":true}'::jsonb
-        AND EXISTS (SELECT FROM order_payment_links l WHERE l.order_id=p.order_id
-          AND l.managed AND l.ut_ref=p.ut_ref AND l.bank_id IS NOT NULL AND NOT l.refused)`,[number]);
-    return page?.code || null;
+    // До первого обмена могут отсутствовать и документ УТ, и банковская попытка.
+    // Без подтверждения регистрации публичный номер не разрешает никаких действий по платежу.
+    const {rows:[page]}=await db.query(`SELECT o.status,o.total,o.points_used,o.cancel_request_id,
+        jsonb_build_object('delivery_price',o.details->'delivery_price') AS details,
+        o.details->'payment_review' AS review,
+        CASE WHEN EXISTS (SELECT FROM order_payment_links l WHERE l.order_id=p.order_id
+          AND l.managed AND l.ut_ref=p.ut_ref AND l.bank_id IS NOT NULL AND NOT l.refused)
+          THEN p.code END AS code,
+        EXISTS (SELECT FROM order_payment_links l WHERE l.order_id=o.id
+          AND (l.failed_at IS NOT NULL OR l.refused)) AS failed
+      FROM orders o LEFT JOIN order_payment_pages p ON p.order_id=o.id
+      WHERE o.id=$1 AND (p.order_id IS NULL OR p.by_number)
+        AND o.details @> '{"payment":"online","sberLink":true,"sberNumberLink":true}'::jsonb`,[number]);
+    return page;
+  }
+  async function resolveNumber(number) {
+    return (await numberPage(number))?.code || null;
   }
   async function refresh(id,opening) {
     const rows=await ledger(db,id), l=rows.at(-1);
@@ -216,9 +226,14 @@ function managed({db,tx,env,bank,readState,verify,readPayments,notify=notifyMana
   // Предпросмотр ссылки (в том числе в мессенджере) не запускает обмен.
   // Перед переходом в банк confirm заново проверяет сумму, попытку, Сбер и 1С.
   async function preview(number) {
-    const code=await resolveNumber(number);
-    if (!code) return null;
-    return describe(Number(number),code,{preview:true});
+    const page=await numberPage(number);
+    if (!page) return null;
+    if (page.code) return describe(Number(number),page.code,{preview:true});
+    if (!enabled(env)) return null;
+    const state=page.status==='cancelled'?'cancelled':
+      page.failed || page.review || page.cancel_request_id || !['new','confirmed','shipped'].includes(page.status)
+        ? 'review' : 'waiting';
+    return {siteNumber:number,state,total:amount(page),registered:false,canPay:false};
   }
   async function summary(code) {
     const id=await resolve(code);

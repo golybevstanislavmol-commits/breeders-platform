@@ -151,16 +151,55 @@ function paymentPanel(o,action,token) {
   </section>`;
 }
 
-const page=(title,content)=>String(html`<!doctype html><html lang="ru"><head>
+const page=(title,content,waiting=false)=>String(html`<!doctype html><html lang="ru"><head>
   <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
   <title>Оплата заказа · КотМатрос</title><link rel="stylesheet" href="/style.css?v=88">
+  <link rel="stylesheet" href="/paymentPage.css?v=1">
   </head><body class="pay-page"><main>
-    <img src="/brand/logo.svg" width="136" height="40" alt="КотМатрос">
-    <section class="panel"><h1>${title}</h1>${content}</section>
+    <header><img src="/brand/logo.svg" width="136" height="40" alt="КотМатрос">
+      ${waiting && html`<span>${title}</span>`}</header>
+    <section class="panel ${waiting?'pay-wait':''}">${!waiting && html`<h1>${title}</h1>`}${content}</section>
   </main></body></html>`);
+
+function refreshPage(number) {
+  return html`<form method="get" action="/p/${number}">
+    <button class="pay-reload" type="submit">
+      <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none"
+        stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M20 10a8 8 0 1 0-1 6M20 4v6h-6"/>
+      </svg>Обновить статус
+    </button>
+  </form>`;
+}
+
+function waitingPage(number,data,view,alert) {
+  return page('Заказ № '+number,html`
+    <div class="pay-sky" aria-hidden="true">
+      <img src="/brand/cat.svg" width="132" height="112" alt="">
+      <svg viewBox="0 0 300 158" width="300" height="158" fill="none">
+        <path fill="#fff" d="M8 103a12 12 0 0 1 12-12 18 18 0 0 1 35 4 8 8 0 0 1 8 8Z
+          M214 55a9 9 0 0 1 10-10 15 15 0 0 1 29-3 13 13 0 0 1 15 13Z"/>
+        <path fill="#ffb438" d="m53 28 4 11 10 4-10 4-4 11-4-11-10-4 10-4ZM250 96l3 7 7 3-7 3-3 7-3-7-7-3 7-3Z"/>
+        <g stroke="#61c1ed" stroke-width="3" stroke-linecap="round"><path d="M205 20v10m-5-5h10M63 124v9m-4-4h8"/></g>
+        <circle cx="192" cy="112" r="35" fill="white"/>
+        <circle cx="192" cy="112" r="29" stroke="#197bb5" stroke-width="5"/>
+        <path d="M192 96v16l11 6" stroke="#1e5274" stroke-linecap="round" stroke-linejoin="round" stroke-width="4"/>
+        <circle cx="192" cy="112" r="4" fill="#f35d6b"/>
+      </svg>
+    </div>
+    <h1>Заказ согласовывается</h1>
+    ${alert}
+    <p>Проверяем состав и сумму заказа. После согласования на этой странице появится кнопка ${data.paid>0?'доплаты':'оплаты'}.</p>
+    ${data.paid>0 ? amounts(data,view) : html`<dl class="pay-estimate">
+      <dt>Сумма заказа</dt><dd>${money(data.total)}</dd>
+    </dl>`}
+    ${refreshPage(number)}`,true);
+}
 
 function paymentSummary(code,data,{changed=false,back=false,number=data.siteNumber}={}) {
   const view=status(data,'public');
+  const alert=changed && html`<p class="pay-alert" role="alert">Сумма или статус заказа могли измениться. Проверьте актуальные данные.</p>`;
+  if (number && view.state==='waiting') return waitingPage(number,data,view,alert);
   const canPay=view.managed && view.canPay && typeof data.ticket==='string' && data.ticket.length>0;
   const note=guidance(number ? {...data,paidAt:null} : data,view);
   // На открытой странице используем только номер сайта. Код страницы и номер 1С не выдаём.
@@ -169,7 +208,7 @@ function paymentSummary(code,data,{changed=false,back=false,number=data.siteNumb
   const label=number || data.number;
   return page(label?'Заказ № '+label:'Оплата заказа',html`
     <span class="pay-status pay-status-${view.tone}">${view.label}</span>
-    ${changed && html`<p class="pay-alert" role="alert">Сумма или статус заказа могли измениться. Проверьте актуальные данные.</p>`}
+    ${alert}
     ${amounts(data,view)}
     ${note && html`<p class="muted">${note}</p>`}
     ${(back || changed) && canPay && html`<p class="muted">Если деньги уже списаны, не платите повторно. Обновите статус через минуту.</p>`}
@@ -177,10 +216,10 @@ function paymentSummary(code,data,{changed=false,back=false,number=data.siteNumb
       ${hidden}<input type="hidden" name="ticket" value="${data.ticket}">
       <button class="btn-cta" type="submit">${data.paid>0?'Доплатить':'Оплатить'} ${money(data.due)}</button>
     </form>`}
-    <form method="post" action="/pay/open">
+    ${number && data.registered===false ? refreshPage(number) : html`<form method="post" action="/pay/open">
       ${hidden}<input type="hidden" name="back" value="1">
       <button class="btn-ghost-s" type="submit">Обновить статус</button>
-    </form>`);
+    </form>`}`);
 }
 
 function publicRoutes(app,service) {
@@ -228,7 +267,7 @@ function publicRoutes(app,service) {
       const data=await service.preview(number);
       if (data) return res.send(paymentSummary(null,data,{number}));
     } catch { /* Не раскрываем причину недоступности заказа. */ }
-    return res.sendStatus(404);
+    return res.status(404).send(page('Заказ не найден','Проверьте ссылку или запросите её у менеджера.'));
   });
   async function pageCode(body) {
     if (body.number===undefined) return body.code;

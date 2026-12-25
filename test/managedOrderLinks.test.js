@@ -5,6 +5,7 @@ const { once } = require('node:events');
 const { startLocal } = require('../scripts/local-test');
 const { fingerprint } = require('../src/onec/exchange');
 const { service, panel, customerPanel } = require('../src/payments/orderLinks');
+const { paymentPanel, publicRoutes } = require('../src/payments/orderLinkView');
 const { callback } = require('../src/payments/managedLinks');
 const { PaymentError, message } = require('../src/payments/orderBill');
 const { parts } = require('../public/smsText');
@@ -96,6 +97,22 @@ async function callbackRoute(t, db) {
   });
 }
 
+async function numberRoute({ sub, api }) {
+  const express = require('express');
+  const app = express();
+  app.use(express.urlencoded({extended:false}));
+  require('../src/photos').photoRoutes(app);
+  publicRoutes(app, api);
+  const server = app.listen(0, '127.0.0.1');
+  sub.after(() => server.close());
+  await once(server, 'listening');
+  const base = 'http://127.0.0.1:' + server.address().port;
+  const post = (path, fields) => fetch(base + path, {
+    method:'POST', body:new URLSearchParams(fields), redirect:'manual',
+  });
+  return { base, post };
+}
+
 function mockBank() {
   const attempts = new Map(), calls = [];
   return {
@@ -155,8 +172,8 @@ test('Автоматические ссылки Сбера после прове
       catch (e) { await db.query('ROLLBACK TO payment'); throw e; }
       finally { await db.query('RELEASE SAVEPOINT payment'); }
     };
-    const order = async ({ managed = true, ready = true, byNumber = true } = {}) => {
-      const details = { method: 'pickup', payment: 'online', delivery_price: 0, phone: buyer.phone };
+    const order = async ({ managed = true, ready = true, byNumber = true, payment = 'online', synced = true } = {}) => {
+      const details = { method: 'pickup', payment, delivery_price: 0, phone: buyer.phone };
       if (managed) details.sberLink = true;
       if (managed && byNumber) details.sberNumberLink = true;
       const o = await first("INSERT INTO orders(user_id,created_by,status,onec_auto,total,items,details,address) VALUES ($1,$2,'new',true,23,$3,$4,'') RETURNING *",
@@ -166,8 +183,9 @@ test('Автоматические ссылки Сбера после прове
         dispatch: true, map: { retail: true }, warehouse: 'locked', remote: 'КОбеспечению',
         hash: fingerprint(o), shipment: { paymentReady: ready }, doc: { СуммаДокумента: 23 },
       };
-      await db.query("INSERT INTO ut_orders(order_id,state,job) VALUES($1,'synced',$2)", [o.id, job]);
-      return { ...o, exchange: 'synced', remote_ref: job.ref, remote_shipment: job.shipment, job };
+      if (synced) await db.query("INSERT INTO ut_orders(order_id,state,job) VALUES($1,'synced',$2)", [o.id, job]);
+      return synced ? { ...o, exchange: 'synced', remote_ref: job.ref, remote_shipment: job.shipment, job }
+        : { ...o, job };
     };
     const req = (o, action, code, body = {}) => ({
       user: manager, params: { id: String(o.id) },
@@ -217,6 +235,41 @@ test('Автоматические ссылки Сбера после прове
     await run({ sub, api, makeApi, order, req, bank, sent, verified, reads, notifications, due, link, status, resize, poll });
   });
 
+  // До первой регистрации копируется постоянный адрес, а действия с деньгами закрыты.
+  async function checkWaiting(ctx, routes, o, attempt) {
+    const { api, bank, reads, verified, sent } = ctx;
+    const { base, post } = routes;
+    const number = String(o.id), path = '/p/' + number;
+    const calls = () => [bank.calls.length, reads.length, verified.length, sent.length];
+    const before = calls();
+    const staff = await panel(db, o, env);
+    assert.equal(staff.url, publicUrl(o.id));
+    assert.ok(!staff.canPay && !staff.contacts && !staff.message);
+    const panelHtml = String(paymentPanel({ ...o, checkoutLink: staff }, '/test', 'token'));
+    assert.ok(panelHtml.includes('readonly value="' + staff.url + '"'));
+    assert.match(panelHtml, /data-copy-payment/);
+    assert.doesNotMatch(panelHtml, /value="sms"|Отправить по СМС/);
+    assert.ok(!(await customerPanel(db, o, env))?.url);
+    assert.equal(await api.resolveNumber(number), null);
+    const preview = await api.preview(number);
+    assert.equal(preview.state, attempt ? 'review' : 'waiting');
+    assert.ok(!preview.ticket && !preview.canPay);
+    const response = await fetch(base + path, { redirect:'manual' });
+    assert.equal(response.status, 200);
+    assert.equal(response.headers.get('cache-control'), 'no-store');
+    const html = await response.text();
+    if (!attempt) assert.match(html, /Заказ согласовывается/);
+    assert.match(html, /Обновить статус/);
+    assert.ok(html.includes('action="' + path + '"'));
+    assert.doesNotMatch(html, /\/pay\/(confirm|open)|ticket|name="code"|>Оплатить|>Доплатить|СМС|1С|sberbank\.ru/i);
+    for (const value of [o.job.number, buyer.phone, 'Корм', '231244', attempt?.code].filter(Boolean))
+      assert.ok(!html.includes(value));
+    const blocked = await post('/pay/confirm', { number, ticket:'A'.repeat(43) });
+    assert.equal(blocked.status, 409);
+    assert.equal(blocked.headers.get('location'), null);
+    assert.deepEqual(calls(), before);
+  }
+
   await scenario('Старые заказы и неполная готовность склада не запускают регистрацию', async ({ api, order, bank }) => {
     const old = await order({ managed: false });
     await api.tick();
@@ -239,6 +292,37 @@ test('Автоматические ссылки Сбера после прове
     assert.equal((await customerPanel(db, o, env)).url, url);
     assert.equal(await api.resolveNumber(String(o.id)), null);
     await offer(api, code);
+  });
+
+  await scenario('До регистрации страница по номеру недоступна старым заказам и оплате при получении', async ctx => {
+    const { api, order, bank, reads } = ctx;
+    const { base, post } = await numberRoute(ctx);
+    for (const options of [{ byNumber:false }, { payment:'qr_cash' }, { managed:false }]) {
+      const o = await order({ ...options, ready:false });
+      const number = String(o.id);
+      assert.equal((await fetch(base + '/p/' + number)).status, 404);
+      assert.equal((await post('/pay/confirm', { number, ticket:'A'.repeat(43) })).status, 409);
+      assert.equal(await api.resolveNumber(number), null);
+      assert.ok(!(await panel(db, o, env))?.url);
+    }
+    assert.equal(bank.calls.length, 0);
+    assert.equal(reads.length, 0);
+  });
+
+  await scenario('До согласования учитываются доставка и баллы. Отменённый заказ не ждёт оплаты', async ctx => {
+    const { api, order, bank, reads } = ctx;
+    const o=await order({synced:false}), number=String(o.id);
+    await db.query(`UPDATE orders SET points_used=2,details=details||'{"delivery_price":5.75,"method":"courier"}'
+      WHERE id=$1`,[o.id]);
+    const page=await api.preview(number);
+    assert.equal(page.total,2675);
+    assert.equal(page.state,'waiting');
+    await db.query("UPDATE orders SET status='cancelled' WHERE id=$1",[o.id]);
+    const cancelled=await api.preview(number);
+    assert.equal(cancelled.state,'cancelled');
+    assert.ok(!cancelled.canPay && !cancelled.ticket);
+    assert.equal(await api.resolveNumber(number),null);
+    assert.equal(bank.calls.length+reads.length,0);
   });
 
   await scenario('Нет выдачи без положительной сверки и точного неоплаченного остатка', async ({ makeApi, order, bank, due, link }) => {
@@ -303,21 +387,17 @@ test('Автоматические ссылки Сбера после прове
   });
 
   await scenario('Открытая страница по номеру сайта показывает только оплату. Устаревшая сумма не ведёт в банк', async ctx => {
-    const {sub, api, order, bank, reads, link, resize, poll} = ctx;
-    const express = require('express');
-    const app = express();
-    app.use(express.urlencoded({extended:false}));
-    require('../src/photos').photoRoutes(app);
-    require('../src/payments/orderLinkView').publicRoutes(app,api);
-    const server=app.listen(0,'127.0.0.1');
-    sub.after(()=>server.close());
-    await once(server,'listening');
-    const base='http://127.0.0.1:'+server.address().port;
-    const o=await order(), number=String(o.id), url=base+'/p/'+number;
-    const post=(path,fields)=>fetch(base+path,{method:'POST',body:new URLSearchParams(fields),redirect:'manual'});
-    assert.equal((await fetch(url)).status,404);
+    const {api, order, bank, reads, link, resize, poll} = ctx;
+    const routes=await numberRoute(ctx), {base, post}=routes;
+    const o=await order({synced:false}), number=String(o.id), url=base+'/p/'+number;
+    await checkWaiting(ctx, routes, o);
+    await db.query("INSERT INTO ut_orders(order_id,state,job) VALUES($1,'synced',$2)",
+      [o.id, {...o.job, shipment:{ paymentReady:false }}]);
+    await checkWaiting(ctx, routes, o);
+    await db.query('UPDATE ut_orders SET job=$2 WHERE order_id=$1', [o.id, o.job]);
     await api.tick();
     const issued=await link(o);
+    assert.equal((await panel(db, o, env)).url, publicUrl(o.id));
     const before=[bank.calls.length,reads.length];
     const read=async(response)=>{
       assert.equal(response.headers.get('cache-control'),'no-store');
@@ -465,9 +545,7 @@ test('Автоматические ссылки Сбера после прове
     await api.tick();
     const attempt = await link(o);
     assert.equal(attempt.form_url, null);
-    assert.ok(!(await customerPanel(db, o, env))?.url);
-    assert.ok(!(await panel(db, o, env))?.url);
-    assert.equal(await api.preview(String(o.id)), null);
+    await checkWaiting(ctx, await numberRoute(ctx), o, attempt);
     await assert.rejects(api.execute(req(o, 'renew', attempt.code)));
     await due(o);
     await api.tick();

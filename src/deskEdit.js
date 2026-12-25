@@ -85,7 +85,10 @@ function parse(o,b,cfg,total,actor) {
   }
   if (d.addr && (d.addr.city!==prev.addr?.city || d.addr.street!==prev.addr?.street)) d.addr.label=d.addr_label='';
   if (!input.contact) delete d.contact;
-  if (prev.sberLink===true && d.payment===prev.payment) d.sberLink=true;
+  if (prev.sberLink===true && d.payment===prev.payment) {
+    d.sberLink=true;
+    if (prev.sberNumberLink===true) d.sberNumberLink=true;
+  }
   if (prev.payment_review || (prev.payment!==d.payment && reviewPayment(o))) d.payment_review=true;
   if (keep) {
     check(d.method==='courier' && prev.method==='courier' && total===o.total &&

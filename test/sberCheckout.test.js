@@ -45,7 +45,8 @@ for (const enabled of [false, true]) {
     for (const payment of payments) {
       const marked = enabled && payment === 'online';
       const body = { method:'courier', city:'Москва', street:'Первая 1', payment,
-        ...(!marked && { sberLink:'1', 'details[sberLink]':'true', SBER_ORDER_LINKS:'1' }) };
+        ...(!marked && { sberLink:'1', sberNumberLink:'1', 'details[sberNumberLink]':'true',
+          'details[sberLink]':'true', SBER_ORDER_LINKS:'1' }) };
       await shop('/app/cart', { product_id:product.id, qty:1 });
       const checkout = await shop('/app/checkout');
       assert.ok(checkout.text.includes('name="payment" value="' + payment + '"'));
@@ -64,6 +65,7 @@ for (const enabled of [false, true]) {
       for (const { details } of rows) {
         assert.equal(details.payment, payment);
         assert.equal(details.sberLink, marked ? true : undefined);
+        assert.equal(details.sberNumberLink, marked ? true : undefined);
       }
     }
     assert.equal((await db.query('SELECT FROM order_payment_links')).rowCount, 0);

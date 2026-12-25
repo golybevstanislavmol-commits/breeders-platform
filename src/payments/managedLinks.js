@@ -3,7 +3,7 @@ const {current}=require('../orderEditLocks');
 const {ref}=require('../onec/identity');
 const {rub}=require('../html');
 const {liveForm}=require('./gateway');
-const {check,amount,publicLink,message,contacts}=require('./orderBill');
+const {check,amount,numberLink,publicLink,message,contacts}=require('./orderBill');
 const {expiry,registration,verifyCallback}=require('./sberRegistration');
 const {enabled,error,validCode,snapshot,ledger,last,ready,sameOrder,validateUt,received,
   balance,usable,canRenew,stateFor,ticket}=require('./orderBalance');
@@ -22,18 +22,22 @@ async function panel(db,order,env,customer=false) {
     if (!enabled(env) || !['new','confirmed','shipped'].includes(order.status) || order.cancel_request_id) return null;
     const waitingReview=order.onec_review || o && (o.exchange==='error'||o.job?.shipment?.paymentConflict ||
       ready(o) && o.sber_next_try>Date.now());
-    return {state:waitingReview?'review':ready(o)?'registering':'waiting',amount:amount(order),total:amount(order)};
+    const data={state:waitingReview?'review':ready(o)?'registering':'waiting',amount:amount(order),total:amount(order)};
+    if (!customer && order.details.sberNumberLink===true) data.url=numberLink(env,order.id);
+    return data;
   }
   if (!l.managed || !l.public_code) return null;
   const data=view(o,rows,env);
-  if (enabled(env) && !l.refused && (!customer || data.canPay)) data.url=publicLink(env,l);
+  // Адрес страницы известен с момента заказа. Переход в банк и СМС зависят от готовности оплаты.
+  if (enabled(env) && (!l.by_number || o.details.sberNumberLink===true && o.details.payment==='online') &&
+      !l.refused && (!customer || data.canPay)) data.url=publicLink(env,l);
   if (!customer) {
     const b=balance(o,rows);
     Object.assign(data,{code:l.code,sync:data.state!=='registering' && !l.refused,
       renew:canRenew(o,l,b,env),bankPaid:b.bankPaid,utPaid:b.utPaid,
       history:rows.map(r=>({number:r.bank_number,amount:Number(r.amount_kopecks),paid:received(r),
         state:r.state || (r.failed_at?'review':'registering'),paidAt:r.paid_at,createdAt:r.created_at}))});
-    if (data.canPay) Object.assign(data,{smsAt:l.sms_at,contacts:contacts(order),message:message(env,l)});
+    if (data.canPay && data.url) Object.assign(data,{smsAt:l.sms_at,contacts:contacts(order),message:message(env,l)});
   }
   return data;
 }
@@ -88,7 +92,8 @@ function managed({db,tx,env,bank,readState,verify,readPayments,notify=notifyMana
           next_check,created_at,credit_kopecks,total_kopecks)
         VALUES($1,$2,$3,$4,$5,$6,$7,true,$8,$9,now()+interval '1 minute',clock_timestamp(),$10,$11) RETURNING *`,
         [code,id,number,o.edit_revision,b.due,actor,expiry(),o.job.hash,o.job.ref,b.paid,b.total]);
-      if (!l) await c.query('INSERT INTO order_payment_pages(order_id,code,ut_ref) VALUES($1,$2,$3)',[id,code,o.job.ref]);
+      if (!l) await c.query('INSERT INTO order_payment_pages(order_id,code,ut_ref,by_number) VALUES($1,$2,$3,$4)',
+        [id,code,o.job.ref,o.details.sberNumberLink===true]);
       await remember(c,o,p,rows);
       const data=registration({...link,code:l?.public_code||code,buyer_email:o.buyer_email},env);
       return {link,data};
@@ -176,12 +181,59 @@ function managed({db,tx,env,bank,readState,verify,readPayments,notify=notifyMana
     check(validCode(code));
     return (await db.query('SELECT order_id FROM order_payment_pages WHERE code=$1',[code])).rows[0]?.order_id;
   }
+  async function numberPage(number) {
+    check(typeof number==='string' && /^[1-9]\d{0,9}$/.test(number) && Number(number)<=2147483647);
+    // До первого обмена могут отсутствовать и документ УТ, и банковская попытка.
+    // Без подтверждения регистрации публичный номер не разрешает никаких действий по платежу.
+    const {rows:[page]}=await db.query(`SELECT o.status,o.total,o.points_used,o.cancel_request_id,
+        jsonb_build_object('delivery_price',o.details->'delivery_price') AS details,
+        o.details->'payment_review' AS review,
+        CASE WHEN EXISTS (SELECT FROM order_payment_links l WHERE l.order_id=p.order_id
+          AND l.managed AND l.ut_ref=p.ut_ref AND l.bank_id IS NOT NULL AND NOT l.refused)
+          THEN p.code END AS code,
+        EXISTS (SELECT FROM order_payment_links l WHERE l.order_id=o.id
+          AND (l.failed_at IS NOT NULL OR l.refused)) AS failed
+      FROM orders o LEFT JOIN order_payment_pages p ON p.order_id=o.id
+      WHERE o.id=$1 AND (p.order_id IS NULL OR p.by_number)
+        AND o.details @> '{"payment":"online","sberLink":true,"sberNumberLink":true}'::jsonb`,[number]);
+    return page;
+  }
+  async function resolveNumber(number) {
+    return (await numberPage(number))?.code || null;
+  }
   async function refresh(id,opening) {
     const rows=await ledger(db,id), l=rows.at(-1);
     if (opening) {
       for (const r of rows) if (r!==l && r.bank_id && ['paid','expired','reversed'].includes(r.state)) await sync(r);
     }
     return sync(l,{opening});
+  }
+  async function describe(id,code,{preview=false,confirmed}={}) {
+    const o=await snapshot(db,id);
+    const rows=await ledger(db,id), l=rows.at(-1);
+    check(o && l?.public_code===code && l.page_ref===ref(o.job?.ref));
+    if (preview) check(l.by_number && o.details.sberNumberLink===true && o.details.payment==='online');
+    const data=view(o,rows,env);
+    data.number=l.by_number ? String(id) : o.job.number;
+    if (l.by_number) data.siteNumber=String(id);
+    if (data.canPay && (preview || confirmed && confirmed===l.form_url)) data.ticket=ticket(env,l,data);
+    else if (data.canPay) {
+      data.canPay=false;
+      data.state='review';
+    }
+    return data;
+  }
+  // Предпросмотр ссылки (в том числе в мессенджере) не запускает обмен.
+  // Перед переходом в банк confirm заново проверяет сумму, попытку, Сбер и 1С.
+  async function preview(number) {
+    const page=await numberPage(number);
+    if (!page) return null;
+    if (page.code) return describe(Number(number),page.code,{preview:true});
+    if (!enabled(env)) return null;
+    const state=page.status==='cancelled'?'cancelled':
+      page.failed || page.review || page.cancel_request_id || !['new','confirmed','shipped'].includes(page.status)
+        ? 'review' : 'waiting';
+    return {siteNumber:number,state,total:amount(page),registered:false,canPay:false};
   }
   async function summary(code) {
     const id=await resolve(code);
@@ -191,17 +243,7 @@ function managed({db,tx,env,bank,readState,verify,readPayments,notify=notifyMana
       const result=await sync(await last(db,id),{opening:true});
       confirmed=result.url;
     } catch { /* При недоступности банка или УТ оставляем сводку без перехода. */ }
-    const o=await snapshot(db,id);
-    const rows=await ledger(db,id), l=rows.at(-1);
-    check(o && l?.public_code===code && l.page_ref===ref(o.job?.ref));
-    const data=view(o,rows,env);
-    data.number=o.job.number;
-    if (data.canPay && confirmed && confirmed===l.form_url) data.ticket=ticket(env,l,data);
-    else if (data.canPay) {
-      data.canPay=false;
-      data.state='review';
-    }
-    return data;
+    return describe(id,code,{confirmed});
   }
 
   async function confirm(code,proof) {
@@ -257,7 +299,7 @@ function managed({db,tx,env,bank,readState,verify,readPayments,notify=notifyMana
       catch { console.warn('sber orders awaiting verification',row.id); }
     }
   }
-  return {sync,refresh,issue,tick,summary,confirm};
+  return {sync,refresh,issue,tick,summary,confirm,resolveNumber,preview};
 }
 
 async function callback(token,db,env=process.env) {

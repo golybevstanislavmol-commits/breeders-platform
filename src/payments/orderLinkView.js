@@ -31,7 +31,7 @@ function status(link,audience='customer') {
   const canPay=state==='pending' && valid && (!managed || (link.canPay===true &&
     known(link.due) && link.due>0 && !link.overpaid));
   const url=(managed || canPay) &&
-    /^https:\/\/[^/\s]+\/pay#[\w-]{22}$/.test(link.url) && link.url;
+    /^https:\/\/[^/\s?#@]+\/(?:pay#[\w-]{22}|p\/[1-9]\d{0,9})$/.test(link.url) && link.url;
   const title=audience==='staff' && state==='waiting' ? 'Ждем расходник' :
     managed && state==='pending' && link.paid>0 ? 'Частично оплачено' :
     managed && state==='expired' ? 'Срок оплаты истёк' : label;
@@ -151,22 +151,64 @@ function paymentPanel(o,action,token) {
   </section>`;
 }
 
-const page=(title,content)=>String(html`<!doctype html><html lang="ru"><head>
+const page=(title,content,waiting=false)=>String(html`<!doctype html><html lang="ru"><head>
   <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
   <title>Оплата заказа · КотМатрос</title><link rel="stylesheet" href="/style.css?v=88">
+  <link rel="stylesheet" href="/paymentPage.css?v=1">
   </head><body class="pay-page"><main>
-    <img src="/brand/logo.svg" width="136" height="40" alt="КотМатрос">
-    <section class="panel"><h1>${title}</h1>${content}</section>
+    <header><img src="/brand/logo.svg" width="136" height="40" alt="КотМатрос">
+      ${waiting && html`<span>${title}</span>`}</header>
+    <section class="panel ${waiting?'pay-wait':''}">${!waiting && html`<h1>${title}</h1>`}${content}</section>
   </main></body></html>`);
 
-function paymentSummary(code,data,{changed=false,back=false}={}) {
+function refreshPage(number) {
+  return html`<form method="get" action="/p/${number}">
+    <button class="pay-reload" type="submit">
+      <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none"
+        stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M20 10a8 8 0 1 0-1 6M20 4v6h-6"/>
+      </svg>Обновить статус
+    </button>
+  </form>`;
+}
+
+function waitingPage(number,data,view,alert) {
+  return page('Заказ № '+number,html`
+    <div class="pay-sky" aria-hidden="true">
+      <img src="/brand/cat.svg" width="132" height="112" alt="">
+      <svg viewBox="0 0 300 158" width="300" height="158" fill="none">
+        <path fill="#fff" d="M8 103a12 12 0 0 1 12-12 18 18 0 0 1 35 4 8 8 0 0 1 8 8Z
+          M214 55a9 9 0 0 1 10-10 15 15 0 0 1 29-3 13 13 0 0 1 15 13Z"/>
+        <path fill="#ffb438" d="m53 28 4 11 10 4-10 4-4 11-4-11-10-4 10-4ZM250 96l3 7 7 3-7 3-3 7-3-7-7-3 7-3Z"/>
+        <g stroke="#61c1ed" stroke-width="3" stroke-linecap="round"><path d="M205 20v10m-5-5h10M63 124v9m-4-4h8"/></g>
+        <circle cx="192" cy="112" r="35" fill="white"/>
+        <circle cx="192" cy="112" r="29" stroke="#197bb5" stroke-width="5"/>
+        <path d="M192 96v16l11 6" stroke="#1e5274" stroke-linecap="round" stroke-linejoin="round" stroke-width="4"/>
+        <circle cx="192" cy="112" r="4" fill="#f35d6b"/>
+      </svg>
+    </div>
+    <h1>Заказ согласовывается</h1>
+    ${alert}
+    <p>Проверяем состав и сумму заказа. После согласования на этой странице появится кнопка ${data.paid>0?'доплаты':'оплаты'}.</p>
+    ${data.paid>0 ? amounts(data,view) : html`<dl class="pay-estimate">
+      <dt>Сумма заказа</dt><dd>${money(data.total)}</dd>
+    </dl>`}
+    ${refreshPage(number)}`,true);
+}
+
+function paymentSummary(code,data,{changed=false,back=false,number=data.siteNumber}={}) {
   const view=status(data,'public');
+  const alert=changed && html`<p class="pay-alert" role="alert">Сумма или статус заказа могли измениться. Проверьте актуальные данные.</p>`;
+  if (number && view.state==='waiting') return waitingPage(number,data,view,alert);
   const canPay=view.managed && view.canPay && typeof data.ticket==='string' && data.ticket.length>0;
-  const note=guidance(data,view);
-  const hidden=html`<input type="hidden" name="code" value="${code}">`;
-  return page(data.number?'Заказ № '+data.number:'Оплата заказа',html`
+  const note=guidance(number ? {...data,paidAt:null} : data,view);
+  // На открытой странице используем только номер сайта. Код страницы и номер 1С не выдаём.
+  const hidden=number ? html`<input type="hidden" name="number" value="${number}">` :
+    html`<input type="hidden" name="code" value="${code}">`;
+  const label=number || data.number;
+  return page(label?'Заказ № '+label:'Оплата заказа',html`
     <span class="pay-status pay-status-${view.tone}">${view.label}</span>
-    ${changed && html`<p class="pay-alert" role="alert">Сумма или статус заказа могли измениться. Проверьте актуальные данные.</p>`}
+    ${alert}
     ${amounts(data,view)}
     ${note && html`<p class="muted">${note}</p>`}
     ${(back || changed) && canPay && html`<p class="muted">Если деньги уже списаны, не платите повторно. Обновите статус через минуту.</p>`}
@@ -174,13 +216,29 @@ function paymentSummary(code,data,{changed=false,back=false}={}) {
       ${hidden}<input type="hidden" name="ticket" value="${data.ticket}">
       <button class="btn-cta" type="submit">${data.paid>0?'Доплатить':'Оплатить'} ${money(data.due)}</button>
     </form>`}
-    <form method="post" action="/pay/open">
+    ${number && data.registered===false ? refreshPage(number) : html`<form method="post" action="/pay/open">
       ${hidden}<input type="hidden" name="back" value="1">
       <button class="btn-ghost-s" type="submit">Обновить статус</button>
-    </form>`);
+    </form>`}`);
 }
 
 function publicRoutes(app,service) {
+  // Запросы к банку и 1С ограничиваем отдельно от обычных просмотров.
+  const counts=new Map();
+  let minute;
+  function limited(req,res,action) {
+    const now=Math.floor(Date.now()/60000);
+    if (minute!==now) { counts.clear(); minute=now; }
+    const key=action+':'+req.ip;
+    const count=counts.get(key)||0;
+    if (count>=(action==='view'?60:12) || counts.size>=10000) {
+      res.set({'Retry-After':'60'});
+      res.status(429).send(page('Попробуйте через минуту','Слишком много запросов. Если деньги уже списаны, не платите повторно.'));
+      return true;
+    }
+    counts.set(key,count+1);
+    return false;
+  }
   function headers(res) {
     // Формам на этом же сайте нужен Origin, при переходе в банк адрес не передаём.
     res.set({'Referrer-Policy':'same-origin','Cache-Control':'no-store','X-Robots-Tag':'noindex',
@@ -200,21 +258,42 @@ function publicRoutes(app,service) {
   }
   app.get('/pay',open);
   app.get('/pay/result',open);
+  app.get('/p/:number',async(req,res)=>{
+    if (req.kennelSub) return res.sendStatus(404);
+    headers(res);
+    if (limited(req,res,'view')) return;
+    const {number}=req.params;
+    try {
+      const data=await service.preview(number);
+      if (data) return res.send(paymentSummary(null,data,{number}));
+    } catch { /* Не раскрываем причину недоступности заказа. */ }
+    return res.status(404).send(page('Заказ не найден','Проверьте ссылку или запросите её у менеджера.'));
+  });
+  async function pageCode(body) {
+    if (body.number===undefined) return body.code;
+    if (body.code!==undefined) return null;
+    return service.resolveNumber(body.number);
+  }
   app.post('/pay/open',async(req,res)=>{
     if(req.kennelSub) return res.sendStatus(404);
     headers(res);
-    const {code}=req.body, back=req.body.back==='1';
-    if (!validCode(code)) return unavailable(res);
+    const {number}=req.body, back=req.body.back==='1';
+    if (number!==undefined && limited(req,res,'refresh')) return;
     try {
+      const code=await pageCode(req.body);
+      if (!validCode(code)) return unavailable(res);
       const data=await service.summary(code,back);
-      if (data===null) return result(res,await service.customer(code,back));
-      return res.send(paymentSummary(code,data,{back}));
+      if (data===null) return number===undefined ? result(res,await service.customer(code,back)) : unavailable(res);
+      return res.send(paymentSummary(code,data,{back,number}));
     } catch { return unavailable(res); }
   });
   app.post('/pay/confirm',async(req,res)=>{
     if(req.kennelSub) return res.sendStatus(404);
     headers(res);
-    const {code,ticket}=req.body;
+    const {number,ticket}=req.body;
+    if (number!==undefined && limited(req,res,'confirm')) return;
+    let code;
+    try { code=await pageCode(req.body); } catch { return unavailable(res); }
     if (!validCode(code)) return unavailable(res);
     if (typeof ticket==='string' && ticket) {
       try {
@@ -224,7 +303,7 @@ function publicRoutes(app,service) {
     }
     try {
       const data=await service.summary(code,false);
-      if (data) return res.status(409).send(paymentSummary(code,data,{changed:true}));
+      if (data) return res.status(409).send(paymentSummary(code,data,{changed:true,number}));
     } catch { /* Не передаём покупателю служебный ответ банка. */ }
     return unavailable(res);
   });

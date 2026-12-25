@@ -38,6 +38,8 @@ async function savePhotos(userId, files, { album = null, animalId = null, litter
 
 function photoRoutes(app) {
   app.get('/p/:key', async (req, res, next) => {
+    // /p/101 — оплата заказа. Фотографии всегда имеют расширение .webp.
+    if (/^\d+$/.test(req.params.key)) return next();
     try {
       res.set('Cache-Control', 'private, no-store');
       // 9 случайных байт дают ключ из 12 знаков, в том числе с окончанием «-t».

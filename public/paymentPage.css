@@ -1,0 +1,59 @@
+/* Открытая страница оплаты. Все изображения загружаются с сайта. */
+.pay-page {
+  min-height:100vh;
+  min-height:100svh;
+  display:grid;
+  background:linear-gradient(#e8f6ff,#f7fbfd 72%);
+  font-family:system-ui,"Segoe UI",Arial,sans-serif;
+}
+.pay-page main { width:min(100%,500px); padding:clamp(18px,5vh,52px) 16px; }
+.pay-page header {
+  display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap;
+  gap:10px; margin:0 4px 20px; color:#245575; font-size:15px; font-weight:650;
+}
+.pay-page header img { width:clamp(112px,30vw,136px); height:auto; }
+.pay-page header img:only-child { margin-inline:auto; }
+.pay-page .panel {
+  --edge:clamp(20px,6vw,34px);
+  border-radius:26px; padding:var(--edge); gap:18px;
+  box-shadow:0 12px 38px #1549710e,0 2px 6px #15497105;
+}
+.pay-page h1 { font:750 clamp(22px,5.5vw,28px)/1.18 system-ui,"Segoe UI",Arial,sans-serif; color:#193f5a; }
+.pay-page .btn-cta,.pay-reload {
+  display:flex; align-items:center; justify-content:center; gap:9px;
+  border:none; padding-block:15px; border-radius:16px;
+  background:#166392; color:#fff;
+  font-family:inherit; font-size:16px; line-height:1.35; font-weight:650; cursor:pointer;
+}
+.pay-page .btn-cta:hover,.pay-reload:hover { background:#12537c; }
+.pay-page .pay-wait { overflow:hidden; text-align:center; }
+.pay-sky {
+  position:relative; margin:calc(-1 * var(--edge)) calc(-1 * var(--edge)) 4px;
+  background:linear-gradient(150deg,#d6f5ff,#bee6fd); isolation:isolate;
+}
+.pay-sky::before,.pay-sky::after {
+  content:""; position:absolute; bottom:-1px; inset-inline:-12%; height:24%;
+  background:#ffffff80; border-radius:50% 50% 0 0 / 100% 100% 0 0;
+}
+.pay-sky::after { height:17%; background:white; }
+.pay-sky img {
+  position:absolute; z-index:1; width:auto; height:71%;
+  left:50%; top:13%; transform:translateX(-60%) rotate(-4deg);
+}
+.pay-sky svg {
+  position:relative; z-index:2; display:block;
+  width:min(100%,clamp(264px,45vh,360px)); height:auto; margin:8px auto 0;
+}
+.pay-wait p { margin:-6px auto 0; max-width:37ch; color:#50677a; font-size:16px; line-height:1.5; text-wrap:pretty; }
+.pay-wait p.pay-alert { color:var(--warn); }
+.pay-estimate {
+  display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between;
+  margin:4px 0 0; gap:4px 12px; border-top:1px solid var(--line); padding-top:16px;
+}
+.pay-estimate dt { font-size:15px; color:#50677a; }
+.pay-estimate dd { margin:0; font-size:22px; font-weight:750; color:#193f5a; font-variant-numeric:tabular-nums; }
+@media(max-width:360px) {
+  .pay-page main { padding-inline:12px; }
+  .pay-page .panel { --edge:16px; }
+  .pay-wait p { font-size:15px; }
+}

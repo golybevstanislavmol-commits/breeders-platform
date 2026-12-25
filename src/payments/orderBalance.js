@@ -20,7 +20,7 @@ async function snapshot(db,id,lock=false) {
 }
 async function ledger(db,id) {
   const {rows}=await db.query(`SELECT l.*,l.bank_state AS state,l.bank_checked_at AS checked_at,
-    p.code AS public_code,p.ut_ref AS page_ref,p.ut_paid,p.ut_total,p.ut_checked_at,p.ut_ambiguous,
+    p.code AS public_code,p.by_number,p.ut_ref AS page_ref,p.ut_paid,p.ut_total,p.ut_checked_at,p.ut_ambiguous,
     (SELECT max(requested_at) FROM order_payment_sms WHERE code=l.code AND accepted) AS sms_at
     FROM order_payment_links l LEFT JOIN order_payment_pages p ON p.order_id=l.order_id
     WHERE l.order_id=$1 ORDER BY l.created_at,l.code`,[id]);

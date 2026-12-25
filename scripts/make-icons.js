@@ -7,11 +7,10 @@ const sharp = require('sharp');
 const ROOT = path.join(__dirname, '..');
 const SRC = path.join(ROOT, 'public/brand/cat.svg');
 const OUT = path.join(ROOT, 'public/icons');
-const BG = '#DDF0FA'; // --blue-soft из style.css
 
 // scale — ширина кота относительно иконки; anchor bottom — кот «выглядывает» снизу,
 // center — по центру (для maskable: Android обрезает края кругом/скруглением).
-async function icon(file, size, { scale, anchor, bg = BG }) {
+async function icon(file, size, { scale, anchor }) {
   const w = Math.round(size * scale);
   const cat = await sharp(SRC, { density: 600 }).resize({ width: w }).png().toBuffer();
   const { height: h } = await sharp(cat).metadata();
@@ -20,8 +19,8 @@ async function icon(file, size, { scale, anchor, bg = BG }) {
   // кот может чуть выходить за нижний край — обрезаем по холсту
   const crop = Math.min(h, size - top);
   const piece = await sharp(cat).extract({ left: 0, top: 0, width: w, height: crop }).toBuffer();
-  await sharp({ create: { width: size, height: size, channels: 4, background: bg } })
-    .composite([{ input: piece, left, top }]).flatten({ background: bg }).png({ compressionLevel: 9 })
+  await sharp({ create: { width: size, height: size, channels: 4, background: 'transparent' } })
+    .composite([{ input: piece, left, top }]).png({ compressionLevel: 9 })
     .toFile(path.join(OUT, file));
   console.log('✓', file);
 }

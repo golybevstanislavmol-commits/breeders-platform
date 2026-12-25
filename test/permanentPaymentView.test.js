@@ -88,7 +88,11 @@ test('При возврате из банка и повторном открыт
       assert.equal(response.code,200);
       assert.equal(response.location,undefined);
       const html=response.html;
-      assert.match(html,/\/brand\/cat\.svg/);
+      assert.match(html,/<img src="\/brand\/cat\.svg"/);
+      assert.match(html,/<link rel="icon"[^>]+\/brand\/cat\.svg\?v=/);
+      assert.match(html,/method="post" action="\/p\/101\/items"/);
+      assert.match(html,/name="digits"[^>]+inputmode="numeric"/);
+      assert.doesNotMatch(html,/data-pay-result|pay-description|catalog-img/);
       assert.match(html,/Обновить статус/);
       assert.match(html,/500,75 ₽/);
       assert.doesNotMatch(html,/00УТ-012345|name="code"|Секретный телефон|Служебный номер/);
@@ -178,7 +182,8 @@ test('Старые ссылки сохраняют переход, а подтв
   assert.equal((await run('/pay/open',{code})).location,redirect);
   for (const response of [await run('/pay/open',{code,back:'1'}),await run('/pay/confirm',{code,ticket:bill.ticket})]) {
     assert.match(response.html,/Оплата подтверждена/);
-    assert.match(response.html,/\/brand\/cat\.svg/);
+    assert.match(response.html,/<img src="\/brand\/cat\.svg"/);
+    assert.doesNotMatch(response.html,/name="digits"/);
     assert.equal(response.location,undefined);
     assert.doesNotMatch(response.html,/\/pay\/confirm/);
   }

@@ -81,6 +81,16 @@ CREATE TABLE IF NOT EXISTS order_payment_pages (
 -- У ранее выданных ссылок остаётся только доступ по длинному коду.
 ALTER TABLE order_payment_pages ADD COLUMN IF NOT EXISTS by_number boolean NOT NULL DEFAULT false;
 
+-- Только неудачные проверки состава. Телефон и введённые цифры не сохраняем.
+CREATE TABLE IF NOT EXISTS order_item_attempts (
+  order_id integer NOT NULL REFERENCES orders(id) ON DELETE CASCADE,
+  network text NOT NULL,
+  created timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS order_item_attempts_created ON order_item_attempts(created);
+CREATE INDEX IF NOT EXISTS order_item_attempts_order ON order_item_attempts(order_id,created);
+CREATE INDEX IF NOT EXISTS order_item_attempts_network ON order_item_attempts(network,created);
+
 -- При переходе сохраняем адрес последней выданной ссылки. Дальше он неизменен.
 INSERT INTO order_payment_pages(order_id,code,ut_ref)
   SELECT DISTINCT ON (order_id) order_id,code,ut_ref FROM order_payment_links

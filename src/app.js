@@ -38,6 +38,7 @@ function createApp({ store, app = express() } = {}) {
   app.use(express.urlencoded({ extended: false }));
   app.use((req, res, next) => { if (!req.body) req.body = {}; next(); }); // пустой POST без формы — не падать
   app.use(express.static(path.join(__dirname, '..', 'public')));
+  app.get('/favicon.ico', (req, res) => res.sendFile(path.join(__dirname, '..', 'public/icons/favicon-32.png')));
   app.get('/catalog-img/:id/:size.webp', images.serve);
   const clubSession = session({
     store: store || new PgSession({ pool, createTableIfMissing: true }),

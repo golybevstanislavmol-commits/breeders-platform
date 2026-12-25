@@ -1,5 +1,6 @@
 const { isStaff, isLead } = require('./department');
 const { html, raw, rub, pts, date, dateTime } = require('./html');
+const { brandIcons, iconUrl } = require('./brandIcons');
 const { RULES, REASON_LABELS, TURNOVER_MONTHS, fmtPct } = require('./points');
 const { TG_FREQ, TG_HOURS, WDAYS, tgPrefs, tgDescribe } = require('./kennelData');
 
@@ -38,29 +39,29 @@ const FONTS = raw('<link rel="preconnect" href="https://fonts.googleapis.com"><l
 const APP_SHORT = process.env.APP_SHORT_NAME || 'Котматрос';
 const THEME = '#ffffff', APP_BG = '#F6FAFD';
 const PWA_HEAD = html`<meta name="theme-color" content="${THEME}">
-<link rel="manifest" href="/manifest.webmanifest">
-<link rel="icon" type="image/png" sizes="32x32" href="/icons/favicon-32.png">
-<link rel="apple-touch-icon" href="/icons/apple-touch-icon.png">
+<link rel="manifest" href="${iconUrl('/manifest.webmanifest')}">
+${brandIcons}
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
 <meta name="apple-mobile-web-app-title" content="${APP_SHORT}">`;
 
 function manifest() {
+  const small = iconUrl('/icons/icon-192.png');
   return {
     id: '/app', name: BRAND, short_name: APP_SHORT, lang: 'ru', dir: 'ltr',
     description: 'Кабинет заводчика: заказы, помёты, баллы, сайт питомника, заявки и календарь.',
     start_url: '/app?source=pwa', scope: '/', display: 'standalone',
     theme_color: THEME, background_color: APP_BG,
     icons: [
-      { src: '/icons/icon-192.png', sizes: '192x192', type: 'image/png', purpose: 'any' },
-      { src: '/icons/icon-512.png', sizes: '512x512', type: 'image/png', purpose: 'any' },
-      { src: '/icons/icon-maskable-512.png', sizes: '512x512', type: 'image/png', purpose: 'maskable' },
+      { src: small, sizes: '192x192', type: 'image/png', purpose: 'any' },
+      { src: iconUrl('/icons/icon-512.png'), sizes: '512x512', type: 'image/png', purpose: 'any' },
+      { src: iconUrl('/icons/icon-maskable-512.png'), sizes: '512x512', type: 'image/png', purpose: 'maskable' },
     ],
     shortcuts: [
-      { name: 'Магазин', url: '/app/shop', icons: [{ src: '/icons/icon-192.png', sizes: '192x192' }] },
-      { name: 'Календарь питомника', url: '/app/site/calendar', icons: [{ src: '/icons/icon-192.png', sizes: '192x192' }] },
-      { name: 'Заявки', url: '/app/site/inquiries', icons: [{ src: '/icons/icon-192.png', sizes: '192x192' }] },
+      { name: 'Магазин', url: '/app/shop', icons: [{ src: small, sizes: '192x192' }] },
+      { name: 'Календарь питомника', url: '/app/site/calendar', icons: [{ src: small, sizes: '192x192' }] },
+      { name: 'Заявки', url: '/app/site/inquiries', icons: [{ src: small, sizes: '192x192' }] },
     ],
   };
 }

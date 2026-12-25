@@ -1,15 +1,5 @@
 const CO = require('../checkout');
 const { orderStatus } = require('../orderStatus');
-const phones = require('../phones');
-const { requiresSms } = require('../authSecurity');
-
-function verifyLoginPhone(req, res) {
-  const enabled = phones.enabled();
-  if (enabled) req.session.checkoutAfterPhone = Date.now() + 30 * 60 * 1000;
-  flash(req, 'error', enabled ? 'Перед оформлением подтвердите номер входа по СМС. Товары останутся в корзине.'
-    : 'Подтверждение телефона временно недоступно. Товары останутся в корзине.');
-  return res.redirect(enabled ? '/app/phones' : '/app/cart');
-}
 const { cartRows } = require('../services/cart');
 const { flash, page } = require('../http/pages');
 const { loyalty, balance } = require('../points');
@@ -26,9 +16,6 @@ const offers = require('../productOffers');
 
 module.exports = function register(app) {
   async function renderCheckout(req, res, v = {}, errors = []) {
-    if (requiresSms() && !(await pool.query('SELECT FROM verified_phones WHERE uid=$1 AND phone=$2', [req.user.id, req.user.phone])).rowCount) {
-      return verifyLoginPhone(req, res);
-    }
     const { items } = await cartRows(req.user.id);
     const sel = items.filter(i => i.selected).sort((a,b) => a.id-b.id);
     if (!sel.length) {
@@ -85,7 +72,6 @@ module.exports = function register(app) {
     const wantPts = req.body.use_points ? toInt(req.body.points) || 0 : 0;
     const result = await placeOrder({ user: req.user, ...snapshot, body: req.body, wantPts });
     if (result.previousId) return res.redirect(`/app/orders/${result.previousId}?new=1`);
-    if (result.verify) return verifyLoginPhone(req, res);
     if (result.refresh) {
       // Не переносим индекс пункта на другой адрес после перестановки списка.
       return renderCheckout(req, res, { ...req.body, point: '' },

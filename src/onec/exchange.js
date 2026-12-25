@@ -149,7 +149,8 @@ async function draft(db,id,m,env=process.env,query=read,revision=null,resolveCli
  if(retail){
   check(party.Партнер_Key===m.partner&&[partner,party].every(r=>require('./retailAccount').accountName(r.Description)),
    'Проверьте розничного покупателя и его контрагента');
-  check(s.verified||s.o.created_by,'Телефон должен быть подтверждён покупателем или введён сотрудником');
+  const issue=intake.retailContactIssue(s.o);
+  check(!issue,issue);
  }else check(party.Партнер_Key===m.partner&&s.verified&&digits(s.phone).length===10&&
   partner.КонтактнаяИнформация.some(c=>digits(c.НомерТелефона)===digits(s.phone)),
   'Проверьте связь плательщика с партнёром и подтверждённый телефон покупателя');

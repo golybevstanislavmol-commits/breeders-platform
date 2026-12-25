@@ -656,7 +656,18 @@ test('Розница · сразу проводим новый заказ сот
  await db.query('UPDATE orders SET user_id=$2 WHERE id=$1',[o.id,buyer.id]);
  await automatic(db,{...old,status:'confirmed'},uid);
  await intake.record(db,site);
- assert.match((await db.query('SELECT onec_review FROM orders WHERE id=$1',[site.id])).rows[0].onec_review,/не подтверждён/);
+ await t.test('Заказ с сайта без СМС ставится в розничную очередь без привязки контактов',async()=>{
+  assert.equal((await db.query('SELECT onec_review FROM orders WHERE id=$1',[site.id])).rows[0].onec_review,null);
+  // Изолируем очередь от дальнейшего сценария обработки заказа сотрудника.
+  const {rows:[queued]}=await db.query('DELETE FROM ut_orders WHERE order_id=$1 RETURNING state,job',[site.id]);
+  assert.equal(queued.state,'queued');
+  assert.equal(queued.job.action,'prepare');
+  assert.equal(queued.job.map.retail,true);
+  assert.equal(queued.job.newClient,undefined);
+  assert.equal((await db.query('SELECT FROM verified_phones WHERE uid=$1',[uid])).rowCount,0);
+  for(const details of [{...d,phone:'123'},{...d,buyer:{...d.buyer,phone:'123'}}])
+   assert.match(await intake.review(db,{...site,details}),/номер телефона/);
+ });
  assert.ok(!intake.phoneWarning(o));
  const odd={...d,phone:'123-45',buyer:{...d.buyer,phone:'+7 (495) 000-00-12'}};
  const salesDirectory=async()=>({divisions:[{id:division,name:'Продажи'}],defaults:{Краснодар:division}});
@@ -927,7 +938,7 @@ test('Розница · сразу проводим новый заказ сот
  assert.equal(blocked.job.action,'poll');
  assert.equal(io.posts,3);assert.equal(io.patches,2);
  assert.equal((await card()).total,1440.75);
- await db.query('INSERT INTO verified_phones(uid,phone) VALUES($1,$2)',[uid,d.buyer.phone]);
+ assert.equal((await db.query('SELECT FROM verified_phones WHERE uid=$1',[uid])).rowCount,0);
  const courier={...d,method:'courier',date:'2035-01-14',address:'ул. Пример, д. 1',delivery_price:0,delivery:{warehouse:'Москва',route:'Тест',matched:true}};
  assert.match(await intake.review(db,{...site,details:courier}),/точки доставки/);
  const previous=id(),zone=id(),point=id();
@@ -945,6 +956,9 @@ test('Розница · сразу проводим новый заказ сот
  const withNote={...courier,addr_note:'Позвонить за час'};
  await db.query('UPDATE orders SET details=$2,points_used=24 WHERE id=$1',[site.id,withNote]);
  const plan=await draft(db,site.id,intake.retailMap(courier),env,io.read);
+ assert.equal(plan.doc.Партнер_Key,partner);
+ assert.equal(plan.doc.Контрагент_Key,party);
+ assert.equal((await db.query('SELECT FROM verified_phones WHERE uid=$1',[uid])).rowCount,0);
  assert.equal(plan.doc.ДатаОтгрузки,'2035-01-14T00:00:00');
  assert.deepEqual(plan.doc.Комментарий.split('\n'),[
   'Получатель: Тестовый Получатель, +79000000099 (заказ не себе)',

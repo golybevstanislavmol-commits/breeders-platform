@@ -229,37 +229,52 @@ test('Регистрация и восстановление с имитацие
     assert.equal((await c('/app')).to, '/login');
   });
 
-  await t.test('Старый клиент подтверждает номер и возвращается к заказу без ограничения по наличию', async () => {
+  await t.test('Клиент без подтверждённого телефона оформляет заказ без СМС. Архив открывается только после проверки кода', async () => {
     const phone = '+79000000095', session = client();
     const u = await one(`INSERT INTO users(phone,name,referral_code,password_hash)
       SELECT $1,'Клиент','OLD95',password_hash FROM users WHERE id=$2 RETURNING id`,[phone,(await member()).id]);
     const p = await one(`INSERT INTO products(brand,name,price,in_stock,stock,store_stock)
       VALUES('Тест','Фасовка без остатка',12.15,false,0,'{}') RETURNING id`);
+    await db.query("INSERT INTO archive_contacts(phone,disposition,address) VALUES($1,'customer','Архивная улица')",[phone]);
+    await db.query(`INSERT INTO archive_orders(ref,num,ordered,posted,status,total,currency,phones,data)
+      VALUES(gen_random_uuid(),'ARCHIVE-95',now(),true,'Закрыт',100,'RUB',$1,$2)`,
+      [[phone],{lines:[{name:'Архивный товар',qty:1}]}]);
     await session('/login');
     assert.equal((await session('/login',{phone,password})).to,'/app');
+    const messages = outbox.length;
     await session('/app/cart',{product_id:p.id,qty:5});
-    assert.equal((await session('/app/checkout')).to, '/app/phones');
-    const before = await session('/app/phones');
-    assert.match(before.body, /Перед оформлением/);
-    await session('/app/phones/send',{});
-    assert.equal(outbox.at(-1).phone, phone);
-    const proof = await session('/app/phones/verify',{code:outbox.at(-1).code});
-    assert.equal(proof.to, '/app/checkout');
-    const page = await session(proof.to);
+    const page = await session('/app/checkout');
+    assert.equal(page.status, 200);
+    assert.doesNotMatch(page.body, /Перед оформлением подтвердите|ARCHIVE-95|Архивная улица/);
     const checkout_key = page.body.match(/name="checkout_key" value="([^"]+)"/)[1];
     const fields = {checkout_key,method:'courier',payment:'qr_cash',city:'Москва',street:'Тестовая 1'};
     const created = await session('/app/order', fields);
     assert.match(created.to,/^\/app\/orders\/\d+\?new=1$/);
+    assert.equal((await session('/app/order', fields)).to, created.to);
     const order = await one('SELECT items,total FROM orders WHERE user_id=$1',[u.id]);
     assert.equal(order.items[0].qty,5);
     assert.equal(order.total,60.75);
     assert.equal((await one('SELECT stock FROM products WHERE id=$1',[p.id])).stock,0);
+    assert.equal(await one('SELECT FROM verified_phones WHERE uid=$1',[u.id]), undefined);
+    assert.equal(await one('SELECT FROM phone_challenges WHERE uid=$1',[u.id]), undefined);
+    assert.equal(await one('SELECT FROM cart_items WHERE user_id=$1',[u.id]), undefined);
+    assert.doesNotMatch((await session('/app/orders')).body, /ARCHIVE-95|Архивный товар/);
+    const before = await session('/app/phones');
+    assert.match(before.body, /Получить код по СМС/);
+    assert.doesNotMatch(before.body, /ARCHIVE-95|Архивный товар|Перед оформлением/);
+    assert.equal(outbox.length, messages);
+    await session('/app/phones/send',{});
+    assert.equal(outbox.at(-1).phone, phone);
+    const proof = await session('/app/phones/verify',{code:outbox.at(-1).code});
+    assert.equal(proof.to, '/app/phones');
+    assert.match((await session(proof.to)).body, /ARCHIVE-95/);
     await session('/app/cart',{product_id:p.id,qty:12});
     fields.checkout_key = (await session('/app/checkout')).body.match(/name="checkout_key" value="([^"]+)"/)[1];
     await db.query('DELETE FROM verified_phones WHERE uid=$1',[u.id]);
-    assert.equal((await session('/app/order',fields)).to, '/app/phones');
-    assert.equal((await one('SELECT count(*)::int n FROM orders WHERE user_id=$1',[u.id])).n,1);
-    assert.equal((await one('SELECT qty FROM cart_items WHERE user_id=$1',[u.id])).qty,12);
+    assert.match((await session('/app/order',fields)).to, /^\/app\/orders\/\d+\?new=1$/);
+    assert.equal((await one('SELECT count(*)::int n FROM orders WHERE user_id=$1',[u.id])).n,2);
+    assert.equal(outbox.length, messages + 1);
+    assert.doesNotMatch((await session('/app/phones')).body, /ARCHIVE-95/);
   });
 
   await t.test('Связанные номера, неподтверждённые аккаунты, гости и сотрудники исключены', async () => {

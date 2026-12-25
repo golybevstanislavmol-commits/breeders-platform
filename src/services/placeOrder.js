@@ -1,6 +1,5 @@
 const CO = require('../checkout');
 const { applyDelivery } = require('../delivery/ticket');
-const { requiresSms } = require('../authSecurity');
 const { inTx } = require('../db/transaction');
 const { balance, loyalty, maxRedeem, award } = require('../points');
 const { addressBook, saveAddress } = require('./addresses');
@@ -18,9 +17,6 @@ function placeOrder({ user, key, revision, expectedCart, body, wantPts }) {
     }
     // У старых форм нет снимка условий. Повтор уже созданного заказа обработан выше.
     if (!key || !revision || !expectedCart) return { refresh: true };
-    if (requiresSms() && !(await db.query('SELECT FROM verified_phones WHERE uid=$1 AND phone=$2 FOR SHARE', [user.id, user.phone])).rowCount) {
-      return { verify: true };
-    }
     const { rows: cart } = await db.query(
       `SELECT p.*, c.qty FROM cart_items c JOIN products p ON p.id=c.product_id
        WHERE c.user_id=$1 AND c.selected AND p.active AND p.price>0 ORDER BY p.id FOR UPDATE OF c FOR SHARE OF p`, [user.id]);

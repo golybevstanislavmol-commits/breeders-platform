@@ -77,11 +77,12 @@ test('Открытие и обновление показывают остато
 test('При возврате из банка и повторном открытии по номеру видны иллюстрация и расчёт оплаты',async()=>{
   const number='101';
   for (const change of [
+    {state:'pending',paid:0,due:bill.total},
     {state:'pending'},
     {state:'paid',paid:50075,due:0,canPay:false},
     {state:'overpaid',paid:55075,due:0,overpaid:5000,canPay:false},
   ]) {
-    const data={...bill,...change,siteNumber:number};
+    const data={...bill,...change,siteNumber:number,phone:'Секретный телефон',history:[{number:'Служебный номер'}]};
     const run=routes({preview:async()=>data,summary:async()=>data});
     for (const response of [await run('/pay/open',{code,back:'1'}),await run('/p/:number',{},false,{number})]) {
       assert.equal(response.code,200);
@@ -90,11 +91,17 @@ test('При возврате из банка и повторном открыт
       assert.match(html,/\/brand\/cat\.svg/);
       assert.match(html,/Обновить статус/);
       assert.match(html,/500,75 ₽/);
-      assert.doesNotMatch(html,/00УТ-012345|name="code"/);
+      assert.doesNotMatch(html,/00УТ-012345|name="code"|Секретный телефон|Служебный номер/);
       if (data.state==='pending') {
-        assert.match(html,/Частично оплачено/);
-        assert.match(html,/300 ₽/);
-        assert.match(html,/Доплатить 200,75 ₽/);
+        if (data.paid===0) {
+          assert.match(html,/Ожидает оплаты/);
+          assert.match(html,/Оплатить 500,75 ₽/);
+          assert.doesNotMatch(html,/Доплатить|К доплате|Частично оплачено/);
+        } else {
+          assert.match(html,/Частично оплачено/);
+          assert.match(html,/300 ₽/);
+          assert.match(html,/Доплатить 200,75 ₽/);
+        }
         assert.match(html,/01\.01\.99, 22:40 МСК/);
         assert.match(html,/action="\/pay\/confirm"/);
         assert.match(html,/name="ticket" value="approved-amount"/);

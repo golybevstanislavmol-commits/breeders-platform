@@ -49,7 +49,9 @@
 .pay-art p.muted { font-size:14px; text-wrap:balance; }
 .pay-art-paid { --result:#116c4d; }
 .pay-art-overpaid { --result:#8d500c; }
+.pay-art-pending { --result:#344b99; }
 .pay-art-extra { --result:#165d8b; }
+.pay-art-pending .pay-sky { background:linear-gradient(150deg,#e2f4ff,#d4d9ff); }
 .pay-art-paid .pay-sky { background:linear-gradient(150deg,#dcfaef,#b6ece9); }
 .pay-art-overpaid .pay-sky { background:linear-gradient(150deg,#fff3d6,#ffdfbb); }
 .pay-art h1 { color:var(--result,#193f5a); }
@@ -58,7 +60,7 @@
 .pay-art .pay-amounts dd { color:#193f5a; }
 .pay-art .pay-amounts > div:last-child { padding-top:10px; margin-top:2px; }
 .pay-art .pay-amounts > div:last-child :is(dt,dd) { color:var(--result,#193f5a); }
-.pay-art-extra .btn-ghost-s { margin-top:-8px; padding-block:9px; }
+.pay-art-extra .btn-ghost-s,.pay-art-pending .btn-ghost-s { margin-top:-8px; padding-block:9px; }
 .pay-estimate {
   display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between;
   margin:4px 0 0; gap:4px 12px; border-top:1px solid var(--line); padding-top:16px;

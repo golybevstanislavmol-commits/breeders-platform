@@ -50,13 +50,8 @@ function createGateway(env = process.env, request = fetch) {
 
 // Только формы, которые вернул шлюз по HTTPS при регистрации платежа.
 function liveForm(value, id) {
-  if (!uuid(id) || typeof value!=='string' || value.length>1024 || /[\s\\#]/.test(value)) return false;
-  try {
-    const url=new URL(value);
-    const path=url.origin==='https://payeko.ru' && url.pathname==='/new/pay_ru' ||
-      url.origin==='https://epay.sberbank.ru' && url.pathname==='/pp/pay_ru';
-    return path && !url.username && !url.password && url.search==='?orderId='+id;
-  } catch { return false; }
+  return uuid(id) && (value === 'https://payeko.ru/new/pay_ru?orderId=' + id ||
+    value === 'https://epay.sberbank.ru/pp/pay_ru?orderId=' + id);
 }
 
 function createOrderGateway(env=process.env,request=fetch) {
@@ -69,9 +64,13 @@ function createOrderGateway(env=process.env,request=fetch) {
         ca=cert.toString();
     } catch { /* Остаётся системное доверие TLS. */ }
   }
+  const allowed = { getOrderStatusExtended: paths.getOrderStatusExtended };
+  if (env.SBER_ORDER_LINKS === '1') {
+    allowed.register = paths.register;
+    allowed.decline = paths.decline;
+  }
   return gateway({origin:'https://epay.sberbank.ru',request,validForm:liveForm,ca,
-    username:env.SBER_PROD_USERNAME,password:env.SBER_PROD_PASSWORD,
-    paths:{getOrderStatusExtended:paths.getOrderStatusExtended}});
+    username:env.SBER_PROD_USERNAME,password:env.SBER_PROD_PASSWORD,paths:allowed});
 }
 
 function gateway({origin,paths,request,validForm,username,password,ca}) {

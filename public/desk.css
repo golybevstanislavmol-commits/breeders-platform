@@ -194,7 +194,9 @@
 .ds-state.ds-payment-reversed{background:#ffebea}
 .ds-method strong{display:block;font-size:13px;margin-top:4px}
 .ds-delivery-stage{color:var(--deep)}
-.ds-payment-link{border:1px solid var(--line);border-radius:16px;padding:14px;background:var(--soft)}
+.ds-payment-link{display:grid;grid-template-columns:minmax(0,1fr);gap:6px;border:1px solid var(--line);border-radius:16px;padding:14px;background:var(--soft)}
+.ds-payment-link .ds-pair{align-items:baseline;gap:4px 10px;flex-wrap:wrap}
+.ds-payment-link .ds-pair b:last-child{white-space:nowrap}
 .ds-payment-link form,.ds-payment-link fieldset{display:grid;grid-template-columns:minmax(0,1fr);gap:10px;margin:8px 0 0;border:0;padding:0}
 .ds-payment-link .ds-btn,.ds-pay-sync{justify-self:start}
 .ds-pay-copy{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:10px}
@@ -203,8 +205,8 @@
 .ds-payment-link legend{padding:4px 0;font-weight:600}
 .ds-payment-link label{display:flex;align-items:center;gap:8px;font-size:14px;min-height:38px;cursor:pointer}
 .ds-payment-link input[type=radio]{width:18px;height:18px;margin:0;accent-color:var(--deep)}
-.ds-payment-link p{padding:12px;background:white;border-radius:12px;font-size:14px;margin:0}
-.ds-pay-sync{border:0;background:none;padding:4px 0}
+.ds-payment-link p{padding:12px;background:white;border-radius:12px;font-size:14px;margin:0;overflow-wrap:anywhere}
+.ds-pay-sync{border:0;background:none;padding:4px 0;min-height:40px}
 .ds-summary .ds-pair+small{margin-top:-6px}
 .ds-summary .ds-nav{font-size:13px}
 .ds-method{display:grid;grid-template-columns:1.55fr 1fr;gap:14px}

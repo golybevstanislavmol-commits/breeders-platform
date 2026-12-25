@@ -36,8 +36,10 @@ async function request(path,method='GET',data){
 async function lookup(external){
  check(/^KM-\d+$/.test(external),'Неверный номер');
  const filter=encodeURIComponent("НомерПоДаннымКлиента eq '"+external+"'");
- const {value}=await request(entity+'?$format=json&$top=2&$filter='+filter);
- check(Array.isArray(value)&&value.length<=1,'В 1С несколько заказов с этим номером');
+ const response=await request(entity+'?$format=json&$top=2&$filter='+filter);
+ const {value}=response;
+ check(Array.isArray(value)&&value.length<=1&&!response['odata.nextLink']&&!response['@odata.nextLink'],
+  'В 1С найдено несколько заказов или получен неполный ответ');
  return value[0];
 }
 const invoice=require('./orderInvoice');

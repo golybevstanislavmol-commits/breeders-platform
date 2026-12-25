@@ -47,6 +47,20 @@ CREATE UNIQUE INDEX IF NOT EXISTS order_payment_open ON order_payment_links(orde
   WHERE closed_at IS NULL;
 CREATE INDEX IF NOT EXISTS order_payment_attempts ON order_payment_links(order_id,created_at);
 
+-- Автоматическая выдача включается при создании заказа, без переноса старых ссылок.
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS sber_next_try timestamptz;
+ALTER TABLE order_payment_links ALTER COLUMN actor DROP NOT NULL;
+ALTER TABLE order_payment_links ADD COLUMN IF NOT EXISTS managed boolean NOT NULL DEFAULT false;
+ALTER TABLE order_payment_links ADD COLUMN IF NOT EXISTS next_check timestamptz;
+ALTER TABLE order_payment_links ADD COLUMN IF NOT EXISTS invalidated_at timestamptz;
+ALTER TABLE order_payment_links ADD COLUMN IF NOT EXISTS failed_at timestamptz;
+ALTER TABLE order_payment_links ADD COLUMN IF NOT EXISTS refused boolean NOT NULL DEFAULT false;
+ALTER TABLE order_payment_links ADD COLUMN IF NOT EXISTS paid_at timestamptz;
+ALTER TABLE order_payment_links ADD COLUMN IF NOT EXISTS order_hash text;
+ALTER TABLE order_payment_links ADD COLUMN IF NOT EXISTS ut_ref uuid;
+ALTER TABLE order_payment_links ADD COLUMN IF NOT EXISTS decline_attempted_at timestamptz;
+CREATE INDEX IF NOT EXISTS order_payment_due ON order_payment_links(next_check) WHERE managed;
+
 CREATE TABLE IF NOT EXISTS order_payment_sms (
   id bigserial PRIMARY KEY,
   code text NOT NULL REFERENCES order_payment_links(code),
@@ -84,8 +98,12 @@ ALTER TABLE order_events ADD COLUMN IF NOT EXISTS source text;
 -- У старых заданий обмена может не быть инициатора на сайте.
 ALTER TABLE order_events ALTER COLUMN actor DROP NOT NULL;
 DO $$ BEGIN
-  IF NOT EXISTS (SELECT FROM pg_constraint WHERE conrelid='order_events'::regclass AND conname='order_event_initiator') THEN
-    ALTER TABLE order_events ADD CONSTRAINT order_event_initiator
-      CHECK (actor IS NOT NULL OR source IS NOT DISTINCT FROM 'onec');
+  IF NOT EXISTS (SELECT FROM pg_constraint WHERE conrelid='order_events'::regclass AND conname='order_event_initiator_v2') THEN
+    ALTER TABLE order_events DROP CONSTRAINT IF EXISTS order_event_initiator;
+    ALTER TABLE order_events ADD CONSTRAINT order_event_initiator_v2
+      CHECK (actor IS NOT NULL OR source IS NOT DISTINCT FROM 'onec' OR source IS NOT DISTINCT FROM 'sber');
+  END IF;
+  IF NOT EXISTS (SELECT FROM pg_constraint WHERE conrelid='order_payment_links'::regclass AND conname='order_payment_actor') THEN
+    ALTER TABLE order_payment_links ADD CONSTRAINT order_payment_actor CHECK (actor IS NOT NULL OR managed);
   END IF;
 END $$;

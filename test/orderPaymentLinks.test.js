@@ -50,12 +50,12 @@ test('Чек предоплаты учитывает только платные
   assert.throws(bill,/Сумма/);
 });
 
-test('Рабочий шлюз Сбера разрешает только проверку статуса ранее выданных ссылок',async()=>{
+test('При выключенной выдаче шлюз Сбера разрешает только проверку статуса ранее выданных ссылок',async()=>{
   const id=randomUUID(),url='https://payeko.ru/new/pay_ru?orderId='+id;
   assert.ok(liveForm(url,id));
   for(const v of [url+'&x=1',url.replace('.ru/','.ru.example/'),url.replace('https','http'),url+'#',url.replace(id,randomUUID())])assert.ok(!liveForm(v,id));
   const requests=[];
-  const g=createOrderGateway({...env,SBER_ORDER_LINKS:'1'},async(target,opts)=>{
+  const g=createOrderGateway({...env,SBER_ORDER_LINKS:'0'},async(target,opts)=>{
     requests.push(target);
     assert.equal(JSON.parse(opts.body).userName,'user');
     return Response.json({errorCode:'0',orderId:id});

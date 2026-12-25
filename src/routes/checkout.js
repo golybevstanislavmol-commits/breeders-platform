@@ -20,6 +20,7 @@ const { addressBook } = require('../services/addresses');
 const { auth, wrap } = require('../http/access');
 const { toInt } = require('../input');
 const { placeOrder } = require('../services/placeOrder');
+const orderLinks = require('../payments/orderLinks');
 const { notifyManagers } = require('../notify');
 const offers = require('../productOffers');
 
@@ -51,7 +52,11 @@ module.exports = function register(app) {
   app.get('/app/orders/:id', auth, wrap(async (req, res, next) => {
     const o = (await pool.query('SELECT * FROM orders WHERE id=$1 AND user_id=$2', [toInt(req.params.id), req.user.id])).rows[0];
     if (!o) return next();
-    const products = (await pool.query('SELECT id, image, active, price, sku FROM products WHERE id = ANY($1::int[])', [o.items.map(i => i.product_id)])).rows;
+    const [{rows:products}, checkoutLink] = await Promise.all([
+      pool.query('SELECT id, image, active, price, sku FROM products WHERE id = ANY($1::int[])', [o.items.map(i => i.product_id)]),
+      !req.user.desk_guest && o.details?.payment==='online' ? orderLinks.customerPanel(pool,o) : null,
+    ]);
+    o.checkoutLink = checkoutLink;
     page(req, res, `Заказ №${o.id}`, CO.orderPage({ o, products, isNew: req.query.new === '1' && orderStatus(o) === 'new' }));
   }));
   // Берём актуальную цену. Недоступные и заменённые позиции пропускаем.

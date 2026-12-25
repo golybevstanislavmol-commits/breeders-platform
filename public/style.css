@@ -1123,6 +1123,12 @@ button.link.danger { color:var(--warn); font-weight:600; }
 .co-steps li::before { content:counter(st); font-weight:800; color:var(--blue); }
 .co-steps li.on { background:var(--blue-soft); }
 .co-done-act { display:flex; gap:10px; flex-wrap:wrap; justify-content:center; margin-top:8px; }
+.o-payment { display:flex; align-items:center; justify-content:space-between; gap:14px 24px; flex-wrap:wrap; margin-bottom:20px; }
+.o-payment > div { flex:1 1 260px; }
+.o-payment b { font-size:18px; }
+.o-payment-paid b { color:var(--green); }
+.o-payment-reversed b { color:var(--warn); }
+@media (max-width:600px) { .o-payment .btn-cta { width:100%; } }
 .o-row { grid-template-columns:64px minmax(0,1fr) auto !important; }
 .o-dl { display:grid; grid-template-columns:auto 1fr; gap:6px 14px; margin:0; font-size:14px; }
 .o-dl dt { color:var(--muted); } .o-dl dd { margin:0; font-weight:600; }

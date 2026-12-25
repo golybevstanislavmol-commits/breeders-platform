@@ -10,7 +10,7 @@ const {number}=require('../src/onec/simulator');
 
 test('Автоматическое получение заказов из 1С через наблюдатель и очередь',async t=>{
  const vat=id(),manager=id();
- const env={TEST_PORT:'35473',ONEC_ORDER_EXCHANGE:'1',ONEC_ORDER_AUTO:'1',
+ const env={TEST_PORT:process.env.TEST_PORT||'35473',ONEC_ORDER_EXCHANGE:'1',ONEC_ORDER_AUTO:'1',
   ONEC_ORDER_MODE:'retail',ONEC_VAT_RATES:JSON.stringify({[vat]:22})};
  for(const [key,value] of Object.entries(env)){
   const prev=process.env[key];
@@ -35,9 +35,10 @@ test('Автоматическое получение заказов из 1С ч
  const p=await one(`INSERT INTO products(brand,name,sku,price,stock,onec_ref,onec_pack,onec_units)
   VALUES('Марка','Корм','T100',122,30,$1,$2,1) RETURNING *`,[id(),id()]);
 
- async function setup(sub,{edit=false,error=false,attempted=false,payment='cash'}={}){
+ async function setup(sub,{edit=false,error=false,attempted=false,payment='cash',sberLink=false}={}){
   const item={product_id:p.id,sku:p.sku,name:p.name,price:122,qty:1};
   const details={method:'pickup',point:'Москва',orderWarehouse:'Москва',payment,delivery_price:0};
+  if(sberLink)details.sberLink=true;
   const o=await one(`INSERT INTO orders(user_id,items,total,address,status,details,created_by,onec_auto,
     onec_manager_id,onec_manager_ref) VALUES($1,$2,122,'Москва','new',$3,$4,true,$4,$5) RETURNING *`,
    [buyer,JSON.stringify([item]),details,actor,manager]);
@@ -651,6 +652,160 @@ test('Автоматическое получение заказов из 1С ч
   assert.equal(s.job.hash,fingerprint(s));
   assert.equal(s.edit_revision,o.edit_revision);
   assert.ok((await history()).some(e=>e.changes?.some(c=>c.label==='Подразделение')));
+ });
+ async function onlineOrder(sub){
+  const data=await setup(sub,{payment:'online',sberLink:true});
+  const {job,x,io,lock}=data;
+  lock();
+  const order={Ref_Key:id(),Number:'ORD-1',DataVersion:'ord1',Статус:'КОтгрузке',Posted:true,DeletionMark:false};
+  const row={Ref_Key:order.Ref_Key,Распоряжение:job.ref,Распоряжение_Type:'StandardODATA.Document_ЗаказКлиента',
+   LineNumber:1,Номенклатура_Key:x.Товары[0].Номенклатура_Key,Характеристика_Key:require('../src/onec/identity').zero,Количество:2};
+  io.shipment=(ref,_,items,payment)=>require('../src/onec/warehouse').shipment(ref,
+   async path=>path.endsWith('_ТоварыПоРаспоряжениям')?[row]:[order],items,payment);
+  const payment={state:'unpaid',closed:false,reason:null,paid:0,total:48800,due:48800};
+  io.readPayments=async refs=>{
+   assert.deepEqual(refs,[job.ref]);
+   return new Map([[job.ref,payment]]);
+  };
+  return {...data,order,row,payment};
+ }
+ const {verifyPaymentReady}=require('../src/onec/orderShipment');
+ const attempt=o=>db.query(`INSERT INTO order_payment_links(code,order_id,bank_number,edit_revision,amount_kopecks,actor,expires_at)
+   VALUES($1,$2,$3,$4,$5,$6,now()+interval '7 days')`,[id(),o.id,id(),o.edit_revision,o.total*100,actor]);
+
+ await t.test('Ссылка · принимаем состав до первой попытки, проверяем покрытие, открытая ссылка разрешена и после полной отгрузки',async sub=>{
+  const {x,imported,state,poll,io,order,row,bill,minute}=await onlineOrder(sub);
+  await poll();
+  await imported();
+  const saved=await state();
+  assert.equal(saved.job.shipment.paymentReady,true);
+  assert.equal(saved.job.shipment.paymentConflict,undefined);
+  assert.equal(await verifyPaymentReady(saved,saved.job,io),true);
+  await attempt(saved);
+  row.Количество=1;
+  assert.equal(await verifyPaymentReady(saved,saved.job,io),false);
+  await poll();
+  assert.equal((await state()).job.shipment.paymentReady,false);
+  assert.equal((await state()).job.shipment.paymentConflict,true);
+  row.Количество=2;
+  order.Статус='Отгружен';
+  await poll();
+  const sent=await state();
+  assert.equal(sent.warehouse_status,'shipped');
+  assert.equal(sent.job.shipment.paymentReady,true);
+  assert.equal(sent.job.shipment.paymentConflict,undefined);
+  assert.equal(await verifyPaymentReady(sent,sent.job,io),true);
+  bill.DataVersion='i3';
+  await assert.rejects(verifyPaymentReady(sent,sent.job,io),/сверки/);
+  bill.DataVersion='i2';
+  const find=io.invoice.find;
+  let reads=0;
+  io.invoice.find=async ref=>++reads===1?find(ref):[{...bill,Ref_Key:id()}];
+  await assert.rejects(verifyPaymentReady(sent,sent.job,io),/сверки/);
+  io.invoice.find=find;
+  x.DataVersion='v3';
+  await assert.rejects(verifyPaymentReady(sent,sent.job,io),/сверки/);
+  await minute();
+  assert.equal((await state()).job.shipment.paymentReady,false);
+  x.Товары[0].Количество=3;
+  x.СуммаДокумента=732;
+  assert.equal(await verifyPaymentReady(sent,sent.job,io),false);
+  await poll();
+  const refused=await state();
+  assert.equal(refused.state,'error');
+  assert.notEqual(refused.job.shipment.paymentReady,true);
+  assert.equal(refused.job.shipment.paymentConflict,true);
+  assert.deepEqual(refused.items,sent.items);
+ });
+ await t.test('Ссылка · единственный пустой ответ в процессе сборки не подтверждает снятие ордера',async sub=>{
+  const {poll,state,io,order}=await onlineOrder(sub);
+  order.Статус='КОтбору';
+  await poll();
+  const saved=await state();
+  assert.equal(saved.warehouse_status,'warehouse');
+  assert.equal(saved.job.shipment.paymentReady,true);
+  const read=io.shipment;
+  let count=0;
+  io.shipment=async(...args)=>++count%2?{state:'clear',orders:[]}:read(...args);
+  await assert.rejects(verifyPaymentReady(saved,saved.job,io),/Изменились расходные ордера/);
+  await poll();
+  assert.equal((await state()).job.shipment.paymentConflict,undefined);
+  io.shipment=async()=>({state:'clear',orders:[]});
+  io.warehouse=async()=>'clear';
+  io.stock=async()=>[{free:20,shipping:2,paperwork:2,reserved:0,need:0,picking:false}];
+  assert.equal(await verifyPaymentReady(saved,saved.job,io),false);
+ });
+ await t.test('Ссылка · неполное покрытие должно подтвердиться повторным запросом, таймаут не аннулирует оплату',async sub=>{
+  const {poll,state,io,row}=await onlineOrder(sub);
+  await poll();
+  const saved=await state();
+  const read=io.shipment;
+  let count=0;
+  io.shipment=async(...args)=>{row.Количество=++count;return read(...args)};
+  await assert.rejects(verifyPaymentReady(saved,saved.job,io),/Изменились расходные ордера/);
+  io.shipment=async()=>({state:'unknown',orders:[]});
+  await assert.rejects(verifyPaymentReady(saved,saved.job,io),/Не удалось проверить/);
+  await poll();
+  const failed=await state();
+  assert.equal(failed.state,'error');
+  assert.equal(failed.job.shipment.paymentConflict,undefined);
+ });
+ await t.test('Ссылка · при потребности в строке не выставляем счёт даже при формальном совпадении всех количеств',async sub=>{
+  const {poll,state,x,io,order}=await onlineOrder(sub);
+  x.Товары[0].ВариантОбеспечения='КОбеспечению';
+  await poll();
+  const saved=await state();
+  assert.equal(saved.state,'synced',saved.error);
+  assert.equal(saved.job.shipment.paymentReady,false);
+  x.Товары[0].ВариантОбеспечения='Отгрузить';
+  x.DataVersion='v3';
+  order.Posted=false;
+  await poll();
+  assert.equal((await state()).job.shipment.paymentReady,false);
+  order.Posted=true;
+  await poll();
+  const ready=await state();
+  assert.equal(ready.job.shipment.paymentReady,true);
+  order.Статус='НеизвестныйСтатус';
+  await assert.rejects(verifyPaymentReady(ready,ready.job,io),/сверки/);
+  order.Статус='КОтбору';
+  x.Статус='Закрыт';
+  await assert.rejects(verifyPaymentReady(ready,ready.job,io),/сверки/);
+ });
+ await t.test('Ссылка · отказ опроса снимает прежнее разрешение, долг по обеспечению тоже исключает выдачу',async sub=>{
+  const {poll,state,io,x}=await onlineOrder(sub);
+  await poll();
+  assert.equal((await state()).job.shipment.paymentReady,true);
+  io.stock=async()=>[{need:1}];
+  await poll();
+  assert.equal((await state()).job.shipment.paymentReady,false);
+  io.stock=async()=>[{need:0}];
+  await poll();
+  assert.equal((await state()).job.shipment.paymentReady,true);
+  io.lookup=async()=>{throw Error('timeout')};
+  await poll();
+  const error=await state();
+  assert.equal(error.state,'error');
+  assert.notEqual(error.job.shipment.paymentReady,true);
+  assert.equal(error.job.version,x.DataVersion);
+ });
+ for(const [name,change] of [
+  ['поступила частичная оплата',({payment})=>Object.assign(payment,{state:'partial',paid:100,due:48700})],
+  ['оплата обрабатывается',({payment})=>{payment.reason='pending'}],
+  ['другая сумма расчётов',({payment})=>{payment.due=12200}],
+  ['расчёты закрыты',({payment})=>{payment.closed=true}],
+  ['попытка без ответа банка',({o})=>attempt(o)],
+  ['сумма счёта не совпадает',({job,bill})=>Object.assign(bill,{СуммаДокумента:122,ЭтапыГрафикаОплаты:job.doc.ЭтапыГрафикаОплаты})],
+  ['изменилась схема расчётов',({x})=>{x.ЭтапыГрафикаОплаты[0].ВариантОплаты='Другой'}]
+ ])await t.test('Ссылка · не меняем состав, если '+name,async sub=>{
+  const data=await onlineOrder(sub);
+  await change(data);
+  await data.poll();
+  const saved=await data.state();
+  assert.equal(saved.state,'error');
+  assert.notEqual(saved.job.shipment.paymentReady,true);
+  assert.deepEqual(saved.items,data.o.items);
+  assert.equal(saved.edit_revision,data.o.edit_revision);
  });
  await t.test('Онлайн-оплата не мешает принять комментарий и отгрузку без изменения корзины и платёжной ревизии',async sub=>{
   const {o,x,bill,job,state,lock,receipt,minute,run}=await setup(sub,{payment:'online',error:true});

@@ -192,7 +192,7 @@ async function requestReview(db,id,job){
     WHERE order_id=$1`,[id,{...prior,action:'poll'}]);
  await db.query('UPDATE ut_payment_snapshots SET stale=true,next_check=now() WHERE ref=$1',[job.ref]);
 }
-async function finish(db,id,job,result){
+async function finish(db,id,job,result,review){
  const {o,row}=await locked(db,id);
  check(job.hash===fingerprint(o),'Состав заказа изменён на сайте');
  if(result.closed&&o.delivery_status==='courier')throw new Stop('Перед отменой заказа уточните статус у курьера.');
@@ -228,6 +228,8 @@ async function finish(db,id,job,result){
  delete saved.cancelPostAttempted;
  if(result.shipment)await shipment.record(db,o,job.shipment,result.shipment);
  if(result.closed||job.action!=='poll')delete saved.shipment;
+ if(saved.shipment&&o.details?.sberLink===true)
+  saved.shipment={...saved.shipment,paymentReady:shipment.paymentReady(o,saved,review)};
  delete saved.seriesChoices;
  delete saved.offerRounding;
  delete saved.offerGift;
@@ -388,7 +390,7 @@ async function tick(pool,inTx,io){
    const verifyCancel=()=>cancelPayment.verify(client,o,job,io?.readPayments);
    const result=await exchange(job,save,poll,x=>observe(row,x,inTx),job.action==='poll'?current:undefined,verifyCancel);
    if(review)result.shipment=review.shipment;
-   await inTx(db=>finish(db,id,job,result));
+   await inTx(db=>finish(db,id,job,result,review));
    recordNumber(result.number);
    shipment.report(id,job.shipment,result.shipment);
   }catch(e){
@@ -410,6 +412,8 @@ async function tick(pool,inTx,io){
    // При отказе проверки не принимаем новую версию или привязку счёта.
    // Менеджер всё равно должен видеть ордер и расхождение сумм.
    const failed=e instanceof Stop?e.message:'Обмен прерван. Проверьте соединение и повторите сверку';
+   if(retry.shipment?.paymentReady)retry.shipment.paymentReady=false;
+   if(retry.shipment?.paymentConflict)delete retry.shipment.paymentConflict;
    if(review&&retry.action==='poll'){
     // Отказ сверки позиций не означает сбой чтения ордеров. Запись
     // по-прежнему закрыта состоянием error до успешного опроса.

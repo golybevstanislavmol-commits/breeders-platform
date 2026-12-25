@@ -41,14 +41,19 @@ function status(o,{archive=false}={}) {
     ? !o.posted || /отмен|отказ|аннулир/i.test(o.status) || !/^(?:rub|руб\.?|(?:российский )?рубль|₽)$/i.test(o.currency?.trim())
     : unknownFee(order) || fee!=null && !/^\d{1,12}(?:\.\d{1,2})?$/.test(fee);
   const state=paid===0?'unpaid':due===0?'paid':due<0?'extra':'partial';
-  let reason='';
+  let reason='', awaiting=false;
   if (p.stale!==false || !stamp) reason='Данные устарели';
   else if (uncertain || !(total>0)) reason='Сумма заказа не подтверждена';
   else if (total!==expected) reason='Сумма заказа отличается от суммы в 1С';
   else if (!(paid>=0) || total-paid!==due || p.state!==state) reason='Платёж не подтверждён';
-  else if (!archive && due>0 && o.payment_check?.state==='paid')
-    reason='Банк подтвердил оплату. Проверьте расхождение с 1С до получения денег.';
-  const [label,tone]=labels[reason?'review':state];
+  else if (!archive && due>0 && o.payment_check?.state==='paid') {
+    // Разводим статусы банка и 1С на экране. Для отмены расхождение остаётся блокирующим.
+    awaiting=o.details?.sberLink===true && !o.details.payment_review && o.details.payment==='online' &&
+      o.payment_check.revision===o.edit_revision && o.payment_check.amount===expected;
+    reason=awaiting?'Банк подтвердил оплату. Ждём отражения в 1С. Повторно деньги не принимайте.'
+      :'Банк подтвердил оплату. Проверьте расхождение с 1С до получения денег.';
+  }
+  const [label,tone]=labels[reason && !awaiting?'review':state];
   return {label,tone,stamp,reason,paid,due};
 }
 

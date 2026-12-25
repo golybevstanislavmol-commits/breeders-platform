@@ -453,6 +453,7 @@ function orderPage({ o, products, isNew }) {
     </div>`
     : html`<a href="/app/orders" class="back-link">← Мои заказы</a>
     <div class="page-head"><h1 class="h1">Заказ №${o.id}</h1>${badge(orderStatus(o), ORDER_STATUS)}</div>`}
+  ${o.checkoutLink && require('./payments/orderLinkView').customerPayment(o.checkoutLink)}
   <div class="cart order-view">
     <div class="cart-list panel">
       ${o.items.map(i => { const p = byId.get(i.product_id); return html`<div class="cart-row o-row">

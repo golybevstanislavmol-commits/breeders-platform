@@ -31,6 +31,16 @@ function callback(app, payments = service(), test = tbank.service()) {
       res.type('text/plain').send('OK');
     } catch { res.sendStatus(503); }
   });
+  app.all('/api/sber/orders/:token',async(req,res)=>{
+    let host;
+    try { host=new URL(process.env.PUBLIC_URL).host; } catch { return res.sendStatus(404); }
+    if (!['POST','GET'].includes(req.method) || req.kennelSub || req.get('host')?.toLowerCase()!==host)
+      return res.sendStatus(404);
+    try {
+      const ok=await require('./managedLinks').callback(req.params.token,require('../db').pool);
+      res.sendStatus(ok?200:404);
+    } catch { res.sendStatus(503); }
+  });
   const parse = express.json({ limit: '4kb', inflate: false });
   app.post('/hooks/sber/test/:token', (req,res,next) => {
     let host;

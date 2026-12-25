@@ -24,7 +24,7 @@ function amount(o) {
   return cents(o.total)-o.points_used*100+cents(o.details?.delivery_price||0);
 }
 function eligible(o) {
-  return o.status==='confirmed' && o.details?.payment==='online' && !o.details.payment_review &&
+  return (o.status==='confirmed' || o.details?.sberLink===true && ['new','shipped'].includes(o.status)) && o.details?.payment==='online' && !o.details.payment_review &&
     !o.cancel_request_id && o.exchange==='synced' && !o.pending_edit &&
     (o.details.method==='pickup' || o.details.method==='courier' && o.details.delivery_price!=null) &&
     Number.isSafeInteger(amount(o)) && amount(o)>0 && totalFor(o.items)===o.total;

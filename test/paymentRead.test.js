@@ -1,7 +1,7 @@
 const test=require('node:test');
 const assert=require('node:assert/strict');
 const {randomUUID}=require('node:crypto');
-const {readPayments}=require('../src/onec/paymentRead');
+const {readPayments,validSettlement}=require('../src/onec/paymentRead');
 const {zero}=require('../src/onec/identity');
 
 const order='Document_ЗаказКлиента',catalog='Catalog_ОбъектыРасчетов',key='ОбъектРасчетов_Key';
@@ -36,6 +36,18 @@ async function one(x){
 }
 const expected=(x,state,paid,due)=>({state,object:x.object,total:15731,paid,due,analytics:[],
   closed:x.doc.Статус==='Закрыт',reason:null});
+
+test('Для сверки текущей суммы нужны точный остаток, статус и целые копейки',()=>{
+  const x=fixture(),partial=expected(x,'partial',15730,1);
+  for(const row of [partial,expected(x,'paid',15731,0),expected(x,'unpaid',0,15731),
+      expected(x,'extra',15732,-1),{...partial,closed:true}])assert.equal(validSettlement(row),true);
+  for(const changes of [{state:'paid'},{state:'unpaid'},{state:'extra'},{state:'review'},
+      {reason:'pending'},{closed:undefined},{total:0},{paid:-1,due:15732},
+      {due:2},{paid:15730.5,due:0.5},{due:'1'},{total:Number.MAX_SAFE_INTEGER+1}]){
+    assert.equal(validSettlement({...partial,...changes}),false);
+  }
+  assert.equal(validSettlement(null),false);
+});
 
 test('Один пакет из 40 заказов читается четырьмя запросами с проверкой полноты',async()=>{
   const orders=Array.from({length:40},fixture),ids=orders.map(x=>x.id);
@@ -75,6 +87,91 @@ test('Для ночной сверки собирается уникальная
   assert.deepEqual(await one(x),{...expected(x,'paid',15731,0),analytics});
   x.charge.Сторно=true;
   assert.deepEqual(await one(x),{...expected(x,'review',null,null),analytics,reason:'reversed'});
+});
+
+function paymentDoc(id,amount,fields={}){
+  return {Ref_Key:id,Posted:true,DeletionMark:false,Валюта_Key:currency,Организация_Key:organization,
+    СуммаДокумента:amount,...fields};
+}
+
+test('Сверка с банком читает по одному документу на безналичный платёж, объединяет строки одного регистратора',async()=>{
+  const x=fixture(),a=randomUUID(),b=randomUUID(),first=randomUUID(),second=randomUUID();
+  x.entry(bank,'Expense',50,50,a);
+  x.entry(bank,'Expense',50,50,a).LineNumber=2;
+  x.entry(card,'Expense',50,50,b);
+  x.entry(cash,'Expense',7.31,7.31);
+  x.entry(sale,'Receipt',157.31,0);
+  x[bank]=[paymentDoc(a,'100.00',{[key]:x.object,
+    НазначениеПлатежа:'mdOrder='+first.toUpperCase()+' ('+first+')',ПроведеноБанком:true})];
+  x[card]=[paymentDoc(b,50,{ИдентификаторПлатежа:second,Комментарий:'Посторонний текст '+first})];
+  const calls=[];
+  const result=await readPayments([x.id],async(...args)=>{
+    calls.push(args);
+    return x[args[0]];
+  },{breakdown:true,bankIds:[first,second.toUpperCase()]});
+  assert.deepEqual(calls.slice(4),[
+    [bank,['*'],"Ref_Key eq guid'"+a+"'",1,'',0,true],
+    [card,['*'],"Ref_Key eq guid'"+b+"'",1,'',0,true]
+  ]);
+  assert.deepEqual(result.get(x.id),{...expected(x,'paid',15731,0),credits:[
+    {amount:10000,cash:false,bankId:first},{amount:5000,cash:false,bankId:second},
+    {amount:731,cash:true,bankId:null}
+  ]});
+});
+
+test('Неполные документы, пересечения UUID и произвольный текст не связывают поступление с банком',async()=>{
+  const x=fixture(),a=randomUUID(),known=randomUUID(),other=randomUUID();
+  x.entry(bank,'Expense',100,100,a);
+  x.balance(-100,57.31);
+  const doc=paymentDoc(a,100,{НазначениеПлатежа:known});
+  for(const rows of [null,[],[doc,doc],()=>{throw Error('HTTP403')},
+    ...[{Ref_Key:randomUUID()},{Posted:false},{DeletionMark:true},{ПроведеноБанком:false},
+      {СуммаДокумента:100.01},{СуммаДокумента:undefined},{Валюта_Key:randomUUID()},
+      {Организация_Key:randomUUID()},{[key]:randomUUID()},{ИдентификаторПлатежа:other},
+      {НазначениеПлатежа:randomUUID()},{НазначениеПлатежа:'А'+known},{НазначениеПлатежа:known+'0'},
+      {НазначениеПлатежа:known+' '+other},{НазначениеПлатежа:null,Комментарий:known,
+        Партнер_Key:known,РасшифровкаПлатежа:[{ИдентификаторПлатежа:known}]}
+    ].map(fields=>[{...doc,...fields}])]){
+    const result=await readPayments([x.id],async name=>name!==bank?x[name]:
+      typeof rows==='function'?rows():rows,{breakdown:true,bankIds:[known,other]});
+    assert.deepEqual(result.get(x.id),{...expected(x,'partial',10000,5731),
+      credits:[{amount:10000,cash:false,bankId:null}]});
+  }
+});
+
+test('Общий регистратор заказов и повтор одного банковского идентификатора в разных документах неоднозначны',async()=>{
+  const x=fixture(),y=fixture(),a=randomUUID(),b=randomUUID(),known=randomUUID();
+  for(const t of [x,y]){
+    t.entry(card,'Expense',10,10,a);
+    t.balance(-10,147.31);
+  }
+  let reads=0;
+  const query=async(name,fields,filter)=>{
+    if(name!==card)return [...x[name],...y[name]];
+    reads++;
+    return [paymentDoc(filter.includes(a)?a:b,10,{mdOrder:known})];
+  };
+  for(const shared of [true,false]){
+    if(!shared)y.lines[1].Recorder=b;
+    const results=await readPayments([x.id,y.id],query,{breakdown:true,bankIds:[known]});
+    assert.equal(reads,shared?0:2);
+    for(const t of [x,y])assert.deepEqual(results.get(t.id).credits,[{amount:1000,cash:false,bankId:null}]);
+  }
+});
+
+test('Без UUID, без разбивки и при большом числе документов дополнительных чтений нет',async()=>{
+  const known=randomUUID();
+  for(const opts of [{breakdown:false,bankIds:[known]},{breakdown:true},{breakdown:true,bankIds:[zero,'bad']},
+    {breakdown:true,bankIds:[known]}]){
+    const x=fixture(),n=opts.breakdown&&opts.bankIds?.includes(known)?9:1;
+    for(let i=0;i<n;i++)x.entry(card,'Expense',1,1);
+    x.balance(-n,n===9?148.31:156.31);
+    const calls=[];
+    const result=await readPayments([x.id],async name=>{calls.push(name);return x[name]},opts);
+    assert.deepEqual(calls,[order,catalog,ledger,rest]);
+    assert.deepEqual(result.get(x.id).credits,opts.breakdown?
+      Array(n).fill({amount:100,cash:false,bankId:null}):undefined);
+  }
 });
 
 test('Закрытый заказ с реализацией может быть не оплачен. Предоплата возможна до реализации',async()=>{

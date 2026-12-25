@@ -61,6 +61,37 @@ ALTER TABLE order_payment_links ADD COLUMN IF NOT EXISTS ut_ref uuid;
 ALTER TABLE order_payment_links ADD COLUMN IF NOT EXISTS decline_attempted_at timestamptz;
 CREATE INDEX IF NOT EXISTS order_payment_due ON order_payment_links(next_check) WHERE managed;
 
+-- Одна публичная страница на заказ, отдельные банковские операции под ней.
+ALTER TABLE order_payment_links ADD COLUMN IF NOT EXISTS bank_id uuid;
+ALTER TABLE order_payment_links ADD COLUMN IF NOT EXISTS bank_state text;
+ALTER TABLE order_payment_links ADD COLUMN IF NOT EXISTS bank_checked_at timestamptz;
+ALTER TABLE order_payment_links ADD COLUMN IF NOT EXISTS refunded_kopecks bigint NOT NULL DEFAULT 0;
+ALTER TABLE order_payment_links ADD COLUMN IF NOT EXISTS credit_kopecks bigint NOT NULL DEFAULT 0;
+ALTER TABLE order_payment_links ADD COLUMN IF NOT EXISTS total_kopecks bigint;
+CREATE UNIQUE INDEX IF NOT EXISTS order_attempt_bank_id ON order_payment_links(bank_id) WHERE bank_id IS NOT NULL;
+CREATE TABLE IF NOT EXISTS order_payment_pages (
+  order_id integer PRIMARY KEY REFERENCES orders(id) ON DELETE RESTRICT,
+  code text NOT NULL UNIQUE REFERENCES order_payment_links(code),
+  ut_ref uuid NOT NULL,
+  ut_paid bigint, ut_total bigint, ut_checked_at timestamptz,
+  ut_ambiguous boolean NOT NULL DEFAULT false,
+  settled_revision integer
+);
+
+-- При переходе сохраняем адрес последней выданной ссылки. Дальше он неизменен.
+INSERT INTO order_payment_pages(order_id,code,ut_ref)
+  SELECT DISTINCT ON (order_id) order_id,code,ut_ref FROM order_payment_links
+  WHERE managed AND ut_ref IS NOT NULL ORDER BY order_id,created_at DESC,code DESC
+  ON CONFLICT (order_id) DO NOTHING;
+UPDATE order_payment_links l SET bank_id=p.bank_id,bank_checked_at=p.checked_at,bank_state=p.state,
+  total_kopecks=l.amount_kopecks,
+  refunded_kopecks=CASE WHEN p.state='refunded' THEN l.amount_kopecks ELSE 0 END
+  FROM order_payment_checks p WHERE l.managed AND l.bank_id IS NULL AND l.total_kopecks IS NULL
+    AND l.order_id=p.order_id AND l.bank_number=p.bank_number AND l.amount_kopecks=p.amount_kopecks;
+UPDATE order_payment_links SET total_kopecks=amount_kopecks,
+  bank_state=CASE WHEN closed_at IS NOT NULL THEN 'expired' ELSE bank_state END
+  WHERE managed AND total_kopecks IS NULL;
+
 CREATE TABLE IF NOT EXISTS order_payment_sms (
   id bigserial PRIMARY KEY,
   code text NOT NULL REFERENCES order_payment_links(code),

@@ -660,14 +660,15 @@ test('Автоматическое получение заказов из 1С ч
   const order={Ref_Key:id(),Number:'ORD-1',DataVersion:'ord1',Статус:'КОтгрузке',Posted:true,DeletionMark:false};
   const row={Ref_Key:order.Ref_Key,Распоряжение:job.ref,Распоряжение_Type:'StandardODATA.Document_ЗаказКлиента',
    LineNumber:1,Номенклатура_Key:x.Товары[0].Номенклатура_Key,Характеристика_Key:require('../src/onec/identity').zero,Количество:2};
+  const rows=[row];
   io.shipment=(ref,_,items,payment)=>require('../src/onec/warehouse').shipment(ref,
-   async path=>path.endsWith('_ТоварыПоРаспоряжениям')?[row]:[order],items,payment);
+   async path=>path.endsWith('_ТоварыПоРаспоряжениям')?rows:[order],items,payment);
   const payment={state:'unpaid',closed:false,reason:null,paid:0,total:48800,due:48800};
   io.readPayments=async refs=>{
    assert.deepEqual(refs,[job.ref]);
    return new Map([[job.ref,payment]]);
   };
-  return {...data,order,row,payment};
+  return {...data,order,row,rows,payment};
  }
  const {verifyPaymentReady}=require('../src/onec/orderShipment');
  const attempt=o=>db.query(`INSERT INTO order_payment_links(code,order_id,bank_number,edit_revision,amount_kopecks,actor,expires_at)
@@ -789,8 +790,175 @@ test('Автоматическое получение заказов из 1С ч
   assert.notEqual(error.job.shipment.paymentReady,true);
   assert.equal(error.job.version,x.DataVersion);
  });
+ async function managedLink(o,{paid=false,amount=o.total*100,bank=id(),suffix=''}={}){
+  const link=await one(`INSERT INTO order_payment_links
+   (code,order_id,bank_number,bank_id,edit_revision,amount_kopecks,expires_at,managed,order_hash,ut_ref,
+    bank_state,bank_checked_at,total_kopecks,credit_kopecks,next_check,closed_at,paid_at)
+   VALUES($1,$2,$3,$4,$5,$6,now()+interval '7 days',true,$7,$8,
+    $9,CASE WHEN $9::text IS NOT NULL THEN now() END,$10,$10::bigint-$6::bigint,
+    now()+interval '1 day',CASE WHEN $11 THEN now() END,CASE WHEN $11 THEN now() END) RETURNING *`,
+   [id(),o.id,o.job.number+suffix,bank,o.edit_revision,amount,o.job.hash,o.job.ref,bank?(paid?'paid':'pending'):null,o.total*100,paid]);
+  await db.query(`INSERT INTO order_payment_pages(order_id,code,ut_ref) VALUES($1,$2,$3)
+    ON CONFLICT(order_id) DO NOTHING`,[o.id,link.code,o.job.ref]);
+  if(bank)await db.query(`INSERT INTO order_payment_checks
+   (order_id,bank_number,bank_id,amount_kopecks,state,edit_revision) VALUES($1,$2,$3,$4,$5,$6)
+   ON CONFLICT(order_id) DO UPDATE SET bank_number=excluded.bank_number,bank_id=excluded.bank_id,
+    state=excluded.state,edit_revision=excluded.edit_revision,amount_kopecks=excluded.amount_kopecks`,
+   [o.id,link.bank_number,bank,o.total*100,paid?'paid':'pending',o.edit_revision]);
+  await db.query("UPDATE orders SET sber_next_try=now()+interval '1 day' WHERE id=$1",[o.id]);
+  return link;
+ }
+ const bankState=o=>one('SELECT * FROM order_payment_checks WHERE order_id=$1',[o.id]);
+ const linkState=l=>one('SELECT * FROM order_payment_links WHERE code=$1',[l.code]);
+ await t.test('Ссылка · после оплаты УТ добавляет товар по своей цене, затем отменяет строку и уменьшает количество',async sub=>{
+  const {x,bill,rows,row,order,io,payment,poll,state,history}=await onlineOrder(sub);
+  await poll();
+  const original=await state();
+  assert.equal(original.total,488);
+  const paid=await managedLink(original,{paid:true});
+  const page=()=>one('SELECT * FROM order_payment_pages WHERE order_id=$1',[original.id]);
+  const publicPage=await page();
+  const before=await bankState(original);
+  const extra=await one(`INSERT INTO products(brand,name,sku,price,stock,onec_ref,onec_pack,onec_units)
+   VALUES('Марка','Второй товар',$1,150,30,$2,$3,1) RETURNING *`,['D'+original.id,id(),id()]);
+  function update(version,total,mode){
+   x.DataVersion='v'+version;
+   order.DataVersion='ord'+version;
+   bill.DataVersion='i'+version;
+   x.СуммаДокумента=bill.СуммаДокумента=x.ЭтапыГрафикаОплаты[0].СуммаПлатежа=total;
+   Object.assign(payment,{state:mode,total:total*100,paid:48800,due:total*100-48800});
+  }
+  io.stock=async doc=>doc.Товары.map(()=>({free:10,shipping:0,paperwork:0,reserved:0,need:0,picking:true}));
+  x.Товары.push({...x.Товары[0],LineNumber:2,КлючСвязи:'2',ИдентификаторСтроки:id(),
+   Номенклатура_Key:extra.onec_ref,Упаковка_Key:extra.onec_pack,Количество:1,КоличествоУпаковок:1,
+   Цена:122,Сумма:122,СуммаСНДС:122,СуммаНДС:22});
+  update(3,610,'partial');
+  await poll();
+  const added=await state();
+  assert.equal(added.state,'synced',added.error);
+  assert.equal(added.total,610);
+  assert.equal(added.edit_revision,original.edit_revision+1);
+  assert.equal(added.items[1].price,122);
+  assert.equal(added.items[1].base_price,150);
+  assert.equal(added.job.shipment.paymentReady,false);
+  assert.equal(added.sber_next_try,null);
+  assert.deepEqual(await bankState(added),before);
+  rows.push({...row,LineNumber:2,Номенклатура_Key:extra.onec_ref,Количество:1});
+  order.DataVersion='ord4';
+  await poll();
+  const ready=await state();
+  assert.equal(ready.edit_revision,added.edit_revision);
+  assert.equal(ready.job.shipment.paymentReady,true);
+  assert.equal(await verifyPaymentReady(ready,ready.job,io),true);
+  const open=await managedLink(ready,{amount:12200,suffix:'/1'});
+  const summary=await bankState(ready);
+  assert.notEqual(summary.amount_kopecks,open.amount_kopecks);
+  x.Товары[1].Отменено=true;
+  rows.pop();
+  update(5,488,'paid');
+  await poll();
+  const removed=await state();
+  assert.equal(removed.state,'synced',removed.error);
+  assert.equal(removed.total,488);
+  assert.equal(removed.edit_revision,ready.edit_revision+1);
+  assert.deepEqual(removed.items,original.items);
+  assert.equal(removed.sber_next_try,null);
+  const next=await linkState(open);
+  assert.ok(next.next_check<open.next_check);
+  assert.deepEqual(next,{...open,next_check:next.next_check});
+  assert.deepEqual(await linkState(paid),paid);
+  assert.deepEqual(await bankState(removed),summary);
+  x.Товары.pop();
+  Object.assign(x.Товары[0],{Количество:1,КоличествоУпаковок:1,Сумма:244,СуммаСНДС:244,СуммаНДС:44});
+  row.Количество=1;
+  update(6,244,'extra');
+  await poll();
+  const smaller=await state();
+  assert.equal(smaller.state,'synced',smaller.error);
+  assert.equal(smaller.total,244);
+  assert.equal(smaller.edit_revision,removed.edit_revision+1);
+  assert.deepEqual(await bankState(smaller),summary);
+  assert.deepEqual(await linkState(paid),paid);
+  assert.deepEqual(await page(),publicPage);
+  const events=await history(),attempt=await linkState(open);
+  await poll();
+  assert.deepEqual(await history(),events);
+  assert.deepEqual(await linkState(open),attempt);
+ });
+ await t.test('Ссылка · ошибка расчётов, повтор из очереди и незавершённая регистрация',async sub=>{
+  const {state,poll,minute,run,payment,io}=await onlineOrder(sub);
+  const original=await state();
+  const link=await managedLink(original,{bank:null});
+  payment.reason='pending';
+  await poll();
+  const failed=await state();
+  assert.equal(failed.state,'error');
+  assert.deepEqual(await linkState(link),link);
+  assert.equal(failed.edit_revision,original.edit_revision);
+  await db.query("UPDATE ut_orders SET updated_at=now()-interval '6 minutes' WHERE order_id=$1",[original.id]);
+  await minute();
+  assert.equal((await state()).state,'queued');
+  payment.reason=null;
+  const read=io.readPayments;
+  io.readPayments=async refs=>{
+   assert.equal((await state()).state,'working');
+   return read(refs);
+  };
+  await run();
+  const changed=await state();
+  assert.equal(changed.state,'synced',changed.error);
+  assert.equal(changed.edit_revision,original.edit_revision+1);
+  assert.equal(changed.sber_next_try,null);
+  assert.ok((await linkState(link)).next_check<link.next_check);
+  assert.equal(await bankState(changed),undefined);
+ });
+ for(const [name,change,status,revision] of [
+  ['правка на сайте',({o})=>db.query('UPDATE orders SET edit_revision=edit_revision+1 WHERE id=$1',[o.id]),'error',1],
+  ['новое задание',({o})=>db.query("UPDATE ut_orders SET state='queued' WHERE order_id=$1",[o.id]),'queued',0],
+  ['новая версия в 1С',({x})=>{x.DataVersion='v3'},'error',0]
+ ])await t.test('Ссылка · во время чтения расчётов получены другие данные · '+name,async sub=>{
+  const data=await onlineOrder(sub);
+  const original=await data.state(),link=await managedLink(original);
+  const read=data.io.readPayments;
+  data.io.readPayments=async refs=>{await change(data);return read(refs)};
+  await data.poll();
+  const saved=await data.state();
+  assert.equal(saved.state,status);
+  assert.deepEqual(saved.items,original.items);
+  assert.equal(saved.total,original.total);
+  assert.equal(saved.edit_revision,original.edit_revision+revision);
+  assert.ok(saved.sber_next_try);
+  assert.deepEqual(await linkState(link),link);
+ });
+ await t.test('Ссылка · правка товаров после списания баллов требует однозначного распределения',async sub=>{
+  const {o,job,poll,state}=await onlineOrder(sub);
+  const items=[{...o.items[0],price:132}];
+  const initial=await one('UPDATE orders SET items=$2,total=132,points_used=10 WHERE id=$1 RETURNING *',
+   [o.id,JSON.stringify(items)]);
+  job.hash=fingerprint(initial);
+  await db.query('UPDATE ut_orders SET job=$2 WHERE order_id=$1',[o.id,job]);
+  await poll();
+  const blocked=await state();
+  assert.equal(blocked.state,'error');
+  assert.equal(blocked.points_used,10);
+  assert.deepEqual(blocked.items,items);
+  assert.notEqual(blocked.job.shipment.paymentReady,true);
+ });
  for(const [name,change] of [
-  ['поступила частичная оплата',({payment})=>Object.assign(payment,{state:'partial',paid:100,due:48700})],
+  ['не сходится частичная оплата',({payment})=>Object.assign(payment,{state:'partial',paid:100,due:48701})],
+  ['статус не совпадает с долгом',({payment})=>Object.assign(payment,{state:'paid',paid:100,due:48700})],
+  ['сумма не в целых копейках',({payment})=>Object.assign(payment,{state:'partial',paid:0.5,due:48799.5})],
+  ['неизвестный статус',({payment})=>{payment.state='review'}],
+  ['есть несвязанная оплата',async({state})=>{
+   const saved=await state();
+   await managedLink(saved);
+   await db.query('UPDATE order_payment_checks SET bank_id=$2 WHERE order_id=$1',[saved.id,id()]);
+  }],
+  ['наряду с автоматической была ручная попытка',async({state})=>{
+   const saved=await state();
+   await managedLink(saved,{paid:true});
+   await attempt(saved);
+  }],
   ['оплата обрабатывается',({payment})=>{payment.reason='pending'}],
   ['другая сумма расчётов',({payment})=>{payment.due=12200}],
   ['расчёты закрыты',({payment})=>{payment.closed=true}],

@@ -154,7 +154,7 @@ function paymentPanel(o,action,token) {
 const page=(title,content,scene)=>String(html`<!doctype html><html lang="ru"><head>
   <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
   <title>Оплата заказа · КотМатрос</title><link rel="stylesheet" href="/style.css?v=88">
-  <link rel="stylesheet" href="/paymentPage.css?v=2">
+  <link rel="stylesheet" href="/paymentPage.css?v=3">
   </head><body class="pay-page"><main>
     <header><img src="/brand/logo.svg" width="136" height="40" alt="КотМатрос">
       ${scene && title && html`<span>${title}</span>`}</header>
@@ -178,6 +178,13 @@ const symbols={
   waiting:html`<circle r="29" stroke="#197bb5" stroke-width="5"/>
     <path d="M0-16V0l11 6" stroke="#1e5274" stroke-width="4"/>
     <circle r="4" fill="#f35d6b"/>`,
+  pending:html`<circle r="30" fill="#435bb7"/>
+    <g transform="rotate(-10)">
+      <rect x="-19" y="-13" width="38" height="26" rx="4" fill="white"/>
+      <path d="M-19-5h38" stroke="#435bb7" stroke-width="5" stroke-linecap="butt"/>
+      <path d="M-13 6h8" stroke="#435bb7" stroke-width="3"/>
+      <circle cx="11" cy="5" r="3.5" fill="#ffb438"/>
+    </g>`,
   paid:html`<circle r="30" fill="#16835e"/>
     <path d="m-14 0 9 10 20-21" stroke="white" stroke-width="6"/>`,
   extra:html`<circle r="30" fill="#187db8"/>
@@ -225,8 +232,8 @@ function paymentSummary(code,data,{changed=false,back=false,number=data.siteNumb
   const hidden=number ? html`<input type="hidden" name="number" value="${number}">` :
     html`<input type="hidden" name="code" value="${code}">`;
   const label=number || data.number;
-  const scene=view.state==='paid' || view.state==='overpaid' ? view.state :
-    canPay && data.paid>0 ? 'extra' : null;
+  const scene=canPay ? (data.paid>0 ? 'extra' : 'pending') :
+    ['paid','overpaid'].includes(view.state) ? view.state : null;
   return page(label?'Заказ № '+label:'Оплата заказа',html`
     ${scene ? html`<h1>${view.label}</h1>` : html`<span class="pay-status pay-status-${view.tone}">${view.label}</span>`}
     ${alert}

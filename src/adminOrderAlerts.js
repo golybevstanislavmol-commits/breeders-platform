@@ -2,6 +2,7 @@ const { ORDER_STATUS } = require('./orderStatus');
 const { rub } = require('./html');
 
 const recipient = `u.is_admin AND NOT u.desk_guest AND u.role <> 'staff_disabled' AND u.tg_chat_id > 0`;
+const shipmentWarning = 'Не удалось подтвердить отгрузку 3 раза подряд';
 
 // В журнале бывают произвольные названия товаров, телефоны и комментарии.
 // В сообщение попадают только известные категории и названия статусов.
@@ -16,7 +17,7 @@ const groups = {
   'Комментарий к заказу':'Комментарий', 'Комментарий менеджера':'Заметка менеджера',
   'Комментарий к заказу в 1С':'Комментарий', 'Дополнительная информация по доставке в 1С':'Инструкции курьеру',
   'Менеджер 1С':'Менеджер 1С', 'Счёт 1С':'Счёт 1С', 'Расходный ордер':'Расходный ордер',
-  'Проверка отгрузки':'Проверка отгрузки', 'Сверка сумм':'Сверка сумм',
+  'Сверка сумм':'Сверка сумм',
 };
 function category({label}) {
   if (Object.hasOwn(groups, label)) return groups[label];
@@ -52,7 +53,10 @@ async function changed(db, id, {actor, source, from, status, changes, action}) {
   if (action === 'reject_cancel') parts.push('Запрос на отмену отклонён');
   if (action === 'conflict') parts.push('Принята версия 1С, проверьте черновик');
   if (action === 'invoice') parts.push('Счёт 1С');
-  if (changes?.length) parts.push(...new Set(changes.map(category)));
+  // Начало и окончание проверки остаются в истории. Предупреждение
+  // ставится в очередь отдельно, когда накопится три сбоя подряд.
+  if (changes?.length) parts.push(...new Set(changes
+    .filter(c=>source!=='onec'||c.label!=='Проверка отгрузки').map(category)));
   // Смена версии до сверки и технические повторы не являются правкой.
   if (!parts.length) return;
   await enqueue(db, id, {kind:'change', actor, source:source==='onec'?'1С':null, parts});
@@ -60,7 +64,8 @@ async function changed(db, id, {actor, source, from, status, changes, action}) {
 
 function message(row) {
   const num = /^[А-ЯЁA-Z0-9]{1,8}-\d{1,10}$/i.test(row.num || '') ? ' · 1С № ' + row.num : '';
-  const title = row.kind === 'new' ? 'Новый заказ' : 'Изменён заказ';
+  const onlyWarning = row.parts?.length===1 && row.parts[0]===shipmentWarning;
+  const title = row.kind === 'new' ? 'Новый заказ' : onlyWarning ? 'Заказ' : 'Изменён заказ';
   const lines = [title + ' № ' + row.order_id + num,
     row.origin + ' · ' + (row.amount == null ? 'Сумма уточняется' : rub(row.amount))];
   if (row.parts?.length) lines.push([...new Set(row.parts)].join(' · '));
@@ -77,4 +82,4 @@ async function payment(db, id) {
   if (row) await enqueue(db, id, {kind:'change',source:'Банк',parts:[options.check[row.state]]});
 }
 
-module.exports = { recipient, enqueue, changed, message, payment };
+module.exports = { recipient, enqueue, changed, message, payment, shipmentWarning };

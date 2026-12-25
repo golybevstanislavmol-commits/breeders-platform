@@ -332,6 +332,86 @@ test('Автоматическое получение заказов из 1С ч
   assert.equal((await filter('shipped')).counts.shipped,1);
   assert.equal((await filter('delivered')).counts.delivered,0);
  });
+ async function shippedAlerts(sub){
+  const fixture=await setup(sub);
+  const {o,io,receipt,lock,poll,state}=fixture;
+  lock();
+  receipt.status='Отгружен';
+  const check=async (coverage,reason)=>{
+   io.shipment=async()=>({state:'locked',orders:[{...receipt}],coverage,reason});
+   await poll();
+   const saved=await state();
+   assert.equal(saved.state,'synced',saved.error);
+   assert.equal(saved.warehouse_status,'shipped');
+   return saved.job.shipment.failures??0;
+  };
+  await check('full');
+  const token=process.env.TELEGRAM_BOT_TOKEN;
+  const {tg_chat_id}=await one('SELECT tg_chat_id FROM users WHERE id=$1',[buyer]);
+  sub.after(async()=>{
+   if(token===undefined)delete process.env.TELEGRAM_BOT_TOKEN;
+   else process.env.TELEGRAM_BOT_TOKEN=token;
+   await db.query('UPDATE users SET tg_chat_id=$2 WHERE id=$1',[buyer,tg_chat_id]);
+  });
+  sub.mock.method(require('../src/telegram'),'send',assert.fail);
+  process.env.TELEGRAM_BOT_TOKEN='test';
+  await db.query('UPDATE users SET tg_chat_id=201 WHERE id=$1',[buyer]);
+  const messages=async()=>(await db.query('SELECT parts FROM tg_admin_orders WHERE order_id=$1 ORDER BY id',[o.id])).rows.map(r=>r.parts);
+  return {...fixture,check,messages};
+ }
+ const warning=['Не удалось подтвердить отгрузку 3 раза подряд'];
+ await t.test('Только третья неудачная сверка подряд предупреждает администратора, история сохраняет оба перехода',async sub=>{
+  const {check,messages,history,receipt}=await shippedAlerts(sub);
+  const transitions=async()=>(await history()).flatMap(e=>e.changes||[]).filter(c=>c.label==='Проверка отгрузки').map(c=>c.to);
+  assert.equal(await check('unknown'),1);
+  assert.equal(await check('unknown'),2);
+  assert.equal(await check('full'),0);
+  assert.deepEqual(await messages(),[]);
+  assert.deepEqual(await transitions(),['Требуется сверка','Проверено']);
+  for(const n of [1,2,3,3]){
+   assert.equal(await check('unknown'),n);
+   assert.deepEqual(await messages(),n<3?[]:[warning]);
+  }
+  assert.equal(await check('full'),0);
+  assert.deepEqual(await messages(),[warning]);
+  receipt.number='УТ-00000124';
+  assert.equal(await check('unknown'),1);
+  assert.deepEqual(await messages(),[warning,['Расходный ордер']]);
+  await check('unknown');
+  await check('unknown');
+  assert.deepEqual(await messages(),[warning,['Расходный ордер'],warning]);
+ });
+ await t.test('Расхождение сумм видно сразу, журнал различает причины и восстановление',async sub=>{
+  const {bill,check,messages,receipt,state}=await shippedAlerts(sub);
+  const logs=[];
+  sub.mock.method(console,'log',(key,line)=>{if(key==='ut-order shipment')logs.push(JSON.parse(line))});
+  bill.СуммаДокумента=610;
+  bill.ЭтапыГрафикаОплаты=[{...bill.ЭтапыГрафикаОплаты[0],СуммаПлатежа:610}];
+  await check('unknown','lines_timeout');
+  assert.deepEqual(await messages(),[['Сверка сумм']]);
+  await check('unknown','секрет 1С');
+  await check('full');
+  assert.deepEqual(logs.map(l=>[l.failures,l.reason]),[[1,'lines_timeout'],[2,'coverage_unknown'],[0,null]]);
+  assert.ok(!JSON.stringify(logs).includes(receipt.number));
+  assert.equal((await state()).job.shipment.reason,undefined);
+  assert.deepEqual(await messages(),[['Сверка сумм']]);
+ });
+ await t.test('Ошибка чтения ордера засчитывается один раз и не означает снятие ордера',async sub=>{
+  const {o,io,check,poll,state,receipt,minute,messages}=await shippedAlerts(sub);
+  assert.equal(await check('unknown'),1);
+  io.shipment=async()=>({state:'unknown',orders:[],reason:'headers_timeout'});
+  await poll();
+  const failed=await state();
+  assert.equal(failed.state,'error');
+  assert.equal(failed.job.shipment.failures,2);
+  assert.equal(failed.job.shipment.reason,'headers_timeout');
+  assert.deepEqual(failed.job.shipment.orders,[receipt]);
+  assert.deepEqual(await messages(),[]);
+  await db.query("UPDATE ut_orders SET updated_at=now()-interval '6 minutes' WHERE order_id=$1",[o.id]);
+  await minute();
+  assert.equal(await check('unknown'),3);
+  assert.deepEqual(await messages(),[warning]);
+ });
  // После POST номер ещё не записан на сайте. Сотрудник УТ сменил
  // подразделение, провёл и закрыл продажу, затем товар полностью отгрузили.
  async function failedCreate(sub){

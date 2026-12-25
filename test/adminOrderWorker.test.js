@@ -5,6 +5,13 @@ const telegram = require('../src/telegram');
 const { schedule, drain } = require('../src/adminOrderWorker');
 const { record } = require('../src/orderAudit');
 
+test('Само предупреждение об отгрузке не выдаём за изменение заказа',()=>{
+  const {message,shipmentWarning}=require('../src/adminOrderAlerts');
+  const row={kind:'change',origin:'1С',order_id:19,num:'00УТ-000019',parts:[shipmentWarning],amount:120};
+  assert.equal(message(row),'Заказ № 19 · 1С № 00УТ-000019\n1С · 120 ₽\nНе удалось подтвердить отгрузку 3 раза подряд');
+  assert.match(message({...row,parts:['Расходный ордер',shipmentWarning]}),/^Изменён заказ № 19[^]*Расходный ордер · Не удалось подтвердить/);
+});
+
 test('Личные сообщения администратору о заказах', async t => {
   const {db,close} = await startLocal();
   t.after(close);

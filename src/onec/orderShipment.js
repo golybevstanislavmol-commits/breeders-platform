@@ -8,6 +8,10 @@ const {cents,totalFor}=require('../money');
 const audit=require('../orderAudit');
 const {rub}=require('../html');
 const {orderStatus}=require('../orderStatus');
+const {isShipmentReason}=require('./warehouse');
+const alerts=require('../adminOrderAlerts');
+const failureLimit=3;
+const reviewReasons=new Set(['orders_missing','status_unknown','coverage_unknown','mixed_stages','order_changed','orders_changed']);
 
 // Закрытый в УТ заказ с ненулевой суммой может быть выполнен.
 // Отслеживание его ордера не даёт разрешения менять состав или счёт.
@@ -66,7 +70,8 @@ async function review(o,j,x,io=inspection){
   read(),
   readBill(x,io.invoice)
  ]);
- check(wh.state==='clear'||wh.state==='locked','Не удалось проверить расходные ордера в 1С.');
+ check(wh.state==='clear'||wh.state==='locked','Не удалось проверить расходные ордера в 1С.',
+  {shipmentReason:isShipmentReason(wh.reason)?wh.reason:'warehouse_unknown'});
  const current=stage(wh);
  const covered=!!(forPayment&&bill.invoice&&!bill.warning&&wh.state==='locked'&&
   wh.orders.every(d=>d.deleted||d.posted)&&wh.paymentCoverage==='full'&&current&&current!=='partial');
@@ -76,7 +81,8 @@ async function review(o,j,x,io=inspection){
   // Ордер мог быть заменён между запросами. Для снятия ордера и неполного
   // состава нужно второе подтверждение, в том числе во время сборки.
   const again=await read();
-  check(isDeepStrictEqual(wh,again),'Изменились расходные ордера. Дождитесь повторной сверки.');
+  check(isDeepStrictEqual(wh,again),'Изменились расходные ордера. Дождитесь повторной сверки.',
+   {shipmentReason:isShipmentReason(again.reason)?again.reason:'orders_changed'});
  }
  const total=cents(x.СуммаДокумента);
  const amountChanged=Number.isSafeInteger(total)&&total>=0&&total/100===x.СуммаДокумента&&
@@ -87,12 +93,14 @@ async function review(o,j,x,io=inspection){
   const latest=await io.lookup(number(o.id));
   check(latest?.Ref_Key===x.Ref_Key&&latest.DataVersion===x.DataVersion&&latest.Posted&&!latest.DeletionMark&&
    (!linked||latest.СуммаДокумента===x.СуммаДокумента),
-   'Состав заказа изменился при проверке отгрузки. Дождитесь повторной сверки.');
+   'Состав заказа изменился при проверке отгрузки. Дождитесь повторной сверки.',{shipmentReason:'order_changed'});
  }
  const shipment={orders:wh.orders,warning:bill.warning,checkedAt:new Date().toISOString(),
   stage:current,uncertain:current===undefined};
  if(conflict)shipment.paymentConflict=true;
  if(shipment.uncertain){
+  shipment.reason=isShipmentReason(wh.reason)?wh.reason:!wh.orders.length?'orders_missing':
+   wh.coverage==='unknown'?'coverage_unknown':wh.coverage==='full'?'mixed_stages':'status_unknown';
   // Полная отгрузка прежнего состава не подтверждает выдачу новых строк.
   shipment.stage=o.warehouse_status&&(x.DataVersion===j.version||same(x,prior))?o.warehouse_status:'warehouse';
  }
@@ -136,6 +144,14 @@ function amounts(w){
  const money=n=>n==null?'—':rub(n);
  return 'Заказ '+money(w.order)+', счёт '+money(w.invoice)+', к получению '+money(w.collect);
 }
+// Счётчик и уведомление сохраняются в одной транзакции с результатом опроса.
+// При откате считаем от прежнего снимка. Новая успешная сверка заменяет его целиком.
+async function recordFailure(db,id,before,after,reason){
+ const previous=before?.failures??0;
+ after.failures=Math.min(previous+1,failureLimit);
+ after.reason=isShipmentReason(reason)||reviewReasons.has(reason)?reason:'warehouse_unknown';
+ if(previous===failureLimit-1)await alerts.enqueue(db,id,{kind:'change',source:'1С',parts:[alerts.shipmentWarning]});
+}
 async function record(db,o,before,after,accepted=true){
  if(!after)return;
  const changes=[];
@@ -157,11 +173,14 @@ async function record(db,o,before,after,accepted=true){
  }
  if(changes.length||previous!==current)await audit.record(db,o,null,{source:'onec',changes,from:previous,status:current,
   note:after.warning?'Проверьте счёт и сумму к получению':'Сверка документов 1С'});
+ if(after.uncertain)await recordFailure(db,o.id,before,after,after.reason);
 }
-function report(id,before,s){
- if(!s||before&&isDeepStrictEqual(before.orders,s.orders)&&isDeepStrictEqual(before.warning,s.warning)&&
+function report(id,before,s,cached=false){
+ if(!s)return;
+ // Сохраняем в журнале каждый сбой и первое успешное чтение после него.
+ if(before&&!s.failures&&!before.failures&&isDeepStrictEqual(before.orders,s.orders)&&isDeepStrictEqual(before.warning,s.warning)&&
     before.stage===s.stage&&before.uncertain===s.uncertain)return;
- console.log('ut-order shipment',JSON.stringify({order:id,documents:s.orders.length,warning:s.warning?.kind||null,
-  stage:s.stage,uncertain:s.uncertain}));
+ console.log('ut-order shipment',JSON.stringify({order:id,documents:s.orders?.length??null,warning:s.warning?.kind||null,
+  stage:s.stage,uncertain:cached||s.uncertain,cached,failures:s.failures||0,reason:s.reason||null}));
 }
-module.exports={review,record,report,stage,tracks,linkOrder,paymentTerms,paymentReady,verifyPaymentReady};
+module.exports={review,record,recordFailure,report,stage,tracks,linkOrder,paymentTerms,paymentReady,verifyPaymentReady};

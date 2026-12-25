@@ -1,4 +1,5 @@
 const {randomBytes}=require('node:crypto');
+const {setTimeout:wait}=require('node:timers/promises');
 const {current}=require('../orderEditLocks');
 const {ref}=require('../onec/identity');
 const {rub}=require('../html');
@@ -100,7 +101,8 @@ function managed({db,tx,env,bank,readState,verify,readPayments,notify=notifyMana
       if (!l) await c.query('INSERT INTO order_payment_pages(order_id,code,ut_ref,by_number) VALUES($1,$2,$3,$4)',
         [id,code,o.job.ref,o.details.sberNumberLink===true]);
       await remember(c,o,p,rows);
-      const data=registration({...link,code:l?.public_code||code,buyer_email:o.buyer_email},env);
+      const data=registration({...link,code:l?.public_code||code,buyer_email:o.buyer_email,
+        by_number:l ? l.by_number : o.details.sberNumberLink===true},env);
       return {link,data};
     });
     if (!reserved) return false;
@@ -189,11 +191,17 @@ function managed({db,tx,env,bank,readState,verify,readPayments,notify=notifyMana
     return register(reserved,true);
   }
 
-  async function sync(link,{opening=false,allowDecline=true}={}) {
+  async function sync(link,{opening=false,allowDecline=true,returning=false}={}) {
     check(link?.managed && !link.refused && (link.bank_id || link.failed_at || Date.now()-link.created_at>60000),error);
     // Пока идёт повтор, ручной опрос не должен привязать номер без URL раньше ответа register.
     check(link.bank_id || !link.retry_started_at || Date.now()-link.retry_started_at>=120000,error);
-    const r=await readState(link);
+    let r=await readState(link);
+    // Браузер иногда возвращается раньше подтверждения банка. Повторяем
+    // только чтение статуса, до проверки 1С и открытия транзакции.
+    if (returning && !link.closed_at && r.state==='pending') {
+      await wait(1500);
+      r=await readState(link);
+    }
     const before=await snapshot(db,link.order_id);
     const preflight=opening && enabled(env) && !link.closed_at && r.registered && ready(before) &&
       sameOrder(before,link) && !link.invalidated_at && !link.failed_at && link.expires_at>Date.now();
@@ -264,6 +272,17 @@ function managed({db,tx,env,bank,readState,verify,readPayments,notify=notifyMana
   async function resolveNumber(number) {
     return (await numberPage(number))?.code || null;
   }
+  // Старый returnUrl мог вернуться без фрагмента. ID банка здесь только
+  // находит публичную страницу, факт оплаты по нему из браузера не принимаем.
+  async function returnNumber(bankId) {
+    const id=ref(bankId);
+    if (!id) return null;
+    const {rows}=await db.query(`SELECT l.order_id FROM order_payment_links l
+      JOIN order_payment_pages p ON p.order_id=l.order_id AND p.ut_ref=l.ut_ref
+      WHERE l.bank_id=$1 AND l.managed AND NOT l.refused AND p.by_number LIMIT 2`,[id]);
+    if (rows.length!==1) return null;
+    return String(rows[0].order_id);
+  }
   async function refresh(id,opening) {
     const rows=await ledger(db,id), l=rows.at(-1);
     if (opening) {
@@ -309,12 +328,12 @@ function managed({db,tx,env,bank,readState,verify,readPayments,notify=notifyMana
     if (!await previewData(number,page)) return {status:404};
     return readContents({db,tx,env},page,digits,ip);
   }
-  async function summary(code) {
+  async function summary(code,back=false) {
     const id=await resolve(code);
     if (!id) return null;
     let confirmed=false;
     try {
-      const result=await sync(await last(db,id),{opening:true});
+      const result=await sync(await last(db,id),{opening:true,returning:back,allowDecline:!back});
       confirmed=result.url;
     } catch { /* При недоступности банка или УТ оставляем сводку без перехода. */ }
     return describe(id,code,{confirmed});
@@ -399,7 +418,7 @@ function managed({db,tx,env,bank,readState,verify,readPayments,notify=notifyMana
       catch { console.warn('sber orders awaiting verification',row.id); }
     }
   }
-  return {sync,refresh,issue,tick,summary,confirm,resolveNumber,preview,contents};
+  return {sync,refresh,issue,tick,summary,confirm,resolveNumber,returnNumber,preview,contents};
 }
 
 async function callback(token,db,env=process.env) {

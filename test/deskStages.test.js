@@ -14,6 +14,23 @@ const data={rows:[],filters:{open:'В работе'},counts:{open:1},view:'open'
 const card=(order,base=manager)=>String(detail(base,order,[],'token','',null,[],data,0));
 const list=(order,team)=>String(queue(manager,{...data,rows:[order],team,managers:[]},null,[],1));
 
+test('Очередь показывает полную оплату Сбера до отражения в 1С только при совпадении сумм и версии',()=>{
+  const paid={...sample,details:{...sample.details,payment:'online',sberLink:true},sber_paid:'15000',
+    payment_check:{state:'paid',amount:15000,revision:1},
+    ut_payment:{total:15000,paid:0,due:15000,state:'unpaid',stale:false,checked_at:'2026-12-25T09:00:00Z'}};
+  for (const order of [paid,{...paid,ut_payment:{...paid.ut_payment,state:'partial',paid:5000,due:10000}}]) {
+    for (const page of [list(order,false),list(order,true),String(queue('/admin/desk',{...data,rows:[order]},null,[],1))]) {
+      assert.match(page,/Сбер · Оплачено/);
+      assert.match(page,/Ждём отражения в 1С/);
+      assert.doesNotMatch(page,/1С · Не оплачен/);
+    }
+  }
+  for (const change of [{sber_paid:null},{sber_paid:'14999'},{edit_revision:2},
+    {payment_check:{...paid.payment_check,state:'refunded'}},{ut_payment:{...paid.ut_payment,stale:true}},
+    {ut_payment:{...paid.ut_payment,state:'paid',paid:15000,due:0}}])
+    assert.doesNotMatch(list({...paid,...change},true),/Сбер · Оплачено|Ждём отражения в 1С/);
+});
+
 test('Полный номер в списке и карточке. При запрете связи видна пометка и нет ссылки для звонка',()=>{
   const admin='/admin/desk';
   const adminList=order=>String(queue(admin,{...data,rows:[order],managers:[]},null,[],1));

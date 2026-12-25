@@ -64,7 +64,7 @@ test('Открытие и обновление показывают остато
     assert.match(page.html,/action="\/pay\/confirm"/);
     assert.match(page.html,/name="ticket" value="approved-amount"/);
     assert.match(page.html,/Доплатить 200,75 ₽/);
-    assert.match(page.html,/Обновить статус/);
+    assert.doesNotMatch(page.html,/Обновить статус|Проверить оплату/);
     assert.doesNotMatch(page.html,/Секретный телефон|Служебный номер|bank\.example|<script|name="amount"/);
   }
   assert.deepEqual(calls,[[code,false],[code,true]]);
@@ -84,7 +84,16 @@ test('При возврате из банка и повторном открыт
   ]) {
     const data={...bill,...change,siteNumber:number,phone:'Секретный телефон',history:[{number:'Служебный номер'}]};
     const run=routes({preview:async()=>data,summary:async()=>data});
-    for (const response of [await run('/pay/open',{code,back:'1'}),await run('/p/:number',{},false,{number})]) {
+    const result=await run('/pay/open',{code,back:'1'});
+    if (data.state!=='pending') {
+      assert.equal(result.code,303);
+      assert.equal(result.location,'/p/101');
+    } else {
+      assert.match(result.html,/не платите повторно/);
+      assert.match(result.html,/data-number="101"/);
+    }
+    const preview=await run('/p/:number',{},false,{number});
+    for (const response of data.state==='pending' ? [result,preview] : [preview]) {
       assert.equal(response.code,200);
       assert.equal(response.location,undefined);
       const html=response.html;
@@ -93,7 +102,7 @@ test('При возврате из банка и повторном открыт
       assert.match(html,/method="post" action="\/p\/101\/items"/);
       assert.match(html,/name="digits"[^>]+inputmode="numeric"/);
       assert.doesNotMatch(html,/data-pay-result|pay-description|catalog-img/);
-      assert.match(html,/Обновить статус/);
+      assert.doesNotMatch(html,/Обновить статус|Проверить оплату/);
       assert.match(html,/500,75 ₽/);
       assert.doesNotMatch(html,/00УТ-012345|name="code"|Секретный телефон|Служебный номер/);
       if (data.state==='pending') {

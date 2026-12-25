@@ -61,7 +61,7 @@ function status(o,{archive=false}={}) {
       :'Банк подтвердил оплату. Проверьте расхождение с 1С до получения денег.';
   }
   const [label,tone]=labels[reason && !awaiting?'review':state];
-  return {label,tone,stamp,reason,paid,due};
+  return {label,tone,stamp,reason,paid,due,awaiting};
 }
 
 function badge(o) {
@@ -72,6 +72,9 @@ function badge(o) {
 function render(o,{archive=false,detail=false}={}) {
   const p=status(o,{archive});
   if (!p) return '';
+  if (!detail && p.awaiting && kopecks(o.sber_paid)===p.paid+p.due) {
+    return html`<small><strong class="ds-payment-paid">Сбер · Оплачено</strong><br>Ждём отражения в 1С</small>`;
+  }
   const label=html`<strong class="ds-payment-${p.tone}">1С · ${p.label}</strong>`;
   const time=p.stamp || 'Время сверки неизвестно';
   if (!detail) return html`<small>${label}${p.reason && html`<br>${time}`}</small>`;

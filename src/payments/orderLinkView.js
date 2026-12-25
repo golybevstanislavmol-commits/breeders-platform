@@ -63,7 +63,7 @@ function guidance(link,{state,canPay,url,audience}) {
     return audience==='customer' && !url ? 'Ссылка на оплату появится здесь после согласования.' :
       'Вернитесь к оплате позже.';
   }
-  if (state==='registering' || state==='updating') return 'Обновите статус через минуту.';
+  if (state==='registering' || state==='updating') return 'Откройте ссылку ещё раз через минуту.';
   if (state==='review' || state==='pending') return staff ? 'Сверьте платёж с банком до повторной оплаты.'
     : 'Уточните статус у менеджера. Не оплачивайте заказ повторно.';
   if (state==='overpaid') return staff ? 'Согласуйте с покупателем возврат переплаты.' :
@@ -157,7 +157,7 @@ const page=(title,content,scene,number)=>String(html`<!doctype html><html lang="
   <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
   <title>Оплата заказа · КотМатрос</title><link rel="stylesheet" href="/style.css?v=88">
   ${brandIcons}
-  <link rel="stylesheet" href="/paymentPage.css?v=4">
+  <link rel="stylesheet" href="/paymentPage.css?v=5">
   </head><body class="pay-page"><main>
     <header><img src="/brand/logo.svg" width="136" height="40" alt="КотМатрос">
       ${scene && title && html`<span>${title}</span>`}</header>
@@ -165,18 +165,10 @@ const page=(title,content,scene,number)=>String(html`<!doctype html><html lang="
       ${scene ? illustration(scene) : html`<h1>${title}</h1>`}${content}
     </section>
     ${number && lockedItems(number)}
+    ${number && html`<script src="/openPayment.js?v=2" data-number="${number}"></script>`}
   </main></body></html>`);
 
-const reloadButton=html`<button class="pay-reload" type="submit">
-      <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none"
-        stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-        <path d="M20 10a8 8 0 1 0-1 6M20 4v6h-6"/>
-      </svg>Обновить статус
-    </button>`;
-
-function refreshPage(number) {
-  return html`<form method="get" action="/p/${number}">${reloadButton}</form>`;
-}
+const checking=html`<p class="pay-check" role="status">Проверяем оплату…</p>`;
 
 const symbols={
   waiting:html`<circle r="29" stroke="#197bb5" stroke-width="5"/>
@@ -226,8 +218,7 @@ function waitingPage(number,data,view,alert) {
     <p>Проверяем состав и сумму заказа. После согласования на этой странице появится кнопка ${data.paid>0?'доплаты':'оплаты'}.</p>
     ${data.paid>0 ? amounts(data,view) : html`<dl class="pay-estimate">
       <dt>Сумма заказа</dt><dd>${money(data.total)}</dd>
-    </dl>`}
-    ${refreshPage(number)}`,'waiting',number);
+    </dl>`}`,'waiting',number);
 }
 
 function paymentSummary(code,data,{changed=false,back=false,number=data.siteNumber}={}) {
@@ -248,14 +239,14 @@ function paymentSummary(code,data,{changed=false,back=false,number=data.siteNumb
     ${scene==='overpaid' && html`<p>${note}</p>`}
     ${amounts(data,view)}
     ${note && scene!=='overpaid' && html`<p class="muted">${note}</p>`}
-    ${(back || changed) && canPay && html`<p class="muted">Если деньги уже списаны, не платите повторно. Обновите статус через минуту.</p>`}
+    ${(back || changed) && canPay && html`<p class="muted">Если деньги уже списаны, не платите повторно. Откройте эту ссылку чуть позже.</p>`}
     ${canPay && html`<form method="post" action="/pay/confirm">
       ${hidden}<input type="hidden" name="ticket" value="${data.ticket}">
       <button class="btn-cta" type="submit">${data.paid>0?'Доплатить':'Оплатить'} ${money(data.due)}</button>
     </form>`}
-    ${number && data.registered===false ? refreshPage(number) : html`<form method="post" action="/pay/open">
-      ${hidden}<input type="hidden" name="back" value="1">
-      ${scene && !canPay ? reloadButton : html`<button class="btn-ghost-s" type="submit">Обновить статус</button>`}
+    ${number && data.registered!==false && !['paid','overpaid','cancelled','refunded','reversed','expired'].includes(view.state) &&
+      html`<form hidden method="post" action="/pay/open">
+      ${hidden}<input type="hidden" name="back" value="1">${checking}
     </form>`}`,scene,number);
 }
 
@@ -290,8 +281,8 @@ function publicRoutes(app,service) {
     headers(res);
     res.send(page('Оплата заказа',html`<form method="post" action="/pay/open">
       <input type="hidden" name="code"><input type="hidden" name="back" value="${req.path==='/pay/result'?'1':'0'}">
-      <p>Проверяем статус заказа…</p><noscript>Для открытия ссылки включите JavaScript.</noscript>
-      </form><script src="/openPayment.js"></script>`));
+      ${checking}<noscript>Для открытия ссылки включите JavaScript.</noscript>
+      </form><script src="/openPayment.js?v=2"></script>`));
   }
   app.get('/pay',open);
   app.get('/pay/result',open);
@@ -337,13 +328,25 @@ function publicRoutes(app,service) {
   app.post('/pay/open',async(req,res)=>{
     if(req.kennelSub) return res.sendStatus(404);
     headers(res);
-    const {number}=req.body, back=req.body.back==='1';
-    if (number!==undefined && limited(req,res,'refresh')) return;
+    let {number}=req.body;
+    const {bankId}=req.body, back=req.body.back==='1';
+    if ((number!==undefined || bankId!==undefined || back) && limited(req,res,'refresh')) return;
     try {
-      const code=await pageCode(req.body);
+      if (bankId!==undefined) {
+        if (!back || req.body.code!==undefined) return unavailable(res);
+        const matched=await service.returnNumber(bankId);
+        if (!matched || number!==undefined && matched!==number) return unavailable(res);
+        number=matched;
+      }
+      const code=await pageCode({number,code:req.body.code});
       if (!validCode(code)) return unavailable(res);
       const data=await service.summary(code,back);
       if (data===null) return number===undefined ? result(res,await service.customer(code,back)) : unavailable(res);
+      // Переходим на чистый GET только после подтверждения. При задержке
+      // сохраняем результат сверки и предупреждение о повторной оплате.
+      if (back && ['paid','overpaid'].includes(data.state) && data.siteNumber &&
+          /^[1-9]\d{0,9}$/.test(data.siteNumber) && (number===undefined || number===data.siteNumber))
+        return res.redirect(303,'/p/'+data.siteNumber);
       return res.send(paymentSummary(code,data,{back,number}));
     } catch { return unavailable(res); }
   });
@@ -358,6 +361,7 @@ function publicRoutes(app,service) {
     if (typeof ticket==='string' && ticket) {
       try {
         const r=await service.confirm(code,ticket);
+        if (r.paid===true && number!==undefined) return res.redirect(303,'/p/'+number);
         if (r.redirect || r.paid===true) return result(res,r);
       } catch { /* При изменении суммы или ошибке заново показываем расчёт. */ }
     }

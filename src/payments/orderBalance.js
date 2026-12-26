@@ -14,6 +14,8 @@ const validCode=code=>typeof code==='string' && /^[a-zA-Z0-9_-]{22}$/.test(code)
 async function snapshot(db,id,lock=false) {
   if (lock) await db.query('SELECT id FROM orders WHERE id=$1 FOR UPDATE',[id]);
   const {rows:[o]}=await db.query(`SELECT o.*,ut.state AS exchange,ut.job,ut.observed_version,${shopField},
+      (ut.error IS NULL AND ut.updated_at BETWEEN statement_timestamp()-interval '2 minutes'
+        AND statement_timestamp()) AS exchange_recent,
       (SELECT email FROM users WHERE id=o.user_id) AS buyer_email
     FROM orders o JOIN ut_orders ut ON ut.order_id=o.id WHERE o.id=$1${lock?' FOR UPDATE OF ut':''}`,[id]);
   return o;
@@ -110,6 +112,11 @@ function stateFor(o,l,b,env,{report=false}={}) {
   if (!b.due) return 'paid';
   if (o.onec_review || o.exchange==='error' || l?.failed_at && !l.closed_at) return 'review';
   if (o.observed_version || o.job?.shipment?.paymentConflict) return 'updating';
+  // Только для сводки банка. При коротком опросе 1С проверяем, что
+  // ожиданию оплаты мешает только флаг working. Выдача ссылки и переход
+  // в банк по-прежнему требуют завершённой сверки.
+  if (report && o.exchange==='working' && o.exchange_recent && o.job?.action==='poll' &&
+      !o.job.forceRead && l?.state==='pending' && pending({...o,exchange:'synced'},l,b)) return 'pending';
   if (!ready(o)) return 'waiting';
   if (!l) return 'registering';
   if ((report || enabled(env)) && pending(o,l,b)) return 'pending';

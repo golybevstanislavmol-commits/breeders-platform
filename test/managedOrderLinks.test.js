@@ -594,6 +594,86 @@ test('Автоматические ссылки Сбера после прове
     assert.equal(bank.registrations().length, 1);
   });
 
+  async function adminAlerts(sub,o) {
+    const old=process.env.TELEGRAM_BOT_TOKEN;
+    process.env.TELEGRAM_BOT_TOKEN='local-test';
+    sub.after(()=>{
+      if (old===undefined) delete process.env.TELEGRAM_BOT_TOKEN;
+      else process.env.TELEGRAM_BOT_TOKEN=old;
+    });
+    await db.query('UPDATE users SET tg_chat_id=201 WHERE is_admin');
+    return async()=> (await db.query(`SELECT unnest(parts) AS part FROM tg_admin_orders
+      WHERE order_id=$1 AND origin='Банк' ORDER BY id`,[o.id])).rows.map(r=>r.part);
+  }
+
+  await scenario('Обычный опрос 1С не меняет ожидание оплаты и не создаёт пару ложных уведомлений', async ctx => {
+    const {sub,api,order,due,status,link,bank}=ctx;
+    const o=await order();
+    await api.tick();
+    const alerts=await adminAlerts(sub,o);
+    const {code}=await link(o);
+    const ticket=await offer(api,code);
+    await db.query("UPDATE ut_orders SET state='working',updated_at=now() WHERE order_id=$1",[o.id]);
+    await due(o);
+    await api.tick();
+    assert.equal((await link(o)).bank_state,'pending');
+    assert.equal((await status(o)).state,'pending');
+    assert.deepEqual(await alerts(),[]);
+    assert.equal((await api.preview(String(o.id))).canPay,false);
+    await assert.rejects(api.confirm(code,ticket),PaymentError);
+    await db.query("UPDATE ut_orders SET state='synced' WHERE order_id=$1",[o.id]);
+    await due(o);
+    await api.tick();
+    assert.equal((await status(o)).state,'pending');
+    assert.deepEqual(await alerts(),[]);
+    assert.equal((await api.preview(String(o.id))).canPay,true);
+    assert.equal(bank.registrations().length,1);
+    assert.ok(!bank.calls.some(c=>c.op==='decline'));
+  });
+
+  await scenario('При опросе 1С сообщения о проверке банка, оплате и возврате приходят сразу', async ctx => {
+    const {sub,api,order,due,status,bank,notifications}=ctx;
+    const o=await order();
+    await api.tick();
+    const alerts=await adminAlerts(sub,o);
+    await db.query("UPDATE ut_orders SET state='working',updated_at=now() WHERE order_id=$1",[o.id]);
+    bank.attempt(o.job.number).state='processing';
+    await due(o);
+    await api.tick();
+    assert.equal((await status(o)).state,'review');
+    assert.deepEqual(await alerts(),['Проверить оплату']);
+    bank.attempt(o.job.number).state='paid';
+    await due(o);
+    await api.tick();
+    assert.equal((await status(o)).state,'paid');
+    assert.deepEqual(await alerts(),['Проверить оплату','Оплачен']);
+    assert.deepEqual(notifications,[o.id]);
+    bank.attempt(o.job.number).state='partial';
+    await due(o);
+    await api.tick();
+    assert.equal((await status(o)).state,'partial');
+    assert.deepEqual(await alerts(),['Проверить оплату','Оплачен','Частичный возврат']);
+    assert.deepEqual(notifications,[o.id]);
+  });
+
+  await scenario('Зависший опрос, ошибка обмена, изменение версии или суммы требуют сверки', async ctx => {
+    const {api,order,due,status}=ctx;
+    const o=await order();
+    await api.tick();
+    for (const {delay=0,version=null,error=null,change} of [
+      {delay:180}, {version:'v2'}, {error:'Ошибка обмена'}, {change:{doc:{СуммаДокумента:24}}},
+      {change:{forceRead:'conflict'}}, {change:{action:'edit'}},
+      {change:{shipment:{...o.job.shipment,uncertain:true}}},
+    ]) {
+      await db.query(`UPDATE ut_orders SET state='working',updated_at=now()-$2*interval '1 second',
+        observed_version=$3,error=$4,job=$5 WHERE order_id=$1`,[o.id,delay,version,error,{...o.job,...change}]);
+      await due(o);
+      await api.tick();
+      assert.equal((await status(o)).state,'review');
+      assert.equal((await api.preview(String(o.id))).canPay,false);
+    }
+  });
+
   await scenario('Фоновая сверка подтверждает оплату один раз и не меняет статус заказа', async ctx => {
     const { api, order, bank, req, link, status, due, notifications } = ctx;
     const o = await order();

@@ -209,6 +209,7 @@ function queue(base,data,buyer,archive,archivePage,user) {
             : html`<b>№ ${o.id}</b> · ${channel(o)}<small>${stamp(o.created_at)}</small>`}
         </a>
         <div class="ds-person"><b>${o.name}</b>
+          ${o.matchedKennels?.length>0 && html`<small>Питомник · ${o.matchedKennels.join(' · ')}</small>`}
           ${o.stopped && html`<small class="ds-warn">Не связываться</small>`}
           ${o.phone && html`<small>${phoneLink(o.phone,o.stopped)}</small>`}</div>
         <div class="ds-delivery">${pickup?'Самовывоз':d.method==='courier'?'Курьер':'Получение'}

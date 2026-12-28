@@ -62,7 +62,7 @@ function controls(base,data,search){
   ${subject&&html`<input type="hidden" name="subject" value="${subject}">`}
   <div class="dq-bar">
    <div class="dq-search">
-    <input type="search" name="q" value="${q}" maxlength="100" placeholder="№ сайта или 1С, имя, телефон" aria-label="Поиск заказа" title="Для поиска по номеру 1С достаточно последних цифр">
+    <input type="search" name="q" value="${q}" maxlength="160" placeholder="№, имя, питомник, телефон" aria-label="Поиск заказа" title="Введите часть имени или названия питомника, от трёх цифр телефона либо номер заказа. Добавьте № перед номером сайта или последними цифрами номера 1С, чтобы искать только по заказу.">
     <button class="ds-btn">Найти</button>
    </div>
    <button type="button" class="dq-open" aria-haspopup="dialog" hidden>

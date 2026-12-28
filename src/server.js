@@ -1,3 +1,6 @@
+const { isPreview, preparePreview } = require('./config');
+if (process.argv.includes('--preview') || isPreview(process.env)) preparePreview(process.env);
+
 const { createApp } = require('./app');
 const { migrate } = require('./db');
 const { ensureAdmin } = require('./bootstrap');

@@ -1,3 +1,4 @@
+const { activeStatusSql } = require('../services/archiveStatus');
 // One phone, one purchasing day. Unresolved groups only signal a possible later order.
 const quant=(values,q=.5)=>{
   if(!values.length)return null;
@@ -66,7 +67,7 @@ async function run(pool){
 }
 async function source(pool){
   const {rows}=await pool.query(`SELECT o.ordered::date::text AS d,o.id,o.posted,c.id AS contact,o.total::float8 AS total,o.currency,o.status,o.phones,c.phone AS owner,
-    (o.total>0 AND o.status !~* 'отмен|отказ|аннулир' AND NOT(o.data ? 'redacted')
+    (o.total>0 AND ${activeStatusSql('o.status')} AND NOT(o.data ? 'redacted')
     AND EXISTS(SELECT FROM jsonb_array_elements(o.data->'lines') l WHERE (l->>'qty')::numeric>0 AND (l->>'cancelled') IS DISTINCT FROM 'true')) AS ok
     FROM archive_orders o LEFT JOIN archive_groups g ON g.id=o.group_id
     LEFT JOIN archive_contacts c ON c.phone=ANY(o.phones) AND (o.group_id IS NULL OR g.roles->>c.phone='primary')

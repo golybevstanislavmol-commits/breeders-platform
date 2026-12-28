@@ -2,6 +2,15 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { randomUUID } = require('node:crypto');
 const { startLocal } = require('../scripts/local-test');
+const { isCancelledStatus } = require('../src/services/archiveStatus');
+
+const cancelledStatuses = ['Отменен','отменён','ОТМЕНЁН','Отказ','отказ','ОТКАЗ',
+  'Аннулирован','аннулирован','АННУЛИРОВАН','Заказ оТмЕнЁн клиентом'];
+
+test('ISO-04 · Проверка статуса архивного заказа до выдачи адреса', () => {
+  for (const status of cancelledStatuses) assert.equal(isCancelledStatus(status),true,status);
+  for (const status of ['Закрыт','К отгрузке']) assert.equal(isCancelledStatus(status),false,status);
+});
 
 test('Адреса доставки в карточке клиента и рабочем месте', async t => {
   const { base, db, adminPhone, password, close } = await startLocal();
@@ -28,7 +37,7 @@ test('Адреса доставки в карточке клиента и раб
       md5(jsonb_build_array(data->>'address',data->>'note',data->>'delivery',data->>'extra')::text)
     FROM archive_orders WHERE id=$2`, [contact.id,order.id]);
 
-  async function login(phone, path='/manager/orders') {
+  async function session(phone) {
     let cookie = '';
     const request = async (uri, body) => {
       const res = await fetch(base + uri, { method:body ? 'POST' : 'GET', redirect:'manual',
@@ -37,6 +46,10 @@ test('Адреса доставки в карточке клиента и раб
       return { status:res.status, text:await res.text() };
     };
     assert.equal((await request('/login', { phone,password })).status,302);
+    return request;
+  }
+  async function login(phone, path='/manager/orders') {
+    const request = await session(phone);
     const token = (await request(path + '/new')).text.match(/name="token" value="([^"]+)"/)[1];
     return {
       request, token,
@@ -114,8 +127,43 @@ test('Адреса доставки в карточке клиента и раб
     assert.deepEqual(items(await own.addresses(buyer)),[]);
   });
 
-  await t.test('Адрес скрывается при отмене, снятии проведения или изменении источника', async () => {
-    for (const update of ["status='Отменен'","posted=false","data=data-'note'","phones=ARRAY['+79000000069']"]) {
+  await t.test('ISO-04 · Отмена, отказ и аннулирование скрывают адрес в любом регистре', async () => {
+    const repeatable = () => require('../src/deskData').archive(db, {is_admin:true}, contact, order.id);
+    const countsForFrequency = async () => (await require('../src/onec/frequency').source(db))
+      .some(row => row.id === order.id && row.ok);
+    assert.equal((await repeatable()).length,1);
+    assert.equal(await countsForFrequency(),true);
+    const setStatus = status => db.query('UPDATE archive_orders SET status=$1 WHERE id=$2',[status,order.id]);
+    try {
+      for (const status of ['','   ']) {
+        await setStatus(status);
+        assert.deepEqual(items(await own.addresses(contact)),[], 'Статус неизвестен');
+      }
+      for (const status of cancelledStatuses) {
+        await setStatus(status);
+        assert.equal((await repeatable()).length,0,status);
+        assert.equal(await countsForFrequency(),false,status);
+        assert.deepEqual(items(await own.addresses(contact)),[],status);
+        assert.equal(items(await own.search(contact.phone)).find(c=>c.subject===contact.subject).hasAddresses,false,status);
+        assert.doesNotMatch((await own.form(contact)).text,/Архивная 18/,status);
+      }
+    } finally {
+      await setStatus('Закрыт');
+    }
+  });
+
+  await t.test('ISO-04 · Совпадение телефона не открывает адрес действующего заказа без прав', async () => {
+    assert.deepEqual(items(await own.addresses(contact)).map(a=>a.street),['Архивная 18']);
+    assert.deepEqual(items(await own.addresses(buyer)),[]);
+    const request = await session(buyer.phone);
+    const response = await request('/manager/orders/addresses',{subject:contact.subject,token:own.token});
+    assert.equal(response.status,403);
+    assert.doesNotMatch(response.text,/Архивная 18/);
+    assert.equal((await request(profile)).status,403);
+  });
+
+  await t.test('Адрес скрывается при снятии проведения или изменении источника', async () => {
+    for (const update of ["posted=false","data=data-'note'","phones=ARRAY['+79000000069']"]) {
       await db.query('UPDATE archive_orders SET ' + update + ' WHERE id=$1',[order.id]);
       assert.deepEqual(items(await own.addresses(contact)),[]);
       assert.doesNotMatch((await own.form(contact)).text,/Архивная 18/);

@@ -1,3 +1,4 @@
+const { billingWrites } = require('../services/v2/iso');
 const { networkCode, readJson, withCertificate, russianRootFingerprint } = require('./bankTransport');
 const { readFileSync } = require('node:fs');
 const { join } = require('node:path');
@@ -84,7 +85,7 @@ function createOrderGateway(env=process.env,request=fetch) {
   // Рабочее соединение не зависит от переменных тестового банка.
   const ca=env.SBER_PROD_CA_PEM?.trim();
   const allowed = { getOrderStatusExtended: paths.getOrderStatusExtended };
-  if (env.SBER_ORDER_LINKS === '1') {
+  if (billingWrites(env)) {
     allowed.register = paths.register;
     allowed.decline = paths.decline;
   }

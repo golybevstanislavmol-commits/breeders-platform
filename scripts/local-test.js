@@ -6,7 +6,7 @@ const { once } = require('node:events');
 const { setTimeout: delay } = require('node:timers/promises');
 const path = require('node:path');
 
-async function startLocal({ sberOrderLinks } = {}) {
+async function startLocal({ sberOrderLinks, onBlocked } = {}) {
   const port = Number(process.env.TEST_PORT || 35439);
   const base = 'http://127.0.0.1:' + port;
   const url = new URL(process.env.TEST_DATABASE_URL);
@@ -21,11 +21,15 @@ async function startLocal({ sberOrderLinks } = {}) {
   const db = new Client({ connectionString: url.href, types: require('../src/money').types });
   const password = randomBytes(16).toString('hex');
   const adminPhone = '70000000000';
-  const child = spawn(process.execPath, ['src/server.js'], {
-    cwd: path.join(__dirname, '..'), stdio: ['ignore', 'pipe', 'inherit'],
+  const args = onBlocked ? ['--require', './test/v2Child.js', 'src/server.js'] : ['src/server.js'];
+  const child = spawn(process.execPath, args, {
+    cwd: path.join(__dirname, '..'), stdio: ['ignore', 'pipe', 'inherit', ...(onBlocked ? ['ipc'] : [])],
     env: { NODE_ENV: 'test', DATABASE_URL: url.href, SESSION_SECRET: randomBytes(32).toString('hex'),
       ...(sberOrderLinks != null && { SBER_ORDER_LINKS: sberOrderLinks === true ? '1' : '0' }),
       PORT: String(port), ADMIN_PHONE: adminPhone, ADMIN_PASSWORD: password, PUBLIC_URL: base },
+  });
+  if (onBlocked) child.on('message', message => {
+    if (message === 'blocked-egress') onBlocked();
   });
   async function close() {
     if (child.exitCode === null && child.signalCode === null) {

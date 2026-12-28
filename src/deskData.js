@@ -1,3 +1,4 @@
+const { activeStatusSql } = require('./services/archiveStatus');
 const { randomUUID } = require('node:crypto');
 const locks = require('./orderEditLocks');
 const audit = require('./orderAudit');
@@ -383,7 +384,7 @@ const archiveContacts = user => `owned AS (
 // Упоминание номера получателя или курьера не даёт прав на заказ.
 const primaryPhone = `CASE WHEN a.group_id IS NULL THEN a.phones[1] ELSE
   (SELECT min(n) FROM unnest(a.phones) n WHERE g.roles->>n='primary' HAVING count(*)=1) END`;
-const repeatable = `a.posted AND a.total>0 AND a.status !~* 'отмен|отказ|аннулир'
+const repeatable = `a.posted AND a.total>0 AND ${activeStatusSql('a.status')}
   AND EXISTS(SELECT FROM jsonb_array_elements(a.data->'lines') l
     WHERE l->>'cancelled' IS DISTINCT FROM 'true' AND (l->>'qty')::numeric>0)`;
 // Связанный с сайтом документ учитывается по владельцу заказа сайта, без дубля в истории.

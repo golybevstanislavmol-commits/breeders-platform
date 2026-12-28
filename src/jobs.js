@@ -21,6 +21,7 @@ function startDiagnostics() {
 }
 
 function startJobs() {
+  if (require('./config').isPreview(process.env)) return false;
   require('./payments/routes').start();
   require('./payments/orderLinks').start();
   utOrders.start(pool,inTx);

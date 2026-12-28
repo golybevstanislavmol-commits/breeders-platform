@@ -132,6 +132,7 @@ ${FONTS}
 ${tg ? raw('<script src="https://telegram.org/js/telegram-web-app.js"></script>') : ''}
 <link rel="stylesheet" href="/style.css?v=88">
 </head><body class="${user ? 'in-app' : 'public'}">
+${require('./config').isPreview(process.env) ? html`<aside style="background:#fff1bd;color:#563a06;padding:8px;text-align:center">Тестовый стенд · Только вымышленные данные. Платежи и сообщения отключены.</aside>` : ''}
 ${header}
 ${bare ? html`${flash ? html`<div class="wrap"><div class="flash ${flash.type}">${flash.text}</div></div>` : ''}${body}` : html`
 <main class="wrap page ${wide ? 'wide' : ''}">

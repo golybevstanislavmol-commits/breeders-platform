@@ -1,4 +1,4 @@
-const { sessionSecret } = require('./config');
+const { sessionSecret, isPreview } = require('./config');
 const express = require('express');
 const compression = require('compression');
 const path = require('path');
@@ -13,6 +13,8 @@ const { originGuard } = require('./http/origin');
 function createApp({ store, app = express() } = {}) {
   const PROD = process.env.NODE_ENV === 'production' || !!process.env.RAILWAY_ENVIRONMENT_ID;
   app.set('trust proxy', 1);
+  const preview = isPreview(process.env);
+  if (preview) app.use(require('./http/preview').previewAccess(process.env));
   // Один основной адрес (PUBLIC_URL, сейчас https://www.ligalap.ru): второй вариант домена (с www или без)
   // и технический *.up.railway.app отправляем туда же. Вебхук Telegram и POST-запросы не трогаем.
   app.use((req, res, next) => {
@@ -43,7 +45,7 @@ function createApp({ store, app = express() } = {}) {
   const clubSession = session({
     store: store || new PgSession({ pool, createTableIfMissing: true }),
     // Хостовая cookie. Общий COOKIE_DOMAIN дал бы доступ к ней на сайтах питомников.
-    name: PROD ? '__Host-club' : 'connect.sid',
+    name: preview ? '__Host-ll-preview' : PROD ? '__Host-club' : 'connect.sid',
     secret: sessionSecret(process.env),
     resave: false, saveUninitialized: false,
     cookie: { maxAge: 30 * 864e5, httpOnly: true, sameSite: 'lax', secure: PROD, path: '/' },

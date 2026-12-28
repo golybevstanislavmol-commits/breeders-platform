@@ -1,3 +1,4 @@
+const { billingWrites } = require('../services/v2/iso');
 const {createHmac}=require('node:crypto');
 const {ref}=require('../onec/identity');
 const {fingerprint}=require('../onec/exchange');
@@ -6,7 +7,7 @@ const {shopField}=require('../utPaymentView');
 const {liveForm}=require('./gateway');
 const {amount,eligible,origin,check}=require('./orderBill');
 
-const enabled=env=>env.SBER_ORDER_LINKS==='1' && !!(origin(env) && env.SESSION_SECRET?.trim());
+const enabled=env=>billingWrites(env) && !!(origin(env) && env.SESSION_SECRET?.trim());
 const error='Обновите заказ и проверьте сумму и статус оплаты.';
 const closed=['paid','refunded','reversed','partial','expired'];
 const validCode=code=>typeof code==='string' && /^[a-zA-Z0-9_-]{22}$/.test(code);

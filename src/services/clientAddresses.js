@@ -1,3 +1,5 @@
+const { activeStatusSql } = require('./archiveStatus');
+
 // Вызывается после проверки доступа к карточке. c и u — разные владельцы даже
 // при совпадении телефона. При изменении исходных данных скрываем старый снимок.
 const sources = `
@@ -7,7 +9,7 @@ const sources = `
   JOIN archive_orders o ON o.id=a.source_order_id AND o.phones=ARRAY[c.phone]
   WHERE 'c'||c.id=ANY($1::text[])
     AND (c.disposition='customer' OR (c.disposition='pending' AND NOT c.suspect))
-    AND o.posted AND o.total>0 AND o.status !~* 'отмен|отказ|аннулир'
+    AND o.posted AND o.total>0 AND o.status ~ '[^[:space:]]' AND ${activeStatusSql('o.status')}
     AND NOT (o.data ? 'redacted') AND NOT coalesce((o.data->'service') ? c.phone,false)
     AND a.source_hash=md5(jsonb_build_array(o.data->>'address',o.data->>'note',o.data->>'delivery',o.data->>'extra')::text)
     AND EXISTS (SELECT FROM jsonb_array_elements(o.data->'lines') l

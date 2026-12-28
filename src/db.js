@@ -32,11 +32,11 @@ const SCHEMA = [
 // Тестовый каталог (товары KLATZ! с kotmatros.ru) — до подключения XML-выгрузки.
 // Новые товары добавляются; у существующих обновляются описание, фото и характеристики,
 // а цена, название и видимость, заданные в админке, не трогаются.
-async function seedTestCatalog() {
+async function seedTestCatalog(db) {
   const { petOf, categoryOf } = require('./catalog');
   const list = require('../data/test-catalog.json');
   for (const [i, p] of list.entries()) {
-    await pool.query(
+    await db.query(
       `INSERT INTO products (external_id, sku, brand, name, pack, price, url, image, sort, description, features, images, pet, category)
        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)
        ON CONFLICT (external_id) DO UPDATE SET sku=EXCLUDED.sku, url=EXCLUDED.url, image=EXCLUDED.image,
@@ -46,25 +46,25 @@ async function seedTestCatalog() {
        p.description || null, JSON.stringify(p.features || []), JSON.stringify(p.images || []), petOf(p), categoryOf(p)]);
   }
   // Старые товары-заглушки больше не показываем.
-  await pool.query(`UPDATE products SET active=false WHERE external_id IS NULL AND name LIKE '%(пример)'`);
+  await db.query(`UPDATE products SET active=false WHERE external_id IS NULL AND name LIKE '%(пример)'`);
 }
 
-async function migrate() {
-  await pool.query(SCHEMA);
-  await pool.query(require('./onec/archive').schema);
-  await pool.query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS desk_contact_id integer UNIQUE
+async function migrate(db = pool) {
+  await db.query(SCHEMA);
+  await db.query(require('./onec/archive').schema);
+  await db.query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS desk_contact_id integer UNIQUE
     REFERENCES archive_contacts(id) ON DELETE SET NULL`);
-  await pool.query(require('./phones').schema);
-  await pool.query(require('./analytics').schema);
-  const client=await pool.connect();
+  await db.query(require('./phones').schema);
+  await db.query(require('./analytics').schema);
+  const client=await db.connect();
   try{
     const counts=await require('./services/clientLabels').fillOnce(client);
     if(counts)console.log('archive-client-labels',JSON.stringify(counts));
   }finally{client.release()}
   // Тестовый каталог — только пока не подключена настоящая выгрузка.
-  const { rows } = await pool.query("SELECT value FROM settings WHERE key='feed_url'");
+  const { rows } = await db.query("SELECT value FROM settings WHERE key='feed_url'");
   const feed = rows[0] ? rows[0].value : process.env.CATALOG_FEED_URL;
-  if (useDemoCatalog(process.env, feed)) await seedTestCatalog();
+  if (useDemoCatalog(process.env, feed)) await seedTestCatalog(db);
 }
 
 module.exports = { pool, migrate };

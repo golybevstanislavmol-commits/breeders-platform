@@ -105,6 +105,14 @@ function careCalendar(p,events,available){
     <a href="/app/repeat?reminders=1#calendar">Напоминания о покупке корма</a>
   </section><script src="/v2HomeCare.js" defer></script>`;
 }
+function petKennel(p){
+  if(p.reviewing)return '';
+  if(p.published)return html`<p><a href="/nurseries/${encodeURIComponent(p.slug)}">${p.published.title}</a>
+    ${p.published.phone&&html`<a href="tel:${p.published.phone}">Связаться с заводчиком · ${p.published.phone}</a>`}</p>`;
+  if(p.legacy_title)return html`<p><a href="/k/${encodeURIComponent(p.slug)}">${p.legacy_title} · Сайт и контакты питомника</a></p>`;
+  if(p.breeder_id)return html`<p>Связь с заводчиком подтверждена</p>`;
+  return p.claimed_kennel&&html`<p>${p.claimed_kennel} · Связь пока не подтверждена</p>`;
+}
 function pets({pets,current:p,events,products,available},token){
   const form=r=>html`<form class="form panel" method="post" enctype="multipart/form-data">
     ${id(r.id,'petId')}<label>Кличка<input name="pet" required value="${r.pet}"></label>
@@ -124,10 +132,10 @@ function pets({pets,current:p,events,products,available},token){
     <nav class="care-pets" aria-label="Выбор питомца">${pets.map(x=>html`<a class="btn small" aria-current="${p.id===x.id?'page':'false'}" href="?id=${x.id}">${x.pet||x.breed||'Питомец'}</a>`)}</nav>
     ${p&&html`<section class="panel care-profile"><h2>${p.pet}</h2>
       ${p.pictured&&html`<img src="/app/home/pets/${p.id}/photo" alt="${p.pet}" width="180">`}
-      ${p.published&&html`<p><a href="/nurseries/${p.slug}">${p.published.title}</a> ${p.published.phone&&
-        html`<a href="tel:${p.published.phone}">Связаться с заводчиком · ${p.published.phone}</a>`}</p>`}
+      ${petKennel(p)}
+      <p><a href="/app/pets?pet=${p.id}">${p.reviewing?'Связь проверяет главный менеджер':'Проверить связь с заводчиком'}</a></p>
       ${(p.feed||p.product_id)&&html`<p>Заводчик рекомендует · ${p.feed} ${p.product_id&&html`<a href="/app/product/${p.product_id}">Открыть корм</a>`}</p>`}
-      <p>${p.breed} ${p.age} ${p.weight_grams&&p.weight_grams/1000+' кг'} ${p.diet}</p>
+      <p>${[p.breed,p.born&&p.born.split('-').reverse().join('.'),p.age,p.weight_grams&&p.weight_grams/1000+' кг',p.diet].filter(Boolean).join(' · ')}</p>
       <details><summary>Изменить</summary>${form(p)}</details>
       ${careCalendar(p,events,available)}
       <details><summary>Питомец переехал</summary><p>События и заказы останутся у вас. Напоминания прекратятся.</p>
@@ -200,4 +208,4 @@ function admin(rows,requests){
       ${id(r.id)}${id(r.revision,'revision')}<label>Что исправить<textarea name="reason"></textarea></label>
       ${btn('approve','Одобрить')}${btn('return','Вернуть на правку')}</form></section>`)}`;
 }
-module.exports={settings,dashboard,families,pets,kennels,nursery,admin};
+module.exports={settings,dashboard,families,pets,petKennel,kennels,nursery,admin};

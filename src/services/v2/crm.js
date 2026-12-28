@@ -96,6 +96,10 @@ async function read(db,u,type,key,claim=false){
   const lead=elevated(u);
   if(!claim && !(await notes({},{assigned:owner,temporary,lead})).showNotes)stop(403,'Доступно только исполнителю дела.');
   if(type==='clients')item.revision=(await one(db,'SELECT max(id) AS revision FROM crm_events WHERE subject=$1',[item.subject])).revision;
+  if(type==='tasks'&&item.order_id&&!claim)item.pendingProposal=!!await one(db,
+    `SELECT FROM ord_attempts a JOIN orders o ON o.id=a.base_id WHERE a.proposal_task=$1
+      AND a.base_id=$2 AND a.sent_at IS NOT NULL AND a.decision IS NULL AND o.status='new'`,
+    [item.task_id,item.order_id]);
   const version=hash(['crm',type,key,u.id,u.access_epoch,item.assignment,item.revision,item.lease,item.worker].join(':'));
   return {...item,temporary,lead,isOwner:owner,version};
 }
@@ -172,6 +176,7 @@ async function handle(db,u,type,key,b){
   if(action==='done'||action==='reschedule'){
     if(type!=='tasks')stop(422,'Выберите поручение.');
     if(action==='done'){
+      if(item.pendingProposal)stop(409,'Сначала рассмотрите изменения покупателя в заказе.');
       if(!result)stop(422,'Укажите результат.');
       await db.query('UPDATE crm_tasks SET done_by=$1,done_at=now() WHERE id=$2',[u.id,item.task_id]);
       details.result=result;
@@ -212,7 +217,9 @@ async function handle(db,u,type,key,b){
   await log(db,u,item,action,{contact:'talk',task:'tasks',agreement:'terms',review:'orders'}[action],{note,details});
 }
 
-async function details(db,u,type,key,filter){
+const pageSize=100;
+const pageNumber=value=>typeof value==='string'&&/^[1-9]\d{0,7}$/.test(value)?Number(value):1;
+async function details(db,u,type,key,filter,requested){
   let profile;
   if(type==='clients'){
     if(!/^[uc][1-9]\d{0,9}$/.test(key))stop(404,'Клиент не найден.');
@@ -223,26 +230,27 @@ async function details(db,u,type,key,filter){
   }
   const item=await read(db,u,type,key);
   if(profile)item.kennels=profile.kennels;
-  if(type==='tasks'&&!item.temporary)item.paymentCase=!!await one(db,
-    'SELECT 1 FROM pay_case_tasks WHERE task_id=$1 LIMIT 1',[item.task_id]);
-  // A substitute has no access to any sibling work, even on the same customer.
-  const rows=await db.query(`SELECT e.*,u.name FROM crm_events e JOIN users u ON u.id=e.actor
-     WHERE e.subject=$1 AND ($2::text IS NULL OR e.category=$2) AND
-       ($3::boolean OR ($4::int IS NOT NULL AND e.task_id=$4) OR ($4::int IS NULL AND e.order_id=$5 AND e.task_id IS NULL))
-     ORDER BY e.id DESC LIMIT 200`,
-      [item.subject,filters.includes(filter)?filter:null,!item.temporary,item.task_id,item.order_id]);
+  if(type==='tasks'&&item.order_id)item.openOrder=!!await one(db,
+    `SELECT FROM crm_open_orders w JOIN orders o ON o.id=w.order_id
+      WHERE w.order_id=$1 AND w.subject=$2 AND (w.worker=$3 OR $4) AND o.details->>'version'='2'
+      UNION ALL SELECT FROM pay_case_tasks WHERE task_id=$5 AND NOT $6::boolean`,
+    [item.order_id,item.subject,u.id,item.lead,item.task_id,item.temporary]);
+  const selected=filters.includes(filter)?filter:null;
+  const page=pageNumber(requested);
+  const rows=await require('./crmHistory')(db,item,selected,page,pageSize);
   const names=(await db.query('SELECT id,name FROM crm_staff WHERE lease IS NULL ORDER BY name,id')).rows;
   const order=type==='orders' ? await one(db,`SELECT o.id,o.total,o.items,o.address,o.details->>'version' AS version,b.name AS author,g.name AS manager_1c,
       w.name AS performer FROM orders o LEFT JOIN users b ON b.id=o.created_by LEFT JOIN users g ON g.id=o.onec_manager_id
       LEFT JOIN users w ON w.id=$2 WHERE o.id=$1`,[item.order_id,item.worker]):null;
-  const agreement=(!item.temporary||type==='orders') && (await one(db,`SELECT note FROM crm_events WHERE
+  const agreement=!item.temporary && (await one(db,`SELECT note FROM crm_events WHERE
     subject=$1 AND action='agreement' ORDER BY id DESC LIMIT 1`,[item.subject]))?.note;
   const orders=type==='clients'?(await db.query('SELECT order_id FROM crm_open_orders WHERE subject=$1 ORDER BY order_id DESC',[key])).rows:[];
-  return {item,order,rows:rows.rows,names,agreement,orders};
+  return {item,order,rows,names,agreement,orders,
+    history:{page,count:Math.ceil((rows[0]?.total||0)/pageSize),filter:selected}};
 }
 // The directory is readable across teams. Do not use its results for mutation,
 // opening an order, the activity stream, or the repeat-purchase workflow.
-async function directory(db,u,value,subject=null){
+async function directory(db,u,value,subject=null,page=1){
   const {fold,kennels}=require('../clientLabels');
   const digits=/^[+\d()\s-]+$/.test(value)?value.replace(/\D/g,''):'';
   const candidate=fold("regexp_replace(title,'[[:space:]]+',' ','g')");
@@ -251,7 +259,7 @@ async function directory(db,u,value,subject=null){
     (c.manager=$1 OR $2 OR (c.manager IS NULL AND NOT c.archive AND NOT c.needs_lead))
        AND EXISTS(SELECT FROM iam_memberships m WHERE m.user_id=c.uid AND m.status='approved') AS can_create,
     CASE WHEN c.manager IS NOT NULL OR $2 THEN c.phone ELSE '••• '||right(c.phone,4) END AS phone,
-    (c.manager IS NOT NULL OR $2) AS permitted, labels.names
+    (c.manager IS NOT NULL OR $2) AS permitted, labels.names,count(*) OVER()::int AS total
     FROM crm_clients c
     LEFT JOIN users account ON account.id=c.uid
     LEFT JOIN archive_contacts archive ON archive.id=CASE WHEN left(c.subject,1)='c' THEN substr(c.subject,2)::int END
@@ -274,11 +282,16 @@ async function directory(db,u,value,subject=null){
          WHEN $3='' THEN c.manager=$1 OR $2
          ELSE labels.found OR position(${needle} IN ${fold('c.name')})>0
            OR (length($4::text)>=3 AND position($4 IN c.phone)>0) END
-    ORDER BY c.name,c.subject LIMIT 100`,[u.id,elevated(u),value,digits,subject]);
+    ORDER BY c.name,c.subject LIMIT $6 OFFSET $7`,[u.id,elevated(u),value,digits,subject,pageSize,(page-1)*pageSize]);
   return rows.map(({names,...r})=>({...r,kennels:kennels(names||[])}));
 }
-async function search(db,u,q){
-  return directory(db,u,text(q,100).replace(/\s+/gu,' '));
+async function search(db,u,q,requested){
+  const query=text(q,100).replace(/\s+/gu,' ');
+  const page=pageNumber(requested);
+  const rows=await directory(db,u,query,null,page);
+  // The previous last page can become empty after an assignment or closure.
+  if(page>1&&!rows.length)return search(db,u,query);
+  return {rows,query,page,total:rows[0]?.total||0,pageSize};
 }
 async function list(db,u,tab) {
   await cal.sync(db);

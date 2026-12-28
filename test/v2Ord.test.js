@@ -93,7 +93,10 @@ test('ORD · цепочка оформления по HTTP',async t=>{
    assert.match(conflict.html,/Передать изменения менеджеру/);
    assert.doesNotMatch((await m.visit(desk+'/'+order.id)).html,/Редакция покупателя/);
    await a.visit(path,{...conflict.hidden,action:'forward'});
-   assert.match((await m.visit(desk+'/'+order.id)).html,/Редакция покупателя/);
+   const sent=await m.visit(desk+'/'+order.id);
+   assert.match(sent.html,/Редакция покупателя/);
+   await m.visit(desk+'/'+order.id,{action:'approve',agreed:1,revision:2},409);
+   await m.visit(desk+'/'+order.id,{action:'declineChanges',revision:2,proposal:sent.hidden.proposal,reason:'Согласованы две упаковки'});
    assert.equal(+(await one('SELECT total FROM orders WHERE id=$1',order.id)).total,3994);
  });
  await t.test('ORD-05 AC-07-32 AC-08-02 AC-08-03 AC-08-04 AC-09-01 AC-27-01 AC-27-02 · контакт и однократное подтверждение',async()=>{

@@ -20,15 +20,18 @@ function bankHistory(r,rows){
  if(!rows.length)return '';
  const confirmed=rows.filter(a=>a.consistent&&a.fact==='paid')
    .map(a=>({bankId:a.bank_id,paid:Number(a.amount)}));
- const paid=confirmed.reduce((sum,a)=>sum+a.paid,0);
- const balance=require('./services/v2/pay').combine(r.movements||[],confirmed);
- const over=balance.paid-Math.round(Number(r.total)*100);
+ const {combine}=require('./services/v2/pay');
+ const {paid}=combine([],confirmed);
+ const balance=combine(r.movements||[],confirmed);
+ const total=Math.round(Number(r.total)*100),over=balance.paid-total;
+ // A confirmed second bank charge is independent of merchandise returns.
+ const excess=over>0&&(!r.returns||paid>total);
  const disputed=balance.manual||r.issue==='settlement'||rows.some(a=>!a.consistent||a.fact==='unknown'||a.status==='review'||a.status==='paid'&&a.fact!=='paid');
  return html`<section class="ex-bank" aria-label="Оплата заказа № ${r.id}">
    <div class="ex-line"><h3>Тестовый банк</h3><strong>${money(paid)}</strong></div>
    ${disputed&&html`<p class="ex-alert">Проверяем оплату. Не предлагайте повторный платёж.</p>`}
    ${!r.returns&&!disputed&&r.status==='cancelled'&&paid>0?html`<p class="ex-alert">Заказ отменён. Согласуйте возврат ${money(paid)}.</p>`:
-     !r.returns&&!disputed&&over>0&&html`<p class="ex-alert">Переплата · ${money(over)}</p>`}
+     !disputed&&excess&&html`<p class="ex-alert">Переплата · ${money(over)}</p>`}
    ${rows.map(a=>{
      const options=bank.choices(r,a);
      return html`<div class="ex-attempt">

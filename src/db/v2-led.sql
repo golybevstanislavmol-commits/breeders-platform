@@ -24,6 +24,9 @@ CREATE TABLE IF NOT EXISTS led_credits (
   rules jsonb,
   earned integer NOT NULL CHECK(earned>=0)
 );
+-- A quote may include the first-purchase floor for several pending orders.
+-- Persist the actual rate for reversals without changing historical snapshots.
+ALTER TABLE led_credits ADD COLUMN IF NOT EXISTS rate_bps integer CHECK(rate_bps BETWEEN 0 AND 10000);
 -- Remember exactly which pending decision held back the referral. Never infer
 -- the recipient of older unlinked purchases from a later pet or invitation.
 ALTER TABLE led_credits ADD COLUMN IF NOT EXISTS attribution_case integer REFERENCES iam_attribution_cases(id);

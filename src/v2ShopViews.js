@@ -1,5 +1,5 @@
 const { html, rub, pts } = require('./html');
-const { title, productUrl, queryWithout } = require('./shopViews');
+const { title, productUrl } = require('./shopViews');
 const { ICON } = require('./views');
 const { lineCents } = require('./money');
 const C = require('./catalog');
@@ -19,45 +19,7 @@ function frame(iam, cart, body) {
     <script src="/iamShop.js" defer></script>`;
 }
 
-function filters(iam,f,facets) {
-  const approved = iam.status === 'approved';
-  const active = C.FILTER_KEYS.some(k => f[k].length) || f.wmin || f.wmax || f.vml || f.pmin || f.pmax;
-  const ranges = [['wmin','Вес от, г'],['wmax','Вес до, г'],['vml','Объём, мл']];
-  if (approved) ranges.push(['pmin','Цена от, ₽'],['pmax','Цена до, ₽']);
-  const sorts = Object.entries(C.SORTS).filter(([key]) => (approved || !['cheap','expensive'].includes(key)) &&
-    (key !== 'relevance' || f.q));
-  const config=C.filterConfig().find(c=>c.key==='category');
-  const categories=config?C.orderValues('category',[...facets.category.keys()],facets.category,config):[];
-  return html`<h1>Каталог</h1>
-    <form action="/app/shop" role="search" class="iam-search">
-      <div class="iam-query">
-        <input type="search" name="q" list="iam-suggest" autocomplete="off" value="${f.q}" maxlength="100"
-          placeholder="Название или артикул" aria-label="Название или артикул">
-        <datalist id="iam-suggest"></datalist>
-        <button class="btn">Найти</button>
-      </div>
-      ${categories.length>0&&html`<nav class="iam-categories" aria-label="Категории">${categories.map(v=>{
-        const current=f.category.includes(v);
-        return html`<a href="${queryWithout({...f,category:current?[]:[v],p:1})}" ${current?'aria-current=true':''}>${C.CATEGORIES[v]||v}</a>`;
-      })}</nav>`}
-      <details id="shop-filter" ${active ? 'open' : ''}>
-        <summary>Фильтры и сортировка</summary>
-        <div class="iam-options">
-          ${C.filterConfig().map(cfg => {
-            const key = cfg.key, def = C.FILTERS[key], counts = facets[key];
-            const values = C.orderValues(key,[...counts.keys()],counts,cfg);
-            return !!values.length && html`<fieldset><legend>${def.label}</legend>
-              ${values.map(v => html`<label><input type="checkbox" name="${key}" value="${v}" ${f[key].includes(v) ? 'checked' : ''}>
-                ${def.name?.(v) || v} · ${counts.get(v)}</label>`)}
-            </fieldset>`;
-          })}
-          <label>Порядок<select name="sort">${sorts.map(([k,v]) => html`<option value="${k}" ${f.sort === k ? 'selected' : ''}>${v}</option>`)}</select></label>
-          ${ranges.map(([key,label]) => html`<label>${label}<input type="number" step="any" min="0" name="${key}" value="${f[key] || ''}"></label>`)}
-        </div>
-        <div class="iam-actions"><button class="btn">Применить</button><a href="/app/shop">Сбросить всё</a></div>
-      </details>
-    </form>`;
-}
+const filters=require('./v2ShopFilters');
 
 function version(iam,p) {
   return html`<input type="hidden" name="context" value="${iam.context}">
@@ -149,7 +111,7 @@ function tiles(iam, cart, list) {
 }
 
 // Do not disclose embedded stock, prices or contact information from unstructured XML.
-const sensitive=/[₽@]|остат|доступн|наличи|руб|опт|скид|акци|цен[аеыу]|https?:|RUB|\d{5}/iu;
+const {sensitive}=require('./services/v2/catalogFilters');
 function excerpt(iam,text){
  if(iam.status!=='approved'||!text)return '';
  return String(text).split(/\r?\n/).filter(x=>x.trim()&&!/[<>]/.test(x)&&!sensitive.test(x))

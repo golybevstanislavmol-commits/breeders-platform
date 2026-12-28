@@ -32,7 +32,7 @@ function changes(info){
 const mode=d=>d.method==='delivery'?'Доставка':'Самовывоз';
 function content(o,kind,channel,{info,s,bank,point,change}){
  const d=o.details,p='Заказ № '+o.id,total=rub(o.total),link=url(o.id);
- const dateLine=[mode(d),date(d.method==='delivery'?d.date:d.desiredDate)||'по согласованию',field(d.interval)].filter(Boolean).join(' ');
+ const dateLine=[mode(d),date(d.date||(d.method==='pickup'?d.desiredDate:null))||'по согласованию',field(d.interval)].filter(Boolean).join(' ');
  const paid=bank?bank.state==='paid'||bank.state==='overpaid':Number(s?.paid)>=Math.round(o.total*100);
  const due=bank?.canPay?'К оплате '+money(bank.due)+'. '+link:
    paid?'Оплачено.':!bank?'При получении '+money(Math.max(0,Math.round(o.total*100)-Number(s?.paid||0)))+'.':

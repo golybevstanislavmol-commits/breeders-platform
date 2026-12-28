@@ -201,3 +201,27 @@ test('LED-03 AC-54-02 · возврат по количеству не вклю�
   assert.equal((await refund(h,2,285000,'two')).restored,75);
   assert.equal((await db.query('SELECT FROM led_refunds')).rowCount,2);
 });
+
+test('LEVEL-05 LED-01 LED-03 AC-21-05 AC-09-03 AC-13-05 · один стартовый минимум среди открытых покупок',async t=>{
+  const {db,second,order,credit,refund,breeder,join,q,tx}=await fixture(t);
+  const a=await order(breeder,100000,0,2),b=await order(breeder,100000);
+  assert.equal((await credit(b)).earned,50);
+  assert.equal((await credit(a)).earned,30);
+  assert.equal((await credit(a)).earned,0);
+  assert.equal((await q(breeder)).balance,80);
+  assert.equal((await refund(a,1,50000)).extraReversal,15);
+  assert.equal((await refund(a,2,100000,'return.2')).extraReversal,15);
+  assert.equal((await q(breeder)).balance,50);
+  const next=await join('breeder');
+  const h=await order(next,100000),j=await order(next,100000);
+  const pair=await Promise.all([credit(h),credit(j,second)]);
+  assert.deepEqual(pair.map(r=>r.earned).sort(),[30,50]);
+  const previous=await db.query('SELECT rate_bps FROM led_credits WHERE order_id=ANY($1) ORDER BY rate_bps',
+    [[h.orderId,j.orderId]]);
+  assert.deepEqual(previous.rows,[{rate_bps:300},{rate_bps:500}]);
+  const another=await join('breeder');
+  const x=await order(another,100000),y=await order(another,100000);
+  await tx(db=>api().cancel(db,x));
+  assert.equal((await credit(x)).qualified,false);
+  assert.equal((await credit(y)).earned,50);
+});

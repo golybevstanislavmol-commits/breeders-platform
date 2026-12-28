@@ -1,7 +1,7 @@
 'use strict';
 
 const { randomBytes } = require('node:crypto');
-const { html, date, dateTime } = require('../html');
+const { html, dateTime } = require('../html');
 const { wrap, renewSession } = require('../http/access');
 const { page, flash, baseUrl } = require('../http/pages');
 const { pool } = require('../db');
@@ -152,18 +152,7 @@ async function invitations(req,db) {
 }
 
 async function pets(req,db) {
-  const {rows}=await db.query(`SELECT p.id,p.pet,p.species,p.breed,p.age,p.claimed_kennel,p.breeder_id,
-      i.born_on,i.color,i.feed,pr.id AS product,pr.brand,pr.name,pr.pack,u.kennel,k.slug,k.title,
-      EXISTS (SELECT FROM iam_attribution_cases c WHERE c.pet_id=p.id AND c.resolved_at IS NULL) AS reviewing
-    FROM iam_pets p LEFT JOIN users u ON u.id=p.breeder_id
-    LEFT JOIN iam_invitations i ON i.id=p.invitation_id AND i.breeder_id=p.breeder_id
-    LEFT JOIN products pr ON pr.id=i.product_id AND pr.active
-    LEFT JOIN LATERAL (
-      SELECT slug,title FROM kennel_sites
-      WHERE user_id=p.breeder_id AND published AND (i.kennel_id IS NULL OR id=i.kennel_id)
-      ORDER BY id LIMIT 1
-    ) k ON true
-    WHERE p.owner_id=$1 AND p.archived IS NULL ORDER BY p.id`,[req.user.id]);
+  const rows=await require('../services/v2/petProfiles').profiles(db,req.user.id);
   const selected=req.query.pet;
   if (selected!==undefined && !rows.some(r=>String(r.id)===selected)) {
     throw Object.assign(new Error('Питомец не найден.'),{status:404});
@@ -174,12 +163,11 @@ async function pets(req,db) {
     ${!rows.length && html`<p>Откройте приглашение от заводчика, чтобы добавить питомца.</p>`}
     ${rows.filter(p=>!selected || selected===String(p.id)).map(p=>html`<section class="panel" style="overflow-wrap:anywhere">
       <h2 class="h3">${name(p)}</h2>
-      <p>${[p.breed,p.color,p.born_on ? date(p.born_on) : p.age].filter(Boolean).join(' · ')}</p>
-      ${p.breeder_id ? html`<p>Питомник · ${p.title || p.kennel || 'Подтверждён'}</p>
-        ${p.slug && html`<p><a href="/k/${encodeURIComponent(p.slug)}">Сайт и контакты питомника</a></p>`}` :
-        p.claimed_kennel && html`<p>${p.claimed_kennel} · Связь пока не подтверждена</p>`}
+      <p>${[p.breed,p.color,p.born&&p.born.split('-').reverse().join('.'),p.age].filter(Boolean).join(' · ')}</p>
+      ${require('../v2HomeViews').petKennel(p)}
+      <p><a href="/app/home/pets?id=${p.id}">Профиль и календарь питомца</a></p>
       ${p.feed && html`<p>Совет заводчика · ${p.feed}</p>`}
-      ${p.product && html`<p>Рекомендованный корм</p><a href="/app/shop?recommended=${p.product}">${p.brand} ${p.name} ${p.pack}</a>`}
+      ${p.product_id && html`<p>Рекомендованный корм</p><a href="/app/shop?recommended=${p.product_id}">${p.brand} ${p.name} ${p.pack}</a>`}
       ${p.reviewing ? html`<p>Главный менеджер проверяет связь. Вы можете продолжать покупки.</p>` :
         html`<details><summary>Сообщить об ошибке в привязке</summary>
           <form class="form" method="post" action="/app/pets/${p.id}/report">

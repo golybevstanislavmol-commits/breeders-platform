@@ -47,6 +47,12 @@ async function complete(ctx,{paid,dispute}){
   return {closed:paid===true&&!dispute};
 }
 
+// A shortage starts its payment clock at approval even though there was no
+// handover. A physical handover remains payable until the evidence is resolved.
+function canKeep(claim,unit){
+  return claim.status==='approved'&&!unit.voided&&!unit.kept&&!Number(unit.paid)&&!unit.corrected_at&&
+    !unit.manual&&!unit.external&&(claim.kind==='shortage'||!unit.accepted_at)&&!unit.issue;
+}
 async function getOrder(db,id){
   const order=await one(db,`SELECT o.id,o.items,o.user_id,lc.ref,lc.credited_at,d.kind,d.snapshot,
       CASE WHEN c.lease IS NULL THEN c.manager ELSE a.worker END AS worker
@@ -272,7 +278,7 @@ async function handle(db,u,id,b){
         await db.query('UPDATE ret_units SET issue=NULL WHERE id=$1',[item.id]);
         await record(db,c.id,u.id,operation,{unit:item.id,reason,paid:Number(item.paid),excess:Number(item.paid)-Number(item.cash)});
       }else if(operation==='keep'){
-        conflict(!item.kept&&!Number(item.paid)&&!item.corrected_at&&(!item.issue||item.issue==='shortfall'));
+        valid(canKeep(c,item),'По этой позиции уже есть приёмка, выплата или спор. Проверьте историю возврата.',409);
         await db.query('UPDATE ret_units SET kept=$1,issue=NULL WHERE id=$2',[reason,item.id]);
       }else if(operation==='dispute'){
         conflict(!item.kept&&item.accepted_at);
@@ -424,18 +430,29 @@ async function signal(db,orderId){
   return {...r,returned:Number(r.returned),blocked:r.active||r.disputed||Number(r.returned)>0};
 }
 async function history(db,{userId,kind,orderId}){
-  const order=await one(db,`SELECT greatest(round(o.total*100)::bigint,ut.paid) AS paid FROM orders o
+  const order=await one(db,`SELECT greatest(round(o.total*100)::bigint,ut.paid) AS paid,
+    o.details->>'payment' AS payment,ut.movements FROM orders o
     JOIN level_spending s ON s.order_id=o.id JOIN iam_memberships m ON m.user_id=o.user_id AND m.kind=s.kind
-    LEFT JOIN led_credits lc ON lc.order_id=o.id
+    JOIN led_credits lc ON lc.order_id=o.id
     LEFT JOIN ut_state ut ON ut.order_id=o.id AND ut.ref=lc.ref AND ut.revision=o.edit_revision
       AND ut.posted AND ut.issue IS NULL
     WHERE o.id=$1 AND o.user_id=$2 AND s.kind=$3 AND m.status='approved'`,int(orderId),userId,kind);
   permit(order);
+  let paid=Number(order.paid);
+  if(order.payment==='online'&&order.movements){
+    // A late payment may be confirmed by the bank before UT records it.
+    // Read only verified attempts. De-duplicate the same deposit by bank key.
+    const bank=await many(db,`SELECT s.bank_id AS "bankId",a.amount FROM pay_attempts a
+      JOIN pay_sandbox s ON s.attempt_id=a.id WHERE a.order_id=$1 AND a.status='paid'
+        AND s.status='paid' AND a.amount=s.amount AND a.merchant_number=s.merchant_number`,orderId);
+    const charges=require('./pay').combine(order.movements,bank.map(r=>({...r,amount:Number(r.amount)})));
+    if(!charges.manual)paid=Math.max(paid,charges.paid);
+  }
   const items=await many(db,`SELECT p.amount,p.paid_at AS at FROM ret_units u JOIN ret_payouts p ON p.unit_id=u.id
     WHERE u.order_id=$1 ORDER BY p.paid_at,p.id`,orderId);
   const operations=items.map(r=>({at:r.at,amount:Number(r.amount)}));
   const returned=operations.reduce((n,v)=>n+v.amount,0);
-  return {paid:Number(order.paid),returned,remaining:Math.max(0,Number(order.paid)-returned),operations};
+  return {paid,returned,remaining:Math.max(0,paid-returned),operations};
 }
 
 async function panel(db,req,order,{staff=false}={}){
@@ -496,5 +513,5 @@ async function details(db,order){
   }
   return {id:order.id,products:lines,claims,items,actions};
 }
-module.exports={request,decision,receipt,tranche,match,remainder,evidence,complete,
+module.exports={request,decision,receipt,tranche,match,remainder,evidence,complete,canKeep,
   handle,list,card,payment,warehouse,history,panel,signal,desk,alerts};

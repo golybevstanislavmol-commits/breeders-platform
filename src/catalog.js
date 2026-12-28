@@ -85,8 +85,7 @@ function filterConfig(saved) {
 
 // Порядок значений внутри фильтра.
 const filterCollator = new Intl.Collator('ru', { numeric: true });
-function orderValues(key, values, counts, cfg) {
-  const def = FILTERS[key];
+function orderValues(key, values, counts, cfg, def = FILTERS[key]) {
   const alpha = (a, b) => filterCollator.compare(def.name ? def.name(a) : a, def.name ? def.name(b) : b);
   const size = (a, b) => sortSize(a) - sortSize(b) || alpha(a, b);
   const count = (a, b) => (counts.get(b) || 0) - (counts.get(a) || 0) || alpha(a, b);
@@ -108,7 +107,9 @@ function filterProducts(all, f, { withFacets = true } = {}) {
   // f.rank — результат умного поиска (id → насколько подходит); без него — простой поиск по вхождению слов.
   const q = f.rank ? '' : (f.q || '').toLowerCase().trim();
   const words = q ? q.split(/\s+/) : [];
-  const active = FILTER_KEYS.filter(k => f[k]?.length);
+  const defs = f.filterDefs || FILTERS;
+  const keys = Object.keys(defs);
+  const active = keys.filter(k => f[k]?.length);
   // Одинаковая фасовка встречается у десятков товаров и участвует в счётчиках каждого фильтра.
   const weightMatch = new Map(), volumeMatch = new Map();
   const match = (p, skip) => {
@@ -129,16 +130,32 @@ function filterProducts(all, f, { withFacets = true } = {}) {
     }
     for (const k of active) {
       if (k === skip) continue;
-      if (!FILTERS[k].of(x).some(v => f[k].includes(v))) return false;
+      if (!defs[k].of(x,p).some(v => f[k].includes(v))) return false;
     }
     return true;
   };
   // Счётчики для каждого фильтра считаем с учётом остальных выбранных фильтров.
   const facets = {};
-  if (withFacets) for (const k of FILTER_KEYS) {
+  if (withFacets) for (const k of keys) {
     const m = new Map();
-    for (const p of items) for (const v of FILTERS[k].of(p.facets)) if (v && !m.has(v)) m.set(v, 0); // варианты с нулём — чтобы список не прыгал
-    for (const p of items) if (match(p, k)) for (const v of FILTERS[k].of(p.facets)) if (v) m.set(v, m.get(v) + 1);
+    // The club displays a card per variant group. Count each group once
+    // per value, but still match all active constraints on the same SKU.
+    const groups = new Map();
+    for (const p of items) {
+      const values = defs[k].of(p.facets,p);
+      const matches = match(p,k);
+      for (const v of values) {
+        if (!v) continue;
+        if (!m.has(v)) m.set(v,0);
+        if (!matches) continue;
+        if (f.filterDefs && p.variant_group) {
+          if (!groups.has(v)) groups.set(v,new Set());
+          if (groups.get(v).has(p.variant_group)) continue;
+          groups.get(v).add(p.variant_group);
+        }
+        m.set(v,m.get(v)+1);
+      }
+    }
     facets[k] = m;
   }
   const list = items.filter(p => match(p));

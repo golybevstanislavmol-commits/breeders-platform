@@ -90,7 +90,7 @@ async function remind(db,id,at=new Date()){
  if(p.ended_at||p.task_id)return;
  const msg=require('./msg');
  const channel=Object.keys(msg.destinations(await msg.channels(db,o.user_id),'order')).length>0;
- const {taskDay,remindDay}=pickupClock({},{readyDay:day(ready.created_at),planDay:day(o.details.desiredDate||0),channels:channel});
+ const {taskDay,remindDay}=pickupClock({},{readyDay:day(ready.created_at),planDay:day(o.details.date||o.details.desiredDate||0),channels:channel});
  if(day(at)>=taskDay){
    const idTask=await task(db,o,'Уточнить день самовывоза');
    await db.query('UPDATE ops_pickup SET task_id=$3 WHERE order_id=$1 AND revision=$2',[id,s.revision,idTask]);
@@ -213,7 +213,7 @@ async function action(db,req){
  }
  else if(b.action==='reschedule'&&d.method==='pickup'&&date){
    if(!await require('./pointHold').reopen(db,d))stop(409,'Проверьте доступность пункта на складе заказа.');
-   d.desiredDate=date;
+   d.date=date;
  }
  else stop(422,'Проверьте выбор и дату.');
  return revise(db,o,u,b,d);

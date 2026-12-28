@@ -11,6 +11,8 @@ const cart=require('./cart');
 const level=require('./level');
 const ship=require('./ship');
 const stopOrder=require('./stopOrder');
+const inventory=require('./ordStock');
+const amendments=require('./ordProposals');
 const one=async(db,q,args)=>(await db.query(q,args)).rows[0];
 const uuid=s=>typeof s==='string'&&/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(s);
 const positive=v=>shop.positiveInt(v)||stop(404,'Запись не найдена.');
@@ -107,7 +109,7 @@ function values(o){
     recipientName:d.recipientName,recipientPhone:d.recipientPhone,payment:d.payment,comment:d.comment,wish:d.wish,
     date:d.date||'manager',desiredDate:d.desiredDate||'',point:d.point,interval:d.interval,redeem:String(o.points_used)};
 }
-async function price(db,ctx,b,order){
+async function price(db,ctx,b,order,preview){
   const custom=ctx.manager||!!order;
   const selection=custom?selected(b,order?.items):null;
   const d=await ship.prepare(db,ctx,b);
@@ -117,7 +119,7 @@ async function price(db,ctx,b,order){
     await db.query('INSERT INTO v2_baskets(user_id,kind) VALUES($1,$2) ON CONFLICT DO NOTHING',key);
     state=await one(db,'SELECT * FROM v2_baskets WHERE user_id=$1 AND kind=$2 FOR UPDATE',key);
   }
-  const inv=await shop.basket(db,ctx.user.id,ctx.iam,d.location,selection||undefined);
+  const inv=await shop.basket(db,ctx.user.id,ctx.iam,d.location,selection||preview);
   if(selection&&selection.length!==inv.selected.length)stop(422,'Проверьте доступность выбранных товаров.');
   const args={userId:ctx.user.id,kind:ctx.iam.kind};
   const tier=await level.quote(db,args);
@@ -133,7 +135,8 @@ async function price(db,ctx,b,order){
   if(fee!==null&&(!Number.isSafeInteger(fee)||fee<0))stop(422,'Проверьте стоимость доставки.');
   const total=q.total-loyalty.redeem*100+(fee||0);
   if(!Number.isSafeInteger(total)||total<0||total>=1e14)stop(422,'Проверьте итоговую сумму.');
-  const items=q.lines.map(l=>({id:l.id,sku:l.sku,name:l.name,pack:l.pack,qty:l.qty,price:l.unit/100,
+  const packKeys=await inventory.packaging(db,q.lines);
+  const items=q.lines.map(l=>({id:l.id,packKey:packKeys.get(l.id)||null,sku:l.sku,name:l.name,pack:l.pack,qty:l.qty,price:l.unit/100,
     unit:l.unit,gross:l.gross,discount:l.discount,gift:l.gift,cash:l.cash,redeemed:l.redeemed,
     earned:l.earned,shortage:!!l.shortage,stockLabel:l.stockLabel,lineId:order?.items.find(x=>x.id===l.id)?.lineId||'sku-'+l.id}));
   const details={...quote.snapshot,buyer_phone:order?.details.buyer_phone||ctx.user.phone,kind:ctx.iam.kind,version:2,feeCents:fee,needsApproval:!!quote.needsApproval,
@@ -183,22 +186,16 @@ async function deliveryStock(db,ctx,order,warehouse){
   const choices=[...names].map(([id,cities])=>({id,label:cities.sort().join(', ')}));
   if(warehouse==null)return {choices};
   if(!names.has(warehouse))stop(422,'Выберите действующий склад доставки.');
-  const {selected}=await shop.basket(db,ctx.user.id,ctx.iam,{routeWarehouse:warehouse},order.items);
-  if(!selected.length||selected.length!==order.items.length||selected.some((x,i)=>
-      x.id!==order.items[i].id||x.sku!==order.items[i].sku||x.qty!==order.items[i].qty))
-    stop(409,'Проверьте состав заказа. Не все фасовки доступны.');
-  const items=order.items.map((x,i)=>({...x,stockLabel:selected[i].stockLabel,shortage:selected[i].shortage}));
-  const result=items.some(x=>x.shortage)?'shortage':items.some(x=>x.stockLabel==='Уточняем')?'unknown':'complete';
-  const check=hash(JSON.stringify(['warehouse',ctx.scope,order.id,order.edit_revision,warehouse,cfg.revision,
-    items.map(x=>[x.id,x.sku,x.qty,x.stockLabel,x.shortage])]));
-  return {choices,warehouse,items,result,check};
+  const result=await inventory.inspect(db,ctx,order,warehouse);
+  return {choices,warehouse,...result};
 }
-async function agreement(db,order){
+async function agreement(db,order,stock){
   const d=order.details;
   const {validDay,moscowDay}=require('../../delivery/runs');
-  const needsDate=d.method==='delivery'&&(!d.warehouse||!validDay(d.date)||d.date<moscowDay());
+  const needsDate=d.method==='delivery'&&(stock?.needsDate||!d.warehouse||!validDay(d.date)||d.date<moscowDay());
   const previous=await one(db,`SELECT count(*)::int AS n FROM level_purchases WHERE user_id=$1 AND kind=$2 AND cash>returned AND credited_at<=now()`,[order.user_id,d.kind]);
-  const questions=needsDate||d.needsApproval||d.feeCents===null||!!d.wish||order.items.some(i=>i.shortage);
+  const declined=order.status==='new'&&await one(db,"SELECT FROM ord_attempts WHERE base_id=$1 AND decision='declined' LIMIT 1",[order.id]);
+  const questions=declined||stock?.blocked||stock?.changes?.length||needsDate||d.needsApproval||d.feeCents===null||!!d.wish||order.items.some(i=>i.shortage);
   const {contactRequired}=await contact({},{group:d.kind,previous:previous.n,questions,changed:order.edit_revision>1});
   return {previous:previous.n,contactRequired,needsDate};
 }
@@ -215,7 +212,10 @@ async function confirm(db,ctx,order,b){
   if(!ctx.manager||order.status!=='new'||String(order.edit_revision)!==b.revision)stop(409,'Заказ изменился. Проверьте его снова.');
   const item=await crm.read(db,ctx.actor,'orders',order.id);
   if(!item.worker||item.worker!==ctx.actor.id&&!item.lead)stop(403,'Назначьте ответственного.');
-  const {contactRequired,needsDate}=await agreement(db,order);
+  await amendments.ensureReviewed(db,order.id);
+  const current=needsWarehouse(order.details)?null:await inventory.inspect(db,ctx,order,order.details.warehouse);
+  if(current)inventory.verify(current,b);
+  const {contactRequired,needsDate}=await agreement(db,order,current);
   const agreed=b.agreed==='1'||b.action==='confirm';
   if(!(await approve({},{action:b.action,agreed,required:contactRequired})).confirmed)
     stop(422,'Подтвердите согласование с клиентом.');
@@ -229,18 +229,27 @@ async function confirm(db,ctx,order,b){
     if(!agreed||!validDay(b.pickupDate)||b.pickupDate<moscowDay())
       stop(422,'Согласуйте с покупателем пункт и дату самовывоза.');
     Object.assign(details,{point:point.point,pointGeneration:point.generation,city:point.city,
-      address:point.city+', '+point.address,desiredDate:b.pickupDate});
+      address:point.city+', '+point.address,date:b.pickupDate});
+  }else if(details.method==='pickup'&&current.needsDate){
+    const {validDay,moscowDay}=require('../../delivery/runs');
+    if(b.pickupCheck!=null||b.pickupPoint!=null)stop(409,'Проверьте действующий пункт выдачи.');
+    if(!agreed||!validDay(b.pickupDate)||b.pickupDate<moscowDay())
+      stop(422,'Согласуйте дату самовывоза всей партии.');
+    details.date=b.pickupDate;
   }else if(b.pickupCheck!=null||b.pickupPoint!=null||b.pickupDate!=null){
     stop(409,'Проверьте условия самовывоза заново.');
   }
-  let items=order.items;
+  let items=current?.items||order.items;
+  let changes=current?.changes;
   if(needsWarehouse(details)){
     if(!b.warehouse)stop(422,'Проверьте склад доставки.');
     const stock=await deliveryStock(db,ctx,order,b.warehouse);
+    if(stock.blocked)stop(409,stock.blocked);
     if(stock.check!==b.warehouseCheck)stop(409,'Проверьте наличие всей партии на выбранном складе заново.');
     details.warehouse=stock.warehouse;
     details.warehouseReview=stock.result;
     items=stock.items;
+    changes=stock.changes;
   }else if(b.warehouse!=null||b.warehouseCheck!=null){
     stop(422,'Склад уже определён условиями получения.');
   }
@@ -252,7 +261,7 @@ async function confirm(db,ctx,order,b){
   if(needsDate){
     const {validDay,moscowDay}=require('../../delivery/runs');
     if(!validDay(b.date)||b.date<moscowDay())stop(422,'Согласуйте дату доставки.');
-    if(details.date!==b.date)details.interval=null;
+    if(current?.lostSlot||details.date!==b.date)details.interval=null;
     details.date=b.date;
   }
   details.needsApproval=false;
@@ -264,7 +273,7 @@ async function confirm(db,ctx,order,b){
     response_at=coalesce(response_at,now()),revision=revision+1 WHERE order_id=$1`,[order.id,ctx.actor.id]);
   await db.query(`INSERT INTO ord_approval(order_id,revision,actor,name,agreed,snapshot) VALUES($1,$2,$3,$4,$5,$6)`,
     [accepted.id,accepted.edit_revision,ctx.actor.id,ctx.actor.name,agreed,snapshot(accepted)]);
-  await event(db,accepted,ctx.actor,'approved');
+  await event(db,accepted,ctx.actor,'approved',{...snapshot(accepted),...(changes?.length&&{reviewedChanges:changes})});
   return accepted;
 }
 async function save(db,m,a){
@@ -290,14 +299,6 @@ async function save(db,m,a){
   if(ctx.manager&&m.b.action==='confirm')await confirm(db,ctx,order,{...m.b,revision:String(order.edit_revision)});
   return {result:order.id};
 }
-async function forward(db,ctx,order,a){
-  if(!a.proposed||a.sent_at||order.status!=='new')stop(409,'Предложение недоступно.');
-  await db.query('UPDATE ord_attempts SET sent_at=now() WHERE token=$1',[a.token]);
-  await db.query(`INSERT INTO crm_tasks(subject,order_id,creator,title,due_at)
-    SELECT subject,order_id,$2,'Рассмотреть изменения покупателя',now() FROM crm_open_orders WHERE order_id=$1`,
-    [order.id,ctx.actor.id]);
-  return {result:order.id};
-}
 async function checkout(db,req,{staff=false,edit=false}={}){
   const post=req.method==='POST';
   const b=post?req.body:{};
@@ -308,7 +309,7 @@ async function checkout(db,req,{staff=false,edit=false}={}){
   if(a?.result)return {result:a.result};
   if(post&&a.sent_at)stop(409,'Изменения уже переданы.');
   if(!staff&&b.action==='confirm')stop(403,'Подтверждает сотрудник.');
-  if(edit&&b.action==='forward')return forward(db,ctx,order,a);
+  if(edit&&b.action==='forward')return amendments.forward(db,ctx,order,a);
   if(edit&&(order.status!=='new'||!post&&order.taken_at))stop(409,'Изменения согласует менеджер.');
   const fields=post?b:staff&&!edit&&req.query.repeat?
     await require('./rep').prefill(db,ctx,req.query):values(order);
@@ -327,6 +328,8 @@ async function checkout(db,req,{staff=false,edit=false}={}){
     await db.query('UPDATE v2_baskets SET version=version+1,undo=NULL,held=$3 WHERE user_id=$1 AND kind=$2',
       [ctx.user.id,ctx.iam.kind,m.state.held]);
     m=await price(db,ctx,fields,order);
+  }else if(post&&!staff&&!edit){
+    m=await require('./cartConflict').resolve(db,m,a.quote,rows=>price(db,ctx,fields,order,rows));
   }
   const sending=['submit','confirm'].includes(b.action);
   if(edit&&post&&!(await draft({},{revision:a.base_revision,now:order.edit_revision,claimed:!!order.taken_at})).save){
@@ -335,8 +338,8 @@ async function checkout(db,req,{staff=false,edit=false}={}){
     return {...m,token:a.token,conflict:true,status:409};
   }
   const {lost,...was}=a?.quote||{};
-  const changed=sending&&!(await review({},{expected:was,current:m.shown})).writeOrder;
-  if(changed&&!edit&&!staff){
+  const changed=!!m.choices||sending&&!(await review({},{expected:was,current:m.shown})).writeOrder;
+  if(changed&&!edit&&!staff&&!m.choices){
     const before=was.items.find(l=>l.gift>0&&m.items.some(x=>x.id===l.id&&x.qty===l.qty&&x.gift<l.gift));
     if(before)m.shown.lost={id:before.id,qty:before.qty,gift:before.gift-m.items.find(x=>x.id===before.id).gift};
   }
@@ -398,6 +401,9 @@ async function cancelPending(db,ctx,order,reason){
   return finishCancellation(db,ctx,order,reason);
 }
 async function finishCancellation(db,ctx,order,reason){
+  for(const proposal of await amendments.list(db,ctx,order)){
+    if(!proposal.decision)await amendments.resolve(db,order,ctx.actor,proposal,'cancelled',null);
+  }
   const {restored:returned}=await require('./led').cancel(db,{orderId:order.id});
   if(order.points_used!==returned)stop(409,'Проверьте возврат баллов с менеджером.');
   const update=await db.query(`UPDATE orders SET status='cancelled',updated_at=now()
@@ -418,12 +424,15 @@ async function show(db,req,staff){
   const approved=await one(db,'SELECT name,created,snapshot FROM ord_approval WHERE order_id=$1',[o.id]);
   const request=o.status==='confirmed'&&await stopOrder.request(db,o);
   const stopRequest=staff&&request&&handling(ctx)?{id:request.id,reason:request.snapshot.reason,blocked:await stopOrder.guidance(db,o)}:null;
-  const proposals=staff?(await db.query('SELECT proposed FROM ord_attempts WHERE base_id=$1 AND sent_at IS NOT NULL ORDER BY sent_at DESC',[o.id])).rows:[];
-  const stock=staff&&o.status==='new'&&needsWarehouse(o.details)?
-    await deliveryStock(db,ctx,o,req.query.warehouse):null;
+  const proposals=await amendments.list(db,ctx,o);
+  const manualStock=needsWarehouse(o.details);
+  const stock=staff&&o.status==='new'&&manualStock?await deliveryStock(db,ctx,o,req.query.warehouse):null;
+  const current=o.status==='new'&&!manualStock?await inventory.inspect(db,ctx,o,o.details.warehouse):null;
+  const agreementNote=staff&&!ctx.work.temporary&&ctx.work.subject?(await one(db,
+    "SELECT note FROM crm_events WHERE subject=$1 AND action='agreement' ORDER BY id DESC LIMIT 1",[ctx.work.subject]))?.note:null;
   const canCancel=o.status==='new'&&handling(ctx)&&!await hasHandoff(db,o.id);
   const pickup=staff&&o.status==='new'?await pickupOptions(db,ctx,o):null;
-  return {ctx,order:o,...await agreement(db,o),approved,proposals,stock,pickup,canCancel,requested:!!request,stopRequest};
+  return {ctx,order:o,...await agreement(db,o,current),approved,proposals,stock,current:staff?current:null,agreementNote,pickup,canCancel,requested:!!request,stopRequest};
 }
 async function list(db,req,staff){
   if(staff){
@@ -446,6 +455,8 @@ async function list(db,req,staff){
 }
 async function decide(db,req){
   const {ctx,order}=await get(db,req,req.params.id,true);
+  if(['acceptChanges','declineChanges'].includes(req.body.action))
+    return amendments.review(db,ctx,order,req.body,{price,values,save});
   if(req.body.action!=='approve')stop(422,'Проверьте действие.');
   return confirm(db,ctx,order,req.body);
 }

@@ -27,7 +27,7 @@ function byCode(all, q) {
 }
 
 async function select(all, f, withFacets) {
-  const plain = f.sort === 'popular' && !f.q && !hasBounds(f) && !C.FILTER_KEYS.some(k => f[k]?.length);
+  const plain = f.sort === 'popular' && !f.q && !hasBounds(f) && !Object.keys(f.filterDefs || C.FILTERS).some(k => f[k]?.length);
   if (plain && popular.has(all)) return popular.get(all);
   let rank = f.q && byCode(all, f.q);
   if (f.q && !rank) {

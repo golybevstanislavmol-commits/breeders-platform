@@ -148,16 +148,7 @@ async function careEvents(db,uid,pet,targets,event=null){
   });
 }
 async function petList(db,id,requested){
-  const pets=await list(db,`SELECT p.id,p.pet,p.breed,p.species,p.weight_grams,p.diet,p.food_id,p.age,
-    p.photo IS NOT NULL AS pictured,to_char(p.born,'YYYY-MM-DD') AS born,i.feed,i.product_id,k.slug,
-    CASE WHEN h.published->>'phone'=u.phone THEN h.published-'phone' ELSE h.published END AS published
-    FROM iam_pets p LEFT JOIN iam_invitations i ON i.id=p.invitation_id AND i.breeder_id=p.breeder_id AND i.accepted_by=p.owner_id
-      AND NOT EXISTS (SELECT FROM iam_attribution_cases c WHERE c.pet_id=p.id AND c.resolved_at IS NULL)
-    LEFT JOIN kennel_sites k ON i.kennel_id=k.id AND k.user_id=p.breeder_id
-    LEFT JOIN users u ON u.id=k.user_id AND u.home_closed_at IS NULL
-    LEFT JOIN home_pages h ON h.kennel_id=k.id AND u.id IS NOT NULL AND EXISTS(
-       SELECT FROM iam_memberships m WHERE m.user_id=u.id AND m.kind='breeder' AND m.status='approved')
-    WHERE p.owner_id=$1 AND p.archived IS NULL ORDER BY p.id`,[id]);
+  const pets=await require('./petProfiles').profiles(db,id);
   const current=requested?found(pets.find(p=>String(p.id)===requested)):pets[0];
   const msg=require('./msg');
   const targets=current?msg.destinations(await msg.channels(db,id),'care'):{};

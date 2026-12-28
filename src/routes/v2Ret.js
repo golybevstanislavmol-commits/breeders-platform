@@ -62,7 +62,7 @@ function unit(u,c,lead,version){
     ${u.manual&&html`<p>Принял ${u.manual.receiver} · ${u.manual.place} · ${date(u.manual.at)}</p>`}
     ${u.external&&html`<p>Принято в 1С · ${u.external.place} · ${date(u.external.at)}</p>`}
     ${u.corrected_at&&html`<p>Баллы сверены ${date(u.corrected_at)}</p>`}
-    ${open&&!Number(u.paid)&&!u.corrected_at&&(!u.issue||u.issue==='shortfall')&&form('keep','Покупатель оставил товар',c.id,html`${versionField(version)}${reason}`,u.id)}
+    ${ret.canKeep(c,u)&&form('keep','Покупатель оставил товар',c.id,html`${versionField(version)}${reason}`,u.id)}
     ${u.accepted_at&&!u.issue&&form('dispute','Проверить выплату',c.id,reason,u.id)}
     ${Number(u.paid)>Number(u.cash)&&html`<p>Превышение · ${money(u.paid-u.cash)}. На другие позиции не переносится.</p>
       ${open&&u.issue&&lead&&form('resolveExcess','Подтвердить результат сверки',c.id,html`

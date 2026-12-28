@@ -28,7 +28,7 @@ function browser(base) {
     const challenge = form.body.match(/name="challenge" value="(\d+)"/)?.[1];
     return call(url, { action, token, ...(challenge && {challenge}), ...fields });
   };
-  return { call, submit, login:(phone, password) => submit('/login','login',{phone,password}) };
+  return { call, submit, cookie:()=>cookie, login:(phone, password) => submit('/login','login',{phone,password}) };
 }
 
 test('IAM-02 · a disputed number never discloses an archive', async () => {
@@ -334,8 +334,21 @@ test('IAM-02 IAM-04 · SMS, accounts and purchase records over HTTP', async t =>
     const token = html.match(/name="token" value="([^"]+)"/)[1];
     const challenge = html.match(/name="challenge" value="([0-9]+)"/)[1];
     const fields = {token,challenge,action:'complete',...profile};
+    const oldCookie=b.cookie();
+    assert.equal((await b.call(join,{...fields,token:'f'.repeat(48)})).status,403);
     const results = await Promise.all([b.call(join,fields),b.call(join,fields)]);
     assert.deepEqual(results.map(r=>r.status).sort(),[303,409]);
+    // Replay the other possible interleaving: the duplicate arrives after
+    // the winner has rotated the session. It must not replace the new cookie.
+    const late=await fetch(base+join,{method:'POST',redirect:'manual',
+      headers:{cookie:oldCookie,origin:base},body:new URLSearchParams(fields)});
+    assert.equal(late.status,409);
+    assert.equal(late.headers.has('set-cookie'),false);
+    assert.equal((await b.call('/app/application/owner')).status,200);
     assert.equal((await row('SELECT count(*)::int AS n FROM users WHERE phone=$1',[n])).n,1);
+    assert.equal((await row('SELECT count(*)::int AS n FROM verified_phones WHERE phone=$1',[n])).n,1);
+    const proof=await row('SELECT digest,registration_verified_at FROM phone_challenges WHERE id=$1',[challenge]);
+    assert.equal(proof.digest,null);
+    assert.equal(proof.registration_verified_at,null);
   });
 });

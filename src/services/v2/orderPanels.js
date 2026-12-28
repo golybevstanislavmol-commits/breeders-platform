@@ -15,7 +15,7 @@ const labels={pending:'Ожидает оплаты',waiting:'Заказ согл
 const money=cents=>rub(cents/100);
 function payment(o,b,staff,accounted){
  const cancelled=o.status==='cancelled',review=b.review||b.state==='review';
- const overpaid=b.state==='overpaid';
+ const overpaid=!cancelled&&!review&&b.over>0;
  const received=cancelled&&b.paid>0;
  const returned=b.returned||0;
  if(cancelled&&!received&&!review)return '';
@@ -34,9 +34,10 @@ function payment(o,b,staff,accounted){
  }
  const paid=b.state==='paid'&&b.paid>0;
  const bank=staff&&paid&&(b.bankPaid||b.paid>accounted);
+ const amount=returned||b.paid;
+ const status=returned?'Возврат подтверждён':labels[b.state];
  return html`<section class="panel ord-pay"><h2>Оплата</h2>
-   <p class="ord-pay-status">${bank?'Сбер · ':''}${b.state==='refunded'?'Возврат подтверждён':labels[b.state]}${b.state==='refunded'?
-     returned>0&&' · '+money(returned):b.paid>0&&' · '+money(b.paid)}</p>
+   <p class="ord-pay-status">${bank?'Сбер · ':''}${status}${amount>0&&' · '+money(amount)}</p>
    ${bank&&b.paid>accounted&&html`<p>Ждём отражения в 1С</p>`}
    ${b.canPay&&html`<form action="/pay/confirm" method="post">
     <input type="hidden" name="number" value="${o.id}"><input type="hidden" name="ticket" value="${b.ticket}">
@@ -71,7 +72,7 @@ async function panels(db,req,o,{staff}){
  return html`
   ${hold&&html`<p class="panel" role="alert">${staff?'Согласуйте новую дату с покупателем после открытия пункта.':'Пока не приезжайте в пункт выдачи. Менеджер согласует с вами новую дату.'}</p>`}
   ${!cancelled&&o.details.redeliveryCents!=null&&html`<p><b>Повторный выезд · ${money(o.details.redeliveryCents)}</b>
-    ${b?.due>0&&!b.review&&b.state!=='refunded'&&html`<br>Осталось оплатить · ${money(b.due)}`}</p>`}
+    ${b?.due>0&&!b.review&&!b.returned&&html`<br>Осталось оплатить · ${money(b.due)}`}</p>`}
   ${!cancelled&&o.details.pickupTripCents!=null&&html`<p>Согласованная плата за выезд · <b>${money(o.details.pickupTripCents)}</b></p>`}
   ${b&&payment(o,b,staff,Number(s?.paid||0))}
   ${cancelled&&!staff&&await require('./pickupNotice').panel(db,o)}

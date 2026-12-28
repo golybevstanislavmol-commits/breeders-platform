@@ -46,3 +46,11 @@
 .ut-warn{background:#fff3df;color:#733d0d}
 .ut-history article p{margin:.45rem 0}
 .ut-history .ord-pair>*{min-width:0}
+.ord-cart-options{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,16rem),1fr));gap:1rem}
+.ord-cart-options>div{display:flex;flex-direction:column;min-width:0;padding:1rem;border-radius:1rem;background:white}
+.ord-cart-options .btn{margin-top:auto;width:100%}
+.ord-cart-options .ord-rows li>div{min-width:0;flex-basis:100%}
+.ord-update{padding:1rem 1.1rem;border-radius:.65rem;margin:1rem 0;line-height:1.45;max-width:48rem}
+.ord-update h3{font-size:1rem;color:#8d390d;margin:0}
+.ord-update p{margin:.6rem 0 0}
+.ord-update p:last-child{font-size:.94rem}

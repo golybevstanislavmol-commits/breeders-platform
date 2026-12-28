@@ -17,15 +17,22 @@ function amounts({earned,restored,reversed},projected,{staff,settledAndShipped})
 
 async function orderPoints(db,o,options){
   // Each refund already includes all earlier returns for this purchase.
-  const {rows:[points]}=await db.query(`SELECT c.earned,r.restored,r.reversed
-    FROM level_spending s LEFT JOIN led_credits c USING(order_id)
+  const {rows:[points]}=await db.query(`SELECT s.snapshot,c.earned,c.rate_bps,r.restored,r.reversed
+    FROM led_debits s LEFT JOIN led_credits c USING(order_id)
     LEFT JOIN led_refunds r ON r.order_id=c.order_id
     WHERE s.order_id=$1 AND s.user_id=$2 AND s.kind=$3
-    ORDER BY r.id DESC LIMIT 1`,[o.id,o.user_id,o.details.kind]);
+    ORDER BY s.revision DESC,r.id DESC LIMIT 1`,[o.id,o.user_id,o.details.kind]);
   if(!points)return '';
+  const q=points.snapshot;
+  const rate=points.earned===null?
+    await require('./led').purchaseRate(db,o.user_id,o.details.kind,q):points.rate_bps??q.rateBps;
+  const adjusted=rate!==q.rateBps;
+  const projected=adjusted?require('./level').reward(q.turnover,rate):q.earned??o.details.earned;
   return html`<section class="panel ord-points">
     <h2>Баллы за заказ</h2>
-    ${amounts(points,o.details.earned,options)}
+    ${amounts(points,projected,options)}
+    ${adjusted&&html`<p>Надбавка за первую покупку уже учтена в другом заказе.
+      Здесь действует ставка вашего уровня. При оформлении ожидалось ${pts(q.earned)}.</p>`}
     ${!options.staff&&html`<a href="/app/home/points">Баланс и история баллов</a>`}
   </section>`;
 }

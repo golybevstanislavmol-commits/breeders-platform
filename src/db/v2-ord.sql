@@ -22,3 +22,23 @@ CREATE TABLE IF NOT EXISTS ord_approval(
  actor integer NOT NULL REFERENCES users(id),name text NOT NULL,agreed boolean NOT NULL,
  created timestamptz NOT NULL DEFAULT now(),snapshot jsonb NOT NULL
 );
+
+-- Existing forwarded drafts stay pending until the responsible employee reviews them.
+ALTER TABLE ord_attempts ADD COLUMN IF NOT EXISTS proposal_task int REFERENCES crm_tasks(id);
+ALTER TABLE ord_attempts ADD COLUMN IF NOT EXISTS decision text CHECK(decision IN ('accepted','declined','cancelled'));
+ALTER TABLE ord_attempts ADD COLUMN IF NOT EXISTS decision_reason text;
+ALTER TABLE ord_attempts ADD COLUMN IF NOT EXISTS decided_by int REFERENCES users(id);
+ALTER TABLE ord_attempts ADD COLUMN IF NOT EXISTS decided_at timestamptz;
+CREATE UNIQUE INDEX IF NOT EXISTS ord_proposal_task ON ord_attempts(proposal_task) WHERE proposal_task IS NOT NULL;
+
+-- Before proposal_task the draft and CRM task were written in the same
+-- transaction. Only link unambiguous pairs. Rescheduling may change due_at.
+WITH pairs AS (
+ SELECT a.token,t.id,count(*) OVER(PARTITION BY a.token) AS tasks,count(*) OVER(PARTITION BY t.id) AS drafts
+ FROM ord_attempts a JOIN crm_tasks t ON t.order_id=a.base_id AND t.creator=a.actor AND t.created=a.sent_at
+ WHERE a.sent_at IS NOT NULL AND a.proposed IS NOT NULL AND a.proposal_task IS NULL AND a.decision IS NULL
+   AND t.title='Рассмотреть изменения покупателя'
+   AND NOT EXISTS (SELECT FROM ord_attempts linked WHERE linked.proposal_task=t.id)
+)
+UPDATE ord_attempts a SET proposal_task=p.id FROM pairs p
+WHERE p.token=a.token AND p.tasks=1 AND p.drafts=1;

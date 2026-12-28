@@ -115,7 +115,8 @@ test('SHIP ORD UT · согласование доставки без маршр
    const usual=await m.visit(desk(pick));
    assert.doesNotMatch(usual,/Проверить склад/);
    await m.visit(desk(pick),{...approve,warehouse:second},422);
-   await m.visit(desk(pick),approve);
+   await m.visit(desk(pick),approve,422);
+   await m.visit(desk(pick),{...approve,pickupDate:moscowDay(2)});
    assert.equal((await one('SELECT details FROM orders WHERE id=$1',pick)).details.warehouse,warehouse);
  });
 });

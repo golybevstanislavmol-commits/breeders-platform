@@ -10,6 +10,15 @@ ALTER TABLE iam_pets ADD COLUMN IF NOT EXISTS weight_grams integer CHECK(weight_
 ALTER TABLE iam_pets ADD COLUMN IF NOT EXISTS diet text;
 ALTER TABLE iam_pets ADD COLUMN IF NOT EXISTS food_id integer REFERENCES products(id);
 ALTER TABLE iam_pets ADD COLUMN IF NOT EXISTS born date;
+-- Backfill previously accepted invitations only once. An owner may later
+-- correct or remove the date without having it restored at the next startup.
+WITH first_run AS (
+  INSERT INTO settings(key,value) VALUES('v2_pet_birth_from_invitation','1')
+    ON CONFLICT DO NOTHING RETURNING key
+)
+UPDATE iam_pets p SET born=i.born_on FROM iam_invitations i
+ WHERE EXISTS(SELECT FROM first_run) AND p.invitation_id=i.id AND p.owner_id=i.accepted_by
+   AND p.born IS NULL AND i.born_on IS NOT NULL;
 ALTER TABLE iam_pets ADD COLUMN IF NOT EXISTS archived timestamptz;
 ALTER TABLE iam_pets ADD COLUMN IF NOT EXISTS photo bytea;
 -- Одна запись из заявки и любое количество дополнительных карточек.

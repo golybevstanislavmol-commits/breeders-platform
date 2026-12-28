@@ -82,9 +82,12 @@ async function sync(db,id,{at=new Date(),extend=false,register=true,requireSnaps
  const b=eligibility({}, {total,paid,cancelled,manual:review||refunds.blocked,invoice:Number(ut?.bill_total),
   posted:o.status==='confirmed'&&o.approval===o.edit_revision&&ut?.posted,goodsCovered:ut?.covered,
   revision:o.edit_revision,invoiceRevision:ut?.revision});
+ // A merchandise refund does not settle a duplicate bank charge. Keep both
+ // amounts visible, and never use a refund to reopen a payment link.
+ const refundState=refunds.returned>=paid?'refunded':'partial';
  const result={...b,review,returned:refunds.returned,bankPaid:bank.length>0,canPay:false,overpaid:b.over,siteNumber:String(id),registered:false,
   utNumber:ut?.posted?ut.number?.split('-').at(-1).replace(/^0+(?=\d)/,''):null,
-  state:cancelled?'cancelled':review?'review':refunds.returned?'refunded':b.over?'overpaid':!b.due?'paid':'waiting'};
+  state:cancelled?'cancelled':review?'review':b.over?'overpaid':refunds.returned?refundState:!b.due?'paid':'waiting'};
  if(stale)return {...result,sourceChanged:true};
  if(b.over)await event(db,id,'overpaid',paid+':'+total,{over:b.over});
  await reviewPayment(db,o,result,bank);

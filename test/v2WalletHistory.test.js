@@ -127,3 +127,20 @@ test('Фильтр применяется до разбивки по 20, оди�
   assert.deepEqual(entries(last.rows),[['review',1],['welcome',500]]);
   assert.deepEqual(await read({filter:'expiry'}),{page:1,pages:1,total:0,rows:[]});
 });
+
+test('LEVEL-01 LED-01 AC-19-01 AC-19-02 · баланс и проводки видят одну и ту же миллисекунду',async t=>{
+  const {db,owner,read,tx}=await fixture(t);
+  const now=new Date(Date.now()-2000),at=offset=>new Date(+now+offset);
+  await db.query("UPDATE level_lots SET issued_at=$1::timestamptz+interval '999 microseconds' WHERE source='welcome'",[now]);
+  const args={...owner,goods:100000,requested:100};
+  assert.equal((await level.quote(db,{...args,now:at(-1)})).balance,0);
+  const quote=await level.quote(db,{...args,now});
+  assert.equal(quote.balance,500);
+  assert.deepEqual(entries((await read({now})).rows),[['welcome',500]]);
+  const {rows:[{id}]}=await db.query("INSERT INTO orders(user_id,total,items,address) VALUES ($1,900,'[]','Тест') RETURNING id",[owner.userId]);
+  await tx(()=>level.spend(db,{...owner,orderId:id,quote,lines:[{id:1,qty:1,cash:90000,redeemed:10000}]}));
+  await db.query("UPDATE level_spending SET created_at=$1::timestamptz+interval '1999 microseconds' WHERE order_id=$2",[now,id]);
+  assert.equal((await level.quote(db,{...args,now})).balance,500);
+  assert.equal((await level.quote(db,{...args,now:at(1)})).balance,400);
+  assert.deepEqual(entries((await read({now:at(1)})).rows),[['spend',-100],['welcome',500]]);
+});

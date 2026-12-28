@@ -35,7 +35,7 @@
     if (q.length < 2) return;
     timer = setTimeout(async () => {
       try {
-        const response = await fetch('/app/shop/suggest?' + new URLSearchParams({q}), {cache: 'no-store'});
+        const response = await fetch('/app/shop/suggest?' + new URLSearchParams(new FormData(input.form)), {cache: 'no-store'});
         if (!response.ok || response.redirected) return;
         const {products} = await response.json();
         if (q !== input.value.trim()) return;
@@ -76,6 +76,7 @@
       const response=await fetch(request,{cache:'no-store'});
       if(!response.ok||response.redirected)return location.reload();
       const fresh=await response.json();
+      if(!tile.isConnected)return;
       if(!fresh||['kind','context','epoch','revision','status','cartVersion'].some(k=>String(fresh[k])!==shop.dataset[k]))return location.reload();
       const template=document.createElement('template');
       template.innerHTML=fresh.html;

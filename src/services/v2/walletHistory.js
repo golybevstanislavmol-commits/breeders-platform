@@ -13,7 +13,7 @@ async function history(db,{userId,kind,now=new Date(),filter='all',page=1}){
   const {rows}=await db.query(`
     WITH debits AS (
       SELECT order_id,revision,created_at,snapshot->'allocations' AS allocations
-      FROM led_debits WHERE user_id=$1 AND kind=$2 AND created_at<=$3
+      FROM led_debits WHERE user_id=$1 AND kind=$2 AND created_at<$3::timestamptz+interval '1 millisecond'
     ), allocated AS (
       SELECT order_id,revision,(a->>'lotId')::int AS lot_id,(a->>'amount')::int AS amount
       FROM debits CROSS JOIN LATERAL jsonb_array_elements(allocations) a
@@ -32,7 +32,7 @@ async function history(db,{userId,kind,now=new Date(),filter='all',page=1}){
       FROM level_lots l LEFT JOIN debits d ON d.revision>1 AND
         source ~ '^restore:[0-9]+:edit[.][0-9]+:[0-9]+$' AND
         split_part(source,':',2)=d.order_id::text AND split_part(source,':',3)='edit.'||d.revision
-      WHERE user_id=$1 AND kind=$2 AND issued_at<=$3
+      WHERE user_id=$1 AND kind=$2 AND issued_at<$3::timestamptz+interval '1 millisecond'
     ), own AS (
       SELECT s.order_id FROM level_spending s JOIN orders o ON o.id=s.order_id
       WHERE s.user_id=$1 AND s.kind=$2 AND o.user_id=$1 AND coalesce(o.details->>'kind',$2)=$2

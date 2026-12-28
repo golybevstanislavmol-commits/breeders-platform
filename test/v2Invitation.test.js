@@ -226,3 +226,70 @@ test('IAM-07 AC-04-02 AC-04-04 pending application, inactive breeder and confirm
   assert.doesNotMatch((await owner.request("/app/pets")).body,/Котята/);
   assert.equal((await breeder.request('/app/invitations',{species:'cat',product:id})).status,422);
 });
+
+test('IAM-07 IAM-08 HOME-02 AC-04-01 AC-17-04 AC-17-07 AC-31-05 AC-31-06 · дата, питомник и рекомендации после уточнения связи',async t=>{
+  const {db,one,account,issue}=await setup(t);
+  const breeder=await account('breeder'),replacement=await account('breeder'),owner=await account('owner');
+  const lead=await account(null,'lead_manager');
+  const {id:k}=await one("INSERT INTO kennel_sites(user_id,slug,title,species,published) VALUES($1,'sun','Солнце','cat',false) RETURNING id",breeder.id);
+  const {id:l}=await one("INSERT INTO site_litters(user_id,kennel_id,breed,birth_date) VALUES($1,$2,'Британец','2025-03-04') RETURNING id",breeder.id,k);
+  const {id:kid}=await one("INSERT INTO offspring(user_id,kennel_id,litter_id,name) VALUES($1,$2,$3,'Пушок') RETURNING id",breeder.id,k,l);
+  const publish={action:'publish',kennelId:k,confirm:'1',sharePhone:'1',phone:'+79000009991'};
+  assert.equal((await breeder.request('/app/home/kennels',publish)).status,303);
+  const {id:product}=await one("INSERT INTO products(brand,name,pack,price) VALUES('Тест','Для британцев','2 кг',1500) RETURNING id");
+  const path=await issue(breeder,{kid,feed:'Привычная индейка',product});
+  const result=await owner.request('/app/invitation',await owner.acceptForm(path));
+  assert.equal(result.status,303);
+  const pet=await one('SELECT id,born::text FROM iam_pets WHERE owner_id=$1',owner.id);
+  assert.equal(pet.born,'2025-03-04');
+  const profile='/app/home/pets?id='+pet.id,card='/app/pets?pet='+pet.id;
+  const desk='/manager/repeat/u'+owner.id+'?kind=owner&target='+pet.id;
+  const pages=async()=>{
+    const responses=await Promise.all([owner.request(card),owner.request(profile),lead.request(desk)]);
+    for(const r of responses)assert.equal(r.status,200);
+    return responses.map(r=>r.body);
+  };
+  const before=await pages();
+  assert.match(before[2],/Рекомендация заводчика · Привычная индейка · Для британцев · 2 кг/);
+  for(const html of before){
+    assert.match(html,/04\.03\.2025 · \d+ (?:год|лет|мес\.|дн\.)/);
+    assert.match(html,/Солнце/);
+    assert.match(html,/Привычная индейка/);
+    assert.ok(!html.includes(breeder.phone));
+  }
+  for(const html of before.slice(0,2)){
+    assert.match(html,/href="\/nurseries\/sun"/);
+    assert.match(html,/tel:\+79000009991/);
+  }
+  await breeder.request('/app/home/kennels',{...publish,sharePhone:'0'});
+  assert.equal((await owner.request('/app/home/pets',{action:'pet',petId:pet.id,pet:'Пушок',breed:'Британец',species:'cat',born:'2025-03-07'})).status,303);
+  for(const html of await pages()){
+    assert.doesNotMatch(html,/79000009991|04\.03\.2025/);
+    assert.match(html,/07\.03\.2025/);
+  }
+  await owner.request('/app/pets/'+pet.id+'/report',{reason:'Уточнить питомник'});
+  for(const html of await pages())assert.doesNotMatch(html,/Солнце|Привычная индейка|\/nurseries\/sun/);
+  const {id}=await one('SELECT id FROM iam_attribution_cases WHERE pet_id=$1',pet.id);
+  assert.equal((await lead.request('/manager/attribution/'+id,{reason:'Проверка',breeder:replacement.id})).status,303);
+  const after=await pages();
+  for(const html of after){
+    assert.doesNotMatch(html,/Солнце|Привычная индейка|\/nurseries\/sun/);
+    assert.ok(!html.includes(replacement.phone));
+    assert.match(html,/07\.03\.2025/);
+  }
+  assert.match(after[2],/Участник1002/);
+  assert.match(after[2],/Питомник1002/);
+  const attribution=await one('SELECT breeder_id FROM iam_attribution WHERE owner_id=$1',owner.id);
+  assert.equal(attribution.breeder_id,replacement.id);
+  const migrate=require('node:fs').readFileSync(require.resolve('../src/db/v2-home.sql'),'utf8');
+  await db.query("DELETE FROM settings WHERE key='v2_pet_birth_from_invitation'");
+  await db.query(migrate);
+  assert.equal((await one('SELECT born::text FROM iam_pets WHERE id=$1',pet.id)).born,'2025-03-07');
+  await db.query("UPDATE iam_pets SET born=NULL WHERE id=$1",[pet.id]);
+  await db.query("DELETE FROM settings WHERE key='v2_pet_birth_from_invitation'");
+  await db.query(migrate);
+  assert.equal((await one('SELECT born::text FROM iam_pets WHERE id=$1',pet.id)).born,'2025-03-04');
+  await db.query("UPDATE iam_pets SET born=NULL WHERE id=$1",[pet.id]);
+  await db.query(migrate);
+  assert.equal((await one('SELECT born FROM iam_pets WHERE id=$1',pet.id)).born,null);
+});

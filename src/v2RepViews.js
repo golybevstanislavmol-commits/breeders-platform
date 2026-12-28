@@ -16,9 +16,9 @@ const orderLink=(id,staff)=>html`<a href="${staff?'/manager/v2-orders':'/app/ord
 function summary(m,staff){
  const order=m.order;
  if(!order)return html`<p>Пока нет покупок для повтора. Здесь появятся оплаченные и отгруженные заказы с товарами после возвратов.</p>`;
- return html`<h2>Покупка ${order.id?orderLink(order.id,staff):'из архива'} · ${date(order.time)}</h2>
+ return html`<h2>${order.cancelled?'Отменённый заказ':'Покупка'} ${order.id?orderLink(order.id,staff):'из архива'} · ${date(order.time)}</h2>
  ${staff&&html`<p>За товары оплачено · ${rub(order.paid/100)} с учётом возвратов</p>`}
- <p>Количество после возвратов, без прошлых подарков. Цены и акции на сегодня.</p>
+ <p>${order.cancelled?'В корзину вернутся товары без прошлых подарков. Отменённый заказ останется без изменений.':'Количество после возвратов, без прошлых подарков.'} Цены и акции на сегодня.</p>
  ${m.rows.map(p=>html`<section class="panel"><b>${product(p)}</b>
  <p>${p.qty} шт. ${p.allowed?' × '+rub(p.price):' · Временно недоступен'}
  ${p.allowed&&p.shortage&&' · Срок всей партии согласует менеджер'}</p>
@@ -78,11 +78,11 @@ function calendar(m,alone=false){
  </section>`;
 }
 function customer(m){
- return html`<h1>Повторить покупку</h1>
+ return html`<h1>${m.order?.cancelled?'Вернуть товары в корзину':'Повторить покупку'}</h1>
  <nav><a href="/app/orders">Заказы</a> · <a href="/app/shop">Каталог</a> · <a href="/app/cart">Корзина</a></nav>
  <form method="post" class="form panel">${identity(m.iam)}${hidden('hash',m.hash)}${hidden('token',m.order?.token)}
  ${summary(m,false)}
- ${m.rows.some(x=>x.allowed)&&html`<button class="btn" name="action" value="merge">Перенести в корзину</button>`}</form>
+ ${m.rows.some(x=>x.allowed)&&html`<button class="btn" name="action" value="merge">${m.order?.cancelled?'Вернуть товары в корзину':'Перенести в корзину'}</button>`}</form>
  ${m.schedule.length>0&&calendar(m)}`;
 }
 function fields(m){
@@ -91,9 +91,9 @@ function fields(m){
   ${m.products.map(p=>html`<option value="${p.id}" ${p.id===id&&'selected'}>${product(p)}</option>`)}</select></label>`;
  const save=html`${hidden('kind',m.iam.kind)}<button class="btn" name="action" value="pin">Сохранить в общем профиле</button>`;
  return html`${m.pets.filter(p=>p===m.current).map(p=>html`<form class="form panel" method="post">${hidden('pet',p.id)}${hidden('profileStamp',p.stamp)}
- <h3>${[p.pet||'Питомец',p.breed,p.born?showDay(p.born):p.age].filter(Boolean).join(' · ')}</h3>
+ <h3>${[p.pet||'Питомец',p.breed,p.born&&showDay(p.born),p.age].filter(Boolean).join(' · ')}</h3>
  ${(p.breeder||p.kennel)&&html`<p>${[p.breeder,p.kennel].filter(Boolean).join(' · ')}</p>`}
- ${(p.feed||p.recommendation)&&html`<p>Рекомендация заводчика · ${p.feed||p.recommendation}</p>`}
+ ${(p.feed||p.recommendation)&&html`<p>Рекомендация заводчика · ${[p.feed,p.recommendation].filter(Boolean).join(' · ')}</p>`}
  <label>Вес, кг<input name="weight" value="${p.weight_grams&&p.weight_grams/1000}"></label>
  <label>Питание<input name="diet" maxlength="400" value="${p.diet}"></label>${options(p.food_id)}${save}</form>`)}
  ${m.kennels.filter(k=>k===m.current).map(k=>html`<form class="form panel" method="post">${hidden('kennel',k.id)}${hidden('profileStamp',k.stamp)}<h3>${k.title}</h3>
@@ -122,7 +122,7 @@ function profilePreview(m){
  const food=m.products.find(p=>p.id===row.food_id);
  return html`<details class="panel rep-contacts"><summary>Как видит клиент</summary>
  <h3>${row.title||row.pet||'Питомец'}</h3>
- ${m.iam.kind==='owner'?html`<p>${[row.breed,row.born?showDay(row.born):row.age,row.weight_grams&&row.weight_grams/1000+' кг'].filter(Boolean).join(' · ')}</p>
+ ${m.iam.kind==='owner'?html`<p>${[row.breed,row.born&&showDay(row.born),row.age,row.weight_grams&&row.weight_grams/1000+' кг'].filter(Boolean).join(' · ')}</p>
  ${row.diet&&html`<p>Питание · ${row.diet}</p>`}
  ${(row.feed||row.recommendation)&&html`<p>Заводчик рекомендует · ${row.feed||row.recommendation}</p>`}`:
  html`<p>${[row.city,row.street,row.breeds].filter(Boolean).join(' · ')}</p>

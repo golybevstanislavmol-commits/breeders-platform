@@ -120,8 +120,8 @@ async function recommendation(db, { user, iam, query }, all) {
 }
 
 async function search(all, iam, query, recommended) {
-  const f = C.parseFilters(query);
   const approved = iam.status === 'approved';
+  const f = require('./catalogFilters').parse(query,approved);
   if (!Object.hasOwn(C.SORTS, f.sort) || (!approved && ['cheap','expensive'].includes(f.sort))) {
     f.sort = f.q ? 'relevance' : 'popular';
   }
@@ -131,7 +131,7 @@ async function search(all, iam, query, recommended) {
   const { pmin, pmax } = result.f;
   let list = pmin || pmax ? result.list.filter(p => p.price != null) : result.list;
   if (recommended && !f.q && f.sort === 'popular' && !f.wmin && !f.wmax && !f.vml &&
-      !pmin && !pmax && !C.FILTER_KEYS.some(key => f[key].length)) {
+      !pmin && !pmax && !Object.keys(f.filterDefs).some(key => f[key].length)) {
     // Первой фасовкой карточки станет именно та, которую указал заводчик.
     list = [recommended, ...list.filter(p => p.id !== recommended.id)];
   }

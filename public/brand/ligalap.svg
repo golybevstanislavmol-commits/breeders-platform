@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 150 40" role="img" aria-labelledby="name">
+  <title id="name">ЛигаЛап</title>
+  <g fill="#126e9f" transform="rotate(-12 19 20)">
+    <ellipse cx="5" cy="16" rx="3.7" ry="5.4" transform="rotate(-24 5 16)"/>
+    <ellipse cx="14" cy="9" rx="4.2" ry="6.3"/>
+    <ellipse cx="25" cy="9" rx="4.2" ry="6.3"/>
+    <ellipse cx="34" cy="16" rx="3.7" ry="5.4" transform="rotate(24 34 16)"/>
+    <path d="M19 17C13 17 5 27 6 32Q7 38 14 36Q19 34 24 36Q31 38 32 32C33 27 25 17 19 17"/>
+  </g>
+  <text x="43" y="29" font-family="Arial, sans-serif" font-size="26" font-weight="700" letter-spacing="-1" fill="#174363">Лига<tspan fill="#126e9f">Лап</tspan></text>
+</svg>

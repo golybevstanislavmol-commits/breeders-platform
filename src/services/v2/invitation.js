@@ -120,8 +120,8 @@ async function accept(db,req) {
   await grant(db,user.id,'owner','invite');
   await db.query(`INSERT INTO iam_active(user_id,kind) VALUES ($1,'owner')
     ON CONFLICT(user_id) DO UPDATE SET kind='owner',epoch=iam_active.epoch+1 WHERE iam_active.kind<>'owner'`,[user.id]);
-  const {rows:[pet]}=await db.query(`INSERT INTO iam_pets(owner_id,invitation_id,breeder_id,species,pet,breed)
-    VALUES($1,$2,$3,$4,$5,$6) RETURNING *`,[user.id,inv.id,inv.breeder_id,inv.species,inv.pet,inv.breed]);
+  const {rows:[pet]}=await db.query(`INSERT INTO iam_pets(owner_id,invitation_id,breeder_id,species,pet,breed,born)
+    SELECT $1,id,breeder_id,species,pet,breed,born_on FROM iam_invitations WHERE id=$2 RETURNING *`,[user.id,inv.id]);
   await assignFirst(db,pet);
   const {rowCount}=await db.query('SELECT FROM iam_pets WHERE owner_id=$1 AND id<>$2 LIMIT 1',[user.id,pet.id]);
   return {pet:pet.id, first:!rowCount, product:inv.product_id};

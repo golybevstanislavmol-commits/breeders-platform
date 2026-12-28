@@ -159,7 +159,7 @@ function weightSlider(label, stops, f) {
 function queryWithout(f, key, value) {
   const q = new URLSearchParams();
   if (f.q && key !== 'q') q.set('q', f.q);
-  for (const k of FILTER_KEYS) for (const v of f[k] || []) if (!(k === key && v === value)) q.append(k, v);
+  for (const k of Object.keys(f.filterDefs || FILTERS)) for (const v of f[k] || []) if (!(k === key && v === value)) q.append(k, v);
   if (key !== 'vml' && f.vml) q.set('vml', f.vml);
   if (key !== 'w') { if (f.wmin) q.set('wmin', f.wmin); if (f.wmax) q.set('wmax', f.wmax); }
   const hasQ = f.q && key !== 'q';

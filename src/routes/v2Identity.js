@@ -38,8 +38,16 @@ function page(req,res,title,content) {
 function protect(req,res,next) {
   res.set({'Cache-Control':'no-store','X-Frame-Options':'DENY','Referrer-Policy':'same-origin'});
   if (req.kennelSub || !privateStand()) return res.sendStatus(404);
-  req.session.iamForm ||= randomBytes(24).toString('hex');
-  if (req.method==='POST' && req.body.token!==req.session.iamForm) return res.sendStatus(403);
+  if (req.method==='POST') {
+    // A completed registration rotates the session. A late duplicate must
+    // not initialise a fresh session and overwrite the winner's cookie.
+    if (!req.session.iamForm && req.body.action==='complete' && req.path.startsWith('/join/') &&
+        typeof req.body.token==='string' && /^[a-f0-9]{48}$/.test(req.body.token) &&
+        typeof req.body.challenge==='string' && /^\d+$/.test(req.body.challenge)) {
+      return res.status(409).send('Форма устарела. Обновите страницу.');
+    }
+    if (!req.session.iamForm || req.body.token!==req.session.iamForm) return res.sendStatus(403);
+  } else req.session.iamForm ||= randomBytes(24).toString('hex');
   next();
 }
 

@@ -85,11 +85,36 @@ const openOrders=(db,req)=>list(db,pendingOrders+" AND o.user_id=$1 AND o.detail
 const purchased=items=>(Array.isArray(items)?items:[]).filter(p=>p?.qty>(p.gift||0)).map(p=>p.id);
 const matching=(orders,id)=>orders.filter(o=>purchased(o.items).includes(id)).map(o=>o.id);
 
+// A cancellation is a source for this buyer's explicit request only.
+// Never count it as a purchase, a reminder, or a sale for a manager.
+async function cancelledOrder(db,req,token){
+ const id=shop.positiveInt(token);
+ if(!id)return;
+ const order=await one(db,`SELECT items,created_at FROM orders
+   WHERE id=$3 AND user_id=$1 AND details->>'kind'=$2 AND details->>'version'='2' AND status='cancelled'
+   FOR SHARE`,[...key(req),id]);
+ if(!order)return;
+ const packaging=await require('./ordStock').packaging(db,order.items);
+ const lines=new Map();
+ for(const item of order.items){
+   const paid=item.qty-(item.gift||0);
+   if(!Number.isInteger(item.id)||!Number.isInteger(paid)||paid<1||item.kitId)continue;
+   if(Object.hasOwn(item,'packKey'))check(item.packKey===(packaging.get(item.id)||null),
+     'Фасовка изменилась. Проверьте товары в каталоге.',409);
+   const qty=(lines.get(item.id)?.qty||0)+paid;
+   lines.set(item.id,{id:item.id,qty,sku:item.sku,pack:item.pack});
+ }
+ return {id,token,time:order.created_at,cancelled:true,lines:[...lines.values()]};
+}
 async function prepare(db,req,{lock=false,token,staff=false}={}){
  const h=await history(db,req);
- const order=token?found(h.orders.find(o=>o.token===token)):h.last;
- const basket=staff?null:await cart.read(db,req,undefined,lock);
- const inv=await shop.basket(db,req.user.id,req.iam,undefined,order?.lines||[]);
+ const cancelled=token&&!staff&&await cancelledOrder(db,req,token);
+ const order=token?found(cancelled||h.orders.find(o=>o.token===token)):h.last;
+ const location=await cart.customerLocation(db,req);
+ const basket=staff?null:await cart.read(db,req,location,lock);
+ const inv=await shop.basket(db,req.user.id,req.iam,location,order?.lines||[]);
+ if(cancelled)check(order.lines.every(line=>inv.rows.some(p=>p.id===line.id&&p.sku===line.sku&&p.pack===line.pack)),
+   'Артикул или фасовка изменились. Проверьте товары в каталоге.',409);
  const q=await cart.calculate(db,req,{version:1,intent:'0',held:{}},inv);
  const eligibility=await level.quote(db,{userId:req.user.id,kind:req.iam.kind,goods:q.q.total,requested:'max'});
  const active=await openOrders(db,req);
@@ -101,7 +126,7 @@ async function prepare(db,req,{lock=false,token,staff=false}={}){
      .reduce((sum,line)=>line?.id===p.id?sum+Math.max(0,line.qty-(line.gift||0)):sum,0)]));
    return {...p,existing,duplicates,duplicateQty,allowed:cart.available(p,req.iam)};
  });
- const hash=digest([key(req),order?.token,basket?.fingerprint,q.fingerprint,rows.map(p=>[p.id,p.qty,p.existing,p.allowed,p.duplicates,p.duplicateQty])]);
+ const hash=digest([key(req),order?.token,order?.cancelled,basket?.fingerprint,q.fingerprint,rows.map(p=>[p.id,p.qty,p.existing,p.allowed,p.stockLabel,p.duplicates,p.duplicateQty])]);
  const schedule=staff||lock?{}:await calendar(db,req,h,active);
  return {...h,order,rows,q,active,eligibility,hash,...schedule,iam:req.iam};
 }
@@ -109,7 +134,7 @@ async function merge(db,req){
  const b=req.body;
  const m=await prepare(db,req,{lock:true,token:b.token});
  check(m.hash===b.hash,'Заказ или корзина изменились. Проверьте их перед повтором.',409);
- check(m.order&&m.rows.length>0,'В заказе нет товаров для повтора.');
+ check(m.order&&m.rows.some(p=>p.allowed),'В заказе нет доступных товаров для повтора.');
  for(const p of m.rows){
    const choice=b['choice_'+p.id];
    if(p.existing)check(['target','add'].includes(choice),'Выберите количество для совпавших фасовок.');
@@ -312,12 +337,7 @@ async function panel(db,actor,subject,kind,target){
    (SELECT count(*) FROM iam_invitations WHERE kennel_id=k.id AND accepted_at IS NOT NULL) families
    FROM kennel_sites k LEFT JOIN rep_kennels r ON r.kennel_id=k.id LEFT JOIN ship_kennels s ON s.kennel_id=k.id
    LEFT JOIN user_addresses a ON a.id=s.address_id AND a.user_id=k.user_id WHERE k.user_id=$1 ORDER BY k.id`,args);
- const pets=ctx.iam.kind!=='owner'?[]:await list(db,`SELECT p.id,p.revision,p.pet,p.breed,p.age,to_char(p.born,'YYYY-MM-DD') born,
-    p.weight_grams,p.diet,p.food_id,i.feed,u.name AS breeder,k.title AS kennel,rec.name AS recommendation
-    FROM iam_pets p LEFT JOIN iam_invitations i ON i.id=p.invitation_id AND i.accepted_by=p.owner_id AND i.breeder_id=p.breeder_id
-     AND NOT EXISTS(SELECT FROM iam_attribution_cases c WHERE c.pet_id=p.id AND c.resolved_at IS NULL)
-    LEFT JOIN users u ON u.id=i.breeder_id LEFT JOIN kennel_sites k ON k.id=i.kennel_id AND k.user_id=u.id
-    LEFT JOIN products rec ON rec.id=i.product_id WHERE p.owner_id=$1 AND p.archived IS NULL ORDER BY p.id`,args);
+ const pets=ctx.iam.kind!=='owner'?[]:await require('./petProfiles').profiles(db,ctx.user.id,{staff:true});
  for(const row of [...pets,...kennels])row.stamp=profileStamp(ctx.user.id,ctx.iam.kind,row);
  const products=await shop.catalog(db,ctx.iam);
  m.forecasts=m.forecasts.filter(f=>!matching(m.active,f.id).length);

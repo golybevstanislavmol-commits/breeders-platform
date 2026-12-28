@@ -106,12 +106,14 @@ test('RET-01 RET-02 RET-03 AC-12-07 AC-13-01 AC-13-08 AC-13-09 AC-13-12 AC-13-13
   assert.equal((await db.query('select from ret_payouts')).rowCount,0);
 });
 
-test('RET-03 RET-04 RET-05 RET-06 AC-13-14 AC-13-15 AC-13-17 AC-13-18 AC-13-19 AC-13-20 AC-13-21 AC-13-22 AC-13-23 · ручной приём, сверка 1С и спор по части',async t=>{
-  const {db,one,manager,chief,ask,manual,post,pay,warehouse,path}=await fixture(t);
+test('RET-03 RET-04 RET-05 RET-06 AC-13-14 AC-13-15 AC-13-17 AC-13-18 AC-13-19 AC-13-20 AC-13-21 AC-13-22 · ручной приём, сверка 1С и спор по части',async t=>{
+  const {db,one,manager,chief,ask,manual,post,pay,warehouse}=await fixture(t);
   await post(manager,ask(2));
   await post(manager,manual(1,2),409);
   await post(chief,{operation:'approve',claim:1});
   await post(manager,manual(1,2));
+  const keep={operation:'keep',claim:1,unit:2,reason:'Покупатель оставил товар'};
+  await post(manager,keep,409);
   const first=await one('select * from ret_units where id=1');
   await warehouse(1,1,'r1');
   assert.equal((await one('select issue from ret_units where id=2')).issue,'shortfall');
@@ -125,13 +127,37 @@ test('RET-03 RET-04 RET-05 RET-06 AC-13-14 AC-13-15 AC-13-17 AC-13-18 AC-13-19 A
   await chief.visit(desk);
   await manager.visit(desk);
   assert.equal((await db.query('select from ret_alerts')).rowCount,1);
-  await post(manager,{operation:'keep',claim:1,unit:2,reason:'Покупатель оставил товар'});
+  await post(manager,keep,409);
+  assert.equal((await one('SELECT due::int FROM ret_control WHERE id=2')).due,455000);
+  assert.equal((await one('select status from ret_claims where id=1')).status,'approved');
+  assert.equal((await db.query('select from ret_alerts where cleared_at is null')).rowCount,1);
+  await pay(2,'o2',455000);
   assert.equal((await one('select status from ret_claims where id=1')).status,'closed');
   assert.equal((await db.query('select from ret_alerts where cleared_at is null')).rowCount,0);
+});
+
+test('RET-03 RET-06 AC-13-18 AC-13-22 · менеджер закрывает только непереданный остаток с причиной',async t=>{
+  const {one,manager,chief,ask,post,pay,warehouse,path}=await fixture(t);
+  await post(manager,ask(2));
+  await post(chief,{operation:'approve',claim:1});
+  await warehouse(1,1,'received');
+  await pay(1,'payout',455000);
+  const keep={operation:'keep',claim:1,unit:2,reason:'Покупатель оставил второй мешок'};
+  assert.match(await manager.visit(path),/Покупатель оставил товар/);
+  await post(manager,{...keep,reason:'  '},422);
+  await post(manager,keep);
+  await post(manager,keep,409);
+  assert.equal((await one('SELECT status FROM ret_claims')).status,'closed');
+  assert.equal((await one('SELECT kept FROM ret_units WHERE id=2')).kept,keep.reason);
+  assert.deepEqual(await one('SELECT count(*)::int AS n,sum(amount)::int AS amount FROM ret_payouts'),{n:1,amount:455000});
+});
+
+test('RET-03 RET-05 AC-13-23 · сверх согласованной позиции нужна отдельная заявка',async t=>{
+  const {one,manager,chief,ask,post,warehouse,path}=await fixture(t);
   await post(manager,ask(1));
-  await post(chief,{operation:'approve',claim:2});
-  await warehouse(2,2,'extra');
-  assert.equal((await one('select status from ret_claims where parent=2')).status,'pending');
+  await post(chief,{operation:'approve',claim:1});
+  await warehouse(1,2,'extra');
+  assert.equal((await one('select status from ret_claims where parent=1')).status,'pending');
   assert.match(await chief.visit(path),/Учебный/);
 });
 

@@ -58,8 +58,8 @@ function article(r,report=true,admin=false){
       <button name="action" value="report" class="btn">Сообщить модератору</button></form></details>`}
   </article>`;
 }
-async function publicReviews(db,id,{taste,pack}={}){
-  const rows=await list(db,`SELECT r.id,r.revision,r.rating,r.body,r.purchased,r.mime,u.name AS author,p.pack,p.features
+async function publicReviews(db,id,{taste,pack}={},viewer){
+  const rows=await list(db,`SELECT r.id,r.revision,r.rating,r.body,r.purchased,r.mime,r.user_id,u.name AS author,p.pack,p.features
     FROM home_reviews r JOIN products p ON p.id=r.product_id JOIN users u ON r.user_id=u.id
     LEFT JOIN sku_content m ON m.product_id=p.id
     WHERE r.status='approved' AND u.home_closed_at IS NULL AND p.active AND (r.product_id=$1 OR m.line_id=(
@@ -70,7 +70,17 @@ async function publicReviews(db,id,{taste,pack}={}){
   return html`<section id="reviews"><h2>Отзывы</h2><a href="/app/reviews?product=${id}">Оставить отзыв</a>
     ${rows.length?html`<form method="get" action="/app/product/${id}#reviews" class="form">
       ${filter('taste','Вкус',taste)}${filter('pack','Фасовка',pack)}<button class="btn">Показать</button></form>
-      ${rows.filter(r=>(!taste||r.taste===taste)&&(!pack||r.pack===pack)).map(r=>article(r))}`:'Пока нет отзывов.'}</section>`;
+      ${rows.filter(r=>(!taste||r.taste===taste)&&(!pack||r.pack===pack)).map(r=>article(r,r.user_id!==viewer))}`:'Пока нет отзывов.'}</section>`;
+}
+// Detect common address and order formats without rejecting weights or
+// delivery times in ordinary feedback. Image content still needs moderation.
+function privateText(body){
+  const value=body.normalize().replace(/\p{Cf}/gu,'');
+  const contact=/(?:\+?\d[\s()-]*){10,}|@|https?:\/\/|(?:^|\s)(?:www\.|t\.me\/|vk\.com\/)/iu;
+  const order=/(?:\d{0,2}УТ|LL|ЛЛ)[- ]?\d{4,}|№\s*\d+|(?:заказ[ауе]?|адрес|ул\.|улица)\s*(?:№|\d|:|[\p{L}]{1,8}\s*[-/]\s*\d)/iu;
+  const street=/(?:^|[^\p{L}])(?:ул\.|улиц[ауы]|проспект|пр-т|переулок|пер\.|пр-д|шоссе|набережная)\s*[\p{L}\d-]+(?:\s+[\p{L}\d-]+){0,4}[,\s]+(?:д(?:ом)?\.?\s*)?\d/iu;
+  const house=/\p{L}{2,},\s*(?:д\.|дом)\s*\d/iu;
+  return contact.test(value)||order.test(value)||street.test(value)||house.test(value);
 }
 async function send(db,req,attachment){
   const {body:b,user,iam}=req;
@@ -99,7 +109,7 @@ async function send(db,req,attachment){
   const productId=positiveInt(b.productId),rating=positiveInt(b.rating),body=clean(b.body);
   check(['submit','draft'].includes(b.action)&&rating&&rating<=5&&(!old||old.product_id===productId));
   found(await one(db,'SELECT id FROM products WHERE id=$1 AND active',[productId]));
-  check(body.length<=3000&&!/(?:\+?\d[\s()-]*){10,}|@|https?:\/\/|(?:^|\s)(?:www\.|t\.me\/|vk\.com\/)|(?:заказ|адрес|ул\.|улица)\s*(?:№|\d|:)|(?:\d{0,2}УТ[- ]?\d{4,}|№\s*\d+)/iu.test(body),
+  check(body.length<=3000&&!privateText(body),
     'Уберите контакты, адрес и номер заказа из текста.');
   const file=attachment.media?attachment:b.removeMedia==='1'?{}:old;
   check(text(body,3000)||file?.media,'Добавьте текст, фотографию или видео.');
@@ -118,6 +128,7 @@ async function moderate(db,actor,b){
   const ok=b.action==='approve';
   const reason=clean(b.reason);
   check(ok||b.action==='return'&&text(reason,400),'Укажите, что исправить автору.');
+  if(ok)check(!privateText(r.body),'Верните отзыв на правку. В тексте есть контакт, адрес или номер заказа.');
   const verified=await purchased(db,r.user_id,r.kind,r.product_id);
   let reward=r.reward;
   if(ok&&!reward){

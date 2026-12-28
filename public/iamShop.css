@@ -41,7 +41,7 @@
 .iam-cost { font-size:20px; display:block; }
 .iam-stock { font-size:14px; }
 .iam-add { margin-top:auto; gap:8px; padding-top:8px; }
-.iam-add .btn { flex:1; padding:12px; }
+.iam-add .btn { flex:1 1 110px; padding:12px; }
 .iam-add a { flex-basis:100%; font-size:14px; }
 .iam-add input[type=number],.iam-actions input[type=number] { width:76px; }
 .iam-actions .btn { min-height:42px; }
@@ -106,3 +106,45 @@
 .iam-revised strong { display:inline-block; font-size:18px; color:var(--ink); }
 .iam-original strong,.iam-replacements span,.iam-revised strong { white-space:nowrap; }
 .iam-replacements .btn { margin-top:auto; width:100%; min-height:44px; }
+
+.iam-catalog {display:grid;grid-template-columns:minmax(235px,23%) minmax(0,1fr);gap:18px;align-items:start}
+.iam-catalog>h1,.iam-search-bar {grid-column:1/-1;margin:0}
+.iam-catalog>.iam-search {display:contents}
+.iam-search-bar,#shop-filter {background:white;color:var(--ink);border:1px solid var(--line);padding:16px;border-radius:20px;min-width:0}
+.iam-results {min-width:0}
+.iam-results[aria-busy] {opacity:.65}
+.iam-results>.iam-tools {justify-content:space-between}
+.iam-results .iam-tools p {margin:8px 0 14px}
+.iam-catalog .iam-tiles {grid-template-columns:repeat(auto-fill,minmax(min(238px,100%),1fr))}
+.iam-catalog .iam-tiles.rows {grid-template-columns:1fr}
+#shop-filter {position:sticky;top:12px;width:100%;max-height:calc(100vh - 24px);margin:0;overflow:auto;overscroll-behavior:contain}
+.iam-filter-title,.iam-filter-actions {display:flex;align-items:center;justify-content:space-between;gap:10px}
+.iam-filter-title {font-size:17px;color:#183e54}
+.iam-filter-title .link {font-size:26px;min-width:44px;min-height:44px}
+.iam-options {grid-template-columns:minmax(0,1fr);margin:14px 0}
+.iam-options fieldset {border-top:1px solid var(--line);border-radius:0;margin:0;max-height:none;overflow:visible}
+.iam-options label[hidden] {display:none}
+.iam-options legend {padding-right:.6rem;color:#183e54}
+.iam-options fieldset label {line-height:1.35}
+.iam-options summary {font-size:14px;color:#145979;padding:6px 0}
+.iam-options input {accent-color:#14699c}
+.iam-options [data-brand-search] {width:100%;margin:.4rem 0}
+.iam-shop .iam-weight input[type=range] {width:100%;padding:0;border:0;min-height:28px;margin:4px 0 0}
+.iam-weight input[type=number] {width:60%;margin-left:6px}
+.iam-filter-actions {background:white;font-size:14px;border-top:1px solid var(--line);padding-top:12px;flex-wrap:wrap}
+.iam-filter-actions .btn {width:100%}
+.iam-catalog .iam-search-bar>.btn {margin-top:8px;border-color:#a3bfce;color:#145979;width:100%}
+@media (max-width:860px) {
+ .iam-catalog {grid-template-columns:minmax(0,1fr);gap:10px}
+ .iam-catalog .iam-tiles:not(.rows) {grid-template-columns:repeat(2,minmax(0,1fr))}
+ .iam-search-bar {padding:12px}
+ dialog#shop-filter:not(:modal) {position:static;max-height:none}
+ html:has(#shop-filter:modal) {overflow:hidden}
+ #shop-filter:modal {display:flex;flex-direction:column;position:fixed;inset:0;width:100%;height:100dvh;max-width:none;max-height:none;
+   border:0;border-radius:0;overflow:hidden;padding:0 18px;background:white}
+ #shop-filter .iam-options {overflow:auto;overscroll-behavior:contain;margin:0;padding:12px 6px;gap:20px;flex:1}
+ #shop-filter .iam-filter-title {border-bottom:1px solid var(--line);padding:8px 0}
+ #shop-filter .iam-filter-actions {flex-wrap:nowrap;padding:12px 0 max(12px,env(safe-area-inset-bottom))}
+ #shop-filter .iam-filter-actions .btn {width:auto;flex:1}
+ #shop-filter .iam-options fieldset label {padding:9px 0;font-size:16px}
+}

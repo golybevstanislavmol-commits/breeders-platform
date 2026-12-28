@@ -19,6 +19,18 @@ async function inventory(req) {
   return {cart,all,saved};
 }
 
+// Brand searches and the live counter don't need a basket or favourites.
+// Only the promotion facet needs the approved buyer's current tier.
+async function searchInventory(req) {
+  const location=await cartService.customerLocation(pool,req);
+  const all=await shop.catalog(pool,req.iam,location);
+  if(req.iam.status!=='approved'||!req.query.promo)return all;
+  const kind=req.iam.kind;
+  const {tier}=await require('../services/v2/level').quote(pool,{kind,userId:req.user.id});
+  const rules=await require('../services/v2/calc').rules(pool,{kind,tier:tier?.name});
+  return cat.decorate(all,rules,[]);
+}
+
 const PAGE = 36;
 function guard(req, res, next) {
   if (!shop.canBrowse(req.iam)) return res.sendStatus(403);
@@ -45,7 +57,7 @@ module.exports = function register(app) {
     const {all,cart}=await inventory(req);
     const recommended = await shop.recommendation(pool,req,all);
     const {f,cards:raw,facets}=await shop.search(all,req.iam,req.query,recommended);
-    const filtered=!!(f.wmin||f.wmax||f.pmin||f.pmax||f.vml||C.FILTER_KEYS.some(k=>f[k].length));
+    const filtered=!!(f.wmin||f.wmax||f.pmin||f.pmax||f.vml||Object.keys(f.filterDefs).some(k=>f[k].length));
     const cards=await cat.sortCards(pool,req.iam,raw,req.query,recommended,filtered);
     const pageLink = p => {
       const href = queryWithout({...f,p});
@@ -75,30 +87,33 @@ module.exports = function register(app) {
       return res.json({ html:String(view.tiles(req.iam,cart,list)), more:more ? String(more) : null,
         url:pageLink(pages) });
     }
+    const settings=await require('../feed').getSetting('shop_filters');
     await render(req,res,'Каталог',cart => html`
       ${recommended && html`<aside class="iam-recommend">Рекомендация из приглашения · <a href="${productUrl(recommended)}">${title(recommended)} · ${recommended.pack}</a></aside>`}
-      ${view.filters(req.iam,f,facets)}
+      <div class="iam-catalog">
+      ${view.filters(req.iam,f,facets,C.weightStops(all),settings,cards.length)}
+      <div class="iam-results">
       <div class="iam-tools"><p class="muted">Найдено · ${cards.length}</p>
        <button class="link" data-display type="button">Списком</button></div>
       <div class="iam-tiles">${view.tiles(req.iam,cart,list)}</div>
       ${!cards.length && html`<p>Нет подходящих товаров. <a href="#shop-filter">Изменить фильтры</a> · <a href="/app/shop">Сбросить фильтры</a></p>`}
-      ${more && html`<p>${more}</p>`}`);
+      ${more && html`<p>${more}</p>`}</div></div>`);
   });
 
   get('/app/shop/suggest', async (req,res) => {
     const { q } = C.parseFilters(req.query);
     if (q.length < 2) return res.json({ items:[],products:[],total:0 });
-    const all = await shop.catalog(pool,req.iam,await cartService.customerLocation(pool,req));
-    const { cards } = await shop.search(all,req.iam,{ ...req.query,q });
+    const all=await searchInventory(req);
+    const { cards,f } = await shop.search(all,req.iam,{ ...req.query,q });
     const products = cards.slice(0,6).map(p => ({
       type:'product', label:title(p), pack:p.pack, sku:p.sku, href:productUrl(p), stockLabel:p.stockLabel, image:view.photos(p)[0],
       ...(p.price > 0 && {price:p.price}),
     }));
-    res.json({ items:[],products,total:cards.length,allHref:queryWithout({q}) });
+    res.json({ items:[],products,total:cards.length,allHref:queryWithout(f) });
   });
 
   get('/app/shop/count', async (req,res) => {
-    const all = await shop.catalog(pool,req.iam,await cartService.customerLocation(pool,req));
+    const all=await searchInventory(req);
     const { cards } = await shop.search(all,req.iam,req.query);
     const n = cards.length;
     res.json({n,label:n + ' ' + plural(n,'товар','товара','товаров')});
@@ -113,7 +128,7 @@ module.exports = function register(app) {
     const variants = p.variant_group && all.filter(x => x.variant_group === p.variant_group).sort(C.byPack);
     const tastes=p.line_id?all.filter(x=>x.line_id===p.line_id):[];
     const from=all.find(x=>x.id===shop.positiveInt(req.query.from)&&tastes.includes(x));
-    const reviews=req.iam.status==='approved'&&await require('../services/v2/homeReviews').publicReviews(pool,pid,req.query);
+    const reviews=req.iam.status==='approved'&&await require('../services/v2/homeReviews').publicReviews(pool,pid,req.query,req.user.id);
     await cat.visit(pool,req.user.id,pid);
     await render(req,res,title(p), cart => html`
       ${view.product(req.iam,cart,{...p,variants,tastes,from})}${reviews}

@@ -68,7 +68,7 @@ async function lock(db,orderId){
   return current(db,orderId);
 }
 async function current(db,id){
-  const {rows:[s]}=await db.query(`SELECT d.*,c.ref AS credited,x.order_id AS cancelled
+  const {rows:[s]}=await db.query(`SELECT d.*,c.ref AS credited,c.rate_bps,c.earned AS credited_earned,x.order_id AS cancelled
     FROM led_debits d LEFT JOIN led_credits c USING(order_id) LEFT JOIN led_cancellations x USING(order_id)
     WHERE d.order_id=$1 ORDER BY d.revision DESC LIMIT 1`,[id]);
   return s;
@@ -220,6 +220,14 @@ async function syncReferrals(db,s,event){
       source:`referral:${r.order_id}:${event}`});
   }
 }
+// The original tier and terms stay fixed. Only the single-use first purchase
+// floor can lapse between checkout and settlement. The buyer lock in qualify
+// serializes this read with other credits, including archived purchases.
+async function purchaseRate(db,userId,kind,q){
+  if(kind!=='breeder'||!(q.rateBps>q.tier?.rateBps))return q.rateBps;
+  const prior=await db.query('SELECT 1 FROM level_purchases WHERE user_id=$1 AND kind=$2 LIMIT 1',[userId,kind]);
+  return prior.rowCount?q.tier.rateBps:q.rateBps;
+}
 async function qualify({db},h){
   const none={earned:0,qualified:false};
   if(h.shipped!==true||h.utPaid!==true||h.buyerVerified!==true||h.disputed||!h.ref)return none;
@@ -235,15 +243,17 @@ async function qualify({db},h){
   if(!q.turnover||!Number.isFinite(+at)||!Number.isSafeInteger(h.paid)||h.paid<q.turnover)return none;
   const {rows:[order]}=await db.query('SELECT round(total*100)::bigint AS due FROM orders WHERE id=$1',[h.orderId]);
   if(!order||Number(order.due)>h.paid||Number(order.due)<q.turnover)return none;
+  const rate=await purchaseRate(db,s.user_id,s.kind,q);
+  const earned=level.reward(q.turnover,rate);
   const ok=await level.recordPurchase(db,{userId:s.user_id,kind:s.kind,ref:h.ref,revision:h.revision,at,
     paid:h.paid,goods:q.goods,redeem:q.redeem,fullyPaid:true,fullyShipped:true,buyerVerified:true});
   if(!ok)return none;
   const ref=await inviter(db,s,at);
-  await db.query(`INSERT INTO led_credits(order_id,ref,credited_at,inviter,rules,earned,attribution_case)
-    VALUES ($1,$2,$3,$4,$5,$6,$7)`,[h.orderId,h.ref.trim(),at,ref?.id,ref?.rules,q.earned,ref?.pending]);
-  await post(db,{userId:s.user_id,kind:s.kind,amount:q.earned,source:'sale:'+h.orderId,version:q.version});
+  await db.query(`INSERT INTO led_credits(order_id,ref,credited_at,inviter,rules,earned,attribution_case,rate_bps)
+    VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`,[h.orderId,h.ref.trim(),at,ref?.id,ref?.rules,earned,ref?.pending,rate]);
+  await post(db,{userId:s.user_id,kind:s.kind,amount:earned,source:'sale:'+h.orderId,version:q.version});
   if(ref?.id)await syncReferrals(db,s,'sale.'+h.orderId);
-  return {earned:q.earned,qualified:true};
+  return {earned,qualified:true};
 }
 
 function portions(q,lines){
@@ -315,8 +325,9 @@ async function refund(db,h){
     return {...none,matched:last.ref===h.ref&&Number(last.cash)===parts.cash&&last.restored===parts.restore};
   }
   const remaining=q.turnover-parts.cash;
-  const kept=level.adjusted(q,remaining);
-  const reversed=q.earned-kept.earned;
+  const credit={...q,rateBps:s.rate_bps??q.rateBps,earned:s.credited_earned};
+  const kept=level.adjusted(credit,remaining);
+  const reversed=credit.earned-kept.earned;
   const restored=parts.restore-(last?.restored||0);
   const extraReversal=reversed-(last?.reversed||0);
   const result=await db.query(`INSERT INTO led_refunds(order_id,ref,cash,lines,restored,reversed,ordinals)
@@ -331,4 +342,4 @@ async function refund(db,h){
   return {matched:true,remaining,restored,extraReversal};
 }
 
-module.exports={lineSnapshot,program,reconcileAttribution,qualify,referral,restore,adjust,firstAgain,refund,cancel,reprice,amend};
+module.exports={lineSnapshot,purchaseRate,program,reconcileAttribution,qualify,referral,restore,adjust,firstAgain,refund,cancel,reprice,amend};

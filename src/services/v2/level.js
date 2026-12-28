@@ -236,14 +236,17 @@ async function recordPurchase(db,h){
 }
 
 async function wallet(db,userId,kind,now){
+  // JavaScript Date and the pg timestamp parser retain milliseconds. Compare
+  // against the exclusive next millisecond for both credits and debits, so a
+  // just-issued welcome lot is visible even if now() stored extra microseconds.
   const args=[userId,kind,new Date(ms(now))];
   const lots=(await db.query(`SELECT id,amount,expires_at AS "expiresAt" FROM level_lots
-    WHERE user_id=$1 AND kind=$2 AND issued_at<=$3 ORDER BY id`,args)).rows;
+    WHERE user_id=$1 AND kind=$2 AND issued_at<$3::timestamptz+interval '1 millisecond' ORDER BY id`,args)).rows;
   // Legacy entries belong only to the breeder. Lot 0 represents this balance.
   if(kind==='breeder')lots.push({id:0,amount:await require('../../points').balance(db,userId)});
   const spent=(await db.query(`SELECT (a->>'lotId')::int AS id,sum((a->>'amount')::int)::int AS used
     FROM led_debits s CROSS JOIN LATERAL jsonb_array_elements(s.snapshot->'allocations') a
-    WHERE user_id=$1 AND kind=$2 AND created_at<=$3 GROUP BY 1`,args)).rows;
+    WHERE user_id=$1 AND kind=$2 AND created_at<$3::timestamptz+interval '1 millisecond' GROUP BY 1`,args)).rows;
   const used=new Map(spent.map(x=>[x.id,x.used]));
   return lots.map(l=>({...l,amount:l.amount-(used.get(l.id)||0)}));
 }
@@ -254,7 +257,7 @@ async function breederProfile(db,uid,now){
   const kennels=rows.map(row=>[row.breeds?.trim()&&'breed',row.checked_at&&+row.checked_at<=now&&'proof',
     row.title?.trim()&&'name',row.city?.trim()&&'city',row.website?.trim()&&'site'].filter(Boolean));
   const {rows:[metrics]}=await db.query(`WITH active AS (
-    SELECT DISTINCT user_id,kind FROM level_purchases WHERE credited_at<=$2 AND cash>returned)
+    SELECT DISTINCT user_id,kind FROM level_purchases WHERE credited_at<$2::timestamptz+interval '1 millisecond' AND cash>returned)
     SELECT
       (SELECT count(*)::int FROM iam_attribution a JOIN active x ON x.user_id=a.owner_id AND x.kind='owner'
         WHERE a.breeder_id=$1 AND NOT EXISTS(SELECT FROM iam_attribution_cases c
@@ -283,7 +286,7 @@ async function estimator(db,{userId,kind,now=new Date(),extraLots=[]}){
   lots.push(...extraLots);
   const {balance}=allocate(lots,0,now);
   const history=(await db.query(`SELECT ref,credited_at AS at,cash,returned FROM level_purchases
-    WHERE user_id=$1 AND kind=$2 AND credited_at<=$3`,[userId,kind,new Date(ms(now))])).rows.map(h=>({
+    WHERE user_id=$1 AND kind=$2 AND credited_at<$3::timestamptz+interval '1 millisecond'`,[userId,kind,new Date(ms(now))])).rows.map(h=>({
     ref:h.ref,goods:Number(h.cash),paid:Number(h.cash),returned:Number(h.returned),at:h.at,
     buyerVerified:true,fullyShipped:true,fullyPaid:true}));
   const extra=kind==='breeder'?await breederProfile(db,userId,new Date(ms(now))):{};

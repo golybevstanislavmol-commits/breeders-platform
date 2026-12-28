@@ -46,7 +46,8 @@ test('ORD-06 SHIP-04 AC-52-02 · закрытие после создания д
  const order=await one('SELECT status,address,details,total FROM orders WHERE id=$1',id);
  assert.equal(order.status,'confirmed');
  assert.equal(order.details.point,'NEAR');
- assert.equal(order.details.desiredDate,body.pickupDate);
+ assert.equal(order.details.desiredDate,null);
+ assert.equal(order.details.date,body.pickupDate);
  assert.equal(order.address,'Москва, Новый адрес');
  assert.equal(order.details.address,order.address);
  assert.equal(+order.total,2200);

@@ -34,10 +34,14 @@ test('Проверка границ отдела · CRM, ORD, OPS, MSG',async t=
       }
     }
   });
+  // Pending orders must resolve to a sellable SKU for both groups.
+  const {id:product}=await one("INSERT INTO products(brand,name,sku,pack,price) VALUES ('Тест','Банка','TEST','300 г',150) RETURNING id");
+  await one('INSERT INTO iam_owner_prices(product_id,price) VALUES($1,150)',product);
   async function draft(kind,date){
     const key=await create('delivery',{kind,date});
     for(const table of ['ut_state','ut_queue','ord_approval'])await one(`DELETE FROM ${table} WHERE order_id=$1`,key);
-    await one("UPDATE orders SET status='new' WHERE id=$1",key);
+    await one(`UPDATE orders SET status='new',items=jsonb_set(items,'{0}',items->0||
+      jsonb_build_object('id',$2::int,'stockLabel','Уточняем')) WHERE id=$1`,key,product);
     return key;
   }
   await t.test('Нельзя выдать действие создания за подтверждение существующего заказа владельца',async()=>{

@@ -13,7 +13,7 @@ function capture(order,document){
      unit:product?.unit,gift:product?.gift||0};
  });
  return {items,total:document.total,method:document.method,
-   date:document.method==='pickup'?d.desiredDate||null:document.date,interval:d.interval||null};
+   date:document.method==='pickup'?d.date||d.desiredDate||null:document.date,interval:d.interval||null};
 }
 function index(items){
  const rows=new Map();

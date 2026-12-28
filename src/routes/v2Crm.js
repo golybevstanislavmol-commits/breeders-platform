@@ -81,16 +81,27 @@ function dashboard(tab,model){
 function kennels(i){
   return i.kennels?.length?html`<p style="overflow-wrap:anywhere">${i.kennels.length===1?'Питомник':'Питомники'} · ${i.kennels.join(' · ')}</p>`:'';
 }
-function clients(list,q){
+function pager(page,count,link,label){
+  if(count<=1)return '';
+  return html`<nav class="iam-actions" aria-label="${label}">
+      ${page>1&&html`<a href="${link(page-1)}">Предыдущая страница</a>`}
+      ${page<count&&html`<a href="${link(page+1)}">Следующая страница</a>`}
+    </nav>`;
+}
+function clients({rows:list,query:q,total,page,pageSize}){
+  const link=number=>crm.home.clients+'?'+new URLSearchParams({q,page:String(number)});
+  const count=Math.ceil(total/pageSize);
   return html`<section class="panel"><h1 class="h1">Клиенты</h1>
-    <form method="get" class="form"><label>Имя, телефон или название питомника<input name="q" type="search" maxlength="100" value="${typeof q==='string'?q:''}"></label>
+    <form method="get" class="form"><label>Имя, телефон или название питомника<input name="q" type="search" maxlength="100" value="${q}"></label>
       <button class="btn">Найти</button></form>
+    <p role="status">Найдено клиентов · ${total}${count>1&&html` · Страница ${page} из ${count}`}</p>
     ${!list.length&&html`<p>Клиентов не найдено. Проверьте запрос.</p>`}
     ${list.map(c=>html`<article><hr><h3>${c.permitted?html`<a href="${root}/clients/${c.subject}">${c.name}</a>`:c.name}</h3>
       <p>${[c.city,c.phone,c.owner||(c.archive?'Для назначения главным менеджером':'Без ответственного')].filter(Boolean).join(' · ')}</p>
       ${kennels(c)}
       ${c.can_create&&html`<a href="/manager/v2-orders/create/${c.uid}">Создать заказ</a>`}
-      </article>`)}</section>`;
+      </article>`)}
+    ${pager(page,count,link,'Страницы клиентов')}</section>`;
 }
 function profileChanges({before,after}){
   if(!before||!after)return '';
@@ -115,13 +126,32 @@ function shopping(i,overview){
    <p>В среднем ${monthly} кг в месяц</p>`}
    <p><a href="${path}">Покупки, привычный корм и повтор</a></p>`;
 }
-function card(type,path,{item:i,order,rows,names,agreement,orders,directoryOnly,overview}){
+const orderActions={created:'Создан заказ',edited:'Изменён заказ',approved:'Заказ подтверждён',
+  cancelled:'Заказ отменён',cancel_requested:'Запрошена отмена заказа'};
+const returnActions={request:'Заявка на возврат',receipt:'Приём товара',approve:'Возврат одобрен',
+  deny:'Отказ в возврате',warehouse:'Приёмка на складе',refund:'Возврат денег',gift:'Решение по подарку'};
+function historyOrder(e){
+  if(e.active==null)return '';
+  if(e.active)return html`<a href="/manager/v2-orders/${e.order_id}">Заказ № ${e.order_id} · Открыть состав</a>`;
+  return html`<details><summary>Заказ № ${e.order_id} · Состав</summary>
+    ${Array.isArray(e.items)&&e.items.map(p=>html`<p>${[p.name||p.sku,p.pack].filter(Boolean).join(' · ')} · ${p.qty} шт.</p>`)}
+  </details>`;
+}
+function historyEntry(e){
+  const title=e.source==='order'?orderActions[e.action]||'Изменение заказа':returnActions[e.action]||'Событие возврата';
+  return html`<article><hr><strong>${title}</strong>
+    <p>${time(e.created)} · ${e.name||'Система'}</p>
+    ${historyOrder(e)}
+  </article>`;
+}
+function card(type,path,{item:i,order,rows,names,agreement,orders,directoryOnly,overview,history}){
   if(directoryOnly)return html`<section class="panel"><a href="${root}/clients">← Клиенты</a>
     <h1 class="h1">${i.name}</h1>${kennels(i)}
     <p>${[i.city,i.phone].filter(Boolean).join(' · ')}</p>
     <p>Ответственный · ${i.owner}</p>
     ${i.stopped&&html`<strong>Не связываться</strong>`}</section>`;
   const client=type==='clients',task=type==='tasks';
+  const historyPage=page=>path+'?'+new URLSearchParams({...(history.filter&&{filter:history.filter}),page:String(page)})+'#history';
   const form=(action,title,fields)=>html`<details ${action==='contact'&&html`id="contact"`}><summary>${title}</summary>
     <form method="post" action="${path}" class="form"><input type="hidden" name="version" value="${i.version}">
       ${fields}<button class="btn" name="action" value="${action}">${title}</button></form></details>`;
@@ -135,7 +165,9 @@ function card(type,path,{item:i,order,rows,names,agreement,orders,directoryOnly,
     <p>Ответственный · ${i.owner||'Не назначен'}</p>
     ${i.temporary&&html`<p>Временная подмена. Доступно только это дело.</p>`}
     ${task&&html`<p>Срок · ${time(i.due_at)}</p>`}
-    ${i.paymentCase&&html`<p><a class="btn" href="/manager/v2-orders/${i.order_id}">Открыть заказ</a></p>`}
+    ${i.pendingProposal&&html`<p>${i.openOrder?'После решения по изменениям в заказе задача закроется автоматически.':
+      'Для решения по изменениям возьмите заказ в общей очереди или обратитесь к его исполнителю.'}</p>`}
+    ${i.openOrder&&html`<p><a class="btn" href="/manager/v2-orders/${i.order_id}">Открыть заказ</a></p>`}
     ${order?.version==='2'&&html`<p><a class="btn" href="/manager/v2-orders/${order.id}">К согласованию заказа</a></p>`}
     ${order&&html`<p>${order.address} · ${rub(order.total)}</p>
       ${items.map(line=>html`<p>${line?.name||line?.title||line?.sku} · ${line?.qty??line?.quantity} шт.</p>`)}
@@ -147,7 +179,7 @@ function card(type,path,{item:i,order,rows,names,agreement,orders,directoryOnly,
     ${client&&overview&&shopping(i,overview)}
     </section><section class="panel"><h2>Действия</h2>
     ${i.manager&&html`
-      ${task&&html`${form('done','Завершить задачу',result)}${form('reschedule','Перенести задачу',html`${due(true)}${reason}`)}`}
+      ${task&&html`${!i.pendingProposal&&form('done','Завершить задачу',result)}${form('reschedule','Перенести задачу',html`${due(true)}${reason}`)}`}
       ${order&&!i.taken_at&&form('start','Взять в работу')}
       ${order&&form('review','Отметить проверку',note('Что проверили'))}
       ${form('contact','Записать контакт',html`<label>Канал<select name="channel">${options(Object.entries(crm.groups))}</select></label>
@@ -157,16 +189,18 @@ function card(type,path,{item:i,order,rows,names,agreement,orders,directoryOnly,
       ${client&&form('agreement','Обновить договорённость',note('Только для сотрудников'))}
       ${!i.temporary&&form('transfer','Передать клиента',html`${selectStaff(names.filter(n=>n.id!==i.manager))}${reason}`)}`}
     ${!i.manager&&i.archive&&client&&i.lead&&form('assign','Назначить ответственного',html`${selectStaff(names)}${reason}`)}
-    </section><section class="panel"><h2>История</h2>
+    </section><section class="panel" id="history"><h2>История</h2>
     <nav class="iam-actions"><a href="${path}">Все</a>${crm.filters.map(k=>html`<a href="${path}?filter=${k}">${filters[k]}</a>`)}</nav>
-    ${rows.map(e=>html`<article><hr><strong>${labels[e.action]||'Изменение'}</strong>
+    ${rows.map(e=>e.source!=='crm'?historyEntry(e):html`<article><hr><strong>${labels[e.action]||'Изменение'}</strong>
       <p>${time(e.created)} · ${e.name} · запись № ${e.id}</p>
       <p>${[e.note,e.details.source,e.details.channel,e.details.result,e.reason,time(e.details.due)].filter(Boolean).join(' · ')}</p>
       ${e.action==='pin'&&profileChanges(e.details)}
+      ${historyOrder(e)}
       ${e.details.event&&html`<p>До исправления № ${e.details.event} · ${e.details.before}</p>`}
       ${e.details.to&&html`<p>Новый ответственный · ${names.find(n=>n.id===e.details.to)?.name||'№ '+e.details.to}</p>`}
       ${i.lead&&i.manager&&e.note&&e.order_id==i.order_id&&e.task_id==i.task_id&&form('correct','Исправить запись',html`
          <input type="hidden" name="event" value="${e.id}">${note('Новый текст')}${reason}`)}</article>`)}
+    ${pager(history.page,history.count,historyPage,'Страницы истории')}
     </section>`;
 }
 module.exports=function register(app){
@@ -189,7 +223,7 @@ module.exports=function register(app){
   }
   for(const tab of ['today','queue','orders'])
     route('get',crm.home[tab],async(db,u)=>dashboard(tab,await crm.list(db,u,tab)));
-  route('get',crm.home.clients,async(db,u,req)=>clients(await crm.search(db,u,req.query.q),req.query.q));
+  route('get',crm.home.clients,async(db,u,req)=>clients(await crm.search(db,u,req.query.q,req.query.page)));
   app.get(crm.home.repeat,(req,res)=>res.redirect('/manager/repeat'));
   route('post',root+'/telegram',(db,u,req)=>require('../services/v2/crmReminders').change(db,u,req.body.action));
   route('post',root+'/preferences',(db,u,req)=>crm.preferences(db,u,req.body));
@@ -197,7 +231,7 @@ module.exports=function register(app){
   for(const type of ['orders','tasks','clients']){
     const pattern=root+'/'+type+'/:key';
     route('get',pattern,async(db,u,req)=>{
-      const details=await crm.details(db,u,type,req.params.key,req.query.filter);
+      const details=await crm.details(db,u,type,req.params.key,req.query.filter,req.query.page);
       if(type==='clients'&&details.item.uid&&!details.directoryOnly)
         details.overview=await require('../services/v2/rep').overview(db,details.item);
       return card(type,req.path,details);

@@ -28,7 +28,7 @@ function show(req,res,title,body,flash) {
     <link rel="stylesheet" href="/style.css?v=88"><link rel="stylesheet" href="/club.css?v=1">
     </head><body class="iam">
     <aside class="iam-test">Тестовый стенд · Используйте вымышленные данные. Сообщения и платежи отключены.</aside>
-    <header class="wrap iam-top"><a href="/" class="iam-brand"><img src="/brand/logo.svg" alt="Кот Матрос"></a>
+    <header class="wrap iam-top"><a href="/" class="iam-brand"><img src="/brand/ligalap.svg" alt="ЛигаЛап"></a>
     ${u&&html`<div class="iam-short">
     ${isStaff(u)||u.is_admin?html`<a href="/manager/v2-orders">Заказы</a><a href="/manager/crm">Отдел</a>`:
       req.iam&&req.iam.status!=='denied'&&html`<a href="/app/shop">Каталог</a><a href="/app/cart">Корзина</a>`}</div>

@@ -24,18 +24,51 @@ function breakdown(d,redeem,showProjection=true){
     ${showProjection&&html`<dt>Начислим баллов</dt><dd>${d.earned}</dd>`}
   </dl>`;
 }
-const summary=(d,total)=>html`<p>${d.address}</p><p>${d.paymentLabel} · ${amount(total,d.feeCents)}</p>`;
+const summary=(d,total,points)=>html`<p>${d.method==='pickup'?'Самовывоз':'Доставка'} · ${d.address}</p>
+  <p>Получатель · ${d.recipientName} ${d.recipientPhone} · ${d.recipientOther?'Другой человек':'Покупатель'}</p>
+  <p>Связь · ${require('./services/v2/ship').contactsList[d.contact]}</p>
+  ${d.method==='pickup'?html`<p>Желаемый день · ${date(d.desiredDate)||'Не указан'}</p>`:
+    html`<p>Дата доставки · ${date(d.date)||'По согласованию'} ${d.interval}</p>
+    <p>Пожелания · ${d.wish||'Нет'}</p><p>Комментарий · ${d.comment||'Нет'}</p>`}
+  ${breakdown(d,points)}
+  <p>${d.paymentLabel} · ${amount(total,d.feeCents)}</p>`;
+function proposalView(entry,o,staff){
+  const {proposed:p,decision,decision_reason:reason}=entry;
+  if(decision)return html`<p>${{accepted:'Изменения согласованы.',declined:'Изменения отклонены.',cancelled:'Заказ отменён.'}[decision]} ${reason}</p>`;
+  return html`<details open><summary>${staff?'Редакция покупателя':'Изменения переданы менеджеру'}</summary>
+    ${lines(p.items)}${summary(p.details,p.total,p.points)}
+    ${staff&&o.status==='new'&&html`<form method="post" class="form">
+      ${field('proposal',entry.key)}${field('revision',o.edit_revision)}
+      ${entry.base_revision===o.edit_revision?html`
+        <label><input type="checkbox" name="agreed" value="1"> Изменения согласованы с клиентом</label>
+        <button class="btn" name="action" value="acceptChanges">Применить к заказу</button>`:
+        html`<p>После отправки заказ изменился. Согласуйте новую редакцию с клиентом.</p>`}
+      <label>Причина отказа для покупателя<textarea name="reason" maxlength="500"></textarea></label>
+      <button class="link" name="action" value="declineChanges">Отклонить изменения и сообщить причину</button>
+    </form>`}
+    <p>До принятия изменений состав заказа, сумма и баллы останутся прежними.</p></details>`;
+}
+function currentTerms(state){
+  if(state?.blocked)return html`<p role="alert">${state.blocked}</p>`;
+  if(!state?.changes?.length)return '';
+  return html`<div class="ord-alert ord-update" role="alert"><h3>Условия изменились</h3>
+    ${state.changes.map(x=>html`<p><b>${x.name} · ${x.pack}</b><br>
+      При оформлении · ${money(x.oldUnit)} · ${x.oldLabel}${x.wasShort&&' · не хватает на всю партию'}<br>
+      Сейчас · ${money(x.unit)} · ${x.label}${x.shortage&&' · не хватает на всю партию'}</p>`)}
+    <p>Согласуйте с покупателем весь заказ по цене оформления. Для изменения цены потребуется переоформить заказ.</p></div>`;
+}
 function checkout(m){
   const {ctx,token,items,loyalty:l,total,details:d,order:o}=m;
   const edit=!!o,staff=ctx.manager;
+  const schedulePickup=staff&&d.method==='pickup'&&items.some(require('./services/v2/ordStock').requiresDate);
   if(m.conflict)return html`${styles}<section class="panel">
     <h1>Заказ уже в работе или изменился</h1>
-    <h2>Действующие условия</h2>${lines(o.items)}${summary(o.details,Math.round(o.total*100))}
-    <h2>Ваши изменения</h2>${lines(items)}${summary(d,total)}
+    <h2>Действующие условия</h2>${lines(o.items)}${summary(o.details,Math.round(o.total*100),o.points_used)}
+    <h2>Ваши изменения</h2>${lines(items)}${summary(d,total,l.redeem)}
     <p>Черновик виден только вам. Сумма заказа и баллы остались прежними.</p>
     <form method="post">${field('attempt',token)}<button class="btn" name="action" value="forward">Передать изменения менеджеру</button></form>
     <p><a href="/app/orders/${o.id}">Оставить заказ без изменений</a></p></section>`;
-  if(!edit&&!staff&&!items.length)return html`<section class="panel"><h1>Нет выбранных товаров</h1>
+  if(!edit&&!staff&&!items.length&&!m.choices)return html`<section class="panel"><h1>Нет выбранных товаров</h1>
      <p><a href="/app/cart">Перейти в корзину</a> · <a href="/app/orders">Мои заказы</a></p></section>`;
   const was=m.prior;
   const gift=m.shown.lost;
@@ -44,11 +77,16 @@ function checkout(m){
     <div><h1 class="h1">${edit?'Изменить заказ № '+o.id:staff?'Новый заказ':'Оформление заказа'}</h1>
       <p>${memberLabel(ctx.iam.kind)} · ${ctx.user.name}</p>
       ${ctx.agreement&&html`<p>Договорённость · ${ctx.agreement}</p>`}</div>
-    ${m.changed&&html`<section class="panel ord-alert" role="alert" tabindex="-1">
+    ${m.choices&&require('./v2CartConflictViews')(m,amount,lines)}
+    ${m.changed&&!m.choices&&html`<section class="panel ord-alert" role="alert" tabindex="-1">
       <h2>${was.total!==total?'Итог изменился':'Проверьте новые условия'}</h2>
       <p>Было ${amount(was.total,was.fee)} · Стало ${amount(total,d.feeCents)}</p>
       <p>${was.balance!==l.balance?'Изменился баланс баллов. ':''}
+      ${was.redeem!==l.redeem?'Изменилось списание баллов. ':''}
+      ${was.items.some(p=>items.some(x=>x.id===p.id&&x.unit!==p.unit))?'Изменились цены товаров. ':''}
+      ${was.items.some(p=>items.some(x=>x.id===p.id&&x.stockLabel!==p.stockLabel))?'Изменилось наличие товаров. ':''}
       ${was.fee!==d.feeCents?'Изменилась стоимость доставки. ':''}
+      ${was.date!==m.shown.date||was.interval!==m.shown.interval?'Изменилось время получения. ':''}
       ${was.payment!==d.payment?'Изменился способ оплаты. ':''}
       ${JSON.stringify(was.applied)!==JSON.stringify(d.applied)?'Изменились акции. ':''}
       Проверьте расчёт и подтвердите заказ ещё раз.</p>
@@ -56,24 +94,25 @@ function checkout(m){
         <button class="link" name="action" value="recalc">Оставить ${gift.qty}</button>
         <button class="link" name="action" value="gift-${gift.id}">Убрать ${gift.gift} и пересчитать</button>`}
     </section>`}
-    ${m.errors.length>0&&m.b.action&&html`<section class="panel ord-alert" role="alert" tabindex="-1">
+    ${!m.choices&&m.errors.length>0&&m.b.action&&html`<section class="panel ord-alert" role="alert" tabindex="-1">
       ${m.errors.map(e=>html`<p>${e}</p>`)}</section>`}
-    <section class="panel"><h2>Товары</h2>${lines(items,staff||edit)}
+    ${!m.choices&&html`<section class="panel"><h2>Товары</h2>${lines(items,staff||edit)}
     ${(staff||edit)&&html`<label>Добавить товар<select name="addProduct"><option value="">Выберите фасовку</option>
       ${m.catalog.filter(p=>p.price>0).map(p=>html`<option value="${p.id}">${[p.sku,p.name,p.pack,rub(p.price)].join(' · ')}</option>`)}</select></label>
       <button class="link" name="action" value="recalc" formnovalidate>Обновить состав</button>`}
     ${edit&&html`<p>Прежний итог · ${rub(o.total)}</p>`}
-    </section>
+    </section>`}
     <section class="panel">${shipViews.fields(m.d,m.quote)}</section>
     <section class="panel"><h2>Баллы</h2>
-     <label>Списать из доступных ${l.balance}<input type="number" name="redeem" value="${l.redeem}" min="0" step="1" required></label>
+     <label>Списать из доступных ${l.balance}<input type="number" name="redeem" value="${m.choices&&/^\d+$/.test(m.b.redeem)?m.b.redeem:l.redeem}" min="0" step="1" required></label>
      <small>Лимит для этой покупки · ${l.maxRedeem}</small>
      <p><button class="link" name="action" value="recalc" formnovalidate>Пересчитать итог</button></p></section>
-    <footer class="ord-send">
+    ${!m.choices&&html`<footer class="ord-send">
       <details><summary>${amount(total,d.feeCents)}</summary>${breakdown(d,l.redeem)}</details>
       <button class="btn" name="action" value="submit">${edit?'Сохранить изменения':staff?'Создать':'Оформить заказ'}</button>
-      ${staff&&d.feeCents!==null&&((d.date&&d.warehouse)||d.method==='pickup')&&html`<button class="btn" name="action" value="confirm">Создать и подтвердить</button>`}
-    </footer></form><script src="/v2Ord.js" defer></script>`;
+      ${schedulePickup&&html`<p>Для согласования даты получения всей партии создайте заказ и откройте его карточку.</p>`}
+      ${staff&&!schedulePickup&&d.feeCents!==null&&((d.date&&d.warehouse)||d.method==='pickup')&&html`<button class="btn" name="action" value="confirm">Создать и подтвердить</button>`}
+    </footer>`}</form><script src="/v2Ord.js" defer></script>`;
 }
 function warehousePicker(o,stock){
   if(!stock)return '';
@@ -93,6 +132,7 @@ function warehousePicker(o,stock){
 }
 function card(model,panels){
   const {ctx,order:o,contactRequired,approved,requested,proposals,previous,canCancel}=model;
+  const pending=proposals.some(p=>!p.decision);
   const d=o.details,staff=ctx.manager,open=o.status==='new',cancelled=o.status==='cancelled';
   return html`${styles}<p><a href="${staff?'/manager/v2-orders':'/app/orders'}">← Заказы</a></p>
     <section class="panel"><h1 class="h1">${o.v2Label||"Заказ № "+o.id}</h1>
@@ -104,9 +144,14 @@ function card(model,panels){
       ${open&&!staff&&html`<p>${contactRequired?'Менеджер свяжется с вами, чтобы согласовать заказ.':'Менеджер проверяет заказ.'}</p>`}
       <h2>${amount(Math.round(Number(o.total)*100),d.feeCents)}</h2>
       <p>${d.paymentLabel}</p><p>${d.method==='pickup'?'Самовывоз':'Доставка'} · ${o.address}</p>
-      ${!cancelled&&html`<p>${date(d.date||d.desiredDate)||'Дату согласует менеджер'} ${d.interval}</p>`}
+      ${!cancelled&&(d.method==='pickup'?html`
+        ${d.desiredDate&&html`<p>Желаемый день · ${date(d.desiredDate)}</p>`}
+        <p>${d.date?'Согласованная дата · '+date(d.date):d.needsApproval?'Срок согласует менеджер':'Ожидайте готовности заказа'}</p>
+        ${!staff&&!o.shipped&&html`<p>Перед поездкой дождитесь сообщения о готовности всей партии.</p>`}`:
+        html`<p>${date(d.date)||'Дату согласует менеджер'} ${d.interval}</p>`)}
       <p>Получатель · ${d.recipientName} ${d.recipientPhone}</p>
       ${d.wish&&html`<p>Пожелания · ${d.wish}</p>`}${d.comment&&html`<p>Комментарий · ${d.comment}</p>`}
+      ${!staff&&cancelled&&html`<a class="btn" href="/app/repeat?id=${o.id}">Вернуть товары в корзину</a>`}
       ${!staff&&!cancelled&&html`<div class="iam-actions">
         ${o.canRepeat&&html`<a class="btn" href="/app/repeat?id=${o.id}">Повторить заказ</a>`}
         ${open&&!o.taken_at&&html`<a class="btn" href="/app/orders/${o.id}/edit">Изменить заказ</a>`}
@@ -133,8 +178,10 @@ function card(model,panels){
           <button class="btn" name="action" value="stopConfirmed">Подтвердить отмену заказа № ${o.id}</button>
         </form></details>`}
     </section>`}
+    ${!staff&&proposals.length>0&&html`<section class="panel"><h2>Ваши изменения</h2>
+      ${proposals.map(p=>proposalView(p,o,false))}</section>`}
     ${panels}
-    <section class="panel"><h2>Состав заказа</h2>${lines(model.stock?.items||o.items)}${breakdown(d,o.points_used,false)}
+    <section class="panel"><h2>Состав заказа</h2>${currentTerms(model.current||model.stock)}${lines(model.current?.items||model.stock?.items||o.items)}${breakdown(d,o.points_used,false)}
       ${Array.isArray(approved?.snapshot?.items)&&(+approved.snapshot.total!==+o.total||!require('node:util').isDeepStrictEqual(approved.snapshot.items,o.items))&&html`
        <details><summary>Что изменилось</summary><p>При подтверждении · ${rub(approved.snapshot.total)}</p>${lines(approved.snapshot.items)}</details>`}</section>
     ${staff&&!cancelled&&html`<section class="panel"><h2>Обработка заказа</h2>
@@ -142,21 +189,23 @@ function card(model,panels){
       <p>${ctx.user.name} · ${ctx.user.phone} · ${require('./services/v2/ship').contactsList[d.contact]}</p>
       <p><a href="/manager/crm/orders/${o.id}">${open&&!o.taken_at&&ctx.work.worker===ctx.actor.id?
         'Взять в работу или записать контакт':'Перейти к задачам и контактам'}</a></p>
-      ${proposals.map(({proposed:p})=>html`<details open><summary>Редакция покупателя</summary>
-        ${lines(p.items)}${summary(p.details,p.total)}</details>`)}
+      ${model.agreementNote&&html`<p>Договорённость · ${model.agreementNote}</p>`}
+      ${proposals.map(p=>proposalView(p,o,true))}
       ${approved&&html`<p>Подтвердил · ${approved.name} · ${approved.created.toLocaleString('ru-RU',{timeZone:'Europe/Moscow'})} МСК</p>`}
       ${warehousePicker(o,model.stock)}
       ${model.pickup&&html`<p role="alert">Пункт выдачи изменился. ${model.pickup.points.length?
         'Согласуйте с покупателем пункт и дату самовывоза.':d.warehouse?'На складе заказа пока нет доступных пунктов выдачи.':
         'У заказа нет склада выдачи. Проверьте привязку пункта с администратором и согласуйте переоформление.'}</p>`}
-      ${open&&(!model.stock||model.stock.check)&&(!model.pickup||model.pickup.points.length>0)&&html`<form method="post" class="form">
+      ${open&&!pending&&!model.current?.blocked&&(!model.stock||model.stock.check)&&(!model.pickup||model.pickup.points.length>0)&&html`<form method="post" class="form">
         ${model.stock&&html`<strong>Склад для подтверждения · ${model.stock.choices.find(x=>x.id===model.stock.warehouse).label}</strong>
           ${field('warehouse',model.stock.warehouse)}${field('warehouseCheck',model.stock.check)}`}
         ${field('revision',o.edit_revision)}${field('action','approve')}
+        ${model.current?.changes?.length>0&&field('stockCheck',model.current.check)}
         ${model.pickup&&html`${field('pickupCheck',model.pickup.check)}
           <label>Пункт выдачи<select name="pickupPoint" required><option value="">Выберите пункт</option>
             ${model.pickup.points.map(p=>html`<option value="${p.point}">${p.city}, ${p.address} · ${p.hours}</option>`)}
-          </select></label>
+          </select></label>`}
+        ${(model.pickup||d.method==='pickup'&&model.current?.needsDate)&&html`
           <label>Согласованная дата самовывоза<input type="date" name="pickupDate" required></label>`}
         ${d.feeCents===null&&html`<label>Согласованная доставка, ₽<input name="fee" inputmode="decimal" required></label>`}
         ${model.needsDate&&html`<label>Согласованная дата<input name="date" type="date" required></label>`}

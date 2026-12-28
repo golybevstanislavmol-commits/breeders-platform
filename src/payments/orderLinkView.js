@@ -47,6 +47,14 @@ function paymentBadge(link) {
 
 function amounts(link,view) {
   const line=(title,value)=>known(value) && html`<div><dt>${title}</dt><dd>${money(value)}</dd></div>`;
+  if(known(link.returned)&&link.returned>0&&known(link.paid))return html`<dl class="pay-amounts">
+    ${line('Сумма заказа',link.total)}
+    ${line('Оплачено изначально',link.paid)}
+    ${line('Возвращено',link.returned)}
+    ${line('Осталось оплачено',Math.max(0,link.paid-link.returned))}
+    ${link.overpaid>0&&line('Переплата',link.overpaid)}
+    ${view.state!=='cancelled'&&line('К доплате',link.due)}
+  </dl>`;
   return html`<dl class="pay-amounts">
     ${line('Сумма заказа',link.total)}
     ${line('Оплачено',link.paid)}
@@ -153,13 +161,15 @@ function paymentPanel(o,action,token) {
   </section>`;
 }
 
+const club=require('../config').iamEnabled();
+const paymentBrand=club?'ЛигаЛап':'КотМатрос';
 const page=(title,content,scene,number)=>String(html`<!doctype html><html lang="ru"><head>
   <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-  <title>Оплата заказа · КотМатрос</title><link rel="stylesheet" href="/style.css?v=88">
+  <title>Оплата заказа · ${paymentBrand}</title><link rel="stylesheet" href="/style.css?v=88">
   ${brandIcons}
   <link rel="stylesheet" href="/paymentPage.css?v=5">
   </head><body class="pay-page"><main>
-    <header><img src="/brand/logo.svg" width="136" height="40" alt="КотМатрос">
+    <header><img src="${club?'/brand/ligalap.svg':'/brand/logo.svg'}" width="136" height="40" alt="${paymentBrand}">
       ${scene && title && html`<span>${title}</span>`}</header>
     <section class="panel ${scene?'pay-art pay-art-'+scene:''}">
       ${scene ? illustration(scene) : html`<h1>${title}</h1>`}${content}

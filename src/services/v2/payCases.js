@@ -4,10 +4,10 @@ const {one}=require('./ut');
 
 // sync holds the order lock. Keep completed facts out of any subsequent case,
 // including when a second, genuinely different receipt arrives after closure.
-async function reviewPayment(db,o,{paid,total,over,state,review,returned},bank){
- const cancelled=o.status==='cancelled';
+async function reviewPayment(db,o,{paid,total,over,review,returned},bank){
+ const cancelled=o.status==='cancelled',excess=over>0&&!review;
  const keys=cancelled?bank.map(r=>o.id+':late_payment:'+r.bankId):
-   state==='overpaid'?[o.id+':overpaid:'+paid+':'+total]:[];
+   excess?[o.id+':overpaid:'+paid+':'+total]:[];
  const open=await one(db,`SELECT t.id,t.title FROM v2_events e
    JOIN pay_case_tasks p ON p.event_id=e.id JOIN crm_tasks t ON t.id=p.task_id
    WHERE e.order_id=$1 AND t.done_at IS NULL LIMIT 1 FOR UPDATE OF t`,[o.id]);
@@ -35,7 +35,7 @@ async function reviewPayment(db,o,{paid,total,over,state,review,returned},bank){
      'Переплата до отмены '+rub((over-amount)/100)+'. ':'';
    const late=amount?'После отмены поступило '+rub(amount/100)+'. ':'';
    if(earlier||late)title='Заказ № '+o.id+' · '+earlier+late+'Согласовать возврат';
- }else if(state==='overpaid'){
+ }else if(excess){
    title='Заказ № '+o.id+' · Переплата '+rub(over/100)+'. Сверить операции и согласовать возврат';
  }
  // A revised balance can revisit an already-linked event, or remove the excess.

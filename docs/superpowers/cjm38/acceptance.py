@@ -84,6 +84,18 @@ def main():
     cases = csv_rows("trace.csv")
     require(len(tasks) == 120 and len(cases) == 464, "Refresh trace.py and the expected registry size")
     matches = set(ids).intersection(case[4] for case in cases)
+    require(len(matches) == len(cases), "Missing executed CJM labels")
+    require(all(ids.get(t[0]) for t in tasks), "Missing executed task labels")
+    # A label can describe a group of cases. Preserve that distinction so
+    # an automated pass never overwrites the owner's acceptance record.
+    widths = {(name, c["line"]): sum(k.startswith("AC-") for k in c["ids"])
+              for name, record in data["files"].items() for c in record["checks"]}
+    coverage = []
+    for key, title, linked, state, marker, *_ in cases:
+        checks = sorted(ids[marker], key=lambda x: (widths[x], x))
+        refs = ", ".join(f"{Path(name).name}#{line}" for name, line in checks)
+        coverage.append([key, title, linked, state, marker, len(checks),
+                         sum(widths[c] == 1 for c in checks), refs])
     summary = []
     for task in tasks:
         key = task[0]
@@ -103,6 +115,11 @@ def main():
         writer.writerow(["Задача", "Результат", "Приёмка", "Файлов пройдено", "AC в названиях",
                          "AC всего", "Без отдельной метки запуска", "Файл и строка прошедшей проверки"])
         writer.writerows(summary)
+    with (RESULTS / "coverage.csv").open("w", encoding="utf-8-sig", newline="") as out:
+        writer = csv.writer(out, lineterminator="\n")
+        writer.writerow(["Сценарий", "Ситуация", "Задачи", "Статус задач", "Метка",
+                         "Тестов с меткой", "Из них с одной меткой AC", "Файл и строка"])
+        writer.writerows(coverage)
     print(f"{data['tests']} checks, {len(data['files'])} files, {len(tasks)} tasks, "
           f"{len(matches)}/{len(cases)} explicit scenario labels. No acceptance status changed.")
 

@@ -22,6 +22,9 @@ const buyers = `buyers AS (
 )`;
 function matchesText(param, {includeCity=false}={}) {
   const fields=`concat_ws(' ',b.name,b.kennel${includeCity?',b.city':''},array_to_string(b.site_titles,'; '))`;
+  return matchesValue(fields,param);
+}
+function matchesValue(fields,param) {
   // Для одного слова пробелы в названии не важны. Не запускаем регулярное
   // выражение по всему архиву на каждое нажатие клавиши.
   const normalized=`CASE WHEN strpos(${param},' ')=0 THEN ${fields}
@@ -163,4 +166,4 @@ async function fillOnce(db){
     throw e;
   }
 }
-module.exports={fold,kennels,display,fillOnce,contactOK,buyers,matchesText,searchKey};
+module.exports={fold,kennels,display,fillOnce,contactOK,buyers,matchesText,matchesValue,searchKey};

@@ -272,23 +272,43 @@ const linkedArchive = `(SELECT a.id FROM archive_orders a WHERE a.ref=${utPaymen
 const paymentFields = `${onlineEdit.fields},${cancelPayment.bankFields}`;
 const orderFilters=require('./deskOrderFilters');
 const pageSize = 25;
+// Питомники связываются с покупателем по ключу, как в справочнике клиентов.
+// Поиск по нескольким питомникам не должен размножать строки до подсчёта итогов.
+const profileKennel=`CASE WHEN u.desk_guest AND ${contactOK}
+  THEN coalesce(nullif(trim(c.kennel),''),u.kennel) ELSE u.kennel END`;
+const hasSites="(u.desk_contact_id IS NULL AND NOT u.is_admin AND u.role='breeder')";
+function orderPhonePattern(q) {
+  const digits=phonePart(q);
+  if (!digits || digits.length<3 || digits.length>15) return null;
+  // В шаблон попадают только цифры. В начале российского номера 8 и +7 равнозначны.
+  if (/^[78]/.test(digits) && digits.length<=11)
+    return digits+'|^[78]?'+digits.slice(1)+'[0-9]{'+(11-digits.length)+'}$';
+  return digits;
+}
+const phoneMatches=field=>`regexp_replace(${field},'[^0-9]','','g') ~ $3`;
 async function list(db,user,query,{preview=false,compact=false}={}) {
-  const q=text(query.q),subject=text(query.subject,12);
+  const q=text(query.q,160),key=labels.searchKey(q),subject=text(query.subject,12);
   const lead=isLead(user),team=teamView(user,query);
   const personal=isStaff(user)&&!team?` AND (${mine} OR (${needsSeries} AND ${sentBy}))`:'';
   const number="trim(leading '№ ' from $2)";
   const where=`${orderSource(user,true)}${personal}
-    AND ($2='' OR o.id::text=${number} OR lower(ut.job->>'number')=lower(${number})
+    AND ($2='' OR o.id::text=${number} OR ${labels.fold("ut.job->>'number'")}=${labels.fold(number)}
       OR (${number} ~ '^[0-9]+$' AND right(ut.job->>'number',length(${number}))=${number})
-      OR (left($2,1)<>'№' AND
-        (strpos(lower(u.name),lower($2))>0 OR strpos(lower(u.kennel),lower($2))>0 OR strpos(u.phone,$3)>0)))
+      OR (left($2,1)<>'№' AND (
+        ${labels.matchesValue('u.name','$5')} OR ${labels.matchesValue(profileKennel,'$5')}
+        OR (${hasSites} AND u.id IN (SELECT k.user_id FROM kennel_sites k WHERE ${labels.matchesValue('k.title','$5')}))
+        OR ($3::text IS NOT NULL AND (${phoneMatches('u.phone')} OR ${phoneMatches("o.details->>'phone'")}
+          OR ${phoneMatches("o.details->'buyer'->>'phone'")})))))
     AND ($4='' OR ${subjectSQL}=$4)`;
-  const args=[scope(user),q,q.length>=4?phonePart(q):null,subject];
+  const args=[scope(user),q,orderPhonePattern(q),subject,key];
   const {ids,...data}=await orderFilters.select(db,{user,query,where,latest,args,needsSeries,assignable,pageSize,preview,compact});
   if(preview)return {total:data.counts[data.view],amount:data.totalAmount,facets:data.facets};
+  const kennelFields=q&&!q.startsWith('№')&&!compact ? `
+    ${profileKennel} AS profile_kennel, CASE WHEN ${hasSites} THEN
+      ARRAY(SELECT k.title FROM kennel_sites k WHERE k.user_id=u.id ORDER BY k.id) END AS site_titles,` : '';
   // Сводный статус учитывает также поступления из 1С. Для подписи «Сбер»
   // нужны именно подтверждённые банком списания, включая доплаты.
-  const rows=ids.length?(await db.query(`${latest} SELECT ${fields},${myDraft('$3')},${paymentFields},
+  const rows=ids.length?(await db.query(`${latest} SELECT ${fields},${kennelFields}${myDraft('$3')},${paymentFields},
     (SELECT sum(b.amount_kopecks)::text FROM order_payment_links b
       WHERE b.order_id=o.id AND b.ut_ref=${utPayment.shopRef} AND b.managed
         AND b.bank_id IS NOT NULL AND b.bank_state='paid' AND b.refunded_kopecks=0) AS sber_paid
@@ -296,7 +316,11 @@ async function list(db,user,query,{preview=false,compact=false}={}) {
     AND o.id=ANY($2::int[]) ORDER BY array_position($2::int[],o.id)`,[scope(user),ids,user.id])).rows:[];
   const managers=compact?[]:(await db.query(`SELECT id,name FROM users WHERE role IN ('manager','lead_manager')
     AND NOT is_admin AND NOT desk_guest ORDER BY name,id`)).rows;
-  return {...data,rows,q,subject,lead,team,managers,viewerId:user.id};
+  const results=kennelFields ? rows.map(({profile_kennel,site_titles,...row})=>{
+    const {kennelNames}=labels.display({kennel:profile_kennel,site_titles});
+    return {...row,matchedKennels:kennelNames.filter(name=>labels.searchKey(name).includes(key))};
+  }) : rows;
+  return {...data,rows:results,q,subject,lead,team,managers,viewerId:user.id};
 }
 async function order(db,user,id,lock=false) {
   check(/^[1-9]\d{0,9}$/.test(id) && +id<=2147483647,'Заказ не найден',404);
@@ -454,9 +478,10 @@ async function archiveDetail(db,user,id,subject=null) {
   return {...o,items:o.data.lines||[]};
 }
 async function archive(db,user,buyer,id=null,page=1,{q='',owner=''}={}) {
-  const phone=q.length>=4?phonePart(q):null;
+  const phone=orderPhonePattern(q), key=labels.searchKey(q);
   const isClient=!q || !q.startsWith('№') &&
-    ([buyer.name,buyer.kennel].some(s=>s?.toLowerCase().includes(q.toLowerCase())) || (phone&&buyer.phone.includes(phone)));
+    ([buyer.name,buyer.kennel,...(buyer.kennelNames||[])].some(s=>s&&labels.searchKey(s).includes(key))
+      || (phone && new RegExp(phone).test(phonePart(buyer.phone)||'')));
   return (await db.query(`${visibleArchive(user)}
     SELECT id,num,to_char(ordered,'DD.MM.YYYY') AS day,items,status,posted,can_repeat,count(*) OVER()::int AS matches
       ${id===null?',total,currency,'+utPayment.snapshotField('visible.ref'):''} FROM visible

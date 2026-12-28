@@ -119,3 +119,48 @@ test('ISO-05 preview refuses registration even on a misconfigured manual payment
   assert.equal(seen.length,0);
   assert.equal(enabled(env),false);
 });
+test('ISO-01 · согласованный публичный домен открывает главную без Basic, роли остаются закрыты', async t=>{
+  const host='demo-staging.up.railway.app';
+  const old=process.env;
+  process.env={...old,...settings,RAILWAY_PUBLIC_DOMAIN:host,LL_PREVIEW_PUBLIC_HOST:host,PUBLIC_URL:'https://'+host};
+  t.after(()=>{process.env=old;});
+  const session=require('express-session');
+  const app=createApp({store:new session.MemoryStore()});
+  const server=app.listen(0,'127.0.0.1');
+  await require('node:events').once(server,'listening');
+  t.after(()=>server.close());
+  const get=(path,hostname=host,proto='https')=>new Promise((resolve,reject)=>{
+    require('node:http').get({host:'127.0.0.1',port:server.address().port,path,
+      headers:{host:hostname,'x-forwarded-proto':proto}},r=>{
+      let body='';
+      r.setEncoding('utf8');
+      r.on('data',chunk=>{body+=chunk;});
+      r.on('end',()=>resolve({code:r.statusCode,headers:r.headers,body}));
+    }).on('error',reject);
+  });
+  const page=await get('/');
+  assert.equal(page.code,200);
+  assert.match(page.body,/Тестовый стенд/);
+  assert.match(page.headers['x-robots-tag'],/noindex/);
+  assert.match(page.headers['cache-control'],/no-store/);
+  assert.match(page.headers['content-security-policy'],/connect-src 'self'/);
+  assert.equal(page.headers['www-authenticate'],undefined);
+  assert.equal((await get('/style.css')).code,200);
+  assert.equal((await get('/login')).code,200);
+  for(const path of ['/app/shop','/manager/crm/clients','/admin/iam-sms','/admin/exchange']){
+    const response=await get(path);
+    assert.ok([302,303,403].includes(response.code),path+' '+response.code);
+    assert.equal(response.headers['www-authenticate'],undefined);
+    if(response.code!==403)assert.ok(['/', '/login'].includes(response.headers.location),path);
+  }
+  assert.equal((await get('/','wrong.up.railway.app')).code,401);
+  assert.equal((await get('/',host,'http')).code,401);
+  assert.equal((await get('/',settings.RAILWAY_PRIVATE_DOMAIN)).code,401);
+  for(const LL_PREVIEW_PUBLIC_HOST of [undefined,'','other.up.railway.app']){
+    let challenged=false;
+    const middleware=require('../src/http/preview').previewAccess({...process.env,LL_PREVIEW_PUBLIC_HOST});
+    const response={set(){return this;},status(n){challenged=n===401;return this;},send(){}};
+    middleware({secure:true,path:'/',method:'GET',get:k=>k==='host'?host:undefined},response,()=>assert.fail('closed preview exposed'));
+    assert.ok(challenged);
+  }
+});

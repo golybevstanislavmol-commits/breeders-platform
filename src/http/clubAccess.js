@@ -35,7 +35,7 @@ const clubAccess=wrap(async (req,res,next)=>{
     if(active?.kind==='breeder' && active.status==='approved') req.kennelOwnerId=req.user.id;
   }
   if (!/^\/app(?:\/|$)/.test(path)) {
-    if (req.user && /^\/(?:admin|manager)(?:\/|$)/.test(path) && !(req.user.is_admin || isStaff(req.user))) return res.sendStatus(403);
+    if (/^\/(?:admin|manager)(?:\/|$)/.test(path) && !(req.user && (req.user.is_admin || isStaff(req.user)))) return res.sendStatus(403);
     return next();
   }
   if(!req.user){

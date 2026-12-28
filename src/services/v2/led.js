@@ -43,7 +43,17 @@ function lineSnapshot(q,lines){
     redeemed+=int(l.redeemed);
     const gift=int(l.gift??0,0,qty);
     check(gift<qty||!l.cash&&!l.redeemed);
-    return {id,qty,cash:l.cash,redeemed:l.redeemed,gift};
+    const line={id,qty,cash:l.cash,redeemed:l.redeemed,gift};
+    if(l.unit!=null)line.unit=int(l.unit,1);
+    if(l.discount!=null)line.discount=int(l.discount);
+    if(gift&&l.giftBasis){
+      const {ids,required,minimum,prices,groups}=l.giftBasis;
+      check(Array.isArray(ids)&&ids.includes(id)&&Array.isArray(prices));
+      line.giftBasis={ids:ids.map(i=>int(i,1)),required:int(required,1),minimum:int(minimum),
+        prices:prices.map(p=>({id:int(p.id,1),unit:int(p.unit,1)}))};
+      if(groups)line.giftBasis.groups={buy:int(groups.buy,1),free:int(groups.free,1),repeat:int(groups.repeat,1)};
+    }
+    return line;
   });
   if(lines.length)conflict(q.turnover===cash&&q.redeem*100===redeemed);
   return safe;
@@ -114,6 +124,10 @@ async function amend(db,x){
   const lines=lineSnapshot(q,x.lines);
   const same=a=>['version','goods','rateBps','limitBps','redeem','earned','balance'].every(k=>q[k]===a[k])&&a.tier.name===q.tier.name;
   if(s.revision===revision){
+    // Replaying a pre-upgrade revision must not invent missing prices or terms.
+    for(const [i,line] of lines.entries())for(const field of ['unit','discount','giftBasis']){
+      if(!Object.hasOwn(s.snapshot.lines[i]||{},field))delete line[field];
+    }
     conflict(same(s.snapshot)&&isDeepStrictEqual(s.snapshot.lines,lines));
     return s.snapshot;
   }
@@ -211,6 +225,20 @@ function portions(q,lines){
     if(!old||!items.delete(l.id)||!Number.isSafeInteger(l.qty)||l.qty<1||l.qty>old.qty)return null;
     counts[l.id]=l.qty;
     const paid=old.qty-old.gift;
+    // RET can settle individual units out of order. Rebuild their exact shares
+    // from the original line, including any rounding remainder on that unit.
+    if(l.ordinals!==undefined){
+      if(!Array.isArray(l.ordinals)||l.ordinals.length!==l.qty||new Set(l.ordinals).size!==l.qty)return null;
+      let lineCash=0;
+      for(const i of l.ordinals){
+        if(!Number.isSafeInteger(i)||i<1||i>paid)return null;
+        lineCash+=split(old.cash,i,paid)-split(old.cash,i-1,paid);
+        redeemed+=split(old.redeemed,i,paid)-split(old.redeemed,i-1,paid);
+      }
+      if(Number(l.cash)!==lineCash)return null;
+      cash+=lineCash;
+      continue;
+    }
     if(!paid)continue;
     const qty=Math.min(paid,l.qty);
     cash+=split(old.cash,qty,paid);
@@ -220,7 +248,7 @@ function portions(q,lines){
 }
 async function refund(db,h){
   const none={restored:0,extraReversal:0,matched:false};
-  if(!h.confirmed||!h.matched||!h.ref||!Array.isArray(h.lines)||!h.lines.length)return none;
+  if(h.confirmed!==true||h.matched!==true||!h.ref||!Array.isArray(h.lines)||!h.lines.length)return none;
   const s=await lock(db,h.orderId);
   if(!s?.credited)return none;
   const q=s.snapshot;
@@ -228,6 +256,9 @@ async function refund(db,h){
   if(!parts||parts.cash!==h.cash)return none;
   const {rows:[last]}=await db.query(`SELECT * FROM led_refunds WHERE order_id=$1 ORDER BY id DESC LIMIT 1`,[h.orderId]);
   if(last&&Object.entries(last.lines).some(([id,n])=>!(parts.counts[id]>=n)))return none;
+  if(last&&isDeepStrictEqual(last.lines,parts.counts)){
+    return {...none,matched:last.ref===h.ref&&Number(last.cash)===parts.cash&&last.restored===parts.restore};
+  }
   const remaining=q.turnover-parts.cash;
   const kept=level.adjusted(q,remaining);
   const reversed=q.earned-kept.earned;
@@ -236,7 +267,7 @@ async function refund(db,h){
   const result=await db.query(`INSERT INTO led_refunds(order_id,ref,cash,lines,restored,reversed)
     VALUES ($1,$2,$3,$4,$5,$6) ON CONFLICT DO NOTHING RETURNING id`,
   [h.orderId,h.ref,h.cash,parts.counts,parts.restore,reversed]);
-  if(!result.rowCount)return {...none,matched:last?.ref===h.ref&&isDeepStrictEqual(last.lines,parts.counts)};
+  if(!result.rowCount)return none;
   const event='refund.'+result.rows[0].id;
   await release(db,s,last?.restored||0,parts.restore,event);
   await post(db,{userId:s.user_id,kind:s.kind,source:event,amount:-extraReversal,version:q.version});

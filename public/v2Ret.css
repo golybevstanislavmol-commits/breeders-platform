@@ -1,0 +1,20 @@
+.ret-new,.ret-claim {overflow-wrap:anywhere}
+.ret-new fieldset,.ret-claim fieldset {min-inline-size:0;margin:0}
+.ret-new input,.ret-claim input,.ret-new select,.ret-claim select {max-width:100%}
+.ret-new .btn,.ret-claim .btn {max-width:100%;white-space:normal}
+.ret-review {background:#edf7fd;color:#193f59;border:1px solid #cce9fa;border-radius:20px;padding:18px;margin:16px 0}
+.ret-review h3,.ret-review p,.ret-review ul {margin:0 0 10px}
+.ret-review h3 {font-size:18px}
+.ret-review ul {padding-left:18px;font-weight:600}
+.ret-review p {font-size:15px;line-height:1.45}
+.ret-review summary {font-weight:700;cursor:pointer;padding:6px 0;color:#116697}
+.ret-review .form {margin-top:8px}
+.ret-review textarea {min-height:90px}
+@media(max-width:480px){
+  .iam-page .ret-new,.iam-page .ret-claim {padding:16px}
+  .ret-new fieldset {border:0;padding:0}
+  .ret-new fieldset legend {margin:8px 0;padding:0}
+  .ret-review {padding:14px;margin-inline:-6px}
+  .ret-review .btn {width:100%;padding-inline:10px}
+  .ret-review select {padding-inline:10px}
+}

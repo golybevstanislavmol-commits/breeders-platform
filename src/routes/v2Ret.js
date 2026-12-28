@@ -18,7 +18,8 @@ const form=(action,label,claim,fields='',unit=null)=>html`<form method="post" cl
   ${fields}<button class="btn">${label}</button></form>`;
 const reason=html`<label>Причина или новые сведения<textarea required name="reason" maxlength="500"></textarea></label>`;
 const names={pending:'Решение главного менеджера',denied:'Отказ',approved:'Одобрено',closed:'Закрыто'};
-const labels={request:'Заявка',reject:'Отказ',approve:'Одобрено',resubmit:'Пересмотр',keep:'Товар оставлен',
+const giftLabels={kept:'Покупатель оставляет подарок',returned:'Покупатель возвращает подарок'};
+const labels={gift:'Решение по подарку',retryPoints:'Баллы сверены повторно',request:'Заявка',reject:'Отказ',approve:'Одобрено',resubmit:'Пересмотр',keep:'Товар оставлен',
   receipt:'Ручной приём',warehouse:'Приём в 1С',refund:'Подтверждён возврат',resolve:'Проверено',dispute:'Нужна сверка',
   unmatched:'Нет пары идентификаторов',conflict:'Расхождение источников',excess:'Превышение суммы',shortfall:'Расхождение приёмки'};
 
@@ -49,13 +50,37 @@ function unit(u,c,lead){
     ${open&&u.issue&&lead&&Number(u.paid)<=Number(u.cash)&&form('resolve','Сверка выполнена',c.id,reason,u.id)}`}
   </details>`;
 }
-function claim(c,items,actions,lead){
+function giftReview(c){
+  const g=c.gift;
+  if(!g)return '';
+  const previous=g.event?.info;
+  return html`<section class="ret-review"><h3>Подарок по акции</h3>
+    <p>${g.legacy?'В старом заказе нет условий акции. Проверьте их с покупателем.':
+      'После возврата заказ уже не даёт права на все подарки.'}</p>
+    <ul>${g.gifts.map(p=>html`<li>${p.title} · в подарок ${p.gift} шт.</li>`)}</ul>
+    <p>За подарок к возврату 0 ₽. Автоматической доплаты нет.</p>
+    ${previous&&html`<p><b>${giftLabels[previous.decision]}</b> · ${previous.reason}</p>`}
+    <details ${!previous&&html`open`}><summary>${previous?'Изменить решение':'Согласуйте с покупателем'}</summary>
+      ${form('gift','Сохранить решение',c.id,html`<label>Договорённость<select name="decision" required>
+        <option value="">Выберите решение</option><option value="kept">Оставляет у себя</option>
+        <option value="returned">Возвращает</option></select></label>
+        <label>Что согласовали<textarea name="reason" required maxlength="500"></textarea></label>`)}
+    </details></section>`;
+}
+function claim(c,items,actions,lead,canRetry){
   const remaining=items.filter(u=>!u.accepted_at&&!u.kept&&!u.voided);
-  return html`<article class="panel iam-copy"><h2>Заявка № ${c.id} · ${money(c.total)}</h2>
+  return html`<article class="panel iam-copy ret-claim"><h2>Заявка № ${c.id} · ${money(c.total)}</h2>
     <p>${names[c.status]} · ${c.reason}</p>
     ${c.place&&html`<p>${c.place} · ${c.hours||date(c.planned)}</p>`}
+    ${c.status==='approved'&&items.filter(u=>u.awaiting_points).map(u=>html`
+      <p>${u.title} · № ${u.ordinal} · ${money(u.paid)}. Выплата подтверждена. Баллы ждут сверки.</p>
+      ${canRetry&&form('retryPoints','Повторить сверку баллов',c.id,'',u.id)}`)}
     ${items.map(u=>unit(u,c,lead))}
-    ${c.status==='pending'&&lead&&html`${form('approve','Одобрить всю сумму',c.id)}${form('reject','Отклонить',c.id,reason)}`}
+    ${giftReview(c)}
+    ${c.status==='pending'&&lead&&html`
+      ${(!c.gift||c.gift.event)&&form('approve','Одобрить всю сумму',c.id,c.gift?
+        html`<input type="hidden" name="giftEvent" value="${c.gift.event.id}">`:'')}
+      ${form('reject','Отклонить',c.id,reason)}`}
     ${c.status==='denied'&&form('resubmit','Передать на пересмотр',c.id,reason)}
     ${c.status==='approved'&&!!remaining.length&&form('receipt','Подтвердить приём',c.id,html`
       <label>Принятый товар<select name="product">${[...new Map(remaining.map(u=>[u.product,u.title]))].map(([id,n])=>html`<option value="${id}">${n}</option>`)}</select></label>
@@ -64,13 +89,16 @@ function claim(c,items,actions,lead){
       <label>Когда, МСК<input name="when" type="datetime-local" required></label>
       <label><input name="checked" type="checkbox" value="1" required> В 1С нет отметки о приёме этой части</label>`)}
     <details><summary>История</summary>${actions.map(a=>html`<p>${date(a.created_at)} · ${a.name||'Сверка'} · ${labels[a.action]}
-      ${a.info.reason} ${a.info.amount&&money(a.info.amount)}</p>`)}</details></article>`;
+      ${a.action==='gift'&&giftLabels[a.info.decision]} ${a.info.reason} ${a.info.amount&&money(a.info.amount)}</p>`)}</details></article>`;
 }
 function order(data,lead){
-  return html`<a href="${desk}">← Возвраты</a><h1>Заказ № ${data.id}</h1>
-    ${data.claims.map(c=>claim(c,data.items.filter(u=>u.claim_id===c.id),data.actions.filter(a=>a.claim_id===c.id),lead))}
-    <section class="panel"><h2>Новая заявка</h2>
+  return html`<link rel="stylesheet" href="/v2Ret.css">
+    <a href="${desk}">← Возвраты</a><h1>Заказ № ${data.id}</h1>
+    ${data.claims.map(c=>claim(c,data.items.filter(u=>u.claim_id===c.id),data.actions.filter(a=>a.claim_id===c.id),lead,data.canRetry))}
+    <section class="panel ret-new"><h2>Новая заявка</h2>
     <p>Выберите количество. Деньги возвращают вне сайта после одобрения главным менеджером.</p>
+    ${data.products.filter(p=>p.gift).map(p=>html`<p>${p.title} · в подарок ${p.gift} шт. · 0 ₽.
+      В заявку включайте только платные упаковки.</p>`)}
     ${form('request','Передать на одобрение',null,html`
       ${data.products.filter(p=>p.units).map(p=>html`<label>${p.title} · ${p.units} шт. · ${money(p.cash)}
         <input type="number" name="qty${p.id}" min="0" max="${p.units}" value="0"></label>`)}

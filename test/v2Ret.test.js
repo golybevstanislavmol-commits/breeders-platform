@@ -1,6 +1,7 @@
 const {test}=require('node:test');
 const assert=require('node:assert/strict');
 const {startLocal}=require('../scripts/local-test');
+const calc=require('../src/services/v2/calc');
 const level=require('../src/services/v2/level');
 const led=require('../src/services/v2/led');
 const api=()=>require('../src/services/v2/ret');
@@ -18,7 +19,7 @@ test('RET-01..08 · контрольные примеры утверждённо
   assert.equal((await complete({}, {paid:true,dispute:true})).closed,false);
 });
 
-async function fixture(t){
+async function fixture(t,{bundleQty}={}){
   const {db,base,password,close}=await startLocal({iam:true,onBlocked(){assert.fail('Внешний запрос');}});
   t.after(close);
   const one=async(q,...args)=>(await db.query(q,args)).rows[0];
@@ -51,11 +52,16 @@ async function fixture(t){
     try{const result=await fn(db);await db.query('COMMIT');return result;}
     catch(e){await db.query('ROLLBACK');throw e;}
   }
-  const quote=await level.quote(db,{...user,goods:1380000,requested:150});
-  const lines=[{id:45,sku:'AA',name:'Учебный',pack:'15 кг',qty:3,cash:1365000,redeemed:15000,gift:0,discount:0}];
-  const {id}=await one("INSERT INTO orders(user_id,items,total,address) VALUES ($1,$2,13650,'Скрыто') RETURNING id",buyer.id,JSON.stringify(lines));
+  const item={id:45,sku:'AA',name:'Учебный',pack:'15 кг',qty:bundleQty||3,unit:bundleQty?15000:460000};
+  const offer={id:1,title:'2+1',mode:'bundle',buy:2,free:1,repeat:5,mix:true,skus:['AA']};
+  const q=calc.quote([item],bundleQty?[offer]:[]);
+  const quote=await level.quote(db,{...user,goods:q.total,requested:bundleQty?0:150});
+  const {lines,gross,discount,applied}=calc.points(q,quote.redeem,quote.earned);
+  const {id}=await one(`INSERT INTO orders(user_id,items,total,address,details,points_used)
+    VALUES ($1,$2,$3,'Скрыто',$4,$5) RETURNING id`,buyer.id,JSON.stringify(lines),quote.turnover/100,
+    {gross,discount,applied},quote.redeem);
   await tx(db=>level.spend(db,{...user,quote,lines,orderId:id}));
-  await tx(db=>led.qualify({db},{orderId:id,shipped:true,utPaid:true,paid:1365000,ref:'UT-1',buyerVerified:true,revision:1,at:new Date()}));
+  await tx(db=>led.qualify({db},{orderId:id,shipped:true,utPaid:true,paid:quote.turnover,ref:'UT-1',buyerVerified:true,revision:1,at:new Date()}));
   const pay=(unit,event,amount,extra={})=>tx(db=>api().payment(db,{source:'sber',orderId:id,orderRef:'UT-1',
     confirmed:true,origin:'charge-001',operation:event,event,unitId:unit,amount,at:new Date(),...extra}));
   const warehouse=(claim,qty,event)=>tx(db=>api().warehouse(db,{orderId:id,orderRef:'UT-1',claimId:claim,product:45,
@@ -154,4 +160,64 @@ test('RET-07 RET-08 AC-13-02 AC-13-03 AC-13-10 AC-13-11 AC-53-02 AC-53-03 AC-53-
   const text=await buyer.visit(publicPath);
   assert.match(text,/14.100/);
   assert.doesNotMatch(text,/Упаковка повреждена|Скрыто|charge-001/);
+});
+
+test('AC-54-01 AC-54-02 · в наборе 2+1 возврату подлежат две платные банки без скидки за подарок',async t=>{
+  const {db,one,id,manager,chief,path,ask,post,pay}=await fixture(t,{bundleQty:3});
+  assert.match(await manager.visit(path),/<input\b(?=[^>]*name="qty45")(?=[^>]*max="2")/);
+  await post(manager,ask(3),409);
+  await post(manager,ask(2,'shortage'));
+  const {rows}=await db.query(`SELECT ordinal,cash::int,discount::int,points_share::int FROM ret_units
+    WHERE order_id=$1 ORDER BY ordinal`,[id]);
+  assert.deepEqual(rows,[1,2].map(ordinal=>({ordinal,cash:15000,discount:0,points_share:0})));
+  await post(manager,{operation:'gift',claim:1,decision:'kept',reason:'Согласовано оставить подарок покупателю'});
+  const gift=await one("SELECT id FROM ret_events WHERE claim_id=1 AND action='gift'");
+  await post(chief,{operation:'approve',claim:1,giftEvent:gift.id});
+  assert.equal((await one('SELECT sum(due)::int AS due FROM ret_control')).due,30000);
+  assert.equal((await one('SELECT total FROM orders WHERE id=$1',id)).total,300);
+  await assert.rejects(pay(3,'gift',15000),{iamStatus:422});
+  for(const table of ['pay_attempts','ret_payouts','led_refunds']){
+    assert.equal((await db.query('SELECT FROM '+table)).rowCount,0,table);
+  }
+});
+
+test('AC-54-02 · согласование подарка до одобрения и новое решение после пересмотра',async t=>{
+  const {one,manager,chief,other,ask,post,path}=await fixture(t,{bundleQty:3});
+  await post(manager,ask(1));
+  const claim=1,approve={operation:'approve',claim};
+  const gift={operation:'gift',claim,decision:'kept',reason:'Согласовано оставить подарок'};
+  const latest=()=>one("SELECT id,actor,info FROM ret_events WHERE claim_id=$1 AND action='gift' ORDER BY id DESC LIMIT 1",claim);
+  await post(chief,approve,409);
+  await post(other,gift,403);
+  await post(manager,{operation:'gift',claim,reason:gift.reason},422);
+  await post(manager,{...gift,decision:'charge'},422);
+  await post(manager,{operation:'gift',claim,decision:'kept'},422);
+  await post(manager,{...gift,reason:'  '},422);
+  assert.equal(await latest(),undefined);
+  await post(manager,gift);
+  const first=await latest();
+  assert.equal(first.actor,manager.id);
+  assert.equal(first.info.decision,'kept');
+  assert.equal(first.info.reason,gift.reason);
+  await post(chief,approve,409);
+  await post(chief,{operation:'reject',claim,reason:'Уточнить решение по подарку'});
+  await post(manager,{operation:'resubmit',claim,reason:'Покупатель передаст банку курьеру'});
+  await post(chief,{...approve,giftEvent:first.id},409);
+  await post(chief,{...gift,decision:'returned',reason:'Согласовано вернуть банку'});
+  const last=await latest();
+  assert.equal(last.actor,chief.id);
+  assert.equal(last.info.decision,'returned');
+  assert.notEqual(last.id,first.id);
+  await post(chief,{...approve,giftEvent:first.id},409);
+  assert.match(await chief.visit(path),new RegExp('name="giftEvent" value="'+last.id+'"'));
+  await post(chief,{...approve,giftEvent:last.id});
+  assert.deepEqual(await one('SELECT status,total::int FROM ret_claims WHERE id=$1',claim),{status:'approved',total:15000});
+});
+
+test('AC-54-02 · из четырёх банок вернули одну, условие 2+1 сохранилось',async t=>{
+  const {one,manager,chief,ask,post}=await fixture(t,{bundleQty:4});
+  await post(manager,ask(1));
+  await post(chief,{operation:'approve',claim:1});
+  assert.equal(await one("SELECT FROM ret_events WHERE action='gift'"),undefined);
+  assert.deepEqual(await one('SELECT status,total::int FROM ret_claims WHERE id=1'),{status:'approved',total:15000});
 });

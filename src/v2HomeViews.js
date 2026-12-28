@@ -39,13 +39,6 @@ function dashboard({user,iam},prefs,orders,q){
         <a href="/app/home/privacy">Мои данные и выход</a>
       </details></section><a href="/app/home/settings">Настроить кабинет</a>`;
 }
-function points(q){
-  const reason={referral:'За приглашение',review:'Отзыв',sale:'Покупка',welcome:'Приветственные',restore:'Возврат',redeem:'Списание'};
-  return html`<h1>Баллы и уровень</h1><section class="panel"><h2>${q.tier.name} · ${q.balance} баллов</h2>
-    <p>Начисляем ${q.rateBps/100}% · Можно потратить до ${q.limitBps/100}%</p>
-    ${q.expiresAt&&html`<p>Используйте ${q.expiring} баллов до ${date(q.expiresAt)}</p>`}
-    ${q.rows.map(r=>html`<p>${date(r.issued_at)} · ${reason[r.reason]||'Корректировка'} · ${r.amount}</p>`)}</section>`;
-}
 function families(q,rows,user){
   const rules=(kind,label,path)=>{
     const p=program(q.tier,kind);
@@ -148,4 +141,4 @@ function admin(rows,requests){
       ${id(r.id)}${id(r.revision,'revision')}<label>Что исправить<textarea name="reason"></textarea></label>
       ${btn('approve','Одобрить')}${btn('return','Вернуть на правку')}</form></section>`)}`;
 }
-module.exports={settings,dashboard,points,families,pets,kennels,nursery,admin};
+module.exports={settings,dashboard,families,pets,kennels,nursery,admin};

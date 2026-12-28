@@ -37,3 +37,7 @@
 .ord-pay .ord-pay-status {font-size:1.125rem; font-weight:750; color:#164f6b}
 .ord-pay.ord-alert .ord-pay-status {color:#8d390d}
 .ord-pay a {display:inline-flex; align-items:center; min-height:44px; font-weight:600}
+.ord-points .ord-break {margin:.35rem 0; grid-template-columns:minmax(0,1fr) auto; overflow-wrap:anywhere}
+.ord-points dd {white-space:nowrap; font-variant-numeric:tabular-nums}
+.ord-points p {margin:.35rem 0}
+.ord-points a {display:inline-flex; align-items:center; min-height:44px; font-weight:600}

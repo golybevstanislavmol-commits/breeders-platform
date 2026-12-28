@@ -11,7 +11,6 @@ const {field,labels,info,check,number,midnight,parse,simulate}=require('../servi
 const path='/admin/levels';
 const when=d=>new Date(d).toLocaleString('ru-RU',{timeZone:'Europe/Moscow',dateStyle:'medium',timeStyle:'short'})+' МСК';
 const period=m=>m?'За последние '+m+' мес.':'За всё время';
-const show=(key,n)=>key==='turnover'?rub(n/100):pts(n);
 const pct=n=>(n/100).toLocaleString('ru-RU')+'%';
 const handle=fn=>wrap(async (req,res)=>{
   try{await fn(req,res);}
@@ -21,38 +20,9 @@ const handle=fn=>wrap(async (req,res)=>{
   }
 });
 
-function progress(step){
-  const condition=({key,missing})=>labels[key]+' — '+(missing?'осталось '+show(key,missing):'выполнено');
-  return html`${step.required.filter(c=>c.need).map(c=>html`<p>${condition(c)}</p>`)}
-    ${step.choices.map(group=>html`<p>${group.map(condition).join(' или ')}</p>`)}
-    ${!!step.fields.length&&html`<p>Один питомник · ${step.fields.map(f=>info[f]).join(', ')}
-      · ${step.kennelMet?'выполнено':'нужно заполнить или подтвердить'}</p>`}`;
-}
-
 function invitations(t,render){
   return ['owner','breeder'].map(kind=>render(require('../services/v2/led').program(t,kind),
     kind==='owner'?'Семьи':'Коллеги',kind==='owner'?'family':'colleague'));
-}
-function profile(q){
-  const t=q.current;
-  return html`<section class="panel iam-copy">
-    <p>${q.kind==='owner'?'Владелец':'Заводчик'} · ${t.name}</p>
-    <h1>${pts(q.balance)} баллов</h1>
-    ${q.kind==='owner'&&html`<p>Приветственные баллы выдаются один раз при вступлении.</p>`}
-    ${q.expiresAt&&html`<p>${pts(q.expiring)} баллов действуют до ${when(q.expiresAt)}. Их спишем первыми.</p>`}
-    <p>Начисляем ${pct(t.rateBps)} за товары. Баллами можно оплатить до ${pct(t.limitBps)} стоимости товаров.</p>
-    ${q.rateBps>t.rateBps&&html`<p>За первую покупку начислим ${pct(q.rateBps)}.</p>`}
-    <p>За одобренный отзыв ${q.kind==='owner'?'о купленном товаре ':''}· текст или фото ${q.reviewText}, видео ${q.reviewVideo} баллов.</p>
-    ${!!t.offers.length&&html`<p>Специальные акции · ${t.offers.join(', ')}</p>`}
-    ${q.kind==='breeder'&&html`${invitations(t,(r,title)=>html`<p>${title} · ${r.first} баллов за первую покупку.
-      ${pct(r.rateBps)} с ${r.from===1?'первой':'второй'} покупки. Срок · ${r.months?r.months+' мес. с первой покупки':'бессрочно'}.</p>`)}
-      ${t.kits&&html`<p>Мой малыш · ${t.kits}</p>`}`}
-    <h2>${period(q.months)}</h2><p>Заказов · ${q.stats.orders} на ${rub(q.stats.turnover/100)}</p>
-    <p>Учитываем полностью оплаченные и отгруженные заказы за вычетом возвратов, без доставки и списанных баллов.</p>
-    ${q.grace&&html`<h2>Сохраните уровень до ${when(q.grace.until)}</h2>${progress(q.grace)}`}
-    ${q.next&&html`<h2>До уровня «${q.next.name}»</h2>${progress(q.next)}`}
-    <a class="btn" href="/app/shop">В каталог</a>
-  </section>`;
 }
 const input=(name,label,value='')=>html`<label>${label}<input name="${name}" value="${value}"></label>`;
 const tick=(name,label,on)=>html`<label><input type="checkbox" name="${name}" value="1" ${on?'checked':''}> ${label}</label>`;
@@ -153,10 +123,26 @@ async function verifyAdmin(db,user){
 }
 
 module.exports=function routes(app){
-  app.get('/app/profile/level',handle(async (req,res)=>{
+  app.get(['/app/profile/level','/app/home/points'],handle(async (req,res)=>{
     check(req.iam?.status==='approved','Нет доступа.',403);
-    const q=await level.quote(pool,{userId:req.user.id,kind:req.iam.kind});
-    page(req,res,'Мои условия',profile(q));
+    const wallet=require('../v2WalletViews');
+    const filter=wallet.filterKey(req.query.filter);
+    const pageIndex=typeof req.query.page==='string'&&/^[1-9]\d{0,8}$/.test(req.query.page)?Number(req.query.page):1;
+    const model=await inTx(async db=>{
+      // One snapshot for the active role, the balance, the level and the full history.
+      await db.query('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY');
+      const {id:userId}=req.user,{kind,revision,epoch}=req.iam;
+      const {rows:[member]}=await db.query(`SELECT now() AS at FROM iam_active a JOIN iam_memberships m USING(user_id,kind)
+        JOIN users u ON u.id=a.user_id WHERE a.user_id=$1 AND a.kind=$2 AND m.revision=$3 AND a.epoch=$4
+        AND m.status='approved' AND u.access_epoch=$5 AND u.home_closed_at IS NULL`,
+        [userId,kind,revision,epoch,req.user.access_epoch]);
+      check(member,'Условия доступа изменились. Откройте кабинет заново.',403);
+      const account={userId,kind,now:member.at};
+      const q=await level.quote(db,account);
+      const ledger=await require('../services/v2/walletHistory').history(db,{...account,filter,page:pageIndex});
+      return {q,ledger,filter,now:member.at};
+    });
+    page(req,res,'Баллы и уровень',wallet.render(model));
   }));
   app.get(path,admin,handle(async (req,res)=>{
     const current=await latest(pool,req.query.kind??'owner');

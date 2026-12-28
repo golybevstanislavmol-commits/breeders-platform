@@ -2,6 +2,7 @@
 const {html,rub}=require('../../html');
 const ut=require('./ut');
 const pay=require('./pay');
+const orderPoints=require('./orderPoints');
 const stamp=date=>new Date(date).toLocaleString('ru-RU',{timeZone:'Europe/Moscow',dateStyle:'short',timeStyle:'short'});
 function stage(o,s,staff){
  if(o.status==='cancelled')return 'Заказ отменён';
@@ -63,6 +64,7 @@ async function panels(db,req,o,{staff}){
  if(cancelled)o.v2Stage=label;
  return html`
   ${b&&payment(o,b,staff,Number(s?.paid||0))}
+  ${!cancelled&&await orderPoints(db,o,{staff,settledAndShipped:settle&&s.shipped})}
   ${current&&html`<section class="panel"><h2>Получение</h2>
     <ol><li>Заказ создан · ${stamp(o.created_at)}</li><li>Подтверждён · ${stamp(s.accepted_at)}</li>
        <li>${s.covered?'Состав собран':'Сборка'}</li>

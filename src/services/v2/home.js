@@ -87,10 +87,7 @@ async function settings(db,{user,iam,body}){
     [user.id,iam.kind,start,Object.keys(blocks).filter(k=>body[k]==='1')]);
 }
 async function loyalty(db,{user,iam}){
-  const balance=await quote(db,{userId:user.id,kind:iam.kind});
-  const rows=await list(db,`SELECT split_part(source,':',1) AS reason,amount,issued_at FROM level_lots
-    WHERE user_id=$1 AND kind=$2 AND amount<>0 ORDER BY issued_at DESC,id DESC LIMIT 20`,[user.id,iam.kind]);
-  return {...balance,rows};
+  return quote(db,{userId:user.id,kind:iam.kind});
 }
 async function families(db,id){
   // Номера заказов, суммы, контакты и идентификаторы семьи остаются внутри запроса.

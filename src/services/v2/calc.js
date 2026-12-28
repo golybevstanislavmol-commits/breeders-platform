@@ -72,19 +72,35 @@ function choose(options,preferred){
 }
 function quote(rows,rules=[],preferred=null) {
   const lines=rows.filter(l=>l.selected!==false && l.active!==false && l.unit>0 && l.qty>0)
-    .map(l=>({...l,gross:l.unit*l.qty,discount:0,gift:0}));
+    .map(({giftBasis,...l})=>({...l,gross:l.unit*l.qty,discount:0,gift:0}));
   if(lines.some(l=>!Number.isSafeInteger(l.gross)) || !Number.isSafeInteger(total(lines)))throw RangeError('total');
   const options=rules.map(r=>proposal(lines,r)).filter(Boolean)
     .sort((a,b)=>(b.rule.priority||0)-(a.rule.priority||0)||a.rule.id-b.rule.id);
   const wins=choose(options,preferred);
-  for(const o of wins)for(const l of lines){
-    const change=o.changes.get(l.id);
-    if(change)Object.assign(l,change,{offer:o.rule.id});
+  for(const o of wins){
+    const r=o.rule;
+    // Paid lines without a discount also count towards the winning bundle.
+    // The minimum applies to the whole campaign even for separate SKU sets.
+    const prices=lines.filter(l=>o.ids.has(l.id)).map(({id,unit})=>({id,unit}));
+    const gifts=[...o.changes.values()].reduce((n,c)=>n+c.gift,0);
+    for(const l of lines){
+      const change=o.changes.get(l.id);
+      if(!change)continue;
+      Object.assign(l,change,{offer:r.id});
+      if(change.gift)l.giftBasis={ids:r.mix?[...o.ids]:[l.id],
+        required:(r.mix?gifts:change.gift)/r.free*r.buy,minimum:r.min||0,prices,
+        ...(r.mix&&r.method==='groups'&&{groups:{buy:r.buy,free:r.free,repeat:r.repeat}})};
+    }
   }
   const gross=total(lines),discount=wins.reduce((s,o)=>s+o.discount,0);
   return {lines,gross,total:gross-discount,discount,gifts:lines.reduce((s,l)=>s+l.gift,0),
     applied:wins.map(o=>o.rule.id),alternatives:options.map(o=>({id:o.rule.id,title:o.rule.title,
       total:gross-choose(options,o.rule.id).reduce((s,c)=>s+c.discount,0)}))};
+}
+// A retained set can still have the same size but a different free SKU.
+function groupedGifts(basis,qty){
+  const lines=basis.prices.map(({id,unit})=>({sku:id,id,unit,qty:qty.get(id)})).filter(l=>l.qty>0);
+  return proposal(lines,{...basis.groups,skus:basis.ids,mix:true,method:'groups',min:basis.minimum})?.changes||new Map();
 }
 function points(q,redeem,earned){
   if(redeem*100>q.total)throw RangeError('redeem');
@@ -108,7 +124,7 @@ async function rules(db,ctx) {
 }
 const bundle={mode:'bundle',id:1,skus:['sku'],buy:2,free:1,repeat:999,mix:true};
 const example=(unit,id=1,qty=1)=>({unit,qty,id,sku:'sku'});
-module.exports={quote,apportion,preview,points,eligible,matches,rules,
+module.exports={quote,groupedGifts,apportion,preview,points,eligible,matches,rules,
   pack:async(ctx,{selected,discountPack,unit=10000,bps=2000})=>quote([{...example(unit),sku:selected}],
     [{id:1,mode:'percent',bps,skus:[discountPack]}]),
   gift:async(ctx,{unit,qty,buy,free})=>quote([example(unit,1,qty)],[{...bundle,buy,free}]),

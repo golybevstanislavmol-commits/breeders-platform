@@ -64,7 +64,7 @@ module.exports=function register(app){
   get('','Мой кабинет',async req=>V.dashboard(req,await H.preference(pool,req),await H.activeOrders(pool,req),await H.loyalty(pool,req)));
   get('/settings','Настроить кабинет',async req=>V.settings(req.iam.kind,await H.preference(pool,req)));
   app.post(path+'/settings',auth,role(),post(async(db,req)=>{await H.settings(db,req);return path;}));
-  get('/points','Баллы',async req=>V.points(await H.loyalty(pool,req)));
+
   get('/families','Приглашения',async req=>V.families(await H.loyalty(pool,req),await H.families(pool,req.user.id),req.user),'breeder');
   get('/colleague','Пригласить коллегу',async req=>html`<section class="panel"><h1>Пригласить коллегу</h1>
     <p>Передайте ссылку новому заводчику. Заявку проверит менеджер.</p>

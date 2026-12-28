@@ -16,12 +16,12 @@ function lines(items,editable){
     ${editable&&html`<label>Упаковок<input type="number" min="0" max="999" name="qty_${i.id}" value="${i.qty}" required></label>`}
     <strong>${money(i.cash)}</strong></li>`)}</ul>`;
 }
-function breakdown(d,redeem,cancelled=false){
+function breakdown(d,redeem,showProjection=true){
   return html`<dl class="ord-break">
     <dt>Товары</dt><dd>${money(d.gross)}</dd><dt>Скидка</dt><dd>${money(d.discount)}</dd>
     <dt>Списание баллов</dt><dd>${redeem}</dd>
     <dt>Доставка</dt><dd>${d.feeCents===null?'Стоимость согласует менеджер':money(d.feeCents)}</dd>
-    ${!cancelled&&html`<dt>Начислим баллов</dt><dd>${d.earned}</dd>`}
+    ${showProjection&&html`<dt>Начислим баллов</dt><dd>${d.earned}</dd>`}
   </dl>`;
 }
 const summary=(d,total)=>html`<p>${d.address}</p><p>${d.paymentLabel} · ${amount(total,d.feeCents)}</p>`;
@@ -132,7 +132,7 @@ function card(model,panels){
         </form></details>`}
     </section>`}
     ${panels}
-    <section class="panel"><h2>Состав заказа</h2>${lines(model.stock?.items||o.items)}${breakdown(d,o.points_used,cancelled)}
+    <section class="panel"><h2>Состав заказа</h2>${lines(model.stock?.items||o.items)}${breakdown(d,o.points_used,false)}
       ${approved&&(+approved.snapshot.total!==+o.total||!require('node:util').isDeepStrictEqual(approved.snapshot.items,o.items))&&html`
        <details><summary>Что изменилось</summary><p>При подтверждении · ${rub(approved.snapshot.total)}</p>${lines(approved.snapshot.items)}</details>`}</section>
     ${staff&&!cancelled&&html`<section class="panel"><h2>Обработка заказа</h2>

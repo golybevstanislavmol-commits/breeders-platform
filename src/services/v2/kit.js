@@ -54,8 +54,9 @@ async function save(db,u,b){
   const {policy}=await level.terms(db,'breeder');
   need(policy.tiers.some(t=>t.name===b.tier),'Выберите действующий уровень.');
   for(const part of p.parts){
-    const products=await rows(db,'SELECT id FROM products WHERE sku=$1 AND active AND onec_ref IS NOT NULL',part.sku);
-    need(products.length===1,'Каждый артикул набора должен однозначно соответствовать товару с привязкой 1С.');
+    const products=await rows(db,`SELECT p.id FROM products p WHERE p.sku=$1 AND p.active AND
+      (p.onec_ref IS NOT NULL OR EXISTS (SELECT FROM sku_inventory s WHERE s.product_id=p.id AND s.demo))`,part.sku);
+    need(products.length===1,'Для каждого артикула нужен один товар с привязкой 1С или тестовым остатком.');
   }
   await db.query('INSERT INTO kit_programs(species,tier,actor,policy) VALUES ($1,$2,$3,$4)',[b.species,b.tier,u.id,p]);
 }
@@ -158,8 +159,8 @@ async function stock(db,parts,warehouse,exclude){
   if(!ref(warehouse))return 0;
   const quantities=new Map();
   for(const part of parts){
-    const found=await rows(db,`SELECT p.onec_ref,p.onec_variant,p.onec_units,(${stockSql})::int AS available
-      FROM products p LEFT JOIN sku_stock stock ON ${stockJoin} AND stock.warehouse=$2::uuid
+    const found=await rows(db,`SELECT stock.item AS onec_ref,stock.variant AS onec_variant,stock.units AS onec_units,(${stockSql})::int AS available
+      FROM products p LEFT JOIN sku_inventory stock ON ${stockJoin} AND stock.warehouse=$2::uuid
       WHERE p.sku=$1 AND p.active AND p.onec_issue IS NULL`,part.sku,warehouse);
     const item=found[0];
     if(found.length!==1||!item.available||!item.onec_units)return 0;
@@ -170,10 +171,11 @@ async function stock(db,parts,warehouse,exclude){
   }
   let result=Infinity;
   for(const {item,required,available} of quantities.values()){
-    const used=await one(db,`SELECT coalesce(sum(p.onec_units*(a->>'qty')::int*(b.approved-b.shipped)),0) AS amount
+    const used=await one(db,`SELECT coalesce(sum(stock.units*(a->>'qty')::int*(b.approved-b.shipped)),0) AS amount
       FROM kit_bookings b CROSS JOIN LATERAL jsonb_array_elements(b.parts) a JOIN products p ON p.sku=a->>'sku'
-      WHERE b.warehouse=$1 AND b.released_at IS NULL AND b.id<>$2 AND p.onec_ref=$3
-        AND p.onec_variant IS NOT DISTINCT FROM $4::uuid`,warehouse,exclude,item.onec_ref,item.onec_variant);
+      JOIN sku_inventory stock ON ${stockJoin} AND stock.warehouse=b.warehouse
+      WHERE b.warehouse=$1 AND b.released_at IS NULL AND b.id<>$2 AND stock.item=$3
+        AND stock.variant=$4::uuid`,warehouse,exclude,item.onec_ref,item.onec_variant);
     result=Math.min(result,Math.max(0,Math.floor((available-Number(used.amount))/required)));
   }
   return result;

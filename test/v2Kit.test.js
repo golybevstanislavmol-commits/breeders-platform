@@ -177,3 +177,24 @@ test('KIT-02 KIT-05 AC-23-03 AC-23-04 AC-60-01 AC-60-05 · архив зачёт
   await reserve(b,next,3);
   assert.equal((await one('SELECT count(*)::int AS n FROM kit_review_log')).n,1);
 });
+
+test('KIT · зарезервированные упаковки учитываются до импорта, после него нужна повторная проверка',async t=>{
+  const {db,root,add,order,ask,confirm,reserve,form,tx}=await fixture(t);
+  await root.visit(admin,{...form,mode:'kit',parts:require('../data/test-catalog.json')[1].sku+' 1'},422);
+  await root.visit('/admin/sku/demo-stock',{revision:1,confirm:'yes'});
+  const {rows:[p]}=await db.query('SELECT sku,warehouse FROM sku_demo_stock WHERE available=5 LIMIT 1');
+  await root.visit(admin,{...form,mode:'kit',parts:p.sku+' 1'});
+  const place=async()=>{
+    const id=await add(),oid=await order();
+    await db.query("UPDATE orders SET details=jsonb_set(details,'{warehouse}',to_jsonb($1::text)) WHERE id=$2",[p.warehouse,oid]);
+    await ask(id);await confirm(id);
+    return [id,oid];
+  };
+  const a=await place(),b=await place();
+  await reserve(...a,4);
+  await reserve(...b,2,409);
+  await reserve(...b,1);
+  assert.ok((await tx(db=>kit().prepare(db,a[1]))).ok);
+  await db.query('UPDATE sku_config SET stock_version=1');
+  assert.equal((await tx(db=>kit().prepare(db,a[1]))).ok,false);
+});

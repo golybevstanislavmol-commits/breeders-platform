@@ -6,7 +6,8 @@ const {page}=require('../http/pages');
 const {html,rub}=require('../html');
 const {hash}=require('../phones');
 const {normPhone}=require('../input');
-const {one,state,processJob,simulation}=require('../services/v2/ut');
+const {one,event}=require('../services/v2/ut');
+const sandbox=require('../services/v2/sandbox');
 const pay=require('../services/v2/pay');
 const {verify}=require('../payments/orderContents');
 const idOf=n=>typeof n==='string'&&/^[1-9]\d{0,9}$/.test(n)&&+n<=2147483647?+n:null;
@@ -81,12 +82,24 @@ module.exports=function(app){
     FROM orders o LEFT JOIN ut_queue q ON q.order_id=o.id LEFT JOIN ut_state u ON u.order_id=o.id
     WHERE o.details ? 'kind' ORDER BY o.id DESC LIMIT 100`);
    const toggles=(await pool.query('SELECT * FROM v2_controls ORDER BY name')).rows;
+   const delivery=await sandbox.deliverySetting(pool);
    const names={ut_dispatch:'Передача в 1С',payment_registration:'Новые ссылки',notifications:'Уведомления'};
    page(req,res,'Тестовый обмен',html`<h1>Тестовый обмен</h1>
     <section class="panel"><p>Все действия выполняются внутри тестовой базы. Деньги не списываются, сообщения клиентам не отправляются.</p>
     ${toggles.map(t=>html`<form action="${root}" method="post">
       <input type="hidden" name="feature" value="${t.name}"><input type="hidden" name="previous" value="${Number(t.enabled)}">
       ${names[t.name]} · ${t.enabled?'работает':'пауза'} <button class="link" name="action" value="switch">${t.enabled?'Приостановить':'Возобновить'}</button></form>`)}
+    </section>
+    <section class="panel">
+      <h2>Платная доставка · ${delivery.enabled?'включена':'выключена'}</h2>
+      <p>Тестовая услуга добавляет стоимость доставки отдельной строкой в заказ и счёт имитатора 1С.
+      ${delivery.enabled?'При отключении принятые счета останутся доступны для сверки.':
+        'Платные доставки ждут в очереди. После включения их обработает ближайшая сверка, если передача работает.'}</p>
+      <form method="post" action="${root}">
+        <input type="hidden" name="configRev" value="${delivery.revision}">
+        <input type="hidden" name="enable" value="${delivery.enabled?'0':'1'}">
+        <button class="btn small" name="action" value="demoDelivery">${delivery.enabled?'Отключить':'Включить'} тестовую услугу</button>
+      </form>
     </section>
     ${!rows.length&&html`<p>Пока нет тестовых заказов.</p>`}
     ${rows.map(r=>html`<section class="panel"><h2><a href="/manager/v2-orders/${r.id}">Заказ № ${r.id}</a> · ${rub(r.total)}</h2>
@@ -101,18 +114,28 @@ module.exports=function(app){
    const result=await inTx(async db=>{
     const user=await one(db,'SELECT id FROM users WHERE id=$1 AND is_admin AND access_epoch=$2 AND NOT desk_guest FOR SHARE',[req.user.id,req.user.access_epoch]);
     if(!user)return {status:403};
+    if(b.action==='demoDelivery')return sandbox.changeDelivery(db,user.id,b);
     if(b.action==='switch'){
-      if(!['0','1'].includes(b.previous))return {status:422};
+      if(!['ut_dispatch','payment_registration','notifications'].includes(b.feature)||!['0','1'].includes(b.previous))return {status:422};
       const {rowCount}=await db.query('UPDATE v2_controls SET enabled=NOT enabled WHERE name=$1 AND enabled=$2',[b.feature,b.previous==='1']);
       return {ok:!!rowCount};
     }
     const id=idOf(b.id);
     if(!id||!Object.hasOwn(labels,b.action))return {status:422};
-    const r=await require('../services/v2/sandbox').advance(db,id,b.action,idOf(b.revision));
-    if(r.ok) await require('../services/v2/ut').event(db,id,'simulation',require('node:crypto').randomUUID(),{actor:user.id,action:b.action});
+    const r=await sandbox.advance(db,id,b.action,idOf(b.revision));
+    if(r.ok) await event(db,id,'simulation',require('node:crypto').randomUUID(),{actor:user.id,action:b.action});
     return r;
    });
-   if(!result.ok)return res.status(result.status||409).send('Состояние не позволяет выполнить действие. Проверьте подтверждение, документы и сумму.');
+   if(!result.ok){
+     const reasons={
+       redelivery_due:'Повторный выезд ждёт доплаты. Сборка и оплата доступны.',
+       redelivery_review:'Проверьте оплату перед повторным выездом.',
+       terms:'Проверьте склад, итог заказа и привязку услуги доставки.'
+     };
+     const message=b.action==='demoDelivery'?'Обновите страницу и проверьте настройку доставки.':
+       reasons[result.issue]||'Состояние не позволяет выполнить действие. Проверьте подтверждение, документы и сумму.';
+     return res.status(result.status||409).send(message);
+   }
    res.redirect(303,root);
  }));
 };

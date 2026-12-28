@@ -20,3 +20,5 @@
 ## Проверки
 
 [v2Pay](../../../../test/v2Pay.test.js) · [v2MoneyReview](../../../../test/v2MoneyReview.test.js) · [v2Ut](../../../../test/v2Ut.test.js) · [v2Cut](../../../../test/v2Cut.test.js) · [v2Ret](../../../../test/v2Ret.test.js)
+
+[Проверка доставки на стенде](delivery-preview.md) · Доплата по прежней ссылке, защита от повторной оплаты и сверка двух поступлений.

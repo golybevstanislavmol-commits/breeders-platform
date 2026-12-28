@@ -32,3 +32,12 @@ CREATE OR REPLACE TRIGGER ut_queue_approved AFTER INSERT OR UPDATE OF revision O
 INSERT INTO ut_queue(order_id,revision)
  SELECT a.order_id,a.revision FROM ord_approval a JOIN orders o ON a.order_id=o.id
  WHERE o.status='confirmed' AND o.edit_revision=a.revision ON CONFLICT DO NOTHING;
+-- An empty journal means disabled. A transition and its audit record are one write.
+CREATE TABLE IF NOT EXISTS ut_demo_delivery (
+ revision integer PRIMARY KEY CHECK(revision>0),
+ enabled boolean NOT NULL,
+ actor integer NOT NULL REFERENCES users(id),
+ changed_at timestamptz NOT NULL DEFAULT now()
+);
+ALTER TABLE ut_state ADD COLUMN IF NOT EXISTS first_terms jsonb;
+ALTER TABLE ut_state ADD COLUMN IF NOT EXISTS last_terms jsonb;

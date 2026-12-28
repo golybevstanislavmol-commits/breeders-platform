@@ -2,6 +2,7 @@
 const {ref,zero}=require('../../onec/identity');
 const {isDeepStrictEqual:same}=require('node:util');
 const {createHash}=require('node:crypto');
+const difference=require('./orderDifference');
 const cents=n=>Number.isSafeInteger(n)&&n>=0;
 const suffix=number=>String(number||'').match(/(?:^|-)(\d+)$/)?.[1].replace(/^0+(?=\d)/,'');
 const gate=async(ctx,o)=>({jobs:Number(o.status==='confirmed'&&o.approval>0&&o.approval===o.edit_revision)});
@@ -37,7 +38,10 @@ function accepted(ctx,{site,number,posted}){
  return {label:'Заказ № '+site+(n?' — '+n:'')};
 }
 function changes(ctx,{initial,changes}){
- return {showDiff:changes.length>0&&!same(initial,changes.at(-1))};
+ if(!changes.length)return {showDiff:false};
+ const last=changes.at(-1);
+ if(typeof initial==='number')return {showDiff:initial!==last};
+ return difference.compare(initial,last);
 }
 function coverage(ctx,{required,posted}){
  return {publishReady:Number.isSafeInteger(required)&&required>0&&posted===required};
@@ -184,15 +188,26 @@ async function reconcile(db,id,cfg,{at=new Date()}={}){
  const hash=digest([doc,covered,ready,shipped,records,issue,kits]);
  const different=hash!==prior?.last_digest||prior?.issue!==issue;
  const sequence=(prior?.sequence||0)+Number(different);
+ // On upgrade the first document may predate customer-facing snapshots.
+ // Recover the original terms only from the matching approval, never a later edit.
+ const view=difference.capture(order,doc);
+ let first=prior?.first_terms;
+ if(!first&&prior?.first_snapshot&&!same(prior.first_snapshot,doc)){
+   const old=await one(db,`SELECT snapshot FROM ord_events
+     WHERE order_id=$1 AND revision=$2 AND event='approved'`,[id,prior.first_snapshot.revision]);
+   if(old?.snapshot?.details&&old.snapshot.items&&prior.first_snapshot.items)
+     first=difference.capture(old.snapshot,prior.first_snapshot);
+ }else if(!first)first=view;
  const args=[id,doc.revision,link.ref,link.number,doc,covered,ready,shipped,paid,at,issue,link.bill,doc.total,
-   JSON.stringify(records),sequence,hash];
+   JSON.stringify(records),sequence,hash,view,first];
  const current=await one(db,`INSERT INTO ut_state AS s
   (order_id,revision,ref,number,first_snapshot,last_snapshot,posted,covered,ready,shipped,paid,accepted_at,
-    updated_at,issue,bill,bill_total,movements,sequence,last_digest,shipped_at,paid_at) VALUES
+    updated_at,issue,bill,bill_total,movements,sequence,last_digest,shipped_at,paid_at,first_terms,last_terms) VALUES
   ($1,$2,$3,$4,$5,$5,true,$6,$7,$8,$9,$10,$10,$11,$12,$13,$14,$15,$16,
-    CASE WHEN $8 THEN $10::timestamptz END, CASE WHEN $9::bigint>=$13::bigint AND $11::text IS NULL THEN $10::timestamptz END)
+    CASE WHEN $8 THEN $10::timestamptz END, CASE WHEN $9::bigint>=$13::bigint AND $11::text IS NULL THEN $10::timestamptz END,$18,$17)
   ON CONFLICT(order_id) DO UPDATE SET revision=$2,ref=$3,number=$4,
-   first_snapshot=coalesce(s.first_snapshot,$5),last_snapshot=$5,posted=true,covered=$6,ready=$7,
+   first_terms=coalesce(s.first_terms,$18),
+   last_terms=$17,first_snapshot=coalesce(s.first_snapshot,$5),last_snapshot=$5,posted=true,covered=$6,ready=$7,
    shipped=$8,paid=$9,accepted_at=coalesce(s.accepted_at,$10),updated_at=$10,issue=$11,bill=$12,
    bill_total=$13,movements=$14,sequence=$15,last_digest=$16,
    shipped_at=CASE WHEN $8 THEN coalesce(s.shipped_at,$10) END,

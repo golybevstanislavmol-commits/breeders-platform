@@ -31,3 +31,5 @@ NODE_ENV=test TEST_PORT=34721 TEST_DATABASE_URL=postgres://lltester@127.0.0.1:54
 ## Проверки
 
 [v2Cut](../../../../test/v2Cut.test.js) · [v2IsoUpgrade](../../../../test/v2IsoUpgrade.test.js) · [v2Iso](../../../../test/v2Iso.test.js) · [v2MoneyReview](../../../../test/v2MoneyReview.test.js) · [v2DeptReview](../../../../test/v2DeptReview.test.js)
+
+[Проверка доставки на стенде](delivery-preview.md) · Сквозная проверка от выбора товара до повторной поездки и доплаты.

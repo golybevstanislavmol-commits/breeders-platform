@@ -21,3 +21,13 @@
  .ord-send {padding:.75rem .65rem max(.75rem,env(safe-area-inset-bottom)); gap:.4rem}
  .ord-send .btn {font-size:.9rem; min-height:44px; padding:.75rem}
 }
+.ord-diff {margin-top:1rem; max-width:46rem; overflow-wrap:anywhere}
+.ord-diff summary {color:#145979; cursor:pointer; font-weight:750; padding:.65rem 0}
+.ord-pair {display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); border-top:1px solid #dcecf5;
+  gap:.55rem 1rem; padding:.8rem 0; line-height:1.45; font-size:.93rem}
+.ord-pair>strong {grid-column:1/-1}
+.ord-pair>b,.ord-pair>div:last-child {color:#145979}
+.ord-pair>div strong,.ord-pair>div small {display:block}
+.ord-pair>div small {margin-bottom:.3rem}
+.ord-diff>p {text-wrap:balance}
+.ord-diff>p b {white-space:nowrap}

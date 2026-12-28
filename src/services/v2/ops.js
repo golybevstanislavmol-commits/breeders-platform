@@ -17,6 +17,27 @@ const pickupClock=(_,{readyDay,planDay,channels})=>{
 const incident=(_,{attempt,reports})=>({openCases:Number(!!attempt&&reports>0)});
 const archiveOrder=(_,{paid,shipped,nextDay,failed})=>({active:!(paid&&shipped&&nextDay&&!failed)});
 const secondRide=(_,{debt,rideAllowed})=>({stillDue:debt,allowed:!!rideAllowed||debt===0});
+// Before dispatch only. Receiving an actual shipment fact must stay independent
+// of the payment status, as do preparation and creation of the top-up link.
+async function redeliveryGate(db,o,simulation){
+ const d=o.details;
+ if(d.method!=='delivery'||!Object.hasOwn(d,'allowBeforePayment'))return {ok:true};
+ // Previously agreed trips have the surcharge in their immutable audit event.
+ const charge=d.redeliveryCents??(await one(db,`SELECT details FROM crm_events
+   WHERE order_id=$1 AND action='ops_ride' ORDER BY id DESC LIMIT 1`,[o.id]))?.details.rate;
+ const review={ok:false,issue:'redelivery_review'};
+ if(!Number.isSafeInteger(charge)||charge<0||charge>d.feeCents)return review;
+ const fresh=await require('./ut').reconcile(db,o.id,simulation);
+ if(!fresh.ok||!fresh.current?.posted||fresh.current.revision!==o.edit_revision)return review;
+ if(charge===0)return {ok:true};
+ if((await require('./ret').signal(db,o.id)).blocked)return review;
+ const pay=require('./pay');
+ const money=d.payment==='online'?await pay.sync(db,o.id,{register:false}):
+   pay.balance({},{total:Math.round(Number(o.total)*100),paid:Number(fresh.current.paid)});
+ if(!money||money.state==='review'||money.state==='refunded')return review;
+ const choice=secondRide({},{debt:money.due,rideAllowed:d.allowBeforePayment===true});
+ return choice.allowed?{ok:true}:{ok:false,issue:'redelivery_due'};
+}
 function switchPoint(_,{departed,shipmentStore,pickupStore,fee}){
  return {allowed:!!shipmentStore&&shipmentStore===pickupStore,deliveryFee:departed?fee:0};
 }
@@ -171,7 +192,7 @@ async function action(db,req){
    const charge=currency(b.fee);
    if(!open||!s.shipped||open.fault==='unknown'||!date||charge===null||open.fault==='company'&&charge)
      stop(422,'Согласуйте дату и стоимость. При ошибке компании поездка бесплатна.');
-   Object.assign(d,{date,interval:null,feeCents:d.feeCents+charge,allowBeforePayment:b.allow==='1'});
+   Object.assign(d,{date,interval:null,feeCents:d.feeCents+charge,redeliveryCents:charge,allowBeforePayment:b.allow==='1'});
  }else if(b.action==='pickup'){
    const point=await one(db,'SELECT * FROM ship_points WHERE point=$1 AND enabled FOR SHARE',[text(b.point)]);
    const change=switchPoint({},{departed:s.shipped,shipmentStore:d.warehouse,pickupStore:point?.warehouse,fee:currency(b.fee)});
@@ -184,7 +205,7 @@ async function action(db,req){
  else stop(422,'Проверьте выбор и дату.');
  return revise(db,o,u,b,d);
 }
-module.exports={pickupClock,incident,archiveOrder,secondRide,switchPoint,receiver,issue,solution,remind,action,saveContacts,log};
+module.exports={pickupClock,incident,archiveOrder,secondRide,redeliveryGate,switchPoint,receiver,issue,solution,remind,action,saveContacts,log};
 async function panel(db,req,o,{staff}){
  const id=o.id,d=o.details;
  const open=await one(db,'SELECT * FROM ops_cases WHERE order_id=$1 AND closed_at IS NULL ORDER BY revision DESC LIMIT 1',[id]);

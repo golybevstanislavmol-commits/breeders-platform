@@ -2,6 +2,7 @@
 const {randomUUID}=require('node:crypto');
 const {isDeepStrictEqual:same}=require('node:util');
 const {hash}=require('../../phones');
+const {ref}=require('../../onec/identity');
 const {stop}=require('./crmCalendar');
 const crm=require('./crm');
 const shop=require('./iamShop');
@@ -155,10 +156,38 @@ async function clean(db,model){
   await db.query(`UPDATE v2_baskets SET version=version+1,held=$3,intent='0',preferred=NULL,undo=NULL,notice=NULL,changed=now()
     WHERE user_id=$1 AND kind=$2`,[...keys,held]);
 }
+const needsWarehouse=d=>d.method==='delivery'&&!d.warehouse;
+
+// Only the current city-to-warehouse configuration authorises dispatch.
+// Stock rows outlive that configuration. Pickup points do not authorise
+// courier dispatch either. Check all packs together against their base SKU.
+async function deliveryStock(db,ctx,order,warehouse){
+  const cfg=await one(db,'SELECT cities,revision FROM sku_config WHERE id FOR SHARE');
+  const names=new Map();
+  for(const [city,key] of Object.entries(cfg.cities)){
+    const id=ref(key);
+    if(!id||!city.trim())continue;
+    const list=names.get(id)||[];
+    list.push(city[0].toUpperCase()+city.slice(1));
+    names.set(id,list);
+  }
+  const choices=[...names].map(([id,cities])=>({id,label:cities.sort().join(', ')}));
+  if(warehouse==null)return {choices};
+  if(!names.has(warehouse))stop(422,'Выберите действующий склад доставки.');
+  const {selected}=await shop.basket(db,ctx.user.id,ctx.iam,{routeWarehouse:warehouse},order.items);
+  if(!selected.length||selected.length!==order.items.length||selected.some((x,i)=>
+      x.id!==order.items[i].id||x.sku!==order.items[i].sku||x.qty!==order.items[i].qty))
+    stop(409,'Проверьте состав заказа. Не все фасовки доступны.');
+  const items=order.items.map((x,i)=>({...x,stockLabel:selected[i].stockLabel,shortage:selected[i].shortage}));
+  const result=items.some(x=>x.shortage)?'shortage':items.some(x=>x.stockLabel==='Уточняем')?'unknown':'complete';
+  const check=hash(JSON.stringify(['warehouse',ctx.scope,order.id,order.edit_revision,warehouse,cfg.revision,
+    items.map(x=>[x.id,x.sku,x.qty,x.stockLabel,x.shortage])]));
+  return {choices,warehouse,items,result,check};
+}
 async function agreement(db,order){
   const d=order.details;
   const {validDay,moscowDay}=require('../../delivery/runs');
-  const needsDate=d.method==='delivery'&&(!validDay(d.date)||d.date<moscowDay());
+  const needsDate=d.method==='delivery'&&(!d.warehouse||!validDay(d.date)||d.date<moscowDay());
   const previous=await one(db,`SELECT count(*)::int AS n FROM level_purchases WHERE user_id=$1 AND kind=$2 AND cash>returned AND credited_at<=now()`,[order.user_id,d.kind]);
   const questions=needsDate||d.needsApproval||d.feeCents===null||!!d.wish||order.items.some(i=>i.shortage);
   const {contactRequired}=await contact({},{group:d.kind,previous:previous.n,questions,changed:order.edit_revision>1});
@@ -173,20 +202,32 @@ async function confirm(db,ctx,order,b){
   if(!(await approve({},{action:b.action,agreed,required:contactRequired})).confirmed)
     stop(422,'Подтвердите согласование с клиентом.');
   const details={...order.details};
+  let items=order.items;
+  if(needsWarehouse(details)){
+    if(!b.warehouse)stop(422,'Проверьте склад доставки.');
+    const stock=await deliveryStock(db,ctx,order,b.warehouse);
+    if(stock.check!==b.warehouseCheck)stop(409,'Проверьте наличие всей партии на выбранном складе заново.');
+    details.warehouse=stock.warehouse;
+    details.warehouseReview=stock.result;
+    items=stock.items;
+  }else if(b.warehouse!=null||b.warehouseCheck!=null){
+    stop(422,'Склад уже определён условиями получения.');
+  }
   const review=details.feeCents===null;
   if(review){
-    if(!/^\d{1,7}([.,]\d{1,2})?$/.test(b.fee))stop(422,'Укажите согласованную стоимость доставки.');
+    if(typeof b.fee!=='string'||!/^\d{1,7}([.,]\d{1,2})?$/.test(b.fee))stop(422,'Укажите согласованную стоимость доставки.');
     details.feeCents=Math.round(Number(b.fee.replace(',','.'))*100);
   }
   if(needsDate){
     const {validDay,moscowDay}=require('../../delivery/runs');
     if(!validDay(b.date)||b.date<moscowDay())stop(422,'Согласуйте дату доставки.');
+    if(details.date!==b.date)details.interval=null;
     details.date=b.date;
   }
   details.needsApproval=false;
-  const accepted=await one(db,`UPDATE orders SET status='confirmed',details=$2,total=total+$3::bigint*0.01,
+  const accepted=await one(db,`UPDATE orders SET status='confirmed',details=$2,items=$5,total=total+$3::bigint*0.01,
     updated_at=now() WHERE id=$1 AND status='new' AND edit_revision=$4 RETURNING *`,
-    [order.id,details,review?details.feeCents:0,order.edit_revision]);
+    [order.id,details,review?details.feeCents:0,order.edit_revision,JSON.stringify(items)]);
   if(!accepted)stop(409,'Заказ уже изменился.');
   await db.query(`UPDATE crm_order_work SET taken_at=coalesce(taken_at,now()),taken_by=coalesce(taken_by,$2),
     response_at=coalesce(response_at,now()),revision=revision+1 WHERE order_id=$1`,[order.id,ctx.actor.id]);
@@ -284,18 +325,60 @@ async function withdraw(db,req){
       SELECT subject,order_id,$2,'Проверить возможность отмены',now() FROM crm_open_orders WHERE order_id=$1`,[order.id,ctx.actor.id]);
     return;
   }
+  return cancelPending(db,ctx,order,reason);
+}
+// A previously claimed order can pass to a substitute and back. Use the
+// current assignee, not the author or the employee who first claimed it.
+function handling(ctx){
+  return ctx.manager&&ctx.work.worker===ctx.actor.id&&!!ctx.work.taken_at;
+}
+async function cancelByManager(db,req){
+  const {ctx,order}=await get(db,req,req.params.id,true);
+  const b=req.body;
+  if(!handling(ctx))stop(403,'Отменить заказ может только его исполнитель после взятия в работу.');
+  if(b.action!=='cancel')stop(422,'Проверьте действие.');
+  if(order.status!=='new'||String(order.edit_revision)!==b.revision||ctx.work.version!==b.workVersion)
+    stop(409,'Заказ или дело изменились. Откройте заказ заново.');
+  const reason=text(b.reason);
+  if(!reason)stop(422,'Укажите причину отмены до 500 символов.');
+  await cancelPending(db,ctx,order,reason);
+  return order.id;
+}
+async function hasHandoff(db,id){
+  return !!await one(db,`SELECT 1 FROM ord_approval WHERE order_id=$1
+    UNION ALL SELECT 1 FROM ut_queue WHERE order_id=$1
+    UNION ALL SELECT 1 FROM ut_state WHERE order_id=$1
+    UNION ALL SELECT 1 FROM pay_attempts WHERE order_id=$1 LIMIT 1`,[id]);
+}
+// Both callers hold the same CRM and order locks as approve. The workflow
+// for stopping an order already handed off to 1C must remain separate.
+async function cancelPending(db,ctx,order,reason){
+  if(await hasHandoff(db,order.id))stop(409,'Перед отменой нужно проверить передачу заказа и оплату.');
   const expected=await cancel({},{confirmed:false,spent:order.points_used});
-  const actual=await require('./led').cancel(db,{orderId:order.id});
-  if(expected.restored!==actual.restored)stop(409,'Проверьте возврат баллов с менеджером.');
-  await db.query("UPDATE orders SET status='cancelled',updated_at=now() WHERE id=$1",[order.id]);
-  await event(db,order,ctx.actor,'cancelled',{reason,returned:actual.restored});
+  const {restored:returned}=await require('./led').cancel(db,{orderId:order.id});
+  if(expected.restored!==returned)stop(409,'Проверьте возврат баллов с менеджером.');
+  const update=await db.query(`UPDATE orders SET status='cancelled',updated_at=now()
+    WHERE id=$1 AND status='new' AND edit_revision=$2`,[order.id,order.edit_revision]);
+  if(!update.rowCount)stop(409,'Заказ изменился. Проверьте его снова.');
+  if(ctx.manager){
+    await db.query(`INSERT INTO crm_events(subject,order_id,actor,action,category,note,reason,details)
+      VALUES($1,$2,$3,'cancelled','orders',$4,$5,$6)`,
+      [ctx.work.subject,order.id,ctx.actor.id,'Заказ № '+order.id+' отменён',reason,
+        {revision:order.edit_revision,temporary:ctx.work.temporary,returned}]);
+  }
+  // Internal notes stay in the staff timeline. The status trigger emits a
+  // single cancellation event without any notes for the buyer's channels.
+  await event(db,order,ctx.actor,'cancelled',ctx.manager?{returned}:{reason,returned});
 }
 async function show(db,req,staff){
   const {ctx,order:o}=await get(db,req,req.params.id,staff);
   const approved=await one(db,'SELECT name,created,snapshot FROM ord_approval WHERE order_id=$1',[o.id]);
   const status=(await db.query('SELECT event FROM ord_events WHERE order_id=$1',[o.id])).rows.map(e=>e.event);
   const proposals=staff?(await db.query('SELECT proposed FROM ord_attempts WHERE base_id=$1 AND sent_at IS NOT NULL ORDER BY sent_at DESC',[o.id])).rows:[];
-  return {ctx,order:o,...await agreement(db,o),approved,proposals,requested:status.includes('cancel_requested')};
+  const stock=staff&&o.status==='new'&&needsWarehouse(o.details)?
+    await deliveryStock(db,ctx,o,req.query.warehouse):null;
+  const canCancel=o.status==='new'&&handling(ctx)&&!await hasHandoff(db,o.id);
+  return {ctx,order:o,...await agreement(db,o),approved,proposals,stock,canCancel,requested:status.includes('cancel_requested')};
 }
 async function list(db,req,staff){
   if(staff){
@@ -315,4 +398,4 @@ async function decide(db,req){
   if(req.body.action!=='approve')stop(422,'Проверьте действие.');
   return confirm(db,ctx,order,req.body);
 }
-module.exports={review,submit,draft,cancel,contact,approve,get,checkout,withdraw,show,list,decide,agreement,values};
+module.exports={review,submit,draft,cancel,contact,approve,get,checkout,withdraw,cancelByManager,show,list,decide,agreement,values};

@@ -1,11 +1,38 @@
 'use strict';
 const ut=require('./ut'),pay=require('./pay');
-const {simulation,one}=ut;
+const {one}=ut;
+const demoService='00000000-0000-4000-a000-000000000888';
+async function deliverySetting(db){
+ return await one(db,'SELECT revision,enabled FROM ut_demo_delivery ORDER BY revision DESC LIMIT 1')
+   ||{revision:0,enabled:false};
+}
+async function changeDelivery(db,actor,{configRev,enable}){
+ if(typeof configRev!=='string'||!/^(0|[1-9]\d{0,9})$/.test(configRev)||+configRev>=2147483647||
+    !['0','1'].includes(enable))return {status:422};
+ const current=await deliverySetting(db);
+ if(String(current.revision)!==configRev||current.enabled===(enable==='1'))return {status:409};
+ const {rowCount}=await db.query(`INSERT INTO ut_demo_delivery(revision,enabled,actor)
+   VALUES($1,$2,$3) ON CONFLICT(revision) DO NOTHING`,[current.revision+1,!current.enabled,actor]);
+ return {ok:rowCount===1,status:rowCount?303:409};
+}
+// Only the local simulator can use this fixed service. Turning it off stops
+// new writes, including new revisions, but never strands an existing invoice.
+async function configuration(db,id,revision){
+ // Dispatch and the switch are serialized at the journal insert. Concurrent
+ // dispatches can share this lock until their documents have committed.
+ await db.query('LOCK TABLE ut_demo_delivery IN SHARE MODE');
+ const active=(await deliverySetting(db)).enabled;
+ const existing=!active&&await one(db,`SELECT 1 FROM ut_sandbox
+    WHERE order_id=$1 AND revision=$2 AND documents->0->'items' @> $3::jsonb`,
+    [id,revision,JSON.stringify([{service:demoService}])]);
+ return active||existing?{...ut.simulation,verified:true,service:demoService}:ut.simulation;
+}
 async function advance(db,id,action='accept',revision){
  const o=await ut.load(db,id);
  if(!o||!o.details.kind||revision!==o.edit_revision)return {ok:false,issue:'stale'};
  const allowed=await pay.allowed(db,'ut_dispatch');
  if(!allowed&&['accept','ready','partial','shipped'].includes(action))return {ok:false,issue:'disabled'};
+ const simulation=o.details.feeCents?await configuration(db,id,revision):ut.simulation;
  if(action==='accept'){
    const r=await ut.processJob(db,id,simulation);
    if(!r.ok)return r;
@@ -13,6 +40,8 @@ async function advance(db,id,action='accept',revision){
    const packages=o.items.map((x,i)=>({id:x.id,qty:x.qty-(action==='partial'&&i===0?1:0),
     posted:true,series:'TEST-'+i,stage:action==='shipped'?'shipped':'ready',warehouse:o.details.warehouse,revision}));
    if(action==='shipped'){
+     const permit=await require('./ops').redeliveryGate(db,o,simulation);
+     if(!permit.ok)return permit;
      const doc=await ut.state(db,id);
      for(const x of doc?.last_snapshot?.items||[])if(x.kitId)packages.push({...x,posted:true,stage:'shipped',revision,warehouse:o.details.warehouse});
    }
@@ -46,7 +75,7 @@ async function tick(db){
  const ok=await one(db,'SELECT pg_try_advisory_xact_lock(5178612) ok');
  if(!ok.ok)return;
  const send=await pay.allowed(db,'ut_dispatch');
- const {rows}=await db.query(`SELECT o.id,q.state,o.edit_revision FROM ut_queue q JOIN orders o ON o.id=q.order_id
+ const {rows}=await db.query(`SELECT o.id,q.state,o.edit_revision,o.details->>'feeCents' AS fee FROM ut_queue q JOIN orders o ON o.id=q.order_id
     LEFT JOIN ut_state u ON u.order_id=o.id
     WHERE q.state IN ('queued','lookup') OR (q.state='accepted' AND u.covered AND o.status='confirmed'
       AND o.details->>'payment'='online' AND u.paid<round(o.total*100) AND u.issue IS NULL)
@@ -57,7 +86,10 @@ async function tick(db){
  for(const row of rows){
    await db.query('SAVEPOINT one_order');
    try{
-     if(row.state==='lookup'||row.state==='queued'&&send)await ut.processJob(db,row.id,simulation);
+     if(row.state==='lookup'||row.state==='queued'&&send){
+       const cfg=Number(row.fee)>0?await configuration(db,row.id,row.edit_revision):ut.simulation;
+       await ut.processJob(db,row.id,cfg);
+     }
      await pay.sync(db,row.id);
    }catch{
      await db.query('ROLLBACK TO SAVEPOINT one_order');
@@ -77,4 +109,4 @@ function start(){
  },30000);
  interval.unref();
 }
-module.exports={advance,tick,start};
+module.exports={advance,tick,start,deliverySetting,changeDelivery};

@@ -1,8 +1,7 @@
 'use strict';
 const {inTx}=require('../db/transaction');
-const {pool}=require('../db');
 const {wrap}=require('../http/access');
-const {page}=require('../http/pages');
+const {page,flash}=require('../http/pages');
 const {html}=require('../html');
 const ord=require('../services/v2/ord');
 const view=require('../v2OrdViews');
@@ -17,6 +16,7 @@ module.exports=function register(app){
         if(!code)throw e;
         res.status(code);
         page(req,res,'Проверьте заказ',html`<section class="panel"><h1>${e.message}</h1>
+          ${/^\/manager\/v2-orders\/\d+$/.test(req.path)&&[409,422].includes(code)&&html`<p><a href="${req.path}">Открыть заказ заново</a></p>`}
           <p><a href="${req.path.startsWith('/manager/')?desk:my}">К заказам</a></p></section>`);
       }
     }));
@@ -43,11 +43,19 @@ module.exports=function register(app){
       page(req,res,'Заказы',view.list(rows,staff));
     });
     route('get',prefix+'/:id',async(req,res)=>{
-      const model=await inTx(db=>ord.show(db,req,staff));
-      const panels=await require('../services/v2/orderPanels')(pool,req,model.order,{staff});
+      const {model,panels}=await inTx(async db=>{
+        const model=await ord.show(db,req,staff);
+        const panels=await require('../services/v2/orderPanels')(db,req,model.order,{staff});
+        return {model,panels};
+      });
       page(req,res,'Заказ № '+model.order.id,view.card(model,panels));
     });
   }
+  route('post',desk+'/:id/cancel',async(req,res)=>{
+    const id=await inTx(db=>ord.cancelByManager(db,req));
+    flash(req,'ok','Заказ № '+id+' отменён.');
+    res.redirect(303,desk);
+  });
   route('post',desk+'/:id',async(req,res)=>{
     const order=await inTx(db=>ord.decide(db,req));
     res.redirect(303,desk+'/'+order.id);

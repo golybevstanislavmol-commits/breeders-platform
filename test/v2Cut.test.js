@@ -1,10 +1,9 @@
 'use strict';
 const {test}=require('node:test');
 const assert=require('node:assert/strict');
-const bcrypt=require('bcryptjs');
 const {startLocal}=require('../scripts/local-test');
 const ctx={};
-const val=text=>Object.fromEntries([...text.matchAll(/<input type="hidden" name="(\w+)" value="([^"]*)"/g)].map(m=>m.slice(1)));
+const {purchase,val}=require('./v2PurchaseFixture');
 test('CUT-01 AC-61-05 CUT-02 CUT-03 CUT-04 CUT-05 · контрольные условия',async()=>{
  const {versioned,migrate,e2e,rollback,candidate}=require('../src/services/v2/cut');
  assert.equal((await versioned(ctx,{active:3,restore:2,orderVersion:3})).orderVersion,3);
@@ -14,41 +13,7 @@ test('CUT-01 AC-61-05 CUT-02 CUT-03 CUT-04 CUT-05 · контрольные ус
  assert.equal((await candidate(ctx,{approvals:0,failed:0})).canMerge,false);
 });
 test('CUT-03 · Четыре маршрута через оплату, отгрузку, доплату, частичный возврат и повтор',async t=>{
- const {db,base,adminPhone,password,close}=await startLocal({iam:true,onBlocked(){assert.fail('network')}});
- t.after(close);
- const one=async(sql,...args)=>(await db.query(sql,args)).rows[0];
- const pass=await bcrypt.hash(password,4);
- let i=0;
- async function browser(kind){
-  const phone=kind?'+7900003070'+(++i):adminPhone;
-  const staff=['manager','lead_manager'].includes(kind);
-  let uid;
-  if(kind){
-   uid=(await one(`INSERT INTO users(phone,role,name,password_hash,city,referral_code)
-     VALUES ($1,$2,'Контрольный участник',$3,'Москва',$4) RETURNING id`,phone,staff?kind:'breeder',pass,'cut-'+i)).id;
-   await one('INSERT INTO verified_phones(uid,phone,main) VALUES($1,$2,true)',uid,phone);
-   if(!staff){
-    await one("INSERT INTO iam_memberships(user_id,kind,status,basis) VALUES($1,$2,'approved','application')",uid,kind);
-    await one('INSERT INTO iam_active(user_id,kind) VALUES($1,$2)',uid,kind);
-   }
-  }
-  let cookie='';
-  async function visit(path,b,expected=b?303:200){
-    const r=await fetch(base+path,{headers:{cookie,origin:base},redirect:'manual',...(b&&{method:'POST',body:new URLSearchParams(b)})});
-    if(r.headers.has('set-cookie'))cookie=r.headers.get('set-cookie').split(';')[0];
-    const html=await r.text();
-    assert.equal(r.status,expected,path+' '+r.status+' '+html.replace(/<[^>]*>/g,' ').replace(/\s+/g,' ').slice(-360));
-    return {html,to:r.headers.get('location'),hidden:val(html)};
-  }
-  await visit('/login',{phone,password},302);
-  return {visit,uid};
- }
- const admin=await browser(),manager=await browser('manager'),lead=await browser('lead_manager');
- const run=async callback=>{
-   await db.query('BEGIN');
-   try{const result=await callback(db);await db.query('COMMIT');return result;}
-   catch(e){await db.query('ROLLBACK');throw e;}
- };
+ const {db,one,admin,manager,lead,browser,run}=await purchase(t);
  const {id:pid}=await one("INSERT INTO products(brand,name,sku,pack,price,in_stock,stock) VALUES ('Марка','Сухой корм','FLOW','1 кг',900,true,100) RETURNING id");
  await one('INSERT INTO iam_owner_prices(product_id,price) VALUES($1,1100)',pid);
  const x='/admin/exchange';

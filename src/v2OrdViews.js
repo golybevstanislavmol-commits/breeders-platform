@@ -72,11 +72,27 @@ function checkout(m){
     <footer class="ord-send">
       <details><summary>${amount(total,d.feeCents)}</summary>${breakdown(d,l.redeem)}</details>
       <button class="btn" name="action" value="submit">${edit?'Сохранить изменения':staff?'Создать':'Оформить заказ'}</button>
-      ${staff&&d.feeCents!==null&&(d.date||d.method==='pickup')&&html`<button class="btn" name="action" value="confirm">Создать и подтвердить</button>`}
+      ${staff&&d.feeCents!==null&&((d.date&&d.warehouse)||d.method==='pickup')&&html`<button class="btn" name="action" value="confirm">Создать и подтвердить</button>`}
     </footer></form><script src="/v2Ord.js" defer></script>`;
 }
+function warehousePicker(o,stock){
+  if(!stock)return '';
+  if(!stock.choices.length)return html`<p role="alert">Нет доступных складов доставки. Попросите администратора настроить склады в разделе товаров.</p>`;
+  return html`<form method="get" class="form" action="/manager/v2-orders/${o.id}#stock">
+    <label id="stock">Склад доставки<select name="warehouse" required>
+      <option value="">Выберите склад</option>
+      ${stock.choices.map(x=>html`<option value="${x.id}" ${x.id===stock.warehouse?'selected':''}>${x.label}</option>`)}
+    </select></label>
+    <button class="btn" type="submit">Проверить склад</button>
+  </form>
+  ${stock.check&&html`<p><strong>${{
+      shortage:'Не хватает на всю партию',unknown:'Наличие нужно уточнить',complete:'Вся партия в наличии'
+    }[stock.result]}</strong></p>
+    <ul>${stock.items.map(x=>html`<li>${x.name} · ${x.pack} · ${x.qty} шт. · ${x.shortage?'Не хватает':x.stockLabel}</li>`)}</ul>
+    <p>Согласуйте с покупателем дату доставки всей партии. Количество и состав заказа сохранятся.</p>`}`;
+}
 function card(model,panels){
-  const {ctx,order:o,contactRequired,approved,requested,proposals,previous}=model;
+  const {ctx,order:o,contactRequired,approved,requested,proposals,previous,canCancel}=model;
   const d=o.details,staff=ctx.manager,open=o.status==='new',cancelled=o.status==='cancelled';
   return html`${styles}<p><a href="${staff?'/manager/v2-orders':'/app/orders'}">← Заказы</a></p>
     <section class="panel"><h1 class="h1">${o.v2Label||"Заказ № "+o.id}</h1>
@@ -102,22 +118,33 @@ function card(model,panels){
           <a href="/app/orders/${o.id}">Оставить заказ</a></form></details>`}`}
     </section>
     ${panels}
-    <section class="panel"><h2>Состав заказа</h2>${lines(o.items)}${breakdown(d,o.points_used)}
+    <section class="panel"><h2>Состав заказа</h2>${lines(model.stock?.items||o.items)}${breakdown(d,o.points_used)}
       ${approved&&(+approved.snapshot.total!==+o.total||!require('node:util').isDeepStrictEqual(approved.snapshot.items,o.items))&&html`
        <details><summary>Что изменилось</summary><p>При подтверждении · ${rub(approved.snapshot.total)}</p>${lines(approved.snapshot.items)}</details>`}</section>
     ${staff&&html`<section class="panel"><h2>Обработка заказа</h2>
       <p>${memberLabel(d.kind)} · Подтверждённых покупок · ${previous}</p>
       <p>${ctx.user.name} · ${ctx.user.phone} · ${require('./services/v2/ship').contactsList[d.contact]}</p>
-      <p><a href="/manager/crm/orders/${o.id}">Перейти к задачам и контактам</a></p>
+      <p><a href="/manager/crm/orders/${o.id}">${open&&!o.taken_at&&ctx.work.worker===ctx.actor.id?
+        'Взять в работу или записать контакт':'Перейти к задачам и контактам'}</a></p>
       ${proposals.map(({proposed:p})=>html`<details open><summary>Редакция покупателя</summary>
         ${lines(p.items)}${summary(p.details,p.total)}</details>`)}
       ${approved&&html`<p>Подтвердил · ${approved.name} · ${approved.created.toLocaleString('ru-RU',{timeZone:'Europe/Moscow'})} МСК</p>`}
-      ${open&&html`<form method="post" class="form">
+      ${warehousePicker(o,model.stock)}
+      ${open&&(!model.stock||model.stock.check)&&html`<form method="post" class="form">
+        ${model.stock&&html`<strong>Склад для подтверждения · ${model.stock.choices.find(x=>x.id===model.stock.warehouse).label}</strong>
+          ${field('warehouse',model.stock.warehouse)}${field('warehouseCheck',model.stock.check)}`}
         ${field('revision',o.edit_revision)}${field('action','approve')}
         ${d.feeCents===null&&html`<label>Согласованная доставка, ₽<input name="fee" inputmode="decimal" required></label>`}
         ${model.needsDate&&html`<label>Согласованная дата<input name="date" type="date" required></label>`}
         ${contactRequired?html`<button class="btn" name="agreed" value="1">Согласовано с клиентом · Подтвердить</button>`:
-          html`<button class="btn">Подтвердить</button>`}</form>`}</section>`}`;
+          html`<button class="btn">Подтвердить</button>`}</form>`}
+      ${canCancel&&html`<details><summary>Отменить заказ</summary>
+        <p>Заказ не уйдёт в 1С.${o.points_used>0&&' Вернём баллы · '+o.points_used}</p>
+        <form method="post" action="/manager/v2-orders/${o.id}/cancel" class="form">
+          ${field('revision',o.edit_revision)}${field('workVersion',ctx.work.version)}
+          <label>Причина отмены · только для сотрудников<textarea name="reason" maxlength="500" required></textarea></label>
+          <button class="btn" name="action" value="cancel">Подтвердить отмену заказа № ${o.id}</button>
+        </form></details>`}</section>`}`;
 }
 function list(rows,staff){
   const prefix=staff?'/manager/v2-orders':'/app/orders';

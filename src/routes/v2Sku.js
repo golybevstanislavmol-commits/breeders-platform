@@ -10,6 +10,7 @@ const sku=require('../services/v2/sku');
 const content=require('../services/v2/skuContent');
 const {stockSql,stockJoin}=require('../services/v2/skuStock');
 const shop=require('../services/v2/iamShop');
+const demo=require('../services/v2/skuDemo');
 
 function handle(fn){
   return wrap(async(req,res)=>{
@@ -28,6 +29,23 @@ const state=p=>[p.hidden&&'Скрыт вручную',p.state==='review'&&'Ну�
   .filter(Boolean).join(' · ')||'В каталоге';
 const title=p=>[p.brand,p.name,p.pack,'арт. '+(p.sku||p.id)].filter(Boolean).join(' · ');
 
+async function demoPanel(c){
+  const {applied,count}=await demo.status(pool);
+  if(applied)return html`<section class="panel">
+    <h2>Тестовые остатки · Москва</h2>
+    <p>${count?`Фасовок с тестовыми остатками в каталоге · ${count}`:'Тестовые остатки отключены.'}</p>
+    <a href="/manager/sku">Посмотреть остатки</a>
+  </section>`;
+  if(!count)return '';
+  return html`<form method="post" action="/admin/sku/demo-stock" class="form panel">${revision(c)}
+    <h2>Тестовые остатки · Москва</h2>
+    <p>Для проверки покупки на стенде доступно фасовок · ${count}. Для каждой укажем 0, 1, 5 или 12 упаковок.
+    Цены заводчиков и владельцев останутся прежними. После первого импорта тестовые остатки отключатся.</p>
+    <label><input type="checkbox" name="confirm" value="yes" required> Загрузить один раз только для тестовых товаров</label>
+    <button class="btn">Загрузить тестовые остатки</button>
+  </form>`;
+}
+
 async function overview(req,res){
   const c=await sku.config(pool);
   const q=String(req.query.q||'').trim().slice(0,120);
@@ -36,6 +54,7 @@ async function overview(req,res){
     WHERE concat_ws(' ',p.name,p.sku,p.brand,p.id) ILIKE '%'||$1||'%'
     ORDER BY CASE m.state WHEN 'review' THEN 0 WHEN 'missing' THEN 1 ELSE 2 END,p.id LIMIT 101`,[q]);
   page(req,res,'Управление каталогом',html`<h1>Управление каталогом</h1>
+    ${await demoPanel(c)}
     <section class="panel">
     <a href="/manager/sku">Остатки по складам</a>
     <form class="form" method="get"><label>Название, артикул или номер<input name="q" value="${q}"></label>
@@ -99,13 +118,13 @@ async function product(req,res){
 async function warehouse(req,res){
   if(!isStaff(req.user)&&!req.user.is_admin) return res.sendStatus(403);
   const {cities}=await sku.config(pool);
-  const {rows}=await pool.query(`SELECT p.sku,p.name,p.brand,p.pack,p.id,stock.warehouse,
-    floor((${stockSql})/nullif(p.onec_units,0))::int AS qty
-    FROM products p JOIN sku_stock stock ON ${stockJoin} ORDER BY stock.warehouse,p.id`);
+  const {rows}=await pool.query(`SELECT p.sku,p.name,p.brand,p.pack,p.id,stock.warehouse,stock.demo,
+    floor((${stockSql})/nullif(stock.units,0))::int AS qty
+    FROM products p JOIN sku_inventory stock ON ${stockJoin} ORDER BY stock.warehouse,p.id`);
   const name=w=>Object.keys(cities).filter(k=>cities[k]===w).join(', ')||w;
   page(req,res,'Остатки',html`<h1>Остатки по складам</h1><section class="panel">
     <p>Количество указано в полных упаковках. Остатки разных фасовок одной номенклатуры не складываются.</p>
-    ${rows.length?rows.map(p=>html`<p>${title(p)} · ${name(p.warehouse)} · <b>${p.qty} шт.</b></p>`):'Снимок остатков ещё не загружен.'}
+    ${rows.length?rows.map(p=>html`<p>${title(p)} · ${name(p.warehouse)}${p.demo?" · тест":""} · <b>${p.qty} шт.</b></p>`):'Снимок остатков ещё не загружен.'}
     </section>`);
 }
 
@@ -149,6 +168,7 @@ module.exports=function register(app){
   app.get('/admin/sku',admin,handle(overview));
   app.post('/admin/sku/settings',admin,change((db,r)=>sku.settings(db,r.user,r.body)));
   app.post('/admin/sku/import',admin,change((db,r)=>sku.publish(db,r.user,sku.parse(r.body.snapshot),r.body.revision)));
+  app.post('/admin/sku/demo-stock',admin,change((db,r)=>demo.install(db,r.user,r.body)));
   app.get('/admin/sku/:id',admin,handle(product));
   app.post('/admin/sku/:id',admin,change((db,r)=>content.edit(db,r.user,shop.positiveInt(r.params.id),r.body),
     r=>'/admin/sku/'+r.params.id));

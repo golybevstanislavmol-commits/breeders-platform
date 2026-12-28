@@ -12,27 +12,26 @@ function stage(o,s,staff){
 }
 const labels={refunded:'Возврат подтверждён',pending:'Ожидает оплаты',review:'Уточняем оплату',waiting:'Заказ согласовывается',paid:'Оплачено',
  overpaid:'Переплата',expired:'Срок оплаты истёк',cancelled:'Заказ отменён'};
-const diff=doc=>html`<ul>${doc.items.map(x=>html`<li>${x.sku||'Доставка'} · ${x.qty} шт. · ${rub(x.cash/100)}</li>`)}</ul>
- <p>Итого ${rub(doc.total/100)}${doc.date&&' · '+doc.date}</p>`;
+const difference=require('./orderDifference');
 async function panels(db,req,o,{staff}){
  const s=await ut.state(db,o.id);
  const link=o.details.payment==='online'&&o.details.kind;
- const b=link?await require('../../db/transaction').inTx(c=>pay.sync(c,o.id,{register:false})):null;
- const label=stage(o,s,staff);
- const different=s?.posted&&ut.changes({},{initial:s.first_snapshot,changes:[s.last_snapshot]}).showDiff;
- const settle=s&&Number(s.paid)>=Math.round(o.total*100)&&!s.issue;
+ const b=link?await pay.sync(db,o.id,{register:false}):null;
+ const current=s?.posted&&s.revision===o.edit_revision&&(!s.issue||s.issue==='settlement');
+ const label=stage(o,current?s:null,staff);
+ const changes=current&&ut.changes({},{initial:s.first_terms||s.first_snapshot,changes:[s.last_terms||s.last_snapshot]});
+ const settle=current&&Number(s.paid)>=Math.round(o.total*100)&&!s.issue;
  const publicId=ut.accepted({},{site:o.id,number:s?.number,posted:s?.posted}).label;
  o.v2Label=staff&&s?.number?'Заказ № '+o.id+' · 1С № '+s.number:publicId;
  o.v2Stage=label;
  o.canRepeat=!staff&&settle&&s.shipped&&!!(await ut.one(db,
    'SELECT 1 FROM rep_lines WHERE order_id=$1 AND uid=$2 AND kind=$3 LIMIT 1',[o.id,o.user_id,o.details.kind]));
  return html`
-  ${s?.posted&&html`<section class="panel"><h2>Получение</h2>
+  ${current&&html`<section class="panel"><h2>Получение</h2>
     <ol><li>Заказ создан · ${stamp(o.created_at)}</li><li>Подтверждён · ${stamp(s.accepted_at)}</li>
        <li>${s.covered?'Состав собран':'Сборка'}</li>
        ${(s.shipped||s.ready&&o.details.method==='pickup')&&html`<li>${label}</li>`}</ol>
-    ${different&&html`<details><summary>Что изменилось</summary><h3>При подтверждении</h3>${diff(s.first_snapshot)}
-       <h3>Сейчас</h3>${diff(s.last_snapshot)}</details>`}</section>`}
+    ${difference.render(changes)}</section>`}
   ${staff&&s?.issue&&html`<p role="alert">Проверьте обмен · ${s.issue==='terms'?'Склад, сумму и услугу доставки':s.issue}</p>`}
   ${b&&html`<section class="panel"><h2>Оплата</h2>
      <p>${staff&&b.paid?'Сбер · ':''}${labels[b.state]}${b.paid>0&&' · '+rub(b.paid/100)}</p>
@@ -48,6 +47,6 @@ async function panels(db,req,o,{staff}){
   ${await require('./ops').panel(db,req,o,{staff})}
   ${await require('./msg').panel(db,req,o,{staff})}
   ${await require('./ret').panel(db,req,o,{staff})}
-  ${!link&&s?.posted&&html`<p>${settle?'Оплачено':o.details.paymentLabel} · ${rub(Number(s.paid)/100)}</p>`}`;
+  ${!link&&current&&html`<p>${settle?'Оплачено':o.details.paymentLabel} · ${rub(Number(s.paid)/100)}</p>`}`;
 }
 module.exports=panels;

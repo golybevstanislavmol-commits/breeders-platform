@@ -24,7 +24,7 @@ LL38-04-04,Семья пришла сама,IAM-05,На проверке,AC-04-0
 LL38-04-05,Первый вход владельца,CAT-01,На проверке,AC-04-05,test/v2Cat.test.js,results/CAT.md
 LL38-04-06,У одного человека несколько питомцев или ролей,IAM-08,На проверке,AC-04-06,test/v2Invitation.test.js,results/IAM-08.md · ca50e87
 LL38-05-01,Заводчик отправил заявку,IAM-06,На проверке,AC-05-01,test/v2IamShop.test.js,results/IAM-06.md · ca50e87
-LL38-05-02,Как показать наличие каждой фасовки,SKU-03,На проверке,AC-05-02,test/v2Sku.test.js,results/SKU.md
+LL38-05-02,Как показать наличие каждой фасовки,SKU-03,На проверке,AC-05-02,"test/v2Sku.test.js, test/v2SkuDemo.test.js",results/SKU.md
 LL38-05-03,Корзина во время проверки,CART-01,На проверке,AC-05-03,test/v2Cart.test.js,results/CART.md
 LL38-05-04,"Заводчик закрыл сайт, пока ждал ответа",IAM-06,На проверке,AC-05-04,test/v2Iam.test.js,results/IAM-06.md · ca50e87
 LL38-05-05,Одобрение пришло во время просмотра,IAM-06,На проверке,AC-05-05,"test/v2Iam.test.js, test/v2IamShop.test.js",results/IAM-06.md · ca50e87
@@ -43,7 +43,7 @@ LL38-07-04,Получатель и связь,SHIP-01,На проверке,AC-0
 LL38-07-05,Комментарий к адресу,SHIP-01,На проверке,AC-07-05,test/v2Ship.test.js,results/SHIP.md
 LL38-07-06,Есть вся партия и известен маршрут,SHIP-03,На проверке,AC-07-06,test/v2Ship.test.js,results/SHIP.md
 LL38-07-07,Не хватает хотя бы одной позиции,SHIP-03,На проверке,AC-07-07,test/v2Ship.test.js,results/SHIP.md
-LL38-07-08,"Адрес указан, маршрута нет","SHIP-02, UT-02","Частично · нужна сверка, Частично · симуляция",AC-07-08,"test/v2Ship.test.js, test/v2Ut.test.js","results/SHIP.md, results/UT.md"
+LL38-07-08,"Адрес указан, маршрута нет","SHIP-02, UT-02","Частично · нужна сверка, Частично · симуляция",AC-07-08,"test/v2DeliveryScenario.test.js, test/v2Ship.test.js, test/v2Ut.test.js","results/SHIP.md, results/UT.md"
 LL38-07-09,Сумма ниже минимума по маршруту,SHIP-02,Частично · нужна сверка,AC-07-09,test/v2Ship.test.js,results/SHIP.md
 LL38-07-10,Бесплатная доставка и списание баллов,SHIP-02,Частично · нужна сверка,AC-07-10,test/v2Ship.test.js,results/SHIP.md
 LL38-07-11,Как добрать до бесплатной доставки,SHIP-02,Частично · нужна сверка,AC-07-11,test/v2Ship.test.js,results/SHIP.md
@@ -73,12 +73,12 @@ LL38-07-34,Менеджер начал работу во время правки
 LL38-07-35,Причина отмены по желанию,ORD-04,На проверке,AC-07-35,test/v2Ord.test.js,results/ORD.md
 LL38-07-36,Вернуть товары в корзину,REP-03,На проверке,AC-07-36,test/v2Rep.test.js,results/REP.md
 LL38-08-01,Новый клиент в общей очереди,CRM-03,На проверке,AC-08-01,test/v2Crm.test.js,results/CRM.md
-LL38-08-02,Новый заводчик · первый заказ,ORD-05,На проверке,AC-08-02,test/v2Ord.test.js,results/ORD.md
-LL38-08-03,Заводчик · повтор или прежняя покупка в архиве,ORD-05,На проверке,AC-08-03,test/v2Ord.test.js,results/ORD.md
+LL38-08-02,Новый заводчик · первый заказ,ORD-05,На проверке,AC-08-02,"test/v2DeliveryWarehouse.test.js, test/v2Ord.test.js",results/ORD.md
+LL38-08-03,Заводчик · повтор или прежняя покупка в архиве,ORD-05,На проверке,AC-08-03,"test/v2DeliveryWarehouse.test.js, test/v2Ord.test.js",results/ORD.md
 LL38-08-04,Владелец · первый и повторные заказы,ORD-05,На проверке,AC-08-04,test/v2Ord.test.js,results/ORD.md
 LL38-08-05,Оформление менеджером,ORD-06,На проверке,AC-08-05,test/v2Ord.test.js,results/ORD.md
-LL38-08-06,"Клиент не отвечает, а согласование обязательно",CRM-07,На проверке,AC-08-06,test/v2Crm.test.js,results/CRM.md
-LL38-08-07,После подтверждения,UT-01,Частично · симуляция,AC-08-07,test/v2Ut.test.js,results/UT.md
+LL38-08-06,"Клиент не отвечает, а согласование обязательно",CRM-07,На проверке,AC-08-06,"test/v2Crm.test.js, test/v2OrdManagerCancel.test.js",results/CRM.md
+LL38-08-07,После подтверждения,UT-01,Частично · симуляция,AC-08-07,"test/v2DeliveryWarehouse.test.js, test/v2Ut.test.js",results/UT.md
 LL38-09-01,Заказ оформил клиент или менеджер,ORD-05,На проверке,AC-09-01,test/v2Ord.test.js,results/ORD.md
 LL38-09-02,После заказа что-то изменилось,ORD-01,На проверке,AC-09-02,test/v2Ord.test.js,results/ORD.md
 LL38-09-03,Оплата и баллы для двух групп,LED-01,Частично · нужна сверка,AC-09-03,test/v2Led.test.js,results/LED.md
@@ -90,9 +90,9 @@ LL38-09-08,"Получение, отмена или проблема с зака
 LL38-09-09,Подтверждение после приёма заказа в 1С,UT-04,Частично · симуляция,AC-09-09,test/v2Ut.test.js,results/UT.md
 LL38-09-10,Два номера в одном заголовке,UT-04,Частично · симуляция,AC-09-10,test/v2Ut.test.js,results/UT.md
 LL38-09-11,Шкала этапов и отдельный статус оплаты,UT-06,Частично · симуляция,AC-09-11,test/v2Ut.test.js,results/UT.md
-LL38-09-12,Согласованная замена в блоке «Что изменилось»,UT-05,Частично · симуляция,AC-09-12,test/v2Ut.test.js,results/UT.md
+LL38-09-12,Согласованная замена в блоке «Что изменилось»,UT-05,Частично · симуляция,AC-09-12,"test/v2DeliveryFlow.test.js, test/v2Ut.test.js",results/UT.md
 LL38-09-13,Склад собрал только часть заказа,UT-06,Частично · симуляция,AC-09-13,test/v2Ut.test.js,results/UT.md
-LL38-09-14,Несколько изменений после подтверждения,UT-05,Частично · симуляция,AC-09-14,test/v2Ut.test.js,results/UT.md
+LL38-09-14,Несколько изменений после подтверждения,UT-05,Частично · симуляция,AC-09-14,"test/v2DeliveryFlow.test.js, test/v2Ut.test.js",results/UT.md
 LL38-09-15,Кнопка «Оплатить» в личном кабинете,PAY-02,Частично · симуляция,AC-09-15,test/v2Pay.test.js,results/PAY.md
 LL38-09-16,Напоминания об оплате по ссылке,MSG-05,Частично · симуляция,AC-09-16,test/v2Msg.test.js,results/MSG.md
 LL38-09-17,Продление оплаты активного заказа,PAY-05,Частично · симуляция,AC-09-17,test/v2Pay.test.js,results/PAY.md
@@ -106,10 +106,10 @@ LL38-09-24,"У покупателя нет ни Telegram, ни email",OPS-01,Н�
 LL38-09-25,Перенос самовывоза через менеджера,OPS-01,На проверке,AC-09-25,test/v2Ops.test.js,results/OPS.md
 LL38-09-26,Курьер не вручил заказ,OPS-02,На проверке,AC-09-26,test/v2Ops.test.js,results/OPS.md
 LL38-09-27,Оплаченный заказ остаётся в активных,OPS-03,На проверке,AC-09-27,test/v2Ops.test.js,results/OPS.md
-LL38-09-28,Доплата за повторную доставку,"UT-02, PAY-01, OPS-04","Частично · симуляция, Частично · нужна сверка",AC-09-28,"test/v2Ops.test.js, test/v2Pay.test.js, test/v2Ut.test.js","results/UT.md, results/PAY.md, results/OPS.md"
+LL38-09-28,Доплата за повторную доставку,"UT-02, PAY-01, OPS-04","Частично · симуляция, Частично · нужна сверка",AC-09-28,"test/v2DeliveryScenario.test.js, test/v2Ops.test.js, test/v2Pay.test.js, test/v2Ut.test.js","results/UT.md, results/PAY.md, results/OPS.md"
 LL38-09-29,Как фиксируем неудачный выезд,OPS-02,На проверке,AC-09-29,test/v2Ops.test.js,results/OPS.md
 LL38-09-30,Сразу сообщаем покупателю и получателю,MSG-04,Частично · симуляция,AC-09-30,test/v2Msg.test.js,results/MSG.md
-LL38-09-31,Повторный выезд до доплаты,OPS-04,Частично · нужна сверка,AC-09-31,test/v2Ops.test.js,results/OPS.md
+LL38-09-31,Повторный выезд до доплаты,OPS-04,Частично · нужна сверка,AC-09-31,"test/v2DeliveryScenario.test.js, test/v2Ops.test.js, test/v2Redelivery.test.js",results/OPS.md
 LL38-09-32,Менеджер закрывает проблему вручную,OPS-03,На проверке,AC-09-32,test/v2Ops.test.js,results/OPS.md
 LL38-09-33,Курьер ещё не выехал,"UT-02, OPS-05","Частично · симуляция, Частично · нужна сверка",AC-09-33,"test/v2Ops.test.js, test/v2Ut.test.js","results/UT.md, results/OPS.md"
 LL38-09-34,"Курьер приезжал, но заказ не вручили",OPS-05,Частично · нужна сверка,AC-09-34,test/v2Ops.test.js,results/OPS.md
@@ -302,7 +302,7 @@ LL38-33-02,Первый визит в магазин,CAT-01,На проверк�
 LL38-33-03,Каталог на телефоне,CAT-02,На проверке,AC-33-03,test/v2Cat.test.js,results/CAT.md
 LL38-33-04,С какого веса начинаем,CAT-02,На проверке,AC-33-04,test/v2Cat.test.js,results/CAT.md
 LL38-33-05,Вкусы и фасовки,CAT-02,На проверке,AC-33-05,test/v2Cat.test.js,results/CAT.md
-LL38-33-06,Наличие без точных остатков,SKU-03,На проверке,AC-33-06,test/v2Sku.test.js,results/SKU.md
+LL38-33-06,Наличие без точных остатков,SKU-03,На проверке,AC-33-06,"test/v2Sku.test.js, test/v2SkuDemo.test.js",results/SKU.md
 LL38-33-07,Сохранить и добавить,CAT-02,На проверке,AC-33-07,test/v2Cat.test.js,results/CAT.md
 LL38-34-01,Акция на другую упаковку,CALC-01,На проверке,AC-34-01,"test/v2Calc.test.js, test/v2Commerce.test.js",results/CALC.md
 LL38-34-02,Покупка поштучно,CALC-01,На проверке,AC-34-02,test/v2Calc.test.js,results/CALC.md

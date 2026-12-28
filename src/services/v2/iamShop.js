@@ -5,11 +5,11 @@ const { totalFor } = require('../../money');
 
 // Только для фикстур из тестового каталога. У владельца нет запасной оптовой цены.
 async function seedOwnerPrices(db) {
-  const demo = require('../../../data/test-catalog.json');
+  const {samples} = require('./skuDemo');
   await db.query(`INSERT INTO iam_owner_prices(product_id,price)
     SELECT p.id,d.price FROM unnest($1::text[],$2::numeric[]) d(external_id,price)
     JOIN products p USING (external_id) ON CONFLICT DO NOTHING`,
-  [demo.map(p => p.external_id), demo.map((_, index) => 3100 + index * 25)]);
+  [samples.map(p => p.external_id), samples.map(p => p.owner_price)]);
 }
 
 function canBrowse(iam) {
@@ -48,7 +48,7 @@ const sale=`p.active AND p.onec_issue IS NULL AND NOT coalesce(meta.hidden,false
   AND coalesce(meta.state,'active')='active'`;
 const fields=`p.id,p.name,p.brand,p.category,p.pack,p.sku,p.weight,p.image,p.images,
   meta.line_id,coalesce(meta.similar_ids,'{}') AS "similar", (${sale}) AS active,
-  cfg.low,cfg.high,place.city AS "stockCity",stock.item,stock.variant,p.onec_units,
+  cfg.low,cfg.high,place.city AS "stockCity",stock.item,stock.variant,stock.units AS onec_units,
   (${stockSql})::integer AS availability`;
 
 function locationArgs(uid,kind,location={}) {
@@ -61,7 +61,7 @@ function inventory(offset) {
   return `LEFT JOIN users u ON u.id=${uid}
     LEFT JOIN iam_applications app ON app.user_id=u.id AND app.kind=${kind}
     CROSS JOIN LATERAL (SELECT coalesce(${city}::text,app.details->>'city',u.city) AS city) place
-    LEFT JOIN sku_stock stock ON ${stockJoin} AND stock.warehouse=
+    LEFT JOIN sku_inventory stock ON ${stockJoin} AND stock.warehouse=
       CASE WHEN ${forced}::boolean THEN ${wh}::uuid ELSE
         (cfg.cities->>translate(trim(place.city),
          'ABCDEFGHIJKLMNOPQRSTUVWXYZАБВГДЕЁЖЗИЙКЛМНОПРСТУФХЦЧШЩЪЫЬЭЮЯё',

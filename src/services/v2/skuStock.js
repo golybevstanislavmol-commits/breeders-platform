@@ -1,6 +1,6 @@
 'use strict';
 
-const {ref,zero}=require('../../onec/identity');
+const {ref}=require('../../onec/identity');
 const {registers}=require('../../onec/stockRegisters');
 const {snapshot:combine}=require('../../onec/stockSnapshot');
 const {validDay}=require('../../delivery/runs');
@@ -78,5 +78,5 @@ const stockSql=`CASE WHEN stock.item IS NULL THEN NULL
     ELSE least(stock.available,coalesce((SELECT sum(t.units) FROM jsonb_to_recordset(stock.lots)
       AS t(units int,expiry date) WHERE t.expiry >= (now() AT TIME ZONE 'Europe/Moscow')::date),0))
     END`;
-const stockJoin=`stock.item=p.onec_ref AND stock.variant=coalesce(p.onec_variant,'${zero}')`;
+const stockJoin='stock.product_id=p.id';
 module.exports={snapshot,stockSql,stockJoin};

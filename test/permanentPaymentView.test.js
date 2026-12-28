@@ -60,7 +60,7 @@ test('Открытие и обновление показывают остато
     assert.match(page.html,/Сумма заказа<\/dt><dd>500,75 ₽/);
     assert.match(page.html,/Оплачено<\/dt><dd>300 ₽/);
     assert.match(page.html,/К доплате<\/dt><dd>200,75 ₽/);
-    assert.match(page.html,/01\.01\.99, 22:40 МСК/);
+    assert.doesNotMatch(page.html,/Оплатить можно до|01\.01\.99|22:40|МСК/);
     assert.match(page.html,/action="\/pay\/confirm"/);
     assert.match(page.html,/name="ticket" value="approved-amount"/);
     assert.match(page.html,/Доплатить 200,75 ₽/);
@@ -115,7 +115,7 @@ test('При возврате из банка и повторном открыт
           assert.match(html,/300 ₽/);
           assert.match(html,/Доплатить 200,75 ₽/);
         }
-        assert.match(html,/01\.01\.99, 22:40 МСК/);
+        assert.doesNotMatch(html,/Оплатить можно до|01\.01\.99|22:40|МСК/);
         assert.match(html,/action="\/pay\/confirm"/);
         assert.match(html,/name="ticket" value="approved-amount"/);
       } else {
@@ -208,6 +208,8 @@ test('Одна ссылка для просмотра после оплаты и
   assert.ok(panel.includes('readonly value="'+url+'"'));
   assert.match(panel,/name="kopecks" value="50075"/);
   assert.match(panel,/История платежей · 2/);
+  assert.match(panel,/Оплатить можно до 01\.01\.99, 22:40 МСК/);
+  assert.doesNotMatch(String(customerPayment(link)),/Оплатить можно до|01\.01\.99|22:40 МСК/);
   assert.match(panel,/Банк-1[^]*01\.01\.26, 03:00 МСК[^]*Банк-2/);
   assert.match(panel,/value="sms"/);
   assert.match(String(customerPayment(link)),/Доплатить/);

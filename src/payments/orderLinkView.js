@@ -57,7 +57,7 @@ function amounts(link,view) {
 
 function guidance(link,{state,canPay,url,audience}) {
   const staff=audience==='staff';
-  if (canPay) return link.expires && 'Оплатить можно до '+stamp(link.expires);
+  if (canPay) return staff && link.expires && 'Оплатить можно до '+stamp(link.expires);
   if (state==='waiting') {
     if (staff) return 'Оплата станет доступна после оформления расходного ордера на весь заказ.';
     return audience==='customer' && !url ? 'Ссылка на оплату появится здесь после согласования.' :

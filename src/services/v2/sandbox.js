@@ -30,6 +30,7 @@ async function configuration(db,id,revision){
 async function advance(db,id,action='accept',revision){
  const o=await ut.load(db,id);
  if(!o||!o.details.kind||revision!==o.edit_revision)return {ok:false,issue:'stale'};
+ if(o.status==='cancelled'&&action!=='refresh')return {ok:false,issue:'cancelled'};
  const allowed=await pay.allowed(db,'ut_dispatch');
  if(!allowed&&['accept','ready','partial','shipped'].includes(action))return {ok:false,issue:'disabled'};
  const simulation=o.details.feeCents?await configuration(db,id,revision):ut.simulation;
@@ -50,20 +51,16 @@ async function advance(db,id,action='accept',revision){
    if(!result.rowCount)return {ok:false,issue:'revision'};
    const r=await ut.reconcile(db,id,simulation);
    if(!r.ok)return r;
- }else if(action==='bank'){
-   const {rowCount}=await db.query(`UPDATE pay_sandbox s SET status='paid' FROM pay_attempts a
-     WHERE a.order_id=$1 AND a.id=s.attempt_id AND a.revision=$2 AND a.status='pending'
-     AND a.until_at>now() AND s.status='pending' AND a.amount=s.amount`,[id,revision]);
-   if(!rowCount)return {ok:false,issue:'no_attempt'};
  }else if(action==='settle'){
-   const {rows}=await db.query(`SELECT s.bank_id,a.amount FROM pay_attempts a JOIN pay_sandbox s ON a.id=s.attempt_id
-    WHERE a.order_id=$1 AND s.status='paid' AND s.amount=a.amount`,[id]);
    const state=await ut.state(db,id);
    if(!state||state.issue||state.revision!==revision||o.status!=='confirmed')return {ok:false,issue:'missing'};
-   const payments=o.details.payment==='online'?rows.map(r=>({ref:'B-'+r.bank_id,posted:true,method:'card',paid:+r.amount,
-      orderRef:state.ref,bankId:r.bank_id})):[{ref:'C-'+id,posted:true,method:'cash',paid:Math.round(o.total*100),orderRef:state.ref}];
-   if(!payments.length)return {ok:false,issue:'no_payment'};
-   await db.query('UPDATE ut_sandbox SET payments=$2 WHERE order_id=$1',[id,JSON.stringify(payments)]);
+   if(o.details.payment==='online'){
+     const reflected=await require('./reflectPayment')(db,o,state);
+     if(!reflected.ok)return reflected;
+   }else{
+     const payments=[{ref:'C-'+id,posted:true,method:'cash',paid:Math.round(o.total*100),orderRef:state.ref}];
+     await db.query('UPDATE ut_sandbox SET payments=$2 WHERE order_id=$1',[id,JSON.stringify(payments)]);
+   }
    const r=await ut.reconcile(db,id,simulation);
    if(!r.ok)return r;
  }else if(action!=='refresh')return {ok:false,issue:'action'};
@@ -109,4 +106,4 @@ function start(){
  },30000);
  interval.unref();
 }
-module.exports={advance,tick,start,deliverySetting,changeDelivery};
+module.exports={advance,tick,start,deliverySetting,changeDelivery,configuration};

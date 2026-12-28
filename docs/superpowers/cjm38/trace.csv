@@ -66,27 +66,27 @@ LL38-07-27,Выбранный рейс заполнен,ORD-01,На провер
 LL38-07-28,Сразу в карточку заказа,ORD-02,На проверке,AC-07-28,test/v2Ord.test.js,results/ORD.md
 LL38-07-29,Пока менеджер не взял заказ,ORD-03,На проверке,AC-07-29,test/v2Ord.test.js,results/ORD.md
 LL38-07-30,Менеджер взял заказ в работу,ORD-03,На проверке,AC-07-30,test/v2Ord.test.js,results/ORD.md
-LL38-07-31,Самостоятельная отмена до подтверждения,ORD-04,На проверке,AC-07-31,test/v2Ord.test.js,results/ORD.md
+LL38-07-31,Самостоятельная отмена до подтверждения,ORD-04,На проверке,AC-07-31,test/v2Ord.test.js,results/ORD.md · results/payment-preview.md
 LL38-07-32,Что видит покупатель во время согласования,ORD-05,На проверке,AC-07-32,test/v2Ord.test.js,results/ORD.md
 LL38-07-33,Заказ уже назначен менеджеру,ORD-03,На проверке,AC-07-33,test/v2Ord.test.js,results/ORD.md
 LL38-07-34,Менеджер начал работу во время правки,ORD-03,На проверке,AC-07-34,test/v2Ord.test.js,results/ORD.md
-LL38-07-35,Причина отмены по желанию,ORD-04,На проверке,AC-07-35,test/v2Ord.test.js,results/ORD.md
+LL38-07-35,Причина отмены по желанию,ORD-04,На проверке,AC-07-35,test/v2Ord.test.js,results/ORD.md · results/payment-preview.md
 LL38-07-36,Вернуть товары в корзину,REP-03,На проверке,AC-07-36,test/v2Rep.test.js,results/REP.md
 LL38-08-01,Новый клиент в общей очереди,CRM-03,На проверке,AC-08-01,test/v2Crm.test.js,results/CRM.md
 LL38-08-02,Новый заводчик · первый заказ,ORD-05,На проверке,AC-08-02,"test/v2DeliveryWarehouse.test.js, test/v2Ord.test.js",results/ORD.md
 LL38-08-03,Заводчик · повтор или прежняя покупка в архиве,ORD-05,На проверке,AC-08-03,"test/v2DeliveryWarehouse.test.js, test/v2Ord.test.js",results/ORD.md
 LL38-08-04,Владелец · первый и повторные заказы,ORD-05,На проверке,AC-08-04,test/v2Ord.test.js,results/ORD.md
 LL38-08-05,Оформление менеджером,ORD-06,На проверке,AC-08-05,test/v2Ord.test.js,results/ORD.md
-LL38-08-06,"Клиент не отвечает, а согласование обязательно",CRM-07,На проверке,AC-08-06,"test/v2Crm.test.js, test/v2OrdManagerCancel.test.js",results/CRM.md
+LL38-08-06,"Клиент не отвечает, а согласование обязательно",CRM-07,На проверке,AC-08-06,"test/v2Crm.test.js, test/v2OrdManagerCancel.test.js",results/CRM.md · results/payment-preview.md
 LL38-08-07,После подтверждения,UT-01,Частично · симуляция,AC-08-07,"test/v2DeliveryWarehouse.test.js, test/v2Ut.test.js",results/UT.md
 LL38-09-01,Заказ оформил клиент или менеджер,ORD-05,На проверке,AC-09-01,test/v2Ord.test.js,results/ORD.md
 LL38-09-02,После заказа что-то изменилось,ORD-01,На проверке,AC-09-02,test/v2Ord.test.js,results/ORD.md
 LL38-09-03,Оплата и баллы для двух групп,LED-01,Частично · нужна сверка,AC-09-03,test/v2Led.test.js,results/LED.md
-LL38-09-04,Оплата при получении,UT-07,Частично · симуляция,AC-09-04,test/v2Ut.test.js,results/UT.md
+LL38-09-04,Оплата при получении,UT-07,Частично · симуляция,AC-09-04,test/v2Ut.test.js,results/UT.md · results/payment-preview.md
 LL38-09-05,Оплата по ссылке,"PAY-01, PAY-02",Частично · симуляция,AC-09-05,test/v2Pay.test.js,results/PAY.md
-LL38-09-06,Банк принял платёж или клиент не вернулся на сайт,PAY-03,Частично · симуляция,AC-09-06,test/v2Pay.test.js,results/PAY.md
-LL38-09-07,"Сумма изменилась, ссылка истекла или платёж отклонён",PAY-04,Частично · симуляция,AC-09-07,test/v2Pay.test.js,results/PAY.md
-LL38-09-08,"Получение, отмена или проблема с заказом",ORD-04,На проверке,AC-09-08,test/v2Ord.test.js,results/ORD.md
+LL38-09-06,Банк принял платёж или клиент не вернулся на сайт,PAY-03,Частично · симуляция,AC-09-06,"test/v2BankScenario.test.js, test/v2Pay.test.js, test/v2PayStatus.test.js",results/PAY.md · results/payment-preview.md
+LL38-09-07,"Сумма изменилась, ссылка истекла или платёж отклонён",PAY-04,Частично · симуляция,AC-09-07,test/v2Pay.test.js,results/PAY.md · results/payment-preview.md
+LL38-09-08,"Получение, отмена или проблема с заказом",ORD-04,На проверке,AC-09-08,test/v2Ord.test.js,results/ORD.md · results/payment-preview.md
 LL38-09-09,Подтверждение после приёма заказа в 1С,UT-04,Частично · симуляция,AC-09-09,test/v2Ut.test.js,results/UT.md
 LL38-09-10,Два номера в одном заголовке,UT-04,Частично · симуляция,AC-09-10,test/v2Ut.test.js,results/UT.md
 LL38-09-11,Шкала этапов и отдельный статус оплаты,UT-06,Частично · симуляция,AC-09-11,test/v2Ut.test.js,results/UT.md
@@ -95,11 +95,11 @@ LL38-09-13,Склад собрал только часть заказа,UT-06,Ч
 LL38-09-14,Несколько изменений после подтверждения,UT-05,Частично · симуляция,AC-09-14,"test/v2DeliveryFlow.test.js, test/v2Ut.test.js",results/UT.md
 LL38-09-15,Кнопка «Оплатить» в личном кабинете,PAY-02,Частично · симуляция,AC-09-15,test/v2Pay.test.js,results/PAY.md
 LL38-09-16,Напоминания об оплате по ссылке,MSG-05,Частично · симуляция,AC-09-16,test/v2Msg.test.js,results/MSG.md
-LL38-09-17,Продление оплаты активного заказа,PAY-05,Частично · симуляция,AC-09-17,test/v2Pay.test.js,results/PAY.md
+LL38-09-17,Продление оплаты активного заказа,PAY-05,Частично · симуляция,AC-09-17,test/v2Pay.test.js,results/PAY.md · results/payment-preview.md
 LL38-09-18,Напоминания о доплате,MSG-05,Частично · симуляция,AC-09-18,test/v2Msg.test.js,results/MSG.md
 LL38-09-19,Передача неоплаченного заказа курьеру,MSG-05,Частично · симуляция,AC-09-19,test/v2Msg.test.js,results/MSG.md
 LL38-09-20,Готовый заказ остался в пункте выдачи,OPS-01,На проверке,AC-09-20,test/v2Ops.test.js,results/OPS.md
-LL38-09-21,Одно самостоятельное продление,PAY-05,Частично · симуляция,AC-09-21,test/v2Pay.test.js,results/PAY.md
+LL38-09-21,Одно самостоятельное продление,PAY-05,Частично · симуляция,AC-09-21,test/v2Pay.test.js,results/PAY.md · results/payment-preview.md
 LL38-09-22,От какого дня считать ожидание,OPS-01,На проверке,AC-09-22,test/v2Ops.test.js,results/OPS.md
 LL38-09-23,"Напоминание через день, задача через три",OPS-01,На проверке,AC-09-23,test/v2Ops.test.js,results/OPS.md
 LL38-09-24,"У покупателя нет ни Telegram, ни email",OPS-01,На проверке,AC-09-24,test/v2Ops.test.js,results/OPS.md
@@ -247,20 +247,20 @@ LL38-25-04,Ответственный уже есть,CRM-03,На проверк
 LL38-25-05,Постоянная передача,CRM-04,На проверке,AC-25-05,test/v2Crm.test.js,results/CRM.md
 LL38-25-06,Начался отпуск,CRM-04,На проверке,AC-25-06,test/v2Crm.test.js,results/CRM.md
 LL38-25-07,Возвращение из отпуска,CRM-04,На проверке,AC-25-07,test/v2Crm.test.js,results/CRM.md
-LL38-26-01,Начало работы,CRM-07,На проверке,AC-26-01,test/v2Crm.test.js,results/CRM.md
-LL38-26-02,Что делать первым,CRM-07,На проверке,AC-26-02,test/v2Crm.test.js,results/CRM.md
-LL38-26-03,Клиент просит перезвонить,CRM-07,На проверке,AC-26-03,test/v2Crm.test.js,results/CRM.md
-LL38-26-04,Задача без звонка,CRM-07,На проверке,AC-26-04,test/v2Crm.test.js,results/CRM.md
-LL38-26-05,После выполнения,CRM-07,На проверке,AC-26-05,test/v2Crm.test.js,results/CRM.md
-LL38-26-06,Напоминания сотруднику,CRM-07,На проверке,AC-26-06,test/v2Crm.test.js,results/CRM.md
+LL38-26-01,Начало работы,CRM-07,На проверке,AC-26-01,test/v2Crm.test.js,results/CRM.md · results/payment-preview.md
+LL38-26-02,Что делать первым,CRM-07,На проверке,AC-26-02,test/v2Crm.test.js,results/CRM.md · results/payment-preview.md
+LL38-26-03,Клиент просит перезвонить,CRM-07,На проверке,AC-26-03,test/v2Crm.test.js,results/CRM.md · results/payment-preview.md
+LL38-26-04,Задача без звонка,CRM-07,На проверке,AC-26-04,test/v2Crm.test.js,results/CRM.md · results/payment-preview.md
+LL38-26-05,После выполнения,CRM-07,На проверке,AC-26-05,test/v2Crm.test.js,results/CRM.md · results/payment-preview.md
+LL38-26-06,Напоминания сотруднику,CRM-07,На проверке,AC-26-06,test/v2Crm.test.js,results/CRM.md · results/payment-preview.md
 LL38-26-07,Задержка в общей очереди,CRM-06,На проверке,AC-26-07,test/v2Crm.test.js,results/CRM.md
 LL38-27-01,Проверить условия перед подтверждением,ORD-05,На проверке,AC-27-01,test/v2Ord.test.js,results/ORD.md
 LL38-27-02,Когда обязателен контакт,ORD-05,На проверке,AC-27-02,test/v2Ord.test.js,results/ORD.md
-LL38-27-03,Нет ответа или не хватает товара,CRM-07,На проверке,AC-27-03,test/v2Crm.test.js,results/CRM.md
+LL38-27-03,Нет ответа или не хватает товара,CRM-07,На проверке,AC-27-03,test/v2Crm.test.js,results/CRM.md · results/payment-preview.md
 LL38-27-04,Оформление самим менеджером,ORD-06,На проверке,AC-27-04,test/v2Ord.test.js,results/ORD.md
 LL38-27-05,Заказ принят в 1С,UT-01,Частично · симуляция,AC-27-05,test/v2Ut.test.js,results/UT.md
 LL38-27-06,Изменение после подтверждения,UT-05,Частично · симуляция,AC-27-06,test/v2Ut.test.js,results/UT.md
-LL38-27-07,Возникла проблема,CRM-07,На проверке,AC-27-07,test/v2Crm.test.js,results/CRM.md
+LL38-27-07,Возникла проблема,CRM-07,На проверке,AC-27-07,test/v2Crm.test.js,results/CRM.md · results/payment-preview.md
 LL38-28-01,Скоро повтор,REP-04,На проверке,AC-28-01,test/v2Rep.test.js,results/REP.md
 LL38-28-02,Задержка,REP-04,На проверке,AC-28-02,test/v2Rep.test.js,results/REP.md
 LL38-28-03,Истории мало,REP-04,На проверке,AC-28-03,test/v2Rep.test.js,results/REP.md
@@ -271,7 +271,7 @@ LL38-28-07,Результат повторной покупки,REP-06,На пр
 LL38-29-01,Что требует внимания,REP-06,На проверке,AC-29-01,test/v2Rep.test.js,results/REP.md
 LL38-29-02,Рабочие минуты,CRM-06,На проверке,AC-29-02,test/v2Crm.test.js,results/CRM.md
 LL38-29-03,Загрузка сотрудников,REP-06,На проверке,AC-29-03,test/v2Rep.test.js,results/REP.md
-LL38-29-04,Видимость задач и заметок,CRM-05,На проверке,AC-29-04,test/v2Crm.test.js,results/CRM.md
+LL38-29-04,Видимость задач и заметок,CRM-05,На проверке,AC-29-04,test/v2Crm.test.js,results/CRM.md · results/payment-preview.md
 LL38-29-05,Кому засчитать работу,REP-06,На проверке,AC-29-05,test/v2Rep.test.js,results/REP.md
 LL38-29-06,Кому засчитать покупку,REP-06,На проверке,AC-29-06,test/v2Rep.test.js,results/REP.md
 LL38-29-07,Возврат и пересчёт,REP-06,На проверке,AC-29-07,test/v2Rep.test.js,results/REP.md
@@ -294,9 +294,9 @@ LL38-32-01,Цена и действующие акции,REP-02,На прове�
 LL38-32-02,Баланс и доступное списание,REP-02,На проверке,AC-32-02,test/v2Rep.test.js,results/REP.md
 LL38-32-03,Срок действия баллов,REP-02,На проверке,AC-32-03,test/v2Rep.test.js,results/REP.md
 LL38-32-04,До следующего уровня,REP-02,На проверке,AC-32-04,test/v2Rep.test.js,results/REP.md
-LL38-32-05,Договорённости с клиентом,CRM-05,На проверке,AC-32-05,test/v2Crm.test.js,results/CRM.md
-LL38-32-06,Единая история,CRM-05,На проверке,AC-32-06,test/v2Crm.test.js,results/CRM.md
-LL38-32-07,Запись разговора и доступ,CRM-05,На проверке,AC-32-07,test/v2Crm.test.js,results/CRM.md
+LL38-32-05,Договорённости с клиентом,CRM-05,На проверке,AC-32-05,test/v2Crm.test.js,results/CRM.md · results/payment-preview.md
+LL38-32-06,Единая история,CRM-05,На проверке,AC-32-06,test/v2Crm.test.js,results/CRM.md · results/payment-preview.md
+LL38-32-07,Запись разговора и доступ,CRM-05,На проверке,AC-32-07,test/v2Crm.test.js,results/CRM.md · results/payment-preview.md
 LL38-33-01,Кому доступен каталог,IAM-06,На проверке,AC-33-01,"test/v2Iam.test.js, test/v2IamShop.test.js",results/IAM-06.md · ca50e87
 LL38-33-02,Первый визит в магазин,CAT-01,На проверке,AC-33-02,test/v2Cat.test.js,results/CAT.md
 LL38-33-03,Каталог на телефоне,CAT-02,На проверке,AC-33-03,test/v2Cat.test.js,results/CAT.md
@@ -382,7 +382,7 @@ LL38-46-01,Первый заказ и ответ на заявку,CRM-01,На �
 LL38-46-02,Клиента ищут по части номера,CRM-03,На проверке,AC-46-02,test/v2Crm.test.js,results/CRM.md
 LL38-46-03,Покупку оформляет сотрудник,CRM-03,На проверке,AC-46-03,test/v2Crm.test.js,results/CRM.md
 LL38-46-04,Временный исполнитель,CRM-04,На проверке,AC-46-04,test/v2Crm.test.js,results/CRM.md
-LL38-46-05,Нужно исправить ошибочное действие,CRM-05,На проверке,AC-46-05,test/v2Crm.test.js,results/CRM.md
+LL38-46-05,Нужно исправить ошибочное действие,CRM-05,На проверке,AC-46-05,test/v2Crm.test.js,results/CRM.md · results/payment-preview.md
 LL38-47-01,Клиент подключил канал,MSG-01,Частично · симуляция,AC-47-01,test/v2Msg.test.js,results/MSG.md
 LL38-47-02,Не удалось доставить письмо,MSG-02,Частично · симуляция,AC-47-02,test/v2Msg.test.js,results/MSG.md
 LL38-47-03,Пора оплатить или доплатить,MSG-05,Частично · симуляция,AC-47-03,test/v2Msg.test.js,results/MSG.md
@@ -401,13 +401,13 @@ LL38-49-05,Подарок закончился,CALC-03,На проверке,AC-
 LL38-50-01,Форма не отправилась,ORD-02,На проверке,AC-50-01,test/v2Ord.test.js,results/ORD.md
 LL38-50-02,После нажатия пропала связь,ORD-02,На проверке,AC-50-02,test/v2Ord.test.js,results/ORD.md
 LL38-50-03,Два человека меняют заказ,ORD-03,На проверке,AC-50-03,test/v2Ord.test.js,results/ORD.md
-LL38-50-04,Нет ответа от 1С,UT-03,Частично · симуляция,AC-50-04,test/v2Ut.test.js,results/UT.md
-LL38-50-05,Отмена после подтверждения,ORD-04,На проверке,AC-50-05,test/v2Ord.test.js,results/ORD.md
-LL38-51-01,Срок истёк в момент платежа,PAY-05,Частично · симуляция,AC-51-01,test/v2Pay.test.js,results/PAY.md
-LL38-51-02,Открыта старая сумма,"PAY-01, PAY-04",Частично · симуляция,AC-51-02,test/v2Pay.test.js,results/PAY.md
-LL38-51-03,QR в счёте или наличные,UT-07,Частично · симуляция,AC-51-03,test/v2Ut.test.js,results/UT.md
-LL38-51-04,Два списания на одну сумму,PAY-06,Частично · симуляция,AC-51-04,test/v2Pay.test.js,results/PAY.md
-LL38-51-05,Платёж пришёл после отмены,PAY-06,Частично · симуляция,AC-51-05,test/v2Pay.test.js,results/PAY.md
+LL38-50-04,Нет ответа от 1С,UT-03,Частично · симуляция,AC-50-04,test/v2Ut.test.js,results/UT.md · results/payment-preview.md
+LL38-50-05,Отмена после подтверждения,ORD-04,На проверке,AC-50-05,test/v2Ord.test.js,results/ORD.md · results/payment-preview.md
+LL38-51-01,Срок истёк в момент платежа,PAY-05,Частично · симуляция,AC-51-01,"test/v2BankScenario.test.js, test/v2Pay.test.js",results/PAY.md · results/payment-preview.md
+LL38-51-02,Открыта старая сумма,"PAY-01, PAY-04",Частично · симуляция,AC-51-02,test/v2Pay.test.js,"results/PAY.md, results/PAY.md · results/payment-preview.md"
+LL38-51-03,QR в счёте или наличные,UT-07,Частично · симуляция,AC-51-03,test/v2Ut.test.js,results/UT.md · results/payment-preview.md
+LL38-51-04,Два списания на одну сумму,PAY-06,Частично · симуляция,AC-51-04,"test/v2BankScenario.test.js, test/v2Pay.test.js, test/v2PayCases.test.js, test/v2PayStatus.test.js",results/PAY.md · results/payment-preview.md
+LL38-51-05,Платёж пришёл после отмены,PAY-06,Частично · симуляция,AC-51-05,"test/v2BankScenario.test.js, test/v2Pay.test.js, test/v2PayCases.test.js, test/v2PayStatus.test.js, test/v2StopOrder.test.js",results/PAY.md · results/payment-preview.md
 LL38-52-01,Заказ заберёт другой человек,OPS-06,На проверке,AC-52-01,test/v2Ops.test.js,results/OPS.md
 LL38-52-02,Выдача временно остановлена,OPS-05,Частично · нужна сверка,AC-52-02,test/v2Ops.test.js,results/OPS.md
 LL38-52-03,Отказ при встрече с курьером,OPS-02,На проверке,AC-52-03,test/v2Ops.test.js,results/OPS.md
@@ -456,7 +456,7 @@ LL38-60-05,Возврат корма или отказ от наборов,KIT-0
 LL38-61-01,Изменились условия программы,LEVEL-05,На проверке,AC-61-01,test/v2Level.test.js,results/LEVEL.md
 LL38-61-02,Проверка акции,CALC-04,На проверке,AC-61-02,"test/v2Calc.test.js, test/v2Commerce.test.js",results/CALC.md
 LL38-61-03,Исправление заказа,UT-05,Частично · симуляция,AC-61-03,test/v2Ut.test.js,results/UT.md
-LL38-61-04,Повторная сверка и оповещения,PAY-03,Частично · симуляция,AC-61-04,test/v2Pay.test.js,results/PAY.md
+LL38-61-04,Повторная сверка и оповещения,PAY-03,Частично · симуляция,AC-61-04,"test/v2BankScenario.test.js, test/v2Pay.test.js",results/PAY.md · results/payment-preview.md
 LL38-61-05,Ошибка в новой настройке,CUT-01,На проверке,AC-61-05,test/v2Cut.test.js,results/CUT.md
 LL38-62-01,Давно не заходил,HOME-07,Частично · нужна сверка,AC-62-01,test/v2Home.test.js,results/HOME.md
 LL38-62-02,Больше не хочу напоминаний,MSG-01,Частично · симуляция,AC-62-02,test/v2Msg.test.js,results/MSG.md

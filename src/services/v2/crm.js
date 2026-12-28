@@ -129,6 +129,8 @@ async function take(db,u,item){
 const groups=Object.freeze({phone:'Звонок',chat:'Чат',email:'Почта',personal:'Лично'});
 async function handle(db,u,type,key,b){
   const {action}=b;
+  // Payment checks can revise an open task without taking the CRM advisory lock.
+  if(type==='tasks')await db.query('SELECT id FROM crm_tasks WHERE id=$1 FOR UPDATE',[id(key)]);
   const item=await read(db,u,type,key,action==='claim');
   if(action==='claim'){
     if(b.target&&(!isLead(u)||item.lease))stop(403,'Назначает главный менеджер.');
@@ -215,6 +217,8 @@ async function details(db,u,type,key,filter){
   }
   const item=await read(db,u,type,key);
   if(profile)item.kennels=profile.kennels;
+  if(type==='tasks'&&!item.temporary)item.paymentCase=!!await one(db,
+    'SELECT 1 FROM pay_case_tasks WHERE task_id=$1 LIMIT 1',[item.task_id]);
   // A substitute has no access to any sibling work, even on the same customer.
   const rows=await db.query(`SELECT e.*,u.name FROM crm_events e JOIN users u ON u.id=e.actor
      WHERE e.subject=$1 AND ($2::text IS NULL OR e.category=$2) AND

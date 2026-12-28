@@ -41,3 +41,53 @@ CREATE TABLE IF NOT EXISTS ut_demo_delivery (
 );
 ALTER TABLE ut_state ADD COLUMN IF NOT EXISTS first_terms jsonb;
 ALTER TABLE ut_state ADD COLUMN IF NOT EXISTS last_terms jsonb;
+
+-- A new approval requeues an order but never authorizes a second creation.
+ALTER TABLE ut_queue ADD COLUMN IF NOT EXISTS dispatched boolean NOT NULL DEFAULT false;
+UPDATE ut_queue q SET dispatched=true WHERE NOT q.dispatched AND (
+ EXISTS (SELECT FROM ut_sandbox s WHERE s.order_id=q.order_id)
+ OR EXISTS (SELECT FROM ut_state s WHERE s.order_id=q.order_id AND s.posted)
+ OR EXISTS (SELECT FROM v2_events e WHERE e.order_id=q.order_id
+   AND (e.kind='accepted' OR e.kind='ut_issue' AND e.info->>'issue'='unknown')));
+
+-- Keep ownership after a receipt is unposted. A disputed legacy identity
+-- remains unassigned, so neither order can automatically claim it.
+CREATE TABLE IF NOT EXISTS ut_payment_keys (
+ payment_key text PRIMARY KEY,
+ order_id integer REFERENCES orders(id)
+);
+WITH previous AS (
+ SELECT s.order_id, position, prefix || CASE
+   WHEN value ~* '^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$' THEN lower(value)
+   ELSE value END AS payment_key
+ FROM ut_state s CROSS JOIN LATERAL jsonb_array_elements(s.movements) WITH ORDINALITY AS m(row_data,position)
+ CROSS JOIN LATERAL (VALUES ('ref:',row_data->>'ref'),('bank:',row_data->>'bankId')) AS k(prefix,value)
+ WHERE value<>''
+), inserted AS (
+ INSERT INTO ut_payment_keys(payment_key,order_id)
+ SELECT payment_key,CASE WHEN min(order_id)=max(order_id) THEN min(order_id) END
+ FROM previous GROUP BY payment_key ORDER BY payment_key ON CONFLICT DO NOTHING
+ RETURNING payment_key,order_id
+), disputed AS (
+ SELECT payment_key FROM inserted WHERE order_id IS NULL
+ UNION ALL SELECT payment_key FROM ut_payment_keys WHERE order_id IS NULL
+), withheld AS (
+ SELECT DISTINCT order_id,position FROM previous JOIN disputed USING(payment_key)
+), corrected AS (
+ SELECT s.order_id,
+   coalesce(jsonb_agg(row_data ORDER BY m.position) FILTER (WHERE w.position IS NULL),'[]') AS kept,
+   coalesce(sum((row_data->>'paid')::bigint) FILTER (WHERE w.position IS NULL),0) AS amount
+ FROM ut_state s CROSS JOIN LATERAL jsonb_array_elements(s.movements) WITH ORDINALITY AS m(row_data,position)
+ LEFT JOIN withheld w ON w.order_id=s.order_id AND w.position=m.position
+ WHERE s.order_id IN (SELECT order_id FROM withheld)
+ GROUP BY s.order_id
+)
+UPDATE ut_state s SET issue='settlement',paid=c.amount,paid_at=NULL,movements=c.kept
+ FROM corrected c WHERE s.order_id=c.order_id;
+
+-- A shipment cannot be undone by editing a delivery or refreshing its status.
+INSERT INTO v2_events(order_id,kind,event_key,info)
+ SELECT order_id,'shipment_seen',order_id||':shipment_seen:first',jsonb_build_object('revision',revision)
+ FROM ut_state WHERE shipped OR shipped_at IS NOT NULL
+ ON CONFLICT(event_key) DO NOTHING;
+CREATE INDEX IF NOT EXISTS ut_payment_keys_order ON ut_payment_keys(order_id);

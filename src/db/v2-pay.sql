@@ -12,7 +12,15 @@ CREATE TABLE IF NOT EXISTS pay_sandbox (
  status text NOT NULL DEFAULT 'pending' CHECK(status IN ('pending','paid','closed','expired','unknown')),
  amount bigint NOT NULL CHECK(amount>0),merchant_number text NOT NULL UNIQUE
 );
+ALTER TABLE pay_sandbox ADD COLUMN IF NOT EXISTS scenario_revision integer NOT NULL DEFAULT 1;
 CREATE TABLE IF NOT EXISTS v2_controls (
  name text PRIMARY KEY,enabled boolean NOT NULL DEFAULT true
 );
 INSERT INTO v2_controls(name) VALUES('ut_dispatch'),('payment_registration'),('notifications') ON CONFLICT DO NOTHING;
+
+-- A payment fact stays assigned after its task is completed.
+CREATE TABLE IF NOT EXISTS pay_case_tasks (
+ event_id bigint PRIMARY KEY REFERENCES v2_events(id),
+ task_id integer NOT NULL REFERENCES crm_tasks(id)
+);
+CREATE INDEX IF NOT EXISTS pay_case_by_task ON pay_case_tasks(task_id);

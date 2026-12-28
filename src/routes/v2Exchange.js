@@ -71,20 +71,25 @@ function installPublic(app){
  }));
 }
 
-const labels={accept:'Сверить с 1С',partial:'Часть собрана',ready:'Готов к выдаче',shipped:'Отгружен',bank:'Платёж в банке',settle:'Отразить в 1С',refresh:'Проверить'};
+const bank=require('../services/v2/bankScenario');
+const view=require('../v2ExchangeViews');
+const labels={accept:'Сверить с 1С',partial:'Часть собрана',ready:'Готов к выдаче',shipped:'Отгружен',settle:'Отразить в 1С',refresh:'Проверить'};
 const root='/admin/exchange';
 const only=(req,res,next)=>req.user?.is_admin?next():res.sendStatus(403);
 module.exports=function(app){
  installPublic(app);
  app.get(root,only,wrap(async(req,res)=>{
-   const {rows}=await pool.query(`SELECT o.id,o.total,o.status,o.edit_revision,q.state,u.number,u.issue,u.ready,u.covered,u.shipped,u.paid,
-    (SELECT status FROM pay_attempts WHERE order_id=o.id ORDER BY id DESC LIMIT 1) payment
+   const {rows}=await pool.query(`SELECT o.id,o.total,o.status,o.edit_revision,q.state,u.number,u.issue,u.ready,u.covered,u.shipped,u.paid,u.movements,
+    EXISTS(SELECT FROM ret_units t WHERE t.order_id=o.id) AS returns,
+    o.details->>'payment' AS payment
     FROM orders o LEFT JOIN ut_queue q ON q.order_id=o.id LEFT JOIN ut_state u ON u.order_id=o.id
     WHERE o.details ? 'kind' ORDER BY o.id DESC LIMIT 100`);
+   const attempts=await bank.list(pool,rows.map(r=>r.id));
    const toggles=(await pool.query('SELECT * FROM v2_controls ORDER BY name')).rows;
    const delivery=await sandbox.deliverySetting(pool);
    const names={ut_dispatch:'Передача в 1С',payment_registration:'Новые ссылки',notifications:'Уведомления'};
-   page(req,res,'Тестовый обмен',html`<h1>Тестовый обмен</h1>
+   page(req,res,'Тестовый обмен',html`<link rel="stylesheet" href="/v2Exchange.css">
+    <div class="ex-wrap"><h1>Тестовый обмен</h1>
     <section class="panel"><p>Все действия выполняются внутри тестовой базы. Деньги не списываются, сообщения клиентам не отправляются.</p>
     ${toggles.map(t=>html`<form action="${root}" method="post">
       <input type="hidden" name="feature" value="${t.name}"><input type="hidden" name="previous" value="${Number(t.enabled)}">
@@ -102,12 +107,7 @@ module.exports=function(app){
       </form>
     </section>
     ${!rows.length&&html`<p>Пока нет тестовых заказов.</p>`}
-    ${rows.map(r=>html`<section class="panel"><h2><a href="/manager/v2-orders/${r.id}">Заказ № ${r.id}</a> · ${rub(r.total)}</h2>
-      <p>${r.number||'Ждём подтверждение'} · ${r.state||'Без отправки'} · ${r.shipped?'Отгружен':r.ready?'Готов к выдаче':'Сборка'} · ${r.payment||'Без платежа'} · в 1С ${rub(Number(r.paid)/100)}</p>
-      ${r.issue&&html`<p role="alert">${r.issue==='terms'?'Проверьте склад, итог заказа и привязку услуги доставки.':'Требуется сверка · '+r.issue}</p>`}
-      <form class="iam-actions" method="post"><input type="hidden" name="id" value="${r.id}">
-       <input type="hidden" name="revision" value="${r.edit_revision}">
-       ${Object.entries(labels).map(([k,title])=>html`<button class="btn small" name="action" value="${k}">${title}</button>`)}</form></section>`)}`);
+    ${rows.map(r=>view.order(r,attempts.get(r.id)||[],labels))}</div>`);
  }));
  app.post(root,only,wrap(async(req,res)=>{
    const b=req.body;
@@ -121,13 +121,19 @@ module.exports=function(app){
       return {ok:!!rowCount};
     }
     const id=idOf(b.id);
-    if(!id||!Object.hasOwn(labels,b.action))return {status:422};
+    if(id&&typeof b.action==='string'&&Object.hasOwn(bank.actions,b.action)){
+      return bank.apply(db,{id,revision:idOf(b.revision),attempt:idOf(b.attempt),scenarioRev:idOf(b.scenarioRev),
+        action:b.action,actor:user.id});
+    }
+    if(!id||typeof b.action!=='string'||!Object.hasOwn(labels,b.action))return {status:422};
     const r=await sandbox.advance(db,id,b.action,idOf(b.revision));
     if(r.ok) await event(db,id,'simulation',require('node:crypto').randomUUID(),{actor:user.id,action:b.action});
     return r;
    });
    if(!result.ok){
      const reasons={
+       attempt_changed:'Платёж изменился. Обновите страницу и проверьте номер и сумму.',
+       cancelled:'Заказ отменён. Для поступившего платежа выберите «Позднее зачисление».',
        redelivery_due:'Повторный выезд ждёт доплаты. Сборка и оплата доступны.',
        redelivery_review:'Проверьте оплату перед повторным выездом.',
        terms:'Проверьте склад, итог заказа и привязку услуги доставки.'

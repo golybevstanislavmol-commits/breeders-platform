@@ -41,4 +41,16 @@ async function purchase(t){
  };
  return {db,one,admin,manager,lead,browser,run,base};
 }
-module.exports={purchase,val};
+// Получаем именно ту попытку, которую администратор видит в форме.
+async function confirmBank(admin,id,revision){
+ const path='/admin/exchange';
+ const {html}=await admin.visit(path);
+ const forms=[...html.matchAll(/<form\b[^>]*>[\s\S]*?<\/form>/g)].map(m=>m[0])
+   .filter(f=>val(f).id===String(id)&&f.includes('name="action" value="bank"'));
+ assert.equal(forms.length,1);
+ const fields=val(forms[0]);
+ assert.equal(fields.revision,String(revision));
+ assert.ok(fields.attempt&&fields.scenarioRev);
+ return admin.visit(path,{...fields,action:'bank'});
+}
+module.exports={purchase,val,confirmBank};

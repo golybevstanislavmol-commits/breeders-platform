@@ -3,7 +3,7 @@ const {test}=require('node:test');
 const assert=require('node:assert/strict');
 const {startLocal}=require('../scripts/local-test');
 const ctx={};
-const {purchase,val}=require('./v2PurchaseFixture');
+const {purchase,val,confirmBank}=require('./v2PurchaseFixture');
 test('CUT-01 AC-61-05 CUT-02 CUT-03 CUT-04 CUT-05 · контрольные условия',async()=>{
  const {versioned,migrate,e2e,rollback,candidate}=require('../src/services/v2/cut');
  assert.equal((await versioned(ctx,{active:3,restore:2,orderVersion:3})).orderVersion,3);
@@ -71,7 +71,7 @@ test('CUT-03 · Четыре маршрута через оплату, отгр�
        await db.query('COMMIT');
      }catch(e){await db.query('ROLLBACK');throw e;}
      assert.equal((await one('SELECT status FROM pay_attempts WHERE order_id=$1',id)).status,'paid');
-   }else await step('bank');
+   }else await confirmBank(admin,id,1);
    assert.match((await buyer.visit(card)).html,/Оплачено/);
    assert.match((await manager.visit(desk)).html,/Ждём отражения в 1С/);
    await step('settle');

@@ -106,7 +106,11 @@ test('ORD · цепочка оформления по HTTP',async t=>{
    const row=await one('SELECT * FROM ord_approval WHERE order_id=$1',order.id);
    assert.equal(row.actor,m.id);assert.equal(row.revision,2);assert.equal(row.agreed,true);
    await m.visit(path,{...form.hidden,action:'approve',agreed:1},409);
-   await a.visit(my+'/'+order.id+'/cancel',{action:'cancel'});
+   const cancel=my+'/'+order.id+'/cancel';
+   await a.visit(cancel,{action:'cancel'},409);
+   await a.visit(cancel,{action:'cancel',revision:1},409);
+   assert.equal(await one("SELECT FROM ord_events WHERE order_id=$1 AND event='cancel_requested'",order.id),undefined);
+   await a.visit(cancel,{action:'cancel',revision:2});
    assert.equal((await one('SELECT status FROM orders WHERE id=$1',order.id)).status,'confirmed');
    assert.equal((await one("SELECT count(*)::integer n FROM ord_events WHERE order_id=$1 AND event='cancel_requested'",order.id)).n,1);
  });
@@ -166,7 +170,7 @@ test('ORD · цепочка оформления по HTTP',async t=>{
    const path=my+'/'+row.id+'/cancel';
    const balance=async()=>require('../src/services/v2/level').quote(db,{userId:b.id,kind:'owner'});
    const before=(await balance()).balance;
-   await Promise.all([b.visit(path,{action:'cancel'}),b.visit(path,{action:'cancel'})]);
+   await Promise.all([b.visit(path,{action:'cancel',revision:row.edit_revision}),b.visit(path,{action:'cancel',revision:row.edit_revision})]);
    assert.equal((await balance()).balance-before,50);
    assert.equal((await one('SELECT status FROM orders WHERE id=$1',row.id)).status,'cancelled');
    assert.equal(await one('SELECT FROM ord_approval WHERE order_id=$1',row.id),undefined);

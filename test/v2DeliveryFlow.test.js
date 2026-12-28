@@ -1,7 +1,7 @@
 'use strict';
 const test=require('node:test');
 const assert=require('node:assert/strict');
-const {purchase}=require('./v2PurchaseFixture');
+const {purchase,confirmBank}=require('./v2PurchaseFixture');
 const sandbox=require('../src/services/v2/sandbox');
 const ut=require('../src/services/v2/ut');
 const exchange='/admin/exchange';
@@ -74,7 +74,7 @@ test('UT-02 PAY-01 · платная доставка в имитаторе, н�
  assert.equal((await doc()).packages.length,1);
  assert.equal(Number((await pending()).amount),955000);
  assert.equal((await one('SELECT count(*)::int n FROM pay_attempts WHERE order_id=$1',id)).n,1);
- await act('bank');
+ await confirmBank(admin,id,1);
  await act('settle');
  assert.equal(Number((await ut.state(db,id)).paid),955000);
  assert.equal((await one("SELECT count(*)::int n FROM v2_events WHERE order_id=$1 AND kind='accepted'",id)).n,1);

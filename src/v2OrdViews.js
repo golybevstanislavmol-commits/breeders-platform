@@ -16,12 +16,12 @@ function lines(items,editable){
     ${editable&&html`<label>Упаковок<input type="number" min="0" max="999" name="qty_${i.id}" value="${i.qty}" required></label>`}
     <strong>${money(i.cash)}</strong></li>`)}</ul>`;
 }
-function breakdown(d,redeem){
+function breakdown(d,redeem,cancelled=false){
   return html`<dl class="ord-break">
     <dt>Товары</dt><dd>${money(d.gross)}</dd><dt>Скидка</dt><dd>${money(d.discount)}</dd>
     <dt>Списание баллов</dt><dd>${redeem}</dd>
     <dt>Доставка</dt><dd>${d.feeCents===null?'Стоимость согласует менеджер':money(d.feeCents)}</dd>
-    <dt>Начислим баллов</dt><dd>${d.earned}</dd>
+    ${!cancelled&&html`<dt>Начислим баллов</dt><dd>${d.earned}</dd>`}
   </dl>`;
 }
 const summary=(d,total)=>html`<p>${d.address}</p><p>${d.paymentLabel} · ${amount(total,d.feeCents)}</p>`;
@@ -98,11 +98,11 @@ function card(model,panels){
     <section class="panel"><h1 class="h1">${o.v2Label||"Заказ № "+o.id}</h1>
       <h2>${o.v2Stage||status(o)}</h2>
       ${requested&&!cancelled&&html`<p>Менеджер проверяет возможность отмены.</p>`}
-      ${cancelled&&html`<p>Возвращено баллов · ${o.points_used}</p>`}
+      ${cancelled&&o.points_used>0&&html`<p>Возвращено баллов · ${o.points_used}</p>`}
       ${open&&!staff&&html`<p>${contactRequired?'Менеджер свяжется с вами, чтобы согласовать заказ.':'Менеджер проверяет заказ.'}</p>`}
       <h2>${amount(Math.round(Number(o.total)*100),d.feeCents)}</h2>
       <p>${d.paymentLabel}</p><p>${d.method==='pickup'?'Самовывоз':'Доставка'} · ${o.address}</p>
-      <p>${date(d.date||d.desiredDate)||'Дату согласует менеджер'} ${d.interval}</p>
+      ${!cancelled&&html`<p>${date(d.date||d.desiredDate)||'Дату согласует менеджер'} ${d.interval}</p>`}
       <p>Получатель · ${d.recipientName} ${d.recipientPhone}</p>
       ${d.wish&&html`<p>Пожелания · ${d.wish}</p>`}${d.comment&&html`<p>Комментарий · ${d.comment}</p>`}
       ${!staff&&!cancelled&&html`<div class="iam-actions">
@@ -111,17 +111,31 @@ function card(model,panels){
         ${!o.hasContact&&html`<a href="/help">Связаться с менеджером</a>`}</div>
         ${!requested&&html`<details><summary>${open?'Отменить заказ':'Запросить отмену'}</summary>
         <form class="form" method="post" action="/app/orders/${o.id}/cancel">
+          <input type="hidden" name="revision" value="${o.edit_revision}">
           <label>Причина по желанию<select name="reason"><option value="">Не указывать</option>
           <option>Не подходит дата</option><option>Заказал по ошибке</option><option>Другое</option></select></label>
           <label>Другое<input name="other" maxlength="500"></label><button class="btn" name="action" value="cancel">
           ${open?'Подтвердить отмену':'Передать менеджеру'}</button>
           <a href="/app/orders/${o.id}">Оставить заказ</a></form></details>`}`}
     </section>
+    ${model.stopRequest&&html`<section class="panel"><h2>Запрос на отмену</h2>
+      ${model.stopRequest.reason&&html`<p>Причина покупателя · ${model.stopRequest.reason}</p>`}
+      ${model.stopRequest.blocked?html`<p role="status">${model.stopRequest.blocked}</p>`:
+        html`<details><summary>Проверить и отменить заказ</summary>
+        <p>Сначала остановите выдачу. Сайт ещё раз сверит заказ, отгрузку и оплату.
+        При отмене ссылка перестанет принимать оплату.${o.points_used>0&&' Вернём баллы · '+o.points_used}</p>
+        <form class="form" method="post" action="/manager/v2-orders/${o.id}/cancel">
+          ${field('revision',o.edit_revision)}${field('workVersion',ctx.work.version)}${field('requestId',model.stopRequest.id)}
+          <label>Результат сверки · только для сотрудников<textarea name="reason" maxlength="500" required></textarea></label>
+          <label><input type="checkbox" name="stopped" value="1" required> Склад подтвердил остановку выдачи и отгрузки</label>
+          <button class="btn" name="action" value="stopConfirmed">Подтвердить отмену заказа № ${o.id}</button>
+        </form></details>`}
+    </section>`}
     ${panels}
-    <section class="panel"><h2>Состав заказа</h2>${lines(model.stock?.items||o.items)}${breakdown(d,o.points_used)}
+    <section class="panel"><h2>Состав заказа</h2>${lines(model.stock?.items||o.items)}${breakdown(d,o.points_used,cancelled)}
       ${approved&&(+approved.snapshot.total!==+o.total||!require('node:util').isDeepStrictEqual(approved.snapshot.items,o.items))&&html`
        <details><summary>Что изменилось</summary><p>При подтверждении · ${rub(approved.snapshot.total)}</p>${lines(approved.snapshot.items)}</details>`}</section>
-    ${staff&&html`<section class="panel"><h2>Обработка заказа</h2>
+    ${staff&&!cancelled&&html`<section class="panel"><h2>Обработка заказа</h2>
       <p>${memberLabel(d.kind)} · Подтверждённых покупок · ${previous}</p>
       <p>${ctx.user.name} · ${ctx.user.phone} · ${require('./services/v2/ship').contactsList[d.contact]}</p>
       <p><a href="/manager/crm/orders/${o.id}">${open&&!o.taken_at&&ctx.work.worker===ctx.actor.id?

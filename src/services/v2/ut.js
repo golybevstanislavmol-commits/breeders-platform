@@ -63,22 +63,22 @@ function stock(order,rows){
 function settlement(ctx,{onlyAmount,codeMatch,purposeMatch}){
  return {manual:!!onlyAmount||!codeMatch||!purposeMatch};
 }
+const validId=value=>typeof value==='string'&&value!==''&&value===value.trim()&&value!==zero;
 function money(doc,rows){
  const records=new Map(),bankIds=new Set();
  let paid=0,manual=false;
  for(const raw of rows){
   if(raw?.posted===false)continue;
   if(raw?.posted!==true){manual=true;continue;}
-  const row={...raw,bankId:ref(raw.bankId)||raw.bankId};
+  const row={...raw,ref:ref(raw.ref)||raw.ref,bankId:ref(raw.bankId)||raw.bankId};
   if(records.has(row.ref)){if(!same(records.get(row.ref),row))manual=true;continue;}
   const numbers=[...String(row.purpose).matchAll(/(?:^|[^А-ЯA-Z\d])(?:00)?УТ-0*(\d+)(?!\d)/giu)].map(m=>m[1]);
   const transfer=row.method==='transfer' && settlement({},{
    codeMatch:doc.code&&row.code===doc.code,purposeMatch:numbers.length===1&&numbers[0]===suffix(doc.number)}).manual;
-  if(!row.ref||!row.orderRef||row.orderRef!==doc.ref||!cents(row.paid)||!row.paid||transfer||
+  if(!validId(row.ref)||!row.orderRef||row.orderRef!==doc.ref||!cents(row.paid)||!row.paid||transfer||
      !['transfer','card','cash'].includes(row.method) || row.method==='transfer'&&row.bill!==doc.bill ||
      row.method!=='card'&&row.bankId ||
-     row.method==='card'&&(typeof row.bankId!=='string'||!row.bankId.trim()||row.bankId!==row.bankId.trim()||
-       row.bankId===zero||bankIds.has(row.bankId))){
+     row.method==='card'&&(!validId(row.bankId)||bankIds.has(row.bankId))){
     manual=true;continue;
   }
   records.set(row.ref,row);
@@ -88,26 +88,48 @@ function money(doc,rows){
  if(!cents(paid))throw Error('UT_AMOUNT_RANGE');
  return {manual,paid,records:[...records.values()].map(({ref,bankId,method,paid})=>({ref,bankId,method,paid}))};
 }
-// A bank identifier is global. A movement in an unrelated UT document must
-// not pay another order or unlock its loyalty credit. Non-registered in-person
-// card payments can still be confirmed by UT without an online attempt.
-async function verifiedMoney(db,id,link,payments){
+function paymentKeys(r){
+ return r.bankId?['ref:'+r.ref,'bank:'+r.bankId]:['ref:'+r.ref];
+}
+// Reserve in a consistent order across transactions. A concurrent INSERT may
+// have had to wait for another order, so read ownership in a fresh statement.
+async function claimPayments(db,id,records){
+ if(!records.length)return records;
+ const keys=records.flatMap(paymentKeys);
+ const {rows:added}=await db.query(`INSERT INTO ut_payment_keys(payment_key,order_id)
+   SELECT k,$1 FROM unnest($2::text[]) k ORDER BY k
+   ON CONFLICT DO NOTHING RETURNING payment_key`,[id,keys]);
+ const {rows}=await db.query(`SELECT payment_key FROM ut_payment_keys
+   WHERE order_id=$1 AND payment_key=ANY($2::text[])`,[id,keys]);
+ const owned=new Set(rows.map(r=>r.payment_key));
+ const accepted=records.filter(r=>paymentKeys(r).every(k=>owned.has(k)));
+ if(accepted.length!==records.length){
+   // A rejected pair must not reserve the other, otherwise free identifier.
+   const used=new Set(accepted.flatMap(paymentKeys));
+   const unused=added.map(r=>r.payment_key).filter(k=>!used.has(k));
+   if(unused.length)await db.query('DELETE FROM ut_payment_keys WHERE order_id=$1 AND payment_key=ANY($2::text[])',[id,unused]);
+ }
+ return accepted;
+}
+async function verifiedMoney(db,order,link,payments){
  const result=money(link,payments);
+ if(!result.records.length)return result;
  const ids=result.records.map(r=>ref(r.bankId)).filter(Boolean);
- if(!ids.length)return result;
- const {rows}=await db.query(`SELECT a.order_id,a.amount,a.merchant_number,s.bank_id,s.status,
+ const {rows}=ids.length?await db.query(`SELECT a.order_id,a.amount,a.merchant_number,s.bank_id,s.status,
     s.amount AS actual,s.merchant_number AS registered
-    FROM pay_sandbox s JOIN pay_attempts a ON a.id=s.attempt_id WHERE s.bank_id=ANY($1::uuid[])`,[ids]);
+    FROM pay_sandbox s JOIN pay_attempts a ON a.id=s.attempt_id WHERE s.bank_id=ANY($1::uuid[])`,[ids]):{rows:[]};
  const byId=new Map(rows.map(row=>[row.bank_id,row]));
- result.records=result.records.filter(movement=>{
+ const verified=result.records.filter(movement=>{
+  if(movement.method!=='card')return true;
   const bank=byId.get(movement.bankId);
-  if(!bank||bank.order_id===id&&bank.amount===bank.actual&&Number(bank.amount)===movement.paid&&
-    bank.registered===bank.merchant_number&&bank.status==='paid')return true;
-  result.manual=true;
-  result.paid-=movement.paid;
-  return false;
+  if(!bank)return order.details.payment!=='online'&&
+    (order.details.payment==='qr_cash'||order.details.collectMoney===true);
+  return bank.order_id===order.id&&bank.amount===bank.actual&&Number(bank.amount)===movement.paid&&
+    bank.registered===bank.merchant_number&&bank.status==='paid';
  });
- return result;
+ const records=await claimPayments(db,order.id,verified);
+ return {manual:result.manual||records.length!==result.records.length,
+   paid:records.reduce((sum,r)=>sum+r.paid,0),records};
 }
 const digest=x=>createHash('sha256').update(JSON.stringify(x)).digest('hex');
 async function event(db,id,kind,key,info={}){
@@ -161,6 +183,8 @@ async function dispatch(db,id,config,{timeout=false}={}){
   }
   return {ok:true,created:false};
  }
+ const first=await db.query('UPDATE ut_queue SET dispatched=true WHERE order_id=$1 AND NOT dispatched',[id]);
+ if(!first.rowCount)return block(db,order,'missing');
  const r={...doc,posted:true,ref:'TEST-UT-'+id,number:'00УТ-'+String(id).padStart(6,'0')};
  const bill={company:r.company,revision:r.revision,posted:true,ref:'TEST-BILL-'+id,orderRef:r.ref,code:'TEST-'+id,total:r.total};
  await db.query(`INSERT INTO ut_sandbox(order_id,revision,documents,bills) VALUES ($1,$2,$3,$4)`,
@@ -180,7 +204,7 @@ async function reconcile(db,id,cfg,{at=new Date()}={}){
  const link=recover(doc,remote.documents,remote.bills);
  if(!link.ok||prior?.ref&&prior.ref!==link.ref||prior?.bill&&prior.bill!==link.bill)
   return block(db,order,'mismatch');
- const {paid,manual,records}=await verifiedMoney(db,id,link,remote.payments);
+ const {paid,manual,records}=await verifiedMoney(db,order,link,remote.payments);
  const {covered,ready,shipped}=stock(order,remote.packages.filter(x=>!x.kitId));
  const kits=remote.packages.filter(x=>x.kitId&&x.posted===true&&x.stage==='shipped'&&
    x.revision===doc.revision&&x.warehouse===doc.warehouse);
@@ -216,6 +240,9 @@ async function reconcile(db,id,cfg,{at=new Date()}={}){
  if(!prior?.posted)await event(db,id,'accepted',link.ref,{number:link.number,total:doc.total});
  else if(!same(prior.last_snapshot,doc))await event(db,id,'changed',sequence,{
     source:'site',actor:order.approved_by,confirmedBy:'ut',before:prior.last_snapshot,after:doc});
+ // Keep the first posted movement, even if later revisions replace every package.
+ if(remote.packages.some(x=>x.posted===true&&x.stage==='shipped'))
+   await event(db,id,'shipment_seen','first',{revision:doc.revision});
  if(ready&&order.details.method==='pickup')await event(db,id,'ready',doc.revision,{});
  if(shipped&&order.details.method==='delivery')await event(db,id,'shipped',doc.revision,{});
  if(issue)await event(db,id,'ut_issue',sequence,{issue});

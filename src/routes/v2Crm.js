@@ -97,6 +97,7 @@ function card(type,path,{item:i,order,rows,names,agreement,orders,directoryOnly}
     <p>Ответственный · ${i.owner||'Не назначен'}</p>
     ${i.temporary&&html`<p>Временная подмена. Доступно только это дело.</p>`}
     ${task&&html`<p>Срок · ${time(i.due_at)}</p>`}
+    ${i.paymentCase&&html`<p><a class="btn" href="/manager/v2-orders/${i.order_id}">Открыть заказ</a></p>`}
     ${order?.version==='2'&&html`<p><a class="btn" href="/manager/v2-orders/${order.id}">К согласованию заказа</a></p>`}
     ${order&&html`<p>${order.address} · ${rub(order.total)}</p>
       ${items.map(line=>html`<p>${line?.name||line?.title||line?.sku} · ${line?.qty??line?.quantity} шт.</p>`)}

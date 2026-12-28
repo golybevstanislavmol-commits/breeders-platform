@@ -13,7 +13,11 @@ test('OPS-04 AC-09-31 · выезд до доплаты, проверка чер
  const step=async(id,action,rev=2,issue)=>{
    await db.query('BEGIN');
    try{
-     const r=await advance(db,id,action,rev);
+     const r=action==='bank'?await require('../src/services/v2/bankScenario').apply(db,{
+       id,revision:rev,action,...await one(`SELECT a.id AS attempt,s.scenario_revision AS "scenarioRev",
+         (SELECT id FROM users WHERE is_admin LIMIT 1) AS actor FROM pay_attempts a
+         JOIN pay_sandbox s ON s.attempt_id=a.id WHERE order_id=$1 AND a.status='pending'`,id)
+     }):await advance(db,id,action,rev);
      assert.equal(r.issue,issue,action+' · '+String(r.issue));
      assert.equal(r.ok,!issue,action);
      await db.query('COMMIT');

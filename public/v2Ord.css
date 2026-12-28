@@ -31,3 +31,9 @@
 .ord-pair>div small {margin-bottom:.3rem}
 .ord-diff>p {text-wrap:balance}
 .ord-diff>p b {white-space:nowrap}
+.ord-pay {overflow-wrap:anywhere; line-height:1.5}
+.ord-pay h2 {margin:0 0 .5rem}
+.ord-pay p {margin:.45rem 0; max-width:58ch}
+.ord-pay .ord-pay-status {font-size:1.125rem; font-weight:750; color:#164f6b}
+.ord-pay.ord-alert .ord-pay-status {color:#8d390d}
+.ord-pay a {display:inline-flex; align-items:center; min-height:44px; font-weight:600}

@@ -2,7 +2,7 @@
 const test=require('node:test');
 const assert=require('node:assert/strict');
 const {moscowDay}=require('../src/delivery/runs');
-const {purchase,val}=require('./v2PurchaseFixture');
+const {purchase,val,confirmBank}=require('./v2PurchaseFixture');
 const sandbox=require('../src/services/v2/sandbox');
 
 test('CUT-03 AC-07-08 AC-09-28 AC-09-31 · от демо-каталога до повторного выезда с доплатой',async t=>{
@@ -51,7 +51,7 @@ test('CUT-03 AC-07-08 AC-09-28 AC-09-31 · от демо-каталога до �
  await advance(1,'ready');
  const firstTicket=(await buyer.visit(pay)).hidden.ticket;
  assert.ok(firstTicket);
- await advance(1,'bank');
+ await confirmBank(admin,id,1);
  await advance(1,'settle');
  await advance(1,'shipped');
  assert.match((await card()).html,/У курьера/);
@@ -71,7 +71,7 @@ test('CUT-03 AC-07-08 AC-09-28 AC-09-31 · от демо-каталога до �
  assert.equal(charge.merchant_number,(await status()).number+'/1');
  assert.match((await advance(2,'shipped',409)).html,/ждёт доплаты/);
  assert.equal((await status()).shipped,false);
- await advance(2,'bank');
+ await confirmBank(admin,id,2);
  await advance(2,'shipped');
  await advance(2,'settle');
  await run(sandbox.tick);

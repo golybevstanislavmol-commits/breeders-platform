@@ -10,6 +10,7 @@ const calc=require('./calc');
 const cart=require('./cart');
 const level=require('./level');
 const ship=require('./ship');
+const stopOrder=require('./stopOrder');
 const one=async(db,q,args)=>(await db.query(q,args)).rows[0];
 const uuid=s=>typeof s==='string'&&/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(s);
 const positive=v=>shop.positiveInt(v)||stop(404,'Запись не найдена.');
@@ -54,7 +55,7 @@ async function customer(db,req,id,kind){
   const agreement=client.manager?(await one(db,"SELECT note FROM crm_events WHERE subject=$1 AND action='agreement' ORDER BY id DESC LIMIT 1",[client.subject]))?.note:null;
   return {...c,client,agreement};
 }
-async function get(db,req,key,staff){
+async function get(db,req,key,staff,{view=false}={}){
   if(!req.user)stop(403,'Войдите в клуб.');
   const id=positive(key);
   await crm.lock(db);
@@ -62,10 +63,18 @@ async function get(db,req,key,staff){
   if(!hint)stop(404,'Заказ не найден.');
   const ctx=await buyer(db,req,staff,hint.user_id,hint.kind);
   if(ctx.user.id!==hint.user_id||hint.kind!==ctx.iam.kind)stop(403,'Нет доступа к заказу.');
-  if(staff)ctx.work=await crm.read(db,ctx.actor,'orders',id);
   const order=await one(db,`SELECT o.*,w.taken_at FROM orders o JOIN crm_order_work w ON w.order_id=o.id
     WHERE o.id=$1 AND o.user_id=$2 AND o.details->>'kind'=$3 FOR UPDATE OF o,w`,[id,ctx.user.id,hint.kind]);
   if(!order) stop(404,'Заказ недоступен.');
+  // A cancelled order is no longer in crm_open_orders. A recorded charge
+  // permits its owner or lead to review the card, never to reopen the work.
+  if(staff&&view&&order.status==='cancelled'&&order.details.payment==='online'){
+    const client=await one(db,`SELECT subject FROM crm_clients WHERE uid=$1 AND EXISTS
+      (SELECT FROM pay_attempts WHERE order_id=$2 AND status='paid')`,[order.user_id,id]);
+    if(!client)stop(404,'Заказ недоступен.');
+    ctx.work=await crm.read(db,ctx.actor,'clients',client.subject);
+    if(!ctx.work.isOwner&&!ctx.work.lead)stop(403,'Нет доступа к заказу.');
+  }else if(staff)ctx.work=await crm.read(db,ctx.actor,'orders',id);
   return {ctx,order};
 }
 async function attempt(db,ctx,key,order){
@@ -319,10 +328,13 @@ async function withdraw(db,req){
   const {ctx,order}=await get(db,req,req.params.id,false);
   const reason=[text(req.body.reason),text(req.body.other)].filter(Boolean).join(' · ');
   if(order.status==='cancelled')return;
+  if(req.body.revision!==String(order.edit_revision))stop(409,'Заказ изменился. Проверьте его перед отменой.');
   if(order.status!=='new'){
     const e=await event(db,order,ctx.actor,'cancel_requested',{reason});
-    if(e.rowCount)await db.query(`INSERT INTO crm_tasks(subject,order_id,creator,title,due_at)
-      SELECT subject,order_id,$2,'Проверить возможность отмены',now() FROM crm_open_orders WHERE order_id=$1`,[order.id,ctx.actor.id]);
+    if(e.rowCount)await db.query(`WITH task AS (INSERT INTO crm_tasks(subject,order_id,creator,title,due_at)
+      SELECT subject,order_id,$2,'Проверить возможность отмены',now() FROM crm_open_orders WHERE order_id=$1 RETURNING id)
+       UPDATE ord_events SET snapshot=snapshot||jsonb_build_object('taskId',task.id) FROM task
+       WHERE order_id=$1 AND event='cancel_requested' AND revision=$3`,[order.id,ctx.actor.id,order.edit_revision]);
     return;
   }
   return cancelPending(db,ctx,order,reason);
@@ -336,12 +348,18 @@ async function cancelByManager(db,req){
   const {ctx,order}=await get(db,req,req.params.id,true);
   const b=req.body;
   if(!handling(ctx))stop(403,'Отменить заказ может только его исполнитель после взятия в работу.');
-  if(b.action!=='cancel')stop(422,'Проверьте действие.');
-  if(order.status!=='new'||String(order.edit_revision)!==b.revision||ctx.work.version!==b.workVersion)
+  const confirmed=b.action==='stopConfirmed';
+  if(!confirmed&&b.action!=='cancel')stop(422,'Проверьте действие.');
+  if(order.status!==(confirmed?'confirmed':'new')||String(order.edit_revision)!==b.revision||ctx.work.version!==b.workVersion)
     stop(409,'Заказ или дело изменились. Откройте заказ заново.');
   const reason=text(b.reason);
   if(!reason)stop(422,'Укажите причину отмены до 500 символов.');
-  await cancelPending(db,ctx,order,reason);
+  if(confirmed){
+    await stopOrder.stopConfirmed(db,order,ctx,b);
+    await finishCancellation(db,ctx,order,reason);
+    await require('./ops').remind(db,order.id);
+    await require('./pay').sync(db,order.id,{register:false});
+  }else await cancelPending(db,ctx,order,reason);
   return order.id;
 }
 async function hasHandoff(db,id){
@@ -354,11 +372,13 @@ async function hasHandoff(db,id){
 // for stopping an order already handed off to 1C must remain separate.
 async function cancelPending(db,ctx,order,reason){
   if(await hasHandoff(db,order.id))stop(409,'Перед отменой нужно проверить передачу заказа и оплату.');
-  const expected=await cancel({},{confirmed:false,spent:order.points_used});
+  return finishCancellation(db,ctx,order,reason);
+}
+async function finishCancellation(db,ctx,order,reason){
   const {restored:returned}=await require('./led').cancel(db,{orderId:order.id});
-  if(expected.restored!==returned)stop(409,'Проверьте возврат баллов с менеджером.');
+  if(order.points_used!==returned)stop(409,'Проверьте возврат баллов с менеджером.');
   const update=await db.query(`UPDATE orders SET status='cancelled',updated_at=now()
-    WHERE id=$1 AND status='new' AND edit_revision=$2`,[order.id,order.edit_revision]);
+    WHERE id=$1 AND status=$3 AND edit_revision=$2`,[order.id,order.edit_revision,order.status]);
   if(!update.rowCount)stop(409,'Заказ изменился. Проверьте его снова.');
   if(ctx.manager){
     await db.query(`INSERT INTO crm_events(subject,order_id,actor,action,category,note,reason,details)
@@ -371,14 +391,15 @@ async function cancelPending(db,ctx,order,reason){
   await event(db,order,ctx.actor,'cancelled',ctx.manager?{returned}:{reason,returned});
 }
 async function show(db,req,staff){
-  const {ctx,order:o}=await get(db,req,req.params.id,staff);
+  const {ctx,order:o}=await get(db,req,req.params.id,staff,{view:true});
   const approved=await one(db,'SELECT name,created,snapshot FROM ord_approval WHERE order_id=$1',[o.id]);
-  const status=(await db.query('SELECT event FROM ord_events WHERE order_id=$1',[o.id])).rows.map(e=>e.event);
+  const request=o.status==='confirmed'&&await stopOrder.request(db,o);
+  const stopRequest=staff&&request&&handling(ctx)?{id:request.id,reason:request.snapshot.reason,blocked:await stopOrder.guidance(db,o)}:null;
   const proposals=staff?(await db.query('SELECT proposed FROM ord_attempts WHERE base_id=$1 AND sent_at IS NOT NULL ORDER BY sent_at DESC',[o.id])).rows:[];
   const stock=staff&&o.status==='new'&&needsWarehouse(o.details)?
     await deliveryStock(db,ctx,o,req.query.warehouse):null;
   const canCancel=o.status==='new'&&handling(ctx)&&!await hasHandoff(db,o.id);
-  return {ctx,order:o,...await agreement(db,o),approved,proposals,stock,canCancel,requested:status.includes('cancel_requested')};
+  return {ctx,order:o,...await agreement(db,o),approved,proposals,stock,canCancel,requested:!!request,stopRequest};
 }
 async function list(db,req,staff){
   if(staff){

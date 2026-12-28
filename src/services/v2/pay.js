@@ -1,6 +1,7 @@
 'use strict';
 const {ref}=require('../../onec/identity');
 const {event,load,state,one}=require('./ut');
+const reviewPayment=require('./payCases');
 const cents=n=>Number.isSafeInteger(n)&&n>=0;
 const number=(base,n)=>n?base+'/'+n:base;
 function expiry(at){
@@ -58,7 +59,7 @@ async function inspect(db,o,at){
    if(status==='paid'||r.status==='paid'){
      bank.push({bankId:r.bank_id,amount:Number(r.amount)});
      await event(db,o.id,'bank_paid',r.bank_id,{paid:Number(r.amount)});
-     if(o.status==='cancelled')await event(db,o.id,'late_payment',r.bank_id,{paid:Number(r.amount)});
+     if(o.status==='cancelled'&&r.status!=='paid')await event(db,o.id,'late_payment',r.bank_id,{paid:Number(r.amount)});
    }
    if(status==='expired'&&r.fact==='pending')await db.query("UPDATE pay_sandbox SET status='expired' WHERE attempt_id=$1",[r.id]);
    if(r.status!=='paid')r.status=status;
@@ -79,10 +80,11 @@ async function sync(db,id,{at=new Date(),extend=false,register=true}={}){
  const b=eligibility({}, {total,paid,cancelled,manual:review||refunds.blocked,invoice:Number(ut?.bill_total),
   posted:o.status==='confirmed'&&o.approval===o.edit_revision&&ut?.posted,goodsCovered:ut?.covered,
   revision:o.edit_revision,invoiceRevision:ut?.revision});
- const result={...b,canPay:false,overpaid:b.over,siteNumber:String(id),registered:false,
+ const result={...b,review,returned:refunds.returned,bankPaid:bank.length>0,canPay:false,overpaid:b.over,siteNumber:String(id),registered:false,
   utNumber:ut?.posted?ut.number?.split('-').at(-1).replace(/^0+(?=\d)/,''):null,
   state:cancelled?'cancelled':review?'review':refunds.returned?'refunded':b.over?'overpaid':!b.due?'paid':'waiting'};
  if(b.over)await event(db,id,'overpaid',paid+':'+total,{over:b.over});
+ await reviewPayment(db,o,result,bank);
  if(review)await event(db,id,'payment_review',o.edit_revision,{});
  const pending=rows.find(r=>r.status==='pending');
  // In the simulator closing the previous form before reissue is atomic.

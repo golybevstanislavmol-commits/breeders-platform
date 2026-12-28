@@ -29,6 +29,7 @@ function warehouseVersion(o) {
     o.id,o.status,o.edit_revision,o.updated_at,o.owner_id,o.subject,o.assignable,o.stopped,
     o.exchange,o.remote_ref,o.remote_version,o.warehouse_state,o.retail_edit,o.onec_auto,
     o.cancel_request_id,o.series_alert?.at,o.retry_edit,o.details?.payment,o.details?.payment_review,
+    o.details?.payment==='online' && require('./onec/onlineEdit').reason(o),
   ])).digest('hex');
 }
 
@@ -203,8 +204,22 @@ function register({app,pool,admin,wrap,flash,page,inTx,normPhone,checkoutConfig,
       if (state==='clear') await current();
       res.json({state:state==='clear'||state==='locked'?state:'unknown'});
     },true));
+    const deliveryPoint=require('./deskDeliveryPoint');
+    const pointPath=base+'/:id/delivery-point';
+    app.get(pointPath,route(async(req,res)=>{
+      const view=await deliveryPoint.preview(pool,req);
+      const path=base+'/'+view.id;
+      show(req,res,'Точка доставки',deliveryPoint.form(view,token(req),path+'/delivery-point'+context(req)),
+        {back:path+context(req),backLabel:'К заказу'});
+    }));
+    app.post(pointPath,route(async(req,res)=>{
+      await deliveryPoint.accept(pool,inTx,req);
+      flash(req,'ok','Заказ поставлен в очередь. Перед отправкой сайт проверит дубли в 1С.');
+      res.redirect(303,base+'/'+req.params.id+context(req));
+    }));
     app.get(base+'/:id',route(async(req,res)=>{
       const o=await D.order(pool,req.user,req.params.id);
+      o.canChoosePoint=deliveryPoint.available(o,req.user);
       const q = isStaff(req.user) && !o.in_my_queue ? {...req.query,team:'1'} : req.query;
       const [events,assign,runs,snapshot,data,checkoutLink,archiveBuyer]=await Promise.all([
         D.history(pool,o.id),req.user.is_admin && o.assignable ? assignment(pool,o.subject,token(req)) : '',

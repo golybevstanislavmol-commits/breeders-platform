@@ -1,9 +1,11 @@
 const { PAYMENTS, isCustomPayment, onReceipt } = require('./paymentMethods');
 
 // При правке разрешён прежний способ именно этого заказа, даже если он
-// больше недоступен в новой форме. Проведённый заказ остаётся на оплате при получении.
+// больше недоступен в новой форме. После проведения нельзя переходить
+// между оплатой по ссылке и расчётом при получении.
 function editPaymentConfig(cfg, previous, linked) {
   const { payment: key, paymentLabel: label } = previous;
+  if (linked && key==='online') return {...cfg,payments:[key]};
   const payments = [...cfg.payments];
   let customPayments = cfg.customPayments || [];
   const saved = isCustomPayment(key) && typeof label === 'string' && label.length > 0;

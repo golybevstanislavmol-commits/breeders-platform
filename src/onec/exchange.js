@@ -47,8 +47,12 @@ const api={read,invoice:invoice.gateway(request),lookup,createPoint:d=>request('
  patch:(id,d)=>request(entity+"(guid'"+id+"')?$format=json",'PATCH',d),
  post:id=>request(entity+"(guid'"+id+"')/Post()",'POST')};
 const one=(rows,msg)=>{check(rows.length===1,msg);return rows[0]};
+// Для «Любая» сайт опускает поле, а УТ возвращает пустую строку.
+function checkPaymentForm(doc,remote){
+ check((doc.ФормаОплаты??'')===(remote.ФормаОплаты??''),'Проверьте форму оплаты заказа в 1С.',{editPayment:true});
+}
 // Отдельный аргумент есть только у исполнителя очереди, никогда у предпросмотра.
-function pointWriter(job,io=api){
+function pointWriter(job,io=api,verifyEdit){
  return {
   async beforeInsert(){
    check(typeof io.createPoint==='function','Нет подключения для создания точки');
@@ -56,6 +60,10 @@ function pointWriter(job,io=api){
     const x=await io.lookup(job.doc.НомерПоДаннымКлиента);
     check(x?.Ref_Key===job.ref&&x.Posted&&!x.DeletionMark&&x.DataVersion===job.version&&
      x.Статус==='КОбеспечению'&&same(x,job.doc),'Заказ изменён в 1С. Сверьте его вручную');
+    if(verifyEdit){
+     checkPaymentForm(job.doc,x);
+     await verifyEdit(x.СуммаДокумента);
+    }
     checkWarehouse(await io.warehouse(job.ref),job.ref);
    }
   },
@@ -158,7 +166,7 @@ async function draft(db,id,m,env=process.env,query=read,revision=null,resolveCli
   if(worker)check(s.live.duplicate===!!revision&&worker.job.hash===fingerprint(revision?worker.original:s.o),
    'Изменены данные или номер заказа в 1С');
   check(Object.hasOwn(PAYMENTS,s.d.payment)||hasSavedCustomPayment(s.d),'Проверьте способ оплаты заказа с доставкой');
-  delivery=await require('./retailDelivery').resolve(db,s.d,m,query,worker&&pointWriter(worker.job,worker.io),
+  delivery=await require('./retailDelivery').resolve(db,s.d,m,query,worker&&pointWriter(worker.job,worker.io,worker.verifyEdit),
    {createdBy:s.o.created_by});
   check(delivery,'Проверьте точку, зону и склад доставки в 1С');
  }
@@ -211,7 +219,7 @@ function sameHeader(x,d,text){
  return !Object.hasOwn(d,'АдресДоставки')||normalize(x.АдресДоставки)===normalize(d.АдресДоставки);
 }
 const cancelled=x=>x.Статус==='Закрыт'&&x.СуммаДокумента===0&&x.Товары.length>0&&x.Товары.every(t=>t.Отменено);
-async function exchange(job,save,io=api,onPoll,readOrder,verifyCancel){
+async function exchange(job,save,io=api,onPoll,readOrder,verifyCancel,verifyEdit){
  const {action}=job,external=job.doc.НомерПоДаннымКлиента;
  let doc=job.doc,names=job.names;
  let x=readOrder??await io.lookup(external);
@@ -345,6 +353,16 @@ async function exchange(job,save,io=api,onPoll,readOrder,verifyCancel){
  // У смены серии могут совпасть цена, количество и вся шапка документа.
  // После потери ответа сравниваем уже подобранные GUID, не повторяя принятый PATCH.
  const editNeeded=action==='edit'&&(!matches(x,doc)||choices&&!job.editAttempted||withSeries&&!series.matches(x,doc));
+ if(editing?.details?.payment==='online')check(verifyEdit,'Проверьте оплату перед изменением заказа.');
+ if(verifyEdit){
+  check(dispatch&&editing&&job.prior,'Проверьте реквизиты изменения заказа в 1С.');
+  checkPaymentForm(job.prior,doc);
+  checkPaymentForm(doc,x);
+  // Потеря ответа не разрешает заново отправить PATCH. При восстановлении
+  // проверяем расчёты уже по фактической сумме документа.
+  check(!job.editAttempted||!editNeeded,'Проверьте результат изменения заказа в 1С.');
+  if(!editNeeded||checkpoint)await verifyEdit(x.СуммаДокумента);
+ }
  let noChanges=false;
  if(action==='cancel'&&job.cancelCheck){
   // Не проводить чужую отмену и не повторять PATCH после потери ответа.
@@ -382,6 +400,7 @@ async function exchange(job,save,io=api,onPoll,readOrder,verifyCancel){
    try{unpaid=await verifyCancel()}catch{}
    check(unpaid===true,'Проверьте оплату перед отменой.',{cancelReview:true});
   }
+  if(verifyEdit)await verifyEdit(x.СуммаДокумента);
   await unchanged();
   await guard();
   if(action==='cancel'&&job.cancelCheck)await save({cancelAttempted:true});
@@ -389,6 +408,7 @@ async function exchange(job,save,io=api,onPoll,readOrder,verifyCancel){
   if(!noChanges){
    await io.patch(key,patch);
    x=await reload();
+   if(verifyEdit)checkPaymentForm(doc,x);
   }
  }
  if(action!=='poll'){
@@ -398,12 +418,18 @@ async function exchange(job,save,io=api,onPoll,readOrder,verifyCancel){
   // После потери ответа Post проверяем уже проведённую отмену по
   // движениям и счёту. Одного Posted после PATCH для этого недостаточно.
   const postedCancel=action==='cancel'&&job.cancelCheck&&job.cancelPostAttempted&&x.Posted;
-  if(!checkpoint&&!noChanges&&!postedCancel&&(action!=='create'||!x.Posted)){
+  // У правки по ссылке не повторяем проведение при потере ответа.
+  // Одного Posted недостаточно — после PATCH старое значение может сохраниться.
+  const postedEdit=verifyEdit&&job.editPostVersion;
+  if(postedEdit)check(x.Posted&&x.DataVersion!==postedEdit,'Сверьте результат проведения правки в 1С.');
+  if(!checkpoint&&!noChanges&&!postedCancel&&!postedEdit&&(action!=='create'||!x.Posted)){
    await unchanged();
    await guard();
    if(action==='cancel'&&job.cancelCheck)await save({cancelPostAttempted:true});
+   if(verifyEdit)await save({editPostVersion:x.DataVersion});
    await io.post(key);
    x=await reload();
+   if(verifyEdit)checkPaymentForm(doc,x);
   }
   await checkDetails(x,true);
   if(action!=='cancel')verifySeries(x,doc);

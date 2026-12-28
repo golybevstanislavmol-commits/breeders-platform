@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const { randomUUID } = require('node:crypto');
 const { startLocal } = require('../scripts/local-test');
 
-test('В проведённом заказе доступны только способы при получении и сохраняется исходный выбор',()=>{
+test('В проведённом заказе с оплатой при получении можно выбрать только такой же тип оплаты',()=>{
   const {editPaymentConfig}=require('../src/deskPayments');
   const payment='custom_r_1111111111111111', other='custom_r_2222222222222222', prepaid='custom_p_3333333333333333';
   const cfg={payments:['online',other,prepaid],customPayments:[
@@ -14,6 +14,14 @@ test('В проведённом заказе доступны только сп�
   assert.equal(edit.customPayments.find(p=>p.key===payment).label,'Терминал при выдаче');
   assert.deepEqual(cfg.payments,['online',other,prepaid]);
   assert.equal(cfg.customPayments.length,2);
+});
+
+test('В проведённом заказе по ссылке способ оплаты закреплён, даже если его отключили в настройках',()=>{
+  const {editPaymentConfig}=require('../src/deskPayments');
+  const cfg={payments:['qr_cash']};
+  assert.deepEqual(editPaymentConfig(cfg,{payment:'online'},true).payments,['online']);
+  assert.deepEqual(editPaymentConfig(cfg,{payment:'online'},false).payments,['qr_cash','online']);
+  assert.deepEqual(cfg.payments,['qr_cash']);
 });
 
 test('Правка существующего заказа в рабочем месте', async t => {

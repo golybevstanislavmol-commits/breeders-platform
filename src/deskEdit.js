@@ -207,6 +207,10 @@ async function save(db,req) {
   const o=await D.lockedOrder(db,req);
   checkVersion(o,b);
   check(!Object.hasOwn(b,'order_manager'),'Менеджера 1С можно выбрать только при создании заказа.');
+  if (o.exchange && o.details?.payment==='online') {
+    check(b.payment==='online' && ['sberLink','sberNumberLink','onecPaymentForm','paymentLabel'].every(k=>!Object.hasOwn(b,k)),
+      'В проведённом заказе нельзя изменить оплату по ссылке.',400);
+  }
   check(b.subject===o.subject,'Проверьте клиента заказа.');
   if (o.exchange && b.draft!=null) {
     let payload;

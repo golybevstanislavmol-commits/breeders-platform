@@ -342,6 +342,7 @@ function form({ base, token, key, cfg, client, managers, actorId, repeat = null,
             return html`<option value="${p}" data-receipt="${onReceipt(p)?1:0}" data-payment-note="${note}" ${p === payment && 'selected'}>${label}</option>`;
           })}
         </select></label>
+        ${edit?.linked && payment==='online' && html`<small>Способ оплаты изменить нельзя. Сумма к оплате обновится после сверки с 1С.</small>`}
         ${!edit && html`<div id="df-points" hidden>
           <b id="df-points-balance">Баллы покупателя</b>
           <small id="df-points-status" role="status"></small>

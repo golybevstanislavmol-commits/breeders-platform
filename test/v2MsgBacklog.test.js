@@ -16,13 +16,16 @@ test('MSG-02 AC-47-02 · задержка 1С и будущие напомина
  await one(`INSERT INTO msg_outbox(order_id,user_id,channel,destination,body,event_key,kind,due_at)
   SELECT $1,$2,'telegram','test-'||$2::int,'Позже','later-'||n,'payment_reminder',now()+interval '1 day'
   FROM generate_series(1,300) n`,blocked,a.id);
- await msg.enqueue(db,{uid:a.id,order:ready,kind:'refund',key:'refund-now',channel:'telegram',
+ // Use the same millisecond precision as processQueue's clock. PostgreSQL
+ // now() can be a fraction of a millisecond ahead of the next JS tick.
+ const due=new Date();
+ await msg.enqueue(db,{uid:a.id,order:ready,kind:'refund',key:'refund-now',channel:'telegram',at:due,
     destination:'test-'+a.id,body:'Оформлен возврат'});
  // A temporary bank outage deferred an envelope that is due now. The 300
  // future reminders must not take its slot after verification succeeds.
  await require('../src/services/v2/pay').sync(db,ready);
  const attempt=await one('SELECT id FROM pay_attempts WHERE order_id=$1',ready);
- await msg.enqueue(db,{uid:a.id,order:ready,kind:'payment_ready',key:ready+':payment_ready:'+attempt.id,
+ await msg.enqueue(db,{uid:a.id,order:ready,kind:'payment_ready',key:ready+':payment_ready:'+attempt.id,at:due,
    channel:'telegram',destination:'test-'+a.id,body:'Заказ можно оплатить',
    attrs:{revision:1,attempt:attempt.id,deferredAt:new Date().toISOString()}});
  const tick=async()=>{

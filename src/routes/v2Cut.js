@@ -14,6 +14,7 @@ function comparison({id,comparison:c}){
   const changed=c.rows.filter(r=>!r.matches);
   return html`<section class="panel" id="result" role="status">
     <h2>Снимок № ${id} · ${c.matches?'Расхождений нет':'Найдены расхождения'}</h2>
+    ${c.legacy&&html`<p>По составу прежней версии проверено разделов · ${c.rows.length}. Новые разделы в этом снимке отсутствуют.</p>`}
     <div class="cut-counts">${totals(c.total)}</div>
     ${changed.length>0&&html`<p>Проверьте изменения до возобновления обмена. Новые заказы и платежи за время паузы тоже попадут в отчёт.</p>
       ${changed.map(r=>html`<h3>${r.label} · было ${r.count}, сейчас ${r.now}</h3><div class="cut-counts">${totals(r)}</div>`)}`}

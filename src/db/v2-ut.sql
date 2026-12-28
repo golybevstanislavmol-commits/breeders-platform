@@ -15,6 +15,16 @@ CREATE TABLE IF NOT EXISTS ut_sandbox (
  order_id integer PRIMARY KEY REFERENCES orders(id),revision integer NOT NULL,documents jsonb NOT NULL,
  bills jsonb NOT NULL,packages jsonb NOT NULL DEFAULT '[]',payments jsonb NOT NULL DEFAULT '[]'
 );
+-- A new or corrected receipt may arrive after full shipment and payment.
+-- Revisit each pre-existing sandbox snapshot once when upgrading.
+ALTER TABLE ut_sandbox ADD COLUMN IF NOT EXISTS payments_dirty boolean NOT NULL DEFAULT true;
+CREATE OR REPLACE FUNCTION ut_payments_changed() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+ NEW.payments_dirty:=true;
+ RETURN NEW;
+END $$;
+CREATE OR REPLACE TRIGGER ut_payments_changed BEFORE UPDATE OF payments ON ut_sandbox
+ FOR EACH ROW WHEN (OLD.payments IS DISTINCT FROM NEW.payments) EXECUTE FUNCTION ut_payments_changed();
 CREATE TABLE IF NOT EXISTS ut_queue (
  order_id integer PRIMARY KEY REFERENCES orders(id),revision integer NOT NULL,
  state text NOT NULL DEFAULT 'queued',created_at timestamptz NOT NULL DEFAULT now()

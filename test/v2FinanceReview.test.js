@@ -6,13 +6,13 @@ const text=html=>html.replace(/<[^>]*>/g,' ').replace(/\s+/g,' ');
 const forms=html=>(html.match(/<form\b[^>]*>[^]*?<\/form>/g)||[]);
 const exchange='/admin/exchange';
 async function fixture(t){
-  const {one,admin,manager,lead,browser}=await purchase(t);
+  const {one,admin,manager,lead,browser,run}=await purchase(t);
   const buyer=await browser('breeder');
   const {id:product}=await one(`INSERT INTO products(brand,name,sku,pack,price,in_stock,stock)
     VALUES ('Тест','Корм','FLOW','1 кг',1000,true,100) RETURNING id`);
-  const create=async (qty=1)=>{
+  const create=async (qty=1,payment='online')=>{
     const checkout='/manager/v2-orders/create/'+buyer.uid;
-    const form={...(await manager.visit(checkout)).hidden,method:'pickup',point:'TEST-MSK',payment:'online',redeem:0,['qty_'+product]:qty};
+    const form={...(await manager.visit(checkout)).hidden,method:'pickup',point:'TEST-MSK',payment,redeem:0,['qty_'+product]:qty};
     const preview=await manager.visit(checkout,{...form,action:'recalc'},200);
     const done=await manager.visit(checkout,{...form,...preview.hidden,action:'confirm'});
     return +done.to.split('/').at(-1);
@@ -43,7 +43,7 @@ async function fixture(t){
     return {path,find};
   };
   const cards=async id=>Promise.all([[buyer,'/app/orders/'],[manager,'/manager/v2-orders/']].map(async([actor,url])=>text((await actor.visit(url+id)).html)));
-  return {one,buyer,admin,manager,lead,create,pay,step,bank,request,cards};
+  return {one,buyer,admin,manager,lead,create,pay,step,bank,request,cards,run};
 }
 
 test('PAY-06 RET-07 AC-51-04 AC-13-02 · поздняя оплата после возврата, независимая сверка переплаты',async t=>{
@@ -123,3 +123,53 @@ test('LEVEL-05 LED-01 AC-21-05 AC-09-03 · смена прогноза и фак
   await step(b,'shipped');
   for(const card of await cards(b))assert.match(card,/Начислено за покупку 30.*первую покупку/);
 });
+
+for(const action of ['transfer','settle']){
+  const method=action==='transfer'?'QR':'наличные';
+  test('UT-07 PAY-04 PAY-06 RET-07 AC-51-03 AC-51-04 AC-13-02 · '+method+' и повторное поступление после возврата',async t=>{
+    const {one,admin,create,step,request,cards,run}=await fixture(t);
+    const id=await create(2,'qr_cash');
+    for(const op of ['accept','ready',action,'shipped'])await step(id,op);
+    const {path,find}=await request(id,'shortage');
+    await admin.visit(path,await find('demoSettle'));
+    const {payments:[first]}=await one('SELECT payments FROM ut_sandbox WHERE order_id=$1',id);
+    const update=rows=>one('UPDATE ut_sandbox SET payments=$2 WHERE order_id=$1',id,JSON.stringify(rows));
+    const summary=()=>one(`SELECT paid::int,issue,
+      (SELECT count(*)::int FROM pay_case_tasks) AS cases,
+      (SELECT count(*)::int FROM pay_attempts) AS attempts,
+      (SELECT count(*)::int FROM v2_events WHERE kind='overpaid') AS events,
+      (SELECT count(*)::int FROM level_lots WHERE source='sale:'||$1::text) AS credits
+      FROM ut_state WHERE order_id=$1::int`,id);
+    const tick=()=>run(require('../src/services/v2/sandbox').tick);
+    await update([first,first]);
+    await step(id,'accept');
+    const initial={paid:200000,issue:null,cases:0,attempts:0,events:0,credits:1};
+    assert.deepEqual(await summary(),initial);
+    const late={...first,ref:'late-'+first.ref};
+    await update([first,late,late]);
+    if(action==='transfer')await tick();
+    else await step(id,'accept');
+    const expected={...initial,paid:400000,cases:1,events:1};
+    assert.deepEqual(await summary(),expected);
+    for(const card of await cards(id)){
+      assert.match(card,/Переплата · 2 000 ₽/);
+      assert.match(card,/Возврат подтверждён · 1 000 ₽/);
+    }
+    const task=()=>one('SELECT t.id,t.title FROM crm_tasks t JOIN pay_case_tasks c ON c.task_id=t.id');
+    const original=await task();
+    assert.match(original.title,/Переплата 2\s000 ₽/);
+    for(const malformed of [{payments:[first]},[first,{...late,paid:150000},late]]){
+      await update(malformed);
+      await tick();
+      assert.equal((await summary()).issue,'settlement');
+      assert.doesNotMatch((await task()).title,/2\s000 ₽|возврат/i);
+    }
+    await update([late,first]);
+    await tick();
+    assert.deepEqual(await task(),original);
+    await one('UPDATE crm_tasks SET done_at=now(),done_by=creator WHERE id=$1',original.id);
+    await step(id,'accept');
+    await tick();
+    assert.deepEqual(await summary(),expected);
+  });
+}

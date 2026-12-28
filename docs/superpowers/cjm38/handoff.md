@@ -1,5 +1,7 @@
 # Продолжение работы другим агентом
 
+[Текущая проверка CJM 39 на Railway](results/railway-cjm39.md) · [Журнал приёмки](results/acceptance/verification.xlsx)
+
 [Общий план](../README.md) · [Требования](README.md) · [Очередь задач](tasks.csv) · [Проверки](../specs/verification.md)
 
 **Тестовый сайт** · ветка `integration/ll-v2`. См. [проверки Railway и отдельный адрес](../next.md).

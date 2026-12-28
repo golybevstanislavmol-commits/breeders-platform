@@ -104,14 +104,35 @@ async function policy(db,req){
    stop(422,'До шести разных сроков от 1 до 168 часов.');
  await db.query('UPDATE msg_schedule SET actor=$1,hours=$2,changed_at=now()',[actor.id,offsets]);
 }
+// An order preserves the original contact. The number can subsequently be
+// released to someone else, so it cannot authorise a payment SMS.
+async function buyerPhone(db,uid){
+ const row=await one(db,`SELECT v.phone FROM users u JOIN verified_phones v
+   ON v.uid=u.id AND v.main AND v.phone=u.phone
+   WHERE u.id=$1 AND u.home_closed_at IS NULL AND NOT u.desk_guest
+   AND NOT EXISTS(SELECT FROM iam_identity_cases i WHERE i.phone=v.phone AND i.reason='dispute' AND i.decision IS NULL)`,[uid]);
+ return normPhone(row?.phone);
+}
+async function manualKey(db,id,attempt){
+ const key='sms:'+id+':'+attempt;
+ const last=await one(db,`SELECT q.id,q.status,r.envelope FROM msg_outbox q
+   LEFT JOIN msg_receipts r ON r.envelope=q.id WHERE q.order_id=$1 AND q.kind='manual'
+   AND q.attrs->>'attempt'=$2 ORDER BY q.id DESC LIMIT 1`,[id,String(attempt)]);
+ if(!last)return key;
+ // A fresh staff action can replace a cancelled, undelivered envelope.
+ // Never resend a delivery with a missing acknowledgement.
+ return last.status==='cancelled'&&!last.envelope?key+':after:'+last.id:null;
+}
 async function manual(db,req){
  if(req.body.recipient!=='buyer')stop(403,'Ссылка доступна только покупателю.');
  const {ctx,order:o}=await get(db,req,req.params.id,true);
  const bank=await pay.sync(db,o.id,{register:false});
- if(!bank?.canPay||!o.details.buyer_phone)stop(409,'Проверьте доступность оплаты и номер покупателя.');
+ const destination=await buyerPhone(db,o.user_id);
+ if(!bank?.canPay||!destination)stop(409,'Проверьте доступность оплаты и подтверждённый номер покупателя.');
  const row=await one(db,"SELECT id FROM pay_attempts WHERE order_id=$1 AND status='pending'",[o.id]);
- await enqueue(db,{uid:o.user_id,order:o.id,kind:'manual',channel:'sms',destination:o.details.buyer_phone,
-   key:'sms:'+o.id+':'+row.id,body:'№'+o.id+' '+url(o.id),attrs:{actor:ctx.actor.id,revision:o.edit_revision,attempt:row.id}});
+ const key=await manualKey(db,o.id,row.id);
+ if(key)await enqueue(db,{uid:o.user_id,order:o.id,kind:'manual',channel:'sms',destination,
+   key,body:'№'+o.id+' '+url(o.id),attrs:{actor:ctx.actor.id,revision:o.edit_revision,attempt:row.id}});
 }
 async function other(db,o,kind,key,at,revision,{buyer={},prior,point}={}){
  const d=o.details,phone=normPhone(d.recipientPhone);
@@ -143,9 +164,13 @@ async function schedule(db,e,at){
  let kind=e.kind;
  if(await superseded(db,o.id,kind))return true;
  if(kind==='withdraw_recipient'){
-   const previous=await one(db,`SELECT user_id,attrs->>'phone' AS phone FROM msg_outbox
+   const previous=await one(db,`SELECT user_id,kind,attrs->>'phone' AS phone FROM msg_outbox
       WHERE order_id=$1 AND recipient='other' AND status='sent' AND kind IN ('ready','shipped')
         AND (attrs->>'revision')::int=$2 ORDER BY id DESC LIMIT 1`,[o.id,info.beforeRevision]);
+   // Two approved changes may arrive before the worker runs. Do not revoke
+   // the current recipient's invitation when the original choice was restored.
+   if(previous?.phone&&d.recipientOther&&normPhone(d.recipientPhone)===previous.phone&&
+      d.method===(previous.kind==='ready'?'pickup':'delivery')&&o.status==='confirmed')return true;
    if(previous?.phone)await other(db,{...o,details:{...d,recipientOther:true,recipientPhone:previous.phone}},kind,e.event_key,at,rev,{prior:previous});
    return true;
  }
@@ -322,7 +347,8 @@ async function valid(db,r,at){
      AND order_id=$2 AND revision=$3 AND status IN ('pending','review') AND until_at>$4`,
      [a.attempt,o.id,a.revision,at]))return defer;
    if(!bank?.canPay||!await one(db,"SELECT FROM pay_attempts WHERE id=$1 AND order_id=$2 AND status='pending' AND until_at>$3",[a.attempt,o.id,at]))return false;
-   if(r.kind==='manual')return r.recipient==='buyer'&&r.destination===o.details.buyer_phone;
+   if(r.kind==='manual')return r.recipient==='buyer'&&r.channel==='sms'&&!!r.destination&&
+     r.destination===await buyerPhone(db,o.user_id);
    if(r.kind==='payment_reminder')return !!paymentNotice({},{due:bank.due,dispatched:s.shipped}).reminders;
  }
  return true;
@@ -392,10 +418,10 @@ async function processQueue(db,{at=new Date(),send=async()=> 'sent'}={}){
  }
 }
 async function panel(db,req,o,{staff}){
- if(!staff||o.status!=='confirmed'||o.details.payment!=='online'||!o.details.buyer_phone)return '';
+ if(!staff||o.status!=='confirmed'||o.details.payment!=='online'||!await buyerPhone(db,o.user_id))return '';
  const row=await one(db,"SELECT id FROM pay_attempts WHERE order_id=$1 AND status='pending' AND until_at>now() AND revision=$2",[o.id,o.edit_revision]);
  if(!row)return '';
- const queued=await one(db,"SELECT status FROM msg_outbox WHERE event_key=$1",['sms:'+o.id+':'+row.id]);
+ const queued=!await manualKey(db,o.id,row.id);
  return html`<section class="panel"><h3>СМС покупателю</h3><p>№${o.id} ${url(o.id)}</p>
    ${queued?html`<small>Записано на стенде</small>`:html`<form method="post" action="/manager/v2-orders/${o.id}/sms">
      <button name="recipient" value="buyer" class="btn">Отправить в имитатор СМС</button></form>`}</section>`;

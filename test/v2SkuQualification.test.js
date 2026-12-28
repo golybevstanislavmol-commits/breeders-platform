@@ -82,6 +82,30 @@ test('SKU-01 SKU-02 · сверка УТ с витриной на изолиро
    const {html}=await admin.visit(path);
    assert.ok(html.includes('formaction="'+check+'"'));
  });
+
+ // Reference package prices (kopecks) and whole packs, not calculated by the importer.
+ const reference={version:2,day:require('../src/delivery/runs').moscowDay(),owner,breeder,rows:[
+   {item,variant:source.adult,pack:source.box,units:6,owner:66050,breeder:59946,stock:{[store]:1,[other]:0}},
+   {item,variant:source.kitten,pack:source.can,units:1,owner:null,breeder:3133,stock:{[store]:7,[other]:0}},
+   {item,variant:source.adult,pack:source.can,units:1,owner:11781,breeder:9991,stock:{[store]:11,[other]:3}},
+ ]};
+ await t.test('SKU-01 SKU-02 AC-48-01 AC-48-02 · независимый контроль каждого склада и обеих цен',async()=>{
+   const was=await state();
+   const review=(control,status=200,path=check)=>admin.visit(path,{snapshot:JSON.stringify(packet),control:JSON.stringify(control)},status);
+   assert.match((await review(reference)).html,/Независимая сверка.+3 фасовки.+6 цен.+6 остатков/);
+   for(const change of [
+     r=>r.owner=breeder, r=>r.day='2000-01-01',r=>r.version++, r=>r.rows.pop(),
+     r=>r.rows[1]=r.rows[0],r=>r.rows[0].units=1,r=>r.rows[0].pack=randomUUID(),
+     r=>r.rows[0].stock[store]=2,r=>delete r.rows[0].stock[other],r=>r.rows[0].stock[randomUUID()]=0,
+     r=>r.rows[1].owner=0,r=>r.rows[0].breeder=59945,
+     r=>{r.rows[0].owner++;r.rows[2].owner--;},
+   ]){
+     const bad=structuredClone(reference);change(bad);
+     await review(bad,422);
+     await review(bad,422,path+'/import');
+   }
+   assert.deepEqual(await state(),was);
+ });
  await t.test('SKU-02 · разреженный регистр к отгрузке УТ сверяется с остальными двумя',async()=>{
    const before=await state();
    const sparse=structuredClone(packet);
@@ -102,7 +126,7 @@ test('SKU-01 SKU-02 · сверка УТ с витриной на изолиро
    assert.deepEqual(await state(),before);
  });
  await t.test('AC-37-01 AC-48-02 · единая версия, типизированный склад УТ, точная цена упаковки и общий запас',async()=>{
-   await upload(packet);
+   await admin.visit(path+'/import',{snapshot:JSON.stringify(packet),control:JSON.stringify(reference)},303);
    const current=await state();
    assert.equal(current.price_version,2);assert.equal(current.stock_version,2);
    assert.deepEqual(await prices('owner'),[117.81,660.50,null]);
@@ -226,4 +250,19 @@ test('SKU-01 SKU-02 · сверка УТ с витриной на изолиро
    await upload({...packet,version:5},422);
    assert.deepEqual(await state(),protectedState);
  });
+});
+
+
+test('SKU-01 SKU-02 · проверяется и строка за пределами 50 показанных фасовок',()=>{
+ const {reconcile}=require('../src/services/v2/skuControl');
+ const {owner,breeder,item,adult,store}=build();
+ const products=Array.from({length:51},(_,i)=>({id:i+1,onec_ref:item,onec_variant:adult,onec_pack:randomUUID(),onec_units:1}));
+ const rows=products.map(p=>({item,variant:adult,pack:p.onec_pack,units:1,owner:1000,breeder:800,stock:{[store]:5}}));
+ const prices=products.flatMap(({id})=>[{id,kind:owner,cents:1000},{id,kind:breeder,cents:800}]);
+ const stocks=[{item,variant:adult,warehouse:store,available:5,lots:[]}];
+ const check=()=>reconcile(JSON.stringify({version:1,day:require('../src/delivery/runs').moscowDay(),owner,breeder,rows}),
+   {type:'ut',version:1},{products,cfg:{owner,breeder},prices,stocks});
+ assert.deepEqual(check(),{packs:51,prices:102,stocks:51});
+ rows[50].stock[store]=4;
+ assert.throws(check,/фасовки № 51/);
 });

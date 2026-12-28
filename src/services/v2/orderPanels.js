@@ -61,6 +61,8 @@ async function panels(db,req,o,{staff}){
  const label=hold?'Выдача приостановлена':stale?'Уточняем готовность':stage(o,current?s:null,staff);
  const changes=current&&ut.changes({},{initial:s.first_terms||s.first_snapshot,changes:[s.last_terms||s.last_snapshot]});
  const settle=current&&Number(s.paid)>=Math.round(o.total*100)&&!s.issue;
+ const offlineExcess=!link&&settle&&Number(s.paid)>Math.round(o.total*100);
+ const returned=offlineExcess?(await require('./ret').signal(db,o.id)).returned:0;
  const publicId=ut.accepted({},{site:o.id,number:s?.number,posted:s?.posted}).label;
  o.v2Label=staff&&s?.number?'Заказ № '+o.id+' · 1С № '+s.number:publicId;
  o.utNumber=staff&&s?.number;
@@ -93,7 +95,8 @@ async function panels(db,req,o,{staff}){
   ${!cancelled&&await require('./ret').panel(db,req,o,{staff})}
   ${!link&&current&&!s.issue&&html`<p>${settle?'Оплачено':o.details.paymentLabel} · ${money(Number(s.paid))}</p>
     ${!settle&&o.details.redeliveryCents!=null&&html`<p>Осталось оплатить · ${money(Math.round(o.total*100)-Number(s.paid))}</p>`}
-    ${Number(s.paid)>Math.round(o.total*100)&&!(await require('./ret').signal(db,o.id)).blocked&&html`<p role="status">
-      Переплата · ${money(Number(s.paid)-Math.round(o.total*100))}. ${staff?'Согласуйте возврат с покупателем.':'Менеджер согласует с вами возврат.'}</p>`}`}`;
+    ${offlineExcess&&html`<p role="status">
+      Переплата · ${money(Number(s.paid)-Math.round(o.total*100))}. ${staff?'Согласуйте возврат с покупателем.':'Менеджер согласует с вами возврат.'}</p>`}
+    ${returned>0&&html`<p>Возврат подтверждён · ${money(returned)}</p>`}`}`;
 }
 module.exports=panels;

@@ -80,6 +80,9 @@ function purposeMatches(text,number){
    &&match[1].replace(/^0+(?=\d)/,'')===suffix(number);
 }
 function money(doc,rows){
+ // A malformed journal must put the order and any open refund instruction
+ // under review, even after a previous snapshot appeared fully paid.
+ if(!Array.isArray(rows))return {manual:true,paid:0,records:[]};
  const records=new Map(),bankIds=new Set();
  const unposted=new Set(rows.filter(r=>r?.posted===false).map(r=>ref(r.ref)||r.ref));
  let paid=0,manual=false;
@@ -326,6 +329,16 @@ async function reconcile(db,id,cfg,{at=new Date()}={}){
  if(shipped&&order.details.method==='delivery')await event(db,id,'shipped',doc.revision,{});
  if(issue)await event(db,id,'ut_issue',sequence,{issue});
  if(paid&&!issue&&paid>=doc.total)await event(db,id,'settled',doc.revision,{paid});
+ // Online receipts are reconciled against both providers in pay.sync. For
+ // cash and QR the verified UT journal alone determines the excess.
+ if(order.details.kind&&order.details.payment!=='online'){
+   const total=doc.total,over=Math.max(0,paid-total);
+   if(over&&!issue)await event(db,id,'overpaid',paid+':'+total,{over});
+   await require('./payCases')(db,order,{paid,total,over,review:!!issue},[]);
+ }
+ // We hold the snapshot row lock. A concurrent receipt will mark it dirty
+ // after commit, while a failed reconciliation rolls this acknowledgement back.
+ if(remote.payments_dirty)await db.query('UPDATE ut_sandbox SET payments_dirty=false WHERE order_id=$1',[id]);
  await db.query("UPDATE ut_queue SET state='accepted' WHERE order_id=$1 AND revision=$2",[id,doc.revision]);
  if((shipped||kits.length>0)&&doc.items.some(x=>x.kitId)){
    await require('./kit').ship(db,id,{revision:sequence,lines:kits});

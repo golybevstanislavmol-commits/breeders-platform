@@ -166,6 +166,10 @@ test('KIT-05 AC-60-05 · отказ до отгрузки только по ве
  await one("UPDATE ut_sandbox SET packages='[]',payments='[{\"posted\":true}]'");
  await manager.visit(url,refuse,409);
  await one("UPDATE ut_sandbox SET payments='[]'");
+ // Removing a receipt is itself a new journal revision. The kit, invoice
+ // and payment data must be unchanged both before and after the next poll.
+ assert.deepEqual(await one('SELECT * FROM ut_sandbox'),{...original,payments_dirty:true});
+ assert.ok((await step()).ok);
  assert.deepEqual(await one('SELECT * FROM ut_sandbox'),original);
  assert.equal((await one('SELECT released_at FROM kit_bookings')).released_at,null);
  assert.match(await manager.visit(url),/Отказ от наборов/);

@@ -4,7 +4,7 @@ const {migrate}=require('./cut');
 
 // Static table/column names only. The database emits two fingerprints per key.
 // Ignore poll timestamps but retain business state, amounts and idempotency keys.
-const sources=[
+const original=[
  ['orders','Заказы','id'],
  ['crm_order_work','Работа с заказами','order_id'],
  ['crm_clients','Ответственные','subject','uid,manager,archive,needs_lead,assignment,stopped'],
@@ -41,10 +41,27 @@ const sources=[
  ['kit_bookings','Заявки на наборы','id'],
  ['kit_shipments','Отгрузки наборов','kit_id,revision']
 ];
+// A checkpoint records its own coverage. A previous capture can still be
+// checked, but it must never claim to cover data it did not record.
+const sources=[...original,
+ ['ord_events','История заказов','id'],
+ ['ord_attempts','Предложения и оформленные заказы','token',null,[],' WHERE proposed IS NOT NULL OR result IS NOT NULL'],
+ ['crm_tasks','Задачи сотрудников','id'],
+ ['ut_sandbox','Документы тестового обмена','order_id'],
+ ['pay_case_tasks','Задачи по платежам','event_id'],
+ // led_debits already includes original lines and later amendments.
+ ['level_spending','Версии правил в заказах','order_id','order_id,version_id'],
+ ['led_cancellations','Отмены списаний','order_id'],
+ ['v2_campaigns','Условия акций','id'],
+ ['products','Связи фасовок и артикулов','id','id,sku,pack,active,onec_ref,onec_variant,onec_pack,onec_units,onec_issue'],
+ ['sku_content','Настройки и правки карточек','product_id'],
+ ['iam_cart_items','Товары в корзинах','user_id,kind,product_id'],
+ ['v2_baskets','Настройки корзин','user_id,kind','user_id,kind,version,held,intent,preferred']
+];
 const fingerprint=expr=>`encode(sha256(convert_to((${expr})::text,'UTF8')),'hex')`;
-const sql=sources.map(([table,,key,fields,skip=[]])=>{
+const sql=sources.map(([table,,key,fields,skip=[],where=''])=>{
   const content=fields?`jsonb_build_array(${fields})`:'to_jsonb(t)'+skip.map(name=>`-'${name}'`).join('');
-  return `SELECT '${table}' AS scope,${fingerprint('jsonb_build_array('+key+')')} AS k,${fingerprint(content)} AS v FROM ${table} t`;
+  return `SELECT '${table}' AS scope,${fingerprint('jsonb_build_array('+key+')')} AS k,${fingerprint(content)} AS v FROM ${table} t${where}`;
 }).join(' UNION ALL ');
 
 // Run in a single snapshot. This manifest can also remain outside the database
@@ -54,23 +71,28 @@ async function manifest(db){
   const data=Object.fromEntries(sources.map(([table])=>[table,[]]));
   const {rows}=await db.query(sql);
   for(const {scope,k,v} of rows)data[scope].push([k,v]);
-  return {version:1,data};
+  return {version:2,data};
 }
 async function compare(before,after){
-  if(before.version!==1||after.version!==1)return null;
-  const known=new Set(sources.map(([key])=>key));
-  for(const {data} of [before,after]){
-    if(!data||Object.keys(data).length!==known.size||Object.keys(data).some(k=>!known.has(k)))return null;
+  const schema=version=>version===1?original:version===2?sources:null;
+  for(const snapshot of [before,after]){
+    const known=schema(snapshot?.version),data=snapshot?.data;
+    if(!known||!data||Object.keys(data).length!==known.length)return null;
+    for(const [key] of known){
+      if(!Array.isArray(data[key])||data[key].some(row=>!Array.isArray(row)||row.length!==2||
+        row.some(x=>typeof x!=='string'||!/^[0-9a-f]{64}$/.test(x))))return null;
+    }
   }
+  if(before.version>after.version)return null;
   const total={missing:0,changed:0,extra:0,duplicates:0};
   const rows=[];
-  for(const [key,label] of sources){
+  for(const [key,label] of schema(before.version)){
     const loaded=before.data[key],replayed=after.data[key];
     const stats=await migrate({},{loaded,replayed});
     for(const field of Object.keys(total))total[field]+=stats[field];
     rows.push({label,count:loaded.length,now:replayed.length,...stats});
   }
-  return {total,rows,matches:rows.every(r=>r.matches)};
+  return {total,rows,legacy:before.version===1,matches:rows.every(r=>r.matches)};
 }
 
 const switches=['notifications','payment_registration','ut_dispatch'];

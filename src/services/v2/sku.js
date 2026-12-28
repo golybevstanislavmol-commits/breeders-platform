@@ -149,7 +149,7 @@ async function writePrices(db,valid,version){
 }
 
 const versions={prices:'price_version',stock:'stock_version',xml:'xml_version'};
-async function prepare(db,actor,packet,revision){
+async function prepare(db,actor,packet,revision,control){
   const cfg=await lockAdmin(db,actor,revision);
   const {complete,unpack}=require('./skuOdata');
   ensure(complete(packet)&&packet.complete===true&&integer(packet.version)&&
@@ -164,18 +164,20 @@ async function prepare(db,actor,packet,revision){
   try{
     const prices=types.includes('prices')?await priceRecords(db,cfg,data.rows,packet.type==='ut'?data.products:products):null;
     const stocks=types.includes('stock')?await require('./skuStock').records(db,data,products,cfg,packet.type==='ut'):null;
-    return {cfg,prices,stocks,types,products,names:packet.type==='ut'?data.names:null};
+    const result={cfg,prices,stocks,types,products,names:packet.type==='ut'?data.names:null};
+    result.control=require('./skuControl').reconcile(control,packet,result);
+    return result;
   }catch(e){
     if(e instanceof CatalogError)ensure(false,e.message);
     throw e;
   }
 }
-async function preview(db,actor,packet,revision){
+async function preview(db,actor,packet,revision,control){
   ensure(packet?.type!=='xml','Для сверки цен и остатков выберите снимок УТ.');
-  return prepare(db,actor,packet,revision);
+  return prepare(db,actor,packet,revision,control);
 }
-async function publish(db,actor,packet,revision){
-  const {prices,stocks,types,products}=await prepare(db,actor,packet,revision);
+async function publish(db,actor,packet,revision,control){
+  const {prices,stocks,types,products}=await prepare(db,actor,packet,revision,control);
   if(prices)await writePrices(db,prices,packet.version);
   if(stocks)await require('./skuStock').write(db,stocks,packet.version);
   if(packet.type==='xml'){

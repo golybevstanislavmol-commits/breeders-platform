@@ -63,6 +63,9 @@ test('CUT-02 CUT-04 · снимок на паузе, повтор, сверка 
   assert.equal((await one('SELECT count(*)::int n FROM cut_checkpoints')).n,1);
   const stored=await one('SELECT * FROM cut_checkpoints');
   assert.doesNotMatch(JSON.stringify(stored),/Секрет|secret_payment_code|private_bank|7900003070/);
+  assert.equal(stored.manifest.version,2);
+  for(const source of ['v2_campaigns','led_cancellations','level_spending','ord_events','ut_sandbox','pay_case_tasks'])
+    assert.ok(Array.isArray(stored.manifest.data[source]),source);
   const check=async n=>admin.visit(path,{action:'compare',checkpoint:String(n)},200);
   assert.match((await check(stored.id)).html,/Расхождений нет/);
   await db.query(`UPDATE orders SET total=10.16;
@@ -91,4 +94,31 @@ test('CUT-02 CUT-04 · снимок на паузе, повтор, сверка 
   const access=await check((await one('SELECT max(id) id FROM cut_checkpoints')).id);
   assert.match(access.html,/Изменено · 3/);
   assert.doesNotMatch(access.html,/7900003070/);
+});
+
+
+test('CUT-02 CUT-04 · старые снимки проверяются по прежнему составу, повреждённый раздел отклоняется',async t=>{
+  const {db,admin}=await purchase(t);
+  await db.query('UPDATE v2_controls SET enabled=false,revision=revision+1');
+  await admin.visit(path,{...(await admin.visit(path)).hidden,action:'capture'},303);
+  const {id,manifest}= (await db.query('SELECT id,manifest FROM cut_checkpoints')).rows[0];
+  const compare=status=>admin.visit(path,{action:'compare',checkpoint:String(id)},status);
+  await db.query("INSERT INTO products(brand,name,sku,pack,price) VALUES('Контроль','Тестовый корм','CUT-A','10 кг',100)");
+  const expanded=await compare(200);
+  assert.match(expanded.html,/Найдены расхождения/);
+  assert.match(expanded.html,/Связи фасовок и артикулов · было/);
+  assert.doesNotMatch(expanded.html,/CUT-A/);
+  const legacy='orders crm_order_work crm_clients iam_memberships users iam_active verified_phones order_payment_links order_payment_pages points ord_approval ut_queue ut_state ut_payment_keys pay_attempts pay_sandbox v2_events msg_outbox msg_receipts msg_seen level_versions level_lots level_purchases led_debits led_credits led_refunds ret_claims ret_units ret_sources ret_payouts sku_config sku_prices sku_stock kit_bookings kit_shipments'.split(' ');
+  const data=Object.fromEntries(legacy.map(name=>[name,manifest.data[name]]));
+  const replace=value=>db.query('UPDATE cut_checkpoints SET manifest=$1 WHERE id=$2',[value,id]);
+  await replace({version:1,data});
+  const old=await compare(200);
+  assert.match(old.html,/Расхождений нет/);
+  assert.match(old.html,/По составу прежней версии/);
+  await db.query('UPDATE sku_config SET high=high+1');
+  assert.match((await compare(200)).html,/Найдены расхождения/);
+  await replace({version:2,data});
+  await compare(409);
+  await replace({version:1,data:{...data,orders:[['bad','bad']]}});
+  await compare(409);
 });

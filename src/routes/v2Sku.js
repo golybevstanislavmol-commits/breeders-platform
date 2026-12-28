@@ -6,6 +6,7 @@ const {page,flash}=require('../http/pages');
 const {wrap,admin,auth}=require('../http/access');
 const {isStaff}=require('../department');
 const {html,rub}=require('../html');
+const {plural}=require('../views');
 const {moscowDay}=require('../delivery/runs');
 const sku=require('../services/v2/sku');
 const content=require('../services/v2/skuContent');
@@ -79,6 +80,14 @@ async function overview(req,res){
         <label>Снимок в формате JSON<textarea required rows="5" name="snapshot"></textarea></label>
         <p>Для совместной сверки выберите тип ut и передайте полные таблицы УТ с контрольным числом строк.
           Отдельные снимки цен и остатков тоже можно проверить без сохранения.</p>
+        <details><summary>Независимая сверка УТ</summary>
+          <p>Добавьте отдельный тестовый отчёт без контактов. Перед применением проверим все фасовки.
+            Укажите версию, московскую дату, GUID видов цен для двух групп и массив строк.</p>
+          <p>В строке нужны GUID товара, характеристики и упаковки, коэффициент, цены в копейках
+            (null при отсутствии цены) и количество доступных упаковок по GUID каждого склада.</p>
+          <label>Контрольная ведомость в JSON, необязательно<textarea rows="4" name="control"
+            placeholder='{"version":2,"day":"ГГГГ-ММ-ДД","owner":"GUID","breeder":"GUID","rows":[{"item":"GUID","variant":"GUID","pack":"GUID","units":6,"owner":null,"breeder":59946,"stock":{"GUID":1}}]}'></textarea></label>
+        </details>
         <button class="btn ghost" formaction="/admin/sku/check">Сверить без сохранения</button>
         <button class="btn">Проверить и применить</button>
       </form>
@@ -87,7 +96,7 @@ async function overview(req,res){
 
 async function check(req,res){
   const packet=sku.parse(req.body.snapshot);
-  const {products,cfg,prices,stocks,names}=await inTx(db=>sku.preview(db,req.user,packet,req.body.revision));
+  const {products,cfg,prices,stocks,names,control}=await inTx(db=>sku.preview(db,req.user,packet,req.body.revision,req.body.control));
   const today=moscowDay();
   const rows=stocks&&sample(products,stocks,today);
   const expired=stocks&&new Set(stocks.flatMap(s=>s.lots.filter(l=>l.expiry<today).map(l=>l.id)));
@@ -106,6 +115,8 @@ async function check(req,res){
   page(req,res,'Сверка УТ',html`<a href="/admin/sku">← Управление каталогом</a>
     <h1>Сверка УТ · версия ${packet.version}</h1>
     <p>Без сохранения. Витрина, корзины и остатки не изменились.</p>
+    ${control?html`<p>Независимая сверка пройдена · ${control.packs} ${plural(control.packs,'фасовка','фасовки','фасовок')} · ${control.prices} ${plural(control.prices,'цена','цены','цен')} · ${control.stocks} ${plural(control.stocks,'остаток','остатка','остатков')}</p>`:
+      packet.type==='ut'&&html`<p>Без контрольной ведомости. Показан расчёт по самому снимку.</p>`}
     ${stocks&&html`<section class="panel"><h2>Остатки</h2>
       <p>Складов · ${new Set(stocks.map(s=>s.warehouse)).size}</p>
       <p>Общих остатков по складам, товарам и характеристикам · ${stocks.length}</p>
@@ -204,7 +215,7 @@ module.exports=function register(app){
   app.get('/admin/sku',admin,handle(overview));
   app.post('/admin/sku/settings',admin,change((db,r)=>sku.settings(db,r.user,r.body)));
   app.post('/admin/sku/check',admin,handle(check));
-  app.post('/admin/sku/import',admin,change((db,r)=>sku.publish(db,r.user,sku.parse(r.body.snapshot),r.body.revision)));
+  app.post('/admin/sku/import',admin,change((db,r)=>sku.publish(db,r.user,sku.parse(r.body.snapshot),r.body.revision,r.body.control)));
   app.post('/admin/sku/demo-stock',admin,change((db,r)=>demo.install(db,r.user,r.body)));
   app.get('/admin/sku/:id',admin,handle(product));
   app.post('/admin/sku/:id',admin,change((db,r)=>content.edit(db,r.user,shop.positiveInt(r.params.id),r.body),

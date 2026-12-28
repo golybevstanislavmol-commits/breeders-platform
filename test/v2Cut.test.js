@@ -159,6 +159,10 @@ test('CUT-02 · два обновления и восстановление ст
  assert.equal(r.first.publicUrl,r.before.publicUrl);
  assert.equal(r.first.pages.length,1);
  assert.deepEqual(r.audit.rows.filter(row=>!row.matches),[]);
+ assert.equal(new Set(r.databases).size,4);
+ assert.equal(r.recovery.verified.matches,true);
+ assert.deepEqual(r.recovery.damaged.total,{missing:0,extra:0,changed:1,duplicates:0});
+ assert.deepEqual(r.recovery.damaged.rows.filter(row=>!row.matches).map(r=>r.label),['Ранее выданные ссылки']);
  assert.equal(r.audit.rows.find(row=>row.label==='Работа с заказами').count,2);
  assert.equal(r.audit.rows.find(row=>row.label==='Очередь 1С').count,0);
  assert.equal(r.audit.rows.find(row=>row.label==='Попытки оплаты').count,0);

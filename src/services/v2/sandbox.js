@@ -82,9 +82,9 @@ async function tick(db){
  if(!ok.ok)return;
  const send=await pay.allowed(db,'ut_dispatch');
  const {rows}=await db.query(`SELECT o.id,q.state,o.edit_revision,o.details->>'feeCents' AS fee FROM ut_queue q JOIN orders o ON o.id=q.order_id
-    LEFT JOIN ut_state u ON u.order_id=o.id
+    LEFT JOIN ut_state u ON u.order_id=o.id LEFT JOIN ut_sandbox s ON s.order_id=o.id
     WHERE o.details->>'version'='2' AND (q.state IN ('queued','lookup') OR (q.state='accepted' AND o.status='confirmed'
-      AND (u.issue IS NOT NULL OR NOT u.shipped OR u.paid<round(o.total*100) OR u.order_id IS NULL))
+      AND (s.payments_dirty OR u.issue IS NOT NULL OR NOT u.shipped OR u.paid<round(o.total*100) OR u.order_id IS NULL))
       OR EXISTS(SELECT FROM pay_attempts a WHERE a.order_id=o.id
       AND (a.status IN ('pending','review') OR a.until_at>now()-interval '7 days') ))
     ORDER BY q.checked_at NULLS FIRST,q.created_at

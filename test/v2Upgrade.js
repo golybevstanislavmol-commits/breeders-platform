@@ -99,26 +99,34 @@ async function upgrade(ctx, input) {
     });
     // Исходная БД остаётся неизменной до конца проверки восстановления.
     const source = created[0];
-    const { first, retry, audit } = await copy(source, async db => {
+    const check=input.negative&&require('../src/services/v2/cutAudit');
+    const capture=async db=>{
+      const conn=await db.connect();
+      try{
+        await conn.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
+        try{return await check.manifest(conn);}
+        finally{await conn.query('ROLLBACK');}
+      }finally{conn.release();}
+    };
+    const { first, retry, audit, saved } = await copy(source, async db => {
       await migrate(db);
       const first = await snapshot(db);
-      const check=input.negative&&require('../src/services/v2/cutAudit');
-      const compare=async()=>{
-        const conn=await db.connect();
-        try{
-          await conn.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
-          try{return await check.manifest(conn);}
-          finally{await conn.query('ROLLBACK');}
-        }finally{conn.release();}
-      };
-      const saved=check&&await compare();
+      const saved=check&&await capture(db);
       await migrate(db);
-      const audit=check&&await check.compare(saved,await compare());
-      return { first, retry: await snapshot(db),audit };
+      const audit=check&&await check.compare(saved,await capture(db));
+      return { first, retry: await snapshot(db),audit,saved };
+    });
+    // Keep the original fingerprints outside the recovered database. An
+    // equal total or a fresh checkpoint there must not conceal a changed link.
+    const recovery=check&&await copy(created[1], async db=>{
+      const verified=await check.compare(saved,await capture(db));
+      await db.query("UPDATE order_payment_links SET bank_number='test-damaged' WHERE bank_number='test-2'");
+      const damaged=await check.compare(saved,await capture(db));
+      return {verified,damaged};
     });
     const restored = await copy(source, snapshot);
     const changedOnRetry = Object.keys(first).filter(key => !isDeepStrictEqual(first[key], retry[key])).length;
-    return { before, first, retry, restored, changedOnRetry, databases,audit };
+    return { before, first, retry, restored, changedOnRetry, databases,audit,recovery };
   } finally {
     const errors = [];
     for (const database of created.reverse()) {

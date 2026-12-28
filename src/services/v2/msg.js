@@ -1,6 +1,7 @@
 'use strict';
 const {randomBytes}=require('node:crypto');
-const {html,rub}=require('../../html');
+const {html}=require('../../html');
+const {content,changes,short,url}=require('./msgContent');
 const {hash}=require('../../phones');
 const {normPhone,EMAIL_RE}=require('../../input');
 const {one,state,load}=require('./ut');
@@ -16,25 +17,24 @@ const moscowDate=at=>new Date(+at+3*hour).toISOString().slice(0,10);
 const preferences=(_,{verifiedEmail,tg})=>({autoBuyerOrderSms:false,channels:+!!verifiedEmail + +!!tg});
 const outbox=(_,{tg,mail,retry})=>({newTelegram:Number(retry&&tg==='failed'),newEmail:Number(retry&&mail==='failed')});
 const confirmation=(_,{accepted})=>({messages:Number(!!accepted)});
-const recipient=(_,{different,phoneOnly,event})=>({recipientSms:Number(different&&phoneOnly&&['courier','ready','withdraw_recipient'].includes(event))});
+const recipient=(_,{different,phoneOnly,event})=>({recipientSms:Number(different&&phoneOnly&&['courier','ready','delivery_date','delivery_failed','withdraw_recipient'].includes(event))});
 const paymentNotice=(_,{due,dispatched,review,cancelled,expired})=>({reminders:Number(due>0&&!dispatched&&!review&&!cancelled&&!expired)});
 const handoff=(_,{pickup,fullyReady})=>({invite:!!(pickup&&fullyReady)});
 const paymentKinds=['payment_ready','payment_reminder','manual'];
-const stamp=d=>new Date(d).toLocaleString('ru-RU',{dateStyle:'short',timeStyle:'short',timeZone:'Europe/Moscow'})+' МСК';
-const date=d=>d?.split('-').reverse().join('.');
-const url=id=>'https://www.ligalap.ru/p/'+id;
-const money=v=>rub(Number(v)/100);
 const log=async(db,key)=>db.query("INSERT INTO msg_seen(key) VALUES($1) ON CONFLICT DO NOTHING",[key]);
 const list=async(db,q,args)=>(await db.query(q,args)).rows;
 async function channels(db,uid){
- return uid?await one(db,`SELECT c.*,u.id,u.phone,u.tg_chat_id FROM users u LEFT JOIN msg_contacts c ON c.user_id=u.id
+ return uid?await one(db,`SELECT c.*,u.id,u.phone,u.tg_chat_id,u.home_opt_out,
+     (u.home_opt_out OR EXISTS(SELECT FROM crm_clients WHERE uid=u.id AND stopped)) AS stopped
+     FROM users u LEFT JOIN msg_contacts c ON c.user_id=u.id
      WHERE u.id=$1 AND NOT u.desk_guest AND to_jsonb(u)->>'home_closed_at' IS NULL`,[uid])||{}:{};
 }
 function destinations(c,kind){
  const target={};
+ if(c.stopped&&['repeat','marketing'].includes(kind))return target;
  const purpose=['repeat','care','marketing'].includes(kind)?kind:null;
- if((purpose?c[purpose+'_tg']:c.telegram!==false)&&(c.tg_chat_id||c.sandbox_tg)&&!c.errors?.telegram)
-   target.telegram=String(c.tg_chat_id||'test-'+c.id);
+ if(!c.telegram_disconnected&&(purpose?c[purpose+'_tg']:c.telegram!==false)&&(c.tg_chat_id||c.sandbox_tg)&&!c.errors?.telegram)
+   target.telegram=c.sandbox_tg?'test-'+c.id:String(c.tg_chat_id);
  if((purpose?c[purpose+'_email']:c.orders_email!==false)&&c.email&&c.email_verified_at&&!c.errors?.email)
    target.email=c.email;
  return target;
@@ -47,16 +47,31 @@ async function enqueue(db,{uid,order,channel,destination,kind,key,body,recipient
 }
 async function settings(db,req){
  const b=req.body,id=req.user.id;
- const u=await one(db,'SELECT FROM users WHERE id=$1 AND access_epoch=$2 FOR UPDATE',[id,req.user.access_epoch]);
+ await crm.lock(db);
+ const u=await one(db,`SELECT FROM users u JOIN iam_active a ON a.user_id=u.id JOIN iam_memberships m USING(user_id,kind)
+   WHERE u.id=$1 AND u.access_epoch=$2 AND u.home_closed_at IS NULL AND NOT u.desk_guest
+   AND a.kind=$3 AND a.epoch=$4 AND m.revision=$5 AND m.status='approved' FOR UPDATE OF u`,
+   [id,req.user.access_epoch,req.iam?.kind,req.iam?.epoch,req.iam?.revision]);
  if(!u)stop(403,'Войдите снова.');
  await db.query('INSERT INTO msg_contacts(user_id) VALUES($1) ON CONFLICT DO NOTHING',[id]);
+ const center=require('./noticeCenter');
+ if(b.action==='openDemo'){
+   const mail=await center.demo(db,id);
+   if(!mail||mail.id!==b.envelope)stop(403,'Письмо уже недоступно.');
+   b.action='verify';
+   b.token=mail.token;
+ }
+ if(['stopContact','allowContact','removeEmail','disconnectTg'].includes(b.action)){
+   return center.change(db,id,b.action);
+ }
  if(b.action==='email'){
    const email=typeof b.email==='string'?b.email.trim().toLowerCase():'';
-   if(!EMAIL_RE.test(email)||email.length>254||email.includes('\0'))stop(422,'Уточните адрес почты.');
+   if(!EMAIL_RE.test(email)||!center.testAddress(email))stop(422,'На стенде используйте адрес вида name@example.invalid.');
    const token=randomBytes(24).toString('hex');
    await db.query(`UPDATE msg_contacts SET email=$2,email_verified_at=NULL,challenge=$3,expires_at=now()+interval '30 minutes',
        errors=errors-'email' WHERE user_id=$1`,[id,email,hash('msg:'+token)]);
    await db.query("UPDATE msg_outbox SET status='cancelled' WHERE user_id=$1 AND channel='email' AND status='queued'",[id]);
+   await center.cancelUnavailable(db,id,await channels(db,id),['email']);
    await enqueue(db,{uid:id,channel:'email',destination:email,kind:'verify',key:'verify:'+hash(token),
      body:'Подтвердите почту ЛигаЛап в течение 30 минут. '+process.env.PUBLIC_URL+path+'?token='+token});
  }else if(b.action==='verify'){
@@ -66,14 +81,17 @@ async function settings(db,req){
    if(!result.rowCount)stop(403,'Ссылка уже использована или устарела.');
  }else if(b.action==='preferences'){
    const sets=flags.map((f,i)=>f+'=$'+(i+2));
-   const args=[id,...flags.map(f=>b[f]==='1')];
+   const before=await channels(db,id);
+   if(center.version(before,req.iam)!==b.noticeVersion)
+     stop(409,'Профиль или настройки уже изменились. Откройте уведомления заново.');
+   const args=[id,...flags.map(f=>before.telegram_disconnected&&(f==='telegram'||f.endsWith('_tg'))?false:
+     req.iam.kind!=='owner'&&f.startsWith('care_')?before[f]:
+     b[f]==='1'&&!(before.stopped&&/^(repeat|marketing)_/.test(f)))];
    await db.query('UPDATE msg_contacts SET '+sets.join(',')+' WHERE user_id=$1',args);
    const c=await channels(db,id);
-   const rows=await list(db,"SELECT id,kind,channel FROM msg_outbox WHERE user_id=$1 AND status='queued' AND kind<>'verify' AND channel<>'sms'",[id]);
-   const ids=rows.filter(r=>!destinations(c,r.kind)[r.channel]).map(r=>r.id);
-   if(ids.length)await db.query("UPDATE msg_outbox SET status='cancelled' WHERE id=ANY($1)",[ids]);
+   await center.cancelUnavailable(db,id,c);
  }else if(b.action==='sandbox'){
-   await db.query("UPDATE msg_contacts SET sandbox_tg=true,telegram=true,errors=errors-'telegram' WHERE user_id=$1",[id]);
+   await center.connectTg(db,id);
  }else stop(422,'Уточните действие.');
 }
 async function policy(db,req){
@@ -95,50 +113,19 @@ async function manual(db,req){
  await enqueue(db,{uid:o.user_id,order:o.id,kind:'manual',channel:'sms',destination:o.details.buyer_phone,
    key:'sms:'+o.id+':'+row.id,body:'№'+o.id+' '+url(o.id),attrs:{actor:ctx.actor.id,revision:o.edit_revision,attempt:row.id}});
 }
-function content(o,kind,channel,{info,s,bank,point}){
- const d=o.details,p='Заказ № '+o.id,total=rub(o.total),link=url(o.id);
- const dateLine=d.method==='delivery'?'Доставка '+(date(d.date)||'по согласованию'):'Самовывоз '+(date(d.desiredDate)||'');
- const due=bank?.canPay?'К оплате '+money(bank.due)+'. '+link:
-   bank?.state==='paid'||(!bank&&Number(s?.paid)>=Math.round(o.total*100))?'Оплачено.':!bank?'При получении '+money(Math.max(0,Math.round(o.total*100)-Number(s?.paid||0)))+'.':'';
- switch(kind){
- case 'accepted':{
-   const main=p+' подтверждён. '+dateLine+'. Итого '+total+'.'+(d.payment==='online'?' Ссылку на оплату пришлём отдельно.':'');
-   if(channel!=='email')return main;
-   return [main,...o.items.map(i=>[i.name,i.pack,i.qty+' × '+money(i.unit),money(i.gross)].join(' · ')),
-     'Товары '+money(d.gross),'Скидка '+money(d.discount),'Баллы '+o.points_used,
-     'Доставка '+(d.feeCents?money(d.feeCents):'бесплатно'),'Итого '+total,d.address,d.paymentLabel].join('\n');
- }
- case 'changed':return p+' изменён. '+dateLine+'. Итого '+total+'.';
- case 'cancelled':return p+' отменён.';
- case 'payment_ready':case 'payment_reminder':return p+(bank.paid?' · доплата.':' можно оплатить.')+' К оплате '+money(bank.due)+'. До '+stamp(bank.expires)+'. '+link;
- case 'received':return p+' оплачен. Получили '+money(info.paid)+'. Спасибо за покупку!';
- case 'refund':return p+' · возврат '+money(info.amount)+'.';
- case 'shipped':return p+' у курьера. '+dateLine+'. '+due;
- case 'pickup_reminder':case 'ready':return p+(kind==='ready'?' можно забирать. ':' ждёт вас. ')+d.address+' '+(point?.hours||'')+'. '+due+
-   (bank?.canPay?' Можно оплатить на месте.':'');
- }
-}
-function short(o,kind){
- const p='Заказ №'+o.id;
- if(kind==='withdraw_recipient')return p+'. Получение изменилось. Ехать не нужно.';
- if(kind==='shipped')return p+' у курьера.'+(o.details.date?' Доставка '+date(o.details.date)+'.':'');
- const ready=p+' можно забирать. ';
- const addr=o.details.address||o.address;
- return (ready+addr).length<=70?ready+addr:ready+'Пункт '+String(o.details.point||'выдачи').slice(0,20);
-}
-async function other(db,o,kind,key,at,revision,{buyer={},prior}={}){
- const d=o.details;
- if(!d.recipientOther||!d.recipientPhone||normPhone(d.recipientPhone)===normPhone(d.buyer_phone||''))return;
- const uid=(await one(db,'SELECT uid FROM verified_phones WHERE phone=$1',[normPhone(d.recipientPhone)]))?.uid;
+async function other(db,o,kind,key,at,revision,{buyer={},prior,point}={}){
+ const d=o.details,phone=normPhone(d.recipientPhone);
+ if(!d.recipientOther||!phone||phone===normPhone(d.buyer_phone))return;
+ const uid=(await one(db,'SELECT uid FROM verified_phones WHERE phone=$1',[phone]))?.uid;
  if(uid===o.user_id||prior&&(uid??null)!==prior.user_id)return;
  const c=await channels(db,uid);
  const targets=destinations(c,kind);
- if(recipient({},{different:true,phoneOnly:!Object.keys(targets).length,event:kind==='shipped'?'courier':kind}).recipientSms)
-   targets.sms=d.recipientPhone;
+ if(recipient({},{different:true,phoneOnly:!Object.keys(targets).length,event:kind==='shipped'?'courier':kind==='changed'?'delivery_date':kind}).recipientSms)
+   targets.sms=phone;
  for(const [channel,destination] of Object.entries(targets)){
    if(buyer[channel]===destination)continue;
    await enqueue(db,{uid,order:o.id,kind,key:key+':other',channel,destination,recipient:'other',at,
-     body:short(o,kind),attrs:{revision,phone:d.recipientPhone}});
+     body:short(o,kind,point),attrs:{revision,phone}});
  }
 }
 async function schedule(db,e,at){
@@ -155,16 +142,19 @@ async function schedule(db,e,at){
    return true;
  }
  if(o.status==='cancelled'&&!['cancelled','refund'].includes(kind))return true;
+ if(kind==='changed'&&info.after?.revision!=null&&info.after.revision!==rev)return true;
+ if(kind==='delivery_failed'&&(o.delivery_status!=='failed'||e.event_key!==o.id+':delivery_failed:'+rev))return true;
+ if(kind==='shipped'&&o.delivery_status==='failed')return true;
  if(!['refund','cancelled'].includes(kind)&&(!s?.posted||s.issue||s.revision!==rev))return false;
  if(['shipped','ready','pickup_reminder'].includes(kind)){
    if(e.event_key!==o.id+':'+kind+':'+rev)return true;
-   if(kind==='shipped'&&(!s.shipped||d.method!=='delivery'||o.delivery_status==='failed'))return false;
+   if(kind==='shipped'&&(!s.shipped||d.method!=='delivery'))return false;
    if(kind!=='shipped'&&(!handoff({},{pickup:d.method==='pickup',fullyReady:s.ready}).invite||s.shipped))return false;
  }
  if(kind==='accepted'&&!confirmation({},{accepted:s.posted}).messages)return false;
  const bank=d.payment==='online'?await pay.sync(db,o.id,{register:false,at}):null;
- const point=d.method==='pickup'&&await one(db,'SELECT hours FROM ship_points WHERE point=$1',[d.point]);
- let key=e.event_key,attempt;
+ const point=await pickup(db,d);
+ let key=kind==='accepted'?o.id+':accepted:'+s.ref:e.event_key,attempt;
  if(kind==='payment_ready'){
    if(!bank?.canPay)return true;
    attempt=await one(db,"SELECT * FROM pay_attempts WHERE order_id=$1 AND status='pending'",[o.id]);
@@ -178,8 +168,9 @@ async function schedule(db,e,at){
    kind='received';key=o.id+':payment:'+paid;
  }
  const to=destinations(await channels(db,o.user_id),kind);
- const attrs={revision:rev,attempt:attempt?.id};
- const context={info,s,bank,point};
+ const change=kind==='changed'?changes(info):undefined;
+ const attrs={revision:rev,attempt:attempt?.id,change};
+ const context={info,s,bank,point,change};
  const hours=attempt?(await one(db,'SELECT hours FROM msg_schedule')).hours:[];
  for(const [channel,destination] of Object.entries(to)){
    const envelope={uid:o.user_id,order:o.id,channel,destination,key,kind,at,attrs,body:content(o,kind,channel,context)};
@@ -190,16 +181,17 @@ async function schedule(db,e,at){
      await enqueue(db,{...envelope,kind:'payment_reminder',key:key+':due:'+time.toISOString(),at:time,body:content(o,'payment_reminder',channel,context)});
    }
  }
- if(kind==='ready'||kind==='shipped')await other(db,o,kind,key,at,rev,{buyer:to});
+ if(['ready','shipped','delivery_failed'].includes(kind)||change?.deliveryDate&&d.method==='delivery')
+   await other(db,o,kind,key,at,rev,{buyer:to,point});
  return true;
 }
+const reminders=require('./crmReminders');
 async function tasks(db,at){
- const rows=await list(db,`SELECT * FROM crm_reminders WHERE notify_at<=$1 AND notify_at>$1::timestamptz-interval '1 day'`,[at]);
+ const rows=await reminders.due(db,at);
  for(const r of rows){
    const dest=destinations(await channels(db,r.manager),'task').telegram;
    await enqueue(db,{uid:r.manager,channel:'telegram',destination:dest,kind:'task',at,attrs:r,
-     key:['task',r.task_id,r.revision,r.manager,r.notify_at.toISOString()].join(':'),
-     body:'Назначено дело № '+r.task_id+'. Откройте «Мой день».'});
+     recipient:'staff',key:reminders.key(r),body:reminders.body(r)});
  }
  const notices=await list(db,`SELECT 'approval:'||user_id||':'||kind AS key,user_id,channel,message FROM iam_approval_notices a
    WHERE NOT EXISTS(SELECT FROM msg_seen WHERE key='approval:'||a.user_id||':'||a.kind)
@@ -215,6 +207,23 @@ async function tasks(db,at){
    await log(db,n.key);
  }
 }
+async function pickup(db,d){
+ return d.method==='pickup'&&one(db,'SELECT city,address,hours FROM ship_points WHERE point=$1',[d.point]);
+}
+// A delayed notification can outlive the payment state printed on it. Rebuild
+// only the unsent buyer's copy. Never attach amounts to logistics-only notices.
+async function refresh(db,r,o,s,at){
+ if(r.recipient!=='buyer')return true;
+ const bank=o.details.payment==='online'?await pay.sync(db,o.id,{register:false,at}):null;
+ const point=await pickup(db,o.details);
+ const body=content(o,r.kind,r.channel,{s,bank,point,change:r.attrs.change});
+ if(body!==r.body){
+   await db.query('UPDATE msg_outbox SET body=$2 WHERE id=$1',[r.id,body]);
+   r.body=body;
+ }
+ return true;
+}
+const defer=Symbol('waiting for the same 1C revision');
 async function valid(db,r,at){
  const a=r.attrs;
  const c=await channels(db,r.user_id);
@@ -227,15 +236,25 @@ async function valid(db,r,at){
      await db.query('UPDATE msg_outbox SET destination=$1 WHERE id=$2',[live,r.id]);
    }
  }
- if(r.kind==='task')return !!await one(db,`SELECT FROM crm_reminders WHERE task_id=$1 AND revision=$2 AND manager=$3 AND notify_at=$4`,
-   [a.task_id,a.revision,a.manager,a.notify_at]);
+ if(r.kind==='task')return reminders.valid(db,r,at);
  if(r.kind==='repeat'){
    // Temporary retries move due_at, but consent only covers the chosen local day.
    if((a.reminderDay??moscowDate(r.due_at))!==moscowDate(at)||await one(db,'SELECT FROM crm_clients WHERE uid=$1 AND stopped',[r.user_id]))return false;
+   if(a.reminder)return !!await one(db,`SELECT FROM rep_reminders p JOIN iam_memberships m USING(user_id,kind)
+     WHERE p.id=$1 AND p.user_id=$2 AND m.status='approved' AND p.closed_by_order IS NULL
+       AND p.pid=$3 AND p.day=$4 AND $5=ANY(p.channels) AND 'repeat:'||p.id||':'||p.revision=$6`,
+     [a.reminder,r.user_id,a.pid,moscowDate(at),r.channel,r.event_key]);
  }
+ if(r.kind==='care'&&a.event)return !!await one(db,`SELECT FROM home_events e JOIN iam_pets p ON e.pet_id=p.id
+   JOIN iam_memberships m ON m.user_id=p.owner_id AND m.kind='owner'
+   WHERE e.id=$1 AND e.pet_id=$2 AND p.owner_id=$3 AND m.status='approved' AND p.archived IS NULL
+     AND NOT e.done AND e.day-e.lead_days=$4 AND $5=ANY(e.channels) AND 'care:'||e.id||':'||e.revision=$6`,
+   [a.event,a.pet,r.user_id,moscowDate(at),r.channel,r.event_key]);
  if(!r.order_id)return r.channel!=='sms'||r.destination===c.phone;
  const o=await load(db,r.order_id);
- if(!o)return false;
+ if(!o||!['buyer','other'].includes(r.recipient)||r.recipient==='buyer'&&r.user_id!==o.user_id)return false;
+ if(r.recipient==='other'&&!['ready','shipped','changed','delivery_failed','withdraw_recipient'].includes(r.kind))return false;
+ if(r.recipient==='other'&&r.channel==='sms'&&r.destination!==a.phone)return false;
  if(r.kind==='cancelled'||r.kind==='refund')return r.recipient==='buyer'&&r.user_id===o.user_id;
  if(r.kind==='withdraw_recipient'){
    const prior=await one(db,'SELECT uid FROM verified_phones WHERE phone=$1',[a.phone]);
@@ -243,14 +262,23 @@ async function valid(db,r,at){
  }
  if(o.edit_revision!==a.revision||o.status!=='confirmed')return false;
  const s=await state(db,o.id);
+ if(s?.issue&&s.revision===o.edit_revision&&r.kind!=='manual')return defer;
  if(!s?.posted||s.issue||s.revision!==o.edit_revision)return false;
  if(r.recipient==='other'){
-   if(!o.details.recipientOther||o.details.recipientPhone!==a.phone)return false;
+   if(!o.details.recipientOther||normPhone(o.details.recipientPhone)!==a.phone||a.phone===normPhone(o.details.buyer_phone))return false;
    const verified=await one(db,'SELECT uid FROM verified_phones WHERE phone=$1',[a.phone]);
    if((verified?.uid??null)!==r.user_id||r.user_id===o.user_id)return false;
  }
- if(r.kind==='ready'||r.kind==='pickup_reminder')return o.details.method==='pickup'&&s.ready&&!s.shipped;
- if(r.kind==='shipped')return o.details.method==='delivery'&&s.shipped&&o.delivery_status!=='failed';
+ if(r.kind==='delivery_failed')return o.details.method==='delivery'&&o.delivery_status==='failed';
+ if(r.kind==='ready'||r.kind==='pickup_reminder')return o.details.method==='pickup'&&s.ready&&!s.shipped&&refresh(db,r,o,s,at);
+ if(r.kind==='shipped')return o.details.method==='delivery'&&s.shipped&&o.delivery_status!=='failed'&&refresh(db,r,o,s,at);
+ if(r.kind==='changed'&&r.recipient==='other')return o.details.method==='delivery';
+ if(r.kind==='accepted'||r.kind==='changed')return refresh(db,r,o,s,at);
+ if(r.kind==='received'){
+   const bank=o.details.payment==='online'?await pay.sync(db,o.id,{register:false,at}):null;
+   const paid=bank?bank.paid:Number(s.paid);
+   return !['review','refunded'].includes(bank?.state)&&paid>=Math.round(o.total*100)&&r.event_key===o.id+':payment:'+paid;
+ }
  if(paymentKinds.includes(r.kind)){
    const bank=await pay.sync(db,o.id,{register:false,at});
    if(!bank?.canPay||!await one(db,"SELECT FROM pay_attempts WHERE id=$1 AND order_id=$2 AND status='pending' AND until_at>$3",[a.attempt,o.id,at]))return false;
@@ -259,8 +287,8 @@ async function valid(db,r,at){
  }
  return true;
 }
-// This simulator never invokes a transport. The optional callback is supplied
-// by tests only. A lost acknowledgement is quarantined, never retried blindly.
+// The optional callback belongs to the local or preview simulator only.
+// A lost acknowledgement is quarantined, never retried blindly.
 async function processQueue(db,{at=new Date(),send=async()=> 'sent'}={}){
  if(!await pay.allowed(db,'notifications'))return;
  const candidates=await list(db,`SELECT o.id FROM orders o JOIN ut_state s ON s.order_id=o.id
@@ -269,20 +297,43 @@ async function processQueue(db,{at=new Date(),send=async()=> 'sent'}={}){
       ORDER BY o.id FOR UPDATE OF o SKIP LOCKED`);
  for(const r of candidates)await ops.remind(db,r.id,at);
  await tasks(db,at);
- const events=await list(db,`SELECT e.* FROM v2_events e WHERE kind IN
-   ('accepted','changed','cancelled','payment_ready','settled','bank_paid','refund','ready','shipped','withdraw_recipient','pickup_reminder')
+ // Rotate events waiting for a matching revision behind unexamined events.
+ // Using the database clock also works when a test advances the business date.
+ const events=await list(db,`SELECT e.*,w.checked_at FROM v2_events e
+   LEFT JOIN msg_waiting w ON w.event_id=e.id WHERE kind IN
+   ('accepted','changed','cancelled','payment_ready','settled','bank_paid','refund','ready','shipped','withdraw_recipient','delivery_failed','pickup_reminder')
    AND NOT EXISTS(SELECT FROM msg_seen WHERE key=e.event_key)
-   ORDER BY id LIMIT 300 FOR UPDATE SKIP LOCKED`);
- for(const e of events)if(await schedule(db,e,at))await log(db,e.event_key);
- const queue=await list(db,`SELECT * FROM msg_outbox WHERE status='queued' AND
-    (due_at<=$1 OR kind='payment_reminder') ORDER BY due_at,id LIMIT 300 FOR UPDATE SKIP LOCKED`,[at]);
+   ORDER BY coalesce(w.checked_at,e.created_at),e.id LIMIT 300 FOR UPDATE OF e SKIP LOCKED`);
+ const waiting=[],finished=[];
+ for(const e of events){
+   if(!await schedule(db,e,at)){waiting.push(e.id);continue;}
+   await log(db,e.event_key);
+   if(e.checked_at)finished.push(e.id);
+ }
+ if(waiting.length)await db.query(`INSERT INTO msg_waiting(event_id) SELECT unnest($1::bigint[])
+   ON CONFLICT (event_id) DO UPDATE SET checked_at=clock_timestamp()`,[waiting]);
+ if(finished.length)await db.query('DELETE FROM msg_waiting WHERE event_id=ANY($1::bigint[])',[finished]);
+ // A temporary sync problem must not consume a retry, revoke a future
+ // reminder, or fill up the whole batch. Cancellation and revision changes
+ // still invalidate the old rows immediately. Never postpone a manual SMS.
+ const queue=await list(db,`SELECT q.* FROM msg_outbox q WHERE q.status='queued' AND
+    (q.due_at<=$1 OR q.kind='payment_reminder') AND NOT EXISTS(
+      SELECT FROM orders o JOIN ut_state s ON s.order_id=o.id AND s.revision=o.edit_revision
+      WHERE o.id=q.order_id AND o.status='confirmed' AND s.issue IS NOT NULL AND s.issue<>''
+       AND q.attrs->>'revision'=o.edit_revision::text
+       AND q.kind NOT IN ('cancelled','refund','withdraw_recipient','manual'))
+    ORDER BY q.due_at,q.id LIMIT 300 FOR UPDATE OF q SKIP LOCKED`,[at]);
  for(const r of queue){
-   if(!await valid(db,r,at)){
+   const resultCheck=await valid(db,r,at);
+   if(resultCheck===defer)continue;
+   if(!resultCheck){
      await db.query("UPDATE msg_outbox SET status='cancelled' WHERE id=$1",[r.id]);continue;
    }
    if(r.due_at>at)continue;
    const receipt=await one(db,'SELECT FROM msg_receipts WHERE envelope=$1',[r.id]);
-   const result=receipt?'sent':await send(r);
+   let result;
+   try{result=receipt?'sent':await send(r);}
+   catch{result='unknown';} // A thrown transport error does not prove non-delivery.
    const status=result==='sent'?'sent':result==='temporary'&&r.attempts<2?'queued':
      ['failed','permanent','temporary'].includes(result)?'failed':'review';
    if(status==='queued'&&r.kind==='repeat'&&!r.attrs.reminderDay)

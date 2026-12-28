@@ -52,7 +52,60 @@ function families(q,rows,user){
     ${rows.map(r=>html`<section class="panel"><h3>${r.pet||'Малыш'} · ${r.state}</h3>
       <p>${r.first_buy?'Первая покупка состоялась':'Пока нет подтверждённой покупки'} · ${r.points} баллов</p></section>`)}`;
 }
-function pets({pets,current:p,events,products},token){
+const careDate=d=>d.split('-').reverse().join('.');
+const careNames=channels=>channels.includes('telegram')
+  ?channels.includes('email')?'Telegram и электронная почта':'Telegram':'Электронная почта';
+function careSummary(e){
+  if(e.done)return 'Выполнено';
+  if(e.pending?.length)return 'Напомним '+careDate(e.noticeDay)+' в 10:00 МСК · '+careNames(e.pending);
+  if(e.queued?.length)return 'В очереди на отправку · '+careNames(e.queued);
+  if(e.sent?.length)return 'Напоминание отправлено · '+careNames(e.sent);
+  if(e.past)return 'Время напоминания прошло. Выберите новую дату.';
+  return 'Только в календаре';
+}
+function careCalendar(p,events,available){
+  const fields=e=>html`${id(p.id,'petId')}${e.id&&html`${id(e.id)}${id(e.stamp,'stamp')}`}`;
+  const editor=e=>html`<form class="form care-editor" method="post">${fields(e)}
+    <label>Событие<input name="title" value="${e.title}" placeholder="Прививка, осмотр, уход" maxlength="180" required></label>
+    <div class="care-dates">
+      <label>Дата события<input type="date" name="date" value="${e.day}" required></label>
+      ${available.length>0&&html`<label>За сколько дней напомнить<input type="number" name="lead" min="0" max="365"
+        inputmode="numeric" value="${e.lead_days??1}" required></label>`}
+    </div>
+    ${available.length>0&&html`<fieldset><legend>Куда напомнить</legend>
+      ${available.includes('telegram')&&flag('telegram','Telegram',e.pending?.includes('telegram'))}
+      ${available.includes('email')&&flag('email','Электронная почта',e.pending?.includes('email'))}
+      <p>0 дней — в день события. Отправка в 10:00 МСК.</p>
+    </fieldset>
+    <div class="care-preview"><span>После сохранения</span>
+      <output aria-live="polite">${e.pending?.length?careSummary(e):'Только в календаре'}</output>
+    </div>`}
+    ${btn('event',e.id?'Сохранить изменения':'Сохранить событие')}
+  </form>`;
+  return html`<section class="care-calendar" id="care" aria-labelledby="care-heading">
+    <h3 id="care-heading">Календарь ухода</h3>
+    <p>События видны только вам. Выберите каналы для каждого события, если хотите получить напоминание.</p>
+    <div class="care-channels">
+      <span>${available.length?'Каналы напоминаний':'Каналы пока не подключены'}</span>
+      ${available.length>0&&html`<strong>${careNames(available)}</strong>`}
+      <a href="/app/orders/notifications">Настроить каналы</a>
+    </div>
+    <details class="care-add" ${!events.length&&'open'}><summary>Добавить событие</summary>${editor({})}</details>
+    ${events.map(e=>html`<article class="care-entry">
+      <time datetime="${e.day}">${careDate(e.day)}</time><h4>${e.title}</h4>
+      <p class="${e.pending.length?'care-live':''}">${careSummary(e)}</p>
+      <details><summary>${e.done?'Запланировать снова':'Изменить'}</summary>
+        ${editor(e.done?{title:e.title}:e)}
+      </details>
+      <form class="care-actions" method="post">${fields(e)}
+        ${!e.done&&html`<button class="btn small" name="action" value="done">Выполнено</button>`}
+        ${e.queued.length>0&&html`<button class="link" name="action" value="mute">Отключить напоминание</button>`}
+        <button class="link" name="action" value="remove">Удалить</button>
+      </form></article>`)}
+    <a href="/app/repeat?reminders=1#calendar">Напоминания о покупке корма</a>
+  </section><script src="/v2HomeCare.js" defer></script>`;
+}
+function pets({pets,current:p,events,products,available},token){
   const form=r=>html`<form class="form panel" method="post" enctype="multipart/form-data">
     ${id(r.id,'petId')}<label>Кличка<input name="pet" required value="${r.pet}"></label>
     <label>Вид<select name="species"><option value="dog">Собака</option><option value="cat" ${r.species==='cat'&&'selected'}>Кошка</option></select></label>
@@ -62,29 +115,21 @@ function pets({pets,current:p,events,products},token){
     <label>Привычный корм<select name="food"><option value="">Не указан</option>
       ${products.map(x=>html`<option value="${x.id}" ${r.food_id===x.id&&'selected'}>${x.name} · ${x.pack}</option>`)}</select></label>
     <label>Пожелания по питанию<textarea name="diet">${r.diet}</textarea></label>${photo}${btn('pet','Сохранить питомца')}</form>`;
-  const event=e=>html`<form class="form panel" method="post">${id(p.id,'petId')}${id(e.id)}
-    <label>Событие<input name="title" value="${e.title}" placeholder="Прививка, осмотр, уход" required></label>
-    <label>Дата<input type="date" name="date" value="${e.day}" required></label>
-    <label>За сколько дней напомнить<input type="number" name="lead" min="0" max="365" value="${e.lead_days??1}"></label>
-    ${flag('telegram','Telegram',e.channels?.includes('telegram'))}${flag('email','Подтверждённая почта',e.channels?.includes('email'))}
-    <p>Без выбора событие останется только в календаре. Если срок напоминания прошёл, выберите новую дату.</p>
-    ${btn('event','Сохранить событие')}${e.id&&html`${!e.done&&btn('done','Выполнено')} ${btn('remove','Удалить')}`}</form>`;
-  return html`<h1>Мои питомцы</h1>
+  return html`<link rel="stylesheet" href="/v2HomeCare.css"><h1>Мои питомцы</h1>
     ${token&&html`<section class="panel"><h2>Код передачи на 48 часов</h2>
       <p>Передайте код новой семье лично. Он показывается один раз и действует для одного получателя.</p>
       <input name="transfer" value="${token}" readonly></section>`}
     <details><summary>Принять питомца по коду</summary><form method="post" class="form">
       <label>Код передачи<input name="transfer" required></label>${btn('accept','Принять питомца')}</form></details>
-    <nav>${pets.map(x=>html`<a class="btn small" href="?id=${x.id}">${x.pet||x.breed||'Питомец'}</a>`)}</nav>
-    ${p&&html`<section class="panel"><h2>${p.pet}</h2>
+    <nav class="care-pets" aria-label="Выбор питомца">${pets.map(x=>html`<a class="btn small" aria-current="${p.id===x.id?'page':'false'}" href="?id=${x.id}">${x.pet||x.breed||'Питомец'}</a>`)}</nav>
+    ${p&&html`<section class="panel care-profile"><h2>${p.pet}</h2>
       ${p.pictured&&html`<img src="/app/home/pets/${p.id}/photo" alt="${p.pet}" width="180">`}
       ${p.published&&html`<p><a href="/nurseries/${p.slug}">${p.published.title}</a> ${p.published.phone&&
         html`<a href="tel:${p.published.phone}">Связаться с заводчиком · ${p.published.phone}</a>`}</p>`}
       ${(p.feed||p.product_id)&&html`<p>Заводчик рекомендует · ${p.feed} ${p.product_id&&html`<a href="/app/product/${p.product_id}">Открыть корм</a>`}</p>`}
       <p>${p.breed} ${p.age} ${p.weight_grams&&p.weight_grams/1000+' кг'} ${p.diet}</p>
       <details><summary>Изменить</summary>${form(p)}</details>
-      <h3>Календарь ухода</h3><p><a href="/app/orders/notifications">Настроить каналы</a></p>${events.map(e=>html`<details><summary>${e.day} · ${e.title} ${e.done&&' · Выполнено'}</summary>${event(e)}</details>`)}
-      <details><summary>Добавить событие</summary>${event({})}</details>
+      ${careCalendar(p,events,available)}
       <details><summary>Питомец переехал</summary><p>События и заказы останутся у вас. Напоминания прекратятся.</p>
         <form method="post">${id(p.id,'petId')}${flag('shareBasics','Создать одноразовый код для новой семьи. Передать кличку, вид, породу и дату рождения')}
         ${flag('shareFood','Добавить корм и пожелания по питанию')}${flag('sharePhoto','Добавить фотографию')}

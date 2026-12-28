@@ -107,6 +107,27 @@ async function families(db,id){
     ) s ON true WHERE i.breeder_id=$1 ORDER BY i.id DESC`,[id]);
 }
 
+// A change in notification settings can cancel one channel while the event
+// revision stays valid for the other. Check the actual delivery state too.
+const careAt=(date,lead)=>new Date(Date.parse(date+'T10:00:00+03:00')-lead*86400000);
+async function careEvents(db,uid,pet,targets,event=null){
+  const rows=await list(db,`SELECT e.id,e.title,to_char(e.day,'YYYY-MM-DD') AS day,e.lead_days,e.channels,e.done,e.revision,
+    (SELECT jsonb_object_agg(m.channel,m.status) FROM msg_outbox m
+      WHERE m.user_id=$1 AND m.kind='care' AND m.event_key='care:'||e.id||':'||e.revision
+        AND m.attrs->>'pet'=e.pet_id::text AND m.attrs->>'event'=e.id::text
+        AND m.channel=ANY(e.channels) AND m.destination=($4::jsonb->>m.channel)) AS delivery
+    FROM home_events e WHERE e.pet_id=$2 AND ($3::integer IS NULL OR e.id=$3)
+    ORDER BY e.done,e.day,e.id ${event?'FOR UPDATE':''}`,[uid,pet,event,JSON.stringify(targets)]);
+  return rows.map(e=>{
+    const at=careAt(e.day,e.lead_days);
+    const past=at<=Date.now();
+    const queued=e.channels.filter(c=>e.delivery?.[c]==='queued'&&!e.done);
+    const pending=past?[]:queued;
+    const sent=e.channels.filter(c=>e.delivery?.[c]==='sent');
+    const stamp=hash('home:care:'+JSON.stringify([uid,pet,e.id,e.revision,e.channels,e.delivery,pending,targets]));
+    return {...e,stamp,past,pending,queued,sent,noticeDay:at.toISOString().slice(0,10)};
+  });
+}
 async function petList(db,id,requested){
   const pets=await list(db,`SELECT p.id,p.pet,p.breed,p.species,p.weight_grams,p.diet,p.food_id,p.age,
     p.photo IS NOT NULL AS pictured,to_char(p.born,'YYYY-MM-DD') AS born,i.feed,i.product_id,k.slug,h.published
@@ -115,10 +136,11 @@ async function petList(db,id,requested){
     LEFT JOIN kennel_sites k ON i.kennel_id=k.id AND k.user_id=p.breeder_id
     LEFT JOIN home_pages h ON h.kennel_id=k.id WHERE p.owner_id=$1 AND p.archived IS NULL ORDER BY p.id`,[id]);
   const current=requested?found(pets.find(p=>String(p.id)===requested)):pets[0];
-  const events=current?await list(db,`SELECT id,title,to_char(day,'YYYY-MM-DD') AS day,lead_days,channels,done
-    FROM home_events WHERE pet_id=$1 ORDER BY done,day,id`,[current.id]):[];
+  const msg=require('./msg');
+  const targets=current?msg.destinations(await msg.channels(db,id),'care'):{};
+  const events=current?await careEvents(db,id,current.id,targets):[];
   const products=await list(db,`SELECT id,name,pack FROM products WHERE active ORDER BY name,id`);
-  return {pets,current,events,products};
+  return {pets,current,events,products,available:Object.keys(targets)};
 }
 async function editPet(db,{user,body:b},image){
   if(b.action==='accept'){
@@ -164,19 +186,29 @@ async function editPet(db,{user,body:b},image){
     return;
   }
   const event=positiveInt(b.id);
-  if(b.id) found(await one(db,'SELECT id FROM home_events WHERE id=$1 AND pet_id=$2 FOR UPDATE',[event,id]));
-  if(event) await db.query("UPDATE msg_outbox SET status='cancelled' WHERE user_id=$1 AND kind='care' AND attrs->>'event'=$2 AND status='queued'",[user.id,String(event)]);
-  if(b.action==='remove'||b.action==='done'){
+  if(b.id||b.stamp)check(event);
+  // If the worker is delivering a reminder, read its result before checking
+  // the form. A stale edit must not recreate an already sent notification.
+  if(event)await db.query(`SELECT id FROM msg_outbox WHERE user_id=$1 AND kind='care'
+    AND attrs->>'pet'=$2 AND attrs->>'event'=$3 AND status='queued' FOR UPDATE`,[user.id,String(id),String(event)]);
+  const msg=require('./msg');
+  const targets=msg.destinations(await msg.channels(db,user.id),'care');
+  if(event){
+    const previous=found((await careEvents(db,user.id,id,targets,event))[0]);
+    check(b.stamp===previous.stamp,'Событие или настройки изменились. Обновите календарь и проверьте дату и каналы.',409);
+    check(!previous.done||b.action==='remove','Событие уже выполнено.',409);
+    await db.query(`UPDATE msg_outbox SET status='cancelled' WHERE user_id=$1 AND kind='care'
+        AND attrs->>'pet'=$2 AND attrs->>'event'=$3 AND status='queued'`,[user.id,String(id),String(event)]);
+  }
+  if(['remove','done','mute'].includes(b.action)){
     check(event);
     if(b.action==='remove') await db.query('DELETE FROM home_events WHERE id=$1',[event]);
-    else await db.query("UPDATE home_events SET done=true,channels='{}',revision=revision+1 WHERE id=$1",[event]);
+    else await db.query("UPDATE home_events SET done=$2,channels='{}',revision=revision+1 WHERE id=$1",[event,b.action==='done']);
     return;
   }
   const title=clean(b.title),lead=Number(b.lead||0);
   check(b.action==='event'&&text(title,180)&&validDay(b.date)&&Number.isInteger(lead)&&lead>=0&&lead<=365);
-  const msg=require('./msg');
-  const targets=msg.destinations(await msg.channels(db,user.id),'care');
-  const at=new Date(Date.parse(b.date+'T10:00:00+03:00')-lead*86400000);
+  const at=careAt(b.date,lead);
   const channels=['email','telegram'].filter(k=>b[k]==='1'&&at>Date.now());
   check(channels.every(c=>targets[c]),'Сначала подключите выбранные каналы и включите напоминания об уходе.');
   const values=[id,title,b.date,lead,channels];

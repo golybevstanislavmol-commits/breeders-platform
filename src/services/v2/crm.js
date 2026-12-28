@@ -50,6 +50,9 @@ async function startPath(db,uid){
 async function preferences(db,u,b){
   if(!Object.hasOwn(home,b.start))stop(422,'Выберите стартовую страницу.');
   const offset=b.minutes===''?null:number(b.minutes,0,1440);
+  await db.query(`UPDATE msg_outbox SET status='cancelled'
+    WHERE user_id=$1 AND kind='task' AND status='queued'
+      AND ($2::int IS NULL OR EXISTS(SELECT FROM crm_preferences WHERE manager=$1 AND minutes IS DISTINCT FROM $2))`,[u.id,offset]);
   await db.query(`INSERT INTO crm_preferences(manager,start_page,minutes) VALUES($1,$2,$3)
     ON CONFLICT(manager) DO UPDATE SET start_page=$2,minutes=$3`,[u.id,b.start,offset]);
 }
@@ -105,7 +108,8 @@ async function setOwner(db,u,item,target,reason){
   const to=await available(db,target);
   if(!reason || to===item.manager)stop(422,'Нужна причина и новый ответственный.');
   await db.query(`INSERT INTO analytics_actions(subject,manager,result,note,actor,owner_change)
-    VALUES($1,$2,$3,'Назначение ответственного',$4,true)`,[item.subject,to,item.stopped?'stop':'owner',u.id]);
+    VALUES($1,$2,CASE WHEN EXISTS(SELECT FROM analytics_actions WHERE id=$3 AND result='stop')
+       THEN 'stop' ELSE 'owner' END,'Назначение ответственного',$4,true)`,[item.subject,to,item.assignment,u.id]);
   await db.query(`UPDATE crm_tasks SET coverage=NULL,substitute=NULL WHERE subject=$1 AND done_at IS NULL`,[item.subject]);
   if(item.uid)await db.query(`UPDATE crm_order_work SET coverage=NULL,substitute=NULL
     WHERE order_id IN (SELECT id FROM orders WHERE user_id=$1 AND status NOT IN ('cancelled','delivered'))`,[item.uid]);
@@ -177,6 +181,8 @@ async function handle(db,u,type,key,b){
       await db.query('UPDATE crm_tasks SET due_at=$1 WHERE id=$2',[due,item.task_id]);
       Object.assign(details,{before:item.due_at,due});
     }
+    await db.query(`UPDATE msg_outbox SET status='cancelled' WHERE status='queued' AND kind='task'
+      AND attrs->>'task_id'=$1`,[String(item.task_id)]);
     return log(db,u,item,action,'tasks',{note:item.title,reason,details});
   }
   if(action!=='contact'&&action!=='task'&&action!=='agreement'&&action!=='review')
@@ -299,7 +305,8 @@ async function list(db,u,tab) {
     JOIN users u ON u.id=a.user_id JOIN crm_notices n ON n.item=a.id AND n.source='application' AND n.revision=m.revision
     WHERE r.worker=$1 AND m.status='denied' AND n.channel='staff' AND NOT EXISTS(
       SELECT FROM crm_notice_contacts d WHERE d.item=n.item AND d.revision=n.revision)`,[u.id])).rows;
-  return {orders,tasks,applications,staff,preference,lead,contacts};
+  const telegram=tab==='today'&&await require('./crmReminders').dashboard(db,u.id,tasks);
+  return {orders,tasks,applications,staff,preference,lead,contacts,telegram};
 
 }
 Object.assign(module.exports,{elevated,read,details,search,list,handle,groups,filters});

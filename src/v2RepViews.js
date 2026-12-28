@@ -30,23 +30,46 @@ function summary(m,staff){
  ${m.rows.some(p=>p.allowed)?html`<p>Полный расчёт после изменения количества · ${staff?'при оформлении':'в корзине'}.</p>`:
  html`<p>В этот раз повторять нечего. ${!staff&&html`<a href="/app/shop">Выбрать другие товары</a>`}</p>`}`;
 }
-function calendar(m){
- return html`<section class="panel" id="calendar"><h2>Когда напомнить о корме</h2>
- ${m.stopped?'Напоминания отключены.':html`<p>В выбранный день в 10:00 по Москве.
- <a href="/app/orders/notifications">Настроить каналы</a></p>`}
- ${m.forecasts.map(f=>{
-   const name=product(m.orders.flatMap(o=>o.lines).find(p=>p.id===f.id));
-   const current=m.reminders.find(r=>r.pid===f.id);
-   return html`<form class="form" method="post">${identity(m.iam)}${hidden('pid',f.id)}
-   <b>${name}</b><p>${description(f)}</p>
-   ${current&&html`<p>Напоминание · ${date(current.day)} · ${current.channels.join(', ')}</p>
-    <button class="btn small" formnovalidate name="action" value="off">Отключить</button>`}
-   ${!m.stopped&&Object.keys(m.choices).length>0&&html`<label>Дата<input name="day" type="date" required min="${moscowDay(1)}"
-      value="${current?.day||(f.day>moscowDay()?f.day:'')}"></label>
-     ${Object.keys(m.choices).map(c=>html`<label><input type="checkbox" name="${c}" value="1"
-      ${current?.channels.includes(c)&&'checked'}>${c==='email'?'Электронная почта':'Telegram'}</label>`)}
-   <button class="btn" name="action" value="remind">${current?'Изменить напоминание':'Напомнить мне'}</button>`}</form>`;
- })}</section>`;
+const channel={email:'Электронная почта',telegram:'Telegram'};
+const showDay=day=>day.split('-').reverse().join('.');
+function card(m,p){
+ const active=p.channels.length>0;
+ const f=p.prediction;
+ const day=active&&p.day>moscowDay()?p.day:f?.day>moscowDay()?f.day:'';
+ const status=active?'Запланировано':p.matched?'Напоминание снято':p.sent?'Отправлено':p.revision?'Отключено':'';
+ return html`<article id="reminder-${p.id}" class="rep-food">
+  <header><h3>${product(p)}</h3>${status&&html`<span class="${active?'rep-live':''}">${status}</span>`}</header>
+  ${active&&html`<p class="rep-day"><strong>${showDay(p.day)} · 10:00 МСК</strong>
+    <span>${p.channels.map(c=>channel[c]).join(' и ')}</span></p>`}
+  ${p.matched&&html`<p>Прежнее напоминание отменено при оформлении заказа на эту фасовку.</p>`}
+  ${!m.stopped&&html`<p class="rep-note">${f?.day?html`Обычно раз в ${f.days} дн. · по истории покупок ${showDay(f.day)}.
+     ${f.approximate&&'Объём менялся, дата приблизительная.'}`:m.choices.length?'Пока мало покупок для прогноза. Выберите дату вручную.':'Пока мало покупок для прогноза.'}</p>`}
+  ${m.choices.length>0&&html`<form method="post">${identity(m.iam)}${hidden('pid',p.id)}${hidden('reminderRevision',p.revision)}
+   ${hidden('reminderStamp',p.stamp)}
+   <label class="rep-date">Дата напоминания<input name="day" type="date" required min="${moscowDay(1)}" value="${day}"></label>
+   <fieldset><legend>Куда напомнить</legend>${m.choices.map(c=>html`<label><input type="checkbox" name="${c}" value="1"
+     ${p.channels.includes(c)&&'checked'}>${channel[c]}</label>`)}</fieldset>
+   <div class="rep-actions"><button class="btn" name="action" value="remind">${active?'Изменить напоминание':'Напомнить мне'}</button>
+    ${active&&html`<button class="link" formnovalidate name="action" value="off">Отключить</button>`}</div>
+  </form>`}
+ </article>`;
+}
+function calendar(m,alone=false){
+ const settings=html`<a href="/app/orders/notifications">Настроить каналы</a>`;
+ const planned=m.schedule.filter(p=>p.channels.length);
+ return html`<link rel="stylesheet" href="/v2Rep.css">
+ <section class="rep-calendar" id="calendar">
+ ${alone?html`<h1>Напоминания о корме</h1><a href="/app/repeat">Повторить покупку</a>`:html`<h2>Когда напомнить о корме</h2>`}
+ ${m.stopped?html`<p>Напоминания отключены. ${settings}</p>`:
+  !m.schedule.length?html`<p>Пока нет покупок корма. После оплаты и отгрузки здесь появятся ваши фасовки.</p>
+    <a href="/app/shop">В каталог</a>`:
+  !m.choices.length?html`<p>Включите напоминания о корме в Telegram или по подтверждённой почте. ${settings}</p>`:
+  html`<p>Напомним один раз в выбранный день в 10:00 по Москве. Можно выбрать несколько каналов. ${settings}</p>`}
+ ${planned.length>1&&html`<nav aria-label="Запланированные напоминания">
+   ${planned.map(p=>html`<a href="#reminder-${p.id}">${showDay(p.day)} · ${product(p)}</a>`)}
+ </nav>`}
+ ${m.schedule.map(p=>card(m,p))}
+ </section>`;
 }
 function customer(m){
  return html`<h1>Повторить покупку</h1>
@@ -54,7 +77,7 @@ function customer(m){
  <form method="post" class="form panel">${identity(m.iam)}${hidden('hash',m.hash)}${hidden('token',m.order?.token)}
  ${summary(m,false)}
  ${m.rows.some(x=>x.allowed)&&html`<button class="btn" name="action" value="merge">Перенести в корзину</button>`}</form>
- ${m.forecasts.length>0&&calendar(m)}`;
+ ${m.schedule.length>0&&calendar(m)}`;
 }
 function fields(m){
  const options=id=>html`<label>Закреплённая фасовка<select name="pid"><option value="">Без закрепления</option>
@@ -128,4 +151,4 @@ function queue({rows,report:r}){
  <p>Покупки ${p.sales.map(id=>orderLink(id,true))}</p><p>Подтверждения · ${p.confirmed} ${p.approvals.map(id=>orderLink(id,true))}</p>
  <p>Выполнено задач · ${p.done}</p></details>`)}`}`;
 }
-module.exports={profile,queue,customer};
+module.exports={profile,queue,customer,calendar};

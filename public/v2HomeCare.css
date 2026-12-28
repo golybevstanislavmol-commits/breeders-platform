@@ -1,0 +1,39 @@
+.care-pets {display:flex;flex-wrap:wrap;gap:8px;margin:12px 0}
+.care-pets a {overflow-wrap:anywhere;max-width:100%;min-height:44px}
+.care-pets a[aria-current=false] {background:#eaf5fb;color:#1a5b85}
+.care-profile {overflow-wrap:anywhere}
+.care-profile>details>summary {min-height:42px;padding:9px 0;cursor:pointer}
+.care-calendar {max-width:680px;margin:12px 0;padding:20px 0;border-block:1px solid #d3e9f5;color:#193f59;scroll-margin-top:16px}
+.care-calendar h3 {font-size:21px;line-height:1.3;margin:0}
+.care-calendar p {font-size:15px;color:#466278;line-height:1.5;margin:8px 0 14px}
+.care-calendar a {color:#146da3;font-weight:600;font-size:15px}
+.care-channels {display:grid;grid-template-columns:1fr auto;align-items:center;gap:4px 14px;font-size:15px;padding:14px 16px;border-radius:16px;background:#eaf7ff}
+.care-channels a {grid-column:2;grid-row:1/3;display:flex;align-items:center;min-height:44px}
+.care-calendar summary {cursor:pointer;color:#146da3;min-height:44px;padding-block:10px;font-weight:600}
+.care-add,.care-entry {margin:12px 0;padding:6px 16px;border:1px solid #cbe4f3;border-radius:18px}
+.care-entry {padding-block:16px 8px}
+.care-entry time {font-size:14px;color:#466278}
+.care-entry h4 {font-size:18px;line-height:1.35;margin:4px 0}
+.care-entry p {margin-bottom:4px}
+.care-entry .care-live {color:#05654d;font-weight:600}
+.care-calendar .care-editor {margin:8px 0 16px}
+.care-dates {display:flex;gap:14px;flex-wrap:wrap}
+.care-dates label {flex:1 1 200px;min-width:0}
+.care-editor input:not([type=checkbox]) {width:100%;border-radius:14px;padding-inline:12px}
+.care-editor fieldset {border:0;display:flex;flex-wrap:wrap;gap:0 16px;min-width:0;padding:0;margin:0}
+.care-editor legend {font-size:14px;font-weight:600;color:#233e50;padding:0}
+.care-editor label.check {align-items:center;gap:8px;min-height:44px;cursor:pointer;font-size:15px}
+.care-editor fieldset p {width:100%;margin:0;font-size:14px}
+.care-preview {padding:12px;background:#eaf7ff;border-radius:14px;font-size:15px}
+.care-preview span {display:block;font-size:14px;margin-bottom:4px}
+.care-preview output {font-weight:600}
+.care-actions {display:flex;flex-wrap:wrap;align-items:center;gap:2px 18px}
+.care-actions button {min-height:44px;max-width:100%}
+.care-actions button.link {font-size:14px;color:#14699e}
+.care-actions button[value=remove] {color:#9d3e3e}
+@media(max-width:520px){
+ .care-profile {padding:16px}
+ .care-add,.care-entry {padding-inline:12px}
+ .care-channels {display:flex;flex-direction:column;align-items:flex-start;padding-bottom:4px}
+ .care-editor .btn {width:100%;max-width:100%;padding-inline:10px}
+}

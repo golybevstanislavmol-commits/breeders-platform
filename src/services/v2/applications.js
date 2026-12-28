@@ -91,10 +91,12 @@ async function decide(db,actor,appId,b) {
   const next=action==='ask'&&b.follow?timestamp(b.follow):null;
   if(next && next<=new Date())stop(422,'Укажите будущую дату контакта.');
   if(action!=='take' && !(await crm.decision({},{decision:action==='ask'?'clarify':action,reason})).accepted) stop(422,'Напишите клиенту вопрос или причину решения.');
+  const delivery=require('./msg');
+  const telegram=action!=='take'&&delivery.destinations(await delivery.channels(db,user.id),'application').telegram;
   let channel=null;
   if(action==='approve') {
     if(!(await db.query('SELECT FROM verified_phones WHERE uid=$1 AND phone=$2',[user.id,user.phone])).rowCount) stop(409,'Сначала подтвердите номер.');
-    channel=user.tg_chat_id?'telegram':'sms';
+    channel=telegram?'telegram':'sms';
     if(app.kind==='owner') {
       const breeder=b.breederId;
       if(breeder && (!validId(breeder)||Number(breeder)===user.id)) stop(422,'Проверьте заводчика.');
@@ -102,10 +104,10 @@ async function decide(db,actor,appId,b) {
     }
     await grant(db,user.id,app.kind,'application');
     await db.query('UPDATE iam_applications SET response_at=now(),decision_at=NULL,follow_at=NULL WHERE id=$1',[app.id]);
-    const msg=user.tg_chat_id ? 'Вы в клубе ЛигаЛап! Цены '+(app.kind==='owner'?'владельца':'заводчика')+' открыты.' : 'ЛигаЛап. Заявка одобрена.';
+    const msg=telegram ? 'Вы в клубе ЛигаЛап! Цены '+(app.kind==='owner'?'владельца':'заводчика')+' открыты.' : 'ЛигаЛап. Заявка одобрена.';
     await db.query(`INSERT INTO iam_approval_notices(user_id,kind,channel,message)
       VALUES($1,$2,$3,$4) ON CONFLICT DO NOTHING`,
-      [user.id,app.kind,user.tg_chat_id?'telegram':'sms',msg+' '+process.env.PUBLIC_URL+'/app/shop']);
+      [user.id,app.kind,channel,msg+' '+process.env.PUBLIC_URL+'/app/shop']);
   } else {
     const status=action==='ask'?'clarify':action==='deny'?'denied':app.status;
     await db.query(`UPDATE iam_memberships SET status=$3,revision=revision+1 WHERE user_id=$1 AND kind=$2`,[user.id,app.kind,status]);
@@ -120,7 +122,7 @@ async function decide(db,actor,appId,b) {
         response_at=now(),due_at=NULL,decision_at=NULL,remaining_ms=$4 WHERE id=$1`,
         [app.id,reason,next,action==='ask'?left:null]);
       // No unverified fallback email. MSG can populate verified contacts later.
-      channel=user.tg_chat_id?'telegram':'staff';
+      channel=telegram?'telegram':'staff';
       await db.query(`INSERT INTO crm_notices(source,item,revision,channel,event,message)
         VALUES('application',$1,$2,$3,$4,'ЛигаЛап. Откройте заявку в кабинете.') ON CONFLICT DO NOTHING`,
         [app.id,app.revision+1,channel,action]);

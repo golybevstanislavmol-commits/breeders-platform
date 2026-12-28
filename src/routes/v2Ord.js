@@ -32,6 +32,10 @@ module.exports=function register(app){
   form('/app/checkout');
   form(my+'/:id/edit',{edit:true});
   form(desk+'/create/:id',{staff:true});
+  route('post',my+'/:id/notify-stop',async(req,res)=>{
+    await inTx(db=>require('../services/v2/pickupNotice').request(db,req));
+    res.redirect(303,my+'/'+req.params.id);
+  });
   route('post',my+'/:id/cancel',async(req,res)=>{
     if(req.body.action!=='cancel')return res.sendStatus(422);
     await inTx(db=>ord.withdraw(db,req));

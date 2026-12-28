@@ -20,7 +20,7 @@ test('OPS · действия отдела и складской факт',async
  const sent=async id=>one(`UPDATE ut_state SET shipped=true,paid=bill_total,shipped_at=now()-interval '3 days',
     paid_at=now()-interval '2 days' WHERE order_id=$1`,id);
  const agreed={agreed:1,reason:'Согласовано по телефону',location:'Склад',fault:'buyer'};
- await t.test('OPS-02 AC-09-26 AC-09-29 AC-12-04 AC-52-03 OPS-03 AC-09-27 AC-09-32 AC-10-07 AC-12-03',async()=>{
+ await t.test('OPS-02 AC-11-04 AC-09-26 AC-09-29 AC-12-04 AC-52-03 OPS-03 AC-09-27 AC-09-32 AC-10-07 AC-12-03',async()=>{
    const id=await create();
    await sent(id);
    const active=async()=>(await one('SELECT active FROM ops_activity WHERE order_id=$1',id)).active;
@@ -29,6 +29,7 @@ test('OPS · действия отдела и складской факт',async
    await act(id,'fail',agreed);await act(id,'fail',agreed);
    assert.equal(await active(),true);
    assert.equal((await one("SELECT count(*)::int n FROM crm_tasks WHERE order_id=$1",id)).n,1);
+   assert.equal((await one("SELECT count(*)::int AS n FROM v2_events WHERE order_id=$1 AND kind='delivery_failed'",id)).n,1);
    await act(id,'close',{reason:'Согласовали передачу клиенту',agreed:1});
    assert.equal(await active(),false);
  });

@@ -21,19 +21,34 @@ const options=entries=>entries.map(([key,label])=>html`<option value="${key}">${
 const selectStaff=(people,field='target')=>html`<label>Сотрудник<select name="${field}" required>
   <option value="">Выберите сотрудника</option>${options(people.map(p=>[p.id,p.name+(p.until_at?' · до '+time(p.until_at):'')]))}</select></label>`;
 
-function preferences({preference:p,staff,lead}){
+function preferences({preference:p,staff,lead,telegram}){
   return html`<section class="panel"><details><summary>Начало работы и напоминания</summary>
+    <form method="post" action="${root}/telegram">
+      <p>${telegram?'Тестовый Telegram подключён.':'Telegram не подключён. Напоминания о делах выключены.'}</p>
+      <button class="link" name="action" value="${telegram?'disconnectTg':'sandbox'}">${telegram?'Отключить Telegram':'Подключить тестовый Telegram'}</button>
+    </form>
     <form method="post" action="${root}/preferences" class="form">
       <label>При входе открыть<select name="start">${Object.entries(pages).map(([k,title])=>
         html`<option value="${k}" ${(p?.start_page||'applications')===k?'selected':''}>${title}</option>`)}</select></label>
       <label>За сколько минут напомнить в Telegram<input type="number" min="0" max="1440" name="minutes" value="${p?.minutes??''}" placeholder="Выключено"></label>
-      <small>На тестовом стенде напоминания сохраняются без отправки.</small><button class="btn">Сохранить</button>
+      <small>0 — в назначенное время. Оставьте поле пустым, чтобы отключить напоминания. При переносе дела время напоминания изменится автоматически.</small>
+      <small>В «Моём дне» видно время тестового уведомления. Сообщение в Telegram не отправляется.</small><button class="btn">Сохранить</button>
     </form></details>
     ${lead&&html`<details><summary>Отсутствие сотрудника</summary>
       <form method="post" action="${root}/absence" class="form">${selectStaff(staff,'employee')}
         <label>Возвращение, МСК<input name="until" type="datetime-local"></label>
         <small>При досрочном возвращении оставьте дату пустой. Все открытые дела вернутся сотруднику.</small>
         ${reason}<button class="btn">Сохранить</button></form></details>`}</section>`;
+}
+function reminder(row,telegram){
+  if(!row)return '';
+  if(row.sent_at)return html`<p>В тестовом Telegram · ${time(row.sent_at)}</p>`;
+  if(row.status==='review')return html`<p>Проверяем отправку напоминания</p>`;
+  if(row.status==='failed')return html`<p>Не удалось отправить напоминание</p>`;
+  if(!telegram)return '';
+  if(row.status==='queued')return html`<p>Повторим отправку · ${time(row.retry_at)}</p>`;
+  if(row.notify_at<new Date())return '';
+  return html`<p>Напомним в Telegram · ${time(row.notify_at)}</p>`;
 }
 function dashboard(tab,model){
   const {orders,tasks,applications,staff,lead}=model;
@@ -56,6 +71,7 @@ function dashboard(tab,model){
       const archive=r.type==='orders'&&!r.manager&&(r.archive||r.needs_lead);
       return html`<article><hr><h3>${!queue||app||lead?html`<a href="${path}">${r.title}</a>`:r.title}</h3>
         <p>${r.overdue&&html`<strong>Превышен срок · </strong>`}${[r.city,r.owner,time(r.due)].filter(Boolean).join(' · ')}</p>
+        ${reminder(r.reminder,model.telegram)}
         ${!app&&!r.worker&&html`<form class="form" method="post" action="${path}">
           ${(archive||lead&&!r.manager)&&selectStaff(staff.filter(s=>!s.until_at))}
           <button name="action" value="claim" class="btn">${archive||lead&&!r.manager?'Назначить':r.manager?'Подменить коллегу':'Взять клиента себе'}</button>
@@ -151,6 +167,7 @@ module.exports=function register(app){
     route('get',crm.home[tab],async(db,u)=>dashboard(tab,await crm.list(db,u,tab)));
   route('get',crm.home.clients,async(db,u,req)=>clients(await crm.search(db,u,req.query.q),req.query.q));
   app.get(crm.home.repeat,(req,res)=>res.redirect('/manager/repeat'));
+  route('post',root+'/telegram',(db,u,req)=>require('../services/v2/crmReminders').change(db,u,req.body.action));
   route('post',root+'/preferences',(db,u,req)=>crm.preferences(db,u,req.body));
   route('post',root+'/absence',(db,u,req)=>crm.absence(db,u,req.body));
   for(const type of ['orders','tasks','clients']){

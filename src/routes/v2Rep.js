@@ -12,11 +12,12 @@ const views=require('../v2RepViews');
 module.exports=function register(app){
  function route(method,url,title,fn){
    app[method](url,wrap(async(req,res)=>{
+     res.set('Cache-Control','private, no-store');
      try{
        if(req.iam)req.iam.context=require("../phones").hash("iam-cart:"+req.sessionID);
        const result=await inTx(db=>fn(db,req));
        if(result.redirect)return res.redirect(303,result.redirect);
-       page(req,res,title,result);
+       page(req,res,req.path===path&&req.query.reminders==='1'?'Напоминания о корме':title,result);
      }catch(e){
        const status=e.homeStatus||e.iamStatus||e.levelStatus;
        if(!status)throw e;
@@ -28,6 +29,7 @@ module.exports=function register(app){
  const path='/app/repeat',staff='/manager/repeat';
  route('get',path,'Повторить покупку',async(db,req)=>{
    check(req.iam?.status==='approved','Войдите в клуб.',403);
+   if(req.query.reminders==='1')return views.calendar(await rep.calendar(db,req),true);
    return views.customer(await rep.prepare(db,req,{token:req.query.id}));
  });
  route('post',path,'Повторить покупку',async(db,req)=>{
@@ -41,7 +43,9 @@ module.exports=function register(app){
    }
    check(['remind','off'].includes(req.body.action));
    await rep.remind(db,req);
-   return {redirect:path+'#calendar'};
+   const query=req.query.reminders==='1'?'?reminders=1':
+     typeof req.query.id==='string'&&/^(?:[1-9][0-9]{0,9}|a[a-f0-9]{64})$/.test(req.query.id)?'?id='+req.query.id:'';
+   return {redirect:path+query+'#reminder-'+req.body.pid};
  });
  route('get',staff,'Повторные покупки',async(db,req)=>views.queue(await rep.queue(db,await crm.actor(db,req.user),req.query)));
  route('get',staff+'/:subject','Покупки клиента',async(db,req)=>

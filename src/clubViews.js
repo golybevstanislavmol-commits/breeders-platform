@@ -7,7 +7,8 @@ function navigation(req) {
   if(!u) return html`<a href="/rules">Как вступить</a><a class="btn small" href="/login">Войти</a>`;
   if(u.is_admin || isStaff(u)) return html`${isStaff(u) && html`<a href="/manager/applications">Заявки</a>`}
     <a href="/manager/v2-orders">Заказы</a><a href="/manager/crm">Отдел</a><a href="/manager/repeat">Повторы</a><a href="/manager/v2-kits">Наборы</a><a href="/manager/sku">Остатки</a>
-    ${(u.is_admin || isLead(u)) && html`<a href="/manager/v2-contacts">Контакты</a><a href="/manager/v2-notifications">Уведомления</a><a href="/manager/applications/settings">Срок проверки</a><a href="/manager/terms">Акции</a>`}
+    <a href="/manager/v2-contacts">${u.is_admin||isLead(u)?'Контакты':'Мой контакт'}</a>
+    ${(u.is_admin || isLead(u)) && html`<a href="/manager/v2-notifications">Уведомления</a><a href="/manager/applications/settings">Срок проверки</a><a href="/manager/terms">Акции</a>`}
     ${u.is_admin && html`<a href="/admin/home">Модерация</a><a href="/admin/kits">Мой малыш</a><a href="/admin/exchange">Тестовый обмен</a><a href="/admin/shipping">Доставка</a><a href="/admin/levels">Уровни</a><a href="/admin/sku">Товары</a><a href="/admin/iam-sms">Тестовые коды</a><a href="/admin">Администрирование</a>`}
     ${isLead(u) && html`<a href="/manager/identity">Номера</a><a href="/manager/attribution">Проверка питомников</a>`}`;
   const m = req.iam;

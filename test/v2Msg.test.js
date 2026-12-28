@@ -27,9 +27,10 @@ test('MSG · имитация, подтверждение контакта, пр
   await a.visit(path,{action:'verify',token});
   await a.visit(path,{action:'verify',token},403);
   await one('UPDATE users SET tg_chat_id=44001 WHERE id=$1',a.id);
-  await a.visit(path,{action:'preferences',telegram:1,orders_email:1,repeat_tg:1});
+  const version=async()=> (await a.visit(path)).match(/name="noticeVersion" value="([^"]+)"/)[1];
+  await a.visit(path,{action:'preferences',noticeVersion:await version(),telegram:1,orders_email:1,repeat_tg:1});
   await one("INSERT INTO msg_outbox(user_id,channel,kind,event_key,body,due_at) VALUES($1,'telegram','repeat','feed-next','Корм',now()+interval '7 days')",a.id);
-  await a.visit(path,{action:'preferences',telegram:1,orders_email:1});
+  await a.visit(path,{action:'preferences',noticeVersion:await version(),telegram:1,orders_email:1});
   assert.equal((await one("SELECT status FROM msg_outbox WHERE event_key='feed-next'")).status,'cancelled');
  });
  await t.test('MSG-02 AC-11-07 AC-47-02 MSG-03 AC-10-01 AC-11-02 AC-11-06 · только после УТ, сбой и дедупликация',async()=>{

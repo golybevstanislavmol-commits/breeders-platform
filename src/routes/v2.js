@@ -60,11 +60,12 @@ module.exports = function register(app) {
   app.get('/',(req,res)=>req.user ? res.redirect('/app') : page(req,res,'Клуб для заводчиков и владельцев',views.landing()));
   app.get('/family',(req,res)=>page(req,res,'Владельцам',views.family()));
   app.get('/rules',(req,res)=>page(req,res,'Как вступить',views.rules()));
-  app.get('/help',(req,res)=>page(req,res,'Помощь',html`<section class="panel"><h1>Помощь со входом</h1>
+  app.get('/help',wrap(async(req,res)=>page(req,res,'Помощь',html`
+    ${await require('../services/v2/opsContacts').help(pool,req.user)}<section class="panel"><h1>Помощь со входом</h1>
     <p><a href="/recover">Восстановить доступ</a></p><p><a href="/recover/help">У меня сменился номер</a></p>
     <p><a href="/recover/dispute">Я получил номер другого человека</a></p>
     <form class="form" method="post"><h2>Задать вопрос</h2>
       ${!req.user && html`<label>Как с вами связаться<input required name="contact" maxlength="120"></label>`}
       <label>Ваш вопрос<textarea name="question" maxlength="1000" required></textarea></label>
-      <button class="btn">Отправить</button></form></section>`));
+      <button class="btn">Отправить</button></form></section>`)));
 };

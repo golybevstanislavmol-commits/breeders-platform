@@ -102,7 +102,10 @@ function start(){
  const {inTx}=require('../../db/transaction');
  const interval=setInterval(async()=>{
    try{await inTx(tick);}catch{console.warn('LL sandbox cycle failed');}
-   try{await inTx(db=>require('./msg').processQueue(db));}catch{console.warn('LL notification simulation failed');}
+   try{await inTx(db=>{
+     const at=new Date();
+     return require('./msg').processQueue(db,{at,send:require('./noticeDesk').simulate(db,at)});
+   });}catch{console.warn('LL notification simulation failed');}
  },30000);
  interval.unref();
 }

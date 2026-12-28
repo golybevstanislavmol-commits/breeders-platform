@@ -16,8 +16,13 @@ CREATE TABLE IF NOT EXISTS msg_outbox(
  UNIQUE(event_key,channel)
 );
 CREATE INDEX IF NOT EXISTS msg_todo ON msg_outbox(due_at,id) WHERE status='queued';
+CREATE INDEX IF NOT EXISTS msg_personal ON msg_outbox(user_id,id DESC) WHERE recipient='buyer';
 CREATE TABLE IF NOT EXISTS msg_seen(
  key text PRIMARY KEY,processed_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS msg_waiting(
+ event_id bigint PRIMARY KEY REFERENCES v2_events(id) ON DELETE CASCADE,
+ checked_at timestamptz NOT NULL DEFAULT clock_timestamp()
 );
 CREATE TABLE IF NOT EXISTS msg_schedule(
  id boolean PRIMARY KEY DEFAULT true CHECK(id),hours integer[] NOT NULL DEFAULT '{24,-24}',
@@ -28,6 +33,7 @@ CREATE TABLE IF NOT EXISTS msg_receipts(
  envelope bigint PRIMARY KEY REFERENCES msg_outbox(id),accepted_at timestamptz NOT NULL
 );
 ALTER TABLE msg_contacts ADD COLUMN IF NOT EXISTS sandbox_tg boolean NOT NULL DEFAULT false;
+ALTER TABLE msg_contacts ADD COLUMN IF NOT EXISTS telegram_disconnected boolean NOT NULL DEFAULT false;
 ALTER TABLE msg_contacts ADD COLUMN IF NOT EXISTS errors jsonb NOT NULL DEFAULT '{}';
 CREATE OR REPLACE FUNCTION msg_order_cancelled() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
@@ -38,3 +44,14 @@ BEGIN
  RETURN NEW;
 END $$;
 CREATE OR REPLACE TRIGGER msg_order_cancelled AFTER UPDATE OF status ON orders FOR EACH ROW EXECUTE FUNCTION msg_order_cancelled();
+CREATE TABLE IF NOT EXISTS msg_trials(
+ id serial PRIMARY KEY,order_id integer NOT NULL REFERENCES orders(id) ON DELETE CASCADE,
+ actor int NOT NULL REFERENCES users(id),
+ channel text NOT NULL CHECK(channel IN ('telegram','email')),
+ result text NOT NULL CHECK(result IN ('lost','temporary','permanent','unknown')),
+ created_at timestamptz NOT NULL DEFAULT now(),
+ expires_at timestamptz NOT NULL DEFAULT now()+interval '15 minutes', cancelled_at timestamptz,
+ envelope bigint UNIQUE REFERENCES msg_outbox(id) ON DELETE CASCADE
+);
+CREATE UNIQUE INDEX IF NOT EXISTS msg_open_trial ON msg_trials(order_id,channel)
+ WHERE envelope IS NULL AND cancelled_at IS NULL;

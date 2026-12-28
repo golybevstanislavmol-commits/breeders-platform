@@ -58,6 +58,9 @@ CREATE OR REPLACE VIEW crm_reviewers AS
  FROM iam_applications a LEFT JOIN crm_staff r ON r.id=a.assigned_to AND NOT r.is_admin
  LEFT JOIN crm_staff s ON s.id=a.substitute AND NOT s.is_admin;
 
+-- Customer opt-out is independent of the employee's stop marker.
+ALTER TABLE users ADD COLUMN IF NOT EXISTS home_opt_out boolean NOT NULL DEFAULT false;
+
 -- Ownership continues to come from the latest analytics_actions row. No shadow
 -- owner column in orders, and creating a new event does not change its author.
 CREATE OR REPLACE VIEW crm_clients AS
@@ -69,9 +72,9 @@ CREATE OR REPLACE VIEW crm_clients AS
    SELECT 'c'||a.id,u.id,coalesce(nullif(a.display_name,''),u.name,'Клиент архива'),a.phone,a.city,true
      FROM archive_contacts a LEFT JOIN users u ON u.desk_contact_id=a.id AND u.role='breeder' AND NOT u.is_admin
      WHERE a.disposition='customer' AND NOT a.suspect)
- SELECT c.*,s.id AS manager,s.name AS owner,s.lease,a.id AS assignment,coalesce(a.result='stop',false) AS stopped,
+ SELECT c.*,s.id AS manager,s.name AS owner,s.lease,a.id AS assignment,(coalesce(a.result='stop',false) OR coalesce(p.home_opt_out,false)) AS stopped,
    a.manager IS NOT NULL AND s.id IS NULL AS needs_lead
- FROM clients c LEFT JOIN LATERAL (
+ FROM clients c LEFT JOIN users p ON p.id=c.uid LEFT JOIN LATERAL (
     SELECT id,manager,result FROM analytics_actions WHERE subject=c.subject ORDER BY id DESC LIMIT 1
  ) a ON true LEFT JOIN crm_staff s ON s.id=a.manager;
 
@@ -108,7 +111,7 @@ BEGIN
  IF FOUND AND client.manager IS NULL AND NOT client.needs_lead AND NOT client.archive
    AND EXISTS (SELECT FROM crm_staff WHERE id=NEW.created_by AND lease IS NULL) THEN
    INSERT INTO analytics_actions(subject,manager,result,note,actor,owner_change)
-     VALUES(client.subject,NEW.created_by,CASE WHEN client.stopped THEN 'stop' ELSE 'owner' END,
+     VALUES(client.subject,NEW.created_by,CASE WHEN EXISTS(SELECT FROM analytics_actions WHERE id=client.assignment AND result='stop') THEN 'stop' ELSE 'owner' END,
             'Закреплён при оформлении первого заказа',NEW.created_by,true);
    INSERT INTO crm_events(subject,actor,order_id,action,category,details)
      VALUES(client.subject,NEW.created_by,NEW.id,'assign','profile',jsonb_build_object('to',NEW.created_by));

@@ -64,6 +64,7 @@ async function panels(db,req,o,{staff}){
  if(cancelled)o.v2Stage=label;
  return html`
   ${b&&payment(o,b,staff,Number(s?.paid||0))}
+  ${cancelled&&!staff&&await require('./pickupNotice').panel(db,o)}
   ${!cancelled&&await orderPoints(db,o,{staff,settledAndShipped:settle&&s.shipped})}
   ${current&&html`<section class="panel"><h2>Получение</h2>
     <ol><li>Заказ создан · ${stamp(o.created_at)}</li><li>Подтверждён · ${stamp(s.accepted_at)}</li>

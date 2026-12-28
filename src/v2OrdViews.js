@@ -133,7 +133,7 @@ function card(model,panels){
     </section>`}
     ${panels}
     <section class="panel"><h2>Состав заказа</h2>${lines(model.stock?.items||o.items)}${breakdown(d,o.points_used,false)}
-      ${approved&&(+approved.snapshot.total!==+o.total||!require('node:util').isDeepStrictEqual(approved.snapshot.items,o.items))&&html`
+      ${Array.isArray(approved?.snapshot?.items)&&(+approved.snapshot.total!==+o.total||!require('node:util').isDeepStrictEqual(approved.snapshot.items,o.items))&&html`
        <details><summary>Что изменилось</summary><p>При подтверждении · ${rub(approved.snapshot.total)}</p>${lines(approved.snapshot.items)}</details>`}</section>
     ${staff&&!cancelled&&html`<section class="panel"><h2>Обработка заказа</h2>
       <p>${memberLabel(d.kind)} · Подтверждённых покупок · ${previous}</p>

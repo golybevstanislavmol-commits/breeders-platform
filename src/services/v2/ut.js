@@ -239,7 +239,10 @@ async function reconcile(db,id,cfg,{at=new Date()}={}){
   RETURNING *`,args);
  if(!prior?.posted)await event(db,id,'accepted',link.ref,{number:link.number,total:doc.total});
  else if(!same(prior.last_snapshot,doc))await event(db,id,'changed',sequence,{
-    source:'site',actor:order.approved_by,confirmedBy:'ut',before:prior.last_snapshot,after:doc});
+    source:'site',actor:order.approved_by,confirmedBy:'ut',before:prior.last_snapshot,after:doc,
+    // A new trip can void a previously agreed time on the same day. Intervals
+    // are local terms and must never change either transport snapshot.
+    intervalChanged:prior.last_terms!=null&&prior.last_terms.interval!==view.interval});
  // Keep the first posted movement, even if later revisions replace every package.
  if(remote.packages.some(x=>x.posted===true&&x.stage==='shipped'))
    await event(db,id,'shipment_seen','first',{revision:doc.revision});

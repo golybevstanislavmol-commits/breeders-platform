@@ -4,7 +4,7 @@ const assert=require('node:assert/strict');
 const {startLocal}=require('../scripts/local-test');
 const warehouse='11111111-1111-4111-8111-111111111111';
 module.exports=async t=>{
- const {db,base,password,close}=await startLocal({iam:true,onBlocked(){assert.fail('external request')}});
+ const {db,base,password,close,adminPhone}=await startLocal({iam:true,onBlocked(){assert.fail('external request')}});
  t.after(close);
  const one=async(q,...a)=>(await db.query(q,a)).rows[0];
  const ph=await bcrypt.hash(password,4);
@@ -25,7 +25,8 @@ module.exports=async t=>{
      return html;
    }
    await visit('/login',{phone,password},302);
-   return {id,visit,phone};
+   const signInAsAdmin=()=>visit('/login',{phone:adminPhone,password},302);
+   return {id,visit,phone,signInAsAdmin};
  }
  const m=await actor(1,'manager'),l=await actor(2,'lead_manager'),a=await actor(3,'breeder'),b=await actor(4,'breeder'),n=await actor(5,'manager');
  await one('UPDATE ship_points SET warehouse=$1',warehouse);

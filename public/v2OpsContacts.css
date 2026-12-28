@@ -1,0 +1,16 @@
+.ops-options {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,212px),1fr));gap:10px;margin-top:14px}
+.ops-options a {display:grid;gap:4px;padding:14px 16px;text-decoration:none;background:#edf7fd;border:1px solid #c9e7f9;border-radius:16px;color:#126190}
+.ops-options a:hover,.ops-options a:focus-visible {background:#dff0fb;text-decoration:underline}
+.ops-options span {font-size:14px;color:#385a70}
+.ops-contact summary {cursor:pointer;font-size:17px;font-weight:700;color:#126190;padding-block:10px}
+.ops-contact p,.ops-settings>p {font-size:15px;color:#456178;line-height:1.5;margin:12px 0 0}
+.ops-contact h2,.ops-settings h2 {margin:0;font-size:20px}
+.ops-settings {max-width:680px;margin:auto}
+.ops-settings>p+form {margin-top:20px}
+.ops-settings form {scroll-margin-block-start:24px}
+.ops-settings form:target {border-color:#78b6dc}
+@media(max-width:480px) {
+ .iam-page .ops-contact,.ops-settings .form.panel {padding:16px}
+ .ops-settings .btn {width:100%}
+ .ops-settings h1 {font-size:26px}
+}

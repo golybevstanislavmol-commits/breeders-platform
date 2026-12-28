@@ -42,7 +42,8 @@ function switchPoint(_,{departed,shipmentStore,pickupStore,fee}){
  return {allowed:!!shipmentStore&&shipmentStore===pickupStore,deliveryFee:departed?fee:0};
 }
 const receiver=(_,{changed,previousNotified})=>({withdrawOld:!!(changed&&previousNotified)});
-const issue=(_,{managerChat,departmentChat})=>({chat:managerChat||departmentChat});
+const contacts=require('./opsContacts');
+const {issue,saveContacts}=contacts;
 const solution=(_,{ordered,kept,refundChosen})=>({redeliver:!refundChosen&&ordered>kept});
 async function task(db,o,title,actor){
  const row=await one(db,`INSERT INTO crm_tasks(subject,order_id,creator,title,due_at)
@@ -75,10 +76,9 @@ async function remind(db,id,at=new Date()){
  const p=await one(db,`INSERT INTO ops_pickup(order_id,revision) VALUES($1,$2)
     ON CONFLICT(order_id,revision) DO UPDATE SET revision=EXCLUDED.revision RETURNING *`,[id,s.revision]);
  if(p.ended_at||p.task_id)return;
- const channel=await one(db,`SELECT FROM users u LEFT JOIN msg_contacts c ON c.user_id=u.id WHERE u.id=$1
-   AND ((u.tg_chat_id IS NOT NULL OR c.sandbox_tg) AND coalesce(c.telegram,true) AND NOT coalesce(c.errors?'telegram',false)
-        OR c.email_verified_at IS NOT NULL AND c.orders_email AND NOT coalesce(c.errors?'email',false))`,[o.user_id]);
- const {taskDay,remindDay}=pickupClock({},{readyDay:day(ready.created_at),planDay:day(o.details.desiredDate||0),channels:!!channel});
+ const msg=require('./msg');
+ const channel=Object.keys(msg.destinations(await msg.channels(db,o.user_id),'order')).length>0;
+ const {taskDay,remindDay}=pickupClock({},{readyDay:day(ready.created_at),planDay:day(o.details.desiredDate||0),channels:channel});
  if(day(at)>=taskDay){
    const idTask=await task(db,o,'Уточнить день самовывоза');
    await db.query('UPDATE ops_pickup SET task_id=$3 WHERE order_id=$1 AND revision=$2',[id,s.revision,idTask]);
@@ -86,16 +86,6 @@ async function remind(db,id,at=new Date()){
    await event(db,id,'pickup_reminder',s.revision,{revision:s.revision});
    await db.query('UPDATE ops_pickup SET reminder_at=$3 WHERE order_id=$1 AND revision=$2',[id,s.revision,at]);
  }
-}
-async function saveContacts(db,req){
- const actor=await crm.actor(db,req.user);
- if(!crm.elevated(actor))stop(403,'Нет доступа.');
- const b=req.body,manager=Number(b.manager);
- if(!Number.isInteger(manager)||manager<0||manager>2147483647||manager&&!await one(db,'SELECT FROM crm_staff WHERE id=$1',[manager]))stop(422,'Укажите сотрудника.');
- const tel=phone(b.phone),chat=text(b.chat,240);
- if(b.phone&&!tel||b.chat&&!/^https:\/\/(t\.me|wa\.me|m\.vk\.com|vk\.me|web\.max\.ru|max\.ru)\/[\w+.-]+\/?$/i.test(chat))stop(422,'Проверьте рабочий телефон и ссылку на чат.');
- await db.query(`INSERT INTO ops_contacts(manager,phone,chat,actor) VALUES($1,$2,$3,$4) ON CONFLICT(manager)
-   DO UPDATE SET phone=$2,chat=$3,actor=$4,changed_at=now()`,[manager,tel||null,chat||null,actor.id]);
 }
 async function goods(db,o,u,b){
  const line=o.items.find(i=>i.lineId===b.line);
@@ -172,6 +162,7 @@ async function action(db,req){
    const taskId=open?.task_id||await task(db,o,'Связаться с клиентом по невручению',u.id);
    await db.query('INSERT INTO ops_cases(order_id,revision,task_id,fault,place) VALUES($1,$2,$3,$4,$5)',[o.id,o.edit_revision,taskId,b.fault,place]);
    await db.query("UPDATE orders SET delivery_status='failed' WHERE id=$1",[o.id]);
+   await event(db,o.id,'delivery_failed',o.edit_revision);
    await log(db,o,u,b,{label:'Не вручили',place,fault:b.fault});
    return;
  }
@@ -211,18 +202,9 @@ async function panel(db,req,o,{staff}){
  const open=await one(db,'SELECT * FROM ops_cases WHERE order_id=$1 AND closed_at IS NULL ORDER BY revision DESC LIMIT 1',[id]);
  if(open&&o.delivery_status==='failed')o.v2Stage='Не удалось вручить заказ';
  if(!staff){
-   const contact=await one(db,`SELECT m.phone,m.chat,f.phone AS backup,f.chat AS fallback FROM orders x
-     LEFT JOIN crm_clients c ON c.uid=x.user_id LEFT JOIN ops_contacts m ON m.manager=c.manager
-     LEFT JOIN ops_contacts f ON f.manager=0 WHERE x.id=$1`,[id]);
-   const chat=issue({},{managerChat:contact.chat,departmentChat:contact.fallback}).chat;
-   const tel=contact.phone||contact.backup;
-   if(!tel&&!chat)return '';
-   o.hasContact=true;
-   return html`<section class="panel"><details><summary>Связаться с менеджером</summary>
-     ${tel&&html`<p><a href="tel:${tel}">Позвонить · ${tel}</a></p>`}
-     ${chat&&html`<p><a href="${chat}?text=${encodeURIComponent('Заказ № '+id)}" rel="noreferrer">Написать о заказе № ${id}</a></p>`}
-     <p>Если упаковка повреждена, по возможности приложите фото. При сомнениях в безопасности не используйте корм.</p>
-     </details></section>`;
+   const contact=await contacts.panel(db,o.user_id,id);
+   if(contact)o.hasContact=true;
+   return contact;
  }
  if(o.status!=='confirmed')return '';
  const s=await state(db,id);
@@ -253,7 +235,8 @@ async function panel(db,req,o,{staff}){
     html`<p>На складе отправки нет доступного пункта выдачи.</p>`)}
   ${d.method==='pickup'&&!s.shipped&&form('reschedule','Перенести дату самовывоза',date)}
   ${(!s.shipped||d.method==='delivery')&&form('receiver','Сменить получателя',recipient)}
-  ${s.shipped&&form('goods','Проблема с товаром',html`${line}<label>Что случилось<select name="type">
+  ${s.shipped&&form('goods','Проблема с товаром',html`${line}<p>Сверьте артикул, количество, сборку и отгрузку. При пересорте согласуйте разницу в цене. Фото повреждения попросите по возможности. При сомнениях в безопасности порекомендуйте не использовать корм.</p>
+    <label>Что случилось<select name="type">
     <option value="shortage">Недостача</option><option value="mix">Пересорт</option><option value="damage">Повреждение</option></select></label>
     <label>Решение<select name="choice"><option value="redeliver">Довоз за счёт компании</option>
     <option value="replace">Замена</option><option value="refund">Возврат вне сайта</option></select></label>

@@ -77,7 +77,7 @@ LL38-08-02,Новый заводчик · первый заказ,ORD-05,На п
 LL38-08-03,Заводчик · повтор или прежняя покупка в архиве,ORD-05,На проверке,AC-08-03,"test/v2DeliveryWarehouse.test.js, test/v2Ord.test.js",results/ORD.md
 LL38-08-04,Владелец · первый и повторные заказы,ORD-05,На проверке,AC-08-04,test/v2Ord.test.js,results/ORD.md
 LL38-08-05,Оформление менеджером,ORD-06,На проверке,AC-08-05,test/v2Ord.test.js,results/ORD.md
-LL38-08-06,"Клиент не отвечает, а согласование обязательно",CRM-07,На проверке,AC-08-06,"test/v2Crm.test.js, test/v2OrdManagerCancel.test.js",results/CRM.md · results/payment-preview.md
+LL38-08-06,"Клиент не отвечает, а согласование обязательно",CRM-07,На проверке,AC-08-06,"test/v2Crm.test.js, test/v2OrdManagerCancel.test.js",results/CRM.md · results/payment-preview.md · results/notifications-preview.md
 LL38-08-07,После подтверждения,UT-01,Частично · симуляция,AC-08-07,"test/v2DeliveryWarehouse.test.js, test/v2Ut.test.js",results/UT.md
 LL38-09-01,Заказ оформил клиент или менеджер,ORD-05,На проверке,AC-09-01,test/v2Ord.test.js,results/ORD.md
 LL38-09-02,После заказа что-то изменилось,ORD-01,На проверке,AC-09-02,test/v2Ord.test.js,results/ORD.md · results/wallet-preview.md
@@ -94,52 +94,52 @@ LL38-09-12,Согласованная замена в блоке «Что изм
 LL38-09-13,Склад собрал только часть заказа,UT-06,Частично · симуляция,AC-09-13,test/v2Ut.test.js,results/UT.md
 LL38-09-14,Несколько изменений после подтверждения,UT-05,Частично · симуляция,AC-09-14,"test/v2DeliveryFlow.test.js, test/v2Ut.test.js",results/UT.md
 LL38-09-15,Кнопка «Оплатить» в личном кабинете,PAY-02,Частично · симуляция,AC-09-15,test/v2Pay.test.js,results/PAY.md
-LL38-09-16,Напоминания об оплате по ссылке,MSG-05,Частично · симуляция,AC-09-16,test/v2Msg.test.js,results/MSG.md
+LL38-09-16,Напоминания об оплате по ссылке,MSG-05,Частично · симуляция,AC-09-16,test/v2Msg.test.js,results/MSG.md · results/notifications-preview.md
 LL38-09-17,Продление оплаты активного заказа,PAY-05,Частично · симуляция,AC-09-17,test/v2Pay.test.js,results/PAY.md · results/payment-preview.md
-LL38-09-18,Напоминания о доплате,MSG-05,Частично · симуляция,AC-09-18,test/v2Msg.test.js,results/MSG.md
-LL38-09-19,Передача неоплаченного заказа курьеру,MSG-05,Частично · симуляция,AC-09-19,test/v2Msg.test.js,results/MSG.md
+LL38-09-18,Напоминания о доплате,MSG-05,Частично · симуляция,AC-09-18,test/v2Msg.test.js,results/MSG.md · results/notifications-preview.md
+LL38-09-19,Передача неоплаченного заказа курьеру,MSG-05,Частично · симуляция,AC-09-19,test/v2Msg.test.js,results/MSG.md · results/notifications-preview.md
 LL38-09-20,Готовый заказ остался в пункте выдачи,OPS-01,На проверке,AC-09-20,test/v2Ops.test.js,results/OPS.md
 LL38-09-21,Одно самостоятельное продление,PAY-05,Частично · симуляция,AC-09-21,test/v2Pay.test.js,results/PAY.md · results/payment-preview.md
 LL38-09-22,От какого дня считать ожидание,OPS-01,На проверке,AC-09-22,test/v2Ops.test.js,results/OPS.md
 LL38-09-23,"Напоминание через день, задача через три",OPS-01,На проверке,AC-09-23,test/v2Ops.test.js,results/OPS.md
 LL38-09-24,"У покупателя нет ни Telegram, ни email",OPS-01,На проверке,AC-09-24,test/v2Ops.test.js,results/OPS.md
 LL38-09-25,Перенос самовывоза через менеджера,OPS-01,На проверке,AC-09-25,test/v2Ops.test.js,results/OPS.md
-LL38-09-26,Курьер не вручил заказ,OPS-02,На проверке,AC-09-26,test/v2Ops.test.js,results/OPS.md
+LL38-09-26,Курьер не вручил заказ,OPS-02,На проверке,AC-09-26,test/v2Ops.test.js,results/OPS.md · results/notifications-preview.md
 LL38-09-27,Оплаченный заказ остаётся в активных,OPS-03,На проверке,AC-09-27,test/v2Ops.test.js,results/OPS.md
-LL38-09-28,Доплата за повторную доставку,"UT-02, PAY-01, OPS-04","Частично · симуляция, Частично · нужна сверка",AC-09-28,"test/v2DeliveryScenario.test.js, test/v2Ops.test.js, test/v2Pay.test.js, test/v2Ut.test.js","results/UT.md, results/PAY.md, results/OPS.md"
-LL38-09-29,Как фиксируем неудачный выезд,OPS-02,На проверке,AC-09-29,test/v2Ops.test.js,results/OPS.md
-LL38-09-30,Сразу сообщаем покупателю и получателю,MSG-04,Частично · симуляция,AC-09-30,test/v2Msg.test.js,results/MSG.md
-LL38-09-31,Повторный выезд до доплаты,OPS-04,Частично · нужна сверка,AC-09-31,"test/v2DeliveryScenario.test.js, test/v2Ops.test.js, test/v2Redelivery.test.js",results/OPS.md
+LL38-09-28,Доплата за повторную доставку,"UT-02, PAY-01, OPS-04","Частично · симуляция, Частично · нужна сверка",AC-09-28,"test/v2DeliveryScenario.test.js, test/v2Ops.test.js, test/v2Pay.test.js, test/v2Ut.test.js","results/UT.md, results/PAY.md, results/OPS.md · results/notifications-preview.md"
+LL38-09-29,Как фиксируем неудачный выезд,OPS-02,На проверке,AC-09-29,test/v2Ops.test.js,results/OPS.md · results/notifications-preview.md
+LL38-09-30,Сразу сообщаем покупателю и получателю,MSG-04,Частично · симуляция,AC-09-30,test/v2Msg.test.js,results/MSG.md · results/notifications-preview.md
+LL38-09-31,Повторный выезд до доплаты,OPS-04,Частично · нужна сверка,AC-09-31,"test/v2DeliveryScenario.test.js, test/v2Ops.test.js, test/v2Redelivery.test.js",results/OPS.md · results/notifications-preview.md
 LL38-09-32,Менеджер закрывает проблему вручную,OPS-03,На проверке,AC-09-32,test/v2Ops.test.js,results/OPS.md
 LL38-09-33,Курьер ещё не выехал,"UT-02, OPS-05","Частично · симуляция, Частично · нужна сверка",AC-09-33,"test/v2Ops.test.js, test/v2Ut.test.js","results/UT.md, results/OPS.md"
 LL38-09-34,"Курьер приезжал, но заказ не вручили",OPS-05,Частично · нужна сверка,AC-09-34,test/v2Ops.test.js,results/OPS.md
 LL38-09-35,Выдача только на складе отправки,OPS-05,Частично · нужна сверка,AC-09-35,test/v2Ops.test.js,results/OPS.md
-LL38-09-36,Заново уточняем получателя,OPS-06,На проверке,AC-09-36,test/v2Ops.test.js,results/OPS.md
-LL38-10-01,Менеджер подтвердил заказ,MSG-03,Частично · симуляция,AC-10-01,test/v2Msg.test.js,results/MSG.md
+LL38-09-36,Заново уточняем получателя,OPS-06,На проверке,AC-09-36,test/v2Ops.test.js,results/OPS.md · results/notifications-preview.md
+LL38-10-01,Менеджер подтвердил заказ,MSG-03,Частично · симуляция,AC-10-01,"test/v2Msg.test.js, test/v2MsgDelivery.test.js",results/MSG.md · results/notifications-preview.md
 LL38-10-02,Склад начал сборку или собрал только часть,UT-06,Частично · симуляция,AC-10-02,test/v2Ut.test.js,results/UT.md
-LL38-10-03,Ссылка доступна и деньги ещё не поступили,MSG-05,Частично · симуляция,AC-10-03,test/v2Msg.test.js,results/MSG.md
-LL38-10-04,Платёж подтверждён,MSG-05,Частично · симуляция,AC-10-04,test/v2Msg.test.js,results/MSG.md
-LL38-10-05,Курьерская доставка,MSG-06,Частично · симуляция,AC-10-05,test/v2Msg.test.js,results/MSG.md
-LL38-10-06,Самовывоз,MSG-06,Частично · симуляция,AC-10-06,test/v2Msg.test.js,results/MSG.md
+LL38-10-03,Ссылка доступна и деньги ещё не поступили,MSG-05,Частично · симуляция,AC-10-03,test/v2Msg.test.js,results/MSG.md · results/notifications-preview.md
+LL38-10-04,Платёж подтверждён,MSG-05,Частично · симуляция,AC-10-04,"test/v2Msg.test.js, test/v2MsgDelivery.test.js",results/MSG.md · results/notifications-preview.md
+LL38-10-05,Курьерская доставка,MSG-06,Частично · симуляция,AC-10-05,test/v2Msg.test.js,results/MSG.md · results/notifications-preview.md
+LL38-10-06,Самовывоз,MSG-06,Частично · симуляция,AC-10-06,"test/v2Msg.test.js, test/v2MsgDelivery.test.js",results/MSG.md · results/notifications-preview.md
 LL38-10-07,В 1С есть полная отгрузка и оплата,OPS-03,На проверке,AC-10-07,test/v2Ops.test.js,results/OPS.md
-LL38-11-01,Покупатель подключил Telegram и email,MSG-01,Частично · симуляция,AC-11-01,test/v2Msg.test.js,results/MSG.md
-LL38-11-02,Первое письмо и короткое сообщение в Telegram,MSG-03,Частично · симуляция,AC-11-02,test/v2Msg.test.js,results/MSG.md
-LL38-11-03,У покупателя нет подключённых каналов,MSG-01,Частично · симуляция,AC-11-03,test/v2Msg.test.js,results/MSG.md
-LL38-11-04,Получатель — другой человек,MSG-04,Частично · симуляция,AC-11-04,test/v2Msg.test.js,results/MSG.md
-LL38-11-05,СМС отдельному получателю,MSG-04,Частично · симуляция,AC-11-05,test/v2Msg.test.js,results/MSG.md
-LL38-11-06,"Изменились дата, сумма или состав",MSG-03,Частично · симуляция,AC-11-06,test/v2Msg.test.js,results/MSG.md
-LL38-11-07,Отмена и сбои,MSG-02,Частично · симуляция,AC-11-07,test/v2Msg.test.js,results/MSG.md
-LL38-12-01,Курьер забрал всю партию,MSG-06,Частично · симуляция,AC-12-01,test/v2Msg.test.js,results/MSG.md
+LL38-11-01,Покупатель подключил Telegram и email,MSG-01,Частично · симуляция,AC-11-01,test/v2Msg.test.js,results/MSG.md · results/notifications-preview.md
+LL38-11-02,Первое письмо и короткое сообщение в Telegram,MSG-03,Частично · симуляция,AC-11-02,"test/v2Msg.test.js, test/v2MsgDelivery.test.js, test/v2NoticeCenter.test.js",results/MSG.md · results/notifications-preview.md
+LL38-11-03,У покупателя нет подключённых каналов,MSG-01,Частично · симуляция,AC-11-03,"test/v2Msg.test.js, test/v2MsgTelegram.test.js",results/MSG.md · results/notifications-preview.md
+LL38-11-04,Получатель — другой человек,MSG-04,Частично · симуляция,AC-11-04,"test/v2Msg.test.js, test/v2MsgDelivery.test.js, test/v2Ops.test.js",results/MSG.md · results/notifications-preview.md
+LL38-11-05,СМС отдельному получателю,MSG-04,Частично · симуляция,AC-11-05,"test/v2Msg.test.js, test/v2MsgDelivery.test.js",results/MSG.md · results/notifications-preview.md
+LL38-11-06,"Изменились дата, сумма или состав",MSG-03,Частично · симуляция,AC-11-06,"test/v2Msg.test.js, test/v2MsgDelivery.test.js",results/MSG.md · results/notifications-preview.md
+LL38-11-07,Отмена и сбои,MSG-02,Частично · симуляция,AC-11-07,"test/v2Msg.test.js, test/v2MsgBacklog.test.js, test/v2MsgDelivery.test.js, test/v2NoticeDesk.test.js, test/v2PickupNotice.test.js",results/MSG.md · results/notifications-preview.md
+LL38-12-01,Курьер забрал всю партию,MSG-06,Частично · симуляция,AC-12-01,test/v2Msg.test.js,results/MSG.md · results/notifications-preview.md
 LL38-12-02,Самовывоз готов,OPS-01,На проверке,AC-12-02,test/v2Ops.test.js,results/OPS.md
 LL38-12-03,Заказ переходит в историю,OPS-03,На проверке,AC-12-03,test/v2Ops.test.js,results/OPS.md
-LL38-12-04,Курьер не смог вручить заказ,OPS-02,На проверке,AC-12-04,test/v2Ops.test.js,results/OPS.md
-LL38-12-05,Вопрос по заказу,OPS-07,Частично · нужна сверка,AC-12-05,test/v2Ops.test.js,results/OPS.md
-LL38-12-06,"Не хватило товара, прислали другой или повреждена упаковка",OPS-07,Частично · нужна сверка,AC-12-06,test/v2Ops.test.js,results/OPS.md
+LL38-12-04,Курьер не смог вручить заказ,OPS-02,На проверке,AC-12-04,test/v2Ops.test.js,results/OPS.md · results/notifications-preview.md
+LL38-12-05,Вопрос по заказу,OPS-07,Частично · нужна сверка,AC-12-05,"test/v2Ops.test.js, test/v2OpsContacts.test.js",results/OPS.md · results/notifications-preview.md
+LL38-12-06,"Не хватило товара, прислали другой или повреждена упаковка",OPS-07,Частично · нужна сверка,AC-12-06,"test/v2Ops.test.js, test/v2OpsContacts.test.js",results/OPS.md · results/notifications-preview.md
 LL38-12-07,Покупатель хочет вернуть товар,RET-01,На проверке,AC-12-07,test/v2Ret.test.js,results/RET.md · results/wallet-preview.md
 LL38-12-08,Привезли пять мешков из шести,OPS-08,На проверке,AC-12-08,test/v2Ops.test.js,results/OPS.md
 LL38-12-09,Привезли другой вкус,OPS-08,На проверке,AC-12-09,test/v2Ops.test.js,results/OPS.md
-LL38-12-10,Повреждение упаковки,OPS-07,Частично · нужна сверка,AC-12-10,test/v2Ops.test.js,results/OPS.md
-LL38-12-11,Кто оплачивает довоз или замену,OPS-04,Частично · нужна сверка,AC-12-11,test/v2Ops.test.js,results/OPS.md
+LL38-12-10,Повреждение упаковки,OPS-07,Частично · нужна сверка,AC-12-10,"test/v2Ops.test.js, test/v2OpsContacts.test.js",results/OPS.md · results/notifications-preview.md
+LL38-12-11,Кто оплачивает довоз или замену,OPS-04,Частично · нужна сверка,AC-12-11,test/v2Ops.test.js,results/OPS.md · results/notifications-preview.md
 LL38-13-01,Договорились о возврате,RET-01,На проверке,AC-13-01,test/v2Ret.test.js,results/RET.md · results/wallet-preview.md
 LL38-13-02,1С или Сбер подтвердили деньги,RET-07,Частично · нужна сверка,AC-13-02,test/v2Ret.test.js,results/RET.md · results/wallet-preview.md
 LL38-13-03,"Сумма известна, позиции ещё не сверены",RET-07,Частично · нужна сверка,AC-13-03,test/v2Ret.test.js,results/RET.md · results/wallet-preview.md
@@ -168,8 +168,8 @@ LL38-14-02,Такой товар уже есть в корзине,REP-03,На �
 LL38-14-03,Цена или акция изменилась,REP-03,На проверке,AC-14-03,test/v2Rep.test.js,results/REP.md
 LL38-14-04,Нет товара или прежней фасовки,REP-03,На проверке,AC-14-04,test/v2Rep.test.js,results/REP.md
 LL38-14-05,Повторный заказ оформлен,REP-03,На проверке,AC-14-05,test/v2Rep.test.js,results/REP.md
-LL38-14-06,Привычный корм может заканчиваться,REP-04,На проверке,AC-14-06,test/v2Rep.test.js,results/REP.md
-LL38-14-07,Подключение и отмена напоминания,REP-04,На проверке,AC-14-07,test/v2Rep.test.js,results/REP.md
+LL38-14-06,Привычный корм может заканчиваться,REP-04,На проверке,AC-14-06,test/v2Rep.test.js,results/REP.md · results/notifications-preview.md
+LL38-14-07,Подключение и отмена напоминания,REP-04,На проверке,AC-14-07,test/v2Rep.test.js,results/REP.md · results/notifications-preview.md
 LL38-15-01,Семья приняла приглашение,IAM-08,На проверке,AC-15-01,test/v2Invitation.test.js,results/IAM-08.md · ca50e87
 LL38-15-02,Первая покупка семьи,LED-02,На проверке,AC-15-02,"test/v2Led.test.js, test/v2RewardsJourney.test.js",results/LED.md · results/wallet-preview.md
 LL38-15-03,С какого заказа начислять процент,LED-02,На проверке,AC-15-03,test/v2Led.test.js,results/LED.md · results/wallet-preview.md
@@ -187,17 +187,17 @@ LL38-16-07,Кого пригласили и какие баллы начисле
 LL38-17-01,Семья вошла по приглашению,CAT-01,На проверке,AC-17-01,test/v2Cat.test.js,results/CAT.md
 LL38-17-02,Рекомендации корма нет,CAT-01,На проверке,AC-17-02,test/v2Cat.test.js,results/CAT.md
 LL38-17-03,Владелец вернулся на сайт,HOME-01,На проверке,AC-17-03,test/v2Home.test.js,results/HOME.md · results/wallet-preview.md
-LL38-17-04,У владельца несколько питомцев,HOME-02,На проверке,AC-17-04,test/v2Home.test.js,results/HOME.md
-LL38-17-05,Нужно записать вес или прививку,HOME-02,На проверке,AC-17-05,test/v2Home.test.js,results/HOME.md
-LL38-17-06,Напоминание об уходе,HOME-02,На проверке,AC-17-06,test/v2Home.test.js,results/HOME.md
-LL38-17-07,Вопрос о питомце или о заказе,HOME-02,На проверке,AC-17-07,test/v2Home.test.js,results/HOME.md
+LL38-17-04,У владельца несколько питомцев,HOME-02,На проверке,AC-17-04,test/v2Home.test.js,results/HOME.md · results/notifications-preview.md
+LL38-17-05,Нужно записать вес или прививку,HOME-02,На проверке,AC-17-05,test/v2Home.test.js,results/HOME.md · results/notifications-preview.md
+LL38-17-06,Напоминание об уходе,HOME-02,На проверке,AC-17-06,test/v2Home.test.js,results/HOME.md · results/notifications-preview.md
+LL38-17-07,Вопрос о питомце или о заказе,HOME-02,На проверке,AC-17-07,"test/v2Home.test.js, test/v2OpsContacts.test.js",results/HOME.md · results/notifications-preview.md
 LL38-18-01,Избранное,CAT-05,На проверке,AC-18-01,test/v2Cat.test.js,results/CAT.md
 LL38-18-02,Акции и персональные предложения,CALC-01,На проверке,AC-18-02,"test/v2Calc.test.js, test/v2Commerce.test.js",results/CALC.md
 LL38-18-03,Отзывы,HOME-05,На проверке,AC-18-03,test/v2Home.test.js,results/HOME.md
 LL38-18-04,Баллы заводчика,HOME-01,На проверке,AC-18-04,test/v2Home.test.js,results/HOME.md · results/wallet-preview.md
 LL38-18-05,Уровень владельца,LEVEL-02,На проверке,AC-18-05,test/v2Level.test.js,results/LEVEL.md · results/wallet-preview.md
 LL38-18-06,Какие покупки засчитать,LED-01,Частично · нужна сверка,AC-18-06,test/v2Led.test.js,results/LED.md · results/wallet-preview.md
-LL38-18-07,Профиль и уведомления,MSG-01,Частично · симуляция,AC-18-07,test/v2Msg.test.js,results/MSG.md
+LL38-18-07,Профиль и уведомления,MSG-01,Частично · симуляция,AC-18-07,"test/v2Msg.test.js, test/v2NoticeCenter.test.js",results/MSG.md · results/notifications-preview.md
 LL38-19-01,Вступление в клуб,LEVEL-01,На проверке,AC-19-01,test/v2Level.test.js,results/LEVEL.md · results/wallet-preview.md
 LL38-19-02,На сколько хватит приветственных баллов,LEVEL-01,На проверке,AC-19-02,test/v2Level.test.js,results/LEVEL.md · results/wallet-preview.md
 LL38-19-03,Первый заказ на 2 060 ₽,LEVEL-03,На проверке,AC-19-03,test/v2Level.test.js,results/LEVEL.md
@@ -245,28 +245,28 @@ LL38-25-02,Новый клиент оформил заказ,CRM-03,На про�
 LL38-25-03,Прежний клиент без ответственного,CRM-03,На проверке,AC-25-03,test/v2Crm.test.js,results/CRM.md
 LL38-25-04,Ответственный уже есть,CRM-03,На проверке,AC-25-04,test/v2Crm.test.js,results/CRM.md
 LL38-25-05,Постоянная передача,CRM-04,На проверке,AC-25-05,test/v2Crm.test.js,results/CRM.md
-LL38-25-06,Начался отпуск,CRM-04,На проверке,AC-25-06,test/v2Crm.test.js,results/CRM.md
+LL38-25-06,Начался отпуск,CRM-04,На проверке,AC-25-06,"test/v2Crm.test.js, test/v2OpsContacts.test.js",results/CRM.md
 LL38-25-07,Возвращение из отпуска,CRM-04,На проверке,AC-25-07,test/v2Crm.test.js,results/CRM.md
-LL38-26-01,Начало работы,CRM-07,На проверке,AC-26-01,test/v2Crm.test.js,results/CRM.md · results/payment-preview.md
-LL38-26-02,Что делать первым,CRM-07,На проверке,AC-26-02,test/v2Crm.test.js,results/CRM.md · results/payment-preview.md
-LL38-26-03,Клиент просит перезвонить,CRM-07,На проверке,AC-26-03,test/v2Crm.test.js,results/CRM.md · results/payment-preview.md
-LL38-26-04,Задача без звонка,CRM-07,На проверке,AC-26-04,test/v2Crm.test.js,results/CRM.md · results/payment-preview.md
-LL38-26-05,После выполнения,CRM-07,На проверке,AC-26-05,test/v2Crm.test.js,results/CRM.md · results/payment-preview.md
-LL38-26-06,Напоминания сотруднику,CRM-07,На проверке,AC-26-06,test/v2Crm.test.js,results/CRM.md · results/payment-preview.md
+LL38-26-01,Начало работы,CRM-07,На проверке,AC-26-01,test/v2Crm.test.js,results/CRM.md · results/payment-preview.md · results/notifications-preview.md
+LL38-26-02,Что делать первым,CRM-07,На проверке,AC-26-02,test/v2Crm.test.js,results/CRM.md · results/payment-preview.md · results/notifications-preview.md
+LL38-26-03,Клиент просит перезвонить,CRM-07,На проверке,AC-26-03,"test/v2Crm.test.js, test/v2CrmReminder.test.js",results/CRM.md · results/payment-preview.md · results/notifications-preview.md
+LL38-26-04,Задача без звонка,CRM-07,На проверке,AC-26-04,"test/v2Crm.test.js, test/v2CrmReminder.test.js",results/CRM.md · results/payment-preview.md · results/notifications-preview.md
+LL38-26-05,После выполнения,CRM-07,На проверке,AC-26-05,"test/v2Crm.test.js, test/v2CrmReminder.test.js",results/CRM.md · results/payment-preview.md · results/notifications-preview.md
+LL38-26-06,Напоминания сотруднику,CRM-07,На проверке,AC-26-06,"test/v2Crm.test.js, test/v2CrmReminder.test.js",results/CRM.md · results/payment-preview.md · results/notifications-preview.md
 LL38-26-07,Задержка в общей очереди,CRM-06,На проверке,AC-26-07,test/v2Crm.test.js,results/CRM.md
 LL38-27-01,Проверить условия перед подтверждением,ORD-05,На проверке,AC-27-01,test/v2Ord.test.js,results/ORD.md
 LL38-27-02,Когда обязателен контакт,ORD-05,На проверке,AC-27-02,test/v2Ord.test.js,results/ORD.md
-LL38-27-03,Нет ответа или не хватает товара,CRM-07,На проверке,AC-27-03,test/v2Crm.test.js,results/CRM.md · results/payment-preview.md
+LL38-27-03,Нет ответа или не хватает товара,CRM-07,На проверке,AC-27-03,test/v2Crm.test.js,results/CRM.md · results/payment-preview.md · results/notifications-preview.md
 LL38-27-04,Оформление самим менеджером,ORD-06,На проверке,AC-27-04,test/v2Ord.test.js,results/ORD.md
 LL38-27-05,Заказ принят в 1С,UT-01,Частично · симуляция,AC-27-05,test/v2Ut.test.js,results/UT.md
 LL38-27-06,Изменение после подтверждения,UT-05,Частично · симуляция,AC-27-06,test/v2Ut.test.js,results/UT.md
-LL38-27-07,Возникла проблема,CRM-07,На проверке,AC-27-07,test/v2Crm.test.js,results/CRM.md · results/payment-preview.md
-LL38-28-01,Скоро повтор,REP-04,На проверке,AC-28-01,test/v2Rep.test.js,results/REP.md
-LL38-28-02,Задержка,REP-04,На проверке,AC-28-02,test/v2Rep.test.js,results/REP.md
-LL38-28-03,Истории мало,REP-04,На проверке,AC-28-03,test/v2Rep.test.js,results/REP.md
-LL38-28-04,Можно ли связаться,REP-04,На проверке,AC-28-04,test/v2Rep.test.js,results/REP.md
-LL38-28-05,Взять в работу,REP-04,На проверке,AC-28-05,test/v2Rep.test.js,results/REP.md
-LL38-28-06,Покупатель оформил заказ раньше,REP-05,На проверке,AC-28-06,test/v2Rep.test.js,results/REP.md
+LL38-27-07,Возникла проблема,CRM-07,На проверке,AC-27-07,test/v2Crm.test.js,results/CRM.md · results/payment-preview.md · results/notifications-preview.md
+LL38-28-01,Скоро повтор,REP-04,На проверке,AC-28-01,test/v2Rep.test.js,results/REP.md · results/notifications-preview.md
+LL38-28-02,Задержка,REP-04,На проверке,AC-28-02,test/v2Rep.test.js,results/REP.md · results/notifications-preview.md
+LL38-28-03,Истории мало,REP-04,На проверке,AC-28-03,test/v2Rep.test.js,results/REP.md · results/notifications-preview.md
+LL38-28-04,Можно ли связаться,REP-04,На проверке,AC-28-04,test/v2Rep.test.js,results/REP.md · results/notifications-preview.md
+LL38-28-05,Взять в работу,REP-04,На проверке,AC-28-05,test/v2Rep.test.js,results/REP.md · results/notifications-preview.md
+LL38-28-06,Покупатель оформил заказ раньше,REP-05,На проверке,AC-28-06,test/v2Rep.test.js,results/REP.md · results/notifications-preview.md
 LL38-28-07,Результат повторной покупки,REP-06,На проверке,AC-28-07,test/v2Rep.test.js,results/REP.md
 LL38-29-01,Что требует внимания,REP-06,На проверке,AC-29-01,test/v2Rep.test.js,results/REP.md
 LL38-29-02,Рабочие минуты,CRM-06,На проверке,AC-29-02,test/v2Crm.test.js,results/CRM.md
@@ -287,8 +287,8 @@ LL38-31-01,Заводчик с двумя питомниками,REP-01,Част
 LL38-31-02,Сколько корма покупает,REP-01,Частично · нужна сверка,AC-31-02,test/v2Rep.test.js,results/REP.md
 LL38-31-03,Какой адрес выбрать,SHIP-01,На проверке,AC-31-03,test/v2Ship.test.js,results/SHIP.md
 LL38-31-04,Получатель и покупатель,SHIP-01,На проверке,AC-31-04,test/v2Ship.test.js,results/SHIP.md
-LL38-31-05,Владелец и питомец,HOME-02,На проверке,AC-31-05,test/v2Home.test.js,results/HOME.md
-LL38-31-06,Три источника сведений о корме,HOME-02,На проверке,AC-31-06,test/v2Home.test.js,results/HOME.md
+LL38-31-05,Владелец и питомец,HOME-02,На проверке,AC-31-05,test/v2Home.test.js,results/HOME.md · results/notifications-preview.md
+LL38-31-06,Три источника сведений о корме,HOME-02,На проверке,AC-31-06,test/v2Home.test.js,results/HOME.md · results/notifications-preview.md
 LL38-31-07,Изменение профиля,REP-01,Частично · нужна сверка,AC-31-07,test/v2Rep.test.js,results/REP.md
 LL38-32-01,Цена и действующие акции,REP-02,На проверке,AC-32-01,test/v2Rep.test.js,results/REP.md
 LL38-32-02,Баланс и доступное списание,REP-02,На проверке,AC-32-02,test/v2Rep.test.js,results/REP.md
@@ -362,7 +362,7 @@ LL38-41-06,Последняя проверка,CART-05,На проверке,AC-
 LL38-41-07,Заказ создан,ORD-02,На проверке,AC-41-07,test/v2Ord.test.js,results/ORD.md
 LL38-42-01,Заводчик зарегистрировал помёт,KIT-01,На проверке,AC-42-01,test/v2Kit.test.js,results/KIT.md
 LL38-42-02,Заводчик хочет вести питомник или пригласить коллегу,HOME-03,На проверке,AC-42-02,test/v2Home.test.js,results/HOME.md
-LL38-42-03,Следующая закупка,REP-04,На проверке,AC-42-03,test/v2Rep.test.js,results/REP.md
+LL38-42-03,Следующая закупка,REP-04,На проверке,AC-42-03,test/v2Rep.test.js,results/REP.md · results/notifications-preview.md
 LL38-43-01,Код задержался,IAM-02,На проверке,AC-43-01,test/v2Identity.test.js,results/IAM-02.md · ca50e87
 LL38-43-02,Появился новый номер,IAM-02,На проверке,AC-43-02,test/v2Identity.test.js,results/IAM-02.md · ca50e87
 LL38-43-03,Номер перешёл другому человеку,IAM-02,На проверке,AC-43-03,test/v2Identity.test.js,results/IAM-02.md · ca50e87
@@ -378,16 +378,16 @@ LL38-45-02,Заказ ещё не взяли,CRM-06,На проверке,AC-45-
 LL38-45-03,Нужны уточнения,CRM-06,На проверке,AC-45-03,test/v2Crm.test.js,results/CRM.md
 LL38-45-04,Одобрение или отказ,CRM-02,На проверке,AC-45-04,test/v2Crm.test.js,results/CRM.md
 LL38-45-05,Решение задерживается,CRM-06,На проверке,AC-45-05,test/v2Crm.test.js,results/CRM.md
-LL38-46-01,Первый заказ и ответ на заявку,CRM-01,На проверке,AC-46-01,test/v2Crm.test.js,results/CRM.md
+LL38-46-01,Первый заказ и ответ на заявку,CRM-01,На проверке,AC-46-01,"test/v2Crm.test.js, test/v2OpsContacts.test.js",results/CRM.md
 LL38-46-02,Клиента ищут по части номера,CRM-03,На проверке,AC-46-02,test/v2Crm.test.js,results/CRM.md
 LL38-46-03,Покупку оформляет сотрудник,CRM-03,На проверке,AC-46-03,test/v2Crm.test.js,results/CRM.md
-LL38-46-04,Временный исполнитель,CRM-04,На проверке,AC-46-04,test/v2Crm.test.js,results/CRM.md
+LL38-46-04,Временный исполнитель,CRM-04,На проверке,AC-46-04,"test/v2Crm.test.js, test/v2CrmReminder.test.js",results/CRM.md
 LL38-46-05,Нужно исправить ошибочное действие,CRM-05,На проверке,AC-46-05,test/v2Crm.test.js,results/CRM.md · results/payment-preview.md
-LL38-47-01,Клиент подключил канал,MSG-01,Частично · симуляция,AC-47-01,test/v2Msg.test.js,results/MSG.md
-LL38-47-02,Не удалось доставить письмо,MSG-02,Частично · симуляция,AC-47-02,test/v2Msg.test.js,results/MSG.md
-LL38-47-03,Пора оплатить или доплатить,MSG-05,Частично · симуляция,AC-47-03,test/v2Msg.test.js,results/MSG.md
-LL38-47-04,Получатель отличается от покупателя,MSG-04,Частично · симуляция,AC-47-04,test/v2Msg.test.js,results/MSG.md
-LL38-47-05,Покупатель отказался от контактов,MSG-01,Частично · симуляция,AC-47-05,test/v2Msg.test.js,results/MSG.md
+LL38-47-01,Клиент подключил канал,MSG-01,Частично · симуляция,AC-47-01,"test/v2Msg.test.js, test/v2MsgTelegram.test.js, test/v2NoticeCenter.test.js",results/MSG.md · results/notifications-preview.md
+LL38-47-02,Не удалось доставить письмо,MSG-02,Частично · симуляция,AC-47-02,"test/v2Msg.test.js, test/v2MsgBacklog.test.js, test/v2MsgDelivery.test.js, test/v2NoticeCenter.test.js, test/v2NoticeDesk.test.js",results/MSG.md · results/notifications-preview.md
+LL38-47-03,Пора оплатить или доплатить,MSG-05,Частично · симуляция,AC-47-03,test/v2Msg.test.js,results/MSG.md · results/notifications-preview.md
+LL38-47-04,Получатель отличается от покупателя,MSG-04,Частично · симуляция,AC-47-04,"test/v2Msg.test.js, test/v2MsgDelivery.test.js, test/v2MsgDeliverySlot.test.js, test/v2PickupNotice.test.js",results/MSG.md · results/notifications-preview.md
+LL38-47-05,Покупатель отказался от контактов,MSG-01,Частично · симуляция,AC-47-05,"test/v2Msg.test.js, test/v2MsgDelivery.test.js, test/v2NoticeCenter.test.js",results/MSG.md · results/notifications-preview.md
 LL38-48-01,Группа и цена,SKU-01,Частично · нужна сверка,AC-48-01,test/v2Sku.test.js,results/SKU.md
 LL38-48-02,Адрес или город изменился,SKU-02,Частично · нужна сверка,AC-48-02,test/v2Sku.test.js,results/SKU.md
 LL38-48-03,Получен неполный файл товаров,SKU-04,Частично · нужна сверка,AC-48-03,test/v2Sku.test.js,results/SKU.md
@@ -408,9 +408,9 @@ LL38-51-02,Открыта старая сумма,"PAY-01, PAY-04",Частич�
 LL38-51-03,QR в счёте или наличные,UT-07,Частично · симуляция,AC-51-03,test/v2Ut.test.js,results/UT.md · results/payment-preview.md
 LL38-51-04,Два списания на одну сумму,PAY-06,Частично · симуляция,AC-51-04,"test/v2BankScenario.test.js, test/v2Pay.test.js, test/v2PayCases.test.js, test/v2PayStatus.test.js",results/PAY.md · results/payment-preview.md
 LL38-51-05,Платёж пришёл после отмены,PAY-06,Частично · симуляция,AC-51-05,"test/v2BankScenario.test.js, test/v2Pay.test.js, test/v2PayCases.test.js, test/v2PayStatus.test.js, test/v2StopOrder.test.js",results/PAY.md · results/payment-preview.md
-LL38-52-01,Заказ заберёт другой человек,OPS-06,На проверке,AC-52-01,test/v2Ops.test.js,results/OPS.md
+LL38-52-01,Заказ заберёт другой человек,OPS-06,На проверке,AC-52-01,test/v2Ops.test.js,results/OPS.md · results/notifications-preview.md
 LL38-52-02,Выдача временно остановлена,OPS-05,Частично · нужна сверка,AC-52-02,test/v2Ops.test.js,results/OPS.md
-LL38-52-03,Отказ при встрече с курьером,OPS-02,На проверке,AC-52-03,test/v2Ops.test.js,results/OPS.md
+LL38-52-03,Отказ при встрече с курьером,OPS-02,На проверке,AC-52-03,test/v2Ops.test.js,results/OPS.md · results/notifications-preview.md
 LL38-52-04,Забрали только часть заказа,OPS-08,На проверке,AC-52-04,test/v2Ops.test.js,results/OPS.md
 LL38-52-05,Замену не удалось привезти,OPS-08,На проверке,AC-52-05,test/v2Ops.test.js,results/OPS.md
 LL38-53-01,Главный менеджер отказал,RET-02,На проверке,AC-53-01,test/v2Ret.test.js,results/RET.md · results/wallet-preview.md
@@ -423,11 +423,11 @@ LL38-54-02,Вернули подарок,CALC-05,На проверке,AC-54-02,
 LL38-54-03,Срок баллов истёк до возврата,LED-03,На проверке,AC-54-03,"test/v2Led.test.js, test/v2Wallet.test.js",results/LED.md · results/wallet-preview.md
 LL38-54-04,Сумму вернули в два приёма,LED-04,На проверке,AC-54-04,test/v2Led.test.js,results/LED.md · results/wallet-preview.md
 LL38-54-05,Полный возврат первой покупки,LED-05,Частично · нужна сверка,AC-54-05,"test/v2Led.test.js, test/v2RewardsJourney.test.js",results/LED.md · results/wallet-preview.md
-LL38-55-01,Покупок достаточно для прогноза,REP-04,На проверке,AC-55-01,test/v2Rep.test.js,results/REP.md
-LL38-55-02,Запаса хватит дольше,REP-04,На проверке,AC-55-02,test/v2Rep.test.js,results/REP.md
-LL38-55-03,Дата или каналы изменились,REP-04,На проверке,AC-55-03,test/v2Rep.test.js,results/REP.md
-LL38-55-04,Раннюю покупку отменили,REP-05,На проверке,AC-55-04,test/v2Rep.test.js,results/REP.md
-LL38-55-05,Вернулись после долгого перерыва,REP-05,На проверке,AC-55-05,test/v2Rep.test.js,results/REP.md
+LL38-55-01,Покупок достаточно для прогноза,REP-04,На проверке,AC-55-01,test/v2Rep.test.js,results/REP.md · results/notifications-preview.md
+LL38-55-02,Запаса хватит дольше,REP-04,На проверке,AC-55-02,test/v2Rep.test.js,results/REP.md · results/notifications-preview.md
+LL38-55-03,Дата или каналы изменились,REP-04,На проверке,AC-55-03,test/v2Rep.test.js,results/REP.md · results/notifications-preview.md
+LL38-55-04,Раннюю покупку отменили,REP-05,На проверке,AC-55-04,test/v2Rep.test.js,results/REP.md · results/notifications-preview.md
+LL38-55-05,Вернулись после долгого перерыва,REP-05,На проверке,AC-55-05,test/v2Rep.test.js,results/REP.md · results/notifications-preview.md
 LL38-56-01,Вступление,LEVEL-01,На проверке,AC-56-01,test/v2Level.test.js,results/LEVEL.md · results/wallet-preview.md
 LL38-56-02,Как определить уровень,LEVEL-02,На проверке,AC-56-02,test/v2Level.test.js,results/LEVEL.md · results/wallet-preview.md
 LL38-56-03,Три уровня,LEVEL-02,На проверке,AC-56-03,test/v2Level.test.js,results/LEVEL.md · results/wallet-preview.md
@@ -441,8 +441,8 @@ LL38-57-05,Активность в клубе,HOME-05,На проверке,AC-5
 LL38-58-01,Предпросмотр страницы,HOME-03,На проверке,AC-58-01,test/v2Home.test.js,results/HOME.md
 LL38-58-02,Свободные малыши,HOME-03,На проверке,AC-58-02,test/v2Home.test.js,results/HOME.md
 LL38-58-03,Отклик на объявление,HOME-03,На проверке,AC-58-03,test/v2Home.test.js,results/HOME.md
-LL38-58-04,У питомца новая семья,HOME-02,На проверке,AC-58-04,test/v2Home.test.js,results/HOME.md
-LL38-58-05,Событие перенесли,HOME-02,На проверке,AC-58-05,test/v2Home.test.js,results/HOME.md
+LL38-58-04,У питомца новая семья,HOME-02,На проверке,AC-58-04,test/v2Home.test.js,results/HOME.md · results/notifications-preview.md
+LL38-58-05,Событие перенесли,HOME-02,На проверке,AC-58-05,test/v2Home.test.js,results/HOME.md · results/notifications-preview.md
 LL38-59-01,Перед публикацией,HOME-05,На проверке,AC-59-01,test/v2Home.test.js,results/HOME.md
 LL38-59-02,На фото виден телефон,HOME-05,На проверке,AC-59-02,test/v2Home.test.js,results/HOME.md
 LL38-59-03,Материал одобрен,HOME-05,На проверке,AC-59-03,test/v2Home.test.js,results/HOME.md
@@ -459,7 +459,7 @@ LL38-61-03,Исправление заказа,UT-05,Частично · сим�
 LL38-61-04,Повторная сверка и оповещения,PAY-03,Частично · симуляция,AC-61-04,"test/v2BankScenario.test.js, test/v2Pay.test.js",results/PAY.md · results/payment-preview.md
 LL38-61-05,Ошибка в новой настройке,CUT-01,На проверке,AC-61-05,test/v2Cut.test.js,results/CUT.md
 LL38-62-01,Давно не заходил,HOME-07,Частично · нужна сверка,AC-62-01,test/v2Home.test.js,results/HOME.md
-LL38-62-02,Больше не хочу напоминаний,MSG-01,Частично · симуляция,AC-62-02,test/v2Msg.test.js,results/MSG.md
+LL38-62-02,Больше не хочу напоминаний,MSG-01,Частично · симуляция,AC-62-02,"test/v2Msg.test.js, test/v2MsgDelivery.test.js, test/v2NoticeCenter.test.js",results/MSG.md · results/notifications-preview.md
 LL38-62-03,Запрашиваю свои данные,HOME-07,Частично · нужна сверка,AC-62-03,test/v2Home.test.js,results/HOME.md
 LL38-62-04,Закрываю кабинет при открытом возврате,HOME-07,Частично · нужна сверка,AC-62-04,test/v2Home.test.js,results/HOME.md
 LL38-62-05,Возвращаюсь после закрытия,HOME-07,Частично · нужна сверка,AC-62-05,test/v2Home.test.js,results/HOME.md

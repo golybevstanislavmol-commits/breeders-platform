@@ -1,5 +1,6 @@
 'use strict';
 const {createHash}=require('node:crypto');
+const {hash}=require('../../phones');
 const {one,list,check,found,positiveInt}=require('./home');
 const {moscowDay,validDay}=require('../../delivery/runs');
 const shop=require('./iamShop');
@@ -35,7 +36,8 @@ function supersede(ctx,{match}){
 function results(ctx,{owner,actor,paid,shipped}){
  return {salesOwner:paid&&shipped?owner:null,worker:actor};
 }
-const isFood=(category,name)=>/корм|консерв|food|^dry$|^wet$/i.test([category,name].join(' '))&&!/наполнител|лакомств/i.test(category);
+const isFood=(category,name)=>(/^(dry|wet)$/i.test(category)||/корм|консерв|food/i.test([category,name].join(' ')))
+  &&!/наполнител|лакомств/i.test(category);
 function predictions(lines,today=moscowDay()){
  const groups=new Map();
  for(const l of lines){
@@ -91,11 +93,8 @@ async function prepare(db,req,{lock=false,token,staff=false}={}){
    return {...p,existing,duplicates,allowed:cart.available(p,req.iam)};
  });
  const hash=digest([key(req),order?.token,basket?.fingerprint,q.fingerprint,rows.map(p=>[p.id,p.qty,p.existing,p.allowed,p.duplicates])]);
- const reminders=await list(db,`SELECT pid,to_char(day,'YYYY-MM-DD') AS day,channels FROM rep_reminders
-   WHERE user_id=$1 AND kind=$2 AND day>=(now() AT TIME ZONE 'Europe/Moscow')::date`,key(req));
- const stopped=(await one(db,'SELECT stopped FROM crm_clients WHERE uid=$1',[req.user.id]))?.stopped;
- const choices=staff?{}:msg.destinations(await msg.channels(db,req.user.id),'repeat');
- return {...h,order,rows,q,active,eligibility,hash,reminders,stopped,choices,iam:req.iam};
+ const schedule=staff||lock?{}:await calendar(db,req,h);
+ return {...h,order,rows,q,active,eligibility,hash,...schedule,iam:req.iam};
 }
 async function merge(db,req){
  const b=req.body;
@@ -129,6 +128,52 @@ async function prefill(db,ctx,query){
  return fields;
 }
 
+async function contactBlocked(db,uid,lock=false){
+ // HTTP writes already hold the CRM lock. Take the customer lock before
+ // reading the stop flags and before modifying a reminder or task.
+ if(lock)found(await one(db,'SELECT id FROM users WHERE id=$1 FOR UPDATE',[uid]));
+ const u=await one(db,`SELECT home_closed_at IS NOT NULL OR home_opt_out OR
+   EXISTS(SELECT FROM crm_clients WHERE uid=$1 AND stopped) AS stopped FROM users WHERE id=$1`,[uid]);
+ return !u||u.stopped;
+}
+// A partial opt-out must leave the delivery revision of the other channel
+// intact. Bind each form to the saved channels and current destinations too.
+function reminderStamp(req,pid,revision,channels,targets){
+ return hash('rep:consent:'+JSON.stringify([key(req),pid,revision,channels,targets]));
+}
+async function calendar(db,req,h){
+ if(!h)h=await history(db,req);
+ const stopped=await contactBlocked(db,req.user.id);
+ const targets=stopped?{}:msg.destinations(await msg.channels(db,req.user.id),'repeat');
+ const rows=await list(db,`SELECT r.pid,r.revision,r.channels AS saved,to_char(r.day,'YYYY-MM-DD') AS day,r.closed_by_order,
+   p.name,p.pack,o.channel,o.status,o.destination FROM rep_reminders r JOIN products p ON p.id=r.pid
+   LEFT JOIN msg_outbox o ON o.user_id=r.user_id AND o.kind='repeat'
+     AND o.event_key='repeat:'||r.id||':'||r.revision AND o.channel=ANY(r.channels)
+   WHERE r.user_id=$1 AND r.kind=$2 ORDER BY r.pid,o.channel`,key(req));
+ const names=new Map(h.orders.flatMap(o=>o.lines.map(p=>[p.id,p])));
+ const foods=new Map(h.forecasts.map(f=>[f.id,{id:f.id,name:names.get(f.id).name,pack:names.get(f.id).pack,
+   prediction:f,revision:0,channels:[]}]));
+ const today=moscowDay();
+ for(const r of rows){
+   // A later full return may have removed the last purchase of this SKU.
+   // Keep its schedule accessible so the buyer can still change or stop it.
+   if(!foods.has(r.pid))foods.set(r.pid,{id:r.pid,name:r.name,pack:r.pack,channels:[]});
+   const item=foods.get(r.pid);
+   item.revision=r.revision;
+   item.saved=r.saved;
+   item.day=r.day;
+   item.matched=!!r.closed_by_order;
+   if(r.status==='sent')item.sent=true;
+   if(r.status==='queued'&&r.day>=today&&targets[r.channel]&&targets[r.channel]===r.destination)
+     item.channels.push(r.channel);
+ }
+ for(const item of foods.values())item.stamp=reminderStamp(req,item.id,item.revision,item.saved||[],targets);
+ const schedule=[...foods.values()].sort((a,b)=>{
+   const date=f=>f.channels.length?f.day:'9999-12-31';
+   return date(a).localeCompare(date(b));
+ });
+ return {schedule,stopped,choices:Object.keys(targets),iam:req.iam};
+}
 async function cancelQueue(db,id){
  await db.query(`UPDATE msg_outbox SET status='cancelled' WHERE kind='repeat' AND status='queued'
    AND attrs->>'reminder'=$1`,[String(id)]);
@@ -138,16 +183,21 @@ async function remind(db,req){
  const pid=positiveInt(b.pid);
  check(pid);
  const args=[...key(req),pid];
+ const blocked=await contactBlocked(db,req.user.id,true);
+ if(b.action!=='off')check(!blocked,'Уведомления отключены.',403);
+ const previous=await one(db,`SELECT revision,channels FROM rep_reminders WHERE user_id=$1 AND kind=$2 AND pid=$3 FOR UPDATE`,args);
+ const available=msg.destinations(await msg.channels(db,req.user.id),'repeat');
+ const revision=previous?.revision||0;
+ check(b.reminderRevision===String(revision)&&b.reminderStamp===reminderStamp(req,pid,revision,previous?.channels||[],available),
+   'Настройки напоминания изменились. Проверьте актуальную дату и каналы.',409);
  if(b.action==='off'){
    const r=found(await one(db,`UPDATE rep_reminders SET revision=revision+1,day=NULL,channels='{}',updated=now()
      WHERE user_id=$1 AND kind=$2 AND pid=$3 RETURNING id`,args));
    return cancelQueue(db,r.id);
  }
  const h=await history(db,req);
- found(h.forecasts.find(f=>f.id===pid));
- const c=await one(db,'SELECT stopped FROM crm_clients WHERE uid=$1',[req.user.id]);
- check(!c?.stopped,'Уведомления отключены.',403);
- const available=msg.destinations(await msg.channels(db,req.user.id),'repeat');
+ if(!previous)found(h.forecasts.find(f=>f.id===pid));
+ const item=found(await one(db,'SELECT name,pack FROM products WHERE id=$1',[pid]));
  const chosen=['email','telegram'].filter(k=>b[k]==='1');
  check(chosen.length&&chosen.every(k=>available[k]),'Выберите подтверждённый канал.');
  check(validDay(b.day)&&b.day>moscowDay(),'Укажите будущую дату.');
@@ -157,7 +207,7 @@ async function remind(db,req){
  await cancelQueue(db,row.id);
  for(const channel of chosen)await msg.enqueue(db,{uid:req.user.id,channel,destination:available[channel],kind:'repeat',
    key:'repeat:'+row.id+':'+row.revision,at:new Date(b.day+'T10:00:00+03:00'),attrs:{reminder:row.id,pid,reminderDay:b.day},
-   body:'Пора проверить запас корма. Повторить покупку можно в личном кабинете.'});
+   body:'Проверьте запас корма «'+[item.name,item.pack].filter(Boolean).join(' · ')+'». Повторить покупку можно в личном кабинете.'});
 }
 async function matchOrder(db,{userId,kind,items,orderId}){
  const inserted=await db.query(`INSERT INTO rep_matches(order_id,manager)
@@ -173,10 +223,11 @@ async function matchOrder(db,{userId,kind,items,orderId}){
  await db.query(`UPDATE crm_tasks t SET done_at=now(),order_id=$4,revision=t.revision+1 FROM crm_clients c
    WHERE c.subject=t.subject AND c.uid=$1 AND t.repeat_kind=$2 AND t.repeat_product=ANY($3) AND t.done_at IS NULL`,args);
 }
-module.exports={profile,terms,repeat,forecast,supersede,results,history,prepare,merge,prefill,remind,matchOrder,predictions};
+module.exports={profile,terms,repeat,forecast,supersede,results,history,prepare,merge,prefill,calendar,remind,matchOrder,predictions};
 async function customer(db,actor,subject,kind){
  const item=await crm.read(db,actor,'clients',subject);
- const user=found(await one(db,'SELECT id,city FROM users WHERE id=$1 AND home_closed_at IS NULL',[item.uid]));
+ const user=found(await one(db,'SELECT id,city,home_opt_out FROM users WHERE id=$1 AND home_closed_at IS NULL',[item.uid]));
+ item.stopped=item.stopped||user.home_opt_out;
  const memberships=await list(db,`SELECT m.* FROM iam_memberships m LEFT JOIN iam_active a USING(user_id,kind)
    WHERE m.user_id=$1 AND m.status='approved' ORDER BY a.epoch DESC NULLS LAST,m.kind`,[item.uid]);
  const iam=found(kind?memberships.find(x=>x.kind===kind):memberships[0]);
@@ -213,7 +264,7 @@ async function action(db,actor,subject,b){
  const {timestamp,number}=require('./crmCalendar');
  const {clean}=require('./home');
  if(b.action==='task'){
-   check(!ctx.item.stopped&&b.allowed==='1','Проверьте разрешение на связь.',403);
+   check(!await contactBlocked(db,uid,true)&&b.allowed==='1','Проверьте разрешение на связь.',403);
    const due=timestamp(b.due);
    check(due>new Date(),'Выберите будущее время.');
    found((await history(db,ctx)).forecasts.find(f=>f.id===pid));
@@ -287,7 +338,7 @@ async function queue(db,actor,query){
  const lines=await list(db,`SELECT c.subject,c.name,l.kind,l.pid AS id,l.qty,l.ordered_at,p.category,p.name AS product,p.pack
     FROM crm_clients c JOIN rep_lines l ON l.uid=c.uid JOIN products p ON p.id=l.pid JOIN users u ON u.id=c.uid
     JOIN iam_memberships m ON m.user_id=c.uid AND m.kind=l.kind AND m.status='approved'
-    WHERE NOT c.stopped AND u.home_closed_at IS NULL AND ($2 OR c.manager=$1 AND c.lease IS NULL)`,[actor.id,lead]);
+    WHERE NOT c.stopped AND NOT u.home_opt_out AND u.home_closed_at IS NULL AND ($2 OR c.manager=$1 AND c.lease IS NULL)`,[actor.id,lead]);
  const clients=new Map();
  for(const r of lines){
    const k=r.subject+r.kind;

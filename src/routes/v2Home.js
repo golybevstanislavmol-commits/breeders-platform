@@ -18,7 +18,9 @@ function handle(fn){
     catch(e){
       if(!e.homeStatus&&!e.levelStatus)throw e;
       res.status(e.homeStatus||e.levelStatus);
-      page(req,res,'Проверьте данные',html`<section class="panel"><p>${e.message}</p><a href="${req.path}">Вернуться</a></section>`);
+      const pet=req.path==='/app/home/pets'&&positiveInt(req.body?.petId);
+      const back=pet&&e.homeStatus===409?req.path+'?id='+pet+'#care':req.path;
+      page(req,res,'Проверьте данные',html`<section class="panel"><p>${e.message}</p><a href="${back}">Вернуться</a></section>`);
     }
   });
 }
@@ -89,7 +91,10 @@ module.exports=function register(app){
   app.post(path+'/pets',auth,role('owner'),upload,post(async(db,req,file)=>{
     const token=await H.editPet(db,req,file.media);
     if(token)req.session.homeTransfer=token;
-    if(req.body.petId&&req.body.action!=='archive')return path+'/pets?id='+positiveInt(req.body.petId);
+    if(req.body.petId&&req.body.action!=='archive'){
+      const anchor=['event','done','mute','remove'].includes(req.body.action)?'#care':'';
+      return path+'/pets?id='+positiveInt(req.body.petId)+anchor;
+    }
   },true));
   get('/kennels','Мои питомники',async req=>V.kennels(await H.kennels(pool,req.user.id,req.query.id)),'breeder');
   app.post(path+'/kennels',auth,role('breeder'),upload,post(async(db,req,file)=>{

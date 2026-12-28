@@ -43,6 +43,7 @@ async function setup(t){
   return {db,one,owner,other,breeder,session,admin:await session(adminPhone),guest:await session()};
 }
 
+const careStamp=body=>body.match(/name="stamp" value="([a-f0-9]+)"/)?.[1];
 test('HOME-01..07 · кабинет',async t=>{
   const {db,one,owner,other,breeder,session,admin,guest}=await setup(t);
   const b=breeder.visit,o=owner.visit,foreign=other.visit;
@@ -75,7 +76,7 @@ test('HOME-01..07 · кабинет',async t=>{
     assert.doesNotMatch((await foreign(path)).body,/Дымок|Личная прививка/);
     assert.equal((await b(path)).status,403);
     await db.query("INSERT INTO msg_contacts(user_id,email,email_verified_at,care_email) VALUES($1,'owner@example.invalid',now(),true)",[owner.user.id]);
-    await ok(await o(path,{...event,id:e.id,title:'Осмотр',date:moscowDay(6),email:'1'}));
+    await ok(await o(path,{...event,id:e.id,stamp:careStamp((await o(path)).body),title:'Осмотр',date:moscowDay(6),email:'1'}));
     assert.equal((await one("SELECT count(*)::int AS n FROM msg_outbox WHERE user_id=$1 AND status='queued' AND kind='care'",[owner.user.id])).n,1);
     assert.doesNotMatch((await o(path)).body,/Личная прививка/);
     await ok(await o(path,{action:'archive',petId:p.id,shareBasics:'1'}));
@@ -198,4 +199,134 @@ test('HOME-01..07 · кабинет',async t=>{
     assert.equal((await one('SELECT home_closed_at FROM users WHERE id=$1',[breeder.user.id])).home_closed_at,null);
     assert.equal((await guest('/nurseries/'+k.slug)).status,404);
   });
+});
+
+test('HOME-02 AC-17-06 AC-58-05 · календарь ухода, перенос и отключение напоминаний',async t=>{
+  const {db,one,owner,other,breeder}=await setup(t);
+  const path='/app/home/pets',uid=owner.user.id;
+  const pet=async name=>(await one("INSERT INTO iam_pets(owner_id,pet,species,home_extra) VALUES($1,$2,'cat',true) RETURNING id",[uid,name])).id;
+  const petId=await pet('Рис'),second=await pet('Кекс');
+  const page=async()=>(await owner.visit(path+'?id='+petId)).body;
+  const stamp=async()=>careStamp(await page());
+  const post=async (payload,status=303)=>{
+    const result=await owner.visit(path,payload);
+    assert.equal(result.status,status,result.body.slice(-260));
+    return result;
+  };
+  const queues=async status=>(await db.query(`SELECT channel,event_key,due_at,body FROM msg_outbox
+    WHERE kind='care' AND user_id=$1 AND status=$2 ORDER BY channel`,[uid,status])).rows;
+  const draft={petId,action:'event',date:moscowDay(6),lead:'2',title:'Прививка от бешенства'};
+  const localDate=n=>moscowDay(n).split('-').reverse().join('.');
+  const initial=await page();
+  assert.match(initial,/href="\/app\/orders\/notifications"/);
+  assert.match(initial,/href="\/app\/repeat\?reminders=1#calendar"/);
+  assert.doesNotMatch(initial,/type="checkbox" name="(telegram|email)"/);
+  await post({...draft,email:'1'},422);
+  await db.query("INSERT INTO msg_contacts(user_id,email,care_email,sandbox_tg,care_tg) VALUES($1,'care@example.invalid',true,true,true)",[uid]);
+  const partial=await page();
+  assert.match(partial,/type="checkbox" name="telegram"/);
+  assert.doesNotMatch(partial,/type="checkbox" name="email"/);
+  await post({...draft,email:'1'},422);
+  await db.query('UPDATE msg_contacts SET email_verified_at=now() WHERE user_id=$1',[uid]);
+  const saved=await post({...draft,email:'1',telegram:'1'});
+  assert.equal(saved.location,path+'?id='+petId+'#care');
+  const {id}=await one('SELECT id FROM home_events WHERE pet_id=$1',[petId]);
+  const first=await page();
+  assert.match(first,/10:00 МСК/);
+  assert.ok(first.includes(localDate(4)));
+  assert.match(first,/Telegram и (электронная )?почта/);
+  assert.doesNotMatch(first,/care@example.invalid/);
+  assert.deepEqual((await queues('queued')).map(r=>r.channel),['email','telegram']);
+  assert.ok((await queues('queued')).every(r=>r.due_at.toISOString()===moscowDay(4)+'T07:00:00.000Z'&&!r.body.includes(draft.title)));
+  assert.equal((await other.visit(path+'?id='+petId)).status,404);
+  assert.equal((await breeder.visit(path+'?id='+petId)).status,403);
+  assert.doesNotMatch((await owner.visit(path+'?id='+second)).body,/Прививка от бешенства/);
+  const edit={...draft,id,stamp:careStamp(first),date:moscowDay(9),email:'1'};
+  assert.ok(edit.stamp);
+  assert.equal((await other.visit(path,edit)).status,404);
+  await post({...edit,petId:second},404);
+  await post({...edit,stamp:''},409);
+  await post({...edit,lead:'-1'},422);
+  await post(edit);
+  assert.equal((await queues('cancelled')).length,2);
+  assert.deepEqual((await queues('queued')).map(r=>r.due_at.toISOString()),[moscowDay(7)+'T07:00:00.000Z']);
+  await post({...edit,action:'remove'},409);
+  const fresh={...edit,stamp:await stamp()};
+  await post({...fresh,action:'mute'});
+  await post(fresh,409);
+  assert.match(await page(),/Только в календаре/);
+  assert.equal((await queues('queued')).length,0);
+  assert.equal((await one('SELECT title FROM home_events WHERE id=$1',[id])).title,draft.title);
+  await post({...fresh,stamp:await stamp(),telegram:'1'});
+  const beforeSettings=await stamp();
+  // Contact settings may cancel one channel and preserve the other without changing the event revision.
+  await db.query("UPDATE msg_outbox SET status='cancelled' WHERE user_id=$1 AND kind='care' AND channel='email' AND status='queued'",[uid]);
+  await db.query("UPDATE home_events SET channels='{telegram}' WHERE id=$1",[id]);
+  await post({...fresh,telegram:'1',stamp:beforeSettings},409);
+  assert.deepEqual((await queues('queued')).map(r=>r.channel),['telegram']);
+  const afterSettings=await page();
+  assert.doesNotMatch(afterSettings,/name="email"[^>]*checked/);
+  await post({...fresh,stamp:careStamp(afterSettings),date:moscowDay(1),lead:'2'});
+  assert.match(await page(),/Время напоминания прошло/);
+  assert.equal((await queues('queued')).length,0);
+  // A retry remains cancellable after the original due time. Editing the
+  // appointment must not preselect that old channel as a new reminder.
+  await post({...fresh,stamp:await stamp()});
+  await db.query("UPDATE home_events SET day=$2 WHERE id=$1",[id,moscowDay(-1)]);
+  const retry=await page();
+  assert.match(retry,/В очереди на отправку/);
+  assert.match(retry,/value="mute"/);
+  assert.doesNotMatch(retry,/name="email"[^>]*checked/);
+  await post({action:'mute',petId,id,stamp:careStamp(retry)});
+  assert.equal((await queues('queued')).length,0);
+  await post({...fresh,stamp:await stamp()});
+  const beforeSend=await stamp();
+  await db.query("UPDATE msg_outbox SET status='sent',sent_at=now() WHERE user_id=$1 AND status='queued' AND kind='care'",[uid]);
+  await post({...fresh,stamp:beforeSend},409);
+  const delivered=await page();
+  assert.match(delivered,/Напоминание отправлено/);
+  assert.doesNotMatch(delivered,/name="email"[^>]*checked/);
+  await post({...fresh,stamp:careStamp(delivered)});
+  const beforeDone=await stamp();
+  await post({action:'done',petId,id,stamp:beforeDone});
+  await post({...fresh,stamp:beforeDone},409);
+  assert.equal((await queues('queued')).length,0);
+  assert.match(await page(),/Выполнено/);
+  await post({action:'remove',petId,id,stamp:await stamp()});
+  assert.doesNotMatch(await page(),/Прививка от бешенства/);
+});
+
+test('HOME-02 AC-58-05 · до сохранения дата и каналы пересчитываются по московскому времени',()=>{
+  const date={valueAsNumber:Date.UTC(2099,0,1)},lead={valueAsNumber:1},telegram={checked:true},email={checked:true};
+  const fields={date,lead,telegram,email};
+  const output={};
+  let preview;
+  const form={elements:fields,querySelector:q=>q==='output'?output:null,addEventListener:(name,f)=>{if(name==='input')preview=f;}};
+  const document={querySelectorAll:q=>q==='.care-editor'?[form]:[]};
+  const src=require('node:fs').readFileSync(require.resolve('../public/v2HomeCare.js'),'utf8');
+  require('node:vm').runInNewContext(src,{document});
+  assert.match(output.textContent,/31\.12\.2098 в 10:00 МСК · Telegram и электронная почта/);
+  telegram.checked=false;
+  lead.valueAsNumber=0;
+  preview();
+  assert.match(output.textContent,/01\.01\.2099 в 10:00 МСК · Электронная почта/);
+  date.valueAsNumber=NaN;
+  preview();
+  assert.match(output.textContent,/дату/);
+  date.valueAsNumber=Date.UTC(2000,0,1);
+  preview();
+  assert.match(output.textContent,/Время напоминания прошло/);
+  email.checked=false;
+  preview();
+  assert.equal(output.textContent,'Только в календаре');
+});
+
+test('HOME-02 · повтор выполненного события без старой даты и согласия на сообщения',()=>{
+  const pet={id:12,pet:'Луна'};
+  const event={id:24,day:'2026-01-01',done:true,pending:[],queued:[],channels:['email'],title:'Осмотр',stamp:'abc'};
+  const body=String(require('../src/v2HomeViews').pets({pets:[pet],current:pet,products:[],available:['email'],events:[event]}));
+  const repeat=body.match(/<summary>Запланировать снова<\/summary>([\s\S]+?)<\/form>/)?.[1];
+  assert.ok(repeat);
+  assert.match(repeat,/name="title" value="Осмотр"/);
+  assert.doesNotMatch(repeat,/checked|2026-01-01|name="id"|name="stamp"/);
 });

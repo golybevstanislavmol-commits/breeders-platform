@@ -12,9 +12,10 @@ const view = require('../v2ShopViews');
 const cartService=require('../services/v2/cart');
 const cat=require('../services/v2/cat');
 async function inventory(req) {
-  const cart=req.basket=await cartService.read(pool,req);
+  const location=await cartService.customerLocation(pool,req);
+  const cart=req.basket=await cartService.read(pool,req,location);
   const saved=await cat.lists(pool,req.user.id);
-  const all=cat.decorate(await shop.catalog(pool,req.iam),cart.rules,saved.favorites);
+  const all=cat.decorate(await shop.catalog(pool,req.iam,location),cart.rules,saved.favorites);
   return {cart,all,saved};
 }
 
@@ -72,7 +73,7 @@ module.exports = function register(app) {
   get('/app/shop/suggest', async (req,res) => {
     const { q } = C.parseFilters(req.query);
     if (q.length < 2) return res.json({ items:[],products:[],total:0 });
-    const all = await shop.catalog(pool,req.iam);
+    const all = await shop.catalog(pool,req.iam,await cartService.customerLocation(pool,req));
     const { cards } = await shop.search(all,req.iam,{ ...req.query,q });
     const products = cards.slice(0,6).map(p => ({
       type:'product', label:title(p), pack:p.pack, sku:p.sku, href:productUrl(p), stockLabel:p.stockLabel, image:view.photos(p)[0],
@@ -82,7 +83,7 @@ module.exports = function register(app) {
   });
 
   get('/app/shop/count', async (req,res) => {
-    const all = await shop.catalog(pool,req.iam);
+    const all = await shop.catalog(pool,req.iam,await cartService.customerLocation(pool,req));
     const { cards } = await shop.search(all,req.iam,req.query);
     const n = cards.length;
     res.json({n,label:n + ' ' + plural(n,'товар','товара','товаров')});
@@ -149,11 +150,12 @@ module.exports = function register(app) {
     if(req.iam.status==='approved'){
       const ship=require('../services/v2/ship');
       const d=await ship.prepare(pool,req,{});
-      const cart=req.basket=await cartService.read(pool,req,d.location);
+      const location=await cartService.customerLocation(pool,req,d);
+      const cart=req.basket=await cartService.read(pool,req,location,false,true);
       if(cart.selected.length){
         const q=ship.quote(d,{goodsCents:cart.q.total,rows:cart.selected});
         const more=q.remainingFree||q.remainingMin;
-        const picks=more?(await shop.catalog(pool,req.iam,d.location)).filter(p=>p.price>0&&p.in_stock&&
+        const picks=more?(await shop.catalog(pool,req.iam,location)).filter(p=>p.price>0&&p.in_stock&&
            !cart.rows.some(x=>x.id===p.id)).sort((x,y)=>Math.abs(x.price*100-more)-Math.abs(y.price*100-more)).slice(0,3):[];
         cart.shipping=html`${require('../v2ShipViews').summary(d,q)}
           ${picks.length>0&&html`<h3>Дополнить заказ</h3>${picks.map(x=>html`<p>

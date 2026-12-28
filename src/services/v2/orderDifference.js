@@ -59,11 +59,11 @@ const mode=value=>({delivery:'Доставка',pickup:'Самовывоз'})[va
 const pair=(label,entry,format)=>entry&&html`<div class="ord-pair">
   <strong>${label}</strong><div>${format(entry.before)}</div><div>${format(entry.after)}</div>
 </div>`;
-function render(changes){
+function render(changes,headers=['При подтверждении','Сейчас'],open=false){
  if(!changes?.showDiff)return '';
  const {lines,method,day,fee,total,delta}=changes;
- return html`<details class="ord-diff"><summary>Что изменилось</summary>
-   <div class="ord-pair"><b>При подтверждении</b><b>Сейчас</b></div>
+ return html`<details class="ord-diff"${open&&' open'}><summary>Что изменилось</summary>
+   <div class="ord-pair"><b>${headers[0]}</b><b>${headers[1]}</b></div>
    ${lines.map(r=>pair(!r.before?'Добавлено':!r.after?'Убрано':r.before.sku!==r.after.sku?'Замена':'Товар',r,product))}
    ${pair('Получение',method,mode)}
    ${pair('Дата',day,d=>d||'По согласованию')}

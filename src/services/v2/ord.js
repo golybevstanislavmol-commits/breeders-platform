@@ -202,6 +202,15 @@ async function agreement(db,order){
   const {contactRequired}=await contact({},{group:d.kind,previous:previous.n,questions,changed:order.edit_revision>1});
   return {previous:previous.n,contactRequired,needsDate};
 }
+// An unavailable pickup may be replaced only before the first handoff, on the same warehouse.
+async function pickupOptions(db,ctx,order){
+  const d=order.details;
+  if(!await require('./pointHold').held(db,d))return null;
+  const points=(await db.query(`SELECT point,city,address,hours,generation FROM ship_effective_points
+    WHERE effective_warehouse=$1 AND enabled ORDER BY point FOR SHARE`,[d.warehouse||null])).rows;
+  const check=hash(JSON.stringify(['pickup',ctx.scope,order.id,order.edit_revision,d.point,d.warehouse,points]));
+  return {points,check};
+}
 async function confirm(db,ctx,order,b){
   if(!ctx.manager||order.status!=='new'||String(order.edit_revision)!==b.revision)stop(409,'Заказ изменился. Проверьте его снова.');
   const item=await crm.read(db,ctx.actor,'orders',order.id);
@@ -211,6 +220,19 @@ async function confirm(db,ctx,order,b){
   if(!(await approve({},{action:b.action,agreed,required:contactRequired})).confirmed)
     stop(422,'Подтвердите согласование с клиентом.');
   const details={...order.details};
+  const pickup=await pickupOptions(db,ctx,order);
+  if(pickup){
+    const point=pickup.points.find(p=>p.point===b.pickupPoint);
+    if(!point||pickup.check!==b.pickupCheck||b.action!=='approve'||await hasHandoff(db,order.id))
+      stop(409,'Пункт выдачи изменился. Согласуйте самовывоз заново.');
+    const {validDay,moscowDay}=require('../../delivery/runs');
+    if(!agreed||!validDay(b.pickupDate)||b.pickupDate<moscowDay())
+      stop(422,'Согласуйте с покупателем пункт и дату самовывоза.');
+    Object.assign(details,{point:point.point,pointGeneration:point.generation,city:point.city,
+      address:point.city+', '+point.address,desiredDate:b.pickupDate});
+  }else if(b.pickupCheck!=null||b.pickupPoint!=null||b.pickupDate!=null){
+    stop(409,'Проверьте условия самовывоза заново.');
+  }
   let items=order.items;
   if(needsWarehouse(details)){
     if(!b.warehouse)stop(422,'Проверьте склад доставки.');
@@ -234,9 +256,9 @@ async function confirm(db,ctx,order,b){
     details.date=b.date;
   }
   details.needsApproval=false;
-  const accepted=await one(db,`UPDATE orders SET status='confirmed',details=$2,items=$5,total=total+$3::bigint*0.01,
+  const accepted=await one(db,`UPDATE orders SET status='confirmed',details=$2,items=$5,address=$6,total=total+$3::bigint*0.01,
     updated_at=now() WHERE id=$1 AND status='new' AND edit_revision=$4 RETURNING *`,
-    [order.id,details,review?details.feeCents:0,order.edit_revision,JSON.stringify(items)]);
+    [order.id,details,review?details.feeCents:0,order.edit_revision,JSON.stringify(items),pickup?details.address:order.address]);
   if(!accepted)stop(409,'Заказ уже изменился.');
   await db.query(`UPDATE crm_order_work SET taken_at=coalesce(taken_at,now()),taken_by=coalesce(taken_by,$2),
     response_at=coalesce(response_at,now()),revision=revision+1 WHERE order_id=$1`,[order.id,ctx.actor.id]);
@@ -262,7 +284,8 @@ async function save(db,m,a){
   if(!ctx.manager&&!m.order)await clean(db,m);
   await ship.remember(db,ctx,d,quote);
   await event(db,order,ctx.actor,m.order?'edited':'created');
-  if(!m.order)await require('./rep').matchOrder(db,{userId:order.user_id,kind:order.details.kind,items:order.items,orderId:order.id});
+  await require('./rep').matchOrder(db,{userId:order.user_id,kind:order.details.kind,items:order.items,
+    previousItems:m.order?.items,orderId:order.id});
   await db.query('UPDATE ord_attempts SET result=$1 WHERE token=$2',[order.id,a.token]);
   if(ctx.manager&&m.b.action==='confirm')await confirm(db,ctx,order,{...m.b,revision:String(order.edit_revision)});
   return {result:order.id};
@@ -399,17 +422,24 @@ async function show(db,req,staff){
   const stock=staff&&o.status==='new'&&needsWarehouse(o.details)?
     await deliveryStock(db,ctx,o,req.query.warehouse):null;
   const canCancel=o.status==='new'&&handling(ctx)&&!await hasHandoff(db,o.id);
-  return {ctx,order:o,...await agreement(db,o),approved,proposals,stock,canCancel,requested:!!request,stopRequest};
+  const pickup=staff&&o.status==='new'?await pickupOptions(db,ctx,o):null;
+  return {ctx,order:o,...await agreement(db,o),approved,proposals,stock,pickup,canCancel,requested:!!request,stopRequest};
 }
 async function list(db,req,staff){
   if(staff){
     const actor=await crm.actor(db,req.user);
-    return (await db.query(`SELECT o.* FROM crm_open_orders c JOIN orders o ON c.order_id=o.id
-      WHERE (c.worker=$1 OR $2) AND o.details->>'version'='2' ORDER BY o.id DESC LIMIT 100`,
-      [actor.id,crm.elevated(actor)])).rows;
+    const {rows}=await db.query(`SELECT o.*,ship_on_hold(o.details) pickup_hold,s.number ut_number,s.issue ut_issue,s.covered,s.ready,s.shipped,
+      s.movements ut_movements,s.paid ut_paid,
+      EXISTS(SELECT FROM ret_units r WHERE r.order_id=o.id AND NOT r.voided AND r.kept IS NULL) returning_goods
+      FROM crm_open_orders c JOIN orders o ON c.order_id=o.id
+      LEFT JOIN ut_state s ON s.order_id=o.id AND s.revision=o.edit_revision
+      WHERE (c.worker=$1 OR $2) AND o.details->>'version'='2'
+      ORDER BY (s.issue IS NOT NULL) DESC,o.id DESC LIMIT 100`,[actor.id,crm.elevated(actor)]);
+    await require('./utHistory').badges(db,rows);
+    return rows;
   }
   const ctx=await buyer(db,req);
-  return (await db.query(`SELECT o.*,a.active,s.ready,s.shipped FROM orders o JOIN ops_activity a ON a.order_id=o.id
+  return (await db.query(`SELECT o.*,a.active,ship_on_hold(o.details) pickup_hold,s.ready,s.shipped FROM orders o JOIN ops_activity a ON a.order_id=o.id
     LEFT JOIN ut_state s ON s.order_id=o.id AND s.revision=o.edit_revision AND s.issue IS NULL
     WHERE o.user_id=$1 AND o.details->>'kind'=$2 AND o.details->>'version'='2'
     ORDER BY a.active DESC,o.id DESC LIMIT 100`,[ctx.user.id,ctx.iam.kind])).rows;

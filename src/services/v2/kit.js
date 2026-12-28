@@ -3,7 +3,8 @@
 const {stop}=require('./crmCalendar');
 const level=require('./level');
 const {stockJoin,stockSql}=require('./skuStock');
-const {unitSize}=require('../../catalog');
+const litterActions=require('./kitLitter');
+const {packSize}=require('../../catalog');
 const {isLead}=require('../../department');
 const {ref}=require('../../onec/identity');
 const one=async(db,q,...args)=>(await db.query(q,args)).rows[0];
@@ -51,6 +52,8 @@ function program(b){
 async function save(db,u,b){
   permit(u.is_admin);
   const p=program(b);
+  const version=await one(db,'SELECT max(id) AS id FROM kit_programs WHERE species=$1 AND tier=$2',b.species,b.tier);
+  if(b.expected!=null)conflict(num(b.expected,0)===(version.id||0));
   const {policy}=await level.terms(db,'breeder');
   need(policy.tiers.some(t=>t.name===b.tier),'Выберите действующий уровень.');
   for(const part of p.parts){
@@ -63,14 +66,17 @@ async function save(db,u,b){
 async function mine(db,req){
   permit(req.iam?.kind==='breeder'&&req.iam.status==='approved');
   permit(await one(db,`SELECT m.user_id FROM iam_memberships m JOIN iam_active a USING(user_id,kind)
-    WHERE m.user_id=$1 AND m.kind='breeder' AND a.epoch=$2 AND m.status='approved' FOR SHARE`,
-    req.user.id,req.iam.epoch));
+    WHERE m.user_id=$1 AND m.kind='breeder' AND a.epoch=$2 AND m.status='approved' AND m.revision=$3
+      AND EXISTS(SELECT FROM users WHERE id=m.user_id AND access_epoch=$4 AND home_closed_at IS NULL
+        AND role='breeder' AND NOT is_admin AND NOT desk_guest) FOR SHARE`,
+    req.user.id,req.iam.epoch,req.iam.revision,req.user.access_epoch));
   return req.user.id;
 }
 async function get(db,id){
   const l=await one(db,`SELECT l.*,l.birth_date::text AS birth,k.title,k.species,
-    x.verified_at,x.requested,x.requested_at,x.legacy_id,
-    EXISTS(SELECT FROM level_kennel_proofs z WHERE z.kennel_id=k.id) AS proof
+    x.verified_at,x.requested,x.requested_at,x.legacy_id,k.slug,
+    EXISTS(SELECT FROM home_pages hp WHERE hp.kennel_id=k.id AND hp.published IS NOT NULL) AS published,
+    EXISTS(SELECT FROM level_kennel_proofs z WHERE z.kennel_id=k.id AND z.checked_at<=now()) AS proof
     FROM site_litters l JOIN kennel_sites k ON k.user_id=l.user_id AND k.id=l.kennel_id
     LEFT JOIN kit_litters x ON x.litter_id=l.id WHERE l.id=$1`,num(id));
   need(l,'Помёт не найден.',404);
@@ -84,33 +90,38 @@ async function edit(db,uid,b){
     permit(await one(db,'SELECT id FROM kennel_sites WHERE user_id=$1 AND id=$2 FOR SHARE',uid,kennel));
     const {id}=await one(db,`INSERT INTO site_litters(user_id,kennel_id,breed,birth_date,total,available,is_public)
       VALUES ($1,$2,$3,$4,$5,$5,false) RETURNING id`,uid,kennel,text(b.breed),birth,total);
-    await db.query(`INSERT INTO offspring(user_id,kennel_id,litter_id,name,sort,is_public)
-      SELECT $1,$2,$3,'Малыш '||n,n,false FROM generate_series(1,$4::int) n`,[uid,kennel,id,total]);
+    await litterActions.addSlots(db,{user_id:uid,kennel_id:kennel,id},total);
     return id;
   }
+  permit(await one(db,'SELECT FROM site_litters WHERE id=$1 AND user_id=$2 FOR UPDATE',num(b.id),uid));
   const l=await get(db,b.id);
   permit(l.user_id===uid);
   if(['publish','hide'].includes(b.action)){
-    const visible=b.action==='publish';
-    await db.query('UPDATE site_litters SET is_public=$1 WHERE id=$2 AND user_id=$3',[visible,l.id,uid]);
-    await db.query("UPDATE offspring SET is_public=$1 WHERE litter_id=$2 AND user_id=$3 AND status='available'",[visible,l.id,uid]);
+    await litterActions.publish(db,l,b.action==='publish');
+  }else if(b.action==='resize'){
+    await litterActions.resize(db,l,num(b.total,1,100),num(b.previous,1,100));
   }else{
     need(b.action==='request'&&l.birth&&l.total>0&&l.breed,'Заполните породу, дату рождения и число малышей.');
     await db.query(`INSERT INTO kit_litters(litter_id,requested,requested_at) VALUES ($1,$2,now())
-      ON CONFLICT(litter_id) DO UPDATE SET requested=excluded.requested,requested_at=now()`,[l.id,num(b.count,1,5000)]);
+      ON CONFLICT(litter_id) DO UPDATE SET requested=excluded.requested,requested_at=now()
+      WHERE kit_litters.requested<>excluded.requested`,[l.id,num(b.count,1,5000)]);
+    await litterActions.reviewCount(db,l.id);
   }
   return l.id;
 }
 
 async function allowed(db,u,uid,orderId){
-  if(lead(u))return;
+  if(lead(u))return 'all';
   const assigned=await one(db,`SELECT manager FROM crm_clients WHERE uid=$1 AND lease IS NULL`,uid);
-  if(assigned?.manager===u.id)return;
+  if(assigned?.manager===u.id)return 'all';
   permit(orderId&&await one(db,`SELECT order_id FROM crm_open_orders WHERE order_id=$1 AND worker=$2 AND uid=$3`,orderId,u.id,uid));
+  return 'order';
 }
-async function verify(db,u,id){
+async function verify(db,u,id,orderId){
+  await db.query('SELECT FROM site_litters WHERE id=$1 FOR UPDATE',[num(id)]);
   const l=await get(db,id);
-  await allowed(db,u,l.user_id);
+  if(orderId)permit((await order(db,orderId)).user_id===l.user_id);
+  await allowed(db,u,l.user_id,orderId);
   need(l.requested&&l.breed&&l.birth&&l.total>0);
   const claim=await one(db,'SELECT verified_at FROM kit_litters WHERE litter_id=$1 FOR UPDATE',l.id);
   if(claim.verified_at)return;
@@ -129,21 +140,31 @@ async function purchases(db,l,p,o){
   const facts=await rows(db,`SELECT s.order_id AS id,o.items,c.credited_at,coalesce(r.lines,'{}') AS returned
     FROM level_spending s JOIN led_credits c USING(order_id) JOIN orders o ON o.id=c.order_id
     LEFT JOIN LATERAL (SELECT lines FROM led_refunds WHERE order_id=o.id ORDER BY id DESC LIMIT 1) r ON true
-    WHERE s.user_id=$1 AND s.kind='breeder' AND c.credited_at<=now() ORDER BY c.credited_at,s.order_id`,l.user_id);
-  if(p.current&&o&&!facts.some(x=>x.id===o.id))facts.push({...o,returned:{},draft:true});
+    WHERE s.user_id=$1 AND s.kind='breeder' AND o.user_id=$1 AND o.details->>'kind'='breeder'
+      AND o.status<>'cancelled' AND NOT EXISTS(SELECT FROM led_cancellations WHERE order_id=o.id) AND c.credited_at<=now() ORDER BY c.credited_at,s.order_id`,l.user_id);
+  if(p.current&&o&&['new','confirmed'].includes(o.status)&&!facts.some(x=>x.id===o.id))facts.push({...o,returned:{},draft:true});
   const credits=[],excluded=[];
+  const requestedAt=l.requested_at?+l.requested_at:Date.now();
   for(const f of facts){
-    if(!f.draft&&+f.credited_at<+l.requested_at-p.days*day){
+    if(!f.items.some(item=>p.skus.includes(item.sku))){
+      excluded.push({order:f.id,reason:'нет товаров из программы'});
+      continue;
+    }
+    if(!f.draft&&+f.credited_at<requestedAt-p.days*day){
       excluded.push({order:f.id,reason:'вне срока программы'});
       continue;
     }
-    if(!f.draft&&+f.credited_at>+l.requested_at&&!p.current)continue;
+    if(!f.draft&&+f.credited_at>requestedAt&&!p.current){
+      excluded.push({order:f.id,reason:'покупка после заявки'});
+      continue;
+    }
     for(const item of f.items){
       if(!p.skus.includes(item.sku))continue;
       const count=item.qty-(item.gift||0);
       const returned=f.returned[item.id]||0;
       const kept=count-returned;
-      const grams=unitSize(item.pack||'');
+      if(returned>0&&kept>0)excluded.push({order:f.id,reason:'учтён частичный возврат'});
+      const grams=packSize(item.pack||'');
       const available=p.metric==='amount'?item.cash-Math.floor(item.cash*returned/count):
         p.metric==='weight'?grams*kept:kept;
       if(kept<=0||!Number.isSafeInteger(available)||available<=0){
@@ -155,7 +176,8 @@ async function purchases(db,l,p,o){
   }
   return {credits,excluded};
 }
-async function stock(db,parts,warehouse,exclude){
+async function stock(db,parts,o,exclude){
+  const warehouse=o.details.warehouse;
   if(!ref(warehouse))return 0;
   const quantities=new Map();
   for(const part of parts){
@@ -169,9 +191,18 @@ async function stock(db,parts,warehouse,exclude){
     group.required+=item.onec_units*part.qty;
     quantities.set(key,group);
   }
+  // A component can share its base item and stock with an ordinary sale
+  // in this order, even if their pack sizes and product ids differ.
+  const sold=await rows(db,`SELECT stock.item,stock.variant,sum(stock.units::bigint*x.qty) AS amount
+    FROM jsonb_to_recordset($1::jsonb) x(id int,qty int) JOIN sku_inventory stock ON stock.product_id=x.id
+    WHERE stock.warehouse=$2 GROUP BY stock.item,stock.variant`,JSON.stringify(o.items),warehouse);
+  for(const line of sold){
+    const group=quantities.get(line.item+'/'+line.variant);
+    if(group)group.available-=Number(line.amount);
+  }
   let result=Infinity;
   for(const {item,required,available} of quantities.values()){
-    const used=await one(db,`SELECT coalesce(sum(stock.units*(a->>'qty')::int*(b.approved-b.shipped)),0) AS amount
+    const used=await one(db,`SELECT coalesce(sum(stock.units::bigint*(a->>'qty')::int*(b.approved-b.shipped)),0) AS amount
       FROM kit_bookings b CROSS JOIN LATERAL jsonb_array_elements(b.parts) a JOIN products p ON p.sku=a->>'sku'
       JOIN sku_inventory stock ON ${stockJoin} AND stock.warehouse=b.warehouse
       WHERE b.warehouse=$1 AND b.released_at IS NULL AND b.id<>$2 AND stock.item=$3
@@ -182,17 +213,24 @@ async function stock(db,parts,warehouse,exclude){
 }
 async function inspect(db,l,o=null,exclude=0){
   const none=reason=>({available:0,reason,credits:[],excluded:[]});
-  if(!l.verified_at)return none('Ожидаем подтверждения помёта.');
+  if(!await one(db,`SELECT FROM iam_memberships m JOIN users u ON u.id=m.user_id
+      WHERE m.user_id=$1 AND m.kind='breeder' AND m.status='approved' AND u.home_closed_at IS NULL
+        AND u.role='breeder' AND NOT u.is_admin AND NOT u.desk_guest`,l.user_id))
+    return none('Нет действующего профиля заводчика.');
   const q=await level.quote(db,{userId:l.user_id,kind:'breeder'});
   const plan=await one(db,'SELECT * FROM kit_programs WHERE species=$1 AND tier=$2 ORDER BY id DESC LIMIT 1',l.species,q.current.name);
   const p=plan?.policy;
   if(!p?.enabled)return none('Для этого уровня программа пока не включена.');
-  if(p.proof&&!l.proof)return none('Не подтверждён документ этого питомника.');
-  if(p.age&&new Date(localDate())-new Date(l.birth)>p.age*day)return none('Возраст малышей превышает срок программы.');
+  const blocked=reason=>({...none(reason),policy:p,tier:plan.tier});
+  if(p.proof&&!l.proof)return blocked('Не подтверждён документ этого питомника.');
+  if(!l.total||!l.birth||!l.breed)return blocked('Заполните породу, дату рождения и число малышей.');
+  if(p.age&&new Date(localDate())-new Date(l.birth)>p.age*day)return blocked('Возраст малышей превышает срок программы.');
   const others=await rows(db,`SELECT b.* FROM kit_bookings b JOIN site_litters l ON l.id=b.litter_id
     WHERE l.user_id=$1 AND b.released_at IS NULL AND b.id<>$2`,l.user_id,exclude);
   const issued=others.filter(b=>b.litter_id===l.id).reduce((n,b)=>n+b.approved,0);
-  const cap=Math.max(0,Math.min(l.requested,p.limit,l.total*p.perBaby)-issued);
+  const limit=Math.min(p.limit,l.total*p.perBaby);
+  const remaining=Math.max(0,limit-issued);
+  const cap=Math.max(0,Math.min(l.requested||limit,limit)-issued);
   const {credits,excluded}=await purchases(db,l,p,o);
   let total=0;
   for(const c of credits){
@@ -208,12 +246,14 @@ async function inspect(db,l,o=null,exclude=0){
     total+=c.free;
     if(!c.free)excluded.push({order:c.order,reason:'покупка уже зачтена'});
   }
-  const inventory=o?await stock(db,p.parts,o.details.warehouse,exclude):Infinity;
+  const inventory=o?await stock(db,p.parts,o,exclude):Infinity;
   const byVolume=Math.floor(total/p.target);
-  const available=Math.min(cap,byVolume,inventory);
-  const reason=!cap?'Лимит помёта исчерпан.':!byVolume?'Пока не хватает подходящих покупок.':
+  const projected=Math.min(cap,byVolume,inventory);
+  const available=l.verified_at?projected:0;
+  const reason=!cap?(remaining?'Чтобы получить ещё, увеличьте количество в заявке.':'Лимит помёта исчерпан.'):!byVolume?'Пока не хватает подходящих покупок.':
     !inventory?'На складе нет полного комплекта.':'';
-  return {available,credits,excluded,reason,program:plan.id,policy:p};
+  return {available,projected,remaining,issued,limit,cap,total,credits,excluded,reason,program:plan.id,policy:p,tier:plan.tier,
+    deficit:Math.max(0,cap*p.target-total),stockLimited:inventory<Math.min(cap,byVolume)};
 }
 function allocate(info,count){
   let left=info.policy.target*count;
@@ -240,16 +280,22 @@ async function book(db,u,id,b){
     await db.query('INSERT INTO kit_review_log(booking,actor,reason) VALUES ($1,$2,$3)',[booking,u.id,text(b.reason)]);
     return;
   }
-  conflict(o.status==='new'&&o.edit_revision>0);
+  conflict(o.status===(b.action==='refuse'?'confirmed':'new')&&o.edit_revision>0);
+  await db.query('SELECT FROM site_litters WHERE id=$1 FOR UPDATE',[num(b.id)]);
   const l=await get(db,b.id);
   permit(l.user_id===o.user_id);
+  if(o.details.kennelId)permit(Number(o.details.kennelId)===l.kennel_id);
   // One allocation lock covers shared purchase capacity and SKU warehouse
   // capacity across breeder accounts. CRM already serializes staff changes.
   await db.query('SELECT pg_advisory_xact_lock(609171)');
   const old=await one(db,`SELECT * FROM kit_bookings WHERE order_id=$1 AND litter_id=$2 AND released_at IS NULL`,o.id,l.id);
+  if(b.action==='refuse'){
+    conflict(old&&b.agreed==='1'&&old.id===num(b.booking)&&o.edit_revision===num(b.revision));
+    return require('./kitRelease').refuse(db,u,o.id,old,o.edit_revision,text(b.reason));
+  }
   if(b.action==='release'){
-    conflict(old&&!old.shipped&&!old.last_revision);
-    await db.query('UPDATE kit_bookings SET released_at=now() WHERE id=$1',[old.id]);
+    conflict(old&&!old.shipped&&!old.last_revision&&(!b.booking||num(b.booking)===old.id));
+    await db.query('UPDATE kit_bookings SET released_at=now(),release_actor=$2 WHERE id=$1',[old.id,u.id]);
     return;
   }
   need(b.action==='reserve');
@@ -265,18 +311,22 @@ async function bindings(db,id){
   return rows(db,`SELECT * FROM kit_bookings WHERE order_id=$1 AND released_at IS NULL ORDER BY id FOR UPDATE`,id);
 }
 async function prepare(db,id){
+  // Same lock order as count corrections, even for multiple litters.
+  await db.query(`SELECT FROM site_litters l WHERE l.id IN (
+    SELECT litter_id FROM kit_bookings WHERE order_id=$1 AND released_at IS NULL)
+    ORDER BY l.id FOR SHARE`,[id]);
   const bookings=await bindings(db,id);
   const lines=[];
   if(bookings.length){
     const o=await order(db,id);
     // Once UT has posted these exact zero-price lines, stock and promotions
     // may change. Future reconciliations must use the original allocation.
-    const sent=await one(db,'SELECT documents FROM ut_sandbox WHERE order_id=$1',o.id);
+    const sent=await one(db,'SELECT documents,revision FROM ut_sandbox WHERE order_id=$1',o.id);
     const posted=sent?.documents?.length===1&&sent.documents[0].posted===true?sent.documents[0].items:null;
     for(const b of bookings){
       const expected=b.parts.map(p=>({kitId:b.id,sku:p.sku,qty:p.qty*b.approved}));
       const previous=Array.isArray(posted)?posted.filter(x=>x.kitId===b.id):[];
-      if(previous.length){
+      if(previous.length||sent&&sent.revision===o.edit_revision){
         if(previous.length!==expected.length||
           !expected.every(x=>previous.some(p=>p.sku===x.sku&&p.qty===x.qty&&!p.cash))){
           return {ok:false,issue:'kit_document_mismatch',lines:[]};
@@ -287,11 +337,12 @@ async function prepare(db,id){
       const l=await get(db,b.litter_id);
       const info=await inspect(db,l,o,b.id);
       const supplied=b.allocation.every(a=>info.credits.some(c=>c.order===a.order&&c.product===a.product&&c.free>=a.value));
-      if(l.user_id!==o.user_id||b.revision!==o.edit_revision||o.status==='cancelled'||
+      if(l.user_id!==o.user_id||o.details.kennelId&&Number(o.details.kennelId)!==l.kennel_id||b.revision!==o.edit_revision||o.status==='cancelled'||
         info.program!==b.program_id||!supplied||info.available<b.approved||b.warehouse!==o.details.warehouse){
         await db.query("UPDATE kit_bookings SET issue='recheck' WHERE id=$1",[b.id]);
         return {ok:false,issue:'kit_recheck',lines:[]};
       }
+      if(b.issue==='recheck')await db.query("UPDATE kit_bookings SET issue=NULL WHERE id=$1",[b.id]);
       lines.push(...expected);
     }
   }
@@ -312,13 +363,22 @@ async function ship(db,id,{revision,lines}){
   for(const b of bookings){
     let count=b.shipped;
     if(revision>b.last_revision){
-      const received=lines.filter(l=>l.kitId===b.id);
+      // The simulator may replay a posted line. Its identity is local
+      // to the booking and SKU. A conflicting series needs a review.
+      const series=new Map();
+      let ambiguous=false;
+      for(const line of lines.filter(l=>l.kitId===b.id)){
+        const key=JSON.stringify([line.sku,line.series??null]);
+        if(series.has(key)&&series.get(key).qty!==line.qty)ambiguous=true;
+        else series.set(key,line);
+      }
+      const received=[...series.values()];
       const quantities=b.parts.map(p=>Math.floor(received.filter(l=>l.sku===p.sku).reduce((n,l)=>n+l.qty,0)/p.qty));
       const current=Math.min(b.approved,...quantities);
-      count=Math.max(count,current);
-      const issue=current<b.shipped?'quantity_decreased':quantities.some(n=>n>b.approved)?'excess':
+      if(!ambiguous)count=Math.max(count,current);
+      const issue=ambiguous?'ambiguous':current<b.shipped?'quantity_decreased':quantities.some(n=>n>b.approved)?'excess':
         current<b.approved?'incomplete':null;
-      if(received.some(l=>l.qty>0)){
+      if(ambiguous||received.some(l=>l.qty>0)){
         await db.query(`INSERT INTO kit_shipments(kit_id,revision,lines,complete) VALUES ($1,$2,$3,$4)`,
           [b.id,revision,JSON.stringify(received),count]);
       }
@@ -338,17 +398,31 @@ async function memberPage(db,userId,filter){
   const litters=[];
   for(const entry of list){
     const l=await get(db,entry.id);
-    const kids=await rows(db,`SELECT id,name FROM offspring WHERE user_id=$1 AND litter_id=$2
-      AND kennel_id=$3 ORDER BY sort,id`,userId,l.id,l.kennel_id);
+    const kids=await rows(db,`SELECT o.id,o.name,o.status,i.id AS invited,i.accepted_at
+      FROM offspring o LEFT JOIN iam_invitations i ON i.offspring_id=o.id AND i.breeder_id=o.user_id
+         AND i.revoked_at IS NULL AND (i.accepted_at IS NOT NULL OR i.expires_at>now())
+      WHERE o.user_id=$1 AND o.litter_id=$2 AND o.kennel_id=$3 ORDER BY o.sort,o.id`,userId,l.id,l.kennel_id);
     const bookings=await rows(db,'SELECT * FROM kit_bookings WHERE litter_id=$1 ORDER BY id',l.id);
-    const info=l.requested?await inspect(db,l):null;
+    // A preview considers one eligible open order at a time. Never add
+    // several unconfirmed baskets together or count a booked order twice.
+    let info=await inspect(db,l);
+    if(info.cap>0&&info.policy.current){
+      const preview=await one(db,`SELECT id,user_id,items,details,status FROM orders o
+        WHERE user_id=$1 AND status='new' AND details->>'kind'='breeder'
+          AND (details->>'kennelId' IS NULL OR details->>'kennelId'=$2)
+          AND EXISTS(SELECT FROM jsonb_array_elements(o.items) x WHERE x->>'sku'=ANY($3::text[]))
+          AND NOT EXISTS(SELECT FROM kit_bookings WHERE order_id=o.id AND litter_id=$4 AND released_at IS NULL)
+          AND NOT EXISTS(SELECT FROM led_credits WHERE order_id=o.id)
+        ORDER BY id DESC LIMIT 1`,userId,String(l.kennel_id),info.policy.skus,l.id);
+      if(preview)info={...await inspect(db,l,preview),preview:preview.id};
+    }
     litters.push({l,kids,bookings,info});
   }
   return {kennels,litters};
 }
 async function staffPage(db,u,id){
   const orderInfo=id?await order(db,id):null;
-  if(orderInfo)await allowed(db,u,orderInfo.user_id,orderInfo.id);
+  const temporary=orderInfo&&await allowed(db,u,orderInfo.user_id,orderInfo.id)==='order';
   const candidates=await rows(db,`SELECT k.litter_id FROM kit_litters k JOIN site_litters l ON l.id=k.litter_id
     JOIN crm_clients c ON c.uid=l.user_id WHERE ($1::int IS NULL OR c.uid=$1)
     AND ($1::int IS NOT NULL OR $2 OR (c.manager=$3 AND c.lease IS NULL)) ORDER BY k.requested_at`,
@@ -356,10 +430,18 @@ async function staffPage(db,u,id){
   const list=[];
   for(const x of candidates){
     const l=await get(db,x.litter_id);
+    if(orderInfo?.details.kennelId&&Number(orderInfo.details.kennelId)!==l.kennel_id)continue;
     const info=await inspect(db,l,orderInfo);
-    const bookings=await rows(db,'SELECT * FROM kit_bookings WHERE litter_id=$1 AND released_at IS NULL ORDER BY id',l.id);
+    if(temporary){
+      info.credits=info.credits.filter(x=>x.order===orderInfo.id);
+      info.excluded=info.excluded.filter(x=>x.order===orderInfo.id);
+    }
+    const bookings=await rows(db,`SELECT b.*,s.lines FROM kit_bookings b LEFT JOIN LATERAL
+       (SELECT lines FROM kit_shipments WHERE kit_id=b.id ORDER BY revision DESC LIMIT 1) s ON true
+       WHERE b.litter_id=$1 AND b.released_at IS NULL AND ($2::int IS NULL OR b.order_id=$2)
+       ORDER BY b.id`,l.id,temporary?orderInfo.id:null);
     const orders=orderInfo?[]:await rows(db,`SELECT id FROM orders WHERE user_id=$1 AND details->>'kind'='breeder'
-      AND status='new' ORDER BY id DESC`,l.user_id);
+      AND status='new' AND (details->>'kennelId' IS NULL OR details->>'kennelId'=$2) ORDER BY id DESC`,l.user_id,String(l.kennel_id));
     list.push({l,info,bookings,orders});
   }
   return {orderInfo,list};

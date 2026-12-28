@@ -201,9 +201,18 @@ async function reconcile(db,id,cfg,{at=new Date()}={}){
  const remote=await one(db,'SELECT * FROM ut_sandbox WHERE order_id=$1 FOR UPDATE',[id]);
  if(!remote)return block(db,order,'missing');
  const doc=await verifiedDocument(db,order,cfg);
+ const history=require('./utHistory');
+ if(await one(db,'SELECT 1 FROM ut_demo_incident WHERE order_id=$1 AND revision=$2 AND active',[id,order.edit_revision])){
+   const example=remote.documents[0];
+   if(example?.items?.[0]){example.total+=100;example.items[0].cash+=100;}
+ }
  const link=recover(doc,remote.documents,remote.bills);
- if(!link.ok||prior?.ref&&prior.ref!==link.ref||prior?.bill&&prior.bill!==link.bill)
-  return block(db,order,'mismatch');
+ if(!link.ok||prior?.ref&&prior.ref!==link.ref||prior?.bill&&prior.bill!==link.bill||
+    prior?.number&&prior.number!==link.number){
+   await history.record(db,id,history.details(doc,remote,prior));
+   return block(db,order,'mismatch');
+ }
+ if(prior?.issue)await history.record(db,id,null);
  const {paid,manual,records}=await verifiedMoney(db,order,link,remote.payments);
  const {covered,ready,shipped}=stock(order,remote.packages.filter(x=>!x.kitId));
  const kits=remote.packages.filter(x=>x.kitId&&x.posted===true&&x.stage==='shipped'&&
@@ -251,7 +260,7 @@ async function reconcile(db,id,cfg,{at=new Date()}={}){
  if(issue)await event(db,id,'ut_issue',sequence,{issue});
  if(paid&&!issue&&paid>=doc.total)await event(db,id,'settled',doc.revision,{paid});
  await db.query("UPDATE ut_queue SET state='accepted' WHERE order_id=$1 AND revision=$2",[id,doc.revision]);
- if(shipped&&doc.items.some(x=>x.kitId)){
+ if((shipped||kits.length>0)&&doc.items.some(x=>x.kitId)){
    await require('./kit').ship(db,id,{revision:sequence,lines:kits});
  }
  if(!issue&&shipped&&paid>=doc.total){

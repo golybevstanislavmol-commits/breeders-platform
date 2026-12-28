@@ -77,7 +77,7 @@ async function setup(t){
       [w1,w2].map((w,i)=>({...identity,Склад:w,ВНаличииBalance:i?3:17,РезервироватьНаСкладеBalance:0,ЗаблокированоВНаличииBalance:0,ПоступитBalance:0}))]});
   const xml=(version,ids=['A','B'])=>({type:'xml',version,complete:true,count:ids.length,
     xml:`<yml_catalog><shop><offers>${ids.map(k=>`<offer id="${k}"><vendor>Тест</vendor><name>Товар ${k}</name><vendorCode>${k}101</vendorCode><picture>https://example.invalid/${version}.png</picture><weight>${version}</weight><description>Данные ${version}</description><param name="Вкус">Индейка</param></offer>`).join('')}</offers></shop></yml_catalog>`});
-  return {row,admin,client,lead,db,id,a,b,settings,upload,stock,prices,xml,w1,w2};
+  return {row,admin,client,lead,db,id,a,b,settings,upload,stock,prices,xml,w1,w2,session};
 }
 
 test('SKU-01..05 · контур XML, 1С и доступ по HTTP',async t=>{
@@ -216,5 +216,148 @@ test('SKU-01..05 · контур XML, 1С и доступ по HTTP',async t=>{
     assert.equal(await find(a),undefined);
     assert.equal((await admin(path,{action:'show'})).status,303);
     assert.equal((await find(a)).active,true);
+  });
+});
+
+test('SKU CAT CART · новая выгрузка и возвращение в корзину',async t=>{
+  const {row,admin,client,db,id,a,b,settings,upload,stock,prices,xml,session}=await setup(t);
+  assert.equal((await admin('/admin/sku/settings',settings)).status,303);
+  for(const packet of [prices(),stock(),xml(1)])assert.equal((await upload(packet)).status,303);
+  const cart='/app/cart',page='/app/product/'+a;
+  const state=async()=>JSON.parse((await client('/app/shop/status')).body);
+  const lines=html=>html.match(/<article class="iam-line"[\s\S]*?<\/article>/g);
+  const owner={status:'approved',kind:'owner',user_id:id};
+  const stored=async()=>row("SELECT seen FROM v2_baskets WHERE user_id=$1 AND kind='owner'",[id]);
+  await t.test('SKU-05 AC-37-03 · регистр и пробелы в названии защищённого поля XML',async()=>{
+    const path='/admin/sku/'+a;
+    const field='feature:Вкус';
+    assert.equal((await admin(path,{action:'edit',field,value:'Говядина'})).status,303);
+    const source=xml(2);
+    source.xml=source.xml.replace('name="Вкус">Индейка','name=" ВКУС  ">Рыба');
+    assert.equal((await upload(source)).status,303);
+    const visible=await client(page);
+    assert.match(visible.body,/Говядина/);
+    assert.ok(!visible.body.includes('Рыба'),'защищённое поле не должно дублироваться');
+    assert.equal((await admin(path,{action:'reset',field})).status,303);
+    const restored=await client(page);
+    assert.ok(restored.body.includes('Рыба')&&!restored.body.includes('Говядина'));
+  });
+  await t.test('SKU-03 CAT-04 AC-33-06 AC-36-03 · складские комментарии из XML скрыты во всех клиентских представлениях',async()=>{
+    const source=xml(3);
+    source.xml=source.xml.replace('Товар A','Товар А (на складе 8472 шт.)')
+      .replace('Данные 3','На складе 9483 кг')
+      .replace('Индейка</param>','Осталось 9584 упаковки</param><param name="Питательная ценность">Белок 26%</param>');
+    assert.equal((await upload(source)).status,303);
+    assert.equal((await client(cart,{...await state(),product_id:a,qty:3})).status,303);
+    const original=await row('SELECT name FROM products WHERE id=$1',[a]);
+    assert.match(original.name,/8472/);
+    for(const url of [page,cart,'/app/shop','/app/shop?part=1','/app/shop/suggest?q=A101','/app/shop/saved']){
+      const v=await client(url);
+      assert.equal(v.status,200);
+      assert.ok(v.body.includes('A101'),url);
+      assert.ok(!/8472|9483|9584/.test(v.body),'обнаружен служебный комментарий в '+url);
+    }
+    const card=(await client(page)).body;
+    assert.ok(card.includes('Белок 26%')&&card.includes('Питательная ценность'));
+    assert.ok(!JSON.stringify(await shop.catalog(db,owner)).includes('8472'));
+    assert.equal((await upload(xml(4))).status,303);
+  });
+  await t.test('CART-05 AC-41-01 SKU-01 · при возврате в корзину видна строка с новой ценой, корзина с другого устройства та же',async()=>{
+    const input={...await state(),product_id:a,qty:3,set:1};
+    assert.equal((await client(cart,input)).status,303);
+    await client(cart);
+    const updated=prices(2);
+    updated.rows[0].Цена=216.12;
+    assert.equal((await upload(updated)).status,303);
+    const phone=await session('+79004000121');
+    const first=lines((await phone(cart)).body)[0];
+    assert.ok(/Цена за упаковку изменилась.*211,43.+216,12/.test(first));
+    assert.match(first,/648,36/);
+    assert.equal((await row('SELECT qty FROM iam_cart_items WHERE product_id=$1',[a])).qty,3);
+    const reduced=prices(3);
+    reduced.rows[0].Цена=199.88;
+    assert.equal((await upload(reduced)).status,303);
+    const second=lines((await client(cart)).body)[0];
+    assert.ok(/Цена за упаковку изменилась.*199,88/.test(second));
+    assert.match(second,/599,64/);
+    assert.equal((await client(cart,input)).status,303);
+    assert.doesNotMatch((await client(cart)).body,/Цена за упаковку изменилась/);
+  });
+  await t.test('SKU-02 AC-48-02 · сохранённый самовывоз меняет склад в подсказках, карточке и корзине',async()=>{
+    await db.query("INSERT INTO ship_preferences(user_id,kind,method,point) VALUES ($1,'owner','pickup','TEST-MSK')",[id]);
+    const pick=(await client(cart)).body;
+    assert.ok(pick.includes('Мало'));
+    const item=(await client(page)).body;
+    assert.ok(item.includes('Мало')&&item.includes('Москва')&&!item.includes('Много'));
+    const hints=JSON.parse((await client('/app/shop/suggest?q=A101')).body);
+    assert.equal(hints.products[0].stockLabel,'Мало');
+    await db.query('DELETE FROM ship_preferences WHERE user_id=$1',[id]);
+    assert.ok((await client(page)).body.includes('Много'));
+  });
+  await t.test('CART-05 AC-41-01 SKU-03 · изменение наличия без точного остатка или старой цены скрытой позиции',async()=>{
+    assert.equal((await upload(xml(5,['B']))).status,303);
+    const gone=lines((await client(cart)).body)[0];
+    assert.match(gone,/Временно недоступен/);
+    assert.ok(!/199,88|211,43|216,12|599,64/.test(gone));
+    assert.equal((await upload(xml(6))).status,303);
+    assert.equal((await admin('/admin/sku/'+a,{action:'approve'})).status,303);
+    const expire=stock(2);
+    expire.series[0].expiry='2020-12-31';
+    assert.equal((await upload(expire)).status,303);
+    const view=lines((await client(cart)).body)[0];
+    assert.match(view,/Наличие изменилось/);
+    assert.match(view,/Под заказ/);
+    assert.doesNotMatch(view,/17 шт/);
+    assert.ok(!(await row('SELECT FROM iam_cart_items WHERE product_id=$1',[b])));
+  });
+  await t.test('CART-05 AC-41-02 · закончившийся подарок, проверка повтора и сохранение остальных товаров',async()=>{
+    const promo={title:'Подарок',mode:'bundle',skus:'A101',kind:'owner',starts:'2020-01-01',ends:'2099-01-01',
+      buy:2,free:1,method:'lowest',mix:'1',combine:'1',repeat:9,priority:1};
+    assert.equal((await admin('/manager/terms',promo)).status,303);
+    const base={...await state(),product_id:a,qty:3,set:1};
+    assert.equal((await client(cart,base)).status,303);
+    assert.match((await client(cart)).body,/в подарок 1/);
+    const enable=value=>db.query('UPDATE v2_campaigns SET enabled=$1',[value]);
+    await enable(false);
+    const view=(await client(cart)).body;
+    assert.match(view,/Убрать третью/);
+    assert.match(view,/399,76.+599,64/);
+    const current={...base,version:view.match(/data-cart-version="(\d+)"/)[1],action:'dropGift',
+      fingerprint:view.match(/name="fingerprint" value="([^"]+)"/)[1]};
+    await enable(true);
+    assert.equal((await client(cart+'/action',current)).status,409);
+    await enable(false);
+    assert.equal((await client(cart+'/action',current)).status,303);
+    assert.equal((await client(cart+'/action',current)).status,409);
+    assert.equal((await row('SELECT qty FROM iam_cart_items WHERE product_id=$1',[a])).qty,2);
+    assert.match((await client(cart)).body,/399,76/);
+  });
+  await t.test('IAM-06 AC-33-01 CART-01 · снятие допуска удаляет старое сравнение и закрывает цены',async()=>{
+    assert.ok((await stored()).seen);
+    await db.query("UPDATE iam_memberships SET status='clarify',revision=revision+1 WHERE user_id=$1 AND kind='owner'",[id]);
+    assert.equal((await stored()).seen,null);
+    for(const url of [cart,page,'/app/shop/suggest?q=A101','/app/shop?part=1']){
+      const v=await client(url);
+      assert.equal(v.status,200);
+      assert.ok(!/₽|199[.,]88|211[.,]43|216[.,]12|599[.,]64|изменил/.test(v.body),url);
+    }
+    assert.equal((await client(cart,{...await state(),product_id:a,qty:4,set:1})).status,303);
+    assert.equal((await stored()).seen,null);
+    await db.query("UPDATE iam_memberships SET status='approved',revision=revision+1 WHERE user_id=$1 AND kind='owner'",[id]);
+    const view=(await client(cart)).body;
+    assert.doesNotMatch(view,/изменилась|Наличие изменилось/);
+    assert.match(view,/799,52/);
+    assert.ok((await stored()).seen);
+    await db.query("UPDATE iam_memberships SET status='denied' WHERE user_id=$1 AND kind='owner'",[id]);
+    assert.equal((await stored()).seen,null);
+    assert.equal((await client(cart)).status,403);
+  });
+  await t.test('CART-05 IAM-03 · прежний снимок не остаётся после закрытия аккаунта',async()=>{
+    await db.query("UPDATE iam_memberships SET status='approved' WHERE user_id=$1 AND kind='owner'",[id]);
+    await client(cart);
+    assert.ok((await stored()).seen);
+    await db.query("UPDATE users SET access_epoch=access_epoch+1,home_closed_at=now() WHERE id=$1",[id]);
+    assert.equal((await stored()).seen,null);
+    assert.notEqual((await client(cart)).status,200);
   });
 });

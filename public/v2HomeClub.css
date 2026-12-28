@@ -1,0 +1,18 @@
+.home-tabs {display:flex;flex-wrap:wrap;gap:8px;margin-block:12px}
+.home-tabs a {overflow-wrap:anywhere;max-width:100%;min-height:44px}
+.home-tabs a[aria-current=false] {background:#eaf5fb;color:#1a5b85}
+.home-club {max-width:760px;color:#193f59;overflow-wrap:anywhere}
+.home-club .panel,.panel.home-club {margin-block:16px}
+.home-club h2,.home-club h3 {margin-top:22px}
+.home-club h2:first-child,.home-club h3:first-child {margin-top:0}
+.home-club p {font-size:15px;line-height:1.55}
+.home-club img,.home-club video {display:block;max-width:100%;height:auto;border-radius:16px}
+.home-club summary {cursor:pointer;color:#156ca3;min-height:44px;padding-block:10px;font-weight:600}
+.home-club a {font-weight:600}
+.home-club .btn {min-height:44px;max-width:100%}
+.home-club .form input:not([type=checkbox]),.home-club .form select,.home-club .form textarea {max-width:100%;width:100%;border-radius:14px}
+.home-club .form {margin-top:14px}
+@media(max-width:520px){
+ .panel.home-club,.home-club .panel {padding:16px}
+ .home-club .form .btn {width:100%;padding-inline:10px}
+}

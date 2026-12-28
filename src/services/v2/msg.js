@@ -17,7 +17,7 @@ const moscowDate=at=>new Date(+at+3*hour).toISOString().slice(0,10);
 const preferences=(_,{verifiedEmail,tg})=>({autoBuyerOrderSms:false,channels:+!!verifiedEmail + +!!tg});
 const outbox=(_,{tg,mail,retry})=>({newTelegram:Number(retry&&tg==='failed'),newEmail:Number(retry&&mail==='failed')});
 const confirmation=(_,{accepted})=>({messages:Number(!!accepted)});
-const recipient=(_,{different,phoneOnly,event})=>({recipientSms:Number(different&&phoneOnly&&['courier','ready','delivery_date','delivery_failed','withdraw_recipient'].includes(event))});
+const recipient=(_,{different,phoneOnly,event})=>({recipientSms:Number(different&&phoneOnly&&['courier','ready','delivery_date','delivery_failed','withdraw_recipient','pickup_paused'].includes(event))});
 const paymentNotice=(_,{due,dispatched,review,cancelled,expired})=>({reminders:Number(due>0&&!dispatched&&!review&&!cancelled&&!expired)});
 const handoff=(_,{pickup,fullyReady})=>({invite:!!(pickup&&fullyReady)});
 const paymentKinds=['payment_ready','payment_reminder','manual'];
@@ -142,6 +142,19 @@ async function schedule(db,e,at){
    return true;
  }
  if(o.status==='cancelled'&&!['cancelled','refund'].includes(kind))return true;
+ if(kind==='pickup_paused'){
+   if(info.revision!==rev||s?.shipped||!await require('./pointHold').held(db,d))return true;
+   const buyer=destinations(await channels(db,o.user_id),kind);
+   for(const [channel,destination] of Object.entries(buyer)){
+     await enqueue(db,{uid:o.user_id,order:o.id,kind,key:e.event_key,at,channel,destination,
+       body:content(o,kind,channel,{s}),attrs:{revision:rev}});
+   }
+   const prior=await one(db,`SELECT user_id FROM msg_outbox WHERE order_id=$1 AND kind='ready'
+     AND recipient='other' AND attrs->>'revision'=$2 AND attrs->>'phone'=$3
+     AND status IN ('sent','review') LIMIT 1`,[o.id,String(rev),normPhone(d.recipientPhone)]);
+   if(prior)await other(db,o,kind,e.event_key,at,rev,{buyer,prior});
+   return true;
+ }
  if(kind==='changed'&&info.after?.revision!=null&&info.after.revision!==rev)return true;
  if(kind==='delivery_failed'&&(o.delivery_status!=='failed'||e.event_key!==o.id+':delivery_failed:'+rev))return true;
  if(kind==='shipped'&&o.delivery_status==='failed')return true;
@@ -149,6 +162,7 @@ async function schedule(db,e,at){
  if(['shipped','ready','pickup_reminder'].includes(kind)){
    if(e.event_key!==o.id+':'+kind+':'+rev)return true;
    if(kind==='shipped'&&(!s.shipped||d.method!=='delivery'))return false;
+   if(kind!=='shipped'&&await require('./pointHold').held(db,d))return true;
    if(kind!=='shipped'&&(!handoff({},{pickup:d.method==='pickup',fullyReady:s.ready}).invite||s.shipped))return false;
  }
  if(kind==='accepted'&&!confirmation({},{accepted:s.posted}).messages)return false;
@@ -253,7 +267,7 @@ async function valid(db,r,at){
  if(!r.order_id)return r.channel!=='sms'||r.destination===c.phone;
  const o=await load(db,r.order_id);
  if(!o||!['buyer','other'].includes(r.recipient)||r.recipient==='buyer'&&r.user_id!==o.user_id)return false;
- if(r.recipient==='other'&&!['ready','shipped','changed','delivery_failed','withdraw_recipient'].includes(r.kind))return false;
+ if(r.recipient==='other'&&!['ready','shipped','changed','delivery_failed','withdraw_recipient','pickup_paused'].includes(r.kind))return false;
  if(r.recipient==='other'&&r.channel==='sms'&&r.destination!==a.phone)return false;
  if(r.kind==='cancelled'||r.kind==='refund')return r.recipient==='buyer'&&r.user_id===o.user_id;
  if(r.kind==='withdraw_recipient'){
@@ -262,15 +276,19 @@ async function valid(db,r,at){
  }
  if(o.edit_revision!==a.revision||o.status!=='confirmed')return false;
  const s=await state(db,o.id);
- if(s?.issue&&s.revision===o.edit_revision&&r.kind!=='manual')return defer;
- if(!s?.posted||s.issue||s.revision!==o.edit_revision)return false;
  if(r.recipient==='other'){
    if(!o.details.recipientOther||normPhone(o.details.recipientPhone)!==a.phone||a.phone===normPhone(o.details.buyer_phone))return false;
    const verified=await one(db,'SELECT uid FROM verified_phones WHERE phone=$1',[a.phone]);
    if((verified?.uid??null)!==r.user_id||r.user_id===o.user_id)return false;
  }
+ // Cancelling a previous invitation must not wait for a billing discrepancy to clear.
+ if(r.kind==='pickup_paused')return s?.revision===o.edit_revision&&!s.shipped&&o.details.method==='pickup'&&
+   require('./pointHold').held(db,o.details);
+ if(s?.issue&&s.revision===o.edit_revision&&r.kind!=='manual')return defer;
+ if(!s?.posted||s.issue||s.revision!==o.edit_revision)return false;
  if(r.kind==='delivery_failed')return o.details.method==='delivery'&&o.delivery_status==='failed';
- if(r.kind==='ready'||r.kind==='pickup_reminder')return o.details.method==='pickup'&&s.ready&&!s.shipped&&refresh(db,r,o,s,at);
+ if(r.kind==='ready'||r.kind==='pickup_reminder')return o.details.method==='pickup'&&s.ready&&!s.shipped&&
+   !await require('./pointHold').held(db,o.details)&&refresh(db,r,o,s,at);
  if(r.kind==='shipped')return o.details.method==='delivery'&&s.shipped&&o.delivery_status!=='failed'&&refresh(db,r,o,s,at);
  if(r.kind==='changed'&&r.recipient==='other')return o.details.method==='delivery';
  if(r.kind==='accepted'||r.kind==='changed')return refresh(db,r,o,s,at);
@@ -301,7 +319,7 @@ async function processQueue(db,{at=new Date(),send=async()=> 'sent'}={}){
  // Using the database clock also works when a test advances the business date.
  const events=await list(db,`SELECT e.*,w.checked_at FROM v2_events e
    LEFT JOIN msg_waiting w ON w.event_id=e.id WHERE kind IN
-   ('accepted','changed','cancelled','payment_ready','settled','bank_paid','refund','ready','shipped','withdraw_recipient','delivery_failed','pickup_reminder')
+   ('accepted','changed','cancelled','payment_ready','settled','bank_paid','refund','ready','shipped','withdraw_recipient','delivery_failed','pickup_reminder','pickup_paused')
    AND NOT EXISTS(SELECT FROM msg_seen WHERE key=e.event_key)
    ORDER BY coalesce(w.checked_at,e.created_at),e.id LIMIT 300 FOR UPDATE OF e SKIP LOCKED`);
  const waiting=[],finished=[];
@@ -321,7 +339,7 @@ async function processQueue(db,{at=new Date(),send=async()=> 'sent'}={}){
       SELECT FROM orders o JOIN ut_state s ON s.order_id=o.id AND s.revision=o.edit_revision
       WHERE o.id=q.order_id AND o.status='confirmed' AND s.issue IS NOT NULL AND s.issue<>''
        AND q.attrs->>'revision'=o.edit_revision::text
-       AND q.kind NOT IN ('cancelled','refund','withdraw_recipient','manual'))
+       AND q.kind NOT IN ('cancelled','refund','withdraw_recipient','pickup_paused','manual'))
     ORDER BY q.due_at,q.id LIMIT 300 FOR UPDATE OF q SKIP LOCKED`,[at]);
  for(const r of queue){
    const resultCheck=await valid(db,r,at);

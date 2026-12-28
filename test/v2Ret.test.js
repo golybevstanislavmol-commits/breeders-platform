@@ -221,3 +221,49 @@ test('AC-54-02 · из четырёх банок вернули одну, усл
   assert.equal(await one("SELECT FROM ret_events WHERE action='gift'"),undefined);
   assert.deepEqual(await one('SELECT status,total::int FROM ret_claims WHERE id=1'),{status:'approved',total:15000});
 });
+
+test('RET-07 AC-13-03 AC-53-04 · повтор номера подтверждения с другой суммой или упаковкой требует сверки',async t=>{
+  const {one,manager,chief,ask,post,pay}=await fixture(t);
+  await post(manager,ask(2,'shortage'));
+  await post(chief,{operation:'approve',claim:1});
+  await pay(1,'a',400000);
+  assert.equal((await pay(1,'a',400000)).duplicate,true);
+  assert.equal((await pay(1,'a',55000)).issue,'conflict');
+  assert.equal((await pay(2,'a',400000)).issue,'conflict');
+  assert.equal((await one('SELECT count(*)::int AS n FROM ret_payouts')).n,1);
+  assert.equal((await one("SELECT count(*)::int AS n FROM ret_units WHERE issue='conflict'")).n,2);
+  assert.equal(await one('SELECT FROM led_refunds'),undefined);
+});
+
+test('RET-07 AC-13-03 AC-53-03 · пробелы и регистр UUID двух источников не удваивают выплату',async t=>{
+  const {one,manager,chief,ask,post,pay}=await fixture(t);
+  await post(manager,ask(1,'shortage'));
+  await post(chief,{operation:'approve',claim:1});
+  const op='c0e4bcf7-451f-4ad0-87d7-4353e8905e42';
+  await pay(1,op,220000);
+  assert.equal((await pay(1,'UT1',220000,{source:'onec',operation:' '+op+' '})).duplicate,true);
+  assert.equal((await pay(1,'UT2',220000,{source:'onec',operation:op.toUpperCase()})).duplicate,true);
+  assert.equal((await one('SELECT count(*)::int AS n FROM ret_payouts')).n,1);
+  assert.equal(Number((await one('SELECT due FROM ret_control')).due),235000);
+  assert.equal(await one('SELECT FROM led_refunds'),undefined);
+});
+
+test('RET-05 AC-13-19 AC-53-05 · уменьшение принятого количества в 1С приостанавливает только спорную часть',async t=>{
+  const {db,id,one,manager,chief,ask,post,pay,warehouse}=await fixture(t);
+  await post(manager,ask(2));
+  await post(chief,{operation:'approve',claim:1});
+  await warehouse(1,2,'receipt1');
+  const date=(await one('SELECT due_at FROM ret_units WHERE id=2')).due_at;
+  assert.deepEqual((await warehouse(1,1,'receipt2')).disputed,[2]);
+  assert.equal((await one('SELECT issue FROM ret_units WHERE id=2')).issue,'shortfall');
+  await pay(1,'paid',455000);
+  assert.equal((await one('SELECT status FROM ret_claims')).status,'approved');
+  assert.equal((await one('SELECT restored FROM led_refunds')).restored,50);
+  await warehouse(1,2,'receipt3');
+  const next=await one('SELECT issue,due_at FROM ret_units WHERE id=2');
+  assert.equal(next.issue,null);assert.equal(+next.due_at,+date);
+  const late=await api().warehouse(db,{orderId:id,orderRef:'UT-1',claimId:1,product:45,qty:1,
+    event:'older',at:new Date(Date.now()-86400000),place:'Место',confirmed:true});
+  assert.equal(late.stale,true);
+  assert.equal((await one('SELECT issue FROM ret_units WHERE id=2')).issue,null);
+});

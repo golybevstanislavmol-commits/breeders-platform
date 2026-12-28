@@ -200,7 +200,12 @@ async function qualify({db},h){
   if(h.shipped!==true||h.utPaid!==true||h.buyerVerified!==true||h.disputed||!h.ref)return none;
   const s=await lock(db,h.orderId);
   if(!s||s.cancelled)return none;
-  if(s.credited)return {...none,qualified:s.credited===h.ref};
+  if(typeof h.ref!=='string'||!h.ref.trim())return none;
+  const key=h.ref.trim();
+  if(s.credited)return {...none,qualified:s.credited===key};
+  // The buyer lock serializes orders of this account. Never amend an
+  // archived purchase, or reuse another order's receipt as a fresh credit.
+  if((await db.query('SELECT FROM level_purchases WHERE ref=$1',[key])).rowCount)return none;
   const q=s.snapshot,at=new Date(h.at);
   if(!q.turnover||!Number.isFinite(+at)||!Number.isSafeInteger(h.paid)||h.paid<q.turnover)return none;
   const {rows:[order]}=await db.query('SELECT round(total*100)::bigint AS due FROM orders WHERE id=$1',[h.orderId]);
@@ -219,8 +224,9 @@ async function qualify({db},h){
 function portions(q,lines){
   const items=new Map(q.lines.map(l=>[l.id,l]));
   let cash=0,redeemed=0;
-  const counts={};
+  const counts={},ordinals={};
   for(const l of lines){
+    if(!l)return null;
     const old=items.get(l.id);
     if(!old||!items.delete(l.id)||!Number.isSafeInteger(l.qty)||l.qty<1||l.qty>old.qty)return null;
     counts[l.id]=l.qty;
@@ -236,26 +242,50 @@ function portions(q,lines){
         redeemed+=split(old.redeemed,i,paid)-split(old.redeemed,i-1,paid);
       }
       if(Number(l.cash)!==lineCash)return null;
+      ordinals[l.id]=[...l.ordinals].sort((a,b)=>a-b);
       cash+=lineCash;
       continue;
     }
-    if(!paid)continue;
-    const qty=Math.min(paid,l.qty);
+    // Quantity-only adapters must follow the same paid-unit limit as
+    // ordinal-based RET. Gift handling belongs to the separate decision.
+    if(l.qty>paid)return null;
+    const qty=l.qty;
     cash+=split(old.cash,qty,paid);
     redeemed+=split(old.redeemed,qty,paid);
   }
-  return {cash,restore:Math.floor(redeemed/100),counts};
+  return {cash,restore:Math.floor(redeemed/100),counts,ordinals};
 }
+// A cumulative correction must include every unit already matched. Older
+// quantity-only calls mean the prefix [1..count]. RET may pay out of order.
+async function covers(db,last,parts){
+  let previous=last.ordinals;
+  if(previous==null&&last.ref.startsWith('RET-')){
+    const {rows}=await db.query(`SELECT product,array_agg(ordinal ORDER BY ordinal) AS paid
+      FROM ret_units WHERE order_id=$1 AND corrected_at IS NOT NULL GROUP BY product`,[last.order_id]);
+    previous=Object.fromEntries(rows.map(r=>[r.product,r.paid]));
+    if(rows.some(r=>r.paid.length!==last.lines[r.product])||rows.length!==Object.keys(last.lines).length)return false;
+  }
+  return Object.entries(last.lines).every(([id,count])=>{
+    if(!(parts.counts[id]>=count))return false;
+    const before=previous?.[id],after=parts.ordinals[id];
+    if(!after)return !before||before.every(n=>n<=parts.counts[id]);
+    if(!before)return after[count-1]===count;
+    const next=new Set(after);
+    return before.length===count&&before.every(n=>next.has(n));
+  });
+}
+
 async function refund(db,h){
   const none={restored:0,extraReversal:0,matched:false};
-  if(h.confirmed!==true||h.matched!==true||!h.ref||!Array.isArray(h.lines)||!h.lines.length)return none;
+  if(h.confirmed!==true||h.matched!==true||typeof h.ref!=='string'||!h.ref||h.ref!==h.ref.trim()||
+     !Array.isArray(h.lines)||!h.lines.length)return none;
   const s=await lock(db,h.orderId);
   if(!s?.credited)return none;
   const q=s.snapshot;
   const parts=portions(q,h.lines);
   if(!parts||parts.cash!==h.cash)return none;
   const {rows:[last]}=await db.query(`SELECT * FROM led_refunds WHERE order_id=$1 ORDER BY id DESC LIMIT 1`,[h.orderId]);
-  if(last&&Object.entries(last.lines).some(([id,n])=>!(parts.counts[id]>=n)))return none;
+  if(last&&(!await covers(db,last,parts)||parts.cash<Number(last.cash)||parts.restore<last.restored))return none;
   if(last&&isDeepStrictEqual(last.lines,parts.counts)){
     return {...none,matched:last.ref===h.ref&&Number(last.cash)===parts.cash&&last.restored===parts.restore};
   }
@@ -264,9 +294,9 @@ async function refund(db,h){
   const reversed=q.earned-kept.earned;
   const restored=parts.restore-(last?.restored||0);
   const extraReversal=reversed-(last?.reversed||0);
-  const result=await db.query(`INSERT INTO led_refunds(order_id,ref,cash,lines,restored,reversed)
-    VALUES ($1,$2,$3,$4,$5,$6) ON CONFLICT DO NOTHING RETURNING id`,
-  [h.orderId,h.ref,h.cash,parts.counts,parts.restore,reversed]);
+  const result=await db.query(`INSERT INTO led_refunds(order_id,ref,cash,lines,restored,reversed,ordinals)
+    VALUES ($1,$2,$3,$4,$5,$6,$7) ON CONFLICT DO NOTHING RETURNING id`,
+  [h.orderId,h.ref,h.cash,parts.counts,parts.restore,reversed,parts.ordinals]);
   if(!result.rowCount)return none;
   const event='refund.'+result.rows[0].id;
   await release(db,s,last?.restored||0,parts.restore,event);

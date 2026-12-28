@@ -59,7 +59,7 @@ async function start(db,{user,iam}){
 }
 async function activeOrders(db,req){
   return list(db,`SELECT o.id,o.status,o.total,o.details->>'method' AS method,
-    (u.ready AND u.covered AND u.posted AND NOT u.shipped AND u.issue IS NULL AND o.details->>'method'='pickup') AS ready,
+    (u.ready AND u.covered AND u.posted AND NOT u.shipped AND u.issue IS NULL AND o.details->>'method'='pickup' AND NOT ship_on_hold(o.details)) AS ready,
     p.amount AS due
     FROM orders o LEFT JOIN ut_state u ON u.order_id=o.id AND u.revision=o.edit_revision
     LEFT JOIN pay_attempts p ON p.order_id=o.id AND p.status='pending' AND p.until_at>now() AND p.revision=o.edit_revision
@@ -97,13 +97,13 @@ async function families(db,id){
     coalesce(s.first_buy,false) AS first_buy,s.points
     FROM iam_invitations i LEFT JOIN iam_pets p ON p.invitation_id=i.id
     LEFT JOIN iam_attribution_cases c ON c.pet_id=p.id AND c.resolved_at IS NULL
-    LEFT JOIN iam_attribution a ON a.pet_id=p.id AND a.breeder_id=i.breeder_id AND c.id IS NULL
+    LEFT JOIN iam_attribution a ON a.pet_id=p.id AND a.owner_id=i.accepted_by AND a.breeder_id=i.breeder_id AND c.id IS NULL
     LEFT JOIN LATERAL (
       SELECT count(*)>0 AS first_buy,coalesce(sum((
         SELECT sum(l.amount) FROM level_lots l WHERE l.user_id=$1 AND l.kind='breeder'
         AND l.source LIKE ('referral:'||lc.order_id||':%'))),0) AS points
       FROM level_purchases b LEFT JOIN led_credits lc ON lc.ref=b.ref AND lc.inviter=$1
-      WHERE b.user_id=a.owner_id AND b.kind='owner' AND b.cash>b.returned
+      WHERE b.user_id=a.owner_id AND b.kind='owner' AND b.cash>b.returned AND b.credited_at>=i.accepted_at
     ) s ON true WHERE i.breeder_id=$1 ORDER BY i.id DESC`,[id]);
 }
 
@@ -130,11 +130,15 @@ async function careEvents(db,uid,pet,targets,event=null){
 }
 async function petList(db,id,requested){
   const pets=await list(db,`SELECT p.id,p.pet,p.breed,p.species,p.weight_grams,p.diet,p.food_id,p.age,
-    p.photo IS NOT NULL AS pictured,to_char(p.born,'YYYY-MM-DD') AS born,i.feed,i.product_id,k.slug,h.published
+    p.photo IS NOT NULL AS pictured,to_char(p.born,'YYYY-MM-DD') AS born,i.feed,i.product_id,k.slug,
+    CASE WHEN h.published->>'phone'=u.phone THEN h.published-'phone' ELSE h.published END AS published
     FROM iam_pets p LEFT JOIN iam_invitations i ON i.id=p.invitation_id AND i.breeder_id=p.breeder_id AND i.accepted_by=p.owner_id
       AND NOT EXISTS (SELECT FROM iam_attribution_cases c WHERE c.pet_id=p.id AND c.resolved_at IS NULL)
     LEFT JOIN kennel_sites k ON i.kennel_id=k.id AND k.user_id=p.breeder_id
-    LEFT JOIN home_pages h ON h.kennel_id=k.id WHERE p.owner_id=$1 AND p.archived IS NULL ORDER BY p.id`,[id]);
+    LEFT JOIN users u ON u.id=k.user_id AND u.home_closed_at IS NULL
+    LEFT JOIN home_pages h ON h.kennel_id=k.id AND u.id IS NOT NULL AND EXISTS(
+       SELECT FROM iam_memberships m WHERE m.user_id=u.id AND m.kind='breeder' AND m.status='approved')
+    WHERE p.owner_id=$1 AND p.archived IS NULL ORDER BY p.id`,[id]);
   const current=requested?found(pets.find(p=>String(p.id)===requested)):pets[0];
   const msg=require('./msg');
   const targets=current?msg.destinations(await msg.channels(db,id),'care'):{};
@@ -221,7 +225,7 @@ async function editPet(db,{user,body:b},image){
 }
 
 async function kennels(db,id,requested){
-  const options=await list(db,`SELECT k.id,k.title,k.slug,k.city,k.breeds,r.adults,r.babies,p.name AS food,p.pack,a.street
+  const options=await list(db,`SELECT k.id,k.title,k.slug,k.species,k.city,k.breeds,r.adults,r.babies,p.name AS food,p.pack,a.street
     FROM kennel_sites k LEFT JOIN rep_kennels r ON r.kennel_id=k.id LEFT JOIN products p ON r.food_id=p.id
     LEFT JOIN ship_kennels s ON s.kennel_id=k.id LEFT JOIN user_addresses a ON a.id=s.address_id AND a.user_id=k.user_id
     WHERE k.user_id=$1 ORDER BY k.id`,[id]);
@@ -230,20 +234,25 @@ async function kennels(db,id,requested){
   const args=[id,k.id];
   const page=await one(db,'SELECT draft,published FROM home_pages WHERE kennel_id=$1',[k.id]);
   const animals=await list(db,'SELECT name FROM animals WHERE user_id=$1 AND kennel_id=$2',args);
-  const litters=await list(db,'SELECT id,breed,birth_date FROM site_litters WHERE user_id=$1 AND kennel_id=$2',args);
+  const litters=await list(db,`SELECT l.id,l.breed,l.birth_date,r.requested,r.verified_at
+    FROM site_litters l LEFT JOIN kit_litters r ON r.litter_id=l.id
+    WHERE l.user_id=$1 AND l.kennel_id=$2 ORDER BY l.birth_date DESC,l.id DESC`,args);
   const babies=await list(db,`SELECT o.id,o.name,o.status,h.visible FROM offspring o LEFT JOIN home_babies h ON h.baby_id=o.id
     WHERE o.user_id=$1 AND o.kennel_id=$2 ORDER BY o.id`,args);
   const calendar=await list(db,'SELECT title,date FROM events WHERE user_id=$1 AND kennel_id=$2 ORDER BY date',args);
-  const inquiries=await list(db,'SELECT contact,message FROM home_inquiries WHERE kennel_id=$1 ORDER BY id DESC',[k.id]);
+  const inquiries=await list(db,`SELECT h.contact,h.message,h.created_at,o.name FROM home_inquiries h
+    LEFT JOIN offspring o ON o.id=h.baby_id AND o.kennel_id=h.kennel_id AND o.user_id=$1
+    WHERE h.kennel_id=$2 ORDER BY h.id DESC`,args);
   return {options,k,page,animals,litters,babies,calendar,inquiries};
 }
 async function editKennel(db,{user,body:b},image){
   if(b.action==='create'){
     const title=clean(b.title);
-    check(text(title,120));
-    await db.query('INSERT INTO kennel_sites(user_id,slug,title,published) VALUES ($1,$2,$3,false)',
-      [user.id,'club-'+randomBytes(8).toString('hex'),title]);
-    return;
+    const species=b.species??'dog';
+    check(text(title,120)&&['cat','dog'].includes(species));
+    const row=await one(db,'INSERT INTO kennel_sites(user_id,slug,title,species,published) VALUES ($1,$2,$3,$4,false) RETURNING id',
+      [user.id,'club-'+randomBytes(8).toString('hex'),title,species]);
+    return row.id;
   }
   const id=positiveInt(b.kennelId);
   const k=found(await one(db,'SELECT id,title FROM kennel_sites WHERE id=$1 AND user_id=$2 FOR UPDATE',[id,user.id]));
@@ -265,28 +274,44 @@ async function editKennel(db,{user,body:b},image){
   const draft={description:clean(b.description),breeds:clean(b.breeds),phone:clean(b.phone),
     shareDescription:b.shareDescription==='1',shareBreeds:b.shareBreeds==='1',sharePhone:b.sharePhone==='1',sharePhoto:b.sharePhoto==='1'};
   check(draft.description.length<=1500&&draft.breeds.length<=250&&draft.phone.length<=40);
-  const published={title:k.title};
-  if(draft.shareDescription) published.description=draft.description;
-  if(draft.shareBreeds) published.breeds=draft.breeds;
-  if(publicProfile({}, {published:true,phoneConsent:draft.sharePhone}).showPhone){
-    const number=phoneSearch(draft.phone)&&normPhone(draft.phone);
-    check(number&&number!==user.phone,'Укажите публичный контакт, отличный от номера входа.');
-    published.phone=number;
-  }
+  const published=publicFields(k.title,draft,user.phone);
+  check(!draft.sharePhone||published.phone,'Укажите публичный контакт, отличный от номера входа.');
   await db.query(`INSERT INTO home_pages(kennel_id,draft,image) VALUES ($1,$2,$3)
     ON CONFLICT(kennel_id) DO UPDATE SET draft=$2,image=coalesce($3,home_pages.image)`,[id,draft,image||null]);
   if(submit) await db.query('UPDATE home_pages SET published=$2,published_image=CASE WHEN $3 THEN image END WHERE kennel_id=$1',[id,published,draft.sharePhoto]);
 }
 
+function publicFields(title,draft,login){
+  const fields={title};
+  if(draft.shareDescription)fields.description=draft.description;
+  if(draft.shareBreeds)fields.breeds=draft.breeds;
+  const number=draft.sharePhone&&phoneSearch(draft.phone)&&normPhone(draft.phone);
+  if(number&&number!==login)fields.phone=number;
+  return fields;
+}
+async function preview(db,user,kennelId,photo=false){
+  const row=found(await one(db,`SELECT k.title,p.kennel_id,p.draft,
+      p.image IS NOT NULL AND p.draft->>'sharePhoto'='true' AS pictured
+      ${photo?',p.image':''}
+    FROM kennel_sites k JOIN home_pages p ON p.kennel_id=k.id WHERE k.id=$1 AND k.user_id=$2`,[kennelId,user.id]));
+  if(photo)return found(row.pictured&&row.image);
+  return {published:publicFields(row.title,row.draft,user.phone),pictured:row.pictured,
+    babies:await publicBabies(db,row.kennel_id)};
+}
+async function publicBabies(db,kennelId){
+  return list(db,`SELECT o.id,o.name FROM home_babies h JOIN offspring o ON o.id=h.baby_id
+    JOIN kennel_sites k ON k.id=h.kennel_id JOIN site_litters l ON l.id=o.litter_id
+    WHERE h.kennel_id=$1 AND o.kennel_id=k.id AND o.user_id=k.user_id AND l.kennel_id=k.id AND l.user_id=k.user_id
+    AND o.status='available' AND h.visible ORDER BY o.id`,[kennelId]);
+}
 async function nursery(db,slug,write=false){
-  const page=found(await one(db,`SELECT p.kennel_id,p.published,p.published_image IS NOT NULL AS pictured
+  const page=found(await one(db,`SELECT p.kennel_id,
+    CASE WHEN p.published->>'phone'=u.phone THEN p.published-'phone' ELSE p.published END AS published,
+    p.published_image IS NOT NULL AS pictured
     FROM kennel_sites k JOIN home_pages p ON p.kennel_id=k.id JOIN users u ON u.id=k.user_id
     JOIN iam_memberships m ON m.user_id=u.id AND m.kind='breeder' AND m.status='approved'
     WHERE k.slug=$1 AND u.home_closed_at IS NULL AND p.published IS NOT NULL ${write?'FOR UPDATE OF k,p':''}`,[slug]));
-  const babies=await list(db,`SELECT o.id,o.name FROM home_babies h JOIN offspring o ON o.id=h.baby_id
-    JOIN kennel_sites k ON k.id=h.kennel_id WHERE h.kennel_id=$1 AND o.kennel_id=k.id AND o.user_id=k.user_id
-    AND o.status='available' AND h.visible ORDER BY o.id`,[page.kennel_id]);
-  return {...page,babies};
+  return {...page,babies:await publicBabies(db,page.kennel_id)};
 }
 module.exports={one,list,check,found,clean,text,positiveInt,home,pets,publicProfile,familyView,reviews,hide,exit,
-  start,activeOrders,orderLine,preference,settings,loyalty,families,petList,editPet,kennels,editKennel,nursery,blocks,starts};
+  start,activeOrders,orderLine,preference,settings,loyalty,families,petList,editPet,kennels,editKennel,preview,nursery,blocks,starts};

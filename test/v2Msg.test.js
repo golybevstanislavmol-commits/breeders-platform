@@ -75,7 +75,7 @@ test('MSG · имитация, подтверждение контакта, пр
    await n.visit(path,{recipient:'buyer'},403);
    await m.visit(path,{recipient:'buyer'});
    const manual=await rows(id,'manual');
-   assert.equal(manual[0].body,'№'+id+' https://www.ligalap.ru/p/'+id);
+   assert.equal(manual[0].body,'№'+id+' /p/'+id);
    assert.equal(manual[0].destination,a.phone);
    assert.equal((await rows(id,'payment_ready')).length,2);
    await one('UPDATE ut_state SET shipped=true WHERE order_id=$1',id);

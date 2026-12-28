@@ -32,12 +32,16 @@ async function advance(db,id,action='accept',revision){
  if(!o||!o.details.kind||revision!==o.edit_revision)return {ok:false,issue:'stale'};
  if(o.status==='cancelled'&&action!=='refresh')return {ok:false,issue:'cancelled'};
  const allowed=await pay.allowed(db,'ut_dispatch');
- if(!allowed&&['accept','ready','partial','shipped'].includes(action))return {ok:false,issue:'disabled'};
+ if(!allowed&&action!=='refresh')return {ok:false,issue:'disabled'};
  const simulation=o.details.feeCents?await configuration(db,id,revision):ut.simulation;
  if(action==='accept'){
    const r=await ut.processJob(db,id,simulation);
    if(!r.ok)return r;
  }else if(['ready','partial','shipped'].includes(action)){
+   const guard=await ut.reconcile(db,id,simulation);
+   if(!guard.ok)return action==='shipped'&&Object.hasOwn(o.details,'allowBeforePayment')?
+     {ok:false,issue:'redelivery_review'}:guard;
+   if(await require('./pointHold').held(db,o.details))return {ok:false,issue:'point_closed'};
    const packages=o.items.map((x,i)=>({id:x.id,qty:x.qty-(action==='partial'&&i===0?1:0),
     posted:true,series:'TEST-'+i,stage:action==='shipped'?'shipped':'ready',warehouse:o.details.warehouse,revision}));
    if(action==='shipped'){
@@ -51,15 +55,18 @@ async function advance(db,id,action='accept',revision){
    if(!result.rowCount)return {ok:false,issue:'revision'};
    const r=await ut.reconcile(db,id,simulation);
    if(!r.ok)return r;
- }else if(action==='settle'){
-   const state=await ut.state(db,id);
+ }else if(action==='settle'||action==='transfer'){
+   if(action==='transfer'&&o.details.payment!=='qr_cash')return {ok:false,issue:'action'};
+   const guard=await ut.reconcile(db,id,simulation);
+   if(!guard.ok)return guard;
+   const state=guard.current;
    if(!state||state.issue||state.revision!==revision||o.status!=='confirmed')return {ok:false,issue:'missing'};
    if(o.details.payment==='online'){
      const reflected=await require('./reflectPayment')(db,o,state);
      if(!reflected.ok)return reflected;
    }else{
-     const payments=[{ref:'C-'+id,posted:true,method:'cash',paid:Math.round(o.total*100),orderRef:state.ref}];
-     await db.query('UPDATE ut_sandbox SET payments=$2 WHERE order_id=$1',[id,JSON.stringify(payments)]);
+     const result=await require('./utDemo').receipt(db,o,state,action==='transfer');
+     if(!result.ok)return result;
    }
    const r=await ut.reconcile(db,id,simulation);
    if(!r.ok)return r;
@@ -74,8 +81,8 @@ async function tick(db){
  const send=await pay.allowed(db,'ut_dispatch');
  const {rows}=await db.query(`SELECT o.id,q.state,o.edit_revision,o.details->>'feeCents' AS fee FROM ut_queue q JOIN orders o ON o.id=q.order_id
     LEFT JOIN ut_state u ON u.order_id=o.id
-    WHERE q.state IN ('queued','lookup') OR (q.state='accepted' AND u.covered AND o.status='confirmed'
-      AND o.details->>'payment'='online' AND u.paid<round(o.total*100) AND u.issue IS NULL)
+    WHERE q.state IN ('queued','lookup') OR (q.state='accepted' AND o.status='confirmed'
+      AND (u.issue IS NOT NULL OR NOT u.shipped OR u.paid<round(o.total*100) OR u.order_id IS NULL))
       OR EXISTS(SELECT FROM pay_attempts a WHERE a.order_id=o.id
       AND (a.status IN ('pending','review') OR a.until_at>now()-interval '7 days') )
     ORDER BY q.checked_at NULLS FIRST,q.created_at
@@ -83,7 +90,7 @@ async function tick(db){
  for(const row of rows){
    await db.query('SAVEPOINT one_order');
    try{
-     if(row.state==='lookup'||row.state==='queued'&&send){
+     if(row.state==='lookup'||row.state==='queued'&&send||row.state==='accepted'){
        const cfg=Number(row.fee)>0?await configuration(db,row.id,row.edit_revision):ut.simulation;
        await ut.processJob(db,row.id,cfg);
      }

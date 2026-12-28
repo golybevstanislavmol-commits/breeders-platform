@@ -8,17 +8,30 @@ const memberLabel = kind => kind==='breeder' ? 'Для питомника' : 'Д
 const titles = {pending:'Заявка на проверке',clarify:'Менеджер просит уточнить данные',
   approved:'Вы в клубе! Цены открыты',denied:'Вступление пока не подтверждено'};
 
-function status(m,path) {
-  if(!m || m.status==='approved'&&path!=='/app/profile') return '';
+function telegramOffer(m,connected,back){
+  if(!m?.application_id||!['pending','clarify'].includes(m.status))return '';
+  if(connected)return html`<p>Для ответа по заявке подключён тестовый Telegram.</p>`;
+  return html`<form method="post" action="/app/application/${m.kind}/telegram">
+    <input type="hidden" name="application" value="${m.application_id}">
+    <input type="hidden" name="epoch" value="${m.epoch}">
+    <input type="hidden" name="revision" value="${m.revision}">
+    <input type="hidden" name="returnTo" value="${back}">
+    <button class="link">Подключить тестовый Telegram</button> для ответа по заявке
+  </form>`;
+}
+function status(m,path,connected,welcome) {
+  if(!m || m.status==='approved'&&path!=='/app/profile'&&!welcome) return '';
   const back=iam.safeTarget(path) ? '?returnTo='+encodeURIComponent(path) : '';
   return html`<section class="iam-status">
     <b>${memberLabel(m.kind)} · ${titles[m.status]}</b>
     ${m.status==='pending' && 'Корзину уже можно собрать. Цены откроются после одобрения.'}
+    ${m.status==='pending'&&m.due_at&&html`<p>Ответ до ${m.due_at.toLocaleString('ru-RU',{timeZone:'Europe/Moscow',dateStyle:'short',timeStyle:'short'})} МСК</p>`}
     ${m.reason && html`<p>${m.reason}</p>`}
     <div class="iam-actions">
     ${m.application_id && html`<a href="/app/application/${m.kind}${back}">${m.status==='clarify'?'Ответить':'Моя заявка'}</a>`}
     ${m.status==='approved' && html`<a href="/app/cart">Проверить корзину</a>`}
     <a href="/app/profile">Выбрать условия</a></div>
+    ${telegramOffer(m,connected,path)}
   </section>`;
 }
 
@@ -50,7 +63,14 @@ const clubAccess=wrap(async (req,res,next)=>{
     return res.sendStatus(403);
   }
   const m=req.iam=await iam.resolve(pool,req.user.id);
-  req.clubStatus=status(m,path);
+  const inShop=req.method==='GET'&&(path==='/app/shop'||path==='/app/cart'||iam.safeTarget(path));
+  const welcome=inShop&&m?.application_id&&m.status==='approved'&&req.session.iamWelcome!==m.application_id;
+  if(welcome)req.session.iamWelcome=m.application_id;
+  if(m?.application_id&&['pending','clarify'].includes(m.status)){
+    const msg=require('../services/v2/msg');
+    req.applicationTelegram=!!msg.destinations(await msg.channels(pool,req.user.id),'application').telegram;
+  }
+  req.clubStatus=status(m,path,req.applicationTelegram,welcome);
   if(req.method==='GET'&&m?.status==='approved'&&(path==='/app/shop'||path==='/app/home/kennels')){
     const home=require('../services/v2/home');
     req.clubStatus=html`${req.clubStatus}${home.orderLine(await home.activeOrders(pool,req),true)}`;
@@ -78,4 +98,4 @@ function closeLegacy(req,res,next) {
   if(/^\/(?:register|recover|tg)(?:\/|$)/.test(path)) return res.sendStatus(403);
   next();
 }
-module.exports={clubAccess,closeLegacy,memberLabel,titles};
+module.exports={clubAccess,closeLegacy,memberLabel,titles,telegramOffer};

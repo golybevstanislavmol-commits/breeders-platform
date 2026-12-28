@@ -7,8 +7,8 @@ const crm=require('../services/v2/crm');
 
 const root='/manager/crm';
 const pages={today:'Мой день',queue:'Общая очередь',applications:'Заявки',orders:'Заказы',clients:'Клиенты',repeat:'Повторы'};
-const filters={orders:'Заказы',talk:'Разговоры',tasks:'Задачи',profile:'Ответственные',terms:'Договорённости'};
-const labels={assign:'Назначен ответственный',transfer:'Передача клиента',substitute:'Временная подмена',correct:'Исправление',
+const filters={orders:'Заказы',talk:'Разговоры',tasks:'Задачи',profile:'Профиль и ответственные',terms:'Договорённости'};
+const labels={pin:'Изменён профиль',assign:'Назначен ответственный',transfer:'Передача клиента',substitute:'Временная подмена',correct:'Исправление',
   contact:'Контакт',scheduled:'Назначена задача',done:'Задача выполнена',start:'В работе',task:'Задача',reschedule:'Перенос',
   review:'Проверка заказа',agreement:'Договорённость'};
 const time=d=>d?new Date(d).toLocaleString('ru-RU',{timeZone:'Europe/Moscow',dateStyle:'short',timeStyle:'short'})+' МСК':'';
@@ -92,6 +92,14 @@ function clients(list,q){
       ${c.can_create&&html`<a href="/manager/v2-orders/create/${c.uid}">Создать заказ</a>`}
       </article>`)}</section>`;
 }
+function profileChanges({before,after}){
+  if(!before||!after)return '';
+  const labels={city:'Город',breeds:'Породы',adults:'Взрослые',babies:'Малыши',weight_grams:'Вес, г',
+    diet:'Питание',food_id:'Фасовка №',address_id:'Адрес №'};
+  const show=v=>(v==null||v==='')?'не указано':String(v);
+  return Object.entries(labels).filter(([key])=>before[key]!==after[key]).map(([key,label])=>
+    html`<p>${label} · ${show(before[key])} → ${show(after[key])}</p>`);
+}
 function card(type,path,{item:i,order,rows,names,agreement,orders,directoryOnly}){
   if(directoryOnly)return html`<section class="panel"><a href="${root}/clients">← Клиенты</a>
     <h1 class="h1">${i.name}</h1>${kennels(i)}
@@ -99,7 +107,7 @@ function card(type,path,{item:i,order,rows,names,agreement,orders,directoryOnly}
     <p>Ответственный · ${i.owner}</p>
     ${i.stopped&&html`<strong>Не связываться</strong>`}</section>`;
   const client=type==='clients',task=type==='tasks';
-  const form=(action,title,fields)=>html`<details><summary>${title}</summary>
+  const form=(action,title,fields)=>html`<details ${action==='contact'&&html`id="contact"`}><summary>${title}</summary>
     <form method="post" action="${path}" class="form"><input type="hidden" name="version" value="${i.version}">
       ${fields}<button class="btn" name="action" value="${action}">${title}</button></form></details>`;
   const items=Array.isArray(order?.items)?order.items:[];
@@ -139,6 +147,7 @@ function card(type,path,{item:i,order,rows,names,agreement,orders,directoryOnly}
     ${rows.map(e=>html`<article><hr><strong>${labels[e.action]||'Изменение'}</strong>
       <p>${time(e.created)} · ${e.name} · запись № ${e.id}</p>
       <p>${[e.note,e.details.source,e.details.channel,e.details.result,e.reason,time(e.details.due)].filter(Boolean).join(' · ')}</p>
+      ${e.action==='pin'&&profileChanges(e.details)}
       ${e.details.event&&html`<p>До исправления № ${e.details.event} · ${e.details.before}</p>`}
       ${e.details.to&&html`<p>Новый ответственный · ${names.find(n=>n.id===e.details.to)?.name||'№ '+e.details.to}</p>`}
       ${i.lead&&i.manager&&e.note&&e.order_id==i.order_id&&e.task_id==i.task_id&&form('correct','Исправить запись',html`

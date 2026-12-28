@@ -4,7 +4,7 @@ const {path}=require('./services/v2/msg');
 const names={accepted:'Заказ подтверждён',changed:'Изменение заказа',cancelled:'Заказ отменён',
  payment_ready:'Ссылка на оплату',payment_reminder:'Напоминание об оплате',manual:'Ссылка на оплату',
  received:'Оплата получена',refund:'Возврат денег',shipped:'У курьера',ready:'Можно забирать',
- pickup_reminder:'Самовывоз',delivery_failed:'Нужна новая дата',repeat:'Запас корма',care:'Забота о питомце'};
+ pickup_paused:'Выдача приостановлена',pickup_reminder:'Самовывоз',delivery_failed:'Нужна новая дата',repeat:'Запас корма',care:'Забота о питомце'};
 const channels={telegram:'Telegram',email:'Почта',sms:'СМС'};
 const stamp=at=>at.toLocaleString('ru-RU',{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit',timeZone:'Europe/Moscow'});
 const act=(action,title,fields='',style='notice-link')=>html`<form method="post" action="${path}">${fields}
@@ -54,7 +54,7 @@ function history({rows,more,before}){
       <strong>${names[r.kind]}${r.order_id&&' · № '+r.order_id}</strong>
       ${r.status!=='sent'&&html`<small class="notice-error">${r.status==='review'?'Доставка не подтверждена':'Не доставлено'}</small>`}
     </summary>
-    <p>${r.body.replace(/https?:\/\/(?:www\.)?ligalap\.ru\/p\/\d+/gi,'[ссылка на оплату]')}</p>
+    <p>${r.body.replace(/(?:https?:\/\/(?:(?:www\.)?ligalap\.ru|[a-z0-9-]+\.up\.railway\.app))?\/p\/\d+/gi,'[ссылка на оплату]')}</p>
     ${r.order_id&&html`<a href="/app/orders/${r.order_id}">Открыть заказ</a>`}
     </details>`)}
    <div class="notice-links">${before&&html`<a href="${path}#history">К новым сообщениям</a>`}

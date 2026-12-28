@@ -30,7 +30,7 @@ async function login(db, phone) {
     FROM users u WHERE u.phone=$1 AND NOT u.desk_guest FOR UPDATE`,[phone]);
   return u;
 }
-const buyer = u => u && u.role==='breeder' && !u.is_admin && !u.desk_guest && !u.staff_login;
+const buyer = u => u && !u.home_closed_at && u.role==='breeder' && !u.is_admin && !u.desk_guest && !u.staff_login;
 const current = (u,proof) => buyer(u) && u.id===proof.uid && u.access_epoch===proof.access_epoch;
 const unavailable = {status:409,error:'Нужно уточнить данные. Обратитесь в отдел клуба.'};
 
@@ -60,7 +60,7 @@ async function afterPassword(db, user, proof) {
 
 // Raw comment matches alone are never evidence. Require a reviewed customer,
 // a posted transaction with active lines and exactly one primary buyer.
-async function lookup(db, phone) {
+async function lookup(db, phone, returningId) {
   if ((await db.query('SELECT FROM iam_retired_phones WHERE phone=$1',[phone])).rowCount) {
     return await occupied(db,phone) ? {review:true} : {fresh:true};
   }
@@ -71,9 +71,13 @@ async function lookup(db, phone) {
   const {rows:[history]} = await db.query(`SELECT
     EXISTS(SELECT FROM iam_identity_cases WHERE phone=$1 AND reason='archive' AND decision IS NULL) AS pending`,[phone]);
   if (history.pending) return {review:true};
-  const [guest] = users;
+  // A returning account has already passed password and verified main phone
+  // checks. It must be the only linked row. Do not attach a second card.
+  if (returningId && (users.length!==1 || users[0].id!==returningId || !buyer(users[0]) ||
+      users[0].desk_contact_id && users[0].desk_contact_id!==contact?.id)) return {review:true};
+  const guest = returningId ? null : users[0];
   if (users.length>1 || (guest && (!guest.desk_guest || guest.password_hash!=='!' ||
-      guest.role!=='breeder' || guest.is_admin || guest.phone!==phone.slice(1) ||
+      guest.role!=='breeder' || guest.is_admin || guest.home_closed_at || guest.phone!==phone.slice(1) ||
       guest.desk_contact_id!==(contact?.id ?? null)))) return {review:true};
   if (contact && (contact.suspect || contact.disposition!=='customer')) return {review:true};
   if (contact) {
@@ -93,11 +97,22 @@ async function lookup(db, phone) {
   }
   if (guest) {
     const hasOrders = await db.query(`SELECT FROM orders WHERE user_id=$1 AND status='delivered' AND total>0
-      AND created_by IS NOT NULL LIMIT 1 FOR SHARE`,[guest.id]);
+      AND created_by IS NOT NULL AND coalesce(details->>'kind','breeder')='breeder' LIMIT 1 FOR SHARE`,[guest.id]);
     if (!hasOrders.rowCount) return {review:true};
     return {guest,contact};
   }
   return contact ? {contact} : {fresh:true};
+}
+
+// Called under the same phone and account locks as restoreLegacy(). An
+// archive match grants membership only, never a transfer of data or balances.
+async function retailMember(db,user) {
+  const {contact}=await lookup(db,user.phone,user.id);
+  if (!contact) return false;
+  const subject=user.desk_contact_id?'c'+contact.id:'u'+user.id;
+  const assigned=await db.query('SELECT manager FROM analytics_actions WHERE subject=$1 ORDER BY id DESC LIMIT 1',[subject]);
+  if(!assigned.rows[0]?.manager)await openCase(db,'assign',user.phone,user);
+  return true;
 }
 
 async function register(db, step, proof, input) {
@@ -110,7 +125,7 @@ async function register(db, step, proof, input) {
   if (guest || contact) {
     const order = guest && typeof input.order==='string' && /^[1-9]\d{0,9}$/.test(input.order)
       && (await db.query(`SELECT FROM orders WHERE id=$1::bigint AND user_id=$2
-        AND status='delivered' AND total>0 AND created_by IS NOT NULL FOR SHARE`,[input.order,guest.id])).rowCount>0;
+        AND status='delivered' AND total>0 AND created_by IS NOT NULL AND coalesce(details->>'kind','breeder')='breeder' FOR SHARE`,[input.order,guest.id])).rowCount>0;
     const guestProof = order && input.name.toLowerCase()===guest.name.trim().toLowerCase();
     const decision = await archive({tx:db},{verified:true,uniqueBuyer:true,retail:!!contact && !guest,guestProof});
     if (decision.requiresReview) return openCase(db,'archive',phone);
@@ -288,4 +303,4 @@ async function command(db, ctx, step, input) {
   return register(db,step,proof,input);
 }
 
-module.exports = {identity,archive,phoneBlocked,afterPassword,review,command};
+module.exports = {identity,archive,retailMember,phoneBlocked,afterPassword,review,command};

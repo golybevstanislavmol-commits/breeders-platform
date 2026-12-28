@@ -86,7 +86,11 @@ test('OPS-04 AC-09-31 · выезд до доплаты, проверка чер
    const id=await ride({payment:'qr_cash'});
    await step(id,'ready');
    await step(id,'shipped',2,'redelivery_due');await waiting(id);
+   const original=(await one('SELECT payments FROM ut_sandbox WHERE order_id=$1',id)).payments[0];
    await step(id,'settle');await step(id,'shipped');
+   const {payments}=await one('SELECT payments FROM ut_sandbox WHERE order_id=$1',id);
+   assert.deepEqual(payments[0],original);
+   assert.deepEqual(payments.map(r=>r.paid),[85000,12000]);
    assert.equal((await ut.state(db,id)).shipped,true);
    assert.equal(await one('SELECT FROM pay_attempts WHERE order_id=$1',id),undefined);
  });
@@ -143,11 +147,50 @@ test('OPS-04 AC-09-31 · выезд до доплаты, проверка чер
    await m.visit(path,{...form,action:'receiver',revision:2,allow:1});
    await step(id,'accept',3);await step(id,'ready',3);
    await step(id,'shipped',3,'redelivery_due');
-   await m.visit(path,{...form,action:'pickup',revision:3,point:'TEST-MSK',date:moscowDay(3)});
+   await m.visit(path,{...form,action:'pickup',revision:3,point:'TEST-MSK',date:moscowDay(3),fee:'0'});
    await step(id,'accept',4);await step(id,'ready',4);
    assert.equal((await status(id)).due,80000);
    await step(id,'shipped',4);
    assert.equal((await ut.state(db,id)).shipped,true);
+ });
+ await t.test('OPS-05 · выезд был до согласования повторной доставки. Сохраняем согласованную плату при самовывозе',async()=>{
+   const id=await ride({payment:'qr_cash'});
+   await waiting(id);
+   const path='/manager/v2-orders/'+id;
+   const pickup={action:'pickup',agreed:1,recipient:'previous',reason:'Выезд согласован',
+     revision:2,point:'TEST-MSK',date:moscowDay(2)};
+   assert.match(await m.visit(path),/Оставить за прежний выезд/);
+   await m.visit(path+'/ops',pickup,422);
+   await m.visit(path+'/ops',{...pickup,fee:'30'});
+   const row=await one('SELECT total,details FROM orders WHERE id=$1',id);
+   assert.equal(row.details.pickupTripCents,3000);
+   assert.equal(+row.total,830);
+   await step(id,'accept',3);
+   assert.match(await m.visit(path),/Переплата · 20 ₽/);
+ });
+ await t.test('OPS-05 AC-09-34 AC-09-35 AC-09-36 · согласованная часть платы, прежний получатель и переплата',async()=>{
+   const id=await first('qr_cash');
+   const path='/manager/v2-orders/'+id+'/ops';
+   const original=await one('SELECT details FROM orders WHERE id=$1',id);
+   const change={action:'pickup',recipient:'previous',agreed:1,revision:1,fee:'200',point:'TEST-MSK',date:moscowDay(1)};
+   await m.visit(path,change,422);
+   const body={...change,fee:'200',reason:'Согласовано с покупателем'};
+   await m.visit(path,{...body,fee:'600'},422);
+   await m.visit(path,{...body,fee:'20',date:'2020-01-01'},422);
+   await m.visit(path,{...body,fee:'20',recipient:'previous',phone:'+79000000000'});
+   const now=await one('SELECT total,details FROM orders WHERE id=$1',id);
+   assert.equal(Number(now.total),820);
+   assert.equal(now.details.recipientPhone,original.details.recipientPhone);
+   assert.equal(now.details.recipientScope,'deliveryOnly');
+   await step(id,'accept',2);
+   const card=await m.visit('/manager/v2-orders/'+id);
+   assert.match(card,/Согласованная плата за выезд/);
+   assert.match(card,/Переплата · 30 ₽/);
+   assert.match(card,/Заказ изменён на сайте/);
+   assert.match(card,/Подтверждено в 1С/);
+   assert.doesNotMatch(card,/Можно забирать/);
+   await step(id,'ready',2);
+   assert.match(await m.visit('/manager/v2-orders/'+id),/Можно забирать/);
  });
  await t.test('Первый платный и повторный бесплатный выезды не требуют доплаты',async()=>{
    const id=await ride({fee:'0',paid:false});

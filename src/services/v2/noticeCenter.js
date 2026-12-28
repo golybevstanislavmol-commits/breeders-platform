@@ -113,7 +113,7 @@ async function read(db,req){
    WHERE e.user_id=$1 AND e.recipient='buyer' AND ($3::bigint IS NULL OR e.id<$3)
      AND e.status IN ('sent','failed','review') AND (
       (o.user_id=$1 AND o.details->>'kind'=$2 AND e.kind IN ('accepted','changed','cancelled','payment_ready',
-        'payment_reminder','manual','received','refund','shipped','pickup_reminder','ready','delivery_failed'))
+        'payment_reminder','manual','received','refund','shipped','pickup_reminder','ready','delivery_failed','pickup_paused'))
       OR (e.order_id IS NULL AND e.kind='care' AND $2='owner')
       OR (e.order_id IS NULL AND e.kind='repeat' AND EXISTS(
         SELECT FROM rep_reminders r WHERE r.id::text=e.attrs->>'reminder' AND r.user_id=$1 AND r.kind=$2)))

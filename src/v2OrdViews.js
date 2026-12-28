@@ -96,6 +96,8 @@ function card(model,panels){
   const d=o.details,staff=ctx.manager,open=o.status==='new',cancelled=o.status==='cancelled';
   return html`${styles}<p><a href="${staff?'/manager/v2-orders':'/app/orders'}">← Заказы</a></p>
     <section class="panel"><h1 class="h1">${o.v2Label||"Заказ № "+o.id}</h1>
+      ${staff&&o.utNumber&&html`<button type="button" class="link" data-copy-ut="${o.utNumber}">Скопировать номер 1С</button>
+        <span role="status" data-copy-result></span><script src="/v2CopyUt.js" defer></script>`}
       <h2>${o.v2Stage||status(o)}</h2>
       ${requested&&!cancelled&&html`<p>Менеджер проверяет возможность отмены.</p>`}
       ${cancelled&&o.points_used>0&&html`<p>Возвращено баллов · ${o.points_used}</p>`}
@@ -144,13 +146,21 @@ function card(model,panels){
         ${lines(p.items)}${summary(p.details,p.total)}</details>`)}
       ${approved&&html`<p>Подтвердил · ${approved.name} · ${approved.created.toLocaleString('ru-RU',{timeZone:'Europe/Moscow'})} МСК</p>`}
       ${warehousePicker(o,model.stock)}
-      ${open&&(!model.stock||model.stock.check)&&html`<form method="post" class="form">
+      ${model.pickup&&html`<p role="alert">Пункт выдачи изменился. ${model.pickup.points.length?
+        'Согласуйте с покупателем пункт и дату самовывоза.':d.warehouse?'На складе заказа пока нет доступных пунктов выдачи.':
+        'У заказа нет склада выдачи. Проверьте привязку пункта с администратором и согласуйте переоформление.'}</p>`}
+      ${open&&(!model.stock||model.stock.check)&&(!model.pickup||model.pickup.points.length>0)&&html`<form method="post" class="form">
         ${model.stock&&html`<strong>Склад для подтверждения · ${model.stock.choices.find(x=>x.id===model.stock.warehouse).label}</strong>
           ${field('warehouse',model.stock.warehouse)}${field('warehouseCheck',model.stock.check)}`}
         ${field('revision',o.edit_revision)}${field('action','approve')}
+        ${model.pickup&&html`${field('pickupCheck',model.pickup.check)}
+          <label>Пункт выдачи<select name="pickupPoint" required><option value="">Выберите пункт</option>
+            ${model.pickup.points.map(p=>html`<option value="${p.point}">${p.city}, ${p.address} · ${p.hours}</option>`)}
+          </select></label>
+          <label>Согласованная дата самовывоза<input type="date" name="pickupDate" required></label>`}
         ${d.feeCents===null&&html`<label>Согласованная доставка, ₽<input name="fee" inputmode="decimal" required></label>`}
         ${model.needsDate&&html`<label>Согласованная дата<input name="date" type="date" required></label>`}
-        ${contactRequired?html`<button class="btn" name="agreed" value="1">Согласовано с клиентом · Подтвердить</button>`:
+        ${contactRequired||model.pickup?html`<button class="btn" name="agreed" value="1">Согласовано с клиентом · Подтвердить</button>`:
           html`<button class="btn">Подтвердить</button>`}</form>`}
       ${canCancel&&html`<details><summary>Отменить заказ</summary>
         <p>Заказ не уйдёт в 1С.${o.points_used>0&&' Вернём баллы · '+o.points_used}</p>
@@ -167,7 +177,10 @@ function list(rows,staff){
     ${!rows.length&&html`<p>Заказов пока нет.</p>`}
     ${rows.map((o,index)=>html`${!staff&&(!index||rows[index-1].active!==o.active)&&html`<h2>${o.active?'Активные':'История'}</h2>`}
       <article><hr><h3><a href="${prefix}/${o.id}">Заказ № ${o.id} · ${rub(o.total)}</a></h3>
-      <p>${o.delivery_status==='failed'?'Не удалось вручить заказ':o.status==='confirmed'&&o.shipped&&o.details.method==='delivery'?'У курьера':
+      ${staff&&o.ut_number&&html`<p>1С № ${o.ut_number}${!o.covered&&!o.ut_issue&&' · Ждем расходник'}</p>`}
+      ${staff&&o.ut_issue&&html`<p role="alert">${o.ut_issue==='mismatch'?'Расхождение с 1С':'Проверьте обмен с 1С'}</p>`}
+      ${staff&&o.bankPaid&&html`<p>Сбер · Оплачено${o.awaitingUt&&' · Ждём отражения в 1С'}</p>`}
+      <p>${o.pickup_hold&&o.status==='confirmed'&&!o.shipped?'Выдача приостановлена':o.delivery_status==='failed'?'Не удалось вручить заказ':o.status==='confirmed'&&o.shipped&&o.details.method==='delivery'?'У курьера':
         o.status==='confirmed'&&(o.ready||o.shipped)&&o.details.method==='pickup'?'Можно забирать':status(o)} · ${o.details.paymentLabel}</p></article>`)}</section>`;
 }
 module.exports={checkout,card,list};

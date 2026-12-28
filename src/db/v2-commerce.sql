@@ -21,3 +21,29 @@ CREATE TABLE IF NOT EXISTS v2_baskets (
   PRIMARY KEY(user_id,kind),
   FOREIGN KEY(user_id,kind) REFERENCES iam_memberships(user_id,kind) ON DELETE CASCADE
 );
+
+-- The comparison belongs to an approved role, independently of the basket
+-- quantities. Losing access must erase the previous price even without a visit.
+ALTER TABLE v2_baskets ADD COLUMN IF NOT EXISTS seen jsonb;
+CREATE OR REPLACE FUNCTION v2_forget_cart_prices() RETURNS trigger
+LANGUAGE plpgsql AS $$
+BEGIN
+  UPDATE v2_baskets SET seen=NULL WHERE user_id=NEW.user_id AND kind=NEW.kind AND seen IS NOT NULL;
+  RETURN NEW;
+END $$;
+CREATE OR REPLACE TRIGGER v2_forget_cart_prices
+AFTER UPDATE OF status,revision ON iam_memberships
+FOR EACH ROW WHEN (OLD.status IS DISTINCT FROM NEW.status OR OLD.revision IS DISTINCT FROM NEW.revision)
+EXECUTE FUNCTION v2_forget_cart_prices();
+
+-- Closing the account revokes sessions without necessarily changing membership.
+CREATE OR REPLACE FUNCTION v2_forget_user_prices() RETURNS trigger
+LANGUAGE plpgsql AS $$
+BEGIN
+  UPDATE v2_baskets SET seen=NULL WHERE user_id=NEW.id AND seen IS NOT NULL;
+  RETURN NEW;
+END $$;
+CREATE OR REPLACE TRIGGER v2_forget_user_prices
+AFTER UPDATE ON users
+FOR EACH ROW WHEN (OLD.access_epoch IS DISTINCT FROM NEW.access_epoch)
+EXECUTE FUNCTION v2_forget_user_prices();

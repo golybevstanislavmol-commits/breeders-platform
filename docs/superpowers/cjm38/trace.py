@@ -25,7 +25,8 @@ lookup = defaultdict(list)
 for task in tasks:
     for key in re.findall(r'LL\d\d-\d\d-\d\d', task[9]):
         lookup[key].append(task)
-    assert (folder/task[12].split(' · ')[0]).is_file(), task[0]
+    for item in task[12].split(' · '):
+        assert (folder/item).is_file() or re.fullmatch(r'[0-9a-f]{7,40}', item), (task[0], item)
     for path in task[8].split(', '):
         assert (root/path).is_file(), (task[0], path)
 assert names.keys() == lookup.keys(), set(names) ^ set(lookup)

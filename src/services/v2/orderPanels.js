@@ -9,7 +9,7 @@ function stage(o,s,staff){
  if(!s?.posted)return staff&&o.status==='confirmed'?'Ждём подтверждения 1С':'Заказ согласовывается';
  if(o.details.method==='delivery'&&s.shipped)return 'У курьера';
  if(o.details.method==='pickup'&&(s.ready||s.shipped))return 'Можно забирать';
- return s.covered?'Заказ на сборке':'Ждём часть товаров';
+ return s.covered?'Заказ на сборке':staff?'Ждем расходник':'Ждём часть товаров';
 }
 const labels={pending:'Ожидает оплаты',waiting:'Заказ согласовывается',paid:'Оплачено',expired:'Срок оплаты истёк'};
 const money=cents=>rub(cents/100);
@@ -52,17 +52,23 @@ async function panels(db,req,o,{staff}){
  const b=link?await pay.sync(db,o.id,{register:false}):null;
  const cancelled=o.status==='cancelled';
  const current=!cancelled&&s?.posted&&s.revision===o.edit_revision&&(!s.issue||s.issue==='settlement');
- const label=stage(o,current?s:null,staff);
+ const hold=!cancelled&&!s?.shipped&&await require('./pointHold').held(db,o.details);
+ const label=hold?'Выдача приостановлена':stage(o,current?s:null,staff);
  const changes=current&&ut.changes({},{initial:s.first_terms||s.first_snapshot,changes:[s.last_terms||s.last_snapshot]});
  const settle=current&&Number(s.paid)>=Math.round(o.total*100)&&!s.issue;
  const publicId=ut.accepted({},{site:o.id,number:s?.number,posted:s?.posted}).label;
  o.v2Label=staff&&s?.number?'Заказ № '+o.id+' · 1С № '+s.number:publicId;
+ o.utNumber=staff&&s?.number;
  o.v2Stage=label;
  o.canRepeat=!staff&&settle&&s.shipped&&!!(await ut.one(db,
    'SELECT 1 FROM rep_lines WHERE order_id=$1 AND uid=$2 AND kind=$3 LIMIT 1',[o.id,o.user_id,o.details.kind]));
  const ops=cancelled&&staff?'':await require('./ops').panel(db,req,o,{staff});
  if(cancelled)o.v2Stage=label;
  return html`
+  ${hold&&html`<p class="panel" role="alert">${staff?'Согласуйте новую дату с покупателем после открытия пункта.':'Пока не приезжайте в пункт выдачи. Менеджер согласует с вами новую дату.'}</p>`}
+  ${!cancelled&&o.details.redeliveryCents!=null&&html`<p><b>Повторный выезд · ${money(o.details.redeliveryCents)}</b>
+    ${b?.due>0&&!b.review&&b.state!=='refunded'&&html`<br>Осталось оплатить · ${money(b.due)}`}</p>`}
+  ${!cancelled&&o.details.pickupTripCents!=null&&html`<p>Согласованная плата за выезд · <b>${money(o.details.pickupTripCents)}</b></p>`}
   ${b&&payment(o,b,staff,Number(s?.paid||0))}
   ${cancelled&&!staff&&await require('./pickupNotice').panel(db,o)}
   ${!cancelled&&await orderPoints(db,o,{staff,settledAndShipped:settle&&s.shipped})}
@@ -71,11 +77,18 @@ async function panels(db,req,o,{staff}){
        <li>${s.covered?'Состав собран':'Сборка'}</li>
        ${(s.shipped||s.ready&&o.details.method==='pickup')&&html`<li>${label}</li>`}</ol>
     ${difference.render(changes)}</section>`}
-  ${staff&&s?.issue&&html`<p role="alert">Проверьте обмен · ${s.issue==='terms'?'Склад, сумму и услугу доставки':s.issue}</p>`}
-  ${staff&&o.status==='new'&&o.details.kind==='breeder'&&html`<a href="/manager/v2-kits/${o.id}">Проверить наборы</a>`}
+  ${staff&&s?.issue&&s.issue!=='mismatch'&&html`<p role="alert">Проверьте обмен · ${({
+    terms:'Склад, сумма и услуга доставки',settlement:'Поступления по заказу',missing:'Документ не найден',
+    unknown:'Подтверждение не получено',revision:'Изменилась версия заказа'
+  })[s.issue]||'Требуется сверка с 1С'}</p>`}
+  ${staff&&await require('./utHistory').panel(db,o.id,s?.issue)}
+  ${staff&&['new','confirmed'].includes(o.status)&&o.details.kind==='breeder'&&html`<a href="/manager/v2-kits/${o.id}">Проверить наборы</a>`}
   ${ops}
   ${b?.canPay&&await require('./msg').panel(db,req,o,{staff})}
   ${!cancelled&&await require('./ret').panel(db,req,o,{staff})}
-  ${!link&&current&&html`<p>${settle?'Оплачено':o.details.paymentLabel} · ${rub(Number(s.paid)/100)}</p>`}`;
+  ${!link&&current&&!s.issue&&html`<p>${settle?'Оплачено':o.details.paymentLabel} · ${money(Number(s.paid))}</p>
+    ${!settle&&o.details.redeliveryCents!=null&&html`<p>Осталось оплатить · ${money(Math.round(o.total*100)-Number(s.paid))}</p>`}
+    ${Number(s.paid)>Math.round(o.total*100)&&!(await require('./ret').signal(db,o.id)).blocked&&html`<p role="status">
+      Переплата · ${money(Number(s.paid)-Math.round(o.total*100))}. ${staff?'Согласуйте возврат с покупателем.':'Менеджер согласует с вами возврат.'}</p>`}`}`;
 }
 module.exports=panels;

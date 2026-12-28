@@ -30,7 +30,7 @@ async function current(db,uid,kind) {
 
 async function checkedUser(db,actor) {
   const {rows:[user]}=await db.query('SELECT * FROM users WHERE id=$1 FOR UPDATE',[actor.id]);
-  if(!user || user.role!=='breeder' || user.desk_guest || user.staff_login || user.is_admin || user.access_epoch!==actor.access_epoch ||
+  if(!user || user.home_closed_at || user.role!=='breeder' || user.desk_guest || user.staff_login || user.is_admin || user.access_epoch!==actor.access_epoch ||
     !(await db.query('SELECT FROM verified_phones WHERE uid=$1 AND phone=$2',[user.id,user.phone])).rowCount)
     stop(403,'Сначала подтвердите телефон для входа.');
   return user;
@@ -67,6 +67,20 @@ async function submit(db,actor,kind,b,target) {
   return current(db,id,kind);
 }
 
+// Pending members may connect the simulator for the current application,
+// without access to orders or to the approved customer's notification inbox.
+async function connectTelegram(db,actor,kind,b){
+  await crm.lock(db);
+  const user=await checkedUser(db,actor);
+  const {rows:[row]}=await db.query(`SELECT a.id,m.revision,v.epoch
+    FROM iam_applications a JOIN iam_memberships m USING(user_id,kind)
+    JOIN iam_active v USING(user_id,kind)
+    WHERE a.user_id=$1 AND a.kind=$2 AND m.status IN ('pending','clarify') FOR SHARE OF a,m,v`,[user.id,kind]);
+  if(!row||String(row.id)!==b.application||String(row.revision)!==b.revision||String(row.epoch)!==b.epoch)
+    stop(409,'Заявка уже изменилась. Откройте её снова.');
+  await require('./noticeCenter').connectTg(db,user.id);
+}
+
 // Re-read the actor, the current assignee and the decision under locks. Assignment
 // to this review never changes who handles the customer's future orders.
 async function decide(db,actor,appId,b) {
@@ -75,6 +89,7 @@ async function decide(db,actor,appId,b) {
   const {rows:[user]}=await db.query(`SELECT u.* FROM users u JOIN iam_applications a ON a.user_id=u.id
     WHERE a.id=$1 FOR UPDATE OF u`,[appId]);
   if(!user) stop(404,'Нет заявки.');
+  if(user.home_closed_at||user.desk_guest||user.is_admin||user.role!=='breeder')stop(409,'Заявка недоступна.');
   const {rows:[staff]}=await db.query(`SELECT * FROM users WHERE id=$1 AND NOT EXISTS
     (SELECT FROM iam_absences WHERE manager_id=$1 AND until_at>now()) FOR SHARE`,[actor.id]);
   if(!staff || !isStaff(staff) || staff.access_epoch!==actor.access_epoch || user.id===actor.id) stop(403,'Нет доступа.');
@@ -160,8 +175,8 @@ async function queue(db,uid){
     FROM iam_applications a JOIN iam_memberships m USING(user_id,kind) JOIN crm_reviewers r ON r.id=a.id
       LEFT JOIN crm_staff s ON s.id=r.worker JOIN users u ON u.id=a.user_id
       LEFT JOIN verified_phones v ON v.uid=u.id AND v.phone=u.phone
-    WHERE m.status IN ('pending','clarify')
+    WHERE m.status IN ('pending','clarify') AND u.home_closed_at IS NULL AND u.role='breeder' AND NOT u.desk_guest AND NOT u.is_admin
     ORDER BY (m.status='pending' AND EXISTS(SELECT FROM iam_application_events e
       WHERE e.application_id=a.id AND e.action='amend')) DESC,a.due_at NULLS LAST,a.submitted`,[uid])).rows;
 }
-module.exports={contacted,fields,text,current,submit,decide,queue,stop,policy,deadline,settings};
+module.exports={connectTelegram,contacted,fields,text,current,submit,decide,queue,stop,policy,deadline,settings};

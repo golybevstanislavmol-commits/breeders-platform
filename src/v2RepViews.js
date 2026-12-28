@@ -1,13 +1,16 @@
 'use strict';
-const {html,rub,date,dateTime}=require('./html');
+const {html,rub,date}=require('./html');
+const dateTime=d=>new Date(d).toLocaleString('ru-RU',{timeZone:'Europe/Moscow',dateStyle:'short',timeStyle:'short'})+' МСК';
 const {moscowDay}=require('./delivery/runs');
 const hidden=(k,v)=>html`<input type="hidden" name="${k}" value="${v}">`;
 const identity=m=>['context','kind','revision','epoch'].map(k=>hidden(k,m[k]));
 const product=p=>[p.name,p.pack].filter(Boolean).join(' · ');
 const member=k=>k==='owner'?'Владелец':'Заводчик';
-const stage={late:'Задержка',soon:'Скоро повтор',later:'Следующая покупка',manual:'Выберите дату'};
-const description=f=>f.day?html`${date(f.day)} · обычно через ${f.days} дн. · ${f.count} дней покупки
-  ${f.approximate&&' · Объём изменился, дата приблизительная'}`:'Пока мало покупок для прогноза.';
+const stage={late:'Задержка',soon:'Скоро повтор',later:'Следующая покупка',manual:'Мало истории'};
+const description=f=>html`${f.day?html`${showDay(f.day)} · обычно через ${f.days} дн.
+  ${f.left<0&&' · Задержка '+(-f.left)+' дн.'}
+  ${f.approximate&&' · Объём изменился, дата приблизительная'}`:'Пока мало покупок для прогноза.'}
+  <br>Дни покупок · ${f.dates.map(showDay).join(', ')}`;
 const orderLink=(id,staff)=>html`<a href="${staff?'/manager/v2-orders':'/app/orders'}/${id}">№ ${id}</a>`;
 
 function summary(m,staff){
@@ -18,6 +21,7 @@ function summary(m,staff){
  ${m.rows.map(p=>html`<section class="panel"><b>${product(p)}</b>
  <p>${p.qty} шт. ${p.allowed?' × '+rub(p.price):' · Временно недоступен'}
  ${p.allowed&&p.shortage&&' · Срок всей партии согласует менеджер'}</p>
+ ${!p.allowed&&!staff&&html`<a href="/app/shop?${new URLSearchParams({q:p.name})}">Подобрать замену</a>`}
  ${p.duplicates.length>0&&html`<p>Уже есть в открытом заказе ${p.duplicates.map(id=>orderLink(id,staff))}. Проверьте его перед повтором.</p>`}
  ${p.existing>0&&html`<label>В корзине ${p.existing}
  <select required name="choice_${p.id}"><option value="">Выберите количество</option>
@@ -25,7 +29,7 @@ function summary(m,staff){
  <option value="add">Добавить ещё ${p.qty} · всего ${p.existing+p.qty}</option></select></label>`}
  </section>`)}
  ${m.q.q.discount>0&&html`<p>Скидка ${rub(m.q.q.discount/100)}
- ${m.q.rules.filter(x=>m.q.q.applied.includes(x.id)).map(x=>html` · ${x.title}`)}</p>`}
+ ${m.q.rules.filter(x=>m.q.q.applied.includes(x.id)).map(x=>html` · ${x.title} · до ${showDay(x.until)} включительно`)}</p>`}
  <p><strong>Доступные товары · ${rub(m.q.q.total/100)}</strong></p>
  ${m.rows.some(p=>p.allowed)?html`<p>Полный расчёт после изменения количества · ${staff?'при оформлении':'в корзине'}.</p>`:
  html`<p>В этот раз повторять нечего. ${!staff&&html`<a href="/app/shop">Выбрать другие товары</a>`}</p>`}`;
@@ -34,7 +38,7 @@ const channel={email:'Электронная почта',telegram:'Telegram'};
 const showDay=day=>day.split('-').reverse().join('.');
 function card(m,p){
  const active=p.channels.length>0;
- const f=p.prediction;
+ const f=p.pending?.length?null:p.prediction;
  const day=active&&p.day>moscowDay()?p.day:f?.day>moscowDay()?f.day:'';
  const status=active?'Запланировано':p.matched?'Напоминание снято':p.sent?'Отправлено':p.revision?'Отключено':'';
  return html`<article id="reminder-${p.id}" class="rep-food">
@@ -42,7 +46,8 @@ function card(m,p){
   ${active&&html`<p class="rep-day"><strong>${showDay(p.day)} · 10:00 МСК</strong>
     <span>${p.channels.map(c=>channel[c]).join(' и ')}</span></p>`}
   ${p.matched&&html`<p>Прежнее напоминание отменено при оформлении заказа на эту фасовку.</p>`}
-  ${!m.stopped&&html`<p class="rep-note">${f?.day?html`Обычно раз в ${f.days} дн. · по истории покупок ${showDay(f.day)}.
+  ${p.pending?.length?html`<p class="rep-note">Эта фасовка уже в заказе ${p.pending.map(id=>orderLink(id,false))}.
+    ${m.choices.length>0&&!active&&'Новую дату можно выбрать вручную.'}</p>`:!m.stopped&&html`<p class="rep-note">${f?.day?html`Обычно раз в ${f.days} дн. · по истории покупок ${showDay(f.day)}.
      ${f.approximate&&'Объём менялся, дата приблизительная.'}`:m.choices.length?'Пока мало покупок для прогноза. Выберите дату вручную.':'Пока мало покупок для прогноза.'}</p>`}
   ${m.choices.length>0&&html`<form method="post">${identity(m.iam)}${hidden('pid',p.id)}${hidden('reminderRevision',p.revision)}
    ${hidden('reminderStamp',p.stamp)}
@@ -81,14 +86,16 @@ function customer(m){
 }
 function fields(m){
  const options=id=>html`<label>Закреплённая фасовка<select name="pid"><option value="">Без закрепления</option>
+  ${id&&!m.products.some(p=>p.id===id)&&html`<option selected value="${id}">Временно недоступна · фасовка № ${id}</option>`}
   ${m.products.map(p=>html`<option value="${p.id}" ${p.id===id&&'selected'}>${product(p)}</option>`)}</select></label>`;
  const save=html`${hidden('kind',m.iam.kind)}<button class="btn" name="action" value="pin">Сохранить в общем профиле</button>`;
- return html`${m.pets.map(p=>html`<form class="form panel" method="post">${hidden('pet',p.id)}
- <h3>${p.pet||'Питомец'} · ${p.breed} · ${p.born?date(p.born):p.age}</h3>
- <p>${p.breeder} ${p.kennel} ${(p.feed||p.recommendation)&&' · Рекомендация заводчика — ' + (p.feed||p.recommendation)}</p>
+ return html`${m.pets.map(p=>html`<form class="form panel" method="post">${hidden('pet',p.id)}${hidden('profileStamp',p.stamp)}
+ <h3>${[p.pet||'Питомец',p.breed,p.born?showDay(p.born):p.age].filter(Boolean).join(' · ')}</h3>
+ ${(p.breeder||p.kennel)&&html`<p>${[p.breeder,p.kennel].filter(Boolean).join(' · ')}</p>`}
+ ${(p.feed||p.recommendation)&&html`<p>Рекомендация заводчика · ${p.feed||p.recommendation}</p>`}
  <label>Вес, кг<input name="weight" value="${p.weight_grams&&p.weight_grams/1000}"></label>
- <label>Питание<input name="diet" maxlength="300" value="${p.diet}"></label>${options(p.food_id)}${save}</form>`)}
- ${m.kennels.map(k=>html`<form class="form panel" method="post">${hidden('kennel',k.id)}<h3>${k.title}</h3>
+ <label>Питание<input name="diet" maxlength="400" value="${p.diet}"></label>${options(p.food_id)}${save}</form>`)}
+ ${m.kennels.map(k=>html`<form class="form panel" method="post">${hidden('kennel',k.id)}${hidden('profileStamp',k.stamp)}<h3>${k.title}</h3>
  <p>Помёты · ${k.litters} · Наборов выдано · ${k.kits} · Приглашённые семьи · ${k.families}</p>
  <label>Город<input name="city" value="${k.city}"></label><label>Породы<input name="breeds" value="${k.breeds}"></label>
  <label>Взрослые<input name="adults" type="number" min="0" value="${k.adults||0}"></label>
@@ -117,7 +124,7 @@ function profile(m){
  ${stopped?html`<p>Не связываться по повтору</p>`:html`<a href="tel:${phone}">Позвонить</a>`}
  <p><a href="${create}?kind=${m.iam.kind}">Создать заказ</a></p>
  ${m.active.length>0&&html`<p>В работе ${m.active.map(a=>orderLink(a.id,true))}</p>`}
- ${first&&html`<p>Ближайшее дело · ${first.title} · ${dateTime(first.due_at)}</p>`}
+ ${first&&html`<p>Ближайшее дело · <a href="/manager/crm/tasks/${first.id}">${first.title}</a> · ${dateTime(first.due_at)}</p>`}
  <section class="panel">${summary(m,true)}
  ${m.rows.some(x=>x.allowed)&&html`<form class="form" action="${create}" method="get">
  ${hidden('repeat',m.order.token)}${hidden('kind',m.iam.kind)}
@@ -129,26 +136,42 @@ function profile(m){
  ${m.familiar.map(p=>html`<p>${product(p)} · заказов ${p.count}</p>`)}</section>${terms(m.eligibility)}
  ${fields(m)}
  ${!stopped&&m.forecasts.map(f=>{
-   const task=m.tasks.find(t=>t.repeat_product===f.id);
+   const task=m.tasks.find(t=>t.repeat_product===f.id&&t.repeat_kind===m.iam.kind);
    return html`<form method="post" class="panel form"><b>${stage[f.stage]} · ${product(m.orders.flatMap(o=>o.lines).find(l=>l.id===f.id))}</b>
-   <p>${description(f)}</p>${task?html`<p>Уже назначено · ${dateTime(task.due_at)}</p>`:html`
+   <p>${description(f)}</p>${task?html`<p>Уже назначено · ${dateTime(task.due_at)} · <a href="/manager/crm/tasks/${task.id}">Открыть задачу</a></p>`:!f.day?
+   html`<a href="/manager/crm/clients/${subject}#contact">Запланировать обычный контакт</a>`:html`
    ${hidden('kind',m.iam.kind)}${hidden('pid',f.id)}
    <label>Следующий контакт по Москве<input type="datetime-local" name="due" required></label>
-   <label><input name="allowed" type="checkbox" value="1" required>Разрешение на связь проверено</label>
+   <label class="check"><input name="allowed" type="checkbox" value="1" required>Разрешение на связь проверено</label>
    <button class="btn" name="action" value="task">Назначить задачу</button>`}</form>`;
  })}`;
+}
+function workItem(w){
+ const [url,label]={
+   application:['/manager/applications#application-','Заявка'],
+   order:['/manager/crm/orders/','Заказ'],
+   task:['/manager/crm/tasks/','Задача']
+ }[w.type];
+ return html`<p><a href="${url}${w.id}">${label} № ${w.id}</a>${w.title&&' · '+w.title}
+   ${w.unassigned&&' · Без исполнителя'}${w.overdue&&' · Просрочено'}${w.due&&' · '+dateTime(w.due)}</p>`;
 }
 function queue({rows,report:r}){
  return html`<h1>Повторные покупки</h1><p>Прогноз по последним 3–5 дням покупок каждой фасовки. Звонки автоматически не назначаются.</p>
  ${['late','soon'].map(k=>html`<section class="panel"><h2>${stage[k]}</h2>
+ ${!rows.some(x=>x.stage===k)&&html`<p>Пока нет клиентов в этом списке.</p>`}
  ${rows.filter(x=>x.stage===k).map(x=>html`<p><a href="/manager/repeat/${x.subject}?kind=${x.kind}">${x.name}</a> · ${x.product} ${x.pack}<br>${description(x)}</p>`)}</section>`)}
  ${r&&html`<h2>Работа отдела</h2>
  <details class="panel"><summary>Нуждаются во внимании · ${r.work.length}</summary>
- ${r.work.map(a=>html`<p>${orderLink(a.order_id,true)} ${a.unassigned&&'Без исполнителя'} ${a.overdue&&'Просрочено'}</p>`)}</details>
+ ${r.work.length?r.work.map(workItem):html`<p>Нет просроченных дел и дел без исполнителя.</p>`}</details>
+ <h3>Результаты за период</h3>
  <form class="form panel" method="get"><label>С<input name="from" type="date" value="${r.from}"></label>
  <label>По<input name="to" type="date" value="${r.to}"></label><button class="btn">Показать</button></form>
- ${r.people.map(p=>html`<details class="panel"><summary>${p.name} · повторов ${p.repeats} · ${rub(p.revenue/100)}</summary>
- <p>Покупки ${p.sales.map(id=>orderLink(id,true))}</p><p>Подтверждения · ${p.confirmed} ${p.approvals.map(id=>orderLink(id,true))}</p>
- <p>Выполнено задач · ${p.done}</p></details>`)}`}`;
+ ${r.people.map(p=>html`<details class="panel"><summary>${p.name} · в работе сейчас ${p.open.length} · повторов ${p.repeats} · ${rub(p.revenue/100)}</summary>
+ ${p.open.length>0&&html`<h3>Сейчас в работе</h3>${p.open.map(workItem)}`}
+ <h3>За выбранный период</h3>
+ <p>Повторные покупки · ${p.repeats} ${p.sales.map(id=>orderLink(id,true))}</p><p>Подтверждения · ${p.confirmed} ${p.approvals.map(id=>orderLink(id,true))}</p>
+ <p>Выполнено задач · ${p.done}</p>
+ ${p.done>p.completed.length&&html`<p>Показаны последние ${p.completed.length}. Уточните период, чтобы увидеть остальные.</p>`}
+ ${p.completed.map(t=>html`<p>№ ${t.id} · ${t.title} · ${dateTime(t.at)}</p>`)}</details>`)}`}`;
 }
 module.exports={profile,queue,customer,calendar};

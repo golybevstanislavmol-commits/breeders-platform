@@ -3,10 +3,10 @@ const { inTx } = require('../db/transaction');
 const { page,flash } = require('../http/pages');
 const { wrap } = require('../http/access');
 const { isStaff,isLead } = require('../department');
-const { memberLabel, titles } = require('../http/clubAccess');
+const { memberLabel, titles, telegramOffer } = require('../http/clubAccess');
 const { html } = require('../html');
 const dateTime=d=>d ? new Date(d).toLocaleString('ru-RU',{timeZone:'Europe/Moscow',dateStyle:'short',timeStyle:'short'})+' МСК' : '';
-const { current,submit,decide,queue,text,stop,policy,settings } = require('../services/v2/applications');
+const { current,connectTelegram,submit,decide,queue,text,stop,policy,settings } = require('../services/v2/applications');
 const { kinds, safeTarget } = require('../services/v2/iam');
 
 const handle=fn=>wrap(async(req,res,next)=>{
@@ -100,7 +100,16 @@ module.exports = function register(app) {
     if(!kinds.includes(kind)) return res.sendStatus(404);
     const row=await current(pool,req.user.id,kind);
     req.clubStatus=null;
-    page(req,res,'Моя заявка',form(kind,row,req.user,null,null,req.query.returnTo));
+    const choice=req.iam?.kind===kind&&telegramOffer(req.iam,req.applicationTelegram,safeTarget(req.query.returnTo));
+    page(req,res,'Моя заявка',html`${form(kind,row,req.user,null,null,req.query.returnTo)}${choice}`);
+  }));
+  app.post(url+'/telegram',handle(async(req,res)=>{
+    const {kind}=req.params;
+    if(!kinds.includes(kind))return res.sendStatus(404);
+    await inTx(db=>connectTelegram(db,req.user,kind,req.body));
+    const path=req.body.returnTo;
+    const back=['/app/cart','/app/shop','/app/profile'].includes(path)?path:safeTarget(path);
+    res.redirect(303,back||'/app/application/'+kind);
   }));
   app.post(url,handle(async(req,res)=>{
     const {kind}=req.params;

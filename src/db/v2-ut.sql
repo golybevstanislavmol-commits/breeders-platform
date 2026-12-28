@@ -91,3 +91,12 @@ INSERT INTO v2_events(order_id,kind,event_key,info)
  FROM ut_state WHERE shipped OR shipped_at IS NOT NULL
  ON CONFLICT(event_key) DO NOTHING;
 CREATE INDEX IF NOT EXISTS ut_payment_keys_order ON ut_payment_keys(order_id);
+
+-- A reversible comparison overlay. The stored invoice, order and payments stay intact.
+CREATE TABLE IF NOT EXISTS ut_demo_incident (
+ order_id integer PRIMARY KEY REFERENCES orders(id),
+ revision integer NOT NULL CHECK(revision>0),
+ generation integer NOT NULL CHECK(generation>0),
+ active boolean NOT NULL,
+ actor integer NOT NULL REFERENCES users(id)
+);

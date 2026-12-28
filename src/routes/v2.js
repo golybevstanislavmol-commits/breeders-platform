@@ -11,6 +11,12 @@ module.exports = function register(app) {
   const {pool}=require('../db');
   app.get('/app', wrap(async (req,res)=>{
     if(req.session.iamInvite) return res.redirect('/app/invitation');
+    if(!iam.safeTarget(req.session.iamTarget)&&req.session.iamTarget){
+      const requested=req.session.iamTarget;
+      delete req.session.iamTarget;
+      const order=await iam.ownOrder(pool,req.user,req.iam,requested);
+      if(order)return res.redirect(order);
+    }
     if(!req.iam) return res.redirect('/app/profile');
     if(req.iam.status==='denied') return res.redirect('/app/application/'+req.iam.kind);
     const target=iam.safeTarget(req.session.iamTarget) || iam.safeTarget(req.iam.target);

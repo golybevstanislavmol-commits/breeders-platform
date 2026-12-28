@@ -24,3 +24,10 @@ CREATE TABLE IF NOT EXISTS pay_case_tasks (
  task_id integer NOT NULL REFERENCES crm_tasks(id)
 );
 CREATE INDEX IF NOT EXISTS pay_case_by_task ON pay_case_tasks(task_id);
+
+ALTER TABLE v2_controls ADD COLUMN IF NOT EXISTS revision integer NOT NULL DEFAULT 0;
+CREATE TABLE IF NOT EXISTS v2_control_changes (
+ name text NOT NULL REFERENCES v2_controls(name),revision integer NOT NULL,
+ actor integer NOT NULL REFERENCES users(id),enabled boolean NOT NULL,
+ changed_at timestamptz NOT NULL DEFAULT now(), PRIMARY KEY(name,revision)
+);

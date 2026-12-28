@@ -44,7 +44,7 @@ async function book(db,id,kind){
 async function settings(db,lock=false){
   const {revision}=await one(db,'SELECT revision FROM ship_rules WHERE id'+(lock?' FOR SHARE':''));
   const payments=await list(db,"SELECT * FROM ship_payments ORDER BY (key='qr_cash') DESC,(key='online') DESC,key");
-  const points=await list(db,'SELECT * FROM ship_points ORDER BY point');
+  const points=await list(db,'SELECT * FROM ship_effective_points ORDER BY point');
   const calendar=await list(db,`SELECT zone,to_char(day,'YYYY-MM-DD') AS date,slot,is_full AS "full" FROM ship_runs
     WHERE day>=$1 ORDER BY day`,[moscowDay()]);
   const {config}=await zones.load(db,lock);
@@ -79,11 +79,11 @@ async function prepare(db,{iam,user},body={}){
     'saveRecipient','addressBase','addressId','kennelBase','kennelId','comment',...Object.keys(addressFields)];
   if(fields.some(k=>body[k]!=null&&typeof body[k]!=='string')) errors.push('Обновите форму оформления заказа.');
   const profile=await book(db,user.id,iam.kind);
+  const {cities}=await one(db,'SELECT cities FROM sku_config WHERE id FOR SHARE');
   const cfg=await settings(db,true);
   const {prefs,recipients}=profile;
-  const {cities}=await one(db,'SELECT cities FROM sku_config WHERE id FOR SHARE');
   const payments=cfg.payments.filter(p=>p[iam.kind]);
-  const points=cfg.points.filter(p=>p.enabled);
+  const points=cfg.points.filter(p=>p.enabled&&p.effective_warehouse);
   const {address,comment,...choice}=resolveAddress(body,user,profile,errors);
   const method=clean(body.method)||prefs.method||'delivery';
   const isPickup=method==='pickup';
@@ -93,7 +93,7 @@ async function prepare(db,{iam,user},body={}){
   if(!isPickup&&(!address.city||address.street.length<3)) errors.push('Укажите город, улицу и дом.');
   const matched=!isPickup&&cfg.config.enabled&&address.city&&address.street&&engine.quote(cfg.config,address);
   const route=matched?.matched?cfg.config.zones.find(z=>z.id===matched.zoneId):null;
-  const warehouse=isPickup?point?.warehouse||cities[cityKey(point?.city)]:route?cities[cityKey(route.warehouse)]:null;
+  const warehouse=isPickup?point?.effective_warehouse:route?cities[cityKey(route.warehouse)]:null;
   // An unlinked route or pickup point must never use another city's stock.
   const location={city:address.city,...(isPickup?{pickupWarehouse:warehouse||''}:route?{routeWarehouse:warehouse||''}:{})};
   const recipient=clean(body.recipient)||'me';
@@ -151,7 +151,7 @@ function quote(d,{goodsCents,rows=[]}){
   const needsApproval=isPickup?!complete:!chosen;
   const {collect,warn}=payChoice(d,{type:d.payment?.key,group:d.kind,forOther:d.recipientOther});
   const point=isPickup?d.point:null;
-  const snapshot={...(isPickup?{}:d.address),method:d.method,point:point?.point||null,city:isPickup?point?.city:d.address?.city,
+  const snapshot={...(isPickup?{pointGeneration:point?.generation||0}:d.address),method:d.method,point:point?.point||null,city:isPickup?point?.city:d.address?.city,
     address:isPickup?[point?.city,point?.address].join(', '):addressLabel(d.address||{}),
     warehouse:d.warehouse,route:route?.name||null,zoneId:route?.id||null,
     kennelId:d.kennelId,recipientName:d.recipientName,recipientPhone:d.recipientPhone,recipientOther:d.recipientOther,

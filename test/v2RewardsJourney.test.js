@@ -113,6 +113,9 @@ test('LED-01 LED-05 AC-09-03 AC-13-06 AC-15-02 AC-54-05 · три покупки
   // Reuse the reference and count, but substitute the cheaper first unit.
   const changed={...attempt,ref:'RET-1',lines:[{id:product,qty:1,cash:202666,ordinals:[1]}]};
   assert.equal((await run(tx=>led.refund(tx,changed))).matched,false);
+  // A site upgraded after the first correction retains the order of
+  // returns via RET units, not the default prefix of the order line.
+  await db.query('UPDATE led_refunds SET ordinals=NULL WHERE order_id=$1',[b.id]);
   await refund(b,units[1],202667);
   await check(546,560,3,802666);
   await refund(b,units[0],202666);

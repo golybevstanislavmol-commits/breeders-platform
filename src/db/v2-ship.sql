@@ -63,3 +63,45 @@ CREATE TABLE IF NOT EXISTS ship_rules (
   updated_at timestamptz NOT NULL DEFAULT now()
 );
 INSERT INTO ship_rules DEFAULT VALUES ON CONFLICT DO NOTHING;
+
+-- A reopening cannot revive invitations sent before a closure or relocation.
+ALTER TABLE ship_points ADD COLUMN IF NOT EXISTS generation integer NOT NULL DEFAULT 0;
+CREATE OR REPLACE FUNCTION ship_point_generation() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+ NEW.generation := OLD.generation + CASE WHEN NEW.generation IS DISTINCT FROM OLD.generation OR (OLD.enabled AND NOT NEW.enabled) OR
+   (OLD.city,OLD.address,OLD.warehouse) IS DISTINCT FROM (NEW.city,NEW.address,NEW.warehouse)
+   THEN 1 ELSE 0 END;
+ RETURN NEW;
+END $$;
+CREATE OR REPLACE TRIGGER ship_point_generation BEFORE UPDATE ON ship_points
+ FOR EACH ROW EXECUTE FUNCTION ship_point_generation();
+-- One effective pickup warehouse for checkout, operations and order lists.
+-- Mirror sku.normalizeCity, including Russian letters on databases with locale C.
+CREATE OR REPLACE FUNCTION ship_point_warehouse(explicit_id uuid, city_name text, cities jsonb)
+RETURNS uuid LANGUAGE sql IMMUTABLE AS $$
+ SELECT coalesce(explicit_id, (cities->>translate(
+   trim(regexp_replace(city_name,'[[:space:]]+',' ','g')),
+   'ABCDEFGHIJKLMNOPQRSTUVWXYZАБВГДЕЁЖЗИЙКЛМНОПРСТУФХЦЧШЩЪЫЬЭЮЯё',
+   'abcdefghijklmnopqrstuvwxyzабвгдеежзийклмнопрстуфхцчшщъыьэюяе'))::uuid)
+$$;
+CREATE OR REPLACE VIEW ship_effective_points AS
+ SELECT p.*,ship_point_warehouse(p.warehouse,p.city,c.cities) AS effective_warehouse
+ FROM sku_config c CROSS JOIN ship_points p WHERE c.id;
+
+-- A removal followed by a restoration must not reactivate an old invitation.
+CREATE OR REPLACE FUNCTION ship_point_city_changed() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+ UPDATE ship_points p SET generation=generation+1 WHERE p.warehouse IS NULL AND
+   ship_point_warehouse(NULL,p.city,OLD.cities) IS DISTINCT FROM ship_point_warehouse(NULL,p.city,NEW.cities);
+ RETURN NEW;
+END $$;
+CREATE OR REPLACE TRIGGER ship_point_city_changed AFTER UPDATE OF cities ON sku_config
+ FOR EACH ROW WHEN (OLD.cities IS DISTINCT FROM NEW.cities) EXECUTE FUNCTION ship_point_city_changed();
+
+CREATE OR REPLACE FUNCTION ship_on_hold(d jsonb) RETURNS boolean LANGUAGE sql STABLE AS $$
+ SELECT coalesce(d->>'method'='pickup' AND d->>'point' IS NOT NULL AND NOT EXISTS(
+    SELECT FROM ship_effective_points p WHERE p.point=d->>'point' AND p.enabled
+      AND p.generation::text=coalesce(d->>'pointGeneration','0')
+      AND p.effective_warehouse::text=d->>'warehouse'
+ ),false)
+$$;

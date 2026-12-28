@@ -41,6 +41,9 @@ CREATE UNIQUE INDEX IF NOT EXISTS rep_one_task ON crm_tasks(subject,repeat_kind,
 CREATE TABLE IF NOT EXISTS rep_matches(
  order_id int PRIMARY KEY REFERENCES orders(id),manager int REFERENCES users(id),created timestamptz NOT NULL DEFAULT now()
 );
+-- A corrected order may contain a new pack. Replaying a saved correction
+-- must not revoke a fresh reminder for that pack or reassign the sale.
+ALTER TABLE rep_matches ADD COLUMN IF NOT EXISTS matched_revision integer NOT NULL DEFAULT 0;
 -- Permanent manager is fixed at submission. A newly unowned client can be
 -- assigned once later. Holiday substitutes never change this attribute.
 CREATE OR REPLACE FUNCTION rep_first_owner() RETURNS trigger LANGUAGE plpgsql AS $$

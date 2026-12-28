@@ -29,12 +29,12 @@ module.exports=async t=>{
    return {id,visit,phone,signInAsAdmin};
  }
  const m=await actor(1,'manager'),l=await actor(2,'lead_manager'),a=await actor(3,'breeder'),b=await actor(4,'breeder'),n=await actor(5,'manager');
- await one('UPDATE ship_points SET warehouse=$1',warehouse);
+ const {generation}=await one("UPDATE ship_points SET warehouse=$1 WHERE point='TEST-MSK' RETURNING generation",warehouse);
  async function create(method='delivery',override={}){
    const items=[{id:1,lineId:'sku-1',name:'Банка',qty:6,sku:'TEST',pack:'300 г',unit:15000,gross:90000,
      cash:80000,redeemed:5000,discount:5000,gift:0}];
    const d={kind:'owner',version:2,gross:90000,discount:5000,feeCents:method==='delivery'?5000:0,
-     method,address:'Пункт тестовой выдачи',point:method==='pickup'?'TEST-MSK':null,warehouse,desiredDate:'2027-01-22',
+     method,address:'Пункт тестовой выдачи',point:method==='pickup'?'TEST-MSK':null,pointGeneration:generation,warehouse,desiredDate:'2027-01-22',
      payment:'online',paymentLabel:'Ссылка',buyer_phone:a.phone,recipientName:'Друг',recipientOther:true,recipientPhone:b.phone,...override};
    const total=80000+d.feeCents;
    const {id}=await one(`INSERT INTO orders(user_id,items,details,total,points_used,address,status,created_by,edit_revision,manager_note)

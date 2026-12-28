@@ -81,16 +81,26 @@ test('REP-01..06 · карточка, повтор, контакт и работ
    assert.match(d.body,/Малыш/);
    assert.doesNotMatch(d.body,/Другой/);
    assert.match(d.body,/11 кг/);
-   const fields={action:'pin',kind:'owner',pid,pet:pet.id,diet:'Без злаков',weight:'4.2'};
+   const fields={action:'pin',kind:'owner',pid,pet:pet.id,profileStamp:hidden(d.body).profileStamp,diet:'Без злаков',weight:'4.2'};
    assert.equal((await admin(desk,{...fields,pet:otherPet.id})).status,404);
    assert.equal((await admin(desk,fields)).status,303);
    assert.match((await visit('/app/home/pets')).body,/Без злаков/);
    assert.equal((await one("SELECT actor FROM crm_events WHERE subject=$1 AND action='pin'",[subject])).actor,adminId);
  });
  await t.test('REP-02 AC-32-01 AC-32-02 AC-32-03 AC-32-04 · текущая цена и лимит группы',async()=>{
+   const {sku}=await one('SELECT sku FROM products WHERE id=$1',[pid]);
+   const until=moscowDay(7);
+   const sale={kind:'owner',mode:'percent',bps:1000,skus:[sku]};
+   await db.query(`INSERT INTO v2_campaigns (title,params,starts,ends,actor)
+    VALUES('Для семьи',$1,$2,$3,$4),('Только для питомника',$5,$2,$3,$4)`,
+    [sale,moscowDay(-1),until,adminId,{...sale,kind:'breeder'}]);
    const page=await admin(desk);
    assert.match(page.body,/Серебро/);
    assert.match(page.body,/Доступно к списанию/);
+   assert.match(page.body,/Для семьи/);
+   assert.doesNotMatch(page.body,/Только для питомника/);
+   assert.ok(page.body.includes('до '+until.split('-').reverse().join('.')+' включительно'));
+   await db.query('UPDATE v2_campaigns SET enabled=false WHERE actor=$1',[adminId]);
  });
  await t.test('REP-03 AC-03-06 AC-07-36 AC-14-01 AC-14-02 AC-14-03 AC-14-04 AC-14-05 AC-30-05 AC-30-06 AC-30-07 AC-39-07 · нет задвоения и переноса подарков',async()=>{
    await db.query("INSERT INTO iam_cart_items(user_id,kind,product_id,qty) VALUES($1,'owner',$2,2),($1,'owner',$3,3)",[uid,pid,foreign]);
@@ -162,8 +172,9 @@ test('REP-01..06 · карточка, повтор, контакт и работ
    const row=await one("INSERT INTO kennel_sites(user_id,title,slug) VALUES($1,'Север','north-rep') RETURNING id",[uid]);
    await db.query("INSERT INTO kennel_sites(user_id,title,slug) VALUES($1,'Восток','east-rep')",[uid]);
    const ad=await one("INSERT INTO user_addresses(user_id,city,street) VALUES($1,'Тула','Тестовый проезд') RETURNING id",[uid]);
-   const fields={kind:'breeder',action:'pin',kennel:row.id,pid,city:'Тула',breeds:'Пудели',adults:2,babies:4,address:ad.id};
    const url='/manager/repeat/u'+uid;
+   const profileStamp=hidden((await admin(url)).body.split('name="kennel" value="'+row.id+'"')[1].split('</form>')[0]).profileStamp;
+   const fields={kind:'breeder',action:'pin',kennel:row.id,profileStamp,pid,city:'Тула',breeds:'Пудели',adults:2,babies:4,address:ad.id};
    assert.equal((await admin(url,fields)).status,303);
    assert.match((await breeder.visit('/app/home/kennels?id='+row.id)).body,/Пудели/);
    const archive={ref:'archived',archive:true,buyerVerified:true,fullyPaid:true,fullyShipped:true,revision:1,
@@ -175,6 +186,8 @@ test('REP-01..06 · карточка, повтор, контакт и работ
    assert.match(page.body,/6 кг в месяц/);
    assert.match(page.body,/Выберите питомник/);
    assert.match(page.body,/Пока мало покупок/);
+   assert.match(page.body,/Запланировать обычный контакт/);
+   assert.equal((await admin(url,{action:'task',kind:'breeder',pid,allowed:'1',due:moscowDay(1)+'T10:00'})).status,409);
    const token=(await rep().history(db,breeder)).last.token;
    await assert.rejects(rep().prefill(db,breeder,{repeat:token}),/Выберите питомник/);
    assert.equal((await rep().prefill(db,breeder,{repeat:token,kennelId:String(row.id)}))['qty_'+pid],'6');
@@ -300,4 +313,141 @@ test('REP-04 AC-55-03 · старая форма не возвращает от�
   assert.doesNotMatch(fresh.body,/old@example|new@example|test-\d+/);
   assert.equal((await schedule(hidden(fresh.body))).status,303);
   assert.deepEqual((await queued()).map(r=>r.channel),['email','telegram']);
+});
+test('REP-04 REP-05 AC-28-05 AC-28-06 AC-55-04 · правка состава, закрытие точной фасовки и старые вкладки',async t=>{
+ const {db,one,owner,manager,admin}=await setup(t);
+ const uid=owner.user.id,subject='u'+uid;
+ const [small,big,other]=(await db.query('SELECT id FROM products ORDER BY id LIMIT 3')).rows.map(x=>x.id);
+ await db.query("UPDATE products SET category='dry',name='Север',pack=CASE id WHEN $1 THEN '2 кг' WHEN $2 THEN '8 кг' ELSE '15 кг' END WHERE id IN ($1,$2,$3)",[small,big,other]);
+ await db.query("INSERT INTO msg_contacts(user_id,sandbox_tg,repeat_tg) VALUES($1,true,true)",[uid]);
+ await db.query("INSERT INTO analytics_actions(subject,actor,manager,owner_change,result,note) VALUES($1,$2,$2,true,'owner','Закреплён')",[subject,manager.id]);
+ const archive={archive:true,buyerVerified:true,fullyPaid:true,fullyShipped:true,revision:1,
+    goods:9000,paid:9000,kind:'owner',userId:uid,lines:[small,big,other].map(id=>({id,qty:1}))};
+ for(const days of [27,18,9])assert.ok(await rep().importArchive(db,{...archive,ref:'change-'+days,at:new Date(moscowDay(-days)+'T10:00:00+03:00')}));
+ const desk='/manager/repeat/'+subject,url='/app/repeat?reminders=1';
+ const card=async pid=>(await owner.visit(url)).body.split('<article id="reminder-'+pid+'"')[1].split('</article>')[0];
+ const schedule=async(pid,source)=>owner.visit(url,{...hidden(source||await card(pid)),day:moscowDay(2),action:'remind',telegram:'1'});
+ const task=async pid=>admin(desk,{action:'task',kind:'owner',pid,allowed:'1',due:moscowDay(1)+'T10:00'});
+ const queue=async()=>(await admin('/manager/repeat')).body;
+ const scheduled=async()=>Number((await one("SELECT count(*) n FROM msg_outbox WHERE user_id=$1 AND kind='repeat' AND status='queued'",[uid])).n);
+ const open=async()=>(await db.query("SELECT repeat_product FROM crm_tasks WHERE subject=$1 AND done_at IS NULL ORDER BY id",[subject])).rows.map(x=>x.repeat_product);
+ for(const id of [small,big]){
+   assert.equal((await task(id)).status,303);
+   assert.equal((await schedule(id)).status,303);
+ }
+ assert.match(await queue(),/Дни покупок/);
+ const first=await one('SELECT id FROM crm_tasks WHERE subject=$1 AND repeat_product=$2',[subject,small]);
+ await db.query("INSERT INTO crm_tasks(subject,title,due_at,creator) VALUES($1,'Уточнить адрес',now(),$2)",[subject,manager.id]);
+ await db.query("INSERT INTO msg_outbox(user_id,channel,kind,event_key,body,attrs) VALUES($1,'telegram','task','staff-first','Повтор',$2)",[manager.id,{task_id:first.id}]);
+ const old=await card(other);
+ assert.match(await queue(),/Север 2 кг/);
+ const original=[{id:small,qty:1,gift:1}];
+ const {id:orderId}=await one(`INSERT INTO orders(user_id,total,status,address,details,items,edit_revision)
+   VALUES($1,100,'new','Тула','{"kind":"owner","version":2}',$2,1) RETURNING id`,[uid,JSON.stringify(original)]);
+ const match=async(items,previousItems)=>rep().matchOrder(db,{userId:uid,kind:'owner',items,previousItems,orderId});
+ await match(original);
+ assert.deepEqual(await open(),[small,big,null]);
+ assert.equal(await scheduled(),2);
+ const changed=[{id:small,qty:3,gift:1},{id:other,qty:1}];
+ await db.query('UPDATE orders SET items=$1,edit_revision=2 WHERE id=$2',[JSON.stringify(changed),orderId]);
+ await match(changed,original);
+ assert.deepEqual(await open(),[big,null]);
+ assert.equal(await scheduled(),1);
+ assert.equal((await one("SELECT status FROM msg_outbox WHERE event_key='staff-first'")).status,'cancelled');
+ assert.equal((await one("SELECT done_by FROM crm_tasks WHERE id=$1",[first.id])).done_by,null);
+ assert.equal((await schedule(other,old)).status,409);
+ assert.equal((await task(small)).status,409);
+ assert.doesNotMatch(await queue(),/Север 2 кг|Север 15 кг/);
+ assert.match(await queue(),/Север 8 кг/);
+ assert.match(await card(other),new RegExp('href="/app/orders/'+orderId+'"'));
+ const active=(await admin(desk)).body;
+ assert.match(active,/Уже назначено/);
+ assert.doesNotMatch(active,new RegExp('name="pid" value="'+small+'"'));
+ // An explicit new date remains possible. A replay of revision 2 or a change
+ // to the same pack quantity must not revoke that separate decision.
+ assert.equal((await schedule(small)).status,303);
+ await match(changed,original);
+ const more=[{id:small,qty:4,gift:1},{id:other,qty:1}];
+ await db.query("UPDATE orders SET items=$1,edit_revision=3 WHERE id=$2",[JSON.stringify(more),orderId]);
+ await match(more,changed);
+ assert.equal(await scheduled(),2);
+ await db.query("UPDATE orders SET status='cancelled' WHERE id=$1",[orderId]);
+ assert.match(await queue(),/Север 2 кг/);
+ assert.deepEqual(await open(),[big,null]);
+ assert.equal((await one('SELECT manager FROM rep_matches WHERE order_id=$1',[orderId])).manager,manager.id);
+});
+test('REP-06 AC-29-01 AC-29-03 AC-29-05 · дела отдела, просрочка и текущий исполнитель',async t=>{
+ const {db,one,owner,manager,admin,session,other}=await setup(t);
+ const uid=owner.user.id,subject='u'+uid;
+ const {id:order}=await one(`INSERT INTO orders(user_id,total,status,address,details,items,edit_revision)
+   VALUES($1,100,'new','Тула','{"kind":"owner","version":2}','[]',1) RETURNING id`,[other.user.id]);
+ await db.query("UPDATE crm_order_work SET deadline=now()-interval '1 hour' WHERE order_id=$1",[order]);
+ await db.query("INSERT INTO analytics_actions(subject,actor,manager,owner_change,result,note) VALUES($1,$2,$2,true,'owner','Закреплён')",[subject,manager.id]);
+ const {id:task}=await one("INSERT INTO crm_tasks(subject,title,due_at,creator) VALUES($1,'Позвонить по доставке',now()-interval '1 hour',$2) RETURNING id",[subject,manager.id]);
+ const {id:future}=await one("INSERT INTO crm_tasks(subject,title,due_at,creator) VALUES($1,'Обсудить замену',now()+interval '5 days',$2) RETURNING id",[subject,manager.id]);
+ await db.query("INSERT INTO iam_memberships(user_id,kind,status,basis) VALUES($1,'breeder','pending','application')",[uid]);
+ const {id:app}=await one("INSERT INTO iam_applications(user_id,kind,details,due_at) VALUES($1,'breeder','{}',now()-interval '1 hour') RETURNING id",[uid]);
+ const model=()=>rep().report(db);
+ const report=await model();
+ assert.equal(report.work.length,3);
+ assert.equal(report.work.filter(x=>x.type==='order'&&x.unassigned&&x.overdue&&x.id===order).length,1);
+ const byManager=r=>r.people.find(p=>p.id===manager.id);
+ assert.deepEqual(byManager(report).open.map(x=>x.id),[task,future]);
+ const body=(await admin('/manager/repeat')).body;
+ assert.match(body,new RegExp('/manager/applications#application-'+app+'"'));
+ assert.match(body,new RegExp('/manager/crm/tasks/'+task+'"'));
+ assert.match(body,new RegExp('/manager/crm/orders/'+order+'"'));
+ assert.match(body,/Нуждаются во внимании · 3/);
+ assert.match(body,/Обсудить замену/);
+ const worker=await session(manager.phone);
+ assert.doesNotMatch((await worker('/manager/repeat')).body,/Работа отдела|Позвонить по доставке|Обсудить замену/);
+ await db.query("UPDATE crm_tasks SET done_at=now(),done_by=$1 WHERE id=$2",[manager.id,task]);
+ await db.query("INSERT INTO analytics_actions(subject,actor,manager,owner_change,result,note) VALUES($1,$2,$2,true,'owner','Закреплён')",['u'+other.user.id,manager.id]);
+ await db.query("UPDATE crm_order_work SET response_at=now() WHERE order_id=$1",[order]);
+ await db.query("UPDATE iam_memberships SET status='approved' WHERE user_id=$1 AND kind='breeder'",[uid]);
+ const updated=await model();
+ assert.equal(updated.work.length,0);
+ assert.equal(byManager(updated).done,1);
+ assert.deepEqual(byManager(updated).open.filter(x=>x.type==='task').map(x=>x.id),[future]);
+ const done=(await admin('/manager/repeat')).body;
+ assert.match(done,/Выполнено задач · 1/);
+ assert.match(done,/Позвонить по доставке/);
+ assert.doesNotMatch(done,new RegExp('href="/manager/crm/tasks/'+task+'"'));
+});
+test('REP-01 CRM-07 AC-31-07 · несохранённая вкладка не стирает правки общего профиля',async t=>{
+ const {db,one,admin,owner,breeder,session,manager}=await setup(t);
+ const uid=owner.user.id,path='/manager/repeat/u'+uid;
+ const {id:pid}=await one("SELECT id FROM products WHERE active ORDER BY id LIMIT 1");
+ const {id:pet}=await one("INSERT INTO iam_pets(owner_id,pet,species,diet,food_id) VALUES($1,'Барсик','cat','Без злаков',$2) RETURNING id",[uid,pid]);
+ const form=async(url,key,id)=>{
+   const body=(await admin(url)).body;
+   const section=body.split('name="'+key+'" value="'+id+'"')[1].split('</form>')[0];
+   return {action:'pin',[key]:id,pid,...hidden(section)};
+ };
+ const before={...await form(path,'pet',pet),kind:'owner',diet:'Уточнить корм',weight:'4.5'};
+ assert.equal((await owner.visit('/app/home/pets',{action:'pet',petId:pet,species:'cat',pet:'Барсик',diet:'Только индейка',food:pid})).status,303);
+ assert.equal((await admin(path,before)).status,409);
+ assert.equal((await one('SELECT diet FROM iam_pets WHERE id=$1',[pet])).diet,'Только индейка');
+ await db.query("UPDATE products SET active=false WHERE id=$1",[pid]);
+ const page=(await admin(path)).body;
+ assert.match(page,/Временно недоступна/);
+ assert.doesNotMatch(page,/Барсик ·\s*·/);
+ const latest={...before,...await form(path,'pet',pet)};
+ assert.equal((await admin(path,latest)).status,303);
+ const saved=await one('SELECT diet,food_id FROM iam_pets WHERE id=$1',[pet]);
+ assert.equal(saved.diet,'Уточнить корм');
+ assert.equal(saved.food_id,pid);
+ const history='/manager/crm/clients/u'+uid+'?filter=profile';
+ const body=(await admin(history)).body;
+ assert.match(body,/Только индейка/);
+ assert.match(body,/Уточнить корм/);
+ const outsider=await session(manager.phone);
+ assert.doesNotMatch((await outsider(history)).body,/Только индейка|Уточнить корм/);
+ assert.equal((await outsider(path,latest)).status,403);
+ const {id:kennel}=await one("INSERT INTO kennel_sites(user_id,title,slug,city) VALUES($1,'Луч','light','Клин') RETURNING id",[breeder.user.id]);
+ const nursery='/manager/repeat/u'+breeder.user.id;
+ const first={...await form(nursery,'kennel',kennel),pid:'',kind:'breeder',city:'Тула',adults:2,babies:3};
+ assert.equal((await admin(nursery,first)).status,303);
+ assert.equal((await admin(nursery,{...first,city:'Калуга'})).status,409);
+ assert.equal((await one('SELECT city FROM kennel_sites WHERE id=$1',[kennel])).city,'Тула');
 });

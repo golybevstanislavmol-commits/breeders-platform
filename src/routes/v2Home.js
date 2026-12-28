@@ -58,7 +58,7 @@ module.exports=function register(app){
   }));
   app.use('/app',wrap(async(req,res,next)=>{
     if(req.user?.home_closed_at)return res.sendStatus(403);
-    if(req.method==='GET'&&req.iam?.status==='approved'&&/^\/(?:shop|home\/kennels|site)(?:\/|$)/.test(req.path)){
+    if(req.method==='GET'&&req.iam?.status==='approved'&&/^\/(?:shop\/.+|site(?:\/|$))/i.test(req.path)){
       req.clubStatus=html`${req.clubStatus}${H.orderLine(await H.activeOrders(pool,req),true)}`;
     }
     next();
@@ -98,9 +98,17 @@ module.exports=function register(app){
   },true));
   get('/kennels','Мои питомники',async req=>V.kennels(await H.kennels(pool,req.user.id,req.query.id)),'breeder');
   app.post(path+'/kennels',auth,role('breeder'),upload,post(async(db,req,file)=>{
-    await H.editKennel(db,req,file.media);
-    if(req.body.kennelId)return path+'/kennels?id='+positiveInt(req.body.kennelId);
+    const created=await H.editKennel(db,req,file.media);
+    const id=created||positiveInt(req.body.kennelId);
+    if(id)return path+'/kennels?id='+id;
   },true));
+  get('/kennels/:id/preview','Предпросмотр питомника',async req=>{
+    const id=positiveInt(req.params.id);
+    return V.nursery(await H.preview(pool,req.user,id),null,id);
+  },'breeder');
+  app.get(path+'/kennels/:id/preview/photo',auth,role('breeder'),handle(async(req,res)=>{
+    serve(res,await H.preview(pool,req.user,positiveInt(req.params.id),true));
+  }));
   app.get('/nurseries/:slug',handle(async(req,res)=>{
     const data=await H.nursery(pool,req.params.slug);
     page(req,res,data.published.title,V.nursery(data,req.params.slug));
@@ -126,8 +134,8 @@ module.exports=function register(app){
   app.post('/app/reviews',auth,role(),upload,post(R.send,'video'));
   const serveReview=handle(async(req,res)=>{
     const r=found(await one(pool,`SELECT r.mime,r.media FROM home_reviews r JOIN users u ON u.id=r.user_id
-      WHERE r.id=$1 AND u.home_closed_at IS NULL AND ($2::boolean OR r.user_id=$3 OR r.status='approved')`,
-      [positiveInt(req.params.id),req.user.is_admin,req.user.id]));
+      WHERE r.id=$1 AND u.home_closed_at IS NULL AND ($2::boolean OR (r.user_id=$3 AND r.kind=$4) OR r.status='approved')`,
+      [positiveInt(req.params.id),req.user.is_admin,req.user.id,req.iam?.kind]));
     serve(res,r.media,r.mime);
   });
   app.get('/app/reviews/:id/media',auth,role(),serveReview);
@@ -135,11 +143,11 @@ module.exports=function register(app){
   get('/privacy','Мои данные',async req=>privacy.form(pool,req,await H.activeOrders(pool,req),await H.loyalty(pool,req)));
   app.post(path+'/privacy',auth,role(),post(privacy.request));
   app.get(path+'/privacy/:id',auth,role(),handle(async(req,res)=>{
-    const data=await privacy.download(pool,positiveInt(req.params.id),req.user.id);
+    const data=await inTx(db=>privacy.download(db,positiveInt(req.params.id),req.user));
     res.attachment('ligalap.json').json(data);
   }));
   app.get('/admin/home',admin,handle(async(req,res)=>{
-    const rows=await list(pool,`SELECT r.id,r.rating,r.body,r.mime,r.purchased,r.revision,u.name AS author,p.name,
+    const rows=await list(pool,`SELECT r.id,r.rating,r.body,r.mime,r.purchased,r.revision,u.name AS author,p.name,p.pack,p.features,
       (SELECT reason FROM home_reports h WHERE h.review_id=r.id AND h.closed_at IS NULL LIMIT 1) AS report
       FROM home_reviews r JOIN users u ON u.id=r.user_id JOIN products p ON p.id=r.product_id
       WHERE r.status IN ('reported','pending') ORDER BY r.updated_at`);

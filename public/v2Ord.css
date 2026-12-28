@@ -41,3 +41,8 @@
 .ord-points dd {white-space:nowrap; font-variant-numeric:tabular-nums}
 .ord-points p {margin:.35rem 0}
 .ord-points a {display:inline-flex; align-items:center; min-height:44px; font-weight:600}
+.ut-history article{margin-top:1rem;padding:1rem;border-radius:1rem;overflow-wrap:anywhere}
+.ut-entry{background:#f2f8fc}
+.ut-warn{background:#fff3df;color:#733d0d}
+.ut-history article p{margin:.45rem 0}
+.ut-history .ord-pair>*{min-width:0}

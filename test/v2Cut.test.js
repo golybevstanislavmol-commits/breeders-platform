@@ -53,10 +53,10 @@ test('CUT-03 · Четыре маршрута через оплату, отгр�
    await step('partial');
    assert.match((await buyer.visit(card)).html,/Ждём часть товаров/);
    assert.equal(await one('SELECT * FROM pay_attempts WHERE order_id=$1',id),undefined);
-   await admin.visit(x,{action:'switch',feature:'payment_registration',previous:1});
+   await admin.visit(x,{action:'switch',feature:'payment_registration',previous:1,controlRev:(await one("SELECT revision FROM v2_controls WHERE name='payment_registration'")).revision});
    await step('ready');
    assert.equal(await one('SELECT * FROM pay_attempts WHERE order_id=$1',id),undefined);
-   await admin.visit(x,{action:'switch',feature:'payment_registration',previous:0});
+   await admin.visit(x,{action:'switch',feature:'payment_registration',previous:0,controlRev:(await one("SELECT revision FROM v2_controls WHERE name='payment_registration'")).revision});
    await step('refresh');
    const pay=await buyer.visit('/p/'+id);
    assert.ok(pay.hidden.ticket);

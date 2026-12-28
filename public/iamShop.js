@@ -46,7 +46,7 @@
             const image=document.createElement('img');image.src=p.image;image.alt='';
             a.append(image);
           }
-          a.append([p.label,p.pack,p.stockLabel].filter(Boolean).join(' · '));
+          a.append([p.label,p.pack,p.sku&&'Арт. '+p.sku,p.stockLabel].filter(Boolean).join(' · '));
           options.append(a);
         }
       } catch { /* Обычный поиск доступен и без подсказок. */ }

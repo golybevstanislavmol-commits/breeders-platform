@@ -41,11 +41,11 @@ async function fixture(t){
     try{const result=await fn(conn);await conn.query('COMMIT');return result;}
     catch(e){await conn.query('ROLLBACK');throw e;}
   }
-  async function order(user,goods=400000,requested=0,qty=1,at=new Date()){
+  async function order(user,goods=400000,requested=0,qty=1,at=new Date(),gift=0){
     const quote=await level.quote(db,{...user,goods,requested});
     const {rows:[row]}=await db.query("INSERT INTO orders(user_id,total,items,address) VALUES ($1,$2,'[]','Тест') RETURNING id",
       [user.userId,quote.turnover/100]);
-    const lines=[{id:1,qty,cash:quote.turnover,redeemed:quote.redeem*100,gift:0}];
+    const lines=[{id:1,qty,cash:quote.turnover,redeemed:quote.redeem*100,gift}];
     await tx(db=>level.spend(db,{...user,quote,lines,orderId:row.id}));
     return {orderId:row.id,ref:'UT-'+row.id,at,paid:quote.turnover,buyerVerified:true,shipped:true,utPaid:true,revision:1};
   }
@@ -139,4 +139,65 @@ test('LED-03 AC-54-03 AC-19-06 · изменение до подтвержден
   await tx(db=>api().cancel(db,key));
   assert.equal(+(await q(owner)).expiresAt,+after.expiresAt);
   assert.equal((await credit(h)).earned,0);
+});
+
+test('LED-01 AC-09-03 · повтор ключа другого заказа и пересечение с архивом не дают второе начисление',async t=>{
+  const {db,order,credit,owner,q}=await fixture(t);
+  const a=await order(owner),b=await order(owner);
+  assert.equal((await credit(a)).qualified,true);
+  const before=await q(owner);
+  assert.equal((await credit({...b,ref:a.ref,revision:2})).qualified,false);
+  assert.equal((await credit({...b,ref:' '+a.ref+' ',revision:3})).qualified,false);
+  await db.query("INSERT INTO level_purchases(ref,user_id,kind,revision,credited_at,archive,cash,returned) VALUES('old',$1,'owner',1,now(),true,$2,25000)",[owner.userId,b.paid]);
+  assert.equal((await credit({...b,ref:'old',revision:5})).qualified,false);
+  assert.equal((await q(owner)).balance,before.balance);
+  assert.equal(Number((await db.query("SELECT returned FROM level_purchases WHERE ref='old'")).rows[0].returned),25000);
+  assert.equal((await db.query('SELECT FROM led_credits')).rowCount,1);
+});
+
+test('LED-03 LED-04 AC-13-04 AC-54-03 · нельзя заменить оплаченную упаковку другой по той же цене',async t=>{
+  const {db,order,credit,refund,owner,q}=await fixture(t);
+  const h=await order(owner,300000,150,3);
+  await credit(h);
+  const pay=(ref,ordinals)=>{
+    const qty=ordinals.length,cash=95000*qty;
+    return refund(h,qty,cash,ref,{lines:[{id:1,qty,cash,ordinals}]});
+  };
+  assert.equal((await pay('one',[3])).restored,50);
+  const before=(await q(owner)).balance;
+  assert.equal((await pay('one',[1])).matched,false);
+  assert.equal((await pay('two',[1,2])).matched,false);
+  assert.equal((await refund(h,2,190000,'prefix')).matched,false);
+  assert.equal((await q(owner)).balance,before);
+  assert.equal((await pay('two',[3,1])).restored,50);
+  assert.equal((await pay('two',[1,3])).matched,true);
+  assert.equal((await pay('all',[1,3,2])).restored,50);
+  assert.equal((await db.query('SELECT FROM led_refunds')).rowCount,3);
+});
+
+test('LED-05 AC-13-06 AC-54-05 · отрицательные баллы пригласившего нельзя списать, новый бонус гасит долг один раз',async t=>{
+  const {db,order,credit,refund,owner,breeder,q}=await fixture(t);
+  const a=await order(owner);
+  await credit(a);
+  await order(breeder,500000,500);
+  assert.equal((await q(breeder)).balance,0);
+  await refund(a,1,a.paid);
+  await refund(a,1,a.paid);
+  const next=await level.quote(db,{...breeder,goods:600000,requested:'max'});
+  assert.deepEqual([next.balance,next.redeem,next.maxRedeem],[-500,0,0]);
+  const b=await order(owner);
+  await credit(b);await credit(b);
+  assert.equal((await q(breeder)).balance,0);
+});
+
+test('LED-03 AC-54-02 · возврат по количеству не включает подарок и повторный номер с пробелом',async t=>{
+  const {db,order,credit,refund,owner}=await fixture(t);
+  const h=await order(owner,300000,150,3,new Date(),1);
+  await credit(h);
+  assert.equal((await refund(h,3,285000,'gift')).matched,false);
+  assert.equal((await refund(h,1,142500,'one')).restored,75);
+  assert.equal((await refund(h,2,285000,' one ')).matched,false);
+  assert.equal((await refund(h,2,285000,'  ')).matched,false);
+  assert.equal((await refund(h,2,285000,'two')).restored,75);
+  assert.equal((await db.query('SELECT FROM led_refunds')).rowCount,2);
 });

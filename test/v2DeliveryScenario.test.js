@@ -62,6 +62,11 @@ test('CUT-03 AC-07-08 AC-09-28 AC-09-31 · от демо-каталога до �
  await advance(2,'ready');
  const updated=(await card()).html;
  assert.match(updated,/Стоимость доставки/);
+ assert.match(updated,/Повторный выезд · 120 ₽/);
+ assert.match(updated,/Осталось оплатить · 120 ₽/);
+ const receipt=(await manager.visit(desk)).html;
+ assert.match(receipt,/Заказ изменён на сайте/);
+ assert.match(receipt,/Подтверждено в 1С/);
  assert.match(updated,/увеличилась на <b>120 ₽/);
  const secondTicket=(await buyer.visit(pay)).hidden.ticket;
  assert.ok(secondTicket&&firstTicket!==secondTicket);

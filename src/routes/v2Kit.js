@@ -1,7 +1,7 @@
 'use strict';
 const {wrap,admin}=require('../http/access');
 const {inTx}=require('../db/transaction');
-const {page}=require('../http/pages');
+const {page,flash}=require('../http/pages');
 const {html}=require('../html');
 const kit=require('../services/v2/kit');
 const crm=require('../services/v2/crm');
@@ -23,9 +23,11 @@ async function model(db){
   return html`<h1>Программы «Мой малыш»</h1>
     <p>Настройте условия для щенков и котят на каждом уровне. При изменении правил проверим все ожидающие отправки наборы.</p>
     ${Object.entries(species).map(([s,n])=>html`<h2>${n}</h2>${Object.keys(groups).map(t=>{
-      const p=rows.find(r=>r.species===s&&r.tier===t)?.policy||{};
+      const version=rows.find(r=>r.species===s&&r.tier===t);
+      const p=version?.policy||{};
       return html`<details class="panel"><summary>${t} · ${p.enabled?'Действует':'Выключена'}</summary>
         <form method="post" class="form">
+          <input type="hidden" name="expected" value="${version?.id||0}">
           <input type="hidden" name="tier" value="${t}"><input type="hidden" name="species" value="${s}">
           ${check('enabled','Программа включена',p.enabled)}
           ${check('proof','Нужен подтверждённый документ питомника',p.proof)}
@@ -48,16 +50,7 @@ function form(l,action,label,content=null){
   return html`<form method="post" class="form"><input type="hidden" name="id" value="${l.id}">
     ${content}<button class="btn" name="action" value="${action}">${label}</button></form>`;
 }
-function details(l,bookings,info){
-  return html`<h2>${l.title} · ${l.breed}</h2>
-    <p>${species[l.species]} · ${l.birth} · ${l.total} малышей</p>
-    ${info&&html`<p>Запрошено ${l.requested} · ${l.verified_at?'Помёт подтверждён':'Помёт на проверке'}</p>
-      ${info.policy&&html`<p>Подходят артикулы ${info.policy.skus.join(', ')} за ${info.policy.days} дн.
-        ${info.policy.current?'Можно добавить новый заказ.':''}</p>`}
-      <p>${info.reason||'Можно получить ещё '+info.available}</p>
-      ${info.excluded.map(e=>html`<p>Заказ № ${e.order} · ${e.reason}</p>`)}`}
-    ${bookings.map(b=>html`<p>Заказ № ${b.order_id} · ${b.released_at?'Бронь снята':html`Закреплено ${b.approved} · выдано ${b.shipped}${b.issue?' · нужна сверка':''}`}</p>`)}`;
-}
+const {details}=require('../v2KitViews');
 function account({kennels,litters}){
   return html`<h1>Мои помёты</h1><p><a href="/app/invitations">Пригласить семью без помёта</a></p>
     ${!kennels.length?html`<a class="btn" href="/app/home/kennels">Добавить питомник</a>`:html`
@@ -68,25 +61,44 @@ function account({kennels,litters}){
         <button class="btn" name="action" value="create">Сохранить без публикации</button></form></details>`}
     ${litters.map(({l,kids,bookings,info})=>html`<article class="panel iam-copy">
       ${details(l,bookings,info)}
-      ${form(l,'request',l.requested?'Обновить заявку':'Запросить наборы «Мой малыш»',input('count','Всего наборов на помёт',l.requested||l.total))}
+      ${(l.requested||info.cap>0)&&form(l,'request',l.requested?'Обновить заявку':'Запросить наборы «Мой малыш»',input('count','Всего наборов на помёт',l.requested||info.limit||l.total))}
+      <details><summary>Изменить количество малышей</summary>
+        ${form(l,'resize','Сохранить количество',html`<input type="hidden" name="previous" value="${l.total}">
+          ${input('total','Сколько малышей',l.total)}`)}
+      </details>
       <h3>Пригласить владельца</h3>
-      ${kids.map(k=>html`<p>${k.name||'Малыш'} · <a href="/app/invitations?kid=${k.id}">Пригласить</a></p>`)}
+      <div class="kit-kids">${kids.map(k=>html`<span>${k.name||'Малыш'} · ${k.invited?
+        html`<a href="/app/invitations">${k.accepted_at?'Принято':'Ссылка создана'}</a>`:
+        html`<a href="/app/invitations?kid=${k.id}">Пригласить</a>`}</span>`)}</div>
+      <h3>Сайт питомника</h3>
+      <p>${l.published?html`<a href="/nurseries/${l.slug}">Открыть сайт питомника</a>`:
+        html`Помёт будет виден только после публикации <a href="/app/home/kennels">сайта питомника</a>.`}</p>
       ${form(l,l.is_public?'hide':'publish',l.is_public?'Скрыть помёт':'Опубликовать помёт на сайте питомника')}
     </article>`)}`;
 }
 function workplace({orderInfo:o,list}){
   return html`<h1>Мой малыш${o&&' · заказ № '+o.id}</h1>
+    ${o&&html`<p><a href="/manager/v2-orders/${o.id}">К заказу № ${o.id}</a></p>`}
     ${!list.length&&html`<p>Заявок пока нет.</p>`}
     ${list.map(({l,info,orders,bookings})=>{
-      const linked=bookings.some(b=>b.order_id===o?.id);
-      return html`<article class="panel iam-copy">${details(l,bookings,info)}
+      const linked=bookings.find(b=>b.order_id===o?.id);
+      return html`<article class="panel iam-copy">${details(l,bookings,info,true)}
         ${bookings.filter(b=>b.shipped&&b.issue==='review_return').map(b=>o?.id===b.order_id?
           form(l,'review','Подтвердить сверку выдачи после возврата',html`<input type="hidden" name="booking" value="${b.id}">
             <label>Решение сотрудника<input name="reason" maxlength="100" required></label>`):
           html`<a href="${staff}/${b.order_id}">Сверить выдачу по заказу № ${b.order_id}</a>`)}
+        ${o?.status==='confirmed'&&linked&&!linked.shipped&&!linked.last_revision&&html`
+          <details><summary>Отказ от наборов</summary>
+            ${form(l,'refuse','Снять резерв',html`
+              <input type="hidden" name="booking" value="${linked.id}">
+              <input type="hidden" name="revision" value="${o.edit_revision}">
+              <p>Доступно до начала сборки и оплаты. Состав платных товаров останется прежним.</p>
+              <label>Причина<input name="reason" maxlength="100" required></label>
+              ${check('agreed','Отказ согласован с заводчиком',false)}`)}
+          </details>`}
         ${!l.verified_at?form(l,'verify','Подтвердить помёт'):!o?orders.map(r=>html`
           <p><a href="${staff}/${r.id}">Выбрать заказ № ${r.id}</a></p>`):
-          o.status==='new'&&(linked?form(l,'release','Снять резерв'):info.available>0&&
+          o.status==='new'&&(linked?form(l,'release','Снять резерв',html`<input type="hidden" name="booking" value="${linked.id}">`):info.available>0&&
             form(l,'reserve','Закрепить за заказом',input('count','Согласованное количество',info.available)))}
       </article>`;
     })}`;
@@ -96,11 +108,17 @@ function route(handler){
     res.set('Cache-Control','private, no-store');
     try{
       const result=await inTx(db=>handler(db,req));
-      if(req.method==='POST')return res.redirect(303,result||req.path);
-      page(req,res,title,result);
+      if(req.method==='POST'){
+        if(req.path===settings)flash(req,'ok','Условия программы сохранены.');
+        return res.redirect(303,result||req.path);
+      }
+      page(req,res,title,html`<link rel="stylesheet" href="/v2Kit.css">
+        <div class="kits">${result}</div>`);
     }catch(e){
       if(!e.iamStatus&&!e.levelStatus)throw e;
-      res.status(e.iamStatus||e.levelStatus).type('text/plain').send(e.message);
+      res.status(e.iamStatus||e.levelStatus);
+      page(req,res,title,html`<section class="panel"><h1>Мой малыш</h1><p role="alert">${e.message}</p>
+        <a href="${req.path.startsWith(staff)?staff:req.path===settings?settings:member}">Вернуться к списку</a></section>`);
     }
   });
 }
@@ -113,7 +131,7 @@ module.exports=function routes(app){
     app.get(url,route(async(db,req)=>workplace(await kit.staffPage(db,await crm.actor(db,req.user),req.params.id))));
     app.post(url,route(async(db,req)=>{
       const u=await crm.actor(db,req.user);
-      if(req.body.action==='verify')await kit.verify(db,u,req.body.id);
+      if(req.body.action==='verify')await kit.verify(db,u,req.body.id,req.params.id);
       else await kit.book(db,u,req.params.id,req.body);
     }));
   }

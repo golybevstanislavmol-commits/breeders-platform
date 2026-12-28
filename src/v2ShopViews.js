@@ -144,7 +144,7 @@ function excerpt(iam,text){
 }
 function product(iam,cart,p) {
   const features = p.features.filter(([name]) =>
-    /^(состав|ингредиенты|пищевая ценность|тип корма|вкус|возраст|назначение|рекомендации по кормлению|нормы кормления)$/i.test(name));
+    /^(состав|ингредиенты|питательная ценность|пищевая ценность|тип корма|вкус|возраст|назначение|рекомендации по кормлению|нормы кормления)$/i.test(name));
   return html`<article class="iam-product">
     <div>${photos(p).length?photos(p).map((src,i)=>html`<a href="${src}" target="_blank" rel="noopener noreferrer">
       <img class="sku-photo ${i?'thumb':''}" src="${src}" alt="${title(p)} · ${p.pack} · ${i+1}"></a>`):cover(p)}</div>
@@ -191,10 +191,19 @@ function cartPage(iam,cart,review){
   ${!rows.length&&html`<p>${review?'Выберите товары в корзине.':'Ваша корзина пока пуста.'}</p>`}
   ${rows.map(p=>{
     const line=q?.lines.find(x=>x.id===p.id);
+    const changed=!review&&iam.status==='approved'&&cart.changes?.get(p.id);
     return html`<article class="iam-line" id="item-${p.id}">
       <div>${!p.selected&&html`<span class="tag">Отложено</span>`}
         ${localPhoto(p.image)&&cover(p)}<h3>${p.active?html`<a href="${productUrl(p)}">${title(p)}</a>`:title(p)}</h3>
         ${info(iam,p)}
+        ${changed&&html`<div class="iam-changes" role="status">
+          ${changed.unit&&html`<p>Цена за упаковку изменилась с ${rub(changed.unit/100)} до ${rub(p.price)}.</p>`}
+          ${changed.stock&&html`<p>Наличие изменилось. Сейчас · ${p.stockLabel}</p>`}
+          ${changed.oldTotal!=null&&html`<p>Сумма со скидками до списания баллов изменилась с ${rub(changed.oldTotal/100)} до ${rub(changed.total/100)}.</p>`}
+          ${changed.lost&&post(iam,p,'dropGift',html`<p>Подарок больше не действует.</p>
+            ${hidden('fingerprint',cart.fingerprint)}
+            <button class="link">${p.qty===3&&changed.lost===1?'Убрать третью':'Убрать '+changed.lost+' шт.'}</button>`)}
+        </div>`}
         <p>${p.qty} шт.${weight(p)&&' · '+pts(p.qty*weight(p))+' кг'}</p>
         ${line&&html`<strong>${rub(line.cash/100)}</strong> · +${line.earned} баллов
            ${line.discount>0&&html`<p>Скидка ${rub(line.discount/100)}${line.gift>0&&' · в подарок '+line.gift+' шт.'}</p>`}

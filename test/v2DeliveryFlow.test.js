@@ -33,7 +33,7 @@ test('UT-02 PAY-01 · платная доставка в имитаторе, н�
  await admin.visit(exchange,{...setting,configRev:'-1'},422);
  await admin.visit(exchange,{...setting,enable:'yes'},422);
  await admin.visit(exchange,{action:'switch',feature:'demoDelivery',previous:0},422);
- await admin.visit(exchange,{action:'switch',feature:'ut_dispatch',previous:1});
+ await admin.visit(exchange,{action:'switch',feature:'ut_dispatch',previous:1,controlRev:0});
  const results=await Promise.all([1,2].map(()=>admin.visit(exchange,setting,[303,409])));
  assert.deepEqual(results.map(r=>r.status).sort(),[303,409]);
  await admin.visit(exchange,setting,409);
@@ -41,7 +41,7 @@ test('UT-02 PAY-01 · платная доставка в имитаторе, н�
  await run(sandbox.tick);
  assert.equal(await doc(),undefined);
  await act('accept',409);
- await admin.visit(exchange,{action:'switch',feature:'ut_dispatch',previous:0});
+ await admin.visit(exchange,{action:'switch',feature:'ut_dispatch',previous:0,controlRev:1});
  const writer=new (require('pg').Client)(db.connectionParameters);
  await writer.connect();
  try{

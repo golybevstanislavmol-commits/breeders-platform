@@ -2,7 +2,14 @@
 const {rub}=require('../../html');
 const {compare}=require('./orderDifference');
 const money=n=>rub(Number(n)/100);
-const url=id=>'https://www.ligalap.ru/p/'+id;
+// Never point a simulator message at a live order with the same number.
+function url(id,env=process.env){
+ const domain=env.RAILWAY_PUBLIC_DOMAIN;
+ const publicTest=env.LL_MODE==='preview'&&require('../../config').iamEnabled(env)&&
+   /^[a-z0-9-]+\.up\.railway\.app$/.test(domain)&&env.LL_PREVIEW_PUBLIC_HOST===domain&&
+   env.PUBLIC_URL==='https://'+domain;
+ return (publicTest?env.PUBLIC_URL:'')+'/p/'+id;
+}
 const stamp=d=>new Date(d).toLocaleString('ru-RU',{dateStyle:'short',timeStyle:'short',timeZone:'Europe/Moscow'})+' МСК';
 const day=new Intl.DateTimeFormat('ru-RU',{day:'numeric',month:'long',timeZone:'UTC'});
 function date(value){
@@ -54,12 +61,14 @@ function content(o,kind,channel,{info,s,bank,point,change}){
  case 'refund':return p+' · возврат '+money(info.amount)+'.';
  case 'shipped':return p+' у курьера. '+dateLine+'. '+due;
  case 'delivery_failed':return p+' не удалось вручить. Менеджер свяжется с вами, чтобы согласовать получение.';
+ case 'pickup_paused':return p+'. Выдача приостановлена. Пока не приезжайте. Менеджер согласует с вами новую дату.';
  case 'pickup_reminder':case 'ready':return p+(kind==='ready'?' можно забирать. ':' ждёт вас. ')+field(d.address)+' '+field(point?.hours)+'. '+due+
    (bank?.canPay?' Можно оплатить на месте.':'');
  }
 }
 function short(o,kind,point){
  const p='ЛигаЛап. Заказ №'+o.id;
+ if(kind==='pickup_paused')return p+'. Выдача приостановлена. Пока не приезжайте.';
  if(kind==='withdraw_recipient')return p+'. Получение изменилось. Ехать не нужно.';
  if(kind==='delivery_failed')return p+' не удалось вручить.';
  const delivery=date(o.details.date);

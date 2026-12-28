@@ -38,6 +38,10 @@ async function redeliveryGate(db,o,simulation){
  const choice=secondRide({},{debt:money.due,rideAllowed:d.allowBeforePayment===true});
  return choice.allowed?{ok:true}:{ok:false,issue:'redelivery_due'};
 }
+// A later revision can replace every package without undoing the first trip.
+async function hasDeparted(db,id,s){
+ return s.shipped||!!await one(db,"SELECT FROM v2_events WHERE order_id=$1 AND kind IN ('shipment_seen','shipped') LIMIT 1",[id]);
+}
 function switchPoint(_,{departed,shipmentStore,pickupStore,fee}){
  return {allowed:!!shipmentStore&&shipmentStore===pickupStore,deliveryFee:departed?fee:0};
 }
@@ -69,6 +73,14 @@ async function remind(db,id,at=new Date()){
  if(!o)return;
  const s=await state(db,id);
  if(o.status==='cancelled'||o.details.method!=='pickup'||s?.shipped)return clearPickup(db,o);
+ if(await require('./pointHold').held(db,o.details)){
+   await clearPickup(db,o);
+   if(o.status==='confirmed'&&await one(db,`SELECT FROM msg_outbox WHERE order_id=$1 AND kind='ready'
+      AND attrs->>'revision'=$2 AND status IN ('sent','review')`,[id,String(o.edit_revision)])){
+     await event(db,id,'pickup_paused',o.edit_revision,{revision:o.edit_revision});
+   }
+   return;
+ }
  if(o.status!=='confirmed'||!s?.ready||s.revision!==o.edit_revision||s.issue||!s.posted)return;
  const eventKey=o.id+':ready:'+s.revision;
  const ready=await one(db,"SELECT created_at FROM v2_events WHERE order_id=$1 AND event_key=$2",[o.id,eventKey]);
@@ -185,14 +197,24 @@ async function action(db,req){
      stop(422,'Согласуйте дату и стоимость. При ошибке компании поездка бесплатна.');
    Object.assign(d,{date,interval:null,feeCents:d.feeCents+charge,redeliveryCents:charge,allowBeforePayment:b.allow==='1'});
  }else if(b.action==='pickup'){
-   const point=await one(db,'SELECT * FROM ship_points WHERE point=$1 AND enabled FOR SHARE',[text(b.point)]);
-   const change=switchPoint({},{departed:s.shipped,shipmentStore:d.warehouse,pickupStore:point?.warehouse,fee:currency(b.fee)});
+   const point=await require('./pointHold').locked(db,text(b.point));
+   const departed=await hasDeparted(db,o.id,s);
+   const change=switchPoint({},{departed,shipmentStore:d.warehouse,pickupStore:point?.effective_warehouse,fee:currency(b.fee)});
+   if(b.date&&!date)stop(422,'Проверьте желаемую дату самовывоза.');
    if(!point||!change.allowed||change.deliveryFee===null||change.deliveryFee>d.feeCents||d.method!=='delivery')
      stop(422,'Проверьте пункт выдачи на складе отправки и плату.');
-   Object.assign(d,chooseReceiver(ctx,b),{method:'pickup',point:point.point,city:point.city,address:point.city+', '+point.address,
+   for(const k of ['street','flat','entrance','floor','intercom','zoneId','redeliveryCents','allowBeforePayment'])delete d[k];
+   const receiver=b.recipient==='previous'&&d.recipientOther?
+     {recipient:'other',name:d.recipientName,phone:d.recipientPhone}:b;
+   Object.assign(d,chooseReceiver(ctx,receiver),{pickupTripCents:departed?change.deliveryFee:null,method:'pickup',point:point.point,pointGeneration:point.generation,city:point.city,address:point.city+', '+point.address,
      date:null,interval:null,desiredDate:date,feeCents:change.deliveryFee,route:null,comment:'',wish:''});
- }else if(b.action==='receiver')Object.assign(d,chooseReceiver(ctx,b));
- else if(b.action==='reschedule'&&d.method==='pickup'&&date)d.desiredDate=date;
+ }else if(b.action==='receiver'){
+   Object.assign(d,chooseReceiver(ctx,b));
+ }
+ else if(b.action==='reschedule'&&d.method==='pickup'&&date){
+   if(!await require('./pointHold').reopen(db,d))stop(409,'Проверьте доступность пункта на складе заказа.');
+   d.desiredDate=date;
+ }
  else stop(422,'Проверьте выбор и дату.');
  return revise(db,o,u,b,d);
 }
@@ -215,10 +237,10 @@ async function panel(db,req,o,{staff}){
    ${act!=='fail'&&html`<label><input type="checkbox" name="agreed" value="1" required> Согласовано с покупателем</label>`}
    <button class="btn" name="action" value="${act}">${label}</button></form></details>`;
  const date=html`<label>Новая дата<input type="date" name="date"></label>`;
- const recipient=html`<label>Получатель<select name="recipient" required><option value="">Уточнить у покупателя</option>
-    <option value="me">Покупатель</option><option value="other">Другой человек</option></select></label>
+ const recipient=keep=>html`<label>Получатель<select name="recipient" required><option value="">Уточнить у покупателя</option>
+    <option value="me">Покупатель</option>${keep&&d.recipientOther&&html`<option value="previous">Прежний получатель · ${d.recipientName}</option>`}<option value="other">Другой человек</option></select></label>
     <label>Имя получателя<input name="name"></label><label>Телефон получателя<input name="phone"></label>`;
- const points=(await db.query('SELECT * FROM ship_points WHERE warehouse=$1 AND enabled',[d.warehouse||null])).rows;
+ const points=(await db.query('SELECT * FROM ship_effective_points WHERE effective_warehouse=$1 AND enabled ORDER BY point',[d.warehouse||null])).rows;
  const replacements=(await db.query('SELECT * FROM ops_goods WHERE order_id=$1',[id])).rows;
  const line=html`<label>Позиция<select name="line">${o.items.map(i=>html`<option value="${i.lineId}">${i.sku} · ${i.name} ${i.pack} · ${i.qty} шт. · ${rub(i.cash/100)}</option>`)}</select></label>
    <label>Количество<input type="number" min="1" name="qty" required></label>`;
@@ -231,10 +253,10 @@ async function panel(db,req,o,{staff}){
     <label><input type="checkbox" name="allow" value="1"> Разрешаю выезд до доплаты</label>`)}
   ${d.method==='delivery'&&(points.length?form('pickup','Заменить доставку на самовывоз',html`
     <label>Пункт<select name="point">${points.map(p=>html`<option value="${p.point}">${p.address} · ${p.hours}</option>`)}</select></label>
-    ${date}${recipient}${s.shipped?html`<label>Оставить за прежний выезд, ₽<input name="fee" required></label>`:'Плата за доставку будет снята.'}`):
+    ${date}${recipient(true)}${await hasDeparted(db,id,s)?html`<label>Оставить за прежний выезд, ₽<input name="fee" required></label>`:'Плата за доставку будет снята.'}`):
     html`<p>На складе отправки нет доступного пункта выдачи.</p>`)}
   ${d.method==='pickup'&&!s.shipped&&form('reschedule','Перенести дату самовывоза',date)}
-  ${(!s.shipped||d.method==='delivery')&&form('receiver','Сменить получателя',recipient)}
+  ${(!s.shipped||d.method==='delivery')&&form('receiver','Сменить получателя',recipient(false))}
   ${s.shipped&&form('goods','Проблема с товаром',html`${line}<p>Сверьте артикул, количество, сборку и отгрузку. При пересорте согласуйте разницу в цене. Фото повреждения попросите по возможности. При сомнениях в безопасности порекомендуйте не использовать корм.</p>
     <label>Что случилось<select name="type">
     <option value="shortage">Недостача</option><option value="mix">Пересорт</option><option value="damage">Повреждение</option></select></label>

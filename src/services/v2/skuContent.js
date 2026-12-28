@@ -53,6 +53,24 @@ async function writeFields(db,id,fields){
   if(setters.length) await db.query('UPDATE products SET '+setters.join(',')+' WHERE id=$1',args);
 }
 
+// An XML publisher may change case or spacing without changing the field.
+// Keep the established label so a protected field still has one editable key.
+const featureKey=s=>s.normalize('NFC').trim().replace(/\s+/gu,' ').toLowerCase();
+function importedFeatures(p,m,features){
+  const labels=new Map((p.features||[]).map(([name])=>[featureKey(name),name]));
+  for(const key of m.manual){
+    if(key.startsWith('feature:'))labels.set(featureKey(key.slice(8)),key.slice(8));
+  }
+  const latest=new Map();
+  for(const [name,value] of features){
+    const key=featureKey(name);
+    if(!labels.has(key))labels.set(key,name);
+    const label=labels.get(key);
+    latest.set(label,latest.has(label)?latest.get(label)+', '+value:value);
+  }
+  return [...latest];
+}
+
 async function applyXml(db,packet,products){
   ensure(typeof packet.xml==='string' && !/<!DOCTYPE/i.test(packet.xml) &&
     Buffer.byteLength(packet.xml)<=30*1024*1024 && !packet.xml.includes('\0'),'Проверьте файл XML.');
@@ -76,6 +94,7 @@ async function applyXml(db,packet,products){
     const visible=await importState({}, {xmlComplete:true,missing:!next,hidden:m.hidden,reappeared:state==='review'});
     if(next){
       const latest=source(next);
+      latest.features=importedFeatures(p,m,latest.features);
       const {updated}=await override({}, {manual:m.manual,changed:Object.keys(latest)});
       const changes=Object.fromEntries(updated.map(field=>[field,latest[field]]));
       const features=new Map(latest.features);

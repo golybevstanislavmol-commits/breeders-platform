@@ -197,7 +197,8 @@ async function cases(req,db) {
     LEFT JOIN iam_invitations i ON i.id=p.invitation_id
     WHERE c.resolved_at IS NULL ORDER BY c.id`);
   const breeders=rows.length ? (await db.query(`SELECT u.id,u.kennel FROM iam_memberships m JOIN users u ON u.id=m.user_id
-    WHERE m.kind='breeder' AND m.status='approved' ORDER BY u.kennel,u.id`)).rows : [];
+    WHERE m.kind='breeder' AND m.status='approved' AND u.home_closed_at IS NULL
+      AND u.role='breeder' AND NOT u.desk_guest AND NOT u.is_admin ORDER BY u.kennel,u.id`)).rows : [];
   return res=>page(req,res,'Проверка питомников',html`<h1>Проверка питомников</h1>
     ${!rows.length && html`<p>Нет открытых обращений.</p>`}
     ${rows.map(c=>html`<section class="panel" style="overflow-wrap:anywhere"><h2 class="h3">${name(c)} · Семья № ${c.owner_id}</h2>

@@ -67,6 +67,22 @@ function inventory(offset) {
          'ABCDEFGHIJKLMNOPQRSTUVWXYZАБВГДЕЁЖЗИЙКЛМНОПРСТУФХЦЧШЩЪЫЬЭЮЯё',
          'abcdefghijklmnopqrstuvwxyzабвгдеежзийклмнопрстуфхцчшщъыьэюяе'))::uuid END`;
 }
+// Numeric inventory is only one possible source of stock disclosure. Strip
+// warehouse and price notes from feed text before search, previews or the cart.
+function tradeNote(text){
+  return /₽/.test(text)||/\d/.test(text)&&
+    /остат(?:ок|к)|остал(?:ось|ся|ись)|склад|в наличии|в продаже|доступно|резерв|запас|\bstock\b|\bavailable\b|руб(?:лей|ля)?(?!\p{L})|\brub\b|цена|цены|стоимость|скидка/iu.test(text);
+}
+function customerText(p){
+  if(tradeNote(p.name)){
+    // Keep the title when the warehouse note is a separate suffix.
+    const title=p.name.split(/\s*(?:\(|\[|[|·]|\s[—–-]\s)/,1)[0].trim();
+    p.name=title&&!tradeNote(title)?title:'Товар';
+  }
+  if(p.description)p.description=p.description.split(/\r?\n/).filter(line=>!tradeNote(line)).join('\n');
+  if(p.features)p.features=p.features.filter(([name,value])=>!tradeNote(name+' '+value));
+  return p;
+}
 function visible(rows){
   const totals=new Map();
   // Multiple packaging choices draw from the same stock. Do not cap quantities.
@@ -78,7 +94,7 @@ function visible(rows){
   return rows.map(({low,high,availability,item,variant,onec_units,...p})=>{
     const units=availability==null||!onec_units ? null : Math.floor(availability/onec_units);
     const shortage=!!(p.active && p.selected && (!Object.hasOwn(p,'price') || p.price>0) && units!=null && totals.get(item+'/'+variant)>availability);
-    return {...p,in_stock:units>0,stockLabel:band(units,low,high),shortage};
+    return {...customerText(p),in_stock:units>0,stockLabel:band(units,low,high),shortage};
   });
 }
 

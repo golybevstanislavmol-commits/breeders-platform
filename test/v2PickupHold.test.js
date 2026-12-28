@@ -1,0 +1,61 @@
+'use strict';
+const assert=require('node:assert/strict');
+const test=require('node:test');
+const {purchase}=require('./v2PurchaseFixture');
+const {processQueue}=require('../src/services/v2/msg');
+const {moscowDay}=require('../src/delivery/runs');
+test('OPS-05 OPS-06 AC-52-02 SHIP-04 · закрытие пункта отозвало выдачу до новой даты и полной сборки',async t=>{
+ const {one,admin,manager,browser,run,db}=await purchase(t);
+ const buyer=await browser('owner');
+ await buyer.visit('/app/orders/notifications',{action:'sandbox'});
+ const {id:pid}=await one(`INSERT INTO products(brand,name,sku,pack,price,in_stock,stock)
+   VALUES ('Марка','Корм','POINT','1 кг',900,true,100) RETURNING id`);
+ await one('INSERT INTO iam_owner_prices(product_id,price) VALUES($1,1100)',pid);
+ const url='/manager/v2-orders/create/'+buyer.uid;
+ const data={...(await manager.visit(url)).hidden,method:'pickup',point:'TEST-MSK',
+    payment:'qr_cash',redeem:0,['qty_'+pid]:2,recipient:'other',recipientPhone:'+79000088991',recipientName:'Другой получатель'};
+ const view=await manager.visit(url,{...data,action:'recalc'},200);
+ const done=await manager.visit(url,{...data,...view.hidden,action:'confirm'});
+ const id=+done.to.split('/').at(-1),card='/app/orders/'+id,desk='/manager/v2-orders/'+id;
+ const act=(action,revision=1,status=303)=>admin.visit('/admin/exchange',{id,action,revision},status);
+ const settings=await one("SELECT point,city,address,hours FROM ship_points WHERE point='TEST-MSK'");
+ const enable=enabled=>admin.visit('/admin/shipping',{...settings,enabled,action:'point'});
+ const tick=()=>run(tx=>processQueue(tx,{at:new Date(Date.now()+60000)}));
+ const notices=async kind=>(await db.query("SELECT recipient,channel,body FROM msg_outbox WHERE order_id=$1 AND kind=$2 AND status='sent' ORDER BY recipient",[id,kind])).rows;
+ const change={action:'reschedule',date:moscowDay(3),revision:1,agreed:1,reason:'Согласовано с покупателем'};
+ await act('accept');await act('ready');await tick();
+ assert.deepEqual((await notices('ready')).map(n=>n.channel),['telegram','sms']);
+ await one("UPDATE ut_state SET issue='mismatch' WHERE order_id=$1",id);
+ await enable(0);
+ await tick();
+ assert.deepEqual((await notices('pickup_paused')).map(n=>n.channel),['telegram','sms']);
+ await one("UPDATE ut_state SET issue=NULL WHERE order_id=$1",id);
+ for(const target of [card,'/app/orders']){
+   const {html}=await buyer.visit(target);
+   assert.match(html,/Выдача приостановлена/);
+   assert.doesNotMatch(html,/Можно забирать/);
+ }
+ await act('shipped',1,409);
+ await manager.visit(desk+'/ops',change,409);
+ await tick();await tick();
+ const paused=await notices('pickup_paused');
+ assert.deepEqual(paused.map(n=>n.channel),['telegram','sms']);
+ assert.doesNotMatch(paused[1].body,/руб|₽|http|телефон|Личный/);
+ assert.ok(paused[1].body.length<=70);
+ assert.equal((await notices('pickup_reminder')).length,0);
+ await enable(1);
+ await tick();
+ assert.match((await buyer.visit(card)).html,/Выдача приостановлена/);
+ assert.equal((await notices('pickup_paused')).length,2);
+ await manager.visit(desk+'/ops',change);
+ await act('accept',2);
+ await act('partial',2);
+ await tick();
+ assert.doesNotMatch((await buyer.visit(card)).html,/Можно забирать/);
+ assert.equal((await notices('ready')).length,2);
+ await act('ready',2);
+ await tick();
+ assert.equal((await notices('ready')).length,4);
+ assert.match((await buyer.visit(card)).html,/Можно забирать/);
+ assert.equal((await one('SELECT count(*)::int n FROM ops_pickup WHERE order_id=$1 AND ended_at IS NULL',id)).n,1);
+});

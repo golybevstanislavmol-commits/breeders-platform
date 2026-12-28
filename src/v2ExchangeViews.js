@@ -53,8 +53,16 @@ function order(r,rows,labels){
    <p>Оплачено в 1С · <b>${money(r.paid)}</b></p>
    ${r.issue&&!cancelled&&html`<p role="alert" class="ex-alert">${issues[r.issue]||'Требуется сверка с 1С.'}</p>`}
    ${bankHistory(r,rows)}
+   ${!cancelled&&r.state==='accepted'&&r.ut_revision===r.edit_revision&&
+     (r.active||!r.issue&&!r.shipped&&!Number(r.paid)&&!rows.some(a=>['paid','unknown'].includes(a.fact)))&&html`<details>
+     <summary>Проверка расхождения с 1С</summary>
+     <p>При сверке имитатор прибавит 1 ₽ к первой строке и итогу. Заказ и счёт останутся прежними.</p>
+     <form method="post" action="/admin/exchange#order-${r.id}">${identity(r)}
+       <input type="hidden" name="incidentRev" value="${r.generation||0}">
+       <button class="ex-option" name="action" value="${r.active?'clearIncident':'simulatePrice'}">${r.active?'Снять тестовое расхождение':'Показать расхождение в 1 ₽'}</button>
+     </form></details>`}
    <form class="iam-actions" method="post" action="/admin/exchange#order-${r.id}">${identity(r)}
-     ${Object.entries(labels).filter(([k])=>!cancelled||k==='refresh')
+     ${Object.entries(labels).filter(([k])=>(!cancelled||k==='refresh')&&(k!=='transfer'||r.payment==='qr_cash'))
        .map(([k,title])=>html`<button class="ex-option" name="action" value="${k}">${title}</button>`)}
    </form>
  </section>`;

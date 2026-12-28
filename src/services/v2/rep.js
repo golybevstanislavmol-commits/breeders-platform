@@ -52,7 +52,7 @@ function predictions(lines,today=moscowDay()){
    const f=forecast({},{intervals,last:sorted.at(-1),amounts:sorted.map(d=>dates.get(d))});
    const left=f.day&&dayCount(today,f.day);
    const stage=!f.day?'manual':left<0?'late':left<=7?'soon':'later';
-   return {id,...f,stage,left,count:sorted.length};
+   return {id,...f,stage,left,count:sorted.length,dates:sorted};
  });
 }
 async function history(db,req){
@@ -77,6 +77,13 @@ async function history(db,req){
  return {orders:sorted,last:sorted[0],familiar:[...popular.values()].sort((a,b)=>b.count-a.count||b.ordered_at-a.ordered_at),
    forecasts:predictions(lines),...profile({},{kg90})};
 }
+const pendingOrders=`SELECT o.id,o.user_id,o.details->>'kind' AS kind,o.items FROM orders o
+  WHERE o.status IN ('new','confirmed') AND NOT EXISTS(SELECT FROM led_credits c WHERE c.order_id=o.id)
+  AND NOT EXISTS(SELECT FROM led_cancellations c WHERE c.order_id=o.id)`;
+const openOrders=(db,req)=>list(db,pendingOrders+" AND o.user_id=$1 AND o.details->>'kind'=$2 ORDER BY o.id DESC",key(req));
+const purchased=items=>(Array.isArray(items)?items:[]).filter(p=>p?.qty>(p.gift||0)).map(p=>p.id);
+const matching=(orders,id)=>orders.filter(o=>purchased(o.items).includes(id)).map(o=>o.id);
+
 async function prepare(db,req,{lock=false,token,staff=false}={}){
  const h=await history(db,req);
  const order=token?found(h.orders.find(o=>o.token===token)):h.last;
@@ -84,16 +91,15 @@ async function prepare(db,req,{lock=false,token,staff=false}={}){
  const inv=await shop.basket(db,req.user.id,req.iam,undefined,order?.lines||[]);
  const q=await cart.calculate(db,req,{version:1,intent:'0',held:{}},inv);
  const eligibility=await level.quote(db,{userId:req.user.id,kind:req.iam.kind,goods:q.q.total,requested:'max'});
- const active=await list(db,`SELECT o.id,o.items FROM orders o WHERE user_id=$1 AND details->>'kind'=$2
-   AND status IN ('new','confirmed') AND NOT EXISTS(SELECT FROM led_credits c WHERE c.order_id=o.id) ORDER BY id DESC`,key(req));
+ const active=await openOrders(db,req);
  const rows=inv.rows.map(p=>{
    const inCart=basket?.rows.find(r=>r.id===p.id);
    const existing=Number(inCart?.qty||0)+Number(basket?.held?.[p.id]||0);
-   const duplicates=active.filter(o=>Array.isArray(o.items)&&o.items.some(l=>l.id===p.id&&l.qty>0)).map(o=>o.id);
+   const duplicates=matching(active,p.id);
    return {...p,existing,duplicates,allowed:cart.available(p,req.iam)};
  });
  const hash=digest([key(req),order?.token,basket?.fingerprint,q.fingerprint,rows.map(p=>[p.id,p.qty,p.existing,p.allowed,p.duplicates])]);
- const schedule=staff||lock?{}:await calendar(db,req,h);
+ const schedule=staff||lock?{}:await calendar(db,req,h,active);
  return {...h,order,rows,q,active,eligibility,hash,...schedule,iam:req.iam};
 }
 async function merge(db,req){
@@ -138,11 +144,12 @@ async function contactBlocked(db,uid,lock=false){
 }
 // A partial opt-out must leave the delivery revision of the other channel
 // intact. Bind each form to the saved channels and current destinations too.
-function reminderStamp(req,pid,revision,channels,targets){
- return hash('rep:consent:'+JSON.stringify([key(req),pid,revision,channels,targets]));
+function reminderStamp(req,pid,revision,channels,targets,pending){
+ return hash('rep:consent:'+JSON.stringify([key(req),pid,revision,channels,targets,pending]));
 }
-async function calendar(db,req,h){
+async function calendar(db,req,h,active){
  if(!h)h=await history(db,req);
+ if(!active)active=await openOrders(db,req);
  const stopped=await contactBlocked(db,req.user.id);
  const targets=stopped?{}:msg.destinations(await msg.channels(db,req.user.id),'repeat');
  const rows=await list(db,`SELECT r.pid,r.revision,r.channels AS saved,to_char(r.day,'YYYY-MM-DD') AS day,r.closed_by_order,
@@ -167,7 +174,10 @@ async function calendar(db,req,h){
    if(r.status==='queued'&&r.day>=today&&targets[r.channel]&&targets[r.channel]===r.destination)
      item.channels.push(r.channel);
  }
- for(const item of foods.values())item.stamp=reminderStamp(req,item.id,item.revision,item.saved||[],targets);
+ for(const item of foods.values()){
+   item.pending=matching(active,item.id);
+   item.stamp=reminderStamp(req,item.id,item.revision,item.saved||[],targets,item.pending);
+ }
  const schedule=[...foods.values()].sort((a,b)=>{
    const date=f=>f.channels.length?f.day:'9999-12-31';
    return date(a).localeCompare(date(b));
@@ -188,7 +198,8 @@ async function remind(db,req){
  const previous=await one(db,`SELECT revision,channels FROM rep_reminders WHERE user_id=$1 AND kind=$2 AND pid=$3 FOR UPDATE`,args);
  const available=msg.destinations(await msg.channels(db,req.user.id),'repeat');
  const revision=previous?.revision||0;
- check(b.reminderRevision===String(revision)&&b.reminderStamp===reminderStamp(req,pid,revision,previous?.channels||[],available),
+ const pending=matching(await openOrders(db,req),pid);
+ check(b.reminderRevision===String(revision)&&b.reminderStamp===reminderStamp(req,pid,revision,previous?.channels||[],available,pending),
    'Настройки напоминания изменились. Проверьте актуальную дату и каналы.',409);
  if(b.action==='off'){
    const r=found(await one(db,`UPDATE rep_reminders SET revision=revision+1,day=NULL,channels='{}',updated=now()
@@ -209,19 +220,28 @@ async function remind(db,req){
    key:'repeat:'+row.id+':'+row.revision,at:new Date(b.day+'T10:00:00+03:00'),attrs:{reminder:row.id,pid,reminderDay:b.day},
    body:'Проверьте запас корма «'+[item.name,item.pack].filter(Boolean).join(' · ')+'». Повторить покупку можно в личном кабинете.'});
 }
-async function matchOrder(db,{userId,kind,items,orderId}){
- const inserted=await db.query(`INSERT INTO rep_matches(order_id,manager)
-    SELECT o.id,c.manager FROM orders o LEFT JOIN crm_clients c ON c.uid=o.user_id WHERE o.id=$1 AND o.user_id=$2
-    ON CONFLICT DO NOTHING`,[orderId,userId]);
+async function matchOrder(db,{userId,kind,items,orderId,previousItems}){
+ // ORD calls this inside the same transaction as creation or revision.
+ // Preserve the original manager. Compare paid packs, not gift quantities.
+ const inserted=await db.query(`INSERT INTO rep_matches(order_id,manager,matched_revision)
+    SELECT o.id,c.manager,o.edit_revision FROM orders o LEFT JOIN crm_clients c ON c.uid=o.user_id
+    WHERE o.id=$1 AND o.user_id=$2 AND o.status<>'cancelled' AND coalesce(o.details->>'kind',$3)=$3
+    ON CONFLICT(order_id) DO UPDATE SET matched_revision=excluded.matched_revision
+      WHERE $4 AND rep_matches.matched_revision<excluded.matched_revision`,[orderId,userId,kind,Array.isArray(previousItems)]);
  if(!inserted.rowCount)return;
- const ids=items.filter(p=>p.qty>(p.gift||0)).map(p=>p.id);
+ const old=new Set(purchased(previousItems));
+ const ids=purchased(items).filter(id=>!old.has(id));
  if(!supersede({},{match:ids.length}).close)return;
  const args=[userId,kind,ids,orderId];
  const matches=await list(db,`UPDATE rep_reminders SET day=NULL,revision=revision+1,
    channels='{}',closed_by_order=$4,updated=now() WHERE user_id=$1 AND kind=$2 AND pid=ANY($3) AND day IS NOT NULL RETURNING id`,args);
  for(const row of matches)await cancelQueue(db,row.id);
- await db.query(`UPDATE crm_tasks t SET done_at=now(),order_id=$4,revision=t.revision+1 FROM crm_clients c
-   WHERE c.subject=t.subject AND c.uid=$1 AND t.repeat_kind=$2 AND t.repeat_product=ANY($3) AND t.done_at IS NULL`,args);
+ await db.query(`WITH closed AS (
+     UPDATE crm_tasks t SET done_at=now(),order_id=$4,revision=t.revision+1 FROM crm_clients c
+     WHERE c.subject=t.subject AND c.uid=$1 AND t.repeat_kind=$2 AND t.repeat_product=ANY($3) AND t.done_at IS NULL
+     RETURNING t.id)
+   UPDATE msg_outbox SET status='cancelled' WHERE kind='task' AND status='queued'
+     AND attrs->>'task_id' IN (SELECT id::text FROM closed)`,args);
 }
 module.exports={profile,terms,repeat,forecast,supersede,results,history,prepare,merge,prefill,calendar,remind,matchOrder,predictions};
 async function customer(db,actor,subject,kind){
@@ -232,6 +252,11 @@ async function customer(db,actor,subject,kind){
    WHERE m.user_id=$1 AND m.status='approved' ORDER BY a.epoch DESC NULLS LAST,m.kind`,[item.uid]);
  const iam=found(kind?memberships.find(x=>x.kind===kind):memberships[0]);
  return {user,iam,item,memberships};
+}
+function profileStamp(uid,kind,row){
+ const snapshot=kind==='owner'?[row.revision,row.weight_grams,row.diet]:
+   [row.city,row.breeds,row.adults,row.babies,row.address_id];
+ return hash('rep:profile:'+JSON.stringify([uid,kind,row.id,row.food_id,snapshot]));
 }
 async function panel(db,actor,subject,kind){
  const ctx=await customer(db,actor,subject,kind);
@@ -245,14 +270,16 @@ async function panel(db,actor,subject,kind){
    (SELECT count(*) FROM iam_invitations WHERE kennel_id=k.id AND accepted_at IS NOT NULL) families
    FROM kennel_sites k LEFT JOIN rep_kennels r ON r.kennel_id=k.id LEFT JOIN ship_kennels s ON s.kennel_id=k.id
    LEFT JOIN user_addresses a ON a.id=s.address_id AND a.user_id=k.user_id WHERE k.user_id=$1 ORDER BY k.id`,args);
- const pets=ctx.iam.kind!=='owner'?[]:await list(db,`SELECT p.id,p.pet,p.breed,p.age,to_char(p.born,'YYYY-MM-DD') born,
+ const pets=ctx.iam.kind!=='owner'?[]:await list(db,`SELECT p.id,p.revision,p.pet,p.breed,p.age,to_char(p.born,'YYYY-MM-DD') born,
     p.weight_grams,p.diet,p.food_id,i.feed,u.name AS breeder,k.title AS kennel,rec.name AS recommendation
     FROM iam_pets p LEFT JOIN iam_invitations i ON i.id=p.invitation_id AND i.accepted_by=p.owner_id AND i.breeder_id=p.breeder_id
      AND NOT EXISTS(SELECT FROM iam_attribution_cases c WHERE c.pet_id=p.id AND c.resolved_at IS NULL)
     LEFT JOIN users u ON u.id=i.breeder_id LEFT JOIN kennel_sites k ON k.id=i.kennel_id AND k.user_id=u.id
     LEFT JOIN products rec ON rec.id=i.product_id WHERE p.owner_id=$1 AND p.archived IS NULL ORDER BY p.id`,args);
+ for(const row of [...pets,...kennels])row.stamp=profileStamp(ctx.user.id,ctx.iam.kind,row);
  const products=await shop.catalog(db,ctx.iam);
- const tasks=await list(db,`SELECT id,title,due_at,repeat_product FROM crm_tasks WHERE subject=$1 AND done_at IS NULL
+ m.forecasts=m.forecasts.filter(f=>!matching(m.active,f.id).length);
+ const tasks=await list(db,`SELECT id,title,due_at,repeat_product,repeat_kind FROM crm_tasks WHERE subject=$1 AND done_at IS NULL
   ORDER BY due_at,id`,[subject]);
  const addresses=await list(db,'SELECT id,city,street FROM user_addresses WHERE user_id=$1 ORDER BY id',args);
  return {...m,...ctx,pets,kennels,products,tasks,addresses};
@@ -267,7 +294,9 @@ async function action(db,actor,subject,b){
    check(!await contactBlocked(db,uid,true)&&b.allowed==='1','Проверьте разрешение на связь.',403);
    const due=timestamp(b.due);
    check(due>new Date(),'Выберите будущее время.');
-   found((await history(db,ctx)).forecasts.find(f=>f.id===pid));
+   const prediction=found((await history(db,ctx)).forecasts.find(f=>f.id===pid));
+   check(prediction.day,'Пока мало покупок для прогноза. Запланируйте обычный контакт в карточке клиента.',409);
+   check(!matching(await openOrders(db,ctx),pid).length,'Эта фасовка уже в открытом заказе. Проверьте карточку клиента.',409);
    const created=await one(db,`INSERT INTO crm_tasks(subject,title,due_at,creator,repeat_kind,repeat_product)
     SELECT $1,'Повтор покупки · '||name||' '||coalesce(pack,''),$2,$3,$4,id FROM products WHERE id=$5
     ON CONFLICT DO NOTHING RETURNING id`,[subject,due,actor.id,kind,pid]);
@@ -275,15 +304,22 @@ async function action(db,actor,subject,b){
      VALUES($1,$2,$3,'task','tasks','Повтор покупки, разрешение на связь проверено')`,[actor.id,subject,created.id]);
    return;
  }
- check(b.action==='pin');
- if(b.pid)found((await shop.catalog(db,ctx.iam)).find(p=>p.id===pid));
+ check(b.action==='pin'&&(!b.pid||pid));
+ found(await one(db,`SELECT u.id FROM users u JOIN iam_memberships m ON m.user_id=u.id
+   WHERE u.id=$1 AND m.kind=$2 AND m.status='approved' AND u.home_closed_at IS NULL FOR UPDATE OF u`,[uid,kind]));
+ async function validate(previous){
+   check(b.profileStamp===profileStamp(uid,kind,previous),'Данные профиля изменились. Проверьте актуальные сведения и повторите правку.',409);
+   // A hidden pack may stay pinned. A new pin still requires a visible pack.
+   if(pid&&pid!==previous.food_id)found((await shop.catalog(db,ctx.iam)).find(p=>p.id===pid));
+ }
  let before,after;
  if(kind==='owner'){
    const pet=positiveInt(b.pet);
-   before=found(await one(db,`SELECT id,weight_grams,diet,food_id FROM iam_pets
+   before=found(await one(db,`SELECT id,revision,weight_grams,diet,food_id FROM iam_pets
     WHERE id=$1 AND owner_id=$2 AND archived IS NULL FOR UPDATE`,[pet,uid]));
+   await validate(before);
    const diet=clean(b.diet),weight=clean(b.weight).replace(',','.');
-   check(diet.length<=300&&(!weight||(/^\d{1,3}(\.\d{1,3})?$/.test(weight)&&Number(weight)>0)));
+   check(diet.length<=400&&(!weight||(/^\d{1,4}(\.\d{1,3})?$/.test(weight)&&Number(weight)>0&&Number(weight)<=1000)));
    after=await one(db,`UPDATE iam_pets SET food_id=$3,weight_grams=$4,diet=$5,revision=revision+1
     WHERE id=$1 AND owner_id=$2 RETURNING id,weight_grams,diet,food_id`,[pet,uid,pid,weight?Math.round(+weight*1000):null,diet]);
  }else{
@@ -291,6 +327,7 @@ async function action(db,actor,subject,b){
    before=found(await one(db,`SELECT k.id,k.city,k.breeds,r.food_id,r.adults,r.babies,s.address_id
     FROM kennel_sites k LEFT JOIN rep_kennels r ON k.id=r.kennel_id LEFT JOIN ship_kennels s ON k.id=s.kennel_id
     WHERE k.id=$1 AND k.user_id=$2 FOR UPDATE OF k`,[kennel,uid]));
+   await validate(before);
    const address=positiveInt(b.address);
    if(b.address)found(await one(db,'SELECT FROM user_addresses WHERE id=$1 AND user_id=$2',[address,uid]));
    const city=clean(b.city),breeds=clean(b.breeds);
@@ -319,28 +356,55 @@ async function report(db,from='2000-01-01',to=moscowDay()){
  ), acts AS (
     SELECT actor,order_id FROM ord_approval WHERE (created AT TIME ZONE 'Europe/Moscow')::date BETWEEN $1 AND $2
  ), done AS (
-    SELECT done_by,id FROM crm_tasks WHERE done_by IS NOT NULL AND (done_at AT TIME ZONE 'Europe/Moscow')::date BETWEEN $1 AND $2
+    SELECT done_by,id,title,done_at FROM crm_tasks WHERE done_by IS NOT NULL AND (done_at AT TIME ZONE 'Europe/Moscow')::date BETWEEN $1 AND $2
  )
  SELECT s.id,s.name,(SELECT count(*)::int FROM acts WHERE actor=s.id) AS confirmed,
     (SELECT count(*)::int FROM done WHERE done_by=s.id) AS done,
     (SELECT count(*)::int FROM eligible WHERE manager=s.id) AS repeats,
     (SELECT coalesce(sum(cash),0)::text FROM eligible WHERE manager=s.id) AS revenue,
     ARRAY(SELECT order_id FROM eligible WHERE manager=s.id) AS sales,
-    ARRAY(SELECT order_id FROM acts WHERE actor=s.id) AS approvals
+    ARRAY(SELECT order_id FROM acts WHERE actor=s.id) AS approvals,
+    ARRAY(SELECT json_build_object('id',id,'title',title,'at',done_at) FROM done
+      WHERE done_by=s.id ORDER BY done_at DESC,id DESC LIMIT 100) AS completed
    FROM users s WHERE s.id IN (SELECT id FROM crm_staff UNION SELECT manager FROM eligible UNION SELECT actor FROM acts UNION SELECT done_by FROM done)
    ORDER BY s.name,s.id`,[from,to]);
- const work=await list(db,`SELECT order_id,worker IS NULL AS unassigned,deadline<now() AS overdue FROM crm_open_orders
-    WHERE status='new' AND (worker IS NULL OR deadline<now()) ORDER BY deadline`);
- return {from,to,work,people:people.map(p=>({...p,revenue:Number(p.revenue)}))};
+ // Current work is independent of the sales interval. Keep one row per
+ // case, even when it is both late and unassigned. Staff on leave keep
+ // their sales but open work follows the current worker.
+ const cases=await list(db,`WITH cases AS (
+    SELECT 'order' AS type,order_id AS id,NULL::text AS title,worker,
+      CASE WHEN response_at IS NULL THEN deadline END AS due FROM crm_open_orders WHERE status='new'
+    UNION ALL
+    SELECT 'task',task_id,title,worker,due_at FROM crm_open_tasks
+    UNION ALL
+    SELECT 'application',a.id,NULL,r.worker,
+      CASE WHEN m.status='clarify' THEN a.follow_at ELSE least(a.due_at,a.decision_at) END
+    FROM iam_applications a JOIN crm_reviewers r ON r.id=a.id JOIN iam_memberships m USING(user_id,kind)
+    WHERE m.status IN ('pending','clarify'))
+   SELECT *,worker IS NULL AS unassigned,coalesce(due<now(),false) AS overdue FROM cases
+     ORDER BY due NULLS LAST,type,id`);
+ const work=cases.filter(c=>c.unassigned||c.overdue);
+ const byWorker=new Map();
+ for(const c of cases)if(c.worker){
+   if(!byWorker.has(c.worker))byWorker.set(c.worker,[]);
+   byWorker.get(c.worker).push(c);
+ }
+ return {from,to,work,people:people.map(p=>({...p,revenue:Number(p.revenue),open:byWorker.get(p.id)||[]}))};
 }
 async function queue(db,actor,query){
  const lead=crm.elevated(actor);
- const lines=await list(db,`SELECT c.subject,c.name,l.kind,l.pid AS id,l.qty,l.ordered_at,p.category,p.name AS product,p.pack
+ if(lead)await require('./crmCalendar').sync(db);
+ const lines=await list(db,`SELECT c.subject,c.uid,c.name,l.kind,l.pid AS id,l.qty,l.ordered_at,p.category,p.name AS product,p.pack
     FROM crm_clients c JOIN rep_lines l ON l.uid=c.uid JOIN products p ON p.id=l.pid JOIN users u ON u.id=c.uid
     JOIN iam_memberships m ON m.user_id=c.uid AND m.kind=l.kind AND m.status='approved'
     WHERE NOT c.stopped AND NOT u.home_opt_out AND u.home_closed_at IS NULL AND ($2 OR c.manager=$1 AND c.lease IS NULL)`,[actor.id,lead]);
- const clients=new Map();
+ const clients=new Map(),pending=new Set();
+ const ids=[...new Set(lines.map(l=>l.uid))];
+ if(ids.length)for(const order of await list(db,pendingOrders+' AND o.user_id=ANY($1)',[ids])){
+   for(const id of purchased(order.items))pending.add([order.user_id,order.kind,id].join(':'));
+ }
  for(const r of lines){
+   if(pending.has([r.uid,r.kind,r.id].join(':')))continue;
    const k=r.subject+r.kind;
    if(!clients.has(k))clients.set(k,[]);
    clients.get(k).push({...r,food:isFood(r.category,r.product)});

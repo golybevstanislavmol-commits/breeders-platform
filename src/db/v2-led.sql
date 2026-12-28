@@ -35,6 +35,9 @@ CREATE TABLE IF NOT EXISTS led_refunds (
   created_at timestamptz NOT NULL DEFAULT now(),
   UNIQUE(order_id,ref)
 );
+-- Historical rows have counts only. New ordinal-based corrections keep
+-- the exact set of paid items, even if their prices are identical.
+ALTER TABLE led_refunds ADD COLUMN IF NOT EXISTS ordinals jsonb;
 -- Issued only to a new colleague with an approved application. No retroactive
 -- grant to a previously known client or reward for the inviter at this step.
 CREATE OR REPLACE FUNCTION led_colleague_welcome() RETURNS trigger LANGUAGE plpgsql AS $$

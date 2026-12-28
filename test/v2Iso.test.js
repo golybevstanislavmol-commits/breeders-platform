@@ -164,3 +164,14 @@ test('ISO-01 · согласованный публичный домен отк�
     assert.ok(challenged);
   }
 });
+
+test('ISO-02 PAY-02 MSG-05 · тестовая ссылка не ведёт на рабочую оплату',()=>{
+ const {url}=require('../src/services/v2/msgContent');
+ const host='test-lap.up.railway.app';
+ const testSite={...settings,RAILWAY_PUBLIC_DOMAIN:host,LL_PREVIEW_PUBLIC_HOST:host,PUBLIC_URL:'https://'+host};
+ assert.equal(url(123,testSite),'https://'+host+'/p/123');
+ for(const env of [{},settings,{...testSite,LL_PREVIEW_PUBLIC_HOST:''},
+   {...testSite,PUBLIC_URL:'https://outside.invalid'},{...testSite,RAILWAY_PROJECT_NAME:'other'}]){
+   assert.equal(url(123,env),'/p/123');
+ }
+});

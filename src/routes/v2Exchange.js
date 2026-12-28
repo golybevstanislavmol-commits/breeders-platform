@@ -73,27 +73,34 @@ function installPublic(app){
 
 const bank=require('../services/v2/bankScenario');
 const view=require('../v2ExchangeViews');
-const labels={accept:'Сверить с 1С',partial:'Часть собрана',ready:'Готов к выдаче',shipped:'Отгружен',settle:'Отразить в 1С',refresh:'Проверить'};
+const labels={accept:'Сверить с 1С',partial:'Часть собрана',ready:'Готов к выдаче',shipped:'Отгружен',settle:'Отразить в 1С',transfer:'Поступление по QR',refresh:'Проверить'};
 const root='/admin/exchange';
 const only=(req,res,next)=>req.user?.is_admin?next():res.sendStatus(403);
 module.exports=function(app){
  installPublic(app);
  app.get(root,only,wrap(async(req,res)=>{
-   const {rows}=await pool.query(`SELECT o.id,o.total,o.status,o.edit_revision,q.state,u.number,u.issue,u.ready,u.covered,u.shipped,u.paid,u.movements,
-    EXISTS(SELECT FROM ret_units t WHERE t.order_id=o.id) AS returns,
+   const {rows}=await pool.query(`SELECT o.id,o.total,o.status,o.edit_revision,q.state,u.number,u.issue,u.ready,u.covered,u.shipped,u.paid,u.movements,u.revision ut_revision,d.generation,d.active,
+    EXISTS(SELECT FROM ret_units t WHERE t.order_id=o.id AND NOT t.voided AND t.kept IS NULL) AS returns,
     o.details->>'payment' AS payment
-    FROM orders o LEFT JOIN ut_queue q ON q.order_id=o.id LEFT JOIN ut_state u ON u.order_id=o.id
+    FROM orders o LEFT JOIN ut_queue q ON q.order_id=o.id LEFT JOIN ut_state u ON u.order_id=o.id LEFT JOIN ut_demo_incident d ON d.order_id=o.id
     WHERE o.details ? 'kind' ORDER BY o.id DESC LIMIT 100`);
    const attempts=await bank.list(pool,rows.map(r=>r.id));
    const toggles=(await pool.query('SELECT * FROM v2_controls ORDER BY name')).rows;
    const delivery=await sandbox.deliverySetting(pool);
+   const history=(await pool.query(`SELECT c.name,c.revision,c.enabled,c.changed_at,u.name actor
+     FROM v2_control_changes c JOIN users u ON c.actor=u.id ORDER BY c.changed_at DESC,c.revision DESC LIMIT 20`)).rows;
    const names={ut_dispatch:'Передача в 1С',payment_registration:'Новые ссылки',notifications:'Уведомления'};
    page(req,res,'Тестовый обмен',html`<link rel="stylesheet" href="/v2Exchange.css">
     <div class="ex-wrap"><h1>Тестовый обмен</h1>
     <section class="panel"><p>Все действия выполняются внутри тестовой базы. Деньги не списываются, сообщения клиентам не отправляются.</p>
     ${toggles.map(t=>html`<form action="${root}" method="post">
+      <input type="hidden" name="controlRev" value="${t.revision}">
       <input type="hidden" name="feature" value="${t.name}"><input type="hidden" name="previous" value="${Number(t.enabled)}">
       ${names[t.name]} · ${t.enabled?'работает':'пауза'} <button class="link" name="action" value="switch">${t.enabled?'Приостановить':'Возобновить'}</button></form>`)}
+    ${history.length>0&&html`<details><summary>История переключений</summary>
+      ${history.map(c=>html`<p><b>${names[c.name]} · ${c.enabled?'возобновлено':'пауза'}</b><br>
+        ${c.actor} · ${c.changed_at.toLocaleString('ru-RU',{timeZone:'Europe/Moscow'})} МСК</p>`)}
+    </details>`}
     </section>
     <section class="panel">
       <h2>Платная доставка · ${delivery.enabled?'включена':'выключена'}</h2>
@@ -117,10 +124,19 @@ module.exports=function(app){
     if(b.action==='demoDelivery')return sandbox.changeDelivery(db,user.id,b);
     if(b.action==='switch'){
       if(!['ut_dispatch','payment_registration','notifications'].includes(b.feature)||!['0','1'].includes(b.previous))return {status:422};
-      const {rowCount}=await db.query('UPDATE v2_controls SET enabled=NOT enabled WHERE name=$1 AND enabled=$2',[b.feature,b.previous==='1']);
+      if(typeof b.controlRev!=='string'||!/^(0|[1-9]\d{0,8})$/.test(b.controlRev))return {status:422};
+      const {rowCount}=await db.query(`WITH changed AS (
+         UPDATE v2_controls SET enabled=NOT enabled,revision=revision+1
+          WHERE name=$1 AND enabled=$2 AND revision=$3 RETURNING name,revision,enabled)
+         INSERT INTO v2_control_changes(name,revision,enabled,actor)
+         SELECT name,revision,enabled,$4 FROM changed`,[b.feature,b.previous==='1',Number(b.controlRev),user.id]);
       return {ok:!!rowCount};
     }
     const id=idOf(b.id);
+    if(id&&['simulatePrice','clearIncident'].includes(b.action)){
+      return require('../services/v2/utDemo').change(db,{id,revision:idOf(b.revision),incidentRev:b.incidentRev,
+        action:b.action,actor:user.id});
+    }
     if(id&&typeof b.action==='string'&&Object.hasOwn(bank.actions,b.action)){
       return bank.apply(db,{id,revision:idOf(b.revision),attempt:idOf(b.attempt),scenarioRev:idOf(b.scenarioRev),
         action:b.action,actor:user.id});
@@ -134,11 +150,13 @@ module.exports=function(app){
      const reasons={
        attempt_changed:'Платёж изменился. Обновите страницу и проверьте номер и сумму.',
        cancelled:'Заказ отменён. Для поступившего платежа выберите «Позднее зачисление».',
+       point_closed:'Выдача приостановлена. Согласуйте новую дату после открытия пункта.',
        redelivery_due:'Повторный выезд ждёт доплаты. Сборка и оплата доступны.',
        redelivery_review:'Проверьте оплату перед повторным выездом.',
        terms:'Проверьте склад, итог заказа и привязку услуги доставки.'
      };
-     const message=b.action==='demoDelivery'?'Обновите страницу и проверьте настройку доставки.':
+     const message=b.action==='switch'?'Обновите страницу и проверьте последнее переключение.':
+       b.action==='demoDelivery'?'Обновите страницу и проверьте настройку доставки.':
        reasons[result.issue]||'Состояние не позволяет выполнить действие. Проверьте подтверждение, документы и сумму.';
      return res.status(result.status||409).send(message);
    }

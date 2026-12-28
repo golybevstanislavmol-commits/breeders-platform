@@ -34,14 +34,16 @@ async function member(db, req, kind) {
   if (!user || iam?.kind!==kind || iam.status!=='approved') fail(403,'Нет доступа.');
   const result=await db.query(`SELECT FROM users u JOIN iam_memberships m ON m.user_id=u.id
     JOIN iam_active a USING(user_id,kind)
-    WHERE u.id=$1 AND u.access_epoch=$2 AND m.kind=$3 AND m.status='approved'
+    WHERE u.id=$1 AND u.access_epoch=$2 AND u.home_closed_at IS NULL AND m.kind=$3 AND m.status='approved'
       AND a.epoch=$4 AND m.revision=$5 FOR SHARE OF u,m,a`,
   [user.id,user.access_epoch,kind,iam.epoch,iam.revision]);
   if (!result.rowCount) fail(403,'Откройте кабинет заново.');
 }
+const activeBreeder=`SELECT FROM iam_memberships m JOIN users u ON u.id=m.user_id
+    WHERE m.kind='breeder' AND m.status='approved' AND u.home_closed_at IS NULL
+      AND u.role='breeder' AND NOT u.desk_guest AND NOT u.is_admin AND u.staff_login IS NULL`;
 async function checkBreeder(db,owner,breeder) {
-  if (Number(owner)===Number(breeder) || !(await db.query(`SELECT FROM iam_memberships
-      WHERE user_id=$1 AND kind='breeder' AND status='approved' FOR SHARE`, [breeder])).rowCount) {
+  if (Number(owner)===Number(breeder) || !(await db.query(`${activeBreeder} AND m.user_id=$1 FOR SHARE OF u,m`, [breeder])).rowCount) {
     fail(422,'Укажите другого действующего заводчика.');
   }
 }
@@ -89,7 +91,7 @@ async function preview(db,token,uid) {
     WHERE token_hash=$1 AND ((p.id IS NOT NULL AND EXISTS
       (SELECT FROM iam_memberships m WHERE m.user_id=p.owner_id AND m.kind='owner' AND m.status='approved')) OR
       (accepted_at IS NULL AND revoked_at IS NULL AND expires_at>clock_timestamp() AND EXISTS
-      (SELECT FROM iam_memberships m WHERE m.user_id=i.breeder_id AND m.kind='breeder' AND m.status='approved')))`,
+      (${activeBreeder} AND m.user_id=i.breeder_id)))`,
   [digest(token),uid]);
   return row;
 }
@@ -107,7 +109,7 @@ async function accept(db,req) {
   if (!inv) fail(409,'Ссылка недоступна.');
   if (inv.breeder_id===user.id) fail(403,'Своё приглашение принять нельзя.');
   const active=await db.query(`SELECT FROM users WHERE id=$1 AND access_epoch=$2 AND phone IS NOT NULL
-    AND NOT desk_guest AND NOT is_admin AND role='breeder' FOR UPDATE`,[user.id,user.access_epoch]);
+    AND home_closed_at IS NULL AND NOT desk_guest AND NOT is_admin AND role='breeder' FOR UPDATE`,[user.id,user.access_epoch]);
   if (!active.rowCount) fail(403,'Войдите заново.');
   await checkBreeder(db,user.id,inv.breeder_id);
   if (!(await invitation({tx:db},{sms:freshProof(req),accepts:1})).consumed) fail(403,'Подтвердите телефон ещё раз.');

@@ -3,6 +3,7 @@
 const {isLead}=require('../../department');
 const {timestamp,stop}=require('./crmCalendar');
 const led=require('./led');
+const {ref,zero}=require('../../onec/identity');
 const {review}=require('./returnGift');
 const {html,rub}=require('../../html');
 const desk='/manager/v2-returns';
@@ -249,10 +250,21 @@ async function handle(db,u,id,b){
 
 // Only trusted read adapters call these handlers. HTTP forms have no method
 // that can create a confirmed payout or impersonate a warehouse document.
+function identifier(value){
+  if(typeof value!=='string'||!value.trim())return null;
+  const key=text(value);
+  return key===zero?null:ref(key)||key;
+}
 async function source(db,o,h,unit=null){
   const prior=await one(db,`INSERT INTO ret_sources(source,event,order_id,unit_id,data)
     VALUES ($1,$2,$3,$4,$5) ON CONFLICT DO NOTHING RETURNING event`,h.source,text(h.event),o.id,unit,h);
-  return !!prior;
+  if(prior)return 'new';
+  const old=await one(db,'SELECT * FROM ret_sources WHERE source=$1 AND event=$2',h.source,text(h.event));
+  if(old.order_id!==o.id||old.unit_id!==unit)return 'conflict';
+  const same=unit?old.data.amount===h.amount&&identifier(old.data.origin)===identifier(h.origin)&&
+    identifier(old.data.operation)===identifier(h.operation):
+    +old.data.claimId===+h.claimId&&+old.data.product===+h.product&&+old.data.qty===+h.qty;
+  return same?'duplicate':'conflict';
 }
 async function warehouse(db,h){
   const o=await lock(db,h.orderId);
@@ -265,9 +277,16 @@ async function warehouse(db,h){
     AND NOT voided AND kept IS NULL ORDER BY ordinal`,c.id,product);
   valid(units.length&&Number.isFinite(+new Date(h.at)));
   const proof={event:text(h.event),at:new Date(h.at),place:text(h.place)};
-  if(!await source(db,o,{...h,source:'warehouse'}))return {duplicate:true};
+  const state=await source(db,o,{...h,source:'warehouse'});
+  if(state==='duplicate')return {duplicate:true};
+  conflict(state==='new');
+  // Each warehouse reading is cumulative for this claim and product.
+  // A delayed older snapshot must not reverse a later receipt.
+  const latest=await one(db,`SELECT info FROM ret_events WHERE claim_id=$1 AND action='warehouse'
+     AND info->>'product'=$2 ORDER BY id DESC LIMIT 1`,c.id,String(product));
+  if(latest&&+new Date(latest.info.proof.at)>+proof.at)return {accepted:false,stale:true};
   const confirmed=units.slice(0,qty).map(u=>u.id);
-  const disputed=units.slice(qty).filter(u=>u.manual&&!u.external).map(u=>u.id);
+  const disputed=units.slice(qty).filter(u=>u.accepted_at).map(u=>u.id);
   await db.query(`UPDATE ret_units SET external=coalesce(external,$1),
     issue=CASE WHEN issue='shortfall' THEN NULL ELSE issue END WHERE id=ANY($2::int[])`,[proof,confirmed]);
   await db.query("UPDATE ret_units SET issue='shortfall' WHERE id=ANY($1::int[]) AND issue IS NULL",[disputed]);
@@ -294,22 +313,35 @@ async function payment(db,h){
     !!h.at&&Number.isFinite(+new Date(h.at)));
   const unit=await one(db,'SELECT * FROM ret_control WHERE order_id=$1 AND id=$2',o.id,int(h.unitId));
   valid(unit&&!unit.voided&&!unit.kept&&unit.accepted_at);
-  if(!await source(db,o,h,unit.id))return {duplicate:true};
+  const state=await source(db,o,h,unit.id);
+  if(state==='duplicate')return {duplicate:true};
   const issue=async reason=>{
+    const info={event:text(h.event),source:h.source,unit:unit.id};
+    if(await one(db,'SELECT FROM ret_events WHERE claim_id=$1 AND action=$2 AND info=$3::jsonb',
+      unit.claim_id,reason,info))return {duplicate:true};
     await db.query('UPDATE ret_units SET issue=$2 WHERE id=$1',[unit.id,reason]);
     await db.query("UPDATE ret_claims SET status='approved',closed_at=NULL WHERE id=$1",[unit.claim_id]);
-    await record(db,unit.claim_id,null,reason,{event:h.event,source:h.source,unit:unit.id});
+    await record(db,unit.claim_id,null,reason,info);
     return {accepted:false,issue:reason};
   };
-  if(!h.origin||!h.operation)return issue('unmatched');
+  if(state==='conflict')return issue('conflict');
+  const origin=identifier(h.origin),operation=identifier(h.operation);
+  if(!origin||!operation)return issue('unmatched');
+  // New writes use canonical UUIDs. Look up older, case-preserving imports
+  // before insert; opaque terminal references remain case-sensitive.
+  const existing=()=>many(db,`SELECT unit_id,amount FROM ret_payouts
+     WHERE ${ref(origin)?'lower(origin)':'origin'}=$1 AND ${ref(operation)?'lower(operation)':'operation'}=$2 LIMIT 2`,
+    origin,operation);
+  const duplicate=rows=>rows.length===1&&rows[0].unit_id===unit.id&&Number(rows[0].amount)===h.amount?
+    {duplicate:true}:issue('conflict');
+  if(ref(origin)||ref(operation)){
+    const rows=await existing();
+    if(rows.length)return duplicate(rows);
+  }
   const payout=await one(db,`INSERT INTO ret_payouts(unit_id,origin,operation,amount,paid_at)
     VALUES ($1,$2,$3,$4,$5) ON CONFLICT DO NOTHING RETURNING id`,
-    unit.id,text(h.origin),text(h.operation),h.amount,new Date(h.at));
-  if(!payout){
-    const existing=await one(db,'SELECT * FROM ret_payouts WHERE origin=$1 AND operation=$2',h.origin,h.operation);
-    if(existing.unit_id!==unit.id||Number(existing.amount)!==h.amount)return issue('conflict');
-    return {duplicate:true};
-  }
+    unit.id,origin,operation,h.amount,new Date(h.at));
+  if(!payout)return duplicate(await existing());
   await record(db,unit.claim_id,null,'refund',{unit:unit.id,amount:h.amount,payout:payout.id,at:h.at});
   await require('./ut').event(db,o.id,'refund',payout.id,{amount:h.amount,at:h.at});
   if(h.amount>Number(unit.due))await issue('excess');

@@ -14,6 +14,7 @@ async function restore(db,user,active,previous){
  if(!user?.is_admin||!await one(db,`SELECT FROM users WHERE id=$1 AND is_admin AND NOT desk_guest AND access_epoch=$2
   FOR UPDATE`,[user.id,user.access_epoch]))return {status:403};
  if(!Number.isInteger(previous)||previous<1||previous>=active)return {status:409};
+ await db.query('SELECT pg_advisory_xact_lock(915344)');
  await db.query('LOCK TABLE level_versions IN SHARE ROW EXCLUSIVE MODE');
  const prior=await one(db,'SELECT * FROM level_versions WHERE id=$1',[previous]);
  if(!prior)return {status:404};
@@ -22,6 +23,6 @@ async function restore(db,user,active,previous){
  const r=await one(db,`INSERT INTO level_versions(kind,policy,starts_at,actor)
   VALUES($1,$2,clock_timestamp(),$3) RETURNING id`,[prior.kind,prior.policy,user.id]);
  const orders=await one(db,'SELECT count(*)::int n FROM level_spending WHERE version_id=$1',[active]);
- return {status:200,id:r.id,unchanged:orders.n};
+ return {status:200,id:r.id,kind:prior.kind,unchanged:orders.n};
 }
 module.exports={versioned,migrate,e2e,rollback,candidate,restore};

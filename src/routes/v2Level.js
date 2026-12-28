@@ -149,15 +149,36 @@ module.exports=function routes(app){
     const {rows}=await pool.query(`SELECT v.id,v.starts_at,count(s.order_id) AS used FROM level_versions v
      LEFT JOIN level_spending s ON s.version_id=v.id WHERE v.kind=$1 AND v.id<$2
      GROUP BY v.id ORDER BY v.id DESC LIMIT 30`,[current.policy.kind,current.version]);
-    page(req,res,'Уровни',html`${settings(current)}
+    page(req,res,'Уровни',html`<p><a href="${path}/orders?version=${current.version}">Заказы по версии № ${current.version}</a></p>
+      ${settings(current)}
       ${rows.length>0&&html`<details class="panel"><summary>История условий и восстановление</summary>
       <p>Новые заказы получат выбранные условия. Существующие заказы и начисления сохранят свои правила.</p>
       ${rows.map(v=>html`<form action="${path}/restore" method="post" class="form">
         <input type="hidden" name="active" value="${current.version}"><input type="hidden" name="previous" value="${v.id}">
         <label class="check"><input type="checkbox" name="confirm" value="1" required>
         Вернуть условия № ${v.id} от ${when(v.starts_at)} · заказов по этой версии ${v.used}</label>
+        <a href="${path}/orders?version=${v.id}">Проверить заказы по версии № ${v.id}</a>
         <button class="btn small">Применить к новым заказам</button></form>`)}
       </details>`}`);
+  }));
+  app.get(path+'/orders',admin,handle(async(req,res)=>{
+    const id=number(req.query.version),before=req.query.before===undefined?null:number(req.query.before);
+    check(id>0&&id<=2147483647&&(before===null||before>0&&before<=2147483647));
+    const {rows:[version]}=await pool.query('SELECT kind,starts_at FROM level_versions WHERE id=$1',[id]);
+    check(version,'Версия не найдена.',404);
+    const {rows}=await pool.query(`SELECT o.id,o.status,o.total,o.points_used,s.created_at
+      FROM level_spending s JOIN orders o ON o.id=s.order_id
+      WHERE s.version_id=$1 AND ($2::int IS NULL OR o.id<$2) ORDER BY o.id DESC LIMIT 51`,[id,before]);
+    page(req,res,'Заказы по версии',html`<section class="panel">
+      <a href="${path}?kind=${version.kind}">Вернуться к условиям</a>
+      <h1 class="h1">Версия № ${id} · ${version.kind==='owner'?'Владельцы':'Заводчики'}</h1>
+      <p>Условия от ${when(version.starts_at)}. Восстановление правил не меняет эти заказы и начисления.</p>
+      ${!rows.length&&html`<p>Нет заказов.</p>`}
+      ${rows.slice(0,50).map(r=>html`<article><hr><h2>Заказ № ${r.id}</h2>
+        <p>${when(r.created_at)} · ${rub(r.total)} · списано баллов при оформлении ${pts(r.points_used)}</p>
+        ${r.status==='cancelled'?'Отменён':html`<a href="/manager/v2-orders/${r.id}">Открыть заказ</a>`}</article>`)}
+      ${rows.length>50&&html`<a href="${path}/orders?version=${id}&amp;before=${rows[49].id}">Следующие заказы</a>`}
+    </section>`);
   }));
   app.post(path+'/restore',admin,handle(async(req,res)=>{
     const b=req.body;
@@ -166,7 +187,8 @@ module.exports=function routes(app){
     if(result.status!==200)return res.sendStatus(result.status);
     page(req,res,'Условия восстановлены',html`<section class="panel">
       <h1>Опубликована версия № ${result.id}</h1><p>Сохранены прежние условия у ${result.unchanged} заказов.</p>
-      <a href="${path}">К настройкам</a></section>`);
+      <p><a href="${path}/orders?version=${number(b.active)}">Проверить заказы прежней версии</a></p>
+      <a href="${path}?kind=${result.kind}">К настройкам</a></section>`);
   }));
   app.post(path,admin,handle(async (req,res)=>{
     const b=req.body,p=parse(b),version=number(b.version);

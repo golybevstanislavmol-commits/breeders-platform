@@ -60,7 +60,9 @@ test('HOME-01..07 · кабинет',async t=>{
     const order=await one(`INSERT INTO orders(user_id,total,status,address,details,items,edit_revision) VALUES
       ($1,300,'confirmed','Тест','{"version":2,"kind":"breeder","method":"pickup"}','[]',1) RETURNING id`,[breeder.user.id]);
     await db.query('INSERT INTO ut_state(order_id,revision,posted,covered,ready) VALUES ($1,1,true,true,true)',[order.id]);
-    for(const path of ['/app/home','/app/shop','/app/home/kennels']) assert.match((await b(path)).body,/Можно забирать/);
+    for(const path of ['/app/home','/app/shop','/app/home/kennels']){
+      assert.equal((await b(path)).body.match(/Можно забирать/g)?.length,1,path);
+    }
     assert.doesNotMatch((await o('/app/home')).body,/Можно забирать/);
   });
   await t.test('HOME-02 AC-17-04 AC-17-05 AC-17-06 AC-31-05 AC-31-06 AC-58-04 AC-58-05 · приватность карточки и событий',async()=>{
@@ -120,7 +122,22 @@ test('HOME-01..07 · кабинет',async t=>{
     const inv=await one(`INSERT INTO iam_invitations(token_hash,breeder_id,kennel_id,pet,species,accepted_by,accepted_at)
       VALUES('x',$1,$2,'Марта','cat',$3,now()) RETURNING id`,[breeder.user.id,k.id,owner.user.id]);
     await db.query(`INSERT INTO iam_pets(owner_id,invitation_id,breeder_id,pet,species) VALUES($1,$2,$3,'Марта','cat')`,[owner.user.id,inv.id,breeder.user.id]);
+    const pid=(await one('SELECT id FROM iam_pets WHERE invitation_id=$1',[inv.id])).id;
+    await db.query('INSERT INTO iam_attribution(owner_id,pet_id,breeder_id) VALUES ($1,$2,$3)',[owner.user.id,pid,breeder.user.id]);
+    await db.query(`INSERT INTO level_purchases(ref,user_id,kind,revision,credited_at,archive,cash,returned)
+      VALUES('family-before',$1,'owner',1,now()-interval '5 days',true,99000,0)`,[owner.user.id]);
+    assert.doesNotMatch((await b('/app/home/families')).body,/Первая покупка состоялась/);
+    await db.query(`INSERT INTO level_purchases(ref,user_id,kind,revision,credited_at,archive,cash,returned)
+      VALUES('family-after',$1,'owner',1,now(),true,44000,0)`,[owner.user.id]);
     const result=await b('/app/home/families');
+    assert.match(result.body,/Первая покупка состоялась/);
+    assert.doesNotMatch(result.body,/99000|44000|family-before|family-after/);
+    await db.query(`INSERT INTO iam_attribution_cases(pet_id,reason,previous_breeder) VALUES($1,'Нужна сверка',$2)`,[pid,breeder.user.id]);
+    const contested=await b('/app/home/families');
+    assert.match(contested.body,/Проверяется/);
+    assert.doesNotMatch(contested.body,/Первая покупка состоялась/);
+    assert.doesNotMatch((await o('/app/home/pets')).body,/79000004001/);
+    await db.query('DELETE FROM iam_attribution_cases WHERE pet_id=$1',[pid]);
     assert.match(result.body,/Марта/);assert.doesNotMatch(result.body,/79000004124|Частная/);
     assert.match((await o('/app/home/pets')).body,/79000004001/);
     assert.equal((await o('/app/home/families')).status,403);
@@ -146,6 +163,7 @@ test('HOME-01..07 · кабинет',async t=>{
     assert.equal(await join('/join/owner','+79000004022'),null);
   });
   let review;
+  const reviewVersion=async id=>(await one('SELECT revision FROM home_reviews WHERE id=$1',[id])).revision;
   await t.test('HOME-05 AC-18-03 AC-19-07 AC-36-04 AC-36-05 AC-59-01 AC-59-02 AC-59-03 · отзыв о фасовке, один бонус',async()=>{
     await db.query("INSERT INTO sku_content(product_id,latest,line_id) VALUES ($1,'{}','Линейка'),($2,'{}','Линейка')",[food,otherFood]);
     const post={action:'submit',productId:food,rating:'1',body:'Мой первый отзыв'};
@@ -160,22 +178,28 @@ test('HOME-01..07 · кабинет',async t=>{
     const show=async id=>String(await reviews().publicReviews(db,id,{}));
     assert.doesNotMatch(await show(food),/Мой первый отзыв/);
     assert.equal((await o('/admin/home',{action:'approve',id:review.id})).status,403);
-    await ok(await admin('/admin/home',{action:'approve',id:review.id}));
+    assert.equal((await admin('/admin/home',{action:'approve',id:review.id})).status,409);
+    await ok(await admin('/admin/home',{action:'approve',id:review.id,revision:review.revision}));
     assert.match(await show(otherFood),/Мой первый отзыв/);
     assert.doesNotMatch(await show(unrelated),/Мой первый отзыв/);
     assert.doesNotMatch(await show(food),/Частная|7900000/);
     await ok(await o('/app/reviews',{...post,body:'Мнение владельца'}));
     const id=(await one('SELECT id FROM home_reviews WHERE user_id=$1',[owner.user.id])).id;
-    await ok(await admin('/admin/home',{action:'approve',id}));
+    await ok(await admin('/admin/home',{action:'approve',id,revision:await reviewVersion(id)}));
     assert.equal((await one("SELECT count(*)::int AS n FROM level_lots WHERE kind='owner' AND source LIKE 'review:%'")).n,0);
   });
   await t.test('HOME-06 AC-59-04 AC-59-05 · изменение, снятие и жалоба',async()=>{
-    await ok(await b('/app/reviews',{action:'submit',id:review.id,productId:food,rating:'3',body:'Правка текста'}));
+    const edit={action:'submit',id:review.id,productId:food,rating:'3',body:'Правка текста',revision:await reviewVersion(review.id)};
+    await ok(await b('/app/reviews',edit));
+    assert.equal((await b('/app/reviews',edit)).status,409);
     assert.doesNotMatch(String(await reviews().publicReviews(db,food,{})),/Мой первый отзыв|Правка текста/);
-    await ok(await admin('/admin/home',{action:'approve',id:review.id}));
-    await ok(await o('/app/reviews',{action:'report',id:review.id,reason:'Чужое фото'}));
+    assert.equal((await admin('/admin/home',{action:'approve',id:review.id,revision:review.revision})).status,409);
+    await ok(await admin('/admin/home',{action:'approve',id:review.id,revision:await reviewVersion(review.id)}));
+    await ok(await o('/app/reviews',{action:'report',id:review.id,revision:await reviewVersion(review.id),reason:'Чужое фото'}));
+    assert.equal((await o('/app/reviews/'+review.id+'/media')).status,404);
+    assert.equal((await b('/app/reviews',{...edit,revision:await reviewVersion(review.id)})).status,409);
     assert.match((await admin('/admin/home')).body,/Чужое фото/);
-    await ok(await admin('/admin/home',{action:'return',id:review.id,reason:'Уберите номер телефона'}));
+    await ok(await admin('/admin/home',{action:'return',id:review.id,revision:await reviewVersion(review.id),reason:'Уберите номер телефона'}));
     assert.match((await b('/app/reviews')).body,/Уберите номер телефона/);
     const reward=await one("SELECT sum(amount)::int AS n FROM level_lots WHERE user_id=$1 AND source LIKE 'review:%'",[breeder.user.id]);
     assert.equal(reward.n,150);
@@ -195,7 +219,8 @@ test('HOME-01..07 · кабинет',async t=>{
     await ok(await admin('/admin/home',{action:'verify',id:r.id,verified:'1'}));
     assert.equal((await guest('/nurseries/'+k.slug)).status,404);
     assert.ok((await one('SELECT home_closed_at FROM users WHERE id=$1',[breeder.user.id])).home_closed_at);
-    await ok(await admin('/admin/home',{action:'restore',id:r.id,verified:'1'}));
+    await db.query('INSERT INTO verified_phones(uid,phone,main) VALUES($1,$2,true)',[breeder.user.id,breeder.user.phone]);
+    await ok(await admin('/admin/home',{action:'restore',id:r.id,verified:'1',restorePhone:breeder.user.phone}));
     assert.equal((await one('SELECT home_closed_at FROM users WHERE id=$1',[breeder.user.id])).home_closed_at,null);
     assert.equal((await guest('/nurseries/'+k.slug)).status,404);
   });
@@ -329,4 +354,219 @@ test('HOME-02 · повтор выполненного события без с�
   assert.ok(repeat);
   assert.match(repeat,/name="title" value="Осмотр"/);
   assert.doesNotMatch(repeat,/checked|2026-01-01|name="id"|name="stamp"/);
+});
+
+test('HOME-01..04 AC-16-03 AC-16-05 AC-58-01..03 · только выбранный питомник, защищённый предпросмотр и публичные данные',async t=>{
+  const {db,one,owner,other,breeder,guest,session}=await setup(t);
+  const path='/app/home/kennels',uid=breeder.user.id,b=breeder.visit;
+  await db.query("INSERT INTO iam_memberships(user_id,kind,status,basis) VALUES ($1,'breeder','approved','application')",[other.user.id]);
+  await other.visit('/app/membership',{kind:'breeder',epoch:1});
+  assert.match((await b(path)).body,/name="species"/);
+  assert.equal((await b(path,{action:'create',title:'Чужой вид',species:'fish'})).status,422);
+  for(const [title,species] of [['Мой первый питомник','dog'],['Лунный сад','cat']]){
+    const result=await b(path,{action:'create',title,species});
+    const k=await one('SELECT id,species FROM kennel_sites WHERE title=$1 AND user_id=$2',[title,uid]);
+    assert.equal(result.location,path+'?id='+k.id);
+    assert.equal(k.species,species);
+  }
+  const [first,k]=(await db.query('SELECT id,slug FROM kennel_sites WHERE user_id=$1 ORDER BY id',[uid])).rows;
+  const view=path+'?id='+k.id,publicPath='/nurseries/'+k.slug,preview=path+'/'+k.id+'/preview';
+  const pet=await one(`WITH l AS (INSERT INTO site_litters(kennel_id,user_id,breed) VALUES($1,$2,'Лунная') RETURNING id)
+    INSERT INTO offspring(user_id,kennel_id,litter_id,name) SELECT $2,$1,id,'Ириска' FROM l RETURNING id,litter_id`,[k.id,uid]);
+  await db.query('INSERT INTO kit_litters(litter_id,requested,requested_at) VALUES($1,3,now())',[pet.litter_id]);
+  const show={action:'baby',kennelId:k.id,babyId:pet.id,publish:'1'};
+  assert.equal((await b(path,show)).status,303);
+  assert.equal((await other.visit(path,show)).status,404);
+  const draft={action:'draft',kennelId:k.id,description:'Лунное описание',shareDescription:'1',breeds:'Скрытая порода',
+    phone:'+79000004239',sharePhone:'1',sharePhoto:'1'};
+  const photo=await require('sharp')({create:{width:12,height:10,channels:3,background:'#3882cc'}}).jpeg().toBuffer();
+  const payload=new FormData();
+  for(const [key,value] of Object.entries(draft))payload.set(key,value);
+  payload.set('file',new Blob([photo],{type:'image/jpeg'}),'a.jpg');
+  const save=await b(path,payload);
+  assert.equal(save.status,303);
+  const privatePage=await b(view);
+  assert.match(privatePage.body,/Запрошено наборов · 3/);
+  assert.ok(privatePage.body.includes('href="'+preview+'"'));
+  const otherPage=(await b(path+'?id='+first.id)).body;
+  assert.doesNotMatch(otherPage,/Ириска|Лунное описание|Запрошено наборов · 3/);
+  const page=await b(preview);
+  assert.equal(page.status,200);
+  assert.match(page.body,/Ириска/);
+  assert.match(page.body,/Лунное описание/);
+  assert.ok(page.body.includes(preview+'/photo'));
+  assert.doesNotMatch(page.body,/Скрытая порода|name="contact"/);
+  assert.equal((await b(preview+'/photo')).status,200);
+  for(const target of [preview,preview+'/photo']){
+    assert.equal((await other.visit(target)).status,404);
+    assert.equal((await owner.visit(target)).status,403);
+    assert.notEqual((await guest(target)).status,200);
+  }
+  for(const target of [publicPath,publicPath+'/photo'])assert.equal((await guest(target)).status,404);
+  assert.equal((await b(path,{...draft,action:'publish',confirm:'1'})).status,303);
+  assert.equal((await guest(publicPath+'/photo')).status,200);
+  await b(path,{...draft,sharePhoto:'',description:'Вторая версия'});
+  assert.doesNotMatch((await b(preview)).body,/preview\/photo/);
+  assert.equal((await b(preview+'/photo')).status,404);
+  const initial=(await guest(publicPath)).body;
+  assert.match(initial,/Лунное описание/);
+  assert.doesNotMatch(initial,/Вторая версия|Скрытая порода/);
+  assert.equal((await guest(publicPath,{babyId:pet.id,contact:'Номер для ответа',message:'Когда можно приехать?'})).status,303);
+  assert.match((await b(view)).body,/Ириска · Номер для ответа/);
+  assert.doesNotMatch((await b(path+'?id='+first.id)).body,/Номер для ответа/);
+  // A once public number can later become the login phone.
+  await db.query('UPDATE users SET phone=$2 WHERE id=$1',[uid,draft.phone]);
+  assert.doesNotMatch((await guest(publicPath)).body,/79000004239/);
+  await db.query('UPDATE users SET phone=$2 WHERE id=$1',[uid,breeder.user.phone]);
+  const again=await session(breeder.user.phone);
+  assert.equal((await again(path,{action:'unpublish',kennelId:k.id})).status,303);
+  assert.equal((await guest(publicPath+'/photo')).status,404);
+  assert.equal((await guest(publicPath)).status,404);
+});
+
+test('HOME-05 HOME-06 AC-36-04 AC-36-05 AC-59-01..05 · покупка, фильтры, повторная публикация и одна награда',async t=>{
+  const {db,one,admin,owner,other}=await setup(t);
+  const path='/app/reviews',uid=owner.user.id,visit=owner.visit;
+  const [pid,second]=(await db.query('SELECT id FROM products ORDER BY id LIMIT 2')).rows.map(x=>x.id);
+  for(const [id,taste,pack] of [[pid,'Индейка','2 кг'],[second,'Утка','8 кг']]){
+    await db.query("UPDATE products SET name='Рацион',pack=$2,features=$3 WHERE id=$1",[id,pack,JSON.stringify([['Вкус',taste]])]);
+    await db.query("INSERT INTO sku_content(product_id,latest,line_id) VALUES($1,'{}','Группа')",[id]);
+  }
+  await db.query(`INSERT INTO level_purchases(ref,user_id,kind,revision,credited_at,archive,cash,returned)
+    VALUES('bought-one',$1,'owner',1,now(),true,25000,0)`,[uid]);
+  await db.query("INSERT INTO rep_archive_lines(ref,pid,revision,qty,ordered_at) VALUES('bought-one',$1,1,1,now())",[pid]);
+  const first={productId:pid,rating:1,body:'Берём второй месяц',action:'draft'};
+  const query=async()=>one('SELECT * FROM home_reviews WHERE user_id=$1 ORDER BY id DESC LIMIT 1',[uid]);
+  const decide=async(action='approve')=>{
+    const {id,revision}=await query();
+    assert.equal((await admin('/admin/home',{action,id,revision})).status,303);
+  };
+  assert.equal((await visit(path,{...first,body:'№ 00УТ-019771, г. Москва, ул. Солнечная'})).status,422);
+  assert.equal((await visit(path,first)).status,303);
+  const initial=(await visit(path)).body;
+  assert.match(initial,/Индейка/);
+  assert.match(initial,/Покупка подтверждена/);
+  const {id,revision}=await query();
+  assert.equal((await visit(path,{...first,id,revision,action:'submit'})).status,303);
+  await decide();
+  const published=await query();
+  assert.equal(published.purchased,true);
+  assert.ok(published.reward>0);
+  const show=async(q={})=>String(await reviews().publicReviews(db,second,q));
+  assert.match(await show({taste:'Индейка',pack:'2 кг'}),/Берём второй месяц/);
+  assert.doesNotMatch(await show({taste:'Индейка',pack:'8 кг'}),/Берём второй месяц/);
+  assert.doesNotMatch(await show({taste:'Утка'}),/Берём второй месяц/);
+  assert.equal((await other.visit(path,{id,revision:published.revision,action:'hide'})).status,404);
+  assert.equal((await visit(path,{id,revision:published.revision,action:'hide'})).status,303);
+  assert.doesNotMatch(await show(),/Берём второй месяц/);
+  assert.equal((await visit(path,{...first,id,revision:(await query()).revision,action:'submit'})).status,303);
+  await decide();
+  assert.equal((await query()).reward,published.reward);
+  assert.equal((await visit(path,{...first,productId:second,body:'Отзыв о другой фасовке',action:'submit'})).status,303);
+  await decide();
+  assert.equal((await query()).purchased,false);
+  assert.equal((await query()).reward,0);
+  await db.query("INSERT INTO iam_memberships(user_id,kind,status,basis) VALUES($1,'breeder','approved','application')",[uid]);
+  await visit('/app/membership',{kind:'breeder',epoch:1});
+  assert.equal((await visit(path,{...first,body:'Ещё один отзыв',action:'submit'})).status,303);
+  await decide();
+  assert.equal((await query()).reward,0);
+  assert.equal((await one("SELECT count(*)::int n FROM level_lots WHERE user_id=$1 AND source LIKE 'review:%'",[uid])).n,1);
+});
+
+test('HOME-05 AC-59-01 AC-59-03 · видео в черновике, очистка метаданных и награда за видео',async t=>{
+  const video=require('node:child_process').spawnSync('ffmpeg',['-hide_banner','-loglevel','error','-threads','1',
+    '-f','lavfi','-i','color=c=white:s=24x24:r=10:d=0.3','-metadata','title=UnpublishedTestMetadata',
+    '-metadata','location=+12.3456+045.6789/','-c:v','libx264','-threads','1','-pix_fmt','yuv420p',
+    '-f','mp4','-movflags','frag_keyframe+empty_moov','pipe:1'],{timeout:15000});
+  if(video.error?.code==='ENOENT'){
+    await assert.rejects(reviews().media({mimetype:'video/mp4',buffer:Buffer.from('not a video')},true),/Не удалось/);
+    t.skip('Нет локального ffmpeg. Невалидная загрузка закрыта.');
+    return;
+  }
+  assert.equal(video.status,0);
+  assert.ok(video.stdout.includes('UnpublishedTestMetadata'));
+  const {one,breeder,owner,admin}=await setup(t);
+  const {id:productId}=await one('SELECT id FROM products ORDER BY id LIMIT 1');
+  const form=new FormData();
+  for(const [k,v] of Object.entries({action:'draft',rating:'4',productId}))form.set(k,v);
+  form.set('file',new Blob([video.stdout],{type:'video/mp4'}),'example.mp4');
+  const path='/app/reviews';
+  assert.equal((await breeder.visit(path,form)).status,303);
+  const current=()=>one('SELECT * FROM home_reviews WHERE user_id=$1',[breeder.user.id]);
+  const {id,revision,media,mime}=await current();
+  const url=path+'/'+id+'/media';
+  assert.equal(mime,'video/mp4');
+  assert.equal(media.includes('UnpublishedTestMetadata')||media.includes('+12.3456'),false);
+  assert.equal((await owner.visit(url)).status,404);
+  assert.equal((await breeder.visit(path,{id,revision,productId,rating:4,action:'submit'})).status,303);
+  assert.equal((await admin('/admin/home',{id,revision:(await current()).revision,action:'approve'})).status,303);
+  assert.equal((await owner.visit(url)).status,200);
+  assert.equal((await current()).reward,200);
+});
+
+test('HOME-07 AC-62-01 AC-62-03..05 · закрытие с текущим заказом, отзыв кодов и безопасный возврат',async t=>{
+  const {db,one,owner,other,admin,session}=await setup(t);
+  const path='/app/home/privacy',uid=owner.user.id,phone=owner.user.phone,visit=owner.visit;
+  const request=async(action,extra={})=>{
+    assert.equal((await visit(path,{action,...extra})).status,303);
+    return (await one('SELECT id FROM home_requests WHERE user_id=$1 AND action=$2 ORDER BY id DESC',[uid,action])).id;
+  };
+  const check=async id=>assert.equal((await admin('/admin/home',{action:'verify',id,verified:'1'})).status,303);
+  const oldSession=await session(phone);
+  const balance=async()=>one("SELECT sum(amount)::int total,count(*)::int n FROM level_lots WHERE user_id=$1",[uid]);
+  const before=await balance();
+  assert.ok(before.total>0);
+  const {id:pid}=await one('SELECT id FROM products ORDER BY id LIMIT 1');
+  const {id:order}=await one(`INSERT INTO orders(user_id,total,items,address,details,status,manager_note) VALUES
+    ($1,100,'[]','Адрес доставки','{"kind":"owner","version":2,"recipientPhone":"+79000008998"}','confirmed','Мнение менеджера') RETURNING id`,[uid]);
+  assert.ok((await visit(path)).body.includes('href="/app/orders/'+order+'"'));
+  await db.query("INSERT INTO msg_contacts(user_id,email,email_verified_at,challenge,expires_at,care_tg,repeat_tg,sandbox_tg) VALUES($1,'name@example.invalid',now(),'abc',now()+interval '15 minutes',true,true,true)",[uid]);
+  const pet=(await one("INSERT INTO iam_pets(owner_id,pet,species,home_extra) VALUES($1,'Лапа','cat',true) RETURNING id",[uid])).id;
+  assert.equal((await visit('/app/home/pets',{action:'archive',petId:pet,shareBasics:'1'})).status,303);
+  const transfer=(await visit('/app/home/pets')).body.match(/name="transfer" value="([a-f0-9]+)"/)?.[1];
+  assert.ok(transfer);
+  await db.query("INSERT INTO rep_reminders(user_id,kind,pid,channels,day) VALUES($1,'owner',$2,'{telegram}',current_date+4)",[uid,pid]);
+  const actor=(await one("SELECT id FROM users WHERE is_admin ORDER BY id LIMIT 1")).id;
+  await db.query("INSERT INTO crm_tasks(subject,title,repeat_product,repeat_kind,due_at,creator) VALUES($1,'Повтор',$2,'owner',now(),$3)",['u'+uid,pid,actor]);
+  await db.query("INSERT INTO crm_tasks(subject,title,due_at,order_id,creator) VALUES($1,'Уточнить доставку',now(),$2,$3)",['u'+uid,order,actor]);
+  const copy=await request('copy');
+  await check(copy);
+  const download=path+'/'+copy;
+  const result=await visit(download);
+  assert.equal(result.status,200);
+  assert.doesNotMatch(result.body,/79000008998|Мнение менеджера|Уточнить доставку|challenge/);
+  assert.ok((await visit(path)).body.includes('href="'+download+'"'));
+  await db.query("UPDATE home_requests SET verified_at=now()-interval '25 hours' WHERE id=$1",[copy]);
+  assert.equal((await visit(download)).status,404);
+  assert.ok(!(await visit(path)).body.includes('href="'+download+'"'));
+  const pending=await request('correct',{note:'Исправить город'});
+  const next=await request('copy');
+  await check(next);
+  const closure=await request('close',{confirm:'1'});
+  assert.equal((await other.visit('/admin/home',{action:'verify',id:closure,verified:'1'})).status,403);
+  await check(closure);
+  assert.notEqual((await oldSession(path)).status,200);
+  assert.notEqual((await visit(path)).status,200);
+  assert.equal((await one("SELECT status FROM home_requests WHERE id=$1",[pending])).status,'cancelled');
+  assert.equal((await one('SELECT day FROM rep_reminders WHERE user_id=$1',[uid])).day,null);
+  assert.ok((await one('SELECT done_at FROM crm_tasks WHERE repeat_product=$1',[pid])).done_at);
+  assert.equal((await one('SELECT done_at FROM crm_tasks WHERE order_id=$1',[order])).done_at,null);
+  assert.equal((await one('SELECT status FROM orders WHERE id=$1',[order])).status,'confirmed');
+  const restore={action:'restore',id:closure,verified:'1',restorePhone:phone};
+  assert.equal((await admin('/admin/home',restore)).status,409);
+  await db.query('INSERT INTO verified_phones(uid,phone,main) VALUES($1,$2,true)',[uid,phone]);
+  assert.equal((await admin('/admin/home',{...restore,restorePhone:other.user.phone})).status,409);
+  assert.equal((await admin('/admin/home',restore)).status,303);
+  assert.equal((await admin('/admin/home',restore)).status,409);
+  assert.notEqual((await visit(path)).status,200);
+  const active=await session(phone);
+  assert.equal((await active(path)).status,200);
+  assert.equal((await active(path+'/'+next)).status,404);
+  assert.equal((await other.visit('/app/home/pets',{action:'accept',transfer})).status,404);
+  assert.deepEqual(await balance(),before);
+  const c=await one('SELECT * FROM msg_contacts WHERE user_id=$1',[uid]);
+  assert.equal(c.sandbox_tg||c.telegram||c.care_tg||c.repeat_tg||c.orders_email,false);
+  assert.equal(c.challenge,null);
+  assert.equal((await one('SELECT home_opt_out FROM users WHERE id=$1',[uid])).home_opt_out,true);
 });

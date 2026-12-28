@@ -1,4 +1,5 @@
 const shop=require('./iamShop');
+const changes=require('./cartChanges');
 const calc=require('./calc');
 const {cents}=require('../../money');
 const {unitSize}=require('../../catalog');
@@ -8,6 +9,20 @@ const key=req=>[req.user.id,req.iam.kind];
 const unit=p=>({...p,unit:cents(p.price)});
 const weight=p=>p.weight|| (Number.isFinite(unitSize(p.pack))?unitSize(p.pack)/1000:null);
 const available=(p,iam)=>p.active && (iam.status!=='approved'||p.price>0);
+
+// Use the same warehouse as checkout, including a saved pickup point.
+// The simple catalog case only needs the profile city or application city.
+async function customerLocation(db,req,delivery){
+ if(req.iam.status!=='approved')return;
+ if(!delivery&&!req.user.address){
+  const saved=await db.query(`SELECT FROM ship_preferences WHERE user_id=$1 AND kind=$2
+    UNION ALL SELECT FROM user_addresses WHERE user_id=$1 LIMIT 1`,key(req));
+  if(!saved.rowCount)return {city:req.user.city||null};
+ }
+ const d=delivery||await require('./ship').prepare(db,req);
+ const city=d.method==='pickup'?d.point?.city:d.location.city;
+ return {...d.location,city:city||null};
+}
 
 async function state(db,req,lock=false){
  const args=key(req);
@@ -44,7 +59,7 @@ async function calculate(db,req,s,cart) {
    q.applied,loyalty.version,loyalty.redeem,kg])).digest('hex');
  return {...result,ordered,rules,loyalty,q,total,payable,points:loyalty.balance,fingerprint};
 }
-async function read(db,req,location,lock=false){
+async function read(db,req,location,lock=false,observe=false){
  const s=await state(db,req,lock);
  const rows=await shop.basket(db,req.user.id,req.iam,location);
  const cart=await calculate(db,req,s,rows);
@@ -52,10 +67,12 @@ async function read(db,req,location,lock=false){
  // not overwrite edits made by another device after this read.
  if(s.intent!=='max' && cart.loyalty && +s.intent>cart.loyalty.redeem){
    const message='Списание уменьшено до '+cart.loyalty.redeem+' баллов. Изменился доступный лимит.';
-   const shrunk=await db.query(`UPDATE v2_baskets SET intent=$3,notice=$4,version=version+1
+   const shrunk=await db.query(`UPDATE v2_baskets SET intent=$3,notice=$4,version=version+1,
+     seen=CASE WHEN seen->>'version'=version::text THEN jsonb_set(seen,'{version}',to_jsonb(version+1)) END
      WHERE user_id=$1 AND kind=$2 AND version=$5`,[...key(req),String(cart.loyalty.redeem),message,s.version]);
-   if(shrunk.rowCount)return read(db,req,location,lock);
+   if(shrunk.rowCount)return read(db,req,location,lock,observe);
  }
+ if(observe)await changes.open(db,req,s,cart);
  return cart;
 }
 async function permission(db,req,b) {
@@ -103,7 +120,8 @@ async function mutate(db,req,type) {
  if(ok!==200)return fail(ok);
  const s=await state(db,req,true);
  if((b.version!=null||type==='action') && String(s.version)!==b.version)return fail(409);
- const before=await calculate(db,req,s,await shop.basket(db,req.user.id,iam));
+ const location=await customerLocation(db,req);
+ const before=await calculate(db,req,s,await shop.basket(db,req.user.id,iam,location));
  const items=before.rows.map(({id,qty,selected})=>({id,qty,selected}));
  let saved={items,held:{...s.held}},notice='',restore=false;
  const id=positiveInt(b.product_id),p=before.rows.find(r=>r.id===id);
@@ -112,6 +130,17 @@ async function mutate(db,req,type) {
   let next=items.map(x=>({...x}));
   if(b.action==='undo' && s.undo){
     next=s.undo.items;s.held=s.undo.held;saved=null;
+  }else if(b.action==='dropGift'){
+    const lost=changes.compare(iam,s,before)?.get(id)?.lost;
+    if(!lost||!p?.selected||b.fingerprint!==before.fingerprint)return fail(409);
+    const item=next.find(r=>r.id===id);
+    item.qty-=lost;
+    if(!item.qty){
+      if(s.held[id]){
+        item.qty=s.held[id];item.selected=false;delete s.held[id];
+      }else next=next.filter(r=>r.id!==id);
+    }
+    restore=true;notice='Дополнительная упаковка убрана.';
   }else if(b.action==='deleteSelected'){
     if(b.confirm!=='1')return {status:200,prompt:'delete',before};
     next=next.filter(l=>!l.selected);
@@ -135,7 +164,7 @@ async function mutate(db,req,type) {
     if(offer&&!before.q.alternatives.some(o=>o.id===offer))return fail(409);
     s.preferred=offer;
   }else if(b.action==='replace' && p){
-    const all=await shop.catalog(db,iam);
+    const all=await shop.catalog(db,iam,location);
     const original=all.find(x=>x.id===id);
     const choices=all.filter(x=>x.id!==id && available(x,iam));
     const target=choices.find(x=>x.id===positiveInt(b.target));
@@ -147,7 +176,7 @@ async function mutate(db,req,type) {
     for(const mode of existing?['set','add']:['set']){
      const change=replacement(before,s,p,target,n,mode);
      if(!change)continue;
-     const fresh=await shop.basket(db,req.user.id,iam,undefined,change.rows);
+     const fresh=await shop.basket(db,req.user.id,iam,location,change.rows);
      const item=fresh.rows.find(x=>x.id===target.id);
      if(!item||!available(item,iam))return fail(409);
      const preview=await calculate(db,req,{...s,held:change.held},fresh);
@@ -186,18 +215,18 @@ async function mutate(db,req,type) {
   }
   if(type==='select'||b.set)restore=true;
  }
- const now=await calculate(db,req,s,await shop.basket(db,req.user.id,iam));
+ const now=await calculate(db,req,s,await shop.basket(db,req.user.id,iam,location));
  if(now.q?.gifts<before.q?.gifts && b.action!=='undo'){notice='Подарок пропал. Верните прежний выбор, чтобы восстановить условия.';restore=true;}
  if(s.intent!=='max'&&now.loyalty&&+s.intent>now.loyalty.redeem){
    s.intent=String(now.loyalty.redeem);
    notice=(notice?notice+' ':'')+'Списание уменьшено до '+s.intent+' баллов. Изменился доступный лимит.';
  }
  const {rows:[r]}=await db.query(`UPDATE v2_baskets SET version=version+1,held=$3,intent=$4,preferred=$5,
-    undo=$6,notice=$7,changed=now() WHERE user_id=$1 AND kind=$2 RETURNING version`,
-    [...key(req),s.held,s.intent,s.preferred,restore?saved:null,notice]);
+    undo=$6,notice=$7,seen=$8,changed=now() WHERE user_id=$1 AND kind=$2 RETURNING version`,
+    [...key(req),s.held,s.intent,s.preferred,restore?saved:null,notice,changes.snapshot(iam,now,s.version+1)]);
  return {status:303,version:r.version,count:now.count,qty:now.rows.find(x=>x.id===id)?.qty||0};
 }
-module.exports={read,permission,mutate,calculate,weight,unit,available,
+module.exports={customerLocation,read,permission,mutate,calculate,weight,unit,available,
  pending:async(ctx,{pending,qty,unit})=>({amount:pending?null:unit*qty}),
  selection:async(ctx,{held,added,choice})=>({ordered:added+(choice==='all'?held:0),held:choice==='all'?0:held}),
  replace:async(ctx,input)=>({result:input.replace+(input.mode==='add'?input.old:0)}),

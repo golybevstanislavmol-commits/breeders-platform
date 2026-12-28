@@ -1,6 +1,6 @@
 # Лига Лап · сборка по CJM 39
 
-28 декабря 2026. Рабочая копия `/workspace/work/ll-v2`. Ветка `integration/ll-v2` предназначена для тестирования отдельно от основного сайта. [Публичный тестовый стенд](https://ll-preview-staging.up.railway.app/). Для стенда выделена отдельная база. [Версия стенда и протокол](cjm38/results/notifications-preview.md#публикация-на-тестовом-стенде).
+28 декабря 2026. Рабочая копия `/workspace/work/ll-v2`. Ветка `integration/ll-v2` предназначена для тестирования отдельно от основного сайта. [Публичный тестовый стенд](https://ll-preview-staging.up.railway.app/). Для стенда выделена отдельная база. На сервисе закреплён [коммит 773d0d4](https://github.com/golybevstanislavmol-commits/breeders-platform/commit/773d0d404477959078da4e91818bfa305478f4f0). Все девять проверок Railway прошли. [Версия стенда и протокол](cjm38/results/notifications-preview.md#публикация-на-тестовом-стенде).
 
 ## Уведомления, рабочие контакты и календари
 

@@ -19,6 +19,10 @@ ALTER TABLE orders ADD COLUMN IF NOT EXISTS cancel_request_id bigint;
 -- Защита старых форм подтверждения от правки состава без смены статуса.
 ALTER TABLE orders ADD COLUMN IF NOT EXISTS edit_revision integer NOT NULL DEFAULT 0;
 
+-- Новый способ для остатка до сверки. Реквизиты проведённого документа
+-- и версии банковских попыток остаются на месте.
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS payment_choice jsonb;
+
 -- Последняя банковская сверка рабочего заказа. Учебные счета сюда не попадают.
 CREATE TABLE IF NOT EXISTS order_payment_checks (
   order_id integer PRIMARY KEY REFERENCES orders(id) ON DELETE RESTRICT,
@@ -66,6 +70,7 @@ CREATE INDEX IF NOT EXISTS order_payment_due ON order_payment_links(next_check) 
 -- Одна публичная страница на заказ, отдельные банковские операции под ней.
 ALTER TABLE order_payment_links ADD COLUMN IF NOT EXISTS bank_id uuid;
 ALTER TABLE order_payment_links ADD COLUMN IF NOT EXISTS bank_state text;
+ALTER TABLE order_payment_links ADD COLUMN IF NOT EXISTS method_changed boolean NOT NULL DEFAULT false;
 ALTER TABLE order_payment_links ADD COLUMN IF NOT EXISTS bank_checked_at timestamptz;
 ALTER TABLE order_payment_links ADD COLUMN IF NOT EXISTS refunded_kopecks bigint NOT NULL DEFAULT 0;
 ALTER TABLE order_payment_links ADD COLUMN IF NOT EXISTS credit_kopecks bigint NOT NULL DEFAULT 0;

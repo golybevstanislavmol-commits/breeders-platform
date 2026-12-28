@@ -236,6 +236,8 @@ async function orderChats(db, id) {
   return rows.map(r => String(r.tg_chat_id));
 }
 const syncFields = `ut.state AS exchange,ut.job->>'warehouse' AS warehouse_state,
+  (ut.job->>'action' IN ('poll','payment') AND ut.job->'map'->>'retail'='true'
+    AND ut.job->>'posted'='true' AND ut.job->>'closed' IS DISTINCT FROM 'true') AS payment_editable,
   ut.job->>'dispatch'='true' AS dispatch,
   ut.job->'shipment' AS remote_shipment,
   (ut.job->>'dispatch'='true' AND ut.job->>'seriesStatus'='14') AS series_enabled,

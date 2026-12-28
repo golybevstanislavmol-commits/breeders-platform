@@ -649,6 +649,21 @@ test('Автоматическое получение заказов из 1С ч
   lock();
   return f;
  }
+ for(const [form,remote,accept] of [['',undefined,true],['','Наличная',false],['Наличная',undefined,false]]){
+  await t.test('Складская правка и форма оплаты · '+(form||'Любая')+' → '+(remote||'поле отсутствует'),async sub=>{
+   const {o,job,x,state,minute,run}=await allocation(sub);
+   job.doc.ФормаОплаты=form;
+   if(remote!==undefined)x.ФормаОплаты=remote;
+   await db.query('UPDATE ut_orders SET job=$2 WHERE order_id=$1',[o.id,job]);
+   await minute();
+   await run();
+   const saved=await state();
+   assert.equal(saved.state,accept?'synced':'error',saved.error);
+   assert.equal(saved.job.version,accept?x.DataVersion:job.version);
+   assert.equal(saved.job.doc.ФормаОплаты,form);
+   assert.equal(saved.edit_revision,o.edit_revision);
+  });
+ }
  await t.test('Для заказа по ссылке принимаем отгрузку и серию, не трогая платёж',async sub=>{
   const {o,x,state,minute,run,history,poll}=await allocation(sub);
   await minute();
@@ -754,6 +769,22 @@ test('Автоматическое получение заказов из 1С ч
  const attempt=o=>db.query(`INSERT INTO order_payment_links(code,order_id,bank_number,edit_revision,amount_kopecks,actor,expires_at)
    VALUES($1,$2,$3,$4,$5,$6,now()+interval '7 days')`,[id(),o.id,id(),o.edit_revision,o.total*100,actor]);
 
+ await t.test('Ссылка после смены на «Любая» · допускаем отсутствие пустого значения, блокируем другую форму или НДС',async sub=>{
+  const {o,job,x,io,poll,state}=await onlineOrder(sub);
+  job.doc.ФормаОплаты='';
+  job.doc.НалогообложениеНДС=x.НалогообложениеНДС='ПродажаОблагаетсяНДС';
+  await db.query('UPDATE ut_orders SET job=$2 WHERE order_id=$1',[o.id,job]);
+  await poll();
+  const saved=await state();
+  assert.equal(saved.state,'synced',saved.error);
+  assert.equal(saved.job.shipment.paymentReady,true);
+  assert.equal(await verifyPaymentReady(saved,saved.job,io),true);
+  x.ФормаОплаты='Наличная';
+  await assert.rejects(verifyPaymentReady(saved,saved.job,io),/сверки/);
+  x.ФормаОплаты='';
+  delete x.НалогообложениеНДС;
+  await assert.rejects(verifyPaymentReady(saved,saved.job,io),/сверки/);
+ });
  await t.test('Ссылка · принимаем состав до первой попытки, проверяем покрытие, открытая ссылка разрешена и после полной отгрузки',async sub=>{
   const {x,imported,state,poll,io,order,row,bill,minute}=await onlineOrder(sub);
   await poll();

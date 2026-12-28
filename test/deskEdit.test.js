@@ -3,14 +3,14 @@ const assert = require('node:assert/strict');
 const { randomUUID } = require('node:crypto');
 const { startLocal } = require('../scripts/local-test');
 
-test('В проведённом заказе с оплатой при получении можно выбрать только такой же тип оплаты',()=>{
+test('В общей форме связанного заказа оплата остаётся прежней, для смены есть отдельное действие',()=>{
   const {editPaymentConfig}=require('../src/deskPayments');
   const payment='custom_r_1111111111111111', other='custom_r_2222222222222222', prepaid='custom_p_3333333333333333';
   const cfg={payments:['online',other,prepaid],customPayments:[
     {key:other,label:'Другой терминал',hint:''},{key:prepaid,label:'Предоплата',hint:''}
   ]};
   const edit=editPaymentConfig(cfg,{payment,paymentLabel:'Терминал при выдаче'},true);
-  assert.deepEqual(edit.payments,[other,payment]);
+  assert.deepEqual(edit.payments,[payment]);
   assert.equal(edit.customPayments.find(p=>p.key===payment).label,'Терминал при выдаче');
   assert.deepEqual(cfg.payments,['online',other,prepaid]);
   assert.equal(cfg.customPayments.length,2);
@@ -240,6 +240,15 @@ test('Правка существующего заказа в рабочем м�
     assert.equal((await events(id)).rows[1].actor,lead.id);
     assert.equal((await owner.request(owner.url(id))).status,200);
     assert.equal((await one('SELECT manager FROM analytics_actions WHERE subject=$1 ORDER BY id DESC',[subject])).manager,manager.id);
+  });
+
+  await t.test('Без документа 1С общая форма не обходит ограничение, если обнаружена операция банка',async()=>{
+    const id=await seed();
+    const body=await owner.form(id);
+    await db.query(`INSERT INTO order_payment_checks(order_id,bank_number,bank_id,edit_revision,amount_kopecks,state)
+      VALUES ($1,$2,$3,0,47460,'paid')`,[id,randomUUID(),randomUUID()]);
+    denied(await owner.edit(id,{...body,payment:'qr_cash'}));
+    assert.equal((await read(id)).details.payment,'cash');
   });
 
   await t.test('Правка адреса сохраняет прежнюю оплату, при повторе доступны только новые варианты',async()=>{

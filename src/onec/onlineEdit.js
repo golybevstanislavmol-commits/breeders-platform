@@ -58,4 +58,4 @@ async function verify(db,o,job,expected,read=readPayments){
  return !!(job.editAttempted||job.orderCheckpoint)||!reason({...o,...row,remote_shipment:job.shipment});
 }
 
-module.exports={fields,reason,currentReason,verify};
+module.exports={history,fields,reason,currentReason,verify};

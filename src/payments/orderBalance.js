@@ -32,13 +32,13 @@ const last=async(db,id)=>(await ledger(db,id)).at(-1);
 
 function ready(o) {
   const j=o?.job;
-  return o?.details?.sberLink===true && eligible(o) && !o.observed_version &&
+  return o?.details?.sberLink===true && o.payment_choice==null && eligible(o) && !o.observed_version &&
     j?.action==='poll' && j.posted && !j.closed && j.version && j.number && ref(j.ref) && j.hash===fingerprint(o) &&
     j.shipment?.paymentReady===true && !j.shipment.paymentConflict && !j.shipment.warning && !j.shipment.uncertain &&
     cents(j.doc?.СуммаДокумента)===amount(o);
 }
 function sameOrder(o,l) {
-  return o.details?.sberLink===true && o.details.payment==='online' && !o.details.payment_review &&
+  return !l.method_changed && o.details?.sberLink===true && o.details.payment==='online' && !o.details.payment_review &&
     ['new','confirmed','shipped','delivered'].includes(o.status) && !o.cancel_request_id &&
     o.edit_revision===l.edit_revision && amount(o)===Number(l.total_kopecks) &&
     ref(o.job?.ref)===l.ut_ref && fingerprint(o)===l.order_hash;
@@ -104,13 +104,13 @@ function canRenew(o,l,b,env) {
     l.state==='expired' && !!l.closed_at && l.expires_at<=Date.now() && b.due>0;
 }
 function stateFor(o,l,b,env,{report=false}={}) {
-  if (o.status==='cancelled' || o.details?.payment!=='online') return 'cancelled';
+  if (o.status==='cancelled' || o.details?.payment!=='online' && !l?.method_changed) return 'cancelled';
   if (b.ambiguous || o.cancel_request_id || o.details.payment_review) return 'review';
   if (l && ['partial','refunded','reversed'].includes(l.state) && b.unsafe) return l.state;
   if (b.unsafe || l?.refused) return 'review';
   if (b.overpaid) return 'overpaid';
   if (!b.due) return 'paid';
-  if (o.onec_review || o.exchange==='error' || l?.failed_at && !l.closed_at) return 'review';
+  if (o.payment_choice!=null || o.onec_review || o.exchange==='error' || (l?.method_changed || l?.failed_at) && !l.closed_at) return 'review';
   if (o.observed_version || o.job?.shipment?.paymentConflict) return 'updating';
   // Только для сводки банка. При коротком опросе 1С проверяем, что
   // ожиданию оплаты мешает только флаг working. Выдача ссылки и переход

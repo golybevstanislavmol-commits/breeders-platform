@@ -25,7 +25,8 @@
       field.setSelectionRange(0, number.length);
     }
   });
-  let waiting = !!numberPanel?.hasAttribute('data-await-number');
+  const changingPayment = !!numberPanel?.hasAttribute('data-await-payment');
+  let waiting = changingPayment || !!numberPanel?.hasAttribute('data-await-number');
   const fastUntil = Date.now() + 30000;
   function showNumber(items) {
     if (!waiting) return;
@@ -348,6 +349,14 @@
         if (!res.ok) return;
         const { items, alerts } = await res.json();
         if (!signal.aborted && Array.isArray(items)) {
+          if (changingPayment && waiting) {
+            const current = items.find(row => String(row.id) === numberPanel.dataset.numberOrder);
+            if (current && current.exchange !== undefined && !['queued','working'].includes(current.exchange)
+                && !editing && !busy && !document.hidden && !document.querySelector('.desk form :focus')) {
+              location.reload();
+              return;
+            }
+          }
           showNumber(items);
           if (numberOnly) return;
           notices(items, alerts);
@@ -367,7 +376,7 @@
       async function poll() {
         await refreshLocks();
         if (document.hidden || cycle !== generation) return;
-        const delay = waiting && !copyNumber.dataset.copyNumber && Date.now()<fastUntil ? 2000 : 15000;
+        const delay = waiting && (changingPayment || !copyNumber.dataset.copyNumber) && Date.now()<fastUntil ? 2000 : 15000;
         if (busy) return;
         timer = setTimeout(poll, Math.min(delay, Math.max(1000, fullCheck - Date.now())));
       }

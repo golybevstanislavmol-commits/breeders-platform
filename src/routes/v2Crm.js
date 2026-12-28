@@ -8,7 +8,7 @@ const crm=require('../services/v2/crm');
 const root='/manager/crm';
 const pages={today:'Мой день',queue:'Общая очередь',applications:'Заявки',orders:'Заказы',clients:'Клиенты',repeat:'Повторы'};
 const filters={orders:'Заказы',talk:'Разговоры',tasks:'Задачи',profile:'Профиль и ответственные',terms:'Договорённости'};
-const labels={pin:'Изменён профиль',assign:'Назначен ответственный',transfer:'Передача клиента',substitute:'Временная подмена',correct:'Исправление',
+const labels={packs:'Закреплённые фасовки',pin:'Изменён профиль',assign:'Назначен ответственный',transfer:'Передача клиента',substitute:'Временная подмена',correct:'Исправление',
   contact:'Контакт',scheduled:'Назначена задача',done:'Задача выполнена',start:'В работе',task:'Задача',reschedule:'Перенос',
   review:'Проверка заказа',agreement:'Договорённость'};
 const time=d=>d?new Date(d).toLocaleString('ru-RU',{timeZone:'Europe/Moscow',dateStyle:'short',timeStyle:'short'})+' МСК':'';
@@ -100,7 +100,22 @@ function profileChanges({before,after}){
   return Object.entries(labels).filter(([key])=>before[key]!==after[key]).map(([key,label])=>
     html`<p>${label} · ${show(before[key])} → ${show(after[key])}</p>`);
 }
-function card(type,path,{item:i,order,rows,names,agreement,orders,directoryOnly}){
+function shopping(i,overview){
+  const {last,familiar,monthly,current,balance,first,kind}=overview;
+  const path='/manager/repeat/'+i.subject+'?kind='+kind;
+  const product=p=>[p.name,p.pack].filter(Boolean).join(' · ');
+  return html`<p>${kind==='owner'?'Владелец':'Заводчик'} · ${current.name} · ${balance} баллов</p>
+   ${first&&html`<p>Ближайшее дело · <a href="${root}/tasks/${first.id}">${first.title}</a> · ${time(first.due_at)}</p>`}
+   ${last&&html`<h3>Последняя покупка ${last.id?'№ '+last.id:'из архива'}</h3>
+   <p>${time(last.time)} · за товары ${rub(last.paid/100)}</p>
+   <ul>${last.lines.map(p=>html`<li>${product(p)} · ${p.qty} шт.</li>`)}</ul>
+   <a class="btn" href="${path}#repeat">Повторить заказ</a>`}
+   ${familiar.length>0&&html`<h3>Привычный корм · 90 дней</h3>
+   ${familiar.map(p=>html`<p>${product(p)} · заказов ${p.count}</p>`)}
+   <p>В среднем ${monthly} кг в месяц</p>`}
+   <p><a href="${path}">Покупки, привычный корм и повтор</a></p>`;
+}
+function card(type,path,{item:i,order,rows,names,agreement,orders,directoryOnly,overview}){
   if(directoryOnly)return html`<section class="panel"><a href="${root}/clients">← Клиенты</a>
     <h1 class="h1">${i.name}</h1>${kennels(i)}
     <p>${[i.city,i.phone].filter(Boolean).join(' · ')}</p>
@@ -116,7 +131,6 @@ function card(type,path,{item:i,order,rows,names,agreement,orders,directoryOnly}
     ${!client&&html`<h3>${i.temporary?i.name:html`<a href="${root}/clients/${i.subject}">${i.name}</a>`}</h3>`}
     <p>${[i.city,i.phone].filter(Boolean).join(' · ')}</p>
     ${kennels(i)}
-    ${client&&i.uid&&html`<p><a href="/manager/repeat/${i.subject}">Покупки, привычный корм и повтор</a></p>`}
     ${i.stopped&&html`<strong>Не связываться</strong>`}
     <p>Ответственный · ${i.owner||'Не назначен'}</p>
     ${i.temporary&&html`<p>Временная подмена. Доступно только это дело.</p>`}
@@ -130,6 +144,7 @@ function card(type,path,{item:i,order,rows,names,agreement,orders,directoryOnly}
       <p>Менеджер 1С · ${order.manager_1c||'Не назначен'}</p>`}
     ${orders.map(o=>html`<p><a href="${root}/orders/${o.order_id}">Заказ № ${o.order_id}</a></p>`)}
     ${agreement&&html`<p><strong>Договорённость</strong> · ${agreement}</p>`}
+    ${client&&overview&&shopping(i,overview)}
     </section><section class="panel"><h2>Действия</h2>
     ${i.manager&&html`
       ${task&&html`${form('done','Завершить задачу',result)}${form('reschedule','Перенести задачу',html`${due(true)}${reason}`)}`}
@@ -181,7 +196,12 @@ module.exports=function register(app){
   route('post',root+'/absence',(db,u,req)=>crm.absence(db,u,req.body));
   for(const type of ['orders','tasks','clients']){
     const pattern=root+'/'+type+'/:key';
-    route('get',pattern,async(db,u,req)=>card(type,req.path,await crm.details(db,u,type,req.params.key,req.query.filter)));
+    route('get',pattern,async(db,u,req)=>{
+      const details=await crm.details(db,u,type,req.params.key,req.query.filter);
+      if(type==='clients'&&details.item.uid&&!details.directoryOnly)
+        details.overview=await require('../services/v2/rep').overview(db,details.item);
+      return card(type,req.path,details);
+    });
     route('post',pattern,async(db,u,req)=>{
       await crm.handle(db,u,type,req.params.key,req.body);
       return ['transfer','done','assign'].includes(req.body.action)?root:req.path;

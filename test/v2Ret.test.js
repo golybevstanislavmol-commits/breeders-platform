@@ -62,6 +62,9 @@ async function fixture(t,{bundleQty}={}){
     {gross,discount,applied},quote.redeem);
   await tx(db=>level.spend(db,{...user,quote,lines,orderId:id}));
   await tx(db=>led.qualify({db},{orderId:id,shipped:true,utPaid:true,paid:quote.turnover,ref:'UT-1',buyerVerified:true,revision:1,at:new Date()}));
+  await one(`INSERT INTO ut_state(order_id,revision,ref,posted,shipped,paid,movements)
+    SELECT id,edit_revision,'UT-1',true,true,$2,$3 FROM orders WHERE id=$1`,
+    id,quote.turnover,JSON.stringify([{ref:'payment-1',bankId:'charge-001',method:'card',paid:quote.turnover}]));
   const pay=(unit,event,amount,extra={})=>tx(db=>api().payment(db,{source:'sber',orderId:id,orderRef:'UT-1',
     confirmed:true,origin:'charge-001',operation:event,event,unitId:unit,amount,at:new Date(),...extra}));
   const warehouse=(claim,qty,event)=>tx(db=>api().warehouse(db,{orderId:id,orderRef:'UT-1',claimId:claim,product:45,

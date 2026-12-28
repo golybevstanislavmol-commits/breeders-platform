@@ -17,12 +17,13 @@ function summary(m,staff){
  const order=m.order;
  if(!order)return html`<p>Пока нет покупок для повтора. Здесь появятся оплаченные и отгруженные заказы с товарами после возвратов.</p>`;
  return html`<h2>Покупка ${order.id?orderLink(order.id,staff):'из архива'} · ${date(order.time)}</h2>
+ ${staff&&html`<p>За товары оплачено · ${rub(order.paid/100)} с учётом возвратов</p>`}
  <p>Количество после возвратов, без прошлых подарков. Цены и акции на сегодня.</p>
  ${m.rows.map(p=>html`<section class="panel"><b>${product(p)}</b>
  <p>${p.qty} шт. ${p.allowed?' × '+rub(p.price):' · Временно недоступен'}
  ${p.allowed&&p.shortage&&' · Срок всей партии согласует менеджер'}</p>
  ${!p.allowed&&!staff&&html`<a href="/app/shop?${new URLSearchParams({q:p.name})}">Подобрать замену</a>`}
- ${p.duplicates.length>0&&html`<p>Уже есть в открытом заказе ${p.duplicates.map(id=>orderLink(id,staff))}. Проверьте его перед повтором.</p>`}
+ ${p.duplicates.length>0&&html`<p>Уже есть в открытом заказе ${p.duplicates.map(id=>html`<span class="rep-duplicate">${orderLink(id,staff)} · ${p.duplicateQty[id]} шт.</span>`)}. Проверьте его перед повтором.</p>`}
  ${p.existing>0&&html`<label>В корзине ${p.existing}
  <select required name="choice_${p.id}"><option value="">Выберите количество</option>
  <option value="target">${p.existing>=p.qty?'Оставить '+p.existing:'Довести до '+p.qty}</option>
@@ -85,17 +86,17 @@ function customer(m){
  ${m.schedule.length>0&&calendar(m)}`;
 }
 function fields(m){
- const options=id=>html`<label>Закреплённая фасовка<select name="pid"><option value="">Без закрепления</option>
+ const options=id=>html`<label>Корм в общем профиле<select name="pid"><option value="">Не указан</option>
   ${id&&!m.products.some(p=>p.id===id)&&html`<option selected value="${id}">Временно недоступна · фасовка № ${id}</option>`}
   ${m.products.map(p=>html`<option value="${p.id}" ${p.id===id&&'selected'}>${product(p)}</option>`)}</select></label>`;
  const save=html`${hidden('kind',m.iam.kind)}<button class="btn" name="action" value="pin">Сохранить в общем профиле</button>`;
- return html`${m.pets.map(p=>html`<form class="form panel" method="post">${hidden('pet',p.id)}${hidden('profileStamp',p.stamp)}
+ return html`${m.pets.filter(p=>p===m.current).map(p=>html`<form class="form panel" method="post">${hidden('pet',p.id)}${hidden('profileStamp',p.stamp)}
  <h3>${[p.pet||'Питомец',p.breed,p.born?showDay(p.born):p.age].filter(Boolean).join(' · ')}</h3>
  ${(p.breeder||p.kennel)&&html`<p>${[p.breeder,p.kennel].filter(Boolean).join(' · ')}</p>`}
  ${(p.feed||p.recommendation)&&html`<p>Рекомендация заводчика · ${p.feed||p.recommendation}</p>`}
  <label>Вес, кг<input name="weight" value="${p.weight_grams&&p.weight_grams/1000}"></label>
  <label>Питание<input name="diet" maxlength="400" value="${p.diet}"></label>${options(p.food_id)}${save}</form>`)}
- ${m.kennels.map(k=>html`<form class="form panel" method="post">${hidden('kennel',k.id)}${hidden('profileStamp',k.stamp)}<h3>${k.title}</h3>
+ ${m.kennels.filter(k=>k===m.current).map(k=>html`<form class="form panel" method="post">${hidden('kennel',k.id)}${hidden('profileStamp',k.stamp)}<h3>${k.title}</h3>
  <p>Помёты · ${k.litters} · Наборов выдано · ${k.kits} · Приглашённые семьи · ${k.families}</p>
  <label>Город<input name="city" value="${k.city}"></label><label>Породы<input name="breeds" value="${k.breeds}"></label>
  <label>Взрослые<input name="adults" type="number" min="0" value="${k.adults||0}"></label>
@@ -115,26 +116,71 @@ function terms(l){
  ${l.next.choices.filter(g=>g.every(c=>c.missing)).map(g=>html`<p>${g.map(criterion).join(' или ')}</p>`)}
  ${!l.next.kennelMet&&'Заполните и подтвердите сведения о питомнике.'}`}</section>`;
 }
+function profilePreview(m){
+ const row=m.current;
+ if(!row)return '';
+ const food=m.products.find(p=>p.id===row.food_id);
+ return html`<details class="panel rep-contacts"><summary>Как видит клиент</summary>
+ <h3>${row.title||row.pet||'Питомец'}</h3>
+ ${m.iam.kind==='owner'?html`<p>${[row.breed,row.born?showDay(row.born):row.age,row.weight_grams&&row.weight_grams/1000+' кг'].filter(Boolean).join(' · ')}</p>
+ ${row.diet&&html`<p>Питание · ${row.diet}</p>`}
+ ${(row.feed||row.recommendation)&&html`<p>Заводчик рекомендует · ${row.feed||row.recommendation}</p>`}`:
+ html`<p>${[row.city,row.street,row.breeds].filter(Boolean).join(' · ')}</p>
+ ${row.adults!=null&&html`<p>Взрослых · ${row.adults} · Малышей · ${row.babies}</p>`}`}
+ ${food&&html`<p>Корм · ${product(food)}</p>`}</details>`;
+}
+function workingPacks(m){
+ if(!m.current)return '';
+ const label=x=>x.title||x.pet||'Питомец';
+ const selected=new Set(m.ids),shown=new Set(m.products.map(p=>p.id));
+ const options=[...m.pins,...m.products.filter(p=>!selected.has(p.id))];
+ return html`<section class="panel rep-working">
+ <h2>${m.iam.kind==='owner'?'Питомцы':'Питомники'}</h2>
+ <nav aria-label="Выбор питомца или питомника">${m.subjects.map(row=>html`<a
+   href="?kind=${m.iam.kind}&amp;target=${row.id}#packs" ${m.current===row&&'aria-current=page'}>${label(row)}</a>`)}</nav>
+ <h3 id="packs">Привычный корм · ${label(m.current)}</h3>
+ ${m.pins.length?html`<strong>Закреплено · ${m.pins.length}</strong>
+ <ul>${m.pins.map(p=>html`<li>${product(p)}${!shown.has(p.id)&&' · Временно недоступна'}</li>`)}</ul>`:
+ html`<p>Пока нет закреплений. Ориентируйтесь на покупки клиента за 90 дней.</p>`}
+ <details><summary>Изменить закрепления</summary>
+ <form method="post">${hidden('kind',m.iam.kind)}${hidden('target',m.current.id)}${hidden('packStamp',m.packStamp)}
+ <p>Список виден сотрудникам. Снимите все отметки, чтобы оставить только историю покупок.</p>
+ <fieldset><legend>Фасовки</legend>${options.map(p=>html`<label><input type="checkbox" name="packs" value="${p.id}" ${selected.has(p.id)&&'checked'}>
+ ${product(p)}${!shown.has(p.id)&&' · Временно недоступна'}</label>`)}</fieldset>
+ <button class="btn" name="action" value="packs">Сохранить закрепления</button>
+ </form></details></section>`;
+}
 function profile(m){
  const create='/manager/v2-orders/create/'+m.user.id;
  const {subject,phone,name,city,stopped}=m.item;
  const first=m.tasks[0];
- return html`<h1>${name}</h1><p>${city} · ${phone} · <a href="/manager/crm/clients/${subject}">История и договорённости</a></p>
+ return html`<link rel="stylesheet" href="/v2Rep.css"><h1>${name}</h1><p>${city} · ${phone} · <a href="/manager/crm/clients/${subject}">История и договорённости</a></p>
  <nav>${m.memberships.map(x=>html`<a class="btn small" href="?kind=${x.kind}">${member(x.kind)}</a>`)}</nav>
  ${stopped?html`<p>Не связываться по повтору</p>`:html`<a href="tel:${phone}">Позвонить</a>`}
+ ${m.agreement&&html`<p class="rep-agreement"><strong>Договорённости</strong><br>${m.agreement}</p>`}
+ ${(m.recipients.length>0||m.addresses.length>0)&&html`<details class="panel rep-contacts">
+ <summary>Получатели и адреса</summary>
+ ${m.recipients.length>0&&html`<h3>Сохранённые получатели</h3>
+ ${m.recipients.map(r=>html`<p>${r.name} · ${r.phone}</p>`)}`}
+ ${m.addresses.length>0&&html`<h3>Адреса клиента</h3>${m.addresses.map(a=>html`<p>${a.city} · ${a.street}</p>`)}`}
+ </details>`}
  <p><a href="${create}?kind=${m.iam.kind}">Создать заказ</a></p>
  ${m.active.length>0&&html`<p>В работе ${m.active.map(a=>orderLink(a.id,true))}</p>`}
  ${first&&html`<p>Ближайшее дело · <a href="/manager/crm/tasks/${first.id}">${first.title}</a> · ${dateTime(first.due_at)}</p>`}
- <section class="panel">${summary(m,true)}
+ <section class="panel" id="repeat">${summary(m,true)}
  ${m.rows.some(x=>x.allowed)&&html`<form class="form" action="${create}" method="get">
  ${hidden('repeat',m.order.token)}${hidden('kind',m.iam.kind)}
- ${m.kennels.length>1&&html`<label>Питомник<select name="kennelId" required><option value="">Выберите питомник</option>
- ${m.kennels.map(k=>html`<option value="${k.id}">${k.title} · ${k.address_city} ${k.street}</option>`)}</select></label>`}
+ ${m.kennels.length>1&&html`<fieldset class="rep-destination"><legend>Выберите питомник</legend>
+ <label><input type="radio" name="kennelId" value="general" required><span>Общий заказ<small>Основной адрес</small></span></label>
+ ${m.kennels.map(k=>html`<label><input type="radio" name="kennelId" value="${k.id}" required>
+ <span>${k.title}<small>${[k.address_city,k.street].filter(Boolean).join(' · ')||'Адрес уточнить при оформлении'}</small></span></label>`)}</fieldset>`}
  <button class="btn">Повторить заказ</button></form>`}</section>
+ ${workingPacks(m)}
  <section class="panel"><h2>Привычный корм · 90 дней</h2>
  <p>В среднем ${m.monthly} кг в месяц по всем покупкам клиента</p>
  ${m.familiar.map(p=>html`<p>${product(p)} · заказов ${p.count}</p>`)}</section>${terms(m.eligibility)}
  ${fields(m)}
+ ${profilePreview(m)}
  ${!stopped&&m.forecasts.map(f=>{
    const task=m.tasks.find(t=>t.repeat_product===f.id&&t.repeat_kind===m.iam.kind);
    return html`<form method="post" class="panel form"><b>${stage[f.stage]} · ${product(m.orders.flatMap(o=>o.lines).find(l=>l.id===f.id))}</b>

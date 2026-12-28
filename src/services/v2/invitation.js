@@ -145,6 +145,8 @@ async function linkApplication(db,ownerId,breederId,details) {
 async function report(db,uid,petId,body) {
   const reason=description(body.reason,500);
   if (!reason) fail(422,'Расскажите, что указано неверно.');
+  // Match resolve and LED lock order so a concurrent credit sees a committed decision or hold.
+  await db.query('SELECT FROM users WHERE id=$1 FOR NO KEY UPDATE',[uid]);
   const {rows:[pet]}=await db.query('SELECT * FROM iam_pets WHERE id=$1 AND owner_id=$2 FOR UPDATE',[id(petId),uid]);
   if (!pet) fail(404,'Питомец не найден.');
   await db.query(`INSERT INTO iam_attribution_cases(pet_id,reason,previous_breeder)
@@ -173,5 +175,6 @@ async function resolve(db,lead,caseId,body) {
     ORDER BY id LIMIT 1 ON CONFLICT(owner_id) DO NOTHING`,[row.owner_id]);
   await db.query(`UPDATE iam_attribution_cases SET resolved_at=clock_timestamp(),resolved_by=$2,
     decision=$3,new_breeder=$4 WHERE id=$1`,[caseId,lead.id,reason,breeder]);
+  if(breeder)await require('./led').reconcileAttribution(db,id(caseId));
 }
 module.exports={invitation, attribution, member, issue, revoke, kidDetails, preview, freshProof, accept, linkApplication, report, resolve};

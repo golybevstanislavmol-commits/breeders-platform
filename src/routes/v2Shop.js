@@ -53,7 +53,22 @@ module.exports = function register(app) {
     };
     const pages = Math.min(shop.positiveInt(req.query.p) || 1, Math.ceil(cards.length / PAGE) || 1);
     const end = pages * PAGE;
-    const list = cards.slice(req.query.part ? end - PAGE : 0, end);
+    // A chosen pack can only replace a card already visible to this customer.
+    const requested=new Set([req.query.variant].flat().map(shop.positiveInt).filter(Boolean));
+    const list = cards.slice(req.query.part ? end - PAGE : 0, end).map(p=>{
+      const pick=p.variants?.find(v=>requested.has(v.id));
+      return pick?{...pick,variants:p.variants}:p;
+    });
+    if(req.query.tile!==undefined){
+      const target=shop.positiveInt(req.query.tile);
+      const item=list.find(v=>v.id===target);
+      if(!item||req.query.part!==undefined||!requested.has(target))return res.sendStatus(409);
+      req.iam.version=cart.version;
+      const {kind,status,revision,epoch,context}=req.iam;
+      return res.set('Cache-Control','private, no-store').json({
+        html:String(view.tiles(req.iam,cart,[item])),kind,status,revision,epoch,context,cartVersion:String(cart.version)
+      });
+    }
     const more = cards.length > end && html`<a class="btn" href="${pageLink(pages + 1)}#item-${list.at(-1).id}">Показать ещё · ${cards.length - end}</a>`;
     if (req.query.part) {
       req.iam.version=cart.version;

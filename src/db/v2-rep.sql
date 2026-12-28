@@ -55,3 +55,13 @@ BEGIN
  RETURN NEW;
 END $$;
 CREATE OR REPLACE TRIGGER rep_first_owner AFTER INSERT ON analytics_actions FOR EACH ROW EXECUTE FUNCTION rep_first_owner();
+
+-- Multiple working favourites belong to the pet/kennel, not to the diet
+-- shared with the customer or the original breeder recommendation.
+CREATE TABLE IF NOT EXISTS rep_pins(
+ pet_id int REFERENCES iam_pets(id) ON DELETE CASCADE,
+ kennel_id int REFERENCES kennel_sites(id) ON DELETE CASCADE,
+ pid int NOT NULL REFERENCES products(id) ON DELETE CASCADE,
+ CHECK(num_nonnulls(pet_id,kennel_id)=1),
+ UNIQUE(pet_id,pid), UNIQUE(kennel_id,pid)
+);

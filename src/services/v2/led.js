@@ -154,16 +154,41 @@ function program(t,kind){
 }
 async function inviter(db,s,at){
   const sql=s.kind==='owner'?
-    `SELECT breeder_id AS id FROM iam_attribution a WHERE owner_id=$1
-      AND NOT EXISTS(SELECT FROM iam_attribution_cases c WHERE c.pet_id=a.pet_id AND c.resolved_at IS NULL)`:
+    `SELECT a.breeder_id AS id,c.id AS pending FROM iam_attribution a
+      LEFT JOIN iam_attribution_cases c ON c.pet_id=a.pet_id AND c.resolved_at IS NULL
+      WHERE a.owner_id=$1`:
     'SELECT referred_by AS id FROM users WHERE id=$1';
   const {rows:[row]}=await db.query(sql,[s.user_id]);
+  if(row?.pending)return {pending:row.pending};
   const id=row?.id;
   if(!id||id===s.user_id)return null;
   const approved=await db.query("SELECT FROM iam_memberships WHERE user_id=$1 AND kind='breeder' AND status='approved'",[id]);
   if(!approved.rowCount)return null;
+  return {id,rules:await referralTerms(db,id,s.kind,at)};
+}
+async function referralTerms(db,id,kind,at){
   const q=await level.quote(db,{userId:id,kind:'breeder',now:at});
-  return {id,rules:{version:q.version,tier:q.tier.name,...program(q.tier,s.kind)}};
+  return {version:q.version,tier:q.tier.name,...program(q.tier,kind)};
+}
+
+// Called in the lead's decision transaction, with the owner already locked.
+// Only the adjudicated primary pet can release this case's purchases. A
+// fallback pet after unlinking is never entitled to these historical rewards.
+async function reconcileAttribution(db,caseId){
+  const {rows}=await db.query(`SELECT c.order_id,c.credited_at,a.owner_id,a.breeder_id
+    FROM led_credits c JOIN level_purchases p ON p.ref=c.ref
+    JOIN iam_attribution_cases d ON d.id=c.attribution_case
+    JOIN iam_attribution a ON a.pet_id=d.pet_id AND a.breeder_id=d.new_breeder AND a.owner_id=p.user_id
+    WHERE c.attribution_case=$1 AND d.resolved_at IS NOT NULL AND c.inviter IS NULL
+      AND p.kind='owner' AND p.cash>p.returned
+    ORDER BY c.credited_at,c.order_id FOR UPDATE OF c`,[caseId]);
+  if(!rows.length)return;
+  for(const r of rows){
+    const rules=await referralTerms(db,r.breeder_id,'owner',r.credited_at);
+    await db.query('UPDATE led_credits SET inviter=$2,rules=$3 WHERE order_id=$1 AND inviter IS NULL',
+      [r.order_id,r.breeder_id,rules]);
+  }
+  await syncReferrals(db,{user_id:rows[0].owner_id,kind:'owner'},'case.'+caseId);
 }
 
 // Recompute referral entitlements without rewriting the original tier, date
@@ -214,10 +239,10 @@ async function qualify({db},h){
     paid:h.paid,goods:q.goods,redeem:q.redeem,fullyPaid:true,fullyShipped:true,buyerVerified:true});
   if(!ok)return none;
   const ref=await inviter(db,s,at);
-  await db.query(`INSERT INTO led_credits(order_id,ref,credited_at,inviter,rules,earned)
-    VALUES ($1,$2,$3,$4,$5,$6)`,[h.orderId,h.ref.trim(),at,ref?.id,ref?.rules,q.earned]);
+  await db.query(`INSERT INTO led_credits(order_id,ref,credited_at,inviter,rules,earned,attribution_case)
+    VALUES ($1,$2,$3,$4,$5,$6,$7)`,[h.orderId,h.ref.trim(),at,ref?.id,ref?.rules,q.earned,ref?.pending]);
   await post(db,{userId:s.user_id,kind:s.kind,amount:q.earned,source:'sale:'+h.orderId,version:q.version});
-  if(ref)await syncReferrals(db,s,'sale.'+h.orderId);
+  if(ref?.id)await syncReferrals(db,s,'sale.'+h.orderId);
   return {earned:q.earned,qualified:true};
 }
 
@@ -306,4 +331,4 @@ async function refund(db,h){
   return {matched:true,remaining,restored,extraReversal};
 }
 
-module.exports={lineSnapshot,program,qualify,referral,restore,adjust,firstAgain,refund,cancel,reprice,amend};
+module.exports={lineSnapshot,program,reconcileAttribution,qualify,referral,restore,adjust,firstAgain,refund,cancel,reprice,amend};

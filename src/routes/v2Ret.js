@@ -127,12 +127,20 @@ function claim(c,items,actions,lead,canRetry,version,accepting){
       ${a.action==='gift'&&giftLabels[a.info.decision]} ${a.info.reason} ${a.info.amount&&money(a.info.amount)}</p>`)}</details></article>`;
 }
 function simulator(plan,version){
-  if(!plan?.actions.length)return '';
+  if(!plan?.actions.length&&!plan?.review)return '';
+  const kind={cash:'Наличные',transfer:'Перевод',card:'Карта'};
   const actions={demoReceive:'Склад принял ещё 1 шт.',demoPartial:'Частичный возврат',demoSettle:'Подтвердить остаток',
     demoExcess:'Превысить остаток на 1 ₽',demoMirror:'Повтор через 1С'};
   return html`<details class="panel ret-claim ret-demo"><summary>Тестовый обмен · только администратор</summary>
     <p>Деньги не переводятся. Эти кнопки имитируют склад и подтверждения выплат в тестовой базе. Будут пересчитаны баллы.</p>
-    ${plan.actions.map(({op,unit,amount})=>form(op,actions[op]+(amount?' · '+money(amount):''),unit.claim_id,html`
+    ${plan.review&&html`<p role="alert">Сверьте исходные платежи с 1С. Подтвердить новую выплату пока нельзя.</p>`}
+    ${plan.split&&html`<p>Выберите исходный платёж для каждой части возврата. После каждой выплаты остаток обновится.</p>`}
+    ${plan.actions.map(({op,unit,amount,payment,prior})=>form(op,
+      (plan.split&&op==='demoSettle'?'Вернуть по платежу':actions[op])+(amount?' · '+money(amount):''),unit.claim_id,html`
+      ${payment&&html`<input type="hidden" name="movement" value="${payment.number}">`}
+      ${prior&&html`<input type="hidden" name="payout" value="${prior.id}">`}
+      ${plan.split&&payment&&html`<span>Платёж ${payment.number} · ${kind[payment.method]} · внесено ${money(payment.paid)}
+        ${!prior&&' · доступно '+money(payment.available)}</span>`}
       ${versionField(version)}<input type="hidden" name="orderRevision" value="${plan.revision}">
       <input type="hidden" name="utSequence" value="${plan.sequence}">
       <b>Заявка № ${unit.claim_id} · ${unit.title} · № ${unit.ordinal}</b>`,unit.id))}

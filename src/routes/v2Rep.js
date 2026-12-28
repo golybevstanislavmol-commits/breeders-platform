@@ -49,9 +49,10 @@ module.exports=function register(app){
  });
  route('get',staff,'Повторные покупки',async(db,req)=>views.queue(await rep.queue(db,await crm.actor(db,req.user),req.query)));
  route('get',staff+'/:subject','Покупки клиента',async(db,req)=>
-   views.profile(await rep.panel(db,await crm.actor(db,req.user),req.params.subject,req.query.kind)));
+   views.profile(await rep.panel(db,await crm.actor(db,req.user),req.params.subject,req.query.kind,req.query.target)));
  route('post',staff+'/:subject','Покупки клиента',async(db,req)=>{
    await rep.action(db,await crm.actor(db,req.user),req.params.subject,req.body);
-   return {redirect:staff+'/'+req.params.subject+'?kind='+encodeURIComponent(req.body.kind)};
+   const target=req.body.action==='packs'?req.body.target:req.body.action==='pin'?(req.body.kind==='owner'?req.body.pet:req.body.kennel):null;
+   return {redirect:staff+'/'+req.params.subject+'?kind='+encodeURIComponent(req.body.kind)+(target?'&target='+encodeURIComponent(target):'')};
  });
 };

@@ -4,7 +4,8 @@ const {isLead}=require('../../department');
 const {timestamp,stop}=require('./crmCalendar');
 const led=require('./led');
 const points=require('./retPoints');
-const {ref,zero}=require('../../onec/identity');
+const {ref}=require('../../onec/identity');
+const {identifier,charges,allocated}=require('./returnPayments');
 const {review}=require('./returnGift');
 const {html,rub}=require('../../html');
 const desk='/manager/v2-returns';
@@ -290,18 +291,14 @@ async function handle(db,u,id,b){
 
 // Trusted read adapters and the private simulator supply payment evidence.
 // Raw HTTP form data must never be passed as an external document.
-function identifier(value){
-  if(typeof value!=='string'||!value.trim())return null;
-  const key=text(value);
-  return key===zero?null:ref(key)||key;
-}
-async function source(db,o,h,unit=null){
+async function source(db,o,h,unit=null,aliases=[]){
   const prior=await one(db,`INSERT INTO ret_sources(source,event,order_id,unit_id,data)
     VALUES ($1,$2,$3,$4,$5) ON CONFLICT DO NOTHING RETURNING event`,h.source,text(h.event),o.id,unit,h);
   if(prior)return 'new';
   const old=await one(db,'SELECT * FROM ret_sources WHERE source=$1 AND event=$2',h.source,text(h.event));
   if(old.order_id!==o.id||old.unit_id!==unit)return 'conflict';
-  const same=unit?old.data.amount===h.amount&&identifier(old.data.origin)===identifier(h.origin)&&
+  const same=unit?old.data.amount===h.amount&&
+    (identifier(old.data.origin)===identifier(h.origin)||aliases.includes(identifier(old.data.origin)))&&
     identifier(old.data.operation)===identifier(h.operation):
     +old.data.claimId===+h.claimId&&+old.data.product===+h.product&&+old.data.qty===+h.qty;
   return same?'duplicate':'conflict';
@@ -369,7 +366,18 @@ async function payment(db,h){
     !!h.at&&Number.isFinite(+new Date(h.at)));
   const unit=await one(db,'SELECT * FROM ret_control WHERE order_id=$1 AND id=$2',o.id,int(h.unitId));
   valid(unit&&!unit.voided&&!unit.kept&&unit.accepted_at);
-  const state=await source(db,o,h,unit.id);
+  // Read the verified payments for this order and revision. The credit lock
+  // serializes refunds, including partial payments against other units.
+  const verified=await one(db,`SELECT s.movements,s.paid FROM ut_state s JOIN orders o ON o.id=s.order_id
+    WHERE s.order_id=$1 AND s.ref=$2 AND s.revision=o.edit_revision AND s.posted AND s.shipped
+      AND s.issue IS NULL AND s.paid>=round(o.total*100)`,o.id,o.ref);
+  const book=verified&&charges(verified.movements,verified.paid);
+  // No reliable snapshot yet. Leave the provider event key available so the
+  // same delivery can be retried after the next complete reconciliation.
+  if(!book||!await allocated(db,o.id,book))return {accepted:false,retry:true};
+  const charge=book.find(h.origin);
+  const matched=charge&&(h.source==='onec'||charge.bankId===identifier(h.origin));
+  const state=await source(db,o,matched?{...h,origin:charge.origin}:h,unit.id,matched?charge.aliases:[]);
   if(state==='duplicate')return {duplicate:true};
   const issue=async reason=>{
     const info={event:text(h.event),source:h.source,unit:unit.id};
@@ -381,19 +389,22 @@ async function payment(db,h){
     return {accepted:false,issue:reason};
   };
   if(state==='conflict')return issue('conflict');
-  const origin=identifier(h.origin),operation=identifier(h.operation);
-  if(!origin||!operation)return issue('unmatched');
+  const operation=identifier(h.operation);
+  if(!matched||!operation)return issue('unmatched');
+  const {origin,aliases}=charge;
   // New writes use canonical UUIDs. Look up older, case-preserving imports
   // before insert; opaque terminal references remain case-sensitive.
   const existing=()=>many(db,`SELECT unit_id,amount FROM ret_payouts
-     WHERE ${ref(origin)?'lower(origin)':'origin'}=$1 AND ${ref(operation)?'lower(operation)':'operation'}=$2 LIMIT 2`,
-    origin,operation);
+     WHERE (origin=ANY($1::text[]) OR lower(origin)=ANY($2::text[]))
+       AND ${ref(operation)?'lower(operation)':'operation'}=$3 LIMIT 2`,aliases,aliases.filter(ref),operation);
   const duplicate=rows=>rows.length===1&&rows[0].unit_id===unit.id&&Number(rows[0].amount)===h.amount?
     {duplicate:true}:issue('conflict');
-  if(ref(origin)||ref(operation)){
-    const rows=await existing();
-    if(rows.length)return duplicate(rows);
-  }
+  const rows=await existing();
+  if(rows.length)return duplicate(rows);
+  // Only a split requires allocation across original charges. On a single
+  // fully verified payment an excess stays in dispute on the affected unit
+  // and must not reduce what is owed for another unit.
+  if(book.list.length>1&&h.amount>charge.available)return issue('conflict');
   const payout=await one(db,`INSERT INTO ret_payouts(unit_id,origin,operation,amount,paid_at)
     VALUES ($1,$2,$3,$4,$5) ON CONFLICT DO NOTHING RETURNING id`,
     unit.id,origin,operation,h.amount,new Date(h.at));

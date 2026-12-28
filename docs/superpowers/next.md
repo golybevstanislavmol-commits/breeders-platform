@@ -4,7 +4,13 @@
 
 ## Текущая проверка CJM 39
 
-На стенде закреплён [коммит 733fa03](https://github.com/golybevstanislavmol-commits/breeders-platform/commit/733fa03e2be164a09c284bba3fb889aa1d260493). [Все 12 проверок Railway прошли](cjm38/results/qualification.md#проверки-railway). В локальном прогоне 487 проверок v2 с общей адресной книгой и 1 035 проверок прежних модулей. Девять общих проверок адресов учтены один раз в итоге из 1 513. Дополнительно пройдены 52 проверки во второй локали. В [журнале приёмки](cjm38/results/acceptance/review.xlsx) ручные результаты остаются открытыми.
+[Что изменилось и как это проверить](cjm38/results/review-round.md) · [Журнал приёмки Excel](cjm38/results/acceptance/review.xlsx) · [464 сценария](cjm38/trace.csv) · [120 задач](cjm38/progress.csv)
+
+Локально прошли 509 проверок в 74 файлах. [Сводка и ограничения](cjm38/results/review-round.md#проверки-и-воспроизведение). Изменения охватывают [каталог и корзину](cjm38/results/r-shop.md), [карточку менеджера и повтор](cjm38/results/r-rep.md), [баллы за приглашения](cjm38/results/r-level.md) и [возврат по нескольким платежам](cjm38/results/r-returns.md). Сценарии с несколькими источниками оплаты и спорной привязкой воспроизводятся на вымышленных данных. В 26 строках реестра добавлены ссылки на проверки. Статусы ручной приёмки сохранены.
+
+## Предыдущая проверка CJM 39
+
+На стенде был закреплён [коммит 733fa03](https://github.com/golybevstanislavmol-commits/breeders-platform/commit/733fa03e2be164a09c284bba3fb889aa1d260493). [Все 12 проверок Railway прошли](cjm38/results/qualification.md#проверки-railway). В локальном прогоне 487 проверок v2 с общей адресной книгой и 1 035 проверок прежних модулей. Девять общих проверок адресов учтены один раз в итоге из 1 513. Дополнительно пройдены 52 проверки во второй локали. В [журнале приёмки](cjm38/results/acceptance/review.xlsx) ручные результаты остаются открытыми.
 
 [Excel для приёмки](cjm38/results/acceptance/review.xlsx) · [Маршрут по ролям и статус проверки](cjm38/results/qualification.md) · [Сверка цен и остатков](cjm38/results/q-sku.md) · [Обмен и оплата](cjm38/results/q-bank.md) · [Возвраты](cjm38/results/q-ret.md) · [Контроль перехода](cjm38/results/q-cut.md)
 

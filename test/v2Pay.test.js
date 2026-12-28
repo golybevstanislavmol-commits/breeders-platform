@@ -52,6 +52,10 @@ test('UT PAY · PostgreSQL, повторное чтение, блокировк�
      body:new URLSearchParams(action)});
  assert.equal((await post(url,'',{id,action:'accept'})).status,403);
  const login=await post('/login','',{phone:adminPhone,password});
+ // Headers can arrive while express-session is still persisting the session.
+ await login.text();
+ assert.equal(login.status,302);
+ assert.equal(login.headers.get('location'),'/admin/iam-sms');
  const cookie=login.headers.get('set-cookie').split(';')[0];
  assert.equal((await fetch(base+url,{headers:{cookie},redirect:'manual'})).status,200);
  assert.equal((await post(url,cookie,{id,action:'accept',revision:'1'})).status,409);

@@ -24,6 +24,11 @@ CREATE TABLE IF NOT EXISTS led_credits (
   rules jsonb,
   earned integer NOT NULL CHECK(earned>=0)
 );
+-- Remember exactly which pending decision held back the referral. Never infer
+-- the recipient of older unlinked purchases from a later pet or invitation.
+ALTER TABLE led_credits ADD COLUMN IF NOT EXISTS attribution_case integer REFERENCES iam_attribution_cases(id);
+CREATE INDEX IF NOT EXISTS led_credits_pending_case ON led_credits(attribution_case)
+  WHERE attribution_case IS NOT NULL AND inviter IS NULL;
 CREATE TABLE IF NOT EXISTS led_refunds (
   id serial PRIMARY KEY,
   order_id integer NOT NULL REFERENCES led_credits(order_id),

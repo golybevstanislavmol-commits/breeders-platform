@@ -57,14 +57,15 @@ function predictions(lines,today=moscowDay()){
 }
 async function history(db,req){
  const lines=await list(db,`SELECT l.ref,l.order_id,l.ordered_at,l.credited_at,l.pid AS id,l.qty,
-    p.name,p.pack,p.weight,p.category,p.sku FROM rep_lines l JOIN products p ON p.id=l.pid
-    WHERE uid=$1 AND kind=$2 ORDER BY credited_at DESC,l.order_id DESC,l.ref,l.pid`,key(req));
+    p.name,p.pack,p.weight,p.category,p.sku,lp.cash-lp.returned AS net_cash
+    FROM rep_lines l JOIN products p ON p.id=l.pid JOIN level_purchases lp ON lp.ref=l.ref AND lp.user_id=l.uid AND lp.kind=l.kind
+    WHERE l.uid=$1 AND l.kind=$2 ORDER BY l.credited_at DESC,l.order_id DESC,l.ref,l.pid`,key(req));
  const orders=new Map(),popular=new Map();
  let kg90=0;
  for(const l of lines){
    l.food=isFood(l.category,l.name);
    if(!orders.has(l.ref))orders.set(l.ref,{id:l.order_id,token:l.order_id?String(l.order_id):'a'+digest(l.ref),
-     time:l.credited_at,lines:[]});
+     time:l.credited_at,paid:Number(l.net_cash),lines:[]});
    const order=orders.get(l.ref);
    if(order.lines.some(x=>x.id===l.id))continue;
    order.lines.push(l);
@@ -96,9 +97,11 @@ async function prepare(db,req,{lock=false,token,staff=false}={}){
    const inCart=basket?.rows.find(r=>r.id===p.id);
    const existing=Number(inCart?.qty||0)+Number(basket?.held?.[p.id]||0);
    const duplicates=matching(active,p.id);
-   return {...p,existing,duplicates,allowed:cart.available(p,req.iam)};
+   const duplicateQty=Object.fromEntries(duplicates.map(id=>[id,active.find(o=>o.id===id).items
+     .reduce((sum,line)=>line?.id===p.id?sum+Math.max(0,line.qty-(line.gift||0)):sum,0)]));
+   return {...p,existing,duplicates,duplicateQty,allowed:cart.available(p,req.iam)};
  });
- const hash=digest([key(req),order?.token,basket?.fingerprint,q.fingerprint,rows.map(p=>[p.id,p.qty,p.existing,p.allowed,p.duplicates])]);
+ const hash=digest([key(req),order?.token,basket?.fingerprint,q.fingerprint,rows.map(p=>[p.id,p.qty,p.existing,p.allowed,p.duplicates,p.duplicateQty])]);
  const schedule=staff||lock?{}:await calendar(db,req,h,active);
  return {...h,order,rows,q,active,eligibility,hash,...schedule,iam:req.iam};
 }
@@ -127,9 +130,10 @@ async function prefill(db,ctx,query){
  });
  const sites=ctx.iam.kind==='breeder'?await list(db,'SELECT id FROM kennel_sites WHERE user_id=$1',[ctx.user.id]):[];
  const kennelId=sites.length===1?String(sites[0].id):query.kennelId;
- if(sites.length&&!sites.some(k=>String(k.id)===kennelId))
+ const general=sites.length>1&&kennelId==='general';
+ if(sites.length&&!general&&!sites.some(k=>String(k.id)===kennelId))
    throw Object.assign(Error('Выберите питомник для повтора.'),{iamStatus:422});
- const fields={redeem:'0',kennelId:kennelId||''};
+ const fields={redeem:'0',kennelId:general?'':kennelId||''};
  for(const p of m.rows)if(p.allowed)fields['qty_'+p.id]=String(p.qty);
  return fields;
 }
@@ -258,7 +262,45 @@ function profileStamp(uid,kind,row){
    [row.city,row.breeds,row.adults,row.babies,row.address_id];
  return hash('rep:profile:'+JSON.stringify([uid,kind,row.id,row.food_id,snapshot]));
 }
-async function panel(db,actor,subject,kind){
+// Called after the CRM case check. Never build this from a directory listing.
+async function overview(db,item){
+ const iam=await one(db,`SELECT m.kind FROM iam_memberships m JOIN users u ON u.id=m.user_id
+   LEFT JOIN iam_active a USING(user_id,kind)
+   WHERE m.user_id=$1 AND m.status='approved' AND u.home_closed_at IS NULL
+   ORDER BY a.epoch DESC NULLS LAST,m.kind LIMIT 1`,[item.uid]);
+ if(!iam)return null;
+ const {last,familiar,monthly}=await history(db,{user:{id:item.uid},iam});
+ const {current,balance}=await level.quote(db,{userId:item.uid,kind:iam.kind});
+ const first=await one(db,`SELECT id,title,due_at FROM crm_tasks WHERE subject=$1 AND done_at IS NULL
+   ORDER BY due_at,id LIMIT 1`,[item.subject]);
+ return {last,familiar:familiar.slice(0,3),monthly,current,balance,first,kind:iam.kind};
+}
+async function savedPacks(db,uid,kind,target){
+ const column=kind==='owner'?'pet_id':'kennel_id';
+ const pins=await list(db,`SELECT p.id,p.name,p.pack FROM rep_pins r JOIN products p ON p.id=r.pid
+   WHERE r.${column}=$1 ORDER BY p.id`,[target]);
+ const ids=pins.map(p=>p.id);
+ return {pins,ids,column,packStamp:hash('rep:packs:'+JSON.stringify([uid,kind,target,ids]))};
+}
+async function changePacks(db,actor,subject,ctx,b){
+ const [uid,kind]=key(ctx),target=positiveInt(b.target);
+ found(await one(db,kind==='owner'?
+   'SELECT id FROM iam_pets WHERE id=$1 AND owner_id=$2 AND archived IS NULL FOR UPDATE':
+   'SELECT id FROM kennel_sites WHERE id=$1 AND user_id=$2 FOR UPDATE',[target,uid]));
+ const {ids,column,packStamp}=await savedPacks(db,uid,kind,target);
+ check(packStamp===b.packStamp,'Закрепления изменились. Обновите страницу.',409);
+ const values=b.packs===undefined?[]:[b.packs].flat();
+ const next=values.map(positiveInt);
+ check(next.every(Boolean)&&new Set(next).size===next.length);
+ const eligible=new Set([...ids,...(await shop.catalog(db,ctx.iam)).map(p=>p.id)]);
+ check(next.every(pid=>eligible.has(pid)),'Фасовка недоступна.',409);
+ await db.query(`DELETE FROM rep_pins WHERE ${column}=$1`,[target]);
+ await db.query(`INSERT INTO rep_pins(${column},pid) SELECT $1,unnest($2::int[])`,[target,next]);
+ await db.query(`INSERT INTO crm_events(actor,subject,action,category,note,details)
+   VALUES($1,$2,'packs','profile','Изменены закреплённые фасовки',$3)`,
+   [actor.id,subject,{kind,target,before:ids,after:next}]);
+}
+async function panel(db,actor,subject,kind,target){
  const ctx=await customer(db,actor,subject,kind);
  const m=await prepare(db,ctx,{staff:true});
  const args=[ctx.user.id];
@@ -282,7 +324,12 @@ async function panel(db,actor,subject,kind){
  const tasks=await list(db,`SELECT id,title,due_at,repeat_product,repeat_kind FROM crm_tasks WHERE subject=$1 AND done_at IS NULL
   ORDER BY due_at,id`,[subject]);
  const addresses=await list(db,'SELECT id,city,street FROM user_addresses WHERE user_id=$1 ORDER BY id',args);
- return {...m,...ctx,pets,kennels,products,tasks,addresses};
+ const recipients=await list(db,'SELECT name,phone FROM ship_recipients WHERE user_id=$1 ORDER BY id',args);
+ const agreement=(await one(db,"SELECT note FROM crm_events WHERE subject=$1 AND action='agreement' ORDER BY id DESC LIMIT 1",[subject]))?.note;
+ const subjects=ctx.iam.kind==='owner'?pets:kennels;
+ const current=target===undefined?subjects[0]:found(subjects.find(row=>row.id===positiveInt(target)));
+ const packs=current?await savedPacks(db,ctx.user.id,ctx.iam.kind,current.id):{};
+ return {...m,...ctx,pets,kennels,products,tasks,addresses,recipients,agreement,subjects,current,...packs};
 }
 async function action(db,actor,subject,b){
  const ctx=await customer(db,actor,subject,b.kind);
@@ -304,9 +351,10 @@ async function action(db,actor,subject,b){
      VALUES($1,$2,$3,'task','tasks','Повтор покупки, разрешение на связь проверено')`,[actor.id,subject,created.id]);
    return;
  }
- check(b.action==='pin'&&(!b.pid||pid));
+ check(b.action==='packs'||(b.action==='pin'&&(!b.pid||pid)));
  found(await one(db,`SELECT u.id FROM users u JOIN iam_memberships m ON m.user_id=u.id
    WHERE u.id=$1 AND m.kind=$2 AND m.status='approved' AND u.home_closed_at IS NULL FOR UPDATE OF u`,[uid,kind]));
+ if(b.action==='packs')return changePacks(db,actor,subject,ctx,b);
  async function validate(previous){
    check(b.profileStamp===profileStamp(uid,kind,previous),'Данные профиля изменились. Проверьте актуальные сведения и повторите правку.',409);
    // A hidden pack may stay pinned. A new pin still requires a visible pack.
@@ -415,7 +463,7 @@ async function queue(db,actor,query){
  }
  return {rows:rows.sort((a,b)=>a.left-b.left),report:lead?await report(db,query.from,query.to):null};
 }
-Object.assign(module.exports,{customer,panel,action,report,queue});
+Object.assign(module.exports,{customer,overview,panel,action,report,queue});
 // Called only by a verified archive adapter in the same transaction as LEVEL.
 // Missing SKU allocation for a correction deliberately hides the old quantities.
 async function importArchive(db,h){

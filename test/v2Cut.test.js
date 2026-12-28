@@ -123,7 +123,8 @@ test('CUT-03 · Четыре маршрута через оплату, отгр�
       event:'TEST-R-'+id,confirmed:true};
    await run(c=>ret.warehouse(c,receipt));
    await run(c=>ret.warehouse(c,receipt));
-   const payout={orderId:id,orderRef,source:'sber',origin:'TEST-'+id,operation:'TEST-P-'+id,event:'TEST-P-'+id,
+   assert.match((await admin.visit(path)).html,/Платёж 2 · Карта/);
+   const payout={orderId:id,orderRef,source:'sber',origin:payments.find(p=>p.paid===(group==='owner'?220000:180000)).bankId,operation:'TEST-P-'+id,event:'TEST-P-'+id,
     unitId:unit.id,amount:group==='owner'?110000:90000,at:new Date(),confirmed:true};
    await run(c=>ret.payment(c,payout));
    const repeat=await run(c=>ret.payment(c,payout));

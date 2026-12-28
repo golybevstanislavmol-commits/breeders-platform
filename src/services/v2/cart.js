@@ -116,7 +116,7 @@ function replacement(before,s,p,target,n,mode) {
  return {rows,held,qty};
 }
 async function mutate(db,req,type) {
- const b=req.body,iam=req.iam,ok=await permission(db,req,b);
+ const b={...req.body},iam=req.iam,ok=await permission(db,req,b);
  if(ok!==200)return fail(ok);
  const s=await state(db,req,true);
  if((b.version!=null||type==='action') && String(s.version)!==b.version)return fail(409);
@@ -125,11 +125,29 @@ async function mutate(db,req,type) {
  const items=before.rows.map(({id,qty,selected})=>({id,qty,selected}));
  let saved={items,held:{...s.held}},notice='',restore=false;
  const id=positiveInt(b.product_id),p=before.rows.find(r=>r.id===id);
+ if(b.step!=null){
+   const input=positiveInt(b.qty);
+   if(type!=='add'||!p||b.set!=='1'||b.version==null||!input||input>999||!['inc','dec'].includes(b.step))return fail(422);
+   b.qty=String(input+(b.step==='inc'?1:-1));
+ }
  const n=positiveInt(b.qty);
  if(type==='action'){
   let next=items.map(x=>({...x}));
   if(b.action==='undo' && s.undo){
     next=s.undo.items;s.held=s.undo.held;saved=null;
+  }else if(b.action==='selectAll'){
+    if(!['0','1'].includes(b.on))return fail(422);
+    const selectable=new Set(before.rows.filter(x=>available(x,iam)).map(x=>x.id));
+    for(const row of next){
+      if(!selectable.has(row.id))continue;
+      row.selected=b.on==='1';
+      if(!row.selected && s.held[row.id]){
+        row.qty+=s.held[row.id];
+        if(row.qty>999)return fail(422);
+        delete s.held[row.id];
+      }
+    }
+    restore=true;
   }else if(b.action==='dropGift'){
     const lost=changes.compare(iam,s,before)?.get(id)?.lost;
     if(!lost||!p?.selected||b.fingerprint!==before.fingerprint)return fail(409);
@@ -143,8 +161,9 @@ async function mutate(db,req,type) {
     restore=true;notice='Дополнительная упаковка убрана.';
   }else if(b.action==='deleteSelected'){
     if(b.confirm!=='1')return {status:200,prompt:'delete',before};
-    next=next.filter(l=>!l.selected);
-    for(const l of items)if(l.selected&&s.held[l.id]){
+    const removed=new Set(before.selected.map(l=>l.id));
+    next=next.filter(l=>!removed.has(l.id));
+    for(const l of items)if(removed.has(l.id)&&s.held[l.id]){
      next.push({id:l.id,qty:s.held[l.id],selected:false});delete s.held[l.id];
     }
     restore=true;notice='Выбранные товары удалены.';
@@ -173,16 +192,27 @@ async function mutate(db,req,type) {
     if(!target||!n||n>999)return fail(422);
     const existing=before.rows.find(x=>x.id===target.id);
     const previews=[];
-    for(const mode of existing?['set','add']:['set']){
-     const change=replacement(before,s,p,target,n,mode);
+    // Offer the exact weight only when the new pack divides it evenly.
+    // Rebuild just the submitted option on confirmation and verify its quote.
+    const units=Math.round(weight(p)*1000)*p.qty/Math.round(weight(target)*1000);
+    const amounts=new Set([n]);
+    if(!existing&&b.confirm!=='1'){
+      amounts.add(p.qty);
+      if(Number.isInteger(units)&&units>0&&units<=999)amounts.add(units);
+    }
+    for(const amount of amounts)for(const mode of existing?['set','add']:['set']){
+     const change=replacement(before,s,p,target,amount,mode);
      if(!change)continue;
      const fresh=await shop.basket(db,req.user.id,iam,location,change.rows);
      const item=fresh.rows.find(x=>x.id===target.id);
      if(!item||!available(item,iam))return fail(409);
      const preview=await calculate(db,req,{...s,held:change.held},fresh);
      const fingerprint=createHash('sha256').update(JSON.stringify([preview.fingerprint,mode,id,
-       target.id,change.qty,change.held,item.price,item.pack,item.stockLabel,item.shortage])).digest('hex');
-     previews.push({...change,mode,total:preview.total,kg:preview.kg,fingerprint,
+       target.id,change.qty,change.held,weight(p),weight(item),item.price,item.pack,item.stockLabel,item.shortage])).digest('hex');
+     const preserve=existing?null:amount===p.qty?'Сохранить количество':amount===units?'Сохранить вес':'Своё количество';
+     previews.push({...change,mode,total:preview.total,kg:preview.kg,fingerprint,preserve,inputQty:amount,
+       lineKg:weight(item)>0?Math.round(weight(item)*1000)*change.qty/1000:null,
+       gifts:preview.q?.gifts,redeem:preview.loyalty?.redeem,
        stock:item.stockLabel,shortage:item.shortage,ordered:item.selected?item.qty:0,
        deferred:item.selected?change.held[item.id]||0:item.qty});
     }

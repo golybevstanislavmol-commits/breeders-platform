@@ -5,6 +5,7 @@ const orderFilters = require('./deskOrderFilters');
 const warehouse = require('./onec/warehouse');
 const addresses = require('./services/clientAddresses');
 const editOrder = require('./deskEdit');
+const paymentChange = require('./deskPaymentChange');
 const routing = require('./onec/orderRouting');
 const { form, clientForForm } = require('./deskForm');
 const { frame, queue, detail, search } = require('./deskView');
@@ -221,15 +222,17 @@ function register({app,pool,admin,wrap,flash,page,inTx,normPhone,checkoutConfig,
       const o=await D.order(pool,req.user,req.params.id);
       o.canChoosePoint=deliveryPoint.available(o,req.user);
       const q = isStaff(req.user) && !o.in_my_queue ? {...req.query,team:'1'} : req.query;
-      const [events,assign,runs,snapshot,data,checkoutLink,archiveBuyer]=await Promise.all([
+      const [events,assign,runs,snapshot,data,checkoutLink,archiveBuyer,paymentEditor]=await Promise.all([
         D.history(pool,o.id),req.user.is_admin && o.assignable ? assignment(pool,o.subject,token(req)) : '',
         o.details?.delivery && !o.details.date && !o.exchange ? D.deliveryRuns(pool, o.total) : [],
         D.orderAvailability(pool,o), D.list(pool,req.user,q,{compact:true}),
         orderLinks.panel(pool,o),
-        o.assignable && o.subject.startsWith('c') ? D.client(pool,req.user,o.subject) : null
+        o.assignable && o.subject.startsWith('c') ? D.client(pool,req.user,o.subject) : null,
+        paymentChange.editor(pool,o)
       ]);
       o.kennelNames=archiveBuyer?.kennelNames || require('./services/clientLabels').kennels(o.kennel);
       o.checkoutLink=checkoutLink;
+      o.paymentEditor=paymentEditor;
       const version=warehouseVersion(o);
       if (version) o.warehouse_check=base+'/'+o.id+'/warehouse?version='+version;
       else if (!o.lock_id) o.warehouse_state=warehouseState(o);
@@ -238,6 +241,11 @@ function register({app,pool,admin,wrap,flash,page,inTx,normPhone,checkoutConfig,
       const target = data.rows.find(r=>r.id===o.id) || data.rows[Math.min(row,data.rows.length-1)];
       const back = base+search(data)+(target?'#order-'+target.id:'');
       show(req,res,'Заказ № '+o.id,detail(base,o,events,token(req),assign,snapshot,runs,data,row),{back,team:data.team});
+    }));
+    app.post(base+'/:id/payment-method',route(async(req,res)=>{
+      const message=await inTx(db=>paymentChange.change(db,req));
+      flash(req,'ok',message);
+      res.redirect(303,base+'/'+req.params.id+context(req));
     }));
     app.post(base+'/:id/payment',route(async(req,res)=>{
       try {

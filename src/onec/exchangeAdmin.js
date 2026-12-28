@@ -36,7 +36,7 @@ function panel(o,row,suggestion,client){
  <button class="btn small ghost">Снять с очереди до отправки</button></form>`:''}
  ${enabled()&&j?.action==='prepare'&&require('./deliveryPoints').isPointIssue(row?.error)?html`
  <a class="btn small ghost" href="/admin/desk/${o.id}/delivery-point">Проверить точки доставки</a>`:
- enabled()&&['error','synced'].includes(row?.state)?html`<form method="post" action="${path}/retry">
+ enabled()&&j?.action!=='payment'&&['error','synced'].includes(row?.state)?html`<form method="post" action="${path}/retry">
  <button class="btn small ghost">${j.action==='poll'?'Обновить из 1С':'Повторить с проверкой номера'}</button></form>`:''}
  ${o.status==='confirmed'&&!blocked&&(!row||!o.details?.offer&&enabled()&&row.state==='synced'&&j.remote==='КОбеспечению')?html`
  <form method="post" action="${path}/plan">
@@ -113,7 +113,7 @@ function register({app,pool,admin,wrap,flash,inTx,render}){
  app.post(base+'/:id/retry',admin,route(async(req,res,id)=>{
   await inTx(async db=>{
    const {row}=await locked(db,id);
-   check(enabled()&&['error','synced'].includes(row?.state),'Обмен недоступен');
+   check(enabled()&&['error','synced'].includes(row?.state)&&row.job.action!=='payment','Обмен недоступен');
    check(row.job.action!=='prepare'||!require('./deliveryPoints').isPointIssue(row.error),
     'Откройте карточку заказа и проверьте точку доставки.');
    // Ручной повтор до первого фонового опроса также должен только читать УТ.

@@ -26,16 +26,17 @@ async function panel(db,order,env,customer=false) {
   const rows=await ledger(db,order.id), l=rows.at(-1);
   if (!o || !l) {
     if (!enabled(env) || !['new','confirmed','shipped'].includes(order.status) || order.cancel_request_id) return null;
-    const waitingReview=order.onec_review || o && (o.exchange==='error'||o.job?.shipment?.paymentConflict ||
+    const hold=(o||order).payment_choice!=null;
+    const waitingReview=hold || order.onec_review || o && (o.exchange==='error'||o.job?.shipment?.paymentConflict ||
       ready(o) && o.sber_next_try>Date.now());
     const data={state:waitingReview?'review':ready(o)?'registering':'waiting',amount:amount(order),total:amount(order)};
-    if (!customer && order.details.sberNumberLink===true) data.url=numberLink(env,order.id);
+    if (!hold && !customer && order.details.sberNumberLink===true) data.url=numberLink(env,order.id);
     return data;
   }
-  if (!l.managed || !l.public_code) return null;
+  if (!l.managed || !l.public_code) return !customer && l.method_changed && !l.closed_at ? {sync:true} : null;
   const data=view(o,rows,env);
   // Адрес страницы известен с момента заказа. Переход в банк и СМС зависят от готовности оплаты.
-  if (enabled(env) && (!l.by_number || o.details.sberNumberLink===true && o.details.payment==='online') &&
+  if (!l.method_changed && o.payment_choice==null && o.details.payment==='online' && enabled(env) && (!l.by_number || o.details.sberNumberLink===true) &&
       !l.refused && (!customer || data.canPay)) data.url=publicLink(env,l);
   if (!customer) {
     const b=balance(o,rows);
@@ -48,7 +49,7 @@ async function panel(db,order,env,customer=false) {
   return data;
 }
 
-function managed({db,tx,env,bank,readState,verify,readPayments,notify=notifyManagers}) {
+function managed({db,tx,env,bank,readState,verify,readPayments,syncLegacy,notify=notifyManagers}) {
   async function inspect(o) {
     check(ready(o),error);
     if (!await verify(o,o.job)) return null;
@@ -136,6 +137,7 @@ function managed({db,tx,env,bank,readState,verify,readPayments,notify=notifyMana
       await c.query(`UPDATE order_payment_links SET form_url=$2,bank_id=$3,failed_at=NULL,bank_checked_at=clock_timestamp(),
         bank_state='pending',next_check=now()+interval '5 minutes' WHERE code=$1`,[l.code,answer.formUrl,answer.orderId]);
       const b=await project(c,o,env);
+      if (o.payment_choice!=null || l.method_changed) return false;
       if (!sameOrder(o,l) || o.job?.shipment?.paymentConflict || b.unsafe || b.due!==Number(l.amount_kopecks)) {
         await invalidate(c,o,l);
         await c.query('UPDATE order_payment_links SET next_check=now() WHERE code=$1',[l.code]);
@@ -218,14 +220,16 @@ function managed({db,tx,env,bank,readState,verify,readPayments,notify=notifyMana
       if (fresh && before.job.version===o.job.version) await remember(c,o,fresh,updated);
       const b=balance(o,updated,fresh);
       const latest=l.code===active.code;
-      const mismatch=!active.closed_at && (!sameOrder(o,active) || o.job?.shipment?.paymentConflict===true ||
+      // После смены способа продолжаем получать статус прежней операции без её отзыва.
+      const monitor=o.payment_choice!=null || active.method_changed || o.details.payment!=='online';
+      const mismatch=!monitor && !active.closed_at && (!sameOrder(o,active) || o.job?.shipment?.paymentConflict===true ||
         latest && preflight && !fresh || b.bankPaid!==Number(active.credit_kopecks) ||
         b.utPaid>0 && !b.bankPaid && !b.ambiguous || updated.some(t=>['partial','refunded'].includes(t.state)));
       if (mismatch) {
         await invalidate(c,o,active);
         if (!latest) await c.query('UPDATE order_payment_links SET next_check=now() WHERE code=$1',[active.code]);
       }
-      const decline=latest && allowDecline && enabled(env) && (mismatch || active.invalidated_at) &&
+      const decline=!monitor && latest && allowDecline && enabled(env) && (mismatch || active.invalidated_at) &&
         r.registered && l.bank_id && !l.failed_at && !l.decline_attempted_at && !l.closed_at;
       if (decline) await c.query('UPDATE order_payment_links SET decline_attempted_at=now() WHERE code=$1',[l.code]);
       await project(c,o,env,fresh);
@@ -258,7 +262,7 @@ function managed({db,tx,env,bank,readState,verify,readPayments,notify=notifyMana
         ${withItems ? `o.id,o.items,CASE WHEN o.details->'for_other'='true'::jsonb
           THEN o.details#>>'{buyer,phone}' ELSE o.details->>'phone' END AS buyer_phone,` : ''}
         jsonb_build_object('delivery_price',o.details->'delivery_price') AS details,
-        o.details->'payment_review' AS review,
+        o.details->'payment_review' AS review,o.payment_choice IS NOT NULL AS hold,
         CASE WHEN EXISTS (SELECT FROM order_payment_links l WHERE l.order_id=p.order_id
           AND l.managed AND l.ut_ref=p.ut_ref AND l.bank_id IS NOT NULL AND NOT l.refused)
           THEN p.code END AS code,
@@ -270,7 +274,8 @@ function managed({db,tx,env,bank,readState,verify,readPayments,notify=notifyMana
     return page;
   }
   async function resolveNumber(number) {
-    return (await numberPage(number))?.code || null;
+    const page=await numberPage(number);
+    return page && !page.hold && page.code || null;
   }
   // Старый returnUrl мог вернуться без фрагмента. ID банка здесь только
   // находит публичную страницу, факт оплаты по нему из браузера не принимаем.
@@ -296,6 +301,7 @@ function managed({db,tx,env,bank,readState,verify,readPayments,notify=notifyMana
     check(o && l?.public_code===code && l.page_ref===ref(o.job?.ref));
     if (preview) check(l.by_number && o.details.sberNumberLink===true && o.details.payment==='online');
     const data=view(o,rows,env);
+    if (o.payment_choice!=null || l.method_changed) data.registered=false;
     data.number=l.by_number ? String(id) : o.job.number;
     if (l.by_number) {
       data.siteNumber=String(id);
@@ -315,7 +321,7 @@ function managed({db,tx,env,bank,readState,verify,readPayments,notify=notifyMana
     if (page.code) return describe(Number(number),page.code,{preview:true});
     if (!enabled(env)) return null;
     const state=page.status==='cancelled'?'cancelled':
-      page.failed || page.review || page.cancel_request_id || !['new','confirmed','shipped'].includes(page.status)
+      page.hold || page.failed || page.review || page.cancel_request_id || !['new','confirmed','shipped'].includes(page.status)
         ? 'review' : 'waiting';
     return {siteNumber:number,utNumber:shortNumber(page.ut_number),state,total:amount(page),registered:false,canPay:false};
   }
@@ -344,7 +350,7 @@ function managed({db,tx,env,bank,readState,verify,readPayments,notify=notifyMana
     check(id && enabled(env) && typeof proof==='string' && proof.length===43,error);
     const rows=await ledger(db,id), l=rows.at(-1);
     const o=await snapshot(db,id);
-    check(o && l?.public_code===code && ticket(env,l,{total:Number(l.total_kopecks),paid:Number(l.credit_kopecks),due:Number(l.amount_kopecks)})===proof,error);
+    check(o && o.payment_choice==null && l?.public_code===code && !l.method_changed && ticket(env,l,{total:Number(l.total_kopecks),paid:Number(l.credit_kopecks),due:Number(l.amount_kopecks)})===proof,error);
     const result=await refresh(id,true);
     return tx(async c=>{
       const currentOrder=await snapshot(c,id,true);
@@ -370,7 +376,8 @@ function managed({db,tx,env,bank,readState,verify,readPayments,notify=notifyMana
       WHERE order_id=$1 AND bank_number=$2 AND amount_kopecks=$3 AND total_kopecks=$3
         AND retry_started_at IS NULL AND failed_at<=to_timestamp($4)
         AND to_timestamp($4) BETWEEN clock_timestamp()-interval '15 minutes' AND clock_timestamp()
-        AND managed AND NOT refused AND bank_id IS NULL AND closed_at IS NULL
+        AND managed AND NOT refused AND NOT method_changed AND bank_id IS NULL AND closed_at IS NULL
+        AND EXISTS (SELECT FROM orders WHERE id=$1 AND payment_choice IS NULL)
       RETURNING order_id,code`,[id,number,kopecks,issued]);
     if (!retry) return console.warn('sber orders retry skipped',id);
     return recover(retry);
@@ -383,10 +390,15 @@ function managed({db,tx,env,bank,readState,verify,readPayments,notify=notifyMana
       catch { console.warn('sber orders retry verification failed'); }
     }
     const due=await db.query(`UPDATE order_payment_links SET next_check=now()+interval '5 minutes'
-      WHERE code IN (SELECT code FROM order_payment_links WHERE managed AND next_check<=now()
-         ORDER BY next_check LIMIT 10 FOR UPDATE SKIP LOCKED) RETURNING order_id,code`);
+      WHERE code IN (SELECT code FROM order_payment_links WHERE next_check<=now()
+         AND (managed OR method_changed AND closed_at IS NULL)
+         ORDER BY next_check LIMIT 10 FOR UPDATE SKIP LOCKED) RETURNING order_id,code,managed`);
     for (const row of due.rows) {
       try {
+        if (!row.managed) {
+          await syncLegacy(row);
+          continue;
+        }
         const rows=await ledger(db,row.order_id);
         const l=rows.find(t=>t.code===row.code);
         if (l?.refused) {
@@ -403,7 +415,7 @@ function managed({db,tx,env,bank,readState,verify,readPayments,notify=notifyMana
     const {rows:[row]}=await db.query(`UPDATE orders SET sber_next_try=now()+interval '5 minutes' WHERE id=(
       SELECT o.id FROM orders o JOIN ut_orders u ON u.order_id=o.id
       LEFT JOIN order_payment_pages p ON p.order_id=o.id
-      WHERE o.status IN ('new','confirmed','shipped') AND o.details->>'payment'='online'
+      WHERE o.status IN ('new','confirmed','shipped') AND o.details->>'payment'='online' AND o.payment_choice IS NULL
         AND o.details->'sberLink'='true'::jsonb AND o.cancel_request_id IS NULL AND u.state='synced'
         AND u.observed_version IS NULL AND u.job->'shipment'->'paymentReady'='true'::jsonb
         AND u.job->'shipment'->'paymentConflict' IS DISTINCT FROM 'true'::jsonb

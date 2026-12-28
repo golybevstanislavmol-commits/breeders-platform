@@ -100,6 +100,7 @@ async function reviewRevision(db,o,job,revision){
  check(intake.enabled()&&intake.retail()&&o.onec_auto&&job.map?.retail&&job.posted&&job.remote==='КОбеспечению'&&
   ['new','confirmed'].includes(o.status)&&!o.cancel_request_id&&job.hash===fingerprint(o),'Сначала сверьте заказ с 1С');
  checkWritable(job);
+ check(o.details.payment===revision.details?.payment,'Измените оплату отдельно в карточке заказа.');
  check(revision.total>o.points_used&&revision.details&&(o.details.payment==='online'||
   [o.details,revision.details].every(d=>!d.payment_review&&onReceipt(d.payment))),
   'Проверьте оплату при получении и сумму после списания баллов.');
@@ -308,10 +309,11 @@ async function tick(pool,inTx,io){
   // При старой ошибке подразделения меняем тип задания до сетевых запросов.
   // После сбоя или ручного повтора возможен только опрос, без повторного create.
   const row=(await client.query(`UPDATE ut_orders SET state='working',updated_at=now(),
-    job=CASE WHEN state='error' THEN jsonb_set(job,'{action}','"recoverDivision"') ELSE job END
+    job=CASE WHEN state='error' AND job->>'action'='create' THEN jsonb_set(job,'{action}','"recoverDivision"') ELSE job END
     WHERE order_id=(
     SELECT order_id FROM ut_orders WHERE
     ((state IN ('queued','working','synced') AND due<=now()) OR
+     (state='error' AND due<=now() AND job->>'action'='payment' AND job->'paymentEdit'->>'readOnly'='true') OR
      (state='error' AND error=$1 AND job->>'action'='create' AND job->>'attempted'='true'
       AND job->>'ref' IS NULL AND job->>'orderCheckpoint' IS NULL AND job->>'invoiceStep' IS NULL
       AND job->>'dispatch'='true' AND job->'map'->>'retail'='true' AND job->>'seriesStatus'='14'))
@@ -319,6 +321,10 @@ async function tick(pool,inTx,io){
     ORDER BY (state='synced'),due LIMIT 1 FOR UPDATE SKIP LOCKED) RETURNING *`,[incoming.divisionError])).rows[0];
   if(!row)return;
   const {order_id:id,job}=row;
+  if(job.action==='payment'){
+   await require('./paymentMethod').run(client,inTx,row,io);
+   return;
+  }
   let review;
   try{
    const o=(await client.query('SELECT * FROM orders WHERE id=$1',[id])).rows[0];

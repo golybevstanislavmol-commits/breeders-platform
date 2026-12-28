@@ -1,11 +1,9 @@
-const { PAYMENTS, isCustomPayment, onReceipt } = require('./paymentMethods');
+const { PAYMENTS, isCustomPayment } = require('./paymentMethods');
 
 // При правке разрешён прежний способ именно этого заказа, даже если он
-// больше недоступен в новой форме. После проведения нельзя переходить
-// между оплатой по ссылке и расчётом при получении.
+// больше недоступен в новой форме. Правила общие для формы и сохранения.
 function editPaymentConfig(cfg, previous, linked) {
   const { payment: key, paymentLabel: label } = previous;
-  if (linked && key==='online') return {...cfg,payments:[key]};
   const payments = [...cfg.payments];
   let customPayments = cfg.customPayments || [];
   const saved = isCustomPayment(key) && typeof label === 'string' && label.length > 0;
@@ -14,7 +12,8 @@ function editPaymentConfig(cfg, previous, linked) {
     customPayments = [...customPayments.filter(p => p.key !== key), { key, label, hint: '' }];
   }
   if ((Object.hasOwn(PAYMENTS, key) || saved) && !payments.includes(key)) payments.push(key);
-  return { ...cfg, customPayments, payments: linked ? payments.filter(onReceipt) : payments };
+  // В 1С смена оплаты проходит отдельно от правки состава и резерва.
+  return { ...cfg, customPayments, payments: linked ? payments.filter(p => p === key) : payments };
 }
 
 module.exports = { editPaymentConfig };

@@ -24,10 +24,10 @@ function fingerprint(o){
  if(o.onec_manager_id)values.push(o.onec_manager_id,o.onec_manager_ref);
  return createHash('sha256').update(JSON.stringify(values)).digest('hex');
 }
-async function request(path,method='GET',data){
+async function request(path,method='GET',data,etag){
  const {url,authorization}=configuration(process.env);
  const r=await fetch(new URL(path,url),{method,redirect:'error',signal:AbortSignal.timeout(25000),
-  headers:{Authorization:authorization,Accept:'application/json','Content-Type':'application/json;charset=utf-8'},
+  headers:{...(etag?{'If-Match':etag}:{}),Authorization:authorization,Accept:'application/json','Content-Type':'application/json;charset=utf-8'},
   body:data?JSON.stringify(data):undefined});
  if(!r.ok){await r.body?.cancel();throw new Stop('1С вернула HTTP '+r.status+' при '+method)}
  if(method==='GET')return r.json();
@@ -44,7 +44,7 @@ async function lookup(external){
 }
 const invoice=require('./orderInvoice');
 const api={read,invoice:invoice.gateway(request),lookup,createPoint:d=>request('Catalog_ТочкиДоставки?$format=json','POST',d),warehouse:warehouse.inspect,stock:require('./orderStock').stock,create:d=>request(entity+'?$format=json','POST',d),
- patch:(id,d)=>request(entity+"(guid'"+id+"')?$format=json",'PATCH',d),
+ patch:(id,d,etag)=>request(entity+"(guid'"+id+"')?$format=json",'PATCH',d,etag),
  post:id=>request(entity+"(guid'"+id+"')/Post()",'POST')};
 const one=(rows,msg)=>{check(rows.length===1,msg);return rows[0]};
 // Для «Любая» сайт опускает поле, а УТ возвращает пустую строку.
@@ -484,4 +484,5 @@ async function exchange(job,save,io=api,onPoll,readOrder,verifyCancel,verifyEdit
 // Только чтение для предпросмотра в рабочем месте.
 const inspection={lookup,stock:api.stock,warehouse:api.warehouse,shipment:warehouse.shipment,read,
  invoice:{find:api.invoice.find,findActive:api.invoice.findActive,byId:api.invoice.byId}};
-module.exports={draft,exchange,fingerprint,guid,Stop,check,checkWarehouse,same,sameTerms,inspection};
+const paymentApi={lookup,patch:api.patch,invoice:{...inspection.invoice,patch:api.invoice.patch}};
+module.exports={paymentApi,draft,exchange,fingerprint,guid,Stop,check,checkWarehouse,same,sameTerms,inspection};

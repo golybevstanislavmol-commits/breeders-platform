@@ -939,6 +939,7 @@ test('Розница · сразу проводим новый заказ сот
   Object.assign(req.body,{lease,lines:JSON.stringify([{id:pid,sku:'TEST991',qty,price:form.lines[0].p.price,customPrice}]),
     method:'pickup',point:'0',expected_delivery:'0',payment,comment,who:'me',name:'Тестовый клиент',phone:'+79000000077'});
   if(unitId)req.body.division=unitId;
+  await assert.rejects(edit.save(db,{...req,body:{...req.body,payment:'qr_cash'}}),/оплату.*карточке/);
   assert.equal(await edit.save(db,req),'queued');
   assert.match(flow.editBlock(await card()),/отправлены/);
   return req;
@@ -993,7 +994,7 @@ test('Розница · сразу проводим новый заказ сот
  assert.equal(io.x.Склад_Key,south);
  assert.equal(io.x.Подразделение_Key,division);
  t.mock.method(require('../src/onec/orderRouting'),'directory',async()=>({divisions:[{id:alternate,name:'Другой отдел'}]}));
- await change(3,'Уточнение 2','qr_cash',alternate,'480,25');
+ await change(3,'Уточнение 2','card',alternate,'480,25');
  await run();
  assert.equal(io.x.Товары[0].Цена,480.25);
  assert.equal(io.x.Товары[0].КоличествоУпаковок,3);
@@ -1003,13 +1004,13 @@ test('Розница · сразу проводим новый заказ сот
  assert.equal(io.x.Склад_Key,south);
  assert.equal((await card()).details.division.name,'Другой отдел');
  assert.match(io.x.Комментарий,/Уточнение 2/);
- assert.match(io.x.Комментарий,/Оплата: QR или наличные при получении/);
+ assert.match(io.x.Комментарий,/Оплата: Картой при получении/);
  assert.doesNotMatch(io.x.Комментарий,/^(Связаться|Доставка):/m);
  assert.ok(io.x.Комментарий.endsWith('Комментарий: Уточнение 2\nЗаказ сайта № '+io.x.НомерПоДаннымКлиента));
  assert.ok(!Object.hasOwn(io.x,'ФормаОплаты'));
  assert.equal(io.creates,1);assert.equal(io.posts,3);assert.equal(io.patches,2);
  const fresh=await card();
- assert.equal(fresh.details.payment,'qr_cash');
+ assert.equal(fresh.details.payment,'card');
  assert.equal(fresh.details.onecPaymentForm,undefined); // старый документ остаётся без формы
  assert.equal(fresh.comment,'Уточнение 2');
  assert.equal(fresh.edit_revision,2);
@@ -1020,7 +1021,7 @@ test('Розница · сразу проводим новый заказ сот
  assert.deepEqual(flow.nextStatuses({...fresh,exchange:'synced',warehouse_state:'clear'}),['confirmed','cancelled']);
  assert.deepEqual(await flow.change(db,fresh,{actor:uid,status:'confirmed'}),{});
  await run();assert.equal(io.posts,3);
- await change(4,'Не отправлять','qr_cash');
+ await change(4,'Не отправлять','card');
  io.warehouse=async()=>'locked';
  await run();
  const [blocked]=await job();

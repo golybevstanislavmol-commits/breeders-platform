@@ -3,7 +3,7 @@ const assert=require('node:assert/strict');
 const {randomUUID,randomBytes}=require('node:crypto');
 const {startLocal}=require('../scripts/local-test');
 const {fingerprint}=require('../src/onec/exchange');
-const {service,panel}=require('../src/payments/orderLinks');
+const {service,panel,methodChanged}=require('../src/payments/orderLinks');
 const {liveForm,createOrderGateway}=require('../src/payments/gateway');
 const {paymentPanel}=require('../src/payments/orderLinkView');
 const {parse}=require('../public/deskAddress');
@@ -133,6 +133,7 @@ test('Рабочие заказы Сбера, запрет выдачи, ран�
     assert.equal(calls.length,0);
     assert.equal(sent.length,0);
     const login=await fetch(base+'/login',{method:'POST',body:new URLSearchParams({phone:user.phone,password}),redirect:'manual'});
+    await login.text();
     const headers={cookie:login.headers.get('set-cookie').split(';')[0]};
     const card=async()=>(await fetch(base+path,{headers})).text();
     const page=await card();
@@ -143,7 +144,10 @@ test('Рабочие заказы Сбера, запрет выдачи, ран�
     const form=await (await fetch(base+'/manager/orders/new',{headers})).text();
     const token=form.match(/(?:name="token"\s+value|data-token)="([^"]+)"/)[1];
     const body=new URLSearchParams({...req(o,'create').body,token});
-    assert.equal((await fetch(base+path+'/payment',{method:'POST',headers,body,redirect:'manual'})).status,303);
+    const response=await fetch(base+path+'/payment',{method:'POST',headers,body,redirect:'manual'});
+    assert.equal(response.status,303);
+    // express-session отправляет заголовки редиректа до записи flash в БД.
+    await response.text();
     assert.match(await card(),/Новые ссылки на оплату через Сбер больше не выдаются/);
     assert.equal((await db.query('SELECT 1 FROM order_payment_links')).rowCount,0);
     assert.equal((await db.query('SELECT 1 FROM order_payment_checks')).rowCount,0);
@@ -188,6 +192,38 @@ test('Рабочие заказы Сбера, запрет выдачи, ран�
     await assert.rejects(api.customer(code,false));
     await assert.rejects(api.execute(req(o,'create')));
     assert.equal(await panel(db,o,legacy),null);
+  });
+
+  await t.test('Смена оплаты блокирует прямую старую ссылку и СМС, сверка остаётся доступна',async()=>{
+    const previous=await order();
+    const attempt=await seed(previous);
+    const updated=await first(`UPDATE orders SET payment_choice='{"payment":"qr_cash"}' WHERE id=$1 RETURNING *`,[previous.id]);
+    const staff=await panel(db,{...updated,exchange:'synced'},legacy);
+    assert.ok(staff.sync && !staff.message && !staff.url);
+    await assert.rejects(api.customer(attempt.code,false));
+    const count=sent.length;
+    await assert.rejects(api.execute(req(previous,'sms',{code:attempt.code,recipient:'buyer'})));
+    assert.equal(sent.length,count);
+    attempt.state='paid';
+    await api.execute(req(previous,'sync'));
+    assert.equal((await first('SELECT state FROM order_payment_checks WHERE order_id=$1',[previous.id])).state,'paid');
+  });
+
+  await t.test('Смена после ручной выдачи закрывает переход на старую форму и отслеживает поздний платёж',async()=>{
+    const previous=await order();
+    const attempt=await seed(previous);
+    const updated=await first(`UPDATE orders SET details=jsonb_set(details,'{payment}','"qr_cash"'),
+      edit_revision=edit_revision+1 WHERE id=$1 RETURNING *`,[previous.id]);
+    await methodChanged(db,updated.id);
+    const panelData=await panel(db,{...updated,exchange:'synced'},legacy);
+    assert.ok(panelData.sync && !panelData.url);
+    await assert.rejects(api.customer(attempt.code,false));
+    const request=action=>req(updated,action,{edit_revision:'1',code:attempt.code,recipient:'buyer'});
+    await api.execute(request('sync'));
+    await assert.rejects(api.execute(request('sms')));
+    attempt.state='paid';
+    await api.tick();
+    assert.equal((await first('SELECT state FROM order_payment_checks WHERE order_id=$1',[previous.id])).state,'paid');
   });
 
   await t.test('Срок истёк, сверка закрывает ссылку и сохраняет историю без повторной выдачи',async()=>{

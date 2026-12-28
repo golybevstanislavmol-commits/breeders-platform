@@ -52,7 +52,7 @@ async function prepare(db,user,id,href) {
       ? {...current,price} : {id,name,sku,price,unavailable:true};
     return {p,qty,name,price,offerTotal,offerGiftQty,seriesChoice:require('./deskSeries').forEditor(seriesChoice)};
   });
-  return {client:buyer,edit:{id:o.id,linked:!!o.exchange,href,version:version(o),lines,
+  return {client:buyer,edit:{id:o.id,linked:!!o.exchange,bankHistory:o.bank_history,href,version:version(o),lines,
     seriesNotice:require('./deskSeries').notice(o.series_alert),details:o.details,notes:o.displayNotes,comment:o.comment,address:o.address,
     points:o.points_used,total:o.total,maxPct:benefits?.tier.max_redeem_pct??100}};
 }
@@ -207,9 +207,14 @@ async function save(db,req) {
   const o=await D.lockedOrder(db,req);
   checkVersion(o,b);
   check(!Object.hasOwn(b,'order_manager'),'Менеджера 1С можно выбрать только при создании заказа.');
-  if (o.exchange && o.details?.payment==='online') {
-    check(b.payment==='online' && ['sberLink','sberNumberLink','onecPaymentForm','paymentLabel'].every(k=>!Object.hasOwn(b,k)),
-      'В проведённом заказе нельзя изменить оплату по ссылке.',400);
+  if (!o.exchange && b.payment!==o.details?.payment) {
+    const {rows:[current]}=await db.query(`SELECT ${require('./onec/onlineEdit').history}
+      FROM orders o WHERE o.id=$1`,[o.id]);
+    check(!current.bank_history,'Остаток к оплате не подтверждён.');
+  }
+  if (o.exchange) {
+    check(b.payment===o.details?.payment && ['sberLink','sberNumberLink','onecPaymentForm','paymentLabel'].every(k=>!Object.hasOwn(b,k)),
+      'Изменить оплату можно в карточке заказа.',400);
   }
   check(b.subject===o.subject,'Проверьте клиента заказа.');
   if (o.exchange && b.draft!=null) {

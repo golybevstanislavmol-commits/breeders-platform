@@ -13,7 +13,7 @@ async function scenario(t,{deposit=0,total=4550}={}){
    const {id}=await one(`INSERT INTO orders(user_id,items,address,total,details,edit_revision,status)
      VALUES($1,$2,'Тест',$4,$3,1,'confirmed') RETURNING id`,buyer.uid,
      JSON.stringify([{id:18,sku:'FAKE',name:'Корм',qty:2,cash:total*100}]),
-     {kind:'owner',feeCents:0,method:'pickup',warehouse:'TEST-MSK',payment:'online'},total);
+     {version:2,kind:'owner',feeCents:0,method:'pickup',warehouse:'TEST-MSK',payment:'online'},total);
    await one(`INSERT INTO ord_approval(order_id,revision,actor,name,agreed,snapshot)
      SELECT id,1,$2,'Тест',true,to_jsonb(o) FROM orders o WHERE id=$1`,id,manager.uid);
    await admin.visit(exchange,{id,revision:1,action:'accept'});

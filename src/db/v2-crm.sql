@@ -66,7 +66,9 @@ ALTER TABLE users ADD COLUMN IF NOT EXISTS home_opt_out boolean NOT NULL DEFAULT
 CREATE OR REPLACE VIEW crm_clients AS
  WITH clients AS (
    SELECT 'u'||u.id AS subject,u.id AS uid,u.name,u.phone,u.city,
-     EXISTS(SELECT FROM iam_memberships m WHERE m.user_id=u.id AND m.basis IN ('legacy','archive')) AS archive
+     (EXISTS(SELECT FROM iam_memberships m WHERE m.user_id=u.id AND m.basis IN ('legacy','archive'))
+      OR EXISTS(SELECT FROM orders prior WHERE prior.user_id=u.id AND prior.details->>'version' IS DISTINCT FROM '2'
+        AND (prior.status='delivered' OR EXISTS(SELECT FROM crm_order_work w WHERE w.order_id=prior.id)))) AS archive
    FROM users u WHERE u.role='breeder' AND NOT u.is_admin AND u.desk_contact_id IS NULL
    UNION ALL
    SELECT 'c'||a.id,u.id,coalesce(nullif(a.display_name,''),u.name,'Клиент архива'),a.phone,a.city,true

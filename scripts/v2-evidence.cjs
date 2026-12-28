@@ -3,11 +3,27 @@
 // Emit IDs and source coordinates only. Never serialize test data, failure
 // payloads, log messages, process arguments or connection parameters.
 const {relative}=require('node:path');
-const {readFileSync}=require('node:fs');
+const {readFileSync,readdirSync,statSync}=require('node:fs');
 const {createHash}=require('node:crypto');
 const unique=a=>[...new Set(a)].sort();
+// A test run is tied to the runtime (including SQL, static assets and fixtures).
+// Use a portable ordering and a single digest, without including environment files.
+function sourceHash(){
+ const paths=['package.json','package-lock.json'];
+ for(const folder of ['src','public','scripts','data','test']){
+   for(const rel of readdirSync(folder,{recursive:true})){
+     const p=folder+'/'+rel.replaceAll('\\','/');
+     if(!p.split('/').some(k=>k.startsWith('.')||k==='__pycache__')&&statSync(p).isFile())paths.push(p);
+   }
+ }
+ const hash=createHash('sha256');
+ for(const p of paths.sort((a,b)=>Buffer.compare(Buffer.from(a),Buffer.from(b)))){
+   hash.update(p+'\0'+createHash('sha256').update(readFileSync(p)).digest('hex')+'\n');
+ }
+ return hash.digest('hex');
+}
 module.exports=async function* evidence(events){
- const sources=new Map();
+ const source=sourceHash(),sources=new Map();
  let totals;
  for await(const {type,data} of events){
    if(type==='test:summary'&&!data.file)totals=data.counts;
@@ -18,5 +34,6 @@ module.exports=async function* evidence(events){
    sources.get(file).checks.push({line:data.line,ok:type==='test:pass'&&!data.skip&&!data.todo,
      ids:unique(data.name.match(/\b[A-Z]{2,6}-\d{2}(?:-\d{2})?\b/g)||[])});
  }
- yield JSON.stringify({totals,files:Object.fromEntries(sources)})+'\n';
+ if(source!==sourceHash())throw Error('Sources changed during the test run');
+ yield JSON.stringify({source,totals,files:Object.fromEntries(sources)})+'\n';
 };

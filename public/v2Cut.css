@@ -1,0 +1,25 @@
+.cut-review {max-width: 56rem; margin: 1rem auto 3rem; overflow-wrap: anywhere}
+.cut-review .panel {margin: 1.2rem 0; padding: clamp(1rem,4vw,2rem)}
+.cut-review h1 {font-size: clamp(1.55rem,5vw,2.6rem)}
+.cut-review h2 {font-size: 1.25rem; margin-top: 0}
+.cut-review [role=alert] {color: #923813}
+.cut-grid {display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,10rem),1fr)); gap: .6rem}
+.cut-grid p {background: #eef8fd; padding: 1rem; margin: 0; border-radius: 1rem}
+.cut-grid strong {display: block; font-size: 1.8rem; color: #12557e; margin-top: .5rem}
+.cut-counts,.cut-row {display: flex; flex-wrap: wrap; align-items: center; gap: .45rem 1rem; margin: .8rem 0}
+.cut-row {justify-content: space-between; border-top: 1px solid #dbeaf4; padding-top: .8rem}
+.cut-review summary {cursor: pointer; color: #12557e}
+.cut-review button {white-space: normal; max-width: 100%}
+@media (max-width: 640px) {
+  .cut-grid {grid-template-columns: repeat(2,minmax(0,1fr))}
+  .cut-grid p {display: flex; flex-direction: column; justify-content: space-between; padding: .8rem; font-size: .91rem; line-height: 1.3}
+  .cut-grid strong {font-size: 1.55rem}
+  .cut-review h2 {font-size: 1.12rem}
+  .cut-counts {font-size: .92rem}
+  .cut-review .btn {width: 100%}
+}
+@media (max-width: 350px) {
+  .cut-grid {grid-template-columns: 1fr}
+  .cut-grid p {flex-direction: row; gap: .4rem; align-items: center}
+  .cut-grid strong {margin: 0; font-size: 1.14rem}
+}

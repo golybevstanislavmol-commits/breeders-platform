@@ -25,9 +25,14 @@ function payload(order,cfg){
 function send(ctx,{remote,retries}){
  return {additionalCreates:Number(remote==='not_sent'&&!retries)};
 }
+const validId=value=>typeof value==='string'&&value!==''&&value===value.trim()&&value!==zero;
+function posted(row){
+ return row?.posted===true&&(!Object.hasOwn(row,'Posted')||row.Posted===true)&&
+   ['cancelled','deleted','DeletionMark','reversed','Сторно'].every(k=>!Object.hasOwn(row,k)||row[k]===false);
+}
 function recover(doc,matches,bills){
  const [r]=matches,[b]=bills;
- if(!doc.send||matches.length!==1||bills.length!==1||!r?.ref||r.posted!==true||!b?.ref||b.posted!==true||
+ if(!doc.send||matches.length!==1||bills.length!==1||!validId(r?.ref)||!posted(r)||!validId(b?.ref)||!posted(b)||
   !suffix(r.number)||b.orderRef!==r.ref||!same(r.items,doc.items)||
   ['key','company','revision','total','warehouse','method','payment','date'].some(k=>r[k]!==doc[k])||
   ['company','revision','total'].some(k=>b[k]!==doc[k]))return {ok:false};
@@ -51,8 +56,9 @@ function stock(order,rows){
  const required=new Map(),actual=new Map(),seen=new Set();
  for(const x of order.items)required.set(x.id,(required.get(x.id)||0)+x.qty);
  for(const x of rows){
-  const key=JSON.stringify([x.id,x.series]);
-  if(x.posted!==true||!x.series||x.warehouse!==order.details.warehouse||x.revision!==order.edit_revision||
+  if(!posted(x)||!validId(x.series))return blocked;
+  const key=JSON.stringify([x.id,ref(x.series)||x.series]);
+  if(x.warehouse!==order.details.warehouse||x.revision!==order.edit_revision||
      seen.has(key)||!Number.isSafeInteger(x.qty)||x.qty<=0||!required.has(x.id)||
      !['assembling','ready','shipped'].includes(x.stage))return blocked;
   seen.add(key);actual.set(x.id,(actual.get(x.id)||0)+x.qty);
@@ -63,18 +69,28 @@ function stock(order,rows){
 function settlement(ctx,{onlyAmount,codeMatch,purposeMatch}){
  return {manual:!!onlyAmount||!codeMatch||!purposeMatch};
 }
-const validId=value=>typeof value==='string'&&value!==''&&value===value.trim()&&value!==zero;
+function purposeMatches(text,number){
+ if(typeof text!=='string')return false;
+ // Count ambiguous references even when the second number has a suffix.
+ const matches=[...text.matchAll(/(?:00)?УТ-(\d+)/giu)];
+ if(matches.length!==1)return false;
+ const [match]=matches;
+ const token=/[\p{L}\p{N}_/-]/u;
+ return !token.test(text.slice(0,match.index).slice(-1))&&!token.test(text[match.index+match[0].length]||'')
+   &&match[1].replace(/^0+(?=\d)/,'')===suffix(number);
+}
 function money(doc,rows){
  const records=new Map(),bankIds=new Set();
+ const unposted=new Set(rows.filter(r=>r?.posted===false).map(r=>ref(r.ref)||r.ref));
  let paid=0,manual=false;
  for(const raw of rows){
   if(raw?.posted===false)continue;
-  if(raw?.posted!==true){manual=true;continue;}
+  if(!posted(raw)||unposted.has(ref(raw.ref)||raw.ref)||
+     (Object.hasOwn(raw,'ПроведеноБанком')&&raw.ПроведеноБанком!==true)){manual=true;continue;}
   const row={...raw,ref:ref(raw.ref)||raw.ref,bankId:ref(raw.bankId)||raw.bankId};
   if(records.has(row.ref)){if(!same(records.get(row.ref),row))manual=true;continue;}
-  const numbers=[...String(row.purpose).matchAll(/(?:^|[^А-ЯA-Z\d])(?:00)?УТ-0*(\d+)(?!\d)/giu)].map(m=>m[1]);
   const transfer=row.method==='transfer' && settlement({},{
-   codeMatch:doc.code&&row.code===doc.code,purposeMatch:numbers.length===1&&numbers[0]===suffix(doc.number)}).manual;
+   codeMatch:validId(doc.code)&&row.code===doc.code,purposeMatch:purposeMatches(row.purpose,doc.number)}).manual;
   if(!validId(row.ref)||!row.orderRef||row.orderRef!==doc.ref||!cents(row.paid)||!row.paid||transfer||
      !['transfer','card','cash'].includes(row.method) || row.method==='transfer'&&row.bill!==doc.bill ||
      row.method!=='card'&&row.bankId ||
@@ -139,7 +155,7 @@ async function event(db,id,kind,key,info={}){
 async function one(db,sql,args){return (await db.query(sql,args)).rows[0];}
 async function load(db,id){
  return one(db,`SELECT o.*,a.revision approval,a.actor approved_by,a.snapshot accepted_data FROM orders o LEFT JOIN ord_approval a
-  ON a.order_id=o.id AND a.revision=o.edit_revision WHERE o.id=$1 FOR UPDATE OF o`,[id]);
+  ON a.order_id=o.id AND a.revision=o.edit_revision WHERE o.id=$1 AND o.details->>'version'='2' FOR UPDATE OF o`,[id]);
 }
 async function state(db,id){return one(db,'SELECT * FROM ut_state WHERE order_id=$1',[id]);}
 async function block(db,o,issue){
@@ -151,17 +167,65 @@ async function block(db,o,issue){
 }
 // In preview the only transport is the transactional simulator in this database.
 // A failed lookup can never schedule a second create for the same order.
-async function verifiedDocument(db,order,cfg){
+function matchesApproval(order){
  const approved=order.accepted_data;
- if(!approved || !same(approved.items,order.items)||!same(approved.details,order.details)||
-    approved.address!==order.address||Number(approved.total)!==Number(order.total)||approved.points_used!==order.points_used)
-    return {send:false};
+ return !!approved&&same(approved.items,order.items)&&same(approved.details,order.details)&&
+   approved.address===order.address&&Number(approved.total)===Number(order.total)&&approved.points_used===order.points_used;
+}
+async function verifiedDocument(db,order,cfg){
+ if(!matchesApproval(order))return {send:false};
  const doc=payload(order,cfg);
  if(!doc.send)return doc;
  const kits=await require('./kit').prepare(db,order.id);
  if(!kits.ok)return {send:false};
  doc.items.push(...kits.lines.map(line=>({...line,cash:0})));
  return doc;
+}
+// A valid empty list means no stock coverage. An unreadable response gives
+// us no new facts. Track consecutive failures only in the worker/admin path
+// under the order lock, never from a customer refreshing a payment link.
+const packageList=rows=>Array.isArray(rows)&&rows.every(x=>
+ typeof x?.posted==='boolean'&&Number.isSafeInteger(x.revision)&&validId(x.warehouse)&&
+ Number.isSafeInteger(x.qty)&&x.qty>=0&&['assembling','ready','shipped'].includes(x.stage)&&
+ (x.kitId?Number.isSafeInteger(x.kitId)&&validId(x.sku):Number.isSafeInteger(x.id)&&validId(x.series)));
+// A real partial shipment prevents cancellation. An unrelated, reversed or
+// malformed movement must never set a permanent "truck has left" flag.
+function shippedPart(doc,x){
+ if(!posted(x)||x.stage!=='shipped'||x.revision!==doc.revision||x.warehouse!==doc.warehouse||x.qty<=0)return false;
+ return doc.items.some(line=>x.kitId?line.kitId===x.kitId&&line.sku===x.sku:
+   !line.kitId&&line.id===x.id&&validId(x.series));
+}
+async function shipmentCheck(db,id,revision,ok){
+ const prior=await one(db,`SELECT id,info FROM v2_events WHERE order_id=$1
+    AND kind IN ('shipment_uncertain','shipment_warning','shipment_verified')
+    AND info->>'revision'=$2 ORDER BY id DESC LIMIT 1`,[id,String(revision)]);
+ const previous=prior?.info.count||0;
+ if(ok&&!previous||!ok&&previous>=3)return;
+ const count=ok?0:previous+1;
+ const kind=ok?'shipment_verified':count===3?'shipment_warning':'shipment_uncertain';
+ await event(db,id,kind,revision+':'+(prior?.id||0),{revision,count});
+}
+// Read-only preflight for the local simulator. A public page must never push a
+// document, claim a new movement or grant points while waiting for the worker.
+async function currentSnapshot(db,o,s){
+ if(!o||!s?.last_snapshot)return false;
+ const remote=await one(db,`SELECT * FROM ut_sandbox r WHERE order_id=$1 AND revision=$2
+   AND NOT EXISTS(SELECT FROM ut_demo_incident i WHERE i.order_id=r.order_id AND i.revision=r.revision AND i.active)
+   FOR SHARE`,[o.id,o.edit_revision]);
+ return snapshotMatches(o,s,remote);
+}
+function snapshotMatches(o,s,remote){
+ const doc=s?.last_snapshot;
+ if(!o||!doc||doc.revision!==o.edit_revision||s.revision!==o.edit_revision||!s.posted||s.issue||!matchesApproval(o))return false;
+ if(!remote||!packageList(remote.packages)||!Array.isArray(remote.payments)||
+    !Array.isArray(remote.documents)||!Array.isArray(remote.bills))return false;
+ const link=recover(doc,remote.documents,remote.bills);
+ if(!link.ok||link.ref!==s.ref||link.bill!==s.bill||link.number!==s.number)return false;
+ const stage=stock(o,remote.packages.filter(x=>!x.kitId));
+ if(stage.covered!==s.covered||stage.ready!==s.ready||stage.shipped!==s.shipped)return false;
+ const {manual,paid,records}=money(link,remote.payments);
+ // Optional bank IDs are absent in the JSONB copy of a cash payment.
+ return !manual&&paid===Number(s.paid)&&same(JSON.parse(JSON.stringify(records)),s.movements);
 }
 async function dispatch(db,id,config,{timeout=false}={}){
  const order=await load(db,id);
@@ -193,7 +257,7 @@ async function dispatch(db,id,config,{timeout=false}={}){
  return {ok:true,created:true};
 }
 module.exports={gate,deliveryItem,send,recover,accepted,changes,coverage,settlement,money,stock,payload,
- state,event,one,dispatch,digest,block,load};
+ state,event,one,dispatch,digest,block,load,currentSnapshot,snapshotMatches};
 async function reconcile(db,id,cfg,{at=new Date()}={}){
  const order=await load(db,id);
  if(!order||!(await gate({},order)).jobs)return {ok:false,issue:'not_approved'};
@@ -212,10 +276,13 @@ async function reconcile(db,id,cfg,{at=new Date()}={}){
    await history.record(db,id,history.details(doc,remote,prior));
    return block(db,order,'mismatch');
  }
+ const readable=packageList(remote.packages);
+ await shipmentCheck(db,id,doc.revision,readable);
+ if(!readable)return {ok:false,issue:'shipment_unknown'};
  if(prior?.issue)await history.record(db,id,null);
  const {paid,manual,records}=await verifiedMoney(db,order,link,remote.payments);
  const {covered,ready,shipped}=stock(order,remote.packages.filter(x=>!x.kitId));
- const kits=remote.packages.filter(x=>x.kitId&&x.posted===true&&x.stage==='shipped'&&
+ const kits=remote.packages.filter(x=>x.kitId&&posted(x)&&x.stage==='shipped'&&
    x.revision===doc.revision&&x.warehouse===doc.warehouse);
  const issue=manual?'settlement':null;
  const hash=digest([doc,covered,ready,shipped,records,issue,kits]);
@@ -253,7 +320,7 @@ async function reconcile(db,id,cfg,{at=new Date()}={}){
     // are local terms and must never change either transport snapshot.
     intervalChanged:prior.last_terms!=null&&prior.last_terms.interval!==view.interval});
  // Keep the first posted movement, even if later revisions replace every package.
- if(remote.packages.some(x=>x.posted===true&&x.stage==='shipped'))
+ if(remote.packages.some(x=>shippedPart(doc,x)))
    await event(db,id,'shipment_seen','first',{revision:doc.revision});
  if(ready&&order.details.method==='pickup')await event(db,id,'ready',doc.revision,{});
  if(shipped&&order.details.method==='delivery')await event(db,id,'shipped',doc.revision,{});

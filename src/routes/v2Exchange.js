@@ -12,11 +12,11 @@ const pay=require('../services/v2/pay');
 const {verify}=require('../payments/orderContents');
 const idOf=n=>typeof n==='string'&&/^[1-9]\d{0,9}$/.test(n)&&+n<=2147483647?+n:null;
 const code=n=>String(n).padStart(22,'0');
-const check=(id,opts)=>inTx(db=>pay.sync(db,id,{register:false,...opts}));
+const check=(id,opts)=>inTx(db=>pay.sync(db,id,{register:false,requireSnapshot:true,...opts}));
 async function contents(n,digits,ip){
  if(!/^\d{4}$/.test(digits)||typeof digits!=='string')return {status:400};
  return inTx(async db=>{
-  const o=await one(db,"SELECT * FROM orders WHERE id=$1 AND details->>'payment'='online' AND details ? 'kind' FOR SHARE",[idOf(n)]);
+  const o=await one(db,"SELECT * FROM orders WHERE id=$1 AND details->>'version'='2' AND details->>'payment'='online' AND details ? 'kind' FOR SHARE",[idOf(n)]);
   if(!o)return {status:404};
   const status=await verify(db,o.id,hash('payment:'+ip),normPhone(o.details.buyer_phone||''),digits);
   if(status!==200)return {status};
@@ -48,7 +48,7 @@ function installPublic(app){
    const match=req.path.match(/^\/p\/([1-9]\d{0,9})(?:\/items)?\/?$/);
    const n=idOf(match?.[1] || (/^\/pay\/(confirm|open)$/.test(req.path)&&req.body?.number));
    if(!n)return next();
-   const row=await one(pool,"SELECT id FROM orders WHERE id=$1 AND details ? 'kind' AND details->>'payment'='online'",[n]);
+   const row=await one(pool,"SELECT id FROM orders WHERE id=$1 AND details->>'version'='2' AND details ? 'kind' AND details->>'payment'='online'",[n]);
    if(!row)return next();
    router(req,res,next);
  }));
@@ -81,9 +81,13 @@ module.exports=function(app){
  app.get(root,only,wrap(async(req,res)=>{
    const {rows}=await pool.query(`SELECT o.id,o.total,o.status,o.edit_revision,q.state,u.number,u.issue,u.ready,u.covered,u.shipped,u.paid,u.movements,u.revision ut_revision,d.generation,d.active,
     EXISTS(SELECT FROM ret_units t WHERE t.order_id=o.id AND NOT t.voided AND t.kept IS NULL) AS returns,
-    o.details->>'payment' AS payment
+    o.details->>'payment' AS payment,
+    o.status='confirmed' AND (SELECT e.kind='shipment_warning' FROM v2_events e
+       WHERE e.order_id=o.id AND e.info->>'revision'=o.edit_revision::text
+         AND e.kind IN ('shipment_uncertain','shipment_warning','shipment_verified')
+       ORDER BY e.id DESC LIMIT 1) IS TRUE AS shipment_warning
     FROM orders o LEFT JOIN ut_queue q ON q.order_id=o.id LEFT JOIN ut_state u ON u.order_id=o.id LEFT JOIN ut_demo_incident d ON d.order_id=o.id
-    WHERE o.details ? 'kind' ORDER BY o.id DESC LIMIT 100`);
+    WHERE o.details->>'version'='2' AND o.details ? 'kind' ORDER BY shipment_warning DESC,o.id DESC LIMIT 100`);
    const attempts=await bank.list(pool,rows.map(r=>r.id));
    const toggles=(await pool.query('SELECT * FROM v2_controls ORDER BY name')).rows;
    const delivery=await sandbox.deliverySetting(pool);
@@ -92,6 +96,7 @@ module.exports=function(app){
    const names={ut_dispatch:'Передача в 1С',payment_registration:'Новые ссылки',notifications:'Уведомления'};
    page(req,res,'Тестовый обмен',html`<link rel="stylesheet" href="/v2Exchange.css">
     <div class="ex-wrap"><h1>Тестовый обмен</h1>
+    <a href="/admin/cut">Контроль перехода</a>
     <section class="panel"><p>Все действия выполняются внутри тестовой базы. Деньги не списываются, сообщения клиентам не отправляются.</p>
     ${toggles.map(t=>html`<form action="${root}" method="post">
       <input type="hidden" name="controlRev" value="${t.revision}">
@@ -150,6 +155,8 @@ module.exports=function(app){
      const reasons={
        attempt_changed:'Платёж изменился. Обновите страницу и проверьте номер и сумму.',
        cancelled:'Заказ отменён. Для поступившего платежа выберите «Позднее зачисление».',
+       shipment_unknown:'Не удалось проверить отгрузку. Повторите сверку позже.',
+       warehouse_changed:'Склад уже перешёл к следующему этапу. Обновите страницу.',
        point_closed:'Выдача приостановлена. Согласуйте новую дату после открытия пункта.',
        redelivery_due:'Повторный выезд ждёт доплаты. Сборка и оплата доступны.',
        redelivery_review:'Проверьте оплату перед повторным выездом.',

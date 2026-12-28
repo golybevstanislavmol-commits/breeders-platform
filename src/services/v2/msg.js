@@ -4,7 +4,7 @@ const {html}=require('../../html');
 const {content,changes,short,url}=require('./msgContent');
 const {hash}=require('../../phones');
 const {normPhone,EMAIL_RE}=require('../../input');
-const {one,state,load}=require('./ut');
+const {one,state,load,currentSnapshot}=require('./ut');
 const {stop}=require('./crmCalendar');
 const crm=require('./crm');
 const ops=require('./ops');
@@ -128,12 +128,20 @@ async function other(db,o,kind,key,at,revision,{buyer={},prior,point}={}){
      body:short(o,kind,point),attrs:{revision,phone}});
  }
 }
+// A confirmed payout supersedes unsent confirmations for the original
+// purchase. Keep the payout itself, including a second legitimate tranche.
+const purchaseNotices=new Set(['accepted','bank_paid','settled','received','ready','shipped','pickup_reminder',...paymentKinds]);
+async function superseded(db,id,kind){
+ return purchaseNotices.has(kind)&&!!await one(db,`SELECT FROM ret_units u JOIN ret_payouts p ON p.unit_id=u.id
+   WHERE u.order_id=$1 LIMIT 1`,[id]);
+}
 async function schedule(db,e,at){
  const o=await load(db,e.order_id);
  if(!o||!o.details.kind)return true;
  const d=o.details,info=e.info||{},rev=o.edit_revision;
  const s=await state(db,o.id);
  let kind=e.kind;
+ if(await superseded(db,o.id,kind))return true;
  if(kind==='withdraw_recipient'){
    const previous=await one(db,`SELECT user_id,attrs->>'phone' AS phone FROM msg_outbox
       WHERE order_id=$1 AND recipient='other' AND status='sent' AND kind IN ('ready','shipped')
@@ -161,6 +169,7 @@ async function schedule(db,e,at){
  if(!['refund','cancelled'].includes(kind)&&(!s?.posted||s.issue||s.revision!==rev))return false;
  if(['shipped','ready','pickup_reminder'].includes(kind)){
    if(e.event_key!==o.id+':'+kind+':'+rev)return true;
+   if(!s.covered||s.last_snapshot&&!await currentSnapshot(db,o,s))return false;
    if(kind==='shipped'&&(!s.shipped||d.method!=='delivery'))return false;
    if(kind!=='shipped'&&await require('./pointHold').held(db,d))return true;
    if(kind!=='shipped'&&(!handoff({},{pickup:d.method==='pickup',fullyReady:s.ready}).invite||s.shipped))return false;
@@ -170,12 +179,16 @@ async function schedule(db,e,at){
  const point=await pickup(db,d);
  let key=kind==='accepted'?o.id+':accepted:'+s.ref:e.event_key,attempt;
  if(kind==='payment_ready'){
-   if(!bank?.canPay)return true;
-   attempt=await one(db,"SELECT * FROM pay_attempts WHERE order_id=$1 AND status='pending'",[o.id]);
-   if(!attempt||e.event_key!==o.id+':payment_ready:'+attempt.id)return true;
+   attempt=await one(db,`SELECT * FROM pay_attempts WHERE order_id=$1 AND revision=$2
+     AND order_id||':payment_ready:'||id=$3 AND status IN ('pending','review') AND until_at>$4`,
+     [o.id,rev,e.event_key,at]);
+   if(!attempt)return true;
+   if(!bank?.canPay)return bank?.state!=='review';
+   if(attempt.status!=='pending')return true;
  }
  if(kind==='bank_paid'||kind==='settled'){
-   if(bank&&['review','refunded'].includes(bank.state))return false;
+   if(bank?.returned)return true;
+   if(bank?.state==='review'||!bank&&s.last_snapshot&&!await currentSnapshot(db,o,s))return false;
    const paid=bank?bank.paid:Number(s.paid);
    if(!paid||paid<Math.round(o.total*100))return true;
    info.paid=paid;
@@ -274,7 +287,7 @@ async function valid(db,r,at){
    const prior=await one(db,'SELECT uid FROM verified_phones WHERE phone=$1',[a.phone]);
    return (prior?.uid??null)===r.user_id&&r.user_id!==o.user_id;
  }
- if(o.edit_revision!==a.revision||o.status!=='confirmed')return false;
+ if(o.edit_revision!==a.revision||o.status!=='confirmed'||await superseded(db,o.id,r.kind))return false;
  const s=await state(db,o.id);
  if(r.recipient==='other'){
    if(!o.details.recipientOther||normPhone(o.details.recipientPhone)!==a.phone||a.phone===normPhone(o.details.buyer_phone))return false;
@@ -287,6 +300,10 @@ async function valid(db,r,at){
  if(s?.issue&&s.revision===o.edit_revision&&r.kind!=='manual')return defer;
  if(!s?.posted||s.issue||s.revision!==o.edit_revision)return false;
  if(r.kind==='delivery_failed')return o.details.method==='delivery'&&o.delivery_status==='failed';
+ if(['ready','pickup_reminder','shipped'].includes(r.kind)){
+   if(s.last_snapshot&&!await currentSnapshot(db,o,s))return defer;
+   if(!s.covered)return false;
+ }
  if(r.kind==='ready'||r.kind==='pickup_reminder')return o.details.method==='pickup'&&s.ready&&!s.shipped&&
    !await require('./pointHold').held(db,o.details)&&refresh(db,r,o,s,at);
  if(r.kind==='shipped')return o.details.method==='delivery'&&s.shipped&&o.delivery_status!=='failed'&&refresh(db,r,o,s,at);
@@ -295,10 +312,15 @@ async function valid(db,r,at){
  if(r.kind==='received'){
    const bank=o.details.payment==='online'?await pay.sync(db,o.id,{register:false,at}):null;
    const paid=bank?bank.paid:Number(s.paid);
-   return !['review','refunded'].includes(bank?.state)&&paid>=Math.round(o.total*100)&&r.event_key===o.id+':payment:'+paid;
+   if(bank?.returned)return false;
+   if(bank?.state==='review'||!bank&&s.last_snapshot&&!await currentSnapshot(db,o,s))return defer;
+   return paid>=Math.round(o.total*100)&&r.event_key===o.id+':payment:'+paid;
  }
  if(paymentKinds.includes(r.kind)){
    const bank=await pay.sync(db,o.id,{register:false,at});
+   if(r.kind!=='manual'&&bank?.state==='review'&&await one(db,`SELECT FROM pay_attempts WHERE id=$1
+     AND order_id=$2 AND revision=$3 AND status IN ('pending','review') AND until_at>$4`,
+     [a.attempt,o.id,a.revision,at]))return defer;
    if(!bank?.canPay||!await one(db,"SELECT FROM pay_attempts WHERE id=$1 AND order_id=$2 AND status='pending' AND until_at>$3",[a.attempt,o.id,at]))return false;
    if(r.kind==='manual')return r.recipient==='buyer'&&r.destination===o.details.buyer_phone;
    if(r.kind==='payment_reminder')return !!paymentNotice({},{due:bank.due,dispatched:s.shipped}).reminders;
@@ -340,10 +362,14 @@ async function processQueue(db,{at=new Date(),send=async()=> 'sent'}={}){
       WHERE o.id=q.order_id AND o.status='confirmed' AND s.issue IS NOT NULL AND s.issue<>''
        AND q.attrs->>'revision'=o.edit_revision::text
        AND q.kind NOT IN ('cancelled','refund','withdraw_recipient','pickup_paused','manual'))
-    ORDER BY q.due_at,q.id LIMIT 300 FOR UPDATE OF q SKIP LOCKED`,[at]);
+    ORDER BY q.due_at>$1,q.attrs->>'deferredAt' NULLS FIRST,q.due_at,q.id LIMIT 300 FOR UPDATE OF q SKIP LOCKED`,[at]);
  for(const r of queue){
    const resultCheck=await valid(db,r,at);
-   if(resultCheck===defer)continue;
+   if(resultCheck===defer){
+     // Let unrelated envelopes through even during a long bank outage.
+     await db.query(`UPDATE msg_outbox SET attrs=attrs||jsonb_build_object('deferredAt',clock_timestamp()) WHERE id=$1`,[r.id]);
+     continue;
+   }
    if(!resultCheck){
      await db.query("UPDATE msg_outbox SET status='cancelled' WHERE id=$1",[r.id]);continue;
    }

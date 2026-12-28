@@ -2,9 +2,15 @@
 
 28 декабря 2026. Рабочая копия `/workspace/work/ll-v2`. Ветка `integration/ll-v2` предназначена для тестирования отдельно от основного сайта. [Публичный тестовый стенд](https://ll-preview-staging.up.railway.app/). Для стенда выделена отдельная база.
 
-## Сверка общей сборки
+## Текущая проверка CJM 39
 
-На тестовом стенде закреплён [коммит 61e3969](https://github.com/golybevstanislavmol-commits/breeders-platform/commit/61e39693c51c4f0c2e704128f38b80adefb604f8). Пройдены 442 локальные проверки, 36 повторных в локали C и [11 проверок Railway](cjm38/results/acceptance/README.md#публикация-на-тестовом-стенде). Сборка изолирована от рабочего сайта.
+[Excel для приёмки](cjm38/results/acceptance/review.xlsx) · [Маршрут по ролям и статус проверки](cjm38/results/qualification.md) · [Сверка цен и остатков](cjm38/results/q-sku.md) · [Обмен и оплата](cjm38/results/q-bank.md) · [Возвраты](cjm38/results/q-ret.md) · [Контроль перехода](cjm38/results/q-cut.md)
+
+Изменения в 38 строках [реестра задач](cjm38/progress.csv) уточняют ссылки на проверки и протоколы. [Общая карта](cjm38/trace.csv) охватывает 464 ситуации. Внешние вызовы имитируются. Разрешения на слияние и рабочее развёртывание нет.
+
+## Предыдущая общая сборка
+
+На тестовом стенде был закреплён [коммит 61e3969](https://github.com/golybevstanislavmol-commits/breeders-platform/commit/61e39693c51c4f0c2e704128f38b80adefb604f8). Пройдены 442 локальные проверки, 36 повторных в локали C и [11 проверок Railway](cjm38/results/acceptance/README.md#публикация-на-тестовом-стенде). Сборка изолирована от рабочего сайта.
 
 [Протокол и шаги для проверки](cjm38/results/acceptance/README.md) · [Проверки по задачам](cjm38/results/acceptance/checks.csv) · [История расхождения суммы у менеджера](cjm38/results/acceptance/conflict.png)
 

@@ -16,7 +16,7 @@ test('UT-07 PAY-03 PAY-04 · доплата и прежние поступлен
    const {id}=await one(`INSERT INTO orders(user_id,items,address,total,details,edit_revision,status)
      VALUES ($1,$2,'Тест',9550,$3,1,'confirmed') RETURNING id`,user,
      JSON.stringify([{id:18,sku:'TEST',qty:2,cash:910000}]),
-     {warehouse:'M',feeCents:45000,payment:'online',kind:'owner',method:'delivery'});
+     {version:2,warehouse:'M',feeCents:45000,payment:'online',kind:'owner',method:'delivery'});
    await one(`INSERT INTO ord_approval(order_id,revision,actor,name,agreed,snapshot)
      SELECT $1,1,$2,'Тест',true,to_jsonb(o) FROM orders o WHERE o.id=$1`,id,user);
    assert.ok((await ut.processJob(db,id,cfg)).ok);

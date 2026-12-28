@@ -58,16 +58,35 @@ async function start(db,{user,iam}){
   return initial.target;
 }
 async function activeOrders(db,req){
-  return list(db,`SELECT o.id,o.status,o.total,o.details->>'method' AS method,
+  // One consistent read. Never pass the order snapshot or the bank row to
+  // the dashboard renderer, and never invoke the exchange from the header.
+  const rows=await list(db,`SELECT o.id,o.status,o.total,o.details->>'method' AS method,
+    CASE WHEN u.last_snapshot IS NOT NULL AND (p.id IS NOT NULL OR u.ready) THEN
+      jsonb_build_object('order',jsonb_build_object('items',o.items,'address',o.address,'details',o.details,
+        'edit_revision',o.edit_revision,'points_used',o.points_used,'total',o.total,'accepted_data',a.snapshot),
+        'state',to_jsonb(u),'remote',to_jsonb(r)) END AS evidence,
     (u.ready AND u.covered AND u.posted AND NOT u.shipped AND u.issue IS NULL AND o.details->>'method'='pickup' AND NOT ship_on_hold(o.details)) AS ready,
-    p.amount AS due
+    CASE WHEN bank.status='pending' AND bank.amount=p.amount AND bank.merchant_number=p.merchant_number
+      AND NOT EXISTS (SELECT FROM pay_attempts x LEFT JOIN pay_sandbox y ON y.attempt_id=x.id
+        WHERE x.order_id=o.id AND (x.status='review' OR x.status IS DISTINCT FROM y.status
+          OR x.amount IS DISTINCT FROM y.amount OR x.merchant_number IS DISTINCT FROM y.merchant_number))
+      THEN p.amount END AS due
     FROM orders o LEFT JOIN ut_state u ON u.order_id=o.id AND u.revision=o.edit_revision
     LEFT JOIN pay_attempts p ON p.order_id=o.id AND p.status='pending' AND p.until_at>now() AND p.revision=o.edit_revision
       AND u.covered AND u.posted AND u.issue IS NULL AND o.details->>'payment'='online'
-    WHERE o.status IN ('new','confirmed','shipped') AND o.user_id=$1 AND o.details->>'kind'=$2
+    LEFT JOIN pay_sandbox bank ON bank.attempt_id=p.id
+    LEFT JOIN ord_approval a ON a.order_id=o.id AND o.edit_revision=a.revision
+    LEFT JOIN ut_sandbox r ON r.order_id=o.id AND r.revision=o.edit_revision AND NOT EXISTS
+      (SELECT FROM ut_demo_incident d WHERE d.order_id=o.id AND d.revision=r.revision AND d.active)
+    WHERE o.status IN ('new','confirmed','shipped') AND o.user_id=$1 AND o.details->>'kind'=$2 AND o.details->>'version'='2'
       AND (u.shipped IS DISTINCT FROM true OR u.paid<o.total*100 OR
         (greatest(u.paid_at,u.shipped_at) AT TIME ZONE 'Europe/Moscow')::date>=(now() AT TIME ZONE 'Europe/Moscow')::date)
     ORDER BY o.created_at DESC`,[req.user.id,req.iam.kind]);
+  const {snapshotMatches}=require('./ut');
+  return rows.map(({evidence,...row})=>{
+    if(evidence&&!snapshotMatches(evidence.order,evidence.state,evidence.remote))return {...row,ready:false,due:null};
+    return row;
+  });
 }
 function orderLine(rows,onlyAction){
   return rows.filter(r=>!onlyAction||r.ready||r.due).map(r=>html`<p class="iam-status">Заказ № ${r.id}

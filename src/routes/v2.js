@@ -56,6 +56,7 @@ module.exports = function register(app) {
   require('./v2Ord')(app);
   require('./v2Ship')(app);
   require('./v2Exchange')(app);
+  require('./v2Cut')(app);
   require('./v2Sku')(app);
   require('./v2Level')(app);
   require('./v2Terms')(app);

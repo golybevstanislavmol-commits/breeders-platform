@@ -46,7 +46,7 @@ test('UT PAY · PostgreSQL, повторное чтение, блокировк�
  }
  const {id}=await one(`INSERT INTO orders(user_id,items,address,total,details,edit_revision,status)
   VALUES ($1,$2,'Тест',9550,$3,1,'new') RETURNING id`,[user,JSON.stringify([{id:18,sku:'TEST-1',name:'Закрытый товар',qty:10,cash:910000}]),
-    {feeCents:45000,warehouse:'M',kind:'breeder',method:'delivery',payment:'online',buyer_phone:'+79000001122'}]);
+    {version:2,feeCents:45000,warehouse:'M',kind:'breeder',method:'delivery',payment:'online',buyer_phone:'+79000001122'}]);
  const url='/admin/exchange';
  const post=(path,cookie,action)=>fetch(base+path,{method:'POST',redirect:'manual',headers:{origin:base,cookie},
      body:new URLSearchParams(action)});

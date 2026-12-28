@@ -48,17 +48,32 @@ test('ORD · баллы покупателя в двух карточках за
     for(const text of await cards())assert.match(text,/Ожидаемое начисление 723/);
     assert.equal(await one('SELECT FROM led_credits WHERE order_id=$1',id),undefined);
   });
-  await t.test('AC-09-03 · даже при обоих признаках в 1С статус не заменяет запись начисления',async()=>{
-    await one('UPDATE ut_state SET ready=false,shipped=true WHERE order_id=$1',id);
-    try{
+  const {packages}=await one('SELECT packages FROM ut_sandbox WHERE order_id=$1 AND revision=1',id);
+  assert.equal(packages.length,1);
+  assert.equal(packages[0].stage,'ready');
+  const setPackages=rows=>one('UPDATE ut_sandbox SET packages=$2 WHERE order_id=$1 AND revision=1',
+    id,JSON.stringify(rows));
+  await one('UPDATE ut_state SET ready=false,shipped=true WHERE order_id=$1',id);
+  try{
+    await t.test('AC-09-03 · отметка отгрузки расходится с расходником, остаётся прогноз',async()=>{
+      for(const text of await cards()){
+        assert.match(text,/Ожидаемое начисление 723/);
+        assert.doesNotMatch(text,/Начислено|Проверяем начисление/);
+      }
+      assert.equal(await one('SELECT FROM led_credits WHERE order_id=$1',id),undefined);
+    });
+    await t.test('AC-09-03 · даже при обоих признаках в 1С статус не заменяет запись начисления',async()=>{
+      await setPackages(packages.map(x=>({...x,stage:'shipped'})));
       for(const text of await cards()){
         assert.match(text,/Проверяем начисление баллов/);
         assert.doesNotMatch(text,/Ожидаемое|Начислено|723/);
       }
-    }finally{
-      await one('UPDATE ut_state SET ready=true,shipped=false WHERE order_id=$1',id);
-    }
-  });
+      assert.equal(await one('SELECT FROM led_credits WHERE order_id=$1',id),undefined);
+    });
+  }finally{
+    await setPackages(packages);
+    await one('UPDATE ut_state SET ready=true,shipped=false WHERE order_id=$1',id);
+  }
   await advance('shipped');
   await advance('shipped');
   // A stale order preview must not override the recorded credit.

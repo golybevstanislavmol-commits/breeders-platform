@@ -31,7 +31,7 @@ test('UT-07 PAY-03 · поступления по заказам и начисл
    const lines=[{id:18,sku:'TEST',qty:2,cash:910000,redeemed:0}];
    const {id}=await one(`INSERT INTO orders(user_id,items,address,total,details,edit_revision,status)
      VALUES ($1,$2,'Тест',9100,$3,1,'confirmed') RETURNING id`,userId,JSON.stringify(lines),
-     {warehouse:'M',feeCents:0,payment,kind:'owner',method:'delivery'});
+     {version:2,warehouse:'M',feeCents:0,payment,kind:'owner',method:'delivery'});
    const quote=await level.quote(db,{...user,goods:910000});
    await tx(db,c=>level.spend(c,{...user,quote,lines,orderId:id}));
    await one(`INSERT INTO ord_approval(order_id,revision,actor,name,agreed,snapshot)

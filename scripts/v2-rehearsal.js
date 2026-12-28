@@ -46,6 +46,16 @@ async function boot(cwd,act){
 }
 async function run(){
   const {tick,advance}=require('../src/services/v2/sandbox');
+  const {manifest,compare}=require('../src/services/v2/cutAudit');
+  const snapshot=async()=>{
+    await db.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
+    try{return await manifest(db);}
+    finally{await db.query('ROLLBACK');}
+  };
+  const verify=async before=>{
+    const diff=await compare(before,await snapshot());
+    assert.deepEqual(diff.rows.filter(r=>!r.matches),[]);
+  };
   await admin.connect();
   try{
     await admin.query('CREATE DATABASE '+database);
@@ -76,7 +86,9 @@ async function run(){
         assert.equal(await first('SELECT FROM ut_sandbox'),undefined);
         assert.equal(await first('SELECT FROM pay_attempts'),undefined);
       }
-      await boot(previous,paused);
+      // Keep evidence outside the upgraded database. It must survive a rollback.
+      const frozen=await snapshot();
+      await boot(previous,async()=>{await paused();await verify(frozen);});
       const cycle=async()=>{
         await db.query('BEGIN');
         try{await tick(db);await db.query('COMMIT');}
@@ -85,6 +97,7 @@ async function run(){
       await boot(root,async()=>{
         await cycle();
         await paused();
+        await verify(frozen);
         await db.query('UPDATE v2_controls SET enabled=true');
         await cycle();
         const {order_id:id}=await first('SELECT order_id FROM ut_queue');
@@ -100,7 +113,9 @@ async function run(){
         (SELECT array_agg(bank_id) FROM pay_sandbox) attempts`);
       const original=await keys();
       for(const ids of Object.values(original))assert.equal(ids.length,1);
-      await boot(root,async()=>{await cycle();assert.deepEqual(await keys(),original);});
+      const resumed=await snapshot();
+      await boot(root,async()=>{await cycle();assert.deepEqual(await keys(),original);await verify(resumed);});
+      console.log('Matched '+Object.keys(frozen.data).length+' sets across rollback, frozen startup and restart.');
       console.log('CUT-04 OK. Interrupted transaction, previous build, resume, restart. One document, event and bank key.');
     }finally{
       await db.end();

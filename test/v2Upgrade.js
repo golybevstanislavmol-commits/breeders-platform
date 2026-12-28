@@ -99,15 +99,26 @@ async function upgrade(ctx, input) {
     });
     // Исходная БД остаётся неизменной до конца проверки восстановления.
     const source = created[0];
-    const { first, retry } = await copy(source, async db => {
+    const { first, retry, audit } = await copy(source, async db => {
       await migrate(db);
       const first = await snapshot(db);
+      const check=input.negative&&require('../src/services/v2/cutAudit');
+      const compare=async()=>{
+        const conn=await db.connect();
+        try{
+          await conn.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
+          try{return await check.manifest(conn);}
+          finally{await conn.query('ROLLBACK');}
+        }finally{conn.release();}
+      };
+      const saved=check&&await compare();
       await migrate(db);
-      return { first, retry: await snapshot(db) };
+      const audit=check&&await check.compare(saved,await compare());
+      return { first, retry: await snapshot(db),audit };
     });
     const restored = await copy(source, snapshot);
     const changedOnRetry = Object.keys(first).filter(key => !isDeepStrictEqual(first[key], retry[key])).length;
-    return { before, first, retry, restored, changedOnRetry, databases };
+    return { before, first, retry, restored, changedOnRetry, databases,audit };
   } finally {
     const errors = [];
     for (const database of created.reverse()) {

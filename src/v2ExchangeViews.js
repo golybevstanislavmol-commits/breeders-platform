@@ -51,6 +51,7 @@ function order(r,rows,labels){
    <div class="ex-line"><h2><a href="/manager/v2-orders/${r.id}">Заказ № ${r.id}</a></h2><b>${rub(r.total)}</b></div>
    <p>${stage}${r.number&&' · '+r.number}${!cancelled&&r.number&&' · '+warehouse}</p>
    <p>Оплачено в 1С · <b>${money(r.paid)}</b></p>
+   ${r.shipment_warning&&html`<p role="alert" class="ex-alert">Не удалось подтвердить отгрузку 3 раза подряд. Проверьте расходные ордера в 1С.</p>`}
    ${r.issue&&!cancelled&&html`<p role="alert" class="ex-alert">${issues[r.issue]||'Требуется сверка с 1С.'}</p>`}
    ${bankHistory(r,rows)}
    ${!cancelled&&r.state==='accepted'&&r.ut_revision===r.edit_revision&&
@@ -62,7 +63,8 @@ function order(r,rows,labels){
        <button class="ex-option" name="action" value="${r.active?'clearIncident':'simulatePrice'}">${r.active?'Снять тестовое расхождение':'Показать расхождение в 1 ₽'}</button>
      </form></details>`}
    <form class="iam-actions" method="post" action="/admin/exchange#order-${r.id}">${identity(r)}
-     ${Object.entries(labels).filter(([k])=>(!cancelled||k==='refresh')&&(k!=='transfer'||r.payment==='qr_cash'))
+     ${Object.entries(labels).filter(([k])=>(!cancelled||k==='refresh')&&(k!=='transfer'||r.payment==='qr_cash')&&
+       !(r.ut_revision===r.edit_revision&&(k==='partial'&&(r.ready||r.shipped)||k==='ready'&&r.shipped)))
        .map(([k,title])=>html`<button class="ex-option" name="action" value="${k}">${title}</button>`)}
    </form>
  </section>`;

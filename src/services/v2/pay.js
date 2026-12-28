@@ -1,6 +1,6 @@
 'use strict';
 const {ref}=require('../../onec/identity');
-const {event,load,state,one}=require('./ut');
+const {event,load,state,one,currentSnapshot}=require('./ut');
 const reviewPayment=require('./payCases');
 const cents=n=>Number.isSafeInteger(n)&&n>=0;
 const number=(base,n)=>n?base+'/'+n:base;
@@ -67,7 +67,7 @@ async function inspect(db,o,at){
  }
  return {rows,bank,conflict};
 }
-async function sync(db,id,{at=new Date(),extend=false,register=true}={}){
+async function sync(db,id,{at=new Date(),extend=false,register=true,requireSnapshot=false}={}){
  const o=await load(db,id);
  if(!o||o.details.payment!=='online'||!o.details.kind)return null;
  const ut=await state(db,id);
@@ -76,13 +76,16 @@ async function sync(db,id,{at=new Date(),extend=false,register=true}={}){
  const total=Math.round(Number(o.total)*100);
  const cancelled=o.status==='cancelled';
  const refunds=await require('./ret').signal(db,id);
- const review=!!(manual||conflict||ut?.issue||refunds.disputed);
+ const stale=!cancelled&&ut?.posted&&!ut.issue&&ut.revision===o.edit_revision&&
+   (requireSnapshot||ut.last_snapshot)&&!await currentSnapshot(db,o,ut);
+ const review=!!(manual||conflict||ut?.issue||refunds.disputed||stale);
  const b=eligibility({}, {total,paid,cancelled,manual:review||refunds.blocked,invoice:Number(ut?.bill_total),
   posted:o.status==='confirmed'&&o.approval===o.edit_revision&&ut?.posted,goodsCovered:ut?.covered,
   revision:o.edit_revision,invoiceRevision:ut?.revision});
  const result={...b,review,returned:refunds.returned,bankPaid:bank.length>0,canPay:false,overpaid:b.over,siteNumber:String(id),registered:false,
   utNumber:ut?.posted?ut.number?.split('-').at(-1).replace(/^0+(?=\d)/,''):null,
   state:cancelled?'cancelled':review?'review':refunds.returned?'refunded':b.over?'overpaid':!b.due?'paid':'waiting'};
+ if(stale)return {...result,sourceChanged:true};
  if(b.over)await event(db,id,'overpaid',paid+':'+total,{over:b.over});
  await reviewPayment(db,o,result,bank);
  if(review)await event(db,id,'payment_review',o.edit_revision,{});
@@ -101,6 +104,7 @@ async function sync(db,id,{at=new Date(),extend=false,register=true}={}){
  const renewable=renew({},{expired,verifiedUnpaid:!review,used:rows.some(r=>r.renewed),cancelled}).renewals===1;
  if(expired&&!(renewable&&extend))return {...result,state:'expired',renewable};
  if(!current){
+   if(extend&&!expired)return result;
    if(!register||!await allowed(db,'payment_registration'))return result;
    const merchant=number(ut.number,rows.length);
    current=await one(db,`INSERT INTO pay_attempts(order_id,revision,merchant_number,status,amount,until_at,renewed,created_at)

@@ -5,10 +5,11 @@ const {inTx}=require('../db/transaction');
 const {page,flash}=require('../http/pages');
 const {wrap,admin,auth}=require('../http/access');
 const {isStaff}=require('../department');
-const {html}=require('../html');
+const {html,rub}=require('../html');
+const {moscowDay}=require('../delivery/runs');
 const sku=require('../services/v2/sku');
 const content=require('../services/v2/skuContent');
-const {stockSql,stockJoin}=require('../services/v2/skuStock');
+const {stockSql,stockJoin,sample}=require('../services/v2/skuStock');
 const shop=require('../services/v2/iamShop');
 const demo=require('../services/v2/skuDemo');
 
@@ -76,9 +77,44 @@ async function overview(req,res){
       <form method="post" action="/admin/sku/import" class="form">${revision(c)}
         <p>Последние версии. Цены ${c.price_version} · Остатки ${c.stock_version} · XML ${c.xml_version}</p>
         <label>Снимок в формате JSON<textarea required rows="5" name="snapshot"></textarea></label>
+        <p>Для совместной сверки выберите тип ut и передайте полные таблицы УТ с контрольным числом строк.
+          Отдельные снимки цен и остатков тоже можно проверить без сохранения.</p>
+        <button class="btn ghost" formaction="/admin/sku/check">Сверить без сохранения</button>
         <button class="btn">Проверить и применить</button>
       </form>
     </details>`);
+}
+
+async function check(req,res){
+  const packet=sku.parse(req.body.snapshot);
+  const {products,cfg,prices,stocks,names}=await inTx(db=>sku.preview(db,req.user,packet,req.body.revision));
+  const today=moscowDay();
+  const rows=stocks&&sample(products,stocks,today);
+  const expired=stocks&&new Set(stocks.flatMap(s=>s.lots.filter(l=>l.expiry<today).map(l=>l.id)));
+  const priceGroup=(key,label)=>{
+    if(!prices)return '';
+    const cents=new Map(prices.filter(x=>x.kind===cfg[key]).map(x=>[x.id,x.cents]));
+    const missing=products.filter(p=>!cents.has(p.id));
+    const list=[...missing,...products.filter(p=>cents.has(p.id))].slice(0,50);
+    return html`<section class="panel"><h2>${label} · ${cents.size} из ${products.length}</h2>
+      <p>Вид цены · ${names?.prices.get(cfg[key])||key} · ${cfg[key]}</p>
+      ${missing.length>0&&html`<p>Без цены · ${missing.length}. Оформление этих фасовок будет закрыто для группы.</p>`}
+      ${products.length>list.length&&html`<p>Первые 50 фасовок. В начале списка товары без цены.</p>`}
+      ${list.map(p=>html`<p>${title(p)} · ${cents.has(p.id)?rub(cents.get(p.id)/100):'Уточнить цену'}</p>`)}
+    </section>`;
+  };
+  page(req,res,'Сверка УТ',html`<a href="/admin/sku">← Управление каталогом</a>
+    <h1>Сверка УТ · версия ${packet.version}</h1>
+    <p>Без сохранения. Витрина, корзины и остатки не изменились.</p>
+    ${stocks&&html`<section class="panel"><h2>Остатки</h2>
+      <p>Складов · ${new Set(stocks.map(s=>s.warehouse)).size}</p>
+      <p>Общих остатков по складам, товарам и характеристикам · ${stocks.length}</p>
+      <p>Серий с истёкшим сроком · ${expired.size}. Их остатки исключаются при расчёте наличия.</p>
+      <p>До 50 примеров в полных упаковках. Фасовки одного товара используют общий запас.</p>
+      ${rows.map(({warehouse,product,qty})=>html`<p>${names?.warehouses.get(warehouse)||warehouse} · ${title(product)} · ${qty} шт.</p>`)}
+    </section>`}
+    ${priceGroup('breeder','Заводчики')}${priceGroup('owner','Владельцы')}
+    <p>Чтобы применить снимок, вернитесь к форме импорта. Перед сохранением данные будут проверены повторно.</p>`);
 }
 
 async function product(req,res){
@@ -167,6 +203,7 @@ function change(fn,target){
 module.exports=function register(app){
   app.get('/admin/sku',admin,handle(overview));
   app.post('/admin/sku/settings',admin,change((db,r)=>sku.settings(db,r.user,r.body)));
+  app.post('/admin/sku/check',admin,handle(check));
   app.post('/admin/sku/import',admin,change((db,r)=>sku.publish(db,r.user,sku.parse(r.body.snapshot),r.body.revision)));
   app.post('/admin/sku/demo-stock',admin,change((db,r)=>demo.install(db,r.user,r.body)));
   app.get('/admin/sku/:id',admin,handle(product));

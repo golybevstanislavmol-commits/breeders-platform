@@ -43,6 +43,8 @@ function payment(o,b,staff,accounted){
     <button class="btn">${b.paid?'Доплатить':'Оплатить'} ${money(b.due)}</button>
     <p>До ${stamp(b.expires)} МСК</p></form>`}
    ${b.renewable&&html`<form method="post" action="/p/${o.id}/extend"><button class="btn">Продлить оплату</button></form>`}
+   ${!staff&&b.state==='expired'&&!b.renewable&&html`<p>Если деньги списаны, не платите повторно.</p>
+     <a href="${o.hasContact?'#order-contact':'/help'}">Обсудить продление с менеджером</a>`}
    <a href="/p/${o.id}">Страница оплаты</a></section>`;
 }
 const difference=require('./orderDifference');
@@ -51,9 +53,11 @@ async function panels(db,req,o,{staff}){
  const link=o.details.payment==='online'&&o.details.kind;
  const b=link?await pay.sync(db,o.id,{register:false}):null;
  const cancelled=o.status==='cancelled';
- const current=!cancelled&&s?.posted&&s.revision===o.edit_revision&&(!s.issue||s.issue==='settlement');
+ const stale=link?b.sourceChanged:!cancelled&&s?.posted&&!s.issue&&s.last_snapshot&&s.revision===o.edit_revision&&
+   !await ut.currentSnapshot(db,await ut.load(db,o.id),s);
+ const current=!cancelled&&!stale&&s?.posted&&s.revision===o.edit_revision&&(!s.issue||s.issue==='settlement');
  const hold=!cancelled&&!s?.shipped&&await require('./pointHold').held(db,o.details);
- const label=hold?'Выдача приостановлена':stage(o,current?s:null,staff);
+ const label=hold?'Выдача приостановлена':stale?'Уточняем готовность':stage(o,current?s:null,staff);
  const changes=current&&ut.changes({},{initial:s.first_terms||s.first_snapshot,changes:[s.last_terms||s.last_snapshot]});
  const settle=current&&Number(s.paid)>=Math.round(o.total*100)&&!s.issue;
  const publicId=ut.accepted({},{site:o.id,number:s?.number,posted:s?.posted}).label;
@@ -83,7 +87,7 @@ async function panels(db,req,o,{staff}){
   })[s.issue]||'Требуется сверка с 1С'}</p>`}
   ${staff&&await require('./utHistory').panel(db,o.id,s?.issue)}
   ${staff&&['new','confirmed'].includes(o.status)&&o.details.kind==='breeder'&&html`<a href="/manager/v2-kits/${o.id}">Проверить наборы</a>`}
-  ${ops}
+  ${o.hasContact&&b?.state==='expired'&&!b.renewable?html`<div id="order-contact">${ops}</div>`:ops}
   ${b?.canPay&&await require('./msg').panel(db,req,o,{staff})}
   ${!cancelled&&await require('./ret').panel(db,req,o,{staff})}
   ${!link&&current&&!s.issue&&html`<p>${settle?'Оплачено':o.details.paymentLabel} · ${money(Number(s.paid))}</p>

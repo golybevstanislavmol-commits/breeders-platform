@@ -18,6 +18,13 @@ test('MSG-02 AC-47-02 · задержка 1С и будущие напомина
   FROM generate_series(1,300) n`,blocked,a.id);
  await msg.enqueue(db,{uid:a.id,order:ready,kind:'refund',key:'refund-now',channel:'telegram',
     destination:'test-'+a.id,body:'Оформлен возврат'});
+ // A temporary bank outage deferred an envelope that is due now. The 300
+ // future reminders must not take its slot after verification succeeds.
+ await require('../src/services/v2/pay').sync(db,ready);
+ const attempt=await one('SELECT id FROM pay_attempts WHERE order_id=$1',ready);
+ await msg.enqueue(db,{uid:a.id,order:ready,kind:'payment_ready',key:ready+':payment_ready:'+attempt.id,
+   channel:'telegram',destination:'test-'+a.id,body:'Заказ можно оплатить',
+   attrs:{revision:1,attempt:attempt.id,deferredAt:new Date().toISOString()}});
  const tick=async()=>{
    await db.query('BEGIN');
    try{await msg.processQueue(db);await db.query('COMMIT');}
@@ -26,6 +33,7 @@ test('MSG-02 AC-47-02 · задержка 1С и будущие напомина
  const sent=async (id,kind)=>(await one("SELECT count(*)::int AS n FROM msg_outbox WHERE order_id=$1 AND kind=$2 AND status='sent'",id,kind)).n;
  await tick();
  assert.equal(await sent(ready,'refund'),1);
+ assert.equal(await sent(ready,'payment_ready'),1);
  await tick();
  assert.equal(await sent(ready,'accepted'),1);
  assert.equal(await sent(blocked,'accepted'),0);

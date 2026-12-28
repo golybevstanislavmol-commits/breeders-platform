@@ -3,6 +3,7 @@
 const {isLead}=require('../../department');
 const {timestamp,stop}=require('./crmCalendar');
 const led=require('./led');
+const points=require('./retPoints');
 const {ref,zero}=require('../../onec/identity');
 const {review}=require('./returnGift');
 const {html,rub}=require('../../html');
@@ -106,15 +107,16 @@ async function create(db,order,actor,b,parent=null){
   valid(shortage||b.kind==='physical');
   if(shortage)valid(b.verified==='1','Подтвердите недостачу.');
   else valid(['courier','warehouse'].includes(b.method));
-  if(!shortage&&b.method==='warehouse'&&!parent)valid(b.accepting==='1','Проверьте, что склад принимает возвраты.');
+  const point=!shortage&&b.method==='warehouse'&&!parent?
+    await points.select(db,b.returnPoint,b.accepting||'0'):null;
   const counts={};
   for(const [key,n] of Object.entries(b))if(key.startsWith('qty')&&n&&n!=='0')counts[int(key.slice(3))]=int(n,10000);
   const units=await reserve(db,order,counts);
   const total=units.reduce((s,l)=>s+l.cash,0);
-  const {id}=await one(db,`INSERT INTO ret_claims(order_id,actor,kind,reason,total,method,place,hours,planned,parent)
-    VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING id`,order.id,actor,b.kind,text(b.reason),total,
-    shortage?null:b.method,shortage?null:text(b.place),!shortage&&b.method==='warehouse'?text(b.hours):null,
-    !shortage&&b.method==='courier'?timestamp(b.when):null,parent);
+  const {id}=await one(db,`INSERT INTO ret_claims(order_id,actor,kind,reason,total,method,place,hours,planned,parent,return_point)
+    VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) RETURNING id`,order.id,actor,b.kind,text(b.reason),total,
+    shortage?null:b.method,shortage?null:point?.place||text(b.place),!shortage&&b.method==='warehouse'?point?.hours||text(b.hours):null,
+    !shortage&&b.method==='courier'?timestamp(b.when):null,parent,point?.id);
   await writeUnits(db,order,id,units);
   await record(db,id,actor,'request',{counts,total,parent});
   return id;
@@ -130,7 +132,9 @@ async function alerts(db){
   await db.query(`UPDATE ret_alerts SET cleared_at=now() WHERE cleared_at IS NULL AND unit_id IN (
     SELECT id FROM ret_control WHERE due=0)`);
 }
-const awaitingPoints=`accepted_at IS NOT NULL AND issue IS NULL AND paid=cash
+const awaitingPoints=`accepted_at IS NOT NULL AND issue IS NULL AND
+  (paid=cash OR (paid>cash AND EXISTS(SELECT FROM ret_events e WHERE e.claim_id=ret_control.claim_id
+    AND e.action='resolveExcess' AND e.info->>'unit'=ret_control.id::text AND e.info->>'paid'=ret_control.paid::text)))
   AND kept IS NULL AND corrected_at IS NULL AND NOT voided`;
 async function settle(db,order,claim,retryUnit=null){
   const pending=await many(db,`SELECT id FROM ret_control WHERE order_id=$1 AND ${awaitingPoints}
@@ -157,10 +161,16 @@ async function manual(db,actor,c,b){
   valid(b.checked==='1','Сначала проверьте приём в 1С.');
   const qty=int(b.qty,10000),product=int(b.product);
   const free=await many(db,`SELECT id FROM ret_units WHERE claim_id=$1 AND product=$2 AND accepted_at IS NULL
-    AND NOT voided AND kept IS NULL ORDER BY id LIMIT $3`,c.id,product,qty);
+    AND NOT voided AND kept IS NULL AND external IS NULL AND manual IS NULL ORDER BY ordinal LIMIT $3`,c.id,product,qty);
   conflict(qty===free.length);
   const proof={actor,receiver:text(b.receiver),place:text(b.place),at:timestamp(b.when)};
   valid(+proof.at<=Date.now());
+  // One handover can cover several units. Retrying the same evidence must
+  // not consume the next unit, even after another employee refreshes the form.
+  const repeated=await one(db,`SELECT FROM ret_units WHERE claim_id=$1 AND product=$2
+    AND (manual @> $3::jsonb OR ($4 AND (accepted_at IS NOT NULL OR kept IS NOT NULL)))`,
+    c.id,product,{receiver:proof.receiver,place:proof.place,at:proof.at},b.returnVersion==null);
+  valid(!repeated,'Этот приём уже записан. Проверьте историю и оставшееся количество.',409);
   const ids=free.map(u=>u.id);
   await db.query('UPDATE ret_units SET manual=$1 WHERE id=ANY($2::int[])',[proof,ids]);
   await release(db,ids);
@@ -170,9 +180,30 @@ async function handle(db,u,id,b){
   const o=await lock(db,id);
   permit(isLead(u)||u.is_admin||o.worker===u.id);
   const operation=b.operation;
+  // The order lock also serializes warehouse receipts and payouts. A form
+  // displayed before one of those changes cannot allocate a different unit.
+  if(b.returnVersion!=null){
+    const {version}=await one(db,`SELECT coalesce(max(e.id),0)::text AS version FROM ret_events e
+      JOIN ret_claims c ON c.id=e.claim_id WHERE c.order_id=$1`,o.id);
+    conflict(b.returnVersion===version);
+  }else if(operation==='request'){
+    conflict(!await one(db,"SELECT FROM ret_claims WHERE order_id=$1 AND status='pending'",o.id));
+  }
   if(operation==='request')return create(db,o,u.id,b);
   const c=await one(db,'SELECT * FROM ret_claims WHERE id=$1 AND order_id=$2',int(b.claim),o.id);
   valid(c,'Заявка не найдена.',404);
+  if(operation==='changePoint'){
+    conflict(b.returnVersion!=null&&points.needsPoint(c)&&['approved','pending'].includes(c.status));
+    conflict(await one(db,'SELECT FROM ret_units WHERE claim_id=$1 AND accepted_at IS NULL AND kept IS NULL AND NOT voided',c.id));
+    const p=await points.select(db,b.returnPoint,b.accepting||'0');
+    conflict(p.id!==c.return_point);
+    await db.query('UPDATE ret_claims SET return_point=$2,place=$3,hours=$4 WHERE id=$1',[c.id,p.id,p.place,p.hours]);
+    return record(db,c.id,u.id,operation,{reason:text(b.reason),point:p.id,previous:c.return_point,place:c.place,hours:c.hours});
+  }
+  if(points.needsPoint(c)&&['approve','receipt'].includes(operation)){
+    conflict(c.return_point&&b.returnVersion!=null);
+    await points.select(db,String(c.return_point));
+  }
   if(operation==='gift'){
     conflict(c.status==='pending');
     const gift=await reviewClaim(db,o,c.id);
@@ -196,6 +227,7 @@ async function handle(db,u,id,b){
       await db.query('UPDATE ret_units SET voided=true WHERE claim_id=$1',[c.id]);
       return;
     }
+    conflict(!await one(db,'SELECT FROM ret_units WHERE claim_id=$1 AND issue IS NOT NULL',c.id));
     const gift=await reviewClaim(db,o,c.id);
     valid(!gift||(gift.event&&String(gift.event.id)===b.giftEvent),
       'Проверьте согласование по подарку и обновите заявку.',409);
@@ -230,7 +262,15 @@ async function handle(db,u,id,b){
       const item=await one(db,'SELECT * FROM ret_control WHERE claim_id=$1 AND id=$2 AND NOT voided',c.id,int(b.unit));
       valid(item);
       const reason=text(b.reason);
-      if(operation==='keep'){
+      if(operation==='resolveExcess'){
+        permit(isLead(u));
+        valid(b.checked==='1','Проверьте сумму и связь с другими возвратами.');
+        conflict(b.returnVersion!=null&&item.issue&&item.accepted_at&&Number(item.paid)>Number(item.cash));
+        // The payout stays intact. Only the agreed item cost counts towards
+        // points, no part of the overage pays for another return.
+        await db.query('UPDATE ret_units SET issue=NULL WHERE id=$1',[item.id]);
+        await record(db,c.id,u.id,operation,{unit:item.id,reason,paid:Number(item.paid),excess:Number(item.paid)-Number(item.cash)});
+      }else if(operation==='keep'){
         conflict(!item.kept&&!Number(item.paid)&&!item.corrected_at&&(!item.issue||item.issue==='shortfall'));
         await db.query('UPDATE ret_units SET kept=$1,issue=NULL WHERE id=$2',[reason,item.id]);
       }else if(operation==='dispute'){
@@ -242,14 +282,14 @@ async function handle(db,u,id,b){
         conflict(item.issue&&Number(item.paid)<=Number(item.cash));
         await db.query('UPDATE ret_units SET issue=NULL WHERE id=$1',[item.id]);
       }else valid(false);
-      await record(db,c.id,u.id,operation,{unit:item.id,reason});
+      if(operation!=='resolveExcess')await record(db,c.id,u.id,operation,{unit:item.id,reason});
     }
   }
   await settle(db,o,c.id);
 }
 
-// Only trusted read adapters call these handlers. HTTP forms have no method
-// that can create a confirmed payout or impersonate a warehouse document.
+// Trusted read adapters and the private simulator supply payment evidence.
+// Raw HTTP form data must never be passed as an external document.
 function identifier(value){
   if(typeof value!=='string'||!value.trim())return null;
   const key=text(value);
@@ -292,8 +332,24 @@ async function warehouse(db,h){
   await db.query("UPDATE ret_units SET issue='shortfall' WHERE id=ANY($1::int[]) AND issue IS NULL",[disputed]);
   await release(db,confirmed);
   if(disputed.length)await db.query("UPDATE ret_claims SET status='approved',closed_at=NULL WHERE id=$1",[c.id]);
-  const children=await many(db,`SELECT u.id FROM ret_units u JOIN ret_claims c ON c.id=u.claim_id
-    WHERE c.parent=$1 AND u.product=$2 AND NOT u.voided`,c.id,product);
+  // A rejected claim still represents part of the cumulative report.
+  // Retain its position across corrections and a possible resubmission.
+  const children=await many(db,`SELECT u.id,u.voided FROM ret_units u JOIN ret_claims c ON c.id=u.claim_id
+    WHERE c.parent=$1 AND u.product=$2 AND u.kept IS NULL
+    ORDER BY c.id,u.ordinal`,c.id,product);
+  if(children.length){
+    const included=Math.max(0,qty-units.length);
+    const restored=children.slice(0,included).map(r=>r.id);
+    const remainder=children.slice(included);
+    const missing=remainder.filter(r=>!r.voided).map(r=>r.id);
+    await db.query(`UPDATE ret_units SET external=coalesce(external,$2),
+      issue=CASE WHEN issue='shortfall' THEN NULL ELSE issue END WHERE id=ANY($1::int[])`,[restored,proof]);
+    await db.query(`UPDATE ret_units SET external=CASE WHEN accepted_at IS NOT NULL THEN external END,issue=coalesce(issue,'shortfall')
+      WHERE id=ANY($1::int[])`,[remainder.map(r=>r.id)]);
+    await db.query(`UPDATE ret_claims SET status='approved',closed_at=NULL WHERE parent=$1 AND status='closed'
+      AND id IN (SELECT claim_id FROM ret_units WHERE id=ANY($2::int[]))`,[c.id,missing]);
+    disputed.push(...missing);
+  }
   const extra=qty-units.length-children.length;
   let child=null;
   if(extra>0){
@@ -351,14 +407,17 @@ async function payment(db,h){
 
 async function signal(db,orderId){
   const r=await one(db,`SELECT EXISTS(SELECT FROM ret_claims WHERE order_id=$1 AND status='approved') AS active,
-    EXISTS(SELECT FROM ret_units WHERE order_id=$1 AND issue IS NOT NULL) AS disputed,
+    EXISTS(SELECT FROM ret_units WHERE order_id=$1 AND issue IS NOT NULL AND NOT voided AND kept IS NULL) AS disputed,
     coalesce(sum(p.amount),0) AS returned FROM ret_units u JOIN ret_payouts p ON p.unit_id=u.id WHERE u.order_id=$1`,
     int(orderId));
   return {...r,returned:Number(r.returned),blocked:r.active||r.disputed||Number(r.returned)>0};
 }
 async function history(db,{userId,kind,orderId}){
-  const order=await one(db,`SELECT round(o.total*100)::bigint AS paid FROM orders o
+  const order=await one(db,`SELECT greatest(round(o.total*100)::bigint,ut.paid) AS paid FROM orders o
     JOIN level_spending s ON s.order_id=o.id JOIN iam_memberships m ON m.user_id=o.user_id AND m.kind=s.kind
+    LEFT JOIN led_credits lc ON lc.order_id=o.id
+    LEFT JOIN ut_state ut ON ut.order_id=o.id AND ut.ref=lc.ref AND ut.revision=o.edit_revision
+      AND ut.posted AND ut.issue IS NULL
     WHERE o.id=$1 AND o.user_id=$2 AND s.kind=$3 AND m.status='approved'`,int(orderId),userId,kind);
   permit(order);
   const items=await many(db,`SELECT p.amount,p.paid_at AS at FROM ret_units u JOIN ret_payouts p ON p.unit_id=u.id
@@ -384,7 +443,7 @@ async function list(db,u){
   await alerts(db);
   return many(db,`SELECT o.id,count(DISTINCT r.id) FILTER(WHERE r.status='pending') AS pending,
     coalesce(sum(x.due) FILTER(WHERE x.due_at<=now() AND x.issue IS NULL),0) AS overdue,
-    count(x.issue) AS issues
+    count(x.issue) FILTER(WHERE NOT x.voided AND x.kept IS NULL) AS issues
     FROM led_credits lc JOIN orders o ON lc.order_id=o.id LEFT JOIN crm_clients c ON c.uid=o.user_id
     LEFT JOIN crm_open_orders a ON a.order_id=o.id LEFT JOIN ret_claims r ON r.order_id=o.id
     LEFT JOIN ret_control x ON x.claim_id=r.id
@@ -395,10 +454,15 @@ async function card(db,u,id){
   const order=await getOrder(db,id);
   permit(isLead(u)||u.is_admin||order.worker===u.id);
   const data=await details(db,order);
+  const reserved=new Map();
+  for(const item of data.items)if(!item.voided&&!item.kept)reserved.set(item.product,(reserved.get(item.product)||0)+1);
+  for(const p of data.products)p.available=p.units-(reserved.get(p.id)||0);
   for(const claim of data.claims)if(claim.status==='pending'){
     claim.gift=review(data.products,claim.id,data.claims,data.items,data.actions);
   }
-  return {...data,canRetry:isLead(u)||u.is_admin};
+  const accepting=(await points.list(db)).filter(p=>p.accepting);
+  for(const c of data.claims)c.pointHeld=points.needsPoint(c)&&!accepting.some(p=>p.version===c.return_point);
+  return {...data,accepting,version:data.actions[0]?.id||0,canRetry:isLead(u)||u.is_admin};
 }
 async function reviewClaim(db,order,id){
   if(!order.snapshot.lines.some(p=>p.gift))return null;
@@ -406,11 +470,13 @@ async function reviewClaim(db,order,id){
   return review(data.products,id,data.claims,data.items,data.actions);
 }
 async function details(db,order){
+  // Read the form version first. A concurrent receipt can make the rendered
+  // form stale, but it can never stamp old quantities with a newer version.
+  const actions=await many(db,`SELECT e.*,u.name FROM ret_events e JOIN ret_claims c ON c.id=e.claim_id
+    LEFT JOIN users u ON u.id=e.actor WHERE c.order_id=$1 ORDER BY e.id DESC`,order.id);
   const claims=await many(db,'SELECT * FROM ret_claims WHERE order_id=$1 ORDER BY id DESC',order.id);
   const items=await many(db,`SELECT *,(${awaitingPoints} AND paid>0) AS awaiting_points
     FROM ret_control WHERE order_id=$1 ORDER BY id`,order.id);
-  const actions=await many(db,`SELECT e.*,u.name FROM ret_events e JOIN ret_claims c ON c.id=e.claim_id
-    LEFT JOIN users u ON u.id=e.actor WHERE c.order_id=$1 ORDER BY e.id DESC`,order.id);
   const lines=products(order);
   const gifts=new Map(lines.filter(p=>p.gift).map(p=>[p.id,p]));
   for(const u of items){

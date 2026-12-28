@@ -76,3 +76,17 @@ CREATE OR REPLACE VIEW ret_control AS
   FROM ret_units u LEFT JOIN LATERAL (
     SELECT coalesce(sum(amount),0)::bigint AS paid FROM ret_payouts WHERE unit_id=u.id
   ) p ON true;
+
+-- A pickup point is not a return desk until its hours are checked separately.
+-- Preserve each decision so reopening a point cannot revive an earlier promise.
+CREATE TABLE IF NOT EXISTS ret_points (
+ id serial PRIMARY KEY,
+ point text NOT NULL REFERENCES ship_points(point),
+ generation integer NOT NULL,
+ hours text NOT NULL,
+ enabled boolean NOT NULL,
+ actor integer NOT NULL REFERENCES users(id),
+ changed_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS ret_point_versions ON ret_points(point,id);
+ALTER TABLE ret_claims ADD COLUMN IF NOT EXISTS return_point integer REFERENCES ret_points(id);

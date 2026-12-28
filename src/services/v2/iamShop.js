@@ -63,9 +63,7 @@ function inventory(offset) {
     CROSS JOIN LATERAL (SELECT coalesce(${city}::text,app.details->>'city',u.city) AS city) place
     LEFT JOIN sku_inventory stock ON ${stockJoin} AND stock.warehouse=
       CASE WHEN ${forced}::boolean THEN ${wh}::uuid ELSE
-        (cfg.cities->>translate(trim(place.city),
-         'ABCDEFGHIJKLMNOPQRSTUVWXYZАБВГДЕЁЖЗИЙКЛМНОПРСТУФХЦЧШЩЪЫЬЭЮЯё',
-         'abcdefghijklmnopqrstuvwxyzабвгдеежзийклмнопрстуфхцчшщъыьэюяе'))::uuid END`;
+        ship_point_warehouse(NULL,place.city,cfg.cities) END`;
 }
 // Numeric inventory is only one possible source of stock disclosure. Strip
 // warehouse and price notes from feed text before search, previews or the cart.

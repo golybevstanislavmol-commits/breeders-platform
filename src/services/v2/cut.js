@@ -1,7 +1,25 @@
 'use strict';
 const {one}=require('./ut');
 const versioned=async(ctx,{active,restore,orderVersion})=>({orderVersion,nextVersion:Math.max(active,restore)+1});
-const migrate=async(ctx,{loaded,replayed})=>({duplicates:Math.max(0,replayed-loaded),missing:Math.max(0,loaded-replayed)});
+// Counts alone can signal a problem but never prove identity.
+async function migrate(ctx,{loaded,replayed}){
+ if(Number.isSafeInteger(loaded)&&Number.isSafeInteger(replayed)&&Math.min(loaded,replayed)>=0)
+   return {duplicates:Math.max(0,replayed-loaded),missing:Math.max(0,loaded-replayed),matches:false};
+ const index=rows=>{
+   if(!Array.isArray(rows)||!rows.every(r=>Array.isArray(r)&&r.length===2&&r.every(x=>typeof x==='string'&&x)))
+     throw Error('Invalid checkpoint row');
+   return new Map(rows);
+ };
+ const before=index(loaded),after=index(replayed);
+ const duplicates=loaded.length-before.size+replayed.length-after.size;
+ let missing=0,extra=0,changed=0;
+ for(const [key,value] of before){
+   if(!after.has(key))missing++;
+   else if(after.get(key)!==value)changed++;
+ }
+ for(const key of after.keys())if(!before.has(key))extra++;
+ return {matches:!(duplicates+missing+extra+changed),missing,extra,changed,duplicates};
+}
 const e2e=async(ctx,{buyers,channels})=>({journeys:new Set(buyers).size*new Set(channels).size});
 const rollback=async(ctx,{queue,mode})=>({dispatched:mode==='enabled'?queue:0});
 function candidate(ctx,{approvals,failed,reviewed,isolated,baseVerified,coverage,restored}){

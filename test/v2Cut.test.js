@@ -157,6 +157,10 @@ test('CUT-02 · два обновления и восстановление ст
  assert.equal(r.first.openOrders,2);
  assert.equal(r.first.publicUrl,r.before.publicUrl);
  assert.equal(r.first.pages.length,1);
+ assert.deepEqual(r.audit.rows.filter(row=>!row.matches),[]);
+ assert.equal(r.audit.rows.find(row=>row.label==='Работа с заказами').count,2);
+ assert.equal(r.audit.rows.find(row=>row.label==='Очередь 1С').count,0);
+ assert.equal(r.audit.rows.find(row=>row.label==='Попытки оплаты').count,0);
  assert.deepEqual(r.retry,r.first);
  assert.deepEqual(r.restored,r.before);
 });

@@ -10,7 +10,7 @@ test('UT-02 PAY-01 · платная доставка в имитаторе, н�
  const {db,one,admin,manager,lead,browser,run,base}=await purchase(t);
  const buyer=await browser('owner');
  const setting={action:'demoDelivery',configRev:'0',enable:'1'};
- const shipment={feeCents:45000,warehouse:'TEST-MSK',kind:'owner',method:'delivery',payment:'online'};
+ const shipment={version:2,feeCents:45000,warehouse:'TEST-MSK',kind:'owner',method:'delivery',payment:'online'};
  async function order(){
   const {id}=await one(`INSERT INTO orders(user_id,items,address,total,details,edit_revision,status)
     VALUES($1,$2,'Тест',9550,$3,1,'confirmed') RETURNING id`,buyer.uid,

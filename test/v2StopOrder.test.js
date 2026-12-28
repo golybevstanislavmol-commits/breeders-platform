@@ -91,7 +91,16 @@ test('ORD PAY · отмена подтверждённого заказа по �
   for(const [change,label] of [['unknown','нет ответа банка'],['paid','банк подтвердил платёж'],['shipped','заказ отгружен'],['rollback','статус самовывоза вернулся с отгрузки на сборку']]){
     await t.test('Очередная сверка перед отменой · '+label,async()=>{
       const {id,stop,data,bank,advance,orderStatus,task}=await request();
-      if(change==='rollback'){await advance('shipped');await advance('ready');}
+      if(change==='rollback'){
+        await advance('shipped');
+        // The upstream warehouse can retract a shipment. An old admin button
+        // must not be capable of doing so, which BankAudit checks separately.
+        await one(`UPDATE ut_sandbox SET packages=jsonb_set(packages,'{0,stage}','"ready"')
+          WHERE order_id=$1`,id);
+        await advance('accept');
+        assert.deepEqual(await one('SELECT shipped,ready FROM ut_state WHERE order_id=$1',id),
+          {shipped:false,ready:true});
+      }
       else if(change==='shipped')await advance('shipped');
       else assert.equal((await bank(change)).status,change);
       await manager.visit(stop,data,409);

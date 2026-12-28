@@ -23,11 +23,27 @@ def csv_rows(file):
         return list(csv.reader(src))[1:]
 
 
+def source_hash():
+    paths = ["package.json", "package-lock.json"]
+    for folder in ("src", "public", "scripts", "data", "test"):
+        for path in (ROOT / folder).rglob("*"):
+            rel = path.relative_to(ROOT)
+            if path.is_file() and not any(k.startswith(".") or k == "__pycache__" for k in rel.parts):
+                paths.append(rel.as_posix())
+    digest = hashlib.sha256()
+    for name in sorted(paths):
+        file_sha = hashlib.sha256((ROOT / name).read_bytes()).hexdigest()
+        digest.update(f"{name}\0{file_sha}\n".encode("utf-8"))
+    return digest.hexdigest()
+
+
 def collect(paths):
+    source = source_hash()
     files = {}
     total = 0
     for path in paths:
         part = json.loads(Path(path).read_text())
+        require(part.get("source") == source, f"Different source tree, rerun: {path}")
         info = part["totals"]
         require(info["tests"] == info["passed"] > 0 and
                 not any(info[k] for k in ("failed", "skipped", "cancelled", "todo")),
@@ -36,10 +52,11 @@ def collect(paths):
         for name, record in part["files"].items():
             require(name not in files, f"Duplicate test source: {name}")
             files[name] = record
-    return {"tests": total, "files": files}
+    return {"source": source, "tests": total, "files": files}
 
 
 def validate(data):
+    require(data.get("source") == source_hash(), "Sources have changed. Rerun tests before updating acceptance.")
     tests = {str(p.relative_to(ROOT)) for p in (ROOT / "test").glob("v2*.test.js")}
     tests.add("test/clientAddresses.test.js")  # ISO-04 shares the address book with the legacy desk.
     require(tests == set(data["files"]), f"Test file set changed: {tests ^ set(data['files'])}")

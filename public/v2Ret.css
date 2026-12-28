@@ -1,4 +1,7 @@
 .ret-new,.ret-claim {overflow-wrap:anywhere}
+.ret-item,.ret-demo .form {border-top:1px solid #cce9fa;padding-block:12px}
+.ret-claim summary {cursor:pointer}
+.ret-new input[type="checkbox"],.ret-claim input[type="checkbox"] {width:18px;height:18px;display:inline-block;vertical-align:middle;margin-right:5px}
 .ret-new fieldset,.ret-claim fieldset {min-inline-size:0;margin:0}
 .ret-new input,.ret-claim input,.ret-new select,.ret-claim select {max-width:100%}
 .ret-new .btn,.ret-claim .btn {max-width:100%;white-space:normal}

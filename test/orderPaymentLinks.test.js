@@ -133,6 +133,10 @@ test('Рабочие заказы Сбера, запрет выдачи, ран�
     assert.equal(calls.length,0);
     assert.equal(sent.length,0);
     const login=await fetch(base+'/login',{method:'POST',body:new URLSearchParams({phone:user.phone,password}),redirect:'manual'});
+    // With redirect: 'manual', fetch resolves on headers. express-session keeps
+    // the response open until PostgreSQL has saved the login or flash message.
+    assert.equal(login.status,302);
+    await login.text();
     const headers={cookie:login.headers.get('set-cookie').split(';')[0]};
     const card=async()=>(await fetch(base+path,{headers})).text();
     const page=await card();
@@ -143,7 +147,9 @@ test('Рабочие заказы Сбера, запрет выдачи, ран�
     const form=await (await fetch(base+'/manager/orders/new',{headers})).text();
     const token=form.match(/(?:name="token"\s+value|data-token)="([^"]+)"/)[1];
     const body=new URLSearchParams({...req(o,'create').body,token});
-    assert.equal((await fetch(base+path+'/payment',{method:'POST',headers,body,redirect:'manual'})).status,303);
+    const denied=await fetch(base+path+'/payment',{method:'POST',headers,body,redirect:'manual'});
+    assert.equal(denied.status,303);
+    await denied.text();
     assert.match(await card(),/Новые ссылки на оплату через Сбер больше не выдаются/);
     assert.equal((await db.query('SELECT 1 FROM order_payment_links')).rowCount,0);
     assert.equal((await db.query('SELECT 1 FROM order_payment_checks')).rowCount,0);

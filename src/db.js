@@ -58,7 +58,7 @@ async function migrate(db = pool) {
   await db.query(require('./phones').schema);
   await db.query(require('./analytics').schema);
   if (iamEnabled()) {
-    const files = ['v2-iam.sql','v2-crm.sql','v2-identity.sql','v2-invitation.sql','v2-shop.sql','v2-sku.sql','v2-level.sql','v2-led.sql','v2-commerce.sql','v2-ship.sql','v2-ord.sql','v2-ut.sql','v2-pay.sql','v2-ret.sql','v2-kit.sql','v2-ops.sql','v2-msg.sql','v2-home.sql','v2-rep.sql'];
+    const files = ['v2-iam.sql','v2-crm.sql','v2-identity.sql','v2-invitation.sql','v2-shop.sql','v2-sku.sql','v2-level.sql','v2-led.sql','v2-commerce.sql','v2-ship.sql','v2-ord.sql','v2-ut.sql','v2-pay.sql','v2-ret.sql','v2-kit.sql','v2-ops.sql','v2-msg.sql','v2-home.sql','v2-rep.sql','v2-cut.sql'];
     await db.query(files.map(file => readFileSync(join(__dirname,'db',file),'utf8')).join('\n'));
   }
   const client=await db.connect();

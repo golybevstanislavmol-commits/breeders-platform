@@ -1,6 +1,7 @@
 'use strict';
 
-const {ref,zero}=require('../../onec/identity');
+const {ref,zero,variant}=require('../../onec/identity');
+const {validDay}=require('../../delivery/runs');
 const {cents}=require('../../money');
 const {packagePrice}=require('../../onec/wholesale');
 const {CatalogError,checkLoss,lossLimit}=require('../../catalogImportGuard');
@@ -76,61 +77,115 @@ async function settings(db,actor,body) {
   await audit(db,actor,'settings');
 }
 
-async function priceSnapshot(db,cfg,packet,products){
-  const rows=packet.rows;
+function timestamp(s){
+  if(typeof s!=='string'||!validDay(s.slice(0,10))||
+    !/^\d{4}-\d\d-\d\dT(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d+)?(?:Z|[+-]\d\d:\d\d)?$/.test(s))return NaN;
+  return Date.parse(s+(/Z$|[+-]\d\d:\d\d$/.test(s)?'':'+03:00'));
+}
+
+// A complete price slice can leave an individual package without an offer.
+// It cannot silently erase a group, or remove a previous offer without a row.
+async function priceRecords(db,cfg,rows,products){
   ensure(Array.isArray(rows) && rows.length,'Пустой регистр цен.');
-  const perItem=new Map();
-  for (const r of rows){
-    const item=ref(r?.Номенклатура_Key);
-    ensure(item && ref(r.ВидЦены_Key) && ['ХарактеристикаЦО_Key','УпаковкаЦО_Key','Упаковка_Key'].every(k=>Object.hasOwn(r,k)));
-    if(!perItem.has(item)) perItem.set(item,[]);
-    perItem.get(item).push({...r,Номенклатура_Key:item,ВидЦены_Key:ref(r.ВидЦены_Key)});
-  }
-  const valid=[];
+  const perItem=new Map(),latest=new Map();
   const now=Date.now();
+  for(const r of rows){
+    const item=ref(r?.Номенклатура_Key),type=ref(r?.ВидЦены_Key);
+    ensure(item && type && ['ХарактеристикаЦО_Key','УпаковкаЦО_Key','Упаковка_Key'].every(k=>Object.hasOwn(r,k)&&variant(r[k])));
+    if(type!==cfg.owner && type!==cfg.breeder)continue;
+    const time=timestamp(r.Period);
+    ensure(Number.isFinite(time)&&['string','number'].includes(typeof r.Цена)&&
+      /^\d+(?:\.\d+)?$/.test(String(r.Цена).trim())&&Number.isFinite(+r.Цена),'Проверьте величину и период цены.');
+    if(time>now)continue;
+    const key=[item,type,variant(r.ХарактеристикаЦО_Key),variant(r.УпаковкаЦО_Key)].join('/');
+    const old=latest.get(key);
+    if(old && old.time>time)continue;
+    const conflict=old?.time===time&&(old.conflict||+old.row.Цена!==+r.Цена||variant(old.row.Упаковка_Key)!==variant(r.Упаковка_Key));
+    latest.set(key,{time,conflict,row:{...r,Номенклатура_Key:item,ВидЦены_Key:type}});
+  }
+  for(const {conflict,row} of latest.values()){
+    ensure(!conflict,'Для одной фасовки пришли разные цены на один момент.');
+    const key=row.Номенклатура_Key;
+    if(!perItem.has(key)) perItem.set(key,[]);
+    perItem.get(key).push(row);
+  }
+  const valid=[],explicitZero=new Set();
   for (const p of products){
     const data=perItem.get(p.onec_ref)||[];
     for (const group of ['owner','breeder']){
       const amount=cents(packagePrice(p,data,cfg[group],now));
       const result=await price({}, {group,[group+'Price']:amount});
-      if (!result.purchasable) continue;
+      if (!result.purchasable){
+        const matching=data.filter(r=>r.ВидЦены_Key===cfg[group]&&variant(r.ХарактеристикаЦО_Key)===variant(p.onec_variant));
+        const exact=matching.filter(r=>variant(r.УпаковкаЦО_Key)===p.onec_pack);
+        const basis=exact.length?exact:matching.filter(r=>[zero,p.baseUnit].includes(variant(r.УпаковкаЦО_Key)));
+        if(basis.length){
+          ensure(basis.every(r=>+r.Цена===0),'Некорректная стоимость или единица измерения фасовки.');
+          explicitZero.add(p.id+'/'+cfg[group]);
+        }
+        continue;
+      }
       valid.push({id:p.id,kind:cfg[group],item:p.onec_ref,variant:p.onec_variant||zero,
         pack:p.onec_pack,units:p.onec_units,cents:result.cents});
     }
   }
-  ensure(valid.length,'В снимке нет цен по известным артикулам и видам цен.');
   const old=await db.query('SELECT product_id,price_type FROM sku_prices');
   for (const type of [cfg.owner,cfg.breeder]){
     const previous=old.rows.filter(x=>x.price_type===type);
     const current=new Set(valid.filter(x=>x.kind===type).map(x=>x.id));
+    ensure(current.size,'В снимке нужны действующие цены обеих групп.');
+    ensure(previous.every(x=>current.has(x.product_id)||explicitZero.has(x.product_id+'/'+type)),
+      'Прежняя цена отсутствует. Проверьте полноту данных или передайте явное обнуление.');
     checkLoss('Проверка цен',previous.length,previous.filter(x=>current.has(x.product_id)).length,lossLimit());
   }
+  return valid;
+}
+async function writePrices(db,valid,version){
   await db.query('DELETE FROM sku_prices');
   await db.query(`INSERT INTO sku_prices(product_id,price_type,item,variant,pack,coefficient,cents,version)
     SELECT id,kind,item,variant,pack,units,cents,$2 FROM jsonb_to_recordset($1) AS p
     (id integer,kind uuid,item uuid,variant uuid,pack uuid,units integer,cents bigint)`,
-    [JSON.stringify(valid),packet.version]);
+    [JSON.stringify(valid),version]);
 }
 
 const versions={prices:'price_version',stock:'stock_version',xml:'xml_version'};
-async function publish(db,actor,packet,revision){
+async function prepare(db,actor,packet,revision){
   const cfg=await lockAdmin(db,actor,revision);
-  ensure(packet?.complete===true && !packet.nextLink && typeof packet.type==='string' && Object.hasOwn(versions,packet.type) && integer(packet.version));
-  const key=versions[packet.type];
-  ensure(packet.version>cfg[key],'Эта версия уже принята или устарела.',409);
+  const {complete,unpack}=require('./skuOdata');
+  ensure(complete(packet)&&packet.complete===true&&integer(packet.version)&&
+    typeof packet.type==='string'&&(packet.type==='ut'||Object.hasOwn(versions,packet.type)));
+  const types=packet.type==='ut'?['prices','stock']:[packet.type];
+  ensure(types.every(type=>packet.version>cfg[versions[type]]),'Эта версия уже принята или устарела.',409);
   const {rows:products}=await db.query(`SELECT * FROM products
     WHERE onec_ref IS NOT NULL ORDER BY id FOR UPDATE`);
   ensure(products.length && products.every(p=>ref(p.onec_ref)&&ref(p.onec_pack)&&integer(p.onec_units)&&!p.onec_issue),
     'Нужны проверенные связи фасовок с 1С.');
-  try {
-    if (packet.type==='prices') await priceSnapshot(db,cfg,packet,products);
-    if (packet.type==='stock') await require('./skuStock').snapshot(db,packet,products);
-    if (packet.type==='xml') await require('./skuContent').applyXml(db,packet,products);
-  } catch(e) {
-    if(e instanceof CatalogError) ensure(false,e.message);
+  const data=packet.type==='ut'?unpack(packet,products,cfg):packet;
+  try{
+    const prices=types.includes('prices')?await priceRecords(db,cfg,data.rows,packet.type==='ut'?data.products:products):null;
+    const stocks=types.includes('stock')?await require('./skuStock').records(db,data,products,cfg,packet.type==='ut'):null;
+    return {cfg,prices,stocks,types,products,names:packet.type==='ut'?data.names:null};
+  }catch(e){
+    if(e instanceof CatalogError)ensure(false,e.message);
     throw e;
   }
-  await db.query(`UPDATE sku_config SET ${key}=$1`,[packet.version]);
+}
+async function preview(db,actor,packet,revision){
+  ensure(packet?.type!=='xml','Для сверки цен и остатков выберите снимок УТ.');
+  return prepare(db,actor,packet,revision);
+}
+async function publish(db,actor,packet,revision){
+  const {prices,stocks,types,products}=await prepare(db,actor,packet,revision);
+  if(prices)await writePrices(db,prices,packet.version);
+  if(stocks)await require('./skuStock').write(db,stocks,packet.version);
+  if(packet.type==='xml'){
+    try{await require('./skuContent').applyXml(db,packet,products);}
+    catch(e){
+      if(e instanceof CatalogError)ensure(false,e.message);
+      throw e;
+    }
+  }
+  await db.query('UPDATE sku_config SET '+types.map(t=>versions[t]+'=$1').join(','),[packet.version]);
   await audit(db,actor,packet.type);
 }
-module.exports={ensure,integer,parse,price,supply,bands,band,importState,override,config,settings,publish,lockAdmin,audit};
+module.exports={ensure,integer,timestamp,parse,price,supply,bands,band,importState,override,config,settings,preview,publish,lockAdmin,audit};

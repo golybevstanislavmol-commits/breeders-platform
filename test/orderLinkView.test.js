@@ -57,7 +57,7 @@ test('В кабинете покупателя оплачивается толь
   assert.ok(page.includes('href="'+url+'"'));
   assert.match(page,/Оплатить заказ/);
   assert.match(page,/307,85 ₽/);
-  assert.match(page,/05\.04\.99, 21:30 МСК/);
+  assert.doesNotMatch(page,/Оплатить можно до|05\.04\.99|21:30 МСК/);
   assert.doesNotMatch(page,/79000000001|Сообщение|value="(?:sms|sync|renew)"|name="code"/);
   assert.doesNotMatch(buyer(null),/o-payment/);
   for (const [state,label] of Object.entries({

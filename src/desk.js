@@ -142,7 +142,7 @@ function register({app,pool,admin,wrap,flash,page,inTx,normPhone,checkoutConfig,
       // Баланс нужен только после выбора конкретного клиента, не для всей выдачи.
       if (req.query.info==='points') return res.json(await D.pointsInfo(pool,req.user,req.body));
       const lookup=req.query.info==='phone' && await D.buyerPhone(pool,req.user,req.body.phone,req.body.search==='1');
-      const clients=lookup ? lookup.items : await D.clients(pool,req.user,D.text(req.body.q));
+      const clients=lookup ? lookup.items : await D.clients(pool,req.user,D.text(req.body.q,160));
       const saved=await addresses.available(pool,clients.filter(c=>!c.stopped&&!c.firstOrder).map(c=>c.subject));
       for (const c of clients) c.hasAddresses=saved.has(c.subject);
       res.json({items:clients.map(clientForForm),conflict:lookup?lookup.conflict:undefined});

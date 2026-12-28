@@ -248,7 +248,7 @@ function form({ base, token, key, cfg, client, managers, actorId, repeat = null,
         </div>
         ${edit ? buyerFields(client, previous) : html`<div id="df-find">
           <div class="df-row">
-            <input id="df-client" type="search" aria-label="Поиск клиента" placeholder="Телефон, имя или питомник" maxlength="100">
+            <input id="df-client" type="search" aria-label="Поиск клиента" placeholder="Питомник, имя или телефон" maxlength="160">
             <button type="button" class="df-link" id="df-create">+ Новый клиент</button>
           </div>
           <div class="df-results" id="df-clients" aria-live="polite"></div>
@@ -405,7 +405,7 @@ function form({ base, token, key, cfg, client, managers, actorId, repeat = null,
     <script src="/deskPoints.js?v=4" defer></script>`}
   <script src="/deskOffers.js?v=1" defer></script>
   ${!edit && !repeat && html`<script src="/deskBuyerLookup.js?v=1" defer></script>`}
-  <script src="/deskForm.js?v=41" defer></script>`;
+  <script src="/deskForm.js?v=42" defer></script>`;
 }
 
 module.exports = { form, clientForForm };

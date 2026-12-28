@@ -227,6 +227,75 @@ test('Проверка расходного ордера отдельно от �
     assert.doesNotMatch(html,/<номер>|К получению курьером|00УТ-000456 · проведён/);
   });
 
+  await t.test('До банковской операции правка по ссылке сохраняет форму 1С. Уже открытая форма не обходит блокировку',async t=>{
+    state='clear';
+    const item=await one(`INSERT INTO products(brand,name,sku,price,stock)
+      VALUES ('Тест','Корм','A-2',350,5) RETURNING id,sku,price`);
+    const addr={city:'Москва',street:'Тестовая 1'};
+    const payment={payment:'online',sberLink:true,sberNumberLink:true,onecPaymentForm:'Безналичная'};
+    const {id}=await one(`INSERT INTO orders(user_id,items,total,address,details,onec_auto)
+      VALUES ($1,$2,350,'Москва, Тестовая 1',$3,true) RETURNING id`,
+      [buyer.id,JSON.stringify([{product_id:item.id,sku:item.sku,name:'Корм',qty:1,price:item.price}]),
+        {...payment,method:'courier',addr,delivery_price:0,phone:buyer.phone}]);
+    const ref=randomUUID();
+    await db.query("INSERT INTO ut_orders(order_id,state,job) VALUES($1,'synced',$2)",
+      [id,{...job,ref,dispatch:true,doc:{СуммаДокумента:350},invoice:{ref:randomUUID(),posted:true},
+        shipment:{orders:[],checkedAt:new Date().toISOString()}}]);
+    const path='/manager/orders/'+id;
+    const card=async()=> (await manager(path)).text();
+    const edit=body=>manager(path+'/edit',body);
+    assert.equal((await edit()).status,409);
+    for(const opts of [{stale:true},{payment:'partial',paid:100},{payment:'paid',paid:35000}]){
+      await snapshot(id,opts);
+      const blocked=await card();
+      assert.doesNotMatch(blocked,/>Изменить заказ</);
+      assert.match(blocked,opts.stale?/после сверки оплаты/:/В 1С уже есть оплата/);
+      assert.equal((await edit()).status,409);
+      await db.query('DELETE FROM ut_payment_snapshots WHERE ref=$1',[ref]);
+    }
+    await snapshot(id);
+    const page=await card();
+    assert.ok(page.includes('href="'+path+'/edit'));
+    const warehouseUrl=page.match(/data-warehouse-check="([^"]+)"/)[1];
+    assert.deepEqual(await (await manager(warehouseUrl)).json(),{state:'clear'});
+    assert.equal((await customer(path+'/edit')).status,403);
+    assert.equal((await admin('/admin/desk/'+id+'/edit')).status,200);
+    const prepare=async()=>{
+      const res=await edit();
+      assert.equal(res.status,200);
+      const form=await res.text();
+      const payments=form.match(/<select name="payment"[^>]*>([^]*?)<\/select>/)[1];
+      assert.match(payments,/value="online"[^>]+selected/);
+      assert.equal(payments.match(/<option/g).length,1);
+      const field=name=>form.match(new RegExp('name="'+name+'" value="([^"]+)"'))[1];
+      const token=field('token'),version=field('version');
+      const lock=await manager(path+'/lock',{token,version,op:'acquire'});
+      assert.equal(lock.status,200);
+      return {token,version,lease:(await lock.json()).lease,revision:field('revision'),subject:'u'+buyer.id,
+        lines:JSON.stringify([{...item,qty:2}]),payment:'online',method:'courier',...addr,expected_delivery:'0'};
+    };
+    const queue=t.mock.method(require('../src/onec/queue'),'deskRevision',async()=>{});
+    const first=await prepare();
+    for(const bad of [{payment:'qr_cash'},{onecPaymentForm:'Наличная'},{sberLink:'false'},{sberNumberLink:'false'}])
+      assert.equal((await edit({...first,...bad})).status,400);
+    assert.equal(queue.mock.callCount(),0);
+    const saved=await edit(first);
+    assert.equal(saved.status,200,await saved.text());
+    const revision=queue.mock.calls[0].arguments[3];
+    assert.equal(revision.total,700);
+    for(const [key,value] of Object.entries(payment))assert.equal(revision.details[key],value);
+    const second=await prepare();
+    await db.query(`INSERT INTO order_payment_links
+      (code,order_id,bank_number,edit_revision,amount_kopecks,actor,expires_at,closed_at)
+      VALUES ($1,$2,$3,0,35000,$4,now()+interval '1 hour',now())`,[randomUUID(),id,randomUUID(),staff.id]);
+    assert.equal((await edit(second)).status,409);
+    assert.equal(queue.mock.callCount(),1);
+    await manager(path+'/lock',{token:second.token,lease:second.lease,op:'release'});
+    assert.equal((await manager(warehouseUrl)).status,409);
+    assert.equal((await edit()).status,409);
+    assert.doesNotMatch(await card(),/>Изменить заказ</);
+  });
+
   const cancellable=async({paymentReview=false,viewer=manager}={})=>{
     const o=await one(`INSERT INTO orders(user_id,items,total,points_used,address,details,onec_auto,status)
       VALUES ($1,$2,350,10,'Тестовая 1',$3,true,'confirmed') RETURNING *`,

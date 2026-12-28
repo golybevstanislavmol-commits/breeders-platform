@@ -105,6 +105,50 @@ function courierState(){
  return {...s,revise};
 }
 
+test('Оплата по ссылке · пустая форма «Любая» не разрешает изменение формы в УТ',async()=>{
+ for(const step of ['before','patch','post','same']){
+  const {io,job,edit,sync}=state();
+  await sync();
+  edit(4);
+  job.revision.details.payment='online';
+  io.x.ФормаОплаты=step==='before'?'Наличная':'';
+  if(step==='patch'||step==='post'){
+   const write=io[step];
+   io[step]=async(...args)=>{await write(...args);io.x.ФормаОплаты='Наличная'};
+  }
+  const run=()=>exchange(job,p=>Object.assign(job,p),io,null,null,null,async()=>{});
+  if(step==='same'){
+   await run();
+   assert.equal(io.invoice.patches,1);
+  }else{
+   await assert.rejects(run(),/форму оплаты/i);
+   assert.equal(io.patches,step==='before'?0:1);
+   assert.equal(io.posts,step==='post'?2:1);
+   assert.equal(io.invoice.patches,0);
+  }
+ }
+});
+
+test('Оплата по ссылке · потеря ответа правки не повторяет PATCH или проведение, счёт остаётся один',async()=>{
+ for(const step of ['patch','post']){
+  const {io,job,edit,sync}=state();
+  await sync();
+  edit(4);
+  job.revision.details.payment='online';
+  const save=p=>Object.assign(job,p), calls=[];
+  const retry=()=>exchange(job,save,io,null,null,null,async amount=>calls.push(amount));
+  const write=io[step];
+  io[step]=async(...args)=>{await write(...args);throw Error('timeout')};
+  await assert.rejects(retry(),/timeout/);
+  io[step]=write;
+  const result=await retry();
+  assert.deepEqual(calls,[30.03,40.04]);
+  assert.equal(result.invoice.ref,job.invoice.ref);
+  assert.equal(io.invoice.x.СуммаДокумента,40.04);
+  assert.deepEqual([io.patches,io.posts,io.invoice.creates,io.invoice.patches],[1,2,1,1]);
+ }
+});
+
 test('Курьер · смена только способа оплаты менеджером меняет информацию для курьера без правки товаров',async()=>{
  const {io,sync,revise}=courierState();
  await sync();

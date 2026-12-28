@@ -454,6 +454,9 @@ function detail(base,o,events,token,assign,snapshot,runs,data,row) {
   const retry=!readOnly&&o.retry_edit&&o.warehouse_state==='clear';
   const reconcile=!admin && !readOnly && data.lead && require('./deskReconcile').available(o);
   const blocked=readOnly||retry?null:flow.editBlock(o);
+  const missingNumber=!readOnly&&o.exchange==='error'&&!o.remote_number&&!o.remote_ref;
+  const deliveryRetry=require('./onec/deliveryRetry');
+  const safeReason=[deliveryRetry.incomplete,deliveryRetry.duplicate,deliveryRetry.exists].includes(o.exchange_error);
   const [statusLabel,tone]=paymentStatus(o);
   const delivery=deliveryLabel(o);
   const next=flow.nextStatuses(o).find(s=>s!=='cancelled' && (admin || s!=='confirmed'));
@@ -469,6 +472,12 @@ function detail(base,o,events,token,assign,snapshot,runs,data,row) {
             ${o.checkoutLink ? paymentBadge(o.checkoutLink) : !o.ut_payment && html`<span class="ds-state ds-payment-${tone}">${statusLabel}</span>`}</div>
         </div>
         ${orderNumber(o)}
+        ${missingNumber&&html`<div class="ds-tip" role="status">
+          ${o.canChoosePoint?html`<b>Заказ не отправлен в 1С</b>
+            <p>Не удалось однозначно определить точку доставки. Проверьте адрес и зону.</p>
+            <a class="ds-btn ds-soft" data-write href="${base}/${o.id}/delivery-point${search(data,row)}">Проверить точки доставки</a>`
+           :html`<b>Номер заказа 1С не получен</b><p>${safeReason?o.exchange_error:'Обмен остановлен. До сверки с администратором не создавайте заказ повторно.'}</p>`}
+        </div>`}
         <small>${channel(o)} · ${stamp(o.created_at)} МСК${admin?' · '+owner(o):''}</small>
         ${itemNotice(events)}
         ${admin && amountWarning(o,true)}
@@ -483,7 +492,9 @@ function detail(base,o,events,token,assign,snapshot,runs,data,row) {
           <p>Товары после правки · ${rub(o.retry_edit.total)}</p>
           <button class="ds-btn" data-write name="status" value="retry_edit" ${warehouseGuard(o)} ${o.warehouse_check && 'disabled'}>Повторить отправку правки в 1С</button>
         </form>`}
-        ${!readOnly && !o.lock_id && !retry && (!seriesIssue(o)||blocked) && blocked!==flow.paymentEditBlock && (blocked ? html`<small>${blocked} ${['queued','working'].includes(o.exchange)&&html`<a data-refresh-exchange href="${base}/${o.id}${search(data,row)}">Обновить статус</a>`}</small>` : html`<a class="ds-btn ds-soft" data-write href="${base}/${o.id}/edit${search(data,row)}" ${warehouseGuard(o)}>${o.my_draft?'Продолжить редактирование':'Изменить заказ'}</a>`)}
+        ${!missingNumber && !readOnly && !o.lock_id && !retry && (!seriesIssue(o)||blocked) && (blocked
+          ? html`<small>${blocked} ${['queued','working'].includes(o.exchange)&&html`<a data-refresh-exchange href="${base}/${o.id}${search(data,row)}">Обновить статус</a>`}</small>`
+          : html`<a class="ds-btn ds-soft" data-write href="${base}/${o.id}/edit${search(data,row)}" ${warehouseGuard(o)}>${o.my_draft?'Продолжить редактирование':'Изменить заказ'}</a>`)}
         ${!admin && !readOnly && html`<div class="ds-pair ds-tip"><b>${o.owner_id?'Ответственный · '+o.owner:'Без ответственного'}</b>
           ${data.lead && !o.lock_id && !o.stopped && html`<a data-write href="${profile}${profile.includes('?')?'&':'?'}assign=1#responsible">${o.owner_id?'Передать клиента':'Назначить ответственного'} →</a>`}</div>`}
         ${o.onec_manager_name && html`<p><b>Менеджер 1С</b> · ${o.onec_manager_name}</p>`}

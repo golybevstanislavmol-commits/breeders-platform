@@ -447,9 +447,11 @@ test('Рабочее место менеджера на изолированно
     try {
       Object.assign(process.env,{ONEC_ORDER_EXCHANGE:'1',ONEC_ORDER_AUTO:'1',ONEC_ORDER_MODE:'retail'});
       const record=await require('../src/deskData').order(db,{id:first.id,role:'manager'},String(id));
-      assert.equal(flow.editBlock(record),flow.paymentEditBlock);
+      const reason=flow.editBlock(record);
+      assert.ok(reason);
       const panel=require('../src/deskView').detail(desk,record,[],token,null,new Map(),[],{rows:[]},0);
-      assert.doesNotMatch(String(panel),/Сначала согласуйте изменение оплаты|>Изменить заказ<|Нестандартный формат телефона/);
+      assert.ok(String(panel).includes(reason),'Вместо скрытой кнопки показываем причину');
+      assert.doesNotMatch(String(panel),/>Изменить заказ<|Нестандартный формат телефона/);
     } finally {
       for (const k of ['ONEC_ORDER_EXCHANGE','ONEC_ORDER_AUTO','ONEC_ORDER_MODE']) {
         if (oldEnv[k]===undefined) delete process.env[k];

@@ -24,6 +24,7 @@ const { ref: itemRef } = require('./onec/identity');
 const lineStatus = require('./onec/lineStatus');
 const { archived } = require('./orderProducts');
 const utPayment = require('./utPaymentView');
+const onlineEdit = require('./onec/onlineEdit');
 const labels = require('./services/clientLabels');
 
 class DeskError extends Error {
@@ -274,7 +275,7 @@ async function seriesAlerts(db,user) {
 const myDraft = param => `EXISTS(SELECT FROM order_edit_drafts d WHERE d.order_id=o.id AND d.editor_id=${param}) AS my_draft`;
 const linkedArchive = `(SELECT a.id FROM archive_orders a WHERE a.ref=${utPayment.shopRef}
   AND NOT (a.data ? 'redacted')) AS archive_id`;
-const paymentFields = `${utPayment.shopField},${cancelPayment.bankFields}`;
+const paymentFields = `${onlineEdit.fields},${cancelPayment.bankFields}`;
 const orderFilters=require('./deskOrderFilters');
 const pageSize = 25;
 async function list(db,user,query,{preview=false,compact=false}={}) {
@@ -779,7 +780,9 @@ async function lockedOrder(db,req) {
     check(result.rowCount,'Клиент недоступен',404);
   }
   // Пока ждали блокировку заказа, транзакция обмена могла успеть создать задание.
-  const link=(await db.query(`SELECT ${syncFields} FROM ut_orders ut WHERE order_id=$1 FOR UPDATE`,[o.id])).rows[0];
+  // На время ожидания могла начаться оплата. Читаем её вместе с актуальным заданием.
+  const link=(await db.query(`SELECT ${syncFields},${onlineEdit.fields}
+    FROM ut_orders ut JOIN orders o ON o.id=ut.order_id WHERE ut.order_id=$1 FOR UPDATE OF ut`,[o.id])).rows[0];
   Object.assign(o,link||{exchange:null,remote_ref:null,remote_version:null,retail_edit:false});
   return o;
 }

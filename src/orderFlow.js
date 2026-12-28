@@ -34,7 +34,10 @@ function editBlock(o) {
     if (o.exchange!=='synced' || !o.onec_auto || !o.retail_edit || !o.remote_ref || !o.remote_version ||
       o.warehouse_state!=='clear' || !require('./onec/intake').enabled() || !require('./onec/intake').retail())
       return 'Заказ связан с 1С. Для правки нужна успешная сверка документа и резерва.';
-    if (o.details?.payment_review || requiresPaymentReview(o.details?.payment))
+    if (o.details?.payment==='online') {
+      const reason=require('./onec/onlineEdit').reason(o);
+      if (reason) return reason;
+    } else if (o.details?.payment_review || requiresPaymentReview(o.details?.payment))
       return paymentEditBlock;
   }
   if (!o.assignable) return 'Карточка клиента недоступна для изменения заказа.';

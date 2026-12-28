@@ -34,7 +34,9 @@ function panel(o,row,suggestion,client){
  ${!enabled()?html`<p>Запись отключена. Для запуска нужен ONEC_ORDER_EXCHANGE=1 на сервере.</p>`:''}
  ${enabled()&&row?.state==='error'&&!j.ref&&!j.attempted?html`<form method="post" action="${path}/discard">
  <button class="btn small ghost">Снять с очереди до отправки</button></form>`:''}
- ${enabled()&&['error','synced'].includes(row?.state)?html`<form method="post" action="${path}/retry">
+ ${enabled()&&j?.action==='prepare'&&require('./deliveryPoints').isPointIssue(row?.error)?html`
+ <a class="btn small ghost" href="/admin/desk/${o.id}/delivery-point">Проверить точки доставки</a>`:
+ enabled()&&['error','synced'].includes(row?.state)?html`<form method="post" action="${path}/retry">
  <button class="btn small ghost">${j.action==='poll'?'Обновить из 1С':'Повторить с проверкой номера'}</button></form>`:''}
  ${o.status==='confirmed'&&!blocked&&(!row||!o.details?.offer&&enabled()&&row.state==='synced'&&j.remote==='КОбеспечению')?html`
  <form method="post" action="${path}/plan">
@@ -112,6 +114,8 @@ function register({app,pool,admin,wrap,flash,inTx,render}){
   await inTx(async db=>{
    const {row}=await locked(db,id);
    check(enabled()&&['error','synced'].includes(row?.state),'Обмен недоступен');
+   check(row.job.action!=='prepare'||!require('./deliveryPoints').isPointIssue(row.error),
+    'Откройте карточку заказа и проверьте точку доставки.');
    // Ручной повтор до первого фонового опроса также должен только читать УТ.
    const recover=row.state==='error'&&row.job.action==='create'&&row.error===require('./incoming').divisionError;
    await enqueue(db,id,req.user.id,recover?{...row.job,action:'recoverDivision'}:row.job);

@@ -363,6 +363,41 @@ test('Клиенты менеджера, контакты и общая исто
       VALUES ($1,'УТ-55',now(),true,$2,200,'руб',$3,$4)`,
     [randomUUID(),status,[c.phone],{name,kennel,note,lines:[{qty:1,name:'Корм'}],...extra}]);
 
+  await t.test('Поиск по каждому питомнику из кабинета показывает клиента коллеги один раз и сохраняет раздельное редактирование',async()=>{
+    const breeder=await user('+79000000381','Покупатель с двумя сайтами');
+    const subject='u'+breeder.id;
+    await assign(subject,other);
+    const contact=await archived(breeder.phone,'Однофамилец из архива');
+    await assign('c'+contact.id,manager);
+    await db.query("UPDATE users SET kennel='Роща; Старый маяк' WHERE id=$1",[breeder.id]);
+    await db.query(`INSERT INTO kennel_sites(user_id,slug,title,published,about) VALUES
+      ($1,'north-1','Северный   Мёд',false,'Скрытое описание'),
+      ($1,'north-2','Северный берег',true,NULL),
+      ($1,'north-3','РОЩА',true,NULL)`,[breeder.id]);
+    const team=q=>page('/manager?team=1&q='+encodeURIComponent(q));
+    const data=await require('../src/managerClients').list(db,employee,{team:'1',q:'северный'});
+    assert.equal(data.all,1);
+    assert.deepEqual(data.rows.map(r=>r.subject),[subject]);
+    for (const q of ['северный','ЕРНЫЙ  меД','ый   БЕР','роща','старый маяк']) {
+      const html=await team(q);
+      assert.match(html,/Покупатель с двумя сайтами →/);
+      assert.match(html,/Роща · Старый маяк · Северный Мёд · Северный берег/);
+      assert.doesNotMatch(html,/Однофамилец из архива|Скрытое описание|РОЩА/);
+    }
+    assert.doesNotMatch(await list('Северный'),/Покупатель с двумя сайтами →/);
+    assert.doesNotMatch(await page('/manager?team=1&owner='+manager.id+'&q=Северный'),/Покупатель с двумя сайтами →/);
+    assert.doesNotMatch(await team('Скрытое описание'),/class="mc-row"/);
+    const path='/manager/'+subject;
+    const card=await page(path);
+    assert.match(card,/Северный Мёд/);
+    assert.match(card,/name="kennel_names" value="Роща; Старый маяк"/);
+    const {action,body}=await kennelForm(path);
+    assert.equal((await get(action,{...body,kennel_names:'Новый маяк'})).status,303);
+    assert.match(await team('Северный мед'),/Новый маяк · Северный Мёд/);
+    assert.equal((await one('SELECT kennel FROM users WHERE id=$1',[breeder.id])).kennel,'Новый маяк');
+    assert.deepEqual(await assignment(subject),{manager:other.id,result:'assigned'});
+  });
+
   await t.test('Менеджер меняет питомники клиента коллеги. Поиск учитывает все новые названия, назначение не меняется',async()=>{
     const profile=await user('+79000000071','Богданова Мария');
     const duplicate=await archived(profile.phone,'Другой контакт');

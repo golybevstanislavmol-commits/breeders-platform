@@ -60,7 +60,7 @@ const {phoneSearch:phonePart}=require('./input');
 const latest = `WITH latest AS (
   SELECT DISTINCT ON(subject) subject,manager,result FROM analytics_actions ORDER BY subject,id DESC
 )`;
-const contactOK = `(c.disposition='customer' OR (c.disposition='pending' AND NOT c.suspect))`;
+const {contactOK} = labels;
 
 // A manager order for an archive contact follows the same assignment as the original contact.
 async function clients(db, user, q, subject = null, claim = false, exactPhone = false) {
@@ -87,16 +87,8 @@ async function clients(db, user, q, subject = null, claim = false, exactPhone = 
     l.manager IS NULL AND l.result IS DISTINCT FROM 'stop' AND ${currentStaff}
     AND (${freeAccount} OR ${freeArchive})
   )` : 'false';
-  return (await db.query(`${latest}, buyers AS (
-    SELECT 'u'||u.id subject,u.name,CASE WHEN u.desk_guest THEN '+'||u.phone ELSE u.phone END phone,
-      u.kennel,u.city,u.desk_guest guest,u.id AS uid,NULL::int AS cid
-    FROM users u WHERE NOT u.is_admin AND u.role='breeder' AND u.desk_contact_id IS NULL
-    UNION ALL
-    SELECT 'c'||c.id,coalesce(nullif(trim(c.display_name),''),trim(g.name),''),c.phone,
-      coalesce(nullif(trim(c.kennel),''),g.kennel,''),coalesce(c.city,g.city),true,NULL,c.id
-    FROM archive_contacts c LEFT JOIN users g ON g.desk_contact_id=c.id AND g.desk_guest WHERE ${contactOK}
-  )
-  SELECT b.subject,b.name,b.phone,b.kennel,
+  return (await db.query(`${latest}, ${labels.buyers}
+  SELECT b.subject,b.name,b.phone,b.kennel,b.site_titles,
     CASE WHEN b.cid IS NULL OR NOT b."firstOrder" THEN b.city END AS city,
     b.guest,b.stopped,b."teamOrder",b."firstOrder" FROM (
     SELECT b.*,l.result='stop' stopped,${isStaff(user)?'l.manager IS DISTINCT FROM $1::int':'false'} AS "teamOrder",
@@ -104,12 +96,12 @@ async function clients(db, user, q, subject = null, claim = false, exactPhone = 
     FROM buyers b LEFT JOIN latest l ON l.subject=b.subject
     WHERE CASE WHEN $2::text IS NOT NULL THEN b.subject=$2
       WHEN $5::boolean THEN b.phone=$3 ELSE
-      strpos(${labels.fold("concat_ws(' ',b.name,b.kennel)")},${labels.fold('$3')})>0
+      ${labels.matchesText('$3')}
       OR strpos(b.phone,$4)>0 END${extra}
   ) b
   WHERE b."firstOrder" OR ${allowed(user,'b.subject','b.manager')}
   ORDER BY (right(b.phone,10)=right($4,10)) DESC,nullif(b.name,'') NULLS LAST,b.subject LIMIT 20`,
-  [scope(user),subject,q,digits,exactPhone])).rows.map(labels.display);
+  [scope(user),subject,labels.searchKey(q),digits,exactPhone])).rows.map(labels.display);
 }
 // Проверка и финальная запись учитывают и гостевые номера без плюса,
 // и подтверждённые дополнительные телефоны. Совпадение само по себе

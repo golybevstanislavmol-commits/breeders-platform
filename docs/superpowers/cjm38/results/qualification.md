@@ -97,3 +97,24 @@ node --test --test-concurrency=1 $(ls test/*.test.js | grep -v '^test/v2')
 ```sh
 NODE_ENV=test TEST_PORT=45541 node --test docs/superpowers/cjm38/results/acceptance/mobile.cjs
 ```
+
+## Проверки Railway
+
+28 декабря 2026. На [тестовом сайте](https://ll-preview-staging.up.railway.app/) установлен [коммит 733fa03](https://github.com/golybevstanislavmol-commits/breeders-platform/commit/733fa03e2be164a09c284bba3fb889aa1d260493). Проверенное дерево `017efc3062f13a433b9aac422ab81195a08c5f7e`. Проект `ligalap-v2-test`, среда `staging`, сервис `ll-preview`, развёртывание `c328d5c7-bcc0-4713-a2e1-bfc70da919bc`. Статус SUCCESS. В Railway изменена только привязка к коммиту в `integration/ll-v2`. У тестового сервиса своя база. Коммит с этим протоколом добавляет документацию, развёрнутый код остаётся прежним.
+
+Все 12 проверок получили результат VERIFIED. Время ответа относится к конкретному запросу. Браузерные проверки выполнены без входа. Сценарии с полномочиями сотрудников, покупателями и записями в тестовых заказах проверялись локально. Эти результаты не подтверждают подключение внешних поставщиков.
+
+| Путь | Наблюдение | Проверка Railway |
+|---|---|---|
+| `/health` | HTTP 200 за 217 мс · найдено `ok` | `0c3adae2-24b0-44da-8fd9-944e6b8dfb6b` |
+| `/admin/exchange` | HTTP 403 за 302 мс | `2d70092c-c4e5-43a2-80af-be2af4df6c05` |
+| `/manager/crm/clients` | HTTP 403 за 250 мс | `86468c47-6eca-45c5-bb1a-94b02a326e66` |
+| `/admin/cut` | HTTP 403 за 307 мс | `49e5a8f4-f1de-4254-b8e1-29b9965287a8` |
+| `/admin/sku` | HTTP 403 за 342 мс | `6cba37c2-c326-443f-8d0d-078dc7af835b` |
+| `/manager/sku` | HTTP 403 за 247 мс | `1fdd146f-07fa-4999-ae07-b1cffad3fc1b` |
+| `/manager/v2-returns` | HTTP 403 за 254 мс | `e5fc906e-2d19-4170-8282-c1903776d430` |
+| `/manager/v2-orders` | HTTP 403 за 243 мс | `a833939a-219b-4ee9-a651-ded47b26418a` |
+| `/v2Cut.css` | HTTP 200 за 243 мс · найдено `.cut-review` | `0118bc37-8583-4068-b97d-669bff6934ff` |
+| `/v2Ret.css` | HTTP 200 за 276 мс · найдено `.ret-demo .form` | `8aac8766-0e88-40c3-9128-2222925317ab` |
+| `/app/orders/notifications` | На страницах уведомлений, повторов и питомцев видна кнопка «Подать заявку заводчика». На странице входа найдено поле пароля. | `d227551b-b134-4f5f-a7e3-b1b06151a51a` |
+| `/` | Есть ссылка на заявку заводчика. Через «Новым владельцам» доступна ссылка на заявку семьи. | `320ffc99-d7d1-4a75-b3d0-d8aab9036283` |

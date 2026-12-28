@@ -59,3 +59,28 @@ node scripts/v2-rehearsal.js /путь/к/локальной/копии/пред
 | Частично · симуляция | 19 | UT, PAY, MSG. Проверить реальные форматы и повторную доставку в согласованных тестовых средах 1С, банка и каналов связи. |
 | Частично · нужна сверка | 8 | SKU-01/02, RET-03/05/07/08, CUT-02/04. Нужны контрольные наборы цен, остатков, серий, приёмок и выплат по строкам и обезличенная копия для репетиции перехода. |
 | Выпуск не разрешён | 1 | CUT-05 остаётся закрытым. Слияние в основную ветку и публикация на рабочем сайте не выполняются. |
+
+## Проверки Railway
+
+[Коммит 11bed92](https://github.com/golybevstanislavmol-commits/breeders-platform/commit/11bed929a4b689ab50a85bfe3b6269deafc3c13c) развёрнут на [тестовом стенде](https://ll-preview-staging.up.railway.app/) в проекте `ligalap-v2-test`, окружение `staging`, сервис `ll-preview`. Развёртывание `167ff897-55bc-4ac0-9af5-1e04ae2585df` получило статус SUCCESS. Дерево исходников `93d9056f0bc35a9563f7807f11b6b0223a6367c7`.
+
+Все 16 проверок прошли. Они охватывают общедоступные страницы, статические файлы и ограничения для гостя. Проверки с авторизацией и тестовыми данными выполнены локально. Рабочие интеграции не вызывались. Решение по CUT-05 остаётся прежним.
+
+| Проверка | Результат | Идентификатор проверки Railway |
+| --- | --- | --- |
+| v2-health | `GET https://ll-preview-staging.up.railway.app/health → 200 in 515ms (public)` | 90769bbc-a977-4a1c-9f95-cdfa820a501a |
+| exchange-guard | `GET https://ll-preview-staging.up.railway.app/admin/exchange → 403 in 227ms (public)` | e0de1ee8-245c-4662-a147-a66f41c733ec |
+| crm-guard | `GET https://ll-preview-staging.up.railway.app/manager/crm/clients → 403 in 269ms (public)` | d389a044-24c2-497a-a776-7b1012c997df |
+| cut-admin | `GET https://ll-preview-staging.up.railway.app/admin/cut → 403 in 356ms (public)` | 49598285-3356-4e0c-8220-4363c8077be7 |
+| sku-admin | `GET https://ll-preview-staging.up.railway.app/admin/sku → 403 in 357ms (public)` | b5127335-d7d8-41c2-a380-7641da066bd2 |
+| sku-manager | `GET https://ll-preview-staging.up.railway.app/manager/sku → 403 in 422ms (public)` | e2036598-d866-4f70-b023-8a7e5dd2237c |
+| ret-manager | `GET https://ll-preview-staging.up.railway.app/manager/v2-returns → 403 in 437ms (public)` | 3e886612-66b9-4e53-aea7-9ea2c28748e2 |
+| orders-manager | `GET https://ll-preview-staging.up.railway.app/manager/v2-orders → 403 in 270ms (public)` | e35639c3-b4d2-4252-8761-751242bde454 |
+| cut-assets | `GET https://ll-preview-staging.up.railway.app/v2Cut.css → 200 in 612ms (public)` | 5ad41f64-9807-43c5-bd8e-cd98f1ea47e2 |
+| ret-assets | `GET https://ll-preview-staging.up.railway.app/v2Ret.css → 200 in 270ms (public)` | 90370fdc-8375-466e-864b-425853d51fb9 |
+| profile-guest | `Opened /app/orders/notifications · saw "Подать заявку заводчика" · opened /app/repeat?reminders=1 · saw "Подать заявку заводчика" · opened /app/home/pets · saw "Подать заявку заводчика" · opened /login · found input[name="password"]` | 86428c4d-8fcf-4099-812a-b720d5b5ccc0 |
+| club-guest | `Opened / · found a[href="/join/breeder"] · clicked a[href="/family"] · saw "Новым владельцам" · found a[href="/join/owner"]` | b8ea6f36-1ce3-4e2f-adb5-8f3aad8939cb |
+| shop-packs | `GET https://ll-preview-staging.up.railway.app/iamShop.js → 200 in 330ms (public)` | 3cdee0b0-f2b4-4902-8723-a69d0ad14d5c |
+| basket-comparison | `GET https://ll-preview-staging.up.railway.app/iamShop.css → 200 in 537ms (public)` | bbace69b-e6ec-4950-8bba-6e06904583f7 |
+| rep-packs | `GET https://ll-preview-staging.up.railway.app/v2Rep.css → 200 in 543ms (public)` | ad5d8b29-149c-4f24-aef0-fd1cc120a867 |
+| rep-access | `GET https://ll-preview-staging.up.railway.app/manager/repeat/u1 → 403 in 535ms (public)` | 2ebe9af0-8bfa-424c-a687-af8daaf35644 |

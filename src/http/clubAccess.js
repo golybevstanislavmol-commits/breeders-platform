@@ -9,7 +9,7 @@ const titles = {pending:'Заявка на проверке',clarify:'Менед
   approved:'Вы в клубе! Цены открыты',denied:'Вступление пока не подтверждено'};
 
 function status(m,path) {
-  if(!m) return '';
+  if(!m || m.status==='approved'&&path!=='/app/profile') return '';
   const back=iam.safeTarget(path) ? '?returnTo='+encodeURIComponent(path) : '';
   return html`<section class="iam-status">
     <b>${memberLabel(m.kind)} · ${titles[m.status]}</b>
@@ -51,6 +51,10 @@ const clubAccess=wrap(async (req,res,next)=>{
   }
   const m=req.iam=await iam.resolve(pool,req.user.id);
   req.clubStatus=status(m,path);
+  if(req.method==='GET'&&m?.status==='approved'&&(path==='/app/shop'||path==='/app/home/kennels')){
+    const home=require('../services/v2/home');
+    req.clubStatus=html`${req.clubStatus}${home.orderLine(await home.activeOrders(pool,req),true)}`;
+  }
   const section=path.split('/')[2];
   if(!section || ['application','profile','change-phone','membership','invitation'].includes(section)) return next();
   if(['pets','invitations','site'].includes(section)){

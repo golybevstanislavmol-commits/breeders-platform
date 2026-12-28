@@ -7,7 +7,7 @@ const loadUser = wrap(async (req, res, next) => {
   if (req.session.uid) {
     const { rows } = await pool.query('SELECT * FROM users WHERE id=$1', [req.session.uid]);
     const user = rows[0];
-    if (!user || user.desk_guest || req.session.accessEpoch !== user.access_epoch ||
+    if (!user || user.home_closed_at || user.desk_guest || req.session.accessEpoch !== user.access_epoch ||
         user.role === 'staff_disabled' || (user.staff_login && (!isStaff(user) || req.session.staffEpoch !== user.staff_epoch))) {
       // Не оставляем в прежней сессии проверенные телефоны, коды и привязки.
       const lostManagerRole = req.session.staffEpoch != null && !isStaff(user);

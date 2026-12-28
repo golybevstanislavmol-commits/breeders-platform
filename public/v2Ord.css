@@ -1,0 +1,23 @@
+.ord-form {max-width: 48rem; margin: 1rem auto; position:relative;}
+.ord-form .panel {margin:0; overflow-wrap:anywhere}
+.ord-form details summary {cursor:pointer}
+.ord-alert{border-left:4px solid #d56327;background-color:#fff6ec}
+.ord-rows {padding:0; margin:0; list-style:none}
+.ord-rows li {display:flex; gap:.75rem; align-items:center; flex-wrap:wrap; border-top:1px solid #daebf4; padding:.95rem 0}
+.ord-rows li>div {flex:1; min-width:10rem}
+.ord-rows p {margin:.2rem 0}
+.ord-rows input {max-width:6rem}
+.ord-send {display:flex; align-items:center; flex-wrap:wrap; gap:.8rem; position:sticky; bottom:0; z-index:3;
+  padding:1rem 1rem max(env(safe-area-inset-bottom),1rem); margin:0; border:1px solid #dcecf5; background:white;
+  border-radius:1rem; box-shadow:0 -5px 22px #1951720d}
+.ord-send details {flex:1; min-width:8rem}
+.ord-send details[open] {flex-basis:100%}
+.ord-send summary {font-weight:800; color:#163d57; cursor:pointer}
+.ord-send small {display:block;font-weight:500}
+.ord-break {display:grid; grid-template-columns:auto auto; gap:.45rem; padding:.55rem 0}
+.ord-break dd{text-align:right;margin:0;font-weight:600}
+@media(max-width:500px){
+ .ord-rows li>div {flex-basis:100%}
+ .ord-send {padding:.75rem .65rem max(.75rem,env(safe-area-inset-bottom)); gap:.4rem}
+ .ord-send .btn {font-size:.9rem; min-height:44px; padding:.75rem}
+}

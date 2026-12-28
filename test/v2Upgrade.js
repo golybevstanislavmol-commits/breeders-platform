@@ -93,6 +93,8 @@ async function upgrade(ctx, input) {
   try {
     const before = await copy('template0', async db => {
       await seedLegacy(db);
+      if(input.negative)await db.query(`INSERT INTO points(user_id,amount,reason,ref_type,ref_id)
+        VALUES(1,-200,'redeem','order',2)`);
       return snapshot(db);
     });
     // Исходная БД остаётся неизменной до конца проверки восстановления.

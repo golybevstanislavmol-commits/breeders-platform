@@ -163,7 +163,7 @@ async function pets(req,db) {
       WHERE user_id=p.breeder_id AND published AND (i.kennel_id IS NULL OR id=i.kennel_id)
       ORDER BY id LIMIT 1
     ) k ON true
-    WHERE p.owner_id=$1 ORDER BY p.id`,[req.user.id]);
+    WHERE p.owner_id=$1 AND p.archived IS NULL ORDER BY p.id`,[req.user.id]);
   const selected=req.query.pet;
   if (selected!==undefined && !rows.some(r=>String(r.id)===selected)) {
     throw Object.assign(new Error('Питомец не найден.'),{status:404});

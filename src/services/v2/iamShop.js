@@ -20,20 +20,75 @@ function positiveInt(v) {
   return typeof v === 'string' && /^[1-9]\d{0,9}$/.test(v) && Number(v) <= 2147483647 ? Number(v) : null;
 }
 
-// Одна и та же проекция для поиска, карточки и пересчёта корзины.
-// В режиме ожидания даже внутренние фильтры не получают цену.
+// A real 1C item never falls back to either demo price. Matching the dimensions
+// again here also closes a stale price if the packaging link changes.
+const {zero,ref}=require('../../onec/identity');
+const {band}=require('./sku');
+const {stockSql,stockJoin}=require('./skuStock');
 function projection(iam) {
-  if (iam.status !== 'approved') return { field: '', join: '' };
-  if (iam.kind === 'breeder') return { field: ', CASE WHEN p.price > 0 THEN p.price END AS price', join: '' };
-  return { field: ', o.price', join: 'LEFT JOIN iam_owner_prices o ON o.product_id=p.id' };
+  const common=`CROSS JOIN sku_config cfg LEFT JOIN sku_content meta ON meta.product_id=p.id`;
+  if (iam.status !== 'approved') return { field: '', join: common };
+  const breeder=iam.kind==='breeder';
+  const type=breeder?'cfg.breeder':'cfg.owner';
+  const demo=breeder?'00000000-0000-4000-8000-000000000001':'00000000-0000-4000-8000-000000000002';
+  return {
+    field:`, CASE WHEN p.onec_issue IS NOT NULL THEN NULL
+      WHEN p.onec_ref IS NULL AND cfg.price_version=0 AND ${type}='${demo}'
+        THEN ${breeder?'CASE WHEN p.price>0 THEN p.price END':'o.price'}
+      ELSE prices.cents*0.01 END AS price`,
+    join:`${common} ${breeder?'':'LEFT JOIN iam_owner_prices o ON o.product_id=p.id'}
+      LEFT JOIN sku_prices prices ON prices.product_id=p.id AND prices.price_type=${type}
+      AND prices.item=p.onec_ref AND prices.pack=p.onec_pack
+      AND prices.variant=coalesce(p.onec_variant,'${zero}') AND prices.coefficient=p.onec_units
+      AND prices.version=cfg.price_version`
+  };
 }
-const fields = 'p.id,p.name,p.brand,p.pack,p.sku,p.in_stock,p.active';
 
-async function catalog(db, iam) {
-  const { field, join } = projection(iam);
-  const { rows } = await db.query(`SELECT ${fields},p.sort,p.barcode,p.pet,p.category,p.variant_group,p.features ${field}
-    FROM products p ${join} WHERE p.active ORDER BY p.sort,p.id`);
-  return rows.map(p => ({ ...p, facets: C.facetsOf(p) }));
+const sale=`p.active AND p.onec_issue IS NULL AND NOT coalesce(meta.hidden,false)
+  AND coalesce(meta.state,'active')='active'`;
+const fields=`p.id,p.name,p.brand,p.category,p.pack,p.sku,p.weight,p.image,p.images,
+  meta.line_id,coalesce(meta.similar_ids,'{}') AS "similar", (${sale}) AS active,
+  cfg.low,cfg.high,place.city AS "stockCity",stock.item,stock.variant,p.onec_units,
+  (${stockSql})::integer AS availability`;
+
+function locationArgs(uid,kind,location={}) {
+  const {city,pickupWarehouse,routeWarehouse}=location;
+  const key=pickupWarehouse ?? routeWarehouse;
+  return [uid,kind,city ?? null,ref(key),key!=null];
+}
+function inventory(offset) {
+  const [uid,kind,city,wh,forced]=[1,2,3,4,5].map(i=>'$'+(i+offset));
+  return `LEFT JOIN users u ON u.id=${uid}
+    LEFT JOIN iam_applications app ON app.user_id=u.id AND app.kind=${kind}
+    CROSS JOIN LATERAL (SELECT coalesce(${city}::text,app.details->>'city',u.city) AS city) place
+    LEFT JOIN sku_stock stock ON ${stockJoin} AND stock.warehouse=
+      CASE WHEN ${forced}::boolean THEN ${wh}::uuid ELSE
+        (cfg.cities->>translate(trim(place.city),
+         'ABCDEFGHIJKLMNOPQRSTUVWXYZАБВГДЕЁЖЗИЙКЛМНОПРСТУФХЦЧШЩЪЫЬЭЮЯё',
+         'abcdefghijklmnopqrstuvwxyzабвгдеежзийклмнопрстуфхцчшщъыьэюяе'))::uuid END`;
+}
+function visible(rows){
+  const totals=new Map();
+  // Multiple packaging choices draw from the same stock. Do not cap quantities.
+  for(const r of rows){
+    if(!r.item || !r.active || !r.selected || (Object.hasOwn(r,'price') && !r.price)) continue;
+    const k=r.item+'/'+r.variant;
+    totals.set(k,(totals.get(k)||0)+r.qty*r.onec_units);
+  }
+  return rows.map(({low,high,availability,item,variant,onec_units,...p})=>{
+    const units=availability==null||!onec_units ? null : Math.floor(availability/onec_units);
+    const shortage=!!(p.active && p.selected && (!Object.hasOwn(p,'price') || p.price>0) && units!=null && totals.get(item+'/'+variant)>availability);
+    return {...p,in_stock:units>0,stockLabel:band(units,low,high),shortage};
+  });
+}
+
+async function catalog(db,iam,location){
+  const {field,join}=projection(iam);
+  const {rows}=await db.query(`SELECT ${fields},p.sort,p.description,p.barcode,p.pet,p.variant_group,p.features ${field}
+    FROM products p ${join} ${inventory(0)} WHERE ${sale} ORDER BY p.sort,p.id`,
+    locationArgs(iam.user_id,iam.kind,location));
+  const ids=new Set(rows.map(p=>p.id));
+  return visible(rows).map(p=>({...p,similar:p.similar.filter(id=>ids.has(id)),facets:C.facetsOf(p)}));
 }
 
 async function recommendation(db, { user, iam, query }, all) {
@@ -69,13 +124,19 @@ async function search(all, iam, query, recommended) {
   return { f, cards: cardsFor(list, all), facets: result.facets || C.filterProducts(all, result.f).facets };
 }
 
-async function basket(db, userId, iam) {
-  const { field, join } = projection(iam);
-  const { rows } = await db.query(`SELECT ${fields},c.qty,c.selected ${field}
-    FROM iam_cart_items c JOIN products p ON p.id=c.product_id ${join}
-    WHERE c.user_id=$1 AND c.kind=$2 ORDER BY c.added_at,c.product_id`, [userId,iam.kind]);
-  const selected = rows.filter(row => row.selected);
-  const priced = iam.status === 'approved' && selected.length && selected.every(p => p.active && p.price > 0);
+async function basket(db,userId,iam,location,override) {
+  // The order editor uses its own quantities. It must not mutate the buyer's
+  // actual basket, and all packages still draw on the same warehouse stock.
+  const source=override ? `(SELECT $1::int AS user_id,$2::text AS kind,id AS product_id,qty,coalesce(selected,true) AS selected,
+    rank AS added_at FROM jsonb_to_recordset($8::jsonb) AS parts(id int,qty int,rank int,selected boolean))` : 'iam_cart_items';
+  const {field,join}=projection(iam);
+  const {rows:data}=await db.query(`SELECT ${fields},c.qty,c.selected ${field}
+    FROM ${source} c JOIN products p ON p.id=c.product_id ${join} ${inventory(2)}
+    WHERE c.user_id=$1 AND c.kind=$2 ORDER BY c.added_at,c.product_id`,
+    [userId,iam.kind,...locationArgs(userId,iam.kind,location),...(override?[JSON.stringify(override.map(({id,qty,selected},rank)=>({id,qty,selected,rank})))]:[])]);
+  const rows=visible(data);
+  const selected=rows.filter(p=>p.active && p.selected && (iam.status!=='approved' || p.price>0));
+  const priced=iam.status==='approved' && selected.length;
   // Старые проводки привязаны к заводчику. У владельца до запуска LED проводок нет.
   const points = iam.status === 'approved' && iam.kind === 'breeder' ? await balance(db, userId) : 0;
   return { rows, selected, points, total: priced ? totalFor(selected) : null,
@@ -108,9 +169,10 @@ async function changeCart(tx, { user, iam }, body, select) {
   } else if (qty === 0) {
     await tx.query(`DELETE FROM iam_cart_items ${where}`, key);
   } else {
+    await tx.query('SELECT id FROM sku_config FOR SHARE');
     const { field, join } = projection(m);
     const { rows: [p] } = await tx.query(`SELECT p.id ${field} FROM products p ${join}
-      WHERE p.id=$1 AND p.active FOR SHARE OF p`, [pid]);
+      WHERE p.id=$1 AND ${sale} FOR SHARE OF p`, [pid]);
     if (!p) return { status: 404 };
     if (m.status === 'approved' && !p.price) return { status: 422 };
     const changed = await tx.query(`INSERT INTO iam_cart_items AS c(user_id,kind,product_id,qty)
@@ -124,4 +186,4 @@ async function changeCart(tx, { user, iam }, body, select) {
   return { status: 200, qty: cart.rows.find(p => p.id === pid)?.qty || 0, count: cart.count };
 }
 
-module.exports = { canBrowse, positiveInt, catalog, recommendation, search, basket, changeCart, seedOwnerPrices };
+module.exports = { projection, sale, canBrowse, positiveInt, catalog, recommendation, search, basket, changeCart, seedOwnerPrices };

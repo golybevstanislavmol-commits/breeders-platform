@@ -20,7 +20,8 @@ module.exports = function register(app) {
       await pool.query('UPDATE iam_applications SET target=NULL WHERE user_id=$1 AND kind=$2 AND target=$3',
         [req.user.id,req.iam.kind,req.iam.target]);
     }
-    res.redirect(target && (!target.includes('/promo/') || approved) ? target : '/app/shop');
+    if(target && (!target.includes('/promo/')||approved))return res.redirect(target);
+    res.redirect(approved?await require('../services/v2/home').start(pool,req):'/app/shop');
   }));
   app.get('/app/promo/:id',wrap(async(req,res)=>{
     const {loyalty,promotionsFor}=require('../points');
@@ -39,9 +40,22 @@ module.exports = function register(app) {
   }));
   require('./v2Applications')(app);
   require('./v2Identity')(app);
+  require('./v2Home')(app);
   require('./v2Invitation')(app);
+  require('./v2Ops')(app);
+  require('./v2Msg')(app);
+  require('./v2Kit')(app);
+  require('./v2Ret')(app);
+  require('./v2Rep')(app);
+  require('./v2Ord')(app);
+  require('./v2Ship')(app);
+  require('./v2Exchange')(app);
+  require('./v2Sku')(app);
+  require('./v2Level')(app);
+  require('./v2Terms')(app);
   require('./v2Shop')(app);
   app.get('/register',(req,res)=>res.redirect('/join/breeder'));
+  require('./v2Crm')(app);
   app.use(closeLegacy);
   app.get('/',(req,res)=>req.user ? res.redirect('/app') : page(req,res,'Клуб для заводчиков и владельцев',views.landing()));
   app.get('/family',(req,res)=>page(req,res,'Владельцам',views.family()));

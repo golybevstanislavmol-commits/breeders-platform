@@ -36,3 +36,14 @@
   .iam-paths b{font-size:17px}
   .iam-page .form input:not([type=checkbox]),.iam-page textarea{min-width:0;max-width:100%;font-size:16px}
 }
+.iam-menu,.iam-short { display:none }
+@media(max-width:860px) {
+ .iam-top {gap:8px}
+ .iam-top .iam-brand img {width:84px}
+ .iam-menu {display:block}
+ .iam-menu summary {font-size:14px;font-weight:650;cursor:pointer;color:#105d87}
+ .iam-menu:not([open])+nav {display:none}
+ .iam-top nav {flex-basis:100%;padding:14px 8px;border-block:1px solid #cfe6f3;row-gap:18px}
+ .iam-short {display:flex;align-items:center;gap:12px;font-size:14px;font-weight:650}
+ .iam-page .panel {scroll-margin-bottom:120px}
+}

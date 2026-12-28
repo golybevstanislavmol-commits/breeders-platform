@@ -52,20 +52,27 @@ function form(kind,app,user,values,error,back){
 
 function review(a,lead) {
   const free=!a.busy;
-  if(!a.details && !free && !lead) return '';
-  return html`<article class="panel iam-copy"><h2>№ ${a.id} · ${memberLabel(a.kind)}</h2>
+  const wait=Math.max(0,Math.floor((Date.now()-new Date(a.submitted).getTime())/60000));
+  return html`<article id="application-${a.id}" class="panel iam-copy"><h2>№ ${a.id} · ${memberLabel(a.kind)} · ${a.city}</h2>
+    <p>${wait} мин с подачи${a.reviewer && html` · Проверяет ${a.reviewer}`}</p>
+    ${a.follow_at && html`<p>Следующий контакт · ${dateTime(a.follow_at)}</p>`}
     <p>${dateTime(a.submitted)} · ${titles[a.status]} ${a.overdue && lead && html`<b>Превышен срок ответа</b>`}</p>
     <form method="post" action="/manager/applications/${a.id}" class="form">
     <input type="hidden" name="revision" value="${a.revision}">
     ${free ? html`<button class="btn" name="action" value="take">Взять на проверку</button>` : !a.details ? 'У другого сотрудника' :
       html`<p>${[a.details.name,a.details.city,a.details.kennel,a.details.breeds,a.details.url,
         {dog:'Собака',cat:'Кошка'}[a.details.species],a.details.pet,a.details.breed,a.details.age].filter(Boolean).join(' · ')}</p>
-      ${a.answer && html`<p>Ответ клиента · ${a.answer}</p>`}
+      <p>${a.phone?'Подтверждённый номер · '+a.phone:'Телефон требует проверки'}</p>
+      ${a.archive && html`<p>Совпадение номера в архиве. При сомнении передайте на проверку главному менеджеру.</p>`}
+      ${a.history?.filter(e=>e.data.reason||e.data.answer||e.data.internal).map(e=>html`<div>
+        <b>${e.author} · ${dateTime(e.at)}</b><p>${e.data.reason||e.data.answer}</p>
+        ${e.data.internal && html`<p>Для отдела · ${e.data.internal}</p>`}</div>`)}
       ${a.status==='clarify' ? 'Ожидаем ответ клиента' : html`
       ${a.kind==='owner' && html`<label>Номер проверенного заводчика в клубе, если связь установлена
          <input name="breederId" inputmode="numeric" pattern="[1-9][0-9]*"></label>`}
       <button class="btn" name="action" value="approve">Одобрить</button>
       <label>Вопрос или причина для клиента<textarea name="reason" maxlength="500"></textarea></label>
+      <label>Следующий контакт, МСК<input type="datetime-local" name="follow"></label>
       <label>Внутренняя заметка<textarea name="internal" maxlength="500"></textarea></label>
       <div class="iam-actions"><button class="btn" name="action" value="ask">Запросить уточнение</button>
         <button class="link" name="action" value="deny">Отказать</button></div>`}`}
@@ -121,13 +128,15 @@ module.exports = function register(app) {
   app.get(list+'/settings',configure,handle(async(req,res)=>{
     const p=await settings(pool);
     page(req,res,'Срок проверки',html`<section class="panel iam-copy"><h1>Срок проверки заявок</h1>
-      <p>Московское время. Настройки применяются при подаче или дополнении заявки.</p>
+      <p>Московское время. Настройки применяются к новым срокам. Ответ на уточнение сохраняет исходный календарь.</p>
       ${!p && html`<p>Пока срок не установлен.</p>`}
       <form class="form" method="post">
         <label>Рабочие дни от 1 (пн) до 7 (вс)<input name="days" value="${p?.days}" placeholder="1,2,3,4,5" required></label>
-        <label>Начало дня<input type="number" min="0" max="23" name="from" value="${p?.from}" required></label>
-        <label>Конец дня<input type="number" min="1" max="24" name="to" value="${p?.to}" required></label>
-        <label>На проверку, рабочих часов<input type="number" min="1" max="120" name="hours" value="${p?.hours}" required></label>
+        <label>Начало дня<input name="from" value="${p?.from}" required></label>
+        <label>Конец дня<input name="to" value="${p?.to}" required></label>
+        <label>Праздники через запятую в формате ГГГГ-ММ-ДД<input name="holidays" value="${p.holidays}"></label>
+        ${[['review','На первую реакцию по заявке'],['order','На первую реакцию по заказу'],['decision','На решение по заявке']].map(([name,label])=>html`
+          <label>${label}, рабочих минут<input type="number" min="1" max="7200" name="${name}" value="${p[name]}" required></label>`)}
         <button class="btn">Сохранить</button>
       </form></section>`);
   }));
@@ -137,17 +146,22 @@ module.exports = function register(app) {
     res.redirect(list+'/settings');
   }));
   app.get(list,reviewer,handle(async(req,res)=>{
-    const lead=isLead(req.user)||req.user.is_admin;
-    const items=(await queue(pool,req.user.id)).map(x=>review(x,lead)).filter(Boolean);
+    const lead=isLead(req.user);
+    const items=(await inTx(async db=>{ const crm=require('../services/v2/crm'); await crm.actor(db,req.user); await require('../services/v2/crmCalendar').sync(db); return queue(db,req.user.id); })).map(x=>review(x,lead)).filter(Boolean);
     const questions=lead?(await pool.query(`SELECT q.question,coalesce(q.contact,u.phone) AS contact
       FROM iam_questions q LEFT JOIN users u ON u.id=q.user_id ORDER BY q.id DESC LIMIT 50`)).rows:[];
-    page(req,res,'Заявки',html`<h1 class="h1">Заявки на вступление</h1>
+    page(req,res,'Заявки',html`<h1 class="h1">Заявки на вступление</h1><p><a href="/manager/crm">Мой день</a> ${lead && html` · <a href="/manager/applications/settings">Рабочее время и сроки</a>`}</p>
       ${items.length?items:html`<p>Открытых заявок нет</p>`}
       ${questions.length>0 && html`<h2>Вопросы о вступлении</h2>${questions.map(q=>html`<p class="panel">${q.contact} · ${q.question}</p>`)}`}`);
   }));
+  app.post(list+'/:id/contact',reviewer,handle(async(req,res)=>{
+    await inTx(db=>require('../services/v2/applications').contacted(db,req.user,req.params.id,req.body.revision));
+    res.redirect('/manager/crm');
+  }));
   app.post(list+'/:id',reviewer,handle(async(req,res)=>{
-    await inTx(db=>decide(db,req.user,req.params.id,req.body));
-    flash(req,'ok','Решение сохранено.');
+    const channel=await inTx(db=>decide(db,req.user,req.params.id,req.body));
+    const via={sms:'СМС',telegram:'Telegram',staff:'Следующий контакт с клиентом'};
+    flash(req,'ok',channel?'Решение сохранено. '+via[channel]+' · стенд без отправки.':'Заявка взята в работу.');
     res.redirect(list);
   }));
   app.post('/help',handle(async(req,res)=>{

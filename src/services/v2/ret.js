@@ -1,0 +1,343 @@
+'use strict';
+
+const {isLead}=require('../../department');
+const {timestamp,stop}=require('./crmCalendar');
+const led=require('./led');
+const {html,rub}=require('../../html');
+const desk='/manager/v2-returns';
+const one=async(db,sql,...args)=>(await db.query(sql,args)).rows[0];
+const many=async(db,sql,...args)=>(await db.query(sql,args)).rows;
+const valid=(ok,msg='Проверьте данные возврата.',status=422)=>{if(!ok)stop(status,msg);};
+const conflict=ok=>valid(ok,'Сведения изменились. Обновите заказ.',409);
+const permit=ok=>valid(ok,'Нет доступа к этому возврату.',403);
+const int=(v,max=2147483647)=>{
+  valid(['number','string'].includes(typeof v)&&/^[1-9]\d{0,9}$/.test(v)&&+v<=max);
+  return +v;
+};
+function text(v){
+  valid(typeof v==='string'&&v.trim()&&v.length<=500&&!v.includes('\0'));
+  return v.trim();
+}
+async function request(ctx,{ordered,claimed,extra}){
+  return {accepted:extra>0&&claimed>=0&&claimed+extra<=ordered};
+}
+async function decision(ctx,{role,operation}){
+  return {status:['approve','reject'].includes(operation)&&role!=='lead_manager'?403:200};
+}
+async function receipt(ctx,{kind,verified,approved}){
+  return {needsReceipt:!(kind==='shortage'&&verified&&approved)};
+}
+async function tranche(ctx,{approved,received,paid}){
+  return {dueForControl:Math.max(0,Math.min(approved,received)-paid)};
+}
+async function match(ctx,{manual,onec,unit}){
+  return {undisputed:Math.min(manual,onec)*unit};
+}
+async function remainder(ctx,{approvedUnits,receivedUnits}){
+  return {newClaimUnits:Math.max(0,receivedUnits-approvedUnits)};
+}
+async function evidence(ctx,{operations}){
+  return {distinct:new Set(operations.filter(Boolean)).size};
+}
+async function complete(ctx,{paid,dispute}){
+  return {closed:paid===true&&!dispute};
+}
+
+async function getOrder(db,id){
+  const order=await one(db,`SELECT o.id,o.items,o.user_id,lc.ref,lc.credited_at,d.kind,d.snapshot,
+      CASE WHEN c.lease IS NULL THEN c.manager ELSE a.worker END AS worker
+    FROM orders o JOIN led_credits lc ON lc.order_id=o.id
+    LEFT JOIN crm_clients c ON c.uid=o.user_id LEFT JOIN crm_open_orders a ON a.order_id=o.id
+    JOIN led_debits d ON d.order_id=o.id WHERE o.id=$1 ORDER BY d.revision DESC LIMIT 1`,int(id));
+  valid(order,'Нет подтверждённой покупки.',404);
+  return order;
+}
+async function lock(db,id){
+  const {rows}=await db.query('SELECT FROM led_credits WHERE order_id=$1 FOR UPDATE',[int(id)]);
+  valid(rows.length,'Нет подтверждённой покупки.',404);
+  return getOrder(db,id);
+}
+const record=(db,claim,actor,action,info={})=>db.query(
+  'INSERT INTO ret_events(claim_id,actor,action,info) VALUES ($1,$2,$3,$4)',[claim,actor,action,info]);
+const part=(n,i,qty)=>Number(BigInt(n)*BigInt(i)/BigInt(qty)-BigInt(n)*BigInt(i-1)/BigInt(qty));
+function products(order){
+  return order.snapshot.lines.map(line=>{
+    const item=order.items.find(p=>Number(p.id??p.product_id)===line.id)||{};
+    return {...line,title:[item.name||item.sku||'Товар № '+line.id,item.pack].filter(Boolean).join(' · '),
+      discount:Number.isSafeInteger(item.discount)?item.discount:0,units:line.qty-line.gift};
+  });
+}
+async function reserve(db,order,counts,except=0){
+  const lines=products(order),units=[];
+  for(const [key,n] of Object.entries(counts)){
+    const product=int(key);
+    const line=lines.find(l=>l.id===product);
+    valid(line);
+    const used=await many(db,`SELECT ordinal FROM ret_units WHERE order_id=$1 AND product=$2 AND claim_id<>$3
+      AND NOT voided AND kept IS NULL`,order.id,product,except);
+    const taken=new Set(used.map(r=>r.ordinal));
+    conflict((await request({},{ordered:line.units,claimed:taken.size,extra:int(n,10000)})).accepted);
+    for(let i=1,left=+n;left&&i<=line.units;i++){
+      if(taken.has(i))continue;
+      units.push({product,ordinal:i,title:line.title,cash:part(line.cash,i,line.units),
+        points:part(line.redeemed,i,line.units),discount:part(line.discount,i,line.units)});
+      left--;
+    }
+  }
+  valid(units.length>0&&units.length<=10000);
+  return units;
+}
+async function writeUnits(db,order,claim,units){
+  await db.query(`INSERT INTO ret_units(order_id,claim_id,product,ordinal,title,cash,points_share,discount)
+    SELECT $1,$2,product,ordinal,title,cash,points,discount
+    FROM jsonb_to_recordset($3) AS line(product int,ordinal int,title text,cash bigint,points bigint,discount bigint)`,
+    [order.id,claim,JSON.stringify(units)]);
+}
+async function create(db,order,actor,b,parent=null){
+  const shortage=b.kind==='shortage';
+  valid(shortage||b.kind==='physical');
+  if(shortage)valid(b.verified==='1','Подтвердите недостачу.');
+  else valid(['courier','warehouse'].includes(b.method));
+  if(!shortage&&b.method==='warehouse'&&!parent)valid(b.accepting==='1','Проверьте, что склад принимает возвраты.');
+  const counts={};
+  for(const [key,n] of Object.entries(b))if(key.startsWith('qty')&&n&&n!=='0')counts[int(key.slice(3))]=int(n,10000);
+  const units=await reserve(db,order,counts);
+  const total=units.reduce((s,l)=>s+l.cash,0);
+  const {id}=await one(db,`INSERT INTO ret_claims(order_id,actor,kind,reason,total,method,place,hours,planned,parent)
+    VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING id`,order.id,actor,b.kind,text(b.reason),total,
+    shortage?null:b.method,shortage?null:text(b.place),!shortage&&b.method==='warehouse'?text(b.hours):null,
+    !shortage&&b.method==='courier'?timestamp(b.when):null,parent);
+  await writeUnits(db,order,id,units);
+  await record(db,id,actor,'request',{counts,total,parent});
+  return id;
+}
+async function release(db,ids){
+  if(!ids.length)return;
+  await db.query(`UPDATE ret_units SET accepted_at=now(),due_at=now()+make_interval(hours=>p.hours)
+    FROM ret_policy p WHERE id=ANY($1::int[]) AND accepted_at IS NULL AND NOT voided AND kept IS NULL`,[ids]);
+}
+async function alerts(db){
+  await db.query(`INSERT INTO ret_alerts(unit_id) SELECT id FROM ret_control
+    WHERE due_at<=now() AND due>0 AND issue IS NULL ON CONFLICT DO NOTHING`);
+  await db.query(`UPDATE ret_alerts SET cleared_at=now() WHERE cleared_at IS NULL AND unit_id IN (
+    SELECT id FROM ret_control WHERE due=0)`);
+}
+async function settle(db,order,claim){
+  const pending=await many(db,`SELECT id FROM ret_control WHERE order_id=$1 AND accepted_at IS NOT NULL
+    AND issue IS NULL AND paid=cash AND kept IS NULL AND corrected_at IS NULL AND NOT voided`,order.id);
+  if(pending.length){
+    const rows=await many(db,`SELECT product AS id,count(*)::int AS qty,sum(cash)::bigint AS cash
+      FROM ret_units WHERE order_id=$1 AND (corrected_at IS NOT NULL OR id=ANY($2::int[])) GROUP BY product`,
+      order.id,pending.map(u=>u.id));
+    const cumulative=rows.reduce((s,r)=>s+Number(r.cash),0);
+    const result=await led.refund(db,{orderId:order.id,ref:'RET-'+rows.reduce((n,r)=>n+r.qty,0),
+      confirmed:true,matched:true,lines:rows,cash:cumulative});
+    if(result.matched)await db.query('UPDATE ret_units SET corrected_at=now() WHERE id=ANY($1::int[])',[pending.map(u=>u.id)]);
+  }
+  await db.query(`UPDATE ret_claims c SET status='closed',closed_at=now()
+    WHERE c.order_id=$1 AND c.status='approved' AND NOT EXISTS (
+      SELECT FROM ret_units u WHERE u.claim_id=c.id AND NOT u.voided
+        AND (u.issue IS NOT NULL OR (u.kept IS NULL AND u.corrected_at IS NULL)))`,[order.id]);
+  await alerts(db);
+}
+async function manual(db,actor,c,b){
+  valid(b.checked==='1','Сначала проверьте приём в 1С.');
+  const qty=int(b.qty,10000),product=int(b.product);
+  const free=await many(db,`SELECT id FROM ret_units WHERE claim_id=$1 AND product=$2 AND accepted_at IS NULL
+    AND NOT voided AND kept IS NULL ORDER BY id LIMIT $3`,c.id,product,qty);
+  conflict(qty===free.length);
+  const proof={actor,receiver:text(b.receiver),place:text(b.place),at:timestamp(b.when)};
+  valid(+proof.at<=Date.now());
+  const ids=free.map(u=>u.id);
+  await db.query('UPDATE ret_units SET manual=$1 WHERE id=ANY($2::int[])',[proof,ids]);
+  await release(db,ids);
+  await record(db,c.id,actor,'receipt',{ids,proof});
+}
+async function handle(db,u,id,b){
+  const o=await lock(db,id);
+  permit(isLead(u)||u.is_admin||o.worker===u.id);
+  const operation=b.operation;
+  if(operation==='request')return create(db,o,u.id,b);
+  const c=await one(db,'SELECT * FROM ret_claims WHERE id=$1 AND order_id=$2',int(b.claim),o.id);
+  valid(c,'Заявка не найдена.',404);
+  if(operation==='approve'||operation==='reject'){
+    permit(isLead(u));
+    conflict(c.status==='pending');
+    if(operation==='reject'){
+      await record(db,c.id,u.id,operation,{reason:text(b.reason)});
+      await db.query("UPDATE ret_claims SET status='denied' WHERE id=$1",[c.id]);
+      await db.query('UPDATE ret_units SET voided=true WHERE claim_id=$1',[c.id]);
+      return;
+    }
+    if((await one(db,"SELECT to_regclass('ops_goods') AS table_name")).table_name){
+      const rows=await many(db,'SELECT DISTINCT product FROM ret_units WHERE claim_id=$1 AND NOT voided',c.id);
+      const keys=rows.map(({product})=>o.items.find(i=>i.id===product)?.lineId||'sku-'+product);
+      const sent=await one(db,`SELECT 1 FROM ops_goods WHERE order_id=$1 AND line_id=ANY($2::text[])
+        AND dispatched AND choice<>'refund'`,o.id,keys);
+      valid(!sent,'По этому товару уже отправлена замена или довоз.',409);
+    }
+    await db.query("UPDATE ret_claims SET status='approved',approved_at=now(),approved_by=$1 WHERE id=$2",[u.id,c.id]);
+    const prepared=await many(db,`SELECT id FROM ret_units WHERE claim_id=$1 AND (external IS NOT NULL OR $2)`,
+      c.id,c.kind==='shortage');
+    await release(db,prepared.map(u=>u.id));
+    await record(db,c.id,u.id,operation,{total:c.total});
+  }else if(operation==='resubmit'){
+    conflict(c.status==='denied');
+    const old=await many(db,'SELECT product,count(*)::int AS qty FROM ret_units WHERE claim_id=$1 GROUP BY product',c.id);
+    const units=await reserve(db,o,Object.fromEntries(old.map(l=>[l.product,l.qty])),c.id);
+    const total=units.reduce((n,v)=>n+v.cash,0);
+    conflict(total===Number(c.total));
+    await db.query(`UPDATE ret_units SET voided=false WHERE claim_id=$1 AND NOT EXISTS(
+      SELECT FROM ret_units a JOIN ret_units b USING(order_id,product,ordinal)
+      WHERE a.claim_id=$1 AND b.claim_id<>$1 AND b.kept IS NULL AND NOT b.voided)`,[c.id]);
+    conflict(!(await one(db,'SELECT id FROM ret_units WHERE claim_id=$1 AND voided',c.id)));
+    await record(db,c.id,u.id,operation,{reason:text(b.reason)});
+    await db.query("UPDATE ret_claims SET status='pending' WHERE id=$1",[c.id]);
+  }else{
+    conflict(c.status==='approved'||c.status==='closed'&&operation==='dispute');
+    if(operation==='receipt')await manual(db,u.id,c,b);
+    else{
+      const item=await one(db,'SELECT * FROM ret_control WHERE claim_id=$1 AND id=$2 AND NOT voided',c.id,int(b.unit));
+      valid(item);
+      const reason=text(b.reason);
+      if(operation==='keep'){
+        conflict(!item.kept&&!Number(item.paid)&&!item.corrected_at&&(!item.issue||item.issue==='shortfall'));
+        await db.query('UPDATE ret_units SET kept=$1,issue=NULL WHERE id=$2',[reason,item.id]);
+      }else if(operation==='dispute'){
+        conflict(!item.kept&&item.accepted_at);
+        await db.query("UPDATE ret_units SET issue='dispute' WHERE id=$1",[item.id]);
+        await db.query("UPDATE ret_claims SET status='approved',closed_at=NULL WHERE id=$1",[c.id]);
+      }else if(operation==='resolve'){
+        permit(isLead(u));
+        conflict(item.issue&&Number(item.paid)<=Number(item.cash));
+        await db.query('UPDATE ret_units SET issue=NULL WHERE id=$1',[item.id]);
+      }else valid(false);
+      await record(db,c.id,u.id,operation,{unit:item.id,reason});
+    }
+  }
+  await settle(db,o,c.id);
+}
+
+// Only trusted read adapters call these handlers. HTTP forms have no method
+// that can create a confirmed payout or impersonate a warehouse document.
+async function source(db,o,h,unit=null){
+  const prior=await one(db,`INSERT INTO ret_sources(source,event,order_id,unit_id,data)
+    VALUES ($1,$2,$3,$4,$5) ON CONFLICT DO NOTHING RETURNING event`,h.source,text(h.event),o.id,unit,h);
+  return !!prior;
+}
+async function warehouse(db,h){
+  const o=await lock(db,h.orderId);
+  if(h.confirmed!==true||o.ref!==h.orderRef)return {accepted:false};
+  const c=await one(db,`SELECT * FROM ret_claims WHERE order_id=$1 AND id=$2 AND kind='physical'
+    AND status IN ('approved','closed')`,o.id,int(h.claimId));
+  valid(c);
+  const product=int(h.product),qty=int(h.qty,10000);
+  const units=await many(db,`SELECT * FROM ret_control WHERE claim_id=$1 AND product=$2
+    AND NOT voided AND kept IS NULL ORDER BY ordinal`,c.id,product);
+  valid(units.length&&Number.isFinite(+new Date(h.at)));
+  const proof={event:text(h.event),at:new Date(h.at),place:text(h.place)};
+  if(!await source(db,o,{...h,source:'warehouse'}))return {duplicate:true};
+  const confirmed=units.slice(0,qty).map(u=>u.id);
+  const disputed=units.slice(qty).filter(u=>u.manual&&!u.external).map(u=>u.id);
+  await db.query(`UPDATE ret_units SET external=coalesce(external,$1),
+    issue=CASE WHEN issue='shortfall' THEN NULL ELSE issue END WHERE id=ANY($2::int[])`,[proof,confirmed]);
+  await db.query("UPDATE ret_units SET issue='shortfall' WHERE id=ANY($1::int[]) AND issue IS NULL",[disputed]);
+  await release(db,confirmed);
+  if(disputed.length)await db.query("UPDATE ret_claims SET status='approved',closed_at=NULL WHERE id=$1",[c.id]);
+  const children=await many(db,`SELECT u.id FROM ret_units u JOIN ret_claims c ON c.id=u.claim_id
+    WHERE c.parent=$1 AND u.product=$2 AND NOT u.voided`,c.id,product);
+  const extra=qty-units.length-children.length;
+  let child=null;
+  if(extra>0){
+    child=await create(db,o,null,{kind:'physical',method:'warehouse',hours:'Принято в 1С',
+      reason:'Принято сверх согласованного количества',place:proof.place,['qty'+product]:extra},c.id);
+    await db.query('UPDATE ret_units SET external=$1 WHERE claim_id=$2',[proof,child]);
+  }
+  await record(db,c.id,null,'warehouse',{product,qty,proof,disputed,child});
+  await settle(db,o,c.id);
+  return {confirmed,disputed,child};
+}
+
+async function payment(db,h){
+  const o=await lock(db,h.orderId);
+  if(h.confirmed!==true||o.ref!==h.orderRef)return {accepted:false};
+  valid(['sber','onec'].includes(h.source)&&Number.isSafeInteger(h.amount)&&h.amount>0&&
+    !!h.at&&Number.isFinite(+new Date(h.at)));
+  const unit=await one(db,'SELECT * FROM ret_control WHERE order_id=$1 AND id=$2',o.id,int(h.unitId));
+  valid(unit&&!unit.voided&&!unit.kept&&unit.accepted_at);
+  if(!await source(db,o,h,unit.id))return {duplicate:true};
+  const issue=async reason=>{
+    await db.query('UPDATE ret_units SET issue=$2 WHERE id=$1',[unit.id,reason]);
+    await db.query("UPDATE ret_claims SET status='approved',closed_at=NULL WHERE id=$1",[unit.claim_id]);
+    await record(db,unit.claim_id,null,reason,{event:h.event,source:h.source,unit:unit.id});
+    return {accepted:false,issue:reason};
+  };
+  if(!h.origin||!h.operation)return issue('unmatched');
+  const payout=await one(db,`INSERT INTO ret_payouts(unit_id,origin,operation,amount,paid_at)
+    VALUES ($1,$2,$3,$4,$5) ON CONFLICT DO NOTHING RETURNING id`,
+    unit.id,text(h.origin),text(h.operation),h.amount,new Date(h.at));
+  if(!payout){
+    const existing=await one(db,'SELECT * FROM ret_payouts WHERE origin=$1 AND operation=$2',h.origin,h.operation);
+    if(existing.unit_id!==unit.id||Number(existing.amount)!==h.amount)return issue('conflict');
+    return {duplicate:true};
+  }
+  await record(db,unit.claim_id,null,'refund',{unit:unit.id,amount:h.amount,payout:payout.id,at:h.at});
+  await require('./ut').event(db,o.id,'refund',payout.id,{amount:h.amount,at:h.at});
+  if(h.amount>Number(unit.due))await issue('excess');
+  await settle(db,o,unit.claim_id);
+  return {accepted:true,id:payout.id};
+}
+
+async function signal(db,orderId){
+  const r=await one(db,`SELECT EXISTS(SELECT FROM ret_claims WHERE order_id=$1 AND status='approved') AS active,
+    EXISTS(SELECT FROM ret_units WHERE order_id=$1 AND issue IS NOT NULL) AS disputed,
+    coalesce(sum(p.amount),0) AS returned FROM ret_units u JOIN ret_payouts p ON p.unit_id=u.id WHERE u.order_id=$1`,
+    int(orderId));
+  return {...r,returned:Number(r.returned),blocked:r.active||r.disputed||Number(r.returned)>0};
+}
+async function history(db,{userId,kind,orderId}){
+  const order=await one(db,`SELECT round(o.total*100)::bigint AS paid FROM orders o
+    JOIN level_spending s ON s.order_id=o.id JOIN iam_memberships m ON m.user_id=o.user_id AND m.kind=s.kind
+    WHERE o.id=$1 AND o.user_id=$2 AND s.kind=$3 AND m.status='approved'`,int(orderId),userId,kind);
+  permit(order);
+  const items=await many(db,`SELECT p.amount,p.paid_at AS at FROM ret_units u JOIN ret_payouts p ON p.unit_id=u.id
+    WHERE u.order_id=$1 ORDER BY p.paid_at,p.id`,orderId);
+  const operations=items.map(r=>({at:r.at,amount:Number(r.amount)}));
+  const returned=operations.reduce((n,v)=>n+v.amount,0);
+  return {paid:Number(order.paid),returned,remaining:Math.max(0,Number(order.paid)-returned),operations};
+}
+
+async function panel(db,req,order,{staff=false}={}){
+  const id=int(order.id??order.order_id);
+  if(!await one(db,'SELECT FROM led_credits WHERE order_id=$1',id))return html``;
+  if(staff){
+    const u=await require('./crm').actor(db,req.user);
+    const o=await getOrder(db,id);
+    if(!u.is_admin&&!isLead(u)&&o.worker!==u.id)return html``;
+    return html`<a href="${desk}/${id}" class="btn">Возвраты</a>`;
+  }
+  const h=await history(db,{userId:req.user.id,kind:req.iam?.kind,orderId:id});
+  return h.operations.length?html`<a href="/app/profile/orders/${id}/returns">Возвращено · ${rub(h.returned/100)}</a>`:html``;
+}
+async function list(db,u){
+  await alerts(db);
+  return many(db,`SELECT o.id,count(DISTINCT r.id) FILTER(WHERE r.status='pending') AS pending,
+    coalesce(sum(x.due) FILTER(WHERE x.due_at<=now() AND x.issue IS NULL),0) AS overdue,
+    count(x.issue) AS issues
+    FROM led_credits lc JOIN orders o ON lc.order_id=o.id LEFT JOIN crm_clients c ON c.uid=o.user_id
+    LEFT JOIN crm_open_orders a ON a.order_id=o.id LEFT JOIN ret_claims r ON r.order_id=o.id
+    LEFT JOIN ret_control x ON x.claim_id=r.id
+    WHERE $1 OR (CASE WHEN c.lease IS NULL THEN c.manager ELSE a.worker END)=$2
+    GROUP BY o.id ORDER BY issues DESC,overdue DESC,pending DESC,o.id DESC`,u.is_admin||isLead(u),u.id);
+}
+async function card(db,u,id){
+  const order=await getOrder(db,id);
+  permit(isLead(u)||u.is_admin||order.worker===u.id);
+  const claims=await many(db,'SELECT * FROM ret_claims WHERE order_id=$1 ORDER BY id DESC',order.id);
+  const items=await many(db,'SELECT * FROM ret_control WHERE order_id=$1 ORDER BY id',order.id);
+  const actions=await many(db,`SELECT e.*,u.name FROM ret_events e JOIN ret_claims c ON c.id=e.claim_id
+    LEFT JOIN users u ON u.id=e.actor WHERE c.order_id=$1 ORDER BY e.id DESC`,order.id);
+  return {id:order.id,products:products(order),claims,items,actions};
+}
+module.exports={request,decision,receipt,tranche,match,remainder,evidence,complete,
+  handle,list,card,payment,warehouse,history,panel,signal,desk,alerts};

@@ -1,0 +1,151 @@
+const {html,date}=require('./html');
+const H=require('./services/v2/home');
+const {article}=require('./services/v2/homeReviews');
+const {program}=require('./services/v2/led');
+const checked=flag=>flag&&'checked';
+const btn=(key,label)=>html`<button class="btn" name="action" value="${key}">${label}</button>`;
+const id=(value,key='id')=>html`<input type="hidden" name="${key}" value="${value}">`;
+const flag=(name,label,on)=>html`<label class="check"><input type="checkbox" name="${name}" value="1" ${checked(on)}> ${label}</label>`;
+const photo=html`<label>Фото<input type="file" name="file" accept="image/png,image/jpeg,image/webp"></label>`;
+const urls={repeat:'/app/repeat',points:'/app/home/points',kennels:'/app/home/kennels',calendar:'/app/home/pets',
+  families:'/app/home/families',favorites:'/app/shop/saved',promo:'/app/shop',reviews:'/app/reviews',contact:'/help'};
+function links(kind){
+  const result={...urls};
+  if(kind==='owner'){
+    delete result.kennels;delete result.families;
+  }else result.calendar='/app/home/kennels';
+  return result;
+}
+function settings(kind,prefs){
+  return html`<h1>Настроить кабинет</h1>
+    <form method="post" class="form panel">${kind==='breeder'&&html`<label>При следующем входе<select name="start">
+    ${Object.entries(H.starts).map(([key,label])=>html`<option value="${key}" ${prefs.start===key&&'selected'}>${label}</option>`)}
+    </select></label>`}<h2>Показывать в кабинете</h2>
+    ${Object.keys(links(kind)).map(k=>flag(k,H.blocks[k],prefs.blocks.includes(k)))}${btn('save','Сохранить')}</form>
+    <a href="/app/checkout/addresses">Адреса и получатели</a> · <a href="/app/home/privacy">Мои данные и выход</a>`;
+}
+function dashboard({user,iam},prefs,orders,q){
+  const available=links(iam.kind);
+  return html`<h1>Здравствуйте, ${user.name.split(' ')[0]}</h1>
+    ${H.orderLine(orders,false)}
+    <section class="panel"><h2>Мой кабинет</h2>
+      ${Object.entries(available).filter(([key])=>prefs.blocks.includes(key)).map(([key,url])=>html`
+        <p><a href="${url}">${key==='calendar'&&iam.kind==='owner'?'Мои питомцы и календарь':H.blocks[key]}</a>
+        ${key==='points'&&html` · ${q.balance} баллов · ${q.tier.name}`}</p>`)}
+      <details><summary>Все разделы</summary>
+        <p><a href="/app/orders">Заказы и возвраты</a></p>
+        ${Object.entries(available).map(([key,url])=>html`<p><a href="${url}">${H.blocks[key]}</a></p>`)}
+        <p><a href="/app/checkout/addresses">Контакты и адреса</a></p>
+        <a href="/app/home/privacy">Мои данные и выход</a>
+      </details></section><a href="/app/home/settings">Настроить кабинет</a>`;
+}
+function points(q){
+  const reason={referral:'За приглашение',review:'Отзыв',sale:'Покупка',welcome:'Приветственные',restore:'Возврат',redeem:'Списание'};
+  return html`<h1>Баллы и уровень</h1><section class="panel"><h2>${q.tier.name} · ${q.balance} баллов</h2>
+    <p>Начисляем ${q.rateBps/100}% · Можно потратить до ${q.limitBps/100}%</p>
+    ${q.expiresAt&&html`<p>Используйте ${q.expiring} баллов до ${date(q.expiresAt)}</p>`}
+    ${q.rows.map(r=>html`<p>${date(r.issued_at)} · ${reason[r.reason]||'Корректировка'} · ${r.amount}</p>`)}</section>`;
+}
+function families(q,rows,user){
+  const rules=(kind,label,path)=>{
+    const p=program(q.tier,kind);
+    return html`<section class="panel"><a href="${path}">${label}</a>
+      <p>За первую оплаченную и отгруженную покупку · ${p.first} баллов. Начисление ${p.rateBps/100}% с заказа № ${p.from}.
+      ${p.months?'Срок — '+p.months+' мес. от первой покупки.':'Без ограничения срока.'}</p></section>`;
+  };
+  return html`<h1>Приглашения</h1>${rules('owner','Пригласить владельца','/app/invitations')}
+    ${rules('breeder','Пригласить коллегу','/app/home/colleague')}
+    <h2>Приглашённые семьи</h2>
+    ${rows.map(r=>html`<section class="panel"><h3>${r.pet||'Малыш'} · ${r.state}</h3>
+      <p>${r.first_buy?'Первая покупка состоялась':'Пока нет подтверждённой покупки'} · ${r.points} баллов</p></section>`)}`;
+}
+function pets({pets,current:p,events,products},token){
+  const form=r=>html`<form class="form panel" method="post" enctype="multipart/form-data">
+    ${id(r.id,'petId')}<label>Кличка<input name="pet" required value="${r.pet}"></label>
+    <label>Вид<select name="species"><option value="dog">Собака</option><option value="cat" ${r.species==='cat'&&'selected'}>Кошка</option></select></label>
+    <label>Порода<input name="breed" value="${r.breed}"></label>
+    <label>Дата рождения<input type="date" name="born" value="${r.born}"></label>
+    <label>Вес, кг<input type="number" step="0.001" min="0.001" name="weight" value="${r.weight_grams?r.weight_grams/1000:null}"></label>
+    <label>Привычный корм<select name="food"><option value="">Не указан</option>
+      ${products.map(x=>html`<option value="${x.id}" ${r.food_id===x.id&&'selected'}>${x.name} · ${x.pack}</option>`)}</select></label>
+    <label>Пожелания по питанию<textarea name="diet">${r.diet}</textarea></label>${photo}${btn('pet','Сохранить питомца')}</form>`;
+  const event=e=>html`<form class="form panel" method="post">${id(p.id,'petId')}${id(e.id)}
+    <label>Событие<input name="title" value="${e.title}" placeholder="Прививка, осмотр, уход" required></label>
+    <label>Дата<input type="date" name="date" value="${e.day}" required></label>
+    <label>За сколько дней напомнить<input type="number" name="lead" min="0" max="365" value="${e.lead_days??1}"></label>
+    ${flag('telegram','Telegram',e.channels?.includes('telegram'))}${flag('email','Подтверждённая почта',e.channels?.includes('email'))}
+    <p>Без выбора событие останется только в календаре. Если срок напоминания прошёл, выберите новую дату.</p>
+    ${btn('event','Сохранить событие')}${e.id&&html`${!e.done&&btn('done','Выполнено')} ${btn('remove','Удалить')}`}</form>`;
+  return html`<h1>Мои питомцы</h1>
+    ${token&&html`<section class="panel"><h2>Код передачи на 48 часов</h2>
+      <p>Передайте код новой семье лично. Он показывается один раз и действует для одного получателя.</p>
+      <input name="transfer" value="${token}" readonly></section>`}
+    <details><summary>Принять питомца по коду</summary><form method="post" class="form">
+      <label>Код передачи<input name="transfer" required></label>${btn('accept','Принять питомца')}</form></details>
+    <nav>${pets.map(x=>html`<a class="btn small" href="?id=${x.id}">${x.pet||x.breed||'Питомец'}</a>`)}</nav>
+    ${p&&html`<section class="panel"><h2>${p.pet}</h2>
+      ${p.pictured&&html`<img src="/app/home/pets/${p.id}/photo" alt="${p.pet}" width="180">`}
+      ${p.published&&html`<p><a href="/nurseries/${p.slug}">${p.published.title}</a> ${p.published.phone&&
+        html`<a href="tel:${p.published.phone}">Связаться с заводчиком · ${p.published.phone}</a>`}</p>`}
+      ${(p.feed||p.product_id)&&html`<p>Заводчик рекомендует · ${p.feed} ${p.product_id&&html`<a href="/app/product/${p.product_id}">Открыть корм</a>`}</p>`}
+      <p>${p.breed} ${p.age} ${p.weight_grams&&p.weight_grams/1000+' кг'} ${p.diet}</p>
+      <details><summary>Изменить</summary>${form(p)}</details>
+      <h3>Календарь ухода</h3><p><a href="/app/orders/notifications">Настроить каналы</a></p>${events.map(e=>html`<details><summary>${e.day} · ${e.title} ${e.done&&' · Выполнено'}</summary>${event(e)}</details>`)}
+      <details><summary>Добавить событие</summary>${event({})}</details>
+      <details><summary>Питомец переехал</summary><p>События и заказы останутся у вас. Напоминания прекратятся.</p>
+        <form method="post">${id(p.id,'petId')}${flag('shareBasics','Создать одноразовый код для новой семьи. Передать кличку, вид, породу и дату рождения')}
+        ${flag('shareFood','Добавить корм и пожелания по питанию')}${flag('sharePhoto','Добавить фотографию')}
+        ${btn('archive','Перенести в архив')}</form></details>
+    </section>`}
+    <details ${!p&&'open'}><summary>Добавить питомца</summary>${form({})}</details>`;
+}
+function kennels({options,k,page,animals,litters,babies,calendar,inquiries}){
+  const d=page?.draft||{};
+  return html`<h1>Мой питомник</h1><nav>${options.map(p=>html`<a href="?id=${p.id}" class="btn small">${p.title}</a>`)}</nav>
+    ${k&&html`<section class="panel"><h2>${k.title}</h2>
+      <a href="/app/profile/litters?kennel=${k.id}">Помёты и наборы</a> · <a href="/app/home/families">Приглашения</a>
+      <p>${[k.city,k.street,k.breeds].filter(Boolean).join(' · ')}</p>
+      ${k.adults!=null&&html`<p>Взрослых · ${k.adults} · Малышей · ${k.babies}</p>`}
+      ${k.food&&html`<p>Привычный корм · ${k.food} ${k.pack}</p>`}
+      <h3>Животные</h3>${animals.map(a=>html`<p>${a.name}</p>`)}
+      <h3>Помёты</h3>${litters.map(a=>html`<p><a href="/app/profile/litters?id=${a.id}">${a.breed} ${date(a.birth_date)}</a></p>`)}
+      ${babies.map(o=>html`<form class="form" method="post">${id(k.id,'kennelId')}${id(o.id,'babyId')}
+        <strong>${o.name}</strong>${o.status==='available'?html`${flag('publish','Показать на странице',o.visible)}
+          ${flag('departed','Уехал домой')}${btn('baby','Применить')}`:'Не предлагается'}</form>`)}
+      <h3>Календарь</h3>${calendar.map(x=>html`<p>${date(x.date)} · ${x.title}</p>`)}
+      <h3>Обращения</h3>${inquiries.map(x=>html`<p>${x.contact} · ${x.message}</p>`)}
+      <h3>Публичная страница</h3>${page?.published&&html`<a href="/nurseries/${k.slug}">Открыть страницу</a>`}
+      <form method="post" class="form" enctype="multipart/form-data">${id(k.id,'kennelId')}
+        <label>Описание<textarea name="description">${d.description}</textarea></label>${flag('shareDescription','Показывать описание',d.shareDescription)}
+        <label>Породы<input name="breeds" value="${d.breeds}"></label>${flag('shareBreeds','Показывать породы',d.shareBreeds)}
+        <label>Публичный телефон<input name="phone" value="${d.phone}"></label>${flag('sharePhone','Показывать телефон',d.sharePhone)}
+        ${photo}${flag('sharePhoto','Показывать фото',d.sharePhoto)}
+        ${btn('draft','Сохранить черновик')}
+        ${page&&html`<details><summary>Как видят посетители</summary><h3>${k.title}</h3><p>${d.shareDescription&&d.description}</p>
+          <p>${d.shareBreeds&&d.breeds}</p><p>${d.sharePhone&&d.phone}</p></details>`}
+        ${flag('confirm','Подтверждаю размещение выбранных сведений')}${btn('publish','Опубликовать')}
+        ${page?.published&&btn('unpublish','Снять с публикации')}
+      </form></section>`}
+    <form class="form panel" method="post"><label>Название питомника<input name="title" required></label>${btn('create','Создать питомник')}</form>`;
+}
+function nursery({published:p,babies,pictured},slug){
+  return html`<h1>${p.title}</h1><section class="panel">${pictured&&html`<img src="/nurseries/${slug}/photo" width="240" alt="${p.title}">`}
+    <p>${p.description}</p><p>${p.breeds}</p><p>${p.phone}</p></section>
+    ${babies.map(o=>html`<section class="panel"><h2>${o.name}</h2><details><summary>Задать вопрос питомнику</summary>
+      <form class="form" method="post">${id(o.id,'babyId')}<label>Как с вами связаться<input name="contact" required maxlength="120"></label>
+      <label>Вопрос<textarea name="message" required maxlength="500"></textarea></label>
+      <p>Контакт и вопрос получит питомник «${p.title}».</p>${btn('ask','Отправить')}</form></details></section>`)}`;
+}
+function admin(rows,requests){
+  return html`<h1>Кабинеты и отзывы</h1><h2>Обращения участников</h2>
+    ${requests.map(r=>html`<form class="panel form" method="post">${id(r.id)}
+      <strong>Обращение № ${r.id} · ${r.name} · ${r.phone}</strong>
+      <p>${({correct:'Исправление данных',copy:'Копия данных',close:'Выход из клуба'})[r.action]} · ${r.note}</p>
+      ${flag('verified','Личность подтверждена по проверенному каналу')}
+      ${r.status==='verified'?btn('restore','Восстановить участие'):btn('verify','Подтвердить')}</form>`)}
+    <h2>Модерация отзывов</h2>${rows.map(r=>html`<section class="panel">
+      ${article(r,false,true)}<strong>${r.name}</strong><p>${r.report}</p><form class="form" method="post">
+      ${id(r.id)}${id(r.revision,'revision')}<label>Что исправить<textarea name="reason"></textarea></label>
+      ${btn('approve','Одобрить')}${btn('return','Вернуть на правку')}</form></section>`)}`;
+}
+module.exports={settings,dashboard,points,families,pets,kennels,nursery,admin};

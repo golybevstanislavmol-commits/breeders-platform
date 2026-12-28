@@ -151,6 +151,10 @@ function flow(app,[path,stage,title]) {
       }
     }
     const ctx = {sid:req.sessionID,ip:req.ip,actor:req.user};
+    // Bind the colleague to this registration's verified challenge, never to form input.
+    if(stage==='breeder'&&!req.user&&req.session.homeReferrer?.until>Date.now()){
+      ctx.referrer=req.session.homeReferrer;
+    }
     const result = await inTx(db=>command(db,ctx,step,input));
     if (result.error) return fail(result.status,result.error);
     delete req.session.iamStep;

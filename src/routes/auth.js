@@ -95,7 +95,7 @@ module.exports = function register(app, { deliver = phones.send } = {}) {
     const { rows: [user] } = login
       ? await pool.query('SELECT * FROM users WHERE staff_login=$1 AND phone IS NULL', [login])
       : await pool.query('SELECT * FROM users WHERE phone=$1 AND staff_login IS NULL', [phone]);
-    const allowed = user && !user.desk_guest && user.password_hash !== '!' &&
+    const allowed = user && !user.home_closed_at && !user.desk_guest && user.password_hash !== '!' &&
       (login ? isStaff(user) : user.role !== 'staff_disabled');
     const valid = await bcrypt.compare(typeof req.body.password === 'string' ? req.body.password : '',
       allowed ? user.password_hash : dummyHash);
@@ -121,7 +121,7 @@ module.exports = function register(app, { deliver = phones.send } = {}) {
       if (!order.admin && isStaff(user)) return res.redirect('/manager/orders/' + order.id);
     }
     if (club && user.is_admin) return res.redirect('/admin/iam-sms');
-    if (club && isStaff(user)) return res.redirect('/manager/applications');
+    if (club && isStaff(user)) return res.redirect(await require('../services/v2/crm').startPath(pool,user.id));
     if (isStaff(user)) return res.redirect('/manager/orders');
     res.redirect(to || (user.is_admin ? '/admin' : '/app'));
   }));

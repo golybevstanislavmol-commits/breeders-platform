@@ -6,13 +6,15 @@ function navigation(req) {
   const u = req.user;
   if(!u) return html`<a href="/rules">Как вступить</a><a class="btn small" href="/login">Войти</a>`;
   if(u.is_admin || isStaff(u)) return html`${isStaff(u) && html`<a href="/manager/applications">Заявки</a>`}
-    ${(u.is_admin || isLead(u)) && html`<a href="/manager/applications/settings">Срок проверки</a>`}
-    ${u.is_admin && html`<a href="/admin/iam-sms">Тестовые коды</a><a href="/admin">Администрирование</a>`}
+    <a href="/manager/v2-orders">Заказы</a><a href="/manager/crm">Отдел</a><a href="/manager/repeat">Повторы</a><a href="/manager/v2-kits">Наборы</a><a href="/manager/sku">Остатки</a>
+    ${(u.is_admin || isLead(u)) && html`<a href="/manager/v2-contacts">Контакты</a><a href="/manager/v2-notifications">Уведомления</a><a href="/manager/applications/settings">Срок проверки</a><a href="/manager/terms">Акции</a>`}
+    ${u.is_admin && html`<a href="/admin/home">Модерация</a><a href="/admin/kits">Мой малыш</a><a href="/admin/exchange">Тестовый обмен</a><a href="/admin/shipping">Доставка</a><a href="/admin/levels">Уровни</a><a href="/admin/sku">Товары</a><a href="/admin/iam-sms">Тестовые коды</a><a href="/admin">Администрирование</a>`}
     ${isLead(u) && html`<a href="/manager/identity">Номера</a><a href="/manager/attribution">Проверка питомников</a>`}`;
   const m = req.iam;
   return html`${m && m.status !== 'denied' && html`<a href="/app/shop">Каталог</a><a href="/app/cart">Корзина</a>`}
-    ${m?.status==='approved' && (m.kind==='owner' ? html`<a href="/app/pets">Мои питомцы</a>` :
-       html`<a href="/app/invitations">Пригласить владельца</a><a href="/app/site/litters">Помёты</a>`)}
+    ${m?.status==='approved' && (m.kind==='owner' ? html`<a href="/app/home/pets">Мои питомцы</a>` :
+       html`<a href="/app/invitations">Пригласить владельца</a><a href="/app/home/kennels">Мой питомник</a><a href="/app/profile/litters">Помёты и наборы</a>`)}
+    ${m?.status==='approved' && html`<a href="/app/home">Кабинет</a><a href="/app/orders">Заказы</a><a href="/app/reviews">Отзывы</a><a href="/app/orders/notifications">Уведомления</a><a href="/app/checkout/addresses">Адреса</a><a href="/app/profile/level">Уровень и баллы</a>`}
     <a href="/app/profile">Профиль</a>`;
 }
 
@@ -26,6 +28,10 @@ function show(req,res,title,body,flash) {
     </head><body class="iam">
     <aside class="iam-test">Тестовый стенд · Используйте вымышленные данные. Сообщения и платежи отключены.</aside>
     <header class="wrap iam-top"><a href="/" class="iam-brand"><img src="/brand/logo.svg" alt="Кот Матрос"></a>
+    ${u&&html`<div class="iam-short">
+    ${isStaff(u)||u.is_admin?html`<a href="/manager/v2-orders">Заказы</a><a href="/manager/crm">Отдел</a>`:
+      req.iam&&req.iam.status!=='denied'&&html`<a href="/app/shop">Каталог</a><a href="/app/cart">Корзина</a>`}</div>
+    <details class="iam-menu"><summary>Меню</summary></details>`}
     <nav aria-label="Клуб">${navigation(req)}${u && html`<form method="post" action="/logout"><button class="link">Выйти</button></form>`}</nav></header>
     <main class="wrap iam-page">${flash && html`<div role="status" class="flash ${flash.type}">${flash.text}</div>`}
       ${req.clubStatus}${body}

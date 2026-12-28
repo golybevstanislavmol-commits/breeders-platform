@@ -8,9 +8,9 @@ const group = iam => iam.kind === 'breeder' ? 'Для питомника' : 'Д�
 function frame(iam, cart, body) {
   const { kind, status, revision, epoch } = iam;
   return html`<link rel="stylesheet" href="/iamShop.css">
-    <section class="iam-shop" data-context="${iam.context}" data-kind="${kind}" data-status="${status}" data-revision="${revision}" data-epoch="${epoch}">
+    <section class="iam-shop" data-cart-version="${cart.version}" data-context="${iam.context}" data-kind="${kind}" data-status="${status}" data-revision="${revision}" data-epoch="${epoch}">
       <div class="iam-tools">
-        <a href="/app/shop">Каталог</a><strong>${group(iam)}</strong>
+        <a href="/app/shop/saved">Избранное</a><strong>${group(iam)}</strong>
         ${status === 'approved' && html`<span>Баллы · ${pts(cart.points)}</span>`}
         <a href="/app/cart">${cart.count && status === 'approved' ? 'Проверить корзину' : 'Корзина'} · <span data-count>${cart.count}</span></a>
       </div>
@@ -34,7 +34,7 @@ function filters(iam,f,facets) {
         <datalist id="iam-suggest"></datalist>
         <button class="btn">Найти</button>
       </div>
-      <details ${active ? 'open' : ''}>
+      <details id="shop-filter" ${active ? 'open' : ''}>
         <summary>Фильтры и сортировка</summary>
         <div class="iam-options">
           ${C.filterConfig().map(cfg => {
@@ -55,7 +55,7 @@ function filters(iam,f,facets) {
 
 function version(iam,p) {
   return html`<input type="hidden" name="context" value="${iam.context}">
-    <input type="hidden" name="kind" value="${iam.kind}">
+    <input type="hidden" name="kind" value="${iam.kind}"><input type="hidden" name="version" value="${iam.version}">
     <input type="hidden" name="revision" value="${iam.revision}">
     <input type="hidden" name="epoch" value="${iam.epoch}">
     <input type="hidden" name="product_id" value="${p.id}">`;
@@ -64,29 +64,64 @@ function version(iam,p) {
 const available = (iam,p) => p.active && (iam.status !== 'approved' || p.price > 0);
 function info(iam,p) {
   return html`<div class="muted">${p.sku && html`Арт. ${p.sku} · `}${p.pack}</div>
-    ${!p.active ? 'Товар недоступен' : html`
-      <span class="iam-stock">${!p.in_stock ? 'Под заказ' : 'В наличии'}</span>
-      ${iam.status === 'approved' && html`<strong class="iam-cost">${p.price ? rub(p.price) : 'Уточнить цену'}</strong>`}`}`;
+    ${!p.active ? 'Временно недоступен' : html`
+      <span class="iam-stock">${p.stockLabel||(!p.in_stock ? 'Под заказ' : 'В наличии')}${p.stockCity&&' · '+p.stockCity}</span>
+      ${p.shortage&&html`<p>Срок всей партии согласует менеджер</p>`}
+      ${iam.status === 'approved' && html`<strong class="iam-cost">${p.price ? rub(p.price) : html`<a href="/app/shop/price/${p.id}">Уточнить цену</a>`}</strong>
+       ${p.price>0&&weight(p)>0&&html`<small>${rub(Math.round(p.price*100/weight(p))/100)} за кг</small>`}
+       ${p.offers?.map(r=>html`<p class="promo-note">${r.title} · ${r.mode==='bundle'?r.buy+' + '+r.free:'−'+r.bps/100+'%'}
+        ${r.min?' от '+rub(r.min/100):''} · до ${r.until.split('-').reverse().join('.')} включительно</p>`)}`}`}`;
 }
 
 function packs(p) {
   if (!p.variants || p.variants.length < 2) return '';
   return html`<div class="iam-packs" aria-label="Фасовка">${p.variants.map(v =>
-    html`<a href="${productUrl(v)}" ${p.id === v.id ? html`aria-current="true"` : ''}>${v.pack || v.sku || v.id}</a>`)}</div>`;
+    html`<a href="${productUrl(v)}" ${p.id === v.id ? html`aria-current="true"` : ''}>${v.pack || v.sku || v.id}${v.offers?.length>0&&' · Акция'}</a>`)}</div>`;
 }
 
+function quickActions(iam,cart,p) {
+  if(iam.status!=='approved'||!available(iam,p))return '';
+  const bundle=cart.rules.find(r=>r.mode==='bundle'&&matches(p,r));
+  const wet=p.facets?.category==='wet'||p.category==='wet'||p.category===C.CATEGORIES.wet;
+  if(!bundle&&!wet)return '';
+  const n=cart.ordered.find(r=>r.id===p.id)?.qty||0;
+  const quick=qty=>preview(cart.ordered,{...unit(p),qty},cart.rules,cart.preferred,cart.payable);
+  const extra=bundle&&n<999&&quick(1),six=n<=993&&quick(6);
+  if(!six&&!(extra?.gifts>0))return '';
+  const more=(prefix,delta)=>delta<0?prefix+' · итог уменьшится на '+rub(-delta/100):prefix+' за '+rub(delta/100);
+  return html`<form method="post" action="/app/cart">
+     ${version(iam,p)}
+     ${extra?.gifts>0&&html`<button class="link" name="qty" value="1">${extra.extraCost===0?
+       (bundle.buy===2&&bundle.free===1?'Добавить третью бесплатно':'Добавить бесплатно'):more('Добавить',extra.extraCost)}</button>
+       <small>Итого ${rub(extra.total/100)}${extra.discount>0&&' · скидка увеличится на '+rub(extra.discount/100)}</small>`}
+     ${six&&html`<button class="link" name="qty" value="6">${more('Взять 6',six.extraCost)}</button>
+       ${six.gifts>0&&html`<small>В подарок · ${six.gifts} шт.</small>`}`}
+   </form>`;
+}
 function add(iam,cart,p) {
   if (!available(iam,p)) return '';
   const n = cart.rows.find(r => r.id === p.id)?.qty;
-  return html`<form class="iam-add" method="post" action="/app/cart">
+  return html`<form class="iam-add" data-refresh="${cart.rows.some(r=>!r.selected&&r.id===p.id)?1:cart.rules.length||cart.intent!=='0'?'reprice':0}" method="post" action="/app/cart">
     ${version(iam,p)}<input type="number" min="1" max="999" name="qty" inputmode="numeric" value="1" aria-label="Количество">
     <button class="btn">В корзину</button>
     <a href="/app/cart" role="status" ${n ? '' : 'hidden'}>В корзине · <span>${n}</span></a>
-  </form>`;
+  </form>
+   ${quickActions(iam,cart,p)}`;
 }
-
+const {weight,unit}=require('./services/v2/cart');
+const {preview,matches}=require('./services/v2/calc');
+const {choose}=require('./services/v2/cat');
+function save(iam,p,back){
+  return html`<form method="post" action="/app/shop/saved">
+    ${version(iam,p)}${back&&html`<input type="hidden" name="back" value="product">`}
+    <button class="link" name="action" value="${p.favorite?'remove':'favorite'}">${p.favorite?'♥ В избранном':'♡ В избранное'}</button></form>`;
+}
+// Only already-local media may be delivered in the isolated version. Never fetch an XML URL in the browser.
+const localPhoto=s=>typeof s==='string'&&/^\/(?:catalog-img|brand|uploads)\/[a-z0-9_./-]+\.(?:webp|png|jpg|jpeg|svg)(?:\?v=\d+)?$/i.test(s)&&!s.includes('..');
+const photos=p=>[...new Set([p.image,...(p.images||[])].filter(localPhoto))];
 function cover(p) {
-  const { category, pet } = p.facets;
+  if(localPhoto(p.image))return html`<img loading="lazy" class="sku-photo" alt="${title(p)} · ${p.pack}" src="${p.image}">`;
+  const { category, pet } = p.facets||{};
   return html`<div class="iam-cover" data-pet="${pet}">
     <span>${ICON.bag} ${C.CATEGORIES[category] || 'Товар'}<br><b>${p.brand}</b></span>
     <strong>${p.pack}</strong>
@@ -96,18 +131,36 @@ function cover(p) {
 function tiles(iam, cart, list) {
   return html`${list.map(p => html`<article class="iam-tile" id="item-${p.id}">
     <a href="${productUrl(p)}">${cover(p)}<h3>${title(p)}</h3></a>
-    ${packs(p)}${info(iam,p)}${add(iam,cart,p)}
+    ${packs(p)}${info(iam,p)}${save(iam,p)}${add(iam,cart,p)}
   </article>`)}`;
 }
 
-// Показываем только поля состава и характеристик, без свободного описания из выгрузки.
+// Do not disclose embedded stock, prices or contact information from unstructured XML.
+const sensitive=/[₽@]|остат|доступн|наличи|руб|опт|скид|акци|цен[аеыу]|https?:|RUB|\d{5}/iu;
+function excerpt(iam,text){
+ if(iam.status!=='approved'||!text)return '';
+ return String(text).split(/\r?\n/).filter(x=>x.trim()&&!/[<>]/.test(x)&&!sensitive.test(x))
+ .join(' ').slice(0,350);
+}
 function product(iam,cart,p) {
   const features = p.features.filter(([name]) =>
     /^(состав|ингредиенты|пищевая ценность|тип корма|вкус|возраст|назначение|рекомендации по кормлению|нормы кормления)$/i.test(name));
   return html`<article class="iam-product">
-    ${cover(p)}<div><h1>${title(p)}</h1>${packs(p)}${info(iam,p)}${add(iam,cart,p)}</div>
+    <div>${photos(p).length?photos(p).map((src,i)=>html`<a href="${src}" target="_blank" rel="noopener noreferrer">
+      <img class="sku-photo ${i?'thumb':''}" src="${src}" alt="${title(p)} · ${p.pack} · ${i+1}"></a>`):cover(p)}</div>
+    <div><h1>${title(p)}</h1>
+     ${p.from && p.from.pack!==p.pack && html`<p>С этим вкусом доступно ${p.pack}</p>`}
+     ${p.tastes?.length>0 && html`<div class="iam-packs">${[...new Set(p.tastes.map(x=>x.facets.tastes[0]||x.name))].map(name=>{
+       const choices=p.tastes.filter(x=>(x.facets.tastes[0]||x.name)===name);
+       const target=choices.find(x=>x.pack===p.pack)||choose(choices);
+       return html`<a href="${productUrl(target)}?from=${p.id}" ${target.id===p.id?'aria-current=true':''}>${name}</a>`;
+     })}</div>`}
+     ${packs(p)}${info(iam,p)}${save(iam,p,true)}${add(iam,cart,p)}</div>
     </article>
-    ${features.map(([name,value]) => html`<h2>${name}</h2><p>${value}</p>`)}`;
+    ${excerpt(iam,p.description)&&html`<p>${excerpt(iam,p.description)}</p>`}
+    ${features.filter(([,v])=>v&&!sensitive.test(v)).map(([name,value])=>/состав|ингредиенты|ценность|кормлен/i.test(name)?
+       html`<details class="panel sku-section"><summary>${name}</summary><p>${value}</p></details>`:
+       html`<p><b>${name}</b> · ${value}</p>`)}`;
 }
 
 function edit(iam,p) {
@@ -124,22 +177,81 @@ function edit(iam,p) {
   </div>`;
 }
 
-function cartPage(iam,cart,review) {
-  const items = review ? cart.selected : cart.rows;
-  return html`<h1>${review ? 'Проверка корзины' : 'Корзина'}</h1>
-    ${!items.length && html`<p>${review ? 'Выберите товары в корзине.' : 'Ваша корзина пока пуста.'}</p>`}
-    ${items.map(p => html`<article class="iam-line" id="item-${p.id}">
-      <div>${!p.selected && html`<span class="tag">Отложено</span>`}
-      <h3>${p.active ? html`<a href="${productUrl(p)}">${title(p)}</a>` : title(p)}</h3>
-      ${info(iam,p)}</div>
-      <b>${p.qty} шт.${p.active && p.price > 0 && html` · ${rub(lineCents(p)/100)}`}</b>
-      ${!review && edit(iam,p)}
-    </article>`)}
-    ${cart.total != null && html`<h2>Итого за выбранные товары · ${rub(cart.total)}</h2>`}
-    ${iam.status === 'approved' && !!cart.selected.length && cart.total == null && html`<p>Отложите недоступные товары для проверки остальных.</p>`}
-    ${review && html`<p>Заказ ещё не создан. Отправка заказа на стенде отключена.</p><a href="/app/cart">Изменить корзину</a>`}
-    <p class="iam-actions"><a href="/app/shop">В каталог</a>
-      ${!review && cart.total != null && html`<a class="btn" href="/app/checkout">Проверить перед оформлением</a>`}</p>`;
-}
+const post=(iam,p,action,body)=>html`<form method="post" action="/app/cart/action">
+ ${version(iam,p)}<input type="hidden" name="action" value="${action}">${body}</form>`;
+const hidden=(name,value)=>html`<input type="hidden" name="${name}" value="${value}">`;
+const quantity=n=>html`<label>Количество<input type="number" name="qty" min="1" max="999" value="${n}" required></label>`;
 
-module.exports = { frame, filters, product, tiles, cartPage };
+function cartPage(iam,cart,review){
+ const rows=review?cart.selected:cart.rows;
+ const {q,loyalty:l}=cart;
+ return html`<h1>${review?'Проверка корзины':'Корзина'}</h1>
+  ${!review&&cart.undo&&post(iam,{},'undo',html`${cart.notice||'Корзина изменена.'} <button class="link">Вернуть</button>`)}
+  ${!cart.undo&&cart.notice&&html`<p>${cart.notice}</p>`}
+  ${!rows.length&&html`<p>${review?'Выберите товары в корзине.':'Ваша корзина пока пуста.'}</p>`}
+  ${rows.map(p=>{
+    const line=q?.lines.find(x=>x.id===p.id);
+    return html`<article class="iam-line" id="item-${p.id}">
+      <div>${!p.selected&&html`<span class="tag">Отложено</span>`}
+        ${localPhoto(p.image)&&cover(p)}<h3>${p.active?html`<a href="${productUrl(p)}">${title(p)}</a>`:title(p)}</h3>
+        ${info(iam,p)}
+        <p>${p.qty} шт.${weight(p)&&' · '+pts(p.qty*weight(p))+' кг'}</p>
+        ${line&&html`<strong>${rub(line.cash/100)}</strong> · +${line.earned} баллов
+           ${line.discount>0&&html`<p>Скидка ${rub(line.discount/100)}${line.gift>0&&' · в подарок '+line.gift+' шт.'}</p>`}
+           ${line.redeemed>0&&html`<p>Оплата баллами · ${rub(line.redeemed/100)}</p>`}`}
+        ${!review&&cart.held[p.id]>0&&post(iam,p,'held',html`<p>Отложено · ${cart.held[p.id]}</p>
+           <button name="confirm" value="1" class="link">Взять все</button> <button name="confirm" value="0" class="link">Удалить отложенные</button>`)}
+      </div>
+      ${!review&&html`${edit(iam,p)}${p.selected&&quickActions(iam,cart,p)}${post(iam,p,'replace',html`<button class="link">Изменить</button>`)}`}
+    </article>`;
+  })}
+  ${!review&&rows.filter(x=>x.selected).length>1 && post(iam,{},'deleteSelected',html`<button class="link">Удалить отмеченные</button>`)}
+  ${!cart.selected.length&&rows.length>0&&html`<p>Выберите доступные товары для оформления.</p>`}
+  ${q&&cart.total!=null&&html`
+    ${q.alternatives.length>1&&post(iam,{},'offer',html`<h3>Варианты акций</h3>
+      <button class="link" name="offer" value="">Самая выгодная комбинация</button>
+      ${q.alternatives.map(x=>html`<p><button class="link" name="offer" value="${x.id}">${x.title} · ${rub(x.payable/100)} ${q.applied.includes(x.id)&&'✓'}</button></p>`)}`)}
+    ${post(iam,{},'redeem',html`<div class="panel">
+      ${review&&hidden('next','checkout')}<label>Списать до ${l.maxRedeem} баллов
+      <input type="number" min="0" max="${l.maxRedeem}" name="amount" value="${l.redeem}"></label>
+      <button class="btn small" name="mode" value="manual">Применить</button>
+      <button class="link" name="mode" value="max">${cart.intent==='max'?'✓ Максимум':'Списать максимум'}</button></div>`)}
+    ${review&&html`<p>Заказ ещё не создан. Отправка заказа на стенде отключена.</p><a href="/app/cart">Изменить корзину</a>`}
+    ${cart.shipping}
+    <div class="basket-bar"><details><summary>Итого за выбранные товары · ${rub(cart.total)}</summary>
+     <p>Товары · ${rub(q.gross/100)}${cart.kg!=null&&' · '+pts(cart.kg)+' кг'}</p>
+     <p>Скидка · ${rub(q.discount/100)} · Подарки · ${q.gifts} шт.</p>
+     <p>Спишем ${l.redeem} баллов · Начислим ${l.earned}</p></details>
+     ${!review&&html`<a class="btn" href="/app/checkout">К оформлению</a>`}</div>`}
+   <a href="/app/shop">В каталог</a>`;
+}
+function prompt(iam,b,r) {
+ const {before,p}=r;
+ return html`<section class="panel iam-copy">
+   ${r.prompt==='delete'&&post(iam,{},'deleteSelected',html`<h2>Удалить отмеченные товары?</h2>
+     <p>Отложенные позиции останутся.</p><button class="btn" name="confirm" value="1">Удалить</button>`)}
+   ${r.prompt==='split'&&html`<h2>В корзине отложено · ${p.qty}</h2>
+     <form method="post" action="/app/cart" class="form">${version(iam,p)}${hidden('qty',b.qty)}
+       <button name="choice" value="new" class="btn">Заказать ${b.qty}, оставить ${p.qty} на потом</button>
+       ${p.qty+(+b.qty)<=999&&html`<button name="choice" value="all" class="link">Заказать все ${p.qty+(+b.qty)}</button>`}</form>`}
+   ${r.prompt==='options'&&post(iam,p,'replace',html`<h2>Изменить товар</h2>
+      <label>Фасовка и вкус<select name="target" required>${r.choices.map(v=>html`<option value="${v.id}">${title(v)} · ${v.pack}</option>`)}</select></label>
+      ${quantity(p.qty)}<button class="btn">Сравнить итог</button>`)}
+   ${r.prompt==='replace'&&html`<h2>${title(r.target)} · ${r.target.pack}</h2>
+     <p>Было · ${title(p)} · ${p.pack}${before.total!=null&&' · '+rub(before.total)}</p>
+     ${r.existing&&html`<p>${r.existing.selected?'Выбрано':'Отложено'} · ${r.existing.qty} шт.</p>`}
+     ${r.previews.map(v=>post(iam,p,'replace',html`<p>${v.mode==='add'?'Добавить ещё '+b.qty:'Довести до '+b.qty}
+       · ${v.qty} шт. ${v.kg!=null&&' · '+pts(v.kg)+' кг'}${v.total!=null&&' · '+rub(v.total)}</p>
+       <p>${v.stock} · К заказу ${v.ordered} шт. · Отложено ${v.deferred} шт.</p>
+       ${v.shortage&&html`<p>Срок всей партии согласует менеджер</p>`}
+       ${hidden('mode',v.mode)}${hidden('target',r.target.id)}${hidden('qty',b.qty)}${hidden('fingerprint',v.fingerprint)}
+       <button name="confirm" value="1" class="btn">Заменить</button>`))}`}
+   <p><a href="/app/cart">Вернуться в корзину</a></p></section>`;
+}
+function conflict(req){
+ return html`<section class="panel"><h1>Корзина изменилась</h1>
+    <p>Изменения из этой вкладки не применены. Вернитесь назад, чтобы сохранить введённые значения.</p>
+    <p><a href="/app/cart" target="_blank" rel="noopener">Сравнить с текущей корзиной</a></p>
+    <a href="/app/cart">Открыть текущую версию</a></section>`;
+}
+module.exports={photos,frame,filters,product,tiles,cartPage,version,save,prompt,conflict};

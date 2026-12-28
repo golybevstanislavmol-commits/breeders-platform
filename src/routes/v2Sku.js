@@ -1,0 +1,158 @@
+'use strict';
+
+const {pool}=require('../db');
+const {inTx}=require('../db/transaction');
+const {page,flash}=require('../http/pages');
+const {wrap,admin,auth}=require('../http/access');
+const {isStaff}=require('../department');
+const {html}=require('../html');
+const sku=require('../services/v2/sku');
+const content=require('../services/v2/skuContent');
+const {stockSql,stockJoin}=require('../services/v2/skuStock');
+const shop=require('../services/v2/iamShop');
+
+function handle(fn){
+  return wrap(async(req,res)=>{
+    try {await fn(req,res);}
+    catch(e) {
+      if(!e.skuStatus) throw e;
+      res.status(e.skuStatus);
+      page(req,res,'Проверьте данные',html`<section class="panel"><h1>Проверьте данные</h1>
+        <p>${e.message}</p><a href="${req.user?.is_admin?'/admin/sku':'/app/shop'}">Вернуться в каталог</a></section>`);
+    }
+  });
+}
+const revision=c=>html`<input type="hidden" name="revision" value="${c.revision}">`;
+const state=p=>[p.hidden&&'Скрыт вручную',p.state==='review'&&'Нужна проверка',
+  p.state==='missing'&&'Нет в XML',!p.active&&!p.state&&'Скрыт',p.onec_issue&&'Ошибка связи 1С']
+  .filter(Boolean).join(' · ')||'В каталоге';
+const title=p=>[p.brand,p.name,p.pack,'арт. '+(p.sku||p.id)].filter(Boolean).join(' · ');
+
+async function overview(req,res){
+  const c=await sku.config(pool);
+  const q=String(req.query.q||'').trim().slice(0,120);
+  const {rows}=await pool.query(`SELECT p.id,p.name,p.brand,p.pack,p.sku,p.active,p.onec_issue,m.hidden,m.state
+    FROM products p LEFT JOIN sku_content m ON m.product_id=p.id
+    WHERE concat_ws(' ',p.name,p.sku,p.brand,p.id) ILIKE '%'||$1||'%'
+    ORDER BY CASE m.state WHEN 'review' THEN 0 WHEN 'missing' THEN 1 ELSE 2 END,p.id LIMIT 101`,[q]);
+  page(req,res,'Управление каталогом',html`<h1>Управление каталогом</h1>
+    <section class="panel">
+    <a href="/manager/sku">Остатки по складам</a>
+    <form class="form" method="get"><label>Название, артикул или номер<input name="q" value="${q}"></label>
+    <button class="btn">Найти</button></form>
+    ${rows.slice(0,100).map(p=>html`<p><a href="/admin/sku/${p.id}">№ ${p.id} · ${title(p)}</a> · ${state(p)}</p>`)}
+    ${rows.length>100&&html`<p>Показаны первые 100 позиций. Уточните запрос.</p>`}</section>
+    <form method="post" action="/admin/sku/settings" class="form panel">${revision(c)}
+      <h2>Виды цен в 1С</h2>
+      <label>Заводчики<input required name="breeder" value="${c.breeder}"></label>
+      <label>Владельцы<input required name="owner" value="${c.owner}"></label>
+      <h2>Наличие по фасовкам</h2>
+      <label>«Мало» до, включительно<input type="number" min="1" required name="low" value="${c.low}"></label>
+      <label>«Много» от, включительно<input type="number" min="3" required name="high" value="${c.high}"></label>
+      <label>Города и GUID складов в формате JSON<textarea rows="5" required name="cities">${JSON.stringify(c.cities,null,2)}</textarea></label>
+      <p>Склад самовывоза или маршрута заменяет выбор по городу. Без привязки покупатель увидит «Уточняем».</p>
+      <button class="btn">Сохранить настройки</button>
+    </form>
+    <details class="panel"><summary>Тестовый импорт</summary>
+      <form method="post" action="/admin/sku/import" class="form">${revision(c)}
+        <p>Последние версии. Цены ${c.price_version} · Остатки ${c.stock_version} · XML ${c.xml_version}</p>
+        <label>Снимок в формате JSON<textarea required rows="5" name="snapshot"></textarea></label>
+        <button class="btn">Проверить и применить</button>
+      </form>
+    </details>`);
+}
+
+async function product(req,res){
+  const c=await sku.config(pool);
+  const {rows:[p]}=await pool.query(`SELECT p.*,m.line_id,m.similar_ids AS "similar",m.manual,m.state,m.hidden FROM products p
+    LEFT JOIN sku_content m ON m.product_id=p.id WHERE p.id=$1`,[shop.positiveInt(req.params.id)]);
+  sku.ensure(p,'Позиция не найдена.',404);
+  const values=content.source(p);
+  values.photo=values.photo.join('\n');
+  const labels={...content.fieldNames};
+  for(const [name,value] of values.features){
+    labels['feature:'+name]=name;
+    values['feature:'+name]=value;
+  }
+  const hidden=p.hidden??!p.active;
+  page(req,res,p.name,html`<a href="/admin/sku">← Каталог</a><h1>${title(p)}</h1>
+    <form method="post" class="panel form">${revision(c)}
+      <p>${state(p)}</p>
+      ${p.state==='review'&&html`<button class="btn" name="action" value="approve">Подтвердить возврат в XML</button>`}
+      ${(!hidden||!p.state||p.state==='active')&&html`<button class="btn" name="action" value="${hidden?'show':'hide'}">${hidden?'Снять ручное скрытие':'Скрыть вручную'}</button>`}
+    </form>
+    <form method="post" class="panel form">${revision(c)}
+      <label>Линейка<input name="line" maxlength="100" value="${p.line_id}"></label>
+      <label>Похожие товары по порядку, номера через запятую<input name="similar" value="${p.similar?.join(', ')}"></label>
+      <button class="btn" name="action" value="links">Сохранить связи</button>
+    </form>
+    ${Object.entries(labels).map(([field,label])=>html`<form class="panel form" method="post">${revision(c)}
+      <input type="hidden" name="field" value="${field}">
+      <label>${label} · ${p.manual?.includes(field)?'Исправлено вручную':'Из XML'}
+        <textarea name="value" rows="${field==='description'?8:3}">${values[field]}</textarea></label>
+      ${field==='photo'&&html`<p>По одной ссылке HTTPS на строку. Первое фото станет главным.</p>`}
+      <button class="btn" name="action" value="edit">Сохранить и защитить от обновлений</button>
+      ${p.manual?.includes(field)&&html`<button class="btn" name="action" value="reset">Вернуть значение из XML</button>`}
+    </form>`)}`);
+}
+
+async function warehouse(req,res){
+  if(!isStaff(req.user)&&!req.user.is_admin) return res.sendStatus(403);
+  const {cities}=await sku.config(pool);
+  const {rows}=await pool.query(`SELECT p.sku,p.name,p.brand,p.pack,p.id,stock.warehouse,
+    floor((${stockSql})/nullif(p.onec_units,0))::int AS qty
+    FROM products p JOIN sku_stock stock ON ${stockJoin} ORDER BY stock.warehouse,p.id`);
+  const name=w=>Object.keys(cities).filter(k=>cities[k]===w).join(', ')||w;
+  page(req,res,'Остатки',html`<h1>Остатки по складам</h1><section class="panel">
+    <p>Количество указано в полных упаковках. Остатки разных фасовок одной номенклатуры не складываются.</p>
+    ${rows.length?rows.map(p=>html`<p>${title(p)} · ${name(p.warehouse)} · <b>${p.qty} шт.</b></p>`):'Снимок остатков ещё не загружен.'}
+    </section>`);
+}
+
+async function requestPrice(req,res){
+  const iam=req.iam;
+  sku.ensure(iam?.status==='approved','Доступ откроется после одобрения заявки.',403);
+  const send=req.method==='POST';
+  const name=await inTx(async db=>{
+    if(send){
+      const result=await db.query(`SELECT FROM iam_active a JOIN iam_memberships m USING(user_id,kind)
+        JOIN users u ON u.id=a.user_id
+        WHERE a.user_id=$1 AND m.kind=$2 AND m.status='approved' AND m.revision=$3 AND a.epoch=$4
+        AND u.access_epoch=$5 FOR SHARE`,[req.user.id,iam.kind,iam.revision,iam.epoch,req.user.access_epoch]);
+      sku.ensure(result.rowCount,'Обновите страницу.',409);
+      await db.query('SELECT id FROM sku_config FOR SHARE');
+    }
+    const p=(await shop.catalog(db,iam)).find(row=>row.id===shop.positiveInt(req.params.id));
+    sku.ensure(p,'Позиция не найдена.',404);
+    sku.ensure(!p.price,'Цена уже появилась. Откройте товар заново.',409);
+    const label=title(p);
+    if(send) await db.query('INSERT INTO iam_questions(user_id,question) VALUES($1,$2)',
+      [req.user.id,'Уточнить цену · '+label]);
+    return label;
+  });
+  if(send){
+    flash(req,'ok','Запрос цены передан менеджеру.');
+    return res.redirect(303,'/app/product/'+req.params.id);
+  }
+  page(req,res,'Уточнить цену',html`<form class="panel form" method="post"><h1>Уточнить цену</h1>
+    <p>${name}</p><button class="btn">Спросить менеджера</button></form>`);
+}
+
+function change(fn,target){
+  return handle(async(req,res)=>{
+    await inTx(db=>fn(db,req));
+    flash(req,'ok','Изменения сохранены.');
+    res.redirect(303,target?target(req):'/admin/sku');
+  });
+}
+module.exports=function register(app){
+  app.get('/admin/sku',admin,handle(overview));
+  app.post('/admin/sku/settings',admin,change((db,r)=>sku.settings(db,r.user,r.body)));
+  app.post('/admin/sku/import',admin,change((db,r)=>sku.publish(db,r.user,sku.parse(r.body.snapshot),r.body.revision)));
+  app.get('/admin/sku/:id',admin,handle(product));
+  app.post('/admin/sku/:id',admin,change((db,r)=>content.edit(db,r.user,shop.positiveInt(r.params.id),r.body),
+    r=>'/admin/sku/'+r.params.id));
+  app.get('/manager/sku',auth,handle(warehouse));
+  app.get('/app/shop/price/:id',auth,handle(requestPrice));
+  app.post('/app/shop/price/:id',auth,handle(requestPrice));
+};

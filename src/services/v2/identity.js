@@ -127,6 +127,12 @@ async function register(db, step, proof, input) {
   }
   await db.query('INSERT INTO verified_phones(phone,uid,main) VALUES($1,$2,true)',[phone,user.id]);
   await clearAttempts(db,phone);
+  if (!guest && !contact && step.stage==='breeder' && step.referrer?.until>Date.now()) {
+    await db.query(`UPDATE users u SET referred_by=m.user_id FROM iam_memberships m JOIN users sender
+      ON sender.id=m.user_id AND sender.home_closed_at IS NULL AND NOT sender.desk_guest
+      WHERE m.user_id=$1 AND m.kind='breeder' AND m.status='approved' AND u.id=$2 AND u.id<>m.user_id
+      AND u.referred_by IS NULL AND u.desk_contact_id IS NULL`,[step.referrer.id,user.id]);
+  }
   let approved = false;
   if (guest || contact) {
     await db.query(`INSERT INTO iam_memberships(user_id,kind,status,basis)
@@ -261,7 +267,7 @@ async function command(db, ctx, step, input) {
     const u = bindLogin ? await login(db,phone) : ctx.actor;
     const issued = await otp.issue(db,ctx,phone,mode,u);
     if (issued.error) return issued;
-    return {step:{...issued.step,oldPhone:input.oldPhone ?? step?.oldPhone,newPhone:input.newPhone ?? step?.newPhone,
+    return {step:{...issued.step,referrer:action==='send'?ctx.referrer:step.referrer,oldPhone:input.oldPhone ?? step?.oldPhone,newPhone:input.newPhone ?? step?.newPhone,
       previous:step?.previous}};
   }
   if (action==='verify') {

@@ -22,7 +22,7 @@ async function upgradeRoles(ctx,{ownerGranted,breederGranted,staff}) {
 async function access(ctx,{membership,path}) {
   const browse=['pending','clarify','approved'].includes(membership);
   const allowed = (browse && ['shop','cart','product'].includes(path)) ||
-    (membership==='approved' && ['checkout','promo'].includes(path));
+    (membership==='approved' && ['checkout','promo','orders','home','reviews','repeat'].includes(path));
   return {allowed,showPrice:allowed && membership==='approved'};
 }
 

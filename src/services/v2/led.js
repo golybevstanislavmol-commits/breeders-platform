@@ -1,0 +1,248 @@
+'use strict';
+
+const {isDeepStrictEqual}=require('node:util');
+const level=require('./level');
+const DAY=86400000;
+function check(ok,message='Проверьте данные начисления.',status=422){
+  if(!ok)throw Object.assign(new Error(message),{levelStatus:status});
+}
+function conflict(ok){check(ok,'Данные заказа изменились. Проверьте расчёт.',409);}
+function int(n,min=0,max=Number.MAX_SAFE_INTEGER){
+  check(Number.isSafeInteger(n)&&n>=min&&n<=max);
+  return n;
+}
+function split(total,count,units){
+  int(units,1);int(count,0,units);int(total);
+  return Number(BigInt(total)*BigInt(count)/BigInt(units));
+}
+
+async function referral(ctx,{first,eligible,months,rate,end}){
+  const reward=eligible.reduce((sum,cash,i)=>sum+(!end||months[i]<end?
+    level.reward(cash,Math.round(rate*100)):0),0);
+  return {reward:int(first)+reward};
+}
+async function restore(ctx,{spent,units,returned}){
+  return {restore:split(spent,returned,units)};
+}
+async function adjust(ctx,{earnedKept,previouslyEarned,alreadyReversed}){
+  return {extraReversal:Math.max(0,int(previouslyEarned)-int(earnedKept)-int(alreadyReversed))};
+}
+async function firstAgain(ctx,{qualified,fullyReturned}){
+  const excluded=new Set(fullyReturned);
+  return {first:qualified.find(id=>!excluded.has(id))??null};
+}
+
+function lineSnapshot(q,lines){
+  const ids=new Set();
+  let cash=0,redeemed=0;
+  const safe=lines.map(l=>{
+    const id=int(l.id,1),qty=int(l.qty,1);
+    check(!ids.has(id));
+    ids.add(id);
+    cash+=int(l.cash);
+    redeemed+=int(l.redeemed);
+    const gift=int(l.gift??0,0,qty);
+    check(gift<qty||!l.cash&&!l.redeemed);
+    return {id,qty,cash:l.cash,redeemed:l.redeemed,gift};
+  });
+  if(lines.length)conflict(q.turnover===cash&&q.redeem*100===redeemed);
+  return safe;
+}
+
+// Every writer runs inside its caller's transaction. The buyer lock serializes
+// spending, reversals and referrals for multiple orders from the same account.
+async function lock(db,orderId){
+  const {rows:[s]}=await db.query('SELECT user_id FROM level_spending WHERE order_id=$1',[int(orderId,1)]);
+  if(!s)return null;
+  await db.query('SELECT FROM users WHERE id=$1 FOR UPDATE',[s.user_id]);
+  return current(db,orderId);
+}
+async function current(db,id){
+  const {rows:[s]}=await db.query(`SELECT d.*,c.ref AS credited,x.order_id AS cancelled
+    FROM led_debits d LEFT JOIN led_credits c USING(order_id) LEFT JOIN led_cancellations x USING(order_id)
+    WHERE d.order_id=$1 ORDER BY d.revision DESC LIMIT 1`,[id]);
+  return s;
+}
+async function post(db,{userId,kind,amount,source,expiresAt=null,version=null}){
+  if(!amount)return;
+  await db.query(`INSERT INTO level_lots(user_id,kind,amount,source,expires_at,version_id)
+    VALUES ($1,$2,$3,$4,$5,$6)`,[userId,kind,amount,source,expiresAt,version]);
+}
+
+// A cumulative refund restores the prefix of the original lots, in the same
+// expiry order in which they were spent. Previously restored dates never move.
+async function release(db,s,from,to,event){
+  const q=s.snapshot;
+  int(to,from,q.redeem);
+  const ids=q.allocations.map(a=>a.lotId);
+  const {rows}=await db.query(`SELECT id,expires_at,greatest(expires_at,now()+interval '720 hours') AS extended
+    FROM level_lots WHERE user_id=$1 AND kind=$2 AND id=ANY($3::int[])`,[s.user_id,s.kind,ids]);
+  const byId=new Map(rows.map(r=>[r.id,r]));
+  let offset=0;
+  const released=[];
+  for(const a of q.allocations){
+    const lot=byId.get(a.lotId);
+    conflict(lot||a.lotId===0);
+    const end=offset+a.amount;
+    const amount=Math.max(0,Math.min(to,end)-Math.max(from,offset));
+    offset=end;
+    if(!amount)continue;
+    const expiresAt=lot?.expires_at?lot.extended:null;
+    if(event)await post(db,{userId:s.user_id,kind:s.kind,amount,expiresAt,version:q.version,
+      source:`restore:${s.order_id}:${event}:${a.lotId}`});
+    released.push({id:-1-a.lotId,amount,expiresAt});
+  }
+  conflict(offset===q.redeem);
+  return released;
+}
+function editable(s,x){
+  check(s&&x.userId===s.user_id&&x.kind===s.kind,'Нет доступа к заказу.',403);
+  conflict(!s.cancelled&&!s.credited);
+}
+async function reprice(db,x){
+  const s=await current(db,x.orderId);
+  editable(s,x);
+  const extraLots=await release(db,s,0,s.snapshot.redeem);
+  return level.quote(db,{userId:x.userId,kind:x.kind,goods:x.goods,requested:x.requested,extraLots});
+}
+async function amend(db,x){
+  const s=await lock(db,x.orderId);
+  editable(s,x);
+  const {revision,quote:q}=x;
+  int(revision,2);
+  check(q.userId===s.user_id&&q.kind===s.kind);
+  const lines=lineSnapshot(q,x.lines);
+  const same=a=>['version','goods','rateBps','limitBps','redeem','earned','balance'].every(k=>q[k]===a[k])&&a.tier.name===q.tier.name;
+  if(s.revision===revision){
+    conflict(same(s.snapshot)&&isDeepStrictEqual(s.snapshot.lines,lines));
+    return s.snapshot;
+  }
+  conflict(revision>s.revision);
+  await release(db,s,0,s.snapshot.redeem,'edit.'+revision);
+  const actual=await level.quote(db,{userId:s.user_id,kind:s.kind,goods:q.goods,requested:q.redeem});
+  conflict(same(actual));
+  actual.lines=lines;
+  await db.query('INSERT INTO led_amendments(order_id,revision,snapshot) VALUES ($1,$2,$3)',[x.orderId,revision,actual]);
+  return actual;
+}
+async function cancel(db,{orderId}){
+  const s=await lock(db,orderId);
+  if(!s||s.cancelled)return {restored:0};
+  conflict(!s.credited);
+  await db.query('INSERT INTO led_cancellations(order_id) VALUES ($1)',[orderId]);
+  await release(db,s,0,s.snapshot.redeem,'cancel');
+  return {restored:s.snapshot.redeem};
+}
+
+function program(t,kind){
+  const owner=kind==='owner';
+  return {first:500,from:2,months:owner?12:3,rateBps:t.referralBps,...t[owner?'family':'colleague']};
+}
+async function inviter(db,s,at){
+  const sql=s.kind==='owner'?
+    `SELECT breeder_id AS id FROM iam_attribution a WHERE owner_id=$1
+      AND NOT EXISTS(SELECT FROM iam_attribution_cases c WHERE c.pet_id=a.pet_id AND c.resolved_at IS NULL)`:
+    'SELECT referred_by AS id FROM users WHERE id=$1';
+  const {rows:[row]}=await db.query(sql,[s.user_id]);
+  const id=row?.id;
+  if(!id||id===s.user_id)return null;
+  const approved=await db.query("SELECT FROM iam_memberships WHERE user_id=$1 AND kind='breeder' AND status='approved'",[id]);
+  if(!approved.rowCount)return null;
+  const q=await level.quote(db,{userId:id,kind:'breeder',now:at});
+  return {id,rules:{version:q.version,tier:q.tier.name,...program(q.tier,s.kind)}};
+}
+
+// Recompute referral entitlements without rewriting the original tier, date
+// or service history. Delta lots allow a newly qualifying first purchase even
+// when its successor had already been paid before the full return.
+async function syncReferrals(db,s,event){
+  const {rows}=await db.query(`SELECT c.*,p.cash-p.returned AS remaining,
+    (SELECT coalesce(sum(l.amount),0) FROM level_lots l WHERE l.kind='breeder' AND l.user_id=c.inviter
+      AND l.source LIKE ('referral:'||c.order_id||':%')) AS previous
+    FROM led_credits c JOIN level_purchases p ON p.ref=c.ref
+    WHERE p.user_id=$1 AND p.kind=$2 AND c.inviter IS NOT NULL ORDER BY c.credited_at,c.order_id`,
+    [s.user_id,s.kind]);
+  let index=0,firstAt=null;
+  for(const r of rows){
+    const p=r.rules,cash=Number(r.remaining);
+    let due=0;
+    if(cash>0){
+      ++index;
+      if(index===1){
+        firstAt=+r.credited_at;
+        due=p.first;
+      }
+      if(index>=p.from&&(!p.months||+r.credited_at<level.anniversary(firstAt,p.months))){
+        due+=level.reward(cash,p.rateBps);
+      }
+    }
+    const amount=due-Number(r.previous);
+    if(amount)await post(db,{userId:r.inviter,kind:'breeder',version:p.version,amount,
+      source:`referral:${r.order_id}:${event}`});
+  }
+}
+async function qualify({db},h){
+  const none={earned:0,qualified:false};
+  if(h.shipped!==true||h.utPaid!==true||h.buyerVerified!==true||h.disputed||!h.ref)return none;
+  const s=await lock(db,h.orderId);
+  if(!s||s.cancelled)return none;
+  if(s.credited)return {...none,qualified:s.credited===h.ref};
+  const q=s.snapshot,at=new Date(h.at);
+  if(!q.turnover||!Number.isFinite(+at)||!Number.isSafeInteger(h.paid)||h.paid<q.turnover)return none;
+  const {rows:[order]}=await db.query('SELECT round(total*100)::bigint AS due FROM orders WHERE id=$1',[h.orderId]);
+  if(!order||Number(order.due)>h.paid||Number(order.due)<q.turnover)return none;
+  const ok=await level.recordPurchase(db,{userId:s.user_id,kind:s.kind,ref:h.ref,revision:h.revision,at,
+    paid:h.paid,goods:q.goods,redeem:q.redeem,fullyPaid:true,fullyShipped:true,buyerVerified:true});
+  if(!ok)return none;
+  const ref=await inviter(db,s,at);
+  await db.query(`INSERT INTO led_credits(order_id,ref,credited_at,inviter,rules,earned)
+    VALUES ($1,$2,$3,$4,$5,$6)`,[h.orderId,h.ref.trim(),at,ref?.id,ref?.rules,q.earned]);
+  await post(db,{userId:s.user_id,kind:s.kind,amount:q.earned,source:'sale:'+h.orderId,version:q.version});
+  if(ref)await syncReferrals(db,s,'sale.'+h.orderId);
+  return {earned:q.earned,qualified:true};
+}
+
+function portions(q,lines){
+  const items=new Map(q.lines.map(l=>[l.id,l]));
+  let cash=0,redeemed=0;
+  const counts={};
+  for(const l of lines){
+    const old=items.get(l.id);
+    if(!old||!items.delete(l.id)||!Number.isSafeInteger(l.qty)||l.qty<1||l.qty>old.qty)return null;
+    counts[l.id]=l.qty;
+    const paid=old.qty-old.gift;
+    if(!paid)continue;
+    const qty=Math.min(paid,l.qty);
+    cash+=split(old.cash,qty,paid);
+    redeemed+=split(old.redeemed,qty,paid);
+  }
+  return {cash,restore:Math.floor(redeemed/100),counts};
+}
+async function refund(db,h){
+  const none={restored:0,extraReversal:0,matched:false};
+  if(!h.confirmed||!h.matched||!h.ref||!Array.isArray(h.lines)||!h.lines.length)return none;
+  const s=await lock(db,h.orderId);
+  if(!s?.credited)return none;
+  const q=s.snapshot;
+  const parts=portions(q,h.lines);
+  if(!parts||parts.cash!==h.cash)return none;
+  const {rows:[last]}=await db.query(`SELECT * FROM led_refunds WHERE order_id=$1 ORDER BY id DESC LIMIT 1`,[h.orderId]);
+  if(last&&Object.entries(last.lines).some(([id,n])=>!(parts.counts[id]>=n)))return none;
+  const remaining=q.turnover-parts.cash;
+  const kept=level.adjusted(q,remaining);
+  const reversed=q.earned-kept.earned;
+  const restored=parts.restore-(last?.restored||0);
+  const extraReversal=reversed-(last?.reversed||0);
+  const result=await db.query(`INSERT INTO led_refunds(order_id,ref,cash,lines,restored,reversed)
+    VALUES ($1,$2,$3,$4,$5,$6) ON CONFLICT DO NOTHING RETURNING id`,
+  [h.orderId,h.ref,h.cash,parts.counts,parts.restore,reversed]);
+  if(!result.rowCount)return {...none,matched:last?.ref===h.ref&&isDeepStrictEqual(last.lines,parts.counts)};
+  const event='refund.'+result.rows[0].id;
+  await release(db,s,last?.restored||0,parts.restore,event);
+  await post(db,{userId:s.user_id,kind:s.kind,source:event,amount:-extraReversal,version:q.version});
+  await db.query('UPDATE level_purchases SET returned=$2 WHERE ref=$1',[s.credited,h.cash]);
+  await syncReferrals(db,s,event);
+  return {matched:true,remaining,restored,extraReversal};
+}
+
+module.exports={lineSnapshot,program,qualify,referral,restore,adjust,firstAgain,refund,cancel,reprice,amend};

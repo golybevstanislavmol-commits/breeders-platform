@@ -240,6 +240,8 @@ function paymentSummary(code,data,{changed=false,back=false,number=data.siteNumb
     ${amounts(data,view)}
     ${note && scene!=='overpaid' && html`<p class="muted">${note}</p>`}
     ${(back || changed) && canPay && html`<p class="muted">Если деньги уже списаны, не платите повторно. Откройте эту ссылку чуть позже.</p>`}
+    ${number&&data.renewable&&html`<form method="post" action="/p/${number}/extend">
+      <button class="btn-cta">Продлить оплату</button></form>`}
     ${canPay && html`<form method="post" action="/pay/confirm">
       ${hidden}<input type="hidden" name="ticket" value="${data.ticket}">
       <button class="btn-cta" type="submit">${data.paid>0?'Доплатить':'Оплатить'} ${money(data.due)}</button>

@@ -47,4 +47,4 @@ async function readContents({db,tx,env},o,digits,ip) {
   return {status,items,delivery:cents(o.details.delivery_price||0),points:cents(o.points_used),total:amount(o)};
 }
 
-module.exports={readContents};
+module.exports={readContents,verify};

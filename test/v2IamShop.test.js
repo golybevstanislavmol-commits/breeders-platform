@@ -71,7 +71,7 @@ test('IAM-03 / IAM-06 · витрина и независимые корзины
     assert.equal((await get(cart, { ...post, qty: '3.5' })).status, 422);
   });
 
-  await t.test('IAM-03 AC-43-05 · две семьи с одной ролью не видят корзины друг друга', async () => {
+  await t.test('IAM-03 AC-43-05 CART-05 AC-06-04 · две семьи с одной ролью не видят корзины друг друга', async () => {
     const other = session();
     const { id: uid } = await one(`INSERT INTO users(phone,name,password_hash,referral_code)
       VALUES ('+70000000012','Тест 2',$1,'demo-12') RETURNING id`, [await bcrypt.hash(password, 4)]);
@@ -87,6 +87,11 @@ test('IAM-03 / IAM-06 · витрина и независимые корзины
     assert.equal((await one('SELECT qty FROM iam_cart_items WHERE user_id=$1', [id])).qty, 2);
     assert.doesNotMatch((await other(cart)).body, forbidden);
     assert.equal((await other('/app/checkout')).status, 403);
+    await db.query('BEGIN');
+    try{
+      await require('../src/services/v2/msg').processQueue(db);
+      assert.equal((await one("SELECT count(*)::int n FROM msg_outbox WHERE channel='sms' AND user_id IN ($1,$2)",[uid,id])).n,0);
+    } finally {await db.query('ROLLBACK');}
   });
 
   await t.test('IAM-06 AC-05-05 AC-02-07 · смена допуска, сохранение фасовки и количества', async () => {
@@ -125,6 +130,8 @@ test('IAM-03 / IAM-06 · витрина и независимые корзины
       VALUES ('example',$1,'cat',$2,now(),$3) RETURNING id`, [breeder,pid,id]);
     assert.doesNotMatch((await get(link)).body, /Рекомендация из приглашения/);
     await db.query('INSERT INTO iam_pets(owner_id,invitation_id,breeder_id) VALUES($1,$2,$3)', [id,invite,breeder]);
+    // CAT-02 keeps the cheapest available pack first unless an actual invitation selects another.
+    await db.query("INSERT INTO iam_owner_prices(product_id,price) VALUES ($1,832.01)",[extra]);
     await db.query("UPDATE products SET sort=-1 WHERE id=$1", [extra]);
     assert.match((await get(shop)).body, new RegExp('class="iam-tiles"><article class="iam-tile" id="item-' + extra + '"'));
     const recommended = await get(link);
@@ -133,6 +140,7 @@ test('IAM-03 / IAM-06 · витрина и независимые корзины
     await db.query("UPDATE iam_pets SET breeder_id=NULL WHERE invitation_id=$1", [invite]);
     assert.doesNotMatch((await get(link)).body, /Рекомендация из приглашения/);
     assert.match(recommended.body, /Рекомендация/);
+    await db.query("DELETE FROM iam_owner_prices WHERE product_id=$1",[extra]);
     await db.query('UPDATE products SET sort=0 WHERE id=$1', [extra]);
     for (const path of [shop, product, shop + '/suggest?q=XX99']) {
       const r = await get(path);

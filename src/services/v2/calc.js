@@ -1,0 +1,121 @@
+'use strict';
+
+// Денежные поля в копейках. Распределение по наибольшим остаткам без
+// промежуточного округления дробных долей или зависимости от порядка SQL.
+function apportion(weights,amount,keys=weights.map((_,i)=>i)) {
+  if(![amount,...weights].every(n=>Number.isSafeInteger(n)&&n>=0)) throw RangeError('amount');
+  const sum=weights.reduce((s,w)=>s+BigInt(w),0n);
+  if(!sum){ if(amount) throw RangeError('zero weights'); return weights.map(()=>0); }
+  const parts=weights.map((w,i)=>{
+    const scaled=BigInt(w)*BigInt(amount);
+    return {i,key:keys[i],value:Number(scaled/sum),rem:scaled%sum};
+  });
+  const left=amount-parts.reduce((s,p)=>s+p.value,0);
+  [...parts].sort((a,b)=>a.rem===b.rem ?
+    String(a.key).localeCompare(String(b.key),'en',{numeric:true}) : a.rem>b.rem?-1:1)
+    .slice(0,left).forEach(p=>p.value++);
+  return parts.map(p=>p.value);
+}
+
+const eligible=(r,c)=> (!r.kind||r.kind==='all'||r.kind===c.kind) && (!r.tier||r.tier===c.tier);
+const matches=(p,r)=> !!(r.skus?.includes(p.sku) || (r.brand && p.brand===r.brand));
+const total=lines=>lines.reduce((n,l)=>n+l.qty*l.unit,0);
+function proposal(lines,r) {
+  const group=lines.filter(l=>matches(l,r)).sort((a,b)=>b.unit-a.unit||String(a.id).localeCompare(String(b.id),'en',{numeric:true}));
+  const gross=total(group);
+  if(!gross || gross<(r.min||0))return;
+  const changes=new Map();
+  if(r.mode==='percent') {
+    const discount=Number((BigInt(gross)*BigInt(r.bps)+5000n)/10000n);
+    const parts=apportion(group.map(p=>p.unit*p.qty),discount,group.map(p=>p.id));
+    group.forEach((p,i)=>changes.set(p.id,{discount:parts[i],gift:0}));
+  } else {
+    const size=r.buy+r.free;
+    let limit=r.repeat;
+    for(const part of (r.mix?[group]:group.map(l=>[l]))){
+      const qty=part.reduce((n,l)=>n+l.qty,0);
+      const sets=Math.min(limit,Math.floor(qty/size));
+      if(!sets)continue;
+      limit-=sets;
+      // При группировке от дорогих в подарок идут последние free единиц
+      // каждой полной группы. При общем подсчёте берём самые дешёвые.
+      const freeUpTo=n=>r.method==='groups' ?
+        Math.min(sets*r.free,Math.floor(n/size)*r.free+Math.max(0,n%size-r.buy)) :
+        Math.max(0,n-(qty-sets*r.free));
+      let offset=0;
+      for(const l of part){
+        const count=freeUpTo(offset+l.qty)-freeUpTo(offset);
+        if(count)changes.set(l.id,{discount:count*l.unit,gift:count});
+        offset+=l.qty;
+      }
+    }
+  }
+  const discount=[...changes.values()].reduce((n,x)=>n+x.discount,0);
+  if(discount)return {rule:r,discount,changes,ids:new Set(group.map(p=>p.id))};
+}
+
+function compatible(a,b) {
+  return a.rule.combine && b.rule.combine && ![...a.ids].some(id=>b.ids.has(id));
+}
+function choose(options,preferred){
+  // До 12 включённых предложений на стенде. Исключаем пересекающиеся
+  // основания, даже если подарок приходится на другую строку.
+  const forced=options.find(o=>o.rule.id===preferred);
+  let best=[],saving=-1;
+  function visit(rest,taken,total){
+    if(total>saving){best=taken;saving=total;}
+    rest.forEach((o,i)=>visit(rest.slice(i+1).filter(other=>compatible(o,other)),[...taken,o],total+o.discount));
+  }
+  if(forced)visit(options.filter(o=>compatible(o,forced)),[forced],forced.discount);
+  else visit(options,[],0);
+  return best;
+}
+function quote(rows,rules=[],preferred=null) {
+  const lines=rows.filter(l=>l.selected!==false && l.active!==false && l.unit>0 && l.qty>0)
+    .map(l=>({...l,gross:l.unit*l.qty,discount:0,gift:0}));
+  if(lines.some(l=>!Number.isSafeInteger(l.gross)) || !Number.isSafeInteger(total(lines)))throw RangeError('total');
+  const options=rules.map(r=>proposal(lines,r)).filter(Boolean)
+    .sort((a,b)=>(b.rule.priority||0)-(a.rule.priority||0)||a.rule.id-b.rule.id);
+  const wins=choose(options,preferred);
+  for(const o of wins)for(const l of lines){
+    const change=o.changes.get(l.id);
+    if(change)Object.assign(l,change,{offer:o.rule.id});
+  }
+  const gross=total(lines),discount=wins.reduce((s,o)=>s+o.discount,0);
+  return {lines,gross,total:gross-discount,discount,gifts:lines.reduce((s,l)=>s+l.gift,0),
+    applied:wins.map(o=>o.rule.id),alternatives:options.map(o=>({id:o.rule.id,title:o.rule.title,
+      total:gross-choose(options,o.rule.id).reduce((s,c)=>s+c.discount,0)}))};
+}
+function points(q,redeem,earned){
+  if(redeem*100>q.total)throw RangeError('redeem');
+  const ids=q.lines.map(l=>l.id);
+  const spend=apportion(q.lines.map(l=>l.gross-l.discount),redeem*100,ids);
+  q.lines.forEach((l,i)=>Object.assign(l,{redeemed:spend[i],cash:l.gross-l.discount-spend[i]}));
+  const credit=apportion(q.lines.map(l=>l.cash),earned,ids);
+  q.lines.forEach((l,i)=>l.earned=credit[i]);
+  return q;
+}
+function preview(rows,extra,rules,preferred=null,payable=x=>x){
+  const base=quote(rows,rules,preferred),old=rows.find(l=>l.id===extra.id);
+  const q=quote([...rows.filter(l=>l!==old),{...extra,qty:extra.qty+(old?.qty||0)}],rules,preferred);
+  const total=payable(q.total);
+  return {extraCost:total-payable(base.total),total,gifts:q.gifts-base.gifts,discount:q.discount-base.discount};
+}
+async function rules(db,ctx) {
+  const {rows}=await db.query(`SELECT id,title,ends::text AS until,version,params FROM v2_campaigns WHERE enabled
+    AND (now() AT TIME ZONE 'Europe/Moscow')::date BETWEEN starts AND ends ORDER BY id`);
+  return rows.map(({params,...r})=>({...params,...r})).filter(r=>eligible(r,ctx));
+}
+const bundle={mode:'bundle',id:1,skus:['sku'],buy:2,free:1,repeat:999,mix:true};
+const example=(unit,id=1,qty=1)=>({unit,qty,id,sku:'sku'});
+module.exports={quote,apportion,preview,points,eligible,matches,rules,
+  pack:async(ctx,{selected,discountPack,unit=10000,bps=2000})=>quote([{...example(unit),sku:selected}],
+    [{id:1,mode:'percent',bps,skus:[discountPack]}]),
+  gift:async(ctx,{unit,qty,buy,free})=>quote([example(unit,1,qty)],[{...bundle,buy,free}]),
+  delta:async(ctx,{cart,extra})=>preview(cart.map((n,i)=>example(n,i)),example(extra,cart.length),[bundle]),
+  stack:async(ctx,{selected,compatible,overlap})=>{
+    const items=selected.map((id,i)=>({...example(100,i),sku:id}));
+    const offers=selected.map((id,i)=>({id:i+1,mode:'percent',bps:2000,combine:compatible,skus:overlap?selected:[id]}));
+    return {applied:quote(items,offers).applied.map(i=>selected[i-1])};
+  },
+  allocation:async(ctx,{weights,discount})=>({shares:apportion(weights,discount)})};

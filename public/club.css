@@ -1,0 +1,38 @@
+.iam{background:#f5fafe;min-height:100vh;overflow-wrap:anywhere}
+.iam-test{text-align:center;padding:7px 14px;background:#fff1bd;color:#604503;font-size:13px}
+.iam-top,.iam-top nav,.iam-footer,.iam-actions{display:flex;flex-wrap:wrap;align-items:center;gap:14px}
+.iam-top{justify-content:space-between;padding-block:22px}
+.iam-brand img{display:block;width:140px}
+.iam-top nav{font-weight:650;font-size:15px}
+.iam-top form{margin:0}
+.iam-page{padding-block:12px 40px}
+.iam-page .panel{margin:0 auto 20px;min-width:0}
+.iam .iam-copy,.iam .form{max-width:680px}
+.iam-hero{background:linear-gradient(120deg,#e2f5ff,#edf8fd);border-radius:32px;display:flex;gap:28px;padding:clamp(24px,5vw,72px);align-items:center}
+.iam-hero strong{color:#186697;font-size:20px}
+.iam-hero h1{font-size:clamp(28px,4vw,56px);line-height:1.1;margin:12px 0 20px;letter-spacing:-.03em}
+.iam-hero p,.iam-copy p{font-size:17px;line-height:1.6;max-width:56ch;margin-bottom:20px}
+.iam-hero img{width:27%;max-height:290px;object-fit:contain}
+.iam-paths{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px;margin-top:18px}
+.iam-paths a,.iam-status{display:block;background:white;padding:24px;border:1px solid #cfe6f3;border-radius:22px}
+.iam-paths a:hover{border-color:#1970a0}
+.iam-paths b,.iam-status b{display:block;font-size:20px;margin-bottom:6px;color:#183e54}
+.iam-status{margin-bottom:18px;padding:16px 20px;line-height:1.45}
+.iam-status form{margin:0}
+.iam-actions{gap:12px;margin-block:10px}
+.iam-page .btn{white-space:normal;text-align:center}
+.iam-page textarea{min-height:100px}
+.iam-copy h2{margin:18px 0 6px}
+.iam-footer{padding-block:20px 48px;border-top:1px solid #dce9f0}
+@media(max-width:680px){
+  .iam-top{padding-block:14px;gap:12px}
+  .iam-top nav{gap:10px;font-size:14px}
+  .iam-brand img{width:104px}
+  .iam-hero{position:relative;display:block;border-radius:22px}
+  .iam-hero img{position:absolute;right:20px;top:10px;height:54px;width:60px}
+  .iam-hero h1{margin-top:22px}
+  .iam-paths{grid-template-columns:1fr;gap:10px}
+  .iam-paths a{padding:18px}
+  .iam-paths b{font-size:17px}
+  .iam-page .form input:not([type=checkbox]),.iam-page textarea{min-width:0;max-width:100%;font-size:16px}
+}

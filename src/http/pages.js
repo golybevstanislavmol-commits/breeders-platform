@@ -5,6 +5,7 @@ function flash(req, type, text) { req.session.flash = { type, text }; }
 
 function page(req, res, title, body, opts = {}) {
   const f = req.session.flash; delete req.session.flash;
+  if(req.club) return require('../clubViews').show(req, res, title, body, f);
   if (/^\/app\/(?:product|cart|checkout|order|orders|reviews)(?:\/|$)/.test(req.path)) {
     body = S.withSearch(body);
   }

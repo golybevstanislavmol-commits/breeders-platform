@@ -1,0 +1,64 @@
+.iam-shop { overflow-wrap:anywhere; }
+.iam-tools,.iam-actions,.iam-add,.iam-query,.iam-packs,.iam-line {
+  display:flex; flex-wrap:wrap; align-items:center; gap:12px;
+}
+.iam-tools { gap:10px 20px; }
+.iam-tools a:last-child { margin-left:auto; font-weight:700; }
+.iam-search,.iam-line,.iam-recommend,.iam-product,.iam-tile {
+  border:1px solid var(--line); border-radius:20px; background:#fff; padding:18px;
+}
+.iam-recommend { margin:0 0 16px; background:var(--green-soft); }
+.iam-query { flex-wrap:nowrap; }
+.iam-query input { flex:1; min-width:0; }
+.iam-shop input:not([type=checkbox]),.iam-shop select {
+  font:inherit; color:inherit; border:1px solid #a3bfce; border-radius:12px; padding:10px 12px;
+  background:white; max-width:100%; min-width:0;
+}
+.iam-search summary { padding-top:12px; font-weight:700; cursor:pointer; }
+.iam-options,.iam-tiles,.iam-product { display:grid; gap:16px; }
+.iam-options { grid-template-columns:repeat(auto-fit,minmax(min(200px,100%),1fr)); margin:16px 0; }
+.iam-options label { display:block; font-size:15px; }
+.iam-options>label input,.iam-options select { width:100%; margin-top:4px; }
+.iam-options fieldset { border:0; padding:0; min-width:0; max-height:160px; overflow:auto; }
+.iam-options legend,.iam-options>label { font-weight:700; padding:0; }
+.iam-options fieldset label { cursor:pointer; padding:4px 0; }
+.iam-options input[type=checkbox] { width:17px; height:17px; margin:0 6px 0 0; vertical-align:middle; }
+.iam-tiles { grid-template-columns:repeat(auto-fill,minmax(min(252px,100%),1fr)); }
+.iam-tile { display:flex; flex-direction:column; gap:10px; }
+.iam-tile h3 { color:var(--ink); line-height:1.35; margin-top:14px; font-size:17px; }
+.iam-tile>a:hover { text-decoration:none; }
+.iam-tile>a:hover h3 { color:var(--blue); text-decoration:underline; }
+.iam-cover {
+  display:flex; justify-content:space-between; gap:8px; align-items:end;
+  background:var(--soft); color:#245576; padding:16px; border-radius:14px; font-size:14px; min-height:112px;
+}
+.iam-cover[data-pet="dog"] { color:#226345; background:#e3f5eb; }
+.iam-cover b { font-weight:800; font-size:22px; }
+.iam-cover svg { display:block; margin-bottom:10px; }
+.iam-packs { gap:8px; margin:8px 0; }
+.iam-packs a { display:inline-block; font-weight:600; padding:6px 11px; border-radius:12px; background:var(--soft); }
+.iam-packs [aria-current] { color:#fff; background:#245576; }
+.iam-cost { font-size:20px; display:block; }
+.iam-stock { font-size:14px; }
+.iam-add { margin-top:auto; gap:8px; padding-top:8px; }
+.iam-add .btn { flex:1; padding:12px; }
+.iam-add a { flex-basis:100%; font-size:14px; }
+.iam-add input[type=number],.iam-actions input[type=number] { width:76px; }
+.iam-actions .btn { min-height:42px; }
+.iam-actions form { display:flex; align-items:center; flex-wrap:wrap; gap:8px; }
+.iam-product { align-items:center; grid-template-columns:minmax(0,1fr) minmax(0,2fr); }
+.iam-product .iam-cover { min-height:210px; }
+.iam-product .iam-add { max-width:340px; }
+.iam-line { margin:14px 0; }
+.iam-line>div:first-child { flex:1 1 250px; }
+.iam-line .iam-actions { margin-left:auto; }
+@media (max-width:720px) {
+  .iam-product { grid-template-columns:minmax(0,1fr); }
+  .iam-product .iam-cover { min-height:112px; }
+  .iam-search,.iam-line,.iam-tile,.iam-product { padding:14px; }
+  .iam-tools a:last-child,.iam-line .iam-actions { margin-left:0; }
+  .iam-query { gap:6px; }
+  .iam-query .btn { padding:12px; }
+  .iam-shop .iam-query input { padding:10px 8px; }
+  .iam-tools { font-size:14px; }
+}

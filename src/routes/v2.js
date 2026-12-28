@@ -1,0 +1,56 @@
+const { wrap } = require('../http/access');
+const { page } = require('../http/pages');
+const { html } = require('../html');
+const views = require('../clubViews');
+const iam = require('../services/v2/iam');
+
+module.exports = function register(app) {
+  const {clubAccess,closeLegacy} = require('../http/clubAccess');
+  const {inTx}=require('../db/transaction');
+  app.use(clubAccess);
+  const {pool}=require('../db');
+  app.get('/app', wrap(async (req,res)=>{
+    if(req.session.iamInvite) return res.redirect('/app/invitation');
+    if(!req.iam) return res.redirect('/app/profile');
+    if(req.iam.status==='denied') return res.redirect('/app/application/'+req.iam.kind);
+    const target=iam.safeTarget(req.session.iamTarget) || iam.safeTarget(req.iam.target);
+    delete req.session.iamTarget;
+    const approved=req.iam.status==='approved';
+    if(approved && req.iam.target) {
+      await pool.query('UPDATE iam_applications SET target=NULL WHERE user_id=$1 AND kind=$2 AND target=$3',
+        [req.user.id,req.iam.kind,req.iam.target]);
+    }
+    res.redirect(target && (!target.includes('/promo/') || approved) ? target : '/app/shop');
+  }));
+  app.get('/app/promo/:id',wrap(async(req,res)=>{
+    const {loyalty,promotionsFor}=require('../points');
+    const promos=req.iam.kind==='breeder' ? await promotionsFor(pool,req.user.id,(await loyalty(pool,req.user)).tier?.id) : [];
+    const promo=promos.find(p=>String(p.id)===req.params.id);
+    page(req,res,'Акции',html`<section class="panel iam-copy">
+      ${promo ? html`<h1>${promo.title}</h1><p>${promo.body}</p>` : html`<h1>Акция завершилась или недоступна</h1>
+      ${promos.map(p=>html`<p><a href="/app/promo/${p.id}">${p.title}</a></p>`)}`}
+      <a href="/app/shop">Перейти в каталог</a></section>`);
+  }));
+  app.post('/app/membership',wrap(async (req,res)=>{
+    const code=await inTx(db=>iam.activate(db,req.user.id,req.body.kind,req.body.epoch||'',req.user.access_epoch));
+    if(code!==200) return res.sendStatus(code);
+    delete req.session.iamTarget;
+    res.redirect('/app');
+  }));
+  require('./v2Applications')(app);
+  require('./v2Identity')(app);
+  require('./v2Invitation')(app);
+  require('./v2Shop')(app);
+  app.get('/register',(req,res)=>res.redirect('/join/breeder'));
+  app.use(closeLegacy);
+  app.get('/',(req,res)=>req.user ? res.redirect('/app') : page(req,res,'Клуб для заводчиков и владельцев',views.landing()));
+  app.get('/family',(req,res)=>page(req,res,'Владельцам',views.family()));
+  app.get('/rules',(req,res)=>page(req,res,'Как вступить',views.rules()));
+  app.get('/help',(req,res)=>page(req,res,'Помощь',html`<section class="panel"><h1>Помощь со входом</h1>
+    <p><a href="/recover">Восстановить доступ</a></p><p><a href="/recover/help">У меня сменился номер</a></p>
+    <p><a href="/recover/dispute">Я получил номер другого человека</a></p>
+    <form class="form" method="post"><h2>Задать вопрос</h2>
+      ${!req.user && html`<label>Как с вами связаться<input required name="contact" maxlength="120"></label>`}
+      <label>Ваш вопрос<textarea name="question" maxlength="1000" required></textarea></label>
+      <button class="btn">Отправить</button></form></section>`));
+};

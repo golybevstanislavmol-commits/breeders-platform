@@ -1,0 +1,61 @@
+const { html } = require('./html');
+const { brandIcons } = require('./brandIcons');
+const { isStaff, isLead } = require('./department');
+
+function navigation(req) {
+  const u = req.user;
+  if(!u) return html`<a href="/rules">Как вступить</a><a class="btn small" href="/login">Войти</a>`;
+  if(u.is_admin || isStaff(u)) return html`${isStaff(u) && html`<a href="/manager/applications">Заявки</a>`}
+    ${(u.is_admin || isLead(u)) && html`<a href="/manager/applications/settings">Срок проверки</a>`}
+    ${u.is_admin && html`<a href="/admin/iam-sms">Тестовые коды</a><a href="/admin">Администрирование</a>`}
+    ${isLead(u) && html`<a href="/manager/identity">Номера</a><a href="/manager/attribution">Проверка питомников</a>`}`;
+  const m = req.iam;
+  return html`${m && m.status !== 'denied' && html`<a href="/app/shop">Каталог</a><a href="/app/cart">Корзина</a>`}
+    ${m?.status==='approved' && (m.kind==='owner' ? html`<a href="/app/pets">Мои питомцы</a>` :
+       html`<a href="/app/invitations">Пригласить владельца</a><a href="/app/site/litters">Помёты</a>`)}
+    <a href="/app/profile">Профиль</a>`;
+}
+
+function show(req,res,title,body,flash) {
+  const u = req.user;
+  res.send(String(html`<!doctype html><html lang="ru"><head>
+    <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+    <meta name="robots" content="noindex,nofollow"><meta name="referrer" content="${req.path.startsWith('/invite/')?'strict-origin':'same-origin'}" >
+    <title>${title || 'Клуб'} · ЛигаЛап</title>${brandIcons}
+    <link rel="stylesheet" href="/style.css?v=88"><link rel="stylesheet" href="/club.css?v=1">
+    </head><body class="iam">
+    <aside class="iam-test">Тестовый стенд · Используйте вымышленные данные. Сообщения и платежи отключены.</aside>
+    <header class="wrap iam-top"><a href="/" class="iam-brand"><img src="/brand/logo.svg" alt="Кот Матрос"></a>
+    <nav aria-label="Клуб">${navigation(req)}${u && html`<form method="post" action="/logout"><button class="link">Выйти</button></form>`}</nav></header>
+    <main class="wrap iam-page">${flash && html`<div role="status" class="flash ${flash.type}">${flash.text}</div>`}
+      ${req.clubStatus}${body}
+    </main>
+    <footer class="wrap iam-footer"><a href="/rules">Условия вступления</a><a href="/help">Задать вопрос</a></footer>
+    </body></html>`));
+}
+
+function landing(){
+  return html`<section class="iam-hero"><div><strong>ЛигаЛап</strong>
+    <h1>Клуб для заводчиков и тех, кто взял у них щенка или котёнка</h1>
+    <p>Заказывайте корм для питомника, получайте наборы для малышей и помогайте их новым семьям сохранить привычный рацион.</p>
+    <a class="btn" href="/join/breeder">Подать заявку заводчика</a></div>
+    <img src="/brand/cat.svg" alt=""></section>
+    <section class="iam-paths"><a href="/family"><b>Я взял щенка или котёнка</b>Войти по приглашению или подать заявку</a>
+    <a href="/join/returning"><b>Я уже покупал у вас</b>Найти прежнее участие по телефону</a></section>`;
+}
+function family(){
+  return html`<section class="panel iam-copy"><h1>Новым владельцам</h1>
+    <p>Откройте ссылку от заводчика и подтвердите телефон. Если заводчик рекомендовал корм, вы увидите его в каталоге.</p>
+    <h2>Нет приглашения</h2><p>Укажите питомник или имя заводчика и расскажите о питомце. Заявку на вступление проверит команда ЛигиЛап.</p>
+    <a class="btn" href="/join/owner">Подать заявку</a><p>Хотите узнать, свободен ли малыш? Напишите на странице питомника. Это сообщение получит только питомник.</p></section>`;
+}
+function rules(){
+  return html`<section class="panel iam-copy"><h1>Как вступить в ЛигуЛап</h1>
+    <h2>Заводчикам</h2><p>Подтвердите телефон и укажите имя, город, породы и название питомника или ссылку на его страницу.
+    Если вы уже покупали у нас, <a href="/join/returning">проверим прежнее участие</a>.</p>
+    <h2>Владельцам</h2><p>Если вы взяли щенка или котёнка у заводчика, <a href="/family">вступите по приглашению или подайте заявку</a>.</p>
+    <p>Менеджер проверит заявку и при необходимости задаст вопрос. Вы сможете собрать корзину во время проверки. После одобрения увидите цены и сможете проверить свой выбор.</p>
+    <p>Участие доступно этим двум группам. Если сомневаетесь, <a href="/help">задайте вопрос до подачи заявки</a>.</p>
+    <a class="btn" href="/join/breeder">Подать заявку заводчика</a></section>`;
+}
+module.exports={show,landing,family,rules};

@@ -1,4 +1,4 @@
-const { useDemoCatalog } = require('./config');
+const { useDemoCatalog, iamEnabled } = require('./config');
 const { readFileSync } = require('node:fs');
 const { join } = require('node:path');
 const { Pool } = require('pg');
@@ -56,6 +56,10 @@ async function migrate(db = pool) {
     REFERENCES archive_contacts(id) ON DELETE SET NULL`);
   await db.query(require('./phones').schema);
   await db.query(require('./analytics').schema);
+  if (iamEnabled()) {
+    const files = ['v2-iam.sql','v2-identity.sql','v2-invitation.sql','v2-shop.sql'];
+    await db.query(files.map(file => readFileSync(join(__dirname,'db',file),'utf8')).join('\n'));
+  }
   const client=await db.connect();
   try{
     const counts=await require('./services/clientLabels').fillOnce(client);
@@ -64,7 +68,10 @@ async function migrate(db = pool) {
   // Тестовый каталог — только пока не подключена настоящая выгрузка.
   const { rows } = await db.query("SELECT value FROM settings WHERE key='feed_url'");
   const feed = rows[0] ? rows[0].value : process.env.CATALOG_FEED_URL;
-  if (useDemoCatalog(process.env, feed)) await seedTestCatalog(db);
+  if (useDemoCatalog(process.env, feed) || (iamEnabled() && !feed)) {
+    await seedTestCatalog(db);
+    if (iamEnabled()) await require('./services/v2/iamShop').seedOwnerPrices(db);
+  }
 }
 
 module.exports = { pool, migrate };

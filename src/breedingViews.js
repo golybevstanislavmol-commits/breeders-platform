@@ -38,6 +38,7 @@ function kidsBlock({ l, kids, species }) {
       <div class="kid-card">
         <a href="/app/site/kids/${k.id}" class="kid-img">${k.cover ? html`<img src="${photoUrl(k.cover, true)}" alt="" loading="lazy">` : html`<span>${sign(k)}</span>`}</a>
         <div class="kid-b">
+          ${require('./config').iamEnabled() && html`<a href="/app/invitations?kid=${k.id}">${k.status==='sold'?'Малыш уехал домой · ':''}Пригласить владельца</a>`}
           <a href="/app/site/kids/${k.id}"><b>${kidName(k, i)} <span class="k-sx ${k.sex}">${sign(k)}</span></b></a>
           <span class="muted small">${[k.color, k.klass && KLASS[k.klass]].filter(Boolean).join(' · ') || ' '}</span>
           ${k.buyer ? html`<span class="small">Покупатель: <a href="/app/site/inquiries#q${k.inquiry_id}">${k.buyer}</a></span>` : ''}
@@ -70,6 +71,7 @@ function kidForm({ k, l, photos, buyers, species }) {
   return html`
   <p class="crumbs"><a href="/app/site/litters">Помёты</a> / <a href="/app/site/litters/${l.id}#kids">${pair(l) || l.breed || 'Помёт'}</a> / ${isNew ? 'Новый' : kidName(k)}</p>
   <div class="site-grid">
+    ${require('./config').iamEnabled() && !isNew && html`<a class="btn small" href="/app/invitations?kid=${k.id}">Пригласить владельца</a>`}
     <form method="post" action="${isNew ? `/app/site/litters/${l.id}/kids` : `/app/site/kids/${k.id}`}" enctype="multipart/form-data" class="panel form site-main">
       <h2 class="h3">${isNew ? `Новый ${one}` : kidName(k)}</h2>
       <div class="two">

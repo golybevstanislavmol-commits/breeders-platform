@@ -155,7 +155,8 @@ module.exports = function siteRoutes(app, h) {
     const id = (await pool.query(
       `INSERT INTO kennel_sites (user_id, slug, title, city, breeds, species, phone, email, social_tg, social_vk, social_inst)
        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) RETURNING id`,
-      [u.id, slug, title, u.city, first ? u.breeds : null, species, u.phone, u.email, u.social_tg, u.social_vk, u.social_inst])).rows[0].id;
+      [u.id, slug, title, u.city, first ? u.breeds : null, species,
+        ...(req.club ? [null,null,null,null,null] : [u.phone,u.email,u.social_tg,u.social_vk,u.social_inst])])).rows[0].id;
     req.session.kennel = id;
     flash(req, 'ok', `Питомник «${title}» создан. Добавьте животных и фото, а когда всё будет готово — опубликуйте сайт.`);
     res.redirect('/app/site');
@@ -356,7 +357,7 @@ module.exports = function siteRoutes(app, h) {
   const loadSite = async (req) => {
     const s = (await pool.query('SELECT * FROM kennel_sites WHERE slug=$1', [String(req.params.slug).toLowerCase()])).rows[0];
     if (!s) return null;
-    const owner = req.user && req.user.id === s.user_id;
+    const owner = (req.club ? req.kennelOwnerId : req.user?.id) === s.user_id;
     if (!s.published && !owner) return null;
     s.owner = owner;
     s.base = req.kennelSub ? '' : `/k/${s.slug}`;
@@ -389,8 +390,9 @@ module.exports = function siteRoutes(app, h) {
     if (rest && !SUB_PATH.test(rest)) return next();
     // Приватный просмотр остаётся на домене с сессией владельца.
     res.set('Cache-Control', 'no-store');
-    if (req.user && (await pool.query(
-      'SELECT 1 FROM kennel_sites WHERE slug=$1 AND user_id=$2', [req.params[0], req.user.id])).rowCount) return next();
+    const previewUser=req.club ? req.kennelOwnerId : req.user?.id;
+    if (previewUser && (await pool.query(
+      'SELECT 1 FROM kennel_sites WHERE slug=$1 AND user_id=$2', [req.params[0], previewUser])).rowCount) return next();
     res.redirect(302, `https://${req.params[0]}.${kd}${rest}${q < 0 ? '' : req.url.slice(q)}`);
   }));
 

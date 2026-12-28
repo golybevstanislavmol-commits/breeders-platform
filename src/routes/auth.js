@@ -99,18 +99,29 @@ module.exports = function register(app, { deliver = phones.send } = {}) {
       (login ? isStaff(user) : user.role !== 'staff_disabled');
     const valid = await bcrypt.compare(typeof req.body.password === 'string' ? req.body.password : '',
       allowed ? user.password_hash : dummyHash);
-    if (!allowed || !valid) {
+    if (!allowed || !valid || (req.club && phone && await require('../services/v2/identity').phoneBlocked(pool,phone))) {
       flash(req, 'error', 'Неверный телефон, логин или пароль');
       return res.redirect('/login');
     }
     await pool.query('DELETE FROM login_attempts WHERE id=$1', [attempt]);
     const to = req.session.tgTo === '/admin' && !user.is_admin ? '/app' : req.session.tgTo;
     const order = req.session.afterLoginOrder;
+    const club = req.club && require('../services/v2/iam');
+    const context = club && club.loginContext(req.session, user);
+    if (club && !isStaff(user) && !user.is_admin) {
+      await inTx(async db=>{
+        if (!await require('../services/v2/identity').afterPassword(db,user,context.iamProof)) delete context.iamProof;
+        await club.restoreLegacy(db,user);
+      });
+    }
     await signIn(req, user);
+    if (club) Object.assign(req.session, context);
     if (order?.until > Date.now()) {
       if (order.admin && user.is_admin) return res.redirect(order.id ? '/admin/desk/' + order.id : '/admin/desk');
       if (!order.admin && isStaff(user)) return res.redirect('/manager/orders/' + order.id);
     }
+    if (club && user.is_admin) return res.redirect('/admin/iam-sms');
+    if (club && isStaff(user)) return res.redirect('/manager/applications');
     if (isStaff(user)) return res.redirect('/manager/orders');
     res.redirect(to || (user.is_admin ? '/admin' : '/app'));
   }));
@@ -120,6 +131,7 @@ module.exports = function register(app, { deliver = phones.send } = {}) {
     req.session.destroy(() => res.redirect(fromTg ? '/tg' : '/'));
   }));
 
+  if (require('../config').iamEnabled()) return;
   for (const mode of ['register', 'recover']) {
     const url = '/' + mode;
     const registration = mode === 'register';

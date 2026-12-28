@@ -609,6 +609,7 @@ function publicApply({ s, litters, values: v, flash, sent, base, kid, litter }) 
       <label class="k-check"><input type="checkbox" name="consent" value="1" required> <span>Согласен на обработку персональных данных — заводчик увидит их, чтобы связаться со мной</span></label>
       <p class="muted small">Укажите телефон или почту — хотя бы одно.</p>
       <button class="k-btn">Отправить заявку</button>
+      ${require('./config').iamEnabled() && html`<p>Сообщение получит питомник. Чтобы вступить в клуб, <a href="${process.env.PUBLIC_URL}/family">подайте отдельную заявку в ЛигуЛап</a>.</p>`}
     </form>
     ${msgButtons(s, `Здравствуйте! Пишу с сайта питомника «${s.title}».`, { title: 'Удобнее в мессенджере?' })}`}
   </div>` });

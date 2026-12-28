@@ -63,7 +63,7 @@ function photoRoutes(app) {
                 SELECT FROM offspring o JOIN site_litters l ON l.id=o.litter_id
                  WHERE o.id=p.offspring_id AND o.kennel_id=s.id AND l.kennel_id=s.id AND o.is_public AND l.is_public)
               ELSE false
-            END))`, [m[1], req.user?.id, req.kennelSub]);
+            END))`, [m[1], req.club ? req.kennelOwnerId : req.user?.id, req.kennelSub]);
       if (!rows[0]) return res.sendStatus(404);
       // Браузер может использовать ETag только после новой проверки видимости.
       if (!rows[0].owner) res.set('Cache-Control', 'private, no-cache, must-revalidate');

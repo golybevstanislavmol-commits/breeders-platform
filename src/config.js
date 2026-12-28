@@ -48,3 +48,8 @@ function preparePreview(env) {
 
 module.exports.isPreview = isPreview;
 module.exports.preparePreview = preparePreview;
+// Only the validated test project or the isolated opt-in local test runner.
+module.exports.iamEnabled = (env = process.env) =>
+  (env.LL_MODE === 'preview' && env.RAILWAY_PROJECT_NAME === 'ligalap-v2-test' &&
+    env.RAILWAY_ENVIRONMENT_NAME === 'staging' && env.RAILWAY_SERVICE_NAME === 'll-preview') ||
+  (env.NODE_ENV === 'test' && !env.RAILWAY_ENVIRONMENT_ID && env.LL_IAM === '1');

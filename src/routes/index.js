@@ -6,6 +6,7 @@ const { pool } = require('../db');
 const { inTx } = require('../db/transaction');
 
 module.exports = function register(app) {
+  if (require('../config').iamEnabled()) require('./v2')(app);
   require('./public')(app);
   require('./auth')(app);
 

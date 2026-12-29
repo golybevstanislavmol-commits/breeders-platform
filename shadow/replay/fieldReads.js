@@ -83,6 +83,14 @@ async function snapshot(db,schema,catalog){
  const has=(table,keys)=>keys.split(' ').every(k=>schema.get(table)?.has(k));
  const result={mini:new Map(),inventory:[],products:new Map()};
  if(has('users','id tg_user_id tg_auto tg_login_epoch access_epoch role is_admin desk_guest')&&has('orders','id user_id')){
+   // Grouped counts also cover people who have never placed an order.
+   const {rows:[profiles]}=await db.query(`SELECT count(*)::int AS directory,
+      count(tg_user_id)::int AS bindings,
+      ${has('users','tg_chat_id')?'count(tg_chat_id)::int':'NULL'} AS subscriptions,
+      count(*) FILTER (WHERE tg_user_id IS NOT NULL AND tg_auto AND tg_login_epoch=access_epoch
+        AND role='breeder' AND NOT is_admin AND NOT desk_guest)::int AS permitted
+     FROM public.users`);
+   result.profiles=profiles;
    const {rows}=await db.query(`SELECT o.id, u.tg_user_id IS NOT NULL AS linked,
      coalesce(u.tg_user_id IS NOT NULL AND u.tg_auto AND u.tg_login_epoch=u.access_epoch
        AND u.role='breeder' AND NOT u.is_admin AND NOT u.desk_guest,false) AS eligible

@@ -637,7 +637,12 @@ function collection(text){
  }
  return {value,invalid:false};
 }
-return {collection};
+const isCustomPayment = key => typeof key === 'string' && /^custom_[rp]_[0-9a-f]{16}$/.test(key);
+const onReceipt = key => ['qr_cash', 'card', 'cash', 'qr'].includes(key) ||
+  (isCustomPayment(key) && key.startsWith('custom_r_'));
+const requiresPaymentReview = key => ['online', 'invoice'].includes(key) ||
+  (isCustomPayment(key) && !onReceipt(key));
+return {collection,onReceipt,requiresPaymentReview};
 })();
 const skuStock=(()=>{
 const {ensure,integer,supply}=sku;

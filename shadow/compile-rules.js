@@ -42,7 +42,8 @@ const result=[
   section('sku','ensure,integer,timestamp,price,supply,priceRecords,band,bands',
     "const {packagePrice}=wholesale;\n"+
     v('sku','function ensure','async function config')+v('sku','function timestamp','async function writePrices')),
-  section('instruction','collection',slice('onec/shipmentBill','function amount','function validBill')),
+  section('instruction','collection,onReceipt,requiresPaymentReview',slice('onec/shipmentBill','function amount','function validBill')+
+    slice('paymentMethods','const isCustomPayment','function paymentOption')),
   section('skuStock','calculate,sample,group',
     'const {ensure,integer,supply}=sku;\n'+slice('onec/seriesStock','const free=',null).split('\n')[0]+'\n'+
     section('availability','group',slice('onec/availability',null,'async function refresh'))+"const {group}=availability;\nconst key='Номенклатура_Key';\n"+slice('onec/audit','function condition','async function read')+

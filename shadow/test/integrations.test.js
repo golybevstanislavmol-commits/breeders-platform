@@ -67,3 +67,17 @@ test('Три остатка · свободное количество, расх
  rows[2].ВНаличииBalance=16;assert.equal((await read()).unknown,2);
  delete rows[0].КОтгрузкеBalance;await assert.rejects(read());
 });
+
+test('Указание курьеру проверяется по типу оплаты. Право входа не определяется наличием заказа.',async()=>{
+ const r=checks.begin();
+ const profiles={directory:99,subscriptions:20,bindings:3,permitted:1};
+ const out=checks.end(r,{fields:{profiles}});
+ const args=[['online',15000,0],['qr_cash',0,9000],['cash',5000,4000],['invoice',1000,2000],['card',null,1200]];
+ out.jobs=[{type:'delivery',args:args.map(([method,expected],i)=>({id:String(i),method,expected,total:15000}))}];
+ const [run]=checks.schedule(out,{delivery:async()=>args.map((x,i)=>({id:String(i),point:true,bound:true,printed:x[2]}))},new Map(),Date.now);
+ await run();
+ const {C14,E06}=checks.aggregate(out).cards;
+ assert.equal(C14.directory,99);assert.equal(C14.permitted,1);
+ assert.equal(E06.different,3);assert.equal(E06.nonCash,1);assert.equal(E06.settled,1);
+ assert.equal(E06.changedBalance,1);assert.equal(E06.unverified,1);
+});

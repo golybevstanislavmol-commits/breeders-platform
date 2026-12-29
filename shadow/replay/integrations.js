@@ -1,7 +1,7 @@
 'use strict';
 const {amounts}=require('../amount');
 const {currentBalance,invoiceReason}=require('./evidence');
-const {pay,returnPayments}=require('./rules');
+const {pay,returnPayments,instruction}=require('./rules');
 const {guid}=require('./fieldReads');
 const {stats}=require('./archiveReview');
 const {createHash}=require('node:crypto');
@@ -95,10 +95,19 @@ function observe(r,row,input){
    if(pending)add(E04,'unresolved');
    if(delayed)add(E04,'afterClosure');
    if(info?.methodChanged?.length)add(E04,'switched');
-   const stop=old.every(p=>p.closed_at||p.invalidated_at||p.bank_state==='expired'||p.method_changed||
-     Date.parse(p.expires_at)<=input.control?.at||p.edit_revision!==o.edit_revision);
-   const allowed=pay.eligibility({}, {total:total?.total||0,paid:0,posted,invoice:active[0]?.totalCents,
-     revision:o.edit_revision,invoiceRevision:old[0].edit_revision,goodsCovered:true,manual:stop||d.payment!=='online'}).canPay;
+   // Independently reconstruct whether any old attempt still permits a redirect.
+   const allowed=record.some(p=>{
+     const paid=balance?money(a.ut_payment.paid):null;
+     const state=pay.poll({}, {bank:p.bank_state||p.state,matched:p.ut_ref===linked});
+     const open=state.canPay&&p.managed&&Date.parse(p.expires_at)>input.control?.at&&
+       !p.invalidated_at&&!p.failed_at&&!p.closed_at&&!p.refused&&!p.paid_at&&!p.method_changed;
+     const terms=pay.eligibility({}, {total:total?.total||0,paid:paid??0,posted,invoice:active[0]?.totalCents,
+       revision:o.edit_revision,invoiceRevision:p.edit_revision,goodsCovered:active.length===1&&!reason,
+       cancelled:o.status==='cancelled',manual:d.payment!=='online'||!!d.payment_review||!!pending||!!delayed||paid===null});
+     const redirect=pay.launch({}, {verifiedOwner:true,covered:open&&terms.due===money(p.amount_kopecks)&&
+       paid===money(p.credit_kopecks),canPay:terms.canPay}).redirect;
+     return redirect&&old.includes(p);
+   });
    if(!allowed)add(E04,'blocked');
    mark(E04,id,allowed||pending||delayed);
  }
@@ -143,6 +152,10 @@ function observe(r,row,input){
  }
 }
 function end(r,input){
+ if(input.fields?.profiles){
+   const {directory,bindings,subscriptions,permitted}=input.fields.profiles;
+   Object.assign(r.cards.C14,{directory,bindings,subscriptions,permitted});
+ }
  r.queue.sort((a,b)=>Number(b.review)-Number(a.review)||Number(b.id)-Number(a.id));
  const seen=new Set();
  const deliveries=r.queue.filter(x=>!seen.has(x.ref)&&seen.add(x.ref)).slice(0,16);
@@ -167,9 +180,13 @@ function schedule(report,reader,cache,clock){
      if(entry.invalid||entry.printed!==null){
        add(E06,'printed');
        const n=entry.printed;
-       const bad=entry.invalid||n>ref.total||ref.method==='online'&&n>0||ref.expected!==null&&n!==ref.expected;
+       const expected=instruction.onReceipt(ref.method)?ref.expected:instruction.requiresPaymentReview(ref.method)?0:null;
+       const issue=entry.invalid?'malformed':n>ref.total?'aboveTotal':expected===null?null:
+         n===expected?null:!instruction.onReceipt(ref.method)?'nonCash':expected===0?'settled':'changedBalance';
+       const bad=!!issue;
+       if(issue)add(E06,issue);
        if(bad){add(E06,'different');if(!ref.review){E06.review++;flagged(E06,ref.id)}}
-       else if(ref.expected===null)add(E06,'unverified');
+       else if(expected===null)add(E06,'unverified');
      }
      if(entry.point)add(E08,'assigned');
      if(entry.bound)add(E08,'confirmed');

@@ -39,11 +39,12 @@ function statement(schema){
       p.state=CASE WHEN p.paid=0 THEN 'unpaid' WHEN p.due=0 THEN 'paid' WHEN p.due<0 THEN 'extra' ELSE 'partial' END
       THEN p.state END`:'NULL::text';
   // Project aggregate counts plus at most three recent examples per group.
-  // Names, contacts, free text and GUIDs never cross the connection.
+  // Names, contacts and free text never cross the connection. Only
+  // selected document references are needed in memory for a bounded GET.
   // Bound text matching and avoid expanding whole merchandise arrays.
   const summary=`SELECT tag, count(*)::int AS n,
-    (array_agg(id ORDER BY ordered DESC,id DESC) FILTER (WHERE sample))[1:3] AS ids,
-    (array_agg(num ORDER BY ordered DESC,id DESC) FILTER (WHERE sample))[1:3] AS nums
+    (array_agg(id ORDER BY ordered DESC,id DESC) FILTER (WHERE sample))[1:24] AS ids,
+    (array_agg(num ORDER BY ordered DESC,id DESC) FILTER (WHERE sample))[1:24] AS nums
     FROM (
       WITH site AS MATERIALIZED (${refs.join(' UNION ALL ')}),
       docs AS MATERIALIZED (
@@ -52,6 +53,8 @@ function statement(schema){
           a.posted AND a.total>0 AND ${fold('a.status')} !~ 'отмен|отказ|аннулир' AS active,
           ${roles} AS reviewed,cardinality(a.phones)>1 AS multiple,
           ${balance} AS balance,
+          ${settlements?`p.stale=false AND p.state='review' AND p.reason IN ('adjustments','reversed')
+             AND p.source_version=concat_ws(':','a',extract(epoch FROM a.imported_at),a.status,a.total)`:'false'} AS adjustment,
           ${fold("left(concat_ws(' ',a.data->>'note',a.data->>'delivery',a.data->>'extra'),1600)")} AS note,
           jsonb_path_exists(a.data,'$.lines[*] ? (@.price > 0 && @.pack > 0 && @.cancelled == false)') AS priced,
           jsonb_path_exists(a.data,'$.lines[*] ? (@.cancelled == true)') AS cancelled_line
@@ -62,6 +65,8 @@ function statement(schema){
       )
       SELECT d.id,d.ordered,d.num,f.tag,f.sample FROM docs d CROSS JOIN LATERAL (VALUES
         ('scanned',true,false),('posted',posted,false),('settlements',posted AND balance IS NOT NULL,false),
+        ('adjustment',posted AND adjustment,true),
+        ('partial',posted AND balance='partial',true),('extra',posted AND balance='extra',true),
         ('ordinary',active,true),('roles',active AND reviewed,true),
         ('SKU-01',active AND priced,true),
         ('PAY-04',posted AND (balance='partial' OR note LIKE '%доплат%'),true),
@@ -78,7 +83,7 @@ function statement(schema){
     ) candidates GROUP BY tag`;
   // The same snapshot guarantees a sampled id cannot be rebound between reads.
   // Use one non-cancelled merchandise line, never copy the JSON document.
-  const sample=`SELECT a.id,round(a.total*100)::bigint AS total,
+  const sample=`SELECT a.id,a.ref,round(a.total*100)::bigint AS total,
       CASE WHEN (x.line->>'pack') ~ '^[0-9]{1,8}([.]0+)?$' THEN (x.line->>'pack')::numeric::int END AS qty,
       CASE WHEN (x.line->>'price') ~ '^[0-9]{1,12}([.][0-9]{1,2}0*)?$'
         THEN ((x.line->>'price')::numeric*100)::bigint END AS price,
@@ -105,7 +110,7 @@ async function archive(db,schema){
     const r=byTag.get(key);
     if(!r)return {count:0,ids:[],numbers:[]};
     if(!Number.isSafeInteger(r.n)||r.n<1)throw Error('archive_count');
-    const ids=(r.ids||[]).slice(0,3);
+    const ids=(r.ids||[]).slice(0,['adjustment','partial','extra'].includes(key)?24:3);
     if(!ids.every(id=>Number.isSafeInteger(id)&&id>0)||ids.length>r.n)throw Error('archive_example');
     return {count:r.n,ids,numbers:ids.map((_,i)=>{
       const s=r.nums?.[i];
@@ -127,6 +132,13 @@ async function archive(db,schema){
       if(key)index.get(id).flags.push(key);
     }
   }
+  data.positions={};
+  for(const kind of ['adjustment','partial','extra']){
+    const group=bucket(kind);
+    data.positions[kind]=group.count;
+    data.positions['ids'+kind]=group.ids;
+    take(group);
+  }
   take(bucket('ordinary'));
   take(roles,'MSG-04');
   for(const key of tasks)take(data.hints[key],key);
@@ -136,6 +148,8 @@ async function archive(db,schema){
     return +v;
   };
   const result=await db.query(sql.sample,[[...index.keys()]]);
+  const refs=new Map();
+  Object.defineProperty(data,'refs',{value:refs});
   for(const row of result.rows){
     if(!index.has(row.id))throw Error('archive_unexpected');
     const totalCents=integer(row.total),paid=integer(row.paid),due=integer(row.due,true);
@@ -143,6 +157,7 @@ async function archive(db,schema){
     data.sample.push({...index.get(row.id),totalCents,qty:integer(row.qty)||null,
       priceCents:integer(row.price),amountCents:integer(row.amount),
       paidCents:valid?paid:null,dueCents:valid?due:null});
+    if(typeof row.ref==='string'&&/^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/i.test(row.ref))refs.set(row.id,row.ref);
     index.delete(row.id);
   }
   if(index.size)throw Error('archive_incomplete');

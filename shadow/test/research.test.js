@@ -76,3 +76,44 @@ test('Evidence is limited to one private request with an unexpired service token
   assert.equal(JSON.parse(result).disputes[0].delta,60000);
   await call(403);
 });
+test('Unchanged quantity in the legacy journal is a price change, only exact sums explain a difference',()=>{
+  const row=order();
+  row.order.items[0].name='Товар';
+  const c=row.events[0].changes;
+  c[1]={label:'Товар · L1',from:'1 шт. × 2 400 ₽',to:'1 шт. × 1 800 ₽'};
+  const d=discrepancy(row,[]);
+  assert.equal(d.traced,true);
+  assert.deepEqual(d.changed.items,[[1,1,240000,180000,'L1']]);
+  assert.match(detail({row}),/Артикул L1/);
+  c[1].from='1 шт. × 2 399 ₽';
+  assert.equal(discrepancy(row,[]).traced,false);
+  c[1].personal=true;
+  assert.equal(discrepancy(row,[]).changed.items,undefined);
+});
+test('Review groups never expose references and do not mix amounts from different orders',async()=>{
+  const {prepare,run,stats,receipts}=require('../replay/archiveReview');
+  const {inspectPrices}=require('../replay/priceHistory');
+  const ref='70000000-0000-0000-0000-000000000001',number='00УТ-00022';
+  const item={Номенклатура_Key:ref,Упаковка_Key:ref,ВидЦены_Key:ref,Цена:60,Сумма:120,Отменено:false};
+  const doc={Ref_Key:ref,Number:number,СуммаДокумента:120,Posted:true,DeletionMark:false,Товары:[item]};
+  const reader={prices:orders=>inspectPrices(async(name,fields,filter)=>{
+    assert.ok(filter.includes(ref));assert.doesNotMatch(fields,/Description|Комментарий/);
+    return name.startsWith('Document')?[doc]:[{Ref_Key:ref,DeletionMark:false,IsFolder:false}];
+  },orders),movements:async orders=>orders.map(()=>({reason:null,state:'partial',
+    operations:[{kind:'card',amountCents:4500}],paidCents:4500,dueCents:7500,totalCents:12000}))};
+  const a={positions:{idsadjustment:[],idspartial:[1],idsextra:[],partial:1,extra:0,adjustment:0},
+    refs:new Map([[1,ref]]),sample:[{id:1,number,totalCents:12000}],hints:{'SKU-01':{ids:[1]},'PAY-04':{ids:[1]}}};
+  const pending=prepare(a,reader);
+  assert.equal(pending.length,2);
+  for(const job of pending)await run(job,reader,Date.now);
+  assert.equal(stats(a).done,2);
+  assert.deepEqual(stats(a).prices,[[1,1,1]]);
+  assert.equal(stats(a).part,1);
+  assert.doesNotMatch(JSON.stringify([stats(a),receipts(a)]),/70000000/);
+  assert.doesNotMatch(JSON.stringify(stats(a)),/УТ|12000/);
+  doc.СуммаДокумента=119;
+  assert.equal((await reader.prices([{ref,number,totalCents:12000}]))[0].confirmed,0);
+  await assert.rejects(reader.prices([{ref:"'or 1=1"}]),/price_id/);
+  await assert.rejects(run(pending[0],{prices:async()=>{throw Error('onec_pause')}},Date.now),/onec_pause/);
+  assert.equal(stats(a).failed,1);
+});

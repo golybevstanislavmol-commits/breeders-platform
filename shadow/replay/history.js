@@ -5,6 +5,10 @@ const {currentBalance} = require('./evidence');
 const columns = {
   ord_events: 'order_id snapshot',
   orders: 'id user_id',
+  users: 'id role is_admin staff_login desk_guest',
+  analytics_actions: 'id subject result',
+  tg_admin_orders: 'order_id attempts',
+  order_payment_links: 'order_id managed bank_id bank_state expires_at bank_checked_at closed_at paid_at',
   msg_contacts: 'user_id email email_verified_at orders_email repeat_email care_email marketing_email',
   msg_outbox: 'id order_id channel recipient kind status attempts sent_at',
   msg_receipts: 'envelope accepted_at',
@@ -28,6 +32,34 @@ async function loadHistory(db, schema) {
       if (!out.has(id)) out.set(id, {});
       (out.get(id)[key] ??= []).push(data);
     }
+  }
+  if (has('orders') && has('users')) {
+    // Match the current subject in deskData, including a guest attached to
+    // an archived contact. An assignment can carry over a previous stop.
+    const crm = has('users','desk_contact_id') && has('analytics_actions');
+    const profile = has('users','tg_chat_id tg_freq email');
+    if (crm || profile) {
+      await read('contacts', `SELECT o.id AS order_id, NOT u.desk_guest AS personal,
+        ${crm ? `(SELECT a.result='stop' FROM public.analytics_actions a
+          WHERE a.subject=coalesce('c'||u.desk_contact_id,'u'||u.id)
+          ORDER BY a.id DESC LIMIT 1)` : 'NULL'} AS stopped,
+        ${profile ? `u.tg_chat_id>0 AS telegram, u.tg_chat_id IS NULL AS unlinked,
+          u.tg_freq='off' AS digest_off, NULLIF(btrim(u.email),'') IS NOT NULL AS email_present`
+          : 'NULL AS telegram, NULL AS unlinked, NULL AS digest_off, NULL AS email_present'}
+        FROM public.orders o JOIN public.users u ON u.id=o.user_id
+        WHERE u.role='breeder' AND NOT u.is_admin AND u.staff_login IS NULL`);
+    }
+  }
+  if (has('tg_admin_orders')) {
+    // Attempts increment on worker claim, before checking staff access.
+    await read('staff', `SELECT DISTINCT a.order_id, true AS reclaimed FROM public.tg_admin_orders a
+      WHERE a.order_id IS NOT NULL AND a.attempts>1`);
+  }
+  if (has('order_payment_links')) {
+    // Use the bank check timestamp, never elapsed wall time on the replica.
+    await read('lateChecks', `SELECT DISTINCT l.order_id, true AS unresolved FROM public.order_payment_links l
+      WHERE l.managed AND l.bank_id IS NOT NULL AND l.bank_checked_at>=l.expires_at
+        AND l.bank_state IN ('pending','review') AND l.closed_at IS NULL AND l.paid_at IS NULL`);
   }
   if (has('ord_events')) {
     await read('snapshots', `SELECT e.order_id, e.snapshot->'details'->>'kind' AS kind,
@@ -56,7 +88,8 @@ async function loadHistory(db, schema) {
       ${receipts ? 'LEFT JOIN public.msg_receipts r ON r.envelope=m.id' : ''}
       ${contacts ? `LEFT JOIN public.orders o ON o.id=m.order_id AND o.user_id=m.user_id
         LEFT JOIN public.msg_contacts c ON c.user_id=o.user_id AND m.recipient='buyer' AND m.channel='email'` : ''}
-      WHERE m.order_id IS NOT NULL AND m.attempts>0`);
+      WHERE m.order_id IS NOT NULL AND (m.attempts>0 OR
+        (m.status='cancelled' AND m.kind='payment_reminder' AND m.recipient='buyer'))`);
   }
   if (has('ret_claims') && has('ret_units')) {
     const events = has('ret_events');
@@ -97,6 +130,10 @@ const historyLabels = Object.freeze({
   revisedBalance: 'После оплаты изменилась сумма того же заказа 1С при прежнем зачёте',
   expired: 'Зафиксировано истечение отдельной попытки оплаты',
   renewed: 'В журнале попыток V2 есть запись о продлении',
+  staffRenewal: 'Сотрудник продлил оплату после истечения попытки. Самостоятельное продление покупателем не подтверждено',
+  reissued: 'После срока первой попытки зарегистрирована ещё одна на ту же сумму. Причина повторной выдачи неизвестна',
+  lateConfirmation: 'Сайт зафиксировал оплату после срока попытки. Время списания и продление неизвестны',
+  expiredPending: 'Срок наступил, а проверка банка ещё не подтвердила исход платежа',
   closedAttempt: 'Платёж закрыт без списания, срок попытки не подтверждён',
   multiple: 'Сохранены две разные оплаченные операции банка',
   changedCharge: 'По одному идентификатору банка сохранены разные оплаченные суммы',
@@ -105,10 +142,19 @@ const historyLabels = Object.freeze({
   paymentReview: 'Есть отметка о необходимости проверки платежа',
   emailPurpose: 'Подтверждённая почта покупателя, текущая настройка цели и квитанция отправки совпадают',
   emailAttempt: 'Есть попытка отправки на почту без подтверждения согласия',
+  contactStop: 'В CRM действует запрет инициативной связи. Согласие на отдельные рассылки неизвестно',
+  noChannels: 'Сейчас в прежнем кабинете нет привязки Telegram и адреса почты. На дату заказа каналы неизвестны',
+  telegramLinked: 'Сейчас в прежнем кабинете подключён Telegram. Получение сообщений о заказах неизвестно',
+  calendarDisabled: 'В подключённом Telegram выключена сводка календаря. Настройки заказов и рассылок неизвестны',
+  legacyEmail: 'Адрес в прежнем кабинете сохранён без сведений о подтверждении и согласиях',
   smsAttempt: 'Журнал содержит попытку отправки платёжного СМС',
   smsNote: 'Есть запись сотрудника об отправке ссылки по СМС',
   messageAttempt: 'Попытка отправки есть в очереди уведомлений',
   messageRetry: 'В очереди зафиксированы повторы одного уведомления',
+  reminderStopped: 'В очереди снято напоминание покупателю для отменённого заказа. Причина снятия неизвестна',
+  cancelledOrder: 'Отмена подтверждена в журнале заказа. Сведения об оповещении покупателя отсутствуют',
+  cancelPoints: 'При отмене есть запись о возврате баллов. Уведомление покупателя не подтверждено',
+  staffRetry: 'Повторная обработка в очереди администратора. Отправку покупателю это не подтверждает',
   recipient: 'У покупателя и получателя разные телефоны',
   samePhone: 'Указан другой получатель с тем же телефоном',
   recipientEdit: 'В журнале менялся телефон получателя',
@@ -163,8 +209,39 @@ function prices(group, lines, {fact,cue}) {
   }
 }
 
+function paymentTiming(attempts, {fact,cue}) {
+  const issued = attempts.filter(p => p.managed===true && identifier(p.bank_id) &&
+    integer(p.amount_kopecks)>0 && stamp(p.created_at) && stamp(p.expires_at) &&
+    Date.parse(p.created_at)<Date.parse(p.expires_at)).sort((a,b)=>Date.parse(a.created_at)-Date.parse(b.created_at));
+  for (const [i,p] of issued.entries()) {
+    // paid_at is the first observation by orderLedger.saveBank, not the
+    // provider's timestamp of the original debit.
+    if (stamp(p.paid_at) && Date.parse(p.paid_at)>Date.parse(p.expires_at) &&
+        ['paid','partial','refunded','reversed'].includes(p.bank_state))
+      fact('PAY-05','lateConfirmation');
+    const old = issued[i-1];
+    if (!old || !identifier(old.ut_ref) || identifier(old.ut_ref)!==identifier(p.ut_ref) ||
+        identifier(old.bank_id)===identifier(p.bank_id) || integer(old.edit_revision)===null ||
+        integer(old.edit_revision)!==integer(p.edit_revision) ||
+        integer(old.amount_kopecks)!==integer(p.amount_kopecks) ||
+        Date.parse(old.expires_at)>Date.parse(p.created_at)) continue;
+    // Only the staff renew action passes an actor to managedLinks.issue.
+    // Amended totals, retries of the same registration and replacement of
+    // invalidated links cannot establish a renewal.
+    if (integer(p.actor)>0 && old.bank_state==='expired' && stamp(old.closed_at) &&
+        Date.parse(old.closed_at)<=Date.parse(p.created_at) && !old.invalidated_at && !old.paid_at &&
+        !old.failed_at && !old.refused && !p.failed_at && !p.refused &&
+        integer(old.total_kopecks)>0 && integer(old.total_kopecks)===integer(p.total_kopecks) &&
+        integer(old.credit_kopecks)!==null && integer(old.credit_kopecks)===integer(p.credit_kopecks) &&
+        integer(p.total_kopecks)-integer(p.credit_kopecks)===integer(p.amount_kopecks))
+      fact('PAY-05','staffRenewal');
+    else cue('PAY-05','reissued');
+  }
+}
+
 function payments(v, attempts, collected, {fact,cue}) {
   const cancelled = v.order.status==='cancelled';
+  paymentTiming(attempts,{fact,cue});
   for (const p of attempts) {
     const id = identifier(p.bank_id);
     const amount = integer(p.amount_kopecks), total = integer(p.total_kopecks), credit = integer(p.credit_kopecks);
@@ -253,6 +330,15 @@ function orderEvents(v, attempts, {fact,cue}) {
   // Numeric event IDs come from the order journal. V2 ledger events have a
   // separate, prefixed ID. Never interpret a staff note as a bank event.
   const events = list(v.events).filter(e => belongs(String(v.id),e));
+  if (v.order.status==='cancelled' && events.some(e => e.status==='cancelled' &&
+      ['new','confirmed','warehouse','to_ship','prepared'].includes(e.from_status) &&
+      ((e.source==='onec' && e.note==='Отмена подтверждена в 1С') || (!e.source && integer(e.actor)>0)))) {
+    const used = integer(v.order.points_used);
+    const refund = used>0 && integer(v.order.user_id)>0 && list(v.related?.points).some(p =>
+      p.reason==='refund' && String(p.ref_id)===String(v.id) && String(p.user_id)===String(v.order.user_id) &&
+      integer(p.amount)===used);
+    cue('MSG-02',refund ? 'cancelPoints' : 'cancelledOrder');
+  }
   for (const e of events) {
     const note = typeof e.note==='string' ? e.note : '';
     if (/^v2-[1-9]\d*$/.test(e.id) && Number(d.version)===2) {
@@ -311,7 +397,18 @@ function orderEvents(v, attempts, {fact,cue}) {
   }
 }
 
-function notifications(extra, {fact,cue}) {
+function notifications(v, extra, {fact,cue}) {
+  for (const profile of list(extra.contacts)) {
+    if (profile.stopped===true) fact('MSG-01','contactStop');
+    if (profile.personal!==true || Number(v.order.details?.version)===2) continue;
+    // Legacy channels describe the account now. There is no historical
+    // verification timestamp for email or purpose-specific mailing consent.
+    if (profile.unlinked===true && profile.email_present===false) fact('MSG-01','noChannels');
+    else if (profile.telegram===true && profile.digest_off===true) fact('MSG-01','calendarDisabled');
+    else if (profile.telegram===true) cue('MSG-01','telegramLinked');
+    else if (profile.email_present===true) cue('MSG-01','legacyEmail');
+  }
+  if (list(extra.staff).some(r=>r.reclaimed===true)) cue('MSG-02','staffRetry');
   const sms = extra.sms;
   if (integer(sms?.attempts)>0) {
     const accepted = integer(sms.accepted), uncertain = integer(sms.uncertain);
@@ -319,6 +416,9 @@ function notifications(extra, {fact,cue}) {
     if (sms.other===true) fact('MSG-04','paymentRecipient',true);
   }
   for (const m of list(extra.messages)) {
+    if (v.order.status==='cancelled' && m.recipient==='buyer' && m.kind==='payment_reminder' &&
+        m.status==='cancelled' && m.accepted===false && m.sent===false)
+      fact('MSG-02','reminderStopped');
     if (!(integer(m.attempts)>0)) continue;
     const accepted = m.status==='sent' && m.sent===true && m.accepted===true;
     fact('MSG-02',m.attempts>1 ? 'messageRetry' : 'messageAttempt',
@@ -394,7 +494,8 @@ function historyEvidence(row, history=[], extra={}) {
         prices(s.kind,[s],sink);
         if (s.distinct_recipient===true) fact('MSG-04','recipient');
       }
-      notifications(extra,sink);
+      if (list(extra.lateChecks).some(r=>r.unresolved===true)) cue('PAY-05','expiredPending');
+      notifications(v,extra,sink);
       returns(extra.returns,sink);
     }
   }

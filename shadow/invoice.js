@@ -76,7 +76,7 @@ function evidence(order,invoice,report){
   // Arithmetic observations can coincide. They do not prove the sequence of changes.
   return matches;
 }
-async function inspectInvoice(get,order,invoices){
+async function inspectInvoice(get,order,invoices,{sales=false}={}){
   if(!live(order)||!guid(order.ref)||!amount(order.totalCents)||!Array.isArray(invoices)||
      !invoices.every(b=>b&&typeof b.deleted==='boolean'&&typeof b.annulled==='boolean'))return null;
   const active=invoices.filter(b=>!b.deleted&&!b.annulled),bill=active[0];
@@ -120,6 +120,7 @@ async function inspectInvoice(get,order,invoices){
       .every(amount)&&report.partial!==null){
       report.state='verified';
       report.matches=evidence(order,bill,report);
+      if(sales)report.sales=await require('./sales').inspectSales(get,{...order,currency:doc.Валюта_Key,taxIncluded:report.taxIncluded});
     }
     return report;
   }catch(err){

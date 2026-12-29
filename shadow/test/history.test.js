@@ -158,9 +158,78 @@ test('Банковский возврат не подтверждает приё
   assert.deepEqual(evidence(row).facts,{'RET-07':{fact:'refund',conflict:true,revision:1}});
 });
 
+test('Профиль отражает нынешние каналы и запрет CRM, без вывода о согласии на рассылку', () => {
+  const profile = {personal:true,unlinked:true,email_present:false};
+  const lookup = (patch={},row=order()) => evidence(row,[],{contacts:[{...profile,...patch}]});
+  assert.equal(lookup().facts['MSG-01'].fact,'noChannels');
+  assert.deepEqual(lookup({personal:false}).facts,{});
+  assert.equal(lookup({personal:false,stopped:true}).facts['MSG-01'].fact,'contactStop');
+  assert.equal(lookup({email_present:true}).cues['MSG-01'].cue,'legacyEmail');
+  assert.equal(lookup({telegram:true,unlinked:false}).cues['MSG-01'].cue,'telegramLinked');
+  assert.equal(lookup({telegram:true,unlinked:false,digest_off:true}).facts['MSG-01'].fact,'calendarDisabled');
+  assert.deepEqual(lookup({},order(1,{version:2})).facts,{});
+  assert.deepEqual(lookup({stopped:true},{...order(),removed:true}).facts,{});
+});
+
+test('Снятое напоминание требует отмену заказа и запись очереди без квитанции', () => {
+  const row = order();
+  const msg = {recipient:'buyer',kind:'payment_reminder',status:'cancelled',accepted:false,sent:false,attempts:0};
+  const lookup = patch => evidence(row,[],{messages:[{...msg,...patch}]});
+  assert.deepEqual(lookup({}).facts,{});
+  row.order.status='cancelled';
+  row.order.user_id=2;
+  row.order.points_used=20;
+  row.events.push({id:1,source:'onec',note:'Отмена подтверждена в 1С',status:'cancelled',from_status:'confirmed'});
+  row.related.points = [{ref_id:42,user_id:1,amount:20,reason:'refund'}];
+  assert.equal(evidence(row).cues['MSG-02'].cue,'cancelledOrder');
+  row.related.points[0].user_id=2;
+  assert.equal(evidence(row).cues['MSG-02'].cue,'cancelPoints');
+  assert.equal(lookup({}).facts['MSG-02'].fact,'reminderStopped');
+  for (const patch of [{recipient:'other'},{accepted:true},{accepted:null},{sent:true},{kind:'manual'}])
+    assert.deepEqual(lookup(patch).facts,{});
+  const staff = evidence(order(),[],{staff:[{reclaimed:true}]});
+  assert.deepEqual(staff.facts,{});
+  assert.equal(staff.cues['MSG-02'].cue,'staffRetry');
+});
+
+test('Продление сотрудником отделено от повторного обращения в банк и смены версии заказа', () => {
+  const original = {managed:true,ut_ref:'doc',bank_id:bank,bank_state:'expired',edit_revision:2,amount_kopecks:'300',
+    total_kopecks:300,credit_kopecks:0,created_at:when,expires_at:'2026-01-02T00:00:00Z',closed_at:'2026-01-02T00:10:00Z'};
+  const second = {...original,bank_id:'new',bank_state:'pending',actor:3,created_at:'2026-01-02T00:15:00Z',
+    expires_at:'2026-01-03T00:00:00Z',closed_at:null};
+  const lookup = (first,secondPatch) => {
+    const row = order();
+    row.related.payments = [{...second,...secondPatch},{...original,...first}];
+    return evidence(row);
+  };
+  assert.equal(lookup().facts['PAY-05'].fact,'staffRenewal');
+  assert.equal(lookup({bank_state:'review'}).cues['PAY-05'].cue,'reissued');
+  for (const patch of [{actor:null},{managed:false},{edit_revision:3},{ut_ref:'other'},{bank_id:bank},
+    {total_kopecks:null},{created_at:when},{failed_at:when}]) {
+    assert.equal(lookup({},patch).facts['PAY-05'].fact,'expired');
+  }
+  assert.equal(lookup({invalidated_at:when}).facts['PAY-05'].fact,'expired');
+});
+
+test('Поздняя фиксация оплаты требует сохранённую дату подтверждения по той же попытке', () => {
+  const row=order();
+  row.related.payments=[{managed:true,bank_id:bank,bank_state:'paid',amount_kopecks:200,
+    created_at:when,expires_at:'2026-01-02T00:00:00Z',paid_at:'2026-01-02T00:00:01Z'}];
+  assert.equal(evidence(row).facts['PAY-05'].fact,'lateConfirmation');
+  row.related.payments[0].paid_at=when;
+  assert.deepEqual(evidence(row).facts,{});
+  const pending = evidence(order(),[],{lateChecks:[{unresolved:true}]});
+  assert.deepEqual(pending.facts,{});
+  assert.equal(pending.cues['PAY-05'].cue,'expiredPending');
+});
+
 const tables = {
   ord_events:'order_id snapshot',
   orders:'id user_id',
+  users:'id role is_admin staff_login desk_guest tg_chat_id tg_freq email desk_contact_id',
+  analytics_actions:'id subject result',
+  tg_admin_orders:'order_id attempts',
+  order_payment_links:'order_id managed bank_id bank_state expires_at bank_checked_at closed_at paid_at',
   msg_contacts:'user_id email email_verified_at orders_email repeat_email marketing_email care_email',
   msg_outbox:'id order_id channel recipient kind status attempts sent_at user_id destination',
   msg_receipts:'envelope accepted_at',
@@ -183,8 +252,13 @@ test('Запросы к необязательным таблицам завис
   assert.equal(queries.length,0);
   const result = await loadHistory(db,all());
   assert.deepEqual([...result.keys()],['42']);
-  assert.deepEqual(result.get('42'),{snapshots:[{}],messages:[{}],returns:[{}]});
-  assert.equal(queries.length,3);
+  assert.deepEqual(result.get('42'),{contacts:[{}],staff:[{}],lateChecks:[{}],snapshots:[{}],messages:[{}],returns:[{}]});
+  assert.equal(queries.length,6);
+  const profile = queries.find(sql=>sql.includes('public.users '));
+  assert.match(profile,/coalesce\('c'\|\|u\.desk_contact_id,'u'\|\|u\.id\)/);
+  assert.match(profile,/ORDER BY a\.id DESC LIMIT 1/);
+  assert.match(profile,/u\.role='breeder' AND NOT u\.is_admin AND u\.staff_login IS NULL/);
+  assert.doesNotMatch(profile,/tg_user_id|tg_digest_date|a\.note|u\.phone/);
   for (const [table,fields] of all()) {
     for (const field of fields) {
       const incomplete = all();
@@ -194,6 +268,9 @@ test('Запросы к необязательным таблицам завис
       const sql = queries.join('\n');
       if (table==='msg_outbox' && ['destination','user_id'].includes(field)) {
         assert.ok(!sql.includes('public.msg_contacts'));
+      } else if (table==='users' && ['desk_contact_id','tg_chat_id','tg_freq','email'].includes(field)) {
+        assert.ok(!sql.includes('u.'+field));
+        if (field==='desk_contact_id') assert.ok(!sql.includes('public.analytics_actions'));
       } else assert.ok(!sql.includes('public.'+table+' '),table+'.'+field);
     }
   }

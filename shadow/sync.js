@@ -8,6 +8,8 @@ function synchronizer(store,env,{postgres=require('./source'),onec=require('./on
   const url=env.SHADOW_SOURCE_URL;
   let lastAudit=null,archive=null,archiveAt=0;
   const details=new Map();
+  let pending=[];
+  const {prepare,run}=require('./replay/archiveReview');
   function inspection(row){
     const cached=details.get(row.id);
     return cached&&cached.revision===row.revision&&!row.failed&&!row.pending?cached.value:null;
@@ -57,6 +59,7 @@ function synchronizer(store,env,{postgres=require('./source'),onec=require('./on
             try{archive=await postgres.scanArchive(url,{ca:env.SHADOW_PG_CA})}
             catch{archive={available:false,failed:true}}
             archiveAt=clock();
+            pending=prepare(archive,reader);
           }
           audit.archive=archive?{...archive,at:new Date(archiveAt).toISOString()}:null;
           audit.inspection=inspection;
@@ -81,6 +84,16 @@ function synchronizer(store,env,{postgres=require('./source'),onec=require('./on
       const ref=String(row?.related?.ut?.ref||'').toLowerCase();
       if(row?.ut&&!row.removed&&!row.failed&&!row.pending&&row.ut.ref===ref)
         job={id,ref,revision:row.revision};
+    }
+    if(!job&&pending.length){
+      // At most one small archive batch per normal queue slot, never in
+      // parallel with another 1C call. No retry ahead of the usual pause.
+      const next=pending.shift();
+      checking=true;
+      try{await run(next,reader,clock)}
+      catch(error){if(error.message==='onec_pause')pauseUntil=clock()+900000}
+      finally{checking=false}
+      return;
     }
     job??=store.next(clock());
     if(!job){

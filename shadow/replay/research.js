@@ -3,6 +3,7 @@ const assert=require('node:assert/strict');
 const {setImmediate:yieldToServer}=require('node:timers/promises');
 const {historyEvidence}=require('./history');
 const {context}=require('./context');
+const {stats,receipts}=require('./archiveReview');
 const {discrepancy}=require('./discrepancy');
 const {sku,pay,msg,ret,returnPayments}=require('./rules');
 const contacts=require('./contacts'),finance=require('./finance');
@@ -65,9 +66,13 @@ async function exerciseSample(x){
   assert.equal(balance.over,Math.max(paid-total,0));
   assert.equal(pay.number('local',1),'local/1');
   assert.equal(pay.balance({},{total:total+1,paid:total}).due,1);
+  assert.equal(pay.balance({},{total:total-1,paid:total}).over,1);
   out.add('PAY-04');
   const renewal={expired:true,verifiedUnpaid:true,used:false,cancelled:false};
-  assert.equal(pay.renew({},renewal).renewals,1);
+  const first=pay.renew({},renewal);
+  assert.equal(first.renewals,1);
+  assert.equal(pay.renew({},{...renewal,used:first.renewals===1}).renewals,0);
+  assert.equal(pay.poll({},{bank:'paid',matched:true}).canPay,false);
   for(const patch of [{used:true},{cancelled:true},{verifiedUnpaid:false}])assert.equal(pay.renew({},{...renewal,...patch}).renewals,0);
   out.add('PAY-05');
   const item={bankId:'A',amount:total};
@@ -76,6 +81,7 @@ async function exerciseSample(x){
   out.add('PAY-06');
   const trial={email:'audit@example.invalid',email_verified_at:true,orders_email:true};
   assert.ok(msg.destinations(trial,'accepted').email);
+  assert.ok(!msg.destinations({...trial,email_verified_at:null},'accepted').email);
   assert.ok(!msg.destinations({...trial,orders_email:false},'accepted').email);
   out.add('MSG-01');
   assert.deepEqual(msg.outbox({},{tg:'failed',mail:'sent',retry:true}),{newTelegram:1,newEmail:0});
@@ -89,8 +95,10 @@ async function exerciseSample(x){
     assert.ok((await ret.request({},{ordered:n,claimed:0,extra:n})).accepted);
     assert.ok(!(await ret.request({},{ordered:n,claimed:n,extra:1})).accepted);
     assert.ok((await ret.receipt({},{kind:'physical',approved:true,verified:true})).needsReceipt);
+    assert.ok(!(await ret.receipt({},{kind:'shortage',approved:true,verified:true})).needsReceipt);
     out.add('RET-03');
     if(unit>0){
+      assert.equal((await ret.match({},{manual:n,onec:n,unit})).undisputed,n*unit);
       const short=await ret.match({},{manual:n,onec:n-1,unit});
       assert.equal(short.undisputed,(n-1)*unit);
       assert.equal((await ret.tranche({},{approved:x.amountCents,received:short.undisputed,paid:short.undisputed})).dueForControl,0);
@@ -100,6 +108,7 @@ async function exerciseSample(x){
     const ledger=returnPayments.charges([part],x.amountCents);
     assert.equal(ledger.find('doc-a'),ledger.find('bank-a'));
     assert.equal(returnPayments.charges([part,{...part,ref:'doc-b'}],2*x.amountCents),null);
+    assert.equal((await ret.evidence({},{operations:['op-a','op-a','op-b',null]})).distinct,2);
     out.add('RET-07');
     assert.equal((await ret.complete({},{paid:true,dispute:true})).closed,false);
     assert.equal((await ret.complete({},{paid:false,dispute:false})).closed,false);
@@ -113,7 +122,19 @@ async function finish(report,archive){
   for(const entry of archive?.sample||[]){
     try{
       const exercised=await exerciseSample(entry);
-      for(const id of exercised)report.tasks[id].archiveRuns++;
+      for(const id of exercised){
+        const task=report.tasks[id];
+        task.archiveRuns++;
+        if(!entry.number)continue;
+        // A reproducible trial input even if no corresponding incident
+        // exists. Never copy an archive ref or infer a past customer action.
+        const {number,totalCents,priceCents,qty,amountCents,paidCents,dueCents}=entry;
+        const flags=entry.flags||[];
+        const rank=flags.includes(id)?4:id.startsWith('RET-')&&flags.includes('RET-03')?3:
+          id==='PAY-05'&&paidCents===0?2:id==='PAY-04'&&dueCents>0&&paidCents>0?3:
+          id==='PAY-06'&&dueCents<0?3:0;
+        if(!task.trial||task.trial.rank<rank)task.trial={number,totalCents,priceCents,qty,amountCents,paidCents,dueCents,rank};
+      }
     }catch{report.errors++}
   }
 }
@@ -125,12 +146,15 @@ function aggregate(r){
     return [id,facts,cues,conflicts,priorRuns,archive?.matched?.[id]||0,archive?.hints?.[id]?.count||0,archiveRuns];
   });
   return {versions,removed,events,attempts,priorInvalid,errors,counts,
-    archive:archive&&{available:archive.available,failed:!!archive.failed,scanned:archive.scanned,
+    archive:archive&&{review:stats(archive),available:archive.available,failed:!!archive.failed,scanned:archive.scanned,
       posted:archive.posted,settlements:archive.settlements,sampled:archive.sample?.length||0,at:archive.at}};
 }
 function evidence(r){
   const a=r.archive;
-  return {disputes:r.disputes.slice(0,3),examples:keys.map(id=>[id,
+  return {disputes:r.disputes.slice(0,3),extra:{receipts:receipts(a),trials:keys.map(k=>{
+    const t=r.tasks[k].trial;
+    return t?[k,t.number,t.totalCents,t.qty,t.amountCents]:[k];
+  })},examples:keys.map(id=>[id,
     r.tasks[id].examples.map(x=>[x.id,x.revision,x.code]),r.tasks[id].candidates.map(x=>[x.id,x.revision,x.code]),
     a?.numbers?.[id]||[],a?.hints?.[id]?.numbers||[]])};
 }

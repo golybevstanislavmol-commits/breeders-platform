@@ -1,7 +1,7 @@
 'use strict';
 
 // No dependency on the application's exchange queue or its write-capable gateway.
-// Callers supply only a GUID from the website's existing ut_orders association.
+// Accept only typed GUIDs from an existing order link or imported archive row.
 const https = require('node:https');
 
 const ORDERS = 'Document_ЗаказКлиента';
@@ -110,16 +110,18 @@ function createOnec({ url, user, password } = {}) {
   }
   const authorization = 'Basic ' + Buffer.from(user + ':' + password, 'utf8').toString('base64');
 
-  return async function read(ref,{inspect=false}={}) {
-    try {
-      const id = guid(ref);
-      const signal = AbortSignal.timeout(18000);
-      const get = (entity, select, filter, limit) => {
+  function requests(){
+    const signal = AbortSignal.timeout(18000);
+    return (entity, select, filter, limit) => {
         const target = new URL(entity, root);
         target.search = '?$format=json&$top=' + (limit + 1) + '&$select=' + select +
           '&$filter=' + encodeURIComponent(filter);
         return rows(target, authorization, limit, signal);
-      };
+    };
+  }
+  async function read(ref,{inspect=false}={}) {
+    try {
+      const id = guid(ref),get=requests();
       const orders = await get(ORDERS, HEADER + ',Статус,ДатаОтгрузки,Товары', "Ref_Key eq guid'" + id + "'", 1);
       const order = orders[0];
       check(orders.length === 1 && guid(order.Ref_Key) === id && Array.isArray(order.Товары) &&
@@ -138,7 +140,7 @@ function createOnec({ url, user, password } = {}) {
       }).sort((a, b) => a.ref.localeCompare(b.ref));
       check(new Set(invoices.map(b => b.ref)).size === invoices.length);
       if(inspect){
-        const diagnostic=await require('./invoice').inspectInvoice(get,document,invoices);
+        const diagnostic=await require('./invoice').inspectInvoice(get,document,invoices,{sales:true});
         if(diagnostic)return {...document,invoices,diagnostic};
       }
       return { ...document, invoices };
@@ -147,7 +149,10 @@ function createOnec({ url, user, password } = {}) {
       // Node URL, socket, XML/JSON and TLS errors can contain credentials or customer data.
       throw new Error('onec_read');
     }
-  };
+  }
+  read.movements=orders=>require('./movements').movements(requests(),orders);
+  read.prices=orders=>require('./replay/priceHistory').inspectPrices(requests(),orders);
+  return read;
 }
 
 module.exports = { createOnec };

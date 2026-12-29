@@ -269,6 +269,13 @@ function invoicePanel(row,history,diagnostic){
       ['Счёт '+(d.invoice||'1С'),rub(d.bill)],['Активные строки',rub(d.active)],
       ['Оплачено по расчётам 1С',rub(d.paid)],['Остаток по расчётам 1С',rub(d.due)]])}
     <p>${explain[d.reason]}</p>
+    ${d.notice?.[2]!=null&&html`<p class="${d.notice[2]!==d.order?'alert':''}">Указание курьеру при сверке · ${rub(d.notice[2])}.${d.notice[2]!==d.order?' Сумма отличается от заказа. Перед сбором нужна проверка.':''}</p>`}
+    ${d.traced&&html`<h3>Из чего сложилась разница</h3>${d.changed.items.map(([a,b,from,to,sku])=>
+      html`<p>${sku?'Артикул '+sku:'Строка товара'} · ${a===b?a+' шт.':a+' → '+b+' шт.'} · ${rub(from)} → ${rub(to)} · изменение на ${rub(to-from)}</p>`)}
+      <p>Изменения строк в сумме совпадают с разницей между документами.</p>`}
+    ${x?.sales?.state==='verified'?html`<p>По строкам этого заказа в найденных реализациях · ${rub(x.sales.totalCents)}</p>
+      ${x.sales.documents.map(s=>html`<p>Реализация № ${s.number} от ${s.date.slice(0,10)} · ${rub(s.amountCents)}</p>`)}`:
+      html`<p>Сумма по реализациям не подтверждена.</p>`}
     ${d.changed&&html`<p>${time(d.changed.at)} · Товары ${rub(d.changed.goods[0])} → ${rub(d.changed.goods[1])}</p>`}
     ${d.cancelled.map(([line,qty,value])=>html`<p>Отменено · строка ${line} · ${qty} уп. · ${rub(value)}</p>`)}
     ${x?.state==='verified'?fields([['График заказа',rub(x.orderScheduleCents)],['График счёта',rub(x.invoiceScheduleCents)],
@@ -289,6 +296,38 @@ function detail({row,history=[],diagnostic,token,error}) {
     <div class="columns"><div>${products(o)}${contacts(row)}${settlement(row)}${log(row,history)}</div>
     <aside>${invoicePanel(row,history,diagnostic)}${comparison(row)}${experiment(row,token,error)}</aside></div>`,token);
 }
+function registerSummary(a){
+  const info=require('./replay/archiveReview').stats(a);
+  if(!info)return '';
+  return html`<p>Частичная оплата в архиве · ${info.partial}. Переплата · ${info.extra}. Требуют разбора корректировок или сторно · ${info.adjustment}.</p>
+    ${info.batches>0&&html`<p>Проверка документов 1С · ${info.done} из ${info.batches} групп. Движения проверены по ${info.read} заказам, остатки подтверждены по ${info.checked}.</p>
+      ${info.failed>0&&html`<p role="alert">Не завершено групп · ${info.failed}.</p>`}`}`;
+}
+const trials={
+  'SKU-01':'Цена применяется в заданной группе. При отсутствии цены своей группы покупка недоступна.',
+  'PAY-04':'Если после оплаты итог вырос на копейку, к доплате остаётся одна копейка. При уменьшении она учитывается как переплата.',
+  'PAY-05':'После сверки неоплаченной попытки доступно одно продление. Повторное использование и поздняя оплата не открывают новую попытку.',
+  'PAY-06':'Повтор одного идентификатора не удваивает платёж. Две операции на равную сумму с разными идентификаторами учтены раздельно.',
+  'MSG-01':'Отправка на условную почту разрешена только после подтверждения адреса и выбора цели.',
+  'MSG-02':'При ошибке Telegram повторяется только этот канал. При неизвестном результате повторная отправка не запущена.',
+  'MSG-04':'Получатель может получить СМС о готовности. Ссылка на оплату ему недоступна и при ручной отправке.',
+  'RET-03':'Для физической передачи нужна приёмка. Подтверждённая недостача не требует передачи товара. Сверх купленного принять нельзя.',
+  'RET-05':'Проверены полное совпадение и недобор одной единицы. При недоборе засчитывается только подтверждённое количество.',
+  'RET-07':'Два идентификатора одной операции соответствуют одной выплате. Противоречивые привязки отклонены.',
+  'RET-08':'Спор и неполная выплата не дают закрыть обращение. После разрешения спора и полной выплаты закрытие доступно.'
+};
+function archiveTask(a,id,t){
+  const v=a?.review,x=t.trial;
+  const movements=(v?.movements||[]).filter(m=>id==='PAY-04'?m.state==='partial'||m.multiple:
+    id==='PAY-06'?m.state==='extra'||m.multiple:id.startsWith('RET-')&&(m.returnDocument||m.adjustment));
+  return html`${id==='SKU-01'&&(v?.prices||[]).map(p=>html`<p>${p.number} · строк с действующим видом цены в справочнике 1С · ${p.confirmed} из ${p.lines}. Привязка к группе V2 требует отдельного подтверждения.</p>`)}
+    ${movements.slice(0,3).map(m=>html`<p>${m.number} · ${m.returnDocument?'Возврат в движениях 1С. Приёмка и выплата проверяются отдельно.':m.adjustment?'Корректировка в движениях 1С. Причина требует проверки.':
+      html`Сумма ${rub(m.totalCents)}, зачтено ${rub(m.paidCents)}, ${m.dueCents<0?'переплата':'остаток'} ${rub(Math.abs(m.dueCents))}. Платёжных документов · ${m.operations.length}. Это не подтверждает отдельные списания банка.`}</p>`)}
+    ${x&&html`<h3>Пример пробы · ${x.number}</h3>
+      <p>Заказ на ${rub(x.totalCents)}.${id==='SKU-01'?' Цена единицы в архиве · '+rub(x.priceCents)+'.':''}
+      ${id.startsWith('RET-')?' Строка · '+x.qty+' шт. на '+rub(x.amountCents)+'.':''}</p>
+      <p>Условия смоделированы в копии. ${trials[id]}</p>`}`;
+}
 function historyPanel(h){
   if(!h)return '';
   const a=h.archive;
@@ -297,6 +336,7 @@ function historyPanel(h){
     ${a?.available?html`<p>Архив 1С на ${time(a.at)} · заказов ${a.scanned}, с расчётами ${a.settlements}. Для проб отобрано ${a.sample.length}.</p>`:
       html`<p>${a?.failed?'Ошибка чтения архива 1С.':'В этом источнике нет доступного архива 1С.'}</p>`}
     ${(h.errors>0||h.priorInvalid>0)&&html`<p role="alert">Ошибок проверки · ${h.errors}. Не разобрано версий · ${h.priorInvalid}.</p>`}
+    ${registerSummary(a)}
     <p>Раскройте задачу, чтобы увидеть примеры. Подсказки помогают искать документы. Пробы проверяют правила на копиях и не подтверждают событие в рабочей системе.</p>
     ${h.disputes.map(d=>html`<p><a href="${orderPath(d.id)}">Заказ № ${d.id}</a> · ${rub(d.order)}, счёт · ${rub(d.bill)}. Разница · ${rub(d.delta)}.</p>`)}
   </section>`;
@@ -312,6 +352,7 @@ function historyTask(h,id){
     ${t.candidates.length>0&&html`<b>Требуют подтверждения</b>${t.candidates.map(example)}`}
     ${a?.matched?.[id]>0&&html`<p>Подтверждено в архиве 1С · ${a.matched[id]} · ${a.numbers[id].join(', ')}</p>`}
     ${a?.hints?.[id]?.count>0&&html`<p>Подсказки архива · ${a.hints[id].count} · ${a.hints[id].numbers.join(', ')}</p>`}
+    ${archiveTask(a,id,t)}
     <p>Пробы на прошлых версиях · ${t.priorRuns}. На архивных заказах · ${t.archiveRuns}.</p>`;
 }
 function cjm({report:r,status,token}){

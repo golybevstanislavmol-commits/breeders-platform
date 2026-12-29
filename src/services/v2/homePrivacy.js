@@ -8,8 +8,11 @@ const usable=`r.action='copy' AND r.status='verified' AND r.verified_at>now()-in
 
 async function form(db,req,active,q){
   const rows=await list(db,`SELECT r.*,(${usable}) AS usable FROM home_requests r WHERE r.user_id=$1 ORDER BY r.id DESC`,[req.user.id]);
-  const returns=await list(db,`SELECT DISTINCT o.id FROM orders o JOIN ret_claims c ON c.order_id=o.id
-    WHERE o.user_id=$1 AND o.details->>'kind'=$2 AND c.status='approved' ORDER BY o.id DESC`,[req.user.id,req.iam.kind]);
+  const returns=await list(db,`SELECT o.id,c.id claim,c.status FROM orders o JOIN ret_claims c ON c.order_id=o.id
+    WHERE o.user_id=$1 AND o.details->>'kind'=$2 AND c.status IN ('pending','approved')
+    ORDER BY o.id DESC,c.id DESC`,[req.user.id,req.iam.kind]);
+  const other=await one(db,`SELECT kind FROM iam_memberships
+    WHERE user_id=$1 AND kind<>$2 AND status='approved' LIMIT 1`,[req.user.id,req.iam.kind]);
   const kinds={copy:'Копия данных',close:'Выход из клуба',correct:'Исправление данных'};
   const states={pending:'Ожидает проверки личности',verified:'Проверено',restored:'Доступ восстановлен',cancelled:'Закрыто при выходе из клуба'};
   return html`<link rel="stylesheet" href="/v2HomeClub.css"><div class="home-club"><h1>Мои данные</h1><section class="panel">
@@ -25,10 +28,14 @@ async function form(db,req,active,q){
     ${rows.map(r=>html`<p>№ ${r.id} · ${kinds[r.action]} · ${date(r.created_at)} · ${states[r.status]}
       ${r.note&&html`<br>${r.note}`}
       ${r.action==='copy'&&r.status==='verified'&&(r.usable?html`<a href="/app/home/privacy/${r.id}">Скачать копию</a>`:'Копия больше недоступна.')}</p>`)}
-    <section class="panel"><h2>Выйти из клуба</h2><p>Баланс · ${q.balance} баллов. Открытых заказов · ${active.length}</p>
+    <section class="panel"><h2>Выйти из клуба</h2>
+    ${other&&html`<p role="status">Ниже показан только текущий профиль. Выход закроет оба профиля.
+      Перед подтверждением <a href="/app/profile">переключитесь на «${other.kind==='owner'?'Для себя':'Для питомника'}»</a>
+      и проверьте его заказы, возвраты и баллы.</p>`}
+    <p>Баланс · ${q.balance} баллов. Открытых заказов · ${active.length}</p>
     ${active.map(o=>html`<p><a href="/app/orders/${o.id}">Заказ № ${o.id}</a></p>`)}
     <p>Возвратов в работе · ${returns.length}</p>
-    ${returns.map(o=>html`<p><a href="/app/orders/${o.id}">Возврат по заказу № ${o.id}</a></p>`)}
+    ${returns.map(o=>html`<p><a href="/app/orders/${o.id}">Возврат по заказу № ${o.id}</a> · заявка № ${o.claim} · ${o.status==='pending'?'на рассмотрении':'одобрена'}</p>`)}
     <a href="/app/orders">Заказы и возвраты</a> · <a href="/help">Связаться с отделом</a>
     <p>После проверки мы закроем доступ и снимем публикации. Заказы и возвраты останутся у менеджера.
       Выход касается всех ваших профилей. Чтобы вернуться, обратитесь в отдел и подтвердите телефон. Уведомления останутся выключенными.</p>

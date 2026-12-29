@@ -15,7 +15,7 @@ function html(parts, ...values) {
 const statusNames = {new:'Новый', confirmed:'Подтверждён', warehouse:'Передан на склад',
   to_ship:'К отгрузке', prepared:'Подготовлен', partial:'Частично отгружен',
   shipped:'Отгружен', delivered:'Доставлен', cancelled:'Отменён'};
-const sourceNames = {ready:'Подключено', waiting:'Ожидание доступа', error:'Ошибка чтения', syncing:'Обновление'};
+const sourceNames = {ready:'Данные получены', waiting:'Ожидание данных', error:'Ошибка чтения', syncing:'Обновление'};
 const methods = {pickup:'Самовывоз', courier:'Курьер', delivery:'Доставка'};
 const payments = {qr_cash:'QR или наличные', online:'Онлайн', card:'Карта', cash:'Наличные', qr:'QR', invoice:'Счёт'};
 const label = (names, key) => Object.hasOwn(names, key) ? names[key] : key || '—';
@@ -62,12 +62,21 @@ function frame(title, content, token) {
 <footer class="wrap">Исходные данные доступны только для чтения. Время указано по Москве.</footer></body></html>`.content;
 }
 
-function login({error=false}={}) {
+function modeBadge(training, title) {
+  if (training===true) return html`<span class="data-mode tag warn" data-mode="training">${title} · тестовый стенд</span>`;
+  if (training===false) return html`<span class="data-mode tag syncing" data-mode="live">Рабочие заказы · только чтение</span>`;
+  return '';
+}
+
+function login({error=false,training}={}) {
   return frame('Вход',html`<section class="panel login">
     <svg class="lock" width="42" height="42" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
     <rect x="4" y="10" width="16" height="12" rx="3"/><path d="M7 10V7a5 5 0 0 1 10 0v3M12 14v4"/></svg>
-    <h1>Закрытый доступ</h1>
-    <p>Войдите для сверки заказов сайта и 1С. Здесь видны личные данные покупателей.</p>
+    <h1>${training===false ? 'Вход администратора' : 'Закрытый доступ'}</h1>
+    ${modeBadge(training,'Учебная версия')}
+    <p>${training===false ? 'Доступ только для администратора. Введите номер телефона и действующий пароль основного сайта.' :
+        training===true ? 'Введите телефон и пароль администратора тестового стенда. Здесь показаны учебные заказы.' :
+        'Войдите для сверки заказов сайта и 1С.'}</p>
     <form method="post" action="/login">
       <label>Телефон администратора<input type="tel" name="phone" inputmode="tel" autocomplete="username" maxlength="23" placeholder="+7 (000) 000-00-00" required></label>
       <label>Пароль<input type="password" name="password" required autocomplete="current-password"></label>
@@ -100,19 +109,20 @@ function orderLink(row) {
 }
 
 function list({status,rows,total,page=1,pageSize=30,q='',token}) {
-  const empty = q ? 'По запросу заказов не найдено.' :
-    status.source==='waiting' ? 'Заказы появятся после подключения базы старого сайта.' :
-    status.source==='error' ? 'Не удалось прочитать заказы. Проверьте подключение к старому сайту.' :
+  const empty = q ? 'По этому запросу заказы не найдены.' :
+    status.source==='waiting' ? 'Заказы появятся после подключения базы сайта.' :
+    status.source==='error' ? 'Не удалось прочитать заказы. Проверьте подключение к базе сайта.' :
     status.source==='syncing' ? 'Загружаем копии заказов.' : 'В этой выборке пока нет заказов.';
   const pages = Math.ceil(total/pageSize);
   const navigate = (title, target) => html`<form action="/search" method="post">
       ${tokenField(token)}<input type="hidden" name="q" value="${q}">
       <button class="quiet" name="page" value="${target}">${title}</button></form>`;
   return frame('Заказы',html`
-    <div class="heading"><div><h1>Заказы</h1>${status.training && html`<span class="tag warn">Учебные данные · тестовый стенд</span>`}<p>${status.syncedAt ? 'Последняя синхронизация · '+time(status.syncedAt) : 'Данные ещё не загружены'}</p></div>
+    <div class="heading"><div><h1>Заказы</h1>${modeBadge(status.training,'Учебные данные')}<p>${status.syncedAt ? 'Последняя синхронизация · '+time(status.syncedAt) : 'Данные ещё не загружены'}</p></div>
       <div class="actions">${source('Сайт',status.source)}${source('1С',status.onec)}</div>
     </div>
-    ${status.failed > 0 && html`<p role="alert">Ошибок при чтении документов 1С · ${status.failed}. Сохранены последние доступные данные.</p>`}
+    ${status.source==='error' && status.syncedAt && html`<p role="alert">Обновить заказы с сайта не удалось. Показаны данные последней успешной синхронизации.</p>`}
+    ${status.failed > 0 && html`<p role="alert">Не удалось обновить документы 1С. Число затронутых заказов · ${status.failed}. Сведения по ним могут быть неполными или устаревшими.</p>`}
     <section class="stats" aria-label="Сводка">
       <div>Заказов<strong>${status.count}</strong></div><div>Изменений<strong>${status.changes}</strong></div>
       <div>Расхождений<strong class="${status.different ? 'alert' : ''}">${status.different}</strong></div>
@@ -178,9 +188,10 @@ function comparison(row) {
   const net = netCents(o);
   return html`<section class="panel"><div class="heading"><h2>Сверка с 1С</h2>${auditBadge(row)}</div>
     ${fields([['Заказ в УТ',ut?.number || r?.ut?.number],['Сайт после списания баллов',rub(net)],
-      ['Документ 1С',rub(ut?.totalCents)],['Разница (1С − сайт)',net != null && number(ut?.totalCents) ? rub(ut.totalCents-net) : null],
+      ['Документ 1С',rub(ut?.totalCents)],['Разница (1С − сайт)',!row.failed && net != null && number(ut?.totalCents) ? rub(ut.totalCents-net) : null],
       ['Статус в УТ',ut?.status],['Отгрузка',ut?.shippingDate?.slice(0,10)],['Версия 1С',ut?.version]])}
-    ${!ut && html`<p>${r?.ut?.ref ? 'Документ 1С ещё не прочитан.' : 'У заказа пока нет связи с документом 1С.'}</p>`}
+    ${row.failed && html`<p role="alert">${ut ? 'Обновить документ 1С не удалось. Суммы и статусы приведены по последней сохранённой копии.' : 'Не удалось прочитать документ 1С. Сверка пока недоступна.'}</p>`}
+    ${!row.failed && !ut && html`<p>${r?.ut?.ref ? 'Документ 1С ещё не прочитан.' : 'У заказа пока нет связи с документом 1С.'}</p>`}
     ${ut && html`<p>${ut.deleted ? 'Документ помечен на удаление' : ut.posted ? 'Документ проведён' : 'Документ не проведён'}</p>`}
     ${items(ut?.items).length > 0 && html`<details class="entry">
       <summary>Строки документа 1С · ${ut.items.length}</summary>
@@ -241,7 +252,7 @@ function detail({row,history=[],token,error}) {
   return frame('Карточка заказа',html`
     <a class="back" href="/">← Все заказы</a>
     <div class="heading">
-      <div><h1>Заказ № ${row.id}</h1>${row.training && html`<span class="tag warn">Учебный заказ · тестовый стенд</span>`}<p>Создан · ${time(o.created_at)}<br>Версия ${row.revision} · ${time(row.changedAt)}</p></div>
+      <div><h1>Заказ № ${row.id}</h1>${modeBadge(row.training,'Учебный заказ')}<p>Создан · ${time(o.created_at)}<br>Версия ${row.revision} · ${time(row.changedAt)}</p></div>
       <div class="actions"><span class="tag syncing">${label(statusNames,o.status)}</span>${auditBadge(row)}</div>
     </div>
     ${row.removed && html`<p role="alert">Заказ отсутствует на сайте. Показана последняя сохранённая копия.</p>`}

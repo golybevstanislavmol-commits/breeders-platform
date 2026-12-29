@@ -75,6 +75,7 @@ async function rows(target, authorization, limit, signal) {
     }, resolve).once('error', reject);
   });
   try {
+    if([401,403,429].includes(res.statusCode))throw Error('onec_pause');
     check(res.statusCode === 200 && /^application\/json(?:\s*;|$)/i.test(res.headers['content-type']));
     check(!res.headers['content-length'] || Number(res.headers['content-length']) <= MAX_BYTES);
     const chunks = [];
@@ -137,7 +138,8 @@ function createOnec({ url, user, password } = {}) {
       }).sort((a, b) => a.ref.localeCompare(b.ref));
       check(new Set(invoices.map(b => b.ref)).size === invoices.length);
       return { ...document, invoices };
-    } catch {
+    } catch (error) {
+      if(error.message==='onec_pause')throw Error('onec_pause');
       // Node URL, socket, XML/JSON and TLS errors can contain credentials or customer data.
       throw new Error('onec_read');
     }

@@ -106,18 +106,23 @@ const tables = {
   points: 'id user_id amount reason ref_id comment created_by created_at'
 };
 
-async function layout(db) {
+async function columnsFor(db, names) {
   const { rows } = await db.query(`
     SELECT c.relname,a.attname FROM pg_catalog.pg_class c
       JOIN pg_catalog.pg_namespace n ON c.relnamespace=n.oid
       JOIN pg_catalog.pg_attribute a ON a.attrelid=c.oid
     WHERE n.nspname='public' AND c.relkind IN ('r','p') AND a.attnum>0 AND NOT a.attisdropped
-      AND c.relname=ANY($1::text[])`, [Object.keys(tables)]);
+      AND c.relname=ANY($1::text[])`, [names]);
   const schema = new Map();
   for (const { relname, attname } of rows) {
     if (!schema.has(relname)) schema.set(relname, new Set());
     schema.get(relname).add(attname);
   }
+  return schema;
+}
+
+async function layout(db) {
+  const schema = await columnsFor(db, Object.keys(tables));
   for (const [table, required] of [
     ['orders', 'id user_id items status total created_at updated_at'],
     ['users', 'id name phone'],
@@ -201,10 +206,11 @@ function header(row) {
   return { id: String(order.id), order, related };
 }
 
-async function scan(url, onPage, { ca } = {}) {
-  const source = sourceId(url);
+class MirrorWriteError extends Error {}
+
+async function readOnly(url, ca, work) {
   const db = new Client(connection(url, ca));
-  let count = 0, disconnected = false, writingCopy = false;
+  let disconnected = false;
   db.on('error', () => { disconnected = true; });
   try {
     await db.connect();
@@ -212,6 +218,44 @@ async function scan(url, onPage, { ca } = {}) {
     const { rows: [mode] } = await db.query(`SELECT current_setting('transaction_read_only') AS ro,
       current_setting('transaction_isolation') AS isolation`);
     if (mode.ro !== 'on' || mode.isolation !== 'repeatable read') throw Error('source_mode');
+    const result = await work(db);
+    await db.query('ROLLBACK');
+    if (disconnected) throw Error('source_closed');
+    return result;
+  } catch (error) {
+    if (error instanceof MirrorWriteError) throw error.cause;
+    // pg errors may contain line data, hostnames or the failed username.
+    throw Error(['source_schema','source_mode'].includes(error.message) ? error.message : 'source_read');
+  } finally {
+    // A failed read or interrupted mirror write also discards its transaction.
+    await db.end().catch(() => {});
+  }
+}
+
+// Authentication is a separate point lookup. Never feed this row to the mirror,
+// session store or logs. Old databases without an access epoch cannot revoke sessions.
+async function readOwner(url, phone, { ca, includeHash = false } = {}) {
+  if (typeof phone !== 'string' || !/^\+7\d{10}$/.test(phone)) return null;
+  return readOnly(url, ca, async db => {
+    const cols = (await columnsFor(db, ['users'])).get('users');
+    const required = ['id','phone','is_admin','desk_guest','role','access_epoch','password_hash'];
+    if (!required.every(key => cols?.has(key))) return null;
+    const {rows} = await db.query(`
+      SELECT id::text AS id, access_epoch::text AS epoch${includeHash === true ? ', password_hash AS hash' : ''}
+      FROM public.users
+      WHERE phone=$1 AND is_admin AND NOT desk_guest AND role<>'staff_disabled'
+        AND access_epoch>=0 AND password_hash !~ '^[![:space:]]*$'
+        ${cols.has('staff_login') ? 'AND staff_login IS NULL' : ''}
+        ${cols.has('home_closed_at') ? 'AND home_closed_at IS NULL' : ''}
+      LIMIT 1`,[phone]);
+    return rows[0] || null;
+  });
+}
+
+async function scan(url, onPage, { ca } = {}) {
+  const source = sourceId(url);
+  return readOnly(url, ca, async db => {
+    let count = 0;
     const sql = await layout(db);
     const orders = await stream(db, 'site_orders', sql.orders);
     const events = await children(db, 'site_events', sql.events, 'order_id');
@@ -241,23 +285,13 @@ async function scan(url, onPage, { ca } = {}) {
         entry.related.points = await points(row.id);
         page.push(entry);
       }
-      writingCopy = true;
-      await onPage(page);
-      writingCopy = false;
+      try { await onPage(page); }
+      catch (cause) { throw new MirrorWriteError('mirror_write', { cause }); }
       count += rows.length;
       if (rows.length < PAGE) break;
     }
-    await db.query('ROLLBACK');
-    if (disconnected) throw Error('source_closed');
     return { source, count, readOnly: true };
-  } catch (error) {
-    if (writingCopy) throw error;
-    // pg errors may contain line data, hostnames or the failed username.
-    throw Error(['source_schema','source_mode'].includes(error.message) ? error.message : 'source_read');
-  } finally {
-    // Disconnecting also discards a transaction interrupted during an onPage.
-    await db.end().catch(() => {});
-  }
+  });
 }
 
-module.exports = { scan, sourceId };
+module.exports = { scan, sourceId, readOwner };

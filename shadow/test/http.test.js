@@ -6,6 +6,15 @@ const {openStore}=require('../store');
 const {validate}=require('../server');
 const {web}=require('../http');
 const secret=()=>randomBytes(32).toString('base64url');
+const {ownerAccess}=require('../access');
+const bcrypt=require('bcryptjs');
+function makeOwner(password){
+  const account={id:'1',epoch:'0',hash:bcrypt.hashSync(password,4)};
+  const access=ownerAccess({SHADOW_SOURCE_URL:'test',SHADOW_PHONE:'70000000000'},
+    async (_url,phone,opts)=>phone!=='+70000000000'?null:
+      {id:account.id,epoch:account.epoch,...(opts.includeHash?{hash:account.hash}:{})});
+  return {access,account};
+}
 const setup=()=>({
   RAILWAY_PROJECT_NAME:'ligalap-v2-test',RAILWAY_ENVIRONMENT_NAME:'staging',RAILWAY_SERVICE_NAME:'ll-shadow',
   RAILWAY_GIT_BRANCH:'integration/ll-v2',RAILWAY_VOLUME_MOUNT_PATH:'/data',SHADOW_MODE:'training',
@@ -21,10 +30,13 @@ test('Сервис не принимает обычную конфигураци
     {RAILWAY_PUBLIC_DOMAIN:'example.invalid'},{SHADOW_ONEC_USER:'x'},{RAILWAY_SERVICE_NAME:'web'},
     {SHADOW_MODE:'mirror'},{RAILWAY_GIT_BRANCH:'other'},{RAILWAY_VOLUME_MOUNT_PATH:''},
     {SHADOW_KEY:env.SHADOW_PASSWORD},{RAILWAY_PROJECT_NAME:'breeders-platform'}])assert.throws(()=>validate({...env,...opt}));
-  const adjacent={...env,RAILWAY_PROJECT_NAME:'breeders-platform',RAILWAY_ENVIRONMENT_NAME:'production',SHADOW_MODE:'mirror'};
+  const adjacent={...env,SHADOW_PASSWORD:undefined,SHADOW_PUBLIC_HOST:domain,RAILWAY_PUBLIC_DOMAIN:domain,RAILWAY_PROJECT_NAME:'breeders-platform',RAILWAY_ENVIRONMENT_NAME:'production',SHADOW_MODE:'mirror'};
   assert.equal(validate(adjacent),'/data/mirror.sqlite');
   assert.throws(()=>validate({...adjacent,SHADOW_SOURCE_URL:'postgres://u:p@external.example.com/db'}));
-  assert.equal(validate({...env,SHADOW_SOURCE_URL:undefined,SHADOW_MODE:'mirror'}),'/data/mirror.sqlite');
+  assert.throws(()=>validate({...env,SHADOW_SOURCE_URL:undefined,SHADOW_MODE:'mirror'}));
+  assert.throws(()=>validate({...adjacent,SHADOW_PASSWORD:secret()}));
+  assert.throws(()=>validate({...adjacent,SHADOW_SOURCE_URL:undefined}));
+  assert.throws(()=>validate({...adjacent,SHADOW_PHONE:'bad'}));
 });
 async function run(t){
   let now=Date.now();
@@ -32,7 +44,8 @@ async function run(t){
   const item={id:'1',order:{id:1,status:'confirmed',items:[],address:'ул. Тестовая',total:'1.00'},events:[],
     related:{buyer:{name:'Скрытый заказ',phone:'+70000000001'}}};
   store.page([item]);store.publish({count:1,source:'example',readOnly:true},new Date().toISOString());
-  const srv=web({store,password,phone:'70000000000',clock:()=>now,status:()=>({...store.status(),training:true,source:'ready',onec:'waiting'})});
+  const {access,account}=makeOwner(password);
+  const srv=web({store,training:true,access,clock:()=>now,status:()=>({...store.status(),training:true,source:'ready',onec:'waiting'})});
   await new Promise(resolve=>srv.listen(0,'127.0.0.1',resolve));
   t.after(()=>{srv.close();srv.closeAllConnections();store.close()});
   const url='http://127.0.0.1:'+srv.address().port;
@@ -47,7 +60,7 @@ async function run(t){
     if(res.headers.has('set-cookie'))cookie=res.headers.get('set-cookie').split(';')[0];
     return html;
   }
-  return {call,store,password,expire:()=>{now+=31*60000}};
+  return {call,store,password,account,expire:()=>{now+=31*60000}};
 }
 test('Закрытая карточка, поиск, запрет внешних POST, проба в копии, проверка версии и выход',async t=>{
   const {call,password,store}=await run(t);
@@ -88,7 +101,7 @@ test('Истечение сессии и ограничение попыток �
 test('Публичный адрес разрешает только HTTPS, форму своего домена и защищённую сессию',async t=>{
   const domain='ll-shadow-staging.up.railway.app',password=secret(),phone='70000000000';
   const store=openStore(':memory:',secret());
-  const srv=web({store,status:()=>({count:0,training:true}),password,phone,publicHost:domain});
+  const srv=web({store,status:()=>({count:0,training:true}),access:makeOwner(password).access,training:true,publicHost:domain});
   await new Promise(resolve=>srv.listen(0,'127.0.0.1',resolve));
   t.after(()=>{srv.close();srv.closeAllConnections();store.close()});
   const call=(options={})=>new Promise((resolve,reject)=>{
@@ -107,4 +120,34 @@ test('Публичный адрес разрешает только HTTPS, фо�
   assert.equal(result.statusCode,303);
   assert.match(result.headers['set-cookie'][0],/^__Host-ll_shadow=.*HttpOnly; SameSite=Strict;.*; Secure$/);
   assert.equal(result.headers['referrer-policy'],'same-origin');
+});
+test('Смена пароля на сайте немедленно отзывает доступ к карточкам и локальным изменениям',async t=>{
+  const {call,password,account}=await run(t),phone='8 (000) 000-00-00';
+  await call('/login',{phone,password},303);
+  const token=(await call('/',null,200)).match(/name="token" value="([^"]+)"/)[1];
+  const changed=secret();
+  account.epoch='1';account.hash=bcrypt.hashSync(changed,4);
+  await call('/orders/1/draft',{token,action:'save',revision:1,total:'7',status:'delivered',note:''},303);
+  await call('/orders/1',null,403);await call('/login',{phone,password},401);
+  await call('/login',{phone,password:changed},303);
+  assert.doesNotMatch(await call('/orders/1',null,200),/Локальный результат/);
+  account.epoch='2';await call('/state',null,303);await call('/state',null,403);
+});
+test('Сводка готовности доступна только на внутреннем адресе без клиентских данных',async t=>{
+  const domain='ll-shadow-production.up.railway.app';
+  const srv=web({store:{},status:()=>({source:'ready',count:15,owner:true,matched:true,readOnly:true,syncedAt:'2026-12-29T00:00:00Z',linked:1,failed:0,utAt:'2026-12-29T00:00:00Z',onec:'ready'}),
+    access:makeOwner(secret()).access,publicHost:domain});
+  await new Promise(resolve=>srv.listen(0,'127.0.0.1',resolve));
+  t.after(()=>{srv.close();srv.closeAllConnections()});
+  const get=headers=>new Promise((resolve,reject)=>{
+    require('node:http').get({hostname:'127.0.0.1',port:srv.address().port,path:'/ready',headers},res=>{
+      let body='';res.on('data',b=>body+=b);res.once('end',()=>resolve([res.statusCode,body]));
+    }).once('error',reject);
+  });
+  assert.deepEqual(await get({host:domain,'x-forwarded-proto':'https'}),[403,'']);
+  const host='ll-shadow.railway.internal:8080';
+  assert.deepEqual(await get({host,'x-forwarded-host':domain}),[403,'']);
+  const [code,body]=await get({host});
+  assert.equal(code,200);assert.ok(JSON.parse(body).complete);
+  assert.doesNotMatch(body,/phone|pass|count|name|hash|epoch|token/i);
 });

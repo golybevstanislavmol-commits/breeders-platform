@@ -116,7 +116,8 @@ test('Ошибки транспорта, перенаправление, пре�
   const calls = fake(t, responses);
   const read = createOnec(config);
   for (let i = 0; i < n; i++) {
-    await assert.rejects(read(ref), { message: 'onec_read' });
+    const message = [401, 403, 429].includes(responses[0].status) ? 'onec_pause' : 'onec_read';
+    await assert.rejects(read(ref), { message });
     assert.equal(calls.length, i + 1);
   }
 });
@@ -149,4 +150,11 @@ test('Изменения версии, цены и отменённой стро
   assert.equal(next.items[0].cancelled, true);
   assert.equal(next.invoices[0].annulled, true);
   assert.equal(calls.length, 4);
+});
+
+test('Отказ в доступе и лимит запросов 1С приостанавливают чтение',async t=>{
+  const calls=fake(t,[{status:401,json:{}},{status:403,json:{}},{status:429,json:{}}]);
+  const read=createOnec(config);
+  for(let i=0;i<3;i++)await assert.rejects(read(ref),{message:'onec_pause'});
+  assert.equal(calls.length,3);
 });

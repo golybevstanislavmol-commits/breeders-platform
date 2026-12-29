@@ -39,6 +39,7 @@ header {background:white; border-bottom:1px solid var(--line)}
 .back {display:inline-block; margin-bottom:1.5rem}
 .panel,.stats {margin-top:1.25rem; background:white; border:1px solid var(--line); border-radius:1.1rem; padding:var(--space); box-shadow:0 .35rem 1.5rem #13416305}
 .tag {display:inline-flex; gap:.42rem; align-items:center; padding:.28rem .65rem; font-size:.81rem; font-weight:650; border-radius:.75rem; background:#edf2f6; color:#445d6f}
+.data-mode {margin-top:.55rem}
 .tag::before {content:""; flex:none; width:.45rem; height:.45rem; border-radius:50%; background:currentColor}
 .ready {background:#e0f5ef; color:#096651}
 .syncing {background:#dff2fd; color:#125d84}

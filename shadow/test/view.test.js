@@ -72,3 +72,35 @@ test('V2 already deducted points and included delivery, buyer and recipient are 
   assert.doesNotMatch(out,/1 200,1 ₽|9000000000/);
   assert.match(list({status,rows:[row],total:1,token:'k'}),/1\s250,1 ₽/);
 });
+test('Login keeps the same controls and labels the data source without returning credentials',()=>{
+  for(const training of [true,false]) {
+    const out=login({training,error:true,phone:probe,password:probe});
+    assert.match(out,/name="phone"[^>]*required/);
+    assert.match(out,/type="password" name="password" required/);
+    assert.match(out,/role="alert"/);
+    assert.doesNotMatch(out,/script|alert\(1\)|input[^>]*value=/);
+    if(training) {
+      assert.match(out,/data-mode="training">Учебная версия · тестовый стенд/);
+      assert.doesNotMatch(out,/основного сайта|Рабочие заказы/);
+    } else {
+      assert.match(out,/<h1>Вход администратора<\/h1>/);
+      assert.match(out,/номер телефона и действующий пароль основного сайта/);
+      assert.match(out,/data-mode="live">Рабочие заказы · только чтение/);
+      assert.doesNotMatch(out,/Учебн/);
+    }
+  }
+});
+test('Live list and order use a read-only label, with explicit notices on stale data',()=>{
+  const dashboard=list({status:{...status,training:false,source:'error',failed:1},rows:[sample],total:1,token:'tk'});
+  const card=detail({row:{...sample,training:false,failed:true},token:'tk'});
+  for(const html of [dashboard,card]){
+    assert.match(html,/data-mode="live">Рабочие заказы · только чтение/);
+    assert.doesNotMatch(html,/Учебн/);
+  }
+  assert.match(dashboard,/Показаны данные последней успешной синхронизации/);
+  assert.match(card,/последней сохранённой копии/);
+  assert.doesNotMatch(card,/Разница \(1С − сайт\)|Сумма совпадает/);
+  const absent=detail({row:{...sample,training:false,failed:true,ut:null},token:'tk'});
+  assert.match(absent,/Не удалось прочитать документ 1С/);
+  assert.doesNotMatch(absent,/Обновить документ|нет связи с документом/);
+});

@@ -4,10 +4,10 @@ const {createHash}=require('node:crypto');
 
 // Separate schedules, never more than one in-flight read per source.
 // Only a completed site scan can introduce another 1C document reference.
-function synchronizer(store,env,{postgres=require('./source'),onec=require('./onec'),clock=Date.now}={}){
+function synchronizer(store,env,{postgres=require('./source'),onec=require('./onec'),clock=Date.now,access}={}){
   const url=env.SHADOW_SOURCE_URL;
   let source=url?'syncing':'waiting',reader,reading=false,checking=false;
-  let ut='waiting',confirmed=false,dbId;
+  let pauseUntil=0,ut='waiting',confirmed=false,dbId,owner=false,matched=false;
   if(url){
     try{
       dbId=postgres.sourceId(url);
@@ -25,7 +25,7 @@ function synchronizer(store,env,{postgres=require('./source'),onec=require('./on
   }
   function status(){
     const snapshot=store.status();
-    return {...snapshot,training:env.SHADOW_MODE==='training',source,
+    return {...snapshot,training:env.SHADOW_MODE==='training',source,owner,matched,
       onec:reader&&snapshot.failed?'error':ut,readOnly:confirmed};
   }
   async function site(){
@@ -37,15 +37,17 @@ function synchronizer(store,env,{postgres=require('./source'),onec=require('./on
       const report=await postgres.scan(url,store.page,{ca:env.SHADOW_PG_CA});
       if(report.source!==dbId)throw Error('SOURCE_CHANGED');
       store.publish(report,new Date(clock()).toISOString());
+      matched=store.status().count===report.count;
       confirmed=true;source='ready';
+      owner=access?await access.available().catch(()=>false):false;
     }catch{
-      source='error';confirmed=false;
+      source='error';confirmed=false;matched=false;owner=false;
       // Do not log connection strings, error objects or rows.
       console.warn('Shadow site read did not complete');
     }finally{reading=false;store.clear()}
   }
   async function document(){
-    if(!reader||!confirmed||checking)return;
+    if(!reader||!confirmed||checking||clock()<pauseUntil)return;
     const job=store.next(clock());
     if(!job){
       if(!store.status().linked)ut='waiting';
@@ -57,7 +59,8 @@ function synchronizer(store,env,{postgres=require('./source'),onec=require('./on
       const result=await reader(job.ref);
       if(result.ref!==job.ref)throw Error('WRONG_DOCUMENT');
       store.reconcile(job,result,clock());ut='ready';
-    }catch{
+    }catch(error){
+      if(error.message==='onec_pause')pauseUntil=clock()+900000;
       store.reconcile(job,null,clock());ut='error';
       console.warn('Shadow document read did not complete');
     }finally{checking=false}

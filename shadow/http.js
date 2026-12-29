@@ -32,16 +32,21 @@ function parseDraft(b){
     typeof b.note!=='string'||b.note.length>500)return null;
   return {status:b.status,total:Number(b.total.replace(',','.')).toFixed(2),note:b.note.trim()};
 }
-function normalize(value){
-  if(!/^[+\d ()-]{10,23}$/.test(value||''))return '';
-  const digits=value.replace(/\D/g,'');
-  if(/^\d{10}$/.test(digits))return '7'+digits;
-  return /^[78]\d{10}$/.test(digits)?'7'+digits.slice(-10):'';
-}
-function web({store,status,password,phone,publicHost,clock=Date.now}){
-  if(typeof password!=='string'||password.length<16||!normalize(phone))throw Error('ACCESS');
+function web({store,status,access,training=false,publicHost,clock=Date.now}){
+  if(!access?.login||!access.current)throw Error('ACCESS');
+  const loginPage=(error=false)=>views.login({error,training});
   const sessions=new Map();
-  let failures=[];
+  let failures=[],active=0;
+  // The private probe contains no order, account, customer or credential fields.
+  function readiness(){
+    const s=status();
+    return {
+      mirror:!training, source:s.source, readOnly:!!s.readOnly,
+      owner:s.owner===true, populated:s.count>0,
+      complete:!!s.syncedAt&&s.matched===true, syncedAt:s.syncedAt,
+      onec:s.onec, associated:s.linked>0, confirmed:!!s.utAt, failures:s.failed>0
+    };
+  }
 
   async function handle(req,res){
     const path=req.url,host=String(req.headers.host||'').toLowerCase();
@@ -63,6 +68,11 @@ function web({store,status,password,phone,publicHost,clock=Date.now}){
       if(req.headers['x-forwarded-proto']!=='https')return send(403);
       res.setHeader('Strict-Transport-Security','max-age=31536000');
     }else if(!hostPattern.test(host))return send(403);
+    if(!secure&&req.method==='GET'&&path==='/ready'&&!req.headers['x-forwarded-host']&&
+      /^ll-shadow\.railway\.internal(?::8080)?$/.test(host)){
+      return send(200,JSON.stringify(readiness()),'application/json');
+    }
+    if(!secure&&publicHost)return send(403);
     const origin=(secure?'https://':'http://')+host;
     const name=secure?'__Host-ll_shadow':'ll_shadow';
     const cookie=(s,age)=>name+'='+s+'; Path=/; HttpOnly; SameSite=Strict; Max-Age='+age+(secure?'; Secure':'');
@@ -78,22 +88,34 @@ function web({store,status,password,phone,publicHost,clock=Date.now}){
     if(post&&!b)return send(400);
     if(post&&path==='/login'){
       failures=failures.filter(t=>now-t<60000);
-      if(failures.length>=12)return send(429,views.login({error:true}));
-      const samePassword=equal(b.password||'',password);
-      if(!equal(normalize(b.phone),normalize(phone))||!samePassword){
-        failures.push(now);return send(401,views.login({error:true}));
+      if(failures.length+active>=12||active>=3)return send(429,loginPage(true));
+      let identity;
+      active++;
+      try{
+        identity=await access.login(b.phone,b.password);
+      }catch{return send(503,loginPage(true))}
+      finally{active--}
+      if(!identity){
+        failures.push(now);return send(401,loginPage(true));
       }
       sessions.delete(sid);
       if(sessions.size>=50)sessions.delete(sessions.keys().next().value);
       const id=token();
-      sessions.set(id,{origin,token:token(),expires:now+maxSession});
+      sessions.set(id,{origin,identity,token:token(),expires:clock()+maxSession});
       res.setHeader('Set-Cookie',cookie(id,maxSession/1000));return redirect('/');
     }
-    if(!session)return !post&&(path==='/'||path==='/login')?send(200,views.login()):send(403);
+    if(!session)return !post&&(path==='/'||path==='/login')?send(200,loginPage()):send(403);
     const t=session.token;
     if(post&&!equal(b.token||'',t))return send(403);
     if(post&&path==='/logout'){
       sessions.delete(sid);res.setHeader('Set-Cookie',cookie('',0));return redirect('/');
+    }
+    let valid;
+    try{valid=await access.current(session.identity)}
+    catch{return send(503,'Источник данных временно недоступен.','text/plain')}
+    if(!valid||session!==sessions.get(sid)||session.expires<=clock()){
+      sessions.delete(sid);
+      res.setHeader('Set-Cookie',cookie('',0));return redirect('/');
     }
     if(!post&&path==='/login')return redirect('/');
     if(!post&&path==='/state')return send(200,JSON.stringify(status()),'application/json');

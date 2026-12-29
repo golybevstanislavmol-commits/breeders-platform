@@ -41,7 +41,8 @@ async function review(db,ctx,order,b,{price,values,save}){
     if(order.edit_revision!==entry.base_revision||!p.items.length)stop(409,'Версия заказа изменилась. Согласуйте новую редакцию.');
     // Rebuild only from the stored draft. Never take price, recipient or points from the staff POST.
     const input=values({details:p.details,points_used:p.points});
-    for(const item of p.items)input['qty_'+item.id]=String(item.qty);
+    ctx.declined=p.details.declinedGifts||[];
+    for(const item of require('./calc').intentRows(p.items))input['qty_'+item.id]=String(item.qty);
     const model=await price(db,ctx,input,order);
     const equal=require('node:util').isDeepStrictEqual;
     const canonical=v=>JSON.parse(JSON.stringify(v));

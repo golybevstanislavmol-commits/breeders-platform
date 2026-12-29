@@ -199,8 +199,8 @@ const packageList=rows=>Array.isArray(rows)&&rows.every(x=>
  (x.kitId?Number.isSafeInteger(x.kitId)&&validId(x.sku):Number.isSafeInteger(x.id)&&validId(x.series)));
 // A real partial shipment prevents cancellation. An unrelated, reversed or
 // malformed movement must never set a permanent "truck has left" flag.
-function shippedPart(doc,x){
- if(!posted(x)||x.stage!=='shipped'||x.revision!==doc.revision||x.warehouse!==doc.warehouse||x.qty<=0)return false;
+function packagePart(doc,x){
+ if(!posted(x)||x.revision!==doc.revision||x.warehouse!==doc.warehouse||x.qty<=0)return false;
  return doc.items.some(line=>x.kitId?line.kitId===x.kitId&&line.sku===x.sku:
    !line.kitId&&line.id===x.id&&validId(x.series));
 }
@@ -216,12 +216,43 @@ async function shipmentCheck(db,id,revision,ok){
 }
 // Read-only preflight for the local simulator. A public page must never push a
 // document, claim a new movement or grant points while waiting for the worker.
-async function currentSnapshot(db,o,s){
- if(!o||!s?.last_snapshot)return false;
+async function checkedSource(db,o,s){
+ if(!o||!s?.last_snapshot)return null;
  const remote=await one(db,`SELECT * FROM ut_sandbox r WHERE order_id=$1 AND revision=$2
    AND NOT EXISTS(SELECT FROM ut_demo_incident i WHERE i.order_id=r.order_id AND i.revision=r.revision AND i.active)
    FOR SHARE`,[o.id,o.edit_revision]);
- return snapshotMatches(o,s,remote);
+ return snapshotMatches(o,s,remote)?remote:null;
+}
+async function currentSnapshot(db,o,s){
+ return !!await checkedSource(db,o,s);
+}
+// Keep only fingerprints of the receipts that authorized a switch. A later
+// deposit can reduce the balance. A reversal must never reopen the full amount.
+const receiptDigest=x=>digest([ref(x.ref)||x.ref,x.method,x.paid,x.orderRef,x.bill,x.code,x.purpose]);
+// Only accept the receipt formats known to the local simulator. Unknown
+// annotations can describe a dispute or reversal and require review.
+const receiptFields=new Set(['ref','method','paid','orderRef','bill','code','purpose','bankId',
+ 'posted','Posted','ПроведеноБанком','cancelled','deleted','DeletionMark','reversed','Сторно']);
+const knownReceipt=x=>Object.keys(x).every(k=>receiptFields.has(k));
+function retainsReceipts(o,rows,records){
+ const previous=o.details?.paymentReceipts;
+ if(previous===undefined)return true;
+ if(!Array.isArray(previous)||!previous.length||!Array.isArray(rows)||rows.length!==records.length)return false;
+ if(!rows.every(knownReceipt))return false;
+ const current=new Set(rows.map(receiptDigest));
+ return previous.every(key=>current.has(key));
+}
+// The normal balance de-duplicates identical entries. Changing the payment
+// method requires an exact, unambiguous set, including historical ownership.
+async function receiptBasis(db,o,s){
+ const remote=await checkedSource(db,o,s);
+ if(!remote||remote.payments_dirty||remote.payments.length!==s.movements.length||
+    remote.payments.some(x=>!knownReceipt(x)||!['cash','transfer'].includes(x.method)||x.bankId!=null||
+      x.bill!=null&&x.bill!==s.bill))return null;
+ const keys=new Set(s.movements.flatMap(paymentKeys));
+ const {rows}=await db.query('SELECT payment_key FROM ut_payment_keys WHERE order_id=$1 FOR SHARE',[o.id]);
+ if(rows.length!==keys.size||rows.some(r=>!keys.has(r.payment_key)))return null;
+ return {receipts:remote.payments.map(receiptDigest).sort(),packages:remote.packages.length};
 }
 function snapshotMatches(o,s,remote){
  const doc=s?.last_snapshot;
@@ -234,7 +265,7 @@ function snapshotMatches(o,s,remote){
  if(stage.covered!==s.covered||stage.ready!==s.ready||stage.shipped!==s.shipped)return false;
  const {manual,paid,records}=money(link,remote.payments);
  // Optional bank IDs are absent in the JSONB copy of a cash payment.
- return !manual&&paid===Number(s.paid)&&same(JSON.parse(JSON.stringify(records)),s.movements);
+ return !manual&&retainsReceipts(o,remote.payments,records)&&paid===Number(s.paid)&&same(JSON.parse(JSON.stringify(records)),s.movements);
 }
 async function dispatch(db,id,config,{timeout=false}={}){
  const order=await load(db,id);
@@ -268,7 +299,7 @@ async function dispatch(db,id,config,{timeout=false}={}){
  return {ok:true,created:true};
 }
 module.exports={gate,deliveryItem,send,recover,accepted,changes,coverage,settlement,money,stock,payload,
- state,event,one,dispatch,digest,block,load,currentSnapshot,snapshotMatches};
+ state,event,one,dispatch,digest,block,load,currentSnapshot,snapshotMatches,receiptBasis};
 async function reconcile(db,id,cfg,{at=new Date()}={}){
  const order=await load(db,id);
  if(!order||!(await gate({},order)).jobs)return {ok:false,issue:'not_approved'};
@@ -295,7 +326,7 @@ async function reconcile(db,id,cfg,{at=new Date()}={}){
  const {covered,ready,shipped}=stock(order,remote.packages.filter(x=>!x.kitId));
  const kits=remote.packages.filter(x=>x.kitId&&posted(x)&&x.stage==='shipped'&&
    x.revision===doc.revision&&x.warehouse===doc.warehouse);
- const issue=manual?'settlement':null;
+ const issue=manual||!retainsReceipts(order,remote.payments,records)?'settlement':null;
  const hash=digest([doc,covered,ready,shipped,records,issue,kits]);
  const different=hash!==prior?.last_digest||prior?.issue!==issue;
  const sequence=(prior?.sequence||0)+Number(different);
@@ -331,8 +362,10 @@ async function reconcile(db,id,cfg,{at=new Date()}={}){
     // are local terms and must never change either transport snapshot.
     intervalChanged:prior.last_terms!=null&&prior.last_terms.interval!==view.interval});
  // Keep the first posted movement, even if later revisions replace every package.
- if(remote.packages.some(x=>shippedPart(doc,x)))
+ if(remote.packages.some(x=>x.stage==='shipped'&&packagePart(doc,x)))
    await event(db,id,'shipment_seen','first',{revision:doc.revision});
+ if(remote.packages.some(x=>x.stage!=='shipped'&&packagePart(doc,x)))
+   await event(db,id,'assembly_seen','first',{revision:doc.revision});
  if(ready&&order.details.method==='pickup')await event(db,id,'ready',doc.revision,{});
  if(shipped&&order.details.method==='delivery')await event(db,id,'shipped',doc.revision,{});
  if(issue)await event(db,id,'ut_issue',sequence,{issue});

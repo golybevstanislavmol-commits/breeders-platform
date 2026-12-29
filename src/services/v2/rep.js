@@ -118,7 +118,7 @@ async function prepare(db,req,{lock=false,token,staff=false}={}){
    'Артикул или фасовка изменились. Проверьте товары в каталоге.',409);
  if(cancelled)check(order.lines.every(line=>inv.rows.some(p=>p.id===line.id&&p.sku===line.sku&&p.pack===line.pack)),
    'Артикул или фасовка изменились. Проверьте товары в каталоге.',409);
- const q=await cart.calculate(db,req,{version:1,intent:'0',held:{}},inv);
+ const q=await cart.calculate(db,req,{version:1,intent:'0',held:{}},inv,location);
  const eligibility=await level.quote(db,{userId:req.user.id,kind:req.iam.kind,goods:q.q.total,requested:'max'});
  const active=await openOrders(db,req);
  const rows=inv.rows.map(p=>{

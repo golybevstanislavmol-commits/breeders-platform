@@ -81,7 +81,17 @@ module.exports=function(app){
  app.get(root,only,wrap(async(req,res)=>{
    const {rows}=await pool.query(`SELECT o.id,o.total,o.status,o.edit_revision,q.state,u.number,u.issue,u.ready,u.covered,u.shipped,u.paid,u.movements,u.revision ut_revision,d.generation,d.active,
     EXISTS(SELECT FROM ret_units t WHERE t.order_id=o.id AND NOT t.voided AND t.kept IS NULL) AS returns,
-    o.details->>'payment' AS payment,
+    o.details->>'payment' AS payment,u.sequence AS payment_seq,
+    EXISTS(SELECT FROM v2_events e WHERE e.order_id=o.id AND e.kind='assembly_seen') AS assembly_started,
+    o.status='confirmed' AND q.state='accepted' AND u.posted AND u.revision=o.edit_revision
+      AND u.issue IS NULL AND u.bill IS NOT NULL AND u.paid=0 AND u.bill_total>1
+      AND NOT u.covered AND NOT u.ready AND NOT u.shipped
+      AND o.delivery_status IS NULL AND o.warehouse_status IS NULL
+      AND NOT EXISTS(SELECT FROM pay_attempts p WHERE p.order_id=o.id)
+      AND NOT EXISTS(SELECT FROM ut_payment_keys k WHERE k.order_id=o.id)
+      AND NOT EXISTS(SELECT FROM v2_events e WHERE e.order_id=o.id AND e.kind IN ('assembly_seen','shipment_seen','ready','shipped','refund'))
+      AND EXISTS(SELECT FROM ut_sandbox s WHERE s.order_id=o.id AND s.revision=o.edit_revision
+        AND s.packages='[]' AND s.payments='[]' AND NOT s.payments_dirty) AS can_demo_payment,
     o.status='confirmed' AND o.details->>'method'='delivery' AND coalesce(o.details->>'zoneId','')<>''
       AND coalesce(o.details->>'warehouse','')<>'' AND coalesce(o.details->>'address','')<>''
       AND o.delivery_status IS NULL AND o.warehouse_status IS NULL
@@ -101,7 +111,11 @@ module.exports=function(app){
    const toggles=(await pool.query('SELECT * FROM v2_controls ORDER BY name')).rows;
    const delivery=await sandbox.deliverySetting(pool);
    const pointsDemo=require('../config').iamEnabled();
-   for(const row of rows)row.can_demo_points=pointsDemo&&row.can_demo_points&&(!row.needs_delivery||delivery.enabled);
+   const paymentsDemo=pointsDemo&&toggles.some(t=>t.name==='ut_dispatch'&&t.enabled);
+   for(const row of rows){
+     row.can_demo_points=pointsDemo&&row.can_demo_points&&(!row.needs_delivery||delivery.enabled);
+     row.can_demo_payment=paymentsDemo&&row.can_demo_payment;
+   }
    const history=(await pool.query(`SELECT c.name,c.revision,c.enabled,c.changed_at,u.name actor
      FROM v2_control_changes c JOIN users u ON c.actor=u.id ORDER BY c.changed_at DESC,c.revision DESC LIMIT 20`)).rows;
    const names={ut_dispatch:'Передача в 1С',payment_registration:'Новые ссылки',notifications:'Уведомления'};
@@ -154,6 +168,11 @@ module.exports=function(app){
       return {ok:!!rowCount};
     }
     const id=idOf(b.id);
+    if(b.action==='partialPayment'){
+      const revision=idOf(b.revision),paymentSeq=idOf(b.paymentSeq);
+      if(!id||!revision||!paymentSeq||Object.keys(b).some(k=>!['action','id','revision','paymentSeq','amount'].includes(k)))return {status:422};
+      return require('../services/v2/utDemo').partialPayment(db,{id,revision,paymentSeq,amount:b.amount,actor:user.id});
+    }
     if(b.action==='demoPoints'){
       const revision=idOf(b.revision);
       if(!id||!revision||Object.keys(b).some(k=>!['action','id','revision'].includes(k)))return {status:422};
@@ -178,6 +197,8 @@ module.exports=function(app){
        cancelled:'Заказ отменён. Для поступившего платежа выберите «Позднее зачисление».',
        shipment_unknown:'Не удалось проверить отгрузку. Повторите сверку позже.',
        warehouse_changed:'Склад уже перешёл к следующему этапу. Обновите страницу.',
+       partial_unavailable:'Проверьте текущую версию заказа. Частичная оплата доступна один раз до сборки и первой банковской операции.',
+       partial_amount:'Введите положительную сумму меньше суммы счёта, не более двух знаков после запятой.',
        points_unavailable:'Нужна подтверждённая доставка по маршруту до первой отправки. Проверьте настройки, версию и документы.',
        delivery_point:'Сначала исполнитель должен выбрать точку в карточке заказа.',
        point_closed:'Выдача приостановлена. Согласуйте новую дату после открытия пункта.',

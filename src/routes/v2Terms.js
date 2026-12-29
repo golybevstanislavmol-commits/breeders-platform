@@ -12,6 +12,6 @@ module.exports=app=>{
  app.post(path,permit,wrap(async(req,res)=>{
    const code=await inTx(db=>campaigns.save(db,req.user,req.body));
    if(code===303)return res.redirect(303,path);
-   res.status(code).send(code===409?'Проверьте актуальность акции и лимит 12 одновременных предложений.':'Проверьте параметры акции.');
+   res.status(code).send(code===409?'Откройте акцию заново. Проверьте версию, артикулы, фасовки и лимит 12 одновременных предложений.':'Проверьте параметры акции.');
  }));
 };

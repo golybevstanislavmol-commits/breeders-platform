@@ -98,7 +98,7 @@ function selected(b,original){
   const lines=input.length?input.map(k=>{
     if(!/^\d{1,3}$/.test(b[k]))stop(422,'Укажите от 0 до 999 упаковок.');
     return {id:positive(k.slice(4)),qty:+b[k]};
-  }):(original||[]).map(({id,qty})=>({id,qty}));
+  }):calc.intentRows(original||[]).map(({id,qty})=>({id,qty}));
   const added=shop.positiveInt(b.addProduct);
   if(added){
     const found=lines.find(l=>l.id===added);
@@ -132,28 +132,31 @@ async function price(db,ctx,b,order,preview){
   if(selection&&selection.length!==inv.selected.length)stop(422,'Проверьте доступность выбранных товаров.');
   const args={userId:ctx.user.id,kind:ctx.iam.kind};
   const tier=await level.quote(db,args);
-  const rules=await calc.rules(db,{kind:ctx.iam.kind,tier:tier.tier?.name});
-  const q=calc.quote(inv.selected.map(cart.unit),rules,state.preferred);
+  const channel=(order?order.created_by:ctx.manager)?'desk':'shop';
+  const declined=ctx.declined??order?.details.declinedGifts??state.declined_gifts??[];
+  const offered=await calc.rules(db,{...args,tier:tier.tier?.name,channel,warehouse:d.warehouse,orderId:order?.id,
+    location:d.location,declined,lock:true});
+  const {q}=await calc.priced(db,{...ctx,location:d.location},inv.selected.map(cart.unit),offered,state.preferred);
   const requested=b.redeem??state.intent;
   if(requested!=='max'&&!/^\d{1,9}$/.test(requested))stop(422,'Укажите количество баллов.');
   const points={...args,goods:q.total,requested:requested==='max'?'max':+requested};
   const loyalty=order?await level.reprice(db,{...points,orderId:order.id}):await level.quote(db,points);
   calc.points(q,loyalty.redeem,loyalty.earned);
-  const quote=await ship.quote(d,{goodsCents:q.total,rows:inv.selected});
+  const quote=await ship.quote(d,{goodsCents:q.total,rows:q.lines});
   const fee=quote.feeCents;
   if(fee!==null&&(!Number.isSafeInteger(fee)||fee<0))stop(422,'Проверьте стоимость доставки.');
   const total=q.total-loyalty.redeem*100+(fee||0);
   if(!Number.isSafeInteger(total)||total<0||total>=1e14)stop(422,'Проверьте итоговую сумму.');
   const packKeys=await inventory.packaging(db,q.lines);
   const items=q.lines.map(l=>({id:l.id,packKey:packKeys.get(l.id)||null,sku:l.sku,name:l.name,pack:l.pack,qty:l.qty,price:l.unit/100,
-    unit:l.unit,gross:l.gross,discount:l.discount,gift:l.gift,cash:l.cash,redeemed:l.redeemed,
+    unit:l.unit,gross:l.gross,discount:l.discount,gift:l.gift,...(l.autoGift&&{autoGift:l.autoGift}),cash:l.cash,redeemed:l.redeemed,
     earned:l.earned,shortage:!!l.shortage,stockLabel:l.stockLabel,lineId:order?.items.find(x=>x.id===l.id)?.lineId||'sku-'+l.id}));
-  const details={...quote.snapshot,buyer_phone:order?.details.buyer_phone||ctx.user.phone,kind:ctx.iam.kind,version:2,feeCents:fee,needsApproval:!!quote.needsApproval,
+  const details={...quote.snapshot,...(declined.length&&{declinedGifts:declined}),buyer_phone:order?.details.buyer_phone||ctx.user.phone,kind:ctx.iam.kind,version:2,feeCents:fee,needsApproval:!!quote.needsApproval,
     gross:q.gross,discount:q.discount,applied:q.applied,earned:loyalty.earned};
   // Persist the comparison values and an opaque fingerprint for the form.
   // Editable text is sent to the server only with an order or private draft.
   const shown=JSON.parse(JSON.stringify({items,total,balance:loyalty.balance,redeem:loyalty.redeem,earned:loyalty.earned,
-    policy:loyalty.version,applied:q.applied,fee,method:details.method,warehouse:details.warehouse,payment:details.payment,
+    policy:loyalty.version,applied:q.applied,...(q.applied.length&&{campaigns:q.versions}),...(declined.length&&{declinedGifts:declined}),fee,method:details.method,warehouse:details.warehouse,payment:details.payment,
     shippingRevision:details.revision,paymentForm:details.paymentForm,collectMoney:details.collectMoney,
     desiredDate:details.desiredDate,date:details.date,point:details.point,needsApproval:details.needsApproval,interval:details.interval,version:state.version}));
   const errors=[...(quote.errors||[])];
@@ -166,7 +169,7 @@ async function clean(db,model){
   const {ctx,state,items}=model;
   const keys=[ctx.user.id,ctx.iam.kind];
   const held={...state.held};
-  for(const l of items){
+  for(const l of calc.intentRows(items)){
     const count=held[l.id]||0;
     const result=count?await db.query(`UPDATE iam_cart_items SET qty=$4,selected=false
       WHERE user_id=$1 AND kind=$2 AND product_id=$3 AND selected`,[...keys,l.id,count]):
@@ -174,7 +177,7 @@ async function clean(db,model){
     if(!result.rowCount)stop(409,'Корзина изменилась.');
     delete held[l.id];
   }
-  await db.query(`UPDATE v2_baskets SET version=version+1,held=$3,intent='0',preferred=NULL,undo=NULL,notice=NULL,changed=now()
+  await db.query(`UPDATE v2_baskets SET version=version+1,held=$3,intent='0',preferred=NULL,declined_gifts='{}',undo=NULL,notice=NULL,changed=now()
     WHERE user_id=$1 AND kind=$2`,[...keys,held]);
 }
 const needsWarehouse=d=>d.method==='delivery'&&!d.warehouse;
@@ -317,6 +320,22 @@ async function checkout(db,req,{staff=false,edit=false}={}){
   const key=post?b.attempt:req.query.attempt;
   const a=(post||key)&&await attempt(db,ctx,key,order);
   if(a?.result)return {result:a.result};
+  if(post||a){
+    // The server-side attempt carries the gift decision for staff and edits.
+    // For a buyer checkout the basket is authoritative across devices.
+    if(staff||edit)ctx.declined=a.quote.declinedGifts||[];
+    if(post&&typeof b.action==='string'&&(b.action.startsWith('skip-gift-')||b.action==='restore-gifts')){
+      const restore=b.action==='restore-gifts';
+      const id=restore?null:positive(b.action.slice('skip-gift-'.length));
+      if(!restore&&!a.quote.items.some(i=>i.id===id&&i.autoGift))stop(409,'Проверьте состав заказа.');
+      const declined=restore?[]:[...new Set([...(a.quote.declinedGifts||[]),id])];
+      if(staff||edit)ctx.declined=declined;
+      else if(!(await db.query(`UPDATE v2_baskets SET declined_gifts=$3,version=version+1,changed=now()
+        WHERE user_id=$1 AND kind=$2 AND version=$4`,[ctx.user.id,ctx.iam.kind,declined,a.quote.version])).rowCount)
+          stop(409,'Корзина изменилась. Проверьте её ещё раз.');
+      b.action='recalc';
+    }
+  }
   if(post&&a.sent_at)stop(409,'Изменения уже переданы.');
   if(!staff&&b.action==='confirm')stop(403,'Подтверждает сотрудник.');
   if(staff&&edit){
@@ -382,7 +401,7 @@ async function checkout(db,req,{staff=false,edit=false}={}){
   const {lost,...was}=a?.quote||{};
   const changed=!!m.choices||sending&&!(await review({},{expected:was,current:m.shown})).writeOrder;
   if(changed&&!edit&&!staff&&!m.choices){
-    const before=was.items.find(l=>l.gift>0&&m.items.some(x=>x.id===l.id&&x.qty===l.qty&&x.gift<l.gift));
+    const before=was.items.find(l=>l.gift>0&&!l.autoGift&&m.items.some(x=>x.id===l.id&&x.qty===l.qty&&x.gift<l.gift));
     if(before)m.shown.lost={id:before.id,qty:before.qty,gift:before.gift-m.items.find(x=>x.id===before.id).gift};
   }
   if(sending&&m.valid&&!changed){

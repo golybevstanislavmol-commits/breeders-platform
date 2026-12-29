@@ -4,6 +4,7 @@ const {inTx}=require('../db/transaction');
 const {page,flash}=require('../http/pages');
 const {html}=require('../html');
 const kit=require('../services/v2/kit');
+const legacy=require('../services/v2/kitHistory');
 const crm=require('../services/v2/crm');
 const level=require('../services/v2/level');
 const member='/app/profile/litters',staff='/manager/v2-kits',settings='/admin/kits';
@@ -81,6 +82,7 @@ function account({kennels,litters}){
 }
 function workplace({orderInfo:o,list}){
   return html`<h1>Мой малыш${o&&' · заказ № '+o.id}</h1>
+    ${!o&&html`<p><a href="${legacy.base}">Прежние выдачи наборов</a></p>`}
     ${o&&html`<p><a href="/manager/v2-orders/${o.id}">К заказу № ${o.id}</a></p>`}
     ${!list.length&&html`<p>Заявок пока нет.</p>`}
     ${list.map(({l,info,orders,bookings})=>{
@@ -132,6 +134,8 @@ module.exports=function routes(app){
     ${account(await kit.memberPage(db,await kit.mine(db,req),req.query))}
     ${await require('./v2MemberHistory').archive(db,req,'litters')}`));
   app.post(member,route(async(db,req)=>member+'?id='+await kit.edit(db,await kit.mine(db,req),req.body)));
+  app.get(legacy.base,route(async(db,req)=>legacy.page(db,await crm.actor(db,req.user),req.query.before)));
+  app.post(legacy.base,route(async(db,req)=>legacy.record(db,await crm.actor(db,req.user),req.body)));
   for(const url of [staff,staff+'/:id']){
     app.get(url,route(async(db,req)=>workplace(await kit.staffPage(db,await crm.actor(db,req.user),req.params.id))));
     app.post(url,route(async(db,req)=>{

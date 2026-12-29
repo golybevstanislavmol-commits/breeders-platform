@@ -7,9 +7,7 @@ const {auth}=require('../http/access');
 const {page}=require('../http/pages');
 const {one,list,check,clean,text}=require('../services/v2/home');
 const {REASON_LABELS}=require('../points');
-const otp=require('../services/v2/identityOtp');
-const {activeStatusSql}=require('../services/archiveStatus');
-const {phoneBlocked}=require('../services/v2/identity');
+const {history,verifyNumber}=require('../services/v2/archiveHistory');
 const base='/app/home/archive';
 
 // Old club records belong to the original breeder. Keep each row separate
@@ -17,8 +15,7 @@ const base='/app/home/archive';
 const sources={
   points:['Прежние операции с баллами','SELECT id,created_at,amount,reason FROM points WHERE user_id=$1'],
   reviews:['Прежние отзывы','SELECT id,created_at,network,kind,url,status,erid,reject_reason FROM reviews WHERE user_id=$1'],
-  litters:['Прежние заявки на наборы',`SELECT id,breed,birth_date,puppies,handover_date,status,order_id
-    FROM litters l WHERE user_id=$1 AND NOT EXISTS(SELECT FROM kit_litters k WHERE k.legacy_id=l.id)`]
+  litters:['Прежние заявки на наборы',require('../services/v2/kitHistory').member]
 };
 function safeLink(raw){
   try{
@@ -30,9 +27,11 @@ function entry(type,r){
   const status={confirmed:'Подтверждено',accepted:'Принято',rejected:'Отклонено',pending:'На проверке'};
   if(type==='points')return html`<p>${dateTime(r.created_at)} · ${Object.hasOwn(REASON_LABELS,r.reason)?REASON_LABELS[r.reason]:'Операция'}
     · ${r.amount>0?'+':''}${pts(r.amount)} баллов</p>`;
-  if(type==='litters')return html`<p>${r.breed} · ${date(r.birth_date)} · ${r.puppies} шт. · ${status[r.status]}
-    ${r.handover_date&&html` · Передача ${date(r.handover_date)}`}
-    ${r.order_id&&html` · Привязано к заказу № ${r.order_id}`}</p>`;
+  if(type==='litters')return html`<article><h3>Заявка № ${r.id} · ${r.breed}</h3>
+    <p>${date(r.birth_date)} · малышей ${r.puppies} · ${status[r.status]}
+    ${r.handover_date&&html` · Плановая передача ${date(r.handover_date)}`}
+    ${r.order_id&&html` · Привязано к заказу № ${r.order_id}`}</p>
+    ${require('../services/v2/kitHistory').receipt(r)}</article>`;
   const href=safeLink(r.url);
   return html`<p>${date(r.created_at)} · ${href?html`<a href="${href}" rel="noopener noreferrer" target="_blank">${r.network}</a>`:r.network}
     · ${r.kind==='video'?'Видео':'Текст или фото'} · ${status[r.status]}
@@ -79,70 +78,32 @@ async function editProfile(db,req){
   return '/app/profile';
 }
 
-// Prove control of an already bound phone again in this browser. No changes
-// to login, primary phone, membership or the archive are made by this flow.
-const binding=`SELECT v.phone FROM verified_phones v JOIN users u ON u.id=v.uid
-  JOIN iam_active a ON a.user_id=u.id AND a.kind='breeder'
-  JOIN iam_memberships m ON m.user_id=a.user_id AND m.kind=a.kind AND m.status='approved'
-  WHERE v.uid=$1 AND u.access_epoch=$2 AND u.home_closed_at IS NULL AND a.epoch=$3
-  AND NOT EXISTS(SELECT FROM users x WHERE x.id<>u.id AND x.phone IN (v.phone,substr(v.phone,2)))
-  AND NOT EXISTS(SELECT FROM iam_retired_phones p WHERE p.phone=v.phone)
-  AND NOT EXISTS(SELECT FROM iam_identity_cases c WHERE c.phone=v.phone AND c.decision IS NULL)
-  ORDER BY v.main DESC,v.phone`;
-const params=req=>[req.user.id,req.user.access_epoch,req.iam.epoch];
-const same=(req,step)=>step&&step.uid===req.user.id&&step.epoch===req.user.access_epoch&&step.role===req.iam.epoch;
 async function purchases(req){
-  const numbers=await list(pool,binding,params(req));
-  const step=req.session.clubArchive;
-  const bound=same(req,step)&&numbers.some(r=>r.phone===step.phone);
-  const unlocked=bound&&step.until>Date.now();
-  const rows=unlocked?await list(pool,`SELECT o.num,o.ordered,o.total,
-    (SELECT jsonb_agg(jsonb_build_object('name',l->>'name','qty',l->>'qty'))
-      FROM jsonb_array_elements(o.data->'lines') l WHERE l->>'cancelled'='false') AS items
-    FROM archive_orders o JOIN archive_contacts c ON c.phone=$1 AND c.disposition='customer' AND NOT c.suspect
-    LEFT JOIN archive_groups g ON g.id=o.group_id
-    WHERE o.phones @> ARRAY[$1] AND o.posted AND o.total>0 AND ${activeStatusSql('o.status')}
-      AND NOT (o.data ? 'redacted') AND NOT coalesce((o.data->'service') ? $1,false)
-      AND ((o.group_id IS NULL AND cardinality(o.phones)=1) OR (g.reviewed_at IS NOT NULL AND g.phones=o.phones
-        AND g.roles->>$1='primary' AND (SELECT count(*) FROM unnest(o.phones) n WHERE g.roles->>n='primary')=1))
-      AND NOT EXISTS(SELECT FROM ut_orders ut WHERE lower(ut.job->>'ref')=o.ref::text)
-      AND EXISTS(SELECT FROM verified_phones v WHERE v.phone=$1 AND v.uid=$2)
-    ORDER BY o.ordered DESC,o.id DESC LIMIT 100`,[step.phone,req.user.id]):[];
+  const {numbers,challenge,unlocked,canLink,pending,after,next,rows}=await history(pool,req);
   return html`<section class="panel"><h1>Архив покупок</h1>
-    <p>Выберите привязанный телефон и подтвердите его кодом. Номер входа останется прежним.</p>
+    <p>Выберите телефон и подтвердите его кодом. Покупки откроются на 15 минут. Номер входа останется прежним.</p>
+    ${pending&&html`<p>Заявка № ${pending.id} отправлена главному менеджеру. После одобрения выберите дополнительный телефон и запросите новый код.</p>`}
     ${!numbers.length&&html`<a href="/help">Подтвердить привязку с менеджером</a>`}
-    ${numbers.map((r,i)=>html`<form method="post"><input name="index" type="hidden" value="${i}">
-      <button class="link" name="action" value="send">Получить код для •• ${r.phone.slice(-4)}</button></form>`)}
-    ${bound&&!step.until&&html`<form class="form" method="post">
-      <input type="hidden" name="challenge" value="${step.id}">
-      <label>Код для •• ${step.phone.slice(-4)}<input name="code" inputmode="numeric" maxlength="6" required></label>
-      <button class="btn" name="action" value="verify">Подтвердить</button></form>`}
-    ${unlocked&&html`<h2>Последние покупки по подтверждённому номеру</h2>
+    ${numbers.map((r,i)=>html`<form method="post" action="${base}"><input name="index" type="hidden" value="${i}">
+      <button class="link" name="action" value="send">Получить код для •• ${r.phone.slice(-4)}${r.login?' · номер входа':''}</button></form>`)}
+    ${challenge&&html`<form class="form" method="post" action="${base}">
+      <input type="hidden" name="challenge" value="${challenge.id}">
+      <label>Код для •• ${challenge.phone.slice(-4)}<input name="code" inputmode="numeric" maxlength="6" required></label>
+      <button class="btn" name="action" value="verify">${challenge.adding?'Подтвердить и отправить заявку':'Подтвердить'}</button></form>`}
+    ${canLink?html`<details><summary>Запросить привязку через менеджера</summary>
+      <form class="form" method="post" action="${base}">
+        <p>Доступно для ваших номеров из одного проверенного архивного заказа. На дополнительный номер придёт отдельный код. Решение принимает главный менеджер.</p>
+        <label>Дополнительный телефон<input type="tel" name="phone" required maxlength="40" placeholder="+7 9…"></label>
+        <label><input type="checkbox" required name="consent" value="yes">Это мой телефон. Прошу открыть доступ к архиву после проверки.</label>
+        <button class="btn" name="action" value="link">Получить код</button>
+      </form></details>`:!pending&&!challenge&&numbers.some(r=>r.login)&&html`<p>Для заявки на привязку через менеджера подтвердите номер входа.</p>`}
+    ${unlocked&&html`<h2>Покупки по подтверждённому номеру</h2>
       ${!rows.length&&'Нет проверенных покупок.'}
       ${rows.map(r=>html`<details><summary>${date(r.ordered)} · № ${r.num} · ${r.total}</summary>
-        ${r.items?.map(l=>html`<p>${l.name} × ${l.qty}</p>`)}</details>`)}`}</section>`;
+        ${r.items?.map(l=>html`<p>${l.name} × ${l.qty}</p>`)}</details>`)}
+      <nav>${after&&html`<a href="${base}">К началу истории</a> `}
+        ${next&&html`<a href="${base}?after=${next}">Более ранние покупки</a>`}</nav>`}</section>`;
 }
-async function verifyNumber(db,req){
-  await db.query('SELECT pg_advisory_xact_lock(915337)');
-  const numbers=await list(db,binding,params(req));
-  const ctx={sid:req.sessionID,ip:req.ip},b=req.body;
-  if(b.action==='send'){
-    const phone=numbers.find((_,i)=>String(i)===b.index)?.phone;
-    check(phone&&!await phoneBlocked(db,phone),'Проверьте номер.',403);
-    const result=await otp.issue(db,ctx,phone,'history',req.user);
-    if(result.step)Object.assign(result.step,{uid:req.user.id,epoch:req.user.access_epoch,role:req.iam.epoch});
-    return result;
-  }
-  const step=req.session.clubArchive;
-  check(b.action==='verify'&&same(req,step)&&!step.until&&String(step.id)===b.challenge&&
-    numbers.some(r=>r.phone===step.phone)&&!await phoneBlocked(db,step.phone),'Запрос устарел.',409);
-  const result=await otp.verify(db,ctx,step,b.code);
-  if(!result.challenge)return result;
-  const proof=await otp.consume(db,ctx,step);
-  check(proof&&proof.uid===req.user.id&&proof.access_epoch===req.user.access_epoch,'Запрос устарел.',409);
-  return {step:{...step,until:Date.now()+15*60000}};
-}
-
 module.exports=function memberHistory(app,{get,post,role,handle}){
   get('/profile','Данные профиля',profile);
   app.post('/app/home/profile',auth,role(),post(editProfile));

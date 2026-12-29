@@ -38,7 +38,7 @@ function info(iam,p) {
       ${iam.status === 'approved' && html`<strong class="iam-cost">${p.price ? rub(p.price) : html`<a href="/app/shop/price/${p.id}">Уточнить цену</a>`}</strong>
        ${p.price>0&&weight(p)>0&&html`<small>${rub(Math.round(p.price*100/weight(p))/100)} за кг</small>`}
        ${p.offers?.map(r=>html`<p class="promo-note">${r.title} · ${require('./services/v2/calc').label(r)}
-        ${r.min?' от '+rub(r.min/100):''} · до ${r.until.split('-').reverse().join('.')} включительно</p>`)}`}`}`;
+        ${r.min?' от '+rub(r.min/100)+(r.scope==='cart'?' по всей корзине':' по товарам акции'):''} · до ${r.until.split('-').reverse().join('.')} включительно</p>`)}`}`}`;
 }
 
 function packs(p) {
@@ -160,6 +160,7 @@ const quantity=n=>html`<label>Количество<input type="number" name="qty
 function cartPage(iam,cart,review){
  const rows=review?cart.selected:cart.rows;
  const {q,loyalty:l}=cart;
+ const lines=q?.lines||[];
  const selectable=rows.filter(p=>available(iam,p));
  const all=selectable.every(p=>p.selected);
  return html`<h1>${review?'Проверка корзины':'Корзина'}</h1>
@@ -169,7 +170,7 @@ function cartPage(iam,cart,review){
   ${!cart.undo&&cart.notice&&html`<p>${cart.notice}</p>`}
   ${!rows.length&&html`<p>${review?'Выберите товары в корзине.':'Ваша корзина пока пуста.'}</p>`}
   ${rows.map(p=>{
-    const line=q?.lines.find(x=>x.id===p.id);
+    const line=lines.find(x=>x.id===p.id);
     const changed=!review&&iam.status==='approved'&&cart.changes?.get(p.id);
     return html`<article class="iam-line" id="item-${p.id}">
       <div>${!p.selected&&html`<span class="tag">Отложено</span>`}
@@ -185,7 +186,7 @@ function cartPage(iam,cart,review){
         </div>`}
         <p>${p.qty} шт.${weight(p)&&' · '+pts(p.qty*weight(p))+' кг'}</p>
         ${line&&html`<strong>${rub(line.cash/100)}</strong> · +${line.earned} баллов
-           ${line.discount>0&&html`<p>Скидка ${rub(line.discount/100)}${line.gift>0&&' · в подарок '+line.gift+' шт.'}</p>`}
+           ${line.discount>0&&!line.autoGift&&html`<p>Скидка ${rub(line.discount/100)}${line.gift>0&&' · в подарок '+line.gift+' шт.'}</p>`}
            ${line.redeemed>0&&html`<p>Оплата баллами · ${rub(line.redeemed/100)}</p>`}`}
         ${!review&&cart.held[p.id]>0&&post(iam,p,'held',html`<p>Отложено · ${cart.held[p.id]}</p>
            <button name="confirm" value="1" class="link">Взять все</button> <button name="confirm" value="0" class="link">Удалить отложенные</button>`)}
@@ -197,6 +198,11 @@ function cartPage(iam,cart,review){
   ${!review&&cart.selected.length>1 && post(iam,{},'deleteSelected',html`<button class="link">Удалить отмеченные</button>`)}
   ${!cart.selected.length&&rows.length>0&&html`<p>Выберите доступные товары для оформления.</p>`}
   ${q&&cart.total!=null&&html`
+    ${lines.filter(g=>g.autoGift).map(g=>post(iam,g,'declineGift',html`
+      <h3>Подарок · ${title(g)} · ${g.pack}</h3>
+      <p>${g.autoGift} шт. · бесплатно. Добавили к выбранным товарам.</p>
+      ${hidden('fingerprint',cart.fingerprint)}<button class="link">Отказаться от подарка</button>`))}
+    ${cart.declined?.length>0&&post(iam,{},'resumeGifts',html`<button class="link">Вернуть доступные подарки</button>`)}
     ${q.alternatives.length>1&&post(iam,{},'offer',html`<h3>Варианты акций</h3>
       <button class="link" name="offer" value="">Самая выгодная комбинация</button>
       ${q.alternatives.map(x=>html`<p><button class="link" name="offer" value="${x.id}">${x.title} · ${rub(x.payable/100)} ${q.applied.includes(x.id)&&'✓'}</button></p>`)}`)}

@@ -30,6 +30,8 @@ const field = token => html`<input type="hidden" name="token" value="${token}">`
 const phone = value => typeof value==='string' && /^[+\d ().-]{10,30}$/.test(value) ? normPhone(value) : null;
 const titles = Object.fromEntries(routes.map(([,stage,title])=>[stage,title]));
 titles.new = 'Подтвердите новый номер';
+titles.history = 'Архив покупок';
+titles.history_add = 'Заявка на доступ к архиву';
 
 function page(req,res,title,content) {
   layout(req,res,title,html`<div class="auth"><h1 class="h1">${title}</h1>${content}</div>`);
@@ -190,19 +192,23 @@ module.exports = function register(app) {
   const manager = (req,res,next) => isLead(req.user) ? next() : res.sendStatus(403);
   const path = '/manager/identity';
   app.get(path,protect,manager,async (req,res)=>{
-    const {rows} = await pool.query(`SELECT id,phone,old_phone,reason FROM iam_identity_cases
+    const {rows} = await pool.query(`SELECT id,phone,old_phone,reason,archive_group_id,created>now()-interval '24 hours' AS fresh FROM iam_identity_cases
       WHERE decision IS NULL ORDER BY id`);
     const reason = {sms:'Код не пришёл · номер не проверен',lost:'Утрата номера',dispute:'Смена владельца',archive:'Сверка покупателя',assign:'Назначить ответственного'};
     page(req,res,'Проверка доступа',html`${rows.length?'':'Нет открытых обращений.'}
-      ${rows.map(item=>html`<section class="panel"><h2>№ ${item.id} · ${reason[item.reason]}</h2>
-      <p>${item.old_phone && item.old_phone+' → '}${item.phone}</p>
+      ${rows.map(item=>html`<section class="panel"><h2>№ ${item.id} · ${item.archive_group_id?'Дополнительный номер для архива':reason[item.reason]}</h2>
+      ${item.archive_group_id?html`<p>Номер входа ${item.old_phone} · дополнительный ${item.phone} · архивная группа № ${item.archive_group_id}</p>
+        <p>${item.fresh?'Оба номера подтверждены кодом. Проверьте принадлежность покупок. Доступ только к истории по дополнительному номеру.':'Срок подтверждения истёк. Закройте обращение и попросите клиента подать заявку заново.'}</p>`:
+        html`<p>${item.old_phone && item.old_phone+' → '}${item.phone}</p>`}
       <form method="post" class="form">${field(req.session.iamForm)}<input name="id" type="hidden" value="${item.id}">
       ${item.reason==='lost' && html`<label>Ранее подтверждённый дополнительный номер, по которому сверена личность<input type="tel" name="channel"></label>`}
       <label>Основание решения<input name="evidence" required maxlength="300"></label>
       ${item.reason==='dispute' ? html`
         <button class="btn" name="action" value="retain">Сохранить прежнюю привязку</button>
         <button class="btn" name="action" value="release">Отвязать для новой заявки</button>` : html`
-        ${item.reason==='archive' && html`<button class="btn" name="action" value="release">Разрешить новую заявку без истории</button>`}
+        ${item.reason==='archive' && (item.archive_group_id?
+          item.fresh&&html`<button class="btn" name="action" value="retain">Подтвердить привязку для архива</button>`:
+          html`<button class="btn" name="action" value="release">Разрешить новую заявку без истории</button>`)}
         ${item.reason==='lost' && html`<button class="btn" name="action" value="change">Подтвердить смену</button>`}
         <button class="btn" name="action" value="close">Закрыть без смены номера</button>`}
       </form></section>`)}`);

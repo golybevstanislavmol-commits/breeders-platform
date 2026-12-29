@@ -35,3 +35,11 @@ CREATE TABLE IF NOT EXISTS iam_retired_phones (
   phone text PRIMARY KEY,
   retired_at timestamptz NOT NULL DEFAULT now()
 );
+
+-- An approved archive-only request is never a login, recovery channel
+-- or messaging address. A missing group revokes access at read time.
+ALTER TABLE iam_identity_cases ADD COLUMN IF NOT EXISTS archive_group_id int;
+CREATE UNIQUE INDEX IF NOT EXISTS iam_archive_per_phone ON iam_identity_cases(phone)
+  WHERE reason='archive' AND archive_group_id IS NOT NULL AND decision='retain';
+CREATE INDEX IF NOT EXISTS iam_archive_per_member ON iam_identity_cases(user_id)
+  WHERE reason='archive' AND archive_group_id IS NOT NULL;

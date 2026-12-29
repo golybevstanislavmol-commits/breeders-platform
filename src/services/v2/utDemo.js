@@ -42,4 +42,41 @@ async function receipt(db,o,state,transfer){
  await db.query('UPDATE ut_sandbox SET payments=payments||$2::jsonb WHERE order_id=$1',[id,JSON.stringify([row])]);
  return {ok:true};
 }
-module.exports={change,receipt};
+// The demo models one incoming transfer against an existing bill. No bank
+// attempt or link is created. Replays are serialized under the order lock.
+async function partialPayment(db,{id,revision,paymentSeq,amount,actor}){
+ if(!require('../../config').iamEnabled())return {status:403};
+ const invalid={status:422,issue:'partial_amount'};
+ const denied={status:409,issue:'partial_unavailable'};
+ const match=typeof amount==='string'&&/^(0|[1-9]\d{0,9})(?:[.,](\d{1,2}))?$/.exec(amount);
+ if(!match)return invalid;
+ const paid=Number(match[1])*100+Number((match[2]||'').padEnd(2,'0'));
+ if(!Number.isSafeInteger(paid)||paid<=0)return invalid;
+ const o=await ut.load(db,id),s=await ut.state(db,id);
+ if(!o||o.edit_revision!==revision||!s||s.sequence!==paymentSeq||
+    !await ut.one(db,"SELECT FROM ut_queue WHERE order_id=$1 AND revision=$2 AND state='accepted' FOR UPDATE",[id,revision]))return denied;
+ const proof=await require('./opsPayment').beforePayment(db,o,s);
+ if(proof.reason||proof.paid!==0||await require('./pointHold').held(db,o.details))return denied;
+ if(paid>=proof.due)return invalid;
+ const remote=await ut.one(db,'SELECT bills FROM ut_sandbox WHERE order_id=$1 AND revision=$2 FOR UPDATE',[id,revision]);
+ const ref='TEST-PARTIAL-'+id,code=remote?.bills?.[0]?.code;
+ const row={ref,posted:true,method:'transfer',paid,orderRef:s.ref,bill:s.bill,code,
+   purpose:'Оплата по заказу клиента №'+s.number};
+ if(ut.money({...s,code},[row]).manual||await ut.one(db,'SELECT FROM ut_payment_keys WHERE payment_key=$1',['ref:'+ref]))return denied;
+ const cfg=o.details.feeCents?await require('./sandbox').configuration(db,id,revision):ut.simulation;
+ await db.query('SAVEPOINT partial_payment');
+ const {rowCount}=await db.query(`UPDATE ut_sandbox SET payments=$3 WHERE order_id=$1 AND revision=$2
+   AND payments='[]' AND packages='[]'`,[id,revision,JSON.stringify([row])]);
+ const updated=rowCount&&await ut.reconcile(db,id,cfg);
+ const after=updated?.ok&&await require('./opsPayment').beforePayment(db,o,updated.current);
+ if(!after||after.reason||after.paid!==paid||after.total!==proof.total||updated.current.bill!==s.bill||
+    updated.current.ref!==s.ref||after.due!==proof.due-paid){
+   await db.query('ROLLBACK TO SAVEPOINT partial_payment');
+   await db.query('RELEASE SAVEPOINT partial_payment');
+   return denied;
+ }
+ await ut.event(db,id,'simulation','partialPayment',{actor,action:'partialPayment',paid,due:after.due});
+ await db.query('RELEASE SAVEPOINT partial_payment');
+ return {ok:true};
+}
+module.exports={change,receipt,partialPayment};

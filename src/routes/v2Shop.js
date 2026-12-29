@@ -27,7 +27,9 @@ async function searchInventory(req) {
   if(req.iam.status!=='approved'||!req.query.promo)return all;
   const kind=req.iam.kind;
   const {tier}=await require('../services/v2/level').quote(pool,{kind,userId:req.user.id});
-  const rules=await require('../services/v2/calc').rules(pool,{kind,tier:tier?.name});
+  const {rows:[basket]}=await pool.query('SELECT declined_gifts FROM v2_baskets WHERE user_id=$1 AND kind=$2',[req.user.id,kind]);
+  const rules=await require('../services/v2/calc').rules(pool,{kind,tier:tier?.name,userId:req.user.id,
+    location,channel:'shop',warehouse:location?.pickupWarehouse||location?.routeWarehouse,declined:basket?.declined_gifts});
   return cat.decorate(all,rules,[]);
 }
 
@@ -190,7 +192,7 @@ module.exports = function register(app) {
       const location=await cartService.customerLocation(pool,req,d);
       const cart=req.basket=await cartService.read(pool,req,location,false,true);
       if(cart.selected.length){
-        const q=ship.quote(d,{goodsCents:cart.q.total,rows:cart.selected});
+        const q=ship.quote(d,{goodsCents:cart.q.total,rows:cart.q.lines});
         const more=q.remainingFree||q.remainingMin;
         const picks=more?(await shop.catalog(pool,req.iam,location)).filter(p=>p.price>0&&p.in_stock&&
            !cart.rows.some(x=>x.id===p.id)).sort((x,y)=>Math.abs(x.price*100-more)-Math.abs(y.price*100-more)).slice(0,3):[];

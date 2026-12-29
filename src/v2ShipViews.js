@@ -15,6 +15,11 @@ const kennel=(items,id)=>items.length?html`<label>Питомник<select name="
   ${option('',id,'Общий заказ')}${items.map(k=>option(k.id,id,k.title))}</select></label>`:'';
 const addressInput=(a={},suggest=false)=>html`<label>Город или область и населённый пункт<input name="city" ${suggest&&html`list="ship-cities"`} maxlength="120" value="${a.city}"></label>
   <label>Улица и дом<input name="street" maxlength="300" value="${a.street}"></label>
+  <div data-address-hints hidden>
+    <button type="button" class="btn small ghost">Проверить адрес</button>
+    <small>Можно вставить в поле улицы полный адрес с городом. Выберите вариант, чтобы подставить его в форму.</small>
+    <div role="status"></div><div class="form" data-options></div>
+  </div>
   <label>Квартира<input name="flat" maxlength="40" value="${a.flat}"></label>
   <label>Подъезд<input name="entrance" maxlength="40" value="${a.entrance}"></label>
   <label>Этаж<input name="floor" maxlength="20" value="${a.floor}"></label>
@@ -89,7 +94,7 @@ function fields(d,q){
       ${p.key===d.payment?.key&&'checked'}> ${p.label}<br><small>${p.hint}</small></label>`)}
     <p data-payment-warning aria-live="polite">${q.warn&&'Получателю потребуется оплатить заказ'}</p>
     ${summary(d,q)}
-  </div><script src="/v2Ship.js" defer></script>`;
+  </div><script src="/v2Ship.js" defer></script><script src="/v2Address.js" defer></script>`;
 }
 
 function addressBook({prefs,addresses,kennels,recipients}){
@@ -114,7 +119,7 @@ function addressBook({prefs,addresses,kennels,recipients}){
       ${kennel(kennels)}<label class="check"><input type="checkbox" name="main" value="1"> Сделать основным</label>`,'Добавить адрес')}
     <h2>Получатели</h2>
     ${recipients.map(r=>form('forget',html`<input type="hidden" name="id" value="${r.id}"><p>${r.name} · ${r.phone}</p>`,'Удалить из списка'))}
-    ${form('recipient',recipientInputs(),'Добавить получателя')}`;
+    ${form('recipient',recipientInputs(),'Добавить получателя')}<script src="/v2Address.js" defer></script>`;
 }
 function admin(cfg){
   const post=(action,fields,label)=>html`<form class="form panel" method="post">

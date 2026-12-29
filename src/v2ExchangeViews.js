@@ -50,13 +50,20 @@ function bankHistory(r,rows){
 function order(r,rows,labels){
  const cancelled=r.status==='cancelled';
  const stage=cancelled?'Заказ отменён':states[r.state]||'Ждём согласования';
- const warehouse=r.shipped?'Отгружен':r.ready?'Готов к выдаче':'Сборка';
+ const warehouse=r.shipped?'Отгружен':r.ready?'Готов к выдаче':r.covered||r.assembly_started?'Сборка':'Ожидает сборки';
  return html`<section class="panel ex-order" id="order-${r.id}">
    <div class="ex-line"><h2><a href="/manager/v2-orders/${r.id}">Заказ № ${r.id}</a></h2><b>${rub(r.total)}</b></div>
    <p>${stage}${r.number&&' · '+r.number}${!cancelled&&r.number&&' · '+warehouse}</p>
    <p>Оплачено в 1С · <b>${money(r.paid)}</b></p>
    ${r.shipment_warning&&html`<p role="alert" class="ex-alert">Не удалось подтвердить отгрузку 3 раза подряд. Проверьте расходные ордера в 1С.</p>`}
    ${r.issue&&!cancelled&&html`<p role="alert" class="ex-alert">${issues[r.issue]||'Требуется сверка с 1С.'}</p>`}
+   ${r.can_demo_payment&&html`<details><summary>Частичная оплата по счёту</summary>
+     <p>Имитатор запишет один тестовый перевод до начала сборки и оплаты в банке. Затем исполнитель сможет изменить способ оплаты остатка в карточке заказа.</p>
+     <form class="form" method="post" action="/admin/exchange#order-${r.id}">${identity(r)}
+        <input type="hidden" name="paymentSeq" value="${r.payment_seq}">
+        <label>Сумма перевода, ₽<input name="amount" inputmode="decimal" maxlength="13" required></label>
+        <button class="btn small" name="action" value="partialPayment">Внести частичную оплату</button>
+     </form></details>`}
    ${r.can_demo_points&&html`<form method="post" action="/admin/exchange#order-${r.id}">${identity(r)}
      <button class="ex-option" name="action" value="demoPoints">Две тестовые точки по этому адресу</button>
    </form>`}

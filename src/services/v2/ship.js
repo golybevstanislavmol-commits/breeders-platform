@@ -199,4 +199,4 @@ async function remember(db,{user,iam},d,q){
     [uid,iam.kind,d.method,d.point?.point,d.payment.key]);
 }
 module.exports={prepare,quote,remember,runs,pickup,payChoice,contacts,book,settings,contactsList,
-  addressStamp,saveAddress,rememberRecipient,addressLabel,addressFields,clean,text,phone,one,list};
+  suggestions,addressStamp,saveAddress,rememberRecipient,addressLabel,addressFields,clean,text,phone,one,list};

@@ -25,6 +25,8 @@ CREATE TABLE IF NOT EXISTS v2_baskets (
 -- The comparison belongs to an approved role, independently of the basket
 -- quantities. Losing access must erase the previous price even without a visit.
 ALTER TABLE v2_baskets ADD COLUMN IF NOT EXISTS seen jsonb;
+-- Declining a free SKU never changes the customer's paid quantity.
+ALTER TABLE v2_baskets ADD COLUMN IF NOT EXISTS declined_gifts integer[] NOT NULL DEFAULT '{}';
 CREATE OR REPLACE FUNCTION v2_forget_cart_prices() RETURNS trigger
 LANGUAGE plpgsql AS $$
 BEGIN

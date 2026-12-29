@@ -81,3 +81,43 @@ CREATE TABLE IF NOT EXISTS kit_review_log (
 ALTER TABLE offspring ADD COLUMN IF NOT EXISTS kit_placeholder boolean NOT NULL DEFAULT false;
 ALTER TABLE kit_bookings ADD COLUMN IF NOT EXISTS release_actor integer REFERENCES users(id);
 ALTER TABLE kit_bookings ADD COLUMN IF NOT EXISTS release_reason text;
+
+-- One historical claim can be either a projection of a V2 litter or a
+-- documented manual handover. Keep that distinction after a site deletion.
+-- This journal never creates a reservation, a shipment or a loyalty event.
+CREATE TABLE IF NOT EXISTS kit_legacy_records (
+  litter_id integer PRIMARY KEY REFERENCES litters(id),
+  user_id integer NOT NULL REFERENCES users(id),
+  site_litter_id integer UNIQUE,
+  order_id integer UNIQUE REFERENCES orders(id),
+  quantity integer,
+  handed_on date,
+  document_number text,
+  document_digest text UNIQUE,
+  actor integer REFERENCES users(id),
+  recorded_at timestamptz NOT NULL DEFAULT now(),
+  CHECK ((site_litter_id IS NOT NULL AND actor IS NULL AND quantity IS NULL
+           AND order_id IS NULL AND handed_on IS NULL AND document_digest IS NULL AND document_number IS NULL)
+      OR (site_litter_id IS NULL AND actor IS NOT NULL AND quantity IS NOT NULL AND quantity BETWEEN 1 AND 30
+           AND document_number IS NOT NULL AND length(document_number) BETWEEN 2 AND 40
+           AND handed_on IS NOT NULL AND document_digest IS NOT NULL AND document_digest ~ '^[a-f0-9]{64}$'))
+);
+ALTER TABLE kit_legacy_records ADD COLUMN IF NOT EXISTS document_number text;
+INSERT INTO kit_legacy_records(litter_id,user_id,site_litter_id)
+  SELECT k.legacy_id,l.user_id,k.litter_id FROM kit_litters k JOIN litters l ON l.id=k.legacy_id
+  ON CONFLICT DO NOTHING;
+CREATE OR REPLACE FUNCTION kit_mark_site_litter() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  IF NEW.legacy_id IS NOT NULL THEN
+    INSERT INTO kit_legacy_records(litter_id,user_id,site_litter_id)
+      SELECT l.id,l.user_id,NEW.litter_id FROM litters l JOIN site_litters s ON s.user_id=l.user_id
+      WHERE l.id=NEW.legacy_id AND s.id=NEW.litter_id ON CONFLICT DO NOTHING;
+    IF NOT FOUND AND NOT EXISTS(SELECT FROM kit_legacy_records
+        WHERE litter_id=NEW.legacy_id AND site_litter_id=NEW.litter_id) THEN
+      RAISE EXCEPTION 'Legacy litter already recorded or owner mismatch' USING ERRCODE='23514';
+    END IF;
+  END IF;
+  RETURN NEW;
+END $$;
+CREATE OR REPLACE TRIGGER kit_mark_site_litter AFTER INSERT OR UPDATE OF legacy_id ON kit_litters
+  FOR EACH ROW EXECUTE FUNCTION kit_mark_site_litter();

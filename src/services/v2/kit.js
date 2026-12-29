@@ -77,7 +77,8 @@ async function get(db,id){
     x.verified_at,x.requested,x.requested_at,x.legacy_id,k.slug,
     EXISTS(SELECT FROM litters prior WHERE prior.user_id=l.user_id AND prior.birth_date=l.birth_date
       AND lower(btrim(prior.breed))=lower(btrim(l.breed)) AND prior.status IN ('pending','confirmed')
-      AND NOT EXISTS(SELECT FROM kit_litters linked WHERE linked.legacy_id=prior.id)) AS prior_request,
+      AND NOT EXISTS(SELECT FROM kit_litters linked WHERE linked.legacy_id=prior.id)
+      AND NOT EXISTS(SELECT FROM kit_legacy_records h WHERE h.litter_id=prior.id AND h.site_litter_id IS NOT NULL)) AS prior_request,
     EXISTS(SELECT FROM home_pages hp WHERE hp.kennel_id=k.id AND hp.published IS NOT NULL) AS published,
     EXISTS(SELECT FROM level_kennel_proofs z WHERE z.kennel_id=k.id AND z.checked_at<=now()) AS proof
     FROM site_litters l JOIN kennel_sites k ON k.user_id=l.user_id AND k.id=l.kennel_id
@@ -407,7 +408,12 @@ async function memberPage(db,userId,filter){
       FROM offspring o LEFT JOIN iam_invitations i ON i.offspring_id=o.id AND i.breeder_id=o.user_id
          AND i.revoked_at IS NULL AND (i.accepted_at IS NOT NULL OR i.expires_at>now())
       WHERE o.user_id=$1 AND o.litter_id=$2 AND o.kennel_id=$3 ORDER BY o.sort,o.id`,userId,l.id,l.kennel_id);
-    const bookings=await rows(db,'SELECT * FROM kit_bookings WHERE litter_id=$1 ORDER BY id',l.id);
+    // Each revision is cumulative. A cached counter without a corresponding
+    // shipment document is insufficient to establish the quantity shipped.
+    const bookings=await rows(db,`SELECT b.*,s.complete FROM kit_bookings b
+      JOIN orders o ON o.id=b.order_id AND o.user_id=$2 AND o.details->>'kind'='breeder'
+      LEFT JOIN kit_shipments s ON s.kit_id=b.id AND s.revision=b.last_revision
+      WHERE b.litter_id=$1 ORDER BY b.id`,l.id,userId);
     // A preview considers one eligible open order at a time. Never add
     // several unconfirmed baskets together or count a booked order twice.
     let info=await inspect(db,l);
@@ -441,10 +447,11 @@ async function staffPage(db,u,id){
       info.credits=info.credits.filter(x=>x.order===orderInfo.id);
       info.excluded=info.excluded.filter(x=>x.order===orderInfo.id);
     }
-    const bookings=await rows(db,`SELECT b.*,s.lines FROM kit_bookings b LEFT JOIN LATERAL
-       (SELECT lines FROM kit_shipments WHERE kit_id=b.id ORDER BY revision DESC LIMIT 1) s ON true
+    const bookings=await rows(db,`SELECT b.*,s.lines,s.complete FROM kit_bookings b
+       JOIN orders o ON o.id=b.order_id AND o.user_id=$3 AND o.details->>'kind'='breeder'
+       LEFT JOIN kit_shipments s ON s.kit_id=b.id AND s.revision=b.last_revision
        WHERE b.litter_id=$1 AND b.released_at IS NULL AND ($2::int IS NULL OR b.order_id=$2)
-       ORDER BY b.id`,l.id,temporary?orderInfo.id:null);
+       ORDER BY b.id`,l.id,temporary?orderInfo.id:null,l.user_id);
     const orders=orderInfo?[]:await rows(db,`SELECT id FROM orders WHERE user_id=$1 AND details->>'kind'='breeder'
       AND status='new' AND (details->>'kennelId' IS NULL OR details->>'kennelId'=$2) ORDER BY id DESC`,l.user_id,String(l.kennel_id));
     list.push({l,info,bookings,orders});

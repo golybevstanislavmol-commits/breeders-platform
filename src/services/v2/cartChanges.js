@@ -9,7 +9,7 @@ function snapshot(iam,cart,version){
   return {version,revision:iam.revision,rows:cart.rows.map(p=>{
     const line=priced.get(p.id);
     return {id:p.id,qty:p.qty,unit:p.active&&p.price?cents(p.price):null,
-      band:p.active?p.stockLabel:null,gift:line?.gift,total:line&&line.gross-line.discount};
+      band:p.active?p.stockLabel:null,gift:line?.autoGift?0:line?.gift,total:line&&line.gross-line.discount};
   })};
 }
 

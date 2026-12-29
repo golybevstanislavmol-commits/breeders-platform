@@ -182,7 +182,11 @@ async function review(db, actor, {id, action, evidence, channel}) {
   if (!lead.rowCount) return {status:403};
   const item = (await db.query('SELECT * FROM iam_identity_cases WHERE id=$1::bigint AND decision IS NULL FOR UPDATE',[id])).rows[0];
   if (!item) return {status:409};
-  if (item.reason==='dispute') {
+  if (item.reason==='archive' && item.archive_group_id!=null) {
+    if (!['retain','close'].includes(action)) return {status:422};
+    if ((await db.query('SELECT FROM iam_absences WHERE manager_id=$1 AND until_at>now()',[actor.id])).rowCount) return {status:403};
+    if (action==='retain' && !await require('./archiveHistory').approveLink(db,item)) return unavailable;
+  } else if (item.reason==='dispute') {
     if (!['retain','release'].includes(action)) return {status:422};
     const u = await login(db,item.phone);
     if (item.user_id!== (u?.id ?? null) || (u && (!buyer(u) || u.access_epoch!==item.access_epoch))) return unavailable;

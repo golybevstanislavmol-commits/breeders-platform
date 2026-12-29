@@ -72,6 +72,8 @@ async function save(db,m,a){
     stop(409,'Правка изменит условия получения, оплаты или списание баллов. Оформите согласование заново.');
   // Keep every non-line term from the signed approval, including manual notes.
   const details={...d,gross:m.q.gross,discount:m.q.discount,applied:m.q.applied,earned:loyalty.earned};
+  if(m.details.declinedGifts?.length)details.declinedGifts=m.details.declinedGifts;
+  else delete details.declinedGifts;
   const fresh=await one(db,`UPDATE orders SET items=$3,details=$4,total=$5::bigint*0.01,
     edit_revision=edit_revision+1,updated_at=now() WHERE id=$1 AND edit_revision=$2 AND status='confirmed'
     AND warehouse_status IS NULL AND delivery_status IS NULL RETURNING *`,[id,o.edit_revision,JSON.stringify(items),details,total]);

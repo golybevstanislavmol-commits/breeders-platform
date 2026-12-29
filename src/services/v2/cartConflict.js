@@ -1,6 +1,7 @@
 'use strict';
 const {isDeepStrictEqual:same}=require('node:util');
 const {weight}=require('./cart');
+const {intentRows}=require('./calc');
 
 function kilograms(model){
  let grams=0;
@@ -38,8 +39,8 @@ async function restore(db,m,items){
 // take a quantity, price or product ID from a resolution button.
 async function resolve(db,m,prior,reprice){
  const {cartChoice,lost,...was}=prior;
- const original=cartChoice?.original||was.items;
- const current=m.items;
+ const original=cartChoice?.original||intentRows(was.items);
+ const current=intentRows(m.items);
  if(!original.length||!cartChoice&&original.length===current.length&&
    original.every(i=>current.some(p=>p.id===i.id&&p.qty===i.qty)))return m;
  const old=await reprice(original);

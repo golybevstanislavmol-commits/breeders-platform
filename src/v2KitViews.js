@@ -49,7 +49,10 @@ function details(l,bookings,info,staff=false){
   ${bookings.map(b=>html`<section class="kit-booking">
     <a href="${staff?'/manager/v2-kits':'/app/orders'}/${b.order_id}">Заказ № ${b.order_id}</a>
     ${b.released_at?' · Бронь снята':html`
-      <p>Закреплено ${b.approved} · Выдано ${b.shipped}</p>
+      <p>Закреплено ${b.approved} · Отгрузка со склада ·
+        ${b.complete===b.shipped&&b.shipped>0&&!['ambiguous','quantity_decreased','excess'].includes(b.issue)
+          ?'Выдано '+b.shipped+' комплектов':'нет подтверждённого количества'}</p>
+      <p>Выдача покупателю · неизвестно</p>
       ${b.issue==='incomplete'?html`<p>На сверке ${b.approved-b.shipped} · менеджер уточнит дату довоза.</p>
          ${staff&&b.lines&&pending(b)}`:b.issue&&html`<p>На сверке · ${b.issue==='review_return'?
             'часть покупки вернули. Выданные наборы остаются у вас.':'менеджер согласует количество.'}</p>`}

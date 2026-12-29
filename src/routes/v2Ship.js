@@ -118,6 +118,14 @@ module.exports=function register(app){
     page(req,res,'Контакты и адреса',views.addressBook(await ship.book(pool,req.user.id,req.iam.kind)));
   }));
   app.post(path,auth,change(saveAddressBook));
+  const suggest=staff=>wrap(async(req,res)=>{
+    if(staff?!req.user.is_admin&&!require('../department').isStaff(req.user):req.iam?.status!=='approved')return res.sendStatus(403);
+    if(!req.body||Object.keys(req.body).some(k=>!['city','street'].includes(k)||
+      typeof req.body[k]!=='string'||req.body[k].length>ship.addressFields[k]||req.body[k].includes('\0')))return res.sendStatus(422);
+    res.json(await require('../services/v2/shipHints').hints(pool,staff?{body:req.body}:req));
+  });
+  app.post('/app/checkout/addresses/suggest',auth,suggest(false));
+  app.post('/manager/v2-orders/addresses/suggest',auth,suggest(true));
   app.get('/admin/shipping',admin,wrap(async(req,res)=>{
     page(req,res,'Получение и оплата',views.admin(await ship.settings(pool)));
   }));

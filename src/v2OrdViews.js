@@ -14,7 +14,7 @@ function lines(items,editable){
   return html`<ul class="ord-rows">${items.map(i=>html`<li>
     <div><strong>${i.name}</strong><br><small>${[i.sku,i.pack,i.stockLabel].filter(Boolean).join(' · ')}</small>
     <p>${i.qty} × ${money(i.unit)}${i.gift>0&&html` · В подарок ${i.gift}`}</p></div>
-    ${editable&&html`<label>Упаковок<input type="number" min="0" max="999" name="qty_${i.id}" value="${i.qty}" required></label>`}
+    ${editable&&i.qty>(i.autoGift||0)&&html`<label>Упаковок<input type="number" min="0" max="999" name="qty_${i.id}" value="${i.qty-(i.autoGift||0)}" required></label>`}
     <strong>${money(i.cash)}</strong></li>`)}</ul>`;
 }
 function breakdown(d,redeem,showProjection=true){
@@ -98,6 +98,9 @@ function checkout(m){
     ${!m.choices&&m.errors.length>0&&m.b.action&&html`<section class="panel ord-alert" role="alert" tabindex="-1">
       ${m.errors.map(e=>html`<p>${e}</p>`)}</section>`}
     ${!m.choices&&html`<section class="panel"><h2>Товары</h2>${lines(items,staff||edit)}
+    ${items.filter(i=>i.autoGift).map(i=>html`<p>${i.name} · ${i.pack} · ${i.autoGift} шт. бесплатно
+      <button class="link" name="action" value="skip-gift-${i.id}" formnovalidate>Отказаться от подарка</button></p>`)}
+    ${d.declinedGifts?.length>0&&html`<button class="link" name="action" value="restore-gifts" formnovalidate>Вернуть доступные подарки</button>`}
     ${(staff||edit)&&html`<label>Добавить товар<select name="addProduct"><option value="">Выберите фасовку</option>
       ${m.catalog.filter(p=>p.price>0).map(p=>html`<option value="${p.id}">${[p.sku,p.name,p.pack,rub(p.price)].join(' · ')}</option>`)}</select></label>
       <button class="link" name="action" value="recalc" formnovalidate>Обновить состав</button>`}

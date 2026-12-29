@@ -358,10 +358,19 @@ async function readCatalog(url,{ca}={}){
       FROM public.products WHERE active AND price>0`);
     const {rows}=await db.query(`SELECT id,brand,name,pack,sku,barcode,pet,category,description,features,
         image,images,variant_group,in_stock,(price*100)::bigint::text AS cents,
-        onec_ref,onec_variant,onec_pack,onec_units,onec_issue IS NULL AS linked
+        onec_ref,onec_variant,onec_pack,onec_units,
+        (onec_issue IS NULL AND onec_ref IS NOT NULL AND onec_pack IS NOT NULL) AS linked
       FROM public.products WHERE active AND price>0 ORDER BY sort,id`);
     if(rows.length!==totals.expected)throw Error('source_schema');
-    return {rows,...totals,readOnly:true,source:sourceId(url)};
+    // Keep the explanation for exact SKU searches separate from the assortment.
+    // A hidden package has no purchase path, price amount or media URL here.
+    const {rows:excluded}=await db.query(`SELECT sku,brand,name,pack,active IS TRUE AS active,
+        (price>0) IS TRUE AS priced,
+        (onec_issue IS NULL AND onec_ref IS NOT NULL AND onec_pack IS NOT NULL) AS linked,
+        (image IS NOT NULL OR jsonb_array_length(images)>0) IS TRUE AS illustrated
+      FROM public.products WHERE (active AND price>0) IS NOT TRUE AND btrim(sku)<>''
+      ORDER BY sku,id`);
+    return {rows,excluded,...totals,readOnly:true,source:sourceId(url)};
   });
 }
 module.exports = { scan, sourceId, readOwner, scanArchive, readCatalog };

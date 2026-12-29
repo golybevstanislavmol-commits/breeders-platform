@@ -91,6 +91,9 @@ if (process.env.NODE_ENV === 'test' && process.env.TEST_DATABASE_URL) {
       assert.equal(snap.source,sourceId(url.href));
       assert.equal(snap.expected,208);
       assert.equal(snap.illustrated,3);
+      assert.deepEqual(snap.excluded.map(p=>[p.sku,p.active,p.priced,p.linked,p.illustrated]),[
+        ['E',true,false,false,false],['H',false,true,false,false],['Z',true,false,false,false]]);
+      assert.doesNotMatch(JSON.stringify(snap.excluded),/cents|1800|onec_ref|https:/);
       assert.deepEqual(snap.rows.map(p => p.id),[2,1,6,...Array.from({length:205},(_,i)=>7+i)]);
       const [single,box,treat] = snap.rows;
       assert.deepEqual([single,box,treat].map(p => [p.variant_group,p.pack,p.cents,p.in_stock]),[
@@ -113,8 +116,9 @@ if (process.env.NODE_ENV === 'test' && process.env.TEST_DATABASE_URL) {
       assert.equal(next.expected,207);
       assert.equal(next.illustrated,2);
       assert.ok(!next.rows.some(p => p.id===1));
+      assert.ok(next.excluded.some(p=>p.sku==='K'&&!p.active&&p.linked&&p.priced&&p.illustrated));
       assert.deepEqual(queries.map(sql => sql.split(/\s/)[0]),
-        Array(3).fill(['BEGIN','SELECT','SELECT','SELECT','ROLLBACK']).flat());
+        Array(3).fill(['BEGIN','SELECT','SELECT','SELECT','SELECT','ROLLBACK']).flat());
       for (const sql of queries) {
         if (sql.startsWith('BEGIN')) assert.equal(sql,'BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
         assert.doesNotMatch(sql,/\b(?:UPDATE|DELETE|INSERT|CREATE|TRUNCATE|MERGE|ALTER|DROP|LOCK|COPY|EXECUTE|COMMIT|orders|users|settings)\b/i);

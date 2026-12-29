@@ -104,6 +104,9 @@ module.exports=function catalogView({html,frame,rub,time},{snapshot,query=new UR
       </article>`);
   }
 
+  const excluded=Array.isArray(snapshot.excluded)?snapshot.excluded:[];
+  const sku=clean(query.get('q')).toLocaleLowerCase('ru-RU');
+  const missing=sku?excluded.filter(p=>clean(p.sku).toLocaleLowerCase('ru-RU')===sku):[];
   const words=normalize(filters.q).split(/\s+/).filter(Boolean);
   const found=rows.filter(p=>{
     if(['brand','category','pet'].some(key=>filters[key]&&clean(p[key])!==filters[key]))return false;
@@ -154,6 +157,7 @@ module.exports=function catalogView({html,frame,rub,time},{snapshot,query=new UR
       <input type="hidden" name="kind" value="${kind}">
       <div><input name="q" type="search" value="${filters.q}" maxlength="120" placeholder="Товар или код"
         aria-label="Название, артикул или штрихкод"><button>Найти</button></div>
+      ${excluded.length>0&&html`<small>Введите полный артикул, чтобы узнать, почему товар отсутствует в каталоге.</small>`}
       <details><summary>Фильтры и сортировка${count>0&&' · '+count}</summary>
         <div class="catalog-fields">${controls.map(control)}<button>Применить</button></div>
       </details>
@@ -164,10 +168,19 @@ module.exports=function catalogView({html,frame,rub,time},{snapshot,query=new UR
     </div>
     ${found.length?html`<section class="catalog-grid" aria-label="Товары">
       ${found.slice(start,start+perPage).map(card)}
-    </section>`:html`<p class="panel">${rows.length?'По вашему запросу ничего не найдено. Измените условия поиска.':'Активных товаров пока нет.'}</p>`}
+    </section>`:!missing.length&&html`<p class="panel">${rows.length?'По вашему запросу ничего не найдено. Измените условия поиска.':'Активных товаров пока нет.'}</p>`}
     ${pages>1&&html`<nav class="pager catalog-pages" aria-label="Страницы">
       ${current>1&&html`<a rel="prev" href="${url({page:current-1})}">Назад</a>`}
       <span>${current} из ${pages}</span>
       ${current<pages&&html`<a rel="next" href="${url({page:current+1})}">Далее</a>`}
-    </nav>`}`);
+    </nav>`}
+    ${missing.length>0&&html`<aside class="panel catalog-excluded">
+      <h2>Почему товара нет в каталоге</h2>
+      ${missing.map(p=>{
+        const reasons=[p.active===false&&'Товар выключен на старом сайте',
+          p.priced===false&&'На сайте нет положительной цены',p.linked===false&&'Нет связи с 1С'];
+        return html`<p><strong>Арт. ${p.sku} · ${fullTitle(p)}</strong><br>
+          ${reasons.filter(Boolean).join('. ')||'Причина не указана'}.</p>`;
+      })}
+    </aside>`}`);
 };

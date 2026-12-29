@@ -51,7 +51,8 @@ test('Независимое обновление · ошибка каталог
 test('Только проверенный администратор открывает каталог, роль не заменяет авторизацию',async t=>{
   let valid=true;
   const srv=web({access:{login:async(_phone,password)=>password==='fixture'?{id:1}:null,current:async()=>valid},
-    catalog:()=>build(make(),'db',now),status:()=>({}),store:{}});
+    catalog:()=>build({...make(),excluded:[{sku:'C-24',name:'Скрытая',pack:'1 кг',active:false,
+      priced:false,linked:true,illustrated:false}]},'db',now),status:()=>({}),store:{}});
   await new Promise(resolve=>srv.listen(0,'127.0.0.1',resolve));
   t.after(()=>{srv.close();srv.closeAllConnections()});
   const base='http://127.0.0.1:'+srv.address().port;
@@ -97,5 +98,13 @@ test('Только проверенный администратор откры�
   assert.equal(status,200);
   assert.equal(JSON.parse(body).equal,2);
   assert.doesNotMatch(body,/Курица|123499|C-24|kotmatros|token|phone|password/);
+  const codes={'x-catalog-skus':'c-24,Z'};
+  assert.equal((await check('localhost',codes))[0],403);
+  assert.equal((await check(host,{...codes,'x-forwarded-host':'other'}))[0],403);
+  for(const bad of ['A%','A,,B','A,'.repeat(10)+'B','*','C-24?'])
+    assert.equal((await check(host,{'x-catalog-skus':bad}))[0],400);
+  assert.deepEqual(JSON.parse((await check(host,codes))[1]),[
+    {visible:1,hidden:1,active:1,priced:1,linked:1,illustrated:1},
+    {visible:0,hidden:0,active:0,priced:0,linked:0,illustrated:0}]);
   assert.deepEqual((await check(host,{accept:'text/uri-list'}))[1].split('\r\n'),[product.image,src]);
 });

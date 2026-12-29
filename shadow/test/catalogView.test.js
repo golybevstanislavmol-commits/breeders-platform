@@ -90,3 +90,23 @@ test('Текст и ссылки безопасны, заметки о чужо�
     assert.match(out,/Нет фото/);
   }
 });
+
+test('Исключённая позиция поясняется только по полному артикулу и не влияет на выдачу',()=>{
+  const item={sku:'X-019',brand:'Сад',pack:'2 кг',name:'Корм <тест>',active:false,priced:false,linked:false,illustrated:true};
+  const data={...snapshot,excluded:[item,{...item,sku:'A-201',active:true,priced:true}]};
+  for(const q of ['','q=x-01','q=Корм','q=X-019+2','q=X-19','id=11&q=X-019']){
+    assert.doesNotMatch(view(q,data),/catalog-excluded|&lt;тест&gt;/);
+  }
+  assert.doesNotMatch(view('q=X-019'),/полный артикул|catalog-excluded/);
+  const html=view('q=+x-019+&kind=owner',data);
+  assert.deepEqual(shown(html),[]);
+  assert.match(html,/Найдено · 0 из 3/);
+  assert.match(html,/Арт. X-019 · Сад · Корм &lt;тест&gt; · 2 кг/);
+  assert.match(html,/Товар выключен на старом сайте. На сайте нет положительной цены. Нет связи с 1С/);
+  assert.doesNotMatch(html,/ничего не найдено|₽/);
+  const both=view('q=A-201',data);
+  assert.deepEqual(shown(both),[11]);
+  assert.match(both,/Найдено · 1 из 3/);
+  assert.match(both,/Нет связи с 1С/);
+  assert.doesNotMatch(both,/выключен|положительной цены/);
+});

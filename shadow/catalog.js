@@ -18,10 +18,12 @@ function build(report,source,now){
     const features=Array.isArray(row.features)?row.features.filter(pair=>Array.isArray(pair)&&
       typeof pair[0]==='string'&&typeof pair[1]==='string').map(pair=>pair.slice(0,2)):[];
     return {id,brand,name,pack,sku,barcode,category,pet,description,variant_group,in_stock,features,
-      cover:cover(row),photos:photos(row),breeder:cents,owner:cents};
+      cover:cover(row),photos:photos(row),breeder:cents,owner:cents,linked:row.linked===true};
   });
   const at=new Date(now).toISOString();
-  return {at,stale:false,products,ownerLabel:priceList,breederLabel:priceList,priceState:'ready',pricesAt:at,
+  const excluded=(report.excluded||[]).map(({sku,brand,name,pack,active,priced,linked,illustrated})=>
+    ({sku,brand,name,pack,active,priced,linked,illustrated}));
+  return {at,stale:false,products,excluded,ownerLabel:priceList,breederLabel:priceList,priceState:'ready',pricesAt:at,
     expected:report.expected,illustrated:report.illustrated,readOnly:true};
 }
 
@@ -53,4 +55,17 @@ function mediaSample(s){
   }
   return [...images];
 }
-module.exports={build,summary,mediaSample};
+// Private checks are limited to exact SKU matches in the same cached
+// snapshot as the administrator sees. Never pass request data to Postgres.
+function skuCounts(s,query){
+  if(!/^[a-zA-Z0-9_.-]{1,48}(?:,[a-zA-Z0-9_.-]{1,48}){0,9}$/.test(query))return null;
+  return query.toUpperCase().split(',').map(sku=>{
+    const matches=p=>String(p.sku||'').trim().toUpperCase()===sku;
+    const shown=s.products.filter(matches),hidden=s.excluded.filter(matches);
+    const n=shown.length;
+    return {visible:n,hidden:hidden.length,active:n+hidden.filter(p=>p.active).length,
+      priced:n+hidden.filter(p=>p.priced).length,linked:[...shown,...hidden].filter(p=>p.linked).length,
+      illustrated:shown.filter(p=>p.cover).length+hidden.filter(p=>p.illustrated).length};
+  });
+}
+module.exports={build,summary,mediaSample,skuCounts};

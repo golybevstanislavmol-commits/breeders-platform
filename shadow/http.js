@@ -98,6 +98,12 @@ function web({store,status,catalog=()=>null,audit=()=>null,inspection=()=>null,r
         // Only a bounded sample of already public, strictly allow-listed CDN
         // images. The regular readiness response never includes product data.
         const checks=require('./catalog');
+        if(req.headers['x-catalog-skus']!==undefined){
+          if(snapshot.stale||!snapshot.readOnly)return send(503);
+          const counts=checks.skuCounts(snapshot,req.headers['x-catalog-skus']);
+          if(!counts)return send(400);
+          return send(200,JSON.stringify(counts),'application/json');
+        }
         if(req.headers.accept==='text/uri-list')return send(200,checks.mediaSample(snapshot).join('\r\n'),'text/uri-list');
         return send(200,JSON.stringify(checks.summary(snapshot)),'application/json');
       }

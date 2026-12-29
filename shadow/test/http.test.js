@@ -9,11 +9,14 @@ const secret=()=>randomBytes(32).toString('base64url');
 const setup=()=>({
   RAILWAY_PROJECT_NAME:'ligalap-v2-test',RAILWAY_ENVIRONMENT_NAME:'staging',RAILWAY_SERVICE_NAME:'ll-shadow',
   RAILWAY_GIT_BRANCH:'integration/ll-v2',RAILWAY_VOLUME_MOUNT_PATH:'/data',SHADOW_MODE:'training',
-  SHADOW_PASSWORD:secret(),SHADOW_KEY:secret(),SHADOW_SOURCE_URL:'postgresql://test:example@postgres.railway.internal:5432/railway'
+  SHADOW_PHONE:'70000000000',SHADOW_PASSWORD:secret(),SHADOW_KEY:secret(),SHADOW_SOURCE_URL:'postgresql://test:example@postgres.railway.internal:5432/railway'
 });
 test('Сервис не принимает обычную конфигурацию сайта или публичный домен',()=>{
   const env=setup();
   assert.equal(validate(env),'/data/training.sqlite');
+  const domain='ll-shadow-staging.up.railway.app';
+  assert.equal(validate({...env,RAILWAY_PUBLIC_DOMAIN:domain,SHADOW_PUBLIC_HOST:domain}),'/data/training.sqlite');
+  assert.throws(()=>validate({...env,RAILWAY_PUBLIC_DOMAIN:domain,SHADOW_PUBLIC_HOST:'bad.invalid'}));
   for(const opt of [{DATABASE_URL:'wrong'},{ONEC_PASSWORD:'wrong'},{SBER_TEST:'x'},{ADMIN_PHONE:'x'},
     {RAILWAY_PUBLIC_DOMAIN:'example.invalid'},{SHADOW_ONEC_USER:'x'},{RAILWAY_SERVICE_NAME:'web'},
     {SHADOW_MODE:'mirror'},{RAILWAY_GIT_BRANCH:'other'},{RAILWAY_VOLUME_MOUNT_PATH:''},
@@ -29,7 +32,7 @@ async function run(t){
   const item={id:'1',order:{id:1,status:'confirmed',items:[],address:'ул. Тестовая',total:'1.00'},events:[],
     related:{buyer:{name:'Скрытый заказ',phone:'+70000000001'}}};
   store.page([item]);store.publish({count:1,source:'example',readOnly:true},new Date().toISOString());
-  const srv=web({store,password,clock:()=>now,status:()=>({...store.status(),training:true,source:'ready',onec:'waiting'})});
+  const srv=web({store,password,phone:'70000000000',clock:()=>now,status:()=>({...store.status(),training:true,source:'ready',onec:'waiting'})});
   await new Promise(resolve=>srv.listen(0,'127.0.0.1',resolve));
   t.after(()=>{srv.close();srv.closeAllConnections();store.close()});
   const url='http://127.0.0.1:'+srv.address().port;
@@ -52,8 +55,9 @@ test('Закрытая карточка, поиск, запрет внешних
   const publicPage=await call('/',null,200);assert.ok(!publicPage.includes('Скрытый заказ'));
   await call('/state',null,403);await call('/orders/1',null,403);
   await call('/login',{password:'incorrect'},401);
+  await call('/login',{password,phone:'79999999999'},401);
   await call('/login',{password},403,'https://example.invalid');
-  await call('/login',{password},303);
+  await call('/login',{password,phone:'+7 (000) 000-00-00'},303);
   const summary=JSON.parse(await call('/state',null,200));assert.equal(summary.count,1);
   const list=await call('/',null,200);assert.match(list,/Учебные данные/);
   const token=list.match(/name="token" value="([^"]+)"/)[1];
@@ -76,7 +80,31 @@ test('Закрытая карточка, поиск, запрет внешних
 });
 test('Истечение сессии и ограничение попыток входа',async t=>{
   const {call,password,expire}=await run(t);
-  await call('/login',{password},303);expire();await call('/state',null,403);
+  await call('/login',{password,phone:'+7 (000) 000-00-00'},303);expire();await call('/state',null,403);
   for(let i=0;i<12;i++)await call('/login',{password:'wrong'},401);
   await call('/login',{password},429);
+});
+
+test('Публичный адрес разрешает только HTTPS, форму своего домена и защищённую сессию',async t=>{
+  const domain='ll-shadow-staging.up.railway.app',password=secret(),phone='70000000000';
+  const store=openStore(':memory:',secret());
+  const srv=web({store,status:()=>({count:0,training:true}),password,phone,publicHost:domain});
+  await new Promise(resolve=>srv.listen(0,'127.0.0.1',resolve));
+  t.after(()=>{srv.close();srv.closeAllConnections();store.close()});
+  const call=(options={})=>new Promise((resolve,reject)=>{
+    const request=require('node:http').request({hostname:'127.0.0.1',port:srv.address().port,
+      method:'POST',path:'/login',headers:{host:domain,'x-forwarded-proto':'https',origin:'https://'+domain,
+        'content-type':'application/x-www-form-urlencoded',...options}},res=>{
+          res.resume();res.once('end',()=>resolve(res));
+        });
+    request.on('error',reject);request.end(new URLSearchParams({phone,password}).toString());
+  });
+  assert.equal((await call({host:'other.example.invalid'})).statusCode,403);
+  assert.equal((await call({'x-forwarded-proto':'http'})).statusCode,403);
+  assert.equal((await call({origin:'null'})).statusCode,403);
+  assert.equal((await call({origin:'https://other.example.invalid'})).statusCode,403);
+  const result=await call();
+  assert.equal(result.statusCode,303);
+  assert.match(result.headers['set-cookie'][0],/^__Host-ll_shadow=.*HttpOnly; SameSite=Strict;.*; Secure$/);
+  assert.equal(result.headers['referrer-policy'],'same-origin');
 });

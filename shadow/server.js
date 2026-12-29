@@ -9,13 +9,16 @@ function validate(env){
   const staging=env.RAILWAY_PROJECT_NAME==='ligalap-v2-test'&&env.RAILWAY_ENVIRONMENT_NAME==='staging';
   const adjacent=env.RAILWAY_PROJECT_NAME==='breeders-platform'&&env.RAILWAY_ENVIRONMENT_NAME==='production';
   const mode=env.SHADOW_MODE;
-  if(env.RAILWAY_SERVICE_NAME!=='ll-shadow'||env.RAILWAY_PUBLIC_DOMAIN||
+  const domain=env.RAILWAY_PUBLIC_DOMAIN;
+  if(domain&&(!/^ll-shadow[-a-z0-9]*\.up\.railway\.app$/.test(domain)||domain!==env.SHADOW_PUBLIC_HOST))
+    throw Error('DOMAIN');
+  if(env.RAILWAY_SERVICE_NAME!=='ll-shadow'||
     env.RAILWAY_GIT_BRANCH!=='integration/ll-v2'||env.RAILWAY_VOLUME_MOUNT_PATH!=='/data'||
     !((staging&&mode==='training')||((staging||adjacent)&&mode==='mirror')))throw Error('CONTOUR');
   if(Object.keys(env).some(k=>/^(DATABASE_URL$|PG[A-Z_]|ADMIN_|ONEC_|SBER_|TBANK_|SMS|TELEGRAM_|MAIL_|EMAIL_|SMTP_|NODE_TLS_REJECT_UNAUTHORIZED$)/.test(k)&&env[k]))
     throw Error('UNEXPECTED_CONFIGURATION');
-  const secrets=[env.SHADOW_KEY,env.SHADOW_PASSWORD];
-  if(secrets.some(s=>!/^[-_a-zA-Z0-9]{43}$/.test(s||''))||secrets[0]===secrets[1])throw Error('CREDENTIALS');
+  if(!/^[-_a-zA-Z0-9]{43}$/.test(env.SHADOW_KEY||'')||!env.SHADOW_PHONE||
+    !env.SHADOW_PASSWORD||env.SHADOW_PASSWORD.length<16||env.SHADOW_PASSWORD===env.SHADOW_KEY)throw Error('CREDENTIALS');
   const db=env.SHADOW_SOURCE_URL;
   if(mode==='training'&&(env.SHADOW_ONEC_URL||env.SHADOW_ONEC_USER||env.SHADOW_ONEC_PASSWORD||!db))throw Error('TRAINING');
   if(db){
@@ -33,7 +36,7 @@ function start(env){
   if(!fs.statSync('/data').isDirectory())throw Error('VOLUME');
   const store=openStore(file,env.SHADOW_KEY);
   const sync=synchronizer(store,env);
-  const server=web({store,status:sync.status,password:env.SHADOW_PASSWORD});
+  const server=web({store,status:sync.status,phone:env.SHADOW_PHONE,password:env.SHADOW_PASSWORD,publicHost:env.RAILWAY_PUBLIC_DOMAIN});
   let stop;
   server.listen(8080,'::',()=>{
     console.log('Shadow listener ready. External effects disabled.');

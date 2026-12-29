@@ -44,7 +44,7 @@ const buyerOf = ({order,related}) => {
 function frame(title, content, token) {
   return html`<!doctype html>
 <html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="robots" content="noindex,nofollow"><meta name="referrer" content="no-referrer">
+<meta name="robots" content="noindex,nofollow"><meta name="referrer" content="same-origin">
 <title>${title} · ЛигаЛап V2</title><link rel="stylesheet" href="/style.css"></head>
 <body><a class="skip" href="#content">К содержанию</a>
 <header><div class="wrap bar">
@@ -69,8 +69,9 @@ function login({error=false}={}) {
     <h1>Закрытый доступ</h1>
     <p>Войдите для сверки заказов сайта и 1С. Здесь видны личные данные покупателей.</p>
     <form method="post" action="/login">
+      <label>Телефон администратора<input type="tel" name="phone" inputmode="tel" autocomplete="username" maxlength="23" placeholder="+7 (000) 000-00-00" required></label>
       <label>Пароль<input type="password" name="password" required autocomplete="current-password"></label>
-      ${error && html`<p role="alert">Войти не удалось. Проверьте пароль или повторите попытку позже.</p>`}
+      ${error && html`<p role="alert">Войти не удалось. Проверьте телефон и пароль или повторите попытку позже.</p>`}
       <button>Войти</button>
     </form></section>`);
 }

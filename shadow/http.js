@@ -32,17 +32,23 @@ function parseDraft(b){
     typeof b.note!=='string'||b.note.length>500)return null;
   return {status:b.status,total:Number(b.total.replace(',','.')).toFixed(2),note:b.note.trim()};
 }
-function web({store,status,password,clock=Date.now}){
-  if(typeof password!=='string'||password.length<32)throw Error('ACCESS');
+function normalize(value){
+  if(!/^[+\d ()-]{10,23}$/.test(value||''))return '';
+  const digits=value.replace(/\D/g,'');
+  if(/^\d{10}$/.test(digits))return '7'+digits;
+  return /^[78]\d{10}$/.test(digits)?'7'+digits.slice(-10):'';
+}
+function web({store,status,password,phone,publicHost,clock=Date.now}){
+  if(typeof password!=='string'||password.length<16||!normalize(phone))throw Error('ACCESS');
   const sessions=new Map();
   let failures=[];
-  const cookie=(s,age)=>'ll_shadow='+s+'; Path=/; HttpOnly; SameSite=Strict; Max-Age='+age;
+
   async function handle(req,res){
     const path=req.url,host=String(req.headers.host||'').toLowerCase();
     res.setHeader('Cache-Control','no-store, private');
     res.setHeader('Content-Security-Policy',"default-src 'none'; style-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'");
     res.setHeader('X-Frame-Options','DENY');
-    res.setHeader('Referrer-Policy','no-referrer');
+    res.setHeader('Referrer-Policy','same-origin');
     res.setHeader('X-Robots-Tag','noindex, nofollow');
     res.setHeader('X-Content-Type-Options','nosniff');
     function send(code,body='',type='text/html'){
@@ -52,28 +58,35 @@ function web({store,status,password,clock=Date.now}){
       res.setHeader('Location',to);send(303);
     }
     if(req.method==='GET'&&path==='/health')return send(200,'ok','text/plain');
-    // Only the private Railway endpoint or an authenticated SSH tunnel to loopback.
-    if(!hostPattern.test(host))return send(403);
+    const secure=!!publicHost&&host===publicHost;
+    if(secure){
+      if(req.headers['x-forwarded-proto']!=='https')return send(403);
+      res.setHeader('Strict-Transport-Security','max-age=31536000');
+    }else if(!hostPattern.test(host))return send(403);
+    const origin=(secure?'https://':'http://')+host;
+    const name=secure?'__Host-ll_shadow':'ll_shadow';
+    const cookie=(s,age)=>name+'='+s+'; Path=/; HttpOnly; SameSite=Strict; Max-Age='+age+(secure?'; Secure':'');
     if(req.method!=='GET'&&req.method!=='POST')return send(405);
     const post=req.method==='POST';
     if(!post&&path==='/style.css')return send(200,css,'text/css');
-    if(post&&(req.headers.origin!=='http://'+host||req.headers['sec-fetch-site']&&req.headers['sec-fetch-site']!=='same-origin'))return send(403);
+    if(post&&(req.headers.origin!==origin||req.headers['sec-fetch-site']&&req.headers['sec-fetch-site']!=='same-origin'))return send(403);
     const now=clock();
     for(const [sid,s] of sessions)if(s.expires<=now)sessions.delete(sid);
-    const sid=(req.headers.cookie||'').match(/(?:^|;\s*)ll_shadow=([\w-]{43})(?:;|$)/)?.[1];
-    const session=sessions.get(sid);
+    const sid=(req.headers.cookie||'').split(/;\s*/).find(s=>s.startsWith(name+'='))?.slice(name.length+1);
+    const session=sessions.get(sid)?.origin===origin?sessions.get(sid):null;
     const b=post?await form(req):null;
     if(post&&!b)return send(400);
     if(post&&path==='/login'){
       failures=failures.filter(t=>now-t<60000);
       if(failures.length>=12)return send(429,views.login({error:true}));
-      if(!equal(b.password||'',password)){
+      const samePassword=equal(b.password||'',password);
+      if(!equal(normalize(b.phone),normalize(phone))||!samePassword){
         failures.push(now);return send(401,views.login({error:true}));
       }
       sessions.delete(sid);
       if(sessions.size>=50)sessions.delete(sessions.keys().next().value);
       const id=token();
-      sessions.set(id,{token:token(),expires:now+maxSession});
+      sessions.set(id,{origin,token:token(),expires:now+maxSession});
       res.setHeader('Set-Cookie',cookie(id,maxSession/1000));return redirect('/');
     }
     if(!session)return !post&&(path==='/'||path==='/login')?send(200,views.login()):send(403);
@@ -82,6 +95,7 @@ function web({store,status,password,clock=Date.now}){
     if(post&&path==='/logout'){
       sessions.delete(sid);res.setHeader('Set-Cookie',cookie('',0));return redirect('/');
     }
+    if(!post&&path==='/login')return redirect('/');
     if(!post&&path==='/state')return send(200,JSON.stringify(status()),'application/json');
     if((!post&&path==='/')||(post&&path==='/search')){
       const q=b?.q?.trim()||'',page=Number(b?.page||1);

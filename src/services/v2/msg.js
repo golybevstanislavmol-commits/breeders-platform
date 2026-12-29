@@ -3,6 +3,7 @@ const {randomBytes}=require('node:crypto');
 const {html}=require('../../html');
 const {content,changes,short,url}=require('./msgContent');
 const {hash}=require('../../phones');
+const {phoneBlocked}=require('./identity');
 const {normPhone,EMAIL_RE}=require('../../input');
 const {one,state,load,currentSnapshot}=require('./ut');
 const {stop}=require('./crmCalendar');
@@ -306,9 +307,10 @@ async function valid(db,r,at){
  const o=await load(db,r.order_id);
  if(!o||!['buyer','other'].includes(r.recipient)||r.recipient==='buyer'&&r.user_id!==o.user_id)return false;
  if(r.recipient==='other'&&!['ready','shipped','changed','delivery_failed','withdraw_recipient','pickup_paused'].includes(r.kind))return false;
- if(r.recipient==='other'&&r.channel==='sms'&&r.destination!==a.phone)return false;
+ if(r.recipient==='other'&&r.channel==='sms'&&(r.destination!==a.phone||await phoneBlocked(db,a.phone)))return false;
  if(r.kind==='cancelled'||r.kind==='refund')return r.recipient==='buyer'&&r.user_id===o.user_id;
  if(r.kind==='withdraw_recipient'){
+   if(o.status==='confirmed'&&o.edit_revision!==a.revision&&normPhone(o.details.recipientPhone)===a.phone)return false;
    const prior=await one(db,'SELECT uid FROM verified_phones WHERE phone=$1',[a.phone]);
    return (prior?.uid??null)===r.user_id&&r.user_id!==o.user_id;
  }

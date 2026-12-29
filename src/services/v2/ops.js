@@ -154,8 +154,11 @@ async function revise(db,o,u,b,d){
  if(receiver({},{changed,previousNotified:!!sent}).withdrawOld||sent&&old.method!==d.method){
    await event(db,o.id,'withdraw_recipient',o.edit_revision,{beforeRevision:o.edit_revision});
  }
+ // A failed withdrawal for an earlier recipient still needs its retry,
+ // unless that recipient has just been invited back.
  await db.query(`UPDATE msg_outbox SET status='cancelled' WHERE order_id=$1 AND status='queued'
-   AND (recipient='other' OR kind IN ('payment_reminder','payment_ready','shipped'))`,[o.id]);
+   AND ((recipient='other' AND (kind<>'withdraw_recipient' OR attrs->>'phone'=$2))
+     OR kind IN ('payment_reminder','payment_ready','shipped'))`,[o.id,normPhone(d.recipientPhone)]);
  await event(db,o.id,'ops_revision',fresh.edit_revision,{previous:o.edit_revision,actor:u.id});
  await log(db,o,u,b,{label:'Согласованы новые условия получения',rate,revision:fresh.edit_revision});
 }

@@ -65,6 +65,10 @@ async function inspect(db,o,at){
    if(r.status!=='paid')r.status=status;
    await db.query('UPDATE pay_attempts SET status=$2,checked_at=$3 WHERE id=$1',[r.id,r.status,at]);
  }
+ // Only acknowledge the rows locked above. A concurrent correction will
+ // requeue its attempt after this transaction completes.
+ if(rows.length)await db.query('UPDATE pay_sandbox SET bank_dirty=false WHERE bank_dirty AND attempt_id=ANY($1::int[])',
+   [rows.map(r=>r.id)]);
  return {rows,bank,conflict};
 }
 async function sync(db,id,{at=new Date(),extend=false,register=true,requireSnapshot=false}={}){
@@ -88,9 +92,9 @@ async function sync(db,id,{at=new Date(),extend=false,register=true,requireSnaps
  const result={...b,review,returned:refunds.returned,bankPaid:bank.length>0,canPay:false,overpaid:b.over,siteNumber:String(id),registered:false,
   utNumber:ut?.posted?ut.number?.split('-').at(-1).replace(/^0+(?=\d)/,''):null,
   state:cancelled?'cancelled':review?'review':b.over?'overpaid':refunds.returned?refundState:!b.due?'paid':'waiting'};
- if(stale)return {...result,sourceChanged:true};
- if(b.over)await event(db,id,'overpaid',paid+':'+total,{over:b.over});
+ if(!stale&&b.over)await event(db,id,'overpaid',paid+':'+total,{over:b.over});
  await reviewPayment(db,o,result,bank);
+ if(stale)return {...result,sourceChanged:true};
  if(review)await event(db,id,'payment_review',o.edit_revision,{});
  const pending=rows.find(r=>r.status==='pending');
  // In the simulator closing the previous form before reissue is atomic.

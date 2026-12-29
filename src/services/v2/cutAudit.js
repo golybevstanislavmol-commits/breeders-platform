@@ -20,7 +20,7 @@ const original=[
  ['ut_state','Документы 1С','order_id',null,['updated_at']],
  ['ut_payment_keys','Ключи зачислений','payment_key'],
  ['pay_attempts','Попытки оплаты','id',null,['checked_at']],
- ['pay_sandbox','Операции тестового банка','attempt_id'],
+ ['pay_sandbox','Операции тестового банка','attempt_id',null,['bank_dirty']],
  ['v2_events','События обмена','id'],
  ['msg_outbox','Сообщения','id'],
  ['msg_receipts','Подтверждения отправки','envelope'],

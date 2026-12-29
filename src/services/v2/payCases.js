@@ -23,7 +23,9 @@ async function reviewPayment(db,o,{paid,total,over,review,returned},bank){
      AND NOT EXISTS(SELECT FROM pay_case_tasks p WHERE p.event_id=e.id)`,[o.id,keys])).rows:[];
  if(!open&&!rows.length)return;
  let title;
- if(cancelled){
+ if(cancelled&&review){
+   title='Заказ № '+o.id+' · Сверить поступления после отмены. Сумма не подтверждена';
+ }else if(cancelled){
    // Late deposits add up. Each overpayment event is a balance snapshot.
    const prior=open&&await one(db,`SELECT
        sum((info->>'paid')::bigint) FILTER (WHERE e.kind='late_payment') AS paid,
@@ -31,7 +33,7 @@ async function reviewPayment(db,o,{paid,total,over,review,returned},bank){
      FROM pay_case_tasks p JOIN v2_events e ON e.id=p.event_id
      WHERE p.task_id=$1`,[open.id]);
    const amount=rows.reduce((sum,r)=>sum+r.info.paid,Number(prior?.paid||0));
-   const earlier=prior?.excess&&over>amount&&!review&&!returned?
+   const earlier=prior?.excess&&over>amount&&!returned?
      'Переплата до отмены '+rub((over-amount)/100)+'. ':'';
    const late=amount?'После отмены поступило '+rub(amount/100)+'. ':'';
    if(earlier||late)title='Заказ № '+o.id+' · '+earlier+late+'Согласовать возврат';

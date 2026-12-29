@@ -81,7 +81,7 @@ LL38-08-06,"Клиент не отвечает, а согласование об
 LL38-08-07,После подтверждения,UT-01,Частично · симуляция,AC-08-07,4,2,"v2DeliveryWarehouse.test.js#49, v2DeliveryWarehouse.test.js#99, v2Ut.test.js#6, v2OrdReview.test.js#43"
 LL38-09-01,Заказ оформил клиент или менеджер,ORD-05,Тесты пройдены локально,AC-09-01,1,0,v2Ord.test.js#102
 LL38-09-02,После заказа что-то изменилось,ORD-01,Тесты пройдены локально,AC-09-02,1,0,v2Ord.test.js#49
-LL38-09-03,Оплата и баллы для двух групп,LED-01,Тесты пройдены локально,AC-09-03,8,4,"v2Led.test.js#144, v2OrderPoints.test.js#39, v2OrderPoints.test.js#58, v2OrderPoints.test.js#65, v2FinanceReview.test.js#116, v2Led.test.js#205, v2RewardsJourney.test.js#77, v2Led.test.js#58"
+LL38-09-03,Оплата и баллы для двух групп,LED-01,Тесты пройдены локально,AC-09-03,8,4,"v2Led.test.js#144, v2OrderPoints.test.js#39, v2OrderPoints.test.js#58, v2OrderPoints.test.js#65, v2FinanceReview.test.js#128, v2Led.test.js#205, v2RewardsJourney.test.js#77, v2Led.test.js#58"
 LL38-09-04,Оплата при получении,UT-07,Частично · симуляция,AC-09-04,1,0,v2Ut.test.js#46
 LL38-09-05,Оплата по ссылке,"PAY-01, PAY-02",Частично · симуляция,AC-09-05,2,0,"v2Pay.test.js#13, v2Pay.test.js#8"
 LL38-09-06,Банк принял платёж или клиент не вернулся на сайт,PAY-03,Частично · симуляция,AC-09-06,3,1,"v2PayStatus.test.js#74, v2BankScenario.test.js#39, v2Pay.test.js#19"
@@ -141,7 +141,7 @@ LL38-12-09,Привезли другой вкус,OPS-08,Тесты пройде
 LL38-12-10,Повреждение упаковки,OPS-07,Тесты пройдены локально,AC-12-10,2,0,"v2OpsContacts.test.js#65, v2Ops.test.js#67"
 LL38-12-11,Кто оплачивает довоз или замену,OPS-04,Тесты пройдены локально,AC-12-11,1,0,v2Ops.test.js#36
 LL38-13-01,Договорились о возврате,RET-01,Тесты пройдены локально,AC-13-01,1,0,v2Ret.test.js#80
-LL38-13-02,1С или Сбер подтвердили деньги,RET-07,Частично · нужна сверка,AC-13-02,8,1,"v2ReturnSources.test.js#132, v2FinanceReview.test.js#49, v2FinanceReview.test.js#97, v2ReturnSources.test.js#91, v2FinanceReview.test.js#129, v2RetJourney.test.js#99, v2ReturnSources.test.js#81, v2Ret.test.js#164"
+LL38-13-02,1С или Сбер подтвердили деньги,RET-07,Частично · нужна сверка,AC-13-02,8,1,"v2ReturnSources.test.js#132, v2FinanceReview.test.js#49, v2FinanceReview.test.js#109, v2ReturnSources.test.js#91, v2FinanceReview.test.js#141, v2RetJourney.test.js#99, v2ReturnSources.test.js#81, v2Ret.test.js#164"
 LL38-13-03,"Сумма известна, позиции ещё не сверены",RET-07,Частично · нужна сверка,AC-13-03,5,1,"v2ReturnSources.test.js#104, v2Ret.test.js#254, v2Ret.test.js#267, v2ReturnSources.test.js#81, v2Ret.test.js#164"
 LL38-13-04,Один мешок из десяти,LED-03,Тесты пройдены локально,AC-13-04,4,0,"v2Led.test.js#158, v2OrderPoints.test.js#93, v2Wallet.test.js#11, v2Led.test.js#99"
 LL38-13-05,"Баллы, заработанные за покупку",LED-04,Тесты пройдены локально,AC-13-05,5,1,"v2OrderPoints.test.js#105, v2OrderPoints.test.js#93, v2Led.test.js#205, v2Wallet.test.js#11, v2Led.test.js#99"
@@ -149,11 +149,11 @@ LL38-13-06,Покупку владельца вернули частично и�
 LL38-13-07,Покупатель или заводчик уже потратил баллы,LED-04,Тесты пройдены локально,AC-13-07,2,0,"v2Wallet.test.js#11, v2Led.test.js#99"
 LL38-13-08,Кто одобряет возврат,RET-01,Тесты пройдены локально,AC-13-08,1,0,v2Ret.test.js#80
 LL38-13-09,Как передать товар,RET-03,Частично · нужна сверка,AC-13-09,2,1,"v2RetJourney.test.js#178, v2Ret.test.js#80"
-LL38-13-10,Две выплаты по одной заявке,RET-07,Частично · нужна сверка,AC-13-10,6,1,"v2ReturnSources.test.js#116, v2FinanceReview.test.js#97, v2ReturnSources.test.js#41, v2ReturnSources.test.js#91, v2RetJourney.test.js#99, v2Ret.test.js#164"
+LL38-13-10,Две выплаты по одной заявке,RET-07,Частично · нужна сверка,AC-13-10,6,1,"v2ReturnSources.test.js#116, v2FinanceReview.test.js#109, v2ReturnSources.test.js#41, v2ReturnSources.test.js#91, v2RetJourney.test.js#99, v2Ret.test.js#164"
 LL38-13-11,Сообщение о каждом возврате,RET-08,Частично · нужна сверка,AC-13-11,1,0,v2Ret.test.js#164
 LL38-13-12,Заявка из карточки заказа,RET-01,Тесты пройдены локально,AC-13-12,2,1,"v2RetJourney.test.js#87, v2Ret.test.js#80"
 LL38-13-13,Одно решение на всю сумму,RET-02,Тесты пройдены локально,AC-13-13,1,0,v2Ret.test.js#80
-LL38-13-14,Курьер или склад принял товар,RET-03,Частично · нужна сверка,AC-13-14,3,0,"v2FinanceReview.test.js#76, v2RetJourney.test.js#55, v2Ret.test.js#109"
+LL38-13-14,Курьер или склад принял товар,RET-03,Частично · нужна сверка,AC-13-14,3,0,"v2FinanceReview.test.js#88, v2RetJourney.test.js#55, v2Ret.test.js#109"
 LL38-13-15,"Срок наступил, осталась невыплаченная сумма",RET-04,Тесты пройдены локально,AC-13-15,1,0,v2Ret.test.js#109
 LL38-13-16,Подтверждённая недостача,RET-03,Частично · нужна сверка,AC-13-16,1,0,v2Ret.test.js#80
 LL38-13-17,Подтверждение приёма в 1С,RET-03,Частично · нужна сверка,AC-13-17,2,0,"v2RetJourney.test.js#55, v2Ret.test.js#109"
@@ -161,7 +161,7 @@ LL38-13-18,Из двух мешков приняли один,RET-04,Тесты 
 LL38-13-19,У каждой части свой срок,RET-04,Тесты пройдены локально,AC-13-19,2,0,"v2Ret.test.js#280, v2Ret.test.js#109"
 LL38-13-20,1С подтвердила ручную запись,RET-05,Частично · нужна сверка,AC-13-20,2,0,"v2RetJourney.test.js#55, v2Ret.test.js#109"
 LL38-13-21,В 1С принят один мешок из двух,RET-05,Частично · нужна сверка,AC-13-21,2,0,"v2RetJourney.test.js#232, v2Ret.test.js#109"
-LL38-13-22,Покупатель оставил второй мешок,RET-06,Тесты пройдены локально,AC-13-22,3,0,"v2FinanceReview.test.js#76, v2Ret.test.js#139, v2Ret.test.js#109"
+LL38-13-22,Покупатель оставил второй мешок,RET-06,Тесты пройдены локально,AC-13-22,3,0,"v2FinanceReview.test.js#88, v2Ret.test.js#139, v2Ret.test.js#109"
 LL38-13-23,Склад принял три мешка вместо двух,RET-06,Тесты пройдены локально,AC-13-23,3,2,"v2Ret.test.js#155, v2RetJourney.test.js#259, v2RetJourney.test.js#232"
 LL38-14-01,«Повторить заказ»,REP-03,Тесты пройдены локально,AC-14-01,1,0,v2Rep.test.js#105
 LL38-14-02,Такой товар уже есть в корзине,REP-03,Тесты пройдены локально,AC-14-02,1,0,v2Rep.test.js#105
@@ -216,7 +216,7 @@ LL38-21-01,Вступление или возврат в клуб,LEVEL-04,Те�
 LL38-21-02,Какие условия можно задать,LEVEL-04,Тесты пройдены локально,AC-21-02,3,0,"v2Level.test.js#232, v2Level.test.js#62, v2Level.test.js#155"
 LL38-21-03,Обязательные условия и выбор,LEVEL-04,Тесты пройдены локально,AC-21-03,3,0,"v2Level.test.js#232, v2Level.test.js#62, v2Level.test.js#155"
 LL38-21-04,Несколько питомников,LEVEL-04,Тесты пройдены локально,AC-21-04,3,0,"v2Level.test.js#232, v2Level.test.js#62, v2Level.test.js#155"
-LL38-21-05,Покупка повышает уровень,LEVEL-05,Тесты пройдены локально,AC-21-05,4,0,"v2FinanceReview.test.js#116, v2Led.test.js#205, v2LoyaltyReview.test.js#91, v2Level.test.js#81"
+LL38-21-05,Покупка повышает уровень,LEVEL-05,Тесты пройдены локально,AC-21-05,4,0,"v2FinanceReview.test.js#128, v2Led.test.js#205, v2LoyaltyReview.test.js#91, v2Level.test.js#81"
 LL38-21-06,Что даёт уровень,LEVEL-05,Тесты пройдены локально,AC-21-06,2,0,"v2Level.test.js#190, v2Level.test.js#81"
 LL38-21-07,Покупки вышли из периода,LEVEL-05,Тесты пройдены локально,AC-21-07,2,0,"v2LoyaltyReview.test.js#91, v2Level.test.js#81"
 LL38-22-01,Коллега или семья,LED-02,Тесты пройдены локально,AC-22-01,1,0,v2Led.test.js#74
@@ -365,7 +365,7 @@ LL38-42-02,Заводчик хочет вести питомник или при
 LL38-42-03,Следующая закупка,REP-04,Тесты пройдены локально,AC-42-03,1,0,v2Rep.test.js#123
 LL38-43-01,Код задержался,IAM-02,Тесты пройдены локально,AC-43-01,1,1,v2Identity.test.js#100
 LL38-43-02,Появился новый номер,IAM-02,Тесты пройдены локально,AC-43-02,3,3,"v2Identity.test.js#126, v2Identity.test.js#228, v2MsgBuyer.test.js#34"
-LL38-43-03,Номер перешёл другому человеку,IAM-02,Тесты пройдены локально,AC-43-03,2,2,"v2Identity.test.js#156, v2MsgBuyer.test.js#62"
+LL38-43-03,Номер перешёл другому человеку,IAM-02,Тесты пройдены локально,AC-43-03,3,2,"v2Identity.test.js#156, v2MsgBuyer.test.js#62, v2MsgReceiver.test.js#54"
 LL38-43-04,Заявка уже есть,IAM-05,Тесты пройдены локально,AC-43-04,2,1,"v2IamAcceptance.test.js#132, v2Iam.test.js#68"
 LL38-43-05,Две роли в одном кабинете,"IAM-03, IAM-06",Тесты пройдены локально,AC-43-05,5,3,"v2Iam.test.js#49, v2IamShop.test.js#118, v2IamShop.test.js#175, v2IamAcceptance.test.js#87, v2IamShop.test.js#74"
 LL38-44-01,Ссылка для одной семьи,IAM-07,Тесты пройдены локально,AC-44-01,2,1,"v2Invitation.test.js#7, v2Invitation.test.js#70"
@@ -384,9 +384,9 @@ LL38-46-03,Покупку оформляет сотрудник,CRM-03,Тест�
 LL38-46-04,Временный исполнитель,CRM-04,Тесты пройдены локально,AC-46-04,2,0,"v2CrmReminder.test.js#111, v2Crm.test.js#160"
 LL38-46-05,Нужно исправить ошибочное действие,CRM-05,Тесты пройдены локально,AC-46-05,1,0,v2Crm.test.js#139
 LL38-47-01,Клиент подключил канал,MSG-01,Частично · симуляция,AC-47-01,3,0,"v2MsgTelegram.test.js#9, v2NoticeCenter.test.js#14, v2Msg.test.js#20"
-LL38-47-02,Не удалось доставить письмо,MSG-02,Частично · симуляция,AC-47-02,8,4,"v2MsgBacklog.test.js#8, v2MsgBuyer.test.js#50, v2MsgDelivery.test.js#150, v2NoticeDesk.test.js#61, v2NoticeCenter.test.js#51, v2NoticeDesk.test.js#9, v2MsgBuyer.test.js#8, v2Msg.test.js#36"
+LL38-47-02,Не удалось доставить письмо,MSG-02,Частично · симуляция,AC-47-02,9,4,"v2MsgBacklog.test.js#8, v2MsgBuyer.test.js#50, v2MsgDelivery.test.js#150, v2NoticeDesk.test.js#61, v2MsgReceiver.test.js#41, v2NoticeCenter.test.js#51, v2NoticeDesk.test.js#9, v2MsgBuyer.test.js#8, v2Msg.test.js#36"
 LL38-47-03,Пора оплатить или доплатить,MSG-05,Частично · симуляция,AC-47-03,1,0,v2Msg.test.js#70
-LL38-47-04,Получатель отличается от покупателя,MSG-04,Частично · симуляция,AC-47-04,8,2,"v2MsgDelivery.test.js#131, v2MsgDeliverySlot.test.js#9, v2MsgDelivery.test.js#69, v2MsgDelivery.test.js#85, v2PickupNotice.test.js#8, v2MsgBuyer.test.js#8, v2MsgReceiver.test.js#8, v2Msg.test.js#52"
+LL38-47-04,Получатель отличается от покупателя,MSG-04,Частично · симуляция,AC-47-04,9,2,"v2MsgDelivery.test.js#131, v2MsgDeliverySlot.test.js#9, v2MsgDelivery.test.js#69, v2MsgDelivery.test.js#85, v2MsgReceiver.test.js#54, v2PickupNotice.test.js#8, v2MsgBuyer.test.js#8, v2MsgReceiver.test.js#8, v2Msg.test.js#52"
 LL38-47-05,Покупатель отказался от контактов,MSG-01,Частично · симуляция,AC-47-05,4,1,"v2NoticeCenter.test.js#124, v2MsgDelivery.test.js#165, v2NoticeCenter.test.js#78, v2Msg.test.js#20"
 LL38-48-01,Группа и цена,SKU-01,Частично · нужна сверка,AC-48-01,4,0,"v2SkuQualification.test.js#35, v2SkuQualification.test.js#92, v2Sku.test.js#11, v2Sku.test.js#89"
 LL38-48-02,Адрес или город изменился,SKU-02,Частично · нужна сверка,AC-48-02,8,2,"v2Sku.test.js#286, v2SkuQualification.test.js#239, v2PointWarehouse.test.js#71, v2Sku.test.js#19, v2Sku.test.js#116, v2SkuQualification.test.js#47, v2SkuQualification.test.js#92, v2SkuQualification.test.js#128"
@@ -405,10 +405,10 @@ LL38-50-04,Нет ответа от 1С,UT-03,Частично · симуляц
 LL38-50-05,Отмена после подтверждения,ORD-04,Тесты пройдены локально,AC-50-05,1,0,v2Ord.test.js#171
 LL38-51-01,Срок истёк в момент платежа,PAY-05,Частично · симуляция,AC-51-01,2,0,"v2BankScenario.test.js#73, v2Pay.test.js#29"
 LL38-51-02,Открыта старая сумма,"PAY-01, PAY-04",Частично · симуляция,AC-51-02,2,0,"v2Pay.test.js#25, v2Pay.test.js#8"
-LL38-51-03,QR в счёте или наличные,UT-07,Частично · симуляция,AC-51-03,3,1,"v2UtDesk.test.js#116, v2Ut.test.js#46, v2FinanceReview.test.js#129"
-LL38-51-04,Два списания на одну сумму,PAY-06,Частично · симуляция,AC-51-04,9,4,"v2PayCases.test.js#57, v2PayCases.test.js#196, v2PayCases.test.js#243, v2PayStatus.test.js#97, v2BankScenario.test.js#73, v2FinanceReview.test.js#49, v2Pay.test.js#33, v2PayCases.test.js#177, v2FinanceReview.test.js#129"
-LL38-51-05,Платёж пришёл после отмены,PAY-06,Частично · симуляция,AC-51-05,9,7,"v2BankScenario.test.js#103, v2PayCases.test.js#96, v2PayCases.test.js#135, v2PayCases.test.js#155, v2PayStatus.test.js#41, v2PayStatus.test.js#56, v2StopOrder.test.js#50, v2Pay.test.js#33, v2PayCases.test.js#177"
-LL38-52-01,Заказ заберёт другой человек,OPS-06,Тесты пройдены локально,AC-52-01,2,0,"v2MsgReceiver.test.js#8, v2Ops.test.js#46"
+LL38-51-03,QR в счёте или наличные,UT-07,Частично · симуляция,AC-51-03,3,1,"v2UtDesk.test.js#116, v2Ut.test.js#46, v2FinanceReview.test.js#141"
+LL38-51-04,Два списания на одну сумму,PAY-06,Частично · симуляция,AC-51-04,9,4,"v2PayCases.test.js#57, v2PayCases.test.js#196, v2PayCases.test.js#243, v2PayStatus.test.js#97, v2BankScenario.test.js#73, v2FinanceReview.test.js#49, v2Pay.test.js#33, v2PayCases.test.js#177, v2FinanceReview.test.js#141"
+LL38-51-05,Платёж пришёл после отмены,PAY-06,Частично · симуляция,AC-51-05,10,7,"v2BankScenario.test.js#103, v2PayCases.test.js#96, v2PayCases.test.js#135, v2PayCases.test.js#155, v2PayStatus.test.js#41, v2PayStatus.test.js#56, v2StopOrder.test.js#50, v2FinanceReview.test.js#189, v2Pay.test.js#33, v2PayCases.test.js#177"
+LL38-52-01,Заказ заберёт другой человек,OPS-06,Тесты пройдены локально,AC-52-01,3,0,"v2MsgReceiver.test.js#41, v2MsgReceiver.test.js#8, v2Ops.test.js#46"
 LL38-52-02,Выдача временно остановлена,OPS-05,Тесты пройдены локально,AC-52-02,4,3,"v2PendingPoint.test.js#6, v2PickupHold.test.js#7, v2PointWarehouse.test.js#11, v2Ops.test.js#46"
 LL38-52-03,Отказ при встрече с курьером,OPS-02,Тесты пройдены локально,AC-52-03,1,0,v2Ops.test.js#23
 LL38-52-04,Забрали только часть заказа,OPS-08,Тесты пройдены локально,AC-52-04,1,0,v2Ops.test.js#67
@@ -456,7 +456,7 @@ LL38-60-05,Возврат корма или отказ от наборов,KIT-0
 LL38-61-01,Изменились условия программы,LEVEL-05,Тесты пройдены локально,AC-61-01,2,0,"v2Level.test.js#190, v2Level.test.js#81"
 LL38-61-02,Проверка акции,CALC-04,Тесты пройдены локально,AC-61-02,2,0,"v2Calc.test.js#28, v2Commerce.test.js#41"
 LL38-61-03,Исправление заказа,UT-05,Частично · симуляция,AC-61-03,2,0,"v2UtDesk.test.js#9, v2Ut.test.js#32"
-LL38-61-04,Повторная сверка и оповещения,PAY-03,Частично · симуляция,AC-61-04,3,1,"v2BankAudit.test.js#114, v2BankScenario.test.js#39, v2Pay.test.js#19"
+LL38-61-04,Повторная сверка и оповещения,PAY-03,Частично · симуляция,AC-61-04,4,1,"v2BankAudit.test.js#114, v2BankScenario.test.js#39, v2FinanceReview.test.js#189, v2Pay.test.js#19"
 LL38-61-05,Ошибка в новой настройке,CUT-01,Тесты пройдены локально,AC-61-05,3,3,"v2Cut.test.js#7, v2Cut.test.js#172, v2ReleaseDesk.test.js#20"
 LL38-62-01,Давно не заходил,HOME-07,Тесты пройдены локально,AC-62-01,2,0,"v2Home.test.js#508, v2Home.test.js#52"
 LL38-62-02,Больше не хочу напоминаний,MSG-01,Частично · симуляция,AC-62-02,3,0,"v2MsgDelivery.test.js#165, v2NoticeCenter.test.js#78, v2Msg.test.js#20"

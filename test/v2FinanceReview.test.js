@@ -47,7 +47,7 @@ async function fixture(t){
 }
 
 test('PAY-06 RET-07 AC-51-04 AC-13-02 · поздняя оплата после возврата, независимая сверка переплаты',async t=>{
-  const {one,admin,buyer,create,pay,bank,step,request,cards}=await fixture(t);
+  const {one,admin,buyer,create,pay,bank,step,request,cards,run}=await fixture(t);
   const id=await create(2);
   await pay(id,true);
   const {path,find}=await request(id,'shortage');
@@ -70,6 +70,18 @@ test('PAY-06 RET-07 AC-51-04 AC-13-02 · поздняя оплата после 
   await step(id,'settle');
   await step(id,'settle');
   await check();
+  // Before the worker sees a changed statement, the CRM task must already
+  // stop recommending an unverified refund on a fresh balance check.
+  const {payments}=await one('SELECT payments FROM ut_sandbox WHERE order_id=$1',id);
+  const task=()=>one('SELECT t.id,t.title FROM crm_tasks t JOIN pay_case_tasks p ON p.task_id=t.id');
+  const confirmed=await task();
+  await one("UPDATE ut_sandbox SET payments='{}' WHERE order_id=$1",id);
+  const sync=()=>run(db=>require('../src/services/v2/pay').sync(db,id,{register:false}));
+  assert.equal((await sync()).sourceChanged,true);
+  assert.doesNotMatch((await task()).title,/возврат|2\s000 ₽/i);
+  await one('UPDATE ut_sandbox SET payments=$2 WHERE order_id=$1',id,JSON.stringify(payments));
+  await sync();
+  assert.deepEqual(await task(),confirmed);
   assert.equal((await one("SELECT amount FROM level_lots WHERE source='sale:'||$1::text",id)).amount,100);
 });
 
@@ -173,3 +185,48 @@ for(const action of ['transfer','settle']){
     assert.deepEqual(await summary(),expected);
   });
 }
+
+test('PAY-03 PAY-06 AC-51-05 AC-61-04 · поздний ответ банка после окончания опроса и спор по отменённому заказу',async t=>{
+  const {create,step,one,run}=await fixture(t);
+  const id=await create();
+  for(const op of ['accept','ready'])await step(id,op);
+  const tick=()=>run(require('../src/services/v2/sandbox').tick);
+  await one("UPDATE orders SET status='cancelled' WHERE id=$1",id);
+  await tick();
+  const attempt=await one(`UPDATE pay_attempts SET created_at=now()-interval '40 days',until_at=now()-interval '32 days'
+    WHERE order_id=$1 RETURNING id,status`,id);
+  assert.equal(attempt.status,'closed');
+  const migration=require('node:fs').readFileSync(require.resolve('../src/db/v2-pay.sql'),'utf8');
+  const dirty=async()=>(await one('SELECT bank_dirty FROM pay_sandbox WHERE attempt_id=$1',attempt.id)).bank_dirty;
+  await tick();
+  // A repeated migration and an identical fact must not restart routine checks.
+  await run(db=>db.query(migration));
+  assert.equal(await dirty(),false);
+  await one("UPDATE pay_attempts SET checked_at='2020-01-01' WHERE id=$1",attempt.id);
+  await one('UPDATE pay_sandbox SET status=status WHERE attempt_id=$1',attempt.id);
+  await tick();
+  assert.ok((await one("SELECT checked_at='2020-01-01' AS unchanged FROM pay_attempts WHERE id=$1",attempt.id)).unchanged);
+  const fact=async status=>{
+    await one('UPDATE pay_sandbox SET status=$2 WHERE attempt_id=$1',attempt.id,status);
+    await tick();
+    assert.equal(await dirty(),false);
+    return one('SELECT t.id,t.title,t.revision FROM crm_tasks t JOIN pay_case_tasks p ON p.task_id=t.id WHERE t.order_id=$1',id);
+  };
+  const first=await fact('paid');
+  assert.match(first?.title||'',/После отмены поступило 1\s000 ₽.*возврат/);
+  const hold=await fact('unknown');
+  assert.equal(hold.id,first.id);
+  assert.match(hold.title,/сверить/i);
+  assert.doesNotMatch(hold.title,/возврат|1\s000 ₽/i);
+  assert.deepEqual(await fact('unknown'),hold);
+  const restored=await fact('paid');
+  assert.equal(restored.id,first.id);
+  assert.equal(restored.title,first.title);
+  assert.ok(restored.revision>hold.revision);
+  assert.deepEqual(await fact('paid'),restored);
+  assert.deepEqual(await one(`SELECT status,
+    (SELECT count(*)::int FROM pay_case_tasks) AS tasks,
+    (SELECT count(*)::int FROM v2_events WHERE kind='late_payment') AS events,
+    (SELECT count(*)::int FROM led_credits WHERE order_id=$1) AS credits
+    FROM orders WHERE id=$1`,id),{status:'cancelled',tasks:1,events:1,credits:0});
+});

@@ -14,6 +14,16 @@ const {stockSql,stockJoin,sample}=require('../services/v2/skuStock');
 const shop=require('../services/v2/iamShop');
 const demo=require('../services/v2/skuDemo');
 
+const parseSnapshot=require('express').urlencoded({extended:false,limit:'4mb'});
+function snapshotForm(req,res,next){
+  parseSnapshot(req,res,err=>{
+    if(!err)return next();
+    if(err.status===413)return res.status(413).send('Слишком большая форма импорта. Допустимый размер — 4 МБ.');
+    if(err.status>=400&&err.status<500)return res.status(err.status).send('Проверьте формат формы импорта.');
+    next(err);
+  });
+}
+
 function handle(fn){
   return wrap(async(req,res)=>{
     try {await fn(req,res);}
@@ -78,7 +88,8 @@ async function overview(req,res){
       <form method="post" action="/admin/sku/import" class="form">${revision(c)}
         <p>Последние версии. Цены ${c.price_version} · Остатки ${c.stock_version} · XML ${c.xml_version}</p>
         <label>Снимок в формате JSON<textarea required rows="5" name="snapshot"></textarea></label>
-        <p>Для совместной сверки выберите тип ut и передайте полные таблицы УТ с контрольным числом строк.
+        <p>Размер всей формы после кодирования — до 4 МБ.
+          Для совместной сверки выберите тип ut и передайте полные таблицы УТ с контрольным числом строк.
           Отдельные снимки цен и остатков тоже можно проверить без сохранения.</p>
         <details><summary>Независимая сверка УТ</summary>
           <p>Добавьте отдельный тестовый отчёт без контактов. Перед применением проверим все фасовки.
@@ -214,8 +225,8 @@ function change(fn,target){
 module.exports=function register(app){
   app.get('/admin/sku',admin,handle(overview));
   app.post('/admin/sku/settings',admin,change((db,r)=>sku.settings(db,r.user,r.body)));
-  app.post('/admin/sku/check',admin,handle(check));
-  app.post('/admin/sku/import',admin,change((db,r)=>sku.publish(db,r.user,sku.parse(r.body.snapshot),r.body.revision,r.body.control)));
+  app.post('/admin/sku/check',admin,snapshotForm,handle(check));
+  app.post('/admin/sku/import',admin,snapshotForm,change((db,r)=>sku.publish(db,r.user,sku.parse(r.body.snapshot),r.body.revision,r.body.control)));
   app.post('/admin/sku/demo-stock',admin,change((db,r)=>demo.install(db,r.user,r.body)));
   app.get('/admin/sku/:id',admin,handle(product));
   app.post('/admin/sku/:id',admin,change((db,r)=>content.edit(db,r.user,shop.positiveInt(r.params.id),r.body),

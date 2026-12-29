@@ -122,3 +122,24 @@ test('CUT-02 CUT-04 · старые снимки проверяются по п�
   await replace({version:1,data:{...data,orders:[['bad','bad']]}});
   await compare(409);
 });
+
+test('CUT-02 CUT-04 PAY-06 · отметка о повторной сверке не меняет снимок, исправление суммы меняет',async t=>{
+  const {db,one,browser,run}=await purchase(t);
+  const {manifest,compare}=require('../src/services/v2/cutAudit');
+  const buyer=await browser('owner');
+  const {id}=await one("INSERT INTO orders(user_id,items,address,total,status) VALUES($1,'[]','Тест',10,'new') RETURNING id",buyer.uid);
+  const {attempt_id}=await one(`WITH a AS (
+    INSERT INTO pay_attempts(order_id,revision,merchant_number,status,amount,until_at,created_at)
+    VALUES($1,1,'CUT-BANK','closed',1000,now(),now()) RETURNING id)
+    INSERT INTO pay_sandbox(attempt_id,amount,merchant_number,status)
+    SELECT id,1000,'CUT-BANK','closed' FROM a RETURNING attempt_id`,id);
+  const before=await run(manifest);
+  await db.query('UPDATE pay_sandbox SET bank_dirty=false WHERE attempt_id=$1',[attempt_id]);
+  assert.ok((await compare(before,await run(manifest))).matches);
+  const result=await one('UPDATE pay_sandbox SET amount=1001 WHERE attempt_id=$1 RETURNING bank_dirty',attempt_id);
+  assert.equal(result.bank_dirty,true);
+  const diff=await compare(before,await run(manifest));
+  assert.equal(diff.matches,false);
+  assert.equal(diff.total.changed,1);
+  assert.equal(diff.rows.find(r=>r.label==='Операции тестового банка').changed,1);
+});

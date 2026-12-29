@@ -253,16 +253,46 @@ test('SKU-01 SKU-02 · сверка УТ с витриной на изолиро
 });
 
 
-test('SKU-01 SKU-02 · проверяется и строка за пределами 50 показанных фасовок',()=>{
- const {reconcile}=require('../src/services/v2/skuControl');
- const {owner,breeder,item,adult,store}=build();
- const products=Array.from({length:51},(_,i)=>({id:i+1,onec_ref:item,onec_variant:adult,onec_pack:randomUUID(),onec_units:1}));
- const rows=products.map(p=>({item,variant:adult,pack:p.onec_pack,units:1,owner:1000,breeder:800,stock:{[store]:5}}));
- const prices=products.flatMap(({id})=>[{id,kind:owner,cents:1000},{id,kind:breeder,cents:800}]);
- const stocks=[{item,variant:adult,warehouse:store,available:5,lots:[]}];
- const check=()=>reconcile(JSON.stringify({version:1,day:require('../src/delivery/runs').moscowDay(),owner,breeder,rows}),
-   {type:'ut',version:1},{products,cfg:{owner,breeder},prices,stocks});
- assert.deepEqual(check(),{packs:51,prices:102,stocks:51});
- rows[50].stock[store]=4;
- assert.throws(check,/фасовки № 51/);
+test('SKU-01 SKU-02 · большая форма УТ и сверка 51-й фасовки за пределами предпросмотра',async t=>{
+ const {one,admin,manager}=await purchase(t);
+ const {owner,breeder,item,adult,kitten,can,box,store,other,packet,settings}=build();
+ const {pages}=packet;
+ const packs=pages.Catalog_УпаковкиЕдиницыИзмерения,prices=pages[priceKey];
+ const rows=[
+   {item,variant:adult,pack:box,units:6,owner:66050,breeder:59946,stock:{[store]:1,[other]:0}},
+   {item,variant:kitten,pack:can,units:1,owner:null,breeder:3133,stock:{[store]:7,[other]:0}},
+   {item,variant:adult,pack:can,units:1,owner:11781,breeder:9991,stock:{[store]:11,[other]:3}},
+ ];
+ while(rows.length<51){
+   const pack=randomUUID();
+   packs.value.push({...packs.value[1],Ref_Key:pack});
+   for(const kind of [owner,breeder])prices.value.push({...prices.value[1],ВидЦены_Key:kind,Упаковка_Key:pack,УпаковкаЦО_Key:pack});
+   rows.push({...rows[0],pack,breeder:66050,stock:{...rows[0].stock}});
+ }
+ for(const page of [packs,prices])page['@odata.count']=page.value.length;
+ for(const [i,row] of rows.entries()){
+   await one(`INSERT INTO products(name,brand,sku,pack,price,onec_ref,onec_pack,onec_units,onec_variant)
+     VALUES ('Консервы','Пример',$1,'Фасовка',777.11,$2,$3,$4,$5)`,'Q-'+i,item,row.pack,row.units,row.variant);
+ }
+ await admin.visit('/admin/sku/settings',settings);
+ const state=()=>one('SELECT revision,price_version,stock_version FROM sku_config');
+ const before=await state();
+ const reference={version:packet.version,day:require('../src/delivery/runs').moscowDay(),owner,breeder,rows};
+ const form=()=>({revision:before.revision,snapshot:JSON.stringify(packet),control:JSON.stringify(reference)});
+ assert.ok(new URLSearchParams(form()).toString().length>100*1024);
+ const check='/admin/sku/check',publish='/admin/sku/import';
+ const page=await admin.visit(check,form(),200);
+ assert.match(page.html,/Независимая сверка пройдена.+51 фасовка.+102 цены.+102 остатка/);
+ rows[50].stock[other]=1;
+ for(const url of [check,publish]){
+   const bad=await admin.visit(url,form(),422);
+   assert.match(bad.html,/Расхождение доступного количества/);
+   const large={snapshot:'x'.repeat(4*1024*1024)};
+   await manager.visit(url,large,403);
+   await admin.visit(url,large,413);
+ }
+ assert.deepEqual(await state(),before);
+ rows[50].stock[other]=0;
+ await admin.visit(publish,form(),303);
+ assert.equal((await state()).stock_version,packet.version);
 });

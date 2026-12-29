@@ -13,6 +13,19 @@ CREATE TABLE IF NOT EXISTS pay_sandbox (
  amount bigint NOT NULL CHECK(amount>0),merchant_number text NOT NULL UNIQUE
 );
 ALTER TABLE pay_sandbox ADD COLUMN IF NOT EXISTS scenario_revision integer NOT NULL DEFAULT 1;
+-- Revisit older attempts once on upgrade and whenever a bank fact changes.
+-- Acknowledgement happens under the same row lock as reconciliation.
+ALTER TABLE pay_sandbox ADD COLUMN IF NOT EXISTS bank_dirty boolean NOT NULL DEFAULT true;
+CREATE INDEX IF NOT EXISTS pay_bank_dirty ON pay_sandbox(attempt_id) WHERE bank_dirty;
+CREATE OR REPLACE FUNCTION pay_bank_changed() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+ NEW.bank_dirty:=true;
+ RETURN NEW;
+END $$;
+CREATE OR REPLACE TRIGGER pay_bank_changed BEFORE UPDATE OF status,amount,merchant_number,bank_id ON pay_sandbox
+ FOR EACH ROW WHEN ((OLD.status,OLD.amount,OLD.merchant_number,OLD.bank_id)
+   IS DISTINCT FROM (NEW.status,NEW.amount,NEW.merchant_number,NEW.bank_id))
+ EXECUTE FUNCTION pay_bank_changed();
 CREATE TABLE IF NOT EXISTS v2_controls (
  name text PRIMARY KEY,enabled boolean NOT NULL DEFAULT true
 );

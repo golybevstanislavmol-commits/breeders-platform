@@ -86,7 +86,8 @@ async function tick(db){
     WHERE o.details->>'version'='2' AND (q.state IN ('queued','lookup') OR (q.state='accepted' AND o.status='confirmed'
       AND (s.payments_dirty OR u.issue IS NOT NULL OR NOT u.shipped OR u.paid<round(o.total*100) OR u.order_id IS NULL))
       OR EXISTS(SELECT FROM pay_attempts a WHERE a.order_id=o.id
-      AND (a.status IN ('pending','review') OR a.until_at>now()-interval '7 days') ))
+        AND (a.status IN ('pending','review') OR a.until_at>now()-interval '7 days'))
+      OR o.id IN (SELECT a.order_id FROM pay_sandbox b JOIN pay_attempts a ON a.id=b.attempt_id WHERE b.bank_dirty))
     ORDER BY q.checked_at NULLS FIRST,q.created_at
     LIMIT 60 FOR UPDATE OF o SKIP LOCKED`);
  for(const row of rows){

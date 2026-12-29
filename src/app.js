@@ -1,4 +1,4 @@
-const { sessionSecret, isPreview } = require('./config');
+const { sessionSecret, isPreview, iamEnabled } = require('./config');
 const express = require('express');
 const compression = require('compression');
 const path = require('path');
@@ -37,7 +37,13 @@ function createApp({ store, app = express() } = {}) {
     }
     next();
   });
-  app.use(express.urlencoded({ extended: false }));
+  const form = express.urlencoded({ extended: false });
+  const v2 = iamEnabled();
+  app.use((req, res, next) => {
+    // Read large UT forms in their own routes, after the administrator check.
+    if (v2 && req.method === 'POST' && /^\/admin\/sku\/(check|import)\/?$/i.test(req.path)) return next();
+    form(req, res, next);
+  });
   app.use((req, res, next) => { if (!req.body) req.body = {}; next(); }); // пустой POST без формы — не падать
   app.use(express.static(path.join(__dirname, '..', 'public')));
   app.get('/favicon.ico', (req, res) => res.sendFile(path.join(__dirname, '..', 'public/icons/favicon-32.png')));

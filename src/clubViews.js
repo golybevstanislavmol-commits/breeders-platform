@@ -25,35 +25,28 @@ function navigation(req) {
 
 function show(req,res,title,body,flash) {
   const u = req.user;
+  const front = req.path === '/';
   res.send(String(html`<!doctype html><html lang="ru"><head>
     <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
     <meta name="robots" content="noindex,nofollow"><meta name="referrer" content="${req.path.startsWith('/invite/')?'strict-origin':'same-origin'}" >
     <title>${title || 'Клуб'} · ЛигаЛап</title>${brandIcons}
-    <link rel="stylesheet" href="/style.css?v=88"><link rel="stylesheet" href="/club.css?v=1">
-    </head><body class="iam">
+    <link rel="stylesheet" href="/style.css?v=88"><link rel="stylesheet" href="/club.css?v=2">
+    ${front&&html`<link rel="stylesheet" href="/v2Landing.css?v=1">`}
+    </head><body class="${front?'public club-landing':'iam'}">
     <aside class="iam-test">Тестовый стенд · Используйте вымышленные данные. Сообщения и платежи отключены.</aside>
-    <header class="wrap iam-top"><a href="/" class="iam-brand"><img src="/brand/ligalap.svg" alt="ЛигаЛап"></a>
+    ${front?require('./v2Landing').header(!!u):html`<header class="wrap iam-top"><a href="/" class="iam-brand" aria-label="ЛигаЛап, главная"><img src="/brand/ligalap.svg" alt="ЛигаЛап"></a>
     ${u&&html`<div class="iam-short">
     ${isStaff(u)||u.is_admin?html`<a href="/manager/v2-orders">Заказы</a><a href="/manager/crm">Отдел</a>`:
       req.iam&&req.iam.status!=='denied'&&html`<a href="/app/shop">Каталог</a><a href="/app/cart">Корзина</a>`}</div>
     <details class="iam-menu"><summary>Меню</summary></details>`}
-    <nav aria-label="Клуб">${navigation(req)}${u && html`<form method="post" action="/logout"><button class="link">Выйти</button></form>`}</nav></header>
-    <main class="wrap iam-page">${flash && html`<div role="status" class="flash ${flash.type}">${flash.text}</div>`}
+    <nav aria-label="Клуб">${navigation(req)}${u && html`<form method="post" action="/logout"><button class="link">Выйти</button></form>`}</nav></header>`}
+    <main class="${front?'club-front':'wrap iam-page'}">${flash && html`<div role="status" class="flash ${flash.type}">${flash.text}</div>`}
       ${req.clubStatus}${body}
     </main>
-    <footer class="wrap iam-footer"><a href="/rules">Условия вступления</a><a href="/help">Задать вопрос</a></footer>
+    <footer class="wrap iam-footer">${!front&&html`<a href="/">Главная</a>`}<a href="/rules">Условия вступления</a><a href="/help">Задать вопрос</a></footer>
     </body></html>`));
 }
 
-function landing(){
-  return html`<section class="iam-hero"><div><strong>ЛигаЛап</strong>
-    <h1>Клуб для заводчиков и тех, кто взял у них щенка или котёнка</h1>
-    <p>Заказывайте корм для питомника, получайте наборы для малышей и помогайте их новым семьям сохранить привычный рацион.</p>
-    <a class="btn" href="/join/breeder">Подать заявку заводчика</a></div>
-    <img src="/brand/cat.svg" alt=""></section>
-    <section class="iam-paths"><a href="/family"><b>Я взял щенка или котёнка</b>Войти по приглашению или подать заявку</a>
-    <a href="/join/returning"><b>Я уже покупал у вас</b>Найти прежнее участие по телефону</a></section>`;
-}
 function family(){
   return html`<section class="panel iam-copy"><h1>Новым владельцам</h1>
     <p>Откройте ссылку от заводчика и подтвердите телефон. Если заводчик рекомендовал корм, вы увидите его в каталоге.</p>
@@ -69,4 +62,4 @@ function rules(){
     <p>Участие доступно этим двум группам. Если сомневаетесь, <a href="/help">задайте вопрос до подачи заявки</a>.</p>
     <a class="btn" href="/join/breeder">Подать заявку заводчика</a></section>`;
 }
-module.exports={show,landing,family,rules};
+module.exports={show,family,rules};

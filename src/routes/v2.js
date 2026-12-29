@@ -73,7 +73,10 @@ module.exports = function register(app) {
     res.redirect(req.user?targets.get(req.query.to)||'/app':'/login');
   });
   app.use(closeLegacy);
-  app.get('/',(req,res)=>req.user ? res.redirect('/app') : page(req,res,'Клуб для заводчиков и владельцев',views.landing()));
+  app.get('/',wrap(async(req,res)=>{
+    const content=await require('../v2Landing').landing(pool,!!req.user);
+    page(req,res,'Клуб для заводчиков и владельцев',content);
+  }));
   app.get('/family',(req,res)=>page(req,res,'Владельцам',views.family()));
   app.get('/rules',(req,res)=>page(req,res,'Как вступить',views.rules()));
   app.get('/help',wrap(async(req,res)=>page(req,res,'Помощь',html`

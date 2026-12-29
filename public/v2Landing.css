@@ -1,0 +1,100 @@
+/* Montserrat Variable, @fontsource-variable/montserrat 6.0.1 · SIL OFL 1.1 */
+@font-face {
+  font-family:Montserrat; font-style:normal; font-weight:100 900; font-display:swap;
+  src:url("/brand/montserrat/latin.woff2") format("woff2");
+}
+@font-face {
+  font-family:Montserrat; font-style:normal; font-weight:100 900; font-display:swap;
+  src:url("/brand/montserrat/cyrillic.woff2") format("woff2");
+  unicode-range:U+0400-045F,U+0490-0491,U+04B0-04B1,U+2116;
+}
+.club-front { overflow:clip; overflow-wrap:anywhere; }
+.club-front .flash { max-width:1120px; margin:20px auto 0; }
+.club-front .hero-text { gap:20px; }
+.club-front .hero::before {
+  height:100%; right:0; width:54%; opacity:.45;
+  mask-image:radial-gradient(ellipse closest-side,#000 45%,transparent 100%);
+}
+.club-front .hero-visual { flex-basis:42%; }
+.club-front .display { font-size:clamp(32px,3.9vw,47px); text-wrap:initial; }
+.club-front .paw-1 { top:55px; left:1%; }
+.club-front .paw-2 { bottom:48px; right:1%; }
+.club-front .hero-visual { padding-block:54px; }
+.club-front .display .mark { white-space:nowrap; }
+.club-front .dashes { gap:6px; }
+.club-landing .pill-top nav,.join-paths { display:flex; flex-wrap:wrap; align-items:center; gap:8px 24px; font-weight:650; font-size:15px; }
+.club-landing .pill-top nav a { color:var(--ink); }
+.club-landing .iam-footer { margin-top:28px; font-size:15px; font-weight:600; }
+.club-front a:not([class]) { text-decoration:underline; text-underline-offset:4px; text-decoration-color:#97c7e5; }
+.club-front a:not([class]):hover { text-decoration-color:currentColor; }
+.club-front .level-list { flex:2 1 540px; min-width:0; }
+.club-front .level-list .soft-card:last-child { margin:0; }
+.club-front .rules caption { font-weight:750; text-align:left; padding:6px 16px 14px; font-size:19px; }
+.club-front .rules th { letter-spacing:0; text-transform:none; font-size:14px; }
+.club-front .soft-card p { margin:12px 16px 6px; font-size:14px; }
+.club-front .yellow-card { justify-content:center; }
+.club-front .section.last { padding-top:40px; }
+.club-front .grid4 { grid-template-columns:repeat(4,minmax(0,1fr)); }
+.club-front .tile { padding:26px; }
+.club-front .tile p { font-size:16px; }
+@media(max-width:1080px) {
+  .club-front .hero { gap:32px; }
+  .club-front .hero-text { flex-basis:48%; }
+  .club-front .hero-visual { flex:1 1 40%; }
+  .club-front .hero-text .btn-cta,.club-front .hero-text .btn-ghost { font-size:15px; padding:12px 18px; }
+  .club-front .grid4 { grid-template-columns:repeat(2,minmax(0,1fr)); }
+  .club-landing .pill-top nav { gap:14px; font-size:14px; }
+}
+@media(max-width:940px) {
+  .club-landing .pill-top nav { display:none; }
+  .club-front .hero { padding-top:36px; }
+  .club-front .hero-text { flex-basis:100%; }
+  .club-front .hero-visual { flex:0 1 460px; margin:auto; }
+  .club-front .hero::before { height:46%; top:auto; bottom:0; width:100%; }
+  .club-front .demo-card { width:350px; }
+  .club-front .section { padding-top:60px; gap:24px; }
+  .club-front .yellow-card { flex-direction:row; align-items:center; justify-content:flex-start; flex-basis:100%; }
+  .club-front .yellow-card .big { flex-shrink:0; }
+  .club-front .final-cat { width:165px; }
+}
+@media(max-width:720px) {
+  .club-landing .wrap { padding-inline:18px; }
+  .club-landing .iam-test { font-size:11px; }
+  .club-landing .pill-top { margin-top:14px; border-radius:36px; padding:8px 8px 8px 16px; gap:4px; justify-content:space-between; }
+  .club-landing .pill-top .brand { width:auto; }
+  .club-landing .brand img { width:106px; height:auto; }
+  .club-landing .pill-actions a { padding:10px 12px; font-size:13px; }
+  .club-front .hero-visual { display:flex; max-width:100%; }
+  .club-front .hero-text { gap:18px; }
+  .club-front .hero { padding-top:28px; gap:38px; }
+  .club-front .lbl { font-size:12px; padding:6px 12px; }
+  .club-front .display { font-size:clamp(26px,7.7vw,40px); }
+  .club-front .hero-text .btn-row { gap:8px; }
+  .club-front .hero-text .btn-cta,.club-front .hero-text .btn-ghost { padding:13px 15px; font-size:14px; }
+  .club-front .join-paths { gap:12px; }
+  .club-front .btn-row a { justify-content:center; }
+  .club-front .demo-card { padding:18px; }
+  .club-front .lines>div { font-size:14px; }
+  .club-front .grid4 { grid-template-columns:1fr; }
+  .club-front .tile { padding:22px; }
+  .club-front .yellow-card { padding:22px; gap:18px; }
+  .club-front .yellow-card p { font-size:14px; }
+  .club-front .yellow-card .big { font-size:27px; }
+  .club-front .rules { font-size:14px; }
+  .club-front .rules td,.club-front .rules th { padding:12px 8px; }
+  .club-front .rules th { font-size:12px; }
+  .club-front .soft-card { padding:8px; }
+  .club-front .soft-card p { margin:10px; }
+  .club-front .tg-promo { padding:18px; }
+  .club-front .final-cta { padding-bottom:160px; }
+  .club-front .final-cta a { width:100%; font-size:15px; padding:12px; }
+  .club-landing .iam-footer { flex-wrap:wrap; }
+}
+@media(max-width:380px) {
+  .club-landing .pill-actions a { font-size:12px; padding:9px 8px; }
+  .club-landing .brand img { width:92px; }
+  .club-front .btn-row { width:100%; }
+  .club-front .btn-row a { width:100%; }
+  .club-front .yellow-card { display:block; }
+  .club-front .yellow-card .big { margin-bottom:10px; }
+}

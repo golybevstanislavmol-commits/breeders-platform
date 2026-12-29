@@ -165,6 +165,57 @@ function initials(name) {
 
 const eyebrow = (text) => html`<div class="lbl">${text}</div>`;
 
+function landingVisual(exampleAction = 'Друг сделал первый заказ', examplePoints = RULES.referrer) {
+  return html`<div class="hero-visual" aria-hidden="true">
+      <div class="halo"></div>
+      ${PAW('paw paw-1', '#61CCF5')}${PAW('paw paw-2', '#F35D6B')}
+      <div class="demo-card">
+        <div class="demo-head"><b>Ваш питомник</b><span class="tag">Пример</span></div>
+        <div class="balance"><span>Баллов на балансе</span><b>470</b><span>= 470 ₽ скидки</span></div>
+        <div class="lines">
+          <div><span>Видеоотзыв принят</span><b class="plus">+${pts(RULES.reviewVideo)}</b></div>
+          <div><span>${exampleAction}</span><b class="plus">+${pts(examplePoints)}</b></div>
+          <div><span>Оплата заказа баллами</span><b class="minus">−230</b></div>
+        </div>
+      </div>
+      <div class="float f1">Помёт: 6 щенков</div>
+      <div class="float f2">Новая заявка с сайта</div>
+    </div>`;
+}
+
+function landingTools({club = false} = {}) {
+  return html`<section class="wrap section" id="tools">
+    <div class="section-head">${eyebrow('Инструменты питомника · бесплатно')}<h2 class="h2">Сайт, заявки и календарь — всё в кабинете</h2>
+      <p class="lead">Участники клуба ведут питомник прямо в личном кабинете: показывают животных и малышей, собирают заявки покупателей и не забывают о прививках.</p></div>
+    <div class="grid3 tools">
+      <div class="tile"><div class="ic">${ICON.site}</div><h3>Сайт питомника</h3><p>${club ? 'Покажите родителей, помёты и фотографии малышей. Опубликуйте страницу и поделитесь ссылкой с будущими владельцами.' : html`Свой адрес вида <b>имя.ligalap.ru</b>: производители с родословной и тестами здоровья, помёты, галерея, отзывы и контакты в мессенджерах. Собирается за вечер, без дизайнера.`}</p></div>
+      <div class="tile"><div class="ic">${ICON.paw}</div><h3>Карточки малышей</h3><p>У каждого щенка или котёнка — окрас, класс (пет, брид, шоу), цена и фото. Статус «свободен», «бронь» или «продан» сразу виден на сайте.</p></div>
+      <div class="tile"><div class="ic">${ICON.list}</div><h3>Анкета и лист ожидания</h3><p>Покупатель заполняет анкету: пол, класс, окрас, сроки, условия. Заявки встают в очередь, а система подсказывает, какой малыш подходит под пожелания.</p></div>
+      <div class="tile"><div class="ic">${ICON.cal}</div><h3>Календарь питомника</h3><p>Прививки, обработки, течки, выставки — с повтором через нужное число дней. Роды, разъезд и прививки малышей календарь посчитает сам и предложит добавить.</p></div>
+      <div class="tile"><div class="ic">${ICON.bell}</div><h3>Напоминания в Telegram</h3><p>${club ? 'Выберите, как часто получать сводку календаря. На тестовом стенде сообщения не отправляются.' : 'Полная сводка календаря каждый день или раз в неделю — в удобное вам время. О новой заявке с сайта бот сообщит сразу.'}</p></div>
+      <div class="tile"><div class="ic">${ICON.stack}</div><h3>Несколько питомников</h3><p>Ведёте разные породы или помогаете коллеге? В одном аккаунте можно завести до 10 питомников — у каждого свой сайт, заявки и календарь.</p></div>
+    </div>
+    <div class="tg-promo">
+      <div class="tg-promo-text">
+        <h3>${club ? 'Пример сводки в Telegram' : 'Сводка приходит сама'}</h3>
+        <p>${club ? 'В одном сообщении собраны ближайшие события питомника. Так удобно сверять планы на день и на неделю.' : 'Подключите Telegram в один клик и выберите, как часто получать сводку: каждый день или раз в неделю, в нужный час. Изменить можно на сайте или прямо в боте.'}</p>
+        <ul class="dashes"><li>Что просрочено, что сегодня и завтра, что на неделе</li><li>Новые заявки покупателей — сразу</li><li>Без лишних уведомлений: частоту выбираете вы</li></ul>
+      </div>
+      <div class="tg-bubble" aria-hidden="true">
+        <div class="tg-bubble-head"><span class="tg-ava">К</span><b>Клуб заводчиков</b><span>бот</span></div>
+        <div class="tg-msg">
+          <p>🗓 <b>Календарь питомника</b></p>
+          <p><b>Сегодня</b><br>• Обработка от паразитов — Аврора</p>
+          <p><b>Завтра</b><br>• Первая прививка малышам: Аврора × Буран</p>
+          <p><b>На неделе</b><br>• Национальная выставка — 24.01<br>• Разъезд по новым домам — 26.01</p>
+          <span class="tg-time">9:00</span>
+        </div>
+        <div class="tg-msg tg-alert"><p>🐾 <b>Новая заявка</b> — «Северный ветер»<br>Анна, Санкт-Петербург: девочка, шоу, весна</p><span class="tg-time">13:42</span></div>
+      </div>
+    </div>
+  </section>`;
+}
+
 function landing({ tiers = [] } = {}) {
   return html`
   <section class="wrap hero">
@@ -183,21 +234,7 @@ function landing({ tiers = [] } = {}) {
         <a href="#tools" class="btn-ghost">Что внутри</a>
       </div>
     </div>
-    <div class="hero-visual" aria-hidden="true">
-      <div class="halo"></div>
-      ${PAW('paw paw-1', '#61CCF5')}${PAW('paw paw-2', '#F35D6B')}
-      <div class="demo-card">
-        <div class="demo-head"><b>Ваш питомник</b><span class="tag">Пример</span></div>
-        <div class="balance"><span>Баллов на балансе</span><b>470</b><span>= 470 ₽ скидки</span></div>
-        <div class="lines">
-          <div><span>Видеоотзыв принят</span><b class="plus">+${pts(RULES.reviewVideo)}</b></div>
-          <div><span>Друг сделал первый заказ</span><b class="plus">+${pts(RULES.referrer)}</b></div>
-          <div><span>Оплата заказа баллами</span><b class="minus">−230</b></div>
-        </div>
-      </div>
-      <div class="float f1">Помёт: 6 щенков</div>
-      <div class="float f2">Новая заявка с сайта</div>
-    </div>
+    ${landingVisual()}
   </section>
 
   <section class="wrap section" id="how">
@@ -210,36 +247,7 @@ function landing({ tiers = [] } = {}) {
     </div>
   </section>
 
-  <section class="wrap section" id="tools">
-    <div class="section-head">${eyebrow('Инструменты питомника · бесплатно')}<h2 class="h2">Сайт, заявки и календарь — всё в кабинете</h2>
-      <p class="lead">Участники клуба ведут питомник прямо в личном кабинете: показывают животных и малышей, собирают заявки покупателей и не забывают о прививках.</p></div>
-    <div class="grid3 tools">
-      <div class="tile"><div class="ic">${ICON.site}</div><h3>Сайт питомника</h3><p>Свой адрес вида <b>имя.ligalap.ru</b>: производители с родословной и тестами здоровья, помёты, галерея, отзывы и контакты в мессенджерах. Собирается за вечер, без дизайнера.</p></div>
-      <div class="tile"><div class="ic">${ICON.paw}</div><h3>Карточки малышей</h3><p>У каждого щенка или котёнка — окрас, класс (пет, брид, шоу), цена и фото. Статус «свободен», «бронь» или «продан» сразу виден на сайте.</p></div>
-      <div class="tile"><div class="ic">${ICON.list}</div><h3>Анкета и лист ожидания</h3><p>Покупатель заполняет анкету: пол, класс, окрас, сроки, условия. Заявки встают в очередь, а система подсказывает, какой малыш подходит под пожелания.</p></div>
-      <div class="tile"><div class="ic">${ICON.cal}</div><h3>Календарь питомника</h3><p>Прививки, обработки, течки, выставки — с повтором через нужное число дней. Роды, разъезд и прививки малышей календарь посчитает сам и предложит добавить.</p></div>
-      <div class="tile"><div class="ic">${ICON.bell}</div><h3>Напоминания в Telegram</h3><p>Полная сводка календаря каждый день или раз в неделю — в удобное вам время. О новой заявке с сайта бот сообщит сразу.</p></div>
-      <div class="tile"><div class="ic">${ICON.stack}</div><h3>Несколько питомников</h3><p>Ведёте разные породы или помогаете коллеге? В одном аккаунте можно завести до 10 питомников — у каждого свой сайт, заявки и календарь.</p></div>
-    </div>
-    <div class="tg-promo">
-      <div class="tg-promo-text">
-        <h3>Сводка приходит сама</h3>
-        <p>Подключите Telegram в один клик и выберите, как часто получать сводку: каждый день или раз в неделю, в нужный час. Изменить можно на сайте или прямо в боте.</p>
-        <ul class="dashes"><li>Что просрочено, что сегодня и завтра, что на неделе</li><li>Новые заявки покупателей — сразу</li><li>Без лишних уведомлений: частоту выбираете вы</li></ul>
-      </div>
-      <div class="tg-bubble" aria-hidden="true">
-        <div class="tg-bubble-head"><span class="tg-ava">К</span><b>Клуб заводчиков</b><span>бот</span></div>
-        <div class="tg-msg">
-          <p>🗓 <b>Календарь питомника</b></p>
-          <p><b>Сегодня</b><br>• Обработка от паразитов — Аврора</p>
-          <p><b>Завтра</b><br>• Первая прививка малышам: Аврора × Буран</p>
-          <p><b>На неделе</b><br>• Национальная выставка — 24.01<br>• Разъезд по новым домам — 26.01</p>
-          <span class="tg-time">9:00</span>
-        </div>
-        <div class="tg-msg tg-alert"><p>🐾 <b>Новая заявка</b> — «Северный ветер»<br>Анна, Санкт-Петербург: девочка, шоу, весна</p><span class="tg-time">13:42</span></div>
-      </div>
-    </div>
-  </section>
+  ${landingTools()}
 
   <section class="wrap section">
     <div class="section-head">${eyebrow('Баллы')}<h2 class="h2">Понятные правила. Баллы не сгорают</h2></div>
@@ -646,6 +654,6 @@ function pointsPage({ balance, history, loy, promos = [] }) {
 module.exports = {
   tgCard,
   tierNeeds, tiersTable, tierCard, promoList,
-  layout, manifest, landing, rulesPage, authForm, dashboard, profilePage, littersPage, reviewsPage, invitePage, pointsPage,
+  layout, manifest, landing, landingTools, landingVisual, rulesPage, authForm, dashboard, profilePage, littersPage, reviewsPage, invitePage, pointsPage,
   badge, ORDER_STATUS, REVIEW_STATUS, LITTER_STATUS, BRAND, ICON, plural, META_NOTE, netLabel,
 };

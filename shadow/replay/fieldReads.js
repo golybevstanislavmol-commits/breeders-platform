@@ -81,7 +81,7 @@ async function stock(get,inventory){
 // snapshot. Ignore optional legacy tables when this is a training database.
 async function snapshot(db,schema,catalog){
  const has=(table,keys)=>keys.split(' ').every(k=>schema.get(table)?.has(k));
- const result={mini:new Map(),inventory:[],products:new Map()};
+ const result={mini:new Map(),inventory:[],products:new Map(),scenarios:await require('./scenarios').sample(db,has)};
  if(has('users','id tg_user_id tg_auto tg_login_epoch access_epoch role is_admin desk_guest')&&has('orders','id user_id')){
    // Grouped counts also cover people who have never placed an order.
    const {rows:[profiles]}=await db.query(`SELECT count(*)::int AS directory,

@@ -81,3 +81,22 @@ test('Указание курьеру проверяется по типу оп�
  assert.equal(E06.different,3);assert.equal(E06.nonCash,1);assert.equal(E06.settled,1);
  assert.equal(E06.changedBalance,1);assert.equal(E06.unverified,1);
 });
+
+test('Доставки сверяются порциями, кэш сохраняет каждую версию. В сводке нет сумм и номеров заказов.',async()=>{
+ const r=checks.begin(),cache=new Map();
+ r.queue=Array.from({length:38},(_,i)=>({ref:guid(i+1),version:'a',id:String(i+42711),method:'cash',total:250000,site:255151,bill:255151}));
+ let calls=0;
+ const reader={delivery:async a=>{calls++;assert.ok(a.length<=16);return a.map(x=>({id:x.id,printed:255151,point:true,bound:true}))}};
+ for(let i=0;i<2;i++){
+   const rep=checks.end(r,{});
+   for(const job of checks.schedule(rep,reader,cache,Date.now))await job();
+   assert.equal(calls,3);
+   const agg=checks.aggregate(rep);
+   assert.equal(rep.diffs.length,38);
+   assert.equal(agg.cards.E06.matchesBill,38);
+   assert.equal(agg.cards.E06.matchesSite,38);
+   assert.equal(agg.cards.E08.checked,38);
+   assert.doesNotMatch(JSON.stringify(agg),/42711|255151/);
+   r.cards=checks.begin().cards;
+ }
+});

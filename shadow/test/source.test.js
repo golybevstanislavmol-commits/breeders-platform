@@ -115,10 +115,22 @@ if (process.env.NODE_ENV === 'test' && process.env.TEST_DATABASE_URL) {
       assert.equal(minimal[0].related.ut,null);
       assert.deepEqual(minimal[0].related.points,[]);
       await db.query(schema('club') + schema('storefront') + schema('onec-exchange'));
+      await db.query(schema('promotions')+`
+        CREATE TABLE verified_phones(uid int, main boolean);
+        CREATE TABLE archive_groups(reviewed_at timestamptz,roles jsonb);
+        INSERT INTO verified_phones VALUES (1,true),(1,false);
+        INSERT INTO archive_groups VALUES (now(),'{"secret":"additional"}'),(NULL,'{"secret":"additional"}');
+        INSERT INTO product_offers(title,rule,starts_on,ends_on) VALUES ('Private','{"mode":"gift"}',current_date,current_date);
+      `);
       const audit={};
       await db.query(`INSERT INTO products(brand,name,price,sku,onec_units) VALUES('B','C',700,'K-11',6);
         UPDATE orders SET items= jsonb_set(items,'{0,product_id}','1') WHERE id=1`);
       await scan(url,()=>{},{audit});
+      assert.deepEqual(audit.fields.scenarios.C03,{extra:1,reviewed:1});
+      assert.equal(audit.fields.scenarios.S10.gifts,1);
+      assert.equal(audit.fields.scenarios.E11.addresses,0);
+      assert.equal(audit.fields.scenarios.C08.requests,0);
+      assert.doesNotMatch(JSON.stringify(audit.fields.scenarios),/secret|Private/);
       assert.equal(audit.control.orders,205);
       assert.equal(audit.control.open,205);
       assert.equal(audit.control.live,0);

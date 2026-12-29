@@ -124,7 +124,7 @@ async function columnsFor(db, names) {
 }
 
 async function layout(db) {
-  const schema = await columnsFor(db, [...new Set([...Object.keys(tables),'onec_series_stock',...require('./replay/history').names])]);
+  const schema = await columnsFor(db, [...new Set([...Object.keys(tables),'onec_series_stock',...require('./replay/scenarios').names,...require('./replay/history').names])]);
   for (const [table, required] of [
     ['orders', 'id user_id items status total created_at updated_at'],
     ['users', 'id name phone'],

@@ -26,7 +26,7 @@ function mark(t,id,problem=false){
 }
 function begin(){
  const cards=Object.fromEntries(Object.keys(labels).map(k=>[k,{checked:0,review:0,ids:[],alerts:[]}]));
- return {cards,queue:[],errors:0,stockIds:new Set(),accounts:new Set(),bank:new Map()};
+ return {cards,queue:[],errors:0,stockIds:new Set(),accounts:new Set(),bank:new Map(),partial:{partial:0,held:0},diffs:[]};
 }
 function add(t,k,n=1){t[k]=(t[k]||0)+n}
 function observe(r,row,input){
@@ -61,11 +61,21 @@ function observe(r,row,input){
      if(posted&&active.length===1&&!reason)add(E01,'billed');
      if(reason)add(E01,'invoiceIssues');
      if(mismatch)add(E01,'amountIssues');
+     if(mismatch||reason){
+       const bill=active.length===1?active[0].totalCents:null;
+       r.diffs.push({id,site:total&&!total.provisional?total.total:null,total:ut.totalCents,bill});
+       if(mismatch&&total.fee>0&&total.goods===ut.totalCents)add(E01,'feeGap');
+     }
    }
  }
  const attempts=list(a.payments),record=attempts.length?attempts:a.payment?[a.payment]:[];
  const bank=record.filter(p=>returnPayments.identifier(p.bank_id));
  const cash=balance&&Number(a.ut_payment.paid)>0;
+ if(cash&&Number(a.ut_payment.due)>0){
+   r.partial.partial++;
+   if(record.length||o.delivery_status||o.warehouse_status||a.ut?.shipment?.stage||reason||mismatch||active.length!==1||
+     o.status!=='confirmed'||d.payment_review)r.partial.held++;
+ }
  const confirmed=bank.filter(p=>['paid','partial','refunded'].includes(p.bank_state||p.state)&&money(p.amount_kopecks)>0);
  const charged=confirmed.length>0;
  const returned=confirmed.filter(p=>['partial','refunded'].includes(p.bank_state||p.state));
@@ -125,7 +135,8 @@ function observe(r,row,input){
    if(warning)add(E06,'legacyAlert');
    if(posted||warning)mark(E06,id,review);
    if(posted&&ut.version)r.queue.push({id,version:ut.version,ref:linked,review,
-     method:d.payment,expected:balance?Number(a.ut_payment.due):null,total:ut.totalCents});
+     method:d.payment,expected:balance?Number(a.ut_payment.due):null,total:ut.totalCents,
+     site:total&&!total.provisional?total.total:null,bill:active.length===1?active[0].totalCents:null});
  }
  const units=list(info?.returns);
  if(charged||cash||units.length){
@@ -158,12 +169,13 @@ function end(r,input){
  }
  r.queue.sort((a,b)=>Number(b.review)-Number(a.review)||Number(b.id)-Number(a.id));
  const seen=new Set();
- const deliveries=r.queue.filter(x=>!seen.has(x.ref)&&seen.add(x.ref)).slice(0,16);
+ const deliveries=r.queue.filter(x=>!seen.has(x.ref)&&seen.add(x.ref)).slice(0,96);
+ r.cards.E08.selected=deliveries.length;
  const inventory=input.fields?.inventory||[];
  const jobs=[];
- if(deliveries.length)jobs.push({type:'delivery',args:deliveries});
+ for(let i=0;i<deliveries.length;i+=16)jobs.push({type:'delivery',slot:'delivery'+i,args:deliveries.slice(i,i+16)});
  if(inventory.length)jobs.push({type:'stock',args:inventory});
- return {cards:r.cards,errors:r.errors,jobs};
+ return {cards:r.cards,errors:r.errors,jobs,diffs:r.diffs,scenarios:{...input.fields?.scenarios,E03:r.partial}};
 }
 function schedule(report,reader,cache,clock){
  const {jobs,cards}=report;
@@ -172,7 +184,7 @@ function schedule(report,reader,cache,clock){
    if(job.type==='stock'){
      E12.direct=value;E12.at=at;return;
    }
-   E06.at=E08.at=at;
+   E06.at=E08.at=Math.max(at,E06.at||0);
    for(const [i,entry] of value.entries()){
      const ref=job.args[i];
      if(entry.stale){add(E08,'stale');continue}
@@ -184,7 +196,14 @@ function schedule(report,reader,cache,clock){
        const issue=entry.invalid?'malformed':n>ref.total?'aboveTotal':expected===null?null:
          n===expected?null:!instruction.onReceipt(ref.method)?'nonCash':expected===0?'settled':'changedBalance';
        const bad=!!issue;
-       if(issue)add(E06,issue);
+       if(issue){
+         add(E06,issue);
+         if(n!==null&&n===ref.site)add(E06,'matchesSite');
+         if(n!==null&&n===ref.bill)add(E06,'matchesBill');
+         const row=report.diffs.find(x=>x.id===ref.id);
+         if(row)row.printed=n;
+         else report.diffs.push({id:ref.id,site:ref.site,total:ref.total,bill:ref.bill,printed:n});
+       }
        if(bad){add(E06,'different');if(!ref.review){E06.review++;flagged(E06,ref.id)}}
        else if(expected===null)add(E06,'unverified');
      }
@@ -198,12 +217,13 @@ function schedule(report,reader,cache,clock){
  for(const job of jobs){
    if(!reader?.[job.type])continue;
    const key=createHash('sha256').update(JSON.stringify(job.args)).digest('hex');
-   const last=cache.get(job.type);
+   const slot=job.slot||job.type;
+   const last=cache.get(slot);
    if(last?.key===key&&clock()-last.at<900000){apply(job,last.data,last.at);continue}
    pending.push(async()=>{
      try{
        const data=await reader[job.type](job.args);
-       const at=clock();cache.set(job.type,{key,at,data});apply(job,data,at);
+       const at=clock();cache.set(slot,{key,at,data});apply(job,data,at);
      }catch(err){
        report.errors++;
        cards[job.type==='delivery'?'E08':'E12'].readError=1;
@@ -225,6 +245,6 @@ function aggregate(report,archive){
    totals.E07.returns=ledger.returns;
    totals.E07.corrections=ledger.corrections;
  }
- return {errors:report.errors,cards:totals};
+ return {errors:report.errors,cards:totals,scenarios:report.scenarios};
 }
 module.exports={begin,observe,end,schedule,aggregate,labels};

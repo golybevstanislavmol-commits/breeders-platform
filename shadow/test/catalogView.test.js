@@ -14,7 +14,7 @@ const rows=[sample,
     pet:'cat',category:'wet',name:'Лосось',features:[],description:'',in_stock:false,
     cover:null,photos:[],breeder:7500,owner:9500}];
 const snapshot={at:'2026-12-28T00:00:00Z',products:rows,priceState:'ready',ownerLabel:'Розничная',pricesAt:'2026-12-28T02:00:00Z'};
-const view=(search='',data=snapshot)=>catalog({snapshot:data,token:'csrf-test',query:new URLSearchParams(search)}).replaceAll('\u00a0',' ');
+const view=(search='',data=snapshot,availability)=>catalog({snapshot:data,availability,token:'csrf-test',query:new URLSearchParams(search)}).replaceAll('\u00a0',' ');
 const shown=html=>Array.from(html.matchAll(/class="catalog-card" data-id="(\d+)"/g),m=>Number(m[1]));
 
 test('Вид цены сохраняется при поиске, смене фасовки и снимка',()=>{
@@ -109,4 +109,63 @@ test('Исключённая позиция поясняется только п
   assert.match(both,/Найдено · 1 из 3/);
   assert.match(both,/Нет связи с 1С/);
   assert.doesNotMatch(both,/выключен|положительной цены/);
+});
+
+const availability={at:'2026-12-29T03:17:00Z',stocks:new Map([
+  [11,{Варшавка:0,СПБ:null,internal:'private-value'}],
+  [12,{Варшавка:0,Краснодар:0,СПБ:0}],
+  [13,{Варшавка:42,СПБ:0}],
+  [999,{Варшавка:12345678}]
+])};
+
+test('У обеих ролей складские остатки и их время берутся из отдельного снимка, цены остаются разными',()=>{
+  for(const kind of ['breeder','owner']){
+    const page=stock=>view({kind,stock},snapshot,availability);
+    const all=page('');
+    assert.deepEqual(shown(all),[11,12,13]);
+    assert.match(all,/Остатки на 29\.12\.(?:20)?26,\s*06:17 МСК/);
+    assert.doesNotMatch(all,/private-value|12 345 678|12345678/);
+    assert.equal(all.match(/class="catalog-balances"/g).length,3);
+    assert.match(all,kind==='breeder'?/1 234,56 ₽/:/2 456,78 ₽/);
+    assert.doesNotMatch(all,kind==='breeder'?/2 456,78 ₽/:/1 234,56 ₽/);
+    assert.deepEqual(shown(page('yes')),[13]);
+    assert.deepEqual(shown(page('no')),[12]);
+    assert.deepEqual(shown(page('unknown')),[11]);
+    assert.deepEqual(shown(page('Варшавка')),[13]);
+    assert.deepEqual(shown(page('СПБ')),[]);
+    assert.deepEqual(shown(page('Краснодар')),[]);
+    const detail=view({kind,id:13},snapshot,availability);
+    assert.match(detail,/<dt>Москва<\/dt>\s*<dd class="in">42 шт\.<\/dd>/);
+    assert.match(detail,/<dt>Краснодар<\/dt>\s*<dd[^>]*><span aria-label="Нет данных">—<\/span>/);
+    assert.match(detail,/<dt>Санкт-Петербург<\/dt>\s*<dd[^>]*>0 шт\.<\/dd>/);
+  }
+});
+
+test('У каждой фасовки свой остаток, при смене сохраняются роль и складской фильтр',()=>{
+  const refreshed={...availability,stocks:new Map([[11,{Краснодар:7700}],[12,{СПБ:1}]])};
+  const first=view('kind=owner&id=11&stock=Краснодар',snapshot,refreshed);
+  assert.match(first,/7 700 шт\./);
+  assert.doesNotMatch(first,/>1 шт\./);
+  assert.ok(first.includes('href="/catalog?kind=owner&amp;stock='+encodeURIComponent('Краснодар')+'&amp;id=12"'));
+  const second=view('kind=owner&id=12',snapshot,refreshed);
+  assert.match(second,/>1 шт\./);
+  assert.doesNotMatch(second,/7 700 шт\./);
+  assert.deepEqual(shown(view('stock=Краснодар',snapshot,refreshed)),[11]);
+  assert.deepEqual(shown(view('stock=СПБ',snapshot,refreshed)),[12]);
+  assert.deepEqual(shown(view('stock=unknown',snapshot,refreshed)),[13]);
+});
+
+test('Пропуски и недостоверные значения не становятся нулём или признаком наличия',()=>{
+  const partial={...availability,stocks:new Map([
+    [11,null],[12,Object.create({СПБ:5})],[13,{Краснодар:-1,Варшавка:1.2,СПБ:'3'}]
+  ])};
+  const unknown=view('stock=unknown',snapshot,partial);
+  assert.deepEqual(shown(unknown),[11,12,13]);
+  assert.doesNotMatch(unknown,/\d шт\./);
+  assert.deepEqual(shown(view('stock=no',snapshot,partial)),[]);
+  assert.deepEqual(shown(view('stock=yes',snapshot,partial)),[]);
+  assert.deepEqual(shown(view('stock=yes')),[11,12]);
+  assert.deepEqual(shown(view('stock=no')),[13]);
+  assert.deepEqual(shown(view('stock=unknown')),[11,12,13]);
+  assert.doesNotMatch(view(),/Остатки на|catalog-balances|В наличии · Москва|value="unknown"/);
 });

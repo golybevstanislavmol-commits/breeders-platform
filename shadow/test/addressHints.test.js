@@ -152,3 +152,69 @@ test('A private diagnostic exposes only provider status and only when asked by t
   const offline=fixture({response:()=>{throw Error('offline')}});
   assert.equal((await offline.suggest(address,debug)).providerStatus,0);
 });
+
+test('Offline indicator distinguishes provider success, outage, cooldown and missing credentials',async()=>{
+  const service=fixture();
+  assert.equal((await service.suggest(address,live())).offline,false);
+  const local=fixture({env:{...configured,SHADOW_YANDEX_SUGGEST_KEY:''}});
+  assert.equal((await local.suggest(address,live())).offline,true);
+  assert.equal((await local.suggest(address)).offline,undefined);
+  assert.equal((await local.suggest({city:'Моск'},live())).offline,undefined);
+  assert.equal(local.calls.length,0);
+  for(const response of [()=>({status:429,ok:false}),()=>({status:500,ok:false}),()=>{throw Error('offline')}]){
+    const f=fixture({response});
+    for(let i=0;i<2;i++)assert.equal((await f.suggest(address,live())).offline,true);
+    assert.equal(f.calls.length,1);
+  }
+});
+
+test('Forbidden responses expose only a fixed category in private diagnostics',async()=>{
+  for(const [message,reason] of [
+    ['Forbidden by HTTP referrer restriction','referer'],
+    ['Недопустимый домен','referer'],
+    ['IP address is not allowed for this key','ip'],
+    ['ApiKeyQuotaExceeded','quota'],
+    ['Invalid API key','key'],
+    ['Неверный ключ','key'],
+    ['Forbidden','denied'],
+    ['Неизвестная ошибка','unknown']
+  ]){
+    const response=()=>new Response(JSON.stringify({message,detail:'sensitive-placeholder unit-test-key'}),{status:403});
+    const f=fixture({response});
+    const liveAnswer=await f.suggest(address,live());
+    assert.equal(liveAnswer.offline,true);
+    assert.ok(!('providerReason' in liveAnswer)&&!('providerStatus' in liveAnswer));
+    const paused=await f.suggest(address,{...live(),diagnostics:true});
+    assert.equal(paused.providerStatus,-1);
+    assert.equal(paused.providerReason,reason);
+    assert.equal(f.calls.length,1);
+    const diagnostic=await fixture({response}).suggest(address,{...live(),diagnostics:true});
+    assert.equal(diagnostic.providerStatus,403);
+    assert.equal(diagnostic.providerReason,reason);
+    for(const answer of [liveAnswer,paused,diagnostic]){
+      assert.doesNotMatch(JSON.stringify(answer),/sensitive-placeholder|unit-test-key/);
+      assert.ok(!JSON.stringify(answer).includes(message));
+    }
+  }
+});
+
+test('Local parsing preserves a city, street and building, including a house without a preceding comma',async()=>{
+  const f=fixture({env:{}});
+  for(const [city,street] of [
+    ['Москва','ул. Дыбенко 9'],['Рязань','ул. Чапаева 12'],
+    ['Санкт-Петербург','Невский проспект 13'],['Казань','ул. Баумана, д. 4'],
+    ['Омск','улица Ленина, д. 9 к. 1'],['Московская область, Химки','улица Мира 6']
+  ]){
+    for(const input of [{city,street},{street:city+', '+street+', кв. 901, домофон 593'}]){
+      const result=await f.suggest(input,live());
+      assert.deepEqual(result.choices[0],{city,street,source:'Введённый адрес',hasHouse:true});
+      assert.equal(result.complete,true);
+      assert.equal(result.matched,false);
+      assert.doesNotMatch(JSON.stringify(result),/901|593|Яндекс/);
+    }
+  }
+  assert.equal((await f.suggest({street:'Москва, ул. Дыб'},live())).choices[0].hasHouse,false);
+  const prefix=await f.suggest({city:'Нижний Нов'},live());
+  assert.ok(prefix.choices.some(c=>c.city.includes('Нижний Новгород')));
+  assert.equal(f.calls.length,0);
+});

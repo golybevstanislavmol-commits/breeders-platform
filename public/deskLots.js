@@ -1,7 +1,7 @@
 'use strict';
 
 // Снимок нужен для предварительного подбора. Окончательная проверка — в 1С.
-window.deskLots = function ({cart, dialog, form, node, button, stockSeries, totals, sizePicker, stores}) {
+window.deskLots = function ({cart, dialog, form, node, button, stockSeries, totals, sizePicker, stores, updateStock}) {
   // Если подарок уже был в заказе, для отгрузки учитываем обе части строки.
   const lotQty = line => line.offerQty ?? line.qty;
   const el = name => dialog.querySelector('#df-lot-' + name);
@@ -88,6 +88,7 @@ window.deskLots = function ({cart, dialog, form, node, button, stockSeries, tota
         for (const p of batch) {
           const item = data?.items?.find(row => row.id === p.id && (row.sku || '') === (p.sku || ''));
           stock.set(p.id, item || {unknown: true});
+          if(item)updateStock?.(item);
         }
       }
       loading = null;

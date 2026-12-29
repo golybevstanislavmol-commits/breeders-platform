@@ -48,14 +48,14 @@ async function pickupRows(db){
       pickupKeys.every(k=>r[k]==null||typeof r[k]==='string'&&!containsGuid.test(r[k])))
     .map(r=>Object.fromEntries(pickupKeys.map(k=>[k,r[k]??''])));
 }
-function amounts(data){
+function amounts(data,explicit=false){
   if(!data||typeof data!=='object'||Array.isArray(data))return null;
   const result={};
   for(const store of stores){
     const n=data[store];
     if(n==null)continue;
     if(!Number.isSafeInteger(n))return null;
-    if(n>0)result[store]=n;
+    if(n>0||explicit&&n===0)result[store]=n;
   }
   return result;
 }
@@ -68,19 +68,19 @@ async function stockRows(db,warehouses){
       JOIN unnest($1::text[], $2::text[]) AS w(id,store) ON w.id=s.warehouse::text
       WHERE ${fresh} AND s.available IS NOT NULL
     )
-    SELECT p.id::int, p.store_stock::jsonb AS amounts FROM public.products p
+    SELECT p.id::int, p.store_stock::jsonb AS amounts,false AS unpriced FROM public.products p
       WHERE p.price>0 AND ${allowed}
     UNION ALL
     SELECT p.id::int, jsonb_object_agg(s.store,floor(s.available::numeric/p.onec_units))
-        FILTER (WHERE s.store IS NOT NULL)
+        FILTER (WHERE s.store IS NOT NULL),true
       FROM public.products p LEFT JOIN balances s ON ${sameGroup}
       WHERE p.price=0 AND ${allowed} GROUP BY p.id`,
     [[...warehouses.values()],[...warehouses.keys()]]);
-  return new Map(rows.map(p=>[p.id,amounts(p.amounts)]));
+  return new Map(rows.map(p=>[p.id,amounts(p.amounts,p.unpriced)]));
 }
 
-async function inventoryRows(db,ids,store,warehouse,date){
-  const {rows}=await db.query(`SELECT p.id::int,p.sku,p.onec_ref,p.onec_variant,p.onec_units::int,
+async function inventoryRows(db,ids,store,warehouse){
+  const {rows}=await db.query(`SELECT p.id::int,p.sku,p.onec_ref,p.onec_variant,p.onec_units::int,p.onec_pack,p.price=0 AS unpriced,
       CASE WHEN p.price>0 THEN p.store_stock::jsonb
            WHEN s.available IS NOT NULL AND ${fresh}
            THEN jsonb_build_object($3::text,floor(s.available::numeric/p.onec_units)) END AS store_stock,
@@ -92,18 +92,23 @@ async function inventoryRows(db,ids,store,warehouse,date){
        FROM jsonb_each(s.lots::jsonb) lot LEFT JOIN public.onec_series d ON d.id::text=lot.key) AS lots
     FROM public.products p LEFT JOIN public.onec_series_stock s ON ${sameGroup} AND s.warehouse::text=$2
     WHERE p.id=ANY($1::int[]) AND ${allowed} ORDER BY p.id`,[ids,warehouse,store]);
+  return rows;
+}
+
+function available(rows,store,date,feed){
+  feed.overlay(rows,store);
   const day=moscowDay();
   const items=rows.map(p=>{
-    p.store_stock=amounts(p.store_stock);
+    p.store_stock=amounts(p.store_stock,p.unpriced||p.explicit);
     if((p.available!=null&&!Number.isSafeInteger(Number(p.available)))||
        p.lots?.some(l=>!Number.isSafeInteger(l.free)))p.tracked=null;
     if(!p.store_stock&&p.available==null)p.tracked=null;
     // forProduct resolves FEFO, shared packaging limits, expiry and duplicate
     // series labels. Its public tokens never contain item, lot or warehouse GUIDs.
     const item=forProduct(p,store,date>day?date:day,false);
-    return {...item,stock:p.stock,store_stock:p.store_stock,stock_snapshot_at:p.stock_snapshot_at};
+    return {...item,partial:!!(p.unpriced||p.explicit),stock:p.stock,store_stock:p.store_stock,stock_snapshot_at:p.stock_snapshot_at};
   });
-  return {items,stale:rows.some(p=>p.stale)};
+  return {items,stale:rows.some(p=>p.stale),inventoryAt:feed.availability()?.at||null};
 }
 const validId=n=>Number.isInteger(n)&&n>0&&n<=2147483647;
 function linesOf(data){
@@ -155,9 +160,22 @@ function createDesk(env){
   const settings={ONEC_PICKUP_WAREHOUSES:env.SHADOW_PICKUP_WAREHOUSES};
   const map=new Map(stores.map(id=>[id,ref(warehouseFor(id,settings))]).filter(([,value])=>value));
   const warehouses=[...map.keys()].map(id=>({id,name:warehouseLabel(id)}));
-  const options=()=>source(async db=>({warehouses,managers:await managers(db),pickup:await pickupRows(db)}));
+  const options=()=>source(async db=>({warehouses,managers:await managers(db),pickup:await pickupRows(db),inventoryAt:feed.availability()?.at||null}));
+  const feed=require('./deskRefresh').refresher({
+    registers:require('./deskLive').createInventory(env),stores:[...map.keys()],
+    read:()=>source(async db=>{
+      const {rows:products}=await db.query(`SELECT p.id::int,p.onec_ref,p.onec_pack,p.onec_variant,
+          p.onec_units::int,p.price=0 AS unpriced,CASE WHEN p.price>0 THEN p.store_stock::jsonb END AS store_stock
+        FROM public.products p WHERE ${allowed} ORDER BY p.id`);
+      const {rows:lots}=await db.query(`SELECT id::text,label,expiry::text FROM public.onec_series
+        WHERE expiry>=current_date AND label IS NOT NULL`);
+      return {products,known:new Map(lots.map(r=>[r.id,r]))};
+    })
+  });
   let cached,until=0;
-  function stocks(){
+  function stocks(snapshot){
+    const current=feed.availability(snapshot);
+    if(current)return Promise.resolve(current.stocks);
     if(!cached||Date.now()>=until){
       until=Date.now()+30000;
       cached=source(db=>stockRows(db,map)).catch(error=>{cached=null;throw error});
@@ -169,7 +187,8 @@ function createDesk(env){
     if(!Array.isArray(ids)||!ids.length||ids.length>25||!ids.every(validId)||
        !stores.includes(store)||(date!==''&&!validDay(date)))return null;
     if(!map.has(store))return {unavailable:true};
-    return source(db=>inventoryRows(db,ids,store,map.get(store),date));
+    const rows=await source(db=>inventoryRows(db,ids,store,map.get(store)));
+    return available(rows,store,date,feed);
   }
   async function validate(data){
     const {orderWarehouse,order_manager,date=''}=data;
@@ -177,16 +196,19 @@ function createDesk(env){
     if(date!==''&&!validDay(date))return {error:'Проверьте дату доставки.'};
     const lines=linesOf(data);
     if(!lines)return {error:'Проверьте товары и количество.'};
-    return source(async db=>{
+    const checked=await source(async db=>{
       if(data.pickup!=null&&!(await pickupRows(db)).some(r=>pickupKeys.every(k=>data.pickup[k]===r[k])))
         return {error:'Пункт самовывоза изменился. Обновите форму и выберите его заново.'};
       const list=await managers(db);
       const manager=list.find(m=>m.value===order_manager)||null;
       if(!manager&&(list.length||order_manager))return {error:'Выберите менеджера 1С. Привязка могла измениться.'};
-      const rows=await inventoryRows(db,lines.map(l=>l.id),orderWarehouse,map.get(orderWarehouse),date);
-      const result=checkChoices(lines,new Map(rows.items.map(p=>[p.id,p])));
-      return result.error?result:{orderWarehouse,manager,items:result.items};
+      const rows=await inventoryRows(db,lines.map(l=>l.id),orderWarehouse,map.get(orderWarehouse));
+      return {rows,manager};
     });
+    if(checked.error)return checked;
+    const rows=available(checked.rows,orderWarehouse,date,feed);
+    const result=checkChoices(lines,new Map(rows.items.map(p=>[p.id,p])));
+    return result.error?result:{orderWarehouse,manager:checked.manager,items:result.items};
   }
   async function diagnostics(){
     return source(async db=>{
@@ -197,9 +219,9 @@ function createDesk(env){
           count(*) FILTER (WHERE s.tracked AND ${fresh} AND s.lots::jsonb<>'{}'::jsonb)::int AS "withLots"
         FROM public.onec_series_stock s WHERE s.warehouse::text=ANY($1::text[])`,[[...map.values()]]);
       return {readOnly:true,warehouses:warehouses.length,managers:(await managers(db)).length,
-        products:stock.size,withStock:[...stock.values()].filter(s=>s&&Object.keys(s).length).length,...counts};
+        products:stock.size,withStock:[...stock.values()].filter(s=>s&&Object.values(s).some(n=>n>0)).length,...counts};
     });
   }
-  return {options,stocks,inventory,validate,diagnostics};
+  return {options,stocks,inventory,validate,diagnostics,start:feed.start,availability:feed.availability,health:feed.health};
 }
 module.exports={createDesk};

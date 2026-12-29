@@ -24,6 +24,12 @@ function places(){
     const city=rule.split(' / ').at(-1);
     cities.set(fold(city),city);
   }
+  // The route polygons cover only some regions. A city can still be
+  // recognised outside those regions without promising delivery there.
+  for(const city of ['Новосибирск','Екатеринбург','Казань','Красноярск','Челябинск','Уфа',
+    'Самара','Омск','Пермь','Волгоград','Воронеж','Ростов-на-Дону','Севастополь']){
+    cities.set(fold(city),city);
+  }
   directory={cities,areas};
   return directory;
 }
@@ -46,7 +52,7 @@ function locality(raw){
   const place=(region?area.rest:raw).replace(/^(?:город|г|посёлок|поселок|пос|пгт|деревня|село|д|с)(?:\.\s*|\s+)/iu,'');
   const city=matchPlace(place,cities);
   if(city)return {city:region+city.name,street:city.rest};
-  if(/^[а-яё-]{2,36}$/iu.test(place)){
+  if(/^[а-яё-]{2,36}(?: [а-яё-]{1,30})?$/iu.test(place)){
     const prefix=fold(place);
     for(const name of cities.keys())if(name.startsWith(prefix))return {city:region+place,street:'',partial:true};
   }
@@ -65,6 +71,7 @@ const common=['Тверская','Пушкина','Мира','Ленина','Л�
   'Герцена','Советская','Московская','Невский','Победы','Садовая','Новослободская','Арбат',
   'Кутузовский','Красная','Новая','Лесная','Свободы','Строителей','Садовническая','Молодёжная',
   'Кирова','Жукова','Лермонтова','Гоголя','Маяковского','Чехова','Толстого','Чайковского',
+  'Дыбенко','Чапаева','Есенина','Горького','Космонавтов','Энгельса','Калинина','Октября',
   '8 Марта','9 Мая','1905 года'].map(fold);
 function roadOnly(value){
   const type=before.exec(value)?.[0]||'';
@@ -82,9 +89,12 @@ function roadOnly(value){
   const recognizable=/(?:ая|яя|ый|ный|ский|ской|цкий|ное|кое|вое|овка|инка)$/iu.test(name)||
     /^(?:\d{1,3} лет |академика |маршала |генерала |имени )/iu.test(name)||
     common.some(word=>word===stem||!house&&word.startsWith(stem));
-  if(!recognizable)return null;
   if(/^(?:тел|имя|контакт|клиент|получател|коммент|позвон|достав|заказ|курьер|код|домофон|подъезд|квартир|офис|этаж|остав|встреч|вход|пароль|секрет)/iu.test(name))return null;
-  return type+name+(suffix?' '+suffix:'')+(house?(value.includes(',')?', ':' ')+house:'');
+  // Other syntactically valid roads can still be completed on this device.
+  // Do not relax the external filter for a surname or an unfamiliar word.
+  if(!recognizable&&!type&&!suffix&&!house)return null;
+  const street=type+name+(suffix?' '+suffix:'')+(house?(value.includes(',')?', ':' ')+house:'');
+  return {street,hasHouse:!!house,localOnly:!recognizable};
 }
 function address(body){
   const {city='',street=''}=body;
@@ -95,12 +105,72 @@ function address(body){
   const line=city?geo.toHouse(street):place.street;
   if(!line)return {city:place.city,street:'',localOnly:place.partial||!city||!!street.trim()};
   const safe=!place.partial&&roadOnly(line);
-  return safe?{city:place.city,street:safe}:null;
+  return safe?{city:place.city,...safe}:null;
+}
+
+// Errors can contain an echoed request URL or credentials. Keep only one
+// of these fixed categories. Avoid consuming an unbounded error document.
+async function deniedReason(response){
+  try{
+    let text;
+    if(response.body?.getReader){
+      const reader=response.body.getReader();
+      const decoder=new TextDecoder();
+      text='';
+      try{
+        while(text.length<4096){
+          const {done,value}=await reader.read();
+          if(done)break;
+          text+=decoder.decode(value.subarray(0,4096),{stream:true});
+        }
+      }finally{await reader.cancel()}
+    }else if(response.text)text=await response.text();
+    else text=JSON.stringify(await response.json());
+    text=text.slice(0,4096).toLowerCase();
+    if(/referr?er|реферер|домен|domain (?:not|denied)/.test(text))return 'referer';
+    if(/\bip(?:v[46])?(?:\b|_)|ip[-_ ]?address|айпи/.test(text))return 'ip';
+    if(/quota|limit exceeded|too many requests|квот|лимит/.test(text))return 'quota';
+    if(/(?:invalid|bad|missing|unknown|expired)[_ -]*(?:api[_ -]*)?key|key (?:is )?(?:invalid|expired|not found|disabled|not valid)|неверн[а-яё]* ключ|недействител/.test(text))return 'key';
+    if(/denied|forbidden|not allowed|unauthorized|доступ|запрещ/.test(text))return 'denied';
+  }catch{/* A non-readable error has no diagnostic detail. */}
+  return 'unknown';
+}
+
+async function localHints(safe){
+  if(safe?.street){
+    // Do not parse an already split street again. For example, splitting
+    // "Невский проспект 13" in isolation would treat Невский as a city.
+    const {city,street,hasHouse}=safe;
+    return {choices:[{city,street,hasHouse,source:'Введённый адрес'}],matched:false,complete:hasHouse,
+      message:hasHouse?'Адрес и условия доставки согласует менеджер.':'Уточните улицу и номер дома.'};
+  }
+  const result=await choices(safe||{city:'',street:''},[],config);
+  for(const item of result.choices){
+    if(item.source==='Зона доставки')item.source='Справочник городов';
+    item.hasHouse=false;
+  }
+  if(safe){
+    const prefix=fold(safe.city.split(', ').at(-1));
+    for(const [name,city] of places().cities){
+      if(result.choices.length>=8)break;
+      if(name.startsWith(prefix)&&!result.choices.some(c=>c.city===city)){
+        result.choices.push({city,street:'',hasHouse:false,source:'Справочник городов'});
+      }
+    }
+  }
+  return result;
 }
 
 function createHints({env=process.env,request=globalThis.fetch,clock=Date.now}={}){
   const sessions=new WeakMap();
-  let recent=[],active=0;
+  let recent=[],active=0,denied='unknown';
+  // geo.suggest keys its provider cooldown by the request function. Reuse
+  // one function across both interactive and private diagnostic requests.
+  async function transport(url,init){
+    const response=await request(url,init);
+    if(response.status===403)denied=await deniedReason(response);
+    return response;
+  }
   function allow(session){
     if(!session||typeof session!=='object'||active>=4)return false;
     const now=clock();
@@ -114,31 +184,26 @@ function createHints({env=process.env,request=globalThis.fetch,clock=Date.now}={
   }
   return async function suggest(body,{interactive=false,session,diagnostics=false}={}){
     const safe=address(body);
-    const result=await choices(safe||{city:'',street:''},[],config);
+    const result=await localHints(safe);
     if(diagnostics)result.providerStatus=null;
-    for(const item of result.choices)if(item.source==='Зона доставки')item.source='Справочник городов';
-    if(safe&&!safe.street){
-      const prefix=fold(safe.city.split(', ').at(-1));
-      for(const [name,city] of places().cities){
-        if(result.choices.length>=8)break;
-        if(name.startsWith(prefix)&&!result.choices.some(c=>c.city===city)){
-          result.choices.push({city,street:'',hasHouse:false,source:'Справочник городов'});
-        }
-      }
-    }
     if(!safe||safe.localOnly||interactive!==true||env.SHADOW_MODE==='training')return result;
     const key=env.SHADOW_YANDEX_SUGGEST_KEY?.trim(),domain=env.RAILWAY_PUBLIC_DOMAIN;
     const query=[safe.city,safe.street].filter(Boolean).join(', ');
-    if(!key||!/^ll-shadow[-a-z0-9]*\.up\.railway\.app$/.test(domain)||query.length<3||
-      Object.keys(body).some(k=>!['city','street','token'].includes(k))||!allow(session))return result;
+    if(query.length<3||Object.keys(body).some(k=>!['city','street','token'].includes(k)))return result;
+    result.offline=true;
+    if(!key||!/^ll-shadow[-a-z0-9]*\.up\.railway\.app$/.test(domain)||!allow(session))return result;
     active++;
     try{
       // No customer data, session, browser headers or other API credentials
       // are passed to geo.suggest. It pins the endpoint and refuses redirects.
       const rows=await geo.suggest(query,{
-        request,env:{YANDEX_SUGGEST_KEY:key,PUBLIC_URL:'https://'+domain},
-        onStatus(_service,code){
-          if(diagnostics&&Number.isInteger(code))result.providerStatus=code;
+        request:transport,env:{YANDEX_SUGGEST_KEY:key,PUBLIC_URL:'https://'+domain},
+        onStatus(_service,code,previous){
+          result.offline=!(code>=200&&code<300);
+          if(diagnostics&&Number.isInteger(code)){
+            result.providerStatus=code;
+            if(code===403||previous===403)result.providerReason=denied;
+          }
         }
       });
       const merged=new Map();
@@ -154,6 +219,7 @@ function createHints({env=process.env,request=globalThis.fetch,clock=Date.now}={
       result.choices=[...merged.values()].slice(0,8);
     }catch{
       // A timeout, unavailable provider or malformed reply only removes hints.
+      result.offline=true;
     }finally{active--}
     return result;
   };

@@ -46,7 +46,15 @@
 .catalog-buy {justify-content:space-between; border-top:1px solid var(--line); padding-top:.8rem; margin-top:auto}
 .catalog-price {font-size:1.36rem; font-weight:750; line-height:1.25; letter-spacing:-.02em}
 .catalog-price.is-missing {font-size:.97rem; color:#8c5305}
-.catalog-stock.in {color:#087060}
+.catalog-stock.in,.catalog-balances .in {color:#087060}
+.catalog .catalog-balances {
+  flex:1 0 100%; min-width:0; margin:0; padding-top:.55rem; border-top:1px solid var(--line);
+  grid-template-columns:minmax(min(5.8em,60%),1fr) fit-content(55%); gap:.25rem .5rem;
+  font-size:.84rem; font-weight:500; color:var(--muted); line-height:1.3;
+}
+.catalog .catalog-balances :is(dt,dd) {padding:0; border:0; overflow-wrap:anywhere}
+.catalog-balances dd {font-variant-numeric:tabular-nums; font-weight:650}
+.catalog-detail .catalog-balances {font-size:.92rem; gap:.4rem .75rem}
 .catalog-pages {border:0; padding-bottom:0}
 .catalog-packs a,.catalog-pages a {border:1px solid var(--line); background:white}
 .catalog-back {display:inline-block; margin:1.2rem 0 .6rem}
@@ -91,6 +99,7 @@
   .catalog-card .catalog-price {font-size:1.12rem}
   .catalog-card .catalog-price.is-missing {font-size:.84rem}
   .catalog-card .catalog-stock {font-size:.77rem}
+  .catalog-card .catalog-balances {font-size:.77rem; column-gap:.35rem}
   .catalog-detail .catalog-buy {padding:.8rem}
   .catalog-pages {padding-inline:0; font-size:.92rem}
   .catalog-pages a {padding-inline:.9rem}

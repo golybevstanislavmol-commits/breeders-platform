@@ -102,6 +102,7 @@ function web({store,desk,status,catalog=()=>null,audit=()=>null,inspection=()=>n
         // images. The regular readiness response never includes product data.
         const checks=require('./catalog');
         const check=req.headers['x-catalog-check'];
+        if(desk&&checkout&&check==='inventory')return send(200,JSON.stringify(desk.health()),'application/json');
         if(desk&&checkout&&(check==='desk'||check==='geosuggest')){
           if(snapshot.stale||!snapshot.readOnly)return send(503);
           const release=require('./desk');
@@ -216,7 +217,12 @@ function web({store,desk,status,catalog=()=>null,audit=()=>null,inspection=()=>n
       const snapshot=catalog();
       if(!snapshot||snapshot.stale)return json({error:'Обновляем каталог. Попробуйте ещё раз.'},409);
       try{
-        if(!post&&route==='/products')return json(lookup.products(snapshot,u.searchParams,await desk.stocks()));
+        if(!post&&route==='/products'){
+          const live=desk.availability?.(snapshot);
+          const data=lookup.products(snapshot,u.searchParams,live?.stocks||await desk.stocks(snapshot));
+          if(live)for(const p of data.items||[])p.partial=true;
+          return json(data);
+        }
         if(!post&&route==='/product-series'){
           const data=await desk.inventory(Object.fromEntries(u.searchParams));
           return data?json(data):json({error:'Проверьте склад и товары.'},400);
@@ -272,7 +278,8 @@ function web({store,desk,status,catalog=()=>null,audit=()=>null,inspection=()=>n
     if(query){
       res.setHeader('Referrer-Policy','no-referrer');
       res.setHeader('Content-Security-Policy',res.getHeader('Content-Security-Policy')+'; img-src '+imgSrc);
-      return send(200,views.catalog({snapshot:catalog(),query,token:t,canCreate:!!checkout}));
+      const snapshot=catalog();
+      return send(200,views.catalog({snapshot,query,token:t,canCreate:!!checkout,availability:desk?.availability?.(snapshot)}));
     }
     if(!post&&path==='/cjm')return send(200,views.cjm({report:audit(),status:status(),token:t}));
     if(!post&&path==='/state')return send(200,JSON.stringify(status()),'application/json');

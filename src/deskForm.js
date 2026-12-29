@@ -77,6 +77,7 @@ function orderFields(previous,linked,managers=[],actorId,desk) {
         ${available.map(([id,name])=>html`<option value="${id}" ${current===id&&'selected'}>${name}</option>`)}
       </select>
     </label>
+    ${desk&&html`<small id="df-stock-info" data-at="${desk.inventoryAt}"></small>`}
     <small>${desk?'Склад определяет остатки и доступные серии. Пункт выдачи выбирается отдельно.':linked?'Склад зафиксирован в проведённом заказе 1С.':'Резерв оформляется на выбранном складе. Пункт выдачи и маршрут выбираются отдельно.'}</small>
   </section>`;
 }

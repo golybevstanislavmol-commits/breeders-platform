@@ -127,7 +127,7 @@ async function diagnostics(desk,snapshot){
   result.pickup=options.pickup.length;
   result.form=['data-shadow','id="df-client"','id="df-picker-open"','name="orderWarehouse"',
     'id="df-lots"','id="df-full-address"','name="order_manager"'].every(key=>markup.includes(key));
-  const stock=await desk.stocks();
+  const stock=await desk.stocks(snapshot);
   const list=lookup.products(snapshot,{q:'34100028'},stock).items;
   const sample=list.find(p=>p.sku==='34100028'&&p.manualPrice);
   result.manual=list.length===1&&!!sample;
@@ -135,24 +135,34 @@ async function diagnostics(desk,snapshot){
   result.storesChecked=0;
   result.lotChecked=false;
   result.sampleStockKnown=!!sample.store_stock;
+  result.sampleWarehouses=Object.keys(sample.store_stock||{}).length;
+  result.sampleWithSeries=0;
+  result.samplePositive=Object.values(sample.store_stock||{}).filter(n=>n>0).length;
+  result.sampleLotChecked=false;
   for(const {id:store} of options.warehouses){
     const ids=[sample.id,...Array.from(stock).filter(([id,s])=>s?.[store]>0&&id!==sample.id).slice(0,24).map(([id])=>id)];
     const rows=await desk.inventory({ids,store});
+    if(rows.items.find(i=>i.id===sample.id)?.series.length)result.sampleWithSeries++;
     const validate=(p,seriesChoice)=>desk.validate({orderWarehouse:store,order_manager:options.managers[0].value,
       items:[{id:p.id,sku:p.sku,qty:1,seriesChoice}]});
     if(rows.items.some(p=>p.id===sample.id)&&!(await validate(sample)).error)result.storesChecked++;
     const lot=rows.items.find(p=>p.tracked&&!p.unknown&&!p.stale&&p.series[0]?.packs>0);
-    if(!result.lotChecked&&lot){
-      const verified=await validate(lot,[{key:lot.series[0].key,packs:1}]);
-      result.lotChecked=!!verified.items?.[0].seriesChoice?.[0].label;
+    const target=rows.items.find(p=>p.id===sample.id&&!p.unknown&&!p.stale&&p.series[0]?.packs>0);
+    const test=target||lot;
+    if(test&&(!result.lotChecked||target&&!result.sampleLotChecked)){
+      const verified=await validate(test,[{key:test.series[0].key,packs:1}]);
+      const accepted=!!verified.items?.[0].seriesChoice?.[0].label;
+      if(target)result.sampleLotChecked=accepted;
+      if(accepted)result.lotChecked=true;
     }
   }
+  result.registers=desk.health();
   return result;
 }
 async function geoCheck(){
   const r=await require('./addressHints').suggest({city:'Москва',street:'ул. Тверская, д. 13'},
     {interactive:true,session:{},diagnostics:true});
   const live=r.choices.filter(i=>i.source==='Яндекс Геосаджест');
-  return {status:r.providerStatus,count:live.length,house:live.some(i=>i.hasHouse)};
+  return {status:r.providerStatus,reason:r.providerReason,count:live.length,house:live.some(i=>i.hasHouse)};
 }
 module.exports={page,submit,diagnostics,geoCheck};

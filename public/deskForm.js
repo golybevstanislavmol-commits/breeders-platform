@@ -40,6 +40,14 @@
   if(shadow&&oneLine&&window.deliveryAddress){
     const {suggestions,toHouse}=window.deliveryAddress;
     const city=field('city'),street=field('street');
+    const status=document.createElement('small');
+    status.setAttribute('role','status');
+    status.hidden=true;
+    el('address-result').after(status);
+    const offline=value=>{
+      status.hidden=!value;
+      status.textContent=value?'Яндекс временно недоступен. Можно выбрать адрес клиента или ввести его вручную.':'';
+    };
     suggestions(city,street,()=>{markAddress();error('');totals()},addressFields,oneLine,{
       async search(input,signal){
         const parts=input===oneLine.input?{city:'',street:toHouse(input.value)}:{
@@ -55,8 +63,9 @@
         for(const {address} of addressRows)if(terms.every(t=>[address.city,address.street].join(' ').toLowerCase().includes(t)))add(address);
         try{
           const r=await request('/addresses/suggest',{method:'POST',body,signal});
+          if(!signal.aborted&&r.offline!=null)offline(r.offline);
           for(const a of r.choices)add(a);
-        }catch{/* The address book and the on-device parser remain available. */}
+        }catch{if(!signal.aborted)offline(true)}
         return {suggestions:[...found.values()].slice(0,8)};
       }
     });
@@ -431,9 +440,43 @@
   function stockSeries(ids, store, date, signal) {
     const params = new URLSearchParams({ids, store, date});
     if (edit) params.set('order', edit.dataset.order);
-    return request('/product-series?' + params, {signal});
+    return request('/product-series?' + params, {signal}).then(data=>{
+      if(shadow&&!signal.aborted)stamp(data.inventoryAt);
+      return data;
+    });
   }
-  const lots = window.deskLots({cart, dialog: lotsDialog, form, node, button, stockSeries, totals, sizePicker, stores});
+  function stamp(at){
+    const info=el('stock-info');
+    if(!info)return;
+    info.textContent=at?'Остатки 1С · '+new Date(at).toLocaleString('ru-RU',{timeZone:'Europe/Moscow',
+      day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'})+' мск':'Остатки по данным старого сайта. Ожидаем обновление из 1С.';
+  }
+  if(shadow){
+    stamp(el('stock-info')?.dataset.at);
+    let next=Date.now()+300000;
+    const refresh=()=>{
+      if(document.hidden||form.inert||lotsDialog.open||Date.now()<next)return;
+      next=Date.now()+300000;
+      resetSeries();
+      lots.invalidate();
+      totals();
+    };
+    setInterval(refresh,30000);
+    document.addEventListener('visibilitychange',refresh);
+  }
+  function updateStock(item){
+    if(!shadow||!Number.isInteger(item?.id))return;
+    const p=cart.get(item.id)?.p;
+    if(p)p.store_stock=item.store_stock;
+    for(const badge of form.querySelectorAll(`[data-shadow-stock="${item.id}"] [data-store]`)){
+      const store=badge.dataset.store;
+      const n=item.store_stock?.[store]??(item.partial||!item.store_stock?null:0);
+      const label=stores.find(([id])=>id===store)?.[1]||store;
+      badge.textContent=label+(n==null?' · нет данных':' '+n+' шт.');
+      badge.classList.toggle('df-zero',!n);
+    }
+  }
+  const lots = window.deskLots({cart, dialog: lotsDialog, form, node, button, stockSeries, totals, sizePicker, stores,updateStock});
   // Сначала отдаём обычный поиск. Чтение партий не задерживает добавление товара.
   let seriesRequest, seriesKey, seriesTimer, seriesFailed, seriesStale;
   function resetSeries(){
@@ -481,6 +524,7 @@
           for(const box of batch){
             const item=data.items.find(p=>p.id===Number(box.dataset.id)&&(p.sku||'')===box.dataset.sku);
             if(!item)continue;
+            if(shadow)updateStock(item);
             if(item.unknown){seriesFailed=true;continue}
             if(item.noneAvailable)box.textContent=label+' · Нет доступных серий на выбранную дату';
             else box.replaceChildren(...item.series.map(l=>node('div','',label+' · '+l.label+' · '+l.packs+' шт.')));
@@ -825,15 +869,16 @@
     // В снимке 1С отсутствующие строки означают ноль. Без снимка остаток по складам неизвестен.
     if (p.unavailable) {
       info.append(node('small', 'df-warning', 'Товар больше недоступен. Можно оставить прежнее количество, уменьшить его или убрать товар.'));
-    } else if (p.store_stock) {
+    } else if (p.store_stock || shadow&&inCart) {
       const stock = node('small', 'df-stock');
       for (const [id, label] of stores) {
-        const n = p.store_stock[id] ?? 0;
-        const badge=node('span', n > 0 ? '' : 'df-zero', label + ' ' + n + ' шт.');
+        const n = p.store_stock?.[id] ?? (shadow&&(p.manualPrice||p.partial||!p.store_stock)?null:0);
+        const badge=node('span', n > 0 ? '' : 'df-zero', label + (n==null?' · нет данных':' ' + n + ' шт.'));
         badge.dataset.store=id;
         badge.classList.toggle('df-chosen',id===orderWarehouse.value);
         stock.append(badge);
       }
+      if(shadow)stock.dataset.shadowStock=p.id;
       info.append(stock);
       if(!inCart){
         const series=node('div','df-series');

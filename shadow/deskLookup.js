@@ -165,7 +165,7 @@ function stockOf(stocks,id){
   const stock={};
   for(const name of stores){
     const n=data[name];
-    if(Number.isSafeInteger(n)&&n>0)stock[name]=n;
+    if(Number.isSafeInteger(n)&&n>=0)stock[name]=n;
   }
   return stock;
 }

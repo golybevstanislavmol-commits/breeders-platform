@@ -74,6 +74,30 @@ if(process.env.NODE_ENV==='test'&&process.env.TEST_DATABASE_URL){
       });
       const desk=createDesk(config(url.href));
       const options=await desk.options();
+      const inventory=t.mock.method(require('../deskLive'),'createInventory',()=>({
+        async load(products,known){
+          assert.equal(products.length,3);
+          assert.equal(products.filter(p=>p.unpriced).length,1);
+          assert.equal(known.get(lot).label,'А');
+          return new Map(products.map(p=>[p.id,new Map([store,'СПБ'].map(s=>[s,{
+            store_stock:{[store]:Math.floor(20/p.onec_units),СПБ:0},available:s===store?20:0,
+            tracked:s===store,lots:s===store?[{id:lot,label:'А',expiry,free:20}]:[],stale:false
+          }]))]));
+        },
+        health:()=>({})
+      }));
+      const active=createDesk(config(url.href));
+      const stop=active.start();
+      await stop();
+      inventory.mock.restore();
+      assert.equal(active.health().fresh,true);
+      assert.equal(active.health().coverage.unpricedWithStock,1);
+      assert.deepEqual((await active.stocks()).get(3),{[store]:5,СПБ:0});
+      const [unpriced]=(await active.inventory({ids:'3',store})).items;
+      assert.equal(unpriced.series[0].packs,5);
+      assert.equal(unpriced.store_stock[store],5);
+      assert.ok((await active.validate({items:[{id:3,qty:5,sku:'Z',
+        seriesChoice:[{key:unpriced.series[0].key,packs:5}]}],orderWarehouse:store,order_manager:'2:9'})).items);
       assert.deepEqual(options.warehouses,[{id:store,name:'Москва'},{id:'СПБ',name:'Санкт-Петербург'}]);
       assert.deepEqual(options.managers,[{id:1,name:'Имя 1',revision:9,value:'1:9'},
         {id:2,name:'Имя 2',revision:9,value:'2:9'}]);
@@ -93,7 +117,7 @@ if(process.env.NODE_ENV==='test'&&process.env.TEST_DATABASE_URL){
       await savePickup({pickup_locations:locations,other:'private'});
       assert.deepEqual((await desk.options()).pickup,[pickup]);
       const stock=await desk.stocks();
-      assert.deepEqual([...stock].sort(([a],[b])=>a-b),[[1,{[store]:6}],[2,{[store]:4}],[3,{[store]:3}]]);
+      assert.deepEqual([...stock].sort(([a],[b])=>a-b),[[1,{[store]:6}],[2,{[store]:4}],[3,{[store]:3,СПБ:0}]]);
       const count=queries.length;
       assert.equal(await desk.stocks(),stock);
       assert.equal(queries.length,count);

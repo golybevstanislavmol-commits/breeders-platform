@@ -38,8 +38,10 @@ async function buyer(db,req,staff=false,id,kind){
   if(!req.user)stop(403,'Войдите в клуб.');
   await crm.lock(db);
   const actor=staff?await crm.actor(db,req.user):req.user;
+  // Serialize account edits but allow the notification worker, which may
+  // already hold the order, to check msg_outbox's buyer foreign key.
   const user=await one(db,`SELECT * FROM users WHERE id=$1 AND NOT is_admin AND NOT desk_guest AND role='breeder'
-    AND staff_login IS NULL FOR UPDATE`,[staff?id:actor.id]);
+    AND staff_login IS NULL FOR NO KEY UPDATE`,[staff?id:actor.id]);
   if(!user||!staff&&user.access_epoch!==actor.access_epoch)stop(403,'Нет доступа к заказу.');
   const iam=await one(db,`SELECT m.*,a.epoch FROM iam_memberships m LEFT JOIN iam_active a USING(user_id,kind)
     WHERE m.user_id=$1 AND m.status='approved' AND

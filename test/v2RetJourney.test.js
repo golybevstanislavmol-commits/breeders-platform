@@ -148,6 +148,32 @@ test('RET-03 RET-07 RET-08 AC-13-02 AC-13-10 AC-53-02 · тестовый воз
   assert.ok(!(await buyer.visit('/p/'+o.id)).hidden.ticket);
 });
 
+test('RET-08 AC-53-04 AC-53-05 · прошлое решение не закрывает новый спор по той же выплате',async t=>{
+  const {one,manager,admin,lead,make}=await fixture(t);
+  const o=await make(1,'online');
+  const claim=await o.approve();
+  await admin.visit(o.path,await o.form('demoReceive',admin));
+  await admin.visit(o.path,await o.form('demoSettle',admin));
+  const dispute=async()=>({...await o.form('dispute'),reason:'Покупатель не видит возврата'});
+  const resolve=async()=>({...await o.form('resolve',lead),reason:'Источник подтвердил выплату'});
+  const first=await dispute();
+  await manager.visit(o.path,first);
+  const prior=await resolve();
+  await lead.visit(o.path,prior);
+  await manager.visit(o.path,await dispute());
+  await lead.visit(o.path,prior,409);
+  const legacy={...prior};
+  delete legacy.returnVersion;
+  await lead.visit(o.path,legacy,409);
+  const status=async()=>one('SELECT status,issue FROM ret_claims c JOIN ret_units u ON u.claim_id=c.id WHERE c.id=$1',claim);
+  assert.deepEqual(await status(),{status:'approved',issue:'dispute'});
+  await lead.visit(o.path,await resolve());
+  await manager.visit(o.path,first,409);
+  assert.deepEqual(await status(),{status:'closed',issue:null});
+  assert.equal((await one('SELECT count(*)::int AS n FROM ret_payouts')).n,1);
+  assert.equal((await one('SELECT count(*)::int AS n FROM led_refunds')).n,1);
+});
+
 test('RET-07 RET-08 AC-53-03 AC-53-04 AC-53-05 · превышение блокирует спорную часть до решения главного',async t=>{
   const {one,admin,manager,lead,buyer,make}=await fixture(t);
   const o=await make(2);

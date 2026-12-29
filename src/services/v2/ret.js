@@ -281,12 +281,12 @@ async function handle(db,u,id,b){
         valid(canKeep(c,item),'По этой позиции уже есть приёмка, выплата или спор. Проверьте историю возврата.',409);
         await db.query('UPDATE ret_units SET kept=$1,issue=NULL WHERE id=$2',[reason,item.id]);
       }else if(operation==='dispute'){
-        conflict(!item.kept&&item.accepted_at);
+        conflict(b.returnVersion!=null&&!item.issue&&!item.kept&&item.accepted_at);
         await db.query("UPDATE ret_units SET issue='dispute' WHERE id=$1",[item.id]);
         await db.query("UPDATE ret_claims SET status='approved',closed_at=NULL WHERE id=$1",[c.id]);
       }else if(operation==='resolve'){
         permit(isLead(u));
-        conflict(item.issue&&Number(item.paid)<=Number(item.cash));
+        conflict(b.returnVersion!=null&&item.issue&&Number(item.paid)<=Number(item.cash));
         await db.query('UPDATE ret_units SET issue=NULL WHERE id=$1',[item.id]);
       }else valid(false);
       if(operation!=='resolveExcess')await record(db,c.id,u.id,operation,{unit:item.id,reason});

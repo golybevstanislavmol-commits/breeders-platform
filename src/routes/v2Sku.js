@@ -84,6 +84,16 @@ async function overview(req,res){
       <p>Склад самовывоза или маршрута заменяет выбор по городу. Без привязки покупатель увидит «Уточняем».</p>
       <button class="btn">Сохранить настройки</button>
     </form>
+    <details class="panel"><summary>Сверить два файла УТ без импорта</summary>
+      <form method="post" action="/admin/sku/sample" class="form">
+        <p>Сравните выгрузку и независимую ведомость за сегодня по Москве. Используйте обезличенные данные.
+          Фасовки и виды цен берутся из ведомости. Эта проверка не меняет витрину и не проверяет привязки к ней.</p>
+        <label>Выгрузка УТ с полными таблицами (JSON)<textarea required rows="4" name="exportData"></textarea></label>
+        <label>Ведомость с ценами в копейках и остатками в упаковках (JSON)<textarea required rows="4" name="statement"></textarea></label>
+        <p>Размер формы после кодирования — до 4 МБ.</p>
+        <button class="btn">Сверить два файла</button>
+      </form>
+    </details>
     <details class="panel"><summary>Тестовый импорт</summary>
       <form method="post" action="/admin/sku/import" class="form">${revision(c)}
         <p>Последние версии. Цены ${c.price_version} · Остатки ${c.stock_version} · XML ${c.xml_version}</p>
@@ -225,6 +235,14 @@ function change(fn,target){
 module.exports=function register(app){
   app.get('/admin/sku',admin,handle(overview));
   app.post('/admin/sku/settings',admin,change((db,r)=>sku.settings(db,r.user,r.body)));
+  app.post('/admin/sku/sample',admin,snapshotForm,handle(async(req,res)=>{
+    const result=await require('../services/v2/skuControl').checkSample(req.body.exportData,req.body.statement);
+    page(req,res,'Сверка двух файлов УТ',html`<section class="panel"><h1>Сверка двух файлов УТ</h1>
+      <p role="status">Расхождений не найдено. Проверены все строки ведомости.</p>
+      <p>Фасовки · ${result.packs}</p><p>Цены · ${result.prices}</p><p>Остатки · ${result.stocks}</p>
+      <p>Каталог не менялся. Привязки к витрине проверяются отдельно при тестовом импорте.</p>
+      <a href="/admin/sku">К управлению каталогом</a></section>`);
+  }));
   app.post('/admin/sku/check',admin,snapshotForm,handle(check));
   app.post('/admin/sku/import',admin,snapshotForm,change((db,r)=>sku.publish(db,r.user,sku.parse(r.body.snapshot),r.body.revision,r.body.control)));
   app.post('/admin/sku/demo-stock',admin,change((db,r)=>demo.install(db,r.user,r.body)));

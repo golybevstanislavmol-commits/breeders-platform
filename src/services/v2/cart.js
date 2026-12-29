@@ -78,7 +78,7 @@ async function read(db,req,location,lock=false,observe=false){
 async function permission(db,req,b) {
  if(!shop.canBrowse(req.iam)||b.kind!==req.iam.kind)return 403;
  if(!req.iam.context||req.iam.context!==b.context)return 409;
- const {rowCount}=await db.query(`SELECT FROM users WHERE id=$1 AND access_epoch=$2 FOR UPDATE`,[req.user.id,req.user.access_epoch]);
+ const {rowCount}=await db.query(`SELECT FROM users WHERE id=$1 AND access_epoch=$2 FOR NO KEY UPDATE`,[req.user.id,req.user.access_epoch]);
  if(!rowCount)return 403;
  const {rows:[m]}=await db.query(`SELECT m.*,a.epoch FROM iam_active a JOIN iam_memberships m USING(user_id,kind)
    WHERE user_id=$1 FOR UPDATE OF m,a`,[req.user.id]);

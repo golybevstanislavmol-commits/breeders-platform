@@ -1,0 +1,44 @@
+{
+  "version": 2,
+  "day": "2026-12-29",
+  "owner": "156a9209-560a-4d4a-a0fa-d39f8b9acc54",
+  "breeder": "96826096-4045-45ed-8771-f7eb23545642",
+  "rows": [
+    {
+      "item": "1fe0071d-8ac6-4405-a6a9-fe5612c1a5c7",
+      "variant": "c1ad1956-c830-410c-b800-7c4289867411",
+      "pack": "25dc48ad-751c-4039-98df-fe4f5b70a57c",
+      "units": 1,
+      "owner": 11781,
+      "breeder": 9991,
+      "stock": {
+        "9c375ae8-c7d9-4382-9cef-a60b21418838": 11,
+        "b2a6152d-335f-430a-af8a-69e9ebee0fa2": 3
+      }
+    },
+    {
+      "item": "1fe0071d-8ac6-4405-a6a9-fe5612c1a5c7",
+      "variant": "c1ad1956-c830-410c-b800-7c4289867411",
+      "pack": "5db87f69-4e54-4f07-8507-998fee0e5977",
+      "units": 6,
+      "owner": 66050,
+      "breeder": 59946,
+      "stock": {
+        "9c375ae8-c7d9-4382-9cef-a60b21418838": 1,
+        "b2a6152d-335f-430a-af8a-69e9ebee0fa2": 0
+      }
+    },
+    {
+      "item": "1fe0071d-8ac6-4405-a6a9-fe5612c1a5c7",
+      "variant": "dd895a82-e636-4463-add7-7a5dc0d49eb1",
+      "pack": "25dc48ad-751c-4039-98df-fe4f5b70a57c",
+      "units": 1,
+      "owner": null,
+      "breeder": 3133,
+      "stock": {
+        "9c375ae8-c7d9-4382-9cef-a60b21418838": 7,
+        "b2a6152d-335f-430a-af8a-69e9ebee0fa2": 0
+      }
+    }
+  ]
+}

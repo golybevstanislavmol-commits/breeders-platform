@@ -73,3 +73,56 @@ test('MSG-01 MSG-02 MSG-05 AC-11-03 AC-47-02 AC-47-04 · платёжное СМ
    await blocked.request(409);
  });
 });
+
+async function concurrentNotice({db,one},id,visit){
+ // Reproduce the interleaving after the worker locks the order and before
+ // it checks the buyer foreign key on the queued confirmation.
+ await db.query('BEGIN');
+ let request;
+ try{
+   await one('SELECT FROM orders WHERE id=$1 FOR UPDATE',id);
+   request=visit().catch(e=>e);
+   let waiting=false;
+   for(let i=0;i<150&&!waiting;i++){
+     waiting=!!await one(`SELECT FROM pg_stat_activity WHERE datname=current_database() AND pid<>pg_backend_pid()
+       AND pg_backend_pid()=ANY(pg_blocking_pids(pid))`);
+     if(!waiting)await new Promise(resolve=>setTimeout(resolve,10));
+   }
+   assert.ok(waiting,'Запрос ожидает заказ');
+   await db.query("SET LOCAL lock_timeout='500ms'");
+   await msg.processQueue(db);
+   await db.query('COMMIT');
+ }catch(e){
+   await db.query('ROLLBACK');
+   await request;
+   throw e;
+ }
+ const result=await request;
+ if(result instanceof Error)throw result;
+}
+
+test('MSG-02 MSG-04 AC-11-03 AC-47-02 · очередь подтверждения и СМС сотрудника не блокируют друг друга',async t=>{
+ const {a,m,create,db,one}=await fixture(t);
+ await a.visit('/app/orders/notifications',{action:'sandbox'});
+ const id=await create();
+ await pay.sync(db,id);
+ await require('../src/services/v2/ut').event(db,id,'accepted','test');
+ await concurrentNotice({db,one},id,()=>m.visit('/manager/v2-orders/'+id+'/sms',{recipient:'buyer'}));
+ const {rows}=await db.query(`SELECT kind,status FROM msg_outbox WHERE order_id=$1
+   AND kind IN ('accepted','manual') ORDER BY kind`,[id]);
+ assert.deepEqual(rows,[{kind:'accepted',status:'sent'},{kind:'manual',status:'queued'}]);
+});
+
+test('MSG-02 REP-03 AC-11-07 AC-07-36 · восстановление корзины во время отправки отмены',async t=>{
+ const {a,create,db,one}=await fixture(t);
+ await a.visit('/app/orders/notifications',{action:'sandbox'});
+ const id=await create();
+ const p=await one(`SELECT p.id,p.sku,p.pack FROM products p JOIN iam_owner_prices o ON o.product_id=p.id ORDER BY p.id LIMIT 1`);
+ await one(`UPDATE orders SET status='cancelled',items=$2 WHERE id=$1`,id,JSON.stringify([{...p,qty:1}]));
+ const path='/app/repeat?id='+id;
+ const page=await a.visit(path);
+ const fields=Object.fromEntries([...page.matchAll(/<input type="hidden" name="(\w+)" value="([^"]*)"/g)].map(m=>[m[1],m[2]]));
+ await concurrentNotice({db,one},id,()=>a.visit(path,{...fields,action:'merge'}));
+ assert.equal((await one('SELECT qty FROM iam_cart_items WHERE user_id=$1 AND product_id=$2',a.id,p.id)).qty,1);
+ assert.equal((await one("SELECT status FROM msg_outbox WHERE order_id=$1 AND kind='cancelled'",id)).status,'sent');
+});

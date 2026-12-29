@@ -2,7 +2,7 @@
 const {ref,variant}=require('../../onec/identity');
 const {moscowDay}=require('../../delivery/runs');
 const {sample}=require('./skuStock');
-const {ensure,parse}=require('./sku');
+const {ensure,parse,priceRecords,integer}=require('./sku');
 
 // The reference is a separate, local report of final prices and sellable
 // packs. It never supplies values for the warehouse or the price list.
@@ -54,4 +54,32 @@ function reconcile(text,packet,{cfg,products,prices,stocks}){
   ensure([...expected.values()].every(x=>Object.keys(x).length===0),'Получены остатки не по всем складам.');
   return {packs:products.length,prices:products.length*2,stocks:stock.length};
 }
-module.exports={reconcile};
+
+// A separate read-only exercise for two anonymised files. The statement selects
+// the scope, but no price or stock in it participates in the calculation.
+async function checkSample(exportData,statement){
+  const {complete,unpack}=require('./skuOdata');
+  const {calculate}=require('./skuStock');
+  ensure(typeof exportData==='string'&&typeof statement==='string'&&statement.trim(),
+    'Нужны выгрузка УТ и контрольная ведомость.');
+  const packet=parse(exportData),control=parse(statement);
+  ensure(complete(packet)&&packet.type==='ut'&&packet.complete===true&&integer(packet.version),
+    'Нужен полный совместный снимок УТ.');
+  const owner=ref(control?.owner),breeder=ref(control?.breeder);
+  ensure(owner&&breeder&&owner!==breeder,'Укажите два разных вида цен в ведомости.');
+  ensure(Array.isArray(control.rows)&&control.rows.length,'Нет фасовок для сверки.');
+  const cfg={owner,breeder};
+  const products=control.rows.map((row,i)=>{
+    ensure(ref(row?.item)&&ref(row.pack)&&row.variant&&variant(row.variant)&&integer(row.units,1000000),
+      'Проверьте строку ведомости № '+(i+1)+'.');
+    return {id:i+1,onec_ref:ref(row.item),onec_variant:variant(row.variant),onec_pack:ref(row.pack),onec_units:row.units};
+  });
+  const data=unpack(packet,products,cfg);
+  // Verify the matrix before expanding the warehouse × package pairs.
+  ensure(data.warehouses.length&&control.rows.every(r=>shape(r.stock,data.warehouses)),
+    'Нужны остатки по каждому складу, включая нулевые.');
+  const prices=await priceRecords(cfg,data.rows,data.products,[]);
+  const stocks=await calculate(data,products,true,[]);
+  return reconcile(statement,packet,{cfg,products,prices,stocks});
+}
+module.exports={reconcile,checkSample};

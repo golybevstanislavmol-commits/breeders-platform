@@ -85,7 +85,7 @@ function timestamp(s){
 
 // A complete price slice can leave an individual package without an offer.
 // It cannot silently erase a group, or remove a previous offer without a row.
-async function priceRecords(db,cfg,rows,products){
+async function priceRecords(cfg,rows,products,previousPrices){
   ensure(Array.isArray(rows) && rows.length,'Пустой регистр цен.');
   const perItem=new Map(),latest=new Map();
   const now=Date.now();
@@ -129,9 +129,9 @@ async function priceRecords(db,cfg,rows,products){
         pack:p.onec_pack,units:p.onec_units,cents:result.cents});
     }
   }
-  const old=await db.query('SELECT product_id,price_type FROM sku_prices');
+
   for (const type of [cfg.owner,cfg.breeder]){
-    const previous=old.rows.filter(x=>x.price_type===type);
+    const previous=previousPrices.filter(x=>x.price_type===type);
     const current=new Set(valid.filter(x=>x.kind===type).map(x=>x.id));
     ensure(current.size,'В снимке нужны действующие цены обеих групп.');
     ensure(previous.every(x=>current.has(x.product_id)||explicitZero.has(x.product_id+'/'+type)),
@@ -162,7 +162,8 @@ async function prepare(db,actor,packet,revision,control){
     'Нужны проверенные связи фасовок с 1С.');
   const data=packet.type==='ut'?unpack(packet,products,cfg):packet;
   try{
-    const prices=types.includes('prices')?await priceRecords(db,cfg,data.rows,packet.type==='ut'?data.products:products):null;
+    const prices=types.includes('prices')?await priceRecords(cfg,data.rows,packet.type==='ut'?data.products:products,
+      (await db.query('SELECT product_id,price_type FROM sku_prices')).rows):null;
     const stocks=types.includes('stock')?await require('./skuStock').records(db,data,products,cfg,packet.type==='ut'):null;
     const result={cfg,prices,stocks,types,products,names:packet.type==='ut'?data.names:null};
     result.control=require('./skuControl').reconcile(control,packet,result);
@@ -190,4 +191,4 @@ async function publish(db,actor,packet,revision,control){
   await db.query('UPDATE sku_config SET '+types.map(t=>versions[t]+'=$1').join(','),[packet.version]);
   await audit(db,actor,packet.type);
 }
-module.exports={ensure,integer,timestamp,parse,price,supply,bands,band,importState,override,config,settings,preview,publish,lockAdmin,audit};
+module.exports={priceRecords,ensure,integer,timestamp,parse,price,supply,bands,band,importState,override,config,settings,preview,publish,lockAdmin,audit};

@@ -71,7 +71,7 @@ LL38-07-32,Что видит покупатель во время согласо
 LL38-07-33,Заказ уже назначен менеджеру,ORD-03,Тесты пройдены локально,AC-07-33,1,0,v2Ord.test.js#80
 LL38-07-34,Менеджер начал работу во время правки,ORD-03,Тесты пройдены локально,AC-07-34,3,0,"v2OrdReview.test.js#98, v2CrmHistory.test.js#103, v2Ord.test.js#80"
 LL38-07-35,Причина отмены по желанию,ORD-04,Тесты пройдены локально,AC-07-35,1,0,v2Ord.test.js#171
-LL38-07-36,Вернуть товары в корзину,REP-03,Тесты пройдены локально,AC-07-36,2,0,"v2CartRestore.test.js#6, v2Rep.test.js#105"
+LL38-07-36,Вернуть товары в корзину,REP-03,Тесты пройдены локально,AC-07-36,3,0,"v2CartRestore.test.js#6, v2MsgBuyer.test.js#116, v2Rep.test.js#105"
 LL38-08-01,Новый клиент в общей очереди,CRM-03,Тесты пройдены локально,AC-08-01,1,0,v2Crm.test.js#109
 LL38-08-02,Новый заводчик · первый заказ,ORD-05,Тесты пройдены локально,AC-08-02,2,0,"v2DeliveryWarehouse.test.js#62, v2Ord.test.js#102"
 LL38-08-03,Заводчик · повтор или прежняя покупка в архиве,ORD-05,Тесты пройдены локально,AC-08-03,4,1,"v2OrdReview.test.js#141, v2DeliveryWarehouse.test.js#62, v2OrdReview.test.js#43, v2Ord.test.js#102"
@@ -124,11 +124,11 @@ LL38-10-06,Самовывоз,MSG-06,Частично · симуляция,AC-1
 LL38-10-07,В 1С есть полная отгрузка и оплата,OPS-03,Тесты пройдены локально,AC-10-07,1,0,v2Ops.test.js#23
 LL38-11-01,Покупатель подключил Telegram и email,MSG-01,Частично · симуляция,AC-11-01,1,0,v2Msg.test.js#20
 LL38-11-02,Первое письмо и короткое сообщение в Telegram,MSG-03,Частично · симуляция,AC-11-02,4,1,"v2MsgDelivery.test.js#140, v2MsgDelivery.test.js#25, v2NoticeCenter.test.js#51, v2Msg.test.js#36"
-LL38-11-03,У покупателя нет подключённых каналов,MSG-01,Частично · симуляция,AC-11-03,4,1,"v2MsgBuyer.test.js#39, v2MsgTelegram.test.js#9, v2MsgBuyer.test.js#8, v2Msg.test.js#20"
+LL38-11-03,У покупателя нет подключённых каналов,MSG-01,Частично · симуляция,AC-11-03,5,1,"v2MsgBuyer.test.js#39, v2MsgBuyer.test.js#104, v2MsgTelegram.test.js#9, v2MsgBuyer.test.js#8, v2Msg.test.js#20"
 LL38-11-04,Получатель — другой человек,MSG-04,Частично · симуляция,AC-11-04,3,0,"v2MsgDelivery.test.js#69, v2Msg.test.js#52, v2Ops.test.js#23"
 LL38-11-05,СМС отдельному получателю,MSG-04,Частично · симуляция,AC-11-05,2,0,"v2MsgDelivery.test.js#85, v2Msg.test.js#52"
 LL38-11-06,"Изменились дата, сумма или состав",MSG-03,Частично · симуляция,AC-11-06,3,2,"v2MsgDelivery.test.js#96, v2MsgDelivery.test.js#113, v2Msg.test.js#36"
-LL38-11-07,Отмена и сбои,MSG-02,Частично · симуляция,AC-11-07,6,1,"v2MsgBacklog.test.js#50, v2MsgDelivery.test.js#41, v2NoticeDesk.test.js#9, v2PickupNotice.test.js#8, v2MsgReceiver.test.js#8, v2Msg.test.js#36"
+LL38-11-07,Отмена и сбои,MSG-02,Частично · симуляция,AC-11-07,7,1,"v2MsgBacklog.test.js#50, v2MsgBuyer.test.js#116, v2MsgDelivery.test.js#41, v2NoticeDesk.test.js#9, v2PickupNotice.test.js#8, v2MsgReceiver.test.js#8, v2Msg.test.js#36"
 LL38-12-01,Курьер забрал всю партию,MSG-06,Частично · симуляция,AC-12-01,1,0,v2Msg.test.js#52
 LL38-12-02,Самовывоз готов,OPS-01,Тесты пройдены локально,AC-12-02,1,0,v2Ops.test.js#57
 LL38-12-03,Заказ переходит в историю,OPS-03,Тесты пройдены локально,AC-12-03,1,0,v2Ops.test.js#23
@@ -148,7 +148,7 @@ LL38-13-05,"Баллы, заработанные за покупку",LED-04,Т�
 LL38-13-06,Покупку владельца вернули частично или полностью,LED-05,Тесты пройдены локально,AC-13-06,3,0,"v2Led.test.js#178, v2RewardsJourney.test.js#77, v2Led.test.js#74"
 LL38-13-07,Покупатель или заводчик уже потратил баллы,LED-04,Тесты пройдены локально,AC-13-07,2,0,"v2Wallet.test.js#11, v2Led.test.js#99"
 LL38-13-08,Кто одобряет возврат,RET-01,Тесты пройдены локально,AC-13-08,1,0,v2Ret.test.js#80
-LL38-13-09,Как передать товар,RET-03,Частично · нужна сверка,AC-13-09,2,1,"v2RetJourney.test.js#178, v2Ret.test.js#80"
+LL38-13-09,Как передать товар,RET-03,Частично · нужна сверка,AC-13-09,2,1,"v2RetJourney.test.js#204, v2Ret.test.js#80"
 LL38-13-10,Две выплаты по одной заявке,RET-07,Частично · нужна сверка,AC-13-10,6,1,"v2ReturnSources.test.js#116, v2FinanceReview.test.js#109, v2ReturnSources.test.js#41, v2ReturnSources.test.js#91, v2RetJourney.test.js#99, v2Ret.test.js#164"
 LL38-13-11,Сообщение о каждом возврате,RET-08,Частично · нужна сверка,AC-13-11,1,0,v2Ret.test.js#164
 LL38-13-12,Заявка из карточки заказа,RET-01,Тесты пройдены локально,AC-13-12,2,1,"v2RetJourney.test.js#87, v2Ret.test.js#80"
@@ -160,9 +160,9 @@ LL38-13-17,Подтверждение приёма в 1С,RET-03,Частичн�
 LL38-13-18,Из двух мешков приняли один,RET-04,Тесты пройдены локально,AC-13-18,2,0,"v2Ret.test.js#139, v2Ret.test.js#109"
 LL38-13-19,У каждой части свой срок,RET-04,Тесты пройдены локально,AC-13-19,2,0,"v2Ret.test.js#280, v2Ret.test.js#109"
 LL38-13-20,1С подтвердила ручную запись,RET-05,Частично · нужна сверка,AC-13-20,2,0,"v2RetJourney.test.js#55, v2Ret.test.js#109"
-LL38-13-21,В 1С принят один мешок из двух,RET-05,Частично · нужна сверка,AC-13-21,2,0,"v2RetJourney.test.js#232, v2Ret.test.js#109"
+LL38-13-21,В 1С принят один мешок из двух,RET-05,Частично · нужна сверка,AC-13-21,2,0,"v2RetJourney.test.js#258, v2Ret.test.js#109"
 LL38-13-22,Покупатель оставил второй мешок,RET-06,Тесты пройдены локально,AC-13-22,3,0,"v2FinanceReview.test.js#88, v2Ret.test.js#139, v2Ret.test.js#109"
-LL38-13-23,Склад принял три мешка вместо двух,RET-06,Тесты пройдены локально,AC-13-23,3,2,"v2Ret.test.js#155, v2RetJourney.test.js#259, v2RetJourney.test.js#232"
+LL38-13-23,Склад принял три мешка вместо двух,RET-06,Тесты пройдены локально,AC-13-23,3,2,"v2Ret.test.js#155, v2RetJourney.test.js#285, v2RetJourney.test.js#258"
 LL38-14-01,«Повторить заказ»,REP-03,Тесты пройдены локально,AC-14-01,1,0,v2Rep.test.js#105
 LL38-14-02,Такой товар уже есть в корзине,REP-03,Тесты пройдены локально,AC-14-02,1,0,v2Rep.test.js#105
 LL38-14-03,Цена или акция изменилась,REP-03,Тесты пройдены локально,AC-14-03,1,0,v2Rep.test.js#105
@@ -384,7 +384,7 @@ LL38-46-03,Покупку оформляет сотрудник,CRM-03,Тест�
 LL38-46-04,Временный исполнитель,CRM-04,Тесты пройдены локально,AC-46-04,2,0,"v2CrmReminder.test.js#111, v2Crm.test.js#160"
 LL38-46-05,Нужно исправить ошибочное действие,CRM-05,Тесты пройдены локально,AC-46-05,1,0,v2Crm.test.js#139
 LL38-47-01,Клиент подключил канал,MSG-01,Частично · симуляция,AC-47-01,3,0,"v2MsgTelegram.test.js#9, v2NoticeCenter.test.js#14, v2Msg.test.js#20"
-LL38-47-02,Не удалось доставить письмо,MSG-02,Частично · симуляция,AC-47-02,9,4,"v2MsgBacklog.test.js#8, v2MsgBuyer.test.js#50, v2MsgDelivery.test.js#150, v2NoticeDesk.test.js#61, v2MsgReceiver.test.js#41, v2NoticeCenter.test.js#51, v2NoticeDesk.test.js#9, v2MsgBuyer.test.js#8, v2Msg.test.js#36"
+LL38-47-02,Не удалось доставить письмо,MSG-02,Частично · симуляция,AC-47-02,10,4,"v2MsgBacklog.test.js#8, v2MsgBuyer.test.js#50, v2MsgDelivery.test.js#150, v2NoticeDesk.test.js#61, v2MsgBuyer.test.js#104, v2MsgReceiver.test.js#41, v2NoticeCenter.test.js#51, v2NoticeDesk.test.js#9, v2MsgBuyer.test.js#8, v2Msg.test.js#36"
 LL38-47-03,Пора оплатить или доплатить,MSG-05,Частично · симуляция,AC-47-03,1,0,v2Msg.test.js#70
 LL38-47-04,Получатель отличается от покупателя,MSG-04,Частично · симуляция,AC-47-04,9,2,"v2MsgDelivery.test.js#131, v2MsgDeliverySlot.test.js#9, v2MsgDelivery.test.js#69, v2MsgDelivery.test.js#85, v2MsgReceiver.test.js#54, v2PickupNotice.test.js#8, v2MsgBuyer.test.js#8, v2MsgReceiver.test.js#8, v2Msg.test.js#52"
 LL38-47-05,Покупатель отказался от контактов,MSG-01,Частично · симуляция,AC-47-05,4,1,"v2NoticeCenter.test.js#124, v2MsgDelivery.test.js#165, v2NoticeCenter.test.js#78, v2Msg.test.js#20"
@@ -415,9 +415,9 @@ LL38-52-04,Забрали только часть заказа,OPS-08,Тесты
 LL38-52-05,Замену не удалось привезти,OPS-08,Тесты пройдены локально,AC-52-05,1,0,v2Ops.test.js#67
 LL38-53-01,Главный менеджер отказал,RET-02,Тесты пройдены локально,AC-53-01,1,0,v2Ret.test.js#80
 LL38-53-02,Вернули меньше,RET-04,Тесты пройдены локально,AC-53-02,2,0,"v2RetJourney.test.js#99, v2Ret.test.js#164"
-LL38-53-03,Вернули больше,RET-07,Частично · нужна сверка,AC-53-03,3,0,"v2Ret.test.js#267, v2RetJourney.test.js#151, v2Ret.test.js#164"
-LL38-53-04,Покупатель не видит денег,RET-08,Частично · нужна сверка,AC-53-04,4,0,"v2Ret.test.js#254, v2RetJourney.test.js#151, v2ReturnSources.test.js#81, v2Ret.test.js#164"
-LL38-53-05,Сверка завершена,RET-08,Частично · нужна сверка,AC-53-05,4,0,"v2Ret.test.js#280, v2ReturnSources.test.js#41, v2RetJourney.test.js#151, v2Ret.test.js#164"
+LL38-53-03,Вернули больше,RET-07,Частично · нужна сверка,AC-53-03,3,0,"v2Ret.test.js#267, v2RetJourney.test.js#177, v2Ret.test.js#164"
+LL38-53-04,Покупатель не видит денег,RET-08,Частично · нужна сверка,AC-53-04,5,0,"v2Ret.test.js#254, v2RetJourney.test.js#151, v2RetJourney.test.js#177, v2ReturnSources.test.js#81, v2Ret.test.js#164"
+LL38-53-05,Сверка завершена,RET-08,Частично · нужна сверка,AC-53-05,5,0,"v2Ret.test.js#280, v2RetJourney.test.js#151, v2ReturnSources.test.js#41, v2RetJourney.test.js#177, v2Ret.test.js#164"
 LL38-54-01,Было несколько скидок,CALC-05,Тесты пройдены локально,AC-54-01,4,0,"v2Calc.test.js#36, v2Calc.test.js#48, v2Ret.test.js#194, v2Wallet.test.js#108"
 LL38-54-02,Вернули подарок,CALC-05,Тесты пройдены локально,AC-54-02,11,7,"v2Calc.test.js#69, v2GiftReview.test.js#14, v2GiftReview.test.js#27, v2GiftReview.test.js#41, v2Led.test.js#193, v2Ret.test.js#213, v2Ret.test.js#246, v2Calc.test.js#36, v2Calc.test.js#48, v2Ret.test.js#194, v2Wallet.test.js#108"
 LL38-54-03,Срок баллов истёк до возврата,LED-03,Тесты пройдены локально,AC-54-03,4,0,"v2Led.test.js#123, v2Led.test.js#158, v2Wallet.test.js#85, v2Led.test.js#99"

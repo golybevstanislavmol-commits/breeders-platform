@@ -57,7 +57,7 @@ function verify(parts,products,warehouses,sparse){
   return lots;
 }
 
-async function records(db,packet,products,cfg,sparse=false){
+async function calculate(packet,products,sparse,requiredWarehouses){
   const names=['ТоварыНаСкладах','ТоварыКОтгрузке','ЗапасыИПотребности'];
   const raw=packet.registers;
   ensure(Array.isArray(raw) && (await supply({}, {registers:raw.length,required:names.length})).publish &&
@@ -65,9 +65,7 @@ async function records(db,packet,products,cfg,sparse=false){
   ensure(Array.isArray(packet.warehouses) && packet.warehouses.length && packet.warehouses.every(ref));
   const warehouses=new Map(packet.warehouses.map(id=>[ref(id),ref(id)]));
   ensure(warehouses.size===packet.warehouses.length);
-  await db.query('SELECT id FROM ship_rules WHERE id FOR SHARE');
-  const points=(await db.query('SELECT DISTINCT warehouse FROM ship_points WHERE enabled AND warehouse IS NOT NULL')).rows;
-  ensure([...Object.values(cfg.cities),...points.map(p=>p.warehouse)].every(id=>warehouses.has(id)),
+  ensure(requiredWarehouses.every(id=>warehouses.has(id)),
     'В снимке отсутствует склад города или действующего пункта выдачи.');
   const known=new Set(products.map(p=>p.onec_ref));
   const groups=raw.map((rows,i)=>{
@@ -122,9 +120,15 @@ async function records(db,packet,products,cfg,sparse=false){
     records.push({item:x.item,variant:x.variant,warehouse:x.warehouse,available,lots:series});
   }
   ensure(records.length,'Нет остатков по известным фасовкам.');
+  return records;
+}
+async function records(db,packet,products,cfg,sparse=false){
+  await db.query('SELECT id FROM ship_rules WHERE id FOR SHARE');
+  const points=(await db.query('SELECT DISTINCT warehouse FROM ship_points WHERE enabled AND warehouse IS NOT NULL')).rows;
+  const records=await calculate(packet,products,sparse,[...Object.values(cfg.cities),...points.map(p=>p.warehouse)]);
   const seen=new Set(records.map(x=>[x.item,x.variant,x.warehouse].join('/')));
   const old=await db.query(`SELECT item,variant,warehouse FROM sku_stock WHERE warehouse=ANY($1::uuid[])`,
-    [[...warehouses.keys()]]);
+    [packet.warehouses.map(ref)]);
   ensure(old.rows.every(x=>seen.has([x.item,x.variant,x.warehouse].join('/'))),
     'Ожидается запись по каждой прежней позиции склада, включая нулевой остаток.');
   return records;
@@ -166,4 +170,4 @@ function sample(products,stocks,today,limit=50){
   }
   return rows;
 }
-module.exports={records,write,stockSql,stockJoin,sample};
+module.exports={calculate,records,write,stockSql,stockJoin,sample};

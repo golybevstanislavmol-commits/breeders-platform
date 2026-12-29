@@ -63,13 +63,13 @@ function unit(u,c,lead,version){
     ${u.external&&html`<p>Принято в 1С · ${u.external.place} · ${date(u.external.at)}</p>`}
     ${u.corrected_at&&html`<p>Баллы сверены ${date(u.corrected_at)}</p>`}
     ${ret.canKeep(c,u)&&form('keep','Покупатель оставил товар',c.id,html`${versionField(version)}${reason}`,u.id)}
-    ${u.accepted_at&&!u.issue&&form('dispute','Проверить выплату',c.id,reason,u.id)}
+    ${u.accepted_at&&!u.issue&&form('dispute','Проверить выплату',c.id,html`${versionField(version)}${reason}`,u.id)}
     ${Number(u.paid)>Number(u.cash)&&html`<p>Превышение · ${money(u.paid-u.cash)}. На другие позиции не переносится.</p>
       ${open&&u.issue&&lead&&form('resolveExcess','Подтвердить результат сверки',c.id,html`
         ${versionField(version)}${reason}
         <label><input name="checked" type="checkbox" value="1" required> Сумма и источник проверены. Выплата относится только к этой позиции.</label>
         <p>Для пересчёта баллов учтём только ${money(u.cash)}.</p>`,u.id)}`}
-    ${open&&u.issue&&lead&&Number(u.paid)<=Number(u.cash)&&form('resolve','Сверка выполнена',c.id,reason,u.id)}`}
+    ${open&&u.issue&&lead&&Number(u.paid)<=Number(u.cash)&&form('resolve','Сверка выполнена',c.id,html`${versionField(version)}${reason}`,u.id)}`}
   </details>`;
 }
 function giftReview(c){

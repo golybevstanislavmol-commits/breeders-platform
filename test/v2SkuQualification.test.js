@@ -296,3 +296,39 @@ test('SKU-01 SKU-02 · большая форма УТ и сверка 51-й фа
  await admin.visit(publish,form(),303);
  assert.equal((await state()).stock_version,packet.version);
 });
+
+test('SKU-01 SKU-02 · два обезличенных файла без настройки и перезаписи каталога',async t=>{
+  const {admin,manager,browser,one}=await purchase(t);
+  const {packet,item,adult,kitten,box,can,owner,breeder,store,other}=build();
+  const path='/admin/sku/sample';
+  const rows=[
+    {item,variant:adult,pack:can,units:1,owner:11781,breeder:9991,stock:{[store]:11,[other]:3}},
+    {item,variant:adult,pack:box,units:6,owner:66050,breeder:59946,stock:{[store]:1,[other]:0}},
+    {item,variant:kitten,pack:can,units:1,owner:null,breeder:3133,stock:{[store]:7,[other]:0}}
+  ];
+  const control={version:packet.version,day:require('../src/delivery/runs').moscowDay(),owner,breeder,rows};
+  const form=(override={},data=packet)=>({exportData:JSON.stringify(data),statement:JSON.stringify({...control,...override})});
+  const state=()=>one('SELECT *, (SELECT count(*) FROM sku_history) edits FROM sku_config');
+  const before=await state();
+  await manager.visit(path,form(),403);
+  await (await browser('breeder')).visit(path,form(),403);
+  assert.match((await admin.visit('/admin/sku')).html,/Сверить два файла УТ без импорта/);
+  const ok=await admin.visit(path,form(),200);
+  assert.match(ok.html,/Фасовки · 3.*Цены · 6.*Остатки · 6/s);
+  assert.doesNotMatch(ok.html,new RegExp(item));
+  for(const change of [{owner:breeder},{day:'2001-01-01'},{version:3},{rows:[]},{rows:[null]}, {rows:[...rows,rows[1]]}]){
+    await admin.visit(path,form(change),422);
+  }
+  rows[0].owner=0;
+  await admin.visit(path,form(),422);
+  rows[0].owner=11781;
+  rows[1].stock[store]=2;
+  await admin.visit(path,form(),422);
+  rows[1].stock[store]=1;
+  const broken=structuredClone(packet);
+  broken.pages[keys[0]]['@odata.count']++;
+  await admin.visit(path,form({},broken),422);
+  await admin.visit(path,{exportData:'{}'},422);
+  await admin.visit(path,form(),200);
+  assert.deepEqual(await state(),before);
+});

@@ -41,7 +41,7 @@ function createApp({ store, app = express() } = {}) {
   const v2 = iamEnabled();
   app.use((req, res, next) => {
     // Read large UT forms in their own routes, after the administrator check.
-    if (v2 && req.method === 'POST' && /^\/admin\/sku\/(check|import)\/?$/i.test(req.path)) return next();
+    if (v2 && req.method === 'POST' && /^\/admin\/sku\/(check|import|sample)\/?$/i.test(req.path)) return next();
     form(req, res, next);
   });
   app.use((req, res, next) => { if (!req.body) req.body = {}; next(); }); // пустой POST без формы — не падать

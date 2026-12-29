@@ -12,15 +12,16 @@ const price=x=>{
   return m?Number(m[1])*100+Number((m[2]||'').padEnd(2,'0')):null;
 };
 function itemChange(c,items){
-  // orderAudit.diff adds item only for quantity changes. Repricing at
-  // constant quantity instead keeps two formatted values and a line label.
+  // Before structured quantities were introduced, both price and quantity
+  // changes used formatted line values. Do not require equal quantities.
   let item=c.item;
   if(!item){
     const from=/^(\d+) шт\. (?:× |· по акции )/.exec(c.from);
     const to=/^(\d+) шт\. (?:× |· по акции )/.exec(c.to);
-    if(!from||!to||from[1]!==to[1])return null;
+    if(!from&&!to||!from&&c.from||!to&&c.to)return null;
     const candidates=items.filter(x=>x&&[x.name,x.sku].filter(Boolean).join(' · ')===c.label);
-    item={fromQty:+from[1],toQty:+to[1],sku:candidates.length===1?candidates[0].sku:null};
+    item={fromQty:from?Number(from[1]):0,toQty:to?Number(to[1]):0,
+      sku:candidates.length===1?candidates[0].sku:null};
   }
   if(!Number.isSafeInteger(item.fromQty)||!Number.isSafeInteger(item.toQty))return null;
   const parse=(s,q)=>{
@@ -94,4 +95,4 @@ function discrepancy(row,history,detail){
     events:events.filter(e=>e!==changed).filter(e=>e.goods||e.items||e.warning||e.delivery||e.warehouse||e.bill||e.order||e.status).slice(-32),
     detail:detail||null};
 }
-module.exports={discrepancy};
+module.exports={discrepancy,itemChange};

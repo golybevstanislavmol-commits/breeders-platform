@@ -43,8 +43,8 @@ function statement(schema){
   // selected document references are needed in memory for a bounded GET.
   // Bound text matching and avoid expanding whole merchandise arrays.
   const summary=`SELECT tag, count(*)::int AS n,
-    (array_agg(id ORDER BY ordered DESC,id DESC) FILTER (WHERE sample))[1:24] AS ids,
-    (array_agg(num ORDER BY ordered DESC,id DESC) FILTER (WHERE sample))[1:24] AS nums
+    (array_agg(id ORDER BY ordered DESC,id DESC) FILTER (WHERE sample))[1:48] AS ids,
+    (array_agg(num ORDER BY ordered DESC,id DESC) FILTER (WHERE sample))[1:48] AS nums
     FROM (
       WITH site AS MATERIALIZED (${refs.join(' UNION ALL ')}),
       docs AS MATERIALIZED (
@@ -110,7 +110,7 @@ async function archive(db,schema){
     const r=byTag.get(key);
     if(!r)return {count:0,ids:[],numbers:[]};
     if(!Number.isSafeInteger(r.n)||r.n<1)throw Error('archive_count');
-    const ids=(r.ids||[]).slice(0,['adjustment','partial','extra'].includes(key)?24:3);
+    const ids=(r.ids||[]).slice(0,['adjustment','partial','extra'].includes(key)?48:3);
     if(!ids.every(id=>Number.isSafeInteger(id)&&id>0)||ids.length>r.n)throw Error('archive_example');
     return {count:r.n,ids,numbers:ids.map((_,i)=>{
       const s=r.nums?.[i];

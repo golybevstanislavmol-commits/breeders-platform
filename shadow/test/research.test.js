@@ -117,17 +117,17 @@ test('Review groups never expose references and do not mix amounts from differen
   await assert.rejects(run(pending[0],{prices:async()=>{throw Error('onec_pause')}},Date.now),/onec_pause/);
   assert.equal(stats(a).failed,1);
 });
-test('Role preview contains only whole orders and local aliases, never a contact or a rejected item',()=>{
-  const rows=Array.from({length:10},(_,i)=>{
-    const row=order();
-    Object.assign(row,{id:String(i+1)});
-    Object.assign(row.order,{user_id:i%2?999001:999002,created_at:stamp,details:{phone:'SECRET'},address:'SECRET'});
-    row.order.items[0].name=i?'Упаковка':'8 999 999 99 99';
-    return {row};
-  });
-  const result=require('../replay/preview').preview({pin:()=>()=>rows},{research:{disputes:[]},scanned:10,stamp});
-  assert.equal(result.orders.length,7);
-  assert.equal(result.orders[0].account,1);
-  assert.doesNotMatch(JSON.stringify(result),/99900|SECRET|999 999|phone|address|secret-guid/);
-  assert.ok(!result.orders.some(x=>x.id===1));
+test('Legacy quantity edits without a structured item are traced and the warehouse stage is visible',()=>{
+  const row=order();
+  row.order.status='new';row.order.warehouse_status='shipped';
+  row.order.items=[{name:'Товар',sku:'A4',qty:3,price:600}];
+  row.events[0].changes[1]={label:'Товар · A4',from:'4 шт. × 600 ₽',to:'3 шт. × 600 ₽'};
+  const d=discrepancy(row,[]);
+  assert.equal(d.traced,true);
+  assert.deepEqual(d.changed.items,[[4,3,240000,180000,'A4']]);
+  const page=detail({row});
+  assert.match(page,/Сверить счёт/);
+  assert.match(page,/Отгружен/);
+  assert.match(page,/Артикул A4 · 4 → 3 шт./);
+  assert.equal(require('../replay/history').historyEvidence(row,[]).cues['RET-03'].cue,'quantityCut');
 });

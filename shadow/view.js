@@ -82,10 +82,15 @@ function login({error=false,training}={}) {
     </form></section>`);
 }
 
+function orderStage(order){
+  const stage=['new','confirmed','shipped'].includes(order.status)&&order.warehouse_status;
+  return label(statusNames,stage&&Object.hasOwn(statusNames,stage)?stage:order.status);
+}
 function auditBadge(row) {
   if (row.removed) return html`<span class="tag danger">Отсутствует на сайте</span>`;
   if (row.pending) return html`<span class="tag syncing">Ожидается сверка</span>`;
   if (row.failed) return html`<span class="tag danger">${row.ut ? 'Данные 1С устарели':'Ошибка чтения 1С'}</span>`;
+  if (require('./replay/evidence').invoiceReason(row)==='amount')return html`<span class="tag warn">Сверить счёт</span>`;
   if (row.different) return html`<span class="tag warn">Расхождение</span>`;
   if (!row.ut) return html`<span class="tag">Нет сверки</span>`;
   return html`<span class="tag ready">Сумма совпадает</span>`;
@@ -99,7 +104,7 @@ function orderLink(row) {
   return html`<li>${path && html`<a href="${path}" class="order-row">
     <span class="ref">№ ${row.id}<small>${time(row.order.created_at)}</small></span>
     <span>${buyer.name || 'Без имени'}<small>${buyer.phone}</small></span>
-    <span>${label(statusNames,row.order.status)}<small>${row.draft ? 'Есть пробные изменения' : label(methods,row.order.details?.method)}</small></span>
+    <span>${orderStage(row.order)}<small>${row.draft ? 'Есть пробные изменения' : label(methods,row.order.details?.method)}</small></span>
     <span class="amount">${rub(netCents(row.order))}</span>
     <span>${auditBadge(row)}</span>
     <span class="updated">${time(row.changedAt)}<small>Версия ${row.revision}</small></span>
@@ -164,7 +169,7 @@ function contacts(row) {
       ['Получатель',d.recipientOther ? d.recipientName : d.for_other ? d.name : null],['Контакт получателя',d.recipientOther ? d.recipientPhone : d.for_other ? d.phone : null],
       ['Получение',label(methods,d.method)],['Пункт выдачи',d.point],['Адрес',o.address || d.address],
       ['Дата',d.date],['Интервал',d.interval || d.slot],['Склад',d.warehouse || d.delivery?.warehouse],['Маршрут',d.route || d.delivery?.route],
-      ['Статус склада',o.warehouse_status && label(statusNames,o.warehouse_status)],['Комментарий',o.comment || d.comment],
+      ['Статус сайта',label(statusNames,o.status)],['Статус склада',o.warehouse_status && label(statusNames,o.warehouse_status)],['Комментарий',o.comment || d.comment],
       ['Для курьера',d.addr_note || d.addr?.note],['Пожелания',d.wish],['Заметка менеджера',o.manager_note]])}
   </section>`;
 }
@@ -270,6 +275,7 @@ function invoicePanel(row,history,diagnostic){
       ['Оплачено по расчётам 1С',rub(d.paid)],['Остаток по расчётам 1С',rub(d.due)]])}
     <p>${explain[d.reason]}</p>
     ${d.notice?.[2]!=null&&html`<p class="${d.notice[2]!==d.order?'alert':''}">Указание курьеру при сверке · ${rub(d.notice[2])}.${d.notice[2]!==d.order?' Сумма отличается от заказа. Перед сбором нужна проверка.':''}</p>`}
+    ${d.changed&&!d.traced&&html`<p>По записи журнала точный состав изменения не установлен.</p>`}
     ${d.traced&&html`<h3>Из чего сложилась разница</h3>${d.changed.items.map(([a,b,from,to,sku])=>
       html`<p>${sku?'Артикул '+sku:'Строка товара'} · ${a===b?a+' шт.':a+' → '+b+' шт.'} · ${rub(from)} → ${rub(to)} · изменение на ${rub(to-from)}</p>`)}
       <p>Изменения строк в сумме совпадают с разницей между документами.</p>`}
@@ -290,7 +296,7 @@ function detail({row,history=[],diagnostic,token,error}) {
     <a class="back" href="/">← Все заказы</a>
     <div class="heading">
       <div><h1>Заказ № ${row.id}</h1>${modeBadge(row.training,'Учебный заказ')}<p>Создан · ${time(o.created_at)}<br>Версия ${row.revision} · ${time(row.changedAt)}</p></div>
-      <div class="actions"><span class="tag syncing">${label(statusNames,o.status)}</span>${auditBadge(row)}</div>
+      <div class="actions"><span class="tag syncing">${orderStage(o)}</span>${auditBadge(row)}</div>
     </div>
     ${row.removed && html`<p role="alert">Заказ отсутствует на сайте. Показана последняя сохранённая копия.</p>`}
     <div class="columns"><div>${products(o)}${contacts(row)}${settlement(row)}${log(row,history)}</div>

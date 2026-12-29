@@ -36,7 +36,7 @@ function web({store,status,audit=()=>null,inspection=()=>null,reportAccess,acces
   if(!access?.login||!access.current)throw Error('ACCESS');
   const loginPage=(error=false)=>views.login({error,training});
   const sessions=new Map();
-  const consumed=new Set();
+  let consumed=false;
   const until=/^\d{13}\.[\w-]{43}$/.test(reportAccess||'')?Number(reportAccess.slice(0,13)):0;
   let failures=[],active=0;
   // The private probe contains no order, account, customer or credential fields.
@@ -70,20 +70,15 @@ function web({store,status,audit=()=>null,inspection=()=>null,reportAccess,acces
       if(req.headers['x-forwarded-proto']!=='https')return send(403);
       res.setHeader('Strict-Transport-Security','max-age=31536000');
     }else if(!hostPattern.test(host))return send(403);
-    if(!secure&&req.method==='GET'&&['/ready','/cjm-summary','/cjm-evidence','/cjm-preview'].includes(path)&&!req.headers['x-forwarded-host']&&
+    if(!secure&&req.method==='GET'&&['/ready','/cjm-summary','/cjm-evidence'].includes(path)&&!req.headers['x-forwarded-host']&&
       /^ll-shadow\.railway\.internal(?::8080)?$/.test(host)){
-      if(path==='/cjm-evidence'||path==='/cjm-preview'){
+      if(path==='/cjm-evidence'){
         // Short-lived service-scoped verifier capability. Not an account or session.
         const remaining=until-clock();
-        if(training||consumed.has(path)||remaining<=0||remaining>3600000||
+        if(training||consumed||remaining<=0||remaining>3600000||
            !equal(req.headers.authorization||'','Bearer '+reportAccess))return send(403);
         const r=audit(),s=status();
         if(!s.readOnly||!s.owner||!s.matched||!r?.research||r.stamp!==s.syncedAt)return send(503);
-        if(path==='/cjm-preview'){
-          const snapshot=require('./replay/preview').preview(store,r);
-          consumed.add(path);
-          return send(200,JSON.stringify(snapshot),'application/json');
-        }
         const packet=require('./replay/research').evidence(r.research);
         const {discrepancy}=require('./replay/discrepancy');
         for(const [i,d] of packet.disputes.entries()){
@@ -93,7 +88,7 @@ function web({store,status,audit=()=>null,inspection=()=>null,reportAccess,acces
           if(!fresh)return send(503);
           packet.disputes[i]=fresh;
         }
-        consumed.add(path);
+        consumed=true;
         return send(200,JSON.stringify(packet),'application/json');
       }
       if(path==='/cjm-summary'){

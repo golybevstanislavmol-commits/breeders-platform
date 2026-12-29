@@ -368,8 +368,8 @@ function orderEvents(v, attempts, {fact,cue}) {
     for (const c of list(e.changes)) {
       if (c.from!==c.to && ['Сумма товаров','Доставка'].includes(c.label)) cue('PAY-04','amountEdit');
       if (c.label==='Проверка оплаты' && (c.to==='Требуется' || c.from==='Требуется')) cue('PAY-06','paymentReview');
-      if (integer(c.item?.toQty)!==null && integer(c.item.fromQty)>integer(c.item.toQty))
-        cue('RET-03','quantityCut');
+      const change=!c.personal&&require('./discrepancy').itemChange(c,list(v.order.items));
+      if (change && change[0]>change[1]) cue('RET-03','quantityCut');
       if (/^(?:Комментарий|Дополнительная информация по доставке)/u.test(c.label)) {
         mentions(c.from,cue);
         mentions(c.to,cue);

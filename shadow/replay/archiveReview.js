@@ -41,10 +41,11 @@ function stats(a){
   const v=a.review;
   if(!v)return {partial,extra,adjustment};
   const {batches,done,failed,at,prices,movements:m}=v;
-  const reasons={};
+  const reasons={},types={};
+  for(const x of m)if(x.reason)for(const name of x.types)types[name]=(types[name]||0)+1;
   for(const x of m)if(x.reason)reasons[x.reason]=(reasons[x.reason]||0)+1;
   return {partial,extra,adjustment,batches,done,failed,at,
-    prices:prices.map(x=>[x.lines,x.confirmed,x.types]),read:m.length,reasons,
+    prices:prices.map(x=>[x.lines,x.confirmed,x.types]),read:m.length,reasons,types,
     checked:m.filter(x=>!x.reason).length,split:m.filter(x=>x.multiple).length,
     part:m.filter(x=>x.state==='partial').length,over:m.filter(x=>x.state==='extra').length,
     returns:m.filter(x=>x.returnDocument).length,corrections:m.filter(x=>x.adjustment).length};

@@ -110,7 +110,7 @@ function createOnec({ url, user, password } = {}) {
   }
   const authorization = 'Basic ' + Buffer.from(user + ':' + password, 'utf8').toString('base64');
 
-  return async function read(ref) {
+  return async function read(ref,{inspect=false}={}) {
     try {
       const id = guid(ref);
       const signal = AbortSignal.timeout(18000);
@@ -137,6 +137,10 @@ function createOnec({ url, user, password } = {}) {
         return { ...header(bill), annulled: flag(bill.Аннулирован) };
       }).sort((a, b) => a.ref.localeCompare(b.ref));
       check(new Set(invoices.map(b => b.ref)).size === invoices.length);
+      if(inspect){
+        const diagnostic=await require('./invoice').inspectInvoice(get,document,invoices);
+        if(diagnostic)return {...document,invoices,diagnostic};
+      }
       return { ...document, invoices };
     } catch (error) {
       if(error.message==='onec_pause')throw Error('onec_pause');

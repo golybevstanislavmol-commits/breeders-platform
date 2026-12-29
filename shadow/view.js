@@ -252,7 +252,32 @@ function log(row,history) {
     </details>`)}
   </section>`;
 }
-function detail({row,history=[],token,error}) {
+function invoicePanel(row,history,diagnostic){
+  const d=require('./replay/discrepancy').discrepancy(row,history,diagnostic);
+  if(!d)return '';
+  const explain={
+    changed:'Раньше суммы совпадали. Версия заказа изменилась, версия счёта осталась прежней.',
+    edit:'В журнале есть изменение суммы товаров из 1С ровно на величину разницы.',
+    cancelled:'Разница совпадает с суммой отменённых строк заказа.',
+    partial:'В счёте отмечена частичная оплата. Проверьте график платежей.',
+    unresolved:'По доступным версиям нельзя установить, какой документ изменили первым.'
+  };
+  const x=d.detail;
+  return html`<section class="panel"><h2>Счёт и заказ в 1С</h2>
+    <p class="alert">Счёт на ${rub(Math.abs(d.delta))} ${d.delta>0?'больше':'меньше'} заказа.</p>
+    ${fields([['Сайт с учётом доставки и баллов',rub(d.site)],['Заказ '+(d.number||'1С'),rub(d.order)],
+      ['Счёт '+(d.invoice||'1С'),rub(d.bill)],['Активные строки',rub(d.active)],
+      ['Оплачено по расчётам 1С',rub(d.paid)],['Остаток по расчётам 1С',rub(d.due)]])}
+    <p>${explain[d.reason]}</p>
+    ${d.changed&&html`<p>${time(d.changed.at)} · Товары ${rub(d.changed.goods[0])} → ${rub(d.changed.goods[1])}</p>`}
+    ${d.cancelled.map(([line,qty,value])=>html`<p>Отменено · строка ${line} · ${qty} уп. · ${rub(value)}</p>`)}
+    ${x?.state==='verified'?fields([['График заказа',rub(x.orderScheduleCents)],['График счёта',rub(x.invoiceScheduleCents)],
+      ['Сумма скидок',rub(x.discountCents)],['НДС',rub(x.vatCents)],['Частичная оплата в счёте',x.partial?'Да':'Нет']]):
+      html`<p>Сверка обоих графиков пока не подтверждена.</p>`}
+    <p>Счёт сам по себе не подтверждает оплату. До выяснения расхождения повторный сбор денег в пробе заблокирован.</p>
+  </section>`;
+}
+function detail({row,history=[],diagnostic,token,error}) {
   const o = row.order;
   return frame('Карточка заказа',html`
     <a class="back" href="/">← Все заказы</a>
@@ -262,7 +287,32 @@ function detail({row,history=[],token,error}) {
     </div>
     ${row.removed && html`<p role="alert">Заказ отсутствует на сайте. Показана последняя сохранённая копия.</p>`}
     <div class="columns"><div>${products(o)}${contacts(row)}${settlement(row)}${log(row,history)}</div>
-    <aside>${comparison(row)}${experiment(row,token,error)}</aside></div>`,token);
+    <aside>${invoicePanel(row,history,diagnostic)}${comparison(row)}${experiment(row,token,error)}</aside></div>`,token);
+}
+function historyPanel(h){
+  if(!h)return '';
+  const a=h.archive;
+  return html`<section class="panel" id="history"><h2>История 11 задач</h2>
+    <p>Предыдущих версий · ${h.versions}. Событий сайта · ${h.events}. Попыток оплаты · ${h.attempts}.</p>
+    ${a?.available?html`<p>Архив 1С на ${time(a.at)} · заказов ${a.scanned}, с расчётами ${a.settlements}. Для проб отобрано ${a.sample.length}.</p>`:
+      html`<p>${a?.failed?'Ошибка чтения архива 1С.':'В этом источнике нет доступного архива 1С.'}</p>`}
+    ${(h.errors>0||h.priorInvalid>0)&&html`<p role="alert">Ошибок проверки · ${h.errors}. Не разобрано версий · ${h.priorInvalid}.</p>`}
+    <p>Раскройте задачу, чтобы увидеть примеры. Подсказки помогают искать документы. Пробы проверяют правила на копиях и не подтверждают событие в рабочей системе.</p>
+    ${h.disputes.map(d=>html`<p><a href="${orderPath(d.id)}">Заказ № ${d.id}</a> · ${rub(d.order)}, счёт · ${rub(d.bill)}. Разница · ${rub(d.delta)}.</p>`)}
+  </section>`;
+}
+function historyTask(h,id){
+  const t=h?.tasks[id];
+  if(!t)return '';
+  const labels=require('./replay/history').historyLabels,a=h.archive;
+  const example=x=>html`<p><a href="${orderPath(x.id)}">№ ${x.id}</a> · версия ${x.revision} · ${labels[x.code]}</p>`;
+  return html`<h3>Заказы и их история</h3>
+    <p>Заказов с фактами · ${t.facts}. Из них с расхождениями · ${t.conflicts}. Подсказок · ${t.cues}.</p>
+    ${t.examples.length>0&&html`<b>Факты сайта</b>${t.examples.map(example)}`}
+    ${t.candidates.length>0&&html`<b>Требуют подтверждения</b>${t.candidates.map(example)}`}
+    ${a?.matched?.[id]>0&&html`<p>Подтверждено в архиве 1С · ${a.matched[id]} · ${a.numbers[id].join(', ')}</p>`}
+    ${a?.hints?.[id]?.count>0&&html`<p>Подсказки архива · ${a.hints[id].count} · ${a.hints[id].numbers.join(', ')}</p>`}
+    <p>Пробы на прошлых версиях · ${t.priorRuns}. На архивных заказах · ${t.archiveRuns}.</p>`;
 }
 function cjm({report:r,status,token}){
   const tasks=require('./replay/tasks');
@@ -290,6 +340,7 @@ function cjm({report:r,status,token}){
       ${Object.entries(r.issues.reasons).map(([name,n])=>html`<p>${require('./replay/evidence').reasons[name]} · ${n}</p>`)}
       <p>Пробная блокировка действует только в зеркале. Статусы оплаты на сайте и документы 1С не меняются.</p>
     </section>`}
+    ${historyPanel(r.research)}
     <section class="panel cjm">
       <div class="cjm-line labels"><span>Задача</span><span>Факты</span><span>Пробы</span><span>Расхождения</span></div>
       ${all.map(([id,t])=>{
@@ -300,7 +351,7 @@ function cjm({report:r,status,token}){
             <span><small>Пробы</small>${t.runs}</span>
             <span class="${t.conflicts||t.errors?'alert':''}"><small>Расхождения</small>${t.errors?'Ошибка':t.conflicts||(!t.observed?'—':'0')}</span>
           </span></summary>
-          <p>${meaning}</p>
+          <p>${meaning}</p>${historyTask(r.research,id)}
           ${!t.observed&&html`<p>Подходящих фактов в срезе нет.</p>`}
           ${ex.issues.length>0&&html`<p>Проверить вручную · ${links(ex.issues)}</p>`}
           ${ex.seen.length>0&&html`<p>Примеры · ${links(ex.seen)}</p>`}

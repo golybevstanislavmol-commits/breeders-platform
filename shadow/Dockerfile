@@ -3,5 +3,5 @@ WORKDIR /srv/shadow
 COPY package.json package-lock.json ./
 RUN npm ci --ignore-scripts --omit=dev --no-audit --no-fund
 COPY replay ./replay
-COPY amount.js server.js access.js store.js sync.js http.js view.js style.css source.js onec.js ./
+COPY invoice.js amount.js server.js access.js store.js sync.js http.js view.js style.css source.js onec.js ./
 CMD ["node", "server.js"]

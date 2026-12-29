@@ -124,7 +124,7 @@ async function columnsFor(db, names) {
 }
 
 async function layout(db) {
-  const schema = await columnsFor(db, Object.keys(tables));
+  const schema = await columnsFor(db, [...new Set([...Object.keys(tables),...require('./replay/history').names])]);
   for (const [table, required] of [
     ['orders', 'id user_id items status total created_at updated_at'],
     ['users', 'id name phone'],
@@ -156,6 +156,7 @@ async function layout(db) {
   }
   const select = table => `SELECT ${columns(table, 'r').join(',')} FROM public.${table} r`;
   return {
+    schema,
     hasSms:schema.get('order_payment_links')?.has('code')&&['code','recipient','accepted'].every(k=>schema.get('order_payment_sms')?.has(k)),
     hasLinks:['closed_at','invalidated_at','paid_at','refused','failed_at','expires_at'].every(k=>schema.get('order_payment_links')?.has(k)),
     hasManager: schema.get('orders')?.has('onec_manager_id'),
@@ -264,6 +265,7 @@ async function scan(url, onPage, { ca, audit } = {}) {
     let count = 0;
     const sql = await layout(db);
     if (audit) {
+      audit.extra=await require('./replay/history').loadHistory(db,sql.schema);
       const {rows:[check]}=await db.query(`SELECT count(*) AS orders,
         count(*) FILTER (WHERE status NOT IN ('cancelled','delivered')) AS open,
         coalesce(sum(round(total::numeric*100)),0) AS gross,
@@ -340,4 +342,10 @@ async function scan(url, onPage, { ca, audit } = {}) {
   });
 }
 
-module.exports = { scan, sourceId, readOwner };
+// The separate legacy 1C archive is read on a slower clock. Its failure
+// never hides orders from the website, nor can it partially publish a scan.
+async function scanArchive(url,{ca}={}){
+  const {names,archive}=require('./replay/archive');
+  return readOnly(url,ca,async db=>archive(db,await columnsFor(db,names)));
+}
+module.exports = { scan, sourceId, readOwner, scanArchive };

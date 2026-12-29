@@ -35,7 +35,7 @@ function start(env){
   const store=openStore(file,env.SHADOW_KEY);
   const access=ownerAccess(env);
   const sync=synchronizer(store,env,{access});
-  const server=web({store,status:sync.status,audit:sync.audit,access,training:env.SHADOW_MODE==='training',publicHost:env.RAILWAY_PUBLIC_DOMAIN});
+  const server=web({store,status:sync.status,audit:sync.audit,inspection:sync.inspection,reportAccess:env.SHADOW_REPORT_ACCESS,access,training:env.SHADOW_MODE==='training',publicHost:env.RAILWAY_PUBLIC_DOMAIN});
   let stop;
   server.listen(8080,'::',()=>{
     console.log('Shadow listener ready. External effects disabled.');

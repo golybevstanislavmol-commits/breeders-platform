@@ -32,10 +32,12 @@ function parseDraft(b){
     typeof b.note!=='string'||b.note.length>500)return null;
   return {status:b.status,total:Number(b.total.replace(',','.')).toFixed(2),note:b.note.trim()};
 }
-function web({store,status,audit=()=>null,access,training=false,publicHost,clock=Date.now}){
+function web({store,status,audit=()=>null,inspection=()=>null,reportAccess,access,training=false,publicHost,clock=Date.now}){
   if(!access?.login||!access.current)throw Error('ACCESS');
   const loginPage=(error=false)=>views.login({error,training});
   const sessions=new Map();
+  let consumed=false;
+  const until=/^\d{13}\.[\w-]{43}$/.test(reportAccess||'')?Number(reportAccess.slice(0,13)):0;
   let failures=[],active=0;
   // The private probe contains no order, account, customer or credential fields.
   function readiness(){
@@ -68,8 +70,27 @@ function web({store,status,audit=()=>null,access,training=false,publicHost,clock
       if(req.headers['x-forwarded-proto']!=='https')return send(403);
       res.setHeader('Strict-Transport-Security','max-age=31536000');
     }else if(!hostPattern.test(host))return send(403);
-    if(!secure&&req.method==='GET'&&(path==='/ready'||path==='/cjm-summary')&&!req.headers['x-forwarded-host']&&
+    if(!secure&&req.method==='GET'&&['/ready','/cjm-summary','/cjm-evidence'].includes(path)&&!req.headers['x-forwarded-host']&&
       /^ll-shadow\.railway\.internal(?::8080)?$/.test(host)){
+      if(path==='/cjm-evidence'){
+        // Short-lived service-scoped verifier capability. Not an account or session.
+        const remaining=until-clock();
+        if(training||consumed||remaining<=0||remaining>3600000||
+           !equal(req.headers.authorization||'','Bearer '+reportAccess))return send(403);
+        const r=audit(),s=status();
+        if(!s.readOnly||!s.owner||!s.matched||!r?.research||r.stamp!==s.syncedAt)return send(503);
+        const packet=require('./replay/research').evidence(r.research);
+        const {discrepancy}=require('./replay/discrepancy');
+        for(const [i,d] of packet.disputes.entries()){
+          const row=store.get(d.id);
+          if(!row||row.failed||row.pending||row.revision!==d.revision)return send(503);
+          const fresh=discrepancy(row,store.history(row.id),inspection(row)||d.detail);
+          if(!fresh)return send(503);
+          packet.disputes[i]=fresh;
+        }
+        consumed=true;
+        return send(200,JSON.stringify(packet),'application/json');
+      }
       if(path==='/cjm-summary'){
         const r=audit(),s=status();
         if(!s.readOnly||!s.matched||!r||r.stamp!==s.syncedAt)return send(503);
@@ -135,7 +156,7 @@ function web({store,status,audit=()=>null,access,training=false,publicHost,clock
     const id=target[1],row=store.get(id);
     if(!row)return send(404);
     row.training=status().training;
-    const card=error=>views.detail({row,token:t,history:store.history(id),error});
+    const card=error=>views.detail({row,diagnostic:inspection(row),token:t,history:store.history(id),error});
     if(!post)return send(200,card());
     const value=b.action==='clear'?null:b.action==='save'?parseDraft(b):false;
     if(!value&&b.action!=='clear')return send(422,card('Проверьте сумму, статус и примечание.'));

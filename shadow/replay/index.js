@@ -10,7 +10,9 @@ const suites=[
   [/^UT-/,require('./ut')],
   [/^(PAY|RET)-/,require('./finance')]
 ];
-async function audit(store,{catalog,control,sms},stamp,rechecked=new Map()){
+const research=require('./research');
+async function audit(store,input,stamp,rechecked=new Map()){
+  const {catalog,control,sms}=input;
   const report={stamp,scanned:0,usable:0,read:0,invalid:0,errors:0,keys:0,recovered:false,matched:false,
     tasks:{},examples:{},invalidRows:[],priorities:[],
     issues:{distinct:0,both:0,blocked:0,rechecked:0,reasons:{}}};
@@ -18,9 +20,12 @@ async function audit(store,{catalog,control,sms},stamp,rechecked=new Map()){
     report.tasks[id]={runs:0,checks:0,observed:0,conflicts:0,errors:0};
     report.examples[id]={seen:[],issues:[]};
   }
-  const snapshot=store.pin(),journal=ledger();
+  const snapshot=store.pin({includeRemoved:true}),journal=ledger();
+  const findings=report.research=research.begin();
   let open=0,gross=0,live=0,unassigned=0;
   for(const {row,history} of snapshot()){
+    try{await research.observe(findings,row,history,input)}catch{findings.errors++}
+    if(row.removed)continue;
     journal.capture(row);
     if(++report.scanned%8===0)await yieldToServer();
     gross+=Math.round(Number(row.order.total)*100);
@@ -91,12 +96,13 @@ async function audit(store,{catalog,control,sms},stamp,rechecked=new Map()){
   }catch{
     r.errors++;report.errors++;
   }
+  await research.finish(findings,input.archive);
   report.finished=new Date().toISOString();
   return report;
 }
 function summary(report){
   if(!report)return null;
   const {stamp,scanned,usable,read,invalid,errors,keys,recovered,matched,tasks,finished}=report;
-  return {stamp,scanned,usable,read,invalid,errors,keys,recovered,matched,tasks,finished,issues:report.issues};
+  return {stamp,scanned,usable,read,invalid,errors,keys,recovered,matched,tasks,finished,issues:report.issues,research:research.aggregate(report.research)};
 }
 module.exports={audit,summary};

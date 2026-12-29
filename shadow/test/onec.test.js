@@ -158,3 +158,20 @@ test('Отказ в доступе и лимит запросов 1С приос
   for(let i=0;i<3;i++)await assert.rejects(read(ref),{message:'onec_pause'});
   assert.equal(calls.length,3);
 });
+
+test('Расширенная сверка читает два документа повторно только при разнице сумм',async t=>{
+  const other={...bill,СуммаДокумента:130};
+  const calls=fake(t,[page(order),page(bill),page(order),page(other),page(order),page(other)]);
+  const read=createOnec(config);
+  assert.equal((await read(ref,{inspect:true})).diagnostic,undefined);
+  assert.equal(calls.length,2);
+  assert.equal((await read(ref,{inspect:true})).diagnostic.state,'incomplete');
+  assert.equal(calls.length,6);
+  for(const {url,options} of calls.slice(4)){
+    assert.equal(options.method,'GET');
+    assert.equal(url.searchParams.get('$top'),'2');
+    assert.ok(url.searchParams.get('$filter').includes(ref));
+    assert.ok(url.searchParams.get('$select').includes('ЭтапыГрафикаОплаты'));
+    assert.doesNotMatch(url.href,/Post\(|dummy|private/);
+  }
+});

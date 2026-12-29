@@ -6,7 +6,12 @@ const {createHash}=require('node:crypto');
 // Only a completed site scan can introduce another 1C document reference.
 function synchronizer(store,env,{postgres=require('./source'),onec=require('./onec'),clock=Date.now,access}={}){
   const url=env.SHADOW_SOURCE_URL;
-  let lastAudit=null;
+  let lastAudit=null,archive=null,archiveAt=0;
+  const details=new Map();
+  function inspection(row){
+    const cached=details.get(row.id);
+    return cached&&cached.revision===row.revision&&!row.failed&&!row.pending?cached.value:null;
+  }
   // One priority read per conflicting order per process, in the normal GET
   // slot. Never bypass the pause or retry a failed read ahead of schedule.
   const reviewed=new Map(),prioritized=new Set();
@@ -48,6 +53,13 @@ function synchronizer(store,env,{postgres=require('./source'),onec=require('./on
       owner=access?await access.available().catch(()=>false):false;
       if(matched&&report.count&&audit.control){
         try{
+          if(postgres.scanArchive&&(!archive||clock()-archiveAt>=(archive.failed?900000:21600000))){
+            try{archive=await postgres.scanArchive(url,{ca:env.SHADOW_PG_CA})}
+            catch{archive={available:false,failed:true}}
+            archiveAt=clock();
+          }
+          audit.archive=archive?{...archive,at:new Date(archiveAt).toISOString()}:null;
+          audit.inspection=inspection;
           lastAudit=await require('./replay').audit(store,audit,store.status().syncedAt,reviewed);
           priority=lastAudit.priorities.filter(id=>!prioritized.has(id));
         }catch{
@@ -78,13 +90,18 @@ function synchronizer(store,env,{postgres=require('./source'),onec=require('./on
     }
     checking=true;
     try{
-      const result=await reader(job.ref);
+      const {diagnostic,...result}=await reader(job.ref,{inspect:prioritized.has(job.id)});
       if(result.ref!==job.ref)throw Error('WRONG_DOCUMENT');
       store.reconcile(job,result,clock());ut='ready';
       if(prioritized.has(job.id)){
         const row=store.get(job.id);
-        if(row&&!row.failed&&!row.pending&&row.ut?.ref===job.ref&&row.ut.version===result.version)
+        if(row&&!row.failed&&!row.pending&&row.ut?.ref===job.ref&&row.ut.version===result.version&&
+           row.ut?.invoices?.length===result.invoices?.length&&(!diagnostic||
+           JSON.stringify(row.ut.invoices)===JSON.stringify(result.invoices))){
           reviewed.set(job.id,row.revision);
+          if(diagnostic)details.set(job.id,{revision:row.revision,value:diagnostic});
+          else details.delete(job.id);
+        }
       }
     }catch(error){
       if(error.message==='onec_pause')pauseUntil=clock()+900000;
@@ -111,6 +128,6 @@ function synchronizer(store,env,{postgres=require('./source'),onec=require('./on
     if(reader)loop(document,10000);
     return async()=>{stopped=true;for(const h of handles)clearTimeout(h);await Promise.all(jobs)};
   }
-  return {site,document,start,status,audit:()=>lastAudit};
+  return {site,document,start,status,audit:()=>lastAudit,inspection};
 }
 module.exports={synchronizer};

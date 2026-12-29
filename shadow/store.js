@@ -152,15 +152,15 @@ function openStore(file,secret){
   });
   // Pin IDs/revisions, not whole customer records. Subsequent 1C polls may
   // archive a row while the read-only replay yields to other requests.
-  function pin(){
-    const ids=sql('SELECT id,version,failed,due,linked FROM current WHERE gone=0 ORDER BY id').all();
+  function pin({includeRemoved=false}={}){
+    const ids=sql('SELECT id,version,failed,due,linked FROM current WHERE gone=0 OR ?=1 ORDER BY id').all(+includeRemoved);
     const archived=sql('SELECT * FROM versions WHERE id=? AND version=?');
-    const earlier=sql('SELECT * FROM versions WHERE id=? AND version<? ORDER BY version DESC LIMIT 50');
+    const earlier=sql('SELECT * FROM versions WHERE id=? AND version<? ORDER BY version DESC');
     return function*(){
       for(const {id,version,failed,due,linked} of ids){
         const live=byId.get(id);
         const row=decode(live.version===version?live:archived.get(id,version));
-        if(!row||row.removed)throw Error('SNAPSHOT');
+        if(!row||row.removed&&!includeRemoved)throw Error('SNAPSHOT');
         row.failed=!!failed;delete row.draft;
         // The website can publish a new revision before the 1C reader polls it.
         // An older document is still useful in history but cannot prove a match.

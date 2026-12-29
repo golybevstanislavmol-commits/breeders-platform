@@ -141,7 +141,7 @@ function web({store,status,catalog=()=>null,audit=()=>null,inspection=()=>null,r
     const catalogRole=value=>value==='breeder'||value==='owner'?value:null;
     const query=!post&&/^\/catalog(?:\?|$)/.test(path)?new URLSearchParams(path.slice(8)):null;
     if(query&&(path.length>3500||query.getAll('kind').length>1||(query.has('kind')&&!catalogRole(query.get('kind')))))return send(400);
-    const manager=checkout&&path===v2.base;
+    const manager=!!checkout&&(path===v2.base||post&&path==='/search'&&b.manager==='1');
     if(post&&path==='/login'){
       const role=checkout&&b.catalog==='manager'?'manager':catalogRole(b.catalog);
       failures=failures.filter(t=>now-t<60000);
@@ -177,6 +177,15 @@ function web({store,status,catalog=()=>null,audit=()=>null,inspection=()=>null,r
       res.setHeader('Set-Cookie',cookie('',0));return redirect('/');
     }
     if(!post&&path==='/login')return redirect('/');
+    if(checkout&&!post&&/^\/(?:manager\/orders\/new|admin\/desk\/new|manager\/v2-orders\/create)\/?(?:\?|$)/.test(path))
+      return redirect(v2.base);
+    if(checkout&&post&&path===v2.base+'/addresses/suggest'){
+      if(Object.keys(b).some(k=>!['city','street','token'].includes(k))||
+         b.city?.length>120||b.street?.length>300)return send(422);
+      const result=await require('./addressHints').suggest(b);
+      if(session!==sessions.get(sid)||session.expires<=clock())return send(403);
+      return send(200,JSON.stringify(result),'application/json');
+    }
     if(checkout&&path.startsWith(v2.base+'/')){
       const match=path.match(/^\/manager\/v2-orders\/create\/([1-9]\d{0,9})\?from=([1-9]\d{0,14})(?:&attempt=([0-9a-f-]{36}))?$/);
       if(!match){
@@ -184,12 +193,13 @@ function web({store,status,catalog=()=>null,audit=()=>null,inspection=()=>null,r
         const record=saved&&store.trial(saved[1]);
         return record?send(200,v2.receipt(record)):send(404);
       }
-      const buyer=v2.buyerOf(store.get(match[2]));
+      const source=store.get(match[2]),buyer=v2.buyerOf(source);
       if(!buyer||buyer.id!==Number(match[1]))return send(403);
+      buyer.priorAddresses=v2.priorAddresses(source,buyer);
       if(post&&!['recalc','submit','confirm','restore-gifts'].includes(b.action)&&!/^skip-gift-\d+$/.test(b.action))return send(422);
       const snapshot=catalog();
       if(!snapshot||snapshot.stale)return send(503,'Обновляем каталог. Попробуйте ещё раз.','text/plain');
-      res.setHeader('Content-Security-Policy',res.getHeader('Content-Security-Policy')+"; script-src 'self'");
+      res.setHeader('Content-Security-Policy',res.getHeader('Content-Security-Policy')+"; script-src 'self'; connect-src 'self'");
       let result;
       try{
         result=await checkout.create({snapshot,buyer,token:t,sessionID:sid,body:b,attempt:match[3]});
@@ -204,14 +214,16 @@ function web({store,status,catalog=()=>null,audit=()=>null,inspection=()=>null,r
     if(query){
       res.setHeader('Referrer-Policy','no-referrer');
       res.setHeader('Content-Security-Policy',res.getHeader('Content-Security-Policy')+'; img-src '+imgSrc);
-      return send(200,views.catalog({snapshot:catalog(),query,token:t}));
+      return send(200,views.catalog({snapshot:catalog(),query,token:t,canCreate:!!checkout}));
     }
     if(!post&&path==='/cjm')return send(200,views.cjm({report:audit(),status:status(),token:t}));
     if(!post&&path==='/state')return send(200,JSON.stringify(status()),'application/json');
     if((!post&&(path==='/'||manager))||(post&&path==='/search')){
       const q=b?.q?.trim()||'',page=Number(b?.page||1);
       if(q.length>120||!Number.isInteger(page)||page<1||page>1000000)return send(422);
-      return send(200,views.list({status:status(),...store.list(q,page),q,page,token:t,manager:!!manager||post,trials:checkout&&store.trials?.()}));
+      const digits=manager&&/^[+\d()\s-]+$/.test(q)&&q.replace(/\D/g,'');
+      const term=digits?.length>=10?digits.replace(/^8(?=\d{10}$)/,'7'):q;
+      return send(200,views.list({status:status(),...store.list(term,page),q,page,token:t,manager,trials:checkout&&store.trials?.()}));
     }
     const target=path.match(/^\/orders\/([1-9]\d{0,14})(\/draft)?$/);
     if(!target||post!==!!target[2])return send(404);

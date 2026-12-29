@@ -29,7 +29,7 @@
     } finally { clearTimeout(timeout); }
   }
 
-  function suggestions(city, street, refresh, fields, oneLine) {
+  function suggestions(city, street, refresh, fields, oneLine, adapter) {
     const list = document.createElement('div');
     list.className = 'dc-suggestions';
     list.id = 'dc-suggestions';
@@ -51,8 +51,10 @@
       input.addEventListener('input', search);
       input.addEventListener('keydown', navigate);
     }
-    street.maxLength = 200;
-    city.maxLength = 80;
+    if (!adapter) {
+      street.maxLength = 200;
+      city.maxLength = 80;
+    }
     let timer, pending, selected = -1;
     function close() {
       clearTimeout(timer);
@@ -68,6 +70,7 @@
     }
     function choose(input, item) {
       close();
+      if (adapter) return adapter.choose(input, item);
       if (input === oneLine?.input) return oneLine.choose(item);
       // В рабочем месте часто уточняют только город из прошлого заказа.
       // read() сохраняет и исходное написание дома, если в поле виден лишь номер.
@@ -86,14 +89,14 @@
     function search({ target: input }) {
       close();
       const text = query(input);
-      if (text.length < 3 || text.length > 300) return;
+      if (adapter ? text.length < 2 : text.length < 3 || text.length > 300) return;
       timer = setTimeout(async () => {
         const job = pending = new AbortController();
-        const data = await post('suggest', { query: text }, job);
+        const data = adapter ? await adapter.search(input, job.signal) : await post('suggest', { query: text }, job);
         if (job !== pending || query(input) !== text || document.activeElement !== input) return;
         const seen = new Set();
         for (const item of data.suggestions || []) {
-          if (!item.city || item.city.length > 80 || item.street?.length > 200 || (input === street && !item.street)) continue;
+          if (!item.city || item.city.length > city.maxLength || item.street?.length > street.maxLength || (input === street && !item.street)) continue;
           const label = item.label;
           if (!label || seen.has(label)) continue;
           seen.add(label);
@@ -138,6 +141,10 @@
     }
     return close;
   }
+
+  // V2 supplies a same-origin lookup and applies selections to its own
+  // fields. The legacy quote and delivery-ticket flow is not started.
+  window.deliveryAddress = {toHouse, suggestions};
 
   window.deliveryCheckout = function (form, refresh, fields, oneLine) {
     const panel = form.querySelector('[data-delivery-checkout]');

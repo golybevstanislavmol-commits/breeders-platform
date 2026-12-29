@@ -38,7 +38,7 @@ const buyerOf = ({order,related}) => {
   return {name:who.name || who.recipientName || saved.name, phone:d.buyer_phone || who.phone || who.recipientPhone || saved.phone, email:saved.email};
 };
 
-function frame(title, content, token) {
+function frame(title, content, token, canCreate=false) {
   return html`<!doctype html>
 <html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex,nofollow"><meta name="referrer" content="same-origin">
@@ -53,7 +53,10 @@ function frame(title, content, token) {
     <path d="M19 17C13 17 5 27 6 32Q7 38 14 36Q19 34 24 36Q31 38 32 32C33 27 25 17 19 17"/></g></svg>
     <span>Лига<b>Лап</b></span><small>V2</small></a>
   <span class="mode">Теневой режим</span>
-  ${token && html`<nav class="shadow-tabs" aria-label="Разделы"><a href="/">Заказы</a><a href="/catalog">Каталог</a><a href="/cjm">Сверка CJM</a></nav><form method="post" action="/logout">${tokenField(token)}<button class="quiet">Выйти</button></form>`}
+  ${token && html`<nav class="shadow-tabs" aria-label="Разделы">
+    ${canCreate&&html`<a class="new-order" href="/manager/v2-orders">Создать заказ</a>`}
+    <a href="/">Заказы</a><a href="/catalog">Каталог</a><a href="/cjm">Сверка CJM</a></nav>
+    <form method="post" action="/logout">${tokenField(token)}<button class="quiet">Выйти</button></form>`}
 </div></header>
 <main id="content" class="wrap">${content}</main>
 <footer class="wrap">Исходные данные доступны только для чтения. Время указано по Москве.</footer></body></html>`.content;
@@ -104,6 +107,14 @@ function source(name, state) {
 function orderLink(row,manager) {
   const create=manager&&require('./v2Checkout').pathFor(row);
   const path = orderPath(row.id), buyer = buyerOf(row);
+  if(manager){
+    const client=require('./v2Checkout').buyerOf(row)||buyer;
+    return html`<li class="buyer-row"><div><strong>${client.name||'Без имени'}</strong>
+      <small>${client.phone}</small></div>
+      ${path&&html`<a href="${path}">Заказ № ${row.id}<small>${time(row.order.created_at)}</small></a>`}
+      ${create?html`<a class="manager-create" href="${create}">Создать заказ для клиента</a>`:
+        html`<small>Нет доступного профиля покупателя</small>`}</li>`;
+  }
   return html`<li>${path && html`<a href="${path}" class="order-row">
     <span class="ref">№ ${row.id}<small>${time(row.order.created_at)}</small></span>
     <span>${buyer.name || 'Без имени'}<small>${buyer.phone}</small></span>
@@ -111,7 +122,7 @@ function orderLink(row,manager) {
     <span class="amount">${rub(netCents(row.order))}</span>
     <span>${auditBadge(row)}</span>
     <span class="updated">${time(row.changedAt)}<small>Версия ${row.revision}</small></span>
-  </a>`}${create&&html`<a class="manager-create" href="${create}">Создать заказ для клиента</a>`}</li>`;
+  </a>`}</li>`;
 }
 
 function list({status,rows,total,page=1,pageSize=30,q='',token,manager=false,trials}) {
@@ -120,36 +131,41 @@ function list({status,rows,total,page=1,pageSize=30,q='',token,manager=false,tri
     status.source==='error' ? 'Не удалось прочитать заказы. Проверьте подключение к базе сайта.' :
     status.source==='syncing' ? 'Загружаем копии заказов.' : 'В этой выборке пока нет заказов.';
   const pages = Math.ceil(total/pageSize);
+  const title=manager?'Создать заказ':'Заказы';
+  const context=manager&&html`<input type="hidden" name="manager" value="1">`;
   const navigate = (title, target) => html`<form action="/search" method="post">
-      ${tokenField(token)}<input type="hidden" name="q" value="${q}">
+      ${tokenField(token)}${context}<input type="hidden" name="q" value="${q}">
       <button class="quiet" name="page" value="${target}">${title}</button></form>`;
-  return frame('Заказы',html`
-    <div class="heading"><div><h1>${manager?'Заказ менеджера':'Заказы'}</h1>${modeBadge(status.training,'Учебные данные')}<p>${status.syncedAt ? 'Последняя синхронизация · '+time(status.syncedAt) : 'Данные ещё не загружены'}</p></div>
-      <div class="actions">${!manager&&status.training===false&&html`<a href="/manager/v2-orders">Создать заказ</a>`}<a href="/cjm#integrations">Проверка интеграций</a><a href="/cjm">Сверка CJM · 27 задач</a>${source('Сайт',status.source)}${source('1С',status.onec)}</div>
+  return frame(title,html`
+    <div class="heading"><div><h1>${title}</h1>
+      ${manager?html`<p>Выберите клиента по его прошлому заказу. Новый заказ сохранится только в теневой версии.</p>`:
+        html`${modeBadge(status.training,'Учебные данные')}<p>${status.syncedAt ? 'Последняя синхронизация · '+time(status.syncedAt) : 'Данные ещё не загружены'}</p>`}</div>
+      ${!manager&&html`<div class="actions"><a href="/cjm#integrations">Проверка интеграций</a><a href="/cjm">Сверка CJM · 27 задач</a>${source('Сайт',status.source)}${source('1С',status.onec)}</div>`}
     </div>
     ${status.source==='error' && status.syncedAt && html`<p role="alert">Обновить заказы с сайта не удалось. Показаны данные последней успешной синхронизации.</p>`}
     ${status.failed > 0 && html`<p role="alert">Не удалось обновить документы 1С. Число затронутых заказов · ${status.failed}. Сведения по ним могут быть неполными или устаревшими.</p>`}
-    ${manager&&status.training===false&&html`<p>Найдите прошлый заказ по имени, телефону или номеру. Нажмите «Создать заказ для клиента» под ним.</p>`}
     ${trials?.length>0&&html`<details class="panel"><summary>Заказы V2 только в теневой версии · последние ${trials.length}</summary>
       ${trials.map(r=>html`<p><a href="/manager/v2-orders/${r.id}">${r.buyer} · ${rub(cents(r.total))} · ${time(r.created)}</a></p>`)}</details>`}
-    <section class="stats" aria-label="Сводка">
+    ${!manager&&html`<section class="stats" aria-label="Сводка">
       <div>Заказов<strong>${status.count}</strong></div><div>Изменений<strong>${status.changes}</strong></div>
       <div>Расхождений<strong class="${status.different ? 'alert' : ''}">${status.different}</strong></div>
-    </section>
+    </section>`}
     <section aria-label="Список заказов" class="panel grid">
       <form method="post" action="/search" class="search" role="search" autocomplete="off">
-        ${tokenField(token)}<input type="hidden" name="page" value="1">
-        <input name="q" type="search" maxlength="120" value="${q}" aria-label="Поиск заказов" placeholder="Номер, имя, телефон или адрес">
-        <button>Найти</button>${q && html`<a href="/">Сбросить</a>`}
+        ${tokenField(token)}${context}<input type="hidden" name="page" value="1">
+        ${manager&&html`<label for="query">Найти клиента</label>`}
+        <input id="query" name="q" type="search" maxlength="120" value="${q}" aria-label="${manager?'Найти клиента':'Поиск заказов'}"
+          placeholder="${manager?'Имя, телефон или № заказа':'Номер, имя, телефон или адрес'}">
+        <button>Найти</button>${q && html`<a href="${manager?'/manager/v2-orders':'/'}">Сбросить</a>`}
       </form>
       ${q && html`<p class="found">Найдено · ${total}</p>`}
-      ${rows.length ? html`<div class="order-row labels">
+      ${rows.length ? html`${!manager&&html`<div class="order-row labels">
         <span>Заказ</span><span>Покупатель</span><span>Статус</span><span class="amount">После баллов</span><span>Сверка с 1С</span><span>Изменено</span>
-      </div><ul class="orders">${rows.map(row=>orderLink(row,manager&&status.training===false))}</ul>` : html`<p class="empty">${empty}</p>`}
+      </div>`}<ul class="orders">${rows.map(row=>orderLink(row,manager&&status.training===false))}</ul>` : html`<p class="empty">${empty}</p>`}
       ${pages>1 && html`<nav class="pager" aria-label="Страницы">
         ${page>1 && navigate('Назад',page-1)}<span>${page} из ${pages}</span>${page<pages && navigate('Далее',page+1)}
       </nav>`}
-    </section>`,token);
+    </section>`,token,!manager&&status.training===false);
 }
 
 function fields(pairs) {
@@ -307,7 +323,7 @@ function detail({row,history=[],diagnostic,token,error}) {
     </div>
     ${row.removed && html`<p role="alert">Заказ отсутствует на сайте. Показана последняя сохранённая копия.</p>`}
     <div class="columns"><div>${products(o)}${contacts(row)}${settlement(row)}${log(row,history)}</div>
-    <aside>${invoicePanel(row,history,diagnostic)}${comparison(row)}${experiment(row,token,error)}</aside></div>`,token);
+    <aside>${invoicePanel(row,history,diagnostic)}${comparison(row)}${experiment(row,token,error)}</aside></div>`,token,row.training===false);
 }
 function registerSummary(a){
   const info=require('./replay/archiveReview').stats(a);
@@ -422,7 +438,7 @@ function cjm({report:r,status,token}){
   const links=ids=>ids.map(id=>orderPath(id)&&html`<a href="${orderPath(id)}">№ ${id}</a> `);
   const intro=html`<a class="back" href="/">← Все заказы</a>
     <div class="heading"><h1>${title}</h1>${modeBadge(status.training,'Учебные данные')}</div>`;
-  if(!r)return frame(title,html`${intro}<p>Сверка ещё не готова. Обновите страницу после загрузки заказов.</p>`,token);
+  if(!r)return frame(title,html`${intro}<p>Сверка ещё не готова. Обновите страницу после загрузки заказов.</p>`,token,status.training===false);
   const all=Object.entries(r.tasks);
   const examples=all.filter(([,v])=>v.observed>0).length;
   const issues=all.filter(([,v])=>v.conflicts>0).length;
@@ -463,8 +479,9 @@ function cjm({report:r,status,token}){
         </details>`
       })}
     </section>
-    <p>Для сверки использована локальная копия. Внешние операции отключены. Состояние заказов могло измениться с момента проверки.</p>`,token);
+    <p>Для сверки использована локальная копия. Внешние операции отключены. Состояние заказов могло измениться с момента проверки.</p>`,token,status.training===false);
 }
 const helpers={html,frame,rub,time};
-const catalog=options=>require('./catalogView')(helpers,options);
+const catalog=options=>require('./catalogView')({...helpers,
+  frame:(title,body,token)=>frame(title,body,token,options.canCreate)},options);
 module.exports = {login,list,detail,cjm,catalog,helpers};

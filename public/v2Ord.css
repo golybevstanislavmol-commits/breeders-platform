@@ -59,8 +59,6 @@
 .ord-picker :is(label,select,input) {width:100%; min-width:0; max-width:100%}
 .ord-picker select {text-overflow:ellipsis}
 .ord-picker:not(:has(option[data-manual]:checked)) [data-add-price] {display:none}
-.ord-picker [role=status] {font-size:.9rem; color:var(--muted)}
-.ord-picker button {justify-self:start}
 .ord-manual-flag {display:block; width:fit-content; padding:.16rem .55rem; margin:.35rem 0; border-radius:2rem;
   background:#e5f4ff; color:#135879; font-size:.8rem; font-weight:700}
 .ord-form .ord-manual {min-width:0; max-width:100%}
@@ -78,3 +76,55 @@
 @media (max-width:700px), (max-height:820px) {
   .ord-form:has([data-ord-picker]) .ord-send {position:static; box-shadow:none}
 }
+
+.ord-start {max-width:44rem; margin:0 auto; overflow-wrap:anywhere}
+.ord-start>nav {display:flex; gap:4px; margin:1rem 0; padding:4px; border-radius:16px; background:#e3f0fa}
+.ord-start>nav a {display:grid; place-items:center; text-align:center; flex:auto; padding:.5rem; min-height:44px; font-size:.94rem; font-weight:650; border-radius:12px; line-height:1.25}
+.ord-start>nav a[aria-current] {background:white; color:#153f5e; box-shadow:0 1px 4px #28577d20}
+.ord-start .panel h2 {margin-top:0}
+.ord-start .panel article>a {display:inline-flex; align-items:center; min-height:44px; font-weight:650}
+.ord-start .ord-desk {grid-template-columns:minmax(0,1fr)}
+.ord-start .ord-desk p,.ord-desk .df-main p {margin:0}
+.ord-desk :is(.form,label,select,input,.ord-picker,.ord-rows,.df-row) {min-width:0;max-width:100%}
+.ord-desk .ord-picker {margin:0;padding:0;border:0}
+.ord-desk [role=alert] {color:#963412}
+.ord-desk .ord-rows:empty {display:none}
+.iam .form.ord-desk {display:grid;max-width:70rem}
+.ord-desk .df-main>.panel {width:100%; margin:0}
+.ord-desk .ord-send {display:grid;bottom:auto;top:1rem;z-index:1}
+.ord-desk .ord-send p {margin:0}
+.ord-desk .ord-rows [type=number] {max-width:6rem}
+.ord-desk .ord-rows li>div {min-width:min(100%,12rem)}
+.ord-desk .ord-rows li>.ord-manual {flex-basis:100%}
+.ord-desk .df-main>.df-box>.df-row {flex-wrap:wrap}
+.ord-desk [data-ship] h2:not(:first-child) {margin-top:.6rem}
+.ord-desk .df-box .btn {min-height:44px}
+#df-products .df-controls .df-link {width:44px}
+.ord-desk #df-products .df-item {display:flex;flex-wrap:wrap;gap:.6rem}
+.ord-desk #df-products .df-info {flex:1 1 14rem}
+.ord-desk #df-products .df-add {width:auto}
+.ord-desk #df-products .df-controls {flex-wrap:nowrap}
+.ord-desk #df-picker header h2 {font-size:1.15rem}
+.ord-desk .df-box [data-ship] label.check {display:flex;flex-direction:row;align-items:flex-start;gap:.6rem}
+.ord-desk .df-box [data-ship] label.check input {flex:none}
+.ord-desk .df-box [data-ship] .form {margin:0}
+.ord-desk .df-box [data-ship] .panel {width:100%;padding:1rem}
+@media(max-width:900px){
+ .iam .form.ord-desk {display:grid;grid-template-columns:minmax(0,1fr)}
+ .ord-desk .ord-send {position:static}
+}
+@media(max-width:480px){
+ .ord-start>nav a {font-size:.84rem;padding:.4rem}
+ .ord-desk .df-box {padding:1rem}
+ .ord-desk .df-box input:not([type=checkbox],[type=radio]),.ord-desk .df-box select {font-size:16px}
+}
+.ord-desk .df-addr {grid-template-columns:repeat(2,minmax(0,1fr))}
+.ord-desk .df-addr :is([data-address-hints],.dc-suggestions,label:has([name=street])) {grid-column:1/-1}
+.ord-desk [data-desk-addresses] {display:grid; gap:12px}
+.ord-desk .df-box [data-ship] .check small {display:block; margin-top:.3rem}
+.ord-desk .df-box [data-ship] :is(input[type=checkbox],input[type=radio]) {margin-top:.1rem; width:18px; height:18px}
+.ord-desk .df-box .h1 {margin:0}
+.ord-desk .ord-send>strong {text-align:left;font-size:1rem}
+.ord-desk .ord-send summary {font-size:1.25rem}
+.ord-desk .df-box>.df-row>a {min-height:32px;display:inline-flex;align-items:center}
+.ord-desk .df-box #df-picker-open {width:100%}

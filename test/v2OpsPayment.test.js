@@ -344,7 +344,7 @@ test('V2 · согласование способа оплаты в изолир
    await m.visit('/manager/orders/'+id,null,403);
    await m.visit('/manager/orders/'+id+'/edit',null,403);
    await n.signInAsAdmin();
-   const token=(await n.visit('/admin/desk/new')).match(/(?:name="token"\s+value|data-token)="([^"]+)"/)[1];
+   const token=(await n.visit('/admin/users/new')).match(/name="token"\s+value="([a-f0-9]{48})"/)[1];
    const desk='/admin/desk/'+id;
    await n.visit(desk,null,404);
    await n.visit(desk+'/status',{token,status:'cancelled'},404);

@@ -153,4 +153,18 @@ button:hover {background:#0c557f}
 @media(max-width:800px) {
   .shadow-tabs {order:4;width:100%;border-top:1px solid var(--line);justify-content:space-between;gap:.5rem;font-size:.9rem}
 }
-.manager-create {display:inline-flex;min-height:44px;padding:.4rem var(--space);align-items:center}
+.shadow-tabs .new-order,.orders .buyer-row .manager-create {
+  display:inline-flex;align-items:center;justify-content:center;min-height:46px;
+  padding:.6rem 1rem;border-radius:.7rem;background:var(--blue);color:white;
+  text-align:center;text-decoration:none;font-size:1rem
+}
+.shadow-tabs .new-order:hover,.orders .buyer-row .manager-create:hover {background:#0c557f}
+.search label {flex-basis:100%;margin:0;font-size:1.05rem}
+.buyer-row {display:grid;grid-template-columns:1fr 1fr auto;align-items:center;gap:.9rem;padding:var(--space)}
+@media(max-width:800px){
+  .shadow-tabs .new-order {flex-basis:100%}
+  .buyer-row {grid-template-columns:minmax(0,1fr) auto}
+  .buyer-row .manager-create,.buyer-row>small {grid-column:1/-1}
+  .search:has(label) input {flex-basis:100%}
+  .search:has(label) button {flex:1}
+}

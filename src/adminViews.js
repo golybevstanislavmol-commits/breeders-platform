@@ -135,7 +135,12 @@ function orderControls(o, token) {
 }
 
 function orders({ list, counts, status, token }) {
-  return html`${tabs('orders', counts)}<div class="page-head"><h1>Заказы</h1><a href="/admin/desk" class="btn small">Рабочее место</a><a href="/admin/desk/new" class="btn small ghost">+ Создать заказ</a><a href="/admin/checkout"  class="btn small ghost">Доставка и оплата</a></div>${statusFilter('/admin/orders', ORDER_STATUS, status)}
+  const v2=require('./config').iamEnabled();
+  const desk=v2?'/manager/v2-orders':'/admin/desk';
+  return html`${tabs('orders', counts)}<div class="page-head"><h1>Заказы</h1>
+    <a href="${desk}" class="btn small">Рабочее место</a>
+    <a href="${desk+(v2?'/create':'/new')}" class="btn small ghost">+ Создать заказ</a>
+    <a href="${v2?'/admin/shipping':'/admin/checkout'}" class="btn small ghost">Доставка и оплата</a></div>${statusFilter('/admin/orders', ORDER_STATUS, status)}
   <div class="scroll"><table class="t cards"><tr><th>№</th><th>Дата</th><th>Клиент</th><th>Состав и адрес</th><th>Сумма / баллами</th><th>Статус и действия</th></tr>
   ${list.map(o => html`<tr>
     <td data-label="Заказ"><a href="${String(o.details?.version)==='2'?'/manager/v2-orders/':'/admin/desk/'}${o.id}"><b>№ ${o.id}</b></a></td><td data-label="Дата">${dateTime(o.created_at)}</td>

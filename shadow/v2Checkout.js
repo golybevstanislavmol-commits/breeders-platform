@@ -7,7 +7,7 @@ const base='/manager/v2-orders';
 const {html,raw,rub}=require('../src/html');
 const {readFileSync}=require('node:fs');
 
-const assets=new Map(['style.css','club.css','v2Ord.css','v2Ord.js','v2Ship.js'].map(file=>
+const assets=new Map(['style.css','club.css','deskForm.css','deskAddress.js','deliveryCheckout.js','deliveryCheckout.css','v2Address.js','deskPrice.js','deskFilters.js','v2DeskPicker.js','v2Ord.css','v2Ord.js','v2Ship.js'].map(file=>
   [file==='style.css'?'/v2Base.css':'/'+file,{body:readFileSync(__dirname+'/../public/'+file,'utf8'),
     type:file.endsWith('.css')?'text/css':'text/javascript'}]));
 
@@ -16,6 +16,24 @@ function buyerOf(row){
   if(!u||row.removed||u.desk_guest||!Number.isSafeInteger(u.id)||u.id<1||
      u.id!==o?.user_id||!normalize(u.phone)||!u.name)return null;
   return {id:u.id,name:u.name,phone:normalize(u.phone),city:u.city,kind:o.details?.kind==='owner'?'owner':'breeder'};
+}
+// Reuse only the selected customer's own delivered address. Free-form
+// comments, door codes, other recipients and pickup locations stay out.
+function priorAddresses(row,buyer){
+  const o=row?.order,d=o?.details;
+  if(!d||!buyer||o.status!=='delivered'||o.created_by||o.user_id!==buyer.id||
+     !['delivery','courier'].includes(d.method)||d.for_other||d.recipientOther)return [];
+  const phone=d.recipientPhone||d.phone;
+  if(phone&&normalize(phone)!==buyer.phone)return [];
+  const a=d.method==='courier'?d.addr:d;
+  if(!a?.city||!a.street)return [];
+  const address={label:'Из заказа № '+row.id};
+  for(const [key,max] of Object.entries({city:120,street:300,flat:40,entrance:40,floor:20})){
+    const v=a[key]??'';
+    if(typeof v!=='string'||v.length>max||v.includes('\0'))return [];
+    address[key]=v.trim();
+  }
+  return address.city&&address.street?[address]:[];
 }
 function pathFor(row){
   const buyer=buyerOf(row);
@@ -91,4 +109,4 @@ function checkout(){
   }
   return {create,close,verify};
 }
-module.exports={checkout,assets,receipt,buyerOf,pathFor,base};
+module.exports={checkout,assets,receipt,buyerOf,priorAddresses,pathFor,base};

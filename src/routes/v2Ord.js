@@ -6,6 +6,42 @@ const {html}=require('../html');
 const ord=require('../services/v2/ord');
 const view=require('../v2OrdViews');
 const my='/app/orders',desk='/manager/v2-orders';
+
+// Legacy links name a site account (uN) or an archive contact (cN). Never
+// resolve a contact by phone or transfer an old form's prices and quantities.
+async function legacyCreate(db,req){
+  const picker=desk+'/create';
+  await require('../services/v2/crm').actor(db,req.user);
+  const {subject,repeat}=req.query;
+  const {positiveInt}=require('../services/v2/iamShop');
+  const uid=typeof subject==='string'&&subject.startsWith('u')&&positiveInt(subject.slice(1));
+  if(!uid)return picker;
+  let source;
+  if(repeat!==undefined){
+    const archived=typeof repeat==='string'&&repeat.startsWith('a');
+    const id=positiveInt(archived?repeat.slice(1):repeat);
+    if(!id)return picker;
+    // Only a reconciled, allocated archive purchase can supply a V2 repeat.
+    const sql=archived?
+      `SELECT l.kind,l.ref FROM archive_orders a JOIN rep_lines l ON l.ref=a.ref::text
+       WHERE a.id=$1 AND a.posted AND l.uid=$2 AND l.order_id IS NULL LIMIT 1`:
+      `SELECT coalesce(details->>'kind','breeder') AS kind FROM orders
+       WHERE id=$1 AND user_id=$2`;
+    source=(await db.query(sql,[id,uid])).rows[0];
+    if(!source)return picker;
+  }
+  let ctx;
+  try{ctx=await ord.customer(db,req,String(uid),source?.kind);}
+  catch(e){if(e.iamStatus===403)return picker;throw e;}
+  const target=picker+'/'+uid;
+  if(!source)return target;
+  const rep=require('../services/v2/rep');
+  const token=source.ref?(await rep.history(db,ctx)).orders.find(o=>!o.id&&o.lines[0].ref===source.ref)?.token:repeat;
+  if(!token)return picker;
+  // The normal checkout calls rep.prefill again with the current permissions,
+  // product bindings and prices. No other parameters cross this redirect.
+  return target+'?'+new URLSearchParams({kind:ctx.iam.kind,repeat:token,kennelId:'general'});
+}
 module.exports=function register(app){
   function route(method,path,fn){
     app[method](path,wrap(async(req,res)=>{
@@ -33,6 +69,11 @@ module.exports=function register(app){
       page(req,res,'Оформление заказа',view.checkout(model));
     });
   }
+  // Match "new" before the old /:id alias. Never replay a V1 form as V2.
+  const oldCreate=['/manager/orders/new','/admin/desk/new'];
+  app.get('/admin/desk/new',require('../http/access').admin);
+  route('get',oldCreate,async(req,res)=>res.redirect(await inTx(db=>legacyCreate(db,req))));
+  app.post(oldCreate,(req,res)=>res.sendStatus(403));
   // Preserve archived links from staff messages without exposing the former desk forms.
   route('get','/manager/orders/archive',async(req,res)=>{
     await inTx(db=>require('../services/v2/crm').actor(db,req.user));

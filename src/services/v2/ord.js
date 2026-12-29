@@ -313,7 +313,9 @@ async function save(db,m,a){
   if(m.order)await level.amend(db,debit);
   else await level.spend(db,debit);
   if(!ctx.manager&&!m.order)await clean(db,m);
-  if(!ctx.manager||!m.order)await ship.remember(db,ctx,d,quote);
+  // Like the old desk, employee-entered delivery details belong to this
+  // order only. They must not replace the buyer's saved preferences.
+  if(!ctx.manager)await ship.remember(db,ctx,d,quote);
   await event(db,order,ctx.actor,m.order?'edited':'created');
   await require('./rep').matchOrder(db,{userId:order.user_id,kind:order.details.kind,items:order.items,
     previousItems:m.order?.items,orderId:order.id});

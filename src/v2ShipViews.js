@@ -9,15 +9,15 @@ const day=date=>date?.split('-').reverse().join('.');
 const money=n=>rub(n/100);
 const option=(val,current,label)=>html`<option value="${val}" ${String(val)===String(current)&&'selected'}>${label}</option>`;
 const recalc=label=>html`<button class="btn small ghost" type="submit" formnovalidate name="action" value="recalc">${label}</button>`;
-const contact=value=>html`<label>Как с вами связаться<select name="contact">
+const contact=(value,staff=false)=>html`<label>${staff?'Как связаться с покупателем':'Как с вами связаться'}<select name="contact">
   ${Object.entries(contactsList).map(([key,label])=>option(key,value,label))}</select></label>`;
 const kennel=(items,id)=>items.length?html`<label>Питомник<select name="kennelId">
   ${option('',id,'Общий заказ')}${items.map(k=>option(k.id,id,k.title))}</select></label>`:'';
-const addressInput=(a={},suggest=false)=>html`<label>Город или область и населённый пункт<input name="city" ${suggest&&html`list="ship-cities"`} maxlength="120" value="${a.city}"></label>
+const addressInput=(a={},suggest=false,staff=false)=>html`<label>Город или область и населённый пункт<input name="city" ${suggest&&html`list="ship-cities"`} maxlength="120" value="${a.city}"></label>
   <label>Улица и дом<input name="street" maxlength="300" value="${a.street}"></label>
   <div data-address-hints hidden>
     <button type="button" class="btn small ghost">Проверить адрес</button>
-    <small>Можно вставить в поле улицы полный адрес с городом. Выберите вариант, чтобы подставить его в форму.</small>
+    ${!staff&&html`<small>Можно вставить в поле улицы полный адрес с городом. Выберите вариант, чтобы подставить его в форму.</small>`}
     <div role="status"></div><div class="form" data-options></div>
   </div>
   <label>Квартира<input name="flat" maxlength="40" value="${a.flat}"></label>
@@ -44,7 +44,36 @@ function summary(d,q){
   </section>`;
 }
 
-function fields(d,q){
+function deskAddresses(d){
+  // History is not an address-book entry. Only pass the fields needed for
+  // this order, never a historical id or a previous courier instruction.
+  const button=(a,prior)=>html`<button class="df-address" type="button" data-desk-address="${JSON.stringify({
+    city:a.city,street:a.street,flat:a.flat,entrance:a.entrance,floor:a.floor,intercom:a.intercom,
+    ...(prior?{}:{id:a.id,comment:a.note})
+  })}">
+    <span class="df-info"><b>${[a.city,a.street,a.flat&&'кв. '+a.flat].filter(Boolean).join(', ')}</b>
+      <small>${[prior?'Прошлый заказ':'Адресная книга',a.label].filter(Boolean).join(' · ')}</small></span>
+    <span class="df-address-action">Подставить</span>
+  </button>`;
+  const rows=[...d.addresses.map(a=>button(a,false)),...(d.priorAddresses||[]).map(a=>button(a,true))];
+  return html`<div data-desk-addresses ${d.shadow&&'data-shadow'} hidden>
+    ${rows.length>0&&html`<div id="df-addresses" role="group" aria-labelledby="df-address-title">
+      <b id="df-address-title">Адреса клиента</b>
+      <div id="df-address-list">${rows.slice(0,3)}
+        ${rows.length>3&&html`<details><summary>Другие адреса · ${rows.length-3}</summary>${rows.slice(3)}</details>`}
+      </div>
+      <button type="button" class="df-link" data-clear-address>Новый адрес</button>
+    </div>`}
+    <div class="df-address-paste">
+      <label>Адрес одной строкой<input id="df-full-address" autocomplete="off" maxlength="520"
+        placeholder="Город, улица, дом" aria-describedby="df-address-result"></label>
+      <button id="df-parse-address" type="button">Разобрать</button>
+    </div>
+    <small role="status" id="df-address-result"></small>
+  </div>`;
+}
+
+function fields(d,q,{staff=false}={}){
   const pickup=d.method==='pickup';
   const destination=encodeURIComponent([d.point?.city,d.point?.address].join(', '));
   const run=x=>html`<label class="check"><input type="radio" name="date" value="${x.date}" ${q.snapshot.date===x.date&&'checked'}>
@@ -58,7 +87,7 @@ function fields(d,q){
       <label>Адрес<select name="addressId">
       ${d.addresses.map(a=>option(a.id,d.addressId,[a.label,addressLabel(a)].filter(Boolean).join(' · ')))}${option('new',d.addressId,'Новый адрес')}</select></label>
       <input type="hidden" name="addressBase" value="${d.addressId}">
-      ${addressInput(d.address,true)}
+      ${staff?html`${deskAddresses(d)}<div class="df-addr">${addressInput(d.address,false,true)}</div>`:addressInput(d.address,true)}
       <datalist id="ship-cities">${d.citySuggestions?.map(city=>html`<option value="${city}"></option>`)}</datalist>
       <small>Подсказки по зонам доставки и сохранённым адресам. Для одноимённых городов укажите область.</small>
       <label>Подсказка курьеру<textarea name="comment" maxlength="500">${d.comment}</textarea></label>
@@ -81,20 +110,24 @@ function fields(d,q){
     </div>
     ${recalc('Обновить условия получения')}
     <h2>Контакты</h2>
-    <label>Кто получит заказ<select name="recipient">${option('me',d.recipient,'Я')}
+    <label>Кто получит заказ<select name="recipient">${option('me',d.recipient,staff?'Покупатель':'Я')}
       ${d.recipients.map(r=>option(r.id,d.recipient,r.name+' · '+r.phone))}
       ${option('other',d.recipient,'Другой человек')}</select></label>
     <div data-other ${d.recipient!=='other'&&'hidden'}>
       ${recipientInputs(d.recipient==='other'&&d.recipientName,d.recipient==='other'&&d.recipientPhone)}
-      <label class="check"><input type="checkbox" name="saveRecipient" value="1" ${d.saveRecipient&&'checked'}> Сохранить получателя</label>
+      ${!staff&&html`<label class="check"><input type="checkbox" name="saveRecipient" value="1" ${d.saveRecipient&&'checked'}> Сохранить получателя</label>`}
     </div>
-    ${contact(d.contact)}
+    ${contact(d.contact,staff)}
     <h2>Оплата</h2>
     ${d.payments.map(p=>html`<label class="check"><input type="radio" name="payment" value="${p.key}" data-receipt="${p.receipt?'1':'0'}"
-      ${p.key===d.payment?.key&&'checked'}> ${p.label}<br><small>${p.hint}</small></label>`)}
+      ${p.key===d.payment?.key&&'checked'}> ${staff?html`<span>${p.label}<small>${p.hint}</small></span>`:
+        html`${p.label}<br><small>${p.hint}</small>`}</label>`)}
     <p data-payment-warning aria-live="polite">${q.warn&&'Получателю потребуется оплатить заказ'}</p>
     ${summary(d,q)}
-  </div><script src="/v2Ship.js" defer></script>${!d.shadow&&html`<script src="/v2Address.js" defer></script>`}`;
+  </div><script src="/v2Ship.js" defer></script>
+    ${staff&&html`<link rel="stylesheet" href="/deliveryCheckout.css">
+      <script src="/deskAddress.js" defer></script><script src="/deliveryCheckout.js" defer></script>`}
+    ${(staff||!d.shadow)&&html`<script src="/v2Address.js" defer></script>`}`;
 }
 
 function addressBook({prefs,addresses,kennels,recipients}){

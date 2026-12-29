@@ -37,20 +37,31 @@ function lines(items,editable,{manager=false,create=false,body={}}={}){
   })}</ul>`;
 }
 
-function managerPicker(catalog,selected){
+const deskPicker=require('./deskPicker');
+const deskStyles=html`<link rel="stylesheet" href="/deskForm.css">${styles}`;
+function pickerScripts(draft=false){
+  return html`${deskPicker.productFilters({draft})}
+    <script src="/deskFilters.js" defer></script>
+    <script src="/deskPrice.js" defer></script>
+    <script src="/v2DeskPicker.js" defer></script>`;
+}
+function managerPicker(catalog,{draft=false,selected=[]}={}){
   const manualIds=new Set(selected.filter(i=>i.manualPrice).map(i=>i.id));
-  const choices=catalog.filter(p=>p.price>0||p.manualPrice===true&&!manualIds.has(p.id));
-  return html`<div class="ord-picker" data-ord-picker>
-    <label hidden>Поиск товара<input type="search" data-product-search placeholder="Артикул или название" autocomplete="off"></label>
-    <label>Добавить товар<select name="addProduct"><option value="">Выберите фасовку</option>
-      ${choices.map(p=>{
-        const manual=!(p.price>0);
-        return html`<option value="${p.id}" data-sku="${p.sku}" ${manual&&html`data-manual="true"`}>${[p.sku,p.brand,p.name,p.pack,manual?'Без цены':rub(p.price)].filter(Boolean).join(' · ')}</option>`;
-      })}</select></label>
-    <small data-product-status role="status" hidden></small>
-    ${choices.some(p=>!(p.price>0))&&manualInput('addPrice')}
-    <button class="btn small ghost" name="action" value="recalc" formnovalidate>Обновить состав</button>
-  </div>`;
+  const choices=catalog.filter(p=>draft||p.price>0||p.manualPrice===true);
+  return html`${deskPicker.productPicker({v2:true,draft})}
+    <div class="ord-picker" data-ord-picker>
+      <label>${draft?'Товар и фасовка':'Добавить товар'}<select name="${draft?'product':'addProduct'}" ${draft&&'required'}>
+        <option value="">Выберите фасовку</option>
+        ${choices.map(p=>{
+          const manual=!draft&&!(p.price>0);
+          const label=draft?p.label:[p.sku,p.brand,p.name,p.pack,manual?'Без цены':rub(p.price)].filter(Boolean).join(' · ');
+          return html`<option value="${draft?p.key:p.id}" data-sku="${p.sku}" data-brand="${p.brand}" data-name="${p.name}" data-pack="${p.pack}"
+            ${!draft&&(manual?html`data-manual="true" ${manualIds.has(p.id)&&'disabled'}`:html`data-price="${p.price}"`)}>${label}</option>`;
+        })}</select></label>
+      ${draft?html`<label>Упаковок<input type="number" required name="qty" min="1" max="999" value="1"></label>`:
+        choices.some(p=>!(p.price>0))&&manualInput('addPrice')}
+    </div>
+    ${!draft&&html`<button class="btn small ghost" name="action" value="recalc" formnovalidate>Обновить состав</button>`}`;
 }
 function breakdown(d,redeem,showProjection=true){
   return html`<dl class="ord-break">
@@ -135,19 +146,22 @@ function checkout(m){
     ${!m.choices&&m.errors.length>0&&m.b.action&&html`<section data-order-errors class="panel ord-alert" role="alert" tabindex="-1">
       ${m.errors.map(e=>html`<p>${e}</p>`)}</section>`}`;
   if(!staff&&!edit)return require('./v2Purchase')(m,notices,lines);
-  return html`${styles}<form method="post" class="form ord-form" data-checkout>
+  return html`${staff?deskStyles:styles}<form method="post" class="form ord-form${staff?' df ord-desk':''}" data-checkout>
     ${field('attempt',token)}${m.csrfToken&&field('token',m.csrfToken)}${ctx.firstDraft&&field('draft',ctx.firstDraft.token)}
-    <div><h1 class="h1">${edit?'Изменить заказ № '+o.id:staff?'Новый заказ':'Оформление заказа'}</h1>
-      <p>${memberLabel(ctx.iam.kind)} · ${ctx.user.name}</p>
+    ${staff&&html`<div class="df-main">`}
+    <div ${staff&&html`class="df-box"`}><h1 class="h1">${edit?'Изменить заказ № '+o.id:staff?'Новый заказ':'Оформление заказа'}</h1>
+      ${create?html`<div class="df-row"><strong>${memberLabel(ctx.iam.kind)} · ${ctx.user.name}</strong>
+        <a href="${m.d.shadow?'/manager/v2-orders':'/manager/v2-orders/create'}">Сменить клиента</a></div>`:
+        html`<p>${memberLabel(ctx.iam.kind)} · ${ctx.user.name}</p>`}
       ${ctx.agreement&&html`<p>Договорённость · ${ctx.agreement}</p>`}</div>
     ${notices}
-    ${!m.choices&&html`<section class="panel"><h2>Товары</h2>
+    ${!m.choices&&html`<section class="${staff?'df-box':'panel'}"><h2>Товары</h2>
     ${unpriced.length>0&&html`<p class="ord-price-note">Укажите цену за упаковку и нажмите «Обновить состав».</p>`}
     ${lines(selection,staff||edit,{manager:staff,create,body:m.b})}
     ${items.filter(i=>i.autoGift).map(i=>html`<p>${i.name} · ${i.pack} · ${i.autoGift} шт. бесплатно
       <button class="link" name="action" value="skip-gift-${i.id}" formnovalidate>Отказаться от подарка</button></p>`)}
     ${d.declinedGifts?.length>0&&html`<button class="link" name="action" value="restore-gifts" formnovalidate>Вернуть доступные подарки</button>`}
-    ${create?managerPicker(m.catalog,selection):html`<label>Добавить товар<select name="addProduct"><option value="">Выберите фасовку</option>
+    ${staff?managerPicker(m.catalog,{selected:selection}):html`<label>Добавить товар<select name="addProduct"><option value="">Выберите фасовку</option>
       ${m.catalog.filter(p=>p.price>0).map(p=>html`<option value="${p.id}">${[p.sku,p.name,p.pack,rub(p.price)].join(' · ')}</option>`)}</select></label>
       <button class="link" name="action" value="recalc" formnovalidate>Обновить состав</button>`}
     ${edit&&html`<p>Прежний итог · ${rub(o.total)}</p>`}
@@ -157,20 +171,26 @@ function checkout(m){
         ${m.warnings.map(w=>html`<p>${w}</p>`)}${lines(o.items)}${breakdown(o.details,o.points_used,false)}</div>`}
       ${ctx.linkedEdit&&html`<p role="alert">Изменения применятся сразу к заказу и связанному тестовому счёту.</p>`}
       ${summary(d,total,l.redeem)}<p>Проверьте новый итог. После сохранения он сразу появится в заказе покупателя.</p></section>`:
-    html`<section class="panel">${shipViews.fields(m.d,m.quote)}</section>
-    ${!staff&&edit&&html`<label>Комментарий к заказу<textarea name="orderNote" maxlength="500">${d.orderNote}</textarea></label>`}
-    <section class="panel"><h2>Баллы</h2>
+    html`<section class="${staff?'df-box':'panel'}">${shipViews.fields(m.d,m.quote,{staff:!!staff})}</section>
+    <section class="${staff?'df-box':'panel'}"><h2>Баллы</h2>
      <label>Списать из доступных ${l.balance}<input type="number" name="redeem" value="${m.choices&&/^\d+$/.test(m.b.redeem)?m.b.redeem:l.redeem}" min="0" step="1" required></label>
      <small>Лимит для этой покупки · ${l.maxRedeem}</small>
-     <p><button class="link" name="action" value="recalc" formnovalidate>Пересчитать итог</button></p></section>`}
-    ${!m.choices&&html`<footer class="ord-send">
+     ${create&&l.maxRedeem>0&&html`<div class="iam-actions" data-redeem-actions hidden>
+       <button class="df-link" type="button" data-redeem="${l.maxRedeem}">Списать максимум</button>
+       <button class="df-link" type="button" data-redeem="0">Не списывать</button>
+     </div>`}
+     <p><button class="link" name="action" value="recalc" formnovalidate>Пересчитать итог</button></p></section>
+     <label ${staff&&html`class="df-box"`}>Комментарий к заказу<textarea name="orderNote" maxlength="500">${d.orderNote}</textarea></label>`}
+    ${staff&&html`</div>`}
+    ${!m.choices&&html`<footer class="ord-send${staff?' df-box df-total':''}">
+      ${staff&&html`<h2>Итого</h2><strong>${ctx.user.name}</strong><p data-recalc-hint hidden>Пересчитайте заказ после изменения состава или цены.</p>`}
       ${unpriced.length?html`<strong>Итог после ввода цены</strong>`:
         html`<details><summary>${amount(total,d.feeCents)}</summary>${breakdown(d,l.redeem)}</details>`}
-      ${create&&html`<button class="btn" name="action" value="recalc" data-price-recalc formnovalidate hidden>Пересчитать итог</button>`}
-      <button class="btn" name="action" value="submit">${edit?'Сохранить изменения':staff?'Создать':'Оформить заказ'}</button>
+      ${staff&&html`<button class="btn" name="action" value="recalc" data-price-recalc formnovalidate hidden>Пересчитать итог</button>`}
+      <button class="btn" name="action" value="submit">${edit?'Сохранить изменения':staff?'Создать заказ':'Оформить заказ'}</button>
       ${schedulePickup&&!edit&&html`<p>Для согласования даты получения всей партии создайте заказ и откройте его карточку.</p>`}
       ${staff&&!edit&&!schedulePickup&&d.feeCents!==null&&((d.date&&d.warehouse)||d.method==='pickup')&&html`<button class="btn" name="action" value="confirm">Создать и подтвердить</button>`}
-    </footer>`}</form><script src="/v2Ord.js" defer></script>`;
+    </footer>`}</form>${staff&&!m.choices&&pickerScripts()}<script src="/v2Ord.js" defer></script>`;
 }
 function warehousePicker(o,stock){
   if(!stock)return '';
@@ -283,13 +303,15 @@ function card(model,panels){
 function list(rows,staff){
   const prefix=staff?'/manager/v2-orders':'/app/orders';
   return html`<section class="panel"><h1 class="h1">${staff?(rows.archive?'Архив заказов':'Заказы отдела'):'Мои заказы'}</h1>
-    ${staff&&html`<p><a href="/manager/v2-orders">Заказы отдела</a> · <a href="/manager/v2-orders?history=1">Архив заказов</a> · <a href="/manager/v2-drafts">Заявки по телефону</a></p>`}
+    ${staff&&html`<nav class="iam-actions"><a class="btn" href="/manager/v2-orders/create">Создать заказ</a>
+      <a href="/manager/v2-orders/create?mode=saved">Мои заявки</a></nav>
+      <p><a href="/manager/v2-orders">Заказы отдела</a> · <a href="/manager/v2-orders?history=1">Архив заказов</a></p>`}
     ${staff&&require('./services/v2/crmOrderSearch').form(rows.search)}
     ${rows.paging&&html`<nav class="iam-actions">
       ${rows.paging.page>1&&html`<a href="?page=${rows.paging.page-1}">Предыдущая страница</a>`}
       ${rows.paging.more&&html`<a href="?page=${rows.paging.page+1}">Следующая страница</a>`}
     </nav>`}
-    ${staff&&html`<p><a href="/manager/crm/clients">Оформить для клиента</a> · <a href="/manager/crm/queue">Общая очередь</a></p>`}
+    ${staff&&html`<p><a href="/manager/crm/clients">Клиенты</a> · <a href="/manager/crm/queue">Общая очередь</a></p>`}
     ${!rows.length&&html`<p>Заказов пока нет.</p>`}
     ${rows.map((o,index)=>html`${!staff&&(!index||rows[index-1].active!==o.active)&&html`<h2>${o.active?'Активные':'История'}</h2>`}
       <article><hr><h3><a href="${prefix}/${o.id}${rows.archive?'?history=1':''}">Заказ № ${o.id} · ${rub(o.total)}</a></h3>
@@ -300,4 +322,4 @@ function list(rows,staff){
       <p>${rows.archive&&o.handed&&!['delivered','cancelled'].includes(o.status)?'Отгружен':rows.archive||String(o.details.version)!=='2'||o.warehouse_status?ORDER_STATUS[orderStatus(o)]:o.pickup_hold&&o.status==='confirmed'&&!o.shipped?'Выдача приостановлена':o.delivery_status==='failed'?'Не удалось вручить заказ':o.status==='confirmed'&&o.shipped&&o.details.method==='delivery'?'У курьера':
         o.status==='confirmed'&&(o.ready||o.shipped)&&o.details.method==='pickup'?'Можно забирать':status(o)}${o.details.paymentLabel&&' · '+o.details.paymentLabel}</p></article>`)}</section>`;
 }
-module.exports={checkout,card,list,lines,summary};
+module.exports={checkout,card,list,lines,summary,deskStyles,managerPicker,pickerScripts};

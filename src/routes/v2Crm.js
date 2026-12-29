@@ -60,6 +60,7 @@ function dashboard(tab,model){
     ...(tab==='orders'?[]:applications.map(a=>({...a,type:'applications',key:a.id,due:a.due_at,title:'Заявка № '+a.id})))
   ].sort((a,b)=>Number(b.overdue)-Number(a.overdue)||(a.due||Infinity)-(b.due||Infinity));
   return html`<section class="panel"><h1 class="h1">${pages[tab]} · ${list.length+contacts.length}</h1>
+    ${tab==='orders'&&html`<p><a class="btn" href="/manager/v2-orders/create">Создать заказ</a></p>`}
     ${require('../services/v2/crmOrderSearch').form(orders.search)}
     ${contacts.map(n=>html`<article><hr><h3>Сообщить решение · заявка № ${n.id}</h3>
       <p>${n.name} · ${n.phone}</p><p>${n.reason}</p>
@@ -89,18 +90,19 @@ function pager(page,count,link,label){
       ${page<count&&html`<a href="${link(page+1)}">Следующая страница</a>`}
     </nav>`;
 }
-function clients({rows:list,query:q,total,page,pageSize}){
-  const link=number=>crm.home.clients+'?'+new URLSearchParams({q,page:String(number)});
+function clients({rows:list,query:q,total,page,pageSize},{order=false}={}){
+  const link=number=>(order?'/manager/v2-orders/create':crm.home.clients)+'?'+new URLSearchParams({q,page:String(number)});
   const count=Math.ceil(total/pageSize);
-  return html`<section class="panel"><h1 class="h1">Клиенты</h1>
-    <form method="get" class="form"><label>Имя, телефон или название питомника. Для своих клиентов также город и ответственный<input name="q" type="search" maxlength="100" value="${q}"></label>
+  return html`<section class="panel">${order?html`<h2>Выберите клиента</h2>`:html`<h1 class="h1">Клиенты</h1>`}
+    <form method="get" class="form"><label>Имя, телефон или название питомника${!order&&'. Для своих клиентов также город и ответственный'}<input name="q" type="search" maxlength="100" value="${q}"></label>
       <button class="btn">Найти</button></form>
     <p role="status">Найдено клиентов · ${total}${count>1&&html` · Страница ${page} из ${count}`}</p>
-    ${!list.length&&html`<p>Клиентов не найдено. Проверьте запрос.</p>`}
+    ${!list.length&&html`<p>Клиентов не найдено. Проверьте запрос.</p>
+      ${order&&html`<a href="/manager/v2-orders/create?mode=draft">Принять заявку до одобрения</a>`}`}
     ${list.map(c=>html`<article><hr><h3>${c.permitted?html`<a href="${root}/clients/${c.subject}">${c.name}</a>`:c.name}</h3>
       <p>${[c.city,c.phone,c.owner||(c.archive?'Для назначения главным менеджером':'Без ответственного')].filter(Boolean).join(' · ')}</p>
       ${kennels(c)}
-      ${c.can_create&&html`<a href="/manager/v2-orders/create/${c.uid}">Создать заказ</a>`}
+      ${c.can_create&&html`<a href="/manager/v2-orders/create/${c.uid}">${order?'Выбрать и добавить товары':'Создать заказ'}</a>`}
       </article>`)}
     ${pager(page,count,link,'Страницы клиентов')}</section>`;
 }
@@ -267,3 +269,4 @@ module.exports=function register(app){
     res.sendStatus(403);
   });
 };
+module.exports.clients=clients;

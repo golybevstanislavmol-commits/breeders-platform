@@ -6,7 +6,7 @@ function navigation(req) {
   const u = req.user;
   if(!u) return html`<a href="/rules">Как вступить</a><a class="btn small" href="/login">Войти</a>`;
   if(u.is_admin || isStaff(u)) return html`${isStaff(u) && html`<a href="/manager/applications">Заявки</a>`}
-    <a href="/manager/v2-orders">Заказы</a><a href="/manager/crm">Отдел</a><a href="/manager/repeat">Повторы</a><a href="/manager/v2-kits">Наборы</a><a href="/manager/catalog">Каталог</a><a href="/manager/sku">Остатки</a>
+    <a href="/manager/v2-orders">Заказы</a><a href="/manager/v2-orders/create">Создать заказ</a><a href="/manager/crm">Отдел</a><a href="/manager/repeat">Повторы</a><a href="/manager/v2-kits">Наборы</a><a href="/manager/catalog">Каталог</a><a href="/manager/sku">Остатки</a>
     ${isStaff(u)&&html`<a href="/manager/profile">Профиль</a>`}
     <a href="/manager/v2-contacts">${u.is_admin||isLead(u)?'Контакты':'Мой контакт'}</a>
     ${(u.is_admin || isLead(u)) && html`<a href="/manager/v2-notifications">Уведомления</a><a href="/manager/applications/settings">Срок проверки</a><a href="/manager/terms">Акции</a>`}
@@ -39,7 +39,7 @@ function show(req,res,title,body,flash) {
     <aside class="iam-test">Тестовый стенд · Используйте вымышленные данные. Сообщения и платежи отключены.</aside>
     ${front?require('./v2Landing').header(!!u):shop?shop.header:html`<header class="wrap iam-top"><a href="/" class="iam-brand" aria-label="ЛигаЛап, главная"><img src="/brand/ligalap.svg" alt="ЛигаЛап"></a>
     ${u&&html`<div class="iam-short">
-    ${isStaff(u)||u.is_admin?html`<a href="/manager/v2-orders">Заказы</a><a href="/manager/crm">Отдел</a>`:
+    ${isStaff(u)||u.is_admin?html`<a href="/manager/v2-orders">Заказы</a><a href="/manager/v2-orders/create">Создать</a>`:
       req.iam&&req.iam.status!=='denied'&&html`<a href="/app/shop">Каталог</a><a href="/app/cart">Корзина</a>`}</div>
     <details class="iam-menu"><summary>Меню</summary></details>`}
     <nav aria-label="Клуб">${navigation(req)}${u && html`<form method="post" action="/logout"><button class="link">Выйти</button></form>`}</nav></header>`}

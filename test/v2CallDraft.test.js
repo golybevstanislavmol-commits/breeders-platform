@@ -3,7 +3,7 @@ const {test}=require('node:test');
 const assert=require('node:assert/strict');
 const bcrypt=require('bcryptjs');
 const {startLocal}=require('../scripts/local-test');
-const basePath='/manager/v2-drafts';
+const basePath='/manager/v2-orders/create',draft=basePath+'?mode=draft',saved=basePath+'?mode=saved';
 const hidden=(html,name)=>html.match(new RegExp('name="'+name+'" value="([^"]+)"'))?.[1];
 test('S04 · заявка до одобрения и оформление с проверкой номера и полномочий',async t=>{
   const {base,db,password,close}=await startLocal({iam:true,onBlocked(){assert.fail('external request');}});
@@ -33,17 +33,30 @@ test('S04 · заявка до одобрения и оформление с п�
   const {id}=await one("INSERT INTO products(brand,name,pack,price,sku) VALUES('Тест','Корм для звонка','2 кг',7981,'DRAFT-1') RETURNING id");
   const {id:second}=await one("INSERT INTO products(brand,name,pack,price,sku) VALUES('Тест','Второй корм','1 кг',200,'DRAFT-2') RETURNING id");
   await one("INSERT INTO iam_owner_prices(product_id,price) VALUES($1,1357),($2,400)",id,second);
-  const {html}=await visit(basePath);
+  await t.test('Общий вход, сохранённые ссылки и поиск без раскрытия цен',async()=>{
+    const list=(await visit('/manager/v2-orders')).html;
+    assert.match(list,/href="\/manager\/v2-orders\/create">Создать заказ/);
+    assert.doesNotMatch(list,/v2-drafts/);
+    assert.equal((await visit('/manager/v2-drafts',null,303)).to,draft);
+    assert.equal((await visit('/manager/v2-drafts?page=2&phone=1234',null,303)).to,saved+'&page=2');
+    const entry=(await visit(basePath)).html;
+    assert.match(entry,/Выберите клиента/);
+    assert.ok(entry.includes(draft)&&entry.includes(saved));
+  });
+  const {html}=await visit(draft);
+  assert.match(html,/id="df-picker-open"/);
+  assert.match(html,/data-sku="DRAFT-1"/);
+  assert.doesNotMatch(html,/Первый заказ по телефону|name="addPrice"|name="manual_/);
   const token=hidden(html,'token');
   const key=p=>html.match(new RegExp('<option value="('+p+'[.][0-9a-f]+)"'))?.[1];
   const form={token,phone:'8 900 005-10-01',kind:'owner',product:key(id),qty:2};
   const open={phone,draft:token};
   const lines=Object.entries(form).concat([['product',key(second)],['qty',1]]);
   await t.test('Можно сохранить несколько позиций без учётной записи, цен и дублей',async()=>{
-    assert.doesNotMatch(html,/7981|1357|7\s981|1\s357|₽/);
+    assert.doesNotMatch(html.replace(/value="[^"]*"/g,''),/7981|1357|7\s981|1\s357|₽|data-price=/);
     await visit(basePath,{...form,qty:0},422);
     await visit(basePath,{...form,product:'1.invalid'},409);
-    await visit(basePath,lines);
+    assert.equal((await visit(basePath,lines)).to,saved);
     await visit(basePath,lines);
     const r=await one('SELECT * FROM ord_call_drafts WHERE actor=$1',manager.id);
     assert.deepEqual(r.items.map(i=>i.qty),[2,1]);
@@ -51,7 +64,8 @@ test('S04 · заявка до одобрения и оформление с п�
     assert.equal(r.ending,'1001');
     assert.ok(!JSON.stringify(r).includes(phone));
     assert.equal(await one('SELECT FROM users WHERE phone=$1',phone),undefined);
-    const page=(await visit(basePath)).html;
+    const page=(await visit(saved)).html;
+    assert.doesNotMatch((await other.visit(saved)).html,/Корм для звонка/);
     assert.match(page,/Корм для звонка · 2 кг · DRAFT-1 × 2/);
     assert.doesNotMatch(page,/79000051001|₽/);
     await visit(basePath+'/open',open,409);
@@ -60,7 +74,7 @@ test('S04 · заявка до одобрения и оформление с п�
   await t.test('Освобождение и повторная выдача номера не переносят заявку другому человеку',async()=>{
     const reused='+79000051008';
     async function fresh(){
-      const token=hidden((await visit(basePath)).html,'token');
+      const token=hidden((await visit(draft)).html,'token');
       await visit(basePath,{...form,token,phone:reused});
       return {draft:token,phone:reused};
     }

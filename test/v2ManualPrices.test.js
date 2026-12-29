@@ -58,7 +58,9 @@ test('ORD-06 · ручная цена менеджера только для ф�
     assert.match(option(html,fixed)[2],/410,25/);
     assert.match(option(html,unpriced)[1],/data-manual="true"/);
     for(const id of unavailable)assert.ok(!option(html,id));
-    assert.match(html,/data-product-search/);
+    assert.match(html,/id="df-product"/);
+    assert.match(html,/id="df-filters-open"/);
+    assert.match(html,/v2DeskPicker.js/);
     assert.ok(input(html,'addPrice'));
     const other=(await visit(desk+'/create/'+breeder.uid)).html;
     assert.match(option(other,missing)[2],/7\s?981/);
@@ -110,7 +112,7 @@ test('ORD-06 · ручная цена менеджера только для ф�
   await t.test('Заявка по телефону хранит только фасовку и количество до ввода цены',async()=>{
     const buyer=await browser('owner');
     const {phone}=await one('SELECT phone FROM users WHERE id=$1',buyer.uid);
-    const page=await visit(drafts);
+    const page=await visit(desk+'/create?mode=draft');
     const key=page.html.match(new RegExp('<option value="('+missing+'[.][0-9a-f]+)"'))?.[1];
     assert.ok(key);
     assert.doesNotMatch(page.html,/name="(?:addPrice|manual_\d+)"|₽/);

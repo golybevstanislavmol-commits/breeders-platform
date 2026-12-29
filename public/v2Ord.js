@@ -13,89 +13,130 @@ for(const form of document.querySelectorAll('[data-checkout]')){
   });
 }
 
-// All options come from the manager's authorised order form. Editing the
-// selection never changes the product's price in the source catalog.
+// Enhance the existing V2 quantity/price fields. Without script the signed
+// option list and the regular recalculate action remain functional.
 for(const picker of document.querySelectorAll('[data-ord-picker]')){
-  const form=picker.closest('form');
-  const search=picker.querySelector('[data-product-search]');
-  const select=picker.querySelector('select[name=addProduct]');
-  const input=picker.querySelector('input[name=addPrice]');
-  const status=picker.querySelector('[data-product-status]');
-  const normalize=text=>text.trim().toLocaleLowerCase('ru-RU').replaceAll('ё','е');
-  const [empty,...all]=select.options;
-  const options=all.map(el=>({el,sku:normalize(el.dataset.sku||''),text:normalize(el.text)}));
+  const form=picker.closest('form'),draft=form.hasAttribute('data-call-draft');
+  if(!window.v2DeskPicker||!window.deskFilters||!window.HTMLDialogElement)continue;
+  const select=picker.querySelector('select');
+  const options=new Map([...select.options].filter(o=>o.value).map(o=>[o.value,o]));
+  const list=picker.closest('section').querySelector('.ord-rows');
+  const open=form.querySelector('#df-picker-open');
+  const rows=new Map();
   const send=form.querySelector('.ord-send');
-  const recalc=send.querySelector('[data-price-recalc]');
-  const existing=[...form.querySelectorAll('.ord-rows input[name^=manual_]')];
-  const quantities=existing.map(price=>price.closest('li').querySelector('input[name^=qty_]'));
-  let previous=select.value;
-  search.closest('label').hidden=false;
-
+  const recalc=send?.querySelector('[data-price-recalc]');
+  const empty=form.querySelector('[data-empty]');
+  const amount=value=>rows.get(value)?.qty.valueAsNumber||0;
   function sync(){
-    const option=select.selectedOptions[0];
-    const manual=option?.dataset.manual==='true';
-    if(input){
-      if(previous!==select.value){
-        input.value='';
-        input.setCustomValidity('');
-      }
-      input.disabled=!manual;
-      input.required=manual;
-      input.closest('label').hidden=!manual;
-    }
-    previous=select.value;
-    status.hidden=!select.value&&!search.value;
-    status.textContent=select.value?option.text:select.options.length===1?
-      'Ничего не найдено. Проверьте артикул или название.':'Найдено вариантов · '+(select.options.length-1);
-    const changed=manual||existing.some(price=>price.hasAttribute('data-unpriced')||price.value!==price.defaultValue)
-      ||quantities.some(qty=>qty.value!==qty.defaultValue);
+    if(empty&&rows.size)empty.hidden=true;
+    if(!recalc)return;
+    const changed=[...rows.values()].some(({qty,price})=>qty.value!==qty.defaultValue||
+      price&&!price.disabled&&(price.hasAttribute('data-unpriced')||price.value!==price.defaultValue));
     for(const control of send.querySelectorAll('details,[name=action]:not([data-price-recalc])'))control.hidden=changed;
+    send.querySelector('[data-recalc-hint]').hidden=!changed;
     recalc.hidden=!changed;
   }
-  search.addEventListener('input',()=>{
-    const query=normalize(search.value);
-    const terms=query.split(/\s+/);
-    const matches=options.filter(o=>terms.every(t=>o.text.includes(t)));
-    const exact=query?matches.filter(o=>o.sku===query):[];
-    select.replaceChildren(empty,...matches.map(o=>o.el));
-    select.value=exact.length===1?exact[0].el.value:'';
-    sync();
-  });
-  search.addEventListener('keydown',e=>{
-    if(e.key!=='Enter')return;
-    e.preventDefault();
-    if(select.value&&input?.required)input.focus();
-    else select.focus();
-  });
-  select.addEventListener('change',sync);
-  for(const [index,price] of existing.entries()){
-    const qty=quantities[index];
-    const toggle=()=>{
+  function attach(value,row,qty,price){
+    rows.set(value,{row,qty,price});
+    row.dataset.position='';
+    const remove=document.createElement('button');
+    remove.type='button';
+    remove.className='df-delete';
+    remove.dataset.remove='';
+    remove.textContent='Убрать';
+    remove.addEventListener('click',()=>{change(value,0);open.focus()});
+    row.append(remove);
+    qty.addEventListener('input',()=>{
+      if(price)price.disabled=qty.value==='0';
+      sync();
+    });
+    if(price){
       price.disabled=qty.value==='0';
-      price.required=!price.disabled;
-      sync();
-    };
-    qty.addEventListener('input',toggle);
-    toggle();
+      price.required=true;
+      price.addEventListener('input',()=>{price.setCustomValidity('');sync()});
+      price.addEventListener('keydown',e=>{
+        if(e.key==='Enter'){e.preventDefault();form.requestSubmit(recalc)}
+      });
+    }
   }
-  for(const price of [...existing,input].filter(Boolean)){
-    price.addEventListener('input',()=>{
-      price.setCustomValidity('');
-      sync();
-    });
-    price.addEventListener('keydown',ev=>{
-      if(ev.key!=='Enter')return;
-      ev.preventDefault();
-      form.requestSubmit(picker.querySelector('button[value=recalc]'));
-    });
+  function add(value){
+    const option=options.get(value);
+    const row=document.createElement('li');
+    const info=document.createElement('div');
+    info.textContent=option.text;
+    const label=document.createElement('label');
+    label.textContent='Упаковок';
+    const qty=document.createElement('input');
+    Object.assign(qty,{type:'number',name:draft?'qty':'qty_'+value,inputMode:'numeric',required:true,min:'1',max:'999'});
+    label.append(qty);
+    row.append(info,label);
+    let price;
+    if(draft){
+      const key=document.createElement('input');
+      Object.assign(key,{type:'hidden',name:'product',value});
+      row.append(key);
+    }else if(option.dataset.manual==='true'){
+      const field=picker.querySelector('[data-add-price]').cloneNode(true);
+      field.removeAttribute('data-add-price');
+      price=field.querySelector('input');
+      price.name='manual_'+value;
+      price.value='';
+      price.disabled=false;
+      row.append(field);
+    }
+    list.append(row);
+    attach(value,row,qty,price);
   }
-  sync();
-  form.addEventListener('submit',ev=>{
-    if(ev.submitter?.value!=='recalc')return;
-    for(const el of [...existing,input]){
-      if(!el||el.disabled)continue;
-      el.setCustomValidity(Number(el.value.replace(',','.'))>0?'':'Укажите цену больше нуля.');
-      if(!el.reportValidity()){ev.preventDefault();return;}
+  function change(value,n){
+    if(!options.has(value)||!Number.isInteger(n)||n<0||n>999)return false;
+    if(!rows.has(value)){
+      if(n===0)return true;
+      if(rows.size>=200)return false;
+      add(value);
+    }
+    const {row,qty,price}=rows.get(value);
+    if(!n&&(draft||!qty.defaultValue)){
+      row.remove();
+      rows.delete(value);
+    }else{
+      // A zero for an existing line prevents the checkout from restoring
+      // the original order when the last pack has been removed.
+      row.hidden=!n;
+      qty.value=n;
+      if(price)price.disabled=!n;
+    }
+    sync();
+    return true;
+  }
+  for(const qty of list.querySelectorAll('input[name^=qty_]')){
+    const row=qty.closest('li');
+    attach(qty.name.slice(4),row,qty,row.querySelector('[name^=manual_]'));
+  }
+  window.v2DeskPicker({form,select,quantity:amount,change});
+  const redeem=form.querySelector('[data-redeem-actions]');
+  if(redeem){
+    redeem.hidden=false;
+    for(const button of redeem.querySelectorAll('[data-redeem]')){
+      button.addEventListener('click',()=>{
+        form.elements.redeem.value=button.dataset.redeem;
+        form.requestSubmit(recalc);
+      });
+    }
+  }
+  for(const control of picker.querySelectorAll('input,select'))control.disabled=true;
+  picker.hidden=true;
+  form.addEventListener('submit',event=>{
+    if(draft&&!rows.size){
+      event.preventDefault();
+      empty.hidden=false;
+      open.focus();
+      return;
+    }
+    for(const {price} of rows.values()){
+      if(!price||price.disabled)continue;
+      price.setCustomValidity(window.deskPrice(price.value)>0?'':'Укажите цену больше нуля.');
+      if(!price.reportValidity()){event.preventDefault();return}
     }
   });
+  sync();
 }

@@ -28,7 +28,7 @@ async function products(db,ids){
     ${ids?'AND p.id=ANY($1) ORDER BY p.id FOR SHARE OF p':'ORDER BY p.brand,p.name,p.pack,p.id'}`,ids?[ids]:[]);
   return rows.map(p=>{
     const {id,name,pack,sku,brand}=shop.customerText(p);
-    return {id,label:[brand,name,pack,sku].filter(Boolean).join(' · '),key:id+'.'+hash('draft-pack|'+JSON.stringify(p))};
+    return {id,...(!ids&&{brand,name,pack,sku}),label:[brand,name,pack,sku].filter(Boolean).join(' · '),key:id+'.'+hash('draft-pack|'+JSON.stringify(p))};
   });
 }
 async function save(db,actor,b){

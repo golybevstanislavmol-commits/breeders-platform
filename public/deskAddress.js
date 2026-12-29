@@ -97,7 +97,7 @@
       if (['city','street'].includes(e.target.name)) note.textContent='';
     });
     form.querySelector('#df-parse-address').addEventListener('click',()=>apply(parse(input.value)));
-    return {input,choose:item=>apply(selectedAddress(input.value,item))};
+    return {input,parse,selectedAddress,choose:item=>apply(selectedAddress(input.value,item))};
   }
   if(typeof module!=='undefined')module.exports={parse,selectedAddress,bind};
   else window.deskAddress=bind;

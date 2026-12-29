@@ -74,6 +74,10 @@ test('Закрытая карточка, поиск, запрет внешних
   await call('/login',{password,phone:'+7 (000) 000-00-00'},303);
   const summary=JSON.parse(await call('/state',null,200));assert.equal(summary.count,1);
   const list=await call('/',null,200);assert.match(list,/Учебные данные/);
+  assert.doesNotMatch(list,/class="new-order"/);
+  assert.doesNotMatch(await call('/catalog',null,200),/class="new-order"/);
+  for(const path of ['/manager/v2-orders','/manager/orders/new','/admin/desk/new','/manager/v2-orders/create'])
+    await call(path,null,404);
   assert.match(await call('/cjm',null,200),/Сверка CJM/);
   await call('/cjm-summary',null,404);
   const token=list.match(/name="token" value="([^"]+)"/)[1];

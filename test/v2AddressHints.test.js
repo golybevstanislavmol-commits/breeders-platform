@@ -41,3 +41,29 @@ test('Подсказки · изоляция личной книги, групп
  await a.visit(url,{city:'а'.repeat(121)},422);
  assert.equal((await one('SELECT count(*)::int AS n FROM user_addresses WHERE user_id=$1',a.uid)).n,1);
 });
+
+test('Менеджер выбирает адрес только своего покупателя и меняет доставку только для заказа',async t=>{
+  const {browser,manager,one}=await purchase(t);
+  const a=await browser('breeder'),b=await browser('breeder');
+  const {id}=await one("INSERT INTO products(brand,name,pack,price,sku) VALUES ('Клуб','Тестовый корм','2 кг',990,'DELIVERY-1') RETURNING id");
+  for(const [user,street] of [[a,'Берёзовая, 25'],[b,'Осенняя, 98']]){
+    await user.visit('/app/checkout/addresses',{action:'address',city:'Москва',street,flat:'78',note:'Вход со двора'});
+  }
+  const path='/manager/v2-orders/create/'+a.uid;
+  const first=await manager.visit(path);
+  assert.match(first.html,/data-desk-address=.+Берёзовая/);
+  assert.match(first.html,/id="df-full-address"/);
+  assert.match(first.html,/deskAddress.js/);
+  assert.doesNotMatch(first.html,/Осенняя|name="saveRecipient"/);
+  const form={...first.hidden,['qty_'+id]:1,method:'delivery',addressId:'new',addressBase:'new',
+    city:'Москва',street:'Малая, 11',flat:'2',entrance:'3',floor:'4',intercom:'002',
+    recipient:'other',recipientName:'Получатель',recipientPhone:'+79000002444',contact:'call',
+    payment:'online',orderNote:'Позвонить',comment:'Позвонить при въезде',redeem:'0'};
+  const second=await manager.visit(path,{...form,action:'recalc'},200);
+  await manager.visit(path,{...form,...second.hidden,action:'submit'});
+  const order=await one('SELECT details FROM orders WHERE user_id=$1',a.uid);
+  for(const key of ['city','street','flat','floor','entrance','intercom','orderNote','comment','recipientName'])
+    assert.equal(order.details[key],form[key],key);
+  assert.equal((await one('SELECT count(*)::int AS n FROM user_addresses WHERE user_id=$1',a.uid)).n,1);
+  assert.equal((await one('SELECT street FROM user_addresses WHERE user_id=$1',a.uid)).street,'Берёзовая, 25');
+});

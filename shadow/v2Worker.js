@@ -65,6 +65,7 @@ async function run({buyer,sessionID,body,attempt,token}){
     return {order:{...row,buyer:buyer.name}};
   }
   model.d.shadow=true;
+  model.d.priorAddresses=buyer.priorAddresses||[];
   model.csrfToken=token;
   return {status:model.status,form:String(views.checkout(model)),model};
 }
@@ -78,11 +79,19 @@ async function check(){
   const first=await run(args);
   const hits=first.model.catalog.filter(x=>x.sku==='34100028');
   const pack=hits.find(x=>x.manualPrice&&!x.price);
-  const result={matched:hits.length,manual:!!pack,form:first.form.includes('data-ord-picker')&&first.form.includes('34100028')};
+  const result={matched:hits.length,manual:!!pack,form:['data-ord-picker','34100028','id="df-picker-open"',
+    'id="df-full-address"','/v2Address.js','/v2DeskPicker.js'].every(s=>first.form.includes(s))};
   if(!pack||hits.length!==1)return result;
+  const rate={['qty_'+pack.id]:'1',['manual_'+pack.id]:'8017'};
+  const address=require('../public/deskAddress').parse('Москва, ул. Тестовая, д. 7, кв. 2, подъезд 3, этаж 4, домофон 009');
+  const hints=await require('./addressHints').suggest({city:address.city,street:address.street+', кв. 2, домофон 009'});
+  const delivery=await run({...args,body:{...rate,...address,method:'delivery',payment:'qr_cash',redeem:'0',
+    action:'recalc',attempt:first.model.token}});
+  result.address=hints.complete&&hints.choices[0]?.street===address.street&&address.flat==='2'&&
+    Object.entries(address).every(([key,v])=>delivery.model.details[key]===v);
   const fields={method:'pickup',point:'TEST-MSK',payment:'qr_cash',redeem:'0'};
   const recalc=await run({...args,body:{...fields,action:'recalc',attempt:first.model.token,
-    addProduct:String(pack.id),addPrice:'8017'}});
+    ...rate}});
   result.recalculated=recalc.model?.total===801700&&recalc.model.items.length===1;
   const send={...args,body:{...fields,action:'submit',attempt:recalc.model.token,
     ['qty_'+pack.id]:'1',['manual_'+pack.id]:'8017,00'}};

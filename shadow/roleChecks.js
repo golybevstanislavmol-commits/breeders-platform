@@ -1,40 +1,106 @@
 'use strict';
 // Read-only private deployment check. Render locally, never mint a session
 // or return the generated HTML, identities, order numbers or product data.
-const {randomUUID}=require('node:crypto');
-const {names,allowed,shopper}=require('./roles');
+const {randomUUID,randomBytes}=require('node:crypto');
+const {names,allowed,shopper,staff,loginName,valid}=require('./roles');
 const views=require('./view');
 const cabinets=require('./cabinets');
 
+const dashboard=require('./dashboard');
+
+// Nothing from this fixture is used for HTTP access. A private, disposable
+// profile store checks issuance, authentication, the inbox and revocation.
+// Do not accept a store, session, password or source lookup from the caller.
+async function isolatedAccess(){
+  const sandbox=require('./store').openStore(':memory:',randomBytes(32).toString('base64url'));
+  try{
+    const admin={role:'admin',id:randomUUID(),epoch:'1'};
+    const session={role:'admin',token:randomUUID(),identity:admin};
+    const access={login:async()=>null,current:async user=>user.id===admin.id&&user.epoch===admin.epoch};
+    const api=require('./accounts').create({access,profiles:sandbox.profiles,expire(){}});
+    const local=names.filter(loginName);
+    const identities=new Map([['admin',admin]]);
+    const issued=new Map();
+    let singleRole=names.length===6&&!valid('both');
+    for(const role of local){
+      const b={action:'issue',role,version:'none',token:session.token};
+      const html=api.manage({session,post:true,b,send:(code,body)=>code===200?body:''});
+      const password=html.match(/<label>Пароль<input value="([\w-]{43})"/)?.[1];
+      if(!password)throw Error('grant');
+      const identity=await api.login(loginName(role),password);
+      if(identity?.role!==role||!await api.current(identity))throw Error('identity');
+      identities.set(role,identity);
+      issued.set(role,password);
+      singleRole=singleRole&&!allowed(role,'/roles',true)&&!allowed(role,'/roles',false);
+    }
+    singleRole=singleRole&&new Set([...identities.values()].map(a=>a.id)).size===6&&
+      !await api.login(loginName('manager'),issued.get('lead'));
+    const applicationBox=api.applicationBox(identities.get('applicant'));
+    const applicant={token:randomUUID(),role:'applicant'};
+    const reviewer={token:randomUUID(),role:'manager'};
+    let submitted=false,reviewed=false,applicationReview=false;
+    cabinets.application({session:applicant,applicationBox,post:true,
+      b:{action:'submit',kind:'owner',pet:'dog',city:'Москва',breeds:'Корги'},
+      send:()=>{},redirect:path=>{submitted=path==='/application'}});
+    cabinets.reviewApplication({session:reviewer,applicationBox:api.applicationBox(identities.get('manager')),
+      post:true,b:{token:reviewer.token,action:'approve',id:applicationBox.get()?.id},
+      send:()=>{},redirect:path=>{reviewed=path==='/applications'}});
+    cabinets.application({session:applicant,applicationBox,post:false,send:(code,body)=>{
+      applicationReview=submitted&&reviewed&&code===200&&body.includes('Одобрена')&&body.includes('Менеджер');
+    }});
+    const manager=identities.get('manager');
+    const b={action:'revoke',role:'manager',version:manager.version,token:session.token};
+    const revoked=api.manage({session,post:true,b,send:()=>false,redirect:to=>to==='/roles'});
+    const revocation=revoked&&!await api.current(manager)&&!await api.login(manager.id,issued.get('manager'))&&
+      await api.current(identities.get('lead'));
+    return {singleRole,applicationReview,revocation};
+  }finally{sandbox.close()}
+}
+
+function accountPage(role,store,snapshot,token){
+  const profile={role,token,personal:{entries:[],favorites:[]},favorites:[]};
+  const pages={
+    admin:['/roles','/team','/cjm','/applications'],
+    lead:['/team','/applications','/manager/v2-orders'],
+    manager:['/applications','/manager/v2-orders'],
+    applicant:['/application','/club'],
+    breeder:['/profile','/catalog','/cart','/purchases'],
+    owner:['/profile','/catalog','/cart','/purchases']
+  };
+  return dashboard.show({path:'/account',profile,store,snapshot,post:false,applicationBox:{get:()=>null},
+    send:(code,body)=>code===200&&body.includes('Мой кабинет')&&pages[role].every(p=>body.includes('href="'+p+'"'))&&
+      (role==='admin'||!body.includes('href="/roles"')&&!body.includes('href="/cjm"'))&&
+      (staff(role)||!body.includes('/manager/v2-orders')&&!body.includes('href="/orders/'))&&
+      (!shopper(role)||body.includes(role==='owner'?'Календарь ухода':'Приглашённые семьи'))});
+}
+
 async function check({desk,store,snapshot,status,checkout}){
-  const token=randomUUID(),out={};
+  const token=randomUUID(),out=await isolatedAccess();
+  for(const role of names)out[role+'Account']=accountPage(role,store,snapshot,token);
+  const sample=store.get('100')||store.list('',1).rows[0];
+  out.orderDetail=!!sample&&names.filter(staff).every(role=>{
+    const page=views.detail({role,token,row:{...sample,training:false},
+      history:role==='admin'?store.history(sample.id):[]});
+    return page.includes('Заказ № '+sample.id)&&page.includes('class="ll-nav"')&&
+      (role==='admin'||!page.includes('/draft')&&!page.includes('href="/cjm"'));
+  });
   const options=await require('./desk').optionsFor(desk);
   const orderPage=views.list({status,...store.list('',1),token,role:'admin'});
   out.admin=orderPage.includes('href="/cjm"')&&orderPage.includes('href="/orders/');
   cabinets.team({store,status,session:{role:'lead',token},send:(code,body)=>{
     out.lead=code===200&&body.includes('href="/orders/')&&!body.includes('href="/cjm"');
   }});
-  cabinets.application({session:{role:'applicant',token},post:false,b:null,send:(code,body)=>{
+  cabinets.application({session:{role:'applicant',token},applicationBox:{get:()=>null},post:false,b:null,send:(code,body)=>{
     out.applicant=code===200&&body.includes('action="/application"')&&!body.includes('href="/catalog"');
-  }});
-  const applicant={token,role:'applicant'},contexts=new Map([['applicant',applicant]]);
-  let submitted=false,reviewed=false;
-  cabinets.application({session:applicant,post:true,b:{action:'submit',kind:'owner',pet:'dog',city:'Москва',breeds:'Корги'},
-    send:()=>{},redirect:path=>{submitted=path==='/application'}});
-  cabinets.reviewApplication({session:{token,role:'manager',contexts},post:true,b:{token,action:'approve',id:applicant.application?.id},
-    send:()=>{},redirect:path=>{reviewed=path==='/applications'}});
-  cabinets.application({session:applicant,post:false,send:(code,body)=>{
-    out.applicationReview=submitted&&reviewed&&code===200&&body.includes('Одобрена')&&body.includes('Менеджер');
   }});
   const deskPage=require('./desk').page(options,{token,role:'manager'});
   out.manager=['id="df-client"','id="df-picker-open"','name="orderWarehouse"','name="order_manager"',
     'id="df-lots"','id="df-full-address"'].every(key=>deskPage.includes(key))&&
     options.managers.length>0&&options.warehouses.length>0&&!/deskOffers|deskPoints|df-points|df-offer/.test(deskPage);
   for(const role of names.filter(shopper)){
-    const kind=role==='owner'?'owner':'breeder';
-    const body=views.catalog({snapshot,role,token,query:new URLSearchParams({kind})});
+    const body=views.catalog({snapshot,role,profile:{role,favorites:[]},token,query:new URLSearchParams({kind:role})});
     out[role]=body.includes('action="/cart/add"')&&body.includes('href="/purchases"')&&
-      !body.includes('href="/cjm"')&&body.includes('class="catalog-roles"')===(role==='both');
+      !body.includes('href="/cjm"')&&!body.includes('class="catalog-roles"');
   }
   out.isolated=names.filter(shopper).concat('applicant').every(role=>
     ['/orders/1','/manager/v2-orders','/team','/state','/cjm','/applications'].every(path=>!allowed(role,path,false))&&
@@ -46,7 +112,13 @@ async function check({desk,store,snapshot,status,checkout}){
   const pack=empty||snapshot.products.find(eligible);
   if(!pack)throw Error('sample');
   for(const kind of ['owner','breeder']){
-    const session={role:kind,kind,token};
+    const session={role:kind,token,personal:{entries:[],favorites:[]},favorites:[]};
+    const profile=b=>dashboard.show({path:'/profile',profile:session,post:!!b,b,snapshot,
+      send:(code,body)=>code===200&&body,redirect:path=>path});
+    out[kind+'Profile']=profile({action:'favorite',id:String(pack.id)})==='/profile#favorites'&&
+      profile().includes('/catalog?kind='+kind+'&amp;id='+pack.id+'"')&&
+      profile({action:'add',title:'Проверка',day:'2027-04-01'})==='/profile#records'&&
+      profile().includes('Проверка')&&profile().includes(kind==='owner'?'Календарь ухода':'Приглашённые семьи');
     const step=async(path,b)=>{
       let response;
       await require('./shop').handle({session,role:kind,kind,path,post:!!b,b,snapshot,availability,checkout,desk,sid:token,
@@ -65,6 +137,6 @@ async function check({desk,store,snapshot,status,checkout}){
     out[kind+'Purchase']=add.location==='/cart'&&review.code===200&&receipt?.location==='/purchases'&&
       orders.body?.includes('Повторить заказ')&&again?.location==='/cart'&&cart.body?.includes(pack.sku);
   }
-  return out;
+  return Object.fromEntries(Object.entries(out).map(([key,passed])=>[key,passed===true]));
 }
 module.exports={check};

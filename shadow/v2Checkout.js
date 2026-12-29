@@ -12,6 +12,19 @@ const assets=new Map(['deskLots.css','deskLots.js','checkoutAddress.js','deskNot
   [file==='style.css'?'/v2Base.css':'/'+file,{body:readFileSync(__dirname+'/../public/'+file,'utf8'),
     type:file.endsWith('.css')?'text/css':'text/javascript'}]));
 
+// The browser and server use the exact same pack/lot planner. Load the
+// CommonJS branch of the shared file inside a private closure. Only the
+// shadow dialog supports explicit partial allocations without a reservation.
+const sharedLots=assets.get('/deskLots.js');
+sharedLots.body=`(() => {
+  const module={exports:{}};
+  ${sharedLots.body}
+  const {planRows}=module.exports;
+  ${readFileSync(__dirname+'/deskSeries.js','utf8')}
+})();`;
+assets.set('/deskTheme.css',{body:readFileSync(__dirname+'/deskTheme.css','utf8'),type:'text/css'});
+assets.set('/deskTheme.js',{body:readFileSync(__dirname+'/deskTheme.js','utf8'),type:'text/javascript'});
+
 function buyerOf(row){
   const u=row?.related?.buyer,o=row?.order;
   if(!u||row.removed||u.stopped||u.unavailable||!Number.isSafeInteger(u.id)||u.id<1||
@@ -42,19 +55,22 @@ function pathFor(row){
   return buyer?base+'/create/'+buyer.id+'?from='+row.id:null;
 }
 function frame(content,role){
+  const {header,nav}=require('./view').helpers;
+  const shell=role&&require('./roles').staff(role);
   return String(html`<!doctype html><html lang="ru"><head><meta charset="utf-8">
-    <meta name="viewport" content="width=device-width,initial-scale=1">
-    <title>Заказ менеджера · ЛигаЛап V2</title>
+    <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+    <meta name="robots" content="noindex,nofollow"><meta name="referrer" content="same-origin">
+    <title>Заказ менеджера · ЛигаЛап</title>
     <link rel="stylesheet" href="/v2Base.css"><link rel="stylesheet" href="/club.css">
-    <link rel="stylesheet" href="/v2Ord.css"></head>
-    <body class="iam"><main class="iam-page wrap">
-    <nav class="iam-actions"><a href="/">← Заказы</a><a href="/catalog">Каталог</a>
-      ${role&&html`<a href="/applications">Заявки в клуб</a>`}
-      ${role==='lead'&&html`<a href="/team">Отдел</a>`}
-      <a href="/roles">Кабинеты${role?' · '+require('./roles').title(role):''}</a></nav>
-    <p class="panel">Теневая версия. Заказ сохранится только здесь. Доставка и оплата учебные.
-      Резерва, отправки сообщений и записи в 1С нет.</p>
-    ${content}</main></body></html>`);
+    <link rel="stylesheet" href="/v2Ord.css"><link rel="stylesheet" href="/shadow-shell.css">
+    <link rel="stylesheet" href="/deskTheme.css"></head>
+    <body class="iam shadow-desk">
+    ${shell?raw(header(role).content):html`<a class="desk-back" href="/">К заказам</a>`}
+    <main class="iam-page wrap" id="content">
+    <p class="desk-safety">Без оплаты, резерва и записи в 1С</p>
+    ${content}</main>
+    ${shell&&raw(nav(role,'create').content)}
+    </body></html>`);
 }
 function receipt(order,role){
   if(order.draft)return frame(html`<section class="panel"><h1>Заявка сохранена в теневой версии</h1>

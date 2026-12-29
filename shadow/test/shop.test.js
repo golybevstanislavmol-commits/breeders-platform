@@ -4,18 +4,18 @@ const assert=require('node:assert/strict');
 const {randomUUID}=require('node:crypto');
 const {build}=require('../catalog');
 const {checkout}=require('../v2Checkout');
-const {handle,size}=require('../shop');
+const {handle,size,last}=require('../shop');
 
-function fixture(){
+function fixture(kind='owner'){
   const row={id:11,sku:'P-11',name:'Корм <test>',brand:'Тест',pack:'3 кг',cents:103425,
     linked:true,onec_ref:randomUUID(),onec_pack:randomUUID(),onec_units:1};
   const report={readOnly:true,source:'fixture',expected:1,rows:[row]};
   const snapshot=build(report,'fixture',Date.now());
-  const session={token:randomUUID(),kind:'owner'};
+  const session={token:randomUUID(),role:kind};
   const point={point:'Тестовый пункт',address:'Пример, 7',hours:'9–18',city:'Москва',note:''};
   const desk={options:async()=>({pickup:[point]})};
   const purchases=[];
-  const ctx={session,role:'both',kind:'owner',snapshot,desk,sid:randomUUID(),current:()=>true,
+  const ctx={session,role:kind,kind,snapshot,desk,sid:randomUUID(),current:()=>true,
     send:(status,body)=>({status,body}),redirect:location=>({status:303,location}),
     store:new Proxy({},{get(){assert.fail('No access to production orders or trials')}}),
     checkout:{async place(input){
@@ -65,19 +65,35 @@ test('Корзина принимает только действующие фа
   assert.equal((await go('/cart',{action:'save',id:'11',qty:'1000'})).status,422);
   await go('/cart',{action:'save',id:'11',qty:'3'});
   assert.equal(size(session,'owner'),3);
-  ctx.kind=session.kind='breeder';
   assert.equal(size(session,'breeder'),0);
-  assert.match((await go('/cart')).body,/Корзина пуста/);
+  ctx.kind='breeder';
+  assert.equal((await go('/cart')).status,403);
   assert.equal((await add({kind:'owner'})).status,403);
-  await add();
-  assert.match((await go('/cart')).body,/1\s034,25 ₽/);
-  await go('/cart',{action:'remove',id:'11'});
-  assert.equal(size(session,'breeder'),0);
-  assert.equal(size(session,'owner'),3);
-  for(const role of ['owner','admin','applicant','manager']){
+  const breeder=fixture('breeder');
+  assert.match((await breeder.go('/cart')).body,/Корзина пуста/);
+  await breeder.add();
+  assert.match((await breeder.go('/cart')).body,/1\s034,25 ₽/);
+  await breeder.go('/cart',{action:'remove',id:'11'});
+  assert.equal(size(breeder.session),0);
+  assert.equal(size(session),3);
+  for(const role of ['breeder','owner','admin','applicant','manager','both']){
     ctx.role=role;
     assert.equal((await go('/cart')).status,403);
   }
+});
+
+test('Адрес из профиля подставляется один раз и не затирает правки при ошибке',async()=>{
+  const {go,session,add,review}=fixture();
+  session.personal={city:'Казань',street:'Тестовая, 5'};
+  await add();
+  const first=await go('/checkout');
+  assert.match(first.body,/name="city"[^>]*value="Казань"/);
+  assert.match(first.body,/name="street"[^>]*value="Тестовая, 5"/);
+  const invalid=await go('/checkout',{...await review(),method:'delivery',city:'Пермь',street:''});
+  assert.equal(invalid.status,422);
+  assert.match(invalid.body,/name="city"[^>]*value="Пермь"/);
+  assert.doesNotMatch(invalid.body,/Тестовая, 5/);
+  assert.equal(session.personal.street,'Тестовая, 5');
 });
 
 test('Повторная проверка состава, цены и пункта до оформления, отдельная история профилей',async()=>{
@@ -113,9 +129,12 @@ test('Повторная проверка состава, цены и пункт
   assert.match(history,/Пробный заказ № 1/);
   assert.match(history,/Тестовый пункт/);
   assert.doesNotMatch(history,/2147483645|70000000002|onec_/);
-  ctx.kind=session.kind='breeder';
-  assert.doesNotMatch((await go('/purchases')).body,/Пробный заказ № 1/);
-  ctx.kind=session.kind='owner';
+  ctx.kind='breeder';
+  assert.equal((await go('/purchases')).status,403);
+  assert.doesNotMatch((await fixture('breeder').go('/purchases')).body,/Пробный заказ № 1/);
+  ctx.kind='owner';
+  assert.equal(last(session).total,p.owner);
+  assert.ok(!JSON.stringify(last(session)).includes('identity'));
   assert.equal((await go('/purchases')).body,history);
   ctx.current=()=>false;
   assert.equal((await go('/purchases')).status,403);
@@ -128,10 +147,10 @@ test('Недоступные данные, смена профиля в ходе
   assert.equal((await go('/checkout',{...f,method:'delivery',city:'Москва'})).status,422);
   assert.equal((await go('/checkout',{...f,payment:'credit'})).status,422);
   const options=ctx.desk.options;
-  ctx.desk.options=async()=>{session.kind='breeder';return options()};
+  ctx.desk.options=async()=>{session.role='breeder';return options()};
   assert.equal((await go('/checkout',f)).status,403);
   assert.equal(purchases.length,0);
-  session.kind='owner';
+  session.role='owner';
   ctx.desk.options=options;
   ctx.checkout.place=async()=>({problem:'Недоступно'});
   assert.equal((await go('/checkout',f)).status,409);
@@ -149,11 +168,12 @@ test('Недоступные данные, смена профиля в ходе
 });
 
 test('Настоящий изолированный V2 рассчитывает покупку владельца и заводчика, самовывоз и доставку',async t=>{
-  const {go,ctx,add,review,session}=fixture();
-  const worker=ctx.checkout=checkout();
+  const cases={owner:fixture(),breeder:fixture('breeder')};
+  const worker=checkout();
   t.after(()=>worker.close());
   for(const [kind,delivery] of [['owner',false],['breeder',true],['breeder',false],['owner',true]]){
-    ctx.kind=session.kind=kind;
+    const {ctx,go,add,review,session}=cases[kind];
+    ctx.checkout=worker;
     await add();
     if(kind==='breeder')await add();
     const submit=await review();
@@ -165,7 +185,7 @@ test('Настоящий изолированный V2 рассчитывает 
     assert.match(history,delivery?/Курьером · Москва/:/Самовывоз · Тестовый пункт/);
     assert.match(history,kind==='owner'?/1\s034,25 ₽/:/2\s068,5 ₽/);
   }
-  assert.match((await go('/purchases')).body,/Пробный заказ № 2/);
+  for(const {go} of Object.values(cases))assert.match((await go('/purchases')).body,/Пробный заказ № 2/);
 });
 
 async function repeatForm(go){
@@ -240,12 +260,11 @@ test('Повтор покупки не переносит состав межд�
   for(const fields of [{qty:'3'},{manual_11:'1'},{price:'100'},{identity:'foreign'}])
     assert.equal((await go('/cart',{...repeat,...fields})).status,400);
   assert.equal((await go('/cart',{...repeat,token:'wrong'})).status,403);
-  ctx.kind=session.kind='breeder';
-  await add();
-  await go('/checkout',await review());
-  assert.equal((await go('/cart',repeat)).status,409);
-  assert.equal(size(session,'breeder'),0);
-  ctx.kind=session.kind='owner';
+  const breeder=fixture('breeder');
+  await breeder.add();
+  await breeder.go('/checkout',await breeder.review());
+  assert.equal((await breeder.go('/cart',repeat)).status,409);
+  assert.equal(size(breeder.session),0);
   snapshot.stale=true;
   assert.equal((await go('/cart',repeat)).status,503);
   snapshot.stale=false;
@@ -264,7 +283,8 @@ test('Повтор покупки не переносит состав межд�
   assert.equal((await go('/cart',repeat)).location,'/cart');
   assert.equal(size(session,'owner'),2);
   assert.equal((await go('/checkout',old)).status,409);
-  assert.equal(purchases.length,2);
+  assert.equal(purchases.length,1);
+  assert.equal(breeder.purchases.length,1);
   assert.ok(!(await go('/purchases')).body.includes(original));
   assert.ok(!(await go('/cart')).body.includes(original));
 });
@@ -289,4 +309,25 @@ test('При частичном повторе в корзине остаютс�
   const cart=(await go('/cart')).body;
   assert.match(cart,/Арт. P-11/);
   assert.doesNotMatch(cart,/P-12|6 кг|Не добавлены/);
+});
+
+test('Изменение количества возвращает к выдаче только своего каталога и не меняет роль',async()=>{
+  for(const role of ['breeder','owner']){
+    const {go,session,add}=fixture(role);
+    const results='kind='+role+'&q=P-11&page=1&view=list';
+    const other=role==='breeder'?'owner':'breeder';
+    for(const bad of ['//example.org','kind='+other,results+'&kind='+other,results+'&token=bad',results+'&next=/roles']){
+      assert.equal((await add({results:bad})).status,400);
+      assert.equal(size(session),0);
+    }
+    assert.equal((await add({results})).location,'/catalog?'+results+'#product-11');
+    const step=(qty,action)=>go('/cart',{id:'11',results,qty,action});
+    assert.equal((await step('1','more')).status,303);
+    assert.equal((await step('1','more')).status,409);
+    assert.equal(size(session),2);
+    assert.equal((await step('2','less')).status,303);
+    assert.equal((await step('1','less')).status,303);
+    assert.equal(size(session),0);
+    assert.equal(session.role,role);
+  }
 });

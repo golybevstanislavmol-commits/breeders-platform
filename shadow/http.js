@@ -6,7 +6,13 @@ const views=require('./view');
 const roles=require('./roles');
 const repeats=require('./deskRepeat');
 const v2=require('./v2Checkout');
-const css=['style.css','catalog.css','shop.css','cabinets.css'].map(path=>fs.readFileSync(__dirname+'/'+path,'utf8')).join('\n');
+const css=['style.css','catalog.css','shop.css','cabinets.css','shell.css','theme.css'].map(path=>fs.readFileSync(__dirname+'/'+path,'utf8')).join('\n');
+const brandAssets=new Map([
+  ['/shadow-shell.css',{type:'text/css',body:fs.readFileSync(__dirname+'/shell.css')}],
+  ['/brand/cat.svg',{type:'image/svg+xml',body:fs.readFileSync(__dirname+'/../public/brand/cat.svg')}],
+  ...['latin','cyrillic'].map(name=>['/brand/'+name+'.woff2',{type:'font/woff2',
+    body:fs.readFileSync(__dirname+'/../public/brand/montserrat/'+name+'.woff2')}])
+]);
 const {imgSrc}=require('./catalogPhotos');
 const token=()=>crypto.randomBytes(32).toString('base64url');
 const digest=s=>crypto.createHash('sha256').update(s).digest();
@@ -40,6 +46,11 @@ function web({store,desk,status,catalog=()=>null,audit=()=>null,inspection=()=>n
   if(!access?.login||!access.current)throw Error('ACCESS');
   const loginPage=(error=false,catalogKind,review,resume)=>views.login({error,training,catalogKind,review,resume});
   const sessions=new Map();
+  const accounts=require('./accounts').create({access,profiles:training?null:store.profiles,
+    expire(role){
+      for(const [id,s] of sessions)if(s.role===role)sessions.delete(id);
+    }
+  });
   const checkout=training?null:v2.checkout();
   let geoProbe,roleProbe,orderProbe;
   let consumed=false;
@@ -59,7 +70,7 @@ function web({store,desk,status,catalog=()=>null,audit=()=>null,inspection=()=>n
   async function handle(req,res){
     const path=req.url,host=String(req.headers.host||'').toLowerCase();
     res.setHeader('Cache-Control','no-store, private');
-    res.setHeader('Content-Security-Policy',"default-src 'none'; style-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'");
+    res.setHeader('Content-Security-Policy',"default-src 'none'; style-src 'self'; font-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'");
     res.setHeader('X-Frame-Options','DENY');
     res.setHeader('Referrer-Policy','same-origin');
     res.setHeader('X-Robots-Tag','noindex, nofollow');
@@ -159,6 +170,11 @@ function web({store,desk,status,catalog=()=>null,audit=()=>null,inspection=()=>n
     if(req.method!=='GET'&&req.method!=='POST')return send(405);
     const post=req.method==='POST';
     const assetPath=path.replace(/\?v=\d+$/,'');
+    if(!post&&brandAssets.has(assetPath)){
+      const {type,body}=brandAssets.get(assetPath);
+      res.writeHead(200,{'Content-Type':type,'Cache-Control':'private, max-age=86400'});
+      return res.end(body);
+    }
     if(checkout&&!post&&v2.assets.has(assetPath)){
       const asset=v2.assets.get(assetPath);return send(200,asset.body,asset.type);
     }
@@ -180,39 +196,41 @@ function web({store,desk,status,catalog=()=>null,audit=()=>null,inspection=()=>n
     if(!session&&link)return send(200,loginPage(false,null,link));
     if(!session&&desk&&!training&&!post&&(roles.shortcuts.test(path)||path.startsWith(v2.base+'/new?'))){
       const resume=repeats.oldPath(path);
-      return resume?send(200,loginPage(false,null,'manager',resume)):send(400);
+      return resume?send(200,loginPage(false,'manager',null,resume)):send(400);
     }
-    function enter(identity,role,destination,contexts=new Map(),expires=clock()+maxSession){
-      sessions.delete(sid);
+    function enter(identity,destination){
       if(sessions.size>=50)sessions.delete(sessions.keys().next().value);
-      const id=token(),profile=contexts.get(role)||{};
-      contexts.set(role,profile);
-      const next={origin,identity,role,token:token(),expires,contexts,profile};
-      sessions.set(id,next);
-      res.setHeader('Set-Cookie',cookie(id,Math.ceil((expires-clock())/1000)));
+      const id=token(),role=identity.role,expires=clock()+maxSession;
+      sessions.set(id,{origin,identity,role,token:token(),expires,profile:{}});
+      res.setHeader('Set-Cookie',cookie(id,Math.ceil(maxSession/1000)));
       return redirect(destination||roles.home(role));
     }
     if(post&&path==='/login'){
+      if(session)return send(403,'Сначала выйдите из открытого кабинета.','text/plain');
       if(b.role!==undefined&&(training||!roles.valid(b.role)))return send(400);
       const review=b.role;
-      const resume=review==='manager'&&b.resume&&(b.resume===v2.base||b.resume.startsWith(v2.base+'/new?'))?repeats.oldPath(b.resume):null;
-      const role=checkout&&b.catalog==='manager'?'manager':catalogRole(b.catalog);
+      const dest=checkout&&b.catalog==='manager'?'manager':b.catalog==='auto'?'auto':catalogRole(b.catalog);
+      const resume=dest==='manager'&&b.resume&&(b.resume===v2.base||b.resume.startsWith(v2.base+'/new?'))?repeats.oldPath(b.resume):null;
       failures=failures.filter(t=>now-t<60000);
-      if(failures.length+active>=12||active>=3)return send(429,loginPage(true,role,review,resume));
+      if(failures.length+active>=12||active>=3)return send(429,loginPage(true,dest,review,resume));
       let identity;
       active++;
       try{
-        identity=await access.login(b.phone,b.password);
-      }catch{return send(503,loginPage(true,role,review,resume))}
+        identity=await accounts.login(b.phone,b.password);
+      }catch{return send(503,loginPage(true,dest,review,resume))}
       finally{active--}
-      if(!identity){
-        failures.push(now);return send(401,loginPage(true,role,review,resume));
+      // A requested destination is never an authority for granting a role.
+      if(!identity||review&&review!==identity.role||
+         dest&&!roles.staff(identity.role)&&!(roles.shopper(identity.role)&&(dest==='auto'||dest===identity.role))){
+        failures.push(now);return send(401,loginPage(true,dest,review,resume));
       }
-      if(review)return enter(identity,review,resume);
-      return enter(identity,'admin',role==='manager'?v2.base:role?'/catalog?kind='+role:'/');
+      if(training)return enter(identity,'/');
+      if(dest==='manager')return enter(identity,resume||v2.base);
+      if(dest==='auto')return enter(identity,'/catalog');
+      return enter(identity,dest?'/catalog?kind='+dest:null);
     }
     if(!session&&!post&&manager)return send(200,loginPage(false,'manager'));
-    if(!session&&query)return send(200,loginPage(false,query.get('kind')||'breeder'));
+    if(!session&&query)return send(200,loginPage(false,query.get('kind')||'auto'));
     if(!session)return !post&&(path==='/'||path==='/login')?send(200,loginPage()):send(403);
     const t=session.token;
     if(post&&!equal(b.token||'',t))return send(403);
@@ -220,34 +238,44 @@ function web({store,desk,status,catalog=()=>null,audit=()=>null,inspection=()=>n
       sessions.delete(sid);res.setHeader('Set-Cookie',cookie('',0));return redirect('/');
     }
     let valid;
-    try{valid=await access.current(session.identity)}
+    try{valid=await accounts.current(session.identity)}
     catch{return send(503,'Источник данных временно недоступен.','text/plain')}
     if(!valid||session!==sessions.get(sid)||session.expires<=clock()){
       sessions.delete(sid);
       res.setHeader('Set-Cookie',cookie('',0));return redirect('/');
     }
     const {role,profile}=session;
-    if(!post&&path==='/login')return redirect(roles.home(role));
+    if(!post&&path==='/login')return redirect(training?'/':roles.home(role));
     if(!training){
-      if(link&&role===link)return redirect(roles.home(role));
-      if(!post&&(link||path==='/roles'))return send(200,views.chooser(t,role,link));
-      if(post&&path==='/roles'){
-        if(!roles.valid(b.role))return send(400);
-        // Rotate both secrets and invalidate outstanding desk forms. Preserve
-        // only each role's private sandbox state for this login's lifetime.
-        return enter(session.identity,b.role,null,session.contexts,session.expires);
-      }
+      if(link)return role===link?redirect(roles.home(role)):send(403,'Сначала выйдите из открытого кабинета.','text/plain');
       if(!roles.allowed(role,path,post,query))return send(403,'Раздел недоступен в этом кабинете.','text/plain');
-      if(path==='/applications')return require('./cabinets').reviewApplication({session,post,b,send,redirect});
+      if(path==='/roles')return accounts.manage({session,post,b,send,redirect});
+      const applicationBox=accounts.applicationBox(session.identity);
+      if(path==='/applications')return require('./cabinets').reviewApplication({session,post,b,send,redirect,applicationBox});
       if(path==='/team')return require('./cabinets').team({store,status:status(),session,send});
       profile.role=role;
       profile.token=t;
-      if(path==='/application')return require('./cabinets').application({session:profile,post,b,send,redirect});
+      if(roles.shopper(role)){
+        const own=store.profiles.get('personal/'+role);
+        profile.personal=own?.version===session.identity.version?own.data:{entries:[],favorites:[]};
+        profile.favorites=profile.personal.favorites;
+      }
+      if(['/account','/club','/profile'].includes(path)||roles.shopPaths.has(path)){
+        res.setHeader('Referrer-Policy','no-referrer');
+        res.setHeader('Content-Security-Policy',res.getHeader('Content-Security-Policy')+"; img-src 'self' "+imgSrc);
+      }
+      if(path==='/application')return require('./cabinets').application({session:profile,post,b,send,redirect,applicationBox});
+      if(['/account','/profile','/club'].includes(path)){
+        return require('./dashboard').show({path,profile,post,b,store,snapshot:catalog(),applicationBox,send,
+          redirect:to=>{
+            if(post&&path==='/profile')store.profiles.set('personal/'+role,{version:session.identity.version,data:profile.personal});
+            return redirect(to);
+          }});
+      }
       if(!roles.staff(role)){
         if(path==='/')return redirect(roles.home(role));
-        const kind=role==='both'?query?.get('kind')||profile.kind||'breeder':role;
+        const kind=role;
         if(query){
-          profile.kind=kind;
           query.set('kind',kind);
         }else if(roles.shopPaths.has(path)){
           const snapshot=catalog();
@@ -363,10 +391,10 @@ function web({store,desk,status,catalog=()=>null,audit=()=>null,inspection=()=>n
     }
     if(query){
       res.setHeader('Referrer-Policy','no-referrer');
-      res.setHeader('Content-Security-Policy',res.getHeader('Content-Security-Policy')+'; img-src '+imgSrc);
+      res.setHeader('Content-Security-Policy',res.getHeader('Content-Security-Policy')+"; img-src 'self' "+imgSrc);
       const snapshot=catalog();
-      return send(200,views.catalog({snapshot,query,token:t,canCreate:!!checkout&&roles.staff(role),role:training?null:role,
-        cartSize:roles.shopper(role)?require('./shop').size(profile,profile.kind):0,availability:desk?.availability?.(snapshot)}));
+      return send(200,views.catalog({snapshot,query,profile,token:t,canCreate:!!checkout&&roles.staff(role),role:training?null:role,
+        cartSize:roles.shopper(role)?require('./shop').size(profile):0,availability:desk?.availability?.(snapshot)}));
     }
     if(!post&&path==='/cjm')return send(200,views.cjm({report:audit(),status:status(),token:t,role:training?null:role}));
     if(!post&&path==='/state')return send(200,JSON.stringify(status()),'application/json');

@@ -31,13 +31,16 @@ test('V2 in shadow uses the manager checkout and stores a single encrypted trial
   const shortcuts=['/manager/orders/new','/admin/desk/new',base+'/create'];
   for(const shortcut of shortcuts)assert.equal((await visit(shortcut)).status,403);
   assert.equal((await visit(path)).status,403);
-  assert.match(await (await visit(base)).text(),/Вход администратора/);
+  const signin=await (await visit(base)).text();
+  assert.match(signin,/Вход в ЛигаЛап/);
+  assert.match(signin,/Телефон или логин/);
+  assert.match(signin,/name="catalog" value="manager"/);
   const login=await visit('/login',{password:'fixture',catalog:'manager'});
   assert.equal(login.headers.get('location'),base);
   cookie=login.headers.get('set-cookie').split(';')[0];
   for(const url of ['/','/catalog?kind=breeder','/catalog?kind=owner&id=1','/cjm','/orders/42']){
     const page=await (await visit(url)).text();
-    assert.match(page,/<a class="new-order" href="\/manager\/v2-orders">Создать заказ<\/a>/);
+    assert.match(page,/<a [^>]*href="\/manager\/v2-orders"[^>]*>(?:(?!<\/a>)[\s\S])*?Создать(?: заказ)?<\/a>/);
   }
   const picker=await (await visit(base)).text();
   assert.match(picker,/<h1>Создать заказ<\/h1>/);

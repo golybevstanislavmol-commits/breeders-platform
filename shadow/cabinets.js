@@ -1,6 +1,6 @@
 'use strict';
 
-const {html,frame,time,rub,orderStage,statusNames}=require('./view').helpers;
+const {html,frame,time,rub,orderStage,statusNames,icon}=require('./view').helpers;
 const {randomUUID}=require('node:crypto');
 const {amounts}=require('./amount');
 const labels={new:'Новые',confirmed:'Подтверждены',shipped:'В пути',delivered:'Доставлены',cancelled:'Отменены',other:'Другой статус'};
@@ -16,20 +16,27 @@ function summary(store){
   const cached=summaries.get(store);
   if(cached&&cached.revision===revision)return cached;
   const counts=Object.fromEntries(Object.keys(labels).map(key=>[key,0]));
-  const recent=[];
+  const recent=[],issues=[];
   let total=0;
   // currentOrders omits tombstones and already iterates newest IDs first.
-  for(const {id,order,removed} of store.currentOrders()){
+  for(const row of store.currentOrders()){
+    const {id,order,removed}=row;
     if(removed||!order||!/^[1-9]\d{0,14}$/.test(id))continue;
     const stage=Object.keys(statusNames).find(key=>statusNames[key]===orderStage(order))||'other';
     counts[stage]++;
     total++;
+    const invoice=require('./replay/evidence').invoiceReason(row)==='amount';
+    if(invoice||row.ut?.deleted||row.ut?.totalCents===0&&amounts(order)?.total>0){
+      const entry=store.get?.(id);
+      if(!entry?.pending&&!entry?.failed)issues.push({id,invoice,
+        label:invoice?'Сверить счёт':row.ut?.deleted?'Пометка на удаление':'Нулевая сумма в 1С',amount:rub(amounts(order)?.total)});
+    }
     if(recent.length<6){
       const due=amounts(order);
-      recent.push({id,stage,at:order.created_at,amount:due&&!due.provisional?rub(due.total):'Уточняется'});
+      recent.push({id,stage,label:tags[stage],at:order.created_at,amount:due&&!due.provisional?rub(due.total):'Уточняется'});
     }
   }
-  const result={revision,counts,recent,total};
+  const result={revision,counts,recent,total,issues};
   if(Number.isSafeInteger(revision))summaries.set(store,result);
   return result;
 }
@@ -50,7 +57,7 @@ function trials(records,viewer){
 }
 function team({store,status,session,send}){
   if(!roles.allowed(session.role,'/team',false))return send(403);
-  const {counts,recent,total}=summary(store);
+  const {counts,recent,total,issues}=summary(store);
   const active=total-counts.delivered-counts.cancelled-counts.other;
   return send(200,frame('Заказы отдела',html`<div class="cab-team">
     <div class="heading"><div><h1>Заказы отдела</h1>
@@ -62,6 +69,10 @@ function team({store,status,session,send}){
       <div>Всего<strong>${total}</strong></div><div>В работе<strong>${active}</strong></div>
       <div>Доставлены<strong>${counts.delivered}</strong></div>
     </section>
+    ${issues.length>0&&html`<section class="panel"><h2>Требуют проверки · ${issues.length}</h2>
+      <ul class="cab-issues">${issues.map(item=>html`<li><a href="/orders/${item.id}">
+        <strong>Заказ № ${item.id}</strong><b>${item.amount}</b><span>${item.label}</span>${icon('chevron-right',18)}
+      </a></li>`)}</ul></section>`}
     <div class="cab-columns"><section class="panel"><h2>Рабочие заказы по статусам</h2>
       <dl>${Object.keys(counts).filter(k=>k!=='other'||counts[k]).map(k=>html`<dt>${labels[k]}</dt><dd>${counts[k]}</dd>`)}</dl>
     </section>${trials(store.trials(),session.role)}</div>
@@ -78,60 +89,71 @@ const pets={cat:'Кошки',dog:'Собаки',both:'Кошки и собаки
 const fields=['city','kennel','breeds'];
 const titles={city:'Город',kennel:'Питомник',breeds:'Породы'};
 const clean=v=>typeof v==='string'&&v.length<=80&&/^[\p{L}][\p{L} '’.,-]+$/u.test(v.trim())?v.trim().replace(/ +/g,' '):'';
-const options=(values,current)=>Object.entries(values).map(([k,v])=>html`<option value="${k}" ${k===current&&'selected'}>${v}</option>`);
-
+function choice(name,title,values,current){
+  return html`<fieldset class="ll-choice"><legend>${title}</legend><div>
+    ${Object.entries(values).map(([k,v])=>html`<label>
+      <input name="${name}" value="${k}" type="radio" required ${k===current&&'checked'}>
+      <span>${v}</span></label>`)}
+  </div></fieldset>`;
+}
 function applicationDetails(submitted){
   const [style,status]={
     pending:['syncing','На рассмотрении'],approved:['ready','Одобрена'],rejected:['danger','Отклонена']
   }[submitted.status];
   return html`<div class="heading"><h2>Пробная заявка</h2><span class="tag ${style}" role="status">${status}</span></div>
+    <ol class="ll-steps">
+      <li>${icon('circle-check')} Анкета получена</li>
+      <li>${icon(submitted.status==='pending'?'clock-3':'circle-check')} Проверка менеджером</li>
+      <li>${icon(submitted.status==='pending'?'file-text':'circle-check')} Решение по заявке</li>
+    </ol>
     <dl><dt>Роль</dt><dd>${kinds[submitted.kind]}</dd><dt>Питомцы</dt><dd>${pets[submitted.pet]}</dd>
       ${fields.filter(k=>submitted[k]).map(k=>html`<dt>${titles[k]}</dt><dd>${submitted[k]}</dd>`)}
       ${submitted.reviewer&&html`<dt>Решение принял</dt><dd>${roles.title(submitted.reviewer)}</dd>`}
     </dl>
-    <p>Заявка и решение видны только в этом сеансе до выхода или сброса. Права и условия заказов не меняются.</p>`;
+    <p>Заявка и решение сохраняются только в Shadow. Права и условия заказов не меняются.</p>`;
 }
 
-// Review lives exclusively in the applicant's in-memory profile for this login.
+// The applicant and reviewers are different logins sharing the isolated inbox.
 // A stale tab must never decide a replacement application after a reset.
-function reviewApplication({session,post,b,send,redirect}){
+function reviewApplication({session,post,b,send,redirect,applicationBox}){
   if(!roles.staff(session.role))return send(403);
-  const submitted=session.contexts.get('applicant')?.application;
+  const submitted=applicationBox.get();
   if(post){
     if(!['approve','reject'].includes(b?.action)||typeof b.id!=='string'||
       Object.keys(b).some(k=>!['action','token','id'].includes(k)))return send(422);
     if(!submitted||submitted.id!==b.id||submitted.status!=='pending')
       return send(409,'Заявка изменилась. Обновите страницу.','text/plain');
-    submitted.status=b.action==='approve'?'approved':'rejected';
-    submitted.reviewer=session.role;
+    applicationBox.set({...submitted,status:b.action==='approve'?'approved':'rejected',reviewer:session.role});
     return redirect('/applications');
   }
   return send(200,frame('Заявки на вступление',html`<div class="cab-application">
     <h1>Заявки на вступление</h1>
     <section class="panel">
-      ${submitted?applicationDetails(submitted):html`<p>В этом сеансе пока нет пробной заявки. Заполните её в кабинете заявителя и вернитесь сюда.</p>`}
+      ${submitted?applicationDetails(submitted):html`<p>В Shadow пока нет пробной заявки. Здесь появится анкета после подачи заявителем.</p>`}
       ${submitted?.status==='pending'&&html`<form method="post" action="/applications">
         <input type="hidden" name="token" value="${session.token}">
         <input type="hidden" name="id" value="${submitted.id}">
         <div class="actions"><button name="action" value="approve">Одобрить</button>
           <button class="quiet" name="action" value="reject">Отклонить</button></div>
       </form>`}
-      <p><a href="/roles/applicant">Перейти в кабинет заявителя</a></p>
+      <p><a href="/account">В кабинет</a></p>
     </section>
   </div>`,session.token,true,session.role));
 }
 
-function application({session,post,b,send,redirect}){
+function application({session,post,b,send,redirect,applicationBox}){
   b??={};
   if(session.role!=='applicant')return send(403);
-  const submitted=session.application;
+  const submitted=applicationBox.get();
   let error;
   const data={kind:typeof b.kind==='string'&&Object.hasOwn(kinds,b.kind)?b.kind:'',
     pet:typeof b.pet==='string'&&Object.hasOwn(pets,b.pet)?b.pet:''};
+  if(!post&&roles.shopper(session.intended))data.kind=session.intended;
   for(const k of fields)data[k]=clean(b[k]);
   if(post){
     if(b.action==='reset'&&Object.keys(b).every(k=>['action','token'].includes(k))){
-      delete session.application;
+      delete session.intended;
+      applicationBox.set(null);
       return redirect('/application');
     }
     if(b.action!=='submit'||Object.keys(b).some(k=>!['action','token','kind','pet',...fields].includes(k)))return send(422);
@@ -140,35 +162,31 @@ function application({session,post,b,send,redirect}){
     else if(!data.city||!data.breeds||(!data.kennel&&(data.kind==='breeder'||b.kennel)))
       error='Укажите город и породы. Для заводчика укажите питомник. Используйте от 2 до 80 символов без контактов и ссылок.';
     else{
-      session.application={...data,id:randomUUID(),status:'pending'};
+      applicationBox.set({...data,id:randomUUID(),status:'pending'});
       return redirect('/application');
     }
   }
   const token=html`<input type="hidden" name="token" value="${session.token}">`;
   const details=submitted&&html`<section class="panel">
     ${applicationDetails(submitted)}
-    ${submitted.status==='pending'&&html`<p>Для рассмотрения перейдите в кабинет <a href="/roles/manager">менеджера</a>
-      или <a href="/roles/lead">главного менеджера</a> и откройте «Заявки в клуб».</p>`}
+    ${submitted.status==='pending'&&html`<p>Анкета у менеджера. Решение появится на этой странице.</p>`}
     <form method="post" action="/application">${token}<div class="actions">
       <button class="quiet" name="action" value="reset">Сбросить и заполнить заново</button></div></form>
   </section>`;
   return send(error?422:200,frame('Вступление в клуб',html`<div class="cab-application">
-    <h1>Вступление в клуб</h1>
+    <h1>${submitted?"Моя заявка":"Вступление в клуб"}</h1>
     ${details||html`<p>Заполните пробную заявку вымышленными данными. Контакты не нужны.</p>
       <form class="panel" method="post" action="/application" autocomplete="off">${token}
-        <h2>Расскажите о питомцах</h2>
         ${error&&html`<p role="alert">${error}</p>`}
-        <div class="cab-columns">
-          <label>Роль в клубе<select name="kind" required><option value="">Выберите роль</option>${options(kinds,data.kind)}</select></label>
-          <label>Питомцы<select name="pet" required><option value="">Выберите вид</option>${options(pets,data.pet)}</select></label>
-        </div>
-        <label>Город<input name="city" required minlength="2" maxlength="80" value="${data.city}" placeholder="Казань"></label>
-        <label>Породы<input name="breeds" required minlength="2" maxlength="80" value="${data.breeds}" placeholder="Бигль, корги"></label>
+        ${choice('kind','Кто вы?',kinds,data.kind)}
         <label>Название питомника <small>Обязательно для заводчика</small>
           <input name="kennel" minlength="2" maxlength="80" value="${data.kennel}" placeholder="Северная звезда"></label>
+        <label>Город<input name="city" required minlength="2" maxlength="80" value="${data.city}" placeholder="Казань"></label>
+        ${choice('pet','Питомцы',pets,data.pet)}
+        <label>Породы<input name="breeds" required minlength="2" maxlength="80" value="${data.breeds}" placeholder="Бигль, корги"></label>
         <div class="actions"><button name="action" value="submit">Подать пробную заявку</button></div>
       </form>`}
   </div>`,session.token,false,'applicant'));
 }
 
-module.exports={team,application,reviewApplication};
+module.exports={summary,team,application,reviewApplication};

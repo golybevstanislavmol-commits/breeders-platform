@@ -1,0 +1,126 @@
+/* Variant 1. The shop and desk retain their own layout rules. */
+.ll-page{font-size:14px;font-weight:510;line-height:1.45;--space:16px}
+.ll-page h1,.ll-page h2,.ll-page h3,.ll-page strong{color:var(--deep)}
+.ll-page h1{font-size:clamp(25px,3.5vw,32px);letter-spacing:-.04em;font-weight:770}
+.ll-page h2{font-size:18px;letter-spacing:-.028em;font-weight:735}
+.ll-page h3{font-size:15px}
+.ll-page main{padding-block:16px 24px}
+.ll-page .panel{border-radius:16px;margin-top:14px;box-shadow:0 2px 6px #17436304}
+.ll-page button,.ll-page input,.ll-page select,.ll-page textarea{border-radius:12px}
+.ll-page input,.ll-page select,.ll-page textarea{font-size:16px;font-weight:520;border-color:#bad3e2}
+.ll-page :is(button,.cab-create,.new-order){font-weight:680}
+.ll-page .quiet{border-color:#8cbdd7}
+.ll-page a:focus-visible,.ll-page button:focus-visible,.ll-page input:focus-visible,.ll-page select:focus-visible{outline-color:var(--accent)}
+.ll-page .ll-foot{font-size:12px;color:var(--muted);text-align:center}
+.ll-page .login{padding:clamp(20px,4vw,32px);margin-top:clamp(6px,5vh,65px)}
+.login .ll-bubble{width:50px;height:50px;margin-bottom:14px}
+.login h1{font-size:25px}
+.login p{font-size:13px}
+.ll-page .stats{border-radius:16px;background:var(--soft);color:var(--deep);padding:16px 0;margin-top:16px;text-align:center}
+.ll-page .stats div{display:flex;flex-direction:column-reverse;gap:3px;padding:0 3px;font-size:12px;font-weight:610}
+.ll-page .stats div+div{border-color:#c0deed}
+.ll-page .stats strong{margin:0;font-size:26px;letter-spacing:-.035em;color:var(--accent)}
+.ll-page .stats div:first-child strong{color:var(--deep)}
+.ll-page .stats .alert{color:#92360e}
+.ll-page .tag{font-size:12px;padding:5px 9px}
+.ll-page .back{margin:0 0 14px}
+.ll-page .archive-head p{font-size:12.5px;margin-top:6px}
+.ll-page .new-order,.ll-page .cab-create,.ll-page .ll-cta,.ll-page a.primary{background:var(--accent);color:white;padding:12px 17px;display:inline-flex;align-items:center;justify-content:center;text-decoration:none;min-height:46px;font-size:14px;border-radius:12px;gap:8px}
+.ll-page .new-order:hover,.ll-page .ll-cta:hover,.ll-page a.primary:hover{background:#095d8b;color:white}
+.ll-page .ll-invoice{scroll-margin-top:16px}
+.ll-page .ll-invoice strong{font-size:22px}
+.ll-page .ll-invoice .ll-mast{margin:14px 0}
+.ll-page dl,.ll-page .orders .order-row{font-size:14px}
+.ll-page .orders .ref,.ll-page .orders .amount{font-weight:740;color:var(--deep)}
+.ll-page .order-row small{font-size:12px;line-height:1.45}
+@media(max-width:700px){
+ .ll-page .wrap{width:calc(100% - 34px)}
+ .ll-page main{padding-top:10px}
+ .ll-page .archive-head{position:relative}
+ .ll-page .archive-head h1{padding-right:145px}
+ .ll-page .archive-head .new-order{position:absolute;right:0;top:0;padding:9px 12px;font-size:13px;min-height:41px}
+ .ll-page .archive-head .actions{gap:8px 13px;font-size:12px}
+ .ll-page .archive-head>div:first-child{width:100%}
+ .ll-page .archive-head .data-mode{margin-top:18px}
+ .ll-page .grid{border:none;box-shadow:none}
+ .ll-page .search{padding:0 0 14px;gap:8px}
+ .ll-page .search input{font-size:14px;padding:10px}
+ .ll-page .orders{display:grid;gap:12px}
+ .ll-page .orders li{border:0}
+ .ll-page .orders .order-row{border:1px solid var(--line);border-radius:16px;padding:14px;gap:9px 7px;grid-template-columns:1.18fr 1fr;font-size:13px}
+ .ll-page .orders .amount,.ll-page .orders .ref{font-size:16px}
+ .ll-page .orders .ref small{font-weight:510}
+ .ll-page .orders .order-row>span:nth-child(3),.ll-page .orders .updated{text-align:right}
+ .ll-page .orders .updated{font-size:11px}
+ .ll-page .orders .tag{font-size:11.5px;line-height:1.25}
+ .ll-page .orders .order-row>span{min-width:0}
+ .ll-page .products li{padding-inline:0}
+}
+@media(max-width:360px){
+ .ll-page .wrap{width:calc(100% - 24px)}
+ .ll-page .stats div{font-size:10.5px}
+ .ll-page .orders .order-row{padding:12px}
+ .ll-page .orders .amount,.ll-page .orders .ref{font-size:14px}
+}
+.ll-dash,.ll-page .cab-application{max-width:630px;margin:auto;display:flex;flex-direction:column;gap:15px}
+.ll-page .ll-dash :is(.panel,h3,h2,p){margin-top:0}
+.ll-page .ll-dash h2{margin-top:5px}
+.ll-dash .heading a{display:inline-flex;align-items:center;font-size:13px;text-decoration:none;gap:3px}
+.ll-mast{display:flex;align-items:center;justify-content:space-between;padding:17px 18px;gap:10px;background:var(--soft);border-radius:16px;min-height:115px;text-decoration:none;color:var(--deep);font-weight:545}
+.ll-mast>div{display:grid;gap:4px;min-width:0}
+.ll-mast strong{font-size:21px;line-height:1.22;letter-spacing:-.7px}
+.ll-mast small,.ll-hero>b{text-transform:uppercase;letter-spacing:.85px;font-size:11px;font-weight:740;color:#176595}
+.ll-mast>div>span{font-size:13px;color:#405e73}
+.ll-mast .ll-bubble{width:68px;height:68px;background:white}
+.ll-cat{display:block;flex:none;object-fit:contain;max-width:30%;height:auto}
+.ll-links a,.ll-event{display:flex;align-items:center;gap:12px;padding:15px 0;color:var(--deep);text-decoration:none;font-size:15px}
+.ll-links a+a,.ll-event{border-top:1px solid var(--line)}
+.ll-links a:hover,.ll-mast:hover,.ll-recent:hover{background:#f3faff}
+.ll-tile{border-radius:12px;display:grid;place-items:center;background:var(--soft);color:var(--accent);width:40px;height:40px;flex:none}
+.ll-links a>span:nth-child(2),.ll-event>:is(div,a){flex:1}
+.ll-links small{font-size:12.5px;font-weight:515;margin-top:4px}
+.ll-links svg,.ll-mast svg{flex:none}
+.ll-recent{display:grid;grid-template-columns:1fr auto;align-items:center;gap:8px;text-decoration:none;font-size:16px}
+.ll-recent svg{justify-self:end}
+.ll-last{display:grid;gap:12px}
+.ll-last form button,.ll-dash .panel>button{display:flex;align-items:center;justify-content:center;width:100%;gap:9px}
+.ll-dash .panel>button{margin-top:16px}
+.ll-hint{background:var(--subtle);padding:13px 15px;border-left:3px solid #61ccf5;border-radius:12px;font-size:13px}
+.ll-photos{display:flex;gap:5px}
+.ll-photos .shop-thumb{width:46px;height:46px}
+.ll-hero{text-align:center;padding:26px 18px 20px;border-radius:18px;background:var(--soft)}
+.ll-hero .ll-cat{width:152px;max-width:65%;margin:18px auto 0}
+.ll-hero h1{margin:11px auto;font-size:30px}
+.ll-event{font-size:14px;gap:6px;flex-wrap:wrap}
+.ll-event button{padding:6px 10px;font-size:12px}
+.ll-dash section[id] h2{margin-block:6px 12px}
+@media(max-width:360px){.ll-mast .ll-bubble{width:50px;height:50px}.ll-mast strong{font-size:18px}.ll-dash .heading a{font-size:12px}.ll-links a{gap:9px}.ll-dash h2{font-size:16px}}
+.ll-page .cab-application .panel{margin:0}
+.ll-page .cab-application .actions{display:flex;gap:10px}
+.ll-page .cab-application .actions button{flex:1}
+.ll-page .cab-application form.panel{border:0;box-shadow:none;padding:0}
+.ll-choice{border:0;min-width:0;padding:0;margin:22px 0 0}
+.ll-choice:first-child{margin-top:0}
+.ll-choice legend{padding:0;margin-bottom:10px;font-weight:730;color:var(--deep);font-size:17px}
+.ll-choice>div{background:var(--soft);padding:4px;border-radius:12px;display:flex;gap:3px}
+.ll-choice label{flex:1;position:relative;display:flex;cursor:pointer;margin:0}
+.ll-choice label input{position:absolute;opacity:0;width:100%;height:100%;min-height:0;inset:0;margin:0;cursor:pointer}
+.ll-choice span{border-radius:9px;min-height:44px;flex:1;display:grid;place-items:center;font-size:13px;text-align:center;color:var(--muted)}
+.ll-choice input:checked+span{box-shadow:0 1px 5px #25446617;background:white;color:var(--accent)}
+.ll-choice input:focus-visible+span{outline:2px solid var(--accent)}
+.ll-steps{padding:0;list-style:none}
+.ll-steps li{display:flex;align-items:center;gap:10px;min-height:41px;color:var(--deep);font-weight:625}
+.ll-steps li svg{color:var(--accent)}
+.ll-steps li:first-child svg{color:#1f7a4f}
+.cab-issues a{display:grid;grid-template-columns:1fr auto 22px;padding:15px 0;gap:6px 10px;align-items:center;text-decoration:none}
+.cab-issues li+li{border-top:1px solid var(--line)}
+.cab-issues a>svg{grid-row:1/3;grid-column:3}
+.cab-issues a>span{grid-column:1/3;font-size:12px}
+.cab-issues a>strong,.cab-issues a>b{font-size:16px;color:var(--deep)}
+.cab-issues li:last-child a{padding-bottom:0}
+@media(max-width:360px){.ll-choice span{font-size:11.5px}.cab-issues a>strong,.cab-issues a>b{font-size:14px}}
+
+.ll-page form.ll-links button{width:100%;display:flex;align-items:center;gap:12px;padding:15px 0;color:var(--deep);background:white;text-align:left;font-size:15px;border:0;border-radius:0}
+.ll-page form.ll-links button+button{border-top:1px solid var(--line)}
+.ll-page form.ll-links button>span:nth-child(2){flex:1}
+.ll-page form.ll-links button:hover{background:var(--subtle)}

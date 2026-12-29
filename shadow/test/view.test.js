@@ -83,7 +83,7 @@ test('Login keeps the same controls and labels the data source without returning
       assert.match(out,/data-mode="training">Учебная версия · тестовый стенд/);
       assert.doesNotMatch(out,/основного сайта|Рабочие заказы/);
     } else {
-      assert.match(out,/<h1>Вход администратора<\/h1>/);
+      assert.match(out,/<h1>Вход в ЛигаЛап<\/h1>/);
       assert.match(out,/номер телефона и действующий пароль основного сайта/);
       assert.match(out,/data-mode="live">Рабочие заказы · только чтение/);
       assert.doesNotMatch(out,/Учебн/);

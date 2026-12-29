@@ -53,6 +53,8 @@ function openStore(file,secret){
       gone INTEGER NOT NULL, differs INTEGER NOT NULL, PRIMARY KEY(id,version));
     CREATE TABLE IF NOT EXISTS desk_trials(
       id TEXT PRIMARY KEY, created INTEGER NOT NULL, data BLOB NOT NULL);
+    CREATE TABLE IF NOT EXISTS shadow_profiles(
+      name TEXT PRIMARY KEY, data BLOB NOT NULL);
     CREATE TEMP TABLE incoming(id INTEGER PRIMARY KEY,digest TEXT NOT NULL, data BLOB);
   `);
   const get=k=>sql('SELECT v FROM meta WHERE k=?').get(k)?.v;
@@ -238,7 +240,19 @@ function openStore(file,secret){
     const r=sql('SELECT data FROM desk_trials WHERE id=?').get(id);
     return r?open('desk-trial/'+id,r.data):null;
   }
-  return {saveTrial,reviseTrial,trials,trial,pin,page,publish,next,reconcile,list,status,draft,bind,get:getRow,currentOrders,
+  // Local mirror-only identities and their applicant inbox. Every record
+  // authenticates its own key so a row cannot be moved to a different role.
+  const profiles={
+    get(name){
+      const row=sql('SELECT data FROM shadow_profiles WHERE name=?').get(name);
+      return row?open('shadow-profile/'+name,row.data):null;
+    },
+    set(name,value){
+      if(value===null)return sql('DELETE FROM shadow_profiles WHERE name=?').run(name);
+      return sql('INSERT OR REPLACE INTO shadow_profiles VALUES (?,?)').run(name,seal('shadow-profile/'+name,value));
+    }
+  };
+  return {profiles,saveTrial,reviseTrial,trials,trial,pin,page,publish,next,reconcile,list,status,draft,bind,get:getRow,currentOrders,
     get orderRevision(){return orderRevision},clear:()=>db.exec('DELETE FROM incoming'),
     history:id=>sql('SELECT * FROM versions WHERE id=? ORDER BY version DESC LIMIT 50').all(id).map(decode),
     close:()=>db.close()};

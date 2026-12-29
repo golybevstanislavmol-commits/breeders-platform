@@ -166,7 +166,7 @@ function linesOf(data){
 // suggestions may be stale or in shortage; they are not a reservation.
 function checkChoices(lines,rows){
   const used=new Map(),items=[];
-  for(const {id,sku,qty,seriesChoice:choice} of lines){
+  for(const {id,sku,qty,seriesChoice:choice,manualRemainder} of lines){
     const row=rows.get(id);
     if(!row||(row.sku||'')!==(sku||''))return {error:'Состав каталога изменился. Подберите товар заново.'};
     const item={id,sku:row.sku,qty};
@@ -175,13 +175,18 @@ function checkChoices(lines,rows){
       if(row.stockUnknown)return {error:'Нет свежих данных по складу. Обновите остатки и повторите оформление.'};
       continue;
     }
-    if(!validChoice(choice)||choice.reduce((n,l)=>n+l.packs,0)!==qty)
-      return {error:'Распределите по сериям ровно '+qty+' уп.'};
+    if(!validChoice(choice))return {error:'Проверьте выбранные серии.'};
+    const assigned=choice.reduce((n,l)=>n+l.packs,0);
+    // A partial assignment must be acknowledged by the desk. Always derive
+    // the remainder and validate the allocated packs from the live snapshot.
+    if(assigned>qty||assigned<qty&&manualRemainder!==String(qty-assigned))
+      return {error:'Проверьте распределение по сериям и количество под обеспечение.'};
+    if(assigned<qty)item.shortage=qty-assigned;
     const fail=message=>({error:message,seriesNotice:{message,productId:id,qty,edit:false,
       choice:choice.map(({key,packs})=>({key,packs}))}});
     if(!row.tracked||row.unknown||row.stale||row.stockOnly||row.stockUnknown)
       return fail('Нет свежих остатков по сериям. Обновите данные или выберите автоматический подбор.');
-    const total=(used.get(row.group)||0)+qty*row.units;
+    const total=(used.get(row.group)||0)+assigned*row.units;
     if(total>row.availableUnits)return fail('Превышен общий остаток на складе. Проверьте количество и фасовку.');
     used.set(row.group,total);
     item.seriesChoice=[];

@@ -111,6 +111,15 @@ test('Вход открывает единый экран, поиск клиен
   for(const id of ['df-client','df-picker-open','df-product','df-filters','df-full-address','df-lots']){
     assert.ok(html.includes('id="'+id+'"'),id);
   }
+  assert.match(html,/class="ll-head"/);
+  assert.match(html,/href="\/manager\/v2-orders" aria-current="page"/);
+  assert.doesNotMatch(html,/href="\/roles"/);
+  for(const asset of ['shadow-shell.css','deskTheme.css','deskTheme.js','deskLots.js']){
+    assert.ok(html.includes('/'+asset));
+    const response=await visit('/'+asset);
+    assert.equal(response.status,200);
+    assert.ok((await response.text()).length>100);
+  }
   assert.match(html,/name="orderWarehouse"/);
   assert.match(html,/name="order_manager"/);
   assert.match(html,/value="7:1"/);

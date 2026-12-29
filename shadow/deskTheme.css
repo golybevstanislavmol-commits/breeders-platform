@@ -1,0 +1,215 @@
+/* Manager desk, layered over the V2 field and picker styles in Shadow only. */
+.shadow-desk {
+  --text:var(--ll-font);--display:var(--ll-font);
+  --desk-edge:#c2ddeb;--desk-focus:#82c1e5;
+  font-size:15px;line-height:1.45;
+}
+.shadow-desk main.iam-page {width:min(1184px,calc(100% - 40px));max-width:none;padding:8px 0 32px}
+.shadow-desk a {color:var(--accent)}
+.shadow-desk .ll-head .ll-brand,.shadow-desk .ll-nav a:not([aria-current=page]),.shadow-desk .ll-head .ll-who {color:var(--deep)}
+.desk-back {display:inline-flex;padding:12px 16px}
+.desk-safety {font-size:12px;color:var(--muted);margin:0 0 8px}
+.desk-title {display:flex;align-items:center;gap:8px;justify-content:space-between}
+.desk-title a {display:inline-flex;align-items:center;min-height:42px;font-size:13px;font-weight:650;text-align:right}
+.shadow-desk h1,.shadow-desk h1.h1,.shadow-desk h2,.shadow-desk .df .df-box h2 {
+  color:var(--deep);font-family:var(--text);letter-spacing:-.035em;font-weight:750;line-height:1.25
+}
+.shadow-desk h1,.shadow-desk h1.h1 {margin:0;font-size:clamp(25px,3.2vw,34px);letter-spacing:-.045em}
+.shadow-desk :is(button,select,input,textarea) {font-family:var(--text)}
+.shadow-desk :is(button,select,input,textarea,a):focus-visible {outline:3px solid var(--desk-focus);outline-offset:2px}
+.shadow-desk .df {margin:16px 0 0}
+.shadow-desk .df-main {gap:23px}
+.shadow-desk .df .df-main>.df-box {box-shadow:none;border:0;padding:0;gap:12px}
+.shadow-desk .df .df-main>.df-box+section {border-top:1px solid var(--line);border-radius:0;padding-top:18px}
+.shadow-desk .df .df-main h2 {font-size:18px}
+.shadow-desk .df .df-main h2>span:first-child,.shadow-desk .df .df-main .desk-settings h2,
+.shadow-desk .df .df-main section:has(#df-selected:not([hidden]))>h2 {display:none}
+.shadow-desk .df .df-main section:has(#df-selected:not([hidden])) {gap:8px}
+.shadow-desk .df .desk-settings {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));align-items:start;gap:8px 12px}
+.shadow-desk .df .desk-settings>label:has([name=orderWarehouse]) {grid-area:1/1}
+.shadow-desk .df .desk-settings>p {margin:0;font-size:13px}
+.shadow-desk .df .desk-settings>p b {display:block;line-height:1.5;padding:11px 0;color:var(--muted)}
+.shadow-desk .df .desk-settings>small {grid-column:1/-1;font-size:12px}
+.shadow-desk .df .desk-settings>small:empty {display:none}
+.shadow-desk .df input:not([type=checkbox],[type=radio]),.shadow-desk .df :is(select,textarea),
+.shadow-desk .df-lot-row input,.shadow-desk .df-filter-range input {
+  background:white;color:var(--ink);border:1px solid var(--desk-edge);border-radius:12px;font-weight:500
+}
+.shadow-desk .df input::placeholder,.shadow-desk .df textarea::placeholder {color:var(--muted)}
+.shadow-desk .df .df-link,.shadow-desk .df #df-picker-open {
+  border:1px solid #a4d0ea;background:white;color:var(--accent);border-radius:12px;line-height:1.3
+}
+.shadow-desk .df .df-link:hover:enabled,.shadow-desk .df #df-picker-open:hover {background:var(--soft)}
+.shadow-desk .df #df-picker-open {font-size:15px;min-height:46px}
+.shadow-desk .df .df-info b,.shadow-desk .df .df-match b {color:var(--deep)}
+.shadow-desk .df #df-selected {align-items:flex-start;gap:10px}
+.desk-avatar {display:grid;place-items:center;border-radius:50%;background:var(--soft);color:var(--accent);width:38px;height:38px;font-weight:700}
+.desk-kennel summary {display:inline-flex;align-items:center;min-height:36px;font-size:13px;cursor:pointer;font-weight:600;color:var(--accent)}
+.desk-kennel summary:before {content:'+';margin-right:6px;font-size:17px}
+.desk-kennel[open] summary:before {content:'−'}
+.desk-kennel[open] summary {padding-right:12px}
+.shadow-desk .df #df-selected .df-info .df-link {text-align:left;min-height:32px}
+.shadow-desk .df #df-selected .df-info small {font-size:12px}
+.shadow-desk .df #df-selected .df-link {border:0;padding:6px 0;min-height:36px;font-size:13px}
+.shadow-desk .df #df-clients:not(:empty) {padding:0;background:white}
+.shadow-desk .df .df-match+.df-match {border-top:1px solid var(--line)}
+.shadow-desk .df #df-selected .df-info>.df-results a {display:block;padding:8px}
+.shadow-desk .df .df-match:hover,.shadow-desk .df .df-match:focus {background:var(--soft)}
+.shadow-desk .df .desk-packs {margin-left:auto;font-size:13px;font-weight:500;letter-spacing:normal}
+.shadow-desk .df .df-switch,.shadow-desk .df-lot-modes {background:var(--soft)}
+.shadow-desk .df .df-warehouse:has(:checked) {border-color:var(--desk-focus);background:var(--subtle)}
+.shadow-desk .df .df-total,.shadow-desk .iam-page>.panel {border:1px solid var(--line);border-radius:16px;box-shadow:none}
+.shadow-desk .df .df-total {top:18px;gap:13px;max-height:calc(100dvh - var(--nav-height) - 32px);overflow:auto}
+.shadow-desk .df .df-total strong {color:var(--deep);letter-spacing:-.03em}
+.shadow-desk .iam-page>.panel {max-width:780px;font-size:15px;line-height:1.55}
+.shadow-desk .iam-page>.panel p {margin:10px 0}
+.shadow-desk .df .df-submit,.shadow-desk .df #df-add-products,.shadow-desk #df-picker-done,
+.shadow-desk #df-lot-apply,.shadow-desk #df-filters-apply,.shadow-desk .desk-review button,
+.shadow-desk .iam-page>.panel .btn:not(.ghost) {
+  color:white;background:var(--accent);border:0;border-radius:12px;min-height:46px;
+  font:700 14px/1.3 var(--text);cursor:pointer
+}
+.shadow-desk .df .df-submit:hover:enabled,.shadow-desk .df #df-add-products:hover,.shadow-desk #df-picker-done:hover,
+.shadow-desk #df-lot-apply:hover:enabled,.shadow-desk #df-filters-apply:hover:enabled,.shadow-desk .desk-review button:hover {
+  background:var(--deep)
+}
+.shadow-desk .df button:disabled {cursor:default}
+.desk-review {display:none}
+.desk-check,.shadow-desk #df-lot-count {
+  display:grid;gap:4px;padding:12px 15px;border-radius:13px;background:var(--subtle);
+  color:var(--deep);border-left:4px solid #62ccf6;font-size:14px
+}
+.desk-check {margin-top:14px}
+.desk-check b {font-size:15px;letter-spacing:-.02em}
+.desk-check.desk-ready span {color:var(--green)}
+.desk-manual {width:fit-content;text-align:left;cursor:pointer;color:var(--accent);background:none;border:none;padding:6px 0;font-size:14px;font-weight:700}
+.shadow-desk #df-lot-count {white-space:pre-line}
+.shadow-desk #df-lot-count.df-lot-error {color:#983914}
+
+/* A single product card, whether picked or already in the order. */
+.shadow-desk #df-cart .df-item,.shadow-desk #df-products .df-item {
+  display:grid;grid-template-columns:auto minmax(0,1fr);align-items:start;position:relative;
+  padding:14px;gap:10px 12px;margin-bottom:12px;border:1px solid var(--line);
+  border-radius:16px;background:white;box-shadow:0 2px 4px #17436305
+}
+.shadow-desk #df-cart .df-item:last-child,.shadow-desk #df-products .df-item:last-child {margin-bottom:0}
+.shadow-desk .df .df-item img {width:68px;height:68px;object-fit:contain;border-radius:11px;background:var(--subtle)}
+.shadow-desk .df .df-item .df-info {display:contents}
+.shadow-desk .df .df-item .df-info>:is(a,b):first-child {grid-column:2;grid-row:1;font-size:14px;line-height:1.42;font-weight:700}
+.shadow-desk .df .df-item .df-info>small:nth-child(2) {grid-column:2;grid-row:2;margin:-7px 0 0}
+.shadow-desk .df .df-item img {grid-row:1/3}
+.shadow-desk .df .df-item .df-info:first-child>:is(a,b,small):nth-child(-n+2) {grid-column:1/-1}
+.shadow-desk .df .df-item .df-info>:nth-child(n+3) {grid-column:1/-1;margin:0}
+.shadow-desk .df .df-item small {font-size:12px;line-height:1.45}
+.shadow-desk .df .df-item .df-stock {color:var(--muted);gap:6px 14px}
+.shadow-desk .df .df-item .df-stock .df-chosen {background:none;box-shadow:none;font-weight:700}
+.shadow-desk .df .df-item .df-stock .df-chosen:not(.df-zero) {color:var(--green)}
+.shadow-desk .df #df-products .df-series:not(:empty),.shadow-desk .df .df-lot-block {
+  margin:0;background:var(--subtle);border-radius:11px;padding:9px 11px;
+  color:var(--deep);font-size:13px;font-weight:500;line-height:1.6
+}
+.shadow-desk .df #df-products .df-series>div+div {margin-top:5px}
+.shadow-desk .df .df-lot-block .df-lot-edit {font-size:12px;min-height:36px;border:none;padding:6px 9px}
+.shadow-desk .df .df-lot-block .df-lot-supply {display:block}
+.shadow-desk #df-cart .df-pricing label {flex:1 1 120px}
+.shadow-desk #df-cart .df-pricing input[aria-invalid=true],.shadow-desk #df-cart .df-controls input[aria-invalid=true],
+.shadow-desk .df-lot-row input[aria-invalid=true] {border-color:#ae4110;background:#fff6f1}
+.shadow-desk #df-cart .df-pricing .df-link {padding:8px;font-size:13px}
+.shadow-desk #df-cart .df-controls {gap:0;justify-content:flex-end}
+.shadow-desk #df-cart .df-controls .df-link,.shadow-desk #df-cart .df-controls input[type=number] {
+  min-height:44px;padding:0;border:0;border-radius:0;background:var(--soft);color:var(--accent)
+}
+.shadow-desk #df-cart .df-controls .df-link:first-child {border-radius:12px 0 0 12px}
+.shadow-desk #df-cart .df-controls input[type=number] {max-width:46px;font-size:15px}
+.shadow-desk #df-cart .df-controls input+.df-link {border-radius:0 12px 12px 0}
+.shadow-desk #df-cart .df-controls .df-link:enabled:hover {background:#d1ecfb}
+.shadow-desk #df-cart .df-controls .df-line-total {order:-1;margin:0 auto 0 0;padding:0 6px 0 0;font-size:18px;letter-spacing:-.03em;color:var(--deep)}
+.shadow-desk #df-cart .df-delete {
+  position:absolute;right:5px;top:5px;border:0;width:40px;min-height:40px;padding:0;
+  font-size:0;color:var(--muted);background:none;border-radius:50%
+}
+.shadow-desk #df-cart .df-delete:before {content:'×';font-size:23px;font-weight:500}
+.shadow-desk #df-cart .df-delete:hover {color:#a83240;background:#fff0f2}
+.shadow-desk #df-cart .df-info>:first-child {padding-right:28px}
+.shadow-desk #df-products .desk-action {grid-column:1/-1;display:flex;align-items:center;justify-content:space-between;gap:8px}
+.shadow-desk #df-products .desk-rate {align-self:center;color:var(--deep)}
+.shadow-desk #df-products .desk-rate b {font-size:18px;letter-spacing:-.03em}
+.shadow-desk #df-products .df-add {grid-column:1/-1;justify-self:end;align-self:center;font-size:13px;min-height:44px;width:auto;padding:6px 10px}
+.shadow-desk #df-products .df-add:has(.df-in-order:not(:empty)) {color:var(--green);background:var(--green-soft);border-color:transparent}
+
+/* Picker and lot sheet */
+.shadow-desk .df #df-filters-open,.shadow-desk .df #df-sort,.shadow-desk .df #desk-store {
+  border-color:var(--desk-edge);font-size:14px;min-width:0;min-height:44px;padding:8px 9px
+}
+.shadow-desk .df #df-filters-open {color:var(--accent);justify-content:center}
+.shadow-desk .df .df-tools {gap:8px;display:grid;grid-template-columns:auto minmax(0,1fr) minmax(0,1fr) auto}
+.shadow-desk .df #desk-store,.shadow-desk .df #df-sort {width:100%}
+.shadow-desk .df #df-available-wrap {font-size:13px;gap:6px;min-height:40px;margin:0}
+.shadow-desk .df #df-available {accent-color:var(--accent)}
+.shadow-desk .df #df-product {border-radius:12px}
+.shadow-desk #df-picker-title,.shadow-desk .df-filter-panel h2 {font-size:22px;letter-spacing:-.035em}
+.shadow-desk #df-picker .df-close,.shadow-desk .df-filter-panel .df-close {color:var(--accent)}
+.shadow-desk #df-picker-cost {color:var(--deep);letter-spacing:-.03em}
+.shadow-desk #df-lots .df-filter-panel footer .btn {min-width:0}
+.shadow-desk .df-lot-modes,.shadow-desk .df-lot-row,.shadow-desk .df-filter-context {color:var(--deep)}
+.shadow-desk #df-lot-rows .df-lot-row {grid-template-columns:minmax(0,1fr) 68px 52px;gap:8px}
+.shadow-desk #df-lot-rows .df-lot-row:has(input[hidden]) {grid-template-columns:minmax(0,1fr) auto auto}
+.shadow-desk .df-lot-row input,.shadow-desk .df-lot-all {height:44px}
+
+@media(max-width:900px){
+  .shadow-desk .df .df-total {position:static;max-height:none}
+  .shadow-desk .desk-review:not(.desk-at-total) {
+    display:grid;position:fixed;bottom:var(--nav-height);inset-inline:0;z-index:11;
+    grid-template-columns:minmax(0,1fr) minmax(0,1.35fr);align-items:center;gap:10px;
+    padding:10px 16px;border-top:1px solid var(--line);background:white
+  }
+  .desk-review small,.desk-review strong {display:block;line-height:1.25}
+  .desk-review small {color:var(--muted);font-size:12px}
+  .desk-review strong {font-size:19px;letter-spacing:-.035em;color:var(--deep)}
+  .shadow-desk .df :is(input,textarea,select,button,a) {scroll-margin-bottom:calc(var(--nav-height) + 81px)}
+}
+@media(max-width:760px){
+  .shadow-desk #df-lots {
+    position:fixed;inset:auto 0 0;height:auto;max-height:var(--picker-height,92dvh);
+    margin:0;border-radius:22px 22px 0 0
+  }
+  .shadow-desk #df-lots .df-filter-panel {height:auto;max-height:var(--picker-height,92dvh)}
+  .shadow-desk .df .df-tools {grid-template-columns:minmax(0,1fr) minmax(0,1.3fr);gap:6px 9px}
+  .shadow-desk .df #desk-store:has(option[value=""]:checked) {grid-column:1/-1}
+  .shadow-desk .df #df-available-wrap {font-size:12px}
+  .shadow-desk .df #df-products {margin-top:7px}
+}
+@media(max-width:700px){
+  .shadow-desk main.iam-page {width:calc(100% - 32px);padding-top:6px}
+  .desk-title a {font-size:12px}
+  .desk-safety {font-size:11px;margin-bottom:4px}
+  .shadow-desk .df {margin-top:12px}
+  .shadow-desk .df-main {gap:16px}
+  .shadow-desk .df .df-main>.df-box+section {padding-top:14px}
+  .shadow-desk .df .df-main>.df-box {gap:10px}
+  .shadow-desk .df .df-main>section.desk-settings {gap:6px 10px}
+  .shadow-desk .df .desk-settings select {padding-inline:8px;font-size:14px}
+  .shadow-desk .df .df-item .df-stock {gap:4px 10px}
+  .shadow-desk #df-cart .df-item,.shadow-desk #df-products .df-item {padding:12px;gap:9px 10px}
+  .shadow-desk #df-picker header,.shadow-desk #df-picker footer {padding-block:10px}
+  .shadow-desk .df #df-picker-done {min-width:43%;padding:9px 16px}
+  .shadow-desk #df-cart .df-item:last-child {padding-bottom:12px}
+}
+@media(max-width:360px){
+  .shadow-desk main.iam-page {width:calc(100% - 24px)}
+  .shadow-desk h1.h1 {font-size:22px}
+  .shadow-desk .df .df-main .df-item img {width:54px;height:54px}
+  .shadow-desk .df #df-available-wrap {font-size:11px}
+  .shadow-desk .df #df-sort,.shadow-desk .df #df-filters-open,.shadow-desk .df #desk-store {font-size:13px;padding-inline:5px}
+  .shadow-desk #df-products .df-add {padding-inline:8px}
+  .shadow-desk #df-products .desk-rate b {font-size:16px}
+  .shadow-desk #df-products .desk-rate small {font-size:11px}
+  .shadow-desk #df-lot-rows .df-lot-row {grid-template-columns:minmax(0,1fr) 58px 46px;gap:6px}
+  .shadow-desk #df-cart .df-controls .df-link {width:38px}
+  .shadow-desk #df-cart .df-controls .df-line-total {font-size:16px}
+  .shadow-desk #df-lot-rows b {font-size:12px}
+}
+@container picker (max-height:510px) {
+  .shadow-desk .df .df-tools {grid-template-columns:minmax(0,1fr) minmax(0,1fr) minmax(0,1fr)}
+  .shadow-desk .df #df-available-wrap {grid-column:1/-1;min-height:22px}
+}

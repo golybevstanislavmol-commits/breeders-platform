@@ -35,12 +35,37 @@ const features=p=>Array.isArray(p.features)?p.features.filter(pair=>
   Array.isArray(pair)&&clean(pair[0])&&clean(pair[1])&&!trade.test(pair[0]+' '+pair[1])):[];
 const description=p=>clean(p.description).split(/\r?\n/).filter(line=>!trade.test(line)).join('\n').trim();
 
-module.exports=function catalogView({html,frame,rub,time},{snapshot,query=new URLSearchParams(),token,availability,role:profile,cartSize=0}){
+// POST/redirect/GET keeps the active search and page after a quantity change.
+// Only reconstruct a local catalogue path. Never redirect to a submitted URL.
+const resultKeys=new Set(['kind','q','brand','category','pet','stock','price','photo','sort','page','view']);
+function catalogReturn(search,kind){
+  if(typeof search!=='string'||search.length>3450)return null;
+  const params=new URLSearchParams(search);
+  if(params.get('kind')!==kind)return null;
+  for(const [k,v] of params){
+    if(!resultKeys.has(k)||v.length>120||params.getAll(k).length!==1)return null;
+  }
+  const path='/catalog?'+params.toString();
+  return path.length<=3500?path:null;
+}
+function thumb(html,p){
+  const src=cover(p);
+  return html`<span class="shop-thumb">${src?html`<img src="${src}" loading="lazy" referrerpolicy="no-referrer" alt="">`:
+    html`<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
+      <path d="M3 7l9-5 9 5v10l-9 5-9-5z M3 7l9 5 9-5 M12 12v10 M7.5 4.5l9 5"/></svg>`}</span>`;
+}
+const packForms=new Intl.PluralRules('ru');
+const countText=n=>n+' '+({one:'упаковка',few:'упаковки'}[packForms.select(n)]||'упаковок');
+
+module.exports=function catalogView({html,frame,rub,time},{snapshot,query=new URLSearchParams(),token,availability,role:profile,cartSize=0,profile:session}){
   const stocks=availability?.stocks instanceof Map?availability.stocks:null;
-  const kind=query.get('kind')==='owner'?'owner':'breeder';
+  const shopping=profile==='owner'||profile==='breeder';
+  const kind=shopping?profile:query.get('kind')==='owner'?'owner':'breeder';
+  const cart=shopping&&session?.role===kind&&session.shop?.kind===kind?session.shop:null;
+  const list=query.get('view')==='list';
   const param=(key,limit=120)=>clean(query.get(key)).slice(0,limit);
   const filters={q:param('q'),brand:param('brand'),category:param('category'),pet:param('pet'),
-    stock:param('stock'),price:param('price'),photo:param('photo'),sort:param('sort')};
+    stock:param('stock'),price:param('price'),photo:param('photo'),sort:param('sort'),view:list?'list':''};
   if(!stocks&&!['yes','no'].includes(filters.stock))filters.stock='';
   const id=param('id',16),page=param('page',8),pic=param('pic',6);
   function url(changes={}){
@@ -55,10 +80,52 @@ module.exports=function catalogView({html,frame,rub,time},{snapshot,query=new UR
   const owner=kind==='owner';
   const canPrice=!owner||snapshot?.priceState!=='unassigned';
   const priceOf=p=>canPrice&&livePrice(p[kind])?p[kind]:null;
-  const shopping=require('./roles').shopper(profile);
-  const add=p=>shopping&&p.linked&&priceOf(p)&&!snapshot.stale&&html`<form class="catalog-add" action="/cart/add" method="post">
-    <input type="hidden" name="token" value="${token}"><input type="hidden" name="kind" value="${kind}">
-    <button name="id" value="${p.id}">В корзину</button></form>`;
+  const purchasable=p=>shopping&&p.linked===true&&priceOf(p)&&!snapshot.stale&&
+    (!owner||!snapshot.priceState||snapshot.priceState==='ready');
+  const hidden=html`<input type="hidden" name="token" value="${token}"><input type="hidden" name="kind" value="${kind}">`;
+  const results=url({id:null,pic:null}).slice('/catalog?'.length);
+  function add(p){
+    if(!purchasable(p))return '';
+    const row=cart?.lines.get(p.id);
+    if(!id&&row){
+      if(row.sku!==p.sku||row.unit!==p[kind]||row.pack!==p.pack||row.name!==p.name)
+        return html`<a class="catalog-check" href="/cart">Проверить корзину</a>`;
+      return html`<form class="catalog-add shop-step" action="/cart" method="post">
+        ${hidden}<input type="hidden" name="results" value="${results}">
+        <input type="hidden" name="id" value="${p.id}"><input type="hidden" name="qty" value="${row.qty}">
+        <button name="action" value="less" aria-label="Уменьшить количество, арт. ${p.sku}">−</button>
+        <b>${row.qty}</b>
+        <button name="action" value="more" aria-label="Увеличить количество, арт. ${p.sku}" ${row.qty>=999&&'disabled'}>+</button>
+      </form>`;
+    }
+    return html`<form class="catalog-add" action="/cart/add" method="post">${hidden}
+      ${!id&&html`<input type="hidden" name="results" value="${results}">`}
+      <button name="id" value="${p.id}" aria-label="В корзину · ${p.sku}">${id?'В корзину':'+'}</button></form>`;
+  }
+  function basket(){
+    if(!cartSize)return '';
+    const lines=Array.from(cart?.lines.values()||[]);
+    const total=lines.reduce((n,row)=>n+row.unit*row.qty,0);
+    const prices=new Map(snapshot.products.map(p=>[p.id,p]));
+    const accurate=lines.length&&Number.isSafeInteger(total)&&!snapshot.stale&&lines.every(row=>{
+      const p=prices.get(row.id);
+      return p&&purchasable(p)&&p.sku===row.sku&&p.pack===row.pack&&priceOf(p)===row.unit;
+    });
+    return html`<div class="shop-bar">
+      <div><small>${countText(cartSize)}</small><strong>${accurate?rub(total):'Проверить цены'}</strong></div>
+      <a class="shop-buy" href="/cart">В корзину</a></div>`;
+  }
+  function buyAgain(){
+    const order=cart?.history[0];
+    if(!order||snapshot.stale||filters.q||page&&page!=='1'||['category','pet','stock','brand','price','photo'].some(k=>filters[k]))return '';
+    return html`<form class="catalog-again" method="post" action="/cart">
+      ${hidden}<input type="hidden" name="id" value="${order.number}"><input type="hidden" name="key" value="${order.repeatKey}">
+      <button name="action" value="repeat"><span>
+        <small>Последний заказ</small><strong>Купить снова</strong>
+        <span>${countText(order.items.reduce((n,p)=>n+p.qty,0))} · ${rub(order.total)}</span></span>
+        <span class="catalog-bags">${order.items.slice(0,2).map(p=>thumb(html,p))}</span>
+        <span aria-hidden="true">→</span></button></form>`;
+  }
   const amount=p=>priceOf(p)?html`<strong class="catalog-price">${rub(priceOf(p))}</strong>`:
     html`<strong class="catalog-price is-missing">Уточнить цену</strong>`;
   function render(body){
@@ -67,14 +134,14 @@ module.exports=function catalogView({html,frame,rub,time},{snapshot,query=new UR
     return frame('Каталог',html`<div class="catalog" data-kind="${kind}">
       <div class="heading"><h1>Каталог</h1>
         ${shopping&&html`<a class="basket-count" href="/cart">Корзина · ${cartSize}</a>`}
-        ${(!shopping||profile==='both')&&html`<nav class="catalog-roles" aria-label="Показать цены для">
+        ${!profile&&html`<nav class="catalog-roles" aria-label="Показать цены для">
           ${role('breeder','Заводчик')}${role('owner','Владелец')}
         </nav>`}</div>
-      ${shopping&&html`<p>${owner?'Для питомца':'Для питомника'} · Пробные заказы сохраняются до выхода из тени.</p>`}
-      ${snapshot&&html`<p class="catalog-stamp">Обновлено ${time(snapshot.at)}
+      ${snapshot&&html`<details class="catalog-stamp"><summary>${shopping?(owner?'Для питомца':'Для питомника')+' · ':''}${(canPrice&&(owner?snapshot.ownerLabel:snapshot.breederLabel))||'Данные каталога'}</summary>
+        <p>Обновлено ${time(snapshot.at)}
         ${canPrice&&(owner?snapshot.ownerLabel:snapshot.breederLabel)&&html` · Вид цены «${owner?snapshot.ownerLabel:snapshot.breederLabel}»`}
         ${owner&&canPrice&&snapshot.pricesAt!==snapshot.at&&snapshot.pricesAt&&html` · Цены на ${time(snapshot.pricesAt)}`}
-        ${stocks&&html`<br>Остатки на ${time(availability.at)} МСК · Прочерк означает, что данных нет.`}</p>
+        ${stocks&&html`<br>Остатки на ${time(availability.at)} МСК · Прочерк означает, что данных нет.`}</p></details>
         ${snapshot.stale&&html`<p role="alert">Каталог не обновился. Показана последняя доступная копия.</p>`}
         ${owner&&snapshot.priceState==='unassigned'&&html`<p class="catalog-notice">Для владельца ещё не выбран вид цены в 1С.</p>`}
         ${owner&&snapshot.priceState==='waiting'&&html`<p class="catalog-notice">Загружаем цены для владельца из 1С.</p>`}
@@ -85,14 +152,15 @@ module.exports=function catalogView({html,frame,rub,time},{snapshot,query=new UR
   if(!snapshot)return render(html`<section class="panel"><h2>Загружаем каталог</h2>
     <p>После получения данных <a href="${url()}">обновите страницу</a>.</p></section>`);
   const rows=snapshot.products;
-  function purchaseInfo(p){
+  function purchaseInfo(p,detail=false){
     const {state,counts}=balanceFor(stocks,p);
-    return html`<div class="catalog-buy">${amount(p)}
+    const balances=counts&&html`<dl class="catalog-balances" aria-label="Остатки по складам">
+      ${stores.map((store,i)=>html`<dt>${warehouseLabel(store)}</dt>
+        <dd class="${counts[i]>0?'in':''}">${counts[i]==null?html`<span aria-label="Нет данных">—</span>`:units.format(counts[i]).replaceAll('\u00a0',' ')+' шт.'}</dd>`)}
+    </dl>`;
+    return html`<div class="catalog-buy">${detail&&amount(p)}
       <span class="catalog-stock ${state==='yes'?'in':state==='no'?'supply':''}">${stockNames[state]}</span>
-      ${counts&&html`<dl class="catalog-balances" aria-label="Остатки по складам">
-        ${stores.map((store,i)=>html`<dt>${warehouseLabel(store)}</dt>
-          <dd class="${counts[i]>0?'in':''}">${counts[i]==null?html`<span aria-label="Нет данных">—</span>`:units.format(counts[i]).replaceAll('\u00a0',' ')+' шт.'}</dd>`)}
-      </dl>`}
+      ${balances&&(detail?balances:html`<details><summary>По складам</summary>${balances}</details>`)}
     </div>`;
   }
   const noPhoto=html`<span class="catalog-placeholder">Нет фото</span>`;
@@ -128,7 +196,12 @@ module.exports=function catalogView({html,frame,rub,time},{snapshot,query=new UR
               ${variants.map(v=>html`<a href="${url({id:v.id,pic:null})}" title="${fullTitle(v)}"
                 ${v.id===p.id&&html`aria-current="page"`}>${v.pack||v.sku||'Без фасовки'}</a>`)}
             </nav>`}
-          ${purchaseInfo(p)}${add(p)}
+          ${purchaseInfo(p,true)}${add(p)}
+          ${purchasable(p)&&html`<form method="post" action="/profile" class="catalog-favorite">
+            <input type="hidden" name="token" value="${token}">
+            <input type="hidden" name="id" value="${p.id}">
+            <button class="quiet" name="action" value="favorite">${session?.favorites?.includes(p.id)?'Убрать из избранного':'В избранное'}</button>
+          </form>`}
           ${facts.length>0&&html`<h3>Характеристики</h3>
             <dl>${facts.map(([k,v])=>html`<dt>${k}</dt><dd>${v}</dd>`)}</dl>`}
         </div>
@@ -176,36 +249,45 @@ module.exports=function catalogView({html,frame,rub,time},{snapshot,query=new UR
     ['sort','Сортировка','Как на сайте',[['name','По названию'],['asc','Сначала дешевле'],['desc','Сначала дороже']]]
   ];
   const count=controls.filter(([key])=>filters[key]).length;
+  const quick=controls.find(([k])=>k==='category')[3].filter(([value])=>categories.has(value));
+  const categoryLink=([key,title])=>html`<a href="${url({category:key,page:null})}" ${filters.category===key&&html`aria-current="true"`}>${title}</a>`;
   const control=([key,label,all,values])=>html`<label>${label}<select name="${key}">
     <option value="">${all}</option>
     ${values.map(([v,text])=>html`<option value="${v}" ${filters[key]===v&&'selected'}>${text}</option>`)}
   </select></label>`;
   function card(p){
     const src=cover(p);
-    return html`<article class="catalog-card" data-id="${p.id}">
-      <a href="${url({id:p.id,pic:null})}">
+    return html`<article class="catalog-card" data-id="${p.id}" id="product-${p.id}">
+      <a class="catalog-product" href="${url({id:p.id,pic:null})}">
         <div class="catalog-photo">${src?html`<img alt="" src="${src}" referrerpolicy="no-referrer" loading="lazy">`:noPhoto}</div>
-        ${p.brand&&html`<div class="catalog-brand">${p.brand}</div>`}
+        <div class="catalog-brand">${[p.brand,p.pack].filter(Boolean).join(' · ')}</div>
         <h2 class="catalog-name">${name(p)}</h2>
-        ${code(p)}
-        ${purchaseInfo(p)}
-      </a>${add(p)}
+        ${p.sku&&html`<span class="catalog-meta">Арт. ${p.sku}</span>`}
+      </a>
+      ${purchaseInfo(p)}
+      <div class="catalog-cost">${amount(p)}${add(p)}</div>
     </article>`;
   }
-  return render(html`<form class="catalog-search panel" method="get" action="/catalog" role="search">
+  return render(html`<form class="catalog-search" method="get" action="/catalog" role="search">
       <input type="hidden" name="kind" value="${kind}">
-      <div><input name="q" type="search" value="${filters.q}" maxlength="120" placeholder="Товар или код"
-        aria-label="Название, артикул или штрихкод"><button>Найти</button></div>
+      ${list&&html`<input type="hidden" name="view" value="list">`}
+      <div class="catalog-find"><input name="q" type="search" value="${filters.q}" maxlength="120" placeholder="Название или артикул"
+        aria-label="Название, артикул или штрихкод"><button aria-label="Найти" title="Найти">
+        <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+        <circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg></button></div>
+      ${quick.length>0&&html`<nav aria-label="Категории" class="catalog-chips">${[['','Все'],...quick].map(categoryLink)}</nav>`}
       ${excluded.length>0&&html`<small>Введите полный артикул, чтобы узнать, почему товар отсутствует в каталоге.</small>`}
       <details><summary>Фильтры и сортировка${count>0&&' · '+count}</summary>
         <div class="catalog-fields">${controls.map(control)}<button>Применить</button></div>
       </details>
+      <a class="catalog-layout" href="${url({view:list?null:'list'})}">${list?'Плиткой':'Списком'}</a>
     </form>
+    ${buyAgain()}
     <div class="catalog-results">
       <strong class="catalog-total">Найдено · ${found.length} из ${rows.length}</strong>
       ${(count||filters.q)&&html`<a href="${reset}">Сбросить всё</a>`}
     </div>
-    ${found.length?html`<section class="catalog-grid" aria-label="Товары">
+    ${found.length?html`<section class="catalog-grid" data-view="${list?'list':'grid'}" aria-label="Товары">
       ${found.slice(start,start+perPage).map(card)}
     </section>`:!missing.length&&html`<p class="panel">${rows.length?'По вашему запросу ничего не найдено. Измените условия поиска.':'Активных товаров пока нет.'}</p>`}
     ${pages>1&&html`<nav class="pager catalog-pages" aria-label="Страницы">
@@ -221,8 +303,9 @@ module.exports=function catalogView({html,frame,rub,time},{snapshot,query=new UR
         return html`<p><strong>Арт. ${p.sku} · ${fullTitle(p)}</strong><br>
           ${reasons.filter(Boolean).join('. ')||'Причина не указана'}.</p>`;
       })}
-    </aside>`}`);
+    </aside>`}
+    ${basket()}`);
 };
 
 // Cart and checkout must use the same completeness rule as catalogue filters.
-module.exports.balanceFor=balanceFor;
+Object.assign(module.exports,{balanceFor,thumb,countText,catalogReturn});

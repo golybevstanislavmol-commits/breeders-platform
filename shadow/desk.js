@@ -28,8 +28,15 @@ function page(options,session,client=null,repeat=null){
     shadow:{...options,pinned,changing,managerPreview:session.role==='manager'&&!pinned},
     pickup:!!pickup.length,pickup_points:pickup.map(p=>p.point),pickup_locations:pickup.map(p=>({...p,enabled:true}))};
   if(!cfg.pickup)cfg.courier=true;
-  return frame(html`<h1 class="h1">${changing?'Изменить заказ':'Создать заказ'}</h1>
-    ${form({base,token:session.token,key,cfg,managers,actorId,client,repeat})}`,session.role);
+  return frame(html`<div class="desk-title"><h1 class="h1">${changing?'Изменить заказ':'Создать заказ'}</h1>
+    <a href="${base}">Новый заказ</a></div>
+    <section class="desk-check" id="desk-check" hidden aria-live="polite">
+      <b>${changing?'Проверить перед изменением':'Проверить перед созданием'}</b><span></span>
+    </section>
+    ${form({base,token:session.token,key,cfg,managers,actorId,client,repeat})}
+    <div class="desk-review" hidden><div><small></small><strong></strong></div>
+      <button type="button">Проверить</button></div>
+    <script src="/deskTheme.js" defer></script>`,session.role);
 }
 function compose(snapshot,b,draft){
   let lines;
@@ -57,7 +64,8 @@ function compose(snapshot,b,draft){
     }
     fields['qty_'+id]=String(qty);
     expectedCents+=Math.round(amount*100)*qty;
-    items.push({id,qty,sku:p.sku,price:p.price,seriesChoice:l.seriesChoice});
+    items.push({id,qty,sku:p.sku,price:p.price,seriesChoice:l.seriesChoice,
+      manualRemainder:b['remainder_'+id]});
   }
   if(!Number.isSafeInteger(expectedCents)||expectedCents>=1e14)return {error:'Проверьте итоговую сумму.'};
   return {items,fields,expectedCents,overrides};

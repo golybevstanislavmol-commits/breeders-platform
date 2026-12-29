@@ -70,7 +70,7 @@ test('Только проверенный администратор откры�
     const cookie=into.headers.get('set-cookie').split(';')[0];
     const page=await send(dest+'&q=C-24',null,cookie);
     assert.equal(page.status,200);
-    assert.match(page.headers.get('content-security-policy'),/img-src https:\/\/trade\.kotmatros\.ru/);
+    assert.match(page.headers.get('content-security-policy'),/img-src 'self' https:\/\/trade\.kotmatros\.ru/);
     assert.match(page.headers.get('cache-control'),/no-store/);
     const body=(await page.text()).replaceAll('\u00a0',' ');
     assert.match(body,/Найдено · 1 из 2/);

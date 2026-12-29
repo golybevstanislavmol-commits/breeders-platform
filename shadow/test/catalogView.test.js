@@ -180,3 +180,33 @@ test('Под обеспечение видно на нулевом остатк�
   assert.match(incomplete,/Наличие уточняется/);
   assert.doesNotMatch(incomplete,/Под обеспечение/);
 });
+
+test('Цены, количество и повтор зависят только от профиля покупателя',()=>{
+  for(const role of ['breeder','owner']){
+    const alt=role==='owner'?'breeder':'owner';
+    const product={...sample,linked:true};
+    const preview={...snapshot,products:[product]};
+    const item={...product,qty:2,unit:product[role]};
+    const profile={role,shop:{kind:role,lines:new Map([[item.id,item]]),
+      history:[{number:5,total:item.unit*2,repeatKey:'for-this-shopper',items:[item]}]}};
+    const body=catalog({snapshot:preview,role,profile,cartSize:2,query:new URLSearchParams({kind:alt})});
+    assert.match(body,/Купить снова/);
+    assert.match(body,/value="for-this-shopper"/);
+    assert.match(body,/2 упаковки/);
+    assert.match(body,/value="less"/);
+    assert.doesNotMatch(body,/catalog-roles/);
+    assert.ok(!body.includes('kind='+alt));
+    const other=catalog({snapshot:preview,role:alt,profile,query:new URLSearchParams({kind:role})});
+    assert.doesNotMatch(other,/Купить снова|for-this-shopper|2 упаковки|catalog-roles/);
+  }
+});
+
+test('Избранное доступно в карточке привязанной фасовки только покупателю',()=>{
+  const item={...sample,linked:true};
+  const page=(role,favorites,p=item)=>catalog({role,profile:{role,favorites},snapshot:{...snapshot,products:[p]},token:'session-token',query:new URLSearchParams('id=11')});
+  assert.match(page('breeder',[]),/name="action" value="favorite">В избранное/);
+  assert.match(page('owner',[11]),/name="action" value="favorite">Убрать из избранного/);
+  assert.doesNotMatch(page('manager',[]),/value="favorite"/);
+  assert.doesNotMatch(page('owner',[],sample),/value="favorite"/);
+  assert.doesNotMatch(page('breeder',[],{...item,breeder:null}),/value="favorite"/);
+});

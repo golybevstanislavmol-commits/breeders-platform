@@ -46,7 +46,8 @@ test('Отдел отдельно показывает сбой загрузки
   assert.match(html,/ещё нет пробных заказов/);
 });
 
-const form=(s,b)=>application({session:s,b,post:!!b,send,redirect});
+const inbox=s=>({get:()=>s?.application,set:v=>{if(v)s.application=v;else delete s.application}});
+const form=(s,b)=>application({session:s,applicationBox:inbox(s),b,post:!!b,send,redirect});
 const data={action:'submit',kind:'breeder',pet:'dog',city:'Казань',kennel:'Северный луч',breeds:'Бигль, корги'};
 test('Пробная заявка изолирована в текущем сеансе и не даёт одобрения',()=>{
   const a=session('applicant'),b=session('applicant');
@@ -88,8 +89,8 @@ test('Заявка отклоняет другие роли, лишние пол
   }
 });
 
-const review=(role,contexts,b)=>reviewApplication({session:{...session(role),contexts},post:!!b,b,send,redirect});
-test('Пробное решение видно заявителю и проверяющим в одном сеансе без изменения прав',()=>{
+const review=(role,contexts,b)=>reviewApplication({session:session(role),applicationBox:inbox(contexts.get('applicant')),post:!!b,b,send,redirect});
+test('Пробное решение видно заявителю и проверяющим под отдельными логинами без изменения прав',()=>{
   for(const [role,action,expected,label,reviewer] of [
     ['manager','approve','approved','Одобрена','Менеджер'],
     ['lead','reject','rejected','Отклонена','Главный менеджер'],

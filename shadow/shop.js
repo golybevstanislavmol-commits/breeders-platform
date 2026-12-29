@@ -4,7 +4,7 @@ const {html,frame,rub,time}=require('./view').helpers;
 const {ADDR_FIELDS}=require('../src/checkoutFields');
 const {stores}=require('../src/cities');
 const warehouseLabel=require('../src/warehouseLabel');
-const {balanceFor}=require('./catalogView');
+const {balanceFor,thumb,countText,catalogReturn}=require('./catalogView');
 const {forCheckout}=require('./catalog');
 
 const kinds={owner:'Владелец',breeder:'Заводчик'};
@@ -18,9 +18,17 @@ const ready=s=>s?.readOnly===true&&!s.stale&&Array.isArray(s.products);
 const text=s=>typeof s==='string'?s.trim():'';
 const idOf=s=>typeof s==='string'&&/^[1-9]\d{0,9}$/.test(s)&&Number(s)<=2147483647?Number(s):0;
 const limit=100;
-function size(session,kind){
-  const rows=session?.shop?.[kind]?.lines;
+function size(session,kind=session?.role){
+  if(!Object.hasOwn(kinds,kind)||kind!==session?.role||kind!==session.shop?.kind)return 0;
+  const rows=session.shop.lines;
   return rows?[...rows.values()].reduce((sum,p)=>sum+p.qty,0):0;
+}
+function last(session){
+  const purchase=session?.shop?.history?.[0];
+  if(!purchase||session.role!==session.shop.kind||!Object.hasOwn(kinds,session.role))return null;
+  const {number,date,total,receiving,payment,repeatKey,items}=purchase;
+  return {number,date,total,receiving,payment,repeatKey,
+    items:items.map(({id,qty,unit,sku,name,brand,pack})=>({id,qty,unit,sku,name,brand,pack}))};
 }
 // Bind each line to the package actually sold. A recycled SKU, identical
 // label or changed pack factor must never silently select a replacement.
@@ -39,7 +47,7 @@ function productIndex(snapshot,lines,addId,repeat){
   return index;
 }
 function rowOf(p,kind,qty){
-  return {id:p.id,sku:p.sku,name:p.name,brand:p.brand,pack:p.pack,identity:p.identity,unit:p[kind],qty};
+  return {id:p.id,sku:p.sku,name:p.name,brand:p.brand,pack:p.pack,identity:p.identity,unit:p[kind],qty,cover:p.cover};
 }
 function samePack(p,row){
   return p&&['id','sku','pack','name','brand','identity'].every(k=>p[k]===row[k]);
@@ -52,7 +60,7 @@ function priceCart(lines,snapshot,kind,products,stocks){
     const unit=ok?p[kind]:null;
     missing||=!ok;
     changed||=ok&&unit!==row.unit;
-    rows.push({...row,current:unit,stock:ok?balanceFor(stocks,p):null});
+    rows.push({...row,cover:ok?p.cover:null,current:unit,stock:ok?balanceFor(stocks,p):null});
     if(ok)total+=row.qty*unit;
   }
   const error=!rows.length?'Корзина пуста.':!ready(snapshot)?'Не удалось обновить каталог. Попробуйте позже.':
@@ -84,35 +92,56 @@ function stockText({stock,qty},point,details=false){
   });
 }
 function summary(rows,total,kind,point){
-  return html`<ul class="shop-summary">${rows.map(p=>html`<li>
+  return html`<ul class="shop-summary">${rows.map(p=>html`<li>${thumb(html,p)}
     <div><a href="${productUrl(kind,p.id)}">${p.name}</a>
       <small>${p.pack} · Арт. ${p.sku} · ${p.qty} × ${rub(p.unit)}</small>${stockText(p,point)}</div>
     <strong>${rub(p.qty*p.unit)}</strong></li>`)}</ul>
     <div class="shop-total"><strong>Итого</strong><strong>${rub(total)}</strong></div>`;
 }
+function stockNote(rows){
+  const shortage=rows.reduce((n,p)=>n+(p.stock?.state==='no'?p.qty:0),0);
+  if(shortage)return html`<p class="shop-note">Под обеспечение · ${countText(shortage)} из ${rows.reduce((n,p)=>n+p.qty,0)}. Срок уточнит менеджер.</p>`;
+  if(rows.some(p=>p.stock?.counts?.some(n=>n!=null&&n<p.qty)))
+    return html`<p class="shop-note">Количество зависит от склада. Недостающие упаковки пойдут под обеспечение.</p>`;
+  return '';
+}
+function cartStock(p){
+  if(p.stock?.state!=='yes'||!p.stock.counts)return stockText(p,null,true);
+  return html`<details><summary>В наличии · По складам</summary>${stockText(p,null,true)}</details>`;
+}
+function totalBar(rows,total,action){
+  return html`<div class="shop-bar">
+    <div><small>${countText(rows.reduce((n,p)=>n+p.qty,0))}</small><strong>${rub(total)}</strong></div>
+    ${action}</div>`;
+}
 function cartView({cart,kind,hidden}){
   if(!cart.rows.length)return html`<section class="panel"><h2>Корзина пуста</h2>
     <p>Выберите товар и фасовку в каталоге.</p><div class="actions"><a href="/catalog?kind=${kind}">Перейти в каталог</a></div></section>`;
-  return html`<div class="shop-layout">
-    <section class="panel" aria-label="Состав корзины"><ul class="shop-lines">${cart.rows.map(p=>html`<li>
-      <div><small>${p.brand}</small><a href="${productUrl(kind,p.id)}">${p.name}</a>
-        <small>${p.pack} · Арт. ${p.sku}</small>${stockText(p,null,true)}
-        ${p.current?html`<p>${p.current!==p.unit&&html`<del>${rub(p.unit)}</del> `}${rub(p.current)} за упаковку</p>`:
-          html`<p class="alert">Недоступно для заказа</p>`}</div>
+  return html`${stockNote(cart.rows)}<section aria-label="Состав корзины"><ul class="shop-lines">${cart.rows.map(p=>html`
+    <li class="panel" id="line-${p.id}">
+      <a class="shop-description" href="${productUrl(kind,p.id)}">${thumb(html,p)}
+        <span><b>${p.brand}</b>${p.name}<small>${p.pack} · Арт. ${p.sku}</small></span></a>
+      <div class="shop-stocks">${cartStock(p)}</div>
       <form method="post" action="/cart">${hidden}${field('id',p.id)}
-        <label>Упаковок<input name="qty" type="number" min="1" max="999" step="1" inputmode="numeric"
-          aria-label="Количество упаковок, арт. ${p.sku}" value="${p.qty}" required></label>
-        <button class="quiet" name="action" value="save">Обновить</button>
+        ${p.current?html`<div>
+          <small>${p.current!==p.unit&&html`<del>${rub(p.unit)}</del> `}${rub(p.current)} × ${p.qty}</small>
+          <strong>${rub(p.current*p.qty)}</strong></div>`:html`<p class="alert">Недоступно для заказа</p>`}
+        <button class="shop-save" name="action" value="save">Обновить</button>
+        <div class="shop-step">
+          <button name="action" value="less" aria-label="Уменьшить количество, арт. ${p.sku}" ${p.qty===1&&'disabled'}>−</button>
+          <input name="qty" type="number" min="1" max="999" step="1" inputmode="numeric"
+            aria-label="Количество упаковок, арт. ${p.sku}" value="${p.qty}" required>
+          <button name="action" value="more" aria-label="Увеличить количество, арт. ${p.sku}" ${p.qty===999&&'disabled'}>+</button>
+        </div>
         <button class="shop-remove" name="action" value="remove" formnovalidate>Удалить</button>
-      </form><strong>${p.current&&rub(p.current*p.qty)}</strong></li>`)}</ul></section>
-    <aside class="panel"><h2>Ваш заказ</h2>
-      ${!cart.missing&&Number.isSafeInteger(cart.total)&&html`<div class="shop-total">Итого <strong>${rub(cart.total)}</strong></div>`}
-      ${cart.error&&html`<p role="alert">${cart.error}</p>`}
-      ${cart.changed&&!cart.missing&&html`<form method="post" action="/cart">${hidden}
-        <button name="action" value="accept">Принять новые цены</button></form>`}
-      ${!cart.error&&html`<a href="/checkout" class="shop-buy">Оформить заказ</a>`}
-      <a class="shop-back" href="/catalog?kind=${kind}">Продолжить покупки</a>
-    </aside></div>`;
+      </form>
+    </li>`)}</ul></section>
+    <a class="shop-more" href="/catalog?kind=${kind}">＋ Добавить товары</a>
+    ${cart.error&&html`<p role="alert">${cart.error}</p>`}
+    ${!cart.missing&&Number.isSafeInteger(cart.total)&&cart.total<1e14&&(!cart.error||cart.changed)&&
+      totalBar(cart.rows,cart.total,cart.changed?html`<form method="post" action="/cart">${hidden}
+        <button name="action" value="accept">Принять новые цены</button></form>`:
+        html`<a href="/checkout" class="shop-buy" aria-label="Оформить заказ">К оформлению</a>`)}`;
 }
 const pickupFields=['point','address','city','hours','note'];
 async function pointsOf(desk){
@@ -125,8 +154,12 @@ function checkoutView({cart,kind,hidden,quote,values={}}){
     ${(key==='delivery')===delivery&&'checked'}>${label}</label>`;
   return html`<form method="post" action="/checkout" class="shop-layout" autocomplete="off">
     ${hidden}${field('key',quote.key)}
-    <div><section class="panel shop-receive">
-      <h2>Получение</h2>
+    ${stockNote(cart.rows)}
+    <details class="panel shop-composition">
+      <summary>Состав · ${countText(cart.rows.reduce((n,p)=>n+p.qty,0))}</summary>${summary(cart.rows,cart.total,kind)}
+    </details>
+    <section class="shop-receive">
+      <h2>Способ получения</h2>
       <div class="shop-choices">${!!quote.points.length&&option('pickup','Самовывоз')}${option('delivery','Курьером')}</div>
       ${!!quote.points.length&&html`<div class="shop-pickup"><label>Пункт самовывоза<select name="point">
         ${quote.points.map((p,i)=>html`<option value="${i}" ${String(i)===values.point&&'selected'}>
@@ -136,14 +169,14 @@ function checkoutView({cart,kind,hidden,quote,values={}}){
         <div class="shop-address">${ADDR_FIELDS.map(([key,label,max])=>html`<label>${label}
           <input name="${key}" maxlength="${max}" value="${values[key]??(key==='city'?'Москва':'')}"></label>`)}</div>
       </div></section>
-      <section class="panel"><h2>Оплата</h2>
-        ${Object.entries(payments).map(([key,label])=>html`<label class="shop-payment">
-          <input type="radio" name="payment" value="${key}" ${(values.payment||'qr_cash')===key&&'checked'}>${label}</label>`)}
-        <p>Реальные платежи отключены.</p></section></div>
-    <aside class="panel"><h2>Ваш заказ</h2>${summary(cart.rows,cart.total,kind)}
-      <button>Подтвердить пробный заказ</button>
-      <a class="shop-back" href="/cart">Вернуться в корзину</a>
-    </aside></form>`;
+    <section><h2>Оплата</h2>
+      <div class="shop-choices">${Object.entries(payments).map(([key,label])=>html`<label class="shop-payment">
+        <input type="radio" name="payment" value="${key}" ${(values.payment||'qr_cash')===key&&'checked'}>${label}</label>`)}</div>
+      <p class="shop-note">Реальные платежи отключены. Товар не резервируется, заказ не передаётся в 1С.</p>
+    </section>
+    <a class="shop-back" href="/cart">Вернуться в корзину</a>
+    ${totalBar(cart.rows,cart.total,html`<button>Подтвердить пробный заказ</button>`)}
+  </form>`;
 }
 function purchasesView(history,kind,hidden){
   if(!history.length)return html`<section class="panel"><h2>Покупок пока нет</h2>
@@ -210,15 +243,14 @@ async function prepare(b,quote,cart,desk){
   return {fields,receiving:'Курьером · '+fields.city};
 }
 async function handle({session,role,kind,path,post,b,snapshot,availability,checkout,desk,sid,send,redirect,current}){
-  const active=()=>current()&&Object.hasOwn(kinds,kind)&&(role===kind||role==='both'&&(session.kind||'breeder')===kind);
+  const active=()=>current()&&Object.hasOwn(kinds,kind)&&role===kind&&session.role===kind&&
+    (!session.shop||session.shop.kind===kind);
   if(!active()||post&&(!b||b.token!==session.token||b.kind!==kind))return send(403);
-  session.shop??={};
-  const state=session.shop[kind]??={lines:new Map(),history:[],sequence:0};
+  const state=session.shop??={kind,lines:new Map(),history:[],sequence:0};
   const hidden=html`${field('token',session.token)}${field('kind',kind)}`;
   const page=(title,content,status=200,error='')=>active()?send(status,frame(title,html`<div class="shop">
-    <div class="heading"><h1>${title}</h1><span class="tag">${kinds[kind]}</span></div>
-    <p>Пробная покупка. Товар не резервируется, заказ не передаётся в 1С.</p>
-    ${error&&html`<p role="alert">${error}</p>`}${content}</div>`,session.token,false,role)):send(403);
+    <div class="heading"><h1>${title}</h1></div>
+    ${error&&html`<p role="alert">${error}</p>`}${content}</div>`,session.token,false,role,size(session))):send(403);
   if(!post&&path==='/purchases')return page('Мои заказы',purchasesView(state.history,kind,hidden));
   const repeating=post&&path==='/cart'&&b.action==='repeat';
   const orderToRepeat=repeating&&state.history.find(row=>row.number===idOf(b.id));
@@ -242,7 +274,9 @@ async function handle({session,role,kind,path,post,b,snapshot,availability,check
   }
   if(post&&(path==='/cart/add'||path==='/cart')){
     const add=path==='/cart/add';
-    if(!allowed(b,add?['id']:['action','qty','id']))return send(400);
+    if(!allowed(b,add?['id','results']:['action','qty','id','results']))return send(400);
+    const results=b.results===undefined?null:catalogReturn(b.results,kind);
+    if(b.results!==undefined&&(!results||!add&&!['less','more'].includes(b.action)))return send(400);
     const id=idOf(b.id),line=state.lines.get(id);
     if(add){
       const p=products.get(id);
@@ -254,18 +288,23 @@ async function handle({session,role,kind,path,post,b,snapshot,availability,check
     }else if(b.action==='accept'&&cart.changed&&!cart.missing){
       for(const row of cart.rows)state.lines.get(row.id).unit=row.current;
     }else if(line&&b.action==='remove')state.lines.delete(id);
-    else if(line&&b.action==='save'){
+    else if(line&&['save','more','less'].includes(b.action)){
       if(!/^[1-9]\d{0,2}$/.test(b.qty))return showCart('Укажите от 1 до 999 упаковок.',422);
-      line.qty=Number(b.qty);
+      const qty=Number(b.qty);
+      if(b.action!=='save'&&line.qty!==qty)return showCart('Количество изменилось. Проверьте корзину.');
+      const next=qty+(b.action==='more'?1:b.action==='less'?-1:0);
+      if(next===0&&b.action==='less')state.lines.delete(id);
+      else if(validQty(next))line.qty=next;
+      else return showCart('Укажите от 1 до 999 упаковок.',422);
     }else return send(400);
     delete state.quote;
-    return redirect('/cart');
+    return redirect(results?results+'#product-'+id:'/cart');
   }
   if(path!=='/checkout')return send(404);
   if(!checkout?.place)return showCart('Оформление временно недоступно.',503);
   if(cart.error)return showCart('Перед оформлением проверьте корзину.');
   const showCheckout=(quote,error,status=422)=>page('Оформление заказа',
-    checkoutView({cart,kind,hidden,quote,values:post?b:{}}),error?status:200,error);
+    checkoutView({cart,kind,hidden,quote,values:post?b:{city:session.personal?.city||'Москва',street:session.personal?.street||''}}),error?status:200,error);
   if(!post){
     // A simultaneous add, remove, or quantity update revokes this review,
     // even if loading the available pickup points is still in progress.
@@ -310,4 +349,4 @@ async function handle({session,role,kind,path,post,b,snapshot,availability,check
     return showCart('Оформление временно недоступно. Корзина сохранена.',503);
   }finally{delete state.busy}
 }
-module.exports={handle,size};
+module.exports={handle,size,last};

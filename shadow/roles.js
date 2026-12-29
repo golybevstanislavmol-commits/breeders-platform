@@ -1,24 +1,32 @@
 'use strict';
-// Only the verified owner enters the mirror. These are restricted views
-// of that session, not users or grants in the source database.
-const {roles}=require('../src/services/v2/reviewLogin');
-const names=Object.keys(roles);
+// The six shadow principals are independent of source accounts and preview links.
+// Only the verified source owner may administer accounts in this mirror.
+const roles=Object.freeze({
+  admin:'Администратор',lead:'Главный менеджер',manager:'Менеджер',
+  breeder:'Заводчик',owner:'Владелец питомца',applicant:'Заявитель'
+});
+const names=Object.freeze(Object.keys(roles));
 const valid=role=>typeof role==='string'&&Object.hasOwn(roles,role);
-const title=role=>valid(role)?roles[role][0]:'';
-const shopper=role=>['breeder','owner','both'].includes(role);
+const loginName=role=>valid(role)&&role!=='admin'?'shadow.'+role:'';
+const title=role=>valid(role)?roles[role]:'';
+const shopper=role=>role==='breeder'||role==='owner';
 const staff=role=>['admin','lead','manager'].includes(role);
-const home=role=>({
-  admin:'/',lead:'/team',manager:'/manager/v2-orders',applicant:'/application',
-  breeder:'/catalog?kind=breeder',owner:'/catalog?kind=owner',both:'/catalog?kind=breeder'
-})[role];
+const home=role=>valid(role)?({
+  admin:'/account',lead:'/team',manager:'/',applicant:'/application',
+  breeder:'/account',owner:'/account'
+})[role]:null;
 const shopPaths=new Set(['/cart','/cart/add','/checkout','/purchases']);
 const desk='/manager/v2-orders';
 const shortcuts=/^\/(?:manager\/orders\/new|admin\/desk\/new|manager\/v2-orders\/create)\/?(?:\?|$)/;
 function allowed(role,path,post,query){
   if(!valid(role))return false;
+  if(path==='/roles')return role==='admin';
+  if(path==='/account')return !post;
+  if(path==='/club')return role==='applicant';
+  if(path==='/profile')return shopper(role);
   if(!post&&path==='/')return true;
   if(query)return !post&&(staff(role)||shopper(role)&&
-    (!query.has('kind')||role==='both'||role===query.get('kind')));
+    (!query.has('kind')||role===query.get('kind')));
   if(shopPaths.has(path))return shopper(role)&&(post||path!=='/cart/add');
   if(path==='/application')return role==='applicant';
   if(path==='/applications')return staff(role);
@@ -37,4 +45,4 @@ function visible(record,role){
   return !!record&&(role==='admin'||role==='lead'&&['lead','manager'].includes(record.reviewRole)||
     role==='manager'&&record.reviewRole==='manager');
 }
-module.exports={names,valid,title,shopper,staff,home,shopPaths,shortcuts,allowed,visible};
+module.exports={names,valid,loginName,title,shopper,staff,home,shopPaths,shortcuts,allowed,visible};

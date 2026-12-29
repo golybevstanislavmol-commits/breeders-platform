@@ -7,6 +7,10 @@ const {createHash}=require('node:crypto');
 function synchronizer(store,env,{postgres=require('./source'),onec=require('./onec'),clock=Date.now,access}={}){
   const url=env.SHADOW_SOURCE_URL;
   let lastAudit=null;
+  // One priority read per conflicting order per process, in the normal GET
+  // slot. Never bypass the pause or retry a failed read ahead of schedule.
+  const reviewed=new Map(),prioritized=new Set();
+  let priority=[];
   let source=url?'syncing':'waiting',reader,reading=false,checking=false;
   let pauseUntil=0,ut='waiting',confirmed=false,dbId,owner=false,matched=false;
   if(url){
@@ -44,7 +48,8 @@ function synchronizer(store,env,{postgres=require('./source'),onec=require('./on
       owner=access?await access.available().catch(()=>false):false;
       if(matched&&report.count&&audit.control){
         try{
-          lastAudit=await require('./replay').audit(store,audit,store.status().syncedAt);
+          lastAudit=await require('./replay').audit(store,audit,store.status().syncedAt,reviewed);
+          priority=lastAudit.priorities.filter(id=>!prioritized.has(id));
         }catch{
           console.warn('Shadow CJM scan did not complete');
         }
@@ -57,7 +62,15 @@ function synchronizer(store,env,{postgres=require('./source'),onec=require('./on
   }
   async function document(){
     if(!reader||!confirmed||checking||clock()<pauseUntil)return;
-    const job=store.next(clock());
+    let job;
+    if(priority.length&&prioritized.size<5){
+      const id=priority.shift(),row=store.get(id);
+      prioritized.add(id);
+      const ref=String(row?.related?.ut?.ref||'').toLowerCase();
+      if(row?.ut&&!row.removed&&!row.failed&&!row.pending&&row.ut.ref===ref)
+        job={id,ref,revision:row.revision};
+    }
+    job??=store.next(clock());
     if(!job){
       if(!store.status().linked)ut='waiting';
       else if(store.status().utAt)ut='ready';
@@ -68,6 +81,11 @@ function synchronizer(store,env,{postgres=require('./source'),onec=require('./on
       const result=await reader(job.ref);
       if(result.ref!==job.ref)throw Error('WRONG_DOCUMENT');
       store.reconcile(job,result,clock());ut='ready';
+      if(prioritized.has(job.id)){
+        const row=store.get(job.id);
+        if(row&&!row.failed&&!row.pending&&row.ut?.ref===job.ref&&row.ut.version===result.version)
+          reviewed.set(job.id,row.revision);
+      }
     }catch(error){
       if(error.message==='onec_pause')pauseUntil=clock()+900000;
       store.reconcile(job,null,clock());ut='error';

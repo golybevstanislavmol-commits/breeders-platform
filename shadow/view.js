@@ -84,6 +84,7 @@ function login({error=false,training}={}) {
 
 function auditBadge(row) {
   if (row.removed) return html`<span class="tag danger">Отсутствует на сайте</span>`;
+  if (row.pending) return html`<span class="tag syncing">Ожидается сверка</span>`;
   if (row.failed) return html`<span class="tag danger">${row.ut ? 'Данные 1С устарели':'Ошибка чтения 1С'}</span>`;
   if (row.different) return html`<span class="tag warn">Расхождение</span>`;
   if (!row.ut) return html`<span class="tag">Нет сверки</span>`;
@@ -152,7 +153,7 @@ function products(order) {
       <strong>${rub((v2(order) && number(i.cash) ? i.cash : cents(i.offerTotal)) ?? (number(i.qty) && number(i.price) ? i.qty*cents(i.price) : null))}</strong></li>`)}
     </ul>` : html`<p>Нет строк заказа.</p>`}
     ${fields([[v2(order)?'Итого с учётом баллов':'Товары',rub(cents(order.total))],['Списано баллов',order.points_used],
-      ['Доставка',v2(order) ? rub(order.details.feeCents) : number(order.details?.delivery_price) ? rub(cents(order.details.delivery_price)) : null],
+      ['Доставка',amounts(order)?.provisional?'Не согласована':v2(order) ? rub(order.details.feeCents) : number(order.details?.delivery_price) ? rub(cents(order.details.delivery_price)) : null],
       ['В том числе повторный выезд',number(order.details?.redeliveryCents) ? rub(order.details.redeliveryCents) : null]])}
   </section>`;
 }
@@ -181,16 +182,21 @@ function settlement(row) {
   </section>`;
 }
 function comparison(row) {
-  const {order:o,ut,related:r} = row;
+  const {order:o,related:r} = row;
+  const ut=row.pending?null:row.ut;
+  const {invoiceReason,reasons}=require('./replay/evidence');
+  const problem=!row.pending&&invoiceReason(row);
   const net = netCents(o);
   return html`<section class="panel"><div class="heading"><h2>Сверка с 1С</h2>${auditBadge(row)}</div>
     ${fields([['Заказ в УТ',ut?.number || r?.ut?.number],['Итого с учётом баллов и доставки',rub(net)],
       ['Документ 1С',rub(ut?.totalCents)],['Разница (1С − сайт)',!row.failed && net != null && number(ut?.totalCents) ? rub(ut.totalCents-net) : null],
       ['Статус в УТ',ut?.status],['Отгрузка',ut?.shippingDate?.slice(0,10)],['Версия 1С',ut?.version]])}
+    ${problem&&html`<p role="alert">${reasons[problem]}. До сверки с бухгалтерией пробный допуск к оплате заблокирован.</p>`}
     ${amounts(o)?.provisional && html`<p>Стоимость доставки пока неизвестна. Итог предварительный.</p>`}
     ${!v2(o)&&!row.failed&&amounts(o)?.fee>0&&amounts(o)?.goods===ut?.totalCents&&html`<p>Сумма документа совпадает с суммой товаров. На сайте доставка учтена отдельно.</p>`}
     ${row.failed && html`<p role="alert">${ut ? 'Обновить документ 1С не удалось. Суммы и статусы приведены по последней сохранённой копии.' : 'Не удалось прочитать документ 1С. Сверка пока недоступна.'}</p>`}
-    ${!row.failed && !ut && html`<p>${r?.ut?.ref ? 'Документ 1С ещё не прочитан.' : 'У заказа пока нет связи с документом 1С.'}</p>`}
+    ${row.pending&&html`<p>Заказ обновился. Ждём повторного чтения документа 1С.</p>`}
+    ${!row.pending && !row.failed && !ut && html`<p>${r?.ut?.ref ? 'Документ 1С ещё не прочитан.' : 'У заказа пока нет связи с документом 1С.'}</p>`}
     ${ut && html`<p>${ut.deleted ? 'Документ помечен на удаление' : ut.posted ? 'Документ проведён' : 'Документ не проведён'}</p>`}
     ${items(ut?.items).length > 0 && html`<details class="entry">
       <summary>Строки документа 1С · ${ut.items.length}</summary>
@@ -279,6 +285,11 @@ function cjm({report:r,status,token}){
     <p>В столбце «Факты» указано число заказов с подходящими данными. В столбце «Пробы» показано, на скольких копиях проверены правила V2. Проба не подтверждает оплату, доставку сообщения или проведение документа.</p>
     ${r.errors>0&&html`<p role="alert">Есть ошибки выполнения. Затронутые проверки требуют повтора.</p>`}
     ${r.invalid>0&&html`<p role="alert">Не удалось восстановить состав или сумму у ${r.invalid} заказов. ${links(r.invalidRows)}</p>`}
+    ${r.issues.blocked>0&&html`<section class="panel"><h2>Проверить перед оплатой</h2>
+      <p>Заказов с блокировкой в пробе · ${r.issues.blocked}. Повторно прочитано из 1С · ${r.issues.rechecked}.</p>
+      ${Object.entries(r.issues.reasons).map(([name,n])=>html`<p>${require('./replay/evidence').reasons[name]} · ${n}</p>`)}
+      <p>Пробная блокировка действует только в зеркале. Статусы оплаты на сайте и документы 1С не меняются.</p>
+    </section>`}
     <section class="panel cjm">
       <div class="cjm-line labels"><span>Задача</span><span>Факты</span><span>Пробы</span><span>Расхождения</span></div>
       ${all.map(([id,t])=>{

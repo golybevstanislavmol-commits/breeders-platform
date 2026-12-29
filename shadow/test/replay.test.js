@@ -101,3 +101,67 @@ test('After each successful refresh the runner verifies the newly committed snap
   assert.equal(sync.audit().stamp,s.status().syncedAt);
   assert.ok(sync.status().owner);
 });
+test('Legacy cumulative allocation exactly matches deskRedemption, including a half kopeck',()=>{
+  const row=record();row.order.total=4520;row.order.points_used=500;
+  row.order.items=[{price:550.31,qty:1},{price:3969.69,qty:1}];
+  const amounts=[];
+  require('../../public/deskRedemption').fits(row.order.items,4520,500,(_,x)=>amounts.push(Math.round(x*100)));
+  assert.deepEqual(amounts,[48943,353057]);
+  assert.deepEqual(context(row).order.items.map(x=>x.cash),amounts);
+  row.order.details={version:2,feeCents:null,method:'delivery'};
+  assert.equal(require('../amount').amounts(row.order).provisional,true);
+  assert.match(detail({row}),/Не согласована/);
+});
+test('A changed order does not inherit evidence for an older 1C revision',async t=>{
+  const s=make(t),row=record();
+  const ref='10000000-0000-4000-8000-000000000020';
+  row.related.ut={ref,state:'synced',version:'1'};
+  s.page([row]);s.publish(reports,stamp);
+  s.reconcile(s.next(1),{ref,posted:true,version:'1',totalCents:955000},1);
+  assert.equal([...s.pin()()][0].row.ut.version,'1');
+  row.related.ut.version='2';s.page([row]);s.publish(reports,stamp);
+  assert.equal(s.get(row.id).pending,true);
+  assert.equal([...s.pin()()][0].row.ut,null);
+  const r=await audit(s,{control},stamp);
+  assert.equal(r.read,0);
+  assert.equal(r.tasks['UT-04'].observed,0);
+});
+test('One invoice mismatch triggers one isolated hold and one extra read, no extra creation',async t=>{
+  const s=make(t),r=record();
+  const ref='10000000-0000-4000-8000-000000000020';
+  r.related.ut={ref,number:'УТ-120',version:'a',state:'synced'};
+  let reads=0,now=Date.parse(stamp);
+  const onec={createOnec:()=>async id=>{
+    reads++;assert.equal(id,ref);
+    return {ref,version:'a',number:'УТ-120',posted:true,deleted:false,totalCents:955000,
+      items:[{packs:2,amountCents:955000}],invoices:[{posted:true,totalCents:955001,ref:'test'}]};
+  }};
+  const postgres={sourceId:()=>reports.source,scan:async(url,page,o)=>{
+    o.audit.control=control;page([r]);return reports;
+  }};
+  const sync=synchronizer(s,{SHADOW_SOURCE_URL:'local',SHADOW_ONEC_URL:'fake'},
+    {postgres,onec,clock:()=>now,access:{available:async()=>true}});
+  await sync.site();await sync.document();now+=10000;
+  await sync.site();
+  assert.deepEqual(sync.audit().issues,{distinct:1,both:1,blocked:1,rechecked:0,reasons:{amount:1}});
+  assert.match(detail({row:s.get(r.id)}),/Сумма счёта отличается от суммы заказа 1С/);
+  await sync.document();now+=10000;await sync.site();await sync.document();
+  assert.equal(reads,2);
+  assert.equal(sync.audit().issues.rechecked,1);
+  assert.equal(sync.audit().errors,0);
+  assert.doesNotMatch(JSON.stringify(summary(sync.audit())),/756781|955001|УТ-120/);
+});
+test('A stale debt is not used for reminders. SMS acceptance never qualifies as delivery',async()=>{
+  const row=record();
+  row.related.ut={ref:'abc',version:'1'};
+  row.related.ut_payment={ref:'abc',state:'partial',total:'955000',paid:'30000',due:'925000',stale:false,source_version:'s:1:confirmed:1'};
+  row.related.sms={attempts:2,accepted:1,uncertain:1,other:true};
+  row.events=[{id:'v2-22',note:'accepted'},{id:'v2-23',note:'accepted'}];
+  const c=await require('../replay/contacts')(row,context(row));
+  const u=await require('../replay/ut')(row,context(row));
+  assert.equal(u['UT-04'].conflict,true);
+  assert.equal(u['UT-07'].observed,false);
+  assert.equal(c['MSG-05'].observed,false);
+  assert.equal(c['MSG-02'].observed,true);
+  assert.equal(c['MSG-04'].conflict,true);
+});

@@ -1,5 +1,7 @@
 'use strict';
 const tasks=require('./tasks');
+const {invoiceReason}=require('./evidence');
+const {pay}=require('./rules');
 const {ledger,rehearse}=require('./recovery');
 const {context,enrich}=require('./context');
 const {setImmediate:yieldToServer}=require('node:timers/promises');
@@ -8,9 +10,10 @@ const suites=[
   [/^UT-/,require('./ut')],
   [/^(PAY|RET)-/,require('./finance')]
 ];
-async function audit(store,{catalog,control},stamp){
+async function audit(store,{catalog,control,sms},stamp,rechecked=new Map()){
   const report={stamp,scanned:0,usable:0,read:0,invalid:0,errors:0,keys:0,recovered:false,matched:false,
-    tasks:{},examples:{},invalidRows:[]};
+    tasks:{},examples:{},invalidRows:[],priorities:[],
+    issues:{distinct:0,both:0,blocked:0,rechecked:0,reasons:{}}};
   for(const id of Object.keys(tasks)){
     report.tasks[id]={runs:0,checks:0,observed:0,conflicts:0,errors:0};
     report.examples[id]={seen:[],issues:[]};
@@ -31,6 +34,7 @@ async function audit(store,{catalog,control},stamp){
     }
     if(row.ut&&!row.failed)report.read++;
     const ctx=context(row,history);
+    if(sms?.has(row.id))row.related.sms=sms.get(row.id);
     if(!ctx){
       report.invalid++;
       if(report.invalidRows.length<20)report.invalidRows.push(row.id);
@@ -38,6 +42,7 @@ async function audit(store,{catalog,control},stamp){
     }
     report.usable++;
     enrich(row,catalog);
+    const conflicts=new Set();
     for(const [pattern,run] of suites){
       const group=Object.keys(tasks).filter(k=>pattern.test(k));
       try{
@@ -50,12 +55,27 @@ async function audit(store,{catalog,control},stamp){
           const {checks,observed,conflict}=results[key],item=report.tasks[key],ex=report.examples[key];
           if(checks){item.runs++;item.checks+=checks}
           if(observed){item.observed++;if(ex.seen.length<4)ex.seen.push(row.id)}
-          if(conflict){item.conflicts++;if(ex.issues.length<20)ex.issues.push(row.id)}
+          if(conflict){conflicts.add(key);item.conflicts++;if(ex.issues.length<20)ex.issues.push(row.id)}
         }
       }catch{
         report.errors++;
         for(const key of group)report.tasks[key].errors++;
       }
+    }
+    if(conflicts.size)report.issues.distinct++;
+    const reason=invoiceReason(row);
+    if(reason){
+      const i=report.issues;
+      if(conflicts.has('PAY-01')&&conflicts.has('UT-03'))i.both++;
+      i.reasons[reason]=(i.reasons[reason]||0)+1;
+      // The recovery queue cannot select an ambiguous invoice or request
+      // a replacement payment. Exercise the fail-closed branch on this amount.
+      const decision=pay.eligibility({}, {total:ctx.total,paid:0,posted:true,invoice:ctx.total,
+        revision:ctx.revision,invoiceRevision:ctx.revision,manual:true,goodsCovered:true});
+      if(!decision.canPay&&!pay.launch({},{verifiedOwner:true,covered:true,canPay:decision.canPay}).redirect)i.blocked++;
+      else{report.errors++;report.tasks['PAY-01'].errors++}
+      if(rechecked.get(row.id)===row.revision)i.rechecked++;
+      else if(report.priorities.length<5)report.priorities.push(row.id);
     }
   }
   const c=report.tasks['CUT-02'],r=report.tasks['CUT-04'];
@@ -77,6 +97,6 @@ async function audit(store,{catalog,control},stamp){
 function summary(report){
   if(!report)return null;
   const {stamp,scanned,usable,read,invalid,errors,keys,recovered,matched,tasks,finished}=report;
-  return {stamp,scanned,usable,read,invalid,errors,keys,recovered,matched,tasks,finished};
+  return {stamp,scanned,usable,read,invalid,errors,keys,recovered,matched,tasks,finished,issues:report.issues};
 }
 module.exports={audit,summary};

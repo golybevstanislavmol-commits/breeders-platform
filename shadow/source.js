@@ -91,6 +91,7 @@ const tables = {
   orders: `id user_id items address comment total points_used status manager_note created_at updated_at
     details created_by cancel_request_id edit_revision onec_auto onec_review warehouse_status
     delivery_status onec_manager_id onec_manager_ref series_alert`,
+  order_payment_sms: 'id recipient accepted requested_at',
   products: 'id sku onec_ref onec_pack onec_variant onec_units onec_issue',
   users: 'id name phone city email kennel desk_guest',
   order_events: 'id order_id actor created from_status status note changes actor_name source',
@@ -155,6 +156,7 @@ async function layout(db) {
   }
   const select = table => `SELECT ${columns(table, 'r').join(',')} FROM public.${table} r`;
   return {
+    hasSms:schema.get('order_payment_links')?.has('code')&&['code','recipient','accepted'].every(k=>schema.get('order_payment_sms')?.has(k)),
     hasLinks:['closed_at','invalidated_at','paid_at','refused','failed_at','expires_at'].every(k=>schema.get('order_payment_links')?.has(k)),
     hasManager: schema.get('orders')?.has('onec_manager_id'),
     catalog: schema.get('products')?.has('onec_units') && select('products') + ' WHERE r.id=ANY($1::int[])',
@@ -277,6 +279,16 @@ async function scan(url, onPage, { ca, audit } = {}) {
         audit.control.at=check.captured.getTime();
       }
       audit.catalog=new Map();
+      if(sql.hasSms){
+        // Payment codes, digests, phone numbers and text stay in the source.
+        const {rows}=await db.query(`SELECT l.order_id, count(*)::int AS attempts,
+          count(*) FILTER(WHERE s.accepted IS TRUE)::int AS accepted,
+          count(*) FILTER(WHERE s.accepted IS NULL)::int AS uncertain,
+          bool_or(s.recipient='recipient') AS other
+          FROM public.order_payment_sms s JOIN public.order_payment_links l ON l.code=s.code
+          GROUP BY l.order_id`);
+        audit.sms=new Map(rows.map(({order_id,...r})=>[String(order_id),r]));
+      }
     }
     const orders = await stream(db, 'site_orders', sql.orders);
     const events = await children(db, 'site_events', sql.events, 'order_id');

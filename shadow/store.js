@@ -76,7 +76,7 @@ function openStore(file,secret){
   function decode(r){
     if(!r)return null;
     return {...open(revisionLabel(r),r.data),id:String(r.id),revision:r.version,changedAt:r.changed,
-      different:!!r.differs,failed:!!r.failed,removed:!!r.gone,draft:r.draft?open('draft/'+revisionLabel(r),r.draft):null};
+      pending:!!r.linked&&r.due===0,different:!!r.differs,failed:!!r.failed,removed:!!r.gone,draft:r.draft?open('draft/'+revisionLabel(r),r.draft):null};
   }
   function replace(r,record,digest,ut,removed,at,due,failed=0){
     const id=String(record.id),version=(r?.version||0)+1;
@@ -153,15 +153,18 @@ function openStore(file,secret){
   // Pin IDs/revisions, not whole customer records. Subsequent 1C polls may
   // archive a row while the read-only replay yields to other requests.
   function pin(){
-    const ids=sql('SELECT id,version,failed FROM current WHERE gone=0 ORDER BY id').all();
+    const ids=sql('SELECT id,version,failed,due,linked FROM current WHERE gone=0 ORDER BY id').all();
     const archived=sql('SELECT * FROM versions WHERE id=? AND version=?');
     const earlier=sql('SELECT * FROM versions WHERE id=? AND version<? ORDER BY version DESC LIMIT 50');
     return function*(){
-      for(const {id,version,failed} of ids){
+      for(const {id,version,failed,due,linked} of ids){
         const live=byId.get(id);
         const row=decode(live.version===version?live:archived.get(id,version));
         if(!row||row.removed)throw Error('SNAPSHOT');
         row.failed=!!failed;delete row.draft;
+        // The website can publish a new revision before the 1C reader polls it.
+        // An older document is still useful in history but cannot prove a match.
+        if(linked&&due===0)row.ut=null;
         yield {row,history:earlier.all(id,version).map(decode)};
       }
     };

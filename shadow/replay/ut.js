@@ -3,6 +3,7 @@
 const assert=require('node:assert/strict');
 const {isDeepStrictEqual:same}=require('node:util');
 const {ut}=require('./rules');
+const {currentBalance}=require('./evidence');
 const service='00000000-0000-4000-a000-000000000888'; // Local delivery fixture, never a live mapping.
 const lower=x=>String(x||'').toLowerCase();
 const suffix=x=>String(x||'').match(/(?:^|-)0*(\d+)$/)?.[1];
@@ -77,7 +78,7 @@ module.exports=async function replay(row,{order,goods,fee,total,revision,history
 
   // Some historical orders had a separate delivery charge outside 1C.
   const details=row.order.details||{},legacy=Number(details.version)!==2;
-  const unknown=legacy&&details.method==='courier'&&details.delivery_price==null;
+  const unknown=legacy?details.method==='courier'&&details.delivery_price==null:details.feeCents===null;
   const separate=!!fee&&legacy&&doc?.totalCents===goods;
   const delivery=task(2,doc&&lines&&!unknown,doc&&(doc.totalCents!==total&&!separate||
     lines&&sum(lines,'amountCents')!==doc.totalCents));
@@ -108,7 +109,7 @@ module.exports=async function replay(row,{order,goods,fee,total,revision,history
     lookup(!recover([simulated],matches));
 
   const number=doc?.number;
-  const events=row.events?.filter(e=>e.kind==='accepted')||[];
+  const events=row.events?.filter(e=>e.kind==='accepted'||/^v2-[0-9]+$/.test(e.id)&&e.note==='accepted')||[];
   const accepted=task(4,remote||events.length,events.length>1||doc&&(!suffix(number)||link.number&&link.number!==number)||
     remote&&!active(remote)&&link.posted&&row.order.status!=='cancelled'&&link.version===remote.version);
   const label=(posted,number)=>ut.accepted({},{site:row.id,posted,number}).label;
@@ -146,10 +147,7 @@ module.exports=async function replay(row,{order,goods,fee,total,revision,history
 
   // The payment poller keys the snapshot by the status, edit revision
   // and both remote versions. Never apply an older balance to new terms.
-  const expectedVersion=['s',row.id,row.order.status,row.order.edit_revision,link?.version,link?.observed_version]
-    .filter(v=>v!=null).join(':');
-  const knownBalance=p&&(!p.source_version||p.source_version===expectedVersion)&&p.stale===false&&!p.reason&&p.ref&&lower(p.ref)===lower(link?.ref)&&
-    [p.paid,p.total,p.due].every(n=>n!=null&&n!=='');
+  const knownBalance=currentBalance(row);
   const settle=task(7,knownBalance,knownBalance&&settlementConflict(p,doc));
   const terms={ref:'copy',bill:'invoice',number:simulated.number,code:'local'};
   const movement={ref:'receipt',posted:true,orderRef:'copy',method:'transfer',code:'local',

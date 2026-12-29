@@ -140,9 +140,15 @@ if (process.env.NODE_ENV === 'test' && process.env.TEST_DATABASE_URL) {
         INSERT INTO order_payment_links(code,order_id,bank_number,edit_revision,amount_kopecks,
           actor,created_at,expires_at,form_url,ut_ref,bank_state)
           VALUES ('private',205,'AB/1',1,50045,1,now(),now()+interval '1 day','https://private','${ref}','paid');
+        INSERT INTO order_payment_sms(code,actor,recipient,phone_hash,accepted)
+          VALUES ('private',1,'buyer','private',true),('private',1,'recipient','private',NULL);
         INSERT INTO points(user_id,amount,reason,ref_type,ref_id)
           VALUES (1,300,'order','order',205),(1,400,'other','litter',205);
       `);
+      const sms={};
+      await scan(url,()=>{},{audit:sms});
+      assert.deepEqual(sms.sms.get('205'),{attempts:2,accepted:1,uncertain:1,other:true});
+      assert.doesNotMatch(JSON.stringify([...sms.sms]),/private|hash|code/);
       const captured = [], sizes = [];
       const result = await scan(url, async page => {
         if (!captured.length) {

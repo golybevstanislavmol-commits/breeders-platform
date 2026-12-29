@@ -1,4 +1,5 @@
 'use strict';
+const {currentBalance}=require('./evidence');
 const assert = require('node:assert/strict');
 const {msg, msgContent, sku, skuStock} = require('./rules');
 const {amounts} = require('../amount');
@@ -143,9 +144,7 @@ function notices(row, ctx, results) {
     manager_note:'PRIVATE', details:{method,date,address:'Пункт',payment:'online',
       feeCents:ctx.fee,gross:ctx.goods,discount:0}};
   const paid = row.related?.ut_payment;
-  const eligible = paid?.ref && lower(paid.ref) === lower(row.related?.ut?.ref) && !row.failed &&
-    paid.stale === false && !paid.reason && ['paid','partial','unpaid','extra'].includes(paid.state) &&
-    [paid.paid,paid.total,paid.due].every(n => n != null && Number.isSafeInteger(Number(n))) &&
+  const eligible = currentBalance(row) && ['paid','partial','unpaid','extra'].includes(paid.state) &&
     Number(paid.total) === ctx.total && Number(paid.total) === Number(paid.paid)+Number(paid.due);
   const due = eligible ? Math.max(0,Number(paid.due)) : ctx.total;
   const shipment = row.related?.ut?.shipment;
@@ -165,6 +164,11 @@ function notices(row, ctx, results) {
   a.check(msg.destinations(verified,'repeat').email === contact.email);
   for (const kind of ['marketing','repeat']) a.check(!Object.keys(msg.destinations({...verified,stopped:true},kind)).length);
   const b = probe(results,'MSG-02');
+  const sms=row.related?.sms;
+  if(sms?.attempts>0){
+    b.fact(sms.accepted+sms.uncertain>sms.attempts);
+    if(sms.uncertain)b.check(msg.outbox({},{tg:'unknown',mail:'unknown',retry:true}).newEmail===0);
+  }
   for (const [tg,mail,retry,x,y] of [['sent','failed',true,0,1],['failed','sent',true,1,0],
     ['review','unknown',true,0,0],['sent','sent',true,0,0],['failed','failed',false,0,0]]) {
     const r = msg.outbox({},{tg,mail,retry});
@@ -195,6 +199,9 @@ function notices(row, ctx, results) {
   c.check(msgContent.content(o,'changed','email',{change}).includes('Было '+rub(previous)));
   c.check(logisticsOnly(msgContent.content(o,'cancelled','telegram',{})));
   const d = probe(results,'MSG-04');
+  // Old orders could have allowed the recipient. Flag such history for
+  // comparison with the buyer-only policy, not as an actual V2 delivery.
+  if(sms?.attempts>0)d.fact(sms.other===true);
   const buyer = phone(details.buyer_phone || details.buyer?.phone);
   const other = phone(details.recipientPhone || details.phone);
   if ((details.recipientOther || details.for_other) && buyer && other) {

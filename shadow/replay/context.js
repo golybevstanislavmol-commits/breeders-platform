@@ -6,14 +6,15 @@ function context(row,history=[]){
   if(!money||!Array.isArray(original.items)||!original.items.length)return null;
   const {base,fee,goods,total,v2}=money;
   const items=[];
-  let gross=0,allocated=0;
+  let gross=0,grossRub=0,allocated=0;
   for(const [i,x] of original.items.entries()){
     if(!x||!Number.isSafeInteger(x.qty)||x.qty<=0)return null;
     const amount=v2&&x.cash!=null?x.cash:lineCents(x);
     if(!Number.isSafeInteger(amount)||amount<0)return null;
     gross+=amount;
     // Match the cumulative line distribution used by deskRedemption.fits.
-    const through=v2?gross:base?Math.round(goods*(gross/base)):0;
+    grossRub+=amount/100;
+    const through=v2?gross:base?Math.round((goods/100)*100*(grossRub/(base/100))):0;
     const cash=through-allocated;
     if(!Number.isSafeInteger(cash)||cash<0)return null;
     allocated=through;

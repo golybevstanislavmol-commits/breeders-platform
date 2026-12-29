@@ -9,6 +9,6 @@ function amounts(order){
   const goods=v2?base-fee:base-rubles(order.points_used??0);
   const total=goods+fee;
   if(![base,fee,goods,total].every(n=>Number.isSafeInteger(n)&&n>=0))return null;
-  return {base,fee,goods,total,v2,provisional:!v2&&d.method==='courier'&&d.delivery_price==null};
+  return {base,fee,goods,total,v2,provisional:v2?d.feeCents===null:d.method==='courier'&&d.delivery_price==null};
 }
 module.exports={amounts};

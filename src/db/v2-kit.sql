@@ -103,6 +103,8 @@ CREATE TABLE IF NOT EXISTS kit_legacy_records (
            AND handed_on IS NOT NULL AND document_digest IS NOT NULL AND document_digest ~ '^[a-f0-9]{64}$'))
 );
 ALTER TABLE kit_legacy_records ADD COLUMN IF NOT EXISTS document_number text;
+ALTER TABLE kit_legacy_records ADD COLUMN IF NOT EXISTS evidence_type text
+  CHECK (evidence_type IN ('warehouse','employee') AND site_litter_id IS NULL OR evidence_type IS NULL);
 INSERT INTO kit_legacy_records(litter_id,user_id,site_litter_id)
   SELECT k.legacy_id,l.user_id,k.litter_id FROM kit_litters k JOIN litters l ON l.id=k.legacy_id
   ON CONFLICT DO NOTHING;

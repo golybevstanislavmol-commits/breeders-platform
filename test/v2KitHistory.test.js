@@ -18,7 +18,7 @@ test('C08 · фактическая выдача прежнего набора �
   const third=await old('Поздний перенос');
   const version=(html,id)=>html.match(new RegExp('name="litter" value="'+id+'"\\s*>\\s*<input type="hidden" name="version" value="([^"]+)"'))?.[1];
   const page=await manager.visit(path);
-  const request=id=>({litter:id,version:version(page,id),qty:2,handed:moscowDay(-2),document:'АКТ-150',checked:1});
+  const request=id=>({litter:id,version:version(page,id),qty:2,handed:moscowDay(-2),document:'АКТ-150',checked:1,evidence:'warehouse'});
   const form=request(first);
   const before=await buyer.visit(member);
   assert.match(before,/Плановая передача/);
@@ -32,7 +32,7 @@ test('C08 · фактическая выдача прежнего набора �
   await manager.visit(path,{...form,litter:hidden},403);
   await buyer.visit(path,form,403);
   await owner.visit(member,null,403);
-  for(const invalid of [{qty:4},{checked:0},{handed:moscowDay(1)},{handed:moscowDay(-91)},{document:'79000000000'}])
+  for(const invalid of [{evidence:''},{evidence:'order'},{qty:4},{checked:0},{handed:moscowDay(1)},{handed:moscowDay(-91)},{document:'79000000000'}])
     await manager.visit(path,{...form,...invalid},422);
   const snapshot=()=>one(`SELECT (SELECT to_jsonb(o) FROM orders o WHERE id=$1) AS trade,
     (SELECT count(*) FROM kit_bookings) AS bookings,(SELECT count(*) FROM kit_shipments) AS shipments,
@@ -57,6 +57,13 @@ test('C08 · фактическая выдача прежнего набора �
   assert.match(await manager.visit(path),/документ № АКТ-150/);
   assert.doesNotMatch(await other.visit(path),/АКТ-150/);
   assert.equal((await one("SELECT count(*)::int n FROM crm_events WHERE action='kit_handover'")).n,1);
+  assert.equal(proof.evidence_type,'warehouse');
+  await manager.visit(path,{...request(second),document:'ОТВ-310',evidence:'employee'},303);
+  const report=await one('SELECT * FROM kit_legacy_records WHERE litter_id=$1',second);
+  assert.equal(report.evidence_type,'employee');
+  assert.equal(report.actor,manager.id);
+  assert.match(await manager.visit(path),/Запись ответственного сотрудника\. Внёс сотрудник №/);
+  assert.doesNotMatch(await buyer.visit(member),/ОТВ-310/);
   assert.deepEqual(await snapshot(),original);
   const site=await add();
   await assert.rejects(one('INSERT INTO kit_litters(litter_id,legacy_id) VALUES($1,$2)',site,first),e=>e.code==='23514');

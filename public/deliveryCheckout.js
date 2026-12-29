@@ -70,7 +70,7 @@
     }
     function choose(input, item) {
       close();
-      if (adapter) return adapter.choose(input, item);
+      if (adapter?.choose) return adapter.choose(input, item);
       if (input === oneLine?.input) return oneLine.choose(item);
       // В рабочем месте часто уточняют только город из прошлого заказа.
       // read() сохраняет и исходное написание дома, если в поле виден лишь номер.

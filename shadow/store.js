@@ -80,12 +80,16 @@ function openStore(file,secret){
     return {...open(revisionLabel(r),r.data),id:String(r.id),revision:r.version,changedAt:r.changed,
       pending:!!r.linked&&r.due===0,different:!!r.differs,failed:!!r.failed,removed:!!r.gone,draft:r.draft?open('draft/'+revisionLabel(r),r.draft):null};
   }
+  // A new source row, tombstone or reconciliation invalidates any in-memory
+  // customer index. No customer identity is indexed on disk.
+  let orderRevision=0;
   function replace(r,record,digest,ut,removed,at,due,failed=0){
     const id=String(record.id),version=(r?.version||0)+1;
     if(r)archive.run(id);
     const data=seal(revisionLabel({id,version}),{...record,ut});
     const linked=/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(refOf(record));
     save.run(id,version,at,digest,data,+removed,+mismatch(record,ut),+linked,due,failed);
+    orderRevision++;
   }
   const existing=sql('SELECT digest,gone FROM current WHERE id=?');
   const stage=sql('INSERT INTO incoming VALUES(?,?,?)');
@@ -142,6 +146,11 @@ function openStore(file,secret){
     });
   }
   const getRow=id=>decode(byId.get(id));
+  function* currentOrders(){
+    for(const row of sql('SELECT id,version,data FROM current WHERE gone=0 ORDER BY id DESC').iterate()){
+      yield open(revisionLabel(row),row.data);
+    }
+  }
   // A new comparison formula should not create a fake order change, invalidate
   // local experiments, or leave the previous aggregate on disk.
   if(get('amountFormula')!=='2')transaction(()=>{
@@ -212,7 +221,8 @@ function openStore(file,secret){
     const r=sql('SELECT data FROM desk_trials WHERE id=?').get(id);
     return r?open('desk-trial/'+id,r.data):null;
   }
-  return {saveTrial,trials,trial,pin,page,publish,next,reconcile,list,status,draft,bind,get:getRow,clear:()=>db.exec('DELETE FROM incoming'),
+  return {saveTrial,trials,trial,pin,page,publish,next,reconcile,list,status,draft,bind,get:getRow,currentOrders,
+    get orderRevision(){return orderRevision},clear:()=>db.exec('DELETE FROM incoming'),
     history:id=>sql('SELECT * FROM versions WHERE id=? ORDER BY version DESC LIMIT 50').all(id).map(decode),
     close:()=>db.close()};
 }

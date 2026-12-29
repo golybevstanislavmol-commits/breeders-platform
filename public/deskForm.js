@@ -3,6 +3,8 @@
   const form = document.querySelector('form.df');
   if (!form) return;
   const { base, client, delivery, free } = form.dataset;
+  const shadow=form.hasAttribute('data-shadow');
+  const pendingBuyer=()=>shadow&&field('subject').value==='new';
   const field = name => form.elements.namedItem(name);
   const el = id => form.querySelector('#df-' + id);
   const pickerDialog = el('picker');
@@ -33,6 +35,32 @@
   const dynamic = !!form.querySelector('[data-delivery-checkout]');
   const addressFields = window.checkoutAddress?.(form);
   const oneLine = window.deskAddress?.(form,addressFields,()=>{markAddress();error('');totals()});
+  // The isolated desk uses the same combobox and address parser. No live
+  // delivery calculation or checkout ticket may be requested from the shop.
+  if(shadow&&oneLine&&window.deliveryAddress){
+    const {suggestions,toHouse}=window.deliveryAddress;
+    const city=field('city'),street=field('street');
+    suggestions(city,street,()=>{markAddress();error('');totals()},addressFields,oneLine,{
+      async search(input,signal){
+        const parts=input===oneLine.input?{city:'',street:toHouse(input.value)}:{
+          city:toHouse(addressFields.read().city),street:input===city?'':toHouse(street.value)
+        };
+        const body=new URLSearchParams({...parts,token:field('token').value});
+        const found=new Map();
+        const add=a=>{
+          const city=toHouse(a.city),street=toHouse(a.street),label=[city,street].filter(Boolean).join(', ');
+          if(city&&!found.has(label))found.set(label,{city,street,label,hasHouse:a.hasHouse});
+        };
+        const terms=[parts.city,parts.street].join(' ').toLowerCase().split(/[,.\s]+/).filter(Boolean);
+        for(const {address} of addressRows)if(terms.every(t=>[address.city,address.street].join(' ').toLowerCase().includes(t)))add(address);
+        try{
+          const r=await request('/addresses/suggest',{method:'POST',body,signal});
+          for(const a of r.choices)add(a);
+        }catch{/* The address book and the on-device parser remain available. */}
+        return {suggestions:[...found.values()].slice(0,8)};
+      }
+    });
+  }
   const calculator = dynamic && window.deliveryCheckout?.(form, totals, addressFields, oneLine);
   const money = n => n.toLocaleString('ru-RU', { minimumFractionDigits: Number.isInteger(n) ? 0 : 2, maximumFractionDigits: 2 }) + ' ₽';
   const node = (tag, cls, text) => {
@@ -715,13 +743,24 @@
     show('find', !c);
     show('selected', !!c);
     show('new', fresh);
+    if(shadow){
+      if(fresh)el('full-address')?.setCustomValidity('');
+      submit.textContent=fresh?'Сохранить заявку':submitText;
+      for(const box of form.querySelectorAll('[data-approved-only]')){
+        box.hidden=fresh;
+        for(const element of box.querySelectorAll('[required],[data-required]')){
+          element.dataset.required='1';
+          element.required=!fresh;
+        }
+      }
+    }
     const needsName = !!c && !fresh && !c.name?.trim();
     show('missing', needsName);
     if (!edit) field('buyer_name').value = matched && needsName ? field('name').value : '';
     field('kennel_names').value = '';
     show('kennels', !!c && !c.stopped && !c.kennel?.trim());
     el('selected').querySelector('.df-info').replaceChildren(...clientInfo(c));
-    if (c && !c.firstOrder && !fresh && !repeat && !edit) {
+    if (!shadow && c && !c.firstOrder && !fresh && !repeat && !edit) {
       const orders=node('a','df-history','Выбрать прошлый заказ');
       orders.href=base+'?view=all&subject='+encodeURIComponent(c.subject);
       el('selected').querySelector('.df-info').append(orders);
@@ -735,6 +774,7 @@
       field('name').focus();
       buyerLookup?.check();
     }
+    if(shadow)renderCart();
     if (loyalty) loyalty.refresh(true);
     else totals();
   }
@@ -774,13 +814,13 @@
     const title = node(p.unavailable ? 'b' : 'a', '', name);
     if (!p.unavailable) {
       title.className = 'ds-product';
-      title.href = '/app/product/' + p.id;
+      title.href = shadow?'/catalog?kind=breeder&id='+p.id:'/app/product/' + p.id;
       title.target = '_blank';
       title.rel = 'noopener';
       title.title = 'Открыть товар в новой вкладке';
     }
     info.append(title, node('small', '',
-      [p.pack, p.sku && 'Арт. ' + p.sku, !inCart && money(+p.price)].filter(Boolean).join(' · ')));
+      [p.pack, p.sku && 'Арт. ' + p.sku, !inCart && !pendingBuyer() && (p.manualPrice?'Без цены':money(+p.price))].filter(Boolean).join(' · ')));
     offers.attach(info,p,inCart);
     // В снимке 1С отсутствующие строки означают ноль. Без снимка остаток по складам неизвестен.
     if (p.unavailable) {
@@ -851,7 +891,11 @@
     return row;
   });
 
-  const unitPrice = line => line.customPrice === undefined ? +line.p.price : window.deskPrice(line.customPrice);
+  function unitPrice(line){
+    if(pendingBuyer())return 0;
+    const amount=line.customPrice===undefined?+line.p.price:window.deskPrice(line.customPrice);
+    return shadow&&line.p.manualPrice&&!(amount>0)?null:amount;
+  }
   function renderCart(focusId) {
     error('');
     const list = el('cart');
@@ -920,7 +964,10 @@
       price.autocomplete = 'off';
       price.required = true;
       price.setAttribute('aria-label', 'Цена за шт., ₽ — ' + title);
-      const original = String(p.price).replace('.', ',');
+      const manual=shadow&&p.manualPrice;
+      const original = manual?'':String(p.price).replace('.', ',');
+      if(shadow)price.readOnly=!manual;
+      if(pendingBuyer()){price.disabled=true;pricing.hidden=amount.hidden=true;}
       price.value = line.customPrice ?? original;
       label.append(price);
       function setPrice(value) {
@@ -931,7 +978,7 @@
         totals();
       }
       const reset = button('Вернуть ' + money(+p.price), () => setPrice(original));
-      const warning = node('small', 'df-warning', 'Введите цену от 0 ₽ с точностью до копейки.');
+      const warning = node('small', 'df-warning', manual?'Укажите цену за упаковку больше нуля.':'Введите цену от 0 ₽ с точностью до копейки.');
       price.addEventListener('input', () => setPrice(price.value));
       pricing.append(label, reset, warning);
       row.append(pricing);
@@ -964,7 +1011,7 @@
         price.setCustomValidity(value === null ? warning.textContent : '');
         price.setAttribute('aria-invalid', String(value === null));
         warning.hidden = value !== null;
-        reset.hidden = value === +p.price;
+        reset.hidden = shadow || value === +p.price;
         amount.textContent = amount.dataset.original = !qty.validity.valid || value === null ? '—'
           : value === 0 ? 'Подарок' : money(line.qty * Math.round(value * 100) / 100);
       }
@@ -1022,7 +1069,7 @@
       count += quote.offer.giftQty || 0;
     } else if (savedOffer) cents = Math.round(+edit.dataset.total*100);
     const goods = cents / 100;
-    const priceError = invalidPrice ? 'Проверьте цены товаров.'
+    const priceError = pendingBuyer()?'':invalidPrice ? 'Проверьте цены товаров.'
       : goods >= 1e12 ? 'Сумма товаров слишком велика.'
       : !blocked && count && !cents ? 'К подарку нужно добавить хотя бы один платный товар.' : '';
     if (priceError) blocked = true;
@@ -1067,6 +1114,10 @@
     el('cost').textContent = money(savedOffer?.subtotal ?? quote?.subtotal ?? goods);
     el('picker-count').textContent = 'В заказе · ' + count + ' шт.';
     el('picker-cost').textContent = blocked ? 'Проверьте состав' : money(goods);
+    if(shadow){
+      el('picker-cost').hidden=el('cost').hidden=el('amount').hidden=pendingBuyer();
+      el('delivery-cost').hidden=empty||pendingBuyer();
+    }
     el('method').textContent = pickup ? 'Самовывоз' : 'Доставка';
     refreshSeries();
     show('routing',!!orderWarehouse.value);
@@ -1077,7 +1128,7 @@
     el('warehouse').textContent = pickup
       ? form.querySelector('input[name=point]:checked')?.dataset.place || 'Выберите пункт выдачи' : '';
     el('fee').textContent = routed ? calc?.caption || 'Обновите страницу' : fee == null ? 'Уточнить' : fee ? money(fee) : 'Бесплатно';
-    el('caption').textContent = empty ? 'Итого' : blocked ? 'Промежуточно' : fee == null ? 'Без доставки' : edit ? 'К оплате' : 'Итого';
+    el('caption').textContent = pendingBuyer() ? 'Заявка без цен' : empty ? 'Итого' : blocked ? 'Промежуточно' : fee == null ? 'Без доставки' : edit ? 'К оплате' : 'Итого';
     el('amount').textContent = pointsConflict ? '—' : money(amount);
     return { fee, keep, points, quote };
   }
@@ -1099,6 +1150,11 @@
     if (body.has('buyer_name')) {
       body.set('name', body.get('buyer_name'));
       body.delete('buyer_name');
+    }
+    if(pendingBuyer()){
+      return new URLSearchParams({key:field('key').value,token:field('token').value,subject:'new',
+        name:field('name').value,phone:field('phone').value,kennel_names:field('kennel_names').value,
+        lines:JSON.stringify([...cart.values()].map(({p,qty})=>({id:p.id,sku:p.sku,qty})))});
     }
     body.set('expected_delivery', fee == null ? '' : String(fee));
     if (!edit) body.set('points', String(points));

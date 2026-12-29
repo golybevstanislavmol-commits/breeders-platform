@@ -7,7 +7,8 @@ const base='/manager/v2-orders';
 const {html,raw,rub}=require('../src/html');
 const {readFileSync}=require('node:fs');
 
-const assets=new Map(['style.css','club.css','deskForm.css','deskAddress.js','deliveryCheckout.js','deliveryCheckout.css','v2Address.js','deskPrice.js','deskFilters.js','v2DeskPicker.js','v2Ord.css','v2Ord.js','v2Ship.js'].map(file=>
+const assets=new Map(['deskLots.css','deskLots.js','checkoutAddress.js','deskNotes.js','loyaltyPoints.js','deskRedemption.js','productOffers.js','deskPoints.js','deskOffers.js','deskBuyerLookup.js','deskForm.js',
+  'style.css','club.css','deskForm.css','deskAddress.js','deliveryCheckout.js','deliveryCheckout.css','v2Address.js','deskPrice.js','deskFilters.js','v2DeskPicker.js','v2Ord.css','v2Ord.js','v2Ship.js'].map(file=>
   [file==='style.css'?'/v2Base.css':'/'+file,{body:readFileSync(__dirname+'/../public/'+file,'utf8'),
     type:file.endsWith('.css')?'text/css':'text/javascript'}]));
 
@@ -46,18 +47,27 @@ function frame(content){
     <link rel="stylesheet" href="/v2Base.css"><link rel="stylesheet" href="/club.css">
     <link rel="stylesheet" href="/v2Ord.css"></head>
     <body class="iam"><main class="iam-page wrap">
-    <nav class="iam-actions"><a href="${base}">← Заказы</a><a href="/catalog">Каталог</a></nav>
+    <nav class="iam-actions"><a href="/">← Заказы</a><a href="/catalog">Каталог</a></nav>
     <p class="panel">Теневая версия. Заказ сохранится только здесь. Доставка и оплата учебные.
       Резерва, отправки сообщений и записи в 1С нет.</p>
     ${content}</main></body></html>`);
 }
 function receipt(order){
+  if(order.draft)return frame(html`<section class="panel"><h1>Заявка сохранена в теневой версии</h1>
+    <p>${order.buyer} · ${order.phone}</p><p>Цены рассчитаются после одобрения клиента.</p>
+    ${order.items.map(i=>html`<p>${i.name} · ${i.pack} · арт. ${i.sku} · ${i.qty} шт.</p>`)}
+    <a href="${base}">Создать заказ</a></section>`);
+  const d=order.details;
   const {lines,summary}=require('../src/v2OrdViews');
   return frame(html`<section class="panel"><h1 class="h1">Заказ сохранён в теневой версии</h1>
     <p>${order.buyer} · ${order.status==='confirmed'?'Подтверждён':'Создан'}</p>
+    ${d.orderWarehouse&&html`<p>Склад заказа · ${require('../src/warehouseLabel')(d.orderWarehouse)}
+      ${d.managerName&&html` · Менеджер 1С · ${d.managerName}`}</p>
+      ${order.items.map(i=>html`<p>${i.sku} · ${i.seriesChoice?.map(l=>l.label+' × '+l.packs).join(', ')||'Автоподбор серий'}</p>`)}`}
     ${lines(order.items,false,{manager:true})}
-    ${summary(order.details,Math.round(order.total*100),order.points_used)}
-    <h2>Итого · ${rub(order.total)}</h2></section>`);
+    ${summary({...d,date:d.deskDate||d.date,comment:d.onecNotes?.delivery||d.comment,
+      orderNote:d.onecNotes?.order||d.orderNote},Math.round(order.total*100),order.points_used,false)}
+    <h2>Итого · ${rub(order.total)}</h2><a href="${base}">Создать ещё заказ</a></section>`);
 }
 function checkout(){
   let worker,stamp,timer,seq=0,probe;
@@ -107,6 +117,8 @@ function checkout(){
     return {status:result.status,body:frame(result.problem?
       html`<p role="alert">${result.problem}</p><a href="${base}">Вернуться к выбору клиента</a>`:raw(result.form))};
   }
-  return {create,close,verify};
+  const place=({snapshot,buyer,sessionID,token,fields,expectedCents,pickup})=>
+    request(snapshot,{buyer,sessionID,token,desk:{fields,expectedCents,pickup}});
+  return {create,place,close,verify};
 }
-module.exports={checkout,assets,receipt,buyerOf,priorAddresses,pathFor,base};
+module.exports={frame,checkout,assets,receipt,buyerOf,priorAddresses,pathFor,base};

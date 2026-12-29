@@ -71,14 +71,14 @@ function breakdown(d,redeem,showProjection=true){
     ${showProjection&&html`<dt>Начислим баллов</dt><dd>${d.earned}</dd>`}
   </dl>`;
 }
-const summary=(d,total,points)=>html`<p>${d.method==='pickup'?'Самовывоз':'Доставка'} · ${d.address}</p>
+const summary=(d,total,points,showProjection=true)=>html`<p>${d.method==='pickup'?'Самовывоз':'Доставка'} · ${d.address}</p>
   <p>Получатель · ${d.recipientName} ${d.recipientPhone} · ${d.recipientOther?'Другой человек':'Покупатель'}</p>
   <p>Связь · ${require('./services/v2/ship').contactsList[d.contact]}</p>
   ${d.method==='pickup'?html`<p>Желаемый день · ${date(d.desiredDate)||'Не указан'}</p>`:
     html`<p>Дата доставки · ${date(d.date)||'По согласованию'} ${d.interval}</p>
     <p>Пожелания · ${d.wish||'Нет'}</p><p>Комментарий · ${d.comment||'Нет'}</p>`}
   ${d.orderNote&&html`<p>Комментарий к заказу · ${d.orderNote}</p>`}
-  ${breakdown(d,points)}
+  ${breakdown(d,points,showProjection)}
   <p>${d.paymentLabel} · ${amount(total,d.feeCents)}</p>`;
 function proposalView(entry,o,staff){
   const {proposed:p,decision,decision_reason:reason}=entry;

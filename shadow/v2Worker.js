@@ -54,7 +54,7 @@ async function customer(buyer){
     VALUES($1,$2,'approved','application') ON CONFLICT DO NOTHING`,[buyer.id,buyer.kind]);
   await db.query(`INSERT INTO iam_active(user_id,kind) VALUES($1,$2) ON CONFLICT DO NOTHING`,[buyer.id,buyer.kind]);
 }
-async function run({buyer,sessionID,body,attempt,token}){
+async function run({buyer,sessionID,body,attempt,token,desk}){
   const req={user:manager,method:body?'POST':'GET',sessionID,params:{id:String(buyer.id)},
     query:{kind:buyer.kind,attempt},body:body||{}};
   const model=await ord.checkout(db,req,{staff:true});
@@ -64,6 +64,7 @@ async function run({buyer,sessionID,body,attempt,token}){
     if(!row?.id)throw Error('order');
     return {order:{...row,buyer:buyer.name}};
   }
+  if(desk)return {model};
   model.d.shadow=true;
   model.d.priorAddresses=buyer.priorAddresses||[];
   model.csrfToken=token;
@@ -101,7 +102,27 @@ async function check(){
   result.saved=order.items.length===1&&order.total===8017&&l.id===pack.id&&l.qty===1&&
     l.unit===801700&&l.cash===801700&&l.manual===true&&l.base_price===0;
   result.idempotent=(await run(send)).order.id===order.id;
+  const checked=await place({...args,desk:{fields:{...fields,...rate},expectedCents:801700}});
+  result.desk=checked.order?.total===8017&&checked.order.items[0]?.manual===true;
   result.catalogUnchanged=(await one(db,'SELECT price=0 AS ok FROM products WHERE id=$1',[pack.id])).ok;
+  return result;
+}
+// The unified desk already shows the price. Reproduce the normal V2
+// review inside the isolated transaction and reject any revised total.
+async function place(job){
+  const {fields,expectedCents,pickup}=job.desk;
+  // This is an ephemeral V2 projection of one server-verified V1 pickup
+  // point. The synthetic warehouse is never used to report availability.
+  if(pickup)await db.query(`INSERT INTO ship_points(point,city,address,hours,warehouse,enabled)
+    VALUES ('shadow-pickup',$1,$2,$3,$4,true)
+    ON CONFLICT(point) DO UPDATE SET city=excluded.city,address=excluded.address,hours=excluded.hours`,
+    [pickup.city,pickup.address||'',pickup.hours||'',randomUUID()]);
+  const first=await run(job);
+  const {model}=await run({...job,body:{...fields,attempt:first.model.token,action:'recalc'}});
+  if(!model.valid||model.total!==expectedCents)
+    throw Object.assign(Error(model.errors[0]||'Условия заказа изменились. Проверьте состав и получение.'),{iamStatus:409});
+  const result=await run({...job,body:{...fields,attempt:model.token,action:'submit'}});
+  if(!result.order)throw Object.assign(Error(result.model?.errors[0]||'Проверьте итог заказа.'),{iamStatus:409});
   return result;
 }
 async function handle(job){
@@ -117,7 +138,7 @@ async function handle(job){
     }
     await db.query("DELETE FROM ord_attempts WHERE created_at<now()-interval '2 hours'");
     await customer(job.buyer);
-    const {model,...out}=await run(job);
+    const {model,...out}=job.desk?await place(job):await run(job);
     await db.query('COMMIT');
     return out;
   }catch(e){

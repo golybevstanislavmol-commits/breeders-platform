@@ -5,7 +5,8 @@
 //    исправляются по словарю, собранному из каталога.
 // 3) Текст ищется полнотекстовым поиском PostgreSQL с русским словарём («кормом» = «корм»),
 //    слова — по началу («инд» → «индейка»), с синонимами из админки; результат ранжируется.
-const { pool } = require('./db');
+// Parsing a local catalog (including the read-only mirror) needs no database.
+const query = (...args) => require('./db').pool.query(...args);
 const C = require('./catalog');
 
 // ---------- нормализация, раскладка, транслит ----------
@@ -207,7 +208,7 @@ const DEFAULT_SYNONYMS = `консервы, влажный корм, паучи,
 витамины, добавки`;
 let synCache = { text: null, groups: [] };
 async function synonyms() {
-  const r = (await pool.query("SELECT value FROM settings WHERE key='search_synonyms'")).rows[0];
+  const r = (await query("SELECT value FROM settings WHERE key='search_synonyms'")).rows[0];
   const text = r ? r.value : DEFAULT_SYNONYMS;
   if (synCache.text !== text) {
     synCache = { text, groups: text.split('\n').map(l => l.split(/[,;=]/).map(s => wordsOf(s).join(' ')).filter(Boolean)).filter(g => g.length > 1) };
@@ -241,7 +242,7 @@ async function match(text) {
   let rank = '1';
   if (tq) { args.push(tq); where.push(`search_doc @@ to_tsquery('russian', $${args.length})`); rank = `ts_rank_cd('{0.1,0.2,0.4,1.0}', search_doc, to_tsquery('russian', $1), 1)`; }
   for (const c of codes) { args.push(c + '%'); where.push(`(sku LIKE $${args.length} OR barcode LIKE $${args.length} OR external_id LIKE $${args.length})`); }
-  const { rows } = await pool.query(`SELECT id, ${rank} AS r FROM products WHERE ${where.join(' AND ')}`, args);
+  const { rows } = await query(`SELECT id, ${rank} AS r FROM products WHERE ${where.join(' AND ')}`, args);
   return new Map(rows.map(r => [r.id, Number(r.r) + 0.000001]));
 }
 
@@ -264,12 +265,12 @@ async function reindex(ids) {
     const select = `SELECT id, brand, name, category, pet, pack, sku, features, left(description, 3000) AS description
       FROM products`;
     const { rows } = ids
-      ? await pool.query(select + ' WHERE id = ANY($1::int[])', [ids])
-      : await pool.query(select);
+      ? await query(select + ' WHERE id = ANY($1::int[])', [ids])
+      : await query(select);
     for (let i = 0; i < rows.length; i += 500) {
       const chunk = rows.slice(i, i + 500), docs = chunk.map(docOf);
       // Вычисляем вектор один раз и не перезаписываем одинаковые строки и индекс GIN.
-      await pool.query(`WITH docs AS MATERIALIZED (
+      await query(`WITH docs AS MATERIALIZED (
           SELECT id, setweight(to_tsvector('russian', a), 'A') || setweight(to_tsvector('russian', b), 'B')
             || setweight(to_tsvector('russian', c), 'C') AS doc
           FROM unnest($1::int[], $2::text[], $3::text[], $4::text[]) AS d(id, a, b, c)
@@ -286,19 +287,19 @@ async function reindex(ids) {
   try { return await indexing; } finally { indexing = null; }
 }
 async function status() {
-  const r = (await pool.query('SELECT count(*)::int AS total, count(search_doc)::int AS indexed FROM products WHERE active')).rows[0];
+  const r = (await query('SELECT count(*)::int AS total, count(search_doc)::int AS indexed FROM products WHERE active')).rows[0];
   return r;
 }
 // Пустые документы (новые товары) — дособрать.
 async function reindexMissing() {
-  const { rows } = await pool.query('SELECT id FROM products WHERE search_doc IS NULL');
+  const { rows } = await query('SELECT id FROM products WHERE search_doc IS NULL');
   if (rows.length) await reindex(rows.map(r => r.id));
   return rows.length;
 }
 
 // ---------- журнал ----------
 function log(q, found, userId) {
-  pool.query('INSERT INTO search_log (q, found, user_id) VALUES ($1,$2,$3)', [String(q).slice(0, 100), found, userId || null])
+  query('INSERT INTO search_log (q, found, user_id) VALUES ($1,$2,$3)', [String(q).slice(0, 100), found, userId || null])
     .catch(e => console.error('search log', e.message));
 }
 

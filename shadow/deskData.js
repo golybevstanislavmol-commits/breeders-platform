@@ -1,0 +1,205 @@
+'use strict';
+const {readOnly}=require('./source');
+const {stores}=require('../src/cities');
+const pickup=require('../src/pickup');
+const warehouseLabel=require('../src/warehouseLabel');
+const {warehouseFor}=require('../src/onec/orderRouting');
+const {zero,ref}=require('../src/onec/identity');
+const {forProduct,validChoice}=require('../src/deskSeries');
+const {moscowDay,validDay}=require('../src/delivery/runs');
+
+// Use the original desk's package identity, with the same exception for verified
+// no-price packages as in V2. The private source connection has search_path=pg_catalog.
+const archived='[Аа][Рр][Хх][Ии][Вв]|^[[:space:]]*del[-[:space:]]';
+const allowed=`p.onec_issue IS NULL AND p.onec_ref::text <> '${zero}' AND p.onec_pack::text <> '${zero}'
+  AND p.onec_units BETWEEN 1 AND 1000000
+  AND ((p.active AND p.price>0) OR (p.price=0 AND btrim(p.sku)<>''
+       AND p.sku !~* '${archived}' AND p.name !~* '${archived}'))`;
+const sameGroup=`s.item::text=p.onec_ref::text AND s.variant::text=coalesce(p.onec_variant::text,'${zero}')`;
+const fresh="s.checked_at::timestamptz >= now()-interval '10 minutes'";
+
+// Same list as managerLinks.orderManagers. Its submit path takes a FOR SHARE
+// lock and fetches the 1C reference. Re-read the public version pair instead.
+async function managers(db){
+  const {rows}=await db.query(`SELECT u.id::int,u.name,m.revision::int
+    FROM public.users u JOIN public.ut_managers m ON m.uid=u.id
+    WHERE u.role IN ('manager','lead_manager') AND NOT u.is_admin AND NOT u.desk_guest
+      AND m.manager_ref IS NOT NULL AND m.manager_ref::text <> '${zero}'
+    ORDER BY u.name,u.id`);
+  return rows.map(m=>({...m,value:m.id+':'+m.revision}));
+}
+const pickupKeys=['point','city','address','hours','note'];
+const containsGuid=/[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}/i;
+async function pickupRows(db){
+  const {rows:[table]}=await db.query("SELECT to_regclass('public.settings') IS NOT NULL AS present");
+  if(!table.present)return [];
+  const {rows:[row]}=await db.query("SELECT value::text FROM public.settings WHERE key='checkout'");
+  if(!row?.value)return [];
+  let saved;
+  try{saved=JSON.parse(row.value)}catch{return []}
+  if(!saved||typeof saved!=='object')return [];
+  // The same order and legacy text parser as checkout.config. Never return
+  // the rest of checkout settings, hidden locations, or 1C references.
+  const cfg={pickup:saved.pickup===true,
+    pickup_points:Array.isArray(saved.pickup_points)?saved.pickup_points.map(s=>String(s).trim()).filter(Boolean):[],
+    pickup_locations:Array.isArray(saved.pickup_locations)?saved.pickup_locations.filter(r=>r?.enabled===true):undefined};
+  pickup.configure(cfg);
+  return pickup.locations(cfg).filter(r=>typeof r.point==='string'&&r.point.trim()&&
+      pickupKeys.every(k=>r[k]==null||typeof r[k]==='string'&&!containsGuid.test(r[k])))
+    .map(r=>Object.fromEntries(pickupKeys.map(k=>[k,r[k]??''])));
+}
+function amounts(data){
+  if(!data||typeof data!=='object'||Array.isArray(data))return null;
+  const result={};
+  for(const store of stores){
+    const n=data[store];
+    if(n==null)continue;
+    if(!Number.isSafeInteger(n))return null;
+    if(n>0)result[store]=n;
+  }
+  return result;
+}
+
+// V1 stockSync only updates products with a price. A no-price package can
+// share an item/variant with a priced one. Use the same group's free units.
+async function stockRows(db,warehouses){
+  const {rows}=await db.query(`WITH balances AS (
+      SELECT s.item,s.variant,s.available,w.store FROM public.onec_series_stock s
+      JOIN unnest($1::text[], $2::text[]) AS w(id,store) ON w.id=s.warehouse::text
+      WHERE ${fresh} AND s.available IS NOT NULL
+    )
+    SELECT p.id::int, p.store_stock::jsonb AS amounts FROM public.products p
+      WHERE p.price>0 AND ${allowed}
+    UNION ALL
+    SELECT p.id::int, jsonb_object_agg(s.store,floor(s.available::numeric/p.onec_units))
+        FILTER (WHERE s.store IS NOT NULL)
+      FROM public.products p LEFT JOIN balances s ON ${sameGroup}
+      WHERE p.price=0 AND ${allowed} GROUP BY p.id`,
+    [[...warehouses.values()],[...warehouses.keys()]]);
+  return new Map(rows.map(p=>[p.id,amounts(p.amounts)]));
+}
+
+async function inventoryRows(db,ids,store,warehouse,date){
+  const {rows}=await db.query(`SELECT p.id::int,p.sku,p.onec_ref,p.onec_variant,p.onec_units::int,
+      CASE WHEN p.price>0 THEN p.store_stock::jsonb
+           WHEN s.available IS NOT NULL AND ${fresh}
+           THEN jsonb_build_object($3::text,floor(s.available::numeric/p.onec_units)) END AS store_stock,
+      CASE WHEN p.price>0 THEN p.stock::int END AS stock,
+      CASE WHEN p.price>0 THEN p.stock_snapshot_at ELSE s.checked_at END AS stock_snapshot_at,
+      s.tracked,s.available,NOT (${fresh}) AS stale,
+      (SELECT jsonb_agg(jsonb_build_object('id',lot.key,'label',d.label,'expiry',d.expiry::date,'free',lot.value)
+        ORDER BY d.expiry,lot.key)
+       FROM jsonb_each(s.lots::jsonb) lot LEFT JOIN public.onec_series d ON d.id::text=lot.key) AS lots
+    FROM public.products p LEFT JOIN public.onec_series_stock s ON ${sameGroup} AND s.warehouse::text=$2
+    WHERE p.id=ANY($1::int[]) AND ${allowed} ORDER BY p.id`,[ids,warehouse,store]);
+  const day=moscowDay();
+  const items=rows.map(p=>{
+    p.store_stock=amounts(p.store_stock);
+    if((p.available!=null&&!Number.isSafeInteger(Number(p.available)))||
+       p.lots?.some(l=>!Number.isSafeInteger(l.free)))p.tracked=null;
+    if(!p.store_stock&&p.available==null)p.tracked=null;
+    // forProduct resolves FEFO, shared packaging limits, expiry and duplicate
+    // series labels. Its public tokens never contain item, lot or warehouse GUIDs.
+    const item=forProduct(p,store,date>day?date:day,false);
+    return {...item,stock:p.stock,store_stock:p.store_stock,stock_snapshot_at:p.stock_snapshot_at};
+  });
+  return {items,stale:rows.some(p=>p.stale)};
+}
+const validId=n=>Number.isInteger(n)&&n>0&&n<=2147483647;
+function linesOf(data){
+  let lines=data.items;
+  if(lines==null&&typeof data.lines==='string'){
+    try{lines=JSON.parse(data.lines)}catch{return null}
+  }
+  if(!Array.isArray(lines)||!lines.length||lines.length>100||
+     !lines.every(l=>validId(l?.id)&&Number.isInteger(l.qty)&&l.qty>0&&l.qty<=999)||
+     new Set(lines.map(l=>l.id)).size!==lines.length)return null;
+  return lines;
+}
+
+// As on the legacy desk, only explicit choices allocate lots. Automatic
+// suggestions may be stale or in shortage; they are not a reservation.
+function checkChoices(lines,rows){
+  const used=new Map(),items=[];
+  for(const {id,sku,qty,seriesChoice:choice} of lines){
+    const row=rows.get(id);
+    if(!row||(row.sku||'')!==(sku||''))return {error:'Состав каталога изменился. Подберите товар заново.'};
+    const item={id,sku:row.sku,qty};
+    items.push(item);
+    if(choice==null)continue;
+    if(!validChoice(choice)||choice.reduce((n,l)=>n+l.packs,0)!==qty)
+      return {error:'Распределите по сериям ровно '+qty+' уп.'};
+    const fail=message=>({error:message,seriesNotice:{message,productId:id,qty,edit:false,
+      choice:choice.map(({key,packs})=>({key,packs}))}});
+    if(!row.tracked||row.unknown||row.stale)
+      return fail('Нет свежих остатков по сериям. Обновите данные или выберите автоматический подбор.');
+    const total=(used.get(row.group)||0)+qty*row.units;
+    if(total>row.availableUnits)return fail('Превышен общий остаток на складе. Проверьте количество и фасовку.');
+    used.set(row.group,total);
+    item.seriesChoice=[];
+    for(const {key,packs} of choice){
+      const lot=row.series.find(l=>l.key===key);
+      if(!lot)return fail('Серия недоступна на этом складе или на выбранную дату. Выберите серии заново.');
+      const k=row.group+'/'+key;
+      const allocated=(used.get(k)||0)+packs*row.units;
+      if(packs>lot.packs||allocated>lot.freeUnits)return fail(lot.label+' · недостаточно упаковок. Выберите серии заново.');
+      used.set(k,allocated);
+      item.seriesChoice.push({key,packs,label:lot.label});
+    }
+  }
+  return {items};
+}
+
+function createDesk(env){
+  const source=work=>readOnly(env.SHADOW_SOURCE_URL,env.SHADOW_PG_CA,work);
+  const settings={ONEC_PICKUP_WAREHOUSES:env.SHADOW_PICKUP_WAREHOUSES};
+  const map=new Map(stores.map(id=>[id,ref(warehouseFor(id,settings))]).filter(([,value])=>value));
+  const warehouses=[...map.keys()].map(id=>({id,name:warehouseLabel(id)}));
+  const options=()=>source(async db=>({warehouses,managers:await managers(db),pickup:await pickupRows(db)}));
+  let cached,until=0;
+  function stocks(){
+    if(!cached||Date.now()>=until){
+      until=Date.now()+30000;
+      cached=source(db=>stockRows(db,map)).catch(error=>{cached=null;throw error});
+    }
+    return cached;
+  }
+  async function inventory({ids,store,date=''}){
+    if(typeof ids==='string'&&/^[1-9]\d{0,9}(,[1-9]\d{0,9}){0,24}$/.test(ids))ids=ids.split(',').map(Number);
+    if(!Array.isArray(ids)||!ids.length||ids.length>25||!ids.every(validId)||
+       !stores.includes(store)||(date!==''&&!validDay(date)))return null;
+    if(!map.has(store))return {unavailable:true};
+    return source(db=>inventoryRows(db,ids,store,map.get(store),date));
+  }
+  async function validate(data){
+    const {orderWarehouse,order_manager,date=''}=data;
+    if(!map.has(orderWarehouse))return {error:'Выберите склад заказа.'};
+    if(date!==''&&!validDay(date))return {error:'Проверьте дату доставки.'};
+    const lines=linesOf(data);
+    if(!lines)return {error:'Проверьте товары и количество.'};
+    return source(async db=>{
+      if(data.pickup!=null&&!(await pickupRows(db)).some(r=>pickupKeys.every(k=>data.pickup[k]===r[k])))
+        return {error:'Пункт самовывоза изменился. Обновите форму и выберите его заново.'};
+      const list=await managers(db);
+      const manager=list.find(m=>m.value===order_manager)||null;
+      if(!manager&&(list.length||order_manager))return {error:'Выберите менеджера 1С. Привязка могла измениться.'};
+      const rows=await inventoryRows(db,lines.map(l=>l.id),orderWarehouse,map.get(orderWarehouse),date);
+      const result=checkChoices(lines,new Map(rows.items.map(p=>[p.id,p])));
+      return result.error?result:{orderWarehouse,manager,items:result.items};
+    });
+  }
+  async function diagnostics(){
+    return source(async db=>{
+      const stock=await stockRows(db,map);
+      const {rows:[counts]}=await db.query(`SELECT count(*)::int AS "seriesRows",
+          count(*) FILTER (WHERE s.tracked)::int AS tracked,
+          count(*) FILTER (WHERE ${fresh})::int AS fresh,
+          count(*) FILTER (WHERE s.tracked AND ${fresh} AND s.lots::jsonb<>'{}'::jsonb)::int AS "withLots"
+        FROM public.onec_series_stock s WHERE s.warehouse::text=ANY($1::text[])`,[[...map.values()]]);
+      return {readOnly:true,warehouses:warehouses.length,managers:(await managers(db)).length,
+        products:stock.size,withStock:[...stock.values()].filter(s=>s&&Object.keys(s).length).length,...counts};
+    });
+  }
+  return {options,stocks,inventory,validate,diagnostics};
+}
+module.exports={createDesk};

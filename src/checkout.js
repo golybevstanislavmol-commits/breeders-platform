@@ -1,3 +1,4 @@
+const { ADDR_FIELDS, METHODS, deliveryAssets, deliveryPanel, deliveryPrice } = require('./checkoutFields');
 const pickup = require('./pickup');
 const pickupView = require('./pickupView');
 // Корзина и оформление заказа «как на маркетплейсах»: выбор товаров галочками, отдельный шаг оформления
@@ -15,7 +16,7 @@ const { PAYMENTS, paymentNote, paymentOption, paymentLabel, isCustomPayment } = 
 const paymentSettings = require('./paymentSettings');
 const paymentSettingsView = require('./paymentSettingsView');
 const CONTACTS = { call: 'Позвонить', telegram: 'Telegram', whatsapp: 'WhatsApp' };
-const METHODS = { courier: 'Курьером', pickup: 'Самовывоз' };
+
 
 // Настройки оформления (админка → Заказы → «Доставка и оплата»), хранятся в settings.checkout.
 const DEFAULTS = {
@@ -56,11 +57,6 @@ function configFromForm(b, current = {}, errors = []) {
   };
 }
 
-function deliveryPrice(cfg, method, goods) {
-  if (method === 'pickup') return 0;
-  if (cfg.free_from != null && goods >= cfg.free_from) return 0;
-  return cfg.courier_price ?? 0;
-}
 const priceText = (p) => (p === 0 ? 'Бесплатно' : p == null ? 'Рассчитает менеджер' : rub(p));
 
 // Даты доставки — по московскому времени, начиная с завтрашнего дня.
@@ -84,7 +80,7 @@ const deliveryDay = d => d.delivery && !d.date ? 'По согласованию'
 const deliveryCost = d => d.delivery && d.delivery_price == null ? 'По согласованию' : priceText(d.delivery_price);
 
 // Адрес из полей формы одной строкой: «Москва, Ленина 5, кв. 12, подъезд 2, этаж 4, домофон 12К».
-const ADDR_FIELDS = [['city', 'Населённый пункт', 80], ['street', 'Улица и дом', 200], ['flat', 'Кв. / офис', 20], ['entrance', 'Подъезд', 10], ['floor', 'Этаж', 10], ['intercom', 'Домофон', 20]];
+
 function composeAddress(a) {
   return [a.city, a.street, a.flat && `кв. ${a.flat}`, a.entrance && `подъезд ${a.entrance}`, a.floor && `этаж ${a.floor}`, a.intercom && `домофон ${a.intercom}`]
     .filter(Boolean).join(', ');
@@ -281,21 +277,6 @@ function cartPage({ items, out, balance, tier, earn, rules = [] }) {
 }
 
 // ---------- Оформление ----------
-function deliveryAssets(dynamic) {
-  return html`<link rel="stylesheet" href="/deliveryCheckout.css?v=2">
-    <script defer src="/checkoutAddress.js?v=1"></script>
-    ${dynamic && html`<script defer src="/deliveryCheckout.js?v=9"></script>`}`;
-}
-
-function deliveryPanel(date = '') {
-  return html`<div class="dc" data-delivery-checkout data-initial-date="${/^\d{4}-\d{2}-\d{2}$/.test(date) ? date : ''}">
-    <input type="hidden" name="delivery_ticket" value="">
-    <div class="dc-status" role="status" aria-live="polite">Чтобы рассчитать доставку, включите JavaScript и укажите адрес.</div>
-    <div class="dc-days" role="group" aria-label="Дата доставки"></div>
-    <button class="dc-retry" type="button" hidden>Обновить расчёт</button>
-  </div>`;
-}
-
 function checkoutPage({ checkoutKey, items, offer, balance, tier, earn, cfg, saved, user, v = {}, errors = [] }) {
   const goods = totalFor(items);
   const count = items.reduce((s, i) => s + i.qty, 0);

@@ -297,7 +297,7 @@ window.deskLots = function ({cart, dialog, form, node, button, stockSeries, tota
       note.hidden = !suggest && !rejected;
       note.classList.toggle('is-ready', !isManual || (!invalid && selected === lotQty(line) && selected <= limit));
       if (!note.hidden) {
-        if (!isManual) note.textContent = 'Автоподбор заново распределит всю строку при отправке в 1С.';
+        if (!isManual) note.textContent = form.hasAttribute('data-shadow')?'Автоподбор по снимку без резерва в 1С.':'Автоподбор заново распределит всю строку при отправке в 1С.';
         else if (lotQty(line) > limit) note.textContent = 'Общего остатка не хватает. Выберите автоподбор или измените количество в заказе.';
         else if (suggest) note.textContent = 'Можно сохранить ' + available + ' из ' + lotQty(line) + ' шт. ' +
           (count(options) < lotQty(line) ? 'Других годных серий не хватает.' : 'Выберите, из какой серии добавить ещё ' + deficit + ' шт.');
@@ -322,7 +322,8 @@ window.deskLots = function ({cart, dialog, form, node, button, stockSeries, tota
       el('manual').setAttribute('aria-pressed', String(value));
       el('reset').disabled = !value;
       el('hint').textContent = value ? 'Укажите количество в каждой серии или нажмите «Всё» для одной серии.'
-        : 'Сначала подбираем серии с ближайшим сроком годности. При оформлении проверим остатки в 1С.';
+        : form.hasAttribute('data-shadow')?'Сначала серии с ближайшим сроком годности. Остатки по последнему снимку.':
+          'Сначала подбираем серии с ближайшим сроком годности. При оформлении проверим остатки в 1С.';
       for (const {input, preview} of inputs) {
         input.hidden = !value;
         preview.hidden = value;

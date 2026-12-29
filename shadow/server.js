@@ -35,7 +35,8 @@ function start(env){
   const store=openStore(file,env.SHADOW_KEY);
   const access=ownerAccess(env);
   const sync=synchronizer(store,env,{access});
-  const server=web({store,catalog:sync.catalog,status:sync.status,audit:sync.audit,inspection:sync.inspection,reportAccess:env.SHADOW_REPORT_ACCESS,access,training:env.SHADOW_MODE==='training',publicHost:env.RAILWAY_PUBLIC_DOMAIN});
+  const server=web({store,desk:env.SHADOW_MODE==='mirror'?require('./deskData').createDesk(env):null,
+    catalog:sync.catalog,status:sync.status,audit:sync.audit,inspection:sync.inspection,reportAccess:env.SHADOW_REPORT_ACCESS,access,training:env.SHADOW_MODE==='training',publicHost:env.RAILWAY_PUBLIC_DOMAIN});
   let stop;
   server.listen(8080,'::',()=>{
     console.log('Shadow listener ready. External effects disabled.');

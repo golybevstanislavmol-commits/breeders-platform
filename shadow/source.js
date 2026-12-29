@@ -365,7 +365,7 @@ async function readCatalog(url,{ca}={}){
     // Keep the explanation for exact SKU searches separate from the assortment.
     // A hidden package has no purchase path, price amount or media URL here.
     const {rows:excluded}=await db.query(`SELECT id,sku,brand,name,pack,active IS TRUE AS active,
-        price=0 AS unpriced,onec_ref,onec_pack,onec_variant,onec_units,
+        price=0 AS unpriced,barcode,category,pet,features,image,images,onec_ref,onec_pack,onec_variant,onec_units,
         (price>0) IS TRUE AS priced,
         (onec_issue IS NULL AND onec_ref IS NOT NULL AND onec_pack IS NOT NULL) AS linked,
         (image IS NOT NULL OR jsonb_array_length(images)>0) IS TRUE AS illustrated
@@ -374,4 +374,4 @@ async function readCatalog(url,{ca}={}){
     return {rows,excluded,...totals,readOnly:true,source:sourceId(url)};
   });
 }
-module.exports = { scan, sourceId, readOwner, scanArchive, readCatalog };
+module.exports = { scan, sourceId, readOwner, scanArchive, readCatalog, readOnly };

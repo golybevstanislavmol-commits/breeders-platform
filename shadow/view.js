@@ -145,7 +145,7 @@ function list({status,rows,total,page=1,pageSize=30,q='',token,manager=false,tri
     ${status.source==='error' && status.syncedAt && html`<p role="alert">Обновить заказы с сайта не удалось. Показаны данные последней успешной синхронизации.</p>`}
     ${status.failed > 0 && html`<p role="alert">Не удалось обновить документы 1С. Число затронутых заказов · ${status.failed}. Сведения по ним могут быть неполными или устаревшими.</p>`}
     ${trials?.length>0&&html`<details class="panel"><summary>Заказы V2 только в теневой версии · последние ${trials.length}</summary>
-      ${trials.map(r=>html`<p><a href="/manager/v2-orders/${r.id}">${r.buyer} · ${rub(cents(r.total))} · ${time(r.created)}</a></p>`)}</details>`}
+      ${trials.map(r=>html`<p><a href="/manager/v2-orders/${r.id}">${r.buyer} · ${r.draft?'Заявка без цен':rub(cents(r.total))} · ${time(r.created)}</a></p>`)}</details>`}
     ${!manager&&html`<section class="stats" aria-label="Сводка">
       <div>Заказов<strong>${status.count}</strong></div><div>Изменений<strong>${status.changes}</strong></div>
       <div>Расхождений<strong class="${status.different ? 'alert' : ''}">${status.different}</strong></div>

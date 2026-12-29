@@ -1,0 +1,224 @@
+'use strict';
+
+const test=require('node:test');
+const assert=require('node:assert/strict');
+const {randomBytes,randomUUID}=require('node:crypto');
+const {web}=require('../http');
+const {openStore}=require('../store');
+const {build}=require('../catalog');
+const {base}=require('../v2Checkout');
+
+const warehouse='Варшавка',manager={id:7,revision:1,name:'Тестовый менеджер',value:'7:1'};
+const lot={key:'1'.repeat(32),label:'Тестовая серия',packs:3,freeUnits:3};
+const priced={id:1,sku:'34200059',qty:1,price:6354,seriesChoice:null};
+const manual={id:2,sku:'34100028',qty:1,price:0,customPrice:'8017,25',seriesChoice:null};
+const client='u27';
+const newPath=base+'/new';
+function mockDesk(){
+  const checks=[];
+  const stocks=new Map([[1,{[warehouse]:4}],[2,{[warehouse]:3}]]);
+  return {
+    checks,options:async()=>({pickup:[{point:'Варшавка',city:'Москва',address:'Пример, 42',hours:'10–19',note:''}],warehouses:[{id:warehouse,name:'Москва'}],managers:[manager]}),
+    stocks:async()=>stocks,
+    inventory:async({ids,store})=>store===warehouse&&String(ids)==='2'?
+      {items:[{id:2,sku:manual.sku,store_stock:stocks.get(2),series:[lot],tracked:true}],stale:false}:null,
+    async validate({order_manager,orderWarehouse,items}){
+      checks.push({order_manager,orderWarehouse,items});
+      if(order_manager!==manager.value||orderWarehouse!==warehouse)return {error:'Склад или менеджер изменился.'};
+      if(items.some(p=>p.seriesChoice?.some(s=>s.key!==lot.key||s.packs>lot.packs)))return {error:'Серия недоступна.'};
+      return {orderWarehouse,manager,items:items.map(({id,sku,qty,seriesChoice})=>({id,sku,qty,
+        ...(seriesChoice&&{seriesChoice:seriesChoice.map(s=>({...s,label:lot.label}))})}))};
+    }
+  };
+}
+
+async function fixture(t){
+  const store=openStore(':memory:',randomBytes(32).toString('base64url'));
+  const row={id:'42',events:[],order:{id:42,user_id:27,status:'delivered',total:'3000',
+    details:{method:'courier',addr:{city:'Москва',street:'Тестовая, 1',flat:'8',intercom:'private-door'}}},
+    related:{buyer:{id:27,name:'Тестовый покупатель',phone:'+79000000001',city:'Москва',email:'private-email'}}};
+  store.page([row]);
+  store.publish({count:1,readOnly:true,source:'test'},new Date().toISOString());
+  const make=line=>({id:line.id,sku:line.sku,cents:line.price*100,pack:'17 кг',name:'Корм',brand:'BOWL WOW',
+    active:!!line.price,linked:true,onec_ref:randomUUID(),onec_pack:randomUUID(),onec_units:1,
+    priced:!!line.price,unpriced:!line.price});
+  const report={source:'test',readOnly:true,expected:1,rows:[make(priced)],excluded:[make(manual)]};
+  let snapshot=build(report,'test',Date.now());
+  const desk=mockDesk();
+  const before=store.get('42');
+  const server=web({store,desk,catalog:()=>snapshot,status:()=>store.status(),training:false,
+    access:{login:async(_,secret)=>secret==='fixture'?{id:7}:null,current:async()=>true}});
+  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+  t.after(()=>{
+    server.close();
+    server.closeAllConnections();
+    store.close();
+  });
+  const origin='http://127.0.0.1:'+server.address().port;
+  let cookie='';
+  async function visit(path,body){
+    assert.ok(typeof path==='string'&&path.startsWith('/')&&new URL(path,origin).origin===origin);
+    return fetch(origin+path,{redirect:'manual',headers:{origin,cookie},
+      ...(body&&{method:'POST',body:new URLSearchParams(body)})});
+  }
+  const hidden=(html,name)=>html.match(new RegExp('name="'+name+'" value="([^"]+)"'))?.[1];
+  async function form(){
+    const response=await visit(base);
+    assert.equal(response.status,200);
+    assert.equal(response.headers.get('referrer-policy'),'same-origin');
+    const html=await response.text();
+    const key=hidden(html,'key'),token=hidden(html,'token');
+    assert.ok(key&&token,'both the CSRF token and operation key must be in the form');
+    return {html,key,token};
+  }
+  async function login(){
+    const response=await visit('/login',{password:'fixture',catalog:'manager'});
+    assert.equal(response.status,303);
+    cookie=response.headers.get('set-cookie').split(';')[0];
+    return form();
+  }
+  return {store,desk,before,form,visit,login,report,
+    stale(){snapshot.stale=true;},
+    reprice(){const changed={...report,rows:[{...report.rows[0],cents:111100}]};
+      snapshot=build(changed,'test',Date.parse(snapshot.at)+1000);}
+  };
+}
+
+const order=({token,key},lines=[priced])=>({token,key,revision:'shadow',subject:client,
+  order_manager:manager.value,orderWarehouse:warehouse,method:'pickup',point:'0',payment:'qr_cash',
+  who:'me',points:'0',expected_delivery:'0',lines:JSON.stringify(lines)});
+const draft=({token,key})=>({token,key,subject:'new',name:'Новый покупатель',phone:'+79000000009',
+  kennel_names:'',lines:JSON.stringify([{id:2,sku:manual.sku,qty:2}])});
+async function rejected(response){
+  const text=await response.text();
+  assert.ok([400,409].includes(response.status),response.status+' '+text.slice(0,120));
+  const data=JSON.parse(text);
+  assert.ok(data.error&&!data.url);
+}
+async function saved(response){
+  const text=await response.text();
+  assert.equal(response.status,200,text.slice(0,160));
+  const {url,error}=JSON.parse(text);
+  assert.ok(!error&&url?.startsWith(base+'/'));
+  return url;
+}
+
+test('Вход открывает единый экран, поиск клиентов, адресов, товаров и серий работает внутри сессии',async t=>{
+  const {login,visit,report}=await fixture(t);
+  assert.equal((await visit(base+'/products?browse=1')).status,403);
+  assert.equal((await visit(newPath,{})).status,403);
+  const {html,token,key}=await login();
+  for(const id of ['df-client','df-picker-open','df-product','df-filters','df-full-address','df-lots']){
+    assert.ok(html.includes('id="'+id+'"'),id);
+  }
+  assert.match(html,/name="orderWarehouse"/);
+  assert.match(html,/name="order_manager"/);
+  assert.match(html,/value="7:1"/);
+  assert.doesNotMatch(html,/private-door|private-email|Тестовый покупатель/);
+  const preset=await visit(base+'/create/27?from=42');
+  assert.equal(preset.status,200);
+  const presetHtml=await preset.text();
+  assert.match(presetHtml,/Тестовый покупатель/);
+  assert.doesNotMatch(presetHtml,/private-door|private-email/);
+  assert.equal((await visit(base+'/create/28?from=42')).status,403);
+  assert.equal((await visit(base+'/clients',{q:'42'})).status,403);
+  assert.equal((await visit(base+'/addresses',{subject:client})).status,403);
+  assert.equal((await visit(newPath,order({key,token:'wrong'}))).status,403);
+  for(const [suffix,body] of [['',{q:'№ 42'}],['?info=phone',{phone:'8 (900) 000-00-01',search:'1'}]]){
+    const found=await visit(base+'/clients'+suffix,{token,...body});
+    assert.equal(found.status,200);
+    const {items}=await found.json();
+    assert.deepEqual(items.map(c=>c.subject),[client]);
+    assert.equal(items[0].hasAddresses,true);
+    assert.doesNotMatch(JSON.stringify(items),/Тестовая, 1|private-/);
+  }
+  const address=await (await visit(base+'/addresses',{token,subject:client})).json();
+  assert.deepEqual(address.items.map(a=>a.street),['Тестовая, 1']);
+  assert.doesNotMatch(JSON.stringify(address),/private-/);
+  const query=new URLSearchParams({browse:'1',available:warehouse,q:manual.sku});
+  const products=await (await visit(base+'/products?'+query)).json();
+  assert.deepEqual(products.items.map(p=>[p.id,p.price,p.manualPrice,p.store_stock[warehouse]]),[[2,0,true,3]]);
+  const pack=report.excluded[0];
+  for(const ref of [pack.onec_ref,pack.onec_pack])assert.ok(!JSON.stringify(products).includes(ref));
+  query.set('facets','1');
+  const filter=await (await visit(base+'/products?'+query)).json();
+  assert.equal(filter.total,1);
+  assert.ok(filter.groups.some(g=>g.key==='brand'));
+  const inventory=await (await visit(base+'/product-series?'+new URLSearchParams({ids:'2',store:warehouse,date:''}))).json();
+  assert.equal(inventory.items[0].series[0].key,lot.key);
+});
+
+test('Сохранение отклоняет подмену цены, покупателя, менеджера, серии и устаревший прайс',async t=>{
+  const {store,before,visit,login,form,reprice,stale}=await fixture(t);
+  await login();
+  for(const changes of [
+    {key:randomUUID()}, {lines:'[]'}, {lines:JSON.stringify([priced,priced])},
+    {subject:'u28'}, {subject:'c27'}, {order_manager:'7:2'}, {orderWarehouse:'Чужой склад'},
+    {lines:JSON.stringify([{...priced,qty:0}])}, {lines:JSON.stringify([{...priced,price:0}])},
+    {lines:JSON.stringify([{...priced,price:1}])}, {lines:JSON.stringify([{...priced,customPrice:'1'}])},
+    {lines:JSON.stringify([{...manual,customPrice:''}])}, {lines:JSON.stringify([{...manual,customPrice:'0,00'}])},
+    {lines:JSON.stringify([{...manual,customPrice:'0'}])}, {lines:JSON.stringify([{...priced,sku:manual.sku}])},
+    {lines:JSON.stringify([{...manual,seriesChoice:[{key:'f'.repeat(32),packs:1}]}])}
+  ]){
+    await rejected(await visit(newPath,{...order(await form()),...changes}));
+  }
+  const old=order(await form());
+  reprice();
+  await rejected(await visit(newPath,old));
+  const expired=order(await form());
+  stale();
+  await rejected(await visit(newPath,expired));
+  assert.equal(store.trials().length,0);
+  assert.deepEqual(store.get('42'),before);
+});
+
+test('Заявка до одобрения сохраняет состав без цен и не создаёт второй экземпляр при повторе',async t=>{
+  const {store,desk,login,visit,before}=await fixture(t);
+  const body=draft(await login());
+  const conflict=await visit(newPath,{...body,phone:'+79000000001'});
+  assert.equal(conflict.status,409);
+  assert.equal((await conflict.json()).phoneConflict,true);
+  const url=await saved(await visit(newPath,body));
+  assert.equal(await saved(await visit(newPath,body)),url);
+  const receipt=await visit(url);
+  assert.equal(receipt.status,200);
+  const html=await receipt.text();
+  assert.match(html,/Заявка сохранена в теневой версии/);
+  assert.match(html,/34100028/);
+  assert.doesNotMatch(html,/₽/);
+  assert.equal(desk.checks.length,0);
+  assert.equal(store.trials().length,1);
+  assert.deepEqual(store.get('42'),before);
+});
+
+test('Нативная форма и расчёт V2 сохраняют смешанный заказ с ручной ценой один раз',async t=>{
+  const {store,desk,login,visit,before}=await fixture(t);
+  const body=order(await login(),[priced,{...manual,seriesChoice:[{key:lot.key,packs:1}]}]);
+  const [url,repeat]=await Promise.all([visit(newPath,body).then(saved),visit(newPath,body).then(saved)]);
+  assert.equal(repeat,url);
+  assert.equal(await saved(await visit(newPath,body)),url);
+  await rejected(await visit(newPath,{...body,lines:JSON.stringify([priced])}));
+  assert.equal(desk.checks.length,1);
+  assert.equal(store.trials().length,1);
+  const [result]=store.trials();
+  assert.equal(result.total,14371.25);
+  assert.match(result.details.address,/Пример, 42/);
+  const line=result.items.find(i=>i.sku===manual.sku);
+  assert.equal(line.unit,801725);
+  assert.equal(line.manual,true);
+  assert.equal(line.base_price,0);
+  assert.deepEqual(line.seriesChoice,[{label:lot.label,packs:1}]);
+  assert.equal(result.details.orderWarehouse,warehouse);
+  assert.equal(result.details.managerName,manager.name);
+  assert.equal(result.details.managerRevision,1);
+  assert.equal(desk.checks[0].order_manager,manager.value);
+  assert.equal(desk.checks[0].orderWarehouse,warehouse);
+  const receipt=await visit(url);
+  assert.equal(receipt.status,200);
+  const html=await receipt.text();
+  assert.match(html,/34100028/);
+  assert.match(html,/34200059/);
+  assert.doesNotMatch(html,/Начислим баллов|Тестовый пункт|Уточняем/);
+  assert.doesNotMatch(html,/private-/);
+  assert.deepEqual(store.get('42'),before);
+});

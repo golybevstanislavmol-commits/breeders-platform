@@ -208,4 +208,4 @@ async function apply(db,items,json,details,order,resolveWarehouse=warehouseFor){
     if(item.seriesChoice.length!==choice.length)fail(item.name+' · серия недоступна на этом складе или на выбранную дату. Выберите серии заново.',item,choice);
   }
 }
-module.exports={search,assigned,apply,validChoice,forEditor,notice,alternatives};
+module.exports={search,assigned,apply,validChoice,forEditor,notice,alternatives,forProduct};

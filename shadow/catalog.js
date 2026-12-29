@@ -36,6 +36,7 @@ function build(report,source,now){
   const unpriced=(report.excluded||[]).filter(p=>p.unpriced&&linked(p));
   packages.set(snapshot,[...report.rows.filter(linked),...unpriced].map(p=>({
     id:p.id,sku:p.sku,brand:p.brand,name:p.name,pack:p.pack,cents:Number(p.cents||0),
+    barcode:p.barcode,category:p.category,pet:p.pet,features:p.features,cover:cover(p),
     active:p.active??true,item:p.onec_ref,variant:p.onec_variant,unit:p.onec_pack,factor:p.onec_units
   })));
   return snapshot;

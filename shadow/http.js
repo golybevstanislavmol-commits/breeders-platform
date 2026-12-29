@@ -34,11 +34,12 @@ function parseDraft(b){
     typeof b.note!=='string'||b.note.length>500)return null;
   return {status:b.status,total:Number(b.total.replace(',','.')).toFixed(2),note:b.note.trim()};
 }
-function web({store,status,catalog=()=>null,audit=()=>null,inspection=()=>null,reportAccess,access,training=false,publicHost,clock=Date.now}){
+function web({store,desk,status,catalog=()=>null,audit=()=>null,inspection=()=>null,reportAccess,access,training=false,publicHost,clock=Date.now}){
   if(!access?.login||!access.current)throw Error('ACCESS');
   const loginPage=(error=false,catalogKind)=>views.login({error,training,catalogKind});
   const sessions=new Map();
   const checkout=training?null:v2.checkout();
+  let geoProbe;
   let consumed=false;
   const until=/^\d{13}\.[\w-]{43}$/.test(reportAccess||'')?Number(reportAccess.slice(0,13)):0;
   let failures=[],active=0;
@@ -100,7 +101,18 @@ function web({store,status,catalog=()=>null,audit=()=>null,inspection=()=>null,r
         // Only a bounded sample of already public, strictly allow-listed CDN
         // images. The regular readiness response never includes product data.
         const checks=require('./catalog');
-        if(checkout&&req.headers['x-catalog-check']==='manager-order'){
+        const check=req.headers['x-catalog-check'];
+        if(desk&&checkout&&(check==='desk'||check==='geosuggest')){
+          if(snapshot.stale||!snapshot.readOnly)return send(503);
+          const release=require('./desk');
+          try{
+            if(check==='geosuggest'&&(!geoProbe||geoProbe.until<=clock()))
+              geoProbe={until:clock()+60000,probe:release.geoCheck()};
+            const result=await (check==='desk'?release.diagnostics(desk,snapshot):geoProbe.probe);
+            return send(200,JSON.stringify(result),'application/json');
+          }catch{return send(503)}
+        }
+        if(checkout&&check==='manager-order'){
           if(snapshot.stale||!snapshot.readOnly)return send(503);
           try{return send(200,JSON.stringify(await checkout.verify(snapshot)),'application/json')}
           catch{return send(503)}
@@ -127,8 +139,9 @@ function web({store,status,catalog=()=>null,audit=()=>null,inspection=()=>null,r
     const cookie=(s,age)=>name+'='+s+'; Path=/; HttpOnly; SameSite=Strict; Max-Age='+age+(secure?'; Secure':'');
     if(req.method!=='GET'&&req.method!=='POST')return send(405);
     const post=req.method==='POST';
-    if(checkout&&!post&&v2.assets.has(path)){
-      const asset=v2.assets.get(path);return send(200,asset.body,asset.type);
+    const assetPath=path.replace(/\?v=\d+$/,'');
+    if(checkout&&!post&&v2.assets.has(assetPath)){
+      const asset=v2.assets.get(assetPath);return send(200,asset.body,asset.type);
     }
     if(!post&&path==='/style.css')return send(200,css,'text/css');
     if(post&&(req.headers.origin!==origin||req.headers['sec-fetch-site']&&req.headers['sec-fetch-site']!=='same-origin'))return send(403);
@@ -136,7 +149,7 @@ function web({store,status,catalog=()=>null,audit=()=>null,inspection=()=>null,r
     for(const [sid,s] of sessions)if(s.expires<=now)sessions.delete(sid);
     const sid=(req.headers.cookie||'').split(/;\s*/).find(s=>s.startsWith(name+'='))?.slice(name.length+1);
     const session=sessions.get(sid)?.origin===origin?sessions.get(sid):null;
-    const b=post?await form(req,checkout&&path.startsWith(v2.base+'/create/')?65536:8192):null;
+    const b=post?await form(req,desk&&path===v2.base+'/new'?512*1024:checkout&&path.startsWith(v2.base+'/create/')?65536:8192):null;
     if(post&&!b)return send(400);
     const catalogRole=value=>value==='breeder'||value==='owner'?value:null;
     const query=!post&&/^\/catalog(?:\?|$)/.test(path)?new URLSearchParams(path.slice(8)):null;
@@ -182,9 +195,54 @@ function web({store,status,catalog=()=>null,audit=()=>null,inspection=()=>null,r
     if(checkout&&post&&path===v2.base+'/addresses/suggest'){
       if(Object.keys(b).some(k=>!['city','street','token'].includes(k))||
          b.city?.length>120||b.street?.length>300)return send(422);
-      const result=await require('./addressHints').suggest(b);
+      const result=await require('./addressHints').suggest(b,{interactive:!!desk&&secure,session});
       if(session!==sessions.get(sid)||session.expires<=clock())return send(403);
       return send(200,JSON.stringify(result),'application/json');
+    }
+    if(desk&&checkout&&(path===v2.base||path.startsWith(v2.base+'/'))){
+      const u=new URL(path,'http://localhost'),route=u.pathname.slice(v2.base.length);
+      const lookup=require('./deskLookup'),deskView=require('./desk');
+      const current=()=>session===sessions.get(sid)&&session.expires>clock();
+      const json=(data,status=200)=>current()?send(status,JSON.stringify(data),'application/json'):send(403);
+      if(post&&route==='/clients'){
+        if(u.searchParams.get('info')==='points')return json({balance:0,maxPct:0,earnPct:0,offers:[]});
+        return json(lookup.clients(store,b));
+      }
+      if(post&&route==='/addresses')return json(lookup.addresses(store,b.subject));
+      if(!post&&/^\/[0-9a-f-]{36}$/.test(route)){
+        const record=store.trial(route.slice(1));
+        return record?send(200,v2.receipt(record)):send(404);
+      }
+      const snapshot=catalog();
+      if(!snapshot||snapshot.stale)return json({error:'Обновляем каталог. Попробуйте ещё раз.'},409);
+      try{
+        if(!post&&route==='/products')return json(lookup.products(snapshot,u.searchParams,await desk.stocks()));
+        if(!post&&route==='/product-series'){
+          const data=await desk.inventory(Object.fromEntries(u.searchParams));
+          return data?json(data):json({error:'Проверьте склад и товары.'},400);
+        }
+        if(post&&route==='/new'){
+          const data=await deskView.submit({session,sid,store,desk,snapshot,b,checkout,valid:current});
+          return json(data,data.error?409:200);
+        }
+        if(post)return json({error:'Откройте новую форму заказа.'},409);
+        const match=route.match(/^\/create\/([1-9]\d{0,9})$/);
+        let client=null;
+        if(match){
+          const source=store.get(u.searchParams.get('from')),buyer=v2.buyerOf(source);
+          if(!buyer||buyer.id!==Number(match[1]))return send(403);
+          client=lookup.client(store,'u'+buyer.id);
+          if(!client)return send(403);
+        }else if(route!==''&&route!=='/'&&route!=='/new')return send(404);
+        const options=await desk.options();
+        if(!current())return send(403);
+        res.setHeader('Content-Security-Policy',res.getHeader('Content-Security-Policy')+
+          "; script-src 'self'; connect-src 'self'; img-src "+imgSrc);
+        return send(200,deskView.page(options,session,client));
+      }catch{
+        if(!post&&['','/','/new'].includes(route))return send(503,'Данные заказа временно недоступны. Обновите страницу.','text/plain');
+        return json({error:'Не удалось проверить заказ. Попробуйте ещё раз.'},503);
+      }
     }
     if(checkout&&path.startsWith(v2.base+'/')){
       const match=path.match(/^\/manager\/v2-orders\/create\/([1-9]\d{0,9})\?from=([1-9]\d{0,14})(?:&attempt=([0-9a-f-]{36}))?$/);

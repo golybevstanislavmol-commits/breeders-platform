@@ -13,7 +13,10 @@ function links(kind){
   const result={...urls};
   if(kind==='owner'){
     delete result.kennels;delete result.families;
-  }else result.calendar='/app/home/kennels';
+  }else{
+    result.calendar='/app/site/calendar';
+    result.promo='/app/home/promotions';
+  }
   return result;
 }
 function settings(kind,prefs){
@@ -154,6 +157,13 @@ function kennels({options,k,page,animals,litters,babies,calendar,inquiries}){
       <p>${[k.city,k.street,k.breeds].filter(Boolean).join(' · ')}</p>
       ${k.adults!=null&&html`<p>Взрослых · ${k.adults} · Малышей · ${k.babies}</p>`}
       ${k.food&&html`<p>Привычный корм · ${k.food} ${k.pack}</p>`}
+      <form method="post" action="/app/site/switch" class="iam-actions">${id(k.id,'kennel')}
+        <button class="link" name="section" value="settings">Редактор сайта</button>
+        <button class="link" name="section" value="animals">Животные</button>
+        <button class="link" name="section" value="gallery">Галерея</button>
+        <button class="link" name="section" value="calendar">Открыть календарь</button>
+        <button class="link" name="section" value="inquiries">Заявки и очередь</button>
+      </form>
       <h3>Животные</h3>${animals.map(a=>html`<p>${a.name}</p>`)}
       <h3>Помёты и наборы</h3>${litters.map(a=>html`<p><a href="/app/profile/litters?id=${a.id}">${a.breed||'Помёт'} ${date(a.birth_date)}</a>
         ${a.requested>0&&html`<br>Запрошено наборов · ${a.requested} · ${a.verified_at?'Помёт подтверждён':'Помёт на проверке'}`}</p>`)}
@@ -161,9 +171,13 @@ function kennels({options,k,page,animals,litters,babies,calendar,inquiries}){
         <strong>${o.name}</strong>${o.status==='available'?html`${flag('publish','Показать на странице',o.visible)}
           ${flag('departed','Уехал домой')}${btn('baby','Применить')}`:'Не предлагается'}</form>`)}
       <h3>Календарь</h3>${calendar.map(x=>html`<p>${date(x.date)} · ${x.title}</p>`)}
-      <h3>Обращения</h3>${inquiries.map(x=>html`<p><strong>${x.name||'Малыш'} · ${x.contact}</strong> · ${date(x.created_at)}<br>${x.message}</p>`)}
+      <h3>Обращения</h3>${inquiries.map(x=>html`<p><strong>${x.name||'Заявка'} · ${x.contact}</strong> · ${date(x.created_at)}
+        · ${{new:'Новая',waitlist:'В очереди',matched:'Малыш подобран'}[x.status]}<br>
+        ${[x.phone,x.email].filter(Boolean).join(' · ')} ${x.message}</p>`)}
       <h3>Публичная страница</h3>
-      <p>${page?.published?html`<a href="/nurseries/${k.slug}">Открыть страницу</a>`:'Страница пока закрыта.'}</p>
+      <p>${page?.published?html`<a href="/nurseries/${k.slug}">Открыть страницу клуба</a>`:'Страница клуба пока закрыта.'}
+        · ${k.published?html`<a href="/k/${k.slug}">Открыть сайт питомника</a>`:'Сайт питомника закрыт.'}</p>
+      <p>Публикация открывает только страницу клуба. Снятие закрывает оба адреса.</p>
       <p>Сохраните черновик перед просмотром. На странице для посетителей он появится только после публикации.</p>
       <form method="post" class="form" enctype="multipart/form-data">${id(k.id,'kennelId')}
         <label>Описание<textarea name="description">${d.description}</textarea></label>${flag('shareDescription','Показывать описание',d.shareDescription)}
@@ -173,7 +187,7 @@ function kennels({options,k,page,animals,litters,babies,calendar,inquiries}){
         ${btn('draft','Сохранить черновик')}
         ${page&&html`<a href="/app/home/kennels/${k.id}/preview">Как видят посетители</a>`}
         ${flag('confirm','Подтверждаю размещение выбранных сведений')}${btn('publish','Опубликовать')}
-        ${page?.published&&btn('unpublish','Снять с публикации')}
+        ${(page?.published||k.published)&&btn('unpublish','Снять с публикации оба адреса')}
       </form></section>`}
     <form class="form panel home-club" method="post"><label>Название питомника<input name="title" maxlength="120" required></label>
       <label>Вид животных<select name="species" required><option value="dog">Собаки и щенки</option><option value="cat">Кошки и котята</option></select></label>

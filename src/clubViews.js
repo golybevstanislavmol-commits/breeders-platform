@@ -6,7 +6,8 @@ function navigation(req) {
   const u = req.user;
   if(!u) return html`<a href="/rules">Как вступить</a><a class="btn small" href="/login">Войти</a>`;
   if(u.is_admin || isStaff(u)) return html`${isStaff(u) && html`<a href="/manager/applications">Заявки</a>`}
-    <a href="/manager/v2-orders">Заказы</a><a href="/manager/crm">Отдел</a><a href="/manager/repeat">Повторы</a><a href="/manager/v2-kits">Наборы</a><a href="/manager/sku">Остатки</a>
+    <a href="/manager/v2-orders">Заказы</a><a href="/manager/crm">Отдел</a><a href="/manager/repeat">Повторы</a><a href="/manager/v2-kits">Наборы</a><a href="/manager/catalog">Каталог</a><a href="/manager/sku">Остатки</a>
+    ${isStaff(u)&&html`<a href="/manager/profile">Профиль</a>`}
     <a href="/manager/v2-contacts">${u.is_admin||isLead(u)?'Контакты':'Мой контакт'}</a>
     ${(u.is_admin || isLead(u)) && html`<a href="/manager/v2-notifications">Уведомления</a><a href="/manager/applications/settings">Срок проверки</a><a href="/manager/terms">Акции</a>`}
     ${u.is_admin && html`<a href="/admin/home">Модерация</a><a href="/admin/kits">Мой малыш</a><a href="/admin/exchange">Тестовый обмен</a><a href="/admin/shipping">Доставка</a><a href="/admin/levels">Уровни</a><a href="/admin/sku">Товары</a><a href="/admin/iam-sms">Тестовые коды</a><a href="/admin">Администрирование</a>`}
@@ -14,7 +15,10 @@ function navigation(req) {
   const m = req.iam;
   return html`${m && m.status !== 'denied' && html`<a href="/app/shop">Каталог</a><a href="/app/cart">Корзина</a>`}
     ${m?.status==='approved' && (m.kind==='owner' ? html`<a href="/app/home/pets">Мои питомцы</a>` :
-       html`<a href="/app/invitations">Пригласить владельца</a><a href="/app/home/kennels">Мой питомник</a><a href="/app/profile/litters">Помёты и наборы</a>`)}
+       html`<a href="/app/invitations">Пригласить владельца</a><a href="/app/home/colleague">Пригласить коллегу</a>
+        <a href="/app/home/kennels">Мой питомник</a><a href="/app/site">Редактор питомника</a>
+        <a href="/app/site/inquiries">Заявки питомника</a><a href="/app/site/calendar">Календарь питомника</a>
+        <a href="/app/profile/litters">Помёты и наборы</a><a href="/app/home/promotions">Акции клуба</a>`)}
     ${m?.status==='approved' && html`<a href="/app/home">Кабинет</a><a href="/app/orders">Заказы</a><a href="/app/reviews">Отзывы</a><a href="/app/orders/notifications">Уведомления</a><a href="/app/checkout/addresses">Адреса</a><a href="/app/profile/level">Уровень и баллы</a>`}
     <a href="/app/profile">Профиль</a>`;
 }

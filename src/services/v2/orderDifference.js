@@ -12,7 +12,7 @@ function capture(order,document){
    return {lineId:i.lineId,sku:i.sku,qty:i.qty,cash:i.cash,name:product?.name,pack:product?.pack,
      unit:product?.unit,gift:product?.gift||0};
  });
- return {items,total:document.total,method:document.method,
+ return {items,total:document.total,method:document.method,...(d.paymentLabel&&{paymentLabel:d.paymentLabel}),
    date:document.method==='pickup'?d.date||d.desiredDate||null:document.date,interval:d.interval||null};
 }
 function index(items){
@@ -44,7 +44,8 @@ function compare(initial,current){
  const date=doc=>[(!full&&doc.method==='pickup'?'':doc.date?.split('-').reverse().join('.')),full&&doc.interval].filter(Boolean).join(' · ');
  const day=change(date(initial),date(current)),fee=change(a.fee,b.fee);
  const method=change(initial.method,current.method),total=change(initial.total,current.total);
- return {showDiff:!!(lines.length||method||day||fee||total),lines,day,method,fee,total,
+ const payment=initial.paymentLabel&&current.paymentLabel&&change(initial.paymentLabel,current.paymentLabel);
+ return {showDiff:!!(lines.length||method||day||fee||total||payment),lines,day,method,fee,total,...(payment&&{payment}),
     delta:current.total-initial.total};
 }
 const price=value=>rub(value/100);
@@ -66,6 +67,7 @@ function render(changes,headers=['При подтверждении','Сейча
    <div class="ord-pair"><b>${headers[0]}</b><b>${headers[1]}</b></div>
    ${lines.map(r=>pair(!r.before?'Добавлено':!r.after?'Убрано':r.before.sku!==r.after.sku?'Замена':'Товар',r,product))}
    ${pair('Получение',method,mode)}
+   ${pair('Способ оплаты',changes.payment,label=>label)}
    ${pair('Дата',day,d=>d||'По согласованию')}
    ${pair('Стоимость доставки',fee,price)}
    ${pair('Итого',total,price)}

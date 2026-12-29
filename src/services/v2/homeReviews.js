@@ -140,7 +140,10 @@ async function moderate(db,actor,b){
       const post=await db.query(`INSERT INTO level_lots(user_id,kind,source,amount,version_id)
         SELECT $1::integer,$2,$3::text,$4,$5 WHERE NOT EXISTS(
           SELECT FROM level_lots WHERE user_id=$1 AND source=$3)
-        ON CONFLICT DO NOTHING`,[r.user_id,r.kind,'review:'+r.product_id,points,q.version]);
+        AND NOT EXISTS(SELECT FROM reviews old JOIN points p ON p.user_id=old.user_id
+          AND p.ref_type='review' AND p.ref_id=old.id AND p.reason='review' AND p.amount>0
+          WHERE old.user_id=$1 AND old.product_id=$6 AND old.status='accepted')
+        ON CONFLICT DO NOTHING`,[r.user_id,r.kind,'review:'+r.product_id,points,q.version,r.product_id]);
       reward=hide({}, {awarded:!post.rowCount,approvedAgain:true,amount:points}).extraPoints;
     }
   }
@@ -152,7 +155,11 @@ async function moderate(db,actor,b){
 async function form(db,{user,iam,query}){
   const rows=await list(db,`SELECT r.id,r.revision,r.product_id,r.body,r.rating,r.status,r.reason,r.reward,r.mime,r.purchased,r.updated_at,
     p.name,p.pack,p.features,u.name AS author,
-    EXISTS(SELECT FROM level_lots l WHERE l.user_id=r.user_id AND l.source='review:'||r.product_id) AS rewarded FROM home_reviews r JOIN products p ON p.id=r.product_id JOIN users u ON u.id=r.user_id
+    (EXISTS(SELECT FROM level_lots l WHERE l.user_id=r.user_id AND l.source='review:'||r.product_id)
+      OR EXISTS(SELECT FROM reviews old JOIN points q ON q.user_id=old.user_id
+        AND q.ref_type='review' AND q.ref_id=old.id AND q.reason='review' AND q.amount>0
+        WHERE old.user_id=r.user_id AND old.product_id=r.product_id AND old.status='accepted')) AS rewarded
+    FROM home_reviews r JOIN products p ON p.id=r.product_id JOIN users u ON u.id=r.user_id
     WHERE r.user_id=$1 AND r.kind=$2 ORDER BY r.id DESC`,[user.id,iam.kind]);
   const products=await list(db,'SELECT id,name,pack,features FROM products WHERE active ORDER BY name,id');
   const submit=r=>html`<form class="form panel" method="post" enctype="multipart/form-data">

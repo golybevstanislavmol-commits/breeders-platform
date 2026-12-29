@@ -5,6 +5,7 @@ const bank=require('./services/v2/bankScenario');
 const states={queued:'В очереди',lookup:'Проверяем запись',accepted:'Принят в 1С',isolated:'Отправка остановлена'};
 const facts={pending:'Ожидает оплаты',paid:'Оплачено',expired:'Срок истёк',closed:'Закрыт',unknown:'Проверяем оплату'};
 const issues={
+ delivery_point:'Нужен выбор точки доставки в карточке заказа.',
  terms:'Проверьте склад, итог заказа и привязку услуги доставки.',
  settlement:'Проверьте поступления в 1С. Есть расхождение по оплате.',
  unknown:'Ответ 1С не получен. Сначала проверьте, создан ли документ.',
@@ -56,6 +57,11 @@ function order(r,rows,labels){
    <p>Оплачено в 1С · <b>${money(r.paid)}</b></p>
    ${r.shipment_warning&&html`<p role="alert" class="ex-alert">Не удалось подтвердить отгрузку 3 раза подряд. Проверьте расходные ордера в 1С.</p>`}
    ${r.issue&&!cancelled&&html`<p role="alert" class="ex-alert">${issues[r.issue]||'Требуется сверка с 1С.'}</p>`}
+   ${r.can_demo_points&&html`<form method="post" action="/admin/exchange#order-${r.id}">${identity(r)}
+     <button class="ex-option" name="action" value="demoPoints">Две тестовые точки по этому адресу</button>
+   </form>`}
+   ${r.demo_points&&!cancelled&&html`<p>Две тестовые точки подготовлены. Возобновите передачу, если она приостановлена.
+      Исполнитель выбирает точку в <a href="/manager/v2-orders/${r.id}">карточке заказа № ${r.id}</a>.</p>`}
    ${bankHistory(r,rows)}
    ${!cancelled&&r.state==='accepted'&&r.ut_revision===r.edit_revision&&
      (r.active||!r.issue&&!r.shipped&&!Number(r.paid)&&!rows.some(a=>['paid','unknown'].includes(a.fact)))&&html`<details>

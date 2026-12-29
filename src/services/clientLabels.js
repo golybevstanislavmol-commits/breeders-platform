@@ -2,19 +2,49 @@
 const fold = sql => `translate(lower(${sql}),
   'АБВГДЕЁЖЗИЙКЛМНОПРСТУФХЦЧШЩЪЫЬЭЮЯё','абвгдеежзийклмнопрстуфхцчшщъыьэюяе')`;
 const key = s => s.toLowerCase().replaceAll('ё','е');
-function kennels(...values) {
+const compact = s => s.replace(/\s+/gu,' ').trim();
+const searchKey = q => key(compact(q));
+
+// И в справочнике, и при создании заказа у клиента одна строка. Питомники
+// принадлежат кабинету по user_id. Совпадение телефона с архивом связи не даёт.
+const contactOK = "(c.disposition='customer' OR (c.disposition='pending' AND NOT c.suspect))";
+const buyers = `buyers AS (
+  SELECT 'u'||u.id AS subject,u.name,CASE WHEN u.desk_guest THEN '+'||u.phone ELSE u.phone END AS phone,
+    u.kennel,u.city,u.desk_guest AS guest,u.id AS uid,NULL::int AS cid,k.site_titles
+  FROM users u LEFT JOIN (
+    SELECT user_id,array_agg(title ORDER BY id) AS site_titles FROM kennel_sites GROUP BY user_id
+  ) k ON k.user_id=u.id
+  WHERE NOT u.is_admin AND u.role='breeder' AND u.desk_contact_id IS NULL
+  UNION ALL
+  SELECT 'c'||c.id,coalesce(nullif(trim(c.display_name),''),trim(g.name),''),c.phone,
+    coalesce(nullif(trim(c.kennel),''),g.kennel,''),coalesce(c.city,g.city),true,NULL,c.id,NULL
+  FROM archive_contacts c LEFT JOIN users g ON g.desk_contact_id=c.id AND g.desk_guest WHERE ${contactOK}
+)`;
+function matchesText(param, {includeCity=false}={}) {
+  const fields=`concat_ws(' ',b.name,b.kennel${includeCity?',b.city':''},array_to_string(b.site_titles,'; '))`;
+  return matchesValue(fields,param);
+}
+function matchesValue(fields,param) {
+  // Для одного слова пробелы в названии не важны. Не запускаем регулярное
+  // выражение по всему архиву на каждое нажатие клавиши.
+  const normalized=`CASE WHEN strpos(${param},' ')=0 THEN ${fields}
+    ELSE regexp_replace(${fields},'[[:space:]\u00a0\u202f]+',' ','g') END`;
+  return `strpos(${fold(normalized)},${param})>0`;
+}
+function distinctNames(names) {
   const unique=new Map();
-  for(const value of values.flat()) {
-    if(!value)continue;
-    for(const part of value.split(';')){
-      const text=part.replace(/\s+/gu,' ').trim();
-      if(text&&!unique.has(key(text)))unique.set(key(text),text);
-    }
+  for(const name of names) {
+    const text=compact(name);
+    if(text&&!unique.has(key(text)))unique.set(key(text),text);
   }
   return [...unique.values()];
 }
-function display(row){
-  return {...row,kennelNames:kennels(row.kennel)};
+function kennels(...values) {
+  return distinctNames(values.flat().filter(Boolean).flatMap(value=>value.split(';')));
+}
+function display({site_titles,...row}){
+  // В форме редактируется только row.kennel. Название сайта может само содержать «;».
+  return {...row,kennelNames:distinctNames([...(row.kennel||'').split(';'),...(site_titles||[])])};
 }
 
 // Перед телефоном на отдельной строке бывает также город, способ оплаты или
@@ -136,4 +166,4 @@ async function fillOnce(db){
     throw e;
   }
 }
-module.exports={fold,kennels,display,fillOnce};
+module.exports={fold,kennels,display,fillOnce,contactOK,buyers,matchesText,matchesValue,searchKey};

@@ -110,3 +110,8 @@ CREATE TABLE IF NOT EXISTS ut_demo_incident (
  active boolean NOT NULL,
  actor integer NOT NULL REFERENCES users(id)
 );
+
+-- Optional, trusted local snapshot of delivery points for a single order.
+-- No catalogue rows are manufactured when the test installation lacks a snapshot.
+ALTER TABLE ut_queue ADD COLUMN IF NOT EXISTS delivery_options jsonb;
+ALTER TABLE ut_queue ADD COLUMN IF NOT EXISTS delivery_choice text;

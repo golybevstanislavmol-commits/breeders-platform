@@ -5,6 +5,7 @@ const orderFilters = require('./deskOrderFilters');
 const warehouse = require('./onec/warehouse');
 const addresses = require('./services/clientAddresses');
 const editOrder = require('./deskEdit');
+const paymentChange = require('./deskPaymentChange');
 const routing = require('./onec/orderRouting');
 const { form, clientForForm } = require('./deskForm');
 const { frame, queue, detail, search } = require('./deskView');
@@ -13,7 +14,7 @@ const { isStaff,isLead,teamView,ownerFilter } = require('./department');
 
 const rowIndex = query => Math.max(0,Math.min(24,parseInt(query.row,10)||0));
 function context({query,user}) {
-  return search({extra:orderFilters.normalize(user,query),view:orderFilters.viewFilters(user,query).view,q:D.text(query.q),subject:D.text(query.subject,12),
+  return search({extra:orderFilters.normalize(user,query),view:orderFilters.viewFilters(user,query).view,q:D.text(query.q,160),subject:D.text(query.subject,12),
     team:teamView(user,query),owner:ownerFilter(user,query),
     source:D.text(query.source,10),page:parseInt(query.page,10)},rowIndex(query));
 }
@@ -29,6 +30,7 @@ function warehouseVersion(o) {
     o.id,o.status,o.edit_revision,o.updated_at,o.owner_id,o.subject,o.assignable,o.stopped,
     o.exchange,o.remote_ref,o.remote_version,o.warehouse_state,o.retail_edit,o.onec_auto,
     o.cancel_request_id,o.series_alert?.at,o.retry_edit,o.details?.payment,o.details?.payment_review,
+    o.details?.payment==='online' && require('./onec/onlineEdit').reason(o),
   ])).digest('hex');
 }
 
@@ -140,7 +142,7 @@ function register({app,pool,admin,wrap,flash,page,inTx,normPhone,checkoutConfig,
       // Баланс нужен только после выбора конкретного клиента, не для всей выдачи.
       if (req.query.info==='points') return res.json(await D.pointsInfo(pool,req.user,req.body));
       const lookup=req.query.info==='phone' && await D.buyerPhone(pool,req.user,req.body.phone,req.body.search==='1');
-      const clients=lookup ? lookup.items : await D.clients(pool,req.user,D.text(req.body.q));
+      const clients=lookup ? lookup.items : await D.clients(pool,req.user,D.text(req.body.q,160));
       const saved=await addresses.available(pool,clients.filter(c=>!c.stopped&&!c.firstOrder).map(c=>c.subject));
       for (const c of clients) c.hasAddresses=saved.has(c.subject);
       res.json({items:clients.map(clientForForm),conflict:lookup?lookup.conflict:undefined});
@@ -203,18 +205,34 @@ function register({app,pool,admin,wrap,flash,page,inTx,normPhone,checkoutConfig,
       if (state==='clear') await current();
       res.json({state:state==='clear'||state==='locked'?state:'unknown'});
     },true));
+    const deliveryPoint=require('./deskDeliveryPoint');
+    const pointPath=base+'/:id/delivery-point';
+    app.get(pointPath,route(async(req,res)=>{
+      const view=await deliveryPoint.preview(pool,req);
+      const path=base+'/'+view.id;
+      show(req,res,'Точка доставки',deliveryPoint.form(view,token(req),path+'/delivery-point'+context(req)),
+        {back:path+context(req),backLabel:'К заказу'});
+    }));
+    app.post(pointPath,route(async(req,res)=>{
+      await deliveryPoint.accept(pool,inTx,req);
+      flash(req,'ok','Заказ поставлен в очередь. Перед отправкой сайт проверит дубли в 1С.');
+      res.redirect(303,base+'/'+req.params.id+context(req));
+    }));
     app.get(base+'/:id',route(async(req,res)=>{
       const o=await D.order(pool,req.user,req.params.id);
+      o.canChoosePoint=deliveryPoint.available(o,req.user);
       const q = isStaff(req.user) && !o.in_my_queue ? {...req.query,team:'1'} : req.query;
-      const [events,assign,runs,snapshot,data,checkoutLink,archiveBuyer]=await Promise.all([
+      const [events,assign,runs,snapshot,data,checkoutLink,archiveBuyer,paymentEditor]=await Promise.all([
         D.history(pool,o.id),req.user.is_admin && o.assignable ? assignment(pool,o.subject,token(req)) : '',
         o.details?.delivery && !o.details.date && !o.exchange ? D.deliveryRuns(pool, o.total) : [],
         D.orderAvailability(pool,o), D.list(pool,req.user,q,{compact:true}),
         orderLinks.panel(pool,o),
-        o.assignable && o.subject.startsWith('c') ? D.client(pool,req.user,o.subject) : null
+        o.assignable && o.subject.startsWith('c') ? D.client(pool,req.user,o.subject) : null,
+        paymentChange.editor(pool,o)
       ]);
       o.kennelNames=archiveBuyer?.kennelNames || require('./services/clientLabels').kennels(o.kennel);
       o.checkoutLink=checkoutLink;
+      o.paymentEditor=paymentEditor;
       const version=warehouseVersion(o);
       if (version) o.warehouse_check=base+'/'+o.id+'/warehouse?version='+version;
       else if (!o.lock_id) o.warehouse_state=warehouseState(o);
@@ -223,6 +241,11 @@ function register({app,pool,admin,wrap,flash,page,inTx,normPhone,checkoutConfig,
       const target = data.rows.find(r=>r.id===o.id) || data.rows[Math.min(row,data.rows.length-1)];
       const back = base+search(data)+(target?'#order-'+target.id:'');
       show(req,res,'Заказ № '+o.id,detail(base,o,events,token(req),assign,snapshot,runs,data,row),{back,team:data.team});
+    }));
+    app.post(base+'/:id/payment-method',route(async(req,res)=>{
+      const message=await inTx(db=>paymentChange.change(db,req));
+      flash(req,'ok',message);
+      res.redirect(303,base+'/'+req.params.id+context(req));
     }));
     app.post(base+'/:id/payment',route(async(req,res)=>{
       try {

@@ -75,6 +75,9 @@ async function mine(db,req){
 async function get(db,id){
   const l=await one(db,`SELECT l.*,l.birth_date::text AS birth,k.title,k.species,
     x.verified_at,x.requested,x.requested_at,x.legacy_id,k.slug,
+    EXISTS(SELECT FROM litters prior WHERE prior.user_id=l.user_id AND prior.birth_date=l.birth_date
+      AND lower(btrim(prior.breed))=lower(btrim(l.breed)) AND prior.status IN ('pending','confirmed')
+      AND NOT EXISTS(SELECT FROM kit_litters linked WHERE linked.legacy_id=prior.id)) AS prior_request,
     EXISTS(SELECT FROM home_pages hp WHERE hp.kennel_id=k.id AND hp.published IS NOT NULL) AS published,
     EXISTS(SELECT FROM level_kennel_proofs z WHERE z.kennel_id=k.id AND z.checked_at<=now()) AS proof
     FROM site_litters l JOIN kennel_sites k ON k.user_id=l.user_id AND k.id=l.kennel_id
@@ -102,6 +105,8 @@ async function edit(db,uid,b){
     await litterActions.resize(db,l,num(b.total,1,100),num(b.previous,1,100));
   }else{
     need(b.action==='request'&&l.birth&&l.total>0&&l.breed,'Заполните породу, дату рождения и число малышей.');
+    need(!l.prior_request||b.different==='1',
+      'В прежних заявках есть такая порода и дата рождения. Подтвердите, что это другой помёт.',409);
     await db.query(`INSERT INTO kit_litters(litter_id,requested,requested_at) VALUES ($1,$2,now())
       ON CONFLICT(litter_id) DO UPDATE SET requested=excluded.requested,requested_at=now()
       WHERE kit_litters.requested<>excluded.requested`,[l.id,num(b.count,1,5000)]);

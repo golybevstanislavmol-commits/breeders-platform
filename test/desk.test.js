@@ -108,6 +108,37 @@ test('Рабочее место менеджера на изолированно
     assert.equal(Object.values(item.store_stock).reduce((x, y) => x + y, 0), 3);
   });
 
+  await t.test('Подбор по названию из «Мой питомник» различает владельцев, учитывает переименование и не раскрывает данные сайта', async () => {
+    const x=await user('+79000000384','Первый заводчик');
+    const y=await user('+79000000385','Второй заводчик');
+    await assign('u'+x.id,first);
+    await assign('u'+y.id,second);
+    await db.query(`INSERT INTO kennel_sites(user_id,slug,title,email) VALUES
+      ($1,'two-1','Клён  у озера',NULL),($1,'two-2','КЛЕН у озера',NULL),
+      ($2,'two-3','Клён у озера','private@example.org'),($2,'two-4','Звезда 5%_А',NULL),
+      ($3,'staff-kennel','Клён у озера',NULL)`,[x.id,y.id,second.id]);
+    const search=q=>clients(a,desk,token,q);
+    const matches=await search('КЛЕН   у ОЗ');
+    assert.deepEqual(matches.map(r=>r.subject).sort(),['u'+x.id,'u'+y.id].sort());
+    assert.deepEqual(matches.find(r=>r.subject==='u'+x.id).kennelNames,['Клён у озера']);
+    const colleague=matches.find(r=>r.subject==='u'+y.id);
+    assert.deepEqual(colleague.kennelNames,['Клён у озера','Звезда 5%_А']);
+    assert.equal(colleague.teamOrder,true);
+    assert.equal(colleague.kennel,null);
+    assert.doesNotMatch(JSON.stringify(matches),/private@example|two-3|site_titles/);
+    assert.deepEqual((await search('5%_')).map(r=>r.subject),[colleague.subject]);
+    assert.deepEqual(await search('Звезда 5%а'),[]);
+    assert.deepEqual((await search(y.phone)).map(r=>r.subject),[colleague.subject]);
+    await db.query("UPDATE kennel_sites SET title='Тихий берег' WHERE slug='two-3'");
+    assert.deepEqual((await search('Клён у озера')).map(r=>r.subject),['u'+x.id]);
+    assert.deepEqual((await search('ихий бер')).map(r=>r.subject),[colleague.subject]);
+    const prefix='Питомник '+ 'А'.repeat(95);
+    await db.query("UPDATE kennel_sites SET title=$1 WHERE slug='two-3'",[prefix+' Север']);
+    await db.query("UPDATE kennel_sites SET title=$1 WHERE slug='two-1'",[prefix+' Юг']);
+    assert.deepEqual((await search(prefix+' Север')).map(r=>r.subject),[colleague.subject]);
+    denied(await customer(desk+'/clients',{token,q:'Тихий берег'}));
+  });
+
   const lookupPhone = phone => a(desk + '/clients?info=phone', { token, phone });
   await t.test('Новый покупатель · поиск по полному номеру возвращает только доступные совпадения', async () => {
     const path = desk + '/clients?info=phone';
@@ -447,9 +478,11 @@ test('Рабочее место менеджера на изолированно
     try {
       Object.assign(process.env,{ONEC_ORDER_EXCHANGE:'1',ONEC_ORDER_AUTO:'1',ONEC_ORDER_MODE:'retail'});
       const record=await require('../src/deskData').order(db,{id:first.id,role:'manager'},String(id));
-      assert.equal(flow.editBlock(record),flow.paymentEditBlock);
+      const reason=flow.editBlock(record);
+      assert.ok(reason);
       const panel=require('../src/deskView').detail(desk,record,[],token,null,new Map(),[],{rows:[]},0);
-      assert.doesNotMatch(String(panel),/Сначала согласуйте изменение оплаты|>Изменить заказ<|Нестандартный формат телефона/);
+      assert.ok(String(panel).includes(reason),'Вместо скрытой кнопки показываем причину');
+      assert.doesNotMatch(String(panel),/>Изменить заказ<|Нестандартный формат телефона/);
     } finally {
       for (const k of ['ONEC_ORDER_EXCHANGE','ONEC_ORDER_AUTO','ONEC_ORDER_MODE']) {
         if (oldEnv[k]===undefined) delete process.env[k];

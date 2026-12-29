@@ -51,6 +51,16 @@ CREATE TABLE IF NOT EXISTS home_inquiries(
   baby_id integer REFERENCES offspring(id) ON DELETE SET NULL,
   contact text NOT NULL, message text NOT NULL, created_at timestamptz NOT NULL DEFAULT now()
 );
+-- Keep a single working queue, including enquiries from before the switch.
+-- Contact is free text, never turn it into a telephone or mail link.
+ALTER TABLE inquiries ADD COLUMN IF NOT EXISTS home_id INTEGER REFERENCES home_inquiries(id) ON DELETE SET NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS inquiries_home ON inquiries(home_id) WHERE home_id IS NOT NULL;
+INSERT INTO inquiries(home_id,kennel_id,user_id,offspring_id,litter_id,name,message,created_at,source)
+  SELECT h.id,k.id,k.user_id,o.id,o.litter_id,h.contact,h.message,h.created_at,'club'
+  FROM home_inquiries h JOIN kennel_sites k ON k.id=h.kennel_id
+  LEFT JOIN offspring o ON o.id=h.baby_id AND o.kennel_id=k.id AND o.user_id=k.user_id
+  WHERE NOT EXISTS (SELECT FROM inquiries i WHERE i.home_id=h.id)
+  ON CONFLICT DO NOTHING;
 CREATE TABLE IF NOT EXISTS home_reviews(
   id serial PRIMARY KEY, user_id integer NOT NULL REFERENCES users(id), kind text NOT NULL,
   product_id integer NOT NULL REFERENCES products(id), rating integer NOT NULL CHECK(rating BETWEEN 1 AND 5),

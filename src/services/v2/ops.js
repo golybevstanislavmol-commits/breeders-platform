@@ -138,7 +138,7 @@ function chooseReceiver(ctx,b){
  if(!name||!tel)stop(422,'Проверьте имя и номер получателя.');
  return {recipientOther:other,recipientName:name,recipientPhone:tel,recipientScope:other?'deliveryOnly':'buyer'};
 }
-async function revise(db,o,u,b,d){
+async function revise(db,o,u,b,d,audit={label:'Согласованы новые условия получения'}){
  const old=o.details,rate=d.feeCents-old.feeCents;
  const fresh=await one(db,`UPDATE orders SET details=$2,total=total+$3::bigint*0.01,address=$4,
     delivery_status=NULL,warehouse_status=NULL,edit_revision=edit_revision+1,updated_at=now()
@@ -160,7 +160,7 @@ async function revise(db,o,u,b,d){
    AND ((recipient='other' AND (kind<>'withdraw_recipient' OR attrs->>'phone'=$2))
      OR kind IN ('payment_reminder','payment_ready','shipped'))`,[o.id,normPhone(d.recipientPhone)]);
  await event(db,o.id,'ops_revision',fresh.edit_revision,{previous:o.edit_revision,actor:u.id});
- await log(db,o,u,b,{label:'Согласованы новые условия получения',rate,revision:fresh.edit_revision});
+ await log(db,o,u,b,{...audit,rate,revision:fresh.edit_revision});
 }
 async function action(db,req){
  const {ctx,order:o}=await get(db,req,req.params.id,true);
@@ -168,8 +168,12 @@ async function action(db,req){
  if(o.status!=='confirmed'||b.revision!==String(o.edit_revision))stop(409,'Проверьте текущую версию заказа.');
  const s=await state(db,o.id);
  const open=await one(db,'SELECT * FROM ops_cases WHERE order_id=$1 AND closed_at IS NULL ORDER BY revision DESC LIMIT 1',[o.id]);
- if(!s?.posted||s.issue||s.revision!==o.edit_revision)stop(409,'Сначала нужна сверка текущего заказа с 1С.');
  if(!text(b.reason))stop(422,'Укажите причину или результат.');
+ if(b.action==='deliveryPoint'){
+   if(s?.issue!=='delivery_point'||s.revision!==o.edit_revision)stop(409,'Проверьте текущее состояние заказа перед повторной отправкой.');
+   return require('./opsPoint').choose(db,o,u,b,log);
+ }
+ if(!s?.posted||s.issue||s.revision!==o.edit_revision)stop(409,'Сначала нужна сверка текущего заказа с 1С.');
  if(b.action==='fail'){
    const place=text(b.location);
    if(!s.shipped||d.method!=='delivery'||!place||!['buyer','company','unknown'].includes(b.fault))stop(422,'Уточните выезд, местонахождение и причину.');
@@ -182,6 +186,7 @@ async function action(db,req){
    return;
  }
  if(b.agreed!=='1')stop(422,'Сначала согласуйте с покупателем.');
+ if(b.action==='payment')return require('./opsPayment').change(db,o,s,u,b,revise);
  if(b.action==='close'&&open){
    await db.query('UPDATE ops_cases SET closed_at=now(),closed_by=$2 WHERE order_id=$1 AND closed_at IS NULL',[o.id,u.id]);
    await db.query('UPDATE crm_tasks SET done_at=now(),done_by=$2 WHERE id=$1',[open.task_id,u.id]);
@@ -233,6 +238,7 @@ async function panel(db,req,o,{staff}){
  }
  if(o.status!=='confirmed')return '';
  const s=await state(db,id);
+ if(s?.issue==='delivery_point'&&s.revision===o.edit_revision)return require('./opsPoint').panel(db,o,req.user);
  if(!s?.posted||s.issue||s.revision!==o.edit_revision)return html`<p>Изменение получения будет доступно после сверки с 1С.</p>`;
  const form=(act,label,fields)=>html`<details><summary>${label}</summary><form method="post" class="form" action="/manager/v2-orders/${id}/ops">
    <input type="hidden" name="revision" value="${o.edit_revision}">${fields}
@@ -248,6 +254,7 @@ async function panel(db,req,o,{staff}){
  const line=html`<label>Позиция<select name="line">${o.items.map(i=>html`<option value="${i.lineId}">${i.sku} · ${i.name} ${i.pack} · ${i.qty} шт. · ${rub(i.cash/100)}</option>`)}</select></label>
    <label>Количество<input type="number" min="1" name="qty" required></label>`;
  return html`<section class="panel"><h2>Получение и помощь</h2>
+  ${await require('./opsPayment').panel(db,o,s,req.user,form)}
   ${open&&html`<p>Невручение · ${open.place}</p>${form('close','Закрыть проблему')}`}
   ${d.method==='delivery'&&s.shipped&&form('fail','Не вручили',html`<label>Где товар<input name="location" required></label>
     <label>Причина на стороне<select name="fault"><option value="unknown">Уточняется</option><option value="buyer">Покупателя</option><option value="company">Компании</option></select></label>`)}

@@ -8,11 +8,13 @@ const orderTarget=path=>typeof path==='string'&&/^\/app\/orders\/[1-9]\d{0,9}$/.
 async function ownOrder(db,user,iam,path){
   const url=orderTarget(path);
   if(!url||iam?.status!=='approved')return null;
-  const result=await db.query(`SELECT FROM orders o JOIN crm_order_work w ON w.order_id=o.id
-    JOIN iam_active a ON a.user_id=o.user_id AND a.kind=o.details->>'kind'
+  const result=await db.query(`SELECT FROM orders o LEFT JOIN crm_order_work w ON w.order_id=o.id
+    JOIN iam_active a ON a.user_id=o.user_id
     JOIN iam_memberships m ON m.user_id=a.user_id AND m.kind=a.kind
     JOIN users u ON u.id=o.user_id
-    WHERE o.id=$1 AND o.user_id=$2 AND o.details->>'version'='2'
+    WHERE o.id=$1 AND o.user_id=$2 AND (
+        (o.details->>'version'='2' AND a.kind=o.details->>'kind' AND (w.order_id IS NOT NULL OR o.status IN ('delivered','cancelled')))
+        OR (o.details->>'version' IS NULL AND a.kind=${require('./priorOrders').kind}))
       AND a.kind=$3 AND a.epoch=$4 AND m.revision=$5 AND m.status='approved'
       AND u.access_epoch=$6 AND u.home_closed_at IS NULL`,
     [url.split('/').pop(),user.id,iam.kind,iam.epoch,iam.revision,user.access_epoch]);
@@ -99,12 +101,8 @@ async function restoreLegacy(db,user) {
   const archived=!profile.local_purchase&&await require('./identity').retailMember(db,profile);
   const roles=await upgradeRoles({},{breederGranted:archived||profile.local_purchase});
   if(!roles.canActAsBreeder) return;
-  const inserted=await db.query(`INSERT INTO iam_memberships(user_id,kind,status,basis)
+  // The same first-access trigger imports the basket for every grant path.
+  await db.query(`INSERT INTO iam_memberships(user_id,kind,status,basis)
     VALUES($1,'breeder','approved',$2) ON CONFLICT DO NOTHING`,[user.id,archived?'archive':'legacy']);
-  if(inserted.rowCount) await db.query(`WITH imported AS (
-    INSERT INTO iam_cart_imports(user_id) VALUES($1) ON CONFLICT DO NOTHING RETURNING user_id)
-    INSERT INTO iam_cart_items(user_id,kind,product_id,qty,selected,added_at)
-      SELECT user_id,'breeder',product_id,qty,selected,added_at FROM imported JOIN cart_items USING(user_id)
-      ON CONFLICT DO NOTHING`,[user.id]);
 }
 module.exports.restoreLegacy=restoreLegacy;

@@ -56,21 +56,25 @@ async function connectTg(db,uid){
      errors=msg_contacts.errors-'telegram'`,[uid]);
 }
 
+async function cancelProactive(db,uid){
+   await db.query(`UPDATE msg_contacts SET repeat_tg=false,repeat_email=false,marketing_tg=false,marketing_email=false
+     WHERE user_id=$1`,[uid]);
+   await db.query(`UPDATE crm_tasks t SET done_at=now(),revision=t.revision+1 FROM crm_clients c
+     WHERE t.subject=c.subject AND c.uid=$1 AND (t.repeat_product IS NOT NULL OR (t.callback AND t.order_id IS NULL) OR t.legacy_action IS NOT NULL) AND t.done_at IS NULL`,[uid]);
+   // Do not alter a delivery call or an owner's independent care calendar.
+   await db.query(`UPDATE msg_outbox SET status='cancelled' WHERE user_id=$1
+     AND status='queued' AND kind IN ('repeat','marketing')`,[uid]);
+   await db.query(`UPDATE rep_reminders SET channels='{}',day=NULL,revision=revision+1,updated=now()
+     WHERE user_id=$1 AND day IS NOT NULL`,[uid]);
+}
+
 async function change(db,uid,action){
  let channels;
  if(action==='stopContact'||action==='allowContact'){
    const stopped=action==='stopContact';
    await db.query('UPDATE users SET home_opt_out=$2 WHERE id=$1',[uid,stopped]);
    if(!stopped)return;
-   await db.query(`UPDATE msg_contacts SET repeat_tg=false,repeat_email=false,marketing_tg=false,marketing_email=false
-     WHERE user_id=$1`,[uid]);
-   await db.query(`UPDATE crm_tasks t SET done_at=now(),revision=t.revision+1 FROM crm_clients c
-     WHERE t.subject=c.subject AND c.uid=$1 AND t.repeat_product IS NOT NULL AND t.done_at IS NULL`,[uid]);
-   // Do not alter a delivery call or an owner's independent care calendar.
-   await db.query(`UPDATE msg_outbox SET status='cancelled' WHERE user_id=$1
-     AND status='queued' AND kind IN ('repeat','marketing')`,[uid]);
-   await db.query(`UPDATE rep_reminders SET channels='{}',day=NULL,revision=revision+1,updated=now()
-     WHERE user_id=$1 AND day IS NOT NULL`,[uid]);
+   await cancelProactive(db,uid);
    return;
  }else if(action==='removeEmail'){
    await db.query(`UPDATE msg_contacts SET email=NULL,email_verified_at=NULL,challenge=NULL,expires_at=NULL,
@@ -122,4 +126,4 @@ async function read(db,req){
    expired:c.expires_at&&+c.expires_at<=Date.now()};
 }
 
-module.exports={version,testAddress,demo,cancelUnavailable,connectTg,change,read};
+module.exports={cancelProactive,version,testAddress,demo,cancelUnavailable,connectTg,change,read};

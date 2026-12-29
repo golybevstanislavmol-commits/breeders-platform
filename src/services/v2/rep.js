@@ -109,10 +109,13 @@ async function cancelledOrder(db,req,token){
 async function prepare(db,req,{lock=false,token,staff=false}={}){
  const h=await history(db,req);
  const cancelled=token&&!staff&&await cancelledOrder(db,req,token);
- const order=token?found(cancelled||h.orders.find(o=>o.token===token)):h.last;
+ const prior=token&&!cancelled&&await require('./priorOrders').repeat(db,req,token);
+ const order=token?found(cancelled||prior||h.orders.find(o=>o.token===token)):h.last;
  const location=await cart.customerLocation(db,req);
  const basket=staff?null:await cart.read(db,req,location,lock);
  const inv=await shop.basket(db,req.user.id,req.iam,location,order?.lines||[]);
+ if(prior)check(order.lines.every(line=>inv.rows.some(p=>p.id===line.id&&(!line.sku||p.sku===line.sku)&&(!line.pack||p.pack===line.pack))),
+   'Артикул или фасовка изменились. Проверьте товары в каталоге.',409);
  if(cancelled)check(order.lines.every(line=>inv.rows.some(p=>p.id===line.id&&p.sku===line.sku&&p.pack===line.pack)),
    'Артикул или фасовка изменились. Проверьте товары в каталоге.',409);
  const q=await cart.calculate(db,req,{version:1,intent:'0',held:{}},inv);

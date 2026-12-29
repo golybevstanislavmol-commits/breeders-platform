@@ -127,7 +127,9 @@ async function finish(req,res,stage,result) {
 
 function flow(app,[path,stage,title]) {
   const handle = async (req,res) => {
-    if (req.user && !['old','invite','lost'].includes(stage)) return res.redirect('/app');
+    if(path==='/app/profile/password'){
+      if(!req.user||req.iam?.status!=='approved')return res.sendStatus(403);
+    }else if (req.user && !['old','invite','lost'].includes(stage)) return res.redirect('/app');
     if (req.user && (!mobile(req.user.phone) || req.user.is_admin || req.user.role!=='breeder')) return res.sendStatus(403);
     const step = req.session.iamStep?.path===path ? req.session.iamStep : null;
     const fail = (status,error) => form(req,res.status(status),stage,title,step,error);
@@ -178,6 +180,7 @@ function flow(app,[path,stage,title]) {
 module.exports = function register(app) {
   if (!privateStand()) return;
   routes.forEach(route=>flow(app,route));
+  flow(app,['/app/profile/password','reset','Сменить пароль']);
   app.get('/admin/iam-sms',protect,admin,async (req,res)=>{
     const {rows} = await pool.query(`SELECT s.* FROM iam_sms_outbox s JOIN phone_challenges c ON c.id=s.challenge_id
       WHERE c.digest IS NOT NULL AND c.created>now()-interval '5 minutes' ORDER BY c.id DESC`);

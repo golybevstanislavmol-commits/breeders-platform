@@ -190,7 +190,7 @@ ${value}</textarea></label>
 function form({ base, token, key, cfg, client, managers, actorId, repeat = null, edit = null }) {
   const methods = Object.keys(METHODS).filter(m => cfg[m]);
   const previous = edit?.details || repeat?.details || {};
-  const paymentCfg = edit ? editPaymentConfig(cfg, previous, edit.linked) : cfg;
+  const paymentCfg = edit ? editPaymentConfig(cfg, previous, edit.linked || edit.bankHistory) : cfg;
   const { payments } = paymentCfg;
   const preferred = repeat && ['cash', 'qr'].includes(previous.payment) ? 'qr_cash' : previous.payment;
   const payment = preferred || payments[0];
@@ -248,7 +248,7 @@ function form({ base, token, key, cfg, client, managers, actorId, repeat = null,
         </div>
         ${edit ? buyerFields(client, previous) : html`<div id="df-find">
           <div class="df-row">
-            <input id="df-client" type="search" aria-label="Поиск клиента" placeholder="Телефон, имя или питомник" maxlength="100">
+            <input id="df-client" type="search" aria-label="Поиск клиента" placeholder="Питомник, имя или телефон" maxlength="160">
             <button type="button" class="df-link" id="df-create">+ Новый клиент</button>
           </div>
           <div class="df-results" id="df-clients" aria-live="polite"></div>
@@ -342,6 +342,7 @@ function form({ base, token, key, cfg, client, managers, actorId, repeat = null,
             return html`<option value="${p}" data-receipt="${onReceipt(p)?1:0}" data-payment-note="${note}" ${p === payment && 'selected'}>${label}</option>`;
           })}
         </select></label>
+        ${edit?.linked && html`<small>Чтобы изменить способ оплаты, откройте карточку заказа.</small>`}
         ${!edit && html`<div id="df-points" hidden>
           <b id="df-points-balance">Баллы покупателя</b>
           <small id="df-points-status" role="status"></small>
@@ -404,7 +405,7 @@ function form({ base, token, key, cfg, client, managers, actorId, repeat = null,
     <script src="/deskPoints.js?v=4" defer></script>`}
   <script src="/deskOffers.js?v=1" defer></script>
   ${!edit && !repeat && html`<script src="/deskBuyerLookup.js?v=1" defer></script>`}
-  <script src="/deskForm.js?v=41" defer></script>`;
+  <script src="/deskForm.js?v=42" defer></script>`;
 }
 
 module.exports = { form, clientForForm };

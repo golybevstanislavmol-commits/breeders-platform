@@ -167,11 +167,14 @@ function settingsPage({ site: s, stats, colors, base }) {
         <h2 class="h3">${s.published ? 'Сайт опубликован' : 'Сайт в черновике'}</h2>
         <p class="muted">${s.published ? 'Отправляйте ссылку покупателям, добавьте её в соцсети и в объявления.' : 'Сайт видите только вы. Добавьте животных или помёт и опубликуйте.'}</p>
         <div class="link-box"><input readonly value="${link}" onclick="this.select()"><button type="button" class="btn small ghost" onclick="navigator.clipboard&&navigator.clipboard.writeText('${link}');this.textContent='Скопировано'">Копировать</button></div>
+        ${s.clubPage!=null&&html`<p><a href="/app/home/kennels?id=${s.id}">Страница клуба</a> · ${s.clubPage?'опубликована':'закрыта'}</p>
+          <p>Публикация открывает только сайт. Снятие закрывает сайт и страницу клуба.</p>`}
         <form method="post" action="/app/site/publish">
           ${s.published
             ? html`<button class="btn-ghost" name="on" value="0">Снять с публикации</button>`
             : html`<button class="btn-cta" name="on" value="1" ${ready ? '' : 'disabled'}>Опубликовать</button>
                ${ready ? '' : html`<p class="muted small">Сначала добавьте хотя бы одно животное или помёт.</p>`}`}
+          ${!s.published&&s.clubPage&&html`<button class="btn-ghost" name="on" value="0">Снять с публикации оба адреса</button>`}
         </form>
       </div>
       <div class="panel">

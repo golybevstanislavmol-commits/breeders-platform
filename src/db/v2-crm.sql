@@ -121,3 +121,38 @@ BEGIN
  RETURN NEW;
 END $$;
 CREATE OR REPLACE TRIGGER crm_order_created AFTER INSERT ON orders FOR EACH ROW EXECUTE FUNCTION crm_order_created();
+
+-- A callback entered as a date in the old desk remains due through the end of that Moscow day.
+-- Keep its source even after completion, so a repeated migration cannot reopen a task.
+ALTER TABLE crm_tasks ADD COLUMN IF NOT EXISTS legacy_action integer;
+ALTER TABLE crm_tasks ADD COLUMN IF NOT EXISTS callback boolean NOT NULL DEFAULT false;
+CREATE UNIQUE INDEX IF NOT EXISTS crm_legacy_callback ON crm_tasks(legacy_action);
+ALTER TABLE analytics_actions ADD COLUMN IF NOT EXISTS crm_event_id integer;
+CREATE UNIQUE INDEX IF NOT EXISTS analytics_crm_event ON analytics_actions(crm_event_id);
+CREATE OR REPLACE FUNCTION crm_import_callback() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+ IF NEW.owner_change OR NEW.crm_event_id IS NOT NULL THEN RETURN NEW; END IF;
+ UPDATE crm_tasks SET done_at=now(),revision=revision+1
+    WHERE subject=NEW.subject AND (legacy_action IS NOT NULL OR (callback AND order_id IS NULL AND NEW.result='stop')) AND done_at IS NULL;
+ IF NEW.due IS NOT NULL AND NEW.result NOT IN ('returned','closed','stop')
+     AND EXISTS(SELECT FROM crm_clients WHERE subject=NEW.subject AND manager IS NOT NULL AND NOT stopped) THEN
+   INSERT INTO crm_tasks(subject,title,due_at,creator,legacy_action)
+    VALUES(NEW.subject,'Перезвонить'||coalesce(' · '||nullif(NEW.note,''),''),
+      (NEW.due+time '23:59:59') AT TIME ZONE 'Europe/Moscow',coalesce(NEW.actor,NEW.manager),NEW.id)
+    ON CONFLICT(legacy_action) DO NOTHING;
+ END IF;
+ RETURN NEW;
+END $$;
+CREATE OR REPLACE TRIGGER crm_import_callback AFTER INSERT ON analytics_actions FOR EACH ROW EXECUTE FUNCTION crm_import_callback();
+
+WITH latest AS (
+ SELECT DISTINCT ON(subject) * FROM analytics_actions
+ WHERE NOT owner_change AND crm_event_id IS NULL ORDER BY subject,id DESC
+)
+INSERT INTO crm_tasks(subject,title,due_at,creator,legacy_action)
+ SELECT a.subject,'Перезвонить'||coalesce(' · '||nullif(a.note,''),''),
+   (a.due+time '23:59:59') AT TIME ZONE 'Europe/Moscow',coalesce(a.actor,c.manager),a.id
+ FROM latest a JOIN crm_clients c ON c.subject=a.subject
+ WHERE a.due IS NOT NULL AND a.result NOT IN ('returned','closed','stop')
+   AND c.manager IS NOT NULL AND NOT c.stopped
+ ON CONFLICT(legacy_action) DO NOTHING;

@@ -104,12 +104,19 @@ module.exports = function register(app) {
     const { q } = C.parseFilters(req.query);
     if (q.length < 2) return res.json({ items:[],products:[],total:0 });
     const all=await searchInventory(req);
-    const { cards,f } = await shop.search(all,req.iam,{ ...req.query,q });
+    const { cards,f,hints } = await shop.search(all,req.iam,{ ...req.query,q });
+    // Build suggestions from this member's catalog only. Never redistribute
+    // raw search queries entered by other customers.
+    const items=require('../services/productSearch').suggestions(all,q,hints).map(({type,label,filter,hint})=>{
+      const href=filter?queryWithout({...f,q:'',[filter.key]:[filter.value]}):
+        queryWithout({...f,q:type==='fix'?label:q});
+      return {type,label,hint,href};
+    });
     const products = cards.slice(0,6).map(p => ({
       type:'product', label:title(p), pack:p.pack, sku:p.sku, href:productUrl(p), stockLabel:p.stockLabel, image:view.photos(p)[0],
       ...(p.price > 0 && {price:p.price}),
     }));
-    res.json({ items:[],products,total:cards.length,allHref:queryWithout(f) });
+    res.json({ items,products,total:cards.length,allHref:queryWithout(f) });
   });
 
   get('/app/shop/count', async (req,res) => {

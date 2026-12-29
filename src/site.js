@@ -119,6 +119,7 @@ module.exports = function siteRoutes(app, h) {
     if (!site) {
       return page(req, res, 'Мой питомник', SV.createPage({ user: req.user, slug: slugify(req.user.kennel || req.user.name) }));
     }
+    if(req.club)site.clubPage=(await pool.query('SELECT FROM home_pages WHERE kennel_id=$1 AND published IS NOT NULL',[site.id])).rowCount>0;
     const n = async (sql) => (await pool.query(sql, [site.id])).rows[0].n;
     const stats = {
       animals: await n('SELECT count(*)::int n FROM animals WHERE kennel_id=$1'),
@@ -136,6 +137,9 @@ module.exports = function siteRoutes(app, h) {
   app.post('/app/site/switch', auth, wrap(async (req, res) => {
     const id = toInt(req.body.kennel);
     if (id && (await pool.query('SELECT 1 FROM kennel_sites WHERE id=$1 AND user_id=$2', [id, req.user.id])).rowCount) req.session.kennel = id;
+    else if(req.club)return res.sendStatus(404);
+    if(req.club&&['calendar','animals','gallery','inquiries','settings'].includes(req.body.section))
+      return res.redirect(303,req.body.section==='settings'?'/app/site':'/app/site/'+req.body.section);
     // со страницы конкретного животного/помёта — в начало раздела
     const to = back(req, '/app/site').replace(/^(\/app\/site\/(?:animals|litters|calendar|inquiries|gallery|form))\/.*$/, '$1').replace(/^\/app\/site\/kids\/.*$/, '/app/site/litters');
     res.redirect(to.startsWith('/app/site') ? to.split('?')[0] : '/app/site');
@@ -201,6 +205,12 @@ module.exports = function siteRoutes(app, h) {
 
   app.post('/app/site/publish', auth, needSite(async (req, res) => {
     const on = req.body.on === '1';
+    if(req.club&&!on){
+      if(req.body.on!=='0')return res.sendStatus(422);
+      await require('./db/transaction').inTx(db=>require('./services/v2/home').unpublish(db,req.user.id,req.site.id));
+      flash(req,'ok','Сайт и страница клуба сняты с публикации.');
+      return res.redirect('/app/site');
+    }
     await pool.query('UPDATE kennel_sites SET published=$2, updated_at=now() WHERE id=$1', [req.site.id, on]);
     if (on && !req.site.published) notifyManagers(`Опубликован сайт питомника «${req.site.title}» (${req.user.name}): ${req.site.url}`);
     flash(req, 'ok', on ? 'Сайт опубликован — им можно делиться' : 'Сайт снят с публикации');

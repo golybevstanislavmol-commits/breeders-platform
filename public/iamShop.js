@@ -37,8 +37,15 @@
       try {
         const response = await fetch('/app/shop/suggest?' + new URLSearchParams(new FormData(input.form)), {cache: 'no-store'});
         if (!response.ok || response.redirected) return;
-        const {products} = await response.json();
+        const {items,products} = await response.json();
         if (q !== input.value.trim()) return;
+        options.replaceChildren();
+        for(const item of items||[]){
+          const a=document.createElement('a');
+          a.href=item.href;
+          a.textContent=[item.label,item.hint].filter(Boolean).join(' · ');
+          options.append(a);
+        }
         for (const p of products) {
           const a=document.createElement('a');
           a.href=p.href;

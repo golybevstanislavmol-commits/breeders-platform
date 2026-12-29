@@ -42,3 +42,16 @@ WITH pairs AS (
 )
 UPDATE ord_attempts a SET proposal_task=p.id FROM pairs p
 WHERE p.token=a.token AND p.tasks=1 AND p.drafts=1;
+
+-- Callback requests have no buyer, agreement, price, payment or inventory hold.
+CREATE TABLE IF NOT EXISTS ord_call_drafts (
+ token uuid PRIMARY KEY,
+ actor integer NOT NULL REFERENCES users(id),
+ phone_digest text NOT NULL,
+ ending text NOT NULL CHECK(ending ~ '^[0-9]{4}$'),
+ kind text NOT NULL CHECK(kind IN ('owner','breeder')),
+ items jsonb NOT NULL CHECK(jsonb_typeof(items)='array' AND jsonb_array_length(items) BETWEEN 1 AND 200),
+ created_at timestamptz NOT NULL DEFAULT now(),
+ order_id integer UNIQUE REFERENCES orders(id)
+);
+CREATE INDEX IF NOT EXISTS ord_call_pending ON ord_call_drafts(actor,created_at DESC) WHERE order_id IS NULL;

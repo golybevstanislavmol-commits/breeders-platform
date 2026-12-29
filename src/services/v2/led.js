@@ -48,9 +48,13 @@ function lineSnapshot(q,lines){
     if(l.discount!=null)line.discount=int(l.discount);
     if(gift&&l.giftBasis){
       const {ids,required,minimum,prices,groups}=l.giftBasis;
-      check(Array.isArray(ids)&&ids.includes(id)&&Array.isArray(prices));
+      check(Array.isArray(ids)&&Array.isArray(prices));
+      if(l.giftBasis.separate===true){
+        check(ids.length>0&&!ids.includes(id)&&ids.every(k=>lines.some(p=>p.id===k&&!p.gift)));
+      }else check(ids.includes(id));
       line.giftBasis={ids:ids.map(i=>int(i,1)),required:int(required,1),minimum:int(minimum),
         prices:prices.map(p=>({id:int(p.id,1),unit:int(p.unit,1)}))};
+      if(l.giftBasis.separate===true)line.giftBasis.separate=true;
       if(groups)line.giftBasis.groups={buy:int(groups.buy,1),free:int(groups.free,1),repeat:int(groups.repeat,1)};
     }
     return line;

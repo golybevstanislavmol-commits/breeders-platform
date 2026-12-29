@@ -450,22 +450,22 @@ function tgCard(user, { compact, home, orders } = {}) {
     <a class="btn small" href="/app/telegram/link" target="_blank" rel="noopener">Подключить Telegram</a></div>`;
 }
 
-function profilePage({ user, values }) {
-  const passwordForm = html`<form method="post" action="/app/password" class="panel form">
+function profilePage({ user, values, staff=false }) {
+  const passwordForm = html`<form method="post" action="${staff?'/manager/password':'/app/password'}" class="panel form">
       <h2 class="h3">Смена пароля</h2>
       <label>Текущий пароль<input name="current" type="password" required autocomplete="current-password"></label>
       <label>Новый пароль (не короче 8 символов)<input name="password" type="password" minlength="8" required autocomplete="new-password"></label>
       <label>Повторите новый пароль<input name="password2" type="password" minlength="8" required autocomplete="new-password"></label>
       <button class="btn-cta">Сменить пароль</button>
     </form>`;
-  if (user.staff_login) return html`<div class="auth">
+  if (staff || user.staff_login) return html`<div class="auth">
     <h1 class="h1">Профиль</h1>
     <div class="form">
       <div class="panel form" style="overflow-wrap:anywhere">
         <b>${user.name}</b>
         <span>${isLead(user) ? 'Главный менеджер' : 'Менеджер'}</span>
-        <div><span class="muted">Логин</span><br>${user.staff_login}</div>
-        <a href="/manager/orders">К заказам →</a>
+        <div><span class="muted">Логин</span><br>${user.staff_login||user.phone}</div>
+        <a href="${require('./config').iamEnabled()?'/manager/v2-orders':'/manager/orders'}">К заказам →</a>
       </div>
       ${tgCard(user, { orders: true })}
       ${passwordForm}

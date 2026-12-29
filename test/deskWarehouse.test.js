@@ -227,6 +227,325 @@ test('Проверка расходного ордера отдельно от �
     assert.doesNotMatch(html,/<номер>|К получению курьером|00УТ-000456 · проведён/);
   });
 
+  await t.test('До банковской операции правка по ссылке сохраняет форму 1С. Уже открытая форма не обходит блокировку',async t=>{
+    state='clear';
+    const item=await one(`INSERT INTO products(brand,name,sku,price,stock)
+      VALUES ('Тест','Корм','A-2',350,5) RETURNING id,sku,price`);
+    const addr={city:'Москва',street:'Тестовая 1'};
+    const payment={payment:'online',sberLink:true,sberNumberLink:true,onecPaymentForm:'Безналичная'};
+    const {id}=await one(`INSERT INTO orders(user_id,items,total,address,details,onec_auto)
+      VALUES ($1,$2,350,'Москва, Тестовая 1',$3,true) RETURNING id`,
+      [buyer.id,JSON.stringify([{product_id:item.id,sku:item.sku,name:'Корм',qty:1,price:item.price}]),
+        {...payment,method:'courier',addr,delivery_price:0,phone:buyer.phone}]);
+    const ref=randomUUID();
+    await db.query("INSERT INTO ut_orders(order_id,state,job) VALUES($1,'synced',$2)",
+      [id,{...job,ref,dispatch:true,doc:{СуммаДокумента:350},invoice:{ref:randomUUID(),posted:true},
+        shipment:{orders:[],checkedAt:new Date().toISOString()}}]);
+    const path='/manager/orders/'+id;
+    const card=async()=> (await manager(path)).text();
+    const edit=body=>manager(path+'/edit',body);
+    assert.equal((await edit()).status,409);
+    for(const opts of [{stale:true},{payment:'partial',paid:100},{payment:'paid',paid:35000}]){
+      await snapshot(id,opts);
+      const blocked=await card();
+      assert.doesNotMatch(blocked,/>Изменить заказ</);
+      assert.match(blocked,opts.stale?/после сверки оплаты/:/В 1С уже есть оплата/);
+      assert.equal((await edit()).status,409);
+      await db.query('DELETE FROM ut_payment_snapshots WHERE ref=$1',[ref]);
+    }
+    await snapshot(id);
+    const page=await card();
+    assert.ok(page.includes('href="'+path+'/edit'));
+    const warehouseUrl=page.match(/data-warehouse-check="([^"]+)"/)[1];
+    assert.deepEqual(await (await manager(warehouseUrl)).json(),{state:'clear'});
+    assert.equal((await customer(path+'/edit')).status,403);
+    assert.equal((await admin('/admin/desk/'+id+'/edit')).status,200);
+    const prepare=async()=>{
+      const res=await edit();
+      assert.equal(res.status,200);
+      const form=await res.text();
+      const payments=form.match(/<select name="payment"[^>]*>([^]*?)<\/select>/)[1];
+      assert.match(payments,/value="online"[^>]+selected/);
+      assert.equal(payments.match(/<option/g).length,1);
+      const field=name=>form.match(new RegExp('name="'+name+'" value="([^"]+)"'))[1];
+      const token=field('token'),version=field('version');
+      const lock=await manager(path+'/lock',{token,version,op:'acquire'});
+      assert.equal(lock.status,200);
+      return {token,version,lease:(await lock.json()).lease,revision:field('revision'),subject:'u'+buyer.id,
+        lines:JSON.stringify([{...item,qty:2}]),payment:'online',method:'courier',...addr,expected_delivery:'0'};
+    };
+    const queue=t.mock.method(require('../src/onec/queue'),'deskRevision',async()=>{});
+    const first=await prepare();
+    for(const bad of [{payment:'qr_cash'},{onecPaymentForm:'Наличная'},{sberLink:'false'},{sberNumberLink:'false'}])
+      assert.equal((await edit({...first,...bad})).status,400);
+    assert.equal(queue.mock.callCount(),0);
+    const saved=await edit(first);
+    assert.equal(saved.status,200,await saved.text());
+    const revision=queue.mock.calls[0].arguments[3];
+    assert.equal(revision.total,700);
+    for(const [key,value] of Object.entries(payment))assert.equal(revision.details[key],value);
+    const second=await prepare();
+    await db.query(`INSERT INTO order_payment_links
+      (code,order_id,bank_number,edit_revision,amount_kopecks,actor,expires_at,closed_at)
+      VALUES ($1,$2,$3,0,35000,$4,now()+interval '1 hour',now())`,[randomUUID(),id,randomUUID(),staff.id]);
+    assert.equal((await edit(second)).status,409);
+    assert.equal(queue.mock.callCount(),1);
+    await manager(path+'/lock',{token:second.token,lease:second.lease,op:'release'});
+    assert.equal((await manager(warehouseUrl)).status,409);
+    assert.equal((await edit()).status,409);
+    assert.doesNotMatch(await card(),/>Изменить заказ</);
+  });
+
+  await t.test('Отдельная смена способа оплаты из карточки',async t=>{
+    const enabled=process.env.SBER_ORDER_LINKS;
+    const stored=await one("SELECT value FROM settings WHERE key='checkout'");
+    const saveSettings=value=>db.query(`INSERT INTO settings(key,value) VALUES ('checkout',$1)
+      ON CONFLICT(key) DO UPDATE SET value=excluded.value`,[value]);
+    const configure=(payments=['online','qr_cash'])=>saveSettings(JSON.stringify(require('../src/checkout').configFromForm({
+      courier:'1',payments,onec_form_qr_cash:'СистемаБыстрыхПлатежей',onec_form_online:''
+    })));
+    t.after(async()=>{
+      if(enabled==null)delete process.env.SBER_ORDER_LINKS;
+      else process.env.SBER_ORDER_LINKS=enabled;
+      if(stored)await saveSettings(stored.value);
+      else await db.query("DELETE FROM settings WHERE key='checkout'");
+    });
+    process.env.SBER_ORDER_LINKS='1';
+    await configure();
+    const read=id=>one('SELECT details,total,edit_revision FROM orders WHERE id=$1',[id]);
+    const payment={payment:'online',sberLink:true,sberNumberLink:true,onecPaymentForm:'Безналичная'};
+    const receipt={payment:'qr_cash',onecPaymentForm:'Наличная'};
+    async function editable(payment){
+      state='clear';
+      const item=await one(`INSERT INTO products(brand,name,sku,price,stock)
+        VALUES ('Тест','Корм',$1,350,5) RETURNING id,sku,price`,[randomUUID()]);
+      const addr={city:'Москва',street:'Тестовая 1'};
+      const {id}=await one(`INSERT INTO orders(user_id,items,total,address,details,onec_auto)
+        VALUES ($1,$2,350,'Москва, Тестовая 1',$3,true) RETURNING id`,
+        [buyer.id,JSON.stringify([{product_id:item.id,sku:item.sku,name:'Корм',qty:1,price:item.price}]),
+          {...payment,name:'Тест',method:'courier',addr,delivery_price:0,phone:buyer.phone}]);
+      const ref=randomUUID();
+      await db.query("INSERT INTO ut_orders(order_id,state,job) VALUES($1,'synced',$2)",
+        [id,{...job,ref,dispatch:true,doc:{СуммаДокумента:350,ФормаОплаты:payment.onecPaymentForm},invoice:{ref:randomUUID(),posted:true},
+          shipment:{orders:[],checkedAt:new Date().toISOString()}}]);
+      const path='/manager/orders/'+id;
+      const card=async()=> (await manager(path)).text();
+      return {id,ref,path,card};
+    }
+    const action=id=>'/manager/orders/'+id+'/payment-method';
+    const http=global.fetch;
+    let external=0;
+    t.mock.method(global,'fetch',(...args)=>{
+      if(String(args[0]).startsWith(base+'/'))return http(...args);
+      external++;
+      throw new Error('Внешний запрос при смене оплаты');
+    });
+    t.after(()=>assert.equal(external,0));
+    const locate=(html,path)=>[...html.matchAll(/<form\b[^>]*>[\s\S]*?<\/form>/g)]
+      .map(m=>m[0]).find(f=>f.split('>')[0].includes(path));
+    async function open(id,to='qr_cash',viewer=manager){
+      const path=(viewer===manager?'/manager/orders/':'/admin/desk/')+id;
+      const res=await viewer(path);
+      assert.equal(res.status,200);
+      const html=await res.text(),url=path+'/payment-method',form=locate(html,url);
+      assert.ok(form,'В карточке ожидается форма '+url);
+      const field=name=>form.match(new RegExp('name="'+name+'" value="([^"]+)"'))[1];
+      assert.match(form,new RegExp('value="'+to+'"'));
+      const body={token:field('token'),version:field('version'),payment:to};
+      return {html,form,body,post:extra=>viewer(url,{...body,...extra})};
+    }
+    const choice=id=>one(`SELECT payment_choice,
+      (SELECT count(*)::int FROM order_events WHERE order_id=o.id) AS events FROM orders o WHERE o.id=$1`,[id]);
+    // Только утвердив оба документа, обмен сможет заменить реквизиты самого заказа.
+    const finance=id=>one(`SELECT o.details,o.items,o.total,o.points_used,o.edit_revision,o.status,o.warehouse_status,
+      u.job,u.state,u.actor,to_jsonb(p) settlement,to_jsonb(c) bank,to_jsonb(pg) page,
+      (SELECT jsonb_agg(l ORDER BY l.code) FROM order_payment_links l WHERE l.order_id=o.id) links
+      FROM orders o JOIN ut_orders u ON u.order_id=o.id
+      LEFT JOIN ut_payment_snapshots p ON p.ref=(u.job->>'ref')::uuid
+      LEFT JOIN order_payment_checks c ON c.order_id=o.id
+      LEFT JOIN order_payment_pages pg ON pg.order_id=o.id WHERE o.id=$1`,[id]);
+    async function bankOrder({id,ref},status){
+      const bankId=randomUUID(),code=randomUUID().replaceAll('-','').slice(0,22),number=randomUUID();
+      const hash=require('../src/onec/exchange').fingerprint(await one('SELECT * FROM orders WHERE id=$1',[id]));
+      await db.query(`UPDATE ut_orders SET job=job||$2::jsonb WHERE order_id=$1`,
+        [id,{hash,warehouse:'locked',shipment:{orders:[],paymentReady:true,checkedAt:new Date().toISOString()}}]);
+      await db.query(`INSERT INTO order_payment_links(code,order_id,bank_number,edit_revision,amount_kopecks,expires_at,
+        managed,form_url,bank_id,bank_state,bank_checked_at,ut_ref,total_kopecks,order_hash)
+        VALUES ($1,$2,$3,0,35000,now()+interval '1 hour',true,$4,$5,$6,now(),$7,35000,$8)`,
+        [code,id,number,'https://epay.sberbank.ru/pp/pay_ru?orderId='+bankId,bankId,status,ref,hash]);
+      await db.query(`INSERT INTO order_payment_pages(order_id,code,ut_ref,by_number) VALUES ($1,$2,$3,true)`,[id,code,ref]);
+      await db.query(`INSERT INTO order_payment_checks(order_id,bank_number,bank_id,edit_revision,amount_kopecks,state)
+        VALUES ($1,$2,$3,0,35000,$4)`,[id,number,bankId,status]);
+    }
+    async function enqueue(id,ui,{to='qr_cash',due=35000,actor=staff.id}={}){
+      const before=await finance(id);
+      assert.equal((await ui.post()).status,303);
+      const queued=await finance(id);
+      assert.equal(queued.state,'queued');
+      assert.equal(queued.actor,actor);
+      assert.equal(queued.job.action,'payment');
+      for(const key of ['ref','number','doc','invoice'])assert.deepEqual(queued.job[key],before.job[key],key);
+      const selected=to==='online'?{payment:to}:{payment:to,onecPaymentForm:'СистемаБыстрыхПлатежей'};
+      assert.deepEqual(await choice(id),{payment_choice:selected,events:0});
+      const edit=queued.job.paymentEdit;
+      assert.equal(edit.due,due);
+      assert.equal(edit.details.payment,to);
+      assert.equal(edit.details.onecPaymentForm,selected.onecPaymentForm);
+      assert.equal(edit.details.sberLink,to==='online'?true:undefined);
+      assert.equal(edit.details.sberNumberLink,to==='online'?true:undefined);
+      assert.deepEqual(edit.details.addr,before.details.addr);
+      assert.deepEqual(queued,{...before,state:'queued',job:queued.job,actor});
+      assert.doesNotMatch(ui.form,/Отправить в 1С|Сверьте оплату с 1С/);
+      const page=await manager('/manager/orders/'+id);
+      assert.equal(page.status,200);
+      const html=await page.text();
+      assert.ok(!locate(html,action(id)),'Во время обмена повторное изменение недоступно');
+      assert.ok(html.includes('data-payment-change'),'Показываем ожидание автоматического обмена');
+      assert.ok(html.includes('data-await-payment'),'После ответа 1С карточка сама покажет новый способ');
+      assert.ok(!html.includes('Нужна сверка с 1С'));
+      assert.equal((await ui.post()).status,409,'Повторный запрос из той же вкладки');
+      assert.deepEqual(await choice(id),{payment_choice:selected,events:0});
+      assert.deepEqual(await finance(id),queued);
+    }
+    for(const [from,to] of [[payment,'qr_cash'],[receipt,'online']]){
+      await t.test(from.payment+' → '+to+' · до склада ставим в очередь только смену оплаты',async()=>{
+        const {id,path}=await editable(from);
+        await snapshot(id);
+        const edit=await manager(path+'/edit');
+        assert.equal(edit.status,200);
+        const options=(await edit.text()).match(/<select name="payment"[^>]*>([^]*?)<\/select>/)[1];
+        assert.deepEqual([...options.matchAll(/<option value="([^"]+)"/g)].map(m=>m[1]),[from.payment]);
+        await enqueue(id,await open(id,to),{to});
+      });
+    }
+    for(const scenario of ['Расходник','Расходник и два действующих счёта','Частичная оплата','Открытая ссылка Сбера']){
+      await t.test(scenario+' · ставим смену оплаты на остаток в очередь автоматически',async()=>{
+        const order=await editable(payment),{id}=order;
+        if(scenario.startsWith('Расходник')){
+          state='locked';
+          const conflict=scenario.includes('два');
+          const shipment={orders:[{number:'00УТ-000456',status:'КОтбору',posted:true}],checkedAt:new Date().toISOString()};
+          if(conflict)shipment.warning={kind:'ambiguous',order:350,invoice:null,collect:null};
+          await db.query("UPDATE orders SET warehouse_status='warehouse' WHERE id=$1",[id]);
+          await db.query(`UPDATE ut_orders SET state=$2,job=job||$3::jsonb,error=$4 WHERE order_id=$1`,
+            [id,conflict?'error':'synced',{warehouse:'locked',shipment},conflict?'Найдено несколько счетов':null]);
+        }
+        if(scenario==='Открытая ссылка Сбера')await bankOrder(order,'pending');
+        const partial=scenario==='Частичная оплата';
+        await snapshot(id,partial?{payment:'partial',paid:10000}:{});
+        const ui=await open(id);
+        assert.ok(!ui.html.includes('>Изменить заказ<'));
+        assert.match(ui.form,partial?/остатка · 250 ₽/:/остатка · 350 ₽/);
+        await enqueue(id,ui,{due:partial?25000:35000});
+      });
+    }
+    for(const [name,opts] of [
+      ['Оплачено в 1С',{payment:'paid',paid:35000}],['Переплата',{payment:'extra',paid:35001}],
+      ['Устаревшая сверка',{stale:true}],['Нет сверки',null],['Оплачено в Сбере',{}],['Отмена',{}],
+    ])await t.test(name+' · форму скрываем и отклоняем сохранение открытой ранее карточки',async()=>{
+      const order=await editable(payment),{id,ref,card}=order;
+      await snapshot(id);
+      const {post}=await open(id);
+      if(name==='Оплачено в Сбере')await bankOrder(order,'paid');
+      if(name==='Отмена')await db.query("UPDATE orders SET status='cancelled' WHERE id=$1",[id]);
+      await db.query('DELETE FROM ut_payment_snapshots WHERE ref=$1',[ref]);
+      if(opts)await snapshot(id,opts);
+      const before=await finance(id);
+      assert.ok(!locate(await card(),action(id)));
+      assert.equal((await post()).status,409);
+      assert.deepEqual(await choice(id),{payment_choice:null,events:0});
+      assert.deepEqual(await finance(id),before);
+    });
+
+    const localOrder=()=>one(`INSERT INTO orders(user_id,items,total,address,details,onec_auto)
+      VALUES ($1,$2,350,'Тестовая 1',$3,false) RETURNING id`,
+      [buyer.id,JSON.stringify([{sku:'A-1',name:'Корм',qty:1,price:350}]),
+        {...receipt,method:'courier',phone:buyer.phone,delivery_price:0}]);
+    await t.test('Без обмена и банковских операций меняем способ в самом заказе',async()=>{
+      const {id}=await localOrder();
+      const before=await read(id),{post}=await open(id,'online');
+      assert.equal((await post()).status,303);
+      const after=await read(id);
+      assert.equal(after.total,before.total);
+      assert.equal(after.edit_revision,before.edit_revision+1);
+      assert.equal(after.details.payment,'online');
+      assert.equal(after.details.onecPaymentForm,undefined);
+      assert.equal(after.details.sberLink,true);
+      assert.equal(after.details.sberNumberLink,true);
+      assert.deepEqual(await choice(id),{payment_choice:null,events:1});
+      assert.equal(await one('SELECT 1 FROM ut_orders WHERE order_id=$1',[id]),undefined);
+    });
+    for(const [name,linked,bank] of [
+      ['Нет документа 1С, есть проверка истёкшей оплаты',false,'expired'],
+      ['Нет документа 1С, осталась только закрытая ссылка',false,'link'],
+      ['Частичный возврат, в истории нет суммы возврата',true,'partial'],
+    ])await t.test(name+' · пока остаток не подтверждён, смена запрещена',async()=>{
+      const {id}=linked?await editable(payment):await localOrder();
+      if(linked)await snapshot(id);
+      const {post}=await open(id,linked?'qr_cash':'online');
+      if(bank==='link'){
+        await db.query(`INSERT INTO order_payment_links(code,order_id,bank_number,edit_revision,
+          amount_kopecks,actor,expires_at,closed_at) VALUES ($1,$2,$3,0,35000,$4,now(),now())`,
+          [randomUUID(),id,randomUUID(),staff.id]);
+      }else{
+        await db.query(`INSERT INTO order_payment_checks(order_id,bank_number,bank_id,edit_revision,amount_kopecks,state)
+          VALUES ($1,$2,$3,0,35000,$4)`,[id,randomUUID(),randomUUID(),bank]);
+      }
+      const before=await read(id),res=await manager('/manager/orders/'+id);
+      assert.equal(res.status,200);
+      assert.ok(!locate(await res.text(),action(id)),'Форма недоступна до сверки');
+      assert.equal((await post()).status,409);
+      assert.deepEqual(await read(id),before);
+      assert.deepEqual(await choice(id),{payment_choice:null,events:0});
+    });
+    await t.test('Сбер принял часть суммы, 1С пока не отразила приход. Показываем только остаток',async()=>{
+      const {id}=await editable(payment);
+      await snapshot(id);
+      const {post}=await open(id);
+      await db.query(`INSERT INTO order_payment_checks(order_id,bank_number,bank_id,edit_revision,amount_kopecks,state)
+        VALUES ($1,$2,$3,0,14000,'paid')`,[id,randomUUID(),randomUUID()]);
+      assert.equal((await post()).status,409,'Старый остаток недействителен');
+      const updated=await open(id);
+      assert.match(locate(updated.html,action(id)),/остатка · 210 ₽/);
+      await enqueue(id,updated,{due:21000});
+    });
+
+    await t.test('Проверяем сессию, права, версию и состав полей перед сохранением',async()=>{
+      const {id}=await editable(payment);
+      await snapshot(id,{payment:'partial',paid:10000});
+      const {body,post}=await open(id),before=await finance(id);
+      assert.equal((await post({token:''})).status,403);
+      assert.equal((await customer(action(id),body)).status,403);
+      assert.equal((await post({version:body.version.replace(/^./,c=>c==='a'?'b':'a')})).status,409);
+      for(const forged of [{onecPaymentForm:'Наличная'},{sberLink:'true'},{total:'0'},{payment:'invoice'}])
+        assert.equal((await post(forged)).status,400);
+      await db.query("UPDATE users SET role='manager' WHERE id=$1",[buyer.id]);
+      try{
+        assert.ok([403,404].includes((await post()).status));
+      }finally{
+        await db.query("UPDATE users SET role='breeder' WHERE id=$1",[buyer.id]);
+      }
+      assert.deepEqual(await choice(id),{payment_choice:null,events:0});
+      assert.deepEqual(await finance(id),before);
+      const {id:actor}=await one('SELECT id FROM users WHERE is_admin LIMIT 1');
+      await enqueue(id,await open(id,'qr_cash',admin),{due:25000,actor});
+    });
+    await t.test('Отключение способа в настройках запрещает передачу старой формы',async()=>{
+      const {id,card}=await editable(receipt);
+      await snapshot(id);
+      const {post}=await open(id,'online'),before=await finance(id);
+      await configure(['qr_cash']);
+      try{
+        assert.ok(!locate(await card(),action(id)));
+        assert.equal((await post()).status,409);
+        assert.deepEqual(await choice(id),{payment_choice:null,events:0});
+        assert.deepEqual(await finance(id),before);
+      }finally{
+        await configure();
+      }
+    });
+  });
+
   const cancellable=async({paymentReview=false,viewer=manager}={})=>{
     const o=await one(`INSERT INTO orders(user_id,items,total,points_used,address,details,onec_auto,status)
       VALUES ($1,$2,350,10,'Тестовая 1',$3,true,'confirmed') RETURNING *`,

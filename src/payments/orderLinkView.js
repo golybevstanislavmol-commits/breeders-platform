@@ -117,13 +117,13 @@ function paymentPanel(o,action,token) {
   const link=o.checkoutLink;
   const canAct=!!token && !o.readOnly && !o.lock_id && !o.stopped;
   if (!link) {
-    if (!canAct || o.details?.payment!=='online' || o.payment_check || o.details.payment_review ||
+    if (!canAct || o.details?.payment!=='online' || o.payment_choice!=null || o.payment_check || o.details.payment_review ||
         o.status!=='confirmed' || o.cancel_request_id || o.details.sberLink) return '';
     return html`<small>Ссылку покупателю отправляет менеджер вручную. Оплату проверьте в банке.</small>`;
   }
   const view=status(link,'staff');
   const {state,label,tone,url,canPay,managed}=view;
-  const note=guidance(link,view);
+  const note=o.payment_choice!=null && ['pending','review'].includes(state) ? null : guidance(link,view);
   const value=link.total??link.amount??amount(o);
   const renew=state==='expired' && link.renew && link.code;
   const hidden=html`<input type="hidden" name="token" value="${token}">

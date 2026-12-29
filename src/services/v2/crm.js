@@ -3,6 +3,7 @@ const {isStaff,isLead}=require('../../department');
 const {hash}=require('../../phones');
 const cal=require('./crmCalendar');
 const {stop,number,timestamp}=cal;
+const clientData=require('./crmClient');
 
 // An application authorises one reviewer, never ownership of the client.
 async function review(ctx,{reviewers,orders}){
@@ -12,7 +13,7 @@ async function decision(ctx,{decision,reason}) {
   return {accepted:['clarify','deny'].includes(decision) ? !!text(reason,500) : decision==='approve'};
 }
 async function assign(ctx,{source,assignee,actor}){
-  return {canAssign:!assignee && (actor==='lead_manager'||(source!=='archive' && actor==='manager'))};
+  return {canAssign:!assignee && (actor==='admin'||actor==='lead_manager'||(source!=='archive' && actor==='manager'))};
 }
 async function transfer(ctx,{returned,temporary,owner,lead}){
   return {canEdit:!temporary && !returned && (owner===true||lead===true)};
@@ -111,9 +112,9 @@ async function available(db,target){
 async function setOwner(db,u,item,target,reason){
   const to=await available(db,target);
   if(!reason || to===item.manager)stop(422,'Нужна причина и новый ответственный.');
-  await db.query(`INSERT INTO analytics_actions(subject,manager,result,note,actor,owner_change)
-    VALUES($1,$2,CASE WHEN EXISTS(SELECT FROM analytics_actions WHERE id=$3 AND result='stop')
-       THEN 'stop' ELSE 'owner' END,'Назначение ответственного',$4,true)`,[item.subject,to,item.assignment,u.id]);
+  await db.query(`INSERT INTO analytics_actions(subject,manager,result,note,actor,owner_change,due)
+    SELECT $1,$2,coalesce(a.result,'owner'),coalesce(a.note,'Назначение ответственного'),$4,true,a.due
+      FROM (SELECT 1) seed LEFT JOIN analytics_actions a ON a.id=$3`,[item.subject,to,item.assignment,u.id]);
   await db.query(`UPDATE crm_tasks SET coverage=NULL,substitute=NULL WHERE subject=$1 AND done_at IS NULL`,[item.subject]);
   if(item.uid)await db.query(`UPDATE crm_order_work SET coverage=NULL,substitute=NULL
     WHERE order_id IN (SELECT id FROM orders WHERE user_id=$1 AND status NOT IN ('cancelled','delivered'))`,[item.uid]);
@@ -137,11 +138,14 @@ async function take(db,u,item){
 const groups=Object.freeze({phone:'Звонок',chat:'Чат',email:'Почта',personal:'Лично'});
 async function handle(db,u,type,key,b){
   const {action}=b;
+  // The administrator's legacy form writes analytics_actions under the same lock.
+  if(['block','unblock','contact','assign','claim','transfer','profile'].includes(action))
+    await db.query('SELECT pg_advisory_xact_lock(915341)');
   // Payment checks can revise an open task without taking the CRM advisory lock.
   if(type==='tasks')await db.query('SELECT id FROM crm_tasks WHERE id=$1 FOR UPDATE',[id(key)]);
   const item=await read(db,u,type,key,action==='claim');
   if(action==='claim'){
-    if(b.target&&(!isLead(u)||item.lease))stop(403,'Назначает главный менеджер.');
+    if(b.target&&(!elevated(u)||item.lease))stop(403,'Назначает главный менеджер.');
     return take(db,u,{...item,target:b.target});
   }
   if(b.version!==item.version)stop(409,'Дело обновилось. Откройте его снова.');
@@ -153,10 +157,19 @@ async function handle(db,u,type,key,b){
     return setOwner(db,u,item,b.target,reason);
   }
   if(action==='assign'&&type==='clients'){
-    if(!isLead(u)||item.manager||!item.archive)stop(403,'Нет права назначить клиента.');
+    if(!elevated(u)||item.manager||!item.archive)stop(403,'Нет права назначить клиента.');
     return setOwner(db,u,item,b.target,reason);
   }
   if(!item.manager)stop(403,'Сначала назначьте сотрудника.');
+  if(action==='profile'||action==='block'||action==='unblock'){
+    if(type!=='clients'||item.temporary||!(item.lead||item.isOwner))stop(403,'Недоступно для подмены.');
+    if(action==='profile'){
+      const fields=await clientData.edit(db,item,b);
+      return log(db,u,item,action,'profile',{details:{fields}});
+    }
+    await clientData.block(db,u,item,action==='block',reason);
+    return log(db,u,item,action,'profile',{reason});
+  }
   // Increment on every accepted form, including contacts. Invalid requests roll
   // back the transaction. A new form on another object has an independent key.
   if(type==='orders') await db.query('UPDATE crm_order_work SET revision=revision+1 WHERE order_id=$1',[item.order_id]);
@@ -195,9 +208,16 @@ async function handle(db,u,type,key,b){
   if(!note)stop(422,'Опишите вопрос или договорённость.');
   if(action==='agreement'&&type!=='clients')stop(403,'Договорённости меняются из карточки клиента.');
   if(action==='contact'){
+    if(item.stopped&&b.due&&!item.order_id)stop(403,'Действует запрет на инициативный контакт.');
     if(!Object.hasOwn(groups,b.channel)||!result)stop(422,'Укажите канал и результат разговора.');
     if(b.failed==='1' && !(await worklist({},{failedContact:true,retry:b.due})).follow)
       stop(422,'Для неудачной попытки назначьте следующий контакт.');
+    if(b.outcome){
+      const outcomes=require('../../analyticsViews').outcomes;
+      if(!Object.hasOwn(outcomes,b.outcome)||['stop','assigned'].includes(b.outcome))
+        stop(422,'Для запрета на связь используйте отдельную кнопку в карточке клиента.');
+      details.outcome=b.outcome;
+    }
     Object.assign(details,{channel:groups[b.channel],result});
   }
   if(action==='review'&&type!=='orders')stop(422,'Откройте заказ.');
@@ -209,12 +229,19 @@ async function handle(db,u,type,key,b){
     const due=timestamp(b.due);
     if(+due<=Date.now())stop(422,'Укажите будущий срок.');
     const title=action==='contact'?(text(b.title,200)||'Связаться с клиентом'):note;
-    const {id:task}=await one(db,`INSERT INTO crm_tasks(subject,order_id,creator,title,due_at,substitute,coverage)
-      VALUES($1,$2,$3,$4,$5,$6,$7) RETURNING id`,[item.subject,item.order_id,u.id,title,due,item.temporary?u.id:null,item.temporary?item.lease:null]);
+    const {id:task}=await one(db,`INSERT INTO crm_tasks(subject,order_id,creator,title,due_at,substitute,coverage,callback)
+      VALUES($1,$2,$3,$4,$5,$6,$7,$8) RETURNING id`,[item.subject,item.order_id,u.id,title,due,item.temporary?u.id:null,item.temporary?item.lease:null,action==='contact']);
     Object.assign(details,{task,due});
     await log(db,u,{...item,task_id:task},'scheduled','tasks',{note:title,details:{due,source:action==='contact'?note:null}});
   }
-  await log(db,u,item,action,{contact:'talk',task:'tasks',agreement:'terms',review:'orders'}[action],{note,details});
+  const event=await log(db,u,item,action,{contact:'talk',task:'tasks',agreement:'terms',review:'orders'}[action],{note,details});
+  // Only an explicit outcome counts in the old sales report. A free-text note is not proof of a call.
+  if(details.outcome&&!item.stopped&&!item.temporary){
+    await db.query(`INSERT INTO analytics_actions(subject,manager,result,note,actor,crm_event_id,due)
+      SELECT $1,$2,$3,$4,$5,$6,min((due_at AT TIME ZONE 'Europe/Moscow')::date)
+         FROM crm_tasks WHERE subject=$1 AND done_at IS NULL AND (legacy_action IS NOT NULL OR callback)`,
+      [item.subject,item.manager,details.outcome,note,u.id,event.id]);
+  }
 }
 
 const pageSize=100;
@@ -229,7 +256,14 @@ async function details(db,u,type,key,filter,requested){
     if(!elevated(u)&&profile.manager!==u.id)return {item:profile,directoryOnly:true};
   }
   const item=await read(db,u,type,key);
-  if(profile)item.kennels=profile.kennels;
+  if(profile){
+    item.kennels=profile.kennels;
+    if(item.manager){
+      item.profile=await clientData.profile(db,item);
+      item.staffStop=(await one(db,'SELECT result FROM analytics_actions WHERE id=$1',[item.assignment]))?.result==='stop';
+      item.canResume=item.staffStop&&u.is_admin;
+    }
+  }
   if(type==='tasks'&&item.order_id)item.openOrder=!!await one(db,
     `SELECT FROM crm_open_orders w JOIN orders o ON o.id=w.order_id
       WHERE w.order_id=$1 AND w.subject=$2 AND (w.worker=$3 OR $4) AND o.details->>'version'='2'
@@ -252,9 +286,14 @@ async function details(db,u,type,key,filter,requested){
 // opening an order, the activity stream, or the repeat-purchase workflow.
 async function directory(db,u,value,subject=null,page=1){
   const {fold,kennels}=require('../clientLabels');
+  const {alternateBuyer}=require('../../department');
   const digits=/^[+\d()\s-]+$/.test(value)?value.replace(/\D/g,''):'';
   const candidate=fold("regexp_replace(title,'[[:space:]]+',' ','g')");
   const needle=fold('$3::text');
+  const alternate=/^(?:7|8)?\d{10}$/.test(digits)?
+    `OR (NOT c.stopped AND (c.manager=$1 OR $2) AND c.subject IN (WITH latest AS (
+      SELECT DISTINCT ON(subject) subject,manager,result FROM analytics_actions ORDER BY subject,id DESC)
+      ${alternateBuyer('$4::text')}))`:'';
   const {rows}=await db.query(`SELECT c.subject,c.uid,c.name,c.owner,c.city,c.archive,c.manager,c.stopped,
     (c.manager=$1 OR $2 OR (c.manager IS NULL AND NOT c.archive AND NOT c.needs_lead))
        AND EXISTS(SELECT FROM iam_memberships m WHERE m.user_id=c.uid AND m.status='approved') AS can_create,
@@ -281,7 +320,8 @@ async function directory(db,u,value,subject=null,page=1){
     CASE WHEN $5::text IS NOT NULL THEN c.subject=$5
          WHEN $3='' THEN c.manager=$1 OR $2
          ELSE labels.found OR position(${needle} IN ${fold('c.name')})>0
-           OR (length($4::text)>=3 AND position($4 IN c.phone)>0) END
+           OR (c.manager=$1 OR $2) AND position(${needle} IN ${fold("concat_ws(' ',c.owner,c.city)")})>0
+           OR (length($4::text)>=3 AND position($4 IN c.phone)>0) ${alternate} END
     ORDER BY c.name,c.subject LIMIT $6 OFFSET $7`,[u.id,elevated(u),value,digits,subject,pageSize,(page-1)*pageSize]);
   return rows.map(({names,...r})=>({...r,kennels:kennels(names||[])}));
 }
@@ -293,14 +333,17 @@ async function search(db,u,q,requested){
   if(page>1&&!rows.length)return search(db,u,query);
   return {rows,query,page,total:rows[0]?.total||0,pageSize};
 }
-async function list(db,u,tab) {
+async function list(db,u,tab,query) {
   await cal.sync(db);
   const lead=elevated(u),args=[u.id,lead,tab==='queue'];
-  const orders=(await db.query(`SELECT order_id,manager,archive,owner,worker,city,deadline,created_at,
+  const search=tab==='orders'?require('./crmOrderSearch').build(query,4):null;
+  const orders=(await db.query(`SELECT c.order_id,c.manager,c.archive,c.owner,c.worker,c.city,c.deadline,c.created_at,
       response_at IS NULL AND deadline<now() AS overdue,needs_lead,taken_at
-    FROM crm_open_orders WHERE ($3 AND worker IS NULL OR NOT $3 AND (worker=$1 OR $2))
-      AND (manager IS NOT NULL OR $2 OR (NOT archive AND NOT needs_lead))
-    ORDER BY deadline NULLS LAST,order_id`,args)).rows;
+    FROM crm_open_orders c ${search?"JOIN orders o ON o.id=c.order_id LEFT JOIN ut_state s ON s.order_id=o.id AND s.revision=o.edit_revision":''}
+    WHERE ($3 AND c.worker IS NULL OR NOT $3 AND (c.worker=$1 OR $2))
+      AND (c.manager IS NOT NULL OR $2 OR (NOT c.archive AND NOT c.needs_lead)) ${search?.where||''}
+    ORDER BY c.deadline NULLS LAST,c.order_id ${search?.limit||''}`,[...args,...search?.args||[]])).rows;
+  search?.attach(orders);
   const tasks=(await db.query(`SELECT task_id,order_id,worker,due_at,due_at<now() AS overdue,
       CASE WHEN worker=$1 OR $2 THEN title END AS title FROM crm_open_tasks
       WHERE ($3 AND worker IS NULL AND lease IS NOT NULL OR NOT $3 AND (worker=$1 OR $2))

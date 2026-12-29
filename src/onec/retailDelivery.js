@@ -1,6 +1,7 @@
 // В УТ у розничной доставки определены и точка партнёра, и зона рейса.
 // Совпадения только по адресу, фамилии или номеру телефона недостаточно.
-const {condition}=require('./audit');
+const {condition,read}=require('./audit');
+const {check}=require('./exchange');
 const {guid}=require('./identity');
 const {normPhone}=require('../input');
 const {numbers}=require('./retail');
@@ -8,6 +9,7 @@ const {paymentNote,onReceipt}=require('../paymentMethods');
 const clean=s=>String(s||'').trim().toLowerCase().replace(/ё/g,'е').replace(/\s+/g,' ');
 const address=d=>d.addr?.city&&d.addr.street?
  require('../checkout').composeAddress({city:d.addr.city,street:d.addr.street,flat:d.addr.flat}):d.address;
+const pointAddress=d=>require('./deliveryPoints').addressHash(address(d));
 const sameAddress=(d,s)=>!!clean(s)&&[clean(d.address),clean(address(d))].includes(clean(s));
 async function references(db,d,warehouse){
  const phone=normPhone(d.phone);
@@ -18,12 +20,16 @@ async function references(db,d,warehouse){
  if(rows.length>100)return [];
  return rows.filter(r=>sameAddress(d,r.address)).map(r=>r.ref).slice(0,8);
 }
+async function pointChoices(db,o,m,query=read){
+ return require('./deliveryPoints').choices(db,o.details,m,address(o.details),query,o.created_by);
+}
 async function resolve(db,d,m,query,writer,{createdBy}){
  const pointsApi=require('./deliveryPoints');
  if(pointsApi.eligible(d,createdBy)){
   const {p,zone,store}=await pointsApi.resolve(db,d,m,address(d),query,writer,createdBy);
   return deliveryFields(d,m,p,store,zone);
  }
+ check(m.pointChoice==null,'Проверьте адрес выбранной точки доставки в 1С.');
  const keys=await references(db,d,m.warehouse);
  if(!keys.length)return null;
  const fields=['Ref_Key','Склад_Key','ЗонаДоставки_Key','ТочкаДоставки_Key','Комментарий','АдресДоставки',
@@ -64,4 +70,4 @@ function deliveryFields(d,m,p,store,zone){
   ДополнительнаяИнформацияПоДоставке:courierInfo(d),
   СкладыСведенияДоставки:[{LineNumber:1,Склад_Key:m.warehouse,ТочкаСклада_Key:store.ТочкаСклада_Key,ЗонаСклада_Key:store.ЗонаСклада_Key}]};
 }
-module.exports={references,resolve};
+module.exports={references,resolve,pointChoices,pointAddress};

@@ -82,6 +82,15 @@ module.exports=function(app){
    const {rows}=await pool.query(`SELECT o.id,o.total,o.status,o.edit_revision,q.state,u.number,u.issue,u.ready,u.covered,u.shipped,u.paid,u.movements,u.revision ut_revision,d.generation,d.active,
     EXISTS(SELECT FROM ret_units t WHERE t.order_id=o.id AND NOT t.voided AND t.kept IS NULL) AS returns,
     o.details->>'payment' AS payment,
+    o.status='confirmed' AND o.details->>'method'='delivery' AND coalesce(o.details->>'zoneId','')<>''
+      AND coalesce(o.details->>'warehouse','')<>'' AND coalesce(o.details->>'address','')<>''
+      AND o.delivery_status IS NULL AND o.warehouse_status IS NULL
+      AND q.state='queued' AND NOT q.dispatched AND q.revision=o.edit_revision AND q.delivery_options IS NULL
+      AND q.delivery_choice IS NULL AND (u.order_id IS NULL OR u.issue='terms' AND NOT u.posted)
+      AND NOT EXISTS(SELECT FROM ut_sandbox s WHERE s.order_id=o.id)
+      AND NOT EXISTS(SELECT FROM pay_attempts p WHERE p.order_id=o.id) AS can_demo_points,
+    coalesce(o.details->>'feeCents','0')<>'0' AS needs_delivery,
+    q.delivery_options->>'demo'='true' AND q.delivery_choice IS NULL AS demo_points,
     o.status='confirmed' AND (SELECT e.kind='shipment_warning' FROM v2_events e
        WHERE e.order_id=o.id AND e.info->>'revision'=o.edit_revision::text
          AND e.kind IN ('shipment_uncertain','shipment_warning','shipment_verified')
@@ -91,6 +100,8 @@ module.exports=function(app){
    const attempts=await bank.list(pool,rows.map(r=>r.id));
    const toggles=(await pool.query('SELECT * FROM v2_controls ORDER BY name')).rows;
    const delivery=await sandbox.deliverySetting(pool);
+   const pointsDemo=require('../config').iamEnabled();
+   for(const row of rows)row.can_demo_points=pointsDemo&&row.can_demo_points&&(!row.needs_delivery||delivery.enabled);
    const history=(await pool.query(`SELECT c.name,c.revision,c.enabled,c.changed_at,u.name actor
      FROM v2_control_changes c JOIN users u ON c.actor=u.id ORDER BY c.changed_at DESC,c.revision DESC LIMIT 20`)).rows;
    const names={ut_dispatch:'Передача в 1С',payment_registration:'Новые ссылки',notifications:'Уведомления'};
@@ -118,6 +129,11 @@ module.exports=function(app){
         <button class="btn small" name="action" value="demoDelivery">${delivery.enabled?'Отключить':'Включить'} тестовую услугу</button>
       </form>
     </section>
+    ${pointsDemo&&html`<section class="panel"><h2>Проверка точки доставки</h2>
+      <p>Приостановите передачу в 1С перед подтверждением нового заказа с доставкой по маршруту.
+      Для платной доставки включите тестовую услугу. Подтвердите заказ и нажмите «Две тестовые точки по этому адресу» в строке заказа ниже.</p>
+      <p>Возобновите передачу в 1С. Исполнитель заказа сможет выбрать точку в карточке заказа до создания документа в имитаторе.</p>
+    </section>`}
     ${!rows.length&&html`<p>Пока нет тестовых заказов.</p>`}
     ${rows.map(r=>view.order(r,attempts.get(r.id)||[],labels))}</div>`);
  }));
@@ -138,6 +154,11 @@ module.exports=function(app){
       return {ok:!!rowCount};
     }
     const id=idOf(b.id);
+    if(b.action==='demoPoints'){
+      const revision=idOf(b.revision);
+      if(!id||!revision||Object.keys(b).some(k=>!['action','id','revision'].includes(k)))return {status:422};
+      return require('../services/v2/opsPoint').simulate(db,{id,revision,actor:user.id});
+    }
     if(id&&['simulatePrice','clearIncident'].includes(b.action)){
       return require('../services/v2/utDemo').change(db,{id,revision:idOf(b.revision),incidentRev:b.incidentRev,
         action:b.action,actor:user.id});
@@ -157,6 +178,8 @@ module.exports=function(app){
        cancelled:'Заказ отменён. Для поступившего платежа выберите «Позднее зачисление».',
        shipment_unknown:'Не удалось проверить отгрузку. Повторите сверку позже.',
        warehouse_changed:'Склад уже перешёл к следующему этапу. Обновите страницу.',
+       points_unavailable:'Нужна подтверждённая доставка по маршруту до первой отправки. Проверьте настройки, версию и документы.',
+       delivery_point:'Сначала исполнитель должен выбрать точку в карточке заказа.',
        point_closed:'Выдача приостановлена. Согласуйте новую дату после открытия пункта.',
        redelivery_due:'Повторный выезд ждёт доплаты. Сборка и оплата доступны.',
        redelivery_review:'Проверьте оплату перед повторным выездом.',

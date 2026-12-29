@@ -12,8 +12,14 @@ const { check, PaymentError, contacts, amount, eligible, matches, origin, public
 const terminal=['paid','refunded','reversed','partial','expired'];
 const unavailable='Ссылка недоступна. Проверьте статус заказа и оплату.';
 const auto=require('./managedLinks');
+// Под блокировкой заказа при подтверждённой смене способа. Операция
+// остаётся открытой в банке до подтверждённого завершения или истечения.
+async function methodChanged(db,id) {
+  await db.query(`UPDATE order_payment_links SET method_changed=true,next_check=now()
+    WHERE order_id=$1 AND closed_at IS NULL AND NOT refused`,[id]);
+}
 async function customerPanel(db,o,env=process.env) {
-  if (!ready(env) || o.details?.sberLink!==true || o.details.payment!=='online') return null;
+  if (String(o.details?.version)==='2' || !ready(env) || o.details?.sberLink!==true || o.details.payment!=='online') return null;
   return auto.panel(db,o,env,true);
 }
 function ready(env) {
@@ -22,15 +28,21 @@ function ready(env) {
 const linkQuery=`SELECT l.*, p.bank_id,p.state,p.checked_at,
   (SELECT max(requested_at) FROM order_payment_sms WHERE code=l.code AND accepted) AS sms_at
   FROM order_payment_links l LEFT JOIN order_payment_checks p ON p.order_id=l.order_id AND p.bank_number=l.bank_number
-  WHERE l.closed_at IS NULL AND `;
+  WHERE l.closed_at IS NULL AND EXISTS(SELECT FROM orders o WHERE o.id=l.order_id AND o.details->>'version' IS DISTINCT FROM '2') AND `;
 async function linkFor(db,id) {
   return (await db.query(linkQuery+'l.order_id=$1',[id])).rows[0];
 }
-const active=(o,l)=>matches(o,l) && l.state==='pending' && l.expires_at>Date.now() && liveForm(l.form_url,l.bank_id);
+const active=(o,l)=>o.payment_choice==null && !l.method_changed && matches(o,l) && l.state==='pending' && l.expires_at>Date.now() && liveForm(l.form_url,l.bank_id);
 
 async function panel(db,o,env=process.env) {
-  if (ready(env) && o.details?.sberLink===true && o.details.payment==='online') return auto.panel(db,o,env);
-  if (!ready(env)||!eligible(o)||o.lock_id||o.readOnly||o.stopped) return null;
+  if (String(o.details?.version)==='2' || !ready(env)) return null;
+  if (o.details?.sberLink===true && o.details.payment==='online') return auto.panel(db,o,env);
+  if (o.bank_history!==false && !eligible(o)) {
+    const last=await auto.last(db,o.id);
+    if (last?.managed) return auto.panel(db,o,env);
+    if (last?.method_changed && !last.closed_at) return {sync:true};
+  }
+  if (!eligible(o)||o.lock_id||o.readOnly||o.stopped) return null;
   const link=await linkFor(db,o.id);
   if (!link||link.managed||!matches(o,link)||terminal.includes(link.state)) return null;
   if (!origin(env)||!active(o,link)) return {sync:true,expired:link.expires_at<=Date.now()};
@@ -41,10 +53,15 @@ async function panel(db,o,env=process.env) {
 function service({db=pool,tx=inTx,env=process.env,bank=createOrderGateway(env),send=sendMessage,
     verify=require('../onec/orderShipment').verifyPaymentReady,
     readPayments=require('../onec/paymentRead').readPayments,notify}={}) {
-  const managed=auto.managed({db,tx,env,bank,readState,verify,readPayments,notify});
+  const managed=auto.managed({db,tx,env,bank,readState,verify,readPayments,notify,
+    syncLegacy:async row=>{
+      const link=await linkFor(db,row.order_id);
+      if (link?.code===row.code && link.method_changed && !link.managed) await sync(link);
+    }});
   async function staff(c,req) {
     const o=await D.lockedOrder(c,req);
-    if (o.details?.sberLink===true && req.body.action==='sync') {
+    check(o.payment_choice==null || req.body.action==='sync',unavailable);
+    if (req.body.action==='sync' && (o.details?.sberLink===true || o.bank_history && !eligible(o))) {
       check(ready(env) && !o.stopped && String(o.edit_revision)===req.body.edit_revision,unavailable);
       return o;
     }
@@ -144,8 +161,13 @@ function service({db=pool,tx=inTx,env=process.env,bank=createOrderGateway(env),s
     check(['sync','sms','renew'].includes(b.action));
     const link=await tx(async c=>{
       const o=await staff(c,req);
-      if (o.details?.sberLink===true) {
+      if (o.details?.sberLink===true || b.action==='sync' && o.bank_history && !eligible(o)) {
         const existing=await auto.last(c,o.id);
+        if (existing?.method_changed && !existing.managed && b.action==='sync') {
+          const legacy=await linkFor(c,o.id);
+          check(legacy?.code===existing.code && b.kopecks===String(amount(o)),unavailable);
+          return legacy;
+        }
         check(existing?.managed && existing.code===b.code && b.kopecks===String(amount(o)),unavailable);
         if (b.action==='sms') check(contacts(o).some(t=>t.key===b.recipient),unavailable);
         if (b.action==='renew') check(existing.state==='expired' && existing.closed_at,unavailable);
@@ -205,4 +227,4 @@ function start() {
     finally { busy=false; }
   },15000).unref();
 }
-module.exports={panel,customerPanel,service,start};
+module.exports={panel,customerPanel,methodChanged,service,start};

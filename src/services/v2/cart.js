@@ -159,6 +159,16 @@ async function mutate(db,req,type) {
       }else next=next.filter(r=>r.id!==id);
     }
     restore=true;notice='Дополнительная упаковка убрана.';
+  }else if(b.action==='deleteUnavailable'){
+    const ids=before.rows.filter(x=>!available(x,iam)).map(x=>x.id);
+    if(!ids.length)return fail(409);
+    const fingerprint=createHash('sha256').update(JSON.stringify(ids)).digest('hex');
+    if(b.confirm!=='1')return {status:200,prompt:'unavailable',before,fingerprint,count:ids.length};
+    if(b.fingerprint!==fingerprint)return fail(409);
+    const removed=new Set(ids);
+    next=next.filter(l=>!removed.has(l.id));
+    for(const id of ids)delete s.held[id];
+    restore=true;notice='Недоступные товары удалены.';
   }else if(b.action==='deleteSelected'){
     if(b.confirm!=='1')return {status:200,prompt:'delete',before};
     const removed=new Set(before.selected.map(l=>l.id));

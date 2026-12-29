@@ -53,6 +53,7 @@ module.exports = function register(app) {
   require('./v2Kit')(app);
   require('./v2Ret')(app);
   require('./v2Rep')(app);
+  require('./v2Draft')(app);
   require('./v2Ord')(app);
   require('./v2Ship')(app);
   require('./v2Exchange')(app);
@@ -61,8 +62,16 @@ module.exports = function register(app) {
   require('./v2Level')(app);
   require('./v2Terms')(app);
   require('./v2Shop')(app);
-  app.get('/register',(req,res)=>res.redirect('/join/breeder'));
+  app.get('/register',require('./v2Home').registerLegacy);
   require('./v2Crm')(app);
+  // Old Telegram buttons open the normal club login. No Telegram identity is trusted here.
+  app.get('/tg',(req,res)=>{
+    const targets=new Map([['orders','/app/orders'],['shop','/app/shop'],['cart','/app/cart'],
+      ['points','/app/home/points'],['litters','/app/profile/litters'],['reviews','/app/reviews'],
+      ['invite','/app/invitations'],['profile','/app/profile'],['site','/app/site'],
+      ['calendar','/app/site/calendar'],['inquiries','/app/site/inquiries']]);
+    res.redirect(req.user?targets.get(req.query.to)||'/app':'/login');
+  });
   app.use(closeLegacy);
   app.get('/',(req,res)=>req.user ? res.redirect('/app') : page(req,res,'Клуб для заводчиков и владельцев',views.landing()));
   app.get('/family',(req,res)=>page(req,res,'Владельцам',views.family()));

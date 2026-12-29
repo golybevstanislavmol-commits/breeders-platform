@@ -138,3 +138,13 @@ test('В заказах витрины и старых заказах редак
  assert.deepEqual(pickup,{ТребуетсяДоставка:false,Комментарий:'На выдачу'});
  assert.deepEqual(fromDocument(o,job.doc).onecNotes,{order:job.doc.Комментарий});
 });
+
+test('Указание взять больше нового итога убирается, даже если старое значение в документе уже исправили',()=>{
+ const {o,revision,doc,job}=setup();
+ const manual='\nДля курьера: не звонить\nК получению: 36 222 ₽';
+ job.doc.СуммаДокумента=doc.СуммаДокумента=32701;
+ job.doc[info]=doc[info]+'\nК получению: 36 222 ₽'+manual;
+ const expected=doc[info]+manual;
+ alignNotes(job,o,doc,revision);
+ assert.equal(doc[info],expected);
+});

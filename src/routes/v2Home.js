@@ -50,6 +50,15 @@ function serve(res,data,type='image/webp'){
   found(data);
   res.set({'X-Content-Type-Options':'nosniff','Cache-Control':'private, no-store'}).type(type).send(data);
 }
+async function referrer(req,code){
+  delete req.session.homeReferrer;
+  if(typeof code!=='string'||!code.trim()||code.length>80)return false;
+  const r=await one(pool,`SELECT u.id FROM users u JOIN iam_memberships m ON m.user_id=u.id
+    WHERE u.referral_code=$1 AND NOT u.desk_guest AND u.home_closed_at IS NULL AND m.kind='breeder' AND m.status='approved'`,[code]);
+  if(!r)return false;
+  req.session.homeReferrer={id:r.id,until:Date.now()+86400000};
+  return true;
+}
 
 module.exports=function register(app){
   const path='/app/home';
@@ -64,18 +73,29 @@ module.exports=function register(app){
     next();
   }));
   get('','Мой кабинет',async req=>V.dashboard(req,await H.preference(pool,req),await H.activeOrders(pool,req),await H.loyalty(pool,req)));
+  require('./v2MemberHistory')(app,{get,post,role,handle});
   get('/settings','Настроить кабинет',async req=>V.settings(req.iam.kind,await H.preference(pool,req)));
+  get('/promotions','Акции клуба',async req=>{
+    const {loyalty,promotionsFor}=require('../points');
+    const promos=await promotionsFor(pool,req.user.id,(await loyalty(pool,req.user)).tier?.id);
+    return html`<section class="panel"><h1>Акции клуба</h1>
+      ${!promos.length&&html`<p>Сейчас нет персональных акций.</p>`}
+      ${promos.map(p=>html`<article><h2><a href="/app/promo/${p.id}">${p.title}</a></h2><p>${p.body}</p></article>`)}
+      <a href="/app/shop">Акции на товары в каталоге</a></section>`;
+  },'breeder');
   app.post(path+'/settings',auth,role(),post(async(db,req)=>{await H.settings(db,req);return path;}));
 
   get('/families','Приглашения',async req=>V.families(await H.loyalty(pool,req),await H.families(pool,req.user.id),req.user),'breeder');
-  get('/colleague','Пригласить коллегу',async req=>html`<section class="panel"><h1>Пригласить коллегу</h1>
-    <p>Передайте ссылку новому заводчику. Заявку проверит менеджер.</p>
-    <input readonly value="${process.env.PUBLIC_URL}/colleague/${encodeURIComponent(req.user.referral_code)}"></section>`,'breeder');
+  get('/colleague','Пригласить коллегу',async req=>{
+    const url=process.env.PUBLIC_URL+'/colleague/'+encodeURIComponent(req.user.referral_code);
+    const qr=await require('qrcode').toDataURL(url,{width:240,margin:2});
+    return html`<section class="panel"><h1>Пригласить коллегу</h1>
+      <p>Передайте ссылку новому заводчику. Заявку проверит менеджер.</p>
+      <input readonly value="${url}"><p><img src="${qr}" alt="QR-код приглашения коллеги"></p></section>`;
+  },'breeder');
   app.get('/colleague/:code',handle(async(req,res)=>{
     if(req.user)return res.redirect('/app');
-    const r=found(await one(pool,`SELECT u.id FROM users u JOIN iam_memberships m ON m.user_id=u.id
-      WHERE u.referral_code=$1 AND NOT u.desk_guest AND u.home_closed_at IS NULL AND m.kind='breeder' AND m.status='approved'`,[req.params.code]));
-    req.session.homeReferrer={id:r.id,until:Date.now()+86400000};
+    found(await referrer(req,req.params.code));
     res.redirect(303,'/join/breeder');
   }));
   get('/pets','Мои питомцы',async req=>{
@@ -125,12 +145,18 @@ module.exports=function register(app){
       const n=await H.nursery(db,slug,true);
       const id=positiveInt(req.body.babyId);
       check(n.babies.some(o=>o.id===id),'Объявление больше не доступно. '+(n.published.phone||''),409);
-      await db.query('INSERT INTO home_inquiries(kennel_id,baby_id,contact,message) VALUES($1,$2,$3,$4)',[n.kennel_id,id,contact,message]);
+      await db.query(`WITH h AS (
+        INSERT INTO home_inquiries(kennel_id,baby_id,contact,message) VALUES($1,$2,$3,$4) RETURNING *
+      ) INSERT INTO inquiries(home_id,kennel_id,user_id,offspring_id,litter_id,name,message,source)
+        SELECT h.id,k.id,k.user_id,o.id,o.litter_id,h.contact,h.message,'club'
+        FROM h JOIN kennel_sites k ON k.id=h.kennel_id
+        JOIN offspring o ON o.id=h.baby_id AND o.kennel_id=k.id AND o.user_id=k.user_id`,[n.kennel_id,id,contact,message]);
     });
     flash(req,'ok','Вопрос отправлен в питомник.');
     res.redirect(303,req.path);
   }));
-  app.get('/app/reviews',auth,role(),handle(async(req,res)=>page(req,res,'Отзывы',await R.form(pool,req))));
+  app.get('/app/reviews',auth,role(),handle(async(req,res)=>page(req,res,'Отзывы',html`
+    ${await R.form(pool,req)}${await require('./v2MemberHistory').archive(pool,req,'reviews')}`)));
   app.post('/app/reviews',auth,role(),upload,post(R.send,'video'));
   const serveReview=handle(async(req,res)=>{
     const r=found(await one(pool,`SELECT r.mime,r.media FROM home_reviews r JOIN users u ON u.id=r.user_id
@@ -158,3 +184,12 @@ module.exports=function register(app){
   app.post('/admin/home',admin,post((db,req)=>['verify','restore'].includes(req.body.action)?
     privacy.verify(db,req.user,req.body):R.moderate(db,req.user,req.body)));
 };
+
+module.exports.registerLegacy=handle(async(req,res)=>{
+  if(req.user)return res.redirect('/app');
+  if(req.query.ref!=null){
+    const code=typeof req.query.ref==='string'?req.query.ref.trim():'';
+    if(!await referrer(req,code)&&code!==code.toUpperCase())await referrer(req,code.toUpperCase());
+  }
+  res.redirect('/join/breeder');
+});

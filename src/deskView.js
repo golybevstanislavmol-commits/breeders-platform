@@ -14,7 +14,8 @@ const { toHouse } = require('./delivery/geo');
 const products = require('./orderProducts');
 const lineView = require('./orderLineView');
 const utPayment = require('./utPaymentView');
-const { paymentBadge, paymentPanel } = require('./payments/orderLinkView');
+const { paymentBadge } = require('./payments/orderLinkView');
+const paymentView = require('./deskPaymentView');
 
 const fmt = new Intl.DateTimeFormat('ru-RU',{timeZone:'Europe/Moscow',day:'2-digit',month:'2-digit',year:'2-digit',hour:'2-digit',minute:'2-digit'});
 const stamp = date => fmt.format(date);
@@ -156,15 +157,15 @@ function nextStep(o, admin, team) {
 
 function frame(base,title,content,{newOrder=false,data,back,backLabel,team,editing=false}={}) {
   const admin = base==='/admin/desk';
-  return html`<link rel="stylesheet" href="/desk.css?v=20">
-  <script defer src="/desk.js?v=10"></script>
+  return html`<link rel="stylesheet" href="/desk.css?v=22">
+  <script defer src="/desk.js?v=11"></script>
   <div class="desk" data-locks="${base}/locks">
     <nav class="ds-nav ds-toolbar" aria-label="Рабочее место">
       ${data ? html`<a href="${admin?'/admin/orders':'/manager'+search({team,owner:data.owner})}">← ${admin?'Админка':team?'Клиенты отдела':'Мои клиенты'}</a>`
         : html`<a href="${back||base}">← ${backLabel||(editing?'К заказу':'Очередь заказов')}</a>`}
       ${data && !admin && html`<a href="${base}/archive">Архив заказов</a>`}
       ${admin && html`<a href="/admin/users?role=manager">Менеджеры</a>`}
-      ${(admin || data?.lead) && html`<a href="/manager/offers">Акции</a>`}
+      ${(admin || data?.lead) && html`<a href="${require('./config').iamEnabled()?'/manager/terms':'/manager/offers'}">Акции</a>`}
       ${data && html`<div class="ds-nav ds-alerts">
         ${special.filter(v=>data.filters[v] && (data.counts[v]>0 || data.view===v || v==='free'||v==='series')).map(v=>html`<a
           ${v==='series'&&html`data-series-count="${data.counts[v]}" ${!data.counts[v]&&data.view!==v&&'hidden'}`}
@@ -208,6 +209,7 @@ function queue(base,data,buyer,archive,archivePage,user) {
             : html`<b>№ ${o.id}</b> · ${channel(o)}<small>${stamp(o.created_at)}</small>`}
         </a>
         <div class="ds-person"><b>${o.name}</b>
+          ${o.matchedKennels?.length>0 && html`<small>Питомник · ${o.matchedKennels.join(' · ')}</small>`}
           ${o.stopped && html`<small class="ds-warn">Не связываться</small>`}
           ${o.phone && html`<small>${phoneLink(o.phone,o.stopped)}</small>`}</div>
         <div class="ds-delivery">${pickup?'Самовывоз':d.method==='courier'?'Курьер':'Получение'}
@@ -215,7 +217,7 @@ function queue(base,data,buyer,archive,archivePage,user) {
           ${pickup && d.pickup_location?.note && html`<small>${d.pickup_location.note}</small>`}
           ${queueManager(o)}
         </div>
-        <div class="ds-badge">${state(o)}${utPayment.render(o)}${shipment(o)}${lockLabel(o)}${nextStep(o,base==='/admin/desk',lead&&team)}</div>
+        <div class="ds-badge">${state(o)}${utPayment.render(o)}${paymentView.progress(o,true)}${shipment(o)}${lockLabel(o)}${nextStep(o,base==='/admin/desk',lead&&team)}</div>
         <div class="ds-price"><b>${amount(o)}</b><small>${o.items.reduce((s,i)=>s+i.qty,0)} шт.${unknownFee(o)?' · без доставки':''}</small></div>
         ${base==='/admin/desk' && amountWarning(o)}
       </div>${buyer && html`<div class="ds-again"><span>${products.title(o.items[0],data.links?.get(o.items[0]))}${o.items.length>1?' и ещё '+(o.items.length-1):''}</span>${repeatLink(base,o.id,subject)}</div>`}`;
@@ -267,7 +269,7 @@ function sideList(base,data,id) {
     ${rows.map((r,index)=>html`<a class="ds-compact" href="${base+'/'+r.id+search(data,index)}" aria-current="${r.id===id?'page':'false'}">
       <div class="ds-pair"><b>№ ${r.id}</b>${state(r)}</div>
       <div class="ds-pair"><b>${r.name}</b><b>${amount(r)}</b></div>
-      ${utPayment.render(r)}${shipment(r)}${lockLabel(r)}${nextStep(r,base==='/admin/desk')}
+      ${utPayment.render(r)}${paymentView.progress(r,true)}${shipment(r)}${lockLabel(r)}${nextStep(r,base==='/admin/desk')}
       ${base==='/admin/desk' && html`<strong class="ds-warn" data-amount-version="${r.amount_version}" ${!r.remote_shipment?.warning && 'hidden'}>${r.remote_shipment?.warning && 'Сверить суммы'}</strong>`}
     </a>`)}
   </nav>${pages>1 && html`<div class="ds-pages">
@@ -434,7 +436,8 @@ function orderNumber(o) {
   const number=o.remote_number?.trim();
   const pending=!o.readOnly && ['queued','working'].includes(o.exchange);
   if (!number && !pending) return '';
-  return html`<div class="ds-onec-ref" data-number-order="${o.id}" ${pending&&!number&&'data-await-number'}>
+  return html`<div class="ds-onec-ref" data-number-order="${o.id}" ${pending&&!number&&'data-await-number'}
+    ${pending&&o.payment_choice&&!o.payment_choice.error&&'data-await-payment'}>
     <b role="status" aria-live="polite">${number?'1С № '+number:'Ожидаем номер заказа 1С…'}</b>
     <button class="ds-btn ds-soft" type="button" data-copy-number="${number}" ${!number&&'hidden'}
       aria-label="Скопировать номер заказа 1С">Скопировать</button>
@@ -454,6 +457,9 @@ function detail(base,o,events,token,assign,snapshot,runs,data,row) {
   const retry=!readOnly&&o.retry_edit&&o.warehouse_state==='clear';
   const reconcile=!admin && !readOnly && data.lead && require('./deskReconcile').available(o);
   const blocked=readOnly||retry?null:flow.editBlock(o);
+  const missingNumber=!readOnly&&o.exchange==='error'&&!o.remote_number&&!o.remote_ref;
+  const deliveryRetry=require('./onec/deliveryRetry');
+  const safeReason=[deliveryRetry.incomplete,deliveryRetry.duplicate,deliveryRetry.exists].includes(o.exchange_error);
   const [statusLabel,tone]=paymentStatus(o);
   const delivery=deliveryLabel(o);
   const next=flow.nextStatuses(o).find(s=>s!=='cancelled' && (admin || s!=='confirmed'));
@@ -469,6 +475,12 @@ function detail(base,o,events,token,assign,snapshot,runs,data,row) {
             ${o.checkoutLink ? paymentBadge(o.checkoutLink) : !o.ut_payment && html`<span class="ds-state ds-payment-${tone}">${statusLabel}</span>`}</div>
         </div>
         ${orderNumber(o)}
+        ${missingNumber&&html`<div class="ds-tip" role="status">
+          ${o.canChoosePoint?html`<b>Заказ не отправлен в 1С</b>
+            <p>Не удалось однозначно определить точку доставки. Проверьте адрес и зону.</p>
+            <a class="ds-btn ds-soft" data-write href="${base}/${o.id}/delivery-point${search(data,row)}">Проверить точки доставки</a>`
+           :html`<b>Номер заказа 1С не получен</b><p>${safeReason?o.exchange_error:'Обмен остановлен. До сверки с администратором не создавайте заказ повторно.'}</p>`}
+        </div>`}
         <small>${channel(o)} · ${stamp(o.created_at)} МСК${admin?' · '+owner(o):''}</small>
         ${itemNotice(events)}
         ${admin && amountWarning(o,true)}
@@ -483,7 +495,9 @@ function detail(base,o,events,token,assign,snapshot,runs,data,row) {
           <p>Товары после правки · ${rub(o.retry_edit.total)}</p>
           <button class="ds-btn" data-write name="status" value="retry_edit" ${warehouseGuard(o)} ${o.warehouse_check && 'disabled'}>Повторить отправку правки в 1С</button>
         </form>`}
-        ${!readOnly && !o.lock_id && !retry && (!seriesIssue(o)||blocked) && blocked!==flow.paymentEditBlock && (blocked ? html`<small>${blocked} ${['queued','working'].includes(o.exchange)&&html`<a data-refresh-exchange href="${base}/${o.id}${search(data,row)}">Обновить статус</a>`}</small>` : html`<a class="ds-btn ds-soft" data-write href="${base}/${o.id}/edit${search(data,row)}" ${warehouseGuard(o)}>${o.my_draft?'Продолжить редактирование':'Изменить заказ'}</a>`)}
+        ${!missingNumber && !readOnly && !o.lock_id && !retry && (!seriesIssue(o)||blocked) && (blocked
+          ? html`<small>${blocked} ${['queued','working'].includes(o.exchange)&&html`<a data-refresh-exchange href="${base}/${o.id}${search(data,row)}">Обновить статус</a>`}</small>`
+          : html`<a class="ds-btn ds-soft" data-write href="${base}/${o.id}/edit${search(data,row)}" ${warehouseGuard(o)}>${o.my_draft?'Продолжить редактирование':'Изменить заказ'}</a>`)}
         ${!admin && !readOnly && html`<div class="ds-pair ds-tip"><b>${o.owner_id?'Ответственный · '+o.owner:'Без ответственного'}</b>
           ${data.lead && !o.lock_id && !o.stopped && html`<a data-write href="${profile}${profile.includes('?')?'&':'?'}assign=1#responsible">${o.owner_id?'Передать клиента':'Назначить ответственного'} →</a>`}</div>`}
         ${o.onec_manager_name && html`<p><b>Менеджер 1С</b> · ${o.onec_manager_name}</p>`}
@@ -514,7 +528,9 @@ function detail(base,o,events,token,assign,snapshot,runs,data,row) {
             ${!o.checkoutLink && o.payment_check?.checkedAt && html`<small>Сверка со Сбером · ${stamp(new Date(o.payment_check.checkedAt))} МСК</small>`}
           </div>
         </div>
-        ${paymentPanel(o,base+'/'+o.id+'/payment'+search(data,row),token)}
+        ${paymentView.progress(o)}
+        ${paymentView.editor(o,base+'/'+o.id+'/payment-method'+search(data,row),token)}
+        ${paymentView.panel(o,base+'/'+o.id+'/payment'+search(data,row),token)}
         ${d.buyer && html`<p>Заказчик · ${d.buyer.name} ${phoneLink(d.buyer.phone,o.stopped)}</p>`}
         ${(d.name||d.phone) && (d.for_other || d.name!==o.name || d.phone!==o.phone) && html`<p>Получатель · ${d.name} ${phoneLink(d.phone,o.stopped)}</p>`}
         ${d.contact && (!admin||!o.stopped) && html`<small>Связь · ${{call:'Телефон',telegram:'Telegram',whatsapp:'WhatsApp'}[d.contact]}</small>`}
@@ -568,7 +584,7 @@ function detail(base,o,events,token,assign,snapshot,runs,data,row) {
             ${availabilityLine(i,snapshot)}</div>`)}
           ${o.points_used>0 && html`<div class="ds-pair">Списано баллами <b>−${rub(o.points_used)}</b></div>`}
           ${d.method==='courier' && html`<div class="ds-pair">Доставка <b>${unknownFee(o)?'Уточнить':CO.deliveryCost(d)}</b></div>`}
-          <div class="ds-pair ds-total">${unknownFee(o)?'Без доставки':o.payment_check||o.ut_payment||o.checkoutLink?'Итого':'К оплате'} <b>${amount(o)}</b></div>
+          <div class="ds-pair ds-total">${unknownFee(o)?'Без доставки':o.payment_choice||o.payment_check||o.ut_payment||o.checkoutLink?'Итого':'К оплате'} <b>${amount(o)}</b></div>
         </div>
         <div id="ds-history" class="ds-pane">
           ${events.map(e=>historyEvent(e,admin && o.stopped,admin))}

@@ -103,6 +103,7 @@ function onec(counts, report, sample) {
 }
 
 function orderControls(o, token) {
+  if (String(o.details?.version)==='2') return html`<p><a class="btn small" href="/manager/v2-orders/${o.id}">Перейти в заказы отдела</a></p>`;
   if (o.lock_id) return html`<p>Редактирует ${o.lock_name}</p><a href="/admin/desk/${o.id}">Открыть заказ →</a>`;
   if (o.cancel_request_id) return html`<p><a href="/admin/desk/${o.id}">Проверить запрос на отмену →</a></p>`;
   if (o.remote_shipment?.uncertain) return html`<p><a href="/admin/desk/${o.id}">Сверить отгрузку с 1С →</a></p>`;
@@ -137,7 +138,7 @@ function orders({ list, counts, status, token }) {
   return html`${tabs('orders', counts)}<div class="page-head"><h1>Заказы</h1><a href="/admin/desk" class="btn small">Рабочее место</a><a href="/admin/desk/new" class="btn small ghost">+ Создать заказ</a><a href="/admin/checkout"  class="btn small ghost">Доставка и оплата</a></div>${statusFilter('/admin/orders', ORDER_STATUS, status)}
   <div class="scroll"><table class="t cards"><tr><th>№</th><th>Дата</th><th>Клиент</th><th>Состав и адрес</th><th>Сумма / баллами</th><th>Статус и действия</th></tr>
   ${list.map(o => html`<tr>
-    <td data-label="Заказ"><a href="/admin/desk/${o.id}"><b>№ ${o.id}</b></a></td><td data-label="Дата">${dateTime(o.created_at)}</td>
+    <td data-label="Заказ"><a href="${String(o.details?.version)==='2'?'/manager/v2-orders/':'/admin/desk/'}${o.id}"><b>№ ${o.id}</b></a></td><td data-label="Дата">${dateTime(o.created_at)}</td>
     <td class="c-main"><a href="/admin/users/${o.user_id}">${o.name}</a><br>${contactPhone(o)}<br><span class="muted">${o.city || ''}</span></td>
     <td class="c-main">${o.items.map(i => html`${i.name} × ${i.qty} (${i.offerTotal == null ? rub(i.price) : 'по акции за строку ' + rub(i.offerTotal)})<br>`)}<span class="muted o-det">${require('./checkout').detailsText(o)}</span>
       ${o.comment ? html`<br><i>${o.comment}</i>` : ''}
@@ -146,7 +147,7 @@ function orders({ list, counts, status, token }) {
       ${o.ut_payment && html`<br>${utPayment.render(o)}`}</td>
     <td class="c-main">${badge(orderStatus(o), ORDER_STATUS)}
       ${o.details?.method === 'courier' && html`<p>Доставка · ${deliveryLabel(o)}</p>`}
-      <p><a href="/admin/onec/simulator?id=${o.id}">Симулятор 1С →</a></p><p><a href="/admin/onec/orders/${o.id}">Обмен с 1С →</a></p>
+      ${String(o.details?.version)!=='2'&&html`<p><a href="/admin/onec/simulator?id=${o.id}">Симулятор 1С →</a></p><p><a href="/admin/onec/orders/${o.id}">Обмен с 1С →</a></p>`}
       ${orderControls(o,token)}
     </td></tr>`)}
   </table></div>${list.length ? '' : html`<p class="muted">Нет заказов.</p>`}`;
@@ -463,7 +464,7 @@ function loyalty({ tiers, promos, counts, tierCounts }) {
   ${tiers.map(t => tierForm(t))}
   <details class="panel"><summary><b>+ Новый уровень</b></summary>${tierForm(null)}</details>
 
-  <h2>Акции</h2><p><a class="btn small" href="/manager/offers">Акции на товары →</a></p>
+  <h2>Акции</h2><p><a class="btn small" href="${require('./config').iamEnabled()?'/manager/terms':'/manager/offers'}">Акции на товары →</a></p>
   <h3>Объявления для участников</h3>
   <form method="post" action="/admin/loyalty/promos" class="panel form">
     <h3 class="h3">Новая акция</h3>

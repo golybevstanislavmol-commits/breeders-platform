@@ -16,9 +16,9 @@ const orderLink=(id,staff)=>html`<a href="${staff?'/manager/v2-orders':'/app/ord
 function summary(m,staff){
  const order=m.order;
  if(!order)return html`<p>Пока нет покупок для повтора. Здесь появятся оплаченные и отгруженные заказы с товарами после возвратов.</p>`;
- return html`<h2>${order.cancelled?'Отменённый заказ':'Покупка'} ${order.id?orderLink(order.id,staff):'из архива'} · ${date(order.time)}</h2>
- ${staff&&html`<p>За товары оплачено · ${rub(order.paid/100)} с учётом возвратов</p>`}
- <p>${order.cancelled?'В корзину вернутся товары без прошлых подарков. Отменённый заказ останется без изменений.':'Количество после возвратов, без прошлых подарков.'} Цены и акции на сегодня.</p>
+ return html`<h2>${order.prior?'Прежний заказ':order.cancelled?'Отменённый заказ':'Покупка'} ${order.id?orderLink(order.id,staff):'из архива'} · ${date(order.time)}</h2>
+ ${staff&&!order.prior&&html`<p>За товары оплачено · ${rub(order.paid/100)} с учётом возвратов</p>`}
+ <p>${order.prior?'Проверьте количество по исходному заказу. Прежние подарки не включены.':order.cancelled?'В корзину вернутся товары без прошлых подарков. Отменённый заказ останется без изменений.':'Количество после возвратов, без прошлых подарков.'} Цены и акции на сегодня.</p>
  ${m.rows.map(p=>html`<section class="panel"><b>${product(p)}</b>
  <p>${p.qty} шт. ${p.allowed?' × '+rub(p.price):' · Временно недоступен'}
  ${p.allowed&&p.shortage&&' · Срок всей партии согласует менеджер'}</p>

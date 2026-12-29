@@ -45,10 +45,16 @@ function linkOrder(o){
  return o.details?.sberLink===true&&o.details.payment==='online'&&!o.details.payment_review&&
   o.details.delivery_price===0&&!o.cancel_request_id&&o.onec_auto===true;
 }
+// После смены на «Любая» в снимке остаётся явная пустая строка.
+// УТ может не вернуть пустой реквизит. НДС сравниваем без подстановки.
+function samePaymentFields(prior,x){
+ return (!Object.hasOwn(prior,'ФормаОплаты')||(prior.ФормаОплаты??'')===(x.ФормаОплаты??''))&&
+  (!Object.hasOwn(prior,'НалогообложениеНДС')||prior.НалогообложениеНДС===x.НалогообложениеНДС);
+}
 function paymentTerms(prior,x){
  const previous=prior.ЭтапыГрафикаОплаты?.[0],stage=x.ЭтапыГрафикаОплаты?.[0];
  return x.Статус==='КОбеспечению'&&x.Согласован===true&&x.Posted===true&&x.DeletionMark===false&&
-  ['ФормаОплаты','НалогообложениеНДС'].every(k=>!Object.hasOwn(prior,k)||prior[k]===x[k])&&
+  samePaymentFields(prior,x)&&
   previous&&stage&&x.ЭтапыГрафикаОплаты.length===1&&stage.СуммаПлатежа===x.СуммаДокумента&&
   stage.ПроцентПлатежа===100&&!stage.ЭтоЗалогЗаТару&&
   ['ВариантОплаты','ВариантОтсчета'].every(k=>previous[k]===stage[k]);
@@ -183,4 +189,4 @@ function report(id,before,s,cached=false){
  console.log('ut-order shipment',JSON.stringify({order:id,documents:s.orders?.length??null,warning:s.warning?.kind||null,
   stage:s.stage,uncertain:cached||s.uncertain,cached,failures:s.failures||0,reason:s.reason||null}));
 }
-module.exports={review,record,recordFailure,report,stage,tracks,linkOrder,paymentTerms,paymentReady,verifyPaymentReady};
+module.exports={review,record,recordFailure,report,stage,tracks,linkOrder,samePaymentFields,paymentTerms,paymentReady,verifyPaymentReady};

@@ -23,7 +23,7 @@ function gateway(request){
   find:id=>lookup(id,false),
   findActive:id=>lookup(id,true),
   create:body=>request(entity+'?$format=json','POST',body),
-  patch:(id,body)=>request(path(id)+'?$format=json','PATCH',body),
+  patch:(id,body,etag)=>request(path(id)+'?$format=json','PATCH',body,etag),
   post:id=>request(path(id)+'/Post()','POST')
  };
 }

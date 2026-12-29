@@ -20,7 +20,8 @@ function payload(order,cfg){
  const lines=items.map(x=>({id:x.id,sku:x.sku,qty:x.qty,cash:x.cash,lineId:x.lineId||String(x.id)}));
  if(d.feeCents)lines.push({service,qty:1,cash:d.feeCents});
  return {send:true,company:cfg.company,key:'LL-'+id,revision,items:lines,total,warehouse:d.warehouse,
-  date:d.date||null,method:d.method||null,payment:d.paymentForm??null};
+  date:d.date||null,method:d.method||null,payment:d.paymentForm??null,
+  ...(d.paymentRevision&&{paymentInstruction:{method:d.payment,label:d.paymentLabel,onReceipt:d.collectMoney}})};
 }
 function send(ctx,{remote,retries}){
  return {additionalCreates:Number(remote==='not_sent'&&!retries)};
@@ -33,9 +34,13 @@ function posted(row){
 function recover(doc,matches,bills){
  const [r]=matches,[b]=bills;
  if(!doc.send||matches.length!==1||bills.length!==1||!validId(r?.ref)||!posted(r)||!validId(b?.ref)||!posted(b)||
-  !suffix(r.number)||b.orderRef!==r.ref||!same(r.items,doc.items)||
+  !suffix(r.number)||b.orderRef!==r.ref||!same(r.items,doc.items)||!same(r.paymentInstruction,doc.paymentInstruction)||r.deliveryPoint!==doc.deliveryPoint||
   ['key','company','revision','total','warehouse','method','payment','date'].some(k=>r[k]!==doc[k])||
-  ['company','revision','total'].some(k=>b[k]!==doc[k]))return {ok:false};
+  ['company','revision','total'].some(k=>b[k]!==doc[k])||
+  // Original sandbox bills did not contain payment terms. For a revised
+  // instruction, both the order and its bill must explicitly agree.
+  ((doc.paymentInstruction||Object.hasOwn(b,'payment'))&&b.payment!==doc.payment)||
+  !same(b.paymentInstruction,doc.paymentInstruction))return {ok:false};
  return {ok:true,ref:r.ref,bill:b.ref,code:b.code,number:r.number};
 }
 function accepted(ctx,{site,number,posted}){
@@ -179,6 +184,7 @@ async function verifiedDocument(db,order,cfg){
  if(!matchesApproval(order))return {send:false};
  const doc=payload(order,cfg);
  if(!doc.send)return doc;
+ if(!await require('./opsPoint').bind(db,order,doc))return {send:false,issue:'delivery_point'};
  const kits=await require('./kit').prepare(db,order.id);
  if(!kits.ok)return {send:false};
  doc.items.push(...kits.lines.map(line=>({...line,cash:0})));
@@ -234,7 +240,7 @@ async function dispatch(db,id,config,{timeout=false}={}){
  const order=await load(db,id);
  if(!order||!(await gate({},order)).jobs)return {ok:false,issue:'not_approved'};
  const doc=await verifiedDocument(db,order,config);
- if(!doc.send)return block(db,order,'terms');
+ if(!doc.send)return block(db,order,doc.issue||'terms');
  const old=await one(db,'SELECT * FROM ut_sandbox WHERE order_id=$1',[id]);
  if(old){
   if(old.revision!==doc.revision){
@@ -243,7 +249,8 @@ async function dispatch(db,id,config,{timeout=false}={}){
     if(!linked?.ok||prior.ref!==linked.ref||prior.bill!==linked.bill||old.revision>=doc.revision)
       return block(db,order,'revision');
     const updated={...old.documents[0],...doc};
-    const invoice={...old.bills[0],revision:doc.revision,total:doc.total};
+    const invoice={...old.bills[0],revision:doc.revision,total:doc.total,
+      payment:doc.payment,paymentInstruction:doc.paymentInstruction};
     await db.query(`UPDATE ut_sandbox SET revision=$2,documents=$3,bills=$4,packages='[]'
       WHERE order_id=$1`,[id,doc.revision,JSON.stringify([updated]),JSON.stringify([invoice])]);
     if(timeout)return block(db,order,'unknown');
@@ -253,7 +260,8 @@ async function dispatch(db,id,config,{timeout=false}={}){
  const first=await db.query('UPDATE ut_queue SET dispatched=true WHERE order_id=$1 AND NOT dispatched',[id]);
  if(!first.rowCount)return block(db,order,'missing');
  const r={...doc,posted:true,ref:'TEST-UT-'+id,number:'00УТ-'+String(id).padStart(6,'0')};
- const bill={company:r.company,revision:r.revision,posted:true,ref:'TEST-BILL-'+id,orderRef:r.ref,code:'TEST-'+id,total:r.total};
+ const bill={company:r.company,revision:r.revision,posted:true,ref:'TEST-BILL-'+id,orderRef:r.ref,code:'TEST-'+id,total:r.total,
+   payment:r.payment,paymentInstruction:r.paymentInstruction};
  await db.query(`INSERT INTO ut_sandbox(order_id,revision,documents,bills) VALUES ($1,$2,$3,$4)`,
   [id,r.revision,JSON.stringify([r]),JSON.stringify([bill])]);
  if(timeout)return block(db,order,'unknown');
@@ -358,7 +366,7 @@ async function processJob(db,id,cfg,opts={}){
  }
  if(job.state==='queued'){
   const result=await dispatch(db,id,cfg,opts);
-  await db.query("UPDATE ut_queue SET state=$2 WHERE order_id=$1",[id,result.issue==='terms'?'queued':'lookup']);
+  await db.query("UPDATE ut_queue SET state=$2 WHERE order_id=$1",[id,['terms','delivery_point'].includes(result.issue)?'queued':'lookup']);
   if(!result.ok)return result;
  }
  return reconcile(db,id,cfg,opts);

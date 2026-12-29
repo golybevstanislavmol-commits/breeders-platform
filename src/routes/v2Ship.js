@@ -30,11 +30,28 @@ async function saveAddressBook(db,{body:b,user,iam}){
       await one(db,'SELECT id FROM kennel_sites WHERE id=$1 AND user_id=$2 FOR SHARE',[kennelId,id]));
     const note=clean(b.note);
     check(!note||text(note,500));
-    const address=b.action==='update'?await one(db,'SELECT * FROM user_addresses WHERE id=$1 AND user_id=$2 FOR UPDATE',[row,id]):
-      Object.fromEntries(Object.keys(ship.addressFields).map(k=>[k,clean(b[k])]));
-    check(address?.city&&address.street?.length>=3&&Object.entries(ship.addressFields).every(([k,n])=>!address[k]||text(address[k],n)));
-    if(b.action==='update') await db.query('UPDATE user_addresses SET note=$1 WHERE user_id=$2 AND id=$3',[note,id,row]);
-    await ship.saveAddress(db,id,iam.kind,address,note,b.main==='1',kennelId);
+    const original=b.action==='update'&&await one(db,'SELECT * FROM user_addresses WHERE id=$1 AND user_id=$2 FOR UPDATE',[row,id]);
+    if(b.action==='update')check(original,'Адрес недоступен.',404);
+    if(original)check(ship.addressStamp(original)===b.stamp,'Адрес изменился. Обновите страницу.',409);
+    const address=Object.fromEntries(Object.keys(ship.addressFields).map(k=>[k,clean(b[k]??original?.[k])]));
+    const label=clean(b.label??original?.label);
+    check(!label||text(label,80));
+    check(address.city&&address.street.length>=3&&Object.entries(ship.addressFields).every(([k,n])=>!address[k]||text(address[k],n)));
+    if(original){
+      const duplicate=await one(db,`SELECT id FROM user_addresses WHERE user_id=$1 AND id<>$2 AND
+        lower(city)=lower($3) AND lower(street)=lower($4) AND lower(flat)=lower($5)
+        AND lower(entrance)=lower($6) AND lower(floor)=lower($7) AND lower(intercom)=lower($8)`,
+        [id,row,...Object.values(address)]);
+      check(!duplicate,'Такой адрес уже сохранён.');
+      await require('../services/addresses').saveAddress(db,id,{type:'update',id:row,a:{...address,label,note}});
+    }
+    const addressId=await ship.saveAddress(db,id,iam.kind,address,note,b.main==='1',kennelId);
+    if(!original)await db.query("UPDATE user_addresses SET note=$1,label=coalesce(nullif($2,''),label) WHERE id=$3 AND user_id=$4",[note,label,addressId,id]);
+  }else if(b.action==='removeAddress'){
+    const old=await one(db,'SELECT * FROM user_addresses WHERE id=$1 AND user_id=$2 FOR UPDATE',[row,id]);
+    check(old,'Адрес недоступен.',404);
+    check(b.confirm==='1'&&ship.addressStamp(old)===b.stamp,'Проверьте адрес и подтвердите удаление.',409);
+    await db.query('DELETE FROM user_addresses WHERE id=$1 AND user_id=$2',[row,id]);
   }else if(b.action==='contact'){
     check(Object.hasOwn(ship.contactsList,b.contact));
     await db.query(`INSERT INTO ship_preferences(user_id,kind,contact) VALUES($1,$2,$3)

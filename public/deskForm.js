@@ -719,7 +719,7 @@
     show('missing', needsName);
     if (!edit) field('buyer_name').value = matched && needsName ? field('name').value : '';
     field('kennel_names').value = '';
-    show('kennels', !!c && !c.stopped && !kennelNames(c).length);
+    show('kennels', !!c && !c.stopped && !c.kennel?.trim());
     el('selected').querySelector('.df-info').replaceChildren(...clientInfo(c));
     if (c && !c.firstOrder && !fresh && !repeat && !edit) {
       const orders=node('a','df-history','Выбрать прошлый заказ');

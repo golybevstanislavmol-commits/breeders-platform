@@ -60,7 +60,7 @@ async function start(db,{user,iam}){
 async function activeOrders(db,req){
   // One consistent read. Never pass the order snapshot or the bank row to
   // the dashboard renderer, and never invoke the exchange from the header.
-  const rows=await list(db,`SELECT o.id,o.status,o.total,o.details->>'method' AS method,
+  const rows=await list(db,`SELECT o.id,o.status,o.total,o.warehouse_status,o.details->>'method' AS method,
     CASE WHEN u.last_snapshot IS NOT NULL AND (p.id IS NOT NULL OR u.ready) THEN
       jsonb_build_object('order',jsonb_build_object('items',o.items,'address',o.address,'details',o.details,
         'edit_revision',o.edit_revision,'points_used',o.points_used,'total',o.total,'accepted_data',a.snapshot),
@@ -78,7 +78,7 @@ async function activeOrders(db,req){
     LEFT JOIN ord_approval a ON a.order_id=o.id AND o.edit_revision=a.revision
     LEFT JOIN ut_sandbox r ON r.order_id=o.id AND r.revision=o.edit_revision AND NOT EXISTS
       (SELECT FROM ut_demo_incident d WHERE d.order_id=o.id AND d.revision=r.revision AND d.active)
-    WHERE o.status IN ('new','confirmed','shipped') AND o.user_id=$1 AND o.details->>'kind'=$2 AND o.details->>'version'='2'
+    WHERE o.status IN ('new','confirmed','shipped') AND o.user_id=$1 AND ${require('./priorOrders').visible}
       AND (u.shipped IS DISTINCT FROM true OR u.paid<o.total*100 OR
         (greatest(u.paid_at,u.shipped_at) AT TIME ZONE 'Europe/Moscow')::date>=(now() AT TIME ZONE 'Europe/Moscow')::date)
     ORDER BY o.created_at DESC`,[req.user.id,req.iam.kind]);
@@ -90,6 +90,7 @@ async function activeOrders(db,req){
 }
 function orderLine(rows,onlyAction){
   return rows.filter(r=>!onlyAction||r.ready||r.due).map(r=>html`<p class="iam-status">Заказ № ${r.id}
+    ${r.warehouse_status&&' · '+require('../../orderStatus').ORDER_STATUS[r.warehouse_status]}
     ${r.due&&html` · К оплате ${rub(Number(r.due)/100)} <a href="/p/${r.id}">Оплатить</a>`}
     ${r.ready?' · Можно забирать':''}
     <a href="/app/orders/${r.id}">${r.ready?'Адрес и время':'Открыть заказ'}</a></p>`);
@@ -235,7 +236,7 @@ async function editPet(db,{user,body:b},image){
 }
 
 async function kennels(db,id,requested){
-  const options=await list(db,`SELECT k.id,k.title,k.slug,k.species,k.city,k.breeds,r.adults,r.babies,p.name AS food,p.pack,a.street
+  const options=await list(db,`SELECT k.id,k.title,k.slug,k.species,k.city,k.breeds,k.published,r.adults,r.babies,p.name AS food,p.pack,a.street
     FROM kennel_sites k LEFT JOIN rep_kennels r ON r.kennel_id=k.id LEFT JOIN products p ON r.food_id=p.id
     LEFT JOIN ship_kennels s ON s.kennel_id=k.id LEFT JOIN user_addresses a ON a.id=s.address_id AND a.user_id=k.user_id
     WHERE k.user_id=$1 ORDER BY k.id`,[id]);
@@ -250,10 +251,18 @@ async function kennels(db,id,requested){
   const babies=await list(db,`SELECT o.id,o.name,o.status,h.visible FROM offspring o LEFT JOIN home_babies h ON h.baby_id=o.id
     WHERE o.user_id=$1 AND o.kennel_id=$2 ORDER BY o.id`,args);
   const calendar=await list(db,'SELECT title,date FROM events WHERE user_id=$1 AND kennel_id=$2 ORDER BY date',args);
-  const inquiries=await list(db,`SELECT h.contact,h.message,h.created_at,o.name FROM home_inquiries h
-    LEFT JOIN offspring o ON o.id=h.baby_id AND o.kennel_id=h.kennel_id AND o.user_id=$1
-    WHERE h.kennel_id=$2 ORDER BY h.id DESC`,args);
+  const inquiries=await list(db,`SELECT i.name AS contact,i.message,i.created_at,o.name,i.status,i.phone,i.email
+    FROM inquiries i LEFT JOIN offspring o ON o.id=i.offspring_id AND o.kennel_id=i.kennel_id AND o.user_id=$1
+    WHERE i.kennel_id=$2 AND i.user_id=$1 AND i.status IN ('new','waitlist','matched')
+    ORDER BY (i.status='new') DESC,i.id DESC LIMIT 50`,args);
   return {options,k,page,animals,litters,babies,calendar,inquiries};
+}
+// Both editors use this operation under the same kennel lock. Publishing
+// remains opt-in per address because the two pages expose different fields.
+async function unpublish(db,uid,id){
+  found(await one(db,`UPDATE kennel_sites SET published=false,updated_at=now()
+    WHERE id=$1 AND user_id=$2 RETURNING id`,[id,uid]));
+  await db.query('UPDATE home_pages SET published=NULL,published_image=NULL WHERE kennel_id=$1',[id]);
 }
 async function editKennel(db,{user,body:b},image){
   if(b.action==='create'){
@@ -276,8 +285,7 @@ async function editKennel(db,{user,body:b},image){
     return;
   }
   if(b.action==='unpublish'){
-    await db.query('UPDATE home_pages SET published=NULL,published_image=NULL WHERE kennel_id=$1',[id]);
-    return;
+    return unpublish(db,user.id,id);
   }
   const submit=b.action==='publish';
   check(b.action==='draft'||submit&&b.confirm==='1','Подтвердите публикацию выбранных полей.');
@@ -323,5 +331,5 @@ async function nursery(db,slug,write=false){
     WHERE k.slug=$1 AND u.home_closed_at IS NULL AND p.published IS NOT NULL ${write?'FOR UPDATE OF k,p':''}`,[slug]));
   return {...page,babies:await publicBabies(db,page.kennel_id)};
 }
-module.exports={one,list,check,found,clean,text,positiveInt,home,pets,publicProfile,familyView,reviews,hide,exit,
+module.exports={one,list,check,found,clean,text,positiveInt,home,pets,publicProfile,familyView,reviews,hide,exit,unpublish,
   start,activeOrders,orderLine,preference,settings,loyalty,families,petList,editPet,kennels,editKennel,preview,nursery,blocks,starts};

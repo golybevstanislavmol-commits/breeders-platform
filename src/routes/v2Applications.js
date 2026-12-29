@@ -92,7 +92,11 @@ module.exports = function register(app) {
           <input type="hidden" name="epoch" value="${req.iam?.epoch}"><button class="btn" name="kind" value="${kind}">Выбрать</button></form>`}`:
           html`<a href="/app/application/${kind}">Подать заявку ${kind==='owner'?'владельца':'заводчика'}</a>`}`;
       })}
-      <p><a href="/app/change-phone">Сменить номер</a></p></section>`);
+      <p><a href="/app/change-phone">Сменить номер</a></p>
+      ${req.iam?.status==='approved'&&html`<p><a href="/app/home/profile">Изменить данные профиля</a> ·
+        <a href="/app/profile/password">Сменить пароль</a> · <a href="/app/orders/notifications">Почта и уведомления</a></p>
+        ${req.iam.kind==='breeder'&&html`<p><a href="/app/home/archive">Архив покупок по телефону</a></p>`}`}
+      </section>`);
   }));
   const url='/app/application/:kind';
   app.get(url,handle(async(req,res)=>{

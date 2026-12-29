@@ -47,6 +47,7 @@ module.exports = function register(app) {
       const { rows } = await db.query('SELECT * FROM orders WHERE id=$1 FOR UPDATE', [id]);
       const o = rows[0];
       if (!o) return { error:'Заказ не найден.', code:404 };
+      if (String(o.details?.version)==='2') return {code:409,error:'Откройте заказ в разделе «Заказы отдела». Изменения требуют согласования V2.',v2:true};
       const editor=await locks.current(db,id);
       if (editor) return { error:locks.busy(editor) };
       if (from !== o.status || (req.body.stage || '') !== (o.warehouse_status || '') ||
@@ -70,6 +71,7 @@ module.exports = function register(app) {
       return adminPage(req, res, 'Заказ не изменён', html`<section class="panel">
         <h1>Заказ № ${id} не изменён</h1><p>${result.error}</p>
         ${!result.code && html`<a class="btn small" href="/admin/desk/${id}">Открыть заказ</a>`}
+        ${result.v2&&html`<a class="btn small" href="/manager/v2-orders/${id}">Открыть заказ в отделе</a>`}
         <a class="btn small ghost" href="/admin/orders">К списку заказов</a>
       </section>`);
     }

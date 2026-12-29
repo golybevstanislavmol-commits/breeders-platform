@@ -25,6 +25,7 @@ const { ref: itemRef } = require('./onec/identity');
 const lineStatus = require('./onec/lineStatus');
 const { archived } = require('./orderProducts');
 const utPayment = require('./utPaymentView');
+const onlineEdit = require('./onec/onlineEdit');
 const labels = require('./services/clientLabels');
 
 class DeskError extends Error {
@@ -87,16 +88,8 @@ async function clients(db, user, q, subject = null, claim = false, exactPhone = 
     l.manager IS NULL AND l.result IS DISTINCT FROM 'stop' AND ${currentStaff}
     AND (${freeAccount} OR ${freeArchive})
   )` : 'false';
-  return (await db.query(`${latest}, buyers AS (
-    SELECT 'u'||u.id subject,u.name,CASE WHEN u.desk_guest THEN '+'||u.phone ELSE u.phone END phone,
-      u.kennel,u.city,u.desk_guest guest,u.id AS uid,NULL::int AS cid
-    FROM users u WHERE NOT u.is_admin AND u.role='breeder' AND u.desk_contact_id IS NULL
-    UNION ALL
-    SELECT 'c'||c.id,coalesce(nullif(trim(c.display_name),''),trim(g.name),''),c.phone,
-      coalesce(nullif(trim(c.kennel),''),g.kennel,''),coalesce(c.city,g.city),true,NULL,c.id
-    FROM archive_contacts c LEFT JOIN users g ON g.desk_contact_id=c.id AND g.desk_guest WHERE ${contactOK}
-  )
-  SELECT b.subject,b.name,b.phone,b.kennel,
+  return (await db.query(`${latest}, ${labels.buyers}
+  SELECT b.subject,b.name,b.phone,b.kennel,b.site_titles,
     CASE WHEN b.cid IS NULL OR NOT b."firstOrder" THEN b.city END AS city,
     b.guest,b.stopped,b."teamOrder",b."firstOrder" FROM (
     SELECT b.*,l.result='stop' stopped,${isStaff(user)?'l.manager IS DISTINCT FROM $1::int':'false'} AS "teamOrder",
@@ -104,12 +97,12 @@ async function clients(db, user, q, subject = null, claim = false, exactPhone = 
     FROM buyers b LEFT JOIN latest l ON l.subject=b.subject
     WHERE CASE WHEN $2::text IS NOT NULL THEN b.subject=$2
       WHEN $5::boolean THEN b.phone=$3 ELSE
-      strpos(${labels.fold("concat_ws(' ',b.name,b.kennel)")},${labels.fold('$3')})>0
+      ${labels.matchesText('$3')}
       OR strpos(b.phone,$4)>0 END${extra}
   ) b
   WHERE b."firstOrder" OR ${allowed(user,'b.subject','b.manager')}
   ORDER BY (right(b.phone,10)=right($4,10)) DESC,nullif(b.name,'') NULLS LAST,b.subject LIMIT 20`,
-  [scope(user),subject,q,digits,exactPhone])).rows.map(labels.display);
+  [scope(user),subject,labels.searchKey(q),digits,exactPhone])).rows.map(labels.display);
 }
 // Проверка и финальная запись учитывают и гостевые номера без плюса,
 // и подтверждённые дополнительные телефоны. Совпадение само по себе
@@ -222,7 +215,7 @@ const mine = '(l.manager=$1 OR o.created_by=$1 OR o.onec_manager_id=$1)';
 const orderSource = (user,queue=false) => `${orderJoins}${queue?`
   LEFT JOIN order_payment_checks pc ON pc.order_id=o.id
   LEFT JOIN ut_payment_snapshots ps ON ps.ref=${utPayment.shopRef}`:''}
-  WHERE ($1::int IS NULL OR (${allowed(user,subjectSQL,'l.manager')} AND ${assignable}))`;
+  WHERE o.details->>'version' IS DISTINCT FROM '2' AND ($1::int IS NULL OR (${allowed(user,subjectSQL,'l.manager')} AND ${assignable}))`;
 
 // Как и в карточке заказа, проверяем доступ отдела независимо от личного фильтра очереди.
 async function orderChats(db, id) {
@@ -231,11 +224,13 @@ async function orderChats(db, id) {
     LEFT JOIN archive_contacts c ON c.id=u.desk_contact_id
     LEFT JOIN LATERAL (SELECT manager FROM analytics_actions WHERE subject=${subjectSQL} ORDER BY id DESC LIMIT 1) l ON true
     CROSS JOIN users m
-    WHERE o.id=$1 AND ${assignable} AND ${eligible(subjectSQL,'l.manager')}
+    WHERE o.id=$1 AND o.details->>'version' IS DISTINCT FROM '2' AND ${assignable} AND ${eligible(subjectSQL,'l.manager')}
       AND m.tg_chat_id>0 AND m.role IN ('manager','lead_manager') AND NOT m.is_admin AND NOT m.desk_guest`, [id]);
   return rows.map(r => String(r.tg_chat_id));
 }
 const syncFields = `ut.state AS exchange,ut.job->>'warehouse' AS warehouse_state,
+  (ut.job->>'action' IN ('poll','payment') AND ut.job->'map'->>'retail'='true'
+    AND ut.job->>'posted'='true' AND ut.job->>'closed' IS DISTINCT FROM 'true') AS payment_editable,
   ut.job->>'dispatch'='true' AS dispatch,
   ut.job->'shipment' AS remote_shipment,
   (ut.job->>'dispatch'='true' AND ut.job->>'seriesStatus'='14') AS series_enabled,
@@ -275,26 +270,46 @@ async function seriesAlerts(db,user) {
 const myDraft = param => `EXISTS(SELECT FROM order_edit_drafts d WHERE d.order_id=o.id AND d.editor_id=${param}) AS my_draft`;
 const linkedArchive = `(SELECT a.id FROM archive_orders a WHERE a.ref=${utPayment.shopRef}
   AND NOT (a.data ? 'redacted')) AS archive_id`;
-const paymentFields = `${utPayment.shopField},${cancelPayment.bankFields}`;
+const paymentFields = `${onlineEdit.fields},${cancelPayment.bankFields}`;
 const orderFilters=require('./deskOrderFilters');
 const pageSize = 25;
+// Питомники связываются с покупателем по ключу, как в справочнике клиентов.
+// Поиск по нескольким питомникам не должен размножать строки до подсчёта итогов.
+const profileKennel=`CASE WHEN u.desk_guest AND ${contactOK}
+  THEN coalesce(nullif(trim(c.kennel),''),u.kennel) ELSE u.kennel END`;
+const hasSites="(u.desk_contact_id IS NULL AND NOT u.is_admin AND u.role='breeder')";
+function orderPhonePattern(q) {
+  const digits=phonePart(q);
+  if (!digits || digits.length<3 || digits.length>15) return null;
+  // В шаблон попадают только цифры. В начале российского номера 8 и +7 равнозначны.
+  if (/^[78]/.test(digits) && digits.length<=11)
+    return digits+'|^[78]?'+digits.slice(1)+'[0-9]{'+(11-digits.length)+'}$';
+  return digits;
+}
+const phoneMatches=field=>`regexp_replace(${field},'[^0-9]','','g') ~ $3`;
 async function list(db,user,query,{preview=false,compact=false}={}) {
-  const q=text(query.q),subject=text(query.subject,12);
+  const q=text(query.q,160),key=labels.searchKey(q),subject=text(query.subject,12);
   const lead=isLead(user),team=teamView(user,query);
   const personal=isStaff(user)&&!team?` AND (${mine} OR (${needsSeries} AND ${sentBy}))`:'';
   const number="trim(leading '№ ' from $2)";
   const where=`${orderSource(user,true)}${personal}
-    AND ($2='' OR o.id::text=${number} OR lower(ut.job->>'number')=lower(${number})
+    AND ($2='' OR o.id::text=${number} OR ${labels.fold("ut.job->>'number'")}=${labels.fold(number)}
       OR (${number} ~ '^[0-9]+$' AND right(ut.job->>'number',length(${number}))=${number})
-      OR (left($2,1)<>'№' AND
-        (strpos(lower(u.name),lower($2))>0 OR strpos(lower(u.kennel),lower($2))>0 OR strpos(u.phone,$3)>0)))
+      OR (left($2,1)<>'№' AND (
+        ${labels.matchesValue('u.name','$5')} OR ${labels.matchesValue(profileKennel,'$5')}
+        OR (${hasSites} AND u.id IN (SELECT k.user_id FROM kennel_sites k WHERE ${labels.matchesValue('k.title','$5')}))
+        OR ($3::text IS NOT NULL AND (${phoneMatches('u.phone')} OR ${phoneMatches("o.details->>'phone'")}
+          OR ${phoneMatches("o.details->'buyer'->>'phone'")})))))
     AND ($4='' OR ${subjectSQL}=$4)`;
-  const args=[scope(user),q,q.length>=4?phonePart(q):null,subject];
+  const args=[scope(user),q,orderPhonePattern(q),subject,key];
   const {ids,...data}=await orderFilters.select(db,{user,query,where,latest,args,needsSeries,assignable,pageSize,preview,compact});
   if(preview)return {total:data.counts[data.view],amount:data.totalAmount,facets:data.facets};
+  const kennelFields=q&&!q.startsWith('№')&&!compact ? `
+    ${profileKennel} AS profile_kennel, CASE WHEN ${hasSites} THEN
+      ARRAY(SELECT k.title FROM kennel_sites k WHERE k.user_id=u.id ORDER BY k.id) END AS site_titles,` : '';
   // Сводный статус учитывает также поступления из 1С. Для подписи «Сбер»
   // нужны именно подтверждённые банком списания, включая доплаты.
-  const rows=ids.length?(await db.query(`${latest} SELECT ${fields},${myDraft('$3')},${paymentFields},
+  const rows=ids.length?(await db.query(`${latest} SELECT ${fields},${kennelFields}${myDraft('$3')},${paymentFields},
     (SELECT sum(b.amount_kopecks)::text FROM order_payment_links b
       WHERE b.order_id=o.id AND b.ut_ref=${utPayment.shopRef} AND b.managed
         AND b.bank_id IS NOT NULL AND b.bank_state='paid' AND b.refunded_kopecks=0) AS sber_paid
@@ -302,7 +317,11 @@ async function list(db,user,query,{preview=false,compact=false}={}) {
     AND o.id=ANY($2::int[]) ORDER BY array_position($2::int[],o.id)`,[scope(user),ids,user.id])).rows:[];
   const managers=compact?[]:(await db.query(`SELECT id,name FROM users WHERE role IN ('manager','lead_manager')
     AND NOT is_admin AND NOT desk_guest ORDER BY name,id`)).rows;
-  return {...data,rows,q,subject,lead,team,managers,viewerId:user.id};
+  const results=kennelFields ? rows.map(({profile_kennel,site_titles,...row})=>{
+    const {kennelNames}=labels.display({kennel:profile_kennel,site_titles});
+    return {...row,matchedKennels:kennelNames.filter(name=>labels.searchKey(name).includes(key))};
+  }) : rows;
+  return {...data,rows:results,q,subject,lead,team,managers,viewerId:user.id};
 }
 async function order(db,user,id,lock=false) {
   check(/^[1-9]\d{0,9}$/.test(id) && +id<=2147483647,'Заказ не найден',404);
@@ -401,7 +420,7 @@ const visibleArchive = user => `${latest}, ${archiveContacts(user)}, visible AS 
 // выгруженный сайтом, принадлежит клиенту сайта даже при другом номере в 1С.
 // Это условие применяется только в двух GET-обработчиках архива. Проверки
 // рабочей очереди, назначения, редактирования и повторов остаются прежними.
-const archiveSiteSource = user => `${orderJoins} WHERE ${assignable} AND ${isLead(user) ? currentLead : allowed(user,subjectSQL,'l.manager')}`;
+const archiveSiteSource = user => `${orderJoins} WHERE o.details->>'version' IS DISTINCT FROM '2' AND ${assignable} AND ${isLead(user) ? currentLead : allowed(user,subjectSQL,'l.manager')}`;
 const archiveReader = user => `${latest}, ${archiveContacts(user)}, site AS (
     SELECT o.id, u.name, u.kennel, l.result='stop' stopped
     ${archiveSiteSource(user)} AND ut.job->>'ref' IS NOT NULL AND ($2 IS NULL OR ${subjectSQL}=$2)
@@ -460,9 +479,10 @@ async function archiveDetail(db,user,id,subject=null) {
   return {...o,items:o.data.lines||[]};
 }
 async function archive(db,user,buyer,id=null,page=1,{q='',owner=''}={}) {
-  const phone=q.length>=4?phonePart(q):null;
+  const phone=orderPhonePattern(q), key=labels.searchKey(q);
   const isClient=!q || !q.startsWith('№') &&
-    ([buyer.name,buyer.kennel].some(s=>s?.toLowerCase().includes(q.toLowerCase())) || (phone&&buyer.phone.includes(phone)));
+    ([buyer.name,buyer.kennel,...(buyer.kennelNames||[])].some(s=>s&&labels.searchKey(s).includes(key))
+      || (phone && new RegExp(phone).test(phonePart(buyer.phone)||'')));
   return (await db.query(`${visibleArchive(user)}
     SELECT id,num,to_char(ordered,'DD.MM.YYYY') AS day,items,status,posted,can_repeat,count(*) OVER()::int AS matches
       ${id===null?',total,currency,'+utPayment.snapshotField('visible.ref'):''} FROM visible
@@ -780,7 +800,9 @@ async function lockedOrder(db,req) {
     check(result.rowCount,'Клиент недоступен',404);
   }
   // Пока ждали блокировку заказа, транзакция обмена могла успеть создать задание.
-  const link=(await db.query(`SELECT ${syncFields} FROM ut_orders ut WHERE order_id=$1 FOR UPDATE`,[o.id])).rows[0];
+  // На время ожидания могла начаться оплата. Читаем её вместе с актуальным заданием.
+  const link=(await db.query(`SELECT ${syncFields},${onlineEdit.fields}
+    FROM ut_orders ut JOIN orders o ON o.id=ut.order_id WHERE ut.order_id=$1 FOR UPDATE OF ut`,[o.id])).rows[0];
   Object.assign(o,link||{exchange:null,remote_ref:null,remote_version:null,retail_edit:false});
   return o;
 }

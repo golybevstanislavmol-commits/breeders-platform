@@ -21,6 +21,7 @@ const paymentEditBlock = 'Сначала согласуйте изменение
 const reviewPayment = o => o.points_used > 0 || !!o.details?.payment_review || requiresPaymentReview(o.details?.payment);
 
 function editBlock(o) {
+  if (String(o.details?.version)==='2') return 'Измените заказ в разделе «Заказы отдела» через согласование V2.';
   if (o.delivery_status==='courier') return 'Заказ передан курьеру. Уточните статус доставки перед изменением.';
   if (o.warehouse_status) return warehouse.reason('locked');
   if (o.exchange && ['new','confirmed'].includes(o.status) && warehouse.reason(o.warehouse_state)) return warehouse.reason(o.warehouse_state);
@@ -34,7 +35,10 @@ function editBlock(o) {
     if (o.exchange!=='synced' || !o.onec_auto || !o.retail_edit || !o.remote_ref || !o.remote_version ||
       o.warehouse_state!=='clear' || !require('./onec/intake').enabled() || !require('./onec/intake').retail())
       return 'Заказ связан с 1С. Для правки нужна успешная сверка документа и резерва.';
-    if (o.details?.payment_review || requiresPaymentReview(o.details?.payment))
+    if (o.details?.payment==='online') {
+      const reason=require('./onec/onlineEdit').reason(o);
+      if (reason) return reason;
+    } else if (o.details?.payment_review || requiresPaymentReview(o.details?.payment))
       return paymentEditBlock;
   }
   if (!o.assignable) return 'Карточка клиента недоступна для изменения заказа.';
@@ -43,6 +47,7 @@ function editBlock(o) {
 }
 
 function nextStatuses(order) {
+  if (String(order.details?.version)==='2') return [];
   if (order.cancel_request_id || (order.delivery_status==='courier' && orderStatus(order)!=='shipped')) return [];
   if (order.exchange && (order.exchange !== 'synced' || !utOrders.enabled() || (order.status === 'new' && !order.onec_auto))) return [];
   if (order.remote_shipment?.uncertain || (order.warehouse_status &&
@@ -54,6 +59,7 @@ function nextStatuses(order) {
 
 // Вызывается внутри транзакции после SELECT заказа FOR UPDATE.
 async function change(db, o, { status, total = o.total, actor, managerNote = o.manager_note, cancelReason, reviewed = false, adminList = false }) {
+  if (String(o.details?.version)==='2') return {error:'Измените заказ в разделе «Заказы отдела» через согласование V2.'};
   const allowed = transitions[orderStatus(o)];
   if (o.delivery_status==='courier' && status!==o.status) {
     return {error:'Заказ передан курьеру. Сначала уточните статус доставки.'};

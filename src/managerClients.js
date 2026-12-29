@@ -11,23 +11,15 @@ const { isLead, currentStaff, eligible, teamView, ownerFilter, alternateBuyer } 
 
 const date = d => d.split('-').reverse().join('.');
 const pageSize = 25;
-const {fold,display} = require('./services/clientLabels');
+const {buyers,matchesText,searchKey,display,kennels} = require('./services/clientLabels');
 
 // An archive contact and the guest attached to it have a single owner, by c<id>.
 function contacts() {
   return `WITH latest AS (
   SELECT DISTINCT ON(subject) id,subject,manager,result
   FROM analytics_actions a ORDER BY subject,id DESC
-), buyers AS (
-  SELECT 'u'||u.id AS subject, CASE WHEN u.desk_guest THEN '+'||u.phone ELSE u.phone END AS phone,
-    u.name,u.kennel,u.city
-  FROM users u WHERE NOT u.is_admin AND u.role='breeder' AND u.desk_contact_id IS NULL
-  UNION ALL
-  SELECT 'c'||c.id,c.phone,coalesce(nullif(trim(c.display_name),''),trim(g.name),''),coalesce(nullif(trim(c.kennel),''),g.kennel,''),coalesce(c.city,g.city)
-  FROM archive_contacts c LEFT JOIN users g ON g.desk_contact_id=c.id AND g.desk_guest
-  WHERE c.disposition='customer' OR (c.disposition='pending' AND NOT c.suspect)
-), assigned AS (
-  SELECT b.*,coalesce(l.id,0) id,l.result,l.manager,staff.name AS owner
+), ${buyers}, assigned AS (
+  SELECT b.subject,b.phone,b.name,b.kennel,b.city,b.site_titles,coalesce(l.id,0) id,l.result,l.manager,staff.name AS owner
   FROM buyers b LEFT JOIN latest l ON l.subject=b.subject
   LEFT JOIN users staff ON staff.id=l.manager
   WHERE ${currentStaff} AND ${eligible('b.subject','l.manager')}
@@ -36,7 +28,7 @@ function contacts() {
 
 function params(query,user) {
   const page = Math.max(1,Math.min(100000,parseInt(query.page,10)||1));
-  const q = text(query.q), lead = isLead(user), team = teamView(user,query);
+  const q = text(query.q,160), lead = isLead(user), team = teamView(user,query);
   // Одного фильтра по сотруднику или префикса +79 для поиска по отделу недостаточно.
   const needsSearch = team && !lead && (q.match(/\p{L}/gu)||[]).length<2 && q.replace(/\D/g,'').length<4;
   return { page:needsSearch?1:page, q, lead, team, needsSearch, owner:ownerFilter(user,query) };
@@ -58,9 +50,9 @@ async function list(db,user,query,key=null) {
   const extra = /^7?\d{10}$/.test(digits) ? ' OR subject='+alternateBuyer('$3') : '';
   // Область доступа к карточке не зависит от фильтров списка.
   const {rows:[data]} = await db.query(`${contacts()}, matching AS (
-    SELECT * FROM assigned
+    SELECT * FROM assigned b
     WHERE NOT $7::boolean AND ($6='' OR coalesce(manager::text,'free')=$6)
-      AND ($2='' OR strpos(${fold("concat_ws(' ',name,kennel,city)")},$2)>0
+      AND ($2='' OR ${matchesText('$2',{includeCity:true})}
       OR ($3<>'' AND strpos(phone,$3)>0)${extra})
   )
   SELECT count(*)::int AS all,
@@ -74,7 +66,7 @@ async function list(db,user,query,key=null) {
     (SELECT row_to_json(a) FROM assigned a WHERE subject=$4) AS selected,
     ARRAY(SELECT row_to_json(s) FROM matching s
       ORDER BY nullif(name,'') NULLS LAST, subject LIMIT ${pageSize} OFFSET $5) AS rows
-  FROM matching`,[user.id??user,state.q.toLowerCase().replaceAll('ё','е'),digits,key,
+  FROM matching`,[user.id??user,searchKey(state.q),digits,key,
     (state.page-1)*pageSize,state.team?state.owner:String(user.id??user),state.needsSearch]);
   return { ...state,...data,rows:data.rows.map(display),selected:data.selected&&display(data.selected),pages:Math.ceil(data.all/pageSize),
     teamOrder:state.team || data.selected?.manager!==user.id, viewerId:user.id };
@@ -159,7 +151,7 @@ function directory(data) {
           <option value="free" ${data.owner==='free'&&'selected'}>Без ответственного</option>
           ${data.staff.map(m=>html`<option value="${m.id}" ${data.owner===String(m.id)&&'selected'}>${m.name}</option>`)}
         </select>`}
-      <input type="search" aria-label="Поиск клиента" name="q" value="${data.q}" maxlength="100" placeholder="Имя, телефон или питомник"
+      <input type="search" aria-label="Поиск клиента" name="q" value="${data.q}" maxlength="160" placeholder="Питомник, имя или телефон"
         ${data.team&&!data.lead&&html`required minlength="2"`} ${data.needsSearch&&html`aria-describedby="mc-search-help"`}>
       <button class="ds-btn">Найти</button>
       ${(data.q||data.owner)&&html`<a href="${href({...data,page:1,q:'',owner:''})}">Сбросить</a>`}
@@ -255,6 +247,7 @@ function addressBook(addresses,adminSubject) {
 
 function card(data,{orders,links,history,actions,stats,addresses},csrf) {
   const a=data.selected, back=data.rows.find(r=>r.subject===a.subject)||data.rows[0];
+  const editableKennels=kennels(a.kennel);
   const ordersLink = h => href(data,a.subject,h)+'#mc-orders';
   return html`${styles}<div class="desk mc">
     <nav class="ds-nav">
@@ -276,12 +269,13 @@ function card(data,{orders,links,history,actions,stats,addresses},csrf) {
             <button type="submit" class="ds-btn">Сохранить имя</button>
           </form>
         </details>
-        <details class="mc-action"><summary>${!a.kennelNames?.length?'Добавить питомник':a.kennelNames.length===1?'Изменить питомник':'Изменить питомники'}</summary>
+        <details class="mc-action"><summary>${!editableKennels.length?'Добавить питомник':editableKennels.length===1?'Изменить питомник':'Изменить питомники'}</summary>
           <form method="post" class="mc-kennels" action="${href(data,a.subject+'/kennels',history)}">
             <input type="hidden" name="token" value="${csrf}">
             <input type="hidden" name="version" value="${data.kennelVersion}">
-            <label>Название питомника<input type="text" name="kennel_names" value="${a.kennelNames?.join('; ')||''}" maxlength="150" required autocomplete="off" aria-describedby="mc-kennel-help"></label>
+            <label>Название питомника<input type="text" name="kennel_names" value="${editableKennels.join('; ')}" maxlength="150" required autocomplete="off" aria-describedby="mc-kennel-help"></label>
             <small id="mc-kennel-help">Несколько названий разделяйте точкой с запятой. Всего до 150 символов.</small>
+            ${a.kennelNames?.length>editableKennels.length&&html`<small>Названия из раздела «Мой питомник» заводчик меняет в своём кабинете.</small>`}
             <button type="submit" class="ds-btn">Сохранить</button>
           </form>
         </details>

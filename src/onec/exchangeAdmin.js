@@ -8,7 +8,7 @@ const warehouse=require('./warehouse');
 const intake=require('./intake');
 const base='/admin/onec/orders';
 const states={queued:'В очереди',working:'Идёт обмен',synced:'Сверено',done:'Завершено',error:'Требуется проверка'};
-const enabled=()=>process.env.ONEC_ORDER_EXCHANGE==='1';
+const enabled=()=>!require('../config').isPreview(process.env)&&process.env.ONEC_ORDER_EXCHANGE==='1';
 const phases={new:'Карточки ещё не созданы',partner_pending:'Проверьте результат создания партнёра в 1С',partner:'Партнёр создан',party_pending:'Проверьте результат создания контрагента в 1С',verify:'Контрагент создан, нужна сверка связи',ready:'Связь партнёра и контрагента подтверждена'};
 function panel(o,row,suggestion,client){
  const j=row?.job,m=j?.map||suggestion||{};
@@ -34,7 +34,9 @@ function panel(o,row,suggestion,client){
  ${!enabled()?html`<p>Запись отключена. Для запуска нужен ONEC_ORDER_EXCHANGE=1 на сервере.</p>`:''}
  ${enabled()&&row?.state==='error'&&!j.ref&&!j.attempted?html`<form method="post" action="${path}/discard">
  <button class="btn small ghost">Снять с очереди до отправки</button></form>`:''}
- ${enabled()&&['error','synced'].includes(row?.state)?html`<form method="post" action="${path}/retry">
+ ${enabled()&&j?.action==='prepare'&&require('./deliveryPoints').isPointIssue(row?.error)?html`
+ <a class="btn small ghost" href="/admin/desk/${o.id}/delivery-point">Проверить точки доставки</a>`:
+ enabled()&&j?.action!=='payment'&&['error','synced'].includes(row?.state)?html`<form method="post" action="${path}/retry">
  <button class="btn small ghost">${j.action==='poll'?'Обновить из 1С':'Повторить с проверкой номера'}</button></form>`:''}
  ${o.status==='confirmed'&&!blocked&&(!row||!o.details?.offer&&enabled()&&row.state==='synced'&&j.remote==='КОбеспечению')?html`
  <form method="post" action="${path}/plan">
@@ -71,7 +73,7 @@ function register({app,pool,admin,wrap,flash,inTx,render}){
  }));
  app.get(base+'/:id',admin,route(async(req,res,id)=>{
   const o=(await pool.query('SELECT * FROM orders WHERE id=$1',[id])).rows[0];
-  if(!o)return res.sendStatus(404);
+  if(!o||String(o.details?.version)==='2')return res.sendStatus(404);
   const row=(await pool.query('SELECT * FROM ut_orders WHERE order_id=$1',[id])).rows[0];
   if(row)row.job.warehouse=await warehouse.forDisplay(o.status,row.state,row.job.ref,row.job.warehouse);
   const client=(await pool.query('SELECT phase,partner,party FROM ut_clients WHERE uid=$1',[o.user_id])).rows[0];
@@ -111,7 +113,9 @@ function register({app,pool,admin,wrap,flash,inTx,render}){
  app.post(base+'/:id/retry',admin,route(async(req,res,id)=>{
   await inTx(async db=>{
    const {row}=await locked(db,id);
-   check(enabled()&&['error','synced'].includes(row?.state),'Обмен недоступен');
+   check(enabled()&&['error','synced'].includes(row?.state)&&row.job.action!=='payment','Обмен недоступен');
+   check(row.job.action!=='prepare'||!require('./deliveryPoints').isPointIssue(row.error),
+    'Откройте карточку заказа и проверьте точку доставки.');
    // Ручной повтор до первого фонового опроса также должен только читать УТ.
    const recover=row.state==='error'&&row.job.action==='create'&&row.error===require('./incoming').divisionError;
    await enqueue(db,id,req.user.id,recover?{...row.job,action:'recoverDivision'}:row.job);

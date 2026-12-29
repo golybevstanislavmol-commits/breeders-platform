@@ -13,6 +13,11 @@ module.exports=async function history(db,item,filter,page,size){
       FROM crm_events e WHERE e.subject=$1 AND ($3 IS NULL OR e.category=$3)
       AND ($4 OR ($5 IS NOT NULL AND e.task_id=$5) OR ($5 IS NULL AND e.order_id=$6 AND e.task_id IS NULL))
     UNION ALL
+    SELECT 'legacy',a.id,a.created,coalesce(a.actor,a.manager),NULL,NULL,
+       CASE WHEN a.owner_change THEN 'owner' ELSE a.result END,a.note,NULL,jsonb_build_object('due',a.due)
+    FROM analytics_actions a WHERE $4 AND a.subject=$1 AND a.crm_event_id IS NULL
+      AND ($3 IS NULL OR $3=CASE WHEN a.owner_change THEN 'profile' ELSE 'talk' END)
+    UNION ALL
     SELECT 'order',e.id,e.created_at,e.actor,e.order_id,NULL,e.event,NULL,NULL,NULL
       FROM purchases p JOIN ord_events e ON e.order_id=p.id
       WHERE NOT (e.event='cancelled' AND EXISTS(

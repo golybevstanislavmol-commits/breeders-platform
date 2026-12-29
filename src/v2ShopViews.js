@@ -37,7 +37,7 @@ function info(iam,p) {
       ${p.shortage&&html`<p>Срок всей партии согласует менеджер</p>`}
       ${iam.status === 'approved' && html`<strong class="iam-cost">${p.price ? rub(p.price) : html`<a href="/app/shop/price/${p.id}">Уточнить цену</a>`}</strong>
        ${p.price>0&&weight(p)>0&&html`<small>${rub(Math.round(p.price*100/weight(p))/100)} за кг</small>`}
-       ${p.offers?.map(r=>html`<p class="promo-note">${r.title} · ${r.mode==='bundle'?r.buy+' + '+r.free:'−'+r.bps/100+'%'}
+       ${p.offers?.map(r=>html`<p class="promo-note">${r.title} · ${require('./services/v2/calc').label(r)}
         ${r.min?' от '+rub(r.min/100):''} · до ${r.until.split('-').reverse().join('.')} включительно</p>`)}`}`}`;
 }
 
@@ -193,6 +193,7 @@ function cartPage(iam,cart,review){
       ${!review&&html`${edit(iam,p)}${p.selected&&quickActions(iam,cart,p)}${post(iam,p,'replace',html`<button class="link">Изменить</button>`)}`}
     </article>`;
   })}
+  ${!review&&rows.length>selectable.length&&post(iam,{},'deleteUnavailable',html`<button class="link">Удалить недоступные</button>`)}
   ${!review&&cart.selected.length>1 && post(iam,{},'deleteSelected',html`<button class="link">Удалить отмеченные</button>`)}
   ${!cart.selected.length&&rows.length>0&&html`<p>Выберите доступные товары для оформления.</p>`}
   ${q&&cart.total!=null&&html`
@@ -218,6 +219,9 @@ function cartPage(iam,cart,review){
 function prompt(iam,b,r) {
  const {before,p}=r;
  return html`<link rel="stylesheet" href="/iamShop.css"><section class="panel iam-copy">
+   ${r.prompt==='unavailable'&&post(iam,{},'deleteUnavailable',html`<h2>Удалить недоступные товары?</h2>
+     <p>Позиций к удалению вместе с отложенными упаковками · ${r.count}</p>${hidden('fingerprint',r.fingerprint)}
+     <button class="btn" name="confirm" value="1">Удалить</button>`)}
    ${r.prompt==='delete'&&post(iam,{},'deleteSelected',html`<h2>Удалить отмеченные товары?</h2>
      <p>Отложенные позиции останутся.</p><button class="btn" name="confirm" value="1">Удалить</button>`)}
    ${r.prompt==='split'&&html`<h2>В корзине отложено · ${p.qty}</h2>

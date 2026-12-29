@@ -33,6 +33,16 @@ function payChoice(ctx,{group,type,forOther}){
   const collect=option?option.receipt:!ctx.payments&&onReceipt(type);
   return {collect,warn:!!(forOther&&collect)};
 }
+const addressStamp=a=>require('../../phones').hash(JSON.stringify([a.id,a.user_id,a.label,a.note,...Object.keys(addressFields).map(k=>a[k])]));
+function suggestions(config,addresses){
+  const names=new Set(addresses.map(a=>a.city).filter(Boolean));
+  for(const zone of config.zones)if(zone.active)for(const entry of zone.include||[]){
+    if(typeof entry!=='string'||/фиас|fias|[a-f0-9]{8}-[a-f0-9]{4}/i.test(entry))continue;
+    const name=entry.split('/').map(clean).join(', ');
+    if(name.length>1&&name.length<=120)names.add(name);
+  }
+  return [...names].sort((x,y)=>x.localeCompare(y,'ru')).slice(0,500);
+}
 async function book(db,id,kind){
   const prefs=await one(db,'SELECT * FROM ship_preferences WHERE user_id=$1 AND kind=$2',[id,kind]);
   const addresses=await list(db,'SELECT * FROM user_addresses WHERE user_id=$1 ORDER BY id',[id]);
@@ -109,7 +119,7 @@ async function prepare(db,{iam,user},body={}){
   if(!payment) errors.push('Способ оплаты недоступен. Выберите другой.');
   const wish=clean(body.wish);
   if((comment&&!text(comment,500))||(wish&&!text(wish,300))) errors.push('Сократите комментарий к доставке.');
-  return {...profile,...choice,userId:user.id,kind:iam.kind,method,point,points,location,warehouse:warehouse||null,
+  return {...profile,...choice,citySuggestions:suggestions(cfg.config,profile.addresses),userId:user.id,kind:iam.kind,method,point,points,location,warehouse:warehouse||null,
     errors,address,comment,wish,contact,payments,payment,route,calendar:cfg.calendar,revision:cfg.revision,
     recipient,recipientName,recipientPhone,recipientOther:other,saveRecipient:recipient==='other'&&body.saveRecipient==='1',
     date:clean(body.date),desiredDate:clean(body.desiredDate)};
@@ -189,4 +199,4 @@ async function remember(db,{user,iam},d,q){
     [uid,iam.kind,d.method,d.point?.point,d.payment.key]);
 }
 module.exports={prepare,quote,remember,runs,pickup,payChoice,contacts,book,settings,contactsList,
-  saveAddress,rememberRecipient,addressLabel,addressFields,clean,text,phone,one,list};
+  addressStamp,saveAddress,rememberRecipient,addressLabel,addressFields,clean,text,phone,one,list};

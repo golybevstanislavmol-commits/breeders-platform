@@ -51,7 +51,7 @@ function samePayment(o,prior,x,pickupClosed=false){
  const terms=['ВариантОплаты','ВариантОтсчета','ПроцентПлатежа','СуммаПлатежа'];
  if(!pickupClosed)terms.push('ДатаПлатежа','ДатаОтгрузки');
  return cents(o.total)-cents(o.points_used)===cents(x.СуммаДокумента)&&
-  ['ФормаОплаты','НалогообложениеНДС'].every(k=>!Object.hasOwn(prior,k)||x[k]===prior[k])&&
+  shipment.samePaymentFields(prior,x)&&
   old&&stage&&!stage.ЭтоЗалогЗаТару&&terms.every(k=>old[k]===stage[k]);
 }
 

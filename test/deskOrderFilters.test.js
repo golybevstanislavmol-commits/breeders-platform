@@ -72,6 +72,79 @@ test('Фильтры очереди заказов', async t => {
     await matches({team,source:'site',subject:other.subject},[]);
   });
 
+  await scenario('Заказы по любому питомнику — без дублей, с областью отдела и теми же итогами фильтров', async () => {
+    await db.query("UPDATE users SET kennel='Радуга; Моя Роща' WHERE id=$1",[mine.id]);
+    await db.query(`INSERT INTO kennel_sites(user_id,slug,title,published) VALUES
+      ($1,'north-one','Северный   Мёд',true),($1,'north-two','Северный ветер',false),
+      ($2,'north-three','Северный мёд',true)`,[mine.id,other.id]);
+    const first=await order({total:110}),second=await order({client:other,author:peer,total:200});
+    await order({client:free,details:{comment:'Северный Мёд'}});
+    await matches({q:'МОЯ роща'},[first]);
+    await matches({q:'еверный'},[first]);
+    await matches({q:'ветер'},[first]);
+    const query={team:'1',q:'ЕРНЫЙ  мед'};
+    const found=await matches(query,[first,second]);
+    assert.equal(found.totalAmount,310);
+    assert.equal(found.facets.source.site,1);
+    assert.equal(found.facets.source.manager,1);
+    const preview=await D.list(db,me,query,{preview:true});
+    assert.deepEqual([preview.total,preview.amount],[2,310]);
+    assert.deepEqual(ids(await D.list(db,me,query,{compact:true})),ids(found));
+    await matches({...query,owner:String(peer.id)},[second]);
+    await matches({...query,subject:mine.subject},[first]);
+    await matches(query,[first,second],lead);
+    await matches({q:'СЕВЕРНЫЙ мед'},[first,second],await one('SELECT id,is_admin FROM users WHERE is_admin LIMIT 1'));
+    const html=String(require('../src/deskView').queue('/manager/orders',found,null,[],1,me));
+    assert.match(html,/Северный Мёд/);
+    assert.doesNotMatch(html,/Северный ветер/);
+    assert.match(html,/placeholder="[^"]*питомник[^"]*телефон"/);
+    await db.query("UPDATE kennel_sites SET user_id=$1,title='Сосновый бор' WHERE slug='north-one'",[other.id]);
+    await matches(query,[second]);
+    await matches({q:'сосновый'},[]);
+    await matches({q:'сосновый',team:'1'},[second]);
+  });
+
+  await scenario('Название архивной карточки ищется по привязке, а не совпадению телефона',async()=>{
+    const c=await one(`INSERT INTO archive_contacts(phone,display_name,kennel,disposition)
+      VALUES ('+79000000044','Контакт','Лесная Ёлка','customer') RETURNING id,'c'||id subject`);
+    await assign(c,me);
+    const guest=await one(`INSERT INTO users(phone,name,password_hash,referral_code,desk_guest,desk_contact_id)
+      SELECT '79000000044','Гость',password_hash,$1,true,$2 FROM users WHERE is_admin LIMIT 1 RETURNING id`,
+      [randomUUID(),c.id]);
+    const linked=await order({client:guest});
+    await order({client:mine});
+    await matches({q:'лесная елка'},[linked]);
+    await db.query(`INSERT INTO archive_orders(ref,num,ordered,posted,status,total,currency,phones,data)
+      VALUES($1,'УТ-34567',now(),true,'Закрыт',100,'RUB',ARRAY['+79000000044'],'{"lines":[]}')`,[randomUUID()]);
+    const buyer=await D.client(db,me,c.subject);
+    for(const q of ['лесная елка','0-44','8 (900) 00','№ 4567'])
+      assert.equal((await D.archive(db,me,buyer,null,1,{q})).length,1,q);
+    assert.equal((await D.archive(db,me,buyer,null,1,{q:'№ 044'})).length,0);
+    await db.query("UPDATE archive_contacts SET disposition='service' WHERE id=$1",[c.id]);
+    await matches({q:'лесная елка',team:'1'},[]);
+  });
+
+  await scenario('Ищем непрерывный фрагмент телефона в профиле, у заказчика или получателя, номера с № ищут только заказ',async()=>{
+    await db.query("UPDATE users SET phone='+79181230123' WHERE id=$1",[mine.id]);
+    const first=await order({details:{for_other:true,phone:'8 (965) 483‑27‑09',buyer:{phone:'+7 943 290 67 31'}}});
+    const second=await order({client:other,job:{number:'00УТ-014832'},details:{phone:'+79081234567'}});
+    await order({client:free,details:{comment:'4832',phone:'+79000000483',buyer:{phone:'2709111111'}}});
+    for(const q of ['123','1-2-3','3012','8 (918) 123','4832','48‑32','709','+7 965 48','9067','67 31','89432906731']) {
+      await matches({q},[first]);
+    }
+    await matches({q:'4832',team:'1'},[first,second]);
+    await matches({q:'№ 4832',team:'1'},[second]);
+    await matches({q:'№ 00ут-014832',team:'1'},[second]);
+    await matches({q:'№ 4832'},[]);
+    await matches({q:'№'+first,team:'1'},[first]);
+    await matches({q:'123',team:'1',owner:String(peer.id)},[second]);
+    await matches({q:'48-32',team:'1'},[first]);
+    await matches({q:'(0-0)'},[]);
+    await matches({q:'9а065'},[]);
+    const preview=await D.list(db,me,{q:'906-7'},{preview:true});
+    assert.equal(preview.total,1);
+  });
+
   await scenario('Возврат по серии виден автору правки, пока замена актуальна', async () => {
     const id = await order({client:other,author:peer});
     await db.query('UPDATE orders SET series_alert=$2 WHERE id=$1',[id,{sku:'A-1',actor:me.id}]);

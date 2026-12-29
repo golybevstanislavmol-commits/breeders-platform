@@ -140,9 +140,10 @@ module.exports=function routes(app){
       const account={userId,kind,now:member.at};
       const q=await level.quote(db,account);
       const ledger=await require('../services/v2/walletHistory').history(db,{...account,filter,page:pageIndex});
-      return {q,ledger,filter,now:member.at};
+      const earlier=await require('./v2MemberHistory').archive(db,req,'points');
+      return {q,ledger,filter,now:member.at,earlier};
     });
-    page(req,res,'Баллы и уровень',wallet.render(model));
+    page(req,res,'Баллы и уровень',html`${wallet.render(model)}${model.earlier}`);
   }));
   app.get(path,admin,handle(async (req,res)=>{
     const current=await latest(pool,req.query.kind??'owner');

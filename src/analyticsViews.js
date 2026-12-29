@@ -91,6 +91,17 @@ async function view(pool,req){
      ${actionResult} AS result,u.name FROM analytics_actions a LEFT JOIN users u ON u.id=a.manager ORDER BY a.id DESC`);
    const last=new Map();
    for(const a of actions)if(!last.has(a.subject))last.set(a.subject,a);
+   // A staff callback may have moved or been completed in CRM since the last sales outcome.
+   // Only replace the display date for imported/linked tasks. Keep the original history intact.
+   if(req.club){
+     const {rows:callbacks}=await pool.query(`SELECT subject,
+       min((due_at AT TIME ZONE 'Europe/Moscow')::date) FILTER (WHERE done_at IS NULL)::text AS due
+       FROM crm_tasks WHERE legacy_action IS NOT NULL OR callback GROUP BY subject`);
+     for(const c of callbacks)if(last.has(c.subject)){
+       const a=last.get(c.subject);
+       last.set(c.subject,{...a,due:a.result==='stop'?null:c.due});
+     }
+   }
    const names=new Map((await pool.query(`SELECT 'c'||id AS key,display_name AS name,kennel FROM archive_contacts
      UNION ALL SELECT 'u'||id,name,kennel FROM users`)).rows.map(x=>[x.key,x]));
    const managers=Object.fromEntries((await pool.query(`SELECT id,name||' · '||coalesce(staff_login,right(phone,4)) AS name FROM users WHERE NOT desk_guest AND (is_admin OR role IN ('manager','lead_manager')) ORDER BY id`)).rows.map(u=>[u.id,u.name]));
@@ -227,6 +238,10 @@ async function saveAction(req,res,inTx,flash,mode,managerPath){
           ($6='analytics' OR disposition='customer' OR (disposition='pending' AND NOT suspect)))
          OR EXISTS(SELECT FROM users WHERE 'u'||id=$1 AND ($6='analytics' OR (role='breeder' AND NOT is_admin AND desk_contact_id IS NULL))))`,
        [b.subject,b.manager,result,note,due??null,mode,req.user.id,owner]);
+     if(r.rowCount&&req.club&&result==='stop'&&!owner){
+       const {rows:[client]}=await db.query('SELECT uid FROM crm_clients WHERE subject=$1',[b.subject]);
+       if(client?.uid)await require('./services/v2/noticeCenter').cancelProactive(db,client.uid);
+     }
      return !!r.rowCount;
    });
    if(!saved)return res.status(409).send('Данные изменились. Обновите список.');

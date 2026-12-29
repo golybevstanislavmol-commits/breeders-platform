@@ -135,7 +135,8 @@ async function search(all, iam, query, recommended) {
     // Первой фасовкой карточки станет именно та, которую указал заводчик.
     list = [recommended, ...list.filter(p => p.id !== recommended.id)];
   }
-  return { f, cards: cardsFor(list, all), facets: result.facets || C.filterProducts(all, result.f).facets };
+  return { f, cards: cardsFor(list, all), facets: result.facets || C.filterProducts(all, result.f).facets,
+    hints: {f:result.f,smart:result.smart,parsed:result.parsed} };
 }
 
 async function basket(db,userId,iam,location,override) {
@@ -200,4 +201,4 @@ async function changeCart(tx, { user, iam }, body, select) {
   return { status: 200, qty: cart.rows.find(p => p.id === pid)?.qty || 0, count: cart.count };
 }
 
-module.exports = { projection, sale, canBrowse, positiveInt, catalog, recommendation, search, basket, changeCart, seedOwnerPrices };
+module.exports = { projection, sale, canBrowse, positiveInt, catalog, recommendation, search, basket, changeCart, seedOwnerPrices, customerText };

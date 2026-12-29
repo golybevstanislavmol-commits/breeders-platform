@@ -53,6 +53,7 @@ async function buyer(db,req,staff=false,id,kind){
 }
 async function customer(db,req,id,kind){
   const c=await buyer(db,req,true,positive(id),kind);
+  if(c.user.home_closed_at)stop(403,'Нельзя оформить заказ на закрытый профиль.');
   const client=await one(db,'SELECT * FROM crm_clients WHERE uid=$1',[c.user.id]);
   if(!client||!crm.elevated(c.actor)&&(client.manager?client.manager!==c.actor.id:client.archive||client.needs_lead))
     stop(403,'Сначала назначьте ответственного.');
@@ -70,6 +71,8 @@ async function get(db,req,key,staff,{view=false}={}){
   const order=await one(db,`SELECT o.*,w.taken_at FROM orders o JOIN crm_order_work w ON w.order_id=o.id
     WHERE o.id=$1 AND o.user_id=$2 AND o.details->>'kind'=$3 FOR UPDATE OF o,w`,[id,ctx.user.id,hint.kind]);
   if(!order) stop(404,'Заказ недоступен.');
+  if(!view&&order.status==='new'&&(order.warehouse_status||order.delivery_status==='courier'))
+    stop(409,'Склад уже обрабатывает заказ. Сначала сверьте отгрузку.');
   // A cancelled order is no longer in crm_open_orders. A recorded charge
   // permits its owner or lead to review the card, never to reopen the work.
   if(staff&&view&&order.status==='cancelled'&&order.details.payment==='online'){
@@ -114,7 +117,11 @@ function values(o){
 async function price(db,ctx,b,order,preview){
   const custom=ctx.manager||!!order;
   const selection=custom?selected(b,order?.items):null;
-  const d=await ship.prepare(db,ctx,b);
+  // A later change to the customer's profile must not replace the recipient of an existing order.
+  const fixed=ctx.manager&&order?.details;
+  const deliveryContext=fixed&&!fixed.recipientOther
+    ? {...ctx,user:{...ctx.user,name:fixed.recipientName,phone:fixed.recipientPhone}}:ctx;
+  const d=await ship.prepare(db,deliveryContext,b);
   const key=[ctx.user.id,ctx.iam.kind];
   let state={intent:'0',version:0,held:{}};
   if(!custom){
@@ -151,7 +158,7 @@ async function price(db,ctx,b,order,preview){
     desiredDate:details.desiredDate,date:details.date,point:details.point,needsApproval:details.needsApproval,interval:details.interval,version:state.version}));
   const errors=[...(quote.errors||[])];
   if(!items.length)errors.push('Добавьте товары к заказу.');
-  if(requested!=='max'&&+requested!==loyalty.redeem)errors.push('Доступно списание до '+loyalty.maxRedeem+' баллов. Проверьте расчёт.');
+  if(!fixed&&requested!=='max'&&+requested!==loyalty.redeem)errors.push('Доступно списание до '+loyalty.maxRedeem+' баллов. Проверьте расчёт.');
   return {ctx,b,items,total,details,inv,loyalty,d,quote,q,state,shown,order,errors,
     valid:!!items.length&&quote.canSubmit&&!errors.length};
 }
@@ -293,7 +300,7 @@ async function save(db,m,a){
   if(m.order)await level.amend(db,debit);
   else await level.spend(db,debit);
   if(!ctx.manager&&!m.order)await clean(db,m);
-  await ship.remember(db,ctx,d,quote);
+  if(!ctx.manager||!m.order)await ship.remember(db,ctx,d,quote);
   await event(db,order,ctx.actor,m.order?'edited':'created');
   await require('./rep').matchOrder(db,{userId:order.user_id,kind:order.details.kind,items:order.items,
     previousItems:m.order?.items,orderId:order.id});
@@ -304,18 +311,51 @@ async function save(db,m,a){
 async function checkout(db,req,{staff=false,edit=false}={}){
   const post=req.method==='POST';
   const b=post?req.body:{};
-  const {ctx,order}=edit?await get(db,req,req.params.id,false):
+  const {ctx,order}=edit?await get(db,req,req.params.id,staff):
     {ctx:staff?await customer(db,req,req.params.id,req.query.kind):await buyer(db,req)};
+  if(staff&&!edit)ctx.firstDraft=await require('./callDraft').load(db,req,ctx);
   const key=post?b.attempt:req.query.attempt;
   const a=(post||key)&&await attempt(db,ctx,key,order);
   if(a?.result)return {result:a.result};
   if(post&&a.sent_at)stop(409,'Изменения уже переданы.');
   if(!staff&&b.action==='confirm')stop(403,'Подтверждает сотрудник.');
+  if(staff&&edit){
+    if(!handling(ctx))stop(403,'Сначала возьмите заказ в работу.');
+    if(order.status==='confirmed'){
+      ctx.linkedEdit=await require('./linkedEdit').inspect(db,ctx,order);
+      if(!ctx.linkedEdit)stop(409,'Правка недоступна. Сверьте заказ, счёт, банк и склад.');
+    }
+    if((post&&a.base_revision!==order.edit_revision)||!ctx.linkedEdit&&(order.status!=='new'||await hasHandoff(db,order.id)))
+      stop(409,'Проверьте актуальную редакцию и передачу заказа.');
+    if(post&&!['recalc','submit'].includes(b.action))stop(422,'Доступна только правка состава.');
+    await amendments.ensureReviewed(db,order.id);
+  }
   if(edit&&b.action==='forward')return amendments.forward(db,ctx,order,a);
-  if(edit&&(order.status!=='new'||!post&&order.taken_at))stop(409,'Изменения согласует менеджер.');
-  const fields=post?b:staff&&!edit&&req.query.repeat?
+  if(edit&&!ctx.linkedEdit&&(order.status!=='new'||!staff&&!post&&order.taken_at))stop(409,'Изменения согласует менеджер.');
+  // The employee can edit quantities only. Reconstruct all other conditions from the order.
+  const fields=staff&&edit?{...values(order),...Object.fromEntries(Object.entries(b)
+    .filter(([k])=>k.startsWith('qty_')||k==='addProduct'||k==='action'))}:post?b:ctx.firstDraft?ctx.firstDraft.fields:staff&&!edit&&req.query.repeat?
     await require('./rep').prefill(db,ctx,req.query):values(order);
   let m=await price(db,ctx,fields,order);
+  if(staff&&edit){
+    if(ctx.linkedEdit&&m.details.method==='pickup'&&order.details.date)
+      m.shown.date=m.details.date=order.details.date;
+    const locked=['recipientName','recipientPhone','recipientOther','contact','address','kennelId',
+      'payment','paymentForm','collectMoney','method','point','pointGeneration','warehouse','zoneId','date','interval','desiredDate'];
+    if(locked.some(k=>(order.details[k]??null)!==(m.details[k]??null)))
+      stop(409,'Изменились условия получения или оплаты. Сверьте заказ перед переоформлением.');
+    m.warnings=[];
+    for(const line of m.items){
+      const old=order.items.find(i=>i.id===line.id);
+      if(!old)continue;
+      if(old.sku!==line.sku||old.pack!==line.pack||Object.hasOwn(old,'packKey')&&old.packKey!==line.packKey)
+        stop(409,'Изменилась фасовка товара. Проверьте артикул и переоформите заказ.');
+      if(old.unit!==line.unit)m.warnings.push(line.name+' · изменилась цена упаковки.');
+      if(old.gift>line.gift)m.warnings.push(line.name+' · меньше подарочных упаковок. Проверьте оплачиваемое количество.');
+    }
+    if(m.loyalty.redeem!==order.points_used)m.warnings.push('Уменьшено списание баллов до '+m.loyalty.redeem+'.');
+    if(order.details.feeCents!==m.details.feeCents)m.warnings.push('Изменилась стоимость доставки.');
+  }
   if(typeof b.action==='string'&&b.action.startsWith('gift-')){
     const id=positive(b.action.slice(5)),loss=a.quote.lost;
     const {lost,...before}=a.quote;
@@ -334,7 +374,7 @@ async function checkout(db,req,{staff=false,edit=false}={}){
     m=await require('./cartConflict').resolve(db,m,a.quote,rows=>price(db,ctx,fields,order,rows));
   }
   const sending=['submit','confirm'].includes(b.action);
-  if(edit&&post&&!(await draft({},{revision:a.base_revision,now:order.edit_revision,claimed:!!order.taken_at})).save){
+  if(edit&&!staff&&post&&!(await draft({},{revision:a.base_revision,now:order.edit_revision,claimed:!!order.taken_at})).save){
     if(!a.sent_at)await db.query('UPDATE ord_attempts SET proposed=$2 WHERE token=$1 AND sent_at IS NULL',
       [a.token,{items:m.items,details:m.details,total:m.total,points:m.loyalty.redeem}]);
     return {...m,token:a.token,conflict:true,status:409};
@@ -345,7 +385,14 @@ async function checkout(db,req,{staff=false,edit=false}={}){
     const before=was.items.find(l=>l.gift>0&&m.items.some(x=>x.id===l.id&&x.qty===l.qty&&x.gift<l.gift));
     if(before)m.shown.lost={id:before.id,qty:before.qty,gift:before.gift-m.items.find(x=>x.id===before.id).gift};
   }
-  if(sending&&m.valid&&!changed)return save(db,m,a);
+  if(sending&&m.valid&&!changed){
+    const saved=ctx.linkedEdit?await require('./linkedEdit').save(db,m,a):await save(db,m,a);
+    if(staff&&edit)await db.query(`INSERT INTO crm_events(subject,actor,order_id,action,category,note,details)
+      VALUES($1,$2,$3,'edited','orders','Менеджер изменил состав заказа',$4)`,
+      [ctx.work.subject,ctx.actor.id,order.id,{previous:order.edit_revision,from:order.total,to:m.total/100}]);
+    if(ctx.firstDraft)await require('./callDraft').consume(db,ctx,saved.result);
+    return saved;
+  }
   const token=randomUUID();
   await db.query(`INSERT INTO ord_attempts(token,actor,buyer,kind,scope,base_id,base_revision,quote)
     VALUES($1,$2,$3,$4,$5,$6,$7,$8)`,[token,ctx.actor.id,ctx.user.id,ctx.iam.kind,ctx.scope,order?.id,order?.edit_revision,m.shown]);
@@ -432,28 +479,37 @@ async function show(db,req,staff){
   const current=o.status==='new'&&!manualStock?await inventory.inspect(db,ctx,o,o.details.warehouse):null;
   const agreementNote=staff&&!ctx.work.temporary&&ctx.work.subject?(await one(db,
     "SELECT note FROM crm_events WHERE subject=$1 AND action='agreement' ORDER BY id DESC LIMIT 1",[ctx.work.subject]))?.note:null;
-  const canCancel=o.status==='new'&&handling(ctx)&&!await hasHandoff(db,o.id);
+  const canCancel=o.status==='new'&&!o.warehouse_status&&handling(ctx)&&!await hasHandoff(db,o.id);
+  const canEdit=canCancel||o.status==='confirmed'&&handling(ctx)&&await require('./linkedEdit').inspect(db,ctx,o);
   const pickup=staff&&o.status==='new'?await pickupOptions(db,ctx,o):null;
-  return {ctx,order:o,...await agreement(db,o,current),approved,proposals,stock,current:staff?current:null,agreementNote,pickup,canCancel,requested:!!request,stopRequest};
+  return {ctx,order:o,...await agreement(db,o,current),approved,proposals,stock,current:staff?current:null,agreementNote,pickup,canCancel,canEdit,requested:!!request,stopRequest};
 }
 async function list(db,req,staff){
   if(staff){
     const actor=await crm.actor(db,req.user);
+    const search=require('./crmOrderSearch').build(req.query,3);
+    if(req.query?.history==='1')return require('./priorOrders').archive(db,actor,search);
     const {rows}=await db.query(`SELECT o.*,ship_on_hold(o.details) pickup_hold,s.number ut_number,s.issue ut_issue,s.covered,s.ready,s.shipped,
       s.movements ut_movements,s.paid ut_paid,
       EXISTS(SELECT FROM ret_units r WHERE r.order_id=o.id AND NOT r.voided AND r.kept IS NULL) returning_goods
       FROM crm_open_orders c JOIN orders o ON c.order_id=o.id
       LEFT JOIN ut_state s ON s.order_id=o.id AND s.revision=o.edit_revision
-      WHERE (c.worker=$1 OR $2) AND o.details->>'version'='2'
-      ORDER BY (s.issue IS NOT NULL) DESC,o.id DESC LIMIT 100`,[actor.id,crm.elevated(actor)]);
+      WHERE (c.worker=$1 OR $2) AND o.details->>'version'='2' ${search.where}
+      ORDER BY (s.issue IS NOT NULL) DESC,o.id DESC ${search.limit}`,[actor.id,crm.elevated(actor),...search.args]);
+    search.attach(rows);
     await require('./utHistory').badges(db,rows);
     return rows;
   }
   const ctx=await buyer(db,req);
-  return (await db.query(`SELECT o.*,a.active,ship_on_hold(o.details) pickup_hold,s.ready,s.shipped FROM orders o JOIN ops_activity a ON a.order_id=o.id
+  const page=/^[1-9]\d{0,6}$/.test(req.query?.page)?Number(req.query.page):1;
+  const {rows}=await db.query(`SELECT o.*,CASE WHEN o.details->>'version'='2' THEN a.active ELSE o.status NOT IN ('delivered','cancelled') END AS active,ship_on_hold(o.details) pickup_hold,s.ready,s.shipped FROM orders o JOIN ops_activity a ON a.order_id=o.id
     LEFT JOIN ut_state s ON s.order_id=o.id AND s.revision=o.edit_revision AND s.issue IS NULL
-    WHERE o.user_id=$1 AND o.details->>'kind'=$2 AND o.details->>'version'='2'
-    ORDER BY a.active DESC,o.id DESC LIMIT 100`,[ctx.user.id,ctx.iam.kind])).rows;
+    WHERE o.user_id=$1 AND ${require('./priorOrders').visible}
+    ORDER BY active DESC,o.id DESC LIMIT 101 OFFSET $3`,[ctx.user.id,ctx.iam.kind,100*(page-1)]);
+  const more=rows.length>100;
+  if(more)rows.pop();
+  rows.paging={page,more};
+  return rows;
 }
 async function decide(db,req){
   const {ctx,order}=await get(db,req,req.params.id,true);
@@ -462,4 +518,4 @@ async function decide(db,req){
   if(req.body.action!=='approve')stop(422,'Проверьте действие.');
   return confirm(db,ctx,order,req.body);
 }
-module.exports={review,submit,draft,cancel,contact,approve,get,checkout,withdraw,cancelByManager,show,list,decide,agreement,values};
+module.exports={customer,buyer,review,submit,draft,cancel,contact,approve,get,checkout,withdraw,cancelByManager,show,list,decide,agreement,values};

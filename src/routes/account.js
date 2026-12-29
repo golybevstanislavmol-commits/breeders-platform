@@ -32,28 +32,7 @@ module.exports = function register(app) {
     res.redirect('/app/profile');
   }));
 
-  app.post('/app/password', auth, wrap(async (req, res) => {
-    const { current, password, password2 } = req.body;
-    const valid = typeof current === 'string' && await bcrypt.compare(current, req.user.password_hash);
-    const err = !valid ? 'Текущий пароль указан неверно'
-      : passwordError(password) || (password !== password2 ? 'Новые пароли не совпадают' : null);
-    if (err) { flash(req, 'error', err); return res.redirect('/app/profile'); }
-    const { rows: [changed] } = await pool.query(
-      `UPDATE users SET password_hash=$2 WHERE id=$1 AND access_epoch=$3
-       RETURNING id,role,staff_epoch,access_epoch`,
-      [req.user.id, await bcrypt.hash(password, 10), req.user.access_epoch]);
-    // Успешная проверка текущего пароля позволяет оставить только это устройство.
-    const fromTelegram = req.session.tg;
-    await renewSession(req);
-    if (!changed) return res.redirect('/login');
-    req.session.uid = changed.id;
-    req.session.accessEpoch = changed.access_epoch;
-    if (fromTelegram) markTg(req, null);
-    if (require('../department').isStaff(changed)) req.session.staffEpoch = changed.staff_epoch;
-    flash(req, 'ok', 'Пароль изменён. Другие сеансы завершены.' +
-      (req.user.staff_login ? '' : ' Telegram нужно подключить заново.'));
-    res.redirect('/app/profile');
-  }));
+  app.post('/app/password', auth, module.exports.password);
 
   app.get('/app', auth, wrap(async (req, res) => {
     const id = req.user.id;
@@ -70,3 +49,27 @@ module.exports = function register(app) {
     }));
   }));
 };
+
+module.exports.password=wrap(async (req,res)=>{
+    const back=req.path==='/manager/password'?'/manager/profile':'/app/profile';
+    const { current, password, password2 } = req.body;
+    const valid = typeof current === 'string' && await bcrypt.compare(current, req.user.password_hash);
+    const err = !valid ? 'Текущий пароль указан неверно'
+      : passwordError(password) || (password !== password2 ? 'Новые пароли не совпадают' : null);
+    if (err) { flash(req, 'error', err); return res.redirect(back); }
+    const { rows: [changed] } = await pool.query(
+      `UPDATE users SET password_hash=$2 WHERE id=$1 AND access_epoch=$3
+       RETURNING id,role,staff_epoch,access_epoch`,
+      [req.user.id, await bcrypt.hash(password, 10), req.user.access_epoch]);
+    // Успешная проверка текущего пароля позволяет оставить только это устройство.
+    const fromTelegram = req.session.tg;
+    await renewSession(req);
+    if (!changed) return res.redirect('/login');
+    req.session.uid = changed.id;
+    req.session.accessEpoch = changed.access_epoch;
+    if (fromTelegram) markTg(req, null);
+    if (require('../department').isStaff(changed)) req.session.staffEpoch = changed.staff_epoch;
+    flash(req, 'ok', 'Пароль изменён. Другие сеансы завершены.' +
+      (req.user.staff_login ? '' : ' Telegram нужно подключить заново.'));
+    res.redirect(back);
+});

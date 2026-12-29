@@ -431,6 +431,22 @@ const STEPS = [
   ['Доставка', 'Привезём заказ в согласованное время'],
   ['Баллы', 'После получения рассчитаем баллы за товары с учётом списания'],
 ];
+function orderPayment(o) {
+  const link=o.checkoutLink;
+  if(!o.payment_choice) return link && require('./payments/orderLinkView').customerPayment(link);
+  if(['paid','overpaid','refunded','reversed','partial','cancelled'].includes(link?.state)) {
+    return require('./payments/orderLinkView').customerPayment({...link,url:null,canPay:false});
+  }
+  return html`<section class="panel o-payment o-payment-neutral" aria-label="Оплата">
+    <div><b>Обновляем способ оплаты</b>
+      ${Number.isSafeInteger(link?.paid) && link.paid>0 && html`<dl class="pay-amounts">
+        <div><dt>Оплачено</dt><dd>${rub(link.paid/100)}</dd></div>
+        ${Number.isSafeInteger(link.due) && link.due>0 && html`<div><dt>Остаток</dt><dd>${rub(link.due/100)}</dd></div>`}
+      </dl>`}
+    </div>
+  </section>`;
+}
+
 function orderPage({ o, products, isNew }) {
   const d = o.details || {};
   const delivery = d.method === 'courier' && deliveryLabel(o);
@@ -453,7 +469,7 @@ function orderPage({ o, products, isNew }) {
     </div>`
     : html`<a href="/app/orders" class="back-link">← Мои заказы</a>
     <div class="page-head"><h1 class="h1">Заказ №${o.id}</h1>${badge(orderStatus(o), ORDER_STATUS)}</div>`}
-  ${o.checkoutLink && require('./payments/orderLinkView').customerPayment(o.checkoutLink)}
+  ${orderPayment(o)}
   <div class="cart order-view">
     <div class="cart-list panel">
       ${o.items.map(i => { const p = byId.get(i.product_id); return html`<div class="cart-row o-row">
@@ -493,6 +509,7 @@ function ordersPage({ orders }) {
       <span class="muted">${date(o.created_at)} · ${o.items.reduce((s, i) => s + i.qty, 0)} ${plural(o.items.reduce((s, i) => s + i.qty, 0), 'товар', 'товара', 'товаров')} · ${rub(o.total)}${o.points_used ? ` · баллами ${pts(o.points_used)}` : ''}</span>
       <span class="o-names">${o.items.slice(0, 3).map(i => i.name).join(', ')}${o.items.length > 3 ? ` и ещё ${o.items.length - 3}` : ''}</span>
       ${o.details?.method==='pickup' && html`<span class="muted">Самовывоз · ${pickup.describe(o.details)}</span>`}
+      ${o.payment_choice && o.details?.payment && html`<span>${paymentLabel(o.details)}</span>`}
       ${o.manager_note ? html`<span class="muted">${o.manager_note}</span>` : ''}
     </a>`)}</div>`
     : html`<div class="empty"><b>Заказов пока нет</b><p>Соберите первый заказ в магазине.</p><a href="/app/shop" class="btn-cta-s">Перейти в магазин</a></div>`}`;

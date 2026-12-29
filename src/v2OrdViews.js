@@ -6,7 +6,8 @@ const money=n=>rub(n/100);
 const field=(key,value)=>html`<input type="hidden" name="${key}" value="${value}">`;
 const styles=html`<link rel="stylesheet" href="/v2Ord.css">`;
 const date=d=>d?.split('-').reverse().join('.');
-const status=o=>({new:'Заказ согласовывается',confirmed:'Заказ подтверждён',cancelled:'Заказ отменён'})[o.status]||'Заказ в работе';
+const {ORDER_STATUS,orderStatus}=require('./orderStatus');
+const status=o=>o.warehouse_status&&ORDER_STATUS[orderStatus(o)]||({new:'Заказ согласовывается',confirmed:'Заказ подтверждён',cancelled:'Заказ отменён'})[o.status]||'Заказ в работе';
 const amount=(total,fee)=>html`${money(total)} ${fee===null&&html`<small>Без доставки</small>`}`;
 
 function lines(items,editable){
@@ -73,7 +74,7 @@ function checkout(m){
   const was=m.prior;
   const gift=m.shown.lost;
   return html`${styles}<form method="post" class="form ord-form" data-checkout>
-    ${field('attempt',token)}
+    ${field('attempt',token)}${ctx.firstDraft&&field('draft',ctx.firstDraft.token)}
     <div><h1 class="h1">${edit?'Изменить заказ № '+o.id:staff?'Новый заказ':'Оформление заказа'}</h1>
       <p>${memberLabel(ctx.iam.kind)} · ${ctx.user.name}</p>
       ${ctx.agreement&&html`<p>Договорённость · ${ctx.agreement}</p>`}</div>
@@ -102,16 +103,21 @@ function checkout(m){
       <button class="link" name="action" value="recalc" formnovalidate>Обновить состав</button>`}
     ${edit&&html`<p>Прежний итог · ${rub(o.total)}</p>`}
     </section>`}
-    <section class="panel">${shipViews.fields(m.d,m.quote)}</section>
+    ${staff&&edit?html`<section class="panel"><h2>Условия получения и оплата</h2>
+      ${m.warnings?.length>0&&html`<div class="ord-alert" role="alert"><h3>Сравните с исходным заказом</h3>
+        ${m.warnings.map(w=>html`<p>${w}</p>`)}${lines(o.items)}${breakdown(o.details,o.points_used,false)}</div>`}
+      ${ctx.linkedEdit&&html`<p role="alert">Изменения применятся сразу к заказу и связанному тестовому счёту.</p>`}
+      ${summary(d,total,l.redeem)}<p>Проверьте новый итог. После сохранения он сразу появится в заказе покупателя.</p></section>`:
+    html`<section class="panel">${shipViews.fields(m.d,m.quote)}</section>
     <section class="panel"><h2>Баллы</h2>
      <label>Списать из доступных ${l.balance}<input type="number" name="redeem" value="${m.choices&&/^\d+$/.test(m.b.redeem)?m.b.redeem:l.redeem}" min="0" step="1" required></label>
      <small>Лимит для этой покупки · ${l.maxRedeem}</small>
-     <p><button class="link" name="action" value="recalc" formnovalidate>Пересчитать итог</button></p></section>
+     <p><button class="link" name="action" value="recalc" formnovalidate>Пересчитать итог</button></p></section>`}
     ${!m.choices&&html`<footer class="ord-send">
       <details><summary>${amount(total,d.feeCents)}</summary>${breakdown(d,l.redeem)}</details>
       <button class="btn" name="action" value="submit">${edit?'Сохранить изменения':staff?'Создать':'Оформить заказ'}</button>
-      ${schedulePickup&&html`<p>Для согласования даты получения всей партии создайте заказ и откройте его карточку.</p>`}
-      ${staff&&!schedulePickup&&d.feeCents!==null&&((d.date&&d.warehouse)||d.method==='pickup')&&html`<button class="btn" name="action" value="confirm">Создать и подтвердить</button>`}
+      ${schedulePickup&&!edit&&html`<p>Для согласования даты получения всей партии создайте заказ и откройте его карточку.</p>`}
+      ${staff&&!edit&&!schedulePickup&&d.feeCents!==null&&((d.date&&d.warehouse)||d.method==='pickup')&&html`<button class="btn" name="action" value="confirm">Создать и подтвердить</button>`}
     </footer>`}</form><script src="/v2Ord.js" defer></script>`;
 }
 function warehousePicker(o,stock){
@@ -133,15 +139,16 @@ function warehousePicker(o,stock){
 function card(model,panels){
   const {ctx,order:o,contactRequired,approved,requested,proposals,previous,canCancel}=model;
   const pending=proposals.some(p=>!p.decision);
-  const d=o.details,staff=ctx.manager,open=o.status==='new',cancelled=o.status==='cancelled';
+  const d=o.details,staff=ctx.manager,open=o.status==='new'&&!o.warehouse_status,cancelled=o.status==='cancelled';
   return html`${styles}<p><a href="${staff?'/manager/v2-orders':'/app/orders'}">← Заказы</a></p>
     <section class="panel"><h1 class="h1">${o.v2Label||"Заказ № "+o.id}</h1>
       ${staff&&o.utNumber&&html`<button type="button" class="link" data-copy-ut="${o.utNumber}">Скопировать номер 1С</button>
         <span role="status" data-copy-result></span><script src="/v2CopyUt.js" defer></script>`}
-      <h2>${o.v2Stage||status(o)}</h2>
+      <h2>${o.warehouse_status?status(o):o.v2Stage||status(o)}</h2>
+      ${o.warehouse_status&&html`<p>На сайте · ${ORDER_STATUS[o.status]} · Склад · ${ORDER_STATUS[o.warehouse_status]}</p>`}
       ${requested&&!cancelled&&html`<p>Менеджер проверяет возможность отмены.</p>`}
       ${cancelled&&o.points_used>0&&html`<p>Возвращено баллов · ${o.points_used}</p>`}
-      ${open&&!staff&&html`<p>${contactRequired?'Менеджер свяжется с вами, чтобы согласовать заказ.':'Менеджер проверяет заказ.'}</p>`}
+      ${open&&!o.warehouse_status&&!staff&&html`<p>${contactRequired?'Менеджер свяжется с вами, чтобы согласовать заказ.':'Менеджер проверяет заказ.'}</p>`}
       <h2>${amount(Math.round(Number(o.total)*100),d.feeCents)}</h2>
       <p>${d.paymentLabel}</p><p>${d.method==='pickup'?'Самовывоз':'Доставка'} · ${o.address}</p>
       ${!cancelled&&(d.method==='pickup'?html`
@@ -154,7 +161,7 @@ function card(model,panels){
       ${!staff&&cancelled&&html`<a class="btn" href="/app/repeat?id=${o.id}">Вернуть товары в корзину</a>`}
       ${!staff&&!cancelled&&html`<div class="iam-actions">
         ${o.canRepeat&&html`<a class="btn" href="/app/repeat?id=${o.id}">Повторить заказ</a>`}
-        ${open&&!o.taken_at&&html`<a class="btn" href="/app/orders/${o.id}/edit">Изменить заказ</a>`}
+        ${open&&!o.warehouse_status&&!o.taken_at&&html`<a class="btn" href="/app/orders/${o.id}/edit">Изменить заказ</a>`}
         ${!o.hasContact&&html`<a href="/help">Связаться с менеджером</a>`}</div>
         ${!requested&&html`<details><summary>${open?'Отменить заказ':'Запросить отмену'}</summary>
         <form class="form" method="post" action="/app/orders/${o.id}/cancel">
@@ -190,6 +197,7 @@ function card(model,panels){
       <p><a href="/manager/crm/orders/${o.id}">${open&&!o.taken_at&&ctx.work.worker===ctx.actor.id?
         'Взять в работу или записать контакт':'Перейти к задачам и контактам'}</a></p>
       ${model.agreementNote&&html`<p>Договорённость · ${model.agreementNote}</p>`}
+      ${model.canEdit&&!pending&&html`<p><a class="btn ghost" href="/manager/v2-orders/${o.id}/edit">Изменить состав</a></p>`}
       ${proposals.map(p=>proposalView(p,o,true))}
       ${approved&&html`<p>Подтвердил · ${approved.name} · ${approved.created.toLocaleString('ru-RU',{timeZone:'Europe/Moscow'})} МСК</p>`}
       ${warehousePicker(o,model.stock)}
@@ -221,15 +229,22 @@ function card(model,panels){
 }
 function list(rows,staff){
   const prefix=staff?'/manager/v2-orders':'/app/orders';
-  return html`<section class="panel"><h1 class="h1">${staff?'Заказы отдела':'Мои заказы'}</h1>
+  return html`<section class="panel"><h1 class="h1">${staff?(rows.archive?'Архив заказов':'Заказы отдела'):'Мои заказы'}</h1>
+    ${staff&&html`<p><a href="/manager/v2-orders">Заказы отдела</a> · <a href="/manager/v2-orders?history=1">Архив заказов</a> · <a href="/manager/v2-drafts">Заявки по телефону</a></p>`}
+    ${staff&&require('./services/v2/crmOrderSearch').form(rows.search)}
+    ${rows.paging&&html`<nav class="iam-actions">
+      ${rows.paging.page>1&&html`<a href="?page=${rows.paging.page-1}">Предыдущая страница</a>`}
+      ${rows.paging.more&&html`<a href="?page=${rows.paging.page+1}">Следующая страница</a>`}
+    </nav>`}
     ${staff&&html`<p><a href="/manager/crm/clients">Оформить для клиента</a> · <a href="/manager/crm/queue">Общая очередь</a></p>`}
     ${!rows.length&&html`<p>Заказов пока нет.</p>`}
     ${rows.map((o,index)=>html`${!staff&&(!index||rows[index-1].active!==o.active)&&html`<h2>${o.active?'Активные':'История'}</h2>`}
-      <article><hr><h3><a href="${prefix}/${o.id}">Заказ № ${o.id} · ${rub(o.total)}</a></h3>
-      ${staff&&o.ut_number&&html`<p>1С № ${o.ut_number}${!o.covered&&!o.ut_issue&&' · Ждем расходник'}</p>`}
+      <article><hr><h3><a href="${prefix}/${o.id}${rows.archive?'?history=1':''}">Заказ № ${o.id} · ${rub(o.total)}</a></h3>
+      ${String(o.details.version)!=='2'&&html`<p>Прежний заказ · ${require('./html').date(o.created_at)}</p>`}
+      ${staff&&o.ut_number&&html`<p>1С № ${o.ut_number}${!rows.archive&&!o.covered&&!o.ut_issue&&' · Ждем расходник'}</p>`}
       ${staff&&o.ut_issue&&html`<p role="alert">${o.ut_issue==='mismatch'?'Расхождение с 1С':'Проверьте обмен с 1С'}</p>`}
       ${staff&&o.bankPaid&&html`<p>Сбер · Оплачено${o.awaitingUt&&' · Ждём отражения в 1С'}</p>`}
-      <p>${o.pickup_hold&&o.status==='confirmed'&&!o.shipped?'Выдача приостановлена':o.delivery_status==='failed'?'Не удалось вручить заказ':o.status==='confirmed'&&o.shipped&&o.details.method==='delivery'?'У курьера':
-        o.status==='confirmed'&&(o.ready||o.shipped)&&o.details.method==='pickup'?'Можно забирать':status(o)} · ${o.details.paymentLabel}</p></article>`)}</section>`;
+      <p>${rows.archive&&o.handed&&!['delivered','cancelled'].includes(o.status)?'Отгружен':rows.archive||String(o.details.version)!=='2'||o.warehouse_status?ORDER_STATUS[orderStatus(o)]:o.pickup_hold&&o.status==='confirmed'&&!o.shipped?'Выдача приостановлена':o.delivery_status==='failed'?'Не удалось вручить заказ':o.status==='confirmed'&&o.shipped&&o.details.method==='delivery'?'У курьера':
+        o.status==='confirmed'&&(o.ready||o.shipped)&&o.details.method==='pickup'?'Можно забирать':status(o)}${o.details.paymentLabel&&' · '+o.details.paymentLabel}</p></article>`)}</section>`;
 }
 module.exports={checkout,card,list};

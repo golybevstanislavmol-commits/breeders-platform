@@ -11,6 +11,7 @@ const {award}=require('../points');
 const {randomUUID}=require('node:crypto');
 const audit=require('../orderAudit');
 const cancelPayment=require('../cancelPayment');
+const onlineEdit=require('./onlineEdit');
 const {onReceipt,requiresPaymentReview}=require('../paymentMethods');
 
 async function enqueue(db,id,actor,job){
@@ -20,7 +21,7 @@ async function enqueue(db,id,actor,job){
 }
 async function locked(db,id){
  const o=(await db.query('SELECT * FROM orders WHERE id=$1 FOR UPDATE',[id])).rows[0];
- check(o,'Заказ не найден');
+ check(o&&String(o.details?.version)!=='2','Заказ не найден');
  const row=(await db.query('SELECT * FROM ut_orders WHERE order_id=$1 FOR UPDATE',[id])).rows[0];
  return {o,row};
 }
@@ -29,14 +30,14 @@ async function previous(db,o){
  if(o.details?.method!=='pickup'||!o.details.point)return null;
  const {rows}=await db.query(`SELECT DISTINCT u.job->'map' AS mapping
  FROM ut_orders u JOIN orders prior ON prior.id=u.order_id
- WHERE prior.user_id=$1 AND prior.id<>$2 AND prior.status<>'cancelled'
+ WHERE prior.details->>'version' IS DISTINCT FROM '2' AND prior.user_id=$1 AND prior.id<>$2 AND prior.status<>'cancelled'
  AND prior.details->>'method'='pickup' AND prior.details->>'point'=$3
  AND u.job->'map'->>'retail' IS DISTINCT FROM 'true' AND prior.details->>'payment'=$4 AND u.state IN ('synced','done') AND u.job->>'ref' IS NOT NULL LIMIT 2`,
  [o.user_id,o.id,o.details.point,o.details.payment]);
  return rows.length===1?rows[0].mapping:null;
 }
 async function automatic(db,o,actor){
- if(!o.onec_auto||!intake.enabled()||!['new','confirmed'].includes(o.status))return;
+ if(String(o.details?.version)==='2'||!o.onec_auto||!intake.enabled()||!['new','confirmed'].includes(o.status))return;
  const hold=reason=>db.query('UPDATE orders SET onec_review=$2 WHERE id=$1',[o.id,reason]);
  if(intake.retail()){
   if((await db.query('SELECT FROM ut_orders WHERE order_id=$1',[o.id])).rowCount)return;
@@ -90,12 +91,20 @@ function checkWritable(job){
  const block=writeBlock(job.shipment);
  check(!block,block);
 }
+async function checkOnlineEdit(db,o,job,revision){
+ if(o.details?.payment!=='online')return;
+ const reason=await onlineEdit.currentReason(db,o,job,revision);
+ check(!reason,reason,{editPayment:true});
+}
 async function reviewRevision(db,o,job,revision){
  check(intake.enabled()&&intake.retail()&&o.onec_auto&&job.map?.retail&&job.posted&&job.remote==='КОбеспечению'&&
   ['new','confirmed'].includes(o.status)&&!o.cancel_request_id&&job.hash===fingerprint(o),'Сначала сверьте заказ с 1С');
  checkWritable(job);
- check(revision.total>o.points_used&&[o.details,revision.details].every(d=>!d.payment_review&&onReceipt(d.payment)),
+ check(o.details.payment===revision.details?.payment,'Измените оплату отдельно в карточке заказа.');
+ check(revision.total>o.points_used&&revision.details&&(o.details.payment==='online'||
+  [o.details,revision.details].every(d=>!d.payment_review&&onReceipt(d.payment))),
   'Проверьте оплату при получении и сумму после списания баллов.');
+ await checkOnlineEdit(db,o,job,revision);
  check(o.details.method===revision.details.method,'В проведённом заказе нельзя менять способ получения.');
  const reason=await intake.review(db,{...o,...revision});
  check(!reason,reason);
@@ -129,13 +138,14 @@ async function retryEdit(db,o,user){
 }
 async function plan(pool,id,body){
  const o=(await pool.query('SELECT * FROM orders WHERE id=$1',[id])).rows[0];
- check(o?.status==='confirmed','Сначала подтвердите заказ');
+ check(o?.status==='confirmed'&&String(o.details?.version)!=='2','Сначала подтвердите заказ');
  const row=(await pool.query('SELECT * FROM ut_orders WHERE order_id=$1',[id])).rows[0];
  check(!row||row.state==='synced'&&row.job.posted&&row.job.remote==='КОбеспечению','Проверьте состояние обмена');
  const map=row?.job.map||{partner:body.partner,party:body.party,warehouse:body.warehouse};
  let revision=null;
  if(row){
   checkWritable(row.job);
+  await checkOnlineEdit(pool,o,row.job,{});
   check(!o.details?.offer,'Изменение количества по акции недоступно. Повторите заказ с актуальными ценами.');
   checkWarehouse(await warehouse.inspect(row.job.ref),row.job.ref);
   const items=o.items.map((t,i)=>({...t,qty:Number(body['qty'+i])}));
@@ -164,10 +174,14 @@ async function confirm(db,job,actor){
  if(editor)throw new Stop(locks.busy(editor));
  check(job.expires>Date.now()&&o.status==='confirmed'&&job.hash===fingerprint(o)&&
   (job.action==='create'?!row:row?.state==='synced'&&row.job.version===job.version&&row.job.ref===job.ref),'Заказ изменён или истекло время проверки');
- if(row)checkWritable(row.job);
+ if(row){
+  checkWritable(row.job);
+  await checkOnlineEdit(db,o,row.job,job.revision);
+ }
  await enqueue(db,o.id,actor,job);
 }
 async function cancel(db,o,actor,{verifyPayment=false,note}={}){
+ check(String(o.details?.version)!=='2','Заказ не найден');
  check(o.delivery_status!=='courier','Уточните статус у курьера перед отменой заказа.');
  const row=(await db.query('SELECT * FROM ut_orders WHERE order_id=$1 FOR UPDATE',[o.id])).rows[0];
  if(!row)return false;
@@ -211,6 +225,8 @@ async function finish(db,id,job,result,review){
     edit_revision=edit_revision+1,updated_at=now() WHERE id=$1 RETURNING *`,
     [id,JSON.stringify(items),total,address,details,comment]);
   await audit.record(db,o,actor,{source:'onec',note:audit.siteEditConfirmation,changes:audit.diff(o,updated)});
+  if(o.details.payment==='online')
+   await db.query('UPDATE ut_payment_snapshots SET stale=true,next_check=now() WHERE ref=$1',[job.ref]);
   if(job.editActor)await require('../orderDraft').clear(db,id,actor);
   Object.assign(o,updated);
  }
@@ -222,10 +238,12 @@ async function finish(db,id,job,result,review){
  }
  const saved={...job,...result,invoiceStep:null,orderCheckpoint:null,prior:null,priorNames:null,revision:null,editActor:null,editAttempted:false,action:'poll',hash:fingerprint(o)};
  delete saved.division;
+ delete saved.pointRetry;
  delete saved.pickupDivision;
  delete saved.cancelCheck;
  delete saved.cancelAttempted;
  delete saved.cancelPostAttempted;
+ delete saved.editPostVersion;
  if(result.shipment)await shipment.record(db,o,job.shipment,result.shipment);
  if(result.closed||job.action!=='poll')delete saved.shipment;
  if(saved.shipment&&o.details?.sberLink===true)
@@ -292,10 +310,12 @@ async function tick(pool,inTx,io){
   // При старой ошибке подразделения меняем тип задания до сетевых запросов.
   // После сбоя или ручного повтора возможен только опрос, без повторного create.
   const row=(await client.query(`UPDATE ut_orders SET state='working',updated_at=now(),
-    job=CASE WHEN state='error' THEN jsonb_set(job,'{action}','"recoverDivision"') ELSE job END
+    job=CASE WHEN state='error' AND job->>'action'='create' THEN jsonb_set(job,'{action}','"recoverDivision"') ELSE job END
     WHERE order_id=(
     SELECT order_id FROM ut_orders WHERE
+    EXISTS(SELECT FROM orders o WHERE o.id=ut_orders.order_id AND o.details->>'version' IS DISTINCT FROM '2') AND
     ((state IN ('queued','working','synced') AND due<=now()) OR
+     (state='error' AND due<=now() AND job->>'action'='payment' AND job->'paymentEdit'->>'readOnly'='true') OR
      (state='error' AND error=$1 AND job->>'action'='create' AND job->>'attempted'='true'
       AND job->>'ref' IS NULL AND job->>'orderCheckpoint' IS NULL AND job->>'invoiceStep' IS NULL
       AND job->>'dispatch'='true' AND job->'map'->>'retail'='true' AND job->>'seriesStatus'='14'))
@@ -303,6 +323,10 @@ async function tick(pool,inTx,io){
     ORDER BY (state='synced'),due LIMIT 1 FOR UPDATE SKIP LOCKED) RETURNING *`,[incoming.divisionError])).rows[0];
   if(!row)return;
   const {order_id:id,job}=row;
+  if(job.action==='payment'){
+   await require('./paymentMethod').run(client,inTx,row,io);
+   return;
+  }
   let review;
   try{
    const o=(await client.query('SELECT * FROM orders WHERE id=$1',[id])).rows[0];
@@ -326,6 +350,10 @@ async function tick(pool,inTx,io){
      if(canImport&&current.Статус!=='Закрыт'&&(job.forceRead||current.DataVersion!==job.version||
         !review.invoice||review.invoice.ref!==job.invoice.ref||
         review.invoice.version!==job.invoice.version||review.invoice.number!==job.invoice.number)){
+      // Для оплаты по ссылке входящие изменения принимаем только при опросе.
+      // Сначала снимаем с отправки правку, которая ещё не ушла в УТ.
+      check(job.action==='poll'||o.details?.payment!=='online',
+       'Заказ или счёт изменён в 1С. Обновите заказ после сверки.',{editPayment:true});
       const remote=await incoming.prepare(o,job,current,io,review);
       await inTx(db=>incoming.apply(db,row,o,remote));
       console.log('ut-order incoming',JSON.stringify({order:id,conflict:job.action!=='poll'||job.forceRead==='conflict',
@@ -351,6 +379,14 @@ async function tick(pool,inTx,io){
     if(ms>=0)console.log('ut-order number',JSON.stringify({ms}));
    }
    const save=async patch=>{
+    // Последняя проверка до фиксации попытки и POST. Выполняется также
+    // при восстановлении задания после перезапуска между prepare и create.
+    if(patch.attempted&&job.pointRetry){
+     const current=await require('./retailDelivery').resolve(client,o.details,job.map,io?.read||inspection.read,null,{createdBy:o.created_by});
+     check(current&&['ТочкаДоставки_Key','ЗонаДоставки_Key','АдресДоставки'].every(k=>current[k]&&current[k]===patch.doc[k]),
+      'Выбранная точка доставки изменилась. Сверьте заказ в 1С.');
+     await require('./deliveryRetry').guard(o,patch.doc.Товары,io?.read);
+    }
     Object.assign(job,patch);
     await client.query('UPDATE ut_orders SET job=$2 WHERE order_id=$1',[id,job]);
     recordNumber(patch.number);
@@ -360,13 +396,25 @@ async function tick(pool,inTx,io){
     const manager=await require('./managerLinks').resolve(client,o,io?.read);
     check(manager&&manager.Менеджер_Key===job.doc.Менеджер_Key,'Проверьте привязку выбранного менеджера к 1С');
    }
+   const verifyEdit=o.details?.payment==='online'&&['prepareEdit','edit'].includes(job.action)?async amount=>{
+    let unpaid=false;
+    try{unpaid=await onlineEdit.verify(client,o,job,amount,io?.readPayments)}catch{}
+    check(unpaid,'Изменение заказа остановлено. Проверьте оплату в 1С и банковские операции.',{editPayment:true});
+   }:null;
+   if(job.action==='edit'&&verifyEdit&&!job.editAttempted&&!job.orderCheckpoint)
+    await checkOnlineEdit(client,o,job,job.revision);
    if(job.action==='prepareEdit'){
     if(!require('./retailAccount').configured())await require('./retailAccount').refresh();
     await reviewRevision(client,o,job,job.revision);
-    const prepared=await draft(client,id,job.map,process.env,io?.read,job.revision,null,{job,io,original:o});
+    const map={...job.map};
+    if(map.pointChoice&&job.revision.details){
+     const {pointAddress}=require('./retailDelivery');
+     if(pointAddress(o.details)!==pointAddress(job.revision.details))delete map.pointChoice;
+    }
+    const prepared=await draft(client,id,map,process.env,io?.read,job.revision,null,{job,io,original:o,verifyEdit});
     check(prepared.duplicate===true,'Не найден номер исходного заказа 1С');
     alignRevision(job,o,prepared.doc,job.revision);
-    await save({doc:prepared.doc,seriesChoices:prepared.seriesChoices,seriesWarning:null,
+    await save({map,doc:prepared.doc,seriesChoices:prepared.seriesChoices,seriesWarning:null,
      offerRounding:prepared.offerRounding||null,offerGift:prepared.offerGift||null,
      prior:job.doc,priorNames:job.names,names:job.revision.items.map(t=>t.name),action:'edit'});
    }
@@ -388,7 +436,7 @@ async function tick(pool,inTx,io){
    }
    const poll=review?{...(io||inspection),warehouse:async()=>review.warehouse}:io;
    const verifyCancel=()=>cancelPayment.verify(client,o,job,io?.readPayments);
-   const result=await exchange(job,save,poll,x=>observe(row,x,inTx),job.action==='poll'?current:undefined,verifyCancel);
+   const result=await exchange(job,save,poll,x=>observe(row,x,inTx),job.action==='poll'?current:undefined,verifyCancel,verifyEdit);
    if(review)result.shipment=review.shipment;
    await inTx(db=>finish(db,id,job,result,review));
    recordNumber(result.number);
@@ -399,12 +447,29 @@ async function tick(pool,inTx,io){
     return;
    }
    if(e instanceof Stop&&e.manualSeries&&await inTx(db=>refuseSeries(db,id,e)))return;
+   if(e instanceof Stop&&e.editPayment&&!job.editAttempted&&!job.orderCheckpoint){
+    // Оплата могла поступить после открытия формы. Отбрасываем задание
+    // записи, оставляя черновик и ставя на сверку только исходный заказ.
+    await inTx(async db=>{
+     const {o}=await locked(db,id);
+     const prior={...job,action:'poll',doc:job.prior||job.doc,names:job.priorNames||job.names,
+      prior:null,priorNames:null,revision:null,editActor:null,editAttempted:false};
+     delete prior.seriesChoices;
+     delete prior.offerRounding;
+     delete prior.offerGift;
+     await enqueue(db,id,row.actor,prior);
+     await db.query('UPDATE ut_payment_snapshots SET stale=true,next_check=now() WHERE ref=$1',[job.ref]);
+     await audit.record(db,o,null,{source:'onec',action:'conflict',note:'Правка сайта не отправлена. '+e.message});
+    });
+    return;
+   }
    // Never replay a refused change after the warehouse releases an order.
    // If PATCH was already accepted, polling the original snapshot exposes the difference.
    const stopped=e instanceof Stop&&e.warehouse;
    const retry=stopped?{...job,action:'poll',ref:e.ref,warehouse:e.warehouse,
     doc:job.prior||job.doc,names:job.priorNames||job.names,prior:null,priorNames:null,revision:null,editActor:null,editAttempted:false}:job;
    if(stopped){
+    delete retry.editPostVersion;
     delete retry.cancelCheck;
     delete retry.cancelAttempted;
     delete retry.cancelPostAttempted;

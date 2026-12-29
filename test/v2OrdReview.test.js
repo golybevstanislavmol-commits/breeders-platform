@@ -165,3 +165,38 @@ test('SHIP-03 ORD-05 AC-08-03 · привязка маршрута и едини
  await manager.visit(to,approve,409);
  assert.equal(await one('SELECT FROM ut_queue WHERE order_id=$1',id),undefined);
 });
+
+test('Менеджер меняет состав сразу. Сайт пересчитывает сумму и не принимает правки оплаты и чужих заказов.',async t=>{
+ const {order,manager,browser,buyer,pid,one}=await setup(t);
+ const {id,desk,to,get}=await order();
+ const path=desk+'/edit';
+ const other=await browser('manager');
+ await other.visit(path,null,403);
+ assert.match((await manager.visit(desk)).html,/Изменить состав/);
+ const first=await manager.visit(path),stale=await manager.visit(path);
+ const initial=await get();
+ await one("UPDATE users SET name='Новое имя в профиле' WHERE id=$1",buyer.uid);
+ const change={['qty_'+pid]:3,redeem:1000,payment:'online',total:1};
+ const recalc=await manager.visit(path,{...first.hidden,...change,action:'recalc'},200);
+ await manager.visit(path,{...recalc.hidden,...change,action:'submit'});
+ assert.equal((await get()).items[0].qty,3);
+ assert.equal((await get()).details.recipientName,initial.details.recipientName);
+ assert.equal((await get()).details.payment,'qr_cash');
+ assert.equal((await get()).total,3000);
+ assert.equal((await get()).status,'new');
+ assert.match((await buyer.visit(to)).html,/3\s000/);
+ assert.equal((await one('SELECT count(*)::int n FROM ut_queue WHERE order_id=$1',id)).n,0);
+ await manager.visit(path,{...recalc.hidden,...change,action:'submit'});
+ assert.equal((await get()).edit_revision,2);
+ await manager.visit(path,{...stale.hidden,...change,action:'submit'},409);
+ await one('UPDATE sku_prices SET cents=110000');
+ assert.match((await manager.visit(path)).html,/изменилась цена упаковки/);
+ await one('UPDATE sku_prices SET cents=100000');
+ await one("UPDATE products SET pack='1 кг' WHERE id=$1",pid);
+ await manager.visit(path,null,409);
+ await one("UPDATE products SET pack='10 кг' WHERE id=$1",pid);
+ const after=await manager.visit(path);
+ await one("UPDATE orders SET warehouse_status='shipped' WHERE id=$1",id);
+ await manager.visit(path,{...after.hidden,...change,action:'submit'},409);
+ assert.equal((await get()).edit_revision,2);
+});

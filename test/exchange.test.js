@@ -767,6 +767,120 @@ test('Розница · сразу проводим новый заказ сот
   assert.equal(remote.invoice.x.ДокументОснование,remote.x.Ref_Key);
   assert.equal((await db.query('SELECT created_by FROM orders WHERE id=$1',[delegated.id])).rows[0].created_by,lead.id);
  });
+ await t.test('До выставления ссылки правка обновляет тот же заказ и счёт, платёж или расходник останавливают запись',async sub=>{
+  const {deskRevision}=require('../src/onec/queue');
+  const order=await add(user.id);
+  const online={...odd,payment:'online',delivery_price:0,sberLink:true,sberNumberLink:true,onecPaymentForm:'Безналичная'};
+  await db.query('UPDATE orders SET details=$2 WHERE id=$1',[order.id,online]);
+  await intake.record(db,order,user.id);
+  const select=async()=> (await db.query(`SELECT o.*,ut.job,ut.state,ut.error,ut.job->>'ref' AS remote_ref,
+   ut.job->>'version' AS remote_version FROM orders o JOIN ut_orders ut ON ut.order_id=o.id WHERE o.id=$1`,[order.id])).rows[0];
+  const remote=fake();
+  remote.read=async(k,f,q)=>k==='Document_ЗаказКлиента'&&!f.includes('БанковскийСчет_Key')&&
+    remote.x&&q.includes(remote.x.НомерПоДаннымКлиента)?[{Ref_Key:ref}]:io.read(k,f,q);
+  const run=async()=>{
+   await db.query("UPDATE ut_orders SET due='2000-01-01' WHERE order_id=$1",[order.id]);
+   await tick(pool,fn=>fn(db),remote);
+   return select();
+  };
+  sub.after(async()=>{
+   await db.query('DELETE FROM ut_orders WHERE order_id=$1',[order.id]);
+   await db.query('DELETE FROM ut_payment_snapshots WHERE ref=$1',[ref]);
+  });
+  const linked=await run();
+  assert.equal(linked.state,'synced',linked.error);
+  remote.x.DeletionMark=false;
+  const bill=remote.invoice.x.Ref_Key;
+  const revise=(details=linked.details)=>deskRevision(db,linked,user.id,{details,comment:'Уточнение',
+   items:[{...items[0],qty:3}],total:1536,address:linked.address});
+  await assert.rejects(revise(),/свер|оплат/i);
+  await db.query(`INSERT INTO ut_payment_snapshots(ref,state,total,paid,due,checked_at,next_check,source_version)
+   VALUES($1,'unpaid',102400,0,102400,now(),now()+interval '5 minutes',$2)`,
+   [ref,['s',order.id,linked.status,linked.edit_revision,linked.job.version].join(':')]);
+  for(const delta of [{payment:'cash'},{onecPaymentForm:''},{sberLink:false},{sberNumberLink:false},{payment_review:true}])
+   await assert.rejects(revise({...online,...delta}),/оплат|ссылк/i);
+  await db.query(`INSERT INTO order_payment_links(code,order_id,bank_number,edit_revision,amount_kopecks,actor,expires_at,closed_at)
+   VALUES($1,$2,$3,0,102400,$4,now(),now())`,[id(),order.id,id(),user.id]);
+  await assert.rejects(revise(),/банк|ссылк/i);
+  await db.query('DELETE FROM order_payment_links WHERE order_id=$1',[order.id]);
+  const reset=async()=>{
+   await db.query("UPDATE ut_orders SET state='synced',job=$2,error=NULL,observed_version=NULL WHERE order_id=$1",[order.id,linked.job]);
+   await db.query("UPDATE ut_payment_snapshots SET stale=false,next_check=now()+interval '5 minutes' WHERE ref=$1",[ref]);
+  };
+  for(const doc of [remote.x,remote.invoice.x]){
+   await reset();
+   await revise();
+   const version=doc.DataVersion;
+   doc.DataVersion='изменено';
+   const stopped=await run();
+   assert.equal(stopped.job.action,'poll',stopped.error);
+   assert.equal(stopped.state,'queued');
+   assert.equal(stopped.job.revision,null);
+   assert.equal(stopped.total,1024);
+   assert.deepEqual([remote.patches,remote.invoice.patches],[0,0]);
+   doc.DataVersion=version;
+  }
+  const start=structuredClone({x:remote.x,bill:remote.invoice.x,posts:remote.posts,billPosts:remote.invoice.posts});
+  const late=['afterPatch','afterPost','oldTotal','timeoutAfterPost','bankAfterPost','afterInvoicePatch'];
+  for(const mode of ['paid','partial','missing','timeout','bank','stale','warehouse',...late,'ok']){
+   // Для каждого варианта имитатор заново открывает исходную пару документов.
+   Object.assign(remote,{x:structuredClone(start.x),patches:0,posts:start.posts});
+   Object.assign(remote.invoice,{x:structuredClone(start.bill),patches:0,posts:start.billPosts});
+   await reset();
+   await revise();
+   remote.warehouse=async()=>'clear';
+   remote.readPayments=async refs=>{
+    assert.deepEqual(refs,[ref]);
+    if(mode==='timeout')throw Error('timeout');
+    if(mode==='missing')return new Map();
+    if(mode==='stale')await db.query('UPDATE ut_payment_snapshots SET stale=true WHERE ref=$1',[ref]);
+    if(mode==='bank'||mode==='bankAfterPost'&&remote.posts>start.posts)await db.query(`INSERT INTO order_payment_checks
+     (order_id,bank_id,bank_number,edit_revision,amount_kopecks,state)
+     VALUES ($1,$2,$3,0,102400,'review')`,[order.id,id(),id()]);
+    if(mode==='warehouse')remote.warehouse=async()=>'locked';
+    const posted=remote.posts>start.posts;
+    if(mode==='timeoutAfterPost'&&posted)throw Error('timeout');
+    const total=mode==='oldTotal'?102400:remote.x.СуммаДокумента*100;
+    const arrived=mode==='afterPatch'&&remote.patches||mode==='afterPost'&&posted||
+      mode==='afterInvoicePatch'&&remote.invoice.patches;
+    const paid=mode==='paid'?total:mode==='partial'||arrived?1:0;
+    return new Map([[ref,{state:paid===total?'paid':paid?'partial':'unpaid',total,paid,due:total-paid,closed:false}]]);
+   };
+   const saved=await run();
+   if(mode==='ok'){
+    assert.equal(saved.state,'synced',saved.error);
+    assert.equal(saved.total,1536);
+    assert.equal(saved.details.sberLink,true);
+    assert.equal(saved.details.sberNumberLink,true);
+    assert.equal(saved.job.ref,ref);
+    assert.equal(remote.invoice.x.Ref_Key,bill);
+    for(const doc of [remote.x,remote.invoice.x]){
+     assert.equal(doc.СуммаДокумента,1536);
+     assert.equal(doc.ЭтапыГрафикаОплаты[0].СуммаПлатежа,1536);
+     assert.equal(doc.ФормаОплаты,'Безналичная');
+    }
+    assert.deepEqual([remote.creates,remote.patches,remote.invoice.creates,remote.invoice.patches],[1,1,1,1]);
+   }else if(late.includes(mode)){
+    assert.equal(saved.state,'error',mode);
+    assert.match(saved.error,/оплату/);
+    assert.equal(saved.job.action,'edit');
+    assert.equal(saved.total,1024);
+    assert.equal(remote.patches,1);
+    assert.equal(remote.posts-start.posts,['afterPatch','oldTotal'].includes(mode)?0:1);
+    assert.equal(remote.invoice.patches,mode==='afterInvoicePatch'?1:0);
+    assert.equal(remote.invoice.posts,start.billPosts);
+    assert.equal(remote.invoice.x.СуммаДокумента,mode==='afterInvoicePatch'?1536:1024);
+    assert.equal(remote.invoice.x.Ref_Key,bill);
+    assert.equal(remote.invoice.creates,1);
+    await db.query('DELETE FROM order_payment_checks WHERE order_id=$1',[order.id]);
+   }else{
+    assert.equal(saved.total,1024,mode);
+    assert.equal(saved.job.action,'poll',saved.error);
+    assert.deepEqual([remote.patches,remote.invoice.patches],[0,0],mode);
+    await db.query('DELETE FROM order_payment_checks WHERE order_id=$1',[order.id]);
+   }
+  }
+ });
  await db.query('UPDATE ut_managers SET manager_ref=NULL,label=NULL WHERE uid=$1',[user.id]);
  await assert.rejects(staffDraft(),/привязку менеджера/);
  await t.test('Форму оплаты новых заказов и счетов задаёт привязка в момент оформления',async()=>{
@@ -848,6 +962,7 @@ test('Розница · сразу проводим новый заказ сот
   Object.assign(req.body,{lease,lines:JSON.stringify([{id:pid,sku:'TEST991',qty,price:form.lines[0].p.price,customPrice}]),
     method:'pickup',point:'0',expected_delivery:'0',payment,comment,who:'me',name:'Тестовый клиент',phone:'+79000000077'});
   if(unitId)req.body.division=unitId;
+  await assert.rejects(edit.save(db,{...req,body:{...req.body,payment:'qr_cash'}}),/оплату.*карточке/);
   assert.equal(await edit.save(db,req),'queued');
   assert.match(flow.editBlock(await card()),/отправлены/);
   return req;
@@ -902,7 +1017,7 @@ test('Розница · сразу проводим новый заказ сот
  assert.equal(io.x.Склад_Key,south);
  assert.equal(io.x.Подразделение_Key,division);
  t.mock.method(require('../src/onec/orderRouting'),'directory',async()=>({divisions:[{id:alternate,name:'Другой отдел'}]}));
- await change(3,'Уточнение 2','qr_cash',alternate,'480,25');
+ await change(3,'Уточнение 2','card',alternate,'480,25');
  await run();
  assert.equal(io.x.Товары[0].Цена,480.25);
  assert.equal(io.x.Товары[0].КоличествоУпаковок,3);
@@ -912,13 +1027,13 @@ test('Розница · сразу проводим новый заказ сот
  assert.equal(io.x.Склад_Key,south);
  assert.equal((await card()).details.division.name,'Другой отдел');
  assert.match(io.x.Комментарий,/Уточнение 2/);
- assert.match(io.x.Комментарий,/Оплата: QR или наличные при получении/);
+ assert.match(io.x.Комментарий,/Оплата: Картой при получении/);
  assert.doesNotMatch(io.x.Комментарий,/^(Связаться|Доставка):/m);
  assert.ok(io.x.Комментарий.endsWith('Комментарий: Уточнение 2\nЗаказ сайта № '+io.x.НомерПоДаннымКлиента));
  assert.ok(!Object.hasOwn(io.x,'ФормаОплаты'));
  assert.equal(io.creates,1);assert.equal(io.posts,3);assert.equal(io.patches,2);
  const fresh=await card();
- assert.equal(fresh.details.payment,'qr_cash');
+ assert.equal(fresh.details.payment,'card');
  assert.equal(fresh.details.onecPaymentForm,undefined); // старый документ остаётся без формы
  assert.equal(fresh.comment,'Уточнение 2');
  assert.equal(fresh.edit_revision,2);
@@ -929,7 +1044,7 @@ test('Розница · сразу проводим новый заказ сот
  assert.deepEqual(flow.nextStatuses({...fresh,exchange:'synced',warehouse_state:'clear'}),['confirmed','cancelled']);
  assert.deepEqual(await flow.change(db,fresh,{actor:uid,status:'confirmed'}),{});
  await run();assert.equal(io.posts,3);
- await change(4,'Не отправлять','qr_cash');
+ await change(4,'Не отправлять','card');
  io.warehouse=async()=>'locked';
  await run();
  const [blocked]=await job();

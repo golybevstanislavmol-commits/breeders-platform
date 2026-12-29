@@ -18,14 +18,32 @@ function apportion(weights,amount,keys=weights.map((_,i)=>i)) {
 }
 
 const eligible=(r,c)=> (!r.kind||r.kind==='all'||r.kind===c.kind) && (!r.tier||r.tier===c.tier);
-const matches=(p,r)=> !!(r.skus?.includes(p.sku) || (r.brand && p.brand===r.brand));
+// Historical 'gift' rules without another SKU are same-item bundles.
+const separateGift=r=>r.mode==='gift'&&!!r.giftSku;
+const matches=(p,r)=> !r.exclude?.includes(p.sku)&&!(separateGift(r)&&p.sku===r.giftSku)&&
+  !!(r.skus?.includes(p.sku) || (r.brand && p.brand===r.brand));
 const total=lines=>lines.reduce((n,l)=>n+l.qty*l.unit,0);
 function proposal(lines,r) {
   const group=lines.filter(l=>matches(l,r)).sort((a,b)=>b.unit-a.unit||String(a.id).localeCompare(String(b.id),'en',{numeric:true}));
   const gross=total(group);
   if(!gross || gross<(r.min||0))return;
   const changes=new Map();
-  if(r.mode==='percent') {
+  if(r.mode==='fixed') {
+    for(const p of group){
+      const save=Math.max(0,p.unit-r.fixed)*p.qty;
+      if(save)changes.set(p.id,{discount:save,gift:0});
+    }
+  } else if(separateGift(r)) {
+    // Never insert an unrequested product or count the gift SKU toward its own threshold.
+    const gifts=lines.filter(p=>p.sku===r.giftSku);
+    if(gifts.length!==1)return;
+    const gift=gifts[0],qty=group.reduce((n,p)=>n+p.qty,0);
+    const sets=Math.min(r.repeat,Math.floor(qty/r.buy),Math.floor(gift.qty/r.free));
+    if(!sets)return;
+    const free=sets*r.free;
+    return {rule:r,discount:free*gift.unit,changes:new Map([[gift.id,{discount:free*gift.unit,gift:free}]]),
+      ids:new Set([...group.map(l=>l.id),gift.id]),qualifying:group.map(l=>l.id)};
+  } else if(r.mode==='percent') {
     const discount=Number((BigInt(gross)*BigInt(r.bps)+5000n)/10000n);
     const parts=apportion(group.map(p=>p.unit*p.qty),discount,group.map(p=>p.id));
     group.forEach((p,i)=>changes.set(p.id,{discount:parts[i],gift:0}));
@@ -87,7 +105,10 @@ function quote(rows,rules=[],preferred=null) {
       const change=o.changes.get(l.id);
       if(!change)continue;
       Object.assign(l,change,{offer:r.id});
-      if(change.gift)l.giftBasis={ids:r.mix?[...o.ids]:[l.id],
+      if(o.qualifying){
+        l.giftBasis={ids:o.qualifying,required:gifts/r.free*r.buy,minimum:r.min||0,
+          prices:prices.filter(p=>o.qualifying.includes(p.id)),separate:true};
+      }else if(change.gift)l.giftBasis={ids:r.mix?[...o.ids]:[l.id],
         required:(r.mix?gifts:change.gift)/r.free*r.buy,minimum:r.min||0,prices,
         ...(r.mix&&r.method==='groups'&&{groups:{buy:r.buy,free:r.free,repeat:r.repeat}})};
     }
@@ -124,7 +145,12 @@ async function rules(db,ctx) {
 }
 const bundle={mode:'bundle',id:1,skus:['sku'],buy:2,free:1,repeat:999,mix:true};
 const example=(unit,id=1,qty=1)=>({unit,qty,id,sku:'sku'});
-module.exports={quote,groupedGifts,apportion,preview,points,eligible,matches,rules,
+function label(r){
+  if(r.mode==='fixed')return 'До '+require('../../html').rub(r.fixed/100)+' за штуку';
+  if(separateGift(r))return 'За '+r.buy+' шт. · добавьте артикул '+r.giftSku+' в корзину, '+r.free+' шт. в подарок';
+  return (r.mode==='bundle'||r.mode==='gift')?r.buy+' + '+r.free:'−'+r.bps/100+'%';
+}
+module.exports={label,quote,groupedGifts,apportion,preview,points,eligible,matches,rules,
   pack:async(ctx,{selected,discountPack,unit=10000,bps=2000})=>quote([{...example(unit),sku:selected}],
     [{id:1,mode:'percent',bps,skus:[discountPack]}]),
   gift:async(ctx,{unit,qty,buy,free})=>quote([example(unit,1,qty)],[{...bundle,buy,free}]),

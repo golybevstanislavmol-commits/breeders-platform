@@ -61,7 +61,10 @@ function account({kennels,litters}){
         <button class="btn" name="action" value="create">Сохранить без публикации</button></form></details>`}
     ${litters.map(({l,kids,bookings,info})=>html`<article class="panel iam-copy">
       ${details(l,bookings,info)}
-      ${(l.requested||info.cap>0)&&form(l,'request',l.requested?'Обновить заявку':'Запросить наборы «Мой малыш»',input('count','Всего наборов на помёт',l.requested||info.limit||l.total))}
+      ${(l.requested||info.cap>0)&&form(l,'request',l.requested?'Обновить заявку':'Запросить наборы «Мой малыш»',html`
+        ${l.prior_request&&html`<p>В прежних заявках есть такая порода и дата рождения.</p>
+          ${check('different','Подтверждаю, что это другой помёт',false)}`}
+        ${input('count','Всего наборов на помёт',l.requested||info.limit||l.total)}`)}
       <details><summary>Изменить количество малышей</summary>
         ${form(l,'resize','Сохранить количество',html`<input type="hidden" name="previous" value="${l.total}">
           ${input('total','Сколько малышей',l.total)}`)}
@@ -125,7 +128,9 @@ function route(handler){
 module.exports=function routes(app){
   app.get(settings,admin,route(model));
   app.post(settings,admin,route(async(db,req)=>kit.save(db,await crm.actor(db,req.user),req.body)));
-  app.get(member,route(async(db,req)=>account(await kit.memberPage(db,await kit.mine(db,req),req.query))));
+  app.get(member,route(async(db,req)=>html`
+    ${account(await kit.memberPage(db,await kit.mine(db,req),req.query))}
+    ${await require('./v2MemberHistory').archive(db,req,'litters')}`));
   app.post(member,route(async(db,req)=>member+'?id='+await kit.edit(db,await kit.mine(db,req),req.body)));
   for(const url of [staff,staff+'/:id']){
     app.get(url,route(async(db,req)=>workplace(await kit.staffPage(db,await crm.actor(db,req.user),req.params.id))));

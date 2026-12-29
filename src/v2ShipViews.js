@@ -13,7 +13,7 @@ const contact=value=>html`<label>Как с вами связаться<select na
   ${Object.entries(contactsList).map(([key,label])=>option(key,value,label))}</select></label>`;
 const kennel=(items,id)=>items.length?html`<label>Питомник<select name="kennelId">
   ${option('',id,'Общий заказ')}${items.map(k=>option(k.id,id,k.title))}</select></label>`:'';
-const addressInput=(a={})=>html`<label>Город<input name="city" maxlength="120" value="${a.city}"></label>
+const addressInput=(a={},suggest=false)=>html`<label>Город или область и населённый пункт<input name="city" ${suggest&&html`list="ship-cities"`} maxlength="120" value="${a.city}"></label>
   <label>Улица и дом<input name="street" maxlength="300" value="${a.street}"></label>
   <label>Квартира<input name="flat" maxlength="40" value="${a.flat}"></label>
   <label>Подъезд<input name="entrance" maxlength="40" value="${a.entrance}"></label>
@@ -51,9 +51,11 @@ function fields(d,q){
     ${kennel(d.kennels,d.kennelId)}<input type="hidden" name="kennelBase" value="${d.kennelId}">
     <div class="form" data-delivery ${pickup&&'hidden'}>
       <label>Адрес<select name="addressId">
-      ${d.addresses.map(a=>option(a.id,d.addressId,addressLabel(a)))}${option('new',d.addressId,'Новый адрес')}</select></label>
+      ${d.addresses.map(a=>option(a.id,d.addressId,[a.label,addressLabel(a)].filter(Boolean).join(' · ')))}${option('new',d.addressId,'Новый адрес')}</select></label>
       <input type="hidden" name="addressBase" value="${d.addressId}">
-      ${addressInput(d.address)}
+      ${addressInput(d.address,true)}
+      <datalist id="ship-cities">${d.citySuggestions?.map(city=>html`<option value="${city}"></option>`)}</datalist>
+      <small>Подсказки по зонам доставки и сохранённым адресам. Для одноимённых городов укажите область.</small>
       <label>Подсказка курьеру<textarea name="comment" maxlength="500">${d.comment}</textarea></label>
       <p>Изменение подсказки действует только на этот заказ.</p>
       ${q.dates.length>0&&html`<fieldset><legend>Дата доставки</legend>
@@ -96,11 +98,18 @@ function addressBook({prefs,addresses,kennels,recipients}){
   return html`<h1>Контакты и адреса</h1><a href="/app/checkout">К оформлению заказа</a>
     ${form('contact',contact(prefs.contact),'Сохранить способ связи')}
     <h2>Адреса доставки</h2>
-    ${addresses.map(a=>form('update',html`<input type="hidden" name="id" value="${a.id}">
-      <strong>${addressLabel(a)}</strong><label>Подсказка курьеру<textarea name="note" maxlength="500">${a.note}</textarea></label>
+    <p>Изменения в адресной книге не затрагивают оформленные заказы.</p>
+    ${addresses.map(a=>html`<details class="panel"><summary>${a.label||'Адрес'} · ${addressLabel(a)}</summary>
+      ${form('update',html`<input type="hidden" name="id" value="${a.id}">
+      <input type="hidden" name="stamp" value="${require('./services/v2/ship').addressStamp(a)}">
+      <label>Название<input name="label" maxlength="80" value="${a.label}"></label>${addressInput(a)}<label>Подсказка курьеру<textarea name="note" maxlength="500">${a.note}</textarea></label>
       <label class="check"><input type="checkbox" name="main" value="1" ${(prefs.primary_id||addresses[0].id)===a.id&&'checked'}> Основной адрес</label>
-      ${kennel(kennels,kennels.find(k=>k.address_id===a.id)?.id)}`,'Сохранить'))}
-    ${form('address',html`<h3>Новый адрес</h3>${addressInput()}
+      ${kennel(kennels,kennels.find(k=>k.address_id===a.id)?.id)}`,'Сохранить')}
+      ${form('removeAddress',html`<input type="hidden" name="id" value="${a.id}">
+        <input type="hidden" name="stamp" value="${require('./services/v2/ship').addressStamp(a)}">
+        <label class="check"><input type="checkbox" name="confirm" value="1" required> Удалить этот адрес вместе с привязками к питомникам и выбором основного адреса</label>`,'Удалить адрес')}
+      </details>`)}
+    ${form('address',html`<h3>Новый адрес</h3><label>Название<input name="label" maxlength="80"></label>${addressInput()}
       <label>Подсказка курьеру<textarea maxlength="500" name="note"></textarea></label>
       ${kennel(kennels)}<label class="check"><input type="checkbox" name="main" value="1"> Сделать основным</label>`,'Добавить адрес')}
     <h2>Получатели</h2>

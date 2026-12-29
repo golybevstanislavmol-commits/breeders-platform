@@ -8,7 +8,7 @@ const crm=require('../services/v2/crm');
 const root='/manager/crm';
 const pages={today:'Мой день',queue:'Общая очередь',applications:'Заявки',orders:'Заказы',clients:'Клиенты',repeat:'Повторы'};
 const filters={orders:'Заказы',talk:'Разговоры',tasks:'Задачи',profile:'Профиль и ответственные',terms:'Договорённости'};
-const labels={packs:'Закреплённые фасовки',pin:'Изменён профиль',assign:'Назначен ответственный',transfer:'Передача клиента',substitute:'Временная подмена',correct:'Исправление',
+const labels={block:'Установлен запрет на связь',unblock:'Снят запрет отдела',profile:'Исправлена карточка клиента',packs:'Закреплённые фасовки',pin:'Изменён профиль',assign:'Назначен ответственный',transfer:'Передача клиента',substitute:'Временная подмена',correct:'Исправление',
   contact:'Контакт',scheduled:'Назначена задача',done:'Задача выполнена',start:'В работе',task:'Задача',reschedule:'Перенос',
   review:'Проверка заказа',agreement:'Договорённость'};
 const time=d=>d?new Date(d).toLocaleString('ru-RU',{timeZone:'Europe/Moscow',dateStyle:'short',timeStyle:'short'})+' МСК':'';
@@ -60,6 +60,7 @@ function dashboard(tab,model){
     ...(tab==='orders'?[]:applications.map(a=>({...a,type:'applications',key:a.id,due:a.due_at,title:'Заявка № '+a.id})))
   ].sort((a,b)=>Number(b.overdue)-Number(a.overdue)||(a.due||Infinity)-(b.due||Infinity));
   return html`<section class="panel"><h1 class="h1">${pages[tab]} · ${list.length+contacts.length}</h1>
+    ${require('../services/v2/crmOrderSearch').form(orders.search)}
     ${contacts.map(n=>html`<article><hr><h3>Сообщить решение · заявка № ${n.id}</h3>
       <p>${n.name} · ${n.phone}</p><p>${n.reason}</p>
       <form method="post" action="/manager/applications/${n.id}/contact">
@@ -92,7 +93,7 @@ function clients({rows:list,query:q,total,page,pageSize}){
   const link=number=>crm.home.clients+'?'+new URLSearchParams({q,page:String(number)});
   const count=Math.ceil(total/pageSize);
   return html`<section class="panel"><h1 class="h1">Клиенты</h1>
-    <form method="get" class="form"><label>Имя, телефон или название питомника<input name="q" type="search" maxlength="100" value="${q}"></label>
+    <form method="get" class="form"><label>Имя, телефон или название питомника. Для своих клиентов также город и ответственный<input name="q" type="search" maxlength="100" value="${q}"></label>
       <button class="btn">Найти</button></form>
     <p role="status">Найдено клиентов · ${total}${count>1&&html` · Страница ${page} из ${count}`}</p>
     ${!list.length&&html`<p>Клиентов не найдено. Проверьте запрос.</p>`}
@@ -138,6 +139,8 @@ function historyOrder(e){
   </details>`;
 }
 function historyEntry(e){
+  if(e.source==='legacy')return html`<article><hr><strong>${require('../analyticsViews').labels[e.action]||'Контакт'} · прежняя история</strong>
+    <p>${time(e.created)} · ${e.name||'Система'}</p><p>${e.note}</p>${e.details.due&&html`<p>Срок · ${e.details.due}</p>`}</article>`;
   const title=e.source==='order'?orderActions[e.action]||'Изменение заказа':returnActions[e.action]||'Событие возврата';
   return html`<article><hr><strong>${title}</strong>
     <p>${time(e.created)} · ${e.name||'Система'}</p>
@@ -179,11 +182,24 @@ function card(type,path,{item:i,order,rows,names,agreement,orders,directoryOnly,
     ${client&&overview&&shopping(i,overview)}
     </section><section class="panel"><h2>Действия</h2>
     ${i.manager&&html`
+      ${client&&i.profile&&html`
+        ${!i.staffStop&&form('block','Не связываться по инициативе отдела',reason)}
+        ${i.canResume&&form('unblock','Снять запрет отдела',html`${reason}<p>Собственный отказ клиента сохраняется.</p>`)}
+        ${form('profile','Изменить данные клиента',html`<input type="hidden" name="profileStamp" value="${i.profile.stamp}">
+          ${[['name','Имя клиента',100],['kennel','Названия питомников через точку с запятой',150],['city','Город',100],
+            ['breeds','Породы',200],['email','Электронная почта',200]].map(([k,label,limit])=>html`<label>${label}
+              <input name="${k}" value="${i.profile[k]}" maxlength="${limit}" ${k==='name'&&'required'}></label>`)}
+          <label>Адрес профиля<textarea name="address" maxlength="500">${i.profile.address}</textarea></label>
+          <small>Названия опубликованных сайтов и оформленные заказы останутся прежними.</small>`)}
+      `}
       ${task&&html`${!i.pendingProposal&&form('done','Завершить задачу',result)}${form('reschedule','Перенести задачу',html`${due(true)}${reason}`)}`}
       ${order&&!i.taken_at&&form('start','Взять в работу')}
       ${order&&form('review','Отметить проверку',note('Что проверили'))}
       ${form('contact','Записать контакт',html`<label>Канал<select name="channel">${options(Object.entries(crm.groups))}</select></label>
-        ${note('Что обсудили')}${result}<label><input type="checkbox" name="failed" value="1"> Не удалось связаться</label>
+        ${note('Что обсудили')}${result}
+        ${!i.stopped&&!i.temporary&&html`<label>Результат для отчёта отдела<select name="outcome"><option value="">Только заметка</option>
+          ${options(Object.entries(require('../analyticsViews').outcomes).filter(([key])=>!['assigned','stop'].includes(key)))}</select></label>`}
+        <label><input type="checkbox" name="failed" value="1"> Не удалось связаться</label>
         <label>Следующий контакт<input name="title" maxlength="200" placeholder="Связаться с клиентом"></label>${due(false)}`)}
       ${form('task','Поставить задачу',html`${note('Что сделать')}${due(true)}`)}
       ${client&&form('agreement','Обновить договорённость',note('Только для сотрудников'))}
@@ -194,6 +210,7 @@ function card(type,path,{item:i,order,rows,names,agreement,orders,directoryOnly,
     ${rows.map(e=>e.source!=='crm'?historyEntry(e):html`<article><hr><strong>${labels[e.action]||'Изменение'}</strong>
       <p>${time(e.created)} · ${e.name} · запись № ${e.id}</p>
       <p>${[e.note,e.details.source,e.details.channel,e.details.result,e.reason,time(e.details.due)].filter(Boolean).join(' · ')}</p>
+      ${e.details.outcome&&html`<p>${require('../analyticsViews').labels[e.details.outcome]}</p>`}
       ${e.action==='pin'&&profileChanges(e.details)}
       ${historyOrder(e)}
       ${e.details.event&&html`<p>До исправления № ${e.details.event} · ${e.details.before}</p>`}
@@ -204,6 +221,7 @@ function card(type,path,{item:i,order,rows,names,agreement,orders,directoryOnly,
     </section>`;
 }
 module.exports=function register(app){
+  require('./v2Staff')(app);
   function route(method,path,fn){
     app[method](path,wrap(async(req,res)=>{
       res.set('Cache-Control','private, no-store');
@@ -222,7 +240,7 @@ module.exports=function register(app){
     }));
   }
   for(const tab of ['today','queue','orders'])
-    route('get',crm.home[tab],async(db,u)=>dashboard(tab,await crm.list(db,u,tab)));
+    route('get',crm.home[tab],async(db,u,req)=>dashboard(tab,await crm.list(db,u,tab,req.query)));
   route('get',crm.home.clients,async(db,u,req)=>clients(await crm.search(db,u,req.query.q,req.query.page)));
   app.get(crm.home.repeat,(req,res)=>res.redirect('/manager/repeat'));
   route('post',root+'/telegram',(db,u,req)=>require('../services/v2/crmReminders').change(db,u,req.body.action));

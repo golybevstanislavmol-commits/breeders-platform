@@ -1,6 +1,6 @@
 // Текст из УТ остаётся в снимке обмена. При правке товаров он не должен
 // попасть в комментарий покупателя или замениться шаблоном сайта.
-const {rub}=require('../html');
+const {collectionLine}=require('./paymentNotes');
 const {onReceipt}=require('../paymentMethods');
 const info='ДополнительнаяИнформацияПоДоставке';
 const lines=text=>text.split(/\r\n?|\n/);
@@ -34,7 +34,7 @@ function sameDelivery(a,b){
   (a.contact||'call')===(b.contact||'call');
 }
 
-function preserve(old,fresh,previousTotal){
+function preserve(old,fresh,previousTotal,currentTotal){
  if(!old||!fresh)return fresh;
  const previous=lines(old),next=lines(fresh);
  // Адрес или дату могли исправить в реквизитах УТ, оставив в тексте
@@ -43,12 +43,13 @@ function preserve(old,fresh,previousTotal){
   const before=previous.find(line=>line.startsWith(field));
   if(before&&before!==next.find(line=>line.startsWith(field)))return fresh;
  }
- // Только для прежнего автоматического шаблона доставки. Сверяем шапку
- // до способа оплаты и точную сумму старого документа. Приписки не меняем.
- if(!Number.isFinite(previousTotal))return old;
+ // Небольшая сумма может быть ручным указанием на остаток. После сверки
+ // шапки убираем старый итог и любое указание получить больше нового итога.
+ if(!Number.isFinite(currentTotal))return old;
  const at=next.findIndex(line=>line.startsWith('Оплата: '))+1;
- if(!at||!next.slice(0,at).every((line,i)=>line===previous[i])||
-    previous[at]!=='К получению: '+rub(previousTotal))return old;
+ if(!at||!next.slice(0,at).every((line,i)=>line===previous[i]))return old;
+ const amount=collectionLine(previous[at]);
+ if(amount===null||amount!==previousTotal&&amount<=currentTotal)return old;
  previous.splice(at,1);
  return previous.join(old.includes('\r\n')?'\r\n':'\n');
 }
@@ -63,6 +64,6 @@ function alignNotes(job,o,doc,revision){
  if(revision.details&&(!Object.hasOwn(revision,'comment')||(revision.comment||'')===(o.comment||''))){
   doc.Комментарий=preserve(job.doc.Комментарий,doc.Комментарий);
  }
- if(doc[info])doc[info]=preserve(job.doc[info],doc[info],job.doc.СуммаДокумента);
+ if(doc[info])doc[info]=preserve(job.doc[info],doc[info],job.doc.СуммаДокумента,doc.СуммаДокумента);
 }
 module.exports={alignNotes,applyNotes,fromDocument};

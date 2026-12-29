@@ -124,7 +124,7 @@ async function columnsFor(db, names) {
 }
 
 async function layout(db) {
-  const schema = await columnsFor(db, [...new Set([...Object.keys(tables),...require('./replay/history').names])]);
+  const schema = await columnsFor(db, [...new Set([...Object.keys(tables),'onec_series_stock',...require('./replay/history').names])]);
   for (const [table, required] of [
     ['orders', 'id user_id items status total created_at updated_at'],
     ['users', 'id name phone'],
@@ -338,6 +338,7 @@ async function scan(url, onPage, { ca, audit } = {}) {
       count += rows.length;
       if (rows.length < PAGE) break;
     }
+    if(audit)audit.fields=await require('./replay/fieldReads').snapshot(db,sql.schema,audit.catalog);
     return { source, count, readOnly: true };
   });
 }

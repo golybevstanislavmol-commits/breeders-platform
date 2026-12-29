@@ -55,6 +55,9 @@ async function loadHistory(db, schema) {
     await read('staff', `SELECT DISTINCT a.order_id, true AS reclaimed FROM public.tg_admin_orders a
       WHERE a.order_id IS NOT NULL AND a.attempts>1`);
   }
+  if(has('order_payment_links','order_id method_changed')){
+    await read('methodChanged','SELECT DISTINCT order_id,true AS changed FROM public.order_payment_links WHERE method_changed');
+  }
   if (has('order_payment_links')) {
     // Use the bank check timestamp, never elapsed wall time on the replica.
     await read('lateChecks', `SELECT DISTINCT l.order_id, true AS unresolved FROM public.order_payment_links l

@@ -1,0 +1,213 @@
+'use strict';
+const {amounts}=require('../amount');
+const {currentBalance,invoiceReason}=require('./evidence');
+const {pay,returnPayments}=require('./rules');
+const {guid}=require('./fieldReads');
+const {stats}=require('./archiveReview');
+const {createHash}=require('node:crypto');
+const labels={
+ C14:['Telegram и Mini App','Профили с привязкой, актуальность права на быстрый вход и следы уведомлений. Новая сессия Telegram не создаётся.'],
+ E01:['Документы 1С','Сверяются привязка, проведение, итог заказа и действующие счета. Незавершённое чтение не подтверждает совпадение.'],
+ E02:['Сбер','Проверяются сохранённые банковские операции, суммы и зачёты. Рабочие формы оплаты не открываются.'],
+ E04:['Старые ссылки','Сверяются истечение срока, закрытие и позднее подтверждение. Проверяется блокировка повторного сбора.'],
+ E05:['Изменение онлайн-заказа','Проверяются основания для остановки правки. Неоплаченный счёт без истории банка и сборки требует финальной сверки перед изменением.'],
+ E06:['Указание курьеру','Проверяется служебная сумма в прочитанном документе 1С и предупреждения старого сайта. При расхождении требуется сверка.'],
+ E07:['Поступления и возвраты','Отдельно учитываются банковское подтверждение, возврат денег и документ приёмки. Уменьшение количества товара не доказывает выплату.'],
+ E08:['Точка доставки','Для выборки доставок проверяются проведённый документ, точка, её владелец, адрес, зона и склад. Заказ не пересылается.'],
+ E12:['Автообновление остатков','Сверяются складские количества и время обновления заказанных фасовок. В выборке повторно читаются три регистра 1С. Данные витрины не меняются.']
+};
+const list=x=>Array.isArray(x)?x:[];
+const money=x=>x!==null&&x!==''&&x!==undefined&&Number.isSafeInteger(Number(x))&&Number(x)>=0?Number(x):null;
+const flagged=(r,id)=>{if(id&&r.alerts.length<6&&!r.alerts.includes(id))r.alerts.push(id)};
+function mark(t,id,problem=false){
+ t.checked++;
+ if(problem){t.review++;flagged(t,id)}
+ if(t.ids.length<4)t.ids.push(id);
+}
+function begin(){
+ const cards=Object.fromEntries(Object.keys(labels).map(k=>[k,{checked:0,review:0,ids:[],alerts:[]}]));
+ return {cards,queue:[],errors:0,stockIds:new Set(),accounts:new Set(),bank:new Map()};
+}
+function add(t,k,n=1){t[k]=(t[k]||0)+n}
+function observe(r,row,input){
+ const {C14,E01,E02,E04,E05,E06,E07,E12}=r.cards;
+ const {id,order:o,related:a,ut}=row;
+ const data=input.fields,info=input.extra?.get(id),mini=data?.mini.get(id),d=o.details||{};
+ if(mini||info?.contacts){
+   const first=!r.accounts.has(o.user_id);
+   r.accounts.add(o.user_id);
+   if(first)add(C14,'profiles');
+   if(first&&mini?.linked)add(C14,'linked');
+   if(first&&mini?.eligible)add(C14,'eligible');
+   if(first&&info?.contacts?.some(x=>x.telegram))add(C14,'chats');
+   if(info?.messages?.some(x=>x.channel==='telegram'&&x.sent))add(C14,'sent');
+   if(info?.staff?.length)add(C14,'staffRetry');
+   if(mini?.linked||info?.contacts?.some(x=>x.telegram))mark(C14,id);
+ }
+ const total=amounts(o);
+ const linked=guid(a.ut?.ref);
+ const posted=!!(linked&&!row.failed&&!row.pending&&guid(ut?.ref)===linked&&ut.posted&&!ut.deleted);
+ const active=posted?list(ut.invoices).filter(b=>!b.deleted&&!b.annulled&&b.posted):[];
+ const reason=posted?invoiceReason(row):null;
+ const balance=posted&&currentBalance(row)&&a.ut_payment.source_version&&a.ut?.version===ut.version&&!a.ut.observed_version&&
+    Number(a.ut_payment.total)===ut.totalCents&&Number(a.ut_payment.paid)+Number(a.ut_payment.due)===ut.totalCents;
+ const mismatch=posted&&total&&!total.provisional&&ut.totalCents!==total.total;
+ if(linked){
+   add(E01,'linked');
+   if(row.failed||row.pending||!ut)add(E01,'unread');
+   else{
+     mark(E01,id,!!(reason||mismatch||guid(ut.ref)!==linked));
+     if(posted)add(E01,'posted');
+     if(posted&&active.length===1&&!reason)add(E01,'billed');
+     if(reason)add(E01,'invoiceIssues');
+     if(mismatch)add(E01,'amountIssues');
+   }
+ }
+ const attempts=list(a.payments),record=attempts.length?attempts:a.payment?[a.payment]:[];
+ const bank=record.filter(p=>returnPayments.identifier(p.bank_id));
+ const cash=balance&&Number(a.ut_payment.paid)>0;
+ const confirmed=bank.filter(p=>['paid','partial','refunded'].includes(p.bank_state||p.state)&&money(p.amount_kopecks)>0);
+ const charged=confirmed.length>0;
+ const returned=confirmed.filter(p=>['partial','refunded'].includes(p.bank_state||p.state));
+ if(bank.length){
+   let bad=false;
+   for(const p of bank){
+     add(E02,'attempts');
+     const key=returnPayments.identifier(p.bank_id),amount=money(p.amount_kopecks);
+     const before=r.bank.get(key);
+     if(before&&(before.id!==id||before.amount!==amount)){bad=true;flagged(E02,before.id)}
+     r.bank.set(key,{id,amount});
+     const price=money(p.total_kopecks),credit=money(p.credit_kopecks);
+     if(!amount||price!==null&&credit!==null&&price-credit!==amount)bad=true;
+     if((p.bank_state||p.state)==='review')add(E02,'pendingReview');
+     if(p.paid_at&&Date.parse(p.paid_at)>Date.parse(p.expires_at))add(E04,'late');
+   }
+   mark(E02,id,bad);
+   if(charged)add(E02,'confirmed');
+ }
+ if(info?.methodChanged?.length&&!attempts.length)add(E04,'missingHistory');
+ const old=attempts.filter(p=>p.closed_at||p.invalidated_at||p.method_changed||p.bank_state==='expired'||
+    Date.parse(p.expires_at)<=input.control?.at||p.edit_revision!=null&&p.edit_revision!==o.edit_revision);
+ if(old.length){
+   const delayed=old.some(p=>p.paid_at&&(Date.parse(p.paid_at)>Date.parse(p.expires_at)||
+     Date.parse(p.paid_at)>Date.parse(p.invalidated_at)||p.method_changed));
+   const pending=info?.lateChecks?.length>0;
+   if(pending)add(E04,'unresolved');
+   if(delayed)add(E04,'afterClosure');
+   if(info?.methodChanged?.length)add(E04,'switched');
+   const stop=old.every(p=>p.closed_at||p.invalidated_at||p.bank_state==='expired'||p.method_changed||
+     Date.parse(p.expires_at)<=input.control?.at||p.edit_revision!==o.edit_revision);
+   const allowed=pay.eligibility({}, {total:total?.total||0,paid:0,posted,invoice:active[0]?.totalCents,
+     revision:o.edit_revision,invoiceRevision:old[0].edit_revision,goodsCovered:true,manual:stop||d.payment!=='online'}).canPay;
+   if(!allowed)add(E04,'blocked');
+   mark(E04,id,allowed||pending||delayed);
+ }
+ if(d.payment==='online'){
+   const started=attempts.length||a.payment||o.delivery_status||o.warehouse_status||a.ut?.shipment?.stage;
+   const safe=!started&&posted&&!reason&&!mismatch&&total&&!total.provisional&&active.length===1&&balance&&
+     !cash&&Number(a.ut_payment.paid)===0&&o.status==='confirmed'&&a.ut?.closed!==true&&!d.payment_review;
+   mark(E05,id,!!reason||!!mismatch);
+   add(E05,safe?'candidate':'blocked');
+   if(list(row.events).some(e=>list(e.changes).some(c=>c.item||c.label==='Сумма товаров')))add(E05,'edits');
+ }
+ if(['courier','delivery'].includes(d.method)){
+   const warning=a.ut?.shipment?.warning?.kind==='mismatch';
+   const review=!!(warning||a.ut?.shipment?.paymentConflict||reason||mismatch);
+   if(warning)add(E06,'legacyAlert');
+   if(posted||warning)mark(E06,id,review);
+   if(posted&&ut.version)r.queue.push({id,version:ut.version,ref:linked,review,
+     method:d.payment,expected:balance?Number(a.ut_payment.due):null,total:ut.totalCents});
+ }
+ const units=list(info?.returns);
+ if(charged||cash||units.length){
+   const invalid=returned.some(p=>{
+     const n=money(p.refunded_kopecks);
+     return !n||n>Number(p.amount_kopecks)||((p.bank_state||p.state)==='refunded')!==(n===Number(p.amount_kopecks));
+   });
+   mark(E07,id,invalid||units.some(x=>x.disputed&&!x.resolved));
+   if(charged)add(E07,'paid');
+   if(cash)add(E07,'credited');
+   if(returned.length&&!invalid)add(E07,'refunded');
+   if(units.some(x=>x.accepted))add(E07,'received');
+   if(units.some(x=>x.identified&&Number(x.paid)>0))add(E07,'payout');
+ }
+ for(const i of list(o.items)){
+   const key=Number(i?.product_id),p=data?.products.get(key);
+   if(!p||r.stockIds.has(key))continue;
+   r.stockIds.add(key);
+   if(!p.at){add(E12,'missing');continue}
+   const age=Date.parse(input.stamp)-p.at;
+   if(age>=-60000&&age<=900000)add(E12,'fresh');
+   E12.latest=Math.max(E12.latest||0,p.at);
+   mark(E12,id,!p.valid||age< -60000||age>900000);
+ }
+}
+function end(r,input){
+ r.queue.sort((a,b)=>Number(b.review)-Number(a.review)||Number(b.id)-Number(a.id));
+ const seen=new Set();
+ const deliveries=r.queue.filter(x=>!seen.has(x.ref)&&seen.add(x.ref)).slice(0,16);
+ const inventory=input.fields?.inventory||[];
+ const jobs=[];
+ if(deliveries.length)jobs.push({type:'delivery',args:deliveries});
+ if(inventory.length)jobs.push({type:'stock',args:inventory});
+ return {cards:r.cards,errors:r.errors,jobs};
+}
+function schedule(report,reader,cache,clock){
+ const {jobs,cards}=report;
+ function apply(job,value,at){
+   const {E06,E08,E12}=cards;
+   if(job.type==='stock'){
+     E12.direct=value;E12.at=at;return;
+   }
+   E06.at=E08.at=at;
+   for(const [i,entry] of value.entries()){
+     const ref=job.args[i];
+     if(entry.stale){add(E08,'stale');continue}
+     add(E06,'read');
+     if(entry.invalid||entry.printed!==null){
+       add(E06,'printed');
+       const n=entry.printed;
+       const bad=entry.invalid||n>ref.total||ref.method==='online'&&n>0||ref.expected!==null&&n!==ref.expected;
+       if(bad){add(E06,'different');if(!ref.review){E06.review++;flagged(E06,ref.id)}}
+       else if(ref.expected===null)add(E06,'unverified');
+     }
+     if(entry.point)add(E08,'assigned');
+     if(entry.bound)add(E08,'confirmed');
+     if(!entry.point)add(E08,'missing');
+     mark(E08,entry.id,!entry.bound);
+   }
+ }
+ const pending=[];
+ for(const job of jobs){
+   if(!reader?.[job.type])continue;
+   const key=createHash('sha256').update(JSON.stringify(job.args)).digest('hex');
+   const last=cache.get(job.type);
+   if(last?.key===key&&clock()-last.at<900000){apply(job,last.data,last.at);continue}
+   pending.push(async()=>{
+     try{
+       const data=await reader[job.type](job.args);
+       const at=clock();cache.set(job.type,{key,at,data});apply(job,data,at);
+     }catch(err){
+       report.errors++;
+       cards[job.type==='delivery'?'E08':'E12'].readError=1;
+       if(job.type==='delivery')cards.E06.readError=1;
+       throw err;
+     }
+   });
+ }
+ delete report.jobs;
+ return pending;
+}
+function aggregate(report,archive){
+ if(!report)return null;
+ const totals={};
+ for(const [key,{alerts,ids,...rest}] of Object.entries(report.cards))totals[key]=rest;
+ const ledger=stats(archive);
+ if(ledger?.read){
+   totals.E07.movements=ledger.read;
+   totals.E07.returns=ledger.returns;
+   totals.E07.corrections=ledger.corrections;
+ }
+ return {errors:report.errors,cards:totals};
+}
+module.exports={begin,observe,end,schedule,aggregate,labels};

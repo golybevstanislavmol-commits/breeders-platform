@@ -42,14 +42,15 @@ const result=[
   section('sku','ensure,integer,timestamp,price,supply,priceRecords,band,bands',
     "const {packagePrice}=wholesale;\n"+
     v('sku','function ensure','async function config')+v('sku','function timestamp','async function writePrices')),
-  section('skuStock','calculate,sample',
+  section('instruction','collection',slice('onec/shipmentBill','function amount','function validBill')),
+  section('skuStock','calculate,sample,group',
     'const {ensure,integer,supply}=sku;\n'+slice('onec/seriesStock','const free=',null).split('\n')[0]+'\n'+
     section('availability','group',slice('onec/availability',null,'async function refresh'))+"const {group}=availability;\nconst key='Номенклатура_Key';\n"+slice('onec/audit','function condition','async function read')+
     "const read=()=>{throw Error('NETWORK_DISABLED')};\n"+
     section('reader','registers',slice('onec/stockRegisters','const item=','module.exports'))+"const {registers}=reader;\n"+slice('onec/stockSnapshot','function snapshot','module.exports')+
     "const combine=snapshot;\n"+v('skuStock','function store','async function records')+
     v('skuStock','function sample','module.exports')),
-  'module.exports={ut,pay,ret,retPoints,returnPayments,cut,msg,msgContent,sku,skuStock,cents,lineCents,totalFor};\n'
+  'module.exports={ut,pay,ret,retPoints,returnPayments,cut,msg,msgContent,sku,skuStock,instruction,cents,lineCents,totalFor};\n'
 ].join('').replace(/[ \t]+\n/g,'\n').replaceAll('process.env.CATALOG_MAX_LOSS_PERCENT','undefined');
 if(/\.query\(|\bfetch\s*\(|require\((?!'node:util')|process\.|\.connect\(/.test(result))throw Error('Review dependency');
 if(process.argv.includes('--check'))require('node:assert/strict').equal(fs.readFileSync(file,'utf8'),result);

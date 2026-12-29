@@ -122,7 +122,7 @@ function list({status,rows,total,page=1,pageSize=30,q='',token}) {
       <button class="quiet" name="page" value="${target}">${title}</button></form>`;
   return frame('Заказы',html`
     <div class="heading"><div><h1>Заказы</h1>${modeBadge(status.training,'Учебные данные')}<p>${status.syncedAt ? 'Последняя синхронизация · '+time(status.syncedAt) : 'Данные ещё не загружены'}</p></div>
-      <div class="actions"><a href="/cjm">Сверка CJM · 27 задач</a>${source('Сайт',status.source)}${source('1С',status.onec)}</div>
+      <div class="actions"><a href="/cjm#integrations">Проверка интеграций</a><a href="/cjm">Сверка CJM · 27 задач</a>${source('Сайт',status.source)}${source('1С',status.onec)}</div>
     </div>
     ${status.source==='error' && status.syncedAt && html`<p role="alert">Обновить заказы с сайта не удалось. Показаны данные последней успешной синхронизации.</p>`}
     ${status.failed > 0 && html`<p role="alert">Не удалось обновить документы 1С. Число затронутых заказов · ${status.failed}. Сведения по ним могут быть неполными или устаревшими.</p>`}
@@ -361,6 +361,40 @@ function historyTask(h,id){
     ${archiveTask(a,id,t)}
     <p>Пробы на прошлых версиях · ${t.priorRuns}. На архивных заказах · ${t.archiveRuns}.</p>`;
 }
+function integrationPanel(r,links){
+  if(!r.integrations)return '';
+  const {aggregate,labels}=require('./replay/integrations');
+  const m=aggregate(r.integrations,r.research?.archive);
+  const desc={
+    C14:[['profiles','Профилей в выборке'],['chats','Привязан чат'],['linked','Есть привязка Mini App'],['eligible','Действующее разрешение на вход'],['sent','Заказы с записью отправки']],
+    E01:[['linked','Связаны с 1С'],['posted','Проведены'],['billed','Один действующий счёт без расхождений по документу'],['invoiceIssues','Проверить счёт'],['amountIssues','Расходится итог сайта и 1С'],['unread','Ожидают чтения']],
+    E02:[['attempts','Операций в истории'],['confirmed','Заказов с подтверждением оплаты'],['pendingReview','Операций на проверке']],
+    E04:[['blocked','Повторная оплата заблокирована при проверке'],['switched','Способ изменён'],['afterClosure','Подтверждение пришло после срока или отзыва'],['unresolved','Нет окончательного ответа']],
+    E05:[['edits','С изменением состава или суммы в журнале'],['candidate','Можно передать на сверку перед правкой'],['blocked','Правка приостановлена']],
+    E06:[['read','Прочитано записей доставки'],['printed','С указанием суммы'],['different','Требуют сверки суммы'],['unverified','Нет подтверждённого остатка'],['legacyAlert','Предупреждения на сайте']],
+    E07:[['paid','С банковским подтверждением'],['credited','С подтверждённым зачётом в 1С'],['refunded','С возвратом по операции банка'],['received','Подтверждена приёмка'],['payout','Подтверждена выплата по единице'],['movements','Архивных заказов с проверкой движений'],['returns','Из них с документом возврата']],
+    E08:[['assigned','Точка указана'],['confirmed','Подтверждены адрес и привязка'],['missing','Без назначенной точки'],['stale','Нужна новая версия документа']],
+    E12:[['fresh','Обновлены за последние 15 минут'],['missing','Нет даты обновления']]
+  };
+  return html`<section class="panel" id="integrations"><h2>Проверка интеграций</h2>
+    <p>Заказы сайта · ${r.scanned}. В каждой строке своя выборка. Проверяются копии и данные чтения 1С. Новые платежи, сообщения и изменения документов не отправляются.</p>
+    ${m.errors>0&&html`<p role="alert">Некоторые проверки не завершились · ${m.errors}</p>`}
+    ${Object.entries(labels).map(([id,[title,info]])=>{
+      const data=m.cards[id],row=r.integrations.cards[id],s=data.direct;
+      return html`<article class="integration" data-integration="${id}">
+        <h3>${id} · ${title}</h3><p>${info}</p>
+        <p><b>${id==='E12'?'Проверено фасовок':'Проверено заказов'} · ${data.checked}</b>
+          ${data.review>0&&html` · <strong class="alert">Требуют сверки · ${data.review}</strong>`}</p>
+        <p>${desc[id].map(([key,name])=>html`<span>${name} · ${data[key]||0}</span>`)}</p>
+        ${data.latest&&html`<p>Последнее обновление витрины · ${time(data.latest)}</p>`}
+        ${s&&html`<p>Регистры 1С · ${s.registers}. Товаров в выборке · ${s.products}. Сверено пар товара и склада · ${s.pairs}.
+          Совпадений · ${s.matched}. Отличий · ${s.different}. Недостаточно данных · ${s.unknown}. Время снимков может различаться.</p>`}
+        ${['E06','E08','E12'].includes(id)&&html`<p>${data.at?'Прямое чтение 1С · '+time(data.at):data.readError?'Прямое чтение не удалось':'Прямое чтение ожидается при наличии связей с 1С'}</p>`}
+        ${row.alerts.length>0&&html`<p>Проверить · ${links(row.alerts)}</p>`}
+        ${row.ids.length>0&&html`<p>Примеры · ${links([...new Set(row.ids)])}</p>`}
+      </article>`;
+    })}</section>`;
+}
 function cjm({report:r,status,token}){
   const tasks=require('./replay/tasks');
   const title='Сверка CJM · 27 задач';
@@ -374,6 +408,7 @@ function cjm({report:r,status,token}){
   return frame(title,html`${intro}
     <p>Срез сайта · ${time(r.stamp)} · Документы 1С прочитаны для ${r.read} из ${r.scanned} заказов.</p>
     ${(!status.readOnly||!status.matched||r.stamp!==status.syncedAt)&&html`<p role="alert">Сверка устарела. Показан предыдущий срез.</p>`}
+    ${integrationPanel(r,links)}
     <section class="stats" aria-label="Итоги сверки">
       <div>Заказов в срезе<strong>${r.scanned}</strong></div>
       <div>Задач с фактами<strong>${examples} из ${all.length}</strong></div>

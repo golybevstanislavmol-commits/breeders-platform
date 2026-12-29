@@ -11,6 +11,7 @@ const suites=[
   [/^(PAY|RET)-/,require('./finance')]
 ];
 const research=require('./research');
+const integrations=require('./integrations');
 async function audit(store,input,stamp,rechecked=new Map()){
   const {catalog,control,sms}=input;
   const report={stamp,scanned:0,usable:0,read:0,invalid:0,errors:0,keys:0,recovered:false,matched:false,
@@ -22,11 +23,13 @@ async function audit(store,input,stamp,rechecked=new Map()){
   }
   const snapshot=store.pin({includeRemoved:true}),journal=ledger();
   const findings=report.research=research.begin();
+  const review=integrations.begin(),scope={...input,stamp};
   let open=0,gross=0,live=0,unassigned=0;
   for(const {row,history} of snapshot()){
     try{await research.observe(findings,row,history,input)}catch{findings.errors++}
     if(row.removed)continue;
     journal.capture(row);
+    try{integrations.observe(review,row,scope)}catch{review.errors++}
     if(++report.scanned%8===0)await yieldToServer();
     gross+=Math.round(Number(row.order.total)*100);
     if(!['cancelled','delivered'].includes(row.order.status)){
@@ -97,12 +100,13 @@ async function audit(store,input,stamp,rechecked=new Map()){
     r.errors++;report.errors++;
   }
   await research.finish(findings,input.archive);
+  report.integrations=integrations.end(review,input);
   report.finished=new Date().toISOString();
   return report;
 }
 function summary(report){
   if(!report)return null;
   const {stamp,scanned,usable,read,invalid,errors,keys,recovered,matched,tasks,finished}=report;
-  return {stamp,scanned,usable,read,invalid,errors,keys,recovered,matched,tasks,finished,issues:report.issues,research:research.aggregate(report.research)};
+  return {stamp,scanned,usable,read,invalid,errors,keys,recovered,matched,tasks,finished,issues:report.issues,integrations:integrations.aggregate(report.integrations,report.research?.archive),research:research.aggregate(report.research)};
 }
 module.exports={audit,summary};

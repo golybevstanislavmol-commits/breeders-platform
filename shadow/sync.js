@@ -8,7 +8,8 @@ function synchronizer(store,env,{postgres=require('./source'),onec=require('./on
   const url=env.SHADOW_SOURCE_URL;
   let lastAudit=null,archive=null,archiveAt=0;
   const details=new Map();
-  let pending=[];
+  let pending=[],checks=[];
+  const cache=new Map();
   const {prepare,run}=require('./replay/archiveReview');
   function inspection(row){
     const cached=details.get(row.id);
@@ -64,6 +65,7 @@ function synchronizer(store,env,{postgres=require('./source'),onec=require('./on
           audit.archive=archive?{...archive,at:new Date(archiveAt).toISOString()}:null;
           audit.inspection=inspection;
           lastAudit=await require('./replay').audit(store,audit,store.status().syncedAt,reviewed);
+          checks=require('./replay/integrations').schedule(lastAudit.integrations,reader,cache,clock);
           priority=lastAudit.priorities.filter(id=>!prioritized.has(id));
         }catch{
           console.warn('Shadow CJM scan did not complete');
@@ -84,6 +86,13 @@ function synchronizer(store,env,{postgres=require('./source'),onec=require('./on
       const ref=String(row?.related?.ut?.ref||'').toLowerCase();
       if(row?.ut&&!row.removed&&!row.failed&&!row.pending&&row.ut.ref===ref)
         job={id,ref,revision:row.revision};
+    }
+    if(!job&&checks.length){
+      checking=true;
+      try{await checks.shift()()}
+      catch(error){if(error.message==='onec_pause')pauseUntil=clock()+900000}
+      finally{checking=false}
+      return;
     }
     if(!job&&pending.length){
       // At most one small archive batch per normal queue slot, never in

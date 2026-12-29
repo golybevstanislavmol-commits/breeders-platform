@@ -74,7 +74,7 @@ function capture(order,document){
    return {lineId:i.lineId,sku:i.sku,qty:i.qty,cash:i.cash,name:product?.name,pack:product?.pack,
      unit:product?.unit,gift:product?.gift||0};
  });
- return {items,total:document.total,method:document.method,
+ return {items,total:document.total,method:document.method,...(d.paymentLabel&&{paymentLabel:d.paymentLabel}),
    date:document.method==='pickup'?d.date||d.desiredDate||null:document.date,interval:d.interval||null};
 }
 function index(items){
@@ -106,7 +106,8 @@ function compare(initial,current){
  const date=doc=>[(!full&&doc.method==='pickup'?'':doc.date?.split('-').reverse().join('.')),full&&doc.interval].filter(Boolean).join(' · ');
  const day=change(date(initial),date(current)),fee=change(a.fee,b.fee);
  const method=change(initial.method,current.method),total=change(initial.total,current.total);
- return {showDiff:!!(lines.length||method||day||fee||total),lines,day,method,fee,total,
+ const payment=initial.paymentLabel&&current.paymentLabel&&change(initial.paymentLabel,current.paymentLabel);
+ return {showDiff:!!(lines.length||method||day||fee||total||payment),lines,day,method,fee,total,...(payment&&{payment}),
     delta:current.total-initial.total};
 }
 const price=value=>rub(value/100);
@@ -130,7 +131,8 @@ function payload(order,cfg){
  const lines=items.map(x=>({id:x.id,sku:x.sku,qty:x.qty,cash:x.cash,lineId:x.lineId||String(x.id)}));
  if(d.feeCents)lines.push({service,qty:1,cash:d.feeCents});
  return {send:true,company:cfg.company,key:'LL-'+id,revision,items:lines,total,warehouse:d.warehouse,
-  date:d.date||null,method:d.method||null,payment:d.paymentForm??null};
+  date:d.date||null,method:d.method||null,payment:d.paymentForm??null,
+  ...(d.paymentRevision&&{paymentInstruction:{method:d.payment,label:d.paymentLabel,onReceipt:d.collectMoney}})};
 }
 function send(ctx,{remote,retries}){
  return {additionalCreates:Number(remote==='not_sent'&&!retries)};
@@ -143,9 +145,13 @@ function posted(row){
 function recover(doc,matches,bills){
  const [r]=matches,[b]=bills;
  if(!doc.send||matches.length!==1||bills.length!==1||!validId(r?.ref)||!posted(r)||!validId(b?.ref)||!posted(b)||
-  !suffix(r.number)||b.orderRef!==r.ref||!same(r.items,doc.items)||
+  !suffix(r.number)||b.orderRef!==r.ref||!same(r.items,doc.items)||!same(r.paymentInstruction,doc.paymentInstruction)||r.deliveryPoint!==doc.deliveryPoint||
   ['key','company','revision','total','warehouse','method','payment','date'].some(k=>r[k]!==doc[k])||
-  ['company','revision','total'].some(k=>b[k]!==doc[k]))return {ok:false};
+  ['company','revision','total'].some(k=>b[k]!==doc[k])||
+  // Original sandbox bills did not contain payment terms. For a revised
+  // instruction, both the order and its bill must explicitly agree.
+  ((doc.paymentInstruction||Object.hasOwn(b,'payment'))&&b.payment!==doc.payment)||
+  !same(b.paymentInstruction,doc.paymentInstruction))return {ok:false};
  return {ok:true,ref:r.ref,bill:b.ref,code:b.code,number:r.number};
 }
 function accepted(ctx,{site,number,posted}){
@@ -609,6 +615,30 @@ async function priceRecords(cfg,rows,products,previousPrices){
 }
 return {ensure,integer,timestamp,price,supply,priceRecords,band,bands};
 })();
+const instruction=(()=>{
+function amount(n){
+ return Number.isFinite(n)&&n>=0&&Number.isSafeInteger(cents(n))&&cents(n)/100===n?n:null;
+}
+
+// Берём только отдельную служебную строку. «Сумма заказа» при оплате по
+// ссылке и свободный текст после «Для курьера» не являются поручением взять деньги.
+function collection(text){
+ let value=null;
+ for(const raw of String(text||'').split(/\r\n?|\n/)){
+  const line=raw.trim();
+  if(/^Для\s+курьера\s*:/iu.test(line))break;
+  const label=line.match(/^К\s+(?:получению|оплате)\s*:/iu);
+  if(!label)continue;
+  const match=line.slice(label[0].length).trim().match(
+   /^(\d{1,3}(?:[ \u00a0\u202f]\d{3})+|\d+)([.,]\d{1,2})?\s*(?:₽|руб\.?|р\.?)?$/iu);
+  if(value!==null||!match)return {value:null,invalid:true};
+  value=amount(Number(match[1].replace(/\s/g,'')+(match[2]||'').replace(',','.')));
+  if(value===null)return {value:null,invalid:true};
+ }
+ return {value,invalid:false};
+}
+return {collection};
+})();
 const skuStock=(()=>{
 const {ensure,integer,supply}=sku;
 const free=l=>l.have-Math.max(l.out,l.assigned-l.own)-l.reserved;
@@ -984,6 +1014,6 @@ function sample(products,stocks,today,limit=50){
   }
   return rows;
 }
-return {calculate,sample};
+return {calculate,sample,group};
 })();
-module.exports={ut,pay,ret,retPoints,returnPayments,cut,msg,msgContent,sku,skuStock,cents,lineCents,totalFor};
+module.exports={ut,pay,ret,retPoints,returnPayments,cut,msg,msgContent,sku,skuStock,instruction,cents,lineCents,totalFor};

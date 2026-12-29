@@ -1,0 +1,69 @@
+'use strict';
+const test=require('node:test');
+const assert=require('node:assert/strict');
+const checks=require('../replay/integrations');
+const {delivery,stock}=require('../replay/fieldReads');
+const guid=n=>'12345678-0000-4000-9000-'+String(n).padStart(12,'0');
+const zero='00000000-0000-0000-0000-000000000000';
+const ref=guid(9),version='test',address='Private, 86';
+const row={id:'32717',version,ref};
+const doc={Ref_Key:ref,DataVersion:version,Posted:true,DeletionMark:false,Партнер_Key:guid(2),ТочкаДоставки_Key:guid(3),
+ Склад_Key:guid(4),ЗонаДоставки_Key:guid(5),АдресДоставки:address,
+ ДополнительнаяИнформацияПоДоставке:'К получению: 36 222 ₽\nДля курьера: Private\nК получению: 9 ₽'};
+const place={Owner:guid(2),Owner_Type:'StandardODATA.Catalog_Партнеры',Ref_Key:guid(3),ЗонаДоставки_Key:guid(5),
+  Адрес:address,НеИспользуется:false,DeletionMark:false};
+const fixture=async(entity,fields,filter,limit)=>{
+ assert.equal(limit,1);
+ if(entity==='Document_ЗаказКлиента'){assert.ok(filter.includes(ref));return [doc]}
+ assert.equal(entity,'Catalog_ТочкиДоставки');assert.ok(filter.includes(guid(3)));return [place];
+};
+test('Из адресов и текста передаются только проверенные признаки. Чужая, устаревшая или неоднозначная точка исключается.',async()=>{
+ const [r]=await delivery(fixture,[row]);assert.equal(r.bound,true);assert.equal(r.printed,3622200);
+ assert.doesNotMatch(JSON.stringify(r),/Private|12345678/);
+ for(const change of [{НеИспользуется:true},{Owner:guid(10)},{ЗонаДоставки_Key:guid(8)},{Адрес:'other'}]){
+  const result=await delivery(async entity=>entity.startsWith('Document')?[doc]:[{...place,...change}],[row]);
+  assert.equal(result[0].bound,false);
+ }
+ assert.equal((await delivery(fixture,[{...row,version:'new'}]))[0].stale,true);
+ await assert.rejects(delivery(async()=>[doc,doc],[row]));
+ await assert.rejects(delivery(fixture,[{...row,ref:"' or 1"}]));
+});
+test('Заказ, счёт, просроченный платёж, сообщение и курьер проверены отдельно. Агрегат не раскрывает карточку.',async()=>{
+ const r=checks.begin(),input={control:{at:Date.now()},fields:{mini:new Map([[row.id,{linked:true,eligible:false}]]),inventory:[],products:new Map()}};
+ const record={id:row.id,order:{user_id:51,total:32701,status:'confirmed',details:{method:'courier',delivery_price:0,payment:'online'}},
+  related:{ut:{ref,version},payments:[{bank_id:guid(4),bank_state:'refunded',total_kopecks:3270100,credit_kopecks:0,
+   amount_kopecks:3270100,refunded_kopecks:3270100,expires_at:'2025-12-10T00:00:00Z',paid_at:'2025-12-12T00:00:00Z'}]},
+  ut:{ref,version,totalCents:3270100,posted:true,invoices:[{posted:true,totalCents:3622200}]}};
+ checks.observe(r,record,input);
+ const result=checks.end(r,input);
+ const [job]=checks.schedule(result,{delivery:args=>delivery(fixture,args)},new Map(),()=>12345);
+ await job();
+ const publicView=checks.aggregate(result);
+ const c=publicView.cards;
+ assert.equal(Object.keys(c).length,9);
+ assert.equal(c.C14.linked,1);assert.ok(!c.C14.eligible);
+ assert.equal(c.E01.invoiceIssues,1);assert.equal(c.E04.afterClosure,1);assert.equal(c.E05.blocked,1);
+ assert.equal(c.E06.different,1);assert.equal(c.E06.review,1);assert.equal(c.E07.refunded,1);assert.equal(c.E08.confirmed,1);
+ assert.doesNotMatch(JSON.stringify(publicView),/Private|32717|12345678|3622200|3270100|alerts|ids/);
+ const failed=checks.end(r,input);
+ await assert.rejects(checks.schedule(failed,{delivery:async()=>{throw Error('secret')}},new Map(),Date.now)[0]());
+ assert.equal(failed.errors,1);assert.equal(failed.cards.E08.readError,1);
+});
+test('Три остатка · свободное количество, расхождение и отсутствие строки различаются',async()=>{
+ const item=guid(1),warehouse=guid(4);
+ const common={Номенклатура_Key:item,Характеристика_Key:zero,Назначение_Key:zero,Склад_Key:warehouse};
+ const rows=[{...common,ВНаличииBalance:8,КОтгрузкеBalance:2},{...common,КОтгрузкеBalance:2,ВРезервеBalance:1},
+  {...common,Склад:warehouse,ВНаличииBalance:6,РезервироватьНаСкладеBalance:1,ЗаблокированоВНаличииBalance:0,ПоступитBalance:0}];
+ const inventory=[{item,variant:zero,warehouse,available:'5'},{item,variant:zero,warehouse:guid(22),available:'0'}];
+ async function read(){
+   let i=0;
+   const data=await stock(async(name,fields,filter)=>{
+     assert.match(name,/^AccumulationRegister_.*\/Balance$/);assert.ok(filter.includes(item));return [rows[i++]];
+   },inventory);
+   assert.equal(i,3);return data;
+ }
+ assert.deepEqual(await read(),{registers:3,products:1,pairs:2,matched:1,different:0,unknown:1});
+ inventory[0].available='4';assert.equal((await read()).different,1);
+ rows[2].ВНаличииBalance=16;assert.equal((await read()).unknown,2);
+ delete rows[0].КОтгрузкеBalance;await assert.rejects(read());
+});

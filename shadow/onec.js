@@ -150,6 +150,7 @@ function createOnec({ url, user, password } = {}) {
       throw new Error('onec_read');
     }
   }
+  for(const type of ['delivery','stock'])read[type]=sample=>require('./replay/fieldReads')[type](requests(),sample);
   read.movements=orders=>require('./movements').movements(requests(),orders);
   read.prices=orders=>require('./replay/priceHistory').inspectPrices(requests(),orders);
   return read;

@@ -50,17 +50,22 @@ async function seedTestCatalog(db) {
   await db.query(`UPDATE products SET active=false WHERE external_id IS NULL AND name LIKE '%(пример)'`);
 }
 
-async function migrate(db = pool) {
+// The shadow checkout applies the same schema to its private in-memory database.
+// Keep application startup, demo fixtures and workers out of that path.
+async function applySchema(db,includeV2) {
   await db.query(SCHEMA);
   await db.query(require('./onec/archive').schema);
   await db.query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS desk_contact_id integer UNIQUE
     REFERENCES archive_contacts(id) ON DELETE SET NULL`);
   await db.query(require('./phones').schema);
   await db.query(require('./analytics').schema);
-  if (iamEnabled()) {
+  if (includeV2) {
     const files = ['v2-iam.sql','v2-crm.sql','v2-identity.sql','v2-invitation.sql','v2-shop.sql','v2-sku.sql','v2-level.sql','v2-led.sql','v2-commerce.sql','v2-ship.sql','v2-ord.sql','v2-ut.sql','v2-pay.sql','v2-ret.sql','v2-kit.sql','v2-ops.sql','v2-msg.sql','v2-home.sql','v2-rep.sql','v2-cut.sql'];
     await db.query(files.map(file => readFileSync(join(__dirname,'db',file),'utf8')).join('\n'));
   }
+}
+async function migrate(db = pool) {
+  await applySchema(db,iamEnabled());
   const client=await db.connect();
   try{
     const counts=await require('./services/clientLabels').fillOnce(client);
@@ -75,4 +80,4 @@ async function migrate(db = pool) {
   }
 }
 
-module.exports = { pool, migrate };
+module.exports = { pool, migrate, applySchema };

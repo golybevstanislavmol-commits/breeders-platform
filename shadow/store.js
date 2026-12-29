@@ -51,6 +51,8 @@ function openStore(file,secret){
     CREATE TABLE IF NOT EXISTS versions(
       id INTEGER NOT NULL, version INTEGER NOT NULL, changed TEXT NOT NULL, data BLOB NOT NULL,
       gone INTEGER NOT NULL, differs INTEGER NOT NULL, PRIMARY KEY(id,version));
+    CREATE TABLE IF NOT EXISTS desk_trials(
+      id TEXT PRIMARY KEY, created INTEGER NOT NULL, data BLOB NOT NULL);
     CREATE TEMP TABLE incoming(id INTEGER PRIMARY KEY,digest TEXT NOT NULL, data BLOB);
   `);
   const get=k=>sql('SELECT v FROM meta WHERE k=?').get(k)?.v;
@@ -196,7 +198,21 @@ function openStore(file,secret){
       coalesce(sum(failed),0) failed,coalesce(sum(linked),0) linked FROM current WHERE gone=0`).get(),
       changes:sql('SELECT count(*) n FROM versions').get().n,syncedAt:get('syncedAt')||null,utAt:get('utAt')||null};
   }
-  return {pin,page,publish,next,reconcile,list,status,draft,bind,get:getRow,clear:()=>db.exec('DELETE FROM incoming'),
+  // Separate namespace from the order mirror, history and 1C work queue.
+  function saveTrial(order){
+    const payload={...order,created:new Date().toISOString()};
+    return sql('INSERT OR IGNORE INTO desk_trials(id,created,data) VALUES(?,?,?)')
+      .run(order.id,Date.now(),seal('desk-trial/'+order.id,payload)).changes===1;
+  }
+  function trials(){
+    return sql('SELECT id,data FROM desk_trials ORDER BY created DESC LIMIT 15').all()
+      .map(r=>open('desk-trial/'+r.id,r.data));
+  }
+  function trial(id){
+    const r=sql('SELECT data FROM desk_trials WHERE id=?').get(id);
+    return r?open('desk-trial/'+id,r.data):null;
+  }
+  return {saveTrial,trials,trial,pin,page,publish,next,reconcile,list,status,draft,bind,get:getRow,clear:()=>db.exec('DELETE FROM incoming'),
     history:id=>sql('SELECT * FROM versions WHERE id=? ORDER BY version DESC LIMIT 50').all(id).map(decode),
     close:()=>db.close()};
 }

@@ -54,3 +54,27 @@
 .ord-update h3{font-size:1rem;color:#8d390d;margin:0}
 .ord-update p{margin:.6rem 0 0}
 .ord-update p:last-child{font-size:.94rem}
+
+.ord-picker {display:grid; grid-template-columns:minmax(0,1fr); gap:.8rem; margin-top:1rem; padding-top:1rem; border-top:1px solid var(--line)}
+.ord-picker :is(label,select,input) {width:100%; min-width:0; max-width:100%}
+.ord-picker select {text-overflow:ellipsis}
+.ord-picker:not(:has(option[data-manual]:checked)) [data-add-price] {display:none}
+.ord-picker [role=status] {font-size:.9rem; color:var(--muted)}
+.ord-picker button {justify-self:start}
+.ord-manual-flag {display:block; width:fit-content; padding:.16rem .55rem; margin:.35rem 0; border-radius:2rem;
+  background:#e5f4ff; color:#135879; font-size:.8rem; font-weight:700}
+.ord-form .ord-manual {min-width:0; max-width:100%}
+.ord-form .ord-manual input {max-width:12rem; font-variant-numeric:tabular-nums}
+.ord-form .ord-manual small {font-weight:500; color:var(--muted)}
+.ord-price-note {padding:.75rem; margin:.75rem 0; border-radius:.8rem; background:#fff6ec; color:#7e400c; font-size:.92rem}
+.ord-form .ord-rows .ord-manual {flex:0 1 12rem}
+.ord-form .ord-rows .ord-manual input:disabled {opacity:.6}
+@media(max-width:420px){
+  .ord-form .ord-rows .ord-manual {flex:1 1 9rem}
+  .ord-form .ord-rows .ord-manual input {width:100%}
+}
+/* Keep the manager's manual price and pickup controls clear of the order
+   summary, which can wrap to several lines on phones. */
+@media (max-width:700px), (max-height:820px) {
+  .ord-form:has([data-ord-picker]) .ord-send {position:static; box-shadow:none}
+}

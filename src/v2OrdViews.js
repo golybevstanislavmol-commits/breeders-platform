@@ -10,12 +10,47 @@ const {ORDER_STATUS,orderStatus}=require('./orderStatus');
 const status=o=>o.warehouse_status&&ORDER_STATUS[orderStatus(o)]||({new:'Заказ согласовывается',confirmed:'Заказ подтверждён',cancelled:'Заказ отменён'})[o.status]||'Заказ в работе';
 const amount=(total,fee)=>html`${money(total)} ${fee===null&&html`<small>Без доставки</small>`}`;
 
-function lines(items,editable){
-  return html`<ul class="ord-rows">${items.map(i=>html`<li>
+
+function manualInput(key,value='',unpriced=false){
+  const adding=key==='addPrice';
+  return html`<label class="ord-manual" ${adding&&'data-add-price'}>Цена за упаковку, ₽
+    <input type="text" inputmode="decimal" name="${key}" value="${value}" placeholder="0,00"
+      autocomplete="off" ${unpriced&&'data-unpriced'} pattern="[0-9]{1,10}([,.][0-9]{1,2})?" title="Рубли и до двух знаков копеек">
+    ${adding&&html`<small>Только для позиции без цены. Цена действует в этом заказе.</small>`}
+  </label>`;
+}
+
+function lines(items,editable,{manager=false,create=false,body={}}={}){
+  return html`<ul class="ord-rows">${items.map(i=>{
+    const manual=manager&&i.manualPrice===true;
+    const key='manual_'+i.id;
+    const entered=String(i.id)===body.addProduct?body.addPrice:body[key];
+    const priced=Number.isSafeInteger(i.unit)&&i.unit>0;
+    const value=priced?(i.unit/100).toFixed(2).replace('.',','):typeof entered==='string'?entered:'';
+    return html`<li>
     <div><strong>${i.name}</strong><br><small>${[i.sku,i.pack,i.stockLabel].filter(Boolean).join(' · ')}</small>
-    <p>${i.qty} × ${money(i.unit)}${i.gift>0&&html` · В подарок ${i.gift}`}</p></div>
-    ${editable&&i.qty>(i.autoGift||0)&&html`<label>Упаковок<input type="number" min="0" max="999" name="qty_${i.id}" value="${i.qty-(i.autoGift||0)}" required></label>`}
-    <strong>${money(i.cash)}</strong></li>`)}</ul>`;
+    ${manual&&html`<span class="ord-manual-flag">Ручная цена</span>`}
+    ${(!manual||priced)&&html`<p>${i.qty} × ${money(i.unit)}${i.gift>0&&html` · В подарок ${i.gift}`}</p>`}</div>
+    ${editable&&i.qty>(i.autoGift||0)&&html`<label>Упаковок<input type="number" min="0" max="999" name="qty_${i.id}" value="${i.qty-(i.autoGift||0)}" required></label>
+      ${manual&&create&&manualInput(key,value,!priced)}`}
+    ${(!manual||priced)&&html`<strong>${money(i.cash)}</strong>`}</li>`;
+  })}</ul>`;
+}
+
+function managerPicker(catalog,selected){
+  const manualIds=new Set(selected.filter(i=>i.manualPrice).map(i=>i.id));
+  const choices=catalog.filter(p=>p.price>0||p.manualPrice===true&&!manualIds.has(p.id));
+  return html`<div class="ord-picker" data-ord-picker>
+    <label hidden>Поиск товара<input type="search" data-product-search placeholder="Артикул или название" autocomplete="off"></label>
+    <label>Добавить товар<select name="addProduct"><option value="">Выберите фасовку</option>
+      ${choices.map(p=>{
+        const manual=!(p.price>0);
+        return html`<option value="${p.id}" data-sku="${p.sku}" ${manual&&html`data-manual="true"`}>${[p.sku,p.brand,p.name,p.pack,manual?'Без цены':rub(p.price)].filter(Boolean).join(' · ')}</option>`;
+      })}</select></label>
+    <small data-product-status role="status" hidden></small>
+    ${choices.some(p=>!(p.price>0))&&manualInput('addPrice')}
+    <button class="btn small ghost" name="action" value="recalc" formnovalidate>Обновить состав</button>
+  </div>`;
 }
 function breakdown(d,redeem,showProjection=true){
   return html`<dl class="ord-break">
@@ -62,6 +97,9 @@ function currentTerms(state){
 function checkout(m){
   const {ctx,token,items,loyalty:l,total,details:d,order:o}=m;
   const edit=!!o,staff=ctx.manager;
+  const create=staff&&!edit;
+  const unpriced=create?m.unpriced||[]:[];
+  const selection=unpriced.length?[...items,...unpriced]:items;
   const schedulePickup=staff&&d.method==='pickup'&&items.some(require('./services/v2/ordStock').requiresDate);
   if(m.conflict)return html`${styles}<section class="panel">
     <h1>Заказ уже в работе или изменился</h1>
@@ -98,16 +136,18 @@ function checkout(m){
       ${m.errors.map(e=>html`<p>${e}</p>`)}</section>`}`;
   if(!staff&&!edit)return require('./v2Purchase')(m,notices,lines);
   return html`${styles}<form method="post" class="form ord-form" data-checkout>
-    ${field('attempt',token)}${ctx.firstDraft&&field('draft',ctx.firstDraft.token)}
+    ${field('attempt',token)}${m.csrfToken&&field('token',m.csrfToken)}${ctx.firstDraft&&field('draft',ctx.firstDraft.token)}
     <div><h1 class="h1">${edit?'Изменить заказ № '+o.id:staff?'Новый заказ':'Оформление заказа'}</h1>
       <p>${memberLabel(ctx.iam.kind)} · ${ctx.user.name}</p>
       ${ctx.agreement&&html`<p>Договорённость · ${ctx.agreement}</p>`}</div>
     ${notices}
-    ${!m.choices&&html`<section class="panel"><h2>Товары</h2>${lines(items,staff||edit)}
+    ${!m.choices&&html`<section class="panel"><h2>Товары</h2>
+    ${unpriced.length>0&&html`<p class="ord-price-note">Укажите цену за упаковку и нажмите «Обновить состав».</p>`}
+    ${lines(selection,staff||edit,{manager:staff,create,body:m.b})}
     ${items.filter(i=>i.autoGift).map(i=>html`<p>${i.name} · ${i.pack} · ${i.autoGift} шт. бесплатно
       <button class="link" name="action" value="skip-gift-${i.id}" formnovalidate>Отказаться от подарка</button></p>`)}
     ${d.declinedGifts?.length>0&&html`<button class="link" name="action" value="restore-gifts" formnovalidate>Вернуть доступные подарки</button>`}
-    ${(staff||edit)&&html`<label>Добавить товар<select name="addProduct"><option value="">Выберите фасовку</option>
+    ${create?managerPicker(m.catalog,selection):html`<label>Добавить товар<select name="addProduct"><option value="">Выберите фасовку</option>
       ${m.catalog.filter(p=>p.price>0).map(p=>html`<option value="${p.id}">${[p.sku,p.name,p.pack,rub(p.price)].join(' · ')}</option>`)}</select></label>
       <button class="link" name="action" value="recalc" formnovalidate>Обновить состав</button>`}
     ${edit&&html`<p>Прежний итог · ${rub(o.total)}</p>`}
@@ -124,7 +164,9 @@ function checkout(m){
      <small>Лимит для этой покупки · ${l.maxRedeem}</small>
      <p><button class="link" name="action" value="recalc" formnovalidate>Пересчитать итог</button></p></section>`}
     ${!m.choices&&html`<footer class="ord-send">
-      <details><summary>${amount(total,d.feeCents)}</summary>${breakdown(d,l.redeem)}</details>
+      ${unpriced.length?html`<strong>Итог после ввода цены</strong>`:
+        html`<details><summary>${amount(total,d.feeCents)}</summary>${breakdown(d,l.redeem)}</details>`}
+      ${create&&html`<button class="btn" name="action" value="recalc" data-price-recalc formnovalidate hidden>Пересчитать итог</button>`}
       <button class="btn" name="action" value="submit">${edit?'Сохранить изменения':staff?'Создать':'Оформить заказ'}</button>
       ${schedulePickup&&!edit&&html`<p>Для согласования даты получения всей партии создайте заказ и откройте его карточку.</p>`}
       ${staff&&!edit&&!schedulePickup&&d.feeCents!==null&&((d.date&&d.warehouse)||d.method==='pickup')&&html`<button class="btn" name="action" value="confirm">Создать и подтвердить</button>`}
@@ -199,7 +241,7 @@ function card(model,panels){
     ${!staff&&proposals.length>0&&html`<section class="panel"><h2>Ваши изменения</h2>
       ${proposals.map(p=>proposalView(p,o,false))}</section>`}
     ${panels}
-    <section class="panel"><h2>Состав заказа</h2>${currentTerms(model.current||model.stock)}${lines(model.current?.items||model.stock?.items||o.items)}${breakdown(d,o.points_used,false)}
+    <section class="panel"><h2>Состав заказа</h2>${currentTerms(model.current||model.stock)}${lines(model.current?.items||model.stock?.items||o.items,false,{manager:staff})}${breakdown(d,o.points_used,false)}
       ${Array.isArray(approved?.snapshot?.items)&&(+approved.snapshot.total!==+o.total||!require('node:util').isDeepStrictEqual(approved.snapshot.items,o.items))&&html`
        <details><summary>Что изменилось</summary><p>При подтверждении · ${rub(approved.snapshot.total)}</p>${lines(approved.snapshot.items)}</details>`}</section>
     ${staff&&!cancelled&&html`<section class="panel"><h2>Обработка заказа</h2>
@@ -258,4 +300,4 @@ function list(rows,staff){
       <p>${rows.archive&&o.handed&&!['delivered','cancelled'].includes(o.status)?'Отгружен':rows.archive||String(o.details.version)!=='2'||o.warehouse_status?ORDER_STATUS[orderStatus(o)]:o.pickup_hold&&o.status==='confirmed'&&!o.shipped?'Выдача приостановлена':o.delivery_status==='failed'?'Не удалось вручить заказ':o.status==='confirmed'&&o.shipped&&o.details.method==='delivery'?'У курьера':
         o.status==='confirmed'&&(o.ready||o.shipped)&&o.details.method==='pickup'?'Можно забирать':status(o)}${o.details.paymentLabel&&' · '+o.details.paymentLabel}</p></article>`)}</section>`;
 }
-module.exports={checkout,card,list};
+module.exports={checkout,card,list,lines,summary};

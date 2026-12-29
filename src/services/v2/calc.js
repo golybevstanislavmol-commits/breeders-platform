@@ -21,7 +21,8 @@ const {eligible,available}=require('./campaignScope');
 // Historical 'gift' rules without another SKU are same-item bundles.
 const separateGift=r=>r.mode==='gift'&&!!(r.giftSku||r.giftId);
 const giftMatch=(p,r)=>r.giftId?p.id===r.giftId&&p.sku===r.giftSku:p.sku===r.giftSku;
-const matches=(p,r)=> !(r.excludeIds?r.excludeIds.includes(p.id):r.exclude?.includes(p.sku))&&
+const manual=p=>p.manualPrice||p.manual||p.base_price!=null||p.customPrice!=null;
+const matches=(p,r)=> !manual(p)&&!(r.excludeIds?r.excludeIds.includes(p.id):r.exclude?.includes(p.sku))&&
   !(separateGift(r)&&giftMatch(p,r))&&!!((r.ids?r.ids.includes(p.id):r.skus?.includes(p.sku))||
     r.brands?.includes(p.brand)||(r.brand&&p.brand===r.brand));
 const total=lines=>lines.reduce((n,l)=>n+l.qty*l.unit,0);
@@ -40,7 +41,7 @@ function proposal(lines,r) {
     // and are never inferred from a previous bonus or a stale checkout.
     const gift=r.award;
     const paid=lines.find(p=>giftMatch(p,r));
-    if(!gift||!giftMatch(gift,r)||!gift.unit||paid&&paid.unit!==gift.unit)return;
+    if(!gift||manual(gift)||!giftMatch(gift,r)||!gift.unit||paid&&(manual(paid)||paid.unit!==gift.unit))return;
     const qty=group.reduce((n,p)=>n+p.qty,0);
     const sets=Math.min(r.repeat,Math.floor(qty/r.buy));
     const free=sets*r.free;
@@ -171,7 +172,7 @@ async function priced(db,ctx,rows,rules,preferred){
     const q=quote(rows,rules,preferred);
     const free=q.lines.filter(l=>l.autoGift);
     if(!free.length)return {q,rules};
-    const {selected}=await require('./iamShop').basket(db,ctx.user.id,ctx.iam,ctx.location,q.lines);
+    const {selected}=await require('./iamShop').basket(db,ctx.user.id,ctx.iam,ctx.location,q.lines,ctx.deskPrices);
     const failed=free.slice().reverse().find(g=>!selected.some(p=>p.id===g.id&&p.sku===g.sku&&
       p.pack===g.pack&&p.in_stock&&!p.shortage&&Math.round(p.price*100)===g.unit));
     if(!failed&&q.lines.length<=200)return {q,rules};

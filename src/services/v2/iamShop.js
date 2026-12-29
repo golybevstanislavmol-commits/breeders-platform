@@ -2,6 +2,7 @@ const C = require('../../catalog');
 const { searchCatalog, cardsFor } = require('../productSearch');
 const { balance } = require('../../points');
 const { totalFor } = require('../../money');
+const manual = require('./ordManual');
 
 // Только для фикстур из тестового каталога. У владельца нет запасной оптовой цены.
 async function seedOwnerPrices(db) {
@@ -96,11 +97,14 @@ function visible(rows){
   });
 }
 
-async function catalog(db,iam,location){
+async function catalog(db,iam,location,{desk=false}={}){
   const {field,join}=projection(iam);
-  const {rows}=await db.query(`SELECT ${fields},p.sort,p.description,p.barcode,p.pet,p.variant_group,p.features ${field}
-    FROM products p ${join} ${inventory(0)} WHERE ${sale} ORDER BY p.sort,p.id`,
+  const eligible=desk&&iam.status==='approved'&&`(${manual.linked} AND ${manual.missing(iam.kind)})`;
+  const {rows:data}=await db.query(`SELECT ${fields},p.sort,p.description,p.barcode,p.pet,p.variant_group,p.features ${field}
+      ${eligible?', '+eligible+' AS "manualPrice"':''}
+    FROM products p ${join} ${inventory(0)} WHERE ${sale} ${eligible?'OR '+eligible:''} ORDER BY p.sort,p.id`,
     locationArgs(iam.user_id,iam.kind,location));
+  const rows=eligible?data.filter(p=>p.price>0||p.manualPrice):data;
   const ids=new Set(rows.map(p=>p.id));
   return visible(rows).map(p=>({...p,similar:p.similar.filter(id=>ids.has(id)),facets:C.facetsOf(p)}));
 }
@@ -166,16 +170,22 @@ async function search(all, iam, query, recommended, withFacets = true) {
     hints: {f:result.f,smart:result.smart,parsed:result.parsed} };
 }
 
-async function basket(db,userId,iam,location,override) {
+async function basket(db,userId,iam,location,override,desk) {
   // The order editor uses its own quantities. It must not mutate the buyer's
   // actual basket, and all packages still draw on the same warehouse stock.
   const source=override ? `(SELECT $1::int AS user_id,$2::text AS kind,id AS product_id,qty,coalesce(selected,true) AS selected,
     rank AS added_at FROM jsonb_to_recordset($8::jsonb) AS parts(id int,qty int,rank int,selected boolean))` : 'iam_cart_items';
   const {field,join}=projection(iam);
+  const extra=desk&&override&&iam.status==='approved'?`, (${manual.linked}
+    ${desk.prices?'AND '+manual.missing(iam.kind):''}) AS eligible,
+    concat(p.onec_ref,'/',p.onec_variant,'/',p.onec_pack,'/',p.onec_units) AS "packKey"`:'';
   const {rows:data}=await db.query(`SELECT ${fields},c.qty,c.selected ${field}
+    ${extra}
     FROM ${source} c JOIN products p ON p.id=c.product_id ${join} ${inventory(2)}
     WHERE c.user_id=$1 AND c.kind=$2 ORDER BY c.added_at,c.product_id`,
     [userId,iam.kind,...locationArgs(userId,iam.kind,location),...(override?[JSON.stringify(override.map(({id,qty,selected},rank)=>({id,qty,selected,rank})))]:[])]);
+  // The stock calculation must include manually priced packs and all gifts.
+  if(extra)manual.apply(data,desk);
   const rows=visible(data);
   const selected=rows.filter(p=>p.active && p.selected && (iam.status!=='approved' || p.price>0));
   const priced=iam.status==='approved' && selected.length;

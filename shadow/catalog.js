@@ -1,5 +1,12 @@
 'use strict';
 const {photos,cover}=require('./catalogPhotos');
+// Private data for the isolated V2 database. Never serialize 1C identities
+// into a storefront, readiness response or any browser payload.
+const packages=new WeakMap();
+function forCheckout(snapshot){
+  if(!snapshot?.readOnly||snapshot.stale||!packages.has(snapshot))throw Error('catalog_unavailable');
+  return packages.get(snapshot);
+}
 
 // Both previews deliberately use the wholesale amount on the V1 package.
 // These are administrator views. They do not grant customer access to orders
@@ -23,8 +30,15 @@ function build(report,source,now){
   const at=new Date(now).toISOString();
   const excluded=(report.excluded||[]).map(({sku,brand,name,pack,active,priced,linked,illustrated})=>
     ({sku,brand,name,pack,active,priced,linked,illustrated}));
-  return {at,stale:false,products,excluded,ownerLabel:priceList,breederLabel:priceList,priceState:'ready',pricesAt:at,
+  const snapshot={at,stale:false,products,excluded,ownerLabel:priceList,breederLabel:priceList,priceState:'ready',pricesAt:at,
     expected:report.expected,illustrated:report.illustrated,readOnly:true};
+  const linked=r=>r.linked&&r.onec_ref&&r.onec_pack&&r.onec_units>0;
+  const unpriced=(report.excluded||[]).filter(p=>p.unpriced&&linked(p));
+  packages.set(snapshot,[...report.rows.filter(linked),...unpriced].map(p=>({
+    id:p.id,sku:p.sku,brand:p.brand,name:p.name,pack:p.pack,cents:Number(p.cents||0),
+    active:p.active??true,item:p.onec_ref,variant:p.onec_variant,unit:p.onec_pack,factor:p.onec_units
+  })));
+  return snapshot;
 }
 
 // No rows, URLs, amounts, references, credentials, order data or user details
@@ -68,4 +82,4 @@ function skuCounts(s,query){
       illustrated:shown.filter(p=>p.cover).length+hidden.filter(p=>p.illustrated).length};
   });
 }
-module.exports={build,summary,mediaSample,skuCounts};
+module.exports={build,summary,mediaSample,skuCounts,forCheckout};

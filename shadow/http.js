@@ -3,6 +3,7 @@ const crypto=require('node:crypto');
 const http=require('node:http');
 const fs=require('node:fs');
 const views=require('./view');
+const v2=require('./v2Checkout');
 const css=['style.css','catalog.css'].map(path=>fs.readFileSync(__dirname+'/'+path,'utf8')).join('\n');
 const {imgSrc}=require('./catalogPhotos');
 const token=()=>crypto.randomBytes(32).toString('base64url');
@@ -12,12 +13,12 @@ const allowedStatuses=new Set(['new','confirmed','shipped','delivered','cancelle
 const hostPattern=/^(?:localhost|127\.0\.0\.1|\[::1\]|ll-shadow\.railway\.internal)(?::\d{1,5})?$/i;
 const maxSession=30*60000;
 
-async function form(req){
+async function form(req,limit=8192){
   if(!/^application\/x-www-form-urlencoded(?:;|$)/i.test(req.headers['content-type']||''))return null;
   const chunks=[];let size=0;
   for await(const chunk of req){
     size+=chunk.length;
-    if(size>8192)return null;
+    if(size>limit)return null;
     chunks.push(chunk);
   }
   const params=new URLSearchParams(Buffer.concat(chunks).toString('utf8'));
@@ -37,6 +38,7 @@ function web({store,status,catalog=()=>null,audit=()=>null,inspection=()=>null,r
   if(!access?.login||!access.current)throw Error('ACCESS');
   const loginPage=(error=false,catalogKind)=>views.login({error,training,catalogKind});
   const sessions=new Map();
+  const checkout=training?null:v2.checkout();
   let consumed=false;
   const until=/^\d{13}\.[\w-]{43}$/.test(reportAccess||'')?Number(reportAccess.slice(0,13)):0;
   let failures=[],active=0;
@@ -98,6 +100,11 @@ function web({store,status,catalog=()=>null,audit=()=>null,inspection=()=>null,r
         // Only a bounded sample of already public, strictly allow-listed CDN
         // images. The regular readiness response never includes product data.
         const checks=require('./catalog');
+        if(checkout&&req.headers['x-catalog-check']==='manager-order'){
+          if(snapshot.stale||!snapshot.readOnly)return send(503);
+          try{return send(200,JSON.stringify(await checkout.verify(snapshot)),'application/json')}
+          catch{return send(503)}
+        }
         if(req.headers['x-catalog-skus']!==undefined){
           if(snapshot.stale||!snapshot.readOnly)return send(503);
           const counts=checks.skuCounts(snapshot,req.headers['x-catalog-skus']);
@@ -120,19 +127,23 @@ function web({store,status,catalog=()=>null,audit=()=>null,inspection=()=>null,r
     const cookie=(s,age)=>name+'='+s+'; Path=/; HttpOnly; SameSite=Strict; Max-Age='+age+(secure?'; Secure':'');
     if(req.method!=='GET'&&req.method!=='POST')return send(405);
     const post=req.method==='POST';
+    if(checkout&&!post&&v2.assets.has(path)){
+      const asset=v2.assets.get(path);return send(200,asset.body,asset.type);
+    }
     if(!post&&path==='/style.css')return send(200,css,'text/css');
     if(post&&(req.headers.origin!==origin||req.headers['sec-fetch-site']&&req.headers['sec-fetch-site']!=='same-origin'))return send(403);
     const now=clock();
     for(const [sid,s] of sessions)if(s.expires<=now)sessions.delete(sid);
     const sid=(req.headers.cookie||'').split(/;\s*/).find(s=>s.startsWith(name+'='))?.slice(name.length+1);
     const session=sessions.get(sid)?.origin===origin?sessions.get(sid):null;
-    const b=post?await form(req):null;
+    const b=post?await form(req,checkout&&path.startsWith(v2.base+'/create/')?65536:8192):null;
     if(post&&!b)return send(400);
     const catalogRole=value=>value==='breeder'||value==='owner'?value:null;
     const query=!post&&/^\/catalog(?:\?|$)/.test(path)?new URLSearchParams(path.slice(8)):null;
     if(query&&(path.length>3500||query.getAll('kind').length>1||(query.has('kind')&&!catalogRole(query.get('kind')))))return send(400);
+    const manager=checkout&&path===v2.base;
     if(post&&path==='/login'){
-      const role=catalogRole(b.catalog);
+      const role=checkout&&b.catalog==='manager'?'manager':catalogRole(b.catalog);
       failures=failures.filter(t=>now-t<60000);
       if(failures.length+active>=12||active>=3)return send(429,loginPage(true,role));
       let identity;
@@ -148,8 +159,9 @@ function web({store,status,catalog=()=>null,audit=()=>null,inspection=()=>null,r
       if(sessions.size>=50)sessions.delete(sessions.keys().next().value);
       const id=token();
       sessions.set(id,{origin,identity,token:token(),expires:clock()+maxSession});
-      res.setHeader('Set-Cookie',cookie(id,maxSession/1000));return redirect(role?'/catalog?kind='+role:'/');
+      res.setHeader('Set-Cookie',cookie(id,maxSession/1000));return redirect(role==='manager'?v2.base:role?'/catalog?kind='+role:'/');
     }
+    if(!session&&!post&&manager)return send(200,loginPage(false,'manager'));
     if(!session&&query)return send(200,loginPage(false,query.get('kind')||'breeder'));
     if(!session)return !post&&(path==='/'||path==='/login')?send(200,loginPage()):send(403);
     const t=session.token;
@@ -165,6 +177,30 @@ function web({store,status,catalog=()=>null,audit=()=>null,inspection=()=>null,r
       res.setHeader('Set-Cookie',cookie('',0));return redirect('/');
     }
     if(!post&&path==='/login')return redirect('/');
+    if(checkout&&path.startsWith(v2.base+'/')){
+      const match=path.match(/^\/manager\/v2-orders\/create\/([1-9]\d{0,9})\?from=([1-9]\d{0,14})(?:&attempt=([0-9a-f-]{36}))?$/);
+      if(!match){
+        const saved=!post&&path.match(/^\/manager\/v2-orders\/([0-9a-f-]{36})$/);
+        const record=saved&&store.trial(saved[1]);
+        return record?send(200,v2.receipt(record)):send(404);
+      }
+      const buyer=v2.buyerOf(store.get(match[2]));
+      if(!buyer||buyer.id!==Number(match[1]))return send(403);
+      if(post&&!['recalc','submit','confirm','restore-gifts'].includes(b.action)&&!/^skip-gift-\d+$/.test(b.action))return send(422);
+      const snapshot=catalog();
+      if(!snapshot||snapshot.stale)return send(503,'Обновляем каталог. Попробуйте ещё раз.','text/plain');
+      res.setHeader('Content-Security-Policy',res.getHeader('Content-Security-Policy')+"; script-src 'self'");
+      let result;
+      try{
+        result=await checkout.create({snapshot,buyer,token:t,sessionID:sid,body:b,attempt:match[3]});
+      }catch{return send(503,'Оформление временно недоступно. Обновите страницу.','text/plain')}
+      if(session!==sessions.get(sid)||session.expires<=clock())return send(403);
+      if(result.order){
+        store.saveTrial(result.order);
+        return redirect(v2.base+'/'+result.order.id);
+      }
+      return send(result.status,result.body);
+    }
     if(query){
       res.setHeader('Referrer-Policy','no-referrer');
       res.setHeader('Content-Security-Policy',res.getHeader('Content-Security-Policy')+'; img-src '+imgSrc);
@@ -172,10 +208,10 @@ function web({store,status,catalog=()=>null,audit=()=>null,inspection=()=>null,r
     }
     if(!post&&path==='/cjm')return send(200,views.cjm({report:audit(),status:status(),token:t}));
     if(!post&&path==='/state')return send(200,JSON.stringify(status()),'application/json');
-    if((!post&&path==='/')||(post&&path==='/search')){
+    if((!post&&(path==='/'||manager))||(post&&path==='/search')){
       const q=b?.q?.trim()||'',page=Number(b?.page||1);
       if(q.length>120||!Number.isInteger(page)||page<1||page>1000000)return send(422);
-      return send(200,views.list({status:status(),...store.list(q,page),q,page,token:t}));
+      return send(200,views.list({status:status(),...store.list(q,page),q,page,token:t,manager:!!manager||post,trials:checkout&&store.trials?.()}));
     }
     const target=path.match(/^\/orders\/([1-9]\d{0,14})(\/draft)?$/);
     if(!target||post!==!!target[2])return send(404);
@@ -189,8 +225,10 @@ function web({store,status,catalog=()=>null,audit=()=>null,inspection=()=>null,r
     if(!store.draft(id,Number(b.revision),value))return send(409,card('Данные изменились. Обновите карточку.'));
     return redirect('/orders/'+id);
   }
-  return http.createServer({requestTimeout:15000,headersTimeout:10000},(req,res)=>{
+  const server=http.createServer({requestTimeout:15000,headersTimeout:10000},(req,res)=>{
     handle(req,res).catch(()=>{if(!res.headersSent)res.writeHead(500);res.end()});
   });
+  server.on('close',()=>checkout?.close());
+  return server;
 }
 module.exports={web};

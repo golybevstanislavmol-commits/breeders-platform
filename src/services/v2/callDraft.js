@@ -3,6 +3,7 @@ const {normPhone,phoneSearch}=require('../../input');
 const {mobile,hash}=require('../../phones');
 const {stop}=require('./crmCalendar');
 const shop=require('./iamShop');
+const manual=require('./ordManual');
 const one=async(db,sql,args)=>(await db.query(sql,args)).rows[0];
 // An existing account is bound opaquely. No ID or phone is exposed by the draft.
 const digest=(token,phone,uid)=>hash(['first-order',token,phone,...(uid?[uid]:[])].join('|'));
@@ -22,7 +23,8 @@ async function protectNumber(db){
 async function products(db,ids){
   if(ids)await db.query('SELECT id FROM sku_config WHERE id FOR SHARE');
   const {rows}=await db.query(`SELECT p.id,p.sku,p.name,p.brand,p.pack,p.onec_ref,p.onec_variant,p.onec_pack,p.onec_units
-    FROM products p LEFT JOIN sku_content meta ON meta.product_id=p.id WHERE ${shop.sale}
+    FROM products p CROSS JOIN sku_config cfg LEFT JOIN sku_content meta ON meta.product_id=p.id
+    WHERE ((${shop.sale}) OR (${manual.linked} AND (${manual.missing('breeder')} OR ${manual.missing('owner')})))
     ${ids?'AND p.id=ANY($1) ORDER BY p.id FOR SHARE OF p':'ORDER BY p.brand,p.name,p.pack,p.id'}`,ids?[ids]:[]);
   return rows.map(p=>{
     const {id,name,pack,sku,brand}=shop.customerText(p);
@@ -30,6 +32,7 @@ async function products(db,ids){
   });
 }
 async function save(db,actor,b){
+  if(manual.hasInput(b))stop(422,'Укажите цену при оформлении после одобрения покупателя.');
   const phone=phoneOf(b.phone);
   if(!mobile(phone)||!['owner','breeder'].includes(b.kind)||!uuid(b.token))
     stop(422,'Проверьте мобильный номер и выберите условия клуба.');

@@ -1,7 +1,7 @@
 // Проверка описания после подключения. Не блокируем обработку заказов разбором XML.
 const { Worker, isMainThread, workerData, parentPort } = require('node:worker_threads');
 const { inspect } = require('./metadata');
-if (!isMainThread) inspect(workerData).then(report => parentPort.postMessage(report));
+if (!isMainThread && require.main === module) inspect(workerData).then(report => parentPort.postMessage(report));
 
 const keys = ['ONEC_ODATA_URL', 'ONEC_USER', 'ONEC_PASSWORD'];
 let running;

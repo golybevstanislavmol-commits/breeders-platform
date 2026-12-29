@@ -153,3 +153,4 @@ button:hover {background:#0c557f}
 @media(max-width:800px) {
   .shadow-tabs {order:4;width:100%;border-top:1px solid var(--line);justify-content:space-between;gap:.5rem;font-size:.9rem}
 }
+.manager-create {display:inline-flex;min-height:44px;padding:.4rem var(--space);align-items:center}

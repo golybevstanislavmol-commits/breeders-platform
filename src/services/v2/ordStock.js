@@ -23,7 +23,8 @@ async function inspect(db,ctx,order,warehouse){
   if(route&&(route.route?.id!==d.zoneId||(route.warehouse||d.warehouse)&&route.warehouse!==warehouse))
     return {blocked:'Изменился маршрут или склад доставки. Согласуйте с покупателем новое оформление.'};
   const keys=await packaging(db,order.items);
-  const {selected}=await shop.basket(db,ctx.user.id,ctx.iam,{routeWarehouse:warehouse},order.items);
+  const {selected}=await shop.basket(db,ctx.user.id,ctx.iam,{routeWarehouse:warehouse},order.items,
+    require('./ordManual').saved(order.items));
   if(!selected.length||selected.length!==order.items.length||selected.some((x,i)=>{
     const was=order.items[i];
     return x.id!==was.id||x.qty!==was.qty||x.sku!==was.sku||x.pack!==was.pack||

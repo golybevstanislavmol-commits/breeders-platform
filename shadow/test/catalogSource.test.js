@@ -93,7 +93,11 @@ if (process.env.NODE_ENV === 'test' && process.env.TEST_DATABASE_URL) {
       assert.equal(snap.illustrated,3);
       assert.deepEqual(snap.excluded.map(p=>[p.sku,p.active,p.priced,p.linked,p.illustrated]),[
         ['E',true,false,false,false],['H',false,true,false,false],['Z',true,false,false,false]]);
-      assert.doesNotMatch(JSON.stringify(snap.excluded),/cents|1800|onec_ref|https:/);
+      const {build,forCheckout}=require('../catalog');
+      const snapshot=build(snap,snap.source,Date.now());
+      assert.doesNotMatch(JSON.stringify(snapshot.excluded),/cents|1800|onec_ref|https:/);
+      assert.doesNotMatch(JSON.stringify(snapshot),/onec_pack|onec_ref|11111111-1111/);
+      assert.deepEqual(forCheckout(snapshot).map(p=>p.id),[1]);
       assert.deepEqual(snap.rows.map(p => p.id),[2,1,6,...Array.from({length:205},(_,i)=>7+i)]);
       const [single,box,treat] = snap.rows;
       assert.deepEqual([single,box,treat].map(p => [p.variant_group,p.pack,p.cents,p.in_stock]),[

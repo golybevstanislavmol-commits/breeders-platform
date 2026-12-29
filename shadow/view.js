@@ -70,7 +70,7 @@ function login({error=false,training,catalogKind}={}) {
     <svg class="lock" width="42" height="42" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
     <rect x="4" y="10" width="16" height="12" rx="3"/><path d="M7 10V7a5 5 0 0 1 10 0v3M12 14v4"/></svg>
     <h1>${training===false ? 'Вход администратора' : 'Закрытый доступ'}</h1>
-    ${catalogKind&&html`<p class="catalog-destination">Каталог · ${catalogKind==='owner'?'Владелец':'Заводчик'}</p>`}
+    ${catalogKind&&html`<p class="catalog-destination">${catalogKind==='manager'?'Заказ менеджера':'Каталог · '+(catalogKind==='owner'?'Владелец':'Заводчик')}</p>`}
     ${modeBadge(training,'Учебная версия')}
     <p>${training===false ? 'Доступ только для администратора. Введите номер телефона и действующий пароль основного сайта.' :
         training===true ? 'Введите телефон и пароль администратора тестового стенда. Здесь показаны учебные заказы.' :
@@ -101,7 +101,8 @@ function source(name, state) {
   const tone = {ready:'ready',error:'danger',syncing:'syncing',waiting:''};
   return html`<span class="tag ${Object.hasOwn(tone,state) ? tone[state] : ''}">${name} · ${label(sourceNames,state)}</span>`;
 }
-function orderLink(row) {
+function orderLink(row,manager) {
+  const create=manager&&require('./v2Checkout').pathFor(row);
   const path = orderPath(row.id), buyer = buyerOf(row);
   return html`<li>${path && html`<a href="${path}" class="order-row">
     <span class="ref">№ ${row.id}<small>${time(row.order.created_at)}</small></span>
@@ -110,10 +111,10 @@ function orderLink(row) {
     <span class="amount">${rub(netCents(row.order))}</span>
     <span>${auditBadge(row)}</span>
     <span class="updated">${time(row.changedAt)}<small>Версия ${row.revision}</small></span>
-  </a>`}</li>`;
+  </a>`}${create&&html`<a class="manager-create" href="${create}">Создать заказ для клиента</a>`}</li>`;
 }
 
-function list({status,rows,total,page=1,pageSize=30,q='',token}) {
+function list({status,rows,total,page=1,pageSize=30,q='',token,manager=false,trials}) {
   const empty = q ? 'По этому запросу заказы не найдены.' :
     status.source==='waiting' ? 'Заказы появятся после подключения базы сайта.' :
     status.source==='error' ? 'Не удалось прочитать заказы. Проверьте подключение к базе сайта.' :
@@ -123,11 +124,14 @@ function list({status,rows,total,page=1,pageSize=30,q='',token}) {
       ${tokenField(token)}<input type="hidden" name="q" value="${q}">
       <button class="quiet" name="page" value="${target}">${title}</button></form>`;
   return frame('Заказы',html`
-    <div class="heading"><div><h1>Заказы</h1>${modeBadge(status.training,'Учебные данные')}<p>${status.syncedAt ? 'Последняя синхронизация · '+time(status.syncedAt) : 'Данные ещё не загружены'}</p></div>
-      <div class="actions"><a href="/cjm#integrations">Проверка интеграций</a><a href="/cjm">Сверка CJM · 27 задач</a>${source('Сайт',status.source)}${source('1С',status.onec)}</div>
+    <div class="heading"><div><h1>${manager?'Заказ менеджера':'Заказы'}</h1>${modeBadge(status.training,'Учебные данные')}<p>${status.syncedAt ? 'Последняя синхронизация · '+time(status.syncedAt) : 'Данные ещё не загружены'}</p></div>
+      <div class="actions">${!manager&&status.training===false&&html`<a href="/manager/v2-orders">Создать заказ</a>`}<a href="/cjm#integrations">Проверка интеграций</a><a href="/cjm">Сверка CJM · 27 задач</a>${source('Сайт',status.source)}${source('1С',status.onec)}</div>
     </div>
     ${status.source==='error' && status.syncedAt && html`<p role="alert">Обновить заказы с сайта не удалось. Показаны данные последней успешной синхронизации.</p>`}
     ${status.failed > 0 && html`<p role="alert">Не удалось обновить документы 1С. Число затронутых заказов · ${status.failed}. Сведения по ним могут быть неполными или устаревшими.</p>`}
+    ${manager&&status.training===false&&html`<p>Найдите прошлый заказ по имени, телефону или номеру. Нажмите «Создать заказ для клиента» под ним.</p>`}
+    ${trials?.length>0&&html`<details class="panel"><summary>Заказы V2 только в теневой версии · последние ${trials.length}</summary>
+      ${trials.map(r=>html`<p><a href="/manager/v2-orders/${r.id}">${r.buyer} · ${rub(cents(r.total))} · ${time(r.created)}</a></p>`)}</details>`}
     <section class="stats" aria-label="Сводка">
       <div>Заказов<strong>${status.count}</strong></div><div>Изменений<strong>${status.changes}</strong></div>
       <div>Расхождений<strong class="${status.different ? 'alert' : ''}">${status.different}</strong></div>
@@ -141,7 +145,7 @@ function list({status,rows,total,page=1,pageSize=30,q='',token}) {
       ${q && html`<p class="found">Найдено · ${total}</p>`}
       ${rows.length ? html`<div class="order-row labels">
         <span>Заказ</span><span>Покупатель</span><span>Статус</span><span class="amount">После баллов</span><span>Сверка с 1С</span><span>Изменено</span>
-      </div><ul class="orders">${rows.map(orderLink)}</ul>` : html`<p class="empty">${empty}</p>`}
+      </div><ul class="orders">${rows.map(row=>orderLink(row,manager&&status.training===false))}</ul>` : html`<p class="empty">${empty}</p>`}
       ${pages>1 && html`<nav class="pager" aria-label="Страницы">
         ${page>1 && navigate('Назад',page-1)}<span>${page} из ${pages}</span>${page<pages && navigate('Далее',page+1)}
       </nav>`}
@@ -294,11 +298,12 @@ function invoicePanel(row,history,diagnostic){
 }
 function detail({row,history=[],diagnostic,token,error}) {
   const o = row.order;
+  const create=row.training===false&&require('./v2Checkout').pathFor(row);
   return frame('Карточка заказа',html`
     <a class="back" href="/">← Все заказы</a>
     <div class="heading">
       <div><h1>Заказ № ${row.id}</h1>${modeBadge(row.training,'Учебный заказ')}<p>Создан · ${time(o.created_at)}<br>Версия ${row.revision} · ${time(row.changedAt)}</p></div>
-      <div class="actions"><span class="tag syncing">${orderStage(o)}</span>${auditBadge(row)}</div>
+      <div class="actions">${create&&html`<a href="${create}">Создать заказ для клиента</a>`}<span class="tag syncing">${orderStage(o)}</span>${auditBadge(row)}</div>
     </div>
     ${row.removed && html`<p role="alert">Заказ отсутствует на сайте. Показана последняя сохранённая копия.</p>`}
     <div class="columns"><div>${products(o)}${contacts(row)}${settlement(row)}${log(row,history)}</div>

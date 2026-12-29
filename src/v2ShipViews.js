@@ -94,7 +94,7 @@ function fields(d,q){
       ${p.key===d.payment?.key&&'checked'}> ${p.label}<br><small>${p.hint}</small></label>`)}
     <p data-payment-warning aria-live="polite">${q.warn&&'Получателю потребуется оплатить заказ'}</p>
     ${summary(d,q)}
-  </div><script src="/v2Ship.js" defer></script><script src="/v2Address.js" defer></script>`;
+  </div><script src="/v2Ship.js" defer></script>${!d.shadow&&html`<script src="/v2Address.js" defer></script>`}`;
 }
 
 function addressBook({prefs,addresses,kennels,recipients}){

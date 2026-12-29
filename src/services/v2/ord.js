@@ -12,6 +12,7 @@ const level=require('./level');
 const ship=require('./ship');
 const stopOrder=require('./stopOrder');
 const inventory=require('./ordStock');
+const manual=require('./ordManual');
 const amendments=require('./ordProposals');
 const one=async(db,q,args)=>(await db.query(q,args)).rows[0];
 const uuid=s=>typeof s==='string'&&/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(s);
@@ -96,16 +97,19 @@ function selected(b,original){
   const input=Object.keys(b).filter(k=>k.startsWith('qty_'));
   if(input.length>200)stop(422,'За один раз можно оформить до 200 позиций.');
   const lines=input.length?input.map(k=>{
-    if(!/^\d{1,3}$/.test(b[k]))stop(422,'Укажите от 0 до 999 упаковок.');
+    if(typeof b[k]!=='string'||!/^\d{1,3}$/.test(b[k]))stop(422,'Укажите от 0 до 999 упаковок.');
     return {id:positive(k.slice(4)),qty:+b[k]};
   }):calc.intentRows(original||[]).map(({id,qty})=>({id,qty}));
   const added=shop.positiveInt(b.addProduct);
+  if(b.addProduct!=null&&b.addProduct!==''&&!added)stop(422,'Проверьте выбранную фасовку.');
   if(added){
     const found=lines.find(l=>l.id===added);
     if(found)found.qty++;else lines.push({id:added,qty:1});
   }
   if(lines.some(l=>l.qty>999))stop(422,'Слишком много упаковок.');
-  return lines.filter(x=>x.qty);
+  const result=lines.filter(x=>x.qty);
+  if(result.length>200)stop(422,'За один раз можно оформить до 200 позиций.');
+  return result;
 }
 function values(o){
   if(!o)return {};
@@ -128,15 +132,17 @@ async function price(db,ctx,b,order,preview){
     await db.query('INSERT INTO v2_baskets(user_id,kind) VALUES($1,$2) ON CONFLICT DO NOTHING',key);
     state=await one(db,'SELECT * FROM v2_baskets WHERE user_id=$1 AND kind=$2 FOR UPDATE',key);
   }
-  const inv=await shop.basket(db,ctx.user.id,ctx.iam,d.location,selection||preview);
-  if(selection&&selection.length!==inv.selected.length)stop(422,'Проверьте доступность выбранных товаров.');
+  const deskPrices=order?manual.saved(order.items):ctx.manager?manual.input(b):null;
+  const inv=await shop.basket(db,ctx.user.id,ctx.iam,d.location,selection||preview,deskPrices);
+  const unpriced=inv.rows.filter(p=>p.manualPrice&&!p.price);
+  if(selection&&selection.length!==inv.selected.length+unpriced.length)stop(422,'Проверьте доступность выбранных товаров.');
   const args={userId:ctx.user.id,kind:ctx.iam.kind};
   const tier=await level.quote(db,args);
   const channel=(order?order.created_by:ctx.manager)?'desk':'shop';
   const declined=ctx.declined??order?.details.declinedGifts??state.declined_gifts??[];
   const offered=await calc.rules(db,{...args,tier:tier.tier?.name,channel,warehouse:d.warehouse,orderId:order?.id,
     location:d.location,declined,lock:true});
-  const {q}=await calc.priced(db,{...ctx,location:d.location},inv.selected.map(cart.unit),offered,state.preferred);
+  const {q}=await calc.priced(db,{...ctx,deskPrices,location:d.location},inv.selected.map(cart.unit),offered,state.preferred);
   const requested=b.redeem??state.intent;
   if(requested!=='max'&&!/^\d{1,9}$/.test(requested))stop(422,'Укажите количество баллов.');
   const points={...args,goods:q.total,requested:requested==='max'?'max':+requested};
@@ -149,7 +155,8 @@ async function price(db,ctx,b,order,preview){
   if(!Number.isSafeInteger(total)||total<0||total>=1e14)stop(422,'Проверьте итоговую сумму.');
   const packKeys=await inventory.packaging(db,q.lines);
   const items=q.lines.map(l=>({id:l.id,packKey:packKeys.get(l.id)||null,sku:l.sku,name:l.name,pack:l.pack,qty:l.qty,price:l.unit/100,
-    unit:l.unit,gross:l.gross,discount:l.discount,gift:l.gift,...(l.autoGift&&{autoGift:l.autoGift}),cash:l.cash,redeemed:l.redeemed,
+    unit:l.unit,...(l.manualPrice&&{manualPrice:true,manual:true,base_price:l.base_price}),
+    gross:l.gross,discount:l.discount,gift:l.gift,...(l.autoGift&&{autoGift:l.autoGift}),cash:l.cash,redeemed:l.redeemed,
     earned:l.earned,shortage:!!l.shortage,stockLabel:l.stockLabel,lineId:order?.items.find(x=>x.id===l.id)?.lineId||'sku-'+l.id}));
   const details={...quote.snapshot,...(declined.length&&{declinedGifts:declined}),buyer_phone:order?.details.buyer_phone||ctx.user.phone,kind:ctx.iam.kind,version:2,feeCents:fee,needsApproval:!!quote.needsApproval,
     gross:q.gross,discount:q.discount,applied:q.applied,earned:loyalty.earned};
@@ -160,9 +167,12 @@ async function price(db,ctx,b,order,preview){
     shippingRevision:details.revision,paymentForm:details.paymentForm,collectMoney:details.collectMoney,
     desiredDate:details.desiredDate,date:details.date,point:details.point,needsApproval:details.needsApproval,interval:details.interval,version:state.version}));
   const errors=[...(quote.errors||[])];
-  if(!items.length)errors.push('Добавьте товары к заказу.');
+  if(unpriced.length){
+    shown.unpriced=unpriced.map(({id,qty})=>({id,qty}));
+    errors.push('Укажите цену каждой фасовки в рублях, больше нуля, не более двух знаков после запятой.');
+  }else if(!items.length)errors.push('Добавьте товары к заказу.');
   if(!fixed&&requested!=='max'&&+requested!==loyalty.redeem)errors.push('Доступно списание до '+loyalty.maxRedeem+' баллов. Проверьте расчёт.');
-  return {ctx,b,items,total,details,inv,loyalty,d,quote,q,state,shown,order,errors,
+  return {ctx,b,items,unpriced,total,details,inv,loyalty,d,quote,q,state,shown,order,errors,
     valid:!!items.length&&quote.canSubmit&&!errors.length};
 }
 async function clean(db,model){
@@ -331,6 +341,7 @@ async function checkout(db,req,{staff=false,edit=false}={}){
   const key=post?b.attempt:req.query.attempt;
   const a=(post||key)&&await attempt(db,ctx,key,order);
   if(a?.result)return {result:a.result};
+  if((!staff||edit)&&manual.hasInput(b))stop(422,'Назначить цену можно только при оформлении нового заказа менеджером.');
   if(post||a){
     // The server-side attempt carries the gift decision for staff and edits.
     // For a buyer checkout the basket is authoritative across devices.
@@ -427,8 +438,8 @@ async function checkout(db,req,{staff=false,edit=false}={}){
   const token=randomUUID();
   await db.query(`INSERT INTO ord_attempts(token,actor,buyer,kind,scope,base_id,base_revision,quote)
     VALUES($1,$2,$3,$4,$5,$6,$7,$8)`,[token,ctx.actor.id,ctx.user.id,ctx.iam.kind,ctx.scope,order?.id,order?.edit_revision,m.shown]);
-  const catalog=staff||edit?await shop.catalog(db,ctx.iam,m.d.location):[];
-  return {...m,token,catalog,changed,prior:a?.quote,status:changed?409:sending?422:200};
+  const catalog=staff||edit?await shop.catalog(db,ctx.iam,m.d.location,{desk:staff&&!edit}):[];
+  return {...m,token,catalog,changed,prior:a?.quote,status:post&&m.unpriced.length?422:changed?409:sending?422:200};
 }
 async function withdraw(db,req){
   const {ctx,order}=await get(db,req,req.params.id,false);

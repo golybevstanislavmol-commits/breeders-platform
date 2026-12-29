@@ -6,7 +6,7 @@ const CO = require('./checkout');
 const { checkoutRevision, checkoutConfig } = require('./services/checkoutConfig');
 const { totalFor } = require('./money');
 const { rub } = require('./html');
-const deskPrice = require('../public/deskPrice');
+const deskPricing = require('./deskPricing');
 const deskRedemption = require('../public/deskRedemption');
 const offers = require('./productOffers');
 const offerStamp = require('../public/deskOffers');
@@ -664,14 +664,9 @@ async function resolveBuyer(db,actor,b,normPhone,managerId) {
 }
 // Сначала сверяем исходную цену. Только затем применяем явную правку сотрудника.
 function priced(item,line) {
-  if (!Object.hasOwn(line,'customPrice')) return item;
-  const price=deskPrice(line.customPrice);
-  check(price!==null,'Укажите цену от 0 ₽ с точностью до копейки.');
-  const base=item.base_price??item.price;
-  if (price===base) delete item.base_price;
-  else item.base_price=base;
-  item.price=price;
-  return item;
+  const result=deskPricing.priced(item,line);
+  check(result!==null,'Укажите цену от 0 ₽ с точностью до копейки.');
+  return result;
 }
 async function cart(db,json,original=[]) {
   let lines;

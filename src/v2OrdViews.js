@@ -31,6 +31,7 @@ const summary=(d,total,points)=>html`<p>${d.method==='pickup'?'Самовыво�
   ${d.method==='pickup'?html`<p>Желаемый день · ${date(d.desiredDate)||'Не указан'}</p>`:
     html`<p>Дата доставки · ${date(d.date)||'По согласованию'} ${d.interval}</p>
     <p>Пожелания · ${d.wish||'Нет'}</p><p>Комментарий · ${d.comment||'Нет'}</p>`}
+  ${d.orderNote&&html`<p>Комментарий к заказу · ${d.orderNote}</p>`}
   ${breakdown(d,points)}
   <p>${d.paymentLabel} · ${amount(total,d.feeCents)}</p>`;
 function proposalView(entry,o,staff){
@@ -73,11 +74,7 @@ function checkout(m){
      <p><a href="/app/cart">Перейти в корзину</a> · <a href="/app/orders">Мои заказы</a></p></section>`;
   const was=m.prior;
   const gift=m.shown.lost;
-  return html`${styles}<form method="post" class="form ord-form" data-checkout>
-    ${field('attempt',token)}${ctx.firstDraft&&field('draft',ctx.firstDraft.token)}
-    <div><h1 class="h1">${edit?'Изменить заказ № '+o.id:staff?'Новый заказ':'Оформление заказа'}</h1>
-      <p>${memberLabel(ctx.iam.kind)} · ${ctx.user.name}</p>
-      ${ctx.agreement&&html`<p>Договорённость · ${ctx.agreement}</p>`}</div>
+  const notices=html`
     ${m.choices&&require('./v2CartConflictViews')(m,amount,lines)}
     ${m.changed&&!m.choices&&html`<section class="panel ord-alert" role="alert" tabindex="-1">
       <h2>${was.total!==total?'Итог изменился':'Проверьте новые условия'}</h2>
@@ -89,14 +86,23 @@ function checkout(m){
       ${was.fee!==d.feeCents?'Изменилась стоимость доставки. ':''}
       ${was.date!==m.shown.date||was.interval!==m.shown.interval?'Изменилось время получения. ':''}
       ${was.payment!==d.payment?'Изменился способ оплаты. ':''}
-      ${JSON.stringify(was.applied)!==JSON.stringify(d.applied)?'Изменились акции. ':''}
+      ${JSON.stringify(was.applied)!==JSON.stringify(d.applied)||JSON.stringify(was.campaigns)!==JSON.stringify(m.shown.campaigns)?'Изменились акции. ':''}
+      ${was.items.some(p=>p.autoGift>(items.find(x=>x.id===p.id)?.autoGift||0))?'Не все подарки доступны. ':''}
+      ${was.policy!==m.shown.policy?'Изменились условия начисления и списания баллов. ':''}
       Проверьте расчёт и подтвердите заказ ещё раз.</p>
       ${gift&&!edit&&!staff&&html`<p>Подарок больше не действует. Дополнительная упаковка стоит ${money(items.find(i=>i.id===gift.id).unit)}.</p>
         <button class="link" name="action" value="recalc">Оставить ${gift.qty}</button>
         <button class="link" name="action" value="gift-${gift.id}">Убрать ${gift.gift} и пересчитать</button>`}
     </section>`}
-    ${!m.choices&&m.errors.length>0&&m.b.action&&html`<section class="panel ord-alert" role="alert" tabindex="-1">
-      ${m.errors.map(e=>html`<p>${e}</p>`)}</section>`}
+    ${!m.choices&&m.errors.length>0&&m.b.action&&html`<section data-order-errors class="panel ord-alert" role="alert" tabindex="-1">
+      ${m.errors.map(e=>html`<p>${e}</p>`)}</section>`}`;
+  if(!staff&&!edit)return require('./v2Purchase')(m,notices,lines);
+  return html`${styles}<form method="post" class="form ord-form" data-checkout>
+    ${field('attempt',token)}${ctx.firstDraft&&field('draft',ctx.firstDraft.token)}
+    <div><h1 class="h1">${edit?'Изменить заказ № '+o.id:staff?'Новый заказ':'Оформление заказа'}</h1>
+      <p>${memberLabel(ctx.iam.kind)} · ${ctx.user.name}</p>
+      ${ctx.agreement&&html`<p>Договорённость · ${ctx.agreement}</p>`}</div>
+    ${notices}
     ${!m.choices&&html`<section class="panel"><h2>Товары</h2>${lines(items,staff||edit)}
     ${items.filter(i=>i.autoGift).map(i=>html`<p>${i.name} · ${i.pack} · ${i.autoGift} шт. бесплатно
       <button class="link" name="action" value="skip-gift-${i.id}" formnovalidate>Отказаться от подарка</button></p>`)}
@@ -112,6 +118,7 @@ function checkout(m){
       ${ctx.linkedEdit&&html`<p role="alert">Изменения применятся сразу к заказу и связанному тестовому счёту.</p>`}
       ${summary(d,total,l.redeem)}<p>Проверьте новый итог. После сохранения он сразу появится в заказе покупателя.</p></section>`:
     html`<section class="panel">${shipViews.fields(m.d,m.quote)}</section>
+    ${!staff&&edit&&html`<label>Комментарий к заказу<textarea name="orderNote" maxlength="500">${d.orderNote}</textarea></label>`}
     <section class="panel"><h2>Баллы</h2>
      <label>Списать из доступных ${l.balance}<input type="number" name="redeem" value="${m.choices&&/^\d+$/.test(m.b.redeem)?m.b.redeem:l.redeem}" min="0" step="1" required></label>
      <small>Лимит для этой покупки · ${l.maxRedeem}</small>
@@ -143,7 +150,7 @@ function card(model,panels){
   const {ctx,order:o,contactRequired,approved,requested,proposals,previous,canCancel}=model;
   const pending=proposals.some(p=>!p.decision);
   const d=o.details,staff=ctx.manager,open=o.status==='new'&&!o.warehouse_status,cancelled=o.status==='cancelled';
-  return html`${styles}<p><a href="${staff?'/manager/v2-orders':'/app/orders'}">← Заказы</a></p>
+  return html`${styles}<p><a href="${staff?'/manager/v2-orders':'/app/orders'}">← Заказы</a>${!staff&&html` · <a href="/app/shop">Продолжить покупки</a>`}</p>
     <section class="panel"><h1 class="h1">${o.v2Label||"Заказ № "+o.id}</h1>
       ${staff&&o.utNumber&&html`<button type="button" class="link" data-copy-ut="${o.utNumber}">Скопировать номер 1С</button>
         <span role="status" data-copy-result></span><script src="/v2CopyUt.js" defer></script>`}
@@ -161,6 +168,7 @@ function card(model,panels){
         html`<p>${date(d.date)||'Дату согласует менеджер'} ${d.interval}</p>`)}
       <p>Получатель · ${d.recipientName} ${d.recipientPhone}</p>
       ${d.wish&&html`<p>Пожелания · ${d.wish}</p>`}${d.comment&&html`<p>Комментарий · ${d.comment}</p>`}
+      ${d.orderNote&&html`<p>Комментарий к заказу · ${d.orderNote}</p>`}
       ${!staff&&cancelled&&html`<a class="btn" href="/app/repeat?id=${o.id}">Вернуть товары в корзину</a>`}
       ${!staff&&!cancelled&&html`<div class="iam-actions">
         ${o.canRepeat&&html`<a class="btn" href="/app/repeat?id=${o.id}">Повторить заказ</a>`}

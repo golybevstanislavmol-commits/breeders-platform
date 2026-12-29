@@ -2,12 +2,17 @@ const shop=require('./iamShop');
 const changes=require('./cartChanges');
 const calc=require('./calc');
 const {cents}=require('../../money');
-const {unitSize}=require('../../catalog');
+const {packSize}=require('../../catalog');
 const {createHash}=require('node:crypto');
 const {positiveInt}=shop;
 const key=req=>[req.user.id,req.iam.kind];
 const unit=p=>({...p,unit:cents(p.price)});
-const weight=p=>p.weight|| (Number.isFinite(unitSize(p.pack))?unitSize(p.pack)/1000:null);
+// The feed stores kg per SKU. If absent, use the entire pack, including every can or pouch.
+function weight(p){
+ if(p.weight>0)return Number(p.weight);
+ const grams=packSize(p.pack);
+ return Number.isFinite(grams)?grams/1000:null;
+}
 const available=(p,iam)=>p.active && (iam.status!=='approved'||p.price>0);
 
 // Use the same warehouse as checkout, including a saved pickup point.

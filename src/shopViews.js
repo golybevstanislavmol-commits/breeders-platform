@@ -338,4 +338,4 @@ function notFound() {
   return html`<div class="empty"><b>Товар не найден</b><p>Возможно, его сняли с продажи.</p><a href="/app/shop" class="btn-cta-s">В магазин</a></div>`;
 }
 
-module.exports = { shopPage, withSearch, productPage, notFound, queryWithout, cardsHtml, moreButton, pic, title, productUrl, buy };
+module.exports = { descriptionHtml, shopPage, withSearch, productPage, notFound, queryWithout, cardsHtml, moreButton, pic, title, productUrl, buy };

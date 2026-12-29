@@ -1,0 +1,111 @@
+/* Shared with the club landing. Keep font requests on the same origin. */
+@font-face{font-family:Montserrat;font-style:normal;font-weight:100 900;font-display:swap;src:url("/brand/montserrat/latin.woff2") format("woff2")}
+@font-face{font-family:Montserrat;font-style:normal;font-weight:100 900;font-display:swap;src:url("/brand/montserrat/cyrillic.woff2") format("woff2");unicode-range:U+0400-045F,U+0490-0491,U+04B0-04B1,U+2116}
+.v2-store {--tb-h:0px;font-family:Montserrat,system-ui,sans-serif}
+.v2-store .iam-page,.v2-store .app-top-in {width:100%;max-width:1400px}
+.v2-store .logo-i {width:auto}
+.v2-store .iam-test {font-size:13px;padding:6px 12px}
+.v2-store .app-nav {align-items:center}
+.store-more {position:relative}
+.store-more summary {padding:8px;cursor:pointer}
+.store-more>div {position:absolute;z-index:38;right:0;top:100%;width:max-content;max-height:65vh;overflow:auto;background:white;padding:12px;box-shadow:0 12px 38px #14202e26;border-radius:18px}
+.store-more>div a {display:block}
+.store-more .tb-out {font:inherit;color:var(--coral);background:none;border:none;cursor:pointer;padding:10px}
+.v2-store .iam-tools.store-context {font-size:13px;gap:16px;margin:0 0 10px;color:var(--muted)}
+.v2-store .store-context strong,.v2-store .store-context a:last-child {display:none}
+.v2-store .iam-results>.iam-tools {justify-content:flex-end;margin:2px 0 12px;font-size:14px}
+.v2-store .iam-tools .photo-size {margin:0}
+.v2-store .iam-tile {padding:0;border:none;background:transparent;min-width:0;gap:0}
+.v2-store .iam-tile .pcard {height:100%;width:100%;min-width:0}
+.v2-store .pcard-body {min-width:0}
+.v2-store .pcard-name {min-height:0;display:block;overflow:visible}
+.v2-store .pcard-name:hover {color:var(--blue)}
+.v2-store .pcard-meta {align-items:center}
+.v2-store .tile-brand {display:block;color:var(--blue);font-size:12px;letter-spacing:1px;font-weight:800;text-transform:uppercase;margin-bottom:4px}
+.v2-store .store-stock {font-size:13px;color:var(--muted)}
+.v2-store .pcard .earn {margin:0;font-size:13px}
+.v2-store .tile-cost {white-space:nowrap}
+.v2-store .tile-cost small {display:block;font-weight:500;color:var(--muted);font-size:12px;margin-top:2px}
+.v2-store .pcard-buy {display:flex;flex-direction:row;align-items:center;flex-wrap:wrap;gap:8px}
+.v2-store .iam-tile .iam-add {flex:1 0 114px;min-width:0;margin:0;padding:0}
+.v2-store .iam-add .btn-add {min-height:44px;padding:10px 8px}
+.v2-store .iam-add .iam-step {background:var(--ink);padding:0;max-width:none;border-radius:30px}
+.v2-store .iam-add .iam-step button {width:100%;border:0}
+.v2-store .iam-add .iam-step input[type=number] {font-weight:700;border:0;background:transparent;color:white;padding:0;width:100%;min-height:44px}
+.v2-store .iam-add .iam-step input:focus {outline:2px solid var(--blue);outline-offset:-3px}
+.v2-store .iam-shop.enhanced .iam-step:not(.dirty)+button,
+.v2-store .iam-tile .iam-add a:not(.error) {display:none}
+.v2-store .iam-shop .iam-add a.error {color:var(--coral);font-weight:600}
+.v2-store .pcard-body>form {font-size:14px}
+.v2-store .iam-packs {gap:6px}
+.v2-store .iam-packs .var {display:flex;flex-direction:column;justify-content:center;align-items:center;gap:2px}
+.v2-store .iam-packs a[aria-current] {color:white;background:var(--ink);border-color:var(--ink)}
+.v2-store .iam-packs a[aria-current] small {color:inherit}
+.v2-store .store-save button {display:flex;align-items:center;justify-content:center;gap:6px;text-decoration:none}
+.v2-store .store-save button span:first-child {font:26px/1 Arial,sans-serif}
+.v2-store .store-save button[aria-pressed=true] {color:#c13f54}
+.v2-store .tile-photos .store-save {position:absolute;right:10px;top:10px;margin:0}
+.v2-store .tile-photos .store-save button {width:38px;height:38px;background:#fff;box-shadow:0 2px 10px #18293016;border-radius:50%;border:1px solid var(--line);padding:0}
+.v2-store .tile-photos .save-label {display:none}
+.v2-store .photo-strip a {width:100%;min-width:100%}
+.v2-store .tile-dots button {width:min(24px,15%);height:26px}
+.v2-store .iam-tiles.rows .pcard {display:grid;grid-template-columns:minmax(100px,22%) 1fr;align-items:start}
+.v2-store .iam-tiles.rows .pcard-body {padding:16px}
+.v2-store .iam-tiles.rows .pcard-buy {max-width:360px}
+.v2-store .store-product .iam-add {padding-top:0}
+.v2-store .store-product .iam-step {max-width:200px}
+.v2-store .store-product .qty-pick input[type=number] {padding:0;border:0;font-weight:700;max-width:56px}
+.v2-store .store-product .p-buy {display:flex;align-items:center;gap:18px;flex-wrap:wrap}
+.v2-store .store-product .iam-add {flex:1 1 260px}
+.v2-store .store-product .p-meta {flex-wrap:wrap}
+.v2-store .p-details .panel {width:100%}
+@media(max-width:1100px){
+ .v2-store .app-nav {font-size:13px}
+ .v2-store .app-nav a {padding:8px 7px}
+ .v2-store .who-link {font-size:13px}
+}
+@media(max-width:900px){
+ .v2-store {--tb-h:60px}
+ .v2-store .iam-page,.v2-store .app-top-in {padding-inline:14px}
+ .v2-store .iam-page {padding-top:10px}
+ .v2-store .iam-test {font-size:11px;line-height:1.45}
+ .v2-store .iam-tiles:not(.rows) {grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+ .v2-store .who-link {gap:6px}
+ .v2-store .iam-tile {scroll-margin-block:75px}
+}
+@media(max-width:600px){
+ .v2-store .iam-results .iam-tiles.large-photos:not(.rows) {grid-template-columns:minmax(0,1fr);gap:16px}
+ .v2-store .iam-tiles:not(.large-photos) .pcard-body {padding:8px 10px 12px}
+ .v2-store .iam-tiles:not(.large-photos) .pcard-name {font-size:13px}
+ .v2-store .iam-tiles:not(.large-photos) .tile-brand {font-size:11px}
+ .v2-store .iam-tiles:not(.large-photos) .pcard-meta,.v2-store .iam-tiles:not(.large-photos) .store-stock {font-size:11px}
+ .v2-store .iam-tiles:not(.large-photos) .tile-photos .store-save {top:4px;right:4px}
+ .v2-store .iam-tiles:not(.large-photos) .store-save button {width:32px;height:32px}
+ .v2-store .iam-tiles:not(.large-photos) .pcard-buy {flex-direction:column;align-items:stretch}
+ .v2-store .iam-tiles:not(.large-photos) .iam-add {flex-basis:auto}
+ .v2-store .iam-tiles:not(.large-photos) .tile-cost .price {font-size:18px}
+ .v2-store .iam-tiles.rows .pcard {grid-template-columns:32% minmax(0,1fr)}
+ .v2-store .iam-tiles.rows .tile-photos {padding-top:28px}
+ .v2-store .iam-tiles.rows .pcard-img {aspect-ratio:1;height:auto}
+ .v2-store .iam-tiles.rows .iam-add {max-width:175px}
+ .v2-store .store-product .p-title {font-size:22px}
+ .v2-store .store-product .iam-add {width:100%}
+}
+@media(max-width:360px){
+ .v2-store .iam-page,.v2-store .app-top-in {padding-inline:10px}
+ .v2-store .iam-tiles:not(.rows,.large-photos) .pcard-body {padding-inline:8px}
+ .v2-store .app-top .logo-i {height:28px}
+ .v2-store .app-top-in {gap:4px}
+ .v2-store .who-link {font-size:11px}
+ .v2-store .tabbar>a,.v2-store .tb-more summary {font-size:10px}
+}
+@media(min-width:360px) and (max-width:900px) {
+ .v2-store .v2-toolbar .toolbar:has(.chips:empty) .found {min-height:42px;display:flex;align-items:center;font-size:14px;max-width:36%}
+ .v2-store .v2-toolbar:has(.chips:empty)+.iam-tools {margin-top:-42px;gap:14px;min-height:42px;font-size:13px}
+ .v2-store .iam-tools .photo-size {font-size:13px;padding-inline:10px}
+}
+@media(min-width:1024px) {
+ .v2-store .iam-results .v2-toolbar .toolbar {padding-right:100px;min-height:40px}
+ .v2-store .iam-results>.iam-tools {height:40px;margin-top:-56px;margin-bottom:16px;pointer-events:none}
+ .v2-store .iam-results>.iam-tools button {pointer-events:auto}
+}

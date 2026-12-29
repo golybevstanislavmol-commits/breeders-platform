@@ -67,7 +67,7 @@ module.exports=function register(app){
   }));
   app.use('/app',wrap(async(req,res,next)=>{
     if(req.user?.home_closed_at)return res.sendStatus(403);
-    if(req.method==='GET'&&req.iam?.status==='approved'&&/^\/(?:shop\/.+|site(?:\/|$))/i.test(req.path)){
+    if(req.method==='GET'&&req.iam?.status==='approved'&&/^\/(?:shop\/(?!media\/|(?:suggest|count|status)\/?$).+|site(?:\/|$))/i.test(req.path)){
       req.clubStatus=html`${req.clubStatus}${H.orderLine(await H.activeOrders(pool,req),true)}`;
     }
     next();

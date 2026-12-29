@@ -1,13 +1,14 @@
 (() => {
   const shop = document.querySelector('.iam-shop');
   if (!shop) return;
-  const input = shop.querySelector('input[name=q]');
-  let options = document.getElementById('iam-suggest');
+  shop.classList.add('enhanced');
   const display=shop.querySelector('[data-display]');
   const grid=shop.querySelector('.iam-tiles');
   if(display && grid){
+    display.hidden=false;
     function layout(rows){
       grid.classList.toggle('rows',rows);
+      grid.dispatchEvent(new Event('catalog:layout'));
       display.textContent=rows?'Плиткой':'Списком';
     }
     try { layout(localStorage.getItem('catalog-layout')==='rows'); } catch {}
@@ -16,50 +17,6 @@
       try {localStorage.setItem('catalog-layout',grid.classList.contains('rows')?'rows':'grid');} catch {}
     });
   }
-  if(input&&options){
-    input.removeAttribute('list');
-    const list=document.createElement('nav');
-    list.setAttribute('aria-label','Подсказки поиска');
-    list.className='iam-hints';
-    options.remove();
-    input.closest('.iam-query').after(list);
-    document.addEventListener('click',e=>{if(!list.contains(e.target)&&e.target!==input)list.replaceChildren();});
-    input.addEventListener('keydown',e=>{if(e.key==='Escape')list.replaceChildren();});
-    options=list;
-  }
-  let timer;
-  input?.addEventListener('input', () => {
-    clearTimeout(timer);
-    options.replaceChildren();
-    const q = input.value.trim();
-    if (q.length < 2) return;
-    timer = setTimeout(async () => {
-      try {
-        const response = await fetch('/app/shop/suggest?' + new URLSearchParams(new FormData(input.form)), {cache: 'no-store'});
-        if (!response.ok || response.redirected) return;
-        const {items,products} = await response.json();
-        if (q !== input.value.trim()) return;
-        options.replaceChildren();
-        for(const item of items||[]){
-          const a=document.createElement('a');
-          a.href=item.href;
-          a.textContent=[item.label,item.hint].filter(Boolean).join(' · ');
-          options.append(a);
-        }
-        for (const p of products) {
-          const a=document.createElement('a');
-          a.href=p.href;
-          if(p.image){
-            const image=document.createElement('img');image.src=p.image;image.alt='';
-            a.append(image);
-          }
-          a.append([p.label,p.pack,p.sku&&'Арт. '+p.sku,p.stockLabel].filter(Boolean).join(' · '));
-          options.append(a);
-        }
-      } catch { /* Обычный поиск доступен и без подсказок. */ }
-    }, 220);
-  });
-
   // Keep the real product link as a fallback. Fetch only on a deliberate choice.
   let switching=false;
   if(location.pathname==='/app/shop' && grid)grid.addEventListener('click',async event=>{
@@ -67,7 +24,7 @@
     if(!link||event.button!==0||event.ctrlKey||event.metaKey||event.altKey||event.shiftKey)return;
     event.preventDefault();
     const tile=link.closest('.iam-tile');
-    if(switching||!tile||link.hasAttribute('aria-current'))return;
+    if(switching||shop.dataset.saving||!tile||link.hasAttribute('aria-current'))return;
     const url=new URL(location.href);
     const siblingIds=new Set(Array.from(tile.querySelectorAll('a[data-variant]'),a=>a.dataset.variant));
     const others=url.searchParams.getAll('variant').filter(id=>!siblingIds.has(id));
@@ -95,6 +52,9 @@
     }catch{location.assign(link.href);}
     finally{switching=false;tile.removeAttribute('aria-busy');}
   });
+  shop.addEventListener('input',e=>{
+    if(e.target.matches('.iam-step input'))e.target.closest('.iam-step').classList.add('dirty');
+  });
   shop.addEventListener('keydown',e=>{
     if(e.key==='Enter'&&e.target.matches('.iam-step input')){
       e.preventDefault();
@@ -102,40 +62,64 @@
     }
   });
 
+  // Recalculate conditional offers on the server, keeping the visible gallery,
+  // filters and the user's position intact. Never mix different role contexts.
+  async function reprice(form,version,href,submitter) {
+    const response=await fetch(href,{cache:'no-store'});
+    if(!response.ok||response.redirected)return location.reload();
+    const doc=new DOMParser().parseFromString(await response.text(),'text/html');
+    const fresh=doc.querySelector('.iam-shop');
+    if(location.href!==href||!form.isConnected||!fresh||fresh.dataset.cartVersion!==String(version)||
+      ['context','kind','status','revision','epoch'].some(k=>fresh.dataset[k]!==shop.dataset[k]))return location.reload();
+    const blocks='.iam-tile .pcard-body,.store-product .p-info';
+    const old=[...shop.querySelectorAll(blocks)],next=[...fresh.querySelectorAll(blocks)];
+    if(old.length!==next.length||old.some((el,i)=>el.closest('.iam-tile')?.id!==next[i].closest('.iam-tile')?.id))
+      return location.reload();
+    const index=old.indexOf(form.closest(blocks));
+    if(index<0)return location.reload();
+    const top=form.getBoundingClientRect().top;
+    old.forEach((el,i)=>el.replaceWith(next[i]));
+    const updated=next[index].querySelector('.iam-add');
+    if(updated){
+      scrollBy(0,updated.getBoundingClientRect().top-top);
+      const control=submitter?.name==='step'&&updated.querySelector('[value="'+submitter.value+'"]');
+      (control||updated.querySelector('.iam-step input,.btn-add'))?.focus({preventScroll:true});
+    }
+    shop.dataset.cartVersion=version;
+    for(const field of shop.querySelectorAll('input[name=version]'))field.value=version;
+  }
+
   shop.addEventListener('submit', async event => {
-    const form = event.target;
-    if (!form.matches('.iam-add') || form.dataset.refresh==='1') return;
+    const form=event.target;
+    if(!form.matches('.iam-add')||form.dataset.refresh==='1')return;
     event.preventDefault();
-    if(form.hasAttribute('aria-busy'))return;
+    if(shop.dataset.saving||switching)return;
     const body=new URLSearchParams(new FormData(form));
     if(event.submitter?.name==='step')body.set('step',event.submitter.value);
+    const href=location.href;
+    shop.dataset.saving='1';
     form.setAttribute('aria-busy','true');
-    const status = form.querySelector('a');
-    status.hidden = false;
     try {
-      const response = await fetch(form.action, {
-        method:'POST', headers:{Accept:'application/json'}, body,
-      });
-      if (response.status === 409 || response.status === 403 || response.redirected) return location.reload();
-      if (!response.ok) throw Error();
-      const {qty,count,version} = await response.json();
-      // Other cards may now offer a different gift or a different amount
-      // after points. Keep the current catalog and restore its scroll position.
-      if(form.dataset.refresh==='reprice'){
-        const item=form.closest('[id^=item-]');
-        const position={id:item?.id,offset:item?.getBoundingClientRect().top,y:scrollY};
-        history.scrollRestoration='manual';
-        history.replaceState({...history.state,iamPosition:position},'');
-        return location.reload();
+      const response=await fetch(form.action,{method:'POST',headers:{Accept:'application/json'},body});
+      if([401,403,409].includes(response.status)||response.redirected)return location.reload();
+      if(!response.ok)throw Error();
+      const {count,version}=await response.json();
+      for(const badge of document.querySelectorAll('[data-count]')){
+        badge.textContent=count;
+        if(badge.classList.contains('cnt'))badge.classList.toggle('hide',!count);
       }
-      shop.dataset.cartVersion=version;
-      for (const field of shop.querySelectorAll('input[name=version]'))field.value=version;
-      shop.querySelector('[data-count]').textContent = count;
-      status.textContent = 'В корзине · ' + qty;
+      await reprice(form,version,href,event.submitter);
     } catch {
-      // Не повторять без проверки корзины, если ответ на POST потерялся.
-      status.textContent = 'Проверьте количество в корзине';
-    } finally { form.removeAttribute('aria-busy'); }
+      // A lost POST response is never an invitation to retry it automatically.
+      const status=form.querySelector('a[role=status]');
+      status.hidden=false;
+      status.classList.add('error');
+      status.textContent='Проверьте количество в корзине';
+    } finally {
+      form.removeAttribute('aria-busy');
+      delete shop.dataset.saving;
+      document.dispatchEvent(new Event('catalog:updated'));
+    }
   });
 
   // Меняется высота фильтров и карточек, поэтому возвращаемся к тому же товару.

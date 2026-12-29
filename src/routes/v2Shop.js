@@ -42,6 +42,7 @@ function guard(req, res, next) {
 
 async function render(req,res,title,build) {
   const cart = req.basket || await cartService.read(pool,req);
+  req.basket = cart;
   req.iam.version=cart.version;
   req.user.cart_count = cart.count;
   const body = view.frame(req.iam, cart, build(cart));
@@ -50,6 +51,7 @@ async function render(req,res,title,build) {
 
 module.exports = function register(app) {
   const get = (path, fn) => app.get(path, auth, guard, wrap(fn));
+  get('/app/shop/media/:file',require('../services/v2/productPhotos').serve);
   get('/app/shop/status', (req,res) => {
     const { kind,status,revision,epoch,context } = req.iam;
     res.json({kind,status,revision,epoch,context});
@@ -60,9 +62,10 @@ module.exports = function register(app) {
     const {recommended,alternatives} = await shop.recommendation(pool,req,all);
     const {f,cards:raw,facets}=await shop.search(all,req.iam,req.query,recommended);
     const filtered=!!(f.wmin||f.wmax||f.pmin||f.pmax||f.vml||Object.keys(f.filterDefs).some(k=>f[k].length));
-    const cards=await cat.sortCards(pool,req.iam,raw,req.query,recommended,filtered);
+    const order={q:f.q||f.qs,sort:f.sort};
+    const cards=await cat.sortCards(pool,req.iam,raw,order,recommended,filtered);
     const pageLink = p => {
-      const href = queryWithout({...f,p});
+      const href = view.filters.link({...f,p});
       return recommended ? href + (href.includes('?') ? '&' : '?') + 'recommended=' + recommended.id : href;
     };
     const pages = Math.min(shop.positiveInt(req.query.p) || 1, Math.ceil(cards.length / PAGE) || 1);
@@ -83,11 +86,12 @@ module.exports = function register(app) {
         html:String(view.tiles(req.iam,cart,[item])),kind,status,revision,epoch,context,cartVersion:String(cart.version)
       });
     }
-    const more = cards.length > end && html`<a class="btn" href="${pageLink(pages + 1)}#item-${list.at(-1).id}">Показать ещё · ${cards.length - end}</a>`;
+    const more = cards.length > end && html`<a class="btn ghost more-btn" data-more href="${pageLink(pages + 1)}#item-${list.at(-1).id}">Показать ещё · ${cards.length - end}</a>`;
     if (req.query.part) {
       req.iam.version=cart.version;
       return res.json({ html:String(view.tiles(req.iam,cart,list)), more:more ? String(more) : null,
-        url:pageLink(pages) });
+        url:pageLink(pages),kind:req.iam.kind,status:req.iam.status,revision:req.iam.revision,
+        epoch:req.iam.epoch,context:req.iam.context,cartVersion:String(cart.version) });
     }
     const settings=await require('../feed').getSetting('shop_filters');
     await render(req,res,'Каталог',cart => html`
@@ -101,8 +105,9 @@ module.exports = function register(app) {
       <div class="iam-catalog">
       ${view.filters(req.iam,f,facets,C.weightStops(all),settings,cards.length)}
       <div class="iam-results">
-      <div class="iam-tools"><p class="muted">Найдено · ${cards.length}</p>
-       <button class="link" data-display type="button">Списком</button></div>
+      ${view.filters.toolbar(req.iam,f,cards.length)}
+      <div class="iam-tools"><button class="photo-size" type="button" hidden>По два в ряд</button>
+       <button class="link" data-display type="button" hidden>Списком</button></div>
       <div class="iam-tiles">${view.tiles(req.iam,cart,list)}</div>
       ${!cards.length && html`<p>Нет подходящих товаров. <a href="#shop-filter">Изменить фильтры</a> · <a href="/app/shop">Сбросить фильтры</a></p>`}
       ${more && html`<p>${more}</p>`}</div></div>`);
@@ -112,24 +117,26 @@ module.exports = function register(app) {
     const { q } = C.parseFilters(req.query);
     if (q.length < 2) return res.json({ items:[],products:[],total:0 });
     const all=await searchInventory(req);
-    const { cards,f,hints } = await shop.search(all,req.iam,{ ...req.query,q });
+    const { cards,f,hints } = await shop.search(all,req.iam,{ ...req.query,q },null,false);
     // Build suggestions from this member's catalog only. Never redistribute
     // raw search queries entered by other customers.
-    const items=require('../services/productSearch').suggestions(all,q,hints).map(({type,label,filter,hint})=>{
+    const allHref=view.filters.link(f);
+    const items=require('../services/productSearch').suggestions(all,q,hints).map(({type,label,filter,hint,count})=>{
       const href=filter?queryWithout({...f,q:'',[filter.key]:[filter.value]}):
-        queryWithout({...f,q:type==='fix'?label:q});
-      return {type,label,hint,href};
+        type==='fix'?queryWithout({...f,q:label}):allHref;
+      return {type,label,hint,href,count:type==='smart'?cards.length:count};
     });
     const products = cards.slice(0,6).map(p => ({
       type:'product', label:title(p), pack:p.pack, sku:p.sku, href:productUrl(p), stockLabel:p.stockLabel, image:view.photos(p)[0],
       ...(p.price > 0 && {price:p.price}),
     }));
-    res.json({ items,products,total:cards.length,allHref:queryWithout(f) });
+    const {kind,status,revision,epoch,context}=req.iam;
+    res.json({ items,products,total:cards.length,allHref,kind,status,revision,epoch,context });
   });
 
   get('/app/shop/count', async (req,res) => {
     const all=await searchInventory(req);
-    const { cards } = await shop.search(all,req.iam,req.query);
+    const { cards } = await shop.search(all,req.iam,req.query,null,false);
     const n = cards.length;
     res.json({n,label:n + ' ' + plural(n,'товар','товара','товаров')});
   });
@@ -183,6 +190,7 @@ module.exports = function register(app) {
         return page(req,res,'Корзина изменилась',view.conflict(req));
       }
       if(result.prompt){
+        req.basket=result.before;
         req.iam.version=result.before.version;
         return page(req,res,'Изменить корзину',view.prompt(req.iam,req.body,result));
       }

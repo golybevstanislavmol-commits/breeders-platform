@@ -128,23 +128,41 @@ async function recommendation(db, { user, iam, query }, all) {
   return {alternatives};
 }
 
-async function search(all, iam, query, recommended) {
+async function search(all, iam, query, recommended, withFacets = true) {
   const approved = iam.status === 'approved';
   const f = require('./catalogFilters').parse(query,approved);
   if (!Object.hasOwn(C.SORTS, f.sort) || (!approved && ['cheap','expensive'].includes(f.sort))) {
     f.sort = f.q ? 'relevance' : 'popular';
   }
   if (!approved) f.pmin = f.pmax = 0;
-  // Разбор свободного текста в старом поиске тоже умеет задавать границы цен.
-  const result = await searchCatalog(all, f, { interpret: approved, withFacets: true });
+  // Верхняя граница сама по себе не исключает null при численном сравнении.
+  const priced = p => p.price > 0;
+  const source = f.pmin || f.pmax ? all.filter(priced) : all;
+  const result = await searchCatalog(source, f, { interpret: approved && !f.qs, withFacets });
   const { pmin, pmax } = result.f;
-  let list = pmin || pmax ? result.list.filter(p => p.price != null) : result.list;
+  let list = result.list;
+  if (result.smart) {
+    result.f.qs = f.q;
+    result.f.fix = !!result.fix;
+    // Разбор текста тоже может задать бюджет. Для него считаем товары и
+    // варианты фильтров на одной выборке, исключая позиции без цены.
+    if (withFacets) {
+      const candidates = (pmin || pmax) && source === all ? all.filter(priced) : source;
+      const matched = await searchCatalog(candidates, result.f, { interpret:false, withFacets });
+      list = matched.list;
+      result.facets = matched.facets;
+    } else if (pmin || pmax) list = list.filter(priced);
+  }
+  // «Уточнить цену» не означает бесплатный товар. Сохраняем порядок остальных позиций.
+  if (['cheap','expensive'].includes(result.f.sort)) {
+    list = list.slice().sort((a,b) => Number(priced(b)) - Number(priced(a)));
+  }
   if (recommended && !f.q && f.sort === 'popular' && !f.wmin && !f.wmax && !f.vml &&
       !pmin && !pmax && !Object.keys(f.filterDefs).some(key => f[key].length)) {
     // Первой фасовкой карточки станет именно та, которую указал заводчик.
     list = [recommended, ...list.filter(p => p.id !== recommended.id)];
   }
-  return { f, cards: cardsFor(list, all), facets: result.facets || C.filterProducts(all, result.f).facets,
+  return { f:result.f, cards: cardsFor(list, all), facets: result.facets,
     hints: {f:result.f,smart:result.smart,parsed:result.parsed} };
 }
 

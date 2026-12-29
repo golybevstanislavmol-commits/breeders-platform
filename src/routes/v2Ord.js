@@ -24,7 +24,11 @@ module.exports=function register(app){
   function form(path,opts={}){
     for(const method of ['get','post'])route(method,path,async(req,res)=>{
       const model=await inTx(db=>ord.checkout(db,req,opts));
-      if(model.result)return res.redirect(303,(opts.staff?desk:my)+'/'+model.result);
+      if(model.result){
+        if(!opts.staff&&!opts.edit)flash(req,'ok','Заказ № '+model.result+' оформлен. Следить за его статусом можно в разделе «Заказы».');
+        return res.redirect(303,(opts.staff?desk:my)+'/'+model.result);
+      }
+      if(!opts.staff&&!opts.edit)req.basket=model.inv;
       res.status(model.status);
       page(req,res,'Оформление заказа',view.checkout(model));
     });

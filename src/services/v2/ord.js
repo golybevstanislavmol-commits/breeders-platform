@@ -111,7 +111,7 @@ function values(o){
   if(!o)return {};
   const d=o.details;
   return {method:d.method,city:d.city,street:d.street||'',flat:d.flat||'',entrance:d.entrance||'',floor:d.floor||'',intercom:d.intercom||'',kennelId:d.kennelId?String(d.kennelId):'',contact:d.contact,recipient:d.recipientOther?'other':'me',
-    recipientName:d.recipientName,recipientPhone:d.recipientPhone,payment:d.payment,comment:d.comment,wish:d.wish,
+    recipientName:d.recipientName,recipientPhone:d.recipientPhone,payment:d.payment,comment:d.comment,orderNote:d.orderNote,wish:d.wish,
     date:d.date||'manager',desiredDate:d.desiredDate||'',point:d.point,interval:d.interval,redeem:String(o.points_used)};
 }
 async function price(db,ctx,b,order,preview){
@@ -311,9 +311,20 @@ async function save(db,m,a){
   if(ctx.manager&&m.b.action==='confirm')await confirm(db,ctx,order,{...m.b,revision:String(order.edit_revision)});
   return {result:order.id};
 }
+// A live preview may change the delivery method and point redemption. It
+// must not silently accept a new price list, promotion or gift allocation.
+function purchaseTerms(q){
+  return {
+    lines:q.items.map(({id,packKey,sku,pack,qty,unit,gift,autoGift,discount})=>
+      ({id,packKey,sku,pack,qty,unit,gift,autoGift,discount})),
+    applied:q.applied,campaigns:q.campaigns,balance:q.balance,policy:q.policy,
+    shippingRevision:q.shippingRevision
+  };
+}
 async function checkout(db,req,{staff=false,edit=false}={}){
   const post=req.method==='POST';
   const b=post?req.body:{};
+  const recalculating=post&&!staff&&!edit&&b.action==='recalc';
   const {ctx,order}=edit?await get(db,req,req.params.id,staff):
     {ctx:staff?await customer(db,req,req.params.id,req.query.kind):await buyer(db,req)};
   if(staff&&!edit)ctx.firstDraft=await require('./callDraft').load(db,req,ctx);
@@ -399,7 +410,8 @@ async function checkout(db,req,{staff=false,edit=false}={}){
     return {...m,token:a.token,conflict:true,status:409};
   }
   const {lost,...was}=a?.quote||{};
-  const changed=!!m.choices||sending&&!(await review({},{expected:was,current:m.shown})).writeOrder;
+  const termsChanged=recalculating&&!same(purchaseTerms(was),purchaseTerms(m.shown));
+  const changed=!!m.choices||termsChanged||sending&&!(await review({},{expected:was,current:m.shown})).writeOrder;
   if(changed&&!edit&&!staff&&!m.choices){
     const before=was.items.find(l=>l.gift>0&&!l.autoGift&&m.items.some(x=>x.id===l.id&&x.qty===l.qty&&x.gift<l.gift));
     if(before)m.shown.lost={id:before.id,qty:before.qty,gift:before.gift-m.items.find(x=>x.id===before.id).gift};

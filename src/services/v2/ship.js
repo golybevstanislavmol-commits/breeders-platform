@@ -6,7 +6,7 @@ const zones=require('../../delivery/config');
 const {cents}=require('../../money');
 const {onReceipt}=require('../../paymentMethods');
 
-const contactsList={call:'Позвонить',chat:'Написать в чат',email:'Написать на почту'};
+const contactsList={call:'Позвонить',telegram:'Telegram',whatsapp:'WhatsApp',chat:'Написать в чат',email:'Написать на почту'};
 const clean=v=>typeof v==='string'?v.trim().replace(/\s+/g,' '):'';
 const text=(s,max)=>!!s && s.length<=max && !s.includes('\0');
 const phone=s=>phoneSearch(s)&&normPhone(s);
@@ -81,12 +81,14 @@ function resolveAddress(b,user,profile,errors){
     address[field]=v;
   }
   const comment=clean(!switchAddress&&b.comment!=null?b.comment:a?.note);
-  return {kennelId:kennel?.id||null,addressId,address,comment};
+  const addressLabel=addressId==='new'&&!switchAddress?clean(b.addressLabel):'';
+  if(addressLabel&&!text(addressLabel,80))errors.push('Сократите название адреса до 80 символов.');
+  return {kennelId:kennel?.id||null,addressId,address,comment,addressLabel};
 }
 async function prepare(db,{iam,user},body={}){
   const errors=[];
   const fields=['method','date','desiredDate','point','payment','wish','contact','recipient','recipientName','recipientPhone',
-    'saveRecipient','addressBase','addressId','kennelBase','kennelId','comment',...Object.keys(addressFields)];
+    'saveRecipient','orderNote','addressLabel','addressBase','addressId','kennelBase','kennelId','comment',...Object.keys(addressFields)];
   if(fields.some(k=>body[k]!=null&&typeof body[k]!=='string')) errors.push('Обновите форму оформления заказа.');
   const profile=await book(db,user.id,iam.kind);
   const {cities}=await one(db,'SELECT cities FROM sku_config WHERE id FOR SHARE');
@@ -117,10 +119,12 @@ async function prepare(db,{iam,user},body={}){
   if(!Object.hasOwn(contactsList,contact)) errors.push('Выберите способ связи с покупателем.');
   const payment=body.payment?select(payments,body.payment,'key'):select(payments,prefs.payment,'key')||payments[0];
   if(!payment) errors.push('Способ оплаты недоступен. Выберите другой.');
+  const orderNote=clean(body.orderNote);
+  if(orderNote&&!text(orderNote,500))errors.push('Сократите комментарий к заказу до 500 символов.');
   const wish=clean(body.wish);
   if((comment&&!text(comment,500))||(wish&&!text(wish,300))) errors.push('Сократите комментарий к доставке.');
   return {...profile,...choice,citySuggestions:suggestions(cfg.config,profile.addresses),userId:user.id,kind:iam.kind,method,point,points,location,warehouse:warehouse||null,
-    errors,address,comment,wish,contact,payments,payment,route,calendar:cfg.calendar,revision:cfg.revision,
+    errors,address,comment,orderNote,wish,contact,payments,payment,route,calendar:cfg.calendar,revision:cfg.revision,
     recipient,recipientName,recipientPhone,recipientOther:other,saveRecipient:recipient==='other'&&body.saveRecipient==='1',
     date:clean(body.date),desiredDate:clean(body.desiredDate)};
 }
@@ -165,7 +169,7 @@ function quote(d,{goodsCents,rows=[]}){
     address:isPickup?[point?.city,point?.address].join(', '):addressLabel(d.address||{}),
     warehouse:d.warehouse,route:route?.name||null,zoneId:route?.id||null,
     kennelId:d.kennelId,recipientName:d.recipientName,recipientPhone:d.recipientPhone,recipientOther:d.recipientOther,
-    recipientScope:contacts({}, {other:d.recipientOther}).notify,comment:isPickup?'':d.comment,contact:d.contact,
+    recipientScope:contacts({}, {other:d.recipientOther}).notify,comment:isPickup?'':d.comment,contact:d.contact,...(d.orderNote&&{orderNote:d.orderNote}),
     date:chosen?.date||null,interval:chosen?.interval||null,wish:isPickup?'':d.wish,
     desiredDate:isPickup&&d.desiredDate||null,feeCents,needsApproval,contactRequired:needsApproval,
     payment:d.payment?.key,paymentLabel:d.payment?.label,paymentForm:d.payment?.form,collectMoney:collect,
@@ -174,12 +178,12 @@ function quote(d,{goodsCents,rows=[]}){
     remainingMin,remainingFree,warn,ready:pickup({}, {pointOpen:!!point,complete}).ready};
 }
 
-async function saveAddress(db,userId,kind,a,note,main=false,kennelId=null){
+async function saveAddress(db,userId,kind,a,note,main=false,kennelId=null,label=''){
   const values=[userId,...Object.keys(addressFields).map(k=>a[k]||'')];
   const existing=await one(db,`SELECT id FROM user_addresses WHERE user_id=$1 AND city=$2 AND street=$3
     AND flat=$4 AND entrance=$5 AND floor=$6 AND intercom=$7 ORDER BY id LIMIT 1`,values);
-  const {id}=existing||await one(db,`INSERT INTO user_addresses(user_id,city,street,flat,entrance,floor,intercom,note)
-    VALUES($1,$2,$3,$4,$5,$6,$7,$8) RETURNING id`,[...values,note||'']);
+  const {id}=existing||await one(db,`INSERT INTO user_addresses(user_id,city,street,flat,entrance,floor,intercom,note,label)
+    VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING id`,[...values,note||'',label]);
   if(main) await db.query(`INSERT INTO ship_preferences(user_id,kind,primary_id) VALUES($1,$2,$3)
     ON CONFLICT(user_id,kind) DO UPDATE SET primary_id=EXCLUDED.primary_id`,[userId,kind,id]);
   if(kennelId) await db.query(`INSERT INTO ship_kennels(kennel_id,address_id) VALUES($1,$2)
@@ -192,7 +196,7 @@ async function remember(db,{user,iam},d,q){
   if(!q.canSubmit||d.userId!==user.id||d.kind!==iam.kind) throw Error('Нельзя сохранить условия получения заказа.');
   const uid=user.id;
   await db.query('SELECT id FROM users WHERE id=$1 FOR UPDATE',[uid]);
-  if(d.method==='delivery') await saveAddress(db,uid,iam.kind,d.address,d.comment);
+  if(d.method==='delivery') await saveAddress(db,uid,iam.kind,d.address,d.comment,false,null,d.addressLabel);
   if(d.saveRecipient) await rememberRecipient(db,uid,d.recipientName,d.recipientPhone);
   await db.query(`INSERT INTO ship_preferences(user_id,kind,method,point,payment) VALUES($1,$2,$3,$4,$5)
     ON CONFLICT(user_id,kind) DO UPDATE SET method=EXCLUDED.method,point=EXCLUDED.point,payment=EXCLUDED.payment`,

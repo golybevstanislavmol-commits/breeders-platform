@@ -34,7 +34,7 @@ function summary(d,q){
     ${s.method==='pickup'?html`<p>${q.complete?'Вся партия есть в пункте.':'Срок согласует менеджер.'}
       Дождитесь сообщения «Можно забирать».</p>${s.desiredDate&&html`<p>Желаемый день · ${day(s.desiredDate)}</p>`}`:
       q.remainingMin?html`<p>До минимума ещё ${money(q.remainingMin)}</p>
-        <a href="/app/shop">Добавить товары</a> · <a href="/app/checkout">Выбрать самовывоз</a>`:
+        <a href="/app/shop">Добавить товары</a> ${d.points.length>0&&html`· <a href="/app/checkout">Выбрать самовывоз</a>`}`:
       q.feeCents==null?html`<p>Дату и стоимость согласует менеджер</p><strong>Без доставки</strong>`:
       html`<p>${s.date?day(s.date)+(s.interval?' · '+s.interval:''):'Дату согласует менеджер'}</p>`}
     ${q.feeCents!=null&&!q.remainingMin&&html`<p>Стоимость · ${q.feeCents?money(q.feeCents):'Бесплатно'}</p>`}

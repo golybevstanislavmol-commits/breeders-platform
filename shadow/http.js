@@ -32,7 +32,7 @@ function parseDraft(b){
     typeof b.note!=='string'||b.note.length>500)return null;
   return {status:b.status,total:Number(b.total.replace(',','.')).toFixed(2),note:b.note.trim()};
 }
-function web({store,status,access,training=false,publicHost,clock=Date.now}){
+function web({store,status,audit=()=>null,access,training=false,publicHost,clock=Date.now}){
   if(!access?.login||!access.current)throw Error('ACCESS');
   const loginPage=(error=false)=>views.login({error,training});
   const sessions=new Map();
@@ -68,8 +68,13 @@ function web({store,status,access,training=false,publicHost,clock=Date.now}){
       if(req.headers['x-forwarded-proto']!=='https')return send(403);
       res.setHeader('Strict-Transport-Security','max-age=31536000');
     }else if(!hostPattern.test(host))return send(403);
-    if(!secure&&req.method==='GET'&&path==='/ready'&&!req.headers['x-forwarded-host']&&
+    if(!secure&&req.method==='GET'&&(path==='/ready'||path==='/cjm-summary')&&!req.headers['x-forwarded-host']&&
       /^ll-shadow\.railway\.internal(?::8080)?$/.test(host)){
+      if(path==='/cjm-summary'){
+        const r=audit(),s=status();
+        if(!s.readOnly||!s.matched||!r||r.stamp!==s.syncedAt)return send(503);
+        return send(200,JSON.stringify(require('./replay').summary(r)),'application/json');
+      }
       return send(200,JSON.stringify(readiness()),'application/json');
     }
     if(!secure&&publicHost)return send(403);
@@ -118,6 +123,7 @@ function web({store,status,access,training=false,publicHost,clock=Date.now}){
       res.setHeader('Set-Cookie',cookie('',0));return redirect('/');
     }
     if(!post&&path==='/login')return redirect('/');
+    if(!post&&path==='/cjm')return send(200,views.cjm({report:audit(),status:status(),token:t}));
     if(!post&&path==='/state')return send(200,JSON.stringify(status()),'application/json');
     if((!post&&path==='/')||(post&&path==='/search')){
       const q=b?.q?.trim()||'',page=Number(b?.page||1);

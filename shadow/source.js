@@ -91,6 +91,7 @@ const tables = {
   orders: `id user_id items address comment total points_used status manager_note created_at updated_at
     details created_by cancel_request_id edit_revision onec_auto onec_review warehouse_status
     delivery_status onec_manager_id onec_manager_ref series_alert`,
+  products: 'id sku onec_ref onec_pack onec_variant onec_units onec_issue',
   users: 'id name phone city email kennel desk_guest',
   order_events: 'id order_id actor created from_status status note changes actor_name source',
   // Poll timestamps are not order revisions. Keep transaction dates instead.
@@ -154,6 +155,9 @@ async function layout(db) {
   }
   const select = table => `SELECT ${columns(table, 'r').join(',')} FROM public.${table} r`;
   return {
+    hasLinks:['closed_at','invalidated_at','paid_at','refused','failed_at','expires_at'].every(k=>schema.get('order_payment_links')?.has(k)),
+    hasManager: schema.get('orders')?.has('onec_manager_id'),
+    catalog: schema.get('products')?.has('onec_units') && select('products') + ' WHERE r.id=ANY($1::int[])',
     orders: `SELECT ${attrs.join(',')} FROM public.orders o ${joins.join(' ')} ORDER BY o.id`,
     events: select('order_events') + ' ORDER BY order_id,id',
     revisions: schema.has('ord_events') && select('ord_events') + ' ORDER BY order_id,id',
@@ -252,11 +256,28 @@ async function readOwner(url, phone, { ca, includeHash = false } = {}) {
   });
 }
 
-async function scan(url, onPage, { ca } = {}) {
+async function scan(url, onPage, { ca, audit } = {}) {
   const source = sourceId(url);
   return readOnly(url, ca, async db => {
     let count = 0;
     const sql = await layout(db);
+    if (audit) {
+      const {rows:[check]}=await db.query(`SELECT count(*) AS orders,
+        count(*) FILTER (WHERE status NOT IN ('cancelled','delivered')) AS open,
+        coalesce(sum(round(total::numeric*100)),0) AS gross,
+        ${sql.hasManager?"count(*) FILTER (WHERE status NOT IN ('cancelled','delivered') AND onec_manager_id IS NULL)":"NULL"} AS unassigned,
+        ${sql.hasLinks?`(SELECT count(*) FROM public.order_payment_links WHERE closed_at IS NULL
+          AND invalidated_at IS NULL AND paid_at IS NULL AND NOT refused AND failed_at IS NULL
+          AND expires_at>date_trunc('milliseconds',transaction_timestamp()))`:"NULL"} AS live,
+        transaction_timestamp() AS captured FROM public.orders`);
+      audit.control={orders:Number(check.orders),open:Number(check.open),gross:Number(check.gross)};
+      if(check.unassigned!=null)audit.control.unassigned=Number(check.unassigned);
+      if(check.live!=null){
+        audit.control.live=Number(check.live);
+        audit.control.at=check.captured.getTime();
+      }
+      audit.catalog=new Map();
+    }
     const orders = await stream(db, 'site_orders', sql.orders);
     const events = await children(db, 'site_events', sql.events, 'order_id');
     const payments = await children(db, 'site_payments', sql.payments, 'order_id');
@@ -284,6 +305,19 @@ async function scan(url, onPage, { ca } = {}) {
         }
         entry.related.points = await points(row.id);
         page.push(entry);
+      }
+      if (audit && sql.catalog) {
+        const ids=new Set();
+        for (const entry of page) {
+          for (const item of Array.isArray(entry.order.items)?entry.order.items:[]) {
+            const id=Number(item?.product_id);
+            if (Number.isInteger(id)&&id>0&&id<=2147483647&&!audit.catalog.has(id))ids.add(id);
+          }
+        }
+        if (ids.size) {
+          const {rows}=await db.query(sql.catalog,[[...ids]]);
+          for (const p of rows)if(!p.onec_issue)audit.catalog.set(p.id,p);
+        }
       }
       try { await onPage(page); }
       catch (cause) { throw new MirrorWriteError('mirror_write', { cause }); }

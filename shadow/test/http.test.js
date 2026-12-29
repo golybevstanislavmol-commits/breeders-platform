@@ -67,12 +67,15 @@ test('Закрытая карточка, поиск, запрет внешних
   assert.equal(await call('/health',null,200),'ok');
   const publicPage=await call('/',null,200);assert.ok(!publicPage.includes('Скрытый заказ'));
   await call('/state',null,403);await call('/orders/1',null,403);
+  await call('/cjm',null,403);await call('/cjm-summary',null,403);
   await call('/login',{password:'incorrect'},401);
   await call('/login',{password,phone:'79999999999'},401);
   await call('/login',{password},403,'https://example.invalid');
   await call('/login',{password,phone:'+7 (000) 000-00-00'},303);
   const summary=JSON.parse(await call('/state',null,200));assert.equal(summary.count,1);
   const list=await call('/',null,200);assert.match(list,/Учебные данные/);
+  assert.match(await call('/cjm',null,200),/Сверка CJM/);
+  await call('/cjm-summary',null,404);
   const token=list.match(/name="token" value="([^"]+)"/)[1];
   assert.match(await call('/search',{token,q:'Скрытый'},200),/Скрытый заказ/);
   const path='/orders/1';

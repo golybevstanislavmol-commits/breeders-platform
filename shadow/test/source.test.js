@@ -115,6 +115,17 @@ if (process.env.NODE_ENV === 'test' && process.env.TEST_DATABASE_URL) {
       assert.equal(minimal[0].related.ut,null);
       assert.deepEqual(minimal[0].related.points,[]);
       await db.query(schema('club') + schema('storefront') + schema('onec-exchange'));
+      const audit={};
+      await db.query(`INSERT INTO products(brand,name,price,sku,onec_units) VALUES('B','C',700,'K-11',6);
+        UPDATE orders SET items= jsonb_set(items,'{0,product_id}','1') WHERE id=1`);
+      await scan(url,()=>{},{audit});
+      assert.equal(audit.control.orders,205);
+      assert.equal(audit.control.open,205);
+      assert.equal(audit.control.live,0);
+      assert.ok(Number.isFinite(audit.control.at));
+      assert.equal(audit.control.gross,205*50045);
+      assert.equal(audit.catalog.get(1).sku,'K-11');
+      assert.equal(audit.catalog.get(1).onec_units,6);
       const ref='11111111-1111-4111-8111-111111111111';
       const invoice='22222222-2222-4222-8222-222222222222';
       await db.query(`

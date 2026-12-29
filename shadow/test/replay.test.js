@@ -1,0 +1,103 @@
+'use strict';
+const test=require('node:test');
+const assert=require('node:assert/strict');
+const {randomBytes}=require('node:crypto');
+const {openStore,mismatch}=require('../store');
+const {context}=require('../replay/context');
+const {ledger,rehearse}=require('../replay/recovery');
+const {audit,summary}=require('../replay');
+const {cjm,detail}=require('../view');
+const {synchronizer}=require('../sync');
+const stamp='2026-12-29T02:01:03Z';
+const blocked='secret-draft';
+function record(id=756781){
+  return {id:String(id),order:{id,total:9200,status:'confirmed',points_used:100,
+    details:{method:'courier',delivery_price:450},items:[{price:4600,qty:2,product_id:23}]},
+    related:{buyer:{phone:'+70000000001',name:'SECRET'},payments:[],points:[]},events:[{id:88,note:'SECRET'}]};
+}
+const control={orders:1,open:1,gross:920000};
+const reports={readOnly:true,source:'sample',count:1};
+function make(t){
+  const s=openStore(':memory:',randomBytes(32).toString('base64url'));
+  t.after(()=>s.close());
+  return s;
+}
+test('V2 rule bundle is derived from this checkout without loading the shop',()=>{
+  require('node:child_process').execFileSync(process.execPath,[require.resolve('../compile-rules'),'--check']);
+});
+test('Legacy shipping included once, V2 shipping and points already included',()=>{
+  const row=record();
+  assert.equal(context(row).total,955000);
+  assert.equal(context(row).order.items[0].cash,910000);
+  assert.equal(mismatch(row,{posted:true,totalCents:955000}),false);
+  assert.equal(mismatch(row,{posted:true,totalCents:910000}),true);
+  const page=detail({row:{...row,ut:{posted:true,totalCents:910000}}});
+  assert.match(page,/доставка учтена отдельно/);
+  assert.match(page,/9\s550 ₽/);
+  row.order.details={version:2,method:'delivery',feeCents:45000};
+  row.order.total=9550;row.order.items[0].cash=910000;
+  assert.equal(context(row).total,955000);
+  assert.equal(mismatch(row,{posted:true,totalCents:955000}),false);
+  row.order.items[0].cash=100;
+  assert.equal(context(row),null);
+});
+test('Complete CJM pass preserves drafts and sessions, excludes tombstones and publishes only totals',async t=>{
+  const s=make(t);
+  s.page([record(),record(9999)]);s.publish({...reports,count:2},stamp);
+  s.page([record()]);s.publish(reports,stamp);
+  s.draft('756781',1,{note:blocked});
+  const before=s.status();
+  const r=await audit(s,{control},stamp);
+  assert.equal(r.scanned,1);assert.equal(r.usable,1);
+  assert.equal(r.errors,0);assert.equal(r.recovered,true);assert.equal(r.matched,true);
+  assert.equal(Object.keys(r.tasks).length,27);
+  assert.ok(Object.values(r.tasks).every(x=>x.runs===1&&x.checks>0));
+  assert.equal(r.tasks['RET-08'].observed,0);
+  assert.equal(r.tasks['MSG-02'].observed,0);
+  assert.deepEqual(s.status(),before);
+  assert.equal(s.get('756781').draft.note,blocked);
+  const page=cjm({report:r,status:{...s.status(),matched:true,readOnly:true},token:'a'});
+  assert.equal(page.match(/data-task=/g).length,27);
+  assert.match(page,/Восстановлено ключей без повторов/);
+  assert.doesNotMatch(page,/SECRET|70000000001|secret-draft/);
+  r.examples['RET-08'].issues.push('756781');
+  assert.doesNotMatch(JSON.stringify(summary(r)),/756781|SECRET|70000000001|secret-draft|examples|invalidRows/);
+});
+test('A new poll cannot replace an order already pinned for replay',t=>{
+  const s=make(t);
+  s.page([record()]);s.publish(reports,stamp);
+  const pinned=s.pin();
+  const next=record();next.order.status='delivered';
+  s.page([next]);s.publish(reports,stamp);
+  assert.equal(s.get(next.id).order.status,'delivered');
+  const [{row,history}]=[...pinned()];
+  assert.equal(row.order.status,'confirmed');assert.equal(history.length,0);
+});
+test('Malformed lines cannot become a successful replay. Independent totals detect a missing row',async t=>{
+  const s=make(t),row=record();
+  row.order.items=[];
+  s.page([row]);s.publish(reports,stamp);
+  const r=await audit(s,{control:{...control,orders:2}},stamp);
+  assert.equal(r.matched,false);assert.equal(r.invalid,1);
+  assert.equal(r.tasks['PAY-01'].runs,0);assert.equal(r.tasks['CUT-02'].errors,1);
+});
+test('An interrupted copy resumes the exact set. Duplicate keys cannot overwrite a different event',async()=>{
+  const check=ledger();
+  check.capture(record());check.capture(record(98));
+  assert.equal(check.entries.length,4);
+  assert.ok(check.entries.flat().every(k=>/^[a-f0-9]{64}$/.test(k)));
+  assert.deepEqual(await rehearse(check.entries),{keys:4,recovered:true,duplicates:0});
+  check.capture(record());
+  await assert.rejects(rehearse(check.entries),/UNIQUE/);
+});
+test('After each successful refresh the runner verifies the newly committed snapshot',async t=>{
+  const s=make(t);
+  const postgres={sourceId:()=>reports.source,scan:async(url,page,opts)=>{
+    opts.audit.control=control;page([record()]);return reports;
+  }};
+  const sync=synchronizer(s,{SHADOW_SOURCE_URL:'example'},{postgres,access:{available:async()=>true}});
+  await sync.site();
+  assert.equal(sync.audit().errors,0);
+  assert.equal(sync.audit().stamp,s.status().syncedAt);
+  assert.ok(sync.status().owner);
+});

@@ -26,11 +26,8 @@ const cents = v => number(v) ? Math.round(Number(v)*100) : null;
 const money = new Intl.NumberFormat('ru-RU', {maximumFractionDigits:2});
 const rub = v => number(v) ? money.format(v/100)+' ₽' : '—';
 const v2 = o => Number(o.details?.version)===2;
-// Legacy order totals precede redemption. V2 already includes points and delivery.
-function netCents(o) {
-  const sum = cents(o.total), points = v2(o) ? 0 : cents(o.points_used ?? 0);
-  return sum == null || points == null ? null : sum - points;
-}
+const {amounts}=require('./amount');
+const netCents=o=>amounts(o)?.total??null;
 const clock = new Intl.DateTimeFormat('ru-RU', {dateStyle:'short',timeStyle:'short',timeZone:'Europe/Moscow'});
 const time = v => !v || !Number.isFinite(Date.parse(v)) ? '—' : clock.format(new Date(v));
 const tokenField = token => html`<input type="hidden" name="token" value="${token}">`;
@@ -119,7 +116,7 @@ function list({status,rows,total,page=1,pageSize=30,q='',token}) {
       <button class="quiet" name="page" value="${target}">${title}</button></form>`;
   return frame('Заказы',html`
     <div class="heading"><div><h1>Заказы</h1>${modeBadge(status.training,'Учебные данные')}<p>${status.syncedAt ? 'Последняя синхронизация · '+time(status.syncedAt) : 'Данные ещё не загружены'}</p></div>
-      <div class="actions">${source('Сайт',status.source)}${source('1С',status.onec)}</div>
+      <div class="actions"><a href="/cjm">Сверка CJM · 27 задач</a>${source('Сайт',status.source)}${source('1С',status.onec)}</div>
     </div>
     ${status.source==='error' && status.syncedAt && html`<p role="alert">Обновить заказы с сайта не удалось. Показаны данные последней успешной синхронизации.</p>`}
     ${status.failed > 0 && html`<p role="alert">Не удалось обновить документы 1С. Число затронутых заказов · ${status.failed}. Сведения по ним могут быть неполными или устаревшими.</p>`}
@@ -187,9 +184,11 @@ function comparison(row) {
   const {order:o,ut,related:r} = row;
   const net = netCents(o);
   return html`<section class="panel"><div class="heading"><h2>Сверка с 1С</h2>${auditBadge(row)}</div>
-    ${fields([['Заказ в УТ',ut?.number || r?.ut?.number],['Сайт после списания баллов',rub(net)],
+    ${fields([['Заказ в УТ',ut?.number || r?.ut?.number],['Итого с учётом баллов и доставки',rub(net)],
       ['Документ 1С',rub(ut?.totalCents)],['Разница (1С − сайт)',!row.failed && net != null && number(ut?.totalCents) ? rub(ut.totalCents-net) : null],
       ['Статус в УТ',ut?.status],['Отгрузка',ut?.shippingDate?.slice(0,10)],['Версия 1С',ut?.version]])}
+    ${amounts(o)?.provisional && html`<p>Стоимость доставки пока неизвестна. Итог предварительный.</p>`}
+    ${!v2(o)&&!row.failed&&amounts(o)?.fee>0&&amounts(o)?.goods===ut?.totalCents&&html`<p>Сумма документа совпадает с суммой товаров. На сайте доставка учтена отдельно.</p>`}
     ${row.failed && html`<p role="alert">${ut ? 'Обновить документ 1С не удалось. Суммы и статусы приведены по последней сохранённой копии.' : 'Не удалось прочитать документ 1С. Сверка пока недоступна.'}</p>`}
     ${!row.failed && !ut && html`<p>${r?.ut?.ref ? 'Документ 1С ещё не прочитан.' : 'У заказа пока нет связи с документом 1С.'}</p>`}
     ${ut && html`<p>${ut.deleted ? 'Документ помечен на удаление' : ut.posted ? 'Документ проведён' : 'Документ не проведён'}</p>`}
@@ -259,4 +258,46 @@ function detail({row,history=[],token,error}) {
     <div class="columns"><div>${products(o)}${contacts(row)}${settlement(row)}${log(row,history)}</div>
     <aside>${comparison(row)}${experiment(row,token,error)}</aside></div>`,token);
 }
-module.exports = {login,list,detail};
+function cjm({report:r,status,token}){
+  const tasks=require('./replay/tasks');
+  const title='Сверка CJM · 27 задач';
+  const links=ids=>ids.map(id=>orderPath(id)&&html`<a href="${orderPath(id)}">№ ${id}</a> `);
+  const intro=html`<a class="back" href="/">← Все заказы</a>
+    <div class="heading"><h1>${title}</h1>${modeBadge(status.training,'Учебные данные')}</div>`;
+  if(!r)return frame(title,html`${intro}<p>Сверка ещё не готова. Обновите страницу после загрузки заказов.</p>`,token);
+  const all=Object.entries(r.tasks);
+  const examples=all.filter(([,v])=>v.observed>0).length;
+  const issues=all.filter(([,v])=>v.conflicts>0).length;
+  return frame(title,html`${intro}
+    <p>Срез сайта · ${time(r.stamp)} · Документы 1С прочитаны для ${r.read} из ${r.scanned} заказов.</p>
+    ${(!status.readOnly||!status.matched||r.stamp!==status.syncedAt)&&html`<p role="alert">Сверка устарела. Показан предыдущий срез.</p>`}
+    <section class="stats" aria-label="Итоги сверки">
+      <div>Заказов в срезе<strong>${r.scanned}</strong></div>
+      <div>Задач с фактами<strong>${examples} из ${all.length}</strong></div>
+      <div>Задач с расхождениями<strong class="${issues?'alert':''}">${issues}</strong></div>
+    </section>
+    <p>В столбце «Факты» указано число заказов с подходящими данными. В столбце «Пробы» показано, на скольких копиях проверены правила V2. Проба не подтверждает оплату, доставку сообщения или проведение документа.</p>
+    ${r.errors>0&&html`<p role="alert">Есть ошибки выполнения. Затронутые проверки требуют повтора.</p>`}
+    ${r.invalid>0&&html`<p role="alert">Не удалось восстановить состав или сумму у ${r.invalid} заказов. ${links(r.invalidRows)}</p>`}
+    <section class="panel cjm">
+      <div class="cjm-line labels"><span>Задача</span><span>Факты</span><span>Пробы</span><span>Расхождения</span></div>
+      ${all.map(([id,t])=>{
+        const [name,meaning]=tasks[id],ex=r.examples[id];
+        return html`<details class="cjm-row" data-task="${id}">
+          <summary><span class="cjm-line">
+            <span>${id} · ${name}</span><span><small>Факты</small>${t.observed}</span>
+            <span><small>Пробы</small>${t.runs}</span>
+            <span class="${t.conflicts||t.errors?'alert':''}"><small>Расхождения</small>${t.errors?'Ошибка':t.conflicts||(!t.observed?'—':'0')}</span>
+          </span></summary>
+          <p>${meaning}</p>
+          ${!t.observed&&html`<p>Подходящих фактов в срезе нет.</p>`}
+          ${ex.issues.length>0&&html`<p>Проверить вручную · ${links(ex.issues)}</p>`}
+          ${ex.seen.length>0&&html`<p>Примеры · ${links(ex.seen)}</p>`}
+          ${id==='CUT-02'&&html`<p>${r.matched?'Число заказов и сумма совпадают.':'Не удалось подтвердить итоги среза.'}</p>`}
+          ${id==='CUT-04'&&html`<p>${r.recovered?'Восстановлено ключей без повторов · '+r.keys:'Восстановление не подтверждено.'}</p>`}
+        </details>`
+      })}
+    </section>
+    <p>Для сверки использована локальная копия. Внешние операции отключены. Состояние заказов могло измениться с момента проверки.</p>`,token);
+}
+module.exports = {login,list,detail,cjm};

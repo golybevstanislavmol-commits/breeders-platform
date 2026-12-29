@@ -6,6 +6,7 @@ const {createHash}=require('node:crypto');
 // Only a completed site scan can introduce another 1C document reference.
 function synchronizer(store,env,{postgres=require('./source'),onec=require('./onec'),clock=Date.now,access}={}){
   const url=env.SHADOW_SOURCE_URL;
+  let lastAudit=null;
   let source=url?'syncing':'waiting',reader,reading=false,checking=false;
   let pauseUntil=0,ut='waiting',confirmed=false,dbId,owner=false,matched=false;
   if(url){
@@ -34,12 +35,20 @@ function synchronizer(store,env,{postgres=require('./source'),onec=require('./on
     try{
       store.clear();
       source='syncing';
-      const report=await postgres.scan(url,store.page,{ca:env.SHADOW_PG_CA});
+      const audit={};
+      const report=await postgres.scan(url,store.page,{ca:env.SHADOW_PG_CA,audit});
       if(report.source!==dbId)throw Error('SOURCE_CHANGED');
       store.publish(report,new Date(clock()).toISOString());
       matched=store.status().count===report.count;
       confirmed=true;source='ready';
       owner=access?await access.available().catch(()=>false):false;
+      if(matched&&report.count&&audit.control){
+        try{
+          lastAudit=await require('./replay').audit(store,audit,store.status().syncedAt);
+        }catch{
+          console.warn('Shadow CJM scan did not complete');
+        }
+      }
     }catch{
       source='error';confirmed=false;matched=false;owner=false;
       // Do not log connection strings, error objects or rows.
@@ -84,6 +93,6 @@ function synchronizer(store,env,{postgres=require('./source'),onec=require('./on
     if(reader)loop(document,10000);
     return async()=>{stopped=true;for(const h of handles)clearTimeout(h);await Promise.all(jobs)};
   }
-  return {site,document,start,status};
+  return {site,document,start,status,audit:()=>lastAudit};
 }
 module.exports={synchronizer};

@@ -1,6 +1,7 @@
 'use strict';
 const {DatabaseSync}=require('node:sqlite');
 const crypto=require('node:crypto');
+const {amounts}=require('./amount');
 
 // Only order IDs and the technical indexes are kept in clear text. Each payload
 // has its own nonce, and is authenticated against its purpose, order and revision.
@@ -26,7 +27,7 @@ function cipher(secret) {
 const refOf=r=>String(r.related?.ut?.ref||'').toLowerCase();
 function mismatch(row,ut){
   if(!ut)return false;
-  const total=Math.round(Number(row.order.total)*100)-(Number(row.order.details?.version)===2?0:Math.round(Number(row.order.points_used||0)*100));
+  const total=amounts(row.order)?.total;
   return !!(ut.deleted||!ut.posted||!Number.isSafeInteger(total)||total!==ut.totalCents);
 }
 function cleanText(x){return String(x??'').trim().toLocaleLowerCase('ru-RU').replaceAll('ё','е')}
@@ -139,6 +140,32 @@ function openStore(file,secret){
     });
   }
   const getRow=id=>decode(byId.get(id));
+  // A new comparison formula should not create a fake order change, invalidate
+  // local experiments, or leave the previous aggregate on disk.
+  if(get('amountFormula')!=='2')transaction(()=>{
+    const update=sql('UPDATE current SET differs=? WHERE id=?');
+    for(const {id} of sql('SELECT id FROM current WHERE linked=1').all()){
+      const row=getRow(id);
+      update.run(+mismatch(row,row.ut),id);
+    }
+    set('amountFormula','2');
+  });
+  // Pin IDs/revisions, not whole customer records. Subsequent 1C polls may
+  // archive a row while the read-only replay yields to other requests.
+  function pin(){
+    const ids=sql('SELECT id,version,failed FROM current WHERE gone=0 ORDER BY id').all();
+    const archived=sql('SELECT * FROM versions WHERE id=? AND version=?');
+    const earlier=sql('SELECT * FROM versions WHERE id=? AND version<? ORDER BY version DESC LIMIT 50');
+    return function*(){
+      for(const {id,version,failed} of ids){
+        const live=byId.get(id);
+        const row=decode(live.version===version?live:archived.get(id,version));
+        if(!row||row.removed)throw Error('SNAPSHOT');
+        row.failed=!!failed;delete row.draft;
+        yield {row,history:earlier.all(id,version).map(decode)};
+      }
+    };
+  }
   function draft(id,revision,value){
     const r=byId.get(id);
     if(!r||r.gone||r.version!==revision)return false;
@@ -166,7 +193,7 @@ function openStore(file,secret){
       coalesce(sum(failed),0) failed,coalesce(sum(linked),0) linked FROM current WHERE gone=0`).get(),
       changes:sql('SELECT count(*) n FROM versions').get().n,syncedAt:get('syncedAt')||null,utAt:get('utAt')||null};
   }
-  return {page,publish,next,reconcile,list,status,draft,bind,get:getRow,clear:()=>db.exec('DELETE FROM incoming'),
+  return {pin,page,publish,next,reconcile,list,status,draft,bind,get:getRow,clear:()=>db.exec('DELETE FROM incoming'),
     history:id=>sql('SELECT * FROM versions WHERE id=? ORDER BY version DESC LIMIT 50').all(id).map(decode),
     close:()=>db.close()};
 }

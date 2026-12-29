@@ -151,6 +151,14 @@ function createOnec({ url, user, password } = {}) {
     }
   }
   for(const type of ['delivery','stock'])read[type]=sample=>require('./replay/fieldReads')[type](requests(),sample);
+  read.directory=warehouses=>{
+    const get=requests();
+    // Only the two fixed catalogues used by V1. No order or recipient lookup.
+    return require('../src/onec/orderRouting').load((entity,fields,filter,limit)=>{
+      check(['Catalog_СтруктураПредприятия','Catalog_Склады'].includes(entity)&&limit<=501);
+      return get(entity,fields.join(','),filter,limit);
+    },warehouses);
+  };
   read.movements=orders=>require('./movements').movements(requests(),orders);
   read.prices=orders=>require('./replay/priceHistory').inspectPrices(requests(),orders);
   return read;

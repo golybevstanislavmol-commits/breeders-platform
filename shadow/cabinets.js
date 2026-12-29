@@ -1,9 +1,10 @@
 'use strict';
 
-const {html,frame,time,rub}=require('./view').helpers;
+const {html,frame,time,rub,orderStage,statusNames}=require('./view').helpers;
 const {amounts}=require('./amount');
 const labels={new:'Новые',confirmed:'Подтверждены',shipped:'В пути',delivered:'Доставлены',cancelled:'Отменены',other:'Другой статус'};
-const tags={new:'Новый',confirmed:'Подтверждён',shipped:'В пути',delivered:'Доставлен',cancelled:'Отменён',other:'Другой статус'};
+const tags={...statusNames,other:'Другой статус'};
+Object.assign(labels,{warehouse:'Переданы на склад',to_ship:'К отгрузке',prepared:'Подготовлены',partial:'Отгружены частично',shipped:'Отгружены'});
 const roles=require('./roles');
 const summaries=new WeakMap();
 
@@ -19,7 +20,7 @@ function summary(store){
   // currentOrders omits tombstones and already iterates newest IDs first.
   for(const {id,order,removed} of store.currentOrders()){
     if(removed||!order||!/^[1-9]\d{0,14}$/.test(id))continue;
-    const stage=Object.hasOwn(labels,order.status)?order.status:'other';
+    const stage=Object.keys(statusNames).find(key=>statusNames[key]===orderStage(order))||'other';
     counts[stage]++;
     total++;
     if(recent.length<6){
@@ -49,7 +50,7 @@ function trials(records,viewer){
 function team({store,status,session,send}){
   if(!roles.allowed(session.role,'/team',false))return send(403);
   const {counts,recent,total}=summary(store);
-  const active=counts.new+counts.confirmed+counts.shipped;
+  const active=total-counts.delivered-counts.cancelled-counts.other;
   return send(200,frame('Заказы отдела',html`<div class="cab-team">
     <div class="heading"><div><h1>Заказы отдела</h1>
       <p>${roles.title(session.role)} · ${status.syncedAt?'Обновлено '+time(status.syncedAt):'Ожидаем первую загрузку'}</p></div>

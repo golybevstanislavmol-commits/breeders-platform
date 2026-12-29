@@ -13,7 +13,7 @@ const clean=s=>String(s??'').trim();
 const name=p=>clean(p.name).split(/\s+(?:·|—|–|\|)\s+/).filter(part=>!trade.test(part)).join(' · ')||'Без названия';
 const gallery=p=>media.photos({image:p.cover,images:p.photos});
 const cover=p=>media.cover({image:p.cover,images:p.photos});
-const stockNames={yes:'В наличии',no:'Нет в наличии',unknown:'Наличие уточняется'};
+const stockNames={yes:'В наличии',no:'Под обеспечение',unknown:'Наличие уточняется'};
 function balanceFor(stocks,p){
   if(!stocks)return {state:p.in_stock===true?'yes':p.in_stock===false?'no':'unknown'};
   const balance=stocks.get(p.id);
@@ -88,7 +88,7 @@ module.exports=function catalogView({html,frame,rub,time},{snapshot,query=new UR
   function purchaseInfo(p){
     const {state,counts}=balanceFor(stocks,p);
     return html`<div class="catalog-buy">${amount(p)}
-      <span class="catalog-stock ${state==='yes'?'in':''}">${stockNames[state]}</span>
+      <span class="catalog-stock ${state==='yes'?'in':state==='no'?'supply':''}">${stockNames[state]}</span>
       ${counts&&html`<dl class="catalog-balances" aria-label="Остатки по складам">
         ${stores.map((store,i)=>html`<dt>${warehouseLabel(store)}</dt>
           <dd class="${counts[i]>0?'in':''}">${counts[i]==null?html`<span aria-label="Нет данных">—</span>`:units.format(counts[i]).replaceAll('\u00a0',' ')+' шт.'}</dd>`)}
@@ -223,3 +223,6 @@ module.exports=function catalogView({html,frame,rub,time},{snapshot,query=new UR
       })}
     </aside>`}`);
 };
+
+// Cart and checkout must use the same completeness rule as catalogue filters.
+module.exports.balanceFor=balanceFor;

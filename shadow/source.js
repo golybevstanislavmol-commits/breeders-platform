@@ -46,7 +46,7 @@ const fields = (names, nested = {}) => ({
 });
 const series = fields('id packs label expiry available');
 const shapes = {
-  items: [fields('product_id id sku name brand pack qty price base_price offerPrice offerTotal offerGift offerGiftQty ref variantRef packRef packKey unit gross discount gift cash redeemed earned shortage stockLabel lineId', {
+  items: [fields('product_id id sku name brand pack qty price base_price offerPrice offerTotal offerGift offerGiftQty ref variantRef packRef packKey unit gross discount gift autoGift cash redeemed earned shortage stockLabel lineId', {
     seriesChoice: [series]
   })],
   changes: [fields('label from to personal', { item: fields('sku fromQty toQty') })],
@@ -144,6 +144,16 @@ async function layout(db) {
     attrs.push(...columns(table, alias, alias + '__'));
   }
   join('users', 'buyer', 'buyer.id=o.user_id');
+  // Mark limited contacts so that old orders cannot prefill a new form.
+  // The live picker also rechecks this flag in its own read-only transaction.
+  const users=schema.get('users'),actions=schema.get('analytics_actions');
+  if(users?.has('is_admin')&&users.has('role'))
+    attrs.push(`NULLIF(buyer.is_admin OR buyer.role<>'breeder',false) AS buyer__unavailable`);
+  if(users?.has('desk_contact_id')&&['subject','result','id'].every(k=>actions?.has(k))){
+    attrs.push(`NULLIF(EXISTS(SELECT FROM (SELECT DISTINCT ON(a.subject) a.result FROM public.analytics_actions a
+      WHERE a.subject IN ('u'||buyer.id,'c'||buyer.desk_contact_id) ORDER BY a.subject,a.id DESC) last_action
+      WHERE last_action.result='stop'),false) AS buyer__stopped`);
+  }
   join('order_payment_checks', 'payment', 'payment.order_id=o.id');
   join('order_payment_pages', 'page', 'page.order_id=o.id');
   join('ut_orders', 'ut', 'ut.order_id=o.id');

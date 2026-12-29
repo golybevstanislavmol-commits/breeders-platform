@@ -7,22 +7,23 @@ const base='/manager/v2-orders';
 const {html,raw,rub}=require('../src/html');
 const {readFileSync}=require('node:fs');
 
-const assets=new Map(['deskLots.css','deskLots.js','checkoutAddress.js','deskNotes.js','loyaltyPoints.js','deskRedemption.js','productOffers.js','deskPoints.js','deskOffers.js','deskBuyerLookup.js','deskForm.js',
+const assets=new Map(['deskLots.css','deskLots.js','checkoutAddress.js','deskNotes.js','deskBuyerLookup.js','deskForm.js',
   'style.css','club.css','deskForm.css','deskAddress.js','deliveryCheckout.js','deliveryCheckout.css','v2Address.js','deskPrice.js','deskFilters.js','v2DeskPicker.js','v2Ord.css','v2Ord.js','v2Ship.js'].map(file=>
   [file==='style.css'?'/v2Base.css':'/'+file,{body:readFileSync(__dirname+'/../public/'+file,'utf8'),
     type:file.endsWith('.css')?'text/css':'text/javascript'}]));
 
 function buyerOf(row){
   const u=row?.related?.buyer,o=row?.order;
-  if(!u||row.removed||u.desk_guest||!Number.isSafeInteger(u.id)||u.id<1||
-     u.id!==o?.user_id||!normalize(u.phone)||!u.name)return null;
-  return {id:u.id,name:u.name,phone:normalize(u.phone),city:u.city,kind:o.details?.kind==='owner'?'owner':'breeder'};
+  if(!u||row.removed||u.stopped||u.unavailable||!Number.isSafeInteger(u.id)||u.id<1||
+     u.id!==o?.user_id||!normalize(u.phone)||(!u.name&&!u.desk_guest))return null;
+  return {id:u.id,name:u.name||'',phone:normalize(u.phone),city:u.city,kind:o.details?.kind==='owner'?'owner':'breeder',
+    ...(u.desk_guest&&{guest:true})};
 }
 // Reuse only the selected customer's own delivered address. Free-form
 // comments, door codes, other recipients and pickup locations stay out.
 function priorAddresses(row,buyer){
   const o=row?.order,d=o?.details;
-  if(!d||!buyer||o.status!=='delivered'||o.created_by||o.user_id!==buyer.id||
+  if(!d||!buyer||buyer.guest||row.related?.buyer?.stopped||o.status!=='delivered'||o.created_by||o.user_id!==buyer.id||
      !['delivery','courier'].includes(d.method)||d.for_other||d.recipientOther)return [];
   const phone=d.recipientPhone||d.phone;
   if(phone&&normalize(phone)!==buyer.phone)return [];
@@ -58,7 +59,7 @@ function receipt(order,role){
   if(order.draft)return frame(html`<section class="panel"><h1>Заявка сохранена в теневой версии</h1>
     <p>${order.buyer} · ${order.phone}</p><p>Цены рассчитаются после одобрения клиента.</p>
     ${order.items.map(i=>html`<p>${i.name} · ${i.pack} · арт. ${i.sku} · ${i.qty} шт.</p>`)}
-    <a href="${base}">Создать заказ</a></section>`,role);
+    <a href="${base}/new?repeat=${order.id}">Оформить после одобрения</a> · <a href="${base}">Создать заказ</a></section>`,role);
   const d=order.details;
   const {lines,summary}=require('../src/v2OrdViews');
   return frame(html`<section class="panel"><h1 class="h1">Заказ сохранён в теневой версии</h1>
@@ -66,10 +67,14 @@ function receipt(order,role){
     ${d.orderWarehouse&&html`<p>Склад заказа · ${require('../src/warehouseLabel')(d.orderWarehouse)}
       ${d.managerName&&html` · Менеджер 1С · ${d.managerName}`}</p>
       ${order.items.map(i=>html`<p>${i.sku} · ${i.seriesChoice?.map(l=>l.label+' × '+l.packs).join(', ')||'Автоподбор серий'}</p>`)}`}
+    ${d.divisionName&&html`<p>Подразделение 1С · ${d.divisionName}</p>`}
+    ${d.routingNotice&&html`<p role="status">${d.routingNotice} Подразделение не подтверждено.</p>`}
+    ${d.route&&html`<p>Маршрут · ${d.route}</p>`}
     ${lines(order.items,false,{manager:true})}
-    ${summary({...d,date:d.deskDate||d.date,comment:d.onecNotes?.delivery||d.comment,
+    ${summary({...d,shadow:true,date:d.deskDate||d.date,comment:d.onecNotes?.delivery||d.comment,
       orderNote:d.onecNotes?.order||d.orderNote},Math.round(order.total*100),order.points_used,false)}
-    <h2>Итого · ${rub(order.total)}</h2><a href="${base}">Создать ещё заказ</a></section>`,role);
+    <h2>${d.feeCents===null?'Без доставки':'Итого'} · ${rub(order.total)}</h2>
+    ${order.buyerSubject&&html`<a href="${base}/new?repeat=${order.id}">Повторить заказ</a> · `}<a href="${base}">Создать ещё заказ</a></section>`,role);
 }
 function checkout(){
   let worker,stamp,timer,seq=0,probe;
@@ -119,8 +124,8 @@ function checkout(){
     return {status:result.status,body:frame(result.problem?
       html`<p role="alert">${result.problem}</p><a href="${base}">Вернуться к выбору клиента</a>`:raw(result.form))};
   }
-  const place=({snapshot,buyer,sessionID,token,fields,expectedCents,pickup,customer=false})=>
-    request(snapshot,{buyer,sessionID,token,customer,desk:{fields,expectedCents,pickup}});
+  const place=({snapshot,buyer,sessionID,token,fields,expectedCents,pickup,overrides,customer=false})=>
+    request(snapshot,{buyer,sessionID,token,customer,desk:{fields,expectedCents,pickup,overrides:customer?undefined:overrides}});
   return {create,place,close,verify};
 }
 module.exports={frame,checkout,assets,receipt,buyerOf,priorAddresses,pathFor,base};

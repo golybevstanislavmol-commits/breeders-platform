@@ -63,11 +63,13 @@ function orderFields(previous,linked,managers=[],actorId,desk) {
   const available=desk?desk.warehouses.map(w=>[w.id,w.name]):stores.filter(([id])=>require('./onec/intake').warehouseFor(id));
   return html`<section class="df-box"${desk&&" data-approved-only"}>
     <h2><span>2</span>Данные заказа</h2>
-    ${!!managers.length&&html`<label>Менеджер 1С
+    ${desk?.pinned?html`<p>Менеджер 1С · <b>${desk.pinned.name}</b></p>`:
+      !!managers.length&&html`<label>Менеджер 1С
       <select name="order_manager" required>
         ${!managers.some(m=>m.id===actorId)&&html`<option value="" disabled selected>Выберите менеджера</option>`}
         ${managers.map(m=>html`<option value="${m.id}:${m.revision}" ${m.id===actorId&&'selected'}>${m.name}</option>`)}
       </select>
+      ${desk?.managerPreview&&html`<small>Выберите, в роли кого проверить заказ. После сохранения выбор останется до выхода из кабинета.</small>`}
       ${!desk&&html`<small>Укажем в заказе и счёте 1С. При первом заказе закрепим за ним клиента, если ответственного ещё нет.</small>`}
     </label>`}
     ${desk&&!managers.length&&html`<p class="df-warning">Нет менеджеров с действующей привязкой к 1С.</p>`}
@@ -163,7 +165,7 @@ function form({ base, token, key, cfg, client, managers, actorId, repeat = null,
   </div>`}
   <form class="df" method="post" action="${base}${edit ? '/' + edit.id + '/edit' : '/new'}" autocomplete="off" data-base="${base}"
     ${edit && 'inert'} ${cfg.shadow&&'data-shadow'}
-    data-delivery="${(dynamic||cfg.shadow) ? '' : deliveryPrice(cfg, 'courier', 0)}" data-free="${dynamic ? '' : cfg.free_from}"
+    data-delivery="${(dynamic||cfg.shadow&&!cfg.shadow.settings) ? '' : deliveryPrice(cfg, 'courier', 0)}" data-free="${dynamic ? '' : cfg.free_from}"
     data-client="${JSON.stringify(clientForForm(client) || null)}" data-stores="${JSON.stringify(stores)}">
     <input type="hidden" name="token" value="${token}">
     ${edit ? html`<input type="hidden" name="version" value="${edit.version}" data-order="${edit.id}" data-lines="${JSON.stringify(edit.lines)}"
@@ -193,7 +195,7 @@ function form({ base, token, key, cfg, client, managers, actorId, repeat = null,
         </div>
         ${edit ? buyerFields(client, previous) : html`<div id="df-find">
           <div class="df-row">
-            <input id="df-client" type="search" aria-label="Поиск клиента" placeholder="Питомник, имя или телефон" maxlength="160">
+            <input id="df-client" type="search" aria-label="Поиск клиента" placeholder="${cfg.shadow?'Заказ сайта или 1С, имя, питомник, телефон':'Питомник, имя или телефон'}" maxlength="160">
             <button type="button" class="df-link" id="df-create">+ Новый клиент</button>
           </div>
           <div class="df-results" id="df-clients" aria-live="polite"></div>
@@ -213,6 +215,7 @@ function form({ base, token, key, cfg, client, managers, actorId, repeat = null,
           </label>
         </fieldset>
       </section>
+      ${cfg.shadow&&html`<small id="df-pending" hidden>Сохраним заявку без цен. Оформление доступно после одобрения.</small>`}
       ${orderFields(previous,edit?.linked,edit?[]:managers,actorId,cfg.shadow)}
       <section class="df-box">
         <h2><span>3</span>Товары</h2>
@@ -224,10 +227,10 @@ function form({ base, token, key, cfg, client, managers, actorId, repeat = null,
         ${edit && (previous.offer
           ? html`<small class="df-offer">Состав, склад и цены закреплены по акции «${previous.offer.title}». Чтобы изменить товары, повторите заказ с актуальными акциями.</small>`
           : html`<small>Для товаров из заказа сохраняется их цена. Новые позиции добавляются по цене каталога.</small>`)}
-        ${!edit && html`<small id="df-offer-status" role="status" hidden></small>`}
+        ${!edit && !cfg.shadow && html`<small id="df-offer-status" role="status" hidden></small>`}
         ${productPicker()}
         <div id="df-cart"></div>
-        ${!edit && html`<div id="df-offer-gift" class="df-offer" hidden></div>`}
+        ${!edit && !cfg.shadow && html`<div id="df-offer-gift" class="df-offer" hidden></div>`}
       </section>
       <section class="df-box"${cfg.shadow&&" data-approved-only"}>
         <h2><span>4</span>Получение</h2>
@@ -289,7 +292,7 @@ function form({ base, token, key, cfg, client, managers, actorId, repeat = null,
           })}
         </select></label>
         ${edit?.linked && html`<small>Чтобы изменить способ оплаты, откройте карточку заказа.</small>`}
-        ${!edit && html`<div id="df-points" hidden>
+        ${!edit && !cfg.shadow && html`<div id="df-points" hidden>
           <b id="df-points-balance">Баллы покупателя</b>
           <small id="df-points-status" role="status"></small>
           <button type="button" class="df-link" id="df-points-retry" hidden>Обновить баланс</button>
@@ -318,9 +321,9 @@ function form({ base, token, key, cfg, client, managers, actorId, repeat = null,
         <b>${rub(edit.total - points + (previous.delivery_price || 0))}</b></div>`}
       <div aria-live="polite">
         <div class="df-row"><span id="df-count"></span><b id="df-cost"></b></div>
-        <div id="df-offer" class="df-offer" hidden></div>
+        ${!cfg.shadow&&html`<div id="df-offer" class="df-offer" hidden></div>`}
         ${points > 0 && html`<div class="df-row"><span>Списано баллами</span><b>−${rub(points)}</b></div>`}
-        ${!edit && html`<div class="df-row" id="df-points-used" hidden><span>Баллами</span><b></b></div>`}
+        ${!edit && !cfg.shadow && html`<div class="df-row" id="df-points-used" hidden><span>Баллами</span><b></b></div>`}
         <div class="df-row" id="df-delivery-cost"><span id="df-method"></span><b id="df-fee"></b></div>
         <small id="df-warehouse" hidden></small>
         <div class="df-row df-sum"><span id="df-caption">Итого</span><strong id="df-amount"></strong></div>
@@ -344,14 +347,14 @@ function form({ base, token, key, cfg, client, managers, actorId, repeat = null,
   <script src="/deskNotes.js?v=4" defer></script>
   <script src="/deskPrice.js?v=1" defer></script>
   <script src="/deskFilters.js?v=2" defer></script>
-  <script src="/deskLots.js?v=3" defer></script>
-  ${!edit && html`<script src="/loyaltyPoints.js?v=1" defer></script>
+  <script src="/deskLots.js?v=4" defer></script>
+  ${!edit && !cfg.shadow && html`<script src="/loyaltyPoints.js?v=1" defer></script>
     <script src="/deskRedemption.js?v=3" defer></script>
     <script src="/productOffers.js?v=1" defer></script>
     <script src="/deskPoints.js?v=4" defer></script>`}
-  <script src="/deskOffers.js?v=1" defer></script>
+  ${!cfg.shadow&&html`<script src="/deskOffers.js?v=1" defer></script>`}
   ${!edit && !repeat && html`<script src="/deskBuyerLookup.js?v=1" defer></script>`}
-  <script src="/deskForm.js?v=42" defer></script>`;
+  <script src="/deskForm.js?v=43" defer></script>`;
 }
 
 module.exports = { form, clientForForm };

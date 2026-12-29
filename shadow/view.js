@@ -34,6 +34,7 @@ const tokenField = token => html`<input type="hidden" name="token" value="${toke
 const orderPath = id => /^[0-9]+$/.test(String(id)) ? '/orders/'+id : null;
 const buyerOf = ({order,related}) => {
   const d = order.details || {}, saved = related?.buyer || {};
+  if(saved.stopped||saved.unavailable)return {name:saved.name||'Контакт недоступен'};
   const who = d.buyer || (d.for_other || d.recipientOther ? {} : d);
   return {name:who.name || who.recipientName || saved.name, phone:d.buyer_phone || who.phone || who.recipientPhone || saved.phone, email:saved.email};
 };
@@ -76,7 +77,7 @@ function modeBadge(training, title) {
   return '';
 }
 
-function login({error=false,training,catalogKind,review}={}) {
+function login({error=false,training,catalogKind,review,resume}={}) {
   return frame('Вход',html`<section class="panel login">
     <svg class="lock" width="42" height="42" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
     <rect x="4" y="10" width="16" height="12" rx="3"/><path d="M7 10V7a5 5 0 0 1 10 0v3M12 14v4"/></svg>
@@ -88,6 +89,7 @@ function login({error=false,training,catalogKind,review}={}) {
         training===true ? 'Введите телефон и пароль администратора тестового стенда. Здесь показаны учебные заказы.' :
         'Войдите для сверки заказов сайта и 1С.'}</p>
     <form method="post" action="/login">
+      ${resume&&html`<input type="hidden" name="resume" value="${resume}">`}
       ${review&&html`<input type="hidden" name="role" value="${review}">`}
       ${catalogKind&&html`<input type="hidden" name="catalog" value="${catalogKind}">`}
       <label>Телефон администратора<input type="tel" name="phone" inputmode="tel" autocomplete="username" maxlength="23" placeholder="+7 (000) 000-00-00" required></label>
@@ -189,7 +191,7 @@ function list({status,rows,total,page=1,pageSize=30,q='',token,manager=false,tri
       </form>
       ${q && html`<p class="found">Найдено · ${total}</p>`}
       ${rows.length ? html`${!manager&&html`<div class="order-row labels">
-        <span>Заказ</span><span>Покупатель</span><span>Статус</span><span class="amount">После баллов</span><span>Сверка с 1С</span><span>Изменено</span>
+        <span>Заказ</span><span>Покупатель</span><span>Статус</span><span class="amount">К оплате</span><span>Сверка с 1С</span><span>Изменено</span>
       </div>`}<ul class="orders">${rows.map(row=>orderLink(row,manager&&status.training===false))}</ul>` : html`<p class="empty">${empty}</p>`}
       ${pages>1 && html`<nav class="pager" aria-label="Страницы">
         ${page>1 && navigate('Назад',page-1)}<span>${page} из ${pages}</span>${page<pages && navigate('Далее',page+1)}
@@ -345,17 +347,22 @@ function detail({row,history=[],diagnostic,token,error,role}) {
   const restricted=role==='lead'||role==='manager';
   const o = row.order;
   const create=row.training===false&&require('./v2Checkout').pathFor(row);
+  const hidden=row.related?.buyer?.stopped||row.related?.buyer?.unavailable;
   return frame('Карточка заказа',html`
     <a class="back" href="/">← Все заказы</a>
     <div class="heading">
       <div><h1>Заказ № ${row.id}</h1>${modeBadge(row.training,'Учебный заказ')}<p>Создан · ${time(o.created_at)}<br>Версия ${row.revision} · ${time(row.changedAt)}</p></div>
-      <div class="actions">${create&&html`<a href="${create}">Создать заказ для клиента</a>`}<span class="tag syncing">${orderStage(o)}</span>${auditBadge(row)}</div>
+      <div class="actions">${create&&html`<a href="${create}">Создать заказ для клиента</a>
+      ${o.items?.length>0&&html`<a class="primary" href="/manager/v2-orders/new?repeat=${row.id}">Повторить заказ</a>`}`}<span class="tag syncing">${orderStage(o)}</span>${auditBadge(row)}</div>
     </div>
     ${row.removed && html`<p role="alert">Заказ отсутствует на сайте. Показана последняя сохранённая копия.</p>`}
+    ${restricted&&!row.pending&&!row.failed&&require('./replay/evidence').invoiceReason(row)==='amount'&&
+      html`<p role="alert">Сумма счёта отличается от суммы заказа. До приёма оплаты сверьте счёт и сумму для курьера.</p>`}
+    ${restricted&&row.ut?.deleted&&html`<p role="alert">Документ 1С помечен на удаление. Проверьте его перед обработкой.</p>`}
     <div class="columns"><div>${products(o)}${restricted?html`<section class="panel"><h2>Покупатель и доставка</h2>
-      ${fields([['Покупатель',buyerOf(row).name],['Телефон',buyerOf(row).phone],['Получение',label(methods,o.details?.method)],
+      ${hidden?'Связь с клиентом запрещена.':fields([['Покупатель',buyerOf(row).name],['Телефон',buyerOf(row).phone],['Получение',label(methods,o.details?.method)],
         ['Адрес',o.address||o.details?.address],['Дата',o.details?.date],['Способ оплаты',label(payments,o.details?.payment)]])}
-    </section>`:html`${contacts(row)}${settlement(row)}${log(row,history)}`}</div>
+    </section>`:html`${hidden?html`<p>Связь с клиентом запрещена.</p>`:contacts(row)}${settlement(row)}${!hidden&&log(row,history)}`}</div>
     <aside>${restricted?html`<section class="panel"><h2>Сумма заказа</h2><strong>${rub(netCents(o))}</strong></section>`:
       html`${invoicePanel(row,history,diagnostic)}${comparison(row)}${experiment(row,token,error)}`}</aside></div>`,token,row.training===false,role);
 }
@@ -515,7 +522,7 @@ function cjm({report:r,status,token,role}){
     </section>
     <p>Для сверки использована локальная копия. Внешние операции отключены. Состояние заказов могло измениться с момента проверки.</p>`,token,status.training===false,role);
 }
-const helpers={html,frame,rub,time};
+const helpers={html,frame,rub,time,orderStage,statusNames};
 const catalog=options=>require('./catalogView')({...helpers,
   frame:(title,body,token)=>frame(title,body,token,options.canCreate,options.role)},options);
 module.exports = {login,list,detail,cjm,catalog,helpers,html,frame,chooser};

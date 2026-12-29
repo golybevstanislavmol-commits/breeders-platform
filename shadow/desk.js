@@ -8,67 +8,90 @@ const {normalize}=require('./access');
 const lookup=require('./deskLookup');
 const {frame,base}=require('./v2Checkout');
 
-function page(options,session,client=null){
+async function optionsFor(desk){
+  const [options,settings]=await Promise.all([desk.options(),desk.terms?.settings()]);
+  return {...options,settings};
+}
+function page(options,session,client=null,repeat=null){
   const key=randomUUID();
   session.forms??=new Map();
   if(session.forms.size>=30)session.forms.delete(session.forms.keys().next().value);
   const pickup=options.pickup||[];
-  session.forms.set(key,{pickup});
-  const cfg={shadow:options,courier:true,slots:[],payments:['qr_cash','online'],pickup:!!pickup.length,
-    pickup_points:pickup.map(p=>p.point),pickup_locations:pickup.map(p=>({...p,enabled:true}))};
+  const settings=options.settings;
+  const managers=options.managers||[];
+  const own=managers.find(m=>m.id&&m.id===Number(session.identity?.id));
+  const pinned=session.role==='manager'?(own||session.profile?.actor):null;
+  const actorId=pinned?.id??own?.id;
+  session.forms.set(key,{pickup,settings,repeat:repeat?.id,subject:repeat&&client?.subject,actor:pinned?.value});
+  const cfg={courier:true,slots:[],payments:['qr_cash','online'],...settings,
+    shadow:{...options,pinned,managerPreview:session.role==='manager'&&!pinned},
+    pickup:!!pickup.length,pickup_points:pickup.map(p=>p.point),pickup_locations:pickup.map(p=>({...p,enabled:true}))};
+  if(!cfg.pickup)cfg.courier=true;
   return frame(html`<h1 class="h1">Создать заказ</h1>
-    ${form({base,token:session.token,key,cfg,managers:options.managers,client})}`,session.role);
+    ${form({base,token:session.token,key,cfg,managers,actorId,client,repeat})}`,session.role);
 }
-function compose(snapshot,b){
+function compose(snapshot,b,draft){
   let lines;
   try{lines=JSON.parse(b.lines)}catch{}
   if(!Array.isArray(lines)||!lines.length||lines.length>100||
      !lines.every(l=>Number.isSafeInteger(l?.id)&&Number.isInteger(l.qty)&&l.qty>0&&l.qty<=999)||
      new Set(lines.map(l=>l.id)).size!==lines.length)return {error:'Проверьте состав заказа и количество упаковок.'};
   const catalog=new Map(lookup.catalog(snapshot).map(p=>[p.id,p]));
-  const fields={},items=[];
+  const fields={},items=[],overrides=[];
   let expectedCents=0;
   for(const l of lines){
     const {id,qty}=l,p=catalog.get(id);
     if(!p||(p.sku||'')!==(l.sku||''))return {error:'Фасовка изменилась. Подберите товар заново.',productChange:{id,price:null}};
-    if(b.subject==='new'){
+    if(draft){
       items.push({id,qty,sku:p.sku,name:p.name,pack:p.pack});
       continue;
     }
     if(l.price!==p.price)return {error:'Цена изменилась. Проверьте состав.',productChange:{id,price:p.price}};
     let amount=p.price;
-    if(p.manualPrice){
+    if(p.manualPrice||l.customPrice!=null){
       amount=price(l.customPrice);
       if(!amount)return {error:'Назначьте цену за упаковку · '+p.sku};
-      fields['manual_'+id]=l.customPrice;
-    }else if(l.customPrice!=null)return {error:'Цену можно назначить только для товара без цены.'};
+      if(p.manualPrice)fields['manual_'+id]=l.customPrice;
+      else if(amount!==p.price)overrides.push({id,from:Math.round(p.price*100),to:Math.round(amount*100)});
+    }
     fields['qty_'+id]=String(qty);
     expectedCents+=Math.round(amount*100)*qty;
-    items.push({id,qty,sku:p.sku,seriesChoice:l.seriesChoice});
+    items.push({id,qty,sku:p.sku,price:p.price,seriesChoice:l.seriesChoice});
   }
   if(!Number.isSafeInteger(expectedCents)||expectedCents>=1e14)return {error:'Проверьте итоговую сумму.'};
-  return {items,fields,expectedCents};
+  return {items,fields,expectedCents,overrides};
 }
 async function order({b,session,sid,store,desk,snapshot,checkout}){
-  const composed=compose(snapshot,b);
+  const entry=session.forms.get(b.key);
+  if((entry.repeat||'')!==(b.repeat_id||'')||entry.repeat&&b.subject!==entry.subject)
+    return {error:'Проверьте покупателя и исходный заказ.'};
+  if(b.expected_offer||b.points&&b.points!=='0'||b.redeem&&b.redeem!=='0')return {error:'Обновите форму заказа.'};
+  const selected=b.subject==='new'?null:await lookup.resolveBuyer(store,b.subject,desk.buyers,b.name);
+  const composed=compose(snapshot,b,b.subject==='new'||selected?.pending);
   if(composed.error)return composed;
-  const {items,fields,expectedCents}=composed;
+  const {items,fields,expectedCents,overrides}=composed;
   if((b.kennel_names||'').length>150)return {error:'Сократите название питомника.'};
   if(b.subject==='new'){
     const phone=normalize(b.phone),buyer=b.name?.trim();
     if(!phone||!buyer||buyer.length>120)return {error:'Укажите имя и телефон покупателя.'};
-    if(lookup.clients(store,{phone}).conflict)return {error:'Клиент уже есть в архиве.',phoneConflict:true};
+    if((await lookup.clients(store,{phone},desk.buyers)).conflict)return {error:'Клиент уже есть в архиве.',phoneConflict:true};
     return {record:{id:b.key,draft:true,phone,buyer,kennel:b.kennel_names,items}};
   }
-  const selected=lookup.resolveBuyer(store,b.subject);
+  if(selected?.pending){
+    if(entry.repeat||!selected.buyer?.phone||!selected.buyer?.name)return {error:'Проверьте данные заявки.'};
+    return {record:{id:b.key,draft:true,buyer:selected.buyer.name,phone:selected.buyer.phone,
+      buyerSubject:b.subject,kennel:b.kennel_names,items}};
+  }
   if(!selected)return {error:'Выберите клиента заново.'};
   const pickup=b.method==='pickup',date=pickup?'':b.date||'';
   const point=pickup&&/^(0|[1-9]\d{0,3})$/.test(b.point)&&session.forms.get(b.key).pickup[+b.point];
   if(pickup?!point:b.method!=='courier'||!b.city?.trim()||!b.street?.trim())
     return {error:'Укажите пункт самовывоза или адрес доставки.'};
   if(date&&(!validDay(date)||date<moscowDay()))return {error:'Проверьте дату доставки.'};
-  if(!['qr_cash','online'].includes(b.payment)||b.points&&b.points!=='0')
-    return {error:'Выберите способ оплаты без списания баллов.'};
+  if(!entry.settings&&!['qr_cash','online'].includes(b.payment))return {error:'Выберите способ оплаты.'};
+  const actor=session.role==='manager'&&(entry.actor||session.profile?.actor?.value);
+  if(actor&&b.order_manager&&b.order_manager!==actor)return {error:'Ответственный не соответствует роли менеджера.'};
+  if(!['me','other',undefined].includes(b.who))return {error:'Проверьте получателя.'};
   if((b.onec_comment||'').length>2000||(b.onec_delivery||'').length>2000)
     return {error:'Сократите комментарий до 2000 символов.'};
   Object.assign(fields,{method:pickup?'pickup':'delivery',payment:b.payment,redeem:'0',
@@ -79,27 +102,53 @@ async function order({b,session,sid,store,desk,snapshot,checkout}){
     if((b[k]||'').length>max)return {error:'Проверьте длину полей адреса.'};
     fields[k]=(b[k]||'').trim();
   }
-  const verified=await desk.validate({orderWarehouse:b.orderWarehouse,order_manager:b.order_manager,date,items,pickup:point||undefined});
+  const verified=await desk.validate({snapshot,orderWarehouse:b.orderWarehouse,order_manager:actor||b.order_manager,date,items,pickup:point||undefined});
   if(verified.error)return verified;
-  const result=await checkout.place({snapshot,buyer:selected.buyer,sessionID:sid,token:session.token,fields,expectedCents,
+  const terms=desk.terms?await desk.terms.validate(b,expectedCents/100,entry):null;
+  if(terms?.error)return terms;
+  if(terms)fields.payment=terms.workerPayment;
+  const result=await checkout.place({snapshot,buyer:selected.buyer,sessionID:sid,token:session.token,fields,expectedCents,overrides,
     pickup:point&&{city:point.city,address:point.address,hours:point.hours}});
   if(!result.order)return {error:result.problem||'Обновите состав заказа.'};
   const record=result.order;
+  if(record.points_used||record.details?.discount||record.items.some(l=>l.gift||l.redeemed||l.discount))
+    return {error:'Условия расчёта изменились. Проверьте сумму без дополнительных условий.'};
   const checked=new Map(verified.items.map(l=>[l.id,l]));
   if(record.items.length!==checked.size||record.items.some(l=>{
     const p=checked.get(l.id);
     return !p||p.qty!==l.qty||(p.sku||'')!==(l.sku||'');
   }))return {error:'Состав изменился. Обновите товары.'};
   for(const line of record.items){
-    const choice=checked.get(line.id).seriesChoice;
-    if(choice)line.seriesChoice=choice.map(({label,packs})=>({label,packs}));
+    const {seriesChoice:choice,shortage}=checked.get(line.id);
+    const rate=overrides.find(r=>r.id===line.id);
+    if(rate){
+      if(line.unit!==rate.to)return {error:'Проверьте ручную цену.'};
+      Object.assign(line,{manual:true,manualPrice:true,base_price:rate.from/100});
+    }
+    if(shortage)line.shortage=shortage;
+    if(choice)line.seriesChoice=choice.map(({key,label,packs})=>({key,label,packs}));
     // The worker has no live inventory. Only show the checked source state.
-    line.stockLabel=choice?'Серии проверены, без резерва':null;
+    line.stockLabel=shortage?'Под обеспечение · '+shortage+' шт. · без резерва':choice?'Серии проверены, без резерва':null;
   }
   Object.assign(record.details,{orderWarehouse:verified.orderWarehouse,managerName:verified.manager?.name,
     onec_manager_id:verified.manager?.id,managerRevision:verified.manager?.revision,deskDate:date,
     pickup_location:point||undefined,kennel:b.kennel_names,onecNotes:{order:b.onec_comment,delivery:pickup?'':b.onec_delivery}});
+  if(terms){
+    const fee=terms.fee==null?null:Math.round(terms.fee*100);
+    Object.assign(record.details,{point:point?.point,feeCents:fee,interval:terms.slot,payment:terms.payment,
+      paymentLabel:terms.paymentLabel,onecPaymentForm:terms.onecPaymentForm,route:terms.route,
+      divisionName:terms.division,routingNotice:terms.routingNotice});
+    record.total=(expectedCents+(fee||0))/100;
+  }
   record.id=b.key;
+  record.buyerSubject=selected.subject||b.subject;
+  if(entry.repeat)record.repeatedFrom=entry.repeat;
+  if(session.role==='manager'&&verified.manager){
+    session.profile??={};
+    if(session.profile.actor&&session.profile.actor.value!==verified.manager.value)
+      return {error:'Ответственный не соответствует роли менеджера.'};
+    session.profile.actor=verified.manager;
+  }
   return {record};
 }
 async function submit(ctx){
@@ -165,4 +214,4 @@ async function geoCheck(){
   const live=r.choices.filter(i=>i.source==='Яндекс Геосаджест');
   return {status:r.providerStatus,reason:r.providerReason,count:live.length,house:live.some(i=>i.hasHouse)};
 }
-module.exports={page,submit,diagnostics,geoCheck};
+module.exports={page,optionsFor,submit,diagnostics,geoCheck};

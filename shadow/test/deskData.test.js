@@ -98,6 +98,19 @@ if(process.env.NODE_ENV==='test'&&process.env.TEST_DATABASE_URL){
       assert.equal(unpriced.store_stock[store],5);
       assert.ok((await active.validate({items:[{id:3,qty:5,sku:'Z',
         seriesChoice:[{key:unpriced.series[0].key,packs:5}]}],orderWarehouse:store,order_manager:'2:9'})).items);
+      const report=await require('../source').readCatalog(url.href);
+      const snapshot=require('../catalog').build(report,report.source,Date.now());
+      const submit=()=>active.validate({snapshot,items:[{id:1,qty:1,sku:'A',price:100},
+        {id:3,qty:1,sku:'Z',price:0}],orderWarehouse:'СПБ',order_manager:'2:9'});
+      assert.deepEqual((await submit()).items.map(l=>l.shortage),[1,1]);
+      // Only the fixture writer modifies this temporary database.
+      await db.query('UPDATE products SET onec_units=5 WHERE id=3');
+      assert.match((await submit()).error,/Фасовка изменилась/);
+      await db.query('UPDATE products SET onec_units=4 WHERE id=3');
+      await db.query('UPDATE products SET price=100.01 WHERE id=1');
+      assert.match((await submit()).error,/прайсе/);
+      await db.query('UPDATE products SET price=100 WHERE id=1');
+      assert.equal((await submit()).items.length,2);
       assert.deepEqual(options.warehouses,[{id:store,name:'Москва'},{id:'СПБ',name:'Санкт-Петербург'}]);
       assert.deepEqual(options.managers,[{id:1,name:'Имя 1',revision:9,value:'1:9'},
         {id:2,name:'Имя 2',revision:9,value:'2:9'}]);

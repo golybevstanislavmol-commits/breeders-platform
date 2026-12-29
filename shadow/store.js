@@ -192,12 +192,16 @@ function openStore(file,secret){
       return {rows:sql('SELECT * FROM current ORDER BY changed DESC,id DESC LIMIT ? OFFSET ?').all(size,offset).map(decode),
         total:sql('SELECT COUNT(*) n FROM current').get().n};
     }
+    const explicit=needle.match(/^(?:заказ\s*[№#]?|[№#])\s*(\S+)$/u);
+    const exact=explicit?.[1]||(/^\d{1,9}$/.test(needle)&&getRow(needle)?needle:null);
     const rows=[];let total=0;
     for(const item of sql('SELECT * FROM current ORDER BY changed DESC,id DESC').iterate()){
       const r=decode(item),b=r.related?.buyer;
-      const terms=[r.id,r.ut?.number,r.related?.ut?.number,b?.name,b?.phone,r.order.status,r.order.address,
-        r.order.details?.name,r.order.details?.recipientName,r.order.details?.recipientPhone];
-      if(!terms.some(v=>cleanText(v).includes(needle)))continue;
+      const numbers=[r.id,r.ut?.number,r.related?.ut?.number];
+      const contacts=b?.stopped||b?.unavailable?[]:[b?.phone,r.order.address,r.order.details?.name,
+        r.order.details?.recipientName,r.order.details?.recipientPhone];
+      if(exact?!numbers.some(v=>cleanText(v)===exact):
+        ![...numbers,b?.name,r.order.status,...contacts].some(v=>cleanText(v).includes(needle)))continue;
       if(total++>=offset&&rows.length<size)rows.push(r);
     }
     return {rows,total};

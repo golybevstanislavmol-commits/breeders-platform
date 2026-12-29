@@ -117,3 +117,15 @@ test('Повторы после прерывания не задваивают �
   assert.equal(sync.status().readOnly,true);assert.equal(s.get(12).ut.ref,ref);
   await sync.site();assert.equal(s.get(12).revision,2);
 });
+
+test('Номер заказа и номер УТ не подменяются цифрами чужого адреса и телефона',t=>{
+  const s=connect(t),first=sample(100),second=sample(1001);
+  first.related.ut.number='00УТ-019766';
+  second.order.address='Дом 100';
+  s.page([first,second]);
+  s.publish({...report,count:2},stamp);
+  for(const q of ['100','№ 100','Заказ №100','#100','№ 00ут-019766'])
+    assert.deepEqual(s.list(q).rows.map(x=>x.id),['100']);
+  assert.equal(s.list('#10').total,0);
+  assert.equal(s.list('Дом 100').total,1);
+});

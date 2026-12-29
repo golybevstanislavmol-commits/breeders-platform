@@ -1,0 +1,87 @@
+'use strict';
+// Fixed private acceptance case. Never expose an identity, raw message or
+// HTML. The V2 worker rolls back. A local sink replaces the trial writer.
+const {randomUUID}=require('node:crypto');
+const lookup=require('./deskLookup');
+const repeats=require('./deskRepeat');
+const deskForm=require('./desk');
+const {buyerOf,receipt}=require('./v2Checkout');
+const {normalize}=require('./access');
+const {invoiceReason}=require('./replay/evidence');
+
+async function check({store,snapshot,desk,checkout}){
+  const row=store.get('100'),other=store.get('22');
+  const u=row?.related?.buyer, result={found:!!row,guest:!!u?.desk_guest,linked:!!u&&u.id===row.order.user_id,
+    stopped:!!u?.stopped,unavailable:!!u?.unavailable,validPhone:!!normalize(u?.phone),eligible:!!buyerOf(row),
+    invoiceMismatch:!!other&&!other.pending&&!other.failed&&invoiceReason(other)==='amount'};
+  let step='search';
+  try{
+    if(!row||!desk.buyers)return result;
+    const card=await lookup.client(store,'u'+row.order.user_id,desk.buyers);
+    if(!card)return {...result,missing:'profile'};
+    result.archive=card.subject.startsWith('c');
+    for(const [key,q] of Object.entries({site:'№ 100',number:'100',ut:'00УТ-019766',name:card.name,part:card.name?.split(' ')[0]?.slice(0,6),phone:card.phone})){
+      const {items}=await lookup.clients(store,{q},desk.buyers);
+      result[key]=items.some(c=>c.subject===card.subject);
+    }
+    step='identity';
+    const selected=await lookup.resolveBuyer(store,card.subject,desk.buyers,card.name);
+    result.identity=!selected?.pending&&selected?.buyer.id===row.order.user_id;
+    step='history';
+    result.history=(await repeats.history(store,desk,card.subject)).some(r=>r.ref==='100');
+    step='repeat';
+    const session={role:'manager',token:randomUUID()};
+    const request={store,desk,snapshot,session,id:'100'};
+    const preset=await repeats.load(request);
+    if(!preset?.repeat)return {...result,missing:'repeat'};
+    const {client,repeat}=preset;
+    result.sameClient=client.subject===card.subject;
+    result.mapped=repeat.lines.filter(l=>l.p).length;
+    result.composition=repeat.lines.length===3&&[['34100009',3],['34100013',6],['34100028',1]]
+      .every(([sku,n])=>repeat.lines.some(l=>l.p?.sku===sku&&l.qty===n));
+    if(!result.composition)return result;
+    step='options';
+    const opts=await deskForm.optionsFor(desk);
+    const markup=deskForm.page(opts,session,client,repeat);
+    result.form=markup.includes('name="repeat_id" value="100"')&&!/deskOffers|deskPoints|df-points|df-offer/.test(markup);
+    const orderWarehouse='Варшавка';
+    const lines=repeat.lines.map(({p,qty})=>({id:p.id,sku:p.sku,price:p.price,qty,
+      ...(p.sku==='34100028'&&p.manualPrice?{customPrice:'8017'}:{})}));
+    step='inventory';
+    const stock=await desk.inventory({ids:lines.map(l=>l.id),store:orderWarehouse});
+    const bag=lines.find(l=>l.sku==='34100028');
+    const state=stock.items.find(i=>i.id===bag.id);
+    const lot=state?.series?.find(l=>l.packs>0);
+    if(lot&&state.tracked&&!state.unknown&&!state.stale&&!state.stockOnly&&!state.stockUnknown)
+      bag.seriesChoice=[{key:lot.key,packs:1}];
+    const zero=stock.items.filter(i=>!i.stockUnknown&&i.availableUnits===0);
+    result.zero=zero.length;
+    const point=opts.pickup.findIndex(p=>/москв/i.test(p.city+' '+p.point));
+    const b={key:[...session.forms.keys()][0],repeat_id:'100',subject:client.subject,order_manager:opts.managers[0].value,
+      method:'pickup',orderWarehouse,point:String(Math.max(0,point)),payment:opts.settings.payments[0],
+      expected_delivery:'0',who:'me',lines:JSON.stringify(lines)};
+    let saved,count=0;
+    const ctx={b,session,sid:randomUUID(),desk,snapshot,checkout,valid:()=>true,store:{saveTrial:r=>{count++;saved=r;return true}}};
+    step='submit';
+    const response=await deskForm.submit(ctx);
+    if(!saved){
+      const codes=[['цена в прайсе','rate'],['фасов','package'],['свеж','stock'],['сери','series'],
+        ['оплат','payment'],['достав','delivery'],['клиент','buyer'],['покупател','buyer'],['состав','items'],['менеджер','manager']];
+      return {...result,missing:codes.find(([s])=>response.error?.toLowerCase().includes(s))?.[1]||'submit'};
+    }
+    result.submitted=saved.repeatedFrom==='100'&&saved.buyerSubject===card.subject;
+    result.idempotent=(await deskForm.submit(ctx)).url===response.url&&count===1;
+    result.total=saved.total;
+    result.routing=!!saved.details.divisionName;
+    result.routingNotice=!!saved.details.routingNotice;
+    result.shortage=saved.items.reduce((n,l)=>n+(l.shortage||0),0);
+    result.covered=zero.every(i=>saved.items.some(l=>l.id===i.id&&l.qty===l.shortage));
+    const line=saved.items.find(l=>l.id===bag.id);
+    result.manual=!!line?.manual&&line.unit===801700;
+    result.lot=!!lot&&line?.seriesChoice?.[0]?.key===lot.key;
+    result.receipt=receipt(saved,'manager').includes('Повторить заказ');
+    result.unchanged=store.get('100')?.revision===row.revision;
+    return result;
+  }catch{return {...result,failed:step}}
+}
+module.exports={check};

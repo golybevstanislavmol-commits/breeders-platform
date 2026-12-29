@@ -34,7 +34,7 @@ function mockDesk(){
 
 async function fixture(t){
   const store=openStore(':memory:',randomBytes(32).toString('base64url'));
-  const row={id:'42',events:[],order:{id:42,user_id:27,status:'delivered',total:'3000',
+  const row={id:'42',events:[],order:{id:42,user_id:27,status:'delivered',total:'3000',items:[{product_id:1,sku:priced.sku,qty:2,price:3999},{product_id:2,sku:manual.sku,qty:1,price:8017}],
     details:{method:'courier',addr:{city:'Москва',street:'Тестовая, 1',flat:'8',intercom:'private-door'}}},
     related:{buyer:{id:27,name:'Тестовый покупатель',phone:'+79000000001',city:'Москва',email:'private-email'}}};
   store.page([row]);
@@ -155,7 +155,7 @@ test('Сохранение отклоняет подмену цены, поку�
     {key:randomUUID()}, {lines:'[]'}, {lines:JSON.stringify([priced,priced])},
     {subject:'u28'}, {subject:'c27'}, {order_manager:'7:2'}, {orderWarehouse:'Чужой склад'},
     {lines:JSON.stringify([{...priced,qty:0}])}, {lines:JSON.stringify([{...priced,price:0}])},
-    {lines:JSON.stringify([{...priced,price:1}])}, {lines:JSON.stringify([{...priced,customPrice:'1'}])},
+    {lines:JSON.stringify([{...priced,price:1}])}, {lines:JSON.stringify([{...priced,customPrice:'-1'}])},
     {lines:JSON.stringify([{...manual,customPrice:''}])}, {lines:JSON.stringify([{...manual,customPrice:'0,00'}])},
     {lines:JSON.stringify([{...manual,customPrice:'0'}])}, {lines:JSON.stringify([{...priced,sku:manual.sku}])},
     {lines:JSON.stringify([{...manual,seriesChoice:[{key:'f'.repeat(32),packs:1}]}])}
@@ -207,7 +207,7 @@ test('Нативная форма и расчёт V2 сохраняют смеш
   assert.equal(line.unit,801725);
   assert.equal(line.manual,true);
   assert.equal(line.base_price,0);
-  assert.deepEqual(line.seriesChoice,[{label:lot.label,packs:1}]);
+  assert.deepEqual(line.seriesChoice,[{key:lot.key,label:lot.label,packs:1}]);
   assert.equal(result.details.orderWarehouse,warehouse);
   assert.equal(result.details.managerName,manager.name);
   assert.equal(result.details.managerRevision,1);
@@ -221,4 +221,63 @@ test('Нативная форма и расчёт V2 сохраняют смеш
   assert.doesNotMatch(html,/Начислим баллов|Тестовый пункт|Уточняем/);
   assert.doesNotMatch(html,/private-/);
   assert.deepEqual(store.get('42'),before);
+});
+
+test('Повтор с карточки и по старой ссылке заново выбирает цены, адреса и серии',async t=>{
+  const {login,visit,store,before}=await fixture(t);
+  const {html,token}=await login();
+  assert.doesNotMatch(html,/deskPoints|deskOffers|df-points|df-offer|Списать баллов/);
+  assert.equal((await visit(base+'/clients?info=points',{token,subject:client})).status,404);
+  const card=await (await visit('/orders/42')).text();
+  assert.match(card,/new\?repeat=42">Повторить заказ/);
+  const history=await (await visit(base+'/history',{token,subject:client})).json();
+  assert.deepEqual(history.items.map(x=>x.ref),['42']);
+  const link=await visit('/manager/orders/new?team=1&repeat=42&subject=u27');
+  assert.equal(link.headers.get('location'),base+'/new?repeat=42&subject=u27');
+  const page=await (await visit(link.headers.get('location'))).text();
+  assert.match(page,/Повтор заказа/);
+  assert.match(page,/name="repeat_id" value="42"/);
+  assert.match(page,/34100028/);
+  assert.match(page,/6354/);
+  assert.match(page,/Тестовая, 1/);
+  assert.doesNotMatch(page,/private-door|private-email|customPrice/);
+  const key=page.match(/name="key" value="([^"]+)"/)[1];
+  const post={...order({token,key},[priced,manual]),repeat_id:'42'};
+  await rejected(await visit(newPath,{...post,repeat_id:'43'}));
+  assert.equal((await visit(base+'/new?repeat=42&subject=u28')).status,404);
+  const url=await saved(await visit(newPath,post));
+  const result=await (await visit(url)).text();
+  assert.match(result,/Повторить заказ/);
+  assert.doesNotMatch(result,/списание баллов|начислим|скидка/i);
+  const repeat=await (await visit(base+'/new?repeat='+url.split('/').pop())).text();
+  assert.match(repeat,/34100028/);
+  assert.deepEqual(before,store.get('42'));
+});
+
+test('Правка обычной цены действует только в конкретной пробе и не меняет прайс',async t=>{
+  const {login,visit,store,form}=await fixture(t);
+  const f=await login();
+  const body=order(f,[{...priced,customPrice:'6000,10',qty:2}]);
+  await rejected(await visit(newPath,{...body,points:'30'}));
+  await rejected(await visit(newPath,{...body,expected_offer:'old'}));
+  const url=await saved(await visit(newPath,body));
+  const first=store.trial(url.split('/').pop());
+  assert.equal(first.total,12000.2);
+  assert.equal(first.items[0].base_price,6354);
+  assert.equal(first.items[0].manual,true);
+  const next=await saved(await visit(newPath,order(await form())));
+  assert.equal(store.trial(next.split('/').pop()).total,6354);
+});
+
+test('Нельзя продать прошлый автоподарок или подменить фасовку с тем же артикулом',async t=>{
+  const {report}=await fixture(t);
+  const snapshot=build(report,'test',Date.now());
+  const p=report.rows[0],packKey=[p.onec_ref,p.onec_variant,p.onec_pack,p.onec_units].join('/');
+  const {linesOf}=require('../deskRepeat');
+  const line={id:p.id,sku:p.sku,qty:3,autoGift:1,packKey};
+  const [current]=linesOf(snapshot,[line]);
+  assert.equal(current.p.id,p.id);
+  assert.equal(current.qty,2);
+  assert.equal(linesOf(snapshot,[{...line,qty:1}]).length,0);
+  assert.equal(linesOf(snapshot,[{...line,packKey:packKey+'0'}])[0].p,null);
 });

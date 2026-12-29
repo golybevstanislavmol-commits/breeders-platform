@@ -27,6 +27,7 @@ async function assigned(rows,db){
 
 const {createHash}=require('node:crypto');
 const token=id=>createHash('sha256').update(id).digest('hex').slice(0,32);
+const seriesGroup=p=>token(p.onec_ref+'/'+(p.onec_variant||zero));
 const forEditor=choice=>choice?.map(({id,packs,label})=>({key:token(id),packs,label}));
 function validChoice(choice){
   return Array.isArray(choice)&&choice.length>0&&choice.length<=100&&
@@ -50,7 +51,7 @@ function forProduct(p,store,day,disabled){
   const result={id:p.id,sku:p.sku,series:[]};
   if(p.tracked===false)return result;
   if(!p.tracked)return {...result,unknown:true};
-  const units=p.onec_units,group=token(p.onec_ref+'/'+(p.onec_variant||zero));
+  const units=p.onec_units,group=seriesGroup(p);
   const available=availableUnits(p,store);
   const limit=Math.max(0,Math.floor(available/units));
   Object.assign(result,{tracked:true,units,group,limit,availableUnits:available});
@@ -208,4 +209,4 @@ async function apply(db,items,json,details,order,resolveWarehouse=warehouseFor){
     if(item.seriesChoice.length!==choice.length)fail(item.name+' · серия недоступна на этом складе или на выбранную дату. Выберите серии заново.',item,choice);
   }
 }
-module.exports={search,assigned,apply,validChoice,forEditor,notice,alternatives,forProduct};
+module.exports={search,assigned,apply,validChoice,forEditor,notice,alternatives,forProduct,seriesGroup};

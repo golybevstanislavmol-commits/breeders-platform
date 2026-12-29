@@ -146,7 +146,7 @@
   // fields. The legacy quote and delivery-ticket flow is not started.
   window.deliveryAddress = {toHouse, suggestions};
 
-  window.deliveryCheckout = function (form, refresh, fields, oneLine) {
+  window.deliveryCheckout = function (form, refresh, fields, oneLine, localQuote) {
     const panel = form.querySelector('[data-delivery-checkout]');
     const ticket = panel.querySelector('[name=delivery_ticket]');
     const status = panel.querySelector('.dc-status');
@@ -155,7 +155,7 @@
     const retry = panel.querySelector('.dc-retry');
     const field = name => form.elements.namedItem(name);
     const city = field('city'), street = field('street');
-    const closeSuggestions = suggestions(city, street, refresh, fields, oneLine);
+    const closeSuggestions = localQuote?()=>{}:suggestions(city, street, refresh, fields, oneLine);
     let timer, pending, key, lastAddress, selected = panel.dataset.initialDate;
     let state, current, calculatedAt;
     // В рабочем месте дата остаётся доступна и при сохранении прежнего тарифа.
@@ -202,10 +202,11 @@
         state.caption = 'Нет расчёта';
         return;
       }
-      const price = q.price ?? 0;
-      const caption = price ? money(price) : 'Бесплатно';
+      const unknown=!!localQuote&&!q.matched;
+      const price = unknown?null:q.price ?? 0;
+      const caption = unknown?'Уточнить':price ? money(price) : 'Бесплатно';
       const dates = q.matched ? q.dates.slice(0, 3) : [];
-      const notes = [price ? 'Доставка — ' + caption + '.' : 'Доставка бесплатная.'];
+      const notes = [unknown?'Стоимость доставки нужно согласовать.':price ? 'Доставка — ' + caption + '.' : 'Доставка бесплатная.'];
       if (!q.matched) {
         if (/^(Укажите|Уточните) /.test(q.reason)) notes.push(q.reason);
         if (calendar) notes.push('Маршрут не найден. Дату доставки можно выбрать вручную.');
@@ -287,7 +288,7 @@
         reset('Рассчитываем стоимость и даты доставки…', 'Расчёт…');
         timer = setTimeout(async () => {
           const job = pending = new AbortController();
-          const result = await post('quote', { ...addr, goods }, job);
+          const result = localQuote?await localQuote({...addr,goods},job):await post('quote', { ...addr, goods }, job);
           if (pending !== job) return;
           pending = null;
           showQuote(result, goods);

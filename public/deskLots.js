@@ -1,9 +1,88 @@
 'use strict';
 
-// Снимок нужен для предварительного подбора. Окончательная проверка — в 1С.
-window.deskLots = function ({cart, dialog, form, node, button, stockSeries, totals, sizePicker, stores, updateStock}) {
+(() => {
   // Если подарок уже был в заказе, для отгрузки учитываем обе части строки.
   const lotQty = line => line.offerQty ?? line.qty;
+  // Разные фасовки могут расходовать один запас. Сначала учитываем все ручные
+  // назначения в единицах 1С, затем по очереди подбираем остальные строки.
+  function planRows(cart, stock, resetLine) {
+    const result = new Map(), groups = new Map();
+    function consume(entry, choice, sign = 1) {
+      const {used, units} = entry;
+      for (const {key, packs} of choice) {
+        const n = sign * packs * units;
+        used.total += n;
+        used.lots.set(key, (used.lots.get(key) || 0) + n);
+      }
+    }
+    for (const [id, line] of cart) {
+      if (!line.p) continue;
+      const item = stock.get(id);
+      const manual = line === resetLine ? null : line.seriesChoice;
+      if (!manual && (item?.disabled || !(item?.stockOnly || item?.stockUnknown ||
+        item?.tracked || item?.noneAvailable || item?.series?.length))) continue;
+      const group = item?.group || id;
+      if (!groups.has(group)) groups.set(group, {total: 0, lots: new Map()});
+      const entry = {line, item, manual, units: item?.units || 1, used: groups.get(group)};
+      if (manual) consume(entry, manual);
+      result.set(id, entry);
+    }
+    function availability({item, used, units}) {
+      const free = (total, taken) => Math.max(0, Math.floor((total - taken) / units));
+      const limit = free(item?.availableUnits ?? (item?.limit ?? Infinity) * units, used.total);
+      const options = (item?.series || []).map(lot => ({
+        ...lot, packs: Math.min(limit, free(lot.freeUnits ?? lot.packs * units, used.lots.get(lot.key) || 0)),
+      }));
+      return {limit, options};
+    }
+    for (const entry of result.values()) {
+      const {manual} = entry;
+      if (manual) consume(entry, manual, -1);
+      Object.assign(entry, availability(entry));
+      if (manual) {
+        entry.choice = manual.map(row => {
+          const lot = entry.options.find(l => l.key === row.key);
+          if (!lot) entry.options.push({...row, label: row.label || 'Недоступная серия', packs: 0});
+          return {...row, label: lot?.label || row.label || 'Недоступная серия'};
+        });
+        consume(entry, manual);
+      }
+    }
+    for (const entry of result.values()) {
+      if (entry.manual) continue;
+      const {options, limit} = availability(entry);
+      const qty = Number.isInteger(lotQty(entry.line)) && lotQty(entry.line) > 0 ? lotQty(entry.line) : 0;
+      let left = Math.min(limit, qty);
+      entry.shortage = qty - left;
+      entry.choice = [];
+      if (entry.item.stockOnly) {
+        // Остаток без партионного учёта тоже общий для всех фасовок.
+        entry.used.total += left * entry.units;
+        continue;
+      }
+      for (const lot of options) {
+        if (left <= 0) break;
+        const packs = Math.min(left, lot.packs);
+        if (packs > 0) entry.choice.push({...lot, packs});
+        left -= packs;
+      }
+      entry.unassigned = left;
+      // В тени недостающие годные партии также идут под обеспечение.
+      if (entry.item.supply) entry.shortage += left;
+      consume(entry, entry.choice);
+    }
+    return result;
+  }
+
+  // Shadow пересчитывает тот же план на свежем снимке перед сохранением.
+  if (typeof module !== 'undefined' && module.exports) {
+    module.exports = {planRows};
+    return;
+  }
+
+// Снимок нужен для предварительного подбора. Окончательная проверка — в 1С.
+window.deskLots = function ({cart, dialog, form, node, button, stockSeries, totals, sizePicker, stores, updateStock}) {
+  const shadow = form.hasAttribute('data-shadow');
   const el = name => dialog.querySelector('#df-lot-' + name);
   const stock = new Map();
   const rendered = new WeakMap();
@@ -82,12 +161,12 @@ window.deskLots = function ({cart, dialog, form, node, button, stockSeries, tota
         try {
           data = await stockSeries(ids, store, date, signal);
         } catch {
-          // Недоступность снимка не должна менять выбор или мешать автоподбору.
+          // Не подменяем сбой чтения подтверждённым нулём.
         }
         if (signal.aborted || !form.isConnected) return;
         for (const p of batch) {
           const item = data?.items?.find(row => row.id === p.id && (row.sku || '') === (p.sku || ''));
-          stock.set(p.id, item || {unknown: true});
+          stock.set(p.id, item || {unknown: true, stockUnknown: shadow});
           if(item)updateStock?.(item);
         }
       }
@@ -96,73 +175,13 @@ window.deskLots = function ({cart, dialog, form, node, button, stockSeries, tota
     }, 120);
   }
 
-  // Разные фасовки могут расходовать один запас. Сначала учитываем все ручные
-  // назначения в единицах 1С, затем по очереди подбираем остальные строки.
-  function plan(resetLine) {
-    const result = new Map(), groups = new Map();
-    function consume(entry, choice, sign = 1) {
-      const {used, units} = entry;
-      for (const {key, packs} of choice) {
-        const n = sign * packs * units;
-        used.total += n;
-        used.lots.set(key, (used.lots.get(key) || 0) + n);
-      }
-    }
-    for (const [id, line] of cart) {
-      if (!line.p) continue;
-      const item = stock.get(id);
-      const manual = line === resetLine ? null : line.seriesChoice;
-      if (!manual && (item?.disabled || !(item?.tracked || item?.noneAvailable || item?.series?.length))) continue;
-      const group = item?.group || id;
-      if (!groups.has(group)) groups.set(group, {total: 0, lots: new Map()});
-      const entry = {line, item, manual, units: item?.units || 1, used: groups.get(group)};
-      if (manual) consume(entry, manual);
-      result.set(id, entry);
-    }
-    function availability({item, used, units}) {
-      const free = (total, taken) => Math.max(0, Math.floor((total - taken) / units));
-      const limit = free(item?.availableUnits ?? (item?.limit ?? Infinity) * units, used.total);
-      const options = (item?.series || []).map(lot => ({
-        ...lot, packs: Math.min(limit, free(lot.freeUnits ?? lot.packs * units, used.lots.get(lot.key) || 0)),
-      }));
-      return {limit, options};
-    }
-    for (const entry of result.values()) {
-      const {manual} = entry;
-      if (manual) consume(entry, manual, -1);
-      Object.assign(entry, availability(entry));
-      if (manual) {
-        entry.choice = manual.map(row => {
-          const lot = entry.options.find(l => l.key === row.key);
-          if (!lot) entry.options.push({...row, label: row.label || 'Недоступная серия', packs: 0});
-          return {...row, label: lot?.label || row.label || 'Недоступная серия'};
-        });
-        consume(entry, manual);
-      }
-    }
-    for (const entry of result.values()) {
-      if (entry.manual) continue;
-      const {options, limit} = availability(entry);
-      const qty = Number.isInteger(lotQty(entry.line)) && lotQty(entry.line) > 0 ? lotQty(entry.line) : 0;
-      let left = Math.min(limit, qty);
-      entry.shortage = qty - left;
-      entry.choice = [];
-      for (const lot of options) {
-        if (left <= 0) break;
-        const packs = Math.min(left, lot.packs);
-        if (packs > 0) entry.choice.push({...lot, packs});
-        left -= packs;
-      }
-      entry.unassigned = left;
-      consume(entry, entry.choice);
-    }
-    return result;
-  }
+  const plan = resetLine => planRows(cart, stock, resetLine);
 
   function warning({line, item, manual, options, limit}) {
     if (!manual) return '';
     if (!warehouse) return 'Выберите склад для проверки серий.';
     if (!item) return 'Проверяем выбранные серии…';
+    if (item.stockOnly && !item.limit) return 'На выбранном складе нет доступных упаковок. Автоподбор отправит строку под обеспечение.';
     if (item.stale || item.unknown || item.disabled) return 'Не удалось проверить серии. Обновите остатки или вернитесь к автоподбору.';
     if (count(manual) !== lotQty(line)) return 'Распределите по сериям все ' + lotQty(line) + ' шт.';
     if (lotQty(line) > limit || manual.some(s => s.packs > options.find(o => o.key === s.key)?.packs))
@@ -173,22 +192,36 @@ window.deskLots = function ({cart, dialog, form, node, button, stockSeries, tota
   function display(box, entry) {
     const {line, item, manual, choice} = entry;
     const problem = warning(entry);
-    const state = JSON.stringify([context, lotQty(line), manual, choice, problem, entry.shortage, item?.stale, item?.unknown, item?.noneAvailable]);
+    const state = JSON.stringify([context, lotQty(line), manual, choice, problem, entry.shortage, entry.unassigned,
+      item?.stale, item?.unknown, item?.noneAvailable, item?.stockOnly, item?.stockUnknown]);
     if (rendered.get(box) === state) return problem;
     rendered.set(box, state);
+    if (item?.stockUnknown && !manual) {
+      box.replaceChildren(node('small', 'df-warning', 'Нет свежих данных по складу. Обновите остатки.'),
+        button('Обновить остатки', () => { invalidate(); totals(); }));
+      return '';
+    }
+    const supply = (shadow ? 'Под обеспечение · ' : 'К обеспечению · ') + entry.shortage + ' шт.';
+    if (item?.stockOnly && !manual) {
+      box.replaceChildren();
+      if (entry.shortage) box.append(node('b', '', supply));
+      if (item.stale || item.unknown) box.append(node('small', 'df-warning', 'Серии временно недоступны. Используем общий остаток склада.'),
+        button('Обновить остатки', () => { invalidate(); totals(); }));
+      return '';
+    }
     const head = node('div', 'df-row');
     head.append(node('b', '', manual ? 'Серии · Вручную' : 'Серии · Автоматически'));
     const edit = button('Изменить', () => open(line.p.id), 'df-link df-lot-edit');
     edit.setAttribute('aria-haspopup', 'dialog');
     edit.setAttribute('aria-controls', dialog.id);
-    edit.disabled = !item || item.unknown || item.stale || item.disabled || !Number.isInteger(lotQty(line)) || lotQty(line) < 1;
+    edit.disabled = !item || item.unknown || item.stale || item.stockOnly || item.disabled || !Number.isInteger(lotQty(line)) || lotQty(line) < 1;
     if (manual || !item?.noneAvailable) head.append(edit);
     box.replaceChildren(head);
     for (const lot of choice) box.append(node('div', '', lot.label + ' · ' + lot.packs + ' шт.'));
     if (item?.unknown && !manual) box.append(node('small', '', 'Серии временно недоступны.'));
     else if (!manual) {
       if (item.noneAvailable) box.append(node('small', '', 'На выбранную дату нет доступных серий.'));
-      if (entry.shortage) box.append(node('div', '', 'К обеспечению · ' + entry.shortage + ' шт.'));
+      if (entry.shortage) box.append(node('div', '', supply));
       if (entry.unassigned) box.append(node('small', 'df-warning', 'Не хватает годных серий · ' + entry.unassigned + ' шт.'));
     }
     if (problem) box.append(node('small', 'df-warning', problem));
@@ -209,8 +242,9 @@ window.deskLots = function ({cart, dialog, form, node, button, stockSeries, tota
       const box = document.getElementById('df-lot-' + id);
       if (!box) continue;
       const entry = entries.get(id);
-      box.hidden = !entry;
-      if (entry && display(box, entry)) error = 'Проверьте выбранные серии в разделе «Товары».';
+      box.hidden = !entry || !!(entry.item?.stockOnly && !entry.manual && !entry.shortage && !entry.item.unknown && !entry.item.stale);
+      if (!box.hidden && display(box, entry)) error = 'Проверьте выбранные серии в разделе «Товары».';
+      if (entry?.item?.stockUnknown) error = 'Обновите остатки в разделе «Товары».';
     }
     return error;
   }
@@ -312,6 +346,7 @@ window.deskLots = function ({cart, dialog, form, node, button, stockSeries, tota
       else if (isManual && lotQty(line) > limit) sum.textContent = 'На складе доступно ' + limit + ' из ' + lotQty(line) + ' шт.';
       else if (isManual && invalid) sum.textContent = suggest
         ? 'Из выбранных серий доступно ' + available + ' из ' + lotQty(line) + ' шт.' : 'Проверьте количество в строках.';
+      else if (!isManual && shadow && autoPlan?.shortage) sum.textContent += ' Под обеспечение · ' + autoPlan.shortage + ' шт.';
       else if (!isManual && autoPlan?.unassigned) sum.textContent += ' Не хватает годных серий.';
       else if (!isManual && autoPlan?.shortage) sum.textContent += ' К обеспечению · ' + autoPlan.shortage + ' шт.';
       sum.classList.toggle('df-lot-error', !!blocked);
@@ -357,3 +392,4 @@ window.deskLots = function ({cart, dialog, form, node, button, stockSeries, tota
   el('close').onclick = () => dialog.close();
   return {sync, invalidate, reject};
 };
+})();

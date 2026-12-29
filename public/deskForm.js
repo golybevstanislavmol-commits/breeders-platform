@@ -4,7 +4,8 @@
   if (!form) return;
   const { base, client, delivery, free } = form.dataset;
   const shadow=form.hasAttribute('data-shadow');
-  const pendingBuyer=()=>shadow&&field('subject').value==='new';
+  let awaitingApproval=false;
+  const pendingBuyer=()=>shadow&&(awaitingApproval||field('subject').value==='new');
   const field = name => form.elements.namedItem(name);
   const el = id => form.querySelector('#df-' + id);
   const pickerDialog = el('picker');
@@ -70,7 +71,12 @@
       }
     });
   }
-  const calculator = dynamic && window.deliveryCheckout?.(form, totals, addressFields, oneLine);
+  const calculator = dynamic && window.deliveryCheckout?.(form, totals, addressFields, oneLine,
+    shadow?async(data,job)=>{
+      const body=new URLSearchParams({...data,token:field('token').value});
+      try{return await request('/quote',{method:'POST',body,signal:job.signal})}
+      catch{return {error:'Условия доставки недоступны. Обновите расчёт.'}}
+    }:undefined);
   const money = n => n.toLocaleString('ru-RU', { minimumFractionDigits: Number.isInteger(n) ? 0 : 2, maximumFractionDigits: 2 }) + ' ₽';
   const node = (tag, cls, text) => {
     const n = document.createElement(tag);
@@ -467,14 +473,17 @@
   function updateStock(item){
     if(!shadow||!Number.isInteger(item?.id))return;
     const p=cart.get(item.id)?.p;
-    if(p)p.store_stock=item.store_stock;
+    if(p){p.store_stock=item.store_stock;p.partial=item.partial;}
     for(const badge of form.querySelectorAll(`[data-shadow-stock="${item.id}"] [data-store]`)){
       const store=badge.dataset.store;
       const n=item.store_stock?.[store]??(item.partial||!item.store_stock?null:0);
       const label=stores.find(([id])=>id===store)?.[1]||store;
-      badge.textContent=label+(n==null?' · нет данных':' '+n+' шт.');
+      badge.textContent=stockText(label,n);
       badge.classList.toggle('df-zero',!n);
     }
+  }
+  function stockText(label,n){
+    return label+(n==null?' · нет данных':n===0&&shadow?' · 0 шт. · Под обеспечение':' '+n+' шт.');
   }
   const lots = window.deskLots({cart, dialog: lotsDialog, form, node, button, stockSeries, totals, sizePicker, stores,updateStock});
   // Сначала отдаём обычный поиск. Чтение партий не задерживает добавление товара.
@@ -696,8 +705,16 @@
       action.textContent = current ? 'Выбран' : 'Подставить';
     }
   }
+  function clearPastedAddress(){
+    if(!shadow||!oneLine)return;
+    oneLine.input.value='';
+    oneLine.input.setCustomValidity('');
+    oneLine.input.dispatchEvent(new Event('change'));
+    el('address-result').textContent='';
+  }
   function addressRow(address) {
     const btn = button('', () => {
+      clearPastedAddress();
       if (btn.getAttribute('aria-current') === 'true') return;
       // Заменяем все поля, включая пустые. Инструкции для старого адреса не переносим.
       for (const input of addressInputs) input.value = address[input.name] || '';
@@ -759,7 +776,7 @@
   const kennelNames = c => c.kennelNames?.length ? c.kennelNames : (c.kennel || '').split(';').map(n => n.trim()).filter(Boolean);
   const clientText = c => [!c.stopped && c.phone, c.city,
     c.subject === 'new' ? '' : c.subject.startsWith('c') ? 'Архив' : c.guest ? 'Без кабинета' : 'Есть кабинет',
-    c.firstOrder && (field('order_manager') ? 'Без ответственного · закрепим за выбранным менеджером 1С'
+    c.firstOrder && !shadow && (field('order_manager') ? 'Без ответственного · закрепим за выбранным менеджером 1С'
       : 'Без ответственного · после создания заказа клиент закрепится за вами'),
     !c.stopped && (c.hasAddresses || c.addresses?.length > 0) && 'Есть адрес доставки',
     c.stopped && 'Не связываться'].filter(Boolean).join(' · ');
@@ -771,8 +788,8 @@
     if (names.length) info.push(node('small', '', (names.length === 1 ? 'Питомник' : 'Питомники') + ' · ' + names.join('; ')));
     return info;
   }
-  const loyalty = edit ? null : window.deskPoints({form, field, el, request, totals, money});
-  const offers = window.deskOffers({form, el, node, money, cart, loyalty, saved:savedOffer});
+  const loyalty = edit||shadow ? null : window.deskPoints({form, field, el, request, totals, money});
+  const offers = shadow?null:window.deskOffers({form, el, node, money, cart, loyalty, saved:savedOffer});
   const notes = window.deskNotes?.(form,edit);
   let selectedPhone = '', selectedName = '', buyerLookup;
   function selectClient(c, matched = false) {
@@ -782,19 +799,21 @@
     clearClients?.();
     error('');
     const fresh = c?.subject === 'new';
+    awaitingApproval=!!c?.pending;
+    show('pending',awaitingApproval);
     field('subject').value = c?.subject || '';
     if (!edit) field('first_phone').value = c?.firstOrder ? c.phone : '';
     show('find', !c);
     show('selected', !!c);
     show('new', fresh);
     if(shadow){
-      if(fresh)el('full-address')?.setCustomValidity('');
-      submit.textContent=fresh?'Сохранить заявку':submitText;
+      if(pendingBuyer())el('full-address')?.setCustomValidity('');
+      submit.textContent=pendingBuyer()?'Сохранить заявку':submitText;
       for(const box of form.querySelectorAll('[data-approved-only]')){
-        box.hidden=fresh;
+        box.hidden=pendingBuyer();
         for(const element of box.querySelectorAll('[required],[data-required]')){
           element.dataset.required='1';
-          element.required=!fresh;
+          element.required=!pendingBuyer();
         }
       }
     }
@@ -804,6 +823,29 @@
     field('kennel_names').value = '';
     show('kennels', !!c && !c.stopped && !c.kennel?.trim());
     el('selected').querySelector('.df-info').replaceChildren(...clientInfo(c));
+    if(shadow&&c&&!pendingBuyer()&&!repeat&&!edit&&!c.stopped){
+      const area=el('selected').querySelector('.df-info');
+      const history=button('Выбрать прошлый заказ',async()=>{
+        history.disabled=true;
+        try{
+          const body=new URLSearchParams({token:field('token').value,subject:c.subject});
+          const data=await request('/history',{method:'POST',body});
+          if(!history.isConnected)return;
+          const choices=node('div','df-results');
+          for(const row of data.items){
+            const a=node('a','df-match',[row.label,row.day,'Повторить заказ'].filter(Boolean).join(' · '));
+            a.href=base+'/new?'+new URLSearchParams({repeat:row.ref,subject:c.subject});
+            a.addEventListener('click',event=>{
+              if(cart.size&&!confirm('Заменить текущий состав товарами из прошлого заказа?'))event.preventDefault();
+            });
+            choices.append(a);
+          }
+          if(!data.items.length)choices.textContent='Нет заказов для повтора.';
+          history.replaceWith(choices);
+        }catch{history.disabled=false;history.textContent='Загрузить заказы ещё раз'}
+      });
+      area.append(history);
+    }
     if (!shadow && c && !c.firstOrder && !fresh && !repeat && !edit) {
       const orders=node('a','df-history','Выбрать прошлый заказ');
       orders.href=base+'?view=all&subject='+encodeURIComponent(c.subject);
@@ -833,6 +875,7 @@
   }
   el('change')?.addEventListener('click', () => {
     // Адрес и контакты прошлого покупателя не должны попасть в чужой заказ.
+    clearPastedAddress();
     delete form.dataset.client;
     for (const n of form.querySelectorAll('fieldset input, fieldset select, textarea')) {
       if (n.tagName === 'SELECT') n.selectedIndex = 0;
@@ -855,8 +898,9 @@
   function product(p, inCart = false) {
     const info = node('div', 'df-info');
     const name=p.brand && !p.name.toLowerCase().startsWith(p.brand.toLowerCase()) ? p.brand+' · '+p.name : p.name;
-    const title = node(p.unavailable ? 'b' : 'a', '', name);
-    if (!p.unavailable) {
+    const link = !p.unavailable && !(shadow && p.manualPrice);
+    const title = node(link ? 'a' : 'b', '', name);
+    if (link) {
       title.className = 'ds-product';
       title.href = shadow?'/catalog?kind=breeder&id='+p.id:'/app/product/' + p.id;
       title.target = '_blank';
@@ -865,15 +909,15 @@
     }
     info.append(title, node('small', '',
       [p.pack, p.sku && 'Арт. ' + p.sku, !inCart && !pendingBuyer() && (p.manualPrice?'Без цены':money(+p.price))].filter(Boolean).join(' · ')));
-    offers.attach(info,p,inCart);
+    offers?.attach(info,p,inCart);
     // В снимке 1С отсутствующие строки означают ноль. Без снимка остаток по складам неизвестен.
     if (p.unavailable) {
       info.append(node('small', 'df-warning', 'Товар больше недоступен. Можно оставить прежнее количество, уменьшить его или убрать товар.'));
     } else if (p.store_stock || shadow&&inCart) {
       const stock = node('small', 'df-stock');
       for (const [id, label] of stores) {
-        const n = p.store_stock?.[id] ?? (shadow&&(p.manualPrice||p.partial||!p.store_stock)?null:0);
-        const badge=node('span', n > 0 ? '' : 'df-zero', label + (n==null?' · нет данных':' ' + n + ' шт.'));
+        const n = p.store_stock?.[id] ?? (shadow && p.partial!==false ? null : 0);
+        const badge=node('span', n > 0 ? '' : 'df-zero', stockText(label,n));
         badge.dataset.store=id;
         badge.classList.toggle('df-chosen',id===orderWarehouse.value);
         stock.append(badge);
@@ -939,7 +983,7 @@
   function unitPrice(line){
     if(pendingBuyer())return 0;
     const amount=line.customPrice===undefined?+line.p.price:window.deskPrice(line.customPrice);
-    return shadow&&line.p.manualPrice&&!(amount>0)?null:amount;
+    return shadow&&!(amount>0)?null:amount;
   }
   function renderCart(focusId) {
     error('');
@@ -992,6 +1036,9 @@
         notice.append(explanation, accept);
         row.append(notice);
         if (focusId === id) focus = accept;
+      } else if (shadow && p.manualPrice && line.price>0) {
+        row.querySelector('.df-info').append(node('small','df-change-price',
+          'В прошлом заказе · '+money(+line.price)+' за шт. Укажите текущую цену.'));
       } else if (line.price != null && +line.price !== +p.price) {
         row.querySelector('.df-info').append(node('small', 'df-change-price',
           'Цена за шт. изменилась с ' + money(+line.price) + ' до ' + money(+p.price)));
@@ -1011,7 +1058,6 @@
       price.setAttribute('aria-label', 'Цена за шт., ₽ — ' + title);
       const manual=shadow&&p.manualPrice;
       const original = manual?'':String(p.price).replace('.', ',');
-      if(shadow)price.readOnly=!manual;
       if(pendingBuyer()){price.disabled=true;pricing.hidden=amount.hidden=true;}
       price.value = line.customPrice ?? original;
       label.append(price);
@@ -1023,7 +1069,7 @@
         totals();
       }
       const reset = button('Вернуть ' + money(+p.price), () => setPrice(original));
-      const warning = node('small', 'df-warning', manual?'Укажите цену за упаковку больше нуля.':'Введите цену от 0 ₽ с точностью до копейки.');
+      const warning = node('small', 'df-warning', shadow?'Укажите цену за упаковку больше нуля с точностью до копейки.':'Введите цену от 0 ₽ с точностью до копейки.');
       price.addEventListener('input', () => setPrice(price.value));
       pricing.append(label, reset, warning);
       row.append(pricing);
@@ -1056,7 +1102,7 @@
         price.setCustomValidity(value === null ? warning.textContent : '');
         price.setAttribute('aria-invalid', String(value === null));
         warning.hidden = value !== null;
-        reset.hidden = shadow || value === +p.price;
+        reset.hidden = !!manual || value === +p.price;
         amount.textContent = amount.dataset.original = !qty.validity.valid || value === null ? '—'
           : value === 0 ? 'Подарок' : money(line.qty * Math.round(value * 100) / 100);
       }
@@ -1108,7 +1154,7 @@
       }
     }
     const priceChanged = [...cart.values()].some(line => line.previousPrice != null);
-    const quote = offers.sync(lines,!blocked && !invalidPrice && !priceChanged && cents<1e14);
+    const quote = offers?.sync(lines,!blocked && !invalidPrice && !priceChanged && cents<1e14);
     if (quote?.offer) {
       cents = Math.round(quote.total*100);
       count += quote.offer.giftQty || 0;
@@ -1124,7 +1170,7 @@
     const points = redemption?.amount ?? spent;
     const pointsConflict = redemption ? redemption.blocked
       : spent > 0 && (goods < spent || (goods < +edit.dataset.total && spent > limit));
-    const lotError = lots.sync(orderWarehouse.value, seriesDate());
+    const lotError = pendingBuyer()?'':lots.sync(orderWarehouse.value, seriesDate());
     show('blocked', blocked || priceChanged || pointsConflict || lotError);
     el('blocked').textContent = priceChanged ? 'Согласуйте новую цену в разделе «Товары».'
       : priceError ? priceError
@@ -1133,7 +1179,7 @@
       : redemption?.blocked ? 'Проверьте списание баллов в разделе «Оплата и комментарий».'
       : pointsConflict ? 'При такой сумме списано больше баллов, чем разрешено. Проверьте состав заказа или обратитесь к администратору.' : '';
     const keep = !pickup && keepDelivery(goods);
-    const routed = dynamic && !pickup && !keep;
+    const routed = dynamic && !pickup && !keep && !pendingBuyer();
     const calc = calculator && calculator.sync(routed, blocked ? 0 : goods);
     const fee = keep ? (edit.dataset.fee === '' ? null : +edit.dataset.fee)
       : routed ? calc?.price ?? null : pickup || (free !== '' && goods >= +free) ? 0 : delivery === '' ? null : +delivery;
@@ -1197,12 +1243,12 @@
       body.delete('buyer_name');
     }
     if(pendingBuyer()){
-      return new URLSearchParams({key:field('key').value,token:field('token').value,subject:'new',
-        name:field('name').value,phone:field('phone').value,kennel_names:field('kennel_names').value,
+      return new URLSearchParams({key:field('key').value,token:field('token').value,subject:field('subject').value,
+        name:awaitingApproval?(field('buyer_name').value||selectedName):field('name').value,phone:awaitingApproval?'':field('phone').value,kennel_names:field('kennel_names').value,
         lines:JSON.stringify([...cart.values()].map(({p,qty})=>({id:p.id,sku:p.sku,qty})))});
     }
     body.set('expected_delivery', fee == null ? '' : String(fee));
-    if (!edit) body.set('points', String(points));
+    if (!edit&&!shadow) body.set('points', String(points));
     if (quote?.offer) body.set('expected_offer', offerStamp(quote));
     if (keep) body.set('keep_delivery', '1');
     if (field('who')) body.set('who', field('who').checked ? 'other' : 'me');
@@ -1219,7 +1265,10 @@
       cart.delete(id);
       id = Symbol();
       cart.set(id, { name: [line.p.name, line.p.pack, line.p.sku].filter(Boolean).join(' · '), qty: line.qty, price: line.previousPrice, p: null });
-    } else line.p.price = price;
+    } else {
+      line.p.price = price;
+      if(shadow)line.p.manualPrice = price===0;
+    }
     renderCart(id);
   }
   form.addEventListener('submit', async e => {

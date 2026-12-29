@@ -112,6 +112,8 @@ async function check(){
 // review inside the isolated transaction and reject any revised total.
 async function place(job){
   const {fields,expectedCents,pickup}=job.desk;
+  // V1 allows a village and a short house number without a street.
+  if(fields.method==='delivery'&&/^\d{1,2}$/.test(fields.street))fields.street='д. '+fields.street;
   // This is an ephemeral V2 projection of one server-verified V1 pickup
   // point. The synthetic warehouse is never used to report availability.
   if(pickup)await db.query(`INSERT INTO ship_points(point,city,address,hours,warehouse,enabled)
@@ -167,8 +169,15 @@ async function handle(job){
     }
     await db.query("DELETE FROM ord_attempts WHERE created_at<now()-interval '2 hours'");
     await customer(job.buyer);
+    // A manager can override an existing rate for this order only. Apply it to
+    // this isolated transaction so the complete V2 calculation sees that rate.
+    for(const {id,from,to} of job.desk?.overrides||[]){
+      if(!Number.isSafeInteger(to)||to<=0||!job.desk.fields['qty_'+id])throw Error('rate');
+      const r=await db.query('UPDATE sku_prices SET cents=$1 WHERE product_id=$2 AND cents=$3',[to,id,from]);
+      if(!r.rowCount)throw Error('rate_changed');
+    }
     const {model,...out}=job.desk?await place(job):await run(job);
-    await db.query('COMMIT');
+    await db.query(job.desk?'ROLLBACK':'COMMIT');
     return out;
   }catch(e){
     await db.query('ROLLBACK');

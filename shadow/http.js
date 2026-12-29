@@ -4,6 +4,7 @@ const http=require('node:http');
 const fs=require('node:fs');
 const views=require('./view');
 const roles=require('./roles');
+const repeats=require('./deskRepeat');
 const v2=require('./v2Checkout');
 const css=['style.css','catalog.css','shop.css','cabinets.css'].map(path=>fs.readFileSync(__dirname+'/'+path,'utf8')).join('\n');
 const {imgSrc}=require('./catalogPhotos');
@@ -37,10 +38,10 @@ function parseDraft(b){
 }
 function web({store,desk,status,catalog=()=>null,audit=()=>null,inspection=()=>null,reportAccess,access,training=false,publicHost,clock=Date.now}){
   if(!access?.login||!access.current)throw Error('ACCESS');
-  const loginPage=(error=false,catalogKind,review)=>views.login({error,training,catalogKind,review});
+  const loginPage=(error=false,catalogKind,review,resume)=>views.login({error,training,catalogKind,review,resume});
   const sessions=new Map();
   const checkout=training?null:v2.checkout();
-  let geoProbe,roleProbe;
+  let geoProbe,roleProbe,orderProbe;
   let consumed=false;
   const until=/^\d{13}\.[\w-]{43}$/.test(reportAccess||'')?Number(reportAccess.slice(0,13)):0;
   let failures=[],active=0;
@@ -103,6 +104,14 @@ function web({store,desk,status,catalog=()=>null,audit=()=>null,inspection=()=>n
         // images. The regular readiness response never includes product data.
         const checks=require('./catalog');
         const check=req.headers['x-catalog-check'];
+        if(desk&&checkout&&check==='order-flow'){
+          const state=status();
+          if(!state.readOnly||!state.matched||!state.owner||snapshot.stale||!snapshot.readOnly)return send(503);
+          if(!orderProbe||orderProbe.until<=clock())orderProbe={until:clock()+60000,
+            probe:require('./deskCheck').check({desk,store,snapshot,checkout})};
+          try{return send(200,JSON.stringify(await orderProbe.probe),'application/json')}
+          catch{return send(503)}
+        }
         if(desk&&checkout&&check==='roles'){
           const state=status();
           if(!state.readOnly||!state.matched||!state.owner||snapshot.stale||!snapshot.readOnly)return send(503);
@@ -169,7 +178,10 @@ function web({store,desk,status,catalog=()=>null,audit=()=>null,inspection=()=>n
     if(link&&!roles.valid(link))return send(404);
     if(!training&&!post&&!session&&path==='/roles')return send(200,views.chooser());
     if(!session&&link)return send(200,loginPage(false,null,link));
-    if(!session&&!training&&!post&&path==='/manager/orders/new?team=1')return send(200,loginPage(false,null,'manager'));
+    if(!session&&desk&&!training&&!post&&(roles.shortcuts.test(path)||path.startsWith(v2.base+'/new?'))){
+      const resume=repeats.oldPath(path);
+      return resume?send(200,loginPage(false,null,'manager',resume)):send(400);
+    }
     function enter(identity,role,destination,contexts=new Map(),expires=clock()+maxSession){
       sessions.delete(sid);
       if(sessions.size>=50)sessions.delete(sessions.keys().next().value);
@@ -183,19 +195,20 @@ function web({store,desk,status,catalog=()=>null,audit=()=>null,inspection=()=>n
     if(post&&path==='/login'){
       if(b.role!==undefined&&(training||!roles.valid(b.role)))return send(400);
       const review=b.role;
+      const resume=review==='manager'&&b.resume&&(b.resume===v2.base||b.resume.startsWith(v2.base+'/new?'))?repeats.oldPath(b.resume):null;
       const role=checkout&&b.catalog==='manager'?'manager':catalogRole(b.catalog);
       failures=failures.filter(t=>now-t<60000);
-      if(failures.length+active>=12||active>=3)return send(429,loginPage(true,role,review));
+      if(failures.length+active>=12||active>=3)return send(429,loginPage(true,role,review,resume));
       let identity;
       active++;
       try{
         identity=await access.login(b.phone,b.password);
-      }catch{return send(503,loginPage(true,role,review))}
+      }catch{return send(503,loginPage(true,role,review,resume))}
       finally{active--}
       if(!identity){
-        failures.push(now);return send(401,loginPage(true,role,review));
+        failures.push(now);return send(401,loginPage(true,role,review,resume));
       }
-      if(review)return enter(identity,review);
+      if(review)return enter(identity,review,resume);
       return enter(identity,'admin',role==='manager'?v2.base:role?'/catalog?kind='+role:'/');
     }
     if(!session&&!post&&manager)return send(200,loginPage(false,'manager'));
@@ -245,7 +258,7 @@ function web({store,desk,status,catalog=()=>null,audit=()=>null,inspection=()=>n
       }
     }
     if(checkout&&!post&&/^\/(?:manager\/orders\/new|admin\/desk\/new|manager\/v2-orders\/create)\/?(?:\?|$)/.test(path))
-      return redirect(v2.base);
+      return !desk?redirect(v2.base):repeats.oldPath(path)?redirect(repeats.oldPath(path)):send(400);
     if(checkout&&post&&path===v2.base+'/addresses/suggest'){
       if(Object.keys(b).some(k=>!['city','street','token'].includes(k))||
          b.city?.length>120||b.street?.length>300)return send(422);
@@ -258,11 +271,15 @@ function web({store,desk,status,catalog=()=>null,audit=()=>null,inspection=()=>n
       const lookup=require('./deskLookup'),deskView=require('./desk');
       const current=()=>session===sessions.get(sid)&&session.expires>clock();
       const json=(data,status=200)=>current()?send(status,JSON.stringify(data),'application/json'):send(403);
-      if(post&&route==='/clients'){
-        if(u.searchParams.get('info')==='points')return json({balance:0,maxPct:0,earnPct:0,offers:[]});
-        return json(lookup.clients(store,b));
-      }
-      if(post&&route==='/addresses')return json(lookup.addresses(store,b.subject));
+      try{
+        if(post&&route==='/clients'){
+          if(u.searchParams.get('info')==='points')return send(404);
+          return json(await lookup.clients(store,b,desk.buyers));
+        }
+        if(post&&route==='/addresses')return json(await lookup.addresses(store,b.subject,desk.buyers));
+        if(post&&route==='/history')return json({items:await repeats.history(store,desk,b.subject)});
+        if(post&&route==='/quote'&&desk.terms)return json(await desk.terms.quote(b));
+      }catch{return json({error:'Не удалось прочитать данные. Повторите попытку.'},503)}
       if(!post&&/^\/[0-9a-f-]{36}$/.test(route)){
         const record=store.trial(route.slice(1));
         return roles.visible(record,role)?send(200,v2.receipt(record,role)):send(404);
@@ -286,18 +303,28 @@ function web({store,desk,status,catalog=()=>null,audit=()=>null,inspection=()=>n
         }
         if(post)return json({error:'Откройте новую форму заказа.'},409);
         const match=route.match(/^\/create\/([1-9]\d{0,9})$/);
-        let client=null;
+        let client=null,repeat=null;
+        const key=u.searchParams.get('subject'),id=u.searchParams.get('repeat');
         if(match){
           const source=store.get(u.searchParams.get('from')),buyer=v2.buyerOf(source);
           if(!buyer||buyer.id!==Number(match[1]))return send(403);
-          client=lookup.client(store,'u'+buyer.id);
+          client=await lookup.client(store,'u'+buyer.id,desk.buyers);
           if(!client)return send(403);
         }else if(route!==''&&route!=='/'&&route!=='/new')return send(404);
-        const options=await desk.options();
+        else if(id!==null){
+          const data=await repeats.load({store,desk,snapshot,session,id,key});
+          if(!data)return send(404,'Заказ недоступен для повтора. Проверьте профиль покупателя.','text/plain');
+          if(data.error)return send(409,data.error,'text/plain');
+          ({client,repeat}=data);
+        }else if(key!==null){
+          client=await lookup.client(store,key,desk.buyers);
+          if(!client)return send(404);
+        }
+        const options=await deskView.optionsFor(desk);
         if(!current())return send(403);
         res.setHeader('Content-Security-Policy',res.getHeader('Content-Security-Policy')+
           "; script-src 'self'; connect-src 'self'; img-src "+imgSrc);
-        return send(200,deskView.page(options,session,client));
+        return send(200,deskView.page(options,session,client,repeat));
       }catch{
         if(!post&&['','/','/new'].includes(route))return send(503,'Данные заказа временно недоступны. Обновите страницу.','text/plain');
         return json({error:'Не удалось проверить заказ. Попробуйте ещё раз.'},503);
@@ -348,7 +375,7 @@ function web({store,desk,status,catalog=()=>null,audit=()=>null,inspection=()=>n
     if(!target||post!==!!target[2])return send(404);
     const id=target[1],row=store.get(id);
     if(!row)return send(404);
-    row.training=status().training;
+    row.training=training;
     const card=error=>views.detail({row,diagnostic:role==='admin'&&inspection(row),token:t,history:role==='admin'?store.history(id):[],error,role:training?null:role});
     if(!post)return send(200,card());
     const value=b.action==='clear'?null:b.action==='save'?parseDraft(b):false;

@@ -4,8 +4,10 @@ const {stores}=require('../src/cities');
 const pickup=require('../src/pickup');
 const warehouseLabel=require('../src/warehouseLabel');
 const {warehouseFor}=require('../src/onec/orderRouting');
-const {zero,ref}=require('../src/onec/identity');
-const {forProduct,validChoice}=require('../src/deskSeries');
+const {zero,ref,variant}=require('../src/onec/identity');
+const {forCheckout}=require('./catalog');
+const {forProduct,validChoice,seriesGroup}=require('../src/deskSeries');
+const {planRows}=require('../public/deskLots');
 const {moscowDay,validDay}=require('../src/delivery/runs');
 
 // Use the original desk's package identity, with the same exception for verified
@@ -68,7 +70,8 @@ async function stockRows(db,warehouses){
       JOIN unnest($1::text[], $2::text[]) AS w(id,store) ON w.id=s.warehouse::text
       WHERE ${fresh} AND s.available IS NOT NULL
     )
-    SELECT p.id::int, p.store_stock::jsonb AS amounts,false AS unpriced FROM public.products p
+    SELECT p.id::int, CASE WHEN p.stock_snapshot_at >= now()-interval '10 minutes'
+      THEN p.store_stock::jsonb END AS amounts,false AS unpriced FROM public.products p
       WHERE p.price>0 AND ${allowed}
     UNION ALL
     SELECT p.id::int, jsonb_object_agg(s.store,floor(s.available::numeric/p.onec_units))
@@ -81,7 +84,9 @@ async function stockRows(db,warehouses){
 
 async function inventoryRows(db,ids,store,warehouse){
   const {rows}=await db.query(`SELECT p.id::int,p.sku,p.onec_ref,p.onec_variant,p.onec_units::int,p.onec_pack,p.price=0 AS unpriced,
-      CASE WHEN p.price>0 THEN p.store_stock::jsonb
+      (p.price*100)::bigint::text AS price_cents,
+      p.stock_snapshot_at >= now()-interval '10 minutes' AS stock_fresh,
+      CASE WHEN p.price>0 AND p.stock_snapshot_at >= now()-interval '10 minutes' THEN p.store_stock::jsonb
            WHEN s.available IS NOT NULL AND ${fresh}
            THEN jsonb_build_object($3::text,floor(s.available::numeric/p.onec_units)) END AS store_stock,
       CASE WHEN p.price>0 THEN p.stock::int END AS stock,
@@ -95,22 +100,57 @@ async function inventoryRows(db,ids,store,warehouse){
   return rows;
 }
 
+// A sparse, fresh V1 stock map omits zeros. In a live register snapshot
+// omitted values instead mean a conflict or incomplete data for this store.
+function balance(p,store){
+  if(!p.stale&&p.available!=null){
+    const n=Number(p.available);
+    return Number.isSafeInteger(n)?Math.max(0,n):null;
+  }
+  if(p.explicit||p.unpriced||!p.stock_fresh||!p.store_stock)return null;
+  if(p.stale==null || p.stale && p.store_stock[store]>0){
+    const n=(p.store_stock[store]||0)*p.onec_units;
+    if(Number.isSafeInteger(n))return n;
+  }
+  return null;
+}
+
 function available(rows,store,date,feed){
   feed.overlay(rows,store);
   const day=moscowDay();
   const items=rows.map(p=>{
     p.store_stock=amounts(p.store_stock,p.unpriced||p.explicit);
-    if((p.available!=null&&!Number.isSafeInteger(Number(p.available)))||
-       p.lots?.some(l=>!Number.isSafeInteger(l.free)))p.tracked=null;
-    if(!p.store_stock&&p.available==null)p.tracked=null;
+    const total=balance(p,store),units=p.onec_units;
+    if(total==null||p.lots?.some(l=>!Number.isSafeInteger(l.free)))p.tracked=null;
+    if(total!=null)p.available=total;
     // forProduct resolves FEFO, shared packaging limits, expiry and duplicate
     // series labels. Its public tokens never contain item, lot or warehouse GUIDs.
     const item=forProduct(p,store,date>day?date:day,false);
-    return {...item,partial:!!(p.unpriced||p.explicit),stock:p.stock,store_stock:p.store_stock,stock_snapshot_at:p.stock_snapshot_at};
+    const stock=p.store_stock||total!=null?{...p.store_stock}:null;
+    if(total==null){
+      if(stock)delete stock[store];
+      item.stockUnknown=true;
+    }else{
+      stock[store]=Math.floor(total/units);
+      // No lots are needed for plain goods or confirmed zero stock.
+      // A fresh aggregate can be used automatically but never as a manual lot.
+      if(!item.tracked||item.unknown||item.stale||!total){
+        Object.assign(item,{stockOnly:true,group:seriesGroup(p),units,limit:Math.floor(total/units),
+          availableUnits:total,series:[]});
+        if(!total)delete item.unknown;
+      }else item.supply=true;
+    }
+    return {...item,partial:!!(p.unpriced||p.explicit||item.stockUnknown||!p.stock_fresh),stock:p.stock,store_stock:stock,
+      stock_snapshot_at:p.stock_snapshot_at};
   });
   return {items,stale:rows.some(p=>p.stale),inventoryAt:feed.availability()?.at||null};
 }
 const validId=n=>Number.isInteger(n)&&n>0&&n<=2147483647;
+function samePackage(pack,row){
+  return !!pack && ref(pack.item) && ref(pack.unit) && variant(pack.variant) &&
+    ref(pack.item)===ref(row.onec_ref) && ref(pack.unit)===ref(row.onec_pack) &&
+    variant(pack.variant)===variant(row.onec_variant) && Number(pack.factor)===row.onec_units;
+}
 function linesOf(data){
   let lines=data.items;
   if(lines==null&&typeof data.lines==='string'){
@@ -131,12 +171,15 @@ function checkChoices(lines,rows){
     if(!row||(row.sku||'')!==(sku||''))return {error:'Состав каталога изменился. Подберите товар заново.'};
     const item={id,sku:row.sku,qty};
     items.push(item);
-    if(choice==null)continue;
+    if(choice==null){
+      if(row.stockUnknown)return {error:'Нет свежих данных по складу. Обновите остатки и повторите оформление.'};
+      continue;
+    }
     if(!validChoice(choice)||choice.reduce((n,l)=>n+l.packs,0)!==qty)
       return {error:'Распределите по сериям ровно '+qty+' уп.'};
     const fail=message=>({error:message,seriesNotice:{message,productId:id,qty,edit:false,
       choice:choice.map(({key,packs})=>({key,packs}))}});
-    if(!row.tracked||row.unknown||row.stale)
+    if(!row.tracked||row.unknown||row.stale||row.stockOnly||row.stockUnknown)
       return fail('Нет свежих остатков по сериям. Обновите данные или выберите автоматический подбор.');
     const total=(used.get(row.group)||0)+qty*row.units;
     if(total>row.availableUnits)return fail('Превышен общий остаток на складе. Проверьте количество и фасовку.');
@@ -152,11 +195,21 @@ function checkChoices(lines,rows){
       item.seriesChoice.push({key,packs,label:lot.label});
     }
   }
+  // Compute automatic shortages only after every explicit assignment was
+  // validated. Do not trust a client-supplied shortage, or reserve any stock.
+  const cart=new Map(items.map(line=>[line.id,{...line,p:rows.get(line.id)}]));
+  const plan=planRows(cart,rows);
+  for(const line of items){
+    const n=plan.get(line.id)?.shortage;
+    if(n)line.shortage=n;
+  }
   return {items};
 }
 
 function createDesk(env){
   const source=work=>readOnly(env.SHADOW_SOURCE_URL,env.SHADOW_PG_CA,work);
+  const terms=require('./deskTerms').create(source,env);
+  const buyers=require('./deskBuyers').create(source);
   const settings={ONEC_PICKUP_WAREHOUSES:env.SHADOW_PICKUP_WAREHOUSES};
   const map=new Map(stores.map(id=>[id,ref(warehouseFor(id,settings))]).filter(([,value])=>value));
   const warehouses=[...map.keys()].map(id=>({id,name:warehouseLabel(id)}));
@@ -196,6 +249,11 @@ function createDesk(env){
     if(date!==''&&!validDay(date))return {error:'Проверьте дату доставки.'};
     const lines=linesOf(data);
     if(!lines)return {error:'Проверьте товары и количество.'};
+    let catalog;
+    if(data.snapshot){
+      try{catalog=new Map(forCheckout(data.snapshot).map(p=>[p.id,p]))}
+      catch{return {error:'Обновите каталог и проверьте состав заказа.'}}
+    }
     const checked=await source(async db=>{
       if(data.pickup!=null&&!(await pickupRows(db)).some(r=>pickupKeys.every(k=>data.pickup[k]===r[k])))
         return {error:'Пункт самовывоза изменился. Обновите форму и выберите его заново.'};
@@ -203,6 +261,15 @@ function createDesk(env){
       const manager=list.find(m=>m.value===order_manager)||null;
       if(!manager&&(list.length||order_manager))return {error:'Выберите менеджера 1С. Привязка могла измениться.'};
       const rows=await inventoryRows(db,lines.map(l=>l.id),orderWarehouse,map.get(orderWarehouse));
+      const current=new Map(rows.map(p=>[p.id,p]));
+      for(const line of lines){
+        const row=current.get(line.id),pack=catalog?.get(line.id);
+        if(!row||catalog&&!samePackage(pack,row))
+          return {error:'Фасовка изменилась. Подберите товар заново.',productChange:{id:line.id,price:null}};
+        const cents=Number(row.price_cents);
+        if(pack&&pack.cents!==cents||line.price!=null&&(!Number.isFinite(line.price)||Math.round(line.price*100)!==cents))
+          return {error:'Цена в прайсе изменилась. Обновите каталог и подберите товар заново.'};
+      }
       return {rows,manager};
     });
     if(checked.error)return checked;
@@ -222,6 +289,6 @@ function createDesk(env){
         products:stock.size,withStock:[...stock.values()].filter(s=>s&&Object.values(s).some(n=>n>0)).length,...counts};
     });
   }
-  return {options,stocks,inventory,validate,diagnostics,start:feed.start,availability:feed.availability,health:feed.health};
+  return {terms,buyers,options,stocks,inventory,validate,diagnostics,start:feed.start,availability:feed.availability,health:feed.health};
 }
 module.exports={createDesk};

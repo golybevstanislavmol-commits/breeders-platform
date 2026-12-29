@@ -65,8 +65,9 @@ function managerPicker(catalog,{draft=false,selected=[]}={}){
 }
 function breakdown(d,redeem,showProjection=true){
   return html`<dl class="ord-break">
-    <dt>Товары</dt><dd>${money(d.gross)}</dd><dt>Скидка</dt><dd>${money(d.discount)}</dd>
-    <dt>Списание баллов</dt><dd>${redeem}</dd>
+    <dt>Товары</dt><dd>${money(d.gross)}</dd>
+    ${!d.shadow&&html`<dt>Скидка</dt><dd>${money(d.discount)}</dd>
+    <dt>Списание баллов</dt><dd>${redeem}</dd>`}
     <dt>Доставка</dt><dd>${d.feeCents===null?'Стоимость согласует менеджер':money(d.feeCents)}</dd>
     ${showProjection&&html`<dt>Начислим баллов</dt><dd>${d.earned}</dd>`}
   </dl>`;

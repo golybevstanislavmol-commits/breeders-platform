@@ -169,3 +169,14 @@ test('Пропуски и недостоверные значения не ст�
   assert.deepEqual(shown(view('stock=unknown')),[11,12,13]);
   assert.doesNotMatch(view(),/Остатки на|catalog-balances|В наличии · Москва|value="unknown"/);
 });
+
+test('Под обеспечение видно на нулевом остатке в фильтре, карточке и выдаче, отдельно от неизвестного наличия',()=>{
+  const page=view('stock=no',snapshot,availability);
+  assert.match(page,/value="no" selected>Под обеспечение/);
+  assert.deepEqual(shown(page),[12]);
+  assert.match(page,/class="catalog-stock supply">Под обеспечение/);
+  assert.match(view('id=12',snapshot,availability),/class="catalog-stock supply">Под обеспечение/);
+  const incomplete=view('id=11',snapshot,availability);
+  assert.match(incomplete,/Наличие уточняется/);
+  assert.doesNotMatch(incomplete,/Под обеспечение/);
+});

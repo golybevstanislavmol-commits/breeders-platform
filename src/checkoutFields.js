@@ -11,7 +11,7 @@ const ADDR_FIELDS = [['city', 'Населённый пункт', 80], ['street',
 function deliveryAssets(dynamic) {
   return html`<link rel="stylesheet" href="/deliveryCheckout.css?v=2">
     <script defer src="/checkoutAddress.js?v=1"></script>
-    ${dynamic && html`<script defer src="/deliveryCheckout.js?v=9"></script>`}`;
+    ${dynamic && html`<script defer src="/deliveryCheckout.js?v=10"></script>`}`;
 }
 
 function deliveryPanel(date = '') {

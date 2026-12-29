@@ -29,7 +29,7 @@ function directory(store){
     const subject='u'+buyer.id;
     if(!customers.has(subject)){
       const {name,phone,city}=buyer;
-      const card={subject,name,phone,city,hasAddresses:false};
+      const card={subject,name,phone,city,hasAddresses:false,...(buyer.guest&&{guest:true})};
       customers.set(subject,{card,ids:[],search:key([name,city,row.related.buyer.kennel].join(' '))});
     }
     const entry=customers.get(subject);
@@ -43,6 +43,12 @@ function directory(store){
       orders.get(k).add(subject);
     }
   }
+  // Without the live CRM, never select a second guest owner on the
+  // strength of a duplicate phone. Keep ID lookups separate on the live path.
+  const claimed=new Set([...customers.values()].filter(x=>!x.card.guest).map(x=>x.card.phone));
+  for(const [subject,entry] of customers){
+    if(entry.card.guest&&claimed.has(entry.card.phone))customers.delete(subject);
+  }
   const index={customers,orders,revision};
   indexes.set(store,index);
   return index;
@@ -50,18 +56,20 @@ function directory(store){
 
 // Only a verified current order can bind a posted subject to a user. In
 // particular, never trust a name, phone, user_id or archive key from the form.
-function resolveBuyer(store,subject){
+function resolveBuyer(store,subject,live,name){
+  if(live)return live.resolveBuyer(subject,name);
   if(typeof subject!=='string'||!/^u[1-9]\d{0,9}$/.test(subject))return null;
   const entry=directory(store).customers.get(subject);
   if(!entry)return null;
   const row=store.get(entry.ids[0]),buyer=buyerOf(row);
   return buyer&&'u'+buyer.id===subject&&buyer.phone===entry.card.phone?{buyer,row}:null;
 }
-function client(store,subject){
+function client(store,subject,live){
+  if(live)return live.client(subject);
   if(!resolveBuyer(store,subject))return null;
   return {...directory(store).customers.get(subject).card};
 }
-function clients(store,body={}){
+function clients(store,body={},live){
   const byPhone=Object.hasOwn(body,'phone');
   const q=text(byPhone?body.phone:body.q);
   if(!q||q.length>160||q.includes('\0'))return {items:[],conflict:false};
@@ -70,11 +78,15 @@ function clients(store,body={}){
   const {customers,orders}=directory(store);
   const number=orderNumber(q),match=orders.get(number);
   const forceOrder=/^(?:заказ\s*|№|#)/i.test(q);
+  if(live){
+    const ids=match&&(!full||forceOrder)?Array.from(match,s=>Number(s.slice(1))):[];
+    return live.clients({q,number,ids,forceOrder,full:forceOrder?null:full});
+  }
   let items=[];
   if(full&&!forceOrder){
     for(const {card} of customers.values())if(card.phone===full)items.push(card);
   }else if(match){
-    items=Array.from(match,s=>customers.get(s).card);
+    items=Array.from(match,s=>customers.get(s)?.card).filter(Boolean);
   }else if(!forceOrder&&q.length>=2){
     const terms=key(q).split(' ');
     const digits=/^[+()\d\s.-]+$/.test(q)?q.replace(/\D/g,''):'';
@@ -85,7 +97,8 @@ function clients(store,body={}){
   items.sort((a,b)=>a.name.localeCompare(b.name,'ru')||a.subject.localeCompare(b.subject));
   return {items:items.slice(0,20).map(c=>({...c})),conflict:!!full&&items.length>0};
 }
-function addresses(store,subject){
+function addresses(store,subject,live){
+  if(live)return live.addresses(subject);
   const selected=resolveBuyer(store,subject);
   const items=[],seen=new Set();
   if(!selected)return {items};

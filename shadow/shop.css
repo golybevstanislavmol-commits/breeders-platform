@@ -27,6 +27,11 @@
 .shop-address {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));column-gap:.8rem}
 .shop-address label:nth-child(-n+2) {grid-column:1/-1}
 .shop-history {max-width:45rem}
+.shop-supply {font-weight:650;color:#814300}
+.shop-repeat {display:flex;gap:.5rem 1rem;flex-wrap:wrap;align-items:center;margin-top:1rem}
+.shop-repeat small {flex:1 1 14rem}
+.shop-notice {padding:.8rem 1rem;border-radius:.7rem;background:#e0f5ef;color:#096651}
+.shop-notice small {color:#814300}
 @media (max-width:49rem) {
   .shop-layout {grid-template-columns:minmax(0,1fr);gap:0}
   .shop-layout aside {position:static}

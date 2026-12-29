@@ -167,3 +167,126 @@ test('Настоящий изолированный V2 рассчитывает 
   }
   assert.match((await go('/purchases')).body,/Пробный заказ № 2/);
 });
+
+async function repeatForm(go){
+  const history=(await go('/purchases')).body;
+  const key=history.match(/name="key" value="([^"]+)"/)?.[1];
+  assert.ok(key);
+  assert.match(history,/value="repeat">Повторить заказ/);
+  return {action:'repeat',id:'1',key};
+}
+
+test('Нулевой остаток разрешает оформление под обеспечение. Повтор учитывает новый остаток и цену',async()=>{
+  const {ctx,go,add,review,point,p,session,purchases}=fixture();
+  point.point='Варшавка';
+  ctx.availability={stocks:new Map([[11,{Варшавка:0,СПБ:0,Краснодар:0}]])};
+  await add();
+  await add();
+  const backorder=/Под обеспечение · 2 из 2 шт\./;
+  assert.match((await go('/cart')).body,backorder);
+  assert.match((await go('/checkout')).body,backorder);
+  assert.equal((await go('/checkout',await review())).location,'/purchases');
+  const repeat=await repeatForm(go);
+  ctx.availability.stocks.set(11,{Варшавка:3,СПБ:4,Краснодар:5});
+  p.owner=62025;
+  const history=(await go('/purchases')).body;
+  assert.match(history,backorder);
+  assert.doesNotMatch(history,/onec_|identity|name="redeem"|name="offer"|Списать баллы/);
+  assert.equal((await go('/cart',repeat)).location,'/cart');
+  const cart=(await go('/cart')).body;
+  assert.match(cart,/Цены изменились/);
+  assert.match(cart,/620,25 ₽/);
+  assert.doesNotMatch(cart,/Под обеспечение|1\s034,25 ₽/);
+  assert.equal((await go('/cart',repeat)).status,409);
+  assert.equal(size(session,'owner'),2);
+  assert.equal(purchases.length,1);
+  assert.equal((await go('/checkout',await review())).location,'/purchases');
+  assert.equal(purchases[1].expectedCents,124050);
+});
+
+test('Недостающие упаковки считаются по складу самовывоза. Отсутствие данных не означает ноль',async()=>{
+  const {ctx,go,add,review,point}=fixture();
+  point.point='Варшавка';
+  ctx.availability={stocks:new Map([[11,{Варшавка:1,СПБ:0,Краснодар:3}]])};
+  await add();await add();await add();
+  for(const route of ['/cart','/checkout']){
+    const {body}=await go(route);
+    assert.match(body,/Москва · 1 шт\. · Под обеспечение · 2 из 3 шт\./);
+    assert.match(body,/Санкт-Петербург · 0 шт\. · Под обеспечение · 3 из 3 шт\./);
+    assert.doesNotMatch(body,/Краснодар [^<]*Под обеспечение/);
+  }
+  assert.equal((await go('/checkout',await review())).location,'/purchases');
+  let history=(await go('/purchases')).body;
+  assert.match(history,/Под обеспечение · 2 из 3 шт\./);
+  assert.doesNotMatch(history,/Под обеспечение · 3 из 3/);
+  ctx.availability.stocks.set(11,{Варшавка:-1,СПБ:'0'});
+  await add();
+  for(const route of ['/cart','/checkout']){
+    const {body}=await go(route);
+    assert.match(body,/Наличие уточняется/);
+    assert.doesNotMatch(body,/Под обеспечение/);
+  }
+  await go('/checkout',await review());
+  history=(await go('/purchases')).body.split('Пробный заказ № 1')[0];
+  assert.match(history,/Наличие уточняется/);
+  assert.doesNotMatch(history,/Под обеспечение/);
+});
+
+test('Повтор покупки не переносит состав между профилями, не подменяет фасовку и не удваивает корзину',async()=>{
+  const {ctx,go,add,review,p,session,snapshot,purchases}=fixture();
+  await add();
+  await go('/checkout',await review());
+  const repeat=await repeatForm(go);
+  for(const fields of [{qty:'3'},{manual_11:'1'},{price:'100'},{identity:'foreign'}])
+    assert.equal((await go('/cart',{...repeat,...fields})).status,400);
+  assert.equal((await go('/cart',{...repeat,token:'wrong'})).status,403);
+  ctx.kind=session.kind='breeder';
+  await add();
+  await go('/checkout',await review());
+  assert.equal((await go('/cart',repeat)).status,409);
+  assert.equal(size(session,'breeder'),0);
+  ctx.kind=session.kind='owner';
+  snapshot.stale=true;
+  assert.equal((await go('/cart',repeat)).status,503);
+  snapshot.stale=false;
+  for(const [k,v] of Object.entries({sku:'P-22',pack:'10 кг',owner:0,linked:false})){
+    const original=p[k];p[k]=v;
+    assert.equal((await go('/cart',repeat)).status,409);
+    p[k]=original;
+  }
+  const raw=require('../catalog').forCheckout(snapshot)[0],original=raw.unit;
+  raw.unit=randomUUID();
+  assert.equal((await go('/cart',repeat)).status,409);
+  raw.unit=original;
+  assert.equal(size(session,'owner'),0);
+  await add();await add();
+  const old=await review();
+  assert.equal((await go('/cart',repeat)).location,'/cart');
+  assert.equal(size(session,'owner'),2);
+  assert.equal((await go('/checkout',old)).status,409);
+  assert.equal(purchases.length,2);
+  assert.ok(!(await go('/purchases')).body.includes(original));
+  assert.ok(!(await go('/cart')).body.includes(original));
+});
+
+test('При частичном повторе в корзине остаются доступные фасовки с предупреждением о пропущенной',async()=>{
+  const {ctx,go,add,session,review}=fixture();
+  const rows=[11,12].map(id=>({id,sku:'P-'+id,name:'Корм',brand:'Тест',pack:id===11?'2 кг':'6 кг',
+    cents:id*100,linked:true,onec_ref:randomUUID(),onec_pack:randomUUID(),onec_units:1}));
+  const load=rows=>build({source:'fixture',readOnly:true,rows,expected:rows.length},'fixture',Date.now());
+  ctx.snapshot=load(rows);
+  ctx.checkout.place=async input=>({order:{total:input.expectedCents/100,
+    items:rows.map(({id,sku,pack,cents})=>({id,sku,pack,qty:+input.fields['qty_'+id],unit:cents}))}});
+  await add();await add({id:'12'});
+  assert.equal((await go('/checkout',await review())).location,'/purchases');
+  const repeat=await repeatForm(go);
+  ctx.snapshot=load(rows.slice(0,1));
+  assert.equal((await go('/cart',repeat)).location,'/cart');
+  assert.equal(size(session,'owner'),1);
+  const notice=(await go('/cart')).body;
+  assert.match(notice,/1 из 2/);
+  assert.match(notice,/Не добавлены · P-12/);
+  const cart=(await go('/cart')).body;
+  assert.match(cart,/Арт. P-11/);
+  assert.doesNotMatch(cart,/P-12|6 кг|Не добавлены/);
+});

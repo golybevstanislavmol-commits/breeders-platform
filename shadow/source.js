@@ -349,4 +349,19 @@ async function scanArchive(url,{ca}={}){
   const {names,archive}=require('./replay/archive');
   return readOnly(url,ca,async db=>archive(db,await columnsFor(db,names)));
 }
-module.exports = { scan, sourceId, readOwner, scanArchive };
+// Same visibility predicate and ordering as the live storefront. Do not use a
+// feed URL, call the storefront image cache, or start an import in either system.
+async function readCatalog(url,{ca}={}){
+  return readOnly(url,ca,async db=>{
+    const {rows:[totals]}=await db.query(`SELECT count(*)::int AS expected,
+        count(*) FILTER (WHERE image IS NOT NULL OR jsonb_array_length(images)>0)::int AS illustrated
+      FROM public.products WHERE active AND price>0`);
+    const {rows}=await db.query(`SELECT id,brand,name,pack,sku,barcode,pet,category,description,features,
+        image,images,variant_group,in_stock,(price*100)::bigint::text AS cents,
+        onec_ref,onec_variant,onec_pack,onec_units,onec_issue IS NULL AS linked
+      FROM public.products WHERE active AND price>0 ORDER BY sort,id`);
+    if(rows.length!==totals.expected)throw Error('source_schema');
+    return {rows,...totals,readOnly:true,source:sourceId(url)};
+  });
+}
+module.exports = { scan, sourceId, readOwner, scanArchive, readCatalog };

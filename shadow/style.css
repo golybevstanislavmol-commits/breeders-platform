@@ -147,3 +147,9 @@ button:hover {background:#0c557f}
 .integration span {display:inline-block; margin:.12rem 1.3rem .12rem 0}
 .integration strong.alert {color:#a02e19}
 .integration a {display:inline-block; padding:.2rem .45rem}
+.shadow-tabs {display:flex;flex-wrap:wrap;align-items:center;gap:.5rem 1.15rem;margin-left:auto}
+.shadow-tabs a {text-decoration:none;padding-block:.55rem}
+.shadow-tabs a:hover {text-decoration:underline}
+@media(max-width:800px) {
+  .shadow-tabs {order:4;width:100%;border-top:1px solid var(--line);justify-content:space-between;gap:.5rem;font-size:.9rem}
+}

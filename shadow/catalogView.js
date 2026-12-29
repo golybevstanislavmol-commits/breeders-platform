@@ -1,0 +1,173 @@
+'use strict';
+
+const media=require('./catalogPhotos');
+const ru=new Intl.Collator('ru',{numeric:true,sensitivity:'base'});
+const pets=new Map([['cat','Кошки'],['dog','Собаки'],['cats','Кошки'],['dogs','Собаки']]);
+const categories=new Map([['dry','Сухой корм'],['wet','Влажный корм'],['treat','Лакомства'],['treats','Лакомства']]);
+const perPage=24;
+const normalize=s=>String(s??'').toLocaleLowerCase('ru-RU').replaceAll('ё','е').replace(/(\d)\s+(?=кг|г|мл|л\b)/gu,'$1');
+const clean=s=>String(s??'').trim();
+const name=p=>clean(p.name).split(/\s+(?:·|—|–|\|)\s+/).filter(part=>!trade.test(part)).join(' · ')||'Без названия';
+const gallery=p=>media.photos({image:p.cover,images:p.photos});
+const cover=p=>media.cover({image:p.cover,images:p.photos});
+const available=p=>p.in_stock===true?'В наличии':p.in_stock===false?'Нет в наличии':'Наличие уточняется';
+const livePrice=n=>Number.isSafeInteger(n)&&n>0;
+const options=(rows,k,labels)=>[...new Set(rows.map(p=>clean(p[k])).filter(Boolean))]
+  .map(value=>[value,labels?.get(value)||value]).sort((a,b)=>ru.compare(a[1],b[1]));
+const hasGroup=p=>p.variant_group!=null&&clean(p.variant_group)!==''&&clean(p.variant_group)!=='0';
+// Feed fields are text only. Trade notes are never a second source of prices.
+const trade=/₽|(?:^|[^\p{L}])(?:цен[аыуе]?|стоимость|прайс|руб(?:\.|лей|ля)?|rub|price|скидк[аи]|остат(?:ок|ки|ков)|склад)(?!\p{L})/iu;
+const features=p=>Array.isArray(p.features)?p.features.filter(pair=>
+  Array.isArray(pair)&&clean(pair[0])&&clean(pair[1])&&!trade.test(pair[0]+' '+pair[1])):[];
+const description=p=>clean(p.description).split(/\r?\n/).filter(line=>!trade.test(line)).join('\n').trim();
+
+module.exports=function catalogView({html,frame,rub,time},{snapshot,query=new URLSearchParams(),token}){
+  const kind=query.get('kind')==='owner'?'owner':'breeder';
+  const param=(key,limit=120)=>clean(query.get(key)).slice(0,limit);
+  const filters={q:param('q'),brand:param('brand'),category:param('category'),pet:param('pet'),
+    stock:param('stock'),price:param('price'),photo:param('photo'),sort:param('sort')};
+  const id=param('id',16),page=param('page',8),pic=param('pic',6);
+  function url(changes={}){
+    const params=new URLSearchParams();
+    for(const [k,v] of Object.entries({kind,...filters,page,id,pic,...changes})){
+      if(v!==''&&v!=null)params.set(k,v);
+    }
+    return '/catalog?'+params.toString();
+  }
+  const reset='/catalog?kind='+kind;
+  const back=url({id:null,pic:null});
+  const owner=kind==='owner';
+  const canPrice=!owner||snapshot?.priceState!=='unassigned';
+  const priceOf=p=>canPrice&&livePrice(p[kind])?p[kind]:null;
+  const amount=p=>priceOf(p)?html`<strong class="catalog-price">${rub(priceOf(p))}</strong>`:
+    html`<strong class="catalog-price is-missing">Уточнить цену</strong>`;
+  function render(body){
+    const role=(key,title)=>html`<a href="${url({kind:key})}" data-kind="${key}"
+      ${kind===key&&html`aria-current="page"`}>${title}</a>`;
+    return frame('Каталог',html`<div class="catalog" data-kind="${kind}">
+      <div class="heading"><h1>Каталог</h1>
+        <nav class="catalog-roles" aria-label="Показать цены для">
+          ${role('breeder','Заводчик')}${role('owner','Владелец')}
+        </nav></div>
+      ${snapshot&&html`<p class="catalog-stamp">Обновлено ${time(snapshot.at)}
+        ${canPrice&&(owner?snapshot.ownerLabel:snapshot.breederLabel)&&html` · Вид цены «${owner?snapshot.ownerLabel:snapshot.breederLabel}»`}
+        ${owner&&canPrice&&snapshot.pricesAt!==snapshot.at&&snapshot.pricesAt&&html` · Цены на ${time(snapshot.pricesAt)}`}</p>
+        ${snapshot.stale&&html`<p role="alert">Каталог не обновился. Показана последняя доступная копия.</p>`}
+        ${owner&&snapshot.priceState==='unassigned'&&html`<p class="catalog-notice">Для владельца ещё не выбран вид цены в 1С.</p>`}
+        ${owner&&snapshot.priceState==='waiting'&&html`<p class="catalog-notice">Загружаем цены для владельца из 1С.</p>`}
+        ${owner&&snapshot.priceState==='error'&&html`<p role="alert">Цены для владельца не обновились. Проверьте дату последней загрузки.</p>`}`}
+      ${body}
+    </div>`,token);
+  }
+  if(!snapshot)return render(html`<section class="panel"><h2>Загружаем каталог</h2>
+    <p>После получения данных <a href="${url()}">обновите страницу</a>.</p></section>`);
+  const rows=snapshot.products;
+  const stock=p=>html`<span class="catalog-stock ${p.in_stock===true?'in':''}">${available(p)}</span>`;
+  const noPhoto=html`<span class="catalog-placeholder">Нет фото</span>`;
+  const code=p=>html`<div class="catalog-meta">${p.pack&&html`<b>${p.pack}</b>`}
+    ${p.sku&&html`<span>Арт. ${p.sku}</span>`}</div>`;
+  const fullTitle=p=>[p.brand,name(p),p.pack].filter(Boolean).join(' · ');
+  if(id){
+    const p=rows.find(item=>String(item.id)===id);
+    const backLink=html`<a class="catalog-back" href="${back}">← К результатам</a>`;
+    if(!p)return render(html`${backLink}<p class="panel">Эта позиция больше недоступна.</p>`);
+    const images=gallery(p);
+    const n=/^\d+$/.test(pic)&&images[Number(pic)-1]?Number(pic):1;
+    const variants=hasGroup(p)?rows.filter(v=>v.variant_group===p.variant_group)
+      .sort((a,b)=>ru.compare(clean(a.pack),clean(b.pack))):[p];
+    const info=features(p),desc=description(p);
+    const facts=[['Для кого',pets.get(p.pet)||p.pet],['Тип товара',categories.get(p.category)||p.category],
+      ['Штрихкод',p.barcode],...info].filter(([,v])=>v);
+    return render(html`${backLink}
+      <article class="catalog-detail panel" data-id="${p.id}">
+        <div class="catalog-gallery" id="gallery">
+          <div class="catalog-photo">${images.length?html`<img src="${images[n-1]}" alt="${fullTitle(p)} · фото ${n}"
+              referrerpolicy="no-referrer">`:noPhoto}</div>
+          ${images.length>1&&html`<nav class="catalog-thumbs" aria-label="Фотографии">
+            ${images.map((src,i)=>html`<a href="${url({pic:i+1})}#gallery" aria-label="Фото ${i+1} из ${images.length}"
+              ${n===i+1&&html`aria-current="true"`}><img loading="lazy" alt="" src="${src}" referrerpolicy="no-referrer"></a>`)}
+          </nav>`}
+        </div>
+        <div>${p.brand&&html`<div class="catalog-brand">${p.brand}</div>`}
+          <h2 class="catalog-name">${name(p)}</h2>
+          ${code(p)}
+          ${variants.length>1&&html`<h3>Фасовка</h3>
+            <nav class="catalog-packs" aria-label="Фасовка">
+              ${variants.map(v=>html`<a href="${url({id:v.id,pic:null})}" title="${fullTitle(v)}"
+                ${v.id===p.id&&html`aria-current="page"`}>${v.pack||v.sku||'Без фасовки'}</a>`)}
+            </nav>`}
+          <div class="catalog-buy">${amount(p)} ${stock(p)}</div>
+          ${facts.length>0&&html`<h3>Характеристики</h3>
+            <dl>${facts.map(([k,v])=>html`<dt>${k}</dt><dd>${v}</dd>`)}</dl>`}
+        </div>
+        ${desc&&html`<section class="catalog-description"><h2>Описание</h2><p>${desc}</p></section>`}
+      </article>`);
+  }
+
+  const words=normalize(filters.q).split(/\s+/).filter(Boolean);
+  const found=rows.filter(p=>{
+    if(['brand','category','pet'].some(key=>filters[key]&&clean(p[key])!==filters[key]))return false;
+    if(filters.stock==='yes'&&p.in_stock!==true||filters.stock==='no'&&p.in_stock!==false)return false;
+    if(filters.price==='yes'&&!priceOf(p)||filters.price==='no'&&priceOf(p))return false;
+    if(filters.photo==='yes'&&!cover(p)||filters.photo==='no'&&cover(p))return false;
+    if(!words.length)return true;
+    const text=normalize([p.sku,p.barcode,p.brand,name(p),p.pack,pets.get(p.pet)||p.pet,
+      categories.get(p.category)||p.category,...features(p).flat()].join(' '));
+    return words.every(w=>text.includes(w));
+  });
+  if(filters.sort==='name')found.sort((a,b)=>ru.compare(name(a),name(b)));
+  if(['asc','desc'].includes(filters.sort))found.sort((a,b)=>{
+    const x=priceOf(a),y=priceOf(b);
+    if(x==null||y==null)return Number(x==null)-Number(y==null);
+    return filters.sort==='asc'?x-y:y-x;
+  });
+  const pages=Math.max(1,Math.ceil(found.length/perPage));
+  const current=/^[1-9]\d*$/.test(page)?Math.min(Number(page),pages):1;
+  const start=(current-1)*perPage;
+  const controls=[
+    ['brand','Бренд','Все бренды',options(rows,'brand')],
+    ['pet','Для кого','Все питомцы',options(rows,'pet',pets)],
+    ['category','Тип товара','Все типы',options(rows,'category',categories)],
+    ['stock','Наличие','Любое наличие',[['yes','В наличии'],['no','Нет в наличии']]],
+    ['price','Цена','Все позиции',[['yes','Есть цена'],['no','Без цены']]],
+    ['photo','Фото','Все позиции',[['yes','С фото'],['no','Без фото']]],
+    ['sort','Сортировка','Как на сайте',[['name','По названию'],['asc','Сначала дешевле'],['desc','Сначала дороже']]]
+  ];
+  const count=controls.filter(([key])=>filters[key]).length;
+  const control=([key,label,all,values])=>html`<label>${label}<select name="${key}">
+    <option value="">${all}</option>
+    ${values.map(([v,text])=>html`<option value="${v}" ${filters[key]===v&&'selected'}>${text}</option>`)}
+  </select></label>`;
+  function card(p){
+    const src=cover(p);
+    return html`<article class="catalog-card" data-id="${p.id}">
+      <a href="${url({id:p.id,pic:null})}">
+        <div class="catalog-photo">${src?html`<img alt="" src="${src}" referrerpolicy="no-referrer" loading="lazy">`:noPhoto}</div>
+        ${p.brand&&html`<div class="catalog-brand">${p.brand}</div>`}
+        <h2 class="catalog-name">${name(p)}</h2>
+        ${code(p)}
+        <div class="catalog-buy">${amount(p)} ${stock(p)}</div>
+      </a>
+    </article>`;
+  }
+  return render(html`<form class="catalog-search panel" method="get" action="/catalog" role="search">
+      <input type="hidden" name="kind" value="${kind}">
+      <div><input name="q" type="search" value="${filters.q}" maxlength="120" placeholder="Товар или код"
+        aria-label="Название, артикул или штрихкод"><button>Найти</button></div>
+      <details><summary>Фильтры и сортировка${count>0&&' · '+count}</summary>
+        <div class="catalog-fields">${controls.map(control)}<button>Применить</button></div>
+      </details>
+    </form>
+    <div class="catalog-results">
+      <strong class="catalog-total">Найдено · ${found.length} из ${rows.length}</strong>
+      ${(count||filters.q)&&html`<a href="${reset}">Сбросить всё</a>`}
+    </div>
+    ${found.length?html`<section class="catalog-grid" aria-label="Товары">
+      ${found.slice(start,start+perPage).map(card)}
+    </section>`:html`<p class="panel">${rows.length?'По вашему запросу ничего не найдено. Измените условия поиска.':'Активных товаров пока нет.'}</p>`}
+    ${pages>1&&html`<nav class="pager catalog-pages" aria-label="Страницы">
+      ${current>1&&html`<a rel="prev" href="${url({page:current-1})}">Назад</a>`}
+      <span>${current} из ${pages}</span>
+      ${current<pages&&html`<a rel="next" href="${url({page:current+1})}">Далее</a>`}
+    </nav>`}`);
+};

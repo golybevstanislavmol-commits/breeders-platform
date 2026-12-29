@@ -1,0 +1,103 @@
+/* The catalogue is a read-only mode of the authenticated shadow dashboard. */
+.catalog-roles,.catalog-results,.catalog-meta,.catalog-buy,.catalog-packs,.catalog-thumbs {
+  display:flex; flex-wrap:wrap; align-items:center; gap:.55rem;
+}
+.catalog-roles {gap:.25rem; padding:.23rem; border-radius:2rem; background:#deedf7}
+.catalog-roles a,.catalog-packs a,.catalog-pages a {
+  display:inline-flex; min-height:44px; align-items:center; justify-content:center; padding:.45rem 1.25rem;
+  border-radius:2rem; text-decoration:none; font-size:.94rem;
+}
+.catalog-roles a:hover,.catalog-packs a:hover,.catalog-pages a:hover {background:#f5fbff}
+.catalog-roles a[aria-current],.catalog-packs a[aria-current] {background:var(--ink); color:white; border-color:var(--ink)}
+.catalog-stamp {font-size:.88rem}
+.catalog-notice {display:inline-block; padding:.65rem 1rem; background:#fff3d9; color:#784300; border-radius:.7rem}
+.catalog-search {padding:1rem 1.2rem}
+.catalog-search>div:first-of-type {display:flex; gap:.65rem}
+.catalog-search [type=search] {flex:1; padding-inline:1.1rem}
+.catalog-search [type=search],.catalog-search button {border-radius:1.7rem}
+.catalog-search button {padding-inline:1.5rem}
+.catalog-search summary {padding-top:.95rem; min-height:44px}
+.catalog-fields {display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:1rem; align-items:end; margin-top:.8rem}
+.catalog-fields label {margin:0; min-width:0}
+.catalog-fields select {text-overflow:ellipsis}
+.catalog-results {justify-content:space-between; padding:1.3rem .12rem .85rem}
+.catalog-results a,.catalog-back {font-size:.94rem}
+.catalog-grid {display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:1rem; align-items:stretch}
+.catalog-card {background:#fff; border-radius:1.1rem; border:1px solid var(--line); box-shadow:0 .35rem 1.5rem #13416305}
+.catalog-card>a {
+  height:100%; display:flex; flex-direction:column; gap:.6rem; padding:1rem;
+  text-decoration:none; color:var(--ink); border-radius:inherit;
+}
+.catalog-card>a:hover {box-shadow:0 .5rem 1.5rem #13416316}
+.catalog-card>a:hover .catalog-name {color:var(--blue)}
+.catalog-photo,.catalog-thumbs a {
+  display:grid; place-items:center; aspect-ratio:1; width:100%; min-width:0; overflow:hidden;
+  position:relative; border-radius:.8rem;
+}
+.catalog-photo img,.catalog-thumbs img {position:absolute; inset:0; width:100%; height:100%; object-fit:contain}
+.catalog-placeholder {
+  display:grid; place-items:center; position:absolute; inset:0;
+  background:#f0f7fc; font-weight:500; color:var(--muted); font-size:.93rem;
+}
+.catalog-brand {color:var(--blue); font-size:.78rem; letter-spacing:.055em; font-weight:800; text-transform:uppercase}
+.catalog-name {font-size:1rem; font-weight:650; letter-spacing:-.012em; line-height:1.36}
+.catalog-meta,.catalog-stock {color:var(--muted); font-size:.83rem; font-weight:500}
+.catalog-meta b {display:inline-block; border-radius:.6rem; background:#e8f4fb; color:var(--ink); padding:.2rem .6rem}
+.catalog-buy {justify-content:space-between; border-top:1px solid var(--line); padding-top:.8rem; margin-top:auto}
+.catalog-price {font-size:1.36rem; font-weight:750; line-height:1.25; letter-spacing:-.02em}
+.catalog-price.is-missing {font-size:.97rem; color:#8c5305}
+.catalog-stock.in {color:#087060}
+.catalog-pages {border:0; padding-bottom:0}
+.catalog-packs a,.catalog-pages a {border:1px solid var(--line); background:white}
+.catalog-back {display:inline-block; margin:1.2rem 0 .6rem}
+.catalog-detail {
+  display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1.1fr); align-items:start;
+  gap:var(--space) clamp(1.6rem,4vw,3rem); margin:0;
+}
+.catalog-gallery {min-width:0; scroll-margin:1rem}
+.catalog-thumbs {gap:.5rem; margin-top:.8rem}
+.catalog-thumbs a {border:1px solid var(--line); width:clamp(50px,12%,74px); border-radius:.6rem}
+.catalog-thumbs a[aria-current] {border:2px solid var(--blue)}
+.catalog-detail .catalog-name {font-size:clamp(1.28rem,2vw,1.75rem); line-height:1.22; font-weight:730; margin:.4rem 0 .85rem}
+.catalog-detail h3 {margin:1.5rem 0 .75rem}
+.catalog-detail .catalog-buy {margin-top:1.35rem; background:#edf7fc; border:none; padding:1rem; border-radius:1rem}
+.catalog-detail .catalog-price:not(.is-missing) {font-size:1.8rem}
+.catalog-detail dt,.catalog-detail dd {padding-top:.5rem; border-top:1px solid var(--line)}
+.catalog-description {grid-column:1/-1; padding-top:1.25rem; border-top:1px solid var(--line)}
+.catalog-description p {white-space:pre-line; line-height:1.7}
+@media(max-width:66rem) {
+  .catalog-grid {grid-template-columns:repeat(3,minmax(0,1fr))}
+  .catalog-fields {grid-template-columns:repeat(2,minmax(0,1fr))}
+}
+@media(max-width:48rem) {
+  .catalog-grid {grid-template-columns:repeat(2,minmax(0,1fr))}
+  .catalog-detail {grid-template-columns:minmax(0,1fr)}
+  .catalog-gallery {width:min(100%,28rem); margin:auto}
+}
+@media(max-width:36rem) {
+  .catalog-roles {width:100%; flex-wrap:nowrap}
+  .catalog-roles a {flex:1; padding-inline:.5rem}
+  .catalog-search {padding:.78rem; margin-top:.9rem}
+  .catalog-search>div:first-of-type {gap:.35rem}
+  .catalog-search [type=search] {padding-inline:.8rem}
+  .catalog-search button {padding-inline:.85rem; font-size:.94rem}
+  .catalog-search summary {font-size:.92rem; padding-top:.85rem}
+  .catalog-results {font-size:.91rem}
+  .catalog-grid {gap:.65rem}
+  .catalog-card>a {gap:.5rem; padding:.72rem}
+  .catalog-brand {font-size:.7rem}
+  .catalog-card .catalog-name {font-size:.88rem}
+  .catalog-card .catalog-meta {display:grid; justify-items:start; gap:.3rem; font-size:.8rem}
+  .catalog-card .catalog-price {font-size:1.12rem}
+  .catalog-card .catalog-price.is-missing {font-size:.84rem}
+  .catalog-card .catalog-stock {font-size:.77rem}
+  .catalog-detail .catalog-buy {padding:.8rem}
+  .catalog-pages {padding-inline:0; font-size:.92rem}
+  .catalog-pages a {padding-inline:.9rem}
+}
+@media(max-width:22rem) {
+  .catalog-fields,.catalog-grid {grid-template-columns:minmax(0,1fr)}
+  .catalog-card .catalog-name {font-size:1rem}
+  .catalog-card .catalog-meta {display:flex}
+  .catalog-card .catalog-price {font-size:1.25rem}
+}

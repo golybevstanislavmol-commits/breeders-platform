@@ -53,7 +53,7 @@ function frame(title, content, token) {
     <path d="M19 17C13 17 5 27 6 32Q7 38 14 36Q19 34 24 36Q31 38 32 32C33 27 25 17 19 17"/></g></svg>
     <span>Лига<b>Лап</b></span><small>V2</small></a>
   <span class="mode">Теневой режим</span>
-  ${token && html`<form method="post" action="/logout">${tokenField(token)}<button class="quiet">Выйти</button></form>`}
+  ${token && html`<nav class="shadow-tabs" aria-label="Разделы"><a href="/">Заказы</a><a href="/catalog">Каталог</a><a href="/cjm">Сверка CJM</a></nav><form method="post" action="/logout">${tokenField(token)}<button class="quiet">Выйти</button></form>`}
 </div></header>
 <main id="content" class="wrap">${content}</main>
 <footer class="wrap">Исходные данные доступны только для чтения. Время указано по Москве.</footer></body></html>`.content;
@@ -65,16 +65,18 @@ function modeBadge(training, title) {
   return '';
 }
 
-function login({error=false,training}={}) {
+function login({error=false,training,catalogKind}={}) {
   return frame('Вход',html`<section class="panel login">
     <svg class="lock" width="42" height="42" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
     <rect x="4" y="10" width="16" height="12" rx="3"/><path d="M7 10V7a5 5 0 0 1 10 0v3M12 14v4"/></svg>
     <h1>${training===false ? 'Вход администратора' : 'Закрытый доступ'}</h1>
+    ${catalogKind&&html`<p class="catalog-destination">Каталог · ${catalogKind==='owner'?'Владелец':'Заводчик'}</p>`}
     ${modeBadge(training,'Учебная версия')}
     <p>${training===false ? 'Доступ только для администратора. Введите номер телефона и действующий пароль основного сайта.' :
         training===true ? 'Введите телефон и пароль администратора тестового стенда. Здесь показаны учебные заказы.' :
         'Войдите для сверки заказов сайта и 1С.'}</p>
     <form method="post" action="/login">
+      ${catalogKind&&html`<input type="hidden" name="catalog" value="${catalogKind}">`}
       <label>Телефон администратора<input type="tel" name="phone" inputmode="tel" autocomplete="username" maxlength="23" placeholder="+7 (000) 000-00-00" required></label>
       <label>Пароль<input type="password" name="password" required autocomplete="current-password"></label>
       ${error && html`<p role="alert">Войти не удалось. Проверьте телефон и пароль или повторите попытку позже.</p>`}
@@ -458,4 +460,6 @@ function cjm({report:r,status,token}){
     </section>
     <p>Для сверки использована локальная копия. Внешние операции отключены. Состояние заказов могло измениться с момента проверки.</p>`,token);
 }
-module.exports = {login,list,detail,cjm};
+const helpers={html,frame,rub,time};
+const catalog=options=>require('./catalogView')(helpers,options);
+module.exports = {login,list,detail,cjm,catalog,helpers};

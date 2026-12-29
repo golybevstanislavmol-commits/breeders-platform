@@ -6,7 +6,8 @@ const {createHash}=require('node:crypto');
 // Only a completed site scan can introduce another 1C document reference.
 function synchronizer(store,env,{postgres=require('./source'),onec=require('./onec'),clock=Date.now,access}={}){
   const url=env.SHADOW_SOURCE_URL;
-  let lastAudit=null,archive=null,archiveAt=0;
+  let lastAudit=null,archive=null,archiveAt=0,catalog=null;
+  const markStale=()=>{if(catalog)catalog={...catalog,stale:true}};
   const details=new Map();
   let pending=[],checks=[];
   const cache=new Map();
@@ -54,6 +55,17 @@ function synchronizer(store,env,{postgres=require('./source'),onec=require('./on
       matched=store.status().count===report.count;
       confirmed=true;source='ready';
       owner=access?await access.available().catch(()=>false):false;
+      // Read the whole storefront, independently of which items have orders.
+      // Publish in a single swap after the read-only transaction has ended.
+      if(postgres.readCatalog&&env.SHADOW_MODE==='mirror'){
+        try{
+          const report=await postgres.readCatalog(url,{ca:env.SHADOW_PG_CA});
+          catalog=require('./catalog').build(report,dbId,clock());
+        }catch{
+          markStale();
+          console.warn('Shadow catalog read did not complete');
+        }
+      }
       if(matched&&report.count&&audit.control){
         try{
           if(postgres.scanArchive&&(!archive||clock()-archiveAt>=(archive.failed?900000:21600000))){
@@ -72,6 +84,7 @@ function synchronizer(store,env,{postgres=require('./source'),onec=require('./on
         }
       }
     }catch{
+      markStale();
       source='error';confirmed=false;matched=false;owner=false;
       // Do not log connection strings, error objects or rows.
       console.warn('Shadow site read did not complete');
@@ -150,6 +163,6 @@ function synchronizer(store,env,{postgres=require('./source'),onec=require('./on
     if(reader)loop(document,10000);
     return async()=>{stopped=true;for(const h of handles)clearTimeout(h);await Promise.all(jobs)};
   }
-  return {site,document,start,status,audit:()=>lastAudit,inspection};
+  return {site,document,start,status,catalog:()=>catalog,audit:()=>lastAudit,inspection};
 }
 module.exports={synchronizer};

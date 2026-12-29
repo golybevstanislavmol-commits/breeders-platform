@@ -3,7 +3,8 @@ const crypto=require('node:crypto');
 const http=require('node:http');
 const fs=require('node:fs');
 const views=require('./view');
-const css=fs.readFileSync(__dirname+'/style.css','utf8');
+const css=['style.css','catalog.css'].map(path=>fs.readFileSync(__dirname+'/'+path,'utf8')).join('\n');
+const {imgSrc}=require('./catalogPhotos');
 const token=()=>crypto.randomBytes(32).toString('base64url');
 const digest=s=>crypto.createHash('sha256').update(s).digest();
 const equal=(a,b)=>crypto.timingSafeEqual(digest(a),digest(b));
@@ -32,9 +33,9 @@ function parseDraft(b){
     typeof b.note!=='string'||b.note.length>500)return null;
   return {status:b.status,total:Number(b.total.replace(',','.')).toFixed(2),note:b.note.trim()};
 }
-function web({store,status,audit=()=>null,inspection=()=>null,reportAccess,access,training=false,publicHost,clock=Date.now}){
+function web({store,status,catalog=()=>null,audit=()=>null,inspection=()=>null,reportAccess,access,training=false,publicHost,clock=Date.now}){
   if(!access?.login||!access.current)throw Error('ACCESS');
-  const loginPage=(error=false)=>views.login({error,training});
+  const loginPage=(error=false,catalogKind)=>views.login({error,training,catalogKind});
   const sessions=new Map();
   let consumed=false;
   const until=/^\d{13}\.[\w-]{43}$/.test(reportAccess||'')?Number(reportAccess.slice(0,13)):0;
@@ -70,7 +71,7 @@ function web({store,status,audit=()=>null,inspection=()=>null,reportAccess,acces
       if(req.headers['x-forwarded-proto']!=='https')return send(403);
       res.setHeader('Strict-Transport-Security','max-age=31536000');
     }else if(!hostPattern.test(host))return send(403);
-    if(!secure&&req.method==='GET'&&['/ready','/cjm-summary','/cjm-evidence'].includes(path)&&!req.headers['x-forwarded-host']&&
+    if(!secure&&req.method==='GET'&&['/ready','/cjm-summary','/cjm-evidence','/catalog-summary'].includes(path)&&!req.headers['x-forwarded-host']&&
       /^ll-shadow\.railway\.internal(?::8080)?$/.test(host)){
       if(path==='/cjm-evidence'){
         // Short-lived service-scoped verifier capability. Not an account or session.
@@ -90,6 +91,15 @@ function web({store,status,audit=()=>null,inspection=()=>null,reportAccess,acces
         }
         consumed=true;
         return send(200,JSON.stringify(packet),'application/json');
+      }
+      if(path==='/catalog-summary'){
+        const snapshot=catalog();
+        if(!snapshot)return send(503);
+        // Only a bounded sample of already public, strictly allow-listed CDN
+        // images. The regular readiness response never includes product data.
+        const checks=require('./catalog');
+        if(req.headers.accept==='text/uri-list')return send(200,checks.mediaSample(snapshot).join('\r\n'),'text/uri-list');
+        return send(200,JSON.stringify(checks.summary(snapshot)),'application/json');
       }
       if(path==='/cjm-summary'){
         const r=audit(),s=status();
@@ -112,24 +122,29 @@ function web({store,status,audit=()=>null,inspection=()=>null,reportAccess,acces
     const session=sessions.get(sid)?.origin===origin?sessions.get(sid):null;
     const b=post?await form(req):null;
     if(post&&!b)return send(400);
+    const catalogRole=value=>value==='breeder'||value==='owner'?value:null;
+    const query=!post&&/^\/catalog(?:\?|$)/.test(path)?new URLSearchParams(path.slice(8)):null;
+    if(query&&(path.length>3500||query.getAll('kind').length>1||(query.has('kind')&&!catalogRole(query.get('kind')))))return send(400);
     if(post&&path==='/login'){
+      const role=catalogRole(b.catalog);
       failures=failures.filter(t=>now-t<60000);
-      if(failures.length+active>=12||active>=3)return send(429,loginPage(true));
+      if(failures.length+active>=12||active>=3)return send(429,loginPage(true,role));
       let identity;
       active++;
       try{
         identity=await access.login(b.phone,b.password);
-      }catch{return send(503,loginPage(true))}
+      }catch{return send(503,loginPage(true,role))}
       finally{active--}
       if(!identity){
-        failures.push(now);return send(401,loginPage(true));
+        failures.push(now);return send(401,loginPage(true,role));
       }
       sessions.delete(sid);
       if(sessions.size>=50)sessions.delete(sessions.keys().next().value);
       const id=token();
       sessions.set(id,{origin,identity,token:token(),expires:clock()+maxSession});
-      res.setHeader('Set-Cookie',cookie(id,maxSession/1000));return redirect('/');
+      res.setHeader('Set-Cookie',cookie(id,maxSession/1000));return redirect(role?'/catalog?kind='+role:'/');
     }
+    if(!session&&query)return send(200,loginPage(false,query.get('kind')||'breeder'));
     if(!session)return !post&&(path==='/'||path==='/login')?send(200,loginPage()):send(403);
     const t=session.token;
     if(post&&!equal(b.token||'',t))return send(403);
@@ -144,6 +159,11 @@ function web({store,status,audit=()=>null,inspection=()=>null,reportAccess,acces
       res.setHeader('Set-Cookie',cookie('',0));return redirect('/');
     }
     if(!post&&path==='/login')return redirect('/');
+    if(query){
+      res.setHeader('Referrer-Policy','no-referrer');
+      res.setHeader('Content-Security-Policy',res.getHeader('Content-Security-Policy')+'; img-src '+imgSrc);
+      return send(200,views.catalog({snapshot:catalog(),query,token:t}));
+    }
     if(!post&&path==='/cjm')return send(200,views.cjm({report:audit(),status:status(),token:t}));
     if(!post&&path==='/state')return send(200,JSON.stringify(status()),'application/json');
     if((!post&&path==='/')||(post&&path==='/search')){

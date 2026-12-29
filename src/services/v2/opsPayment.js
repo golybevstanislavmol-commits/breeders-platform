@@ -79,9 +79,9 @@ function instruction(d,proof){
  if(!proof.due)return 'Оплачено. Курьеру не принимать оплату.';
  return 'К получению курьером · '+money(proof.due);
 }
-async function panel(db,o,s,user,form){
+async function panel(db,o,s,user,form,proof){
  if(!user||!s.bill)return '';
- const proof=await evidence(db,o,s);
+ proof??=await evidence(db,o,s);
  const note=instruction(o.details,proof);
  const courier=note&&html`<p><strong>${note}</strong></p>`;
  if(s.shipped)return courier;
@@ -97,4 +97,4 @@ async function panel(db,o,s,user,form){
       ${ui.options.map(p=>html`<option value="${p.key}">${p.label} · ${p.receipt?'принять при получении':'не принимать при выдаче'}</option>`)}
      </select></label>`)}`;
 }
-module.exports={panel,change,beforePayment};
+module.exports={panel,change,beforePayment,evidence};

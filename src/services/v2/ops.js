@@ -227,7 +227,7 @@ async function action(db,req){
  return revise(db,o,u,b,d);
 }
 module.exports={pickupClock,incident,archiveOrder,secondRide,redeliveryGate,switchPoint,receiver,issue,solution,remind,action,saveContacts,log};
-async function panel(db,req,o,{staff}){
+async function panel(db,req,o,{staff,settlement}){
  const id=o.id,d=o.details;
  const open=await one(db,'SELECT * FROM ops_cases WHERE order_id=$1 AND closed_at IS NULL ORDER BY revision DESC LIMIT 1',[id]);
  if(open&&o.delivery_status==='failed')o.v2Stage='Не удалось вручить заказ';
@@ -237,7 +237,7 @@ async function panel(db,req,o,{staff}){
    return contact;
  }
  if(o.status!=='confirmed')return '';
- const s=await state(db,id);
+ const s=settlement?.state||await state(db,id);
  if(s?.issue==='delivery_point'&&s.revision===o.edit_revision)return require('./opsPoint').panel(db,o,req.user);
  if(!s?.posted||s.issue||s.revision!==o.edit_revision)return html`<p>Изменение получения будет доступно после сверки с 1С.</p>`;
  const form=(act,label,fields)=>html`<details><summary>${label}</summary><form method="post" class="form" action="/manager/v2-orders/${id}/ops">
@@ -254,7 +254,7 @@ async function panel(db,req,o,{staff}){
  const line=html`<label>Позиция<select name="line">${o.items.map(i=>html`<option value="${i.lineId}">${i.sku} · ${i.name} ${i.pack} · ${i.qty} шт. · ${rub(i.cash/100)}</option>`)}</select></label>
    <label>Количество<input type="number" min="1" name="qty" required></label>`;
  return html`<section class="panel"><h2>Получение и помощь</h2>
-  ${await require('./opsPayment').panel(db,o,s,req.user,form)}
+  ${await require('./opsPayment').panel(db,o,s,req.user,form,settlement?.proof)}
   ${open&&html`<p>Невручение · ${open.place}</p>${form('close','Закрыть проблему')}`}
   ${d.method==='delivery'&&s.shipped&&form('fail','Не вручили',html`<label>Где товар<input name="location" required></label>
     <label>Причина на стороне<select name="fault"><option value="unknown">Уточняется</option><option value="buyer">Покупателя</option><option value="company">Компании</option></select></label>`)}

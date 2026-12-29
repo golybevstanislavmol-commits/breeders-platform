@@ -106,17 +106,26 @@ async function catalog(db,iam,location){
 }
 
 async function recommendation(db, { user, iam, query }, all) {
-  if (iam.kind !== 'owner' || iam.status !== 'approved') return null;
+  if (iam.kind !== 'owner' || iam.status !== 'approved') return {};
   const id = positiveInt(query.recommended);
-  const product = id && all.find(p => p.id === id);
-  if (!product) return null;
-  const link = await db.query(`SELECT FROM iam_invitations i
+  if (!id) return {};
+  // Never use a URL or an unavailable SKU as evidence of a recommendation.
+  // Read only the group key from the accepted invitation, with current rights.
+  const {rows:[link]} = await db.query(`SELECT original.variant_group FROM iam_invitations i
     JOIN iam_pets p ON p.invitation_id=i.id AND p.owner_id=i.accepted_by AND p.breeder_id=i.breeder_id
+    JOIN products original ON original.id=i.product_id
+    JOIN users breeder ON breeder.id=i.breeder_id AND breeder.home_closed_at IS NULL
     JOIN iam_memberships m ON m.user_id=i.breeder_id AND m.kind='breeder' AND m.status='approved'
-    WHERE i.accepted_by=$1 AND i.product_id=$2 AND i.revoked_at IS NULL
+    WHERE i.accepted_by=$1 AND i.product_id=$2 AND i.revoked_at IS NULL AND p.archived IS NULL
       AND NOT EXISTS (SELECT FROM iam_attribution_cases c WHERE c.pet_id=p.id AND c.resolved_at IS NULL)
     LIMIT 1`, [user.id, id]);
-  return link.rowCount ? product : null;
+  // Unknown, foreign and revoked links have the same generic fallback.
+  if (!link) return {alternatives:[]};
+  const recommended = all.find(p => p.id === id && p.active && p.price>0);
+  if (recommended) return {recommended};
+  const alternatives = link.variant_group ? all.filter(p => p.id!==id && p.active && p.price>0 &&
+    p.variant_group===link.variant_group).sort(C.byPack) : [];
+  return {alternatives};
 }
 
 async function search(all, iam, query, recommended) {

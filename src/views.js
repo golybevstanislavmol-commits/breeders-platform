@@ -318,14 +318,16 @@ function rulesPage({ tiers = [] } = {}) {
   <div class="soft-card">${tiersTable(tiers)}</div>` : ''}`;
 }
 
-function authForm({ mode, values = {}, ref, source, sms, token, ending, challengeId, verified, unavailable }) {
+function authForm({ mode, review, values = {}, ref, source, sms, token, ending, challengeId, verified, unavailable }) {
   const v = values;
   const csrf = token ? html`<input type="hidden" name="token" value="${token}">` : '';
   const tel = html`<label>Телефон<input name="phone" type="tel" inputmode="tel" autocomplete="tel" required value="${v.phone || ''}" placeholder="+7 900 000-00-00"></label>`;
   if (mode === 'login') {
     return html`<div class="auth"><h1 class="h1">Вход</h1>
+    ${review&&html`<p data-review-login>Тестовый кабинет · <strong>${review.label}</strong></p>
+      <p>Введите пароль этой роли. Вход переключит аккаунт во всех вкладках этого браузера.</p>`}
     <form method="post" action="/login" class="form card-form">
-      ${csrf}<label>Телефон или логин<input name="phone" type="text" autocomplete="username" autocapitalize="none" spellcheck="false" required placeholder="+7 900 000-00-00 или логин"></label>
+      ${csrf}<label>Телефон или логин<input name="phone" type="text" ${review&&html`value="${review.login}"`} autocomplete="username" autocapitalize="none" spellcheck="false" required placeholder="+7 900 000-00-00 или логин"></label>
       <label>Пароль<input name="password" type="password" autocomplete="current-password" required></label>
       <button class="btn-cta">Войти</button>
     </form><p class="auth-alt"><a href="/recover">Забыли пароль?</a></p>

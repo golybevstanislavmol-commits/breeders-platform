@@ -153,6 +153,66 @@ test('V2 · согласование способа оплаты в изолир
    assert.equal((await sandbox.advance(db,id,'settle',2)).ok,false);
    assert.equal(await one('SELECT FROM pay_attempts WHERE order_id=$1',id),undefined);
  });
+ const customer=id=>a.visit('/app/orders/'+id);
+ const visible=page=>page.replace(/<[^>]+>/g,' ').replace(/\s+/g,' ');
+ await t.test('Внесённые деньги отделены от остатка при выдаче, после сборки и после полного расчёта',async()=>{
+   const id=await accepted(delivery),s=await ut.state(db,id);
+   const due=/Зачтено · 151,25 ₽ Осталось оплатить · 648,75 ₽/;
+   const before=visible(await customer(id));
+   assert.doesNotMatch(before,/При выдаче · 0 ₽/);
+   assert.match(before,/Осталось оплатить · 800 ₽/);
+   assert.ok((await receipts(id,[cash(id,s,15125)])).ok);
+   const partial=visible(await customer(id));
+   assert.match(partial,due);
+   assert.doesNotMatch(partial,/При выдаче · 151,25|Сменить способ оплаты|К получению курьером|по данным 1С/);
+   assert.ok((await sandbox.advance(db,id,'ready',1)).ok);
+   const ready=await m.visit(url(id));
+   assert.equal(version(ready),undefined);
+   assert.match(visible(ready),due);
+   assert.match(ready,/К получению курьером · 648,75 ₽/);
+   assert.ok((await sandbox.advance(db,id,'settle',1)).ok);
+   for(const page of [await customer(id),await m.visit(url(id))]){
+     assert.match(visible(page),/Оплачено · 800 ₽/);
+     assert.doesNotMatch(page,/Осталось оплатить|К получению курьером|name="paymentVersion"/);
+   }
+   assert.match(await customer(id),/Повторно платить не нужно/);
+   assert.match(await m.visit(url(id)),/Оплачено. Курьеру не принимать оплату/);
+ });
+ await t.test('После смены на ссылку видно зачёт до готовности и после открытия банка',async()=>{
+   const id=await accepted(delivery),s=await ut.state(db,id);
+   assert.ok((await receipts(id,[cash(id,s,15125)])).ok);
+   await submit(id,await form(id),303);
+   const due=/Зачтено · 151,25 ₽ Осталось оплатить · 648,75 ₽/;
+   assert.match(visible(await customer(id)),due);
+   await one('UPDATE ut_state SET revision=1 WHERE order_id=$1',id);
+   const oldBill=await customer(id);
+   assert.match(oldBill,/Не платите повторно/);
+   assert.doesNotMatch(oldBill,/Зачтено ·|Осталось оплатить|name="ticket"/);
+   await one('UPDATE ut_state SET revision=2 WHERE order_id=$1',id);
+   assert.equal(await one('SELECT FROM pay_attempts WHERE order_id=$1',id),undefined);
+   assert.ok((await sandbox.advance(db,id,'ready',2)).ok);
+   assert.equal((await pay.sync(db,id)).due,64875);
+   const page=visible(await customer(id));
+   assert.match(page,due);
+   assert.match(page,/Доплатить 648,75 ₽/);
+   assert.doesNotMatch(page,/Ожидает оплаты · 151,25|Заказ согласовывается · 151,25/);
+ });
+ await t.test('До сверки и при сторно старая сумма не становится новым требованием к оплате',async()=>{
+   const id=await accepted(delivery),s=await ut.state(db,id),first=cash(id,s,15125);
+   assert.ok((await receipts(id,[first])).ok);
+   const review=async()=>{
+     const buyer=await customer(id),staff=await m.visit(url(id));
+     assert.match(buyer,/Не платите повторно/);
+     assert.match(staff,/До сверки оплаты деньги не принимать/);
+     for(const page of [buyer,staff])
+       assert.doesNotMatch(page,/Осталось оплатить|К получению курьером|Зачтено ·|name="paymentVersion"/);
+   };
+   await one("UPDATE ut_sandbox SET payments='[]' WHERE order_id=$1",id);
+   await review();
+   await receipts(id,[{...first,posted:false}]);
+   await review();
+   assert.equal(await one('SELECT FROM pay_attempts WHERE order_id=$1',id),undefined);
+ });
  await t.test('Новый платёж до подтверждения требует заново согласовать остаток',async()=>{
    const id=await accepted(delivery),s=await ut.state(db,id),first=cash(id,s);
    assert.ok((await receipts(id,[first])).ok);

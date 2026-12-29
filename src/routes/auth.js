@@ -80,7 +80,8 @@ async function createMember(req, phone, sms) {
 
 module.exports = function register(app, { deliver = phones.send } = {}) {
   app.get('/login', protect, (req, res) => page(req, res, titles.login,
-    V.authForm({ mode: 'login', token: req.session.authToken })));
+    V.authForm({ mode: 'login', token: req.session.authToken,
+      review:req.club&&require('../config').iamEnabled()?require('../services/v2/reviewLogin').hint(req.query.review):null })));
   app.post('/login', protect, wrap(async (req, res) => {
     // У сотрудников без телефона отдельный идентификатор. Цифры в логине
     // никогда не подставляются в поиск по номеру, лимит общий для всех регистров.

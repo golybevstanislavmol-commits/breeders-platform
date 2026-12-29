@@ -57,7 +57,7 @@ module.exports = function register(app) {
 
   get('/app/shop', async (req,res) => {
     const {all,cart}=await inventory(req);
-    const recommended = await shop.recommendation(pool,req,all);
+    const {recommended,alternatives} = await shop.recommendation(pool,req,all);
     const {f,cards:raw,facets}=await shop.search(all,req.iam,req.query,recommended);
     const filtered=!!(f.wmin||f.wmax||f.pmin||f.pmax||f.vml||Object.keys(f.filterDefs).some(k=>f[k].length));
     const cards=await cat.sortCards(pool,req.iam,raw,req.query,recommended,filtered);
@@ -92,6 +92,12 @@ module.exports = function register(app) {
     const settings=await require('../feed').getSetting('shop_filters');
     await render(req,res,'Каталог',cart => html`
       ${recommended && html`<aside class="iam-recommend">Рекомендация из приглашения · <a href="${productUrl(recommended)}">${title(recommended)} · ${recommended.pack}</a></aside>`}
+      ${alternatives && html`<aside class="iam-recommend">
+        ${alternatives.length ? html`<strong>Другие фасовки</strong>
+          ${alternatives.map(p=>html`<p><a href="${productUrl(p)}">${title(p)} · ${p.pack}</a></p>`)}` :
+          'Выберите корм в каталоге или попросите помочь с подбором.'}
+        <a href="/help">Написать менеджеру</a>
+      </aside>`}
       <div class="iam-catalog">
       ${view.filters(req.iam,f,facets,C.weightStops(all),settings,cards.length)}
       <div class="iam-results">

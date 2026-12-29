@@ -4,6 +4,45 @@ const bcrypt = require('bcryptjs');
 const { readFileSync } = require('node:fs');
 const { startLocal } = require('../scripts/local-test');
 
+test('CAT-01 AC-49-02 · старая рекомендация предлагает видимые фасовки только своей семье', async t => {
+  const {purchase}=require('./v2PurchaseFixture');
+  const {one,browser}=await purchase(t);
+  const owner=await browser('owner'),other=await browser('owner'),breeder=await browser('breeder');
+  const add=async (sku,name,pack,active,price)=>{
+    const {id}=await one(`INSERT INTO products(brand,name,sku,pack,price,variant_group,active)
+      VALUES ('Лапа',$1,$2,$3,CASE WHEN $4 THEN 321.25 ELSE 793.26 END,47902,$4) RETURNING id`,name,sku,pack,active);
+    if(price)await one('INSERT INTO iam_owner_prices(product_id,price) VALUES ($1,$2)',id,price);
+    return id;
+  };
+  const pid=await add('REC-OLD','Прежняя позиция','12 кг',false,835.37);
+  const extra=await add('REC-NEW','Знакомый корм','4 кг',true,400);
+  await add('REC-HIDDEN','Скрытая позиция','3 кг',false,531.19);
+  await add('REC-NOPRICE','Другой вес','7 кг',true,null);
+  const {id:invite}=await one(`INSERT INTO iam_invitations(token_hash,breeder_id,species,product_id,accepted_at,accepted_by)
+    VALUES ('recommend-old',$1,'cat',$2,now(),$3) RETURNING id`,breeder.uid,pid,owner.uid);
+  await one('INSERT INTO iam_pets(owner_id,invitation_id,breeder_id) VALUES($1,$2,$3)',owner.uid,invite,breeder.uid);
+  const link='/app/shop?recommended=';
+  async function panel(user,id){
+    const {html}=await user.visit(link+id);
+    assert.doesNotMatch(html,/Прежняя позиция|Скрытая позиция|REC-OLD|REC-HIDDEN|835[,.]37|793[,.]26|531[,.]19/);
+    return html.match(/<aside class="iam-recommend">([\s\S]*?)<\/aside>/)?.[1];
+  }
+  const options=await panel(owner,pid);
+  assert.match(options,/Другие фасовки/);
+  assert.match(options,new RegExp('href="/app/product/'+extra+'"'));
+  assert.match(options,/4 кг/);
+  assert.doesNotMatch(options,/7 кг|Рекомендация из приглашения/);
+  const generic=await panel(other,2147483647);
+  assert.match(generic,/href="\/help"/);
+  assert.doesNotMatch(generic,/Другие фасовки|4 кг/);
+  assert.equal(await panel(other,pid),generic);
+  assert.equal(await panel(other,extra),generic);
+  assert.equal(await panel(breeder,pid),undefined);
+  await one('UPDATE iam_pets SET breeder_id=NULL WHERE invitation_id=$1',invite);
+  assert.equal(await panel(owner,pid),generic);
+  assert.equal((await one('SELECT product_id FROM iam_invitations WHERE id=$1',invite)).product_id,pid);
+});
+
 test('IAM-03 / IAM-06 · витрина и независимые корзины', async t => {
   let blocked = 0;
   const { base, db, password, close } = await startLocal({ iam: true, onBlocked() { blocked++; } });

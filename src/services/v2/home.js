@@ -71,16 +71,16 @@ async function activeOrders(db,req){
         WHERE x.order_id=o.id AND (x.status='review' OR x.status IS DISTINCT FROM y.status
           OR x.amount IS DISTINCT FROM y.amount OR x.merchant_number IS DISTINCT FROM y.merchant_number))
       THEN p.amount END AS due
-    FROM orders o LEFT JOIN ut_state u ON u.order_id=o.id AND u.revision=o.edit_revision
+    FROM orders o JOIN ops_activity activity ON activity.order_id=o.id
+    LEFT JOIN ut_state u ON u.order_id=o.id AND u.revision=o.edit_revision
     LEFT JOIN pay_attempts p ON p.order_id=o.id AND p.status='pending' AND p.until_at>now() AND p.revision=o.edit_revision
       AND u.covered AND u.posted AND u.issue IS NULL AND o.details->>'payment'='online'
     LEFT JOIN pay_sandbox bank ON bank.attempt_id=p.id
     LEFT JOIN ord_approval a ON a.order_id=o.id AND o.edit_revision=a.revision
     LEFT JOIN ut_sandbox r ON r.order_id=o.id AND r.revision=o.edit_revision AND NOT EXISTS
       (SELECT FROM ut_demo_incident d WHERE d.order_id=o.id AND d.revision=r.revision AND d.active)
-    WHERE o.status IN ('new','confirmed','shipped') AND o.user_id=$1 AND ${require('./priorOrders').visible}
-      AND (u.shipped IS DISTINCT FROM true OR u.paid<o.total*100 OR
-        (greatest(u.paid_at,u.shipped_at) AT TIME ZONE 'Europe/Moscow')::date>=(now() AT TIME ZONE 'Europe/Moscow')::date)
+    WHERE o.user_id=$1 AND ${require('./priorOrders').visible}
+      AND CASE WHEN o.details->>'version'='2' THEN activity.active ELSE o.status IN ('new','confirmed','shipped') END
     ORDER BY o.created_at DESC`,[req.user.id,req.iam.kind]);
   const {snapshotMatches}=require('./ut');
   return rows.map(({evidence,...row})=>{

@@ -13,6 +13,32 @@ test('OPS-01…08 · контракты',async()=>{
  assert.equal(ops.issue({},{managerChat:null,departmentChat:'general'}).chat,'general');
  assert.equal(ops.solution({},{ordered:6,kept:5,refundChosen:true}).redeliver,false);
 });
+test('OPS-03 AC-10-07 · после срыва доставки кабинет и список сохраняют активный заказ до решения менеджера',async t=>{
+ const {a,b,m,one,create}=await fixture(t);
+ const id=await create(),link='href="/app/orders/'+id+'"';
+ await one(`UPDATE ut_state SET shipped=true,paid=bill_total,shipped_at=now()-interval '3 days',
+   paid_at=now()-interval '2 days' WHERE order_id=$1`,id);
+ const check=async (user,expected)=>{
+   const orders=await user.visit('/app/orders');
+   const segment=orders.split('<h2>Активные</h2>')[1]?.split('<h2>История</h2>')[0]||'';
+   assert.equal(segment.includes(link),expected==='active','Активные заказы');
+   assert.equal(orders.includes(link),expected!=='hidden','Мои заказы');
+   for(const path of ['/app/home','/app/home/privacy'])
+     assert.equal((await user.visit(path)).includes(link),expected==='active',path);
+ };
+ const ops='/manager/v2-orders/'+id+'/ops';
+ await check(a,'history');
+ await m.visit(ops,{action:'fail',revision:1,fault:'buyer',location:'Склад',agreed:1,reason:'Не удалось вручить'});
+ await check(a,'active');
+ await check(b,'hidden'); // Recipient, not the buyer.
+ await one("INSERT INTO iam_memberships(user_id,kind,status,basis) VALUES ($1,'breeder','approved','application')",a.id);
+ await one("UPDATE iam_active SET kind='breeder',epoch=epoch+1 WHERE user_id=$1",a.id);
+ await check(a,'hidden');
+ await one("UPDATE iam_active SET kind='owner',epoch=epoch+1 WHERE user_id=$1",a.id);
+ await check(a,'active');
+ await m.visit(ops,{action:'close',revision:1,agreed:1,reason:'Подтвердили получение'});
+ await check(a,'history');
+});
 test('OPS · действия отдела и складской факт',async t=>{
  const {a,m,n,l,one,db,create}=await fixture(t);
  const url=id=>'/manager/v2-orders/'+id+'/ops';

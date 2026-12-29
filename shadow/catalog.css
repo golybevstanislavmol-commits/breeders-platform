@@ -110,3 +110,9 @@
   .catalog-card .catalog-meta {display:flex}
   .catalog-card .catalog-price {font-size:1.25rem}
 }
+.catalog-card:has(.catalog-add) {display:flex;flex-direction:column}
+.catalog-card:has(.catalog-add)>a {height:auto;flex:1}
+.catalog-add {padding:.6rem .65rem .75rem}
+.catalog-add button {width:100%;padding-inline:.4rem}
+.catalog-detail .catalog-add {padding-inline:0}
+.basket-count {padding:.6rem 1rem;border-radius:1.5rem;background:#deedf7;text-decoration:none}

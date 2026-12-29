@@ -1,0 +1,169 @@
+'use strict';
+const test=require('node:test');
+const assert=require('node:assert/strict');
+const {randomUUID}=require('node:crypto');
+const {build}=require('../catalog');
+const {checkout}=require('../v2Checkout');
+const {handle,size}=require('../shop');
+
+function fixture(){
+  const row={id:11,sku:'P-11',name:'Корм <test>',brand:'Тест',pack:'3 кг',cents:103425,
+    linked:true,onec_ref:randomUUID(),onec_pack:randomUUID(),onec_units:1};
+  const report={readOnly:true,source:'fixture',expected:1,rows:[row]};
+  const snapshot=build(report,'fixture',Date.now());
+  const session={token:randomUUID(),kind:'owner'};
+  const point={point:'Тестовый пункт',address:'Пример, 7',hours:'9–18',city:'Москва',note:''};
+  const desk={options:async()=>({pickup:[point]})};
+  const purchases=[];
+  const ctx={session,role:'both',kind:'owner',snapshot,desk,sid:randomUUID(),current:()=>true,
+    send:(status,body)=>({status,body}),redirect:location=>({status:303,location}),
+    store:new Proxy({},{get(){assert.fail('No access to production orders or trials')}}),
+    checkout:{async place(input){
+      purchases.push(input);
+      const {id,sku,pack}=row;
+      return {order:{total:input.expectedCents/100,items:[{id,sku,pack,qty:+input.fields.qty_11,unit:snapshot.products[0][ctx.kind]}]}};
+    }}};
+  const go=(path,body)=>handle({...ctx,path,post:!!body,b:body&&{token:session.token,kind:ctx.kind,...body}});
+  const add=(extras={})=>go('/cart/add',{id:'11',...extras});
+  const review=async()=>{
+    const {body,status}=await go('/checkout');
+    assert.equal(status,200);
+    const key=body.match(/name="key" value="([^"]+)"/)?.[1];
+    assert.ok(key);
+    return {key,method:'pickup',point:'0',payment:'qr_cash'};
+  };
+  return {ctx,session,point,purchases,snapshot,p:snapshot.products[0],go,add,review};
+}
+
+test('Корзина принимает только действующие фасовки и цены профиля',async()=>{
+  const {go,session,p,ctx,add,snapshot}=fixture();
+  p.owner=125099;
+  for(const fields of [{price:'1'},{manual_11:'1'},{buyer:'2147483646'},{qty:'3'}])
+    assert.equal((await add(fields)).status,400);
+  for(const fields of [{token:'bad'},{kind:'breeder'}])assert.equal((await add(fields)).status,403);
+  assert.equal((await add({id:'12'})).status,409);
+  snapshot.stale=true;
+  assert.equal((await add()).status,409);
+  snapshot.stale=false;
+  p.linked=false;
+  assert.equal((await add()).status,409);
+  p.linked=true;
+  const unit=p.owner;
+  p.owner=0;
+  assert.equal((await add()).status,409);
+  p.owner=unit;
+  assert.equal(size(session,'owner'),0);
+  assert.equal((await add()).location,'/cart');
+  await add();
+  assert.equal(size(session,'owner'),2);
+  const {body}=await go('/cart');
+  assert.match(body,/Корм &lt;test&gt;/);
+  assert.match(body,/3 кг · Арт. P-11/);
+  assert.match(body,/1\s250,99 ₽/);
+  assert.match(body,/2\s501,98 ₽/);
+  assert.doesNotMatch(body,/<test>|<script|https?:\/\//);
+  assert.equal((await go('/cart',{action:'save',id:'11',qty:'1000'})).status,422);
+  await go('/cart',{action:'save',id:'11',qty:'3'});
+  assert.equal(size(session,'owner'),3);
+  ctx.kind=session.kind='breeder';
+  assert.equal(size(session,'breeder'),0);
+  assert.match((await go('/cart')).body,/Корзина пуста/);
+  assert.equal((await add({kind:'owner'})).status,403);
+  await add();
+  assert.match((await go('/cart')).body,/1\s034,25 ₽/);
+  await go('/cart',{action:'remove',id:'11'});
+  assert.equal(size(session,'breeder'),0);
+  assert.equal(size(session,'owner'),3);
+  for(const role of ['owner','admin','applicant','manager']){
+    ctx.role=role;
+    assert.equal((await go('/cart')).status,403);
+  }
+});
+
+test('Повторная проверка состава, цены и пункта до оформления, отдельная история профилей',async()=>{
+  const {go,ctx,add,p,session,review,purchases,point}=fixture();
+  await add();
+  const submit=await review();
+  for(const extras of [{manual_11:'10'},{price:'10'},{user_id:'7'},{qty_11:'999'},{buyer:'7'}])
+    assert.equal((await go('/checkout',{...submit,...extras})).status,400);
+  p.owner++;
+  assert.equal((await go('/checkout',submit)).status,409);
+  assert.match((await go('/cart')).body,/Цена изменилась/);
+  assert.equal((await go('/cart',{action:'accept'})).status,303);
+  assert.equal((await go('/checkout',submit)).status,409);
+  const submit2=await review();
+  p.pack='5 кг';
+  assert.equal((await go('/checkout',submit2)).status,409);
+  p.pack='3 кг';
+  point.address='Другая, 4';
+  assert.equal((await go('/checkout',submit2)).status,409);
+  assert.equal(purchases.length,0);
+  const fresh=await review();
+  const [first,second]=await Promise.all([go('/checkout',fresh),go('/checkout',fresh)]);
+  assert.equal(first.location,'/purchases');
+  assert.equal(second.status,409);
+  assert.equal((await go('/checkout',fresh)).status,409);
+  assert.equal(purchases.length,1);
+  assert.equal(purchases[0].customer,true);
+  assert.equal(purchases[0].buyer.id,2147483645);
+  assert.equal(purchases[0].expectedCents,p.owner);
+  assert.equal(purchases[0].pickup.address,point.address);
+  assert.equal(size(session,'owner'),0);
+  const history=(await go('/purchases')).body;
+  assert.match(history,/Пробный заказ № 1/);
+  assert.match(history,/Тестовый пункт/);
+  assert.doesNotMatch(history,/2147483645|70000000002|onec_/);
+  ctx.kind=session.kind='breeder';
+  assert.doesNotMatch((await go('/purchases')).body,/Пробный заказ № 1/);
+  ctx.kind=session.kind='owner';
+  assert.equal((await go('/purchases')).body,history);
+  ctx.current=()=>false;
+  assert.equal((await go('/purchases')).status,403);
+});
+
+test('Недоступные данные, смена профиля в ходе проверки и ошибки расчёта не очищают корзину',async()=>{
+  const {go,ctx,add,review,purchases,session}=fixture();
+  await add();
+  const f=await review();
+  assert.equal((await go('/checkout',{...f,method:'delivery',city:'Москва'})).status,422);
+  assert.equal((await go('/checkout',{...f,payment:'credit'})).status,422);
+  const options=ctx.desk.options;
+  ctx.desk.options=async()=>{session.kind='breeder';return options()};
+  assert.equal((await go('/checkout',f)).status,403);
+  assert.equal(purchases.length,0);
+  session.kind='owner';
+  ctx.desk.options=options;
+  ctx.checkout.place=async()=>({problem:'Недоступно'});
+  assert.equal((await go('/checkout',f)).status,409);
+  ctx.checkout.place=async()=>({order:{total:1034.25,items:[]}});
+  assert.equal((await go('/checkout',f)).status,409);
+  ctx.checkout.place=async()=>{throw Error('hidden')};
+  const failed=await go('/checkout',f);
+  assert.equal(failed.status,503);
+  assert.doesNotMatch(failed.body,/Error: hidden/);
+  assert.equal(size(session,'owner'),1);
+  ctx.desk.options=async()=>{await add();return options()};
+  assert.equal((await go('/checkout')).location,'/cart');
+  assert.equal(size(session,'owner'),2);
+  assert.equal((await go('/checkout',f)).status,409);
+});
+
+test('Настоящий изолированный V2 рассчитывает покупку владельца и заводчика, самовывоз и доставку',async t=>{
+  const {go,ctx,add,review,session}=fixture();
+  const worker=ctx.checkout=checkout();
+  t.after(()=>worker.close());
+  for(const [kind,delivery] of [['owner',false],['breeder',true],['breeder',false],['owner',true]]){
+    ctx.kind=session.kind=kind;
+    await add();
+    if(kind==='breeder')await add();
+    const submit=await review();
+    if(delivery)Object.assign(submit,{method:'delivery',city:'Москва',street:'Тестовая, 3',payment:'online'});
+    const response=await go('/checkout',submit);
+    assert.equal(response.location,'/purchases',response.body?.match(/role="alert">([^<]*)/)?.[1]);
+    assert.equal(size(session,kind),0);
+    const history=(await go('/purchases')).body;
+    assert.match(history,delivery?/Курьером · Москва/:/Самовывоз · Тестовый пункт/);
+    assert.match(history,kind==='owner'?/1\s034,25 ₽/:/2\s068,5 ₽/);
+  }
+  assert.match((await go('/purchases')).body,/Пробный заказ № 2/);
+});

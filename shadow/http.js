@@ -3,8 +3,9 @@ const crypto=require('node:crypto');
 const http=require('node:http');
 const fs=require('node:fs');
 const views=require('./view');
+const roles=require('./roles');
 const v2=require('./v2Checkout');
-const css=['style.css','catalog.css'].map(path=>fs.readFileSync(__dirname+'/'+path,'utf8')).join('\n');
+const css=['style.css','catalog.css','shop.css','cabinets.css'].map(path=>fs.readFileSync(__dirname+'/'+path,'utf8')).join('\n');
 const {imgSrc}=require('./catalogPhotos');
 const token=()=>crypto.randomBytes(32).toString('base64url');
 const digest=s=>crypto.createHash('sha256').update(s).digest();
@@ -36,10 +37,10 @@ function parseDraft(b){
 }
 function web({store,desk,status,catalog=()=>null,audit=()=>null,inspection=()=>null,reportAccess,access,training=false,publicHost,clock=Date.now}){
   if(!access?.login||!access.current)throw Error('ACCESS');
-  const loginPage=(error=false,catalogKind)=>views.login({error,training,catalogKind});
+  const loginPage=(error=false,catalogKind,review)=>views.login({error,training,catalogKind,review});
   const sessions=new Map();
   const checkout=training?null:v2.checkout();
-  let geoProbe;
+  let geoProbe,roleProbe;
   let consumed=false;
   const until=/^\d{13}\.[\w-]{43}$/.test(reportAccess||'')?Number(reportAccess.slice(0,13)):0;
   let failures=[],active=0;
@@ -102,6 +103,14 @@ function web({store,desk,status,catalog=()=>null,audit=()=>null,inspection=()=>n
         // images. The regular readiness response never includes product data.
         const checks=require('./catalog');
         const check=req.headers['x-catalog-check'];
+        if(desk&&checkout&&check==='roles'){
+          const state=status();
+          if(!state.readOnly||!state.matched||!state.owner||snapshot.stale||!snapshot.readOnly)return send(503);
+          if(!roleProbe||roleProbe.until<=clock())roleProbe={until:clock()+60000,
+            probe:require('./roleChecks').check({desk,store,status:state,snapshot,checkout})};
+          try{return send(200,JSON.stringify(await roleProbe.probe),'application/json')}
+          catch{return send(503)}
+        }
         if(desk&&checkout&&check==='inventory')return send(200,JSON.stringify(desk.health()),'application/json');
         if(desk&&checkout&&(check==='desk'||check==='geosuggest')){
           if(snapshot.stale||!snapshot.readOnly)return send(503);
@@ -156,24 +165,38 @@ function web({store,desk,status,catalog=()=>null,audit=()=>null,inspection=()=>n
     const query=!post&&/^\/catalog(?:\?|$)/.test(path)?new URLSearchParams(path.slice(8)):null;
     if(query&&(path.length>3500||query.getAll('kind').length>1||(query.has('kind')&&!catalogRole(query.get('kind')))))return send(400);
     const manager=!!checkout&&(path===v2.base||post&&path==='/search'&&b.manager==='1');
+    const link=!training&&!post&&path.match(/^\/roles\/([a-z]+)$/)?.[1];
+    if(link&&!roles.valid(link))return send(404);
+    if(!training&&!post&&!session&&path==='/roles')return send(200,views.chooser());
+    if(!session&&link)return send(200,loginPage(false,null,link));
+    if(!session&&!training&&!post&&path==='/manager/orders/new?team=1')return send(200,loginPage(false,null,'manager'));
+    function enter(identity,role,destination,contexts=new Map(),expires=clock()+maxSession){
+      sessions.delete(sid);
+      if(sessions.size>=50)sessions.delete(sessions.keys().next().value);
+      const id=token(),profile=contexts.get(role)||{};
+      contexts.set(role,profile);
+      const next={origin,identity,role,token:token(),expires,contexts,profile};
+      sessions.set(id,next);
+      res.setHeader('Set-Cookie',cookie(id,Math.ceil((expires-clock())/1000)));
+      return redirect(destination||roles.home(role));
+    }
     if(post&&path==='/login'){
+      if(b.role!==undefined&&(training||!roles.valid(b.role)))return send(400);
+      const review=b.role;
       const role=checkout&&b.catalog==='manager'?'manager':catalogRole(b.catalog);
       failures=failures.filter(t=>now-t<60000);
-      if(failures.length+active>=12||active>=3)return send(429,loginPage(true,role));
+      if(failures.length+active>=12||active>=3)return send(429,loginPage(true,role,review));
       let identity;
       active++;
       try{
         identity=await access.login(b.phone,b.password);
-      }catch{return send(503,loginPage(true,role))}
+      }catch{return send(503,loginPage(true,role,review))}
       finally{active--}
       if(!identity){
-        failures.push(now);return send(401,loginPage(true,role));
+        failures.push(now);return send(401,loginPage(true,role,review));
       }
-      sessions.delete(sid);
-      if(sessions.size>=50)sessions.delete(sessions.keys().next().value);
-      const id=token();
-      sessions.set(id,{origin,identity,token:token(),expires:clock()+maxSession});
-      res.setHeader('Set-Cookie',cookie(id,maxSession/1000));return redirect(role==='manager'?v2.base:role?'/catalog?kind='+role:'/');
+      if(review)return enter(identity,review);
+      return enter(identity,'admin',role==='manager'?v2.base:role?'/catalog?kind='+role:'/');
     }
     if(!session&&!post&&manager)return send(200,loginPage(false,'manager'));
     if(!session&&query)return send(200,loginPage(false,query.get('kind')||'breeder'));
@@ -190,7 +213,37 @@ function web({store,desk,status,catalog=()=>null,audit=()=>null,inspection=()=>n
       sessions.delete(sid);
       res.setHeader('Set-Cookie',cookie('',0));return redirect('/');
     }
-    if(!post&&path==='/login')return redirect('/');
+    const {role,profile}=session;
+    if(!post&&path==='/login')return redirect(roles.home(role));
+    if(!training){
+      if(link&&role===link)return redirect(roles.home(role));
+      if(!post&&(link||path==='/roles'))return send(200,views.chooser(t,role,link));
+      if(post&&path==='/roles'){
+        if(!roles.valid(b.role))return send(400);
+        // Rotate both secrets and invalidate outstanding desk forms. Preserve
+        // only each role's private sandbox state for this login's lifetime.
+        return enter(session.identity,b.role,null,session.contexts,session.expires);
+      }
+      if(!roles.allowed(role,path,post,query))return send(403,'Раздел недоступен в этом кабинете.','text/plain');
+      if(path==='/team')return require('./cabinets').team({store,status:status(),session,send});
+      profile.role=role;
+      profile.token=t;
+      if(path==='/application')return require('./cabinets').application({session:profile,post,b,send,redirect});
+      if(!roles.staff(role)){
+        if(path==='/')return redirect(roles.home(role));
+        const kind=role==='both'?query?.get('kind')||profile.kind||'breeder':role;
+        if(query){
+          profile.kind=kind;
+          query.set('kind',kind);
+        }else if(roles.shopPaths.has(path)){
+          const snapshot=catalog();
+          const current=()=>session===sessions.get(sid)&&session.expires>clock();
+          return require('./shop').handle({session:profile,role,kind,path,post,b,snapshot,
+            availability:snapshot&&desk?.availability?.(snapshot),checkout,desk,sid,send,redirect,current})
+            .catch(()=>send(503,'Не удалось проверить заказ. Обновите корзину и повторите попытку.','text/plain'));
+        }else return send(403);
+      }
+    }
     if(checkout&&!post&&/^\/(?:manager\/orders\/new|admin\/desk\/new|manager\/v2-orders\/create)\/?(?:\?|$)/.test(path))
       return redirect(v2.base);
     if(checkout&&post&&path===v2.base+'/addresses/suggest'){
@@ -212,7 +265,7 @@ function web({store,desk,status,catalog=()=>null,audit=()=>null,inspection=()=>n
       if(post&&route==='/addresses')return json(lookup.addresses(store,b.subject));
       if(!post&&/^\/[0-9a-f-]{36}$/.test(route)){
         const record=store.trial(route.slice(1));
-        return record?send(200,v2.receipt(record)):send(404);
+        return roles.visible(record,role)?send(200,v2.receipt(record,role)):send(404);
       }
       const snapshot=catalog();
       if(!snapshot||snapshot.stale)return json({error:'Обновляем каталог. Попробуйте ещё раз.'},409);
@@ -255,7 +308,7 @@ function web({store,desk,status,catalog=()=>null,audit=()=>null,inspection=()=>n
       if(!match){
         const saved=!post&&path.match(/^\/manager\/v2-orders\/([0-9a-f-]{36})$/);
         const record=saved&&store.trial(saved[1]);
-        return record?send(200,v2.receipt(record)):send(404);
+        return roles.visible(record,role)?send(200,v2.receipt(record,role)):send(404);
       }
       const source=store.get(match[2]),buyer=v2.buyerOf(source);
       if(!buyer||buyer.id!==Number(match[1]))return send(403);
@@ -270,7 +323,7 @@ function web({store,desk,status,catalog=()=>null,audit=()=>null,inspection=()=>n
       }catch{return send(503,'Оформление временно недоступно. Обновите страницу.','text/plain')}
       if(session!==sessions.get(sid)||session.expires<=clock())return send(403);
       if(result.order){
-        store.saveTrial(result.order);
+        store.saveTrial({...result.order,reviewRole:role});
         return redirect(v2.base+'/'+result.order.id);
       }
       return send(result.status,result.body);
@@ -279,23 +332,24 @@ function web({store,desk,status,catalog=()=>null,audit=()=>null,inspection=()=>n
       res.setHeader('Referrer-Policy','no-referrer');
       res.setHeader('Content-Security-Policy',res.getHeader('Content-Security-Policy')+'; img-src '+imgSrc);
       const snapshot=catalog();
-      return send(200,views.catalog({snapshot,query,token:t,canCreate:!!checkout,availability:desk?.availability?.(snapshot)}));
+      return send(200,views.catalog({snapshot,query,token:t,canCreate:!!checkout&&roles.staff(role),role:training?null:role,
+        cartSize:roles.shopper(role)?require('./shop').size(profile,profile.kind):0,availability:desk?.availability?.(snapshot)}));
     }
-    if(!post&&path==='/cjm')return send(200,views.cjm({report:audit(),status:status(),token:t}));
+    if(!post&&path==='/cjm')return send(200,views.cjm({report:audit(),status:status(),token:t,role:training?null:role}));
     if(!post&&path==='/state')return send(200,JSON.stringify(status()),'application/json');
     if((!post&&(path==='/'||manager))||(post&&path==='/search')){
       const q=b?.q?.trim()||'',page=Number(b?.page||1);
       if(q.length>120||!Number.isInteger(page)||page<1||page>1000000)return send(422);
       const digits=manager&&/^[+\d()\s-]+$/.test(q)&&q.replace(/\D/g,'');
       const term=digits?.length>=10?digits.replace(/^8(?=\d{10}$)/,'7'):q;
-      return send(200,views.list({status:status(),...store.list(term,page),q,page,token:t,manager,trials:checkout&&store.trials?.()}));
+      return send(200,views.list({status:status(),...store.list(term,page),q,page,token:t,manager,role:training?null:role,trials:checkout&&store.trials?.().filter(r=>roles.visible(r,role))}));
     }
     const target=path.match(/^\/orders\/([1-9]\d{0,14})(\/draft)?$/);
     if(!target||post!==!!target[2])return send(404);
     const id=target[1],row=store.get(id);
     if(!row)return send(404);
     row.training=status().training;
-    const card=error=>views.detail({row,diagnostic:inspection(row),token:t,history:store.history(id),error});
+    const card=error=>views.detail({row,diagnostic:role==='admin'&&inspection(row),token:t,history:role==='admin'?store.history(id):[],error,role:training?null:role});
     if(!post)return send(200,card());
     const value=b.action==='clear'?null:b.action==='save'?parseDraft(b):false;
     if(!value&&b.action!=='clear')return send(422,card('Проверьте сумму, статус и примечание.'));

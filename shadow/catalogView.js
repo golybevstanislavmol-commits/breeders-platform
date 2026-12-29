@@ -35,7 +35,7 @@ const features=p=>Array.isArray(p.features)?p.features.filter(pair=>
   Array.isArray(pair)&&clean(pair[0])&&clean(pair[1])&&!trade.test(pair[0]+' '+pair[1])):[];
 const description=p=>clean(p.description).split(/\r?\n/).filter(line=>!trade.test(line)).join('\n').trim();
 
-module.exports=function catalogView({html,frame,rub,time},{snapshot,query=new URLSearchParams(),token,availability}){
+module.exports=function catalogView({html,frame,rub,time},{snapshot,query=new URLSearchParams(),token,availability,role:profile,cartSize=0}){
   const stocks=availability?.stocks instanceof Map?availability.stocks:null;
   const kind=query.get('kind')==='owner'?'owner':'breeder';
   const param=(key,limit=120)=>clean(query.get(key)).slice(0,limit);
@@ -55,6 +55,10 @@ module.exports=function catalogView({html,frame,rub,time},{snapshot,query=new UR
   const owner=kind==='owner';
   const canPrice=!owner||snapshot?.priceState!=='unassigned';
   const priceOf=p=>canPrice&&livePrice(p[kind])?p[kind]:null;
+  const shopping=require('./roles').shopper(profile);
+  const add=p=>shopping&&p.linked&&priceOf(p)&&!snapshot.stale&&html`<form class="catalog-add" action="/cart/add" method="post">
+    <input type="hidden" name="token" value="${token}"><input type="hidden" name="kind" value="${kind}">
+    <button name="id" value="${p.id}">В корзину</button></form>`;
   const amount=p=>priceOf(p)?html`<strong class="catalog-price">${rub(priceOf(p))}</strong>`:
     html`<strong class="catalog-price is-missing">Уточнить цену</strong>`;
   function render(body){
@@ -62,9 +66,11 @@ module.exports=function catalogView({html,frame,rub,time},{snapshot,query=new UR
       ${kind===key&&html`aria-current="page"`}>${title}</a>`;
     return frame('Каталог',html`<div class="catalog" data-kind="${kind}">
       <div class="heading"><h1>Каталог</h1>
-        <nav class="catalog-roles" aria-label="Показать цены для">
+        ${shopping&&html`<a class="basket-count" href="/cart">Корзина · ${cartSize}</a>`}
+        ${(!shopping||profile==='both')&&html`<nav class="catalog-roles" aria-label="Показать цены для">
           ${role('breeder','Заводчик')}${role('owner','Владелец')}
-        </nav></div>
+        </nav>`}</div>
+      ${shopping&&html`<p>${owner?'Для питомца':'Для питомника'} · Пробные заказы сохраняются до выхода из тени.</p>`}
       ${snapshot&&html`<p class="catalog-stamp">Обновлено ${time(snapshot.at)}
         ${canPrice&&(owner?snapshot.ownerLabel:snapshot.breederLabel)&&html` · Вид цены «${owner?snapshot.ownerLabel:snapshot.breederLabel}»`}
         ${owner&&canPrice&&snapshot.pricesAt!==snapshot.at&&snapshot.pricesAt&&html` · Цены на ${time(snapshot.pricesAt)}`}
@@ -122,7 +128,7 @@ module.exports=function catalogView({html,frame,rub,time},{snapshot,query=new UR
               ${variants.map(v=>html`<a href="${url({id:v.id,pic:null})}" title="${fullTitle(v)}"
                 ${v.id===p.id&&html`aria-current="page"`}>${v.pack||v.sku||'Без фасовки'}</a>`)}
             </nav>`}
-          ${purchaseInfo(p)}
+          ${purchaseInfo(p)}${add(p)}
           ${facts.length>0&&html`<h3>Характеристики</h3>
             <dl>${facts.map(([k,v])=>html`<dt>${k}</dt><dd>${v}</dd>`)}</dl>`}
         </div>
@@ -130,7 +136,7 @@ module.exports=function catalogView({html,frame,rub,time},{snapshot,query=new UR
       </article>`);
   }
 
-  const excluded=Array.isArray(snapshot.excluded)?snapshot.excluded:[];
+  const excluded=!shopping&&Array.isArray(snapshot.excluded)?snapshot.excluded:[];
   const sku=clean(query.get('q')).toLocaleLowerCase('ru-RU');
   const missing=sku?excluded.filter(p=>clean(p.sku).toLocaleLowerCase('ru-RU')===sku):[];
   const words=normalize(filters.q).split(/\s+/).filter(Boolean);
@@ -183,7 +189,7 @@ module.exports=function catalogView({html,frame,rub,time},{snapshot,query=new UR
         <h2 class="catalog-name">${name(p)}</h2>
         ${code(p)}
         ${purchaseInfo(p)}
-      </a>
+      </a>${add(p)}
     </article>`;
   }
   return render(html`<form class="catalog-search panel" method="get" action="/catalog" role="search">

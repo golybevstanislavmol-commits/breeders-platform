@@ -38,7 +38,9 @@ const buyerOf = ({order,related}) => {
   return {name:who.name || who.recipientName || saved.name, phone:d.buyer_phone || who.phone || who.recipientPhone || saved.phone, email:saved.email};
 };
 
-function frame(title, content, token, canCreate=false) {
+const roles=require('./roles');
+function frame(title, content, token, canCreate=false, role) {
+  const admin=!role||role==='admin',shopping=roles.shopper(role);
   return html`<!doctype html>
 <html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex,nofollow"><meta name="referrer" content="same-origin">
@@ -52,10 +54,16 @@ function frame(title, content, token, canCreate=false) {
     <ellipse cx="34" cy="16" rx="3.7" ry="5.4" transform="rotate(24 34 16)"/>
     <path d="M19 17C13 17 5 27 6 32Q7 38 14 36Q19 34 24 36Q31 38 32 32C33 27 25 17 19 17"/></g></svg>
     <span>Лига<b>Лап</b></span><small>V2</small></a>
-  <span class="mode">Теневой режим</span>
+  <span class="mode">Теневой режим${role&&html` · <b>${roles.title(role)}</b>`}</span>
   ${token && html`<nav class="shadow-tabs" aria-label="Разделы">
     ${canCreate&&html`<a class="new-order" href="/manager/v2-orders">Создать заказ</a>`}
-    <a href="/">Заказы</a><a href="/catalog">Каталог</a><a href="/cjm">Сверка CJM</a></nav>
+    ${(admin||roles.staff(role))&&html`<a href="/">Заказы</a>`}
+    ${role==='lead'&&html`<a href="/team">Отдел</a>`}
+    ${role!=='applicant'&&html`<a href="/catalog">Каталог</a>`}
+    ${shopping&&html`<a href="/cart">Корзина</a><a href="/purchases">Мои заказы</a>`}
+    ${role==='applicant'&&html`<a href="/application">Моя заявка</a>`}
+    ${admin&&html`<a href="/cjm">Сверка CJM</a>`}
+    ${role&&html`<a href="/roles">Кабинеты</a>`}</nav>
     <form method="post" action="/logout">${tokenField(token)}<button class="quiet">Выйти</button></form>`}
 </div></header>
 <main id="content" class="wrap">${content}</main>
@@ -68,23 +76,44 @@ function modeBadge(training, title) {
   return '';
 }
 
-function login({error=false,training,catalogKind}={}) {
+function login({error=false,training,catalogKind,review}={}) {
   return frame('Вход',html`<section class="panel login">
     <svg class="lock" width="42" height="42" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
     <rect x="4" y="10" width="16" height="12" rx="3"/><path d="M7 10V7a5 5 0 0 1 10 0v3M12 14v4"/></svg>
     <h1>${training===false ? 'Вход администратора' : 'Закрытый доступ'}</h1>
+    ${review&&html`<p class="catalog-destination">Кабинет · ${roles.title(review)}</p>`}
     ${catalogKind&&html`<p class="catalog-destination">${catalogKind==='manager'?'Заказ менеджера':'Каталог · '+(catalogKind==='owner'?'Владелец':'Заводчик')}</p>`}
     ${modeBadge(training,'Учебная версия')}
     <p>${training===false ? 'Доступ только для администратора. Введите номер телефона и действующий пароль основного сайта.' :
         training===true ? 'Введите телефон и пароль администратора тестового стенда. Здесь показаны учебные заказы.' :
         'Войдите для сверки заказов сайта и 1С.'}</p>
     <form method="post" action="/login">
+      ${review&&html`<input type="hidden" name="role" value="${review}">`}
       ${catalogKind&&html`<input type="hidden" name="catalog" value="${catalogKind}">`}
       <label>Телефон администратора<input type="tel" name="phone" inputmode="tel" autocomplete="username" maxlength="23" placeholder="+7 (000) 000-00-00" required></label>
       <label>Пароль<input type="password" name="password" required autocomplete="current-password"></label>
       ${error && html`<p role="alert">Войти не удалось. Проверьте телефон и пароль или повторите попытку позже.</p>`}
       <button>Войти</button>
-    </form></section>`);
+    </form>${training===false&&html`<a class="switch-roles" href="/roles">Все кабинеты</a>`}</section>`);
+}
+
+function chooser(token,role,target){
+  const about={admin:'Заказы, история изменений и сверка с 1С',lead:'Сводка отдела и заказы менеджеров',
+    manager:'Создание заказа, подбор клиентов и товаров',applicant:'Заявка на вступление в клуб',
+    breeder:'Товары для питомника, корзина и заказы',owner:'Покупки для питомца и история заказов',
+    both:'Покупки для питомника и питомца в одном кабинете'};
+  const card=key=>{
+    const content=html`<b>${roles.title(key)}</b><small>${about[key]}</small>`;
+    if(!token||key===role)return html`<a class="panel role-card" href="${token?roles.home(key):'/roles/'+key}">
+      ${content}<span>${token?'Открыт сейчас':'Войти'} →</span></a>`;
+    return html`<form method="post" action="/roles">${tokenField(token)}
+      <button class="panel role-card" name="role" value="${key}">${content}<span>Перейти →</span></button></form>`;
+  };
+  return frame('Кабинеты',html`<h1>${target?'Сменить кабинет':'Кабинеты'}</h1>
+    <p>${token?'Кабинет сменится во всех вкладках этого браузера. Сохраните незавершённый заказ перед переходом.':
+    'Для входа используйте телефон и пароль администратора основного сайта.'}</p>
+    <div class="role-grid">${(target?[target]:roles.names).map(card)}</div>
+    ${target&&html`<a class="switch-roles" href="/roles">Все кабинеты</a>`}`,token,roles.staff(role),role);
 }
 
 function orderStage(order){
@@ -125,7 +154,7 @@ function orderLink(row,manager) {
   </a>`}</li>`;
 }
 
-function list({status,rows,total,page=1,pageSize=30,q='',token,manager=false,trials}) {
+function list({status,rows,total,page=1,pageSize=30,q='',token,manager=false,trials,role}) {
   const empty = q ? 'По этому запросу заказы не найдены.' :
     status.source==='waiting' ? 'Заказы появятся после подключения базы сайта.' :
     status.source==='error' ? 'Не удалось прочитать заказы. Проверьте подключение к базе сайта.' :
@@ -140,7 +169,7 @@ function list({status,rows,total,page=1,pageSize=30,q='',token,manager=false,tri
     <div class="heading"><div><h1>${title}</h1>
       ${manager?html`<p>Выберите клиента по его прошлому заказу. Новый заказ сохранится только в теневой версии.</p>`:
         html`${modeBadge(status.training,'Учебные данные')}<p>${status.syncedAt ? 'Последняя синхронизация · '+time(status.syncedAt) : 'Данные ещё не загружены'}</p>`}</div>
-      ${!manager&&html`<div class="actions"><a href="/cjm#integrations">Проверка интеграций</a><a href="/cjm">Сверка CJM · 27 задач</a>${source('Сайт',status.source)}${source('1С',status.onec)}</div>`}
+      ${!manager&&(!role||role==='admin')&&html`<div class="actions"><a href="/cjm#integrations">Проверка интеграций</a><a href="/cjm">Сверка CJM · 27 задач</a>${source('Сайт',status.source)}${source('1С',status.onec)}</div>`}
     </div>
     ${status.source==='error' && status.syncedAt && html`<p role="alert">Обновить заказы с сайта не удалось. Показаны данные последней успешной синхронизации.</p>`}
     ${status.failed > 0 && html`<p role="alert">Не удалось обновить документы 1С. Число затронутых заказов · ${status.failed}. Сведения по ним могут быть неполными или устаревшими.</p>`}
@@ -165,7 +194,7 @@ function list({status,rows,total,page=1,pageSize=30,q='',token,manager=false,tri
       ${pages>1 && html`<nav class="pager" aria-label="Страницы">
         ${page>1 && navigate('Назад',page-1)}<span>${page} из ${pages}</span>${page<pages && navigate('Далее',page+1)}
       </nav>`}
-    </section>`,token,!manager&&status.training===false);
+    </section>`,token,!manager&&status.training===false,role);
 }
 
 function fields(pairs) {
@@ -312,7 +341,8 @@ function invoicePanel(row,history,diagnostic){
     <p>Счёт сам по себе не подтверждает оплату. До выяснения расхождения повторный сбор денег в пробе заблокирован.</p>
   </section>`;
 }
-function detail({row,history=[],diagnostic,token,error}) {
+function detail({row,history=[],diagnostic,token,error,role}) {
+  const restricted=role==='lead'||role==='manager';
   const o = row.order;
   const create=row.training===false&&require('./v2Checkout').pathFor(row);
   return frame('Карточка заказа',html`
@@ -322,8 +352,12 @@ function detail({row,history=[],diagnostic,token,error}) {
       <div class="actions">${create&&html`<a href="${create}">Создать заказ для клиента</a>`}<span class="tag syncing">${orderStage(o)}</span>${auditBadge(row)}</div>
     </div>
     ${row.removed && html`<p role="alert">Заказ отсутствует на сайте. Показана последняя сохранённая копия.</p>`}
-    <div class="columns"><div>${products(o)}${contacts(row)}${settlement(row)}${log(row,history)}</div>
-    <aside>${invoicePanel(row,history,diagnostic)}${comparison(row)}${experiment(row,token,error)}</aside></div>`,token,row.training===false);
+    <div class="columns"><div>${products(o)}${restricted?html`<section class="panel"><h2>Покупатель и доставка</h2>
+      ${fields([['Покупатель',buyerOf(row).name],['Телефон',buyerOf(row).phone],['Получение',label(methods,o.details?.method)],
+        ['Адрес',o.address||o.details?.address],['Дата',o.details?.date],['Способ оплаты',label(payments,o.details?.payment)]])}
+    </section>`:html`${contacts(row)}${settlement(row)}${log(row,history)}`}</div>
+    <aside>${restricted?html`<section class="panel"><h2>Сумма заказа</h2><strong>${rub(netCents(o))}</strong></section>`:
+      html`${invoicePanel(row,history,diagnostic)}${comparison(row)}${experiment(row,token,error)}`}</aside></div>`,token,row.training===false,role);
 }
 function registerSummary(a){
   const info=require('./replay/archiveReview').stats(a);
@@ -432,13 +466,13 @@ function integrationPanel(r,links){
       </article>`;
     })}</section>`;
 }
-function cjm({report:r,status,token}){
+function cjm({report:r,status,token,role}){
   const tasks=require('./replay/tasks');
   const title='Сверка CJM · 27 задач';
   const links=ids=>ids.map(id=>orderPath(id)&&html`<a href="${orderPath(id)}">№ ${id}</a> `);
   const intro=html`<a class="back" href="/">← Все заказы</a>
     <div class="heading"><h1>${title}</h1>${modeBadge(status.training,'Учебные данные')}</div>`;
-  if(!r)return frame(title,html`${intro}<p>Сверка ещё не готова. Обновите страницу после загрузки заказов.</p>`,token,status.training===false);
+  if(!r)return frame(title,html`${intro}<p>Сверка ещё не готова. Обновите страницу после загрузки заказов.</p>`,token,status.training===false,role);
   const all=Object.entries(r.tasks);
   const examples=all.filter(([,v])=>v.observed>0).length;
   const issues=all.filter(([,v])=>v.conflicts>0).length;
@@ -479,9 +513,9 @@ function cjm({report:r,status,token}){
         </details>`
       })}
     </section>
-    <p>Для сверки использована локальная копия. Внешние операции отключены. Состояние заказов могло измениться с момента проверки.</p>`,token,status.training===false);
+    <p>Для сверки использована локальная копия. Внешние операции отключены. Состояние заказов могло измениться с момента проверки.</p>`,token,status.training===false,role);
 }
 const helpers={html,frame,rub,time};
 const catalog=options=>require('./catalogView')({...helpers,
-  frame:(title,body,token)=>frame(title,body,token,options.canCreate)},options);
-module.exports = {login,list,detail,cjm,catalog,helpers};
+  frame:(title,body,token)=>frame(title,body,token,options.canCreate,options.role)},options);
+module.exports = {login,list,detail,cjm,catalog,helpers,html,frame,chooser};

@@ -54,13 +54,14 @@ async function customer(buyer){
     VALUES($1,$2,'approved','application') ON CONFLICT DO NOTHING`,[buyer.id,buyer.kind]);
   await db.query(`INSERT INTO iam_active(user_id,kind) VALUES($1,$2) ON CONFLICT DO NOTHING`,[buyer.id,buyer.kind]);
 }
-async function run({buyer,sessionID,body,attempt,token,desk}){
+async function run({buyer,sessionID,body,attempt,token,desk,shopper}){
   const req={user:manager,method:body?'POST':'GET',sessionID,params:{id:String(buyer.id)},
     query:{kind:buyer.kind,attempt},body:body||{}};
-  const model=await ord.checkout(db,req,{staff:true});
+  if(shopper)Object.assign(req,shopper);
+  const model=await ord.checkout(db,req,{staff:!shopper});
   if(model.result){
     const row=await one(db,`SELECT checkout_key AS id,items,total,details,points_used,status
-      FROM orders WHERE id=$1 AND user_id=$2 AND created_by=$3`,[model.result,buyer.id,manager.id]);
+      FROM orders WHERE id=$1 AND user_id=$2 AND created_by IS NOT DISTINCT FROM $3`,[model.result,buyer.id,shopper?null:manager.id]);
     if(!row?.id)throw Error('order');
     return {order:{...row,buyer:buyer.name}};
   }
@@ -125,11 +126,39 @@ async function place(job){
   if(!result.order)throw Object.assign(Error(result.model?.errors[0]||'Проверьте итог заказа.'),{iamStatus:409});
   return result;
 }
+// Exercise the customer checkout as the active club member. Both the
+// synthetic profile and its order are rolled back before returning a receipt.
+async function purchase(job){
+  const {buyer,desk}=job;
+  if(!['breeder','owner'].includes(buyer.kind)||buyer.id!==(buyer.kind==='owner'?2147483645:2147483646)||
+    await one(db,'SELECT 1 FROM users WHERE id=$1',[buyer.id]))throw Error('shop_profile');
+  await customer(buyer);
+  const key=[buyer.id,buyer.kind];
+  const user=await one(db,'SELECT * FROM users WHERE id=$1',[buyer.id]);
+  const iam=await one(db,`SELECT m.*,a.epoch FROM iam_memberships m JOIN iam_active a USING(user_id,kind)
+    WHERE m.user_id=$1 AND m.kind=$2`,key);
+  const lines=Object.entries(desk.fields).filter(([k])=>k.startsWith('qty_'));
+  if(!lines.length||lines.length>200)throw Error('shop_cart');
+  for(const [k,v] of lines){
+    if(!/^qty_[1-9]\d{0,9}$/.test(k)||!/^[1-9]\d{0,2}$/.test(v))throw Error('shop_line');
+    await db.query(`INSERT INTO iam_cart_items(user_id,kind,product_id,qty,selected)
+      VALUES ($1,$2,$3,$4,true)`,[...key,k.slice(4),v]);
+  }
+  const result=await place({...job,shopper:{user,iam}});
+  if(result.order?.items.length!==lines.length||result.order.details.kind!==buyer.kind||
+    result.order.items.some(i=>i.manual||!i.unit||String(i.qty)!==desk.fields['qty_'+i.id]))throw Error('shop_items');
+  return result;
+}
 async function handle(job){
   if(!db)await prepare();
   if(version!==job.version){await refresh(job.rows);version=job.version}
   await db.query('BEGIN');
   try{
+    if(job.customer){
+      const result=await purchase(job);
+      await db.query('ROLLBACK');
+      return result;
+    }
     if(job.check){
       const results=await check();
       await db.query('ROLLBACK');

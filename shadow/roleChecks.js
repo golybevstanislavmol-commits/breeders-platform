@@ -1,0 +1,51 @@
+'use strict';
+// Read-only private deployment check. Render locally, never mint a session
+// or return the generated HTML, identities, order numbers or product data.
+const {randomUUID}=require('node:crypto');
+const {names,allowed,shopper}=require('./roles');
+const views=require('./view');
+const cabinets=require('./cabinets');
+
+async function check({desk,store,snapshot,status,checkout}){
+  const token=randomUUID(),out={};
+  const options=await desk.options();
+  const orderPage=views.list({status,...store.list('',1),token,role:'admin'});
+  out.admin=orderPage.includes('href="/cjm"')&&orderPage.includes('href="/orders/');
+  cabinets.team({store,status,session:{role:'lead',token},send:(code,body)=>{
+    out.lead=code===200&&body.includes('href="/orders/')&&!body.includes('href="/cjm"');
+  }});
+  cabinets.application({session:{role:'applicant',token},post:false,b:null,send:(code,body)=>{
+    out.applicant=code===200&&body.includes('action="/application"')&&!body.includes('href="/catalog"');
+  }});
+  const deskPage=require('./desk').page(options,{token,role:'manager'});
+  out.manager=['id="df-client"','id="df-picker-open"','name="orderWarehouse"','name="order_manager"',
+    'id="df-lots"','id="df-full-address"'].every(key=>deskPage.includes(key))&&
+    options.managers.length>0&&options.warehouses.length>0;
+  for(const role of names.filter(shopper)){
+    const kind=role==='owner'?'owner':'breeder';
+    const body=views.catalog({snapshot,role,token,query:new URLSearchParams({kind})});
+    out[role]=body.includes('action="/cart/add"')&&body.includes('href="/purchases"')&&
+      !body.includes('href="/cjm"')&&body.includes('class="catalog-roles"')===(role==='both');
+  }
+  out.isolated=names.filter(shopper).concat('applicant').every(role=>
+    ['/orders/1','/manager/v2-orders','/team','/state','/cjm'].every(path=>!allowed(role,path,false))&&
+    ['/manager/v2-orders/clients','/manager/v2-orders/new','/search'].every(path=>!allowed(role,path,true)));
+  const pack=snapshot.products.find(p=>p.linked&&p.breeder>0&&p.breeder===p.owner&&p.breeder<100000000);
+  if(!pack)throw Error('sample');
+  for(const kind of ['owner','breeder']){
+    const session={role:kind,kind,token};
+    const step=async(path,b)=>{
+      let response;
+      await require('./shop').handle({session,role:kind,kind,path,post:!!b,b,snapshot,checkout,desk,sid:token,
+        current:()=>true,send:(code,body)=>{response={code,body}},redirect:location=>{response={location}}});
+      return response;
+    };
+    const add=await step('/cart/add',{token,kind,id:String(pack.id)});
+    const review=await step('/checkout');
+    const key=review.body?.match(/name="key" value="([^"]+)"/)?.[1];
+    const receipt=key&&await step('/checkout',{token,kind,key,method:'delivery',city:'Москва',street:'Тестовая, 1',payment:'qr_cash'});
+    out[kind+'Purchase']=add.location==='/cart'&&review.code===200&&receipt?.location==='/purchases';
+  }
+  return out;
+}
+module.exports={check};

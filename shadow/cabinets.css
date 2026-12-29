@@ -1,0 +1,45 @@
+.cab-columns {
+  display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); column-gap:1.25rem;
+}
+.cab-team .actions {gap:1.15rem}
+.cab-create {
+  display:inline-flex; align-items:center; padding:.65rem 1rem; min-height:46px;
+  background:var(--blue); color:white; border-radius:.7rem; text-decoration:none;
+}
+.cab-create:hover {background:#0c557f; color:white}
+.cab-team dl {grid-template-columns:minmax(0,1fr) auto}
+.cab-team dd {font-weight:700}
+.cab-table {border-collapse:collapse; margin-top:1rem; width:100%; text-align:right; font-size:.93rem}
+.cab-table tr {border-bottom:1px solid var(--line)}
+.cab-table thead {font-size:.83rem; color:var(--muted)}
+.cab-table :is(th,td) {padding:.55rem .35rem}
+.cab-table th:first-child {padding-left:0; text-align:left}
+.cab-table tr>:last-child {padding-right:0}
+.cab-table tbody th {font-weight:550}
+.cab-table td {font-weight:700}
+.cab-orders {margin-top:1rem}
+.cab-orders li {border-top:1px solid var(--line)}
+.cab-orders a {
+  display:grid; align-items:center; gap:.35rem .85rem; padding:.9rem .2rem;
+  grid-template-columns:1fr 1.25fr 1fr 1fr;
+  text-decoration:none; color:var(--muted); font-weight:500; font-size:.94rem;
+}
+.cab-orders a:hover {background:#f4fafd}
+.cab-orders a:hover strong {text-decoration:underline}
+.cab-orders strong {color:var(--blue)}
+.cab-orders b {text-align:right; color:var(--ink)}
+.cab-application {max-width:39rem; margin-inline:auto}
+.cab-application dl {margin-top:1.25rem; padding-block:1rem; border-block:1px solid var(--line)}
+.cab-application :is(input,select) {display:block}
+.cab-application button {width:100%}
+@media(max-width:48rem){
+  .cab-team .cab-columns {grid-template-columns:minmax(0,1fr)}
+  .cab-orders a {grid-template-columns:repeat(2,minmax(0,1fr))}
+  .cab-orders b {grid-column:2; grid-row:1}
+  .cab-orders span {font-size:.85rem}
+  .cab-orders span+span {text-align:right}
+}
+@media(max-width:30rem){
+  .cab-application .cab-columns {grid-template-columns:minmax(0,1fr)}
+  .cab-team .actions {justify-content:space-between; width:100%}
+}

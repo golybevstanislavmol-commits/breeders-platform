@@ -40,23 +40,25 @@ function pathFor(row){
   const buyer=buyerOf(row);
   return buyer?base+'/create/'+buyer.id+'?from='+row.id:null;
 }
-function frame(content){
+function frame(content,role){
   return String(html`<!doctype html><html lang="ru"><head><meta charset="utf-8">
     <meta name="viewport" content="width=device-width,initial-scale=1">
     <title>Заказ менеджера · ЛигаЛап V2</title>
     <link rel="stylesheet" href="/v2Base.css"><link rel="stylesheet" href="/club.css">
     <link rel="stylesheet" href="/v2Ord.css"></head>
     <body class="iam"><main class="iam-page wrap">
-    <nav class="iam-actions"><a href="/">← Заказы</a><a href="/catalog">Каталог</a></nav>
+    <nav class="iam-actions"><a href="/">← Заказы</a><a href="/catalog">Каталог</a>
+      ${role==='lead'&&html`<a href="/team">Отдел</a>`}
+      <a href="/roles">Кабинеты${role?' · '+require('./roles').title(role):''}</a></nav>
     <p class="panel">Теневая версия. Заказ сохранится только здесь. Доставка и оплата учебные.
       Резерва, отправки сообщений и записи в 1С нет.</p>
     ${content}</main></body></html>`);
 }
-function receipt(order){
+function receipt(order,role){
   if(order.draft)return frame(html`<section class="panel"><h1>Заявка сохранена в теневой версии</h1>
     <p>${order.buyer} · ${order.phone}</p><p>Цены рассчитаются после одобрения клиента.</p>
     ${order.items.map(i=>html`<p>${i.name} · ${i.pack} · арт. ${i.sku} · ${i.qty} шт.</p>`)}
-    <a href="${base}">Создать заказ</a></section>`);
+    <a href="${base}">Создать заказ</a></section>`,role);
   const d=order.details;
   const {lines,summary}=require('../src/v2OrdViews');
   return frame(html`<section class="panel"><h1 class="h1">Заказ сохранён в теневой версии</h1>
@@ -67,7 +69,7 @@ function receipt(order){
     ${lines(order.items,false,{manager:true})}
     ${summary({...d,date:d.deskDate||d.date,comment:d.onecNotes?.delivery||d.comment,
       orderNote:d.onecNotes?.order||d.orderNote},Math.round(order.total*100),order.points_used,false)}
-    <h2>Итого · ${rub(order.total)}</h2><a href="${base}">Создать ещё заказ</a></section>`);
+    <h2>Итого · ${rub(order.total)}</h2><a href="${base}">Создать ещё заказ</a></section>`,role);
 }
 function checkout(){
   let worker,stamp,timer,seq=0,probe;
@@ -117,8 +119,8 @@ function checkout(){
     return {status:result.status,body:frame(result.problem?
       html`<p role="alert">${result.problem}</p><a href="${base}">Вернуться к выбору клиента</a>`:raw(result.form))};
   }
-  const place=({snapshot,buyer,sessionID,token,fields,expectedCents,pickup})=>
-    request(snapshot,{buyer,sessionID,token,desk:{fields,expectedCents,pickup}});
+  const place=({snapshot,buyer,sessionID,token,fields,expectedCents,pickup,customer=false})=>
+    request(snapshot,{buyer,sessionID,token,customer,desk:{fields,expectedCents,pickup}});
   return {create,place,close,verify};
 }
 module.exports={frame,checkout,assets,receipt,buyerOf,priorAddresses,pathFor,base};

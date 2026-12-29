@@ -17,7 +17,7 @@ function page(options,session,client=null){
   const cfg={shadow:options,courier:true,slots:[],payments:['qr_cash','online'],pickup:!!pickup.length,
     pickup_points:pickup.map(p=>p.point),pickup_locations:pickup.map(p=>({...p,enabled:true}))};
   return frame(html`<h1 class="h1">Создать заказ</h1>
-    ${form({base,token:session.token,key,cfg,managers:options.managers,client})}`);
+    ${form({base,token:session.token,key,cfg,managers:options.managers,client})}`,session.role);
 }
 function compose(snapshot,b){
   let lines;
@@ -113,7 +113,7 @@ async function submit(ctx){
   entry.pending=order(ctx).then(result=>{
     if(!result.record)return result;
     if(!valid())return {error:'Войдите заново.'};
-    store.saveTrial(result.record);
+    store.saveTrial({...result.record,reviewRole:session.role||'admin'});
     entry.done={url:base+'/'+result.record.id};
     return entry.done;
   }).finally(()=>{delete entry.pending;if(!entry.done)delete entry.digest});

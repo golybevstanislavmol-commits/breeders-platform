@@ -168,3 +168,10 @@ button:hover {background:#0c557f}
   .search:has(label) input {flex-basis:100%}
   .search:has(label) button {flex:1}
 }
+.role-grid {display:grid; grid-template-columns:repeat(auto-fit,minmax(min(18rem,100%),1fr)); gap:1rem; margin-top:1.5rem}
+.role-card,.role-card:visited {display:flex; flex-direction:column; gap:.4rem; align-items:start; margin:0; height:100%; width:100%; padding:1.3rem; text-align:left; font:inherit; color:var(--ink); text-decoration:none}
+.role-card b {font-size:1.22rem}
+.role-card small {font-size:.96rem}
+.role-card span {margin-top:auto; padding-top:1rem; color:var(--blue); font-weight:650}
+.role-card:hover {background:#f8fdff; color:var(--ink); border-color:var(--blue)}
+.switch-roles {display:inline-block; padding-block:.7rem; margin-top:.65rem}

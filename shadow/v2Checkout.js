@@ -49,6 +49,7 @@ function frame(content,role){
     <link rel="stylesheet" href="/v2Ord.css"></head>
     <body class="iam"><main class="iam-page wrap">
     <nav class="iam-actions"><a href="/">← Заказы</a><a href="/catalog">Каталог</a>
+      ${role&&html`<a href="/applications">Заявки в клуб</a>`}
       ${role==='lead'&&html`<a href="/team">Отдел</a>`}
       <a href="/roles">Кабинеты${role?' · '+require('./roles').title(role):''}</a></nav>
     <p class="panel">Теневая версия. Заказ сохранится только здесь. Доставка и оплата учебные.
@@ -63,6 +64,7 @@ function receipt(order,role){
   const d=order.details;
   const {lines,summary}=require('../src/v2OrdViews');
   return frame(html`<section class="panel"><h1 class="h1">Заказ сохранён в теневой версии</h1>
+    ${order.version>1&&html`<p>Версия ${order.version} · Прежняя сумма ${rub(order.previousTotal)}</p>`}
     <p>${order.buyer} · ${order.status==='confirmed'?'Подтверждён':'Создан'}</p>
     ${d.orderWarehouse&&html`<p>Склад заказа · ${require('../src/warehouseLabel')(d.orderWarehouse)}
       ${d.managerName&&html` · Менеджер 1С · ${d.managerName}`}</p>
@@ -74,7 +76,7 @@ function receipt(order,role){
     ${summary({...d,shadow:true,date:d.deskDate||d.date,comment:d.onecNotes?.delivery||d.comment,
       orderNote:d.onecNotes?.order||d.orderNote},Math.round(order.total*100),order.points_used,false)}
     <h2>${d.feeCents===null?'Без доставки':'Итого'} · ${rub(order.total)}</h2>
-    ${order.buyerSubject&&html`<a href="${base}/new?repeat=${order.id}">Повторить заказ</a> · `}<a href="${base}">Создать ещё заказ</a></section>`,role);
+    ${order.buyerSubject&&html`<a href="${base}/new?edit=${order.id}">Изменить заказ</a> · <a href="${base}/new?repeat=${order.id}">Повторить заказ</a> · `}<a href="${base}">Создать ещё заказ</a></section>`,role);
 }
 function checkout(){
   let worker,stamp,timer,seq=0,probe;

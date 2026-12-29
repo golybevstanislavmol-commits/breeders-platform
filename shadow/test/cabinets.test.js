@@ -1,7 +1,7 @@
 'use strict';
 const test=require('node:test');
 const assert=require('node:assert/strict');
-const {team,application}=require('../cabinets');
+const {team,application,reviewApplication}=require('../cabinets');
 const send=(code,html)=>({code,html:html?.replaceAll('\u00a0',' ')});
 const redirect=location=>({code:303,location});
 const session=role=>({role,token:'csrf-sample'});
@@ -86,4 +86,54 @@ test('Заявка отклоняет другие роли, лишние пол
     assert.doesNotMatch(r.html||'',/<script>|79000000000|buyer@example|private/);
     assert.equal(s.application,undefined);
   }
+});
+
+const review=(role,contexts,b)=>reviewApplication({session:{...session(role),contexts},post:!!b,b,send,redirect});
+test('Пробное решение видно заявителю и проверяющим в одном сеансе без изменения прав',()=>{
+  for(const [role,action,expected,label,reviewer] of [
+    ['manager','approve','approved','Одобрена','Менеджер'],
+    ['lead','reject','rejected','Отклонена','Главный менеджер'],
+    ['admin','approve','approved','Одобрена','Администратор']
+  ]){
+    const applicant=session('applicant'),contexts=new Map([['applicant',applicant]]);
+    assert.match(review(role,contexts).html,/пока нет пробной заявки/);
+    form(applicant,data);
+    const pending=review(role,contexts).html;
+    for(const s of ['На рассмотрении','Северный луч','Бигль, корги','Казань','Заводчик','Собаки',
+      'action="/applications"','name="token" value="csrf-sample"','value="approve"','value="reject"'])
+      assert.ok(pending.includes(s),s);
+    const id=pending.match(/name="id" value="([^"]+)"/)[1];
+    assert.deepEqual(review(role,contexts,{action,id}),redirect('/applications'));
+    assert.equal(applicant.application.status,expected);
+    assert.equal(applicant.role,'applicant');
+    assert.equal(contexts.size,1);
+    for(const page of [form(applicant).html,review('manager',contexts).html,review('lead',contexts).html]){
+      assert.ok(page.includes(label)&&page.includes(reviewer));
+      assert.doesNotMatch(page,/На рассмотрении|value="approve"|value="reject"/);
+    }
+    assert.doesNotMatch(form(applicant).html,/href="\/(?:orders|catalog|cart|team)"/);
+    assert.equal(review('lead',contexts,{id,action:action==='approve'?'reject':'approve'}).code,409);
+    assert.equal(applicant.application.status,expected);
+    assert.doesNotMatch(review(role,new Map()).html,/Северный луч|Одобрена|Отклонена/);
+    form(applicant,{action:'reset'});
+    assert.doesNotMatch(review(role,contexts).html,/Северный луч|Одобрена|Отклонена/);
+  }
+});
+
+test('Чужие и устаревшие решения, подмена полей и просмотр из других ролей запрещены',()=>{
+  const applicant=session('applicant'),contexts=new Map([['applicant',applicant]]);
+  form(applicant,data);
+  const decision={action:'approve',id:applicant.application.id};
+  for(const role of ['applicant','owner','breeder','both',undefined]){
+    assert.equal(review(role,contexts).code,403);
+    assert.equal(review(role,contexts,decision).code,403);
+  }
+  for(const bad of [{action:'reset'},{action:['approve']},{status:'approved'},{role:'admin'},{id:null},{kind:'owner'}])
+    assert.equal(review('manager',contexts,{...decision,...bad}).code,422);
+  assert.equal(review('manager',new Map(),decision).code,409);
+  assert.equal(applicant.application.status,'pending');
+  form(applicant,{action:'reset'});
+  form(applicant,data);
+  assert.equal(review('manager',contexts,decision).code,409);
+  assert.equal(applicant.application.status,'pending');
 });

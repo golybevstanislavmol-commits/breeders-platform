@@ -1,7 +1,7 @@
 'use strict';
 // Fixed private acceptance case. Never expose an identity, raw message or
 // HTML. The V2 worker rolls back. A local sink replaces the trial writer.
-const {randomUUID}=require('node:crypto');
+const {randomUUID,randomBytes}=require('node:crypto');
 const lookup=require('./deskLookup');
 const repeats=require('./deskRepeat');
 const deskForm=require('./desk');
@@ -24,6 +24,12 @@ async function check({store,snapshot,desk,checkout}){
       const {items}=await lookup.clients(store,{q},desk.buyers);
       result[key]=items.some(c=>c.subject===card.subject);
     }
+    const controls=['13','14','34'].map(id=>store.get(id)).filter(r=>r?.ut&&!r.failed&&!r.pending&&r.ut.totalCents===0);
+    result.zeroDocuments={total:controls.length,unposted:controls.filter(r=>!r.ut.posted).length,
+      deleted:controls.filter(r=>r.ut.deleted).length,empty:controls.filter(r=>!r.ut.items?.length).length,
+      cancelled:controls.filter(r=>r.ut.items?.length&&r.ut.items.every(i=>i.cancelled)).length,
+      zeroActive:controls.filter(r=>r.ut.items?.some(i=>!i.cancelled)&&r.ut.items.every(i=>i.cancelled||i.amountCents===0)).length};
+    result.deletedDocument=!!store.get('49')?.ut?.deleted;
     step='identity';
     const selected=await lookup.resolveBuyer(store,card.subject,desk.buyers,card.name);
     result.identity=!selected?.pending&&selected?.buyer.id===row.order.user_id;
@@ -74,12 +80,45 @@ async function check({store,snapshot,desk,checkout}){
     result.total=saved.total;
     result.routing=!!saved.details.divisionName;
     result.routingNotice=!!saved.details.routingNotice;
+    result.supplyByLine=['34100009','34100013','34100028'].map(sku=>saved.items.find(l=>l.sku===sku)?.shortage||0);
     result.shortage=saved.items.reduce((n,l)=>n+(l.shortage||0),0);
     result.covered=zero.every(i=>saved.items.some(l=>l.id===i.id&&l.qty===l.shortage));
     const line=saved.items.find(l=>l.id===bag.id);
     result.manual=!!line?.manual&&line.unit===801700;
     result.lot=!!lot&&line?.seriesChoice?.[0]?.key===lot.key;
     result.receipt=receipt(saved,'manager').includes('Повторить заказ');
+    // Exercise the encrypted trial writer, with a separate, disposable
+    // in-memory database. No operation below receives the real store.
+    step='edit';
+    const temporary=require('./store').openStore(':memory:',randomBytes(32).toString('base64url'));
+    try{
+      temporary.saveTrial(saved);
+      const data=await repeats.edit({store:temporary,desk,snapshot,session,id:saved.id});
+      const form=deskForm.page(opts,session,data.client,data.repeat);
+      const edit={...b,key:[...session.forms.keys()].at(-1),repeat_id:saved.id,
+        lines:JSON.stringify([{...bag,qty:2,seriesChoice:null,customPrice:'8017'}])};
+      const change=await deskForm.submit({...ctx,b:edit,store:temporary});
+      const after=temporary.trial(saved.id);
+      result.edited=form.includes('Сохранить изменения')&&change.url===response.url&&
+        after.version===2&&after.previousTotal===saved.total&&after.total===16034&&
+        after.repeatedFrom==='100'&&temporary.trials().length===1;
+      if(opts.settings.courier&&desk.terms.quote){
+        step='courier';
+        const address={city:'Москва',street:'ул. Тверская, д. 13'};
+        const {quote}=await desk.terms.quote({...address,goods:String(saved.total)});
+        result.dynamic=!!opts.settings.delivery?.enabled;
+        result.courierRate=quote.price;
+        deskForm.page(opts,session,client,repeat);
+        const ship={...b,...address,key:[...session.forms.keys()].at(-1),method:'courier',
+          expected_delivery:String(quote.price??''),date:require('../src/delivery/runs').moscowDay(),
+          slot:result.dynamic?'':opts.settings.slots[0]||''};
+        const delivered=await deskForm.submit({...ctx,b:ship,store:temporary});
+        const order=temporary.trial(ship.key);
+        result.courier=!!delivered.url&&order?.details.method==='delivery'&&
+          order.total===Math.round((saved.total+(quote.price||0))*100)/100;
+        result.courierDivision=!!order?.details.divisionName;
+      }
+    }finally{temporary.close()}
     result.unchanged=store.get('100')?.revision===row.revision;
     return result;
   }catch{return {...result,failed:step}}

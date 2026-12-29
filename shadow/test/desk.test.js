@@ -281,3 +281,35 @@ test('Нельзя продать прошлый автоподарок или �
   assert.equal(linesOf(snapshot,[{...line,qty:1}]).length,0);
   assert.equal(linesOf(snapshot,[{...line,packKey:packKey+'0'}])[0].p,null);
 });
+
+test('Изменение обновляет только свою пробу и защищает от повторного сохранения старой вкладки',async t=>{
+  const {login,visit,store,before}=await fixture(t);
+  const f=await login();
+  const original={...order(f,[manual]),onec_comment:'Сохранённая заметка'};
+  const url=await saved(await visit(newPath,original));
+  const id=url.split('/').pop(),edit=newPath+'?edit='+id;
+  assert.match(await (await visit(url)).text(),/Изменить заказ/);
+  assert.equal((await visit(newPath+'?edit=42')).status,404);
+  assert.equal((await visit(edit+'&repeat=42')).status,400);
+  const open=async()=>{
+    const view=await (await visit(edit)).text();
+    assert.match(view,/Сохранённая заметка/);
+    assert.match(view,/Сохранить изменения/);
+    assert.match(view,/8017,25/);
+    const key=view.match(/name="key" value="([^"]+)"/)[1];
+    return {...order({token:f.token,key},[{...manual,qty:2}]),repeat_id:id};
+  };
+  const one=await open(),stale=await open();
+  await rejected(await visit(newPath,{...one,subject:'u32'}));
+  assert.equal(await saved(await visit(newPath,one)),url);
+  assert.equal(await saved(await visit(newPath,one)),url);
+  await rejected(await visit(newPath,stale));
+  assert.match(await (await visit(url)).text(),/Версия 2/);
+  assert.equal(store.trials().length,1);
+  const current=store.trial(id);
+  assert.equal(current.version,2);
+  assert.equal(current.total,16034.50);
+  assert.equal(current.previousTotal,8017.25);
+  assert.equal(current.buyerSubject,'u27');
+  assert.deepEqual(store.get('42'),before);
+});

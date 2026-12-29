@@ -217,6 +217,19 @@ function openStore(file,secret){
     return sql('INSERT OR IGNORE INTO desk_trials(id,created,data) VALUES(?,?,?)')
       .run(order.id,Date.now(),seal('desk-trial/'+order.id,payload)).changes===1;
   }
+  // Only desk_trials can be edited. Compare and swap under the same local
+  // transaction, preserving the original role and immutable buyer binding.
+  function reviseTrial(record,version){
+    return transaction(()=>{
+      const prior=trial(record.id);
+      if(!prior||prior.draft||record.draft||!prior.buyerSubject||prior.buyerSubject!==record.buyerSubject||
+         (prior.version??1)!==version)return false;
+      const saved={...record,version:version+1,created:prior.created,reviewRole:prior.reviewRole,
+        repeatedFrom:prior.repeatedFrom,updated:new Date().toISOString(),previousTotal:prior.total};
+      return sql('UPDATE desk_trials SET data=? WHERE id=?')
+        .run(seal('desk-trial/'+prior.id,saved),prior.id).changes===1;
+    });
+  }
   function trials(){
     return sql('SELECT id,data FROM desk_trials ORDER BY created DESC LIMIT 15').all()
       .map(r=>open('desk-trial/'+r.id,r.data));
@@ -225,7 +238,7 @@ function openStore(file,secret){
     const r=sql('SELECT data FROM desk_trials WHERE id=?').get(id);
     return r?open('desk-trial/'+id,r.data):null;
   }
-  return {saveTrial,trials,trial,pin,page,publish,next,reconcile,list,status,draft,bind,get:getRow,currentOrders,
+  return {saveTrial,reviseTrial,trials,trial,pin,page,publish,next,reconcile,list,status,draft,bind,get:getRow,currentOrders,
     get orderRevision(){return orderRevision},clear:()=>db.exec('DELETE FROM incoming'),
     history:id=>sql('SELECT * FROM versions WHERE id=? ORDER BY version DESC LIMIT 50').all(id).map(decode),
     close:()=>db.close()};

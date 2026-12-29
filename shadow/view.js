@@ -59,6 +59,7 @@ function frame(title, content, token, canCreate=false, role) {
   ${token && html`<nav class="shadow-tabs" aria-label="Разделы">
     ${canCreate&&html`<a class="new-order" href="/manager/v2-orders">Создать заказ</a>`}
     ${(admin||roles.staff(role))&&html`<a href="/">Заказы</a>`}
+    ${roles.staff(role)&&html`<a href="/applications">Заявки в клуб</a>`}
     ${role==='lead'&&html`<a href="/team">Отдел</a>`}
     ${role!=='applicant'&&html`<a href="/catalog">Каталог</a>`}
     ${shopping&&html`<a href="/cart">Корзина</a><a href="/purchases">Мои заказы</a>`}
@@ -121,6 +122,18 @@ function chooser(token,role,target){
 function orderStage(order){
   const stage=['new','confirmed','shipped'].includes(order.status)&&order.warehouse_status;
   return label(statusNames,stage&&Object.hasOwn(statusNames,stage)?stage:order.status);
+}
+function documentState(row){
+  if(!row.ut||row.failed||row.pending||row.removed)return '';
+  const doc=row.ut;
+  if(doc.deleted)return 'Документ 1С помечен на удаление.';
+  if(doc.totalCents!==0||!(netCents(row.order)>0))return '';
+  const lines=items(doc.items);
+  const reason=!lines.length?'В документе нет товарных строк.':
+    lines.every(i=>i.cancelled)?'Все товарные строки отменены.':
+    lines.every(i=>i.cancelled||i.amountCents===0)?'Действующие строки имеют нулевую сумму.':
+    'Сумма действующих строк требует сверки.';
+  return 'Сумма документа 1С равна нулю. '+reason+(doc.posted?'':' Документ не проведён.');
 }
 function auditBadge(row) {
   if (row.removed) return html`<span class="tag danger">Отсутствует на сайте</span>`;
@@ -358,7 +371,7 @@ function detail({row,history=[],diagnostic,token,error,role}) {
     ${row.removed && html`<p role="alert">Заказ отсутствует на сайте. Показана последняя сохранённая копия.</p>`}
     ${restricted&&!row.pending&&!row.failed&&require('./replay/evidence').invoiceReason(row)==='amount'&&
       html`<p role="alert">Сумма счёта отличается от суммы заказа. До приёма оплаты сверьте счёт и сумму для курьера.</p>`}
-    ${restricted&&row.ut?.deleted&&html`<p role="alert">Документ 1С помечен на удаление. Проверьте его перед обработкой.</p>`}
+    ${documentState(row)&&html`<p role="alert">${documentState(row)} Проверьте документ перед обработкой.</p>`}
     <div class="columns"><div>${products(o)}${restricted?html`<section class="panel"><h2>Покупатель и доставка</h2>
       ${hidden?'Связь с клиентом запрещена.':fields([['Покупатель',buyerOf(row).name],['Телефон',buyerOf(row).phone],['Получение',label(methods,o.details?.method)],
         ['Адрес',o.address||o.details?.address],['Дата',o.details?.date],['Способ оплаты',label(payments,o.details?.payment)]])}

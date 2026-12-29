@@ -111,10 +111,10 @@ function lotPicker() {
   </dialog>`;
 }
 
-function comments(cfg, edit, stopped) {
+function comments(cfg, edit, stopped, savedTrial) {
   if (edit && !edit.notes) return html`<label>Комментарий к заказу<textarea name="comment" rows="2" maxlength="1000" placeholder="О чём договорились с клиентом">${edit.comment}</textarea></label>`;
   if (edit && stopped) return '';
-  const d=edit?.details || {};
+  const d=edit?.details || savedTrial || {};
   const saved={method:d.method,date:d.date,slot:d.slot,review:d.payment_review,
     number:edit && require('./onec/simulator').number(edit.id),
     payment:d.payment,checkPayment:!!edit && require('./orderFlow').reviewPayment({details:d,points_used:edit.points})};
@@ -126,9 +126,9 @@ ${value}</textarea></label>
   return html`<fieldset id="df-notes" data-saved="${JSON.stringify(saved)}">
     ${cfg.shadow?html`<small>Комментарии сохранятся только в теневой версии.</small>`:
       html`<small>В 1С уйдёт текст из этих полей. Можно изменить или удалить любую строку.${!edit && ' Вместо {номер} подставится номер заказа сайта.'}</small>`}
-    ${box('onec_comment','Комментарий к заказу в 1С',edit?.notes?.order)}
+    ${box('onec_comment','Комментарий к заказу в 1С',edit?.notes?.order??savedTrial?.notes?.order)}
     ${cfg.courier && html`<fieldset id="df-delivery-note">
-      ${box('onec_delivery','Дополнительная информация по доставке',edit?.notes?.delivery)}
+      ${box('onec_delivery','Дополнительная информация по доставке',edit?.notes?.delivery??savedTrial?.notes?.delivery)}
     </fieldset>`}
   </fieldset>`;
 }
@@ -136,19 +136,20 @@ ${value}</textarea></label>
 function form({ base, token, key, cfg, client, managers, actorId, repeat = null, edit = null }) {
   const {deliveryDay,deliveryCost}=edit?require('./checkout'):{};
   const methods = Object.keys(METHODS).filter(m => cfg[m]);
+  const changing=!!(cfg.shadow&&repeat?.editVersion);
   const previous = edit?.details || repeat?.details || {};
   const paymentCfg = edit ? editPaymentConfig(cfg, previous, edit.linked || edit.bankHistory) : cfg;
   const { payments } = paymentCfg;
   const preferred = repeat && ['cash', 'qr'].includes(previous.payment) ? 'qr_cash' : previous.payment;
   const payment = preferred || payments[0];
-  const other = !!edit && !!previous.for_other;
+  const other = (!!edit||changing) && !!previous.for_other;
   const courier = !!edit && previous.method === 'courier';
   const points = edit?.points || 0;
   const method = methods.includes(previous.method) ? previous.method : methods[0];
   const address = previous.method === 'courier' ? previous.addr || {} : {};
   const dynamic = cfg.courier && cfg.delivery?.enabled;
   const today = require('./delivery/runs').moscowDay();
-  const initialDate = courier && previous.date >= today ? previous.date : '';
+  const initialDate = (courier || changing && method==='courier') && previous.date >= today ? previous.date : '';
   return html`<link rel="stylesheet" href="/deskForm.css?v=25">
   <link rel="stylesheet" href="/deskLots.css?v=2">
   ${cfg.courier ? deliveryAssets(dynamic||!!cfg.shadow) : ''}
@@ -164,7 +165,8 @@ function form({ base, token, key, cfg, client, managers, actorId, repeat = null,
     <noscript>Для редактирования включите JavaScript в браузере.</noscript>
   </div>`}
   <form class="df" method="post" action="${base}${edit ? '/' + edit.id + '/edit' : '/new'}" autocomplete="off" data-base="${base}"
-    ${edit && 'inert'} ${cfg.shadow&&'data-shadow'}
+    ${edit && 'inert'} ${cfg.shadow&&'data-shadow'} ${changing&&'data-trial-edit'}
+    ${changing&&html`data-kennel="${previous.kennel}"`}
     data-delivery="${(dynamic||cfg.shadow&&!cfg.shadow.settings) ? '' : deliveryPrice(cfg, 'courier', 0)}" data-free="${dynamic ? '' : cfg.free_from}"
     data-client="${JSON.stringify(clientForForm(client) || null)}" data-stores="${JSON.stringify(stores)}">
     <input type="hidden" name="token" value="${token}">
@@ -184,7 +186,11 @@ function form({ base, token, key, cfg, client, managers, actorId, repeat = null,
       <details hidden><summary>Посмотреть мой черновик</summary></details>
     </div>`}
     <div class="df-main">
-      ${repeat && html`<div class="df-repeat">
+      ${changing?html`<div class="df-repeat">
+        <b>Пробный заказ · Версия ${repeat.editVersion}</b>
+        <span>Проверьте цены, остатки и получение. Изменится только этот заказ в теневой версии.</span>
+        <a href="${repeat.href}">Вернуться без изменений</a>
+      </div>`:repeat && html`<div class="df-repeat">
         <b>Повтор заказа <a href="${repeat.href || base + '/' + repeat.id}" target="_blank" rel="noopener">${repeat.label || '№ ' + repeat.id}</a></b>
         <span>Цены обновлены. Исходный заказ останется без изменений.</span>
       </div>`}
@@ -267,7 +273,7 @@ function form({ base, token, key, cfg, client, managers, actorId, repeat = null,
           <fieldset id="df-schedule">
           ${dynamic ? deliveryPanel(initialDate) : html`<div class="df-pair">
             ${cfg.slots.length > 0 && html`<label>Время<select name="slot"><option value="">Любое</option>
-              ${cfg.slots.map(slot => html`<option value="${slot}" ${courier && previous.slot === slot && 'selected'}>${slot}</option>`)}
+              ${cfg.slots.map(slot => html`<option value="${slot}" ${(courier||changing) && previous.slot === slot && 'selected'}>${slot}</option>`)}
             </select></label>`}
           </div>`}
           ${cfg.courier_note && html`<small>${cfg.courier_note}</small>`}
@@ -310,7 +316,7 @@ function form({ base, token, key, cfg, client, managers, actorId, repeat = null,
           <small id="df-points-error" class="df-warning" role="status" hidden></small>
           <button type="button" class="df-link" id="df-points-apply" hidden></button>
         </div>`}
-        ${comments(cfg,edit,client?.stopped)}
+        ${comments(cfg,edit,client?.stopped,changing&&previous)}
       </section>
     </div>
     <aside class="df-box df-total">
@@ -336,7 +342,7 @@ function form({ base, token, key, cfg, client, managers, actorId, repeat = null,
       ${!edit && !repeat && html`<button type="button" class="df-link" id="df-phone-conflict" aria-controls="df-buyer-lookup" hidden>Номер уже есть в базе · К покупателю ↑</button>`}
       <a id="df-verify" href="${edit ? edit.href : cfg.shadow?base:base + '?view=all&source=manager'}" target="_blank" rel="noopener" hidden>Проверить ${edit ? 'заказ' : 'список'} в новой вкладке ↗</a>
       <button type="button" id="df-add-products" aria-controls="df-picker" aria-haspopup="dialog" hidden>＋ Добавить товары</button>
-      <button type="submit" class="df-submit" disabled>${edit ? 'Сохранить изменения' : 'Создать заказ'}</button>
+      <button type="submit" class="df-submit" disabled>${edit||changing ? 'Сохранить изменения' : 'Создать заказ'}</button>
       ${edit && html`<a class="df-cancel" href="${edit.href}">Вернуться к заказу</a>`}
     </aside>
   </form>

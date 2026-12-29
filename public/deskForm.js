@@ -4,6 +4,7 @@
   if (!form) return;
   const { base, client, delivery, free } = form.dataset;
   const shadow=form.hasAttribute('data-shadow');
+  const trialEdit=shadow&&form.hasAttribute('data-trial-edit');
   let awaitingApproval=false;
   const pendingBuyer=()=>shadow&&(awaitingApproval||field('subject').value==='new');
   const field = name => form.elements.namedItem(name);
@@ -790,7 +791,7 @@
   }
   const loyalty = edit||shadow ? null : window.deskPoints({form, field, el, request, totals, money});
   const offers = shadow?null:window.deskOffers({form, el, node, money, cart, loyalty, saved:savedOffer});
-  const notes = window.deskNotes?.(form,edit);
+  const notes = window.deskNotes?.(form,edit||trialEdit);
   let selectedPhone = '', selectedName = '', buyerLookup;
   function selectClient(c, matched = false) {
     buyerLookup?.reset();
@@ -820,7 +821,7 @@
     const needsName = !!c && !fresh && !c.name?.trim();
     show('missing', needsName);
     if (!edit) field('buyer_name').value = matched && needsName ? field('name').value : '';
-    field('kennel_names').value = '';
+    field('kennel_names').value = trialEdit ? form.dataset.kennel||'' : '';
     show('kennels', !!c && !c.stopped && !c.kennel?.trim());
     el('selected').querySelector('.df-info').replaceChildren(...clientInfo(c));
     if(shadow&&c&&!pendingBuyer()&&!repeat&&!edit&&!c.stopped){
@@ -1287,7 +1288,7 @@
     const timeout = setTimeout(() => controller.abort(), 30000);
     submit.disabled = true;
     form.inert = true;
-    submit.textContent = edit ? 'Сохраняем изменения…' : 'Создаём заказ…';
+    submit.textContent = edit||trialEdit ? 'Сохраняем изменения…' : 'Создаём заказ…';
     try {
       const path = edit ? form.getAttribute('action').slice(base.length) + location.search : '/new';
       const { url } = await request(path, { method: 'POST', body, signal: controller.signal });

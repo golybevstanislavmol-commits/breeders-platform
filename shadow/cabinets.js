@@ -1,6 +1,7 @@
 'use strict';
 
 const {html,frame,time,rub,orderStage,statusNames}=require('./view').helpers;
+const {randomUUID}=require('node:crypto');
 const {amounts}=require('./amount');
 const labels={new:'Новые',confirmed:'Подтверждены',shipped:'В пути',delivered:'Доставлены',cancelled:'Отменены',other:'Другой статус'};
 const tags={...statusNames,other:'Другой статус'};
@@ -79,6 +80,47 @@ const titles={city:'Город',kennel:'Питомник',breeds:'Породы'}
 const clean=v=>typeof v==='string'&&v.length<=80&&/^[\p{L}][\p{L} '’.,-]+$/u.test(v.trim())?v.trim().replace(/ +/g,' '):'';
 const options=(values,current)=>Object.entries(values).map(([k,v])=>html`<option value="${k}" ${k===current&&'selected'}>${v}</option>`);
 
+function applicationDetails(submitted){
+  const [style,status]={
+    pending:['syncing','На рассмотрении'],approved:['ready','Одобрена'],rejected:['danger','Отклонена']
+  }[submitted.status];
+  return html`<div class="heading"><h2>Пробная заявка</h2><span class="tag ${style}" role="status">${status}</span></div>
+    <dl><dt>Роль</dt><dd>${kinds[submitted.kind]}</dd><dt>Питомцы</dt><dd>${pets[submitted.pet]}</dd>
+      ${fields.filter(k=>submitted[k]).map(k=>html`<dt>${titles[k]}</dt><dd>${submitted[k]}</dd>`)}
+      ${submitted.reviewer&&html`<dt>Решение принял</dt><dd>${roles.title(submitted.reviewer)}</dd>`}
+    </dl>
+    <p>Заявка и решение видны только в этом сеансе до выхода или сброса. Права и условия заказов не меняются.</p>`;
+}
+
+// Review lives exclusively in the applicant's in-memory profile for this login.
+// A stale tab must never decide a replacement application after a reset.
+function reviewApplication({session,post,b,send,redirect}){
+  if(!roles.staff(session.role))return send(403);
+  const submitted=session.contexts.get('applicant')?.application;
+  if(post){
+    if(!['approve','reject'].includes(b?.action)||typeof b.id!=='string'||
+      Object.keys(b).some(k=>!['action','token','id'].includes(k)))return send(422);
+    if(!submitted||submitted.id!==b.id||submitted.status!=='pending')
+      return send(409,'Заявка изменилась. Обновите страницу.','text/plain');
+    submitted.status=b.action==='approve'?'approved':'rejected';
+    submitted.reviewer=session.role;
+    return redirect('/applications');
+  }
+  return send(200,frame('Заявки на вступление',html`<div class="cab-application">
+    <h1>Заявки на вступление</h1>
+    <section class="panel">
+      ${submitted?applicationDetails(submitted):html`<p>В этом сеансе пока нет пробной заявки. Заполните её в кабинете заявителя и вернитесь сюда.</p>`}
+      ${submitted?.status==='pending'&&html`<form method="post" action="/applications">
+        <input type="hidden" name="token" value="${session.token}">
+        <input type="hidden" name="id" value="${submitted.id}">
+        <div class="actions"><button name="action" value="approve">Одобрить</button>
+          <button class="quiet" name="action" value="reject">Отклонить</button></div>
+      </form>`}
+      <p><a href="/roles/applicant">Перейти в кабинет заявителя</a></p>
+    </section>
+  </div>`,session.token,true,session.role));
+}
+
 function application({session,post,b,send,redirect}){
   b??={};
   if(session.role!=='applicant')return send(403);
@@ -98,16 +140,15 @@ function application({session,post,b,send,redirect}){
     else if(!data.city||!data.breeds||(!data.kennel&&(data.kind==='breeder'||b.kennel)))
       error='Укажите город и породы. Для заводчика укажите питомник. Используйте от 2 до 80 символов без контактов и ссылок.';
     else{
-      session.application={...data,status:'pending'};
+      session.application={...data,id:randomUUID(),status:'pending'};
       return redirect('/application');
     }
   }
   const token=html`<input type="hidden" name="token" value="${session.token}">`;
   const details=submitted&&html`<section class="panel">
-    <div class="heading"><h2>Заявка на вступление</h2><span class="tag syncing" role="status">На рассмотрении</span></div>
-    <p>Это пробная заявка. Менеджер её не получит. Статус сохранится до конца сеанса или сброса заявки.</p>
-    <dl><dt>Роль</dt><dd>${kinds[submitted.kind]}</dd><dt>Питомцы</dt><dd>${pets[submitted.pet]}</dd>
-      ${fields.filter(k=>submitted[k]).map(k=>html`<dt>${titles[k]}</dt><dd>${submitted[k]}</dd>`)}</dl>
+    ${applicationDetails(submitted)}
+    ${submitted.status==='pending'&&html`<p>Для рассмотрения перейдите в кабинет <a href="/roles/manager">менеджера</a>
+      или <a href="/roles/lead">главного менеджера</a> и откройте «Заявки в клуб».</p>`}
     <form method="post" action="/application">${token}<div class="actions">
       <button class="quiet" name="action" value="reset">Сбросить и заполнить заново</button></div></form>
   </section>`;
@@ -130,4 +171,4 @@ function application({session,post,b,send,redirect}){
   </div>`,session.token,false,'applicant'));
 }
 
-module.exports={team,application};
+module.exports={team,application,reviewApplication};

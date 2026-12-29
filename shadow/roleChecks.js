@@ -17,6 +17,15 @@ async function check({desk,store,snapshot,status,checkout}){
   cabinets.application({session:{role:'applicant',token},post:false,b:null,send:(code,body)=>{
     out.applicant=code===200&&body.includes('action="/application"')&&!body.includes('href="/catalog"');
   }});
+  const applicant={token,role:'applicant'},contexts=new Map([['applicant',applicant]]);
+  let submitted=false,reviewed=false;
+  cabinets.application({session:applicant,post:true,b:{action:'submit',kind:'owner',pet:'dog',city:'Москва',breeds:'Корги'},
+    send:()=>{},redirect:path=>{submitted=path==='/application'}});
+  cabinets.reviewApplication({session:{token,role:'manager',contexts},post:true,b:{token,action:'approve',id:applicant.application?.id},
+    send:()=>{},redirect:path=>{reviewed=path==='/applications'}});
+  cabinets.application({session:applicant,post:false,send:(code,body)=>{
+    out.applicationReview=submitted&&reviewed&&code===200&&body.includes('Одобрена')&&body.includes('Менеджер');
+  }});
   const deskPage=require('./desk').page(options,{token,role:'manager'});
   out.manager=['id="df-client"','id="df-picker-open"','name="orderWarehouse"','name="order_manager"',
     'id="df-lots"','id="df-full-address"'].every(key=>deskPage.includes(key))&&
@@ -28,8 +37,8 @@ async function check({desk,store,snapshot,status,checkout}){
       !body.includes('href="/cjm"')&&body.includes('class="catalog-roles"')===(role==='both');
   }
   out.isolated=names.filter(shopper).concat('applicant').every(role=>
-    ['/orders/1','/manager/v2-orders','/team','/state','/cjm'].every(path=>!allowed(role,path,false))&&
-    ['/manager/v2-orders/clients','/manager/v2-orders/new','/search'].every(path=>!allowed(role,path,true)));
+    ['/orders/1','/manager/v2-orders','/team','/state','/cjm','/applications'].every(path=>!allowed(role,path,false))&&
+    ['/manager/v2-orders/clients','/manager/v2-orders/new','/search','/applications'].every(path=>!allowed(role,path,true)));
   const availability=desk.availability?.(snapshot);
   const eligible=p=>p.linked&&p.breeder>0&&p.breeder===p.owner&&p.breeder<100000000;
   const empty=availability&&snapshot.products.find(p=>eligible(p)&&

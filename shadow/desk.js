@@ -21,13 +21,14 @@ function page(options,session,client=null,repeat=null){
   const managers=options.managers||[];
   const own=managers.find(m=>m.id&&m.id===Number(session.identity?.id));
   const pinned=session.role==='manager'?(own||session.profile?.actor):null;
-  const actorId=pinned?.id??own?.id;
-  session.forms.set(key,{pickup,settings,repeat:repeat?.id,subject:repeat&&client?.subject,actor:pinned?.value});
+  const changing=repeat?.editVersion;
+  const actorId=pinned?.id??(changing?repeat.details.onec_manager_id:own?.id);
+  session.forms.set(key,{pickup,settings,repeat:repeat?.id,editVersion:changing,subject:repeat&&client?.subject,actor:pinned?.value});
   const cfg={courier:true,slots:[],payments:['qr_cash','online'],...settings,
-    shadow:{...options,pinned,managerPreview:session.role==='manager'&&!pinned},
+    shadow:{...options,pinned,changing,managerPreview:session.role==='manager'&&!pinned},
     pickup:!!pickup.length,pickup_points:pickup.map(p=>p.point),pickup_locations:pickup.map(p=>({...p,enabled:true}))};
   if(!cfg.pickup)cfg.courier=true;
-  return frame(html`<h1 class="h1">Создать заказ</h1>
+  return frame(html`<h1 class="h1">${changing?'Изменить заказ':'Создать заказ'}</h1>
     ${form({base,token:session.token,key,cfg,managers,actorId,client,repeat})}`,session.role);
 }
 function compose(snapshot,b,draft){
@@ -140,9 +141,9 @@ async function order({b,session,sid,store,desk,snapshot,checkout}){
       divisionName:terms.division,routingNotice:terms.routingNotice});
     record.total=(expectedCents+(fee||0))/100;
   }
-  record.id=b.key;
+  record.id=entry.editVersion?entry.repeat:b.key;
   record.buyerSubject=selected.subject||b.subject;
-  if(entry.repeat)record.repeatedFrom=entry.repeat;
+  if(entry.repeat&&!entry.editVersion)record.repeatedFrom=entry.repeat;
   if(session.role==='manager'&&verified.manager){
     session.profile??={};
     if(session.profile.actor&&session.profile.actor.value!==verified.manager.value)
@@ -162,7 +163,10 @@ async function submit(ctx){
   entry.pending=order(ctx).then(result=>{
     if(!result.record)return result;
     if(!valid())return {error:'Войдите заново.'};
-    store.saveTrial({...result.record,reviewRole:session.role||'admin'});
+    if(entry.editVersion){
+      if(!store.reviseTrial(result.record,entry.editVersion))
+        return {error:'Заказ уже изменён. Откройте последнюю версию и проверьте состав.'};
+    }else store.saveTrial({...result.record,reviewRole:session.role||'admin'});
     entry.done={url:base+'/'+result.record.id};
     return entry.done;
   }).finally(()=>{delete entry.pending;if(!entry.done)delete entry.digest});

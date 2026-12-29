@@ -58,6 +58,8 @@ test('Ссылки на семь кабинетов требуют входа. �
     if(role==='lead')assert.match(body,/Заказы отдела/);
     if(roles.shopper(role))assert.match(body,/action="\/cart\/add"/);
     if(!roles.staff(role)){
+      await visit('/applications',403);
+      await visit('/applications',403,{token,action:'approve',id:'1'});
       assert.doesNotMatch(body,/Private buyer|\/cjm|\/manager\/v2-orders/);
       for(const path of ['/orders/17','/manager/orders/new?team=1','/manager/v2-orders','/manager/v2-orders/products'])
         await visit(path,403);
@@ -78,11 +80,23 @@ test('Ссылки на семь кабинетов требуют входа. �
     await visit('/roles',403,{role:'admin'});
     await visit('/roles',400,{token,role:'unknown'});
   }
+  const app=await visit('/application',200);
+  await visit('/application',303,{token:app.token,action:'submit',kind:'owner',pet:'dog',city:'Казань',breeds:'Колли'});
   const old=cookie,confirm=await visit('/roles/manager',200);
   assert.ok(confirm.token);
   await visit('/manager/v2-orders',403);
   await visit('/roles',303,{token:confirm.token,role:'manager'});
   assert.notEqual(cookie,old);
+  const inbox=await visit('/applications',200);
+  assert.match(inbox.body,/Колли/);
+  const id=inbox.body.match(/name="id" value="([^"]+)"/)[1];
+  await visit('/applications',403,{action:'approve',id});
+  await visit('/applications',303,{token:inbox.token,action:'approve',id});
+  await visit('/applications',409,{token:inbox.token,action:'reject',id});
+  await visit('/roles',303,{token:inbox.token,role:'applicant'});
+  const decided=await visit('/application',200);
+  assert.match(decided.body,/Одобрена/);
+  await visit('/roles',303,{token:decided.token,role:'manager'});
   await visit('/orders/17',403,null,old);
   await visit('/roles',403,{token:confirm.token,role:'admin'});
   valid=false;
@@ -94,7 +108,7 @@ test('Проверка выпуска не публикует данные кл�
   const checkout=require('../v2Checkout').checkout();
   t.after(()=>checkout.close());
   const flags=await require('../roleChecks').check({...ctx,checkout});
-  assert.deepEqual(Object.keys(flags).sort(),[...roles.names,'ownerPurchase','breederPurchase','isolated'].sort());
+  assert.deepEqual(Object.keys(flags).sort(),[...roles.names,'ownerPurchase','breederPurchase','applicationReview','isolated'].sort());
   for(const [key,v] of Object.entries(flags))assert.equal(v,true,key);
   assert.deepEqual(ctx.store.status().count,1);
   assert.equal(ctx.store.trials().length,0);

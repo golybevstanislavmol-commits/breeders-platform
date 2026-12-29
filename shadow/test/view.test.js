@@ -104,3 +104,13 @@ test('Live list and order use a read-only label, with explicit notices on stale 
   assert.match(absent,/Не удалось прочитать документ 1С/);
   assert.doesNotMatch(absent,/Обновить документ|нет связи с документом/);
 });
+
+test('Нулевая сумма документа поясняется по проведению и действующим строкам',()=>{
+  const ut={totalCents:0,posted:false,items:[{amountCents:125010,cancelled:true}]};
+  const page=doc=>detail({role:'manager',row:{...sample,ut:doc},token:'k'});
+  assert.match(page(ut),/Все товарные строки отменены. Документ не проведён/);
+  assert.match(page({...ut,items:[]}),/нет товарных строк/);
+  assert.match(page({...ut,posted:true,items:[{amountCents:0}]}),/Действующие строки имеют нулевую сумму/);
+  assert.match(page({...ut,deleted:true}),/помечен на удаление/);
+  assert.doesNotMatch(detail({role:'manager',row:{...sample,ut,failed:true},token:'k'}),/Все товарные строки отменены/);
+});

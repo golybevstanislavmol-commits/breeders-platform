@@ -106,6 +106,32 @@ async function history(store,desk,key){
   return recent;
 }
 
+// Editing is restricted to an existing local receipt. The session, never
+// the URL or a field submitted by the browser, chooses the version to update.
+async function edit({store,desk,snapshot,session,id}){
+  if(!trial.test(id))return null;
+  const r=store.trial(id);
+  if(!visible(r,session.role)||r.draft||!subject.test(r.buyerSubject))return null;
+  const card=await client(store,r.buyerSubject,desk.buyers);
+  if(!card||card.stopped||card.pending||card.subject!==r.buyerSubject)return null;
+  const lines=linesOf(snapshot,r.items,await desk.stocks(snapshot));
+  const saved=new Map(r.items.map(l=>[l.id,l]));
+  for(const line of lines){
+    const was=line.p&&saved.get(line.p.id);
+    if(!was)continue;
+    if(was.manual&&was.unit>0){
+      line.customPrice=String(was.unit/100).replace('.',',');
+      line.price=null;
+    }
+    if(was.seriesChoice?.length)line.seriesChoice=was.seriesChoice.map(({key,packs})=>({key,packs}));
+  }
+  const d=r.details,method=d.method==='delivery'?'courier':d.method;
+  const details={method,point:d.point,pickup_location:d.pickup_location,orderWarehouse:d.orderWarehouse,
+    payment:d.payment,onec_manager_id:d.onec_manager_id,addr:d.addr||d,date:d.deskDate,slot:d.interval,
+    for_other:d.recipientOther,name:d.recipientName,phone:d.recipientPhone,notes:d.onecNotes,kennel:d.kennel};
+  return {client:card,repeat:{id,href:base+'/'+id,editVersion:r.version??1,lines,details}};
+}
+
 async function load({store,desk,snapshot,session,id,key}){
   if(!validRef(id)||key!=null&&!subject.test(key))return null;
   let card,items,details={},label,href,draft=false;
@@ -144,4 +170,4 @@ async function load({store,desk,snapshot,session,id,key}){
   if(!lines.length)return {error:'В заказе нет позиций для повтора.'};
   return {client:card,repeat:{id,href,label,lines,details:await receiving(details,card,store,desk)}};
 }
-module.exports={load,history,linesOf,oldPath,validRef};
+module.exports={edit,load,history,linesOf,oldPath,validRef};

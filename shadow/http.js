@@ -238,6 +238,7 @@ function web({store,desk,status,catalog=()=>null,audit=()=>null,inspection=()=>n
         return enter(session.identity,b.role,null,session.contexts,session.expires);
       }
       if(!roles.allowed(role,path,post,query))return send(403,'Раздел недоступен в этом кабинете.','text/plain');
+      if(path==='/applications')return require('./cabinets').reviewApplication({session,post,b,send,redirect});
       if(path==='/team')return require('./cabinets').team({store,status:status(),session,send});
       profile.role=role;
       profile.token=t;
@@ -305,7 +306,12 @@ function web({store,desk,status,catalog=()=>null,audit=()=>null,inspection=()=>n
         const match=route.match(/^\/create\/([1-9]\d{0,9})$/);
         let client=null,repeat=null;
         const key=u.searchParams.get('subject'),id=u.searchParams.get('repeat');
-        if(match){
+        if(u.searchParams.has('edit')){
+          if(route!=='/new'||id!==null||key!==null||u.searchParams.getAll('edit').length!==1)return send(400);
+          const data=await repeats.edit({store,desk,snapshot,session,id:u.searchParams.get('edit')});
+          if(!data)return send(404,'Пробный заказ недоступен для изменения.','text/plain');
+          ({client,repeat}=data);
+        }else if(match){
           const source=store.get(u.searchParams.get('from')),buyer=v2.buyerOf(source);
           if(!buyer||buyer.id!==Number(match[1]))return send(403);
           client=await lookup.client(store,'u'+buyer.id,desk.buyers);

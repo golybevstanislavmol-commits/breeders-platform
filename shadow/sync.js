@@ -1,0 +1,86 @@
+'use strict';
+
+const {createHash}=require('node:crypto');
+
+// Separate schedules, never more than one in-flight read per source.
+// Only a completed site scan can introduce another 1C document reference.
+function synchronizer(store,env,{postgres=require('./source'),onec=require('./onec'),clock=Date.now}={}){
+  const url=env.SHADOW_SOURCE_URL;
+  let source=url?'syncing':'waiting',reader,reading=false,checking=false;
+  let ut='waiting',confirmed=false,dbId;
+  if(url){
+    try{
+      dbId=postgres.sourceId(url);
+      store.bind('source',dbId);
+    }catch{source='error';dbId=null}
+  }
+  if(env.SHADOW_ONEC_URL||env.SHADOW_ONEC_USER||env.SHADOW_ONEC_PASSWORD){
+    try{
+      const address=env.SHADOW_ONEC_URL;
+      if(env.SHADOW_MODE==='training')throw Error('DEMO');
+      reader=onec.createOnec({url:address,user:env.SHADOW_ONEC_USER,password:env.SHADOW_ONEC_PASSWORD});
+      store.bind('onec',createHash('sha256').update(address).digest('hex'));
+      ut='syncing';
+    }catch{reader=null;ut='error'}
+  }
+  function status(){
+    const snapshot=store.status();
+    return {...snapshot,training:env.SHADOW_MODE==='training',source,
+      onec:reader&&snapshot.failed?'error':ut,readOnly:confirmed};
+  }
+  async function site(){
+    if(!dbId||reading)return;
+    reading=true;
+    try{
+      store.clear();
+      source='syncing';
+      const report=await postgres.scan(url,store.page,{ca:env.SHADOW_PG_CA});
+      if(report.source!==dbId)throw Error('SOURCE_CHANGED');
+      store.publish(report,new Date(clock()).toISOString());
+      confirmed=true;source='ready';
+    }catch{
+      source='error';confirmed=false;
+      // Do not log connection strings, error objects or rows.
+      console.warn('Shadow site read did not complete');
+    }finally{reading=false;store.clear()}
+  }
+  async function document(){
+    if(!reader||!confirmed||checking)return;
+    const job=store.next(clock());
+    if(!job){
+      if(!store.status().linked)ut='waiting';
+      else if(store.status().utAt)ut='ready';
+      return;
+    }
+    checking=true;
+    try{
+      const result=await reader(job.ref);
+      if(result.ref!==job.ref)throw Error('WRONG_DOCUMENT');
+      store.reconcile(job,result,clock());ut='ready';
+    }catch{
+      store.reconcile(job,null,clock());ut='error';
+      console.warn('Shadow document read did not complete');
+    }finally{checking=false}
+  }
+  function start(){
+    let stopped=false;
+    const handles=new Set(),jobs=new Set();
+    function loop(work,delay){
+      if(stopped)return;
+      const p=work().catch(()=>console.warn('Shadow poll stopped early'));
+      jobs.add(p);
+      p.then(()=>{
+        jobs.delete(p);
+        if(!stopped){
+          const h=setTimeout(()=>{handles.delete(h);loop(work,delay)},delay);
+          handles.add(h);
+        }
+      });
+    }
+    loop(site,env.SHADOW_MODE==='training'?60000:180000);
+    if(reader)loop(document,10000);
+    return async()=>{stopped=true;for(const h of handles)clearTimeout(h);await Promise.all(jobs)};
+  }
+  return {site,document,start,status};
+}
+module.exports={synchronizer};

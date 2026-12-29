@@ -1,0 +1,263 @@
+'use strict';
+
+const { createHash } = require('node:crypto');
+const { Client } = require('pg');
+
+// This process never imports the storefront pool, migrations, queue or jobs.
+// Parse into explicit pg fields: query-string keys must never become pg options.
+function connection(url, ca) {
+  try {
+    if (typeof url !== 'string' || !/^postgres(?:ql)?:\/\//.test(url) ||
+        /[\s\\#]/.test(url) || !/^postgres(?:ql)?:\/\/[^/]+\/[^/?]+(?:\?sslmode=(?:verify-full|require))?$/.test(url))
+      throw Error();
+    const u = new URL(url);
+    const host = u.hostname.toLowerCase().replace(/^\[(::1)\]$/, '$1');
+    const port = Number(u.port || 5432);
+    const user = decodeURIComponent(u.username), password = decodeURIComponent(u.password);
+    const database = decodeURIComponent(u.pathname.slice(1));
+    if (!host || (host !== '::1' && !/^[a-z0-9][a-z0-9._-]*$/.test(host)) ||
+        !Number.isSafeInteger(port) || port < 1 || port > 65535 ||
+        !/^[\w.-]{1,63}$/.test(database) || !user || !password || /[\x00-\x1f]/.test(user + password))
+      throw Error();
+    // Only local test sockets and Railway's private network may omit TLS.
+    const local = host === '127.0.0.1' || host === '::1' || /^[a-z0-9-]+\.railway\.internal$/.test(host);
+    const ssl = local && !u.search && !ca ? false : { rejectUnauthorized: true, ...(ca && { ca }) };
+    return {
+      host, port, user, password, database, ssl, sslnegotiation: 'postgres',
+      application_name: 'ligalap_shadow_reader',
+      options: '-c default_transaction_read_only=on -c search_path=pg_catalog -c timezone=UTC',
+      connectionTimeoutMillis: 8000, statement_timeout: 15000, query_timeout: 18000,
+      idle_in_transaction_session_timeout: 30000, lock_timeout: 1000
+    };
+  } catch {
+    throw Error('source_config');
+  }
+}
+
+function sourceId(url) {
+  const { host, port, database } = connection(url);
+  return createHash('sha256').update(JSON.stringify([host, port, database])).digest('hex');
+}
+
+// Only the known business fields of JSON columns cross into the replica.
+// In particular, do not copy the whole exchange job, drafts, codes or bank forms.
+const fields = (names, nested = {}) => ({
+  ...Object.fromEntries(names.split(/\s+/).map(k => [k, true])), ...nested
+});
+const series = fields('id packs label expiry available');
+const shapes = {
+  items: [fields('product_id id sku name brand pack qty price base_price offerPrice offerTotal offerGift offerGiftQty ref variantRef packRef packKey unit gross discount gift cash redeemed earned shortage stockLabel lineId', {
+    seriesChoice: [series]
+  })],
+  changes: [fields('label from to personal', { item: fields('sku fromQty toQty') })],
+  series_alert: fields('actor at message edit productId sku name qty store date units available item variant warehouse', {
+    choice: [series], lots: [series]
+  }),
+  details: fields(`method name phone payment contact for_other address addr_note addr_label date slot point
+    paymentLabel payment_review onecPaymentForm orderWarehouse delivery_price version buyer_phone kind feeCents
+    recipientName recipientPhone recipientOther recipientScope interval desiredDate pointGeneration city street flat
+    entrance floor intercom warehouse route zoneId kennelId comment wish needsApproval contactRequired paymentForm
+    collectMoney revision gross discount earned redeliveryCents allowBeforePayment`, {
+    applied: [true],
+    buyer: fields('name phone'),
+    addr: fields('city street flat entrance floor intercom note label'),
+    pickup_location: fields('id point city address hours note warehouse label'),
+    delivery: fields('zoneId warehouse route price matched'),
+    division: fields('id name'),
+    onecNotes: fields('order delivery'),
+    offer: fields('id title version mode start end subtotal saving freeQty gift giftQty')
+  }),
+  shipment: fields('stage uncertain paymentConflict reason', {
+    orders: [fields('ref number posted deleted status version')],
+    warning: fields('kind order invoice collect')
+  })
+};
+
+function project(value, shape = true) {
+  if (value == null) return null;
+  if (Array.isArray(shape)) return Array.isArray(value) ? value.map(v => project(v, shape[0])) : [];
+  if (shape !== true) {
+    return Object.fromEntries(Object.entries(shape).filter(([k]) => Object.hasOwn(value, k))
+      .map(([k, child]) => [k, project(value[k], child)]));
+  }
+  if (value instanceof Date) return value.toISOString();
+  if (typeof value === 'object') return null;
+  return typeof value !== 'string' ? value : value
+    .replace(/(?:https?:\/\/|\/pay[#/?]|\/p\/)\S+/gi, '[ссылка удалена]')
+    .replace(/\b(?:token|password|authorization|secret|code)\s*[:=]\s*\S+/gi, '[удалено]');
+}
+
+const tables = {
+  orders: `id user_id items address comment total points_used status manager_note created_at updated_at
+    details created_by cancel_request_id edit_revision onec_auto onec_review warehouse_status
+    delivery_status onec_manager_id onec_manager_ref series_alert`,
+  users: 'id name phone city email kennel desk_guest',
+  order_events: 'id order_id actor created from_status status note changes actor_name source',
+  // Poll timestamps are not order revisions. Keep transaction dates instead.
+  ut_orders: 'order_id state observed_version',
+  ut_payment_snapshots: 'ref state total paid due reason closed stale source_version',
+  order_payment_checks: 'order_id bank_id bank_number edit_revision amount_kopecks state',
+  order_payment_pages: 'order_id ut_ref ut_paid ut_total ut_ambiguous settled_revision',
+  order_payment_links: `order_id bank_number edit_revision amount_kopecks actor created_at expires_at closed_at managed
+    invalidated_at failed_at refused paid_at ut_ref bank_id bank_state refunded_kopecks credit_kopecks total_kopecks`,
+  ord_events: 'id order_id actor revision event created_at',
+  v2_events: 'id order_id kind created_at',
+  pay_attempts: 'id order_id revision merchant_number amount status until_at renewed created_at',
+  points: 'id user_id amount reason ref_id comment created_by created_at'
+};
+
+async function layout(db) {
+  const { rows } = await db.query(`
+    SELECT c.relname,a.attname FROM pg_catalog.pg_class c
+      JOIN pg_catalog.pg_namespace n ON c.relnamespace=n.oid
+      JOIN pg_catalog.pg_attribute a ON a.attrelid=c.oid
+    WHERE n.nspname='public' AND c.relkind IN ('r','p') AND a.attnum>0 AND NOT a.attisdropped
+      AND c.relname=ANY($1::text[])`, [Object.keys(tables)]);
+  const schema = new Map();
+  for (const { relname, attname } of rows) {
+    if (!schema.has(relname)) schema.set(relname, new Set());
+    schema.get(relname).add(attname);
+  }
+  for (const [table, required] of [
+    ['orders', 'id user_id items status total created_at updated_at'],
+    ['users', 'id name phone'],
+    ['order_events', 'id order_id created status']
+  ]) {
+    if (required.split(' ').some(key => !schema.get(table)?.has(key))) throw Error('source_schema');
+  }
+  // Database metadata can only enable columns predeclared in this file.
+  const columns = (table, alias, prefix = '') => tables[table].split(/\s+/)
+    .filter(k => schema.get(table)?.has(k))
+    .map(k => `${alias}.${k} AS ${prefix}${k}`);
+  const attrs = columns('orders', 'o');
+  const joins = [];
+  function join(table, alias, on) {
+    if (!schema.has(table)) return;
+    joins.push(`LEFT JOIN public.${table} ${alias} ON ${on}`);
+    attrs.push(...columns(table, alias, alias + '__'));
+  }
+  join('users', 'buyer', 'buyer.id=o.user_id');
+  join('order_payment_checks', 'payment', 'payment.order_id=o.id');
+  join('order_payment_pages', 'page', 'page.order_id=o.id');
+  join('ut_orders', 'ut', 'ut.order_id=o.id');
+  if (schema.get('ut_orders')?.has('job')) {
+    for (const key of ['ref','number','version','remote','warehouse','posted','closed','shipment'])
+      attrs.push(`ut.job->'${key}' AS ut__${key}`);
+    for (const key of ['ref','number','version','posted','annulled'])
+      attrs.push(`ut.job->'invoice'->'${key}' AS ut__invoice_${key}`);
+    join('ut_payment_snapshots', 'ut_payment', "ut_payment.ref::text=lower(ut.job->>'ref')");
+  }
+  const select = table => `SELECT ${columns(table, 'r').join(',')} FROM public.${table} r`;
+  return {
+    orders: `SELECT ${attrs.join(',')} FROM public.orders o ${joins.join(' ')} ORDER BY o.id`,
+    events: select('order_events') + ' ORDER BY order_id,id',
+    revisions: schema.has('ord_events') && select('ord_events') + ' ORDER BY order_id,id',
+    operations: schema.has('v2_events') && select('v2_events') + ' ORDER BY order_id,id',
+    attempts: schema.has('pay_attempts') && select('pay_attempts') + ' ORDER BY order_id,id',
+    payments: schema.has('order_payment_links') &&
+      select('order_payment_links') + ' ORDER BY order_id,created_at,bank_number',
+    points: schema.has('points') &&
+      select('points') + " WHERE ref_type='order' ORDER BY ref_id,id"
+  };
+}
+
+// One ordered pass per table avoids a separate query for every order, or
+// rescanning the entire points ledger on each page. ROLLBACK closes all cursors.
+const PAGE = 100;
+async function stream(db, cursor, sql) {
+  if (!sql) return async () => [];
+  await db.query(`DECLARE ${cursor} NO SCROLL CURSOR FOR ${sql}`);
+  const fetch = `FETCH FORWARD ${PAGE} FROM ${cursor}`;
+  return async () => (await db.query(fetch)).rows;
+}
+
+async function children(db, cursor, sql, key) {
+  const fetch = await stream(db, cursor, sql);
+  let rows = await fetch(), i = 0;
+  return async orderId => {
+    const matches = [];
+    while (rows.length && rows[i][key] <= orderId) {
+      const row = rows[i++];
+      if (row[key] === orderId) {
+        matches.push(Object.fromEntries(Object.entries(row).map(([k,v]) => [k,project(v, shapes[k])])));
+      }
+      if (i === rows.length) {
+        rows = rows.length < PAGE ? [] : await fetch();
+        i = 0;
+      }
+    }
+    return matches;
+  };
+}
+
+function header(row) {
+  const order = {}, related = { buyer: null, payment: null, page: null, ut: null, ut_payment: null };
+  for (const [column, value] of Object.entries(row)) {
+    const [group, key] = column.split('__');
+    if (!key) order[group] = project(value, shapes[group]);
+    else if (value != null) (related[group] ??= {})[key] = project(value, shapes[key]);
+  }
+  order.total = String(order.total);
+  return { id: String(order.id), order, related };
+}
+
+async function scan(url, onPage, { ca } = {}) {
+  const source = sourceId(url);
+  const db = new Client(connection(url, ca));
+  let count = 0, disconnected = false, writingCopy = false;
+  db.on('error', () => { disconnected = true; });
+  try {
+    await db.connect();
+    await db.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
+    const { rows: [mode] } = await db.query(`SELECT current_setting('transaction_read_only') AS ro,
+      current_setting('transaction_isolation') AS isolation`);
+    if (mode.ro !== 'on' || mode.isolation !== 'repeatable read') throw Error('source_mode');
+    const sql = await layout(db);
+    const orders = await stream(db, 'site_orders', sql.orders);
+    const events = await children(db, 'site_events', sql.events, 'order_id');
+    const payments = await children(db, 'site_payments', sql.payments, 'order_id');
+    const revisions = await children(db, 'site_revisions', sql.revisions, 'order_id');
+    const operations = await children(db, 'site_operations', sql.operations, 'order_id');
+    const attempts = await children(db, 'site_attempts', sql.attempts, 'order_id');
+    const points = await children(db, 'site_points', sql.points, 'ref_id');
+    for (;;) {
+      const rows = await orders();
+      if (!rows.length) break;
+      const page = [];
+      for (const row of rows) {
+        const entry = header(row);
+        entry.events = await events(row.id);
+        entry.related.payments = await payments(row.id);
+        if (entry.order.details?.version === 2) {
+          // The preview has separate journals. Never export the payment ticket,
+          // event key, full request payload or the sandbox's pseudo-1C refs.
+          for (const { id, created_at, actor, revision, event } of await revisions(row.id))
+            entry.events.push({id:'ord-'+id, actor, revision, created:created_at, note:event});
+          for (const { id, created_at, kind } of await operations(row.id))
+            entry.events.push({id:'v2-'+id, created:created_at, note:kind});
+          for (const { merchant_number, amount, status, ...metadata } of await attempts(row.id))
+            entry.related.payments.push({...metadata, bank_number:merchant_number, amount_kopecks:amount, state:status});
+        }
+        entry.related.points = await points(row.id);
+        page.push(entry);
+      }
+      writingCopy = true;
+      await onPage(page);
+      writingCopy = false;
+      count += rows.length;
+      if (rows.length < PAGE) break;
+    }
+    await db.query('ROLLBACK');
+    if (disconnected) throw Error('source_closed');
+    return { source, count, readOnly: true };
+  } catch (error) {
+    if (writingCopy) throw error;
+    // pg errors may contain line data, hostnames or the failed username.
+    throw Error(['source_schema','source_mode'].includes(error.message) ? error.message : 'source_read');
+  } finally {
+    // Disconnecting also discards a transaction interrupted during an onPage.
+    await db.end().catch(() => {});
+  }
+}
+
+module.exports = { scan, sourceId };

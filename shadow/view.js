@@ -1,0 +1,250 @@
+'use strict';
+
+// Only markup constructed here may bypass escaping, never fields from the mirror.
+class Markup { constructor(content) { this.content = content; } }
+const escaped = {'&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;'};
+function render(value) {
+  if (value == null || value === false) return '';
+  if (value instanceof Markup) return value.content;
+  if (Array.isArray(value)) return value.map(render).join('');
+  return String(value).replace(/[&<>"']/g, c => escaped[c]);
+}
+function html(parts, ...values) {
+  return new Markup(parts.reduce((s, text, i) => s + render(values[i-1]) + text, ''));
+}
+const statusNames = {new:'Новый', confirmed:'Подтверждён', warehouse:'Передан на склад',
+  to_ship:'К отгрузке', prepared:'Подготовлен', partial:'Частично отгружен',
+  shipped:'Отгружен', delivered:'Доставлен', cancelled:'Отменён'};
+const sourceNames = {ready:'Подключено', waiting:'Ожидание доступа', error:'Ошибка чтения', syncing:'Обновление'};
+const methods = {pickup:'Самовывоз', courier:'Курьер', delivery:'Доставка'};
+const payments = {qr_cash:'QR или наличные', online:'Онлайн', card:'Карта', cash:'Наличные', qr:'QR', invoice:'Счёт'};
+const label = (names, key) => Object.hasOwn(names, key) ? names[key] : key || '—';
+const items = v => Array.isArray(v) ? v.filter(x => x && typeof x === 'object') : [];
+const missing = v => v === '' || v == null;
+const number = v => !missing(v) && Number.isFinite(Number(v));
+const cents = v => number(v) ? Math.round(Number(v)*100) : null;
+const money = new Intl.NumberFormat('ru-RU', {maximumFractionDigits:2});
+const rub = v => number(v) ? money.format(v/100)+' ₽' : '—';
+const v2 = o => Number(o.details?.version)===2;
+// Legacy order totals precede redemption. V2 already includes points and delivery.
+function netCents(o) {
+  const sum = cents(o.total), points = v2(o) ? 0 : cents(o.points_used ?? 0);
+  return sum == null || points == null ? null : sum - points;
+}
+const clock = new Intl.DateTimeFormat('ru-RU', {dateStyle:'short',timeStyle:'short',timeZone:'Europe/Moscow'});
+const time = v => !v || !Number.isFinite(Date.parse(v)) ? '—' : clock.format(new Date(v));
+const tokenField = token => html`<input type="hidden" name="token" value="${token}">`;
+const orderPath = id => /^[0-9]+$/.test(String(id)) ? '/orders/'+id : null;
+const buyerOf = ({order,related}) => {
+  const d = order.details || {}, saved = related?.buyer || {};
+  const who = d.buyer || (d.for_other || d.recipientOther ? {} : d);
+  return {name:who.name || who.recipientName || saved.name, phone:d.buyer_phone || who.phone || who.recipientPhone || saved.phone, email:saved.email};
+};
+
+function frame(title, content, token) {
+  return html`<!doctype html>
+<html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex,nofollow"><meta name="referrer" content="no-referrer">
+<title>${title} · ЛигаЛап V2</title><link rel="stylesheet" href="/style.css"></head>
+<body><a class="skip" href="#content">К содержанию</a>
+<header><div class="wrap bar">
+  <a class="brand" href="/" aria-label="ЛигаЛап V2">
+    <svg width="36" height="36" viewBox="0 0 40 40" fill="currentColor" aria-hidden="true">
+    <g transform="rotate(-12 19 20)"><ellipse cx="5" cy="16" rx="3.7" ry="5.4" transform="rotate(-24 5 16)"/>
+    <ellipse cx="14" cy="9" rx="4.2" ry="6.3"/><ellipse cx="25" cy="9" rx="4.2" ry="6.3"/>
+    <ellipse cx="34" cy="16" rx="3.7" ry="5.4" transform="rotate(24 34 16)"/>
+    <path d="M19 17C13 17 5 27 6 32Q7 38 14 36Q19 34 24 36Q31 38 32 32C33 27 25 17 19 17"/></g></svg>
+    <span>Лига<b>Лап</b></span><small>V2</small></a>
+  <span class="mode">Теневой режим</span>
+  ${token && html`<form method="post" action="/logout">${tokenField(token)}<button class="quiet">Выйти</button></form>`}
+</div></header>
+<main id="content" class="wrap">${content}</main>
+<footer class="wrap">Исходные данные доступны только для чтения. Время указано по Москве.</footer></body></html>`.content;
+}
+
+function login({error=false}={}) {
+  return frame('Вход',html`<section class="panel login">
+    <svg class="lock" width="42" height="42" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
+    <rect x="4" y="10" width="16" height="12" rx="3"/><path d="M7 10V7a5 5 0 0 1 10 0v3M12 14v4"/></svg>
+    <h1>Закрытый доступ</h1>
+    <p>Войдите для сверки заказов сайта и 1С. Здесь видны личные данные покупателей.</p>
+    <form method="post" action="/login">
+      <label>Пароль<input type="password" name="password" required autocomplete="current-password"></label>
+      ${error && html`<p role="alert">Войти не удалось. Проверьте пароль или повторите попытку позже.</p>`}
+      <button>Войти</button>
+    </form></section>`);
+}
+
+function auditBadge(row) {
+  if (row.removed) return html`<span class="tag danger">Отсутствует на сайте</span>`;
+  if (row.failed) return html`<span class="tag danger">${row.ut ? 'Данные 1С устарели':'Ошибка чтения 1С'}</span>`;
+  if (row.different) return html`<span class="tag warn">Расхождение</span>`;
+  if (!row.ut) return html`<span class="tag">Нет сверки</span>`;
+  return html`<span class="tag ready">Сумма совпадает</span>`;
+}
+function source(name, state) {
+  const tone = {ready:'ready',error:'danger',syncing:'syncing',waiting:''};
+  return html`<span class="tag ${Object.hasOwn(tone,state) ? tone[state] : ''}">${name} · ${label(sourceNames,state)}</span>`;
+}
+function orderLink(row) {
+  const path = orderPath(row.id), buyer = buyerOf(row);
+  return html`<li>${path && html`<a href="${path}" class="order-row">
+    <span class="ref">№ ${row.id}<small>${time(row.order.created_at)}</small></span>
+    <span>${buyer.name || 'Без имени'}<small>${buyer.phone}</small></span>
+    <span>${label(statusNames,row.order.status)}<small>${row.draft ? 'Есть пробные изменения' : label(methods,row.order.details?.method)}</small></span>
+    <span class="amount">${rub(netCents(row.order))}</span>
+    <span>${auditBadge(row)}</span>
+    <span class="updated">${time(row.changedAt)}<small>Версия ${row.revision}</small></span>
+  </a>`}</li>`;
+}
+
+function list({status,rows,total,page=1,pageSize=30,q='',token}) {
+  const empty = q ? 'По запросу заказов не найдено.' :
+    status.source==='waiting' ? 'Заказы появятся после подключения базы старого сайта.' :
+    status.source==='error' ? 'Не удалось прочитать заказы. Проверьте подключение к старому сайту.' :
+    status.source==='syncing' ? 'Загружаем копии заказов.' : 'В этой выборке пока нет заказов.';
+  const pages = Math.ceil(total/pageSize);
+  const navigate = (title, target) => html`<form action="/search" method="post">
+      ${tokenField(token)}<input type="hidden" name="q" value="${q}">
+      <button class="quiet" name="page" value="${target}">${title}</button></form>`;
+  return frame('Заказы',html`
+    <div class="heading"><div><h1>Заказы</h1>${status.training && html`<span class="tag warn">Учебные данные · тестовый стенд</span>`}<p>${status.syncedAt ? 'Последняя синхронизация · '+time(status.syncedAt) : 'Данные ещё не загружены'}</p></div>
+      <div class="actions">${source('Сайт',status.source)}${source('1С',status.onec)}</div>
+    </div>
+    ${status.failed > 0 && html`<p role="alert">Ошибок при чтении документов 1С · ${status.failed}. Сохранены последние доступные данные.</p>`}
+    <section class="stats" aria-label="Сводка">
+      <div>Заказов<strong>${status.count}</strong></div><div>Изменений<strong>${status.changes}</strong></div>
+      <div>Расхождений<strong class="${status.different ? 'alert' : ''}">${status.different}</strong></div>
+    </section>
+    <section aria-label="Список заказов" class="panel grid">
+      <form method="post" action="/search" class="search" role="search" autocomplete="off">
+        ${tokenField(token)}<input type="hidden" name="page" value="1">
+        <input name="q" type="search" maxlength="120" value="${q}" aria-label="Поиск заказов" placeholder="Номер, имя, телефон или адрес">
+        <button>Найти</button>${q && html`<a href="/">Сбросить</a>`}
+      </form>
+      ${q && html`<p class="found">Найдено · ${total}</p>`}
+      ${rows.length ? html`<div class="order-row labels">
+        <span>Заказ</span><span>Покупатель</span><span>Статус</span><span class="amount">После баллов</span><span>Сверка с 1С</span><span>Изменено</span>
+      </div><ul class="orders">${rows.map(orderLink)}</ul>` : html`<p class="empty">${empty}</p>`}
+      ${pages>1 && html`<nav class="pager" aria-label="Страницы">
+        ${page>1 && navigate('Назад',page-1)}<span>${page} из ${pages}</span>${page<pages && navigate('Далее',page+1)}
+      </nav>`}
+    </section>`,token);
+}
+
+function fields(pairs) {
+  return html`<dl>${pairs.filter(([,v]) => !missing(v)).map(([k,v]) => html`<dt>${k}</dt><dd>${v}</dd>`)}</dl>`;
+}
+function products(order) {
+  const rows = items(order.items);
+  return html`<section class="panel"><h2>Состав заказа</h2>
+    ${rows.length ? html`<ul class="products">${rows.map(i => html`<li><span>
+      <b>${i.name || 'Товар № '+(i.product_id || i.id)}</b><small>${[i.sku,i.pack].filter(Boolean).join(' · ')}</small></span>
+      <span>${i.qty} × ${rub(cents(i.price))}</span>
+      <strong>${rub((v2(order) && number(i.cash) ? i.cash : cents(i.offerTotal)) ?? (number(i.qty) && number(i.price) ? i.qty*cents(i.price) : null))}</strong></li>`)}
+    </ul>` : html`<p>Нет строк заказа.</p>`}
+    ${fields([[v2(order)?'Итого с учётом баллов':'Товары',rub(cents(order.total))],['Списано баллов',order.points_used],
+      ['Доставка',v2(order) ? rub(order.details.feeCents) : number(order.details?.delivery_price) ? rub(cents(order.details.delivery_price)) : null],
+      ['В том числе повторный выезд',number(order.details?.redeliveryCents) ? rub(order.details.redeliveryCents) : null]])}
+  </section>`;
+}
+function contacts(row) {
+  const {order:o,related:r} = row, d = o.details || {}, buyer = buyerOf(row);
+  return html`<section class="panel"><h2>Покупатель и доставка</h2>
+    ${fields([['Покупатель',buyer.name],['Телефон',buyer.phone],['Почта',buyer.email],['Питомник',r?.buyer?.kennel],
+      ['Получатель',d.recipientOther ? d.recipientName : d.for_other ? d.name : null],['Контакт получателя',d.recipientOther ? d.recipientPhone : d.for_other ? d.phone : null],
+      ['Получение',label(methods,d.method)],['Пункт выдачи',d.point],['Адрес',o.address || d.address],
+      ['Дата',d.date],['Интервал',d.interval || d.slot],['Склад',d.warehouse || d.delivery?.warehouse],['Маршрут',d.route || d.delivery?.route],
+      ['Статус склада',o.warehouse_status && label(statusNames,o.warehouse_status)],['Комментарий',o.comment || d.comment],
+      ['Для курьера',d.addr_note || d.addr?.note],['Пожелания',d.wish],['Заметка менеджера',o.manager_note]])}
+  </section>`;
+}
+function settlement(row) {
+  const d = row.order.details || {}, r = row.related || {}, u = r.ut_payment;
+  const attempts = items(r.payments);
+  if (!attempts.length && r.payment) attempts.push(r.payment);
+  return html`<section class="panel"><h2>Оплата</h2>
+    ${fields([['Способ',d.paymentLabel || label(payments,d.payment)],['Зачтено в 1С',number(u?.paid) ? rub(u.paid) : null],
+      ['Остаток в 1С',number(u?.due) ? rub(u.due) : null]])}
+    ${attempts.map(p => html`<div class="entry">${fields([['Платёж',p.bank_number],['Состояние',p.bank_state || p.state],
+      ['Сумма',rub(p.amount_kopecks)],['Возвращено',number(p.refunded_kopecks) ? rub(p.refunded_kopecks) : null],
+      ['Дата оплаты',p.paid_at && time(p.paid_at)]])}</div>`)}
+    ${items(r.points).map(p => html`<div class="entry">Баллы · ${p.amount} <small>${time(p.created_at)} · ${p.comment || p.reason}</small></div>`)}
+  </section>`;
+}
+function comparison(row) {
+  const {order:o,ut,related:r} = row;
+  const net = netCents(o);
+  return html`<section class="panel"><div class="heading"><h2>Сверка с 1С</h2>${auditBadge(row)}</div>
+    ${fields([['Заказ в УТ',ut?.number || r?.ut?.number],['Сайт после списания баллов',rub(net)],
+      ['Документ 1С',rub(ut?.totalCents)],['Разница (1С − сайт)',net != null && number(ut?.totalCents) ? rub(ut.totalCents-net) : null],
+      ['Статус в УТ',ut?.status],['Отгрузка',ut?.shippingDate?.slice(0,10)],['Версия 1С',ut?.version]])}
+    ${!ut && html`<p>${r?.ut?.ref ? 'Документ 1С ещё не прочитан.' : 'У заказа пока нет связи с документом 1С.'}</p>`}
+    ${ut && html`<p>${ut.deleted ? 'Документ помечен на удаление' : ut.posted ? 'Документ проведён' : 'Документ не проведён'}</p>`}
+    ${items(ut?.items).length > 0 && html`<details class="entry">
+      <summary>Строки документа 1С · ${ut.items.length}</summary>
+      ${items(ut.items).map(i => html`<div class="entry">
+        <b>Строка ${i.line} · ${rub(i.amountCents)}</b>${i.cancelled && ' · Отменена'}
+        <small>Упаковок · ${i.packs} · Единиц · ${i.quantity}</small>
+        <small>Товар · ${i.product}</small>
+        ${i.warehouse && html`<small>Склад · ${i.warehouse}</small>`}
+        ${i.series && html`<small>Серия · ${i.series}</small>`}
+      </div>`)}
+    </details>`}
+    ${items(ut?.invoices).map(i => html`<div class="entry">Счёт № ${i.number} · ${rub(i.totalCents)}
+      <small>${i.annulled || i.deleted ? 'Аннулирован' : i.posted ? 'Проведён' : 'Не проведён'}</small></div>`)}
+  </section>`;
+}
+function experiment(row,token,error) {
+  const path = orderPath(row.id), value = row.draft || row.order;
+  const options = ['new','confirmed','shipped','delivered','cancelled'];
+  return html`<section class="panel experiment"><h2>Пробные изменения</h2>
+    <p>Сохраняются отдельно. Старый сайт и 1С ничего не получают. Оплата и отправка сообщений отключены. При загрузке новой версии заказа пробные изменения сбросятся.</p>
+    ${row.draft && html`<div class="result"><b>Локальный результат</b>
+      ${fields([['Статус',label(statusNames,value.status)],['Сумма',rub(cents(value.total))],['Заметка',value.note]])}</div>`}
+    ${error && html`<p role="alert">${error}</p>`}
+    ${row.removed || !path ? html`<p>Изменения недоступны.</p>` : html`<form method="post" action="${path}/draft" autocomplete="off">
+      ${tokenField(token)}<input type="hidden" name="revision" value="${row.revision}">
+      <label>Статус<select name="status" required>
+        ${!options.includes(value.status) && html`<option value="">Выберите статус</option>`}
+        ${options.map(s => html`<option value="${s}"${value.status===s && html` selected`}>${statusNames[s]}</option>`)}
+      </select></label>
+      <label>${v2(row.order)?'Итог в рублях после списания баллов':'Сумма товаров в рублях до списания баллов'}<input name="total" inputmode="decimal" maxlength="13" pattern="[0-9]{1,10}([.,][0-9]{1,2})?" required value="${value.total}"></label>
+      <label>Заметка<textarea rows="3" maxlength="500" name="note">${row.draft?.note}</textarea></label>
+      <div class="actions"><button name="action" value="save">Сохранить пробу</button>
+        ${row.draft && html`<button class="quiet" name="action" value="clear" formnovalidate>Сбросить</button>`}
+      </div></form>`}
+  </section>`;
+}
+function log(row,history) {
+  const changes = items(row.events).sort((a,b) => Date.parse(b.created) - Date.parse(a.created));
+  const versions = items(history).sort((a,b) => b.revision-a.revision);
+  return html`<section class="panel"><h2>История изменений</h2>
+    ${!changes.length && html`<p>В журнале сайта нет событий.</p>`}
+    ${changes.map(e => html`<article class="entry"><b>${time(e.created)}</b> · ${e.actor_name || (e.source==='onec'?'1С':'Сайт')}
+      ${e.status && html`<p>${e.from_status && e.from_status!==e.status ? label(statusNames,e.from_status)+' → ' : ''}${label(statusNames,e.status)}</p>`}
+      ${e.note && html`<p>${e.note}</p>`}
+      ${items(e.changes).map(c => html`<div><b>${c.label}</b><small>${missing(c.from)?'—':c.from} → ${missing(c.to)?'—':c.to}</small></div>`)}
+    </article>`)}
+    ${versions.length>0 && html`<h3>Предыдущие версии копии</h3>`}${versions.map(h => html`<details class="entry">
+      <summary>Версия ${h.revision} · ${time(h.changedAt)} · ${h.removed?'Отсутствует на сайте':label(statusNames,h.order.status)}</summary>
+      ${fields([['После баллов',rub(netCents(h.order))],['Баллы',h.order.points_used],['Покупатель',buyerOf(h).name],
+        ['Телефон',buyerOf(h).phone],['Адрес',h.order.address],['Статус склада',h.order.warehouse_status],
+        ['Документ 1С',h.ut?.number],['Сумма 1С',rub(h.ut?.totalCents)],['Статус 1С',h.ut?.status]])}
+      ${items(h.order.items).map(i => html`<p>${i.name || i.sku} · ${i.qty} × ${rub(cents(i.price))}</p>`)}
+    </details>`)}
+  </section>`;
+}
+function detail({row,history=[],token,error}) {
+  const o = row.order;
+  return frame('Карточка заказа',html`
+    <a class="back" href="/">← Все заказы</a>
+    <div class="heading">
+      <div><h1>Заказ № ${row.id}</h1>${row.training && html`<span class="tag warn">Учебный заказ · тестовый стенд</span>`}<p>Создан · ${time(o.created_at)}<br>Версия ${row.revision} · ${time(row.changedAt)}</p></div>
+      <div class="actions"><span class="tag syncing">${label(statusNames,o.status)}</span>${auditBadge(row)}</div>
+    </div>
+    ${row.removed && html`<p role="alert">Заказ отсутствует на сайте. Показана последняя сохранённая копия.</p>`}
+    <div class="columns"><div>${products(o)}${contacts(row)}${settlement(row)}${log(row,history)}</div>
+    <aside>${comparison(row)}${experiment(row,token,error)}</aside></div>`,token);
+}
+module.exports = {login,list,detail};

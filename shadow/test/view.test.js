@@ -1,0 +1,74 @@
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const {login,list,detail} = require('../view');
+
+const probe = '"><script>alert(1)</script>';
+const status = {source:'ready',onec:'waiting',syncedAt:'2026-01-01T22:11:00Z',count:65,changes:2,different:0};
+const sample = {id:'71',revision:4,order:{status:'confirmed',total:'1250.10',points_used:50,
+  details:{method:'courier',payment:'online',for_other:true,name:'Получатель заказа',phone:'9000000001'},
+  items:[{name:'Корм для щенков',qty:2,price:'625.05'}]},
+  related:{buyer:{name:'Тестовый покупатель',phone:'9000000000'}},
+  events:[{created:'2026-01-01T22:11:00Z',source:'onec',changes:[{label:'Количество',from:'1 упаковка',to:'2 упаковки'}]}],
+  ut:{number:'UT-71',totalCents:120010,posted:true,shippingDate:'2026-01-04'}};
+
+test('Login is local, uses POST, and never prints the submitted secret',()=>{
+  const out=login({error:probe});
+  assert.match(out,/method="post" action="\/login"/);
+  assert.match(out,/type="password" name="password"/);
+  assert.match(out,/role="alert"/);
+  assert.doesNotMatch(out,/script|https?:| style=|<style/);
+  assert.match(out,/href="\/style.css"/);
+});
+test('Real, waiting and training lists remain distinguishable',()=>{
+  const args={page:1,token:'tk',total:0,rows:[],status:{...status,source:'waiting',count:0}};
+  const empty=list(args);
+  assert.match(empty,/после подключения базы/);
+  assert.doesNotMatch(empty,/Учебн|\/orders\/|Покупатель/);
+  const out=list({...args,status:{...status,training:true},rows:[sample],page:2,total:65,q:'Тестовый покупатель'});
+  assert.match(out,/Учебные данные/);
+  assert.match(out,/href="\/orders\/71"/);
+  assert.match(out,/02\.01\.(?:20)?26, 01:11/);
+  assert.match(out,/action="\/search"/);
+  assert.match(out,/name="page" value="3"/);
+  assert.match(out,/name="q" value="Тестовый покупатель"/);
+  assert.doesNotMatch(out,/(?:action|href)="[^"]*(?:Тестовый|9000000000|\?)/);
+  assert.equal(out.match(/name="token" value="tk"/g).length,4);
+});
+test('Order shows source identity, item, price after points, history and local draft separately',()=>{
+  const row={...sample,training:true,draft:{status:'shipped',total:'425',note:'Локальная заметка'}};
+  const out=detail({row,token:'session',history:[{...sample,revision:3}]}).replace(/\u00a0/g,' ');
+  for(const text of ['Учебный заказ','Подтверждён','Тестовый покупатель','9000000000','Получатель заказа','9000000001',
+    'Корм для щенков','1 250,1 ₽','1 200,1 ₽','0 ₽','1 упаковка → 2 упаковки','Версия 3','Пробные изменения','Локальная заметка','425 ₽',
+    'name="token" value="session"','name="revision" value="4"','value="shipped" selected','name="action" value="save"',
+    'name="action" value="clear"','action="/orders/71/draft"','пробные изменения сбросятся']) assert.ok(out.includes(text),text);
+  assert.doesNotMatch(out,/https?:|<script|<style/);
+});
+test('Stale and removed orders do not advertise a successful match or invite a write',()=>{
+  const stale=detail({row:{...sample,failed:true},token:'k'});
+  assert.match(stale,/Данные 1С устарели/);
+  assert.doesNotMatch(stale,/Сумма совпадает/);
+  const gone=detail({row:{...sample,removed:true},token:'k'});
+  assert.match(gone,/последняя сохранённая копия/);
+  assert.doesNotMatch(gone,/\/draft|name="status"/);
+});
+test('Order data, saved notes, query strings and session fields cannot produce HTML',()=>{
+  const row={...sample,events:[{note:probe,changes:[{label:probe,from:probe,to:probe}]}],
+    draft:{total:0,note:'</textarea>'+probe},ut:{number:probe},
+    order:{...sample.order,comment:probe,items:[{name:probe}]},related:{buyer:{name:probe}}};
+  for (const out of [list({status,rows:[row],page:1,total:1,q:probe,token:probe}),
+    detail({row,history:[row],token:probe,error:probe})]){
+    assert.match(out,/&lt;script&gt;/);
+    assert.doesNotMatch(out,/<script>|<\/textarea>"/);
+  }
+  assert.doesNotMatch(detail({row:{...row,id:'../api'},token:'k'}),/\/orders\/\.\.|\/draft/);
+});
+test('V2 already deducted points and included delivery, buyer and recipient are separate',()=>{
+  const row={...sample,ut:{totalCents:125010},order:{...sample.order,
+    details:{version:'2',feeCents:45000,buyer_phone:'5550000001',recipientOther:true,recipientName:'Тестовый получатель',recipientPhone:'5550000002'}}};
+  const out=detail({row,token:'k'}).replace(/\u00a0/g,' ');
+  for (const x of ['5550000001','5550000002','Тестовый покупатель','Тестовый получатель',
+    '450 ₽','1 250,1 ₽','Разница (1С − сайт)</dt><dd>0 ₽']) assert.ok(out.includes(x),x);
+  assert.doesNotMatch(out,/1 200,1 ₽|9000000000/);
+  assert.match(list({status,rows:[row],total:1,token:'k'}),/1\s250,1 ₽/);
+});

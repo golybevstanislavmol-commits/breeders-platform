@@ -1,0 +1,107 @@
+'use strict';
+const crypto=require('node:crypto');
+const http=require('node:http');
+const fs=require('node:fs');
+const views=require('./view');
+const css=fs.readFileSync(__dirname+'/style.css','utf8');
+const token=()=>crypto.randomBytes(32).toString('base64url');
+const digest=s=>crypto.createHash('sha256').update(s).digest();
+const equal=(a,b)=>crypto.timingSafeEqual(digest(a),digest(b));
+const allowedStatuses=new Set(['new','confirmed','shipped','delivered','cancelled']);
+const hostPattern=/^(?:localhost|127\.0\.0\.1|\[::1\]|ll-shadow\.railway\.internal)(?::\d{1,5})?$/i;
+const maxSession=30*60000;
+
+async function form(req){
+  if(!/^application\/x-www-form-urlencoded(?:;|$)/i.test(req.headers['content-type']||''))return null;
+  const chunks=[];let size=0;
+  for await(const chunk of req){
+    size+=chunk.length;
+    if(size>8192)return null;
+    chunks.push(chunk);
+  }
+  const params=new URLSearchParams(Buffer.concat(chunks).toString('utf8'));
+  const result=Object.create(null);
+  for(const [k,v]of params){
+    if(Object.hasOwn(result,k)||v.includes('\0'))return null;
+    result[k]=v;
+  }
+  return result;
+}
+function parseDraft(b){
+  if(!allowedStatuses.has(b.status)||!/^\d{1,10}([.,]\d{1,2})?$/.test(b.total||'')||
+    typeof b.note!=='string'||b.note.length>500)return null;
+  return {status:b.status,total:Number(b.total.replace(',','.')).toFixed(2),note:b.note.trim()};
+}
+function web({store,status,password,clock=Date.now}){
+  if(typeof password!=='string'||password.length<32)throw Error('ACCESS');
+  const sessions=new Map();
+  let failures=[];
+  const cookie=(s,age)=>'ll_shadow='+s+'; Path=/; HttpOnly; SameSite=Strict; Max-Age='+age;
+  async function handle(req,res){
+    const path=req.url,host=String(req.headers.host||'').toLowerCase();
+    res.setHeader('Cache-Control','no-store, private');
+    res.setHeader('Content-Security-Policy',"default-src 'none'; style-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'");
+    res.setHeader('X-Frame-Options','DENY');
+    res.setHeader('Referrer-Policy','no-referrer');
+    res.setHeader('X-Robots-Tag','noindex, nofollow');
+    res.setHeader('X-Content-Type-Options','nosniff');
+    function send(code,body='',type='text/html'){
+      res.writeHead(code,{'Content-Type':type+'; charset=utf-8'});res.end(body);
+    }
+    function redirect(to){
+      res.setHeader('Location',to);send(303);
+    }
+    if(req.method==='GET'&&path==='/health')return send(200,'ok','text/plain');
+    // Only the private Railway endpoint or an authenticated SSH tunnel to loopback.
+    if(!hostPattern.test(host))return send(403);
+    if(req.method!=='GET'&&req.method!=='POST')return send(405);
+    const post=req.method==='POST';
+    if(!post&&path==='/style.css')return send(200,css,'text/css');
+    if(post&&(req.headers.origin!=='http://'+host||req.headers['sec-fetch-site']&&req.headers['sec-fetch-site']!=='same-origin'))return send(403);
+    const now=clock();
+    for(const [sid,s] of sessions)if(s.expires<=now)sessions.delete(sid);
+    const sid=(req.headers.cookie||'').match(/(?:^|;\s*)ll_shadow=([\w-]{43})(?:;|$)/)?.[1];
+    const session=sessions.get(sid);
+    const b=post?await form(req):null;
+    if(post&&!b)return send(400);
+    if(post&&path==='/login'){
+      failures=failures.filter(t=>now-t<60000);
+      if(failures.length>=12)return send(429,views.login({error:true}));
+      if(!equal(b.password||'',password)){
+        failures.push(now);return send(401,views.login({error:true}));
+      }
+      sessions.delete(sid);
+      if(sessions.size>=50)sessions.delete(sessions.keys().next().value);
+      const id=token();
+      sessions.set(id,{token:token(),expires:now+maxSession});
+      res.setHeader('Set-Cookie',cookie(id,maxSession/1000));return redirect('/');
+    }
+    if(!session)return !post&&(path==='/'||path==='/login')?send(200,views.login()):send(403);
+    const t=session.token;
+    if(post&&!equal(b.token||'',t))return send(403);
+    if(post&&path==='/logout'){
+      sessions.delete(sid);res.setHeader('Set-Cookie',cookie('',0));return redirect('/');
+    }
+    if(!post&&path==='/state')return send(200,JSON.stringify(status()),'application/json');
+    if((!post&&path==='/')||(post&&path==='/search')){
+      const q=b?.q?.trim()||'',page=Number(b?.page||1);
+      if(q.length>120||!Number.isInteger(page)||page<1||page>1000000)return send(422);
+      return send(200,views.list({status:status(),...store.list(q,page),q,page,token:t}));
+    }
+    const target=path.match(/^\/orders\/([1-9]\d{0,14})(\/draft)?$/);
+    if(!target||post!==!!target[2])return send(404);
+    const id=target[1],row=store.get(id);
+    if(!row)return send(404);
+    row.training=status().training;
+    const card=error=>views.detail({row,token:t,history:store.history(id),error});
+    if(!post)return send(200,card());
+    const value=b.action==='clear'?null:b.action==='save'?parseDraft(b):false;
+    if(!value&&b.action!=='clear')return send(422,card('Проверьте сумму, статус и примечание.'));
+    if(!store.draft(id,Number(b.revision),value))return send(409,card('Данные изменились. Обновите карточку.'));
+    return redirect('/orders/'+id);
+  }
+  return http.createServer({requestTimeout:15000,headersTimeout:10000},(req,res)=>{
+    handle(req,res).catch(()=>{if(!res.headersSent)res.writeHead(500);res.end()});
+  });
+}
+module.exports={web};

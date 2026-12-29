@@ -1,0 +1,173 @@
+'use strict';
+const {DatabaseSync}=require('node:sqlite');
+const crypto=require('node:crypto');
+
+// Only order IDs and the technical indexes are kept in clear text. Each payload
+// has its own nonce, and is authenticated against its purpose, order and revision.
+function cipher(secret) {
+  const key=Buffer.from(secret,'base64url');
+  if(key.length!==32||key.toString('base64url')!==secret)throw Error('SHADOW_KEY');
+  function seal(label,value){
+    const iv=crypto.randomBytes(12),c=crypto.createCipheriv('aes-256-gcm',key,iv);
+    c.setAAD(Buffer.from(label));
+    const body=Buffer.concat([c.update(JSON.stringify(value),'utf8'),c.final()]);
+    return Buffer.concat([iv,c.getAuthTag(),body]);
+  }
+  function open(label,raw){
+    const b=Buffer.from(raw),d=crypto.createDecipheriv('aes-256-gcm',key,b.subarray(0,12));
+    d.setAAD(Buffer.from(label));
+    d.setAuthTag(b.subarray(12,28));
+    return JSON.parse(Buffer.concat([d.update(b.subarray(28)),d.final()]).toString());
+  }
+  const idKey=crypto.createHmac('sha256',key).update('ll-shadow/index/v1').digest();
+  const hash=data=>crypto.createHmac('sha256',idKey).update(JSON.stringify(data)).digest('hex');
+  return {seal,open,hash};
+}
+const refOf=r=>String(r.related?.ut?.ref||'').toLowerCase();
+function mismatch(row,ut){
+  if(!ut)return false;
+  const total=Math.round(Number(row.order.total)*100)-(Number(row.order.details?.version)===2?0:Math.round(Number(row.order.points_used||0)*100));
+  return !!(ut.deleted||!ut.posted||!Number.isSafeInteger(total)||total!==ut.totalCents);
+}
+function cleanText(x){return String(x??'').trim().toLocaleLowerCase('ru-RU').replaceAll('ё','е')}
+
+function openStore(file,secret){
+  const {seal,open,hash}=cipher(secret);
+  const db=new DatabaseSync(file,{enableDoubleQuotedStringLiterals:false});
+  const sql=s=>db.prepare(s);
+  db.exec(`
+    PRAGMA journal_mode=WAL;
+    PRAGMA synchronous=FULL;
+    PRAGMA busy_timeout=3000;
+    PRAGMA trusted_schema=OFF;
+    CREATE TABLE IF NOT EXISTS meta(k TEXT PRIMARY KEY,v TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS current(
+      id INTEGER PRIMARY KEY, version INTEGER NOT NULL, changed TEXT NOT NULL, digest TEXT NOT NULL,
+      data BLOB NOT NULL, gone INTEGER NOT NULL, differs INTEGER NOT NULL, linked INTEGER NOT NULL,
+      due INTEGER NOT NULL DEFAULT 0, failed INTEGER NOT NULL DEFAULT 0, draft BLOB);
+    CREATE INDEX IF NOT EXISTS schedule ON current(linked,gone,due);
+    CREATE INDEX IF NOT EXISTS recent ON current(changed DESC,id DESC);
+    CREATE TABLE IF NOT EXISTS versions(
+      id INTEGER NOT NULL, version INTEGER NOT NULL, changed TEXT NOT NULL, data BLOB NOT NULL,
+      gone INTEGER NOT NULL, differs INTEGER NOT NULL, PRIMARY KEY(id,version));
+    CREATE TEMP TABLE incoming(id INTEGER PRIMARY KEY,digest TEXT NOT NULL, data BLOB);
+  `);
+  const get=k=>sql('SELECT v FROM meta WHERE k=?').get(k)?.v;
+  const set=(k,v)=>sql('INSERT OR REPLACE INTO meta VALUES (?,?)').run(k,v);
+  const check=hash('ll-shadow/v1');
+  if(get('check')&&get('check')!==check){db.close();throw Error('KEY_MISMATCH')}
+  if(!get('check'))set('check',check);
+  function transaction(fn){
+    db.exec('BEGIN IMMEDIATE');
+    try{const value=fn();db.exec('COMMIT');return value}
+    catch(error){db.exec('ROLLBACK');throw error}
+  }
+  function bind(key,id){
+    if(!id||get(key)&&get(key)!==id)throw Error('SOURCE_MISMATCH');
+    if(!get(key))set(key,id);
+  }
+  const byId=sql('SELECT * FROM current WHERE id=?');
+  const save=sql(`INSERT OR REPLACE INTO current
+    (id,version,changed,digest,data,gone,differs,linked,due,failed)
+    VALUES (?,?,?,?,?,?,?,?,?,?)`);
+  const archive=sql(`INSERT INTO versions SELECT id,version,changed,data,gone,differs FROM current WHERE id=?`);
+  const revisionLabel=r=>'order/'+r.id+'/'+r.version;
+  function decode(r){
+    if(!r)return null;
+    return {...open(revisionLabel(r),r.data),id:String(r.id),revision:r.version,changedAt:r.changed,
+      different:!!r.differs,failed:!!r.failed,removed:!!r.gone,draft:r.draft?open('draft/'+revisionLabel(r),r.draft):null};
+  }
+  function replace(r,record,digest,ut,removed,at,due,failed=0){
+    const id=String(record.id),version=(r?.version||0)+1;
+    if(r)archive.run(id);
+    const data=seal(revisionLabel({id,version}),{...record,ut});
+    const linked=/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(refOf(record));
+    save.run(id,version,at,digest,data,+removed,+mismatch(record,ut),+linked,due,failed);
+  }
+  const existing=sql('SELECT digest,gone FROM current WHERE id=?');
+  const stage=sql('INSERT INTO incoming VALUES(?,?,?)');
+  function page(rows){
+    transaction(()=>{
+      for(const record of rows){
+        const {id}=record;
+        if(!/^[1-9]\d{0,14}$/.test(id)||String(record.order?.id)!==id||!Array.isArray(record.events))throw Error('INVALID_ORDER');
+        const old=existing.get(id),d=hash(record);
+        stage.run(id,d,old?.digest===d&&!old.gone?null:seal('incoming/'+id,record));
+      }
+    });
+  }
+  // No partial snapshot is visible. Missing rows become explicit tombstones
+  // only after a complete, committed read-only scan with a matching count.
+  function publish(report,at){
+    transaction(()=>{
+      if(report.readOnly!==true||report.count!==sql('SELECT COUNT(*) n FROM incoming').get().n)throw Error('INCOMPLETE');
+      bind('source',report.source);
+      const changed=sql('SELECT * FROM incoming WHERE data IS NOT NULL');
+      for(const item of changed.iterate()){
+        const r=byId.get(item.id),prev=decode(r),record=open('incoming/'+item.id,item.data);
+        const ut=prev&&refOf(prev)===refOf(record)?prev.ut:null;
+        replace(r,record,item.digest,ut,false,at,0);
+      }
+      const missing=sql('SELECT id FROM current WHERE gone=0 AND id NOT IN (SELECT id FROM incoming)').all();
+      for(const {id} of missing){
+        const r=byId.get(id),{ut,...record}=open(revisionLabel(r),r.data);
+        replace(r,record,r.digest,ut,true,at,0);
+      }
+      set('syncedAt',at);
+      db.exec('DELETE FROM incoming');
+    });
+  }
+  function next(now){
+    const r=sql('SELECT * FROM current WHERE linked=1 AND gone=0 AND due<=? ORDER BY due,id DESC LIMIT 1').get(now);
+    if(!r)return null;
+    return {id:String(r.id),ref:refOf(decode(r)),revision:r.version};
+  }
+  function reconcile(job,ut,now){
+    transaction(()=>{
+      const r=byId.get(job.id);
+      if(!r||r.gone||r.version!==job.revision)return;
+      const {ut:prior,...record}=open(revisionLabel(r),r.data);
+      if(refOf(record)!==job.ref)return;
+      if(!ut||String(ut.ref).toLowerCase()!==job.ref){
+        sql('UPDATE current SET failed=1,due=? WHERE id=?').run(now+900000,job.id);
+        return;
+      }
+      const delay=['delivered','cancelled'].includes(record.order.status)?21600000:600000;
+      if(hash(prior)===hash(ut))sql('UPDATE current SET failed=0,due=? WHERE id=?').run(now+delay,job.id);
+      else replace(r,record,r.digest,ut,false,new Date(now).toISOString(),now+delay);
+      set('utAt',new Date(now).toISOString());
+    });
+  }
+  const getRow=id=>decode(byId.get(id));
+  function draft(id,revision,value){
+    const r=byId.get(id);
+    if(!r||r.gone||r.version!==revision)return false;
+    const payload=value?seal('draft/'+revisionLabel(r),value):null;
+    return sql('UPDATE current SET draft=? WHERE id=? AND version=?').run(payload,id,revision).changes===1;
+  }
+  function list(q='',page=1){
+    const needle=cleanText(q),size=30,offset=(page-1)*size;
+    if(!needle){
+      return {rows:sql('SELECT * FROM current ORDER BY changed DESC,id DESC LIMIT ? OFFSET ?').all(size,offset).map(decode),
+        total:sql('SELECT COUNT(*) n FROM current').get().n};
+    }
+    const rows=[];let total=0;
+    for(const item of sql('SELECT * FROM current ORDER BY changed DESC,id DESC').iterate()){
+      const r=decode(item),b=r.related?.buyer;
+      const terms=[r.id,r.ut?.number,r.related?.ut?.number,b?.name,b?.phone,r.order.status,r.order.address,
+        r.order.details?.name,r.order.details?.recipientName,r.order.details?.recipientPhone];
+      if(!terms.some(v=>cleanText(v).includes(needle)))continue;
+      if(total++>=offset&&rows.length<size)rows.push(r);
+    }
+    return {rows,total};
+  }
+  function status(){
+    return {...sql(`SELECT count(*) count,coalesce(sum(differs),0) different,
+      coalesce(sum(failed),0) failed,coalesce(sum(linked),0) linked FROM current WHERE gone=0`).get(),
+      changes:sql('SELECT count(*) n FROM versions').get().n,syncedAt:get('syncedAt')||null,utAt:get('utAt')||null};
+  }
+  return {page,publish,next,reconcile,list,status,draft,bind,get:getRow,clear:()=>db.exec('DELETE FROM incoming'),
+    history:id=>sql('SELECT * FROM versions WHERE id=? ORDER BY version DESC LIMIT 50').all(id).map(decode),
+    close:()=>db.close()};
+}
+module.exports={openStore,mismatch};

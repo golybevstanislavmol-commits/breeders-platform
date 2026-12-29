@@ -1,0 +1,82 @@
+'use strict';
+const test=require('node:test');
+const assert=require('node:assert/strict');
+const {randomBytes}=require('node:crypto');
+const {openStore}=require('../store');
+const {validate}=require('../server');
+const {web}=require('../http');
+const secret=()=>randomBytes(32).toString('base64url');
+const setup=()=>({
+  RAILWAY_PROJECT_NAME:'ligalap-v2-test',RAILWAY_ENVIRONMENT_NAME:'staging',RAILWAY_SERVICE_NAME:'ll-shadow',
+  RAILWAY_GIT_BRANCH:'integration/ll-v2',RAILWAY_VOLUME_MOUNT_PATH:'/data',SHADOW_MODE:'training',
+  SHADOW_PASSWORD:secret(),SHADOW_KEY:secret(),SHADOW_SOURCE_URL:'postgresql://test:example@postgres.railway.internal:5432/railway'
+});
+test('Сервис не принимает обычную конфигурацию сайта или публичный домен',()=>{
+  const env=setup();
+  assert.equal(validate(env),'/data/training.sqlite');
+  for(const opt of [{DATABASE_URL:'wrong'},{ONEC_PASSWORD:'wrong'},{SBER_TEST:'x'},{ADMIN_PHONE:'x'},
+    {RAILWAY_PUBLIC_DOMAIN:'example.invalid'},{SHADOW_ONEC_USER:'x'},{RAILWAY_SERVICE_NAME:'web'},
+    {SHADOW_MODE:'mirror'},{RAILWAY_GIT_BRANCH:'other'},{RAILWAY_VOLUME_MOUNT_PATH:''},
+    {SHADOW_KEY:env.SHADOW_PASSWORD},{RAILWAY_PROJECT_NAME:'breeders-platform'}])assert.throws(()=>validate({...env,...opt}));
+  const adjacent={...env,RAILWAY_PROJECT_NAME:'breeders-platform',RAILWAY_ENVIRONMENT_NAME:'production',SHADOW_MODE:'mirror'};
+  assert.equal(validate(adjacent),'/data/mirror.sqlite');
+  assert.throws(()=>validate({...adjacent,SHADOW_SOURCE_URL:'postgres://u:p@external.example.com/db'}));
+  assert.equal(validate({...env,SHADOW_SOURCE_URL:undefined,SHADOW_MODE:'mirror'}),'/data/mirror.sqlite');
+});
+async function run(t){
+  let now=Date.now();
+  const password=secret(),store=openStore(':memory:',secret());
+  const item={id:'1',order:{id:1,status:'confirmed',items:[],address:'ул. Тестовая',total:'1.00'},events:[],
+    related:{buyer:{name:'Скрытый заказ',phone:'+70000000001'}}};
+  store.page([item]);store.publish({count:1,source:'example',readOnly:true},new Date().toISOString());
+  const srv=web({store,password,clock:()=>now,status:()=>({...store.status(),training:true,source:'ready',onec:'waiting'})});
+  await new Promise(resolve=>srv.listen(0,'127.0.0.1',resolve));
+  t.after(()=>{srv.close();srv.closeAllConnections();store.close()});
+  const url='http://127.0.0.1:'+srv.address().port;
+  let cookie;
+  async function call(path,body,code,origin=url){
+    const res=await fetch(url+path,{headers:{origin,...(cookie?{cookie}:{})},redirect:'manual',
+      ...(body?{method:'POST',body:new URLSearchParams(body)}:{})});
+    const html=await res.text();
+    assert.equal(res.status,code,path);
+    assert.match(res.headers.get('cache-control'),/no-store/);
+    assert.match(res.headers.get('content-security-policy'),/default-src 'none'/);
+    if(res.headers.has('set-cookie'))cookie=res.headers.get('set-cookie').split(';')[0];
+    return html;
+  }
+  return {call,store,password,expire:()=>{now+=31*60000}};
+}
+test('Закрытая карточка, поиск, запрет внешних POST, проба в копии, проверка версии и выход',async t=>{
+  const {call,password,store}=await run(t);
+  assert.equal(await call('/health',null,200),'ok');
+  const publicPage=await call('/',null,200);assert.ok(!publicPage.includes('Скрытый заказ'));
+  await call('/state',null,403);await call('/orders/1',null,403);
+  await call('/login',{password:'incorrect'},401);
+  await call('/login',{password},403,'https://example.invalid');
+  await call('/login',{password},303);
+  const summary=JSON.parse(await call('/state',null,200));assert.equal(summary.count,1);
+  const list=await call('/',null,200);assert.match(list,/Учебные данные/);
+  const token=list.match(/name="token" value="([^"]+)"/)[1];
+  assert.match(await call('/search',{token,q:'Скрытый'},200),/Скрытый заказ/);
+  const path='/orders/1';
+  const page=await call(path,null,200);
+  assert.match(page,/ул. Тестовая/);
+  const form={action:'save',revision:'1',status:'cancelled',total:'5,10',note:'<svg>',token};
+  await call(path+'/draft',{...form,token:'other'},403);
+  await call(path+'/draft',{...form,status:'invalid'},422);
+  await call(path+'/draft',{...form,revision:'2'},409);
+  await call(path+'/draft',form,303);
+  assert.match(await call(path,null,200),/&lt;svg&gt;/);
+  assert.equal(store.get(1).order.total,'1.00');assert.equal(store.get(1).draft.total,'5.10');
+  await call(path+'/draft',{...form,action:'clear'},303);
+  assert.equal(store.get(1).draft,null);assert.equal(store.status().changes,0);
+  for(const blocked of ['/admin/exchange','/pay/confirm','/app/checkout','/orders/1/cancel','/manager/v2-notifications'])
+    await call(blocked,{token},404);
+  await call('/logout',{token},303);await call(path,null,403);
+});
+test('Истечение сессии и ограничение попыток входа',async t=>{
+  const {call,password,expire}=await run(t);
+  await call('/login',{password},303);expire();await call('/state',null,403);
+  for(let i=0;i<12;i++)await call('/login',{password:'wrong'},401);
+  await call('/login',{password},429);
+});

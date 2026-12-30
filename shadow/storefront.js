@@ -289,8 +289,7 @@ function pictures(p,href,detail,pic,priority){
     <div class="dc-dots" role="group" aria-label="Фотографии товара">
       ${photos.length>1&&photos.map((photo,i)=>{
         const attrs=html`data-image="${photo.src}" data-srcset="${photo.srcset}" data-original="${photo.original}" aria-pressed="${String(i===n)}" aria-label="Фото ${i+1}"`;
-        return detail?html`<a role="button" href="${href}&amp;pic=${i+1}" ${attrs}>
-          <img loading="lazy" decoding="async" alt="" src="${photo.thumb}" data-original="${photo.original}" referrerpolicy="no-referrer"></a>`:
+        return detail?html`<a role="button" href="${href}&amp;pic=${i+1}" ${attrs}></a>`:
           html`<button type="button" ${attrs}></button>`;
       })}
     </div>

@@ -300,28 +300,43 @@ test('Стрелки с ширины 1024 пикселей листают гал
   }
 });
 
-test('Главное фото заполняет ширину карточки на телефоне, кнопки не закрывают изображение',async t=>{
+test('Карточка с большим фото, стрелками по краям и точками под снимком на телефоне и ПК',async t=>{
   const open=await fixture(t);
   const rows=[{id:1,sku:'TEST',name:'Сухая молочная смесь для щенков',linked:true,cents:150000,
-    image:photoUrl(1),images:[2,3,4,5,6,7].map(photoUrl),xmlCatalog:{path:['Корма'],vendor:'Fint',features:[]}}];
+    image:photoUrl(1),images:[2,3,4,5,6,7,8,9,10].map(photoUrl),xmlCatalog:{path:['Корма'],vendor:'Fint',features:[]}}];
   const snapshot=build({source:'test',readOnly:true,expected:1,rows},'test',Date.now());
   for(const role of ['breeder','owner']){
     const page=await open(snapshot,role,390);
     await page.goto(origin+'/catalog?q=TEST&id=1');
     const photo=page.locator('.dc-detail .dc-photo img');
     await photo.evaluate(img=>img.decode());
-    for(const [width,height] of [[320,568],[390,760],[549,1000],[640,360]]){
+    const gallery=page.locator('.dc-detail .dc-gallery');
+    const dots=gallery.locator('[data-image]');
+    assert.equal(await gallery.locator('img').count(),1);
+    assert.equal(await dots.count(),10);
+    for(const [width,height] of [[320,568],[390,760],[549,1000],[640,360],[768,1024],[1440,900]]){
       await page.setViewportSize({width,height});
       const box=await photo.boundingBox();
       assert.equal(await photo.evaluate(img=>getComputedStyle(img).objectFit),'contain');
+      assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+      const left=await gallery.locator('.dc-photo-prev').boundingBox();
+      const right=await gallery.locator('.dc-photo-next').boundingBox();
+      assert.ok(left.x>=0&&left.x<box.x+box.width*.1&&right.x+right.width<=width&&right.x>box.x+box.width*.75);
+      for(const arrow of [left,right])assert.ok(Math.abs(arrow.y+arrow.height/2-box.y-box.height/2)<1);
+      const strip=await gallery.locator('.dc-dots').boundingBox();
+      assert.ok(strip.y>=box.y+box.height&&strip.height<=36);
+      if(width>700)continue;
       if(height>width)assert.ok(Math.min(box.width,box.height)>=width*.85,JSON.stringify(box));
       else assert.ok(box.height<height);
-      assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
       for(const button of ['.dc-enlarge','.dc-favorite button']){
         const icon=await page.locator('.dc-detail '+button).boundingBox();
         assert.ok(icon.y+icon.height<=box.y&&icon.x>=0&&icon.x+icon.width<=width);
       }
     }
+    await gallery.locator('.dc-photo-prev').click();
+    assert.equal(await dots.last().getAttribute('aria-pressed'),'true');
+    await dots.first().click();
+    assert.equal(await dots.first().getAttribute('aria-pressed'),'true');
     await page.setViewportSize({width:390,height:760});
     await page.locator('.dc-enlarge').tap();
     await page.getByRole('button',{name:'Закрыть фото'}).tap();

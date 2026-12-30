@@ -102,6 +102,15 @@ test('Фото листаются в обе стороны в плитке, сп
   assert.equal(new URL(page.url()).searchParams.get('pic'),'3');
   assert.deepEqual(opened,['1','2']);
   await check(2);
+  const gallery=card.locator('.dc-pane:not([hidden]) .dc-gallery');
+  const checkControls=async()=>{
+    assert.equal(await gallery.locator('img').count(),1);
+    await gallery.locator('.dc-photo-next').tap();await check(0);
+    await gallery.locator('.dc-photo-prev').tap();await check(2);
+    await dots.nth(1).tap();await check(1);
+    await gallery.locator('.dc-photo-next').tap();await check(2);
+  };
+  await checkControls();
   await photo.scrollIntoViewIfNeeded();
   await swipe(-1);await check(0);
   await swipe(1);await check(2);
@@ -109,6 +118,7 @@ test('Фото листаются в обе стороны в плитке, сп
   await photo.tap();
   await page.locator('.dc-lightbox[open]').waitFor();
   assert.equal(await page.locator('.dc-pane:not([hidden]) .dc-gallery').count(),1);
+  await checkControls();
   await page.keyboard.press('ArrowRight');await check(0);
   await page.keyboard.press('Escape');
   await page.locator('.dc-lightbox').waitFor({state:'detached'});

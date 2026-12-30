@@ -136,27 +136,31 @@
 #ll-catalog .dc-grid a.dc-photo:hover{text-decoration:none;box-shadow:0 0 0 2px #bddced}
 .dc-grid .dc-dots [data-image]::after{max-width:80%}
 
-/* The two controls share the image's grid area. The strip below a product
-   image never shifts their centre, even with a large number of photos. */
+/* Arrows share the image row. Only the product page uses them on touch screens. */
 #ll-catalog .dc-gallery [data-slide]{display:none}
-@media(min-width:1024px){
-  #ll-catalog.dc-ready .dc-gallery{
-    display:grid;grid-template-columns:minmax(0,1fr);--arrow-size:36px;--arrow-inset:9px
-  }
-  #ll-catalog.dc-ready .is-list .dc-gallery{--arrow-size:26px;--arrow-inset:3px}
-  #ll-catalog.dc-ready .dc-detail .dc-gallery{--arrow-size:44px;--arrow-inset:14px}
-  #ll-catalog.dc-ready .dc-photo{grid-area:1/1}
-  #ll-catalog.dc-ready .dc-gallery [data-slide]{
-    display:grid;grid-area:1/1;align-self:center;place-items:center;z-index:1;
-    width:var(--arrow-size);height:var(--arrow-size);margin-inline:var(--arrow-inset);
-    padding:0;border:0;border-radius:50%;background:white;color:var(--dc-accent);
-    box-shadow:0 1px 5px #17436324,0 0 0 1px #d8e8f1
-  }
-  #ll-catalog.dc-ready .dc-gallery [data-slide]:hover{background:#f8fcff;box-shadow:0 1px 6px #17436340}
-  .dc-photo-prev{justify-self:start}
-  .dc-photo-next{justify-self:end}
-  .dc-gallery [data-slide] svg{width:60%;height:60%;stroke-width:2.3}
-  .dc-photo-prev svg{transform:rotate(180deg)}
+#ll-catalog.dc-ready .dc-gallery{
+  display:grid;grid-template-columns:minmax(0,1fr);--arrow-size:36px;--arrow-inset:9px
+}
+#ll-catalog.dc-ready .is-list .dc-gallery{--arrow-size:26px;--arrow-inset:3px}
+#ll-catalog.dc-ready .dc-detail .dc-gallery{--arrow-size:44px;--arrow-inset:14px}
+#ll-catalog.dc-ready .dc-photo{grid-area:1/1}
+#ll-catalog.dc-ready .dc-gallery [data-slide]{
+  display:grid;grid-area:1/1;align-self:center;place-items:center;z-index:1;
+  width:var(--arrow-size);height:var(--arrow-size);margin-inline:var(--arrow-inset);
+  padding:0;border:0;border-radius:50%;background:white;color:var(--dc-accent);
+  box-shadow:0 1px 5px #17436324,0 0 0 1px #d8e8f1
+}
+#ll-catalog.dc-ready .dc-gallery [data-slide]:hover{background:#f8fcff;box-shadow:0 1px 6px #17436340}
+.dc-photo-prev{justify-self:start}
+.dc-photo-next{justify-self:end}
+.dc-gallery [data-slide] svg{width:60%;height:60%;stroke-width:2.3}
+.dc-photo-prev svg{transform:rotate(180deg)}
+@media(max-width:1023.98px){
+  #ll-catalog.dc-ready .dc-grid .dc-gallery{display:block}
+  #ll-catalog.dc-ready .dc-grid [data-slide]{display:none}
+  #ll-catalog.dc-ready .dc-detail .dc-gallery{--arrow-size:36px;--arrow-inset:0px}
+  #ll-catalog.dc-ready .dc-detail .dc-pane>.dc-gallery{--arrow-inset:-7px}
+  #ll-catalog.dc-ready .dc-detail [data-slide]{background:#ffffffe6}
 }
 .dc-packs{order:3;display:flex;gap:6px;align-items:center;align-content:center;flex-wrap:wrap}
 #ll-catalog .dc-packs [data-saved][aria-pressed=false]::after{content:attr(data-saved);color:var(--dc-accent);font-size:11px;font-weight:710}
@@ -297,24 +301,18 @@ dialog.dc-lightbox{
 }
 dialog.dc-lightbox::backdrop{background:#112c42c9}
 #ll-catalog .dc-detail .dc-lightbox .dc-photo{
-  height:min(calc(100dvh - 115px),970px);background:white;cursor:zoom-out;padding:0
+  height:min(calc(100dvh - 64px),970px);background:white;cursor:zoom-out;padding:0
 }
 .dc-lightbox .dc-photo .dc-enlarge{left:auto;right:8px;top:8px;width:44px;height:44px}
 .dc-lightbox .dc-enlarge svg{display:none}
 .dc-lightbox .dc-enlarge::after{content:"×";font-size:28px}
 .dc-detail .dc-dots{
-  flex-wrap:nowrap;gap:9px;justify-content:safe center;
-  margin:10px 0 0;padding:2px 0;min-width:0;max-width:100%;overflow:auto;
+  flex-wrap:nowrap;justify-content:safe center;min-width:0;max-width:100%;overflow:auto;
   overscroll-behavior-inline:contain;scroll-snap-type:x proximity;scrollbar-width:thin
 }
 #ll-catalog .dc-detail .dc-dots :is(a,button){
-  flex:none;width:66px;height:66px;padding:4px;scroll-snap-align:start;outline-offset:-3px;
-  border-radius:12px;border:1px solid var(--dc-line)
+  flex:none;width:26px;height:32px;scroll-snap-align:start;outline-offset:-3px;border-radius:12px
 }
-#ll-catalog .dc-detail .dc-dots :is(a,button):hover{border-color:var(--dc-accent)}
-#ll-catalog .dc-detail .dc-dots :is(a,button)[aria-pressed=true]{border:2px solid var(--dc-accent)}
-.dc-detail .dc-dots :is(a,button)::after{display:none}
-.dc-detail .dc-dots img{min-width:0;min-height:0;width:100%;height:100%;object-fit:contain;max-height:54px}
 #ll-catalog .dc-detail .dc-favorite{
   grid-area:gallery;position:static;align-self:start;justify-self:end;margin:12px
 }
@@ -389,9 +387,6 @@ dialog.dc-lightbox::backdrop{background:#112c42c9}
   #ll-catalog .dc-detail .dc-favorite{margin:0;transform:translateY(-50px)}
   #ll-catalog .dc-detail .dc-favorite button{width:40px;height:40px}
   #ll-catalog .dc-detail div.dc-photo{height:clamp(170px,26svh,310px);border-radius:17px;padding:6px}
-  #ll-catalog .dc-detail .dc-dots :is(a,button){width:52px;height:52px}
-  .dc-detail .dc-dots{gap:7px;margin-top:6px}
-  .dc-detail .dc-dots img{max-height:42px}
   #ll-catalog .dc-detail h1{font-size:clamp(18px,5vw,21px)}
   .dc-detail .dc-sku{font-size:12px}
   #ll-catalog .dc-detail .dc-packs :is(a,button){padding:7px 10px;min-width:min(80px,100%);font-size:14px}

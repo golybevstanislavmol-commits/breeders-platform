@@ -227,7 +227,7 @@ function checkoutView({cart,kind,hidden,quote,values={},working=false,nonce}){
       </aside>
     </form>
     </div>
-    ${nonce&&scripts.map(name=>html`<script src="/${name}.js?v=1" nonce="${nonce}" defer></script>`)}`;
+    ${nonce&&scripts.map(name=>html`<script src="/${name}.js?v=2" nonce="${nonce}" defer></script>`)}`;
 }
 function purchasesView(history,kind,hidden){
   if(!history.length)return html`<section class="panel"><h2>Покупок пока нет</h2>

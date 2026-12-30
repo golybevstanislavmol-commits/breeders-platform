@@ -123,7 +123,8 @@
       if (form.inert || submit.disabled) event.preventDefault();
     });
     form.addEventListener('formdata', ({formData}) => {
-      // Only the server calculation authorizes the order.
+      // The calendar holds the chosen day, the quote is rechecked on submit.
+      formData.delete('suggested_date');
       formData.delete('delivery_ticket');
     });
     mounted.set(form, () => {

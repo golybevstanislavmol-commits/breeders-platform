@@ -90,11 +90,11 @@ test('Проверка тарифа, доступных оплат, времен
   assert.equal(requests.length,0);
 });
 
-test('Динамические тарифы. Покупатель выбирает только актуальный рейс и не подменяет цену',async()=>{
+test('Динамические тарифы. Покупатель может запросить дату вне расписания, стоимость сверяется всегда',async()=>{
   const {desk,submit,submissions}=await fixture({zone:route});
   const {quote}=await desk.terms.quote({...delivery,goods:'1500'});
   const form={...delivery,date:quote.dates[0],expected_delivery:'249.75'};
-  for(const extra of [{date:''},{date:moscowDay(45)},{slot:'10–15'},{expected_delivery:'0'}])
+  for(const extra of [{date:''},{date:moscowDay(-1)},{slot:'10–15'},{expected_delivery:'0'}])
     assert.equal((await submit({...form,...extra})).status,422);
   assert.equal((await submit(form)).location,'/receipt');
   assert.equal(submissions[0].record.total,1749.75);
@@ -103,10 +103,11 @@ test('Динамические тарифы. Покупатель выбирае
   const small=await fixture({zone:route,cents:90000});
   assert.equal((await small.submit(form)).status,422);
   const outside=await fixture({zone:route});
-  const unknown={...form,city:'Хабаровск',date:'',expected_delivery:''};
+  const unknown={...form,city:'Хабаровск',date:moscowDay(7),expected_delivery:''};
   assert.equal((await outside.submit({...unknown,expected_delivery:'0'})).status,422);
   assert.equal((await outside.submit(unknown)).location,'/receipt');
   assert.equal(outside.submissions[0].record.details.feeCents,null);
+  assert.equal(outside.submissions[0].record.details.date,unknown.date);
 });
 
 test('Самовывоз без курьерских данных, бесплатная доставка и пробный чек без внутренних полей',async()=>{

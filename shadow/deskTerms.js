@@ -38,10 +38,6 @@ function compute(settings,zones,b,goods){
   // Shadow cannot infer a free delivery from an address with no known route.
   return q.matched?q:{...q,price:null};
 }
-// Customers choose an advertised run. Only staff may override its date.
-function offeredDate(q,date){
-  return q.dates.length?q.dates.includes(date):!date;
-}
 function terms({settings,zones},b,goods,entry){
   if(entry.settings?.revision!==settings.revision)return {error:'Условия доставки или оплаты изменились. Откройте форму заново.'};
   if(!Number.isFinite(goods)||goods<=0||goods>=1e12)return {error:'Проверьте сумму товаров.'};
@@ -53,9 +49,8 @@ function terms({settings,zones},b,goods,entry){
   const date=b.method==='courier'?b.date||'':'',slot=b.method==='courier'?b.slot||'':'';
   const q=compute(settings,zones,b,goods);
   if(q.belowMinimum)return {error:'Сумма ниже минимальной для маршрута доставки.'};
-  // The manager may select a date outside the suggested runs (V1 staffDates).
-  if((entry.customer&&b.method==='courier'&&settings.delivery?.enabled&&!offeredDate(q,date))||
-    (q.dates.length&&!date)||(date&&(!validDay(date)||date<moscowDay()))||
+  // A preferred date outside the runs needs review when the order is saved.
+  if((q.dates.length&&!date)||(date&&(!validDay(date)||date<moscowDay()))||
     (slot&&(settings.delivery?.enabled||!settings.slots.includes(slot))))return {error:'Проверьте дату и время доставки.'};
   const fee=q.price;
   if(String(fee??'')!==b.expected_delivery)return {error:'Стоимость доставки изменилась. Проверьте сумму.'};
@@ -94,4 +89,4 @@ function create(source,env){
     }
   };
 }
-module.exports={read,config,create,terms,offeredDate};
+module.exports={read,config,create,terms};

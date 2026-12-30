@@ -199,10 +199,11 @@ function receivingAndPayment({cfg,client,edit,repeat,previous,changing,customer=
           ${cfg.courier_note && html`<small>${cfg.courier_note}</small>`}
           ${!dynamic && cfg.courier_price > 0 && cfg.free_from > 0 && html`<small>Бесплатная доставка от ${rub(cfg.free_from)}</small>`}
           </fieldset>
-          ${(!customer || !dynamic) && html`<label>Дата доставки
+          <label>${customer?'Желаемая дата доставки':'Дата доставки'}
             <input type="date" name="date" data-desk-date min="${today}" value="${initialDate}" ${initialDate && 'required'}>
-            ${!customer && html`<small>Можно выбрать сегодня или любой будущий день, даже вне графика рейсов.</small>`}
-          </label>`}
+            ${customer ? dynamic&&html`<small>Если выберете дату вне расписания, её согласует менеджер.</small>`
+              : html`<small>Можно выбрать сегодня или любой будущий день, даже вне графика рейсов.</small>`}
+          </label>
         </fieldset>`}
         ${(!edit || !client.stopped) && html`<label class="df-check"><input type="checkbox" name="who" value="other" ${other && 'checked'}>Получит другой человек</label>
         <fieldset id="df-other" ${!other && 'hidden disabled'}>${contacts('r_', other ? previous : {}, cfg.shadow)}</fieldset>`}

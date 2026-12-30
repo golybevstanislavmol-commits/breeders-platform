@@ -209,7 +209,7 @@
       const notes = [unknown?'Стоимость доставки нужно согласовать.':price ? 'Доставка — ' + caption + '.' : 'Доставка бесплатная.'];
       if (!q.matched) {
         if (/^(Укажите|Уточните) /.test(q.reason)) notes.push(q.reason);
-        if (calendar) notes.push('Маршрут не найден. Дату доставки можно выбрать вручную.');
+        if (calendar && !form.hasAttribute('data-shop')) notes.push('Маршрут не найден. Дату доставки можно выбрать вручную.');
       }
       if (q.freeFrom != null && goods < q.freeFrom && price !== 0) notes.push('Бесплатно от ' + money(q.freeFrom) + '.');
       if (!dates.length && !calendar) notes.push('Дату доставки согласует менеджер.');

@@ -502,10 +502,14 @@ test('Клиент видит цену и рейсы без служебных �
   const {quote}=await response.json();
   assert.equal(quote.price,125.25);
   assert.doesNotMatch(JSON.stringify(quote),/Внутренний маршрут|warehouse|zoneId/);
-  await form.locator('.dc-days [name=date]:checked').waitFor({state:'attached'});
+  await form.locator('.dc-days [name=suggested_date]:checked').waitFor({state:'attached'});
   assert.equal(await money(form.locator('#df-amount')),'425,25₽');
   const data=()=>form.evaluate(f=>Object.fromEntries(new FormData(f)));
   assert.equal((await data()).date,quote.dates[0]);
+  assert.equal((await data()).suggested_date,undefined);
+  const requested=require('../../src/delivery/runs').moscowDay(45);
+  await form.locator('[name=date]').fill(requested);
+  assert.equal((await data()).date,requested);
   assert.equal((await data()).expected_delivery,'125.25');
   assert.equal((await data()).delivery_ticket,undefined);
   await press(form.locator('label:has([name=method][value=pickup])'));

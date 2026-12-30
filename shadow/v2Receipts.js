@@ -105,7 +105,7 @@ function render(row,who,token,link){
           <span>${l.qty} × ${rub(l.unit)}</span><strong>${rub(l.unit*l.qty)}</strong></li>`)}</ul>
       </section>
       <section class="panel"><h2>${pickup?'Самовывоз':'Доставка курьером'}</h2>${pairs([
-        [pickup?'Пункт выдачи':'Адрес',address],[pickup?'Часы работы':'Дата',pickup?point?.hours:day(d.date)],
+        [pickup?'Пункт выдачи':'Адрес',address],[pickup?'Часы работы':d.requestedDate?'Желаемая дата · на согласовании':'Дата',pickup?point?.hours:day(d.date)],
         ['Время',!pickup&&d.interval],['Получатель',d.recipientName],['Телефон',d.recipientPhone],
         ['Покупатель',d.recipientOther&&d.buyerName],['Телефон покупателя',d.recipientOther&&d.buyer_phone]
       ])}${pickup&&point?.note&&html`<p>${point.note}</p>`}</section>

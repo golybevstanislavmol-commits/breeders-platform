@@ -189,8 +189,12 @@ async function receiving(db,{details:d,goods,fee},actor,env,channel){
       !settings.delivery?.enabled&&settings.slots.includes(d.interval)),wrongTerms);
     if(settings.delivery?.enabled){
       const q=require('../src/delivery/engine').quote(zones,d,goods/100);
-      if(channel==='shop')check(require('./deskTerms').offeredDate(q,d.date)&&
-        (q.matched?fee!=null:fee===null),wrongTerms);
+      if(channel==='shop'){
+        check(q.matched?fee!=null:fee===null,wrongTerms);
+        // Only a listed run can go straight to fulfilment. Recheck the
+        // requested date here under the current configuration, on the server.
+        if(d.date&&!q.dates.includes(d.date))d.requestedDate=true;
+      }
       if(fee!=null){
         check(q.matched&&!q.belowMinimum&&fee===Math.round(q.price*100),wrongTerms);
         d.route=q.route;
@@ -207,7 +211,7 @@ async function receiving(db,{details:d,goods,fee},actor,env,channel){
   // An unknown fee, date or source warehouse is a request for review,
   // never a zero-priced delivery or automatic dispatch to a guessed site.
   // The retail agreement has no confirmed 1C service item for delivery.
-  return !d.warehouseRef||d.method==='delivery'&&(!d.date||fee!==0);
+  return !d.warehouseRef||d.method==='delivery'&&(!d.date||d.requestedDate===true||fee!==0);
 }
 
 async function submit(db,ctx,env=process.env){

@@ -200,6 +200,20 @@ test('Отдельная БД V2. Нумерация, доступы и атом
     assert.deepEqual((await local.query('SELECT target,state FROM v2.queue WHERE order_id=$1 ORDER BY target',[id])).rows,
       [{target:'bank',state:'held'},{target:'onec',state:'held'}]);
   });
+  await t.test('Дата вне расписания требует согласования даже при бесплатной доставке',async()=>{
+    const zone={id:'kzn',active:true,name:'Казань',warehouse:'Москва',include:['Казань'],
+      min:0,price:0,freeFrom:0,days:[1,4]};
+    await local.query("INSERT INTO settings(key,value) VALUES('delivery_zones',$1)",[JSON.stringify({enabled:true,zones:[zone]})]);
+    const ctx=order();
+    const date=require('../../src/delivery/runs').moscowDay(45);
+    Object.assign(ctx.record.details,{method:'delivery',city:'Казань',street:'Мира, 1',orderWarehouse:'Варшавка',date});
+    const {id}=await save(ctx);
+    const stored=await one('SELECT details FROM v2.orders WHERE id=$1',[id]);
+    assert.equal(stored.details.requestedDate,true);
+    assert.equal(stored.details.date,date);
+    assert.equal((await one("SELECT state FROM v2.queue WHERE order_id=$1 AND target='onec'",[id])).state,'held');
+    await local.query("DELETE FROM settings WHERE key='delivery_zones'");
+  });
   await t.test('Перезапуск не сбрасывает счётчик. Просроченный heartbeat, отзыв прав и поздний импорт блокируют новые заказы',async()=>{
     const previous=(await ledger.status(db)).lastId;
     await ledger.install(db);

@@ -125,11 +125,11 @@ test('Фильтры поверх каталога. Отмена, пересчё
 test('Смена категории обновляет фильтры, плитка и список используют одну выдачу без перехода по фото',async t=>{
   const open=await fixture(t);
   const rows=[
-    {department:'Наполнители',volume:'5 л'},
-    {department:'Наполнители',volume:'10 л'},
-    {department:'Ветаптека',features:[['Назначение','От клещей'],['Животное','Для собак']]},
-    {department:'Ветаптека',features:[['Назначение','От блох'],['Животное','Для кошек']]},
-    {department:'Корма',features:[['Тип корма','Сухой']]}
+    {path:['Наполнители','Комкующиеся'],features:[['Материал','Бентонит']]},
+    {path:['Наполнители','Древесные'],features:[['Материал','Дерево']]},
+    {path:['Ветаптека'],features:[['Назначение','От клещей'],['Животное','Для собак']]},
+    {path:['Ветаптека'],features:[['Назначение','От блох'],['Животное','Для кошек']]},
+    {path:['Корма'],features:[['Тип корма','Сухой']]}
   ].map((xmlCatalog,i)=>({
     id:i+1,sku:'TEST-'+i,brand:'Лига',name:'Товар '+i,cents:10000+i*1000,xmlCatalog,linked:true
   }));
@@ -145,11 +145,15 @@ test('Смена категории обновляет фильтры, плит�
     }
     await page.locator('.dc-filter-toggle').click();
     await pick('dept','Наполнители',2);
-    await pick('volume','10 л',1);
+    await pick('section','Древесные',1);
+    assert.equal(await dialog.locator('.dc-extra').count(),0);
+    assert.equal(await dialog.getByText('Дерево',{exact:true}).count(),1);
     await dialog.locator('[data-kind=dept]>summary').click();
     await pick('dept','Ветаптека',2);
-    assert.equal(await dialog.locator('[data-kind=volume]').count(),0);
-    await pick('purpose','От клещей',1);
+    assert.equal(await dialog.getByText('Материал',{exact:true}).count(),0);
+    const target=dialog.locator('.dc-facet').filter({hasText:'Назначение'});
+    if(!await target.locator('.dc-options').isVisible())await target.locator('summary').first().click();
+    await pick('param','От клещей',1);
     await dialog.locator('.dc-apply').click();
     await page.locator('.dc-grid .dc-card:only-child[data-product="3"]').waitFor();
     const url=page.url();
@@ -168,4 +172,29 @@ test('Смена категории обновляет фильтры, плит�
     await page.locator('.dc-grid:not(.is-list)').waitFor();
     await page.close();
   }
+});
+
+test('Длинные параметры XML доступны через страницы и поиск без отправки всего списка в браузер',async t=>{
+  const open=await fixture(t);
+  const rows=Array.from({length:90},(_,i)=>({
+    id:i+1,sku:'TEST-'+i,name:'Товар '+i,cents:10000,linked:true,
+    xmlCatalog:{path:['Товары'],features:[['Состав','Вариант №'+i+' · '+'слово, '.repeat(50)]]}
+  }));
+  const snapshot=build({source:'test',readOnly:true,expected:rows.length,rows},'test',Date.now());
+  const page=await open(snapshot,'owner',390);
+  await page.locator('.dc-filter-toggle').click();
+  const dialog=page.locator('#catalog-filters'),group=dialog.locator('[data-part]');
+  if(!await group.locator('.dc-options').isVisible())await group.locator('summary').first().click();
+  assert.equal(await group.locator('.dc-check').count(),8);
+  await group.getByText('Дальше').click();
+  await group.getByText(/Вариант №8 ·/).waitFor();
+  await group.locator('[type=search]').fill('№84');
+  await group.getByText(/Вариант №84 ·/).waitFor();
+  await group.locator('.dc-check').click();
+  await dialog.locator(ready(1)).waitFor();
+  await dialog.locator('.dc-apply').click();
+  await page.locator('.dc-card:only-child[data-product="85"]').waitFor();
+  assert.equal(page.url().includes('find_'),false);
+  assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+  await page.close();
 });

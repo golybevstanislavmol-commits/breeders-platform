@@ -1,56 +1,38 @@
 'use strict';
 
-// Only category and short filter metadata. Never import the XML's price,
-// count, availability, media, document links or any new purchasable item.
+// Use XML category paths, vendor and every param in their original order.
+// Do not import pricing, availability, media, description or purchase data.
 const {Worker,workerData,parentPort,isMainThread}=require('node:worker_threads');
 const {checkLoss}=require('../src/catalogImportGuard');
-const fields=new Set(['Животное','Возраст','Размер','Страна производитель','Вкус','Назначение',
-  'Показания','Особенности состава','Класс','Отпуск по рецепту','Тип корма']);
 const maxBytes=24*1024*1024;
 const text=v=>typeof v==='string'?v.trim().normalize('NFC').replace(/\s+/gu,' '):'';
-const label=v=>{
-  const s=text(v);
-  return s.length<=120&&/^[\p{L}\d ().,+«»'‐–—-]+$/u.test(s)?s:'';
-};
 const code=v=>text(v).toUpperCase();
 const list=value=>Array.isArray(value)?value:value==null?[]:[value];
 function valid(ok){if(!ok)throw Error('invalid_catalog_xml')}
 
-// Use only the written pack suffix. A shipping weight, medication dose or
-// pet weight in the product name is not a sale unit.
-function measurements(department,title){
-  const result={};
-  if(department==='Туалеты и принадлежности'){
-    const dims=title.match(/(\d+)\s*[×xх]\s*(\d+)\s*см/iu);
-    // Luxsan writes the pad dimensions between commas, without a unit.
-    // Keep these separate from quantities such as "2 x 10 шт".
-    const mat=!dims&&/(?:коврик|пел[её]нк)/iu.test(title)&&
-      title.match(/,\s*(\d{2,3})\s*[×xх]\s*(\d{2,3})\s*(?=,\s*\d+\s*шт\.?$)/iu);
-    if(mat)result.dims=mat[1]+' × '+mat[2];
-    if(dims)result.dims=dims[1]+' × '+dims[2]+' см';
-  }
-  if(department==='Наполнители'||department==='Нераспределенное'&&/наполнител/iu.test(title)){
-    const pack=title.match(/(?:\s+-\s+|,\s+)(\d[\d,. ]*(?:кг|л)(?:\s*\(\d[\d,. ]*(?:кг|л)\))?(?:\s*[×хx]\s*\d+\s*шт\.?)?)$/iu)?.[1];
-    for(const [,n,u] of (pack||'').matchAll(/(\d+(?:[.,]\d+)?)\s*(кг|л)/giu))
-      result[u.toLowerCase()==='кг'?'mass':'volume']=n.replace('.',',')+' '+u.toLowerCase();
-  }
+// Markup in the source is escaped HTML. Keep the text, never an anchor's
+// href. Preserve decimal separators, line breaks and comparisons such as <1%.
+function plain(value,maxLength){
+  valid(typeof value==='string'&&value.length<=maxLength);
+  const result=value.replace(/<\/?[a-z][^<>]*>/giu,'').trim();
+  valid(!/\/yandex_market\/[^\s<>]*\.xml/iu.test(result));
   return result;
 }
 
-// A small dictionary of literal pairs keeps the committed snapshot readable.
-// Every row consists of XML offer ID, vendor code, barcode and dictionary IDs.
+// Dictionary entries are literal XML param pairs, including long ingredient
+// lists. Reusing an entry never drops repeated values or changes their order.
 function parse(bytes){
   valid(bytes.byteLength<=maxBytes);
   const xml=new TextDecoder('utf-8',{fatal:true}).decode(bytes);
   const {XMLParser,XMLValidator}=require('fast-xml-parser');
   valid(!/<!ENTITY|<!DOCTYPE/iu.test(xml)&&XMLValidator.validate(xml)===true);
   const doc=new XMLParser({ignoreAttributes:false,parseTagValue:false,parseAttributeValue:false,
-    processEntities:false,trimValues:true}).parse(xml).yml_catalog;
+    processEntities:true,htmlEntities:true,trimValues:true}).parse(xml).yml_catalog;
   const date=doc?.['@_date'],shop=doc?.shop;
   valid(Number.isFinite(Date.parse(date))&&text(shop?.name).toUpperCase()==='LIGALAP');
   const tree=new Map();
   for(const c of list(shop.categories?.category)){
-    const id=c['@_id'],name=label(c['#text']);
+    const id=c['@_id'],name=plain(c['#text'],256);
     valid(/^\d{1,32}$/.test(id)&&name&&!tree.has(id));
     tree.set(id,{parent:c['@_parentId'],name});
   }
@@ -63,14 +45,13 @@ function parse(bytes){
       valid(current&&path.length<12);
       path.unshift(current.name);
     }
-    const [department,section]=path;
-    groups.set(id,{department,...(department==='Ветаптека'&&section&&{section})});
+    groups.set(id,path);
   }
   const ids=new Set(),dictionary=[],index=new Map(),rows=[];
   function token(name,value){
-    const key=name+'\n'+value;
+    const key=JSON.stringify([name,value]);
     if(!index.has(key)){
-      valid(dictionary.length<10000);
+      valid(dictionary.length<50000);
       index.set(key,dictionary.length);
       dictionary.push([name,value]);
     }
@@ -79,33 +60,27 @@ function parse(bytes){
   const offers=list(shop.offers?.offer);
   valid(offers.length&&offers.length<=20000);
   for(const o of offers){
-    const id=o['@_id'],sku=code(o.vendorCode),title=text(o.name)||text(o.model);
-    const group=groups.get(o.categoryId);
-    valid(/^\d{1,32}$/.test(id)&&!ids.has(id)&&title&&group&&/^[\p{L}\d ._+,\/-]{1,96}$/u.test(sku));
+    const id=o['@_id'],sku=code(o.vendorCode),path=groups.get(o.categoryId);
+    valid(/^\d{1,32}$/.test(id)&&!ids.has(id)&&path&&/^[\p{L}\d ._+,\/-]{1,96}$/u.test(sku));
     ids.add(id);
-    const barcode=text(o.barcode);
-    const tags=new Set();
-    for(const [k,v] of Object.entries({...group,...measurements(group.department,title)}))tags.add(token(k,v));
-    for(const param of list(o.param)){
-      const field=text(param['@_name']);
-      if(!fields.has(field))continue;
-      const val=label(param['#text']);
-      if(val)tags.add(token(field,val));
-    }
-    rows.push([id,sku,/^\d{5,32}$/.test(barcode)?barcode:null,...tags]);
+    const barcode=text(o.barcode),vendor=plain(o.vendor??'',256);
+    const params=list(o.param);
+    valid(params.length<=512);
+    const tags=params.map(param=>{
+      const name=plain(param['@_name'],256);
+      valid(name);
+      return token(name,plain(param['#text']??'',65536));
+    });
+    rows.push([id,sku,/^\d{5,32}$/.test(barcode)?barcode:null,path,vendor,...tags]);
   }
   return {date,dictionary,rows};
 }
 
 function lookup(data){
   const ids=new Map(),codes=new Map();
-  for(const [id,sku,barcode,...tags] of data.rows){
-    const xmlCatalog={features:[]};
-    for(const n of tags){
-      const pair=data.dictionary[n];
-      if(fields.has(pair[0]))xmlCatalog.features.push(pair);
-      else xmlCatalog[pair[0]]=pair[1];
-    }
+  for(const [id,sku,barcode,path,vendor,...tags] of data.rows){
+    const xmlCatalog={path,features:tags.map(i=>data.dictionary[i])};
+    if(vendor)xmlCatalog.vendor=vendor;
     const row={sku,barcode,xmlCatalog};
     ids.set(id,row);
     if(!codes.has(sku))codes.set(sku,[]);
@@ -205,10 +180,16 @@ function create({url,request=fetch,clock=Date.now,seed=require('./catalogXmlData
 if(!isMainThread&&workerData?.catalogXml){
   parentPort.postMessage(parse(workerData.catalogXml));
 }else if(require.main===module){
-  const {date,dictionary,rows}=parse(require('node:fs').readFileSync(process.argv[2]));
-  const entries=values=>values.map(x=>JSON.stringify(x)).join(',\n');
+  const data=parse(require('node:fs').readFileSync(process.argv[2]));
+  const {brotliCompressSync,constants}=require('node:zlib');
+  const encoded=brotliCompressSync(JSON.stringify(data),{params:{
+    [constants.BROTLI_PARAM_QUALITY]:9
+  }}).toString('base64');
+  const lines=encoded.match(/.{1,120}/g).map(chunk=>JSON.stringify(chunk)).join(',\n');
   process.stdout.write("'use strict';\n// Generated with node catalogXml.js FILE.xml > catalogXmlData.js\n"+
-    'module.exports={date:'+JSON.stringify(date)+',dictionary:[\n'+entries(dictionary)+
-    '],rows:[\n'+entries(rows)+']};\n');
+    "// "+data.date+" · "+data.rows.length+" XML offers · "+data.dictionary.length+" distinct param pairs\n"+
+    "const encoded=[\n"+lines+"\n].join('');\n"+
+    "module.exports=JSON.parse(require('node:zlib').brotliDecompressSync(Buffer.from(encoded,'base64'),"+
+    "{maxOutputLength:32*1024*1024}));\n");
 }
 module.exports={create,parse};

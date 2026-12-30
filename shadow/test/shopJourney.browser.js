@@ -98,6 +98,28 @@ async function held(page,url,first,during){
   }finally{gate.resolve()}
 }
 
+async function checkCatalogHeader(page,mobile){
+  const header=page.locator('#ll-catalog .ll-head');
+  assert.equal(await page.locator('header').count(),1);
+  assert.equal(await page.locator('.dc-search').count(),1);
+  assert.equal(await page.locator('.ll-preview-bar a[href="/preview"]').isVisible(),true);
+  assert.equal(await page.locator('.ll-preview-bar button[value="exit"]').isVisible(),true);
+  const nav=header.locator('.ll-nav a:visible');
+  assert.deepEqual(await nav.evaluateAll(links=>links.map(a=>a.dataset.section)),
+    mobile?['catalog','account','purchases','cart']:['account','purchases','cart']);
+  if(mobile)return;
+  const items=header.locator('.ll-brand,.shop-city,.dc-search,a[href="/profile#favorites"],.ll-nav a:visible');
+  const boxes=await items.evaluateAll(items=>items.map(el=>el.getBoundingClientRect().toJSON()));
+  assert.equal(boxes.length,7);
+  for(const [index,box] of boxes.entries()){
+    assert.ok(box.width>0&&box.height>0);
+    assert.ok(!index||box.left>=boxes[index-1].right);
+    assert.ok(Math.abs(box.y+box.height/2-(boxes[0].y+boxes[0].height/2))<2);
+  }
+  assert.equal(await header.locator('a[href="/profile#favorites"] svg:visible,.ll-nav a:visible svg:visible').count(),4);
+  assert.equal(await header.locator('.ll-who:visible,.ll-exit:visible,.dc-cart-total:visible,.dc-links form:visible').count(),0);
+}
+
 test('Войти как · поиск, перезапуск с корзиной, пробная покупка и повтор при медленной загрузке',async t=>{
   const {origin,login,restart}=await shop(t);
   for(const role of ['owner','breeder'])for(const mobile of [true,false]){
@@ -107,11 +129,13 @@ test('Войти как · поиск, перезапуск с корзиной,
       await page.locator('.dc-search [name=q]').fill('Корм');
       await press(page.locator('.dc-search [type=submit]'));
       await page.locator('[data-item="4"]').waitFor({state:'detached'});
+      await checkCatalogHeader(page,mobile);
       await press(page.locator('[data-pack="2"]'));
       for(const id of [2,3]){
         await press(pane(id).locator('.dc-add button'));
         await pane(id).locator('.dc-step').waitFor();
       }
+      assert.equal(await page.locator('.ll-nav .ll-cart-count').textContent(),'2');
       await press(page.locator('.ll-nav [data-section=cart]'));
       const cart=origin+'/cart';
       await page.waitForURL(cart);

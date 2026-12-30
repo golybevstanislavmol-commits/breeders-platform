@@ -64,7 +64,7 @@ function detailRows(snapshot,product){
   const order=new Map(rows.map((r,i)=>[r.key,{...r,index:i}]));
   const result=[];
   for(const [label,value] of search.detailFeatures(snapshot,product)){
-    const pref=order.get(search.featureKey(label));
+    const pref=order.get(search.detailKey(snapshot,label));
     if(!label.trim()||!value.trim()||pref&&!pref.detail)continue;
     result.push({label,value,highlight:!!pref?.highlight,index:pref?.index??rows.length});
   }

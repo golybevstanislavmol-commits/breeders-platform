@@ -119,6 +119,23 @@ test('Цена роли, доступ к избранному и корзине,
   }
 });
 
+test('Город, поиск и переходы покупателя находятся в одной шапке страницы и обновляемого фрагмента',()=>{
+  for(const role of ['owner','breeder']){
+    const {go,snapshot,profile}=fixture(role);
+    Object.assign(profile,{orderWarehouse:'Варшавка',warehouses:[{id:'Варшавка',name:'Москва'}]});
+    profile.shop.lines.set(2,{...snapshot.products[1],qty:3,unit:snapshot.products[1][role]});
+    for(const page of [catalog({snapshot,role,profile,token:'local'}),go('q=T-101').body]){
+      assert.equal((page.match(/<header /g)||[]).length,1);
+      const header=page.match(/<header [^>]*>.*?<\/header>/s)[0];
+      for(const marker of ['class="dc-search"','class="shop-city"','class="ll-nav"','href="/profile#favorites"','href="/cart"']){
+        assert.equal(page.split(marker).length,2);
+        assert.ok(header.includes(marker));
+      }
+      assert.match(header,/class="ll-cart-count">3</);
+    }
+  }
+});
+
 test('Один переход в корзину и избранное, стоимость за килограмм только при однозначном весе',()=>{
   for(const role of ['owner','breeder']){
     const {snapshot,profile}=fixture(role);

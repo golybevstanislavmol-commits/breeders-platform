@@ -36,21 +36,25 @@
 #ll-catalog .dc-check:has(:focus-visible){outline:2px solid var(--dc-accent);outline-offset:2px}
 #ll-catalog .dc-check svg,.dc-more-values svg{flex:none;color:var(--dc-accent)}
 .dc-more-values{display:contents}
+.dc-filter-body [data-part] .dc-check{width:100%}
+.dc-filter-body [data-part] .dc-check span{position:relative;max-height:7.5em;overflow:auto;scrollbar-width:thin}
+.dc-value-pages{display:flex;align-items:center;justify-content:space-between;margin-top:12px;font-size:13px}
+#ll-catalog .dc-value-pages button{padding:8px 13px;color:var(--dc-accent);font-size:14px}
+#ll-catalog:not(.dc-ready) .dc-value-pages{display:none}
+#ll-catalog .dc-chips a{max-width:100%;overflow-wrap:anywhere}
 .dc-more-values>summary{color:var(--dc-accent);background:transparent;border:0;min-height:29px;padding:5px 0;font-weight:660;flex-basis:100%;order:1}
 .dc-more-values>summary svg{transform:rotate(90deg)}
 .dc-more-values[open]>summary svg{transform:rotate(-90deg)}
 .dc-more-values:not([open])>summary span:nth-child(2),.dc-more-values[open]>summary span:first-child{display:none}
 [data-kind=dept] .dc-options{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}
 #ll-catalog [data-kind=dept] .dc-check{min-height:50px;padding:8px;gap:7px;color:var(--dc-ink);font-weight:620;background:#f2f8fc;border-color:transparent}
-#ll-catalog :is([data-kind=pet],[data-kind=rx]) .dc-check,[data-kind=pet] .dc-more-values>summary{flex:1 1 28%;justify-content:center;min-height:41px;padding:7px 4px}
-[data-kind=pet] .dc-more-values>summary{border:1px solid #cbdfee;color:#31536d;order:0;font-weight:570}
 #ll-catalog .dc-check:has(:disabled){color:#63738b;background:#f4f7f9;cursor:default}
 @media(hover:hover){
   #ll-catalog .dc-check:hover:has(:enabled),.dc-more-values>summary:hover{border-color:var(--dc-accent);color:var(--dc-accent)}
 }
 #ll-catalog .dc-options .dc-check:has(:checked){background:var(--dc-soft);border-color:var(--dc-accent);font-weight:680;color:var(--dc-accent)}
 #ll-catalog [data-kind] .dc-check:has(:checked):not(:has(svg))::before{content:"";width:9px;height:5px;border:solid currentColor;border-width:0 0 2px 2px;transform:rotate(-45deg) translateY(-2px);flex:none}
-#ll-catalog :is([data-kind=dept],[data-kind=pet]) .dc-check:has(:checked){background:var(--dc-accent);color:white}
+#ll-catalog [data-kind=dept] .dc-check:has(:checked){background:var(--dc-accent);color:white}
 #ll-catalog .dc-check:has(:checked) svg{color:inherit}
 #ll-catalog .dc-find-value{position:relative;display:flex;align-items:center;margin:0 0 10px}
 .dc-find-value svg{position:absolute;left:13px;pointer-events:none;color:var(--dc-accent)}

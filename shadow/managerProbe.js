@@ -93,7 +93,7 @@ async function check({desk,status,catalog,access}){
     ensure(found.items.length===1&&found.items[0].sku==='34100028'&&found.preview?.store===second&&
       found.preview.items[0]?.id===found.items[0].id);
     const groups=await products('filters',{facets:'1',available:second});
-    ensure(groups.total>0&&groups.total<=page.total&&groups.groups.some(g=>g.key==='brand'&&g.values.length));
+    ensure(groups.total>0&&groups.total<=page.total&&groups.groups.some(g=>(g.key==='brand'||g.kind==='vendor')&&g.values.length));
     // The initial response and partial updates share a single server view.
     const initial=await visit('catalog','/catalog');
     ensure(initial.includes('/catalogClient.js')&&initial.includes('class="dc-grid"')&&

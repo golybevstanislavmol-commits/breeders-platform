@@ -97,7 +97,7 @@ async function summary(page,quantity,rubles,favorites){
   await links.waitFor();
   assert.equal(await page.locator('.ll-cart-count').textContent(),String(quantity));
   assert.equal((await links.locator('.dc-amount').textContent()).replace(/\s+/gu,''),rubles+'₽');
-  assert.equal((await links.locator('a[href="/profile#favorites"]').innerText()).trim(),'Избранное · '+favorites);
+  assert.equal((await links.locator('a[href="/profile#favorites"]').textContent()).trim(),'Избранное · '+favorites);
 }
 
 for(const role of ['owner','breeder'])test('Корзина и избранное · быстрые действия, фасовки, две вкладки и новый вход · '+role,async t=>{

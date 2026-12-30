@@ -45,7 +45,7 @@ function icon(key,size=20){
   if(!Object.hasOwn(paths,key))throw Error('UNKNOWN_ICON');
   return html`<svg width="${size}" height="${size}" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" fill="none" aria-hidden="true">${new Markup(paths[key])}</svg>`;
 }
-function header(role,token,active,count){
+function header(role,token,active,count,tools){
   return html`<header class="ll-head"><div class="ll-bar">
     <a class="ll-brand" href="${role?'/account':'/'}" aria-label="ЛигаЛап">
       <svg width="30" height="30" viewBox="0 0 40 40" fill="currentColor" aria-hidden="true">
@@ -54,6 +54,7 @@ function header(role,token,active,count){
     <ellipse cx="34" cy="16" rx="3.7" ry="5.4" transform="rotate(24 34 16)"/>
     <path d="M19 17C13 17 5 27 6 32Q7 38 14 36Q19 34 24 36Q31 38 32 32C33 27 25 17 19 17"/></g></svg>
       <span>Лига<b>Лап</b></span></a>
+    ${tools}
     ${nav(role,active,count)}
     ${role&&html`<a class="ll-who" href="/account"><span>${icon('user-round',17)}</span>${roles.title(role)}</a>`}
     ${token&&html`<form method="post" action="/logout">${tokenField(token)}<button class="ll-exit" aria-label="Выйти" title="Выйти">${icon('log-out',18)}</button></form>`}
@@ -87,13 +88,13 @@ const purchaseStyles=html`<link rel="preload" as="font" type="font/woff2" href="
 <link rel="preload" as="font" type="font/woff2" href="/brand/latin.woff2" crossorigin>
 <style>${new Markup(require('./styles').purchases)}</style>`;
 const sharedStyles=html`<link rel="stylesheet" href="/style.css">`;
-function frame(title, content, token, canCreate=false, role, count=0, active=activeTab(title), head) {
+function frame(title, content, token, canCreate=false, role, count=0, active=activeTab(title), head, embeddedHeader=false) {
   return html`<!doctype html>
 <html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="robots" content="noindex,nofollow"><meta name="referrer" content="same-origin">
 <title>${title} · ЛигаЛап</title>${head}${title==='Мои заказы'?purchaseStyles:sharedStyles}</head>
 <body class="ll-page" data-view="${active}"><a class="skip" href="#content">К содержанию</a>
-${header(role,token,currentSection(title,active,role),count)}
+${!embeddedHeader&&header(role,token,currentSection(title,active,role),count)}
 ${token&&!role&&html`<nav class="wrap actions"><a href="/">Заказы</a><a href="/catalog">Каталог</a><a href="/cjm">Сверка CJM</a></nav>`}
 <main id="content" class="wrap">${content}</main>
 <footer class="wrap ll-foot">Время московское</footer>
@@ -590,11 +591,12 @@ function currentSection(title,active,role){
 const helpers={html,frame,rub,time,orderStage,statusNames,header,nav,icon,tokenField,auditBadge,buyerOf};
 function catalog(options){
   const {token,canCreate,role,cartSize,catalogNonce}=options;
-  const content=require('./storefront').render(options);
+  const storefront=require('./storefront');
+  const content=storefront.render(options);
   return frame('Каталог',html`<div id="ll-catalog">${content}</div>`,token,canCreate,role,cartSize,'catalog',
     catalogNonce&&html`<script nonce="${catalogNonce}">document.documentElement.classList.add('dc-init');
       setTimeout(()=>document.documentElement.classList.remove('dc-init'),4000)</script>
       ${roles.shopper(role)&&require('./shopCity').client(catalogNonce)}
-      <script defer src="/catalogClient.js" nonce="${catalogNonce}"></script>`);
+      <script defer src="/catalogClient.js" nonce="${catalogNonce}"></script>`,storefront.hasShopHeader(options));
 }
 module.exports = {login,list,detail,cjm,catalog,helpers,html,frame,chooser};

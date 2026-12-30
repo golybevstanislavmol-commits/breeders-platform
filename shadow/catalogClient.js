@@ -167,6 +167,7 @@
   const normalize=s=>s.toLowerCase().replaceAll('ё','е').trim();
   function findValues(input){
     const section=input.closest('.dc-facet'),more=select('details',section);
+    if(section.hasAttribute('data-part'))return;
     const q=normalize(input.value);
     let any=false;
     for(const check of all('.dc-check',section)){
@@ -220,7 +221,7 @@
     if(body.dataset.department!==next.dataset.department){
       body.replaceWith(next);
       all('.dc-weight',next).forEach(el=>draw(el));
-      select('[data-kind=dept]>summary',next)?.focus({preventScroll:true});
+      select('[data-level]>summary',next)?.focus({preventScroll:true});
       next.scrollTop=0;
       return;
     }
@@ -260,12 +261,18 @@
   }
   function previewFilters(form){
     stopPreview();
-    const path=formPath(form);
+    let path=formPath(form);
+    for(const group of all('[data-part]',form)){
+      const term=select('[type=search]',group)?.value.trim();
+      const {part,key}=group.dataset;
+      if(term)path+='&find_'+key+'='+encodeURIComponent(term);
+      if(+part)path+='&part_'+key+'='+part;
+    }
     const apply=select('.dc-apply',form),label=select('span',apply);
     const note=select('.dc-filter-bottom small',form);
     note.hidden=true;
     const {pmin,pmax}=form.elements;
-    const invalid=pmin.value&&pmax.value&&Number(pmin.value)>Number(pmax.value);
+    const invalid=pmin?.value&&pmax?.value&&Number(pmin.value)>Number(pmax.value);
     apply.disabled=!!invalid||path.length>3500;
     apply.removeAttribute('aria-busy');
     label.textContent='Показать товары';
@@ -307,6 +314,7 @@
     // criteria extracted from a smart query so they cannot reappear.
     if(form.elements.q&&form.elements.qs)form.elements.qs.value=form.elements.q.value;
     all('.dc-filter-body .dc-weight',form).forEach(el=>draw(el));
+    for(const section of all('[data-part]',form))section.dataset.part='0';
     all('.dc-facet [type=search]',form).forEach(findValues);
     const search=select('.dc-find-facet',form);
     if(search)findGroups(search);
@@ -512,15 +520,16 @@
     if(el.form?.id!=='dc-filters'||el.type==='search')return;
     if(el.closest('.dc-sheet')){
       const group=el.closest('.dc-facet');
-      if(el.checked&&['dept','rx'].includes(group?.dataset.kind)){
-        for(const other of all(':checked',group))if(other!==el)other.checked=false;
-      }
-      if(group?.dataset.kind==='dept'&&group.hasAttribute('data-picked')){
-        // Values specific to the old department must not hide the new one.
-        for(const section of all('.dc-facet',el.form)){
-          if(['dept','pet','brand','country'].includes(section.dataset.kind))continue;
-          for(const field of all('input[type=checkbox]',section))field.checked=false;
-          for(const field of all('input[type=hidden]',section))field.value='';
+      if(group?.hasAttribute('data-level')){
+        // A category path has one node per level. A sibling replaces the
+        // selected subtree. No product names or fields are interpreted here.
+        const level=Number(group.dataset.level);
+        for(const other of all('input:checked',group))if(other!==el)other.checked=false;
+        for(const other of all('.dc-facet',el.form)){
+          if(Number(other.dataset.level)<=level)continue;
+          for(const input of all('input:checked',other))input.checked=false;
+          for(const input of all('[type=search]',other))input.value='';
+          if(other.hasAttribute('data-part'))other.dataset.part='0';
         }
       }
       if(el.type!=='number')previewFilters(el.form);
@@ -530,7 +539,13 @@
   root.addEventListener('input',event=>{
     const el=event.target;
     if(el.matches('.dc-search [name=q]'))suggest(el);
-    if(el.matches('.dc-facet [type=search]'))findValues(el);
+    if(el.matches('.dc-facet [type=search]')){
+      const group=el.closest('[data-part]');
+      if(group){
+        group.dataset.part='0';
+        previewFilters(el.form);
+      }else findValues(el);
+    }
     if(el.matches('.dc-find-facet'))findGroups(el);
     if(el.matches('.dc-sheet [type=number]'))previewFilters(el.form);
     if(el.matches('.dc-range input')){stopPreview();draw(el.closest('.dc-weight'),el)}
@@ -571,6 +586,13 @@
     if(!button)return;
     if(button.matches('.dc-filter-toggle'))openFilters(button);
     if(button.matches('.dc-close'))closeFilters();
+    if(button.hasAttribute('data-part-step')){
+      const section=button.closest('[data-part]');
+      section.dataset.part=String(+section.dataset.part+Number(button.dataset.partStep));
+      select('[type=search]',section).focus({preventScroll:true});
+      select('summary',section).scrollIntoView({block:'start'});
+      previewFilters(button.form);
+    }
     if(button.matches('.dc-view-toggle')){
       asList=button.dataset.view==='list';
       try{localStorage.setItem('ll:catalog:view',button.dataset.view)}catch{}

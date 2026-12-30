@@ -73,29 +73,35 @@ function scope(snapshot,kind){
   }
   return data.scopes.get(kind);
 }
-function groups(snapshot,facets,f,total){
+function groups(snapshot,facets,f){
   const {visibleGroups,defs,xml}=cache(snapshot).facets;
   const present=[];
-  for(const group of visibleGroups(f,facets,total)){
-    const {key,view,limit,hideEmpty,highlight,kind,expanded}=group,counts=facets[key],def=defs[key];
+  let params=0;
+  for(const group of visibleGroups(f)){
+    const {key,view,limit,hideEmpty,highlight,kind,level}=group,counts=facets[key],def=defs[key];
     const selected=f[key]||[];
     const keys=new Set([...counts.keys(),...selected]);
-    if(xml&&hideEmpty){
+    if(xml){
       for(const k of keys)if(!counts.get(k)&&!selected.includes(k))keys.delete(k);
+      if(!keys.size&&!f.filterDefs)continue;
     }
-    if(xml&&!keys.size)continue;
     const values=C.orderValues(key,keys,counts,group,def).map(value=>({
-      value,label:def.name?.(value)||value,count:counts.get(value)||0
+      value,label:def.name?.(value)??value,count:counts.get(value)||0
     }));
-    if(['volume','mass','dims'].includes(kind)){
-      const amount=item=>parseFloat(item.label.replace(',','.'));
-      values.sort((a,b)=>amount(a)-amount(b)||a.label.localeCompare(b.label,'ru',{numeric:true}));
-    }else if(xml&&limit&&selected.length){
-      values.sort((a,b)=>Number(selected.includes(b.value))-Number(selected.includes(a.value)));
+    // The legacy order picker downloads one list of choices in full. Limit
+    // unusually large fields there, never in the searchable storefront.
+    if(xml&&f.filterDefs&&values.reduce((size,v)=>size+v.label.length,0)>65536){
+      const retained=values.filter(v=>selected.includes(v.value));
+      if(!retained.length)continue;
+      values.splice(0,values.length,...retained);
     }
-    present.push({key,label:def.label,view,limit,hideEmpty,highlight,values,...(xml&&{kind,expanded})});
+    const expanded=highlight||level!=null||params++<2;
+    present.push({key,label:def.label,view,limit,hideEmpty,highlight,values,...(xml&&{kind,level,expanded})});
   }
   return present;
+}
+function detailKey(snapshot,label){
+  return cache(snapshot).facets.labels.get(label)||catalogFacets.featureKey(label);
 }
 function detailFeatures(snapshot,p){
   return cache(snapshot).facets.details.get(p.id)||catalogFacets.publicFeatures(p);
@@ -167,7 +173,8 @@ function available(p,stock,stocks,warehouseId){
 function search(snapshot,kind,query,stocks,warehouseId){
   const params=query instanceof URLSearchParams?query:new URLSearchParams(query);
   const fields=fieldsFor(params),f=parse(snapshot,params,fields);
-  const {stock,photo,price}=fields;
+  const {xml}=cache(snapshot).facets;
+  const {stock,photo,price}=xml?{}:fields;
   const all=scope(snapshot,kind==='owner'?'owner':'breeder');
   const rows=localized(all,stocks,warehouseId);
   const subset=stock||photo||price?rows.filter(p=>{
@@ -184,8 +191,8 @@ function search(snapshot,kind,query,stocks,warehouseId){
   const restricted=subset!==rows||bounds.some(k=>result.f[k])||
     Object.keys(cache(snapshot).facets.defs).some(k=>result.f[k]?.length);
   const list=cardsFor(sorted,restricted?sorted:rows);
-  return {...result,list,total:list.length,filters:cache(snapshot).facets.filters,stops:C.weightStops(all),
-    groups:groups(snapshot,result.facets,result.f,list.length)};
+  return {...result,xml,list,total:list.length,filters:cache(snapshot).facets.filters,stops:xml?[]:C.weightStops(all),
+    groups:groups(snapshot,result.facets,result.f)};
 }
 function suggest(snapshot,kind,input,stocks,warehouseId){
   const f=C.parseFilters({q:input});
@@ -204,4 +211,4 @@ function suggest(snapshot,kind,input,stocks,warehouseId){
   return {items,products,total:list.length};
 }
 module.exports={search,suggest,select,groups,fieldsFor,prepare,popularity,parse,
-  settings,configure,facetsOf,detailFeatures,featureKey:catalogFacets.featureKey};
+  settings,configure,facetsOf,detailFeatures,detailKey,featureKey:catalogFacets.featureKey};

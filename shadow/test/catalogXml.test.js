@@ -13,14 +13,16 @@ const fixture=(tag='Корм',date='2026-02-01',count=4)=>Buffer.from(`<yml_cata
   </categories><offers>${Array.from({length:count},(_,i)=>`
     <offer id="${i+1}" available="false">
       <categoryId>${i+2}</categoryId><name>Название - ${i===1?'8.7 кг (10 л)':'45 × 60 см'}</name>
-      <vendorCode>00-А${i}</vendorCode><barcode>00000${i}</barcode>
+      <vendorCode>00-А${i}</vendorCode>${i===0?'<vendor>A&amp;B</vendor>':''}<barcode>00000${i}</barcode>
       <price>333333</price><count>999999</count><picture>private</picture>
       <param name="Вкус">${tag}</param><param name="Вкус">Индейка</param><param name="Вкус">Индейка</param>
-      <param name="Состав">private</param><param name="Отпуск по рецепту">Нет</param>
-      <param name="Назначение">https://private</param>
+      <param name="Состав">Соль &lt;1%, вода&#13; и  индейка</param>
+      <param name="Разрешительные документы">&lt;a href=&quot;https://private&quot;&gt;Номер ДС 1&lt;/a&gt;</param>
+      <param name="Новый атрибут">Яйцо, индейка; тыква</param>
+      <param name="Отпуск по рецепту">Нет</param>
     </offer>`).join('')}</offers></shop></yml_catalog>`);
 
-test('Категории и короткие параметры без изменения ассортимента, цены, доступности и данных заказа',()=>{
+test('Пути XML, производители и все param без изменения ассортимента, цены, доступности и данных заказа',()=>{
   const seed=parse(fixture());
   assert.doesNotMatch(JSON.stringify(seed),/private|333333|999999/);
   const rows=[0,1,2].map(i=>({id:i+1,sku:'00-а'+i,cents:500,linked:true,in_stock:true,
@@ -30,11 +32,12 @@ test('Категории и короткие параметры без изме�
   assert.equal(enriched.rows.length,3);
   assert.equal(rows[0].xmlCatalog,undefined);
   const [vet,litter,pads]=enriched.rows.map(r=>r.xmlCatalog);
-  assert.deepEqual(vet,{department:'Ветаптека',section:'Для суставов',
-    features:[['Вкус','Корм'],['Вкус','Индейка'],['Отпуск по рецепту','Нет']]});
-  assert.equal(litter.mass,'8,7 кг');
-  assert.equal(litter.volume,'10 л');
-  assert.equal(pads.dims,'45 × 60 см');
+  assert.deepEqual(vet,{path:['Ветаптека','Для суставов'],vendor:'A&B',
+    features:[['Вкус','Корм'],['Вкус','Индейка'],['Вкус','Индейка'],
+      ['Состав','Соль <1%, вода\r и  индейка'],['Разрешительные документы','Номер ДС 1'],
+      ['Новый атрибут','Яйцо, индейка; тыква'],['Отпуск по рецепту','Нет']]});
+  assert.deepEqual(litter,{path:['Наполнители'],features:vet.features});
+  assert.deepEqual(pads,{path:['Туалеты и принадлежности'],features:vet.features});
   const snapshot=build(enriched,'db',Date.now());
   assert.ok(snapshot.products.every(p=>p.breeder===500&&p.owner===500&&p.in_stock));
   assert.deepEqual(forCheckout(snapshot),forCheckout(build(report,'db',Date.now())));
@@ -45,8 +48,8 @@ test('Одна привязка для позиции с ценой и для р
   const index=create();
   const match=p=>index.enrich({rows:[p]}).rows[0].xmlCatalog;
   assert.equal(match({sku:'631058'}),null);
-  assert.equal(match({sku:'631058',external_id:'3960'}).section,'Анальгезирующие и седативные препараты');
-  assert.equal(match({sku:'631058',barcode:'1950076001243'}).section,'Гомеопатия');
+  assert.equal(match({sku:'631058',external_id:'3960'}).path[1],'Анальгезирующие и седативные препараты');
+  assert.equal(match({sku:'631058',barcode:'1950076001243'}).path[1],'Гомеопатия');
   assert.equal(match({sku:'4673738989068',barcode:'4673738989068'}),null);
   assert.equal(match({sku:'34100028',external_id:'99999999'}),null);
   assert.equal(match({sku:'34100028',external_id:'3960'}),null);
@@ -54,12 +57,14 @@ test('Одна привязка для позиции с ценой и для р
   const duplicate=index.enrich({rows:[{sku:'34100028'}],excluded:[{sku:'34100028',external_id:'1501'}]});
   assert.equal(duplicate.rows[0].xmlCatalog,null);
   const bowl=duplicate.excluded[0].xmlCatalog;
-  assert.equal(bowl.department,'Корма');
+  assert.deepEqual(bowl.path,['Корма','Сухие','Для кошек']);
+  assert.equal(bowl.vendor,'BOWL WOW');
+  assert.ok(bowl.features.some(([k,v])=>k==='Состав'&&v.length>2000));
   assert.deepEqual(bowl.features.filter(([k])=>k==='Вкус').map(([,v])=>v),['С курицей','С индейкой','С тыквой']);
   for(const sku of ['680011','680066','765041','892213','892206']){
     const entry=match({sku});
-    assert.equal(entry.department,'Нераспределенное');
-    assert.match(entry.mass,/ кг$/);
+    assert.deepEqual(entry.path,['Нераспределенное']);
+    assert.deepEqual(Object.keys(entry).sort(),['features','path','vendor']);
   }
 });
 
@@ -116,15 +121,26 @@ test('Фоновая загрузка и кеш, при сбое или поте
   assert.doesNotMatch(JSON.stringify(logs),/fixture|kotmatros/);
 });
 
-test('Размер коврика между запятыми не смешивается с количеством штук или единицами из другого поля',()=>{
-  function dims(name){
-    const xml=fixture().toString().replaceAll('Название - 45 × 60 см',name);
-    const seed=parse(Buffer.from(xml));
-    return create({seed}).enrich({rows:[{sku:'00-А2'}]}).rows[0].xmlCatalog.dims;
-  }
-  assert.equal(dims('Коврики впитывающие для животных, 60х90, 30 шт'),'60 × 90');
-  assert.equal(dims('Пелёнки, 45x60 см - 10 шт'),'45 × 60 см');
-  assert.equal(dims('Коврики, 2 x 10 шт'),undefined);
-  assert.equal(dims('Подгузники, 30х40, 12 шт'),undefined);
-  assert.equal(dims('Коврики, 40х60 мм, 10 шт'),undefined);
+test('Текст документа, в том числе URL, остаётся текстом. Адрес XML-выгрузки исключён',()=>{
+  const sample=fixture().toString().replace('Номер ДС 1','https://example.org/sample.pdf');
+  const seed=parse(Buffer.from(sample));
+  const first=create({seed}).enrich({rows:[{sku:'00-А0'}]}).rows[0].xmlCatalog;
+  assert.ok(first.features.some(([k,v])=>k==='Разрешительные документы'&&v==='https://example.org/sample.pdf'));
+  assert.doesNotMatch(JSON.stringify(seed),/private|href|<a /);
+  assert.throws(()=>parse(Buffer.from(sample.replace('https://example.org/sample.pdf',url))));
+});
+
+test('Срез сохраняет каждую исходную пару и полные пути, без вывода полей из названия или веса',()=>{
+  const data=require('../catalogXmlData');
+  const items=data.rows.map(([external_id,sku])=>({external_id,sku}));
+  const {rows}=create().enrich({rows:items});
+  assert.equal(rows.length,2421);
+  const all=rows.map(p=>p.xmlCatalog);
+  const pairs=all.flatMap(p=>p.features);
+  assert.equal(pairs.length,24200);
+  assert.equal(new Set(pairs.map(([name])=>name)).size,15);
+  assert.equal(new Set(all.map(c=>c.vendor)).size,200);
+  assert.equal(new Set(all.map(c=>JSON.stringify(c.path))).size,36);
+  assert.ok(all.every(c=>c.vendor&&c.path.length&&Object.keys(c).length===3));
+  assert.doesNotMatch(JSON.stringify(data),/yandex_market|<a href|<picture>|<price>/);
 });

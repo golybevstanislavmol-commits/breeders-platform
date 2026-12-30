@@ -14,7 +14,12 @@
   }
   root.addEventListener('error',event=>fallback(event.target),true);
   for(const img of all('img[data-original]'))if(img.complete&&!img.naturalWidth)fallback(img);
-  let listing,asking,timer,observer,asList=false,writing=false,keyboard=-1;
+  let listing,asking,timer,observer,asList=false,keyboard=-1;
+  const pending=[];
+  let writes=Promise.resolve(),revision=0;
+  async function settled(){
+    while(pending.length)await writes;
+  }
   const status=document.createElement('p');
   status.className='dc-status';
   status.setAttribute('role','status');
@@ -28,9 +33,14 @@
     const response=await fetch(path,{headers:{'X-LL-Catalog':mode},signal,credentials:'same-origin'});
     if(response.status===503)throw Error('Каталог временно недоступен. Попробуйте ещё раз.');
     if(!response.ok||response.redirected)throw Error('Обновите страницу и проверьте вход в кабинет.');
+    return fragmentOf(await response.text(),mode);
+  }
+  function fragmentOf(body,mode){
     const template=document.createElement('template');
-    template.innerHTML=await response.text();
+    template.innerHTML=body;
     const fragment=template.content.firstElementChild;
+    if(mode==='action'&&fragment?.dataset.dcFragment!==mode)
+      throw Error(select('[role=alert]',template.content)?.textContent||'Проверьте корзину и избранное. Обновите страницу.');
     if(fragment?.dataset.dcFragment!==mode)throw Error('Обновите страницу и проверьте вход в кабинет.');
     // A different tab may have saved a new city. Keep pages, cart updates
     // and suggestions from two warehouses out of the same catalogue.
@@ -76,7 +86,7 @@
     const more=select('.dc-more');
     if(!more||!window.IntersectionObserver)return;
     observer=new IntersectionObserver(entries=>{
-      if(entries.some(item=>item.isIntersecting)&&!writing)load(more.href,'more');
+      if(entries.some(item=>item.isIntersecting))load(more.href,'more');
     },{rootMargin:'280px'});
     observer.observe(more);
   }
@@ -91,7 +101,15 @@
     const ctrl=listing=new AbortController();
     root.setAttribute('aria-busy','true');
     try{
-      const doc=await read(u.href,'list',ctrl.signal);
+      // Navigation and infinite scroll must never install a snapshot from
+      // before the last click, even if its response arrived much later.
+      let doc,start;
+      do{
+        await settled();
+        if(ctrl.signal.aborted)return;
+        start=revision;
+        doc=await read(u.href,'list',ctrl.signal);
+      }while(start!==revision);
       if(ctrl.signal.aborted)return;
       counts(select('.dc-links',doc));
       if(append){
@@ -99,6 +117,7 @@
         if(!grid||!extra||Number(extra.dataset.page)!==Number(grid.dataset.page)+1)
           throw Error('Каталог изменился. Обновите страницу.');
         grid.dataset.page=extra.dataset.page;
+        restorePacks(extra);
         grid.append(...extra.children);
         if(more)select('.dc-more').replaceWith(more);
         else select('.dc-more').remove();
@@ -280,7 +299,29 @@
     select('.dc-filter-body',form).scrollTop=0;
     previewFilters(form);
   }
-  function choose(card,id){
+  function restorePacks(container){
+    const packs=history.state?.dcPacks;
+    for(const card of all('.dc-card[data-group]',container)){
+      const id=packs?.[card.dataset.group];
+      if(id&&id!==card.dataset.product&&!card.classList.contains('dc-detail'))choose(card,id,false);
+      for(const pane of all('.dc-actions',card))markPack(pane);
+    }
+  }
+  function markPack(controls){
+    const pack=select(`[data-pack="${controls.dataset.actions}"]`,controls.closest('.dc-card'));
+    if(!pack)return;
+    const qty=select('.dc-step [name=qty]',controls)?.value;
+    const liked=select('[name=favoriteState]',controls)?.value==='0';
+    const saved=[qty&&'×'+qty,liked&&'♥'].filter(Boolean).join(' ');
+    if(saved){
+      pack.dataset.saved=saved;
+      pack.setAttribute('aria-label',[pack.textContent.trim(),qty&&'В корзине · '+qty,liked&&'В избранном'].filter(Boolean).join(', '));
+    }else{
+      delete pack.dataset.saved;
+      pack.removeAttribute('aria-label');
+    }
+  }
+  function choose(card,id,remember=true){
     const target=all('.dc-pane',card).find(el=>el.dataset.item===id);
     if(!target)return;
     for(const pane of all('.dc-pane',card))pane.hidden=pane!==target;
@@ -295,6 +336,10 @@
         target.searchParams.set('id',id);target.searchParams.delete('pic');
         field.value=target.pathname+target.search;
       }
+    }else if(remember&&card.dataset.group){
+      // Scope the selection to this result page, including reload/back.
+      const dcPacks={...history.state?.dcPacks,[card.dataset.group]:id};
+      history.replaceState({...history.state,dcPacks},'',location.href);
     }
   }
   function showPhoto(dot){
@@ -346,37 +391,104 @@
     swiped=photo;
     showPhoto(dots[(current+(dx<0?1:-1)+dots.length)%dots.length]);
   });
-  // Keep errors on-screen. Do not retry a write after a lost response.
-  async function save(form,button){
-    if(!button||writing)return;
-    writing=true;message();
-    const controls=form.closest('.dc-actions');
-    const id=controls.dataset.actions;
-    const data=new URLSearchParams(new FormData(form));
-    data.set(button.name,button.value);
-    button.disabled=true;
-    try{
-      const r=await fetch(form.getAttribute('action'),{method:'POST',body:data,credentials:'same-origin'});
-      if(!r.ok||!r.redirected||!['/profile','/cart'].includes(new URL(r.url).pathname)){
-        const doc=new DOMParser().parseFromString(await r.text(),'text/html');
-        throw Error(doc.querySelector('[role=alert]')?.textContent||'Не удалось сохранить изменение. Проверьте корзину и обновите страницу.');
-      }
-      const kind=select('.dc-search [name=kind]').value;
-      const current=await read('/catalog?'+new URLSearchParams({kind,id}),'list');
-      const updated=all('.dc-actions',current).find(el=>el.dataset.actions===id);
-      if(!updated)throw Error('Товар недоступен. Обновите страницу.');
-      if(controls.isConnected){
-        controls.replaceWith(updated);
-        const focus=all('button',updated).find(b=>b.value===button.value)||select('.dc-step button:last-child,.dc-add button',updated);
-        if(focus)focus.focus({preventScroll:true});
-      }
-      const links=select('.dc-links',current);
-      if(links){counts(links);select('.dc-links')?.replaceWith(links)}
-    }catch(error){message(error.message||'Проверьте, сохранились ли изменения.')}
-    finally{
-      writing=false;button.disabled=false;
+  function controlsFor(id){
+    return select(`.dc-actions[data-actions="${id}"]`);
+  }
+  function progress(id){
+    const controls=controlsFor(id);
+    if(!controls)return;
+    const queue=pending.filter(job=>job.id===id);
+    const heart=select('.dc-favorite button',controls);
+    if(heart){
+      const like=queue.reverse().find(job=>job.like)?.like;
+      heart.toggleAttribute('data-pending',!!like);
+      if(like)heart.setAttribute('aria-pressed',String(like==='1'));
+      else heart.setAttribute('aria-pressed',String(heart.form.elements.favoriteState.value==='0'));
+    }
+    const cart=select('.dc-add,.dc-step',controls);
+    if(cart)cart.setAttribute('aria-busy',String(queue.some(job=>!job.like)));
+  }
+  function refreshControls(id,fragment){
+    const links=select('.dc-links',fragment),current=select('.dc-links');
+    if(links&&current){
+      // Preserve the user's repeat-order form. No order history needs to
+      // be read to refresh just the two account counters.
+      counts(links);
+      current.dataset.cartCount=links.dataset.cartCount;
+      for(const link of all('a',links))select(`a[href="${link.getAttribute('href')}"]`,current)?.replaceWith(link);
+    }
+    const controls=controlsFor(id),updated=select('.dc-actions',fragment);
+    if(!updated||updated.dataset.actions!==id)throw Error('Товар недоступен. Обновите страницу.');
+    if(!controls)return;
+    const active=controls.contains(document.activeElement)&&document.activeElement;
+    controls.replaceWith(updated);
+    markPack(updated);
+    if(active){
+      const focus=all('button',updated).find(b=>b.value===active.value)||select('.dc-step button:last-child,.dc-add button',updated);
+      focus?.focus({preventScroll:true});
     }
   }
+  async function apply(job){
+    const {data,id}=job;
+    let path=job.path;
+    if(path==='/cart'){
+      // Use the last acknowledged quantity, not one copied by every tap
+      // from the same original button while the first POST was in flight.
+      const controls=controlsFor(id);
+      if(!controls)throw Error('Фасовка недоступна. Обновите страницу.');
+      const qty=select('.dc-step [name=qty]',controls)?.value;
+      if(qty)data.set('qty',qty);
+      else if(select('.dc-add',controls)){
+        if(data.get('action')==='less')return;
+        path='/cart/add';
+        data.delete('action');data.delete('qty');
+      }
+    }
+    const r=await fetch(path,{method:'POST',body:data,credentials:'same-origin',redirect:'error',
+      headers:{'X-LL-Catalog':'action'},keepalive:true});
+    const fragment=fragmentOf(await r.text(),'action');
+    if(!r.ok)throw Error('Не удалось сохранить изменение. Обновите страницу.');
+    refreshControls(id,fragment);
+  }
+  // Serialise the existing form submissions, keeping their SKU and intent.
+  // Never retry a write automatically after an ambiguous network failure.
+  function save(form,button){
+    if(!button)return;
+    const id=form.closest('.dc-actions').dataset.actions;
+    const data=new URLSearchParams(new FormData(form));
+    data.set(button.name,button.value);
+    const like=form.matches('.dc-favorite')?(button.getAttribute('aria-pressed')==='true'?'0':'1'):null;
+    if(like)data.set('favoriteState',like);
+    const job={id,data,like,path:form.getAttribute('action')};
+    if(!pending.length)message();
+    pending.push(job);
+    revision++;
+    progress(id);
+    writes=writes.then(async()=>{
+      try{await apply(job)}
+      catch(error){
+        message(error instanceof TypeError?'Нет подтверждения. Проверьте корзину и избранное, обновив страницу.':error.message);
+      }finally{
+        pending.shift();
+        progress(id);
+      }
+    });
+  }
+  document.addEventListener('click',async event=>{
+    if(!pending.length||event.defaultPrevented||event.button||event.ctrlKey||event.metaKey||event.shiftKey||event.altKey)return;
+    const link=event.target.closest('a[href]');
+    if(!link||link.target||link.origin!==location.origin)return;
+    event.preventDefault();
+    await settled();
+    if(status.hidden)location.assign(link.href);
+  });
+  document.addEventListener('submit',async event=>{
+    if(!pending.length||event.defaultPrevented)return;
+    event.preventDefault();
+    const {target,submitter}=event;
+    await settled();
+    if(status.hidden&&target.isConnected)target.requestSubmit(submitter||undefined);
+  });
   root.addEventListener('submit',event=>{
     const f=event.target;
     if(f.matches('.dc-search,#dc-filters')){event.preventDefault();load(formPath(f))}
@@ -451,6 +563,7 @@
     select('span',toggle).textContent=asList?'Плиткой':'Списком';
   }
   function setup(){
+    restorePacks(root);
     all('.dc-weight').forEach(el=>draw(el));
     const panel=select('.dc-filters');
     if(panel&&typeof panel.showModal==='function'){

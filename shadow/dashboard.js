@@ -60,6 +60,7 @@ function settings(profile,data,snapshot,availability,cityNonce,error){
         const p=customerProduct(snapshot,id,profile.role);
         return html`<form class="ll-event" action="/profile" method="post">
           ${token}<input type="hidden" name="id" value="${id}">
+          <input type="hidden" name="favoriteState" value="0">
           ${p?html`<div><a href="/catalog?kind=${profile.role}&amp;id=${id}">${p.name} · ${p.pack}</a>
             ${warehouse&&require('./storefront').stock(p,availability?.stocks,warehouse)}</div>`:html`<span>Товар недоступен</span>`}
           <button class="quiet" name="action" value="favorite">Убрать</button></form>`;
@@ -73,11 +74,16 @@ function update({profile,data,snapshot,b}){
     for(const key of ['name','breed','city','street'])data[key]=text(b[key]);
     return '/account';
   }
-  if(b.action==='favorite'&&/^[1-9]\d{0,9}$/.test(b.id)){
+  if(b.action==='favorite'&&typeof b.id==='string'&&/^[1-9]\d{0,9}$/.test(b.id)&&Number(b.id)<=2147483647){
     const id=Number(b.id),found=data.favorites.includes(id);
-    if(found)data.favorites=data.favorites.filter(k=>k!==id);
-    else if(data.favorites.length<100&&customerProduct(snapshot,id,profile.role))data.favorites.push(id);
-    else return null;
+    // Only forms loaded before the rollout still request a toggle.
+    const state=b.favoriteState===undefined?(found?'0':'1'):b.favoriteState;
+    if(state!=='0'&&state!=='1')return null;
+    if(state==='1'&&!found){
+      if(data.favorites.length>=100||!customerProduct(snapshot,id,profile.role))return null;
+      data.favorites.push(id);
+    }
+    if(state==='0'&&found)data.favorites=data.favorites.filter(k=>k!==id);
     return '/profile#favorites';
   }
   if(b.action==='add'&&text(b.title)&&data.entries.length<100){

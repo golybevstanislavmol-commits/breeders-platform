@@ -166,6 +166,7 @@ html:has(.dc-sheet[open]){overflow:hidden}
 #ll-catalog .dc-card h2{order:2;letter-spacing:-.018em;font-size:clamp(14px,1.02vw,16px);line-height:1.26;overflow-wrap:anywhere}
 #ll-catalog .dc-card h2 a{color:inherit;font-weight:710;display:block}
 .dc-packs{order:3;display:flex;gap:5px;align-items:center;flex-wrap:wrap}
+#ll-catalog .dc-packs [data-saved][aria-pressed=false]::after{content:attr(data-saved);color:var(--dc-accent);font-size:11px;font-weight:710}
 #ll-catalog .dc-packs :is(a,button){border:1px solid #bcd7eb;color:var(--dc-ink);display:inline-grid;place-items:center;text-align:center;font-size:12px;line-height:1.16;padding:5px clamp(6px,.68vw,11px);border-radius:10px;min-height:28px}
 .dc-sku{order:4;font-size:12px}
 .dc-stock{order:5;font-size:12px;line-height:1.24;margin-top:auto;padding:4px 0;border-block:1px solid #ddecf6}
@@ -200,6 +201,8 @@ html:has(.dc-sheet[open]){overflow:hidden}
 #ll-catalog .dc-favorite{position:absolute;top:10px;right:11px}
 #ll-catalog .dc-favorite button{display:flex;align-items:center;justify-content:center;width:36px;height:36px;padding:0;background:white;color:var(--dc-accent);border-radius:50%;border:1px solid var(--dc-line)}
 #ll-catalog .dc-favorite [aria-pressed=true] svg{fill:currentColor}
+#ll-catalog .dc-actions :is(.dc-favorite [data-pending],form[aria-busy=true]){opacity:.72;cursor:progress}
+#ll-catalog .dc-actions form[aria-busy=true] button{cursor:progress}
 .dc-back,.dc-updated,.dc-more{display:block;margin-block:18px}
 .dc-more{padding:13px;text-align:center;background:var(--dc-soft);border-radius:12px}
 .dc-empty p{margin-bottom:14px}

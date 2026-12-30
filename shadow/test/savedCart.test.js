@@ -1,0 +1,225 @@
+'use strict';
+// Only loopback HTTP, synthetic customers and a private, disposable SQLite file.
+const test=require('node:test');
+const assert=require('node:assert/strict');
+const {randomBytes,randomUUID}=require('node:crypto');
+const {mkdtempSync,rmSync}=require('node:fs');
+const {tmpdir}=require('node:os');
+const {join}=require('node:path');
+const {openStore}=require('../store');
+const {build}=require('../catalog');
+const {web}=require('../http');
+
+async function fixture(t){
+  const dir=mkdtempSync(join(tmpdir(),'ll-saved-cart-')),file=join(dir,'mirror.sqlite');
+  const secret=randomBytes(32).toString('base64url');
+  const rows=[11,12].map(id=>({id,sku:'S-'+id,name:'Корм '+id,brand:'Тест',pack:'1 кг',cents:10500,
+    linked:true,onec_ref:randomUUID(),onec_pack:randomUUID(),onec_units:1}));
+  const snapshot=build({source:'test',readOnly:true,expected:rows.length,rows},'test',Date.now());
+  const admin={id:'1',epoch:'2'},access={
+    login:async(name,password)=>name==='root'&&password==='test'?{...admin}:null,
+    current:async user=>user.id===admin.id&&user.epoch===admin.epoch
+  };
+  const customers=[15,16].map(id=>({id,name:'Клиент '+id,role:'breeder',phone:'+790000000'+id,verified:[],epoch:4}));
+  const identities=new Map(customers.map(u=>[u.phone,{id:String(u.id),role:u.role,live:true,customerId:u.id,
+    epoch:String(u.epoch),staffEpoch:'2',version:'rev-'+u.id}]));
+  const liveAccess={
+    login:async(name,password)=>password==='test'&&identities.get(name)||null,
+    current:async user=>[...identities.values()].some(u=>u.id===user.id&&u.version===user.version)
+  };
+  const desk={warehouses:[{id:'Варшавка',name:'Москва'}],options:async()=>({pickup:[]})};
+  let server,store,origin;
+  async function close(){
+    if(server)await new Promise(resolve=>{server.close(resolve);server.closeAllConnections()});
+    store?.close();
+    server=store=null;
+  }
+  t.after(async()=>{await close();rmSync(dir,{recursive:true,force:true})});
+  async function restart(){
+    await close();
+    store=openStore(file,secret);
+    const history=require('../historySync').create(store,{},{
+      load:async()=>({customers,orders:[],contacts:[],managers:[]}),direct:{refresh:async x=>x}});
+    await history.refresh();
+    assert.equal(history.state(),'ready');
+    server=web({store,access,liveAccess,history,desk,catalog:()=>snapshot,status:()=>store.status()});
+    await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+    origin='http://127.0.0.1:'+server.address().port;
+  }
+  await restart();
+  async function visit(path,expected,session,fields,headers={}){
+    const response=await fetch(origin+path,{redirect:'manual',headers:{origin,cookie:session?.cookie||'',...headers},
+      ...(fields&&{method:'POST',body:new URLSearchParams({token:session?.token||'',...fields})})});
+    const body=await response.text();
+    assert.equal(response.status,expected,path);
+    return {body,cookie:response.headers.get('set-cookie')?.split(';')[0]||session?.cookie,
+      token:body.match(/name="token" value="([^"]+)"/)?.[1],to:response.headers.get('location')};
+  }
+  async function login(phone,password='test'){
+    const session=await visit('/login',303,null,{phone,password});
+    return visit('/account',200,session);
+  }
+  async function issue(root,role,version='none'){
+    const {body}=await visit('/roles',200,root,{role,action:'issue',version});
+    const password=body.match(/<label>Пароль<input value="([\w-]{43})"/)[1];
+    return ()=>login('shadow.'+role,password);
+  }
+  const add=(session,kind,id=11)=>visit('/cart/add',303,session,{kind,id});
+  async function check(session,expected){
+    const {body}=await visit('/cart',200,session);
+    const lines=[...body.matchAll(/id="line-(\d+)"[\s\S]*?name="qty"[^>]*value="(\d+)"/g)];
+    assert.deepEqual(Object.fromEntries(lines.map(([,id,qty])=>[id,Number(qty)])),expected);
+    if(!lines.length)assert.match(body,/Корзина пуста/);
+  }
+  return {restart,visit,login,issue,add,check,admin,customers,snapshot,desk,version:role=>store.profiles.get(role).version};
+}
+
+test('Обновление карточки соблюдает права, не принимает подменённые формы и возвращает ошибки без изменения корзины',async t=>{
+  const {login,issue,visit,check}=await fixture(t);
+  const root=await login('root'),owner=await (await issue(root,'owner'))();
+  const headers={'x-ll-catalog':'action'},fields={id:11,kind:'owner'};
+  await visit('/cart/add',403,owner,{...fields,token:'old'},headers);
+  await visit('/cart/add',403,owner,{...fields,kind:'breeder'},headers);
+  await visit('/cart/add',400,root,fields,headers);
+  await visit('/profile',400,owner,{action:'favorite',id:11},headers);
+  await visit('/profile',400,owner,{action:'save',name:'Тест'},headers);
+  await check(owner,{});
+  const added=await visit('/cart/add',200,owner,fields,headers);
+  assert.equal(added.to,null);
+  assert.match(added.body,/data-dc-fragment="action"/);
+  assert.doesNotMatch(added.body,/<header|dc-grid|dc-gallery/);
+  await visit('/cart',400,owner,{...fields,action:'remove'},headers);
+  const conflict=await visit('/cart',409,owner,{...fields,action:'more',qty:2},headers);
+  assert.match(conflict.body,/Количество изменилось/);
+  await check(owner,{11:1});
+});
+
+test('Корзины владельца и заводчика раздельны и сохраняются после выхода и перезапуска',async t=>{
+  const {restart,visit,login,issue,add,check}=await fixture(t);
+  const root=await login('root'),owner=await issue(root,'owner'),breeder=await issue(root,'breeder');
+  const a=await owner(),b=await breeder();
+  await add(a,'owner');
+  await add(b,'breeder',12);
+  await visit('/cart',303,b,{action:'save',kind:'breeder',id:12,qty:3});
+  await visit('/profile',303,b,{action:'favorite',favoriteState:'1',id:12});
+  await visit('/logout',303,a,{});
+  await check(await owner(),{11:1});
+  await restart();
+  await check(await owner(),{11:1});
+  const restored=await breeder();
+  assert.match(restored.body,/<sup class="ll-cart-count">3<\/sup>/);
+  await check(restored,{12:3});
+  assert.match((await visit('/catalog',200,restored)).body,/value="favorite" aria-pressed="true"/);
+});
+
+test('Новый пароль тестовой роли и смена администратора не дают доступ к прежней корзине',async t=>{
+  const {login,issue,add,check,admin,version,visit}=await fixture(t);
+  const root=await login('root'),original=await issue(root,'owner'),first=await original();
+  await add(first,'owner');
+  const renewed=await issue(root,'owner',version('owner')),second=await renewed();
+  await visit('/cart',403,first);
+  await check(second,{});
+  await add(second,'owner',12);
+  admin.id='2';
+  const next=await issue(await login('root'),'owner');
+  await check(await next(),{});
+});
+
+test('После восстановления корзины покупатель подтверждает изменение цены один раз',async t=>{
+  const {restart,visit,login,issue,add,snapshot}=await fixture(t);
+  const owner=await issue(await login('root'),'owner');
+  await add(await owner(),'owner');
+  snapshot.products.find(p=>p.id===11).owner+=100;
+  await restart();
+  const current=await owner();
+  assert.match((await visit('/checkout',409,current)).body,/Принять новые цены/);
+  await visit('/cart',303,current,{kind:'owner',action:'accept'});
+  await visit('/checkout',200,await owner());
+});
+
+test('Два сеанса суммируют добавления и видят удаление, в том числе после перезапуска',async t=>{
+  const {restart,visit,login,issue,add,check}=await fixture(t);
+  const owner=await issue(await login('root'),'owner');
+  const a=await owner(),b=await owner();
+  await Promise.all([add(a,'owner'),add(b,'owner')]);
+  await check(a,{11:2});
+  await check(b,{11:2});
+  await visit('/cart',303,b,{kind:'owner',action:'remove',id:11});
+  await check(a,{});
+  await restart();
+  await check(await owner(),{});
+});
+
+test('Изменение состава во втором сеансе отменяет подтверждение ранее открытой формы',async t=>{
+  const {visit,login,issue,add,check}=await fixture(t);
+  const breeder=await issue(await login('root'),'breeder');
+  const a=await breeder(),b=await breeder();
+  await add(a,'breeder');
+  const review=async()=>{
+    const {body}=await visit('/checkout',200,a);
+    const key=body.match(/name="key" value="([^"]+)"/)[1];
+    return {kind:'breeder',key,method:'delivery',city:'Москва',street:'Тестовая, 3',payment:'online'};
+  };
+  const old=await review();
+  await add(b,'breeder',12);
+  await visit('/checkout',409,a,old);
+  await check(a,{11:1,12:1});
+  assert.equal((await visit('/checkout',303,a,await review())).to,'/purchases');
+  await check(b,{});
+  await check(await breeder(),{});
+});
+
+test('Во время подтверждения состав защищён от правок из другого сеанса, после ошибки его можно менять',async t=>{
+  const {visit,login,issue,add,check,desk}=await fixture(t);
+  const owner=await issue(await login('root'),'owner');
+  const a=await owner(),b=await owner();
+  await add(a,'owner');
+  desk.options=async()=>({pickup:[{point:'Пункт',city:'Москва',address:'Тестовая, 3'}]});
+  const {body}=await visit('/checkout',200,a);
+  const key=body.match(/name="key" value="([^"]+)"/)[1];
+  let concurrent;
+  desk.options=async()=>{
+    concurrent=await visit('/cart/add',409,b,{kind:'owner',id:12});
+    return {pickup:[]};
+  };
+  await visit('/checkout',409,a,{kind:'owner',key,payment:'qr_cash',method:'pickup',point:0});
+  assert.match(concurrent.body,/Заказ уже оформляется/);
+  await check(b,{11:1});
+  await add(b,'owner',12);
+  await check(a,{11:1,12:1});
+});
+
+test('Рабочий вход сохраняет корзину отдельно от другого покупателя и просмотра администратором',async t=>{
+  const {restart,visit,login,customers,add,check}=await fixture(t);
+  const [first,second]=customers;
+  const buyer=await login(first.phone);
+  await add(buyer,'breeder');
+  await check(await login(second.phone),{});
+  await restart();
+  const root=await login('root');
+  const preview=async(session,customer)=>{
+    await visit('/preview',303,session,{action:'start',role:'breeder',subject:'u'+customer.id});
+    return visit('/account',200,session);
+  };
+  const view=await preview(root,first);
+  await check(view,{});
+  await add(view,'breeder',12);
+  await check(view,{12:1});
+  const next=await preview(view,second);
+  await check(next,{});
+  await check(await preview(next,first),{});
+  await check(await login(first.phone),{11:1});
+  await check(await login(second.phone),{});
+});
+
+test('Приглашение и рабочий вход одного покупателя имеют независимые корзины',async t=>{
+  const {visit,login,customers,add,check}=await fixture(t);
+  const [buyer]=customers;
+  const grant=await visit('/history/access',200,await login('root'),{action:'issue',version:'none',
+    uid:buyer.id,role:buyer.role,stamp:require('../history').stamp(buyer)});
+  const password=grant.body.match(/<label>Пароль<input readonly value="([\w-]{43})"/)[1];
+  const personal=()=>login('customer.'+buyer.id,password);
+  await add(await personal(),'breeder');
+  await check(await login(buyer.phone),{});
+  await check(await personal(),{11:1});
+});

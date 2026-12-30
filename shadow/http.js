@@ -54,6 +54,7 @@ function web({store,desk,history,status,catalog=()=>null,photos,audit=()=>null,i
   if(liveAccess&&(training||!liveAccess.login||!liveAccess.current))throw Error('LIVE_ACCESS');
   if(orders&&!liveAccess)throw Error('V2_ORDERS');
   const sessions=new Map();
+  const attachCart=require('./savedCart').create(store.profiles);
   const accounts=require('./accounts').create({access,profiles:training?null:store.profiles,
     expire(role){
       for(const [id,s] of sessions)if(!s.admin&&s.identity.id===roles.loginName(role))sessions.delete(id);
@@ -348,6 +349,11 @@ function web({store,desk,history,status,catalog=()=>null,photos,audit=()=>null,i
     }
     const {role,profile}=session;
     let requestCatalog,orderAccess=null;
+    const catalogAction=post&&catalogMode==='action';
+    if(catalogAction&&(training||!roles.shopper(role)||!(
+      path==='/cart/add'||path==='/cart'&&['more','less'].includes(b.action)||
+      path==='/profile'&&b.action==='favorite'&&['0','1'].includes(b.favoriteState)
+    )))return send(400);
     const personalKey=session.identity.live?'personal/live/'+session.identity.id+'/'+role:
       session.identity.temporary?'personal/'+session.identity.id:
       session.identity.customerId?'personal/member/'+session.identity.customerId:'personal/'+role;
@@ -389,7 +395,7 @@ function web({store,desk,history,status,catalog=()=>null,photos,audit=()=>null,i
           return send(409,'История недоступна. Обновите страницу.','text/plain');
         profile.readOnly=false;
         profile.customerName=buyer.name;
-        if(path!=='/shop-city'&&(!query||!['suggest','filters'].includes(catalogMode))){
+        if(!catalogAction&&path!=='/shop-city'&&(!query||!['suggest','filters'].includes(catalogMode))){
           requestCatalog=catalog();
           profile.purchases=require('./history').purchases(index,uid,requestCatalog,!!session.customer);
           if(!query)profile.statistics=require('./historyView').summary(index.forUser(uid));
@@ -403,11 +409,16 @@ function web({store,desk,history,status,catalog=()=>null,photos,audit=()=>null,i
       const savePersonal=data=>{
         if(!session.customer)store.profiles.set(personalKey,{version:session.identity.version,data});
       };
+      let storage;
       if(roles.shopper(role)){
         const cities=require('./shopCity');
         cities.prepare(profile,desk?.warehouses,registered);
         if(path==='/shop-city')return cities.change({profile,b,send,redirect,save:savePersonal});
+        if(!['suggest','filters'].includes(catalogMode)||!query)storage=attachCart(session,personalKey);
       }
+      const changed=(to,snapshot)=>catalogAction?send(200,require('./storefront').action({
+        snapshot,profile,role,token:t,id:b.id
+      }).content):redirect(to);
       if(!post&&path.startsWith('/v2/orders/')){
         if(!orderAccess||!orders)return send(404);
         res.setHeader('Referrer-Policy','no-referrer');
@@ -437,11 +448,11 @@ function web({store,desk,history,status,catalog=()=>null,photos,audit=()=>null,i
         const orders=path==='/account'&&roles.staff(role);
         const snapshot=catalog();
         return require('./dashboard').show({path,profile,post,b,store,snapshot,applicationBox,send,cityNonce,
-          availability:path==='/profile'&&profile.favorites?.length&&snapshot&&desk?.availability?.(snapshot),
+          availability:!catalogAction&&path==='/profile'&&profile.favorites?.length&&snapshot&&desk?.availability?.(snapshot),
           index:orders&&history?.current(),phoneNonce:orders&&scriptNonce(),
           redirect:to=>{
             if(post&&path==='/profile')savePersonal(profile.personal);
-            return redirect(to);
+            return changed(to,snapshot);
           }});
       }
       if(!roles.staff(role)){
@@ -453,7 +464,8 @@ function web({store,desk,history,status,catalog=()=>null,photos,audit=()=>null,i
           const snapshot=catalog();
           const current=()=>session===sessions.get(sid)&&session.expires>clock()&&(!selected||selected.current());
           return require('./shop').handle({session:profile,orderAccess,orders,role,kind,path,post,b,snapshot,historyFilter,cityNonce,
-            availability:snapshot&&desk?.availability?.(snapshot),checkout,desk,sid,send,redirect,current})
+            availability:snapshot&&desk?.availability?.(snapshot),checkout,desk,sid,send,
+            redirect:to=>changed(to,snapshot),current,storage})
             .catch(()=>send(503,'Не удалось проверить заказ. Обновите корзину и повторите попытку.','text/plain'));
         }else return send(403);
       }

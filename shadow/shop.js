@@ -265,7 +265,7 @@ async function prepare(b,quote,cart,desk){
   if(!fields.city||!fields.street)return {error:'Укажите населённый пункт, улицу и дом.'};
   return {fields,receiving:'Курьером · '+fields.city};
 }
-async function handle({session,orderAccess,orders,role,kind,path,post,b,snapshot,availability,checkout,desk,sid,send,redirect,current,historyFilter,cityNonce}){
+async function handle({session,orderAccess,orders,role,kind,path,post,b,snapshot,availability,checkout,desk,sid,send,redirect,current,historyFilter,cityNonce,storage}){
   const working=!!(orderAccess&&orders);
   const active=()=>current()&&Object.hasOwn(kinds,kind)&&role===kind&&session.role===kind&&
     (!session.shop||session.shop.kind===kind);
@@ -301,7 +301,7 @@ async function handle({session,orderAccess,orders,role,kind,path,post,b,snapshot
     delete state.notice;
     return result;
   }
-  if(state.busy)return showCart('Заказ уже оформляется. Дождитесь результата.');
+  if(state.busy||storage?.busy())return showCart('Заказ уже оформляется. Дождитесь результата.');
   if(repeating){
     if(!orderToRepeat||!repeatDocument&&(!b.key||b.key!==orderToRepeat.repeatKey))return showCart('Откройте «Мои заказы» и выберите заказ заново.');
     if(!ready(snapshot))return showCart('Не удалось обновить каталог. Попробуйте позже.',503);
@@ -309,6 +309,7 @@ async function handle({session,orderAccess,orders,role,kind,path,post,b,snapshot
     if(!repeatPurchase(state,orderToRepeat,snapshot,products,kind))
       return showCart(html`Не удалось перенести товары. Проверьте фасовки и цены в каталоге или освободите место в корзине.
         ${repeatDocument&&history.replacement(kind)}`);
+    storage?.save();
     return redirect('/cart');
   }
   if(post&&(path==='/cart/add'||path==='/cart')){
@@ -337,6 +338,7 @@ async function handle({session,orderAccess,orders,role,kind,path,post,b,snapshot
       else return showCart('Укажите от 1 до 999 упаковок.',422);
     }else return send(400);
     delete state.quote;
+    storage?.save();
     return redirect(results?results+'#product-'+id:'/cart');
   }
   if(path!=='/checkout')return send(404);
@@ -345,7 +347,7 @@ async function handle({session,orderAccess,orders,role,kind,path,post,b,snapshot
   const showCheckout=(quote,error,status=422)=>page('Оформление заказа',html`${picker(session,'/checkout',cityNonce)}
     ${checkoutView({cart,kind,hidden,quote,working,values:post?b:{
       city:session.personal?.city||warehouseLabel(orderWarehouse)||'Москва',street:session.personal?.street||''}})}`,error?status:200,error);
-  const reviewed=quote=>state.quote===quote&&quote.orderWarehouse===session.orderWarehouse;
+  const reviewed=quote=>state.quote===quote&&quote.orderWarehouse===session.orderWarehouse&&(!storage||storage.current());
   const expired=()=>showCart('Форма устарела. Проверьте корзину и откройте оформление заново.');
   if(!post){
     // A simultaneous add, remove, or quantity update revokes this review,
@@ -364,6 +366,7 @@ async function handle({session,orderAccess,orders,role,kind,path,post,b,snapshot
   const quote=state.quote;
   if(!quote?.points||quote.key!==b.key||!reviewed(quote))return expired();
   state.busy=true;
+  storage?.begin();
   try{
     const prepared=await prepare(b,quote,cart,desk);
     if(!active())return send(403);
@@ -395,6 +398,7 @@ async function handle({session,orderAccess,orders,role,kind,path,post,b,snapshot
       const created=await orders.submit({channel:'shop',session:orderAccess,key:b.key,buyer:{id,kind},record,snapshot});
       state.lines.clear();
       delete state.quote;
+      storage?.save();
       return active()?redirect(created.path):send(403);
     }
     state.history.unshift({number:++state.sequence,date:new Date().toISOString(),total:cart.total,
@@ -402,11 +406,12 @@ async function handle({session,orderAccess,orders,role,kind,path,post,b,snapshot
     state.lines.clear();
     state.showTrial=true;
     delete state.quote;
+    storage?.save();
     return redirect('/purchases');
   }catch(e){
     if(e.public)return showCheckout(quote,e.message,409);
     return showCart('Оформление временно недоступно. Корзина сохранена.',503);
-  }finally{delete state.busy}
+  }finally{delete state.busy;storage?.end()}
 }
 function catalogTotal(session,snapshot){
   const kind=session?.role;

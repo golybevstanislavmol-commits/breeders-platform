@@ -1,0 +1,84 @@
+'use strict';
+
+const {test}=require('node:test');
+const assert=require('node:assert/strict');
+const {build}=require('../catalog');
+const {action,render}=require('../storefront');
+const {show}=require('../dashboard');
+const shop=require('../shop');
+
+function fixture(role='owner'){
+  const rows=[1,2,3].map(id=>({id,sku:'Test-'+id,brand:'KLATZ!',name:'Сухой корм для кошек',
+    category:'dry',pet:'cat',variant_group:12,pack:id+' кг',cents:id*10000,linked:true,
+    onec_ref:'private-ref',onec_pack:'private-pack-'+id,onec_units:1}));
+  const snapshot=build({source:'test',readOnly:true,expected:rows.length,rows},'test',Date.now());
+  snapshot.products[1].owner=25000;
+  const token='local',favorites=[];
+  const profile={role,token,personal:{entries:[],favorites},favorites,
+    orderWarehouse:'Варшавка',warehouses:[{id:'Варшавка',name:'Москва'}]};
+  const ctx={snapshot,profile,role,token};
+  const callbacks={send:(code,body)=>({code,body}),redirect:to=>({to})};
+  const settings=b=>show({...ctx,...callbacks,path:'/profile',post:!!b,b});
+  const favorite=(favoriteState,id='2')=>settings({id,action:'favorite',favoriteState});
+  const add=id=>shop.handle({...ctx,...callbacks,session:profile,kind:role,current:()=>true,
+    path:'/cart/add',post:true,b:{token,kind:role,id}});
+  const grid=query=>render({...ctx,query:new URLSearchParams(query)}).content;
+  const fragment=(id='2')=>action({...ctx,id}).content;
+  return {snapshot,profile,settings,favorite,add,grid,fragment};
+}
+
+for(const role of ['owner','breeder']){
+  test(role+' · Повторное сохранение или удаление избранного сохраняет заданное состояние',()=>{
+    const {snapshot,profile,settings,favorite,fragment}=fixture(role);
+    assert.match(fragment(),/name="favoriteState" value="1"[^<]*<button [^>]*value="favorite" aria-pressed="false"/);
+    for(let i=0;i<2;i++)assert.equal(favorite('1').to,'/profile#favorites');
+    assert.deepEqual(profile.favorites,[2]);
+    assert.match(fragment(),/name="favoriteState" value="0"[^<]*<button [^>]*value="favorite" aria-pressed="true"/);
+    assert.match(settings().body,/name="favoriteState" value="0"[\s\S]*value="favorite">Убрать/);
+    for(const state of ['','yes','01',' 0',null,['1']])assert.equal(favorite(state).code,422);
+    assert.deepEqual(profile.favorites,[2]);
+    snapshot.products.splice(1,1);
+    for(let i=0;i<2;i++)assert.equal(favorite('0').to,'/profile#favorites');
+    assert.equal(favorite('1').code,422);
+    assert.deepEqual(profile.favorites,[]);
+    assert.match(fragment(),/Избранное · 0/);
+    assert.doesNotMatch(fragment(),/dc-actions/);
+  });
+
+  test(role+' · В ответе одна фасовка и итоги всей корзины по цене своей роли',async()=>{
+    const {snapshot,add,favorite,grid,fragment}=fixture(role);
+    await add('1');await add('2');await add('2');
+    favorite('1');
+    const updated=fragment();
+    assert.match(updated,/^<div data-dc-fragment="action" data-warehouse="Варшавка">/);
+    assert.deepEqual(updated.match(/data-actions="\d+"/g),['data-actions="2"']);
+    assert.match(updated,/name="qty" value="2"/);
+    assert.match(updated,/data-cart-count="3"/);
+    assert.match(updated,/Избранное · 1/);
+    assert.match(updated,role==='owner'?/dc-amount">600 ₽/:/dc-amount">500 ₽/);
+    assert.ok(grid().includes(updated.match(/<div class="dc-links"[\s\S]*?<\/div>/)[0]));
+    assert.doesNotMatch(updated,/<img|dc-card|dc-pane|dc-packs|dc-grid|private-|Test-[13]/);
+    snapshot.products[1][role]+=100;
+    assert.match(fragment(),/Проверить цены/);
+    assert.match(fragment(),/Проверить корзину/);
+  });
+}
+
+test('Фасовка из корзины важнее избранного только в свободной выдаче покупателя',async()=>{
+  const {grid,add,favorite}=fixture();
+  assert.match(grid(),/data-group="12" data-product="1"/);
+  favorite('1','3');
+  assert.match(grid(),/data-group="12" data-product="3"/);
+  await add('2');
+  assert.match(grid(),/data-group="12" data-product="2"/);
+  assert.match(grid(),/data-pack="2" aria-pressed="true"/);
+  assert.match(grid(),/data-item="2"\s*>/);
+  for(const q of ['id=1','q=Test-1','qs=Test-1&q=Test-1','brand=KLATZ%21','sort=cheap']){
+    assert.match(grid(q),/data-group="12" data-product="1"/,q);
+  }
+  assert.match(grid('sort=expensive'),/data-group="12" data-product="3"/);
+  const manager=fixture('manager');
+  manager.profile.favorites.push(2);
+  assert.match(manager.grid(),/data-group="12" data-product="1"/);
+  assert.equal(manager.fragment(),'');
+});

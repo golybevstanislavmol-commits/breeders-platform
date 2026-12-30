@@ -1,0 +1,248 @@
+'use strict';
+
+// node --test test/catalogCart.browser.js
+// A real loopback server and a disposable account. Hold one write before
+// the server sees it so even a fast machine reproduces the race reliably.
+const test=require('node:test');
+const assert=require('node:assert/strict');
+const {randomBytes,randomUUID}=require('node:crypto');
+const {existsSync}=require('node:fs');
+const {chromium}=require('playwright');
+const {openStore}=require('../store');
+const {web}=require('../http');
+const {build}=require('../catalog');
+
+async function fixture(t,role){
+  const store=openStore(':memory:',randomBytes(32).toString('base64url'));
+  const rows=[1,2,3].map(id=>({
+    id,sku:'TEST-'+id,brand:'Лига',name:id===3?'Корм для кошек':'Корм для собак',
+    category:'dry',pet:id===3?'cat':'dog',pack:id===1?'1 кг':'10 кг',
+    variant_group:id===3?null:11,cents:10000*id,linked:true,
+    onec_ref:randomUUID(),onec_pack:randomUUID(),onec_units:1
+  }));
+  const snapshot=build({source:'test',readOnly:true,expected:rows.length,rows},'test',Date.now());
+  const warehouses=[{id:'Варшавка',name:'Москва'}];
+  const stocks=new Map(rows.map(p=>[p.id,{Варшавка:22}]));
+  const server=web({store,catalog:()=>snapshot,status:()=>({}),
+    desk:{warehouses,availability:()=>({stocks,at:snapshot.at})},
+    access:{login:async(user,pw)=>user==='admin'&&pw==='local'?{id:'admin',epoch:'1'}:null,
+      current:async()=>true}});
+  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+  const origin='http://127.0.0.1:'+server.address().port;
+  t.after(()=>{server.close();server.closeAllConnections();store.close()});
+  async function post(path,body,cookie=''){
+    return fetch(origin+path,{method:'POST',headers:{origin,cookie},redirect:'manual',body:new URLSearchParams(body)});
+  }
+  const admin=await post('/login',{phone:'admin',password:'local',role:'admin'});
+  const cookie=admin.headers.get('set-cookie').split(';')[0];
+  const account=await fetch(origin+'/account',{headers:{cookie}});
+  const token=(await account.text()).match(/name="token" value="([^"]+)"/)[1];
+  const issue=await post('/roles',{role,token,action:'issue',version:'none'},cookie);
+  const password=(await issue.text()).match(/<label>Пароль<input value="([\w-]{43})"/)[1];
+  const browser=await chromium.launch({
+    executablePath:process.env.CHROMIUM_PATH||(existsSync('/usr/bin/chromium')?'/usr/bin/chromium':undefined),
+    args:['--disable-background-networking','--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1']
+  });
+  t.after(()=>browser.close());
+  const mobile=role==='owner',errors=[];
+  async function login(){
+    const context=await browser.newContext({viewport:{width:mobile?390:1440,height:820},hasTouch:mobile,isMobile:mobile});
+    context.setDefaultTimeout(5000);
+    context.on('weberror',event=>errors.push(event.error().message));
+    const r=await context.request.post(origin+'/login',{headers:{origin},maxRedirects:0,
+      form:{phone:'shadow.'+role,password,role}});
+    assert.equal(r.status(),303);
+    return context.newPage();
+  }
+  return {origin,login,errors,press:button=>mobile?button.tap():button.click()};
+}
+
+async function held(page,url,first,during){
+  const gate=Promise.withResolvers();
+  const write=req=>req.method()==='POST'&&req.url()===url;
+  await page.route(url,async route=>{
+    await gate.promise;
+    await route.continue();
+  },{times:1});
+  try{
+    await Promise.all([page.waitForRequest(write),first()]);
+    await during();
+  }finally{
+    gate.resolve();
+  }
+}
+// Avoid treating an optimistic counter as confirmation. Wait for every
+// POST and fail on hidden redirects or a second GET for the same action.
+async function writes(page,paths,run){
+  const requests=[],statuses=[];
+  function collect(r){
+    if(['fetch','xhr'].includes(r.resourceType()))
+      requests.push([r.method(),new URL(r.url()).pathname,r.headers()['x-ll-catalog']]);
+  }
+  page.on('request',collect);
+  try{
+    await Promise.all([
+      page.waitForResponse(r=>r.request().method()==='POST'&&statuses.push(r.status())===paths.length),
+      run()
+    ]);
+    await page.locator('.dc-actions [data-pending], .dc-actions [aria-busy=true]').first().waitFor({state:'detached'});
+    assert.deepEqual(statuses,paths.map(()=>200));
+    assert.deepEqual(requests.sort(),paths.map(path=>['POST',path,'action']).sort());
+  }finally{
+    page.off('request',collect);
+  }
+}
+async function summary(page,quantity,rubles,favorites){
+  const links=page.locator('.dc-links[data-cart-count="'+quantity+'"]');
+  await links.waitFor();
+  assert.equal(await page.locator('.ll-cart-count').textContent(),String(quantity));
+  assert.equal((await links.locator('.dc-amount').textContent()).replace(/\s+/gu,''),rubles+'₽');
+  assert.equal((await links.locator('a[href="/profile#favorites"]').innerText()).trim(),'Избранное · '+favorites);
+}
+
+for(const role of ['owner','breeder'])test('Корзина и избранное · быстрые действия, фасовки, две вкладки и новый вход · '+role,async t=>{
+  const {origin,login,errors,press}=await fixture(t,role);
+  const page=await login(),catalog=origin+'/catalog';
+  const pane=id=>page.locator('[data-item="'+id+'"]:not([hidden])');
+  const favorite=(tab=page)=>tab.locator('[data-item="2"] .dc-favorite button');
+  const add=id=>pane(id).locator('.dc-add button');
+  const more=()=>press(pane(2).locator('.dc-step [value="more"]'));
+  const less=()=>press(pane(2).locator('.dc-step [value="less"]'));
+  async function selected(quantity,liked){
+    await pane(2).locator('.dc-step b').getByText(String(quantity),{exact:true}).waitFor();
+    assert.equal(await favorite().getAttribute('aria-pressed'),String(liked));
+    assert.equal(await page.locator('[data-pack="2"]').getAttribute('aria-pressed'),'true');
+    assert.equal(await page.locator('[data-pack="2"]').getAttribute('data-saved'),'×'+quantity+(liked?' ♥':''));
+    assert.equal(await page.locator('[data-pack="1"]').getAttribute('data-saved'),null);
+  }
+  await page.goto(catalog);
+  await press(page.locator('[data-pack="2"]'));
+  await writes(page,['/cart/add','/profile','/cart/add'],async()=>{
+    await held(page,origin+'/cart/add',()=>press(add(2)),async()=>{
+      await press(favorite());
+      await press(add(3));
+    });
+    await summary(page,2,500,1);
+    await selected(1,true);
+  });
+  assert.equal(await pane(3).locator('.dc-step b').innerText(),'1');
+  // A quick change of mind means two opposite intents, even though both
+  // taps are on the same DOM button before the first response.
+  await writes(page,['/profile','/profile'],()=>
+    held(page,origin+'/profile',()=>press(favorite()),()=>press(favorite())));
+  await selected(1,true);
+  await summary(page,2,500,1);
+  // 1 → 2 → 1 → 0 → 1. The last + must work after its row is gone.
+  await writes(page,['/cart','/cart','/cart','/cart/add'],()=>
+    held(page,origin+'/cart',more,async()=>{await less();await less();await more()}));
+  await selected(1,true);
+  await summary(page,2,500,1);
+  await writes(page,['/cart','/cart','/cart'],async()=>{
+    await held(page,origin+'/cart',more,async()=>{await more();await more()});
+    await summary(page,5,1100,1);
+    await selected(4,true);
+  });
+  await page.reload();
+  await selected(4,true);
+  await summary(page,5,1100,1);
+  await press(page.locator('[data-pack="1"]'));
+  await add(1).waitFor();
+  assert.equal(await page.locator('[data-pack="2"]').getAttribute('data-saved'),'×4 ♥');
+  await press(page.locator('[data-pack="2"]'));
+  await selected(4,true);
+
+  // An explicit filter wins over a remembered package, without overwriting it.
+  await page.goto(catalog+'?wmin=1000&wmax=1000');
+  await add(1).waitFor();
+  assert.equal(await pane(1).locator('.dc-favorite button').getAttribute('aria-pressed'),'false');
+  await page.goBack();
+  await selected(4,true);
+
+  // If the detail view renders before the write finishes, its original
+  // controls may be stale. The eventual result must reach the current view.
+  await held(page,origin+'/cart',more,()=>press(pane(2).locator('h2 a')));
+  await page.locator('.dc-detail').waitFor();
+  await summary(page,6,1300,1);
+  await selected(5,true);
+  await press(page.locator('.dc-back'));
+  await page.locator('.dc-grid').waitFor();
+  await selected(5,true);
+
+  // Two tabs independently ask to remove the same favorite.
+  const other=await page.context().newPage();
+  await other.goto(catalog+'?id=2');
+  assert.equal(await favorite(other).getAttribute('aria-pressed'),'true');
+  await writes(other,['/profile'],async()=>{
+    await held(other,origin+'/profile',()=>press(favorite(other)),async()=>{
+      await writes(page,['/profile'],async()=>{
+        await press(favorite());
+        await pane(2).locator('.dc-favorite [aria-pressed=false]').waitFor();
+      });
+    });
+    await other.locator('.dc-favorite [aria-pressed=false]:visible').waitFor();
+  });
+  await other.reload();
+  assert.equal(await favorite(other).getAttribute('aria-pressed'),'false');
+  await page.reload();
+  await selected(5,false);
+  await summary(page,6,1300,0);
+
+  await writes(page,['/profile'],()=>press(favorite()));
+  await selected(5,true);
+  await summary(page,6,1300,1);
+  await page.context().close();
+  const again=await login();
+  await again.goto(origin+'/cart');
+  assert.equal(await again.locator('.shop-lines li').count(),2);
+  assert.equal(await again.locator('#line-2 [name=qty]').inputValue(),'5');
+  assert.equal(await again.locator('#line-3 [name=qty]').inputValue(),'1');
+  assert.equal((await again.locator('.shop-bar strong').innerText()).replace(/\s+/gu,''),'1300₽');
+  await again.goto(origin+'/profile#favorites');
+  assert.deepEqual(await again.locator('#favorites [name=id]').evaluateAll(inputs=>inputs.map(el=>el.value)),['2']);
+
+  // The cart link leaves the catalog entirely. Do not let the next
+  // document read the previous state while the final decrement is held.
+  await again.goto(catalog+'?id=2');
+  await held(again,origin+'/cart',()=>press(again.locator('[data-item="2"] .dc-step [value="less"]')),
+    ()=>press(again.locator('.ll-nav [data-section=cart]')));
+  await again.waitForURL(origin+'/cart');
+  assert.equal(await again.locator('#line-2 [name=qty]').inputValue(),'4');
+  assert.equal((await again.locator('.shop-bar strong').innerText()).replace(/\s+/gu,''),'1100₽');
+  assert.deepEqual(errors,[]);
+});
+
+test('Устаревший ответ карточки не затирает корзину, потеря ответа не повторяет запись',async t=>{
+  const {origin,login,errors,press}=await fixture(t,'owner');
+  const page=await login(),url=origin+'/catalog';
+  await page.goto(url);
+  const pane=page.locator('[data-item="3"]');
+  const gate=Promise.withResolvers(),captured=Promise.withResolvers();
+  await page.route(url+'?*',async route=>{
+    const response=await route.fetch();
+    captured.resolve();
+    await gate.promise;
+    await route.fulfill({response});
+  },{times:1});
+  try{
+    await press(pane.locator('h2 a'));
+    await captured.promise;
+    await press(pane.locator('.dc-add button'));
+    await summary(page,1,300,0);
+  }finally{gate.resolve()}
+  await page.locator('.dc-detail .dc-step b').waitFor();
+  assert.equal(await pane.locator('.dc-step b').innerText(),'1');
+  await summary(page,1,300,0);
+  let calls=0;
+  await page.route(origin+'/profile',async route=>{
+    calls++;
+    await route.fetch(); // saved, but the client cannot know the outcome
+    await route.abort();
+  });
+  await press(pane.locator('.dc-favorite button'));
+  await page.locator('.dc-status:visible').waitFor();
+  assert.equal(await pane.locator('.dc-favorite button').getAttribute('aria-pressed'),'false');
+  await page.reload();
+  await summary(page,1,300,1);
+  assert.equal(calls,1);
+  assert.deepEqual(errors,[]);
+});

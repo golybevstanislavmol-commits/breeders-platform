@@ -12,7 +12,7 @@ const acting=require('./acting');
 // Nothing from this fixture is used for HTTP access. A private, disposable
 // profile store checks issuance, authentication, the inbox and revocation.
 // Do not accept a store, session, password or source lookup from the caller.
-async function isolatedAccess(options){
+async function isolatedAccess(options,snapshot){
   const sandbox=require('./store').openStore(':memory:',randomBytes(32).toString('base64url'));
   try{
     const admin={role:'admin',id:randomUUID(),epoch:'1'};
@@ -36,6 +36,8 @@ async function isolatedAccess(options){
     }
     singleRole=singleRole&&new Set([...identities.values()].map(a=>a.id)).size===6&&
       !await api.login(loginName('manager'),issued.get('lead'));
+    const attach=require('./savedCart').create(sandbox.profiles),carts={};
+    for(const role of names.filter(shopper))carts[role+'Cart']=await cartCheck(snapshot,identities.get(role),attach);
     const applicationBox=api.applicationBox(identities.get('applicant'));
     const applicant={token:randomUUID(),role:'applicant'};
     const reviewer={token:randomUUID(),role:'manager'};
@@ -78,8 +80,42 @@ async function isolatedAccess(options){
     const revoked=api.manage({session,post:true,b,send:()=>false,redirect:to=>to==='/roles'});
     const revocation=revoked&&!await api.current(manager)&&!await api.login(manager.id,issued.get('manager'))&&
       await api.current(identities.get('lead'));
-    return {singleRole,applicationReview,revocation,...orderDefaults};
+    return {singleRole,applicationReview,revocation,...orderDefaults,...carts};
   }finally{sandbox.close()}
+}
+
+// Reopen the disposable cart on every step. Never pass checkout or orders.
+async function cartCheck(snapshot,identity,attach){
+  const {role}=identity,token=randomUUID(),key='personal/'+role;
+  const pack=snapshot.products.find(p=>p.linked&&p[role]>0&&p[role]<100000000);
+  if(!pack)return false;
+  const id=String(pack.id),{rub}=views.helpers;
+  function open(kind=role){
+    const profile={role:kind,token,personal:{entries:[],favorites:[]},favorites:[]};
+    const storage=attach({role:kind,identity:{...identity,role:kind},profile},key);
+    return {profile,storage};
+  }
+  for(const step of [{},{},{action:'more',qty:'2'},{action:'less',qty:'3'}]){
+    const {profile,storage}=open();
+    const result=await require('./shop').handle({role,kind:role,session:profile,storage,snapshot,
+      path:step.action?'/cart':'/cart/add',post:true,b:{token,kind:role,id,...step},
+      current:()=>true,send:()=>false,redirect:to=>to});
+    if(result!=='/cart')return false;
+  }
+  // Same key and version, different role: no saved lines may cross over.
+  if(open(role==='owner'?'breeder':'owner').profile.shop.lines.size)return false;
+  const {profile}=open();
+  for(const favoriteState of ['1','1','0','0']){
+    const result=dashboard.show({path:'/profile',profile,snapshot,post:true,b:{action:'favorite',favoriteState,id,token},
+      send:()=>false,redirect:to=>to});
+    if(result!=='/profile#favorites')return false;
+    const body=require('./storefront').action({snapshot,role,profile,token,id}).content;
+    if(!['data-dc-fragment="action"','data-actions="'+id+'"','data-cart-count="2"','name="qty" value="2"',
+      'class="dc-cost"><strong>'+rub(pack[role])+'</strong>','class="dc-amount">'+rub(2*pack[role])+'</strong>',
+      'Избранное · '+favoriteState,'name="favoriteState" value="'+(favoriteState==='1'?'0':'1')+'"'
+    ].every(value=>body.includes(value)))return false;
+  }
+  return true;
 }
 
 function accountPage(role,store,snapshot,token,index){
@@ -105,7 +141,7 @@ function accountPage(role,store,snapshot,token,index){
 
 async function check({desk,store,snapshot,status,checkout,index}){
   const options=await require('./desk').optionsFor(desk);
-  const token=randomUUID(),out=await isolatedAccess(options);
+  const token=randomUUID(),out=await isolatedAccess(options,snapshot);
   for(const role of names)out[role+'Account']=accountPage(role,store,snapshot,token,index);
   const sample=store.get('100')||store.list('',1).rows[0];
   // Exercise the view switch on an isolated in-memory session. Only report

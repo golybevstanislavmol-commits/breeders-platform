@@ -229,11 +229,14 @@ function pictures(p,href,detail,pic,priority){
     </div>
   </div>`;
 }
-function products(ctx){
-  const {kind,token,profile,snapshot,detail,priceOf,query,stocks,buyer,readOnly}=ctx;
-  const cart=buyer&&profile?.shop?.kind===kind?profile.shop:null;
+const cartFor=({buyer,profile,kind})=>buyer&&profile?.shop?.kind===kind?profile.shop:null;
+const priceFor=(kind,snapshot)=>p=>!(kind==='owner'&&snapshot.priceState==='unassigned')&&
+  Number.isSafeInteger(p[kind])&&p[kind]>0?p[kind]:null;
+function productActions(ctx){
+  const {kind,token,profile,snapshot,detail,priceOf,buyer,readOnly}=ctx;
+  const cart=cartFor(ctx);
   const fields=html`${tokenField(token)}${input('kind',kind)}`;
-  function actions(p,href){
+  return function actions(p,href){
     const price=priceOf(p);
     const allow=buyer&&profile&&token&&!readOnly&&p.linked&&price&&!snapshot.stale&&
       (kind!=='owner'||!snapshot.priceState||snapshot.priceState==='ready');
@@ -251,7 +254,7 @@ function products(ctx){
         ${!!(buyer&&price&&grams)&&html`<small>${rub(Math.round(price*1000/grams))} за кг</small>`}</div>
       ${allow?html`
         <form class="dc-favorite" method="post" action="/profile">
-          ${tokenField(token)}${input('id',p.id)}
+          ${tokenField(token)}${input('id',p.id)}${input('favoriteState',has?'0':'1')}
           <button name="action" value="favorite" aria-pressed="${String(!!has)}" title="${has?'Удалить из избранного':'В избранное'}"
             aria-label="${has?'Удалить из избранного':'В избранное'} · ${p.sku}">${icon('heart',20)}</button>
         </form>
@@ -261,19 +264,26 @@ function products(ctx){
           </form>`}`:
         !detail&&html`<a href="${href}" data-dc-link>Подробнее →</a>`}
     </div>`;
-  }
+  };
+}
+function products(ctx,preferSaved=false){
+  const {kind,profile,snapshot,detail,priceOf,query,stocks}=ctx;
+  const actions=productActions(ctx),cart=cartFor(ctx);
   let priority=detail?1:Number(query.get('page'))>1?0:2;
   return function card(p){
     const packs=variants(p);
-    return html`<article class="dc-panel dc-card ${detail?'dc-detail':''}" data-product="${p.id}">
+    // Pick a visible pane without changing the shared search results or their order.
+    const selected=preferSaved&&packs.length>1?
+      packs.find(v=>cart?.lines?.has(v.id))||packs.find(v=>profile.favorites?.includes(v.id))||p:p;
+    return html`<article class="dc-panel dc-card ${detail?'dc-detail':''}"${+p.variant_group>0&&html` data-group="${p.variant_group}"`} data-product="${selected.id}">
       ${packs.map(item=>{
         const params=new URLSearchParams(query);
         params.delete('pic');params.set('kind',kind);params.set('id',item.id);
         const href=url(params);
-        const eager=item.id===p.id&&priority>0&&!!cover(item);
+        const eager=item.id===selected.id&&priority>0&&!!cover(item);
         if(eager)priority--;
         const attributes=detail?detailRows(snapshot,item):[];
-        return html`<div class="dc-pane" data-item="${item.id}" ${item.id!==p.id&&'hidden'}>
+        return html`<div class="dc-pane" data-item="${item.id}" ${item.id!==selected.id&&'hidden'}>
           ${pictures(item,href,detail,Number(query.get('pic')),eager)}
           <h2>${detail?title(item):html`<a href="${href}" data-dc-link title="${title(item)}">${title(item)}</a>`}</h2>
           <div class="dc-sku">${[packs.length===1&&item.pack,item.sku&&'Арт. '+item.sku,detail&&item.barcode&&'Штрихкод '+item.barcode].filter(Boolean).join(' · ')}</div>
@@ -291,16 +301,16 @@ function products(ctx){
         ${packs.map(v=>{
           const params=new URLSearchParams(query);
           params.set('kind',kind);params.delete('pic');params.delete('id');params.set('id',v.id);
-          return html`<a role="button" href="${url(params)}" data-pack="${v.id}" aria-pressed="${String(p.id===v.id)}">${label(v)}
+          return html`<a role="button" href="${url(params)}" data-pack="${v.id}" aria-pressed="${String(selected.id===v.id)}">${label(v)}
             ${detail&&priceOf(v)&&html`<small>${rub(priceOf(v))}</small>`}</a>`;
         })}
       </div>`}
     </article>`;
   };
 }
-function buyerLinks(ctx){
+function buyerLinks(ctx,countsOnly=false){
   const {profile,kind,token,snapshot,readOnly}=ctx;
-  const last=!readOnly&&!snapshot.stale&&shop.last(profile);
+  const last=!countsOnly&&!readOnly&&snapshot&&!snapshot.stale&&shop.last(profile);
   const count=shop.size(profile);
   const total=count&&shop.catalogTotal(profile,snapshot);
   return html`<div class="dc-links" data-cart-count="${count}">
@@ -311,6 +321,14 @@ function buyerLinks(ctx){
     <a href="/profile#favorites">${icon('heart',17)} Избранное · ${profile.favorites?.length||0}</a>
     <a href="/cart">${icon('shopping-basket',18)} Корзина · ${countText(count)}
       ${count>0&&html`<strong class="dc-amount">${total==null?'Проверить цены':rub(total)}</strong>`}</a>
+  </div>`;
+}
+function action({snapshot,profile,role,token,id}){
+  if(!shopper(role)||profile?.role!==role||!token)return html``;
+  const ctx={snapshot,profile,kind:role,token,buyer:true,readOnly:profile.readOnly,detail:true,priceOf:priceFor(role,snapshot)};
+  const p=snapshot?.products.find(item=>String(item.id)===id);
+  return html`<div data-dc-fragment="action" data-warehouse="${profile.orderWarehouse}">
+    ${buyerLinks(ctx,true)}${p&&productActions(ctx)(p)}
   </div>`;
 }
 function detailView(ctx){
@@ -334,6 +352,7 @@ function listView(ctx,preview=false){
   if(preview)return panel;
   const count=chips.filter(c=>c.key!=='q').length;
   const q=f.qs||f.q||'';
+  const preferSaved=buyer&&ctx.profile&&!chips.length&&!q&&f.sort!=='cheap'&&f.sort!=='expensive';
   const page=Math.min(Math.max(1,Number.parseInt(query.get('page'),10)||1),Math.max(1,Math.ceil(total/pageSize)));
   const first=(page-1)*pageSize;
   const next=new URLSearchParams(query);next.set('page',page+1);
@@ -364,7 +383,7 @@ function listView(ctx,preview=false){
             ${[p.active===false&&'Товар выключен на старом сайте',p.priced===false&&'На сайте нет положительной цены',p.linked===false&&'Нет связи с 1С'].filter(Boolean).join('. ')}</p>`)}
         </aside>`}
         ${page>1&&html`<a class="dc-back" data-dc-link href="${url(prev)}" rel="prev">← Предыдущие товары</a>`}
-        ${total?html`<div class="dc-grid" data-page="${page}">${list.slice(first,first+pageSize).map(products(ctx))}</div>
+        ${total?html`<div class="dc-grid" data-page="${page}">${list.slice(first,first+pageSize).map(products(ctx,preferSaved))}</div>
           ${first+pageSize<total&&html`<a class="dc-more" rel="next" href="${url(next)}">Показать ещё · осталось ${total-first-pageSize}</a>`}`:
           !missing?.length&&html`<div class="dc-panel dc-empty"><h2>Ничего не нашлось</h2>
             <p>Попробуйте другой запрос или уберите часть фильтров.</p>
@@ -387,7 +406,7 @@ function render({snapshot,query=new URLSearchParams(),profile,token,role,availab
   if(!snapshot)return html`${city}<section class="panel"><h2>Загружаем каталог</h2>
     <p>После получения данных <a href="${url(query)}">обновите страницу</a>.</p></section>`;
   const owner=kind==='owner',unassigned=owner&&snapshot.priceState==='unassigned';
-  const priceOf=p=>!unassigned&&Number.isSafeInteger(p[kind])&&p[kind]>0?p[kind]:null;
+  const priceOf=priceFor(kind,snapshot);
   const ctx={kind,token,query,snapshot,profile,priceOf,buyer,warehouse,warehouseId,readOnly:readOnly||profile?.readOnly,
     stocks:availability?.stocks instanceof Map?availability.stocks:null,detail:!!query.get('id')};
   if(mode==='suggest')return suggestions(ctx);
@@ -414,4 +433,4 @@ function handle(options){
   if(shopper(role)&&query.get('kind')&&query.get('kind')!==role)return send(403);
   return send(200,html`<div data-dc-fragment="${mode}" data-warehouse="${shopper(role)&&profile.orderWarehouse}">${render(options)}</div>`.content,'text/html');
 }
-module.exports={render,handle,stock};
+module.exports={render,handle,stock,action};

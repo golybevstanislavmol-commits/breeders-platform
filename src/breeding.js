@@ -1,11 +1,11 @@
 // Кабинет: малыши помёта, заявки и лист ожидания, анкета, календарь.
-const { pool } = require('./db');
 const { upload, savePhotos, MAX_FILES } = require('./photos');
 const BV = require('./breedingViews');
 const CAL = require('./calendar');
 const { KLASS, KID_STATUS, PRESETS, MAX_CUSTOM, EV, REPEATS, DEFAULT_FORM } = require('./kennelData');
 
 module.exports = function breedingRoutes(app, h) {
+  const { pool = require('./db').pool } = h;
   const { wrap, auth, flash, clean, toInt, normPhone, needSite, cabinet, files, photosOf, back, syncLitter, litterKids, litterSpecies, myAnimals, DATE_RE } = h;
 
   const ownLitter = async (uid, id) => (await pool.query('SELECT * FROM site_litters WHERE id=$1 AND kennel_id=$2', [toInt(id), uid])).rows[0];
@@ -57,7 +57,7 @@ module.exports = function breedingRoutes(app, h) {
       `INSERT INTO offspring (user_id, litter_id, kennel_id, ${KID_COLS.join(',')}) VALUES ($1,$2,$3,${KID_COLS.map((_, i) => '$' + (i + 4)).join(',')}) RETURNING *`,
       [req.user.id, l.id, req.site.id, ...KID_COLS.map(c => f[c])])).rows[0];
     await setBuyer(req.site.id, kid, await validBuyer(req.site.id, toInt(req.body.inquiry_id)), f.status);
-    await savePhotos(req.user.id, req.files, { offspringId: kid.id, kennelId: req.site.id });
+    await savePhotos(req.user.id, req.files, { offspringId: kid.id, kennelId: req.site.id }, pool);
     flash(req, 'ok', 'Карточка добавлена');
     res.redirect(`/app/site/litters/${l.id}#kids`);
   }));
@@ -99,7 +99,7 @@ module.exports = function breedingRoutes(app, h) {
     const f = kidFields(req.body);
     await pool.query(`UPDATE offspring SET ${KID_COLS.map((c, i) => `${c}=$${i + 2}`).join(',')} WHERE id=$1`, [k.id, ...KID_COLS.map(c => f[c])]);
     await setBuyer(req.site.id, { ...k, status: f.status }, await validBuyer(req.site.id, toInt(req.body.inquiry_id)), f.status);
-    const r = await savePhotos(req.user.id, req.files, { offspringId: k.id, kennelId: req.site.id });
+    const r = await savePhotos(req.user.id, req.files, { offspringId: k.id, kennelId: req.site.id }, pool);
     flash(req, 'ok', `Сохранено${r.keys.length ? `, добавлено фото: ${r.keys.length}` : ''}`);
     res.redirect(`/app/site/kids/${k.id}`);
   }));
@@ -237,14 +237,14 @@ module.exports = function breedingRoutes(app, h) {
   app.get('/app/site/calendar', auth, needSite(async (req, res) => {
     const days = [30, 60, 120].includes(toInt(req.query.d)) ? toInt(req.query.d) : 60;
     const type = EV[req.query.t] ? req.query.t : '';
-    const cal = await CAL.loadCalendar(req.site.id, req.site.species === 'cat' ? 'cat' : 'dog', days, type);
-    const tg = require('./views').tgCard(req.user);
+    const cal = await CAL.loadCalendar(req.site.id, req.site.species === 'cat' ? 'cat' : 'dog', days, type, pool);
+    const tg = h.telegram === null ? '' : require('./views').tgCard(req.user);
     cabinet(req, res, 'Календарь', BV.calendarPage({ cal, days, type, tg, animals: await myAnimals(req.site.id), litters: await myLitters(req.site.id) }));
   }));
   app.get('/app/site/calendar/done', auth, needSite(async (req, res) => {
     const type = EV[req.query.t] ? req.query.t : '';
     const limit = Math.min(Math.max(toInt(req.query.n) || 50, 50), 1000);
-    const done = await CAL.loadDone(req.site.id, type, limit);
+    const done = await CAL.loadDone(req.site.id, type, limit, pool);
     cabinet(req, res, 'Выполненные события', BV.donePage({ done, type, limit }));
   }));
   app.get('/app/site/calendar/new', auth, needSite(async (req, res) => {

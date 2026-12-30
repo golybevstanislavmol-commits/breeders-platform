@@ -3,7 +3,6 @@
 const crypto = require('crypto');
 const multer = require('multer');
 const sharp = require('sharp');
-const { pool } = require('./db');
 
 const MAX_FILES = 20;
 const MAX_PER_USER = 400;
@@ -13,7 +12,7 @@ const upload = multer({
   fileFilter: (req, file, cb) => cb(null, /^image\//.test(file.mimetype)),
 });
 
-async function savePhotos(userId, files, { album = null, animalId = null, litterId = null, offspringId = null, kennelId = null } = {}) {
+async function savePhotos(userId, files, { album = null, animalId = null, litterId = null, offspringId = null, kennelId = null } = {}, pool = require('./db').pool) {
   const used = (await pool.query('SELECT count(*)::int n FROM photos WHERE user_id=$1', [userId])).rows[0].n;
   const room = Math.max(0, MAX_PER_USER - used);
   const keys = [];
@@ -36,7 +35,7 @@ async function savePhotos(userId, files, { album = null, animalId = null, litter
   return { keys, skipped: (files || []).length - keys.length };
 }
 
-function photoRoutes(app) {
+function photoRoutes(app, pool = require('./db').pool) {
   app.get('/p/:key', async (req, res, next) => {
     // /p/101 — оплата заказа. Фотографии всегда имеют расширение .webp.
     if (/^\d+$/.test(req.params.key)) return next();

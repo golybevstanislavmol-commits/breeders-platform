@@ -44,6 +44,11 @@ async function install(db){
   )`);
   await db.query(`CREATE INDEX IF NOT EXISTS v2_bank_due ON v2.queue(due_at,order_id)
     WHERE target='bank' AND state IN ('held','processing')`);
+  // No phone numbers, submitted digits or IP addresses in the attempts ledger.
+  await db.query(`CREATE TABLE IF NOT EXISTS v2.bank_item_attempts(
+    order_id integer NOT NULL REFERENCES v2.bank_payments(order_id) ON DELETE CASCADE,
+    network text NOT NULL, created timestamptz NOT NULL DEFAULT clock_timestamp()
+  )`);
 }
 
 // No public.* reads, even to look up the last imported order. That boundary
@@ -230,28 +235,66 @@ function create(env={}, {transport,verify}={}){
     return {state:p?(await register(db,p))?.state||'checking':'held'};
   }
 
-  async function find(db,where,value){
+  async function find(db,where,value,lock=false){
     const row=await single(db,`SELECT o.*,to_jsonb(b) AS payment,(${consumers} AND q.state='processing') AS active ${source}
       JOIN v2.bank_payments b ON b.order_id=o.id
-      WHERE ${eligible} AND ${where}=$1 AND q.attempts=1 AND q.state IN ('processing','review','done')`,[value]);
+      WHERE ${eligible} AND ${where}=$1 AND q.attempts=1 AND q.state IN ('processing','review','done')
+      ${lock?'FOR SHARE OF o,b,q,u':''}`,[value]);
     if(!row)return null;
     const {payment:p,active,...o}=row;
     if(p.terminal_hash!==terminal||!fields(p,o))return null;
     return {o,p,active};
   }
-  async function link(db,id){
-    if(!ready||!Number.isSafeInteger(id)||id<1||id>2147483647)return null;
-    const found=await find(db,'o.id',id);
+  function payable(found){
     const p=found?.p;
     return found?.active&&p.state==='pending'&&+new Date(p.expires_at)>Date.now()&&
-      p.page_hash===hash(token('page',p.bank_number))&&liveForm(p.form_url,p.bank_id)?page(p.bank_number):null;
+      p.page_hash===hash(token('page',p.bank_number))&&liveForm(p.form_url,p.bank_id);
   }
-  async function open(db,key){
+  const breakdown=p=>({amount:Number(p.amount_cents),paid:Number(p.credit_cents),total:Number(p.total_cents),
+    expiresAt:+new Date(p.expires_at)});
+  async function offer(db,id){
+    if(!ready||!Number.isSafeInteger(id)||id<1||id>2147483647)return null;
+    const found=await find(db,'o.id',id);
+    return payable(found)?{url:page(found.p.bank_number),...breakdown(found.p)}:null;
+  }
+  const link=async(db,id)=>(await offer(db,id))?.url||null;
+  async function lookup(db,key,lock=false){
     if(!ready||!tokenOK(key))return null;
-    const found=await find(db,'b.page_hash',hash(key));
-    if(!found||token('page',found.p.bank_number)!==key)return null;
+    const found=await find(db,'b.page_hash',hash(key),lock);
+    return found&&token('page',found.p.bank_number)===key?found:null;
+  }
+  // Reproduce V1's per-order and network limits, shared across all replicas.
+  // Only the order's buyer can unlock items, never the delivery recipient.
+  async function contents(db,key,digits,ip){
+    if(!ready||!tokenOK(key))return {status:404};
+    if(typeof digits!=='string'||!/^\d{4}$/.test(digits))return {status:400};
+    return transaction(db,async()=>{
+      const found=await lookup(db,key,true);
+      if(!payable(found))return {status:404};
+      const {o}=found;
+      const phone=o.details.buyer_phone;
+      if(typeof phone!=='string'||!/^\+?7\d{10}$/.test(phone))return {status:404};
+      const args=[o.id,token('items-network',ip||'unknown')];
+      await db.query('SELECT pg_advisory_xact_lock(915360)');
+      await db.query("DELETE FROM v2.bank_item_attempts WHERE created<=now()-interval '1 day'");
+      const limits=await single(db,`SELECT count(*) FILTER(WHERE order_id=$1) AS daily,
+        count(*) FILTER(WHERE order_id=$1 AND created>now()-interval '15 minutes') AS recent,
+        count(*) FILTER(WHERE network=$2 AND created>now()-interval '15 minutes') AS shared
+        FROM v2.bank_item_attempts WHERE order_id=$1 OR network=$2`,args);
+      if(+limits.daily>=20||+limits.recent>=5||+limits.shared>=30)return {status:429};
+      if(phone.slice(-4)!==digits){
+        await db.query('INSERT INTO v2.bank_item_attempts(order_id,network) VALUES($1,$2)',args);
+        return {status:403};
+      }
+      const items=o.items.map(({name,brand,sku,pack,qty,unit})=>({name,brand,sku,pack,qty,unit}));
+      return {status:200,number:o.number,items,delivery:Number(o.fee_cents),total:Number(o.total_cents)};
+    });
+  }
+  async function open(db,key,ticket){
+    const found=await lookup(db,key);
+    if(!found)return null;
     const {o,p}=found;
-    const info={number:o.number,amount:Number(p.amount_cents)};
+    const info={number:o.number,...breakdown(p)};
     if(states.has(p.state))return {...info,state:p.state};
     if(!found.active)return {...info,state:'checking'};
     const latest=await poll(db,p);
@@ -264,9 +307,11 @@ function create(env={}, {transport,verify}={}){
       return {...info,state:'review'};
     }
     const current=await find(db,'o.id',o.id);
-    if(!current?.active||current.p.revision!==latest.revision||current.p.state!=='pending'||
-      !liveForm(current.p.form_url,current.p.bank_id))return {...info,state:'checking'};
-    return {...info,state:'pending',formUrl:current.p.form_url};
+    if(!payable(current)||current.p.revision!==latest.revision)return {...info,state:'checking'};
+    // A public GET never returns the bank form. A separate confirmation
+    // rechecks the same attempt with Sber and 1C before the redirect.
+    const expected=token('confirm',p.bank_number+'/'+p.amount_cents+'/'+p.bank_id);
+    return {...info,state:'pending',...(ticket===expected?{formUrl:current.p.form_url}:{ticket:expected})};
   }
   async function callback(db,key){
     if(!ready||!tokenOK(key))return false;
@@ -279,6 +324,6 @@ function create(env={}, {transport,verify}={}){
       WHERE target='bank' AND order_id=$1 AND state='processing' AND attempts=1`,[found.o.id]);
     return true;
   }
-  return {ready,tick,open,link,callback};
+  return {ready,tick,open,link,offer,contents,callback};
 }
 module.exports={install,create};

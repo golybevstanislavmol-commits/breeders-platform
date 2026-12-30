@@ -29,7 +29,7 @@ const cat={
   Пользователи:row(manager,{Description:'Менеджер',Недействителен:false}),
   СерииНоменклатуры:row(lot,{ГоденДо:'2099-01-01'})
 };
-function fake(){
+function fake(factor=2){
   const x={posts:[],free:8,warehouse:false,paid:0,need:0};
   const links={Соглашение_Key:agreement,Организация_Key:org,Партнер_Key:partner,Контрагент_Key:party,Валюта_Key:currency,
     БанковскийСчет_Key:account,БанковскийСчетКонтрагента_Key:other};
@@ -47,6 +47,7 @@ function fake(){
     const units=mode=>own?o.Товары.filter(t=>t.ВариантОбеспечения===mode).reduce((n,t)=>n+t.Количество,0):0;
     const out=units('Отгрузить'),need=units('КОбеспечению');
     const payment={ОбъектРасчетов_Key:object,Валюта_Key:currency};
+    if(entity==='Catalog_УпаковкиЕдиницыИзмерения')return [{...cat.УпаковкиЕдиницыИзмерения,Числитель:factor}];
     if(entity.startsWith('Catalog_')&&cat[entity.slice(8)])return [cat[entity.slice(8)]];
     switch(entity){
       case doc:
@@ -149,7 +150,7 @@ test('Синтетические KM в изолированной очереди
   await ledger.install(db);
   await onec.install(db);
   let current=100;
-  async function add({manual=false,state='queued',phone='+79000000000',fee=0,lotId=lot,delivery=false}={}){
+  async function add({manual=false,state='queued',phone='+79000000000',fee=0,lotId=lot,delivery=false,pieces=0}={}){
     const n=++current,km=ledger.number(n);
     const details={version:2,kind:'breeder',payment:'online',method:'pickup',orderWarehouse:'Варшавка',warehouseRef:store,
       point:'Варшавка',pickup_location:{point:'Варшавка',city:'Москва',address:'Тест 1'},feeCents:fee,
@@ -162,11 +163,12 @@ test('Синтетические KM в изолированной очереди
     }
     const line={id:1,sku:'34100028',name:'Корм',packKey:[item,'',pack,2].join('/'),unit:801700,qty:2,price:8017,manual,
       ...(manual?{manualPrice:true,base_price:0,base:0,seriesChoice:forEditor([{id:lotId,packs:1}]),supply:1}:{base:801700})};
+    if(pieces)Object.assign(line,{sku:'231251',name:'Пауч',packKey:[item,'',pack,1].join('/'),unit:2300,qty:pieces,price:23,base:2300});
     await db.query('UPDATE v2.order_cutover SET last_id=$1 WHERE singleton AND confirmed_at IS NOT NULL',[n]);
     const o=await one(`INSERT INTO v2.orders(id,number,checkout_key,request_hash,channel,actor_id,actor_role,user_id,
       acting,kind,items,details,goods_cents,fee_cents,total_cents)
-      VALUES($1,$2,$3,$4,$5,1,$6,1,false,'breeder',$7,$8,1603400,$9::bigint,1603400+$9::bigint)
-      RETURNING *`,[n,km,id(),'a'.repeat(64),manual?'desk':'shop',manual?'manager':'breeder',JSON.stringify([line]),JSON.stringify(details),fee]);
+      VALUES($1,$2,$3,$4,$5,1,$6,1,false,'breeder',$7,$8,$10::bigint,$9::bigint,$10::bigint+$9::bigint)
+      RETURNING *`,[n,km,id(),'a'.repeat(64),manual?'desk':'shop',manual?'manager':'breeder',JSON.stringify([line]),JSON.stringify(details),fee,line.unit*line.qty]);
     await db.query("INSERT INTO v2.queue(order_id,target,job_key,state) VALUES($1,'onec',$2,$3)",[n,'onec/'+km,state]);
     return o;
   }
@@ -216,6 +218,17 @@ test('Синтетические KM в изолированной очереди
     x.order.DataVersion=id();
     await assert.rejects(x.api.verify(db,o),/ONEC_DOCUMENT/);
     assert.equal(x.posts.length,4);
+  });
+  await t.test('Два шоубокса и три пауча уходят как 59 штук с ценой за штуку',async()=>{
+    const x=fake(1);
+    x.free=100;
+    const order=await add({pieces:2*28+3});
+    assert.equal((await x.api.runOnce(db)).state,'done');
+    assert.equal((await status(order)).state,'done');
+    assert.equal(x.order.Товары.length,1);
+    const [line]=x.order.Товары;
+    assert.deepEqual([line.Количество,line.КоличествоУпаковок,line.Цена,line.Сумма],[59,59,23,1357]);
+    assert.equal(line.Упаковка_Key,pack);
   });
   await t.test('34100028 с ручной ценой и частью под обеспечение, даже при наличии',async()=>{
     const x=fake(),o=await add({manual:true});

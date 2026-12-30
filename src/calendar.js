@@ -1,6 +1,5 @@
 // Календарь питомника: события из базы + расчётные (роды, разъезд, прививки помёта, прогноз течки).
 // Всё считается по одному питомнику (kennelId).
-const { pool } = require('./db');
 const { EV, GESTATION, GOHOME, HEAT_DEFAULT } = require('./kennelData');
 
 // Даты — строки YYYY-MM-DD, считаем в UTC, «сегодня» — по Москве.
@@ -26,7 +25,7 @@ function heatForecast(dates, species, from) {
   return { date: next, interval };
 }
 
-async function autoEvents(kennelId, species, from, to) {
+async function autoEvents(kennelId, species, from, to, pool = require('./db').pool) {
   const out = [];
   const sp = (s) => s === 'cat' ? 'cat' : 'dog';
   const litters = (await pool.query(
@@ -67,11 +66,11 @@ const EVENT_SQL = `SELECT e.id, e.type, e.title, to_char(e.date,'YYYY-MM-DD') AS
   LEFT JOIN animals ls ON ls.id=l.sire_id LEFT JOIN animals ld ON ld.id=l.dam_id`;
 const withLitter = (e) => ({ ...e, litter: e.litter_id ? pairName({ dam: e.l_dam, sire: e.l_sire, dam_name: e.l_dam_name, sire_name: e.l_sire_name, breed: e.l_breed }) : null });
 
-async function loadCalendar(kennelId, species, days, type) {
+async function loadCalendar(kennelId, species, days, type, pool = require('./db').pool) {
   const from = today(), to = addDays(from, days);
   const own = (await pool.query(`${EVENT_SQL} WHERE e.kennel_id=$1 AND (e.date BETWEEN $2 AND $3 OR (NOT e.done AND e.date < $2)) ORDER BY e.date, e.id`,
     [kennelId, from, to])).rows.map(withLitter);
-  let auto = await autoEvents(kennelId, species, from, to);
+  let auto = await autoEvents(kennelId, species, from, to, pool);
   // Подсказку не показываем, если такое событие уже есть в календаре (то же животное/помёт, тот же тип, ±21 день).
   const near = (await pool.query(`SELECT type, animal_id, litter_id, to_char(date,'YYYY-MM-DD') AS date FROM events
     WHERE kennel_id=$1 AND date BETWEEN $2 AND $3`, [kennelId, addDays(from, -45), addDays(to, 45)])).rows;
@@ -85,23 +84,23 @@ async function loadCalendar(kennelId, species, days, type) {
   const all = list.filter(e => e.date >= from).sort(byDate);
   // выполненные уходят из основного списка в «Выполненные», откуда их можно вернуть
   const upcoming = all.filter(e => !e.auto && !e.done), suggest = all.filter(e => e.auto);
-  const doneCount = await countDone(kennelId, type);
+  const doneCount = await countDone(kennelId, type, pool);
   return { from, to, overdue, upcoming, suggest, all, doneCount };
 }
 
 // «Выполненные»: отмеченные события, свежие сверху. Ничего не удаляется — «Вернуть» снимает отметку.
-const countDone = async (kennelId, type) => (await pool.query(
+const countDone = async (kennelId, type, pool) => (await pool.query(
   `SELECT count(*)::int n FROM events WHERE kennel_id=$1 AND done${type && EV[type] ? ' AND type=$2' : ''}`,
   type && EV[type] ? [kennelId, type] : [kennelId])).rows[0].n;
-async function loadDone(kennelId, type, limit) {
+async function loadDone(kennelId, type, limit, pool = require('./db').pool) {
   const t = type && EV[type] ? type : null;
   const rows = (await pool.query(`${EVENT_SQL} WHERE e.kennel_id=$1 AND e.done${t ? ' AND e.type=$3' : ''} ORDER BY e.date DESC, e.id DESC LIMIT $2`,
     t ? [kennelId, limit + 1, t] : [kennelId, limit + 1])).rows.map(withLitter);
-  return { list: rows.slice(0, limit), more: rows.length > limit, total: await countDone(kennelId, t) };
+  return { list: rows.slice(0, limit), more: rows.length > limit, total: await countDone(kennelId, t, pool) };
 }
 
 // Для страницы животного: последние и ближайшие события.
-async function animalEvents(kennelId, animalId) {
+async function animalEvents(kennelId, animalId, pool = require('./db').pool) {
   const t = today();
   const rows = (await pool.query(`${EVENT_SQL} WHERE e.kennel_id=$1 AND e.animal_id=$2 ORDER BY e.date DESC, e.id DESC LIMIT 30`, [kennelId, animalId])).rows.map(withLitter);
   const next = rows.filter(e => !e.done && e.date >= t).reverse().slice(0, 5);
@@ -110,6 +109,6 @@ async function animalEvents(kennelId, animalId) {
   return { next, past, heats };
 }
 
-const dueCount = async (kennelId) => (await pool.query('SELECT count(*)::int n FROM events WHERE kennel_id=$1 AND NOT done AND date <= $2', [kennelId, today()])).rows[0].n;
+const dueCount = async (kennelId, pool = require('./db').pool) => (await pool.query('SELECT count(*)::int n FROM events WHERE kennel_id=$1 AND NOT done AND date <= $2', [kennelId, today()])).rows[0].n;
 
 module.exports = { today, addDays, diffDays, heatForecast, autoEvents, loadCalendar, loadDone, animalEvents, dueCount };

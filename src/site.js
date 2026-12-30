@@ -1,11 +1,8 @@
 // Сайт питомника: управление в кабинете (/app/site/...) и публичные страницы (/k/:slug/...).
-const { pool } = require('./db');
 const { upload, savePhotos, MAX_FILES } = require('./photos');
 const SV = require('./siteViews');
-const { notifyManagers } = require('./notify');
 const BV = require('./breedingViews');
 const CAL = require('./calendar');
-const TG = require('./telegram');
 const { formQuestions, SEX_OF, CLASS_OF } = require('./kennelData');
 
 const RESERVED = new Set(['app', 'admin', 'login', 'register', 'rules', 'api', 'new', 'edit', 'site', 'kotmatros', 'www',
@@ -26,22 +23,31 @@ const kennelDomain = () => (process.env.KENNEL_DOMAIN || '').toLowerCase().repla
 const siteUrl = (slug, base) => kennelDomain() ? `https://${slug}.${kennelDomain()}` : `${base}/k/${slug}`;
 const SUB_PATH = /^\/(?:|gallery|apply|a\/\d+|l\/\d+)$/;
 
+function subdomain(host, kd, publicUrl) {
+  if (!kd) return null;
+  host = String(host || '').toLowerCase().replace(/:\d+$/, '');
+  if (!host.endsWith('.' + kd) || (publicUrl && new URL(publicUrl).hostname === host)) return null;
+  const sub = host.slice(0, -kd.length - 1);
+  return sub && !RESERVED.has(sub) && SLUG_RE.test(sub) ? sub : null;
+}
+
+function subdomainPath(sub, url) {
+  const q = url.indexOf('?'), path = q < 0 ? url : url.slice(0, q), qs = q < 0 ? '' : url.slice(q);
+  return SUB_PATH.test(path) ? `/k/${sub}${path === '/' ? '' : path}${qs}` : null;
+}
+
 // Ставится раньше статики и сессий: переписывает адреса поддомена во внутренние /k/slug/...
 function subdomainRouter(req, res, next) {
-  const kd = kennelDomain();
-  if (!kd) return next();
-  const host = String(req.get('Host') || '').toLowerCase().replace(/:\d+$/, '');
-  if (!host.endsWith('.' + kd)) return next();
-  if (process.env.PUBLIC_URL && new URL(process.env.PUBLIC_URL).hostname === host) return next();
-  const sub = host.slice(0, -kd.length - 1);
-  if (!sub || sub.includes('.') || RESERVED.has(sub) || !SLUG_RE.test(sub)) return next();
-  const q = req.url.indexOf('?'), path = q < 0 ? req.url : req.url.slice(0, q), qs = q < 0 ? '' : req.url.slice(q);
+  const sub = subdomain(req.get('Host'), kennelDomain(), process.env.PUBLIC_URL);
+  if (!sub) return next();
+  const path = req.url.split('?')[0];
   req.kennelSub = sub;
   if (!['GET', 'HEAD'].includes(req.method) && !(req.method === 'POST' && path === '/apply')) {
     return res.sendStatus(403);
   }
-  if (SUB_PATH.test(path)) {
-    req.url = `/k/${sub}${path === '/' ? '' : path}${qs}`;
+  const route = subdomainPath(sub, req.url);
+  if (route) {
+    req.url = route;
     return next();
   }
   // фото, стили, скрипты, логотип — как есть; всё остальное (кабинет и т.п.) — на основной сайт
@@ -52,6 +58,9 @@ function subdomainRouter(req, res, next) {
 }
 
 module.exports = function siteRoutes(app, h) {
+  // A separate host can provide its own database and notification policy.
+  const { pool = require('./db').pool, notifyManagers = require('./notify').notifyManagers,
+    telegram = require('./telegram') } = h;
   const { wrap, auth, page, flash, clean, toInt, normPhone, EMAIL_RE, isUrl } = h;
 
   const back = (req, fallback) => {
@@ -68,10 +77,11 @@ module.exports = function siteRoutes(app, h) {
     if (!list.length) return null;
     const site = list.find(k => k.id === req.session.kennel) || list[0];
     req.session.kennel = site.id;
-    site.url = siteUrl(site.slug, h.base(req));
+    if (h.domain) site.domain = h.domain;
+    site.url = h.pathOnly ? h.base(req) + '/k/' + site.slug : siteUrl(site.slug, h.base(req));
     req.site = site;
     req.kennels = list;
-    req.dueCount = await CAL.dueCount(site.id);
+    req.dueCount = await CAL.dueCount(site.id, pool);
     return site;
   };
   const needSite = (fn) => wrap(async (req, res) => {
@@ -117,7 +127,7 @@ module.exports = function siteRoutes(app, h) {
   app.get('/app/site', auth, wrap(async (req, res) => {
     const site = await loadKennel(req);
     if (!site) {
-      return page(req, res, 'Мой питомник', SV.createPage({ user: req.user, slug: slugify(req.user.kennel || req.user.name) }));
+      return page(req, res, 'Мой питомник', SV.createPage({ user: req.user, domain: h.domain, slug: slugify(req.user.kennel || req.user.name) }));
     }
     if(req.club)site.clubPage=(await pool.query('SELECT FROM home_pages WHERE kennel_id=$1 AND published IS NOT NULL',[site.id])).rowCount>0;
     const n = async (sql) => (await pool.query(sql, [site.id])).rows[0].n;
@@ -132,7 +142,7 @@ module.exports = function siteRoutes(app, h) {
   app.get('/app/site/new', auth, wrap(async (req, res) => {
     const list = await myKennels(req.user.id);
     if (list.length >= MAX_KENNELS) { flash(req, 'error', `Не больше ${MAX_KENNELS} питомников`); return res.redirect('/app/site'); }
-    page(req, res, 'Новый питомник', SV.createPage({ user: req.user, another: list.length > 0 }));
+    page(req, res, 'Новый питомник', SV.createPage({ user: req.user, domain: h.domain, another: list.length > 0 }));
   }));
   app.post('/app/site/switch', auth, wrap(async (req, res) => {
     const id = toInt(req.body.kennel);
@@ -153,7 +163,7 @@ module.exports = function siteRoutes(app, h) {
     const species = ['dog', 'cat', 'both'].includes(req.body.species) ? req.body.species : 'dog';
     let err = !title ? 'Укажите название питомника' : !SLUG_RE.test(slug) || RESERVED.has(slug) ? 'Адрес сайта: латиница, цифры и дефис, от 3 до 40 символов' : null;
     if (!err && (await pool.query('SELECT 1 FROM kennel_sites WHERE slug=$1', [slug])).rowCount) err = 'Такой адрес уже занят — выберите другой';
-    if (err) { flash(req, 'error', err); return page(req, res, 'Новый питомник', SV.createPage({ user: req.user, slug, title, species, another: count > 0 })); }
+    if (err) { flash(req, 'error', err); return page(req, res, 'Новый питомник', SV.createPage({ user: req.user, domain: h.domain, slug, title, species, another: count > 0 })); }
     const u = req.user;
     const first = count === 0;
     const id = (await pool.query(
@@ -180,7 +190,7 @@ module.exports = function siteRoutes(app, h) {
     if (err) { flash(req, 'error', err); return res.redirect('/app/site'); }
     let cover = s.cover_key;
     if (req.file) {
-      const { keys } = await savePhotos(req.user.id, [req.file], { album: '_cover', kennelId: s.id });
+      const { keys } = await savePhotos(req.user.id, [req.file], { album: '_cover', kennelId: s.id }, pool);
       if (keys[0]) {
         if (cover) await pool.query('DELETE FROM photos WHERE key=$1 AND user_id=$2', [cover, req.user.id]);
         cover = keys[0];
@@ -212,7 +222,7 @@ module.exports = function siteRoutes(app, h) {
       return res.redirect('/app/site');
     }
     await pool.query('UPDATE kennel_sites SET published=$2, updated_at=now() WHERE id=$1', [req.site.id, on]);
-    if (on && !req.site.published) notifyManagers(`Опубликован сайт питомника «${req.site.title}» (${req.user.name}): ${req.site.url}`);
+    if (on && !req.site.published) notifyManagers?.(`Опубликован сайт питомника «${req.site.title}» (${req.user.name}): ${req.site.url}`);
     flash(req, 'ok', on ? 'Сайт опубликован — им можно делиться' : 'Сайт снят с публикации');
     res.redirect('/app/site');
   }));
@@ -242,7 +252,7 @@ module.exports = function siteRoutes(app, h) {
     const id = (await pool.query(
       `INSERT INTO animals (user_id, kennel_id, ${ANIMAL_COLS.join(',')}) VALUES ($1, $2, ${ANIMAL_COLS.map((_, i) => '$' + (i + 3)).join(',')}) RETURNING id`,
       [req.user.id, req.site.id, ...ANIMAL_COLS.map(c => f[c])])).rows[0].id;
-    const r = await savePhotos(req.user.id, req.files, { animalId: id, kennelId: req.site.id });
+    const r = await savePhotos(req.user.id, req.files, { animalId: id, kennelId: req.site.id }, pool);
     flash(req, 'ok', `Животное добавлено${r.keys.length ? `, фото: ${r.keys.length}` : ''}`);
     res.redirect(`/app/site/animals/${id}`);
   }));
@@ -250,7 +260,7 @@ module.exports = function siteRoutes(app, h) {
   app.get('/app/site/animals/:id', auth, needSite(async (req, res) => {
     const a = await ownAnimal(req);
     if (!a) return res.redirect('/app/site/animals');
-    const ev = await CAL.animalEvents(req.site.id, a.id);
+    const ev = await CAL.animalEvents(req.site.id, a.id, pool);
     const forecast = a.sex === 'f' ? CAL.heatForecast(ev.heats, a.species, CAL.today()) : null;
     cabinet(req, res, a.name, SV.animalForm({ a, photos: await photosOf('animal_id=$1', [a.id]), site: req.site,
       calendarHtml: BV.animalCalendar({ a, ev, forecast }) }));
@@ -266,7 +276,7 @@ module.exports = function siteRoutes(app, h) {
     const f = animalFields(req.body);
     if (!f.name) { flash(req, 'error', 'Укажите кличку'); return res.redirect(`/app/site/animals/${a.id}`); }
     await pool.query(`UPDATE animals SET ${ANIMAL_COLS.map((c, i) => `${c}=$${i + 2}`).join(',')} WHERE id=$1`, [a.id, ...ANIMAL_COLS.map(c => f[c])]);
-    const r = await savePhotos(req.user.id, req.files, { animalId: a.id, kennelId: req.site.id });
+    const r = await savePhotos(req.user.id, req.files, { animalId: a.id, kennelId: req.site.id }, pool);
     flash(req, 'ok', `Сохранено${r.keys.length ? `, добавлено фото: ${r.keys.length}` : ''}`);
     res.redirect(`/app/site/animals/${a.id}`);
   }));
@@ -304,7 +314,7 @@ module.exports = function siteRoutes(app, h) {
     const id = (await pool.query(
       `INSERT INTO site_litters (user_id, kennel_id, ${LITTER_COLS.join(',')}) VALUES ($1, $2, ${LITTER_COLS.map((_, i) => '$' + (i + 3)).join(',')}) RETURNING id`,
       [req.user.id, req.site.id, ...LITTER_COLS.map(c => f[c])])).rows[0].id;
-    await savePhotos(req.user.id, req.files, { litterId: id, kennelId: req.site.id });
+    await savePhotos(req.user.id, req.files, { litterId: id, kennelId: req.site.id }, pool);
     flash(req, 'ok', 'Помёт добавлен на сайт');
     res.redirect(`/app/site/litters/${id}`);
   }));
@@ -328,7 +338,7 @@ module.exports = function siteRoutes(app, h) {
     const f = await checkParents(req.site.id, litterFields(req.body));
     await pool.query(`UPDATE site_litters SET ${LITTER_COLS.map((c, i) => `${c}=$${i + 2}`).join(',')} WHERE id=$1`, [l.id, ...LITTER_COLS.map(c => f[c])]);
     await syncLitter(l.id);
-    const r = await savePhotos(req.user.id, req.files, { litterId: l.id, kennelId: req.site.id });
+    const r = await savePhotos(req.user.id, req.files, { litterId: l.id, kennelId: req.site.id }, pool);
     flash(req, 'ok', `Сохранено${r.keys.length ? `, добавлено фото: ${r.keys.length}` : ''}`);
     res.redirect(`/app/site/litters/${l.id}`);
   }));
@@ -343,7 +353,7 @@ module.exports = function siteRoutes(app, h) {
   app.post('/app/site/gallery', auth, files(upload.array('photos', MAX_FILES)), needSite(async (req, res) => {
     const album = clean(req.body.album, 80) || 'Фото';
     if (album === '_cover') return res.redirect('/app/site/gallery');
-    const r = await savePhotos(req.user.id, req.files, { album, kennelId: req.site.id });
+    const r = await savePhotos(req.user.id, req.files, { album, kennelId: req.site.id }, pool);
     flash(req, r.keys.length ? 'ok' : 'error', r.keys.length ? `Загружено фото: ${r.keys.length}` : 'Выберите фото (JPG, PNG, WEBP, HEIC)');
     res.redirect('/app/site/gallery');
   }));
@@ -370,8 +380,9 @@ module.exports = function siteRoutes(app, h) {
     const owner = (req.club ? req.kennelOwnerId : req.user?.id) === s.user_id;
     if (!s.published && !owner) return null;
     s.owner = owner;
+    if (h.pathOnly) s.pathOnly = true;
     s.base = req.kennelSub ? '' : `/k/${s.slug}`;
-    s.club = req.kennelSub ? (process.env.PUBLIC_URL || '') : '/';
+    s.club = req.kennelSub ? (h.clubUrl || process.env.PUBLIC_URL || '') : '/';
     return s;
   };
   const publicAnimals = async (s) => (await pool.query(
@@ -393,7 +404,7 @@ module.exports = function siteRoutes(app, h) {
   const siteFlash = (req) => { const f = req.session.flash; delete req.session.flash; return f; };
 
   // Старые адреса /k/slug/... на основном домене → поддомен (если поддомены включены).
-  app.get(/^\/k\/([a-z0-9-]+)(\/.*)?$/, wrap(async (req, res, next) => {
+  if (!h.pathOnly) app.get(/^\/k\/([a-z0-9-]+)(\/.*)?$/, wrap(async (req, res, next) => {
     const kd = kennelDomain();
     if (!kd || req.kennelSub || !SLUG_RE.test(req.params[0])) return next();
     const rest = req.params[1] || '', q = req.url.indexOf('?');
@@ -513,13 +524,15 @@ module.exports = function siteRoutes(app, h) {
        SEX_OF[ans('want_sex')] || (t.kid ? t.kid.sex : null), CLASS_OF[ans('want_class')] || null, ans('want_color') || null,
        t.litterId || null, t.kid ? t.kid.id : null, s.id]);
     const e = (v) => String(v).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-    TG.notifyUser(s.user_id, `📩 <b>Новая заявка — ${e(s.title)}</b>\n${e(name)}${clean(b.city, 100) ? ', ' + e(clean(b.city, 100)) : ''}\n` +
+    telegram?.notifyUser(s.user_id, `📩 <b>Новая заявка — ${e(s.title)}</b>\n${e(name)}${clean(b.city, 100) ? ', ' + e(clean(b.city, 100)) : ''}\n` +
       `${[phone, email].filter(Boolean).map(e).join(' · ')}${interest ? `\nИнтересует: ${e(interest)}` : ''}` +
-      `${process.env.PUBLIC_URL && !TG.appUrl() ? `\n\n<a href="${process.env.PUBLIC_URL}/app/site/inquiries?f=new">Открыть заявки</a>` : ''}`,
-      TG.appKb('📩 Открыть заявки', 'inquiries')).catch(() => {});
+      `${process.env.PUBLIC_URL && !telegram.appUrl() ? `\n\n<a href="${process.env.PUBLIC_URL}/app/site/inquiries?f=new">Открыть заявки</a>` : ''}`,
+      telegram.appKb('📩 Открыть заявки', 'inquiries')).catch(() => {});
     res.redirect(to + '?sent=1');
   }));
 };
 
 module.exports.slugify = slugify;
 module.exports.subdomainRouter = subdomainRouter;
+module.exports.subdomain = subdomain;
+module.exports.subdomainPath = subdomainPath;

@@ -107,7 +107,8 @@ function home({profile,store,index,snapshot,applicationBox,phoneNonce,cityNonce}
     primary=['/catalog','shopping-bag','Открыть каталог'];
     const next=data.entries.find(e=>!e.done);
     shortcut=[
-      ['/profile',owner?'paw-print':'house',owner?'Мой питомец':'Мой питомник',
+      !owner&&profile.hasSites&&['/app/site','house','Сайты питомников','Сайты, животные, помёты и заявки'],
+      ['/profile',owner?'paw-print':'settings',owner?'Мой питомец':'Профиль заводчика',
         [data.name,data.breed,data.city].filter(Boolean).join(' · ')||(owner?'Добавить питомца':'Добавить питомник')],
       owner?['/profile#records','calendar-days','Календарь ухода',next?next.day.split('-').reverse().join('.')+' · '+next.title:'Добавить событие']:
         ['/profile#records','users','Приглашённые семьи','Черновики приглашений · '+data.entries.length],

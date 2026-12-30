@@ -1,0 +1,31 @@
+/* Keep the shared kennel grids, calendar, gallery and controls. */
+.ll-kennel {font-size:16px;line-height:1.5;--blue:var(--accent)}
+.ll-kennel .ll-head {border-bottom:1px solid var(--line)}
+.ll-kennel .page {padding-top:24px;overflow-wrap:anywhere}
+.ll-kennel :is(.h1,h1,h2,h3,.h3) {color:var(--deep)}
+.ll-kennel .page :is(.btn-cta,.btn:not(.ghost),.tabs a.on) {background:var(--accent);color:white;border-color:var(--accent)}
+.ll-kennel .page :is(.btn-cta,.btn:not(.ghost),.tabs a.on):hover {background:var(--deep)}
+.ll-kennel .page :is(.btn-ghost,.btn.ghost) {color:var(--deep);border:1px solid #bcd7eb}
+.ll-kennel .page :is(.panel,.m-card,.site-grid,.site-main,.site-side,.site-head>div,.form,.form>*,.two>*,.ks-form) {min-width:0}
+.ll-kennel .page :is(input,textarea,select,button,.btn) {max-width:100%}
+.ll-kennel .page :is(.btn,.btn-cta,.btn-ghost) {white-space:normal;text-align:center;border-radius:14px}
+.ll-kennel .tabs {margin-bottom:20px}
+.ll-kennel .tabs a {border-radius:12px}
+.ll-kennel .kennel-note {padding:14px 18px;border-radius:14px;background:var(--soft);color:var(--deep)}
+.ll-kennel .kennel-note[role=alert] {color:var(--warn);background:var(--warn-soft)}
+.ll-kennel .site-side {top:16px}
+@media(max-width:700px){
+  .ll-kennel .page {padding:16px 14px 28px;font-size:15px}
+  .ll-kennel .page .panel {padding:16px;border-radius:18px}
+  .ll-kennel .site-intro {gap:18px;padding-top:0}
+  .ll-kennel .site-intro .form {grid-row:1}
+  .ll-kennel .tabs {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;margin-inline:0;padding:0}
+  .ll-kennel .page :is(.cal-tools,.inq-tools) {display:grid;grid-template-columns:100%;gap:8px}
+  .ll-kennel .page :is(.cal-tools,.inq-tools)>a {margin:0;min-height:42px}
+  .ll-kennel .tabs a.on :is(.cnt,.muted) {color:white}
+  .ll-kennel .tabs a.on .cnt {background:#ffffff26}
+  .ll-kennel .site-intro .lbl {display:none}
+  .ll-kennel .page .tabs a {display:flex;white-space:normal;overflow-wrap:normal;flex-wrap:wrap;align-items:center;justify-content:center;text-align:center;gap:4px;min-height:44px;padding:6px 3px;font-size:clamp(11px,3.2vw,14px);line-height:1.2}
+  .ll-kennel .link-box {flex-wrap:wrap}
+  .ll-kennel .link-box input {min-width:110px}
+}

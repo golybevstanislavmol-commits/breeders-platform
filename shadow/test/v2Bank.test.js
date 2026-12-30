@@ -95,7 +95,7 @@ test('Независимая оплата V2 и восстановление б�
     assert.equal(checks.length,0);
     assert.equal(calls.length,0);
   });
-  const doc=await insert(104);
+  const doc=await insert(104,{buyer_phone:'+79000001234',recipientPhone:'+79000005678'});
   await t.test('До получения свежего документа 1С и подтверждения остатка запуск невозможен',async()=>{
     await ledger.heartbeat(db,'bank',true);
     assert.equal((await bank.tick(db)).state,'idle');
@@ -133,7 +133,32 @@ test('Независимая оплата V2 и восстановление б�
     assert.equal(await bank.open(db,'A'.repeat(43)),null);
     assert.equal(await bank.callback(db,'A'.repeat(43)),false);
     assert.equal(calls.length,1);
-    assert.deepEqual(await bank.open(db,token),{number:'KM-000104',amount:9030,state:'pending',formUrl:form(bankId)});
+    const opened=await bank.open(db,token);
+    const expiresAt=+new Date((await row(104)).expires_at);
+    assert.deepEqual(await bank.offer(db,104),{url:r.returnUrl,total:10030,paid:1000,amount:9030,expiresAt});
+    assert.match(opened.ticket,/^[A-Za-z0-9_-]{43}$/);
+    assert.deepEqual(opened,{number:'KM-000104',amount:9030,paid:1000,total:10030,state:'pending',expiresAt,ticket:opened.ticket});
+    assert.equal((await bank.open(db,token,hook)).formUrl,undefined);
+    assert.equal((await bank.open(db,token,opened.ticket)).formUrl,form(bankId));
+    assert.equal(registrations().length,1);
+  });
+  await t.test('Состав защищён телефоном покупателя и лимитами. Лишние данные не раскрываются',async()=>{
+    const size=calls.length;
+    const unlock=(digits,addr='localhost')=>bank.contents(db,token,digits,addr);
+    assert.equal((await bank.contents(db,hook,'1234','localhost')).status,404);
+    assert.equal((await unlock('12345')).status,400);
+    assert.equal((await unlock('5678')).status,403);
+    const opened=await unlock('1234');
+    assert.equal(opened.status,200);
+    assert.equal(opened.items[0].qty,2);
+    assert.equal(opened.total,10030);
+    assert.doesNotMatch(JSON.stringify(opened),/7900000|private|bank_id|formUrl/);
+    for(let n=1;n<5;n++)assert.equal((await unlock('0000')).status,403);
+    assert.equal((await unlock('1234','other')).status,429);
+    assert.equal((await one('SELECT count(*)::int AS n FROM v2.bank_item_attempts')).n,5);
+    await db.query("UPDATE v2.bank_item_attempts SET created=now()-interval '20 minutes'");
+    assert.equal((await unlock('1234')).status,200);
+    assert.equal(calls.length,size);
   });
   await t.test('Callback не меняет факт оплаты. Доверяем только проверенному статусу Сбера',async()=>{
     assert.equal(await bank.callback(db,hook),true);
@@ -143,6 +168,7 @@ test('Независимая оплата V2 и восстановление б�
     assert.equal((await job(104)).state,'done');
     assert.equal((await row(104)).form_url,null);
     assert.equal(await bank.link(db,104),null);
+    assert.equal((await bank.contents(db,token,'1234','localhost')).status,404);
     assert.equal((await bank.open(db,token)).state,'paid');
     const before=calls.length;
     await bank.callback(db,hook);await bank.tick(db);

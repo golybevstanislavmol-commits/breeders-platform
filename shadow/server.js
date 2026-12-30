@@ -39,6 +39,8 @@ async function start(env){
   const snapshot=mode==='v2'?await database.prepare(env):null;
   env=await require('./v2Settings').resolve(env,snapshot);
   const liveAccess=snapshot?require('./liveAccess').create(env):null;
+  const sites=snapshot?require('./siteDatabase').create(env,snapshot):null;
+  const kennel=sites?require('./kennel').create({connect:sites.connect,base:'https://'+env.RAILWAY_PUBLIC_DOMAIN,domain:'ligalap.ru'}):null;
   const orders=snapshot?await require('./v2Runtime').create(env):null;
   const store=openStore(file,env.SHADOW_KEY);
   const access=ownerAccess(env);
@@ -48,13 +50,14 @@ async function start(env){
   const history=desk&&require('./historySync').create(store,env);
   const transfer=mode==='copy'?{state:'running'}:null;
   const status=transfer?()=>({...sync.status(),transfer}):sync.status;
-  const server=web({store,desk,history,liveAccess,orders,photos,suggest:require('./addressHints').createHints({env}),
+  const server=web({store,desk,history,liveAccess,orders,sites,kennel,photos,suggest:require('./addressHints').createHints({env}),
     catalog:sync.catalog,status,audit:sync.audit,inspection:sync.inspection,reportAccess:env.SHADOW_REPORT_ACCESS,access,training:env.SHADOW_MODE==='training',publicHost:env.RAILWAY_PUBLIC_DOMAIN});
   let stop;
   server.listen(8080,'::',()=>{
     console.log('LigaLap ready. Source: '+mode);
     if(transfer)require('./v2Import').run(env,transfer)
       .then(ok=>{transfer.state=ok?'verified':'failed'}).catch(()=>{transfer.state='failed'});
+    if(sites)sites.start().then(()=>console.log('Kennel sites: '+JSON.stringify(sites.health())));
     const mirror=sync.start(),inventory=desk?.start(),archive=history?.start(),exchange=orders?.start();
     stop=()=>Promise.all([mirror(),inventory?.(),archive?.(),exchange?.()]);
   });

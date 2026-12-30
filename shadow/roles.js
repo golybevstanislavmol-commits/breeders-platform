@@ -27,6 +27,7 @@ function allowed(role,path,post,query){
   if(path==='/account')return !post;
   if(path==='/club')return role==='applicant';
   if(path==='/favorites')return !post&&shopper(role);
+  if(/^\/app\/site(?:[/?]|$)/.test(path))return role==='breeder';
   if(path==='/profile')return shopper(role)||manager(role);
   if(['/shop-city','/checkout/addresses/suggest','/checkout/quote'].includes(path))return post&&shopper(role);
   if(!post&&path==='/')return true;

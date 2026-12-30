@@ -77,12 +77,40 @@ function day(iso){
 }
 const authorizedLink=/^https:\/\/ll-shadow-production\.up\.railway\.app\/v2\/pay\/[A-Za-z0-9_-]{43}$/;
 async function payment(db,row,bank){
-  if(!bank?.link||row.details.payment!=='online'||row.fee_cents==null||
+  if(!bank?.offer||row.details.payment!=='online'||row.fee_cents==null||
      !['new','confirmed','warehouse','to_ship','prepared'].includes(row.status))return null;
-  const url=await bank.link(db,row.id);
-  return typeof url==='string'&&authorizedLink.test(url)?url:null;
+  const offer=await bank.offer(db,row.id);
+  if(!offer||typeof offer.url!=='string'||!authorizedLink.test(offer.url)||
+    !Number.isSafeInteger(offer.paid)||offer.paid<0||!Number.isSafeInteger(offer.amount)||offer.amount<=0||
+    offer.total!==Number(row.total_cents)||offer.total!==offer.amount+offer.paid||
+    !Number.isSafeInteger(offer.expiresAt)||offer.expiresAt<=Date.now())return null;
+  return offer;
 }
-function render(row,who,token,link){
+function products(items,staff=false){
+  return html`<ul class="products">${items.map(l=>html`<li><span><strong>${[l.brand,l.name].filter(Boolean).join(' · ')}</strong>
+    <small>${[l.sku&&'Арт. '+l.sku,l.pack].filter(Boolean).join(' · ')}</small>
+    ${l.supply>0&&html`<small>Под обеспечение · ${l.supply} шт.</small>`}
+    ${staff&&l.seriesChoice?.length>0&&html`<small>Выбрано по сериям · ${l.seriesChoice.reduce((s,p)=>s+p.packs,0)} шт.</small>`}
+    ${staff&&l.manual&&html`<small>Цена назначена менеджером</small>`}</span>
+    <span>${l.qty} × ${rub(l.unit)}</span><strong>${rub(l.unit*l.qty)}</strong></li>`)}</ul>`;
+}
+function balance({paid,amount,expiresAt}){
+  return html`${paid>0&&pairs([['Уже оплачено',rub(paid)]])}
+    <div class="heading entry"><strong>К оплате</strong><strong>${rub(amount)}</strong></div>
+    <small>Ссылка действует до ${time(new Date(expiresAt))} МСК</small>`;
+}
+function paymentPanel(offer,staff,nonce){
+  // The shared clipboard helper also hides an expired URL on an open tab.
+  return html`${balance(offer)}
+    <div class="entry" data-tbank-link data-expires-at="${offer.expiresAt}">
+      <a data-tbank-open class="primary" href="${offer.url}" rel="noreferrer" referrerpolicy="no-referrer">${staff?'Открыть оплату':'Перейти к оплате'}</a>
+      ${staff&&html`<label>Ссылка для покупателя<input data-tbank-url readonly value="${offer.url}"></label>
+        <div><button type="button" class="quiet" data-tbank-copy>Копировать ссылку</button></div>`}
+    </div>
+    ${staff&&html`<small role="status" data-tbank-feedback></small>
+      ${nonce&&html`<script nonce="${nonce}" src="/paymentClient.js?v=1" defer></script>`}`}`;
+}
+function render(row,who,token,offer,nonce){
   const o=summary(row),d=row.details;
   const pickup=d.method==='pickup',point=d.pickup_location;
   const address=pickup?[point?.city,point?.address].filter(Boolean).join(', ')||d.point:
@@ -97,12 +125,7 @@ function render(row,who,token,link){
       <span class="tag ${o.status==='cancelled'?'warn':'syncing'}">${o.label}</span></div>
     <div class="columns"><div>
       <section class="panel"><div class="heading"><h2>Товары</h2><strong>${o.count} шт.</strong></div>
-        <ul class="products">${row.items.map(l=>html`<li><span><strong>${[l.brand,l.name].filter(Boolean).join(' · ')}</strong>
-          <small>${[l.sku&&'Арт. '+l.sku,l.pack].filter(Boolean).join(' · ')}</small>
-          ${l.supply>0&&html`<small>Под обеспечение · ${l.supply} шт.</small>`}
-          ${who.staff&&l.seriesChoice?.length>0&&html`<small>Выбрано по сериям · ${l.seriesChoice.reduce((s,p)=>s+p.packs,0)} шт.</small>`}
-          ${who.staff&&l.manual&&html`<small>Цена назначена менеджером</small>`}</span>
-          <span>${l.qty} × ${rub(l.unit)}</span><strong>${rub(l.unit*l.qty)}</strong></li>`)}</ul>
+        ${products(row.items,who.staff)}
       </section>
       <section class="panel"><h2>${pickup?'Самовывоз':'Доставка курьером'}</h2>${pairs([
         [pickup?'Пункт выдачи':'Адрес',address],[pickup?'Часы работы':d.requestedDate?'Желаемая дата · на согласовании':'Дата',pickup?point?.hours:day(d.date)],
@@ -117,15 +140,16 @@ function render(row,who,token,link){
       ${pairs([['Товары',rub(row.goods_cents)],[pickup?'Самовывоз':'Доставка',fee],
         ['Способ оплаты',method],['Оплата',({bank_paid:'Подтверждена банком',settled_in_onec:'Зачтена в 1С',
           bank_pending:'Ожидается',bank_expired:'Срок оплаты истёк',bank_review:'На сверке',
-          bank_checking:'Проверяем платёж'})[row.payment_reason]]])}
+          bank_checking:'Проверяем платёж',bank_check:'Проверяем платёж',
+          awaiting_reconciliation:'Ссылка появится после согласования'})[row.payment_reason]]])}
       <div class="entry heading"><strong>${o.fee_cents==null?'Итого без доставки':'Итого'}</strong>
         <strong>${rub(o.total_cents)}</strong></div>
-      ${link&&html`<div class="entry"><a class="primary" href="${link}" rel="noreferrer" referrerpolicy="no-referrer">Перейти к оплате</a></div>`}
+      ${offer&&paymentPanel(offer,who.staff,nonce)}
     </section></aside></div>`;
   return frame('Заказ '+o.number,body,token,false,who.role,0,who.staff?'orders':'purchases');
 }
 
-async function receipt(db,scope,key,env=process.env,token,bank){
+async function receipt(db,scope,key,env=process.env,token,bank,nonce){
   if(!scope||!ref(key))return null;
   return transaction(db,async()=>{
     const who=await viewer(db,scope,env);
@@ -135,10 +159,10 @@ async function receipt(db,scope,key,env=process.env,token,bank){
       FROM v2.orders o LEFT JOIN v2.queue q ON q.order_id=o.id AND q.target='onec'
       WHERE ${ownerSQL(who)} AND o.checkout_key=$${bind.length}`,bind);
     if(!row)return null;
-    const link=await payment(db,row,bank);
+    const offer=await payment(db,row,bank);
     // Only the rendered document may contain delivery details and a live
     // payment link. The navigation summary has no contact data or bank token.
-    return {order:summary(row),rendered:render(row,who,token,link)};
+    return {order:summary(row),rendered:render(row,who,token,offer,nonce)};
   });
 }
-module.exports={receipt,recent,recentBlock};
+module.exports={receipt,recent,recentBlock,products,balance};

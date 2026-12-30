@@ -64,8 +64,9 @@ test('V2. Выдача заказа только владельцу и отве�
   await insert(103,delegated,1,5,{...details,onec_manager_id:6,buyer_phone:phone(5),recipientPhone:phone(5),payment:'qr_cash'});
   const token='p'.repeat(43),link='https://ll-shadow-production.up.railway.app/v2/pay/'+token;
   let calls=[];
-  const bank={link:async(client,id)=>{assert.equal(client,db);calls.push(id);return link}};
-  const load=(who,k=key,service=bank)=>receipt(db,who,k,env,'csrf_token',service);
+  const offer={url:link,amount:4007000,total:4008500,paid:1500,expiresAt:Date.now()+86400000};
+  const bank={offer:async(client,id)=>{assert.equal(client,db);calls.push(id);return offer}};
+  const load=(who,k=key,service=bank)=>receipt(db,who,k,env,'csrf_token',service,'payment-nonce');
 
   await t.test('URL без авторизации, чужой заказ, учебные логины и подмена роли не раскрывают данные или ссылку',async()=>{
     for(const who of [null,owner,stranger,{role:'manager',identity:{id:'shadow.manager',role:'manager'}},
@@ -94,6 +95,9 @@ test('V2. Выдача заказа только владельцу и отве�
     assert.match(rendered,/Под обеспечение · 3 шт/);
     assert.match(rendered,/aria-current="page" data-section="purchases"/);
     assert.ok(rendered.includes(link));
+    assert.match(rendered,/Перейти к оплате/);
+    assert.match(rendered,/Уже оплачено[\s\S]*15 ₽[\s\S]*К оплате[\s\S]*40\s070 ₽/);
+    assert.doesNotMatch(rendered,/data-tbank-copy|paymentClient.js/);
     for(const hidden of [privateNote,details.managerName,'только для отдела',seriesKey,row.packKey,details.managerRef])
       assert.ok(!rendered.includes(hidden));
     assert.ok(!JSON.stringify(order).includes(token));
@@ -111,6 +115,8 @@ test('V2. Выдача заказа только владельцу и отве�
       assert.ok(!rendered.includes(details.managerRef));
       assert.ok(!rendered.includes(seriesKey));
       assert.ok(rendered.includes(link));
+      assert.match(rendered,/data-tbank-copy>Копировать ссылку/);
+      assert.match(rendered,/nonce="payment-nonce" src="\/paymentClient.js/);
     }
   });
 
@@ -134,7 +140,11 @@ test('V2. Выдача заказа только владельцу и отве�
     assert.ok(!(await load(owner,delegated)).rendered.includes(link));
     assert.deepEqual(calls,[]);
     for(const invalid of [link+'?extra=1',link.replace('.app/','.app.invalid/'),'javascript:alert(1)',null])
-      assert.ok(!(await load(buyer,key,{link:async()=>invalid})).rendered.includes('Перейти к оплате'));
+      assert.ok(!(await load(buyer,key,{offer:async()=>({...offer,url:invalid})})).rendered.includes('Перейти к оплате'));
+    for(const invalid of [{paid:0},{expiresAt:Date.now()-1},{total:4008501},{amount:-1}]){
+      const card=await load(manager,key,{offer:async()=>({...offer,...invalid})});
+      assert.ok(!card.rendered.includes(link));
+    }
   });
 
   await t.test('Карточка отражает подтверждение 1С и проверенный ответ банка',async()=>{

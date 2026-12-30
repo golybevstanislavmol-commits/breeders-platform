@@ -36,8 +36,10 @@ const iso = (d) => d ? new Date(d).toISOString().slice(0, 10) : '';
 const initials = (t) => String(t || '').replace(/[«»"']/g, '').split(/\s+/).filter(Boolean).slice(0, 2).map(w => w[0].toUpperCase()).join('') || '•';
 const ext = (h, base) => !h ? null : /^https?:\/\//.test(h) ? h : base + h;
 const KD = () => process.env.KENNEL_DOMAIN;
-const prefixOf = () => KD() ? '' : '<span class="muted">…/k/</span>';
-const suffixOf = () => KD() ? `<span class="muted">.${KD()}</span>` : '';
+const prefixOf = (domain = KD()) => domain ? '' : '<span class="muted">…/k/</span>';
+const suffixOf = (domain = KD()) => domain ? html`<span class="muted">.${domain}</span>` : '';
+// Escape the hyphen for browsers using the v flag in the new editor.
+const slugPattern = domain => domain ? '[a-z0-9\\-]{3,40}' : '[a-z0-9-]{3,40}';
 const youngOf = (l, s) => YOUNG_GEN[l.species || s.species] || 'малышей';
 
 // ================= кабинет =================
@@ -57,13 +59,13 @@ function cabinetShell({ site, kennels = [], path, newCount, dueCount, body }) {
         <a href="/app/site/new" class="btn small ghost">+ Ещё питомник</a>
       </div>
       <p class="sub">${site.published ? html`<span class="badge b-confirmed">Опубликован</span>` : html`<span class="badge b-pending">Черновик</span>`}
-        <a href="${site.published ? site.url : '/k/' + site.slug + '?preview=1'}" target="_blank" rel="noopener">${site.published ? 'Открыть сайт' : 'Посмотреть, как выглядит'} ↗</a></p></div>
+        <a href="${site.published ? site.url : '/k/' + site.slug + '?preview=1'}" target="_blank" rel="noopener">${site.domain ? 'Предпросмотр' : site.published ? 'Открыть сайт' : 'Посмотреть, как выглядит'} ↗</a></p></div>
   </div>
   <div class="tabs">${TABS.map(([href, label]) => html`<a href="${href}" class="${path === href || (href !== '/app/site' && path.startsWith(href)) || (href.endsWith('inquiries') && path.startsWith('/app/site/form')) || (href.endsWith('litters') && path.startsWith('/app/site/kids')) ? 'on' : ''}">${label}${href.endsWith('inquiries') && newCount ? html` <span class="cnt">${newCount}</span>` : ''}${href.endsWith('calendar') && dueCount ? html` <span class="cnt warn">${dueCount}</span>` : ''}</a>`)}</div>
   ${body}`;
 }
 
-function createPage({ user, slug, title, species, another }) {
+function createPage({ user, slug, title, species, another, domain }) {
   return html`
   ${another ? html`<p class="crumbs"><a href="/app/site">Мой питомник</a> / Новый питомник</p>` : ''}
   <div class="site-intro">
@@ -84,7 +86,7 @@ function createPage({ user, slug, title, species, another }) {
       <h2 class="h3">${another ? 'Новый питомник' : 'Создать питомник'}</h2>
       <label>Название питомника*<input name="title" required maxlength="120" value="${title || (another ? '' : user.kennel || '')}" placeholder="Например, Северный ветер"></label>
       <label>Адрес сайта*
-        <span class="slug-row">${raw(prefixOf())}<input name="slug" required pattern="[a-z0-9-]{3,40}" maxlength="40" value="${slug || ''}" placeholder="severny-veter">${raw(suffixOf())}</span>
+        <span class="slug-row">${raw(prefixOf(domain))}<input name="slug" required pattern="${slugPattern(domain)}" maxlength="40" value="${slug || ''}" placeholder="severny-veter">${suffixOf(domain)}</span>
         <span class="muted small">Латиница, цифры и дефис. Можно поменять позже.</span></label>
       <label>Кого разводите<select name="species">${Object.entries(SPECIES).map(([k, v]) => html`<option value="${k}" ${k === (species || 'dog') ? 'selected' : ''}>${v}</option>`)}</select></label>
       <button class="btn-cta">Создать питомник →</button>
@@ -111,7 +113,7 @@ const fileInput = (label = 'Добавить фото') => html`<label class="fi
   <span class="muted small">До ${MAX_FILES} фото за раз, каждое до 15 МБ. Мы сами уменьшим их для быстрой загрузки.</span></label>`;
 
 function settingsPage({ site: s, stats, colors, base }) {
-  const link = s.url;
+  const link = s.domain ? `https://${s.slug}.${s.domain}` : s.url;
   const ready = stats.animals || stats.litters;
   return html`
   <div class="site-grid">
@@ -119,7 +121,7 @@ function settingsPage({ site: s, stats, colors, base }) {
       <form method="post" action="/app/site/settings" enctype="multipart/form-data" class="panel form">
         <h2 class="h3">Главная страница</h2>
         <label>Название питомника*<input name="title" required maxlength="120" value="${s.title}"></label>
-        <label>Адрес сайта*<span class="slug-row">${raw(prefixOf())}<input name="slug" required pattern="[a-z0-9-]{3,40}" maxlength="40" value="${s.slug}">${raw(suffixOf())}</span></label>
+        <label>Адрес сайта*<span class="slug-row">${raw(prefixOf(s.domain))}<input name="slug" required pattern="${slugPattern(s.domain)}" maxlength="40" value="${s.slug}">${suffixOf(s.domain)}</span></label>
         <label>Короткий девиз<input name="tagline" maxlength="200" value="${s.tagline || ''}" placeholder="Здоровые щенки с отличной психикой"></label>
         <div class="two">
           <label>Город<input name="city" maxlength="100" value="${s.city || ''}"></label>
@@ -165,8 +167,9 @@ function settingsPage({ site: s, stats, colors, base }) {
     <aside class="site-side">
       <div class="panel ${s.published ? '' : 'pub-panel'}">
         <h2 class="h3">${s.published ? 'Сайт опубликован' : 'Сайт в черновике'}</h2>
-        <p class="muted">${s.published ? 'Отправляйте ссылку покупателям, добавьте её в соцсети и в объявления.' : 'Сайт видите только вы. Добавьте животных или помёт и опубликуйте.'}</p>
-        <div class="link-box"><input readonly value="${link}" onclick="this.select()"><button type="button" class="btn small ghost" onclick="navigator.clipboard&&navigator.clipboard.writeText('${link}');this.textContent='Скопировано'">Копировать</button></div>
+        <p class="muted">${s.published ? s.domain ? 'До переключения домена проверяйте изменения в предпросмотре.' : 'Отправляйте ссылку покупателям, добавьте её в соцсети и в объявления.' : 'Сайт видите только вы. Добавьте животных или помёт и опубликуйте.'}</p>
+        ${s.domain && html`<p class="muted small">Адрес сайта</p>`}
+        <div class="link-box"><input${s.domain && html` aria-label="Адрес сайта"`} readonly value="${link}" onclick="this.select()"><button type="button" class="btn small ghost" onclick="navigator.clipboard&&navigator.clipboard.writeText('${link}');this.textContent='Скопировано'">Копировать</button></div>
         ${s.clubPage!=null&&html`<p><a href="/app/home/kennels?id=${s.id}">Страница клуба</a> · ${s.clubPage?'опубликована':'закрыта'}</p>
           <p>Публикация открывает только сайт. Снятие закрывает сайт и страницу клуба.</p>`}
         <form method="post" action="/app/site/publish">
@@ -342,7 +345,7 @@ ${s.announcement ? html`<div class="k-announce">${s.announcement}</div>` : ''}
 <header class="k-top"><div class="k-wrap k-top-in">
   <a href="${home || '/'}" class="k-brand">${s.cover_key ? html`<img src="${photoUrl(s.cover_key, true)}" alt="">` : html`<span>${initials(s.title)}</span>`}<b>${s.title}</b></a>
   <nav class="k-nav">${nav.map(([href, label]) => html`<a href="${href}" class="${path && href.endsWith(path) ? 'on' : ''}">${label}</a>`)}</nav>
-  ${s.apply_open ? html`<a href="${home}/apply" class="k-btn">Оставить заявку</a>`
+  ${s.apply_open ? !(s.pathOnly && path === '/apply') && html`<a href="${home}/apply" class="k-btn">Оставить заявку</a>`
     : (() => { const m = messengers(s, `Здравствуйте! Пишу с сайта питомника «${s.title}».`)[0]; return m ? html`<a href="${m.href}" class="k-btn" target="_blank" rel="noopener">Написать в ${m.label}</a>` : ''; })()}
 </div></header>
 <main>${body}</main>
@@ -432,7 +435,7 @@ function publicHome({ s, animals, litters, gallery, flash, base }) {
       ${s.tagline ? html`<p class="k-lead">${s.tagline}</p>` : ''}
       <div class="k-btns">
         ${litters.length ? html`<a href="#litters" class="k-btn">Смотреть помёты</a>` : ''}
-        ${s.apply_open ? html`<a href="${s.base}/apply" class="${litters.length ? 'k-btn-o' : 'k-btn'}">Оставить заявку</a>` : ''}
+        ${s.apply_open && !s.pathOnly ? html`<a href="${s.base}/apply" class="${litters.length ? 'k-btn-o' : 'k-btn'}">Оставить заявку</a>` : ''}
       </div>
       ${msgButtons(s, `Здравствуйте! Пишу с сайта питомника «${s.title}».`, { title: 'Написать:' })}
     </div>
@@ -461,7 +464,7 @@ function publicHome({ s, animals, litters, gallery, flash, base }) {
   <section class="k-sec" id="contacts"><div class="k-wrap k-cta">
     <div><h2>Свяжитесь с нами</h2>${contacts(s) || html`<p class="muted">Оставьте заявку — мы перезвоним.</p>`}</div>
     ${s.apply_open ? html`<div class="k-cta-box"><h3>Хотите ${s.species === 'cat' ? 'котёнка' : s.species === 'dog' ? 'щенка' : 'малыша'} из нашего питомника?</h3>
-      <p>Расскажите о себе — ответим и расскажем о ближайших помётах.</p><a href="${s.base}/apply" class="k-btn">Оставить заявку</a></div>` : ''}
+      <p>Расскажите о себе — ответим и расскажем о ближайших помётах.</p>${!s.pathOnly && html`<a href="${s.base}/apply" class="k-btn">Оставить заявку</a>`}</div>` : ''}
   </div></section>` });
 }
 
@@ -582,7 +585,7 @@ function publicGallery({ s, photos, base }) {
 
 function publicApply({ s, litters, values: v, flash, sent, base, kid, litter }) {
   const questions = formQuestions(s.form_fields);
-  return pub({ s, base, title: 'Заявка', body: html`
+  return pub({ s, base, title: 'Заявка', path: s.pathOnly ? '/apply' : '', body: html`
   <div class="k-wrap k-page k-apply">
     <p class="k-crumbs"><a href="${s.base || '/'}">${s.title}</a> / Заявка</p>
     ${sent ? html`<div class="k-done"><h1>Спасибо, заявка отправлена!</h1><p>${s.title} свяжется с вами в ближайшее время.</p><a href="${s.base || '/'}" class="k-btn">Вернуться на сайт</a></div>`
@@ -612,7 +615,7 @@ function publicApply({ s, litters, values: v, flash, sent, base, kid, litter }) 
       <label class="k-check"><input type="checkbox" name="consent" value="1" required> <span>Согласен на обработку персональных данных — заводчик увидит их, чтобы связаться со мной</span></label>
       <p class="muted small">Укажите телефон или почту — хотя бы одно.</p>
       <button class="k-btn">Отправить заявку</button>
-      ${require('./config').iamEnabled() && html`<p>Сообщение получит питомник. Чтобы вступить в клуб, <a href="${process.env.PUBLIC_URL}/family">подайте отдельную заявку в ЛигуЛап</a>.</p>`}
+      ${!s.pathOnly && require('./config').iamEnabled() && html`<p>Сообщение получит питомник. Чтобы вступить в клуб, <a href="${process.env.PUBLIC_URL}/family">подайте отдельную заявку в ЛигуЛап</a>.</p>`}
     </form>
     ${msgButtons(s, `Здравствуйте! Пишу с сайта питомника «${s.title}».`, { title: 'Удобнее в мессенджере?' })}`}
   </div>` });

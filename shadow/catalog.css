@@ -375,14 +375,20 @@ dialog.dc-lightbox::backdrop{background:#112c42c9}
     grid-template-areas:"gallery gallery" "name name" "sku sku" "packs packs" "cost cart" "stock stock" "brand brand" "info info"
   }
   .dc-crumbs{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;margin:6px 0 10px;gap:5px;font-size:12px}
+  .dc-crumbs:has(+.dc-detail){min-height:40px;margin-right:94px}
   .dc-crumbs a{white-space:nowrap;flex:none;max-width:none}
   #ll-catalog:has(.ll-nav [data-section=catalog]) .dc-crumbs .dc-root{display:none}
   #ll-catalog:has(.ll-nav [data-section=catalog]) .dc-crumbs>.dc-root:first-child~span>svg:first-child{display:none}
-  .dc-detail .dc-photo .dc-enlarge{top:8px;left:8px}
   .dc-brand{font-size:13px}
-  #ll-catalog .dc-detail .dc-photo{height:clamp(170px,26svh,310px);border-radius:17px;padding:6px}
-  #ll-catalog .dc-detail .dc-favorite{margin:8px}
-  #ll-catalog .dc-detail .dc-favorite button{width:39px;height:39px}
+  /* Keep both controls in the breadcrumb row, clear of packaging and text. */
+  #ll-catalog .dc-detail .dc-pane>.dc-gallery button.dc-photo{
+    height:auto;aspect-ratio:1;max-height:75svh;overflow:visible;border-radius:0;padding:0
+  }
+  .dc-detail .dc-pane>.dc-gallery .dc-photo img{position:absolute;inset:0}
+  .dc-detail .dc-pane>.dc-gallery .dc-enlarge{top:-50px;left:auto;right:46px;width:40px;height:40px}
+  #ll-catalog .dc-detail .dc-favorite{margin:0;transform:translateY(-50px)}
+  #ll-catalog .dc-detail .dc-favorite button{width:40px;height:40px}
+  #ll-catalog .dc-detail div.dc-photo{height:clamp(170px,26svh,310px);border-radius:17px;padding:6px}
   #ll-catalog .dc-detail .dc-dots :is(a,button){width:52px;height:52px}
   .dc-detail .dc-dots{gap:7px;margin-top:6px}
   .dc-detail .dc-dots img{max-height:42px}

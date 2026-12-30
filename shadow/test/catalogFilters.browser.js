@@ -300,6 +300,36 @@ test('Стрелки с ширины 1024 пикселей листают гал
   }
 });
 
+test('Главное фото заполняет ширину карточки на телефоне, кнопки не закрывают изображение',async t=>{
+  const open=await fixture(t);
+  const rows=[{id:1,sku:'TEST',name:'Сухая молочная смесь для щенков',linked:true,cents:150000,
+    image:photoUrl(1),images:[2,3,4,5,6,7].map(photoUrl),xmlCatalog:{path:['Корма'],vendor:'Fint',features:[]}}];
+  const snapshot=build({source:'test',readOnly:true,expected:1,rows},'test',Date.now());
+  for(const role of ['breeder','owner']){
+    const page=await open(snapshot,role,390);
+    await page.goto(origin+'/catalog?q=TEST&id=1');
+    const photo=page.locator('.dc-detail .dc-photo img');
+    await photo.evaluate(img=>img.decode());
+    for(const [width,height] of [[320,568],[390,760],[549,1000],[640,360]]){
+      await page.setViewportSize({width,height});
+      const box=await photo.boundingBox();
+      assert.equal(await photo.evaluate(img=>getComputedStyle(img).objectFit),'contain');
+      if(height>width)assert.ok(Math.min(box.width,box.height)>=width*.85,JSON.stringify(box));
+      else assert.ok(box.height<height);
+      assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+      for(const button of ['.dc-enlarge','.dc-favorite button']){
+        const icon=await page.locator('.dc-detail '+button).boundingBox();
+        assert.ok(icon.y+icon.height<=box.y&&icon.x>=0&&icon.x+icon.width<=width);
+      }
+    }
+    await page.setViewportSize({width:390,height:760});
+    await page.locator('.dc-enlarge').tap();
+    await page.getByRole('button',{name:'Закрыть фото'}).tap();
+    await page.locator('.dc-lightbox').waitFor({state:'detached'});
+    await page.close();
+  }
+});
+
 test('Каждая хлебная крошка и единственная ссылка бренда открывают нужные товары из XML',async t=>{
   const open=await fixture(t);
   const rows=[

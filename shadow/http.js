@@ -44,7 +44,6 @@ function parseDraft(b){
 }
 function web({store,desk,status,catalog=()=>null,audit=()=>null,inspection=()=>null,reportAccess,access,training=false,publicHost,clock=Date.now}){
   if(!access?.login||!access.current)throw Error('ACCESS');
-  const loginPage=(error=false,catalogKind,review,resume)=>views.login({error,training,catalogKind,review,resume});
   const sessions=new Map();
   const accounts=require('./accounts').create({access,profiles:training?null:store.profiles,
     expire(role){
@@ -71,6 +70,15 @@ function web({store,desk,status,catalog=()=>null,audit=()=>null,inspection=()=>n
     const path=req.url,host=String(req.headers.host||'').toLowerCase();
     res.setHeader('Cache-Control','no-store, private');
     res.setHeader('Content-Security-Policy',"default-src 'none'; style-src 'self'; font-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'");
+    // Login and archive search need only the local phone formatter. Authorise
+    // that specific script per response, without network access or inline JS.
+    function phoneScript(){
+      const nonce=token();
+      res.setHeader('Content-Security-Policy',res.getHeader('Content-Security-Policy')+"; script-src 'nonce-"+nonce+"'");
+      return nonce;
+    }
+    const loginPage=(error=false,catalogKind,review,resume)=>views.login({error,training,catalogKind,review,resume,
+      phoneNonce:(!review||review==='admin')&&phoneScript()});
     res.setHeader('X-Frame-Options','DENY');
     res.setHeader('Referrer-Policy','same-origin');
     res.setHeader('X-Robots-Tag','noindex, nofollow');
@@ -175,7 +183,7 @@ function web({store,desk,status,catalog=()=>null,audit=()=>null,inspection=()=>n
       res.writeHead(200,{'Content-Type':type,'Cache-Control':'private, max-age=86400'});
       return res.end(body);
     }
-    if(checkout&&!post&&v2.assets.has(assetPath)){
+    if((checkout||assetPath==='/deskPhone.js')&&!post&&v2.assets.has(assetPath)){
       const asset=v2.assets.get(assetPath);return send(200,asset.body,asset.type);
     }
     if(!post&&path==='/style.css')return send(200,css,'text/css');
@@ -412,9 +420,8 @@ function web({store,desk,status,catalog=()=>null,audit=()=>null,inspection=()=>n
     if((!post&&(path==='/'||manager))||(post&&path==='/search')){
       const q=b?.q?.trim()||'',page=Number(b?.page||1);
       if(q.length>120||!Number.isInteger(page)||page<1||page>1000000)return send(422);
-      const digits=manager&&/^[+\d()\s-]+$/.test(q)&&q.replace(/\D/g,'');
-      const term=digits?.length>=10?digits.replace(/^8(?=\d{10}$)/,'7'):q;
-      return send(200,views.list({status:status(),...store.list(term,page),q,page,token:t,manager,role:training?null:role,trials:checkout&&store.trials?.().filter(r=>roles.visible(r,role))}));
+      return send(200,views.list({status:status(),...store.list(q,page),q,page,token:t,manager,phoneNonce:phoneScript(),
+        role:training?null:role,trials:checkout&&store.trials?.().filter(r=>roles.visible(r,role))}));
     }
     const target=path.match(/^\/orders\/([1-9]\d{0,14})(\/draft)?$/);
     if(!target||post!==!!target[2])return send(404);

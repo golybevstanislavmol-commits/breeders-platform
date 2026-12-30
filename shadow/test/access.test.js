@@ -4,6 +4,20 @@ const assert=require('node:assert/strict');
 const bcrypt=require('bcryptjs');
 const {ownerAccess}=require('../access');
 const env={SHADOW_SOURCE_URL:'dummy',SHADOW_PHONE:'8 (900) 000-00-10',SHADOW_PASSWORD:'bootstrap-only'};
+test('Вход принимает маску, но незавершённый код страны не попадает в поиск аккаунта',async()=>{
+  const hash=bcrypt.hashSync('fixture',4);
+  const calls=[];
+  const access=ownerAccess({...env,SHADOW_PHONE:'+77900000001'},async(_,phone)=>{
+    calls.push(phone);
+    return {id:'17',epoch:'1',hash};
+  });
+  for(const phone of ['+7 (900) 000-00-1','+7 (790) 000-00-12','+7 (790) 000-00-01 доб. 2'])
+    assert.equal(await access.login(phone,'fixture'),null);
+  assert.deepEqual(calls,[]);
+  for(const phone of ['+7 (790) 000-00-01','8\u00a0(790) 000‑00‑01'])
+    assert.deepEqual(await access.login(phone,'fixture'),{id:'17',epoch:'1'});
+  assert.deepEqual(calls,Array(4).fill('+77900000001'));
+});
 test('Вход использует только действующий пароль своей административной учётной записи',async()=>{
   let current={id:'5',epoch:'17',hash:bcrypt.hashSync('учебный-пароль',4)};
   const reads=[];

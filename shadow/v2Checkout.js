@@ -141,7 +141,8 @@ function checkout(){
     const result=await request(snapshot,{buyer,sessionID,token,body,attempt});
     if(result.order)return result;
     return {status:result.status,body:frame(result.problem?
-      html`<p role="alert">${result.problem}</p><a href="${base}">Вернуться к выбору клиента</a>`:raw(result.form))};
+      html`<p role="alert">${result.problem}</p><a href="${base}">Вернуться к выбору клиента</a>`:
+      html`<script src="/deskPhone.js" defer></script>${raw(result.form)}`)};
   }
   const place=({snapshot,buyer,sessionID,token,fields,expectedCents,pickup,overrides,customer=false})=>
     request(snapshot,{buyer,sessionID,token,customer,desk:{fields,expectedCents,pickup,overrides:customer?undefined:overrides}});

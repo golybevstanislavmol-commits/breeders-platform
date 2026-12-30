@@ -2,6 +2,7 @@
 const {randomBytes, timingSafeEqual,createHash}=require('node:crypto');
 const bcrypt=require('bcryptjs');
 const {readOwner}=require('./source');
+const {normalize:loginPhone}=require('./deskPhone');
 
 const digest=s=>createHash('sha256').update(s).digest();
 // Keep the same phone normalization as the shop. Never search for arbitrary
@@ -23,7 +24,7 @@ function ownerAccess(env,lookup=readOwner){
     return !!account&&identity.id===account.id&&identity.epoch===account.epoch;
   };
   async function login(phone,password){
-    const same=timingSafeEqual(digest(normalize(phone)||''),digest(number));
+    const same=timingSafeEqual(digest(loginPhone(phone)||''),digest(number));
     const account=same?await owner(true):null;
     const correct=await bcrypt.compare(password||'',account?.hash||fake);
     if(!correct||!account?.hash||!password)return null;

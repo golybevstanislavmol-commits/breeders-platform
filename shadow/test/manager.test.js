@@ -76,7 +76,8 @@ test('V2 in shadow uses the manager checkout and stores a single encrypted trial
   assert.match(form,/data-desk-address=.*Тестовая/);
   assert.doesNotMatch(form,/DEL-401|REJECTED|DOOR-SECRET|onec_ref|name="saveRecipient"/);
   assert.match(first.headers.get('content-security-policy'),/connect-src 'self'/);
-  for(const asset of ['/deskAddress.js','/v2Address.js','/v2DeskPicker.js','/deliveryCheckout.js','/deskForm.css']){
+  assert.match(form,/name="recipientPhone" type="tel"/);
+  for(const asset of ['/deskPhone.js','/deskAddress.js','/v2Address.js','/v2DeskPicker.js','/deliveryCheckout.js','/deskForm.css']){
     assert.ok(form.includes(asset));
     assert.equal((await visit(asset)).status,200);
   }
@@ -99,7 +100,26 @@ test('V2 in shadow uses the manager checkout and stores a single encrypted trial
   const summary=await quote.text();
   assert.match(summary,/Ручная цена/);
   assert.match(summary,/8\s017 ₽/);
-  const input={...fields,...hidden(summary),action:'submit',qty_2:'1',manual_2:'8017,00'};
+  const other={...fields,...hidden(summary),qty_2:'1',manual_2:'8017,00',recipient:'other',recipientName:'Получатель'};
+  const recalc=async recipientPhone=>{
+    const r=await visit(path,{...other,action:'recalc',recipientPhone});
+    assert.equal(r.status,200);
+    const html=await r.text();
+    assert.match(html,/src="\/deskPhone.js"/);
+    return html.match(/name="recipientPhone"[^>]*value="([^"]*)"/)[1];
+  };
+  assert.equal(await recalc('+7 (900) 123-45-6'),'+7 (900) 123-45-6');
+  assert.equal(await recalc('8 (900) 123‑45‑67'),'+79001234567');
+  assert.equal(await recalc('+375 29 000-00-03'),'+375290000003');
+  for(const action of ['submit','confirm']){
+    for(const recipientPhone of ['+7 (900) 123-45-6','8 (900) 123-45-6','+790012345678','890012345678']){
+      const rejected=await visit(path,{...other,action,recipientPhone});
+      assert.equal(rejected.status,422);
+      assert.match(await rejected.text(),/телефон получателя/);
+    }
+  }
+  assert.equal(store.trials().length,0);
+  const input={...other,action:'submit',recipientPhone:'8 (900) 123‑45‑67'};
   const url=path+'&attempt='+input.attempt;
   const saved=await visit(url,input);
   assert.equal(saved.status,303);
@@ -111,6 +131,7 @@ test('V2 in shadow uses the manager checkout and stores a single encrypted trial
   assert.match(page,/Итого · 8\s017 ₽/);
   assert.equal(store.trials().length,1);
   const [order]=store.trials();
+  assert.equal(order.details.recipientPhone,'+79001234567');
   assert.equal(order.items[0].base_price,0);
   assert.equal(order.items[0].manual,true);
   assert.equal(order.total,8017);

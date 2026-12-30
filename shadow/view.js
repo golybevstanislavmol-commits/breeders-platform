@@ -100,8 +100,10 @@ function modeBadge(training, title) {
   return '';
 }
 
-function login({error=false,training,catalogKind,review,resume}={}) {
-  const local=review&&review!=='admin',live=training===false;
+const phoneMask = nonce => nonce && html`<script src="/deskPhone.js" nonce="${nonce}" defer></script>`;
+
+function login({error=false,training,catalogKind,review,resume,phoneNonce}={}) {
+  const local=review&&review!=='admin',live=training===false,phoneOnly=review==='admin'||training===true;
   return frame('Вход',html`<section class="panel login">
     <div class="ll-bubble">${icon('user-round',26)}</div>
     <h1>${live?(review==='admin'?'Вход администратора':'Вход в ЛигаЛап'):'Закрытый доступ'}</h1>
@@ -118,11 +120,13 @@ function login({error=false,training,catalogKind,review,resume}={}) {
       ${catalogKind&&html`<input type="hidden" name="catalog" value="${catalogKind}">`}
       <label>${local?'Логин':review==='admin'||training?'Телефон администратора':'Телефон или логин'}
         ${local?html`<input type="text" name="phone" value="${roles.loginName(review)}" readonly autocomplete="username" required>`:
-        html`<input type="text" name="phone" autocomplete="username" autocapitalize="none" maxlength="40" required>`}</label>
+        html`<input type="${phoneOnly?'tel':'text'}" name="phone" data-phone="${phoneOnly?'number':'login'}"
+          ${phoneOnly&&html`inputmode="tel" placeholder="+7 (999) 000-00-00"`}
+          autocomplete="username" autocapitalize="none" spellcheck="false" required>`}</label>
       <label>Пароль<input type="password" name="password" required autocomplete="current-password"></label>
       ${error&&html`<p role="alert">Войти не удалось. Проверьте логин, пароль и выбранный кабинет.</p>`}
       <button>Войти</button>
-    </form>${live&&html`<a class="switch-roles" href="/roles">Все кабинеты</a>`}</section>`);
+    </form>${!local&&phoneMask(phoneNonce)}${live&&html`<a class="switch-roles" href="/roles">Все кабинеты</a>`}</section>`);
 }
 function chooser(){
   const about={admin:'Доступы, архив и сверка с 1С',lead:'Сводка отдела и заказы менеджеров',
@@ -184,7 +188,7 @@ function orderLink(row,manager) {
   </a>`}</li>`;
 }
 
-function list({status,rows,total,page=1,pageSize=30,q='',token,manager=false,trials,role}) {
+function list({status,rows,total,page=1,pageSize=30,q='',token,manager=false,trials,role,phoneNonce}) {
   const empty = q ? 'По этому запросу заказы не найдены.' :
     status.source==='waiting' ? 'Заказы появятся после подключения базы сайта.' :
     status.source==='error' ? 'Не удалось прочитать заказы. Проверьте подключение к базе сайта.' :
@@ -214,10 +218,11 @@ function list({status,rows,total,page=1,pageSize=30,q='',token,manager=false,tri
       <form method="post" action="/search" class="search" role="search" autocomplete="off">
         ${tokenField(token)}${context}<input type="hidden" name="page" value="1">
         ${manager&&html`<label for="query">Найти клиента</label>`}
-        <input id="query" name="q" type="search" maxlength="120" value="${q}" aria-label="${manager?'Найти клиента':'Поиск заказов'}"
+        <input id="query" name="q" type="search" data-phone="search" maxlength="120" value="${q}" aria-label="${manager?'Найти клиента':'Поиск заказов'}"
           placeholder="${manager?'Имя, телефон или № заказа':'Номер, имя, телефон или адрес'}">
         <button>Найти</button>${q && html`<a href="${manager?'/manager/v2-orders':'/'}">Сбросить</a>`}
       </form>
+      ${phoneMask(phoneNonce)}
       ${q && html`<p class="found">Найдено · ${total}</p>`}
       ${rows.length ? html`${!manager&&html`<div class="order-row labels">
         <span>Заказ</span><span>Покупатель</span><span>Статус</span><span class="amount">К оплате</span><span>Сверка с 1С</span><span>Изменено</span>

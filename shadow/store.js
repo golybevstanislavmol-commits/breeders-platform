@@ -2,6 +2,7 @@
 const {DatabaseSync}=require('node:sqlite');
 const crypto=require('node:crypto');
 const {amounts}=require('./amount');
+const {normalize:phone}=require('./deskPhone');
 
 // Only order IDs and the technical indexes are kept in clear text. Each payload
 // has its own nonce, and is authenticated against its purpose, order and revision.
@@ -196,14 +197,19 @@ function openStore(file,secret){
     }
     const explicit=needle.match(/^(?:заказ\s*[№#]?|[№#])\s*(\S+)$/u);
     const exact=explicit?.[1]||(/^\d{1,9}$/.test(needle)&&getRow(needle)?needle:null);
+    const fullPhone=!exact&&phone(needle,true);
     const rows=[];let total=0;
     for(const item of sql('SELECT * FROM current ORDER BY changed DESC,id DESC').iterate()){
       const r=decode(item),b=r.related?.buyer;
       const numbers=[r.id,r.ut?.number,r.related?.ut?.number];
-      const contacts=b?.stopped||b?.unavailable?[]:[b?.phone,r.order.address,r.order.details?.name,
-        r.order.details?.recipientName,r.order.details?.recipientPhone];
-      if(exact?!numbers.some(v=>cleanText(v)===exact):
-        ![...numbers,b?.name,r.order.status,...contacts].some(v=>cleanText(v).includes(needle)))continue;
+      const d=r.order.details||{},blocked=b?.stopped||b?.unavailable;
+      const contacts=blocked?[]:[b?.phone,r.order.address,d.name,d.recipientName,d.recipientPhone];
+      if(exact){
+        if(!numbers.some(v=>cleanText(v)===exact))continue;
+      }else if(fullPhone){
+        if(blocked||![b?.phone,d.buyer_phone,d.buyer?.phone,d.phone,d.recipientPhone]
+          .some(value=>phone(value,true)===fullPhone))continue;
+      }else if(![...numbers,b?.name,r.order.status,...contacts].some(v=>cleanText(v).includes(needle)))continue;
       if(total++>=offset&&rows.length<size)rows.push(r);
     }
     return {rows,total};

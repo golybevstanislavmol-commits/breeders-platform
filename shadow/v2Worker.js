@@ -58,6 +58,14 @@ async function run({buyer,sessionID,body,attempt,token,desk,shopper}){
   const req={user:manager,method:body?'POST':'GET',sessionID,params:{id:String(buyer.id)},
     query:{kind:buyer.kind,attempt},body:body||{}};
   if(shopper)Object.assign(req,shopper);
+  // The fallback form can recalculate before the recipient finishes typing.
+  // V2 must see an invalid field, never a guessed or truncated phone number.
+  const other=!desk&&!shopper&&body?.recipient?.trim()==='other';
+  if(other){
+    const tel=require('./deskPhone').normalize(body.recipientPhone,true);
+    const safe=tel&&require('../src/services/v2/ship').phone(tel)===tel;
+    req.body={...body,recipientPhone:safe?tel:''};
+  }
   const model=await ord.checkout(db,req,{staff:!shopper});
   if(model.result){
     const row=await one(db,`SELECT checkout_key AS id,items,total,details,points_used,status
@@ -66,6 +74,7 @@ async function run({buyer,sessionID,body,attempt,token,desk,shopper}){
     return {order:{...row,buyer:buyer.name}};
   }
   if(desk)return {model};
+  if(other&&!req.body.recipientPhone)model.d.recipientPhone=body.recipientPhone;
   model.d.shadow=true;
   model.d.priorAddresses=buyer.priorAddresses||[];
   model.csrfToken=token;

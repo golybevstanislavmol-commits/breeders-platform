@@ -57,6 +57,13 @@ async function run(t){
     assert.equal(res.status,code,path);
     assert.match(res.headers.get('cache-control'),/no-store/);
     assert.match(res.headers.get('content-security-policy'),/default-src 'none'/);
+    if(html.includes('data-phone=')){
+      const nonce=html.match(/<script src="\/deskPhone\.js" nonce="([\w-]+)" defer><\/script>/)?.[1];
+      assert.ok(nonce&&nonce.length>=32);
+      const policy=res.headers.get('content-security-policy');
+      assert.ok(policy.includes("script-src 'nonce-"+nonce+"'"));
+      assert.doesNotMatch(policy,/unsafe-inline|unsafe-eval|connect-src/);
+    }
     if(res.headers.has('set-cookie'))cookie=res.headers.get('set-cookie').split(';')[0];
     return html;
   }
@@ -66,6 +73,8 @@ test('Закрытая карточка, поиск, запрет внешних
   const {call,password,store}=await run(t);
   assert.equal(await call('/health',null,200),'ok');
   const publicPage=await call('/',null,200);assert.ok(!publicPage.includes('Скрытый заказ'));
+  assert.match(publicPage,/type="tel" name="phone" data-phone="number"/);
+  assert.match(await call('/deskPhone.js',null,200),/deskPhone\.bind/);
   await call('/state',null,403);await call('/orders/1',null,403);
   await call('/cjm',null,403);await call('/cjm-summary',null,403);
   await call('/login',{password:'incorrect'},401);
@@ -82,6 +91,7 @@ test('Закрытая карточка, поиск, запрет внешних
   await call('/cjm-summary',null,404);
   const token=list.match(/name="token" value="([^"]+)"/)[1];
   assert.match(await call('/search',{token,q:'Скрытый'},200),/Скрытый заказ/);
+  assert.match(await call('/search',{token,q:'8 (000) 000‑00‑01'},200),/Найдено · 1/);
   const path='/orders/1';
   const page=await call(path,null,200);
   assert.match(page,/ул. Тестовая/);

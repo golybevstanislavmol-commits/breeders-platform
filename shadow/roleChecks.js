@@ -103,13 +103,20 @@ async function check({desk,store,snapshot,status,checkout}){
   const token=randomUUID(),out=await isolatedAccess(options);
   for(const role of names)out[role+'Account']=accountPage(role,store,snapshot,token);
   const sample=store.get('100')||store.list('',1).rows[0];
+  // Keep the number inside the mirror. Report only whether archive search
+  // finds this buyer using the formatted input.
+  const phone=require('./deskPhone');
+  const masked=phone.parse(sample?.related?.buyer?.phone);
+  out.archivePhone=!!masked?.number&&store.list(masked.display).rows.some(row=>
+    phone.normalize(row.related?.buyer?.phone)===masked.number);
   out.orderDetail=!!sample&&names.filter(staff).every(role=>{
     const page=views.detail({role,token,row:{...sample,training:false},
       history:role==='admin'?store.history(sample.id):[]});
     return page.includes('Заказ № '+sample.id)&&page.includes('class="ll-nav"')&&
       (role==='admin'||!page.includes('/draft')&&!page.includes('href="/cjm"'));
   });
-  const orderPage=views.list({status,...store.list('',1),token,role:'admin'});
+  const orderPage=views.list({status,...store.list('',1),token,role:'admin',phoneNonce:randomUUID()});
+  out.archivePhone=out.archivePhone&&orderPage.includes('data-phone="search"')&&orderPage.includes('src="/deskPhone.js"');
   out.admin=orderPage.includes('href="/cjm"')&&orderPage.includes('href="/orders/');
   cabinets.team({store,status,session:{role:'lead',token},send:(code,body)=>{
     out.lead=code===200&&body.includes('href="/orders/')&&!body.includes('href="/cjm"');

@@ -1,6 +1,6 @@
 'use strict';
 
-// Shared by the Shadow form, duplicate lookup and order submission. Only a
+// Shared by Shadow login, search, duplicate lookup and orders. Only a
 // complete number has a canonical value. Never infer it by clipping a paste.
 const deskPhone = (() => {
   const digits = s => s.replace(/\D/g, '');
@@ -34,13 +34,28 @@ const deskPhone = (() => {
   }
   const normalize = (value, recipient) => parse(value, recipient)?.number || null;
 
-  function attach(input, recipient) {
+  // A short number in a search box may be an order ID or part of a
+  // contact. Leave it alone until it's clearly a telephone number.
+  function freeText(value, mode) {
+    if (mode === 'login') return /^\s*\p{L}/u.test(value);
+    if (mode !== 'search') return false;
+    if (!/^[+\d\s().\p{Pd}\u2212\u00ad\u200b-\u200f\u2060]+$/u.test(value)) return true;
+    if (/^\s*\+7/.test(value)) return false;
+    if (/^\s*\+/.test(value)) return true;
+    const d = digits(value);
+    return d.length < 10 || (d.length === 10 && /^[78]/.test(d) && !/^\s*\(/.test(value));
+  }
+  const bound = new WeakMap();
+  function attach(input, mode) {
+    if (bound.has(input)) return bound.get(input);
+    const recipient = mode === 'recipient', search = mode === 'search';
     const hint = document.createElement('small');
-    hint.id = 'df-' + input.name + '-hint';
+    hint.id = 'df-' + (input.name || input.id) + '-hint';
     hint.className = 'df-warning';
     hint.setAttribute('role','status');
     input.setAttribute('aria-describedby',hint.id);
-    input.after(hint);
+    const row = search && input.closest('.search, .df-row');
+    (row || input).after(hint);
     let previous = '', start = 0, end = 0;
     const message = 'Введите 10 цифр после +7.';
     function feedback(text) {
@@ -55,10 +70,11 @@ const deskPhone = (() => {
     function set(result) {
       input.value = previous = result.display;
       const incomplete = recipient && !previous.startsWith('+7') ? 'Введите номер с кодом страны.' : message;
-      input.setCustomValidity(result.error || (result.number || !previous ? '' : incomplete));
+      input.setCustomValidity(search || result.plain ? '' : result.error || (result.number || !previous ? '' : incomplete));
       feedback(result.error || '');
     }
     function reset(value = '') {
+      if (freeText(value,mode)) return set({display:value,plain:true});
       const result = parse(value, recipient);
       if (result) set(result);
       else {
@@ -77,6 +93,13 @@ const deskPhone = (() => {
     });
     input.addEventListener('input', event => {
       let value = input.value, caret = input.selectionStart;
+      if (freeText(value,mode)) {
+        // Keep the native caret, selection and IME state for names/logins.
+        previous = value;
+        input.setCustomValidity('');
+        feedback('');
+        return;
+      }
       if (event.inputType === 'insertFromPaste' && (previous === '+' || previous === '+7')
           && start === previous.length && value.startsWith(previous)) {
         const pasted = value.slice(previous.length);
@@ -121,18 +144,50 @@ const deskPhone = (() => {
     input.addEventListener('change', () => {
       if (input.value !== previous) input.dispatchEvent(new Event('input',{bubbles:true}));
     });
+    bound.set(input,reset);
     return reset;
   }
 
+  function bind(root) {
+    for (const input of root.querySelectorAll('input[data-phone],input[type="tel"]')) {
+      if (input.readOnly) continue;
+      const other = input.name === 'recipientPhone';
+      const recipient = other || input.name === 'r_phone';
+      if (recipient) {
+        // Native maxlength can silently truncate a formatted paste before
+        // validation sees it. Always validate the complete input instead.
+        input.removeAttribute('maxlength');
+        input.placeholder = '+7 (999) 000-00-00';
+        input.autocomplete = 'section-recipient tel';
+      }
+      if (other) {
+        const choice = input.form?.elements.recipient;
+        if (choice) {
+          const sync = () => {
+            input.disabled = choice.value !== 'other';
+            input.required = !input.disabled;
+          };
+          choice.addEventListener('change',sync);
+          sync();
+        }
+      }
+      attach(input,recipient ? 'recipient' : input.dataset.phone);
+    }
+  }
   function mount(form) {
-    const buyer = attach(form.elements.phone, false);
-    const other = attach(form.elements.r_phone, true);
+    const buyer = attach(form.elements.phone, 'number');
+    const other = attach(form.elements.r_phone, 'recipient');
+    const search = form.querySelector('#df-client');
+    if (search) attach(search,'search');
     return {
       reset() { buyer(); other(); },
       fromSearch(query) { buyer(normalize(query) || ''); }
     };
   }
-  return {parse, normalize, mount};
+  return {parse, normalize, mount, bind};
 })();
 if (typeof module !== 'undefined') module.exports = deskPhone;
-else window.deskPhone = deskPhone;
+else {
+  window.deskPhone = deskPhone;
+  deskPhone.bind(document);
+}

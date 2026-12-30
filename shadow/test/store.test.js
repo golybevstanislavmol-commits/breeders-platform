@@ -129,3 +129,23 @@ test('Номер заказа и номер УТ не подменяются ц�
   assert.equal(s.list('#10').total,0);
   assert.equal(s.list('Дом 100').total,1);
 });
+
+test('Полные телефоны в архиве ищутся с маской, без неё и с 8. Закрытые контакты исключены',t=>{
+  const s=connect(t);
+  const rows=[100,101,102,103].map(sample);
+  rows[0].order.details={buyer_phone:'+7 999 000 00 01',recipientOther:true,recipientPhone:'8 (912) 123-45-67'};
+  rows[1].order.details={for_other:true,phone:'4951234567'};
+  rows[2].related.buyer.stopped=true;
+  rows[3].related.buyer.unavailable=true;
+  for(const row of rows.slice(2)){
+    row.order.details={buyer_phone:'+79990000001',recipientPhone:'+79121234567',phone:'+74951234567'};
+    row.related.buyer.phone='+79121234567';
+  }
+  s.page(rows);
+  s.publish({...report,count:rows.length},stamp);
+  for(const q of ['+7 (912) 123-45-67','89121234567','9121234567','+7 999 000-00-01'])
+    assert.deepEqual(s.list(q).rows.map(r=>r.id),['100']);
+  assert.deepEqual(s.list('8 (495) 123‑45‑67').rows.map(r=>r.id),['101']);
+  assert.deepEqual(s.list('№ 100').rows.map(r=>r.id),['100']);
+  assert.equal(s.list('000000001').total,2);
+});

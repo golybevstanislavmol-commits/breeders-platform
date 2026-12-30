@@ -38,12 +38,23 @@ test('Шесть изолированных логинов. Доступы вы�
       cookie:res.headers.get('set-cookie')?.split(';')[0]};
   };
   const links=(await visit('/roles',200)).body;
+  for(const destination of ['/','/login','/profile','/catalog','/manager/v2-orders','/manager/orders/new?team=1']){
+    const {body}=await visit(destination,200);
+    assert.match(body,/name="phone" data-phone="login"/);
+    assert.match(body,/<script src="\/deskPhone\.js" nonce="[\w-]+" defer><\/script>/);
+    assert.doesNotMatch(body,/Private buyer/);
+  }
   assert.doesNotMatch(links,/Private buyer|\/roles\/both|Две роли|Заводчик и владелец/);
   for(const role of roles.names){
     assert.ok(links.includes('/roles/'+role));
     const login=await visit('/roles/'+role,200);
     assert.ok(!login.token&&login.body.includes('name="role" value="'+role+'"'));
     if(role!=='admin')assert.ok(login.body.includes('value="shadow.'+role+'"'));
+    if(role==='admin')assert.match(login.body,/type="tel" name="phone" data-phone="number"/);
+    else {
+      assert.match(login.body,/name="phone" value="shadow\.[a-z]+" readonly/);
+      assert.doesNotMatch(login.body,/deskPhone\.js|data-phone=/);
+    }
     assert.doesNotMatch(login.body,/Private buyer/);
   }
   for(const role of ['constructor','both']){
@@ -178,7 +189,7 @@ test('Проверка выпуска не публикует данные кл�
   t.after(()=>checkout.close());
   const flags=await require('../roleChecks').check({...ctx,checkout});
   assert.deepEqual(Object.keys(flags).sort(),[...roles.names,...roles.names.map(role=>role+'Account'),
-    'managerDefaults','leadDefaults','orderDetail','ownerProfile','breederProfile','ownerPurchase','breederPurchase','ownerSupply','breederSupply','applicationReview','isolated','singleRole','revocation'].sort());
+    'managerDefaults','leadDefaults','archivePhone','orderDetail','ownerProfile','breederProfile','ownerPurchase','breederPurchase','ownerSupply','breederSupply','applicationReview','isolated','singleRole','revocation'].sort());
   for(const [key,v] of Object.entries(flags))assert.equal(v,true,key);
   for(const role of roles.names)assert.equal(ctx.store.profiles.get(role),null);
   assert.deepEqual(ctx.store.status().count,1);

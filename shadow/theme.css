@@ -16,6 +16,8 @@
 .login .ll-bubble{width:50px;height:50px;margin-bottom:14px}
 .login h1{font-size:25px}
 .login p{font-size:13px}
+.ll-page .df-warning{color:#a73c0b;font-size:13px;font-weight:600;line-height:1.4}
+.ll-page input[aria-invalid=true]{border-color:#ad4014;background:#fff8f3}
 .ll-page .stats{border-radius:16px;background:var(--soft);color:var(--deep);padding:16px 0;margin-top:16px;text-align:center}
 .ll-page .stats div{display:flex;flex-direction:column-reverse;gap:3px;padding:0 3px;font-size:12px;font-weight:610}
 .ll-page .stats div+div{border-color:#c0deed}

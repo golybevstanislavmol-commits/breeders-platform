@@ -106,6 +106,12 @@ async function saved(response){
 test('Вход открывает единый экран, поиск клиентов, адресов, товаров и серий работает внутри сессии',async t=>{
   const {login,visit,report}=await fixture(t);
   assert.equal((await visit(base+'/products?browse=1')).status,403);
+  const direct=await visit(newPath);
+  assert.equal(direct.status,200);
+  const entry=await direct.text();
+  assert.match(entry,/Заказ менеджера/);
+  assert.match(entry,/name="catalog" value="manager"/);
+  assert.doesNotMatch(entry,/df-client|df-address-list/);
   assert.equal((await visit(newPath,{})).status,403);
   const {html,token,key}=await login();
   for(const id of ['df-client','df-picker-open','df-product','df-filters','df-full-address','df-lots']){

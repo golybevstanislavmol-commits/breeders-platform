@@ -256,6 +256,26 @@ function create(source){
       return {items:uniqueAddresses([...recent,...prior])};
     }),
     personalAddresses:(uid,phone)=>source(db=>personalAddresses(db,uid,phone)),
+    // The private acceptance check samples the actual address book. A
+    // manager's structured delivery does not imply a personal book entry.
+    checkPersonal:()=>source(async db=>{
+      const {rows}=await db.query(`SELECT DISTINCT ON (u.id) u.id,u.phone,b.city,b.street,b.flat,b.entrance,b.floor
+        FROM public.users u JOIN public.user_addresses b ON b.user_id=u.id
+        WHERE u.role='breeder' AND NOT u.is_admin AND NOT u.desk_guest
+          AND u.staff_login IS NULL AND u.desk_contact_id IS NULL
+          AND (to_jsonb(u)->>'home_closed_at') IS NULL AND trim(b.street)<>''
+        ORDER BY u.id,trim(b.city)<>'' DESC,b.street LIMIT 3`);
+      const book={checked:rows.length,loaded:0,matched:0,withCode:0};
+      for(const entry of rows){
+        const data={};
+        require('./shopAddresses').seed(data,await personalAddresses(db,entry.id,entry.phone));
+        if(data.addresses.length)book.loaded++;
+        const found=data.addresses.find(a=>addressKey(a)===addressKey(entry));
+        if(found)book.matched++;
+        if(found?.intercom)book.withCode++;
+      }
+      return book;
+    }),
     history:subject=>source(async db=>{
       const selected=await select(db,subject);
       if(!selected)return [];

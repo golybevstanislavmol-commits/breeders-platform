@@ -325,6 +325,9 @@ test('Личная книга после переноса V1 в V2 сохран�
     install:target=>require('../v2Ledger').install({query:sql=>target.exec(sql)})});
   const {personalAddresses}=readOnly(db);
   assert.deepEqual(await personalAddresses(41,phone),expected);
+  const sample=await readOnly(db).checkPersonal();
+  assert.ok(sample.checked>0&&sample.matched===sample.checked&&sample.loaded===sample.checked);
+  assert.deepEqual(Object.keys(sample),['checked','loaded','matched','withCode']);
   for(const [uid,number] of [[41,other],[42,phone],[43,'+79000000043'],[44,'+79000000044'],
     ['u41',phone],[null,phone],[2147483648,phone],[41,''],[41,null]])assert.deepEqual(await personalAddresses(uid,number),[]);
   const current=async(id,details,channel='shop')=>db.query(`INSERT INTO v2.orders

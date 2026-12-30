@@ -321,7 +321,7 @@ function web({store,desk,history,status,catalog=()=>null,photos,audit=()=>null,i
     const query=favoritesPage?new URLSearchParams():!post&&/^\/catalog(?:\?|$)/.test(path)?new URLSearchParams(path.slice(8)):null;
     const catalogMode=req.headers['x-ll-catalog'];
     if(query&&(path.length>3500||query.getAll('kind').length>1||(query.has('kind')&&!catalogRole(query.get('kind')))))return send(400);
-    const manager=!!checkout&&(path===v2.base||post&&path==='/search'&&b.manager==='1');
+    const manager=!!checkout&&(path===v2.base||!post&&path===v2.base+'/new'||post&&path==='/search'&&b.manager==='1');
     const link=!training&&!post&&path.match(/^\/roles\/([a-z]+)$/)?.[1];
     if(link&&!roles.valid(link))return send(404);
     if(!training&&!post&&!session&&path==='/roles')return send(200,views.chooser(!!liveAccess));

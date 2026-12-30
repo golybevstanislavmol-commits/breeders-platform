@@ -57,7 +57,7 @@ test('Общая лента и личные кабинеты. Админ под�
   const orders=(await visit('/',200,manager)).body;
   assert.ok(orders.indexOf('/orders/100')<orders.indexOf('/history/a1'));
   assert.match((await visit('/history/a1',200,manager)).body,/Повторить заказ/);
-  await visit('/history/report',200,manager);
+  await visit('/history/report',403,manager);
   await visit('/history/review',403,manager);
   await visit('/history/a1/compare',403,manager);
   await visit('/history/review',200,admin);
@@ -92,10 +92,54 @@ test('Общая лента и личные кабинеты. Админ под�
   await history.refresh();
   await visit('/purchases',303,second);
 });
+test('Статистика продаж открывается только главному менеджеру и админу, включая прямую ссылку и просмотр роли',async t=>{
+  const {visit,admin}=await fixture(t);
+  const path='/history/report';
+  const login=await visit(path,200);
+  assert.match(login.body,/только главному менеджеру и администратору/);
+  assert.doesNotMatch(login.body,/Оборот за всё время/);
+  const link='href="'+path+'"';
+  async function check(session,allowed,staff){
+    const page=await visit(path,allowed?200:403,session);
+    assert.equal(page.body.includes('Оборот за всё время'),allowed);
+    assert.equal((await visit('/account',200,session)).body.includes(link),allowed);
+    if(staff){
+      const archive=await visit('/history?source=archive',200,session);
+      assert.equal(archive.body.includes(link),allowed);
+      assert.match(archive.body,/\/history\/a1/);
+      await visit('/history/u15',200,session);
+    }
+    await visit(path,403,session,{action:'test'});
+  }
+  await check(admin,true,true);
+  const adminLogin=await visit('/login',303,null,{phone:'root',password:'test',resume:path});
+  assert.equal(adminLogin.to,path);
+  for(const role of ['manager','lead','breeder','owner','applicant']){
+    const created=await visit('/roles',200,admin,{role,version:'none',action:'issue'});
+    const password=created.body.match(/value="([\w-]{43})" readonly autocomplete="off" spellcheck/)[1];
+    const fields={phone:'shadow.'+role,password,resume:path};
+    const s=await visit('/login',303,null,fields);
+    assert.equal(s.to===path,role==='lead');
+    await check(await visit(s.to,200,s),role==='lead',role==='manager'||role==='lead');
+    if(role==='manager'){
+      assert.equal((await visit('/login',303,null,{...fields,catalog:'manager'})).to,'/');
+      await visit(path+'?role=admin',403,s);
+    }
+  }
+  let session=admin;
+  for(const role of ['manager','lead']){
+    const switched=await visit('/preview',303,session,{action:'start',role});
+    session=await visit(switched.to,200,switched);
+    await check(session,role==='lead',true);
+  }
+  const restored=await visit('/preview',303,session,{action:'exit'});
+  await check(await visit(restored.to,200,restored),true,true);
+});
 test('Приватная проверка проходит без выдачи паролей, записей на диск и раскрытия данных',async t=>{
   const ctx=await fixture(t);
   const result=await require('../historyProbe').check(ctx);
   assert.equal(result.ok,true,JSON.stringify(result));
+  assert.deepEqual(result.reportAccess,{admin:200,lead:200,manager:403,owner:403,breeder:403,applicant:403});
   assert.doesNotMatch(JSON.stringify(result),/УТ-1|790000|Тест|privileged|Корм/);
   assert.equal(ctx.store.profiles.get(require('../history').key),null);
   await ctx.visit('/catalog-summary',403);

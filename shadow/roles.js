@@ -22,6 +22,7 @@ const shortcuts=/^\/(?:manager\/orders\/new|admin\/desk\/new|manager\/v2-orders\
 function allowed(role,path,post,query){
   if(!valid(role))return false;
   if(path==='/roles')return role==='admin';
+  if(path==='/history/report')return !post&&(role==='lead'||role==='admin');
   if(path==='/account')return !post;
   if(path==='/club')return role==='applicant';
   if(path==='/profile')return shopper(role)||manager(role);
@@ -35,7 +36,7 @@ function allowed(role,path,post,query){
   if(!staff(role))return false;
   if(role==='admin')return true;
   if(/^\/history\/[ad][1-9]\d{0,15}$/.test(path))return true;
-  if(!post&&/^\/history\/(?:report|u[1-9]\d{0,9})$/.test(path))return true;
+  if(!post&&/^\/history\/u[1-9]\d{0,9}$/.test(path))return true;
   if(post&&path==='/search')return true;
   if(!post&&(/^\/orders\/[1-9]\d{0,14}$/.test(path)||shortcuts.test(path)))return true;
   if(!path.startsWith(desk+'/'))return !post&&path===desk;

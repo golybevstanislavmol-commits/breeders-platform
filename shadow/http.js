@@ -263,7 +263,8 @@ function web({store,desk,history,status,catalog=()=>null,audit=()=>null,inspecti
         failures.push(now);return send(401,loginPage(true,dest,review,resume));
       }
       if(training)return enter(identity,'/');
-      if(resume==='/preview'||resume==='/history/review'||resume==='/history/report'&&roles.staff(identity.role))return enter(identity,resume);
+      if(resume==='/preview'||resume==='/history/review')return enter(identity,resume);
+      if(resume==='/history/report')return enter(identity,roles.allowed(identity.role,resume,false)?resume:null);
       if(resume==='/profile'&&roles.allowed(identity.role,resume,false))return enter(identity,resume);
       if(dest==='manager')return enter(identity,resume||v2.base);
       if(dest==='auto')return enter(identity,'/catalog');

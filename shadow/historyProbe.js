@@ -7,6 +7,23 @@ const repeat=require('./deskRepeat');
 const shop=require('./shop');
 const {randomUUID,createHash}=require('node:crypto');
 const {summary}=require('./historyReport');
+const roles=require('./roles');
+
+// Exercise both the HTTP permission and the handler with the same live
+// archive. Only pass/fail flags and status codes leave the private probe.
+function reportAccess(history){
+  const path='/history/report',out={};
+  for(const role of roles.names){
+    const expected=role==='admin'||role==='lead';
+    const session={role,identity:{role},token:randomUUID()};
+    const status=views.handle({history,path,post:false,session,send:(code,body)=>
+      code===200&&body.includes('Оборот за всё время')?200:code===403&&!body?403:0});
+    const link=roles.staff(role)&&views.controls({source:'archive'},role).content.includes('href="'+path+'"');
+    out[role]=roles.allowed(role,path,false)===expected&&!roles.allowed(role,path,true)&&
+      link===expected&&status===(expected?200:403)?status:0;
+  }
+  return out;
+}
 
 // Compare the release against an independent, read-only census. Never
 // return a per-order digest, document key, manager name or monetary value.
@@ -48,6 +65,7 @@ async function check({history,store,snapshot,desk}){
   if(!data||!live)return out;
   const docs=live.visible.filter(e=>e.origin==='archive'),sites=live.visible.length-docs.length;
   out.managers=managerCheck(data,live,docs,store);
+  out.reportAccess=reportAccess(history);
   const multi=[...live.groups.values()].filter(g=>g.length>1);
   Object.assign(out,{archive:docs.length,sites,groups:live.groups.size,matchedGroups:multi.filter(g=>live.candidates(g[0]).length).length,
     registered:live.users.size,staffOnly:live.cards.size-live.users.size,managerKnown:docs.filter(e=>e.manager).length,

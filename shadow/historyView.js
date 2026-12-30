@@ -22,8 +22,9 @@ function summary(list){
 function controls({source,archive,at,direct},role){
   return html`<div class="ll-h-bar"><nav aria-label="Источник заказов">
     ${[['all','Все'],['site','Сайт'],['archive','Архив 1С · '+archive]].map(([k,title])=>html`<a href="/history?source=${k}" aria-current="${k===source?'page':'false'}">${title}</a>`)}
-    </nav><div class="actions"><a href="/history/report">Продажи по менеджерам</a>
-    ${role==='admin'&&html`<a href="/history/review">Связать с клиентами</a>`}</div></div>
+    </nav>${roles.allowed(role,'/history/report',false)&&html`<div class="actions">
+      <a href="/history/report">Продажи по менеджерам</a>
+      ${role==='admin'&&html`<a href="/history/review">Связать с клиентами</a>`}</div>`}</div>
     ${at&&html`<small>Архив обновлён · ${time(new Date(at).toISOString())}${direct?.state!=='ok'?' · Прямое чтение 1С временно недоступно':direct.partial?' · Последние данные 1С загружены частично':''}</small>`}`;
 }
 function row(e){
@@ -224,6 +225,7 @@ function customer(u,index,session,members){
 }
 function handle({history,session,path:route,post,b,send,redirect,members,phoneNonce}){
   if(!roles.staff(session.role))return send(403);
+  if(route==='/history/report'&&!roles.allowed(session.role,route,post))return send(403);
   const admin=!session.admin&&session.role==='admin'&&session.identity.role==='admin';
   const index=history.current(),token=session.token;
   const page=(title,body,code=200)=>send(code,frame(title,html`<div class="ll-history">${body}

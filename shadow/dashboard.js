@@ -37,7 +37,7 @@ function staff(profile,store,applicationBox){
       roles.manager(role)&&['/profile','settings','Настройки заказов','Склад и менеджер 1С по умолчанию'],
       ['/','list-ordered','Общий архив','Поиск по клиенту, номеру сайта или 1С'],
       admin&&profile.hasArchive&&['/history/review','users','Связать с клиентами','Проверить совпадения и разделить заказы'],
-      profile.hasArchive&&['/history/report','list-ordered','Продажи по менеджерам','По данным в заказах'],
+      profile.hasArchive&&roles.allowed(role,'/history/report',false)&&['/history/report','list-ordered','Продажи по менеджерам','По данным в заказах'],
       ['/applications','clipboard-list','Заявки в клуб',labels[submission?.status]||'Проверить анкеты'],
       admin&&['/team','users','Заказы отдела','Сводка по статусам'],
       admin&&['/cjm','git-compare-arrows','Сверка CJM','Рабочие заказы и интеграции'],

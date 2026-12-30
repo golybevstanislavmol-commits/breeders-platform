@@ -111,7 +111,8 @@ function login({error=false,training,catalogKind,review,resume,phoneNonce}={}) {
     ${resume==='/profile'&&html`<p class="catalog-destination">Настройки профиля</p>`}
     ${resume==='/preview'&&html`<p class="catalog-destination">Просмотр кабинетов</p>`}
     ${resume==='/history/review'&&html`<p class="catalog-destination">Связать заказы архива с клиентами</p>`}
-    ${resume==='/history/report'&&html`<p class="catalog-destination">Продажи по менеджерам</p>`}
+    ${resume==='/history/report'&&html`<p class="catalog-destination">Продажи по менеджерам</p>
+      <p>Отчёт доступен только главному менеджеру и администратору.</p>`}
     ${catalogKind&&html`<p class="catalog-destination">${catalogKind==='manager'?'Заказ менеджера':catalogKind==='auto'?'Каталог':'Каталог · '+(catalogKind==='owner'?'Владелец':'Заводчик')}</p>`}
     ${modeBadge(training,'Учебная версия')}
     <p>${live?(local?'Введите пароль, выданный администратором теневой версии.':

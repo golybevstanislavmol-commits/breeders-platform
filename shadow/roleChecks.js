@@ -83,7 +83,7 @@ async function isolatedAccess(options){
 }
 
 function accountPage(role,store,snapshot,token){
-  const profile={role,token,personal:{entries:[],favorites:[]},favorites:[]};
+  const profile={role,token,hasArchive:true,personal:{entries:[],favorites:[]},favorites:[]};
   const pages={
     admin:['/roles','/team','/cjm','/applications'],
     lead:['/team','/applications','/manager/v2-orders','/profile'],
@@ -94,6 +94,7 @@ function accountPage(role,store,snapshot,token){
   };
   return dashboard.show({path:'/account',profile,store,snapshot,post:false,applicationBox:{get:()=>null},
     send:(code,body)=>code===200&&body.includes('Мой кабинет')&&pages[role].every(p=>body.includes('href="'+p+'"'))&&
+      body.includes('href="/history/report"')===(role==='lead'||role==='admin')&&
       (role==='admin'||!body.includes('href="/roles"')&&!body.includes('href="/cjm"'))&&
       (staff(role)||!body.includes('/manager/v2-orders')&&!body.includes('href="/orders/'))&&
       (!shopper(role)||body.includes(role==='owner'?'Календарь ухода':'Приглашённые семьи'))});

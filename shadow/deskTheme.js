@@ -21,7 +21,16 @@
   navIcon?.append(badge);
   goods.querySelector('h2').append(countLabel);
   settings.classList.add('desk-settings');
-  goods.after(settings);
+  // Keep the form's warehouse section before the picker. Match the keyboard
+  // order to the visible columns (warehouse, then the 1C manager).
+  settings.querySelector('h2').after(warehouse.closest('label'));
+  el('picker-open').addEventListener('click',event=>{
+    // New and pending customers can still submit an unpriced request.
+    if(settings.hidden||!warehouse.validity.valueMissing)return;
+    event.stopImmediatePropagation();
+    go(warehouse);
+    warehouse.reportValidity();
+  },{capture:true});
   const managerHint=form.elements.order_manager?.parentElement.querySelector('small');
   if(managerHint){
     managerHint.textContent='Ответственный в 1С закрепится после сохранения заказа до выхода из кабинета.';
@@ -52,7 +61,7 @@
   store.removeAttribute('required');
   store.id='desk-store';
   const choose=store.querySelector('option[value=""]');
-  if(choose&&!store.disabled)choose.textContent='Выберите склад';
+  if(choose&&!store.disabled)choose.disabled=true;
   store.setAttribute('aria-label','Склад заказа для подбора товаров');
   store.addEventListener('change',()=>{
     warehouse.value=store.value;

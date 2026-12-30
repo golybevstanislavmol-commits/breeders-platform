@@ -96,6 +96,7 @@ async function check({desk,store,snapshot,status,checkout}){
   const deskPage=require('./desk').page(options,{token,role:'manager'});
   out.manager=['id="df-client"','id="df-picker-open"','name="orderWarehouse"','name="order_manager"',
     'id="df-lots"','id="df-full-address"'].every(key=>deskPage.includes(key))&&
+    deskPage.indexOf('name="orderWarehouse"')<deskPage.indexOf('id="df-picker-open"')&&
     options.managers.length>0&&options.warehouses.length>0&&!/deskOffers|deskPoints|df-points|df-offer/.test(deskPage);
   for(const role of names.filter(shopper)){
     const body=views.catalog({snapshot,role,profile:{role,favorites:[]},token,query:new URLSearchParams({kind:role})});

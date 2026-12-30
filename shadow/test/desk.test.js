@@ -121,6 +121,8 @@ test('Вход открывает единый экран, поиск клиен
     assert.ok((await response.text()).length>100);
   }
   assert.match(html,/name="orderWarehouse"/);
+  assert.ok(html.indexOf('name="orderWarehouse"')<html.indexOf('id="df-picker-open"'),
+    'Склад заказа выбирают до подбора товаров');
   assert.match(html,/name="order_manager"/);
   assert.match(html,/value="7:1"/);
   assert.doesNotMatch(html,/private-door|private-email|Тестовый покупатель/);

@@ -15,11 +15,13 @@ const rows=[sample,
     cover:null,photos:[],breeder:7500,owner:9500}];
 const snapshot={at:'2026-12-28T00:00:00Z',products:rows,priceState:'ready',ownerLabel:'Розничная',pricesAt:'2026-12-28T02:00:00Z'};
 const view=(search='',data=snapshot,availability)=>catalog({snapshot:data,availability,token:'csrf-test',query:new URLSearchParams(search)}).replaceAll('\u00a0',' ');
-const shown=html=>Array.from(html.matchAll(/class="catalog-card" data-id="(\d+)"/g),m=>Number(m[1]));
+const shown=html=>Array.from(html.matchAll(/data-product="(\d+)"/g),m=>Number(m[1]));
 
+const pane=(html,id)=>html.split('data-item="'+id+'"')[1].split('data-item=')[0].split('class="dc-packs"')[0];
 test('Вид цены сохраняется при поиске, смене фасовки и снимка',()=>{
   const breeder=view();
-  assert.deepEqual(shown(breeder),[11,12,13]);
+  assert.deepEqual(shown(breeder),[11,13]);
+  assert.match(breeder,/data-pack="12" aria-pressed="false"/);
   assert.match(breeder,/1 234,56 ₽/);
   assert.doesNotMatch(breeder,/2 456,78 ₽|Розничная/);
   const owner=view('kind=owner&q=A-201&id=11&pic=2');
@@ -28,12 +30,13 @@ test('Вид цены сохраняется при поиске, смене ф�
   assert.match(owner,/Розничная/);
   assert.ok(owner.includes('href="/catalog?kind=breeder&amp;q=A-201&amp;id=11&amp;pic=2"'));
   assert.ok(owner.includes('href="/catalog?kind=owner&amp;q=A-201&amp;id=12"'));
-  assert.ok(owner.includes('src="'+b+'" alt="Лига · Корм с индейкой · 10 кг · фото 2"'));
-  assert.equal(owner.match(/<img /g).length,3);
-  assert.equal(owner.match(/referrerpolicy="no-referrer"/g).length,3);
+  assert.ok(owner.includes('src="'+b+'" loading="lazy" alt="Лига · Корм с индейкой · 10 кг"'));
+  assert.equal(owner.match(/<img /g).length,4);
+  assert.equal(owner.match(/referrerpolicy="no-referrer"/g).length,4);
   const changed=view('kind=owner&id=12&pic=2');
   assert.match(changed,/Уточнить цену/);
-  assert.doesNotMatch(changed,/₽|123\.970|456\.970/);
+  assert.match(changed,/data-item="11" hidden/);
+  assert.doesNotMatch(pane(changed,12),/₽|123\.970|456\.970/);
   assert.ok(changed.includes(c));
   assert.match(view('id=234'),/больше недоступна/);
 });
@@ -44,21 +47,21 @@ test('Поиск по артикулу, штрихкоду, признакам, 
   assert.deepEqual(shown(view('q=щенки+15кг+индейкой')),[12]);
   assert.deepEqual(shown(view('kind=owner&price=no&photo=yes&category=dry&pet=dog&stock=yes&brand=Лига')),[12]);
   assert.deepEqual(shown(view('kind=breeder&price=no')),[]);
-  assert.deepEqual(shown(view('kind=owner&sort=asc')),[13,11,12]);
-  assert.deepEqual(shown(view('kind=owner&sort=desc')),[11,13,12]);
+  assert.deepEqual(shown(view('kind=owner&sort=asc',{...snapshot,products:rows.map(p=>({...p,in_stock:true}))})),[13,11]);
+  assert.deepEqual(shown(view('kind=owner&sort=desc',{...snapshot,products:rows.map(p=>({...p,in_stock:true}))})),[11,13]);
   assert.deepEqual(shown(view('photo=no&stock=no')),[13]);
-  assert.match(view('q=zzz&kind=owner'),/href="\/catalog\?kind=owner">Сбросить всё/);
-  assert.match(view('price=no&kind=owner'),/Найдено · 1 из 3/);
+  assert.match(view('q=zzz&kind=owner'),/href="\/catalog\?kind=owner">Сбросить/);
+  assert.match(view('price=no&kind=owner'),/<strong>1 товар</);
   assert.equal(rows[0],sample);
 });
 
 test('Все позиции доступны по страницам, фильтры и роль остаются в ссылках',()=>{
-  const data={...snapshot,products:Array.from({length:49},(_,i)=>({...sample,id:i+1}))};
+  const data={...snapshot,products:Array.from({length:73},(_,i)=>({...sample,id:i+1,variant_group:null}))};
   const first=view('kind=owner&q=A&pet=dog',data);
-  assert.equal(shown(first).length,24);
+  assert.equal(shown(first).length,36);
   assert.match(first,/rel="next" href="\/catalog\?kind=owner&amp;q=A&amp;pet=dog&amp;page=2"/);
   const last=view('kind=owner&page=333',data);
-  assert.deepEqual(shown(last),[49]);
+  assert.deepEqual(shown(last),[73]);
   assert.match(last,/rel="prev"/);
   assert.doesNotMatch(last,/rel="next"/);
   assert.deepEqual(shown(view('page=-1',data)),shown(first));
@@ -95,18 +98,18 @@ test('Исключённая позиция поясняется только п
   const item={sku:'X-019',brand:'Сад',pack:'2 кг',name:'Корм <тест>',active:false,priced:false,linked:false,illustrated:true};
   const data={...snapshot,excluded:[item,{...item,sku:'A-201',active:true,priced:true}]};
   for(const q of ['','q=x-01','q=Корм','q=X-019+2','q=X-19','id=11&q=X-019']){
-    assert.doesNotMatch(view(q,data),/catalog-excluded|&lt;тест&gt;/);
+    assert.doesNotMatch(view(q,data),/dc-excluded|&lt;тест&gt;/);
   }
-  assert.doesNotMatch(view('q=X-019'),/полный артикул|catalog-excluded/);
+  assert.doesNotMatch(view('q=X-019'),/полный артикул|dc-excluded/);
   const html=view('q=+x-019+&kind=owner',data);
   assert.deepEqual(shown(html),[]);
-  assert.match(html,/Найдено · 0 из 3/);
+  assert.match(html,/<strong>0 товаров</);
   assert.match(html,/Арт. X-019 · Сад · Корм &lt;тест&gt; · 2 кг/);
   assert.match(html,/Товар выключен на старом сайте. На сайте нет положительной цены. Нет связи с 1С/);
   assert.doesNotMatch(html,/ничего не найдено|₽/);
   const both=view('q=A-201',data);
   assert.deepEqual(shown(both),[11]);
-  assert.match(both,/Найдено · 1 из 3/);
+  assert.match(both,/<strong>1 товар</);
   assert.match(both,/Нет связи с 1С/);
   assert.doesNotMatch(both,/выключен|положительной цены/);
 });
@@ -122,10 +125,10 @@ test('У обеих ролей складские остатки и их вре�
   for(const kind of ['breeder','owner']){
     const page=stock=>view({kind,stock},snapshot,availability);
     const all=page('');
-    assert.deepEqual(shown(all),[11,12,13]);
+    assert.deepEqual(shown(all),[11,13]);
     assert.match(all,/Остатки на 29\.12\.(?:20)?26,\s*06:17 МСК/);
     assert.doesNotMatch(all,/private-value|12 345 678|12345678/);
-    assert.equal(all.match(/class="catalog-balances"/g).length,3);
+    assert.equal(all.match(/class="dc-stock"/g).length,3);
     assert.match(all,kind==='breeder'?/1 234,56 ₽/:/2 456,78 ₽/);
     assert.doesNotMatch(all,kind==='breeder'?/2 456,78 ₽/:/1 234,56 ₽/);
     assert.deepEqual(shown(page('yes')),[13]);
@@ -135,9 +138,9 @@ test('У обеих ролей складские остатки и их вре�
     assert.deepEqual(shown(page('СПБ')),[]);
     assert.deepEqual(shown(page('Краснодар')),[]);
     const detail=view({kind,id:13},snapshot,availability);
-    assert.match(detail,/<dt>Москва<\/dt>\s*<dd class="in">42 шт\.<\/dd>/);
+    assert.match(detail,/<dt>Москва<\/dt>\s*<dd class="dc-in">42 шт\.<\/dd>/);
     assert.match(detail,/<dt>Краснодар<\/dt>\s*<dd[^>]*><span aria-label="Нет данных">—<\/span>/);
-    assert.match(detail,/<dt>Санкт-Петербург<\/dt>\s*<dd[^>]*>0 шт\.<\/dd>/);
+    assert.match(detail,/<dt>СПб<\/dt>\s*<dd[^>]*>0 шт\.<\/dd>/);
   }
 });
 
@@ -145,11 +148,13 @@ test('У каждой фасовки свой остаток, при смене 
   const refreshed={...availability,stocks:new Map([[11,{Краснодар:7700}],[12,{СПБ:1}]])};
   const first=view('kind=owner&id=11&stock=Краснодар',snapshot,refreshed);
   assert.match(first,/7 700 шт\./);
-  assert.doesNotMatch(first,/>1 шт\./);
+  assert.match(first,/data-item="12" hidden/);
+  assert.doesNotMatch(pane(first,11),/>1 шт\./);
   assert.ok(first.includes('href="/catalog?kind=owner&amp;stock='+encodeURIComponent('Краснодар')+'&amp;id=12"'));
   const second=view('kind=owner&id=12',snapshot,refreshed);
   assert.match(second,/>1 шт\./);
-  assert.doesNotMatch(second,/7 700 шт\./);
+  assert.match(second,/data-item="11" hidden/);
+  assert.doesNotMatch(pane(second,12),/7 700 шт\./);
   assert.deepEqual(shown(view('stock=Краснодар',snapshot,refreshed)),[11]);
   assert.deepEqual(shown(view('stock=СПБ',snapshot,refreshed)),[12]);
   assert.deepEqual(shown(view('stock=unknown',snapshot,refreshed)),[13]);
@@ -160,13 +165,13 @@ test('Пропуски и недостоверные значения не ст�
     [11,null],[12,Object.create({СПБ:5})],[13,{Краснодар:-1,Варшавка:1.2,СПБ:'3'}]
   ])};
   const unknown=view('stock=unknown',snapshot,partial);
-  assert.deepEqual(shown(unknown),[11,12,13]);
+  assert.deepEqual(shown(unknown),[11,13]);
   assert.doesNotMatch(unknown,/\d шт\./);
   assert.deepEqual(shown(view('stock=no',snapshot,partial)),[]);
   assert.deepEqual(shown(view('stock=yes',snapshot,partial)),[]);
-  assert.deepEqual(shown(view('stock=yes')),[11,12]);
+  assert.deepEqual(shown(view('stock=yes')),[11]);
   assert.deepEqual(shown(view('stock=no')),[13]);
-  assert.deepEqual(shown(view('stock=unknown')),[11,12,13]);
+  assert.deepEqual(shown(view('stock=unknown')),[11,13]);
   assert.doesNotMatch(view(),/Остатки на|catalog-balances|В наличии · Москва|value="unknown"/);
 });
 
@@ -174,11 +179,11 @@ test('Под обеспечение видно на нулевом остатк�
   const page=view('stock=no',snapshot,availability);
   assert.match(page,/value="no" selected>Под обеспечение/);
   assert.deepEqual(shown(page),[12]);
-  assert.match(page,/class="catalog-stock supply">Под обеспечение/);
-  assert.match(view('id=12',snapshot,availability),/class="catalog-stock supply">Под обеспечение/);
+  assert.match(page,/class="dc-supply">Под обеспечение/);
+  assert.match(view('id=12',snapshot,availability),/class="dc-supply">Под обеспечение/);
   const incomplete=view('id=11',snapshot,availability);
   assert.match(incomplete,/Наличие уточняется/);
-  assert.doesNotMatch(incomplete,/Под обеспечение/);
+  assert.doesNotMatch(pane(incomplete,11),/Под обеспечение/);
 });
 
 test('Цены, количество и повтор зависят только от профиля покупателя',()=>{
@@ -189,7 +194,7 @@ test('Цены, количество и повтор зависят только
     const item={...product,qty:2,unit:product[role]};
     const profile={role,shop:{kind:role,lines:new Map([[item.id,item]]),
       history:[{number:5,total:item.unit*2,repeatKey:'for-this-shopper',items:[item]}]}};
-    const body=catalog({snapshot:preview,role,profile,cartSize:2,query:new URLSearchParams({kind:alt})});
+    const body=catalog({snapshot:preview,role,profile,token:"fixed",cartSize:2,query:new URLSearchParams({kind:alt})});
     assert.match(body,/Купить снова/);
     assert.match(body,/value="for-this-shopper"/);
     assert.match(body,/2 упаковки/);
@@ -204,8 +209,8 @@ test('Цены, количество и повтор зависят только
 test('Избранное доступно в карточке привязанной фасовки только покупателю',()=>{
   const item={...sample,linked:true};
   const page=(role,favorites,p=item)=>catalog({role,profile:{role,favorites},snapshot:{...snapshot,products:[p]},token:'session-token',query:new URLSearchParams('id=11')});
-  assert.match(page('breeder',[]),/name="action" value="favorite">В избранное/);
-  assert.match(page('owner',[11]),/name="action" value="favorite">Убрать из избранного/);
+  assert.match(page('breeder',[]),/name="action" value="favorite" aria-pressed="false" title="В избранное"/);
+  assert.match(page('owner',[11]),/name="action" value="favorite" aria-pressed="true" title="Удалить из избранного"/);
   assert.doesNotMatch(page('manager',[]),/value="favorite"/);
   assert.doesNotMatch(page('owner',[],sample),/value="favorite"/);
   assert.doesNotMatch(page('breeder',[],{...item,breeder:null}),/value="favorite"/);

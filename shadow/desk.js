@@ -29,17 +29,15 @@ function page(options,session,client=null,repeat=null){
     shadow:{...options,pinned,changing,defaults,remember:defaults?.first&&!repeat},
     pickup:!!pickup.length,pickup_points:pickup.map(p=>p.point),pickup_locations:pickup.map(p=>({...p,enabled:true}))};
   if(!cfg.pickup)cfg.courier=true;
-  return frame(html`<div class="desk-title"><h1 class="h1">${changing?'Изменить заказ':'Создать заказ'}</h1>
-    <a href="${base}">Новый заказ</a></div>
+  return frame(html`<div class="desk-title"><h1 class="h1">${changing?'Изменить заказ':'Новый заказ'}</h1>
+    <a href="${base}">${changing?'Новый заказ':'Начать заново'}</a></div>
     <section class="desk-check" id="desk-check" hidden aria-live="polite">
       <b>${changing?'Проверить перед изменением':'Проверить перед созданием'}</b><span></span>
     </section>
     ${form({base,token:session.token,key,cfg,managers,actorId,client,repeat})}
     <div class="desk-review" hidden><div><small></small><strong></strong></div>
       <button type="button">Проверить</button></div>
-    <link rel="stylesheet" href="/deskDesktop.css" media="(min-width:1024px)">
-    <script src="/deskTheme.js" defer></script>
-    <script src="/deskDesktop.js" defer></script>`,session.role,session.token);
+    <script src="/deskTheme.js?v=3" defer></script>`,session.role,session.token);
 }
 function compose(snapshot,b,draft){
   let lines;

@@ -1,27 +1,22 @@
 'use strict';
-// Only the selected layout is requested. Never stage both galleries in the DOM:
-// the preload scanner can start fetching images before CSS hides an element.
+// Enhance the existing catalogue. Layout changes are CSS-only.
 (()=>{
-  const loading=document.getElementById('catalog-loading');
-  if(!loading)return;
-  const root=document.createElement('div');
-  root.id='desktop-catalog';
-  const wide=window.matchMedia('(min-width: 1024px)');
+  const root=document.getElementById('ll-catalog');
+  if(!root)return;
   const select=(css,el=root)=>el.querySelector(css);
   const all=(css,el=root)=>[...el.querySelectorAll(css)];
-  const retry=select('button',loading),note=select('p',loading),basic=select('a',loading);
-  let listing,asking,timer,observer,mobile,writing=false,keyboard=-1;
+  let listing,asking,timer,observer,asList=false,writing=false,keyboard=-1;
   const status=document.createElement('p');
   status.className='dc-status';
   status.setAttribute('role','status');
   status.hidden=true;
-  loading.before(status);
+  root.before(status);
   function message(s=''){
     status.hidden=!s;
     status.textContent=s;
   }
   async function read(path,mode,signal){
-    const response=await fetch(path,{headers:{'X-LL-Desktop':mode},signal,credentials:'same-origin'});
+    const response=await fetch(path,{headers:{'X-LL-Catalog':mode},signal,credentials:'same-origin'});
     if(response.status===503)throw Error('Каталог временно недоступен. Попробуйте ещё раз.');
     if(!response.ok||response.redirected)throw Error('Обновите страницу и проверьте вход в кабинет.');
     const template=document.createElement('template');
@@ -41,7 +36,7 @@
   }
   function counts(links){
     if(!links)return;
-    document.querySelectorAll('.ll-desktop-count').forEach(el=>el.textContent=Number(links.dataset.cartCount)||'');
+    document.querySelectorAll('.ll-cart-count').forEach(el=>el.textContent=Number(links.dataset.cartCount)||'');
   }
   function draw(weight,moved){
     const stops=weight.dataset.stops.split(',').map(Number);
@@ -73,26 +68,14 @@
     const u=new URL(path,location.href);
     if(u.origin!==location.origin||u.pathname!=='/catalog')return;
     if(u.pathname.length+u.search.length>3500)return message('Слишком много условий. Снимите часть фильтров.');
-    const desktop=wide.matches;
-    if(!desktop&&operation!=='initial')return;
     const append=operation==='more';
     observer?.disconnect();close();message();
     listing?.abort();
     const ctrl=listing=new AbortController();
     root.setAttribute('aria-busy','true');
     try{
-      const doc=await read(u.href,desktop?'list':'mobile',ctrl.signal);
-      if(wide.matches!==desktop||ctrl.signal.aborted)return;
-      if(!desktop){
-        mobile=select('.catalog',doc);
-        if(!mobile)throw Error('Не удалось загрузить товары.');
-        loading.hidden=true;
-        loading.after(mobile);
-        // Restore native #gallery and #product-ID jumps after mobile GET/POST.
-        if(/^#(?:gallery|product-\d+)$/.test(u.hash))
-          document.getElementById(u.hash.slice(1))?.scrollIntoView();
-        return;
-      }
+      const doc=await read(u.href,'list',ctrl.signal);
+      if(ctrl.signal.aborted)return;
       counts(select('.dc-links',doc));
       if(append){
         const grid=select('.dc-grid'),extra=select('.dc-grid',doc),more=select('.dc-more',doc);
@@ -109,11 +92,7 @@
           history.pushState({},'',u);
         }
         root.replaceChildren(...doc.children);
-        if(!root.isConnected){
-          loading.hidden=true;
-          loading.after(root);
-        }
-        all('.dc-weight').forEach(el=>draw(el));
+        setup();
         if(operation==='navigate')window.scrollTo(0,0);
         if(operation==='back')window.scrollTo(0,history.state?.dcScroll||0);
       }
@@ -121,11 +100,7 @@
     }catch(error){
       if(ctrl.signal.aborted)return;
       const detail=error instanceof TypeError?'Не удалось загрузить товары. Проверьте подключение.':error.message;
-      if(loading.hidden)message(detail);
-      else{
-        note.textContent=detail;
-        retry.hidden=basic.hidden=false;
-      }
+      message(detail);
     }finally{
       if(!ctrl.signal.aborted)root.removeAttribute('aria-busy');
     }
@@ -193,7 +168,6 @@
         const doc=new DOMParser().parseFromString(await r.text(),'text/html');
         throw Error(doc.querySelector('[role=alert]')?.textContent||'Не удалось сохранить изменение. Проверьте корзину и обновите страницу.');
       }
-      if(!root.isConnected)return;
       const kind=select('.dc-search [name=kind]').value;
       const current=await read('/catalog?'+new URLSearchParams({kind,id}),'list');
       const updated=all('.dc-actions',current).find(el=>el.dataset.actions===id);
@@ -208,7 +182,6 @@
     }catch(error){message(error.message||'Проверьте, сохранились ли изменения.')}
     finally{
       writing=false;button.disabled=false;
-      if(!root.isConnected)start();
     }
   }
   root.addEventListener('submit',event=>{
@@ -217,6 +190,7 @@
     else if(f.closest('.dc-actions')){event.preventDefault();save(f,event.submitter)}
   });
   root.addEventListener('change',event=>{
+    if(event.target.closest('.dc-filters.is-open')&&select('.dc-apply').getClientRects().length)return;
     if(event.target.form?.id==='dc-filters'&&event.target.type!=='search')submit(event.target.form);
   });
   root.addEventListener('input',event=>{
@@ -243,13 +217,20 @@
     opts[keyboard].scrollIntoView({block:'nearest'});
   });
   root.addEventListener('click',event=>{
-    const button=event.target.closest('button'),link=event.target.closest('a');
+    const link=event.target.closest('a');
+    let button=event.target.closest('button');
     if(link&&!event.ctrlKey&&!event.metaKey&&!event.shiftKey&&!event.altKey&&event.button===0){
+      if(link.matches('[data-pack],[data-image]')){event.preventDefault();button=link}
       if(link.matches('[data-dc-link],.dc-more')){
         event.preventDefault();load(link.href,link.classList.contains('dc-more')?'more':'navigate');
       }
     }
     if(!button)return;
+    if(button.matches('.dc-filter-toggle')){
+      const open=select('.dc-filters').classList.toggle('is-open');
+      button.setAttribute('aria-expanded',String(open));
+    }
+    if(button.matches('.dc-view-toggle')){asList=!asList;display()}
     if(button.matches('.dc-clear')){
       const q=select('.dc-search [name=q]');q.value='';q.focus();suggest(q);
     }
@@ -260,19 +241,21 @@
       all('[data-image]',gallery).forEach(b=>b.setAttribute('aria-pressed',String(b===button)));
     }
   });
-  function start(){
-    listing?.abort();observer?.disconnect();close();message();
-    root.remove();root.replaceChildren();
-    mobile?.remove();mobile=null;
-    loading.hidden=false;
-    note.textContent='Загружаем товары…';
-    retry.hidden=basic.hidden=true;
-    basic.href='/catalog?basic=1'+(location.search?'&'+location.search.slice(1):'')+location.hash;
-    // A resize during a cart update should read the updated quantity.
-    if(!writing)load(location.href,'initial');
+  function display(){
+    const toggle=select('.dc-view-toggle');
+    if(!toggle)return;
+    select('.dc-grid')?.classList.toggle('is-list',asList);
+    toggle.setAttribute('aria-pressed',String(asList));
+    toggle.setAttribute('aria-label',asList?'Показать плиткой':'Показать списком');
+    select('span',toggle).textContent=asList?'Плиткой':'Списком';
   }
-  window.addEventListener('popstate',()=>{if(wide.matches)load(location.href,'back')});
-  wide.addEventListener('change',start);
-  retry.addEventListener('click',start);
-  start();
+  function setup(){
+    all('.dc-weight').forEach(el=>draw(el));
+    display();
+  }
+  window.addEventListener('popstate',()=>load(location.href,'back'));
+  setup();
+  root.classList.add('dc-ready');
+  document.documentElement.classList.remove('dc-init');
+  nextPage();
 })();

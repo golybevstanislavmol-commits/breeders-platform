@@ -97,10 +97,10 @@ test('Шесть изолированных логинов. Доступы вы�
     const check=(path,code,b)=>visit(path,code,b,auth.cookie);
     const account=(await check('/account',200)).body;
     assert.ok(account.includes('data-home="'+role+'"'));
-    assert.match(account,/class="ll-top-menu"/);
+    assert.equal(account.split('class="ll-nav"').length,2);
     assert.match(account,/class="ll-nav"/);
     const fragment=async(path,mode,status)=>{
-      const result=await fetch(origin+path,{headers:{origin,cookie:auth.cookie,'x-ll-desktop':mode}});
+      const result=await fetch(origin+path,{headers:{origin,cookie:auth.cookie,'x-ll-catalog':mode}});
       assert.equal(result.status,status);
       return result.text();
     };
@@ -109,18 +109,16 @@ test('Шесть изолированных логинов. Доступы вы�
       await check('/catalog?basic=1',403);
     }
     else {
-      const shell=(await check('/catalog',200)).body;
-      assert.match(shell,/src="\/desktopCatalogClient.js" nonce="/);
-      assert.match(shell,/id="catalog-loading"/);
-      assert.doesNotMatch(shell,/catalog-card|dc-card|<img\b|action="\/cart\/add"/);
-      const mobile=await fragment('/catalog?q=ABC','mobile',200);
-      assert.match(mobile,/data-dc-fragment="mobile"/);
-      assert.match(mobile,/class="catalog-card"/);
-      assert.doesNotMatch(mobile,/desktopCatalogClient|dc-card|<header/);
-      assert.equal(mobile.includes('action="/cart/add"'),roles.shopper(role));
+      const page=(await check('/catalog?q=ABC',200)).body;
+      assert.match(page,/src="\/catalogClient.js" nonce="/);
+      assert.equal(page.split('class="dc-grid"').length,2);
+      assert.doesNotMatch(page,/catalog-loading|catalog-grid|catalog-card/);
+      assert.equal(page.includes('action="/cart/add"'),roles.shopper(role));
+      await fragment('/catalog?q=ABC','mobile',400);
       const grid=await fragment('/catalog?q=ABC','list',200);
       assert.match(grid,/data-dc-fragment="list"/);
       assert.match(grid,/data-product="4"/);
+      assert.ok(page.includes(grid.slice(grid.indexOf('>')+1,-6)));
       assert.equal(grid.includes('action="/cart/add"'),roles.shopper(role));
       assert.match(await fragment('/catalog?q=ABC','suggest',200),/dc-option-product/);
       await fragment('/catalog','other',400);
@@ -175,8 +173,8 @@ test('Шесть изолированных логинов. Доступы вы�
   for(const kind of ['owner','breeder']){
     const into=await visit('/login',303,{...secrets.get(kind),catalog:'auto'});
     assert.equal(into.to,'/catalog');
-    assert.match((await visit(into.to,200,null,into.cookie)).body,/id="catalog-loading"/);
-    assert.ok((await visit(into.to+'?basic=1',200,null,into.cookie)).body.includes('data-kind="'+kind+'"'));
+    assert.match((await visit(into.to,200,null,into.cookie)).body,/class="dc-grid"/);
+    assert.ok((await visit(into.to+'?basic=1',200,null,into.cookie)).body.includes('name="kind" value="'+kind+'"'));
     const saved=await visit('/profile',200,null,into.cookie);
     assert.equal(saved.body.includes('Только владелец'),kind==='owner');
   }

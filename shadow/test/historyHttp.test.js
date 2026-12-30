@@ -173,6 +173,8 @@ test('Карточки гостей доступны для сверки и по
   await visit('/preview',303,admin,{action:'start',subject:'u61',role:'breeder'});
   const preview=await visit('/purchases',200,admin);
   assert.match(preview.body,/УТ-1/);
-  assert.doesNotMatch(preview.body,/repeatPurchase/);
-  await visit('/cart',403,preview,{action:'repeatPurchase',ref:'a1',kind:'breeder'});
+  assert.match(preview.body,/repeatPurchase/);
+  await visit('/cart',303,preview,{action:'repeatPurchase',ref:'a1',kind:'breeder'});
+  assert.match((await visit('/cart',200,preview)).body,/Сухой корм/);
+  await visit('/history/access',403,preview,{action:'issue',uid:61});
 });

@@ -1,11 +1,5 @@
-/* Wide-screen workspace. All mobile layouts and bottom actions stay intact. */
-.ll-desktop-home{display:none}
-@media(min-width:1024px){
- .ll-page .wrap{width:var(--ll-width)}
- .ll-page main{padding-block:8px 46px}
- .ll-page .ll-mobile-home{display:none}
- .ll-page .ll-desktop-home{display:block}
- .ll-page .role-grid{grid-template-columns:repeat(3,minmax(0,1fr))}
+/* One account page for all six roles. The order rows reflow into cards
+   when the columns no longer fit. */
  .ll-welcome{
    display:flex;flex-direction:column;align-items:flex-start;justify-content:center;
    gap:9px;position:relative;isolation:isolate;background:#e2f4fd;border-radius:24px;
@@ -18,10 +12,9 @@
  .ll-welcome a{display:inline-flex;align-items:center;justify-content:center;gap:10px;text-decoration:none;
    background:#0871a6;color:white;padding:11px 26px;border-radius:12px;font-weight:700;font-size:17px;min-width:242px}
  .ll-welcome a:hover{background:#085886}
- .ll-home-columns{display:grid;grid-template-columns:minmax(0,2.54fr) minmax(300px,1fr);gap:clamp(20px,2.2vw,34px);margin-top:18px}
- .ll-home-columns>aside{border-left:1px solid var(--line);padding-left:clamp(18px,1.9vw,30px)}
+ .ll-home-columns{display:grid;grid-template-columns:minmax(0,1fr);gap:clamp(20px,2.2vw,34px);margin-top:18px}
  .ll-home-columns>aside>h2{margin:6px 0}
- .ll-desktop-home .ll-home-columns h2,.ll-page .cab-team h2{font-size:clamp(20px,1.75vw,26px);font-weight:770;letter-spacing:-.04em}
+ .ll-home .ll-home-columns h2{font-size:clamp(20px,1.75vw,26px);font-weight:770;letter-spacing:-.04em}
  .ll-home-columns .ll-links a{font-size:clamp(14px,1.14vw,17px);line-height:1.25;letter-spacing:-.25px;gap:14px;padding-block:11px}
  .ll-home-columns .ll-links small{font-size:13px;letter-spacing:0;color:var(--muted)}
  .ll-home-columns .ll-tile{width:44px;height:44px;border-radius:12px}
@@ -42,6 +35,8 @@
  .ll-order-link{color:inherit;text-decoration:none;font-size:17px;line-height:1.3}
  .ll-order-link:hover,.ll-more:hover,.ll-order-head>a:hover{text-decoration:underline}
  .ll-order-link b{display:block;font-weight:720}
+ .ll-order-link .ll-photos{margin-top:7px}
+ .ll-home>.ll-hint{margin:0 0 12px}
  .ll-order-link small,.ll-order-line time{font-size:13px;font-weight:520;line-height:1.35;color:#46627a}
  .ll-order-line strong{font-size:clamp(15px,1.27vw,19px);font-weight:765;letter-spacing:-.5px}
  .ll-stage{justify-self:start;background:#e1f3fe;color:#145074;border-radius:16px;padding:5px 11px;text-align:center;font-size:12.5px;font-weight:610;line-height:1.25}
@@ -55,7 +50,14 @@
  .ll-first{display:flex;gap:18px;align-items:center;margin-top:18px;padding:24px 0;border-top:1px solid var(--line)}
  .ll-first h3{margin-top:0;font-size:18px}
  .ll-first p{margin:.3rem 0 0}
- .ll-page .ll-dash:not(.ll-mobile-home),.ll-page .cab-application{max-width:900px;gap:20px}
+@media(min-width:1024px){
+ .ll-page .wrap{width:var(--ll-width)}
+ .ll-page main{padding-block:8px 46px}
+ .ll-page .role-grid{grid-template-columns:repeat(3,minmax(0,1fr))}
+ .ll-home-columns{grid-template-columns:minmax(0,2.54fr) minmax(300px,1fr)}
+ .ll-home-columns>aside{border-left:1px solid var(--line);padding-left:clamp(18px,1.9vw,30px)}
+ .ll-page .cab-team h2{font-size:clamp(20px,1.75vw,26px);font-weight:770;letter-spacing:-.04em}
+ .ll-page .ll-dash,.ll-page .cab-application{max-width:900px;gap:20px}
  .ll-page .ll-dash:has(#records){display:grid;grid-template-columns:repeat(2,minmax(0,1fr));max-width:1120px;gap:16px 36px}
  .ll-page .ll-dash:has(#records)>:not(form,#records){grid-column:1/-1}
  .ll-page .ll-dash #records .panel{margin-top:15px}
@@ -71,8 +73,8 @@
  .ll-page .shop .shop-history{padding:22px}
  .ll-page .shop .shop-sources{max-width:540px}
 }
-@media(min-width:1024px) and (max-width:1200px){
- .ll-page .ll-find-order input{font-size:12px}
+@media(min-width:680px) and (max-width:1200px){
+ .ll-page .ll-find-order input{font-size:14px}
  .ll-page .ll-find-order button{width:35px}
  .ll-order-line{padding-inline:2px;gap:9px;grid-template-columns:minmax(0,1.5fr) 87px 99px 87px 110px}
  .ll-order-line strong{font-size:14px}
@@ -81,4 +83,52 @@
  .ll-order-link{font-size:14px}
  .ll-order-head h2{max-width:44%}
  .ll-stage{padding-inline:6px;font-size:11px;letter-spacing:-.15px}
+}
+
+@media(width < 1024px){
+ .ll-home{max-width:790px;margin:auto}
+ .ll-home .ll-home-columns h2{font-size:18px}
+ .ll-home .ll-links a{padding-block:14px;font-size:15px;gap:12px}
+ .ll-home .ll-links small{font-size:12.5px}
+ .ll-home .ll-tile{width:40px;height:40px}
+ .ll-home .ll-tile svg{width:21px;height:21px}
+ .ll-home-columns .ll-preview-choice{margin-top:20px}
+ .ll-order-head>a{font-size:13px;gap:3px}
+ .ll-page .ll-again,.ll-page .ll-more{min-height:44px}
+ .ll-find-order{height:46px}
+ .ll-page .ll-find-order button{width:44px;min-height:44px}
+ .ll-page .ll-find-order input{min-height:44px;font-size:16px}
+}
+@media(width < 680px){
+ .ll-welcome{padding:16px;gap:7px;border-radius:16px;min-height:138px}
+ .ll-welcome::after{width:min(54%,100% - 209px);right:1%;height:100%;bottom:-3%;background-size:contain}
+ .ll-page .ll-welcome h1{font-size:15px}
+ .ll-page .ll-welcome p{font-size:clamp(20px,6vw,31px);margin-bottom:4px}
+ .ll-welcome a{font-size:14px;gap:6px;min-width:0;min-height:44px;padding-inline:12px}
+ .ll-welcome a svg{width:18px;height:18px}
+ .ll-order-head{flex-wrap:wrap;gap:10px;min-height:30px;margin-bottom:10px}
+ .ll-find-order{width:100%}
+ .ll-order-line{
+   grid-template-columns:minmax(0,1fr) minmax(116px,38%);align-items:start;
+   gap:8px 10px;padding:14px;border:1px solid var(--line);border-radius:16px
+ }
+ .ll-order-line+.ll-order-line{margin-top:10px}
+ .ll-order-line>strong{justify-self:end;text-align:right;font-size:16px}
+ .ll-order-line>:last-child{grid-area:2/2/4/3;align-self:center}
+ .ll-order-line time{grid-column:1}
+ .ll-order-link{font-size:15px}
+ .ll-stage{font-size:12px;padding-inline:8px}
+ .ll-order-link .ll-photos .shop-thumb{width:36px;height:36px}
+ .ll-page .ll-again,.ll-page .ll-more{padding-inline:5px;gap:5px}
+ .ll-first{margin-top:10px;border:1px solid var(--line);padding:15px;border-radius:16px;gap:12px}
+ .ll-first h3{font-size:16px}
+}
+@media(max-width:370px){
+ .ll-welcome{padding-inline:12px}
+ .ll-welcome::after{width:calc(100% - 192px);right:1%}
+ .ll-welcome a{font-size:13px;padding-inline:10px}
+ .ll-home .ll-home-columns h2{font-size:16px}
+ .ll-order-head>a{font-size:12px}
+ .ll-order-line{padding:11px;gap:7px}
+ .ll-page .ll-find-order button{width:38px}
 }

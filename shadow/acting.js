@@ -5,7 +5,8 @@ const customers=require('./actingCustomer');
 const view=require('./actingView');
 
 // Owner authentication stays independent of the single role used to render
-// pages. Never issue a password, write a profile, or extend the original TTL.
+// pages. Each change rotates the CSRF token and drops in-flight forms.
+// Never issue a password or extend the original TTL.
 function handle({session,store,history,post,b,send,redirect,replace}){
   const admin=session.admin||session.identity;
   if(admin.role!=='admin')return send(403);
@@ -13,11 +14,17 @@ function handle({session,store,history,post,b,send,redirect,replace}){
   const page=(q,results,error)=>send(200,view.page({token,role,q,results,error}));
   if(!post)return page();
   const fields=(...keys)=>Object.keys(b).every(k=>['token','action',...keys].includes(k));
+  const workspaces=session.workspaces||new Map();
   function switchTo(identity,scope){
+    const saved=workspaces.get(identity.role);
+    const profile=!scope?.customer&&saved&&saved.version===identity.version?saved.profile:{};
+    if(!scope?.customer)workspaces.set(identity.role,{version:identity.version,profile});
+    if(identity.temporary)workspaces.get(identity.role).temporary=identity.version;
+    const {application}=session;
     const next={origin:session.origin,expires:session.expires,token:randomBytes(32).toString('base64url'),
-      profile:{},role:identity.role,identity,...scope};
+      profile,workspaces,application:application||{},role:identity.role,identity,...scope};
     replace(next);
-    return redirect(identity.role==='admin'?'/account':roles.home(identity.role));
+    return redirect('/account');
   }
   if(b.action==='exit'&&session.admin&&fields())return switchTo(admin);
   if(b.action==='search'&&fields('q')){
@@ -33,48 +40,76 @@ function handle({session,store,history,post,b,send,redirect,replace}){
     if(!roles.shopper(b.role))return send(400);
     const buyer=resolve(store,b.subject,b.role,history);
     if(!buyer)return page('',undefined,'Кабинет недоступен. Найдите клиента заново.');
-    return switchTo(target,{admin,customer:{subject:buyer.subject,phone:buyer.phone}});
+    return switchTo(target,{admin,customer:{subject:buyer.subject,phone:buyer.phone,role:b.role,stamp:buyer.stamp}});
   }
   const account=store.profiles.get(b.role);
   if(account?.hash&&account.owner?.id===owner.id&&account.owner.epoch===owner.epoch)
     target.version=account.version;
+  else{
+    target.temporary=true;
+    target.version=workspaces.get(b.role)?.temporary||target.version;
+    target.id='acting.'+b.role;
+  }
   return switchTo(target,{admin});
 }
 
 // Recheck the buyer against the current mirror on each request. The stored
 // role profiles and cart of a trial account never belong to this buyer.
-function resolve(store,subject,role,history){
-  if(!history)return customers.resolve(store,subject,role);
-  if(!/^u[1-9]\d{0,9}$/.test(subject)||!roles.shopper(role))return null;
-  const u=history.current()?.cards.get(Number(subject.slice(1)));
-  if(!u||u.role&&u.role!==role)return null;
-  const site=customers.resolve(store,subject,role);
-  const personal=site?.phone===u.phone?site.personal:{name:role==='breeder'?u.kennel:'',city:u.city,street:'',entries:[],favorites:[]};
-  return {name:u.name,phone:u.phone,subject,personal,shop:{kind:role,lines:new Map(),history:[],sequence:0}};
+function resolve(store,subject,role,history,seed=false){
+  if(typeof subject!=='string'||!/^u[1-9]\d{0,9}$/.test(subject)||!roles.shopper(role))return null;
+  const id=Number(subject.slice(1)),{stamp}=require('./history');
+  if(!history){
+    const site=customers.resolve(store,subject,role);
+    return site&&{...site,stamp:stamp({id,role,phone:site.phone})};
+  }
+  const index=history.current(),u=index?.cards.get(id);
+  if(!u||u.id!==id||!u.phone||u.role&&u.role!==role)return null;
+  // The same generation must supply both the checked card and its orders.
+  // Only the initial request needs to derive an address from prior orders.
+  const buyer={name:u.name,phone:u.phone,subject,stamp:stamp(u),index};
+  if(seed){
+    const site=customers.resolve(store,subject,role);
+    buyer.personal=site?.phone===u.phone?site.personal:
+      {name:role==='breeder'?u.kennel:'',city:u.city,street:'',entries:[],favorites:[]};
+  }
+  return buyer;
 }
-function customer(store,session,history){
-  const buyer=resolve(store,session.customer.subject,session.role,history);
-  if(!buyer||buyer.phone!==session.customer.phone)return null;
-  const {personal,shop,name}=buyer;
-  Object.assign(session.profile,{personal,shop,customerName:name,favorites:[]});
+function customer(store,session,history,snapshot){
+  const {customer:choice,role,profile}=session;
+  if(!choice||session.admin?.role!=='admin'||choice.role!==role||session.identity.role!==role)return null;
+  const matches=b=>!!b&&b.phone===choice.phone&&b.stamp===choice.stamp;
+  const buyer=resolve(store,choice.subject,role,history,!profile.personal);
+  if(!matches(buyer)){
+    delete profile.customerName;
+    return null;
+  }
+  // switchTo creates a fresh profile. Keep only edits and trial purchases
+  // there; re-project the real history on every request, including repeats.
+  profile.personal??=buyer.personal;
+  profile.shop??={kind:role,lines:new Map(),history:[],sequence:0};
+  profile.customerName=buyer.name;
+  profile.favorites=profile.personal.favorites;
+  profile.actingCustomer=true;
+  if(!history){
+    const match=snapshot?.readOnly&&!snapshot.stale?require('./deskRepeat').matcher(snapshot):null;
+    profile.purchases=buyer.shop.history.map(order=>{
+      const ref=String(order.number);
+      // Match the original lines (including gift and pack information), not
+      // the abbreviated items shown on the customer's receipt.
+      const lines=match&&store.get(ref)?.order?.items;
+      return {...order,ref,origin:'site',reorder:Array.isArray(lines)?match(lines):[]};
+    });
+  }
+  const revision=store.orderRevision;
+  buyer.current=()=>session.customer===choice&&session.role===role&&
+    (!history&&revision===store.orderRevision||matches(resolve(store,choice.subject,role,history)));
   return buyer;
 }
 
-const reads=new Set(['/search','/club','/manager/v2-orders/clients','/manager/v2-orders/addresses',
-  '/manager/v2-orders/addresses/suggest','/manager/v2-orders/history','/manager/v2-orders/quote']);
-function allowsPost(path){return reads.has(path)}
-
-// UI affordance only. The handler rejects all writes before dispatch,
-// independently of browser controls, including on the JS order form.
+// Navigation back to the administrator is the only addition. All controls,
+// endpoints and permissions are the same as for a direct login to the role.
 function decorate(body,session){
   const banner=view.banner({token:session.token,role:session.role,name:session.profile.customerName}).content;
-  return body.replace('</header>',()=>'</header>'+banner)
-    .replace(/<form\b[^>]*>[\s\S]*?<\/form>/gi,form=>{
-      const action=form.match(/^<form\b[^>]*\baction="([^"#]+)/i)?.[1];
-      if(!action||!/^<form\b[^>]*method="post"/i.test(form)||
-        allowsPost(action)||action==='/preview'||action==='/logout')return form;
-      if(action==='/manager/v2-orders/new')return form;
-      return form.replace(/<(button|input|select|textarea)\b/gi,'<$1 disabled');
-    });
+  return body.replace('</header>',()=>'</header>'+banner);
 }
-module.exports={handle,customer,allowsPost,decorate};
+module.exports={handle,customer,decorate};

@@ -38,8 +38,6 @@ html:has(.ll-preview-bar) {scroll-padding-top:68px}
 .ll-preview-bar button {background:white;border:1px solid #a8cdde;border-radius:12px;padding:6px 12px;cursor:pointer}
 .ll-preview-bar a:hover {text-decoration:underline}
 .ll-preview-bar button:hover {border-color:var(--accent)}
-.ll-preview-bar~main button:disabled,.ll-preview-bar~main .df-submit[inert] {cursor:not-allowed;opacity:.55}
-.ll-preview-bar~main .df-submit[inert] {display:none}
 @media(max-width:600px) {
   .ll-preview-roles {grid-template-columns:repeat(2,minmax(0,1fr))}
   .ll-preview-bar>div {width:calc(100% - 32px);gap:10px}

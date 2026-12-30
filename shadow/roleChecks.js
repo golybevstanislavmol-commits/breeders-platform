@@ -94,7 +94,7 @@ function accountPage(role,store,snapshot,token,index){
   };
   return dashboard.show({path:'/account',profile,store,index,snapshot,post:false,applicationBox:{get:()=>null},
     send:(code,body)=>code===200&&body.includes('Мой кабинет')&&pages[role].every(p=>body.includes('href="'+p+'"'))&&
-      body.includes('class="ll-top-menu"')&&body.includes('class="ll-nav"')&&body.includes('data-home="'+role+'"')&&
+      body.split('class="ll-nav"').length===2&&body.includes('data-home="'+role+'"')&&
       body.includes('Быстрый доступ')&&body.includes('class="ll-welcome"')&&
       (!staff(role)||!index?.visible?.length||body.includes('class="ll-order-line"'))&&
       body.includes('href="/history/report"')===(role==='lead'||role==='admin')&&
@@ -116,7 +116,9 @@ async function check({desk,store,snapshot,status,checkout,index}){
     replace:next=>{session=next},send:()=>false,redirect:()=>true});
   out.previewRoles=names.filter(loginName).every(role=>
     change({action:'start',role})&&session.role===role&&session.admin===admin&&
-    !allowed(role,'/roles',true)&&!acting.allowsPost('/manager/v2-orders/new'));
+    !allowed(role,'/roles',true)&&allowed(role,staff(role)?'/manager/v2-orders/new':shopper(role)?'/cart/add':'/application',true)&&
+    acting.decorate('<header></header><form method="post" action="/profile"><button>OK</button></form>',session)
+      .includes('<button>OK</button>'));
   const client=sample&&require('./actingCustomer').search(store,'№ '+sample.id)[0];
   const selected=client&&change({action:'start',role:client.role||'breeder',subject:client.subject})&&
     acting.customer(store,session);
@@ -147,7 +149,7 @@ async function check({desk,store,snapshot,status,checkout,index}){
     out.applicant=code===200&&body.includes('action="/application"')&&!body.includes('href="/catalog"');
   }});
   const deskPage=require('./desk').page(options,{token,role:'manager'});
-  out.manager=['/deskDesktop.css','/deskDesktop.js','id="df-client"','id="df-picker-open"','name="orderWarehouse"','name="order_manager"',
+  out.manager=['/deskTheme.css','/deskTheme.js','id="df-client"','id="df-picker-open"','name="orderWarehouse"','name="order_manager"',
     'id="df-lots"','id="df-full-address"'].every(key=>deskPage.includes(key))&&
     deskPage.indexOf('name="orderWarehouse"')<deskPage.indexOf('id="df-picker-open"')&&
     options.managers.length>0&&options.warehouses.length>0&&!/deskOffers|deskPoints|df-points|df-offer/.test(deskPage);
@@ -197,7 +199,7 @@ async function check({desk,store,snapshot,status,checkout,index}){
 // product identifiers from the mirror, or any session/identity material.
 function desktop({snapshot,desk}){
   const availability=desk.availability?.(snapshot);
-  const {handle}=require('./desktopCatalog');
+  const {handle}=require('./storefront');
   const {products}=require('./deskLookup');
   const {search}=require('./catalogSearch');
   const token=randomUUID();

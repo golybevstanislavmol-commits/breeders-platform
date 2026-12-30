@@ -57,3 +57,66 @@ test('Заводчик сохраняет только черновик, дей�
   assert.equal(go('/profile',{action:'remove',id}).to,'/profile#records');
   assert.equal(profile.personal.entries.length,0);
 });
+
+function account(role){
+  const {profile}=fixture(role);
+  profile.hasArchive=true;
+  const row={id:'42',order:{id:42,user_id:7,created_at:'2026-01-01',status:'new',total:100,items:[{qty:1}],details:{}},
+    related:{buyer:{id:7,phone:'+70000000000',name:'Тестовый покупатель'},ut:{ref:'A'}},
+    ut:{posted:true,ref:'A',totalCents:10000,invoices:[{posted:true,totalCents:11000}]}};
+  const store={get:()=>row,currentOrders:()=>[row]};
+  const history={origin:'archive',number:'УТ-123',ref:'a7',order:{name:'Тест <архив>'},uid:7,
+    lines:[{cancelled:false}],total:24500,date:'2025-12-01',statusLabel:'Доставлен'};
+  const index={visible:[{row},history],cards:new Map([[7,{}]])};
+  const render=()=>show({profile,path:'/account',post:false,store,index,phoneNonce:'nonce',
+    applicationBox:{get:()=>({status:'pending',kind:'owner',city:'Казань'})},
+    send:(code,body)=>{assert.equal(code,200);return body.split('<main')[1].split('</main>')[0]}});
+  return {profile,render};
+}
+
+test('В кабинете каждой роли один набор действий и заказов для любой ширины',()=>{
+  const roles=require('../roles');
+  for(const role of roles.names){
+    const {render}=account(role);
+    const body=render();
+    const count=pattern=>(body.match(pattern)||[]).length;
+    assert.equal(count(/<h1>/g),1,role);
+    assert.equal(count(/class="ll-home"/g),1,role);
+    assert.match(body,new RegExp('data-home="'+role+'"'));
+    assert.equal(count(/class="ll-links"/g),1,role);
+    assert.equal(count(/class="ll-find-order"/g),Number(roles.staff(role)),role);
+    assert.equal(count(/class="ll-preview-roles"/g),Number(role==='admin'),role);
+    assert.equal(count(/href="\/history\/report"/g),Number(['admin','lead'].includes(role)),role);
+    assert.equal(count(/href="\/orders\/42#invoice"/g),Number(role==='admin'),role);
+    assert.equal(count(/href="\/history\/review"/g),Number(role==='admin'),role);
+    assert.equal(count(/href="\/profile#street"/g),Number(roles.shopper(role)),role);
+    if(roles.staff(role)){
+      assert.equal(count(/class="ll-order-line"/g),2);
+      assert.equal(count(/data-phone="search"/g),1);
+      assert.match(body,/src="\/deskPhone.js" nonce="nonce"/);
+      assert.match(body,/Тест &lt;архив&gt;/);
+      assert.match(body,/href="\/manager\/v2-orders\/new\?repeat=a7&amp;subject=u7"/);
+      assert.match(body,/href="\/manager\/v2-orders\/new\?repeat=42"/);
+    }else assert.doesNotMatch(body,/Тестовый покупатель|Тест &lt;архив&gt;|\/history\/|\/manager\//);
+    if(role==='lead')assert.match(body,/Всего заказов · 1/);
+    if(role==='applicant')assert.match(body,/На рассмотрении[\s\S]*Владелец питомца · Казань/);
+  }
+});
+test('Настройки заказов подтверждаются ровно один раз',()=>{
+  const {profile,render}=account('manager');
+  profile.defaultsSaved=true;
+  assert.equal(render().split('Настройки заказов сохранены.').length,2);
+  assert.doesNotMatch(render(),/Настройки заказов сохранены/);
+});
+test('Кабинет покупателя показывает одно действие повтора и только фото подходящей фасовки',()=>{
+  const {go,profile}=fixture('owner');
+  const item={id:3,sku:'sample',pack:'4 кг'};
+  profile.purchases=[{mirrored:true,origin:'site',ref:'11',number:11,date:'2026-01-01',statusLabel:'Доставлен',
+    receiving:'Самовывоз',total:100,items:[item,{...item,pack:'1 кг'}],reorder:[{p:item,qty:1}]}];
+  const page=go('/account').body;
+  assert.equal(page.split('class="shop-thumb"').length,2);
+  assert.equal(page.split('value="repeatPurchase"').length,2);
+  assert.match(page,/Сайт · Самовывоз/);
+  profile.readOnly=true;
+  assert.doesNotMatch(go('/account').body,/repeatPurchase/);
+});

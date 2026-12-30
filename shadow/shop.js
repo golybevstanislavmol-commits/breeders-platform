@@ -375,4 +375,11 @@ async function handle({session,role,kind,path,post,b,snapshot,availability,check
     return showCart('Оформление временно недоступно. Корзина сохранена.',503);
   }finally{delete state.busy}
 }
-module.exports={handle,size,last};
+function catalogTotal(session,snapshot){
+  const kind=session?.role;
+  if(!size(session,kind)||!ready(snapshot))return null;
+  const {lines}=session.shop;
+  const cart=priceCart(lines,snapshot,kind,productIndex(snapshot,lines));
+  return cart.error?null:cart.total;
+}
+module.exports={handle,size,last,catalogTotal};

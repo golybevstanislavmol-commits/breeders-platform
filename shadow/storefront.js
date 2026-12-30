@@ -1,6 +1,6 @@
 'use strict';
 
-// Desktop-only fragments served through the authenticated catalogue route.
+// One server-rendered list and detail view on every screen, enhanced in place.
 // Use Shadow's public product projection, stock rules and checkout endpoints.
 // Never serialize the search index, source product rows or session state.
 const C=require('../src/catalog');
@@ -24,7 +24,7 @@ function url(params){
   return '/catalog?'+params.toString();
 }
 const paramsOf=(kind,props={})=>new URLSearchParams({kind,...props});
-const title=p=>[p.brand,productName(p)].filter(Boolean).join(' ');
+const title=p=>[p.brand,productName(p)].filter(Boolean).join(' · ');
 const variants=p=>p.variants?.length?p.variants:[p];
 const label=p=>p.pack||p.sku||'№ '+p.id;
 function stateOf(kind,query,result){
@@ -80,7 +80,7 @@ function weightSlider(stops,f){
     ${input('wmin',f.wmin||'')}${input('wmax',f.wmax||'')}
   </div>`;
 }
-function filters(result,params,kind){
+function filters(result,params,kind,stocks){
   const {f,groups,stops}=result;
   const managed=new Set();
   function section(group){
@@ -110,7 +110,8 @@ function filters(result,params,kind){
   const sections=groups.map(section);
   // Keep applied smart filters even if the old catalogue hides a facet.
   const hidden=['kind','q','qs','fix','vml','pmin','pmax','wmin','wmax',...C.FILTER_KEYS].filter(k=>!managed.has(k));
-  return html`<aside class="dc-panel dc-filters" aria-label="Фильтры">
+  return html`<button type="button" class="dc-filter-toggle" aria-expanded="false" aria-controls="catalog-filters">${icon('sliders-horizontal',18)}<span>Фильтры</span></button>
+  <aside id="catalog-filters" class="dc-panel dc-filters" aria-label="Фильтры">
     <div class="dc-between"><h2>Фильтры</h2><a data-dc-link href="${url(paramsOf(kind))}">Сбросить</a></div>
     <form id="dc-filters" action="/catalog" method="get">
       ${hidden.map(key=>params.getAll(key).map(value=>input(key,value)))}
@@ -119,9 +120,10 @@ function filters(result,params,kind){
         <summary>Наличие, фото и цена</summary>
         ${extras.map(([key,label,options])=>html`<label>${label}<select name="${key}">
           <option value="">Все товары</option>
-          ${options.map(([value,caption])=>html`<option value="${value}" ${params.get(key)===value&&'selected'}>${caption}</option>`)}
+          ${options.filter(([value])=>stocks||key!=='stock'||['yes','no'].includes(value)).map(([value,caption])=>html`<option value="${value}" ${params.get(key)===value&&'selected'}>${caption}</option>`)}
         </select></label>`)}
       </details>
+      <button class="dc-apply" type="submit">Применить фильтры</button>
     </form>
   </aside>`;
 }
@@ -135,7 +137,7 @@ function searchBox(kind,q){
         <button type="button" class="dc-clear" aria-label="Очистить поиск" ${!q&&'hidden'}>×</button>
         <div id="dc-suggestions" role="listbox" aria-label="Подсказки" hidden></div>
       </div>
-      <button type="submit">Найти</button>
+      <button type="submit" aria-label="Найти"><span>Найти</span>${icon('search',21)}</button>
     </form>
   </div>`;
 }
@@ -171,8 +173,9 @@ function stock(p,stocks){
   const {state,counts}=balanceFor(stocks,p);
   return html`<div class="dc-stock">
     ${counts?html`<dl aria-label="Остатки по складам">${counts.map((n,i)=>html`
-      <dt>${storeNames[i]}</dt><dd class="${n>0?'dc-in':''}">${n==null?'—':n?units.format(n)+' шт.':'Нет'}</dd>`)}</dl>`:
+      <dt>${storeNames[i]}</dt><dd class="${n>0?'dc-in':''}">${n==null?html`<span aria-label="Нет данных">—</span>`:units.format(n)+' шт.' }</dd>`)}</dl>`:
       html`<small>${state==='yes'?'В наличии':state==='no'?'Под обеспечение':'Наличие уточняется'}</small>`}
+    ${counts&&state==='unknown'&&html`<small>Наличие уточняется</small>`}
     ${counts&&state==='no'&&html`<small class="dc-supply">Под обеспечение</small>`}
   </div>`;
 }
@@ -184,8 +187,8 @@ function pictures(p,href,detail,pic){
   return html`<div class="dc-gallery">
     ${detail?html`<div class="dc-photo">${image}</div>`:html`<a class="dc-photo" data-dc-link href="${href}">${image}</a>`}
     <div class="dc-dots" role="group" aria-label="Фотографии товара">
-      ${photos.length>1&&photos.map((src,i)=>html`<button type="button" data-image="${src}" aria-pressed="${String(i===n)}" aria-label="Фото ${i+1}">
-        ${detail&&html`<img loading="lazy" alt="" src="${src}" referrerpolicy="no-referrer">`}</button>`)}
+      ${photos.length>1&&photos.map((src,i)=>html`<a role="button" href="${href}&amp;pic=${i+1}" data-image="${src}" aria-pressed="${String(i===n)}" aria-label="Фото ${i+1}">
+        ${detail&&html`<img loading="lazy" alt="" src="${src}" referrerpolicy="no-referrer">`}</a>`)}
     </div>
   </div>`;
 }
@@ -195,7 +198,7 @@ function products(ctx){
   const fields=html`${tokenField(token)}${input('kind',kind)}`;
   function actions(p,href){
     const price=priceOf(p);
-    const allow=buyer&&!readOnly&&p.linked&&price&&!snapshot.stale&&
+    const allow=buyer&&profile&&token&&!readOnly&&p.linked&&price&&!snapshot.stale&&
       (kind!=='owner'||!snapshot.priceState||snapshot.priceState==='ready');
     const has=allow&&profile.favorites?.includes(p.id);
     const row=cart?.lines?.get(p.id);
@@ -242,8 +245,12 @@ function products(ctx){
         </div>`;
       })}
       ${packs.length>1&&html`<div class="dc-packs" role="group" aria-label="Фасовка">
-        ${packs.map(v=>html`<button type="button" data-pack="${v.id}" aria-pressed="${String(p.id===v.id)}">${label(v)}
-          ${detail&&priceOf(v)&&html`<small>${rub(priceOf(v))}</small>`}</button>`)}
+        ${packs.map(v=>{
+          const params=new URLSearchParams(query);
+          params.set('kind',kind);params.delete('pic');params.delete('id');params.set('id',v.id);
+          return html`<a role="button" href="${url(params)}" data-pack="${v.id}" aria-pressed="${String(p.id===v.id)}">${label(v)}
+            ${detail&&priceOf(v)&&html`<small>${rub(priceOf(v))}</small>`}</a>`;
+        })}
       </div>`}
     </article>`;
   };
@@ -252,13 +259,15 @@ function buyerLinks(ctx){
   const {profile,kind,token,snapshot,readOnly}=ctx;
   const last=!readOnly&&!snapshot.stale&&shop.last(profile);
   const count=shop.size(profile);
+  const total=count&&shop.catalogTotal(profile,snapshot);
   return html`<div class="dc-links" data-cart-count="${count}">
     ${last&&(!last.mirrored||last.canRepeat)&&html`<form method="post" action="/cart">${tokenField(token)}${input('kind',kind)}
       ${require('./customerHistory').repeatFields(last)}
       <button name="action" value="${last.mirrored?'repeatPurchase':'repeat'}">${icon('rotate-ccw',16)} Купить снова</button>
     </form>`}
     <a href="/profile#favorites">${icon('heart',17)} Избранное · ${profile.favorites?.length||0}</a>
-    <a href="/cart">${icon('shopping-basket',18)} Корзина · ${countText(count)}</a>
+    <a href="/cart">${icon('shopping-basket',18)} Корзина · ${countText(count)}
+      ${count>0&&html`<strong class="dc-amount">${total==null?'Проверить цены':rub(total)}</strong>`}</a>
   </div>`;
 }
 function detailView(ctx){
@@ -266,7 +275,7 @@ function detailView(ctx){
   const params=new URLSearchParams(query);
   params.delete('pic');params.delete('id');
   const p=snapshot.products.find(p=>String(p.id)===query.get('id'));
-  const grouped=p&&p.variant_group&&String(p.variant_group)!=='0';
+  const grouped=p&&+p.variant_group>0;
   const packs=grouped?snapshot.products.filter(x=>x.variant_group===p.variant_group).sort(C.byPack):[p];
   return html`${searchBox(kind,query.get('qs')||query.get('q')||'')}
     <a class="dc-back" data-dc-link href="${url(params)}">← К результатам</a>
@@ -274,6 +283,7 @@ function detailView(ctx){
 }
 function listView(ctx){
   const {kind,query,snapshot,stocks,buyer}=ctx;
+  if(!stocks&&(stores.includes(query.get('stock'))||query.get('stock')==='unknown'))query.delete('stock');
   const result=require('./catalogSearch').search(snapshot,kind,query,stocks);
   const {list,total,f}=result;
   const {params,chips,without}=stateOf(kind,query,result);
@@ -286,13 +296,15 @@ function listView(ctx){
   const missing=!buyer&&q?snapshot.excluded?.filter(p=>p.sku&&p.sku.toLowerCase()===q.trim().toLowerCase()):null;
   return html`${searchBox(kind,q)}
     <div class="dc-layout">
-      ${filters(result,params,kind)}
+      ${filters(result,params,kind,stocks)}
       <section class="dc-main" aria-label="Результаты поиска">
         ${note&&html`<p class="dc-note">${f.fix?'Исправили опечатку. ':''}Подобрали фильтры по запросу.
           <a data-dc-link href="${url(paramsOf(kind,{q,qs:q}))}">Искать только по словам</a></p>`}
         <div class="dc-toolbar">
           <strong>${number(total)}</strong>
           <div class="dc-chips">${chips.map(c=>html`<a data-dc-link href="${without(c)}" aria-label="Убрать фильтр ${c.label}">${c.label} ×</a>`)}</div>
+          <button type="button" class="dc-view-toggle" aria-pressed="false" aria-label="Показать списком">
+            ${icon('list-ordered',18)}${icon('layout-grid',18)}<span>Списком</span></button>
           <select name="sort" form="dc-filters" aria-label="Сортировка">
             ${Object.entries(C.SORTS).filter(([key])=>key!=='relevance'||f.q).map(([key,name])=>
               html`<option value="${key}" ${key===f.sort&&'selected'}>${name}</option>`)}
@@ -304,30 +316,46 @@ function listView(ctx){
         </aside>`}
         ${page>1&&html`<a class="dc-back" data-dc-link href="${url(prev)}" rel="prev">← Предыдущие товары</a>`}
         ${total?html`<div class="dc-grid" data-page="${page}">${list.slice(first,first+pageSize).map(products(ctx))}</div>
-          ${first+pageSize<total&&html`<a class="dc-more" href="${url(next)}">Показать ещё · осталось ${total-first-pageSize}</a>`}`:
+          ${first+pageSize<total&&html`<a class="dc-more" rel="next" href="${url(next)}">Показать ещё · осталось ${total-first-pageSize}</a>`}`:
           !missing?.length&&html`<div class="dc-panel dc-empty"><h2>Ничего не нашлось</h2>
             <p>Попробуйте другой запрос или уберите часть фильтров.</p>
             <a data-dc-link href="${url(paramsOf(kind))}">Показать все товары</a></div>`}
       </section>
     </div>`;
 }
-function handle({snapshot,query,profile,token,role,availability,send,mode,readOnly}){
+function render({snapshot,query=new URLSearchParams(),profile,token,role,availability,mode='list',readOnly}){
   const buyer=shopper(role);
-  if(!profile||profile.role!==role||!token||(!buyer&&!staff(role)))return send(403);
+  if(profile?.role!==role)profile=null;
+  const kind=buyer?role:query.get('kind')==='owner'?'owner':'breeder';
+  query=new URLSearchParams(query);
+  query.set('kind',kind);
+  if(!snapshot)return html`<section class="panel"><h2>Загружаем каталог</h2>
+    <p>После получения данных <a href="${url(query)}">обновите страницу</a>.</p></section>`;
+  const owner=kind==='owner',unassigned=owner&&snapshot.priceState==='unassigned';
+  const priceOf=p=>!unassigned&&Number.isSafeInteger(p[kind])&&p[kind]>0?p[kind]:null;
+  if(mode==='suggest')return suggestions(snapshot,kind,query,priceOf);
+  const ctx={kind,token,query,snapshot,profile,priceOf,buyer,readOnly:readOnly||profile?.readOnly,
+    stocks:availability?.stocks instanceof Map?availability.stocks:null,detail:!!query.get('id')};
+  const source=!unassigned&&(owner?snapshot.ownerLabel:snapshot.breederLabel);
+  const other=new URLSearchParams(query);
+  other.set('kind',owner?'breeder':'owner');
+  return html`${!role&&html`<a href="${url(other)}">${owner?'Заводчик':'Владелец'}</a>`}
+    ${snapshot.stale&&html`<p role="alert">Каталог не обновился. Показана последняя доступная копия.</p>`}
+    ${unassigned&&html`<p role="alert">Для владельца ещё не выбран вид цены в 1С.</p>`}
+    ${owner&&snapshot.priceState==='waiting'&&html`<p role="status">Загружаем цены для владельца из 1С.</p>`}
+    ${owner&&snapshot.priceState==='error'&&html`<p role="alert">Цены для владельца не обновились. Проверьте дату последней загрузки.</p>`}
+    ${buyer&&profile&&buyerLinks(ctx)}
+    ${ctx.detail?detailView(ctx):snapshot.products.length?listView(ctx):html`<h1>Каталог</h1><p>Активных товаров пока нет.</p>`}
+    <small class="dc-updated">Каталог на ${time(snapshot.at)} МСК${source&&html` · Вид цены «${source}»`}
+      ${owner&&!unassigned&&snapshot.pricesAt&&snapshot.pricesAt!==snapshot.at&&' · Цены на '+time(snapshot.pricesAt)+' МСК'}
+      ${ctx.stocks&&' · Остатки на '+time(availability.at)+' МСК · Прочерк означает, что данных нет.'}</small>`;
+}
+function handle(options){
+  const {snapshot,query,profile,token,role,send,mode}=options;
+  if(!profile||profile.role!==role||!token||(!shopper(role)&&!staff(role)))return send(403);
   if(!['list','suggest'].includes(mode))return send(400);
   if(!snapshot)return send(503);
-  const requested=query.get('kind');
-  if(buyer&&requested&&requested!==role)return send(403);
-  const kind=buyer?role:requested==='owner'?'owner':'breeder';
-  const priceOf=p=>kind==='owner'&&snapshot.priceState==='unassigned'?null:
-    Number.isSafeInteger(p[kind])&&p[kind]>0?p[kind]:null;
-  const ctx={kind,token,query,snapshot,profile,priceOf,buyer,readOnly:readOnly||profile.readOnly,
-    stocks:availability?.stocks instanceof Map?availability.stocks:null,detail:!!query.get('id')};
-  const content=mode==='suggest'?suggestions(snapshot,kind,query,priceOf):
-    html`${snapshot.stale&&html`<p role="alert">Каталог не обновился. Показана последняя доступная копия.</p>`}
-      ${kind==='owner'&&snapshot.priceState&&snapshot.priceState!=='ready'&&html`<p role="alert">Цены для владельца уточняются.</p>`}
-      ${buyer&&buyerLinks(ctx)}${ctx.detail?detailView(ctx):listView(ctx)}
-      <small class="dc-updated">Каталог на ${time(snapshot.at)} МСК${availability?.at&&' · Остатки на '+time(availability.at)+' МСК'} · Прочерк означает, что данных нет.</small>`;
-  return send(200,html`<div data-dc-fragment="${mode}">${content}</div>`.content,'text/html');
+  if(shopper(role)&&query.get('kind')&&query.get('kind')!==role)return send(403);
+  return send(200,html`<div data-dc-fragment="${mode}">${render(options)}</div>`.content,'text/html');
 }
-module.exports={handle};
+module.exports={render,handle};

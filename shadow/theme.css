@@ -77,15 +77,12 @@
 .ll-cat{display:block;flex:none;object-fit:contain;max-width:30%;height:auto}
 .ll-links a,.ll-event{display:flex;align-items:center;gap:12px;padding:15px 0;color:var(--deep);text-decoration:none;font-size:15px}
 .ll-links a+a,.ll-event{border-top:1px solid var(--line)}
-.ll-links a:hover,.ll-mast:hover,.ll-recent:hover{background:#f3faff}
+.ll-links a:hover,.ll-mast:hover{background:#f3faff}
 .ll-tile{border-radius:12px;display:grid;place-items:center;background:var(--soft);color:var(--accent);width:40px;height:40px;flex:none}
 .ll-links a>span:nth-child(2),.ll-event>:is(div,a){flex:1}
 .ll-links small{font-size:12.5px;font-weight:515;margin-top:4px}
 .ll-links svg,.ll-mast svg{flex:none}
-.ll-recent{display:grid;grid-template-columns:1fr auto;align-items:center;gap:8px;text-decoration:none;font-size:16px}
-.ll-recent svg{justify-self:end}
-.ll-last{display:grid;gap:12px}
-.ll-last form button,.ll-dash .panel>button{display:flex;align-items:center;justify-content:center;width:100%;gap:9px}
+.ll-dash .panel>button{display:flex;align-items:center;justify-content:center;width:100%;gap:9px}
 .ll-dash .panel>button{margin-top:16px}
 .ll-hint{background:var(--subtle);padding:13px 15px;border-left:3px solid #61ccf5;border-radius:12px;font-size:13px}
 .ll-photos{display:flex;gap:5px}

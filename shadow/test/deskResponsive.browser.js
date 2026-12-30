@@ -1,0 +1,135 @@
+'use strict';
+
+// Optional UI regression: node --test test/deskResponsive.browser.js
+// Uses a locally installed Playwright and Chromium. Every request is intercepted.
+const test=require('node:test');
+const assert=require('node:assert/strict');
+const {existsSync,readFileSync}=require('node:fs');
+const {chromium}=require('playwright');
+const {page:deskPage}=require('../desk');
+const {base,assets}=require('../v2Checkout');
+const defaults=require('../deskDefaults');
+const acting=require('../acting');
+
+for(const alias of [null,'manager','lead'])test(
+  'Одна форма сохраняет покупателя, цену и серии при смене ширины экрана · '+(alias?'администратор в роли '+alias:'менеджер'),
+  async t=>{
+  const warehouse='Варшавка',origin='https://shadow.invalid';
+  const client={subject:'u27',name:'Тестовый клиент',city:'Москва',phone:'+70000000001'};
+  const sku={id:2,sku:'34100028',name:'Корм для кошек',pack:'17 кг',price:0,
+    manualPrice:true,store_stock:{[warehouse]:2},partial:true};
+  const lot={key:'1'.repeat(32),label:'Серия А',packs:2,freeUnits:2};
+  const role=alias||'manager';
+  const session={role,token:'local',profile:{},identity:{role,id:'shadow.'+role,version:'test'},
+    ...(alias&&{admin:{id:99,role:'admin'}})};
+  const store={profiles:new Map()};
+  const options={
+    managers:[{name:'Менеджер',id:7,revision:1,value:'7:1'}],
+    warehouses:[{name:'Москва',id:warehouse},{name:'Санкт-Петербург',id:'СПБ'}],
+    pickup:[{point:warehouse,city:'Москва',address:'Первая, 1'},{point:'СПБ',city:'СПб',address:'Вторая, 2'}],
+    settings:{courier_price:300,free_from:20000}
+  };
+  const decorate=html=>alias?acting.decorate(String(html),session):String(html);
+  const browser=await chromium.launch({
+    executablePath:process.env.CHROMIUM_PATH||(existsSync('/usr/bin/chromium')?'/usr/bin/chromium':undefined),
+    args:['--disable-background-networking','--host-resolver-rules=MAP * ~NOTFOUND']
+  });
+  t.after(()=>browser.close());
+  const page=await browser.newPage({viewport:{width:1440,height:850},serviceWorkers:'block'});
+  page.setDefaultTimeout(5000);
+  const unexpected=[],posted=[];
+  page.on('pageerror',error=>unexpected.push(error.message));
+  await page.route('**/*',route=>{
+    const req=route.request(),url=new URL(req.url()),path=url.pathname;
+    if(url.origin===origin){
+      const document=body=>route.fulfill({contentType:'text/html; charset=utf-8',body:decorate(body)});
+      if(path===base)return document(deskPage({...options,defaults:defaults.resolve(store,session,options)},session,client));
+      if(path==='/profile'){
+        const post=req.method()==='POST',b=Object.fromEntries(new URLSearchParams(req.postData()||''));
+        if(post&&b.token!==session.token)return route.fulfill({status:403});
+        return defaults.handle({session,store,options,post,b,
+          send:(status,body,type)=>type==='application/json'?route.fulfill({status,body,contentType:type}):document(body),
+          redirect:()=>route.fulfill({body:'OK'})});
+      }
+      if(path==='/style.css')return route.fulfill({contentType:'text/css',body:''});
+      if(path==='/shadow-shell.css')return route.fulfill({contentType:'text/css',body:readFileSync(__dirname+'/../shell.css')});
+      if(path.startsWith('/brand/')||path==='/favicon.ico')return route.fulfill({status:204});
+      const asset=assets.get(path);
+      if(asset)return route.fulfill({contentType:asset.type+'; charset=utf-8',body:asset.body});
+      if(path===base+'/products')return route.fulfill({json:{items:[sku],total:1}});
+      if(path===base+'/product-series')return route.fulfill({json:{items:[{...sku,series:[lot],stock:2,
+        supply:true,tracked:true,limit:2,units:1,availableUnits:2}]}});
+      if(path===base+'/new'&&req.method()==='POST'){
+        posted.push(new URLSearchParams(req.postData()));
+        return route.fulfill({json:{url:'/saved'}});
+      }
+      if(path==='/saved')return route.fulfill({body:'OK'});
+    }
+    unexpected.push(path);
+    return route.abort();
+  });
+  const by=selector=>page.locator(selector);
+  const resize=async width=>{
+    await page.setViewportSize({width,height:800});
+    await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>resolve())));
+    assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),'Ширина '+width);
+  };
+  await page.goto(origin+base);
+  assert.equal(await by('.ll-preview-bar').count(),alias?1:0);
+  const form=await by('form[data-shadow]').elementHandle();
+  assert.equal(await by('#df-amount').innerText().then(s=>s.replace(/\D/g,'')),'0');
+  await by('[name=order_manager]').selectOption('7:1');
+  await by('[name=orderWarehouse]').selectOption(warehouse);
+  await by('.desk-defaults').getByText(/Первый выбор сохранён/).waitFor();
+  assert.equal(defaults.resolve(store,session,options).warehouse.id,warehouse);
+  await by('[name=method][value=pickup] + span').click();
+  await by('.desk-places summary').click();
+  await by('[name=point][value="0"]').check();
+  await by('#df-picker-open').click();
+  await by('#df-product').fill(sku.sku);
+  await by('#df-products .df-series').getByText(/Серия А/).waitFor();
+  await by('#df-products .df-add').click();
+  await by('#df-products .dd-input').fill('8017');
+  const card=await by('#df-products .df-item').elementHandle();
+  await resize(360);
+  assert.ok(await card.evaluate(n=>n.isConnected));
+  assert.equal(await by('#df-products .dd-input').inputValue(),'8017');
+  for(let n=1;n<5;n++)await by('#df-products .dd-plus').click();
+  await by('#df-products .dd-lots').click();
+  await by('#df-lot-manual').click();
+  await by('#df-lots .df-lot-all').click();
+  await resize(1280);
+  await by('#df-lot-apply').click();
+  await by('#df-picker-done').click();
+  for(const width of [320,380,768,1024,1440,390]){
+    await resize(width);
+    assert.ok(await form.evaluate(n=>n.isConnected));
+    assert.equal(await by('#df-cart .df-item').count(),1);
+    assert.equal(await by('#df-amount').innerText().then(s=>s.replace(/\D/g,'')),'40085');
+    assert.match(await by('#df-lot-2').innerText(),/Вручную/);
+    assert.match(await by('#df-lot-2').innerText(),/Под обеспечение · 3/);
+  }
+  assert.equal(await by('.df-submit').evaluate(n=>n.inert||n.disabled),false);
+  await by('.df-submit').click();
+  await page.waitForURL(origin+'/saved');
+  assert.deepEqual(unexpected,[]);
+  assert.equal(posted.length,1);
+  const [body]=posted;
+  for(const [k,v] of Object.entries({subject:client.subject,orderWarehouse:warehouse,order_manager:'7:1',point:'0',remainder_2:'3'})){
+    assert.deepEqual(body.getAll(k),[v],k);
+  }
+  const [line]=JSON.parse(body.get('lines'));
+  assert.equal(line.sku,sku.sku);
+  assert.equal(line.customPrice,'8017');
+  assert.equal(line.qty,5);
+  assert.deepEqual(line.seriesChoice,[{key:lot.key,packs:2}]);
+  await page.goto(origin+'/profile');
+  const profile=by('form[action="/profile"]');
+  assert.equal(await profile.locator('[name=orderWarehouse]').inputValue(),warehouse);
+  await profile.locator('[name=orderWarehouse]').selectOption('СПБ');
+  await Promise.all([page.waitForNavigation(),profile.locator('button[value=save]').click()]);
+  await page.goto(origin+base);
+  assert.equal(await by('[name=orderWarehouse]').inputValue(),'СПБ');
+  assert.equal(await by('[name=order_manager]').inputValue(),'7:1');
+  assert.deepEqual(unexpected,[]);
+});

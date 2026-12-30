@@ -84,17 +84,17 @@ test('Login keeps the same controls and labels the data source without returning
       assert.doesNotMatch(out,/основного сайта|Рабочие заказы/);
     } else {
       assert.match(out,/<h1>Вход в ЛигаЛап<\/h1>/);
-      assert.match(out,/номер телефона и действующий пароль основного сайта/);
-      assert.match(out,/data-mode="live">Рабочие заказы · только чтение/);
+      assert.match(out,/номер телефона и действующий пароль/);
+      assert.doesNotMatch(out,/Теневой режим|только чтение|тестовый стенд/);
       assert.doesNotMatch(out,/Учебн/);
     }
   }
 });
-test('Live list and order use a read-only label, with explicit notices on stale data',()=>{
+test('List and order avoid duplicated mode labels, but show stale data notices',()=>{
   const dashboard=list({status:{...status,training:false,source:'error',failed:1},rows:[sample],total:1,token:'tk'});
   const card=detail({row:{...sample,training:false,failed:true},token:'tk'});
   for(const html of [dashboard,card]){
-    assert.match(html,/data-mode="live">Рабочие заказы · только чтение/);
+    assert.doesNotMatch(html,/Теневой режим|только чтение|тестовый стенд/);
     assert.doesNotMatch(html,/Учебн/);
   }
   assert.match(dashboard,/Показаны данные последней успешной синхронизации/);

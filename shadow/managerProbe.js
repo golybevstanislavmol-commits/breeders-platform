@@ -46,11 +46,11 @@ async function check({desk,status,catalog,access}){
     const signal=AbortSignal.timeout(20000);
     let cookie='';
     // Direct loopback HTTP only. No redirects, DNS lookups or outbound proxy.
-    async function visit(name,path,body,layout){
+    async function visit(name,path,body,mode){
       step=name;
       const start=performance.now();
       const headers={origin,cookie,'x-probe':key};
-      if(layout)headers['x-ll-desktop']=layout;
+      if(mode)headers['x-ll-catalog']=mode;
       if(body)headers['content-type']='application/x-www-form-urlencoded';
       const req=http.request({hostname:'127.0.0.1',port,agent:false,method:body?'POST':'GET',path,headers,signal});
       const response=once(req,'response');
@@ -94,17 +94,17 @@ async function check({desk,status,catalog,access}){
       found.preview.items[0]?.id===found.items[0].id);
     const groups=await products('filters',{facets:'1',available:second});
     ensure(groups.total>0&&groups.total<=page.total&&groups.groups.some(g=>g.key==='brand'&&g.values.length));
-    // A document request must not render a second list or start any product
-    // image downloads. Exercise each supported layout as a separate visit.
-    const shell=await visit('catalogShell','/catalog');
-    ensure(shell.includes('/desktopCatalogClient.js')&&!/<img\b|catalog-grid|dc-grid|catalog-search|dc-search/.test(shell));
-    const wide=await visit('catalogWide','/catalog',null,'list');
-    ensure(wide.includes('class="dc-grid"')&&wide.includes('class="dc-search"')&&!wide.includes('catalog-grid'));
-    const mobile=await visit('catalogMobile','/catalog',null,'mobile');
-    ensure(mobile.includes('class="catalog-grid"')&&mobile.includes('class="catalog-search"')&&!mobile.includes('dc-grid'));
+    // The initial response and partial updates share a single server view.
+    const initial=await visit('catalog','/catalog');
+    ensure(initial.includes('/catalogClient.js')&&initial.includes('class="dc-grid"')&&
+      initial.split('class="dc-search"').length===2&&!initial.includes('catalog-grid'));
+    const fragment=await visit('catalogList','/catalog',null,'list');
+    ensure(fragment.includes('class="dc-grid"')&&initial.includes(fragment.slice(fragment.indexOf('>')+1,-6)));
+    const hints=await visit('catalogHints','/catalog?q='+encodeURIComponent(snapshot.products[0].sku),null,'suggest');
+    ensure(hints.includes('data-dc-fragment="suggest"')&&!hints.includes('class="dc-grid"'));
     await visit('logout','/logout',{token});
     return {ok:true,authenticated:true,form:true,firstPage:true,switchStore:true,sku:true,filters:true,
-      separateLayouts:true,total:page.total,rows,previews:previews.length,timings};
+      adaptiveCatalog:true,total:page.total,rows,previews:previews.length,timings};
   }catch{
     // Never return response bodies or exceptions from the source or browser.
     return {ok:false,failed:step};

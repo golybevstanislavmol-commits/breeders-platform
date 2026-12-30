@@ -7,9 +7,9 @@ const acting=require('./acting');
 const roles=require('./roles');
 const repeats=require('./deskRepeat');
 const v2=require('./v2Checkout');
-const css=['style.css','catalog.css','shop.css','cabinets.css','shell.css','theme.css','actingView.css','history.css',
-  'desktop.css','desktopCatalog.css'].map(path=>fs.readFileSync(__dirname+'/'+path,'utf8')).join('\n');
-const desktopCatalogClient=fs.readFileSync(__dirname+'/desktopCatalogClient.js','utf8');
+const css=['style.css','shop.css','cabinets.css','shell.css','theme.css','actingView.css','history.css',
+  'layout.css','catalog.css'].map(path=>fs.readFileSync(__dirname+'/'+path,'utf8')).join('\n');
+const catalogClient=fs.readFileSync(__dirname+'/catalogClient.js','utf8');
 const brandAssets=new Map([
   ['/brand/desktopPets.webp',{type:'image/webp',body:fs.readFileSync(__dirname+'/desktopPets.webp')}],
   ['/shadow-shell.css',{type:'text/css',body:fs.readFileSync(__dirname+'/shell.css')}],
@@ -216,7 +216,7 @@ function web({store,desk,history,status,catalog=()=>null,audit=()=>null,inspecti
       const asset=v2.assets.get(assetPath);return send(200,asset.body,asset.type);
     }
     if(!post&&path==='/style.css')return send(200,css,'text/css');
-    if(!post&&path==='/desktopCatalogClient.js')return send(200,desktopCatalogClient,'text/javascript');
+    if(!post&&path==='/catalogClient.js')return send(200,catalogClient,'text/javascript');
     if(post&&(req.headers.origin!==origin||req.headers['sec-fetch-site']&&req.headers['sec-fetch-site']!=='same-origin'))return send(403);
     const now=clock();
     for(const [sid,s] of sessions)if(s.expires<=now)sessions.delete(sid);
@@ -226,10 +226,8 @@ function web({store,desk,history,status,catalog=()=>null,audit=()=>null,inspecti
     if(post&&!b)return send(400);
     const catalogRole=value=>value==='breeder'||value==='owner'?value:null;
     const query=!post&&/^\/catalog(?:\?|$)/.test(path)?new URLSearchParams(path.slice(8)):null;
-    const catalogMode=req.headers['x-ll-desktop'];
-    const basic=query?.get('basic')==='1';
-    const catalogShell=query&&!training&&!basic&&catalogMode===undefined;
-    if(query&&(path.length>(basic?3508:3500)||query.getAll('kind').length>1||(query.has('kind')&&!catalogRole(query.get('kind')))))return send(400);
+    const catalogMode=req.headers['x-ll-catalog'];
+    if(query&&(path.length>3500||query.getAll('kind').length>1||(query.has('kind')&&!catalogRole(query.get('kind')))))return send(400);
     const manager=!!checkout&&(path===v2.base||post&&path==='/search'&&b.manager==='1');
     const link=!training&&!post&&path.match(/^\/roles\/([a-z]+)$/)?.[1];
     if(link&&!roles.valid(link))return send(404);
@@ -300,26 +298,28 @@ function web({store,desk,history,status,catalog=()=>null,audit=()=>null,inspecti
       res.setHeader('Set-Cookie',cookie('',0));return redirect('/');
     }
     const {role,profile}=session;
-    const personalKey=session.identity.customerId?'personal/member/'+session.identity.customerId:'personal/'+role;
+    let requestCatalog;
+    const personalKey=session.identity.temporary?'personal/'+session.identity.id:session.identity.customerId?'personal/member/'+session.identity.customerId:'personal/'+role;
     if(!post&&path==='/login')return redirect(training?'/':roles.home(role));
     if(!training){
       if(session.admin)preview=session;
       if(path==='/preview')return acting.handle({session,store,history,post,b,send,redirect,
         replace:next=>sessions.set(sid,next)});
-      if(preview&&post&&!acting.allowsPost(path))return send(403,'Только просмотр. Изменения недоступны.','text/plain');
       if(link)return role===link?redirect(roles.home(role)):send(403,'Сначала выйдите из открытого кабинета.','text/plain');
       if(!roles.allowed(role,path,post,query))return send(403,'Раздел недоступен в этом кабинете.','text/plain');
       if(history&&path.startsWith('/history/'))return require('./historyView').handle({
         history,members,session,path,post,b,send,redirect,phoneNonce:scriptNonce()});
       if(path==='/roles')return accounts.manage({session,post,b,send,redirect});
-      const applicationBox=accounts.applicationBox(session.identity);
+      const applicationBox=accounts.applicationBox(session.identity,session.application);
       if(path==='/applications')return require('./cabinets').reviewApplication({session,post,b,send,redirect,applicationBox});
       if(path==='/team')return require('./cabinets').team({store,status:status(),session,send});
       profile.hasArchive=!!history;
       profile.role=role;
       profile.token=t;
+      let selected;
       if(session.customer){
-        if(!acting.customer(store,session,history))return send(409,require('./actingView').page({
+        selected=acting.customer(store,session,history,!history&&catalogMode!=='suggest'?catalog():null);
+        if(!selected)return send(409,require('./actingView').page({
           token:t,role,error:'Данные клиента изменились. Выберите клиента заново.'}));
       }else if(roles.shopper(role)){
         const own=store.profiles.get(personalKey);
@@ -327,14 +327,16 @@ function web({store,desk,history,status,catalog=()=>null,audit=()=>null,inspecti
         profile.favorites=profile.personal.favorites;
       }
       if(history&&roles.shopper(role)&&(session.customer||session.identity.customerId)){
-        const index=history.current(),uid=session.identity.customerId||Number(session.customer.subject.slice(1));
-        const buyer=session.admin?index?.cards.get(uid):index?.users.get(uid);
+        const index=selected?selected.index:history.current();
+        const uid=selected?Number(selected.subject.slice(1)):session.identity.customerId;
+        const buyer=selected?index.cards.get(uid):index?.users.get(uid);
         if(!buyer)return send(409,'История недоступна. Обновите страницу.','text/plain');
-        profile.readOnly=!!session.admin;
+        profile.readOnly=false;
         profile.customerName=buyer.name;
-        if(!catalogShell){
-          profile.purchases=require('./history').purchases(index,uid,catalog(),profile.readOnly);
-          profile.statistics=require('./historyView').summary(index.forUser(uid));
+        if(!query||catalogMode!=='suggest'){
+          requestCatalog=catalog();
+          profile.purchases=require('./history').purchases(index,uid,requestCatalog,!!session.customer);
+          if(!query)profile.statistics=require('./historyView').summary(index.forUser(uid));
         }
       }
       if(['/account','/club','/profile'].includes(path)||roles.shopPaths.has(path)){
@@ -354,7 +356,7 @@ function web({store,desk,history,status,catalog=()=>null,audit=()=>null,inspecti
         return require('./dashboard').show({path,profile,post,b,store,snapshot:catalog(),applicationBox,send,
           index:orders&&history?.current(),phoneNonce:orders&&scriptNonce(),
           redirect:to=>{
-            if(post&&path==='/profile')store.profiles.set(personalKey,{version:session.identity.version,data:profile.personal});
+            if(post&&path==='/profile'&&!session.customer)store.profiles.set(personalKey,{version:session.identity.version,data:profile.personal});
             return redirect(to);
           }});
       }
@@ -365,7 +367,7 @@ function web({store,desk,history,status,catalog=()=>null,audit=()=>null,inspecti
           query.set('kind',kind);
         }else if(roles.shopPaths.has(path)){
           const snapshot=catalog();
-          const current=()=>session===sessions.get(sid)&&session.expires>clock();
+          const current=()=>session===sessions.get(sid)&&session.expires>clock()&&(!selected||selected.current());
           return require('./shop').handle({session:profile,role,kind,path,post,b,snapshot,historyFilter,
             availability:snapshot&&desk?.availability?.(snapshot),checkout,desk,sid,send,redirect,current})
             .catch(()=>send(503,'Не удалось проверить заказ. Обновите корзину и повторите попытку.','text/plain'));
@@ -377,7 +379,7 @@ function web({store,desk,history,status,catalog=()=>null,audit=()=>null,inspecti
     if(checkout&&post&&path===v2.base+'/addresses/suggest'){
       if(Object.keys(b).some(k=>!['city','street','token'].includes(k))||
          b.city?.length>120||b.street?.length>300)return send(422);
-      const result=await require('./addressHints').suggest(b,{interactive:!!desk&&secure&&!preview,session});
+      const result=await require('./addressHints').suggest(b,{interactive:!!desk&&secure,session});
       if(session!==sessions.get(sid)||session.expires<=clock())return send(403);
       return send(200,JSON.stringify(result),'application/json');
     }
@@ -438,7 +440,6 @@ function web({store,desk,history,status,catalog=()=>null,audit=()=>null,inspecti
         const options=await deskView.optionsFor(desk);
         if(!current())return send(403);
         options.defaults=require('./deskDefaults').resolve(store,session,options);
-        if(preview&&options.defaults)options.defaults.first=false;
         res.setHeader('Content-Security-Policy',res.getHeader('Content-Security-Policy')+
           "; script-src 'self'; connect-src 'self'; img-src "+imgSrc);
         return send(200,deskView.page(options,session,client,repeat));
@@ -477,16 +478,13 @@ function web({store,desk,history,status,catalog=()=>null,audit=()=>null,inspecti
       res.setHeader('Content-Security-Policy',res.getHeader('Content-Security-Policy')+"; img-src 'self' "+imgSrc);
       if(training&&catalogMode!==undefined)return send(403);
       const options={query,profile,token:t,canCreate:!!checkout&&roles.staff(role),role:training?null:role,
-        cartSize:roles.shopper(role)?require('./shop').size(profile):0,readOnly:!!preview};
-      if(catalogShell){
-        res.setHeader('Content-Security-Policy',res.getHeader('Content-Security-Policy')+"; connect-src 'self'");
-        const basicURL='/catalog?basic=1'+(path.length>9?'&'+path.slice(9):'');
-        return send(200,views.catalog({...options,basicURL,desktopNonce:scriptNonce()}));
-      }
-      const snapshot=catalog(),availability=snapshot&&desk?.availability?.(snapshot);
-      if(catalogMode!==undefined&&catalogMode!=='mobile')
-        return require('./desktopCatalog').handle({...options,snapshot,availability,send,mode:catalogMode});
-      return send(200,views.catalog({...options,snapshot,availability,mobileFragment:catalogMode==='mobile'}));
+        cartSize:roles.shopper(role)?require('./shop').size(profile):0,readOnly:!!profile?.readOnly};
+      const snapshot=requestCatalog===undefined?catalog():requestCatalog;
+      const availability=snapshot&&catalogMode!=='suggest'&&desk?.availability?.(snapshot);
+      if(catalogMode!==undefined)
+        return require('./storefront').handle({...options,snapshot,availability,send,mode:catalogMode});
+      if(!training)res.setHeader('Content-Security-Policy',res.getHeader('Content-Security-Policy')+"; connect-src 'self'");
+      return send(200,views.catalog({...options,snapshot,availability,catalogNonce:!training&&scriptNonce()}));
     }
     if(!post&&path==='/cjm')return send(200,views.cjm({report:audit(),status:status(),token:t,role:training?null:role}));
     if(!post&&path==='/state')return send(200,JSON.stringify(status()),'application/json');

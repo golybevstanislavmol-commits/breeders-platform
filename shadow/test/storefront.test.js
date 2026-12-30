@@ -1,7 +1,7 @@
 'use strict';
 const {test}=require('node:test');
 const assert=require('node:assert/strict');
-const {handle}=require('../desktopCatalog');
+const {handle}=require('../storefront');
 const {catalog}=require('../view');
 const {build}=require('../catalog');
 const {randomUUID}=require('node:crypto');
@@ -20,11 +20,11 @@ function fixture(role='manager',count=3){
   const availability={stocks:new Map([[1,{Варшавка:654,Краснодар:123,СПБ:null}],[2,{Варшавка:0,Краснодар:0,СПБ:0}]])};
   const profile={role,favorites:[2],shop:{kind:role,lines:new Map(),history:[]}};
   const go=(query='',mode='list',extra={})=>handle({token:'fake-token',role,profile,snapshot,availability,mode,
-    query:new URLSearchParams(query),send:(status,body)=>({status,body:body?.replaceAll('\u00a0',' ')}),...extra});
+    query:new URLSearchParams(query),send:(status,body)=>({status,availability,body:body?.replaceAll('\u00a0',' ')}),...extra});
   return {snapshot,rows,go,profile,role};
 }
 
-test('Десктоп показывает одну карточку на группу, все фасовки и реальные остатки, без клиентских действий сотрудника',()=>{
+test('Адаптивный каталог показывает одну карточку на группу, все фасовки и реальные остатки, без клиентских действий сотрудника',()=>{
   const {go,rows}=fixture();
   const {status,body}=go('q=сухой корм для кошек 10 кг');
   assert.equal(status,200);
@@ -68,9 +68,9 @@ test('Цена роли, доступ к избранному и корзине,
     assert.match(body,/action="\/cart\/add"/);
     assert.doesNotMatch(body,/9000 ₽/);
     assert.doesNotMatch(go('','list',{readOnly:true}).body,/action="\/(?:cart|profile)/);
-    const mobile=catalog({snapshot,role,profile,token:'fake-token',mobileFragment:true,readOnly:true,query:new URLSearchParams('id=2')});
-    assert.match(mobile,/class="catalog-detail panel"/);
-    assert.doesNotMatch(mobile,/action="\/(?:cart|profile)|Купить снова|desktopCatalogClient|<header/);
+    const page=catalog({snapshot,role,profile,token:'fake-token',readOnly:true,query:new URLSearchParams('id=2')});
+    assert.match(page,/class="dc-panel dc-card dc-detail"/);
+    assert.doesNotMatch(page,/action="\/(?:cart|profile)|Купить снова|desktopCatalogClient|catalog-detail/);
     profile.shop.lines.set(2,{...snapshot.products[1],qty:2,unit:snapshot.products[1][role]});
     assert.match(go().body,/value="less"/);
     assert.match(go().body,/Корзина · 2 упаковки/);
@@ -82,16 +82,20 @@ test('Цена роли, доступ к избранному и корзине,
 test('Длинный список отдаётся по 36 карточек. Служебные данные и код из источника не попадают в HTML',()=>{
   const {go,snapshot,profile,role}=fixture('lead',39);
   snapshot.products[0].name='<script>alert(1)</script>';
-  const {body}=go();
+  const {body,availability}=go();
   assert.match(body,/&lt;script&gt;/);
   assert.doesNotMatch(body,/<script|invalid\.example|onec_/);
   assert.equal((body.match(/data-product=/g)||[]).length,36);
   assert.match(body,/Показать ещё · осталось 2/);
   const second=go('page=2').body;
   assert.equal((second.match(/data-product=/g)||[]).length,2);
-  assert.match(second,/page=1" rel="prev"/);
-  const fallback=catalog({snapshot,profile,role,token:'fake-token'});
-  assert.doesNotMatch(fallback,/desktop-catalog|desktopCatalogClient/);
-  assert.equal((fallback.match(/class="catalog-card"/g)||[]).length,24);
-  assert.doesNotMatch(fallback,/class="dc-card/);
+  assert.match(second,/page=1&amp;kind=breeder" rel="prev"/);
+  const fallback=catalog({availability,snapshot,profile,role,token:'fake-token'});
+  assert.doesNotMatch(fallback,/catalog-grid|catalogClient.js/);
+  assert.equal((fallback.match(/data-product=/g)||[]).length,36);
+  assert.ok(fallback.replaceAll('\u00a0',' ').includes(body.slice(body.indexOf('>')+1,-6)));
+});
+test('Изменение ширины окна не запускает загрузку или замену каталога',()=>{
+  const js=require('node:fs').readFileSync(require.resolve('../catalogClient'),'utf8');
+  assert.doesNotMatch(js,/matchMedia|innerWidth|screen\.width|orientationchange|resize|X-LL-Desktop/);
 });

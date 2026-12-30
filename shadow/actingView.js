@@ -14,7 +14,7 @@ function choices(token,findClient){
 
 function shortcut(token){
   return html`<section class="ll-preview-choice">
-    <div class="heading"><h2>Посмотреть как</h2><small>Только просмотр</small></div>
+    <div class="heading"><h2>Войти как</h2></div>
     ${choices(token,true)}
   </section>`;
 }
@@ -43,10 +43,10 @@ function customer({subject,name,phone,city,role,count,guest},token){
 }
 
 function page({token,q='',results,error,role='admin'}){
-  return frame('Посмотреть как',html`<div class="ll-dash">
+  return frame('Войти как',html`<div class="ll-dash">
     <a href="/account">← Мой кабинет</a>
-    <h1>Посмотреть как</h1>
-    <p>Откройте кабинет клиента или выберите роль. В режиме просмотра изменения не сохраняются.</p>
+    <h1>Войти как</h1>
+    <p>Выберите роль или найдите клиента.</p>
     <form class="ll-preview-search" method="post" action="/preview" role="search" autocomplete="off">
       ${tokenField(token)}<input type="hidden" name="action" value="search">
       <label for="ll-preview-q">Имя, телефон или № заказа</label>
@@ -62,8 +62,8 @@ function page({token,q='',results,error,role='admin'}){
 
 function banner({token,role,name}){
   const label=[name,roles.title(role)].filter(Boolean).join(' · ');
-  return html`<aside class="ll-preview-bar" aria-label="Режим просмотра"><div>
-    <div><b>Только просмотр</b><span title="${label}">${label}</span></div>
+  return html`<aside class="ll-preview-bar" aria-label="Смена роли"><div>
+    <div><span title="${label}">${label}</span></div>
     <a href="/preview" aria-label="Сменить роль или клиента">Сменить</a>
     <form method="post" action="/preview">${tokenField(token)}
       <button name="action" value="exit" aria-label="Вернуться в кабинет администратора">${icon('arrow-left',16)}К админу</button>

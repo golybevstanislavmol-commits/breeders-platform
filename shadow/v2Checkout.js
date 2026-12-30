@@ -25,10 +25,6 @@ sharedLots.body=`(() => {
 assets.set('/deskTheme.css',{body:readFileSync(__dirname+'/deskTheme.css','utf8')+'\n'+
   readFileSync(__dirname+'/actingView.css','utf8'),type:'text/css'});
 assets.set('/deskTheme.js',{body:readFileSync(__dirname+'/deskTheme.js','utf8'),type:'text/javascript'});
-for(const ext of ['js','css']){
-  const path='/deskDesktop.'+ext;
-  assets.set(path,{body:readFileSync(__dirname+path,'utf8'),type:ext==='css'?'text/css':'text/javascript'});
-}
 assets.set('/deskPhone.js',{body:readFileSync(__dirname+'/deskPhone.js','utf8'),type:'text/javascript'});
 
 function buyerOf(row){
@@ -61,21 +57,20 @@ function pathFor(row){
   return buyer?base+'/create/'+buyer.id+'?from='+row.id:null;
 }
 function frame(content,role,token){
-  const {header,nav}=require('./view').helpers;
+  const {header}=require('./view').helpers;
   const shell=role&&require('./roles').staff(role);
   return String(html`<!doctype html><html lang="ru"><head><meta charset="utf-8">
     <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
     <meta name="robots" content="noindex,nofollow"><meta name="referrer" content="same-origin">
     <title>Заказ менеджера · ЛигаЛап</title>
     <link rel="stylesheet" href="/v2Base.css"><link rel="stylesheet" href="/club.css">
-    <link rel="stylesheet" href="/v2Ord.css"><link rel="stylesheet" href="/shadow-shell.css?v=2">
-    <link rel="stylesheet" href="/deskTheme.css"></head>
+    <link rel="stylesheet" href="/v2Ord.css"><link rel="stylesheet" href="/shadow-shell.css?v=3">
+    <link rel="stylesheet" href="/deskTheme.css?v=3"></head>
     <body class="iam shadow-desk">
-    ${shell?raw(header(role,token,'orders').content):html`<a class="desk-back" href="/">К заказам</a>`}
+    ${shell?raw(header(role,token,'create').content):html`<a class="desk-back" href="/">К заказам</a>`}
     <main class="iam-page wrap" id="content">
     <p class="desk-safety">Без оплаты, резерва и записи в 1С</p>
     ${content}</main>
-    ${shell&&raw(nav(role,'create').content)}
     </body></html>`);
 }
 function receipt(order,role){

@@ -45,18 +45,6 @@ function icon(key,size=20){
   if(!Object.hasOwn(paths,key))throw Error('UNKNOWN_ICON');
   return html`<svg width="${size}" height="${size}" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" fill="none" aria-hidden="true">${new Markup(paths[key])}</svg>`;
 }
-function desktopMenu(role,active,count){
-  if(!roles.valid(role))return '';
-  const entries=[['account','/account','Кабинет']];
-  if(roles.staff(role))entries.push(
-    ['orders','/','Заказы'],['catalog','/catalog','Каталог'],['applications','/applications','Заявки в клуб'],
-    role==='admin'?['team','/team','Отдел']:['profile','/profile','Настройки']);
-  else if(roles.shopper(role))entries.push(
-    ['catalog','/catalog','Каталог'],['purchases','/purchases','Заказы'],['cart','/cart','Корзина'],['profile','/profile','Настройки']);
-  else entries.push(['club','/club','О клубе'],['apply','/application','Моя заявка']);
-  return html`<nav class="ll-top-menu" aria-label="Основная навигация">${entries.map(([key,url,text])=>
-    html`<a href="${url}" aria-current="${key===active?'page':'false'}">${text}${key==='cart'&&html`<span class="ll-desktop-count">${count>0?count:''}</span>`}</a>`)}</nav>`;
-}
 function header(role,token,active,count){
   return html`<header class="ll-head"><div class="ll-bar">
     <a class="ll-brand" href="${role?'/account':'/'}" aria-label="ЛигаЛап">
@@ -66,8 +54,7 @@ function header(role,token,active,count){
     <ellipse cx="34" cy="16" rx="3.7" ry="5.4" transform="rotate(24 34 16)"/>
     <path d="M19 17C13 17 5 27 6 32Q7 38 14 36Q19 34 24 36Q31 38 32 32C33 27 25 17 19 17"/></g></svg>
       <span>Лига<b>Лап</b></span></a>
-    <span class="ll-mode">Теневой режим</span>
-    ${desktopMenu(role,active,count)}
+    ${nav(role,active,count)}
     ${role&&html`<a class="ll-who" href="/account"><span>${icon('user-round',17)}</span>${roles.title(role)}</a>`}
     ${token&&html`<form method="post" action="/logout">${tokenField(token)}<button class="ll-exit" aria-label="Выйти" title="Выйти">${icon('log-out',18)}</button></form>`}
     </div></header>`;
@@ -76,16 +63,17 @@ const links={
   account:['/account','circle-user-round','Кабинет'],catalog:['/catalog','layout-grid','Каталог'],
   cart:['/cart','shopping-basket','Корзина'],purchases:['/purchases','package','Заказы'],
   create:['/manager/v2-orders','circle-plus','Создать'],orders:['/','package','Заказы'],
+  applications:['/applications','file-text','Заявки в клуб'],profile:['/profile','settings','Настройки'],team:['/team','users','Отдел'],
   club:['/club','house','Главная'],apply:['/application','file-text','Заявка']
 };
 function nav(role,active,count=0){
-  if(!role)return html``;
-  const tabs=roles.shopper(role)?['catalog','cart','purchases','account']:
-    roles.staff(role)?['catalog','create','orders','account']:['club','apply','account'];
+  if(!roles.valid(role))return html``;
+  const tabs=roles.shopper(role)?['catalog','cart','purchases','account','profile']:
+    roles.staff(role)?['catalog','create','orders','account','applications',role==='admin'?'team':'profile']:['club','apply','account'];
   return html`<nav class="ll-nav" aria-label="Разделы"><div>${tabs.map(key=>{
     const [path,shape,label]=links[key];
-    return html`<a href="${path}" aria-current="${key===active?'page':'false'}"><span>${icon(shape,21)}
-      ${key==='cart'&&count>0&&html`<sup>${count}</sup>`}</span>${label}</a>`;
+    return html`<a href="${path}" aria-current="${key===active?'page':'false'}" data-section="${key}"><span>${icon(shape,21)}
+      ${key==='cart'&&html`<sup class="ll-cart-count">${count||''}</sup>`}</span>${label}</a>`;
   })}</div></nav>`;
 }
 function activeTab(title){
@@ -98,18 +86,17 @@ function frame(title, content, token, canCreate=false, role, count=0, active=act
   return html`<!doctype html>
 <html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="robots" content="noindex,nofollow"><meta name="referrer" content="same-origin">
-<title>${title} · ЛигаЛап V2</title>${head}<link rel="stylesheet" href="/style.css"></head>
+<title>${title} · ЛигаЛап</title>${head}<link rel="stylesheet" href="/style.css"></head>
 <body class="ll-page" data-view="${active}"><a class="skip" href="#content">К содержанию</a>
-${header(role,token,desktopTab(title,active,role),count)}
+${header(role,token,currentSection(title,active,role),count)}
 ${token&&!role&&html`<nav class="wrap actions"><a href="/">Заказы</a><a href="/catalog">Каталог</a><a href="/cjm">Сверка CJM</a></nav>`}
 <main id="content" class="wrap">${content}</main>
-<footer class="wrap ll-foot">Теневая версия · Рабочие данные только для чтения. Время московское.</footer>
-${token&&nav(role,active,count)}</body></html>`.content;
+<footer class="wrap ll-foot">Время московское</footer>
+</body></html>`.content;
 }
 
 function modeBadge(training, title) {
   if (training===true) return html`<span class="data-mode tag warn" data-mode="training">${title} · тестовый стенд</span>`;
-  if (training===false) return html`<span class="data-mode tag syncing" data-mode="live">Рабочие заказы · только чтение</span>`;
   return '';
 }
 
@@ -122,14 +109,14 @@ function login({error=false,training,catalogKind,review,resume,phoneNonce}={}) {
     <h1>${live?(review==='admin'?'Вход администратора':'Вход в ЛигаЛап'):'Закрытый доступ'}</h1>
     ${review&&html`<p class="catalog-destination">Кабинет · ${roles.title(review)}</p>`}
     ${resume==='/profile'&&html`<p class="catalog-destination">Настройки профиля</p>`}
-    ${resume==='/preview'&&html`<p class="catalog-destination">Просмотр кабинетов</p>`}
+    ${resume==='/preview'&&html`<p class="catalog-destination">Выбор кабинета</p>`}
     ${resume==='/history/review'&&html`<p class="catalog-destination">Связать заказы архива с клиентами</p>`}
     ${resume==='/history/report'&&html`<p class="catalog-destination">Продажи по менеджерам</p>
       <p>Отчёт доступен только главному менеджеру и администратору.</p>`}
     ${catalogKind&&html`<p class="catalog-destination">${catalogKind==='manager'?'Заказ менеджера':catalogKind==='auto'?'Каталог':'Каталог · '+(catalogKind==='owner'?'Владелец':'Заводчик')}</p>`}
     ${modeBadge(training,'Учебная версия')}
-    <p>${live?(local?'Введите пароль, выданный администратором теневой версии.':
-        'Администратор использует номер телефона и действующий пароль основного сайта. Для остальных кабинетов нужен отдельный логин и пароль Shadow.') :
+    <p>${live?(local?'Введите пароль тестового кабинета.':
+        'Введите номер телефона и действующий пароль или логин и пароль кабинета.') :
         training===true?'Введите телефон и пароль администратора тестового стенда. Здесь показаны учебные заказы.':'Войдите для сверки заказов сайта и 1С.'}</p>
     <form method="post" action="/login">
       ${resume&&html`<input type="hidden" name="resume" value="${resume}">`}
@@ -142,13 +129,8 @@ function login({error=false,training,catalogKind,review,resume,phoneNonce}={}) {
           autocomplete="username" autocapitalize="none" spellcheck="false" required>`}</label>
       <label>Пароль<input type="password" name="password" required autocomplete="current-password"></label>
       ${error&&html`<p role="alert">Войти не удалось. Проверьте логин, пароль и выбранный кабинет.</p>`}
-      <button>Войти</button>
+      <button ${live&&!catalogKind&&!resume&&html`name="start" value="account"`}>Войти</button>
     </form>${!local&&phoneMask(phoneNonce)}
-    ${live&&phoneNonce&&!catalogKind&&!resume&&html`<script nonce="${phoneNonce}">
-      document.querySelector('form[action="/login"]').addEventListener('formdata',event=>{
-        if(matchMedia('(min-width:1024px)').matches)event.formData.set('start','account');
-      });
-    </script>`}
     ${live&&html`<a class="switch-roles" href="/roles">Все кабинеты</a>`}</section>`);
 }
 function chooser(){
@@ -225,14 +207,14 @@ function list({status,rows,total,page=1,pageSize=30,q='',token,manager=false,tri
       <button class="quiet" name="page" value="${target}">${title}</button></form>`;
   return frame(title,html`
     <div class="heading archive-head"><div><h1>${title}</h1>
-      ${manager?html`<p>Выберите клиента по его прошлому заказу. Новый заказ сохранится только в теневой версии.</p>`:
+      ${manager?html`<p>Выберите клиента по его прошлому заказу.</p>`:
         html`${modeBadge(status.training,'Учебные данные')}<p>${status.syncedAt ? 'Последняя синхронизация · '+time(status.syncedAt) : 'Данные ещё не загружены'}</p>`}</div>
       ${!manager&&roles.staff(role)&&html`<a class="new-order" href="/manager/v2-orders">Создать заказ</a>`}
       ${!manager&&(!role||role==='admin')&&html`<div class="actions"><a href="/cjm#integrations">Проверка интеграций</a><a href="/cjm">Сверка CJM · 27 задач</a>${source('Сайт',status.source)}${source('1С',status.onec)}</div>`}
     </div>
     ${status.source==='error' && status.syncedAt && html`<p role="alert">Обновить заказы с сайта не удалось. Показаны данные последней успешной синхронизации.</p>`}
     ${status.failed > 0 && html`<p role="alert">Не удалось обновить документы 1С. Число затронутых заказов · ${status.failed}. Сведения по ним могут быть неполными или устаревшими.</p>`}
-    ${trials?.length>0&&html`<details class="panel"><summary>Заказы V2 только в теневой версии · последние ${trials.length}</summary>
+    ${trials?.length>0&&html`<details class="panel"><summary>Пробные заказы и заявки · последние ${trials.length}</summary>
       ${trials.map(r=>html`<p><a href="/manager/v2-orders/${r.id}">${r.buyer} · ${r.draft?'Заявка без цен':rub(cents(r.total))} · ${time(r.created)}</a></p>`)}</details>`}
     ${!manager&&html`<section class="stats" aria-label="Сводка">
       <div>Заказов<strong>${unified?.total??status.count}</strong></div><div>Изменений на сайте<strong>${status.changes}</strong></div>
@@ -587,26 +569,19 @@ function cjm({report:r,status,token,role}){
     </section>
     <p>Для сверки использована локальная копия. Внешние операции отключены. Состояние заказов могло измениться с момента проверки.</p>`,token,status.training===false,role);
 }
-function desktopTab(title,active,role){
+function currentSection(title,active,role){
   if(title==='Заявки на вступление')return 'applications';
   if(title.startsWith('Настройки')||title==='Мой питомец'||title==='Мой питомник')return 'profile';
   if(title==='Заказы отдела'&&role==='admin')return 'team';
-  return active==='create'?'orders':active;
+  return active;
 }
 const helpers={html,frame,rub,time,orderStage,statusNames,header,nav,icon,tokenField,auditBadge,buyerOf};
-// No catalogue markup or image URLs here. The viewport is only known in the browser.
 function catalog(options){
-  const {token,canCreate,role,cartSize,desktopNonce,basicURL,mobileFragment}=options;
-  if(desktopNonce)return frame('Каталог',html`
-    <section id="catalog-loading">
-      <h1>Каталог</h1><p role="status">Загружаем товары…</p>
-      <button type="button" hidden>Повторить</button>
-      <a href="${basicURL}">Открыть без JavaScript</a>
-    </section>`,token,canCreate,role,cartSize,'catalog',html`
-    <noscript><meta http-equiv="refresh" content="0;url=${basicURL}"></noscript>
-    <script defer src="/desktopCatalogClient.js" nonce="${desktopNonce}"></script>`);
-  return require('./catalogView')({...helpers,frame:(title,body)=>mobileFragment
-    ?html`<div data-dc-fragment="mobile">${body}</div>`.content
-    :frame(title,body,token,canCreate,role,cartSize,'catalog')},options);
+  const {token,canCreate,role,cartSize,catalogNonce}=options;
+  const content=require('./storefront').render(options);
+  return frame('Каталог',html`<div id="ll-catalog">${content}</div>`,token,canCreate,role,cartSize,'catalog',
+    catalogNonce&&html`<script nonce="${catalogNonce}">document.documentElement.classList.add('dc-init');
+      setTimeout(()=>document.documentElement.classList.remove('dc-init'),4000)</script>
+      <script defer src="/catalogClient.js" nonce="${catalogNonce}"></script>`);
 }
 module.exports = {login,list,detail,cjm,catalog,helpers,html,frame,chooser};

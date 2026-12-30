@@ -45,7 +45,7 @@ async function setup(t){
   return {store,creds,cookie,token,request,auth,access,rows,publish};
 }
 
-test('Только авторизованный администратор может выбрать и сменить режим просмотра',async t=>{
+test('Только авторизованный администратор может выбрать и сменить активную роль',async t=>{
   const {store,request,token}=await setup(t);
   assert.match((await request('/preview',200,null,'')).html,/Вход администратора/);
   await request('/preview',403,{token,action:'start',role:'owner'},'');
@@ -63,7 +63,7 @@ test('Только авторизованный администратор мо�
   let current=token;
   for(const role of roles.names.filter(roles.loginName)){
     const start=await request('/preview',303,{token:current,action:'start',role});
-    assert.equal(start.to,roles.home(role));
+    assert.equal(start.to,'/account');
     const view=await request(start.to);
     assert.ok(view.token&&view.token!==current);
     assert.match(view.html,/ll-preview-bar/);
@@ -72,11 +72,21 @@ test('Только авторизованный администратор мо�
     current=view.token;
     for(const path of ['/roles','/state','/cjm'])await request(path,403);
     for(const path of ['/applications','/profile','/cart/add','/application','/checkout','/orders/7/draft',
-      '/manager/v2-orders/new','/roles'])await request(path,403,{token:current});
+      '/manager/v2-orders/new','/roles']){
+      if(!roles.allowed(role,path,true))await request(path,403,{token:current});
+    }
+    assert.doesNotMatch(view.html,/Только просмотр/);
     const form=await request('/manager/v2-orders',roles.manager(role)?200:403);
     if(roles.manager(role)){
       assert.match(form.html,/ll-preview-bar/);
-      assert.doesNotMatch(form.html,/data-remember/);
+      assert.match(form.html,/data-remember/);
+      assert.doesNotMatch(form.html,/<select disabled[^>]*name="orderWarehouse"/);
+      await request('/profile',303,{token:current,action:'save',orderWarehouse:'Варшавка',order_manager:'1:0'});
+      assert.match((await request('/profile')).html,/value="Варшавка" selected/);
+      const key=form.html.match(/name="key" value="([^"]+)"/)[1];
+      const draft=await request('/manager/v2-orders/new',200,{token:current,key,subject:'new',
+        phone:'+79000000009',name:'Новый покупатель',lines:JSON.stringify([{id:11,qty:1,sku:'S'}])});
+      assert.match(JSON.parse(draft.html).url,/^\/manager\/v2-orders\//);
       assert.ok(JSON.parse((await request('/manager/v2-orders/products?browse=1')).html).items.length);
     }
   }
@@ -88,10 +98,11 @@ test('Только авторизованный администратор мо�
   await request('/roles');
   await request('/account',200,null,manager.cookie);
   assert.deepEqual(store.profiles.get('manager'),before);
-  assert.deepEqual(store.trials(),[]);
+  assert.deepEqual(store.trials().map(x=>x.reviewRole).sort(),['lead','manager']);
+  assert.ok(store.trials().every(x=>x.draft));
 });
 
-test('Поиск и просмотр одного покупателя из зеркала, смена контакта закрывает просмотр',async t=>{
+test('Обычные действия покупателя из зеркала, смена контакта закрывает доступ',async t=>{
   const {store,request,token,rows,publish}=await setup(t);
   const personal={name:'Посторонний профиль',favorites:[11],entries:[]};
   store.profiles.set('personal/breeder',{version:'fake',data:personal});
@@ -110,11 +121,17 @@ test('Поиск и просмотр одного покупателя из зе
   const orders=await request('/purchases');
   assert.match(orders.html,/Пакет 7/);
   assert.doesNotMatch(orders.html,/Пакет 8|Заказ № 8|Посторонний/);
-  assert.match((await request('/profile')).html,/<button disabled name="action" value="save"/);
-  assert.doesNotMatch((await request('/catalog')).html,/Купить снова/);
+  assert.match((await request('/profile')).html,/<button name="action" value="save"/);
+  await request('/profile',303,{token:page.token,action:'save',name:'Новый питомник'});
+  await request('/profile',303,{token:page.token,action:'favorite',id:11});
+  assert.match((await request('/profile')).html,/Новый питомник/);
+  assert.match((await request('/catalog')).html,/value="favorite" aria-pressed="true"/);
+  assert.match((await request('/catalog')).html,/action="\/cart\/add"/);
   await request('/catalog?kind=owner',403);
   await request('/orders/7',403);
-  await request('/cart/add',403,{token:page.token,kind:'breeder',id:'11'});
+  await request('/cart/add',303,{token:page.token,kind:'breeder',id:'11'});
+  assert.match((await request('/cart')).html,/Корм/);
+  await request('/cart/add',403,{token:page.token,kind:'owner',id:'11'});
   rows[0].related.buyer.phone='+79000000009';
   publish();
   assert.doesNotMatch((await request('/purchases',409)).html,/Пакет 7/);
@@ -143,4 +160,37 @@ test('Поздний запрос старой вкладки не заверш�
   auth.epoch='3';
   assert.equal((await request('/preview',303,{token:view.token,action:'exit'})).to,'/');
   await request('/account',403);
+});
+
+test('Заявка, решение, корзина и избранное работают при смене ролей без выдачи паролей',async t=>{
+  const {request,token,store}=await setup(t);
+  let current=token;
+  async function enter(role){
+    const start=await request('/preview',303,{token:current,action:'start',role});
+    const next=await request(start.to);
+    current=next.token;
+    assert.ok(current);
+  }
+  await enter('applicant');
+  await request('/application',303,{token:current,action:'submit',kind:'owner',pet:'dog',city:'Казань',breeds:'Колли'});
+  await enter('manager');
+  const list=await request('/applications');
+  const id=list.html.match(/name="id" value="([^"]+)"/)[1];
+  await request('/applications',303,{token:current,action:'approve',id});
+  await enter('applicant');
+  assert.match((await request('/application')).html,/Одобрена/);
+  await enter('owner');
+  await request('/cart/add',303,{token:current,kind:'owner',id:11});
+  await request('/profile',303,{token:current,action:'favorite',id:11});
+  const ownerToken=current;
+  await enter('breeder');
+  await request('/cart/add',403,{token:ownerToken,kind:'breeder',id:11});
+  assert.doesNotMatch((await request('/cart')).html,/Корм/);
+  await enter('owner');
+  const body=(await request('/catalog')).html;
+  assert.match(body,/class="dc-amount">109 ₽/);
+  assert.match(body,/value="favorite" aria-pressed="true"/);
+  assert.match((await request('/cart')).html,/Корм/);
+  assert.equal(store.profiles.get('owner'),null);
+  assert.equal(store.profiles.get('applicant'),null);
 });

@@ -3,6 +3,7 @@
 const C=require('../src/catalog');
 const S=require('../src/search');
 const {cardsFor,suggestions}=require('../src/services/productSearch');
+const {balanceFor}=require('./catalogView');
 const {stores}=require('../src/cities');
 const {cover}=require('./catalogPhotos');
 const index=require('./catalogSearchIndex');
@@ -114,13 +115,10 @@ function select(snapshot,all,f,{withFacets=false,grouped=false,subset=all}={}){
 }
 
 function available(p,stock,stocks){
-  if(!stock)return true;
-  const row=stocks?.get(p.id);
-  if(stores.includes(stock))return row?.[stock]>0;
-  const values=stores.map(k=>row?.[k]);
-  const state=!stocks?(p.in_stock===true?'yes':p.in_stock===false?'no':'unknown'):
-    values.some(n=>Number.isSafeInteger(n)&&n>0)?'yes':values.every(n=>n===0)?'no':'unknown';
-  return stock===state;
+  if(!stock||!stocks&&(stock==='unknown'||stores.includes(stock)))return true;
+  const {state,counts}=balanceFor(stocks,p);
+  const i=stores.indexOf(stock);
+  return i<0?state===stock:counts?.[i]>0;
 }
 function search(snapshot,kind,query,stocks){
   const params=query instanceof URLSearchParams?query:new URLSearchParams(query);
@@ -134,7 +132,9 @@ function search(snapshot,kind,query,stocks){
     return true;
   }):all;
   const result=select(snapshot,all,f,{subset,grouped:true,withFacets:true});
-  const list=cardsFor(result.list,all);
+  // Unpriced packs cannot be the cheapest representative of a group.
+  const sorted=result.f.sort==='cheap'?result.list.filter(p=>p.price!=null).concat(result.list.filter(p=>p.price==null)):result.list;
+  const list=cardsFor(sorted,all);
   return {...result,list,total:list.length,filters:cache(snapshot).filters,stops:C.weightStops(all),
     groups:groups(snapshot,result.facets,result.f)};
 }

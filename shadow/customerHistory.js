@@ -98,4 +98,4 @@ function view(session,kind,snapshot,hidden,filter,trials){
       ${active==='all'?html`<p><a href="/catalog?kind=${kind}">В каталог</a></p>`:
         html`<p><a href="/purchases?source=all">Показать все заказы</a></p>`}</section>`}`;
 }
-module.exports={purchases,source,forRepeat,eligible,repeatable,repeatFields,replacement,view};
+module.exports={purchases,source,forRepeat,eligible,repeatable,repeatFields,productFor,replacement,view};

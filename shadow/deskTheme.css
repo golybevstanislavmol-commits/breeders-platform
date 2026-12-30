@@ -26,7 +26,6 @@
 .shadow-desk .df .df-main section:has(#df-selected:not([hidden]))>h2 {display:none}
 .shadow-desk .df .df-main section:has(#df-selected:not([hidden])) {gap:8px}
 .shadow-desk .df .desk-settings {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));align-items:start;gap:8px 12px}
-.shadow-desk .df .desk-settings>label:has([name=orderWarehouse]) {grid-area:1/1}
 .shadow-desk .df .desk-settings>p {margin:0;font-size:13px}
 .shadow-desk .df .desk-settings>p b {display:block;line-height:1.5;padding:11px 0;color:var(--muted)}
 .shadow-desk .df .desk-settings>small {grid-column:1/-1;font-size:12px}
@@ -43,7 +42,6 @@
 .shadow-desk .df #df-picker-open {font-size:15px;min-height:46px}
 .shadow-desk .df .df-info b,.shadow-desk .df .df-match b {color:var(--deep)}
 .shadow-desk .df #df-selected {align-items:flex-start;gap:10px}
-.desk-avatar {display:grid;place-items:center;border-radius:50%;background:var(--soft);color:var(--accent);width:38px;height:38px;font-weight:700}
 .desk-kennel summary {display:inline-flex;align-items:center;min-height:36px;font-size:13px;cursor:pointer;font-weight:600;color:var(--accent)}
 .desk-kennel summary:before {content:'+';margin-right:6px;font-size:17px}
 .desk-kennel[open] summary:before {content:'−'}
@@ -128,12 +126,8 @@
   position:absolute;right:5px;top:5px;border:0;width:40px;min-height:40px;padding:0;
   font-size:0;color:var(--muted);background:none;border-radius:50%
 }
-.shadow-desk #df-cart .df-delete:before {content:'×';font-size:23px;font-weight:500}
 .shadow-desk #df-cart .df-delete:hover {color:#a83240;background:#fff0f2}
 .shadow-desk #df-cart .df-info>:first-child {padding-right:28px}
-.shadow-desk #df-products .desk-action {grid-column:1/-1;display:flex;align-items:center;justify-content:space-between;gap:8px}
-.shadow-desk #df-products .desk-rate {align-self:center;color:var(--deep)}
-.shadow-desk #df-products .desk-rate b {font-size:18px;letter-spacing:-.03em}
 .shadow-desk #df-products .df-add {grid-column:1/-1;justify-self:end;align-self:center;font-size:13px;min-height:44px;width:auto;padding:6px 10px}
 .shadow-desk #df-products .df-add:has(.df-in-order:not(:empty)) {color:var(--green);background:var(--green-soft);border-color:transparent}
 
@@ -155,6 +149,83 @@
 .shadow-desk #df-lot-rows .df-lot-row {grid-template-columns:minmax(0,1fr) 68px 52px;gap:8px}
 .shadow-desk #df-lot-rows .df-lot-row:has(input[hidden]) {grid-template-columns:minmax(0,1fr) auto auto}
 .shadow-desk .df-lot-row input,.shadow-desk .df-lot-all {height:44px}
+
+.shadow-desk .dd-icon {width:20px;height:20px;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;fill:none;flex:none}
+.shadow-desk .dd-person {width:28px;height:28px;color:var(--accent)}
+.shadow-desk .df .dd-pencil {color:var(--accent);background:none;padding:6px;display:inline-grid;place-items:center;border-radius:10px}
+.shadow-desk .df .dd-pencil:hover {background:var(--soft)}
+.shadow-desk .df #df-cart .df-controls:has(.df-line-total[hidden]) .dd-pencil {display:none}
+.shadow-desk .df #df-cart .df-item:not(.dd-editing):has(.dd-pencil) .df-pricing:not(:has([aria-invalid=true])) {display:none}
+.shadow-desk .df .dd-finish {font-size:14px;color:white;background:var(--accent);min-height:42px;padding:7px 12px;border-radius:12px}
+.shadow-desk .df #df-cart .df-lot-supply,.shadow-desk .df #df-products .dd-supply {
+  padding:4px 10px;border-radius:9px;background:#dff3ff;color:#075283;font-size:13px;font-weight:670
+}
+
+.shadow-desk .df-find-product,.shadow-desk .df-facet:has(.brand-search) {position:relative}
+.shadow-desk .df-find-product .dd-search,.shadow-desk .df-facet .dd-search {
+  position:absolute;top:50%;left:16px;transform:translateY(-50%);width:22px;height:22px;color:var(--accent);pointer-events:none
+}
+.shadow-desk .df #df-products .dd-step {display:grid;grid-template-columns:40px 40px 40px;align-items:center;background:var(--soft);border-radius:12px}
+.shadow-desk .df #df-products .dd-qty {text-align:center;font-size:18px;color:var(--deep)}
+.shadow-desk .df #df-products .dd-product-price {display:flex;align-items:center;justify-content:center;flex-wrap:wrap}
+.shadow-desk .df #df-products .dd-product-price small {width:100%;font-size:13px}
+.shadow-desk .df #df-products .dd-actions:not(.dd-editing) .dd-input:not(:focus,[aria-invalid=true]),
+.shadow-desk .df #df-products :is(.dd-editing,.dd-actions:has(.dd-input:focus,.dd-input[aria-invalid=true])) .dd-product-price :is(b,button) {display:none}
+.shadow-desk .df-total #desk-check {font-size:13px;margin:0;padding:9px 11px;gap:0}
+.shadow-desk .df-total #desk-check b,.shadow-desk .df-total #desk-check.desk-ready,
+.shadow-desk .df-total #desk-check:has(+#df-blocked:not([hidden])) {display:none}
+.shadow-desk .df-total #desk-check .desk-manual {font-size:12px;padding-bottom:0}
+
+
+/* The same editable picker row stacks on narrow screens. */
+.shadow-desk .df .df-item:has(img) .dd-pack {display:none}
+.shadow-desk .df .df-item .dd-pack {
+  grid-area:1/1/3/2;width:64px;height:68px;align-self:start;background:var(--subtle);border-radius:11px;
+  padding:14px;stroke-width:1.2;color:#7ab2d1
+}
+.shadow-desk .desk-places summary {
+  cursor:pointer;border:1px solid var(--desk-edge);border-radius:12px;min-height:44px;
+  font-size:15px;font-weight:500;padding:10px 13px
+}
+.shadow-desk .desk-places summary:focus-visible {outline:2px solid var(--desk-focus);outline-offset:2px}
+.shadow-desk .desk-places .df-warehouse {margin-top:8px}
+.shadow-desk .desk-places:has(input:invalid) summary {color:var(--muted)}
+.shadow-desk .df .dd-pencil {min-height:40px;min-width:34px}
+.shadow-desk .df .dd-pencil:focus-visible {outline-offset:0}
+.shadow-desk .df #df-product {padding-left:46px}
+.shadow-desk .df-filter-panel .df-facet .dd-search {top:22px;left:11px;width:18px;height:18px}
+.shadow-desk .df-filter-panel .brand-search {padding-left:37px}
+.shadow-desk .df #df-products .dd-step button {width:100%;min-height:44px;background:none;color:var(--accent);font-size:21px;padding:0}
+.shadow-desk .df #df-products .dd-product-price .dd-input {font-size:16px;padding:9px 7px;max-width:145px}
+.shadow-desk .df #df-products .dd-product-price .dd-input[aria-invalid=true] {border-color:#ae4110;background:#fff6f1}
+.shadow-desk .df #df-products .dd-product-price {min-width:0;overflow-wrap:anywhere}
+.shadow-desk .df #df-products .dd-product-price b {font-size:18px;color:var(--deep);letter-spacing:-.025em}
+.shadow-desk .df #df-products .dd-lots {
+  background:transparent;padding:6px 0;min-height:40px;text-align:left;
+  color:var(--accent);text-decoration:underline;text-underline-offset:3px
+}
+.shadow-desk .df #df-products .dd-supply {justify-self:start}
+.shadow-desk .df-total .dd-city {margin-top:-10px;font-size:14px}
+.shadow-desk .df-total .dd-city:empty {display:none}
+.shadow-desk .df-total .desk-safety {text-align:center;margin:0}
+@media(min-width:901px){
+  .shadow-desk .ll-preview-bar~main .df .df-total {
+    top:72px;max-height:calc(100dvh - var(--nav-height) - 92px)
+  }
+}
+@media (width < 1024px) {
+  .shadow-desk .df #df-products .dd-actions {
+    grid-column:1/-1;display:flex;align-items:center;gap:8px;justify-content:space-between
+  }
+  .shadow-desk .df #df-products .dd-step {order:1}
+  .shadow-desk .df #df-products .dd-product-price {justify-content:flex-start}
+  .shadow-desk .df #df-products .dd-product-price .dd-pencil {padding-inline:4px;min-width:30px}
+  .shadow-desk .df #df-products .dd-select {display:none}
+  .shadow-desk .df #df-cart .df-controls .dd-pencil {order:-1;margin-right:auto}
+  .shadow-desk .df #df-cart .df-controls .df-line-total {margin-right:0}
+  .shadow-desk .df #df-cart .df-item .df-pricing label {flex-basis:125px}
+  .shadow-desk .df .dd-person {width:34px;height:34px;background:var(--soft);padding:6px;border-radius:50%}
+}
 
 @media(max-width:900px){
   .shadow-desk .df .df-total {position:static;max-height:none}
@@ -203,8 +274,8 @@
   .shadow-desk .df #df-available-wrap {font-size:11px}
   .shadow-desk .df #df-sort,.shadow-desk .df #df-filters-open,.shadow-desk .df #desk-store {font-size:13px;padding-inline:5px}
   .shadow-desk #df-products .df-add {padding-inline:8px}
-  .shadow-desk #df-products .desk-rate b {font-size:16px}
-  .shadow-desk #df-products .desk-rate small {font-size:11px}
+  .shadow-desk .df #df-products .dd-product-price b {font-size:16px}
+  .shadow-desk .df #df-products .dd-product-price small {font-size:11px}
   .shadow-desk #df-lot-rows .df-lot-row {grid-template-columns:minmax(0,1fr) 58px 46px;gap:6px}
   .shadow-desk #df-cart .df-controls .df-link {width:38px}
   .shadow-desk #df-cart .df-controls .df-line-total {font-size:16px}
@@ -216,7 +287,190 @@
   .shadow-desk .df .df-tools {grid-template-columns:1fr repeat(2,minmax(0,1fr))}
   .shadow-desk .df #df-available-wrap {grid-column:1/-1;min-height:22px}
 }
-/* An open order can move from a wide window to a narrow one. */
-@media (width < 1024px) {
-  .shadow-desk .dd {display:none!important}
+
+/* Wider layout, using the same fields, controls and order state. */
+@media (min-width:1024px) {
+body.shadow-desk:has(form.df[data-shadow]) {
+  --deep:#082f50;--ink:#102c46;--accent:#006fa9;--muted:#4a6580;--green:#075d57;
+  --soft:#e7f6ff;--subtle:#f4faff;--line:#cfe5f4;--desk-edge:#b4d4eb;
+  background:#f0f9fe;min-height:100dvh
+}
+.shadow-desk main.iam-page:has(.df) {width:min(1344px,calc(100% - 80px));margin-inline:auto;padding:30px 0 52px}
+.shadow-desk .desk-title h1.h1 {font-size:clamp(30px,2.4vw,36px);font-weight:790;letter-spacing:-.04em}
+.shadow-desk .desk-title a {font-size:14px;min-height:36px}
+.shadow-desk .df {grid-template-columns:minmax(0,1fr) clamp(308px,26%,368px);gap:24px;margin:24px 0 0;font-size:16px}
+.shadow-desk .df-main {gap:18px}
+.shadow-desk .df .df-main>section.df-box,.shadow-desk .df .df-main>section.df-box+section,
+.shadow-desk .df .df-total {padding:20px 24px 22px;gap:15px;border:1px solid var(--line);border-radius:20px;background:#fff;box-shadow:none}
+.shadow-desk .df .df-main>section.df-box:has(#df-selected)>h2,
+.shadow-desk .df .df-main>section.df-box h2,.shadow-desk .df .df-total h2 {display:flex;gap:13px;font-size:21px;font-weight:760}
+.shadow-desk .df .df-main h2>span:first-child {display:grid;width:34px;height:34px;background:#e1f4ff;color:var(--accent);font-size:17px;font-weight:760}
+.shadow-desk .df .df-main h2 .desk-packs {display:none}
+.shadow-desk .df label {font-size:14px;line-height:1.4;gap:6px}
+.shadow-desk .df :is(select,textarea),.shadow-desk .df input:not([type=checkbox],[type=radio]) {
+  min-height:42px;font-size:15px;font-weight:500;border-color:var(--desk-edge);border-radius:11px;padding:9px 13px
+}
+.shadow-desk .df :is(input,textarea,select):focus-visible {outline:2px solid #3098cf;outline-offset:1px}
+.shadow-desk .df .df-main>.desk-settings {grid-template-columns:minmax(0,1fr);gap:12px}
+.shadow-desk .df .desk-settings>p:not(.df-warning) {font-weight:650;font-size:14px}
+.shadow-desk .df .desk-settings>p b {margin-top:5px;border-radius:11px;padding:10px 13px;background:var(--subtle);font-size:15px;font-weight:600;color:var(--deep)}
+.shadow-desk .df .desk-settings>small {line-height:1.4;font-size:13px}
+.shadow-desk .df .desk-settings>small+small {margin-top:-6px}
+.shadow-desk .desk-defaults a {font-weight:650}
+.shadow-desk .df #df-selected {align-items:center;border:1px solid var(--line);padding:13px 16px;border-radius:12px;gap:16px}
+.shadow-desk .df #df-selected b {font-size:17px}
+.shadow-desk .df #df-selected .df-info small {font-size:14px}
+.shadow-desk .df #df-selected .df-link {font-size:14px;min-height:28px}
+.shadow-desk .df #df-selected .df-info .df-link {text-decoration:underline;text-underline-offset:3px}
+.shadow-desk .df #df-picker-open {width:100%;min-height:46px;font-size:16px;border:none;background:#e4f5ff;color:var(--accent);border-radius:13px}
+.shadow-desk .df #df-picker-open:hover {background:#d3efff}
+.shadow-desk .df .df-switch {background:#eef7fc;border-radius:12px;padding:0}
+.shadow-desk .df .df-switch span {padding:10px 12px;font-weight:670;font-size:15px}
+.shadow-desk .df .df-switch :checked+span {color:white;background:var(--accent);box-shadow:none}
+.shadow-desk .df .df-note textarea {min-height:94px;line-height:1.45}
+.shadow-desk .df #df-notes {gap:10px}
+.shadow-desk .df .df-total {
+  position:sticky;top:20px;overflow:auto;align-self:start;max-height:calc(100dvh - 40px);
+  padding:22px 21px 19px;gap:17px;scrollbar-width:thin
+}
+.shadow-desk .df-total #df-buyer {font-size:18px;font-weight:720;color:var(--deep);letter-spacing:-.02em}
+.shadow-desk .df-total .dd-city {margin-top:-14px;font-size:14px}
+.shadow-desk .df-total .dd-city:empty,.shadow-desk .df-total #df-routing,.shadow-desk .df-total #df-warehouse {display:none}
+.shadow-desk .df-total .df-row {margin-top:9px;font-size:15px}
+.shadow-desk .df-total .df-row:first-child {margin:0}
+.shadow-desk .df-total .df-sum {font-size:21px;margin-top:18px;align-items:baseline;color:var(--deep)}
+.shadow-desk .df .df-total strong {font-size:clamp(22px,1.9vw,29px);line-height:1.25}
+.shadow-desk .df .df-total .df-submit,.shadow-desk .df .df-total #df-add-products,
+.shadow-desk .df #df-picker-done,.shadow-desk #df-filters .btn {border-radius:14px;font-size:16px;min-height:50px}
+.shadow-desk .df-total .desk-safety {font-size:13px;text-align:center;margin:-3px 0 0}
+/* The same item identity, thumbnail and stock information in both contexts. */
+.shadow-desk .df #df-cart .df-item,.shadow-desk .df #df-products .df-item {
+  display:grid;gap:10px 16px;align-items:start;grid-template-columns:94px minmax(0,1fr) 169px;
+  padding:17px 0;border:0;border-radius:0;box-shadow:none;margin:0;line-height:1.35
+}
+.shadow-desk .df #df-cart .df-item+.df-item {border-top:1px solid var(--line)}
+.shadow-desk .df #df-cart .df-item:first-child {padding-top:6px}
+.shadow-desk .df #df-cart .df-item:last-child {padding-bottom:0}
+.shadow-desk .df :is(#df-products,#df-cart) .df-item .df-info {
+  display:flex;flex-direction:column;gap:7px;grid-column:2;grid-row:1;align-items:flex-start
+}
+.shadow-desk .df :is(#df-products,#df-cart) .df-item .df-info>:first-child {
+  font-size:17px;line-height:1.32;font-weight:720;color:var(--deep);letter-spacing:-.015em;padding:0;text-decoration:none
+}
+.shadow-desk .df :is(#df-products,#df-cart) .df-item .df-info>a:first-child:hover {text-decoration:underline}
+.shadow-desk .df :is(#df-products,#df-cart) .df-item .df-info>small {
+  font-size:14px;line-height:1.4;margin:0
+}
+.shadow-desk .df :is(#df-products,#df-cart) .df-item :is(img,.dd-pack) {
+  grid-area:1/1/span 2;justify-self:center;width:94px;height:118px;object-fit:contain;background:white
+}
+.shadow-desk .df :is(#df-products,#df-cart) .df-item .dd-pack {
+  padding:25px 17px;background:#f1f9ff;border-radius:14px;stroke-width:1.15;color:#7ab2d1
+}
+.shadow-desk .df :is(#df-products,#df-cart) .df-stock {display:flex;flex-wrap:wrap;gap:6px 14px;align-items:center;color:var(--ink)}
+.shadow-desk .df :is(#df-products,#df-cart) .df-stock .df-chosen:not(.df-zero) {
+  color:#07554e;background:#cbfbf0;border-radius:8px;padding:3px 9px;font-weight:650
+}
+.shadow-desk .df #df-cart .df-stock:has(.df-chosen)>:not(.df-chosen) {display:none}
+.shadow-desk .df #df-cart .df-controls {
+  grid-area:1/3;display:grid;grid-template-columns:36px 42px 36px 42px;gap:10px 0;align-items:center;justify-content:end
+}
+.shadow-desk .df #df-cart .df-controls :is(.df-link,input[type=number]),.shadow-desk .df #df-products .dd-step button {
+  min-height:38px;width:100%;padding:0;text-align:center;background:var(--soft);color:var(--accent);font-size:21px;border-radius:0
+}
+.shadow-desk .df #df-cart .df-controls input[type=number] {font-size:17px;color:var(--deep);font-weight:700}
+.shadow-desk .df #df-cart .df-controls .df-link:first-child,.shadow-desk .df #df-products .dd-step .dd-minus {border-radius:11px 0 0 11px}
+.shadow-desk .df #df-cart .df-controls .df-link:nth-child(3),.shadow-desk .df #df-products .dd-step .dd-plus {border-radius:0 11px 11px 0}
+.shadow-desk .df #df-cart .df-controls .df-line-total {grid-area:2/1/3/4;order:initial;text-align:right;margin:0;padding:0;font-size:21px}
+.shadow-desk .df #df-cart .df-controls .df-delete {
+  position:static;grid-area:1/4;display:grid;place-items:center;min-height:38px;width:38px;justify-self:end;color:var(--deep)
+}
+.shadow-desk .df #df-cart .df-controls .dd-pencil {grid-area:2/4;justify-self:end}
+.shadow-desk .df #df-cart .df-pricing {grid-column:2/-1;grid-row:3}
+.shadow-desk .df #df-cart .df-pricing label {flex:0 1 175px}
+.shadow-desk .df #df-cart .df-lot-block {grid-column:2/-1;grid-row:2;justify-self:start;padding:0;background:transparent}
+.shadow-desk .df #df-cart .df-lot-block:has(.df-lot-edit) {
+  display:flex;flex-wrap:wrap;align-items:center;gap:5px 10px
+}
+.shadow-desk .df #df-cart .df-lot-block .df-row {order:1;margin:0}
+.shadow-desk .df #df-cart .df-lot-block .df-row b {font-size:12px;font-weight:550}
+.shadow-desk .df #df-cart .df-lot-block .df-lot-edit,.shadow-desk .df #df-products .dd-lots {
+  padding:4px 6px;border:0;background:none;color:var(--accent);font-size:13px;text-decoration:underline;text-underline-offset:3px;min-height:28px
+}
+.shadow-desk .df #df-cart .df-lot-block>div:not(.df-row) {border:1px solid var(--desk-edge);padding:4px 9px;border-radius:9px}
+.shadow-desk .df #df-cart .df-check-price {grid-column:1/-1;grid-row:4}
+.shadow-desk .df #df-cart .df-unavailable .df-info {grid-column:1/3}
+.shadow-desk .df #df-cart .df-unavailable .df-delete {top:10px}
+/* Full desktop picker. Keep the original scroll container and live counters. */
+.shadow-desk #df-picker,.shadow-desk #df-filters,.shadow-desk #df-lots {
+  border-radius:22px;color:var(--deep);box-shadow:0 22px 66px #06243b2b
+}
+.shadow-desk dialog::backdrop {background:#16365269}
+.shadow-desk #df-picker {width:min(880px,92vw);height:min(900px,90dvh);--gutter:24px}
+.shadow-desk #df-picker header {padding-block:15px}
+.shadow-desk #df-picker-title,.shadow-desk .df-filter-panel h2 {font-size:25px;font-weight:760}
+.shadow-desk #df-picker .df-close,.shadow-desk .df-filter-panel .df-close {
+  background:#e2f5ff;min-height:40px;font-size:26px;line-height:1;padding:0;display:grid;place-items:center
+}
+.shadow-desk .df #df-product {padding:10px 14px 10px 49px;min-height:48px;background:var(--subtle);font-size:17px}
+.shadow-desk .df #df-product:focus-visible {outline:0;border-color:#5caee6;box-shadow:0 0 0 1px #5caee6}
+.shadow-desk .df .df-tools {margin-top:15px;gap:14px;grid-template-columns:135px minmax(0,.95fr) minmax(0,1.15fr) auto}
+.shadow-desk .df #df-filters-open,.shadow-desk .df #df-sort,.shadow-desk .df #desk-store,.shadow-desk .df #df-available-wrap {
+  font-size:15px;min-height:40px;color:var(--deep);border-color:var(--desk-edge)
+}
+.shadow-desk .df #df-available-wrap {gap:10px}
+.shadow-desk .df #df-available-wrap input {width:21px;height:21px}
+.shadow-desk .df #df-products {border:none;padding-top:5px}
+.shadow-desk .df #df-products .df-found {font-size:14px;padding:2px 0 14px;color:var(--ink)}
+.shadow-desk .df #df-products .df-found b {font-weight:550}
+.shadow-desk .df #df-products .df-hints:not(:empty) {padding:0 0 12px}
+.shadow-desk .df #df-products .df-item {
+  grid-template-columns:28px 119px minmax(0,1fr) 150px;gap:14px;align-items:center;
+  border:1px solid var(--desk-edge);border-radius:15px;margin-bottom:14px;padding:16px 19px;min-height:154px
+}
+.shadow-desk .df #df-products .df-item:has(.dd-select:checked) {border-color:#91c9eb}
+.shadow-desk .df #df-products .df-item:hover {border-color:#6cb7e4}
+.shadow-desk .df #df-products .df-item :is(img,.dd-pack) {width:114px;height:142px;grid-area:1/2}
+.shadow-desk .df #df-products .df-item .df-info {grid-area:1/3;gap:8px}
+.shadow-desk .df #df-products .df-item .df-info>:first-child {font-size:19px;line-height:1.26}
+.shadow-desk .df #df-products .df-item .df-info>small {font-size:15px}
+.shadow-desk .df #df-products .df-series:not(:empty) {font-size:14px;background:var(--soft);padding:4px 10px;border-radius:10px}
+.shadow-desk .df #df-products .df-series:has(+.dd-supply[hidden]+.dd-lots:not([hidden])) {border-bottom-left-radius:3px}
+.shadow-desk .df #df-products .dd-lots {padding:0;margin:-5px 0 0;font-size:14px}
+.shadow-desk .df #df-products .dd-select {width:23px;height:23px;accent-color:var(--accent);cursor:pointer;grid-area:1/1}
+.shadow-desk .df #df-products .dd-actions {
+  grid-area:1/4;display:flex;flex-direction:column;justify-content:center;align-items:center;gap:15px;text-align:center
+}
+.shadow-desk .df #df-products .dd-actions .df-add {font-size:15px;min-width:130px}
+.shadow-desk .df #df-products .dd-product-price b {font-size:21px;letter-spacing:-.035em;color:var(--deep)}
+.shadow-desk .df #df-products .dd-product-price .dd-input {text-align:center;font-size:17px;min-height:40px;font-weight:650}
+.shadow-desk #df-picker-cost {display:block;font-size:25px;font-weight:780;line-height:1.25}
+.shadow-desk .df #df-picker-done {min-width:180px}
+.shadow-desk #df-picker-count {font-size:14px;color:var(--ink)}
+.shadow-desk .df #df-picker footer {padding-block:16px}
+
+.shadow-desk :is(#df-filters,#df-lots) {width:min(500px,94vw)}
+.shadow-desk .df-filter-panel {max-height:92dvh;font-family:var(--text)}
+.shadow-desk .df-filter-panel header,.shadow-desk .df-filter-panel footer {padding:13px 21px}
+.shadow-desk .df-filter-panel .df-filter-body {padding:0 21px 21px}
+.shadow-desk .df-filter-panel fieldset {margin-top:10px;padding-bottom:9px}
+.shadow-desk .df-filter-panel legend {font-size:17px;color:var(--deep);letter-spacing:-.015em;margin-bottom:5px}
+.shadow-desk .df-filter-panel .check {padding:3px 0;min-height:30px;font-size:15px;gap:12px;align-items:center}
+.shadow-desk .df-filter-panel .check input {width:20px;height:20px;margin:0;accent-color:var(--accent)}
+.shadow-desk .df-filter-panel .check em {color:var(--muted);font-style:normal;margin-left:auto}
+.shadow-desk .df-filter-panel .df-expand {padding:4px 0;text-decoration:underline}
+.shadow-desk .df-filter-panel .df-facet:has([name=pack]) .df-options {display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}
+.shadow-desk .df-filter-panel .check:has([name=pack]) {
+  position:relative;justify-content:center;border:1px solid var(--desk-edge);border-radius:9px;cursor:pointer;
+  padding:5px;font-size:14px;min-height:34px
+}
+.shadow-desk .df-filter-panel .check:has([name=pack]) em {display:none}
+.shadow-desk .df-filter-panel .check [name=pack] {position:absolute;inset:0;opacity:0;width:100%;height:100%;cursor:pointer}
+.shadow-desk .df-filter-panel .check:has([name=pack]:checked) {background:var(--soft);color:var(--accent);border-color:var(--accent)}
+.shadow-desk .df-filter-panel .check:has([name=pack]:focus-visible) {outline:2px solid var(--accent)}
+.shadow-desk .df-filter-panel .brand-search,.shadow-desk .df-filter-panel .df-filter-range :is(input,select) {
+  margin:0;font-size:15px;min-height:38px;padding:7px 12px;border-radius:10px;background:white;color:var(--ink);border:1px solid var(--desk-edge)
+}
+.shadow-desk .df-filter-panel .brand-search {background:var(--subtle);margin-bottom:6px;padding-left:39px}
+.shadow-desk .df-filter-panel .df-facet .dd-search {top:19px;left:12px;width:18px;height:18px}
 }

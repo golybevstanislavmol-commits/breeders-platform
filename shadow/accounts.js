@@ -37,16 +37,20 @@ function create({access,profiles,expire}){
   }
   // One applicant principal, one isolated application. Reload on every access
   // so separate sessions see changes immediately and stale form IDs are checked.
-  function applicationBox(identity){
+  function applicationBox(identity,localBox){
     if(identity.role!=='applicant'&&!roles.staff(identity.role))return;
     const record=()=>read('applicant',principal(identity));
     return {
       get(){
         const row=record();
-        return row?.hash?row.application:null;
+        return row?.hash?row.application:localBox?.application||null;
       },
       set(data){
         const row=record();
+        if(!row?.hash&&localBox){
+          localBox.application=data||null;
+          return;
+        }
         if(!row?.hash)throw Error('APPLICANT_UNAVAILABLE');
         profiles.set('applicant',{...row,application:data||null});
       }
@@ -78,7 +82,7 @@ function create({access,profiles,expire}){
       </section>`,session.token,true,'admin'));
     }
     return send(200,frame('Управление доступом',html`<h1>Управление доступом</h1>
-      <p><a href="/preview">Посмотреть кабинет без смены пароля</a></p>
+      <p><a href="/preview">Войти в кабинет без смены пароля</a></p>
       <p>Каждый логин открывает один кабинет только в теневой версии. Смена или отзыв пароля завершит все сеансы этого логина.</p>
       <p>У менеджеров есть доступ к рабочим заказам и контактам клиентов. Выдавайте пароли только доверенным сотрудникам.</p>
       <div class="role-grid">${local.map(role=>{

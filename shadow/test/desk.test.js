@@ -117,16 +117,17 @@ test('Вход открывает единый экран, поиск клиен
   for(const name of ['phone','r_phone']){
     assert.ok(html.match(/<input\b[^>]*>/g).some(tag=>tag.includes('type="tel"')&&tag.includes('name="'+name+'"')),name);
   }
-  for(const asset of ['shadow-shell.css','deskTheme.css','deskTheme.js','deskPhone.js','deskLots.js',
-    'deskDesktop.css','deskDesktop.js']){
-    assert.ok(html.includes('/'+asset));
+  for(const asset of ['shadow-shell.css','deskTheme.css','deskTheme.js','deskPhone.js','deskLots.js']){
+    assert.equal(html.split('/'+asset).length,2,asset+' подключается один раз');
     const response=await visit('/'+asset);
     assert.equal(response.status,200);
-    assert.ok((await response.text()).length>100);
+    const body=await response.text();
+    assert.ok(body.length>100);
+    if(asset==='deskTheme.js')assert.doesNotMatch(body,/matchMedia|innerWidth|screen\.width/);
   }
-  assert.match(html,/href="\/deskDesktop\.css(?:\?[^"]*)?" media="\(min-width:1024px\)"/);
-  assert.ok(html.indexOf('/deskForm.js')<html.indexOf('/deskTheme.js') &&
-    html.indexOf('/deskTheme.js')<html.indexOf('/deskDesktop.js'));
+  assert.ok(html.indexOf('/deskForm.js')<html.indexOf('/deskTheme.js'));
+  assert.equal(html.split('id="df-picker"').length,2);
+  assert.equal(html.split('id="df-cart"').length,2);
   assert.equal((html.match(/<form\b[^>]* data-shadow\b/g)||[]).length,1);
   assert.ok(html.match(/<form\b[^>]*action="\/logout"[^>]*>[^]*?<\/form>/)?.[0].includes(token));
   assert.match(html,/name="orderWarehouse"/);

@@ -75,5 +75,6 @@ module.exports=Object.freeze({
   "list-ordered":`<path d="M11 5h10" /><path d="M11 12h10" /><path d="M11 19h10" /><path d="M4 4h1v5" /><path d="M4 9h2" /><path d="M6.5 20H3.4c0-1 2.6-1.925 2.6-3.5a1.5 1.5 0 0 0-2.6-1.02" />`,
   "plus":`<path d="M5 12h14" /><path d="M12 5v14" />`,
   "search":`<path d="m21 21-4.34-4.34" /><circle cx="11" cy="11" r="8" />`,
+  "sliders-horizontal":`<path d="M2 5h5m4 0h11M2 12h11m4 0h5M2 19h3m4 0h13"/><circle cx="9" cy="5" r="2"/><circle cx="15" cy="12" r="2"/><circle cx="7" cy="19" r="2"/>`,
   "arrow-left":`<path d="m12 19-7-7 7-7" /><path d="M19 12H5" />`
 });

@@ -53,8 +53,8 @@ test('Временная HTTP-сессия менеджера сверяет д�
   assert.equal(result.total,27);
   assert.equal(result.rows,25);
   assert.equal(result.previews,25);
-  assert.equal(result.separateLayouts,true);
-  for(const name of ['login','form','firstPage','switchStore','sku','filters','catalogShell','catalogWide','catalogMobile','logout']){
+  assert.equal(result.adaptiveCatalog,true);
+  for(const name of ['login','form','firstPage','switchStore','sku','filters','catalog','catalogList','catalogHints','logout']){
     assert.ok(Number.isInteger(result.timings[name])&&result.timings[name]>=0,name);
   }
   assert.deepEqual(ctx.checks,Array(9).fill(ctx.owner));

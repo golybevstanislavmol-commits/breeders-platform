@@ -28,10 +28,14 @@ test('Independent deployment restores only encrypted application settings withou
   await settings.resolve(original,snapshot,connect);
   const body=(await db.query('SELECT body FROM v2.integration_settings')).rows[0].body;
   assert.equal(Buffer.from(body).includes(original.SHADOW_ONEC_PASSWORD),false);
-  const fresh={...env,V2_SETTINGS:'local',SHADOW_PHONE:'v2-local'};
+  const fresh={...env,V2_SETTINGS:'local',SHADOW_PHONE:'+79000000012',
+    SHADOW_ONEC_URL:'https://old.invalid',SHADOW_ONEC_USER:'changed',SHADOW_ONEC_PASSWORD:'changed'};
   const saved=await settings.resolve(fresh,snapshot,connect);
   assert.equal(saved.SHADOW_ONEC_PASSWORD,original.SHADOW_ONEC_PASSWORD);
   assert.equal(saved.SHADOW_PHONE,original.SHADOW_PHONE);
+  assert.equal(saved.SHADOW_ONEC_URL,original.SHADOW_ONEC_URL);
+  assert.equal(saved.SHADOW_ONEC_USER,original.SHADOW_ONEC_USER);
+  assert.equal((await settings.resolve({...env,V2_SETTINGS:'local'},snapshot,connect)).SHADOW_PHONE,original.SHADOW_PHONE);
   assert.equal(saved.V2_SBER_PASSWORD,undefined);
   assert.equal(saved.UNRELATED_SECRET,undefined);
   await assert.rejects(settings.resolve(fresh,{destination:'another'},connect));

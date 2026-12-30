@@ -137,6 +137,15 @@ test('V2. Выдача заказа только владельцу и отве�
       assert.ok(!(await load(buyer,key,{link:async()=>invalid})).rendered.includes('Перейти к оплате'));
   });
 
+  await t.test('Карточка отражает подтверждение 1С и проверенный ответ банка',async()=>{
+    await db.query("UPDATE v2.queue SET state='done' WHERE order_id=101 AND target='onec'");
+    await db.query("INSERT INTO v2.queue(order_id,target,state,job_key,reason) VALUES(101,'bank','done','bank/101','bank_paid')");
+    const card=await load(buyer,key,null);
+    assert.match(card.rendered,/Передан в 1С/);
+    assert.match(card.rendered,/Подтверждена банком/);
+    assert.doesNotMatch(card.rendered,/Перейти к оплате/);
+  });
+
   await t.test('Последние заказы в обратном порядке, без персональных данных и внутренних комментариев',async()=>{
     const list=await recent(db,owner,env);
     assert.deepEqual(list.map(x=>x.id),[103,102]);

@@ -1,14 +1,12 @@
 'use strict';
 
-// Railway can resolve a reference to web at the time of a deployment, even
-// when web is stopped. Do not require that service (or its variables) to
-// exist on future deploys. The encryption key stays on the V2 service.
+// A local deployment reads the verified snapshot only. Railway's original
+// SHADOW_* variables are left untouched for rollback. Keep the key separate.
 const {cipher}=require('./store');
 const {normalize}=require('./access');
 const {mode,connect}=require('./v2Database');
 const keys=['SHADOW_PHONE','SHADOW_ONEC_URL','SHADOW_ONEC_USER','SHADOW_ONEC_PASSWORD',
   'SHADOW_PICKUP_WAREHOUSES','SHADOW_YANDEX_SUGGEST_KEY','SHADOW_VAT_RATES'];
-const marker='v2-local';
 function validate(values){
   if(!normalize(values.SHADOW_PHONE)||!values.SHADOW_ONEC_USER||!values.SHADOW_ONEC_PASSWORD||
     !/^https:\/\//.test(values.SHADOW_ONEC_URL)||!Object.keys(JSON.parse(values.SHADOW_PICKUP_WAREHOUSES)).length)
@@ -34,7 +32,7 @@ async function resolve(env,snapshot,run=work=>connect(env,work)){
     const stored=open(label,record.body);
     validate(stored);
     if(op==='capture'&&keys.some(k=>(env[k]||'')!==stored[k]))throw Error('V2_SETTINGS_CHANGED');
-    return Object.fromEntries(keys.map(k=>[k,op==='local'&&env[k]&&env[k]!==marker?env[k]:stored[k]]));
+    return Object.fromEntries(keys.map(k=>[k,stored[k]]));
   });
   validate(values);
   return {...env,...values};

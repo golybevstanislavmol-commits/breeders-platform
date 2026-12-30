@@ -38,10 +38,12 @@ const ownerSQL=who=>who.staff?
 const params=who=>who.staff?[who.id]:[who.id,who.role];
 const projection=`o.id,o.number,o.checkout_key,o.created_at,o.status,o.total_cents,o.fee_cents,
   (SELECT state FROM v2.queue WHERE order_id=o.id AND target='onec') AS exchange_state,
+  (SELECT reason FROM v2.queue WHERE order_id=o.id AND target='bank') AS payment_reason,
   (SELECT sum((l->>'qty')::integer)::integer FROM jsonb_array_elements(o.items) l) AS count`;
 function summary(o){
   return {id:o.id,number:o.number,path:path(o.checkout_key),status:o.status,
     label:o.status==='new'&&['held','review'].includes(o.exchange_state)?'На проверке у менеджера':
+      o.status==='new'&&o.exchange_state==='done'?'Передан в 1С':
       Object.hasOwn(statusNames,o.status)?statusNames[o.status]:'В обработке',
     created_at:o.created_at,count:o.count,total_cents:Number(o.total_cents),fee_cents:o.fee_cents==null?null:Number(o.fee_cents)};
 }
@@ -113,7 +115,9 @@ function render(row,who,token,link){
       ])}</section>`}
     </div><aside><section class="panel"><h2>Сумма заказа</h2>
       ${pairs([['Товары',rub(row.goods_cents)],[pickup?'Самовывоз':'Доставка',fee],
-        ['Способ оплаты',method]])}
+        ['Способ оплаты',method],['Оплата',({bank_paid:'Подтверждена банком',settled_in_onec:'Зачтена в 1С',
+          bank_pending:'Ожидается',bank_expired:'Срок оплаты истёк',bank_review:'На сверке',
+          bank_checking:'Проверяем платёж'})[row.payment_reason]]])}
       <div class="entry heading"><strong>${o.fee_cents==null?'Итого без доставки':'Итого'}</strong>
         <strong>${rub(o.total_cents)}</strong></div>
       ${link&&html`<div class="entry"><a class="primary" href="${link}" rel="noreferrer" referrerpolicy="no-referrer">Перейти к оплате</a></div>`}

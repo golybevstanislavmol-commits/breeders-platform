@@ -192,7 +192,7 @@ function web({store,desk,history,status,catalog=()=>null,audit=()=>null,inspecti
           const release=require('./desk');
           try{
             if(check==='geosuggest'&&(!geoProbe||geoProbe.until<=clock()))
-              geoProbe={until:clock()+60000,probe:release.geoCheck()};
+              geoProbe={until:clock()+60000,probe:release.geoCheck(suggest)};
             const result=await (check==='desk'?release.diagnostics(desk,snapshot):geoProbe.probe);
             return send(200,JSON.stringify(result),'application/json');
           }catch{return send(503)}

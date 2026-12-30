@@ -19,7 +19,8 @@ function validate(env){
     !((staging&&mode==='training')||(adjacent&&mode==='mirror')))throw Error('CONTOUR');
   if(Object.keys(env).some(k=>/^(DATABASE_URL$|PG[A-Z_]|ADMIN_|ONEC_|SBER_|TBANK_|SMS|TELEGRAM_|MAIL_|EMAIL_|SMTP_|NODE_TLS_REJECT_UNAUTHORIZED$)/.test(k)&&env[k]))
     throw Error('UNEXPECTED_CONFIGURATION');
-  const local=env.V2_SETTINGS==='local'&&mode==='mirror'&&env.SHADOW_PHONE==='v2-local';
+  // Local settings are authenticated and validated before opening a listener.
+  const local=env.V2_SETTINGS==='local'&&mode==='mirror';
   if(!/^[-_a-zA-Z0-9]{43}$/.test(env.SHADOW_KEY||'')||!(local||normalize(env.SHADOW_PHONE))||
     !env.SHADOW_SOURCE_URL||env.SHADOW_PASSWORD===env.SHADOW_KEY)throw Error('CREDENTIALS');
   // A test-only login secret may be present in staging for the browser tests.

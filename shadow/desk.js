@@ -254,8 +254,8 @@ async function diagnostics(desk,snapshot){
   result.registers=desk.health();
   return result;
 }
-async function geoCheck(){
-  const r=await require('./addressHints').suggest({city:'Москва',street:'ул. Тверская, д. 13'},
+async function geoCheck(suggest=require('./addressHints').suggest){
+  const r=await suggest({city:'Москва',street:'ул. Тверская, д. 13'},
     {interactive:true,session:{},diagnostics:true});
   const live=r.choices.filter(i=>i.source==='Яндекс Геосаджест');
   return {status:r.providerStatus,reason:r.providerReason,count:live.length,house:live.some(i=>i.hasHouse)};

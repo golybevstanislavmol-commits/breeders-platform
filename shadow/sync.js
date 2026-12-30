@@ -4,7 +4,7 @@ const {createHash}=require('node:crypto');
 
 // Separate schedules, never more than one in-flight read per source.
 // Only a completed site scan can introduce another 1C document reference.
-function synchronizer(store,env,{postgres=require('./source'),onec=require('./onec'),clock=Date.now,access}={}){
+function synchronizer(store,env,{postgres=require('./source'),onec=require('./onec'),clock=Date.now,access,snapshot:imported}={}){
   const url=env.SHADOW_SOURCE_URL;
   let lastAudit=null,archive=null,archiveAt=0,catalog=null;
   const markStale=()=>{if(catalog)catalog={...catalog,stale:true}};
@@ -25,7 +25,10 @@ function synchronizer(store,env,{postgres=require('./source'),onec=require('./on
   if(url){
     try{
       dbId=postgres.sourceId(url);
-      store.bind('source',dbId);
+      // Local encrypted records are bound to their original dataset.
+      // Only a completed copy of that exact dataset can reuse the binding.
+      if(imported&&imported.destination!==dbId)throw Error('SOURCE_CHANGED');
+      store.bind('source',imported?.origin||dbId);
     }catch{source='error';dbId=null}
   }
   if(env.SHADOW_ONEC_URL||env.SHADOW_ONEC_USER||env.SHADOW_ONEC_PASSWORD){
@@ -40,7 +43,8 @@ function synchronizer(store,env,{postgres=require('./source'),onec=require('./on
   function status(){
     const snapshot=store.status();
     return {...snapshot,training:env.SHADOW_MODE==='training',source,owner,matched,
-      onec:reader&&snapshot.failed?'error':ut,readOnly:confirmed};
+      onec:reader&&snapshot.failed?'error':ut,readOnly:confirmed,
+      ...(imported&&{independent:true,importedAt:imported.imported_at})};
   }
   async function site(){
     if(!dbId||reading)return;
@@ -51,7 +55,7 @@ function synchronizer(store,env,{postgres=require('./source'),onec=require('./on
       const audit={};
       const report=await postgres.scan(url,store.page,{ca:env.SHADOW_PG_CA,audit});
       if(report.source!==dbId)throw Error('SOURCE_CHANGED');
-      store.publish(report,new Date(clock()).toISOString());
+      store.publish(imported?{...report,source:imported.origin}:report,new Date(clock()).toISOString());
       matched=store.status().count===report.count;
       confirmed=true;source='ready';
       owner=access?await access.available().catch(()=>false):false;

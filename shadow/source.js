@@ -414,4 +414,4 @@ async function readCatalog(url,{ca,search=false}={}){
     return {rows,excluded,...totals,readOnly:true,source:sourceId(url),...(search&&{search:options})};
   });
 }
-module.exports = { scan, sourceId, readOwner, scanArchive, readCatalog, readOnly };
+module.exports = { scan, sourceId, readOwner, scanArchive, readCatalog, readOnly, connection };

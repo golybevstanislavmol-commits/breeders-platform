@@ -1,0 +1,148 @@
+'use strict';
+
+// Run once on the private network. The source has an enforced read-only
+// connection, even before BEGIN. Import data, never sequences, DDL, grants,
+// triggers or background workers from the old database.
+const source=require('./source');
+const target=require('./v2Database');
+const types=new Set(('bool int2 int4 int8 float4 float8 numeric varchar text bpchar json jsonb date time timetz timestamp timestamptz uuid bytea inet interval tsvector').split(' '));
+function quote(name){
+  if(!/^[a-z][a-z0-9_]{0,62}$/.test(name))throw Error('identifier');
+  return '"'+name+'"';
+}
+function dataType({typname,ns}){
+  const array=typname.startsWith('_');
+  const base=array?typname.slice(1):typname;
+  if(ns!=='pg_catalog'||!types.has(base))throw Error('type');
+  return 'pg_catalog.'+quote(base)+(array?'[]':'');
+}
+async function table(src,dst,name,spec,step){
+  const path='public.'+quote(name);
+  step(name+'.fields');
+  const meta=await src.query(`SELECT a.attname AS name, t.typname, n.nspname AS ns
+    FROM pg_catalog.pg_attribute a
+    JOIN pg_catalog.pg_class c ON c.oid=a.attrelid
+    JOIN pg_catalog.pg_type t ON t.oid=a.atttypid
+    JOIN pg_catalog.pg_namespace n ON n.oid=t.typnamespace
+    WHERE c.relnamespace='public'::regnamespace AND c.relname=$1
+      AND c.relkind IN ('r','p') AND a.attnum>0 AND NOT a.attisdropped`,[name]);
+  if(!meta.rows.length&&spec.optional)return null;
+  const fields=new Map(meta.rows.map(row=>[row.name,row]));
+  const names=spec.columns.filter(k=>fields.has(k));
+  if(!names.length||spec.required?.some(k=>!names.includes(k)))throw Error('fields');
+  step(name+'.create');
+  const defs=names.map(k=>quote(k)+' '+dataType(fields.get(k)));
+  await dst.query(`CREATE TABLE ${path} (${defs.join(',')})`);
+  const pick=names.map(k=>spec.select?.[k]?`(${spec.select[k]}) AS ${quote(k)}`:quote(k));
+  const sql=`SELECT ${pick.join(',')} FROM ${path}${spec.where?' WHERE '+spec.where:''}`;
+  step(name+'.select');
+  await src.query(`DECLARE v2_batch NO SCROLL CURSOR FOR SELECT to_jsonb(chosen)::text AS row FROM (${sql}) chosen`);
+  let count=0;
+  for(;;){
+    step(name+'.fetch');
+    const {rows}=await src.query('FETCH FORWARD 192 FROM v2_batch');
+    if(!rows.length)break;
+    step(name+'.insert');
+    // Preserve decimals and int8 values as PostgreSQL JSON text all the way.
+    // Compare every projected row including nested JSON before committing.
+    const copy=await dst.query(`INSERT INTO ${path} AS dest SELECT * FROM
+      json_populate_recordset(NULL::${path},$1::json) RETURNING to_jsonb(dest)::text AS row`,
+      ['['+rows.map(x=>x.row).join(',')+']']);
+    if(rows.length!==copy.rows.length||rows.some((x,i)=>x.row!==copy.rows[i].row))throw Error('mismatch');
+    count+=rows.length;
+  }
+  await src.query('CLOSE v2_batch');
+  step(name+'.index');
+  for(const index of spec.indexes||[]){
+    if(index.every(k=>names.includes(k)))await dst.query(`CREATE INDEX ON ${path} (${index.map(quote).join(',')})`);
+  }
+  await dst.query('ANALYZE '+path);
+  if(String(count)!==(await dst.query('SELECT count(*)::text AS n FROM '+path)).rows[0].n)throw Error('count');
+  return count;
+}
+async function copyOnce(dst,{origin,destination,read,tables,step=()=>{},install}){
+  if(!origin||!destination||origin===destination)throw Error('binding');
+  await dst.query('BEGIN');
+  try{
+    await dst.query("SET LOCAL TIME ZONE 'UTC'");
+    await dst.query('SELECT pg_advisory_xact_lock(867021)');
+    const exists=(await dst.query("SELECT to_regclass('v2.snapshot') AS present")).rows[0].present;
+    if(exists){
+      const prior=await target.manifest(dst);
+      if(prior.origin!==origin||prior.destination!==destination)throw Error('binding');
+      await dst.query('COMMIT');
+      return {...prior,skipped:true};
+    }
+    await dst.query('CREATE SCHEMA v2');
+    await dst.query(`CREATE TABLE v2.snapshot(singleton boolean PRIMARY KEY CHECK(singleton),
+      version integer NOT NULL,origin text NOT NULL,destination text NOT NULL,counts jsonb NOT NULL,
+      imported_at timestamptz NOT NULL DEFAULT transaction_timestamp())`);
+    const counts={};
+    await read(async src=>{
+      if(src===dst)throw Error('binding');
+      const {rows:[s]}=await src.query(`SELECT current_setting('transaction_read_only') AS ro,
+        current_setting('transaction_isolation') AS iso`);
+      if(s.ro!=='on'||s.iso!=='repeatable read')throw Error('source_mode');
+      for(const [name,spec] of Object.entries(tables)){
+        const n=await table(src,dst,name,spec,step);
+        if(n!==null)counts[name]=n;
+      }
+    });
+    step('manifest');
+    await dst.query('INSERT INTO v2.snapshot(singleton,version,origin,destination,counts) VALUES(true,1,$1,$2,$3)',
+      [origin,destination,counts]);
+    const saved=await target.manifest(dst);
+    step('ledger');
+    await install(dst);
+    step('commit');
+    await dst.query('COMMIT');
+    return saved;
+  }catch(error){
+    await dst.query('ROLLBACK').catch(()=>{});
+    throw error;
+  }
+}
+function reason(error){
+  return /^[0-9A-Z]{5}$/.test(error?.code)?error.code:
+    /^(fields|type|mismatch|count|binding|source_mode|source_read|V2_INCOMPLETE)$/.test(error?.message)?error.message:'failed';
+}
+async function run(env,log=console.log){
+  if(target.mode(env)!=='copy')throw Error('V2_CONFIG');
+  let stage='connect',failure;
+  try{
+    const report=await target.connect(env,dst=>copyOnce(dst,{
+      origin:source.sourceId(env.SHADOW_SOURCE_URL),destination:source.sourceId(env.SHADOW_LIVE_URL),
+      read:work=>source.readOnly(env.SHADOW_SOURCE_URL,env.SHADOW_PG_CA,async src=>{
+        try{return await work(src)}catch(e){failure=reason(e);throw e}
+      }),
+      tables:require('./v2Tables').tables,install:require('./v2Ledger').install,step:value=>{stage=value}
+    }));
+    const {users,products,orders,archive_orders,order_events}=report.counts;
+    log('V2 snapshot '+JSON.stringify({skipped:!!report.skipped,at:report.imported_at,users,products,orders,archive_orders,order_events}));
+    stage='admin';
+    const next={...env,SHADOW_IMPORT:'off',SHADOW_SOURCE_URL:env.SHADOW_LIVE_URL,SHADOW_PG_CA:env.SHADOW_LIVE_PG_CA};
+    if(!await require('./access').ownerAccess(next).available())throw Error();
+    const url=next.SHADOW_SOURCE_URL,ca=next.SHADOW_PG_CA;
+    stage='orders';
+    const check=await source.scan(url,()=>{},{ca,audit:{}});
+    if(check.count!==orders)throw Error('count');
+    stage='catalog';
+    const catalog=await source.readCatalog(url,{ca,search:true});
+    if(!catalog.expected||catalog.expected!==catalog.rows.length)throw Error('count');
+    stage='history';
+    const archive=await require('./historySource').readHistory(work=>source.readOnly(url,ca,work));
+    stage='desk';
+    const desk=require('./deskData').createDesk(next);
+    const opts=await desk.options(),diag=await desk.diagnostics();
+    if(!opts.managers.length||!diag.products)throw Error('count');
+    stage='access';
+    require('./liveAccess').create(next);
+    log('V2 verified '+JSON.stringify({admin:true,orders:check.count,archive:archive.orders.length,
+      storefront:catalog.expected,photos:catalog.illustrated,warehouses:diag.warehouses,managers:diag.managers,items:diag.products}));
+    return true;
+  }catch(e){
+    log('V2 import stopped '+stage+' '+(failure||reason(e)));
+    return false;
+  }
+}
+module.exports={run,copyOnce};

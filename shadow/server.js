@@ -1,6 +1,7 @@
 'use strict';
-// Independent entry point. Do not start the shop, migrations or background jobs.
+// Independent entry point. No legacy application boot or exchange workers.
 const fs=require('node:fs');
+const database=require('./v2Database');
 const {openStore}=require('./store');
 const {synchronizer}=require('./sync');
 const {web}=require('./http');
@@ -25,23 +26,35 @@ function validate(env){
   if(mode==='mirror'&&(env.SHADOW_PASSWORD||!domain||!adjacent))throw Error('MIRROR');
   const db=env.SHADOW_SOURCE_URL;
   if(mode==='training'&&(env.SHADOW_ONEC_URL||env.SHADOW_ONEC_USER||env.SHADOW_ONEC_PASSWORD||!db))throw Error('TRAINING');
-  if(new URL(db).hostname!=='postgres.railway.internal')throw Error('SOURCE');
+  database.mode(env);
   return '/data/'+mode+'.sqlite';
 }
-function start(env){
+async function start(env){
   process.umask(0o077);
   const file=validate(env);
   if(!fs.statSync('/data').isDirectory())throw Error('VOLUME');
+  const mode=database.mode(env);
+  const snapshot=mode==='v2'?await database.prepare(env):null;
+  const liveAccess=snapshot?require('./liveAccess').create(env):null;
   const store=openStore(file,env.SHADOW_KEY);
   const access=ownerAccess(env);
-  const sync=synchronizer(store,env,{access});
+  const sync=synchronizer(store,env,{access,snapshot});
   const desk=env.SHADOW_MODE==='mirror'?require('./deskData').createDesk(env):null;
   const history=desk&&require('./historySync').create(store,env);
-  const server=web({store,desk,history,
-    catalog:sync.catalog,status:sync.status,audit:sync.audit,inspection:sync.inspection,reportAccess:env.SHADOW_REPORT_ACCESS,access,training:env.SHADOW_MODE==='training',publicHost:env.RAILWAY_PUBLIC_DOMAIN});
+  const transfer=mode==='copy'?{state:'running'}:null;
+  const status=transfer?()=>({...sync.status(),transfer}):sync.status;
+  const server=web({store,desk,history,liveAccess,
+    catalog:sync.catalog,status,audit:sync.audit,inspection:sync.inspection,reportAccess:env.SHADOW_REPORT_ACCESS,access,training:env.SHADOW_MODE==='training',publicHost:env.RAILWAY_PUBLIC_DOMAIN});
   let stop;
   server.listen(8080,'::',()=>{
-    console.log('Shadow listener ready. External effects disabled.');
+    console.log('LigaLap ready. Source: '+mode);
+    if(transfer)require('./v2Import').run(env,line=>{
+      console.log(line);
+      // Only explicit aggregate validation results, never rows or DB errors.
+      if(line.startsWith('V2 snapshot '))transfer.counts=JSON.parse(line.slice(12));
+      if(line.startsWith('V2 verified '))transfer.verified=JSON.parse(line.slice(12));
+      if(line.startsWith('V2 import stopped '))transfer.reason=line.slice(18);
+    }).then(ok=>{transfer.state=ok?'verified':'failed'}).catch(()=>{transfer.state='failed'});
     const orders=sync.start(),inventory=desk?.start(),archive=history?.start();
     stop=()=>Promise.all([orders(),inventory?.(),archive?.()]);
   });
@@ -56,6 +69,6 @@ function start(env){
 if(require.main===module){
   const stop=()=>{console.error('Shadow startup or execution error. Check isolated service configuration.');process.exit(1)};
   process.on('uncaughtException',stop);process.on('unhandledRejection',stop);
-  try{start(process.env)}catch{stop()}
+  start(process.env).catch(stop);
 }
 module.exports={validate};

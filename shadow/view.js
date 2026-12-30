@@ -102,8 +102,9 @@ function modeBadge(training, title) {
 
 const phoneMask = nonce => nonce && html`<script src="/deskPhone.js" nonce="${nonce}" defer></script>`;
 
-function login({error=false,training,catalogKind,review,resume,phoneNonce}={}) {
-  const local=review&&review!=='admin',live=training===false,phoneOnly=review==='admin'||training===true;
+function login({error=false,training,catalogKind,review,resume,phoneNonce,working=false}={}) {
+  const local=!working&&review&&review!=='admin',live=training===false,phoneOnly=review==='admin'||training===true;
+  const staff=working&&(roles.manager(review)||catalogKind==='manager');
   return frame('Вход',html`<section class="panel login">
     <div class="ll-bubble">${icon('user-round',26)}</div>
     <h1>${live?(review==='admin'?'Вход администратора':'Вход в ЛигаЛап'):'Закрытый доступ'}</h1>
@@ -115,14 +116,16 @@ function login({error=false,training,catalogKind,review,resume,phoneNonce}={}) {
       <p>Отчёт доступен только главному менеджеру и администратору.</p>`}
     ${catalogKind&&html`<p class="catalog-destination">${catalogKind==='manager'?'Заказ менеджера':catalogKind==='auto'?'Каталог':'Каталог · '+(catalogKind==='owner'?'Владелец':'Заводчик')}</p>`}
     ${modeBadge(training,'Учебная версия')}
-    <p>${live?(local?'Введите пароль тестового кабинета.':
+    <p>${staff?'Войдите с рабочим логином сотрудника или привязанным телефоном и действующим паролем.':
+        live?(local?'Введите пароль тестового кабинета.':
         'Введите номер телефона и действующий пароль или логин и пароль кабинета.') :
         training===true?'Введите телефон и пароль администратора тестового стенда. Здесь показаны учебные заказы.':'Войдите для сверки заказов сайта и 1С.'}</p>
+    ${working&&roles.loginName(review)&&html`<p>Для тестового входа используйте логин <code>${roles.loginName(review)}</code> и отдельный пароль.</p>`}
     <form method="post" action="/login">
       ${resume&&html`<input type="hidden" name="resume" value="${resume}">`}
       ${review&&html`<input type="hidden" name="role" value="${review}">`}
       ${catalogKind&&html`<input type="hidden" name="catalog" value="${catalogKind}">`}
-      <label>${local?'Логин':review==='admin'||training?'Телефон администратора':'Телефон или логин'}
+      <label>${local?'Логин':review==='admin'||training?'Телефон администратора':staff?'Телефон или логин сотрудника':'Телефон или логин'}
         ${local?html`<input type="text" name="phone" value="${roles.loginName(review)}" readonly autocomplete="username" required>`:
         html`<input type="${phoneOnly?'tel':'text'}" name="phone" data-phone="${phoneOnly?'number':'login'}"
           ${phoneOnly&&html`inputmode="tel" placeholder="+7 (999) 000-00-00"`}
@@ -133,12 +136,13 @@ function login({error=false,training,catalogKind,review,resume,phoneNonce}={}) {
     </form>${!local&&phoneMask(phoneNonce)}
     ${live&&html`<a class="switch-roles" href="/roles">Все кабинеты</a>`}</section>`);
 }
-function chooser(){
+function chooser(working=false){
   const about={admin:'Доступы, архив и сверка с 1С',lead:'Сводка отдела и заказы менеджеров',
     manager:'Создание заказа и работа с клиентами',applicant:'Заявка на вступление в клуб',
     breeder:'Питомник и покупки для него',owner:'Питомец, календарь ухода и покупки'};
   return frame('Кабинеты',html`<h1>Кабинеты</h1>
-    <p>Для каждого кабинета нужен свой логин. Доступ выдаёт администратор теневой версии.</p>
+    ${working?html`<p><a href="/login">Войти по телефону или логину сотрудника</a>. Ваш кабинет определится автоматически.</p>`:
+      html`<p>Для каждого кабинета нужен свой логин. Доступ выдаёт администратор теневой версии.</p>`}
     <div class="role-grid">${roles.names.map(key=>html`<a class="panel role-card" href="/roles/${key}">
       <b>${roles.title(key)}</b><small>${about[key]}</small><span>Войти →</span></a>`)}</div>`);
 }

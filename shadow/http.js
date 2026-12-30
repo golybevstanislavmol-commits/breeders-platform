@@ -46,15 +46,29 @@ function parseDraft(b){
     typeof b.note!=='string'||b.note.length>500)return null;
   return {status:b.status,total:Number(b.total.replace(',','.')).toFixed(2),note:b.note.trim()};
 }
-function web({store,desk,history,status,catalog=()=>null,audit=()=>null,inspection=()=>null,reportAccess,access,training=false,publicHost,clock=Date.now}){
+function web({store,desk,history,status,catalog=()=>null,audit=()=>null,inspection=()=>null,reportAccess,access,liveAccess,training=false,publicHost,clock=Date.now}){
   if(!access?.login||!access.current)throw Error('ACCESS');
+  if(liveAccess&&(training||!liveAccess.login||!liveAccess.current))throw Error('LIVE_ACCESS');
   const sessions=new Map();
   const accounts=require('./accounts').create({access,profiles:training?null:store.profiles,
     expire(role){
-      for(const [id,s] of sessions)if(!s.admin&&s.role===role)sessions.delete(id);
+      for(const [id,s] of sessions)if(!s.admin&&s.identity.id===roles.loginName(role))sessions.delete(id);
     }
   });
   const members=!training&&history&&require('./historyAccess').create({access,history,profiles:store.profiles});
+  async function authenticate(name,password,network){
+    // Local trial names stay in their own namespace, even after revocation.
+    if(/^customer\./i.test(name))
+      return members&&require('./historyAccess').member.test(name)?members.login(name,password):null;
+    if(/^shadow\./i.test(name))
+      return roles.names.some(role=>roles.loginName(role)===name)?accounts.login(name,password):null;
+    if(!liveAccess||liveAccess.isOwner?.(name)!==false){
+      const owner=await accounts.login(name,password);
+      if(owner||!liveAccess||liveAccess.isOwner?.(name))return owner;
+    }
+    const user=await liveAccess.login(name,password,network);
+    return user?.live===true&&roles.valid(user.role)&&user.role!=='admin'?user:null;
+  }
   const checkout=training?null:v2.checkout();
   let geoProbe,roleProbe,orderProbe,pickerProbe;
   let consumed=false;
@@ -65,6 +79,8 @@ function web({store,desk,history,status,catalog=()=>null,audit=()=>null,inspecti
     const s=status();
     return {
       mirror:!training, source:s.source, readOnly:!!s.readOnly,
+      ...(s.independent&&{independent:true,importedAt:s.importedAt,accountLogin:!!liveAccess}),
+      ...(s.transfer&&{transfer:s.transfer}),
       owner:s.owner===true, populated:s.count>0,
       complete:!!s.syncedAt&&s.matched===true, syncedAt:s.syncedAt,
       onec:s.onec, associated:s.linked>0, confirmed:!!s.utAt, failures:s.failed>0
@@ -84,7 +100,7 @@ function web({store,desk,history,status,catalog=()=>null,audit=()=>null,inspecti
       res.setHeader('Content-Security-Policy',res.getHeader('Content-Security-Policy')+"; script-src 'nonce-"+nonce+"'");
       return nonce;
     }
-    const loginPage=(error=false,catalogKind,review,resume)=>views.login({error,training,catalogKind,review,resume,
+    const loginPage=(error=false,catalogKind,review,resume)=>views.login({error,training,catalogKind,review,resume,working:!!liveAccess,
       phoneNonce:scriptNonce()});
     res.setHeader('X-Frame-Options','DENY');
     res.setHeader('Referrer-Policy','same-origin');
@@ -231,7 +247,7 @@ function web({store,desk,history,status,catalog=()=>null,audit=()=>null,inspecti
     const manager=!!checkout&&(path===v2.base||post&&path==='/search'&&b.manager==='1');
     const link=!training&&!post&&path.match(/^\/roles\/([a-z]+)$/)?.[1];
     if(link&&!roles.valid(link))return send(404);
-    if(!training&&!post&&!session&&path==='/roles')return send(200,views.chooser());
+    if(!training&&!post&&!session&&path==='/roles')return send(200,views.chooser(!!liveAccess));
     if(history&&!training&&!post&&!session&&['/history/review','/history/report'].includes(path))
       return send(200,loginPage(false,null,path==='/history/review'?'admin':null,path));
     if(!training&&!post&&!session&&path==='/preview')return send(200,loginPage(false,null,'admin',path));
@@ -263,8 +279,7 @@ function web({store,desk,history,status,catalog=()=>null,audit=()=>null,inspecti
       active++;
       try{
         const name=b.phone?.trim();
-        identity=members&&require('./historyAccess').member.test(name)?await members.login(name,b.password):
-          await accounts.login(b.phone,b.password);
+        identity=await authenticate(name,b.password,req.socket.remoteAddress);
       }catch{return send(503,loginPage(true,dest,review,resume))}
       finally{active--}
       // A requested destination is never an authority for granting a role.
@@ -289,7 +304,11 @@ function web({store,desk,history,status,catalog=()=>null,audit=()=>null,inspecti
       sessions.delete(sid);res.setHeader('Set-Cookie',cookie('',0));return redirect('/');
     }
     let valid;
-    try{valid=session.identity.customerId?await members.current(session.identity):await accounts.current(session.admin||session.identity)}
+    try{
+      const principal=session.admin||session.identity;
+      valid=principal.live===true?await liveAccess?.current(principal):
+        principal.customerId?await members?.current(principal):await accounts.current(principal);
+    }
     catch{return send(503,'Источник данных временно недоступен.','text/plain')}
     // An older in-flight request must not invalidate the new view.
     if(session!==sessions.get(sid))return send(403);
@@ -298,8 +317,10 @@ function web({store,desk,history,status,catalog=()=>null,audit=()=>null,inspecti
       res.setHeader('Set-Cookie',cookie('',0));return redirect('/');
     }
     const {role,profile}=session;
-    let requestCatalog;
-    const personalKey=session.identity.temporary?'personal/'+session.identity.id:session.identity.customerId?'personal/member/'+session.identity.customerId:'personal/'+role;
+    let requestCatalog,orderAccess=null;
+    const personalKey=session.identity.live?'personal/live/'+session.identity.id+'/'+role:
+      session.identity.temporary?'personal/'+session.identity.id:
+      session.identity.customerId?'personal/member/'+session.identity.customerId:'personal/'+role;
     if(!post&&path==='/login')return redirect(training?'/':roles.home(role));
     if(!training){
       if(session.admin)preview=session;
@@ -310,7 +331,7 @@ function web({store,desk,history,status,catalog=()=>null,audit=()=>null,inspecti
       if(history&&path.startsWith('/history/'))return require('./historyView').handle({
         history,members,session,path,post,b,send,redirect,phoneNonce:scriptNonce()});
       if(path==='/roles')return accounts.manage({session,post,b,send,redirect});
-      const applicationBox=accounts.applicationBox(session.identity,session.application);
+      const applicationBox=accounts.applicationBox(session.identity,session.identity.live?(session.application??={}):session.application);
       if(path==='/applications')return require('./cabinets').reviewApplication({session,post,b,send,redirect,applicationBox});
       if(path==='/team')return require('./cabinets').team({store,status:status(),session,send});
       profile.hasArchive=!!history;
@@ -326,11 +347,15 @@ function web({store,desk,history,status,catalog=()=>null,audit=()=>null,inspecti
         profile.personal=own?.version===session.identity.version?own.data:{entries:[],favorites:[]};
         profile.favorites=profile.personal.favorites;
       }
+      let registered;
       if(history&&roles.shopper(role)&&(session.customer||session.identity.customerId)){
         const index=selected?selected.index:history.current();
         const uid=selected?Number(selected.subject.slice(1)):session.identity.customerId;
+        registered=index?.users.get(uid);
         const buyer=selected?index.cards.get(uid):index?.users.get(uid);
-        if(!buyer)return send(409,'История недоступна. Обновите страницу.','text/plain');
+        if(!buyer||buyer.id!==uid||buyer.role&&buyer.role!==role||
+          session.identity.live&&String(buyer.epoch)!==session.identity.epoch)
+          return send(409,'История недоступна. Обновите страницу.','text/plain');
         profile.readOnly=false;
         profile.customerName=buyer.name;
         if(!query||catalogMode!=='suggest'){
@@ -338,6 +363,11 @@ function web({store,desk,history,status,catalog=()=>null,audit=()=>null,inspecti
           profile.purchases=require('./history').purchases(index,uid,requestCatalog,!!session.customer);
           if(!query)profile.statistics=require('./historyView').summary(index.forUser(uid));
         }
+      }
+      if(liveAccess){
+        orderAccess=require('./liveAccess').orderScope(session,registered);
+        if(session.identity.live&&roles.shopper(role)&&!orderAccess)
+          return send(409,'История недоступна. Обновите страницу.','text/plain');
       }
       if(['/account','/club','/profile'].includes(path)||roles.shopPaths.has(path)){
         res.setHeader('Referrer-Policy','no-referrer');
@@ -368,7 +398,7 @@ function web({store,desk,history,status,catalog=()=>null,audit=()=>null,inspecti
         }else if(roles.shopPaths.has(path)){
           const snapshot=catalog();
           const current=()=>session===sessions.get(sid)&&session.expires>clock()&&(!selected||selected.current());
-          return require('./shop').handle({session:profile,role,kind,path,post,b,snapshot,historyFilter,
+          return require('./shop').handle({session:profile,orderAccess,role,kind,path,post,b,snapshot,historyFilter,
             availability:snapshot&&desk?.availability?.(snapshot),checkout,desk,sid,send,redirect,current})
             .catch(()=>send(503,'Не удалось проверить заказ. Обновите корзину и повторите попытку.','text/plain'));
         }else return send(403);
@@ -410,7 +440,7 @@ function web({store,desk,history,status,catalog=()=>null,audit=()=>null,inspecti
           return data?json(data):json({error:'Проверьте склад и товары.'},400);
         }
         if(post&&route==='/new'){
-          const data=await deskView.submit({session,sid,store,desk,snapshot,b,checkout,valid:current});
+          const data=await deskView.submit({session,orderAccess,sid,store,desk,snapshot,b,checkout,valid:current});
           return json(data,data.error?409:200);
         }
         if(post)return json({error:'Откройте новую форму заказа.'},409);
@@ -464,7 +494,7 @@ function web({store,desk,history,status,catalog=()=>null,audit=()=>null,inspecti
       res.setHeader('Content-Security-Policy',res.getHeader('Content-Security-Policy')+"; script-src 'self'; connect-src 'self'");
       let result;
       try{
-        result=await checkout.create({snapshot,buyer,token:t,sessionID:sid,body:b,attempt:match[3]});
+        result=await checkout.create({snapshot,buyer,orderAccess,token:t,sessionID:sid,body:b,attempt:match[3]});
       }catch{return send(503,'Оформление временно недоступно. Обновите страницу.','text/plain')}
       if(session!==sessions.get(sid)||session.expires<=clock())return send(403);
       if(result.order){

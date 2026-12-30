@@ -483,7 +483,7 @@ function web({store,desk,history,status,catalog=()=>null,audit=()=>null,inspecti
         const basicURL='/catalog?basic=1'+(path.length>9?'&'+path.slice(9):'');
         return send(200,views.catalog({...options,basicURL,desktopNonce:scriptNonce()}));
       }
-      const snapshot=catalog(),availability=desk?.availability?.(snapshot);
+      const snapshot=catalog(),availability=snapshot&&desk?.availability?.(snapshot);
       if(catalogMode!==undefined&&catalogMode!=='mobile')
         return require('./desktopCatalog').handle({...options,snapshot,availability,send,mode:catalogMode});
       return send(200,views.catalog({...options,snapshot,availability,mobileFragment:catalogMode==='mobile'}));

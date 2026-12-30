@@ -49,10 +49,13 @@ test('Независимое обновление · ошибка каталог
 });
 
 test('Только проверенный администратор открывает каталог, роль не заменяет авторизацию',async t=>{
-  let valid=true;
+  let valid=true,reads=0;
   const srv=web({access:{login:async(_phone,password)=>password==='fixture'?{id:1}:null,current:async()=>valid},
-    catalog:()=>build({...make(),excluded:[{sku:'C-24',name:'Скрытая',pack:'1 кг',active:false,
-      priced:false,linked:true,illustrated:false}]},'db',now),status:()=>({}),store:{}});
+    catalog:()=>{
+      reads++;
+      return build({...make(),excluded:[{sku:'C-24',name:'Скрытая',pack:'1 кг',active:false,
+        priced:false,linked:true,illustrated:false}]},'db',now);
+    },status:()=>({}),store:{}});
   await new Promise(resolve=>srv.listen(0,'127.0.0.1',resolve));
   t.after(()=>{srv.close();srv.closeAllConnections()});
   const base='http://127.0.0.1:'+srv.address().port;
@@ -68,15 +71,21 @@ test('Только проверенный администратор откры�
     const into=await send('/login',{catalog:kind,password:'fixture'});
     assert.equal(into.status,303);assert.equal(into.headers.get('location'),dest);
     const cookie=into.headers.get('set-cookie').split(';')[0];
+    const before=reads;
     const page=await send(dest+'&q=C-24',null,cookie);
     assert.equal(page.status,200);
     assert.match(page.headers.get('content-security-policy'),/img-src 'self' https:\/\/trade\.kotmatros\.ru/);
     assert.match(page.headers.get('cache-control'),/no-store/);
     const shell=await page.text();
+    assert.equal(reads,before,'Оболочка не читает товары');
+    const nonce=shell.match(/<script defer src="\/desktopCatalogClient.js" nonce="([^"]+)"/)?.[1];
+    assert.ok(nonce&&page.headers.get('content-security-policy').includes("script-src 'nonce-"+nonce+"'"));
+    assert.match(page.headers.get('content-security-policy'),/connect-src 'self'/);
     assert.match(shell,/id="catalog-loading"/);
     assert.match(shell,/0;url=\/catalog\?basic=1&amp;kind=(owner|breeder)&amp;q=C-24/);
     assert.doesNotMatch(shell,/catalog-card|dc-card|<img\b|Курица|Оптовый|котматрос|kotmatros|₽/);
     const mobile=await send(dest+'&q=C-24&basic=1',null,cookie);
+    assert.equal(reads,before+1);
     const body=(await mobile.text()).replaceAll('\u00a0',' ');
     assert.doesNotMatch(body,/catalog-loading|desktopCatalogClient|<noscript>/);
     assert.match(body,/Найдено · 1 из 2/);

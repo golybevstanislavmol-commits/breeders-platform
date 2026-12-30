@@ -68,6 +68,9 @@ test('Цена роли, доступ к избранному и корзине,
     assert.match(body,/action="\/cart\/add"/);
     assert.doesNotMatch(body,/9000 ₽/);
     assert.doesNotMatch(go('','list',{readOnly:true}).body,/action="\/(?:cart|profile)/);
+    const mobile=catalog({snapshot,role,profile,token:'fake-token',mobileFragment:true,readOnly:true,query:new URLSearchParams('id=2')});
+    assert.match(mobile,/class="catalog-detail panel"/);
+    assert.doesNotMatch(mobile,/action="\/(?:cart|profile)|Купить снова|desktopCatalogClient|<header/);
     profile.shop.lines.set(2,{...snapshot.products[1],qty:2,unit:snapshot.products[1][role]});
     assert.match(go().body,/value="less"/);
     assert.match(go().body,/Корзина · 2 упаковки/);

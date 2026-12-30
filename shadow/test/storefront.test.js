@@ -109,7 +109,9 @@ test('Заводчик и владелец видят остатки тольк�
     for(const path of [query,query+'&id=1']){
       const {body}=go(path);
       const form=body.match(/<form class="shop-city"[^>]*>(.*?)<\/form>/s)[1];
-      assert.match(form,/value="Краснодар" selected>Краснодар/);
+      assert.match(form,/<button(?=[^>]*value="Краснодар")[^>]*aria-pressed="true"[^>]*>\s*Краснодар/);
+      assert.equal(form.match(/<button\b/g)?.length,warehouses.length);
+      assert.doesNotMatch(form,/<select|Применить/);
       const back=new URL(form.match(/name="returnTo" value="([^"]+)"/)[1].replaceAll('&amp;','&'),'https://example.test');
       assert.equal(back.pathname,'/catalog');
       assert.deepEqual(back.searchParams.getAll('brand'),['KLATZ!','Лига']);

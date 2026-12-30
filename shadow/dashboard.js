@@ -22,7 +22,7 @@ function club(profile,submitted){
 const dateLabel=day=>day.split('-').reverse().join('.');
 const field=(label,key,value,optional=false)=>html`<label>${label}<input id="${key}" name="${key}" value="${value}" maxlength="80" ${optional?'':'required'}></label>`;
 const customerProduct=(snapshot,id,role)=>snapshot?.products?.find(p=>p.id===id&&p.linked&&p[role]>0);
-function settings(profile,data,snapshot,availability,error){
+function settings(profile,data,snapshot,availability,cityNonce,error){
   const owner=profile.role==='owner',token=tokenField(profile.token);
   const warehouse=profile.warehouses?.find(w=>w.id===profile.orderWarehouse);
   const recordTitle=owner?'Календарь ухода':'Приглашённые семьи';
@@ -34,7 +34,7 @@ function settings(profile,data,snapshot,availability,error){
       'Показаны доступные сведения из заказов. Данные питомцев и избранное с рабочего сайта не переносятся.':
       'Профиль для проверки в Shadow. Сведения не передаются на рабочий сайт. Используйте вымышленные данные.'}</p>
     ${error&&html`<p role="alert">${error}</p>`}
-    ${require('./shopCity').picker(profile,'/profile')}
+    ${require('./shopCity').picker(profile,'/profile',cityNonce)}
     <form class="panel" method="post" action="/profile">${token}
       ${field(owner?'Кличка':'Название питомника','name',data.name)}
       ${field('Порода','breed',data.breed,true)}
@@ -94,7 +94,7 @@ function update({profile,data,snapshot,b}){
   else return null;
   return '/profile#records';
 }
-function show({path,profile,post,b,store,snapshot,availability,applicationBox,send,redirect,index,phoneNonce}){
+function show({path,profile,post,b,store,snapshot,availability,applicationBox,send,redirect,index,phoneNonce,cityNonce}){
   const {role,token}=profile;
   if(!roles.allowed(role,path,post))return send(403);
   if(path==='/club'){
@@ -108,11 +108,11 @@ function show({path,profile,post,b,store,snapshot,availability,applicationBox,se
     if(!data)return send(403);
     if(post){
       const next=update({profile,data,snapshot,b});
-      if(!next)return send(422,settings(profile,data,snapshot,availability,'Проверьте поля и наличие товара. Можно сохранить до 100 записей.'));
+      if(!next)return send(422,settings(profile,data,snapshot,availability,cityNonce,'Проверьте поля и наличие товара. Можно сохранить до 100 записей.'));
       profile.favorites=data.favorites;
       return redirect(next);
     }
-    return send(200,settings(profile,data,snapshot,availability));
+    return send(200,settings(profile,data,snapshot,availability,cityNonce));
   }
   const content=require('./home').home({profile,store,index,snapshot,applicationBox,phoneNonce});
   return send(200,frame('Мой кабинет',content,token,false,role,shop.size(profile)));

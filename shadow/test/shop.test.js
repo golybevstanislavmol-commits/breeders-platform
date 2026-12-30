@@ -52,7 +52,7 @@ test('В корзине и при оформлении видны только �
     for(const path of ['/cart','/checkout']){
       const {body}=await go(path);
       assert.ok(body.includes('name="returnTo" value="'+path+'"'));
-      assert.match(body,/value="СПБ" selected>Санкт-Петербург/);
+      assert.match(body,/<button(?=[^>]*value="СПБ")[^>]*aria-pressed="true"[^>]*>\s*Санкт-Петербург/);
       assert.match(body,/Санкт-Петербург · 1 шт\. · Под обеспечение · 2 из 3 шт\./);
       assert.doesNotMatch(body,/Москва · 89 шт|Краснодар · 0 шт|По складам|Тестовый пункт/);
       if(path==='/checkout')assert.match(body,/Пункт на Невском/);

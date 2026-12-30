@@ -55,16 +55,17 @@ function change({profile,b,save,send,redirect}){
   return redirect(next);
 }
 
-function picker(profile,returnTo){
+function picker(profile,returnTo,nonce){
   if(!profile?.warehouses?.length)return '';
   const {html,tokenField,icon}=require('./view').helpers;
-  return html`<form class="shop-city" method="post" action="/shop-city">
+  return html`<form class="shop-city" method="post" action="/shop-city" aria-label="Город заказа">
     ${tokenField(profile.token)}<input type="hidden" name="returnTo" value="${returnTo}">
-    <label>${icon('map-pin',18)}<span>Город</span>
-      <select name="orderWarehouse" aria-label="Город заказа" required>${profile.warehouses.map(w=>
-        html`<option value="${w.id}" ${w.id===profile.orderWarehouse?'selected':''}>${w.name}</option>`)}</select>
-    </label><button type="submit">Применить</button>
-  </form>`;
+    <span aria-hidden="true">${icon('map-pin',18)}Город</span>
+    <div class="shop-cities">${profile.warehouses.map(w=>{
+      const current=w.id===profile.orderWarehouse;
+      return html`<button type="submit" name="orderWarehouse" value="${w.id}" aria-pressed="${String(current)}" ${current&&'disabled'}>${w.name}</button>`;
+    })}</div>
+  </form>${nonce&&html`<script src="/shopCityClient.js" nonce="${nonce}" defer></script>`}`;
 }
 
 module.exports={matchWarehouse,matchesPickup,prepare,change,picker};

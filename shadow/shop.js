@@ -265,7 +265,7 @@ async function prepare(b,quote,cart,desk){
   if(!fields.city||!fields.street)return {error:'Укажите населённый пункт, улицу и дом.'};
   return {fields,receiving:'Курьером · '+fields.city};
 }
-async function handle({session,orderAccess,orders,role,kind,path,post,b,snapshot,availability,checkout,desk,sid,send,redirect,current,historyFilter}){
+async function handle({session,orderAccess,orders,role,kind,path,post,b,snapshot,availability,checkout,desk,sid,send,redirect,current,historyFilter,cityNonce}){
   const working=!!(orderAccess&&orders);
   const active=()=>current()&&Object.hasOwn(kinds,kind)&&role===kind&&session.role===kind&&
     (!session.shop||session.shop.kind===kind);
@@ -342,7 +342,7 @@ async function handle({session,orderAccess,orders,role,kind,path,post,b,snapshot
   if(path!=='/checkout')return send(404);
   if(!checkout?.place)return showCart('Оформление временно недоступно.',503);
   if(cart.error)return showCart('Перед оформлением проверьте корзину.');
-  const showCheckout=(quote,error,status=422)=>page('Оформление заказа',html`${picker(session,'/checkout')}
+  const showCheckout=(quote,error,status=422)=>page('Оформление заказа',html`${picker(session,'/checkout',cityNonce)}
     ${checkoutView({cart,kind,hidden,quote,working,values:post?b:{
       city:session.personal?.city||warehouseLabel(orderWarehouse)||'Москва',street:session.personal?.street||''}})}`,error?status:200,error);
   const reviewed=quote=>state.quote===quote&&quote.orderWarehouse===session.orderWarehouse;

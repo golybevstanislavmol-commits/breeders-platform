@@ -11,6 +11,7 @@ const css=['style.css','shop.css','cabinets.css','shell.css','theme.css','acting
   'layout.css','catalog.css','shopCity.css'].map(path=>fs.readFileSync(__dirname+'/'+path,'utf8')).join('\n');
 const catalogClient=fs.readFileSync(__dirname+'/catalogClient.js','utf8');
 const brandAssets=new Map([
+  ['/shopCityClient.js',{type:'text/javascript',body:fs.readFileSync(__dirname+'/shopCityClient.js')}],
   ['/brand/desktopPets.webp',{type:'image/webp',body:fs.readFileSync(__dirname+'/desktopPets.webp')}],
   ['/shadow-shell.css',{type:'text/css',body:fs.readFileSync(__dirname+'/shell.css')}],
   ['/brand/cat.svg',{type:'image/svg+xml',body:fs.readFileSync(__dirname+'/../public/brand/cat.svg')}],
@@ -402,10 +403,15 @@ function web({store,desk,history,status,catalog=()=>null,audit=()=>null,inspecti
         if(session!==sessions.get(sid)||session.expires<=clock())return send(403);
         return require('./deskDefaults').handle({session,options,store,post,b,send,redirect});
       }
+      let cityNonce;
+      if(roles.shopper(role)&&['/profile','/checkout'].includes(path)){
+        res.setHeader('Content-Security-Policy',res.getHeader('Content-Security-Policy')+"; connect-src 'self'");
+        cityNonce=scriptNonce();
+      }
       if(['/account','/profile','/club'].includes(path)){
         const orders=path==='/account'&&roles.staff(role);
         const snapshot=catalog();
-        return require('./dashboard').show({path,profile,post,b,store,snapshot,applicationBox,send,
+        return require('./dashboard').show({path,profile,post,b,store,snapshot,applicationBox,send,cityNonce,
           availability:path==='/profile'&&profile.favorites?.length&&snapshot&&desk?.availability?.(snapshot),
           index:orders&&history?.current(),phoneNonce:orders&&scriptNonce(),
           redirect:to=>{
@@ -421,7 +427,7 @@ function web({store,desk,history,status,catalog=()=>null,audit=()=>null,inspecti
         }else if(roles.shopPaths.has(path)){
           const snapshot=catalog();
           const current=()=>session===sessions.get(sid)&&session.expires>clock()&&(!selected||selected.current());
-          return require('./shop').handle({session:profile,orderAccess,orders,role,kind,path,post,b,snapshot,historyFilter,
+          return require('./shop').handle({session:profile,orderAccess,orders,role,kind,path,post,b,snapshot,historyFilter,cityNonce,
             availability:snapshot&&desk?.availability?.(snapshot),checkout,desk,sid,send,redirect,current})
             .catch(()=>send(503,'Не удалось проверить заказ. Обновите корзину и повторите попытку.','text/plain'));
         }else return send(403);

@@ -104,7 +104,7 @@ test('Шесть изолированных логинов. Доступы вы�
     await check('/shop-city',403);
     if(!roles.shopper(role))await check('/shop-city',403,change);
     else{
-      assert.ok(account.includes('value="Варшавка" selected>Москва'));
+      assert.match(account,/<button(?=[^>]*value="Варшавка")[^>]*aria-pressed="true"[^>]*>\s*Москва/);
       await check('/shop-city',403,{...change,token:'wrong'});
       await check('/shop-city',422,{...change,orderWarehouse:'Москва'});
       await check('/shop-city',422,{...change,returnTo:'//example.org'});
@@ -199,8 +199,11 @@ test('Шесть изолированных логинов. Доступы вы�
     assert.match((await visit(into.to,200,null,into.cookie)).body,/class="dc-grid"/);
     assert.ok((await visit(into.to+'?basic=1',200,null,into.cookie)).body.includes('name="kind" value="'+kind+'"'));
     const saved=await visit('/profile',200,null,into.cookie);
+    assert.match(saved.body,/<script src="\/shopCityClient\.js" nonce="[\w-]+" defer>/);
+    assert.ok((await visit('/shopCityClient.js',200,null,into.cookie)).body.includes('new FormData(picker)'));
     assert.equal(saved.body.includes('Только владелец'),kind==='owner');
-    assert.ok(saved.body.includes('value="'+(kind==='owner'?'СПБ':'Краснодар')+'" selected'));
+    const activeCity=saved.body.match(/<button(?=[^>]*name="orderWarehouse")[^>]*aria-pressed="true"[^>]*>/)?.[0];
+    assert.equal(activeCity?.match(/value="([^"]+)"/)?.[1],kind==='owner'?'СПБ':'Краснодар');
   }
   await visit('/login',401,{...secrets.get('applicant'),catalog:'auto'});
   await visit('/login',401,{...shop,role:'admin'});

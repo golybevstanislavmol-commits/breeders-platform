@@ -226,11 +226,16 @@ async function cityCheck({snapshot,availability,role,token,pack,options,cities})
     if(!filtered.list.every(p=>availability.stocks.get(p.id)?.[w.id]>0))return false;
     const detail=views.catalog({snapshot,role,token,profile,availability,query:new URLSearchParams({kind:role,id})});
     const favorites=dashboard.show({path:'/profile',profile,snapshot,availability,send:(code,body)=>code===200?body:''});
-    if(![detail,favorites].every(body=>body.includes('<dt>'+w.name+'</dt>')&&
+    const buttons=body=>{
+      const group=body.match(/<form class="shop-city"[^>]*>(.*?)<\/form>/s)?.[1];
+      return group&&!group.includes('Применить')&&cities.every(city=>group.includes(
+        'name="orderWarehouse" value="'+city.id+'" aria-pressed="'+(w.id===city.id)+'"'));
+    };
+    if(![detail,favorites].every(body=>buttons(body)&&body.includes('<dt>'+w.name+'</dt>')&&
       body.includes('>'+n.toLocaleString('ru-RU')+' шт.</dd>')&&!body.includes('Остатки по складам')))return false;
     for(const path of ['/cart','/checkout']){
       const body=await step(path);
-      if(!body.includes('action="/shop-city"')||!body.includes(w.name+' · '+n+' шт.')||
+      if(!buttons(body)||!body.includes(w.name+' · '+n+' шт.')||
          (n===0)!==body.includes('Под обеспечение'))return false;
     }
   }

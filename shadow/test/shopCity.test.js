@@ -8,7 +8,18 @@ test('Выбор склада учитывает только доступные
   const profile={role:'owner',personal:{city:'Тверь',street:'Улица, 1'}};
   prepare(profile,warehouses,{city:'г. Санкт Петербург'});
   assert.equal(profile.orderWarehouse,'СПБ');
-  assert.doesNotMatch(picker(profile,'/account').content,/Краснодар/);
+  const form=picker(profile,'/account').content;
+  assert.doesNotMatch(form,/Краснодар|<select|Применить/);
+  const buttons=form.match(/<button\b[^>]*>/g);
+  assert.equal(buttons.length,warehouses.length);
+  for(const {id} of warehouses){
+    const button=buttons.find(tag=>tag.includes('value="'+id+'"'));
+    assert.match(button,/type="submit"/);
+    assert.match(button,/name="orderWarehouse"/);
+    const active=id===profile.orderWarehouse;
+    assert.ok(button.includes('aria-pressed="'+active+'"'));
+    assert.equal(/\bdisabled\b/.test(button),active);
+  }
   profile.personal.orderWarehouse='Варшавка';
   prepare(profile,warehouses,{city:'СПб'});
   assert.equal(profile.orderWarehouse,'Варшавка');

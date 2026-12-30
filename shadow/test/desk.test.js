@@ -32,11 +32,11 @@ function mockDesk(){
   };
 }
 
-async function fixture(t){
+async function fixture(t,phone='+79000000001'){
   const store=openStore(':memory:',randomBytes(32).toString('base64url'));
   const row={id:'42',events:[],order:{id:42,user_id:27,status:'delivered',total:'3000',items:[{product_id:1,sku:priced.sku,qty:2,price:3999},{product_id:2,sku:manual.sku,qty:1,price:8017}],
     details:{method:'courier',addr:{city:'Москва',street:'Тестовая, 1',flat:'8',intercom:'private-door'}}},
-    related:{buyer:{id:27,name:'Тестовый покупатель',phone:'+79000000001',city:'Москва',email:'private-email'}}};
+    related:{buyer:{id:27,name:'Тестовый покупатель',phone,city:'Москва',email:'private-email'}}};
   store.page([row]);
   store.publish({count:1,readOnly:true,source:'test'},new Date().toISOString());
   const make=line=>({id:line.id,sku:line.sku,cents:line.price*100,pack:'17 кг',name:'Корм',brand:'BOWL WOW',
@@ -114,7 +114,10 @@ test('Вход открывает единый экран, поиск клиен
   assert.match(html,/class="ll-head"/);
   assert.match(html,/href="\/manager\/v2-orders" aria-current="page"/);
   assert.doesNotMatch(html,/href="\/roles"/);
-  for(const asset of ['shadow-shell.css','deskTheme.css','deskTheme.js','deskLots.js']){
+  for(const name of ['phone','r_phone']){
+    assert.ok(html.match(/<input\b[^>]*>/g).some(tag=>tag.includes('type="tel"')&&tag.includes('name="'+name+'"')),name);
+  }
+  for(const asset of ['shadow-shell.css','deskTheme.css','deskTheme.js','deskPhone.js','deskLots.js']){
     assert.ok(html.includes('/'+asset));
     const response=await visit('/'+asset);
     assert.equal(response.status,200);
@@ -157,6 +160,54 @@ test('Вход открывает единый экран, поиск клиен
   assert.ok(filter.groups.some(g=>g.key==='brand'));
   const inventory=await (await visit(base+'/product-series?'+new URLSearchParams({ids:'2',store:warehouse,date:''}))).json();
   assert.equal(inventory.items[0].series[0].key,lot.key);
+});
+
+test('Незаконченный телефон с кодом +7 не находит другого покупателя по десяти цифрам',async t=>{
+  // При ошибочной подстановке второго кода страны неполный номер совпал бы с покупателем.
+  const {visit,login}=await fixture(t,'+77900000001');
+  const {token}=await login();
+  const lookup=async phone=>{
+    const response=await visit(base+'/clients?info=phone',{token,phone});
+    assert.equal(response.status,200);
+    return response.json();
+  };
+  const found=await lookup('+7 (790) 000‑00‑01');
+  assert.equal(found.conflict,true);
+  assert.deepEqual(found.items.map(c=>c.subject),[client]);
+  assert.deepEqual(await lookup('+7 900 000-00-1'),{items:[],conflict:false});
+  assert.deepEqual(await lookup('+7 790 000-00-013'),{items:[],conflict:false});
+});
+
+test('Прямая отправка не сохраняет неполный или слишком длинный телефон покупателя и получателя',async t=>{
+  const {store,login,visit,form,before}=await fixture(t);
+  const request=draft(await login());
+  const delivery={...order(await form()),who:'other',r_name:'Другой получатель'};
+  for(const phone of ['+7 900 000-00-1','8 900 000-00-1','+790000000012','890000000012','8988888888888888888']){
+    await rejected(await visit(newPath,{...request,phone}));
+    await rejected(await visit(newPath,{...delivery,r_phone:phone}));
+  }
+  assert.equal(store.trials().length,0);
+  assert.deepEqual(store.get('42'),before);
+});
+
+test('Телефон из мессенджера с неразрывными пробелами и дефисами сохраняется в заявке в формате +7',async t=>{
+  const {store,login,visit}=await fixture(t);
+  const request=draft(await login());
+  await saved(await visit(newPath,{...request,phone:'8\u00a0(900) 000‑00–09'}));
+  assert.equal(store.trial(request.key).phone,'+79000000009');
+});
+
+test('Телефон другого получателя нормализуется отдельно от номера покупателя с сохранением кода страны',async t=>{
+  const {store,login,visit,form,before}=await fixture(t);
+  await login();
+  for(const [r_phone,expected] of [['8 (900) 000‑00‑02','+79000000002'],['+375 29 000-00-03','+375290000003']]){
+    const body={...order(await form()),who:'other',r_name:'Другой получатель',r_phone};
+    await saved(await visit(newPath,body));
+    const {details}=store.trial(body.key);
+    assert.equal(details.recipientOther,true);
+    assert.equal(details.recipientPhone,expected);
+  }
+  assert.deepEqual(store.get('42'),before);
 });
 
 test('Сохранение отклоняет подмену цены, покупателя, менеджера, серии и устаревший прайс',async t=>{

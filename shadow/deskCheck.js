@@ -24,6 +24,15 @@ async function check({store,snapshot,desk,checkout}){
       const {items}=await lookup.clients(store,{q},desk.buyers);
       result[key]=items.some(c=>c.subject===card.subject);
     }
+    // Only boolean results leave this process. Exercise the same masked
+    // input and duplicate lookup as the new-customer form.
+    const phone=require('./deskPhone');
+    const masked=phone.parse('8'+card.phone.slice(2));
+    const duplicate=await lookup.clients(store,{phone:masked.display},desk.buyers);
+    result.phoneMask=masked.number===card.phone&&duplicate.conflict&&
+      duplicate.items.some(c=>c.subject===card.subject);
+    result.phoneLength=!phone.normalize(masked.display.slice(0,-1))&&
+      !phone.normalize(masked.display+'1')&&!phone.normalize(masked.display+'1',true);
     const controls=['13','14','34'].map(id=>store.get(id)).filter(r=>r?.ut&&!r.failed&&!r.pending&&r.ut.totalCents===0);
     result.zeroDocuments={total:controls.length,unposted:controls.filter(r=>!r.ut.posted).length,
       deleted:controls.filter(r=>r.ut.deleted).length,empty:controls.filter(r=>!r.ut.items?.length).length,
@@ -49,6 +58,8 @@ async function check({store,snapshot,desk,checkout}){
     step='options';
     const opts=await deskForm.optionsFor(desk);
     const markup=deskForm.page(opts,session,client,repeat);
+    result.phoneFields=['src="/deskPhone.js"','name="phone"','name="r_phone"','section-buyer tel','section-recipient tel']
+      .every(part=>markup.includes(part));
     result.form=markup.includes('name="repeat_id" value="100"')&&!/deskOffers|deskPoints|df-points|df-offer/.test(markup);
     const orderWarehouse='Варшавка';
     const lines=repeat.lines.map(({p,qty})=>({id:p.id,sku:p.sku,price:p.price,qty,

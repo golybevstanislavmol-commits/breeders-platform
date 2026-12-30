@@ -11,10 +11,13 @@ const stores = require('./cities').stores.map(id => [id, warehouseLabel(id)]);
 const clientForForm = client => client?.stopped
   ? { ...client, phone: undefined, addresses: undefined, hasAddresses: undefined } : client;
 
-function contacts(prefix = '', person = {}) {
+function contacts(prefix = '', person = {}, shadow = false) {
+  const attributes = shadow
+    ? html`inputmode="tel" autocomplete="section-${prefix ? 'recipient' : 'buyer'} tel" placeholder="+7 (999) 000-00-00"`
+    : html`maxlength="30" placeholder="+7 999 000-00-00"`;
   return html`<div class="df-pair">
     <label>Имя и фамилия<input name="${prefix}name" required maxlength="120" value="${person.name}"></label>
-    <label>Телефон<input type="tel" name="${prefix}phone" required maxlength="30" value="${person.phone}" placeholder="+7 999 000-00-00"></label>
+    <label>Телефон<input type="tel" name="${prefix}phone" required ${attributes} value="${person.phone}"></label>
   </div>`;
 }
 
@@ -216,7 +219,7 @@ function form({ base, token, key, cfg, client, managers, actorId, repeat = null,
         </fieldset>
         <fieldset id="df-new" hidden disabled>
           ${cfg.shadow&&html`<small>Сохраним состав как заявку без цен. Оформить заказ можно после одобрения клиента.</small>`}
-          ${contacts()}
+          ${contacts('', {}, cfg.shadow)}
           <div id="df-buyer-lookup" class="df-lookup" role="status" tabindex="-1" hidden></div>
         </fieldset>`}
         <fieldset id="df-kennels" hidden disabled>
@@ -290,7 +293,7 @@ function form({ base, token, key, cfg, client, managers, actorId, repeat = null,
           </label>
         </fieldset>`}
         ${(!edit || !client.stopped) && html`<label class="df-check"><input type="checkbox" name="who" value="other" ${other && 'checked'}>Получит другой человек</label>
-        <fieldset id="df-other" ${!other && 'hidden disabled'}>${contacts('r_', other ? previous : {})}</fieldset>`}
+        <fieldset id="df-other" ${!other && 'hidden disabled'}>${contacts('r_', other ? previous : {}, cfg.shadow)}</fieldset>`}
       </section>
       <section class="df-box"${cfg.shadow&&" data-approved-only"}>
         <h2><span>5</span>Оплата и комментарий</h2>
@@ -364,6 +367,7 @@ function form({ base, token, key, cfg, client, managers, actorId, repeat = null,
     <script src="/productOffers.js?v=1" defer></script>
     <script src="/deskPoints.js?v=4" defer></script>`}
   ${!cfg.shadow&&html`<script src="/deskOffers.js?v=1" defer></script>`}
+  ${cfg.shadow && html`<script src="/deskPhone.js" defer></script>`}
   ${!edit && !repeat && html`<script src="/deskBuyerLookup.js?v=1" defer></script>`}
   <script src="/deskForm.js?v=43" defer></script>`;
 }

@@ -60,6 +60,7 @@ window.deskBuyerLookup = function ({form, field, el, request, selectClient, clie
   return {reset, check, blocked};
 };
 
-window.deskBuyerLookup.isPhone = value => /^[+\d\s().\p{Pd}\u2212\u00ad\u200b-\u200f\u2060]+$/u.test(value)
+window.deskBuyerLookup.isPhone = value => window.deskPhone ? !!window.deskPhone.normalize(value)
+  : /^[+\d\s().\p{Pd}\u2212\u00ad\u200b-\u200f\u2060]+$/u.test(value)
   && /^[78]?\d{10}$/.test(value.replace(/\D/g, ''));
 window.deskBuyerLookup.unavailable = 'Номер уже есть в базе, но доступной карточки для заказа нет. Проверьте номер или обратитесь к администратору.';

@@ -1,7 +1,7 @@
 'use strict';
 
 const {buyerOf,priorAddresses}=require('./v2Checkout');
-const {normalize}=require('./access');
+const {normalize:phone}=require('./deskPhone');
 const {forCheckout}=require('./catalog');
 const {cover}=require('./catalogPhotos');
 const {stores}=require('../src/cities');
@@ -12,7 +12,6 @@ const {suggestions}=require('../src/services/productSearch');
 
 const text=v=>typeof v==='string'?v.trim():'';
 const key=v=>norm(v).trim().replace(/\s+/g,' ');
-const phone=v=>normalize(text(v).replace(/[\p{Pd}\u2212\u00ad\u200b-\u200f\u2060]/gu,'-'));
 const orderNumber=v=>key(v).replace(/^(?:заказ\s*)?[№#]?\s*/,'');
 const indexes=new WeakMap();
 

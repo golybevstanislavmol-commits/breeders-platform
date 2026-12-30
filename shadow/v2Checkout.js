@@ -24,6 +24,7 @@ sharedLots.body=`(() => {
 })();`;
 assets.set('/deskTheme.css',{body:readFileSync(__dirname+'/deskTheme.css','utf8'),type:'text/css'});
 assets.set('/deskTheme.js',{body:readFileSync(__dirname+'/deskTheme.js','utf8'),type:'text/javascript'});
+assets.set('/deskPhone.js',{body:readFileSync(__dirname+'/deskPhone.js','utf8'),type:'text/javascript'});
 
 function buyerOf(row){
   const u=row?.related?.buyer,o=row?.order;

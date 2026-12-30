@@ -8,6 +8,7 @@
   let awaitingApproval=false;
   const pendingBuyer=()=>shadow&&(awaitingApproval||field('subject').value==='new');
   const field = name => form.elements.namedItem(name);
+  const phoneFields = shadow ? window.deskPhone.mount(form) : null;
   const el = id => form.querySelector('#df-' + id);
   const pickerDialog = el('picker');
   const filterDialog = document.getElementById('df-filters');
@@ -886,13 +887,15 @@
     }
     field('who').checked = false;
     show('other', false);
+    phoneFields?.reset();
     notes?.reset();
     selectClient(null);
     el('client').focus();
   });
   el('create')?.addEventListener('click', () => {
     const q = el('client').value.trim();
-    if (window.deskBuyerLookup?.isPhone(q) || /^[+0-9() -]+$/.test(q)) field('phone').value = q.slice(0, 30);
+    if (phoneFields) phoneFields.fromSearch(q);
+    else if (window.deskBuyerLookup?.isPhone(q) || /^[+0-9() -]+$/.test(q)) field('phone').value = q.slice(0, 30);
     selectClient({ subject: 'new', name: 'Новый клиент' });
   });
 
@@ -1199,9 +1202,11 @@
     lock?.changed();
     el('buyer').textContent = field('subject').value === 'new' ? field('name').value || 'Новый клиент'
       : (edit ? field('name') : field('buyer_name'))?.value || el('selected').querySelector('b')?.textContent || 'Покупатель не выбран';
-    const phones = [edit || field('subject').value === 'new' ? field('phone')?.value : selectedPhone];
-    if (field('who')?.checked) phones.push(field('r_phone')?.value);
-    el('phone-warning').hidden = !phones.some(v => v?.trim() && !/^[78]?9\d{9}$/.test(v.replace(/\D/g,'')));
+    if (!shadow) {
+      const phones = [edit || field('subject').value === 'new' ? field('phone')?.value : selectedPhone];
+      if (field('who')?.checked) phones.push(field('r_phone')?.value);
+      el('phone-warning').hidden = !phones.some(v => v?.trim() && !/^[78]?9\d{9}$/.test(v.replace(/\D/g,'')));
+    }
     el('count').textContent = (quote?.offer || savedOffer ? 'До скидки · ' : 'Товары · ') + count + ' шт.';
     el('cost').textContent = money(savedOffer?.subtotal ?? quote?.subtotal ?? goods);
     el('picker-count').textContent = 'В заказе · ' + count + ' шт.';

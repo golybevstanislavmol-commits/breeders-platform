@@ -143,7 +143,7 @@ test('Поиск, проверка профиля, книга адресов и 
     inventory:async()=>({items:[{id:2,tracked:true,series:[{key:'key',label:'Серия',packs:2}]}]}),
     validate:async({items})=>({orderWarehouse:'Варшавка',items:items.map(i=>i.id===3?{...i,shortage:6}:i)})}});
   for(const flag of ['guest','linked','validPhone','eligible','archive','site','ut','name','number','phone','identity','history',
-    'sameClient','composition','form','submitted','idempotent','manual','lot','receipt','edited','unchanged'])
+    'phoneMask','phoneLength','phoneFields','sameClient','composition','form','submitted','idempotent','manual','lot','receipt','edited','unchanged'])
     assert.equal(verified[flag],true,flag+' '+JSON.stringify(verified));
   assert.equal(verified.total,11896);
   assert.equal(verified.shortage,6);

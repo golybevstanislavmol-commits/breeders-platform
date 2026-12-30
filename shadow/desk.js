@@ -4,7 +4,7 @@ const {html}=require('../src/html');
 const {form}=require('../src/deskForm');
 const {moscowDay,validDay}=require('../src/delivery/runs');
 const price=require('../public/deskPrice');
-const {normalize}=require('./access');
+const {normalize}=require('./deskPhone');
 const lookup=require('./deskLookup');
 const {frame,base}=require('./v2Checkout');
 
@@ -83,7 +83,8 @@ async function order({b,session,sid,store,desk,snapshot,checkout}){
   if((b.kennel_names||'').length>150)return {error:'Сократите название питомника.'};
   if(b.subject==='new'){
     const phone=normalize(b.phone),buyer=b.name?.trim();
-    if(!phone||!buyer||buyer.length>120)return {error:'Укажите имя и телефон покупателя.'};
+    if(!phone)return {error:'Проверьте телефон покупателя. Введите 10 цифр после +7.'};
+    if(!buyer||buyer.length>120)return {error:'Укажите имя и фамилию покупателя.'};
     if((await lookup.clients(store,{phone},desk.buyers)).conflict)return {error:'Клиент уже есть в архиве.',phoneConflict:true};
     return {record:{id:b.key,draft:true,phone,buyer,kennel:b.kennel_names,items}};
   }
@@ -106,7 +107,11 @@ async function order({b,session,sid,store,desk,snapshot,checkout}){
     return {error:'Сократите комментарий до 2000 символов.'};
   Object.assign(fields,{method:pickup?'pickup':'delivery',payment:b.payment,redeem:'0',
     contact:'call',recipient:b.who==='other'?'other':'me'});
-  if(fields.recipient==='other')Object.assign(fields,{recipientName:b.r_name,recipientPhone:b.r_phone});
+  if(fields.recipient==='other'){
+    const recipientPhone=normalize(b.r_phone,true);
+    if(!recipientPhone)return {error:'Проверьте телефон получателя и код страны.'};
+    Object.assign(fields,{recipientName:b.r_name,recipientPhone});
+  }
   if(pickup)fields.point='shadow-pickup';
   else for(const [k,,max] of require('../src/checkoutFields').ADDR_FIELDS){
     if((b[k]||'').length>max)return {error:'Проверьте длину полей адреса.'};
@@ -121,6 +126,8 @@ async function order({b,session,sid,store,desk,snapshot,checkout}){
     pickup:point&&{city:point.city,address:point.address,hours:point.hours}});
   if(!result.order)return {error:result.problem||'Обновите состав заказа.'};
   const record=result.order;
+  if(fields.recipient==='other'&&record.details?.recipientPhone!==fields.recipientPhone)
+    return {error:'Проверьте код страны и номер получателя.'};
   if(record.points_used||record.details?.discount||record.items.some(l=>l.gift||l.redeemed||l.discount))
     return {error:'Условия расчёта изменились. Проверьте сумму без дополнительных условий.'};
   const checked=new Map(verified.items.map(l=>[l.id,l]));

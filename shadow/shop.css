@@ -16,6 +16,16 @@
 .shop-stocks summary {font-size:.79rem;color:#176544}
 .shop-lines form {display:grid;align-items:center;gap:.2rem .5rem;grid-template-columns:minmax(0,1fr) auto}
 .shop-lines li.panel {padding-bottom:.4rem;scroll-margin-block:7rem}
+.ll-page .shop .shop-lines li.shop-removed {
+  display:block;margin-top:.8rem;padding:.5rem .85rem;scroll-margin-block:7rem;
+  background:var(--soft,#eaf6fc);border-radius:.85rem;font-size:.85rem;
+}
+.shop-removed form span {min-width:0}
+.shop-removed button {
+  background:white;color:#126e9f;border:1px solid #bbd9e7;border-radius:.7rem;
+  font-size:.85rem;min-height:44px;padding:.45rem .8rem;touch-action:manipulation;
+}
+.shop-removed button:hover {background:#126e9f;color:white}
 .shop-lines strong,.shop-total strong {font-size:1.13rem;line-height:1.28;letter-spacing:-.03em;font-weight:750}
 .shop-lines del,.shop-supply,.shop-notice small {color:#92360e}
 .shop-lines .shop-remove,.shop-lines .shop-save {background:transparent;font-size:.79rem;padding:.3rem 0;border:0;color:#126e9f;text-align:center;min-height:42px}

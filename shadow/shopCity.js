@@ -46,7 +46,7 @@ function change({profile,b,save,send,redirect}){
     query.delete('page');
     next='/catalog?'+query.toString();
     if(next.length>3500)return send(422);
-  }else if(!['/catalog','/cart','/checkout','/profile','/account'].includes(next))return send(422);
+  }else if(!['/catalog','/favorites','/cart','/checkout','/profile','/account'].includes(next))return send(422);
   if(profile.shop?.busy)return send(409,'Дождитесь завершения оформления заказа.','text/plain');
   const personal={...profile.personal,orderWarehouse};
   save(personal);

@@ -135,8 +135,8 @@ test('«Войти как» без выдачи паролей сохраняе�
   }
   async function verify(session,cart,favorite){
     await check(session,cart);
-    const {body}=await visit('/profile',200,session);
-    const ids=[...body.matchAll(/name="id" value="(\d+)">\s*<input type="hidden" name="favoriteState"/g)];
+    const {body}=await visit('/favorites',200,session);
+    const ids=[...body.matchAll(/data-product="(\d+)"/g)];
     assert.deepEqual(ids.map(match=>Number(match[1])),[favorite]);
   }
   const other=await fill(await login('root'),'breeder',12,11);
@@ -307,4 +307,48 @@ test('Отзыв тестового доступа после перезапус
   await restart();
   await visit('/account',403,account);
   await visit('/account',200,admin);
+});
+
+test('Вернуть можно только свою удалённую фасовку, один раз и в том же количестве',async t=>{
+  const {login,issue,visit,add,check}=await fixture(t);
+  const owner=await issue(await login('root'),'owner'),a=await owner(),b=await owner();
+  const headers={'X-LL-Cart':'update'},kind='owner';
+  await add(a,kind,11);await add(a,kind,11);await add(a,kind,12);
+  const remove=async id=>{
+    const {body}=await visit('/cart',200,a,{kind,action:'remove',id,expected:id===11?2:1},headers);
+    const marker=body.split('id="removed-'+id+'"')[1];
+    const key=marker?.match(/name="key" value="([^"]+)"/)?.[1];
+    assert.ok(key);
+    return {kind,action:'undo',key,id};
+  };
+  const first=await remove(11),second=await remove(12);
+  await check(a,{});
+  await visit('/cart',403,a,{...first,token:'invalid'},headers);
+  await visit('/cart',403,a,{...first,kind:'breeder'},headers);
+  await visit('/cart',400,a,{...first,qty:100},headers);
+  await visit('/cart',400,a,{...first,unit:1},headers);
+  await visit('/cart',409,a,{...first,id:12},headers);
+  await visit('/cart',409,b,first,headers);
+  await check(b,{});
+  await visit('/cart',200,a,second,headers);
+  const result=await visit('/cart',200,a,first,headers);
+  assert.deepEqual([...result.body.matchAll(/id="line-(\d+)"/g)].map(m=>m[1]),['11','12']);
+  assert.doesNotMatch(result.body,/value="undo"/);
+  await visit('/cart',409,a,first,headers);
+  await check(a,{11:2,12:1});
+  const again=await remove(11);
+  await visit('/cart',409,a,first,headers);
+  await add(b,kind,11);
+  await visit('/cart',409,a,again,headers);
+  await check(a,{11:1,12:1});
+});
+
+test('Удаление из каталога не показывает строку восстановления в корзине',async t=>{
+  const {login,issue,visit,add}=await fixture(t);
+  const a=await (await issue(await login('root'),'breeder'))();
+  await add(a,'breeder');
+  await visit('/cart',200,a,{kind:'breeder',id:11,qty:1,action:'less'},{'X-LL-Catalog':'action'});
+  const result=await visit('/cart',200,a);
+  assert.match(result.body,/Корзина пуста/);
+  assert.doesNotMatch(result.body,/value="undo"/);
 });

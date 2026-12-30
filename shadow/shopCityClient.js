@@ -10,8 +10,8 @@
       select.form.requestSubmit();
   });
   const picker=document.querySelector('form.shop-city');
-  const section=location.pathname==='/profile'?'#favorites':'form.shop-layout';
-  if(!picker||!document.querySelector(section))return;
+  const profile=location.pathname==='/profile';
+  if(!picker||!profile&&!document.querySelector('form.shop-layout'))return;
   const status=document.createElement('div');
   status.setAttribute('role','status');
   status.className='shop-city-status';
@@ -20,18 +20,19 @@
     event.preventDefault();
     if(picker.inert)return;
     const body=new URLSearchParams(new FormData(picker));
-    const old=document.querySelector(section);
-    picker.inert=old.inert=true;
-    status.textContent='Обновляем остатки…';
+    const old=document.querySelector('form.shop-layout');
+    picker.inert=true;
+    if(old)old.inert=true;
+    status.textContent=profile?'Меняем город…':'Обновляем остатки…';
     try{
       const response=await fetch(picker.action,{method:'POST',body,mode:'same-origin'});
       if(!response.ok||new URL(response.url).pathname!==location.pathname)throw Error();
       const doc=new DOMParser().parseFromString(await response.text(),'text/html');
       const selected=doc.querySelector('.shop-city option[selected]');
-      const next=doc.querySelector(section);
-      if(!next||selected?.value!==body.get('orderWarehouse')||
+      const next=doc.querySelector('form.shop-layout');
+      if(!profile&&!next||selected?.value!==body.get('orderWarehouse')||
         doc.querySelector('.shop-city [name=token]')?.value!==body.get('token'))throw Error();
-      if(old.matches('.shop-layout')){
+      if(old){
         const fields=old.querySelectorAll('.shop-address input');
         // If a street has been entered, the city belongs to that address.
         // An untouched warehouse default can follow a new selection.
@@ -43,15 +44,16 @@
         }
         next.querySelector('.shop-composition').open=old.querySelector('.shop-composition').open;
         old.parentElement.querySelector('[role=alert]')?.remove();
+        old.replaceWith(next);
       }
-      old.replaceWith(next);
       picker.querySelector('select').replaceWith(selected.parentElement);
-      status.textContent=selected.textContent+' · Остатки обновлены';
+      status.textContent=selected.textContent+(profile?' · Город изменён':' · Остатки обновлены');
     }catch{
       picker.reset();
-      status.textContent='Не удалось проверить остатки. Обновите страницу.';
+      status.textContent='Не удалось изменить город. Обновите страницу.';
     }finally{
-      picker.inert=old.inert=false;
+      picker.inert=false;
+      if(old)old.inert=false;
     }
   });
 })();

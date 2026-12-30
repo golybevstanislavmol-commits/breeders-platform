@@ -16,9 +16,6 @@ form.shop-city svg {color:var(--accent,#006bad);flex:none}
 .shop-city-status:empty {display:none}
 .shop-city-status {grid-column:1/-1;margin:0 0 12px;color:var(--muted);font-size:13px}
 .shop-city[inert] {opacity:.7;cursor:progress}
-.ll-dash #favorites .ll-event>div {min-width:0;overflow-wrap:anywhere}
-.ll-dash #favorites .dc-stock dl {display:flex;gap:8px;flex-wrap:wrap;margin:0}
-.ll-dash #favorites .dc-stock {margin-top:4px;border:none}
 @media(max-width:520px){
   form.shop-city label span {display:none}
 }

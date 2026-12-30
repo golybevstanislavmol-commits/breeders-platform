@@ -19,6 +19,7 @@ function create(profiles){
       state.revision=revision;
       delete state.quote;
       delete state.notice;
+      delete state.undo;
     }
     return {
       busy:()=>checkingOut.has(key),

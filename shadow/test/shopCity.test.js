@@ -45,3 +45,15 @@ test('Пока оформляется заказ город не меняетс�
   assert.equal(profile.shop.quote,undefined);
   assert.equal(profile.shop.lines.get(11).qty,2);
 });
+
+test('Город меняется на странице избранного, состав списка сохраняется',()=>{
+  for(const role of ['breeder','owner']){
+    const profile={role,personal:{favorites:[3,8]}};
+    prepare(profile,warehouses);
+    const post=returnTo=>change({profile,b:{orderWarehouse:'СПБ',returnTo},save(){},send:code=>code,redirect:path=>path});
+    assert.equal(post('/favorites'),'/favorites');
+    assert.deepEqual(profile.personal,{favorites:[3,8],orderWarehouse:'СПБ'});
+    assert.equal(post('/favorites?kind=other'),422);
+    assert.equal(post('//favorites'),422);
+  }
+});

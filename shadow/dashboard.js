@@ -22,9 +22,8 @@ function club(profile,submitted){
 const dateLabel=day=>day.split('-').reverse().join('.');
 const field=(label,key,value,optional=false)=>html`<label>${label}<input id="${key}" name="${key}" value="${value}" maxlength="80" ${optional?'':'required'}></label>`;
 const customerProduct=(snapshot,id,role)=>snapshot?.products?.find(p=>p.id===id&&p.linked&&p[role]>0);
-function settings(profile,data,snapshot,availability,cityNonce,error){
+function settings(profile,data,cityNonce,error){
   const owner=profile.role==='owner',token=tokenField(profile.token);
-  const warehouse=profile.warehouses?.find(w=>w.id===profile.orderWarehouse);
   const recordTitle=owner?'Календарь ухода':'Приглашённые семьи';
   const title=owner?'Мой питомец':'Мой питомник';
   return frame(title,html`<div class="ll-dash"><a href="/account">← Мой кабинет</a><h1>${title}</h1>
@@ -54,18 +53,7 @@ function settings(profile,data,snapshot,availability,cityNonce,error){
         ${owner&&html`<label>Дата<input name="day" type="date" required></label>`}
         <button name="action" value="add">${owner?'Добавить событие':'Сохранить приглашение'}</button>
       </form></section>
-    <section id="favorites"><h2>Избранное</h2>
-      ${!data.favorites.length&&html`<p>Добавьте товар в избранное из его карточки.</p>`}
-      ${data.favorites.map(id=>{
-        const p=customerProduct(snapshot,id,profile.role);
-        return html`<form class="ll-event" action="/profile" method="post">
-          ${token}<input type="hidden" name="id" value="${id}">
-          <input type="hidden" name="favoriteState" value="0">
-          ${p?html`<div><a href="/catalog?kind=${profile.role}&amp;id=${id}">${p.name} · ${p.pack}</a>
-            ${warehouse&&require('./storefront').stock(p,availability?.stocks,warehouse)}</div>`:html`<span>Товар недоступен</span>`}
-          <button class="quiet" name="action" value="favorite">Убрать</button></form>`;
-      })}
-      <p><a href="/catalog">Открыть каталог</a></p></section></div>`,profile.token,false,profile.role,shop.size(profile));
+    <p><a id="favorites" href="/favorites">Избранное · ${data.favorites.length}</a></p></div>`,profile.token,false,profile.role,shop.size(profile));
 }
 const text=v=>typeof v==='string'&&v.trim().length<=80&&!/[<>\x00-\x1f]/.test(v)?v.trim():'';
 function update({profile,data,snapshot,b}){
@@ -84,7 +72,7 @@ function update({profile,data,snapshot,b}){
       data.favorites.push(id);
     }
     if(state==='0'&&found)data.favorites=data.favorites.filter(k=>k!==id);
-    return '/profile#favorites';
+    return '/favorites';
   }
   if(b.action==='add'&&text(b.title)&&data.entries.length<100){
     const day=owner?b.day:'';
@@ -100,7 +88,7 @@ function update({profile,data,snapshot,b}){
   else return null;
   return '/profile#records';
 }
-function show({path,profile,post,b,store,snapshot,availability,applicationBox,send,redirect,index,phoneNonce,cityNonce}){
+function show({path,profile,post,b,store,snapshot,applicationBox,send,redirect,index,phoneNonce,cityNonce}){
   const {role,token}=profile;
   if(!roles.allowed(role,path,post))return send(403);
   if(path==='/club'){
@@ -114,11 +102,11 @@ function show({path,profile,post,b,store,snapshot,availability,applicationBox,se
     if(!data)return send(403);
     if(post){
       const next=update({profile,data,snapshot,b});
-      if(!next)return send(422,settings(profile,data,snapshot,availability,cityNonce,'Проверьте поля и наличие товара. Можно сохранить до 100 записей.'));
+      if(!next)return send(422,settings(profile,data,cityNonce,'Проверьте поля и наличие товара. Можно сохранить до 100 записей.'));
       profile.favorites=data.favorites;
       return redirect(next);
     }
-    return send(200,settings(profile,data,snapshot,availability,cityNonce));
+    return send(200,settings(profile,data,cityNonce));
   }
   const content=require('./home').home({profile,store,index,snapshot,applicationBox,phoneNonce,cityNonce});
   return send(200,frame('Мой кабинет',content,token,false,role,shop.size(profile)));

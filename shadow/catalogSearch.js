@@ -49,6 +49,7 @@ const cache=snapshot=>caches.get(snapshot)||(snapshot.stale&&caches.get(snapshot
 const settings=snapshot=>cache(snapshot).facets.settings();
 const configure=(snapshot,rows=[])=>cache(snapshot).facets.configure(rows);
 const facetsOf=(snapshot,id)=>cache(snapshot).facets.standard.get(id);
+const productNavigation=(snapshot,p)=>cache(snapshot).facets.productNavigation(p);
 function parse(snapshot,params,fields,desk=false){
   const {facets}=cache(snapshot);
   const f=facets.parse(params,C.parseFilters(fields),desk);
@@ -120,9 +121,10 @@ function fieldsFor(query){
 // would restore a filter that the visitor has explicitly removed.
 function select(snapshot,all,f,{withFacets=false,grouped=false,subset=all}={}){
   const data=cache(snapshot);
+  const filterDefs=grouped?data.facets.searchDefs(f):data.facets.defs;
   function run(request,parsed,smart=false,fix=false){
     const rank=request.q&&data.rank(all,request.q);
-    const applied={...request,...(rank&&{rank}),...(grouped||data.facets.xml?{filterDefs:data.facets.defs}:{})};
+    const applied={...request,...(rank&&{rank}),...(grouped||data.facets.xml?{filterDefs}:{})};
     const matched=C.filterProducts(subset,applied,{withFacets});
     if(grouped&&withFacets)data.facets.departmentOptions(subset,applied,matched.facets);
     return {...matched,parsed,smart,fix,
@@ -210,5 +212,5 @@ function suggest(snapshot,kind,input,stocks,warehouseId){
   const products=list.slice(0,6).map(p=>({...card(p),...(p.variants&&{variants:p.variants.map(card)})}));
   return {items,products,total:list.length};
 }
-module.exports={search,suggest,select,groups,fieldsFor,prepare,popularity,parse,
+module.exports={search,suggest,select,groups,fieldsFor,prepare,popularity,parse,productNavigation,
   settings,configure,facetsOf,detailFeatures,detailKey,featureKey:catalogFacets.featureKey};

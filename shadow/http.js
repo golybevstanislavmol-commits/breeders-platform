@@ -247,8 +247,10 @@ function web({store,desk,history,status,catalog=()=>null,photos,audit=()=>null,i
       return orders.payment({req,path,post,send});
     }
     const assetPath=path.replace(/\?v=\d+$/,'');
-    if(!post&&brandAssets.has(assetPath)){
-      const {type,body}=brandAssets.get(assetPath);
+    if(!post&&(brandAssets.has(assetPath)||assetPath.startsWith('/brand-logos/'))){
+      const asset=brandAssets.get(assetPath)||require('./catalogBrandLogos').asset(assetPath);
+      if(!asset)return send(404);
+      const {type,body}=asset;
       res.writeHead(200,{'Content-Type':type,'Cache-Control':'private, max-age=86400'});
       return res.end(body);
     }
@@ -293,7 +295,8 @@ function web({store,desk,history,status,catalog=()=>null,photos,audit=()=>null,i
       desk&&path===v2.base+'/new'?512*1024:checkout&&path.startsWith(v2.base+'/create/')?65536:8192):null;
     if(post&&!b)return send(400);
     const catalogRole=value=>value==='breeder'||value==='owner'?value:null;
-    const query=!post&&/^\/catalog(?:\?|$)/.test(path)?new URLSearchParams(path.slice(8)):null;
+    const favoritesPage=!training&&!post&&path==='/favorites';
+    const query=favoritesPage?new URLSearchParams():!post&&/^\/catalog(?:\?|$)/.test(path)?new URLSearchParams(path.slice(8)):null;
     const catalogMode=req.headers['x-ll-catalog'];
     if(query&&(path.length>3500||query.getAll('kind').length>1||(query.has('kind')&&!catalogRole(query.get('kind')))))return send(400);
     const manager=!!checkout&&(path===v2.base||post&&path==='/search'&&b.manager==='1');
@@ -304,7 +307,7 @@ function web({store,desk,history,status,catalog=()=>null,photos,audit=()=>null,i
       return send(200,loginPage(false,null,path==='/history/review'?'admin':null,path));
     if(!training&&!post&&!session&&(path==='/preview'||adminFilters))return send(200,loginPage(false,null,'admin',path));
     if(!session&&link)return send(200,loginPage(false,null,link));
-    if(!training&&!session&&!post&&path==='/profile')return send(200,loginPage(false,null,null,path));
+    if(!training&&!session&&!post&&(path==='/profile'||favoritesPage))return send(200,loginPage(false,null,null,path));
     if(!session&&desk&&!training&&!post&&(roles.shortcuts.test(path)||path.startsWith(v2.base+'/new?'))){
       const resume=repeats.oldPath(path);
       return resume?send(200,loginPage(false,'manager',null,resume)):send(400);
@@ -322,7 +325,7 @@ function web({store,desk,history,status,catalog=()=>null,photos,audit=()=>null,i
       const dest=checkout&&b.catalog==='manager'?'manager':b.catalog==='auto'?'auto':catalogRole(b.catalog);
       const resume=!training&&review==='admin'&&(b.resume==='/preview'||b.resume===catalogPreferences.path||history&&b.resume==='/history/review')?b.resume:
         !training&&history&&b.resume==='/history/report'?b.resume:
-        !dest&&!training&&b.resume==='/profile'?'/profile':
+        !dest&&!training&&['/profile','/favorites'].includes(b.resume)?b.resume:
         dest==='manager'&&b.resume&&(b.resume===v2.base||b.resume.startsWith(v2.base+'/new?'))?repeats.oldPath(b.resume):null;
       const name=b.phone?.trim();
       // Keep the identifier in this no-store response only. Never pass the
@@ -343,8 +346,7 @@ function web({store,desk,history,status,catalog=()=>null,photos,audit=()=>null,i
       }
       if(training)return enter(identity,'/');
       if(resume==='/preview'||resume==='/history/review'||resume===catalogPreferences.path)return enter(identity,resume);
-      if(resume==='/history/report')return enter(identity,roles.allowed(identity.role,resume,false)?resume:null);
-      if(resume==='/profile'&&roles.allowed(identity.role,resume,false))return enter(identity,resume);
+      if(['/history/report','/profile','/favorites'].includes(resume))return enter(identity,roles.allowed(identity.role,resume,false)?resume:null);
       if(dest==='manager')return enter(identity,resume||v2.base);
       if(dest==='auto')return enter(identity,'/catalog');
       return enter(identity,dest?'/catalog?kind='+dest:b.start==='account'?'/account':null);
@@ -377,7 +379,7 @@ function web({store,desk,history,status,catalog=()=>null,photos,audit=()=>null,i
     const catalogAction=post&&catalogMode==='action';
     const cartUpdate=post&&req.headers['x-ll-cart']==='update';
     if(cartUpdate&&(training||catalogAction||path!=='/cart'||!roles.shopper(role)||
-       !['save','more','less','remove','accept'].includes(b.action)||b.results!==undefined))return send(400);
+       !['save','more','less','remove','undo','accept'].includes(b.action)||b.results!==undefined))return send(400);
     if(catalogAction&&(training||!roles.shopper(role)||!(
       path==='/cart/add'||path==='/cart'&&['more','less'].includes(b.action)||
       path==='/profile'&&b.action==='favorite'&&['0','1'].includes(b.favoriteState)
@@ -491,9 +493,8 @@ function web({store,desk,history,status,catalog=()=>null,photos,audit=()=>null,i
       }
       if(['/account','/profile','/club'].includes(path)){
         const orders=path==='/account'&&roles.staff(role);
-        const snapshot=catalog();
+        const snapshot=path==='/profile'&&b?.action!=='favorite'?null:catalog();
         return require('./dashboard').show({path,profile,post,b,store,snapshot,applicationBox,send,cityNonce,
-          availability:!catalogAction&&path==='/profile'&&profile.favorites?.length&&snapshot&&desk?.availability?.(snapshot),
           index:orders&&history?.current(),phoneNonce:orders&&scriptNonce(),
           redirect:to=>{
             if(post&&path==='/profile')savePersonal(profile.personal);
@@ -510,7 +511,7 @@ function web({store,desk,history,status,catalog=()=>null,photos,audit=()=>null,i
           const current=()=>session===sessions.get(sid)&&session.expires>clock()&&(!selected||selected.current());
           return require('./shop').handle({session:profile,orderAccess,orders,role,kind,path,post,b,snapshot,historyFilter,cityNonce,
             availability:snapshot&&desk?.availability?.(snapshot),checkout,desk,sid,send,
-            redirect:to=>changed(to,snapshot),current,storage,cartUpdate})
+            redirect:to=>changed(to,snapshot),current,storage,cartUpdate,catalogAction})
             .catch(()=>send(503,'Не удалось проверить заказ. Обновите корзину и повторите попытку.','text/plain'));
         }else return send(403);
       }
@@ -621,7 +622,7 @@ function web({store,desk,history,status,catalog=()=>null,photos,audit=()=>null,i
       res.setHeader('Referrer-Policy','no-referrer');
       res.setHeader('Content-Security-Policy',res.getHeader('Content-Security-Policy')+"; img-src 'self' "+imgSrc);
       if(training&&catalogMode!==undefined)return send(403);
-      const options={query,profile,token:t,canCreate:!!checkout&&roles.staff(role),role:training?null:role,
+      const options={query,favoritesPage,profile,token:t,canCreate:!!checkout&&roles.staff(role),role:training?null:role,
         cartSize:roles.shopper(role)?require('./shop').size(profile):0,readOnly:!!profile?.readOnly};
       const snapshot=requestCatalog===undefined?catalog():requestCatalog;
       const availability=snapshot&&(catalogMode!=='suggest'||roles.shopper(role))&&desk?.availability?.(snapshot);

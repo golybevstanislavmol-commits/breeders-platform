@@ -22,8 +22,8 @@ async function shop(t){
     onec_ref:randomUUID(),onec_pack:randomUUID(),onec_units:1
   }));
   const snapshot=build({source:'test',readOnly:true,rows,expected:rows.length},'test',Date.now());
-  const stocks=new Map(rows.map(p=>[p.id,{Варшавка:p.id===3?0:20}]));
-  const desk={warehouses:[{id:'Варшавка',name:'Москва'}],availability:()=>({stocks,at:snapshot.at}),
+  const stocks=new Map(rows.map(p=>[p.id,{Варшавка:p.id===3?0:20,СПБ:9}]));
+  const desk={warehouses:[{id:'Варшавка',name:'Москва'},{id:'СПБ',name:'Санкт-Петербург'}],availability:()=>({stocks,at:snapshot.at}),
     options:async()=>({pickup:[{point:'Варшавка',city:'Москва',address:'Тестовая, 5'}]})};
   const owner={role:'admin',id:'1',epoch:'1'};
   const adminPassword=randomUUID();
@@ -47,7 +47,7 @@ async function shop(t){
   });
   t.after(()=>browser.close());
   const api=create({profiles:store.profiles,access,expire(){}});
-  async function login(t,role,mobile,viaAdmin=false){
+  async function login(t,role,mobile,viaAdmin=false,start='/catalog?kind='+role){
     const session={identity:owner,role:'admin',token:randomUUID()};
     const b={role,action:'issue',version:store.profiles.get(role)?.version||'none'};
     const html=api.manage({session,b,post:true,send:(code,body)=>{assert.equal(code,200);return body}});
@@ -58,7 +58,7 @@ async function shop(t){
     const page=await context.newPage(),errors=[];
     context.on('weberror',event=>errors.push(event.error().message));
     const press=el=>mobile?el.tap():el.click({noWaitAfter:true});
-    await page.goto(origin+(viaAdmin?'/preview':'/catalog?kind='+role));
+    await page.goto(origin+(viaAdmin?'/preview':start));
     await page.locator('.login input[name=phone]').fill(viaAdmin?'+79990000001':'shadow.'+role);
     await page.locator('.login input[name=password]').fill(viaAdmin?adminPassword:password);
     await press(page.locator('.login button'));
@@ -67,7 +67,7 @@ async function shop(t){
       await press(page.locator('[data-home="'+role+'"] .ll-welcome a'));
       await page.locator('.ll-preview-bar').waitFor();
     }
-    await page.locator('.dc-grid').waitFor();
+    await page.locator(start==='/favorites'?'.dc-saved':'.dc-grid').waitFor();
     return {page,press,errors};
   }
   return {login,origin,restart};
@@ -108,7 +108,7 @@ async function checkCatalogHeader(page,mobile){
   assert.deepEqual(await nav.evaluateAll(links=>links.map(a=>a.dataset.section)),
     mobile?['catalog','account','purchases','cart']:['account','purchases','cart']);
   if(mobile)return;
-  const items=header.locator('.ll-brand,.shop-city,.dc-search,a[href="/profile#favorites"],.ll-nav a:visible');
+  const items=header.locator('.ll-brand,.shop-city,.dc-search,a[href="/favorites"],.ll-nav a:visible');
   const boxes=await items.evaluateAll(items=>items.map(el=>el.getBoundingClientRect().toJSON()));
   assert.equal(boxes.length,7);
   for(const [index,box] of boxes.entries()){
@@ -116,7 +116,7 @@ async function checkCatalogHeader(page,mobile){
     assert.ok(!index||box.left>=boxes[index-1].right);
     assert.ok(Math.abs(box.y+box.height/2-(boxes[0].y+boxes[0].height/2))<2);
   }
-  assert.equal(await header.locator('a[href="/profile#favorites"] svg:visible,.ll-nav a:visible svg:visible').count(),4);
+  assert.equal(await header.locator('a[href="/favorites"] svg:visible,.ll-nav a:visible svg:visible').count(),4);
   assert.equal(await header.locator('.ll-who:visible,.ll-exit:visible,.dc-cart-total:visible,.dc-links form:visible').count(),0);
 }
 
@@ -304,6 +304,86 @@ test('Уведомление о повторе исчезает при удал�
       await press(page.locator('.shop-remove'));
       await page.getByText('Корзина пуста',{exact:true}).waitFor();
       assert.equal(await notice.count(),0);
+      assert.deepEqual(errors,[]);
+    });
+  }
+});
+
+
+test('Прямой вход в избранное, остаток своего города и сохранение черновиков профиля',async t=>{
+  const {origin,login}=await shop(t);
+  for(const role of ['owner','breeder']){
+    await t.test(role,async t=>{
+      const {page,press,errors}=await login(t,role,role==='owner',false,'/favorites');
+      assert.equal(page.url(),origin+'/favorites');
+      assert.equal(await page.locator('.dc-saved .dc-empty').isVisible(),true);
+      await page.goto(origin+'/catalog?id=3');
+      await press(page.locator('.dc-favorite button'));
+      await page.locator('.dc-favorite [name="favoriteState"][value="0"]').waitFor({state:'attached'});
+      await page.goto(origin+'/profile');
+      const city=page.locator('.shop-city select');
+      await page.locator('#name').fill('Мурка');
+      await page.locator('#records input[name=title]').fill('Запись');
+      await city.selectOption('СПБ');
+      await page.getByRole('status').filter({hasText:'Город изменён'}).waitFor();
+      assert.equal(await page.locator('#name').inputValue(),'Мурка');
+      assert.equal(await page.locator('#records input[name=title]').inputValue(),'Запись');
+      assert.equal(await page.locator('[name=favoriteState]').count(),0);
+      await press(page.locator('#favorites'));
+      await page.waitForURL(origin+'/favorites');
+      const stock=page.locator('.dc-card .dc-stock');
+      assert.match(await stock.innerText(),/Санкт-Петербург[\s\S]*9 шт/);
+      await city.selectOption('Варшавка');
+      await stock.getByText('Москва').waitFor();
+      assert.equal(page.url(),origin+'/favorites');
+      assert.match(await stock.innerText(),/Под обеспечение/);
+      assert.equal(await page.locator('.dc-card').count(),1);
+      assert.deepEqual(errors,[]);
+    });
+  }
+});
+
+test('В корзине можно вернуть удалённые фасовки, в том числе последнюю, без перезагрузки',async t=>{
+  const {origin,login}=await shop(t);
+  for(const role of ['owner','breeder'])for(const mobile of [true,false]){
+    await t.test(role+' · '+(mobile?'390 touch':'1440 desktop'),async t=>{
+      const {page,press,errors}=await login(t,role,mobile,true);
+      await press(page.locator('[data-pack="2"]'));
+      for(const id of [2,3]){
+        await press(page.locator('[data-item="'+id+'"] .dc-add button'));
+        await page.locator('[data-item="'+id+'"] .dc-step').waitFor();
+      }
+      await press(page.locator('.ll-nav [data-section=cart]'));
+      await page.waitForURL(origin+'/cart');
+      const line=id=>page.locator('#line-'+id);
+      const undo=id=>page.locator('#removed-'+id+' [value=undo]');
+      const navigation=[];
+      page.on('request',r=>{if(r.isNavigationRequest())navigation.push(r.url())});
+      await press(line(2).locator('[value=more]'));
+      await totals(page,3,700);
+      await press(line(2).locator('.shop-remove'));
+      await totals(page,1,300);
+      assert.match(await page.locator('#removed-2').innerText(),/Удалено · 2 упаковки[\s\S]+10 кг · Арт. FOOD-2/);
+      await press(line(3).locator('[value=less]'));
+      await page.getByText('Корзина пуста',{exact:true}).waitFor();
+      assert.equal(await page.locator('.shop-buy,.shop-step').count(),0);
+      assert.equal(await page.locator('.shop-removed button:visible').count(),2);
+      assert.equal(await page.locator('.ll-cart-count').textContent(),'');
+      await press(undo(2));
+      await totals(page,2,400);
+      assert.equal(await line(2).locator('[name=qty]').inputValue(),'2');
+      await press(line(2).locator('[value=more]'));
+      await totals(page,3,600);
+      await press(undo(3));
+      await totals(page,4,900);
+      assert.match(await line(3).innerText(),/Под обеспечение/);
+      assert.equal(await page.locator('.shop-removed').count(),0);
+      await line(2).locator('[name=qty]').fill('0');
+      await undo(2).waitFor();
+      await press(undo(2));
+      await totals(page,4,900);
+      assert.equal(await line(2).locator('[name=qty]').inputValue(),'3');
+      assert.deepEqual(navigation,[]);
       assert.deepEqual(errors,[]);
     });
   }

@@ -9,10 +9,11 @@ const {chromium}=require('playwright');
 const {catalog}=require('../view');
 const {build}=require('../catalog');
 const {handle}=require('../storefront');
-const {configure,featureKey}=require('../catalogSearch');
+const {configure,featureKey,settings}=require('../catalogSearch');
 const {stores}=require('../../src/cities');
 
 const origin='https://shadow.invalid',style=require('../styles').css;
+const photoUrl=id=>'https://cdn.kotmatros.ru/wa-data/public/shop/products/1/2/images/'+id+'/'+id+'.970.jpg';
 const ready=total=>'.dc-apply[data-total="'+total+'"]:not([aria-busy])';
 async function fixture(t){
   const browser=await chromium.launch({
@@ -30,6 +31,12 @@ async function fixture(t){
     await page.route('**/*',route=>{
       const request=route.request(),url=new URL(request.url());
       if(url.origin!==origin)return route.abort();
+      if(url.pathname.startsWith('/brand-logos/')){
+        const image=require('../catalogBrandLogos').asset(url.pathname);
+        return image?route.fulfill({contentType:image.type,body:image.body}):route.fulfill({status:404});
+      }
+      if(url.pathname.startsWith('/catalog-photo/'))
+        return route.fulfill({contentType:'image/svg+xml',body:'<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"/>'});
       if(['/brand/latin.woff2','/brand/cyrillic.woff2'].includes(url.pathname))
         return route.fulfill({contentType:'font/woff2',body:readFileSync(__dirname+'/../../public/brand/montserrat/'+url.pathname.split('/').pop())});
       if(url.pathname==='/catalog'){
@@ -122,7 +129,7 @@ test('Фильтры поверх каталога. Отмена, пересчё
   }
 });
 
-test('Смена категории обновляет фильтры, плитка и список используют одну выдачу без перехода по фото',async t=>{
+test('Страница товара открывается по фото и названию. Оба способа возврата сохраняют раздел, параметры и вид выдачи',async t=>{
   const open=await fixture(t);
   const rows=[
     {path:['Наполнители','Комкующиеся'],features:[['Материал','Бентонит']]},
@@ -131,7 +138,7 @@ test('Смена категории обновляет фильтры, плит�
     {path:['Ветаптека'],features:[['Назначение','От блох'],['Животное','Для кошек']]},
     {path:['Корма'],features:[['Тип корма','Сухой']]}
   ].map((xmlCatalog,i)=>({
-    id:i+1,sku:'TEST-'+i,brand:'Лига',name:'Товар '+i,cents:10000+i*1000,xmlCatalog,linked:true
+    id:i+1,sku:'TEST-'+i,brand:'Лига',name:'Товар '+i,cents:10000+i*1000,image:photoUrl(i+1),xmlCatalog,linked:true
   }));
   const snapshot=build({source:'test',readOnly:true,expected:rows.length,rows},'test',Date.now());
   for(const role of ['breeder','owner'])for(const width of [390,1440]){
@@ -156,20 +163,53 @@ test('Смена категории обновляет фильтры, плит�
     await pick('param','От клещей',1);
     await dialog.locator('.dc-apply').click();
     await page.locator('.dc-grid .dc-card:only-child[data-product="3"]').waitFor();
-    const url=page.url();
-    const photo=page.locator('.dc-card .dc-photo');
-    await photo.click();
-    await page.locator('.dc-card h2').click();
-    assert.equal(page.url(),url);
-    assert.equal(await page.locator('.dc-detail,.dc-card a').count(),0);
-    await page.locator('[data-view=list]').click();
-    await page.locator('.dc-grid.is-list').waitFor();
-    assert.equal(await page.locator('.dc-grid').count(),1);
+    const results=page.url();
+    const filters=[...new URL(results).searchParams].filter(([key])=>key.startsWith('fx_'));
+    assert.equal(filters.length,2);
+    const card=page.locator('.dc-grid .dc-card:only-child[data-product="3"]');
+    const activate=el=>width<600?el.tap():el.click();
+    async function verifyResults(mode){
+      await card.waitFor();
+      assert.equal(page.url(),results);
+      assert.equal(await page.locator('.dc-grid').count(),1);
+      assert.equal(await page.locator('[data-view="'+mode+'"]').getAttribute('aria-pressed'),'true');
+      assert.equal(await page.locator('.dc-grid.is-list').count(),mode==='list'?1:0);
+      const chips=await page.locator('.dc-chips').textContent();
+      assert.match(chips,/Ветаптека/);
+      assert.match(chips,/От клещей/);
+      assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+    }
+    async function openItem(link){
+      const href=new URL(await link.getAttribute('href'),results);
+      assert.equal(href.pathname,'/catalog');
+      assert.equal(href.searchParams.get('kind'),role);
+      assert.equal(href.searchParams.get('id'),'3');
+      for(const [key,value] of filters)assert.equal(href.searchParams.get(key),value);
+      await activate(link);
+      const heading=page.locator('.dc-detail[data-product="3"] h1');
+      await heading.waitFor();
+      assert.match(await heading.textContent(),/Товар 2/);
+      assert.match(await page.locator('.dc-detail .dc-description').textContent(),/От клещей/);
+      assert.equal(page.url(),href.href);
+      assert.equal(await page.locator('.dc-grid').count(),0);
+      assert.equal(await page.locator('dialog[open]').count(),0);
+      assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+    }
+    await verifyResults('grid');
+    await openItem(card.locator('a.dc-photo[data-dc-link]'));
     await page.reload();
-    await page.locator('.dc-grid.is-list .dc-card:only-child[data-product="3"]').waitFor();
-    assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
-    await page.locator('[data-view=grid]').click();
-    await page.locator('.dc-grid:not(.is-list)').waitFor();
+    await page.locator('.dc-detail[data-product="3"] h1').waitFor();
+    await activate(page.locator('.dc-back'));
+    await verifyResults('grid');
+    await activate(page.locator('[data-view=list]'));
+    await verifyResults('list');
+    await openItem(card.locator('h2 a[data-dc-link]'));
+    await page.goBack();
+    await verifyResults('list');
+    await page.reload();
+    await verifyResults('list');
+    await activate(page.locator('[data-view=grid]'));
+    await verifyResults('grid');
     await page.close();
   }
 });
@@ -197,4 +237,118 @@ test('Длинные параметры XML доступны через стра
   assert.equal(page.url().includes('find_'),false);
   assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
   await page.close();
+});
+
+test('Стрелки с ширины 1024 пикселей листают галерею по кругу без перехода со страницы каталога',async t=>{
+  const open=await fixture(t);
+  const rows=[
+    {id:1,name:'Галерея',image:photoUrl(1),images:[photoUrl(2),photoUrl(3)],cents:10000},
+    {id:2,name:'Один снимок',image:photoUrl(4),cents:15000},
+    {id:3,name:'Фото отсутствует',cents:17500}
+  ];
+  const snapshot=build({source:'test',readOnly:true,expected:rows.length,rows},'test',Date.now());
+  for(const role of ['breeder','owner']){
+    const page=await open(snapshot,role,1440);
+    const path=page.url(),opened=[];
+    page.on('request',request=>{
+      const url=new URL(request.url());
+      if(url.pathname==='/catalog'&&url.searchParams.has('id'))opened.push(url.href);
+    });
+    const gallery=page.locator('.dc-card[data-product="1"] .dc-gallery');
+    const previous=gallery.locator('button.dc-photo-prev[data-slide="-1"]');
+    const next=gallery.locator('button.dc-photo-next[data-slide="1"]');
+    const dots=gallery.locator('[data-image]');
+    const photo=gallery.locator('.dc-photo img');
+    assert.equal(await dots.count(),3);
+    assert.equal(await page.locator('.dc-card:not([data-product="1"]) [data-slide]').count(),0);
+    async function check(i){
+      await dots.nth(i).and(page.locator('[aria-pressed="true"]')).waitFor();
+      assert.equal(await gallery.locator('[data-image][aria-pressed="true"]').count(),1);
+      assert.equal(await photo.getAttribute('src'),await dots.nth(i).getAttribute('data-image'));
+      assert.equal(await photo.getAttribute('srcset'),await dots.nth(i).getAttribute('data-srcset'));
+      assert.equal(page.url(),path);
+      assert.deepEqual(opened,[]);
+    }
+    await check(0);
+    for(const width of [390,1023,1024,1440]){
+      await page.setViewportSize({width,height:760});
+      await gallery.hover();
+      assert.equal(await previous.isVisible(),width>=1024);
+      assert.equal(await next.isVisible(),width>=1024);
+      if(width<1024)continue;
+      for(const mode of ['grid','list']){
+        await page.locator('[data-view="'+mode+'"]').click();
+        await gallery.hover();
+        await previous.click();await check(2);
+        await next.click();await check(0);
+        await next.click();await check(1);
+        await previous.click();await check(0);
+      }
+    }
+    await page.close();
+  }
+});
+
+test('Каждая хлебная крошка и единственная ссылка бренда открывают нужные товары из XML',async t=>{
+  const open=await fixture(t);
+  const rows=[
+    ['Корма','Сухие','Для кошек'],
+    ['Корма','Сухие','Для собак'],
+    ['Корма','Влажные','Для кошек'],
+    ['Лакомства','Сухие','Для кошек']
+  ].map((path,i)=>({
+    id:i+1,sku:'TEST-'+i,name:'Товар '+(i+1),brand:'Старая марка',image:photoUrl(i+1),cents:12300,linked:true,
+    xmlCatalog:{path,vendor:i===0||i===3?'KLATZ!':'Неизвестная марка',features:[]}
+  }));
+  const snapshot=build({source:'test',readOnly:true,expected:rows.length,rows},'test',Date.now());
+  const vendor=settings(snapshot).find(group=>group.kind==='vendor');
+  for(const role of ['breeder','owner'])for(const width of [390,1440]){
+    const hidden=width===390;
+    configure(snapshot,[{key:vendor.key,enabled:!hidden}]);
+    const page=await open(snapshot,role,width);
+    const activate=el=>width<600?el.tap():el.click();
+    const heading=page.locator('.dc-detail[data-product="1"] h1');
+    await activate(page.locator('.dc-grid [data-product="1"] h2 a'));
+    await heading.waitFor();
+    const detailUrl=page.url();
+    const crumbs=page.locator('.dc-crumbs a[data-category]');
+    assert.deepEqual((await crumbs.allTextContents()).map(s=>s.trim()),rows[0].xmlCatalog.path);
+    const brand=page.locator('a.dc-brand');
+    assert.equal(await brand.count(),1);
+    assert.match(await brand.textContent(),/Все товары KLATZ!/);
+    assert.equal(await brand.locator('img').count(),1);
+    await brand.locator('img').evaluate(img=>img.decode());
+    const brandUrl=await brand.getAttribute('href');
+    assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+    async function follow(link,ids,labels){
+      await activate(link);
+      await page.locator('.dc-grid').waitFor();
+      const url=new URL(page.url());
+      assert.equal(url.pathname,'/catalog');
+      assert.equal(url.searchParams.get('kind'),role);
+      assert.equal(url.searchParams.has('id'),false);
+      assert.deepEqual(await page.locator('.dc-grid .dc-card').evaluateAll(cards=>cards.map(el=>+el.dataset.product)),ids);
+      const chips=await page.locator('.dc-chips a').allTextContents();
+      assert.deepEqual(chips.map(label=>label.replace(/ ×$/,'').trim()),labels);
+      assert.equal(await page.locator('#catalog-filters [data-kind=vendor] :checked').count(),
+        !hidden&&labels.includes('KLATZ!')?1:0);
+      await page.goBack();
+      await heading.waitFor();
+      assert.equal(page.url(),detailUrl);
+      assert.equal(await brand.getAttribute('href'),brandUrl);
+    }
+    await follow(crumbs.nth(0),[1,2,3],['Корма']);
+    await follow(crumbs.nth(1),[1,2],['Корма','Сухие']);
+    await follow(crumbs.nth(2),[1],['Корма','Сухие','Для кошек']);
+    await follow(brand.locator('img'),[1,4],['KLATZ!']);
+    await activate(page.locator('.dc-back'));
+    await activate(page.locator('.dc-grid [data-product="2"] h2 a'));
+    await page.locator('.dc-detail[data-product="2"] h1').waitFor();
+    assert.match(await brand.textContent(),/Все товары Неизвестная марка/);
+    assert.equal(await brand.locator('img').count(),0);
+    await activate(brand);
+    await page.locator('.dc-grid').waitFor();
+    assert.deepEqual(await page.locator('.dc-grid .dc-card').evaluateAll(cards=>cards.map(el=>+el.dataset.product)),[2,3]);
+    await page.close();
+  }
 });

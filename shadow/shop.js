@@ -132,10 +132,30 @@ function totalBar(rows,total,action){
 // refreshes a second time before the buyer clicks.
 const reviewOf=cart=>createHash('sha256').update(JSON.stringify(cart.rows.map(
   p=>[p.id,p.identity,p.qty,p.unit,p.current]))).digest('base64url');
-function cartView({cart,kind,hidden}){
-  if(!cart.rows.length)return html`<section class="panel"><h2>Корзина пуста</h2>
-    <p>Выберите товар и фасовку в каталоге.</p><div class="actions"><a href="/catalog?kind=${kind}">Перейти в каталог</a></div></section>`;
-  return html`${stockNote(cart.rows)}<section aria-label="Состав корзины"><ul class="shop-lines">${cart.rows.map(p=>html`
+// Removed lines live in this session only, until restored or superseded
+// by a new selection. Their former positions are shared by all deletions.
+function removeLine(state,line,remember){
+  if(remember){
+    const undo=state.undo??={order:[...state.lines.keys()],removed:new Map()};
+    undo.removed.set(line.id,{line,key:randomUUID()});
+  }else delete state.undo;
+  state.lines.delete(line.id);
+}
+function undoLine({line,key},hidden){
+  return html`<li class="shop-removed" id="removed-${line.id}">
+    <form method="post" action="/cart">${hidden}${field('id',line.id)}${field('key',key)}
+      <span role="status"><b>Удалено · ${countText(line.qty)}</b>
+        <small>${line.name} · ${line.pack} · Арт. ${line.sku}</small></span>
+      <button name="action" value="undo" aria-label="Вернуть в корзину, арт. ${line.sku}">Вернуть</button>
+    </form>
+  </li>`;
+}
+function cartView({cart,kind,hidden,undo}){
+  const rows=new Map(cart.rows.map(row=>[row.id,row]));
+  const lines=rows.size||undo?html`<section aria-label="Состав корзины"><ul class="shop-lines">${(undo?.order||[...rows.keys()]).map(id=>{
+    const p=rows.get(id);
+    if(!p)return undoLine(undo.removed.get(id),hidden);
+    return html`
     <li class="panel" id="line-${p.id}">
       <a class="shop-description" href="${productUrl(kind,p.id)}">${thumb(html,p)}
         <span><b>${p.brand}</b>${p.name}<small>${p.pack} · Арт. ${p.sku}</small></span></a>
@@ -146,14 +166,18 @@ function cartView({cart,kind,hidden}){
           <strong>${rub(p.current*p.qty)}</strong></div>`:html`<p class="alert">Недоступно для заказа</p>`}
         <button class="shop-save" name="action" value="save">Обновить</button>
         <div class="shop-step">
-          <button name="action" value="less" aria-label="Уменьшить количество, арт. ${p.sku}" ${p.qty===1&&'disabled'}>−</button>
-          <input name="qty" type="number" min="1" max="999" step="1" inputmode="numeric"
+          <button name="action" value="less" aria-label="Уменьшить количество, арт. ${p.sku}">−</button>
+          <input name="qty" type="number" min="0" max="999" step="1" inputmode="numeric"
             aria-label="Количество упаковок, арт. ${p.sku}" value="${p.qty}" required>
           <button name="action" value="more" aria-label="Увеличить количество, арт. ${p.sku}" ${p.qty===999&&'disabled'}>+</button>
         </div>
         <button class="shop-remove" name="action" value="remove" formnovalidate>Удалить</button>
       </form>
-    </li>`)}</ul></section>
+    </li>`;
+  })}</ul></section>`:'';
+  if(!rows.size)return html`${lines}<section class="panel"><h2>Корзина пуста</h2>
+    <p>Выберите товар и фасовку в каталоге.</p><div class="actions"><a href="/catalog?kind=${kind}">Перейти в каталог</a></div></section>`;
+  return html`${stockNote(cart.rows)}${lines}
     <a class="shop-more" href="/catalog?kind=${kind}">＋ Добавить товары</a>
     ${cart.error&&html`<p role="alert">${cart.error}</p>`}
     ${!cart.missing&&Number.isSafeInteger(cart.total)&&cart.total<1e14&&(!cart.error||cart.changed)&&
@@ -235,6 +259,7 @@ function repeatPurchase(state,order,snapshot,products,kind){
   }
   if(rows.length===skipped.length)return false;
   state.lines=lines;
+  delete state.undo;
   if(!order.mirrored)order.repeatKey=randomUUID();
   delete state.quote;
   state.notice=html`<p class="shop-notice" role="status">Перенесено позиций из заказа № ${order.number} ·
@@ -269,7 +294,7 @@ async function prepare(b,quote,cart,desk){
   if(!fields.city||!fields.street)return {error:'Укажите населённый пункт, улицу и дом.'};
   return {fields,receiving:'Курьером · '+fields.city};
 }
-async function handle({session,orderAccess,orders,role,kind,path,post,b,snapshot,availability,checkout,desk,sid,send,redirect,current,historyFilter,cityNonce,storage,cartUpdate}){
+async function handle({session,orderAccess,orders,role,kind,path,post,b,snapshot,availability,checkout,desk,sid,send,redirect,current,historyFilter,cityNonce,storage,cartUpdate,catalogAction}){
   const working=!!(orderAccess&&orders);
   const active=()=>current()&&Object.hasOwn(kinds,kind)&&role===kind&&session.role===kind&&
     (!session.shop||session.shop.kind===kind);
@@ -294,7 +319,8 @@ async function handle({session,orderAccess,orders,role,kind,path,post,b,snapshot
   const orderToRepeat=repeatDocument?history.forRepeat(session,b.ref):
     repeating&&state.history.find(row=>!row.mirrored&&row.number===idOf(b.id));
   if(repeatDocument&&!orderToRepeat)return send(403);
-  const products=productIndex(snapshot,state.lines,path==='/cart/add'&&idOf(b?.id),orderToRepeat);
+  const restoring=post&&path==='/cart'&&b.action==='undo';
+  const products=productIndex(snapshot,state.lines,(path==='/cart/add'||restoring)&&idOf(b?.id),orderToRepeat);
   const {orderWarehouse}=session;
   const priced=()=>priceCart(state.lines,snapshot,kind,products,availability?.stocks,session.orderWarehouse);
   const cart=priced();
@@ -302,10 +328,10 @@ async function handle({session,orderAccess,orders,role,kind,path,post,b,snapshot
     const view=html`<div class="shop-cart" data-cart-count="${size(session)}" data-warehouse="${session.orderWarehouse}">
       ${!post&&path==='/cart'&&state.lines.size>0&&state.notice}
       ${error&&html`<p role="alert">${error}</p>`}
-      ${cartView({cart:cartUpdate||orderWarehouse!==session.orderWarehouse?priced():cart,kind,hidden})}</div>`;
+      ${cartView({cart:cartUpdate||orderWarehouse!==session.orderWarehouse?priced():cart,kind,hidden,undo:state.undo})}</div>`;
     if(cartUpdate)return active()?send(error?status:200,view.content):send(403);
     return page('Корзина',html`${picker(session,'/cart',cityNonce)}${view}
-      ${cityNonce&&html`<script src="/cartClient.js?v=2" nonce="${cityNonce}" defer></script>`}`,error?status:200);
+      ${cityNonce&&html`<script src="/cartClient.js?v=3" nonce="${cityNonce}" defer></script>`}`,error?status:200);
   };
   if(!post&&path==='/cart'){
     const result=showCart();
@@ -325,11 +351,11 @@ async function handle({session,orderAccess,orders,role,kind,path,post,b,snapshot
   }
   if(post&&(path==='/cart/add'||path==='/cart')){
     const add=path==='/cart/add';
-    if(!allowed(b,add?['id','results']:b.action==='accept'?['action','review']:['action','qty','id','results','expected']))return send(400);
+    if(!allowed(b,add?['id','results']:restoring?['action','id','key']:b.action==='accept'?['action','review']:['action','qty','id','results','expected']))return send(400);
     const results=b.results===undefined?null:catalogReturn(b.results,kind);
     if(b.results!==undefined&&(!results||!add&&!['less','more'].includes(b.action)))return send(400);
     const id=idOf(b.id),line=state.lines.get(id);
-    if(!add&&b.action!=='accept'&&(cartUpdate||b.expected!==undefined)&&(!line||String(line.qty)!==b.expected))
+    if(!add&&!restoring&&b.action!=='accept'&&(cartUpdate||b.expected!==undefined)&&(!line||String(line.qty)!==b.expected))
       return showCart('Корзина уже изменилась. Проверьте количество.');
     if(add){
       const p=products.get(id);
@@ -338,16 +364,29 @@ async function handle({session,orderAccess,orders,role,kind,path,post,b,snapshot
       const qty=(line?.qty||0)+1;
       if(!validQty(qty)||!line&&state.lines.size>=limit)return showCart('Слишком много товаров в корзине.',422);
       state.lines.set(id,rowOf(p,kind,qty));
+      delete state.undo;
+    }else if(restoring){
+      const removed=state.undo?.removed.get(id),p=products.get(id);
+      if(!removed||removed.key!==b.key||line||state.lines.size>=limit)
+        return showCart('Корзина уже изменилась. Проверьте состав.');
+      if(!samePack(p,removed.line)||!canBuy(snapshot,p,kind))
+        return showCart('Не удалось вернуть эту фасовку. Проверьте её в каталоге.');
+      // Keep the reviewed unit price. A feed change requires the normal
+      // price confirmation before the restored cart may be checked out.
+      state.lines.set(id,removed.line);
+      state.undo.removed.delete(id);
+      state.lines=new Map(state.undo.order.filter(i=>state.lines.has(i)).map(i=>[i,state.lines.get(i)]));
+      if(!state.undo.removed.size)delete state.undo;
     }else if(b.action==='accept'){
       if(!cart.changed||cart.missing||b.review!==reviewOf(cart))return showCart('Цены или состав изменились. Проверьте корзину ещё раз.');
       for(const row of cart.rows)state.lines.get(row.id).unit=row.current;
-    }else if(line&&b.action==='remove')state.lines.delete(id);
+    }else if(line&&(b.action==='remove'||b.action==='save'&&b.qty==='0'))removeLine(state,line,true);
     else if(line&&['save','more','less'].includes(b.action)){
       if(!/^[1-9]\d{0,2}$/.test(b.qty))return showCart('Укажите от 1 до 999 упаковок.',422);
       const qty=Number(b.qty);
       if(b.action!=='save'&&line.qty!==qty)return showCart('Количество изменилось. Проверьте корзину.');
       const next=qty+(b.action==='more'?1:b.action==='less'?-1:0);
-      if(next===0&&b.action==='less')state.lines.delete(id);
+      if(next===0&&b.action==='less')removeLine(state,line,!catalogAction&&!results);
       else if(validQty(next))line.qty=next;
       else return showCart('Укажите от 1 до 999 упаковок.',422);
     }else return send(400);
@@ -413,6 +452,7 @@ async function handle({session,orderAccess,orders,role,kind,path,post,b,snapshot
         pickup_location:prepared.pickup&&{...prepared.pickup,point:prepared.point}}};
       const created=await orders.submit({channel:'shop',session:orderAccess,key:b.key,buyer:{id,kind},record,snapshot});
       state.lines.clear();
+      delete state.undo;
       delete state.quote;
       storage?.save();
       return active()?redirect(created.path):send(403);
@@ -420,6 +460,7 @@ async function handle({session,orderAccess,orders,role,kind,path,post,b,snapshot
     state.history.unshift({number:++state.sequence,date:new Date().toISOString(),total:cart.total,
       items:cart.rows,orderWarehouse:quote.orderWarehouse,repeatKey:randomUUID(),point:prepared.point,receiving:prepared.receiving,payment:prepared.fields.payment});
     state.lines.clear();
+    delete state.undo;
     state.showTrial=true;
     delete state.quote;
     storage?.save();

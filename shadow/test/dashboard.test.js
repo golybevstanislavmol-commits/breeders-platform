@@ -31,8 +31,9 @@ test('У владельца свой питомец, проверенные да
   assert.match(go('/account').body,/Феликс/);
   assert.doesNotMatch(go('/account').body,/Приглашённые семьи|Создать заказ/);
   assert.equal(post({action:'favorite',id:'4'}).code,422);
-  assert.equal(post({action:'favorite',id:'3'}).to,'/profile#favorites');
-  assert.match(go('/profile').body,/Корм &amp; коты/);
+  assert.equal(post({action:'favorite',id:'3'}).to,'/favorites');
+  assert.match(go('/profile').body,/id="favorites" href="\/favorites">Избранное · 1/);
+  assert.doesNotMatch(go('/profile').body,/Корм &amp; коты|name="favoriteState"/);
   assert.deepEqual(profile.favorites,[3]);
   post({action:'favorite',id:'3'});
   assert.deepEqual(profile.favorites,[]);
@@ -90,6 +91,9 @@ test('В кабинете каждой роли один набор действ
     assert.equal(count(/href="\/orders\/42#invoice"/g),Number(role==='admin'),role);
     assert.equal(count(/href="\/history\/review"/g),Number(role==='admin'),role);
     assert.equal(count(/href="\/profile#street"/g),Number(roles.shopper(role)),role);
+    assert.equal(count(/href="\/favorites"/g),Number(roles.shopper(role)),role);
+    assert.equal(roles.allowed(role,'/favorites',false,new URLSearchParams()),roles.shopper(role));
+    assert.equal(roles.allowed(role,'/favorites',true),false);
     if(roles.staff(role)){
       assert.equal(count(/class="ll-order-line"/g),2);
       assert.equal(count(/data-phone="search"/g),1);

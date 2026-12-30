@@ -108,7 +108,7 @@ async function cartCheck(snapshot,identity,attach){
   for(const favoriteState of ['1','1','0','0']){
     const result=dashboard.show({path:'/profile',profile,snapshot,post:true,b:{action:'favorite',favoriteState,id,token},
       send:()=>false,redirect:to=>to});
-    if(result!=='/profile#favorites')return false;
+    if(result!=='/favorites')return false;
     const body=require('./storefront').action({snapshot,role,profile,token,id}).content;
     if(!['data-dc-fragment="action"','data-actions="'+id+'"','data-cart-count="2"','name="qty" value="2"',
       'class="dc-cost"><strong>'+rub(pack[role])+'</strong>','class="dc-amount">'+rub(2*pack[role])+'</strong>',
@@ -125,8 +125,8 @@ function accountPage(role,store,snapshot,token,index){
     lead:['/team','/applications','/manager/v2-orders','/profile'],
     manager:['/applications','/manager/v2-orders','/profile'],
     applicant:['/application','/club'],
-    breeder:['/profile','/catalog','/cart','/purchases'],
-    owner:['/profile','/catalog','/cart','/purchases']
+    breeder:['/profile','/favorites','/catalog','/cart','/purchases'],
+    owner:['/profile','/favorites','/catalog','/cart','/purchases']
   };
   return dashboard.show({path:'/account',profile,store,index,snapshot,post:false,applicationBox:{get:()=>null},
     send:(code,body)=>code===200&&body.includes('Мой кабинет')&&pages[role].every(p=>body.includes('href="'+p+'"'))&&
@@ -218,8 +218,10 @@ async function check({desk,store,snapshot,status,checkout,index}){
     const session={role:kind,token,personal:{entries:[],favorites:[]},favorites:[]};
     const profile=b=>dashboard.show({path:'/profile',profile:session,post:!!b,b,snapshot,
       send:(code,body)=>code===200&&body,redirect:path=>path});
-    out[kind+'Profile']=profile({action:'favorite',id:String(pack.id)})==='/profile#favorites'&&
-      profile().includes('/catalog?kind='+kind+'&amp;id='+pack.id+'"')&&
+    out[kind+'Profile']=profile({action:'favorite',id:String(pack.id)})==='/favorites'&&
+      profile().includes('href="/favorites"')&&
+      views.catalog({snapshot,role:kind,token,profile:session,favoritesPage:true,query:new URLSearchParams()})
+        .includes('data-product="'+pack.id+'"')&&
       profile({action:'add',title:'Проверка',day:'2027-04-01'})==='/profile#records'&&
       profile().includes('Проверка')&&profile().includes(kind==='owner'?'Календарь ухода':'Приглашённые семьи');
     const step=async(path,b)=>{
@@ -262,7 +264,7 @@ async function cityCheck({snapshot,availability,role,token,pack,options,cities})
     const filtered=require('./catalogSearch').search(snapshot,role,{stock:'yes'},availability.stocks,w.id);
     if(!filtered.list.every(p=>availability.stocks.get(p.id)?.[w.id]>0))return false;
     const detail=views.catalog({snapshot,role,token,profile,availability,query:new URLSearchParams({kind:role,id})});
-    const favorites=dashboard.show({path:'/profile',profile,snapshot,availability,send:(code,body)=>code===200?body:''});
+    const favorites=views.catalog({snapshot,role,token,profile,availability,favoritesPage:true,query:new URLSearchParams()});
     const cityList=body=>{
       const group=body.match(/<form class="shop-city"[^>]*>(.*?)<\/form>/s)?.[1];
       return group&&group.includes('<select name="orderWarehouse"')&&!/<button|Применить/.test(group)&&

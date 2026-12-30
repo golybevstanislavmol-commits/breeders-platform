@@ -3,7 +3,7 @@
 const test=require('node:test');
 const assert=require('node:assert/strict');
 const {build}=require('../catalog');
-const {settings,configure,featureKey,search}=require('../catalogSearch');
+const {settings,configure,featureKey,search,productNavigation}=require('../catalogSearch');
 const {products}=require('../deskLookup');
 
 const size=featureKey('Размер породы'),purpose=featureKey('Назначение');
@@ -223,4 +223,55 @@ test('Управление категориями и всеми XML-параме
   assert.deepEqual(details.filter(d=>d.label==='Возраст').map(d=>d.value),['Для взрослых','Для котят']);
   configure(s,[]);
   assert.deepEqual(settings(s),before);
+});
+
+test('Хлебные крошки ведут в точную ветку. Бренд, в том числе скрытый в фильтрах, открывает все разделы',()=>{
+  const brand='Чай & корм + %';
+  const rows=[
+    ['Корма','Сухие','Для кошек'],
+    ['Корма','Сухие','Для собак'],
+    ['Корма','Влажные','Для кошек'],
+    ['Другое','Сухие','Для кошек']
+  ].map((path,i)=>item(i+1,[],{brand:'Устарело',xmlCatalog:{path,vendor:brand,features:i===1?[['Бренд','Особая марка']]:[]}}));
+  rows.push(item(5,[],{brand,xmlCatalog:null}));
+  const s=build({rows,source:'test',readOnly:true,expected:rows.length},'test',0);
+  const nav=(i=0)=>productNavigation(s,s.products[i]);
+  assert.deepEqual(nav(4),{categories:[],brand:null});
+  assert.deepEqual(nav().categories.map(v=>v.label),['Корма','Сухие','Для кошек']);
+  assert.equal(nav().brand.label,brand);
+  assert.equal(nav(1).brand.label,'Особая марка');
+  const visibleBrandKey=settings(s).find(g=>g.label==='Бренд').key;
+  assert.ok(nav().brand.params.has(visibleBrandKey));
+  for(const role of ['breeder','owner']){
+    configure(s,[]);
+    const ids=link=>search(s,role,new URLSearchParams(link.params.toString())).list.map(p=>p.id);
+    const links=nav();
+    assert.deepEqual(links.categories.map(ids),[[1,2,3],[1,2],[1]]);
+    assert.deepEqual(links.categories.map(v=>v.params.size),[1,2,3]);
+    assert.ok(links.categories.concat(links.brand).every(link=>!link.params.has('kind')));
+    assert.deepEqual(ids(links.brand),[1,3,4]);
+    assert.deepEqual(ids(nav(1).brand),[2]);
+    assert.deepEqual(nav(3).categories.map(ids),[[4],[4],[4]]);
+    configure(s,[{key:section,enabled:false},{key:visibleBrandKey,enabled:false}]);
+    assert.deepEqual(nav().categories.map(ids),[[1,2,3]]);
+    const disabled=nav().brand;
+    assert.equal(disabled.params.get('brand'),brand);
+    assert.deepEqual(ids(disabled),[1,3,4]);
+    assert.deepEqual(ids(links.brand),[1,3,4]);
+    assert.equal(group(search(s,role,disabled.params),visibleBrandKey),undefined);
+    configure(s,[{key:dept,enabled:false}]);
+    assert.deepEqual(nav().categories,[]);
+    assert.deepEqual(ids(disabled),[1,3,4]);
+  }
+});
+
+test('Без XML переход использует явную категорию и марку, без угадывания по названию',()=>{
+  const s=sample();
+  const p=s.products[0],links=productNavigation(s,p);
+  assert.equal(links.brand.params.get('brand'),p.brand);
+  assert.deepEqual(links.categories.map(v=>v.label),['Сухой корм']);
+  assert.equal(links.categories[0].params.get('category'),'dry');
+  assert.deepEqual(productNavigation(s,{...p,category:null,brand:null}),{categories:[],brand:null});
+  configure(s,[{key:'category',enabled:false}]);
+  assert.equal(productNavigation(s,p).categories.length,0);
 });

@@ -26,6 +26,7 @@ function allowed(role,path,post,query){
   if(path==='/history/report')return !post&&(role==='lead'||role==='admin');
   if(path==='/account')return !post;
   if(path==='/club')return role==='applicant';
+  if(path==='/favorites')return !post&&shopper(role);
   if(path==='/profile')return shopper(role)||manager(role);
   if(path==='/shop-city')return post&&shopper(role);
   if(!post&&path==='/')return true;

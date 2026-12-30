@@ -174,11 +174,46 @@ function create(docs,visible,config){
       if(!defs[key])continue;
       const retained=active.filter(k=>!traits.has(k)||levels.slice(0,level+1).includes(k));
       if(retained.length<active.length){
-        const filterDefs=Object.fromEntries([...retained,key].map(k=>[k,defs[k]]));
+        const filterDefs=Object.fromEntries([...retained,key].map(k=>[k,applied.filterDefs[k]]));
         facets[key]=C.filterProducts(subset,{...applied,filterDefs}).facets[key];
       }
       if(!applied[key]?.length)break;
     }
+  }
+  const brandKey=xml&&labels.get('Бренд'),brandField=traits.get(brandKey);
+  function productNavigation(p){
+    const categories=[],path=new URLSearchParams();
+    const result={categories,brand:null};
+    if(!xml){
+      if(ordered.some(g=>g.key==='category'&&g.enabled)&&Object.hasOwn(C.CATEGORIES,p.category)){
+        categories.push({label:C.CATEGORIES[p.category],params:new URLSearchParams({category:p.category})});
+      }
+      if(p.brand)result.brand={label:p.brand,params:new URLSearchParams({brand:p.brand})};
+      return result;
+    }
+    if(!details.has(p.id))return result;
+    // A repeated child name is only meaningful under its complete parent
+    // path. Never skip a hidden parent and link to a different branch.
+    for(const key of levels){
+      const def=defs[key],value=def?.of(null,p)[0];
+      if(!value)break;
+      path.set(key,value);
+      categories.push({label:def.name(value),params:new URLSearchParams(path)});
+    }
+    const code=brandField?.of(null,p)[0];
+    if(code){
+      const label=brandField.name(code);
+      if(label)result.brand={label,params:new URLSearchParams(defs[brandKey]?{[brandKey]:code}:{brand:label})};
+    }
+    return result;
+  }
+  function searchDefs(f){
+    // A hidden brand filter still allows a direct brand link via the old
+    // brand query key. Match the XML label, never the possibly stale DB one.
+    if(!brandField||f.qs||!f.brand?.length)return defs;
+    const {tokens}=dynamic.get(brandKey);
+    if(!f.brand.every(v=>brandField.allowed(tokens.get(v)?.[0],false)))return defs;
+    return {...defs,brand:{...C.FILTERS.brand,of:(_,p)=>brandField.of(_,p).map(brandField.name)}};
   }
   configure([]);
   function settings(){
@@ -186,6 +221,11 @@ function create(docs,visible,config){
       ({key,label,enabled,highlight,detail,canDetail,canFilter,count,valuesCount,example,...(xml&&{kind,level})}));
   }
   function parse(params,f,desk){
+    // Also preserve product links shared before the filter was hidden.
+    if(!desk&&brandField&&!defs[brandKey]){
+      const saved=params.getAll(brandKey).filter(code=>brandField.allowed(code,false));
+      if(saved.length)f.brand=[...new Set(saved)].slice(0,30).map(brandField.name);
+    }
     for(const [key,def] of Object.entries(defs)){
       if(!def.allowed)continue;
       const max=!desk&&levels.includes(key)?1:30;
@@ -196,7 +236,7 @@ function create(docs,visible,config){
     }
     return f;
   }
-  return {settings,configure,parse,standard,details,labels,visibleGroups,departmentOptions,xml,
+  return {settings,configure,parse,standard,details,labels,visibleGroups,departmentOptions,productNavigation,searchDefs,xml,
     get defs(){return defs},get filters(){return ordered}};
 }
 module.exports={create,featureKey,publicFeatures};

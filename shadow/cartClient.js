@@ -14,7 +14,7 @@
   const field=form=>form.elements.namedItem('qty');
   function limits(input){
     const n=input.valueAsNumber;
-    input.form.querySelector('[value=less]').disabled=!(n>1);
+    input.form.querySelector('[value=less]').disabled=!(n>0);
     input.form.querySelector('[value=more]').disabled=!(n<999);
   }
   function problem(text,reload=false){
@@ -38,6 +38,10 @@
       lines.length===incoming.length&&lines.every((line,i)=>line.id===incoming[i].id)){
       lines.forEach((line,i)=>{
         const row=incoming[i],form=line.querySelector('form');
+        if(line.matches('.shop-removed')){
+          line.replaceWith(row);
+          return;
+        }
         form.inert=false;
         const input=field(form),qty=row.querySelector('[name=qty]').value;
         input.defaultValue=qty;
@@ -72,6 +76,8 @@
         pending.delete(form);
         const data=new URLSearchParams(new FormData(form));
         data.set('action',action);
+        const removing=action==='remove'||action==='save'&&data.get('qty')==='0';
+        if(removing||action==='undo')form.inert=true;
         const response=await fetch('/cart',{method:'POST',body:data,headers:{'X-LL-Cart':'update'},
           redirect:'error',credentials:'same-origin',keepalive:true});
         const template=document.createElement('template');
@@ -90,7 +96,14 @@
         // A later press on this line starts from the confirmed quantity,
         // even if the input already contains a subsequent edit.
         if(input&&action!=='remove')form.elements.namedItem('expected').value=data.get('qty');
-        if(!pending.size)show(next);
+        if(!pending.size){
+          show(next);
+          if(removing||action==='undo'){
+            const row=document.getElementById((removing?'removed-':'line-')+data.get('id'));
+            row?.scrollIntoView({block:'nearest'});
+            if(removing)row?.querySelector('button')?.focus({preventScroll:true});
+          }
+        }
       }
       return true;
     }catch{
@@ -127,8 +140,8 @@
   cart.addEventListener('submit',event=>{
     event.preventDefault();
     const form=event.target,action=event.submitter?.value||'save',input=field(form);
-    if(action==='remove'){
-      queue(form,'remove');
+    if(action==='undo'||action==='remove'||action==='less'&&input.valueAsNumber===1){
+      queue(form,action==='undo'?'undo':'remove');
       form.inert=true;
       return;
     }

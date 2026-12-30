@@ -24,23 +24,32 @@ function fixture(role='owner'){
     path:'/cart/add',post:true,b:{token,kind:role,id}});
   const grid=query=>render({...ctx,query:new URLSearchParams(query)}).content;
   const fragment=(id='2')=>action({...ctx,id}).content;
-  return {snapshot,profile,settings,favorite,add,grid,fragment};
+  const saved=()=>render({...ctx,favoritesPage:true}).content;
+  return {snapshot,profile,settings,favorite,add,grid,fragment,saved};
 }
 
 for(const role of ['owner','breeder']){
   test(role+' · Повторное сохранение или удаление избранного сохраняет заданное состояние',()=>{
-    const {snapshot,profile,settings,favorite,fragment}=fixture(role);
+    const {snapshot,profile,settings,favorite,fragment,saved}=fixture(role);
     assert.match(fragment(),/name="favoriteState" value="1"[^<]*<button [^>]*value="favorite" aria-pressed="false"/);
-    for(let i=0;i<2;i++)assert.equal(favorite('1').to,'/profile#favorites');
+    for(let i=0;i<2;i++)assert.equal(favorite('1').to,'/favorites');
     assert.deepEqual(profile.favorites,[2]);
     assert.match(fragment(),/name="favoriteState" value="0"[^<]*<button [^>]*value="favorite" aria-pressed="true"/);
-    assert.match(settings().body,/name="favoriteState" value="0"[\s\S]*value="favorite">Убрать/);
+    assert.doesNotMatch(settings().body,/name="favoriteState"/);
+    assert.match(saved(),/<h1>Избранное<\/h1>/);
+    assert.match(saved(),/name="returnTo" value="\/favorites"/);
+    assert.deepEqual(saved().match(/data-actions="\d+"/g),['data-actions="2"']);
+    assert.match(saved(),/name="favoriteState" value="0"[^<]*<button [^>]*value="favorite" aria-pressed="true"/);
     for(const state of ['','yes','01',' 0',null,['1']])assert.equal(favorite(state).code,422);
     assert.deepEqual(profile.favorites,[2]);
     snapshot.products.splice(1,1);
-    for(let i=0;i<2;i++)assert.equal(favorite('0').to,'/profile#favorites');
+    assert.match(saved(),/Товар недоступен[\s\S]+value="favorite">Убрать из избранного/);
+    assert.doesNotMatch(saved(),/data-actions="/);
+    for(let i=0;i<2;i++)assert.equal(favorite('0').to,'/favorites');
     assert.equal(favorite('1').code,422);
     assert.deepEqual(profile.favorites,[]);
+    assert.match(saved(),/В избранном пока пусто/);
+    assert.doesNotMatch(saved(),/Товар недоступен/);
     assert.match(fragment(),/Избранное · 0/);
     assert.doesNotMatch(fragment(),/dc-actions/);
   });

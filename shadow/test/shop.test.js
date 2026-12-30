@@ -414,3 +414,35 @@ test('Изменение количества возвращает к выдач
     assert.equal(session.role,role);
   }
 });
+
+test('Восстановление из пустой корзины проверяет товар, цену и отменяет прежнее оформление',async()=>{
+  for(const role of ['owner','breeder']){
+    const {go,p,session,add,review,purchases}=byCity(role);
+    await add();await add();await add();
+    const old=await review();
+    await go('/cart',{action:'save',id:'11',qty:'0',expected:'3'});
+    const empty=(await go('/cart')).body;
+    assert.match(empty,/Удалено · 3 упаковки/);
+    assert.match(empty,/Корм &lt;test&gt; · 3 кг · Арт. P-11/);
+    assert.match(empty,/Корзина пуста/);
+    const undo={action:'undo',id:'11',key:empty.match(/name="key" value="([^"]+)"/)[1]};
+    p.pack='5 кг';
+    assert.equal((await go('/cart',undo)).status,409);
+    assert.equal(size(session),0);
+    p.pack='3 кг';
+    p[role]+=100;
+    assert.equal((await go('/cart',undo)).location,'/cart');
+    assert.equal(size(session),3);
+    const result=(await go('/cart')).body;
+    assert.doesNotMatch(result,/value="undo"/);
+    assert.match(result,/Санкт-Петербург · 1 шт\. · Под обеспечение · 2 из 3 шт\./);
+    assert.match(result,/Принять новые цены/);
+    assert.equal((await go('/cart',{action:'accept',review:result.match(/name="review" value="([^"]+)"/)[1]})).status,303);
+    assert.equal((await go('/checkout',old)).status,409);
+    assert.equal(purchases.length,0);
+    await go('/cart',{action:'save',id:'11',qty:'1'});
+    await go('/cart',{action:'less',id:'11',qty:'1'});
+    assert.match((await go('/cart')).body,/value="undo"/);
+    assert.equal(size(session),0);
+  }
+});

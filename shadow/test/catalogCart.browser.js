@@ -97,7 +97,7 @@ async function summary(page,quantity,rubles,favorites){
   await links.waitFor();
   assert.equal(await page.locator('.ll-cart-count').textContent(),String(quantity));
   assert.equal((await links.locator('.dc-amount').textContent()).replace(/\s+/gu,''),rubles+'₽');
-  assert.equal((await links.locator('a[href="/profile#favorites"]').textContent()).trim(),'Избранное · '+favorites);
+  assert.equal((await links.locator('a[href="/favorites"]').textContent()).trim(),'Избранное · '+favorites);
 }
 
 for(const role of ['owner','breeder'])test('Корзина и избранное · быстрые действия, фасовки, две вкладки и новый вход · '+role,async t=>{
@@ -196,8 +196,36 @@ for(const role of ['owner','breeder'])test('Корзина и избранное
   assert.equal(await again.locator('#line-2 [name=qty]').inputValue(),'5');
   assert.equal(await again.locator('#line-3 [name=qty]').inputValue(),'1');
   assert.equal((await again.locator('.shop-bar strong').innerText()).replace(/\s+/gu,''),'1300₽');
-  await again.goto(origin+'/profile#favorites');
-  assert.deepEqual(await again.locator('#favorites [name=id]').evaluateAll(inputs=>inputs.map(el=>el.value)),['2']);
+  await again.goto(catalog);
+  await press(again.locator('.dc-links a[href="/favorites"]'));
+  const saved=again.locator('.dc-saved');
+  await saved.waitFor();
+  assert.equal(again.url(),origin+'/favorites');
+  assert.equal(await again.title(),'Избранное · ЛигаЛап');
+  assert.deepEqual(await saved.locator('.dc-card').evaluateAll(items=>items.map(el=>el.dataset.product)),['2']);
+  assert.equal(await saved.locator('.dc-step b').textContent(),'5');
+  await press(saved.locator('h2 a'));
+  await again.locator('.dc-detail[data-product="2"]').waitFor();
+  assert.equal(await again.locator('.dc-back').getAttribute('href'),'/favorites');
+  await press(again.locator('.dc-back'));
+  await saved.waitFor();
+  await writes(again,['/profile'],()=>press(favorite(again)));
+  await saved.locator('.dc-empty').waitFor();
+  assert.equal(await saved.locator('.dc-card').count(),0);
+  await again.reload();
+  await saved.locator('.dc-empty').waitFor();
+  await summary(again,6,1300,0);
+  // The saved pack alone must be added, even if the cart contains its sibling.
+  await again.goto(catalog+'?id=1');
+  await writes(again,['/profile'],()=>press(again.locator('[data-item="1"] .dc-favorite button')));
+  await press(again.locator('.dc-links a[href="/favorites"]'));
+  await saved.locator('[data-item="1"]').waitFor();
+  await writes(again,['/cart/add'],()=>press(saved.locator('.dc-add button')));
+  await summary(again,7,1400,1);
+  assert.equal(await saved.locator('.dc-step b').textContent(),'1');
+  await writes(again,['/cart'],()=>press(saved.locator('[value="less"]')));
+  await saved.locator('.dc-add button').waitFor();
+  await summary(again,6,1300,1);
 
   // The cart link leaves the catalog entirely. Do not let the next
   // document read the previous state while the final decrement is held.

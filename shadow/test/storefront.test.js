@@ -42,7 +42,7 @@ test('Адаптивный каталог показывает одну карт
   assert.ok(body.includes('data-original="'+rows[1].image+'"'));
   assert.doesNotMatch(body,/(?:src|srcset|data-image)="https?:/);
   assert.match(body,/Под обеспечение/);assert.match(sku,/654 шт\./);
-  assert.match(body,/1 980 ₽/);assert.doesNotMatch(body,/href="[^"]*[?;]id=/);
+  assert.match(body,/1 980 ₽/);assert.match(body,/href="[^"]*[?;]id=2"/);
   assert.doesNotMatch(body,/2 950 ₽|invalid\.example|9000|fake-token|action="\/(?:cart|profile)/);
   assert.ok(!body.includes(rows[1].onec_ref));
   assert.match(body,/Поиск по брендам/);assert.match(body,/Вес от/);
@@ -56,8 +56,10 @@ test('Плитки показывают полное название и наб�
   const title='Корм сухой полнорационный для взрослых кошек с чувствительным пищеварением с индейкой, курицей и тыквой';
   snapshot.products[1].name=title;
   const {body}=go('q=T-101');
-  assert.ok(body.includes('<h2><b>KLATZ!</b> '+title+'</h2>'));
-  assert.doesNotMatch(body,/<a class="dc-photo"|<h2><a |Подробнее →/);
+  assert.ok(body.includes('<b>KLATZ!</b> '+title+'</a></h2>'));
+  assert.match(body,/<a class="dc-photo" data-dc-link href="[^"]*id=2"/);
+  assert.match(body,/<h2><a href="[^"]*id=2" data-dc-link>/);
+  assert.doesNotMatch(body,/Подробнее →/);
   const pane=body.split('data-item="2"')[1].split('class="dc-packs"')[0];
   const cover=pane.match(/<img [^>]+>/)[0];
   assert.match(cover,/src="\/catalog-photo\/[a-f0-9]{32}\/500\.webp"/);
@@ -86,8 +88,7 @@ test('Подсказки с ценой от и интерпретацией не
   assert.match(body,/dc-smart/);assert.match(body,/KLATZ!/);
   assert.match(body,/400 г \/ 10 кг/);assert.match(body,/от 225 ₽/);
   assert.match(body,/Все результаты →/);
-  assert.match(body,/href="[^"]*[;?]q=T-10[01]"[^>]*dc-option-product/);
-  assert.doesNotMatch(body,/href="[^"]*[;?]id=/);
+  assert.match(body,/href="[^"]*[;?]id=[12]"[^>]*dc-option-product/);
   assert.match(body,/<img src="\/catalog-photo\/[a-f0-9]{32}\/160\.webp"/);
   assert.ok(body.includes('data-original="'+rows[1].image+'"'));
   assert.doesNotMatch(body,/fake-token|1 980|invalid\.example|onec_ref/);
@@ -127,7 +128,7 @@ test('Город, поиск и переходы покупателя наход
     for(const page of [catalog({snapshot,role,profile,token:'local'}),go('q=T-101').body]){
       assert.equal((page.match(/<header /g)||[]).length,1);
       const header=page.match(/<header [^>]*>.*?<\/header>/s)[0];
-      for(const marker of ['class="dc-search"','class="shop-city"','class="ll-nav"','href="/profile#favorites"','href="/cart"']){
+      for(const marker of ['class="dc-search"','class="shop-city"','class="ll-nav"','href="/favorites"','href="/cart"']){
         assert.equal(page.split(marker).length,2);
         assert.ok(header.includes(marker));
       }
@@ -144,7 +145,7 @@ test('Один переход в корзину и избранное, стои�
     Object.assign(snapshot.products[2],{name:'Наполнитель',pack:'10 л'});
     const page=catalog({snapshot,role,profile,token:'local'}).replaceAll('\u00a0',' ');
     assert.equal((page.match(/href="\/cart"/g)||[]).length,1);
-    assert.equal((page.match(/href="\/profile#favorites"/g)||[]).length,1);
+    assert.equal((page.match(/href="\/favorites"/g)||[]).length,1);
     assert.match(page,/306,67 ₽\/кг/);
     assert.doesNotMatch(page.split('data-item="3"')[1].split('</article>')[0],/₽\/кг/);
   }

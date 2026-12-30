@@ -91,9 +91,9 @@
     },{rootMargin:'280px'});
     observer.observe(more);
   }
-  async function load(path,operation='navigate'){
+  async function load(path,operation='navigate',originCard){
     const u=new URL(path,location.href);
-    if(u.origin!==location.origin||u.pathname!=='/catalog')return;
+    if(u.origin!==location.origin||!['/catalog','/favorites'].includes(u.pathname))return;
     if(u.pathname.length+u.search.length>3500)return message('Слишком много условий. Снимите часть фильтров.');
     const append=operation==='more';
     if(!append)closeFilters();
@@ -125,13 +125,24 @@
       }else{
         if(operation==='navigate'){
           // Retain the originating page even for a card appended by scrolling.
-          history.replaceState({...history.state,dcScroll:window.scrollY},'',location.href);
-          history.pushState({},'',u);
+          const from=new URL(location.href);
+          const dcAnchor=originCard&&{id:originCard.dataset.product,top:originCard.getBoundingClientRect().top};
+          if(dcAnchor&&u.searchParams.has('page'))from.searchParams.set('page',u.searchParams.get('page'));
+          history.replaceState({...history.state,dcScroll:window.scrollY,dcAnchor},'',from);
+          history.pushState({dcFromCard:!!dcAnchor},'',u);
         }
         root.replaceChildren(...doc.children);
         setup();
-        if(operation==='navigate')window.scrollTo(0,0);
-        if(operation==='back')window.scrollTo(0,history.state?.dcScroll||0);
+        if(operation==='navigate'){
+          window.scrollTo(0,0);
+          select('.dc-detail .dc-pane:not([hidden]) h1')?.focus({preventScroll:true});
+        }
+        if(operation==='back'){
+          const anchor=history.state?.dcAnchor;
+          const card=anchor&&all('.dc-grid .dc-card').find(el=>el.dataset.product===anchor.id);
+          window.scrollTo(0,card?window.scrollY+card.getBoundingClientRect().top-anchor.top:history.state?.dcScroll||0);
+          if(card)select('.dc-pane:not([hidden]) h2 a',card)?.focus({preventScroll:true});
+        }
       }
       nextPage();
     }catch(error){
@@ -350,19 +361,63 @@
     for(const b of all('[data-pack]',card))b.setAttribute('aria-pressed',String(b.dataset.pack===id));
     card.dataset.product=id;
     if(card.classList.contains('dc-detail')){
-      const u=new URL(location.href);u.searchParams.set('id',id);u.searchParams.delete('pic');
-      history.replaceState(history.state,'',u);
-      const field=select('.shop-city [name=returnTo]');
-      if(field){
-        const target=new URL(field.value,location.href);
-        target.searchParams.set('id',id);target.searchParams.delete('pic');
-        field.value=target.pathname+target.search;
-      }
-    }else if(remember&&card.dataset.group){
+      for(const path of all('[data-crumbs-for]'))path.hidden=path.dataset.crumbsFor!==id;
+      syncPhotoLink(target);
+    }
+    else if(remember&&card.dataset.group){
       // Scope the selection to this result page, including reload/back.
       const dcPacks={...history.state?.dcPacks,[card.dataset.group]:id};
       history.replaceState({...history.state,dcPacks},'',location.href);
     }
+  }
+  function pageTitle(){
+    document.title=(select('.dc-detail .dc-pane:not([hidden]) h1,.dc-saved h1')?.textContent||'Каталог')+' · ЛигаЛап';
+  }
+  function syncPhotoLink(pane){
+    const link=select('a.dc-photo',pane);
+    const index=all('[data-image]',pane).findIndex(el=>el.getAttribute('aria-pressed')==='true');
+    const url=new URL(link?.href||location.href);
+    url.searchParams.set('id',pane.dataset.item);
+    if(index>0)url.searchParams.set('pic',index+1);
+    else url.searchParams.delete('pic');
+    if(link){
+      link.href=select('h2 a',pane).href=url.href;
+    }else{
+      history.replaceState(history.state,'',url);
+      const field=select('.shop-city [name=returnTo]');
+      if(field){
+        url.searchParams.delete('page');
+        field.value=url.pathname+url.search;
+      }
+      pageTitle();
+    }
+  }
+  // Keep the current gallery, including its active photo, inside the dialog.
+  function enlarge(photo){
+    const gallery=photo.closest('.dc-gallery');
+    const current=gallery.closest('dialog');
+    if(current)return current.close();
+    const dialog=document.createElement('dialog');
+    dialog.className='dc-lightbox';
+    dialog.setAttribute('aria-label','Фотографии товара');
+    const img=select('img',photo),sizes=img.sizes;
+    gallery.before(dialog);
+    dialog.append(gallery);
+    img.sizes='(max-width: 970px) 100vw, 970px';
+    photo.setAttribute('aria-label','Закрыть фото');
+    dialog.addEventListener('close',()=>{
+      dialog.replaceWith(gallery);
+      img.sizes=sizes;
+      photo.setAttribute('aria-label','Увеличить фото');
+      photo.focus({preventScroll:true});
+    },{once:true});
+    dialog.showModal();
+  }
+  function stepPhoto(gallery,delta){
+    const dots=all('[data-image]',gallery);
+    if(dots.length<2)return;
+    const current=dots.findIndex(dot=>dot.getAttribute('aria-pressed')==='true');
+    showPhoto(dots[(current+delta+dots.length)%dots.length]);
   }
   function showPhoto(dot){
     if(dot.getAttribute('aria-pressed')==='true')return;
@@ -375,39 +430,54 @@
     else img.removeAttribute('srcset');
     img.src=dot.dataset.image;
     for(const item of all('[data-image]',gallery))item.setAttribute('aria-pressed',String(item===dot));
+    syncPhotoLink(gallery.closest('.dc-pane'));
+    const strip=dot.parentElement;
+    if(strip.scrollWidth>strip.clientWidth){
+      const offset=dot.getBoundingClientRect().left-strip.getBoundingClientRect().left;
+      strip.scrollLeft+=Math.min(0,offset)||Math.max(0,offset+dot.offsetWidth-strip.clientWidth);
+    }
   }
   // Delegated for new pages and pack changes. The browser owns vertical
   // scrolling and pinch zoom, both of which cancel the active pointer.
-  let swipe;
+  let swipe,swiped;
   root.addEventListener('pointerdown',event=>{
-    swipe=null;
+    swipe=swiped=null;
     if(!event.isPrimary||event.button!==0)return;
-    const point={id:event.pointerId,x:event.clientX,y:event.clientY};
+    const point={id:event.pointerId,x:event.clientX,y:event.clientY,start:event.timeStamp};
     const dot=event.target.closest('[data-image]');
     if(dot&&event.pointerType==='touch'){
       swipe={...point,dot};
       return;
     }
-    const photo=event.target.closest('.dc-photo');
+    const photo=event.target.closest('.dc-photo,.dc-grid h2 a[data-dc-link]');
     if(!photo)return;
-    const dots=all('[data-image]',photo.closest('.dc-gallery'));
-    if(dots.length<2)return;
-    swipe={...point,photo,dots};
+    const gallery=photo.closest('.dc-gallery');
+    if(event.pointerType!=='touch'&&!gallery?.querySelector('[data-image]'))return;
+    swipe={...point,photo,gallery};
     if(event.pointerType==='mouse')photo.setPointerCapture(event.pointerId);
   });
   root.addEventListener('pointercancel',()=>{swipe=null});
   root.addEventListener('pointerup',event=>{
     if(!swipe||event.pointerId!==swipe.id)return;
-    const {photo,dots,dot,x,y}=swipe;
+    const {photo,gallery,dot,x,y,start}=swipe;
     swipe=null;
     const dx=event.clientX-x,dy=event.clientY-y;
     if(dot){
       if(Math.hypot(dx,dy)<9)showPhoto(dot);
       return;
     }
-    if(Math.abs(dx)<Math.max(Math.min(40,photo.clientWidth/3),Math.abs(dy)*1.5))return;
-    const current=dots.findIndex(dot=>dot.getAttribute('aria-pressed')==='true');
-    showPhoto(dots[(current+(dx<0?1:-1)+dots.length)%dots.length]);
+    // Chromium can suppress the first compatibility click after a swipe.
+    // Activate a short stationary touch once, preserving long-press menus.
+    if(event.pointerType==='touch'&&photo.matches('a[data-dc-link],button.dc-photo')&&
+       !event.ctrlKey&&!event.metaKey&&!event.shiftKey&&!event.altKey&&
+       event.timeStamp-start<500&&Math.hypot(dx,dy)<9){
+      swiped=photo;
+      photo.click();
+      return;
+    }
+    if(!gallery||Math.abs(dx)<Math.max(Math.min(40,photo.clientWidth/3),Math.abs(dy)*1.5))return;
+    swiped=photo;
+    stepPhoto(gallery,dx<0?1:-1);
   });
   function controlsFor(id){
     return select(`.dc-actions[data-actions="${id}"]`);
@@ -417,6 +487,11 @@
     if(!controls)return;
     const queue=pending.filter(job=>job.id===id);
     const heart=select('.dc-favorite button',controls);
+    if(!queue.length&&controls.closest('.dc-saved')&&heart?.form.elements.favoriteState.value==='1'){
+      controls.closest('.dc-card').remove();
+      select('.dc-saved .dc-empty').hidden=!!select('.dc-saved .dc-card,.dc-unavailable');
+      return;
+    }
     if(heart){
       const like=queue.reverse().find(job=>job.like)?.like;
       heart.toggleAttribute('data-pending',!!like);
@@ -435,6 +510,7 @@
       current.dataset.cartCount=links.dataset.cartCount;
       for(const link of all('a,.dc-cart-total',links)){
         const selector=link.matches('a')?`a[href="${link.getAttribute('href')}"]`:'.dc-cart-total';
+        if(link.matches('a')&&select('.dc-saved'))link.setAttribute('aria-current','page');
         select(selector,current)?.replaceWith(link);
       }
     }
@@ -556,6 +632,13 @@
   document.addEventListener('pointerdown',event=>{if(!event.target.closest('.dc-search'))close()});
   root.addEventListener('keydown',event=>{
     const el=event.target;
+    const gallery=el.closest('.dc-gallery');
+    if(gallery&&['ArrowLeft','ArrowRight'].includes(event.key)){
+      event.preventDefault();
+      stepPhoto(gallery,event.key==='ArrowRight'?1:-1);
+      if(el.matches('[data-image]'))select('[data-image][aria-pressed=true]',gallery)?.focus({preventScroll:true});
+      return;
+    }
     if(event.key==='Enter'&&el.matches('#dc-filters [type=search]')){event.preventDefault();return}
     if(!el.matches('.dc-search [name=q]')||select('#dc-suggestions').hidden)return;
     if(event.key==='Escape'){event.preventDefault();close();return}
@@ -569,10 +652,15 @@
     opts[keyboard].scrollIntoView({block:'nearest'});
   });
   root.addEventListener('click',event=>{
+    if(event.target.matches('.dc-lightbox')){event.target.close();return}
     if(event.target.matches('.dc-sheet')){
       const box=event.target.getBoundingClientRect();
       if(event.clientX<box.left||event.clientX>box.right||event.clientY<box.top||event.clientY>box.bottom)closeFilters();
       return;
+    }
+    // Some browsers dispatch a compatibility click after a swipe.
+    if(swiped&&event.detail&&swiped.contains(event.target)){
+      swiped=null;event.preventDefault();return;
     }
     const link=event.target.closest('a');
     let button=event.target.closest('button');
@@ -580,10 +668,13 @@
       if(original&&link.matches('.dc-reset')){event.preventDefault();resetFilters();return}
       if(link.matches('[data-pack],[data-image]')){event.preventDefault();button=link}
       if(link.matches('[data-dc-link],.dc-more')){
-        event.preventDefault();load(link.href,link.classList.contains('dc-more')?'more':'navigate');
+        event.preventDefault();
+        if(link.matches('.dc-back:not([rel])')&&history.state?.dcFromCard){history.back();return}
+        load(link.href,link.classList.contains('dc-more')?'more':'navigate',link.closest('.dc-grid .dc-card'));
       }
     }
     if(!button)return;
+    if(button.matches('.dc-photo'))enlarge(button);
     if(button.matches('.dc-filter-toggle'))openFilters(button);
     if(button.matches('.dc-close'))closeFilters();
     if(button.hasAttribute('data-part-step')){
@@ -602,6 +693,7 @@
       const q=select('.dc-search [name=q]');q.value='';q.focus();suggest(q);
     }
     if(button.dataset.pack)choose(button.closest('.dc-card'),button.dataset.pack);
+    if(button.dataset.slide)stepPhoto(button.closest('.dc-gallery'),Number(button.dataset.slide));
     if(button.dataset.image)showPhoto(button);
   });
   function display(){
@@ -611,6 +703,7 @@
     }
   }
   function setup(){
+    pageTitle();
     restorePacks(root);
     all('.dc-weight').forEach(el=>draw(el));
     const panel=select('.dc-filters');

@@ -116,6 +116,7 @@ function login({error=false,training,catalogKind,review,resume,phoneNonce,workin
     <div class="ll-bubble">${icon('user-round',26)}</div>
     <h1>${live?(review==='admin'?'Вход администратора':'Вход в ЛигаЛап'):'Закрытый доступ'}</h1>
     ${review&&html`<p class="catalog-destination">Кабинет · ${roles.title(review)}</p>`}
+    ${resume==='/favorites'&&html`<p class="catalog-destination">Избранное</p>`}
     ${resume==='/profile'&&html`<p class="catalog-destination">Настройки профиля</p>`}
     ${resume==='/preview'&&html`<p class="catalog-destination">Выбор кабинета</p>`}
     ${resume==='/admin/catalog-filters'&&html`<p class="catalog-destination">Фильтры и характеристики каталога</p>`}
@@ -593,7 +594,7 @@ function catalog(options){
   const {token,canCreate,role,cartSize,catalogNonce}=options;
   const storefront=require('./storefront');
   const content=storefront.render(options);
-  return frame('Каталог',html`<div id="ll-catalog">${content}</div>`,token,canCreate,role,cartSize,'catalog',
+  return frame(storefront.pageTitle(options),html`<div id="ll-catalog">${content}</div>`,token,canCreate,role,cartSize,'catalog',
     catalogNonce&&html`<script nonce="${catalogNonce}">document.documentElement.classList.add('dc-init');
       setTimeout(()=>document.documentElement.classList.remove('dc-init'),4000)</script>
       ${roles.shopper(role)&&require('./shopCity').client(catalogNonce)}

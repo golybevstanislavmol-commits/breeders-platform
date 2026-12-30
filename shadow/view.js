@@ -109,6 +109,7 @@ function login({error=false,training,catalogKind,review,resume,phoneNonce}={}) {
     <h1>${live?(review==='admin'?'Вход администратора':'Вход в ЛигаЛап'):'Закрытый доступ'}</h1>
     ${review&&html`<p class="catalog-destination">Кабинет · ${roles.title(review)}</p>`}
     ${resume==='/profile'&&html`<p class="catalog-destination">Настройки профиля</p>`}
+    ${resume==='/preview'&&html`<p class="catalog-destination">Просмотр кабинетов</p>`}
     ${catalogKind&&html`<p class="catalog-destination">${catalogKind==='manager'?'Заказ менеджера':catalogKind==='auto'?'Каталог':'Каталог · '+(catalogKind==='owner'?'Владелец':'Заводчик')}</p>`}
     ${modeBadge(training,'Учебная версия')}
     <p>${live?(local?'Введите пароль, выданный администратором теневой версии.':
@@ -388,6 +389,9 @@ function detail({row,history=[],diagnostic,token,error,role}) {
     <div class="heading">
       <div><h1>Заказ № ${row.id}</h1>${modeBadge(row.training,'Учебный заказ')}<p>Создан · ${time(o.created_at)}<br>Версия ${row.revision} · ${time(row.changedAt)}</p></div>
       <div class="actions">${create&&html`<a href="${create}">Создать заказ для клиента</a>
+      ${role==='admin'&&html`<form method="post" action="/preview">${tokenField(token)}
+        <input type="hidden" name="q" value="№ ${row.id}">
+        <button class="quiet" name="action" value="search">Посмотреть кабинет клиента</button></form>`}
       ${o.items?.length>0&&html`<a class="primary" href="/manager/v2-orders/new?repeat=${row.id}">Повторить заказ</a>`}`}<span class="tag syncing">${orderStage(o)}</span>${auditBadge(row)}</div>
     </div>
     ${row.removed && html`<p role="alert">Заказ отсутствует на сайте. Показана последняя сохранённая копия.</p>`}

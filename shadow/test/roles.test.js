@@ -189,6 +189,7 @@ test('Проверка выпуска не публикует данные кл�
   t.after(()=>checkout.close());
   const flags=await require('../roleChecks').check({...ctx,checkout});
   assert.deepEqual(Object.keys(flags).sort(),[...roles.names,...roles.names.map(role=>role+'Account'),
+    'previewRoles','previewCustomer','previewExit',
     'managerDefaults','leadDefaults','archivePhone','orderDetail','ownerProfile','breederProfile','ownerPurchase','breederPurchase','ownerSupply','breederSupply','applicationReview','isolated','singleRole','revocation'].sort());
   for(const [key,v] of Object.entries(flags))assert.equal(v,true,key);
   for(const role of roles.names)assert.equal(ctx.store.profiles.get(role),null);

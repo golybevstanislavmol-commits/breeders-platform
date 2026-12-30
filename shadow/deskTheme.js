@@ -5,6 +5,13 @@
 (()=>{
   const form=document.querySelector('form.df[data-shadow]');
   if(!form)return;
+  if(document.querySelector('.ll-preview-bar')){
+    form.addEventListener('submit',event=>{
+      event.preventDefault();
+      event.stopImmediatePropagation();
+    },true);
+    form.querySelector('.df-submit').inert=true;
+  }
   const el=name=>document.getElementById('df-'+name);
   const make=(tag,cls='',text='')=>{
     const node=document.createElement(tag);

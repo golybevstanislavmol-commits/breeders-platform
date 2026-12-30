@@ -3,10 +3,11 @@ const crypto=require('node:crypto');
 const http=require('node:http');
 const fs=require('node:fs');
 const views=require('./view');
+const acting=require('./acting');
 const roles=require('./roles');
 const repeats=require('./deskRepeat');
 const v2=require('./v2Checkout');
-const css=['style.css','catalog.css','shop.css','cabinets.css','shell.css','theme.css'].map(path=>fs.readFileSync(__dirname+'/'+path,'utf8')).join('\n');
+const css=['style.css','catalog.css','shop.css','cabinets.css','shell.css','theme.css','actingView.css'].map(path=>fs.readFileSync(__dirname+'/'+path,'utf8')).join('\n');
 const brandAssets=new Map([
   ['/shadow-shell.css',{type:'text/css',body:fs.readFileSync(__dirname+'/shell.css')}],
   ['/brand/cat.svg',{type:'image/svg+xml',body:fs.readFileSync(__dirname+'/../public/brand/cat.svg')}],
@@ -47,11 +48,11 @@ function web({store,desk,status,catalog=()=>null,audit=()=>null,inspection=()=>n
   const sessions=new Map();
   const accounts=require('./accounts').create({access,profiles:training?null:store.profiles,
     expire(role){
-      for(const [id,s] of sessions)if(s.role===role)sessions.delete(id);
+      for(const [id,s] of sessions)if(!s.admin&&s.role===role)sessions.delete(id);
     }
   });
   const checkout=training?null:v2.checkout();
-  let geoProbe,roleProbe,orderProbe;
+  let geoProbe,roleProbe,orderProbe,pickerProbe;
   let consumed=false;
   const until=/^\d{13}\.[\w-]{43}$/.test(reportAccess||'')?Number(reportAccess.slice(0,13)):0;
   let failures=[],active=0;
@@ -83,7 +84,10 @@ function web({store,desk,status,catalog=()=>null,audit=()=>null,inspection=()=>n
     res.setHeader('Referrer-Policy','same-origin');
     res.setHeader('X-Robots-Tag','noindex, nofollow');
     res.setHeader('X-Content-Type-Options','nosniff');
+    let preview;
     function send(code,body='',type='text/html'){
+      if(preview&&type==='text/html'&&typeof body==='string'&&body.includes('</header>'))
+        body=acting.decorate(body,preview);
       res.writeHead(code,{'Content-Type':type+'; charset=utf-8'});res.end(body);
     }
     function redirect(to){
@@ -123,6 +127,14 @@ function web({store,desk,status,catalog=()=>null,audit=()=>null,inspection=()=>n
         // images. The regular readiness response never includes product data.
         const checks=require('./catalog');
         const check=req.headers['x-catalog-check'];
+        if(desk&&checkout&&check==='manager-picker'){
+          const state=status();
+          if(!state.readOnly||!state.matched||!state.owner||snapshot.stale||!snapshot.readOnly||!access.owner)return send(503);
+          if(!pickerProbe||pickerProbe.until<=clock())pickerProbe={until:clock()+60000,
+            probe:require('./managerProbe').check({desk,status,catalog,access})};
+          try{return send(200,JSON.stringify(await pickerProbe.probe),'application/json')}
+          catch{return send(503)}
+        }
         if(desk&&checkout&&check==='order-flow'){
           const state=status();
           if(!state.readOnly||!state.matched||!state.owner||snapshot.stale||!snapshot.readOnly)return send(503);
@@ -201,6 +213,7 @@ function web({store,desk,status,catalog=()=>null,audit=()=>null,inspection=()=>n
     const link=!training&&!post&&path.match(/^\/roles\/([a-z]+)$/)?.[1];
     if(link&&!roles.valid(link))return send(404);
     if(!training&&!post&&!session&&path==='/roles')return send(200,views.chooser());
+    if(!training&&!post&&!session&&path==='/preview')return send(200,loginPage(false,null,'admin',path));
     if(!session&&link)return send(200,loginPage(false,null,link));
     if(!training&&!session&&!post&&path==='/profile')return send(200,loginPage(false,null,null,path));
     if(!session&&desk&&!training&&!post&&(roles.shortcuts.test(path)||path.startsWith(v2.base+'/new?'))){
@@ -219,7 +232,8 @@ function web({store,desk,status,catalog=()=>null,audit=()=>null,inspection=()=>n
       if(b.role!==undefined&&(training||!roles.valid(b.role)))return send(400);
       const review=b.role;
       const dest=checkout&&b.catalog==='manager'?'manager':b.catalog==='auto'?'auto':catalogRole(b.catalog);
-      const resume=!dest&&!training&&b.resume==='/profile'?'/profile':
+      const resume=!training&&review==='admin'&&b.resume==='/preview'?'/preview':
+        !dest&&!training&&b.resume==='/profile'?'/profile':
         dest==='manager'&&b.resume&&(b.resume===v2.base||b.resume.startsWith(v2.base+'/new?'))?repeats.oldPath(b.resume):null;
       failures=failures.filter(t=>now-t<60000);
       if(failures.length+active>=12||active>=3)return send(429,loginPage(true,dest,review,resume));
@@ -235,6 +249,7 @@ function web({store,desk,status,catalog=()=>null,audit=()=>null,inspection=()=>n
         failures.push(now);return send(401,loginPage(true,dest,review,resume));
       }
       if(training)return enter(identity,'/');
+      if(resume==='/preview')return enter(identity,resume);
       if(resume==='/profile'&&roles.allowed(identity.role,resume,false))return enter(identity,resume);
       if(dest==='manager')return enter(identity,resume||v2.base);
       if(dest==='auto')return enter(identity,'/catalog');
@@ -249,15 +264,21 @@ function web({store,desk,status,catalog=()=>null,audit=()=>null,inspection=()=>n
       sessions.delete(sid);res.setHeader('Set-Cookie',cookie('',0));return redirect('/');
     }
     let valid;
-    try{valid=await accounts.current(session.identity)}
+    try{valid=await accounts.current(session.admin||session.identity)}
     catch{return send(503,'Источник данных временно недоступен.','text/plain')}
-    if(!valid||session!==sessions.get(sid)||session.expires<=clock()){
+    // An older in-flight request must not invalidate the new view.
+    if(session!==sessions.get(sid))return send(403);
+    if(!valid||session.expires<=clock()){
       sessions.delete(sid);
       res.setHeader('Set-Cookie',cookie('',0));return redirect('/');
     }
     const {role,profile}=session;
     if(!post&&path==='/login')return redirect(training?'/':roles.home(role));
     if(!training){
+      if(session.admin)preview=session;
+      if(path==='/preview')return acting.handle({session,store,post,b,send,redirect,
+        replace:next=>sessions.set(sid,next)});
+      if(preview&&post&&!acting.allowsPost(path))return send(403,'Только просмотр. Изменения недоступны.','text/plain');
       if(link)return role===link?redirect(roles.home(role)):send(403,'Сначала выйдите из открытого кабинета.','text/plain');
       if(!roles.allowed(role,path,post,query))return send(403,'Раздел недоступен в этом кабинете.','text/plain');
       if(path==='/roles')return accounts.manage({session,post,b,send,redirect});
@@ -266,7 +287,10 @@ function web({store,desk,status,catalog=()=>null,audit=()=>null,inspection=()=>n
       if(path==='/team')return require('./cabinets').team({store,status:status(),session,send});
       profile.role=role;
       profile.token=t;
-      if(roles.shopper(role)){
+      if(session.customer){
+        if(!acting.customer(store,session))return send(409,require('./actingView').page({
+          token:t,role,error:'Данные клиента изменились. Выберите клиента заново.'}));
+      }else if(roles.shopper(role)){
         const own=store.profiles.get('personal/'+role);
         profile.personal=own?.version===session.identity.version?own.data:{entries:[],favorites:[]};
         profile.favorites=profile.personal.favorites;
@@ -309,7 +333,7 @@ function web({store,desk,status,catalog=()=>null,audit=()=>null,inspection=()=>n
     if(checkout&&post&&path===v2.base+'/addresses/suggest'){
       if(Object.keys(b).some(k=>!['city','street','token'].includes(k))||
          b.city?.length>120||b.street?.length>300)return send(422);
-      const result=await require('./addressHints').suggest(b,{interactive:!!desk&&secure,session});
+      const result=await require('./addressHints').suggest(b,{interactive:!!desk&&secure&&!preview,session});
       if(session!==sessions.get(sid)||session.expires<=clock())return send(403);
       return send(200,JSON.stringify(result),'application/json');
     }
@@ -370,6 +394,7 @@ function web({store,desk,status,catalog=()=>null,audit=()=>null,inspection=()=>n
         const options=await deskView.optionsFor(desk);
         if(!current())return send(403);
         options.defaults=require('./deskDefaults').resolve(store,session,options);
+        if(preview&&options.defaults)options.defaults.first=false;
         res.setHeader('Content-Security-Policy',res.getHeader('Content-Security-Policy')+
           "; script-src 'self'; connect-src 'self'; img-src "+imgSrc);
         return send(200,deskView.page(options,session,client,repeat));

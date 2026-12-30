@@ -32,6 +32,9 @@ function ownerAccess(env,lookup=readOwner){
     // Fail closed if a change of access raced the password check.
     return await current(identity)?identity:null;
   }
-  return {login,current,available:async()=>!!(await owner(false))};
+  return {login,current,available:async()=>!!(await owner(false)),owner:async()=>{
+    const record=await owner(false);
+    return record&&{id:record.id,epoch:record.epoch};
+  }};
 }
 module.exports={ownerAccess,normalize};

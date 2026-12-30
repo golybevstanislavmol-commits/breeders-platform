@@ -31,6 +31,7 @@ function staff(profile,store,applicationBox){
     lead?mast('/team','users','Заказы отдела','Всего заказов · '+total,'Сводка по статусам'):
       mast('/manager/v2-orders','circle-plus','Работа с клиентом','Создать заказ','Подобрать товары и серии');
   return html`${defaultsSaved&&html`<p class="ll-hint" role="status">Настройки заказов сохранены.</p>`}${focus}
+    ${admin&&require('./actingView').shortcut(profile.token)}
     <h2>Разделы</h2>
     ${links([
       roles.manager(role)&&['/profile','settings','Настройки заказов','Склад и менеджер 1С по умолчанию'],
@@ -47,24 +48,25 @@ function staff(profile,store,applicationBox){
 }
 function shopAccount(profile,data,snapshot){
   const owner=profile.role==='owner',order=shop.last(profile),count=shop.size(profile);
+  const mirrored=profile.shop?.history?.[0]?.mirrored&&profile.shop.history[0];
   const club=owner?mast('/profile','cat','Мой питомец',data.name||'Добавить питомца',data.breed||'Порода и календарь ухода'):
     mast('/profile','house','Мой питомник',data.name||'Добавить питомник',[data.breed,data.city].filter(Boolean).join(' · ')||'Название, порода и город');
   const next=data.entries.find(x=>!x.done);
-  return html`${club}
+  return html`${mirrored&&html`<p class="ll-hint">Показана история заказов клиента. Корзина и избранное с рабочего сайта не переносятся.</p>`}${club}
     <div class="heading"><h2>Последний заказ</h2><a href="/purchases">Все заказы ${icon('chevron-right',15)}</a></div>
     <section class="panel ll-last">${order?html`
       <div class="heading"><h3>Заказ № ${order.number}</h3><strong>${rub(order.total)}</strong></div>
-      <div class="heading"><div><span class="tag ready">Создан в Shadow</span><small>${order.receiving}</small></div>
+      <div class="heading"><div><span class="tag ready">${mirrored?mirrored.statusLabel:'Создан в Shadow'}</span><small>${order.receiving}</small></div>
         <div class="ll-photos">${order.items.slice(0,2).map(i=>{
           const product=snapshot?.products?.find(p=>p.id===i.id&&p.sku===i.sku);
           return product?thumb(html,product):null;
         })}</div></div>
-      <form action="/cart" method="post">${tokenField(profile.token)}
+      ${!mirrored&&html`<form action="/cart" method="post">${tokenField(profile.token)}
         <input type="hidden" name="kind" value="${profile.role}">
         <input type="hidden" name="id" value="${order.number}">
         <input type="hidden" name="key" value="${order.repeatKey}">
         <button class="quiet" name="action" value="repeat">${icon('rotate-ccw',17)} Повторить заказ</button>
-      </form>`:html`<h3>Покупок пока нет</h3><p>Здесь появится последний пробный заказ этого сеанса.</p>`}</section>
+      </form>`}`:html`<h3>Покупок пока нет</h3><p>Здесь появится последний пробный заказ этого сеанса.</p>`}</section>
     ${links([
       owner?['/profile#records','calendar-days','Календарь ухода',next?dateLabel(next.day)+' · '+next.title:'Добавить событие']:
         ['/profile#records','users','Приглашённые семьи','Черновики приглашений · '+data.entries.length],
@@ -102,7 +104,9 @@ function settings(profile,data,snapshot,error){
   const recordTitle=owner?'Календарь ухода':'Приглашённые семьи';
   const title=owner?'Мой питомец':'Мой питомник';
   return frame(title,html`<div class="ll-dash"><a href="/account">← Мой кабинет</a><h1>${title}</h1>
-    <p class="ll-hint">Профиль для проверки в Shadow. Сведения не передаются на рабочий сайт. Используйте вымышленные данные.</p>
+    <p class="ll-hint">${profile.shop?.history?.[0]?.mirrored?
+      'Показаны доступные сведения из заказов. Данные питомцев и избранное с рабочего сайта не переносятся.':
+      'Профиль для проверки в Shadow. Сведения не передаются на рабочий сайт. Используйте вымышленные данные.'}</p>
     ${error&&html`<p role="alert">${error}</p>`}
     <form class="panel" method="post" action="/profile">${token}
       ${field(owner?'Кличка':'Название питомника','name',data.name)}

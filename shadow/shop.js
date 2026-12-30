@@ -251,7 +251,8 @@ async function handle({session,role,kind,path,post,b,snapshot,availability,check
   const page=(title,content,status=200,error='')=>active()?send(status,frame(title,html`<div class="shop">
     <div class="heading"><h1>${title}</h1></div>
     ${error&&html`<p role="alert">${error}</p>`}${content}</div>`,session.token,false,role,size(session))):send(403);
-  if(!post&&path==='/purchases')return page('Мои заказы',purchasesView(state.history,kind,hidden));
+  if(!post&&path==='/purchases')return page('Мои заказы',state.history[0]?.mirrored?
+    require('./actingCustomer').historyView(state.history,kind,snapshot):purchasesView(state.history,kind,hidden));
   const repeating=post&&path==='/cart'&&b.action==='repeat';
   const orderToRepeat=repeating&&state.history.find(row=>row.number===idOf(b.id));
   const products=productIndex(snapshot,state.lines,path==='/cart/add'&&idOf(b?.id),orderToRepeat);

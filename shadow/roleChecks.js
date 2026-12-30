@@ -7,6 +7,7 @@ const views=require('./view');
 const cabinets=require('./cabinets');
 
 const dashboard=require('./dashboard');
+const acting=require('./acting');
 
 // Nothing from this fixture is used for HTTP access. A private, disposable
 // profile store checks issuance, authentication, the inbox and revocation.
@@ -103,6 +104,23 @@ async function check({desk,store,snapshot,status,checkout}){
   const token=randomUUID(),out=await isolatedAccess(options);
   for(const role of names)out[role+'Account']=accountPage(role,store,snapshot,token);
   const sample=store.get('100')||store.list('',1).rows[0];
+  // Exercise the view switch on an isolated in-memory session. Only report
+  // equality checks, never the customer's name, identifiers or HTML.
+  const admin={role:'admin',id:randomUUID(),epoch:'1'};
+  let session={identity:admin,role:'admin',profile:{},token};
+  const change=b=>acting.handle({store,session,post:true,b:{...b,token:session.token},
+    replace:next=>{session=next},send:()=>false,redirect:()=>true});
+  out.previewRoles=names.filter(loginName).every(role=>
+    change({action:'start',role})&&session.role===role&&session.admin===admin&&
+    !allowed(role,'/roles',true)&&!acting.allowsPost('/manager/v2-orders/new'));
+  const client=sample&&require('./actingCustomer').search(store,'№ '+sample.id)[0];
+  const selected=client&&change({action:'start',role:client.role||'breeder',subject:client.subject})&&
+    acting.customer(store,session);
+  out.previewCustomer=!!selected&&selected.shop.history.some(row=>String(row.number)===sample.id)&&
+    selected.shop.history.every(row=>store.get(String(row.number)).order.user_id===sample.order.user_id)&&
+    dashboard.show({path:'/account',profile:{...session.profile,token:session.token,role:session.role},store,snapshot,
+      send:(code,body)=>code===200&&acting.decorate(body,session).includes('ll-preview-bar')&&body.includes('/purchases')});
+  out.previewExit=change({action:'exit'})&&session.identity===admin&&!session.customer&&!session.admin&&session.token!==token;
   // Keep the number inside the mirror. Report only whether archive search
   // finds this buyer using the formatted input.
   const phone=require('./deskPhone');

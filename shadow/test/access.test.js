@@ -33,6 +33,8 @@ test('Вход использует только действующий паро
   assert.deepEqual(ticket,{id:'5',epoch:'17'});
   assert.equal(await access.current(ticket),true);
   assert.deepEqual(reads,[true,true,false,false]);
+  assert.deepEqual(await access.owner(),ticket);
+  assert.equal(reads.at(-1),false);
   current=null;
   assert.equal(await access.available(),false);
   assert.equal(await access.current(ticket),false);

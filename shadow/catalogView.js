@@ -117,6 +117,7 @@ module.exports=function catalogView({html,frame,rub,time},{snapshot,query=new UR
   }
   function buyAgain(){
     const order=cart?.history[0];
+    if(order?.mirrored)return '';
     if(!order||snapshot.stale||filters.q||page&&page!=='1'||['category','pet','stock','brand','price','photo'].some(k=>filters[k]))return '';
     return html`<form class="catalog-again" method="post" action="/cart">
       ${hidden}<input type="hidden" name="id" value="${order.number}"><input type="hidden" name="key" value="${order.repeatKey}">

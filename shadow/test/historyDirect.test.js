@@ -20,7 +20,7 @@ const base={Ref_Key:fresh,DataVersion:'a',Date:'2026-01-02T01:01:30',Number:'У�
   АдресДоставки:'Москва, ул. Тестовая, д. 2, кв. 958',ДополнительнаяИнформация:'домофон 9801',
   Товары:[{Номенклатура_Key:item,Упаковка_Key:pack,Количество:'6',КоличествоУпаковок:2,Цена:100,
     Сумма:195,СуммаСНДС:'195.000',СуммаРучнойСкидки:5,Отменено:false}]};
-const old={id:12,ref:legacy,num:'М-1',date:'2020-01-20T03:01:00+03:00',managerId:null,manager:'',lines:[]};
+const old={id:12,ref:legacy,num:'М-1',date:'2020-01-20T03:01:00+03:00',managerRef:null,managerId:null,manager:'',lines:[]};
 function report(extra={}){
   return {contacts:[{phone:customer}],customers:[],orders:[old],managers:[{id:2,ref:manager,name:'Менеджер'}],
     blockedRefs:new Set(),blockedPhones:new Set(),excludedCount:0,...extra};
@@ -68,6 +68,8 @@ test('Читаем только розничные заказы за 48 ч. Из
   assert.equal(old.managerId,null);
   const [o,h]=result.orders;
   assert.equal(h.managerId,2);
+  assert.equal(h.managerRef,manager);
+  assert.equal(o.managerRef,manager);
   assert.equal(o.manager,'Менеджер');
   assert.equal(o.payment,null);
   assert.ok(o.id<0&&Number.isSafeInteger(o.id));
@@ -192,6 +194,7 @@ test('Архивные менеджеры дочитываются постра�
   assert.equal(two.direct.managerCount,1);
   assert.equal(two.orders[0].manager,'Иванов Пётр');
   assert.equal(two.orders[0].managerId,null);
+  assert.equal(two.orders[0].managerRef,manager);
   current+=301000;
   const kept=await reader.refresh(source);
   assert.equal(kept.orders[0].manager,'Иванов Пётр');
@@ -285,4 +288,141 @@ test('Свободный текст после номера дома не рас
   const result=await create(env,{clock:()=>now}).refresh(report());
   assert.equal(result.orders[0].street,'ул. Тестовая, д. 4');
   assert.doesNotMatch(JSON.stringify(result.orders),/торца|1212|2188|example\.invalid/);
+});
+
+const managerOnly=c=>c.entity==='Document_ЗаказКлиента'&&c.fields==='Ref_Key,Менеджер_Key';
+const targeted=c=>managerOnly(c)&&c.ids.length>0;
+function archivedRows(n){
+  return Array.from({length:n},(_,i)=>({...old,id:i+20,num:'Архив-'+i,ref:randomUUID(),posted:i%3===2}));
+}
+function checkTargets(calls,expected){
+  const batches=calls.filter(targeted);
+  const ids=batches.flatMap(c=>c.ids);
+  assert.deepEqual(ids.sort(),expected.map(o=>o.ref).sort());
+  for(const c of batches){
+    assert.equal(c.options.method,'GET');
+    assert.equal(c.options.rejectUnauthorized,true);
+    assert.equal(c.url.origin,'https://example.invalid');
+    assert.ok(c.ids.length<=12&&c.top<=12&&c.top>=c.ids.length);
+    assert.ok(c.url.search.length<=2000);
+    assert.equal(c.filter.replace(/[()]/g,''),c.ids.map(id=>"Ref_Key eq guid'"+id+"'").join(' or '));
+    assert.deepEqual([...c.url.searchParams.keys()].sort(),['$filter','$format','$select','$top']);
+  }
+  return batches;
+}
+test('Десять пропусков в архиве — один GET только за ссылками менеджеров, без импорта снятых и чужих документов',async t=>{
+  const missing=archivedRows(10),blocked=randomUUID();
+  const rows=[...missing.map(o=>o.ref),blocked,outside].map((Ref_Key,i)=>({...base,Ref_Key,...[
+    {Posted:false},{DeletionMark:true},{Партнер_Key:outside,Контрагент_Key:outside}
+  ][i%3]}));
+  const source=report({orders:[old,...missing],blockedRefs:new Set([blocked])});
+  const calls=fake(t,{rows,respond:c=>targeted(c)?{body:{value:c.ids.map(Ref_Key=>({
+    Ref_Key,Менеджер_Key:manager.toUpperCase(),Комментарий:'Закрытые сведения',АдресДоставки:'Дополнительный адрес',
+    СуммаДокумента:9999,Товары:base.Товары,Posted:true
+  }))}}:null});
+  const data=await create(env,{clock:()=>now}).refresh(source);
+  assert.equal(checkTargets(calls,missing).length,1);
+  assert.equal(calls.filter(c=>c.fields.includes('Товары')).length,0);
+  assert.equal(data.direct.count,0);
+  assert.equal(data.direct.managerCount,11);
+  assert.deepEqual(data.orders,source.orders.map(o=>({...o,managerRef:manager,managerId:2,manager:'Менеджер'})));
+  assert.doesNotMatch(JSON.stringify(data),/Закрытые сведения|Дополнительный адрес|9999\.00|fixture-password/);
+  assert.equal(source.orders.every(o=>o.managerRef===null),true);
+  const normal=calls.find(c=>managerOnly(c)&&!targeted(c));
+  assert.match(normal.filter,/DeletionMark eq false and Posted eq true/);
+  assert.match(normal.filter,/Партнер_Key eq guid'.*' or Контрагент_Key eq guid'/);
+});
+
+test('Двадцать четыре заказа обогащаются за две пачки и не перечитываются через пять минут',async t=>{
+  let current=now;
+  const orders=archivedRows(24);
+  const calls=fake(t,{rows:[],respond:c=>managerOnly(c)?{body:{value:c.ids.map(Ref_Key=>({Ref_Key,Менеджер_Key:manager}))}}:null});
+  const reader=create(env,{clock:()=>current}),source=report({orders});
+  const data=await reader.refresh(source);
+  assert.equal(data.direct.count,0);assert.equal(data.direct.managerCount,24);
+  assert.equal(checkTargets(calls,orders).length,2);
+  current+=301000;
+  const next=await reader.refresh(source);
+  assert.deepEqual(next.orders,data.orders);
+  assert.equal(calls.filter(targeted).length,2);
+  assert.ok(calls.length<=18);
+});
+
+test('Отказ в адресном чтении не отменяет доступную часть архива и новые заказы',async t=>{
+  const orders=archivedRows(2);
+  const calls=fake(t,{respond:c=>targeted(c)?{status:403,body:{message:'Личный комментарий 1С'}}:null});
+  const data=await create(env,{clock:()=>now}).refresh(report({orders:[old,...orders]}));
+  assert.equal(checkTargets(calls,orders).length,1);
+  assert.equal(data.direct.count,1);
+  assert.equal(data.direct.state,'ok');
+  assert.equal(data.direct.partial,true);
+  assert.equal(data.orders.length,4);
+  assert.ok(data.orders.some(o=>o.ref===fresh&&o.managerRef===manager));
+  assert.ok(data.orders.some(o=>o.ref===legacy&&o.managerRef===manager));
+  for(const row of orders)assert.deepEqual(data.orders.find(o=>o.ref===row.ref),row);
+  assert.doesNotMatch(JSON.stringify(data),/Личный комментарий|fixture-password|example\.invalid/);
+});
+
+test('Чужая ссылка в ответе по GUID не назначает менеджера и не создаёт заказ',async t=>{
+  const orders=archivedRows(1);
+  const calls=fake(t,{rows:[],respond:c=>targeted(c)?
+    {body:{value:[{Ref_Key:outside,Менеджер_Key:manager,Комментарий:'Внутренняя запись'}]}}:null});
+  const result=await create(env,{clock:()=>now}).refresh(report({orders}));
+  assert.equal(checkTargets(calls,orders).length,1);
+  assert.equal(result.direct.count,0);
+  assert.deepEqual(result.orders,orders);
+  assert.equal(result.direct.managerCount,0);
+  assert.doesNotMatch(JSON.stringify(result),/Внутренняя запись/);
+});
+
+test('Суточный обход заново проверяет пропавшую связь, заменяет прежнего менеджера и снимает пустую ссылку',async t=>{
+  const nextManager=randomUUID();
+  const source=report();
+  source.managers.push({id:3,ref:nextManager,name:'Другой менеджер'});
+  let current=now;
+  const calls=fake(t,{rows:[],respond:c=>{
+    if(!managerOnly(c))return null;
+    const day=Math.floor((current-now)/86400000);
+    if(!targeted(c))return {body:{value:day===0?[{Ref_Key:legacy,Менеджер_Key:manager}]:[]}};
+    return {body:{value:[{Ref_Key:legacy,Менеджер_Key:day===1?nextManager:'00000000-0000-0000-0000-000000000000'}]}};
+  }});
+  const reader=create(env,{clock:()=>current});
+  const first=await reader.refresh(source);
+  assert.equal(first.orders[0].managerRef,manager);
+  assert.equal(calls.filter(targeted).length,0);
+  current+=86401000;
+  const second=await reader.refresh(source);
+  assert.equal(second.orders[0].managerRef,nextManager);
+  assert.equal(second.orders[0].managerId,3);
+  current+=86401000;
+  const third=await reader.refresh(source);
+  assert.equal(third.orders[0].managerRef,null);
+  assert.equal(third.orders[0].managerId,null);
+  assert.equal(third.orders[0].manager,'');
+  assert.equal(calls.filter(targeted).length,2);
+});
+
+test('Приоритет свежих заказов сохраняется при нехватке резерва на поиск менеджеров',async t=>{
+  const orders=archivedRows(24),products=Array.from({length:36},()=>randomUUID());
+  const rows=Array.from({length:48},(_,i)=>({...base,Ref_Key:randomUUID(),Number:'Новый-'+i,
+    Товары:[{...base.Товары[0],Номенклатура_Key:products[i%products.length]}]}));
+  const calls=fake(t,{rows,respond:c=>{
+    if(c.entity==='Catalog_Номенклатура')return {body:{value:c.ids.map(Ref_Key=>({Ref_Key,Description:'Корм',Артикул:'Тест'}))}};
+    if(managerOnly(c))return {body:{value:c.ids.map(Ref_Key=>({Ref_Key,Менеджер_Key:manager}))}};
+  }});
+  const source=report({orders});
+  let current=now;
+  const reader=create(env,{clock:()=>current});
+  const first=await reader.refresh(source);
+  assert.equal(first.direct.count,48);
+  assert.equal(first.orders.length,72);
+  assert.ok(first.orders.filter(o=>o.id<0).every(o=>o.lines[0].name==='Корм'&&o.managerRef===manager));
+  assert.ok(calls.length<=18);
+  assert.ok(calls.filter(targeted).length<=1);
+  current+=301000;
+  const second=await reader.refresh(source);
+  assert.equal(second.direct.count,48);
+  assert.equal(second.direct.managerCount,72);
+  assert.equal(second.orders.length,72);
+  assert.equal(checkTargets(calls,orders).length,2);
 });

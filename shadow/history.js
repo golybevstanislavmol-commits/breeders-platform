@@ -5,6 +5,7 @@ const {createHash}=require('node:crypto');
 const {buyerOf}=require('./v2Checkout');
 const {purchase}=require('./actingCustomer');
 const {isCancelledStatus}=require('../src/services/archiveStatus');
+const {ref:managerKey}=require('../src/onec/identity');
 const {normalize}=require('./deskPhone');
 
 const {amounts}=require('./amount');
@@ -73,7 +74,17 @@ function signature(e){
 function compile(data,store,profiles=store.profiles){
   const state=profiles.get(key)||{revision:0,groups:{},orders:{},audit:[]};
   const users=new Map(),cards=new Map(),byPhone=new Map(),byId=new Map(),groups=new Map(),byUser=new Map();
-  const managers=new Map(data.managers.map(m=>[m.id,m.name]));
+  const managers=new Map(),byManagerRef=new Map();
+  for(const m of data.managers){
+    managers.set(m.id,managers.has(m.id)?null:m);
+    const id=managerKey(m.ref);
+    if(id)byManagerRef.set(id,byManagerRef.has(id)?null:m);
+  }
+  function inheritManager(site,archive,name=archive.manager){
+    if(!site||site.manager||site.managerRef&&site.managerRef!==archive.managerRef)return;
+    site.manager=name||'';
+    site.managerRef=managerKey(archive.managerRef);
+  }
   const contacts=new Map(data.contacts.map(c=>[c.phone,c]));
   const byDoc=new Map(),possible=new Map(),all=[];
   function add(e){
@@ -99,11 +110,14 @@ function compile(data,store,profiles=store.profiles){
   }
   for(const row of rows){
     const o=row.order,buyer=buyerOf(row),u=cards.get(buyer?.id);
+    const staff=managers.get(o.onec_manager_id);
+    const managerRef=managerKey(o.onec_manager_ref)||managerKey(staff?.ref);
+    const assignee=managerRef&&managerRef!==managerKey(staff?.ref)?byManagerRef.get(managerRef):staff;
     const active=!!u&&buyer.phone===u.phone&&!!buyer.guest===!!u.guest;
     const e={origin:'site',ref:String(row.id),number:String(row.id),row,uid:active?u.id:null,date:o.created_at,
       lines:Array.isArray(o.items)?o.items.filter(Boolean):[],total:amounts(o)?.total??null,
       sale:['confirmed','delivered','shipped'].includes(o.status)&&Number(o.total)>0,
-      manager:managers.get(o.onec_manager_id)||''};
+      managerRef,manager:assignee?.name||''};
     for(const ref of [row.related?.ut?.ref,row.ut?.ref])if(ref)byDoc.set(ref.toLowerCase(),e);
     const sign=signature(e);
     if(sign)possible.set(sign,[...possible.get(sign)||[],e]);
@@ -112,8 +126,8 @@ function compile(data,store,profiles=store.profiles){
   let duplicates=0;
   const known=new Set(),paired=new Set();
   for(const o of data.orders){
-    const doc=o.ref.toLowerCase(),existing=byDoc.get(doc),who=o.manager||managers.get(o.managerId)||'';
-    if(existing&&!existing.manager)existing.manager=who;
+    const doc=o.ref.toLowerCase(),existing=byDoc.get(doc),who=o.manager||managers.get(o.managerId)?.name||'';
+    inheritManager(existing,o,who);
     if(existing||known.has(doc)){if(existing)paired.add(existing);duplicates++;continue}
     known.add(doc);
     const id=docKey(o),group=groupKey(o),single=individual(o);
@@ -123,12 +137,12 @@ function compile(data,store,profiles=store.profiles){
     const valid=choice?.group===group&&(!choice.uid||!!u&&choice.stamp===stamp(u));
     const statusLabel=statusOf(o),total=rubles(o.currency)?cents(o.total):null;
     const entry={origin:'archive',ref:o.id<0?'d'+(-o.id):'a'+o.id,number:o.num,order:o,lines:o.lines,date:o.date,
-      manager:who,total,statusLabel,sale:o.posted&&total>0&&statusLabel!=='Отменён',
+      manager:who,managerRef:managerKey(o.managerRef),total,statusLabel,sale:o.posted&&total>0&&statusLabel!=='Отменён',
       id,group,single,override:!!override,choice,uid:valid&&u?u.id:null,decided:!!valid};
     const match=possible.get(signature(entry))?.find(e=>!paired.has(e));
     if(match){
       paired.add(match);
-      if(!match.manager)match.manager=who;
+      inheritManager(match,entry);
       entry.duplicate=match.ref;
       entry.sale=false;
       duplicates++;

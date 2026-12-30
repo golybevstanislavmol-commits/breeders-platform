@@ -30,3 +30,40 @@
 }
 .ll-history .ll-h-find small{flex-basis:100%}
 .ll-h-archive .updated::before{content:none}
+
+.ll-h-report{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}
+.ll-h-report .heading{align-items:baseline}
+.ll-h-report .heading strong{font-size:18px;letter-spacing:-.03em;color:var(--accent)}
+.ll-h-report dl{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px 16px;margin:14px 0 0}
+.ll-h-report dl>div{display:flex;flex-direction:column;justify-content:space-between;gap:2px}
+.ll-h-report dt,.ll-h-report p,.ll-h-managers p{font-size:13px}
+.ll-h-report dd{text-align:left;font-size:18px;font-weight:730;color:var(--deep);margin:0}
+.ll-h-report p{margin-top:12px}
+.ll-h-managers table{table-layout:fixed;border-collapse:collapse;width:100%;margin-top:10px}
+.ll-h-managers th,.ll-h-managers td{text-align:right;padding:14px 6px;vertical-align:middle}
+.ll-h-managers th:first-child{width:30%;text-align:left;padding-left:0}
+.ll-h-managers :is(th,td):last-child{width:22%;padding-right:0}
+.ll-h-managers thead th{color:var(--muted);font-size:13px;font-weight:600}
+.ll-h-managers tbody tr{border-top:1px solid var(--line)}
+.ll-h-managers td small{display:none}
+@media(max-width:760px){
+  .ll-h-report{grid-template-columns:minmax(0,1fr);gap:0}
+  .ll-h-report .heading{gap:4px 10px}
+  .ll-h-report dl{gap:10px}
+  .ll-h-report dt{font-size:12px}
+  .ll-h-managers table,.ll-h-managers tbody{display:block}
+  .ll-h-managers thead{position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden}
+  .ll-h-managers tbody tr{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:12px 8px;padding:16px 0}
+  .ll-h-managers tbody tr:last-child{padding-bottom:0}
+  .ll-h-managers tbody th:first-child,.ll-h-managers tbody td:last-child{grid-column:span 3;width:auto;padding:0}
+  .ll-h-managers tbody td:last-child{grid-row:1;grid-column:4/-1;text-align:right;font-size:15px}
+  .ll-h-managers tbody td{grid-column:span 2;text-align:left;padding:0;display:flex;flex-direction:column;justify-content:space-between;gap:4px;font-weight:640}
+  .ll-h-managers td small{margin:0;font-size:12px;line-height:1.35}
+  .ll-h-managers td:not(:last-child) small{display:block}
+}
+
+@media(max-width:420px){
+  .ll-h-managers tbody th:first-child{grid-column:1/-1}
+  .ll-h-managers tbody td:last-child{grid-row:2;grid-column:1/-1;flex-direction:row;align-items:baseline;text-align:left}
+  .ll-h-managers td:last-child small{display:block}
+}

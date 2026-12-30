@@ -183,7 +183,7 @@ async function readHistory(read){
       orders.push({id:r.id,ref:r.ref,num:text(r.num),date:r.date,posted:r.posted,status:intern(r.status),
         total:numeric(r.total),currency:intern(r.currency),...owner,name:clean(r.name),kennel:clean(r.kennel),
         city,street,warehouse:uuid.test(r.warehouse)?'':intern(warehouseLabel(r.warehouse)),
-        managerId:null,manager:'',lines:(r.lines||[]).map(line),payment:payment(r)});
+        managerRef:null,managerId:null,manager:'',lines:(r.lines||[]).map(line),payment:payment(r)});
     });
     return {orders,customers,contacts:[...contacts.values()],managers,blockedRefs,blockedPhones,excludedCount:mode.excluded};
   });

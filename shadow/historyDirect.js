@@ -18,7 +18,8 @@ const entities=new Set([orders,'Catalog_Партнеры','Catalog_Контра�
 const interval=300000,day=86400000,msk=10800000;
 // 6 document references keep the encoded query below 2 KB, including the
 // retail and date predicates. Eight batches leave room for the dictionaries.
-const batchSize=6;
+const batchSize=6,maxRequests=18;
+const managerFields='Ref_Key,Менеджер_Key';
 const local=ms=>new Date(ms+msk).toISOString().slice(0,19);
 const check=ok=>{if(!ok)throw Error('direct')};
 const text=(s,max=150)=>typeof s==='string'?s.trim().replace(/\s+/g,' ').slice(0,max):'';
@@ -34,8 +35,8 @@ function reader(env){
   const Authorization='Basic '+Buffer.from(user+':'+password).toString('base64');
   const deadline=AbortSignal.timeout(25000);
   let requests=0,volume=0;
-  return async(entity,fields,filter,top,order='',skip=0)=>{
-    check(entities.has(entity)&&++requests<=18&&!deadline.aborted&&top<=1000&&skip<=100000);
+  const get=async(entity,fields,filter,top,order='',skip=0)=>{
+    check(entities.has(entity)&&++requests<=maxRequests&&!deadline.aborted&&top<=1000&&skip<=100000);
     const target=new URL(entity,root);
     target.search='?$format=json&$top='+top+'&$select='+fields+'&$filter='+encodeURIComponent(filter)+
       (order?'&$orderby='+encodeURIComponent(order):'')+(skip?'&$skip='+skip:'');
@@ -63,6 +64,8 @@ function reader(env){
       return rows;
     }finally{res.destroy()}
   };
+  get.remaining=()=>maxRequests-requests;
+  return get;
 }
 
 // Same two exact directory names and cross-check as retailAccount, then the
@@ -146,12 +149,41 @@ function permitted(doc,report,known){
   // its HMAC key. Unknown numbers must await the filtered daily import.
   return !report.excludedCount||doc.all.length>0&&doc.all.every(n=>known.has(n));
 }
+function directory(managers){
+  const mapped=new Map();
+  for(const m of managers){
+    const id=ref(m.ref);
+    if(id)mapped.set(id,mapped.has(id)?null:m);
+  }
+  return mapped;
+}
+// Only the filtered SQL archive can supply these keys. No document details,
+// inserts or status changes, even for a deleted or non-retail 1C document.
+async function missingManagers(get,missing,history,run){
+  const limit=Math.min(36,Math.max(0,get.remaining()-1)*12);
+  if(missing.length>limit)run.issue||='historyManagers';
+  for(let i=0;i<Math.min(missing.length,limit);i+=12){
+    const batch=missing.slice(i,i+12);
+    const rows=await get(orders,managerFields,condition(batch),batch.length);
+    const verified=new Map();
+    for(const row of rows){
+      const key=ref(row.Ref_Key);
+      check(batch.includes(key)&&!verified.has(key)&&Object.hasOwn(row,'Менеджер_Key'));
+      verified.set(key,ref(row.Менеджер_Key));
+    }
+    for(const key of batch){
+      if(!verified.has(key))run.issue||='historyManagers';
+      else history.exact.add(key);
+      history.refs.set(key,verified.get(key)??null);
+    }
+  }
+}
 async function load(env,now,report,previous,history,run){
   const get=reader(env);
   run.stage='retail';
   const scope=await retail(get);
   run.stage='headers';
-  const known=new Set(report.contacts.map(c=>c.phone)),archived=new Set(report.orders.map(o=>o.ref));
+  const known=new Set(report.contacts.map(c=>c.phone)),archived=new Set(report.orders.map(o=>ref(o.ref)).filter(Boolean));
   const base=local(now-2*day),oldest=local(now-7*day),end=local(now);
   let start=base;
   // If the daily import is late, extend the *live* header query for up to a
@@ -230,46 +262,71 @@ async function load(env,now,report,previous,history,run){
   // customer data. Keep the same daily scan and hard cycle budget.
   // Keep only references of documents which passed the SQL archive filters.
   if(archived.size&&now>=history.next){
-    if(!history.offset)history.until=end;
+    if(!history.offset){
+      history.until=end;
+      history.scanned.clear();
+      history.complete=false;
+    }
     await optional('historyManagers',async()=>{
       const pageLimit=values.length||ids.length?1:Math.min(7,Math.ceil(archived.size/1000)+1);
       for(let page=0;page<pageLimit;page++){
-        const rows=await get(orders,'Ref_Key,Менеджер_Key',scope.where+" and Date le datetime'"+history.until+"'",1000,'Date desc,Ref_Key',history.offset);
+        const rows=await get(orders,managerFields,scope.where+" and Date le datetime'"+history.until+"'",1000,'Date desc,Ref_Key',history.offset);
         for(const r of rows){
           const key=ref(r.Ref_Key);
-          if(archived.has(key)&&!report.blockedRefs.has(key))history.refs.set(key,ref(r.Менеджер_Key));
+          if(!archived.has(key)||report.blockedRefs.has(key))continue;
+          history.scanned.add(key);
+          history.refs.set(key,ref(r.Менеджер_Key));
+          history.exact.delete(key);
         }
-        history.offset=rows.length===1000&&history.offset<100000?history.offset+1000:0;
+        check(rows.length<1000||history.offset<100000);
+        history.offset=rows.length===1000?history.offset+1000:0;
         history.next=history.offset?now+interval:now+day;
-        if(!history.offset)break;
+        if(!history.offset){
+          // Recheck every exception daily. A previously set manager may
+          // have changed or been cleared since the preceding scan.
+          for(const key of history.refs.keys())if(!history.scanned.has(key))history.refs.delete(key);
+          history.exact.clear();
+          history.scanned.clear();
+          history.complete=true;
+          break;
+        }
       }
     });
   }
-  for(const key of history.refs.keys())if(!archived.has(key)||report.blockedRefs.has(key))history.refs.delete(key);
-  const mapped=new Set(report.managers.map(m=>m.ref));
-  const unknown=[...new Set([...recent.values(),...history.refs.values()])].filter(k=>k&&!mapped.has(k)&&!history.labels.has(k));
+  for(const key of history.refs.keys())if(!archived.has(key)||report.blockedRefs.has(key)){
+    history.refs.delete(key);
+    history.exact.delete(key);
+  }
+  if(history.complete){
+    const missing=[...archived].filter(k=>!report.blockedRefs.has(k)&&!history.refs.has(k)&&!recent.has(k));
+    if(missing.length)await optional('historyManagers',()=>missingManagers(get,missing,history,run));
+  }
+  const mapped=directory(report.managers);
+  const unknown=[...new Set([...recent.values(),...history.refs.values()])].filter(k=>k&&!mapped.get(k)?.name&&!history.labels.has(k));
   if(unknown.length){
-    const names=await optional('managers',()=>dictionary(get,'Catalog_Пользователи',unknown,12));
+    const limit=Math.min(36,12*get.remaining());
+    if(unknown.length>limit)run.issue||='managers';
+    const names=await optional('managers',()=>dictionary(get,'Catalog_Пользователи',unknown,limit));
     for(const [id,name] of names)if(/^[\p{L} .'-]+$/u.test(name))history.labels.set(id,name);
   }
   return {docs,recent,products,stores,currencies,at:now};
 }
 
 function merge(report,fresh,history,stage){
-  const mapped=new Map(),known=report.excludedCount?new Set(report.contacts.map(c=>c.phone)):null;
-  for(const m of report.managers)if(m.ref)mapped.set(m.ref,mapped.has(m.ref)?null:m);
+  const mapped=directory(report.managers),known=report.excludedCount?new Set(report.contacts.map(c=>c.phone)):null;
+  const exactManagers=new Set();
   let managerCount=0;
   function manager(key){
-    const id=fresh?.recent.has(key)?fresh.recent.get(key):history.refs.get(key);
+    key=ref(key);
+    const recent=fresh?.recent.has(key);
+    const id=report.blockedRefs.has(key)?null:recent?fresh.recent.get(key):history.refs.get(key);
+    if(id&&!recent&&history.exact.has(key))exactManagers.add(key);
     const user=mapped.get(id),name=user?.name||history.labels.get(id)||'';
     if(name)managerCount++;
-    return {managerId:user?.id??null,manager:name};
+    return {managerRef:id??null,managerId:user?.id??null,manager:name};
   }
   const archived=new Set(report.orders.map(o=>o.ref));
-  const result=report.orders.map(o=>{
-    const m=manager(o.ref);
-    return m.manager?{...o,...m}:o;
-  });
+  const result=report.orders.map(o=>({...o,...manager(o.ref)}));
   const seen=new Set();
   for(const [key,doc] of fresh?.docs||[]){
     if(archived.has(key)||report.blockedRefs.has(key)||!permitted(doc,report,known))continue;
@@ -283,13 +340,14 @@ function merge(report,fresh,history,stage){
       lines:order.lines.map(l=>({...l,...(fresh.products.get(l.ref)||{name:'',sku:''})}))});
   }
   if(seen.size)result.sort((a,b)=>b.date.localeCompare(a.date)||b.id-a.id);
-  return {...report,orders:result,direct:{state:fresh?'ok':'unavailable',count:seen.size,managerCount,partial:!!(fresh&&stage),...(stage&&{stage}),
+  return {...report,orders:result,exactManagers,direct:{state:fresh?'ok':'unavailable',count:seen.size,managerCount,partial:!!(fresh&&stage),...(stage&&{stage}),
     syncedAt:fresh?new Date(fresh.at).toISOString():null}};
 }
 
 function create(env,{clock=Date.now}={}){
   let next=0,pending,fresh,stage;
-  const history={offset:0,next:0,refs:new Map(),labels:new Map(),denied:new Map()};
+  const history={offset:0,next:0,refs:new Map(),labels:new Map(),denied:new Map(),
+    scanned:new Set(),exact:new Set(),complete:false};
   async function refresh(report){
     const unavailable=state=>({...report,direct:{state,count:0,managerCount:0,syncedAt:null,partial:false,
       ...(state==='unavailable'&&{stage:'config'})}});

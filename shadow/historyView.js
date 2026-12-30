@@ -178,21 +178,36 @@ function review(index,token,filter,page,q){
     ${pages>1&&html`<nav class="pager">${page>1&&html`<a href="${url(page-1)}">Назад</a>`} ${page} из ${pages} ${page<pages&&html`<a href="${url(page+1)}">Далее</a>`}</nav>`}`;
 }
 function report(index){
-  const byManager=new Map();
-  for(const e of index.visible){
-    if(!e.sale)continue;
-    const key=e.manager||'Не указан';
-    const r=byManager.get(key)||{name:key,site:0,archive:0,total:0};
-    r.total+=e.total;r[e.origin]++;
-    byManager.set(key,r);
-  }
-  const rows=[...byManager.values()].sort((a,b)=>b.total-a.total);
+  const {archive,assigned,missing,archiveSales,siteSales,archiveTotal,total,rows}=require('./historyReport').summary(index);
+  const count=new Intl.NumberFormat('ru-RU');
+  const metric=(label,value)=>html`<div><dt>${label}</dt><dd>${count.format(value)}</dd></div>`;
   return html`<a href="/">← Все заказы</a><h1>Продажи по менеджерам</h1>
-    <p>Учитываем менеджера 1С в самом заказе за весь период. Если сведений пока нет, продажа остаётся в строке «Не указан».</p>
-    <section class="panel"><h2>${rub(rows.reduce((n,x)=>n+x.total,0))}</h2>
-    <p>Подтверждённые заказы сайта и проведённые документы архива в рублях. Отменённые заказы и дубли исключены.</p>
-    <ul class="ll-h-lines">${rows.map(m=>html`<li><span>${m.name}<small>Сайт · ${m.site} · Архив 1С · ${m.archive}</small></span>
-      <b>${rub(m.total)}</b></li>`)}</ul></section>`;
+    <div class="ll-h-report">
+      <section class="panel"><div class="heading"><h2>Архив 1С</h2><strong>Всего · ${count.format(archive)}</strong></div>
+        <dl>${metric('С менеджером 1С',assigned)}${metric('Без менеджера',missing)}
+          ${metric('В продажах',archiveSales)}${metric('Вне продаж',archive-archiveSales)}</dl>
+      </section>
+      <section class="panel"><div class="heading"><h2>Оборот за всё время</h2><strong>${rub(total)}</strong></div>
+        <dl>${metric('Продажи сайта',siteSales)}${metric('Продажи архива',archiveSales)}</dl>
+        <p>Оборот архива · <strong>${rub(archiveTotal)}</strong></p>
+        <p>Учитываем подтверждённые, отгруженные и доставленные заказы сайта и проведённые документы архива в рублях. Отмены и дубли исключены.</p>
+      </section>
+    </div>
+    <section class="panel ll-h-managers">
+      <h2>Менеджеры 1С</h2>
+      <p>Менеджера берём из заказа. В число архивных записей входят и документы, которые не вошли в оборот.</p>
+      ${rows.length?html`<table aria-label="Записи архива и продажи по менеджерам">
+        <thead><tr><th scope="col">Менеджер 1С</th><th scope="col">Всего в архиве</th>
+          <th scope="col">Продажи архива</th><th scope="col">Продажи сайта</th><th scope="col">Оборот</th></tr></thead>
+        <tbody>${rows.map(m=>html`<tr>
+          <th scope="row">${m.name}</th>
+          <td><small aria-hidden="true">Всего в архиве</small>${count.format(m.documents)}</td>
+          <td><small aria-hidden="true">Продажи архива</small>${count.format(m.archive)}</td>
+          <td><small aria-hidden="true">Продажи сайта</small>${count.format(m.site)}</td>
+          <td><small aria-hidden="true">Оборот</small><strong>${rub(m.total)}</strong></td>
+        </tr>`)}</tbody>
+      </table>`:html`<p>Заказов пока нет.</p>`}
+    </section>`;
 }
 function customer(u,index,session,members){
   const list=index.forUser(u.id);

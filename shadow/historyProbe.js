@@ -5,11 +5,49 @@ const {compile,purchases,stats,key}=require('./history');
 const views=require('./historyView');
 const repeat=require('./deskRepeat');
 const shop=require('./shop');
-const {randomUUID}=require('node:crypto');
+const {randomUUID,createHash}=require('node:crypto');
+const {summary}=require('./historyReport');
+
+// Compare the release against an independent, read-only census. Never
+// return a per-order digest, document key, manager name or monetary value.
+function managerCheck(data,live,docs,store){
+  const digest=rows=>createHash('sha256').update(rows.sort().join('\n')).digest('hex');
+  const exact=docs.filter(e=>data.exactManagers?.has(e.order.ref));
+  const sales=docs.filter(e=>e.sale);
+  const report=summary(live);
+  const {html,rub}=require('./view').helpers;
+  const page=views.report(live).content;
+  const metric=(label,value)=>page.includes(html`<dt>${label}</dt><dd>${value.toLocaleString('ru-RU')}</dd>`.content);
+  const rendered=metric('С менеджером 1С',report.assigned)&&metric('Без менеджера',report.missing)&&
+    metric('В продажах',sales.length)&&metric('Вне продаж',docs.length-sales.length)&&
+    page.includes(html`Оборот архива · <strong>${rub(sales.reduce((n,e)=>n+e.total,0))}</strong>`.content);
+  const session={role:'manager',token:randomUUID()};
+  const exactShown=exact.filter(e=>e.manager&&views.row(e).content.includes(html`<small>${e.manager}</small>`.content)&&
+    views.archive(e,live,session,'').content.includes(html`Менеджер 1С · ${e.manager}`.content)).length;
+  const sum=field=>report.rows.reduce((n,r)=>n+r[field],0);
+  const prior=compile({...data,orders:data.orders.map(o=>data.exactManagers?.has(o.ref)?
+    {...o,managerRef:null,managerId:null,manager:''}:o)},store);
+  const changed=live.visible.filter(e=>{
+    const prev=prior.byId.get(e.ref);
+    return !prev||['origin','uid','sale','statusLabel','total','date','duplicate'].some(f=>prev[f]!==e[f]);
+  }).length;
+  return {
+    assigned:report.assigned,missing:report.missing,distinct:new Set(docs.map(e=>e.managerRef).filter(Boolean)).size,
+    exact:exact.length,exactAssigned:exact.filter(e=>e.managerRef&&e.manager).length,exactSales:exact.filter(e=>e.sale).length,
+    rendered,exactShown,archiveSales:sales.length,outsideSales:docs.length-sales.length,
+    fingerprint:digest(docs.map(e=>e.order.ref+':'+e.managerRef)),
+    salesFingerprint:digest(sales.map(e=>e.order.ref+':'+e.total)),
+    preserved:!changed&&live.visible.length===prior.visible.length&&prior.duplicates===live.duplicates,
+    balanced:sum('documents')===docs.length&&sum('archive')===sales.length&&
+      sum('site')===live.visible.filter(e=>e.origin==='site'&&e.sale).length&&
+      sum('total')===live.visible.reduce((n,e)=>n+(e.sale?e.total:0),0)
+  };
+}
 async function check({history,store,snapshot,desk}){
   const data=history.probe(),live=history.current(),out={ok:false,state:history.state()};
   if(!data||!live)return out;
   const docs=live.visible.filter(e=>e.origin==='archive'),sites=live.visible.length-docs.length;
+  out.managers=managerCheck(data,live,docs,store);
   const multi=[...live.groups.values()].filter(g=>g.length>1);
   Object.assign(out,{archive:docs.length,sites,groups:live.groups.size,matchedGroups:multi.filter(g=>live.candidates(g[0]).length).length,
     registered:live.users.size,staffOnly:live.cards.size-live.users.size,managerKnown:docs.filter(e=>e.manager).length,

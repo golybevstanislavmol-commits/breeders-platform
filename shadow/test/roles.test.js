@@ -104,16 +104,28 @@ test('Шесть изолированных логинов. Доступы вы�
       assert.equal(result.status,status);
       return result.text();
     };
-    if(role==='applicant')await fragment('/catalog','list',403);
+    if(role==='applicant'){
+      for(const mode of ['list','mobile'])await fragment('/catalog',mode,403);
+      await check('/catalog?basic=1',403);
+    }
     else {
-      assert.match((await check('/catalog',200)).body,/src="\/desktopCatalogClient.js" nonce="/);
+      const shell=(await check('/catalog',200)).body;
+      assert.match(shell,/src="\/desktopCatalogClient.js" nonce="/);
+      assert.match(shell,/id="catalog-loading"/);
+      assert.doesNotMatch(shell,/catalog-card|dc-card|<img\b|action="\/cart\/add"/);
+      const mobile=await fragment('/catalog?q=ABC','mobile',200);
+      assert.match(mobile,/data-dc-fragment="mobile"/);
+      assert.match(mobile,/class="catalog-card"/);
+      assert.doesNotMatch(mobile,/desktopCatalogClient|dc-card|<header/);
+      assert.equal(mobile.includes('action="/cart/add"'),roles.shopper(role));
       const grid=await fragment('/catalog?q=ABC','list',200);
       assert.match(grid,/data-dc-fragment="list"/);
       assert.match(grid,/data-product="4"/);
       assert.equal(grid.includes('action="/cart/add"'),roles.shopper(role));
       assert.match(await fragment('/catalog?q=ABC','suggest',200),/dc-option-product/);
       await fragment('/catalog','other',400);
-      if(roles.shopper(role))await fragment('/catalog?kind='+(role==='owner'?'breeder':'owner'),'list',403);
+      if(roles.shopper(role))for(const mode of ['mobile','list','suggest'])
+        await fragment('/catalog?kind='+(role==='owner'?'breeder':'owner'),mode,403);
     }
     await check('/roles/'+role,303);
     await check('/roles/'+(role==='admin'?'manager':'admin'),403);
@@ -128,7 +140,7 @@ test('Шесть изолированных логинов. Доступы вы�
     }else await check('/club',403);
     if(role==='lead')assert.match(body,/Заказы отдела/);
     if(roles.shopper(role)){
-      const catalog=await check('/catalog',200);
+      const catalog=await check('/catalog?basic=1',200);
       assert.match(catalog.body,/action="\/cart\/add"/);
       await check('/catalog?kind='+(role==='owner'?'breeder':'owner'),403);
       await check('/catalog?kind=owner&kind=breeder',400);
@@ -163,7 +175,8 @@ test('Шесть изолированных логинов. Доступы вы�
   for(const kind of ['owner','breeder']){
     const into=await visit('/login',303,{...secrets.get(kind),catalog:'auto'});
     assert.equal(into.to,'/catalog');
-    assert.ok((await visit(into.to,200,null,into.cookie)).body.includes('data-kind="'+kind+'"'));
+    assert.match((await visit(into.to,200,null,into.cookie)).body,/id="catalog-loading"/);
+    assert.ok((await visit(into.to+'?basic=1',200,null,into.cookie)).body.includes('data-kind="'+kind+'"'));
     const saved=await visit('/profile',200,null,into.cookie);
     assert.equal(saved.body.includes('Только владелец'),kind==='owner');
   }

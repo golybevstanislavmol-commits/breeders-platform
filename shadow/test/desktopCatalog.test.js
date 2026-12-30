@@ -88,7 +88,7 @@ test('Длинный список отдаётся по 36 карточек. С�
   assert.equal((second.match(/data-product=/g)||[]).length,2);
   assert.match(second,/page=1" rel="prev"/);
   const fallback=catalog({snapshot,profile,role,token:'fake-token'});
-  assert.match(fallback,/id="desktop-catalog" hidden/);
+  assert.doesNotMatch(fallback,/desktop-catalog|desktopCatalogClient/);
   assert.equal((fallback.match(/class="catalog-card"/g)||[]).length,24);
   assert.doesNotMatch(fallback,/class="dc-card/);
 });

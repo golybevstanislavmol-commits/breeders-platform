@@ -53,10 +53,11 @@ test('Временная HTTP-сессия менеджера сверяет д�
   assert.equal(result.total,27);
   assert.equal(result.rows,25);
   assert.equal(result.previews,25);
-  for(const name of ['login','form','firstPage','switchStore','sku','filters','logout']){
+  assert.equal(result.separateLayouts,true);
+  for(const name of ['login','form','firstPage','switchStore','sku','filters','catalogShell','catalogWide','catalogMobile','logout']){
     assert.ok(Number.isInteger(result.timings[name])&&result.timings[name]>=0,name);
   }
-  assert.deepEqual(ctx.checks,Array(6).fill(ctx.owner));
+  assert.deepEqual(ctx.checks,Array(9).fill(ctx.owner));
   assert.equal(ctx.calls.length,1);
   assert.equal(ctx.calls[0].store,'Краснодар');
   assert.equal(ctx.calls[0].ids.split(',').length,25);

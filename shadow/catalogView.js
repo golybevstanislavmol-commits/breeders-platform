@@ -57,7 +57,7 @@ function thumb(html,p){
 const packForms=new Intl.PluralRules('ru');
 const countText=n=>n+' '+({one:'упаковка',few:'упаковки'}[packForms.select(n)]||'упаковок');
 
-module.exports=function catalogView({html,frame,rub,time},{snapshot,query=new URLSearchParams(),token,availability,role:profile,cartSize=0,profile:session}){
+module.exports=function catalogView({html,frame,rub,time},{snapshot,query=new URLSearchParams(),token,availability,role:profile,cartSize=0,profile:session,readOnly}){
   const stocks=availability?.stocks instanceof Map?availability.stocks:null;
   const shopping=profile==='owner'||profile==='breeder';
   const kind=shopping?profile:query.get('kind')==='owner'?'owner':'breeder';
@@ -80,7 +80,7 @@ module.exports=function catalogView({html,frame,rub,time},{snapshot,query=new UR
   const owner=kind==='owner';
   const canPrice=!owner||snapshot?.priceState!=='unassigned';
   const priceOf=p=>canPrice&&livePrice(p[kind])?p[kind]:null;
-  const purchasable=p=>shopping&&p.linked===true&&priceOf(p)&&!snapshot.stale&&
+  const purchasable=p=>shopping&&!readOnly&&!session?.readOnly&&p.linked===true&&priceOf(p)&&!snapshot.stale&&
     (!owner||!snapshot.priceState||snapshot.priceState==='ready');
   const hidden=html`<input type="hidden" name="token" value="${token}"><input type="hidden" name="kind" value="${kind}">`;
   const results=url({id:null,pic:null}).slice('/catalog?'.length);
@@ -116,7 +116,7 @@ module.exports=function catalogView({html,frame,rub,time},{snapshot,query=new UR
       <a class="shop-buy" href="/cart">В корзину</a></div>`;
   }
   function buyAgain(){
-    if(!shopping||session?.role!==kind||session.readOnly||snapshot.stale||filters.q||page&&page!=='1'||
+    if(!shopping||readOnly||session?.role!==kind||session.readOnly||snapshot.stale||filters.q||page&&page!=='1'||
         ['category','pet','stock','brand','price','photo'].some(k=>filters[k]))return '';
     const order=require('./shop').last(session);
     if(!order||order.mirrored&&!order.canRepeat)return '';
@@ -135,8 +135,7 @@ module.exports=function catalogView({html,frame,rub,time},{snapshot,query=new UR
   function render(body){
     const role=(key,title)=>html`<a href="${url({kind:key})}" data-kind="${key}"
       ${kind===key&&html`aria-current="page"`}>${title}</a>`;
-    return frame('Каталог',html`${profile&&snapshot&&html`<div id="desktop-catalog" hidden></div>`}
-      <div class="catalog" data-kind="${kind}">
+    return frame('Каталог',html`<div class="catalog" data-kind="${kind}">
       <div class="heading"><h1>Каталог</h1>
         ${shopping&&html`<a class="basket-count" href="/cart">Корзина · ${cartSize}</a>`}
         ${!profile&&html`<nav class="catalog-roles" aria-label="Показать цены для">

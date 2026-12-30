@@ -226,7 +226,10 @@ function web({store,desk,history,status,catalog=()=>null,audit=()=>null,inspecti
     if(post&&!b)return send(400);
     const catalogRole=value=>value==='breeder'||value==='owner'?value:null;
     const query=!post&&/^\/catalog(?:\?|$)/.test(path)?new URLSearchParams(path.slice(8)):null;
-    if(query&&(path.length>3500||query.getAll('kind').length>1||(query.has('kind')&&!catalogRole(query.get('kind')))))return send(400);
+    const catalogMode=req.headers['x-ll-desktop'];
+    const basic=query?.get('basic')==='1';
+    const catalogShell=query&&!training&&!basic&&catalogMode===undefined;
+    if(query&&(path.length>(basic?3508:3500)||query.getAll('kind').length>1||(query.has('kind')&&!catalogRole(query.get('kind')))))return send(400);
     const manager=!!checkout&&(path===v2.base||post&&path==='/search'&&b.manager==='1');
     const link=!training&&!post&&path.match(/^\/roles\/([a-z]+)$/)?.[1];
     if(link&&!roles.valid(link))return send(404);
@@ -329,8 +332,10 @@ function web({store,desk,history,status,catalog=()=>null,audit=()=>null,inspecti
         if(!buyer)return send(409,'История недоступна. Обновите страницу.','text/plain');
         profile.readOnly=!!session.admin;
         profile.customerName=buyer.name;
-        profile.purchases=require('./history').purchases(index,uid,catalog(),profile.readOnly);
-        profile.statistics=require('./historyView').summary(index.forUser(uid));
+        if(!catalogShell){
+          profile.purchases=require('./history').purchases(index,uid,catalog(),profile.readOnly);
+          profile.statistics=require('./historyView').summary(index.forUser(uid));
+        }
       }
       if(['/account','/club','/profile'].includes(path)||roles.shopPaths.has(path)){
         res.setHeader('Referrer-Policy','no-referrer');
@@ -470,15 +475,18 @@ function web({store,desk,history,status,catalog=()=>null,audit=()=>null,inspecti
     if(query){
       res.setHeader('Referrer-Policy','no-referrer');
       res.setHeader('Content-Security-Policy',res.getHeader('Content-Security-Policy')+"; img-src 'self' "+imgSrc);
-      const snapshot=catalog();
-      const mode=req.headers['x-ll-desktop'],availability=desk?.availability?.(snapshot);
-      if(mode!==undefined){
-        if(training)return send(403);
-        return require('./desktopCatalog').handle({snapshot,query,profile,token:t,role,availability,send,mode,readOnly:!!preview});
+      if(training&&catalogMode!==undefined)return send(403);
+      const options={query,profile,token:t,canCreate:!!checkout&&roles.staff(role),role:training?null:role,
+        cartSize:roles.shopper(role)?require('./shop').size(profile):0,readOnly:!!preview};
+      if(catalogShell){
+        res.setHeader('Content-Security-Policy',res.getHeader('Content-Security-Policy')+"; connect-src 'self'");
+        const basicURL='/catalog?basic=1'+(path.length>9?'&'+path.slice(9):'');
+        return send(200,views.catalog({...options,basicURL,desktopNonce:scriptNonce()}));
       }
-      if(!training)res.setHeader('Content-Security-Policy',res.getHeader('Content-Security-Policy')+"; connect-src 'self'");
-      return send(200,views.catalog({snapshot,query,profile,token:t,canCreate:!!checkout&&roles.staff(role),role:training?null:role,
-        desktopNonce:!training&&scriptNonce(),cartSize:roles.shopper(role)?require('./shop').size(profile):0,availability}));
+      const snapshot=catalog(),availability=desk?.availability?.(snapshot);
+      if(catalogMode!==undefined&&catalogMode!=='mobile')
+        return require('./desktopCatalog').handle({...options,snapshot,availability,send,mode:catalogMode});
+      return send(200,views.catalog({...options,snapshot,availability,mobileFragment:catalogMode==='mobile'}));
     }
     if(!post&&path==='/cjm')return send(200,views.cjm({report:audit(),status:status(),token:t,role:training?null:role}));
     if(!post&&path==='/state')return send(200,JSON.stringify(status()),'application/json');

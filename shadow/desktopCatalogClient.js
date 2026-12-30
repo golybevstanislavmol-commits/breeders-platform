@@ -1,25 +1,28 @@
 'use strict';
-// The server-rendered mobile catalogue is also the no-script and error fallback.
-// All searches and mutations use the same authenticated session and role.
+// Only the selected layout is requested. Never stage both galleries in the DOM:
+// the preload scanner can start fetching images before CSS hides an element.
 (()=>{
-  const root=document.getElementById('desktop-catalog');
-  if(!root)return;
+  const loading=document.getElementById('catalog-loading');
+  if(!loading)return;
+  const root=document.createElement('div');
+  root.id='desktop-catalog';
   const wide=window.matchMedia('(min-width: 1024px)');
-  const initial=location.href;
   const select=(css,el=root)=>el.querySelector(css);
   const all=(css,el=root)=>[...el.querySelectorAll(css)];
-  let listing,asking,timer,observer,writing=false,changed=false,keyboard=-1;
+  const retry=select('button',loading),note=select('p',loading),basic=select('a',loading);
+  let listing,asking,timer,observer,mobile,writing=false,keyboard=-1;
   const status=document.createElement('p');
   status.className='dc-status';
   status.setAttribute('role','status');
   status.hidden=true;
-  root.before(status);
+  loading.before(status);
   function message(s=''){
     status.hidden=!s;
     status.textContent=s;
   }
   async function read(path,mode,signal){
     const response=await fetch(path,{headers:{'X-LL-Desktop':mode},signal,credentials:'same-origin'});
+    if(response.status===503)throw Error('Каталог временно недоступен. Попробуйте ещё раз.');
     if(!response.ok||response.redirected)throw Error('Обновите страницу и проверьте вход в кабинет.');
     const template=document.createElement('template');
     template.innerHTML=await response.text();
@@ -70,14 +73,26 @@
     const u=new URL(path,location.href);
     if(u.origin!==location.origin||u.pathname!=='/catalog')return;
     if(u.pathname.length+u.search.length>3500)return message('Слишком много условий. Снимите часть фильтров.');
+    const desktop=wide.matches;
+    if(!desktop&&operation!=='initial')return;
     const append=operation==='more';
     observer?.disconnect();close();message();
     listing?.abort();
     const ctrl=listing=new AbortController();
     root.setAttribute('aria-busy','true');
     try{
-      const doc=await read(u.href,'list',ctrl.signal);
-      if(!wide.matches||ctrl.signal.aborted)return;
+      const doc=await read(u.href,desktop?'list':'mobile',ctrl.signal);
+      if(wide.matches!==desktop||ctrl.signal.aborted)return;
+      if(!desktop){
+        mobile=select('.catalog',doc);
+        if(!mobile)throw Error('Не удалось загрузить товары.');
+        loading.hidden=true;
+        loading.after(mobile);
+        // Restore native #gallery and #product-ID jumps after mobile GET/POST.
+        if(/^#(?:gallery|product-\d+)$/.test(u.hash))
+          document.getElementById(u.hash.slice(1))?.scrollIntoView();
+        return;
+      }
       counts(select('.dc-links',doc));
       if(append){
         const grid=select('.dc-grid'),extra=select('.dc-grid',doc),more=select('.dc-more',doc);
@@ -94,7 +109,10 @@
           history.pushState({},'',u);
         }
         root.replaceChildren(...doc.children);
-        root.hidden=false;
+        if(!root.isConnected){
+          loading.hidden=true;
+          loading.after(root);
+        }
         all('.dc-weight').forEach(el=>draw(el));
         if(operation==='navigate')window.scrollTo(0,0);
         if(operation==='back')window.scrollTo(0,history.state?.dcScroll||0);
@@ -102,8 +120,12 @@
       nextPage();
     }catch(error){
       if(ctrl.signal.aborted)return;
-      if(root.hidden)return; // Mobile markup is already interactive.
-      message(error.message||'Не удалось загрузить товары.');
+      const detail=error instanceof TypeError?'Не удалось загрузить товары. Проверьте подключение.':error.message;
+      if(loading.hidden)message(detail);
+      else{
+        note.textContent=detail;
+        retry.hidden=basic.hidden=false;
+      }
     }finally{
       if(!ctrl.signal.aborted)root.removeAttribute('aria-busy');
     }
@@ -159,7 +181,7 @@
   // Keep errors on-screen. Do not retry a write after a lost response.
   async function save(form,button){
     if(!button||writing)return;
-    writing=true;changed=true;message();
+    writing=true;message();
     const controls=form.closest('.dc-actions');
     const id=controls.dataset.actions;
     const data=new URLSearchParams(new FormData(form));
@@ -171,6 +193,7 @@
         const doc=new DOMParser().parseFromString(await r.text(),'text/html');
         throw Error(doc.querySelector('[role=alert]')?.textContent||'Не удалось сохранить изменение. Проверьте корзину и обновите страницу.');
       }
+      if(!root.isConnected)return;
       const kind=select('.dc-search [name=kind]').value;
       const current=await read('/catalog?'+new URLSearchParams({kind,id}),'list');
       const updated=all('.dc-actions',current).find(el=>el.dataset.actions===id);
@@ -183,7 +206,10 @@
       const links=select('.dc-links',current);
       if(links){counts(links);select('.dc-links')?.replaceWith(links)}
     }catch(error){message(error.message||'Проверьте, сохранились ли изменения.')}
-    finally{writing=false;button.disabled=false}
+    finally{
+      writing=false;button.disabled=false;
+      if(!root.isConnected)start();
+    }
   }
   root.addEventListener('submit',event=>{
     const f=event.target;
@@ -234,13 +260,19 @@
       all('[data-image]',gallery).forEach(b=>b.setAttribute('aria-pressed',String(b===button)));
     }
   });
+  function start(){
+    listing?.abort();observer?.disconnect();close();message();
+    root.remove();root.replaceChildren();
+    mobile?.remove();mobile=null;
+    loading.hidden=false;
+    note.textContent='Загружаем товары…';
+    retry.hidden=basic.hidden=true;
+    basic.href='/catalog?basic=1'+(location.search?'&'+location.search.slice(1):'')+location.hash;
+    // A resize during a cart update should read the updated quantity.
+    if(!writing)load(location.href,'initial');
+  }
   window.addEventListener('popstate',()=>{if(wide.matches)load(location.href,'back')});
-  wide.addEventListener('change',()=>{
-    if(wide.matches)load(location.href,'initial');
-    else{
-      listing?.abort();observer?.disconnect();close();message();root.hidden=true;
-      if(changed||location.href!==initial)location.reload();
-    }
-  });
-  if(wide.matches)load(location.href,'initial');
+  wide.addEventListener('change',start);
+  retry.addEventListener('click',start);
+  start();
 })();

@@ -94,11 +94,11 @@ function activeTab(title){
   return ({'Мои заказы':'purchases','Заказы':'orders','Заказы отдела':'orders','Карточка заказа':'orders',
     'Вступление в клуб':'apply','Моя заявка':'apply','Клуб ЛигаЛап':'club','Создать заказ':'create'})[title]||'account';
 }
-function frame(title, content, token, canCreate=false, role, count=0, active=activeTab(title)) {
+function frame(title, content, token, canCreate=false, role, count=0, active=activeTab(title), head) {
   return html`<!doctype html>
 <html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="robots" content="noindex,nofollow"><meta name="referrer" content="same-origin">
-<title>${title} · ЛигаЛап V2</title><link rel="stylesheet" href="/style.css"></head>
+<title>${title} · ЛигаЛап V2</title>${head}<link rel="stylesheet" href="/style.css"></head>
 <body class="ll-page" data-view="${active}"><a class="skip" href="#content">К содержанию</a>
 ${header(role,token,desktopTab(title,active,role),count)}
 ${token&&!role&&html`<nav class="wrap actions"><a href="/">Заказы</a><a href="/catalog">Каталог</a><a href="/cjm">Сверка CJM</a></nav>`}
@@ -594,7 +594,19 @@ function desktopTab(title,active,role){
   return active==='create'?'orders':active;
 }
 const helpers={html,frame,rub,time,orderStage,statusNames,header,nav,icon,tokenField,auditBadge,buyerOf};
-const catalog=options=>require('./catalogView')({...helpers,
-  frame:(title,body,token)=>frame(title,html`${body}${options.desktopNonce&&html`<script defer src="/desktopCatalogClient.js" nonce="${options.desktopNonce}"></script>`}`,
-    token,options.canCreate,options.role,options.cartSize,"catalog")},options);
+// No catalogue markup or image URLs here. The viewport is only known in the browser.
+function catalog(options){
+  const {token,canCreate,role,cartSize,desktopNonce,basicURL,mobileFragment}=options;
+  if(desktopNonce)return frame('Каталог',html`
+    <section id="catalog-loading">
+      <h1>Каталог</h1><p role="status">Загружаем товары…</p>
+      <button type="button" hidden>Повторить</button>
+      <a href="${basicURL}">Открыть без JavaScript</a>
+    </section>`,token,canCreate,role,cartSize,'catalog',html`
+    <noscript><meta http-equiv="refresh" content="0;url=${basicURL}"></noscript>
+    <script defer src="/desktopCatalogClient.js" nonce="${desktopNonce}"></script>`);
+  return require('./catalogView')({...helpers,frame:(title,body)=>mobileFragment
+    ?html`<div data-dc-fragment="mobile">${body}</div>`.content
+    :frame(title,body,token,canCreate,role,cartSize,'catalog')},options);
+}
 module.exports = {login,list,detail,cjm,catalog,helpers,html,frame,chooser};

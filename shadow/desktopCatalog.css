@@ -1,8 +1,17 @@
-/* This layer activates only after a desktop fragment was received. */
+/* Never paint the previous layout across the breakpoint during a resize. */
+#catalog-loading [hidden],#catalog-loading[hidden]{display:none}
+#catalog-loading h1{margin:0}
+#catalog-loading p{margin:16px 0}
+#catalog-loading a{font-size:14px;margin-inline-end:8px}
+#catalog-loading button{margin-inline-end:12px}
+@media not all and (min-width:1024px){
+  #desktop-catalog{display:none}
+}
 @media(min-width:1024px){
-  #desktop-catalog:not([hidden])+.catalog{display:none}
-  body.ll-page:has(#desktop-catalog:not([hidden])){--ll-width:min(93.4%,1510px);background:#f3fafe}
-  body.ll-page main.wrap:has(#desktop-catalog:not([hidden])){width:var(--ll-width);padding:24px 0 40px}
+  #catalog-loading~.catalog{display:none}
+  body.ll-page:has(#catalog-loading){--ll-width:min(93.4%,1510px);background:#f3fafe}
+  body.ll-page main.wrap:has(#catalog-loading){width:var(--ll-width);padding:24px 0 40px}
+  #catalog-loading h1{font-size:clamp(32px,2.65vw,40px);letter-spacing:-.045em;font-weight:780;line-height:1.15;color:#052e57}
   #desktop-catalog{
     --dc-ink:#061a3b;--dc-accent:#006bad;--dc-title:#052e57;--dc-line:#cbe6f8;
     --dc-soft:#e2f3ff;--dc-space:clamp(16px,1.55vw,24px);--dc-side:clamp(229px,18vw,278px);

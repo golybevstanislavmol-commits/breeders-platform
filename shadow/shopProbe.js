@@ -13,7 +13,7 @@ const ensure=ok=>{if(!ok)throw Error('shop_probe')};
 const sku='230339';
 
 async function check({desk,status,catalog}){
-  let step='ready',listener,app,store;
+  let step='ready',listener,app,first,store;
   try{
     const state=status(),snapshot=catalog();
     ensure(!state.training&&state.owner&&state.matched&&state.readOnly&&snapshot?.readOnly&&!snapshot.stale);
@@ -38,18 +38,23 @@ async function check({desk,status,catalog}){
     const access={login:async(name,pw)=>name===identity.id&&pw===adminSecret?identity:null,
       current:async a=>a.id===identity.id&&a.epoch===identity.epoch};
     const accounts=require('./accounts').create({access,profiles:store.profiles,expire(){}});
-    app=require('./http').web({store,access,status:()=>state,catalog:()=>snapshot,
+    // Keep checkout on one worker. Each login starts in a separate HTTP
+    // instance. Only the encrypted SQLite store can carry the session across.
+    let now=Date.now();
+    const start=()=>require('./http').web({store,access,clock:()=>now,status:()=>state,catalog:()=>snapshot,
       desk:{warehouses,availability:()=>availability,options:async()=>({pickup})}});
+    app=start();
     const key=secret();
     listener=http.createServer((req,res)=>{
       if(req.headers['x-probe']!==key){res.writeHead(403);return res.end()}
-      app.emit('request',req,res);
+      (first||app).emit('request',req,res);
     });
     listener.listen(0,'127.0.0.1');
     await once(listener,'listening');
     const port=listener.address().port,origin='http://127.0.0.1:'+port;
     const signal=AbortSignal.timeout(40000);
     async function journey(kind,mobile,password,preview=false){
+      first=start();
       let cookie='';
       // Direct loopback only. Never follow a redirect or return a raw response.
       async function visit(name,path,body,redirect,extra){
@@ -65,9 +70,12 @@ async function check({desk,status,catalog}){
         const chunks=[];
         for await(const chunk of res)chunks.push(chunk);
         ensure(res.statusCode===(redirect?303:200)&&(!redirect||res.headers.location===redirect));
-        if(name==='login'){
-          cookie=res.headers['set-cookie']?.[0]?.split(';')[0];
-          ensure(cookie);
+        if(name==='login'||name==='restore'){
+          const header=res.headers['set-cookie']?.[0];
+          ensure(header?.includes('Max-Age=7776000'));
+          const issued=header.split(';')[0];
+          if(name==='restore')ensure(issued===cookie);
+          cookie=issued;
         }
         const html=Buffer.concat(chunks).toString();
         if(path==='/purchases'){
@@ -115,6 +123,11 @@ async function check({desk,status,catalog}){
         ensure(html.includes('class="shop-cart"')&&!html.includes('<header'));
         cart(html,n+1);
       }
+      first.close();first=null;
+      now+=31*60000;
+      const restored=await visit('restore','/cart');
+      cart(restored,quantity);
+      ensure(restored.includes('name="token" value="'+token+'"')&&restored.includes('class="ll-preview-bar"')===preview);
       const review=await visit('checkout','/checkout');
       const orderKey=review.match(/name="key" value="([^"]+)"/)?.[1];
       const summary=pack.pack+' · Арт. '+sku+' · '+quantity+' × '+rub(unit);
@@ -143,7 +156,7 @@ async function check({desk,status,catalog}){
       const cleared=await visit('cleared','/cart');
       ensure(cleared.includes('Корзина пуста')&&!cleared.includes('Перенесено позиций'));
       await visit('logout','/logout',{token},'/');
-      return {sku,city,quantity,method:shipping.method,authenticated:true,search:true,stock:true,added:true,updated:true,
+      return {sku,city,quantity,method:shipping.method,authenticated:true,resumed:true,renewed:true,search:true,stock:true,added:true,updated:true,
         totals:true,checkout:true,receipt:true,empty:true,repeat:true,noticeCleared:true,logout:true};
     }
     async function both(kind){
@@ -164,6 +177,7 @@ async function check({desk,status,catalog}){
   }finally{
     listener?.close();
     listener?.closeAllConnections();
+    first?.close();
     app?.close();
     store?.close();
   }

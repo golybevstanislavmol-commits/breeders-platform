@@ -11,7 +11,11 @@ const key=id=>'history/access/'+id;
 function create({access,history,profiles}){
   const current=async identity=>{
     if(!await access.current(identity.owner))return false;
-    const u=history.current()?.users.get(identity.customerId);
+    const index=history.current();
+    // During startup no archive has been published yet. Fail closed for the
+    // request without treating a temporarily missing index as a revocation.
+    if(!index)throw Error('HISTORY_UNAVAILABLE');
+    const u=index.users.get(identity.customerId);
     const row=u&&profiles.get(key(u.id));
     return !!row?.hash&&row.version===identity.version&&row.stamp===stamp(u)&&row.role===identity.role&&
       roles.shopper(row.role)&&(!u.role||u.role===row.role)&&row.owner.id===identity.owner.id&&row.owner.epoch===identity.owner.epoch;

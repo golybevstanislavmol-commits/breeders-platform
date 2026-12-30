@@ -178,3 +178,15 @@ test('Карточки гостей доступны для сверки и по
   assert.match((await visit('/cart',200,preview)).body,/Сухой корм/);
   await visit('/history/access',403,preview,{action:'issue',uid:61});
 });
+
+test('Пока индекс архива загружается, приглашённый клиент остаётся авторизованным',async t=>{
+  const {history,u,visit,issue}=await fixture(t);
+  const member=await issue(u);
+  const current=history.current;
+  history.current=()=>null;
+  const waiting=await visit('/purchases',503,member);
+  assert.equal(waiting.cookie,member.cookie);
+  assert.doesNotMatch(waiting.body,/Заказ № 100/);
+  history.current=current;
+  assert.match((await visit('/purchases',200,member)).body,/Заказ № 100/);
+});

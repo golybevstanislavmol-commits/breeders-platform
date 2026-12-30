@@ -258,7 +258,8 @@ function openStore(file,secret){
       return sql('INSERT OR REPLACE INTO shadow_profiles VALUES (?,?)').run(name,seal('shadow-profile/'+name,value));
     }
   };
-  return {profiles,saveTrial,reviseTrial,trials,trial,pin,page,publish,next,reconcile,list,status,draft,bind,get:getRow,currentOrders,
+  const sessions=require('./sessions').vault(db,{seal,open,hash});
+  return {sessions,profiles,saveTrial,reviseTrial,trials,trial,pin,page,publish,next,reconcile,list,status,draft,bind,get:getRow,currentOrders,
     get orderRevision(){return orderRevision},clear:()=>db.exec('DELETE FROM incoming'),
     history:id=>sql('SELECT * FROM versions WHERE id=? ORDER BY version DESC LIMIT 50').all(id).map(decode),
     close:()=>db.close()};

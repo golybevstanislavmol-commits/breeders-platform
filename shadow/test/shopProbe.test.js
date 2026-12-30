@@ -43,7 +43,7 @@ test('Только внутренняя проверка входит по HTTP 
   fresh=true;
   const [code,body]=await probe();
   assert.equal(code,200);
-  const pass={sku:'230339',city:'Москва',quantity:3,authenticated:true,search:true,stock:true,
+  const pass={sku:'230339',city:'Москва',quantity:3,authenticated:true,resumed:true,renewed:true,search:true,stock:true,
     added:true,updated:true,totals:true,checkout:true,receipt:true,empty:true,repeat:true,noticeCleared:true,logout:true};
   const journeys={mobile:{...pass,method:'delivery'},desktop:{...pass,method:'pickup'},preview:true};
   assert.deepEqual(JSON.parse(body),{ok:true,owner:journeys,breeder:journeys});

@@ -12,6 +12,7 @@ const {openStore}=require('../store');
 const {build}=require('../catalog');
 const {web}=require('../http');
 const {create}=require('../accounts');
+const {title}=require('../roles');
 
 async function shop(t){
   const store=openStore(':memory:',randomBytes(32).toString('base64url'));
@@ -30,8 +31,14 @@ async function shop(t){
     login:async(phone,pw)=>phone.replace(/\D/g,'')==='79990000001'&&pw===adminPassword?owner:null,
     current:async identity=>identity.id===owner.id&&identity.epoch===owner.epoch
   };
-  const server=web({store,catalog:()=>snapshot,status:()=>({}),access,desk});
-  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+  let server;
+  async function restart(){
+    const port=server?.address().port||0;
+    if(server)await new Promise(resolve=>{server.close(resolve);server.closeAllConnections()});
+    server=web({store,catalog:()=>snapshot,status:()=>({}),access,desk});
+    await new Promise(resolve=>server.listen(port,'127.0.0.1',resolve));
+  }
+  await restart();
   const origin='http://127.0.0.1:'+server.address().port;
   t.after(()=>{server.close();server.closeAllConnections();store.close()});
   const browser=await chromium.launch({
@@ -63,7 +70,7 @@ async function shop(t){
     await page.locator('.dc-grid').waitFor();
     return {page,press,errors};
   }
-  return {login,origin};
+  return {login,origin,restart};
 }
 
 const money=async el=>(await el.innerText()).replace(/\s+/gu,'');
@@ -91,8 +98,8 @@ async function held(page,url,first,during){
   }finally{gate.resolve()}
 }
 
-test('Войти как · от поиска до пробной покупки и повтора при медленной загрузке',async t=>{
-  const {origin,login}=await shop(t);
+test('Войти как · поиск, перезапуск с корзиной, пробная покупка и повтор при медленной загрузке',async t=>{
+  const {origin,login,restart}=await shop(t);
   for(const role of ['owner','breeder'])for(const mobile of [true,false]){
     await t.test(role+' · '+(mobile?'390 touch':'1440 desktop'),async t=>{
       const {page,press,errors}=await login(t,role,mobile,true);
@@ -114,8 +121,11 @@ test('Войти как · от поиска до пробной покупки 
       const more=id=>press(line(id).locator('[value=more]'));
       assert.match(await line(2).innerText(),/10 кг · Арт. FOOD-2/);
       assert.match(await line(3).innerText(),/Под обеспечение/);
-      const posts=[],navigation=[];
-      page.on('request',r=>{if(r.isNavigationRequest())navigation.push(r.url())});
+      const posts=[],navigation=[],auth=[];
+      page.on('request',r=>{
+        if(r.isNavigationRequest())navigation.push(r.url());
+        if(new URL(r.url()).pathname==='/login')auth.push(r.method());
+      });
       page.on('response',r=>{
         if(r.url()===cart&&r.request().method()==='POST')posts.push([r.status(),r.request().headers()['x-ll-cart']]);
       });
@@ -124,13 +134,24 @@ test('Войти как · от поиска до пробной покупки 
         await more(3);
         await more(2);
       });
-      await totals(page,6,1400);
-      assert.equal(await qty(2).inputValue(),'4');
-      assert.equal(await qty(3).inputValue(),'2');
-      assert.equal(await money(line(2).locator('strong')),'800₽');
-      assert.equal(await money(line(3).locator('strong')),'600₽');
+      async function updatedCart(){
+        await totals(page,6,1400);
+        assert.equal(await qty(2).inputValue(),'4');
+        assert.equal(await qty(3).inputValue(),'2');
+        assert.equal(await money(line(2).locator('strong')),'800₽');
+        assert.equal(await money(line(3).locator('strong')),'600₽');
+      }
+      await updatedCart();
       assert.deepEqual(navigation,[]);
       assert.equal(await page.locator('.shop-save:visible').count(),0);
+
+      // Replace the entire HTTP server, keeping only the store and origin.
+      // Chromium must restore the same role and both lines using its own cookie.
+      await restart();
+      assert.equal((await page.reload()).status(),200);
+      assert.deepEqual(navigation,[cart]);
+      assert.equal(await page.locator('.ll-preview-bar span').innerText(),title(role));
+      await updatedCart();
 
       // No separate "Обновить" click. A blur caused by checkout must flush
       // the manual quantity before the browser opens the review form.
@@ -139,7 +160,7 @@ test('Войти как · от поиска до пробной покупки 
       await page.waitForURL(origin+'/checkout');
       await totals(page,7,1700);
       assert.ok(posts.length>=3&&posts.every(([code,mode])=>code===200&&mode==='update'));
-      assert.deepEqual(navigation,[origin+'/checkout']);
+      assert.deepEqual(navigation,[cart,origin+'/checkout']);
       await press(page.locator('.shop-composition summary'));
       async function composition(){
         const items=page.locator('.shop-summary li');
@@ -198,6 +219,7 @@ test('Войти как · от поиска до пробной покупки 
       await press(line(2).locator('.shop-remove'));
       await page.getByText('Корзина пуста',{exact:true}).waitFor();
       assert.equal(await page.locator('.shop-notice').count(),0);
+      assert.deepEqual(auth,[]);
       assert.deepEqual(errors,[]);
     });
   }

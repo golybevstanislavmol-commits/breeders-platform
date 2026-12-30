@@ -26,7 +26,6 @@ const digest=s=>crypto.createHash('sha256').update(s).digest();
 const equal=(a,b)=>crypto.timingSafeEqual(digest(a),digest(b));
 const allowedStatuses=new Set(['new','confirmed','shipped','delivered','cancelled']);
 const hostPattern=/^(?:localhost|127\.0\.0\.1|\[::1\]|ll-shadow\.railway\.internal)(?::\d{1,5})?$/i;
-const maxSession=30*60000;
 
 async function form(req,limit=8192){
   if(!/^application\/x-www-form-urlencoded(?:;|$)/i.test(req.headers['content-type']||''))return null;
@@ -53,12 +52,11 @@ function web({store,desk,history,status,catalog=()=>null,photos,audit=()=>null,i
   if(!access?.login||!access.current)throw Error('ACCESS');
   if(liveAccess&&(training||!liveAccess.login||!liveAccess.current))throw Error('LIVE_ACCESS');
   if(orders&&!liveAccess)throw Error('V2_ORDERS');
-  const sessions=new Map();
+  const sessions=require('./sessions').create({storage:training?null:store.sessions,training,clock});
+  const maxAge=sessions.ttl/1000;
   const attachCart=require('./savedCart').create(store.profiles);
   const accounts=require('./accounts').create({access,profiles:training?null:store.profiles,
-    expire(role){
-      for(const [id,s] of sessions)if(!s.admin&&s.identity.id===roles.loginName(role))sessions.delete(id);
-    }
+    expire:role=>sessions.revoke(roles.loginName(role))
   });
   const members=!training&&history&&require('./historyAccess').create({access,history,profiles:store.profiles});
   async function authenticate(name,password,network){
@@ -113,10 +111,12 @@ function web({store,desk,history,status,catalog=()=>null,photos,audit=()=>null,i
     res.setHeader('Referrer-Policy','same-origin');
     res.setHeader('X-Robots-Tag','noindex, nofollow');
     res.setHeader('X-Content-Type-Options','nosniff');
-    let preview;
+    let preview,renew;
     function send(code,body='',type='text/html'){
       if(preview&&type==='text/html'&&typeof body==='string'&&body.includes('</header>'))
         body=acting.decorate(body,preview);
+      // A late response must not overwrite a subsequent login/logout cookie.
+      if(renew&&code>=200&&code<400&&!res.hasHeader('Set-Cookie'))renew();
       res.writeHead(code,{'Content-Type':type+'; charset=utf-8'});res.end(body);
     }
     function redirect(to){
@@ -259,12 +259,24 @@ function web({store,desk,history,status,catalog=()=>null,photos,audit=()=>null,i
     if(!post&&path==='/catalogClient.js')return send(200,catalogClient,'text/javascript');
     if(post&&(req.headers.origin!==origin||req.headers['sec-fetch-site']&&req.headers['sec-fetch-site']!=='same-origin'))return send(403);
     const now=clock();
-    for(const [sid,s] of sessions)if(s.expires<=now)sessions.delete(sid);
     const sid=(req.headers.cookie||'').split(/;\s*/).find(s=>s.startsWith(name+'='))?.slice(name.length+1);
-    const session=sessions.get(sid)?.origin===origin?sessions.get(sid):null;
+    const session=sessions.resume(sid,origin,now);
+    const authorized=()=>{
+      const principal=session.admin||session.identity;
+      return principal.live===true?liveAccess?.current(principal):
+        principal.customerId?members?.current(principal):accounts.current(principal);
+    };
     if(!post&&path.startsWith('/catalog-photo/')){
       if(!session||!roles.staff(session.role)&&!roles.shopper(session.role))return send(403);
       const match=path.match(/^\/catalog-photo\/([0-9a-f]{32})\/(\d{3})\.webp$/);
+      // Static traffic never renews a session. A restored cookie needs a
+      // current access check even if the first request is a catalogue photo.
+      if(!(session.verifiedUntil>now)){
+        try{
+          if(!await authorized()||session!==sessions.get(sid)||session.expires<=clock())return send(403);
+          session.verifiedUntil=clock()+60000;
+        }catch{return send(503)}
+      }
       const result=match&&await photos?.get(catalog(),match[1],Number(match[2]));
       if(!result)return send(404);
       if(result.redirect){
@@ -298,10 +310,9 @@ function web({store,desk,history,status,catalog=()=>null,photos,audit=()=>null,i
       return resume?send(200,loginPage(false,'manager',null,resume)):send(400);
     }
     function enter(identity,destination){
-      if(sessions.size>=50)sessions.delete(sessions.keys().next().value);
-      const id=token(),role=identity.role,expires=clock()+maxSession;
+      const id=token(),role=identity.role,expires=clock()+sessions.ttl;
       sessions.set(id,{origin,identity,role,token:token(),expires,profile:{}});
-      res.setHeader('Set-Cookie',cookie(id,Math.ceil(maxSession/1000)));
+      res.setHeader('Set-Cookie',cookie(id,maxAge));
       return redirect(destination||roles.home(role));
     }
     if(post&&path==='/login'){
@@ -339,16 +350,12 @@ function web({store,desk,history,status,catalog=()=>null,photos,audit=()=>null,i
     if(!session&&query)return send(200,loginPage(false,query.get('kind')||'auto'));
     if(!session)return !post&&(path==='/'||path==='/login')?send(200,loginPage()):send(403);
     const t=session.token;
-    if(post&&!equal(b.token||'',t))return send(403);
+    if(post&&(session!==sessions.get(sid)||!equal(b.token||'',t)))return send(403);
     if(post&&path==='/logout'){
       sessions.delete(sid);res.setHeader('Set-Cookie',cookie('',0));return redirect('/');
     }
     let valid;
-    try{
-      const principal=session.admin||session.identity;
-      valid=principal.live===true?await liveAccess?.current(principal):
-        principal.customerId?await members?.current(principal):await accounts.current(principal);
-    }
+    try{valid=await authorized()}
     catch{return send(503,'Источник данных временно недоступен.','text/plain')}
     // An older in-flight request must not invalidate the new view.
     if(session!==sessions.get(sid))return send(403);
@@ -356,6 +363,12 @@ function web({store,desk,history,status,catalog=()=>null,photos,audit=()=>null,i
       sessions.delete(sid);
       res.setHeader('Set-Cookie',cookie('',0));return redirect('/');
     }
+    session.verifiedUntil=clock()+60000;
+    let activeSession=session;
+    renew=()=>{
+      if(activeSession===sessions.get(sid)&&activeSession.expires>clock()&&sessions.renew(sid,activeSession))
+        res.setHeader('Set-Cookie',cookie(sid,maxAge));
+    };
     const {role,profile}=session;
     let requestCatalog,orderAccess=null;
     const catalogAction=post&&catalogMode==='action';
@@ -373,7 +386,7 @@ function web({store,desk,history,status,catalog=()=>null,photos,audit=()=>null,i
     if(!training){
       if(session.admin)preview=session;
       if(path==='/preview')return acting.handle({session,store,history,post,b,send,redirect,
-        replace:next=>sessions.set(sid,next)});
+        replace:next=>{sessions.set(sid,next);activeSession=next}});
       if(link)return role===link?redirect(roles.home(role)):send(403,'Сначала выйдите из открытого кабинета.','text/plain');
       if(!roles.allowed(role,path,post,query))return send(403,'Раздел недоступен в этом кабинете.','text/plain');
       if(adminFilters)return catalogPreferences.handle({session,snapshot:catalog(),profiles:store.profiles,post,b,nonce:scriptNonce(),send,redirect});

@@ -36,6 +36,7 @@ async function fixture(t){
   }
   t.after(async()=>{await close();rmSync(dir,{recursive:true,force:true})});
   async function restart(){
+    const port=server?.address().port||0;
     await close();
     store=openStore(file,secret);
     const history=require('../historySync').create(store,{},{
@@ -43,12 +44,12 @@ async function fixture(t){
     await history.refresh();
     assert.equal(history.state(),'ready');
     server=web({store,access,liveAccess,history,desk,catalog:()=>snapshot,status:()=>store.status()});
-    await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+    await new Promise(resolve=>server.listen(port,'127.0.0.1',resolve));
     origin='http://127.0.0.1:'+server.address().port;
   }
   await restart();
   async function visit(path,expected,session,fields,headers={}){
-    const response=await fetch(origin+path,{redirect:'manual',headers:{origin,cookie:session?.cookie||'',...headers},
+    const response=await fetch(origin+path,{redirect:'manual',headers:{origin,connection:'close',cookie:session?.cookie||'',...headers},
       ...(fields&&{method:'POST',body:new URLSearchParams({token:session?.token||'',...fields})})});
     const body=await response.text();
     assert.equal(response.status,expected,path);
@@ -224,4 +225,39 @@ test('Приглашение и рабочий вход одного покуп�
   await add(await personal(),'breeder');
   await check(await login(buyer.phone),{});
   await check(await personal(),{11:1});
+});
+
+test('Рабочий вход и «Войти как» после перезапуска сохраняют свои права и отдельные корзины',async t=>{
+  const {login,customers,add,visit,restart,check}=await fixture(t);
+  const direct=await login(customers[0].phone);
+  await add(direct,'breeder',11);
+  const admin=await login('root');
+  await visit('/preview',303,admin,{action:'start',role:'breeder',subject:'u15'});
+  const selected=await visit('/account',200,admin);
+  await restart();
+  await check(direct,{11:1});
+  await visit('/roles',403,direct);
+  const after=await visit('/account',200,selected);
+  assert.match(after.body,/Клиент 15/);
+  assert.doesNotMatch(after.body,/Клиент 16/);
+  await check(after,{});
+  await add(after,'breeder',12);
+  await check(direct,{11:1});
+  customers[0].phone='+79000000099';
+  await restart();
+  const expired=await visit('/account',409,after);
+  assert.doesNotMatch(expired.body,/Клиент 15/);
+  await visit('/preview',303,after,{action:'exit'});
+  await visit('/roles',200,after);
+});
+
+test('Отзыв тестового доступа после перезапуска закрывает и ещё не открытые сеансы',async t=>{
+  const {login,issue,visit,restart,version}=await fixture(t);
+  const admin=await login('root');
+  const account=await (await issue(admin,'owner'))();
+  await restart();
+  await visit('/roles',303,admin,{role:'owner',action:'revoke',version:version('owner')});
+  await restart();
+  await visit('/account',403,account);
+  await visit('/account',200,admin);
 });

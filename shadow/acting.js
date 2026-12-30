@@ -6,7 +6,7 @@ const view=require('./actingView');
 
 // Owner authentication stays independent of the single role used to render
 // pages. Each change rotates the CSRF token and drops in-flight forms.
-// Never issue a password or extend the original TTL.
+// The HTTP layer owns session renewal. Switching roles never issues a password.
 function handle({session,store,history,post,b,send,redirect,replace}){
   const admin=session.admin||session.identity;
   if(admin.role!=='admin')return send(403);
@@ -77,12 +77,15 @@ function resolve(store,subject,role,history,seed=false){
 function customer(store,session,history,snapshot){
   const {customer:choice,role,profile}=session;
   if(!choice||session.admin?.role!=='admin'||choice.role!==role||session.identity.role!==role)return null;
-  const matches=b=>!!b&&b.phone===choice.phone&&b.stamp===choice.stamp;
+  // The encrypted session stores the stamp (including phone and access
+  // epoch), so a restart can restore the binding without storing the phone.
+  const matches=b=>!!b&&b.stamp===choice.stamp&&(choice.phone===undefined||choice.phone===b.phone);
   const buyer=resolve(store,choice.subject,role,history,!profile.personal);
   if(!matches(buyer)){
     delete profile.customerName;
     return null;
   }
+  choice.phone=buyer.phone;
   // switchTo creates a fresh profile. Keep only edits and trial purchases
   // there; re-project the real history on every request, including repeats.
   profile.personal??=buyer.personal;

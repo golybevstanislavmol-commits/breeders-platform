@@ -58,7 +58,7 @@ async function check({desk,status,catalog}){
       let cookie='';
       // Direct loopback only. Never follow a redirect or return a raw response.
       async function visit(name,path,body,redirect,extra){
-        step=(preview?'preview/':'')+kind+'/'+(mobile?'mobile':'desktop')+'/'+name;
+        step=(preview?(password?'preview/':'temporary/'):'')+kind+'/'+(mobile?'mobile':'desktop')+'/'+name;
         const headers={origin,cookie,'x-probe':key,...extra};
         headers['sec-ch-ua-mobile']=mobile?'?1':'?0';
         headers['sec-ch-viewport-width']=mobile?'390':'1440';
@@ -160,6 +160,10 @@ async function check({desk,status,catalog}){
         totals:true,checkout:true,receipt:true,empty:true,repeat:true,noticeCleared:true,logout:true};
     }
     async function both(kind){
+      // First exercise "Войти как" without an issued account. Once issued,
+      // preview uses that account's shared profile instead of the temporary one.
+      await journey(kind,true,null,true);
+      await journey(kind,false,null,true);
       step=kind+'/issue';
       const session={role:'admin',identity,token:secret()};
       const issued=accounts.manage({session,post:true,b:{role:kind,token:session.token,action:'issue',version:'none'},
@@ -169,7 +173,7 @@ async function check({desk,status,catalog}){
       const mobile=await journey(kind,true,password),desktop=await journey(kind,false,password);
       await journey(kind,true,password,true);
       await journey(kind,false,password,true);
-      return {mobile,desktop,preview:true};
+      return {mobile,desktop,preview:true,temporary:true};
     }
     return {ok:true,owner:await both('owner'),breeder:await both('breeder')};
   }catch{

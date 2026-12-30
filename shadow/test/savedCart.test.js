@@ -6,6 +6,7 @@ const {randomBytes,randomUUID}=require('node:crypto');
 const {mkdtempSync,rmSync}=require('node:fs');
 const {tmpdir}=require('node:os');
 const {join}=require('node:path');
+const {DatabaseSync}=require('node:sqlite');
 const {openStore}=require('../store');
 const {build}=require('../catalog');
 const {web}=require('../http');
@@ -72,7 +73,7 @@ async function fixture(t){
     assert.deepEqual(Object.fromEntries(lines.map(([,id,qty])=>[id,Number(qty)])),expected);
     if(!lines.length)assert.match(body,/Корзина пуста/);
   }
-  return {restart,visit,login,issue,add,check,admin,customers,snapshot,desk,version:role=>store.profiles.get(role).version};
+  return {restart,visit,login,issue,add,check,admin,customers,snapshot,desk,file,version:role=>store.profiles.get(role).version};
 }
 
 test('Обновление карточки соблюдает права, не принимает подменённые формы и возвращает ошибки без изменения корзины',async t=>{
@@ -111,6 +112,52 @@ test('Корзины владельца и заводчика раздельны
   assert.match(restored.body,/<sup class="ll-cart-count">3<\/sup>/);
   await check(restored,{12:3});
   assert.match((await visit('/catalog',200,restored)).body,/value="favorite" aria-pressed="true"/);
+});
+
+test('«Войти как» без выдачи паролей сохраняет корзины и избранное обеих ролей отдельно в каждом браузере',async t=>{
+  const {restart,visit,login,add,check,file}=await fixture(t);
+  function keys(){
+    const db=new DatabaseSync(file,{readOnly:true});
+    try{
+      return db.prepare('SELECT name FROM shadow_profiles ORDER BY name').all().map(row=>row.name);
+    }finally{db.close()}
+  }
+  async function enter(session,role){
+    await visit('/preview',303,session,{action:'start',role});
+    return visit('/account',200,session);
+  }
+  async function fill(session,role,id,favorite){
+    const active=await enter(session,role);
+    await check(active,{});
+    await add(active,role,id);
+    await visit('/profile',303,active,{action:'favorite',favoriteState:'1',id:favorite});
+    return active;
+  }
+  async function verify(session,cart,favorite){
+    await check(session,cart);
+    const {body}=await visit('/profile',200,session);
+    const ids=[...body.matchAll(/name="id" value="(\d+)">\s*<input type="hidden" name="favoriteState"/g)];
+    assert.deepEqual(ids.map(match=>Number(match[1])),[favorite]);
+  }
+  const other=await fill(await login('root'),'breeder',12,11);
+  const otherKeys=keys();
+  const first=await fill(await login('root'),'owner',12,11);
+  const active=await fill(first,'breeder',11,12);
+  await add(active,'breeder',11);
+  await restart();
+  await verify(active,{11:2},12);
+  await verify(other,{12:1},11);
+  const owner=await enter(active,'owner');
+  await verify(owner,{12:1},11);
+  assert.equal(otherKeys.length,2);
+  assert.equal(keys().length,6);
+  await visit('/logout',303,owner,{});
+  assert.deepEqual(keys(),otherKeys);
+  await restart();
+  await visit('/cart',403,owner);
+  await verify(other,{12:1},11);
+  await visit('/logout',303,other,{});
+  assert.deepEqual(keys(),[]);
 });
 
 test('Новый пароль тестовой роли и смена администратора не дают доступ к прежней корзине',async t=>{

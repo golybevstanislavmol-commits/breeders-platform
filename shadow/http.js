@@ -382,8 +382,12 @@ function web({store,desk,history,status,catalog=()=>null,photos,audit=()=>null,i
       path==='/cart/add'||path==='/cart'&&['more','less'].includes(b.action)||
       path==='/profile'&&b.action==='favorite'&&['0','1'].includes(b.favoriteState)
     )))return send(400);
+    // Temporary roles are scoped to this admin session, even when the
+    // in-memory workspace was lost while another role was selected.
+    const personalVersion=session.identity.temporary&&store.sessions?
+      store.sessions.previewId(sid):session.identity.version;
     const personalKey=session.identity.live?'personal/live/'+session.identity.id+'/'+role:
-      session.identity.temporary?'personal/'+session.identity.id:
+      session.identity.temporary?'personal/'+session.identity.id+'/'+personalVersion:
       session.identity.customerId?'personal/member/'+session.identity.customerId:'personal/'+role;
     if(!post&&path==='/login')return redirect(training?'/':roles.home(role));
     if(!training){
@@ -408,8 +412,18 @@ function web({store,desk,history,status,catalog=()=>null,photos,audit=()=>null,i
         if(!selected)return send(409,require('./actingView').page({
           token:t,role,error:'Данные клиента изменились. Выберите клиента заново.'}));
       }else if(roles.shopper(role)){
-        const own=store.profiles.get(personalKey);
-        profile.personal=own?.version===session.identity.version?own.data:{entries:[],favorites:[]};
+        let own=store.profiles.get(personalKey);
+        if(!own&&session.identity.temporary){
+          // Carry over existing favourites only for the matching pre-update workspace.
+          const oldKey='personal/'+session.identity.id;
+          const old=store.profiles.get(oldKey);
+          if(old&&old.version===session.identity.version){
+            own={version:personalVersion,data:old.data};
+            store.profiles.set(personalKey,own);
+            store.profiles.set(oldKey,null);
+          }
+        }
+        profile.personal=own?.version===personalVersion?own.data:{entries:[],favorites:[]};
         profile.favorites=profile.personal.favorites;
       }
       let registered;
@@ -435,13 +449,13 @@ function web({store,desk,history,status,catalog=()=>null,photos,audit=()=>null,i
           return send(409,'История недоступна. Обновите страницу.','text/plain');
       }
       const savePersonal=data=>{
-        if(!session.customer)store.profiles.set(personalKey,{version:session.identity.version,data});
+        if(!session.customer)store.profiles.set(personalKey,{version:personalVersion,data});
       };
       let storage;
       if(roles.shopper(role)){
         const cities=require('./shopCity');
         cities.prepare(profile,desk?.warehouses,registered);
-        if(!['suggest','filters'].includes(catalogMode)||!query)storage=attachCart(session,personalKey);
+        if(!['suggest','filters'].includes(catalogMode)||!query)storage=attachCart(session,personalKey,personalVersion);
         if(path==='/shop-city'){
           if(storage?.busy())return send(409,'Дождитесь завершения оформления заказа.','text/plain');
           return cities.change({profile,b,send,redirect,save:savePersonal});

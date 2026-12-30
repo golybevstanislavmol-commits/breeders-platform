@@ -11,9 +11,19 @@ function vault(db,{seal,open,hash}){
       id TEXT PRIMARY KEY, login TEXT, expires INTEGER NOT NULL, data BLOB NOT NULL);
     CREATE INDEX IF NOT EXISTS session_expiry ON shadow_sessions(expires);
     CREATE INDEX IF NOT EXISTS session_login ON shadow_sessions(login) WHERE login IS NOT NULL;
+    CREATE TRIGGER IF NOT EXISTS clear_temporary_shoppers AFTER DELETE ON shadow_sessions
+    BEGIN
+      DELETE FROM shadow_profiles WHERE name IN (
+        'personal/acting.owner/'||OLD.id, 'cart/personal/acting.owner/'||OLD.id,
+        'personal/acting.breeder/'||OLD.id, 'cart/personal/acting.breeder/'||OLD.id
+      );
+    END;
   `);
   const read=db.prepare('SELECT expires,data FROM shadow_sessions WHERE id=? AND expires>?');
-  const write=db.prepare('INSERT OR REPLACE INTO shadow_sessions(id,login,expires,data) VALUES(?,?,?,?)');
+  // Renewals and role switches are updates. Only a real deletion clears
+  // temporary shopping data (logout, invalidated access or expiration).
+  const write=db.prepare(`INSERT INTO shadow_sessions(id,login,expires,data) VALUES(?,?,?,?)
+    ON CONFLICT(id) DO UPDATE SET login=excluded.login,expires=excluded.expires,data=excluded.data`);
   const remove=db.prepare('DELETE FROM shadow_sessions WHERE id=?');
   const revoke=db.prepare('DELETE FROM shadow_sessions WHERE login=?');
   const sweep=db.prepare('DELETE FROM shadow_sessions WHERE expires<=?');
@@ -21,6 +31,7 @@ function vault(db,{seal,open,hash}){
   const trial=id=>hash(['trial-login',id]);
   const label=(id,expires)=>'session/v1/'+id+'/'+expires;
   return {
+    previewId:index,
     load(sid,now){
       const id=index(sid),row=read.get(id,now);
       if(!row)return null;

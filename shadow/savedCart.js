@@ -5,9 +5,9 @@ const {randomUUID}=require('node:crypto');
 // are synchronous. Only checkout spans awaits and needs an account-wide lock.
 function create(profiles){
   const checkingOut=new Set();
-  return function attach({identity,customer,role,profile},personalKey){
-    if(customer||identity.temporary)return;
-    const key='cart/'+personalKey,version=identity.version;
+  return function attach({identity,customer,role,profile},personalKey,version=identity.version){
+    if(customer)return;
+    const key='cart/'+personalKey;
     const state=profile.shop??={kind:role,lines:new Map(),history:[],sequence:0};
     function read(){
       const data=profiles.get(key);

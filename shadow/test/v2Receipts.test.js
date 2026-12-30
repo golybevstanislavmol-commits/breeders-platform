@@ -1,0 +1,156 @@
+'use strict';
+
+const test=require('node:test');
+const assert=require('node:assert/strict');
+const {randomUUID}=require('node:crypto');
+const bcrypt=require('bcryptjs');
+const access=require('../liveAccess');
+const {stamp}=require('../history');
+const {install}=require('../v2Ledger');
+const {recent,receipt,recentBlock}=require('../v2Receipts');
+const {openMemory}=require('../v2Memory');
+
+test('V2. Выдача заказа только владельцу и ответственным сотрудникам',async t=>{
+  const db=await openMemory();
+  t.after(()=>db.close());
+  await db.exec('CREATE SCHEMA v2');
+  await install(db);
+  const pass=randomUUID(),hash=bcrypt.hashSync(pass,4);
+  const phone=id=>'+7900000'+String(id).padStart(4,'0');
+  // The URL is validated locally. Every read runs on the injected PGlite client.
+  const url='postgresql://test:dummy@postgres-gegq.railway.internal:5432/ligalap_v2';
+  const env={SHADOW_SOURCE_URL:url,SHADOW_LIVE_URL:url,SHADOW_MODE:'mirror',SHADOW_PHONE:phone(1)};
+  for(const [id,role] of [[1,'breeder'],[2,'lead_manager'],[3,'manager'],[4,'breeder'],[5,'breeder'],[6,'manager']]){
+    await db.query(`INSERT INTO users(id,name,password_hash,phone,referral_code,is_admin,role)
+      VALUES($1,$2,$3,$4,$5,$6,$7)`,[id,'Имя '+id,hash,phone(id),'user'+id,id===1,role]);
+  }
+  await db.exec(`INSERT INTO orders(id,user_id,items,total,address,details)
+    VALUES(10,5,'[]',10,'','{"kind":"owner"}')`);
+  const auth=access.create(env,{read:fn=>fn(db)});
+  const scope=async id=>{
+    const identity=await auth.login(phone(id),pass);
+    const role=identity.role;
+    return access.orderScope({role,identity},{id,phone:phone(id),role,epoch:0});
+  };
+  const [author,manager,buyer,owner,stranger]=await Promise.all([2,3,4,5,6].map(scope));
+  const admin={role:'admin',id:'1',epoch:'0'};
+  const act=(role,id)=>{
+    const identity={id:'shadow.'+role,role,owner:{id:admin.id,epoch:admin.epoch}};
+    const card={role,id,epoch:0,phone:phone(id)};
+    const customer=id?{role,phone:card.phone,subject:'u'+id,stamp:stamp(card)}:null;
+    return access.orderScope({role,identity,admin,customer},card);
+  };
+  const key=randomUUID(),other=randomUUID(),delegated=randomUUID();
+  const seriesKey='e'.repeat(32);
+  const row={id:2,base:0,sku:'34100028',name:'Корм <для кошек>',brand:'BOWL WOW',pack:'17 кг',
+    qty:5,unit:801700,manual:true,seriesChoice:[{key:seriesKey,packs:2}],supply:3,packKey:randomUUID()};
+  const privateNote='только для отдела <script>alert(1)</script>';
+  const details={buyer_phone:phone(4),recipientName:'Покупатель',recipientPhone:phone(4),
+    managerName:'Менеджер отдела',managerRef:randomUUID(),onec_manager_id:3,orderWarehouse:'Варшавка',
+    method:'pickup',pickup_location:{city:'Москва',address:'Тестовая, 1',hours:'10–18'},
+    payment:'online',paymentLabel:'Оплата по ссылке',onecNotes:{order:privateNote}};
+  const insert=async(id,uuid,actor,uid,d,fee=0)=>{
+    await db.query(`INSERT INTO v2.orders(id,number,checkout_key,request_hash,channel,actor_id,actor_role,
+        acting,user_id,kind,items,details,goods_cents,fee_cents,total_cents)
+      VALUES($1,$2,$3,repeat('a',64),'desk',$4,$5,$6,$7,$8,$9,$10,4008500,$11,4008500)`,
+      [id,'KM-'+String(id).padStart(6,'0'),uuid,actor,actor===2?'lead':'manager',actor===1,uid,
+        uid===5?'owner':'breeder',JSON.stringify([row]),d,fee]);
+    await db.query("INSERT INTO v2.queue(order_id,target,state,job_key) VALUES($1,'onec','queued',$2)",
+      [id,'onec/'+id]);
+  };
+  await insert(101,key,2,4,details);
+  await insert(102,other,6,5,{...details,onec_manager_id:6,buyer_phone:phone(5),recipientPhone:phone(5),
+    method:'delivery',city:'Казань',street:'Пример 2'},null);
+  await insert(103,delegated,1,5,{...details,onec_manager_id:6,buyer_phone:phone(5),recipientPhone:phone(5),payment:'qr_cash'});
+  const token='p'.repeat(43),link='https://ll-shadow-production.up.railway.app/v2/pay/'+token;
+  let calls=[];
+  const bank={link:async(client,id)=>{assert.equal(client,db);calls.push(id);return link}};
+  const load=(who,k=key,service=bank)=>receipt(db,who,k,env,'csrf_token',service);
+
+  await t.test('URL без авторизации, чужой заказ, учебные логины и подмена роли не раскрывают данные или ссылку',async()=>{
+    for(const who of [null,owner,stranger,{role:'manager',identity:{id:'shadow.manager',role:'manager'}},
+      {...buyer,role:'owner'},{...buyer,identity:{...buyer.identity,customerId:5}},
+      {...manager,identity:{...manager.identity,live:false}},{...act('manager'),admin:null}]){
+      assert.equal(await load(who),null);
+    }
+    assert.equal(await load(buyer,other),null);
+    assert.equal(await load(buyer,key+'?'),null);
+    assert.equal(await load(buyer,101),null);
+    assert.equal(await load(manager,other),null);
+    assert.equal(await load(author,other),null);
+    assert.deepEqual(await recent(db,null,env),[]);
+    assert.deepEqual(calls,[]);
+  });
+
+  await t.test('Покупатель видит свой заказ от менеджера, цены и оплату без внутренних данных',async()=>{
+    const {rendered,order}=await load(buyer);
+    assert.equal(order.total_cents,4008500);
+    assert.equal(order.path,'/v2/orders/'+key);
+    assert.equal(order.count,5);
+    assert.match(rendered,/KM-000101/);
+    assert.match(rendered,/Корм &lt;для кошек&gt;/);
+    assert.match(rendered,/Варшавка|Тестовая, 1/);
+    assert.match(rendered,/40\s085 ₽/);
+    assert.match(rendered,/Под обеспечение · 3 шт/);
+    assert.match(rendered,/aria-current="page" data-section="purchases"/);
+    assert.ok(rendered.includes(link));
+    for(const hidden of [privateNote,details.managerName,'только для отдела',seriesKey,row.packKey,details.managerRef])
+      assert.ok(!rendered.includes(hidden));
+    assert.ok(!JSON.stringify(order).includes(token));
+    assert.deepEqual(calls,[101]);
+  });
+
+  await t.test('Автор заказа и назначенный сотрудник видят обработку и экранированный комментарий',async()=>{
+    for(const who of [author,manager]){
+      const {rendered}=await load(who);
+      assert.match(rendered,/Обмен с 1С/);
+      assert.match(rendered,/только для отдела &lt;script&gt;/);
+      assert.match(rendered,/Выбрано по сериям · 2 шт/);
+      assert.match(rendered,/aria-current="page" data-section="orders"/);
+      assert.ok(!rendered.includes(privateNote));
+      assert.ok(!rendered.includes(details.managerRef));
+      assert.ok(!rendered.includes(seriesKey));
+      assert.ok(rendered.includes(link));
+    }
+  });
+
+  await t.test('Администратор в выбранной роли получает лишь доступные ей заказы',async()=>{
+    assert.equal(await load(act('manager')),null);
+    assert.equal((await load(act('manager'),delegated)).order.id,103);
+    assert.equal((await load(act('breeder',4))).order.id,101);
+    assert.equal(await load(act('breeder',4),delegated),null);
+    const expired=act('breeder',4);expired.customer.stamp='stale';
+    assert.equal(await load(expired),null);
+    const forged=act('manager');forged.admin={...admin,epoch:'5'};
+    assert.equal(await load(forged,delegated),null);
+  });
+
+  await t.test('До согласования доставки, при оплате на месте и при неизвестной ссылке кнопки оплаты нет',async()=>{
+    calls=[];
+    const delivery=(await load(owner,other)).rendered;
+    assert.match(delivery,/Итого без доставки/);
+    assert.match(delivery,/Уточнит менеджер/);
+    assert.ok(!delivery.includes(link));
+    assert.ok(!(await load(owner,delegated)).rendered.includes(link));
+    assert.deepEqual(calls,[]);
+    for(const invalid of [link+'?extra=1',link.replace('.app/','.app.invalid/'),'javascript:alert(1)',null])
+      assert.ok(!(await load(buyer,key,{link:async()=>invalid})).rendered.includes('Перейти к оплате'));
+  });
+
+  await t.test('Последние заказы в обратном порядке, без персональных данных и внутренних комментариев',async()=>{
+    const list=await recent(db,owner,env);
+    assert.deepEqual(list.map(x=>x.id),[103,102]);
+    assert.equal(list[1].fee_cents,null);
+    assert.doesNotMatch(JSON.stringify(list),/Тестовая|Покупатель|только для отдела|7900000/);
+    const block=recentBlock(list).content;
+    assert.ok(block.includes('/v2/orders/'+other));
+    assert.ok(!block.includes('/v2/orders/'+key));
+    assert.match(block,/Без доставки/);
+    assert.equal(recentBlock([]).content,'');
+    assert.deepEqual((await recent(db,manager,env)).map(x=>x.id),[101]);
+    assert.deepEqual((await recent(db,buyer,env)).map(x=>x.id),[101]);
+    await db.query('UPDATE users SET staff_epoch=staff_epoch+1 WHERE id=3');
+    assert.deepEqual(await recent(db,manager,env),[]);
+    assert.equal(await load(manager),null);
+  });
+});

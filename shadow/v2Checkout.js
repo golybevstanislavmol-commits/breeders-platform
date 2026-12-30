@@ -56,7 +56,7 @@ function pathFor(row){
   const buyer=buyerOf(row);
   return buyer?base+'/create/'+buyer.id+'?from='+row.id:null;
 }
-function frame(content,role,token){
+function frame(content,role,token,working=false){
   const {header}=require('./view').helpers;
   const shell=role&&require('./roles').staff(role);
   return String(html`<!doctype html><html lang="ru"><head><meta charset="utf-8">
@@ -69,7 +69,7 @@ function frame(content,role,token){
     <body class="iam shadow-desk">
     ${shell?raw(header(role,token,'create').content):html`<a class="desk-back" href="/">К заказам</a>`}
     <main class="iam-page wrap" id="content">
-    <p class="desk-safety">Без оплаты, резерва и записи в 1С</p>
+    ${!working&&html`<p class="desk-safety">Без оплаты, резерва и записи в 1С</p>`}
     ${content}</main>
     </body></html>`);
 }

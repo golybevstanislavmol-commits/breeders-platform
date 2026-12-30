@@ -1,0 +1,140 @@
+'use strict';
+
+const {html,frame,rub,time,statusNames}=require('./view').helpers;
+const roles=require('./roles');
+const access=require('./liveAccess');
+const {transaction}=require('./v2Ledger');
+const {ref}=require('../src/onec/identity');
+const warehouseLabel=require('../src/warehouseLabel');
+const path=key=>'/v2/orders/'+key;
+
+// A checkout UUID is a locator, not a capability. Revalidate both the
+// authenticated principal and any delegated customer at read time, even if
+// the original session and the caller's precomputed scope still exist.
+async function viewer(db,scope,env){
+  if(!scope?.identity||scope.identity.role!==scope.role)return null;
+  const {role,admin,customer,identity}=scope;
+  if(!roles.staff(role)&&!roles.shopper(role))return null;
+  const actor=await access.validate(db,admin||identity,env);
+  if(!actor)return null;
+  if(roles.staff(role)){
+    if(!access.orderScope(scope)||actor.is_admin!==!!(admin||role==='admin'))return null;
+    return {staff:true,id:actor.id,role};
+  }
+  const id=admin?Number(/^u([1-9]\d{0,9})$/.exec(customer?.subject)?.[1]):identity.customerId;
+  if(!Number.isInteger(id)||id<1||id>2147483647||(!admin&&actor.id!==id))return null;
+  const user=admin?await access.validateBuyer(db,id,role):actor;
+  if(!user)return null;
+  // Pre-IAM records can have no persisted kind in their old order history.
+  // validateBuyer above still enforces the real, current purchasing role.
+  const card={id,phone:user.phone,role,epoch:user.access_epoch};
+  if(!access.orderScope(scope,card)&&!(admin&&access.orderScope(scope,{...card,role:null})))return null;
+  return {staff:false,id,role};
+}
+
+const ownerSQL=who=>who.staff?
+  "(o.actor_id=$1 OR o.details->>'onec_manager_id'=$1::integer::text)":
+  "o.user_id=$1 AND o.kind=$2";
+const params=who=>who.staff?[who.id]:[who.id,who.role];
+const projection=`o.id,o.number,o.checkout_key,o.created_at,o.status,o.total_cents,o.fee_cents,
+  (SELECT state FROM v2.queue WHERE order_id=o.id AND target='onec') AS exchange_state,
+  (SELECT sum((l->>'qty')::integer)::integer FROM jsonb_array_elements(o.items) l) AS count`;
+function summary(o){
+  return {id:o.id,number:o.number,path:path(o.checkout_key),status:o.status,
+    label:o.status==='new'&&['held','review'].includes(o.exchange_state)?'На проверке у менеджера':
+      Object.hasOwn(statusNames,o.status)?statusNames[o.status]:'В обработке',
+    created_at:o.created_at,count:o.count,total_cents:Number(o.total_cents),fee_cents:o.fee_cents==null?null:Number(o.fee_cents)};
+}
+
+async function recent(db,scope,env=process.env){
+  if(!scope)return [];
+  return transaction(db,async()=>{
+    const who=await viewer(db,scope,env);
+    if(!who)return [];
+    const {rows}=await db.query(`SELECT ${projection} FROM v2.orders o
+      WHERE ${ownerSQL(who)} ORDER BY o.id DESC LIMIT 20`,params(who));
+    return rows.map(summary);
+  });
+}
+
+function recentBlock(list){
+  if(!list.length)return html``;
+  return html`<section class="panel" aria-label="Мои последние заказы"><h2>Последние заказы</h2>
+    <ul class="products">${list.map(o=>html`<li>
+      <span><a href="${o.path}">${o.number}</a><small>${time(o.created_at)} · ${o.count} шт.</small></span>
+      <span>${o.label}</span><strong>${rub(o.total_cents)}${o.fee_cents==null&&html`<small>Без доставки</small>`}</strong>
+    </li>`)}</ul></section>`;
+}
+
+function pairs(entries){
+  return html`<dl>${entries.filter(([,v])=>v!=null&&v!==''&&v!==false)
+    .map(([k,v])=>html`<dt>${k}</dt><dd>${v}</dd>`)}</dl>`;
+}
+function day(iso){
+  return /^\d{4}-\d\d-\d\d$/.test(iso)?iso.split('-').reverse().join('.'):'По согласованию';
+}
+const authorizedLink=/^https:\/\/ll-shadow-production\.up\.railway\.app\/v2\/pay\/[A-Za-z0-9_-]{43}$/;
+async function payment(db,row,bank){
+  if(!bank?.link||row.details.payment!=='online'||row.fee_cents==null||
+     !['new','confirmed','warehouse','to_ship','prepared'].includes(row.status))return null;
+  const url=await bank.link(db,row.id);
+  return typeof url==='string'&&authorizedLink.test(url)?url:null;
+}
+function render(row,who,token,link){
+  const o=summary(row),d=row.details;
+  const pickup=d.method==='pickup',point=d.pickup_location;
+  const address=pickup?[point?.city,point?.address].filter(Boolean).join(', ')||d.point:
+    [d.city,d.street,d.flat&&'кв. '+d.flat,d.entrance&&'подъезд '+d.entrance,
+      d.floor&&'этаж '+d.floor,d.intercom&&'домофон '+d.intercom].filter(Boolean).join(', ');
+  const method=d.paymentLabel||({online:'По ссылке',qr_cash:'QR или наличные при получении'})[d.payment]||'По согласованию';
+  const fee=o.fee_cents===null?'Уточнит менеджер':o.fee_cents?rub(o.fee_cents):'Бесплатно';
+  const stage={queued:'В очереди',held:'Ожидает согласования',processing:'Передаём заказ',
+    review:'Нужна сверка',done:'Обмен завершён',cancelled:'Обмен отменён'};
+  const body=html`<a class="back" href="${who.staff?'/':'/purchases'}">← Мои заказы</a>
+    <div class="heading"><div><h1>Заказ ${o.number}</h1><p>Создан · ${time(o.created_at)}</p></div>
+      <span class="tag ${o.status==='cancelled'?'warn':'syncing'}">${o.label}</span></div>
+    <div class="columns"><div>
+      <section class="panel"><div class="heading"><h2>Товары</h2><strong>${o.count} шт.</strong></div>
+        <ul class="products">${row.items.map(l=>html`<li><span><strong>${[l.brand,l.name].filter(Boolean).join(' · ')}</strong>
+          <small>${[l.sku&&'Арт. '+l.sku,l.pack].filter(Boolean).join(' · ')}</small>
+          ${l.supply>0&&html`<small>Под обеспечение · ${l.supply} шт.</small>`}
+          ${who.staff&&l.seriesChoice?.length>0&&html`<small>Выбрано по сериям · ${l.seriesChoice.reduce((s,p)=>s+p.packs,0)} шт.</small>`}
+          ${who.staff&&l.manual&&html`<small>Цена назначена менеджером</small>`}</span>
+          <span>${l.qty} × ${rub(l.unit)}</span><strong>${rub(l.unit*l.qty)}</strong></li>`)}</ul>
+      </section>
+      <section class="panel"><h2>${pickup?'Самовывоз':'Доставка курьером'}</h2>${pairs([
+        [pickup?'Пункт выдачи':'Адрес',address],[pickup?'Часы работы':'Дата',pickup?point?.hours:day(d.date)],
+        ['Время',!pickup&&d.interval],['Получатель',d.recipientName],['Телефон',d.recipientPhone],
+        ['Покупатель',d.recipientOther&&d.buyerName],['Телефон покупателя',d.recipientOther&&d.buyer_phone]
+      ])}${pickup&&point?.note&&html`<p>${point.note}</p>`}</section>
+      ${who.staff&&html`<section class="panel"><h2>Обработка заказа</h2>${pairs([
+        ['Обмен с 1С',stage[row.exchange]],['Склад',warehouseLabel(d.orderWarehouse)],['Менеджер 1С',d.managerName],
+        ['Питомник',d.kennel],['Комментарий к заказу',d.onecNotes?.order],['Для доставки',d.onecNotes?.delivery]
+      ])}</section>`}
+    </div><aside><section class="panel"><h2>Сумма заказа</h2>
+      ${pairs([['Товары',rub(row.goods_cents)],[pickup?'Самовывоз':'Доставка',fee],
+        ['Способ оплаты',method]])}
+      <div class="entry heading"><strong>${o.fee_cents==null?'Итого без доставки':'Итого'}</strong>
+        <strong>${rub(o.total_cents)}</strong></div>
+      ${link&&html`<div class="entry"><a class="primary" href="${link}" rel="noreferrer" referrerpolicy="no-referrer">Перейти к оплате</a></div>`}
+    </section></aside></div>`;
+  return frame('Заказ '+o.number,body,token,false,who.role,0,who.staff?'orders':'purchases');
+}
+
+async function receipt(db,scope,key,env=process.env,token,bank){
+  if(!scope||!ref(key))return null;
+  return transaction(db,async()=>{
+    const who=await viewer(db,scope,env);
+    if(!who)return null;
+    const bind=[...params(who),key];
+    const {rows:[row]}=await db.query(`SELECT ${projection},o.goods_cents,o.items,o.details,q.state AS exchange
+      FROM v2.orders o LEFT JOIN v2.queue q ON q.order_id=o.id AND q.target='onec'
+      WHERE ${ownerSQL(who)} AND o.checkout_key=$${bind.length}`,bind);
+    if(!row)return null;
+    const link=await payment(db,row,bank);
+    // Only the rendered document may contain delivery details and a live
+    // payment link. The navigation summary has no contact data or bank token.
+    return {order:summary(row),rendered:render(row,who,token,link)};
+  });
+}
+module.exports={receipt,recent,recentBlock};

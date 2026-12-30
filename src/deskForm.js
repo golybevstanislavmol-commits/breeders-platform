@@ -132,7 +132,7 @@ ${value}</textarea></label>
     <button class="df-link" type="button" data-refresh-note="${key}" aria-label="${'Восстановить шаблон поля «'+label+'»'}" hidden>Восстановить шаблон</button>
   </div>`;
   return html`<fieldset id="df-notes" data-saved="${JSON.stringify(saved)}">
-    ${cfg.shadow?html`<small>Комментарии сохранятся только в теневой версии.</small>`:
+    ${cfg.shadow&&!cfg.shadow.working?html`<small>Комментарии сохранятся только в теневой версии.</small>`:
       html`<small>В 1С уйдёт текст из этих полей. Можно изменить или удалить любую строку.${!edit && ' Вместо {номер} подставится номер заказа сайта.'}</small>`}
     ${box('onec_comment','Комментарий к заказу в 1С',edit?.notes?.order??savedTrial?.notes?.order)}
     ${cfg.courier && html`<fieldset id="df-delivery-note">

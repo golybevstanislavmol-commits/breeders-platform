@@ -1,0 +1,70 @@
+'use strict';
+const test=require('node:test');
+const assert=require('node:assert/strict');
+const {randomBytes,randomUUID}=require('node:crypto');
+const {openMemory}=require('../v2Memory');
+const ledger=require('../v2Ledger');
+const settings=require('../v2Settings');
+const runtime=require('../v2Runtime');
+const url='postgres://local:fixture@postgres-gegq.railway.internal/ligalap_v2';
+const env={SHADOW_MODE:'mirror',SHADOW_LIVE_URL:url,SHADOW_SOURCE_URL:url,SHADOW_IMPORT:'off',
+  RAILWAY_PUBLIC_DOMAIN:'ll-shadow-production.up.railway.app',SHADOW_KEY:randomBytes(32).toString('base64url')};
+async function fixture(t){
+  const db=await openMemory();
+  t.after(()=>db.close());
+  await db.query(`CREATE SCHEMA v2;
+    INSERT INTO users(phone,name,password_hash,referral_code) VALUES ('+79000000011','Тест','!','code');
+    INSERT INTO orders(id,user_id,items,address,total) VALUES (112,1,'[]','A',100)`);
+  await ledger.install(db);
+  return {db,connect:fn=>fn(db)};
+}
+test('Independent deployment restores only encrypted application settings without web or old PostgreSQL',async t=>{
+  const {db,connect}=await fixture(t);
+  const snapshot={destination:'v2-here'};
+  const original={...env,V2_SETTINGS:'capture',SHADOW_PHONE:'+79000000011',SHADOW_ONEC_PASSWORD:randomUUID(),
+    SHADOW_ONEC_USER:'one-user',SHADOW_ONEC_URL:'https://example.invalid/',
+    SHADOW_PICKUP_WAREHOUSES:JSON.stringify({city:randomUUID()}),SHADOW_YANDEX_SUGGEST_KEY:randomUUID(),
+    UNRELATED_SECRET:'excluded',V2_SBER_PASSWORD:randomUUID()};
+  await settings.resolve(original,snapshot,connect);
+  const body=(await db.query('SELECT body FROM v2.integration_settings')).rows[0].body;
+  assert.equal(Buffer.from(body).includes(original.SHADOW_ONEC_PASSWORD),false);
+  const fresh={...env,V2_SETTINGS:'local',SHADOW_PHONE:'v2-local'};
+  const saved=await settings.resolve(fresh,snapshot,connect);
+  assert.equal(saved.SHADOW_ONEC_PASSWORD,original.SHADOW_ONEC_PASSWORD);
+  assert.equal(saved.SHADOW_PHONE,original.SHADOW_PHONE);
+  assert.equal(saved.V2_SBER_PASSWORD,undefined);
+  assert.equal(saved.UNRELATED_SECRET,undefined);
+  await assert.rejects(settings.resolve(fresh,{destination:'another'},connect));
+  await assert.rejects(settings.resolve({...original,SHADOW_ONEC_USER:'other'},snapshot,connect));
+});
+test('Prepared service cannot issue KM, call the bank, write to 1C or consume callbacks before cutover',async t=>{
+  const {connect,db}=await fixture(t);
+  for(const conf of [env,{...env,V2_SBER_ENABLED:'1',V2_ONEC_ENABLED:'1'},
+    {...env,V2_ORDER_MODE:'live',V2_FINAL_KM:'KM-000112'},
+    {...env,V2_ORDER_MODE:'live',V2_PREVIOUS_EXCHANGE:'stopped',V2_FINAL_KM:'KM-000112'}]){
+    const s=await runtime.create(conf,{connect});
+    const stop=s.start();
+    assert.equal(s.health().importedNumber,'KM-000112');
+    assert.equal(s.health().enabled,false);
+    assert.equal(s.health().confirmed,false);
+    assert.equal(s.health().jobs,0);
+    assert.equal(s.health().payments,0);
+    assert.equal(s.health().documents,0);
+    await assert.rejects(s.submit({}),{public:true});
+    assert.equal(await s.payment({path:'/v2/pay/'+'a'.repeat(43),post:false,send:n=>n}),404);
+    await stop();
+  }
+  assert.equal((await db.query('SELECT count(*)::int AS n FROM v2.order_consumers')).rows[0].n,0);
+  await assert.rejects(runtime.create({...env,SHADOW_SOURCE_URL:url.replace('postgres-gegq','postgres')},{connect}));
+});
+test('Wrong KM cannot activate an otherwise ready pair of workers',async t=>{
+  const {connect,db}=await fixture(t);
+  const never=()=>assert.fail('no outgoing calls');
+  const s=await runtime.create({...env,V2_ORDER_MODE:'live',V2_PREVIOUS_EXCHANGE:'stopped',
+    V2_FINAL_KM:'KM-000113'},{connect,onecApi:{install:require('../v2Onec').install,create:()=>({ready:true,heartbeat:never,runOnce:never})},
+    bankApi:{install:require('../v2Bank').install,create:()=>({ready:true,tick:never})}});
+  const stop=s.start();
+  await stop();
+  assert.equal((await ledger.status(db)).activated,false);
+  assert.equal(s.health().enabled,false);
+});

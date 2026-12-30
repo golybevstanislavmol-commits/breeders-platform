@@ -5,11 +5,12 @@ const { RULES, fmtPct, orderPoints } = require('./points');
 const { PETS, CATEGORIES, SORTS, FILTERS, FILTER_KEYS, filterConfig, orderValues, fmtWeight, fmtVolume, packSize } = require('./catalog');
 const { ICON, plural } = require('./views');
 
-const images = require('./catalogImages');
+// Loading shared checkout formatters must not start the image processor.
+const imageUrl = (src, width) => require('./catalogImages').url(src, width);
 const title = (p) => `${p.brand} ${p.name}`;
 const productUrl = (p) => `/app/product/${p.id}`;
 const NO_IMG = html`<span class="no-img">${ICON.cart}</span>`;
-const pic = (src, alt, cls = '') => (src ? html`<img src="${images.url(src,970)}" data-original="${src}" alt="${alt}" loading="lazy" class="${cls}">` : NO_IMG);
+const pic = (src, alt, cls = '') => (src ? html`<img src="${imageUrl(src,970)}" data-original="${src}" alt="${alt}" loading="lazy" class="${cls}">` : NO_IMG);
 
 // Кнопка «В корзину» / счётчик. Работает и без JavaScript (обычная форма), а shop.js делает это без перезагрузки.
 const MAX_QTY = 999; // Лимит одной позиции в корзине. Остатки показываем только для справки.
@@ -31,15 +32,15 @@ const earnLine = (price, earn) => earn && earn.pct > 0
 
 const smallPhoto = src => src.replace(/\.970\.(jpe?g|png|webp)$/i,'.400.$1');
 function photoSet(src) {
-  const full = images.url(src,970);
-  if (full !== src) return [160,360,500,800,970].map(w => `${w === 970 ? full : images.url(src,w)} ${w}w`).join(', ');
+  const full = imageUrl(src,970);
+  if (full !== src) return [160,360,500,800,970].map(w => `${w === 970 ? full : imageUrl(src,w)} ${w}w`).join(', ');
   const small = smallPhoto(src);
   return small !== src ? `${small} 400w, ${src} 970w` : '';
 }
 
 function tileImage(src, p, index, mode) {
   if (!src) return NO_IMG;
-  const cover = images.url(index ? smallPhoto(src) : p.image || src, 500);
+  const cover = imageUrl(index ? smallPhoto(src) : p.image || src, 500);
   const set = photoSet(src);
   const first = !index && mode === 'first';
   // В старых вкладках скрипт умеет сам подставлять src только для слайдов.
@@ -299,11 +300,11 @@ function productPage({ p, facets, related, cart, variants = [], earn, stockById,
   </nav>
   <div class="product">
     <div class="gallery">
-      <div class="g-main">${imgs.length ? html`<img class="g-big" src="${images.url(imgs[0],970)}" data-original="${imgs[0]}"
+      <div class="g-main">${imgs.length ? html`<img class="g-big" src="${imageUrl(imgs[0],970)}" data-original="${imgs[0]}"
         ${sets[0] ? html`srcset="${sets[0]}"` : ''} sizes="(max-width:900px) calc(100vw - 86px), (max-width:1400px) calc(51vw - 74px), 645px"
         alt="${title(p)}" loading="eager" fetchpriority="high" decoding="async">` : NO_IMG}</div>
       ${imgs.length > 1 ? html`<div class="g-thumbs">${imgs.map((src, i) => html`
-        <button type="button" class="${i === 0 ? 'on' : ''}" data-src="${images.url(src,970)}" data-srcset="${sets[i]}" data-original="${src}" aria-label="Фото ${i + 1}"><img src="${images.url(src,160)}" data-original="${src}" alt="" loading="lazy"></button>`)}</div>` : ''}
+        <button type="button" class="${i === 0 ? 'on' : ''}" data-src="${imageUrl(src,970)}" data-srcset="${sets[i]}" data-original="${src}" aria-label="Фото ${i + 1}"><img src="${imageUrl(src,160)}" data-original="${src}" alt="" loading="lazy"></button>`)}</div>` : ''}
     </div>
     <div class="p-info">
       <h1 class="p-title">${title(p)}</h1>

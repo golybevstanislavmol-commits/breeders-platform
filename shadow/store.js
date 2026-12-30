@@ -263,4 +263,4 @@ function openStore(file,secret){
     history:id=>sql('SELECT * FROM versions WHERE id=? ORDER BY version DESC LIMIT 50').all(id).map(decode),
     close:()=>db.close()};
 }
-module.exports={openStore,mismatch};
+module.exports={openStore,mismatch,cipher};

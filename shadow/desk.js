@@ -22,11 +22,12 @@ function page(options,session,client=null,repeat=null){
   const own=managers.find(m=>m.id&&m.id===Number(session.identity?.id));
   const pinned=session.role==='manager'?own:null;
   const changing=repeat?.editVersion;
+  const working=!!options.working&&!changing;
   const defaults=changing?null:options.defaults;
   const actorId=pinned?.id??(changing?repeat.details.onec_manager_id:defaults?.manager?.id??own?.id);
   session.forms.set(key,{pickup,settings,repeat:repeat?.id,editVersion:changing,subject:repeat&&client?.subject,actor:pinned?.value});
   const cfg={courier:true,slots:[],payments:['qr_cash','online'],...settings,
-    shadow:{...options,pinned,changing,defaults,remember:defaults?.first&&!repeat},
+    shadow:{...options,working,pinned,changing,defaults,remember:defaults?.first&&!repeat},
     pickup:!!pickup.length,pickup_points:pickup.map(p=>p.point),pickup_locations:pickup.map(p=>({...p,enabled:true}))};
   if(!cfg.pickup)cfg.courier=true;
   return frame(html`<div class="desk-title"><h1 class="h1">${changing?'Изменить заказ':'Новый заказ'}</h1>
@@ -37,7 +38,7 @@ function page(options,session,client=null,repeat=null){
     ${form({base,token:session.token,key,cfg,managers,actorId,client,repeat})}
     <div class="desk-review" hidden><div><small></small><strong></strong></div>
       <button type="button">Проверить</button></div>
-    <script src="/deskTheme.js?v=3" defer></script>`,session.role,session.token);
+    <script src="/deskTheme.js?v=3" defer></script>`,session.role,session.token,working);
 }
 function compose(snapshot,b,draft){
   let lines;
@@ -160,7 +161,7 @@ async function order({b,session,sid,store,desk,snapshot,checkout}){
   record.id=entry.editVersion?entry.repeat:b.key;
   record.buyerSubject=selected.subject||b.subject;
   if(entry.repeat&&!entry.editVersion)record.repeatedFrom=entry.repeat;
-  return {record};
+  return {record,buyer:selected.buyer};
 }
 async function submit(ctx){
   const {session,b,store,valid}=ctx,entry=session.forms?.get(b.key);
@@ -170,10 +171,20 @@ async function submit(ctx){
   if(entry.done)return entry.done;
   if(entry.pending)return entry.pending;
   entry.digest=digest;
-  entry.pending=order(ctx).then(result=>{
+  entry.pending=order(ctx).then(async result=>{
     if(!result.record)return result;
     if(!valid())return {error:'Войдите заново.'};
-    if(entry.editVersion){
+    if(ctx.orderAccess&&ctx.orders&&!entry.editVersion&&!result.record.draft){
+      try{
+        const order=await ctx.orders.submit({channel:'desk',session:ctx.orderAccess,buyer:result.buyer,
+          record:result.record,key:b.key,snapshot:ctx.snapshot});
+        entry.done={url:order.path};
+        if(!entry.repeat)require('./deskDefaults').rememberOrder(store,session,result.record);
+        return entry.done;
+      }catch(e){
+        return {error:e.public?e.message:'Не удалось подтвердить заказ. Проверьте список заказов и повторите попытку.'};
+      }
+    }else if(entry.editVersion){
       if(!store.reviseTrial(result.record,entry.editVersion))
         return {error:'Заказ уже изменён. Откройте последнюю версию и проверьте состав.'};
     }else{

@@ -154,7 +154,7 @@ async function pointsOf(desk){
   const entries=(await desk?.options?.())?.pickup||[];
   return entries.map(p=>Object.fromEntries(pickupFields.map(k=>[k,text(p[k])]))).filter(p=>p.point&&p.city);
 }
-function checkoutView({cart,kind,hidden,quote,values={}}){
+function checkoutView({cart,kind,hidden,quote,values={},working=false}){
   const delivery=!quote.points.length||values.method==='delivery';
   const option=(key,label)=>html`<label><input type="radio" name="method" value="${key}"
     ${(key==='delivery')===delivery&&'checked'}>${label}</label>`;
@@ -171,17 +171,17 @@ function checkoutView({cart,kind,hidden,quote,values={}}){
         ${quote.points.map((p,i)=>html`<option value="${i}" ${String(i)===values.point&&'selected'}>
           ${[p.point,p.city,p.address,p.hours,p.note].filter(Boolean).join(' · ')}</option>`)}
       </select></label></div>`}
-      <div class="shop-delivery"><p>Укажите вымышленный адрес для проверки.</p>
+      <div class="shop-delivery"><p>${working?'Менеджер подтвердит стоимость и дату доставки.':'Укажите вымышленный адрес для проверки.'}</p>
         <div class="shop-address">${ADDR_FIELDS.map(([key,label,max])=>html`<label>${label}
           <input name="${key}" maxlength="${max}" value="${values[key]??(key==='city'?'Москва':'')}"></label>`)}</div>
       </div></section>
     <section><h2>Оплата</h2>
       <div class="shop-choices">${Object.entries(payments).map(([key,label])=>html`<label class="shop-payment">
         <input type="radio" name="payment" value="${key}" ${(values.payment||'qr_cash')===key&&'checked'}>${label}</label>`)}</div>
-      <p class="shop-note">Реальные платежи отключены. Товар не резервируется, заказ не передаётся в 1С.</p>
+      ${!working&&html`<p class="shop-note">Реальные платежи отключены. Товар не резервируется, заказ не передаётся в 1С.</p>`}
     </section>
     <a class="shop-back" href="/cart">Вернуться в корзину</a>
-    ${totalBar(cart.rows,cart.total,html`<button>Подтвердить пробный заказ</button>`)}
+    ${totalBar(cart.rows,cart.total,html`<button>${working?'Оформить заказ':'Подтвердить пробный заказ'}</button>`)}
   </form>`;
 }
 function purchasesView(history,kind,hidden){
@@ -256,7 +256,8 @@ async function prepare(b,quote,cart,desk){
   if(!fields.city||!fields.street)return {error:'Укажите населённый пункт, улицу и дом.'};
   return {fields,receiving:'Курьером · '+fields.city};
 }
-async function handle({session,role,kind,path,post,b,snapshot,availability,checkout,desk,sid,send,redirect,current,historyFilter}){
+async function handle({session,orderAccess,orders,role,kind,path,post,b,snapshot,availability,checkout,desk,sid,send,redirect,current,historyFilter}){
+  const working=!!(orderAccess&&orders);
   const active=()=>current()&&Object.hasOwn(kinds,kind)&&role===kind&&session.role===kind&&
     (!session.shop||session.shop.kind===kind);
   if(!active()||post&&(session.readOnly||!b||!session.token||b.token!==session.token||b.kind!==kind))return send(403);
@@ -270,8 +271,9 @@ async function handle({session,role,kind,path,post,b,snapshot,availability,check
     const body=purchasesView(trials,kind,hidden);
     const open=state.showTrial;
     delete state.showTrial;
-    return page('Мои заказы',session.purchases||state.history.some(row=>row.mirrored)?
-      history.view(session,kind,snapshot,hidden,historyFilter,trials.length>0&&{count:trials.length,body,open}):body);
+    const recent=working&&historyFilter!=='archive'&&await orders.recent(orderAccess);
+    return page('Мои заказы',html`${recent}${session.purchases||state.history.some(row=>row.mirrored)?
+      history.view(session,kind,snapshot,hidden,historyFilter,trials.length>0&&{count:trials.length,body,open}):working?null:body}`);
   }
   const repeatDocument=post&&path==='/cart'&&b.action==='repeatPurchase';
   const repeating=repeatDocument||post&&path==='/cart'&&b.action==='repeat';
@@ -329,7 +331,7 @@ async function handle({session,role,kind,path,post,b,snapshot,availability,check
   if(!checkout?.place)return showCart('Оформление временно недоступно.',503);
   if(cart.error)return showCart('Перед оформлением проверьте корзину.');
   const showCheckout=(quote,error,status=422)=>page('Оформление заказа',
-    checkoutView({cart,kind,hidden,quote,values:post?b:{city:session.personal?.city||'Москва',street:session.personal?.street||''}}),error?status:200,error);
+    checkoutView({cart,kind,hidden,quote,working,values:post?b:{city:session.personal?.city||'Москва',street:session.personal?.street||''}}),error?status:200,error);
   if(!post){
     // A simultaneous add, remove, or quantity update revokes this review,
     // even if loading the available pickup points is still in progress.
@@ -365,13 +367,26 @@ async function handle({session,role,kind,path,post,b,snapshot,availability,check
           return !item||item.qty!==p.qty||item.unit!==p.unit||item.sku!==p.sku||
             item.pack!==p.pack||item.manual||item.manualPrice;
         }))return showCart('Изменился состав заказа. Проверьте корзину.');
+    if(working){
+      // Rebind the price simulation to the authenticated customer. Never
+      // persist its placeholder phone, warehouse or synthetic shipping point.
+      const id=orderAccess.identity.customerId??Number(orderAccess.customer?.subject.slice(1));
+      const record={...order,details:{...order.details,method:b.method,payment:b.payment,
+        feeCents:prepared.pickup?0:null,point:prepared.point,
+        pickup_location:prepared.pickup&&{...prepared.pickup,point:prepared.point}}};
+      const created=await orders.submit({channel:'shop',session:orderAccess,key:b.key,buyer:{id,kind},record,snapshot});
+      state.lines.clear();
+      delete state.quote;
+      return active()?redirect(created.path):send(403);
+    }
     state.history.unshift({number:++state.sequence,date:new Date().toISOString(),total:cart.total,
       items:cart.rows,repeatKey:randomUUID(),point:prepared.point,receiving:prepared.receiving,payment:prepared.fields.payment});
     state.lines.clear();
     state.showTrial=true;
     delete state.quote;
     return redirect('/purchases');
-  }catch{
+  }catch(e){
+    if(e.public)return showCheckout(quote,e.message,409);
     return showCart('Оформление временно недоступно. Корзина сохранена.',503);
   }finally{delete state.busy}
 }

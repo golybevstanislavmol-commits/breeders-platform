@@ -197,7 +197,7 @@ function orderLink(row,manager) {
   </a>`}</li>`;
 }
 
-function list({status,rows,total,page=1,pageSize=30,q='',token,manager=false,trials,role,phoneNonce,unified,archiveWaiting}) {
+function list({status,rows,total,page=1,pageSize=30,q='',token,manager=false,trials,role,phoneNonce,unified,archiveWaiting,recent}) {
   const empty = q ? 'По этому запросу заказы не найдены.' :
     status.source==='waiting' ? 'Заказы появятся после подключения базы сайта.' :
     status.source==='error' ? 'Не удалось прочитать заказы. Проверьте подключение к базе сайта.' :
@@ -218,6 +218,7 @@ function list({status,rows,total,page=1,pageSize=30,q='',token,manager=false,tri
     </div>
     ${status.source==='error' && status.syncedAt && html`<p role="alert">Обновить заказы с сайта не удалось. Показаны данные последней успешной синхронизации.</p>`}
     ${status.failed > 0 && html`<p role="alert">Не удалось обновить документы 1С. Число затронутых заказов · ${status.failed}. Сведения по ним могут быть неполными или устаревшими.</p>`}
+    ${recent}
     ${trials?.length>0&&html`<details class="panel"><summary>Пробные заказы и заявки · последние ${trials.length}</summary>
       ${trials.map(r=>html`<p><a href="/manager/v2-orders/${r.id}">${r.buyer} · ${r.draft?'Заявка без цен':rub(cents(r.total))} · ${time(r.created)}</a></p>`)}</details>`}
     ${!manager&&html`<section class="stats" aria-label="Сводка">

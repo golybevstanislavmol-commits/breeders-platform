@@ -106,7 +106,7 @@ function reason(error){
   return /^[0-9A-Z]{5}$/.test(error?.code)?error.code:
     /^(fields|type|mismatch|count|binding|source_mode|source_read|V2_INCOMPLETE)$/.test(error?.message)?error.message:'failed';
 }
-async function run(env,log=console.log){
+async function run(env,transfer={}){
   if(target.mode(env)!=='copy')throw Error('V2_CONFIG');
   let stage='connect',failure;
   try{
@@ -118,7 +118,7 @@ async function run(env,log=console.log){
       tables:require('./v2Tables').tables,install:require('./v2Ledger').install,step:value=>{stage=value}
     }));
     const {users,products,orders,archive_orders,order_events}=report.counts;
-    log('V2 snapshot '+JSON.stringify({skipped:!!report.skipped,at:report.imported_at,users,products,orders,archive_orders,order_events}));
+    transfer.counts={skipped:!!report.skipped,at:report.imported_at,users,products,orders,archive_orders,order_events};
     stage='admin';
     const next={...env,SHADOW_IMPORT:'off',SHADOW_SOURCE_URL:env.SHADOW_LIVE_URL,SHADOW_PG_CA:env.SHADOW_LIVE_PG_CA};
     if(!await require('./access').ownerAccess(next).available())throw Error();
@@ -137,11 +137,11 @@ async function run(env,log=console.log){
     if(!opts.managers.length||!diag.products)throw Error('count');
     stage='access';
     require('./liveAccess').create(next);
-    log('V2 verified '+JSON.stringify({admin:true,orders:check.count,archive:archive.orders.length,
-      storefront:catalog.expected,photos:catalog.illustrated,warehouses:diag.warehouses,managers:diag.managers,items:diag.products}));
+    transfer.verified={admin:true,orders:check.count,archive:archive.orders.length,
+      storefront:catalog.expected,photos:catalog.illustrated,warehouses:diag.warehouses,managers:diag.managers,items:diag.products};
     return true;
   }catch(e){
-    log('V2 import stopped '+stage+' '+(failure||reason(e)));
+    transfer.reason=stage+' '+(failure||reason(e));
     return false;
   }
 }

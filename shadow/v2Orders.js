@@ -1,0 +1,247 @@
+'use strict';
+const {install,status,activate,heartbeat,transaction,lock,number}=require('./v2Ledger');
+const {createHash}=require('node:crypto');
+const access=require('./liveAccess');
+const roles=require('./roles');
+const {ref,variant}=require('../src/onec/identity');
+const {validChoice}=require('../src/deskSeries');
+const {moscowDay,validDay}=require('../src/delivery/runs');
+const {ADDR_FIELDS}=require('../src/checkoutFields');
+const {stores}=require('../src/cities');
+const {warehouseFor}=require('../src/onec/orderRouting');
+const {isCustomPayment}=require('../src/paymentMethods');
+const {normalize}=require('./deskPhone');
+const pickup=require('../src/pickup');
+
+const positive=n=>Number.isSafeInteger(n)&&n>0&&n<=2147483647;
+const check=(ok,message)=>{if(!ok)throw Object.assign(Error(message),{public:true})};
+const single=async(db,sql,values)=>(await db.query(sql,values)).rows[0];
+const locked='Рабочие заказы пока недоступны. Требуется сверка нумерации и готовности обмена.';
+const denied='Для рабочего заказа войдите с действующей учётной записью.';
+const wrongBuyer='Данные или права покупателя изменились. Выберите клиента заново.';
+const wrongItems='Изменилась фасовка, цена или количество. Проверьте состав заказа.';
+const wrongTerms='Условия получения или оплаты изменились. Откройте оформление заново.';
+
+// Only the server can supply the signed-in principal and the chosen account.
+// The administrator remains the author when working under a delegated role.
+async function authorize(db,{session,channel,buyer,record},env){
+  const {identity,role,admin,customer}=session||{};
+  const desk=channel==='desk';
+  check(identity?.role===role&&(desk?roles.staff(role):channel==='shop'&&roles.shopper(role)),denied);
+  if(admin){
+    check(admin.role==='admin'&&identity.owner?.id===admin.id&&identity.owner.epoch===admin.epoch&&
+      (identity.id==='shadow.'+role||identity.id==='acting.'+role)&&role!=='admin',denied);
+  }else check(identity.live===true||role==='admin',denied);
+  const actor=await access.validate(db,admin||identity,env);
+  check(actor&&actor.is_admin===!!(admin||role==='admin'),denied);
+  check(positive(buyer?.id)&&roles.shopper(buyer.kind)&&buyer.kind===record?.details?.kind,wrongBuyer);
+  if(desk){
+    check(!customer,denied);
+  }else{
+    check(buyer.kind===role&&(admin?customer?.role===role&&customer.subject==='u'+buyer.id:
+      !customer&&identity.customerId===buyer.id&&actor.id===buyer.id),wrongBuyer);
+  }
+  let user=await access.validateBuyer(db,buyer.id,buyer.kind);
+  if(desk){
+    const selected=await require('./deskBuyers').create(work=>work(db)).resolveBuyer(record.buyerSubject,buyer.name);
+    check(selected&&!selected.pending&&selected.subject===record.buyerSubject&&
+      selected.buyer.id===buyer.id&&selected.buyer.phone===buyer.phone&&selected.buyer.name===buyer.name,wrongBuyer);
+    if(!user){
+      // Registered but denied accounts cannot fall back to a guest lookup.
+      // The guest must have an existing order and the same linked profile.
+      const row=await single(db,`SELECT id FROM public.users WHERE id=$1 AND desk_guest AND NOT is_admin
+        AND role='breeder' AND staff_login IS NULL AND phone=$2 AND source IS DISTINCT FROM 'iam'
+        FOR SHARE`,[buyer.id,buyer.phone.slice(1)]);
+      check(row&&buyer.kind===selected.buyer.kind,wrongBuyer);
+      user=selected.buyer;
+    }
+    check(user.phone===buyer.phone&&(!user.name?.trim()||user.name.trim()===buyer.name),wrongBuyer);
+  }else{
+    check(user&&(!buyer.phone||user.phone===buyer.phone)&&(!buyer.name||user.name===buyer.name),wrongBuyer);
+    if(admin){
+      const {stamp}=require('./history');
+      check(customer.phone===user.phone&&[role,null].some(kind=>customer.stamp===stamp({
+        id:user.id,phone:user.phone,role:kind,epoch:user.access_epoch})),wrongBuyer);
+    }
+  }
+  const name=(desk?buyer.name:user.name)?.trim();
+  check(name&&name.length<=120&&normalize(user.phone)===user.phone,wrongBuyer);
+  return {actor,customer:{id:user.id,kind:buyer.kind,name,phone:user.phone}};
+}
+
+function text(value,max=200){
+  if(value==null)return '';
+  check(typeof value==='string'&&value.length<=max&&!/[\0\ud800-\udfff]/u.test(value),wrongTerms);
+  return value.trim();
+}
+function project({record,channel}){
+  const d=record.details,desk=channel==='desk';
+  check(!record.draft&&!record.points_used&&!d.discount&&!d.applied?.length&&d.version===2&&
+    Array.isArray(record.items)&&record.items.length>0&&record.items.length<=(desk?100:200),wrongItems);
+  const seen=new Set();
+  let goods=0;
+  const items=record.items.map(l=>{
+    check(positive(l?.id)&&!seen.has(l.id)&&Number.isInteger(l.qty)&&l.qty>0&&l.qty<=999&&
+      Number.isSafeInteger(l.unit)&&l.unit>0&&!l.discount&&!l.gift&&!l.autoGift&&!l.redeemed&&
+      (l.cash==null||l.cash===l.unit*l.qty)&&(l.price==null||Math.round(l.price*100)===l.unit),wrongItems);
+    seen.add(l.id);
+    goods+=l.qty*l.unit;
+    const manual=!!(l.manual||l.manualPrice);
+    check(!manual||desk&&l.manual===true&&l.manualPrice===true&&
+      Number.isFinite(l.base_price)&&l.base_price>=0,wrongItems);
+    const item={id:l.id,sku:text(l.sku),pack:text(l.pack),packKey:text(l.packKey),qty:l.qty,unit:l.unit,manual,
+      base:manual?Math.round(l.base_price*100):l.unit};
+    if(l.seriesChoice!=null){
+      check(desk&&validChoice(l.seriesChoice),'Проверьте выбранные серии.');
+      // Keys are opaque identifiers. Before dispatch the worker has to
+      // resolve them against fresh lots for this exact pack and warehouse.
+      item.seriesChoice=l.seriesChoice.map(({key,packs})=>({key,packs})).sort((a,b)=>a.key.localeCompare(b.key));
+      const assigned=item.seriesChoice.reduce((n,s)=>n+s.packs,0);
+      check(assigned<=l.qty&&(assigned===l.qty||l.shortage===l.qty-assigned),
+        'Проверьте распределение серий и количество под обеспечение.');
+      item.supply=l.qty-assigned;
+    }
+    return item;
+  });
+  const fee=d.feeCents;
+  check(fee===null||Number.isSafeInteger(fee)&&fee>=0,wrongTerms);
+  const total=goods+(fee||0);
+  check(Number.isSafeInteger(total)&&total>0&&total<1e14&&Math.round(Number(record.total)*100)===total,wrongItems);
+  check(['pickup','delivery'].includes(d.method)&&
+    (['qr_cash','online'].includes(d.payment)||desk&&isCustomPayment(d.payment)),wrongTerms);
+  const details={version:2,method:d.method,payment:d.payment,feeCents:fee,recipientOther:!!d.recipientOther};
+  if(details.recipientOther){
+    details.recipientName=text(d.recipientName,120);
+    details.recipientPhone=normalize(d.recipientPhone,true);
+    check(desk&&details.recipientName&&details.recipientPhone,'Проверьте данные получателя.');
+  }
+  if(d.method==='pickup'){
+    check(fee===0&&d.point&&d.point!=='shadow-pickup'&&d.pickup_location?.point===d.point,wrongTerms);
+    details.point=text(d.point,500);
+    details.pickup_location=Object.fromEntries(['point','city','address','hours','note']
+      .map(k=>[k,text(d.pickup_location[k],500)]));
+  }else{
+    for(const [k,,max] of ADDR_FIELDS)details[k]=text(d[k],max);
+    check(details.city&&details.street,'Укажите город, улицу и дом.');
+    details.date=text(d.deskDate||d.date,10);
+    details.interval=text(d.interval,40);
+    check(!details.date||validDay(details.date),wrongTerms);
+  }
+  if(desk){
+    check(stores.includes(d.orderWarehouse),'Проверьте склад заказа.');
+    Object.assign(details,{orderWarehouse:d.orderWarehouse,onec_manager_id:d.onec_manager_id,
+      managerRevision:d.managerRevision,kennel:text(d.kennel,150),buyerSubject:text(record.buyerSubject,20),
+      onecNotes:{order:text(d.onecNotes?.order,2000),delivery:d.method==='delivery'?text(d.onecNotes?.delivery,2000):''}});
+  }
+  return {items:items.sort((a,b)=>a.id-b.id),details,goods,fee,total};
+}
+
+async function catalog(db,items,packages){
+  check(Array.isArray(packages),wrongItems);
+  const packs=new Map(packages.map(p=>[p.id,p]));
+  const {rows}=await db.query(`SELECT id,sku,name,brand,pack,active,(price*100)::bigint AS cents,
+      onec_ref,onec_pack,onec_variant,onec_units FROM public.products
+    WHERE id=ANY($1::int[]) AND onec_issue IS NULL ORDER BY id FOR SHARE`,[items.map(l=>l.id)]);
+  check(rows.length===items.length,wrongItems);
+  for(const [i,l] of items.entries()){
+    const p=rows[i],pack=packs.get(l.id),key=[p.onec_ref,p.onec_variant,p.onec_pack,p.onec_units].join('/');
+    check(l.id===p.id&&pack&&l.sku===(p.sku||'')&&l.pack===(p.pack||'')&&
+      ref(p.onec_ref)&&ref(p.onec_pack)&&variant(p.onec_variant)&&positive(p.onec_units)&&p.onec_units<=1000000&&
+      l.packKey===key&&[pack.item,pack.variant,pack.unit,pack.factor].join('/')===key&&
+      pack.cents===Number(p.cents)&&l.base===pack.cents&&
+      (l.base>0?p.active:l.manual&&p.sku?.trim()&&![p.sku,p.name].some(v=>/архив|^\s*del[-\s]/i.test(v))),wrongItems);
+    Object.assign(l,{name:p.name,brand:p.brand,price:l.unit/100});
+    if(l.manual)Object.assign(l,{manualPrice:true,base_price:l.base/100});
+  }
+}
+async function receiving(db,{details:d,goods,fee},actor,env){
+  const row=await single(db,"SELECT value FROM public.settings WHERE key='checkout' FOR SHARE");
+  const {settings,zones}=await require('./deskTerms').read(db);
+  check(settings.payments.includes(d.payment),wrongTerms);
+  d.onecPaymentForm=settings.onecPaymentForms?.[d.payment];
+  d.paymentLabel=require('../src/paymentMethods').paymentOption(settings,d.payment)[0];
+  if(d.orderWarehouse){
+    const key=d.onec_manager_id;
+    const manager=await single(db,`SELECT m.manager_ref,u.name FROM public.ut_managers m JOIN public.users u ON u.id=m.uid
+      WHERE m.uid=$1 AND m.revision=$2 AND NOT u.is_admin AND NOT u.desk_guest
+      AND u.role IN ('manager','lead_manager') FOR SHARE OF m,u`,[key,d.managerRevision]);
+    check(positive(key)&&positive(d.managerRevision)&&ref(manager?.manager_ref)&&
+      (actor.is_admin||actor.role==='lead_manager'||actor.id===key),'Проверьте выбранного менеджера 1С и его привязку.');
+    d.managerName=manager.name;
+    d.managerRef=manager.manager_ref;
+  }
+  if(d.method==='pickup'){
+    const cfg=JSON.parse(row?.value||'{}');
+    cfg.pickup_points=Array.isArray(cfg.pickup_points)?cfg.pickup_points.map(s=>String(s).trim()).filter(Boolean):[];
+    pickup.configure(cfg);
+    const point=pickup.locations(cfg).filter(x=>x.point===d.point);
+    check(point.length===1&&['city','address','hours'].every(k=>text(point[0][k],500)===d.pickup_location[k]),
+      'Пункт самовывоза изменился. Выберите его заново.');
+    d.pickup_location=point[0];
+    if(!d.orderWarehouse&&stores.includes(d.point))d.orderWarehouse=d.point;
+  }else{
+    check(settings.courier&&(!d.date||d.date>=moscowDay())&&(!d.interval||
+      !settings.delivery?.enabled&&settings.slots.includes(d.interval)),wrongTerms);
+    if(fee!=null){
+      if(settings.delivery?.enabled){
+        const q=require('../src/delivery/engine').quote(zones,d,goods/100);
+        check(q.matched&&!q.belowMinimum&&fee===Math.round(q.price*100),wrongTerms);
+        d.route=q.route;
+        d.zoneId=q.zoneId;
+      }else check(fee===Math.round(require('../src/checkoutFields').deliveryPrice(settings,'courier',goods/100)*100),wrongTerms);
+    }
+  }
+  if(d.orderWarehouse){
+    d.warehouseRef=ref(warehouseFor(d.orderWarehouse,{ONEC_PICKUP_WAREHOUSES:env.SHADOW_PICKUP_WAREHOUSES}));
+    check(d.warehouseRef,'Выбранный склад не связан с 1С.');
+  }
+  // An unknown fee, date or source warehouse is a request for review,
+  // never a zero-priced delivery or automatic dispatch to a guessed site.
+  // The retail agreement has no confirmed 1C service item for delivery.
+  return !d.warehouseRef||d.method==='delivery'&&(!d.date||fee!==0);
+}
+
+async function submit(db,ctx,env=process.env){
+  const {session,key,channel,packages}=ctx;
+  check(ref(key),'Форма заказа устарела. Откройте её заново.');
+  return transaction(db,async()=>{
+    const {actor,customer}=await authorize(db,ctx,env);
+    const data=project(ctx);
+    const {items,details,goods,fee,total}=data;
+    const acting=!!session.admin;
+    // Fingerprint only reviewed purchase data. Preview IDs, transient lot
+    // labels, tokens and synthetic checkout contacts cannot affect replay.
+    const fingerprint=createHash('sha256').update(JSON.stringify([
+      channel,actor.id,session.role,acting,customer,data
+    ])).digest('hex');
+    await lock(db);
+    const existing=await single(db,`SELECT id,number,total_cents,request_hash FROM v2.orders WHERE checkout_key=$1`,[key]);
+    if(existing){
+      check(existing.request_hash===fingerprint,'Эта форма уже использована для другого заказа. Откройте новую форму.');
+      return {id:existing.id,number:existing.number,total_cents:Number(existing.total_cents),duplicate:true};
+    }
+    await catalog(db,items,packages);
+    const review=await receiving(db,data,actor,env);
+    Object.assign(details,{kind:customer.kind,buyerName:customer.name,buyer_phone:customer.phone});
+    if(!details.recipientOther)Object.assign(details,{recipientName:customer.name,recipientPhone:customer.phone});
+    const state=await status(db);
+    check(state.enabled&&state.lastId<2147483647,locked);
+    // The counter is a transactional row, not nextval(). Queue failures and
+    // rolled-back orders never burn numbers or leave partially visible jobs.
+    const id=state.lastId+1,km=number(id);
+    await db.query('UPDATE v2.order_cutover SET last_id=$1 WHERE singleton',[id]);
+    await db.query(`INSERT INTO v2.orders(id,number,checkout_key,request_hash,channel,actor_id,actor_role,
+      acting,user_id,kind,items,details,goods_cents,fee_cents,total_cents)
+      VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)`,
+      [id,km,key,fingerprint,channel,actor.id,session.role,acting,customer.id,customer.kind,
+        JSON.stringify(items),JSON.stringify(details),goods,fee,total]);
+    await db.query(`INSERT INTO v2.queue(order_id,target,job_key,state,reason)
+      VALUES($1,'onec',$2,$3,$4)`,[id,'onec/'+km,review?'held':'queued',review?'delivery_review':null]);
+    // Only the independent reconciliation worker can release a bank job
+    // after validating the posted document, shipment and unpaid balance.
+    if(details.payment==='online')await db.query(`INSERT INTO v2.queue(order_id,target,job_key,state,reason)
+      VALUES($1,'bank',$2,'held','awaiting_reconciliation')`,[id,'bank/'+km]);
+    return {id,number:km,total_cents:total,duplicate:false};
+  });
+}
+module.exports={install,status,activate,heartbeat,submit};

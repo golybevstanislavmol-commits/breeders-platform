@@ -46,9 +46,10 @@ function parseDraft(b){
     typeof b.note!=='string'||b.note.length>500)return null;
   return {status:b.status,total:Number(b.total.replace(',','.')).toFixed(2),note:b.note.trim()};
 }
-function web({store,desk,history,status,catalog=()=>null,audit=()=>null,inspection=()=>null,reportAccess,access,liveAccess,training=false,publicHost,clock=Date.now}){
+function web({store,desk,history,status,catalog=()=>null,audit=()=>null,inspection=()=>null,reportAccess,access,liveAccess,orders,suggest,training=false,publicHost,clock=Date.now}){
   if(!access?.login||!access.current)throw Error('ACCESS');
   if(liveAccess&&(training||!liveAccess.login||!liveAccess.current))throw Error('LIVE_ACCESS');
+  if(orders&&!liveAccess)throw Error('V2_ORDERS');
   const sessions=new Map();
   const accounts=require('./accounts').create({access,profiles:training?null:store.profiles,
     expire(role){
@@ -81,6 +82,7 @@ function web({store,desk,history,status,catalog=()=>null,audit=()=>null,inspecti
       mirror:!training, source:s.source, readOnly:!!s.readOnly,
       ...(s.independent&&{independent:true,importedAt:s.importedAt,accountLogin:!!liveAccess}),
       ...(s.transfer&&{transfer:s.transfer}),
+      ...(orders&&{exchange:orders.health()}),
       owner:s.owner===true, populated:s.count>0,
       complete:!!s.syncedAt&&s.matched===true, syncedAt:s.syncedAt,
       onec:s.onec, associated:s.linked>0, confirmed:!!s.utAt, failures:s.failed>0
@@ -222,6 +224,10 @@ function web({store,desk,history,status,catalog=()=>null,audit=()=>null,inspecti
     const cookie=(s,age)=>name+'='+s+'; Path=/; HttpOnly; SameSite=Strict; Max-Age='+age+(secure?'; Secure':'');
     if(req.method!=='GET'&&req.method!=='POST')return send(405);
     const post=req.method==='POST';
+    if(secure&&orders&&path.startsWith('/v2/')&&/^\/v2\/(?:pay|sber)\//.test(path)){
+      res.setHeader('Referrer-Policy','no-referrer');
+      return orders.payment({req,path,post,send});
+    }
     const assetPath=path.replace(/\?v=\d+$/,'');
     if(!post&&brandAssets.has(assetPath)){
       const {type,body}=brandAssets.get(assetPath);
@@ -369,6 +375,13 @@ function web({store,desk,history,status,catalog=()=>null,audit=()=>null,inspecti
         if(session.identity.live&&roles.shopper(role)&&!orderAccess)
           return send(409,'История недоступна. Обновите страницу.','text/plain');
       }
+      if(!post&&path.startsWith('/v2/orders/')){
+        if(!orderAccess||!orders)return send(404);
+        res.setHeader('Referrer-Policy','no-referrer');
+        const saved=await orders.receipt(orderAccess,path.slice(11),t);
+        if(session!==sessions.get(sid)||session.expires<=clock())return send(403);
+        return saved?send(200,saved.rendered):send(404);
+      }
       if(['/account','/club','/profile'].includes(path)||roles.shopPaths.has(path)){
         res.setHeader('Referrer-Policy','no-referrer');
         res.setHeader('Content-Security-Policy',res.getHeader('Content-Security-Policy')+"; img-src 'self' "+imgSrc);
@@ -398,7 +411,7 @@ function web({store,desk,history,status,catalog=()=>null,audit=()=>null,inspecti
         }else if(roles.shopPaths.has(path)){
           const snapshot=catalog();
           const current=()=>session===sessions.get(sid)&&session.expires>clock()&&(!selected||selected.current());
-          return require('./shop').handle({session:profile,orderAccess,role,kind,path,post,b,snapshot,historyFilter,
+          return require('./shop').handle({session:profile,orderAccess,orders,role,kind,path,post,b,snapshot,historyFilter,
             availability:snapshot&&desk?.availability?.(snapshot),checkout,desk,sid,send,redirect,current})
             .catch(()=>send(503,'Не удалось проверить заказ. Обновите корзину и повторите попытку.','text/plain'));
         }else return send(403);
@@ -409,7 +422,7 @@ function web({store,desk,history,status,catalog=()=>null,audit=()=>null,inspecti
     if(checkout&&post&&path===v2.base+'/addresses/suggest'){
       if(Object.keys(b).some(k=>!['city','street','token'].includes(k))||
          b.city?.length>120||b.street?.length>300)return send(422);
-      const result=await require('./addressHints').suggest(b,{interactive:!!desk&&secure,session});
+      const result=await (suggest||require('./addressHints').suggest)(b,{interactive:!!desk&&secure,session});
       if(session!==sessions.get(sid)||session.expires<=clock())return send(403);
       return send(200,JSON.stringify(result),'application/json');
     }
@@ -440,7 +453,7 @@ function web({store,desk,history,status,catalog=()=>null,audit=()=>null,inspecti
           return data?json(data):json({error:'Проверьте склад и товары.'},400);
         }
         if(post&&route==='/new'){
-          const data=await deskView.submit({session,orderAccess,sid,store,desk,snapshot,b,checkout,valid:current});
+          const data=await deskView.submit({session,orderAccess,orders,sid,store,desk,snapshot,b,checkout,valid:current});
           return json(data,data.error?409:200);
         }
         if(post)return json({error:'Откройте новую форму заказа.'},409);
@@ -468,6 +481,7 @@ function web({store,desk,history,status,catalog=()=>null,audit=()=>null,inspecti
           if(!client)return send(404);
         }
         const options=await deskView.optionsFor(desk);
+        options.working=!!(orders&&orderAccess);
         if(!current())return send(403);
         options.defaults=require('./deskDefaults').resolve(store,session,options);
         res.setHeader('Content-Security-Policy',res.getHeader('Content-Security-Policy')+
@@ -479,6 +493,7 @@ function web({store,desk,history,status,catalog=()=>null,audit=()=>null,inspecti
       }
     }
     if(checkout&&path.startsWith(v2.base+'/')){
+      if(orders&&orderAccess)return send(404);
       const match=path.match(/^\/manager\/v2-orders\/create\/([1-9]\d{0,9})\?from=([1-9]\d{0,14})(?:&attempt=([0-9a-f-]{36}))?$/);
       if(!match){
         const saved=!post&&path.match(/^\/manager\/v2-orders\/([0-9a-f-]{36})$/);
@@ -525,8 +540,10 @@ function web({store,desk,history,status,catalog=()=>null,audit=()=>null,inspecti
       const source=sourceFilter?.[1]||b?.source||'all';
       if(!['all','archive','site'].includes(source))return send(422);
       const result=index?index.list(q,page,source):source==='archive'?{rows:[],total:0}:store.list(q,page);
+      const recent=!q&&page===1&&source!=='archive'&&orders&&orderAccess&&await orders.recent(orderAccess);
+      if(session!==sessions.get(sid)||session.expires<=clock())return send(403);
       return send(200,views.list({status:status(),...result,archiveWaiting:!!history&&!manager&&!index,q,page,token:t,manager,phoneNonce:scriptNonce(),
-        role:training?null:role,trials:checkout&&store.trials?.().filter(r=>roles.visible(r,role))}));
+        recent,role:training?null:role,trials:checkout&&store.trials?.().filter(r=>roles.visible(r,role))}));
     }
     const target=path.match(/^\/orders\/([1-9]\d{0,14})(\/draft)?$/);
     if(!target||post!==!!target[2])return send(404);

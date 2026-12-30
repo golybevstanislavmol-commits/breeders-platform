@@ -19,14 +19,15 @@ function validate(env){
     !((staging&&mode==='training')||(adjacent&&mode==='mirror')))throw Error('CONTOUR');
   if(Object.keys(env).some(k=>/^(DATABASE_URL$|PG[A-Z_]|ADMIN_|ONEC_|SBER_|TBANK_|SMS|TELEGRAM_|MAIL_|EMAIL_|SMTP_|NODE_TLS_REJECT_UNAUTHORIZED$)/.test(k)&&env[k]))
     throw Error('UNEXPECTED_CONFIGURATION');
-  if(!/^[-_a-zA-Z0-9]{43}$/.test(env.SHADOW_KEY||'')||!normalize(env.SHADOW_PHONE)||
+  const local=env.V2_SETTINGS==='local'&&mode==='mirror'&&env.SHADOW_PHONE==='v2-local';
+  if(!/^[-_a-zA-Z0-9]{43}$/.test(env.SHADOW_KEY||'')||!(local||normalize(env.SHADOW_PHONE))||
     !env.SHADOW_SOURCE_URL||env.SHADOW_PASSWORD===env.SHADOW_KEY)throw Error('CREDENTIALS');
   // A test-only login secret may be present in staging for the browser tests.
   // Never allow one in a service that reads real orders.
   if(mode==='mirror'&&(env.SHADOW_PASSWORD||!domain||!adjacent))throw Error('MIRROR');
   const db=env.SHADOW_SOURCE_URL;
   if(mode==='training'&&(env.SHADOW_ONEC_URL||env.SHADOW_ONEC_USER||env.SHADOW_ONEC_PASSWORD||!db))throw Error('TRAINING');
-  database.mode(env);
+  if(database.mode(env)!=='v2'&&env.V2_SETTINGS)throw Error('V2_SETTINGS');
   return '/data/'+mode+'.sqlite';
 }
 async function start(env){
@@ -35,7 +36,9 @@ async function start(env){
   if(!fs.statSync('/data').isDirectory())throw Error('VOLUME');
   const mode=database.mode(env);
   const snapshot=mode==='v2'?await database.prepare(env):null;
+  env=await require('./v2Settings').resolve(env,snapshot);
   const liveAccess=snapshot?require('./liveAccess').create(env):null;
+  const orders=snapshot?await require('./v2Runtime').create(env):null;
   const store=openStore(file,env.SHADOW_KEY);
   const access=ownerAccess(env);
   const sync=synchronizer(store,env,{access,snapshot});
@@ -43,20 +46,15 @@ async function start(env){
   const history=desk&&require('./historySync').create(store,env);
   const transfer=mode==='copy'?{state:'running'}:null;
   const status=transfer?()=>({...sync.status(),transfer}):sync.status;
-  const server=web({store,desk,history,liveAccess,
+  const server=web({store,desk,history,liveAccess,orders,suggest:require('./addressHints').createHints({env}),
     catalog:sync.catalog,status,audit:sync.audit,inspection:sync.inspection,reportAccess:env.SHADOW_REPORT_ACCESS,access,training:env.SHADOW_MODE==='training',publicHost:env.RAILWAY_PUBLIC_DOMAIN});
   let stop;
   server.listen(8080,'::',()=>{
     console.log('LigaLap ready. Source: '+mode);
-    if(transfer)require('./v2Import').run(env,line=>{
-      console.log(line);
-      // Only explicit aggregate validation results, never rows or DB errors.
-      if(line.startsWith('V2 snapshot '))transfer.counts=JSON.parse(line.slice(12));
-      if(line.startsWith('V2 verified '))transfer.verified=JSON.parse(line.slice(12));
-      if(line.startsWith('V2 import stopped '))transfer.reason=line.slice(18);
-    }).then(ok=>{transfer.state=ok?'verified':'failed'}).catch(()=>{transfer.state='failed'});
-    const orders=sync.start(),inventory=desk?.start(),archive=history?.start();
-    stop=()=>Promise.all([orders(),inventory?.(),archive?.()]);
+    if(transfer)require('./v2Import').run(env,transfer)
+      .then(ok=>{transfer.state=ok?'verified':'failed'}).catch(()=>{transfer.state='failed'});
+    const mirror=sync.start(),inventory=desk?.start(),archive=history?.start(),exchange=orders?.start();
+    stop=()=>Promise.all([mirror(),inventory?.(),archive?.(),exchange?.()]);
   });
   async function shutdown(){
     server.close();

@@ -1,0 +1,203 @@
+'use strict';
+
+const test=require('node:test');
+const assert=require('node:assert/strict');
+const {randomUUID}=require('node:crypto');
+const {openMemory}=require('../v2Memory');
+const access=require('../liveAccess');
+const ledger=require('../v2Ledger');
+const {submit}=require('../v2Orders');
+const phone=id=>'+7900000'+String(id).padStart(4,'0');
+const hash=require('bcryptjs').hashSync('local-fixture',4);
+const warehouse=randomUUID(),managerRef=randomUUID();
+const url='postgresql://test:dummy@postgres-gegq.railway.internal:5432/ligalap_v2';
+const env={SHADOW_PHONE:phone(1),SHADOW_PICKUP_WAREHOUSES:JSON.stringify({Варшавка:warehouse}),
+  SHADOW_LIVE_URL:url,SHADOW_SOURCE_URL:url,SHADOW_MODE:'mirror'};
+const point={point:'Варшавка',city:'Москва',address:'Тестовая 1',hours:'9–18',note:''};
+const activation={confirmedStopped:true,finalNumber:'KM-000100'};
+const error=(fn,pattern)=>assert.rejects(fn,e=>e.public===true&&pattern.test(e.message));
+
+test('Отдельная БД V2. Нумерация, доступы и атомарная очередь',async t=>{
+  const local=await openMemory();
+  t.after(()=>local.close());
+  const queries=[];
+  const db={query(sql,values){
+    assert.doesNotMatch(sql,/\b(?:INSERT INTO|DELETE FROM|UPDATE|DROP TABLE|ALTER TABLE|CREATE TABLE)\s+public\./i);
+    queries.push(sql);
+    return local.query(sql,values);
+  }};
+  const one=async(sql,params)=>(await local.query(sql,params)).rows[0];
+  await local.query('CREATE SCHEMA v2');
+  await ledger.install(db);
+  assert.equal((await ledger.status(db)).enabled,false);
+  await error(()=>ledger.activate(db,{...activation,finalNumber:'KM-000000'}),/номер KM/);
+  for(const [id,role] of [[1,'breeder'],[2,'manager'],[3,'lead_manager'],[4,'breeder'],[5,'breeder'],[6,'manager']]){
+    await local.query(`INSERT INTO users(id,phone,name,is_admin,role,password_hash,referral_code)
+      VALUES($1,$2,$3,$4,$5,$6,$7)`,[id,phone(id),'Покупатель '+id,id===1,role,hash,'ref'+id]);
+  }
+  await local.query("INSERT INTO ut_managers(uid,manager_ref,label) VALUES(2,$1,'А'),(6,$2,'Б')",[managerRef,randomUUID()]);
+  await local.query('INSERT INTO settings(key,value) VALUES(\'checkout\',$1)',[JSON.stringify({
+    courier:true,pickup:true,pickup_locations:[{...point,enabled:true}]})]);
+  await local.exec(`INSERT INTO orders(id,user_id,items,address,total,status,details) VALUES
+    (100,4,'[]','',750,'new','{"kind":"breeder"}'),(95,5,'[]','',450,'new','{"kind":"owner"}');
+    INSERT INTO ut_orders(order_id,state,job) VALUES(95,'synced','{"number":"00УТ-019766"}')`);
+  const packages=[];
+  for(const [id,sku,cents] of [[31,'34100028',0],[32,'22111111',30015]]){
+    const item=randomUUID(),unit=randomUUID();
+    await local.query(`INSERT INTO products(id,brand,name,sku,pack,active,price,onec_ref,onec_pack,onec_units)
+      VALUES($1,'Корм','Тест',$2,'17 кг',$3,$4,$5,$6,1)`,[id,sku,cents>0,cents/100,item,unit]);
+    packages.push({id,item,sku,unit,variant:null,factor:1,cents});
+  }
+  const auth=access.create(env,{read:fn=>fn(db)});
+  const login=id=>auth.login(phone(id),'local-fixture');
+  const manager=await login(2),lead=await login(3),client=await login(4),owner=await login(5);
+  const admin={role:'admin',id:'1',epoch:'0'};
+  const switched=role=>({role,admin,identity:{id:'shadow.'+role,role,owner:{id:admin.id,epoch:admin.epoch}}});
+  const session=identity=>({role:identity.role,identity});
+  function order(staff=false){
+    const p=packages[staff?0:1],qty=staff?5:2,unit=staff?801700:p.cents;
+    const details={version:2,kind:'breeder',method:'pickup',point:point.point,pickup_location:{...point},
+      payment:staff?'qr_cash':'online',feeCents:0,recipientName:'Проверка',recipientPhone:'+70000000003',
+      buyer_phone:'+70000000003',warehouse:randomUUID(),secret:'do-not-copy'};
+    const item={id:p.id,sku:p.sku,pack:'17 кг',packKey:[p.item,p.variant,p.unit,1].join('/'),
+      unit,price:unit/100,cash:unit*qty,qty,token:'do-not-copy'};
+    if(staff){
+      Object.assign(item,{manual:true,manualPrice:true,base_price:0,shortage:3,
+        seriesChoice:[{key:'e'.repeat(32),packs:2,label:'Серия'}]});
+      Object.assign(details,{orderWarehouse:'Варшавка',onec_manager_id:2,managerRevision:1,
+        onecNotes:{order:'Комментарий к {номер}'}});
+    }
+    const buyer={id:4,kind:'breeder',...(staff&&{phone:phone(4),name:'Покупатель 4'})};
+    return {channel:staff?'desk':'shop',key:randomUUID(),session:session(staff?manager:client),buyer,packages,
+      record:{buyerSubject:'u4',total:unit*qty/100,items:[item],details,points_used:0,buyer:'Проверка'}};
+  }
+  const save=ctx=>submit(db,ctx,env);
+  await t.test('Остановка, точное совпадение KM и две готовые службы обязательны',async()=>{
+    await error(()=>save(order()),/недоступны/);
+    await error(()=>ledger.activate(db,{...activation,confirmedStopped:'true'}),/остановку/);
+    await error(()=>ledger.activate(db,{...activation,finalNumber:'KM-000095'}),/номер KM/);
+    await error(()=>ledger.activate(db,{...activation,finalNumber:'KM-100'}),/номер KM/);
+    await error(()=>ledger.activate(db,activation),/готовности/);
+    await ledger.heartbeat(db,'onec',true);
+    await error(()=>ledger.activate(db,activation),/готовности/);
+    await ledger.heartbeat(db,'bank',true);
+    await error(()=>save(order()),/недоступны/);
+    const state=await ledger.activate(db,activation);
+    assert.equal(state.enabled,true);
+    assert.equal(state.lastNumber,'KM-000100');
+    assert.equal((await one('SELECT count(*)::int n FROM v2.orders')).n,0);
+  });
+  await t.test('Одновременные повторы одной формы создают один заказ и одну пару заданий',async()=>{
+    const ctx=order();
+    const results=await Promise.all(Array.from({length:8},()=>save(structuredClone(ctx))));
+    assert.equal(results.filter(r=>!r.duplicate).length,1);
+    assert.deepEqual(results[0],{id:101,number:'KM-000101',total_cents:60030,duplicate:false});
+    assert.ok(results.every(r=>r.id===101));
+    const jobs=await local.query('SELECT target,state FROM v2.queue WHERE order_id=101 ORDER BY target');
+    assert.deepEqual(jobs.rows,[{target:'bank',state:'held'},{target:'onec',state:'queued'}]);
+    const saved=await one('SELECT * FROM v2.orders WHERE id=101');
+    assert.equal(saved.details.recipientName,'Покупатель 4');
+    assert.equal(saved.details.buyer_phone,phone(4));
+    assert.equal(saved.details.warehouseRef,warehouse);
+    assert.doesNotMatch(JSON.stringify(saved),/do-not-copy|Проверка|70000000003/);
+    ctx.record.details.payment='qr_cash';
+    await error(()=>save(ctx),/другого заказа/);
+  });
+  await t.test('Сбой второго задания отменяет заказ, первое задание и выдачу номера',async()=>{
+    const failing={query(sql,values){
+      if(sql.includes('INSERT INTO v2.queue')&&sql.includes("'bank'"))throw Error('simulated');
+      return db.query(sql,values);
+    }};
+    const ctx=order();
+    await assert.rejects(submit(failing,ctx,env),/simulated/);
+    assert.equal((await ledger.status(db)).lastId,101);
+    assert.equal((await one('SELECT count(*)::int n FROM v2.queue')).n,2);
+    assert.equal((await save(ctx)).id,102);
+  });
+  await t.test('Менеджер, ручная цена без прайса, часть серии и остаток под обеспечение',async()=>{
+    const ctx=order(true);
+    const result=await save(ctx);
+    assert.equal(result.total_cents,4008500);
+    const saved=await one('SELECT * FROM v2.orders WHERE id=$1',[result.id]);
+    assert.equal(saved.details.managerRef,managerRef);
+    assert.equal(saved.items[0].supply,3);
+    assert.equal(saved.items[0].base_price,0);
+    assert.equal((await one('SELECT count(*)::int n FROM v2.queue WHERE order_id=$1',[result.id])).n,1);
+    assert.equal((await one('SELECT price FROM products WHERE id=31')).price,0);
+    assert.equal((await one('SELECT count(*)::int n FROM orders')).n,2);
+    ctx.key=randomUUID();ctx.record.details.onec_manager_id=6;
+    await error(()=>save(ctx),/менеджера/);
+    ctx.session=session(lead);
+    assert.equal((await save(ctx)).duplicate,false);
+    ctx.key=randomUUID();ctx.record.details.managerRevision=2;
+    await error(()=>save(ctx),/менеджера/);
+  });
+  await t.test('Смена роли администратором сохраняет настоящего автора. shadow.* отдельно не допускается',async()=>{
+    const ctx=order(true);
+    ctx.session=switched('manager');
+    const r=await save(ctx);
+    const saved=await one('SELECT actor_id,acting,actor_role FROM v2.orders WHERE id=$1',[r.id]);
+    assert.deepEqual(saved,{actor_id:1,acting:true,actor_role:'manager'});
+    delete ctx.session.admin;
+    await error(()=>save(ctx),/учётной/);
+    ctx.session=switched('manager');ctx.session.identity.owner.id='2';
+    await error(()=>save(ctx),/учётной/);
+    const buyer=order();
+    buyer.session=switched('breeder');
+    await error(()=>save(buyer),/покупателя/);
+    buyer.session.customer={subject:'u4',role:'breeder',phone:phone(4),
+      stamp:require('../history').stamp({id:4,role:'breeder',epoch:0,phone:phone(4)})};
+    assert.ok((await save(buyer)).id);
+    buyer.key=randomUUID();buyer.session.customer.phone=phone(5);
+    await error(()=>save(buyer),/покупателя/);
+  });
+  await t.test('Клиент оформляет только на себя. Подмена цены, фасовки или суммы запрещена',async()=>{
+    const ctx=order();
+    ctx.session=session(owner);ctx.buyer.kind=ctx.record.details.kind='owner';
+    await error(()=>save(ctx),/покупателя/);
+    ctx.buyer.id=5;
+    assert.ok((await save(ctx)).id);
+    for(const change of [
+      c=>c.record.items[0].packKey='wrong',
+      c=>c.record.items[0].manual=true,
+      c=>c.record.items[0].qty++,
+      c=>c.record.total++,
+      c=>c.record.details.pickup_location.address='Другой адрес',
+      c=>c.record.details.point='shadow-pickup',
+      c=>c.record.points_used=10,
+      c=>c.record.draft=true,
+      c=>c.record.items[0].discount=100,
+      c=>c.packages[1].cents++
+    ]){
+      const invalid=structuredClone(order());
+      change(invalid);
+      await error(()=>save(invalid),/./);
+    }
+  });
+  await t.test('Неизвестная стоимость доставки сохраняется для согласования, банк не запускается',async()=>{
+    const ctx=order();
+    Object.assign(ctx.record.details,{method:'delivery',city:'Казань',street:'Улица 5',feeCents:null});
+    const {id}=await save(ctx);
+    assert.equal((await one('SELECT fee_cents FROM v2.orders WHERE id=$1',[id])).fee_cents,null);
+    assert.deepEqual((await local.query('SELECT target,state FROM v2.queue WHERE order_id=$1 ORDER BY target',[id])).rows,
+      [{target:'bank',state:'held'},{target:'onec',state:'held'}]);
+  });
+  await t.test('Перезапуск не сбрасывает счётчик. Просроченный heartbeat, отзыв прав и поздний импорт блокируют новые заказы',async()=>{
+    const previous=(await ledger.status(db)).lastId;
+    await ledger.install(db);
+    assert.equal((await ledger.activate(db,activation)).lastId,previous);
+    await local.query("UPDATE v2.order_consumers SET checked_at=now()-interval '91 seconds' WHERE target='bank'");
+    assert.equal((await ledger.status(db)).enabled,false);
+    await error(()=>save(order()),/недоступны/);
+    await ledger.heartbeat(db,'bank',true);
+    const ids=(await Promise.all([save(order()),save(order()),save(order())])).map(r=>r.id);
+    assert.deepEqual(ids,[previous+1,previous+2,previous+3]);
+    await local.query("UPDATE users SET staff_epoch=staff_epoch+1 WHERE id=2");
+    await error(()=>save(order(true)),/учётной/);
+    await local.query("INSERT INTO orders(id,user_id,items,address,total) VALUES(101,4,'[]','',300)");
+    await error(()=>save(order()),/недоступны/);
+    await error(()=>ledger.activate(db,{...activation,finalNumber:'KM-000101'}),/номер KM/);
+    assert.equal((await ledger.status(db)).lastId,previous+3);
+  });
+  assert.ok(queries.some(q=>q.includes('order_cutover WHERE singleton FOR UPDATE')));
+});

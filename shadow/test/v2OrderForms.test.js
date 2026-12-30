@@ -1,0 +1,165 @@
+'use strict';
+const test=require('node:test');
+const assert=require('node:assert/strict');
+const {randomUUID}=require('node:crypto');
+const bcrypt=require('bcryptjs');
+const {openMemory}=require('../v2Memory');
+const {checkout}=require('../v2Checkout');
+const {build,forCheckout}=require('../catalog');
+const access=require('../liveAccess');
+const ledger=require('../v2Orders');
+const receipts=require('../v2Receipts');
+const shop=require('../shop');
+const editor=require('../desk');
+
+// Both PostgreSQL clusters are in memory. The normal checkout worker denies
+// all network access. The connection string only exercises the login policy:
+// every authentication, buyer lookup and tariff read uses the injected DB.
+test('Формы магазина и отдела → штатный расчёт V2 → собственная очередь → карточка заказа',async t=>{
+  const db=await openMemory();
+  const engine=checkout();
+  t.after(async()=>{await engine.close();await db.close()});
+  const phone=id=>'+7900000'+String(id).padStart(4,'0');
+  const url='postgresql://test:dummy@postgres-gegq.railway.internal:5432/ligalap_v2';
+  const env={SHADOW_SOURCE_URL:url,SHADOW_LIVE_URL:url,SHADOW_MODE:'mirror',SHADOW_PHONE:phone(1),
+    SHADOW_PICKUP_WAREHOUSES:JSON.stringify({Варшавка:randomUUID()})};
+  const pass=randomUUID(),hash=bcrypt.hashSync(pass,4),read=fn=>fn(db);
+  const auth=access.create(env,{read});
+  const identity=async id=>{
+    const user=await auth.login(phone(id),pass);
+    const card={id,epoch:0,phone:phone(id),name:'Участник '+id,role:user.role};
+    const session={token:randomUUID(),role:user.role,identity:user};
+    return {session,orderAccess:access.orderScope(session,card)};
+  };
+  const one=async(sql,params)=>(await db.query(sql,params)).rows[0];
+  const count=async()=>Number((await one('SELECT count(*) n FROM v2.orders')).n);
+  const point={point:'Варшавка',city:'Москва',address:'Пример, 1',hours:'9–18',note:''};
+  const manager={id:2,name:'Участник 2',revision:1,value:'2:1'};
+  await db.exec('CREATE SCHEMA v2');
+  await ledger.install(db);
+  for(const [id,role] of [[2,'manager'],[4,'breeder'],[5,'breeder']])
+    await db.query(`INSERT INTO users(id,phone,name,role,password_hash,referral_code)
+      VALUES($1,$2,$3,$4,$5,$6)`,[id,phone(id),'Участник '+id,role,hash,'ref'+id]);
+  await db.query("INSERT INTO ut_managers(uid,manager_ref,label) VALUES(2,$1,'Сотрудник')",[randomUUID()]);
+  await db.query("INSERT INTO settings(key,value) VALUES('checkout',$1)",[JSON.stringify({
+    courier:true,courier_price:250,pickup:true,pickup_locations:[{...point,enabled:true}]})]);
+  await db.exec(`INSERT INTO orders(id,user_id,items,address,total,details) VALUES
+    (99,4,'[]','',300,'{"kind":"breeder"}'),(100,5,'[]','',100,'{"kind":"owner"}')`);
+  const rows=[];
+  for(const [id,sku,cents] of [[31,'34100028',0],[32,'22111111',30015]]){
+    const p={id,sku,cents,name:'Корм',brand:'BOWL WOW',pack:'17 кг',active:!!cents,linked:true,
+      onec_ref:randomUUID(),onec_pack:randomUUID(),onec_units:1,unpriced:!cents};
+    await db.query(`INSERT INTO products(id,sku,name,brand,pack,active,price,onec_ref,onec_pack,onec_units)
+      VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,1)`,[id,sku,p.name,p.brand,p.pack,p.active,cents/100,p.onec_ref,p.onec_pack]);
+    rows.push(p);
+  }
+  const snapshot=build({source:'local',readOnly:true,expected:1,rows:[rows[1]],excluded:[rows[0]]},'local',Date.now());
+  const desk={
+    buyers:require('../deskBuyers').create(read),
+    terms:require('../deskTerms').create(read,env),
+    options:async()=>({warehouses:[{id:'Варшавка',name:'Москва'}],managers:[manager],pickup:[point]}),
+    // Only the live 1C stock register is represented by synthetic values.
+    async validate({orderWarehouse,order_manager,items}){
+      assert.equal(orderWarehouse,'Варшавка');assert.equal(order_manager,manager.value);
+      return {orderWarehouse,manager,items:items.map(({id,qty,sku,seriesChoice})=>({id,qty,sku,
+        ...(seriesChoice&&{seriesChoice,shortage:qty-seriesChoice.reduce((n,s)=>n+s.packs,0)})}))};
+    }
+  };
+  const orders={
+    async submit(ctx){
+      const saved=await ledger.submit(db,{...ctx,packages:forCheckout(ctx.snapshot)},env);
+      return {...saved,path:'/v2/orders/'+ctx.key};
+    },
+    async recent(scope){return receipts.recentBlock(await receipts.recent(db,scope,env))}
+  };
+  const shopper=async id=>{
+    const {session,orderAccess}=await identity(id);
+    const role=session.role,sid=randomUUID();
+    const go=(path,form)=>shop.handle({session,role,kind:role,orderAccess,orders,snapshot,desk,
+      checkout:engine,sid,current:()=>true,path,post:!!form,b:form&&{...form,kind:role,token:session.token},
+      send:(status,body)=>({status,body}),redirect:location=>({status:303,location})});
+    assert.equal((await go('/cart/add',{id:'32'})).location,'/cart');
+    const page=await go('/checkout');
+    assert.equal(page.status,200);
+    const key=page.body.match(/name="key" value="([^"]+)"/)?.[1];
+    assert.ok(key);
+    return {session,orderAccess,go,key};
+  };
+  const checkReceipt=async({session,orderAccess},key,number)=>{
+    const result=await receipts.receipt(db,orderAccess,key,env,session.token);
+    assert.equal(result?.order.number,number);
+    assert.ok(result.rendered.includes(number));
+    assert.doesNotMatch(result.rendered,/Проверка|shadow-pickup|\+7000000000[23]/);
+    return result.rendered;
+  };
+  const client=await shopper(4);
+  const shipping={key:client.key,method:'pickup',point:'0',payment:'online'};
+  await t.test('До переключения клиенту возвращается корзина без записи в журнал',async()=>{
+    const failed=await client.go('/checkout',shipping);
+    assert.equal(failed.status,409);
+    assert.match(failed.body,/готовности обмена/);
+    assert.equal(shop.size(client.session),1);
+    assert.equal(client.session.shop.history.length,0);
+    assert.equal(await count(),0);
+  });
+  await ledger.heartbeat(db,'onec',true);
+  await ledger.heartbeat(db,'bank',true);
+  await ledger.activate(db,{confirmedStopped:true,finalNumber:'KM-000100'});
+  await t.test('Заводчик. Самовывоз, онлайн, реальные данные профиля, защищённая ссылка на заказ',async()=>{
+    const result=await client.go('/checkout',shipping);
+    assert.equal(result.location,'/v2/orders/'+client.key,result.body?.match(/role="alert">([^<]+)/)?.[1]);
+    assert.equal(shop.size(client.session),0);
+    const card=await checkReceipt(client,client.key,'KM-000101');
+    assert.ok(card.includes(phone(4)));
+    assert.match(card,/300,15 ₽/);
+    assert.ok((await client.go('/purchases')).body.includes(result.location));
+    await client.go('/checkout',shipping);
+    assert.equal(await count(),1);
+    assert.equal((await one("SELECT state FROM v2.queue WHERE order_id=101 AND target='bank'")).state,'held');
+  });
+  await t.test('Владелец. Курьер и согласование стоимости, чек только для своего профиля',async()=>{
+    const owner=await shopper(5);
+    const result=await owner.go('/checkout',{key:owner.key,method:'delivery',payment:'qr_cash',
+      city:'Москва',street:'Тестовая, 2',flat:'7'});
+    assert.equal(result.location,'/v2/orders/'+owner.key,result.body?.match(/role="alert">([^<]+)/)?.[1]);
+    const html=await checkReceipt(owner,owner.key,'KM-000102');
+    assert.match(html,/Тестовая, 2, кв. 7/);assert.match(html,/без доставки/);
+    assert.equal(await receipts.receipt(db,client.orderAccess,owner.key,env),null);
+    assert.equal((await one("SELECT state FROM v2.queue WHERE order_id=102 AND target='onec'")).state,'held');
+  });
+  const staff=await identity(2);
+  const store={profiles:new Map(),saveTrial:()=>assert.fail('Запись в пробный журнал запрещена')};
+  const deskOrder=async changes=>{
+    const markup=editor.page(await editor.optionsFor(desk),staff.session);
+    const key=markup.match(/name="key" value="([^"]+)"/)?.[1];
+    assert.ok(key);
+    const body={key,token:staff.session.token,revision:'shadow',subject:'u4',method:'pickup',point:'0',
+      payment:'qr_cash',orderWarehouse:'Варшавка',who:'me',expected_delivery:'0',...changes};
+    const ctx={...staff,store,desk,snapshot,sid:randomUUID(),b:body,orders,checkout:engine,valid:()=>true};
+    const [first,retry]=await Promise.all([editor.submit(ctx),editor.submit(ctx)]);
+    assert.equal(first.url,'/v2/orders/'+key,first.error);
+    assert.deepEqual(first,retry);
+    return key;
+  };
+  await t.test('Менеджер. 34100028 по ручной цене, две упаковки из серии, три под обеспечение',async()=>{
+    const key=await deskOrder({lines:JSON.stringify([{id:31,sku:'34100028',qty:5,price:0,customPrice:'8017',
+      seriesChoice:[{key:'e'.repeat(32),packs:2}]}]),remainder_31:'3'});
+    const page=await checkReceipt(staff,key,'KM-000103');
+    assert.match(page,/40\s085 ₽/);assert.match(page,/Под обеспечение · 3 шт/);
+    assert.match(page,/Выбрано по сериям · 2 шт/);
+    const received=await checkReceipt(client,key,'KM-000103');
+    assert.match(received,/40\s085 ₽/);assert.doesNotMatch(received,/Цена назначена менеджером/);
+    assert.equal(await count(),3);
+  });
+  await t.test('Отдел. Ручное изменение существующей цены, другой получатель и оплачиваемая доставка',async()=>{
+    const key=await deskOrder({lines:JSON.stringify([{id:32,sku:'22111111',qty:2,price:300.15,customPrice:'310,25'}]),
+      method:'courier',city:'Москва',street:'Пример, 10',date:require('../../src/delivery/runs').moscowDay(1),
+      who:'other',r_name:'Доверенное лицо',r_phone:phone(10),expected_delivery:'250'});
+    const page=await checkReceipt(staff,key,'KM-000104');
+    assert.match(page,/Доверенное лицо/);assert.match(page,/870,5 ₽/);
+    assert.equal((await one('SELECT count(*)::int n FROM public.orders')).n,2);
+    assert.equal((await one('SELECT price FROM public.products WHERE id=32')).price,300.15);
+    assert.equal((await one("SELECT state FROM v2.queue WHERE order_id=104 AND target='onec'")).state,'held');
+    assert.equal(await count(),4);
+  });
+});

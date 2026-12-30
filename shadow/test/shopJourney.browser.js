@@ -721,6 +721,8 @@ test('Сроки годности в карточке покупателя ме�
       await page.goto(origin+'/catalog?id=1');
       const info=page.locator('.dc-pane:not([hidden]) .dc-expiry');
       await info.getByRole('heading',{name:'Сроки годности'}).waitFor();
+      const note='Даты указаны для справки. Выбрать срок годности при заказе пока нельзя.';
+      await info.getByText(note,{exact:true}).waitFor();
       assert.deepEqual(await info.locator('time').allTextContents(),days.map(day=>'до '+day.split('-').reverse().join('.')));
       assert.equal(await info.locator('button, input, select, [role=button], a').count(),0);
       const fits=()=>page.evaluate(()=>{
@@ -733,10 +735,12 @@ test('Сроки годности в карточке покупателя ме�
       await press(page.locator('[data-pack="2"]'));
       await page.locator('.dc-detail[data-product="2"]').waitFor();
       assert.equal(await info.count(),0);
+      assert.equal(await page.getByText(note,{exact:true}).isVisible(),false);
       await press(page.locator('[data-pack="1"]'));
       await page.locator('.dc-detail[data-product="1"]').waitFor();
       await page.locator('.shop-city select').selectOption('СПБ');
       await info.getByText('до 20.11.2031').waitFor();
+      assert.ok(await info.getByText(note,{exact:true}).isVisible());
       assert.equal(await info.locator('time').count(),1);
       assert.ok(await fits());
       await press(page.locator('.dc-pane:not([hidden]) .dc-add button'));

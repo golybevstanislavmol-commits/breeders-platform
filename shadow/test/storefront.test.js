@@ -266,6 +266,7 @@ test('Сотрудник видит сроки фасовки с названи�
   }};
   const dates=q=>go(q,'list',{availability}).body.match(/<section class="dc-expiry">.*?<\/section>/s)?.[0];
   const block=dates('id=3');
+  assert.equal(block.split('Выбрать срок годности при заказе пока нельзя.').length-1,1);
   assert.deepEqual(calls,[[[3],'Варшавка'],[[3],'Краснодар'],[[3],'СПБ']]);
   assert.match(block,/Москва.*до 12\.08\.2028.*СПб.*до 14\.04\.2029/s);
   assert.doesNotMatch(block,/Краснодар|Варшавка/);

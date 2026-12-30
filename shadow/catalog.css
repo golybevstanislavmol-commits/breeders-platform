@@ -339,6 +339,7 @@ dialog.dc-lightbox::backdrop{background:#112c42c9}
 .dc-expiry>div{display:flex;align-items:baseline;flex-wrap:wrap;gap:4px 12px}
 .dc-expiry b{font-weight:620}
 .dc-expiry time{white-space:nowrap;font-variant-numeric:tabular-nums}
+.dc-detail .dc-expiry small{margin:0;color:var(--muted,#4f677e);font-weight:500;line-height:1.4}
 .dc-detail .dc-cost{grid-area:cost}
 #ll-catalog .dc-detail .dc-cost strong{font-size:clamp(23px,2.2vw,32px)}
 .dc-detail .dc-cost small{font-size:14px}

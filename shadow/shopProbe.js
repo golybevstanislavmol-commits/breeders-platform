@@ -112,6 +112,7 @@ async function check({desk,status,catalog}){
         const pane=page.split('data-item="'+target+'"')[1]?.split('class="dc-pane"')[0];
         const block=pane?.split('<section class="dc-expiry">')[1]?.split('</section>')[0];
         ensure(!listing.includes('class="dc-expiry"')&&block?.includes('Сроки годности')&&
+          block.includes('Даты указаны для справки. Выбрать срок годности при заказе пока нельзя.')&&
           !/<(input|button|select|a)\b/.test(block)&&block.split('<time ').length===dates.length+1&&
           dates.every(day=>block.includes('<time datetime="'+day+'">до '+day.split('-').reverse().join('.')+'</time>')));
         expiry.checked++;

@@ -253,6 +253,7 @@ function expiryInfo(id,expiry){
       ${name&&html`<b>${name}</b>`}
       ${dates.get(id).map(day=>html`<time datetime="${day}">до ${day.split('-').reverse().join('.')}</time> `)}
     </div>`)}
+    <small>Даты указаны для справки. Выбрать срок годности при заказе пока нельзя.</small>
   </section>`;
 }
 function stock(p,stocks,warehouse,expiry){

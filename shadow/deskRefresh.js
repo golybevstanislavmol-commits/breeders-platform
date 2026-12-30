@@ -1,6 +1,8 @@
 'use strict';
 const {zero}=require('../src/onec/identity');
 const {forCheckout}=require('./catalog');
+const {expiryDates}=require('../src/deskSeries');
+const {moscowDay}=require('../src/delivery/runs');
 const {checkLoss}=require('../src/catalogImportGuard');
 const period=5*60*1000,maxAge=2*period;
 const key=(item,variant,unit,factor)=>[item,variant||zero,unit,factor].join('/');
@@ -82,11 +84,26 @@ function refresher({read,registers,stores,clock=Date.now}){
     if(!active||snapshot?.stale)return null;
     const {keys,stocks,at}=active;
     if(!snapshot)return {stocks,at};
-    const matched=new Map();
-    for(const p of forCheckout(snapshot)){
+    const matched=new Map(),packs=forCheckout(snapshot);
+    for(const p of packs){
       if(keys.get(p.id)===key(p.item,p.variant,p.unit,p.factor))matched.set(p.id,stocks.get(p.id));
     }
-    return {stocks:matched,at};
+    // Resolve only the packs of an open product. Keep the stock count and
+    // the lots on the same generation, even during a background refresh.
+    function dates(ids,store){
+      const result=new Map();
+      if(current()!==active||snapshot.stale||!stores.includes(store)||!ids?.length)return result;
+      const wanted=new Set(ids),day=moscowDay();
+      for(const p of packs){
+        if(!wanted.has(p.id)||!(matched.get(p.id)?.[store]>0))continue;
+        const row=active.balances.get(p.id)?.get(store);
+        if(!row||!Number.isSafeInteger(row.available))continue;
+        const dates=expiryDates({...row,onec_ref:p.item,onec_variant:p.variant,onec_units:p.factor},store,day);
+        if(dates.length)result.set(p.id,dates);
+      }
+      return result;
+    }
+    return {stocks:matched,at,expiryDates:dates};
   }
   function overlay(rows,store){
     const active=current();

@@ -14,7 +14,7 @@ const {web}=require('../http');
 const {create}=require('../accounts');
 const {title}=require('../roles');
 
-async function shop(t,zones){
+async function shop(t,zones,expiryDates){
   const store=openStore(':memory:',randomBytes(32).toString('base64url'));
   const rows=[1,2,3,4].map(id=>({
     id,sku:'FOOD-'+id,brand:'Тест',name:id===4?'Шампунь':id===3?'Корм для кошек':'Корм для собак',
@@ -24,7 +24,7 @@ async function shop(t,zones){
   const snapshot=build({source:'test',readOnly:true,rows,expected:rows.length},'test',Date.now());
   const stocks=new Map(rows.map(p=>[p.id,{Варшавка:p.id===3?0:20,СПБ:9}]));
   const terms=require('../deskTerms'),settings=terms.config({courier_price:0,slots:['10:00–14:00']},{config:zones});
-  const desk={warehouses:[{id:'Варшавка',name:'Москва'},{id:'СПБ',name:'Санкт-Петербург'}],availability:()=>({stocks,at:snapshot.at}),
+  const desk={warehouses:[{id:'Варшавка',name:'Москва'},{id:'СПБ',name:'Санкт-Петербург'}],availability:()=>({stocks,at:snapshot.at,expiryDates}),
     terms:{settings:async()=>settings,validate:(body,goods,entry)=>terms.terms({settings,zones},body,goods,entry),
       quote:async body=>({quote:require('../../src/delivery/engine').quote(zones,body,Number(body.goods)),ticket:'preview'})},
     options:async()=>({pickup:[{point:'Варшавка',city:'Москва',address:'Тестовая, 5'}]})};
@@ -708,4 +708,40 @@ test('Адресная книга в оформлении · выбор, тар�
     for(const [key,v] of Object.entries(first))assert.equal(await edit.locator('[name='+key+']').inputValue(),v);
     assert.deepEqual(errors,[]);
   });
+});
+
+test('Сроки годности в карточке покупателя меняются вместе с фасовкой и городом, без выбора серии',async t=>{
+  const days=['2030-01-12','2030-02-03','2030-05-15','2030-06-17','2030-07-09'];
+  const {login,origin}=await shop(t,undefined,(ids,store)=>new Map(
+    ids.filter(id=>id===1).map(id=>[id,store==='СПБ'?['2031-11-20']:days])));
+  for(const role of ['owner','breeder'])for(const mobile of [true,false])await t.test(
+    role+' · '+(mobile?'390 touch':'1440 desktop'),async t=>{
+      const {page,press,errors}=await login(t,role,mobile);
+      assert.equal(await page.locator('.dc-expiry').count(),0);
+      await page.goto(origin+'/catalog?id=1');
+      const info=page.locator('.dc-pane:not([hidden]) .dc-expiry');
+      await info.getByRole('heading',{name:'Сроки годности'}).waitFor();
+      assert.deepEqual(await info.locator('time').allTextContents(),days.map(day=>'до '+day.split('-').reverse().join('.')));
+      assert.equal(await info.locator('button, input, select, [role=button], a').count(),0);
+      const fits=()=>page.evaluate(()=>{
+        const box=document.querySelector('.dc-pane:not([hidden]) .dc-expiry');
+        const r=box.getBoundingClientRect();
+        return document.documentElement.scrollWidth<=innerWidth&&r.width>0&&r.left>=0&&r.right<=innerWidth+1&&
+          [...box.querySelectorAll('time')].every(el=>el.getBoundingClientRect().right<=r.right+1);
+      });
+      assert.ok(await fits());
+      await press(page.locator('[data-pack="2"]'));
+      await page.locator('.dc-detail[data-product="2"]').waitFor();
+      assert.equal(await info.count(),0);
+      await press(page.locator('[data-pack="1"]'));
+      await page.locator('.dc-detail[data-product="1"]').waitFor();
+      await page.locator('.shop-city select').selectOption('СПБ');
+      await info.getByText('до 20.11.2031').waitFor();
+      assert.equal(await info.locator('time').count(),1);
+      assert.ok(await fits());
+      await press(page.locator('.dc-pane:not([hidden]) .dc-add button'));
+      await page.locator('.dc-pane:not([hidden]) .dc-step').waitFor();
+      assert.equal(await info.locator('time').count(),1);
+      assert.deepEqual(errors,[]);
+    });
 });

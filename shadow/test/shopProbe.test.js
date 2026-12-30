@@ -68,10 +68,14 @@ test('Проверка не авторизуется при неполных д�
 
 test('Теневая проверка обеих ролей использует текущий размер групповой упаковки и обычный checkout',async()=>{
   const ctx=fixture();
+  const prior=ctx.desk.availability;
+  ctx.desk.availability=()=>({...prior(),expiryDates:()=>new Map([[2,['2032-10-18','2032-10-20']]])});
   const p=ctx.catalog().products[1];
   Object.assign(p,{boxSize:28,sku:'231251',pack:'75 г'});
   const result=await check(ctx);
   assert.equal(result.ok,true,JSON.stringify(result));
+  assert.deepEqual(result.expiry,{products:1,dates:2,checked:4,
+    example:{id:2,sku:'231251',city:'Москва',days:['2032-10-18','2032-10-20']}});
   for(const role of ['breeder','owner'])for(const width of ['mobile','desktop']){
     assert.equal(result[role][width].group,28);
     assert.equal(result[role][width].pieces,57);

@@ -220,6 +220,62 @@ test('Изменение ширины окна не запускает загр�
   assert.doesNotMatch(js,/matchMedia|innerWidth|screen\.width|orientationchange|resize|X-LL-Desktop/);
 });
 
+test('В карточке покупателя сроки годности относятся к фасовке и выбранному городу, без выбора серии',()=>{
+  for(const role of ['owner','breeder']){
+    const {go,profile}=fixture(role),calls=[];
+    const availability={expiryDates(ids,warehouse){
+      calls.push([ids,warehouse]);
+      return warehouse==='Краснодар'?new Map([[1,['2028-05-25','2028-06-01']],[2,['2029-02-04']]]):
+        new Map([[1,['2030-01-01']]]);
+    }};
+    const show=(q,mode='list',extra={})=>go(q,mode,{availability,...extra}).body;
+    assert.doesNotMatch(show('id=1&stock=Краснодар'),/dc-expiry/);
+    Object.assign(profile,{warehouses:[{id:'Краснодар',name:'Краснодар'},{id:'СПБ',name:'Санкт-Петербург'}],
+      orderWarehouse:'Краснодар'});
+    for(const body of [show(''),show('q=корм','suggest'),show('id=1','filters'),show('id=999'),
+      show('','list',{favoritesPage:true}),show('id=1','list',{favoritesPage:true})])
+      assert.doesNotMatch(body,/dc-expiry|Сроки годности/);
+    assert.deepEqual(calls,[]);
+    const page=show('id=2&stock=СПБ');
+    assert.deepEqual(calls,[[[1,2],'Краснодар']]);
+    const blocks=page.match(/<section class="dc-expiry">.*?<\/section>/gs);
+    assert.equal(blocks.length,2);
+    assert.match(page,/data-item="1" hidden/);
+    assert.doesNotMatch(page,/data-item="2" hidden|2030-01-01/);
+    assert.match(blocks[0],/<h2>Сроки годности<\/h2>.*до 25\.05\.2028.*до 01\.06\.2028/s);
+    assert.doesNotMatch(blocks[0],/2029/);
+    assert.match(blocks[1],/<time datetime="2029-02-04">до 04\.02\.2029<\/time>/);
+    assert.doesNotMatch(blocks[1],/2028/);
+    assert.doesNotMatch(blocks.join(''),/<(?:button|select|input|a)\b|шт\.|Краснодар|СПб|Серия/);
+    profile.orderWarehouse='СПБ';
+    const changed=show('id=1');
+    assert.match(changed,/до 01\.01\.2030/);
+    assert.doesNotMatch(changed,/<time datetime="202[89]-/);
+    assert.equal(changed.match(/dc-expiry/g).length,1);
+    assert.deepEqual(calls[1],[[1,2],'СПБ']);
+    assert.doesNotMatch(show('id=3'),/dc-expiry|Сроки годности/);
+    assert.doesNotMatch(go('id=1').body,/dc-expiry|Сроки годности/);
+  }
+});
+
+test('Сотрудник видит сроки фасовки с названиями только тех складов, где есть даты',()=>{
+  const {go}=fixture('manager'),calls=[];
+  const availability={expiryDates(ids,warehouse){
+    calls.push([ids,warehouse]);
+    return new Map([[3,warehouse==='Варшавка'?['2028-08-12']:warehouse==='СПБ'?['2029-04-14']:[]]]);
+  }};
+  const dates=q=>go(q,'list',{availability}).body.match(/<section class="dc-expiry">.*?<\/section>/s)?.[0];
+  const block=dates('id=3');
+  assert.deepEqual(calls,[[[3],'Варшавка'],[[3],'Краснодар'],[[3],'СПБ']]);
+  assert.match(block,/Москва.*до 12\.08\.2028.*СПб.*до 14\.04\.2029/s);
+  assert.doesNotMatch(block,/Краснодар|Варшавка/);
+  calls.length=0;
+  const filtered=dates('id=3&stock=СПБ');
+  assert.deepEqual(calls,[[[3],'СПБ']]);
+  assert.match(filtered,/СПб.*до 14\.04\.2029/s);
+  assert.doesNotMatch(filtered,/Москва|12\.08\.2028/);
+});
+
 test('Заводчик и владелец видят остатки только своего города в каталоге, карточке и подсказках',()=>{
   const warehouses=[{id:'Варшавка',name:'Москва'},{id:'Краснодар',name:'Краснодар'},{id:'СПБ',name:'Санкт-Петербург'}];
   for(const role of ['owner','breeder']){

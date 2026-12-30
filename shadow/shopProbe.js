@@ -27,6 +27,12 @@ async function check({desk,status,catalog}){
     const warehouse=warehouses[0].id,city=warehouseLabel(warehouse);
     const {count}=balanceFor(availability?.stocks,pack,warehouse);
     ensure(count!==null);
+    // Compare the HTML of one in-stock product to this generation's
+    // available dates. No extra requests to the stock registers.
+    const dated=availability?.expiryDates?.(snapshot.products.map(p=>p.id),warehouse);
+    const sample=dated&&[...dated].sort((a,b)=>b[1].length-a[1].length)[0];
+    const expiry=dated&&{products:dated.size,dates:sample?.[1].length||0,checked:0,
+      ...(sample&&{example:{id:sample[0],sku:snapshot.products.find(p=>p.id===sample[0])?.sku,city,days:sample[1]}})};
 
     // Copy just the delivery options read by the checkout, never the
     // corresponding manager records or a live order submission channel.
@@ -100,6 +106,16 @@ async function check({desk,status,catalog}){
       const listing=await visit('search',url+'&q='+sku,null,null,{'x-ll-catalog':'list'});
       const token=listing.match(/name="token" value="([\w-]{43})"/)?.[1];
       const card=listing.split('data-item="'+id+'"')[1]?.split('class="dc-pane"')[0];
+      if(sample&&!preview){
+        const [target,dates]=sample;
+        const page=await visit('expiry',url+'&id='+target);
+        const pane=page.split('data-item="'+target+'"')[1]?.split('class="dc-pane"')[0];
+        const block=pane?.split('<section class="dc-expiry">')[1]?.split('</section>')[0];
+        ensure(!listing.includes('class="dc-expiry"')&&block?.includes('Сроки годности')&&
+          !/<(input|button|select|a)\b/.test(block)&&block.split('<time ').length===dates.length+1&&
+          dates.every(day=>block.includes('<time datetime="'+day+'">до '+day.split('-').reverse().join('.')+'</time>')));
+        expiry.checked++;
+      }
       const unit=pack[kind];
       ensure(token&&card?.includes('Арт. '+sku)&&card.includes('action="/cart/add"')&&
         card.includes('<strong>'+rub(unit)+'</strong>')&&card.includes('<dt>'+city+'</dt>')&&
@@ -218,7 +234,7 @@ async function check({desk,status,catalog}){
       await journey(kind,false,password,true);
       return {mobile,desktop,preview:true,temporary:true};
     }
-    return {ok:true,owner:await both('owner'),breeder:await both('breeder')};
+    return {ok:true,owner:await both('owner'),breeder:await both('breeder'),...(expiry&&{expiry})};
   }catch{
     return {ok:false,failed:step};
   }finally{

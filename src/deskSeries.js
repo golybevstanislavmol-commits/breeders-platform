@@ -80,6 +80,15 @@ function forProduct(p,store,day,disabled){
   return result;
 }
 
+// Public shelf life uses the same eligible lots as the desk. Never derive
+// a date from a display label, which may also include a production date.
+function expiryDates(p,store,day){
+  if(p.stale||!p.tracked||!p.lots?.length||p.lots.some(l=>!Number.isSafeInteger(l.free)))return [];
+  const eligible=new Set(forProduct(p,store,day,false).series.map(l=>l.key));
+  if(!eligible.size)return [];
+  return [...new Set(p.lots.filter(l=>validDay(l.expiry)&&eligible.has(token(l.id))).map(l=>l.expiry))].sort();
+}
+
 function supports(order){
   return !order?.exchange || (order.exchange==='synced'&&order.series_enabled&&
     order.warehouse_state==='clear'&&['new','confirmed'].includes(order.status));
@@ -209,4 +218,4 @@ async function apply(db,items,json,details,order,resolveWarehouse=warehouseFor){
     if(item.seriesChoice.length!==choice.length)fail(item.name+' · серия недоступна на этом складе или на выбранную дату. Выберите серии заново.',item,choice);
   }
 }
-module.exports={search,assigned,apply,validChoice,forEditor,notice,alternatives,forProduct,seriesGroup};
+module.exports={search,assigned,apply,validChoice,forEditor,notice,alternatives,forProduct,seriesGroup,expiryDates};

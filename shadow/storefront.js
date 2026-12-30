@@ -245,7 +245,17 @@ function suggestions({snapshot,kind,query,priceOf,stocks,warehouse,warehouseId})
   })}
   ${option(all,html`Все результаты →`,'dc-all')}`;
 }
-function stock(p,stocks,warehouse){
+function expiryInfo(id,expiry){
+  const rows=expiry?.filter(({dates})=>dates.get(id)?.length);
+  if(!rows?.length)return '';
+  return html`<section class="dc-expiry"><h2>Сроки годности</h2>
+    ${rows.map(({name,dates})=>html`<div>
+      ${name&&html`<b>${name}</b>`}
+      ${dates.get(id).map(day=>html`<time datetime="${day}">до ${day.split('-').reverse().join('.')}</time> `)}
+    </div>`)}
+  </section>`;
+}
+function stock(p,stocks,warehouse,expiry){
   if(warehouse===null)return html`<div class="dc-stock"><small>Выберите город, чтобы увидеть остаток</small></div>`;
   const balance=balanceFor(stocks,p,warehouse?.id);
   const {state}=balance,counts=warehouse?[balance.count]:balance.counts;
@@ -255,6 +265,7 @@ function stock(p,stocks,warehouse){
       html`<small>${state==='yes'?'В наличии':state==='no'?'Под обеспечение':'Наличие уточняется'}</small>`}
     ${counts&&state==='unknown'&&html`<small>Наличие уточняется</small>`}
     ${counts&&state==='no'&&html`<small class="dc-supply">Под обеспечение</small>`}
+    ${expiryInfo(p.id,expiry)}
   </div>`;
 }
 function pictures(p,href,detail,pic,priority){
@@ -364,7 +375,7 @@ function products(ctx,preferSaved=false){
           ${detail?html`<h1 tabindex="-1">${title(item)}</h1>`:html`
             <h2><a href="${href}" data-dc-link>${item.brand&&html`<b>${item.brand}</b> `}${productName(item)}</a></h2>`}
           <div class="dc-sku">${[detail&&packs.length===1&&item.pack,item.sku&&'Арт. '+item.sku,detail&&item.barcode&&'Штрихкод '+item.barcode].filter(Boolean).join(' · ')}</div>
-          ${stock(item,stocks,ctx.warehouse)}
+          ${stock(item,stocks,ctx.warehouse,ctx.expiry)}
           ${actions(item)}
           ${detail&&html`<div class="dc-description">
             ${attributes.length>0&&html`<h2>Характеристики</h2><dl>${attributes.map(({label,value,highlight})=>
@@ -403,7 +414,7 @@ function action({snapshot,profile,role,token,id,detail=false}){
     ${p&&productActions(ctx)(p)}
   </div>`;
 }
-function detailView(ctx){
+function detailView(ctx,availability){
   const {snapshot,kind,query}=ctx;
   const params=new URLSearchParams(query);
   params.delete('pic');params.delete('id');
@@ -411,6 +422,17 @@ function detailView(ctx){
   const saved=ctx.buyer&&params.get('from')==='favorites';
   const grouped=p&&+p.variant_group>0;
   const packs=grouped?snapshot.products.filter(x=>x.variant_group===p.variant_group).sort(C.byPack):p?[p]:[];
+  const expiry=[];
+  if(packs.length&&availability?.expiryDates&&(ctx.buyer||staff(ctx.role))){
+    const ids=packs.map(item=>item.id);
+    // Fetch all pack sizes together. A URL filter can never override a buyer's city.
+    const selected=ctx.buyer?ctx.warehouseId:query.get('stock');
+    const single=ctx.buyer||stores.includes(selected);
+    for(const [i,id] of stores.entries()){
+      if(single&&selected!==id)continue;
+      expiry.push({name:ctx.buyer?'':storeNames[i],dates:availability.expiryDates(ids,id)});
+    }
+  }
   const {productNavigation}=require('./catalogSearch');
   const navigation=new Map(packs.map(item=>[item.id,productNavigation(snapshot,item)]));
   const filtered=[...params.keys()].some(k=>k!=='kind'&&k!=='from');
@@ -424,7 +446,7 @@ function detailView(ctx){
           <a data-category data-dc-link href="${categoryUrl(kind,c)}">${c.label}</a>`)}
       </span>`)}
     </nav>
-    ${p?products({...ctx,navigation})({...p,variants:packs}):html`<p class="dc-panel">Эта позиция больше недоступна.</p>`}`;
+    ${p?products({...ctx,navigation,expiry})({...p,variants:packs}):html`<p class="dc-panel">Эта позиция больше недоступна.</p>`}`;
 }
 function viewButtons(){
   return html`<div class="dc-views" role="group" aria-label="Вид каталога">
@@ -538,7 +560,7 @@ function render({snapshot,query=new URLSearchParams(),profile,token,role,availab
   const owner=kind==='owner',unassigned=owner&&snapshot.priceState==='unassigned';
   const priceOf=priceFor(kind,snapshot);
   const ctx={role,kind,token,query,snapshot,profile,priceOf,buyer,favoritesPage,city,warehouse,warehouseId,readOnly:readOnly||profile?.readOnly,
-    stocks:availability?.stocks instanceof Map?availability.stocks:null,detail:!!query.get('id')};
+    stocks:availability?.stocks instanceof Map?availability.stocks:null,detail:!favoritesPage&&!!query.get('id')};
   if(mode==='suggest')return suggestions(ctx);
   if(mode==='filters')return listView(ctx,true);
   const other=new URLSearchParams(query);
@@ -548,7 +570,7 @@ function render({snapshot,query=new URLSearchParams(),profile,token,role,availab
     ${unassigned&&html`<p role="alert">Для владельца ещё не выбран вид цены в 1С.</p>`}
     ${owner&&snapshot.priceState==='waiting'&&html`<p role="status">Загружаем цены для владельца из 1С.</p>`}
     ${owner&&snapshot.priceState==='error'&&html`<p role="alert">Цены для владельца не обновились. Проверьте дату последней загрузки.</p>`}
-    ${favoritesPage&&buyer&&profile?favoritesView(ctx):ctx.detail?detailView(ctx):snapshot.products.length?listView(ctx):html`${searchBox(ctx,'')}<p>Активных товаров пока нет.</p>`}`;
+    ${favoritesPage&&buyer&&profile?favoritesView(ctx):ctx.detail?detailView(ctx,availability):snapshot.products.length?listView(ctx):html`${searchBox(ctx,'')}<p>Активных товаров пока нет.</p>`}`;
 }
 function handle(options){
   const {snapshot,query,profile,token,role,send,mode}=options;

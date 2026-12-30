@@ -116,4 +116,4 @@ function historyView(history,kind,snapshot){
     </article>`)}`;
 }
 
-module.exports={search,resolve,historyView};
+module.exports={search,resolve,historyView,purchase};

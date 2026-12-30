@@ -7,7 +7,7 @@ const acting=require('./acting');
 const roles=require('./roles');
 const repeats=require('./deskRepeat');
 const v2=require('./v2Checkout');
-const css=['style.css','catalog.css','shop.css','cabinets.css','shell.css','theme.css','actingView.css'].map(path=>fs.readFileSync(__dirname+'/'+path,'utf8')).join('\n');
+const css=['style.css','catalog.css','shop.css','cabinets.css','shell.css','theme.css','actingView.css','history.css'].map(path=>fs.readFileSync(__dirname+'/'+path,'utf8')).join('\n');
 const brandAssets=new Map([
   ['/shadow-shell.css',{type:'text/css',body:fs.readFileSync(__dirname+'/shell.css')}],
   ['/brand/cat.svg',{type:'image/svg+xml',body:fs.readFileSync(__dirname+'/../public/brand/cat.svg')}],
@@ -43,7 +43,7 @@ function parseDraft(b){
     typeof b.note!=='string'||b.note.length>500)return null;
   return {status:b.status,total:Number(b.total.replace(',','.')).toFixed(2),note:b.note.trim()};
 }
-function web({store,desk,status,catalog=()=>null,audit=()=>null,inspection=()=>null,reportAccess,access,training=false,publicHost,clock=Date.now}){
+function web({store,desk,history,status,catalog=()=>null,audit=()=>null,inspection=()=>null,reportAccess,access,training=false,publicHost,clock=Date.now}){
   if(!access?.login||!access.current)throw Error('ACCESS');
   const sessions=new Map();
   const accounts=require('./accounts').create({access,profiles:training?null:store.profiles,
@@ -51,6 +51,7 @@ function web({store,desk,status,catalog=()=>null,audit=()=>null,inspection=()=>n
       for(const [id,s] of sessions)if(!s.admin&&s.role===role)sessions.delete(id);
     }
   });
+  const members=!training&&history&&require('./historyAccess').create({access,history,profiles:store.profiles});
   const checkout=training?null:v2.checkout();
   let geoProbe,roleProbe,orderProbe,pickerProbe;
   let consumed=false;
@@ -68,7 +69,9 @@ function web({store,desk,status,catalog=()=>null,audit=()=>null,inspection=()=>n
   }
 
   async function handle(req,res){
-    const path=req.url,host=String(req.headers.host||'').toLowerCase();
+    const historyFilter=req.method==='GET'&&req.url.match(/^\/purchases\?source=(site|all|archive)$/)?.[1];
+    const sourceFilter=history&&req.method==='GET'&&req.url.match(/^\/history(?:\?source=(site|all|archive))?$/);
+    const path=historyFilter?'/purchases':sourceFilter?'/':req.url,host=String(req.headers.host||'').toLowerCase();
     res.setHeader('Cache-Control','no-store, private');
     res.setHeader('Content-Security-Policy',"default-src 'none'; style-src 'self'; font-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'");
     // Login and archive search need only the local phone formatter. Authorise
@@ -127,6 +130,12 @@ function web({store,desk,status,catalog=()=>null,audit=()=>null,inspection=()=>n
         // images. The regular readiness response never includes product data.
         const checks=require('./catalog');
         const check=req.headers['x-catalog-check'];
+        if(history&&desk&&checkout&&check==='unified-history'){
+          const state=status();
+          if(!state.readOnly||!state.matched||!state.owner||snapshot.stale||!snapshot.readOnly)return send(503);
+          try{return send(200,JSON.stringify(await require('./historyProbe').check({history,store,snapshot,desk})),'application/json')}
+          catch{return send(503)}
+        }
         if(desk&&checkout&&check==='manager-picker'){
           const state=status();
           if(!state.readOnly||!state.matched||!state.owner||snapshot.stale||!snapshot.readOnly||!access.owner)return send(503);
@@ -213,6 +222,8 @@ function web({store,desk,status,catalog=()=>null,audit=()=>null,inspection=()=>n
     const link=!training&&!post&&path.match(/^\/roles\/([a-z]+)$/)?.[1];
     if(link&&!roles.valid(link))return send(404);
     if(!training&&!post&&!session&&path==='/roles')return send(200,views.chooser());
+    if(history&&!training&&!post&&!session&&['/history/review','/history/report'].includes(path))
+      return send(200,loginPage(false,null,path==='/history/review'?'admin':null,path));
     if(!training&&!post&&!session&&path==='/preview')return send(200,loginPage(false,null,'admin',path));
     if(!session&&link)return send(200,loginPage(false,null,link));
     if(!training&&!session&&!post&&path==='/profile')return send(200,loginPage(false,null,null,path));
@@ -232,7 +243,8 @@ function web({store,desk,status,catalog=()=>null,audit=()=>null,inspection=()=>n
       if(b.role!==undefined&&(training||!roles.valid(b.role)))return send(400);
       const review=b.role;
       const dest=checkout&&b.catalog==='manager'?'manager':b.catalog==='auto'?'auto':catalogRole(b.catalog);
-      const resume=!training&&review==='admin'&&b.resume==='/preview'?'/preview':
+      const resume=!training&&review==='admin'&&(b.resume==='/preview'||history&&b.resume==='/history/review')?b.resume:
+        !training&&history&&b.resume==='/history/report'?b.resume:
         !dest&&!training&&b.resume==='/profile'?'/profile':
         dest==='manager'&&b.resume&&(b.resume===v2.base||b.resume.startsWith(v2.base+'/new?'))?repeats.oldPath(b.resume):null;
       failures=failures.filter(t=>now-t<60000);
@@ -240,7 +252,9 @@ function web({store,desk,status,catalog=()=>null,audit=()=>null,inspection=()=>n
       let identity;
       active++;
       try{
-        identity=await accounts.login(b.phone,b.password);
+        const name=b.phone?.trim();
+        identity=members&&require('./historyAccess').member.test(name)?await members.login(name,b.password):
+          await accounts.login(b.phone,b.password);
       }catch{return send(503,loginPage(true,dest,review,resume))}
       finally{active--}
       // A requested destination is never an authority for granting a role.
@@ -249,7 +263,7 @@ function web({store,desk,status,catalog=()=>null,audit=()=>null,inspection=()=>n
         failures.push(now);return send(401,loginPage(true,dest,review,resume));
       }
       if(training)return enter(identity,'/');
-      if(resume==='/preview')return enter(identity,resume);
+      if(resume==='/preview'||resume==='/history/review'||resume==='/history/report'&&roles.staff(identity.role))return enter(identity,resume);
       if(resume==='/profile'&&roles.allowed(identity.role,resume,false))return enter(identity,resume);
       if(dest==='manager')return enter(identity,resume||v2.base);
       if(dest==='auto')return enter(identity,'/catalog');
@@ -264,7 +278,7 @@ function web({store,desk,status,catalog=()=>null,audit=()=>null,inspection=()=>n
       sessions.delete(sid);res.setHeader('Set-Cookie',cookie('',0));return redirect('/');
     }
     let valid;
-    try{valid=await accounts.current(session.admin||session.identity)}
+    try{valid=session.identity.customerId?await members.current(session.identity):await accounts.current(session.admin||session.identity)}
     catch{return send(503,'Источник данных временно недоступен.','text/plain')}
     // An older in-flight request must not invalidate the new view.
     if(session!==sessions.get(sid))return send(403);
@@ -273,27 +287,40 @@ function web({store,desk,status,catalog=()=>null,audit=()=>null,inspection=()=>n
       res.setHeader('Set-Cookie',cookie('',0));return redirect('/');
     }
     const {role,profile}=session;
+    const personalKey=session.identity.customerId?'personal/member/'+session.identity.customerId:'personal/'+role;
     if(!post&&path==='/login')return redirect(training?'/':roles.home(role));
     if(!training){
       if(session.admin)preview=session;
-      if(path==='/preview')return acting.handle({session,store,post,b,send,redirect,
+      if(path==='/preview')return acting.handle({session,store,history,post,b,send,redirect,
         replace:next=>sessions.set(sid,next)});
       if(preview&&post&&!acting.allowsPost(path))return send(403,'Только просмотр. Изменения недоступны.','text/plain');
       if(link)return role===link?redirect(roles.home(role)):send(403,'Сначала выйдите из открытого кабинета.','text/plain');
       if(!roles.allowed(role,path,post,query))return send(403,'Раздел недоступен в этом кабинете.','text/plain');
+      if(history&&path.startsWith('/history/'))return require('./historyView').handle({
+        history,members,session,path,post,b,send,redirect,phoneNonce:phoneScript()});
       if(path==='/roles')return accounts.manage({session,post,b,send,redirect});
       const applicationBox=accounts.applicationBox(session.identity);
       if(path==='/applications')return require('./cabinets').reviewApplication({session,post,b,send,redirect,applicationBox});
       if(path==='/team')return require('./cabinets').team({store,status:status(),session,send});
+      profile.hasArchive=!!history;
       profile.role=role;
       profile.token=t;
       if(session.customer){
-        if(!acting.customer(store,session))return send(409,require('./actingView').page({
+        if(!acting.customer(store,session,history))return send(409,require('./actingView').page({
           token:t,role,error:'Данные клиента изменились. Выберите клиента заново.'}));
       }else if(roles.shopper(role)){
-        const own=store.profiles.get('personal/'+role);
+        const own=store.profiles.get(personalKey);
         profile.personal=own?.version===session.identity.version?own.data:{entries:[],favorites:[]};
         profile.favorites=profile.personal.favorites;
+      }
+      if(history&&roles.shopper(role)&&(session.customer||session.identity.customerId)){
+        const index=history.current(),uid=session.identity.customerId||Number(session.customer.subject.slice(1));
+        const buyer=index?.users.get(uid);
+        if(!buyer)return send(409,'История недоступна. Обновите страницу.','text/plain');
+        profile.readOnly=!!session.admin;
+        profile.customerName=buyer.name;
+        profile.purchases=require('./history').purchases(index,uid,catalog());
+        profile.statistics=require('./historyView').summary(index.forUser(uid));
       }
       if(['/account','/club','/profile'].includes(path)||roles.shopPaths.has(path)){
         res.setHeader('Referrer-Policy','no-referrer');
@@ -310,7 +337,7 @@ function web({store,desk,status,catalog=()=>null,audit=()=>null,inspection=()=>n
       if(['/account','/profile','/club'].includes(path)){
         return require('./dashboard').show({path,profile,post,b,store,snapshot:catalog(),applicationBox,send,
           redirect:to=>{
-            if(post&&path==='/profile')store.profiles.set('personal/'+role,{version:session.identity.version,data:profile.personal});
+            if(post&&path==='/profile')store.profiles.set(personalKey,{version:session.identity.version,data:profile.personal});
             return redirect(to);
           }});
       }
@@ -322,7 +349,7 @@ function web({store,desk,status,catalog=()=>null,audit=()=>null,inspection=()=>n
         }else if(roles.shopPaths.has(path)){
           const snapshot=catalog();
           const current=()=>session===sessions.get(sid)&&session.expires>clock();
-          return require('./shop').handle({session:profile,role,kind,path,post,b,snapshot,
+          return require('./shop').handle({session:profile,role,kind,path,post,b,snapshot,historyFilter,
             availability:snapshot&&desk?.availability?.(snapshot),checkout,desk,sid,send,redirect,current})
             .catch(()=>send(503,'Не удалось проверить заказ. Обновите корзину и повторите попытку.','text/plain'));
         }else return send(403);
@@ -348,7 +375,7 @@ function web({store,desk,status,catalog=()=>null,audit=()=>null,inspection=()=>n
           return json(await lookup.clients(store,b,desk.buyers));
         }
         if(post&&route==='/addresses')return json(await lookup.addresses(store,b.subject,desk.buyers));
-        if(post&&route==='/history')return json({items:await repeats.history(store,desk,b.subject)});
+        if(post&&route==='/history')return json({items:await repeats.history(store,desk,b.subject,history)});
         if(post&&route==='/quote'&&desk.terms)return json(await desk.terms.quote(b));
       }catch{return json({error:'Не удалось прочитать данные. Повторите попытку.'},503)}
       if(!post&&/^\/[0-9a-f-]{36}$/.test(route)){
@@ -383,7 +410,7 @@ function web({store,desk,status,catalog=()=>null,audit=()=>null,inspection=()=>n
           if(!client)return send(403);
         }else if(route!==''&&route!=='/'&&route!=='/new')return send(404);
         else if(id!==null){
-          const data=await repeats.load({store,desk,snapshot,session,id,key});
+          const data=await repeats.load({store,desk,snapshot,session,id,key,archiveService:history});
           if(!data)return send(404,'Заказ недоступен для повтора. Проверьте профиль покупателя.','text/plain');
           if(data.error)return send(409,data.error,'text/plain');
           ({client,repeat}=data);
@@ -440,7 +467,11 @@ function web({store,desk,status,catalog=()=>null,audit=()=>null,inspection=()=>n
     if((!post&&(path==='/'||manager))||(post&&path==='/search')){
       const q=b?.q?.trim()||'',page=Number(b?.page||1);
       if(q.length>120||!Number.isInteger(page)||page<1||page>1000000)return send(422);
-      return send(200,views.list({status:status(),...store.list(q,page),q,page,token:t,manager,phoneNonce:phoneScript(),
+      const index=!manager&&history?.current();
+      const source=sourceFilter?.[1]||b?.source||'all';
+      if(!['all','archive','site'].includes(source))return send(422);
+      const result=index?index.list(q,page,source):source==='archive'?{rows:[],total:0}:store.list(q,page);
+      return send(200,views.list({status:status(),...result,archiveWaiting:!!history&&!manager&&!index,q,page,token:t,manager,phoneNonce:phoneScript(),
         role:training?null:role,trials:checkout&&store.trials?.().filter(r=>roles.visible(r,role))}));
     }
     const target=path.match(/^\/orders\/([1-9]\d{0,14})(\/draft)?$/);
@@ -448,7 +479,7 @@ function web({store,desk,status,catalog=()=>null,audit=()=>null,inspection=()=>n
     const id=target[1],row=store.get(id);
     if(!row)return send(404);
     row.training=training;
-    const card=error=>views.detail({row,diagnostic:role==='admin'&&inspection(row),token:t,history:role==='admin'?store.history(id):[],error,role:training?null:role});
+    const card=error=>views.detail({row,uid:history?.current()?.byId.get(id)?.uid,diagnostic:role==='admin'&&inspection(row),token:t,history:role==='admin'?store.history(id):[],error,role:training?null:role});
     if(!post)return send(200,card());
     const value=b.action==='clear'?null:b.action==='save'?parseDraft(b):false;
     if(!value&&b.action!=='clear')return send(422,card('Проверьте сумму, статус и примечание.'));

@@ -6,6 +6,7 @@ const {stores}=require('../src/cities');
 const warehouseLabel=require('../src/warehouseLabel');
 const {balanceFor,thumb,countText,catalogReturn}=require('./catalogView');
 const {forCheckout}=require('./catalog');
+const history=require('./customerHistory');
 
 const kinds={owner:'Владелец',breeder:'Заводчик'};
 const payments={qr_cash:'QR или наличные при получении',online:'Онлайн'};
@@ -24,10 +25,13 @@ function size(session,kind=session?.role){
   return rows?[...rows.values()].reduce((sum,p)=>sum+p.qty,0):0;
 }
 function last(session){
-  const purchase=session?.shop?.history?.[0];
-  if(!purchase||session.role!==session.shop.kind||!Object.hasOwn(kinds,session.role))return null;
+  if(!Object.hasOwn(kinds,session?.role)||session.shop&&session.role!==session.shop.kind)return null;
+  const purchase=history.purchases(session)[0]||!session.readOnly&&session.shop?.history?.find(row=>!row.mirrored);
+  if(!purchase)return null;
   const {number,date,total,receiving,payment,repeatKey,items}=purchase;
   return {number,date,total,receiving,payment,repeatKey,
+    ...(purchase.mirrored&&{mirrored:true,origin:purchase.origin,ref:purchase.ref,statusLabel:purchase.statusLabel,
+      canRepeat:history.repeatable(session,purchase)}),
     items:items.map(({id,qty,unit,sku,name,brand,pack})=>({id,qty,unit,sku,name,brand,pack}))};
 }
 // Bind each line to the package actually sold. A recycled SKU, identical
@@ -37,7 +41,9 @@ function productIndex(snapshot,lines,addId,repeat){
   if(!ready(snapshot))return index;
   const ids=new Set(lines.keys());
   if(addId)ids.add(addId);
-  if(repeat)for(const row of repeat.items)ids.add(row.id);
+  if(repeat?.mirrored){
+    for(const row of repeat.reorder)if(history.eligible(row))ids.add(row.p.id);
+  }else if(repeat)for(const row of repeat.items)ids.add(row.id);
   if(!ids.size)return index;
   const rows=new Map(snapshot.products.filter(p=>ids.has(p.id)).map(p=>[p.id,p]));
   for(const r of forCheckout(snapshot)){
@@ -198,25 +204,33 @@ function allowed(b,fields){
 function repeatPurchase(state,order,snapshot,products,kind){
   const lines=new Map(state.lines),skipped=[];
   let changed=false;
-  for(const row of order.items){
-    const p=products.get(row.id),line=lines.get(row.id);
-    if(!validQty(row.qty)||!samePack(p,row)||!canBuy(snapshot,p,kind)||
+  const rows=order.mirrored?order.reorder:order.items;
+  for(const row of rows){
+    const target=order.mirrored?row.p:row;
+    const p=products.get(target?.id),line=lines.get(target?.id);
+    // The server maps historical documents to today's packages. Recheck
+    // their public identity and obtain prices only from this shopper's feed.
+    const matched=order.mirrored?history.eligible(row)&&p&&target.sku===p.sku&&target.pack===p.pack:samePack(p,row);
+    if(!validQty(row.qty)||!matched||!canBuy(snapshot,p,kind)||
         line&&!samePack(p,line)||!line&&lines.size>=limit){
-      skipped.push(row.sku||row.name);
+      skipped.push(row);
       continue;
     }
-    changed||=row.unit!==p[kind];
+    changed||=!order.mirrored&&row.unit!==p[kind];
     // Like V1, keep the larger quantity when this SKU is already in the cart.
-    lines.set(row.id,rowOf(p,kind,Math.max(line?.qty||0,row.qty)));
+    lines.set(p.id,rowOf(p,kind,Math.max(line?.qty||0,row.qty)));
   }
-  if(order.items.length===skipped.length)return false;
+  if(rows.length===skipped.length)return false;
   state.lines=lines;
-  order.repeatKey=randomUUID();
+  if(!order.mirrored)order.repeatKey=randomUUID();
   delete state.quote;
   state.notice=html`<p class="shop-notice" role="status">Перенесено позиций из заказа № ${order.number} ·
-    ${order.items.length-skipped.length} из ${order.items.length}.
+    ${rows.length-skipped.length} из ${rows.length}.
+    ${order.mirrored&&'Проверьте текущие цены и наличие перед оформлением.'}
     ${changed&&'Цены изменились. Проверьте новую сумму.'}
-    ${skipped.length>0&&html`<small>Не добавлены · ${skipped.join(', ')}. Проверьте фасовки и цены в каталоге или освободите место в корзине.</small>`}
+    ${skipped.length>0&&html`<small>Не добавлены · ${skipped.map(row=>row.sku||row.name||'Товар').join(', ')}.
+      Проверьте фасовки и цены в каталоге или освободите место в корзине.</small>`}
+    ${order.mirrored&&skipped.length>0&&history.replacement(kind,new Set(snapshot.products.map(p=>p.brand)),skipped)}
     </p>`;
   return true;
 }
@@ -242,19 +256,29 @@ async function prepare(b,quote,cart,desk){
   if(!fields.city||!fields.street)return {error:'Укажите населённый пункт, улицу и дом.'};
   return {fields,receiving:'Курьером · '+fields.city};
 }
-async function handle({session,role,kind,path,post,b,snapshot,availability,checkout,desk,sid,send,redirect,current}){
+async function handle({session,role,kind,path,post,b,snapshot,availability,checkout,desk,sid,send,redirect,current,historyFilter}){
   const active=()=>current()&&Object.hasOwn(kinds,kind)&&role===kind&&session.role===kind&&
     (!session.shop||session.shop.kind===kind);
-  if(!active()||post&&(!b||b.token!==session.token||b.kind!==kind))return send(403);
+  if(!active()||post&&(session.readOnly||!b||!session.token||b.token!==session.token||b.kind!==kind))return send(403);
   const state=session.shop??={kind,lines:new Map(),history:[],sequence:0};
   const hidden=html`${field('token',session.token)}${field('kind',kind)}`;
   const page=(title,content,status=200,error='')=>active()?send(status,frame(title,html`<div class="shop">
     <div class="heading"><h1>${title}</h1></div>
     ${error&&html`<p role="alert">${error}</p>`}${content}</div>`,session.token,false,role,size(session))):send(403);
-  if(!post&&path==='/purchases')return page('Мои заказы',state.history[0]?.mirrored?
-    require('./actingCustomer').historyView(state.history,kind,snapshot):purchasesView(state.history,kind,hidden));
-  const repeating=post&&path==='/cart'&&b.action==='repeat';
-  const orderToRepeat=repeating&&state.history.find(row=>row.number===idOf(b.id));
+  if(!post&&path==='/purchases'){
+    const trials=session.readOnly?[]:state.history.filter(row=>!row.mirrored);
+    const body=purchasesView(trials,kind,hidden);
+    const open=state.showTrial;
+    delete state.showTrial;
+    return page('Мои заказы',session.purchases||state.history.some(row=>row.mirrored)?
+      history.view(session,kind,snapshot,hidden,historyFilter,trials.length>0&&{count:trials.length,body,open}):body);
+  }
+  const repeatDocument=post&&path==='/cart'&&b.action==='repeatPurchase';
+  const repeating=repeatDocument||post&&path==='/cart'&&b.action==='repeat';
+  if(repeating&&!allowed(b,repeatDocument?['action','ref']:['action','id','key']))return send(400);
+  const orderToRepeat=repeatDocument?history.forRepeat(session,b.ref):
+    repeating&&state.history.find(row=>!row.mirrored&&row.number===idOf(b.id));
+  if(repeatDocument&&!orderToRepeat)return send(403);
   const products=productIndex(snapshot,state.lines,path==='/cart/add'&&idOf(b?.id),orderToRepeat);
   const cart=priceCart(state.lines,snapshot,kind,products,availability?.stocks);
   const showCart=(error,status=409)=>page('Корзина',html`${state.notice}${cartView({cart,kind,hidden})}`,error?status:200,error);
@@ -265,12 +289,12 @@ async function handle({session,role,kind,path,post,b,snapshot,availability,check
   }
   if(state.busy)return showCart('Заказ уже оформляется. Дождитесь результата.');
   if(repeating){
-    if(!allowed(b,['action','id','key']))return send(400);
-    if(!orderToRepeat||!b.key||b.key!==orderToRepeat.repeatKey)return showCart('Откройте «Мои заказы» и выберите заказ заново.');
+    if(!orderToRepeat||!repeatDocument&&(!b.key||b.key!==orderToRepeat.repeatKey))return showCart('Откройте «Мои заказы» и выберите заказ заново.');
     if(!ready(snapshot))return showCart('Не удалось обновить каталог. Попробуйте позже.',503);
     if(state.lines.size&&cart.error)return showCart('Перед повтором заказа проверьте корзину.');
     if(!repeatPurchase(state,orderToRepeat,snapshot,products,kind))
-      return showCart('Не удалось перенести товары. Проверьте фасовки и цены в каталоге или освободите место в корзине.');
+      return showCart(html`Не удалось перенести товары. Проверьте фасовки и цены в каталоге или освободите место в корзине.
+        ${repeatDocument&&history.replacement(kind)}`);
     return redirect('/cart');
   }
   if(post&&(path==='/cart/add'||path==='/cart')){
@@ -344,6 +368,7 @@ async function handle({session,role,kind,path,post,b,snapshot,availability,check
     state.history.unshift({number:++state.sequence,date:new Date().toISOString(),total:cart.total,
       items:cart.rows,repeatKey:randomUUID(),point:prepared.point,receiving:prepared.receiving,payment:prepared.fields.payment});
     state.lines.clear();
+    state.showTrial=true;
     delete state.quote;
     return redirect('/purchases');
   }catch{

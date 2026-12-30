@@ -6,7 +6,7 @@ const view=require('./actingView');
 
 // Owner authentication stays independent of the single role used to render
 // pages. Never issue a password, write a profile, or extend the original TTL.
-function handle({session,store,post,b,send,redirect,replace}){
+function handle({session,store,history,post,b,send,redirect,replace}){
   const admin=session.admin||session.identity;
   if(admin.role!=='admin')return send(403);
   const {token,role}=session;
@@ -23,14 +23,15 @@ function handle({session,store,post,b,send,redirect,replace}){
   if(b.action==='search'&&fields('q')){
     const q=b.q?.trim();
     if(!q||q.length>120)return page('',undefined,'Укажите имя, телефон или номер заказа.');
-    return page(q,customers.search(store,q));
+    const index=history?.current();
+    return page(q,history?(index?.search(q)||[]).map(u=>({...u,subject:'u'+u.id,count:index.forUser(u.id).length})):customers.search(store,q));
   }
   if(b.action!=='start'||!fields('role','subject')||!roles.loginName(b.role))return send(400);
   const owner={id:admin.id,epoch:admin.epoch};
   const target={role:b.role,id:roles.loginName(b.role),owner,version:randomUUID()};
   if(b.subject!==undefined){
     if(!roles.shopper(b.role))return send(400);
-    const buyer=customers.resolve(store,b.subject,b.role);
+    const buyer=resolve(store,b.subject,b.role,history);
     if(!buyer)return page('',undefined,'Кабинет недоступен. Найдите клиента заново.');
     return switchTo(target,{admin,customer:{subject:buyer.subject,phone:buyer.phone}});
   }
@@ -42,8 +43,17 @@ function handle({session,store,post,b,send,redirect,replace}){
 
 // Recheck the buyer against the current mirror on each request. The stored
 // role profiles and cart of a trial account never belong to this buyer.
-function customer(store,session){
-  const buyer=customers.resolve(store,session.customer.subject,session.role);
+function resolve(store,subject,role,history){
+  if(!history)return customers.resolve(store,subject,role);
+  if(!/^u[1-9]\d{0,9}$/.test(subject)||!roles.shopper(role))return null;
+  const u=history.current()?.users.get(Number(subject.slice(1)));
+  if(!u||u.role&&u.role!==role)return null;
+  const site=customers.resolve(store,subject,role);
+  const personal=site?.phone===u.phone?site.personal:{name:role==='breeder'?u.kennel:'',city:u.city,street:'',entries:[],favorites:[]};
+  return {name:u.name,phone:u.phone,subject,personal,shop:{kind:role,lines:new Map(),history:[],sequence:0}};
+}
+function customer(store,session,history){
+  const buyer=resolve(store,session.customer.subject,session.role,history);
   if(!buyer||buyer.phone!==session.customer.phone)return null;
   const {personal,shop,name}=buyer;
   Object.assign(session.profile,{personal,shop,customerName:name,favorites:[]});

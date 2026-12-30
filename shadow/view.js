@@ -110,6 +110,8 @@ function login({error=false,training,catalogKind,review,resume,phoneNonce}={}) {
     ${review&&html`<p class="catalog-destination">Кабинет · ${roles.title(review)}</p>`}
     ${resume==='/profile'&&html`<p class="catalog-destination">Настройки профиля</p>`}
     ${resume==='/preview'&&html`<p class="catalog-destination">Просмотр кабинетов</p>`}
+    ${resume==='/history/review'&&html`<p class="catalog-destination">Связать заказы архива с клиентами</p>`}
+    ${resume==='/history/report'&&html`<p class="catalog-destination">Продажи по менеджерам</p>`}
     ${catalogKind&&html`<p class="catalog-destination">${catalogKind==='manager'?'Заказ менеджера':catalogKind==='auto'?'Каталог':'Каталог · '+(catalogKind==='owner'?'Владелец':'Заводчик')}</p>`}
     ${modeBadge(training,'Учебная версия')}
     <p>${live?(local?'Введите пароль, выданный администратором теневой версии.':
@@ -189,14 +191,15 @@ function orderLink(row,manager) {
   </a>`}</li>`;
 }
 
-function list({status,rows,total,page=1,pageSize=30,q='',token,manager=false,trials,role,phoneNonce}) {
+function list({status,rows,total,page=1,pageSize=30,q='',token,manager=false,trials,role,phoneNonce,unified,archiveWaiting}) {
   const empty = q ? 'По этому запросу заказы не найдены.' :
     status.source==='waiting' ? 'Заказы появятся после подключения базы сайта.' :
     status.source==='error' ? 'Не удалось прочитать заказы. Проверьте подключение к базе сайта.' :
     status.source==='syncing' ? 'Загружаем копии заказов.' : 'В этой выборке пока нет заказов.';
   const pages = Math.ceil(total/pageSize);
   const title=manager?'Создать заказ':'Заказы';
-  const context=manager&&html`<input type="hidden" name="manager" value="1">`;
+  const context=manager?html`<input type="hidden" name="manager" value="1">`:
+    unified&&html`<input type="hidden" name="source" value="${unified.source}">`;
   const navigate = (title, target) => html`<form action="/search" method="post">
       ${tokenField(token)}${context}<input type="hidden" name="q" value="${q}">
       <button class="quiet" name="page" value="${target}">${title}</button></form>`;
@@ -212,9 +215,11 @@ function list({status,rows,total,page=1,pageSize=30,q='',token,manager=false,tri
     ${trials?.length>0&&html`<details class="panel"><summary>Заказы V2 только в теневой версии · последние ${trials.length}</summary>
       ${trials.map(r=>html`<p><a href="/manager/v2-orders/${r.id}">${r.buyer} · ${r.draft?'Заявка без цен':rub(cents(r.total))} · ${time(r.created)}</a></p>`)}</details>`}
     ${!manager&&html`<section class="stats" aria-label="Сводка">
-      <div>Заказов<strong>${status.count}</strong></div><div>Изменений<strong>${status.changes}</strong></div>
+      <div>Заказов<strong>${unified?.total??status.count}</strong></div><div>Изменений на сайте<strong>${status.changes}</strong></div>
       <div>Расхождений<strong class="${status.different ? 'alert' : ''}">${status.different}</strong></div>
     </section>`}
+    ${unified&&require('./historyView').controls(unified,role)}
+    ${archiveWaiting&&html`<p role="status">Архив 1С обновляется. Сейчас доступны заказы сайта.</p>`}
     <section aria-label="Список заказов" class="panel grid">
       <form method="post" action="/search" class="search" role="search" autocomplete="off">
         ${tokenField(token)}${context}<input type="hidden" name="page" value="1">
@@ -227,7 +232,7 @@ function list({status,rows,total,page=1,pageSize=30,q='',token,manager=false,tri
       ${q && html`<p class="found">Найдено · ${total}</p>`}
       ${rows.length ? html`${!manager&&html`<div class="order-row labels">
         <span>Заказ</span><span>Покупатель</span><span>Статус</span><span class="amount">К оплате</span><span>Сверка с 1С</span><span>Изменено</span>
-      </div>`}<ul class="orders">${rows.map(row=>orderLink(row,manager&&status.training===false))}</ul>` : html`<p class="empty">${empty}</p>`}
+      </div>`}<ul class="orders">${rows.map(row=>row.origin==='archive'?require('./historyView').row(row):orderLink(row,manager&&status.training===false))}</ul>` : html`<p class="empty">${empty}</p>`}
       ${pages>1 && html`<nav class="pager" aria-label="Страницы">
         ${page>1 && navigate('Назад',page-1)}<span>${page} из ${pages}</span>${page<pages && navigate('Далее',page+1)}
       </nav>`}
@@ -379,7 +384,7 @@ function invoicePanel(row,history,diagnostic){
     <p>Счёт сам по себе не подтверждает оплату. До выяснения расхождения повторный сбор денег в пробе заблокирован.</p>
   </section>`;
 }
-function detail({row,history=[],diagnostic,token,error,role}) {
+function detail({row,history=[],diagnostic,token,error,role,uid}) {
   const restricted=role==='lead'||role==='manager';
   const o = row.order;
   const create=row.training===false&&require('./v2Checkout').pathFor(row);
@@ -389,6 +394,7 @@ function detail({row,history=[],diagnostic,token,error,role}) {
     <div class="heading">
       <div><h1>Заказ № ${row.id}</h1>${modeBadge(row.training,'Учебный заказ')}<p>Создан · ${time(o.created_at)}<br>Версия ${row.revision} · ${time(row.changedAt)}</p></div>
       <div class="actions">${create&&html`<a href="${create}">Создать заказ для клиента</a>
+      ${uid&&html`<a href="/history/u${uid}">История клиента</a>`}
       ${role==='admin'&&html`<form method="post" action="/preview">${tokenField(token)}
         <input type="hidden" name="q" value="№ ${row.id}">
         <button class="quiet" name="action" value="search">Посмотреть кабинет клиента</button></form>`}

@@ -116,15 +116,18 @@ module.exports=function catalogView({html,frame,rub,time},{snapshot,query=new UR
       <a class="shop-buy" href="/cart">В корзину</a></div>`;
   }
   function buyAgain(){
-    const order=cart?.history[0];
-    if(order?.mirrored)return '';
-    if(!order||snapshot.stale||filters.q||page&&page!=='1'||['category','pet','stock','brand','price','photo'].some(k=>filters[k]))return '';
+    if(!shopping||session?.role!==kind||session.readOnly||snapshot.stale||filters.q||page&&page!=='1'||
+        ['category','pet','stock','brand','price','photo'].some(k=>filters[k]))return '';
+    const order=require('./shop').last(session);
+    if(!order||order.mirrored&&!order.canRepeat)return '';
+    const items=order.mirrored?order.items.slice(0,2).map(i=>snapshot.products.find(p=>
+      p.id===i.id&&i.sku&&p.sku===i.sku&&(!i.pack||p.pack===i.pack))).filter(Boolean):cart.history[0].items.slice(0,2);
     return html`<form class="catalog-again" method="post" action="/cart">
-      ${hidden}<input type="hidden" name="id" value="${order.number}"><input type="hidden" name="key" value="${order.repeatKey}">
-      <button name="action" value="repeat"><span>
+      ${hidden}${require('./customerHistory').repeatFields(order)}
+      <button name="action" value="${order.mirrored?'repeatPurchase':'repeat'}"><span>
         <small>Последний заказ</small><strong>Купить снова</strong>
-        <span>${countText(order.items.reduce((n,p)=>n+p.qty,0))} · ${rub(order.total)}</span></span>
-        <span class="catalog-bags">${order.items.slice(0,2).map(p=>thumb(html,p))}</span>
+        <span>${order.mirrored?'По текущим ценам':countText(order.items.reduce((n,p)=>n+p.qty,0))+' · '+rub(order.total)}</span></span>
+        <span class="catalog-bags">${items.map(p=>thumb(html,p))}</span>
         <span aria-hidden="true">→</span></button></form>`;
   }
   const amount=p=>priceOf(p)?html`<strong class="catalog-price">${rub(priceOf(p))}</strong>`:

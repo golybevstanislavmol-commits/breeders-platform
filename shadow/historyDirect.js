@@ -1,0 +1,314 @@
+'use strict';
+
+// Between the daily archive imports only. No exchange gateway, queue, production
+// environment variables or writable store. Every request is built here.
+const https=require('node:https');
+const {createHash}=require('node:crypto');
+const {ref}=require('../src/onec/identity');
+const {phoneMatches}=require('../src/onec/retail');
+const {patterns,labels}=require('../src/onec/commentStats');
+const {parse}=require('../public/deskAddress');
+const warehouseLabel=require('../src/warehouseLabel');
+
+const orders='Document_ЗаказКлиента';
+const head='Ref_Key,DataVersion,Date,Posted,DeletionMark,Партнер_Key,Контрагент_Key,НомерПоДаннымКлиента,Менеджер_Key';
+const body=head+',Number,Статус,СуммаДокумента,Валюта_Key,Склад_Key,Комментарий,АдресДоставки,ДополнительнаяИнформацияПоДоставке,ДополнительнаяИнформация,Товары';
+const entities=new Set([orders,'Catalog_Партнеры','Catalog_Контрагенты','Catalog_Номенклатура',
+  'Catalog_Склады','Catalog_Валюты','Catalog_Пользователи']);
+const interval=300000,day=86400000,msk=10800000;
+// 6 document references keep the encoded query below 2 KB, including the
+// retail and date predicates. Eight batches leave room for the dictionaries.
+const batchSize=6;
+const local=ms=>new Date(ms+msk).toISOString().slice(0,19);
+const check=ok=>{if(!ok)throw Error('direct')};
+const text=(s,max=150)=>typeof s==='string'?s.trim().replace(/\s+/g,' ').slice(0,max):'';
+const numeric=n=>/^\d{1,12}(?:\.\d{1,6})?$/.test(String(n))?Number(n):null;
+const condition=ids=>ids.map(id=>"Ref_Key eq guid'"+id+"'").join(' or ');
+function reader(env){
+  const {SHADOW_ONEC_URL:url,SHADOW_ONEC_USER:user,SHADOW_ONEC_PASSWORD:password}=env;
+  check(env.SHADOW_MODE==='mirror'&&[url,user,password].every(v=>typeof v==='string'&&v.trim()&&!/[\x00-\x1f]/.test(v)));
+  check(!user.includes(':')&&!/[?#\\]/.test(url));
+  const root=new URL(url);
+  check(root.protocol==='https:'&&root.hostname&&!root.username&&!root.password);
+  root.pathname=root.pathname.replace(/\/+$/,'').replace(/\/\$metadata$/i,'')+'/';
+  const Authorization='Basic '+Buffer.from(user+':'+password).toString('base64');
+  const deadline=AbortSignal.timeout(25000);
+  let requests=0,volume=0;
+  return async(entity,fields,filter,top,order='',skip=0)=>{
+    check(entities.has(entity)&&++requests<=18&&!deadline.aborted&&top<=1000&&skip<=100000);
+    const target=new URL(entity,root);
+    target.search='?$format=json&$top='+top+'&$select='+fields+'&$filter='+encodeURIComponent(filter)+
+      (order?'&$orderby='+encodeURIComponent(order):'')+(skip?'&$skip='+skip:'');
+    check(target.search.length<=2000);
+    const res=await new Promise((resolve,reject)=>https.get(target,{
+      method:'GET',rejectUnauthorized:true,signal:AbortSignal.any([deadline,AbortSignal.timeout(10000)]),
+      headers:{Authorization,Accept:'application/json','Accept-Encoding':'identity'}
+    },resolve).once('error',reject));
+    try{
+      if([401,403,429].includes(res.statusCode))throw Error(res.statusCode===403?'forbidden':'pause');
+      check(res.statusCode===200&&/^application\/json(?:\s*;|$)/i.test(res.headers['content-type']));
+      check(!res.headers['content-length']||Number(res.headers['content-length'])<=4000000);
+      const chunks=[];
+      let bytes=0;
+      for await(const chunk of res){
+        bytes+=chunk.length;volume+=chunk.length;
+        check(bytes<=4000000&&volume<=12000000);
+        chunks.push(chunk);
+      }
+      const data=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(Buffer.concat(chunks)));
+      const rows=data.value??data.d?.results;
+      const count=data['odata.count']??data['@odata.count']??data.d?.__count;
+      check(Array.isArray(rows)&&rows.length<=top&&!data['odata.nextLink']&&!data['@odata.nextLink']&&!data.d?.__next&&
+        (count==null||String(count)===String(rows.length)));
+      return rows;
+    }finally{res.destroy()}
+  };
+}
+
+// Same two exact directory names and cross-check as retailAccount, then the
+// same OR used by archive.fetchOrders. No scan of unrelated counterparties.
+async function retail(get){
+  const filter="DeletionMark eq false and (Description eq 'Розничный клиент' or Description eq 'Розничный покупатель')";
+  async function one(entity,extra=''){
+    const rows=await get(entity,'Ref_Key,Description,DeletionMark'+extra,filter,2);
+    check(rows.length===1&&rows[0].DeletionMark===false&&ref(rows[0].Ref_Key)&&
+      /^розничный (клиент|покупатель)$/i.test(text(rows[0].Description)));
+    return rows[0];
+  }
+  const p=await one('Catalog_Партнеры'),c=await one('Catalog_Контрагенты',',Партнер_Key');
+  const partner=ref(p.Ref_Key),party=ref(c.Ref_Key);
+  check(ref(c.Партнер_Key)===partner);
+  const where="DeletionMark eq false and Posted eq true and (Партнер_Key eq guid'"+partner+"' or Контрагент_Key eq guid'"+party+"')";
+  return {where,accept:r=>r.DeletionMark===false&&r.Posted===true&&
+    (ref(r.Партнер_Key)===partner||ref(r.Контрагент_Key)===party)&&
+    (r.НомерПоДаннымКлиента===null||typeof r.НомерПоДаннымКлиента==='string')&&!/^KM-\d+$/i.test(text(r.НомерПоДаннымКлиента))};
+}
+function date(raw){
+  check(typeof raw==='string'&&/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?(?:Z|[+-]\d\d:\d\d)?$/.test(raw));
+  const ms=Date.parse(/[Z+-][\d:]*$/.test(raw.slice(19))?raw:raw+'+03:00');
+  return local(ms)+'+03:00';
+}
+function clean(s){
+  if(!s||s.length>200||/[\p{Cc}<>@=:]|(?:\d[ ().-]*){9}|телефон|курьер|получатель|домофон|парол|доступ|код\b|код\s|подъезд|token|secret|password|www\./iu.test(s)||
+    !phoneMatches(s).next().done)return '';
+  return text(s,200);
+}
+function streetToHouse(street){
+  // The shared parser removes structured unit fields, but an unrecognised
+  // delivery note may remain after the house. Keep no free-form suffix.
+  const parts=street?.split(/\s*,\s*/)||[];
+  const house=parts.findIndex(p=>/^(?:д(?:ом)?\.?\s*|№\s*)?\d+[а-яёa-z]?(?:[/-]\d+[а-яёa-z]?)?(?:\s*(?:к(?:орп(?:ус)?)?|стр(?:оение)?)\.?\s*\d+[а-яёa-z]?)*$/iu.test(p));
+  return house>0?clean(parts.slice(0,house+1).join(', ')):'';
+}
+function project(r){
+  const fields=[r.Комментарий,r.АдресДоставки,r.ДополнительнаяИнформацияПоДоставке,r.ДополнительнаяИнформация]
+    .map(v=>typeof v==='string'?v:'');
+  const all=new Set(),service=new Set();
+  for(const s of fields)for(const m of phoneMatches(s)){
+    const phone='+7'+m[0].replace(/\D/g,'').slice(-10);
+    all.add(phone);
+    if(labels.service.test(s.slice(Math.max(0,m.index-55),m.index)))service.add(phone);
+  }
+  const [note,address]=fields;
+  const parsed=all.size===1&&address.length<=500&&parse(address);
+  const lines=r.Товары?.results??r.Товары;
+  check(numeric(r.СуммаДокумента)!=null&&text(r.Number)&&Array.isArray(lines)&&lines.length<=2000&&
+    !r['Товары@odata.nextLink']&&!r['Товары@odata.nextLinkUrl']&&!r.Товары?.__next);
+  const key=ref(r.Ref_Key);
+  // Negative, stable temporary ID. Durable decisions use the original UUID.
+  const id=-1-parseInt(createHash('sha256').update(key).digest('hex').slice(0,13),16);
+  return {version:r.DataVersion,all:[...all],service,store:ref(r.Склад_Key),currency:ref(r.Валюта_Key),
+    order:{id,ref:key,num:text(r.Number),posted:true,date:date(r.Date),status:text(r.Статус),total:numeric(r.СуммаДокумента),
+      shared:all.size>1,payment:null,name:text(note.match(patterns.patronymic)?.[0]||note.match(patterns.probableName)?.[0]),
+      kennel:clean(note.match(/(?:питомник[ау]?|kennel|cattery)\s*[:=-]?\s*[«"“„]([^»"”\n]{2,70})[»"”]/iu)?.[1]),
+      city:clean(parsed?.city),street:streetToHouse(parsed?.street),
+      lines:lines.map(l=>({ref:ref(l.Номенклатура_Key),packRef:ref(l.Упаковка_Key),variantRef:ref(l.Характеристика_Key),
+        qty:numeric(l.Количество),pack:numeric(l.КоличествоУпаковок),price:numeric(l.Цена),amount:numeric(l.Сумма),
+        vatTotal:numeric(l.СуммаСНДС),manual:numeric(l.СуммаРучнойСкидки),
+        auto:numeric(l.СуммаАвтоматическойСкидки),cancelled:l.Отменено===true}))}};
+}
+async function dictionary(get,entity,keys,limit){
+  const ids=[...new Set(keys.filter(Boolean))].slice(0,limit);
+  const products=entity==='Catalog_Номенклатура',out=new Map();
+  for(let i=0;i<ids.length;i+=12){
+    const batch=ids.slice(i,i+12);
+    const rows=await get(entity,'Ref_Key,Description'+(products?',Артикул':''),'DeletionMark eq false and ('+condition(batch)+')',batch.length);
+    for(const row of rows){
+      const key=ref(row.Ref_Key);
+      check(batch.includes(key)&&!out.has(key));
+      out.set(key,products?{name:text(row.Description,320),sku:text(row.Артикул)}:text(row.Description));
+    }
+  }
+  return out;
+}
+function permitted(doc,report,known){
+  // V1 removes the entire order or strips identifying fields. Never request
+  // its HMAC key. Unknown numbers must await the filtered daily import.
+  return !report.excludedCount||doc.all.length>0&&doc.all.every(n=>known.has(n));
+}
+async function load(env,now,report,previous,history,run){
+  const get=reader(env);
+  run.stage='retail';
+  const scope=await retail(get);
+  run.stage='headers';
+  const known=new Set(report.contacts.map(c=>c.phone)),archived=new Set(report.orders.map(o=>o.ref));
+  const base=local(now-2*day),oldest=local(now-7*day),end=local(now);
+  let start=base;
+  // If the daily import is late, extend the *live* header query for up to a
+  // week. Never keep a document solely because it was in a previous snapshot.
+  for(const [key,doc] of previous?.docs||[]){
+    const when=doc.order.date.slice(0,19);
+    if(when>=oldest&&when<start&&!archived.has(key)&&!report.blockedRefs.has(key))start=when;
+  }
+  const where=scope.where+" and Date ge datetime'"+start+"' and Date le datetime'"+end+"'";
+  const headers=await get(orders,head,where,501,'Date desc,Ref_Key');
+  const recent=new Map(),docs=new Map(),pending=new Map();
+  if(headers.length===501)run.issue='headers';
+  for(const r of headers){
+    const key=ref(r.Ref_Key);
+    if(!key||!scope.accept(r)||report.blockedRefs.has(key))continue;
+    const when=date(r.Date).slice(0,19);
+    check(when>=start&&when<=end&&!recent.has(key));
+    recent.set(key,ref(r.Менеджер_Key));
+    if(archived.has(key))continue;
+    const prior=previous?.docs.get(key);
+    if(when<base&&!prior)continue;
+    if(prior&&r.DataVersion&&r.DataVersion===prior.version&&prior.order.date.slice(0,19)===when){
+      if(permitted(prior,report,known))docs.set(key,prior);
+    }else pending.set(key,r.DataVersion);
+  }
+  // No per-order fan-out. A failed batch is never replaced with stale data.
+  run.stage='orders';
+  const ids=[...pending.keys()].slice(0,8*batchSize);
+  if(pending.size>ids.length)run.issue||='orders';
+  for(let i=0;i<ids.length;i+=batchSize){
+    const batch=ids.slice(i,i+batchSize);
+    const rows=await get(orders,body,where+' and ('+condition(batch)+')',batch.length);
+    if(rows.length!==batch.length)run.issue||='orders';
+    for(const r of rows){
+      const key=ref(r.Ref_Key);
+      check(batch.includes(key)&&!docs.has(key));
+      if(!scope.accept(r)||pending.get(key)!==r.DataVersion||recent.get(key)!==ref(r.Менеджер_Key)){
+        run.issue||='orders';continue;
+      }
+      try{
+        const doc=project(r);
+        if(doc.order.date.slice(0,19)>=start&&doc.order.date.slice(0,19)<=end&&permitted(doc,report,known))docs.set(key,doc);
+      }catch{run.issue||='orders'}
+    }
+  }
+  // Do not drop a checked order just because an optional directory is
+  // unavailable. An endpoint-specific 403 suppresses that endpoint for an hour.
+  // A 401/429 stops *all* requests. No URL, response text or exception escapes.
+  async function optional(stage,read){
+    if(run.pause||now<history.denied.get(stage)){
+      run.issue||=stage;return new Map();
+    }
+    try{return await read()}
+    catch(e){
+      run.issue||=stage;
+      if(e.message==='forbidden')history.denied.set(stage,now+3600000);
+      if(e.message==='pause')run.pause=true;
+      return new Map();
+    }
+  }
+  const values=[...docs.values()],items=new Set(values.flatMap(d=>d.order.lines.map(l=>l.ref)).filter(Boolean));
+  const products=new Map();
+  if(items.size)for(const o of report.orders){
+    for(const l of o.lines)if(items.has(l.ref)&&l.name){
+      products.set(l.ref,{name:l.name,sku:l.sku});items.delete(l.ref);
+    }
+    if(!items.size)break;
+  }
+  for(const [id,p] of previous?.products||[])if(items.delete(id))products.set(id,p);
+  for(const [id,p] of await optional('products',()=>dictionary(get,'Catalog_Номенклатура',[...items],36)))products.set(id,p);
+  if(items.size>36)run.issue||='products';
+  const stores=await optional('warehouses',()=>dictionary(get,'Catalog_Склады',values.map(d=>d.store),12));
+  const currencies=await optional('currencies',()=>dictionary(get,'Catalog_Валюты',values.map(d=>d.currency),12));
+
+  // One lightweight page per interval, without text, lines or customer data.
+  // Keep only references of documents which passed the SQL archive filters.
+  if(archived.size&&now>=history.next){
+    if(!history.offset)history.until=end;
+    await optional('historyManagers',async()=>{
+      const rows=await get(orders,'Ref_Key,Менеджер_Key',scope.where+" and Date le datetime'"+history.until+"'",1000,'Date desc,Ref_Key',history.offset);
+      for(const r of rows){
+        const key=ref(r.Ref_Key);
+        if(archived.has(key)&&!report.blockedRefs.has(key))history.refs.set(key,ref(r.Менеджер_Key));
+      }
+      history.offset=rows.length===1000&&history.offset<100000?history.offset+1000:0;
+      history.next=history.offset?now+interval:now+day;
+    });
+  }
+  for(const key of history.refs.keys())if(!archived.has(key)||report.blockedRefs.has(key))history.refs.delete(key);
+  const mapped=new Set(report.managers.map(m=>m.ref));
+  const unknown=[...new Set([...recent.values(),...history.refs.values()])].filter(k=>k&&!mapped.has(k)&&!history.labels.has(k));
+  if(unknown.length){
+    const names=await optional('managers',()=>dictionary(get,'Catalog_Пользователи',unknown,12));
+    for(const [id,name] of names)if(/^[\p{L} .'-]+$/u.test(name))history.labels.set(id,name);
+  }
+  return {docs,recent,products,stores,currencies,at:now};
+}
+
+function merge(report,fresh,history,stage){
+  const mapped=new Map(),known=report.excludedCount?new Set(report.contacts.map(c=>c.phone)):null;
+  for(const m of report.managers)if(m.ref)mapped.set(m.ref,mapped.has(m.ref)?null:m);
+  let managerCount=0;
+  function manager(key){
+    const id=fresh?.recent.has(key)?fresh.recent.get(key):history.refs.get(key);
+    const user=mapped.get(id),name=user?.name||history.labels.get(id)||'';
+    if(name)managerCount++;
+    return {managerId:user?.id??null,manager:name};
+  }
+  const archived=new Set(report.orders.map(o=>o.ref));
+  const result=report.orders.map(o=>{
+    const m=manager(o.ref);
+    return m.manager?{...o,...m}:o;
+  });
+  const seen=new Set();
+  for(const [key,doc] of fresh?.docs||[]){
+    if(archived.has(key)||report.blockedRefs.has(key)||!permitted(doc,report,known))continue;
+    const phones=doc.all.filter(n=>!doc.service.has(n)&&!report.blockedPhones.has(n)).sort();
+    if(doc.all.length&&!phones.length)continue;
+    const order=doc.order;
+    check(!seen.has(order.id));seen.add(order.id);
+    const hidden=doc.all.some(n=>report.blockedPhones.has(n));
+    result.push({...order,...hidden?{name:'',kennel:'',city:'',street:''}:{},...manager(key),phones,primary:!order.shared&&phones.length===1?phones[0]:null,
+      warehouse:warehouseLabel(fresh.stores.get(doc.store)||''),currency:fresh.currencies.get(doc.currency)||'',
+      lines:order.lines.map(l=>({...l,...(fresh.products.get(l.ref)||{name:'',sku:''})}))});
+  }
+  if(seen.size)result.sort((a,b)=>b.date.localeCompare(a.date)||b.id-a.id);
+  return {...report,orders:result,direct:{state:fresh?'ok':'unavailable',count:seen.size,managerCount,partial:!!(fresh&&stage),...(stage&&{stage}),
+    syncedAt:fresh?new Date(fresh.at).toISOString():null}};
+}
+
+function create(env,{clock=Date.now}={}){
+  let next=0,pending,fresh,stage;
+  const history={offset:0,next:0,refs:new Map(),labels:new Map(),denied:new Map()};
+  async function refresh(report){
+    const unavailable=state=>({...report,direct:{state,count:0,managerCount:0,syncedAt:null,partial:false,
+      ...(state==='unavailable'&&{stage:'config'})}});
+    if(env.SHADOW_MODE!=='mirror'||!env.SHADOW_ONEC_URL)return unavailable('disabled');
+    try{
+      check(report.blockedRefs instanceof Set&&report.blockedPhones instanceof Set&&
+        Number.isSafeInteger(report.excludedCount)&&report.excludedCount>=0);
+      const now=clock();
+      if(!pending&&now>=next){
+        next=now+interval;
+        const run={stage:'config'};
+        pending=load(env,now,report,fresh,history,run).then(data=>{
+          fresh=data;stage=run.issue;
+          if(run.pause)next=now+3600000;
+        }).catch(e=>{
+          fresh=null;stage=run.stage;
+          if(e.message==='pause'||e.message==='forbidden')next=now+3600000;
+        }).finally(()=>{pending=null});
+      }
+      if(pending)await pending;
+      if(fresh&&now-fresh.at>=interval)fresh=null;
+      return merge(report,fresh,history,stage);
+    }catch{return unavailable('unavailable')}
+  }
+  return {refresh};
+}
+module.exports={create};

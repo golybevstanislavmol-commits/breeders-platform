@@ -36,13 +36,14 @@ function start(env){
   const access=ownerAccess(env);
   const sync=synchronizer(store,env,{access});
   const desk=env.SHADOW_MODE==='mirror'?require('./deskData').createDesk(env):null;
-  const server=web({store,desk,
+  const history=desk&&require('./historySync').create(store,env);
+  const server=web({store,desk,history,
     catalog:sync.catalog,status:sync.status,audit:sync.audit,inspection:sync.inspection,reportAccess:env.SHADOW_REPORT_ACCESS,access,training:env.SHADOW_MODE==='training',publicHost:env.RAILWAY_PUBLIC_DOMAIN});
   let stop;
   server.listen(8080,'::',()=>{
     console.log('Shadow listener ready. External effects disabled.');
-    const orders=sync.start(),inventory=desk?.start();
-    stop=()=>Promise.all([orders(),inventory?.()]);
+    const orders=sync.start(),inventory=desk?.start(),archive=history?.start();
+    stop=()=>Promise.all([orders(),inventory?.(),archive?.()]);
   });
   async function shutdown(){
     server.close();

@@ -1,0 +1,288 @@
+'use strict';
+const test=require('node:test');
+const assert=require('node:assert/strict');
+const https=require('node:https');
+const {randomUUID}=require('node:crypto');
+const {Readable}=require('node:stream');
+const {EventEmitter}=require('node:events');
+const {create}=require('../historyDirect');
+
+const env={SHADOW_MODE:'mirror',SHADOW_ONEC_URL:'https://example.invalid/ut/odata/$metadata',
+  SHADOW_ONEC_USER:'fixture',SHADOW_ONEC_PASSWORD:'fixture-password'};
+const now=Date.parse('2026-01-01T23:00:00Z');
+const partner=randomUUID(),party=randomUUID(),manager=randomUUID(),item=randomUUID(),pack=randomUUID(),
+  store=randomUUID(),currency=randomUUID(),legacy=randomUUID(),fresh=randomUUID(),outside=randomUUID();
+const customer='+79000000010',courier='+79000000011';
+const base={Ref_Key:fresh,DataVersion:'a',Date:'2026-01-02T01:01:30',Number:'УТ-0001',
+  Партнер_Key:partner,Контрагент_Key:party,Менеджер_Key:manager,Валюта_Key:currency,Склад_Key:store,
+  DeletionMark:false,Posted:true,НомерПоДаннымКлиента:'',Статус:'КОбеспечению',СуммаДокумента:'195.00',
+  Комментарий:'Иванова Анна Алексеевна, +7 (900) 000-00-10. Питомник «Тест». Внутренний комментарий',
+  АдресДоставки:'Москва, ул. Тестовая, д. 2, кв. 958',ДополнительнаяИнформация:'домофон 9801',
+  Товары:[{Номенклатура_Key:item,Упаковка_Key:pack,Количество:'6',КоличествоУпаковок:2,Цена:100,
+    Сумма:195,СуммаСНДС:'195.000',СуммаРучнойСкидки:5,Отменено:false}]};
+const old={id:12,ref:legacy,num:'М-1',date:'2020-01-20T03:01:00+03:00',managerId:null,manager:'',lines:[]};
+function report(extra={}){
+  return {contacts:[{phone:customer}],customers:[],orders:[old],managers:[{id:2,ref:manager,name:'Менеджер'}],
+    blockedRefs:new Set(),blockedPhones:new Set(),excludedCount:0,...extra};
+}
+function fake(t,opts={}){
+  const calls=[];
+  t.mock.method(https,'get',(url,options,receive)=>{
+    const entity=decodeURIComponent(url.pathname).split('/').at(-1);
+    const filter=url.searchParams.get('$filter'),fields=url.searchParams.get('$select');
+    const top=Number(url.searchParams.get('$top')),skip=Number(url.searchParams.get('$skip'));
+    const ids=[...filter.matchAll(/Ref_Key eq guid'([a-f0-9-]+)'/g)].map(m=>m[1]);
+    const call={url,options,entity,filter,fields,top,skip,ids};
+    calls.push(call);
+    const directory=(Ref_Key,Description,extra)=>[{Ref_Key,Description,DeletionMark:false,...extra}];
+    function values(){
+      switch(entity){
+        case 'Catalog_Партнеры':return directory(partner,'Розничный клиент');
+        case 'Catalog_Контрагенты':return directory(party,'Розничный покупатель',{Партнер_Key:partner});
+        case 'Catalog_Склады':return directory(store,'Варшавка');
+        case 'Catalog_Валюты':return directory(currency,'руб.');
+        case 'Catalog_Номенклатура':return directory(item,'Тестовый товар',{Артикул:'TEST'});
+        case 'Catalog_Пользователи':return directory(manager,'Иванов Пётр');
+        case 'Document_ЗаказКлиента':
+          if(fields==='Ref_Key,Менеджер_Key')return [{Ref_Key:legacy,Менеджер_Key:manager}];
+          return (opts.rows||[base]).filter(r=>!ids.length||ids.includes(r.Ref_Key.toLowerCase()));
+        default:throw Error('unexpected entity');
+      }
+    }
+    const {status=200,body}=opts.respond?.(call)||{};
+    const res=Readable.from([Buffer.from(JSON.stringify(body??{d:{results:values()}}))]);
+    res.statusCode=status;
+    res.headers={'content-type':'application/json'};
+    queueMicrotask(()=>receive(res));
+    return new EventEmitter();
+  });
+  return calls;
+}
+test('Читаем только розничные заказы за 48 ч. Из старых документов только ссылки на менеджеров',async t=>{
+  const calls=fake(t);
+  const source=report(),reader=create(env,{clock:()=>now});
+  const [result,other]=await Promise.all([reader.refresh(source),reader.refresh(source)]);
+  assert.deepEqual(result.direct,{state:'ok',count:1,managerCount:2,syncedAt:new Date(now).toISOString(),partial:false});
+  assert.deepEqual(result,other);
+  assert.equal(source.orders.length,1);
+  assert.equal(old.managerId,null);
+  const [o,h]=result.orders;
+  assert.equal(h.managerId,2);
+  assert.equal(o.manager,'Менеджер');
+  assert.equal(o.payment,null);
+  assert.ok(o.id<0&&Number.isSafeInteger(o.id));
+  assert.equal(o.date,'2026-01-02T01:01:30+03:00');
+  assert.equal(o.total,195);assert.equal(o.currency,'руб.');assert.equal(o.warehouse,'Москва');
+  assert.equal(o.primary,customer);assert.equal(o.shared,false);
+  assert.equal(o.name,'Иванова Анна Алексеевна');
+  assert.equal(o.kennel,'Тест');
+  assert.equal(o.city,'Москва');assert.equal(o.street,'ул. Тестовая, д. 2');
+  assert.deepEqual(o.lines,[{name:'Тестовый товар',sku:'TEST',ref:item,packRef:pack,variantRef:null,qty:6,pack:2,
+    price:100,amount:195,vatTotal:195,manual:5,auto:null,cancelled:false}]);
+  assert.doesNotMatch(JSON.stringify(o),/Внутренний|958|домофон|9801/);
+  assert.equal(calls.length,8);
+  for(const c of calls){
+    assert.equal(c.options.method,'GET');assert.equal(c.options.rejectUnauthorized,true);
+    assert.equal(c.url.origin,'https://example.invalid');
+    assert.equal(decodeURIComponent(c.url.pathname),'/ut/odata/'+c.entity);
+    assert.doesNotMatch(c.url.href,/fixture|9000000010/);
+    if(c.entity==='Document_ЗаказКлиента'){
+      assert.ok(c.filter.includes("DeletionMark eq false and Posted eq true and (Партнер_Key eq guid'"+partner+"' or Контрагент_Key eq guid'"+party+"')"));
+      if(c.top===1000){assert.equal(c.fields,'Ref_Key,Менеджер_Key');continue}
+      assert.ok(c.filter.includes("Date ge datetime'2025-12-31T02:00:00' and Date le datetime'2026-01-02T02:00:00'"));
+      if(c.fields.includes('Товары'))assert.deepEqual(c.ids,[fresh]);
+    }
+  }
+});
+
+test('Исключения перепроверяются и на кэше. При штатном импорте остаётся одна запись с реальным ID',async t=>{
+  const calls=fake(t),reader=create(env,{clock:()=>now});
+  const initial=await reader.refresh(report()),first=initial.orders[0];
+  for(const extra of [{blockedRefs:new Set([fresh])},{blockedPhones:new Set([customer])},{contacts:[],excludedCount:1}]){
+    const blocked=await reader.refresh(report(extra));
+    assert.equal(blocked.direct.count,0);
+    assert.equal(blocked.orders.length,1);
+  }
+  const loaded=await reader.refresh(report({orders:[{...first,id:45,name:'Уже в архиве'}]}));
+  assert.equal(loaded.direct.count,0);
+  assert.equal(loaded.orders.length,1);
+  assert.equal(loaded.orders[0].name,'Уже в архиве');
+  assert.equal(loaded.orders[0].id,45);
+  assert.equal(calls.length,8);
+});
+
+test('Заказы сайта, чужой контрагент, снятие с проведения, пометка удаления, отозванные ссылки не запрашиваются',async t=>{
+  const blocked=randomUUID(),other=randomUUID();
+  const bad=[{НомерПоДаннымКлиента:' KM-123 '},{Posted:false},{DeletionMark:true},{Партнер_Key:outside,Контрагент_Key:outside}];
+  const calls=fake(t,{rows:[...bad.map(d=>({...base,...d,Ref_Key:randomUUID()})),
+    {...base,Ref_Key:blocked},{...base,Ref_Key:legacy},{...base,Контрагент_Key:outside},
+    {...base,Ref_Key:other,Партнер_Key:outside,ДополнительнаяИнформацияПоДоставке:'курьер: '+courier}]});
+  const result=await create(env,{clock:()=>now}).refresh(report({blockedRefs:new Set([blocked])}));
+  assert.equal(result.direct.count,2);
+  assert.deepEqual(calls.find(c=>c.fields.includes('Товары')).ids,[fresh,other]);
+  const shared=result.orders.find(o=>o.ref===other);
+  assert.equal(shared.shared,true);assert.equal(shared.primary,null);
+  assert.deepEqual(shared.phones,[customer]);
+  assert.doesNotMatch(JSON.stringify(shared),/79000000011/);
+});
+
+test('Изменения DataVersion обновляют суммы, исчезнувший документ не остаётся в кэше',async t=>{
+  let current=now;
+  const opts={rows:[base]},calls=fake(t,opts),reader=create(env,{clock:()=>current});
+  const one=await reader.refresh(report());
+  current+=301000;
+  const two=await reader.refresh(report());
+  assert.equal(one.orders[0].id,two.orders[0].id);
+  assert.equal(calls.filter(c=>c.fields.includes('Товары')).length,1);
+  assert.equal(calls.filter(c=>c.top===1000).length,1);
+  current+=301000;
+  opts.rows=[{...base,СуммаДокумента:169,DataVersion:'b',Товары:{results:base.Товары}}];
+  const changed=await reader.refresh(report());
+  assert.equal(changed.orders[0].total,169);
+  assert.equal(changed.orders[0].id,one.orders[0].id);
+  current+=301000;
+  opts.rows=[];
+  const gone=await reader.refresh(report());
+  assert.equal(gone.direct.count,0);assert.equal(gone.orders.length,1);
+});
+
+test('Неоднозначный партнёр, чужая пара ссылок и пагинация не ослабляют фильтр',async t=>{
+  for(const body of [{value:[base,base]},{value:[{Description:'Розничный клиент',Ref_Key:party,DeletionMark:false,Партнер_Key:outside}]},
+    {value:[],'@odata.nextLink':'https://example.invalid/unsafe'}]){
+    const calls=fake(t,{respond:c=>c.entity==='Catalog_Контрагенты'?{body}:null});
+    const result=await create(env,{clock:()=>now}).refresh(report());
+    assert.equal(result.direct.state,'unavailable');
+    assert.deepEqual(result.orders,[old]);assert.equal(calls.length,2);
+    t.mock.restoreAll();
+  }
+});
+
+test('Рабочие GET нельзя выполнить в training или без сведений об исключениях. После 429 выдерживаем час',async t=>{
+  const calls=fake(t,{respond:()=>({status:429,body:{error:'Внутренний комментарий'}})});
+  let current=now;
+  const reader=create(env,{clock:()=>current});
+  const training=await create({...env,SHADOW_MODE:'training'}).refresh(report());
+  assert.equal(training.direct.state,'disabled');
+  await create({...env,SHADOW_ONEC_URL:'http://example.invalid'}).refresh(report());
+  await reader.refresh(report({excludedCount:null}));
+  assert.equal(calls.length,0);
+  const result=await reader.refresh(report());
+  assert.equal(result.direct.state,'unavailable');assert.deepEqual(result.orders,[old]);
+  assert.doesNotMatch(JSON.stringify(result),/Внутренний|fixture/);
+  current+=59*60000;
+  await reader.refresh(report());
+  assert.equal(calls.length,1);
+  current+=61000;
+  await reader.refresh(report());
+  assert.equal(calls.length,2);
+});
+
+test('Архивные менеджеры читаются по одной странице. Название без однозначной связки не назначает пользователя сайта',async t=>{
+  let current=now;
+  const unrelated=randomUUID(),first=Array.from({length:1000},()=>({Ref_Key:unrelated,Менеджер_Key:manager}));
+  const calls=fake(t,{rows:[],respond:c=>c.top===1000?
+    {body:{value:c.skip?[{Ref_Key:legacy,Менеджер_Key:manager}]:first}}:null});
+  const reader=create(env,{clock:()=>current}),source=report({managers:[]});
+  const one=await reader.refresh(source);
+  assert.equal(one.direct.managerCount,0);
+  assert.equal(one.orders.length,1);
+  assert.equal(calls.some(c=>c.entity==='Catalog_Пользователи'),false);
+  current+=301000;
+  const two=await reader.refresh(source);
+  assert.equal(two.direct.managerCount,1);
+  assert.equal(two.orders[0].manager,'Иванов Пётр');
+  assert.equal(two.orders[0].managerId,null);
+  current+=301000;
+  const kept=await reader.refresh(source);
+  assert.equal(kept.orders[0].manager,'Иванов Пётр');
+  const pages=calls.filter(c=>c.top===1000);
+  assert.deepEqual(pages.map(c=>c.skip),[0,1000]);
+  assert.equal(pages[0].filter,pages[1].filter);
+  assert.equal(calls.filter(c=>c.entity==='Catalog_Пользователи').length,1);
+});
+
+test('При наличии исключений новые номера ждут штатного импорта, даже если второй номер уже найден',async t=>{
+  fake(t,{rows:[{...base,ДополнительнаяИнформация:'Другой номер '+courier}]});
+  const reader=create(env,{clock:()=>now});
+  const result=await reader.refresh(report({excludedCount:1}));
+  assert.equal(result.direct.state,'ok');
+  assert.equal(result.direct.count,0);assert.deepEqual(result.orders.map(o=>o.ref),[legacy]);
+});
+
+test('Вложенное продолжение и изменённая между чтениями версия не публикуют неполный заказ',async t=>{
+  for(const update of [{'Товары@odata.nextLink':'https://example.invalid/no'}, {DataVersion:'other'}, {DeletionMark:true}]){
+    const calls=fake(t,{respond:c=>c.fields.includes('Товары')?{body:{value:[{...base,...update}]}}:null});
+    const result=await create(env,{clock:()=>now}).refresh(report());
+    assert.equal(result.direct.count,0);
+    assert.deepEqual(result.orders.map(o=>o.ref),[legacy]);
+    assert.ok(calls.every(c=>!c.url.pathname.endsWith('/no')));
+    t.mock.restoreAll();
+  }
+});
+
+test('Состав читается пачками до 6 ссылок. Даже при наплыве заказов запросы короче 2 КБ',async t=>{
+  const rows=Array.from({length:50},(_,i)=>({...base,Number:'УТ-'+i,Ref_Key:randomUUID()}));
+  const calls=fake(t,{rows});
+  let current=now;
+  const reader=create(env,{clock:()=>current});
+  const first=await reader.refresh(report());
+  assert.equal(first.direct.count,48);assert.equal(first.direct.partial,true);assert.equal(first.direct.stage,'orders');
+  assert.equal(calls.filter(c=>c.fields.includes('Товары')).length,8);
+  assert.ok(calls.every(c=>c.url.search.length<=2000));
+  current+=301000;
+  const again=await reader.refresh(report());
+  assert.equal(again.direct.count,50);assert.equal(again.direct.partial,false);
+  assert.equal(calls.filter(c=>c.fields.includes('Товары')).length,9);
+});
+
+test('Читаем просроченный импорт до недели лишь при повторном подтверждении из 1С',async t=>{
+  const opts={rows:[base]},calls=fake(t,opts);
+  let current=now;
+  const reader=create(env,{clock:()=>current});
+  const initial=await reader.refresh(report());
+  current+=3*86400000;
+  const delayed=await reader.refresh(report());
+  assert.equal(delayed.orders[0].id,initial.orders[0].id);
+  assert.equal(delayed.direct.count,1);
+  assert.ok(calls.filter(c=>c.top===501).at(-1).filter.includes("Date ge datetime'2026-01-02T01:01:30'"));
+  opts.rows=[];
+  current+=301000;
+  const revoked=await reader.refresh(report());
+  assert.equal(revoked.direct.count,0);
+  assert.deepEqual(revoked.orders.map(o=>o.ref),[legacy]);
+});
+
+test('Пропуск необязательного справочника не скрывает заказы и не раскрывает ответ сервера',async t=>{
+  const calls=fake(t,{respond:c=>c.entity==='Catalog_Пользователи'?{status:403,body:{secret:'Служебная ошибка'}}:null});
+  let current=now;
+  const reader=create(env,{clock:()=>current});
+  for(let n=0;n<2;n++){
+    const data=await reader.refresh(report({managers:[]}));
+    assert.equal(data.direct.count,1);
+    assert.equal(data.direct.partial,true);assert.equal(data.direct.stage,'managers');
+    assert.equal(data.orders[0].manager,'');
+    assert.doesNotMatch(JSON.stringify(data.direct),/Служебная|secret|fixture/);
+    current+=301000;
+  }
+  assert.equal(calls.filter(c=>c.entity==='Catalog_Пользователи').length,1);
+});
+
+test('Ошибки обязательных запросов не оставляют вчерашних заказов, виден только этап',async t=>{
+  let current=now,fail=false;
+  fake(t,{respond:c=>fail&&c.top===501?{status:500,body:{error:'Личные сведения'}}:null});
+  const reader=create(env,{clock:()=>current});
+  assert.equal((await reader.refresh(report())).direct.count,1);
+  current+=301000;fail=true;
+  const result=await reader.refresh(report());
+  assert.equal(result.direct.state,'unavailable');
+  assert.equal(result.direct.stage,'headers');
+  assert.equal(result.direct.count,0);
+  assert.doesNotMatch(JSON.stringify(result.direct),/Личные|fixture/);
+});
+
+test('Свободный текст после номера дома не раскрывает пароль, код, ссылку или заметку',async t=>{
+  fake(t,{rows:[{...base,АдресДоставки:'Москва, ул. Тестовая, д. 4, вход с торца, код 1212, пароль двери 2188, https://example.invalid'}]});
+  const result=await create(env,{clock:()=>now}).refresh(report());
+  assert.equal(result.orders[0].street,'ул. Тестовая, д. 4');
+  assert.doesNotMatch(JSON.stringify(result.orders),/торца|1212|2188|example\.invalid/);
+});

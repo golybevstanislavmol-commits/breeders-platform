@@ -1,0 +1,32 @@
+.ll-history,.ll-h-summary,.ll-h-bar{overflow-wrap:anywhere;min-width:0}
+.ll-h-bar,.ll-h-bar nav,.ll-h-buttons,.ll-h-find{display:flex;align-items:center;flex-wrap:wrap;gap:10px;margin:14px 0}
+.ll-h-bar{justify-content:space-between}
+.ll-h-bar nav{gap:5px;background:var(--soft);border-radius:14px;padding:4px;margin:0}
+.ll-h-bar nav a{font-size:14px;text-decoration:none;display:flex;align-items:center;min-height:42px;padding:8px 12px;font-weight:650}
+.ll-h-bar [aria-current=page]{border-radius:11px;background:white;color:var(--deep);box-shadow:0 2px 5px #10435819}
+.ll-h-pair{display:grid;grid-template-columns:1fr 1fr;gap:18px;align-items:start}
+.ll-h-pair>*,.ll-h-id,.ll-h-summary>div>div,.ll-h-lines span,.ll-h-list span{min-width:0}
+.ll-h-summary>div{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:17px 10px}
+.ll-h-summary>div>div,.ll-h-id{display:grid;gap:5px}
+.ll-h-summary h3{margin:18px 0 8px}
+.ll-h-summary p{margin:6px 0;font-size:14px}
+.ll-history summary,.ll-h-summary summary{cursor:pointer;color:var(--accent);font-weight:650;padding:12px 0}
+.ll-history small,.ll-h-summary small{display:block;font-size:13px;line-height:1.55;font-weight:500;color:var(--muted)}
+.ll-h-list>a,.ll-h-lines li,.ll-h-candidate{border-top:1px solid var(--line);padding:16px 0}
+.ll-h-lines{margin:0;padding:0}
+.ll-h-list>a,.ll-h-lines li{display:flex;align-items:center;justify-content:space-between;gap:10px;text-decoration:none}
+.ll-h-list>a>span:last-child,.ll-h-list>a>b,.ll-h-lines li b{text-align:right;flex-shrink:0;max-width:45%}
+.ll-h-list>a:hover{background:var(--subtle)}
+.ll-h-find input{flex:1;min-width:150px}
+.ll-h-buttons form,.ll-h-buttons button{min-width:0;max-width:100%;white-space:normal}
+.ll-h-buttons button{font-size:14px}
+.ll-h-candidate .new-order{display:inline-flex;margin-top:8px}
+@media(max-width:760px){
+  .ll-h-pair{grid-template-columns:minmax(0,1fr);gap:0}
+  .ll-h-summary>div{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .ll-h-buttons form,.ll-h-buttons button{width:100%}
+  .ll-h-list>a,.ll-h-lines li,.ll-h-id{font-size:14px}
+  .ll-h-bar nav a{padding:8px;font-size:13px}
+}
+.ll-history .ll-h-find small{flex-basis:100%}
+.ll-h-archive .updated::before{content:none}

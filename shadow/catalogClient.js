@@ -15,6 +15,7 @@
   root.addEventListener('error',event=>fallback(event.target),true);
   for(const img of all('img[data-original]'))if(img.complete&&!img.naturalWidth)fallback(img);
   let listing,asking,timer,observer,asList=false,keyboard=-1;
+  try{asList=localStorage.getItem('ll:catalog:view')==='list'}catch{}
   const pending=[];
   let writes=Promise.resolve(),revision=0;
   async function settled(){
@@ -216,6 +217,13 @@
   }
   function refreshGroups(form,doc){
     const body=select('.dc-filter-body',form),next=select('.dc-filter-body',doc);
+    if(body.dataset.department!==next.dataset.department){
+      body.replaceWith(next);
+      all('.dc-weight',next).forEach(el=>draw(el));
+      select('[data-kind=dept]>summary',next)?.focus({preventScroll:true});
+      next.scrollTop=0;
+      return;
+    }
     const focus=document.activeElement;
     const key=focus.closest('[data-key]')?.dataset.key;
     const top=focus.getBoundingClientRect().top;
@@ -256,11 +264,13 @@
     const apply=select('.dc-apply',form),label=select('span',apply);
     const note=select('.dc-filter-bottom small',form);
     note.hidden=true;
-    apply.disabled=path.length>3500;
+    const {pmin,pmax}=form.elements;
+    const invalid=pmin.value&&pmax.value&&Number(pmin.value)>Number(pmax.value);
+    apply.disabled=!!invalid||path.length>3500;
     apply.removeAttribute('aria-busy');
     label.textContent='Показать товары';
     if(apply.disabled){
-      note.hidden=false;note.textContent='Слишком много условий. Снимите часть фильтров.';
+      note.hidden=false;note.textContent=invalid?'Цена «От» должна быть не больше цены «До».':'Слишком много условий. Снимите часть фильтров.';
       return;
     }
     const ctrl=preview=new AbortController();
@@ -273,9 +283,13 @@
         const result=select('.dc-apply',doc);
         label.textContent=select('span',result).textContent;
         apply.dataset.total=result.dataset.total;
+        if(result.dataset.total==='0'){
+          note.textContent='Совпадений нет. Попробуйте снять одно из условий.';
+          note.hidden=false;
+        }
       }catch(error){
         if(ctrl.signal.aborted)return;
-        note.textContent=error instanceof TypeError?'Не удалось обновить количество товаров.':error.message;
+        note.textContent=error instanceof TypeError?'Не удалось обновить фильтры. Попробуйте показать товары.':error.message;
         note.hidden=false;
       }finally{
         if(!ctrl.signal.aborted)apply.removeAttribute('aria-busy');
@@ -352,16 +366,15 @@
     if(dot.dataset.srcset)img.srcset=dot.dataset.srcset;
     else img.removeAttribute('srcset');
     img.src=dot.dataset.image;
-    if(photo.matches('a'))photo.href=dot.href;
     for(const item of all('[data-image]',gallery))item.setAttribute('aria-pressed',String(item===dot));
   }
   // Delegated for new pages and pack changes. The browser owns vertical
   // scrolling and pinch zoom, both of which cancel the active pointer.
-  let swipe,swiped;
+  let swipe;
   root.addEventListener('pointerdown',event=>{
-    swipe=swiped=null;
+    swipe=null;
     if(!event.isPrimary||event.button!==0)return;
-    const point={id:event.pointerId,x:event.clientX,y:event.clientY,start:event.timeStamp};
+    const point={id:event.pointerId,x:event.clientX,y:event.clientY};
     const dot=event.target.closest('[data-image]');
     if(dot&&event.pointerType==='touch'){
       swipe={...point,dot};
@@ -377,26 +390,15 @@
   root.addEventListener('pointercancel',()=>{swipe=null});
   root.addEventListener('pointerup',event=>{
     if(!swipe||event.pointerId!==swipe.id)return;
-    const {photo,dots,dot,x,y,start}=swipe;
+    const {photo,dots,dot,x,y}=swipe;
     swipe=null;
     const dx=event.clientX-x,dy=event.clientY-y;
-    // Chromium sometimes suppresses the click immediately after a fast
-    // swipe. Route a short tap through the normal link handler exactly
-    // once. The existing swipe guard ignores the later native click.
     if(dot){
       if(Math.hypot(dx,dy)<9)showPhoto(dot);
       return;
     }
-    if(event.pointerType==='touch'&&photo.matches('a[data-dc-link]')&&
-       !event.ctrlKey&&!event.metaKey&&!event.shiftKey&&!event.altKey&&
-       event.timeStamp-start<500&&Math.hypot(dx,dy)<9){
-      swiped=photo;
-      photo.click();
-      return;
-    }
     if(Math.abs(dx)<Math.max(Math.min(40,photo.clientWidth/3),Math.abs(dy)*1.5))return;
     const current=dots.findIndex(dot=>dot.getAttribute('aria-pressed')==='true');
-    swiped=photo;
     showPhoto(dots[(current+(dx<0?1:-1)+dots.length)%dots.length]);
   });
   function controlsFor(id){
@@ -423,7 +425,10 @@
       // be read to refresh just the two account counters.
       counts(links);
       current.dataset.cartCount=links.dataset.cartCount;
-      for(const link of all('a',links))select(`a[href="${link.getAttribute('href')}"]`,current)?.replaceWith(link);
+      for(const link of all('a,.dc-cart-total',links)){
+        const selector=link.matches('a')?`a[href="${link.getAttribute('href')}"]`:'.dc-cart-total';
+        select(selector,current)?.replaceWith(link);
+      }
     }
     const controls=controlsFor(id),updated=select('.dc-actions',fragment);
     if(!updated||updated.dataset.actions!==id)throw Error('Товар недоступен. Обновите страницу.');
@@ -505,7 +510,21 @@
   root.addEventListener('change',event=>{
     const el=event.target;
     if(el.form?.id!=='dc-filters'||el.type==='search')return;
-    if(el.closest('.dc-sheet'))previewFilters(el.form);
+    if(el.closest('.dc-sheet')){
+      const group=el.closest('.dc-facet');
+      if(el.checked&&['dept','rx'].includes(group?.dataset.kind)){
+        for(const other of all(':checked',group))if(other!==el)other.checked=false;
+      }
+      if(group?.dataset.kind==='dept'&&group.hasAttribute('data-picked')){
+        // Values specific to the old department must not hide the new one.
+        for(const section of all('.dc-facet',el.form)){
+          if(['dept','pet','brand','country'].includes(section.dataset.kind))continue;
+          for(const field of all('input[type=checkbox]',section))field.checked=false;
+          for(const field of all('input[type=hidden]',section))field.value='';
+        }
+      }
+      if(el.type!=='number')previewFilters(el.form);
+    }
     else if(el.name==='sort')load(formPath(el.form));
   });
   root.addEventListener('input',event=>{
@@ -513,6 +532,7 @@
     if(el.matches('.dc-search [name=q]'))suggest(el);
     if(el.matches('.dc-facet [type=search]'))findValues(el);
     if(el.matches('.dc-find-facet'))findGroups(el);
+    if(el.matches('.dc-sheet [type=number]'))previewFilters(el.form);
     if(el.matches('.dc-range input')){stopPreview();draw(el.closest('.dc-weight'),el)}
   });
   root.addEventListener('focusin',event=>{if(event.target.matches('.dc-search [name=q]'))suggest(event.target)});
@@ -539,10 +559,6 @@
       if(event.clientX<box.left||event.clientX>box.right||event.clientY<box.top||event.clientY>box.bottom)closeFilters();
       return;
     }
-    // Some browsers also dispatch a click when the finger is lifted.
-    if(swiped&&event.detail&&swiped.contains(event.target)){
-      swiped=null;event.preventDefault();return;
-    }
     const link=event.target.closest('a');
     let button=event.target.closest('button');
     if(link&&!event.ctrlKey&&!event.metaKey&&!event.shiftKey&&!event.altKey&&event.button===0){
@@ -555,7 +571,11 @@
     if(!button)return;
     if(button.matches('.dc-filter-toggle'))openFilters(button);
     if(button.matches('.dc-close'))closeFilters();
-    if(button.matches('.dc-view-toggle')){asList=!asList;display()}
+    if(button.matches('.dc-view-toggle')){
+      asList=button.dataset.view==='list';
+      try{localStorage.setItem('ll:catalog:view',button.dataset.view)}catch{}
+      display();
+    }
     if(button.matches('.dc-clear')){
       const q=select('.dc-search [name=q]');q.value='';q.focus();suggest(q);
     }
@@ -563,12 +583,10 @@
     if(button.dataset.image)showPhoto(button);
   });
   function display(){
-    const toggle=select('.dc-view-toggle');
-    if(!toggle)return;
     select('.dc-grid')?.classList.toggle('is-list',asList);
-    toggle.setAttribute('aria-pressed',String(asList));
-    toggle.setAttribute('aria-label',asList?'Показать плиткой':'Показать списком');
-    select('span',toggle).textContent=asList?'Плиткой':'Списком';
+    for(const button of all('.dc-view-toggle')){
+      button.setAttribute('aria-pressed',String((button.dataset.view==='list')===asList));
+    }
   }
   function setup(){
     restorePacks(root);

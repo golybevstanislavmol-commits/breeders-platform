@@ -158,14 +158,13 @@ for(const role of ['owner','breeder'])test('Корзина и избранное
   await page.goBack();
   await selected(4,true);
 
-  // If the detail view renders before the write finishes, its original
-  // controls may be stale. The eventual result must reach the current view.
-  await held(page,origin+'/cart',more,()=>press(pane(2).locator('h2 a')));
-  await page.locator('.dc-detail').waitFor();
+  // A view change during a pending save must keep the same package and controls.
+  await held(page,origin+'/cart',more,()=>press(page.locator('[data-view=list]')));
+  await page.locator('.dc-grid.is-list').waitFor();
   await summary(page,6,1300,1);
   await selected(5,true);
-  await press(page.locator('.dc-back'));
-  await page.locator('.dc-grid').waitFor();
+  await press(page.locator('[data-view=grid]'));
+  await page.locator('.dc-grid:not(.is-list)').waitFor();
   await selected(5,true);
 
   // Two tabs independently ask to remove the same favorite.
@@ -224,12 +223,13 @@ test('Устаревший ответ карточки не затирает к�
     await route.fulfill({response});
   },{times:1});
   try{
-    await press(pane.locator('h2 a'));
+    await page.locator('select[name=sort]').selectOption('cheap');
     await captured.promise;
     await press(pane.locator('.dc-add button'));
     await summary(page,1,300,0);
   }finally{gate.resolve()}
-  await page.locator('.dc-detail .dc-step b').waitFor();
+  await page.waitForURL(u=>u.searchParams.get('sort')==='cheap');
+  await page.locator('.dc-grid .dc-step b').waitFor();
   assert.equal(await pane.locator('.dc-step b').innerText(),'1');
   await summary(page,1,300,0);
   let calls=0;

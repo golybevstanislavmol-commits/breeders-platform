@@ -30,14 +30,19 @@ test('Адаптивный каталог показывает одну карт
   assert.equal(status,200);
   assert.match(body,/Подобрали фильтры по запросу/);
   assert.match(body,/Искать только по словам/);
-  assert.match(body,/2 товара/);
+  assert.doesNotMatch(body,/2 товара|<h1>Каталог|Подробнее →/);
+  assert.equal((body.match(/class="dc-view-toggle"/g)||[]).length,2);
+  assert.match(body,/data-view="grid" aria-pressed="true"/);
+  assert.match(body,/data-view="list" aria-pressed="false"/);
   assert.equal((body.match(/data-product=/g)||[]).length,2);
-  assert.match(body,/data-pack="1" aria-pressed="false"/);assert.match(body,/data-pack="2" aria-pressed="true"/);
+  assert.doesNotMatch(body,/data-item="1"|654 шт\./);
+  const sku=go('q=T-101').body;
+  assert.match(sku,/data-pack="1" aria-pressed="false"/);assert.match(sku,/data-pack="2" aria-pressed="true"/);
   assert.match(body,/data-image="\/catalog-photo\/[0-9a-f]{32}\/500\.webp"/);
   assert.ok(body.includes('data-original="'+rows[1].image+'"'));
   assert.doesNotMatch(body,/(?:src|srcset|data-image)="https?:/);
-  assert.match(body,/Под обеспечение/);assert.match(body,/654 шт\./);
-  assert.match(body,/1 980 ₽/);assert.match(body,/Подробнее →/);
+  assert.match(body,/Под обеспечение/);assert.match(sku,/654 шт\./);
+  assert.match(body,/1 980 ₽/);assert.doesNotMatch(body,/href="[^"]*[?;]id=/);
   assert.doesNotMatch(body,/2 950 ₽|invalid\.example|9000|fake-token|action="\/(?:cart|profile)/);
   assert.ok(!body.includes(rows[1].onec_ref));
   assert.match(body,/Поиск по брендам/);assert.match(body,/Вес от/);
@@ -51,14 +56,15 @@ test('Плитки показывают полное название и наб�
   const title='Корм сухой полнорационный для взрослых кошек с чувствительным пищеварением с индейкой, курицей и тыквой';
   snapshot.products[1].name=title;
   const {body}=go('q=T-101');
-  assert.ok(body.includes('>KLATZ! · '+title+'</a></h2>'));
+  assert.ok(body.includes('<h2><b>KLATZ!</b> '+title+'</h2>'));
+  assert.doesNotMatch(body,/<a class="dc-photo"|<h2><a |Подробнее →/);
   const pane=body.split('data-item="2"')[1].split('class="dc-packs"')[0];
   const cover=pane.match(/<img [^>]+>/)[0];
   assert.match(cover,/src="\/catalog-photo\/[a-f0-9]{32}\/500\.webp"/);
   assert.match(cover,/loading="eager" fetchpriority="high"/);
   assert.match(cover,/sizes="[^"]*46vw, 240px"/);
   assert.match(cover,/draggable="false"/);
-  const dots=pane.match(/<a [^>]*data-image="[^>]+>/g);
+  const dots=pane.match(/<button [^>]*data-image="[^>]+>/g);
   assert.equal(dots.length,2);
   const originals=[rows[1].image,rows[1].images[0]];
   for(const [i,dot] of dots.entries()){
@@ -79,7 +85,9 @@ test('Подсказки с ценой от и интерпретацией не
   const {body}=go('q=клатц для кошек 10 кг','suggest');
   assert.match(body,/dc-smart/);assert.match(body,/KLATZ!/);
   assert.match(body,/400 г \/ 10 кг/);assert.match(body,/от 225 ₽/);
-  assert.match(body,/Все результаты · 2/);
+  assert.match(body,/Все результаты →/);
+  assert.match(body,/href="[^"]*[;?]q=T-10[01]"[^>]*dc-option-product/);
+  assert.doesNotMatch(body,/href="[^"]*[;?]id=/);
   assert.match(body,/<img src="\/catalog-photo\/[a-f0-9]{32}\/160\.webp"/);
   assert.ok(body.includes('data-original="'+rows[1].image+'"'));
   assert.doesNotMatch(body,/fake-token|1 980|invalid\.example|onec_ref/);
@@ -111,6 +119,20 @@ test('Цена роли, доступ к избранному и корзине,
   }
 });
 
+test('Один переход в корзину и избранное, стоимость за килограмм только при однозначном весе',()=>{
+  for(const role of ['owner','breeder']){
+    const {snapshot,profile}=fixture(role);
+    const wet=snapshot.products[1];
+    Object.assign(wet,{name:'Влажный корм',pack:'75 г',category:'wet',[role]:2300});
+    Object.assign(snapshot.products[2],{name:'Наполнитель',pack:'10 л'});
+    const page=catalog({snapshot,role,profile,token:'local'}).replaceAll('\u00a0',' ');
+    assert.equal((page.match(/href="\/cart"/g)||[]).length,1);
+    assert.equal((page.match(/href="\/profile#favorites"/g)||[]).length,1);
+    assert.match(page,/306,67 ₽\/кг/);
+    assert.doesNotMatch(page.split('data-item="3"')[1].split('</article>')[0],/₽\/кг/);
+  }
+});
+
 test('Длинный список отдаётся по 36 карточек. Служебные данные и код из источника не попадают в HTML',()=>{
   const {go,snapshot,profile,role}=fixture('lead',39);
   snapshot.products[0].name='<script>alert(1)</script>';
@@ -126,7 +148,7 @@ test('Длинный список отдаётся по 36 карточек. С�
     const selected=card.match(/<div class="dc-pane" data-item="\d+"\s*>[\s\S]*?(<img [^>]+>)/)[1];
     assert.match(selected,i<2?/loading="eager"/:/loading="lazy"/);
   }
-  assert.match(body,/Показать ещё · осталось 2/);
+  assert.match(body,/>Показать ещё</);
   const second=go('page=2').body;
   assert.equal((second.match(/data-product=/g)||[]).length,2);
   assert.equal(second.match(/loading="lazy"/g).length,2);

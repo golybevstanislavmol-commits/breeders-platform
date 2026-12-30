@@ -73,16 +73,32 @@ function scope(snapshot,kind){
   }
   return data.scopes.get(kind);
 }
-function groups(snapshot,facets,f){
-  const {filters,defs}=cache(snapshot).facets;
-  return filters.filter(group=>group.enabled).map(group=>{
-    const {key,view,limit,hideEmpty,highlight}=group,counts=facets[key],def=defs[key];
-    const keys=new Set([...counts.keys(),...f[key]]);
+function groups(snapshot,facets,f,total){
+  const {visibleGroups,defs,xml}=cache(snapshot).facets;
+  const present=[];
+  for(const group of visibleGroups(f,facets,total)){
+    const {key,view,limit,hideEmpty,highlight,kind,expanded}=group,counts=facets[key],def=defs[key];
+    const selected=f[key]||[];
+    const keys=new Set([...counts.keys(),...selected]);
+    if(xml&&hideEmpty){
+      for(const k of keys)if(!counts.get(k)&&!selected.includes(k))keys.delete(k);
+    }
+    if(xml&&!keys.size)continue;
     const values=C.orderValues(key,keys,counts,group,def).map(value=>({
       value,label:def.name?.(value)||value,count:counts.get(value)||0
     }));
-    return {key,label:def.label,view,limit,hideEmpty,highlight,values};
-  });
+    if(['volume','mass','dims'].includes(kind)){
+      const amount=item=>parseFloat(item.label.replace(',','.'));
+      values.sort((a,b)=>amount(a)-amount(b));
+    }else if(xml&&limit&&selected.length){
+      values.sort((a,b)=>Number(selected.includes(b.value))-Number(selected.includes(a.value)));
+    }
+    present.push({key,label:def.label,view,limit,hideEmpty,highlight,values,...(xml&&{kind,expanded})});
+  }
+  return present;
+}
+function detailFeatures(snapshot,p){
+  return cache(snapshot).facets.details.get(p.id)||catalogFacets.publicFeatures(p);
 }
 function fieldsFor(query){
   const fields=Object.fromEntries(query);
@@ -100,8 +116,10 @@ function select(snapshot,all,f,{withFacets=false,grouped=false,subset=all}={}){
   const data=cache(snapshot);
   function run(request,parsed,smart=false,fix=false){
     const rank=request.q&&data.rank(all,request.q);
-    const applied={...request,...(rank&&{rank}),...(grouped&&{filterDefs:data.facets.defs})};
-    return {...C.filterProducts(subset,applied,{withFacets}),parsed,smart,fix,
+    const applied={...request,...(rank&&{rank}),...(grouped||data.facets.xml?{filterDefs:data.facets.defs}:{})};
+    const matched=C.filterProducts(subset,applied,{withFacets});
+    if(grouped&&withFacets)data.facets.departmentOptions(subset,applied,matched.facets);
+    return {...matched,parsed,smart,fix,
       f:smart?{...request,qs:f.qs||f.q,fix}:request};
   }
   if(f.qs||!f.q||data.exact(all,f.q))return run(f,null,!!f.qs,!!f.fix);
@@ -161,9 +179,13 @@ function search(snapshot,kind,query,stocks,warehouseId){
   const result=select(snapshot,all,f,{subset,grouped:true,withFacets:true});
   // Unpriced packs cannot be the cheapest representative of a group.
   const sorted=result.f.sort==='cheap'?result.list.filter(p=>p.price!=null).concat(result.list.filter(p=>p.price==null)):result.list;
-  const list=cardsFor(sorted,rows);
+  // A direct SKU link still offers its sibling packs. After filtering,
+  // every selectable pack must satisfy the same criteria as the card.
+  const restricted=subset!==rows||bounds.some(k=>result.f[k])||
+    Object.keys(cache(snapshot).facets.defs).some(k=>result.f[k]?.length);
+  const list=cardsFor(sorted,restricted?sorted:rows);
   return {...result,list,total:list.length,filters:cache(snapshot).facets.filters,stops:C.weightStops(all),
-    groups:groups(snapshot,result.facets,result.f)};
+    groups:groups(snapshot,result.facets,result.f,list.length)};
 }
 function suggest(snapshot,kind,input,stocks,warehouseId){
   const f=C.parseFilters({q:input});
@@ -182,4 +204,4 @@ function suggest(snapshot,kind,input,stocks,warehouseId){
   return {items,products,total:list.length};
 }
 module.exports={search,suggest,select,groups,fieldsFor,prepare,popularity,parse,
-  settings,configure,facetsOf,featureKey:catalogFacets.featureKey};
+  settings,configure,facetsOf,detailFeatures,featureKey:catalogFacets.featureKey};

@@ -70,7 +70,7 @@ test('Поиск по артикулу, штрихкоду, признакам, 
   assert.deepEqual(shown(view('kind=owner&sort=desc',{...snapshot,products:rows.map(p=>({...p,in_stock:true}))})),[11,13]);
   assert.deepEqual(shown(view('photo=no&stock=no')),[13]);
   assert.match(view('q=zzz&kind=owner'),/href="\/catalog\?kind=owner">Сбросить/);
-  assert.match(view('price=no&kind=owner'),/<strong>1 товар</);
+  assert.deepEqual(shown(view('price=no&kind=owner')),[12]);
   assert.equal(rows[0],sample);
 });
 
@@ -93,7 +93,7 @@ test('Задержка источника, пустой снимок и неза
   const none=view('kind=owner',{...snapshot,priceState:'unassigned'});
   assert.match(none,/не выбран вид цены/);
   assert.match(none,/Уточнить цену/);
-  assert.doesNotMatch(none,/₽|Розничная/);
+  assert.doesNotMatch(none,/\d\s*₽|Розничная/);
   assert.match(view('kind=owner',{...state,priceState:'waiting'}),/Загружаем цены/);
   const old=view('kind=owner',{...state,stale:true,priceState:'error'});
   assert.match(old,/последняя доступная копия/);
@@ -122,13 +122,13 @@ test('Исключённая позиция поясняется только п
   assert.doesNotMatch(view('q=X-019'),/полный артикул|dc-excluded/);
   const html=view('q=+x-019+&kind=owner',data);
   assert.deepEqual(shown(html),[]);
-  assert.match(html,/<strong>0 товаров</);
+  assert.doesNotMatch(html,/<strong>0 товаров</);
   assert.match(html,/Арт. X-019 · Сад · Корм &lt;тест&gt; · 2 кг/);
   assert.match(html,/Товар выключен на старом сайте. На сайте нет положительной цены. Нет связи с 1С/);
-  assert.doesNotMatch(html,/ничего не найдено|₽/);
+  assert.doesNotMatch(html,/ничего не найдено|\d\s*₽/);
   const both=view('q=A-201',data);
   assert.deepEqual(shown(both),[11]);
-  assert.match(both,/<strong>1 товар</);
+  assert.doesNotMatch(both,/<strong>1 товар</);
   assert.match(both,/Нет связи с 1С/);
   assert.doesNotMatch(both,/выключен|положительной цены/);
 });

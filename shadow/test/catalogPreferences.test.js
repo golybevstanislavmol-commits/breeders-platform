@@ -93,7 +93,8 @@ test('Настройки меняет только сам администрат
   assert.match(filtered,/data-product="2"/);
   assert.doesNotMatch(filtered,/data-product="1"/);
   const counter=(await go(url,200,cookie,null,{'x-ll-catalog':'filters'})).body;
-  assert.match(counter,/Показать.*1 товар/);
+  assert.match(counter,/data-total="1"/);
+  assert.match(counter,/Показать товары/);
   assert.doesNotMatch(counter,/data-product=/);
   await go(path,303,cookie,{token,revision:after.revision,action:'reset'});
   assert.ok(!search.settings(data).find(r=>r.key===key).enabled);

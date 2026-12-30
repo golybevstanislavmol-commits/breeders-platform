@@ -12,23 +12,17 @@ const {handle}=require('../storefront');
 const {configure,featureKey}=require('../catalogSearch');
 const {stores}=require('../../src/cities');
 
-test('Фильтры поверх каталога. Отмена, пересчёт по характеристикам, возврат, сортировка и простой GET без JS',async t=>{
+const origin='https://shadow.invalid',style=require('../styles').css;
+const ready=total=>'.dc-apply[data-total="'+total+'"]:not([aria-busy])';
+async function fixture(t){
   const browser=await chromium.launch({
     executablePath:process.env.CHROMIUM_PATH||(existsSync('/usr/bin/chromium')?'/usr/bin/chromium':undefined),
     args:['--disable-background-networking','--host-resolver-rules=MAP * ~NOTFOUND']
   });
   t.after(()=>browser.close());
-  const rows=Array.from({length:12},(_,i)=>({
-    id:i+1,sku:'SKU-'+i,name:'Корм для кошек',brand:'Марка '+(i+1),cents:19900,pack:i%2?'400 г':'10 кг',
-    pet:'cat',category:i%2?'wet':'dry',features:[['Размер породы',i%3?'Мелкие породы':'Крупные породы'],['Вкус','курица']]
-  }));
-  const snapshot=build({source:'test',readOnly:true,expected:rows.length,rows},'test',Date.now());
-  const key=featureKey('Размер породы');
-  configure(snapshot,[{key,enabled:true,highlight:true}]);
-  const origin='https://shadow.invalid',errors=[];
-  const style=['style','shop','cabinets','shell','theme','actingView','history','layout','catalog','shopCity']
-    .map(n=>readFileSync(__dirname+'/../'+n+'.css','utf8')).join('\n');
-  for(const [role,width,script] of [['owner',320,true],['breeder',390,true],['manager',1366,true],['owner',390,false]]){
+  const errors=[];
+  t.after(()=>assert.deepEqual(errors,[]));
+  return async(snapshot,role,width,script=true)=>{
     const page=await browser.newPage({viewport:{width,height:760},hasTouch:width<600,isMobile:width<600,javaScriptEnabled:script});
     page.setDefaultTimeout(4000);
     page.on('pageerror',e=>errors.push(e.message));
@@ -51,6 +45,21 @@ test('Фильтры поверх каталога. Отмена, пересчё
       return route.fulfill({status:204});
     });
     await page.goto(origin+'/catalog');
+    return page;
+  };
+}
+
+test('Фильтры поверх каталога. Отмена, пересчёт по характеристикам, возврат, сортировка и простой GET без JS',async t=>{
+  const open=await fixture(t);
+  const rows=Array.from({length:12},(_,i)=>({
+    id:i+1,sku:'SKU-'+i,name:'Корм для кошек',brand:'Марка '+(i+1),cents:19900,pack:i%2?'400 г':'10 кг',
+    pet:'cat',category:i%2?'wet':'dry',features:[['Размер породы',i%3?'Мелкие породы':'Крупные породы'],['Вкус','курица']]
+  }));
+  const snapshot=build({source:'test',readOnly:true,expected:rows.length,rows},'test',Date.now());
+  const key=featureKey('Размер породы');
+  configure(snapshot,[{key,enabled:true,highlight:true}]);
+  for(const [role,width,script] of [['owner',320,true],['breeder',390,true],['manager',1366,true],['owner',390,false]]){
+    const page=await open(snapshot,role,width,script);
     const button=page.locator('.dc-filter-toggle'),dialog=page.locator('#catalog-filters');
     const apply=dialog.locator('.dc-apply'),option=dialog.locator('[data-highlight] label').filter({hasText:'Крупные'});
     const cards=page.locator('.dc-grid .dc-card');
@@ -71,7 +80,7 @@ test('Фильтры поверх каталога. Отмена, пересчё
     assert.ok(await dialog.evaluate(el=>el.scrollWidth<=el.clientWidth));
     assert.equal(await dialog.evaluate(el=>getComputedStyle(document.documentElement).overflow),'hidden');
     await option.click();
-    await apply.getByText('Показать 4 товара').waitFor();
+    await dialog.locator(ready(4)).waitFor();
     assert.equal(await cards.count(),12);
     assert.equal(page.url(),origin+'/catalog');
     await page.keyboard.press('Escape');
@@ -82,12 +91,12 @@ test('Фильтры поверх каталога. Отмена, пересчё
     await dialog.locator('input[placeholder="Поиск по брендам"]').fill('марка 11');
     assert.equal(await dialog.locator('.dc-check:visible').count(),1);
     await dialog.locator('.dc-check:visible').click();
-    await apply.getByText('Показать 1 товар',{exact:true}).waitFor();
+    await dialog.locator(ready(1)).waitFor();
     assert.equal(await dialog.locator('.dc-check:visible').count(),1);
     await dialog.locator('.dc-close').click();
     await button.click();
     await option.click();
-    await apply.getByText('Показать 4 товара').waitFor();
+    await dialog.locator(ready(4)).waitFor();
     await apply.click();
     await page.waitForURL(url=>url.searchParams.has(key));
     assert.equal(await cards.count(),4);
@@ -97,19 +106,66 @@ test('Фильтры поверх каталога. Отмена, пересчё
     assert.ok(new URL(page.url()).searchParams.has(key));
     await button.click();
     await dialog.locator('.dc-reset').click();
-    await apply.getByText('Показать 12 товаров').waitFor();
+    await dialog.locator(ready(12)).waitFor();
     await page.mouse.click(5,5);
     await dialog.waitFor({state:'hidden'});
     assert.equal(await cards.count(),4);
     await button.click();
     assert.equal(await option.locator('input').isChecked(),true);
     await dialog.locator('.dc-reset').click();
-    await apply.getByText('Показать 12 товаров').waitFor();
+    await dialog.locator(ready(12)).waitFor();
     await apply.click();
     await page.waitForURL(url=>!url.searchParams.has(key));
     assert.equal(await cards.count(),12);
     assert.equal(new URL(page.url()).searchParams.get('sort'),'cheap');
     await page.close();
   }
-  assert.deepEqual(errors,[]);
+});
+
+test('Смена категории обновляет фильтры, плитка и список используют одну выдачу без перехода по фото',async t=>{
+  const open=await fixture(t);
+  const rows=[
+    {department:'Наполнители',volume:'5 л'},
+    {department:'Наполнители',volume:'10 л'},
+    {department:'Ветаптека',features:[['Назначение','От клещей'],['Животное','Для собак']]},
+    {department:'Ветаптека',features:[['Назначение','От блох'],['Животное','Для кошек']]},
+    {department:'Корма',features:[['Тип корма','Сухой']]}
+  ].map((xmlCatalog,i)=>({
+    id:i+1,sku:'TEST-'+i,brand:'Лига',name:'Товар '+i,cents:10000+i*1000,xmlCatalog,linked:true
+  }));
+  const snapshot=build({source:'test',readOnly:true,expected:rows.length,rows},'test',Date.now());
+  for(const role of ['breeder','owner'])for(const width of [390,1440]){
+    const page=await open(snapshot,role,width);
+    const dialog=page.locator('#catalog-filters');
+    async function pick(kind,text,total){
+      const choice=dialog.locator('[data-kind='+kind+'] .dc-check').filter({hasText:text});
+      if(width<600)await choice.tap();
+      else await choice.click();
+      await dialog.locator(ready(total)).waitFor();
+    }
+    await page.locator('.dc-filter-toggle').click();
+    await pick('dept','Наполнители',2);
+    await pick('volume','10 л',1);
+    await dialog.locator('[data-kind=dept]>summary').click();
+    await pick('dept','Ветаптека',2);
+    assert.equal(await dialog.locator('[data-kind=volume]').count(),0);
+    await pick('purpose','От клещей',1);
+    await dialog.locator('.dc-apply').click();
+    await page.locator('.dc-grid .dc-card:only-child[data-product="3"]').waitFor();
+    const url=page.url();
+    const photo=page.locator('.dc-card .dc-photo');
+    await photo.click();
+    await page.locator('.dc-card h2').click();
+    assert.equal(page.url(),url);
+    assert.equal(await page.locator('.dc-detail,.dc-card a').count(),0);
+    await page.locator('[data-view=list]').click();
+    await page.locator('.dc-grid.is-list').waitFor();
+    assert.equal(await page.locator('.dc-grid').count(),1);
+    await page.reload();
+    await page.locator('.dc-grid.is-list .dc-card:only-child[data-product="3"]').waitFor();
+    assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+    await page.locator('[data-view=grid]').click();
+    await page.locator('.dc-grid:not(.is-list)').waitFor();
+    await page.close();
+  }
 });

@@ -6,6 +6,8 @@ const {createHash}=require('node:crypto');
 // Only a completed site scan can introduce another 1C document reference.
 function synchronizer(store,env,{postgres=require('./source'),onec=require('./onec'),clock=Date.now,access,snapshot:imported,photos}={}){
   const url=env.SHADOW_SOURCE_URL;
+  const xml=env.SHADOW_MODE==='mirror'&&postgres.readCatalog?
+    require('./catalogXml').create({url:env.LL_CATALOG_XML_URL,clock}):null;
   let lastAudit=null,archive=null,archiveAt=0,catalog=null;
   const markStale=()=>{if(catalog)catalog={...catalog,stale:true}};
   const details=new Map();
@@ -50,6 +52,9 @@ function synchronizer(store,env,{postgres=require('./source'),onec=require('./on
     if(!dbId||reading)return;
     reading=true;
     try{
+      // The feed never blocks a site scan or shares its database transaction.
+      // A complete refresh is picked up by the next catalogue snapshot.
+      xml?.refresh();
       store.clear();
       source='syncing';
       const audit={};
@@ -61,10 +66,10 @@ function synchronizer(store,env,{postgres=require('./source'),onec=require('./on
       owner=access?await access.available().catch(()=>false):false;
       // Read the whole storefront, independently of which items have orders.
       // Publish in a single swap after the read-only transaction has ended.
-      if(postgres.readCatalog&&env.SHADOW_MODE==='mirror'){
+      if(xml){
         try{
           const report=await postgres.readCatalog(url,{ca:env.SHADOW_PG_CA,search:true});
-          const next=require('./catalog').build(report,dbId,clock());
+          const next=require('./catalog').build(xml.enrich(report),dbId,clock());
           require('./catalogPreferences').restore(next,store.profiles);
           catalog=next;
           if(photos)photos.warm(catalog).catch(()=>console.warn('Photo warmup skipped'));

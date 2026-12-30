@@ -84,7 +84,7 @@ test('Только проверенный администратор откры�
     assert.doesNotMatch(body,/catalog-loading|desktopCatalogClient|<noscript>|catalog-grid/);
     assert.equal(body.split('class="dc-grid"').length,2);
     assert.equal(body.split('class="dc-search"').length,2);
-    assert.match(body,/1 товар</);
+    assert.equal((body.match(/data-product=/g)||[]).length,1);
     assert.match(body,/1 234,99 ₽/);
     assert.match(body,/Оптовый прайс/);
     assert.ok(body.includes('name="kind" value="'+kind+'"'));

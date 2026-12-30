@@ -34,6 +34,11 @@ test('Каталог группирует фасовки. В подборе ка
     assert.deepEqual(ids(byCode),[1]);
     assert.equal(byCode.list[0].price,870.5);
     assert.deepEqual(byCode.list[0].variants.map(p=>p.id),[1,2]);
+    for(const filter of [{pack:'1,5 кг'},{pmax:900},{photo:'yes',pmin:1000}]){
+      const picked=search(s,kind,filter).list.find(p=>p.variant_group===3);
+      assert.equal(picked.id,filter.pmin?2:1);
+      assert.equal(picked.variants,undefined);
+    }
     assert.deepEqual(byCode.list[0].photos,[photo,second]);
     assert.deepEqual(ids(search(s,kind,{q:s.products[1].barcode})),[2]);
     assert.deepEqual(ids(search(s,kind,{q:'сухой корм для кошек 5 кг'})),[2]);

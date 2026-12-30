@@ -9,7 +9,7 @@ const {catalog}=require('../view');
 const {build}=require('../catalog');
 const {handle}=require('../storefront');
 
-test('Фото листаются в обе стороны в плитке, списке и карточке. Тап открывает выбранный кадр',async t=>{
+test('Фото листаются в обе стороны в плитке, списке и карточке. Тап по товару не открывает превью',async t=>{
   const browser=await chromium.launch({
     executablePath:process.env.CHROMIUM_PATH||(existsSync('/usr/bin/chromium')?'/usr/bin/chromium':undefined),
     args:['--disable-background-networking','--host-resolver-rules=MAP * ~NOTFOUND']
@@ -22,7 +22,7 @@ test('Фото листаются в обе стороны в плитке, сп
   const rows=[1,2,3,4,5].map(id=>({id,sku:'SKU-'+id,name:'Корм '+id,pack:id+' кг',cents:10000,
     variant_group:id<3?1:null,image:image(id*10),images:[image(id*10+1),image(id*10+2)]}));
   const snapshot=build({source:'test',readOnly:true,expected:rows.length,rows},'test',Date.now());
-  const style=['style','shell','layout','catalog'].map(n=>readFileSync(__dirname+'/../'+n+'.css','utf8')).join('\n');
+  const style=require('../styles').css;
   const origin='https://shadow.invalid',errors=[],opened=[];
   page.on('pageerror',e=>errors.push(e.message));
   await page.route('**/*',route=>{
@@ -73,20 +73,25 @@ test('Фото листаются в обе стороны в плитке, сп
   await swipe(-1);await check(1);
   await swipe(1);await check(0);
   await dots.nth(2).tap();await check(2);
-  await page.locator('.dc-view-toggle').tap();
+  const title=card.locator('.dc-pane:not([hidden]) h2');
+  const list=page.locator('.dc-view-toggle[data-view="list"]');
+  const grid=page.locator('.dc-view-toggle[data-view="grid"]');
+  await photo.tap();await title.tap();await check(2);
+  assert.equal(page.url(),origin+'/catalog');
+  await list.tap();
+  assert.equal(await list.getAttribute('aria-pressed'),'true');
+  assert.equal(await grid.getAttribute('aria-pressed'),'false');
+  await list.tap();
   await page.locator('.dc-grid.is-list').waitFor();
   await card.locator('[data-pack="2"]').tap();
   await card.locator('[data-item="2"]:not([hidden])').waitFor();
   await photo.scrollIntoViewIfNeeded();
   await swipe(1);await check(2);
   assert.equal(page.url(),origin+'/catalog');
-  // Reproduce the missing compatibility click after a swipe deterministically.
-  await page.evaluate(()=>document.addEventListener('click',event=>{
-    if(event.isTrusted&&event.target.closest('.dc-photo')){
-      event.preventDefault();event.stopImmediatePropagation();
-    }
-  },true));
-  await photo.tap();
+  await photo.tap();await title.tap();await check(2);
+  assert.equal(page.url(),origin+'/catalog');
+  assert.deepEqual(opened,[]);
+  await page.goto(origin+'/catalog?id=2&pic=3');
   await page.locator('.dc-detail').waitFor();
   assert.deepEqual(opened,['2']);
   await check(2);
@@ -94,6 +99,10 @@ test('Фото листаются в обе стороны в плитке, сп
   await swipe(-1);await check(0);
   await swipe(1);await check(2);
   await page.goto(origin+'/catalog');
+  await page.locator('.dc-grid.is-list').waitFor();
+  await grid.tap();
+  assert.equal(await grid.getAttribute('aria-pressed'),'true');
+  assert.equal(await list.getAttribute('aria-pressed'),'false');
   await dots.nth(1).tap();
   await check(1);
   await swipe(0,-1);
@@ -102,7 +111,7 @@ test('Фото листаются в обе стороны в плитке, сп
   assert.equal(page.url(),origin+'/catalog');
   await photo.scrollIntoViewIfNeeded();
   await photo.tap();
-  await page.locator('.dc-detail').waitFor();
-  assert.deepEqual(opened,['2','1']);
+  assert.equal(page.url(),origin+'/catalog');
+  assert.deepEqual(opened,['2']);
   assert.deepEqual(errors,[]);
 });

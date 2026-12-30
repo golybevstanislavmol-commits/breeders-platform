@@ -5,7 +5,7 @@ const {createHash}=require('node:crypto');
 // Keep the cascade in one place. History needs the shell, shop and account
 // layout at first paint, but not the catalogue, filters or manager screens.
 const sheets=['style','shop','cabinets','shell','theme','actingView','history',
-  'layout','catalog','shopCity','filterAdmin'].map(name=>
+  'layout','catalog','catalogFilters','shopCity','filterAdmin'].map(name=>
   [name,readFileSync(__dirname+'/'+name+'.css','utf8').replaceAll('\r\n','\n')]);
 const bundle=names=>sheets.filter(([name])=>!names||names.includes(name)).map(([,css])=>css).join('\n');
 const css=bundle();

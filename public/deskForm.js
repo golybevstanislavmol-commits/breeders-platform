@@ -498,7 +498,12 @@
     seriesStale=false;
     seriesKey=null;
   }
-  function refreshSeries(){
+  function showSeries(box,item,label){
+    if(item.unknown){seriesFailed=true;return}
+    if(item.noneAvailable)box.textContent=label+' · Нет доступных серий на выбранную дату';
+    else box.replaceChildren(...item.series.map(l=>node('div','',label+' · '+l.label+' · '+l.packs+' шт.')));
+  }
+  function refreshSeries(preview){
     const results=el('products'), store=orderWarehouse.value;
     const date=seriesDate();
     const key=store+'/'+date;
@@ -511,17 +516,31 @@
       }
     }
     const hint=results.querySelector('.df-series-hint');
-    if(!hint || !pickerDialog.open)return;
+    if(!hint)return;
     if(!store){
       hint.textContent='Чтобы увидеть доступные серии, выберите склад заказа.';
       return;
     }
-    if(seriesRequest||!results.querySelector('.df-series:not([data-loaded])'))return;
+    const label=stores.find(([id])=>id===store)?.[1]||store;
+    const message=()=>seriesStale?'Остатки и серии не обновлялись больше 10 минут · '+label:
+      seriesFailed?'Не все данные о сериях доступны · '+label:'';
+    // The warehouse or delivery day may have changed while the page loaded.
+    if(shadow&&preview?.store===store&&preview.date===date){
+      const items=new Map(preview.items.map(p=>[p.id,p]));
+      for(const box of results.querySelectorAll('.df-series:not([data-loaded])')){
+        const item=items.get(Number(box.dataset.id));
+        if(!item||(item.sku||'')!==box.dataset.sku)continue;
+        box.dataset.loaded='1';
+        showSeries(box,item,label);
+      }
+      stamp(preview.inventoryAt);
+      if(!seriesRequest)hint.textContent=message();
+    }
+    if(!pickerDialog.open||seriesRequest||!results.querySelector('.df-series:not([data-loaded])'))return;
     seriesRequest=new AbortController();
     const {signal}=seriesRequest;
     seriesTimer=setTimeout(async()=>{
       const boxes=[...results.querySelectorAll('.df-series:not([data-loaded])')];
-      const label=stores.find(([id])=>id===store)?.[1]||store;
       hint.textContent='Проверяем серии · '+label;
       for(let i=0;i<boxes.length;i+=25){
         const batch=boxes.slice(i,i+25);
@@ -536,28 +555,71 @@
             const item=data.items.find(p=>p.id===Number(box.dataset.id)&&(p.sku||'')===box.dataset.sku);
             if(!item)continue;
             if(shadow)updateStock(item);
-            if(item.unknown){seriesFailed=true;continue}
-            if(item.noneAvailable)box.textContent=label+' · Нет доступных серий на выбранную дату';
-            else box.replaceChildren(...item.series.map(l=>node('div','',label+' · '+l.label+' · '+l.packs+' шт.')));
+            showSeries(box,item,label);
           }
         }catch{
           if(signal.aborted)return;
           seriesFailed=true;
         }
       }
-      hint.textContent=seriesStale?'Остатки и серии не обновлялись больше 10 минут · '+label:
-        seriesFailed?'Не все данные о сериях доступны · '+label:'';
+      hint.textContent=message();
       seriesRequest=null;
       refreshSeries();
-    },250);
+    },shadow?0:250);
   }
   field('date')?.addEventListener('input',totals);
 
+  function productPath(params) {
+    if (shadow) {
+      params.set('seriesStore', orderWarehouse.value);
+      params.set('seriesDate', seriesDate());
+    }
+    return '/products?' + params;
+  }
+  // One page per new form, never shared across accounts or stored on disk.
+  // Do not render cards (or request their images) until the picker opens.
+  let firstPage;
+  function preparePicker(picker) {
+    let timer;
+    function stop() {
+      clearTimeout(timer);
+      orderWarehouse.removeEventListener('change', schedule);
+    }
+    function schedule() {
+      clearTimeout(timer);
+      if (!orderWarehouse.value) return;
+      timer = setTimeout(() => {
+        stop();
+        if (document.hidden || !form.isConnected || form.inert || pickerDialog.open || !orderWarehouse.value) return;
+        picker.sync();
+        const path = productPath(picker.params());
+        const controller = new AbortController();
+        const timeout = setTimeout(() => controller.abort(), 10000);
+        const pending = request(path, {signal:controller.signal, priority:'low'})
+          .catch(() => null).finally(() => clearTimeout(timeout));
+        firstPage = {path, controller, pending, until:Date.now()+45000};
+      }, 500);
+    }
+    orderWarehouse.addEventListener('change', schedule);
+    el('picker-open').addEventListener('click', stop, {once:true});
+    schedule();
+  }
   async function loadProducts(picker, signal, render) {
     const results = el('products');
     const params = picker.params();
-    const load = () => request('/products?' + params, { signal });
-    const { items, suggestions = [], total, next } = await load();
+    const load = async () => {
+      const path = productPath(params);
+      const page = firstPage;
+      firstPage = null;
+      if (page && page.path === path && Date.now() < page.until) {
+        signal.addEventListener('abort', () => page.controller.abort(), {once:true});
+        const data = await page.pending;
+        if (signal.aborted) throw signal.reason;
+        if (data) return data;
+      } else page?.controller.abort();
+      return request(path, {signal});
+    };
+    const { items, suggestions = [], total, next, preview } = await load();
     if (signal.aborted) return;
 
     const summary = node('div', 'df-found');
@@ -576,7 +638,7 @@
     results.replaceChildren(summary, hints, ...items.map(render));
     if(items.length){
       summary.append(node('span','df-series-hint'));
-      refreshSeries();
+      refreshSeries(preview);
     }
     results.scrollTop = 0;
     if (next == null) return;
@@ -596,7 +658,7 @@
         if (signal.aborted) return;
         const rows = page.items.map(render);
         message.before(...rows);
-        refreshSeries();
+        refreshSeries(page.preview);
         if (document.activeElement === more) rows[0]?.querySelector('button').focus();
         offset = page.next;
         if (offset == null || !rows.length) more.remove();
@@ -618,6 +680,7 @@
     });
     if (picker) {
       productFilters = picker;
+      if (shadow && !repeat && !edit && !navigator.connection?.saveData) preparePicker(picker);
       el('add-products').addEventListener('click', () => el('picker-open').click());
       el('picker-open').addEventListener('click', () => {
         pickerDialog.showModal();

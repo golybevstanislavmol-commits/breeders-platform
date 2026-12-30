@@ -334,12 +334,7 @@ function web({store,desk,status,catalog=()=>null,audit=()=>null,inspection=()=>n
       const snapshot=catalog();
       if(!snapshot||snapshot.stale)return json({error:'Обновляем каталог. Попробуйте ещё раз.'},409);
       try{
-        if(!post&&route==='/products'){
-          const live=desk.availability?.(snapshot);
-          const data=lookup.products(snapshot,u.searchParams,live?.stocks||await desk.stocks(snapshot));
-          if(live)for(const p of data.items||[])p.partial=true;
-          return json(data);
-        }
+        if(!post&&route==='/products')return json(await lookup.productPage(snapshot,u.searchParams,desk));
         if(!post&&route==='/product-series'){
           const data=await desk.inventory(Object.fromEntries(u.searchParams));
           return data?json(data):json({error:'Проверьте склад и товары.'},400);

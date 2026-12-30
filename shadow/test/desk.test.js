@@ -162,6 +162,61 @@ test('Вход открывает единый экран, поиск клиен
   assert.equal(inventory.items[0].series[0].key,lot.key);
 });
 
+test('Подбор возвращает серии только для своей страницы, склада и даты, без повторного запроса к источнику',async t=>{
+  const {visit,login,desk,report,stale}=await fixture(t);
+  const {refresher}=require('../deskRefresh');
+  const {preview}=require('../deskData');
+  const expiry=require('../../src/delivery/runs').moscowDay(10);
+  const lotId=randomUUID(),products=[...report.rows,...report.excluded];
+  let now=Date.now();
+  const feed=refresher({clock:()=>now,stores:[warehouse],read:async()=>({products}),
+    registers:{load:async()=>new Map(products.map(p=>[p.id,new Map([[warehouse,{
+      tracked:true,available:3,store_stock:{[warehouse]:3},lots:[{id:lotId,label:'А',expiry,free:3}],stale:false
+    }]])]))}});
+  desk.availability=feed.availability;
+  const query=new URLSearchParams({browse:'1',seriesStore:warehouse,q:manual.sku});
+  const path=()=>base+'/products?'+query;
+  const load=async()=>{const res=await visit(path());assert.equal(res.status,200);return res.json()};
+  assert.equal((await visit(path())).status,403);
+  await login();
+  assert.equal((await load()).preview,undefined);
+  await feed.update();
+  const stock=t.mock.method(desk,'stocks'),inventory=t.mock.method(desk,'inventory');
+  const plain=await load();
+  assert.equal(plain.preview,undefined);
+  assert.equal(plain.items[0].store_stock[warehouse],3);
+  desk.preview=(...args)=>preview(feed,...args);
+  const page=await load();
+  assert.deepEqual(page.items.map(p=>[p.id,p.manualPrice,p.store_stock[warehouse]]),[[2,true,3]]);
+  assert.equal(page.preview.store,warehouse);
+  assert.equal(page.preview.inventoryAt,new Date(now).toISOString());
+  assert.deepEqual(page.preview.items.map(p=>[p.id,p.sku,p.series[0].packs]),[[2,manual.sku,3]]);
+  assert.deepEqual(Object.keys(page.preview.items[0].series[0]).sort(),['label','packs']);
+  for(const raw of [lotId,report.excluded[0].onec_pack,report.excluded[0].onec_ref])
+    assert.ok(!JSON.stringify(page).includes(raw));
+  query.set('seriesDate',expiry);
+  const later=await load();
+  assert.equal(later.preview.date,expiry);
+  assert.equal(later.preview.items[0].noneAvailable,true);
+  assert.deepEqual(later.preview.items[0].series,[]);
+  query.set('seriesDate','bad');
+  assert.equal((await load()).preview,undefined);
+  query.delete('seriesDate');
+  query.set('seriesStore','СПБ');
+  assert.equal((await load()).preview,undefined);
+  query.set('seriesStore',warehouse);
+  query.set('facets','1');
+  assert.equal((await load()).preview,undefined);
+  query.delete('facets');
+  assert.equal(stock.mock.callCount(),0);
+  assert.equal(inventory.mock.callCount(),0);
+  now+=600000;
+  assert.equal((await load()).preview,undefined);
+  assert.equal(stock.mock.callCount(),1);
+  stale();
+  assert.equal((await visit(path())).status,409);
+});
+
 test('Незаконченный телефон с кодом +7 не находит другого покупателя по десяти цифрам',async t=>{
   // При ошибочной подстановке второго кода страны неполный номер совпал бы с покупателем.
   const {visit,login}=await fixture(t,'+77900000001');

@@ -209,4 +209,16 @@ function products(snapshot,query,stocks){
   return {items,total,next:offset+items.length<total?offset+items.length:null,
     suggestions:offset||!result.parsed?[]:suggestions(all,q,result)};
 }
-module.exports={clients,client,addresses,resolveBuyer,products,catalog};
+async function productPage(snapshot,params,desk){
+  const live=desk.availability?.(snapshot);
+  const data=products(snapshot,params,live?.stocks||await desk.stocks(snapshot));
+  if(!live||!data.items?.length)return data;
+  for(const p of data.items)p.partial=true;
+  const store=params.get('seriesStore');
+  if(store){
+    const preview=desk.preview?.(snapshot,data.items.map(p=>p.id),store,params.get('seriesDate')||'');
+    if(preview)data.preview=preview;
+  }
+  return data;
+}
+module.exports={clients,client,addresses,resolveBuyer,products,productPage,catalog};

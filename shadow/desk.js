@@ -206,7 +206,24 @@ async function diagnostics(desk,snapshot){
   result.sampleWithSeries=0;
   result.samplePositive=Object.values(sample.store_stock||{}).filter(n=>n>0).length;
   result.sampleLotChecked=false;
+  result.pickerChecked=0;
   for(const {id:store} of options.warehouses){
+    // Compare the first page with the regular inventory read, without
+    // returning the list, series, or identifiers from this private check.
+    const params=new URLSearchParams({browse:'1',sort:'popular',seriesStore:store});
+    const page=await lookup.productPage(snapshot,params,desk);
+    const preview=page.preview;
+    if(preview?.items.length===page.items.length&&preview.store===store){
+      const check=await desk.inventory({ids:page.items.map(p=>p.id),store});
+      if(page.items.every(p=>{
+        const live=check.items.find(i=>i.id===p.id&&i.sku===p.sku);
+        const shown=preview.items.find(i=>i.id===p.id&&i.sku===p.sku);
+        return live&&shown&&live.store_stock?.[store]===p.store_stock?.[store]&&
+          live.unknown===shown.unknown&&live.noneAvailable===shown.noneAvailable&&
+          live.series.length===shown.series.length&&live.series.every((s,i)=>
+            s.label===shown.series[i].label&&s.packs===shown.series[i].packs);
+      }))result.pickerChecked++;
+    }
     const ids=[sample.id,...Array.from(stock).filter(([id,s])=>s?.[store]>0&&id!==sample.id).slice(0,24).map(([id])=>id)];
     const rows=await desk.inventory({ids,store});
     if(rows.items.find(i=>i.id===sample.id)?.series.length)result.sampleWithSeries++;

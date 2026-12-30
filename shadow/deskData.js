@@ -146,6 +146,24 @@ function available(rows,store,date,feed){
   return {items,stale:rows.some(p=>p.stale),inventoryAt:feed.availability()?.at||null};
 }
 const validId=n=>Number.isInteger(n)&&n>0&&n<=2147483647;
+// Display-only preview for the current picker page. Reuse the same package
+// check, stock overlay and expiry rules as inventory, without a source read.
+// Missing or expired rows stay on the regular asynchronous inventory path.
+function preview(feed,snapshot,ids,store,date=''){
+  if(!snapshot||snapshot.stale||!stores.includes(store)||(date!==''&&!validDay(date))||
+     !Array.isArray(ids)||!ids.length||ids.length>25||!ids.every(validId))return null;
+  const wanted=new Set(ids);
+  const rows=forCheckout(snapshot).filter(p=>wanted.has(p.id)).map(p=>({
+    id:p.id,sku:p.sku,onec_ref:p.item,onec_variant:p.variant,onec_pack:p.unit,onec_units:p.factor,
+    unpriced:p.cents===0
+  }));
+  const data=available(rows,store,date,feed);
+  if(!data.inventoryAt)return null;
+  const items=data.items.filter((_,i)=>rows[i].explicit).map(({id,sku,unknown,noneAvailable,series})=>({
+    id,sku,unknown,noneAvailable,series:series.map(({label,packs})=>({label,packs}))
+  }));
+  return items.length?{store,date,inventoryAt:data.inventoryAt,items}:null;
+}
 function samePackage(pack,row){
   return !!pack && ref(pack.item) && ref(pack.unit) && variant(pack.variant) &&
     ref(pack.item)===ref(row.onec_ref) && ref(pack.unit)===ref(row.onec_pack) &&
@@ -294,6 +312,7 @@ function createDesk(env){
         products:stock.size,withStock:[...stock.values()].filter(s=>s&&Object.values(s).some(n=>n>0)).length,...counts};
     });
   }
-  return {terms,buyers,options,stocks,inventory,validate,diagnostics,start:feed.start,availability:feed.availability,health:feed.health};
+  return {terms,buyers,options,stocks,inventory,validate,diagnostics,start:feed.start,availability:feed.availability,
+    preview:(snapshot,ids,store,date)=>map.has(store)?preview(feed,snapshot,ids,store,date):null,health:feed.health};
 }
-module.exports={createDesk};
+module.exports={createDesk,preview};

@@ -100,6 +100,16 @@ if(process.env.NODE_ENV==='test'&&process.env.TEST_DATABASE_URL){
         seriesChoice:[{key:unpriced.series[0].key,packs:5}]}],orderWarehouse:store,order_manager:'2:9'})).items);
       const report=await require('../source').readCatalog(url.href);
       const snapshot=require('../catalog').build(report,report.source,Date.now());
+      const beforePreview=queries.length;
+      const preview=active.preview(snapshot,[3],store);
+      assert.deepEqual(preview.items[0].series,[{label:unpriced.series[0].label,packs:5}]);
+      assert.deepEqual(active.preview(snapshot,[3],'СПБ').items[0].series,[]);
+      assert.equal(active.preview(snapshot,[3],'Краснодар'),null);
+      const changed=require('../catalog').build({...report,excluded:report.excluded.map(p=>
+        p.id===3?{...p,onec_units:5}:p)},report.source,Date.now());
+      assert.equal(active.preview(changed,[3],store),null);
+      assert.deepEqual(active.preview(changed,[1,3],store).items.map(p=>p.id),[1]);
+      assert.equal(queries.length,beforePreview);
       const submit=()=>active.validate({snapshot,items:[{id:1,qty:1,sku:'A',price:100},
         {id:3,qty:1,sku:'Z',price:0}],orderWarehouse:'СПБ',order_manager:'2:9'});
       assert.deepEqual((await submit()).items.map(l=>l.shortage),[1,1]);

@@ -174,7 +174,8 @@
     margin:0;border-radius:22px 22px 0 0
   }
   .shadow-desk #df-lots .df-filter-panel {height:auto;max-height:var(--picker-height,92dvh)}
-  .shadow-desk .df .df-tools {grid-template-columns:minmax(0,1fr) minmax(0,1.3fr);gap:6px 9px}
+  .shadow-desk .df .df-tools {grid-template-columns:1fr minmax(0,1.3fr);gap:6px 9px}
+  .shadow-desk .df #df-filters-open {min-width:max-content}
   .shadow-desk .df #desk-store:has(option[value=""]:checked) {grid-column:1/-1}
   .shadow-desk .df #df-available-wrap {font-size:12px}
   .shadow-desk .df #df-products {margin-top:7px}
@@ -210,6 +211,8 @@
   .shadow-desk #df-lot-rows b {font-size:12px}
 }
 @container picker (max-height:510px) {
-  .shadow-desk .df .df-tools {grid-template-columns:minmax(0,1fr) minmax(0,1fr) minmax(0,1fr)}
+  .shadow-desk #df-picker header {padding-block:0}
+  .shadow-desk .df #df-product::placeholder {font-size:clamp(12px,3.8vw,16px)}
+  .shadow-desk .df .df-tools {grid-template-columns:1fr repeat(2,minmax(0,1fr))}
   .shadow-desk .df #df-available-wrap {grid-column:1/-1;min-height:22px}
 }

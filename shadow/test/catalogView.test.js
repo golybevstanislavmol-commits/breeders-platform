@@ -27,7 +27,7 @@ test('Вид цены сохраняется при поиске, смене ф�
   const owner=view('kind=owner&q=A-201&id=11&pic=2');
   assert.match(owner,/2 456,78 ₽/);
   assert.doesNotMatch(owner,/1 234,56 ₽|2 000 ₽/);
-  assert.match(owner,/Розничная/);
+  assert.doesNotMatch(owner,/Розничная|Время московское|Каталог на|Цены на/);
   assert.ok(owner.includes('href="/catalog?kind=breeder&amp;q=A-201&amp;id=11&amp;pic=2"'));
   assert.ok(owner.includes('href="/catalog?kind=owner&amp;q=A-201&amp;id=12"'));
   const main=pane(owner,11).match(/<img [^>]+>/)[0];
@@ -155,12 +155,12 @@ test('Остаток города берётся из собственной с�
   }
 });
 
-test('У обеих ролей складские остатки и их время берутся из отдельного снимка, цены остаются разными',()=>{
+test('Остатки города берутся из отдельного снимка без вывода служебной строки, цена зависит от роли',()=>{
   for(const kind of ['breeder','owner']){
     const page=stock=>view({kind,stock},snapshot,availability);
     const all=page('');
     assert.deepEqual(shown(all),[11,13]);
-    assert.match(all,/Остатки на 29\.12\.(?:20)?26,\s*06:17 МСК/);
+    assert.doesNotMatch(all,/Остатки на|Прочерк означает|Время московское|Каталог на/);
     assert.doesNotMatch(all,/private-value|12 345 678|12345678/);
     assert.equal(all.match(/class="dc-stock"/g).length,3);
     assert.match(all,kind==='breeder'?/1 234,56 ₽/:/2 456,78 ₽/);

@@ -97,7 +97,7 @@ function frame(title, content, token, canCreate=false, role, count=0, active=act
 ${!embeddedHeader&&header(role,token,currentSection(title,active,role),count)}
 ${token&&!role&&html`<nav class="wrap actions"><a href="/">Заказы</a><a href="/catalog">Каталог</a><a href="/cjm">Сверка CJM</a></nav>`}
 <main id="content" class="wrap">${content}</main>
-<footer class="wrap ll-foot">Время московское</footer>
+${active!=='catalog'&&html`<footer class="wrap ll-foot">Время московское</footer>`}
 </body></html>`.content;
 }
 

@@ -129,7 +129,7 @@
           const dcAnchor=originCard&&{id:originCard.dataset.product,top:originCard.getBoundingClientRect().top};
           if(dcAnchor&&u.searchParams.has('page'))from.searchParams.set('page',u.searchParams.get('page'));
           history.replaceState({...history.state,dcScroll:window.scrollY,dcAnchor},'',from);
-          history.pushState({dcFromCard:!!dcAnchor},'',u);
+          history.pushState({dcFromCard:dcAnchor?from.pathname:null},'',u);
         }
         root.replaceChildren(...doc.children);
         setup();
@@ -669,7 +669,12 @@
       if(link.matches('[data-pack],[data-image]')){event.preventDefault();button=link}
       if(link.matches('[data-dc-link],.dc-more')){
         event.preventDefault();
-        if(link.matches('.dc-back:not([rel])')&&history.state?.dcFromCard){history.back();return}
+        // A product from favorites uses the existing heart in the header
+        // for its return path. Never treat a category link as a back action.
+        const from=history.state?.dcFromCard;
+        if(from&&link.pathname===from&&(from==='/favorites'||link.matches('.dc-back:not([rel])'))){
+          history.back();return;
+        }
         load(link.href,link.classList.contains('dc-more')?'more':'navigate',link.closest('.dc-grid .dc-card'));
       }
     }

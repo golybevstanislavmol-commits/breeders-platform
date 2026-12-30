@@ -86,7 +86,7 @@ test('Только проверенный администратор откры�
     assert.equal(body.split('class="dc-search"').length,2);
     assert.equal((body.match(/data-product=/g)||[]).length,1);
     assert.match(body,/1 234,99 ₽/);
-    assert.match(body,/Оптовый прайс/);
+    assert.doesNotMatch(body,/Оптовый прайс|Вид цены|Время московское|Каталог на/);
     assert.ok(body.includes('name="kind" value="'+kind+'"'));
     assert.match(body,/data-product="11"/);
     assert.match(body,/data-item="12" hidden/);

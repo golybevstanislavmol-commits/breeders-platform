@@ -246,7 +246,7 @@
 .dc-grid.is-list .dc-cost{flex-direction:column}
 #ll-catalog .dc-grid.is-list .dc-packs>span{padding:0;background:none;min-height:0}
 #ll-catalog .dc-grid.is-list .dc-favorite{grid-area:heart;position:static}
-.dc-back,.dc-updated,.dc-more{display:block;margin-block:18px}
+.dc-back,.dc-more{display:block;margin-block:18px}
 .dc-more{padding:13px;text-align:center;background:var(--dc-soft);border-radius:12px}
 .dc-empty p{margin-bottom:14px}
 .dc-excluded{margin-bottom:14px}
@@ -261,7 +261,7 @@
 .dc-crumbs svg{flex:none;color:#7392a9}
 .dc-crumbs a{display:inline-flex;align-items:center;gap:6px;min-height:32px;max-width:100%}
 .dc-crumbs .dc-back{margin:0}
-.dc-crumbs .dc-root{padding-left:16px;margin-left:8px;border-left:1px solid var(--dc-line)}
+.dc-crumbs .dc-back+.dc-root{padding-left:16px;margin-left:8px;border-left:1px solid var(--dc-line)}
 #ll-catalog .dc-crumbs [data-category]{color:#486781;font-weight:540}
 .dc-brand{
   grid-area:brand;min-width:0;display:flex;align-items:center;gap:9px;justify-self:start;
@@ -377,6 +377,7 @@ dialog.dc-lightbox::backdrop{background:#112c42c9}
   .dc-crumbs{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;margin:6px 0 10px;gap:5px;font-size:12px}
   .dc-crumbs a{white-space:nowrap;flex:none;max-width:none}
   #ll-catalog:has(.ll-nav [data-section=catalog]) .dc-crumbs .dc-root{display:none}
+  #ll-catalog:has(.ll-nav [data-section=catalog]) .dc-crumbs>.dc-root:first-child~span>svg:first-child{display:none}
   .dc-detail .dc-photo .dc-enlarge{top:8px;left:8px}
   .dc-brand{font-size:13px}
   #ll-catalog .dc-detail .dc-photo{height:clamp(170px,26svh,310px);border-radius:17px;padding:6px}
@@ -457,7 +458,6 @@ dialog.dc-lightbox::backdrop{background:#112c42c9}
   .dc-note a{margin-left:4px}
   #ll-catalog .dc-grid.is-list .dc-card{grid-template-columns:100px minmax(0,1fr) 18% 13% 122px 38px;column-gap:10px}
   #ll-catalog .dc-grid.is-list .dc-add button{font-size:13px}
-  .dc-updated{font-size:12px}
 }
 @media(max-width:700px){
   .dc-grid{grid-template-columns:repeat(2,minmax(0,1fr));column-gap:12px}

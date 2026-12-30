@@ -5,7 +5,7 @@
 // Never serialize the search index, source product rows or session state.
 const C=require('../src/catalog');
 const {stores}=require('../src/cities');
-const {html,rub,time,tokenField,icon}=require('./view').helpers;
+const {html,rub,tokenField,icon}=require('./view').helpers;
 const {balanceFor,gallery,cover,productName,description,countText}=require('./catalogView');
 const {detailRows}=require('./catalogPreferences');
 const {variant}=require('./catalogPhotos');
@@ -411,8 +411,8 @@ function detailView(ctx){
   const filtered=[...params.keys()].some(k=>k!=='kind'&&k!=='from');
   return html`${searchBox(ctx,query.get('qs')||query.get('q')||'')}
     <nav class="dc-crumbs" aria-label="Путь к товару">
-      <a class="dc-back" data-dc-link href="${saved?'/favorites':url(params)}">${icon('arrow-left',17)}
-        ${saved?'В избранное':filtered?'К результатам':'Каталог'}</a>
+      ${!saved&&html`<a class="dc-back" data-dc-link href="${url(params)}">${icon('arrow-left',17)}
+        ${filtered?'К результатам':'Каталог'}</a>`}
       ${(saved||filtered)&&html`<a class="dc-root" data-dc-link href="${url(paramsOf(kind))}">Каталог</a>`}
       ${packs.map(item=>html`<span data-crumbs-for="${item.id}" ${p.id!==item.id&&'hidden'}>
         ${navigation.get(item.id).categories.map(c=>html`${icon('chevron-right',14)}
@@ -536,7 +536,6 @@ function render({snapshot,query=new URLSearchParams(),profile,token,role,availab
     stocks:availability?.stocks instanceof Map?availability.stocks:null,detail:!!query.get('id')};
   if(mode==='suggest')return suggestions(ctx);
   if(mode==='filters')return listView(ctx,true);
-  const source=!unassigned&&(owner?snapshot.ownerLabel:snapshot.breederLabel);
   const other=new URLSearchParams(query);
   other.set('kind',owner?'breeder':'owner');
   return html`${!role&&html`<a href="${url(other)}">${owner?'Заводчик':'Владелец'}</a>`}
@@ -544,10 +543,7 @@ function render({snapshot,query=new URLSearchParams(),profile,token,role,availab
     ${unassigned&&html`<p role="alert">Для владельца ещё не выбран вид цены в 1С.</p>`}
     ${owner&&snapshot.priceState==='waiting'&&html`<p role="status">Загружаем цены для владельца из 1С.</p>`}
     ${owner&&snapshot.priceState==='error'&&html`<p role="alert">Цены для владельца не обновились. Проверьте дату последней загрузки.</p>`}
-    ${favoritesPage&&buyer&&profile?favoritesView(ctx):ctx.detail?detailView(ctx):snapshot.products.length?listView(ctx):html`${searchBox(ctx,'')}<p>Активных товаров пока нет.</p>`}
-    <small class="dc-updated">Каталог на ${time(snapshot.at)} МСК${source&&html` · Вид цены «${source}»`}
-      ${owner&&!unassigned&&snapshot.pricesAt&&snapshot.pricesAt!==snapshot.at&&' · Цены на '+time(snapshot.pricesAt)+' МСК'}
-      ${ctx.stocks&&' · Остатки на '+time(availability.at)+' МСК · Прочерк означает, что данных нет.'}</small>`;
+    ${favoritesPage&&buyer&&profile?favoritesView(ctx):ctx.detail?detailView(ctx):snapshot.products.length?listView(ctx):html`${searchBox(ctx,'')}<p>Активных товаров пока нет.</p>`}`;
 }
 function handle(options){
   const {snapshot,query,profile,token,role,send,mode}=options;

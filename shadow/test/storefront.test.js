@@ -137,6 +137,18 @@ test('Город, поиск и переходы покупателя наход
   }
 });
 
+test('В каталоге, избранном и на странице товара нет служебных подписей о ценах и времени',()=>{
+  for(const role of ['owner','breeder']){
+    const {snapshot,profile}=fixture(role);
+    for(const options of [{},{favoritesPage:true},{query:new URLSearchParams('id=2&from=favorites')}]){
+      const page=catalog({snapshot,role,profile,token:'local',...options});
+      assert.doesNotMatch(page,/dc-updated|Оптовый прайс|Вид цены|Время московское|Каталог на|ll-foot/);
+      assert.equal((page.match(/href="\/favorites"/g)||[]).length,1);
+      assert.match(page,/class="dc-cost"/);
+    }
+  }
+});
+
 test('Один переход в корзину и избранное, стоимость за килограмм только при однозначном весе',()=>{
   for(const role of ['owner','breeder']){
     const {snapshot,profile}=fixture(role);

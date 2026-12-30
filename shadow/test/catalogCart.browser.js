@@ -206,8 +206,9 @@ for(const role of ['owner','breeder'])test('Корзина и избранное
   assert.equal(await saved.locator('.dc-step b').textContent(),'5');
   await press(saved.locator('h2 a'));
   await again.locator('.dc-detail[data-product="2"]').waitFor();
-  assert.equal(await again.locator('.dc-back').getAttribute('href'),'/favorites');
-  await press(again.locator('.dc-back'));
+  const back=again.locator('a[href="/favorites"]');
+  assert.equal(await back.count(),1);
+  await press(back);
   await saved.waitFor();
   await writes(again,['/profile'],()=>press(favorite(again)));
   await saved.locator('.dc-empty').waitFor();

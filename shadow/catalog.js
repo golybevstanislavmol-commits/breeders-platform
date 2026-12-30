@@ -37,8 +37,10 @@ function build(report,source,now){
   packages.set(snapshot,[...report.rows.filter(linked),...unpriced].map(p=>({
     id:p.id,sku:p.sku,brand:p.brand,name:p.name,pack:p.pack,cents:Number(p.cents||0),
     barcode:p.barcode,category:p.category,pet:p.pet,features:p.features,cover:cover(p),
+    variant_group:p.variant_group,in_stock:p.in_stock,
     active:p.active??true,item:p.onec_ref,variant:p.onec_variant,unit:p.onec_pack,factor:p.onec_units
   })));
+  require('./catalogSearch').prepare(snapshot,report);
   return snapshot;
 }
 

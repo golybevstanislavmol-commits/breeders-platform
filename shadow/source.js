@@ -361,27 +361,57 @@ async function scanArchive(url,{ca}={}){
 }
 // Same visibility predicate and ordering as the live storefront. Do not use a
 // feed URL, call the storefront image cache, or start an import in either system.
-async function readCatalog(url,{ca}={}){
+async function readCatalog(url,{ca,search=false}={}){
   return readOnly(url,ca,async db=>{
     const {rows:[totals]}=await db.query(`SELECT count(*)::int AS expected,
         count(*) FILTER (WHERE image IS NOT NULL OR jsonb_array_length(images)>0)::int AS illustrated
       FROM public.products WHERE active AND price>0`);
+    // Read the storefront's existing vector, never reindex it and never send
+    // a visitor's query to PG. Search is optional on older source schemas.
+    const options={};
+    let fields='';
+    if(search){
+      const schema=await columnsFor(db,['products','settings','orders']);
+      const has=(table,...cols)=>cols.every(c=>schema.get(table)?.has(c));
+      if(has('products','search_doc'))fields+=',search_doc::text AS search_doc';
+      if(has('products','external_id'))fields+=`,CASE WHEN external_id ~ '^[0-9]{1,32}$' THEN external_id END AS external_id`;
+      if(has('settings','key','value')){
+        const {rows:config}=await db.query(`SELECT key,value FROM public.settings
+          WHERE key IN ('shop_filters','search_synonyms')`);
+        for(const r of config){
+          if(r.key==='shop_filters')options.filters=r.value;
+          if(r.key==='search_synonyms')options.synonyms=r.value;
+        }
+      }
+      // V1 popularity is quantity sold, net of cancelled orders. No order,
+      // contact, or user identifier is included in the result.
+      if(has('orders','items','status')){
+        const {rows:sales}=await db.query(`SELECT (i->>'product_id')::bigint::text AS id,
+            sum((i->>'qty')::bigint)::text AS n
+          FROM public.orders o CROSS JOIN LATERAL jsonb_array_elements(CASE WHEN jsonb_typeof(o.items)='array'
+            THEN o.items ELSE '[]'::jsonb END) i WHERE o.status<>'cancelled'
+            AND i->>'product_id' ~ '^[0-9]{1,10}$' AND i->>'qty' ~ '^[0-9]{1,10}$'
+          GROUP BY 1`);
+        options.sold=new Map(sales.map(r=>[Number(r.id),Number(r.n)]));
+      }
+    }
     const {rows}=await db.query(`SELECT id,brand,name,pack,sku,barcode,pet,category,description,features,
         image,images,variant_group,in_stock,(price*100)::bigint::text AS cents,
-        onec_ref,onec_variant,onec_pack,onec_units,
+        onec_ref,onec_variant,onec_pack,onec_units${fields},
         (onec_issue IS NULL AND onec_ref IS NOT NULL AND onec_pack IS NOT NULL) AS linked
       FROM public.products WHERE active AND price>0 ORDER BY sort,id`);
     if(rows.length!==totals.expected)throw Error('source_schema');
     // Keep the explanation for exact SKU searches separate from the assortment.
     // A hidden package has no purchase path, price amount or media URL here.
     const {rows:excluded}=await db.query(`SELECT id,sku,brand,name,pack,active IS TRUE AS active,
-        price=0 AS unpriced,barcode,category,pet,features,image,images,onec_ref,onec_pack,onec_variant,onec_units,
+        price=0 AS unpriced,barcode,category,pet,features,image,images,variant_group,in_stock,
+        onec_ref,onec_pack,onec_variant,onec_units${fields},
         (price>0) IS TRUE AS priced,
         (onec_issue IS NULL AND onec_ref IS NOT NULL AND onec_pack IS NOT NULL) AS linked,
         (image IS NOT NULL OR jsonb_array_length(images)>0) IS TRUE AS illustrated
       FROM public.products WHERE (active AND price>0) IS NOT TRUE AND btrim(sku)<>''
       ORDER BY sku,id`);
-    return {rows,excluded,...totals,readOnly:true,source:sourceId(url)};
+    return {rows,excluded,...totals,readOnly:true,source:sourceId(url),...(search&&{search:options})};
   });
 }
 module.exports = { scan, sourceId, readOwner, scanArchive, readCatalog, readOnly };

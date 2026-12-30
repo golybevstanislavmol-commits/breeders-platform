@@ -7,8 +7,11 @@ const acting=require('./acting');
 const roles=require('./roles');
 const repeats=require('./deskRepeat');
 const v2=require('./v2Checkout');
-const css=['style.css','catalog.css','shop.css','cabinets.css','shell.css','theme.css','actingView.css','history.css'].map(path=>fs.readFileSync(__dirname+'/'+path,'utf8')).join('\n');
+const css=['style.css','catalog.css','shop.css','cabinets.css','shell.css','theme.css','actingView.css','history.css',
+  'desktop.css','desktopCatalog.css'].map(path=>fs.readFileSync(__dirname+'/'+path,'utf8')).join('\n');
+const desktopCatalogClient=fs.readFileSync(__dirname+'/desktopCatalogClient.js','utf8');
 const brandAssets=new Map([
+  ['/brand/desktopPets.webp',{type:'image/webp',body:fs.readFileSync(__dirname+'/desktopPets.webp')}],
   ['/shadow-shell.css',{type:'text/css',body:fs.readFileSync(__dirname+'/shell.css')}],
   ['/brand/cat.svg',{type:'image/svg+xml',body:fs.readFileSync(__dirname+'/../public/brand/cat.svg')}],
   ...['latin','cyrillic'].map(name=>['/brand/'+name+'.woff2',{type:'font/woff2',
@@ -74,15 +77,15 @@ function web({store,desk,history,status,catalog=()=>null,audit=()=>null,inspecti
     const path=historyFilter?'/purchases':sourceFilter?'/':req.url,host=String(req.headers.host||'').toLowerCase();
     res.setHeader('Cache-Control','no-store, private');
     res.setHeader('Content-Security-Policy',"default-src 'none'; style-src 'self'; font-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'");
-    // Login and archive search need only the local phone formatter. Authorise
-    // that specific script per response, without network access or inline JS.
-    function phoneScript(){
+    // Authorise only the scripts rendered with this response. The catalogue
+    // separately permits same-origin requests for its filtered fragments.
+    function scriptNonce(){
       const nonce=token();
       res.setHeader('Content-Security-Policy',res.getHeader('Content-Security-Policy')+"; script-src 'nonce-"+nonce+"'");
       return nonce;
     }
     const loginPage=(error=false,catalogKind,review,resume)=>views.login({error,training,catalogKind,review,resume,
-      phoneNonce:(!review||review==='admin')&&phoneScript()});
+      phoneNonce:scriptNonce()});
     res.setHeader('X-Frame-Options','DENY');
     res.setHeader('Referrer-Policy','same-origin');
     res.setHeader('X-Robots-Tag','noindex, nofollow');
@@ -152,11 +155,16 @@ function web({store,desk,history,status,catalog=()=>null,audit=()=>null,inspecti
           try{return send(200,JSON.stringify(await orderProbe.probe),'application/json')}
           catch{return send(503)}
         }
+        if(desk&&checkout&&check==='desktop'){
+          const state=status();
+          if(!state.readOnly||!state.matched||!state.owner||snapshot.stale||!snapshot.readOnly)return send(503);
+          return send(200,JSON.stringify(require('./roleChecks').desktop({desk,snapshot})),'application/json');
+        }
         if(desk&&checkout&&check==='roles'){
           const state=status();
           if(!state.readOnly||!state.matched||!state.owner||snapshot.stale||!snapshot.readOnly)return send(503);
           if(!roleProbe||roleProbe.until<=clock())roleProbe={until:clock()+60000,
-            probe:require('./roleChecks').check({desk,store,status:state,snapshot,checkout})};
+            probe:require('./roleChecks').check({desk,store,status:state,snapshot,checkout,index:history?.current()})};
           try{return send(200,JSON.stringify(await roleProbe.probe),'application/json')}
           catch{return send(503)}
         }
@@ -208,6 +216,7 @@ function web({store,desk,history,status,catalog=()=>null,audit=()=>null,inspecti
       const asset=v2.assets.get(assetPath);return send(200,asset.body,asset.type);
     }
     if(!post&&path==='/style.css')return send(200,css,'text/css');
+    if(!post&&path==='/desktopCatalogClient.js')return send(200,desktopCatalogClient,'text/javascript');
     if(post&&(req.headers.origin!==origin||req.headers['sec-fetch-site']&&req.headers['sec-fetch-site']!=='same-origin'))return send(403);
     const now=clock();
     for(const [sid,s] of sessions)if(s.expires<=now)sessions.delete(sid);
@@ -268,7 +277,7 @@ function web({store,desk,history,status,catalog=()=>null,audit=()=>null,inspecti
       if(resume==='/profile'&&roles.allowed(identity.role,resume,false))return enter(identity,resume);
       if(dest==='manager')return enter(identity,resume||v2.base);
       if(dest==='auto')return enter(identity,'/catalog');
-      return enter(identity,dest?'/catalog?kind='+dest:null);
+      return enter(identity,dest?'/catalog?kind='+dest:b.start==='account'?'/account':null);
     }
     if(!session&&!post&&manager)return send(200,loginPage(false,'manager'));
     if(!session&&query)return send(200,loginPage(false,query.get('kind')||'auto'));
@@ -298,7 +307,7 @@ function web({store,desk,history,status,catalog=()=>null,audit=()=>null,inspecti
       if(link)return role===link?redirect(roles.home(role)):send(403,'Сначала выйдите из открытого кабинета.','text/plain');
       if(!roles.allowed(role,path,post,query))return send(403,'Раздел недоступен в этом кабинете.','text/plain');
       if(history&&path.startsWith('/history/'))return require('./historyView').handle({
-        history,members,session,path,post,b,send,redirect,phoneNonce:phoneScript()});
+        history,members,session,path,post,b,send,redirect,phoneNonce:scriptNonce()});
       if(path==='/roles')return accounts.manage({session,post,b,send,redirect});
       const applicationBox=accounts.applicationBox(session.identity);
       if(path==='/applications')return require('./cabinets').reviewApplication({session,post,b,send,redirect,applicationBox});
@@ -336,7 +345,9 @@ function web({store,desk,history,status,catalog=()=>null,audit=()=>null,inspecti
         return require('./deskDefaults').handle({session,options,store,post,b,send,redirect});
       }
       if(['/account','/profile','/club'].includes(path)){
+        const orders=path==='/account'&&roles.staff(role);
         return require('./dashboard').show({path,profile,post,b,store,snapshot:catalog(),applicationBox,send,
+          index:orders&&history?.current(),phoneNonce:orders&&scriptNonce(),
           redirect:to=>{
             if(post&&path==='/profile')store.profiles.set(personalKey,{version:session.identity.version,data:profile.personal});
             return redirect(to);
@@ -460,8 +471,14 @@ function web({store,desk,history,status,catalog=()=>null,audit=()=>null,inspecti
       res.setHeader('Referrer-Policy','no-referrer');
       res.setHeader('Content-Security-Policy',res.getHeader('Content-Security-Policy')+"; img-src 'self' "+imgSrc);
       const snapshot=catalog();
+      const mode=req.headers['x-ll-desktop'],availability=desk?.availability?.(snapshot);
+      if(mode!==undefined){
+        if(training)return send(403);
+        return require('./desktopCatalog').handle({snapshot,query,profile,token:t,role,availability,send,mode,readOnly:!!preview});
+      }
+      if(!training)res.setHeader('Content-Security-Policy',res.getHeader('Content-Security-Policy')+"; connect-src 'self'");
       return send(200,views.catalog({snapshot,query,profile,token:t,canCreate:!!checkout&&roles.staff(role),role:training?null:role,
-        cartSize:roles.shopper(role)?require('./shop').size(profile):0,availability:desk?.availability?.(snapshot)}));
+        desktopNonce:!training&&scriptNonce(),cartSize:roles.shopper(role)?require('./shop').size(profile):0,availability}));
     }
     if(!post&&path==='/cjm')return send(200,views.cjm({report:audit(),status:status(),token:t,role:training?null:role}));
     if(!post&&path==='/state')return send(200,JSON.stringify(status()),'application/json');
@@ -472,7 +489,7 @@ function web({store,desk,history,status,catalog=()=>null,audit=()=>null,inspecti
       const source=sourceFilter?.[1]||b?.source||'all';
       if(!['all','archive','site'].includes(source))return send(422);
       const result=index?index.list(q,page,source):source==='archive'?{rows:[],total:0}:store.list(q,page);
-      return send(200,views.list({status:status(),...result,archiveWaiting:!!history&&!manager&&!index,q,page,token:t,manager,phoneNonce:phoneScript(),
+      return send(200,views.list({status:status(),...result,archiveWaiting:!!history&&!manager&&!index,q,page,token:t,manager,phoneNonce:scriptNonce(),
         role:training?null:role,trials:checkout&&store.trials?.().filter(r=>roles.visible(r,role))}));
     }
     const target=path.match(/^\/orders\/([1-9]\d{0,14})(\/draft)?$/);

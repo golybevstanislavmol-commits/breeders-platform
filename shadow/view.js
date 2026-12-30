@@ -45,7 +45,19 @@ function icon(key,size=20){
   if(!Object.hasOwn(paths,key))throw Error('UNKNOWN_ICON');
   return html`<svg width="${size}" height="${size}" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" fill="none" aria-hidden="true">${new Markup(paths[key])}</svg>`;
 }
-function header(role,token){
+function desktopMenu(role,active,count){
+  if(!roles.valid(role))return '';
+  const entries=[['account','/account','Кабинет']];
+  if(roles.staff(role))entries.push(
+    ['orders','/','Заказы'],['catalog','/catalog','Каталог'],['applications','/applications','Заявки в клуб'],
+    role==='admin'?['team','/team','Отдел']:['profile','/profile','Настройки']);
+  else if(roles.shopper(role))entries.push(
+    ['catalog','/catalog','Каталог'],['purchases','/purchases','Заказы'],['cart','/cart','Корзина'],['profile','/profile','Настройки']);
+  else entries.push(['club','/club','О клубе'],['apply','/application','Моя заявка']);
+  return html`<nav class="ll-top-menu" aria-label="Основная навигация">${entries.map(([key,url,text])=>
+    html`<a href="${url}" aria-current="${key===active?'page':'false'}">${text}${key==='cart'&&html`<span class="ll-desktop-count">${count>0?count:''}</span>`}</a>`)}</nav>`;
+}
+function header(role,token,active,count){
   return html`<header class="ll-head"><div class="ll-bar">
     <a class="ll-brand" href="${role?'/account':'/'}" aria-label="ЛигаЛап">
       <svg width="30" height="30" viewBox="0 0 40 40" fill="currentColor" aria-hidden="true">
@@ -55,6 +67,7 @@ function header(role,token){
     <path d="M19 17C13 17 5 27 6 32Q7 38 14 36Q19 34 24 36Q31 38 32 32C33 27 25 17 19 17"/></g></svg>
       <span>Лига<b>Лап</b></span></a>
     <span class="ll-mode">Теневой режим</span>
+    ${desktopMenu(role,active,count)}
     ${role&&html`<a class="ll-who" href="/account"><span>${icon('user-round',17)}</span>${roles.title(role)}</a>`}
     ${token&&html`<form method="post" action="/logout">${tokenField(token)}<button class="ll-exit" aria-label="Выйти" title="Выйти">${icon('log-out',18)}</button></form>`}
     </div></header>`;
@@ -87,7 +100,7 @@ function frame(title, content, token, canCreate=false, role, count=0, active=act
 <meta name="robots" content="noindex,nofollow"><meta name="referrer" content="same-origin">
 <title>${title} · ЛигаЛап V2</title><link rel="stylesheet" href="/style.css"></head>
 <body class="ll-page" data-view="${active}"><a class="skip" href="#content">К содержанию</a>
-${header(role,token)}
+${header(role,token,desktopTab(title,active,role),count)}
 ${token&&!role&&html`<nav class="wrap actions"><a href="/">Заказы</a><a href="/catalog">Каталог</a><a href="/cjm">Сверка CJM</a></nav>`}
 <main id="content" class="wrap">${content}</main>
 <footer class="wrap ll-foot">Теневая версия · Рабочие данные только для чтения. Время московское.</footer>
@@ -130,7 +143,13 @@ function login({error=false,training,catalogKind,review,resume,phoneNonce}={}) {
       <label>Пароль<input type="password" name="password" required autocomplete="current-password"></label>
       ${error&&html`<p role="alert">Войти не удалось. Проверьте логин, пароль и выбранный кабинет.</p>`}
       <button>Войти</button>
-    </form>${!local&&phoneMask(phoneNonce)}${live&&html`<a class="switch-roles" href="/roles">Все кабинеты</a>`}</section>`);
+    </form>${!local&&phoneMask(phoneNonce)}
+    ${live&&phoneNonce&&!catalogKind&&!resume&&html`<script nonce="${phoneNonce}">
+      document.querySelector('form[action="/login"]').addEventListener('formdata',event=>{
+        if(matchMedia('(min-width:1024px)').matches)event.formData.set('start','account');
+      });
+    </script>`}
+    ${live&&html`<a class="switch-roles" href="/roles">Все кабинеты</a>`}</section>`);
 }
 function chooser(){
   const about={admin:'Доступы, архив и сверка с 1С',lead:'Сводка отдела и заказы менеджеров',
@@ -568,7 +587,14 @@ function cjm({report:r,status,token,role}){
     </section>
     <p>Для сверки использована локальная копия. Внешние операции отключены. Состояние заказов могло измениться с момента проверки.</p>`,token,status.training===false,role);
 }
-const helpers={html,frame,rub,time,orderStage,statusNames,header,nav,icon,tokenField,auditBadge};
+function desktopTab(title,active,role){
+  if(title==='Заявки на вступление')return 'applications';
+  if(title.startsWith('Настройки')||title==='Мой питомец'||title==='Мой питомник')return 'profile';
+  if(title==='Заказы отдела'&&role==='admin')return 'team';
+  return active==='create'?'orders':active;
+}
+const helpers={html,frame,rub,time,orderStage,statusNames,header,nav,icon,tokenField,auditBadge,buyerOf};
 const catalog=options=>require('./catalogView')({...helpers,
-  frame:(title,body,token)=>frame(title,body,token,options.canCreate,options.role,options.cartSize,"catalog")},options);
+  frame:(title,body,token)=>frame(title,html`${body}${options.desktopNonce&&html`<script defer src="/desktopCatalogClient.js" nonce="${options.desktopNonce}"></script>`}`,
+    token,options.canCreate,options.role,options.cartSize,"catalog")},options);
 module.exports = {login,list,detail,cjm,catalog,helpers,html,frame,chooser};

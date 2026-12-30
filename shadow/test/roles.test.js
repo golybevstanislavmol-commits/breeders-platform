@@ -95,7 +95,26 @@ test('Шесть изолированных логинов. Доступы вы�
     assert.ok(token);
     clients.set(role,{cookie:auth.cookie,token});
     const check=(path,code,b)=>visit(path,code,b,auth.cookie);
-    await check('/account',200);
+    const account=(await check('/account',200)).body;
+    assert.ok(account.includes('data-home="'+role+'"'));
+    assert.match(account,/class="ll-top-menu"/);
+    assert.match(account,/class="ll-nav"/);
+    const fragment=async(path,mode,status)=>{
+      const result=await fetch(origin+path,{headers:{origin,cookie:auth.cookie,'x-ll-desktop':mode}});
+      assert.equal(result.status,status);
+      return result.text();
+    };
+    if(role==='applicant')await fragment('/catalog','list',403);
+    else {
+      assert.match((await check('/catalog',200)).body,/src="\/desktopCatalogClient.js" nonce="/);
+      const grid=await fragment('/catalog?q=ABC','list',200);
+      assert.match(grid,/data-dc-fragment="list"/);
+      assert.match(grid,/data-product="4"/);
+      assert.equal(grid.includes('action="/cart/add"'),roles.shopper(role));
+      assert.match(await fragment('/catalog?q=ABC','suggest',200),/dc-option-product/);
+      await fragment('/catalog','other',400);
+      if(roles.shopper(role))await fragment('/catalog?kind='+(role==='owner'?'breeder':'owner'),'list',403);
+    }
     await check('/roles/'+role,303);
     await check('/roles/'+(role==='admin'?'manager':'admin'),403);
     await check('/login',403,admin);

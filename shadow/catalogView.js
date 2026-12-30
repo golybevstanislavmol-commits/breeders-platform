@@ -135,7 +135,8 @@ module.exports=function catalogView({html,frame,rub,time},{snapshot,query=new UR
   function render(body){
     const role=(key,title)=>html`<a href="${url({kind:key})}" data-kind="${key}"
       ${kind===key&&html`aria-current="page"`}>${title}</a>`;
-    return frame('Каталог',html`<div class="catalog" data-kind="${kind}">
+    return frame('Каталог',html`${profile&&snapshot&&html`<div id="desktop-catalog" hidden></div>`}
+      <div class="catalog" data-kind="${kind}">
       <div class="heading"><h1>Каталог</h1>
         ${shopping&&html`<a class="basket-count" href="/cart">Корзина · ${cartSize}</a>`}
         ${!profile&&html`<nav class="catalog-roles" aria-label="Показать цены для">
@@ -312,4 +313,4 @@ module.exports=function catalogView({html,frame,rub,time},{snapshot,query=new UR
 };
 
 // Cart and checkout must use the same completeness rule as catalogue filters.
-Object.assign(module.exports,{balanceFor,thumb,countText,catalogReturn});
+Object.assign(module.exports,{balanceFor,thumb,countText,catalogReturn,gallery,cover,productName:name,features,description});

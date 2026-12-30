@@ -82,7 +82,7 @@ async function isolatedAccess(options){
   }finally{sandbox.close()}
 }
 
-function accountPage(role,store,snapshot,token){
+function accountPage(role,store,snapshot,token,index){
   const profile={role,token,hasArchive:true,personal:{entries:[],favorites:[]},favorites:[]};
   const pages={
     admin:['/roles','/team','/cjm','/applications'],
@@ -92,18 +92,21 @@ function accountPage(role,store,snapshot,token){
     breeder:['/profile','/catalog','/cart','/purchases'],
     owner:['/profile','/catalog','/cart','/purchases']
   };
-  return dashboard.show({path:'/account',profile,store,snapshot,post:false,applicationBox:{get:()=>null},
+  return dashboard.show({path:'/account',profile,store,index,snapshot,post:false,applicationBox:{get:()=>null},
     send:(code,body)=>code===200&&body.includes('Мой кабинет')&&pages[role].every(p=>body.includes('href="'+p+'"'))&&
+      body.includes('class="ll-top-menu"')&&body.includes('class="ll-nav"')&&body.includes('data-home="'+role+'"')&&
+      body.includes('Быстрый доступ')&&body.includes('class="ll-welcome"')&&
+      (!staff(role)||!index?.visible?.length||body.includes('class="ll-order-line"'))&&
       body.includes('href="/history/report"')===(role==='lead'||role==='admin')&&
       (role==='admin'||!body.includes('href="/roles"')&&!body.includes('href="/cjm"'))&&
       (staff(role)||!body.includes('/manager/v2-orders')&&!body.includes('href="/orders/'))&&
       (!shopper(role)||body.includes(role==='owner'?'Календарь ухода':'Приглашённые семьи'))});
 }
 
-async function check({desk,store,snapshot,status,checkout}){
+async function check({desk,store,snapshot,status,checkout,index}){
   const options=await require('./desk').optionsFor(desk);
   const token=randomUUID(),out=await isolatedAccess(options);
-  for(const role of names)out[role+'Account']=accountPage(role,store,snapshot,token);
+  for(const role of names)out[role+'Account']=accountPage(role,store,snapshot,token,index);
   const sample=store.get('100')||store.list('',1).rows[0];
   // Exercise the view switch on an isolated in-memory session. Only report
   // equality checks, never the customer's name, identifiers or HTML.
@@ -144,7 +147,7 @@ async function check({desk,store,snapshot,status,checkout}){
     out.applicant=code===200&&body.includes('action="/application"')&&!body.includes('href="/catalog"');
   }});
   const deskPage=require('./desk').page(options,{token,role:'manager'});
-  out.manager=['id="df-client"','id="df-picker-open"','name="orderWarehouse"','name="order_manager"',
+  out.manager=['/deskDesktop.css','/deskDesktop.js','id="df-client"','id="df-picker-open"','name="orderWarehouse"','name="order_manager"',
     'id="df-lots"','id="df-full-address"'].every(key=>deskPage.includes(key))&&
     deskPage.indexOf('name="orderWarehouse"')<deskPage.indexOf('id="df-picker-open"')&&
     options.managers.length>0&&options.warehouses.length>0&&!/deskOffers|deskPoints|df-points|df-offer/.test(deskPage);
@@ -190,4 +193,28 @@ async function check({desk,store,snapshot,status,checkout}){
   }
   return Object.fromEntries(Object.entries(out).map(([key,passed])=>[key,passed===true]));
 }
-module.exports={check};
+// Fixed control queries only. The private verifier never gets page content,
+// product identifiers from the mirror, or any session/identity material.
+function desktop({snapshot,desk}){
+  const availability=desk.availability?.(snapshot);
+  const {handle}=require('./desktopCatalog');
+  const {products}=require('./deskLookup');
+  const {search}=require('./catalogSearch');
+  const token=randomUUID();
+  const view=(role,q,mode='list',readOnly=false)=>handle({snapshot,query:new URLSearchParams({q}),role,availability,token,mode,
+    profile:{role,favorites:[]},readOnly,send:(code,body)=>code===200?body:''});
+  const q='клатц для кошек 10 кг';
+  const count=search(snapshot,'breeder',{q}).total;
+  const page=view('manager',q);
+  const site=names.filter(shopper).every(role=>{
+    const grid=view(role,'230339');
+    return grid.includes('dc-card')&&grid.includes('230339')&&grid.includes('action="/cart/add"')&&
+      !view(role,'230339','list',true).includes('action="/cart/add"')&&view(role,q,'suggest').includes('dc-option-product');
+  });
+  const offer=products(snapshot,{q:'34100028'},availability?.stocks).items.find(p=>p.sku==='34100028');
+  const filter=products(snapshot,{q:'клатц',facets:'1'},availability?.stocks);
+  return {smartCount:count,manager:page.includes('dc-card')&&page.includes('dc-filters')&&!page.includes('action="/cart/add"'),
+    shoppers:site,stock:page.includes('Остатки по складам'),facets:filter.total>0&&filter.groups.length>0,
+    manual:offer?.manualPrice===true&&offer.price===0,isolated:view('applicant',q)===''};
+}
+module.exports={check,desktop};

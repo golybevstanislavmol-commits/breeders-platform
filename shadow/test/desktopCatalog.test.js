@@ -1,0 +1,94 @@
+'use strict';
+const {test}=require('node:test');
+const assert=require('node:assert/strict');
+const {handle}=require('../desktopCatalog');
+const {catalog}=require('../view');
+const {build}=require('../catalog');
+const {randomUUID}=require('node:crypto');
+
+function fixture(role='manager',count=3){
+  const rows=Array.from({length:count},(_,i)=>({
+    id:i+1,sku:'T-'+(i+100),brand:'KLATZ!',name:'Сухой корм для взрослых кошек с курицей',
+    variant_group:i<2?7:null,pack:i===0?'400 г':'10 кг',pet:'cat',category:'dry',
+    features:[['Вкус','курица'],['Цена','9000 ₽']],barcode:String(400100+i),
+    image:'https://cdn.kotmatros.ru/wa-data/public/shop/products/1/2/images/3/3.970.jpg',
+    images:['https://cdn.kotmatros.ru/wa-data/public/shop/products/1/2/images/4/4.970.jpg','https://invalid.example/a.png'],
+    cents:i===0?22500:198000,linked:true,onec_ref:randomUUID(),onec_pack:randomUUID(),onec_units:1
+  }));
+  const snapshot=build({source:'test',readOnly:true,expected:rows.length,rows},'test',Date.now());
+  for(const p of snapshot.products.slice(1))p.owner=295000;
+  const availability={stocks:new Map([[1,{Варшавка:654,Краснодар:123,СПБ:null}],[2,{Варшавка:0,Краснодар:0,СПБ:0}]])};
+  const profile={role,favorites:[2],shop:{kind:role,lines:new Map(),history:[]}};
+  const go=(query='',mode='list',extra={})=>handle({token:'fake-token',role,profile,snapshot,availability,mode,
+    query:new URLSearchParams(query),send:(status,body)=>({status,body:body?.replaceAll('\u00a0',' ')}),...extra});
+  return {snapshot,rows,go,profile,role};
+}
+
+test('Десктоп показывает одну карточку на группу, все фасовки и реальные остатки, без клиентских действий сотрудника',()=>{
+  const {go,rows}=fixture();
+  const {status,body}=go('q=сухой корм для кошек 10 кг');
+  assert.equal(status,200);
+  assert.match(body,/Подобрали фильтры по запросу/);
+  assert.match(body,/Искать только по словам/);
+  assert.match(body,/2 товара/);
+  assert.equal((body.match(/data-product=/g)||[]).length,2);
+  assert.match(body,/data-pack="1" aria-pressed="false"/);assert.match(body,/data-pack="2" aria-pressed="true"/);
+  assert.match(body,/data-image="https:\/\/cdn\.kotmatros\.ru/);
+  assert.match(body,/Под обеспечение/);assert.match(body,/654 шт\./);
+  assert.match(body,/1 980 ₽/);assert.match(body,/Подробнее →/);
+  assert.doesNotMatch(body,/2 950 ₽|invalid\.example|9000|fake-token|action="\/(?:cart|profile)/);
+  assert.ok(!body.includes(rows[1].onec_ref));
+  assert.match(body,/Поиск по брендам/);assert.match(body,/Вес от/);
+  for(const key of ['category','brand','pet','age','taste','pack'])assert.ok(body.includes('data-key="'+key+'"'));
+  assert.match(go('q=T-101').body,/data-product="2"/);
+  assert.match(go('q=400101').body,/data-product="2"/);
+});
+
+test('Подсказки с ценой от и интерпретацией не выдают исходные поля',()=>{
+  const {go,rows}=fixture('owner');
+  const {body}=go('q=клатц для кошек 10 кг','suggest');
+  assert.match(body,/dc-smart/);assert.match(body,/KLATZ!/);
+  assert.match(body,/400 г \/ 10 кг/);assert.match(body,/от 225 ₽/);
+  assert.match(body,/Все результаты · 2/);
+  assert.doesNotMatch(body,/fake-token|1 980|invalid\.example|onec_ref/);
+  assert.ok(!body.includes(rows[0].onec_pack));
+  assert.doesNotMatch(go('q=к','suggest').body,/role="option"/);
+});
+
+test('Цена роли, доступ к избранному и корзине, просмотр и просроченные данные',()=>{
+  for(const role of ['owner','breeder']){
+    const {go,snapshot,profile}=fixture(role);
+    assert.equal(go('kind='+(role==='owner'?'breeder':'owner')).status,403);
+    assert.equal(go('','list',{profile:{role:'manager'}}).status,403);
+    assert.equal(go('','unknown').status,400);
+    assert.equal(go('','list',{snapshot:null}).status,503);
+    const {body}=go('id=2');
+    assert.match(body,role==='owner'?/2 950 ₽/:/1 980 ₽/);
+    assert.match(body,/value="favorite" aria-pressed="true"/);
+    assert.match(body,/action="\/cart\/add"/);
+    assert.doesNotMatch(body,/9000 ₽/);
+    assert.doesNotMatch(go('','list',{readOnly:true}).body,/action="\/(?:cart|profile)/);
+    profile.shop.lines.set(2,{...snapshot.products[1],qty:2,unit:snapshot.products[1][role]});
+    assert.match(go().body,/value="less"/);
+    assert.match(go().body,/Корзина · 2 упаковки/);
+    snapshot.stale=true;
+    assert.doesNotMatch(go().body,/action="\/(?:cart|profile)/);
+  }
+});
+
+test('Длинный список отдаётся по 36 карточек. Служебные данные и код из источника не попадают в HTML',()=>{
+  const {go,snapshot,profile,role}=fixture('lead',39);
+  snapshot.products[0].name='<script>alert(1)</script>';
+  const {body}=go();
+  assert.match(body,/&lt;script&gt;/);
+  assert.doesNotMatch(body,/<script|invalid\.example|onec_/);
+  assert.equal((body.match(/data-product=/g)||[]).length,36);
+  assert.match(body,/Показать ещё · осталось 2/);
+  const second=go('page=2').body;
+  assert.equal((second.match(/data-product=/g)||[]).length,2);
+  assert.match(second,/page=1" rel="prev"/);
+  const fallback=catalog({snapshot,profile,role,token:'fake-token'});
+  assert.match(fallback,/id="desktop-catalog" hidden/);
+  assert.equal((fallback.match(/class="catalog-card"/g)||[]).length,24);
+  assert.doesNotMatch(fallback,/class="dc-card/);
+});

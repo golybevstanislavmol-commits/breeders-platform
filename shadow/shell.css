@@ -50,3 +50,34 @@ body:has(>.ll-nav){padding-bottom:var(--nav-height)}
  .ll-who span{width:25px;height:25px}
  .ll-nav a{font-size:10.5px}
 }
+
+/* The same navigation is used in the V2 editor and on every role page. */
+.ll-top-menu,.shadow-desk .ll-head form{display:none}
+@media(min-width:1024px){
+ :root{--nav-height:0px;--ll-width:min(1344px,100% - 80px)}
+ html:has(.ll-head){scroll-padding-bottom:20px}
+ body:has(>.ll-nav){padding-bottom:0}
+ .ll-nav{display:none}
+ .ll-head .ll-bar{width:var(--ll-width);min-height:80px;gap:clamp(10px,1.35vw,20px)}
+ .ll-head .ll-brand{font-size:27px;letter-spacing:-1.45px}
+ .ll-head .ll-brand svg{width:37px;height:37px}
+ .ll-head .ll-mode{font-size:13px;white-space:nowrap;letter-spacing:-.2px}
+ .ll-head .ll-top-menu{display:flex;gap:clamp(16px,2.55vw,45px);align-self:stretch;align-items:center}
+ .ll-head .ll-top-menu a{position:relative;display:flex;gap:6px;align-items:center;padding:0 3px;min-height:52px;font-size:16px;font-weight:660;letter-spacing:-.35px;white-space:nowrap}
+ .ll-head .ll-top-menu a:is(:hover,[aria-current=page]){color:var(--accent)}
+ .ll-head .ll-top-menu a[aria-current=page]::after{content:'';position:absolute;bottom:0;left:0;right:0;height:3px;background:currentColor;border-radius:3px}
+ .ll-head .ll-who{font-size:14px;gap:10px;line-height:1.25;max-width:175px;letter-spacing:-.25px}
+ .ll-head .ll-who span{width:40px;height:40px}
+ .ll-head .ll-who svg,.ll-head .ll-exit svg{width:22px;height:22px}
+ .ll-head form,.shadow-desk .ll-head form{display:block;flex:none;margin:0}
+ .ll-head .ll-exit{width:32px;border-radius:8px;min-width:0}
+ .ll-desktop-count:not(:empty){font-weight:700;font-size:11px;line-height:21px;min-width:21px;text-align:center;background:var(--accent);color:white;border-radius:20px;padding-inline:4px}
+}
+@media(min-width:1024px) and (max-width:1200px){
+ .ll-head .ll-bar{gap:12px}
+ .ll-head .ll-brand{font-size:23px}
+ .ll-head .ll-mode{white-space:normal;max-width:66px;font-size:11px}
+ .ll-head .ll-top-menu{gap:1.45vw}
+ .ll-head .ll-top-menu a{font-size:14px}
+ .ll-head .ll-who{font-size:13px;max-width:136px}
+}

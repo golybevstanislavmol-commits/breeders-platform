@@ -7,7 +7,8 @@ const {cover}=require('./catalogPhotos');
 const {stores}=require('../src/cities');
 const {zero}=require('../src/onec/identity');
 const C=require('../src/catalog');
-const {norm,parseQuery}=require('../src/search');
+const {norm}=require('../src/search');
+const search=require('./catalogSearch');
 const {suggestions}=require('../src/services/productSearch');
 
 const text=v=>typeof v==='string'?v.trim():'';
@@ -134,6 +135,7 @@ function catalog(snapshot){
     const item={id,sku,brand,name,pack:pack.pack,barcode:details.barcode,
       price:cents/100,manualPrice:cents===0,sort:items.length,
       image:cover({image:details.cover,images:details.photos}),in_stock:details.in_stock};
+    Object.defineProperty(item,'sold',{value:search.popularity(snapshot,id)});
     const features=Array.isArray(details.features)?details.features.filter(pair=>Array.isArray(pair)&&
       typeof pair[0]==='string'&&typeof pair[1]==='string'):[];
     item.facets=C.facetsOf({...item,pet:details.pet,category:details.category,features});
@@ -144,33 +146,6 @@ function catalog(snapshot){
   return items;
 }
 
-// Only V1's pure in-memory parser, filters and suggestions are used here.
-// Its PostgreSQL text index, synonym settings and search logging are off limits.
-function search(all,q){
-  if(!q)return {list:all};
-  const exact=all.filter(p=>key(p.sku)===key(q)||key(p.barcode)===key(q));
-  if(exact.length)return {list:exact};
-  const parsed=parseQuery(q,all);
-  const f=C.parseFilters({q:parsed.rest||(!Object.keys(parsed.filters).length?q:''),...parsed.filters});
-  const found=C.filterProducts(all,f,{withFacets:false});
-  const bounded=f.wmin||f.wmax||f.vml||f.pmin||f.pmax;
-  const smart=!!(Object.keys(parsed.filters).length||parsed.rest!==key(q));
-  if(found.list.length||bounded)return {...found,f,parsed,smart};
-  const raw=C.parseFilters({q});
-  return {...C.filterProducts(all,raw,{withFacets:false}),f:raw,parsed,smart:false};
-}
-
-function facetsOf(facets,f){
-  return C.filterConfig().filter(group=>group.enabled).map(group=>{
-    const {key,view,limit,hideEmpty}=group;
-    const counts=facets[key],def=C.FILTERS[key];
-    const keys=new Set([...counts.keys(),...f[key]]);
-    const values=C.orderValues(key,keys,counts,group).map(value=>({
-      value,label:def.name?.(value)||value,count:counts.get(value)||0
-    }));
-    return {key,label:def.label,view,limit,hideEmpty,values};
-  });
-}
 function stockOf(stocks,id){
   const data=stocks?.get(id);
   if(!data)return null;
@@ -183,8 +158,7 @@ function stockOf(stocks,id){
 }
 function products(snapshot,query,stocks){
   const params=query instanceof URLSearchParams?query:new URLSearchParams(query);
-  const fields=Object.fromEntries(params);
-  for(const key of C.FILTER_KEYS)fields[key]=params.getAll(key);
+  const fields=search.fieldsFor(params);
   const f=C.parseFilters(fields);
   if(!Object.hasOwn(C.SORTS,f.sort))f.sort='popular';
   const withFacets=fields.facets==='1';
@@ -192,7 +166,10 @@ function products(snapshot,query,stocks){
   const all=catalog(snapshot);
   const q=f.q;
   const shortcut=['brand','category','taste','age'].includes(fields.filter)&&text(fields.value).slice(0,250);
-  const result=shortcut?C.filterProducts(all,C.parseFilters({[fields.filter]:shortcut}),{withFacets:false}):search(all,q);
+  // The picker intentionally keeps packages separate. Apply its own manual
+  // filters to the matching rows so they can only narrow a parsed request.
+  const result=shortcut?C.filterProducts(all,C.parseFilters({[fields.filter]:shortcut}),{withFacets:false}):
+    q?search.select(snapshot,all,C.parseFilters({q,qs:f.qs})): {list:all};
   let list=result.list;
   if(fields.available){
     list=stores.includes(fields.available)?list.filter(p=>stockOf(stocks,p.id)?.[fields.available]>0):[];
@@ -201,7 +178,7 @@ function products(snapshot,query,stocks){
   f.q='';
   const filtered=C.filterProducts(list,f,{withFacets});
   const total=filtered.list.length;
-  if(withFacets)return {total,groups:facetsOf(filtered.facets,f),stops:C.weightStops(all)};
+  if(withFacets)return {total,groups:search.groups(snapshot,filtered.facets,f),stops:C.weightStops(all)};
   const offset=/^\d{1,8}$/.test(fields.offset||'')?Number(fields.offset):0;
   const items=filtered.list.slice(offset,offset+25).map(({id,brand,name,sku,pack,image,price,manualPrice})=>({
     id,brand,name,sku,pack,image,price,...(manualPrice&&{manualPrice:true}),store_stock:stockOf(stocks,id)

@@ -168,7 +168,7 @@ function update({profile,data,snapshot,b}){
   else return null;
   return '/profile#records';
 }
-function show({path,profile,post,b,store,snapshot,applicationBox,send,redirect}){
+function show({path,profile,post,b,store,snapshot,applicationBox,send,redirect,index,phoneNonce}){
   const {role,token}=profile;
   if(!roles.allowed(role,path,post))return send(403);
   if(path==='/club'){
@@ -188,8 +188,9 @@ function show({path,profile,post,b,store,snapshot,applicationBox,send,redirect})
     }
     return send(200,settings(profile,data,snapshot));
   }
+  const desktop=require('./desktopHome').home({profile,store,index,applicationBox,phoneNonce,links,labels,defaultsSaved:profile.defaultsSaved});
   const content=roles.shopper(role)?shopAccount(profile,profile.personal,snapshot):
     roles.staff(role)?staff(profile,store,applicationBox):applicant(applicationBox);
-  return send(200,frame('Мой кабинет',html`<div class="ll-dash"><h1>Мой кабинет</h1>${content}</div>`,token,false,role,shop.size(profile)));
+  return send(200,frame('Мой кабинет',html`<div class="ll-dash ll-mobile-home"><h1>Мой кабинет</h1>${content}</div>${desktop}`,token,false,role,shop.size(profile)));
 }
 module.exports={show};

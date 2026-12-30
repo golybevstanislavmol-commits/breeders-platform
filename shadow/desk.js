@@ -37,7 +37,9 @@ function page(options,session,client=null,repeat=null){
     ${form({base,token:session.token,key,cfg,managers,actorId,client,repeat})}
     <div class="desk-review" hidden><div><small></small><strong></strong></div>
       <button type="button">Проверить</button></div>
-    <script src="/deskTheme.js" defer></script>`,session.role);
+    <link rel="stylesheet" href="/deskDesktop.css" media="(min-width:1024px)">
+    <script src="/deskTheme.js" defer></script>
+    <script src="/deskDesktop.js" defer></script>`,session.role,session.token);
 }
 function compose(snapshot,b,draft){
   let lines;

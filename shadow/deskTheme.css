@@ -216,3 +216,7 @@
   .shadow-desk .df .df-tools {grid-template-columns:1fr repeat(2,minmax(0,1fr))}
   .shadow-desk .df #df-available-wrap {grid-column:1/-1;min-height:22px}
 }
+/* An open order can move from a wide window to a narrow one. */
+@media (width < 1024px) {
+  .shadow-desk .dd {display:none!important}
+}

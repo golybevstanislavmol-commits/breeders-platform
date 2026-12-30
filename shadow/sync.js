@@ -59,7 +59,7 @@ function synchronizer(store,env,{postgres=require('./source'),onec=require('./on
       // Publish in a single swap after the read-only transaction has ended.
       if(postgres.readCatalog&&env.SHADOW_MODE==='mirror'){
         try{
-          const report=await postgres.readCatalog(url,{ca:env.SHADOW_PG_CA});
+          const report=await postgres.readCatalog(url,{ca:env.SHADOW_PG_CA,search:true});
           catalog=require('./catalog').build(report,dbId,clock());
         }catch{
           markStale();

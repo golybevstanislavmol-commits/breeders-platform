@@ -1,0 +1,156 @@
+'use strict';
+
+const C=require('../src/catalog');
+const S=require('../src/search');
+const {cardsFor,suggestions}=require('../src/services/productSearch');
+const {stores}=require('../src/cities');
+const {cover}=require('./catalogPhotos');
+const index=require('./catalogSearchIndex');
+
+const caches=new WeakMap();
+const bounds=['wmin','wmax','vml','pmin','pmax'];
+const keys=['brand','category','pet','age','taste'];
+const cleanFeatures=features=>Array.isArray(features)?features.filter(pair=>Array.isArray(pair)&&
+  typeof pair[0]==='string'&&typeof pair[1]==='string'):[];
+function filtersFor(value){
+  if(typeof value==='string'){
+    try{value=JSON.parse(value)}catch{value=[]}
+  }
+  const saved=[];
+  for(const x of Array.isArray(value)?value:[]){
+    if(!x||!C.FILTER_KEYS.includes(x.key))continue;
+    const entry={key:x.key};
+    for(const k of ['enabled','hideEmpty'])if(typeof x[k]==='boolean')entry[k]=x[k];
+    if(['list','chips'].includes(x.view)||x.view==='slider'&&x.key==='pack')entry.view=x.view;
+    if(Object.hasOwn(C.VALUE_ORDERS,x.order))entry.order=x.order;
+    if(Number.isInteger(x.limit))entry.limit=Math.min(100,Math.max(0,x.limit));
+    if(Array.isArray(x.manual))entry.manual=x.manual.slice(0,300).filter(v=>typeof v==='string');
+    saved.push(entry);
+  }
+  return C.filterConfig(saved);
+}
+
+// Keep the raw vector, internal codes, sales quantities and settings out of
+// the published product objects. The entire cache expires with its snapshot.
+function prepare(snapshot,report={}){
+  const options=report.search||{};
+  const rows=report.rows||snapshot.products;
+  const extra=(report.excluded||[]).filter(p=>p.unpriced&&p.linked);
+  const docs=[...rows,...extra].map(p=>({...p,features:cleanFeatures(p.features)}));
+  const cached={...index.create(docs,options),filters:filtersFor(options.filters),
+    sold:options.sold||new Map(),scopes:new Map()};
+  caches.set(snapshot,cached);
+  return cached;
+}
+const cache=snapshot=>caches.get(snapshot)||prepare(snapshot);
+function popularity(snapshot,id){
+  return cache(snapshot).sold.get(id)||0;
+}
+function scope(snapshot,kind){
+  const data=cache(snapshot);
+  if(!data.scopes.has(kind)){
+    const unpriced=kind==='owner'&&snapshot.priceState==='unassigned';
+    const list=snapshot.products.map((p,sort)=>{
+      const price=!unpriced&&Number.isSafeInteger(p[kind])&&p[kind]>0?p[kind]/100:null;
+      const row={...p,price,sort,variant_group:+p.variant_group>0?p.variant_group:null};
+      row.facets=C.facetsOf({...p,features:cleanFeatures(p.features)});
+      Object.defineProperty(row,'sold',{value:popularity(snapshot,p.id)});
+      return row;
+    });
+    data.scopes.set(kind,list);
+  }
+  return data.scopes.get(kind);
+}
+function groups(snapshot,facets,f){
+  return cache(snapshot).filters.filter(group=>group.enabled).map(group=>{
+    const {key,view,limit,hideEmpty}=group,counts=facets[key],def=C.FILTERS[key];
+    const keys=new Set([...counts.keys(),...f[key]]);
+    const values=C.orderValues(key,keys,counts,group).map(value=>({
+      value,label:def.name?.(value)||value,count:counts.get(value)||0
+    }));
+    return {key,label:def.label,view,limit,hideEmpty,values};
+  });
+}
+function fieldsFor(query){
+  const fields=Object.fromEntries(query);
+  for(const key of C.FILTER_KEYS)fields[key]=query.getAll(key);
+  if(fields.sort==='asc')fields.sort='cheap';
+  if(fields.sort==='desc')fields.sort='expensive';
+  if(!Object.hasOwn(C.SORTS,fields.sort))delete fields.sort;
+  return fields;
+}
+
+// V1's interpretation and fallback rules with a local weighted search. A
+// link containing qs already carries the parsed filters. Reinterpreting it
+// would restore a filter that the visitor has explicitly removed.
+function select(snapshot,all,f,{withFacets=false,grouped=false,subset=all}={}){
+  const data=cache(snapshot);
+  function run(request,parsed,smart=false,fix=false){
+    const rank=request.q&&data.rank(all,request.q);
+    const applied={...request,...(rank&&{rank}),...(grouped&&{filterDefs:C.FILTERS})};
+    return {...C.filterProducts(subset,applied,{withFacets}),parsed,smart,fix,
+      f:smart?{...request,qs:f.qs||f.q,fix}:request};
+  }
+  if(f.qs||!f.q||data.exact(all,f.q))return run(f,null,!!f.qs,!!f.fix);
+  const parsed=data.parse(f.q,all),pf=parsed.filters,q=S.norm(f.q);
+  const changed=Object.keys(pf).length>0||parsed.rest!==q.replace(/\s+/g,' ');
+  if(changed){
+    const merged={...f,q:parsed.rest,sort:parsed.rest?'relevance':f.sort==='relevance'?'popular':f.sort};
+    for(const key of keys)if(pf[key])merged[key]=[...new Set([...f[key],...pf[key]])];
+    for(const k of bounds)if(pf[k]){
+      // A phrase cannot loosen a narrower manually chosen range.
+      merged[k]=f[k]&&k.endsWith('max')?Math.min(pf[k],f[k]):
+        f[k]&&k.endsWith('min')?Math.max(pf[k],f[k]):pf[k];
+    }
+    const result=run(merged,parsed,true,parsed.notes.length>0);
+    if(result.list.length||bounds.some(k=>pf[k]))return result;
+  }
+  const original=run(f,parsed);
+  if(changed&&!original.list.length&&parsed.corrected&&parsed.corrected!==q){
+    const result=run({...f,q:parsed.corrected},parsed,true,true);
+    if(result.list.length)return result;
+  }
+  return original;
+}
+
+function available(p,stock,stocks){
+  if(!stock)return true;
+  const row=stocks?.get(p.id);
+  if(stores.includes(stock))return row?.[stock]>0;
+  const values=stores.map(k=>row?.[k]);
+  const state=!stocks?(p.in_stock===true?'yes':p.in_stock===false?'no':'unknown'):
+    values.some(n=>Number.isSafeInteger(n)&&n>0)?'yes':values.every(n=>n===0)?'no':'unknown';
+  return stock===state;
+}
+function search(snapshot,kind,query,stocks){
+  const params=query instanceof URLSearchParams?query:new URLSearchParams(query);
+  const fields=fieldsFor(params),f=C.parseFilters(fields);
+  const {stock,photo,price}=fields;
+  const all=scope(snapshot,kind==='owner'?'owner':'breeder');
+  const subset=stock||photo||price?all.filter(p=>{
+    if(!available(p,stock,stocks))return false;
+    if(price==='yes'&&!p.price||price==='no'&&p.price)return false;
+    if(photo==='yes'||photo==='no')return !!cover({image:p.cover,images:p.photos})===(photo==='yes');
+    return true;
+  }):all;
+  const result=select(snapshot,all,f,{subset,grouped:true,withFacets:true});
+  const list=cardsFor(result.list,all);
+  return {...result,list,total:list.length,filters:cache(snapshot).filters,stops:C.weightStops(all),
+    groups:groups(snapshot,result.facets,result.f)};
+}
+function suggest(snapshot,kind,input){
+  const f=C.parseFilters({q:input});
+  if(f.q.length<2)return {items:[],products:[],total:0};
+  const all=scope(snapshot,kind==='owner'?'owner':'breeder');
+  const result=select(snapshot,all,f);
+  const list=cardsFor(result.list,all);
+  const items=suggestions(all,f.q,result).map(x=>x.type==='smart'?{...x,count:list.length}:x);
+  // Do not hand metadata, feature text or a second role's price to the
+  // suggestion renderer. It only needs the label, photo and package choices.
+  const role=kind==='owner'?'owner':'breeder';
+  const card=p=>({id:p.id,sku:p.sku,brand:p.brand,name:p.name,pack:p.pack,
+    [role]:p.price==null?null:p[role],cover:cover({image:p.cover,images:p.photos})});
+  const products=list.slice(0,6).map(p=>({...card(p),...(p.variants&&{variants:p.variants.map(card)})}));
+  return {items,products,total:list.length};
+}
+module.exports={search,suggest,select,groups,fieldsFor,prepare,popularity};

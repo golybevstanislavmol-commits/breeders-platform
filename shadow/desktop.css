@@ -1,0 +1,84 @@
+/* Wide-screen workspace. All mobile layouts and bottom actions stay intact. */
+.ll-desktop-home{display:none}
+@media(min-width:1024px){
+ .ll-page .wrap{width:var(--ll-width)}
+ .ll-page main{padding-block:8px 46px}
+ .ll-page .ll-mobile-home{display:none}
+ .ll-page .ll-desktop-home{display:block}
+ .ll-page .role-grid{grid-template-columns:repeat(3,minmax(0,1fr))}
+ .ll-welcome{
+   display:flex;flex-direction:column;align-items:flex-start;justify-content:center;
+   gap:9px;position:relative;isolation:isolate;background:#e2f4fd;border-radius:24px;
+   padding:16px clamp(30px,3.2vw,48px);min-height:clamp(160px,12.5vw,178px)
+ }
+ .ll-welcome::after{position:absolute;content:"";z-index:-1;right:3%;bottom:-8%;width:56%;height:112%;
+   background:center bottom / contain no-repeat url(/brand/desktopPets.webp)}
+ .ll-page .ll-welcome h1{font-size:clamp(17px,1.4vw,21px);font-weight:705;letter-spacing:-.5px}
+ .ll-page .ll-welcome p{font-size:clamp(34px,3.1vw,46px);line-height:1.04;color:#103d5d;font-weight:805;letter-spacing:-.045em;margin:0 0 8px}
+ .ll-welcome a{display:inline-flex;align-items:center;justify-content:center;gap:10px;text-decoration:none;
+   background:#0871a6;color:white;padding:11px 26px;border-radius:12px;font-weight:700;font-size:17px;min-width:242px}
+ .ll-welcome a:hover{background:#085886}
+ .ll-home-columns{display:grid;grid-template-columns:minmax(0,2.54fr) minmax(300px,1fr);gap:clamp(20px,2.2vw,34px);margin-top:18px}
+ .ll-home-columns>aside{border-left:1px solid var(--line);padding-left:clamp(18px,1.9vw,30px)}
+ .ll-home-columns>aside>h2{margin:6px 0}
+ .ll-desktop-home .ll-home-columns h2,.ll-page .cab-team h2{font-size:clamp(20px,1.75vw,26px);font-weight:770;letter-spacing:-.04em}
+ .ll-home-columns .ll-links a{font-size:clamp(14px,1.14vw,17px);line-height:1.25;letter-spacing:-.25px;gap:14px;padding-block:11px}
+ .ll-home-columns .ll-links small{font-size:13px;letter-spacing:0;color:var(--muted)}
+ .ll-home-columns .ll-tile{width:44px;height:44px;border-radius:12px}
+ .ll-home-columns .ll-tile svg{width:24px;height:24px}
+ .ll-home-columns .ll-preview-choice{margin-top:30px}
+ .ll-order-head{display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:42px;margin:0 0 4px}
+ .ll-order-head>a,.ll-more{display:inline-flex;align-items:center;gap:6px;text-decoration:none}
+ .ll-find-order{display:flex;align-items:center;gap:0;width:min(52%,452px);border:1px solid #accfe2;border-radius:10px;height:40px;overflow:hidden}
+ .ll-find-order:focus-within{outline:2px solid #76bcdc;outline-offset:1px}
+ .ll-page .ll-find-order button{display:grid;place-items:center;width:46px;min-height:38px;padding:0;flex:none;border:0;border-radius:0;background:white;color:var(--accent)}
+ .ll-page .ll-find-order button:is(:hover,:focus-visible){background:var(--soft)}
+ .ll-page .ll-find-order input{background:white;box-shadow:none;border:none;padding:0 10px 0 0;margin:0;min-width:0;min-height:38px;font-size:14px;outline:none}
+ .ll-find-order input::placeholder{color:#516c81}
+ .ll-order-line{display:grid;grid-template-columns:minmax(0,1.9fr) minmax(92px,.8fr) minmax(95px,.87fr) minmax(85px,.82fr) minmax(124px,1fr);gap:14px;
+   align-items:center;padding:10px 10px 10px 16px;min-height:68px;color:var(--deep)}
+ .ll-order-line+.ll-order-line{border-top:1px solid var(--line)}
+ .ll-order-line:hover{background:var(--subtle)}
+ .ll-order-link{color:inherit;text-decoration:none;font-size:17px;line-height:1.3}
+ .ll-order-link:hover,.ll-more:hover,.ll-order-head>a:hover{text-decoration:underline}
+ .ll-order-link b{display:block;font-weight:720}
+ .ll-order-link small,.ll-order-line time{font-size:13px;font-weight:520;line-height:1.35;color:#46627a}
+ .ll-order-line strong{font-size:clamp(15px,1.27vw,19px);font-weight:765;letter-spacing:-.5px}
+ .ll-stage{justify-self:start;background:#e1f3fe;color:#145074;border-radius:16px;padding:5px 11px;text-align:center;font-size:12.5px;font-weight:610;line-height:1.25}
+ .ll-stage.done{color:#095244;background:#d0faed}
+ .ll-stage.cancelled{color:#983b30;background:#ffebe6}
+ .ll-page .ll-again,.ll-more{display:flex;align-items:center;justify-content:center;min-height:38px;gap:8px;
+   padding:6px 10px;border:1px solid #a5cde5;border-radius:10px;background:white;color:#0d699a;
+   text-decoration:none;font-size:13px;font-weight:670;width:100%;margin:0}
+ .ll-again svg{flex:none}
+ .ll-page .ll-again:hover,.ll-more:hover{background:#e7f6fc}
+ .ll-first{display:flex;gap:18px;align-items:center;margin-top:18px;padding:24px 0;border-top:1px solid var(--line)}
+ .ll-first h3{margin-top:0;font-size:18px}
+ .ll-first p{margin:.3rem 0 0}
+ .ll-page .ll-dash:not(.ll-mobile-home),.ll-page .cab-application{max-width:900px;gap:20px}
+ .ll-page .ll-dash:has(#records){display:grid;grid-template-columns:repeat(2,minmax(0,1fr));max-width:1120px;gap:16px 36px}
+ .ll-page .ll-dash:has(#records)>:not(form,#records){grid-column:1/-1}
+ .ll-page .ll-dash #records .panel{margin-top:15px}
+ .ll-page .ll-dash:has(.ll-hero){max-width:960px;display:grid;grid-template-columns:1fr 1fr;align-items:center;column-gap:36px}
+ .ll-dash .ll-hero{grid-row:1/5}
+ .ll-page .shop{max-width:1100px}
+ .ll-page .shop .shop-lines li{padding:22px;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,350px);gap:12px 26px;align-items:center}
+ .ll-page .shop .shop-lines form{grid-area:1/2/3/3;margin:0}
+ .ll-page .shop .shop-lines .shop-stocks{margin-block:0;grid-column:1}
+ .ll-page .shop .shop-bar{border-radius:16px;border:0;padding:18px 22px;background:var(--soft);margin-block:16px}
+ .ll-page .shop .shop-layout{display:grid;grid-template-columns:1.4fr 1fr;column-gap:32px;align-items:start}
+ .shop-layout>:not(section){grid-column:1/-1}
+ .ll-page .shop .shop-history{padding:22px}
+ .ll-page .shop .shop-sources{max-width:540px}
+}
+@media(min-width:1024px) and (max-width:1200px){
+ .ll-page .ll-find-order input{font-size:12px}
+ .ll-page .ll-find-order button{width:35px}
+ .ll-order-line{padding-inline:2px;gap:9px;grid-template-columns:minmax(0,1.5fr) 87px 99px 87px 110px}
+ .ll-order-line strong{font-size:14px}
+ .ll-page .ll-again,.ll-page .ll-more,.ll-order-link small,.ll-order-line time,.ll-stage{font-size:12px}
+ .ll-page .ll-again,.ll-page .ll-more{padding-inline:4px}
+ .ll-order-link{font-size:14px}
+ .ll-order-head h2{max-width:44%}
+ .ll-stage{padding-inline:6px;font-size:11px;letter-spacing:-.15px}
+}

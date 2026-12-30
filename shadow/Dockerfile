@@ -8,7 +8,7 @@ COPY src ./src
 COPY public ./public
 WORKDIR /srv/shadow
 COPY shadow/replay ./replay
-COPY shadow/*.js shadow/*.css ./
+COPY shadow/*.js shadow/*.css shadow/desktopPets.webp ./
 # Prepare a blank PostgreSQL cluster before any source or buyer is available.
 RUN node --liftoff-only v2Memory.js
 # Baseline WebAssembly compilation keeps the embedded PostgreSQL startup peak low.

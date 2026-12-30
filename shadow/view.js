@@ -107,7 +107,8 @@ function modeBadge(training, title) {
 
 const phoneMask = nonce => nonce && html`<script src="/deskPhone.js" nonce="${nonce}" defer></script>`;
 
-function login({error=false,training,catalogKind,review,resume,phoneNonce,working=false}={}) {
+function login({error=false,training,catalogKind,review,resume,phoneNonce,working=false,identifier}={}) {
+  const retry=error&&identifier&&identifier.length<=80;
   const local=!working&&review&&review!=='admin',live=training===false,phoneOnly=review==='admin'||training===true;
   const staff=working&&(roles.manager(review)||catalogKind==='manager');
   return frame('Вход',html`<section class="panel login">
@@ -135,8 +136,8 @@ function login({error=false,training,catalogKind,review,resume,phoneNonce,workin
         ${local?html`<input type="text" name="phone" value="${roles.loginName(review)}" readonly autocomplete="username" required>`:
         html`<input type="${phoneOnly?'tel':'text'}" name="phone" data-phone="${phoneOnly?'number':'login'}"
           ${phoneOnly&&html`inputmode="tel" placeholder="+7 (999) 000-00-00"`}
-          autocomplete="username" autocapitalize="none" spellcheck="false" required>`}</label>
-      <label>Пароль<input type="password" name="password" required autocomplete="current-password"></label>
+          ${retry&&html`value="${identifier}"`} autocomplete="username" autocapitalize="none" spellcheck="false" required>`}</label>
+      <label>Пароль<input type="password" name="password" required autocomplete="current-password" ${retry&&'autofocus'}></label>
       ${error&&html`<p role="alert">Войти не удалось. Проверьте логин, пароль и выбранный кабинет.</p>`}
       <button ${live&&!catalogKind&&!resume&&html`name="start" value="account"`}>Войти</button>
     </form>${!local&&phoneMask(phoneNonce)}

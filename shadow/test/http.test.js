@@ -112,7 +112,9 @@ test('Истечение сессии и ограничение попыток �
   const {call,password,expire}=await run(t);
   await call('/login',{password,phone:'+7 (000) 000-00-00'},303);expire();await call('/state',null,403);
   for(let i=0;i<12;i++)await call('/login',{password:'wrong'},401);
-  await call('/login',{password},429);
+  const limited=await call('/login',{phone:'+7 (000) 000-00-00',password},429);
+  assert.ok(limited.includes('value="+7 (000) 000-00-00"'));
+  assert.ok(!limited.includes(password));
 });
 
 test('Публичный адрес разрешает только HTTPS, форму своего домена и защищённую сессию',async t=>{

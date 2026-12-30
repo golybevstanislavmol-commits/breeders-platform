@@ -105,7 +105,7 @@ function web({store,desk,history,status,catalog=()=>null,photos,audit=()=>null,i
       res.setHeader('Content-Security-Policy',res.getHeader('Content-Security-Policy')+"; script-src 'nonce-"+nonce+"'");
       return nonce;
     }
-    const loginPage=(error=false,catalogKind,review,resume)=>views.login({error,training,catalogKind,review,resume,working:!!liveAccess,
+    const loginPage=(error=false,catalogKind,review,resume,identifier)=>views.login({error,training,catalogKind,review,resume,identifier,working:!!liveAccess,
       phoneNonce:scriptNonce()});
     res.setHeader('X-Frame-Options','DENY');
     res.setHeader('Referrer-Policy','same-origin');
@@ -324,19 +324,22 @@ function web({store,desk,history,status,catalog=()=>null,photos,audit=()=>null,i
         !training&&history&&b.resume==='/history/report'?b.resume:
         !dest&&!training&&b.resume==='/profile'?'/profile':
         dest==='manager'&&b.resume&&(b.resume===v2.base||b.resume.startsWith(v2.base+'/new?'))?repeats.oldPath(b.resume):null;
+      const name=b.phone?.trim();
+      // Keep the identifier in this no-store response only. Never pass the
+      // submitted form or password to the page renderer.
+      const retry=code=>send(code,loginPage(true,dest,review,resume,name));
       failures=failures.filter(t=>now-t<60000);
-      if(failures.length+active>=12||active>=3)return send(429,loginPage(true,dest,review,resume));
+      if(failures.length+active>=12||active>=3)return retry(429);
       let identity;
       active++;
       try{
-        const name=b.phone?.trim();
         identity=await authenticate(name,b.password,req.socket.remoteAddress);
-      }catch{return send(503,loginPage(true,dest,review,resume))}
+      }catch{return retry(503)}
       finally{active--}
       // A requested destination is never an authority for granting a role.
       if(!identity||review&&review!==identity.role||
          dest&&!roles.staff(identity.role)&&!(roles.shopper(identity.role)&&(dest==='auto'||dest===identity.role))){
-        failures.push(now);return send(401,loginPage(true,dest,review,resume));
+        failures.push(now);return retry(401);
       }
       if(training)return enter(identity,'/');
       if(resume==='/preview'||resume==='/history/review'||resume===catalogPreferences.path)return enter(identity,resume);

@@ -180,3 +180,31 @@ test('Вход сотрудника по рабочему логину и тел
   }
   await visit('/login',401,null,{role:'lead',phone:'sales.rep',password:'test'});
 });
+
+test('Ошибка входа сохраняет только введённый логин и выбранный раздел до следующей попытки',async t=>{
+  const {visit,access}=await fixture(t);
+  const wrong='bad-password-not-in-html';
+  for(const fields of [
+    {phone:'Sales.Rep',role:'manager'},
+    {phone:'shadow.owner',catalog:'owner'},
+    {phone:'+7 (900) 000-00-15',role:'admin',resume:'/preview'},
+    {phone:'customer.15',resume:'/profile'}
+  ]){
+    const {body,cookie}=await visit('/login',401,null,{...fields,password:wrong});
+    assert.equal(cookie,undefined);
+    const input=body.match(/<input [^>]*name="phone"[^>]*>/)?.[0];
+    assert.ok(input?.includes('value="'+fields.phone+'"')&&!input.includes('readonly'));
+    assert.ok(!body.includes(wrong));
+    assert.doesNotMatch(body,/name="password"[^>]*value=/);
+    for(const key of ['resume','catalog','role'])if(fields[key])
+      assert.ok(body.includes('name="'+key+'" value="'+fields[key]+'"'));
+    const fresh=await visit('/login',200);
+    assert.doesNotMatch(fresh.body,/name="phone"[^>]*value=/);
+  }
+  const quoted=await visit('/login',401,null,{phone:'Пётр "А" & <Б>',password:wrong});
+  assert.match(quoted.body,/value="Пётр &quot;А&quot; &amp; &lt;Б&gt;"/);
+  access.login=async()=>{throw Error('database unavailable')};
+  const unavailable=await visit('/login',503,null,{phone:'administrator',password:wrong});
+  assert.match(unavailable.body,/name="phone"[^>]*value="administrator"/);
+  assert.ok(!unavailable.body.includes(wrong));
+});

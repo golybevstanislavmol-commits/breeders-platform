@@ -127,9 +127,12 @@ function project({record,channel}){
     details.interval=text(d.interval,40);
     check(!details.date||validDay(details.date),wrongTerms);
   }
-  if(desk){
+  if(desk||d.orderWarehouse!=null){
     check(stores.includes(d.orderWarehouse),'Проверьте склад заказа.');
-    Object.assign(details,{orderWarehouse:d.orderWarehouse,onec_manager_id:d.onec_manager_id,
+    details.orderWarehouse=d.orderWarehouse;
+  }
+  if(desk){
+    Object.assign(details,{onec_manager_id:d.onec_manager_id,
       managerRevision:d.managerRevision,kennel:text(d.kennel,150),buyerSubject:text(record.buyerSubject,20),
       onecNotes:{order:text(d.onecNotes?.order,2000),delivery:d.method==='delivery'?text(d.onecNotes?.delivery,2000):''}});
   }
@@ -154,13 +157,13 @@ async function catalog(db,items,packages){
     if(l.manual)Object.assign(l,{manualPrice:true,base_price:l.base/100});
   }
 }
-async function receiving(db,{details:d,goods,fee},actor,env){
+async function receiving(db,{details:d,goods,fee},actor,env,channel){
   const row=await single(db,"SELECT value FROM public.settings WHERE key='checkout' FOR SHARE");
   const {settings,zones}=await require('./deskTerms').read(db);
   check(settings.payments.includes(d.payment),wrongTerms);
   d.onecPaymentForm=settings.onecPaymentForms?.[d.payment];
   d.paymentLabel=require('../src/paymentMethods').paymentOption(settings,d.payment)[0];
-  if(d.orderWarehouse){
+  if(channel==='desk'){
     const key=d.onec_manager_id;
     const manager=await single(db,`SELECT m.manager_ref,u.name FROM public.ut_managers m JOIN public.users u ON u.id=m.uid
       WHERE m.uid=$1 AND m.revision=$2 AND NOT u.is_admin AND NOT u.desk_guest
@@ -178,6 +181,8 @@ async function receiving(db,{details:d,goods,fee},actor,env){
     check(point.length===1&&['city','address','hours'].every(k=>text(point[0][k],500)===d.pickup_location[k]),
       'Пункт самовывоза изменился. Выберите его заново.');
     d.pickup_location=point[0];
+    if(channel==='shop')check(require('./shopCity').matchesPickup(d.orderWarehouse,point[0]),
+      'Выберите пункт самовывоза в городе заказа.');
     if(!d.orderWarehouse&&stores.includes(d.point))d.orderWarehouse=d.point;
   }else{
     check(settings.courier&&(!d.date||d.date>=moscowDay())&&(!d.interval||
@@ -221,7 +226,7 @@ async function submit(db,ctx,env=process.env){
       return {id:existing.id,number:existing.number,total_cents:Number(existing.total_cents),duplicate:true};
     }
     await catalog(db,items,packages);
-    const review=await receiving(db,data,actor,env);
+    const review=await receiving(db,data,actor,env,channel);
     Object.assign(details,{kind:customer.kind,buyerName:customer.name,buyer_phone:customer.phone});
     if(!details.recipientOther)Object.assign(details,{recipientName:customer.name,recipientPhone:customer.phone});
     const state=await status(db);

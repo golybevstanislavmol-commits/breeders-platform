@@ -8,7 +8,7 @@ const roles=require('./roles');
 const repeats=require('./deskRepeat');
 const v2=require('./v2Checkout');
 const css=['style.css','shop.css','cabinets.css','shell.css','theme.css','actingView.css','history.css',
-  'layout.css','catalog.css'].map(path=>fs.readFileSync(__dirname+'/'+path,'utf8')).join('\n');
+  'layout.css','catalog.css','shopCity.css'].map(path=>fs.readFileSync(__dirname+'/'+path,'utf8')).join('\n');
 const catalogClient=fs.readFileSync(__dirname+'/catalogClient.js','utf8');
 const brandAssets=new Map([
   ['/brand/desktopPets.webp',{type:'image/webp',body:fs.readFileSync(__dirname+'/desktopPets.webp')}],
@@ -364,7 +364,7 @@ function web({store,desk,history,status,catalog=()=>null,audit=()=>null,inspecti
           return send(409,'История недоступна. Обновите страницу.','text/plain');
         profile.readOnly=false;
         profile.customerName=buyer.name;
-        if(!query||catalogMode!=='suggest'){
+        if(path!=='/shop-city'&&(!query||catalogMode!=='suggest')){
           requestCatalog=catalog();
           profile.purchases=require('./history').purchases(index,uid,requestCatalog,!!session.customer);
           if(!query)profile.statistics=require('./historyView').summary(index.forUser(uid));
@@ -374,6 +374,14 @@ function web({store,desk,history,status,catalog=()=>null,audit=()=>null,inspecti
         orderAccess=require('./liveAccess').orderScope(session,registered);
         if(session.identity.live&&roles.shopper(role)&&!orderAccess)
           return send(409,'История недоступна. Обновите страницу.','text/plain');
+      }
+      const savePersonal=data=>{
+        if(!session.customer)store.profiles.set(personalKey,{version:session.identity.version,data});
+      };
+      if(roles.shopper(role)){
+        const cities=require('./shopCity');
+        cities.prepare(profile,desk?.warehouses,registered);
+        if(path==='/shop-city')return cities.change({profile,b,send,redirect,save:savePersonal});
       }
       if(!post&&path.startsWith('/v2/orders/')){
         if(!orderAccess||!orders)return send(404);
@@ -396,10 +404,12 @@ function web({store,desk,history,status,catalog=()=>null,audit=()=>null,inspecti
       }
       if(['/account','/profile','/club'].includes(path)){
         const orders=path==='/account'&&roles.staff(role);
-        return require('./dashboard').show({path,profile,post,b,store,snapshot:catalog(),applicationBox,send,
+        const snapshot=catalog();
+        return require('./dashboard').show({path,profile,post,b,store,snapshot,applicationBox,send,
+          availability:path==='/profile'&&profile.favorites?.length&&snapshot&&desk?.availability?.(snapshot),
           index:orders&&history?.current(),phoneNonce:orders&&scriptNonce(),
           redirect:to=>{
-            if(post&&path==='/profile'&&!session.customer)store.profiles.set(personalKey,{version:session.identity.version,data:profile.personal});
+            if(post&&path==='/profile')savePersonal(profile.personal);
             return redirect(to);
           }});
       }
@@ -525,7 +535,7 @@ function web({store,desk,history,status,catalog=()=>null,audit=()=>null,inspecti
       const options={query,profile,token:t,canCreate:!!checkout&&roles.staff(role),role:training?null:role,
         cartSize:roles.shopper(role)?require('./shop').size(profile):0,readOnly:!!profile?.readOnly};
       const snapshot=requestCatalog===undefined?catalog():requestCatalog;
-      const availability=snapshot&&catalogMode!=='suggest'&&desk?.availability?.(snapshot);
+      const availability=snapshot&&(catalogMode!=='suggest'||roles.shopper(role))&&desk?.availability?.(snapshot);
       if(catalogMode!==undefined)
         return require('./storefront').handle({...options,snapshot,availability,send,mode:catalogMode});
       if(!training)res.setHeader('Content-Security-Policy',res.getHeader('Content-Security-Policy')+"; connect-src 'self'");

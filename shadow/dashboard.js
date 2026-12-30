@@ -22,8 +22,9 @@ function club(profile,submitted){
 const dateLabel=day=>day.split('-').reverse().join('.');
 const field=(label,key,value,optional=false)=>html`<label>${label}<input id="${key}" name="${key}" value="${value}" maxlength="80" ${optional?'':'required'}></label>`;
 const customerProduct=(snapshot,id,role)=>snapshot?.products?.find(p=>p.id===id&&p.linked&&p[role]>0);
-function settings(profile,data,snapshot,error){
+function settings(profile,data,snapshot,availability,error){
   const owner=profile.role==='owner',token=tokenField(profile.token);
+  const warehouse=profile.warehouses?.find(w=>w.id===profile.orderWarehouse);
   const recordTitle=owner?'Календарь ухода':'Приглашённые семьи';
   const title=owner?'Мой питомец':'Мой питомник';
   return frame(title,html`<div class="ll-dash"><a href="/account">← Мой кабинет</a><h1>${title}</h1>
@@ -33,10 +34,11 @@ function settings(profile,data,snapshot,error){
       'Показаны доступные сведения из заказов. Данные питомцев и избранное с рабочего сайта не переносятся.':
       'Профиль для проверки в Shadow. Сведения не передаются на рабочий сайт. Используйте вымышленные данные.'}</p>
     ${error&&html`<p role="alert">${error}</p>`}
+    ${require('./shopCity').picker(profile,'/profile')}
     <form class="panel" method="post" action="/profile">${token}
       ${field(owner?'Кличка':'Название питомника','name',data.name)}
       ${field('Порода','breed',data.breed,true)}
-      ${field('Город','city',data.city,true)}
+      ${field('Населённый пункт доставки','city',data.city,true)}
       ${field('Адрес до дома','street',data.street,true)}
       <button name="action" value="save">Сохранить</button>
     </form>
@@ -58,7 +60,8 @@ function settings(profile,data,snapshot,error){
         const p=customerProduct(snapshot,id,profile.role);
         return html`<form class="ll-event" action="/profile" method="post">
           ${token}<input type="hidden" name="id" value="${id}">
-          ${p?html`<a href="/catalog?kind=${profile.role}&amp;id=${id}">${p.name} · ${p.pack}</a>`:html`<span>Товар недоступен</span>`}
+          ${p?html`<div><a href="/catalog?kind=${profile.role}&amp;id=${id}">${p.name} · ${p.pack}</a>
+            ${warehouse&&require('./storefront').stock(p,availability?.stocks,warehouse)}</div>`:html`<span>Товар недоступен</span>`}
           <button class="quiet" name="action" value="favorite">Убрать</button></form>`;
       })}
       <p><a href="/catalog">Открыть каталог</a></p></section></div>`,profile.token,false,profile.role,shop.size(profile));
@@ -91,7 +94,7 @@ function update({profile,data,snapshot,b}){
   else return null;
   return '/profile#records';
 }
-function show({path,profile,post,b,store,snapshot,applicationBox,send,redirect,index,phoneNonce}){
+function show({path,profile,post,b,store,snapshot,availability,applicationBox,send,redirect,index,phoneNonce}){
   const {role,token}=profile;
   if(!roles.allowed(role,path,post))return send(403);
   if(path==='/club'){
@@ -105,11 +108,11 @@ function show({path,profile,post,b,store,snapshot,applicationBox,send,redirect,i
     if(!data)return send(403);
     if(post){
       const next=update({profile,data,snapshot,b});
-      if(!next)return send(422,settings(profile,data,snapshot,'Проверьте поля и наличие товара. Можно сохранить до 100 записей.'));
+      if(!next)return send(422,settings(profile,data,snapshot,availability,'Проверьте поля и наличие товара. Можно сохранить до 100 записей.'));
       profile.favorites=data.favorites;
       return redirect(next);
     }
-    return send(200,settings(profile,data,snapshot));
+    return send(200,settings(profile,data,snapshot,availability));
   }
   const content=require('./home').home({profile,store,index,snapshot,applicationBox,phoneNonce});
   return send(200,frame('Мой кабинет',content,token,false,role,shop.size(profile)));

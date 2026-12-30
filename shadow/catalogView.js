@@ -6,13 +6,19 @@ const clean=s=>String(s??'').trim();
 const name=p=>clean(p.name).split(/\s+(?:·|—|–|\|)\s+/).filter(part=>!trade.test(part)).join(' · ')||'Без названия';
 const gallery=p=>media.photos({image:p.cover,images:p.photos});
 const cover=p=>media.cover({image:p.cover,images:p.photos});
-function balanceFor(stocks,p){
-  if(!stocks)return {state:p.in_stock===true?'yes':p.in_stock===false?'no':'unknown'};
-  const balance=stocks.get(p.id);
-  const counts=stores.map(store=>{
+function balanceFor(stocks,p,warehouseId){
+  const balance=stocks?.get?.(p.id);
+  function read(store){
     const n=balance&&Object.hasOwn(balance,store)?balance[store]:null;
     return Number.isSafeInteger(n)&&n>=0?n:null;
-  });
+  }
+  // The catalogue flag is global and cannot confirm availability in a city.
+  if(warehouseId!=null){
+    const count=stores.includes(warehouseId)?read(warehouseId):null;
+    return {state:count==null?'unknown':count>0?'yes':'no',count};
+  }
+  if(!stocks)return {state:p.in_stock===true?'yes':p.in_stock===false?'no':'unknown'};
+  const counts=stores.map(read);
   // Missing data at one warehouse cannot prove a complete stockout.
   const state=counts.some(n=>n>0)?'yes':counts.every(n=>n===0)?'no':'unknown';
   return {state,counts};

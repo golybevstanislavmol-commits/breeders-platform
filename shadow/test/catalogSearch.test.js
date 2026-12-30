@@ -111,3 +111,22 @@ test('Локальный индекс читает веса и формы сло
   assert.doesNotMatch(JSON.stringify(s),/private|1234789|обед|search_doc|synonym/);
   assert.doesNotMatch(JSON.stringify(suggest(s,'breeder','обед')),/private|1234789|search_doc|synonym/);
 });
+
+test('Наличие и выбор первой фасовки учитывают город без изменения общего поискового индекса',()=>{
+  const s=fixture();
+  const stocks=new Map([[1,{Варшавка:0,СПБ:4}],[2,{Варшавка:9,СПБ:0}],[3,{Варшавка:0,СПБ:3}]]);
+  for(const kind of ['owner','breeder']){
+    const local=(warehouse,stock)=>search(s,kind,stock?{stock}:{},stocks,warehouse);
+    assert.deepEqual(ids(local('Варшавка','yes')),[2]);
+    assert.deepEqual(ids(local('Варшавка','no')),[3,1]);
+    assert.deepEqual(ids(local('Варшавка','unknown')),[4]);
+    assert.deepEqual(ids(local('СПБ','yes')),[3,1]);
+    assert.deepEqual(ids(local('СПБ','no')),[2]);
+    assert.deepEqual(ids(local('Варшавка','СПБ')),ids(local('Варшавка')));
+    assert.equal(suggest(s,kind,'клатц',stocks,'Варшавка').products[0].id,2);
+    assert.equal(suggest(s,kind,'клатц',stocks,'СПБ').products[0].id,1);
+    assert.deepEqual(ids(search(s,kind,{stock:'yes'},null,'СПБ')),[]);
+    assert.equal(search(s,kind,{stock:'unknown'},null,'СПБ').total,3);
+    assert.deepEqual(ids(search(s,kind,{stock:'СПБ'},stocks)),[3,1]);
+  }
+});

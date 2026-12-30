@@ -23,6 +23,13 @@
     template.innerHTML=await response.text();
     const fragment=template.content.firstElementChild;
     if(fragment?.dataset.dcFragment!==mode)throw Error('Обновите страницу и проверьте вход в кабинет.');
+    // A different tab may have saved a new city. Keep pages, cart updates
+    // and suggestions from two warehouses out of the same catalogue.
+    const active=select('.dc-buyer-row')?.dataset.warehouse;
+    if(active&&active!==fragment.dataset.warehouse){
+      message('Город заказа изменился. Обновите каталог.');
+      throw Error(status.textContent);
+    }
     return fragment;
   }
   function close(){
@@ -151,6 +158,12 @@
     if(card.classList.contains('dc-detail')){
       const u=new URL(location.href);u.searchParams.set('id',id);u.searchParams.delete('pic');
       history.replaceState(history.state,'',u);
+      const field=select('.shop-city [name=returnTo]');
+      if(field){
+        const target=new URL(field.value,location.href);
+        target.searchParams.set('id',id);target.searchParams.delete('pic');
+        field.value=target.pathname+target.search;
+      }
     }
   }
   // Keep errors on-screen. Do not retry a write after a lost response.

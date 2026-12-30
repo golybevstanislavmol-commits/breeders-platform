@@ -312,7 +312,7 @@ function createDesk(env){
         products:stock.size,withStock:[...stock.values()].filter(s=>s&&Object.values(s).some(n=>n>0)).length,...counts};
     });
   }
-  return {terms,buyers,options,stocks,inventory,validate,diagnostics,start:feed.start,availability:feed.availability,
+  return {warehouses,terms,buyers,options,stocks,inventory,validate,diagnostics,start:feed.start,availability:feed.availability,
     preview:(snapshot,ids,store,date)=>map.has(store)?preview(feed,snapshot,ids,store,date):null,health:feed.health};
 }
 module.exports={createDesk,preview};

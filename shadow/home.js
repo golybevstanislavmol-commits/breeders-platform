@@ -127,6 +127,7 @@ function home({profile,store,index,snapshot,applicationBox,phoneNonce}){
     <section class="ll-welcome"><h1>Мой кабинет</h1><p>Добрый день!</p>
       <a href="${primary[0]}">${icon(primary[1],22)} ${primary[2]}</a>
     </section>
+    ${roles.shopper(role)&&require('./shopCity').picker(profile,'/account')}
     <div class="ll-home-columns"><section>${main}</section>
     <aside><h2>Быстрый доступ</h2>${links(shortcut)}</aside></div>
   </div>`;

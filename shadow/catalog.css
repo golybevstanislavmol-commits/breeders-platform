@@ -40,10 +40,16 @@
 #ll-catalog .dc-option-product{font-weight:680;padding-block:8px;font-size:clamp(15px,1.17vw,18px)}
 .dc-option-product+.dc-option-product{border-top:1px solid var(--dc-line)}
 .dc-option-product :is(img,svg){flex:none;width:72px;height:70px;object-fit:contain}
+.dc-option-product small{display:block}
 #ll-catalog .dc-all{border-top:1px solid var(--dc-line);justify-content:center;color:var(--dc-accent);font-size:17px;font-weight:710}
+.dc-buyer-row{display:flex;align-items:center;flex-wrap:wrap;gap:6px 20px;margin-bottom:16px}
+#ll-catalog .dc-buyer-row .shop-city{margin:0}
+#ll-catalog .dc-buyer-row .dc-links{margin:0 0 0 auto}
 .dc-links{display:flex;flex-wrap:wrap;align-items:center;justify-content:flex-end;gap:24px;margin-bottom:16px}
 .dc-links a{flex-wrap:wrap}
 @media(max-width:1023.98px){
+  .dc-buyer-row{margin-bottom:8px}
+  .dc-buyer-row :is(.shop-city,.dc-links){width:100%}
   #ll-catalog .dc-links a:has(.dc-amount){
     position:fixed;bottom:var(--nav-height);inset-inline:0;z-index:6;background:white;
     border-top:1px solid var(--dc-line);padding:8px 16px;min-height:50px

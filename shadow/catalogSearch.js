@@ -114,36 +114,52 @@ function select(snapshot,all,f,{withFacets=false,grouped=false,subset=all}={}){
   return original;
 }
 
-function available(p,stock,stocks){
+// Keep the shared search dictionary independent of each buyer's city. Only
+// the list sent to the stock-first sorter gets the local availability flag.
+function localized(all,stocks,warehouseId){
+  if(warehouseId==null)return all;
+  return all.map(p=>{
+    const {state}=balanceFor(stocks,p,warehouseId);
+    const in_stock=state==='unknown'?null:state==='yes';
+    return in_stock===p.in_stock?p:Object.defineProperty({...p,in_stock},'sold',{value:p.sold});
+  });
+}
+function available(p,stock,stocks,warehouseId){
+  if(warehouseId!=null){
+    if(!stock||stores.includes(stock))return true; // old links cannot override the city
+    return stock===(p.in_stock==null?'unknown':p.in_stock?'yes':'no');
+  }
   if(!stock||!stocks&&(stock==='unknown'||stores.includes(stock)))return true;
   const {state,counts}=balanceFor(stocks,p);
   const i=stores.indexOf(stock);
   return i<0?state===stock:counts?.[i]>0;
 }
-function search(snapshot,kind,query,stocks){
+function search(snapshot,kind,query,stocks,warehouseId){
   const params=query instanceof URLSearchParams?query:new URLSearchParams(query);
   const fields=fieldsFor(params),f=C.parseFilters(fields);
   const {stock,photo,price}=fields;
   const all=scope(snapshot,kind==='owner'?'owner':'breeder');
-  const subset=stock||photo||price?all.filter(p=>{
-    if(!available(p,stock,stocks))return false;
+  const rows=localized(all,stocks,warehouseId);
+  const subset=stock||photo||price?rows.filter(p=>{
+    if(!available(p,stock,stocks,warehouseId))return false;
     if(price==='yes'&&!p.price||price==='no'&&p.price)return false;
     if(photo==='yes'||photo==='no')return !!cover({image:p.cover,images:p.photos})===(photo==='yes');
     return true;
-  }):all;
+  }):rows;
   const result=select(snapshot,all,f,{subset,grouped:true,withFacets:true});
   // Unpriced packs cannot be the cheapest representative of a group.
   const sorted=result.f.sort==='cheap'?result.list.filter(p=>p.price!=null).concat(result.list.filter(p=>p.price==null)):result.list;
-  const list=cardsFor(sorted,all);
+  const list=cardsFor(sorted,rows);
   return {...result,list,total:list.length,filters:cache(snapshot).filters,stops:C.weightStops(all),
     groups:groups(snapshot,result.facets,result.f)};
 }
-function suggest(snapshot,kind,input){
+function suggest(snapshot,kind,input,stocks,warehouseId){
   const f=C.parseFilters({q:input});
   if(f.q.length<2)return {items:[],products:[],total:0};
   const all=scope(snapshot,kind==='owner'?'owner':'breeder');
-  const result=select(snapshot,all,f);
-  const list=cardsFor(result.list,all);
+  const rows=localized(all,stocks,warehouseId);
+  const result=select(snapshot,all,f,{subset:rows});
+  const list=cardsFor(result.list,rows);
   const items=suggestions(all,f.q,result).map(x=>x.type==='smart'?{...x,count:list.length}:x);
   // Do not hand metadata, feature text or a second role's price to the
   // suggestion renderer. It only needs the label, photo and package choices.

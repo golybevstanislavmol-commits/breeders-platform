@@ -147,9 +147,27 @@ test('Отдельная БД V2. Нумерация, доступы и атом
     await error(()=>save(buyer),/покупателя/);
     buyer.session.customer={subject:'u4',role:'breeder',phone:phone(4),
       stamp:require('../history').stamp({id:4,role:'breeder',epoch:0,phone:phone(4)})};
-    assert.ok((await save(buyer)).id);
+    buyer.record.details.orderWarehouse='Варшавка';
+    const delegated=await save(buyer);
+    const row=await one('SELECT actor_id,acting,details FROM v2.orders WHERE id=$1',[delegated.id]);
+    assert.ok(row.acting);
+    assert.equal(row.actor_id,1);
+    assert.equal(row.details.orderWarehouse,'Варшавка');
+    assert.equal(row.details.warehouseRef,warehouse);
+    buyer.record.details.orderWarehouse='СПБ';
+    await error(()=>save(buyer),/другого заказа/);
+    buyer.record.details.orderWarehouse='Варшавка';
     buyer.key=randomUUID();buyer.session.customer.phone=phone(5);
     await error(()=>save(buyer),/покупателя/);
+  });
+  await t.test('Склад покупателя проверяется отдельно от пункта выдачи и адреса',async()=>{
+    const ctx=order();
+    ctx.record.details.orderWarehouse='Москва';
+    await error(()=>save(ctx),/склад заказа/);
+    ctx.record.details.orderWarehouse='СПБ';
+    await error(()=>save(ctx),/пункт самовывоза/);
+    Object.assign(ctx.record.details,{method:'delivery',city:'Казань',street:'Пример, 1',feeCents:null});
+    await error(()=>save(ctx),/склад не связан/);
   });
   await t.test('Клиент оформляет только на себя. Подмена цены, фасовки или суммы запрещена',async()=>{
     const ctx=order();

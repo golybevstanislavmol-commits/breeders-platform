@@ -121,6 +121,21 @@ const availability={at:'2026-12-29T03:17:00Z',stocks:new Map([
   [999,{Варшавка:12345678}]
 ])};
 
+test('Остаток города берётся из собственной строки склада, без замены общим наличием',()=>{
+  const {balanceFor}=require('../catalogView');
+  const {stocks}=availability;
+  assert.deepEqual(balanceFor(stocks,rows[2],'Варшавка'),{state:'yes',count:42});
+  assert.deepEqual(balanceFor(stocks,rows[2],'СПБ'),{state:'no',count:0});
+  const unknown={state:'unknown',count:null};
+  assert.deepEqual(balanceFor(stocks,rows[2],'Краснодар'),unknown);
+  assert.deepEqual(balanceFor(stocks,rows[0],'internal'),unknown);
+  assert.deepEqual(balanceFor(null,rows[0],'Варшавка'),unknown);
+  assert.deepEqual(balanceFor(null,rows[2],'Варшавка'),unknown);
+  for(const row of [Object.create({СПБ:7}),{СПБ:'7'},{СПБ:-1},{СПБ:0.1},{СПБ:null}]){
+    assert.deepEqual(balanceFor(new Map([[11,row]]),sample,'СПБ'),unknown);
+  }
+});
+
 test('У обеих ролей складские остатки и их время берутся из отдельного снимка, цены остаются разными',()=>{
   for(const kind of ['breeder','owner']){
     const page=stock=>view({kind,stock},snapshot,availability);

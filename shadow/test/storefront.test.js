@@ -99,3 +99,48 @@ test('Изменение ширины окна не запускает загр�
   const js=require('node:fs').readFileSync(require.resolve('../catalogClient'),'utf8');
   assert.doesNotMatch(js,/matchMedia|innerWidth|screen\.width|orientationchange|resize|X-LL-Desktop/);
 });
+
+test('Заводчик и владелец видят остатки только своего города в каталоге, карточке и подсказках',()=>{
+  const warehouses=[{id:'Варшавка',name:'Москва'},{id:'Краснодар',name:'Краснодар'},{id:'СПБ',name:'Санкт-Петербург'}];
+  for(const role of ['owner','breeder']){
+    const {go,profile}=fixture(role);
+    Object.assign(profile,{token:'fake-token',warehouses,orderWarehouse:'Краснодар'});
+    const query='q=корм&brand=KLATZ%21&brand=Лига&page=3&stock=Варшавка&sort=cheap';
+    for(const path of [query,query+'&id=1']){
+      const {body}=go(path);
+      const form=body.match(/<form class="shop-city"[^>]*>(.*?)<\/form>/s)[1];
+      assert.match(form,/value="Краснодар" selected>Краснодар/);
+      const back=new URL(form.match(/name="returnTo" value="([^"]+)"/)[1].replaceAll('&amp;','&'),'https://example.test');
+      assert.equal(back.pathname,'/catalog');
+      assert.deepEqual(back.searchParams.getAll('brand'),['KLATZ!','Лига']);
+      assert.equal(back.searchParams.get('q'),'корм');
+      assert.equal(back.searchParams.get('sort'),'cheap');
+      assert.equal(back.searchParams.get('kind'),role);
+      assert.equal(back.searchParams.get('id'),path===query?null:'1');
+      assert.ok(!back.searchParams.has('page')&&!back.searchParams.has('stock'));
+      assert.match(body,/<dt>Краснодар<\/dt><dd class="dc-in">123 шт\./);
+      assert.match(body,/class="dc-supply">Под обеспечение/);
+      assert.doesNotMatch(body,/<dt>Москва|<dt>СПб|654 шт\.|Остатки по складам/);
+      assert.doesNotMatch(body.replace(form,''),/value="Варшавка"/);
+    }
+    const hints=go('q=клатц','suggest').body;
+    assert.match(hints,/Товары · Краснодар/);
+    assert.match(hints,/400 г · 123 шт\./);
+    assert.match(hints,/10 кг · Под обеспечение/);
+    assert.doesNotMatch(hints,/654 шт\.|fake-token|shop-city/);
+    profile.orderWarehouse='СПБ';
+    const missing=go('stock=unknown&id=1').body;
+    assert.match(missing,/<dt>Санкт-Петербург<\/dt><dd class=""><span aria-label="Нет данных">—/);
+    assert.match(missing,/Наличие уточняется/);
+    assert.doesNotMatch(missing,/123 шт\.|654 шт\./);
+    assert.doesNotMatch(go('stock=yes').body,/data-product=/);
+    assert.match(go('stock=no').body,/data-product="2"/);
+    assert.match(go('stock=unknown','list',{availability:null}).body,/data-product="1"/);
+  }
+  const {go,profile}=fixture('manager');
+  Object.assign(profile,{warehouses,orderWarehouse:'Краснодар'});
+  const {body}=go('stock=Варшавка');
+  assert.doesNotMatch(body,/shop-city/);
+  assert.match(body,/654 шт\./);
+  assert.match(body,/123 шт\./);
+});

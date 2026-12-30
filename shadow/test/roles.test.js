@@ -13,9 +13,11 @@ function fixture(t){
   store.page([{id:'17',order:{id:17,user_id:42,total:1,status:'new',items:[],details:{},manager_note:'PRIVATE'},
     related:{buyer:{id:42,name:'Private buyer',phone:'+70000000007',email:'PRIVATE'}},events:[]}]);
   store.publish({count:1,readOnly:true,source:'test'},new Date().toISOString());
-  const snapshot=build({expected:1,source:'test',readOnly:true,rows:[{id:4,sku:'ABC',name:'Тест',pack:'1 кг',brand:'Тест',
-    cents:11000,linked:true,onec_ref:randomUUID(),onec_pack:randomUUID(),onec_units:1}]},'test',Date.now());
-  const desk={options:async()=>({pickup:[],warehouses:[{id:'Москва',name:'Москва'}],managers:[{name:'Тест',id:1,revision:0,value:'1:0'}]})};
+  const snapshot=build({expected:2,source:'test',readOnly:true,rows:[4,5].map(id=>({id,sku:id===4?'ABC':'XYZ',name:'Тест '+id,pack:'1 кг',brand:'Тест',
+    cents:11000,linked:true,onec_ref:randomUUID(),onec_pack:randomUUID(),onec_units:1}))},'test',Date.now());
+  const warehouses=require('../../src/cities').stores.map(id=>({id,name:require('../../src/warehouseLabel')(id)}));
+  const desk={warehouses,options:async()=>({pickup:[],warehouses,managers:[{name:'Тест',id:1,revision:0,value:'1:0'}]}),
+    availability:()=>({stocks:new Map([[4,{Варшавка:0,СПБ:0,Краснодар:0}],[5,{Варшавка:5,СПБ:0,Краснодар:3}]]),at:snapshot.at})};
   const status={...store.status(),owner:true,readOnly:true,training:false,matched:true};
   return {store,desk,snapshot,status};
 }
@@ -96,6 +98,27 @@ test('Шесть изолированных логинов. Доступы вы�
     clients.set(role,{cookie:auth.cookie,token});
     const check=(path,code,b)=>visit(path,code,b,auth.cookie);
     const account=(await check('/account',200)).body;
+    const orderWarehouse=role==='owner'?'СПБ':'Краснодар';
+    const change={token,orderWarehouse,returnTo:'/catalog?kind='+role+'&q=XYZ&sort=cheap&page=3'};
+    assert.equal(account.includes('action="/shop-city"'),roles.shopper(role));
+    await check('/shop-city',403);
+    if(!roles.shopper(role))await check('/shop-city',403,change);
+    else{
+      assert.ok(account.includes('value="Варшавка" selected>Москва'));
+      await check('/shop-city',403,{...change,token:'wrong'});
+      await check('/shop-city',422,{...change,orderWarehouse:'Москва'});
+      await check('/shop-city',422,{...change,returnTo:'//example.org'});
+      await check('/shop-city',422,{...change,returnTo:'/catalog?kind=admin'});
+      await check('/shop-city',422,{...change,price:'1'});
+      assert.ok((await check('/catalog?id=5',200)).body.includes('>5 шт.</dd>'));
+      const changed=await check('/shop-city',303,change);
+      assert.equal(changed.to,'/catalog?kind='+role+'&q=XYZ&sort=cheap');
+      const qty=role==='owner'?0:3;
+      const result=(await check(changed.to,200)).body;
+      assert.ok(result.includes('>'+qty+' шт.</dd>')&&!result.includes('>5 шт.</dd>'));
+      await check('/cart/add',303,{kind:role,id:'5',token});
+      assert.ok((await check('/cart',200)).body.includes(' · '+qty+' шт.'));
+    }
     assert.ok(account.includes('data-home="'+role+'"'));
     assert.equal(account.split('class="ll-nav"').length,2);
     assert.match(account,/class="ll-nav"/);
@@ -177,6 +200,7 @@ test('Шесть изолированных логинов. Доступы вы�
     assert.ok((await visit(into.to+'?basic=1',200,null,into.cookie)).body.includes('name="kind" value="'+kind+'"'));
     const saved=await visit('/profile',200,null,into.cookie);
     assert.equal(saved.body.includes('Только владелец'),kind==='owner');
+    assert.ok(saved.body.includes('value="'+(kind==='owner'?'СПБ':'Краснодар')+'" selected'));
   }
   await visit('/login',401,{...secrets.get('applicant'),catalog:'auto'});
   await visit('/login',401,{...shop,role:'admin'});
@@ -213,13 +237,11 @@ test('Шесть изолированных логинов. Доступы вы�
 });
 test('Проверка выпуска не публикует данные клиентов и не сохраняет покупки',async t=>{
   const ctx=fixture(t);
-  const empty=Object.fromEntries(require('../../src/cities').stores.map(name=>[name,0]));
-  ctx.desk.availability=()=>({stocks:new Map([[4,empty]])});
   const checkout=require('../v2Checkout').checkout();
   t.after(()=>checkout.close());
   const flags=await require('../roleChecks').check({...ctx,checkout});
   assert.deepEqual(Object.keys(flags).sort(),[...roles.names,...roles.names.map(role=>role+'Account'),
-    'previewRoles','previewCustomer','previewExit',
+    'previewRoles','previewCustomer','previewExit','ownerCities','breederCities',
     'managerDefaults','leadDefaults','archivePhone','orderDetail','ownerProfile','breederProfile','ownerPurchase','breederPurchase','ownerSupply','breederSupply','applicationReview','isolated','singleRole','revocation'].sort());
   for(const [key,v] of Object.entries(flags))assert.equal(v,true,key);
   for(const role of roles.names)assert.equal(ctx.store.profiles.get(role),null);

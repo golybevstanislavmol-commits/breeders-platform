@@ -22,7 +22,7 @@ test('Формы магазина и отдела → штатный расчё�
   const phone=id=>'+7900000'+String(id).padStart(4,'0');
   const url='postgresql://test:dummy@postgres-gegq.railway.internal:5432/ligalap_v2';
   const env={SHADOW_SOURCE_URL:url,SHADOW_LIVE_URL:url,SHADOW_MODE:'mirror',SHADOW_PHONE:phone(1),
-    SHADOW_PICKUP_WAREHOUSES:JSON.stringify({Варшавка:randomUUID()})};
+    SHADOW_PICKUP_WAREHOUSES:JSON.stringify({Варшавка:randomUUID(),СПБ:randomUUID()})};
   const pass=randomUUID(),hash=bcrypt.hashSync(pass,4),read=fn=>fn(db);
   const auth=access.create(env,{read});
   const identity=async id=>{
@@ -57,7 +57,7 @@ test('Формы магазина и отдела → штатный расчё�
   const desk={
     buyers:require('../deskBuyers').create(read),
     terms:require('../deskTerms').create(read,env),
-    options:async()=>({warehouses:[{id:'Варшавка',name:'Москва'}],managers:[manager],pickup:[point]}),
+    options:async()=>({warehouses:[{id:'Варшавка',name:'Москва'},{id:'СПБ',name:'Санкт-Петербург'}],managers:[manager],pickup:[point]}),
     // Only the live 1C stock register is represented by synthetic values.
     async validate({orderWarehouse,order_manager,items}){
       assert.equal(orderWarehouse,'Варшавка');assert.equal(order_manager,manager.value);
@@ -75,6 +75,8 @@ test('Формы магазина и отдела → штатный расчё�
   const shopper=async id=>{
     const {session,orderAccess}=await identity(id);
     const role=session.role,sid=randomUUID();
+    session.personal={orderWarehouse:role==='owner'?'СПБ':'Варшавка'};
+    require('../shopCity').prepare(session,(await desk.options()).warehouses);
     const go=(path,form)=>shop.handle({session,role,kind:role,orderAccess,orders,snapshot,desk,
       checkout:engine,sid,current:()=>true,path,post:!!form,b:form&&{...form,kind:role,token:session.token},
       send:(status,body)=>({status,body}),redirect:location=>({status:303,location})});
@@ -113,6 +115,10 @@ test('Формы магазина и отдела → штатный расчё�
     assert.ok(card.includes(phone(4)));
     assert.match(card,/300,15 ₽/);
     assert.ok((await client.go('/purchases')).body.includes(result.location));
+    const {details}=await one('SELECT details FROM v2.orders WHERE id=101');
+    assert.equal(details.orderWarehouse,'Варшавка');
+    assert.equal(details.warehouseRef,JSON.parse(env.SHADOW_PICKUP_WAREHOUSES).Варшавка);
+    assert.equal(details.managerRef,undefined);
     await client.go('/checkout',shipping);
     assert.equal(await count(),1);
     assert.equal((await one("SELECT state FROM v2.queue WHERE order_id=101 AND target='bank'")).state,'held');
@@ -124,6 +130,11 @@ test('Формы магазина и отдела → штатный расчё�
     assert.equal(result.location,'/v2/orders/'+owner.key,result.body?.match(/role="alert">([^<]+)/)?.[1]);
     const html=await checkReceipt(owner,owner.key,'KM-000102');
     assert.match(html,/Тестовая, 2, кв. 7/);assert.match(html,/без доставки/);
+    const {details}=await one('SELECT details FROM v2.orders WHERE id=102');
+    assert.equal(details.city,'Москва');
+    assert.equal(details.orderWarehouse,'СПБ');
+    assert.equal(details.warehouseRef,JSON.parse(env.SHADOW_PICKUP_WAREHOUSES).СПБ);
+    assert.equal(details.managerRef,undefined);
     assert.equal(await receipts.receipt(db,client.orderAccess,owner.key,env),null);
     assert.equal((await one("SELECT state FROM v2.queue WHERE order_id=102 AND target='onec'")).state,'held');
   });

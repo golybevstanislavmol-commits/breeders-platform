@@ -19,7 +19,8 @@ async function setup(t){
   publish();
   const snapshot=build({expected:1,source:'test',readOnly:true,rows:[{id:11,sku:'S',name:'Корм',
     cents:10900,pack:'10 кг',linked:true,onec_ref:randomUUID(),onec_pack:randomUUID(),onec_units:1}]},'test',Date.now());
-  const desk={options:async()=>({warehouses:[{id:'Варшавка',name:'Москва'}],
+  const warehouses=[{id:'Варшавка',name:'Москва'},{id:'СПБ',name:'Санкт-Петербург'}];
+  const desk={warehouses,options:async()=>({warehouses,
     managers:[{id:1,name:'Менеджер',value:'1:0'}],pickup:[]}),stocks:async()=>new Map()};
   const auth={id:'25',epoch:'2'},creds={phone:'admin',password:'test'};
   const access={current:async user=>user.id===auth.id&&user.epoch===auth.epoch,
@@ -116,6 +117,8 @@ test('Обычные действия покупателя из зеркала, 
   await request('/preview',303,{action:'start',subject:'u7',role:'breeder',token});
   const page=await request('/account');
   assert.match(page.html,/Питомник 7/);
+  await request('/shop-city',303,{token:page.token,orderWarehouse:'СПБ',returnTo:'/catalog'});
+  assert.ok((await request('/catalog')).html.includes('value="СПБ" selected'));
   assert.match(page.html,/Заказ № 7/);
   assert.doesNotMatch(page.html,/Создан в Shadow|Посторонний|Повторить заказ/);
   const orders=await request('/purchases');
@@ -181,13 +184,16 @@ test('Заявка, решение, корзина и избранное раб�
   assert.match((await request('/application')).html,/Одобрена/);
   await enter('owner');
   await request('/cart/add',303,{token:current,kind:'owner',id:11});
+  await request('/shop-city',303,{token:current,orderWarehouse:'СПБ',returnTo:'/cart'});
   await request('/profile',303,{token:current,action:'favorite',id:11});
   const ownerToken=current;
   await enter('breeder');
   await request('/cart/add',403,{token:ownerToken,kind:'breeder',id:11});
+  assert.ok((await request('/cart')).html.includes('value="Варшавка" selected'));
   assert.doesNotMatch((await request('/cart')).html,/Корм/);
   await enter('owner');
   const body=(await request('/catalog')).html;
+  assert.ok(body.includes('value="СПБ" selected'));
   assert.match(body,/class="dc-amount">109 ₽/);
   assert.match(body,/value="favorite" aria-pressed="true"/);
   assert.match((await request('/cart')).html,/Корм/);

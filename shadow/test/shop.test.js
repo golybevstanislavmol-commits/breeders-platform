@@ -35,6 +35,80 @@ function fixture(kind='owner'){
   return {ctx,session,point,purchases,snapshot,p:snapshot.products[0],go,add,review};
 }
 
+function byCity(role){
+  const f=fixture(role);
+  const {session,ctx,point}=f;
+  session.warehouses=[{id:'Варшавка',name:'Москва'},{id:'СПБ',name:'Санкт-Петербург'},{id:'Краснодар',name:'Краснодар'}];
+  session.orderWarehouse='СПБ';
+  ctx.availability={stocks:new Map([[11,{Варшавка:89,СПБ:1,Краснодар:0}]])};
+  ctx.desk.options=async()=>({pickup:[point,{...point,point:'Пункт на Невском',city:'Санкт-Петербург'}]});
+  return f;
+}
+
+test('В корзине и при оформлении видны только остаток и дефицит выбранного города. Повтор пересчитывает их',async()=>{
+  for(const kind of ['owner','breeder']){
+    const {go,add,review,session,ctx}=byCity(kind);
+    await add();await add();await add();
+    for(const path of ['/cart','/checkout']){
+      const {body}=await go(path);
+      assert.ok(body.includes('name="returnTo" value="'+path+'"'));
+      assert.match(body,/value="СПБ" selected>Санкт-Петербург/);
+      assert.match(body,/Санкт-Петербург · 1 шт\. · Под обеспечение · 2 из 3 шт\./);
+      assert.doesNotMatch(body,/Москва · 89 шт|Краснодар · 0 шт|По складам|Тестовый пункт/);
+      if(path==='/checkout')assert.match(body,/Пункт на Невском/);
+    }
+    assert.equal((await go('/checkout',await review())).location,'/purchases');
+    session.orderWarehouse='Краснодар';
+    assert.equal((await go('/cart',await repeatForm(go))).location,'/cart');
+    for(const path of ['/cart','/checkout']){
+      const {body}=await go(path);
+      assert.match(body,/Краснодар · 0 шт\. · Под обеспечение · 3 из 3 шт\./);
+      assert.doesNotMatch(body,/Москва · 89 шт|Санкт-Петербург · 1 шт|name="point"|Пункт на Невском/);
+    }
+    const first=(await go('/purchases')).body;
+    assert.match(first,/Санкт-Петербург · 1 шт/);
+    assert.doesNotMatch(first,/Краснодар/);
+    assert.equal(session.shop.history[0].orderWarehouse,'СПБ');
+    session.orderWarehouse='Варшавка';
+    for(const path of ['/cart','/checkout']){
+      const {body}=await go(path);
+      assert.match(body,/Москва · 89 шт\./);
+      assert.doesNotMatch(body,/Под обеспечение|По складам/);
+    }
+    session.orderWarehouse='Краснодар';
+    ctx.availability.stocks.set(11,{Варшавка:89,СПБ:1});
+    for(const path of ['/cart','/checkout']){
+      const {body}=await go(path);
+      assert.match(body,/Краснодар · Наличие уточняется/);
+      assert.doesNotMatch(body,/Под обеспечение|89 шт|Санкт-Петербург · 1 шт/);
+    }
+    ctx.availability.stocks.set(11,{Варшавка:89,СПБ:1,Краснодар:0});
+    assert.equal((await go('/checkout',{...await review(),method:'delivery',city:'Сочи',street:'Тест, 2'})).location,'/purchases');
+    assert.equal(session.shop.history[0].orderWarehouse,'Краснодар');
+    assert.match((await go('/purchases')).body,/Курьером · Сочи/);
+  }
+});
+
+test('Старое подтверждение, подмена склада и смена города во время расчёта не приводят к заказу',async()=>{
+  const {go,add,review,session,ctx,purchases}=byCity('owner');
+  await add();
+  const stale=await review();
+  assert.equal(session.shop.quote.orderWarehouse,'СПБ');
+  assert.equal((await go('/checkout',{...stale,orderWarehouse:'Варшавка'})).status,400);
+  session.orderWarehouse='Варшавка';
+  assert.equal((await go('/checkout',stale)).status,409);
+  assert.equal(purchases.length,0);
+  const next=await review();
+  const place=ctx.checkout.place;
+  ctx.checkout.place=async input=>{
+    session.orderWarehouse='СПБ';
+    return place(input);
+  };
+  assert.equal((await go('/checkout',next)).status,409);
+  assert.equal(session.shop.history.length,0);
+  assert.equal(size(session),1);
+});
+
 test('Корзина принимает только действующие фасовки и цены профиля',async()=>{
   const {go,session,p,ctx,add,snapshot}=fixture();
   p.owner=125099;

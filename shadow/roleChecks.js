@@ -163,6 +163,16 @@ async function check({desk,store,snapshot,status,checkout,index}){
     ['/manager/v2-orders/clients','/manager/v2-orders/new','/search','/applications'].every(path=>!allowed(role,path,true)));
   const availability=desk.availability?.(snapshot);
   const eligible=p=>p.linked&&p.breeder>0&&p.breeder===p.owner&&p.breeder<100000000;
+  if(desk.warehouses?.length){
+    const cities=desk.warehouses;
+    const mixed=availability&&snapshot.products.find(p=>{
+      if(!eligible(p))return false;
+      const counts=cities.map(w=>availability.stocks.get(p.id)?.[w.id]);
+      return counts.every(Number.isSafeInteger)&&counts.includes(0)&&counts.some(n=>n>0);
+    });
+    for(const role of names.filter(shopper))out[role+'Cities']=!!mixed&&
+      await cityCheck({snapshot,availability,role,token,pack:mixed,options,cities});
+  }
   const empty=availability&&snapshot.products.find(p=>eligible(p)&&
     require('./catalogView').balanceFor(availability.stocks,p).state==='no');
   const pack=empty||snapshot.products.find(eligible);
@@ -195,6 +205,37 @@ async function check({desk,store,snapshot,status,checkout,index}){
   }
   return Object.fromEntries(Object.entries(out).map(([key,passed])=>[key,passed===true]));
 }
+// Follow a single pack through every configured warehouse, comparing
+// the displayed quantities with the unmodified feed. No order is submitted.
+async function cityCheck({snapshot,availability,role,token,pack,options,cities}){
+  const city=require('./shopCity'),{handle}=require('./shop');
+  if(JSON.stringify(cities)!==JSON.stringify(options.warehouses))return false;
+  const id=String(pack.id);
+  const profile={role,token,personal:{favorites:[pack.id],entries:[]},favorites:[pack.id]};
+  city.prepare(profile,cities);
+  const step=(path,b)=>handle({path,session:profile,kind:role,role,post:!!b,b,snapshot,availability,
+    desk:{options:async()=>options},checkout:{place:()=>{throw Error('read only')}},current:()=>true,
+    send:(code,body)=>code===200?body:'',redirect:to=>to});
+  if(await step('/cart/add',{kind:role,id,token})!=='/cart')return false;
+  for(const w of cities){
+    let saved;
+    if(city.change({profile,b:{token,orderWarehouse:w.id,returnTo:'/cart'},save:data=>{saved=data},
+      redirect:to=>to,send:()=>false})!=='/cart'||saved?.orderWarehouse!==w.id)return false;
+    const n=availability.stocks.get(pack.id)[w.id];
+    const filtered=require('./catalogSearch').search(snapshot,role,{stock:'yes'},availability.stocks,w.id);
+    if(!filtered.list.every(p=>availability.stocks.get(p.id)?.[w.id]>0))return false;
+    const detail=views.catalog({snapshot,role,token,profile,availability,query:new URLSearchParams({kind:role,id})});
+    const favorites=dashboard.show({path:'/profile',profile,snapshot,availability,send:(code,body)=>code===200?body:''});
+    if(![detail,favorites].every(body=>body.includes('<dt>'+w.name+'</dt>')&&
+      body.includes('>'+n.toLocaleString('ru-RU')+' шт.</dd>')&&!body.includes('Остатки по складам')))return false;
+    for(const path of ['/cart','/checkout']){
+      const body=await step(path);
+      if(!body.includes('action="/shop-city"')||!body.includes(w.name+' · '+n+' шт.')||
+         (n===0)!==body.includes('Под обеспечение'))return false;
+    }
+  }
+  return true;
+}
 // Fixed control queries only. The private verifier never gets page content,
 // product identifiers from the mirror, or any session/identity material.
 function desktop({snapshot,desk}){
@@ -215,7 +256,7 @@ function desktop({snapshot,desk}){
   });
   const offer=products(snapshot,{q:'34100028'},availability?.stocks).items.find(p=>p.sku==='34100028');
   const filter=products(snapshot,{q:'клатц',facets:'1'},availability?.stocks);
-  return {smartCount:count,manager:page.includes('dc-card')&&page.includes('dc-filters')&&!page.includes('action="/cart/add"'),
+  return {smartCount:count,cities:desk.warehouses?.length||0,manager:page.includes('dc-card')&&page.includes('dc-filters')&&!page.includes('action="/cart/add"'),
     shoppers:site,stock:page.includes('Остатки по складам'),facets:filter.total>0&&filter.groups.length>0,
     manual:offer?.manualPrice===true&&offer.price===0,isolated:view('applicant',q)===''};
 }

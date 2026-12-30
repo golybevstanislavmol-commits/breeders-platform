@@ -329,7 +329,7 @@ function web({store,desk,history,status,catalog=()=>null,photos,audit=()=>null,i
       return send(200,loginPage(false,null,path==='/history/review'?'admin':null,path));
     if(!training&&!post&&!session&&(path==='/preview'||adminFilters))return send(200,loginPage(false,null,'admin',path));
     if(!session&&link)return send(200,loginPage(false,null,link));
-    if(!training&&!session&&!post&&(path==='/profile'||favoritesPage))return send(200,loginPage(false,null,null,path));
+    if(!training&&!session&&!post&&(path==='/profile'||path==='/clients'||favoritesPage))return send(200,loginPage(false,null,null,path));
     if(!session&&desk&&!training&&!post&&(roles.shortcuts.test(path)||path.startsWith(v2.base+'/new?'))){
       const resume=repeats.oldPath(path);
       return resume?send(200,loginPage(false,'manager',null,resume)):send(400);
@@ -347,7 +347,7 @@ function web({store,desk,history,status,catalog=()=>null,photos,audit=()=>null,i
       const dest=checkout&&b.catalog==='manager'?'manager':b.catalog==='auto'?'auto':catalogRole(b.catalog);
       const resume=!training&&review==='admin'&&(b.resume==='/preview'||b.resume===catalogPreferences.path||history&&b.resume==='/history/review')?b.resume:
         !training&&history&&b.resume==='/history/report'?b.resume:
-        !dest&&!training&&['/profile','/favorites','/app/site'].includes(b.resume)?b.resume:
+        !dest&&!training&&['/profile','/favorites','/app/site','/clients'].includes(b.resume)?b.resume:
         dest==='manager'&&b.resume&&(b.resume===v2.base||b.resume.startsWith(v2.base+'/new?'))?repeats.oldPath(b.resume):null;
       const name=b.phone?.trim();
       // Keep the identifier in this no-store response only. Never pass the
@@ -368,7 +368,7 @@ function web({store,desk,history,status,catalog=()=>null,photos,audit=()=>null,i
       }
       if(training)return enter(identity,'/');
       if(resume==='/preview'||resume==='/history/review'||resume===catalogPreferences.path)return enter(identity,resume);
-      if(['/history/report','/profile','/favorites','/app/site'].includes(resume))return enter(identity,roles.allowed(identity.role,resume,false)?resume:null);
+      if(['/history/report','/profile','/favorites','/app/site','/clients'].includes(resume))return enter(identity,roles.allowed(identity.role,resume,false)?resume:null);
       if(dest==='manager')return enter(identity,resume||v2.base);
       if(dest==='auto')return enter(identity,'/catalog');
       return enter(identity,dest?'/catalog?kind='+dest:b.start==='account'?'/account':null);
@@ -437,12 +437,20 @@ function web({store,desk,history,status,catalog=()=>null,photos,audit=()=>null,i
         return send(200,JSON.stringify({ticket,quote:{matched,price,min,freeFrom,belowMinimum,dates,reason}}),'application/json');
       }
       if(adminFilters)return catalogPreferences.handle({session,snapshot:catalog(),profiles:store.profiles,post,b,nonce:scriptNonce(),send,redirect});
+      const clientFor=desk&&checkout?key=>require('./deskLookup').client(store,key,desk.buyers):null;
+      if(path==='/clients'){
+        const index=history?.current();
+        return require('./clients').handle({clientFor,orderCards:desk?.buyers?.orderCards,index,session,post,b,send,phoneNonce:scriptNonce(),
+          current:()=>session===sessions.get(sid)&&session.expires>clock()&&history?.current()===index});
+      }
       if(history&&path.startsWith('/history/'))return require('./historyView').handle({
-        history,members,session,path,post,b,send,redirect,phoneNonce:scriptNonce()});
+        history,members,session,path,post,b,send,redirect,phoneNonce:scriptNonce(),
+        clientFor,
+        current:()=>session===sessions.get(sid)&&session.expires>clock()});
       if(path==='/roles')return accounts.manage({session,post,b,send,redirect});
       const applicationBox=accounts.applicationBox(session.identity,session.identity.live?(session.application??={}):session.application);
       if(path==='/applications')return require('./cabinets').reviewApplication({session,post,b,send,redirect,applicationBox});
-      if(path==='/team')return require('./cabinets').team({store,status:status(),session,send});
+      if(path==='/team')return require('./cabinets').team({store,status:status(),session,send,index:history?.current()});
       profile.hasArchive=!!history;
       profile.hasSites=role==='breeder'&&!!kennel&&!!sites?.health().ready&&
         (!!session.identity.live||!!session.customer||['shadow.breeder','acting.breeder'].includes(session.identity.id));
@@ -517,7 +525,7 @@ function web({store,desk,history,status,catalog=()=>null,photos,audit=()=>null,i
           counts:editor?require('./shop').counts(profile,requestCatalog??catalog()):undefined});
       }
       const changed=(to,snapshot)=>catalogAction?send(200,require('./storefront').action({
-        snapshot,profile,role,token:t,id:b.id
+        snapshot,profile,role,token:t,id:b.id,detail:req.headers['x-ll-detail']==='1'
       }).content):redirect(to);
       if(!post&&path.startsWith('/v2/orders/')){
         if(!orderAccess||!orders)return send(404);
@@ -562,7 +570,7 @@ function web({store,desk,history,status,catalog=()=>null,photos,audit=()=>null,i
         }else if(roles.shopPaths.has(path)){
           const snapshot=catalog();
           const current=()=>session===sessions.get(sid)&&session.expires>clock()&&(!selected||selected.current());
-          return require('./shop').handle({session:profile,orderAccess,orders,role,kind,path,post,b,snapshot,historyFilter,cityNonce,
+          return require('./shop').handle({session:profile,orderAccess,orders,role,kind,path,post,b,snapshot,cityNonce,
             availability:snapshot&&desk?.availability?.(snapshot),checkout,desk,sid,send,
             redirect:to=>changed(to,snapshot),current,storage,cartUpdate,catalogAction})
             .catch(()=>send(503,'Не удалось проверить заказ. Обновите корзину и повторите попытку.','text/plain'));
@@ -686,8 +694,8 @@ function web({store,desk,history,status,catalog=()=>null,photos,audit=()=>null,i
       const index=!manager&&history?.current();
       const source=sourceFilter?.[1]||b?.source||'all';
       if(!['all','archive','site'].includes(source))return send(422);
-      const result=index?index.list(q,page,source):source==='archive'?{rows:[],total:0}:store.list(q,page);
-      const recent=!q&&page===1&&source!=='archive'&&orders&&orderAccess&&await orders.recent(orderAccess);
+      const result=index?index.list(q,page,'all'):store.list(q,page);
+      const recent=!q&&page===1&&orders&&orderAccess&&await orders.recent(orderAccess);
       if(session!==sessions.get(sid)||session.expires<=clock())return send(403);
       return send(200,views.list({status:status(),...result,archiveWaiting:!!history&&!manager&&!index,q,page,token:t,manager,phoneNonce:scriptNonce(),
         recent,role:training?null:role,trials:checkout&&store.trials?.().filter(r=>roles.visible(r,role))}));

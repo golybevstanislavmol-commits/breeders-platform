@@ -18,7 +18,7 @@ function reportAccess(history){
     const session={role,identity:{role},token:randomUUID()};
     const status=views.handle({history,path,post:false,session,send:(code,body)=>
       code===200&&body.includes('Оборот за всё время')?200:code===403&&!body?403:0});
-    const link=roles.staff(role)&&views.controls({source:'archive'},role).content.includes('href="'+path+'"');
+    const link=roles.staff(role)&&views.controls({},role).content.includes('href="'+path+'"');
     out[role]=roles.allowed(role,path,false)===expected&&!roles.allowed(role,path,true)&&
       link===expected&&status===(expected?200:403)?status:0;
   }
@@ -35,9 +35,11 @@ function managerCheck(data,live,docs,store){
   const {html,rub}=require('./view').helpers;
   const page=views.report(live).content;
   const metric=(label,value)=>page.includes(html`<dt>${label}</dt><dd>${value.toLocaleString('ru-RU')}</dd>`.content);
-  const rendered=metric('С менеджером 1С',report.assigned)&&metric('Без менеджера',report.missing)&&
-    metric('В продажах',sales.length)&&metric('Вне продаж',docs.length-sales.length)&&
-    page.includes(html`Оборот архива · <strong>${rub(sales.reduce((n,e)=>n+e.total,0))}</strong>`.content);
+  const allSales=live.visible.filter(e=>e.sale);
+  const assigned=live.visible.filter(e=>e.manager?.trim()&&(e.origin==='site'||e.managerRef)).length;
+  const rendered=metric('С менеджером 1С',assigned)&&metric('Без менеджера',live.visible.length-assigned)&&
+    metric('В продажах',allSales.length)&&metric('Вне продаж',live.visible.length-allSales.length)&&
+    page.includes(html`<h2>Оборот за всё время</h2><strong>${rub(allSales.reduce((n,e)=>n+e.total,0))}</strong>`.content);
   const session={role:'manager',token:randomUUID()};
   const exactShown=exact.filter(e=>e.manager&&views.row(e).content.includes(html`<small>${e.manager}</small>`.content)&&
     views.archive(e,live,session,'').content.includes(html`Менеджер 1С · ${e.manager}`.content)).length;
@@ -55,7 +57,7 @@ function managerCheck(data,live,docs,store){
     fingerprint:digest(docs.map(e=>e.order.ref+':'+e.managerRef)),
     salesFingerprint:digest(sales.map(e=>e.order.ref+':'+e.total)),
     preserved:!changed&&live.visible.length===prior.visible.length&&prior.duplicates===live.duplicates,
-    balanced:sum('documents')===docs.length&&sum('archive')===sales.length&&
+    balanced:sum('orders')===live.visible.length&&sum('documents')===docs.length&&sum('archive')===sales.length&&
       sum('site')===live.visible.filter(e=>e.origin==='site'&&e.sale).length&&
       sum('total')===live.visible.reduce((n,e)=>n+(e.sale?e.total:0),0)
   };
@@ -66,6 +68,19 @@ async function check({history,store,snapshot,desk}){
   const docs=live.visible.filter(e=>e.origin==='archive'),sites=live.visible.length-docs.length;
   out.managers=managerCheck(data,live,docs,store);
   out.reportAccess=reportAccess(history);
+  const clients=require('./clients');
+  const target=live.visible.find(e=>e.uid&&e.number==='100')||live.visible.find(e=>e.uid);
+  const found=target&&clients.directory(live,'№ '+target.number).some(u=>u.id===target.uid);
+  const directory=clients.directory(live);
+  out.clients={count:directory.length,unique:new Set(directory.map(u=>u.subject)).size===directory.length,
+    byNumber:!!found,matched100:target?.number==='100'&&!!found};
+  for(const role of ['manager','lead']){
+    const who={role,token:randomUUID()};
+    out.clients[role]=await clients.handle({index:live,session:who,post:true,b:{q:'№ '+target?.number},
+      clientFor:desk?.buyers?.client,orderCards:desk?.buyers?.orderCards,current:()=>true,
+      send:(code,html)=>code===200&&html.includes('data-section="clients"')&&
+        html.includes('href="/history/u'+target?.uid+'"')&&html.includes('new?subject=u'+target?.uid+'"')});
+  }
   const multi=[...live.groups.values()].filter(g=>g.length>1);
   Object.assign(out,{archive:docs.length,sites,groups:live.groups.size,matchedGroups:multi.filter(g=>live.candidates(g[0]).length).length,
     registered:live.users.size,staffOnly:live.cards.size-live.users.size,managerKnown:docs.filter(e=>e.manager).length,
@@ -122,7 +137,7 @@ async function check({history,store,snapshot,desk}){
   const rows=purchases(linked,user.id,snapshot);
   for(const kind of ['breeder','owner']){
     const session={role:kind,token,purchases:rows};
-    const args={session,token,kind,role:kind,path:'/purchases',historyFilter:'archive',snapshot,current:()=>true};
+    const args={session,token,kind,role:kind,path:'/purchases',snapshot,current:()=>true};
     const visible=await shop.handle({...args,send:(code,html)=>code===200&&html.includes('name="ref" value="'+e.ref+'"')});
     const copied=await shop.handle({...args,path:'/cart',post:true,b:{token,kind,action:'repeatPurchase',ref:e.ref},
       send:()=>false,redirect:to=>to==='/cart'});

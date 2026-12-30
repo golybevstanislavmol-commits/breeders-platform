@@ -64,3 +64,16 @@ test('Проверка не авторизуется при неполных д�
   assert.deepEqual(await check(ctx),{ok:false,failed:'ready'});
   assert.deepEqual(ctx.calls,[]);
 });
+
+test('Теневая проверка обеих ролей использует текущий размер групповой упаковки и обычный checkout',async()=>{
+  const ctx=fixture();
+  const p=ctx.catalog().products[1];
+  Object.assign(p,{boxSize:28,sku:'231251',pack:'75 г'});
+  const result=await check(ctx);
+  assert.equal(result.ok,true,JSON.stringify(result));
+  for(const role of ['breeder','owner'])for(const width of ['mobile','desktop']){
+    assert.equal(result[role][width].group,28);
+    assert.equal(result[role][width].pieces,57);
+  }
+  assert.deepEqual(ctx.calls,[]);
+});

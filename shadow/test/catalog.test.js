@@ -21,7 +21,7 @@ test('Полный срез V1 · обе роли получают одну це
   assert.doesNotMatch(JSON.stringify(snap),/internal|secret|not for output/);
   assert.deepEqual(summary(snap),{readOnly:true,syncedAt:new Date(now).toISOString(),stale:false,
     expected:2,products:2,illustrated:2,covers:2,galleryImages:2,galleries:0,
-    groups:1,grouped:2,packLabels:2,breeder:2,owner:2,equal:2});
+    groups:1,showboxProducts:0,grouped:2,packLabels:2,breeder:2,owner:2,equal:2});
   for(const bad of [{readOnly:false},{source:'other'},{expected:3},{rows:[product,product]},
     {rows:[{...product,cents:'0'}],expected:1}])assert.throws(()=>build({...make(),...bad},'db',now));
 });

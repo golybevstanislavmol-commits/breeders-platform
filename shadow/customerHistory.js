@@ -2,14 +2,10 @@
 // Only display the projection prepared for this customer. A reference posted
 // by the browser must never be used to look up an order in a shared store.
 const {html,rub,time}=require('./view').helpers;
-const origins={all:'Все',site:'Сайт',archive:'Архив 1С'};
 const stamp=r=>Date.parse(r.date)||0;
 function purchases(session){
   const rows=session.purchases===undefined?session.shop?.history:session.purchases;
   return (rows||[]).filter(r=>r.mirrored).sort((a,b)=>stamp(b)-stamp(a));
-}
-function source(order){
-  return order.origin==='archive'?origins.archive:origins.site;
 }
 function valid(order){
   return order?.mirrored===true&&typeof order.ref==='string'&&
@@ -53,10 +49,8 @@ function productFor(order,item,catalog){
   const target=matches[0].p,p=catalog.get(target.id);
   return p&&target.sku===p.sku&&target.pack===p.pack?p:null;
 }
-function view(session,kind,snapshot,hidden,filter,trials){
+function view(session,kind,snapshot,hidden,{trials,recent}={}){
   const rows=purchases(session);
-  const active=Object.hasOwn(origins,filter)?filter:'all';
-  const selected=rows.filter(order=>active==='all'||(order.origin||'site')===active);
   const catalog=new Map(snapshot?.products?.map(p=>[p.id,p]));
   const brands=new Set(snapshot?.products?.map(p=>p.brand));
   function render(item,order){
@@ -70,7 +64,7 @@ function view(session,kind,snapshot,hidden,filter,trials){
   }
   function card(order){
     return html`<article class="panel shop-history">
-      <div class="heading"><div><small>${source(order)} · ${time(order.date)}</small><h2>Заказ № ${order.number}</h2></div>
+      <div class="heading"><div><small>${time(order.date)}</small><h2>Заказ № ${order.number}</h2></div>
         <span class="tag">${order.statusLabel}</span></div>
       ${(order.receiving||order.payment)&&html`<p>${[order.receiving,order.payment].filter(Boolean).join(' · ')}</p>`}
       ${order.items.length?html`<details class="shop-composition">
@@ -87,15 +81,10 @@ function view(session,kind,snapshot,hidden,filter,trials){
         </form>`:html`<p>Нет доступных товаров для повтора. ${replacement(kind,brands,order.reorder)}</p>`)}
     </article>`;
   }
-  return html`${session.statistics&&html`<details class="shop-statistics">
+  return html`${recent}${session.statistics&&html`<details class="shop-statistics">
       <summary>Статистика покупок</summary>${session.statistics}</details>`}
     ${trials&&html`<details class="shop-trials" ${trials.open&&'open'}><summary>Пробные заказы · ${trials.count}</summary>${trials.body}</details>`}
-    <nav class="shop-sources" aria-label="Источник заказа">
-      ${Object.entries(origins).map(([value,title])=>html`
-        <a href="/purchases?source=${value}" ${value===active&&html`aria-current="page"`}>${title}</a>`)}
-    </nav>
-    ${selected.length?selected.map(card):html`<section class="panel"><h2>Заказов пока нет</h2>
-      ${active==='all'?html`<p><a href="/catalog?kind=${kind}">В каталог</a></p>`:
-        html`<p><a href="/purchases?source=all">Показать все заказы</a></p>`}</section>`}`;
+    ${rows.length?rows.map(card):!recent?.content&&html`<section class="panel"><h2>Заказов пока нет</h2>
+      <p><a href="/catalog?kind=${kind}">В каталог</a></p></section>`}`;
 }
-module.exports={purchases,source,forRepeat,eligible,repeatable,repeatFields,productFor,replacement,view};
+module.exports={purchases,forRepeat,eligible,repeatable,repeatFields,productFor,replacement,view};

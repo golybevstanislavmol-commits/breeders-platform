@@ -125,6 +125,14 @@ function create(source){
       const conflict=!!full&&(items.length>0||(await db.query(phoneInUse,[full])).rows[0].used);
       return {items,conflict};
     }),
+    // Recheck only the visible directory page, in a single snapshot.
+    orderCards:subjects=>source(async db=>{
+      const keys=subjects.filter(subjectOK);
+      if(!keys.length||keys.length>25)return [];
+      const {rows}=await db.query(`${directory}
+        SELECT ${buyerFields} FROM active b WHERE b.subject=ANY($1::text[]) OR 'u'||b.profile=ANY($1::text[])`,[keys]);
+      return rows.map(profile).filter(Boolean).map(p=>p.card);
+    }),
     client:subject=>source(async db=>{
       const selected=await select(db,subject);
       return selected?(await cards(db,[selected]))[0]:null;
@@ -150,7 +158,7 @@ function create(source){
       const selected=await select(db,subject);
       if(!selected)return [];
       const {rows}=await db.query(heads,[selected.card.subject]);
-      return rows.map(r=>({ref:'a'+r.id,label:'1С № '+r.num,day:r.day}));
+      return rows.map(r=>({ref:'a'+r.id,label:'№ '+r.num,day:r.day}));
     }),
     archive:(ref,subject)=>source(async db=>{
       if(!valid(ref,/^a[1-9]\d{0,9}$/))return null;
@@ -161,7 +169,7 @@ function create(source){
       const items=doc.items.filter(l=>l&&!l.cancelled&&l.qty>0)
         .map(({ref,variantRef,packRef,pack,qty})=>({ref,variantRef,packRef,pack,qty}));
       if(!items.length)return null;
-      return {client:(await cards(db,[selected]))[0],items,details:{},label:'1С № '+doc.num};
+      return {client:(await cards(db,[selected]))[0],items,details:{},label:'№ '+doc.num};
     })
   };
 }

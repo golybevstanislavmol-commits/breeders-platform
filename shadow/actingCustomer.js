@@ -6,8 +6,7 @@ const lookup=require('./deskLookup');
 const {buyerOf,priorAddresses}=require('./v2Checkout');
 const {shopper}=require('./roles');
 const {amounts}=require('./amount');
-const {html,time,rub,orderStage}=require('./view').helpers;
-const {thumb}=require('./catalogView');
+const {orderStage}=require('./view').helpers;
 
 const text=v=>typeof v==='string'?v.trim():'';
 const identity=buyer=>buyer.id+'/'+buyer.phone;
@@ -97,23 +96,7 @@ function resolve(store,subject,selectedRole){
 // Prices and totals always come from the order. A current catalog match
 // may supply a public photo and product link, never a replacement price.
 function historyView(history,kind,snapshot){
-  const catalog=new Map(snapshot?.products?.map(p=>[p.id,p]));
-  function render(item){
-    const p=catalog.get(item.id);
-    const match=p&&item.sku&&item.sku===p.sku&&(!item.pack||item.pack===p.pack);
-    return html`<li>${match&&thumb(html,p)}<div>${match?
-      html`<a href="/catalog?kind=${kind}&amp;id=${p.id}">${item.name}</a>`:item.name}
-      <small>${[item.pack,item.sku&&'Арт. '+item.sku,item.qty!=null&&item.qty+' × '+rub(item.unit)].filter(Boolean).join(' · ')}</small>
-      </div><strong>${rub(item.sum)}</strong></li>`;
-  }
-  return html`<p>Заказы клиента с сайта · ${history.length}</p>
-    ${history.map(r=>html`<article class="panel shop-history">
-      <div class="heading"><h2>Заказ № ${r.number}</h2><span class="tag">${r.statusLabel}</span></div>
-      <p>${[time(r.date),r.receiving,r.payment].filter(Boolean).join(' · ')}</p>
-      <ul class="shop-summary">${r.items.map(render)}</ul>
-      ${r.provisional?html`<p>Стоимость доставки уточняется</p>`:r.fee>0&&html`<p>Доставка · ${rub(r.fee)}</p>`}
-      <div class="shop-total"><strong>${r.provisional?'Предварительно':'Итого'}</strong><strong>${rub(r.total)}</strong></div>
-    </article>`)}`;
+  return require('./customerHistory').view({readOnly:true,purchases:history},kind,snapshot);
 }
 
 module.exports={search,resolve,historyView,purchase};

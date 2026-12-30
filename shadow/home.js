@@ -41,20 +41,20 @@ function staffOrders(profile,index,store,nonce){
       <input type="search" name="q" data-phone="search" aria-label="Поиск заказов" maxlength="120" placeholder="Телефон, имя или № заказа">
     </form>${nonce&&html`<script src="/deskPhone.js" nonce="${nonce}" defer></script>`}
   </div>
-  ${!recent.length&&html`<p>Здесь появятся новые заказы по мере обновления архива.</p>`}
+  ${!recent.length&&html`<p>Здесь появятся новые заказы после обновления данных.</p>`}
   <ul>${recent.map(e=>{
     const url='/manager/v2-orders/new?repeat=';
     if(e.origin==='archive'){
       const canRepeat=e.uid&&index.cards.has(e.uid)&&e.lines.some(l=>!l.cancelled);
-      return entry({title:e.order.name||e.order.kennel||'Покупатель не указан',sub:'№ '+e.number+' · Архив 1С',
+      return entry({title:e.order.name||e.order.kennel||'Покупатель не указан',sub:'№ '+e.number,
         url:'/history/'+e.ref,amount:rub(e.total),at:e.date,status:e.statusLabel,
         action:canRepeat&&html`<a class="ll-again" href="${url+e.ref}&amp;subject=u${e.uid}">${repeat}</a>`});
     }
     const row=e.row;
     if(!row||row.removed)return '';
     const o=row.order,due=amounts(o);
-    const kind=roles.shopper(o.details?.kind)?roles.title(o.details.kind):'Сайт';
-    return entry({title:buyerOf(row).name||'Покупатель не указан',sub:'№ '+row.id+' · '+kind,
+    const kind=roles.shopper(o.details?.kind)?roles.title(o.details.kind):'';
+    return entry({title:buyerOf(row).name||'Покупатель не указан',sub:'№ '+row.id+(kind?' · '+kind:''),
       url:'/orders/'+row.id,amount:due&&!due.provisional?rub(due.total):'Уточняется',at:o.created_at,status:orderStage(o),
       action:desk.buyerOf(row)&&o.items?.length>0&&html`<a class="ll-again" href="${url+row.id}">${repeat}</a>`});
   })}</ul>
@@ -74,7 +74,7 @@ function ownOrders(profile,snapshot){
     ${!recent.length&&html`<div class="ll-first"><span class="ll-tile">${icon('package',27)}</span>
       <div><h3>Покупок пока нет</h3><p>Здесь можно будет посмотреть состав заказа и повторить покупку.</p></div></div>`}
     <ul>${recent.map(o=>entry({title:'Заказ № '+o.number,url:'/purchases',photos:photos(o),
-      sub:[o.mirrored?history.source(o):'Теневой режим',o.receiving].filter(Boolean).join(' · '),
+      sub:[!o.mirrored&&'Теневой режим',o.receiving].filter(Boolean).join(' · '),
       at:o.date,status:o.mirrored?o.statusLabel:'Создан в Shadow',amount:rub(o.total),
       action:!profile.readOnly&&(!o.mirrored||history.repeatable(profile,o))&&html`<form method="post" action="/cart">
         ${tokenField(profile.token)}<input type="hidden" name="kind" value="${profile.role}">${history.repeatFields(o)}
@@ -86,19 +86,19 @@ function home({profile,store,index,snapshot,applicationBox,phoneNonce,cityNonce}
   let shortcut,main,primary;
   if(staff){
     delete profile.defaultsSaved;
-    const team=role==='lead'||admin?summary(store):null;
+    const team=role==='lead'||admin?summary(store,index):null;
     const mismatch=admin&&team.issues.find(i=>i.invoice);
     primary=['/manager/v2-orders','plus','Создать заказ'];
     main=staffOrders(profile,index,store,phoneNonce);
     shortcut=[
       mismatch&&['/orders/'+mismatch.id+'#invoice','git-compare-arrows','Сверить заказ № '+mismatch.id,'Сумма счёта отличается от заказа'],
-      ['/','package','Общий архив','Поиск по клиенту и номеру заказа'],
+      ['/','package','Все заказы','Поиск по клиенту и номеру заказа'],
       ['/applications','clipboard-list','Заявки в клуб',labels[saved?.status]||'Проверить анкеты'],
       admin&&['/admin/catalog-filters','sliders-horizontal','Фильтры и характеристики','Порядок, видимость и выделение в каталоге'],
       roles.manager(role)&&['/profile','settings','Настройки заказов','Склад и менеджер 1С по умолчанию'],
       team&&['/team','users','Заказы отдела','Всего заказов · '+team.total],
       profile.hasArchive&&roles.allowed(role,'/history/report',false)&&['/history/report','list-ordered','Продажи по менеджерам','По данным в заказах'],
-      admin&&profile.hasArchive&&['/history/review','users','Связать с клиентами','Проверить совпадения в архиве'],
+      admin&&profile.hasArchive&&['/history/review','users','Связать с клиентами','Проверить совпадения в заказах'],
       admin&&['/cjm','git-compare-arrows','Сверка с 1С','Заказы и интеграции'],
       admin&&['/roles','shield-check','Управление доступом','Пароли кабинетов Shadow']
     ];

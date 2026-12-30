@@ -69,7 +69,6 @@
  .ll-page .shop .shop-lines .shop-stocks{margin-block:0;grid-column:1}
  .ll-page .shop .shop-bar{border-radius:16px;border:0;padding:18px 22px;background:var(--soft);margin-block:16px}
  .ll-page .shop .shop-history{padding:22px}
- .ll-page .shop .shop-sources{max-width:540px}
 }
 @media(min-width:680px) and (max-width:1200px){
  .ll-page .ll-find-order input{font-size:14px}

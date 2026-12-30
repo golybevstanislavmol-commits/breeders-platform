@@ -12,7 +12,7 @@ const {openStore}=require('../store');
 const {web}=require('../http');
 const {build}=require('../catalog');
 
-async function fixture(t,role){
+async function fixture(t,role,group=false){
   const store=openStore(':memory:',randomBytes(32).toString('base64url'));
   const rows=[1,2,3].map(id=>({
     id,sku:'TEST-'+id,brand:'Лига',name:id===3?'Корм для кошек':'Корм для собак',
@@ -20,6 +20,8 @@ async function fixture(t,role){
     variant_group:id===3?null:11,cents:10000*id,linked:true,
     onec_ref:randomUUID(),onec_pack:randomUUID(),onec_units:1
   }));
+  if(group)Object.assign(rows[2],{external_id:'6541',sku:'231251',brand:'KLATZ!',pack:'75 г',
+    cents:2300,name:'Влажный корм для стерилизованных кошек с курицей в соусе'});
   const snapshot=build({source:'test',readOnly:true,expected:rows.length,rows},'test',Date.now());
   const warehouses=[{id:'Варшавка',name:'Москва'}];
   const stocks=new Map(rows.map(p=>[p.id,{Варшавка:22}]));
@@ -273,5 +275,46 @@ test('Устаревший ответ карточки не затирает к�
   await page.reload();
   await summary(page,1,300,1);
   assert.equal(calls,1);
+  assert.deepEqual(errors,[]);
+});
+
+for(const role of ['owner','breeder'])test('Шоубокс только на странице товара, несколько групп с остатком · '+role,async t=>{
+  const {origin,login,errors,press}=await fixture(t,role,true);
+  const page=await login();
+  await page.goto(origin+'/catalog');
+  assert.equal(await page.locator('.dc-units').count(),0);
+  await press(page.locator('[data-item="3"] h2 a'));
+  const unit=n=>page.locator('.dc-detail [data-unit="'+n+'"]');
+  const step=action=>page.locator('.dc-detail .dc-step [value="'+action+'"]');
+  const change=action=>writes(page,['/cart'],()=>press(step(action)));
+  await press(unit(28));
+  assert.equal(await unit(28).getAttribute('aria-pressed'),'true');
+  assert.match(await page.locator('.dc-detail .dc-cost strong').textContent(),/644/);
+  await writes(page,['/cart/add'],()=>press(page.locator('.dc-detail .dc-add button')));
+  await summary(page,28,644);
+  await change('more');
+  await summary(page,56,1288);
+  await writes(page,['/profile'],()=>press(page.locator('.dc-detail .dc-favorite button')));
+  assert.equal(await unit(28).getAttribute('aria-pressed'),'true');
+  await press(unit(1));
+  await change('more');
+  await press(unit(28));
+  await summary(page,57,1311,1);
+  assert.match(await page.locator('.dc-detail .dc-step b').textContent(),/2 × 28\+ 1 шт/);
+  for(const width of [320,390,768,1440]){
+    await page.setViewportSize({width,height:850});
+    assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+    if(process.env.LL_QA_DIR)await page.screenshot({path:process.env.LL_QA_DIR+'/box-'+role+'-'+width+'.png'});
+  }
+  await change('less');
+  await change('less');
+  await summary(page,1,23,1);
+  assert.equal(await step('less').isDisabled(),true);
+  await page.goto(origin+'/cart');
+  assert.equal(await page.locator('input[name=qty]').inputValue(),'1');
+  await page.goto(origin+'/catalog');
+  await writes(page,['/cart'],()=>press(page.locator('[data-item="3"] .dc-step [value="more"]')));
+  await summary(page,2,46,1);
+  assert.equal(await page.locator('.dc-units').count(),0);
   assert.deepEqual(errors,[]);
 });

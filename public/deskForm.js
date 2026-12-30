@@ -840,7 +840,7 @@
   const clientName = c => c.name?.trim() || 'Контакт № ' + c.subject.slice(1);
   const kennelNames = c => c.kennelNames?.length ? c.kennelNames : (c.kennel || '').split(';').map(n => n.trim()).filter(Boolean);
   const clientText = c => [!c.stopped && c.phone, c.city,
-    c.subject === 'new' ? '' : c.subject.startsWith('c') ? 'Архив' : c.guest ? 'Без кабинета' : 'Есть кабинет',
+    c.subject === 'new' ? '' : !shadow && c.subject.startsWith('c') ? 'Архив' : c.guest || c.subject.startsWith('c') ? 'Без кабинета' : 'Есть кабинет',
     c.firstOrder && !shadow && (field('order_manager') ? 'Без ответственного · закрепим за выбранным менеджером 1С'
       : 'Без ответственного · после создания заказа клиент закрепится за вами'),
     !c.stopped && (c.hasAddresses || c.addresses?.length > 0) && 'Есть адрес доставки',

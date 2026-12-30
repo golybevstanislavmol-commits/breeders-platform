@@ -20,7 +20,7 @@ async function fixture(t){
   store.page([row]);store.publish({count:1,readOnly:true,source:'test'},new Date().toISOString());
   const snapshot=build({readOnly:true,source:'test',expected:1,rows:[{id:25,sku:'25',name:item.name,brand:'Корм',
     pack:'2 кг',cents:65000,linked:true,onec_ref:item.ref,onec_pack:item.packRef,onec_units:1}]},'test',Date.now());
-  const desk={stocks:async()=>new Map(),buyers:{client:async subject=>subject==='u15'?{subject,...u}:null}};
+  const desk={stocks:async()=>new Map(),options:async()=>({warehouses:[],managers:[]}),buyers:{client:async subject=>subject==='u15'?{subject,...u}:null}};
   const history=require('../historySync').create(store,{},{
     load:async()=>data,direct:{refresh:async s=>s}});
   await history.refresh();
@@ -51,6 +51,11 @@ async function fixture(t){
 }
 test('Общая лента и личные кабинеты. Админ подтверждает, переносит и отзывает. Старые формы и чужие сессии закрыты',async t=>{
   const {store,history,u,other,visit,admin,issue,enter}=await fixture(t);
+  const summary=(await visit('/team',200,admin)).body;
+  assert.match(summary,/Всего<strong>3<\/strong>/);
+  assert.match(summary,/В работе<strong>0<\/strong>/);
+  assert.match(summary,/href="\/history\/a1"/);
+  assert.match((await visit('/account',200,admin)).body,/Всего заказов · 3/);
   const customer=await issue(u),second=await issue(other);
   const testAccount=await visit('/roles',200,admin,{role:'manager',version:'none',action:'issue'});
   const manager=await enter('shadow.manager',testAccount.body.match(/value="([\w-]{43})" readonly autocomplete="off" spellcheck/)[1]);
@@ -76,8 +81,17 @@ test('Общая лента и личные кабинеты. Админ под�
   await visit('/history/confirm',403,admin,{...b,token:'wrong'});
   await visit('/history/confirm',303,admin,b);
   await visit('/history/confirm',409,admin,b);
-  assert.match((await visit('/purchases?source=archive',200,customer)).body,/УТ-1/);
-  assert.doesNotMatch((await visit('/purchases?source=site',200,customer)).body,/УТ-1/);
+  const profile=(await visit('/history/u15',200,manager)).body;
+  assert.match(profile,/№ 100[\s\S]*УТ-1/);
+  assert.doesNotMatch(profile,/Архив 1С|Сайт ·/);
+  const repeat=(await visit('/manager/v2-orders/history',200,manager,{subject:'u15'})).body;
+  assert.deepEqual(JSON.parse(repeat).items.map(i=>i.label),['№ 100','№ УТ-2','№ УТ-1']);
+  for(const alias of ['archive','site','all']){
+    const page=(await visit('/purchases?source='+alias,200,customer)).body;
+    assert.match(page,/Заказ № 100[\s\S]*УТ-1/);
+    assert.doesNotMatch(page,/Источник заказа|Архив 1С|Сайт ·|\/purchases\?source=|privileged/);
+    assert.doesNotMatch((await visit('/purchases?source='+alias,200,second)).body,/Заказ № 100|УТ-1/);
+  }
   await visit('/cart',403,second,{action:'repeatPurchase',ref:'a1',kind:other.role});
   await visit('/cart',303,customer,{action:'repeatPurchase',ref:'a1',kind:u.role});
   await visit('/history/confirm',303,admin,decide('order',other));
@@ -104,10 +118,16 @@ test('Статистика продаж открывается только гл
     assert.equal(page.body.includes('Оборот за всё время'),allowed);
     assert.equal((await visit('/account',200,session)).body.includes(link),allowed);
     if(staff){
-      const archive=await visit('/history?source=archive',200,session);
-      assert.equal(archive.body.includes(link),allowed);
-      assert.match(archive.body,/\/history\/a1/);
-      await visit('/history/u15',200,session);
+      for(const source of ['archive','site','all']){
+        const orders=(await visit('/history?source='+source,200,session)).body;
+        assert.equal(orders.includes(link),allowed);
+        assert.match(orders,/\/orders\/100[\s\S]*\/history\/a1/);
+        assert.doesNotMatch(orders,/Источник заказов|Архив 1С|Сайт ·|name="source"|\/history\?source/);
+      }
+      const profile=(await visit('/history/u15',200,session)).body;
+      assert.match(profile,/href="\/clients">← К клиентам/);
+      assert.match(profile,/href="\/manager\/v2-orders\/new\?subject=u15"/);
+      assert.doesNotMatch(profile,/Архив 1С|Сайт ·/);
     }
     await visit(path,403,session,{action:'test'});
   }
@@ -139,6 +159,7 @@ test('Приватная проверка проходит без выдачи �
   const ctx=await fixture(t);
   const result=await require('../historyProbe').check(ctx);
   assert.equal(result.ok,true,JSON.stringify(result));
+  assert.ok(result.clients.matched100&&result.clients.unique&&result.clients.manager&&result.clients.lead);
   assert.deepEqual(result.reportAccess,{admin:200,lead:200,manager:403,owner:403,breeder:403,applicant:403});
   assert.doesNotMatch(JSON.stringify(result),/УТ-1|790000|Тест|privileged|Корм/);
   assert.equal(ctx.store.profiles.get(require('../history').key),null);
@@ -160,7 +181,18 @@ test('Карточки гостей доступны для сверки и по
   assert.deepEqual(v.candidates(v.byId.get('a1')),[guest]);
   assert.match((await visit('/history/a1/compare',200,admin)).body,/Гостевая карточка/);
   assert.match((await visit('/history/a1/compare',200,admin,{q:u.phone})).body,/Зарегистрированный клиент/);
-  assert.doesNotMatch((await visit('/history/u61',200,admin)).body,/Выдать пароль/);
+  const guestCard=async()=>(await visit('/history/u61',200,admin)).body;
+  const orderLink='/manager/v2-orders/new?subject=u61';
+  assert.doesNotMatch(await guestCard(),/Выдать пароль|\?subject=u61/);
+  const contact={subject:'c407',profileSubject:'u61',phone:guest.phone,guest:true};
+  ctx.desk.buyers.client=async key=>key==='u61'?contact:null;
+  assert.ok((await guestCard()).includes(orderLink));
+  contact.pending=true;
+  assert.ok(!(await guestCard()).includes(orderLink));
+  contact.pending=false;
+  contact.stopped=true;
+  assert.ok(!(await guestCard()).includes(orderLink));
+  ctx.desk.buyers.client=async subject=>subject==='u15'?{subject,...u}:null;
   await visit('/history/access',409,admin,{uid:61,role:'breeder',stamp:stamp(guest),action:'issue',version:'none'});
   const result=await require('../historyProbe').check(ctx);
   assert.equal(result.ok,true,JSON.stringify(result));
@@ -189,4 +221,91 @@ test('Пока индекс архива загружается, приглаш�
   assert.doesNotMatch(waiting.body,/Заказ № 100/);
   history.current=current;
   assert.match((await visit('/purchases',200,member)).body,/Заказ № 100/);
+});
+
+test('Старая форма поиска не ограничивает общую ленту, при переходе между страницами запрос сохраняется',async t=>{
+  const {history,visit,admin}=await fixture(t);
+  const {orders}=history.probe();
+  for(let id=3;id<=31;id++)orders.push({...orders[0],id,num:'УТ-'+id,ref:randomUUID()});
+  await history.refresh();
+  const query={q:'Тест',page:1,source:'archive'};
+  const first=(await visit('/search',200,admin,query)).body;
+  assert.match(first,/Найдено · 32/);
+  assert.match(first,/href="\/orders\/100"/);
+  assert.match(first,/name="page" value="2"/);
+  assert.match(first,/name="q" value="Тест"/);
+  assert.doesNotMatch(first,/name="source"|\/history\?source=/);
+  const second=(await visit('/search',200,admin,{...query,page:2,source:'site'})).body;
+  assert.match(second,/Найдено · 32/);
+  assert.match(second,/href="\/history\/a1"/);
+  assert.doesNotMatch(second,/href="\/orders\/100"|name="source"/);
+});
+
+test('История доступна без права создания заказа при изменении связи профиля с контактом',async t=>{
+  const {desk,visit,admin,u}=await fixture(t);
+  const link='/manager/v2-orders/new?subject=u15';
+  const card=async()=>(await visit('/history/u15',200,admin)).body;
+  assert.ok((await card()).includes(link));
+  assert.match((await visit(link,200,admin)).body,/Новый заказ/);
+  for(const buyer of [null,{subject:'u15',pending:true},{subject:'u15',stopped:true},{subject:'u15',phone:'+79000000009'},
+      {subject:'c42',profileSubject:'u16'},{subject:'c42'}]){
+    desk.buyers.client=async()=>buyer&&{phone:u.phone,...buyer};
+    const body=await card();
+    assert.match(body,/История клиента/);
+    assert.ok(!body.includes(link));
+  }
+  desk.buyers.client=async()=>({subject:'c42',profileSubject:'u15',phone:u.phone});
+  assert.ok((await card()).includes(link));
+  desk.buyers.client=async()=>{throw Error('unavailable')};
+  assert.ok(!(await card()).includes(link));
+});
+
+test('Клиенты · все профили, поиск по номеру, права и доступный переход к созданию',async t=>{
+  const {visit,admin,enter,issue,u,desk}=await fixture(t);
+  assert.match((await visit('/clients',200)).body,/name="resume" value="\/clients"/);
+  const shopper=await issue(u);
+  await visit('/clients',403,shopper);
+  await visit('/clients',403,shopper,{q:'100'});
+  for(const role of ['manager','lead','admin']){
+    const grant=role!=='admin'&&await visit('/roles',200,admin,{role,action:'issue',version:'none'});
+    const s=grant?await enter('shadow.'+role,grant.body.match(/value="([\w-]{43})" readonly autocomplete="off" spellcheck/)[1]):admin;
+    const listing=(await visit('/clients',200,s)).body;
+    assert.match(listing,/aria-current="page" data-section="clients"/);
+    assert.match(listing,/href="\/history\/u17"/);
+    assert.doesNotMatch(listing,/subject=u17/);
+    assert.match(listing,/subject=u15/);
+    for(const q of ['№ 100','100','+79000000001']){
+      const html=(await visit('/clients',200,s,{q})).body;
+      assert.match(html,/href="\/history\/u15"/);
+      assert.doesNotMatch(html,/href="\/history\/u17"|manager_note|privileged/);
+    }
+    await visit('/clients',403,s,{token:'bad',q:'100'});
+    await visit('/clients',422,s,{page:'0'});
+    await visit('/clients',422,s,{q:'A'.repeat(121)});
+  }
+  desk.buyers.orderCards=async()=>[{subject:'u15',phone:'+79000000099'}];
+  assert.doesNotMatch((await visit('/clients',200,admin)).body,/subject=u15/);
+});
+
+test('Самостоятельный контакт доступен сотрудникам и не добавляет заказы к профилю по совпадению телефона',async t=>{
+  const {visit,history,admin,u,issue,desk}=await fixture(t);
+  const raw=history.probe(),first=raw.orders[0],phone='+79000000030';
+  const contact={phone,name:'Самостоятельный',id:31,disposition:'customer'};
+  raw.contacts.push(contact,{...contact,id:32,phone:u.phone},{...contact,id:33,suspect:true,phone:'+79000000031'});
+  raw.orders.push({...first,id:51,ref:randomUUID(),primary:phone,phones:[phone],num:'УТ-51'},
+    {...first,id:52,ref:randomUUID(),primary:null,shared:true,phones:[phone,u.phone],num:'УТ-52'});
+  await history.refresh();
+  desk.buyers.client=async key=>key==='c31'?{subject:key,phone,pending:true}:null;
+  const customer=await issue(u);
+  const listing=(await visit('/clients',200,admin,{q:'№ УТ-51'})).body;
+  assert.match(listing,/href="\/history\/c31"/);
+  assert.doesNotMatch(listing,/history\/u15/);
+  const page=(await visit('/history/c31',200,admin)).body;
+  assert.match(page,/УТ-51/);
+  assert.match(page,/new\?subject=c31/);
+  assert.doesNotMatch(page,/УТ-52|name="uid"|Посмотреть кабинет|Выдать пароль/);
+  await visit('/history/c32',404,admin);
+  await visit('/history/c33',404,admin);
+  await visit('/history/c31',403,customer);
+  assert.doesNotMatch((await visit('/purchases',200,customer)).body,/УТ-51|УТ-52/);
 });

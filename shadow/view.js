@@ -59,13 +59,13 @@ const links={
   account:['/account','circle-user-round','Кабинет'],catalog:['/catalog','layout-grid','Каталог'],
   favorites:['/favorites','heart','Избранное'],cart:['/cart','shopping-basket','Корзина'],purchases:['/purchases','package','Заказы'],
   create:['/manager/v2-orders','circle-plus','Создать'],orders:['/','package','Заказы'],
-  applications:['/applications','file-text','Заявки в клуб'],profile:['/profile','settings','Настройки'],team:['/team','users','Отдел'],
+  clients:['/clients','users','Клиенты'],applications:['/applications','file-text','Заявки в клуб'],profile:['/profile','settings','Настройки'],team:['/team','users','Отдел'],
   club:['/club','house','Главная'],apply:['/application','file-text','Заявка']
 };
 function nav(role,active,counts={}){
   if(!roles.valid(role))return html``;
   const tabs=roles.shopper(role)?['catalog','favorites','account','purchases','cart','profile']:
-    roles.staff(role)?['catalog','create','orders','account','applications',role==='admin'?'team':'profile']:['club','apply','account'];
+    roles.staff(role)?['catalog','create','orders','clients','account','applications',role==='admin'?'team':'profile']:['club','apply','account'];
   return html`<nav class="ll-nav" aria-label="Разделы"><div>${tabs.map(key=>{
     const [path,shape,label]=links[key];
     const cart=key==='cart';
@@ -78,7 +78,7 @@ function nav(role,active,counts={}){
 function activeTab(title){
   if(title.startsWith('Каталог'))return 'catalog';
   if(title.startsWith('Корзина')||title.startsWith('Оформление'))return 'cart';
-  return ({'Мои заказы':'purchases','Заказы':'orders','Заказы отдела':'orders','Карточка заказа':'orders',
+  return ({'Клиенты':'clients','Мои заказы':'purchases','Заказы':'orders','Заказы отдела':'orders','Карточка заказа':'orders',
     'Вступление в клуб':'apply','Моя заявка':'apply','Клуб ЛигаЛап':'club','Создать заказ':'create'})[title]||'account';
 }
 // Only static, CSP-hashed application styles are trusted as markup here.
@@ -116,10 +116,11 @@ function login({error=false,training,catalogKind,review,resume,phoneNonce,workin
     <h1>${live?(review==='admin'?'Вход администратора':'Вход в ЛигаЛап'):'Закрытый доступ'}</h1>
     ${review&&html`<p class="catalog-destination">Кабинет · ${roles.title(review)}</p>`}
     ${resume==='/favorites'&&html`<p class="catalog-destination">Избранное</p>`}
+    ${resume==='/clients'&&html`<p class="catalog-destination">Клиенты</p>`}
     ${resume==='/profile'&&html`<p class="catalog-destination">Настройки профиля</p>`}
     ${resume==='/preview'&&html`<p class="catalog-destination">Выбор кабинета</p>`}
     ${resume==='/admin/catalog-filters'&&html`<p class="catalog-destination">Фильтры и характеристики каталога</p>`}
-    ${resume==='/history/review'&&html`<p class="catalog-destination">Связать заказы архива с клиентами</p>`}
+    ${resume==='/history/review'&&html`<p class="catalog-destination">Связать заказы с клиентами</p>`}
     ${resume==='/history/report'&&html`<p class="catalog-destination">Продажи по менеджерам</p>
       <p>Отчёт доступен только главному менеджеру и администратору.</p>`}
     ${catalogKind&&html`<p class="catalog-destination">${catalogKind==='manager'?'Заказ менеджера':catalogKind==='auto'?'Каталог':'Каталог · '+(catalogKind==='owner'?'Владелец':'Заводчик')}</p>`}
@@ -207,13 +208,12 @@ function orderLink(row,manager) {
 
 function list({status,rows,total,page=1,pageSize=30,q='',token,manager=false,trials,role,phoneNonce,unified,archiveWaiting,recent}) {
   const empty = q ? 'По этому запросу заказы не найдены.' :
-    status.source==='waiting' ? 'Заказы появятся после подключения базы сайта.' :
-    status.source==='error' ? 'Не удалось прочитать заказы. Проверьте подключение к базе сайта.' :
+    status.source==='waiting' ? 'Заказы появятся после подключения базы данных.' :
+    status.source==='error' ? 'Не удалось прочитать заказы. Проверьте подключение к базе данных.' :
     status.source==='syncing' ? 'Загружаем копии заказов.' : 'В этой выборке пока нет заказов.';
   const pages = Math.ceil(total/pageSize);
   const title=manager?'Создать заказ':'Заказы';
-  const context=manager?html`<input type="hidden" name="manager" value="1">`:
-    unified&&html`<input type="hidden" name="source" value="${unified.source}">`;
+  const context=manager&&html`<input type="hidden" name="manager" value="1">`;
   const navigate = (title, target) => html`<form action="/search" method="post">
       ${tokenField(token)}${context}<input type="hidden" name="q" value="${q}">
       <button class="quiet" name="page" value="${target}">${title}</button></form>`;
@@ -222,19 +222,19 @@ function list({status,rows,total,page=1,pageSize=30,q='',token,manager=false,tri
       ${manager?html`<p>Выберите клиента по его прошлому заказу.</p>`:
         html`${modeBadge(status.training,'Учебные данные')}<p>${status.syncedAt ? 'Последняя синхронизация · '+time(status.syncedAt) : 'Данные ещё не загружены'}</p>`}</div>
       ${!manager&&roles.staff(role)&&html`<a class="new-order" href="/manager/v2-orders">Создать заказ</a>`}
-      ${!manager&&(!role||role==='admin')&&html`<div class="actions"><a href="/cjm#integrations">Проверка интеграций</a><a href="/cjm">Сверка CJM · 27 задач</a>${source('Сайт',status.source)}${source('1С',status.onec)}</div>`}
+      ${!manager&&(!role||role==='admin')&&html`<div class="actions"><a href="/cjm#integrations">Проверка интеграций</a><a href="/cjm">Сверка CJM · 27 задач</a>${source('Заказы',status.source)}${source('1С',status.onec)}</div>`}
     </div>
-    ${status.source==='error' && status.syncedAt && html`<p role="alert">Обновить заказы с сайта не удалось. Показаны данные последней успешной синхронизации.</p>`}
+    ${status.source==='error' && status.syncedAt && html`<p role="alert">Обновить заказы не удалось. Показаны данные последней успешной синхронизации.</p>`}
     ${status.failed > 0 && html`<p role="alert">Не удалось обновить документы 1С. Число затронутых заказов · ${status.failed}. Сведения по ним могут быть неполными или устаревшими.</p>`}
     ${recent}
     ${trials?.length>0&&html`<details class="panel"><summary>Пробные заказы и заявки · последние ${trials.length}</summary>
       ${trials.map(r=>html`<p><a href="/manager/v2-orders/${r.id}">${r.buyer} · ${r.draft?'Заявка без цен':rub(cents(r.total))} · ${time(r.created)}</a></p>`)}</details>`}
     ${!manager&&html`<section class="stats" aria-label="Сводка">
-      <div>Заказов<strong>${unified?.total??status.count}</strong></div><div>Изменений на сайте<strong>${status.changes}</strong></div>
+      <div>Заказов<strong>${unified?.total??status.count}</strong></div><div>Изменений<strong>${status.changes}</strong></div>
       <div>Расхождений<strong class="${status.different ? 'alert' : ''}">${status.different}</strong></div>
     </section>`}
     ${unified&&require('./historyView').controls(unified,role)}
-    ${archiveWaiting&&html`<p role="status">Архив 1С обновляется. Сейчас доступны заказы сайта.</p>`}
+    ${archiveWaiting&&html`<p role="status">Обновляем историю. Пока доступны не все заказы.</p>`}
     <section aria-label="Список заказов" class="panel grid">
       <form method="post" action="/search" class="search" role="search" autocomplete="off">
         ${tokenField(token)}${context}<input type="hidden" name="page" value="1">
@@ -246,7 +246,7 @@ function list({status,rows,total,page=1,pageSize=30,q='',token,manager=false,tri
       ${phoneMask(phoneNonce)}
       ${q && html`<p class="found">Найдено · ${total}</p>`}
       ${rows.length ? html`${!manager&&html`<div class="order-row labels">
-        <span>Заказ</span><span>Покупатель</span><span>Статус</span><span class="amount">К оплате</span><span>Сверка с 1С</span><span>Изменено</span>
+        <span>Заказ</span><span>Покупатель</span><span>Статус</span><span class="amount">Сумма</span><span>Проверка</span><span>Подробности</span>
       </div>`}<ul class="orders">${rows.map(row=>row.origin==='archive'?require('./historyView').row(row):orderLink(row,manager&&status.training===false))}</ul>` : html`<p class="empty">${empty}</p>`}
       ${pages>1 && html`<nav class="pager" aria-label="Страницы">
         ${page>1 && navigate('Назад',page-1)}<span>${page} из ${pages}</span>${page<pages && navigate('Далее',page+1)}
@@ -277,7 +277,7 @@ function contacts(row) {
       ['Получатель',d.recipientOther ? d.recipientName : d.for_other ? d.name : null],['Контакт получателя',d.recipientOther ? d.recipientPhone : d.for_other ? d.phone : null],
       ['Получение',label(methods,d.method)],['Пункт выдачи',d.point],['Адрес',o.address || d.address],
       ['Дата',d.date],['Интервал',d.interval || d.slot],['Склад',d.warehouse || d.delivery?.warehouse],['Маршрут',d.route || d.delivery?.route],
-      ['Статус сайта',label(statusNames,o.status)],['Статус склада',o.warehouse_status && label(statusNames,o.warehouse_status)],['Комментарий',o.comment || d.comment],
+      ['Статус заказа',label(statusNames,o.status)],['Статус склада',o.warehouse_status && label(statusNames,o.warehouse_status)],['Комментарий',o.comment || d.comment],
       ['Для курьера',d.addr_note || d.addr?.note],['Пожелания',d.wish],['Заметка менеджера',o.manager_note]])}
   </section>`;
 }

@@ -166,13 +166,23 @@ function compile(data,store,profiles=store.profiles){
     if(e.uid)hits.add(cards.get(e.uid));
     return [...hits];
   }
-  function search(q){
+  function matchPeople(q,people){
     const word=norm(q),phone=normalize(word),id=numeral(word),ids=new Set();
     if(!word||word.length>120)return [];
-    for(const e of visible)if(e.uid&&[e.number,e.row?.related?.ut?.number].some(n=>n&&norm(n)===id))ids.add(e.uid);
-    const exact=ids.size>0||/^[№#]/.test(word);
-    return [...cards.values()].filter(u=>ids.has(u.id)||!exact&&(phone?phoneSet(u).includes(phone):
-      word==='u'+u.id||word.length>=2&&word.split(' ').every(term=>names(u).includes(term)||u.phone.includes(term)))).slice(0,20);
+    for(const e of visible)if(e.uid&&[e.number,e.row?.ut?.number,e.row?.related?.ut?.number].some(n=>n&&norm(n)===id))ids.add(e.uid);
+    for(const u of people)if(!u.id&&u.orders?.some(e=>norm(e.number)===id))ids.add(u.subject);
+    const exact=ids.size>0||/^(?:заказ\s*[№#]?|[№#])/.test(word);
+    const words=word.split(' ');
+    return people.filter(u=>{
+      if(exact)return ids.has(u.id||u.subject);
+      if(phone)return phoneSet(u).includes(phone);
+      if(u.id&&word==='u'+u.id)return true;
+      const identity=names(u),phones=phoneSet(u);
+      return word.length>=2&&words.every(term=>identity.includes(term)||phones.some(p=>p.includes(term)));
+    });
+  }
+  function search(q){
+    return matchPeople(q,[...cards.values()]).slice(0,20);
   }
   function proof(e,scope,u){
     const target=scope==='group'?groups.get(e.group):[e];
@@ -213,7 +223,7 @@ function compile(data,store,profiles=store.profiles){
     return {total:found.length,rows:found.slice((page-1)*30,page*30).map(e=>e.row?store.get(e.ref):e),unified:{
       total:visible.length,source,archive:visible.filter(e=>e.origin==='archive').length,at:data.at,direct:data.direct}};
   }
-  return {byId,groups,contacts,users,cards,visible,duplicates,forUser,search,candidates,proof,decide,list,revision:state.revision};
+  return {byId,groups,contacts,users,cards,visible,duplicates,forUser,search,matchPeople,candidates,proof,decide,list,revision:state.revision};
 }
 function purchases(index,uid,snapshot,preview=false){
   if(!index.users.has(uid)&&!preview)return [];

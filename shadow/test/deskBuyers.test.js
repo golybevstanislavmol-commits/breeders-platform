@@ -72,6 +72,9 @@ test('Поиск, проверка профиля, книга адресов и 
   for(const q of ['№102','00УТ-011002'])
     assert.equal((await clients(store,{q},live)).items[0].subject,'u34');
   assert.equal((await client(store,'u31',live)).subject,'c11');
+  const orderable=await live.orderCards(['u31','u32','c11','c12','u33','c13','c14']);
+  assert.deepEqual(orderable.map(c=>c.subject).sort(),['c11','c12','u32']);
+  assert.equal(orderable.find(c=>c.subject==='c11').profileSubject,'u31');
   const chosen=await resolveBuyer(store,'c11',live);
   assert.deepEqual(chosen.buyer,{id:31,name:'Гость Клуба',phone:'+79000000031',city:null,kind:'breeder'});
   assert.equal((await resolveBuyer(store,'u34',live)).buyer.id,34);

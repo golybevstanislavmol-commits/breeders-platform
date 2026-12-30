@@ -93,10 +93,6 @@
   .shop-step input {width:2.45rem}
   .shop-step button {min-width:38px}
 }
-.shop-sources {display:flex;gap:.25rem;margin-block:1rem .75rem;padding:.25rem;background:#eaf6fc;border-radius:.9rem}
-.shop-sources a {display:flex;justify-content:center;align-items:center;flex:1;min-height:44px;color:var(--muted);font-size:.86rem;text-decoration:none;border-radius:.7rem;text-align:center}
-.shop-sources a[aria-current] {background:white;color:#126e9f;box-shadow:0 1px 5px #25446617}
-.shop-sources a:hover {text-decoration:underline}
 .shop-history .heading small {margin-bottom:.35rem}
 .shop-history .shop-composition summary,.shop-trials>summary,.shop-statistics>summary {font-size:.88rem;padding-block:.7rem}
 .shop-trials {margin-top:1rem;border-block:1px solid var(--line);padding-bottom:.1rem}

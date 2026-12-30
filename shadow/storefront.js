@@ -304,7 +304,12 @@ function productActions(ctx){
       <button name="action" value="less" aria-label="Уменьшить количество, арт. ${p.sku}">−</button>
       <b>${row?.qty}</b><button name="action" value="more" aria-label="Увеличить количество, арт. ${p.sku}" ${row?.qty>=999&&'disabled'}>+</button>
     </form>`;
+    const box=ctx.detail&&allow&&!changed&&p.boxSize;
     return html`<div class="dc-actions" data-actions="${p.id}">
+      ${box&&html`<div class="dc-units" role="group" aria-label="Как добавить в корзину" data-price="${price}">
+        <button type="button" data-unit="1" aria-pressed="true">${icon('shopping-bag',18)}Поштучно</button>
+        <button type="button" data-unit="${box}" aria-pressed="false">${icon('package',18)}Шоубокс <small>${box} шт.</small></button>
+      </div>`}
       <div class="dc-cost"><strong>${price?rub(price):'Уточнить цену'}</strong>
         ${!!(buyer&&price&&grams&&Number.isFinite(grams))&&html`<small>${rub(Math.round(price*1000/grams))}/кг</small>`}</div>
       ${allow&&html`
@@ -388,9 +393,9 @@ function repeatOrder({profile,kind,token,snapshot,readOnly}){
     <button name="action" value="${last.mirrored?'repeatPurchase':'repeat'}">${icon('rotate-ccw',16)} Купить снова</button>
   </form>`;
 }
-function action({snapshot,profile,role,token,id}){
+function action({snapshot,profile,role,token,id,detail=false}){
   if(!shopper(role)||profile?.role!==role||!token)return html``;
-  const ctx={snapshot,profile,kind:role,token,buyer:true,readOnly:profile.readOnly,detail:true,priceOf:priceFor(role,snapshot)};
+  const ctx={snapshot,profile,kind:role,token,buyer:true,readOnly:profile.readOnly,detail,priceOf:priceFor(role,snapshot)};
   const p=snapshot?.products.find(item=>String(item.id)===id);
   const counts=shop.counts(profile,snapshot);
   return html`<div data-dc-fragment="action" data-warehouse="${profile.orderWarehouse}"

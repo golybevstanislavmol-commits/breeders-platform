@@ -32,7 +32,7 @@ body:has(.ll-nav){padding-bottom:var(--nav-height)}
 .ll-nav sup{position:absolute;top:-2px;right:-4px;min-width:17px;padding:0 4px;line-height:16px;border-radius:12px;background:var(--accent);color:white;border:1px solid white;font-size:10px}
 @media(max-width:700px){
  .ll-bar{width:calc(100% - 32px);min-height:58px;gap:7px}
- .ll-head .ll-who{font-size:12px;max-width:50%}
+ .ll-head .ll-who{font-size:12px;max-width:50%;min-width:min-content;overflow-wrap:normal}
  .ll-head .ll-exit{width:32px}
  .ll-nav>div{width:100%;gap:0}
  .ll-nav a{flex-direction:column;gap:2px;letter-spacing:-.15px;font-size:11.5px;min-height:54px}

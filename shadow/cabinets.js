@@ -4,25 +4,37 @@ const {html,frame,time,rub,orderStage,statusNames,icon}=require('./view').helper
 const {randomUUID}=require('node:crypto');
 const {amounts}=require('./amount');
 const labels={new:'Новые',confirmed:'Подтверждены',shipped:'В пути',delivered:'Доставлены',cancelled:'Отменены',other:'Другой статус'};
-const tags={...statusNames,other:'Другой статус'};
+const tags={...statusNames,other:'Другой статус',closed:'Закрыт'};
+labels.closed='Закрыты';
 Object.assign(labels,{warehouse:'Переданы на склад',to_ship:'К отгрузке',prepared:'Подготовлены',partial:'Отгружены частично',shipped:'Отгружены'});
 const roles=require('./roles');
 const summaries=new WeakMap();
 
 // Reuse only counts and public order fields. Never cache a buyer, delivery
 // address, manager note or the full encrypted archive in the presentation.
-function summary(store){
+function summary(store,index){
   const revision=store.orderRevision;
-  const cached=summaries.get(store);
+  const cached=summaries.get(index||store);
   if(cached&&cached.revision===revision)return cached;
   const counts=Object.fromEntries(Object.keys(labels).map(key=>[key,0]));
   const recent=[],issues=[];
   let total=0;
-  // currentOrders omits tombstones and already iterates newest IDs first.
-  for(const row of store.currentOrders()){
+  // The same visible index as the orders page already folds duplicate
+  // documents and sorts both kinds of orders by date.
+  const stages=new Map(Object.entries(tags).map(([key,label])=>[label,key]));
+  for(const entry of index?.visible||store.currentOrders()){
+    if(entry.origin==='archive'){
+      const stage=stages.get(entry.statusLabel)||'other';
+      counts[stage]++;
+      total++;
+      if(recent.length<6)recent.push({id:entry.number,path:'/history/'+entry.ref,stage,
+        label:entry.statusLabel,at:entry.date,amount:rub(entry.total)});
+      continue;
+    }
+    const row=entry.row||entry;
     const {id,order,removed}=row;
     if(removed||!order||!/^[1-9]\d{0,14}$/.test(id))continue;
-    const stage=Object.keys(statusNames).find(key=>statusNames[key]===orderStage(order))||'other';
+    const stage=stages.get(orderStage(order))||'other';
     counts[stage]++;
     total++;
     const invoice=require('./replay/evidence').invoiceReason(row)==='amount';
@@ -37,7 +49,7 @@ function summary(store){
     }
   }
   const result={revision,counts,recent,total,issues};
-  if(Number.isSafeInteger(revision))summaries.set(store,result);
+  if(Number.isSafeInteger(revision))summaries.set(index||store,result);
   return result;
 }
 function trials(records,viewer){
@@ -55,10 +67,10 @@ function trials(records,viewer){
       html`<p>В теневой версии ещё нет пробных заказов или заявок.</p>`}
   </section>`;
 }
-function team({store,status,session,send}){
+function team({store,status,session,send,index}){
   if(!roles.allowed(session.role,'/team',false))return send(403);
-  const {counts,recent,total,issues}=summary(store);
-  const active=total-counts.delivered-counts.cancelled-counts.other;
+  const {counts,recent,total,issues}=summary(store,index);
+  const active=total-counts.delivered-counts.closed-counts.cancelled-counts.other;
   return send(200,frame('Заказы отдела',html`<div class="cab-team">
     <div class="heading"><div><h1>Заказы отдела</h1>
       <p>${roles.title(session.role)} · ${status.syncedAt?'Обновлено '+time(status.syncedAt):'Ожидаем первую загрузку'}</p></div>
@@ -77,8 +89,8 @@ function team({store,status,session,send}){
       <dl>${Object.keys(counts).filter(k=>k!=='other'||counts[k]).map(k=>html`<dt>${labels[k]}</dt><dd>${counts[k]}</dd>`)}</dl>
     </section>${trials(store.trials(),session.role)}</div>
     <section class="panel"><div class="heading"><h2>Последние рабочие заказы</h2><a href="/">Все заказы</a></div>
-      ${recent.length?html`<ul class="cab-orders">${recent.map(r=>html`<li><a href="/orders/${r.id}">
-        <strong>№ ${r.id}</strong><span>${time(r.at)}</span><span>${tags[r.stage]}</span><b>${r.amount}</b>
+      ${recent.length?html`<ul class="cab-orders">${recent.map(r=>html`<li><a href="${r.path||'/orders/'+r.id}">
+        <strong>№ ${r.id}</strong><span>${time(r.at)}</span><span>${r.label}</span><b>${r.amount}</b>
       </a></li>`)}</ul>`:html`<p>Пока нет заказов для показа.</p>`}
     </section>
   </div>`,session.token,false,session.role));

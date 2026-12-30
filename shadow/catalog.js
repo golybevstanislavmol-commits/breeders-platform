@@ -3,6 +3,7 @@ const {photos,cover}=require('./catalogPhotos');
 // Private data for the isolated V2 database. Never serialize 1C identities
 // into a storefront, readiness response or any browser payload.
 const packages=new WeakMap();
+const boxes=require('./catalogBoxes');
 function forCheckout(snapshot){
   if(!snapshot?.readOnly||snapshot.stale||!packages.has(snapshot))throw Error('catalog_unavailable');
   return packages.get(snapshot);
@@ -24,7 +25,8 @@ function build(report,source,now){
     seen.add(id);
     const features=Array.isArray(row.features)?row.features.filter(pair=>Array.isArray(pair)&&
       typeof pair[0]==='string'&&typeof pair[1]==='string').map(pair=>pair.slice(0,2)):[];
-    return {id,brand,name,pack,sku,barcode,category,pet,description,variant_group,in_stock,features,
+    const boxSize=boxes.size(row);
+    return {id,brand,name,pack,sku,barcode,category,pet,description,variant_group,in_stock,features,...(boxSize&&{boxSize}),
       cover:cover(row),photos:photos(row),breeder:cents,owner:cents,linked:row.linked===true};
   });
   const at=new Date(now).toISOString();
@@ -55,7 +57,7 @@ function summary(s){
     readOnly:s.readOnly===true, syncedAt:s.at, stale:s.stale, expected:s.expected,
     products:list.length, illustrated:s.illustrated, covers:count(p=>!!p.cover),
     galleryImages:list.reduce((n,p)=>n+p.photos.length,0),galleries:count(p=>p.photos.length>1),
-    groups:multi.length, grouped:multi.reduce((a,b)=>a+b,0),packLabels:count(p=>!!p.pack),
+    groups:multi.length, showboxProducts:count(p=>!!p.boxSize),grouped:multi.reduce((a,b)=>a+b,0),packLabels:count(p=>!!p.pack),
     breeder:count(p=>p.breeder>0),owner:count(p=>p.owner>0), equal:count(p=>p.owner===p.breeder&&p.owner>0)
   };
 }

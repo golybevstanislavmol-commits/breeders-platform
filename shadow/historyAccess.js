@@ -32,7 +32,7 @@ function create({access,history,profiles}){
     const row=profiles.get(key(u.id));
     const stale=row?.hash&&(row.stamp!==stamp(u)||row.owner.id!==session.identity.id||row.owner.epoch!==session.identity.epoch);
     return html`<details class="panel ll-h-access"><summary>Личный вход в Shadow · ${stale?'доступ устарел':row?.hash?'выдан':'закрыт'}</summary>
-      <p>Для зарегистрированного клиента после проверки личности. Покупатель увидит свои заказы сайта и только подтверждённую вами часть архива. Пароль передайте лично.</p>
+      <p>Для зарегистрированного клиента после проверки личности. Покупатель увидит только заказы, связанные с его профилем. Пароль передайте лично.</p>
       <form action="/history/access" method="post">
         ${tokenField(session.token)}
         <input type="hidden" name="uid" value="${u.id}">

@@ -343,7 +343,7 @@ async function prepare(b,quote,cart,desk){
     ...(pickup?{point:point.point,receiving:'Самовывоз · '+warehouseLabel(point.point),
       pickup:{city:point.city,address:point.address,hours:point.hours}}:{receiving:'Курьером · '+fields.city})};
 }
-async function handle({session,orderAccess,orders,role,kind,path,post,b,snapshot,availability,checkout,desk,sid,send,redirect,current,historyFilter,cityNonce,storage,cartUpdate,catalogAction}){
+async function handle({session,orderAccess,orders,role,kind,path,post,b,snapshot,availability,checkout,desk,sid,send,redirect,current,cityNonce,storage,cartUpdate,catalogAction}){
   const working=!!(orderAccess&&orders);
   const active=()=>current()&&Object.hasOwn(kinds,kind)&&role===kind&&session.role===kind&&
     (!session.shop||session.shop.kind===kind);
@@ -359,9 +359,9 @@ async function handle({session,orderAccess,orders,role,kind,path,post,b,snapshot
     const body=purchasesView(trials,kind,hidden);
     const open=state.showTrial;
     delete state.showTrial;
-    const recent=working&&historyFilter!=='archive'&&await orders.recent(orderAccess);
-    return page('Мои заказы',html`${recent}${session.purchases||state.history.some(row=>row.mirrored)?
-      history.view(session,kind,snapshot,hidden,historyFilter,trials.length>0&&{count:trials.length,body,open}):working?null:body}`);
+    const recent=working&&await orders.recent(orderAccess);
+    return page('Мои заказы',session.purchases||state.history.some(row=>row.mirrored)?
+      history.view(session,kind,snapshot,hidden,{recent,trials:trials.length>0&&{count:trials.length,body,open}}):working?recent:body);
   }
   const repeatDocument=post&&path==='/cart'&&b.action==='repeatPurchase';
   const repeating=repeatDocument||post&&path==='/cart'&&b.action==='repeat';
@@ -403,17 +403,28 @@ async function handle({session,orderAccess,orders,role,kind,path,post,b,snapshot
   }
   if(post&&(path==='/cart/add'||path==='/cart')){
     const add=path==='/cart/add';
-    if(!allowed(b,add?['id','results']:restoring?['action','id','key']:b.action==='accept'?['action','review']:['action','qty','id','results','expected']))return send(400);
+    if(!allowed(b,add?['id','results','box']:restoring?['action','id','key']:b.action==='accept'?['action','review']:['action','qty','id','results','expected','box']))return send(400);
     const results=b.results===undefined?null:catalogReturn(b.results,kind);
     if(b.results!==undefined&&(!results||!add&&!['less','more'].includes(b.action)))return send(400);
     const id=idOf(b.id),line=state.lines.get(id);
+    // The browser can request a whole group, but only the current server
+    // catalogue defines its size. Quantities everywhere else stay in pieces.
+    let step=1;
+    if(b.box!==undefined){
+      if(!add&&!['more','less'].includes(b.action))return send(400);
+      const p=products.get(id);
+      if(!p?.boxSize||b.box!==String(p.boxSize)||!canBuy(snapshot,p,kind)||
+        line&&(!samePack(p,line)||line.unit!==p[kind]))
+        return showCart('Фасовка изменилась. Обновите страницу товара.');
+      step=p.boxSize;
+    }
     if(!add&&!restoring&&b.action!=='accept'&&(cartUpdate||b.expected!==undefined)&&(!line||String(line.qty)!==b.expected))
       return showCart('Корзина уже изменилась. Проверьте количество.');
     if(add){
       const p=products.get(id);
       if(!p||!canBuy(snapshot,p,kind))return showCart('Фасовка недоступна. Обновите каталог.');
       if(line&&(!samePack(p,line)||line.unit!==p[kind]))return showCart('Проверьте состав корзины.');
-      const qty=(line?.qty||0)+1;
+      const qty=(line?.qty||0)+step;
       if(!validQty(qty)||!line&&state.lines.size>=limit)return showCart('Слишком много товаров в корзине.',422);
       state.lines.set(id,rowOf(p,kind,qty));
       delete state.undo;
@@ -437,7 +448,7 @@ async function handle({session,orderAccess,orders,role,kind,path,post,b,snapshot
       if(!/^[1-9]\d{0,2}$/.test(b.qty))return showCart('Укажите от 1 до 999 упаковок.',422);
       const qty=Number(b.qty);
       if(b.action!=='save'&&line.qty!==qty)return showCart('Количество изменилось. Проверьте корзину.');
-      const next=qty+(b.action==='more'?1:b.action==='less'?-1:0);
+      const next=qty+(b.action==='more'?step:b.action==='less'?-step:0);
       if(next===0&&b.action==='less')removeLine(state,line,!catalogAction&&!results);
       else if(validQty(next))line.qty=next;
       else return showCart('Укажите от 1 до 999 упаковок.',422);

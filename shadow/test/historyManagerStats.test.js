@@ -25,8 +25,8 @@ test('Десять точных связей меняют покрытие ме�
   assert.equal(s.assigned,13);
   assert.equal(s.missing,0);
   assert.equal(s.rows.length,2);
-  assert.deepEqual(s.rows[0],{name,documents:8,archive:2,site:1,total:16066});
-  assert.deepEqual(s.rows[1],{name,documents:5,archive:0,site:0,total:0});
+  assert.deepEqual(s.rows[0],{name,orders:9,documents:8,archive:2,site:1,total:16066});
+  assert.deepEqual(s.rows[1],{name,orders:5,documents:5,archive:0,site:0,total:0});
   assert.deepEqual(stats(before.visible),stats(after.visible));
   assert.deepEqual(before.visible.map(project),after.visible.map(project));
   const proof=await check({history:{probe:()=>data,current:()=>after,state:()=>'ready'},store,
@@ -48,5 +48,5 @@ test('Пустой идентификатор и одно имя не подтв
   const s=summary({visible});
   assert.equal(s.assigned,0);
   assert.equal(s.missing,4);
-  assert.deepEqual(s.rows,[{name:'Не указан',documents:4,site:0,archive:0,total:0}]);
+  assert.deepEqual(s.rows,[{name:'Не указан',orders:4,documents:4,site:0,archive:0,total:0}]);
 });

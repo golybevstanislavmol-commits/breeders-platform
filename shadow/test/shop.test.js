@@ -446,3 +446,35 @@ test('Восстановление из пустой корзины провер
     assert.equal(size(session),0);
   }
 });
+
+for(const role of ['breeder','owner'])test('Сервер проверяет размер шоубокса и сохраняет только штуки · '+role,async()=>{
+  const {go,add,p,session,review,purchases}=fixture(role);
+  assert.equal((await add({box:'28'})).status,409);
+  p.boxSize=28;
+  for(const box of ['0','1','029','-2','2.8','', '29']){
+    assert.equal((await add({box})).status,409);
+    assert.equal(session.shop.lines.size,0);
+  }
+  assert.equal((await add({box:'28'})).status,303);
+  const move=(action,qty,box='28')=>go('/cart',{id:'11',action,box,qty:String(qty)});
+  assert.equal((await move('more',28)).status,303);
+  assert.equal((await move('more',28)).status,409);
+  assert.equal((await move('more',56,'20')).status,409);
+  assert.equal((await move('save',56)).status,400);
+  for(let i=0;i<3;i++)assert.equal((await add()).status,303);
+  const line=session.shop.lines.get(11);
+  assert.equal(line.qty,59);
+  assert.equal(line.boxSize,undefined);
+  line.qty=990;
+  assert.equal((await move('more',990)).status,422);
+  assert.equal(line.qty,990);
+  line.qty=3;
+  assert.equal((await move('less',3)).status,422);
+  assert.equal(line.qty,3);
+  await move('more',3);
+  await move('more',31);
+  assert.equal((await go('/checkout',await review())).location,'/purchases');
+  assert.equal(+purchases[0].fields.qty_11,59);
+  assert.equal(purchases[0].expectedCents,p[role]*59);
+  assert.equal(purchases[0].fields.box,undefined);
+});

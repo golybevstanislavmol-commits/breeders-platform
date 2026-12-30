@@ -17,25 +17,23 @@ function summary(list){
       ['Последняя покупка',date(s.last)],['Обычно раз в',s.gap?s.gap+' дн.':'—'],
       ['Следующая покупка',date(s.next)]].map(([k,v])=>html`<div><small>${k}</small><b>${v}</b></div>`)}</div>
     ${s.favorites.length>0&&html`<h3>Любимые товары</h3>${s.favorites.map(x=>html`<p>${x.name} · ${x.qty} шт.</p>`)}`}
-    <details><summary>Как считаем</summary><p>Сумма подтверждённых заказов сайта и проведённых заказов 1С в рублях без отмен и повторных записей. Дата следующей покупки приблизительная. Берём медиану интервалов между днями покупок.</p></details></section>`;
+    <details><summary>Как считаем</summary><p>Учитываем подтверждённые и проведённые заказы в рублях. Отмены и дубли исключаем. Дата следующей покупки приблизительная. Берём медиану интервалов между днями покупок.</p></details></section>`;
 }
-function controls({source,archive,at,direct},role){
-  return html`<div class="ll-h-bar"><nav aria-label="Источник заказов">
-    ${[['all','Все'],['site','Сайт'],['archive','Архив 1С · '+archive]].map(([k,title])=>html`<a href="/history?source=${k}" aria-current="${k===source?'page':'false'}">${title}</a>`)}
-    </nav>${roles.allowed(role,'/history/report',false)&&html`<div class="actions">
+function controls({direct},role){
+  return html`${roles.allowed(role,'/history/report',false)&&html`<div class="ll-h-bar"><div class="actions">
       <a href="/history/report">Продажи по менеджерам</a>
-      ${role==='admin'&&html`<a href="/history/review">Связать с клиентами</a>`}</div>`}</div>
-    ${at&&html`<small>Архив обновлён · ${time(new Date(at).toISOString())}${direct?.state!=='ok'?' · Прямое чтение 1С временно недоступно':direct.partial?' · Последние данные 1С загружены частично':''}</small>`}`;
+      ${role==='admin'&&html`<a href="/history/review">Связать с клиентами</a>`}</div></div>`}
+    ${direct&&(direct.state!=='ok'||direct.partial)&&html`<p role="status">${direct.state!=='ok'?'Не удалось обновить историю заказов. Показаны последние сохранённые данные.':'История заказов обновлена частично.'}</p>`}`;
 }
 function row(e){
   const o=e.order;
-  return html`<li><a class="order-row ll-h-archive" href="${path(e)}">
-    <span class="ref">№ ${o.num}<small>${time(o.date)}</small></span>
+  return html`<li><a class="order-row" href="${path(e)}">
+    <span class="ref">Заказ № ${o.num}<small>${time(o.date)}</small></span>
     <span>${o.name||o.kennel||'Без имени'}<small>${o.primary||o.phones[0]}</small></span>
     <span>${e.statusLabel}<small>${o.warehouse}</small></span>
     <span class="amount">${total(e)}</span>
-    <span><span class="tag">Архив 1С</span></span>
-    <span class="updated">${label(e)}<small>${e.manager}</small></span>
+    <span><span class="tag">${label(e)}</span></span>
+    <span class="updated ll-h-assignee">Менеджер<small>${e.manager||'Не указан'}</small></span>
   </a></li>`;
 }
 function details(e,index){
@@ -45,12 +43,12 @@ function details(e,index){
     <span>${join(o.phones)||'Телефон не указан'}</span>
     ${o.kennel&&html`<span>Питомник · ${o.kennel}</span>`}
     <span>${join([o.city,o.street])}</span>
-    ${c&&html`<small>Карточка архива · ${join([c.name,c.kennel,c.city,c.street])||c.phone}</small>`}
+    ${c&&html`<small>Контакт · ${join([c.name,c.kennel,c.city,c.street])||c.phone}</small>`}
     ${o.shared&&html`<small class="alert">Несколько номеров. Проверьте, кто покупатель и кто получатель.</small>`}
   </div>`;
 }
 function identity(u){
-  return html`<div class="ll-h-id"><b>${u.name||'Без имени'} · № ${u.id}</b>
+  return html`<div class="ll-h-id"><b>${u.name||u.kennel||'Без имени'}${u.id?' · № '+u.id:''}</b>
     ${u.guest?html`<small>Гостевая карточка · личный вход закрыт</small>`:html`<small>Зарегистрированный клиент</small>`}
     <span>${u.phone}</span><span>${join([u.kennel,u.city,roles.title(u.role)])}</span>
     ${u.verified?.length>0&&html`<small>Подтверждённые номера · ${join(u.verified)}</small>`}</div>`;
@@ -79,8 +77,7 @@ function lines(e){
 function timeline(list,compare=false){
   return html`<div class="ll-h-list">${list.map(e=>html`<a href="${path(e)+(compare?'/compare':'')}">
     <span>№ ${e.number} · ${date(e.date)}
-      <small>${e.origin==='site'?'Сайт':'Архив 1С'} · ${e.origin==='site'?project(e).statusLabel:label(e)}
-      ${e.override?' · Отдельное решение':''}</small>
+      <small>${project(e).statusLabel}${compare&&' · '+label(e)}${compare&&e.override?' · Отдельное решение':''}</small>
       <small>${join([e.order?.city,e.order?.street,e.lines[0]?.name])}</small></span><b>${total(e)}</b>
     </a>`)}</div>`;
 }
@@ -104,7 +101,7 @@ function compare(e,index,token,q){
   return html`<a href="/history/review">← К проверке</a><h1>Связать или разделить</h1>
     <p>В зарегистрированном кабинете клиент увидит выбранные вами заказы. Гостевые карточки видны только сотрудникам. Решение можно изменить здесь же.</p>
     <div class="ll-h-pair"><div>
-      <section class="panel"><small>Архив 1С · ${label(e)}</small>
+      <section class="panel"><small>${label(e)}</small>
         <h2><a href="${path(e)}">№ ${e.number}</a> · ${total(e)}</h2><p>${time(e.date)} · ${e.statusLabel}</p>
         ${details(e,index)}
         ${e.choice&&html`<p>${e.uid?html`<a href="/history/u${e.uid}">${index.cards.get(e.uid).name} · № ${e.uid}</a>`:label(e)}
@@ -117,7 +114,7 @@ function compare(e,index,token,q){
         ${e.override&&!e.single&&html`<p>Для этого заказа действует отдельное решение. Чтобы изменить его, выберите действие «только № ${e.number}».</p>`}
         <div class="ll-h-buttons">${decide(undefined,'order')}${decide(undefined,'group')}</div>
       </section></div>
-      <section class="panel"><h2>Профиль на сайте</h2>${find(path(e)+'/compare',token,q)}
+      <section class="panel"><h2>Профиль клиента</h2>${find(path(e)+'/compare',token,q)}
         ${q&&html`<a href="${path(e)}/compare">Вернуться к подсказкам</a>`}
         ${!people.length&&html`<p>${q?'Нет подходящих профилей.':'По телефону профиля нет. Найдите покупателя по имени или другому номеру.'}</p>`}
         ${people.length>1&&html`<p class="alert">Найдено несколько профилей. Сверьте данные перед выбором.</p>`}
@@ -129,9 +126,9 @@ function archive(e,index,session,q){
   const o=e.order,u=index.cards.get(e.uid),p=project(e);
   const repeat=id=>html`<a class="new-order" href="/manager/v2-orders/new?repeat=${e.ref}&amp;subject=u${id}">Повторить заказ</a>`;
   const group=index.groups.get(e.group);
-  return html`<a href="/">← Все заказы</a><div class="heading"><h1>Заказ № ${e.number}</h1><span class="tag">Архив 1С</span></div>
-    <p>${time(e.date)} · ${e.statusLabel} · ${p.payment}</p>
-    ${e.duplicate&&html`<p>Учтён в истории один раз · <a href="/orders/${e.duplicate}">Заказ сайта № ${e.duplicate}</a></p>`}
+  return html`<a href="/">← Все заказы</a><div class="heading"><h1>Заказ № ${e.number}</h1></div>
+    <p>${join([time(e.date),e.statusLabel,p.payment])}</p>
+    ${e.duplicate&&html`<p>Учтён в истории один раз · <a href="/orders/${e.duplicate}">Заказ № ${e.duplicate}</a></p>`}
     <div class="ll-h-pair"><section class="panel"><h2>${total(e)}</h2>
       <p>${join([o.warehouse,e.manager&&'Менеджер 1С · '+e.manager])}</p>
       ${e.lines.length?lines(e):html`<p>Состав не сохранён</p>`}
@@ -141,12 +138,12 @@ function archive(e,index,session,q){
       ${u&&html`<p><a href="/history/u${u.id}">История клиента · ${u.name||u.phone}</a></p>`}
       ${session.role==='admin'&&html`<p><a href="${path(e)}/compare">Связать или разделить</a></p>`}
       ${!e.duplicate&&e.lines.some(l=>!l.cancelled)&&(u?repeat(e.uid):html`<details ${q&&'open'}><summary>Повторить заказ</summary>
-        <p>Выберите покупателя только для нового заказа. В его истории архивный заказ не появится.</p>
+        <p>Выберите покупателя только для нового заказа. Исходный заказ в его истории не появится.</p>
         ${find(path(e),session.token,q)}
         ${q&&index.search(q).map(person=>html`<div class="ll-h-candidate">${identity(person)}${repeat(person.id)}</div>`)}
         ${q&&!index.search(q).length&&html`<p>Профиль не найден</p>`}</details>`)}
       </section></div>
-    <section class="panel"><h2>Архивная карточка · ${group.length}</h2>
+    <section class="panel"><h2>Связанные документы · ${group.length}</h2>
     <p>${e.single?'Отдельный документ':'Заказы с тем же телефоном, именем и питомником. У каждого заказа может быть своя привязка.'}</p>
     ${timeline(group)}</section>`;
 }
@@ -164,7 +161,7 @@ function review(index,token,filter,page,q){
     <p>Сначала проверьте, кому принадлежит заказ. Совпадение телефона само по себе не открывает историю.</p>
     ${find('/history/review',token,q)}
     ${q&&html`<section class="panel"><h2>Профили</h2>${index.search(q).map(u=>html`<p><a href="/history/u${u.id}">${u.name} · ${u.phone} · ${u.guest?'Гостевая карточка':'Зарегистрирован'}</a></p>`)}
-      <h2>Заказы архива</h2>${timeline(index.list(q,1,'archive').rows,true)}
+      <h2>Заказы для сверки</h2>${timeline(index.list(q,1,'archive').rows,true)}
       <a href="/history/review">Сбросить поиск</a></section>`}
     <div class="ll-h-bar"><nav aria-label="Проверка заказов">
       ${Object.entries({matches:'Совпал номер',pending:'Без решения',linked:'Связанные',separate:'Отдельные',all:'Все'}).map(([k,name])=>
@@ -179,43 +176,43 @@ function review(index,token,filter,page,q){
     ${pages>1&&html`<nav class="pager">${page>1&&html`<a href="${url(page-1)}">Назад</a>`} ${page} из ${pages} ${page<pages&&html`<a href="${url(page+1)}">Далее</a>`}</nav>`}`;
 }
 function report(index){
-  const {archive,assigned,missing,archiveSales,siteSales,archiveTotal,total,rows}=require('./historyReport').summary(index);
+  const {orders,withManager,sales,total,rows}=require('./historyReport').summary(index);
   const count=new Intl.NumberFormat('ru-RU');
   const metric=(label,value)=>html`<div><dt>${label}</dt><dd>${count.format(value)}</dd></div>`;
   return html`<a href="/">← Все заказы</a><h1>Продажи по менеджерам</h1>
     <div class="ll-h-report">
-      <section class="panel"><div class="heading"><h2>Архив 1С</h2><strong>Всего · ${count.format(archive)}</strong></div>
-        <dl>${metric('С менеджером 1С',assigned)}${metric('Без менеджера',missing)}
-          ${metric('В продажах',archiveSales)}${metric('Вне продаж',archive-archiveSales)}</dl>
+      <section class="panel"><div class="heading"><h2>Заказы</h2><strong>Всего · ${count.format(orders)}</strong></div>
+        <dl>${metric('С менеджером 1С',withManager)}${metric('Без менеджера',orders-withManager)}
+          ${metric('В продажах',sales)}${metric('Вне продаж',orders-sales)}</dl>
       </section>
       <section class="panel"><div class="heading"><h2>Оборот за всё время</h2><strong>${rub(total)}</strong></div>
-        <dl>${metric('Продажи сайта',siteSales)}${metric('Продажи архива',archiveSales)}</dl>
-        <p>Оборот архива · <strong>${rub(archiveTotal)}</strong></p>
-        <p>Учитываем подтверждённые, отгруженные и доставленные заказы сайта и проведённые документы архива в рублях. Отмены и дубли исключены.</p>
+        <p>Учитываем подтверждённые, отгруженные, доставленные и проведённые заказы в рублях. Отмены и дубли исключаем.</p>
       </section>
     </div>
     <section class="panel ll-h-managers">
       <h2>Менеджеры 1С</h2>
-      <p>Менеджера берём из заказа. В число архивных записей входят и документы, которые не вошли в оборот.</p>
-      ${rows.length?html`<table aria-label="Записи архива и продажи по менеджерам">
-        <thead><tr><th scope="col">Менеджер 1С</th><th scope="col">Всего в архиве</th>
-          <th scope="col">Продажи архива</th><th scope="col">Продажи сайта</th><th scope="col">Оборот</th></tr></thead>
+      <p>Менеджера берём из заказа. В число заказов входят и те, которые не вошли в оборот.</p>
+      ${rows.length?html`<table aria-label="Заказы и продажи по менеджерам">
+        <thead><tr><th scope="col">Менеджер 1С</th><th scope="col">Заказы</th>
+          <th scope="col">Продажи</th><th scope="col">Оборот</th></tr></thead>
         <tbody>${rows.map(m=>html`<tr>
           <th scope="row">${m.name}</th>
-          <td><small aria-hidden="true">Всего в архиве</small>${count.format(m.documents)}</td>
-          <td><small aria-hidden="true">Продажи архива</small>${count.format(m.archive)}</td>
-          <td><small aria-hidden="true">Продажи сайта</small>${count.format(m.site)}</td>
+          <td><small aria-hidden="true">Заказы</small>${count.format(m.orders)}</td>
+          <td><small aria-hidden="true">Продажи</small>${count.format(m.archive+m.site)}</td>
           <td><small aria-hidden="true">Оборот</small><strong>${rub(m.total)}</strong></td>
         </tr>`)}</tbody>
       </table>`:html`<p>Заказов пока нет.</p>`}
     </section>`;
 }
-function customer(u,index,session,members){
-  const list=index.forUser(u.id);
-  const hints=session.role==='admin'?[...index.groups.values()].map(rows=>
+function customer(u,index,session,members,canOrder){
+  const list=u.id?index.forUser(u.id):u.orders;
+  const hints=u.id&&session.role==='admin'?[...index.groups.values()].map(rows=>
     rows.find(e=>!e.decided&&index.candidates(e).includes(u))).filter(Boolean):[];
-  return html`<a href="/">← Все заказы</a><h1>История клиента</h1>${identity(u)}
-    ${session.role==='admin'&&html`<form method="post" action="/preview" class="ll-h-buttons">${tokenField(session.token)}
+  return html`<a class="back" href="/clients">← К клиентам</a>
+    <div class="heading"><h1>История клиента</h1>
+      ${canOrder&&html`<a class="new-order" href="/manager/v2-orders/new?subject=${u.id?'u'+u.id:u.subject}">${u.id?'Создать заказ для клиента':'Создать заявку'}</a>`}</div>
+    ${identity(u)}
+    ${u.id&&session.role==='admin'&&html`<form method="post" action="/preview" class="ll-h-buttons">${tokenField(session.token)}
         ${field('action','start')}${field('subject','u'+u.id)}${(u.role?[u.role]:['owner','breeder']).map(r=>
           html`<button class="quiet" name="role" value="${r}">Посмотреть кабинет · ${roles.title(r)}</button>`)}</form>
         ${u.guest?html`<p>Пароль гостю выдать нельзя. После регистрации сравните карточки и перенесите заказы в подтверждённый профиль.</p>`:members.panel(u,session)}
@@ -223,14 +220,14 @@ function customer(u,index,session,members){
     ${summary(list)}<h2>Заказы · ${list.length}</h2>
     ${list.length?timeline(list):html`<p>У клиента пока нет подтверждённых связей с заказами.</p>`}`;
 }
-function handle({history,session,path:route,post,b,send,redirect,members,phoneNonce}){
+function handle({history,session,path:route,post,b,send,redirect,members,phoneNonce,clientFor,current}){
   if(!roles.staff(session.role))return send(403);
   if(route==='/history/report'&&!roles.allowed(session.role,route,post))return send(403);
   const admin=!session.admin&&session.role==='admin'&&session.identity.role==='admin';
   const index=history.current(),token=session.token;
-  const page=(title,body,code=200)=>send(code,frame(title,html`<div class="ll-history">${body}
-    ${phoneNonce&&html`<script nonce="${phoneNonce}" src="/deskPhone.js" defer></script>`}</div>`,token,false,session.role,0,'orders'));
-  if(!index)return page('Архив',html`<p>Обновляем историю. Попробуйте снова через минуту.</p><a href="/">Заказы сайта</a>`,503);
+  const page=(title,body,code=200,tab='orders')=>send(code,frame(title,html`<div class="ll-history">${body}
+    ${phoneNonce&&html`<script nonce="${phoneNonce}" src="/deskPhone.js" defer></script>`}</div>`,token,false,session.role,0,tab));
+  if(!index)return page('История заказов',html`<p>Обновляем историю. Попробуйте снова через минуту.</p><a href="/">К заказам</a>`,503);
   const q=b?.q?.trim()||'';
   if(q.length>120)return send(400);
   if(post&&route==='/history/access')return admin?members.manage({session,b,send,redirect}):send(403);
@@ -243,11 +240,27 @@ function handle({history,session,path:route,post,b,send,redirect,members,phoneNo
   if(route==='/history/report'&&!post)return page('Продажи по менеджерам',report(index));
   const reviewRoute=route.match(/^\/history\/review(?:\?filter=(matches|pending|separate|linked|all)&page=([1-9]\d{0,5}))?$/);
   if(reviewRoute)return admin?page('Связать с клиентами',review(index,token,reviewRoute[1]||'matches',Number(reviewRoute[2]||1),q)):send(403);
-  const person=route.match(/^\/history\/u([1-9]\d{0,9})$/);
-  if(person&&!post){
-    const u=index.cards.get(Number(person[1]));
-    return u?page('История клиента',customer(u,index,session,members)):send(404);
+  const person=route.match(/^\/history\/([uc][1-9]\d{0,9})$/);
+  async function profile(key){
+    const find=idx=>key.startsWith('u')?idx.cards.get(Number(key.slice(1))):
+      require('./clients').directory(idx).find(c=>c.subject===key);
+    const initial=find(index);
+    if(!initial)return send(404);
+    // The directory may have changed since history was built. Resolve the same
+    // subject the order form will open, including an explicitly linked guest.
+    let buyer;
+    if(clientFor){
+      try{buyer=await clientFor(key)}catch{/* History remains readable if the lookup fails. */}
+      if(current&&!current())return send(403);
+    }
+    const latest=history.current();
+    if(!latest)return send(503);
+    const u=index===latest?initial:find(latest);
+    if(!u)return send(404);
+    const canOrder=require('./clients').available(u,buyer);
+    return page('История клиента',customer(u,latest,session,members,canOrder),200,'clients');
   }
+  if(person&&!post)return profile(person[1]);
   const detail=route.match(/^\/history\/([ad][1-9]\d{0,15})(\/compare)?$/);
   const e=detail&&index.byId.get(detail[1]);
   if(!e||e.origin!=='archive')return send(404);

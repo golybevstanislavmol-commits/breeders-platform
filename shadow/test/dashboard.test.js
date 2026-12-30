@@ -102,7 +102,7 @@ test('В кабинете каждой роли один набор действ
       assert.match(body,/href="\/manager\/v2-orders\/new\?repeat=a7&amp;subject=u7"/);
       assert.match(body,/href="\/manager\/v2-orders\/new\?repeat=42"/);
     }else assert.doesNotMatch(body,/Тестовый покупатель|Тест &lt;архив&gt;|\/history\/|\/manager\//);
-    if(role==='lead')assert.match(body,/Всего заказов · 1/);
+    if(role==='lead')assert.match(body,/Всего заказов · 2/);
     if(role==='applicant')assert.match(body,/На рассмотрении[\s\S]*Владелец питомца · Казань/);
   }
 });
@@ -120,7 +120,8 @@ test('Кабинет покупателя показывает одно дейс
   const page=go('/account').body;
   assert.equal(page.split('class="shop-thumb"').length,2);
   assert.equal(page.split('value="repeatPurchase"').length,2);
-  assert.match(page,/Сайт · Самовывоз/);
+  assert.match(page,/Самовывоз/);
+  assert.doesNotMatch(page,/Сайт ·|Архив 1С/);
   profile.readOnly=true;
   assert.doesNotMatch(go('/account').body,/repeatPurchase/);
 });

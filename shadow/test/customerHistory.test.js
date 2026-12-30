@@ -27,7 +27,7 @@ function fixture(role='owner'){
   const ctx={session,role,kind:role,snapshot,availability:{stocks},current:()=>true,
     send:(status,body)=>({status,body}),redirect:location=>({status:303,location}),
     store:new Proxy({},{get(){assert.fail('No access to the shared order store')}})};
-  const go=(path,b,historyFilter)=>handle({...ctx,path,post:!!b,historyFilter,
+  const go=(path,b,historyFilter,access)=>handle({...ctx,...access,path,post:!!b,historyFilter,
     b:b&&{token:session.token,kind:role,...b}});
   const repeat=(ref,extra={})=>go('/cart',{action:'repeatPurchase',ref,...extra});
   const account=()=>show({...ctx,path:'/account',profile:session}).body;
@@ -35,8 +35,8 @@ function fixture(role='owner'){
   return {session,doc,site,direct,row,stocks,snapshot,p,account,cards,go,repeat};
 }
 
-test('Архив и сайт в одной хронологии, отдельно от проб. Фильтры сохраняют доступ к пробам',async()=>{
-  const {session,doc,go,account,cards,row}=fixture();
+for(const kind of ['owner','breeder'])test(kind+' · Все заказы в одной хронологии без источников, отдельно от проб',async()=>{
+  const {session,doc,go,account,cards,row}=fixture(kind);
   const trial={number:1,repeatKey:'trial-key',date:'2026-01-01',items:doc.items,total:doc.total,payment:'online'};
   session.shop.history.push(trial);
   const all=(await go('/purchases')).body;
@@ -50,14 +50,24 @@ test('Архив и сайт в одной хронологии, отдельн�
   assert.ok(!all.includes(row.onec_ref));
   assert.equal(last(session).number,100);
   for(const body of [account(),cards()])assert.match(body,/name="ref" value="100"/);
-  for(const filter of ['archive','site']){
-    const body=(await go('/purchases',null,filter)).body;
-    assert.ok(body.includes('/purchases?source='+filter+'" aria-current="page"'));
+  for(const body of [all,account()])assert.doesNotMatch(body,/Источник заказа|Архив 1С|Сайт ·|\/purchases\?source=/);
+  const access={orderAccess:{},orders:{recent:async()=>html`<p>Заказ № KM-111</p>`}};
+  for(const filter of ['archive','site','all']){
+    const body=(await go('/purchases',null,filter,access)).body;
+    assert.doesNotMatch(body,/Источник заказа|Архив 1С|Сайт ·|\/purchases\?source=/);
     assert.match(body,/Пробный заказ № 1/);
-    assert.equal(body.includes('Заказ № 100'),filter==='site');
-    assert.equal(body.includes('Заказ № УТ-003'),filter==='archive');
+    assert.match(body,/Заказ № KM-111[\s\S]*Заказ № 100[\s\S]*Заказ № УТ-007[\s\S]*Заказ № УТ-003/);
   }
   assert.deepEqual(session.purchases.map(o=>o.ref),['a3','100','d4398046511104001']);
+});
+
+test('Новые заказы не сопровождаются сообщением о пустой истории',async()=>{
+  const {session,go}=fixture();
+  session.purchases=[];
+  const access={orderAccess:{},orders:{recent:async()=>html`<p>Заказ № KM-111</p>`}};
+  assert.doesNotMatch((await go('/purchases',null,'archive',access)).body,/Заказов пока нет/);
+  access.orders.recent=async()=>html``;
+  assert.match((await go('/purchases',null,'archive',access)).body,/Заказов пока нет/);
 });
 
 test('Повтор сайта и обоих архивов использует текущую цену роли, ноль идёт под обеспечение',async()=>{

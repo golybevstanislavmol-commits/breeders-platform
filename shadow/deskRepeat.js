@@ -111,7 +111,7 @@ async function history(store,desk,key,archiveService){
     const u=index?.cards.get(Number((card.profileSubject||key).slice(1)));
     if(!u||'u'+u.id!==(card.profileSubject||key)||card.phone!==u.phone)return [];
     return index.forUser(u.id).slice(0,40).map(e=>({ref:e.ref,
-      label:(e.origin==='site'?'':'Архив 1С · ')+'№ '+e.number,day:String(e.date).slice(0,10)}));
+      label:'№ '+e.number,day:String(e.date).slice(0,10)}));
   }
   const recent=[];
   for(const row of store.currentOrders()){
@@ -174,7 +174,7 @@ async function load({store,desk,snapshot,session,id,key,archiveService}){
       // An explicit one-off repeat by staff copies product lines only.
       // It must never bind an unconfirmed identity or copy a recipient.
       items=e.lines;
-      label='из архива 1С № '+e.number;
+      label='№ '+e.number;
       href='/history/'+id;
     }else{
       const r=await desk.buyers?.archive?.(id,key);

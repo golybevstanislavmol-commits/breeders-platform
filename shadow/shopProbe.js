@@ -21,6 +21,7 @@ async function check({desk,status,catalog}){
     const pack=snapshot.products.find(p=>String(p.sku)===sku&&p.linked&&p.owner>0&&p.breeder>0);
     ensure(pack?.pack);
     const id=String(pack.id);
+    const group=snapshot.products.find(p=>p.boxSize&&p.sku==='231251')||snapshot.products.find(p=>p.boxSize);
     step='inventory';
     const availability=desk.availability(snapshot),warehouses=desk.warehouses;
     const warehouse=warehouses[0].id,city=warehouseLabel(warehouse);
@@ -103,6 +104,24 @@ async function check({desk,status,catalog}){
       ensure(token&&card?.includes('Арт. '+sku)&&card.includes('action="/cart/add"')&&
         card.includes('<strong>'+rub(unit)+'</strong>')&&card.includes('<dt>'+city+'</dt>')&&
         card.includes(count.toLocaleString('ru-RU')+' шт.</dd>'));
+      if(group&&!preview){
+        const target=String(group.id),unit=group.boxSize;
+        const detail=await visit('showbox',url+'&id='+target);
+        ensure(detail.includes('data-unit="'+unit+'"')&&!listing.includes('dc-units'));
+        const headers={'x-ll-catalog':'action','x-ll-detail':'1'};
+        const fields={token,kind,id:target,box:unit};
+        const added=await visit('group','/cart/add',fields,null,headers);
+        ensure(added.includes('data-cart-count="'+unit+'"'));
+        const twice=await visit('groups','/cart',{...fields,qty:unit,action:'more'},null,headers);
+        ensure(twice.includes('data-cart-count="'+unit*2+'"')&&twice.includes('data-cart-total="'+rub(unit*2*group[kind])+'"'));
+        const combined=await visit('single','/cart',{token,kind,id:target,action:'more',qty:unit*2},null,headers);
+        ensure(combined.includes('data-cart-count="'+(unit*2+1)+'"'));
+        const review=await visit('groups-review','/checkout');
+        ensure(review.includes(group.pack+' · Арт. '+group.sku+' · '+(unit*2+1)+' × '+rub(group[kind])));
+        const empty=await visit('reset','/cart',{token,kind,id:target,action:'remove',qty:unit*2+1,
+          expected:unit*2+1},null,{'x-ll-cart':'update'});
+        ensure(empty.includes('data-cart-count="0"'));
+      }
       const fields={token,kind,id};
       const added=await visit('added','/cart/add',fields,null,{'x-ll-catalog':'action'});
       ensure(added.includes('data-dc-fragment="action"')&&added.includes('data-cart-count="1"')&&
@@ -156,7 +175,7 @@ async function check({desk,status,catalog}){
       const cleared=await visit('cleared','/cart');
       ensure(cleared.includes('Корзина пуста')&&!cleared.includes('Перенесено позиций'));
       await visit('logout','/logout',{token},'/');
-      return {sku,city,quantity,method:shipping.method,authenticated:true,resumed:true,renewed:true,search:true,stock:true,added:true,updated:true,
+      return {sku,city,quantity,...(group&&!preview&&{group:group.boxSize,pieces:group.boxSize*2+1}),method:shipping.method,authenticated:true,resumed:true,renewed:true,search:true,stock:true,added:true,updated:true,
         totals:true,checkout:true,receipt:true,empty:true,repeat:true,noticeCleared:true,logout:true};
     }
     async function both(kind){

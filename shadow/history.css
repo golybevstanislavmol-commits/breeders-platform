@@ -29,7 +29,7 @@
   .ll-h-bar nav a{padding:8px;font-size:13px}
 }
 .ll-history .ll-h-find small{flex-basis:100%}
-.ll-h-archive .updated::before{content:none}
+.updated.ll-h-assignee::before{content:none}
 
 .ll-h-report{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}
 .ll-h-report .heading{align-items:baseline}
@@ -53,11 +53,11 @@
   .ll-h-report dt{font-size:12px}
   .ll-h-managers table,.ll-h-managers tbody{display:block}
   .ll-h-managers thead{position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden}
-  .ll-h-managers tbody tr{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:12px 8px;padding:16px 0}
+  .ll-h-managers tbody tr{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px 8px;padding:16px 0}
   .ll-h-managers tbody tr:last-child{padding-bottom:0}
-  .ll-h-managers tbody th:first-child,.ll-h-managers tbody td:last-child{grid-column:span 3;width:auto;padding:0}
-  .ll-h-managers tbody td:last-child{grid-row:1;grid-column:4/-1;text-align:right;font-size:15px}
-  .ll-h-managers tbody td{grid-column:span 2;text-align:left;padding:0;display:flex;flex-direction:column;justify-content:space-between;gap:4px;font-weight:640}
+  .ll-h-managers tbody th:first-child,.ll-h-managers tbody td:last-child{grid-column:span 1;width:auto;padding:0}
+  .ll-h-managers tbody td:last-child{grid-row:1;grid-column:2/-1;text-align:right;font-size:15px}
+  .ll-h-managers tbody td{grid-column:span 1;text-align:left;padding:0;display:flex;flex-direction:column;justify-content:space-between;gap:4px;font-weight:640}
   .ll-h-managers td small{margin:0;font-size:12px;line-height:1.35}
   .ll-h-managers td:not(:last-child) small{display:block}
 }

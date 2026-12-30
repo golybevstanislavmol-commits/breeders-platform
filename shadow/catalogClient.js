@@ -523,16 +523,50 @@
     const cart=select('.dc-add,.dc-step',controls);
     if(cart)cart.setAttribute('aria-busy',String(queue.some(job=>!job.like)));
   }
+  const rubles=new Intl.NumberFormat('ru-RU',{maximumFractionDigits:2});
+  function unitFor(controls){
+    return select('.dc-units [aria-pressed=true]',controls)?.dataset.unit||'1';
+  }
+  function chooseUnit(controls,wanted){
+    const units=select('.dc-units',controls);
+    if(!units)return;
+    const buttons=all('button',units);
+    const unit=buttons.some(b=>b.dataset.unit===wanted)?Number(wanted):1;
+    for(const b of buttons)b.setAttribute('aria-pressed',String(Number(b.dataset.unit)===unit));
+    const qty=Number(select('.dc-step [name=qty]',controls)?.value)||0;
+    const money=n=>rubles.format(n*Number(units.dataset.price)/100)+' ₽';
+    const price=select('.dc-cost',controls);
+    price.setAttribute('aria-live','polite');
+    select('strong',price).textContent=money(qty||unit);
+    const calculation=select('small',price)||price.appendChild(document.createElement('small'));
+    calculation.textContent=(qty||unit)+' шт. × '+money(1);
+    const add=select('.dc-add button',controls);
+    if(add){
+      add.setAttribute('aria-label','В корзину · '+unit+' шт. за '+money(unit));
+      return;
+    }
+    const label=select('.dc-step b',controls);
+    const n=Math.floor(qty/unit),rest=qty%unit;
+    label.textContent=unit===1?qty+' шт.':n+' × '+unit;
+    if(rest)label.appendChild(document.createElement('small')).textContent='+ '+rest+' шт.';
+    for(const b of all('.dc-step button',controls)){
+      const more=b.value==='more';
+      b.disabled=more?qty+unit>999:qty<unit;
+      b.setAttribute('aria-label',(more?'Добавить ':'Убрать ')+unit+' шт.');
+    }
+  }
   function refreshControls(id,fragment){
     counts(fragment);
     const controls=controlsFor(id),updated=select('.dc-actions',fragment);
     if(!updated||updated.dataset.actions!==id)throw Error('Товар недоступен. Обновите страницу.');
     if(!controls)return;
     const active=controls.contains(document.activeElement)&&document.activeElement;
+    const unit=unitFor(controls);
     controls.replaceWith(updated);
+    chooseUnit(updated,unit);
     markPack(updated);
     if(active){
-      const focus=all('button',updated).find(b=>b.value===active.value)||select('.dc-step button:last-child,.dc-add button',updated);
+      const focus=all('button',updated).find(b=>b.name===active.name&&b.value===active.value&&b.dataset.unit===active.dataset.unit)||select('.dc-step button:last-child,.dc-add button',updated);
       focus?.focus({preventScroll:true});
     }
   }
@@ -553,7 +587,7 @@
       }
     }
     const r=await fetch(path,{method:'POST',body:data,credentials:'same-origin',redirect:'error',
-      headers:{'X-LL-Catalog':'action'},keepalive:true});
+      headers:{'X-LL-Catalog':'action',...(job.detail&&{'X-LL-Detail':'1'})},keepalive:true});
     const fragment=fragmentOf(await r.text(),'action');
     if(!r.ok)throw Error('Не удалось сохранить изменение. Обновите страницу.');
     refreshControls(id,fragment);
@@ -567,7 +601,10 @@
     data.set(button.name,button.value);
     const like=form.matches('.dc-favorite')?(button.getAttribute('aria-pressed')==='true'?'0':'1'):null;
     if(like)data.set('favoriteState',like);
-    const job={id,data,like,path:form.getAttribute('action')};
+    const detail=!!form.closest('.dc-detail');
+    const unit=unitFor(form.closest('.dc-actions'));
+    if(!like&&unit!=='1')data.set('box',unit);
+    const job={id,data,like,detail,path:form.getAttribute('action')};
     if(!pending.length)message();
     pending.push(job);
     revision++;
@@ -709,6 +746,7 @@
     if(button.matches('.dc-clear')){
       const q=select('.dc-search [name=q]');q.value='';q.focus();suggest(q);
     }
+    if(button.dataset.unit)chooseUnit(button.closest('.dc-actions'),button.dataset.unit);
     if(button.dataset.pack)choose(button.closest('.dc-card'),button.dataset.pack);
     if(button.dataset.slide)stepPhoto(button.closest('.dc-gallery'),Number(button.dataset.slide));
     if(button.dataset.image)showPhoto(button);
@@ -720,6 +758,7 @@
     }
   }
   function setup(){
+    for(const units of all('.dc-units'))chooseUnit(units.closest('.dc-actions'),'1');
     pageTitle();
     restorePacks(root);
     all('.dc-weight').forEach(el=>draw(el));

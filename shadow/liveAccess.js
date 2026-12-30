@@ -153,7 +153,16 @@ function create(env,{read,clock=Date.now}={}){
     success();
     return identity;
   }
-  return {login,current,isOwner};
+  async function email(identity){
+    if(!identity?.live||!validId(identity.id)||!shopper(identity.role)&&identity.role!=='applicant')return '';
+    return read(async db=>{
+      const {rows:[user]}=await db.query(`SELECT email FROM public.users
+        WHERE id=$1 AND access_epoch=$2 AND role='breeder' AND NOT desk_guest
+          AND NOT is_admin AND staff_login IS NULL`,[identity.id,identity.epoch]);
+      return user?.email||'';
+    });
+  }
+  return {login,current,isOwner,email};
 }
 
 // Server-only projection for order submission. The transaction revalidates

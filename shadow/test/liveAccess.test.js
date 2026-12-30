@@ -72,6 +72,10 @@ test('Доступ к рабочей учётной записи в изолир
     assert.equal((await login('9000000004')).role,'breeder');
     const buyer=await login(phone(5));
     assert.equal(buyer.role,'owner');assert.equal(buyer.customerId,5);
+    await db.query("UPDATE users SET email='owner@example.invalid' WHERE id=5");
+    assert.equal(await access.email(buyer),'owner@example.invalid');
+    assert.equal(await access.email({...buyer,epoch:'42'}),'');
+    assert.equal(await access.email(lead),'');
     assert.ok(!JSON.stringify(buyer).includes(phone(5)));
     assert.ok(!JSON.stringify(buyer).includes(hash));
     assert.equal(await login('not-a-phone'+phone(3)),null);

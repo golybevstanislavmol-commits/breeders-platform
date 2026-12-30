@@ -59,7 +59,7 @@ test('Недоступные записи, смена привязки, исче
   publish(s,[order(1)]);
   assert.equal(client(s,'u27').name,'Семён Лапин');
 });
-test('Адреса только из собственных доставленных заказов, без дублей, получателей и домофона',t=>{
+test('Адреса с домофоном только из собственных доставленных заказов, без дублей и чужих получателей',t=>{
   const s=data(t,[order(51), order(52,{details:{street:' ТЕСТОВАЯ,  1 '}}),
     order(57,{details:{method:'courier',addr:{city:'Тула',street:'Примерная, 2',flat:'3',intercom:'secret'}}}),
     order(60,{order:{status:'cancelled'}}),order(61,{order:{created_by:2}}),
@@ -68,8 +68,8 @@ test('Адреса только из собственных доставленн
     order(66,{uid:28,details:{street:'Чужой адрес'}})]);
   const result=addresses(s,'u27');
   assert.deepEqual(result.items.map(a=>a.label),['Из заказа № 57','Из заказа № 52']);
-  assert.deepEqual(result.items[0],{label:'Из заказа № 57',city:'Тула',street:'Примерная, 2',flat:'3',entrance:'',floor:''});
-  assert.doesNotMatch(JSON.stringify(result),/secret|intercom|recipient|private|Чужой/);
+  assert.deepEqual(result.items[0],{label:'Из заказа № 57',city:'Тула',street:'Примерная, 2',flat:'3',entrance:'',floor:'',intercom:'secret'});
+  assert.doesNotMatch(JSON.stringify(result),/recipient|private|Чужой/);
 });
 
 const image='https://cdn.kotmatros.ru/wa-data/public/shop/products/12/43/55/images/32/3234.970.jpg';

@@ -93,6 +93,21 @@
 .ll-event{font-size:14px;gap:6px;flex-wrap:wrap}
 .ll-event button{padding:6px 10px;font-size:12px}
 .ll-dash section[id] h2{margin-block:6px 12px}
+.ll-addresses,.ll-notifications{scroll-margin-block-start:90px;overflow-wrap:anywhere}
+.ll-addresses .panel{display:grid;gap:14px;margin-bottom:12px}
+.ll-addresses .ll-address h3{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:6px}
+.ll-address h3 span{color:var(--accent);background:var(--soft);border-radius:16px;font-size:12px;padding:4px 10px}
+.ll-address-buttons,.ll-address-default{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.ll-address-buttons button{width:auto;font-size:13px;padding:10px 12px;min-height:42px}
+.ll-address-buttons button[value="address-confirm"]{color:#9f381c;border-color:transparent}
+.ll-address-fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.ll-address-fields label{margin:0;min-width:0}
+.ll-address-fields label:nth-child(-n+3){grid-column:1/-1}
+.ll-address-default input{width:20px;height:20px;margin:0;accent-color:var(--accent)}
+.ll-address-add summary{color:var(--accent);font-weight:680;cursor:pointer;list-style:none;padding-block:12px}
+.ll-address-add summary::-webkit-details-marker{display:none}
+.ll-addresses [role=alert]{color:#9f381c}
+@media(min-width:760px){.ll-address-fields{grid-template-columns:repeat(4,minmax(0,1fr))}.ll-address-fields label:is(:nth-child(1),:nth-child(2)){grid-column:span 2}}
 @media(max-width:360px){.ll-mast .ll-bubble{width:50px;height:50px}.ll-mast strong{font-size:18px}.ll-dash .heading a{font-size:12px}.ll-links a{gap:9px}.ll-dash h2{font-size:16px}}
 .ll-page .cab-application .panel{margin:0}
 .ll-page .cab-application .actions{display:flex;gap:10px}

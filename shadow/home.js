@@ -112,7 +112,8 @@ function home({profile,store,index,snapshot,applicationBox,phoneNonce,cityNonce}
         [data.name,data.breed,data.city].filter(Boolean).join(' · ')||(owner?'Добавить питомца':'Добавить питомник')],
       owner?['/profile#records','calendar-days','Календарь ухода',next?next.day.split('-').reverse().join('.')+' · '+next.title:'Добавить событие']:
         ['/profile#records','users','Приглашённые семьи','Черновики приглашений · '+data.entries.length],
-      ['/profile#street','settings','Настройки','Адрес получения']
+      ['/profile#street','map-pin','Мои адреса','Адреса доставки'],
+      ['/profile#notifications','settings','Уведомления','Email для заказов']
     ];
   }else{
     primary=['/application','file-text',saved?'Моя заявка':'Заполнить анкету'];

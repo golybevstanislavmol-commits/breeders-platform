@@ -10,6 +10,8 @@ const C=require('../src/catalog');
 const {norm}=require('../src/search');
 const search=require('./catalogSearch');
 const {suggestions}=require('../src/services/productSearch');
+const {ADDR_FIELDS}=require('../src/checkoutFields');
+const {visible}=require('./roles');
 
 const text=v=>typeof v==='string'?v.trim():'';
 const key=v=>norm(v).trim().replace(/\s+/g,' ');
@@ -97,22 +99,32 @@ function clients(store,body={},live){
   items.sort((a,b)=>a.name.localeCompare(b.name,'ru')||a.subject.localeCompare(b.subject));
   return {items:items.slice(0,20).map(c=>({...c})),conflict:!!full&&items.length>0};
 }
-function addresses(store,subject,live){
-  if(live)return live.addresses(subject);
+function addresses(store,subject,live,trialRole){
+  // Trial addresses stay in the trial workspace, with exactly the same
+  // role visibility as the receipt. Never lift the public 15-row cutoff
+  // by returning whole orders or address data in the search results.
+  function local(card){
+    if(!trialRole||!store.customerTrials||!card?.phone||card.pending||card.stopped)return [];
+    const rows=[];
+    for(const order of store.customerTrials(card.subject)){
+      const d=order.details;
+      if(!visible(order,trialRole)||order.draft||order.status==='cancelled'||order.buyerSubject!==card.subject||
+        d?.method!=='delivery'||d.recipientOther||d.for_other||phone(d.buyer_phone)!==card.phone||
+        phone(d.recipientPhone)!==card.phone||!d.city||!d.street)continue;
+      rows.push({label:'Из пробного заказа',...Object.fromEntries(ADDR_FIELDS.map(([k])=>[k,d[k]||'']))});
+    }
+    return rows;
+  }
+  if(live)return live.addresses(subject,local);
   const selected=resolveBuyer(store,subject);
-  const items=[],seen=new Set();
-  if(!selected)return {items};
+  if(!selected)return {items:[]};
+  const items=local(directory(store).customers.get(subject).card);
   for(const id of directory(store).customers.get(subject).ids){
     const row=store.get(id),buyer=buyerOf(row);
     if(!buyer||buyer.id!==selected.buyer.id||buyer.phone!==selected.buyer.phone)continue;
-    for(const address of priorAddresses(row,buyer)){
-      const k=JSON.stringify([address.city,address.street,address.flat,address.entrance,address.floor].map(key));
-      if(seen.has(k))continue;
-      seen.add(k);
-      items.push(address);
-    }
+    items.push(...priorAddresses(row,buyer,true));
   }
-  return {items};
+  return {items:require('./deskBuyers').uniqueAddresses(items)};
 }
 
 const catalogs=new WeakMap();

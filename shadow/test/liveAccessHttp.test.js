@@ -10,7 +10,7 @@ const {web}=require('../http');
 const {stamp}=require('../history');
 const {orderScope}=require('../liveAccess');
 
-async function fixture(t){
+async function fixture(t,desk={}){
   const store=openStore(':memory:',randomBytes(32).toString('base64url'));
   const buyer={id:15,role:'breeder',name:'Тестовая запись',phone:'+79000000015',verified:[],epoch:4};
   const other={...buyer,id:16,phone:'+79000000016'};
@@ -44,7 +44,7 @@ async function fixture(t){
   const shop=require('../shop'),handle=shop.handle;
   t.mock.method(shop,'handle',ctx=>{scopes.push(ctx.orderAccess);return handle(ctx)});
   t.mock.method(require('../desk'),'submit',async ctx=>{scopes.push(ctx.orderAccess);return {error:'Проверка остановлена'}});
-  const server=web({history,store,access,liveAccess,desk:{},catalog:()=>snapshot,
+  const server=web({history,store,access,liveAccess,desk,catalog:()=>snapshot,
     status:()=>({...store.status(),owner:true,readOnly:true,matched:true,training:false})});
   await new Promise(r=>server.listen(0,'127.0.0.1',r));
   t.after(()=>{server.close();server.closeAllConnections();store.close()});
@@ -207,4 +207,63 @@ test('Ошибка входа сохраняет только введённый
   const unavailable=await visit('/login',503,null,{phone:'administrator',password:wrong});
   assert.match(unavailable.body,/name="phone"[^>]*value="administrator"/);
   assert.ok(!unavailable.body.includes(wrong));
+});
+
+test('Книга адресов и email привязаны к авторизованному клиенту. Возврат, правки и удаление',async t=>{
+  const seed={city:'Москва',street:'Мира, 12',flat:'7',entrance:'1',floor:'3',intercom:'789К'};
+  let imports=0;
+  const {store,buyer,other,visit,login}=await fixture(t,{buyers:{personalAddresses:async(id,phone)=>{
+    if(id!==15)return [];
+    assert.equal(phone,buyer.phone);
+    imports++;
+    return [seed,{city:'',street:'Старый адрес, 5'}];
+  }}});
+  const original=store.get('15');
+  const me=await login(buyer.phone),second=await login(other.phone);
+  const load=async s=>{
+    const {body}=await visit('/profile',200,s);
+    const addressVersion=body.match(/name="addressVersion" value="([^"]+)"/)[1];
+    const id=body.match(/class="panel ll-address"[\s\S]*?name="id" value="([^"]+)"/)?.[1];
+    const revision=body.match(/name="revision" value="([^"]+)"/)[1];
+    return {body,revision,addressVersion,id};
+  };
+  let {body,addressVersion,id,revision}=await load(me);
+  assert.match(body,/Мира, 12/);
+  assert.match(body,/Уточните город/);
+  assert.doesNotMatch(body,/789К/);
+  const his=await load(second);
+  assert.doesNotMatch(his.body,/Мира, 12|789К|Старый адрес/);
+  const first={id,addressVersion,action:'address-edit'};
+  await visit('/profile',422,second,{...first,addressVersion:his.addressVersion});
+  await visit('/profile',422,second,{...first,addressVersion:his.addressVersion,action:'address-delete'});
+  assert.match((await visit('/profile',200,me,first)).body,/789К/);
+  await visit('/profile',422,me,{...seed,addressVersion,action:'address-create',street:' мира, 12 '});
+  await visit('/profile',422,me,{...seed,addressVersion,action:'address-create',street:'Я'.repeat(201)});
+  await visit('/profile',303,me,{...seed,addressVersion,action:'address-create',flat:'11',label:'Офис',primary:'1'});
+  await visit('/profile',422,me,{...first,action:'address-delete'});
+  const next=await load(me);
+  assert.match(next.body,/Офис<span>Основной/);
+  await visit('/profile',303,me,{...seed,id:next.id,addressVersion:next.addressVersion,action:'address-save',flat:'22',intercom:''});
+  const updated=await load(me);
+  assert.match(updated.body,/кв\. \/ офис 22/);
+  assert.doesNotMatch((await visit('/profile',200,me,{...first,id:updated.id,addressVersion:updated.addressVersion})).body,/789К/);
+  const email={action:'notification-email',revision,email:'  Client+01@example.invalid '};
+  await visit('/profile',422,me,{...email,email:'a@b'});
+  await visit('/profile',303,me,email);
+  await visit('/profile',409,me,{...email,email:'stale@example.invalid'});
+  assert.doesNotMatch((await load(second)).body,/client\+01/);
+  const again=await login(buyer.phone);
+  let saved=await load(again);
+  assert.match(saved.body,/client\+01@example.invalid/);
+  assert.equal(store.profiles.get('notifications/live/15').email_verified_at,null);
+  await visit('/profile',303,again,{...email,email:'',revision:saved.revision});
+  for(let i=0;i<3;i++){
+    const cmd={id:saved.id,addressVersion:saved.addressVersion};
+    assert.match((await visit('/profile',200,again,{...cmd,action:'address-confirm'})).body,/Удалить адрес\?/);
+    await visit('/profile',303,again,{...cmd,action:'address-delete'});
+    saved=await load(again);
+  }
+  assert.doesNotMatch((await load(me)).body,/client\+01|Мира, 12|Старый адрес|789К/);
+  assert.equal(imports,1);
+  assert.deepEqual(store.get('15'),original);
 });

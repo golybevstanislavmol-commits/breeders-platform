@@ -2,6 +2,7 @@
 const {randomUUID,createHash}=require('node:crypto');
 const {html,frame,rub,time,customerSections}=require('./view').helpers;
 const {ADDR_FIELDS}=require('../src/checkoutFields');
+const mail=require('./notificationEmail');
 const {normalize}=require('./deskPhone');
 const {moscowDay,validDay}=require('../src/delivery/runs');
 const {isCustomPayment,paymentOption}=require('../src/paymentMethods');
@@ -194,7 +195,7 @@ async function pointsOf(desk,orderWarehouse){
   return entries.map(p=>Object.fromEntries(pickupFields.map(k=>[k,text(p[k])])))
     .filter(p=>p.point&&p.city&&matchesPickup(orderWarehouse,p));
 }
-function checkoutView({cart,kind,hidden,quote,values={},working=false,nonce}){
+function checkoutView({cart,kind,hidden,quote,values={},addresses=[],email,working=false,nonce}){
   const {settings,points,configured}=quote;
   const count=countText(cart.rows.reduce((n,p)=>n+p.qty,0));
   const delivery=settings.delivery?.enabled||!configured?'':require('../src/checkoutFields').deliveryPrice(settings,'courier',0);
@@ -211,7 +212,8 @@ function checkoutView({cart,kind,hidden,quote,values={},working=false,nonce}){
         <details class="panel shop-composition">
           <summary>Состав · ${count}</summary>${summary(cart.rows,cart.total,kind,null,'Товары')}
         </details>
-        ${customerSections(settings,points,values)}
+        ${customerSections({...settings,addresses},points,values)}
+        <section class="df-box"><h2>Контакты покупателя</h2>${mail.field(email)}</section>
       </div>
       <aside class="df-box df-total">
         <h2>Сумма заказа</h2>
@@ -343,7 +345,7 @@ async function prepare(b,quote,cart,desk){
     ...(pickup?{point:point.point,receiving:'Самовывоз · '+warehouseLabel(point.point),
       pickup:{city:point.city,address:point.address,hours:point.hours}}:{receiving:'Курьером · '+fields.city})};
 }
-async function handle({session,orderAccess,orders,role,kind,path,post,b,snapshot,availability,checkout,desk,sid,send,redirect,current,cityNonce,storage,cartUpdate,catalogAction}){
+async function handle({session,orderAccess,orders,role,kind,path,post,b,snapshot,availability,checkout,desk,sid,send,redirect,current,cityNonce,storage,cartUpdate,catalogAction,rememberAddress,notification}){
   const working=!!(orderAccess&&orders);
   const active=()=>current()&&Object.hasOwn(kinds,kind)&&role===kind&&session.role===kind&&
     (!session.shop||session.shop.kind===kind);
@@ -462,15 +464,18 @@ async function handle({session,orderAccess,orders,role,kind,path,post,b,snapshot
   if(path!=='/checkout')return send(404);
   if(!checkout?.place)return showCart('Оформление временно недоступно.',503);
   if(cart.error)return showCart('Перед оформлением проверьте корзину.');
+  const addresses=(session.personal?.addresses||[]).filter(a=>a.city&&a.street);
+  const email=post&&b.email!==undefined?b.email:notification?.get()||'';
   const showCheckout=(quote,error,status=422)=>page('Оформление заказа',html`${picker(session,'/checkout',cityNonce)}
-    ${checkoutView({cart,kind,hidden,quote,working,nonce:cityNonce,values:post?b:{
-      city:session.personal?.city||warehouseLabel(orderWarehouse)||'Москва',street:session.personal?.street||''}})}`,error?status:200,error);
+    ${checkoutView({cart,kind,hidden,quote,working,nonce:cityNonce,addresses,email,values:post?b:(addresses[0]||{
+      city:session.personal?.city||warehouseLabel(orderWarehouse)||'Москва',street:session.personal?.street||''})})}`,error?status:200,error);
   const reviewed=quote=>state.quote===quote&&quote.orderWarehouse===session.orderWarehouse&&(!storage||storage.current());
   const expired=()=>showCart('Форма устарела. Проверьте корзину и откройте оформление заново.');
   if(!post){
     // A simultaneous add, remove, or quantity update revokes this review,
     // even if loading the available pickup points is still in progress.
-    const quote=state.quote={key:randomUUID(),orderWarehouse};
+    const quote=state.quote={key:randomUUID(),orderWarehouse,addressVersion:session.personal?.addressVersion,
+      contactRevision:notification?.revision()};
     try{
       const [points,raw]=await Promise.all([pointsOf(desk,orderWarehouse),desk?.terms?.settings()]);
       if(desk?.terms&&!raw)throw Error('missing_checkout_settings');
@@ -488,9 +493,11 @@ async function handle({session,orderAccess,orders,role,kind,path,post,b,snapshot
     }
     return showCheckout(quote);
   }
-  if(!allowed(b,['key','payment','method','point','expected_delivery','date','slot','who','r_name','r_phone',...addressKeys]))return send(400);
+  if(!allowed(b,['key','payment','method','point','expected_delivery','date','slot','who','r_name','r_phone','email',...addressKeys]))return send(400);
   const quote=state.quote;
   if(!quote?.points||!quote.settings||quote.key!==b.key||!reviewed(quote))return expired();
+  const contact=mail.parse(b.email);
+  if(contact===null)return showCheckout(quote,mail.error);
   state.busy=true;
   storage?.begin();
   try{
@@ -519,6 +526,19 @@ async function handle({session,orderAccess,orders,role,kind,path,post,b,snapshot
           return !item||item.qty!==p.qty||item.unit!==p.unit||item.sku!==p.sku||
             item.pack!==p.pack||item.manual||item.manualPrice||item.gift||item.redeemed||item.discount;
         }))return showCart('Изменился состав заказа. Проверьте корзину.');
+    const remember=()=>{
+      // An already accepted order must never be submitted twice if the
+      // separate local profile store is temporarily unavailable.
+      if(!active())return;
+      if(contact){
+        try{notification?.set(contact,quote.contactRevision)}
+        catch{console.warn('shop_contact_save_failed')}
+      }
+      if(!prepared.pickup&&!recipientOther){
+        try{rememberAddress?.(quote.addressVersion,fields)}
+        catch{console.warn('shop_address_save_failed')}
+      }
+    };
     if(working){
       // Rebind the price simulation to the authenticated customer. Never
       // persist its placeholder phone, warehouse or synthetic shipping point.
@@ -533,6 +553,7 @@ async function handle({session,orderAccess,orders,role,kind,path,post,b,snapshot
       }
       const record={items:order.items,total:total/100,details};
       const created=await orders.submit({channel:'shop',session:orderAccess,key:b.key,buyer:{id,kind},record,snapshot});
+      remember();
       state.lines.clear();
       delete state.undo;
       delete state.quote;
@@ -541,6 +562,7 @@ async function handle({session,orderAccess,orders,role,kind,path,post,b,snapshot
     }
     state.history.unshift({number:++state.sequence,date:new Date().toISOString(),total,feeCents,paymentLabel,
       items:cart.rows,orderWarehouse:quote.orderWarehouse,repeatKey:randomUUID(),point:prepared.point,receiving:[prepared.receiving,date,slot].filter(Boolean).join(' · '),payment:b.payment});
+    remember();
     state.lines.clear();
     delete state.undo;
     state.showTrial=true;

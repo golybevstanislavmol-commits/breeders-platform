@@ -220,10 +220,30 @@ function openStore(file,secret){
       changes:sql('SELECT count(*) n FROM versions').get().n,syncedAt:get('syncedAt')||null,utAt:get('utAt')||null};
   }
   // Separate namespace from the order mirror, history and 1C work queue.
+  // Index only encrypted trial references in memory, including orders from
+  // previous launches. The recent-orders widget is limited to 15 entries.
+  let trialBuyers;
+  function indexTrial(order){
+    if(!trialBuyers||order.draft||!order.buyerSubject)return;
+    const ids=trialBuyers.get(order.buyerSubject)||new Set();
+    ids.add(order.id);
+    trialBuyers.set(order.buyerSubject,ids);
+  }
+  function customerTrials(subject){
+    if(!trialBuyers){
+      trialBuyers=new Map();
+      for(const r of sql('SELECT id,data FROM desk_trials ORDER BY created,rowid').iterate())
+        indexTrial(open('desk-trial/'+r.id,r.data));
+    }
+    return [...trialBuyers.get(subject)||[]].reverse().map(trial)
+      .sort((a,b)=>Date.parse(b.updated||b.created)-Date.parse(a.updated||a.created));
+  }
   function saveTrial(order){
     const payload={...order,created:new Date().toISOString()};
-    return sql('INSERT OR IGNORE INTO desk_trials(id,created,data) VALUES(?,?,?)')
+    const saved=sql('INSERT OR IGNORE INTO desk_trials(id,created,data) VALUES(?,?,?)')
       .run(order.id,Date.now(),seal('desk-trial/'+order.id,payload)).changes===1;
+    if(saved)indexTrial(payload);
+    return saved;
   }
   // Only desk_trials can be edited. Compare and swap under the same local
   // transaction, preserving the original role and immutable buyer binding.
@@ -259,7 +279,7 @@ function openStore(file,secret){
     }
   };
   const sessions=require('./sessions').vault(db,{seal,open,hash});
-  return {sessions,profiles,saveTrial,reviseTrial,trials,trial,pin,page,publish,next,reconcile,list,status,draft,bind,get:getRow,currentOrders,
+  return {sessions,profiles,saveTrial,reviseTrial,trials,trial,customerTrials,pin,page,publish,next,reconcile,list,status,draft,bind,get:getRow,currentOrders,
     get orderRevision(){return orderRevision},clear:()=>db.exec('DELETE FROM incoming'),
     history:id=>sql('SELECT * FROM versions WHERE id=? ORDER BY version DESC LIMIT 50').all(id).map(decode),
     close:()=>db.close()};

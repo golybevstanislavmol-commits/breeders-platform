@@ -85,7 +85,7 @@ function matcher(snapshot){
   };
 }
 
-async function receiving(d,card,store,desk){
+async function receiving(d,card,store,desk,trialRole){
   const method=d.method==='delivery'?'courier':d.method;
   const out={method,point:d.point,payment:d.payment,orderWarehouse:d.orderWarehouse};
   if(method==='pickup'&&d.pickup_location){
@@ -94,10 +94,10 @@ async function receiving(d,card,store,desk){
   }
   if(method==='courier'&&!d.for_other&&!d.recipientOther&&!card.pending&&!card.stopped){
     const old=d.addr||d;
-    const book=await addresses(store,card.subject,desk.buyers);
-    const match=book.items.find(a=>['city','street','flat','entrance','floor'].every(k=>
-      (a[k]||'').trim().toLowerCase()===String(old[k]||'').trim().toLowerCase()));
-    if(match)out.addr=Object.fromEntries(ADDR_FIELDS.filter(([k])=>k!=='intercom').map(([k])=>[k,match[k]]));
+    const book=await addresses(store,card.subject,desk.buyers,trialRole);
+    const {addressKey}=require('./deskBuyers'),key=addressKey(old);
+    const match=book.items.find(a=>addressKey(a)===key);
+    if(match)out.addr=Object.fromEntries(ADDR_FIELDS.map(([k])=>[k,match[k]||'']));
   }
   return out;
 }
@@ -201,6 +201,6 @@ async function load({store,desk,snapshot,session,id,key,archiveService}){
   if(!card||card.stopped||card.pending||key&&key!==card.subject&&key!==card.profileSubject||!Array.isArray(items))return null;
   const lines=linesOf(snapshot,items,await desk.stocks(snapshot),archive.test(id),draft);
   if(!lines.length)return {error:'В заказе нет позиций для повтора.'};
-  return {client:card,repeat:{id,href,label,lines,details:await receiving(details,card,store,desk)}};
+  return {client:card,repeat:{id,href,label,lines,details:await receiving(details,card,store,desk,trial.test(id)?session.role:null)}};
 }
 module.exports={matcher,edit,load,history,linesOf,oldPath,validRef};

@@ -38,6 +38,7 @@
   const dynamic = !!form.querySelector('[data-delivery-checkout]');
   const addressFields = window.checkoutAddress?.(form);
   const oneLine = window.deskAddress?.(form,addressFields,()=>{markAddress();error('');totals()});
+  let clearAddressStatus;
   // The isolated desk uses the same combobox and address parser. No live
   // delivery calculation or checkout ticket may be requested from the shop.
   if(shadow&&oneLine&&window.deliveryAddress){
@@ -51,6 +52,7 @@
       status.hidden=!value;
       status.textContent=value?'Яндекс временно недоступен. Можно выбрать адрес клиента или ввести его вручную.':'';
     };
+    clearAddressStatus=()=>offline(false);
     suggestions(city,street,()=>{markAddress();error('');totals()},addressFields,oneLine,{
       async search(input,signal){
         const parts=input===oneLine.input?{city:'',street:toHouse(input.value)}:{
@@ -759,6 +761,33 @@
   const addressInputs = [...form.querySelectorAll('.df-addr input')];
   const addressList = el('address-list');
   let addressRequest, addressRows = [];
+  // Только до закрытия этой формы. Включая домофон, но без примечаний и чужого получателя.
+  const addressDrafts = shadow && el('change') && addressInputs.length ? new Map() : null;
+  let addressOwner;
+  const ownDelivery = () => field('method').value === 'courier' && !field('who')?.checked;
+  function rememberAddress() {
+    if (!addressOwner || !ownDelivery()) return;
+    const full = addressFields?.read();
+    const values = Object.fromEntries(addressInputs.map(input =>
+      [input.name, full?.[input.name] ?? input.value]));
+    addressDrafts.set(addressOwner.subject, { phone: addressOwner.phone, values });
+  }
+  function fillAddress(address) {
+    for (const input of addressInputs) input.value = address[input.name] || '';
+    if (field('addr_note')) field('addr_note').value = '';
+    addressFields?.load();
+  }
+  function selectAddressOwner(c) {
+    if (!addressDrafts) return;
+    const draft = addressDrafts.get(c?.subject);
+    addressDrafts.delete(c?.subject);
+    const phone = window.deskPhone.normalize(c?.phone);
+    addressOwner = phone && c.subject && !c.stopped && !pendingBuyer() ? {subject:c.subject, phone} : null;
+    if (!addressOwner || draft?.phone !== phone || !ownDelivery()) return;
+    // Если менеджер уже ввёл новый адрес, не смешиваем его с предыдущим.
+    if (oneLine?.input.value || addressInputs.some(input => input.value)) return;
+    fillAddress(draft.values);
+  }
   function markAddress() {
     if (!addressRows.length) return;
     const full = addressFields?.read();
@@ -776,15 +805,14 @@
     oneLine.input.setCustomValidity('');
     oneLine.input.dispatchEvent(new Event('change'));
     el('address-result').textContent='';
+    clearAddressStatus?.();
   }
   function addressRow(address) {
     const btn = button('', () => {
       clearPastedAddress();
       if (btn.getAttribute('aria-current') === 'true') return;
       // Заменяем все поля, включая пустые. Инструкции для старого адреса не переносим.
-      for (const input of addressInputs) input.value = address[input.name] || '';
-      if (field('addr_note')) field('addr_note').value = '';
-      addressFields?.load();
+      fillAddress(address);
       error('');
       totals();
     }, 'df-address');
@@ -803,9 +831,10 @@
     addressRows = [];
     addressList.replaceChildren();
     show('addresses', false);
-    if (!c || c.stopped || c.subject === 'new') return;
+    if (!c || c.stopped || c.subject === 'new' || (shadow && c.pending)) return;
     let items = c.addresses;
-    if (!items && c.hasAddresses) {
+    // Локальные заказы Shadow не входят в признак из справочника.
+    if (shadow || (!items && c.hasAddresses)) {
       addressRequest = new AbortController();
       const { signal } = addressRequest;
       show('addresses', true);
@@ -916,6 +945,7 @@
       orders.href=base+'?view=all&subject='+encodeURIComponent(c.subject);
       el('selected').querySelector('.df-info').append(orders);
     }
+    selectAddressOwner(c);
     if (field('city') && !field('city').value) {
       field('city').value = c?.city || '';
       addressFields?.load();
@@ -940,6 +970,7 @@
   }
   el('change')?.addEventListener('click', () => {
     // Адрес и контакты прошлого покупателя не должны попасть в чужой заказ.
+    rememberAddress();
     clearPastedAddress();
     delete form.dataset.client;
     for (const n of form.querySelectorAll('fieldset input, fieldset select, textarea')) {

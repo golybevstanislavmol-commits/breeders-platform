@@ -147,14 +147,38 @@ async function check({desk,status,catalog}){
       const restored=await visit('restore','/cart');
       cart(restored,quantity);
       ensure(restored.includes('name="token" value="'+token+'"')&&restored.includes('class="ll-preview-bar"')===preview);
+      // The probe owns these profiles on its disposable server. No customer
+      // contact, external message or live delivery is involved.
+      const delivery={city,street:'Тестовая, 1',flat:'41',entrance:'2',floor:'7',intercom:'11К'};
+      const version=html=>html.match(/name="addressVersion" value="([^"]+)"/)?.[1];
+      const email=kind+(mobile?'+mobile':'+desktop')+'@example.invalid';
+      const profile=await visit('address-book','/profile');
+      ensure(version(profile)&&profile.includes('Мои адреса')&&profile.includes('name="email"'));
+      await visit('add-address','/profile',{token,action:'address-create',addressVersion:version(profile),
+        label:'Проверка',...delivery},'/profile#street');
       const review=await visit('checkout','/checkout');
+      ensure(review.includes('id="df-saved-address"')&&Object.entries(delivery).every(([k,v])=>
+        review.split('name="'+k+'"')[1]?.split('>')[0].includes('value="'+v+'"')));
       const orderKey=review.match(/name="key" value="([^"]+)"/)?.[1];
       const summary=pack.pack+' · Арт. '+sku+' · '+quantity+' × '+rub(unit);
       const total='<strong>Итого</strong><strong>'+rub(unit*quantity)+'</strong>';
       ensure(orderKey&&review.includes('Подтвердить пробный заказ')&&review.includes(summary)&&review.includes(total.replace('Итого','Товары')));
       const collect=!mobile&&review.includes('value="pickup"');
-      const shipping=collect?{method:'pickup',point:'0'}:{method:'delivery',city,street:'Тестовая, 1'};
-      await visit('confirm','/checkout',{token,kind,key:orderKey,...shipping,payment:'qr_cash'},'/purchases');
+      const shipping=collect?{method:'pickup',point:'0'}:{method:'delivery',...delivery};
+      await visit('confirm','/checkout',{token,kind,key:orderKey,...shipping,email,payment:'qr_cash'},'/purchases');
+      const saved=await visit('saved-contact','/profile');
+      const addressId=saved.split('class="panel ll-address"')[1]?.match(/name="id" value="([^"]+)"/)?.[1];
+      ensure(addressId&&saved.includes('value="'+email+'"')&&!saved.includes(delivery.intercom));
+      const args={token,id:addressId,addressVersion:version(saved)};
+      const editing=await visit('edit-address','/profile',{...args,action:'address-edit'});
+      ensure(editing.includes('value="'+delivery.intercom+'"'));
+      await visit('save-address','/profile',{...args,action:'address-save',...delivery,flat:'43'},'/profile#street');
+      const edited=await visit('changed-address','/profile');
+      ensure(edited.includes('кв. / офис 43'));
+      const remove={...args,addressVersion:version(edited)};
+      ensure((await visit('confirm-deletion','/profile',{...remove,action:'address-confirm'})).includes('Удалить адрес?'));
+      await visit('delete-address','/profile',{...remove,action:'address-delete'},'/profile#street');
+      ensure(!(await visit('empty-addresses','/profile')).includes(delivery.street));
       const receipt=await visit('receipt','/purchases');
       ensure(receipt.includes('Пробный заказ № 1')&&receipt.includes(summary)&&receipt.includes(total)&&
         receipt.includes(collect?'Самовывоз · ':'Курьером · '+city)&&receipt.includes('Повторить заказ'));
@@ -176,7 +200,7 @@ async function check({desk,status,catalog}){
       ensure(cleared.includes('Корзина пуста')&&!cleared.includes('Перенесено позиций'));
       await visit('logout','/logout',{token},'/');
       return {sku,city,quantity,...(group&&!preview&&{group:group.boxSize,pieces:group.boxSize*2+1}),method:shipping.method,authenticated:true,resumed:true,renewed:true,search:true,stock:true,added:true,updated:true,
-        totals:true,checkout:true,receipt:true,empty:true,repeat:true,noticeCleared:true,logout:true};
+        totals:true,checkout:true,addressBook:true,notificationEmail:true,receipt:true,empty:true,repeat:true,noticeCleared:true,logout:true};
     }
     async function both(kind){
       // First exercise "Войти как" without an issued account. Once issued,

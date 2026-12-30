@@ -478,3 +478,43 @@ for(const role of ['breeder','owner'])test('Сервер проверяет ра
   assert.equal(purchases[0].expectedCents,p[role]*59);
   assert.equal(purchases[0].fields.box,undefined);
 });
+
+test('Почта покупателя сохраняется только после оформления, не попадает в заказ и не меняет адрес другого получателя',async()=>{
+  const {ctx,go,purchases,add,review}=fixture();
+  const changes=[];
+  ctx.notification={get:()=>'old@example.invalid',revision:()=>'first',set:(email,revision)=>changes.push({email,revision})};
+  ctx.rememberAddress=()=>changes.push('wrong address');
+  await add();
+  const form=await review();
+  const invalid=await go('/checkout',{...form,email:'missing-domain'});
+  assert.equal(invalid.status,422);
+  assert.match(invalid.body,/missing-domain/);
+  assert.equal(purchases.length,0);
+  const rejected=await go('/checkout',{...form,method:'delivery',city:'',email:'wrong@example.invalid'});
+  assert.equal(rejected.status,422);
+  assert.deepEqual(changes,[]);
+  const other={...form,method:'delivery',city:'Москва',street:'Тестовая, 1',who:'other',
+    r_name:'Получатель',r_phone:'+79990000101',email:' Customer@Example.Invalid '};
+  const place=ctx.checkout.place;
+  ctx.checkout.place=async input=>{
+    const result=await place(input);
+    result.order.details={recipientOther:true,recipientPhone:input.fields.recipientPhone};
+    return result;
+  };
+  assert.equal((await go('/checkout',other)).status,303);
+  assert.deepEqual(changes,[{email:'customer@example.invalid',revision:'first'}]);
+  assert.doesNotMatch(JSON.stringify(purchases),/example\.invalid/i);
+  assert.doesNotMatch((await go('/purchases')).body,/example\.invalid/i);
+});
+
+test('Старая вкладка оформления не восстанавливает удалённый из кабинета адрес',()=>{
+  const book=require('../shopAddresses'),personal={};
+  const home={city:'Москва',street:'Тестовая, 1',flat:'101',intercom:'123'};
+  book.seed(personal,[home]);
+  const addressVersion=personal.addressVersion;
+  const next=book.update(personal,{id:personal.addresses[0].id,addressVersion,action:'address-delete'});
+  assert.ok(next.to);
+  assert.equal(book.remember(personal,addressVersion,home),false);
+  book.seed(personal,[home]);
+  assert.deepEqual(personal.addresses,[]);
+});

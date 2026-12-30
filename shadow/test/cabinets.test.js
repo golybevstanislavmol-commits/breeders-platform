@@ -55,7 +55,8 @@ test('Пробная заявка изолирована в текущем се�
   assert.equal(first.code,200);
   assert.match(first.html,/action="\/application"/);
   assert.match(first.html,/name="token" value="csrf-sample"/);
-  assert.doesNotMatch(first.html,/name="(?:phone|email)"|href="\/(?:orders|cart|catalog|team|cjm)/);
+  assert.match(first.html,/type="email" name="email"/);
+  assert.doesNotMatch(first.html,/name="phone"|href="\/(?:orders|cart|catalog|team|cjm)/);
   assert.deepEqual(form(a,data),redirect('/application'));
   assert.equal(a.application.status,'pending');
   const submitted=form(a);

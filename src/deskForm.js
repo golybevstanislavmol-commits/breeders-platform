@@ -141,6 +141,21 @@ ${value}</textarea></label>
   </fieldset>`;
 }
 
+function customerAddressBook(addresses=[]) {
+  const manage=html`<a href="/profile#street">Мои адреса</a>`;
+  if(!addresses.length)return manage;
+  const fields=addresses.map(a=>({id:String(a.id),...Object.fromEntries(ADDR_FIELDS.map(([key])=>[key,a[key]||'']))}));
+  return html`<div class="df-note" data-address-book="${JSON.stringify(fields)}">
+    <div class="df-row"><label for="df-saved-address">Адрес доставки</label>${manage}</div>
+    <select id="df-saved-address" autocomplete="off">
+      <option value="" hidden disabled>Введён вручную</option>
+      ${addresses.map((a,i)=>html`<option value="${a.id}">${[a.label||(!i&&'Основной'),a.city,a.street,
+        a.flat&&'кв. '+a.flat].filter(Boolean).join(' · ')}</option>`)}
+      <option value="new">Новый адрес</option>
+    </select>
+  </div>`;
+}
+
 // Both order paths render the same address, recipient and payment controls.
 // Customer submissions have their own cart-backed identity and no desk notes.
 function receivingAndPayment({cfg,client,edit,repeat,previous,changing,customer=false}) {
@@ -167,10 +182,11 @@ function receivingAndPayment({cfg,client,edit,repeat,previous,changing,customer=
         </div>
         ${cfg.pickup && pickupOptions(cfg, previous, edit?.linked, customer)}
         ${cfg.courier && html`<fieldset id="df-courier">
+          ${customer && customerAddressBook(cfg.addresses)}
           ${!customer && html`<div id="df-addresses" role="group" aria-labelledby="df-address-title" hidden>
             <b id="df-address-title">Адреса клиента</b>
             <div id="df-address-list" aria-live="polite"></div>
-            <small>Проверьте адрес у клиента. Изменения сохранятся только в этом заказе.</small>
+            <small>Проверьте адрес у клиента. ${cfg.shadow?'После оформления адрес покупателя можно будет выбрать снова.':'Изменения сохранятся только в этом заказе.'}</small>
           </div>`}
           <div>
             <div class="df-address-paste">

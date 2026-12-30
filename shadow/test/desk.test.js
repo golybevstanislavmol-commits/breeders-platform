@@ -155,7 +155,8 @@ test('Вход открывает единый экран, поиск клиен
   }
   const address=await (await visit(base+'/addresses',{token,subject:client})).json();
   assert.deepEqual(address.items.map(a=>a.street),['Тестовая, 1']);
-  assert.doesNotMatch(JSON.stringify(address),/private-/);
+  assert.equal(address.items[0].intercom,'private-door');
+  assert.doesNotMatch(JSON.stringify(address),/private-email|recipient|comment/);
   const query=new URLSearchParams({browse:'1',available:warehouse,q:manual.sku});
   const products=await (await visit(base+'/products?'+query)).json();
   assert.deepEqual(products.items.map(p=>[p.id,p.price,p.manualPrice,p.store_stock[warehouse]]),[[2,0,true,3]]);
@@ -347,6 +348,40 @@ test('Нативная форма и расчёт V2 сохраняют смеш
   assert.deepEqual(store.get('42'),before);
 });
 
+test('При повторном выборе покупателя доступны все шесть полей адреса только его собственных доставок',async t=>{
+  const {login,form,visit,store,before}=await fixture(t);
+  const first=await login();
+  const destination={city:'Московская область, г. Химки',street:'ул. Новая, д. 21, корп. 3',
+    flat:'18А',entrance:'2',floor:'10',intercom:'007К'};
+  const send={...order(first),method:'courier',...destination};
+  const lookup=async()=> (await visit(base+'/addresses',{token:first.token,subject:client})).json();
+  assert.equal((await lookup()).items.length,1);
+  const url=await saved(await visit(newPath,send));
+  const list=await lookup();
+  assert.deepEqual(list.items[0],{label:'Из пробного заказа',...destination});
+  assert.equal(list.items.length,2);
+  const repeat=await (await visit(newPath+'?repeat='+url.split('/').pop())).text();
+  for(const [key,value] of Object.entries(destination))
+    assert.ok(repeat.includes('name="'+key+'" maxlength="'+require('../../src/checkoutFields').ADDR_FIELDS.find(f=>f[0]===key)[2]+'" value="'+value+'"'),key);
+  const edit=await (await visit(newPath+'?edit='+first.key)).text();
+  const key=edit.match(/name="key" value="([^"]+)"/)[1];
+  await saved(await visit(newPath,{...send,key,repeat_id:first.key,intercom:'0012'}));
+  assert.equal((await lookup()).items[0].intercom,'0012');
+  await saved(await visit(newPath,{...send,key:(await form()).key,intercom:'0003'}));
+  const latest=await lookup();
+  assert.equal(latest.items.length,2);
+  assert.equal(latest.items[0].intercom,'0003');
+  const other=await form();
+  await saved(await visit(newPath,{...send,key:other.key,flat:'99',who:'other',r_name:'Получатель',r_phone:'+79000000002'}));
+  assert.deepEqual(await lookup(),latest);
+  assert.deepEqual(await (await visit(base+'/addresses',{token:first.token,subject:'u28'})).json(),{items:[]});
+  assert.doesNotMatch(await (await visit(base+'/clients',{token:first.token,q:'№ 42'})).text(),/Новая|007К|0003|домофон|intercom/);
+  const {addresses}=require('../deskLookup');
+  assert.equal(addresses(store,client,null,'manager').items.length,1);
+  assert.equal(addresses(store,client).items.length,1);
+  assert.deepEqual(store.get('42'),before);
+});
+
 test('Повтор с карточки и по старой ссылке заново выбирает цены, адреса и серии',async t=>{
   const {login,visit,store,before}=await fixture(t);
   const {html,token}=await login();
@@ -364,7 +399,8 @@ test('Повтор с карточки и по старой ссылке зан�
   assert.match(page,/34100028/);
   assert.match(page,/6354/);
   assert.match(page,/Тестовая, 1/);
-  assert.doesNotMatch(page,/private-door|private-email|customPrice/);
+  assert.match(page,/name="intercom"[^>]*value="private-door"/);
+  assert.doesNotMatch(page,/private-email|customPrice/);
   const key=page.match(/name="key" value="([^"]+)"/)[1];
   const post={...order({token,key},[priced,manual]),repeat_id:'42'};
   await rejected(await visit(newPath,{...post,repeat_id:'43'}));

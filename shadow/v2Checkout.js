@@ -34,14 +34,13 @@ function buyerOf(row){
   return {id:u.id,name:u.name||'',phone:normalize(u.phone),city:u.city,kind:o.details?.kind==='owner'?'owner':'breeder',
     ...(u.desk_guest&&{guest:true})};
 }
-// Reuse only the selected customer's own delivered address. Free-form
-// comments, door codes, other recipients and pickup locations stay out.
-function priorAddresses(row,buyer){
+// Restrict intercom access to the selected buyer's address book. The
+// customer directory, previews and generic checkout hints omit it.
+function priorAddresses(row,buyer,desk=false){
   const o=row?.order,d=o?.details;
   if(!d||!buyer||buyer.guest||row.related?.buyer?.stopped||o.status!=='delivered'||o.created_by||o.user_id!==buyer.id||
      !['delivery','courier'].includes(d.method)||d.for_other||d.recipientOther)return [];
-  const phone=d.recipientPhone||d.phone;
-  if(phone&&normalize(phone)!==buyer.phone)return [];
+  if([d.recipientPhone,d.phone,d.buyer_phone].some(p=>p&&normalize(p)!==buyer.phone))return [];
   const a=d.method==='courier'?d.addr:d;
   if(!a?.city||!a.street)return [];
   const address={label:'Из заказа № '+row.id};
@@ -50,6 +49,8 @@ function priorAddresses(row,buyer){
     if(typeof v!=='string'||v.length>max||v.includes('\0'))return [];
     address[key]=v.trim();
   }
+  if(desk&&typeof a.intercom==='string'&&a.intercom.length<=20&&!/[\x00-\x1f]/.test(a.intercom))
+    address.intercom=a.intercom.trim();
   return address.city&&address.street?[address]:[];
 }
 function pathFor(row){

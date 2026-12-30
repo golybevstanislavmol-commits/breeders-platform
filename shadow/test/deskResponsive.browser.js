@@ -15,7 +15,7 @@ for(const alias of [null,'manager','lead'])test(
   'Одна форма сохраняет покупателя, цену и серии при смене ширины экрана · '+(alias?'администратор в роли '+alias:'менеджер'),
   async t=>{
   const warehouse='Варшавка',origin='https://shadow.invalid';
-  const client={subject:'u27',name:'Тестовый клиент',city:'Москва',phone:'+70000000001'};
+  const client={subject:'u27',name:'Тестовый клиент',city:'Москва',phone:'+70000000001',hasAddresses:false};
   const sku={id:2,sku:'34100028',name:'Корм для кошек',pack:'17 кг',price:0,
     manualPrice:true,store_stock:{[warehouse]:2},partial:true};
   const lot={key:'1'.repeat(32),label:'Серия А',packs:2,freeUnits:2};
@@ -56,6 +56,7 @@ for(const alias of [null,'manager','lead'])test(
       if(path.startsWith('/brand/')||path==='/favicon.ico')return route.fulfill({status:204});
       const asset=assets.get(path);
       if(asset)return route.fulfill({contentType:asset.type+'; charset=utf-8',body:asset.body});
+      if(path===base+'/addresses')return route.fulfill({json:{items:[]}});
       if(path===base+'/products')return route.fulfill({json:{items:[sku],total:1}});
       if(path===base+'/product-series')return route.fulfill({json:{items:[{...sku,series:[lot],stock:2,
         supply:true,tracked:true,limit:2,units:1,availableUnits:2}]}});
@@ -131,5 +132,101 @@ for(const alias of [null,'manager','lead'])test(
   await page.goto(origin+base);
   assert.equal(await by('[name=orderWarehouse]').inputValue(),'СПБ');
   assert.equal(await by('[name=order_manager]').inputValue(),'7:1');
+  if(!alias||alias==='lead'){
+    const width=alias?1440:390;
+    await resize(width);
+    await t.test('Адрес после смены клиента и адреса из заказов Shadow · '+width,()=>checkAddresses(page,client));
+  }
   assert.deepEqual(unexpected,[]);
 });
+
+async function checkAddresses(page,client){
+  const by=selector=>page.locator(selector);
+  const saved={city:'Москва',street:'ул. Почтовая, 8',flat:'18',entrance:'1',floor:'4',intercom:'99771'};
+  const draft={city:'Московская область, г. Чехов',street:'ул. Новая, 1',flat:'21',entrance:'3',floor:'7',intercom:'88772'};
+  const read=()=>by('form.df').evaluate(form=>{
+    const data=new FormData(form);
+    return Object.fromEntries(Array.from(form.querySelectorAll('.df-addr input'),n=>[n.name,data.get(n.name)]));
+  });
+  let next,delayed;
+  const subjects=[];
+  await page.route('**'+base+'/clients',route=>route.fulfill({json:{items:[next]}}));
+  await page.route('**'+base+'/addresses',route=>{
+    const subject=new URLSearchParams(route.request().postData()).get('subject');
+    subjects.push(subject);
+    if(subject==='u28'){delayed=route;return}
+    return route.fulfill({json:{items:[saved]}});
+  });
+  await page.route('**'+base+'/addresses/suggest',route=>route.fulfill({json:{choices:[]}}));
+  const change=()=>by('#df-change').click();
+  const select=async(c=client)=>{
+    next=c;
+    await by('#df-client').fill(c.name);
+    await by('#df-clients .df-match').click();
+  };
+  await page.reload();
+  const row=by('#df-address-list .df-address');
+  await row.waitFor();
+  assert.deepEqual(subjects,[client.subject]);
+  assert.equal((await read()).street,'');
+  assert.ok(!(await row.textContent()).includes(saved.intercom));
+  await row.click();
+  assert.deepEqual(await read(),saved);
+  const hint=page.waitForRequest(req=>req.url().endsWith('/addresses/suggest'));
+  await by('#df-full-address').fill(draft.city+', '+draft.street+', кв. 21, подъезд 3, этаж 7, домофон 88772');
+  const query=new URLSearchParams((await hint).postData());
+  assert.equal(query.get('street'),draft.city+', '+draft.street);
+  assert.deepEqual([...query.keys()].sort(),['city','street','token']);
+  await by('#df-parse-address').click();
+  assert.deepEqual(await read(),draft);
+  await change();
+  assert.ok(Object.values(await read()).every(v=>v===''));
+  await select({...client,subject:'u28',city:'Омск'});
+  await by('#df-address-list').getByText('Загружаем адреса…').waitFor();
+  assert.deepEqual(await read(),{city:'Омск',street:'',flat:'',entrance:'',floor:'',intercom:''});
+  await change();
+  await select();
+  await row.waitFor();
+  await delayed.fulfill({json:{items:[{...saved,street:'Другая, 9'}]}});
+  assert.deepEqual(await read(),draft);
+  assert.match(await row.textContent(),/Почтовая/);
+  await change();
+  await by('[name=street]').fill('Ввели вручную, 8');
+  await select();
+  assert.equal((await read()).street,'Ввели вручную, 8');
+  assert.equal((await read()).intercom,'');
+  await row.click();
+  await change();
+  await select({...client,phone:'+70000000002'});
+  assert.equal((await read()).intercom,'');
+  await row.click();
+  await by('[name=who]').check();
+  await change();
+  await select({...client,phone:'+70000000002'});
+  assert.equal((await read()).street,'');
+  await row.click();
+  await by('[name=method][value=pickup] + span').click();
+  await change();
+  await select({...client,phone:'+70000000002'});
+  await by('[name=method][value=courier] + span').click();
+  assert.equal((await read()).street,'');
+  await row.click();
+  const count=subjects.length;
+  for(const flag of ['pending','stopped']){
+    await change();
+    await select({...client,phone:'+70000000002',[flag]:true});
+    assert.equal((await read()).intercom,'');
+    assert.equal(await row.count(),0);
+  }
+  await change();
+  await by('#df-create').click();
+  assert.equal((await read()).street,'');
+  assert.equal(subjects.length,count);
+  await change();
+  await select();
+  await row.click();
+  await change();
+  await page.reload();
+  await row.waitFor();
+  assert.equal((await read()).intercom,'');
+}

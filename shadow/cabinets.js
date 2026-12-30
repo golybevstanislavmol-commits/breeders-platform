@@ -3,6 +3,7 @@
 const {html,frame,time,rub,orderStage,statusNames,icon}=require('./view').helpers;
 const {randomUUID}=require('node:crypto');
 const {amounts}=require('./amount');
+const notificationEmail=require('./notificationEmail');
 const labels={new:'Новые',confirmed:'Подтверждены',shipped:'В пути',delivered:'Доставлены',cancelled:'Отменены',other:'Другой статус'};
 const tags={...statusNames,other:'Другой статус',closed:'Закрыт'};
 labels.closed='Закрыты';
@@ -153,10 +154,13 @@ function reviewApplication({session,post,b,send,redirect,applicationBox}){
   </div>`,session.token,true,session.role));
 }
 
-function application({session,post,b,send,redirect,applicationBox}){
+function application({session,post,b,send,redirect,applicationBox,notification}){
   b??={};
   if(session.role!=='applicant')return send(403);
   const submitted=applicationBox.get();
+  // The inbox is shared with staff. Only the applicant's private profile
+  // may hold their notification address, even while the decision is pending.
+  const email=post?b.email:submitted?'':notification?notification.get():session.notificationEmail;
   let error;
   const data={kind:typeof b.kind==='string'&&Object.hasOwn(kinds,b.kind)?b.kind:'',
     pet:typeof b.pet==='string'&&Object.hasOwn(pets,b.pet)?b.pet:''};
@@ -168,13 +172,19 @@ function application({session,post,b,send,redirect,applicationBox}){
       applicationBox.set(null);
       return redirect('/application');
     }
-    if(b.action!=='submit'||Object.keys(b).some(k=>!['action','token','kind','pet',...fields].includes(k)))return send(422);
+    if(b.action!=='submit'||Object.keys(b).some(k=>!['action','token','kind','pet','email',...fields].includes(k)))return send(422);
     if(submitted)return redirect('/application');
+    const parsed=notificationEmail.parse(email);
     if(!data.kind||!data.pet)error='Выберите роль и вид питомца.';
     else if(!data.city||!data.breeds||(!data.kennel&&(data.kind==='breeder'||b.kennel)))
       error='Укажите город и породы. Для заводчика укажите питомник. Используйте от 2 до 80 символов без контактов и ссылок.';
+    else if(parsed===null)error=notificationEmail.error;
     else{
       applicationBox.set({...data,id:randomUUID(),status:'pending'});
+      if(Object.hasOwn(b,'email')){
+        if(notification)notification.set(parsed);
+        else session.notificationEmail=parsed;
+      }
       return redirect('/application');
     }
   }
@@ -187,7 +197,7 @@ function application({session,post,b,send,redirect,applicationBox}){
   </section>`;
   return send(error?422:200,frame('Вступление в клуб',html`<div class="cab-application">
     <h1>${submitted?"Моя заявка":"Вступление в клуб"}</h1>
-    ${details||html`<p>Заполните пробную заявку вымышленными данными. Контакты не нужны.</p>
+    ${details||html`<p>Заполните пробную заявку вымышленными данными.</p>
       <form class="panel" method="post" action="/application" autocomplete="off">${token}
         ${error&&html`<p role="alert">${error}</p>`}
         ${choice('kind','Кто вы?',kinds,data.kind)}
@@ -196,6 +206,7 @@ function application({session,post,b,send,redirect,applicationBox}){
         <label>Город<input name="city" required minlength="2" maxlength="80" value="${data.city}" placeholder="Казань"></label>
         ${choice('pet','Питомцы',pets,data.pet)}
         <label>Породы<input name="breeds" required minlength="2" maxlength="80" value="${data.breeds}" placeholder="Бигль, корги"></label>
+        ${notificationEmail.field(email)}
         <div class="actions"><button name="action" value="submit">Подать пробную заявку</button></div>
       </form>`}
   </div>`,session.token,false,'applicant'));

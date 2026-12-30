@@ -501,6 +501,46 @@ function web({store,desk,history,status,catalog=()=>null,photos,audit=()=>null,i
       const savePersonal=data=>{
         if(!session.customer)store.profiles.set(personalKey,{version:personalVersion,data});
       };
+      const latestPersonal=()=>{
+        const stored=!session.customer&&store.profiles.get(personalKey);
+        return stored?.version===personalVersion?stored.data:profile.personal;
+      };
+      const addressPage=path==='/checkout'||path==='/profile'&&(!post||b.action!=='favorite');
+      const current=()=>session===sessions.get(sid)&&session.expires>clock()&&(!selected||selected.current());
+      let notification;
+      if(roles.shopper(role)&&addressPage||role==='applicant'&&path==='/application'){
+        try{
+          notification=await require('./notificationContact').open({
+            session,profiles:store.profiles,personalKey,personalVersion,liveAccess,current});
+        }catch{return send(503,'Не удалось загрузить настройки уведомлений. Попробуйте ещё раз.','text/plain')}
+        if(!current())return send(403);
+        if(roles.shopper(role)){
+          profile.personal=latestPersonal();
+          profile.favorites=profile.personal.favorites;
+        }
+      }
+      if(roles.shopper(role)&&addressPage&&!profile.personal.addresses){
+        const fromBook=registered&&!registered.guest&&desk?.buyers?.personalAddresses;
+        let imported=[];
+        if(fromBook){
+          try{imported=await fromBook(registered.id,registered.phone)}
+          catch{return send(503,'Не удалось загрузить адреса. Попробуйте ещё раз.','text/plain')}
+          if(!current())return send(403);
+          profile.personal=latestPersonal();
+          profile.favorites=profile.personal.favorites;
+        }
+        if(!profile.personal.addresses){
+          require('./shopAddresses').seed(profile.personal,imported,!!(session.customer&&fromBook));
+          savePersonal(profile.personal);
+        }
+      }
+      const rememberAddress=(version,fields)=>{
+        const data=latestPersonal();
+        if(require('./shopAddresses').remember(data,version,fields)){
+          savePersonal(data);
+          profile.personal=data;
+        }
+      };
       let storage;
       if(roles.shopper(role)&&(!site||editor)){
         const cities=require('./shopCity');
@@ -538,7 +578,7 @@ function web({store,desk,history,status,catalog=()=>null,photos,audit=()=>null,i
         res.setHeader('Referrer-Policy','no-referrer');
         productPhotos=true;
       }
-      if(path==='/application')return require('./cabinets').application({session:profile,post,b,send,redirect,applicationBox});
+      if(path==='/application')return require('./cabinets').application({session:profile,post,b,send,redirect,applicationBox,notification});
       if(path==='/profile'&&roles.manager(role)){
         let options;
         try{options=await desk.options()}
@@ -555,7 +595,7 @@ function web({store,desk,history,status,catalog=()=>null,photos,audit=()=>null,i
       if(['/account','/profile','/club'].includes(path)){
         const orders=path==='/account'&&roles.staff(role);
         const snapshot=catalog();
-        return require('./dashboard').show({path,profile,post,b,store,snapshot,applicationBox,send,cityNonce,
+        return require('./dashboard').show({path,profile,post,b,store,snapshot,applicationBox,send,cityNonce,notification,
           index:orders&&history?.current(),phoneNonce:orders&&scriptNonce(),
           redirect:to=>{
             if(post&&path==='/profile')savePersonal(profile.personal);
@@ -569,10 +609,9 @@ function web({store,desk,history,status,catalog=()=>null,photos,audit=()=>null,i
           query.set('kind',kind);
         }else if(roles.shopPaths.has(path)){
           const snapshot=catalog();
-          const current=()=>session===sessions.get(sid)&&session.expires>clock()&&(!selected||selected.current());
           return require('./shop').handle({session:profile,orderAccess,orders,role,kind,path,post,b,snapshot,cityNonce,
             availability:snapshot&&desk?.availability?.(snapshot),checkout,desk,sid,send,
-            redirect:to=>changed(to,snapshot),current,storage,cartUpdate,catalogAction})
+            redirect:to=>changed(to,snapshot),current,storage,cartUpdate,catalogAction,rememberAddress,notification})
             .catch(()=>send(503,'Не удалось проверить заказ. Обновите корзину и повторите попытку.','text/plain'));
         }else return send(403);
       }
@@ -589,7 +628,7 @@ function web({store,desk,history,status,catalog=()=>null,photos,audit=()=>null,i
           if(u.searchParams.get('info')==='points')return send(404);
           return json(await lookup.clients(store,b,desk.buyers));
         }
-        if(post&&route==='/addresses')return json(await lookup.addresses(store,b.subject,desk.buyers));
+        if(post&&route==='/addresses')return json(await lookup.addresses(store,b.subject,desk.buyers,orders&&orderAccess?null:role));
         if(post&&route==='/history')return json({items:await repeats.history(store,desk,b.subject,history)});
         if(post&&route==='/quote'&&desk.terms)return json(await desk.terms.quote(b));
       }catch{return json({error:'Не удалось прочитать данные. Повторите попытку.'},503)}

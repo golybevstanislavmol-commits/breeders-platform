@@ -6,6 +6,7 @@
 const {normalize}=require('./access');
 const labels=require('../src/services/clientLabels');
 const book=require('../src/services/clientAddresses');
+const {ADDR_FIELDS}=require('../src/checkoutFields');
 const {alternateBuyer}=require('../src/department');
 const {activeStatusSql}=require('../src/services/archiveStatus');
 const clean=v=>typeof v==='string'?v.trim():'';
@@ -28,7 +29,7 @@ const directory=`${latest}, ${qualify(labels.buyers)}, active AS (
   LEFT JOIN latest a ON a.subject=b.subject
   LEFT JOIN latest guest ON guest.subject='u'||g.id
   WHERE a.result IS DISTINCT FROM 'stop' AND guest.result IS DISTINCT FROM 'stop'
-    AND (g.id IS NULL OR (g.desk_guest AND g.role='breeder' AND NOT g.is_admin))
+    AND (g.id IS NULL OR (g.desk_guest AND g.role='breeder' AND NOT g.is_admin AND g.phone IN (b.phone,substr(b.phone,2))))
     AND (b.cid IS NULL OR g.id IS NOT NULL OR (
       NOT EXISTS(SELECT FROM public.users p WHERE p.phone IN (b.phone,substr(b.phone,2)))
       AND NOT EXISTS(SELECT FROM public.verified_phones v WHERE v.phone=b.phone)))
@@ -99,9 +100,106 @@ async function select(db,subject){
   const {rows}=await db.query(bySubject,[subject]);
   return rows.length===1?profile(rows[0]):null;
 }
+
+// The first (newest) delivery wins, including an intentionally empty door
+// code. Changing only the code does not create a second address.
+const parts=ADDR_FIELDS.map(([k])=>k).filter(k=>k!=='intercom');
+const addressKey=a=>JSON.stringify(parts.map(k=>labels.searchKey(String(a[k]??''))));
+function uniqueAddresses(items){
+  const seen=new Set();
+  return items.filter(a=>{
+    const key=addressKey(a);
+    if(seen.has(key))return false;
+    seen.add(key);
+    return true;
+  });
+}
+const dayKey=a=>a.day?.split('.').reverse().join('')||'';
+
+// For self-service V1 orders the storefront's current book remains
+// authoritative. Its five exact fields can unlock the code on that delivery,
+// never a deleted address. Guests and orders placed by staff had no book.
+const exactAddress=addr=>parts.map(k=>`b.${k}=coalesce(${addr}->>'${k}','')`).join(' AND ');
+const ownBook=`o.details->>'method'='courier' AND EXISTS (
+  SELECT FROM jsonb_to_recordset($2::jsonb) b(${parts.map(k=>k+' text').join(',')})
+  WHERE ${exactAddress("o.details->'addr'")})`;
+const goodStatus="o.status IN ('new','confirmed','shipped','delivered')";
+const deliveryFields=ADDR_FIELDS.map(([k])=>`coalesce(trim(a->>'${k}'),'') AS ${k}`).join(',');
+const validAddress=ADDR_FIELDS.map(([k,,max])=>`(coalesce(jsonb_typeof(a->'${k}'),'null') IN ('null','string','number')
+  AND length(coalesce(a->>'${k}',''))<=${max})`).join(' AND ');
+function deliveries(present,scope){
+  const personal=scope==='personal';
+  const origin=personal?'o.created_by IS NULL':
+    `o.created_by IS NOT NULL OR p.guest${scope==='desk'?' OR ('+ownBook+')':''}`;
+  const v2=present?`UNION ALL
+    SELECT p.*,o.id,o.created_at,o.details,false AS own
+    FROM selected p JOIN v2.orders o ON o.user_id=p.uid
+    WHERE ${goodStatus}${personal?" AND o.channel='shop'":''}`:'';
+  return `history AS (
+    SELECT p.*,o.id,o.created_at,o.details AS d,(o.created_by IS NULL AND NOT p.guest) AS own
+    FROM selected p JOIN public.orders o ON o.user_id=p.uid
+    WHERE ${goodStatus} AND o.cancel_request_id IS NULL AND (${origin})
+    ${v2}
+  ), deliveries AS (
+    SELECT *,CASE d->>'method' WHEN 'courier' THEN d->'addr' WHEN 'delivery' THEN d END AS a
+    FROM history
+    WHERE coalesce(d->>'for_other','false')='false' AND coalesce(d->>'recipientOther','false')='false'
+      AND coalesce(d->>'recipientScope','buyer')='buyer'
+      AND coalesce(d->>'buyerSubject',subject) IN (subject,'u'||uid)
+      AND coalesce((SELECT bool_and(regexp_replace(n,'[[:space:]().-]','','g')
+          IN (phone,substr(phone,2),right(phone,10),'8'||right(phone,10)))
+        FROM unnest(ARRAY[d->>'phone',d->>'buyer_phone',d->>'recipientPhone',d#>>'{buyer,phone}']) n
+        WHERE trim(n)<>''),own)
+  ), eligible AS (
+    SELECT * FROM deliveries
+    WHERE trim(a->>'city')<>'' AND trim(a->>'street')<>'' AND ${validAddress}
+  )`;
+}
+async function orderAddresses(db,profiles,saved){
+  if(!profiles.length)return [];
+  const preview=saved===undefined;
+  const people=profiles.map(({buyer,card})=>({subject:card.subject,uid:buyer.id,phone:buyer.phone,guest:card.guest}));
+  const {rows:[{present}]}=await db.query("SELECT to_regclass('v2.orders') IS NOT NULL AS present");
+  // A lookup returns only a presence flag. No codes, comments or order JSON
+  // leave Postgres until a single authorized buyer has been selected.
+  const fields=preview?'DISTINCT subject':`${deliveryFields},
+    to_char(created_at AT TIME ZONE 'Europe/Moscow','DD.MM.YYYY') AS day`;
+  const {rows}=await db.query(`WITH selected AS (
+    SELECT * FROM jsonb_to_recordset($1::jsonb) p(subject text,uid int,phone text,guest boolean)
+  ), ${deliveries(present,preview?'preview':'desk')}
+    SELECT ${fields} FROM eligible
+    ${preview?'':'ORDER BY created_at DESC,id DESC'}`,preview?[JSON.stringify(people)]:[JSON.stringify(people),JSON.stringify(saved)]);
+  return rows;
+}
+
+// The imported personal book has only user_id and the five address fields.
+// An order may supply a code but can never add a missing or deleted entry.
+async function personalAddresses(db,uid,phone){
+  const number=normalize(phone);
+  if(!number||!['string','number'].includes(typeof uid)||!subjectOK('u'+uid))return [];
+  const {rows:[{present,closed}]}=await db.query(`SELECT to_regclass('v2.orders') IS NOT NULL AS present,
+    EXISTS(SELECT FROM pg_catalog.pg_attribute WHERE attrelid='public.users'::regclass
+      AND attname='home_closed_at' AND NOT attisdropped) AS closed`);
+  const {rows}=await db.query(`WITH selected AS (
+    SELECT 'u'||id AS subject,id AS uid,phone,desk_guest AS guest FROM public.users
+    WHERE id=$1 AND phone=$2 AND role='breeder' AND NOT is_admin AND NOT desk_guest
+      AND desk_contact_id IS NULL AND staff_login IS NULL ${closed?'AND home_closed_at IS NULL':''}
+  ), ${deliveries(present,'personal')}
+    SELECT ${parts.map(k=>`coalesce(b.${k},'') AS ${k}`).join(',')},coalesce(latest.code,'') AS intercom
+    FROM selected p JOIN public.user_addresses b ON b.user_id=p.uid
+    LEFT JOIN LATERAL (
+      SELECT a->>'intercom' AS code,created_at,id FROM eligible
+      WHERE uid=p.uid AND ${exactAddress('a')}
+      ORDER BY created_at DESC,id DESC LIMIT 1
+    ) latest ON true
+    ORDER BY latest.created_at DESC NULLS LAST,latest.id DESC,b.city,b.street,b.flat,b.entrance,b.floor`,[uid,number]);
+  return uniqueAddresses(rows);
+}
 async function cards(db,profiles,phone){
   const visible=profiles.map(p=>p.card);
   const available=await book.available(addressesDB(db),visible.filter(c=>!c.pending).map(c=>c.subject));
+  const missing=profiles.filter(({card})=>!card.pending&&!available.has(card.subject));
+  for(const row of await orderAddresses(db,missing))available.add(row.subject);
   return visible.map(c=>({...c,hasAddresses:available.has(c.subject),
     ...(phone&&phone!==c.phone&&{alternatePhone:true})}));
 }
@@ -148,12 +246,16 @@ function create(source){
       }
       return {subject:card.subject,buyer,...(card.pending&&{pending:true})};
     }),
-    addresses:subject=>source(async db=>{
+    addresses:(subject,local)=>source(async db=>{
       const selected=await select(db,subject);
       if(!selected||selected.card.pending)return {items:[]};
-      const items=await book.list(addressesDB(db),selected.card.subject);
-      return {items};
+      const recent=await local?.(selected.card)||[];
+      const saved=await book.list(addressesDB(db),selected.card.subject);
+      const orders=await orderAddresses(db,[selected],saved);
+      const prior=[...orders,...saved].sort((a,b)=>dayKey(b).localeCompare(dayKey(a)));
+      return {items:uniqueAddresses([...recent,...prior])};
     }),
+    personalAddresses:(uid,phone)=>source(db=>personalAddresses(db,uid,phone)),
     history:subject=>source(async db=>{
       const selected=await select(db,subject);
       if(!selected)return [];
@@ -174,4 +276,4 @@ function create(source){
   };
 }
 
-module.exports={create};
+module.exports={create,uniqueAddresses,addressKey};

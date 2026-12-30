@@ -8,6 +8,55 @@ const deskForm=require('./desk');
 const {buyerOf,receipt}=require('./v2Checkout');
 const {normalize}=require('./access');
 const {invoiceReason}=require('./replay/evidence');
+const addressKeys=require('../src/checkoutFields').ADDR_FIELDS.map(([key])=>key);
+
+// Read a small sample of real, structured deliveries through the manager
+// lookup, including the guest aliases. No address or identifier leaves here.
+async function savedAddresses(store,desk){
+  const candidates=[];
+  for(const row of store.currentOrders()){
+    const buyer=buyerOf(row),d=row.order?.details;
+    if(!buyer||!d||d.for_other||d.recipientOther||!['delivered','confirmed','shipped','new'].includes(row.order.status))continue;
+    const a=d.method==='courier'?d.addr:d.method==='delivery'?d:null;
+    if(!a?.city||!a.street)continue;
+    const keys=addressKeys.filter(k=>String(a[k]??'').trim());
+    if(keys.length>2)candidates.push({id:buyer.id,a,keys,phone:buyer.phone,own:!row.related?.buyer?.desk_guest&&!row.order.created_by});
+  }
+  const result={checked:0,matched:0,complete:0,withCode:0};
+  const matches=({a},addr)=>addressKeys.every(k=>String(addr[k]??'').trim()===String(a[k]??'').trim());
+  const seen=new Set();
+  for(const {id,a,keys} of candidates.sort((a,b)=>b.keys.length-a.keys.length)){
+    if(seen.has(id))continue;
+    seen.add(id);
+    const {items}=await lookup.addresses(store,'u'+id,desk.buyers);
+    result.checked++;
+    if(items.some(addr=>matches({a},addr))){
+      result.matched++;
+      if(keys.length===addressKeys.length)result.complete++;
+      if(keys.includes('intercom'))result.withCode++;
+    }
+    if(result.checked===3)break;
+  }
+  if(desk.buyers?.personalAddresses){
+    const book={checked:0,loaded:0,matched:0,withCode:0};
+    seen.clear();
+    for(const entry of candidates){
+      if(!entry.own||seen.has(entry.id))continue;
+      seen.add(entry.id);
+      const data={};
+      require('./shopAddresses').seed(data,await desk.buyers.personalAddresses(entry.id,entry.phone));
+      book.checked++;
+      if(data.addresses.length)book.loaded++;
+      if(data.addresses.some(item=>matches(entry,item))){
+        book.matched++;
+        if(entry.keys.includes('intercom'))book.withCode++;
+      }
+      if(book.checked===3)break;
+    }
+    result.customer=book;
+  }
+  return result;
+}
 
 async function check({store,snapshot,desk,checkout}){
   const row=store.get('100'),other=store.get('22');
@@ -42,6 +91,8 @@ async function check({store,snapshot,desk,checkout}){
     step='identity';
     const selected=await lookup.resolveBuyer(store,card.subject,desk.buyers,card.name);
     result.identity=!selected?.pending&&selected?.buyer.id===row.order.user_id;
+    step='address-book';
+    result.addressBook=await savedAddresses(store,desk);
     step='history';
     result.history=(await repeats.history(store,desk,card.subject)).some(r=>r.ref==='100');
     step='repeat';
@@ -120,7 +171,8 @@ async function check({store,snapshot,desk,checkout}){
         result.dynamic=!!opts.settings.delivery?.enabled;
         result.courierRate=quote.price;
         deskForm.page(opts,session,client,repeat);
-        const ship={...b,...address,key:[...session.forms.keys()].at(-1),method:'courier',
+        const destination={...address,flat:'16А',entrance:'2',floor:'5',intercom:'001К'};
+        const ship={...b,...destination,key:[...session.forms.keys()].at(-1),method:'courier',
           expected_delivery:String(quote.price??''),date:require('../src/delivery/runs').moscowDay(),
           slot:result.dynamic?'':opts.settings.slots[0]||''};
         const delivered=await deskForm.submit({...ctx,b:ship,store:temporary});
@@ -128,6 +180,12 @@ async function check({store,snapshot,desk,checkout}){
         result.courier=!!delivered.url&&order?.details.method==='delivery'&&
           order.total===Math.round((saved.total+(quote.price||0))*100)/100;
         result.courierDivision=!!order?.details.divisionName;
+        const book=await lookup.addresses(temporary,card.subject,desk.buyers,session.role);
+        const same=a=>addressKeys.every(k=>a?.[k]===destination[k]);
+        result.addressRestored=!!order&&same(order.details)&&same(book.items[0]);
+        const replay=await repeats.load({store:temporary,desk,snapshot,session,id:ship.key});
+        result.addressRepeat=same(replay?.repeat.details.addr);
+        result.addressIsolated=!(await lookup.addresses(temporary,card.subject,desk.buyers)).items.some(a=>a.label==='Из пробного заказа');
       }
     }finally{temporary.close()}
     result.unchanged=store.get('100')?.revision===row.revision;

@@ -591,3 +591,121 @@ test('Клиент видит цену и рейсы без служебных �
   assert.equal(await money(form.locator('#df-amount')),'300₽');
   assert.deepEqual(errors,[]);
 });
+
+test('Адресная книга в оформлении · выбор, тариф, новый адрес и сохранение правок после ошибки',async t=>{
+  const zones={enabled:true,zones:[{active:true,id:'kzn',name:'Первый',warehouse:'Москва',
+    include:['Казань'],price:125.25,min:100,freeFrom:2000,days:[1,4]},
+    {active:true,id:'msk',name:'Второй',warehouse:'Москва',include:['Москва'],price:75,min:100,days:[2,5]}]};
+  const {login,origin}=await shop(t,zones);
+  const first={city:'Казань',street:'ул. Мира, 12',flat:'31',entrance:'1',floor:'3',intercom:'73517'};
+  const second={city:'Москва',street:'ул. Новая, 8',flat:'42',entrance:'2',floor:'4',intercom:'66824'};
+  for(const role of ['owner','breeder'])for(const mobile of [true,false])await t.test(
+    role+' · '+(mobile?'390 touch':'1440 desktop'),async t=>{
+    const {page,press,errors}=await login(t,role,mobile);
+    const checkout=origin+'/checkout',requests=[];
+    page.on('request',r=>{
+      if(r.url().startsWith(checkout+'/')&&r.method()==='POST')requests.push(r.postData());
+    });
+    await press(page.locator('[data-item="3"] .dc-add button'));
+    await page.locator('[data-item="3"] .dc-step').waitFor();
+    await page.goto(origin+'/account');
+    await press(page.locator('a[href="/profile#notifications"]'));
+    const contact=page.locator('#notifications [name=email]');
+    await contact.fill('Buyer+test@example.invalid');
+    await Promise.all([page.waitForNavigation(),press(page.locator('[value=notification-email]'))]);
+    assert.equal(await contact.inputValue(),'buyer+test@example.invalid');
+    const book=page.locator('#street'),rows=book.locator('.ll-address'),edit=book.locator('.ll-address-edit');
+    const fits=async()=>assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+    const action=async(scope,name)=>{
+      await Promise.all([page.waitForNavigation(),press(scope.locator('[value="address-'+name+'"]'))]);
+      await book.waitFor();
+      await fits();
+    };
+    for(const address of [{...second,label:'Офис',intercom:''},{...first,label:'Дом'}]){
+      await press(book.locator('.ll-address-add summary'));
+      await fits();
+      for(const [key,v] of Object.entries(address))await edit.locator('[name='+key+']').fill(v);
+      await action(edit,'create');
+    }
+    assert.equal(await rows.count(),2);
+    await action(rows.first(),'edit');
+    await edit.locator('[name=intercom]').fill(second.intercom);
+    await action(edit,'save');
+    await action(rows.last(),'primary');
+    assert.match(await rows.first().textContent(),/Дом.*Основной/);
+    assert.doesNotMatch(await book.innerText(),/73517|66824/);
+    const [home,office]=await rows.locator('[name=id]').evaluateAll(ns=>ns.map(n=>n.value));
+    await page.goto(checkout);
+    const form=page.locator('form.df[data-shop]'),select=form.getByLabel('Адрес доставки',{exact:true});
+    const field=name=>form.locator('[name="'+name+'"]');
+    const check=async(values,id)=>{
+      const body=await form.evaluate(f=>Object.fromEntries(new FormData(f)));
+      for(const [name,value] of Object.entries(values))assert.equal(body[name],value,name);
+      assert.equal(await select.inputValue(),id);
+      await fits();
+    };
+    const fee=value=>page.waitForFunction(v=>document.querySelector('[name=expected_delivery]').value===v,value);
+    assert.equal(await field('email').inputValue(),'buyer+test@example.invalid');
+    await field('email').fill('change@example.invalid');
+    await fee('125.25');
+    await check(first,home);
+    assert.equal(await form.getByRole('link',{name:'Мои адреса'}).getAttribute('href'),'/profile#street');
+    assert.doesNotMatch(await select.textContent(),/73517|66824/);
+    assert.equal(await select.getAttribute('name'),null);
+    const line=form.locator('#df-full-address');
+    await line.fill('Не разобрали, кв. 27, домофон 56239');
+    await select.selectOption(office);
+    await fee('75');
+    await check(second,office);
+    assert.equal(await line.inputValue(),'');
+    assert.ok(await line.evaluate(n=>n.validity.valid));
+    await select.selectOption('new');
+    const empty=Object.fromEntries(Object.keys(first).map(k=>[k,'']));
+    await check(empty,'new');
+    assert.ok(await form.locator('.df-submit').isDisabled());
+    await page.locator('.shop-city select').selectOption('СПБ');
+    await page.getByRole('status').filter({hasText:'Санкт-Петербург · Остатки обновлены'}).waitFor();
+    await check(empty,'new');
+    await select.selectOption(office);
+    await field('flat').fill('55');
+    await field('intercom').fill('81374');
+    const edited={...second,flat:'55',intercom:'81374'};
+    await page.locator('.shop-city select').selectOption('Варшавка');
+    await page.getByRole('status').filter({hasText:'Москва · Остатки обновлены'}).waitFor();
+    await fee('75');
+    await check(edited,'');
+    // Submit an expired date to exercise the server's validation path.
+    const [response]=await Promise.all([page.waitForNavigation(),form.evaluate(f=>{
+      f.elements.namedItem('date').value='2000-01-01';
+      f.submit();
+    })]);
+    assert.equal(response.status(),422);
+    await check(edited,'');
+    assert.equal(await field('email').inputValue(),'change@example.invalid');
+    assert.doesNotMatch(requests.join(' '),/73517|66824|81374|56239|intercom|flat|entrance|floor|email|example.invalid/);
+    await press(form.getByRole('link',{name:'Мои адреса'}));
+    await book.waitFor();
+    assert.equal(await contact.inputValue(),'buyer+test@example.invalid');
+    await action(rows.first(),'confirm');
+    await action(book,'delete');
+    assert.equal(await rows.count(),1);
+    assert.match(await rows.first().textContent(),/Офис.*Основной/);
+    // A fresh, successful self-delivery adds the new address to this buyer's book.
+    await page.goto(checkout);
+    await check(second,office);
+    await field('email').fill('new@example.invalid');
+    await select.selectOption('new');
+    await line.fill('Казань, ул. Мира, 12, кв. 31, подъезд 1, этаж 3, домофон 73517');
+    await press(form.locator('#df-parse-address'));
+    await fee('125.25');
+    await check(first,'');
+    await press(form.locator('.df-submit'));
+    await page.waitForURL(origin+'/purchases',{timeout:20000});
+    await page.goto(origin+'/profile#street');
+    assert.equal(await contact.inputValue(),'new@example.invalid');
+    assert.equal(await rows.count(),2);
+    await action(rows.last(),'edit');
+    for(const [key,v] of Object.entries(first))assert.equal(await edit.locator('[name='+key+']').inputValue(),v);
+    assert.deepEqual(errors,[]);
+  });
+});

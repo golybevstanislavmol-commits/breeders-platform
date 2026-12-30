@@ -9,7 +9,8 @@
   function restore(form, old) {
     const address = mounted.get(old)?.();
     const fields = old.querySelectorAll('.df-addr input');
-    if (Array.from(fields).some(f => f.value !== f.defaultValue || f.name !== 'city' && f.value)) {
+    if (old.querySelector('[data-address-book]') ||
+        Array.from(fields).some(f => f.value !== f.defaultValue || f.name !== 'city' && f.value)) {
       for (const input of fields) {
         const target = form.elements.namedItem(input.name);
         if (target) target.value = address?.[input.name] ?? input.value;
@@ -19,7 +20,7 @@
     for (const radio of form.querySelectorAll('input[name=method]')) {
       if (radio.value === method && !radio.disabled) radio.checked = true;
     }
-    for (const name of ['who','r_name','r_phone','payment','comment','date','slot']) {
+    for (const name of ['who','r_name','r_phone','email','payment','comment','date','slot']) {
       const from = old.elements.namedItem(name), to = form.elements.namedItem(name);
       if (!from || !to) continue;
       if (to.type === 'checkbox') to.checked = from.checked;
@@ -46,6 +47,36 @@
     const oneLine = window.deskAddress?.(form, address, refresh);
     const hints = window.deliveryAddress;
     let closeHints;
+
+    // On validation errors and warehouse changes the fields are authoritative.
+    // Only a deliberate choice may replace the buyer's current draft.
+    const saved = el('saved-address');
+    const entries = saved && JSON.parse(saved.closest('[data-address-book]').dataset.addressBook);
+    const inputs = Array.from(form.querySelectorAll('.df-addr input'));
+    function markAddress() {
+      if (!saved) return;
+      const full = address?.read();
+      const match = entries.find(row => inputs.every(input =>
+        (full?.[input.name] ?? input.value) === row[input.name]));
+      saved.value = oneLine?.input.value ? '' : match?.id ?? (inputs.some(input => input.value) ? '' : 'new');
+    }
+    if (saved) {
+      for (const input of inputs) input.addEventListener('input', markAddress);
+      oneLine?.input.addEventListener('input', markAddress);
+      saved.addEventListener('change', () => {
+        const row = entries.find(item => item.id === saved.value);
+        if (!row && saved.value !== 'new') return;
+        closeHints?.();
+        if (oneLine) {
+          oneLine.input.value = '';
+          oneLine.input.setCustomValidity('');
+          el('address-result').textContent = '';
+        }
+        for (const input of inputs) input.value = row?.[input.name] ?? '';
+        address?.load();
+        refresh();
+      });
+    }
 
     // Use the common address parser, combobox and tariff panel. Both requests
     // are confined to this checkout, never the old site's delivery endpoints.
@@ -98,6 +129,7 @@
       if (box) box.hidden = box.disabled = !enabled;
     }
     function refresh() {
+      markAddress();
       const pickup = field('method').value === 'pickup';
       show('pickup', pickup);
       show('courier', !pickup);

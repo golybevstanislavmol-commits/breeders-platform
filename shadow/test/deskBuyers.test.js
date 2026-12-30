@@ -12,6 +12,15 @@ const control={id:'100',order:{id:100,user_id:31,status:'new',details:{},items:[
   related:{buyer:{id:31,name:'Гость клуба',phone:'79000000031',desk_guest:true},ut:{number:'00УТ-019766'}}};
 const store={orderRevision:1,currentOrders:()=>[control],get:id=>String(id)==='100'?control:null};
 
+function source(db){
+  return async work=>{
+    await db.exec('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY;SET LOCAL search_path=pg_catalog');
+    try{return await work(db)}
+    finally{await db.exec('ROLLBACK')}
+  };
+}
+const readOnly=db=>create(source(db));
+
 test('Гостевой заказ найден и без связи с каталогом клиентов, чужой или отозванный выбор запрещён',()=>{
   assert.equal(pathFor(control),'/manager/v2-orders/create/31?from=100');
   assert.equal(buyerOf(control).phone,'+79000000031');
@@ -59,11 +68,7 @@ test('Поиск, проверка профиля, книга адресов и 
        (12,gen_random_uuid(),'00УТ-012000','2026-12-24',true,'Отменён',500,'RUB',ARRAY['+79000000031'],
         '{"lines":[{"qty":4,"pack":2}]}');
   `);
-  const live=create(async work=>{
-    await db.exec('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY;SET LOCAL search_path=pg_catalog');
-    try{return await work(db)}
-    finally{await db.exec('ROLLBACK')}
-  });
+  const live=readOnly(db);
   for(const q of ['№ 100','00УТ-019766','Гость Клуба','клуба гость','00УТ-011034']){
     const result=await clients(store,{q},live);
     assert.deepEqual(result.items.map(c=>c.subject),['c11'],q);
@@ -100,7 +105,8 @@ test('Поиск, проверка профиля, книга адресов и 
   assert.deepEqual((await clients(store,{q:'0044'},live)).items,[]);
   const hints=await addresses(store,'u32',live);
   assert.deepEqual(hints.items.map(a=>a.street),['Улица, 42']);
-  assert.doesNotMatch(JSON.stringify(hints),/secret|private|intercom/);
+  assert.equal(hints.items[0].intercom,'secret');
+  assert.doesNotMatch(JSON.stringify(hints),/private|note/);
   await db.query("DELETE FROM user_addresses WHERE user_id=32");
   assert.deepEqual((await addresses(store,'u32',live)).items,[]);
   assert.equal((await client(store,'u32',live)).hasAddresses,false);
@@ -142,11 +148,11 @@ test('Поиск, проверка профиля, книга адресов и 
   const source={...copy,currentOrders:()=>[sample],get:id=>id==='100'?sample:null};
   const verified=await require('../deskCheck').check({snapshot:snap,store:source,checkout,desk:{...desk,
     options:async()=>({pickup:[point],warehouses:[{id:'Варшавка',name:'Москва'}],managers:[{name:'Тест',value:'1:0'}]}),
-    terms:{settings:async()=>require('../deskTerms').config(),validate:async()=>({fee:0,workerPayment:'qr_cash'})},
+    terms:{settings:async()=>require('../deskTerms').config(),quote:async()=>({quote:{price:0}}),validate:async()=>({fee:0,workerPayment:'qr_cash'})},
     inventory:async()=>({items:[{id:2,tracked:true,series:[{key:'key',label:'Серия',packs:2}]}]}),
     validate:async({items})=>({orderWarehouse:'Варшавка',items:items.map(i=>i.id===3?{...i,shortage:6}:i)})}});
   for(const flag of ['guest','linked','validPhone','eligible','archive','site','ut','name','number','phone','identity','history',
-    'phoneMask','phoneLength','phoneFields','sameClient','composition','form','submitted','idempotent','manual','lot','receipt','edited','unchanged'])
+    'phoneMask','phoneLength','phoneFields','sameClient','composition','form','submitted','idempotent','manual','lot','receipt','edited','courier','addressRestored','addressRepeat','addressIsolated','unchanged'])
     assert.equal(verified[flag],true,flag+' '+JSON.stringify(verified));
   assert.equal(verified.total,11896);
   assert.equal(verified.shortage,6);
@@ -175,4 +181,169 @@ test('Поиск, проверка профиля, книга адресов и 
   await db.exec('RESET search_path');
   await db.query("DELETE FROM verified_phones WHERE uid=32");
   assert.deepEqual(await clients(store,{phone:'89000000044'},live),{items:[],conflict:false});
+});
+
+test('Повторный выбор клиента показывает его адреса из заказов менеджера и V2',async t=>{
+  const db=await openMemory();
+  t.after(()=>db.close());
+  const live=readOnly(db);
+  await db.exec(`
+    INSERT INTO archive_contacts(id,phone,display_name,disposition) VALUES
+      (11,'+79000000031','Клиент','customer'),(12,'+79000000012','Без профиля','customer');
+    INSERT INTO users(id,name,phone,role,password_hash,referral_code,desk_guest,desk_contact_id)
+      VALUES (31,'Клиент','79000000031','breeder','!','g1',true,11),
+             (32,'Покупатель','+79000000032','breeder','!','u2',false,NULL),
+             (33,'Менеджер','+79000000033','manager','!','s3',false,NULL),
+             (34,'Гость','79000000034','breeder','!','g4',true,NULL),
+             (35,'Покупатель','+79000000035','breeder','!','u5',false,NULL);
+  `);
+  const address={city:'Москва',street:'Тестовая, 9',flat:'2А',entrance:'3',floor:'4'};
+  const legacy={method:'courier',phone:'8 (900) 000-00-31',addr:{...address,intercom:'secret',note:'private'}};
+  const old=(uid,day,status,d,staff=33)=>db.query(`INSERT INTO public.orders
+    (user_id,created_by,created_at,items,address,total,status,details)
+    VALUES ($1,$2,$3,'[]','private',100,$4,$5)`,[uid,staff,'2026-10-'+day+'T14:00:00Z',status,d]);
+  await old(31,10,'delivered',legacy,null);
+  await old(31,12,'confirmed',{...legacy,addr:{...address,street:' ТЕСТОВАЯ,  9 ',intercom:'new code'}});
+  await old(31,11,'new',{method:'delivery',buyer_phone:'+79000000031',...address,flat:'12'});
+  await old(34,13,'new',{...legacy,phone:'79000000034'},null);
+  const hints=await clients(store,{q:'Клиент'},live);
+  assert.equal(hints.items[0].hasAddresses,true);
+  assert.doesNotMatch(JSON.stringify(hints),/Тестовая|street|entrance|flat|secret|private/i);
+  const first=await live.addresses('u31');
+  assert.deepEqual(first,await live.addresses('c11'));
+  assert.deepEqual(first.items.map(a=>[a.flat,a.day]),[['2А','12.10.2026'],['12','11.10.2026']]);
+  assert.equal(first.items[0].intercom,'new code');
+  assert.deepEqual((await live.addresses('u34')).items,[{...address,day:'13.10.2026',intercom:'secret'}]);
+  assert.doesNotMatch(JSON.stringify(first),/secret|private|note|phone/);
+
+  const own={...legacy,phone:'+79000000032'};
+  for(const [status,details] of [
+    ['cancelled',own],['draft',own],['new',{...own,for_other:true}],['confirmed',{...own,recipientOther:true}],
+    ['new',{...own,method:'pickup'}],['new',{...own,addr:{city:'Москва'}}],
+    ['new',{...own,recipientPhone:'+79000000031'}],['new',{...own,buyer_phone:'+79000000031'}],
+    ['new',{...own,phone:''}],['new',legacy]
+  ])await old(32,14,status,details);
+  await old(35,16,'new',own); // A matching phone on someone else's order grants no access.
+  await old(32,15,'new',own,null); // Self-service order with no current address book entry.
+  assert.equal((await live.client('u32')).hasAddresses,false);
+  assert.deepEqual((await live.addresses('u32')).items,[]);
+  await db.query("INSERT INTO user_addresses(user_id,city,street,flat,entrance,floor) VALUES(32,'Москва','Тестовая, 9','2А','3','4')");
+  await old(32,10,'delivered',{...own,addr:{...address,flat:'5'}});
+  await old(32,15,'confirmed',{...own,addr:{...address,intercom:'changed'}},null);
+  await old(32,16,'delivered',{...own,addr:{...address,floor:'1',intercom:'other floor'}},null);
+  await old(32,17,'delivered',{...own,for_other:true},null);
+  await old(32,18,'cancelled',own,null);
+  assert.deepEqual((await live.addresses('u32')).items.map(a=>[a.flat,a.intercom]),[['2А','changed'],['5','']]);
+  await old(32,19,'new',{...own,addr:address},null);
+  assert.equal((await live.addresses('u32')).items[0].intercom,'');
+  await db.exec('DELETE FROM user_addresses WHERE user_id=32');
+  assert.deepEqual((await live.addresses('u32')).items,[{...address,flat:'5',day:'10.10.2026',intercom:''}]);
+
+  await db.exec('CREATE SCHEMA v2');
+  await require('../v2Ledger').install(db);
+  const current=(id,uid,details,status='new')=>db.query(`INSERT INTO v2.orders
+    (id,number,checkout_key,request_hash,channel,actor_id,actor_role,acting,user_id,kind,
+     items,details,goods_cents,total_cents,status,created_at)
+    VALUES ($1,$2,gen_random_uuid(),repeat('a',64),'desk',33,'manager',false,$3,'breeder',
+      '[{}]',$4,100,100,$5,'2026-10-20T23:00:00Z')`,[id,'KM-'+String(id).padStart(6,'0'),uid,details,status]);
+  const d={...address,method:'delivery',intercom:'secret',onecNotes:{delivery:'private'},buyer_phone:'+79000000035'};
+  await current(201,35,{...d,recipientOther:true});
+  await current(202,35,{...d,recipientPhone:'+79000000031'});
+  await current(203,35,d,'cancelled');
+  await current(206,35,{...d,buyerSubject:'u31'});
+  await current(207,35,{...d,recipientScope:'deliveryOnly'});
+  await current(208,35,{...d,intercom:{note:'private'}});
+  assert.equal((await live.client('u35')).hasAddresses,false);
+  await current(204,35,d);
+  const summary=await live.client('u35');
+  assert.equal(summary.hasAddresses,true);
+  assert.doesNotMatch(JSON.stringify(summary),/secret|intercom|private|Тестовая/);
+  assert.deepEqual((await live.addresses('u35')).items,[{...address,day:'21.10.2026',intercom:'secret'}]);
+  await current(205,31,{...d,buyer_phone:'+79000000031',buyerSubject:'c11',flat:'12'});
+  assert.deepEqual((await live.addresses('c11')).items.map(a=>[a.flat,a.day]),[['12','21.10.2026'],['2А','12.10.2026']]);
+
+  const local=card=>{
+    assert.equal(card.subject,'c11');
+    assert.equal(card.profileSubject,'u31');
+    return [{...address,label:'Последний заказ'}];
+  };
+  const combined=await live.addresses('u31',local);
+  assert.deepEqual(combined.items,[{...address,label:'Последний заказ'},{...address,flat:'12',day:'21.10.2026',intercom:'secret'}]);
+  await db.exec("UPDATE archive_contacts SET phone='+79000000019' WHERE id=11");
+  assert.deepEqual(await live.addresses('c11',()=>assert.fail('Номер изменился')),{items:[]});
+  await db.exec("UPDATE archive_contacts SET phone='+79000000031' WHERE id=11");
+  await db.exec("INSERT INTO analytics_actions(subject,result,note) VALUES ('u31','stop','restricted')");
+  for(const key of ['u31','c11','c12','u33','invalid']){
+    assert.deepEqual(await live.addresses(key,()=>assert.fail('Недоступный клиент')),{items:[]});
+  }
+});
+
+test('Личная книга после переноса V1 в V2 сохраняет только адреса этого профиля и сверенные домофоны',async t=>{
+  const src=await openMemory();
+  t.after(()=>src.close());
+  const phone='+79000000041',other='+79000000042';
+  const address={city:'Москва',street:'Тестовая, 19',flat:'21',entrance:'4',floor:'3'};
+  const own={method:'courier',phone,addr:{...address,intercom:'22К',note:'private'}};
+  await src.exec(`
+    INSERT INTO users(id,name,phone,role,password_hash,referral_code,desk_guest) VALUES
+      (41,'Владелец','${phone}','breeder','!','a1',false),
+      (42,'Другой клиент','${other}','breeder','!','a2',false),
+      (43,'Гость','79000000043','breeder','!','a3',true),
+      (44,'Менеджер','+79000000044','manager','!','a4',false);
+    INSERT INTO products(id,brand,name,price) VALUES(1,'Тест','Тест',100);
+    INSERT INTO user_addresses(user_id,city,street,flat,entrance,floor,intercom,note) VALUES
+      (41,'Москва','Тестовая, 19','21','4','3','hidden','private'),
+      (41,'Москва','Без заказа, 5','','','','hidden','private'),
+      (42,'Москва','Только чужой, 1','','','','hidden','private'),
+      (43,'Москва','Гостевая, 1','','','','hidden','private'),
+      (44,'Москва','Служебная, 1','','','','hidden','private');
+  `);
+  async function old(d,uid=41,creator=null,status='new'){
+    await src.query(`INSERT INTO orders(user_id,created_by,items,address,total,details,status)
+      VALUES ($1,$2,'[]','private',100,$3,$4)`,[uid,creator,d,status]);
+  }
+  await old({...own,addr:{...address,intercom:'old'}});
+  await old(own);
+  const rejected={...own,addr:{...address,intercom:'denied'}};
+  await old(rejected,42);
+  await old(rejected,41,44);
+  await old(rejected,41,null,'cancelled');
+  await old({...rejected,phone:other});
+  await old({...rejected,for_other:true});
+  await old({...rejected,recipientOther:true});
+  await old({...rejected,method:'pickup'});
+  await old({...rejected,addr:{...rejected.addr,street:'Удалённая, 1'}});
+  for(const k of Object.keys(address))await old({...rejected,addr:{...rejected.addr,[k]:address[k]+'1'}});
+  const expected=[{...address,intercom:'22К'},{city:'Москва',street:'Без заказа, 5',flat:'',entrance:'',floor:'',intercom:''}];
+  assert.deepEqual(await readOnly(src).personalAddresses(41,phone),expected);
+  // Exercise the actual V2 projection. Its user_addresses has no id, code,
+  // note, label or used_at. Never read these columns even when V1 has them.
+  const db=await require('@electric-sql/pglite').PGlite.create('memory://');
+  t.after(()=>db.close());
+  await require('../v2Import').copyOnce(db,{origin:'1'.repeat(64),destination:'2'.repeat(64),
+    tables:require('../v2Tables').tables,read:source(src),
+    install:target=>require('../v2Ledger').install({query:sql=>target.exec(sql)})});
+  const {personalAddresses}=readOnly(db);
+  assert.deepEqual(await personalAddresses(41,phone),expected);
+  for(const [uid,number] of [[41,other],[42,phone],[43,'+79000000043'],[44,'+79000000044'],
+    ['u41',phone],[null,phone],[2147483648,phone],[41,''],[41,null]])assert.deepEqual(await personalAddresses(uid,number),[]);
+  const current=async(id,details,channel='shop')=>db.query(`INSERT INTO v2.orders
+    (id,number,checkout_key,request_hash,channel,actor_id,actor_role,acting,user_id,kind,
+     items,details,goods_cents,total_cents,status,created_at)
+    VALUES ($1,$2,gen_random_uuid(),repeat('a',64),$4,41,'owner',false,41,'owner',
+      '[{}]',$3,100,100,'new',now()+interval '1 day')`,[id,'KM-'+String(id).padStart(6,'0'),details,channel]);
+  const d={...address,method:'delivery',buyer_phone:phone,recipientPhone:phone,intercom:'new'};
+  await current(101,d);
+  await current(102,{...d,street:'Удалённая, 2'});
+  await current(103,{...d,recipientPhone:other,intercom:'denied'});
+  await current(104,{...d,intercom:'denied'},'desk');
+  assert.deepEqual(await personalAddresses(41,phone),[{...address,intercom:'new'},expected[1]]);
+  await current(105,{...d,intercom:''});
+  assert.equal((await personalAddresses(41,phone))[0].intercom,'');
+  await db.query("DELETE FROM public.user_addresses WHERE user_id=41 AND flat='21'");
+  assert.deepEqual(await personalAddresses(41,phone),[expected[1]]);
+  await db.query("UPDATE public.users SET home_closed_at=now() WHERE id=41");
+  assert.deepEqual(await personalAddresses(41,phone),[]);
+  const failed=create(work=>work({query:async()=>{throw Error('unavailable')}}));
+  await assert.rejects(failed.personalAddresses(41,phone),/unavailable/);
 });

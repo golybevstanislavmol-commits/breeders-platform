@@ -15,7 +15,7 @@ const rubles=v=>/^(?:руб(?:\.|ль|ли|лей)?|российский руб�
 const cents=v=>v!=null&&Number.isFinite(+v)?Math.round(+v*100):null;
 const day=t=>Math.floor((Date.parse(t)+10800000)/86400000);
 const numeral=q=>norm(q).replace(/^(?:заказ\s*)?[№#]?\s*/,'');
-const stamp=u=>u&&hash([u.id,u.phone,u.role,u.epoch]);
+const stamp=u=>u&&hash(u.guest?['guest',u.id,u.phone,u.contactId,u.epoch]:[u.id,u.phone,u.role,u.epoch]);
 const registered=u=>u&&!u.guest&&!u.blocked&&u.phone&&(!u.membership||u.membership==='approved');
 const phoneSet=u=>[u.phone,...u.verified||[]].filter(Boolean);
 const names=u=>[u.name,u.kennel,u.city].map(norm).join(' ');
@@ -72,7 +72,7 @@ function signature(e){
 }
 function compile(data,store,profiles=store.profiles){
   const state=profiles.get(key)||{revision:0,groups:{},orders:{},audit:[]};
-  const users=new Map(),byPhone=new Map(),byId=new Map(),groups=new Map(),byUser=new Map();
+  const users=new Map(),cards=new Map(),byPhone=new Map(),byId=new Map(),groups=new Map(),byUser=new Map();
   const managers=new Map(data.managers.map(m=>[m.id,m.name]));
   const contacts=new Map(data.contacts.map(c=>[c.phone,c]));
   const byDoc=new Map(),possible=new Map(),all=[];
@@ -81,17 +81,25 @@ function compile(data,store,profiles=store.profiles){
     byId.set(e.ref,e);
     all.push(e);
   }
+  // Guests are distinct staff records, even if someone registers with
+  // the same telephone. They cannot be used for a personal login.
+  const rows=[...store.currentOrders()],orderedGuests=new Map();
+  for(const row of rows){
+    const buyer=buyerOf(row);
+    if(buyer?.guest)orderedGuests.set(buyer.id,buyer.phone);
+  }
   for(const u of data.customers){
-    if(!registered(u))continue;
-    users.set(u.id,u);
+    if(registered(u))users.set(u.id,u);
+    else if(!(u.guest&&u.staffOnly&&u.phone&&orderedGuests.get(u.id)===u.phone))continue;
+    cards.set(u.id,u);
     for(const p of phoneSet(u)){
       if(!byPhone.has(p))byPhone.set(p,new Set());
       byPhone.get(p).add(u);
     }
   }
-  for(const row of store.currentOrders()){
-    const o=row.order,buyer=buyerOf(row),u=users.get(buyer?.id);
-    const active=!!u&&buyer.phone===u.phone&&!buyer.guest;
+  for(const row of rows){
+    const o=row.order,buyer=buyerOf(row),u=cards.get(buyer?.id);
+    const active=!!u&&buyer.phone===u.phone&&!!buyer.guest===!!u.guest;
     const e={origin:'site',ref:String(row.id),number:String(row.id),row,uid:active?u.id:null,date:o.created_at,
       lines:Array.isArray(o.items)?o.items.filter(Boolean):[],total:amounts(o)?.total??null,
       sale:['confirmed','delivered','shipped'].includes(o.status)&&Number(o.total)>0,
@@ -111,7 +119,7 @@ function compile(data,store,profiles=store.profiles){
     const id=docKey(o),group=groupKey(o),single=individual(o);
     const override=state.orders[id];
     const choice=override||state.groups[group];
-    const u=users.get(choice?.uid);
+    const u=cards.get(choice?.uid);
     const valid=choice?.group===group&&(!choice.uid||!!u&&choice.stamp===stamp(u));
     const statusLabel=statusOf(o),total=rubles(o.currency)?cents(o.total):null;
     const entry={origin:'archive',ref:o.id<0?'d'+(-o.id):'a'+o.id,number:o.num,order:o,lines:o.lines,date:o.date,
@@ -141,7 +149,7 @@ function compile(data,store,profiles=store.profiles){
   function candidates(e){
     const hits=new Set();
     for(const phone of e.order.phones)for(const u of byPhone.get(phone)||[])hits.add(u);
-    if(e.uid)hits.add(users.get(e.uid));
+    if(e.uid)hits.add(cards.get(e.uid));
     return [...hits];
   }
   function search(q){
@@ -149,7 +157,7 @@ function compile(data,store,profiles=store.profiles){
     if(!word||word.length>120)return [];
     for(const e of visible)if(e.uid&&[e.number,e.row?.related?.ut?.number].some(n=>n&&norm(n)===id))ids.add(e.uid);
     const exact=ids.size>0||/^[№#]/.test(word);
-    return [...users.values()].filter(u=>ids.has(u.id)||!exact&&(phone?phoneSet(u).includes(phone):
+    return [...cards.values()].filter(u=>ids.has(u.id)||!exact&&(phone?phoneSet(u).includes(phone):
       word==='u'+u.id||word.length>=2&&word.split(' ').every(term=>names(u).includes(term)||u.phone.includes(term)))).slice(0,20);
   }
   function proof(e,scope,u){
@@ -161,7 +169,7 @@ function compile(data,store,profiles=store.profiles){
     const e=byId.get(b.ref),group=b.scope==='group',link=b.action==='link';
     if(!actor?.id||actor.role!=='admin'||e?.origin!=='archive'||!['link','separate'].includes(b.action)||
        !['group','order'].includes(b.scope)||group&&e.single)return false;
-    const user=link&&users.get(Number(b.uid));
+    const user=link&&cards.get(Number(b.uid));
     if(link&&(!user||String(user.id)!==b.uid)||!link&&b.uid)return false;
     if(b.proof!==proof(e,b.scope,user||undefined)||(profiles.get(key)?.revision??0)!==state.revision)return false;
     const record={group:e.group,uid:user?.id||null,stamp:user?stamp(user):null,actor:actor.id,at:new Date().toISOString()};
@@ -177,7 +185,7 @@ function compile(data,store,profiles=store.profiles){
     const found=visible.filter(e=>{
       if(source!=='all'&&source!==e.origin)return false;
       if(!word)return true;
-      const r=e.row,o=e.order,u=users.get(e.uid);
+      const r=e.row,o=e.order,u=cards.get(e.uid);
       const numbers=[e.number,r?.ut?.number,r?.related?.ut?.number].filter(Boolean).map(norm);
       if(exact)return numbers.includes(id);
       const b=r?.related?.buyer,d=r?.order?.details;
@@ -191,9 +199,10 @@ function compile(data,store,profiles=store.profiles){
     return {total:found.length,rows:found.slice((page-1)*30,page*30).map(e=>e.row?store.get(e.ref):e),unified:{
       total:visible.length,source,archive:visible.filter(e=>e.origin==='archive').length,at:data.at,direct:data.direct}};
   }
-  return {byId,groups,contacts,users,visible,duplicates,forUser,search,candidates,proof,decide,list,revision:state.revision};
+  return {byId,groups,contacts,users,cards,visible,duplicates,forUser,search,candidates,proof,decide,list,revision:state.revision};
 }
-function purchases(index,uid,snapshot){
+function purchases(index,uid,snapshot,preview=false){
+  if(!index.users.has(uid)&&!preview)return [];
   const records=index.forUser(uid);
   const lines=snapshot?.readOnly&&!snapshot.stale?require('./deskRepeat').matcher(snapshot):null;
   return records.map(e=>({...project(e),reorder:lines?lines(e.lines,null,e.origin==='archive'):[]}));

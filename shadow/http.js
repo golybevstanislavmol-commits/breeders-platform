@@ -315,11 +315,11 @@ function web({store,desk,history,status,catalog=()=>null,audit=()=>null,inspecti
       }
       if(history&&roles.shopper(role)&&(session.customer||session.identity.customerId)){
         const index=history.current(),uid=session.identity.customerId||Number(session.customer.subject.slice(1));
-        const buyer=index?.users.get(uid);
+        const buyer=session.admin?index?.cards.get(uid):index?.users.get(uid);
         if(!buyer)return send(409,'История недоступна. Обновите страницу.','text/plain');
         profile.readOnly=!!session.admin;
         profile.customerName=buyer.name;
-        profile.purchases=require('./history').purchases(index,uid,catalog());
+        profile.purchases=require('./history').purchases(index,uid,catalog(),profile.readOnly);
         profile.statistics=require('./historyView').summary(index.forUser(uid));
       }
       if(['/account','/club','/profile'].includes(path)||roles.shopPaths.has(path)){

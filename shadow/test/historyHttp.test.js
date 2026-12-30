@@ -100,3 +100,35 @@ test('Приватная проверка проходит без выдачи �
   assert.equal(ctx.store.profiles.get(require('../history').key),null);
   await ctx.visit('/catalog-summary',403);
 });
+
+test('Карточки гостей доступны для сверки и повтора сотрудником, но не для выдачи пароля',async t=>{
+  const ctx=await fixture(t),{store,u,history,visit,admin}=ctx;
+  const guest={...u,id:61,staffOnly:true,guest:true,blocked:true,contactId:407,role:null};
+  u.phone='+79000000019';
+  const existing=store.get('100');
+  store.page([{order:{...existing.order,user_id:guest.id},id:'100',events:[],related:{buyer:{...guest,desk_guest:true}}}]);
+  store.publish({count:1,readOnly:true,source:'test'},new Date().toISOString());
+  history.probe().customers.push(guest);
+  await history.refresh();
+  const v=history.current();
+  assert.equal(v.users.has(guest.id),false);
+  assert.equal(v.cards.has(guest.id),true);
+  assert.deepEqual(v.candidates(v.byId.get('a1')),[guest]);
+  assert.match((await visit('/history/a1/compare',200,admin)).body,/Гостевая карточка/);
+  assert.match((await visit('/history/a1/compare',200,admin,{q:u.phone})).body,/Зарегистрированный клиент/);
+  assert.doesNotMatch((await visit('/history/u61',200,admin)).body,/Выдать пароль/);
+  await visit('/history/access',409,admin,{uid:61,role:'breeder',stamp:stamp(guest),action:'issue',version:'none'});
+  const result=await require('../historyProbe').check(ctx);
+  assert.equal(result.ok,true,JSON.stringify(result));
+  assert.equal(result.guestProtected,true);
+  assert.equal(result.manualSelection,true);
+  assert.equal(result.staffOnly,1);
+  assert.equal(store.profiles.get(require('../history').key),null);
+  const b={scope:'group',action:'link',ref:'a1',uid:61,proof:v.proof(v.byId.get('a1'),'group',guest)};
+  await visit('/history/confirm',303,admin,b);
+  await visit('/preview',303,admin,{action:'start',subject:'u61',role:'breeder'});
+  const preview=await visit('/purchases',200,admin);
+  assert.match(preview.body,/УТ-1/);
+  assert.doesNotMatch(preview.body,/repeatPurchase/);
+  await visit('/cart',403,preview,{action:'repeatPurchase',ref:'a1',kind:'breeder'});
+});

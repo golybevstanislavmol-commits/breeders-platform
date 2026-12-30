@@ -153,6 +153,7 @@ async function readHistory(read){
       const verified=r.guest?[]:(r.verified||[]).filter(n=>normalize(n)===n&&!blockedPhones.has(n));
       customers.push({id:r.id,phone,name:clean(r.name),kennel:clean(r.kennel),city:clean(r.city),
         guest:r.guest,contactId:r.cid,verified,role:r.kind,
+        staffOnly:!!r.guest&&!r.applied&&!r.registered_iam,
         epoch:r.epoch,membership:r.membership,approved:!r.guest&&r.membership==='approved',
         blocked:r.guest||!!(r.applied||r.registered_iam)&&r.membership!=='approved'});
     });

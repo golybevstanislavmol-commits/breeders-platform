@@ -24,8 +24,8 @@ function masked(phone){
   return digits.length===11?'+'+digits[0]+' '+digits.slice(1,4)+' •••-••-'+digits.slice(-2):'';
 }
 
-function customer({subject,name,phone,city,role,count},token){
-  const info=[masked(phone),city,'Заказов · '+count].filter(Boolean);
+function customer({subject,name,phone,city,role,count,guest},token){
+  const info=[guest&&'Гостевая карточка',masked(phone),city,'Заказов · '+count].filter(Boolean);
   return html`<li class="ll-preview-customer">
     <b>${name||'Клиент'}</b>
     <small>${info.join(' · ')}</small>

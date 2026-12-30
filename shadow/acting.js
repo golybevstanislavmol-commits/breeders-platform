@@ -46,7 +46,7 @@ function handle({session,store,history,post,b,send,redirect,replace}){
 function resolve(store,subject,role,history){
   if(!history)return customers.resolve(store,subject,role);
   if(!/^u[1-9]\d{0,9}$/.test(subject)||!roles.shopper(role))return null;
-  const u=history.current()?.users.get(Number(subject.slice(1)));
+  const u=history.current()?.cards.get(Number(subject.slice(1)));
   if(!u||u.role&&u.role!==role)return null;
   const site=customers.resolve(store,subject,role);
   const personal=site?.phone===u.phone?site.personal:{name:role==='breeder'?u.kennel:'',city:u.city,street:'',entries:[],favorites:[]};

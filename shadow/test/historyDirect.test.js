@@ -177,16 +177,16 @@ test('Рабочие GET нельзя выполнить в training или бе
   assert.equal(calls.length,2);
 });
 
-test('Архивные менеджеры читаются по одной странице. Название без однозначной связки не назначает пользователя сайта',async t=>{
+test('Архивные менеджеры дочитываются постранично в пределах лимита. Название без однозначной связки не назначает пользователя сайта',async t=>{
   let current=now;
   const unrelated=randomUUID(),first=Array.from({length:1000},()=>({Ref_Key:unrelated,Менеджер_Key:manager}));
   const calls=fake(t,{rows:[],respond:c=>c.top===1000?
     {body:{value:c.skip?[{Ref_Key:legacy,Менеджер_Key:manager}]:first}}:null});
   const reader=create(env,{clock:()=>current}),source=report({managers:[]});
   const one=await reader.refresh(source);
-  assert.equal(one.direct.managerCount,0);
+  assert.equal(one.direct.managerCount,1);
   assert.equal(one.orders.length,1);
-  assert.equal(calls.some(c=>c.entity==='Catalog_Пользователи'),false);
+  assert.equal(calls.some(c=>c.entity==='Catalog_Пользователи'),true);
   current+=301000;
   const two=await reader.refresh(source);
   assert.equal(two.direct.managerCount,1);

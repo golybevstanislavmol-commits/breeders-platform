@@ -50,6 +50,7 @@ function details(e,index){
 }
 function identity(u){
   return html`<div class="ll-h-id"><b>${u.name||'Без имени'} · № ${u.id}</b>
+    ${u.guest?html`<small>Гостевая карточка · личный вход закрыт</small>`:html`<small>Зарегистрированный клиент</small>`}
     <span>${u.phone}</span><span>${join([u.kennel,u.city,roles.title(u.role)])}</span>
     ${u.verified?.length>0&&html`<small>Подтверждённые номера · ${join(u.verified)}</small>`}</div>`;
 }
@@ -100,12 +101,12 @@ function compare(e,index,token,q){
       ${u&&field('uid',u.id)}<button name="action" value="${u?'link':'separate'}" class="${many&&u?'':'quiet'}">${act} ${title}</button></form>`;
   }
   return html`<a href="/history/review">← К проверке</a><h1>Связать или разделить</h1>
-    <p>Клиент увидит только выбранные вами заказы. Решение можно изменить здесь же.</p>
+    <p>В зарегистрированном кабинете клиент увидит выбранные вами заказы. Гостевые карточки видны только сотрудникам. Решение можно изменить здесь же.</p>
     <div class="ll-h-pair"><div>
       <section class="panel"><small>Архив 1С · ${label(e)}</small>
         <h2><a href="${path(e)}">№ ${e.number}</a> · ${total(e)}</h2><p>${time(e.date)} · ${e.statusLabel}</p>
         ${details(e,index)}
-        ${e.choice&&html`<p>${e.uid?html`<a href="/history/u${e.uid}">${index.users.get(e.uid).name} · № ${e.uid}</a>`:label(e)}
+        ${e.choice&&html`<p>${e.uid?html`<a href="/history/u${e.uid}">${index.cards.get(e.uid).name} · № ${e.uid}</a>`:label(e)}
           <small>Администратор № ${e.choice.actor} · ${time(e.choice.at)}</small></p>`}
         <details><summary>Состав заказа · ${e.lines.length}</summary>${lines(e)}</details>
         ${e.single?html`<p>По этим данным можно подтвердить только один документ.</p>`:
@@ -124,7 +125,7 @@ function compare(e,index,token,q){
       </section></div>`;
 }
 function archive(e,index,session,q){
-  const o=e.order,u=index.users.get(e.uid),p=project(e);
+  const o=e.order,u=index.cards.get(e.uid),p=project(e);
   const repeat=id=>html`<a class="new-order" href="/manager/v2-orders/new?repeat=${e.ref}&amp;subject=u${id}">Повторить заказ</a>`;
   const group=index.groups.get(e.group);
   return html`<a href="/">← Все заказы</a><div class="heading"><h1>Заказ № ${e.number}</h1><span class="tag">Архив 1С</span></div>
@@ -161,7 +162,7 @@ function review(index,token,filter,page,q){
   return html`<a href="/">← Все заказы</a><h1>Связать с клиентами</h1>
     <p>Сначала проверьте, кому принадлежит заказ. Совпадение телефона само по себе не открывает историю.</p>
     ${find('/history/review',token,q)}
-    ${q&&html`<section class="panel"><h2>Профили</h2>${index.search(q).map(u=>html`<p><a href="/history/u${u.id}">${u.name} · ${u.phone}</a></p>`)}
+    ${q&&html`<section class="panel"><h2>Профили</h2>${index.search(q).map(u=>html`<p><a href="/history/u${u.id}">${u.name} · ${u.phone} · ${u.guest?'Гостевая карточка':'Зарегистрирован'}</a></p>`)}
       <h2>Заказы архива</h2>${timeline(index.list(q,1,'archive').rows,true)}
       <a href="/history/review">Сбросить поиск</a></section>`}
     <div class="ll-h-bar"><nav aria-label="Проверка заказов">
@@ -201,7 +202,7 @@ function customer(u,index,session,members){
     ${session.role==='admin'&&html`<form method="post" action="/preview" class="ll-h-buttons">${tokenField(session.token)}
         ${field('action','start')}${field('subject','u'+u.id)}${(u.role?[u.role]:['owner','breeder']).map(r=>
           html`<button class="quiet" name="role" value="${r}">Посмотреть кабинет · ${roles.title(r)}</button>`)}</form>
-        ${members.panel(u,session)}
+        ${u.guest?html`<p>Пароль гостю выдать нельзя. После регистрации сравните карточки и перенесите заказы в подтверждённый профиль.</p>`:members.panel(u,session)}
         ${hints.length>0&&html`<details class="panel"><summary>Проверить совпадения · ${hints.length}</summary>${timeline(hints,true)}</details>`}`}
     ${summary(list)}<h2>Заказы · ${list.length}</h2>
     ${list.length?timeline(list):html`<p>У клиента пока нет подтверждённых связей с заказами.</p>`}`;
@@ -227,7 +228,7 @@ function handle({history,session,path:route,post,b,send,redirect,members,phoneNo
   if(reviewRoute)return admin?page('Связать с клиентами',review(index,token,reviewRoute[1]||'matches',Number(reviewRoute[2]||1),q)):send(403);
   const person=route.match(/^\/history\/u([1-9]\d{0,9})$/);
   if(person&&!post){
-    const u=index.users.get(Number(person[1]));
+    const u=index.cards.get(Number(person[1]));
     return u?page('История клиента',customer(u,index,session,members)):send(404);
   }
   const detail=route.match(/^\/history\/([ad][1-9]\d{0,15})(\/compare)?$/);

@@ -226,18 +226,23 @@ async function load(env,now,report,previous,history,run){
   const stores=await optional('warehouses',()=>dictionary(get,'Catalog_Склады',values.map(d=>d.store),12));
   const currencies=await optional('currencies',()=>dictionary(get,'Catalog_Валюты',values.map(d=>d.currency),12));
 
-  // One lightweight page per interval, without text, lines or customer data.
+  // Use spare request slots for manager IDs, without text, lines or
+  // customer data. Keep the same daily scan and hard cycle budget.
   // Keep only references of documents which passed the SQL archive filters.
   if(archived.size&&now>=history.next){
     if(!history.offset)history.until=end;
     await optional('historyManagers',async()=>{
-      const rows=await get(orders,'Ref_Key,Менеджер_Key',scope.where+" and Date le datetime'"+history.until+"'",1000,'Date desc,Ref_Key',history.offset);
-      for(const r of rows){
-        const key=ref(r.Ref_Key);
-        if(archived.has(key)&&!report.blockedRefs.has(key))history.refs.set(key,ref(r.Менеджер_Key));
+      const pageLimit=values.length||ids.length?1:Math.min(7,Math.ceil(archived.size/1000)+1);
+      for(let page=0;page<pageLimit;page++){
+        const rows=await get(orders,'Ref_Key,Менеджер_Key',scope.where+" and Date le datetime'"+history.until+"'",1000,'Date desc,Ref_Key',history.offset);
+        for(const r of rows){
+          const key=ref(r.Ref_Key);
+          if(archived.has(key)&&!report.blockedRefs.has(key))history.refs.set(key,ref(r.Менеджер_Key));
+        }
+        history.offset=rows.length===1000&&history.offset<100000?history.offset+1000:0;
+        history.next=history.offset?now+interval:now+day;
+        if(!history.offset)break;
       }
-      history.offset=rows.length===1000&&history.offset<100000?history.offset+1000:0;
-      history.next=history.offset?now+interval:now+day;
     });
   }
   for(const key of history.refs.keys())if(!archived.has(key)||report.blockedRefs.has(key))history.refs.delete(key);

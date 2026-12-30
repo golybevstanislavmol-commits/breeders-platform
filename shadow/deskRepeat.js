@@ -108,7 +108,7 @@ async function history(store,desk,key,archiveService){
   if(!card||card.stopped||card.pending)return [];
   if(archiveService){
     const index=archiveService.current();
-    const u=index?.users.get(Number((card.profileSubject||key).slice(1)));
+    const u=index?.cards.get(Number((card.profileSubject||key).slice(1)));
     if(!u||'u'+u.id!==(card.profileSubject||key)||card.phone!==u.phone)return [];
     return index.forUser(u.id).slice(0,40).map(e=>({ref:e.ref,
       label:(e.origin==='site'?'':'Архив 1С · ')+'№ '+e.number,day:String(e.date).slice(0,10)}));
@@ -168,7 +168,7 @@ async function load({store,desk,snapshot,session,id,key,archiveService}){
       const index=archiveService.current(),e=index?.byId.get(id);
       if(!e||!card||e.origin!=='archive'||e.duplicate)return null;
       if(e.uid){
-        const u=index.users.get(e.uid);
+        const u=index.cards.get(e.uid);
         if(!u||'u'+e.uid!==(card.profileSubject||card.subject)||card.phone!==u.phone)return null;
       }
       // An explicit one-off repeat by staff copies product lines only.

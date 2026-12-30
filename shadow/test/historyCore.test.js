@@ -232,3 +232,24 @@ test('Разные документы 1С и отмены не исчезают 
   assert.equal(v.forUser(11).length,3);
   assert.equal(stats(v.forUser(11)).count,2);
 });
+
+test('Сотрудник видит историю гостя и может её связать. Личный вход запрещён, совпадение при регистрации не наследует связь',()=>{
+  const row=site(100);
+  row.order.user_id=10;
+  Object.assign(row.related.buyer,{id:10,desk_guest:true});
+  const f=fixture([archive(1),archive(2)],[row]);
+  const guest={id:10,phone,guest:true,staffOnly:true,blocked:true,contactId:81};
+  f.data.customers.push(guest);
+  const view=f.index();
+  assert.equal(view.users.has(10),false);
+  assert.deepEqual(refs(view,10),['100']);
+  assert.equal(view.candidates(view.byId.get('a1')).length,2);
+  const b={action:'link',ref:'a1',scope:'group',uid:'10',proof:view.proof(view.byId.get('a1'),'group',guest)};
+  assert.equal(view.decide(b,admin),true);
+  const next=f.index();
+  assert.deepEqual(purchases(next,10,null),[]);
+  assert.equal(purchases(next,10,null,true).length,3);
+  assert.deepEqual(refs(next,11),[]);
+  guest.contactId=83;
+  assert.deepEqual(refs(f.index(),10),['100']);
+});

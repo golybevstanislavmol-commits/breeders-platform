@@ -264,6 +264,11 @@ test('Стрелки с ширины 1024 пикселей листают гал
     assert.equal(await page.locator('.dc-card:not([data-product="1"]) [data-slide]').count(),0);
     async function check(i){
       await dots.nth(i).and(page.locator('[aria-pressed="true"]')).waitFor();
+      assert.ok(await page.locator('.dc-grid .dc-photo').evaluateAll(photos=>photos.length>0&&photos.every(el=>{
+        const style=getComputedStyle(el),img=el.querySelector('img');
+        return style.backgroundColor==='rgb(255, 255, 255)'&&style.backgroundImage==='none'&&
+          (!img||getComputedStyle(img).mixBlendMode==='normal');
+      })));
       assert.equal(await gallery.locator('[data-image][aria-pressed="true"]').count(),1);
       assert.equal(await photo.getAttribute('src'),await dots.nth(i).getAttribute('data-image'));
       assert.equal(await photo.getAttribute('srcset'),await dots.nth(i).getAttribute('data-srcset'));
@@ -276,7 +281,7 @@ test('Стрелки с ширины 1024 пикселей листают гал
       await gallery.hover();
       assert.equal(await previous.isVisible(),width>=1024);
       assert.equal(await next.isVisible(),width>=1024);
-      if(width<1024)continue;
+      if(width<1024){await check(0);continue;}
       for(const mode of ['grid','list']){
         await page.locator('[data-view="'+mode+'"]').click();
         await gallery.hover();

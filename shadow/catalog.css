@@ -117,10 +117,11 @@
 
 /* Both presentations use the same pane, stock, cart and variant controls. */
 #ll-catalog :is(.dc-pane,.dc-actions){display:contents}
-.dc-card{position:relative;scroll-margin-block:16px}
+.dc-card{position:relative;scroll-margin-block:16px;background:white}
 .dc-gallery,.dc-packs,.dc-photo,.dc-option>span,.dc-stock,.dc-actions,.dc-cost,.dc-sku{min-width:0}
 .dc-gallery{order:1;position:relative}
 #ll-catalog .dc-photo{display:flex;align-items:center;justify-content:center;color:#56768f;width:100%;overflow:hidden}
+#ll-catalog .dc-gallery .dc-photo,#ll-catalog .dc-gallery button.dc-photo:hover:enabled{background:white}
 .dc-photo>span{display:grid;justify-items:center;gap:8px}
 .dc-photo img{display:block;width:100%;height:100%;object-fit:contain}
 .dc-gallery:has([data-image]) .dc-photo{touch-action:pan-y pinch-zoom;user-select:none;-webkit-user-select:none}
@@ -153,7 +154,7 @@
     display:grid;grid-area:1/1;align-self:center;place-items:center;z-index:1;
     width:var(--arrow-size);height:var(--arrow-size);margin-inline:var(--arrow-inset);
     padding:0;border:0;border-radius:50%;background:white;color:var(--dc-accent);
-    box-shadow:0 1px 4px #17436324
+    box-shadow:0 1px 5px #17436324,0 0 0 1px #d8e8f1
   }
   #ll-catalog.dc-ready .dc-gallery [data-slide]:hover{background:#f8fcff;box-shadow:0 1px 6px #17436340}
   .dc-photo-prev{justify-self:start}
@@ -217,10 +218,8 @@
 .dc-grid:not(.is-list) :is(.dc-sku,.dc-stock){text-align:right}
 .dc-grid:not(.is-list) .dc-sku{align-self:end}
 .dc-grid:not(.is-list) .dc-stock{align-self:start}
-#ll-catalog .dc-grid .dc-photo{aspect-ratio:1.13;border-radius:20px;background:linear-gradient(140deg,#f3f8fb,#e9f4fa);position:relative}
-#ll-catalog .dc-grid .dc-card:nth-child(4n+2) .dc-photo,
-#ll-catalog .dc-grid .dc-card:nth-child(4n+3) .dc-photo{background:linear-gradient(140deg,#f4f8fb,#eff3fa)}
-.dc-grid .dc-photo img{position:absolute;inset:0;mix-blend-mode:multiply}
+#ll-catalog .dc-grid .dc-photo{aspect-ratio:1.13;border-radius:20px;position:relative}
+.dc-grid .dc-photo img{position:absolute;inset:0}
 .dc-grid .dc-gallery:has([data-image]) img{padding-bottom:14px}
 .dc-grid .dc-dots{position:absolute;inset:auto 0 1px;flex-wrap:nowrap}
 #ll-catalog .dc-grid .dc-dots [data-image]{min-width:0;grid-template-columns:minmax(0,1fr);overflow:hidden}
@@ -287,9 +286,8 @@
 .dc-detail .dc-gallery{grid-area:gallery;align-self:start}
 #ll-catalog .dc-detail .dc-photo{
   position:relative;height:clamp(310px,35vw,470px);padding:12px;border-radius:22px;border:0;
-  background:linear-gradient(140deg,#f3f8fb,#e9f4fa)
 }
-.dc-detail .dc-photo img{min-height:0;mix-blend-mode:multiply}
+.dc-detail .dc-photo img{min-height:0}
 .dc-detail button.dc-photo{cursor:zoom-in}
 .dc-detail .dc-photo .dc-enlarge{
   display:none;position:absolute;left:12px;top:12px;width:36px;height:36px;

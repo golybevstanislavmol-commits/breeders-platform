@@ -111,8 +111,8 @@ async function cartCheck(snapshot,identity,attach){
     if(result!=='/favorites')return false;
     const body=require('./storefront').action({snapshot,role,profile,token,id}).content;
     if(!['data-dc-fragment="action"','data-actions="'+id+'"','data-cart-count="2"','name="qty" value="2"',
-      'class="dc-cost"><strong>'+rub(pack[role])+'</strong>','class="dc-amount">'+rub(2*pack[role])+'</strong>',
-      'Избранное · '+favoriteState,'name="favoriteState" value="'+(favoriteState==='1'?'0':'1')+'"'
+      'class="dc-cost"><strong>'+rub(pack[role])+'</strong>','data-cart-total="'+rub(2*pack[role])+'"',
+      'data-favorites-count="'+favoriteState+'"','name="favoriteState" value="'+(favoriteState==='1'?'0':'1')+'"'
     ].every(value=>body.includes(value)))return false;
   }
   return true;
@@ -191,8 +191,8 @@ async function check({desk,store,snapshot,status,checkout,index}){
     options.managers.length>0&&options.warehouses.length>0&&!/deskOffers|deskPoints|df-points|df-offer/.test(deskPage);
   for(const role of names.filter(shopper)){
     const body=views.catalog({snapshot,role,profile:{role,favorites:[]},token,query:new URLSearchParams({kind:role})});
-    const nav=Array.from(body.matchAll(/data-section="(\w+)"/g),m=>m[1]).slice(0,4);
-    out[role]=nav.join(',')==='catalog,account,purchases,cart'&&body.includes('action="/cart/add"')&&body.includes('href="/purchases"')&&
+    const nav=Array.from(body.matchAll(/data-section="(\w+)"/g),m=>m[1]).slice(0,5);
+    out[role]=nav.join(',')==='catalog,favorites,account,purchases,cart'&&body.includes('action="/cart/add"')&&body.includes('href="/purchases"')&&
       !body.includes('href="/cjm"')&&!body.includes('class="catalog-roles"');
   }
   out.isolated=names.filter(shopper).concat('applicant').every(role=>

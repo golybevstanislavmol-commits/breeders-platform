@@ -124,9 +124,9 @@ test('Шесть изолированных логинов. Доступы вы�
       assert.ok(cart.includes(' · '+qty+' шт.'));
       for(const [body,active] of [[account,'account'],[result,'catalog'],[cart,'cart'],[(await check('/purchases',200)).body,'purchases']]){
         const nav=body.match(/<nav class="ll-nav"[^>]*>(.*?)<\/nav>/s)[1];
-        const tabs=Array.from(nav.matchAll(/<a href="([^"]+)" aria-current="([^"]+)" data-section="([^"]+)">.*?<\/span>([^<]+)<\/a>/gs));
+        const tabs=Array.from(nav.matchAll(/<a href="([^"]+)" aria-current="([^"]+)" data-section="([^"]+)"[^>]*>.*?<\/span>(?:<b id="ll-cart-label">)?([^<]+).*?<\/a>/gs));
         assert.deepEqual(tabs.map(([,href,,key,label])=>[href,key,label]),[
-          ['/catalog','catalog','Каталог'],['/account','account','Кабинет'],
+          ['/catalog','catalog','Каталог'],['/favorites','favorites','Избранное'],['/account','account','Кабинет'],
           ['/purchases','purchases','Заказы'],['/cart','cart','Корзина'],
           ['/profile','profile','Настройки']
         ]);

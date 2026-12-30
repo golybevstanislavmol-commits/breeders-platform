@@ -32,7 +32,7 @@ test('У владельца свой питомец, проверенные да
   assert.doesNotMatch(go('/account').body,/Приглашённые семьи|Создать заказ/);
   assert.equal(post({action:'favorite',id:'4'}).code,422);
   assert.equal(post({action:'favorite',id:'3'}).to,'/favorites');
-  assert.match(go('/profile').body,/id="favorites" href="\/favorites">Избранное · 1/);
+  assert.match(go('/profile').body,/class="ll-favorites-count">1</);
   assert.doesNotMatch(go('/profile').body,/Корм &amp; коты|name="favoriteState"/);
   assert.deepEqual(profile.favorites,[3]);
   post({action:'favorite',id:'3'});
@@ -71,7 +71,7 @@ function account(role){
   const index={visible:[{row},history],cards:new Map([[7,{}]])};
   const render=()=>show({profile,path:'/account',post:false,store,index,phoneNonce:'nonce',
     applicationBox:{get:()=>({status:'pending',kind:'owner',city:'Казань'})},
-    send:(code,body)=>{assert.equal(code,200);return body.split('<main')[1].split('</main>')[0]}});
+    send:(code,body)=>{assert.equal(code,200);return body}});
   return {profile,render};
 }
 

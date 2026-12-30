@@ -5,8 +5,7 @@ const {summary}=require('./cabinets');
 const roles=require('./roles');
 const history=require('./customerHistory');
 const desk=require('./v2Checkout');
-const shop=require('./shop');
-const {thumb,countText}=require('./catalogView');
+const {thumb}=require('./catalogView');
 
 const labels={pending:'На рассмотрении',approved:'Одобрена',rejected:'Отклонена'};
 function links(entries){
@@ -106,14 +105,12 @@ function home({profile,store,index,snapshot,applicationBox,phoneNonce,cityNonce}
   }else if(roles.shopper(role)){
     main=ownOrders(profile,snapshot);
     primary=['/catalog','shopping-bag','Открыть каталог'];
-    const next=data.entries.find(e=>!e.done),count=shop.size(profile);
+    const next=data.entries.find(e=>!e.done);
     shortcut=[
       ['/profile',owner?'paw-print':'house',owner?'Мой питомец':'Мой питомник',
         [data.name,data.breed,data.city].filter(Boolean).join(' · ')||(owner?'Добавить питомца':'Добавить питомник')],
       owner?['/profile#records','calendar-days','Календарь ухода',next?next.day.split('-').reverse().join('.')+' · '+next.title:'Добавить событие']:
         ['/profile#records','users','Приглашённые семьи','Черновики приглашений · '+data.entries.length],
-      ['/favorites','heart','Избранное','Сохранено товаров · '+data.favorites.length],
-      ['/cart','shopping-basket','Корзина',count?countText(count):'Пока пуста'],
       ['/profile#street','settings','Настройки','Адрес получения']
     ];
   }else{

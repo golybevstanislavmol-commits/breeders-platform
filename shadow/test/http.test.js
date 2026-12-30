@@ -67,7 +67,7 @@ async function run(t){
     if(res.headers.has('set-cookie'))cookie=res.headers.get('set-cookie').split(';')[0];
     return html;
   }
-  return {call,store,password,account,expire:()=>{now+=31*60000}};
+  return {url,call,store,password,account,expire:()=>{now+=31*60000}};
 }
 test('Закрытая карточка, поиск, запрет внешних POST, проба в копии, проверка версии и выход',async t=>{
   const {call,password,store}=await run(t);
@@ -169,4 +169,30 @@ test('Сводка готовности доступна только на вн�
   const [code,body]=await get({host});
   assert.equal(code,200);assert.ok(JSON.parse(body).complete);
   assert.doesNotMatch(body,/phone|pass|count|name|hash|epoch|token/i);
+});
+
+test('Логотип и значок вкладки доступны до входа, без сторонних источников картинок',async t=>{
+  const {url}=await run(t);
+  const page=await fetch(url+'/login');
+  const policy=page.headers.get('content-security-policy');
+  assert.deepEqual(policy.split('; ').filter(s=>s.startsWith('img-src')),["img-src 'self'"]);
+  const html=await page.text();
+  assert.equal(html.match(/class="ll-brand"/g)?.length,1);
+  assert.equal(html.match(/rel="icon"/g)?.length,1);
+  for(const [path,type] of [['/brand/ligalap.svg?v=2','image/svg+xml'],['/favicon.ico?v=2','image/x-icon']]){
+    assert.ok(html.includes('"'+path+'"'));
+    const response=await fetch(url+path);
+    assert.equal(response.status,200);
+    assert.equal(response.headers.get('content-type'),type);
+    const body=Buffer.from(await response.arrayBuffer());
+    if(type==='image/svg+xml'){
+      assert.match(body.toString(),/<title>ЛигаЛап<\/title>/);
+      assert.doesNotMatch(body.toString(),/<script|<foreignObject|href=/);
+    }else{
+      assert.equal(body.readUInt32LE(0),65536);
+      assert.ok(body.readUInt16LE(4)>=2);
+      const fallback=await fetch(url+'/favicon.ico');
+      assert.deepEqual(Buffer.from(await fallback.arrayBuffer()),body);
+    }
+  }
 });

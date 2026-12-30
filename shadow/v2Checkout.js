@@ -57,14 +57,14 @@ function pathFor(row){
   return buyer?base+'/create/'+buyer.id+'?from='+row.id:null;
 }
 function frame(content,role,token,working=false){
-  const {header}=require('./view').helpers;
+  const {header,favicon}=require('./view').helpers;
   const shell=role&&require('./roles').staff(role);
   return String(html`<!doctype html><html lang="ru"><head><meta charset="utf-8">
     <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
     <meta name="robots" content="noindex,nofollow"><meta name="referrer" content="same-origin">
-    <title>Заказ менеджера · ЛигаЛап</title>
+    <title>Заказ менеджера · ЛигаЛап</title>${raw(favicon.content)}
     <link rel="stylesheet" href="/v2Base.css"><link rel="stylesheet" href="/club.css">
-    <link rel="stylesheet" href="/v2Ord.css"><link rel="stylesheet" href="/shadow-shell.css?v=3">
+    <link rel="stylesheet" href="/v2Ord.css"><link rel="stylesheet" href="/shadow-shell.css?v=4">
     <link rel="stylesheet" href="/deskTheme.css?v=3"></head>
     <body class="iam shadow-desk">
     ${shell?raw(header(role,token,'create').content):html`<a class="desk-back" href="/">К заказам</a>`}

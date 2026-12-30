@@ -11,6 +11,8 @@ const v2=require('./v2Checkout');
 const {css,purchasesHash}=require('./styles');
 const catalogClient=fs.readFileSync(__dirname+'/catalogClient.js','utf8');
 const brandAssets=new Map([
+  ['/brand/ligalap.svg',{type:'image/svg+xml',body:fs.readFileSync(__dirname+'/brand/ligalap.svg')}],
+  ['/favicon.ico',{type:'image/x-icon',body:fs.readFileSync(__dirname+'/brand/favicon.ico')}],
   ['/shopCheckout.js',{type:'text/javascript',body:fs.readFileSync(__dirname+'/shopCheckout.js')}],
   ['/cartClient.js',{type:'text/javascript',body:fs.readFileSync(__dirname+'/cartClient.js')}],
   ['/filterAdminClient.js',{type:'text/javascript',body:fs.readFileSync(__dirname+'/filterAdminClient.js')}],
@@ -112,8 +114,11 @@ function web({store,desk,history,status,catalog=()=>null,photos,audit=()=>null,i
     res.setHeader('Referrer-Policy','same-origin');
     res.setHeader('X-Robots-Tag','noindex, nofollow');
     res.setHeader('X-Content-Type-Options','nosniff');
-    let preview,renew;
+    let preview,renew,productPhotos=false;
     function send(code,body='',type='text/html'){
+      // All pages need the local logo and tab icon. Only product views need the external photo hosts.
+      if(type==='text/html')res.setHeader('Content-Security-Policy',res.getHeader('Content-Security-Policy')+
+        "; img-src 'self'"+(productPhotos?' '+imgSrc:''));
       if(preview&&type==='text/html'&&typeof body==='string'&&body.includes('</header>'))
         body=acting.decorate(body,preview);
       // A late response must not overwrite a subsequent login/logout cookie.
@@ -491,7 +496,7 @@ function web({store,desk,history,status,catalog=()=>null,photos,audit=()=>null,i
       }
       if(['/account','/club','/profile'].includes(path)||roles.shopPaths.has(path)){
         res.setHeader('Referrer-Policy','no-referrer');
-        res.setHeader('Content-Security-Policy',res.getHeader('Content-Security-Policy')+"; img-src 'self' "+imgSrc);
+        productPhotos=true;
       }
       if(path==='/application')return require('./cabinets').application({session:profile,post,b,send,redirect,applicationBox});
       if(path==='/profile'&&roles.manager(role)){
@@ -509,7 +514,7 @@ function web({store,desk,history,status,catalog=()=>null,photos,audit=()=>null,i
       }
       if(['/account','/profile','/club'].includes(path)){
         const orders=path==='/account'&&roles.staff(role);
-        const snapshot=path==='/profile'&&b?.action!=='favorite'?null:catalog();
+        const snapshot=catalog();
         return require('./dashboard').show({path,profile,post,b,store,snapshot,applicationBox,send,cityNonce,
           index:orders&&history?.current(),phoneNonce:orders&&scriptNonce(),
           redirect:to=>{
@@ -594,7 +599,8 @@ function web({store,desk,history,status,catalog=()=>null,photos,audit=()=>null,i
         if(!current())return send(403);
         options.defaults=require('./deskDefaults').resolve(store,session,options);
         res.setHeader('Content-Security-Policy',res.getHeader('Content-Security-Policy')+
-          "; script-src 'self'; connect-src 'self'; img-src "+imgSrc);
+          "; script-src 'self'; connect-src 'self'");
+        productPhotos=true;
         return send(200,deskView.page(options,session,client,repeat));
       }catch{
         if(!post&&['','/','/new'].includes(route))return send(503,'Данные заказа временно недоступны. Обновите страницу.','text/plain');
@@ -629,10 +635,10 @@ function web({store,desk,history,status,catalog=()=>null,photos,audit=()=>null,i
     }
     if(query){
       res.setHeader('Referrer-Policy','no-referrer');
-      res.setHeader('Content-Security-Policy',res.getHeader('Content-Security-Policy')+"; img-src 'self' "+imgSrc);
+      productPhotos=true;
       if(training&&catalogMode!==undefined)return send(403);
       const options={query,favoritesPage,profile,token:t,canCreate:!!checkout&&roles.staff(role),role:training?null:role,
-        cartSize:roles.shopper(role)?require('./shop').size(profile):0,readOnly:!!profile?.readOnly};
+        readOnly:!!profile?.readOnly};
       const snapshot=requestCatalog===undefined?catalog():requestCatalog;
       const availability=snapshot&&(catalogMode!=='suggest'||roles.shopper(role))&&desk?.availability?.(snapshot);
       if(catalogMode!==undefined)

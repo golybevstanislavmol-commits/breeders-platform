@@ -109,7 +109,7 @@ test('Корзины владельца и заводчика раздельны
   await restart();
   await check(await owner(),{11:1});
   const restored=await breeder();
-  assert.match(restored.body,/<sup class="ll-cart-count">3<\/sup>/);
+  assert.match(restored.body,/<sup [^>]*class="ll-cart-count">3<\/sup>/);
   await check(restored,{12:3});
   assert.match((await visit('/catalog',200,restored)).body,/value="favorite" aria-pressed="true"/);
 });

@@ -5,7 +5,7 @@ const ledger=require('./v2Ledger');
 const orderWriter=require('./v2Orders');
 const receipts=require('./v2Receipts');
 const {forCheckout}=require('./catalog');
-const {html,rub}=require('./view').helpers;
+const {html,rub,favicon}=require('./view').helpers;
 
 // Use only the independent settings. Never infer permission to send from
 // the existence of a working URL, an imported account, or a previous job.
@@ -25,7 +25,7 @@ function payPage(result){
   const title=messages[result.state]||messages.checking;
   return html`<!doctype html><html lang="ru"><head><meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1"><meta name="referrer" content="no-referrer">
-    <link rel="stylesheet" href="/style.css"><title>${title} · ЛигаЛап</title></head>
+    <link rel="stylesheet" href="/style.css"><title>${title} · ЛигаЛап</title>${favicon}</head>
     <body class="ll-page"><main class="wrap"><section class="panel login"><h1>${title}</h1>
     <p>Заказ ${result.number}</p><strong>${rub(result.amount)}</strong>
     ${result.state==='pending'&&result.formUrl&&html`<p><a class="primary" rel="noreferrer" href="${result.formUrl}">Оплатить в Сбере</a></p>`}

@@ -30,7 +30,7 @@ test('Адаптивный каталог показывает одну карт
   assert.equal(status,200);
   assert.match(body,/Подобрали фильтры по запросу/);
   assert.match(body,/Искать только по словам/);
-  assert.doesNotMatch(body,/2 товара|<h1>Каталог|Подробнее →/);
+  assert.doesNotMatch(body.replace(/<dialog[^>]*id="catalog-filters"[\s\S]*?<\/dialog>/,''),/2 товара|<h1>Каталог|Подробнее →/);
   assert.equal((body.match(/class="dc-view-toggle"/g)||[]).length,2);
   assert.match(body,/data-view="grid" aria-pressed="true"/);
   assert.match(body,/data-view="list" aria-pressed="false"/);
@@ -114,7 +114,7 @@ test('Цена роли, доступ к избранному и корзине,
     assert.doesNotMatch(page,/action="\/(?:cart|profile)|Купить снова|desktopCatalogClient|catalog-detail/);
     profile.shop.lines.set(2,{...snapshot.products[1],qty:2,unit:snapshot.products[1][role]});
     assert.match(go().body,/value="less"/);
-    assert.match(go().body,/Корзина · 2 упаковки/);
+    assert.match(go().body,/class="ll-cart-count">2</);
     snapshot.stale=true;
     assert.doesNotMatch(go().body,/action="\/(?:cart|profile)/);
   }
@@ -170,7 +170,7 @@ test('Длинный список отдаётся по 36 карточек. С�
   assert.match(body,/&lt;script&gt;/);
   assert.doesNotMatch(body,/<script|invalid\.example|onec_/);
   assert.equal((body.match(/data-product=/g)||[]).length,36);
-  const covers=body.match(/<img [^>]*>/g);
+  const covers=body.match(/<img [^>]*src="\/catalog-photo\/[^>]*>/g);
   assert.equal(covers.length,37); // 36 карточек и скрытая фасовка первой.
   assert.equal(covers.filter(img=>img.includes('loading="eager" fetchpriority="high"')).length,2);
   assert.equal(covers.filter(img=>img.includes('loading="lazy"')).length,35);
@@ -200,6 +200,8 @@ test('Панель возвращает только разрешённые фи
   assert.equal(preview.status,200);
   assert.match(preview.body,/data-dc-fragment="filters"/);
   assert.match(preview.body,/data-total="2"/);
+  assert.match(preview.body,/Показать 2 товара</);
+  assert.match(go('q=неттакогоартикула','filters').body,/Показать 0 товаров</);
   assert.ok(preview.body.includes('data-key="'+key+'" data-highlight open'));
   assert.doesNotMatch(preview.body,/dc-card|dc-grid|data-product=|fake-token|9000|onec_ref/);
   const selected=preview.body.match(/name="fx_[a-f0-9]+" value="([a-f0-9]{16})"[^>]*>\s*<span>Мелкая/)[1];

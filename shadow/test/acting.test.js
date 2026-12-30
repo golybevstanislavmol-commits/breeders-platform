@@ -194,7 +194,7 @@ test('Заявка, решение, корзина и избранное раб�
   await enter('owner');
   const body=(await request('/catalog')).html;
   assert.match(body,/<option value="СПБ" selected>Санкт-Петербург/);
-  assert.match(body,/class="dc-amount">109 ₽/);
+  assert.match(body,/class="ll-cart-total">109 ₽/);
   assert.match(body,/value="favorite" aria-pressed="true"/);
   assert.match((await request('/cart')).html,/Корм/);
   assert.equal(store.profiles.get('owner'),null);

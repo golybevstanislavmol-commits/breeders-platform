@@ -106,7 +106,7 @@ async function check({desk,status,catalog}){
       const fields={token,kind,id};
       const added=await visit('added','/cart/add',fields,null,{'x-ll-catalog':'action'});
       ensure(added.includes('data-dc-fragment="action"')&&added.includes('data-cart-count="1"')&&
-        added.includes('data-actions="'+id+'"')&&added.includes('class="dc-amount">'+rub(unit)+'</strong>'));
+        added.includes('data-actions="'+id+'"')&&added.includes('data-cart-total="'+rub(unit)+'"'));
       function cart(html,n){
         ensure(html.includes('id="line-'+id+'"')&&html.includes('data-cart-count="'+n+'"')&&
           html.includes('name="qty"')&&html.match(/name="qty"[^>]*value="(\d+)"/)?.[1]===String(n)&&

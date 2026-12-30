@@ -350,9 +350,10 @@ async function handle({session,orderAccess,orders,role,kind,path,post,b,snapshot
   if(!active()||post&&(session.readOnly||!b||!session.token||b.token!==session.token||b.kind!==kind))return send(403);
   const state=session.shop??={kind,lines:new Map(),history:[],sequence:0};
   const hidden=html`${field('token',session.token)}${field('kind',kind)}`;
+  let currentCart;
   const page=(title,content,status=200,error='')=>active()?send(status,frame(title,html`<div class="shop">
     <div class="heading"><h1>${title}</h1></div>
-    ${error&&html`<p role="alert">${error}</p>`}${content}</div>`,session.token,false,role,size(session))):send(403);
+    ${error&&html`<p role="alert">${error}</p>`}${content}</div>`,session.token,false,role,counts(session,snapshot,currentCart))):send(403);
   if(!post&&path==='/purchases'){
     const trials=session.readOnly?[]:state.history.filter(row=>!row.mirrored);
     const body=purchasesView(trials,kind,hidden);
@@ -372,15 +373,17 @@ async function handle({session,orderAccess,orders,role,kind,path,post,b,snapshot
   const products=productIndex(snapshot,state.lines,(path==='/cart/add'||restoring)&&idOf(b?.id),orderToRepeat);
   const {orderWarehouse}=session;
   const priced=()=>priceCart(state.lines,snapshot,kind,products,availability?.stocks,session.orderWarehouse);
-  const cart=priced();
+  const cart=currentCart=priced();
   const showCart=(error,status=409)=>{
-    const view=html`<div class="shop-cart" data-cart-count="${size(session)}" data-warehouse="${session.orderWarehouse}">
+    currentCart=cartUpdate||orderWarehouse!==session.orderWarehouse?priced():cart;
+    const nav=counts(session,snapshot,currentCart);
+    const view=html`<div class="shop-cart" data-cart-count="${nav.cart}" data-cart-total="${nav.total}" data-warehouse="${session.orderWarehouse}">
       ${!post&&path==='/cart'&&state.lines.size>0&&state.notice}
       ${error&&html`<p role="alert">${error}</p>`}
-      ${cartView({cart:cartUpdate||orderWarehouse!==session.orderWarehouse?priced():cart,kind,hidden,undo:state.undo})}</div>`;
+      ${cartView({cart:currentCart,kind,hidden,undo:state.undo})}</div>`;
     if(cartUpdate)return active()?send(error?status:200,view.content):send(403);
     return page('Корзина',html`${picker(session,'/cart',cityNonce)}${view}
-      ${cityNonce&&html`<script src="/cartClient.js?v=3" nonce="${cityNonce}" defer></script>`}`,error?status:200);
+      ${cityNonce&&html`<script src="/cartClient.js?v=4" nonce="${cityNonce}" defer></script>`}`,error?status:200);
   };
   if(!post&&path==='/cart'){
     const result=showCart();
@@ -538,11 +541,14 @@ async function handle({session,orderAccess,orders,role,kind,path,post,b,snapshot
     return showCart('Оформление временно недоступно. Корзина сохранена.',503);
   }finally{delete state.busy;storage?.end()}
 }
-function catalogTotal(session,snapshot){
-  const kind=session?.role;
-  if(!size(session,kind)||!ready(snapshot))return null;
-  const {lines}=session.shop;
-  const cart=priceCart(lines,snapshot,kind,productIndex(snapshot,lines));
-  return cart.error?null:cart.total;
+function counts(session,snapshot,priced){
+  const cart=size(session);
+  let total='';
+  if(cart&&ready(snapshot)){
+    const {lines}=session.shop;
+    const quote=priced||priceCart(lines,snapshot,session.role,productIndex(snapshot,lines));
+    if(!quote.error)total=rub(quote.total);
+  }
+  return {cart,total,favorites:session?.favorites?.length||0};
 }
-module.exports={handle,size,last,catalogTotal};
+module.exports={handle,size,last,counts};

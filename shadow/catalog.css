@@ -23,17 +23,14 @@
 #ll-catalog .ll-preview-bar{margin-bottom:14px}
 #ll-catalog .ll-preview-bar>div{width:100%}
 #ll-catalog .ll-preview-bar a{font-weight:680}
-#ll-catalog .dc-links a small{display:inline;margin:0;color:inherit;font:inherit}
 
 .dc-buyer-row{display:flex;align-items:center;gap:8px 20px;flex-wrap:wrap}
 .dc-buyer-row,#ll-catalog>.dc-top{margin-bottom:16px}
 #ll-catalog .dc-buyer-row form.shop-city{margin:0;width:160px}
 #ll-catalog .dc-buyer-row .shop-city label span{display:none}
 #ll-catalog .dc-buyer-row .shop-city select{border:0;font-size:14px;padding-left:0;font-weight:680}
-.dc-links{display:flex;align-items:center;gap:0 16px;flex-wrap:wrap;margin-left:auto;font-size:13px}
-#ll-catalog .dc-links :is(a,button){display:inline-flex;align-items:center;gap:6px;min-height:42px;color:var(--dc-accent);border:0;background:transparent;font-weight:680;padding:4px 0}
-.dc-cart-total:empty{display:none}
-.dc-amount{white-space:nowrap}
+#ll-catalog form.dc-repeat{margin:0 0 0 auto;width:auto;font-size:13px}
+#ll-catalog .dc-repeat button{display:inline-flex;align-items:center;gap:6px;min-height:42px;color:var(--dc-accent);border:0;background:transparent;font-weight:680;padding:4px 0}
 .dc-top{min-width:0;flex:1 1 300px}
 .dc-search>div{position:relative;display:flex;align-items:center}
 #ll-catalog .dc-search input[type=search]{
@@ -98,7 +95,6 @@
 #ll-catalog .dc-chips a:hover{background:#cbebfe;text-decoration:none}
 
 /* Saved products use the same cards and toggle as search results. */
-#ll-catalog:has(.dc-saved) .dc-links a svg{fill:currentColor}
 #ll-catalog .dc-saved h1{font-size:clamp(21px,2.15vw,29px);letter-spacing:-.03em;margin-right:auto}
 .dc-saved .dc-toolbar .dc-back{display:flex;align-items:center;gap:6px;min-height:44px;margin:0}
 .dc-saved:not(:has(.dc-grid .dc-card:not([hidden]))) :is(.dc-views,.dc-grid){display:none}
@@ -408,7 +404,7 @@ dialog.dc-lightbox::backdrop{background:#112c42c9}
   #ll-catalog .ll-bar{min-height:92px;gap:var(--bar-gap)}
   #ll-catalog .ll-bar>.ll-who,#ll-catalog .ll-bar>form,
   #ll-catalog .ll-nav :is([data-section=catalog],[data-section=profile]),
-  #ll-catalog .dc-links :is(form,small,.dc-cart-total){display:none}
+  #ll-catalog form.dc-repeat{display:none}
   #ll-catalog .dc-buyer-row{flex:1;flex-wrap:nowrap;min-width:0;gap:var(--bar-gap);margin:0}
   #ll-catalog .dc-buyer-row form.shop-city{display:block;width:auto;flex:none}
   #ll-catalog .dc-buyer-row form.shop-city label{gap:5px}
@@ -419,16 +415,16 @@ dialog.dc-lightbox::backdrop{background:#112c42c9}
   #ll-catalog .dc-top{flex:1;min-width:0}
   #ll-catalog .dc-search input[type=search]{padding-left:49px;font-size:15px;border-radius:15px}
   #ll-catalog .dc-search [type=submit]{left:5px}
-  #ll-catalog .dc-links,#ll-catalog .ll-nav{margin:0}
+  #ll-catalog .ll-nav{margin:0}
   #ll-catalog .ll-nav>div{gap:var(--bar-gap)}
-  #ll-catalog :is(.dc-links,.ll-nav) a{
+  #ll-catalog .ll-nav a{
     display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;padding:0;
     min-height:50px;color:var(--dc-ink);font-size:12px;line-height:1.25;letter-spacing:-.015em;font-weight:635
   }
-  #ll-catalog :is(.dc-links,.ll-nav) a:hover{color:var(--dc-accent);text-decoration:none}
-  #ll-catalog :is(.dc-links,.ll-nav) a svg{display:block;width:21px;height:21px}
+  #ll-catalog .ll-nav a:hover{color:var(--dc-accent);text-decoration:none}
+  #ll-catalog .ll-nav a svg{display:block;width:21px;height:21px}
   #ll-catalog .ll-nav a span{display:block;position:relative;padding:0}
-  #ll-catalog .ll-nav .ll-cart-count{position:absolute;top:-7px;right:-12px;min-width:18px;line-height:17px;font-size:10px}
+  #ll-catalog .ll-nav sup{position:absolute;top:-7px;right:-12px;min-width:18px;line-height:17px;font-size:10px}
 
 }
 @media(max-width:1140px){
@@ -437,13 +433,10 @@ dialog.dc-lightbox::backdrop{background:#112c42c9}
 @media(max-width:1023.98px){
   .dc-layout{grid-template-columns:minmax(0,1fr);gap:10px}
   #ll-catalog .ll-head .ll-bar{row-gap:0;flex-wrap:wrap}
-  #ll-catalog .ll-head .ll-brand{min-height:58px}
+  #ll-catalog .ll-head .ll-brand{min-height:58px;flex:1 0 0;max-width:168px}
   .dc-buyer-row{order:1;flex-basis:100%;gap:4px 10px}
   .dc-top{order:3;flex-basis:100%}
-  .dc-links{display:contents}
-  .dc-links form{order:1}
-  .dc-links a{margin-left:auto}
-  .dc-cart-total{margin-left:auto;order:2}
+  .dc-repeat{order:1}
   .dc-buyer-row,#ll-catalog>.dc-top{margin-bottom:12px}
   #dc-suggestions{max-height:min(59dvh,480px);padding:5px;border-radius:14px}
   #ll-catalog .dc-option{padding:10px 8px;gap:8px;font-size:14px;line-height:1.3}
@@ -464,12 +457,15 @@ dialog.dc-lightbox::backdrop{background:#112c42c9}
   .dc-view-toggle span{display:none}
   #ll-catalog .dc-chips a{font-size:12px;padding:7px 10px}
   #ll-catalog .dc-buyer-row form.shop-city{width:150px}
-  .dc-links{font-size:12px}
-  .dc-links :is(a,button){white-space:nowrap}
+  #ll-catalog form.dc-repeat{font-size:12px;white-space:nowrap}
   #ll-catalog .dc-grid .dc-card{gap:8px}
   #ll-catalog .dc-grid:not(.is-list) .dc-card{
-    grid-template-areas:"photo photo" "cost cost" "name name" "packs packs" "stock sku" "cart cart";
+    grid-template-columns:minmax(0,1fr);
+    grid-template-areas:"photo" "cost" "name" "packs" "sku" "stock" "cart";
     margin-bottom:24px
+  }
+  @supports (grid-template-rows:subgrid){
+    #ll-catalog .dc-grid:not(.is-list) .dc-card{grid-row:span 7}
   }
   #ll-catalog .dc-grid .dc-photo{aspect-ratio:1;border-radius:16px}
   #ll-catalog .dc-grid .dc-favorite{top:5px;right:5px}
@@ -477,13 +473,11 @@ dialog.dc-lightbox::backdrop{background:#112c42c9}
   #ll-catalog .dc-grid .dc-favorite svg{width:18px;height:18px}
   #ll-catalog .dc-grid .dc-card h2{font-size:clamp(13px,3.65vw,15px)}
   #ll-catalog .dc-grid .dc-packs :is(a,button,span){padding:6px 9px;font-size:12px;min-height:32px}
-  .dc-grid:not(.is-list) .dc-stock{text-align:left}
-  .dc-grid:not(.is-list) :is(.dc-stock,.dc-sku){align-self:center}
+  .dc-grid:not(.is-list) :is(.dc-stock,.dc-sku){align-self:center;text-align:left}
+  .dc-grid:not(.is-list) .dc-stock:has(dt:only-of-type){display:flex;align-items:baseline;flex-wrap:wrap;gap:2px 6px}
+  .dc-grid:not(.is-list) .dc-stock small{margin:0;overflow-wrap:normal}
   .dc-grid :is(.dc-stock,.dc-stock small,.dc-sku,.dc-cost small){font-size:11px}
   .dc-grid .dc-cost{gap:3px 5px}
-  #ll-catalog .dc-grid:not(.is-list) .dc-card:has(.dc-stock dt+dd+dt){
-    grid-template-areas:"photo photo" "cost cost" "name name" "packs sku" "stock stock" "cart cart"
-  }
   #ll-catalog .dc-grid.is-list .dc-card,#ll-catalog .dc-grid.is-list .dc-card:not(:has(.dc-favorite)){
     --thumb:clamp(76px,23vw,130px);
     grid-template-columns:var(--thumb) minmax(0,1fr) clamp(104px,27vw,135px);
@@ -516,9 +510,6 @@ dialog.dc-lightbox::backdrop{background:#112c42c9}
   .dc-sort{margin:0}
   .dc-sort svg{left:4px}
   #ll-catalog .dc-sort select{font-size:13px;padding-inline:25px 2px;appearance:none}
-  .dc-links .dc-amount{font-size:13px}
-  .dc-cart-total>span{position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden}
-  .dc-cart-total::before{content:"Корзина · "}
   #ll-catalog .dc-option-product{display:grid;grid-template-columns:46px minmax(0,1fr);gap:5px 9px;font-size:13px}
   .dc-option-product :is(img,svg){grid-row:1/span 2;width:46px;height:54px}
   .dc-option-product b{font-size:13px;margin-left:0}
@@ -538,7 +529,6 @@ dialog.dc-lightbox::backdrop{background:#112c42c9}
   .dc-grid:not(.is-list) .dc-sku{letter-spacing:-.045em}
   .dc-grid:not(.is-list) .dc-stock dd{letter-spacing:-.02em}
   .dc-grid .dc-stock dd.dc-in:only-of-type::before{margin-right:2px;width:5px;height:5px}
-  .dc-cart-total::before{content:none}
   #ll-catalog .dc-grid .dc-cost strong{font-size:18px}
   #ll-catalog .dc-grid .dc-packs :is(a,button,span){padding-inline:5px;font-size:11.5px}
   .dc-grid .dc-stock,.dc-grid .dc-sku{font-size:10px}
@@ -547,6 +537,5 @@ dialog.dc-lightbox::backdrop{background:#112c42c9}
   #ll-catalog:is(.dc-ready,.dc-init *) .dc-filter-toggle{padding-inline:6px}
   .dc-sort svg{display:none}
   #ll-catalog .dc-sort select{padding-inline:3px;text-align:center;font-size:12px}
-  .dc-links{font-size:11.5px}
   .dc-packs{gap:4px}
 }

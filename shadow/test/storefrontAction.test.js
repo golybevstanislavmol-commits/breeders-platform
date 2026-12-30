@@ -50,7 +50,7 @@ for(const role of ['owner','breeder']){
     assert.deepEqual(profile.favorites,[]);
     assert.match(saved(),/В избранном пока пусто/);
     assert.doesNotMatch(saved(),/Товар недоступен/);
-    assert.match(fragment(),/Избранное · 0/);
+    assert.match(fragment(),/data-favorites-count="0"/);
     assert.doesNotMatch(fragment(),/dc-actions/);
   });
 
@@ -59,16 +59,18 @@ for(const role of ['owner','breeder']){
     await add('1');await add('2');await add('2');
     favorite('1');
     const updated=fragment();
-    assert.match(updated,/^<div data-dc-fragment="action" data-warehouse="Варшавка">/);
+    assert.match(updated,/^<div data-dc-fragment="action" data-warehouse="Варшавка"/);
     assert.deepEqual(updated.match(/data-actions="\d+"/g),['data-actions="2"']);
     assert.match(updated,/name="qty" value="2"/);
     assert.match(updated,/data-cart-count="3"/);
-    assert.match(updated,/Избранное · 1/);
-    assert.match(updated,role==='owner'?/dc-amount">600 ₽/:/dc-amount">500 ₽/);
-    assert.ok(grid().includes(updated.match(/<div class="dc-links"[\s\S]*?<\/div>/)[0]));
+    assert.match(updated,/data-favorites-count="1"/);
+    assert.match(updated,role==='owner'?/data-cart-total="600 ₽"/:/data-cart-total="500 ₽"/);
+    assert.match(grid(),role==='owner'?/class="ll-cart-total">600 ₽/:/class="ll-cart-total">500 ₽/);
+    assert.match(grid(),/class="ll-favorites-count">1</);
+    assert.doesNotMatch(grid(),/dc-links|dc-cart-total/);
     assert.doesNotMatch(updated,/<img|dc-card|dc-pane|dc-packs|dc-grid|private-|Test-[13]/);
     snapshot.products[1][role]+=100;
-    assert.match(fragment(),/Проверить цены/);
+    assert.match(fragment(),/data-cart-total=""/);
     assert.match(fragment(),/Проверить корзину/);
   });
 }

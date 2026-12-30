@@ -1,9 +1,7 @@
 'use strict';
 
 const {html,frame,icon,tokenField}=require('./view').helpers;
-const units=new Intl.NumberFormat('ru-RU');
-const plural=new Intl.PluralRules('ru');
-const quantity=(n,one,few,many)=>units.format(n)+' '+({one,few}[plural.select(n)]||many);
+const {quantity,productCount}=require('./catalogView');
 const switches=[['enabled','В фильтрах','canFilter'],['detail','В карточке','canDetail'],['highlight','Выделить']];
 
 function item(row,index,rows){
@@ -11,7 +9,7 @@ function item(row,index,rows){
   return html`<li data-key="${key}" class="fa-row">
     <div class="fa-about">
       <h2>${label}</h2>
-      <small>${quantity(count,'товар','товара','товаров')} · ${quantity(valuesCount,'значение','значения','значений')}</small>
+      <small>${productCount(count)} · ${quantity(valuesCount,'значение','значения','значений')}</small>
       ${example&&html`<p>${example}</p>`}
     </div>
     <div class="fa-order">

@@ -22,7 +22,7 @@ function club(profile,submitted){
 const dateLabel=day=>day.split('-').reverse().join('.');
 const field=(label,key,value,optional=false)=>html`<label>${label}<input id="${key}" name="${key}" value="${value}" maxlength="80" ${optional?'':'required'}></label>`;
 const customerProduct=(snapshot,id,role)=>snapshot?.products?.find(p=>p.id===id&&p.linked&&p[role]>0);
-function settings(profile,data,cityNonce,error){
+function settings(profile,data,snapshot,cityNonce,error){
   const owner=profile.role==='owner',token=tokenField(profile.token);
   const recordTitle=owner?'Календарь ухода':'Приглашённые семьи';
   const title=owner?'Мой питомец':'Мой питомник';
@@ -53,7 +53,7 @@ function settings(profile,data,cityNonce,error){
         ${owner&&html`<label>Дата<input name="day" type="date" required></label>`}
         <button name="action" value="add">${owner?'Добавить событие':'Сохранить приглашение'}</button>
       </form></section>
-    <p><a id="favorites" href="/favorites">Избранное · ${data.favorites.length}</a></p></div>`,profile.token,false,profile.role,shop.size(profile));
+  </div>`,profile.token,false,profile.role,shop.counts(profile,snapshot));
 }
 const text=v=>typeof v==='string'&&v.trim().length<=80&&!/[<>\x00-\x1f]/.test(v)?v.trim():'';
 function update({profile,data,snapshot,b}){
@@ -102,13 +102,13 @@ function show({path,profile,post,b,store,snapshot,applicationBox,send,redirect,i
     if(!data)return send(403);
     if(post){
       const next=update({profile,data,snapshot,b});
-      if(!next)return send(422,settings(profile,data,cityNonce,'Проверьте поля и наличие товара. Можно сохранить до 100 записей.'));
+      if(!next)return send(422,settings(profile,data,snapshot,cityNonce,'Проверьте поля и наличие товара. Можно сохранить до 100 записей.'));
       profile.favorites=data.favorites;
       return redirect(next);
     }
-    return send(200,settings(profile,data,cityNonce));
+    return send(200,settings(profile,data,snapshot,cityNonce));
   }
   const content=require('./home').home({profile,store,index,snapshot,applicationBox,phoneNonce,cityNonce});
-  return send(200,frame('Мой кабинет',content,token,false,role,shop.size(profile)));
+  return send(200,frame('Мой кабинет',content,token,false,role,shop.counts(profile,snapshot)));
 }
 module.exports={show};

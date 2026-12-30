@@ -6,7 +6,7 @@
 const C=require('../src/catalog');
 const {stores}=require('../src/cities');
 const {html,rub,tokenField,icon}=require('./view').helpers;
-const {balanceFor,gallery,cover,productName,description,countText}=require('./catalogView');
+const {balanceFor,gallery,cover,productName,description,productCount}=require('./catalogView');
 const {detailRows}=require('./catalogPreferences');
 const {variant}=require('./catalogPhotos');
 const categoryIcon=require('./catalogCategoryIcon');
@@ -187,7 +187,7 @@ function filters(result,params,kind,stocks,buyer,draft){
         <small role="status" hidden></small>
         <a class="dc-reset" href="${url(paramsOf(kind))}">Сбросить</a>
         <button class="dc-apply" type="submit" data-total="${result.total}" aria-live="polite">
-          <span>Показать товары</span><span>Применить фильтры</span>
+          <span>Показать ${productCount(result.total)}</span><span>Применить фильтры</span>
         </button>
       </div>
     </form>
@@ -197,7 +197,7 @@ function filters(result,params,kind,stocks,buyer,draft){
 // header. All other pages use the frame's regular header.
 const hasShopHeader=({snapshot,role,profile})=>!!snapshot&&shopper(role)&&profile?.role===role;
 function searchBox(ctx,q){
-  const {kind,city,profile,warehouseId,token}=ctx;
+  const {kind,city,profile,warehouseId,token,snapshot}=ctx;
   const search=html`<div class="dc-top">
     <form class="dc-search" role="search" action="/catalog" method="get" autocomplete="off">
       ${input('kind',kind)}
@@ -211,9 +211,9 @@ function searchBox(ctx,q){
     </form>
   </div>`;
   if(!hasShopHeader(ctx))return search;
-  const count=shop.size(profile);
-  const tools=html`<div class="dc-buyer-row" data-warehouse="${warehouseId}">${city}${search}${buyerLinks(ctx,false,count)}</div>`;
-  return require('./view').helpers.header(kind,token,ctx.favoritesPage?'favorites':'catalog',count,tools);
+  const counts=shop.counts(profile,snapshot);
+  const tools=html`<div class="dc-buyer-row" data-warehouse="${warehouseId}">${city}${search}${repeatOrder(ctx)}</div>`;
+  return require('./view').helpers.header(kind,token,ctx.favoritesPage?'favorites':'catalog',counts,tools);
 }
 function suggestions({snapshot,kind,query,priceOf,stocks,warehouse,warehouseId}){
   const q=(query.get('q')||'').trim().slice(0,100);
@@ -380,27 +380,22 @@ function products(ctx,preferSaved=false){
     </article>`;
   };
 }
-function buyerLinks(ctx,countsOnly=false,count=shop.size(ctx.profile)){
-  const {profile,kind,token,snapshot,readOnly}=ctx;
-  const last=!countsOnly&&!readOnly&&snapshot&&!snapshot.stale&&shop.last(profile);
-  const favorites=profile.favorites?.length||0;
-  const total=count&&shop.catalogTotal(profile,snapshot);
-  return html`<div class="dc-links" data-cart-count="${count}">
-    ${last&&(!last.mirrored||last.canRepeat)&&html`<form method="post" action="/cart">${tokenField(token)}${input('kind',kind)}
-      ${require('./customerHistory').repeatFields(last)}
-      <button name="action" value="${last.mirrored?'repeatPurchase':'repeat'}">${icon('rotate-ccw',16)} Купить снова</button>
-    </form>`}
-    <a href="/favorites" data-dc-link ${ctx.favoritesPage&&'aria-current=page'} aria-label="Избранное · ${favorites}">${icon('heart',17)}<span>Избранное<small> · ${favorites}</small></span></a>
-    <span class="dc-cart-total">${count>0&&html`<span>Корзина · ${countText(count)}</span>
-      <strong class="dc-amount">${total==null?'Проверить цены':rub(total)}</strong>`}</span>
-  </div>`;
+function repeatOrder({profile,kind,token,snapshot,readOnly}){
+  const last=!readOnly&&snapshot&&!snapshot.stale&&shop.last(profile);
+  if(!last||last.mirrored&&!last.canRepeat)return '';
+  return html`<form class="dc-repeat" method="post" action="/cart">${tokenField(token)}${input('kind',kind)}
+    ${require('./customerHistory').repeatFields(last)}
+    <button name="action" value="${last.mirrored?'repeatPurchase':'repeat'}">${icon('rotate-ccw',16)} Купить снова</button>
+  </form>`;
 }
 function action({snapshot,profile,role,token,id}){
   if(!shopper(role)||profile?.role!==role||!token)return html``;
   const ctx={snapshot,profile,kind:role,token,buyer:true,readOnly:profile.readOnly,detail:true,priceOf:priceFor(role,snapshot)};
   const p=snapshot?.products.find(item=>String(item.id)===id);
-  return html`<div data-dc-fragment="action" data-warehouse="${profile.orderWarehouse}">
-    ${buyerLinks(ctx,true)}${p&&productActions(ctx)(p)}
+  const counts=shop.counts(profile,snapshot);
+  return html`<div data-dc-fragment="action" data-warehouse="${profile.orderWarehouse}"
+    data-cart-count="${counts.cart}" data-cart-total="${counts.total}" data-favorites-count="${counts.favorites}">
+    ${p&&productActions(ctx)(p)}
   </div>`;
 }
 function detailView(ctx){

@@ -84,15 +84,18 @@ test('Фильтры поверх каталога. Отмена, пересчё
     await button.click();
     await dialog.locator('.dc-close').waitFor();
     assert.ok(await dialog.evaluate(el=>el.matches(':modal')));
+    assert.equal((await apply.innerText()).trim(),'Показать 12 товаров');
     assert.ok(await dialog.evaluate(el=>el.scrollWidth<=el.clientWidth));
     assert.equal(await dialog.evaluate(el=>getComputedStyle(document.documentElement).overflow),'hidden');
     await option.click();
     await dialog.locator(ready(4)).waitFor();
+    assert.equal((await apply.innerText()).trim(),'Показать 4 товара');
     assert.equal(await cards.count(),12);
     assert.equal(page.url(),origin+'/catalog');
     await page.keyboard.press('Escape');
     await button.click();
     assert.equal(await option.locator('input').isChecked(),false);
+    assert.equal((await apply.innerText()).trim(),'Показать 12 товаров');
     await dialog.locator('.dc-find-facet').fill('бренд');
     await dialog.locator('[data-key="brand"]>summary').click();
     await dialog.locator('input[placeholder="Поиск по брендам"]').fill('марка 11');
@@ -100,6 +103,7 @@ test('Фильтры поверх каталога. Отмена, пересчё
     assert.equal(await dialog.locator('.dc-check:visible').count(),1);
     await dialog.locator('.dc-check:visible').click();
     await dialog.locator(ready(1)).waitFor();
+    assert.equal((await apply.innerText()).trim(),'Показать 1 товар');
     assert.equal(await dialog.locator('.dc-check:visible').count(),1);
     await dialog.locator('.dc-close').click();
     await button.click();
@@ -115,6 +119,7 @@ test('Фильтры поверх каталога. Отмена, пересчё
     await button.click();
     await dialog.locator('.dc-reset').click();
     await dialog.locator(ready(12)).waitFor();
+    assert.equal((await apply.innerText()).trim(),'Показать 12 товаров');
     await page.mouse.click(5,5);
     await dialog.waitFor({state:'hidden'});
     assert.equal(await cards.count(),4);

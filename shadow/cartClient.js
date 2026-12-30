@@ -59,7 +59,9 @@
       cart.querySelector('.shop-bar>div').replaceWith(next.querySelector('.shop-bar>div'));
     }else cart.replaceChildren(...next.children);
     cart.dataset.cartCount=next.dataset.cartCount;
-    document.querySelectorAll('.ll-cart-count').forEach(el=>el.textContent=Number(cart.dataset.cartCount)||'');
+    cart.dataset.cartTotal=next.dataset.cartTotal;
+    document.querySelector('.ll-cart-count').textContent=Number(cart.dataset.cartCount)||'';
+    document.querySelector('.ll-cart-total').textContent=cart.dataset.cartTotal;
   }
   async function drain(){
     cart.setAttribute('aria-busy','true');

@@ -53,7 +53,10 @@ function thumb(html,p){
     html`<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
       <path d="M3 7l9-5 9 5v10l-9 5-9-5z M3 7l9 5 9-5 M12 12v10 M7.5 4.5l9 5"/></svg>`}</span>`;
 }
-const packForms=new Intl.PluralRules('ru');
-const countText=n=>n+' '+({one:'упаковка',few:'упаковки'}[packForms.select(n)]||'упаковок');
+const units=new Intl.NumberFormat('ru-RU');
+const plural=new Intl.PluralRules('ru');
+const quantity=(n,one,few,many)=>units.format(n)+' '+({one,few}[plural.select(n)]||many);
+const productCount=n=>quantity(n,'товар','товара','товаров');
+const countText=n=>quantity(n,'упаковка','упаковки','упаковок');
 
-module.exports={balanceFor,thumb,countText,catalogReturn,gallery,cover,productName:name,features,description};
+module.exports={balanceFor,thumb,countText,quantity,productCount,catalogReturn,gallery,cover,productName:name,features,description};

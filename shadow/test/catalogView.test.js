@@ -45,7 +45,7 @@ test('Вид цены сохраняется при поиске, смене ф�
   assert.ok(dot.includes('data-srcset="'+srcset+'"'));
   assert.ok(dot.includes('data-original="'+b+'" aria-pressed="true"'));
   assert.doesNotMatch(owner,/<img [^>]*src="https?:/);
-  assert.equal(owner.match(/<img /g).length,4);
+  assert.equal(owner.match(/<img [^>]*src="\/catalog-photo\//g).length,4);
   assert.equal(owner.match(/referrerpolicy="no-referrer"/g).length,4);
   const changed=view('kind=owner&id=12&pic=2');
   assert.match(changed,/Уточнить цену/);
@@ -228,15 +228,15 @@ test('Цены, количество и повтор зависят только
     const item={...product,qty:2,unit:product[role]};
     const profile={role,shop:{kind:role,lines:new Map([[item.id,item]]),
       history:[{number:5,total:item.unit*2,repeatKey:'for-this-shopper',items:[item]}]}};
-    const body=catalog({snapshot:preview,role,profile,token:"fixed",cartSize:2,query:new URLSearchParams({kind:alt})});
+    const body=catalog({snapshot:preview,role,profile,token:"fixed",query:new URLSearchParams({kind:alt})});
     assert.match(body,/Купить снова/);
     assert.match(body,/value="for-this-shopper"/);
-    assert.match(body,/2 упаковки/);
+    assert.match(body,/class="ll-cart-count">2</);
     assert.match(body,/value="less"/);
     assert.doesNotMatch(body,/catalog-roles/);
     assert.ok(!body.includes('kind='+alt));
     const other=catalog({snapshot:preview,role:alt,profile,query:new URLSearchParams({kind:role})});
-    assert.doesNotMatch(other,/Купить снова|for-this-shopper|2 упаковки|catalog-roles/);
+    assert.doesNotMatch(other,/Купить снова|for-this-shopper|ll-cart-count">2|catalog-roles/);
   }
 });
 

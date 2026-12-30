@@ -32,7 +32,7 @@ test('Real, waiting and training lists remain distinguishable',()=>{
   assert.match(out,/action="\/search"/);
   assert.match(out,/name="page" value="3"/);
   assert.match(out,/name="q" value="Тестовый покупатель"/);
-  assert.doesNotMatch(out,/(?:action|href)="[^"]*(?:Тестовый|9000000000|\?)/);
+  assert.doesNotMatch(out.replace('href="/favicon.ico?v=2"',''),/(?:action|href)="[^"]*(?:Тестовый|9000000000|\?)/);
   assert.equal(out.match(/name="token" value="tk"/g).length,4);
 });
 test('Order shows source identity, item, price after points, history and local draft separately',()=>{

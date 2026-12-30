@@ -132,6 +132,8 @@ html:has(.dc-sheet[open]){overflow:hidden}
   #ll-catalog .dc-sheet .dc-apply{font-size:14px;padding-inline:6px}
 }
 @media(max-width:374px){
+  #ll-catalog .dc-sheet .dc-reset{padding-inline:8px}
+  #ll-catalog .dc-sheet .dc-apply{font-size:13px}
   #ll-catalog .dc-facet[data-kind=dept] .dc-options{grid-template-columns:1fr}
   #ll-catalog .dc-facet[data-kind=dept] .dc-check{min-height:44px;font-size:14px;padding-inline:11px;gap:9px}
 }

@@ -80,6 +80,7 @@ const money=async el=>(await el.innerText()).replace(/\s+/gu,'');
 async function totals(page,qty,total){
   await page.locator('.ll-cart-count').getByText(String(qty),{exact:true}).waitFor({state:'attached'});
   assert.equal(await money(page.locator('.shop-bar strong,form[data-shop] #df-amount')),total+'₽');
+  assert.equal(await money(page.locator('.ll-nav .ll-cart-total')),total+'₽');
   assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),'Нет горизонтальной прокрутки');
 }
 
@@ -101,26 +102,85 @@ async function held(page,url,first,during){
   }finally{gate.resolve()}
 }
 
-async function checkCatalogHeader(page,mobile){
-  const header=page.locator('#ll-catalog .ll-head');
+const savedLink='.ll-nav a[data-section=favorites][href="/favorites"]';
+async function checkShopHeader(page,saved=0){
+  const width=page.viewportSize().width,mobile=width<1024;
+  const path=new URL(page.url()).pathname;
+  const catalog=path==='/catalog'||path==='/favorites';
+  const header=page.locator(catalog?'#ll-catalog .ll-head':'.ll-head');
   assert.equal(await page.locator('header').count(),1);
-  assert.equal(await page.locator('.dc-search').count(),1);
-  assert.equal(await page.locator('.ll-preview-bar a[href="/preview"]').isVisible(),true);
-  assert.equal(await page.locator('.ll-preview-bar button[value="exit"]').isVisible(),true);
+  assert.equal(await page.locator('.ll-brand').count(),1);
+  const logo=header.locator('.ll-brand img');
+  assert.equal(await logo.getAttribute('src'),'/brand/ligalap.svg?v=2');
+  assert.equal(await logo.getAttribute('width'),'626');
+  assert.equal(await logo.getAttribute('height'),'117');
+  await logo.evaluate(img=>Promise.all([img.decode(),document.fonts.ready]).then(()=>true));
+  assert.equal(await page.locator('a[href="/favorites"]').count(),1);
+  assert.equal(await page.locator(savedLink).isVisible(),true);
+  const counter=page.locator(savedLink+' sup.ll-favorites-count');
+  assert.equal(await counter.textContent(),saved?String(saved):'');
+  assert.equal(await counter.isVisible(),saved>0);
+  assert.equal(await page.locator(savedLink+'[aria-current=page]').count(),Number(path==='/favorites'));
+  assert.equal(await page.locator('.dc-cart-total,.dc-links a[href="/favorites"]').count(),0);
   const nav=header.locator('.ll-nav a:visible');
-  assert.deepEqual(await nav.evaluateAll(links=>links.map(a=>a.dataset.section)),
-    mobile?['catalog','account','purchases','cart']:['account','purchases','cart']);
+  if(mobile||catalog)assert.deepEqual(await nav.evaluateAll(links=>links.map(a=>a.dataset.section)),
+    mobile?['catalog','favorites','account','purchases','cart']:['favorites','account','purchases','cart']);
+  // Flex items can fit while a long text node overhangs its actual tap target.
+  // Measure the rendered letters too, after the final font and logo have loaded.
+  const issues=await header.evaluate(head=>{
+    const errors=[];
+    const links=[...head.querySelectorAll('.ll-nav a')].filter(a=>a.getClientRects().length);
+    const logo=head.querySelector('.ll-brand img').getBoundingClientRect();
+    if(!logo.width||!logo.height||logo.left<0||logo.right>innerWidth)errors.push('Логотип');
+    const exit=head.querySelector('.ll-exit')?.getBoundingClientRect();
+    if(exit?.height&&exit.top>=logo.bottom)errors.push('Выход перенесён на другую строку');
+    if(document.documentElement.scrollWidth>innerWidth)errors.push('Прокрутка по горизонтали');
+    const occupied=[logo];
+    for(const el of [...links,...head.querySelectorAll('.ll-who,.ll-exit,.shop-city,.dc-search')]){
+      const box=el.getBoundingClientRect();
+      if(!box.width||!box.height)continue;
+      if(occupied.some(other=>box.left<other.right-0.5&&box.right>other.left+0.5&&
+        box.top<other.bottom-0.5&&box.bottom>other.top+0.5))errors.push('Перекрытие '+el.className+' '+el.dataset.section);
+      occupied.push(box);
+    }
+    for(const link of links){
+      const box=link.getBoundingClientRect();
+      if(box.left<0||box.right>innerWidth+0.5)errors.push(link.dataset.section+' за краем экрана');
+      const walker=document.createTreeWalker(link,NodeFilter.SHOW_TEXT);
+      for(let text=walker.nextNode();text;text=walker.nextNode()){
+        if(!text.textContent.trim()||text.parentElement.closest('sup,svg')||!text.parentElement.getClientRects().length)continue;
+        const range=document.createRange();
+        range.selectNodeContents(text);
+        const label=range.getBoundingClientRect();
+        if(!label.width||label.left<box.left-1||label.right>box.right+1||label.top<box.top-1||label.bottom>box.bottom+1)
+          errors.push('Подпись выходит за границы '+link.dataset.section);
+      }
+    }
+    return errors;
+  });
+  assert.deepEqual(issues,[],path+' · '+width+'px · '+issues.join(', '));
+  if(!catalog)return;
+  assert.equal(await page.locator('.dc-search').count(),1);
   if(mobile)return;
-  const items=header.locator('.ll-brand,.shop-city,.dc-search,a[href="/favorites"],.ll-nav a:visible');
+  const items=header.locator('.ll-brand,.shop-city,.dc-search,.ll-nav a:visible');
   const boxes=await items.evaluateAll(items=>items.map(el=>el.getBoundingClientRect().toJSON()));
   assert.equal(boxes.length,7);
-  for(const [index,box] of boxes.entries()){
+  for(const box of boxes){
     assert.ok(box.width>0&&box.height>0);
-    assert.ok(!index||box.left>=boxes[index-1].right);
     assert.ok(Math.abs(box.y+box.height/2-(boxes[0].y+boxes[0].height/2))<2);
   }
-  assert.equal(await header.locator('a[href="/favorites"] svg:visible,.ll-nav a:visible svg:visible').count(),4);
-  assert.equal(await header.locator('.ll-who:visible,.ll-exit:visible,.dc-cart-total:visible,.dc-links form:visible').count(),0);
+  assert.equal(await nav.locator('svg:visible').count(),4);
+  assert.equal(await header.locator('.ll-who:visible,.ll-exit:visible,.dc-repeat:visible').count(),0);
+}
+
+async function checkCatalogHeader(page,mobile){
+  assert.equal(await page.locator('.ll-preview-bar a[href="/preview"]').isVisible(),true);
+  assert.equal(await page.locator('.ll-preview-bar button[value="exit"]').isVisible(),true);
+  const size=page.viewportSize();
+  for(const width of (mobile?[320,360,size.width]:[1024,size.width])){
+    await page.setViewportSize({...size,width});
+    await checkShopHeader(page);
+  }
 }
 
 async function completeCheckout({page,origin,mobile,press}){
@@ -226,17 +286,18 @@ test('Войти как · поиск, перезапуск с корзиной,
       await page.locator('.dc-search [name=q]').fill('Корм');
       await press(page.locator('.dc-search [type=submit]'));
       await page.locator('[data-item="4"]').waitFor({state:'detached'});
-      await checkCatalogHeader(page,mobile);
       await press(page.locator('[data-pack="2"]'));
       for(const id of [2,3]){
         await press(pane(id).locator('.dc-add button'));
         await pane(id).locator('.dc-step').waitFor();
       }
       assert.equal(await page.locator('.ll-nav .ll-cart-count').textContent(),'2');
+      await checkCatalogHeader(page,mobile);
       await press(page.locator('.ll-nav [data-section=cart]'));
       const cart=origin+'/cart';
       await page.waitForURL(cart);
       await totals(page,2,500);
+      await checkShopHeader(page);
       const line=id=>page.locator('#line-'+id);
       const qty=id=>line(id).locator('[name=qty]');
       const more=id=>press(line(id).locator('[value=more]'));
@@ -280,6 +341,7 @@ test('Войти как · поиск, перезапуск с корзиной,
       await press(page.locator('.shop-buy'));
       await page.waitForURL(origin+'/checkout');
       await totals(page,7,1700);
+      await checkShopHeader(page);
       assert.ok(posts.length>=3&&posts.every(([code,mode])=>code===200&&mode==='update'));
       assert.deepEqual(navigation,[cart,origin+'/checkout']);
       await press(page.locator('.shop-composition summary'));
@@ -292,6 +354,7 @@ test('Войти как · поиск, перезапуск с корзиной,
       }
       await composition();
       await completeCheckout({page,origin,mobile,press});
+      await checkShopHeader(page);
       assert.equal(await page.locator('.shop-history').count(),1);
       assert.match(await page.locator('.shop-history').innerText(),mobile?/Курьером · Москва/:/Самовывоз · Москва/);
       await composition();
@@ -411,9 +474,14 @@ test('Прямой вход в избранное, остаток своего �
       const {page,press,errors}=await login(t,role,role==='owner',false,'/favorites');
       assert.equal(page.url(),origin+'/favorites');
       assert.equal(await page.locator('.dc-saved .dc-empty').isVisible(),true);
+      await checkShopHeader(page);
       await page.goto(origin+'/catalog?id=3');
       await press(page.locator('.dc-favorite button'));
       await page.locator('.dc-favorite [name="favoriteState"][value="0"]').waitFor({state:'attached'});
+      await checkShopHeader(page,1);
+      await press(page.locator('.ll-nav [data-section=account]'));
+      await page.waitForURL(origin+'/account');
+      await checkShopHeader(page,1);
       await page.goto(origin+'/profile');
       const city=page.locator('.shop-city select');
       await page.locator('#name').fill('Мурка');
@@ -423,15 +491,20 @@ test('Прямой вход в избранное, остаток своего �
       assert.equal(await page.locator('#name').inputValue(),'Мурка');
       assert.equal(await page.locator('#records input[name=title]').inputValue(),'Запись');
       assert.equal(await page.locator('[name=favoriteState]').count(),0);
-      await press(page.locator('#favorites'));
+      await checkShopHeader(page,1);
+      await press(page.locator(savedLink));
       await page.waitForURL(origin+'/favorites');
       const stock=page.locator('.dc-card .dc-stock');
       assert.match(await stock.innerText(),/Санкт-Петербург[\s\S]*9 шт/);
       await city.selectOption('Варшавка');
       await stock.getByText('Москва').waitFor();
       assert.equal(page.url(),origin+'/favorites');
+      await checkShopHeader(page,1);
       assert.match(await stock.innerText(),/Под обеспечение/);
       assert.equal(await page.locator('.dc-card').count(),1);
+      await press(page.locator('.dc-favorite button'));
+      await page.locator('.dc-saved .dc-empty').waitFor();
+      await checkShopHeader(page);
       assert.deepEqual(errors,[]);
     });
   }

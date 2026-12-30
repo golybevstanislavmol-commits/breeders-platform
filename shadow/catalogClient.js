@@ -61,9 +61,12 @@
     q?.removeAttribute('aria-activedescendant');
     keyboard=-1;
   }
-  function counts(links){
-    if(!links)return;
-    document.querySelectorAll('.ll-cart-count').forEach(el=>el.textContent=Number(links.dataset.cartCount)||'');
+  function counts(fragment){
+    for(const [key,selector] of [['cartCount','.ll-cart-count'],['favoritesCount','.ll-favorites-count'],['cartTotal','.ll-cart-total']]){
+      const badge=select(selector);
+      const value=fragment.dataset[key]??select(selector,fragment)?.textContent;
+      if(badge&&value!=null)badge.textContent=value==='0'?'':value;
+    }
   }
   function draw(weight,moved){
     const stops=weight.dataset.stops.split(',').map(Number);
@@ -112,8 +115,8 @@
         doc=await read(u.href,'list',ctrl.signal);
       }while(start!==revision);
       if(ctrl.signal.aborted)return;
-      counts(select('.dc-links',doc));
       if(append){
+        counts(doc);
         const grid=select('.dc-grid'),extra=select('.dc-grid',doc),more=select('.dc-more',doc);
         if(!grid||!extra||Number(extra.dataset.page)!==Number(grid.dataset.page)+1)
           throw Error('Каталог изменился. Обновите страницу.');
@@ -295,7 +298,8 @@
     const invalid=pmin?.value&&pmax?.value&&Number(pmin.value)>Number(pmax.value);
     apply.disabled=!!invalid||path.length>3500;
     apply.removeAttribute('aria-busy');
-    label.textContent='Показать товары';
+    delete apply.dataset.total;
+    label.textContent=apply.disabled?'Показать товары':'Считаем…';
     if(apply.disabled){
       note.hidden=false;note.textContent=invalid?'Цена «От» должна быть не больше цены «До».':'Слишком много условий. Снимите часть фильтров.';
       return;
@@ -324,6 +328,7 @@
         }
       }catch(error){
         if(ctrl.signal.aborted)return;
+        label.textContent='Показать товары';
         note.textContent=error instanceof TypeError?'Не удалось обновить фильтры. Попробуйте показать товары.':error.message;
         note.hidden=false;
       }finally{
@@ -519,18 +524,7 @@
     if(cart)cart.setAttribute('aria-busy',String(queue.some(job=>!job.like)));
   }
   function refreshControls(id,fragment){
-    const links=select('.dc-links',fragment),current=select('.dc-links');
-    if(links&&current){
-      // Preserve the user's repeat-order form. No order history needs to
-      // be read to refresh just the two account counters.
-      counts(links);
-      current.dataset.cartCount=links.dataset.cartCount;
-      for(const link of all('a,.dc-cart-total',links)){
-        const selector=link.matches('a')?`a[href="${link.getAttribute('href')}"]`:'.dc-cart-total';
-        if(link.matches('a')&&select('.dc-saved'))link.setAttribute('aria-current','page');
-        select(selector,current)?.replaceWith(link);
-      }
-    }
+    counts(fragment);
     const controls=controlsFor(id),updated=select('.dc-actions',fragment);
     if(!updated||updated.dataset.actions!==id)throw Error('Товар недоступен. Обновите страницу.');
     if(!controls)return;
@@ -685,9 +679,9 @@
     if(link&&!event.ctrlKey&&!event.metaKey&&!event.shiftKey&&!event.altKey&&event.button===0){
       if(original&&link.matches('.dc-reset')){event.preventDefault();resetFilters();return}
       if(link.matches('[data-pack],[data-image]')){event.preventDefault();button=link}
-      if(link.matches('[data-dc-link],.dc-more')){
+      if(link.matches('[data-dc-link],.dc-more,.ll-nav [data-section=favorites]')){
         event.preventDefault();
-        // A product from favorites uses the existing heart in the header
+        // A product from favorites uses the heart in the navigation
         // for its return path. Never treat a category link as a back action.
         const from=history.state?.dcFromCard;
         if(from&&link.pathname===from&&(from==='/favorites'||link.matches('.dc-back:not([rel])'))){

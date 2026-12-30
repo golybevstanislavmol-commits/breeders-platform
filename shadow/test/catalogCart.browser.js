@@ -93,11 +93,11 @@ async function writes(page,paths,run){
   }
 }
 async function summary(page,quantity,rubles,favorites){
-  const links=page.locator('.dc-links[data-cart-count="'+quantity+'"]');
-  await links.waitFor();
-  assert.equal(await page.locator('.ll-cart-count').textContent(),String(quantity));
-  assert.equal((await links.locator('.dc-amount').textContent()).replace(/\s+/gu,''),rubles+'₽');
-  assert.equal((await links.locator('a[href="/favorites"]').textContent()).trim(),'Избранное · '+favorites);
+  const nav=page.locator('.ll-nav');
+  await nav.locator('.ll-cart-count').getByText(String(quantity),{exact:true}).waitFor({state:'attached'});
+  assert.equal((await nav.locator('.ll-cart-total').textContent()).replace(/\s+/gu,''),rubles+'₽');
+  assert.equal((await nav.locator('.ll-favorites-count').textContent()).trim(),String(favorites||''));
+  assert.equal(await page.locator('.dc-cart-total,.dc-links').count(),0);
 }
 
 for(const role of ['owner','breeder'])test('Корзина и избранное · быстрые действия, фасовки, две вкладки и новый вход · '+role,async t=>{
@@ -197,7 +197,7 @@ for(const role of ['owner','breeder'])test('Корзина и избранное
   assert.equal(await again.locator('#line-3 [name=qty]').inputValue(),'1');
   assert.equal((await again.locator('.shop-bar strong').innerText()).replace(/\s+/gu,''),'1300₽');
   await again.goto(catalog);
-  await press(again.locator('.dc-links a[href="/favorites"]'));
+  await press(again.locator('.ll-nav a[href="/favorites"]'));
   const saved=again.locator('.dc-saved');
   await saved.waitFor();
   assert.equal(again.url(),origin+'/favorites');
@@ -219,7 +219,7 @@ for(const role of ['owner','breeder'])test('Корзина и избранное
   // The saved pack alone must be added, even if the cart contains its sibling.
   await again.goto(catalog+'?id=1');
   await writes(again,['/profile'],()=>press(again.locator('[data-item="1"] .dc-favorite button')));
-  await press(again.locator('.dc-links a[href="/favorites"]'));
+  await press(again.locator('.ll-nav a[href="/favorites"]'));
   await saved.locator('[data-item="1"]').waitFor();
   await writes(again,['/cart/add'],()=>press(saved.locator('.dc-add button')));
   await summary(again,7,1400,1);

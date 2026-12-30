@@ -12,6 +12,7 @@ const css=['style.css','shop.css','cabinets.css','shell.css','theme.css','acting
   'layout.css','catalog.css','shopCity.css','filterAdmin.css'].map(path=>fs.readFileSync(__dirname+'/'+path,'utf8')).join('\n');
 const catalogClient=fs.readFileSync(__dirname+'/catalogClient.js','utf8');
 const brandAssets=new Map([
+  ['/cartClient.js',{type:'text/javascript',body:fs.readFileSync(__dirname+'/cartClient.js')}],
   ['/filterAdminClient.js',{type:'text/javascript',body:fs.readFileSync(__dirname+'/filterAdminClient.js')}],
   ['/shopCityClient.js',{type:'text/javascript',body:fs.readFileSync(__dirname+'/shopCityClient.js')}],
   ['/brand/desktopPets.webp',{type:'image/webp',body:fs.readFileSync(__dirname+'/desktopPets.webp')}],
@@ -75,7 +76,7 @@ function web({store,desk,history,status,catalog=()=>null,photos,audit=()=>null,i
     return user?.live===true&&roles.valid(user.role)&&user.role!=='admin'?user:null;
   }
   const checkout=training?null:v2.checkout();
-  let geoProbe,roleProbe,orderProbe,pickerProbe;
+  let geoProbe,roleProbe,orderProbe,pickerProbe,shopProbe;
   let consumed=false;
   const until=/^\d{13}\.[\w-]{43}$/.test(reportAccess||'')?Number(reportAccess.slice(0,13)):0;
   let failures=[],active=0;
@@ -164,6 +165,14 @@ function web({store,desk,history,status,catalog=()=>null,photos,audit=()=>null,i
           const state=status();
           if(!state.readOnly||!state.matched||!state.owner||snapshot.stale||!snapshot.readOnly)return send(503);
           try{return send(200,JSON.stringify(await require('./historyProbe').check({history,store,snapshot,desk})),'application/json')}
+          catch{return send(503)}
+        }
+        if(desk&&checkout&&check==='shop-journey'){
+          const state=status();
+          if(!state.readOnly||!state.matched||!state.owner||snapshot.stale||!snapshot.readOnly||!desk.health?.().fresh)return send(503);
+          if(!shopProbe||shopProbe.until<=clock())shopProbe={until:clock()+60000,
+            probe:require('./shopProbe').check({desk,status,catalog})};
+          try{return send(200,JSON.stringify(await shopProbe.probe),'application/json')}
           catch{return send(503)}
         }
         if(desk&&checkout&&check==='manager-picker'){
@@ -350,6 +359,9 @@ function web({store,desk,history,status,catalog=()=>null,photos,audit=()=>null,i
     const {role,profile}=session;
     let requestCatalog,orderAccess=null;
     const catalogAction=post&&catalogMode==='action';
+    const cartUpdate=post&&req.headers['x-ll-cart']==='update';
+    if(cartUpdate&&(training||catalogAction||path!=='/cart'||!roles.shopper(role)||
+       !['save','more','less','remove','accept'].includes(b.action)||b.results!==undefined))return send(400);
     if(catalogAction&&(training||!roles.shopper(role)||!(
       path==='/cart/add'||path==='/cart'&&['more','less'].includes(b.action)||
       path==='/profile'&&b.action==='favorite'&&['0','1'].includes(b.favoriteState)
@@ -395,7 +407,7 @@ function web({store,desk,history,status,catalog=()=>null,photos,audit=()=>null,i
           return send(409,'История недоступна. Обновите страницу.','text/plain');
         profile.readOnly=false;
         profile.customerName=buyer.name;
-        if(!catalogAction&&path!=='/shop-city'&&(!query||!['suggest','filters'].includes(catalogMode))){
+        if(!cartUpdate&&!catalogAction&&path!=='/shop-city'&&(!query||!['suggest','filters'].includes(catalogMode))){
           requestCatalog=catalog();
           profile.purchases=require('./history').purchases(index,uid,requestCatalog,!!session.customer);
           if(!query)profile.statistics=require('./historyView').summary(index.forUser(uid));
@@ -413,8 +425,11 @@ function web({store,desk,history,status,catalog=()=>null,photos,audit=()=>null,i
       if(roles.shopper(role)){
         const cities=require('./shopCity');
         cities.prepare(profile,desk?.warehouses,registered);
-        if(path==='/shop-city')return cities.change({profile,b,send,redirect,save:savePersonal});
         if(!['suggest','filters'].includes(catalogMode)||!query)storage=attachCart(session,personalKey);
+        if(path==='/shop-city'){
+          if(storage?.busy())return send(409,'Дождитесь завершения оформления заказа.','text/plain');
+          return cities.change({profile,b,send,redirect,save:savePersonal});
+        }
       }
       const changed=(to,snapshot)=>catalogAction?send(200,require('./storefront').action({
         snapshot,profile,role,token:t,id:b.id
@@ -440,7 +455,7 @@ function web({store,desk,history,status,catalog=()=>null,photos,audit=()=>null,i
       }
       let cityNonce;
       if(roles.shopper(role)&&['/account','/cart','/cart/add','/profile','/checkout'].includes(path)){
-        if(path==='/profile'||path==='/checkout')
+        if(path!=='/account')
           res.setHeader('Content-Security-Policy',res.getHeader('Content-Security-Policy')+"; connect-src 'self'");
         cityNonce=scriptNonce();
       }
@@ -465,7 +480,7 @@ function web({store,desk,history,status,catalog=()=>null,photos,audit=()=>null,i
           const current=()=>session===sessions.get(sid)&&session.expires>clock()&&(!selected||selected.current());
           return require('./shop').handle({session:profile,orderAccess,orders,role,kind,path,post,b,snapshot,historyFilter,cityNonce,
             availability:snapshot&&desk?.availability?.(snapshot),checkout,desk,sid,send,
-            redirect:to=>changed(to,snapshot),current,storage})
+            redirect:to=>changed(to,snapshot),current,storage,cartUpdate})
             .catch(()=>send(503,'Не удалось проверить заказ. Обновите корзину и повторите попытку.','text/plain'));
         }else return send(403);
       }

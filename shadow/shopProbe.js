@@ -1,0 +1,136 @@
+'use strict';
+// Authenticated journeys through the Shadow HTTP handlers in disposable sessions.
+// Only the catalogue, warehouses, stock snapshot and pickup list are shared.
+const http=require('node:http');
+const {once}=require('node:events');
+const {randomBytes}=require('node:crypto');
+const {loginName}=require('./roles');
+const {rub}=require('./view').helpers;
+const {countText,balanceFor}=require('./catalogView');
+const warehouseLabel=require('../src/warehouseLabel');
+const secret=()=>randomBytes(32).toString('base64url');
+const ensure=ok=>{if(!ok)throw Error('shop_probe')};
+const sku='230339';
+
+async function check({desk,status,catalog}){
+  let step='ready',listener,app,store;
+  try{
+    const state=status(),snapshot=catalog();
+    ensure(!state.training&&state.owner&&state.matched&&state.readOnly&&snapshot?.readOnly&&!snapshot.stale);
+    step='catalog';
+    const pack=snapshot.products.find(p=>String(p.sku)===sku&&p.linked&&p.owner>0&&p.breeder>0);
+    ensure(pack?.pack);
+    const id=String(pack.id);
+    step='inventory';
+    const availability=desk.availability(snapshot),warehouses=desk.warehouses;
+    const warehouse=warehouses[0].id,city=warehouseLabel(warehouse);
+    const {count}=balanceFor(availability?.stocks,pack,warehouse);
+    ensure(count!==null);
+
+    // Copy just the delivery options read by the checkout, never the
+    // corresponding manager records or a live order submission channel.
+    const {pickup}=await desk.options();
+    step='setup';
+    store=require('./store').openStore(':memory:',secret());
+    const identity={role:'admin',id:secret(),epoch:'1'};
+    const access={login:async()=>null,current:async a=>a.id===identity.id&&a.epoch===identity.epoch};
+    const accounts=require('./accounts').create({access,profiles:store.profiles,expire(){}});
+    app=require('./http').web({store,access,status:()=>state,catalog:()=>snapshot,
+      desk:{warehouses,availability:()=>availability,options:async()=>({pickup})}});
+    const key=secret();
+    listener=http.createServer((req,res)=>{
+      if(req.headers['x-probe']!==key){res.writeHead(403);return res.end()}
+      app.emit('request',req,res);
+    });
+    listener.listen(0,'127.0.0.1');
+    await once(listener,'listening');
+    const port=listener.address().port,origin='http://127.0.0.1:'+port;
+    const signal=AbortSignal.timeout(40000);
+    async function journey(kind,mobile,password){
+      let cookie='';
+      // Direct loopback only. Never follow a redirect or return a raw response.
+      async function visit(name,path,body,redirect,extra){
+        step=kind+'/'+(mobile?'mobile':'desktop')+'/'+name;
+        const headers={origin,cookie,'x-probe':key,...extra};
+        headers['sec-ch-ua-mobile']=mobile?'?1':'?0';
+        headers['sec-ch-viewport-width']=mobile?'390':'1440';
+        if(body)headers['content-type']='application/x-www-form-urlencoded';
+        const req=http.request({hostname:'127.0.0.1',port,agent:false,path,method:body?'POST':'GET',headers,signal});
+        const response=once(req,'response');
+        req.end(body?new URLSearchParams(body).toString():undefined);
+        const [res]=await response;
+        const chunks=[];
+        for await(const chunk of res)chunks.push(chunk);
+        ensure(res.statusCode===(redirect?303:200)&&(!redirect||res.headers.location===redirect));
+        if(name==='login'){
+          cookie=res.headers['set-cookie']?.[0]?.split(';')[0];
+          ensure(cookie);
+        }
+        return Buffer.concat(chunks).toString();
+      }
+      const url='/catalog?kind='+kind;
+      await visit('login','/login',{phone:loginName(kind),password,role:kind,catalog:kind},url);
+      const listing=await visit('search',url+'&q='+sku,null,null,{'x-ll-catalog':'list'});
+      const token=listing.match(/name="token" value="([\w-]{43})"/)?.[1];
+      const card=listing.split('data-item="'+id+'"')[1]?.split('class="dc-pane"')[0];
+      const unit=pack[kind];
+      ensure(token&&card?.includes('Арт. '+sku)&&card.includes('action="/cart/add"')&&
+        card.includes('<strong>'+rub(unit)+'</strong>')&&card.includes('<dt>'+city+'</dt>')&&
+        card.includes(count.toLocaleString('ru-RU')+' шт.</dd>'));
+      const fields={token,kind,id};
+      const added=await visit('added','/cart/add',fields,null,{'x-ll-catalog':'action'});
+      ensure(added.includes('data-dc-fragment="action"')&&added.includes('data-cart-count="1"')&&
+        added.includes('data-actions="'+id+'"')&&added.includes('class="dc-amount">'+rub(unit)+'</strong>'));
+      function cart(html,n){
+        ensure(html.includes('id="line-'+id+'"')&&html.includes('data-cart-count="'+n+'"')&&
+          html.includes('name="qty"')&&html.match(/name="qty"[^>]*value="(\d+)"/)?.[1]===String(n)&&
+          html.includes(pack.pack+' · Арт. '+sku)&&html.includes(city+' · '+count+' шт.')&&
+          html.includes('<small>'+countText(n)+'</small><strong>'+rub(unit*n)+'</strong>'));
+      }
+      cart(await visit('cart','/cart'),1);
+      const quantity=3;
+      if(mobile){
+        const saved=await visit('manual','/cart',{...fields,action:'save',qty:quantity,expected:1},null,{'x-ll-cart':'update'});
+        cart(saved,quantity);
+      }else for(let n=1;n<quantity;n++){
+        const html=await visit('update'+n,'/cart',{...fields,action:'more',qty:n,expected:n},null,{'x-ll-cart':'update'});
+        ensure(html.includes('class="shop-cart"')&&!html.includes('<header'));
+        cart(html,n+1);
+      }
+      const review=await visit('checkout','/checkout');
+      const orderKey=review.match(/name="key" value="([^"]+)"/)?.[1];
+      const summary=pack.pack+' · Арт. '+sku+' · '+quantity+' × '+rub(unit);
+      const total='<strong>Итого</strong><strong>'+rub(unit*quantity)+'</strong>';
+      ensure(orderKey&&review.includes('Подтвердить пробный заказ')&&review.includes(summary)&&review.includes(total));
+      const collect=!mobile&&review.includes('value="pickup"');
+      const shipping=collect?{method:'pickup',point:'0'}:{method:'delivery',city,street:'Тестовая, 1'};
+      await visit('confirm','/checkout',{token,kind,key:orderKey,...shipping,payment:'qr_cash'},'/purchases');
+      const receipt=await visit('receipt','/purchases');
+      ensure(receipt.includes('Пробный заказ № 1')&&receipt.includes(summary)&&receipt.includes(total)&&
+        receipt.includes(collect?'Самовывоз · ':'Курьером · '+city)&&receipt.includes('Повторить заказ'));
+      const empty=await visit('empty','/cart');
+      ensure(empty.includes('Корзина пуста')&&!empty.includes('id="line-'));
+      await visit('logout','/logout',{token},'/');
+      return {sku,city,quantity,method:shipping.method,authenticated:true,search:true,stock:true,added:true,updated:true,
+        totals:true,checkout:true,receipt:true,empty:true,logout:true};
+    }
+    async function both(kind){
+      step=kind+'/issue';
+      const session={role:'admin',identity,token:secret()};
+      const issued=accounts.manage({session,post:true,b:{role:kind,token:session.token,action:'issue',version:'none'},
+        send:(code,html)=>code===200?html:''});
+      const password=issued.match(/<label>Пароль<input value="([\w-]{43})"/)?.[1];
+      ensure(password);
+      return {mobile:await journey(kind,true,password),desktop:await journey(kind,false,password)};
+    }
+    return {ok:true,owner:await both('owner'),breeder:await both('breeder')};
+  }catch{
+    return {ok:false,failed:step};
+  }finally{
+    listener?.close();
+    listener?.closeAllConnections();
+    app?.close();
+    store?.close();
+  }
+}
+module.exports={check};

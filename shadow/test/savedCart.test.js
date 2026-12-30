@@ -132,8 +132,10 @@ test('После восстановления корзины покупател�
   snapshot.products.find(p=>p.id===11).owner+=100;
   await restart();
   const current=await owner();
-  assert.match((await visit('/checkout',409,current)).body,/Принять новые цены/);
-  await visit('/cart',303,current,{kind:'owner',action:'accept'});
+  const {body}=await visit('/checkout',409,current);
+  assert.match(body,/Принять новые цены/);
+  const review=body.match(/name="review" value="([^"]+)"/)[1];
+  await visit('/cart',303,current,{kind:'owner',action:'accept',review});
   await visit('/checkout',200,await owner());
 });
 

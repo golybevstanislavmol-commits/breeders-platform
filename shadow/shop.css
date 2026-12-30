@@ -20,6 +20,11 @@
 .shop-lines del,.shop-supply,.shop-notice small {color:#92360e}
 .shop-lines .shop-remove,.shop-lines .shop-save {background:transparent;font-size:.79rem;padding:.3rem 0;border:0;color:#126e9f;text-align:center;min-height:42px}
 .shop-lines .shop-save {grid-row:2;grid-column:2}
+.shop-enhanced .shop-save{display:none}
+.shop-enhanced .shop-step button,.shop-enhanced .shop-remove{touch-action:manipulation}
+.shop-cart-status:not(:empty){position:sticky;top:5px;z-index:4;margin:8px 0;padding:12px;background:#fff3df;color:#834112;border-radius:10px}
+.shop-cart[aria-busy=true] .shop-bar strong{opacity:.6}
+.shop-cart[aria-busy=true] .shop-bar small::after{content:' · Сохраняем…';font-size:.76rem}
 .shop-lines .shop-remove {color:#92412f;justify-self:start;grid-row:2;grid-column:1}
 .shop-lines .shop-remove:hover,.shop-lines .shop-save:hover {text-decoration:underline}
 .shop-step {display:flex;align-items:center;justify-content:space-between;min-width:0;min-height:44px;background:#eaf6fc;color:#126e9f;border-radius:.75rem}

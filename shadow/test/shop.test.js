@@ -182,8 +182,13 @@ test('Повторная проверка состава, цены и пункт
     assert.equal((await go('/checkout',{...submit,...extras})).status,400);
   p.owner++;
   assert.equal((await go('/checkout',submit)).status,409);
-  assert.match((await go('/cart')).body,/Цена изменилась/);
-  assert.equal((await go('/cart',{action:'accept'})).status,303);
+  const changed=(await go('/cart')).body;
+  assert.match(changed,/Цена изменилась/);
+  const accept=body=>({action:'accept',review:body.match(/name="review" value="([^"]+)"/)[1]});
+  assert.equal((await go('/cart',{action:'accept'})).status,409);
+  p.owner++;
+  assert.equal((await go('/cart',accept(changed))).status,409);
+  assert.equal((await go('/cart',accept((await go('/cart')).body))).status,303);
   assert.equal((await go('/checkout',submit)).status,409);
   const submit2=await review();
   p.pack='5 кг';

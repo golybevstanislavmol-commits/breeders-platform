@@ -1,5 +1,5 @@
 'use strict';
-const {randomUUID}=require('node:crypto');
+const {randomUUID,createHash}=require('node:crypto');
 const {html,frame,rub,time}=require('./view').helpers;
 const {ADDR_FIELDS}=require('../src/checkoutFields');
 const {stores}=require('../src/cities');
@@ -128,6 +128,10 @@ function totalBar(rows,total,action){
     <div><small>${countText(rows.reduce((n,p)=>n+p.qty,0))}</small><strong>${rub(total)}</strong></div>
     ${action}</div>`;
 }
+// An explicit acceptance is for the exact quote shown, even if the feed
+// refreshes a second time before the buyer clicks.
+const reviewOf=cart=>createHash('sha256').update(JSON.stringify(cart.rows.map(
+  p=>[p.id,p.identity,p.qty,p.unit,p.current]))).digest('base64url');
 function cartView({cart,kind,hidden}){
   if(!cart.rows.length)return html`<section class="panel"><h2>Корзина пуста</h2>
     <p>Выберите товар и фасовку в каталоге.</p><div class="actions"><a href="/catalog?kind=${kind}">Перейти в каталог</a></div></section>`;
@@ -136,7 +140,7 @@ function cartView({cart,kind,hidden}){
       <a class="shop-description" href="${productUrl(kind,p.id)}">${thumb(html,p)}
         <span><b>${p.brand}</b>${p.name}<small>${p.pack} · Арт. ${p.sku}</small></span></a>
       <div class="shop-stocks">${cartStock(p)}</div>
-      <form method="post" action="/cart">${hidden}${field('id',p.id)}
+      <form method="post" action="/cart">${hidden}${field('id',p.id)}${field('expected',p.qty)}
         ${p.current?html`<div>
           <small>${p.current!==p.unit&&html`<del>${rub(p.unit)}</del> `}${rub(p.current)} × ${p.qty}</small>
           <strong>${rub(p.current*p.qty)}</strong></div>`:html`<p class="alert">Недоступно для заказа</p>`}
@@ -154,7 +158,7 @@ function cartView({cart,kind,hidden}){
     ${cart.error&&html`<p role="alert">${cart.error}</p>`}
     ${!cart.missing&&Number.isSafeInteger(cart.total)&&cart.total<1e14&&(!cart.error||cart.changed)&&
       totalBar(cart.rows,cart.total,cart.changed?html`<form method="post" action="/cart">${hidden}
-        <button name="action" value="accept">Принять новые цены</button></form>`:
+        ${field('review',reviewOf(cart))}<button name="action" value="accept">Принять новые цены</button></form>`:
         html`<a href="/checkout" class="shop-buy" aria-label="Оформить заказ">К оформлению</a>`)}`;
 }
 const pickupFields=['point','address','city','hours','note'];
@@ -265,7 +269,7 @@ async function prepare(b,quote,cart,desk){
   if(!fields.city||!fields.street)return {error:'Укажите населённый пункт, улицу и дом.'};
   return {fields,receiving:'Курьером · '+fields.city};
 }
-async function handle({session,orderAccess,orders,role,kind,path,post,b,snapshot,availability,checkout,desk,sid,send,redirect,current,historyFilter,cityNonce,storage}){
+async function handle({session,orderAccess,orders,role,kind,path,post,b,snapshot,availability,checkout,desk,sid,send,redirect,current,historyFilter,cityNonce,storage,cartUpdate}){
   const working=!!(orderAccess&&orders);
   const active=()=>current()&&Object.hasOwn(kinds,kind)&&role===kind&&session.role===kind&&
     (!session.shop||session.shop.kind===kind);
@@ -294,8 +298,14 @@ async function handle({session,orderAccess,orders,role,kind,path,post,b,snapshot
   const {orderWarehouse}=session;
   const priced=()=>priceCart(state.lines,snapshot,kind,products,availability?.stocks,session.orderWarehouse);
   const cart=priced();
-  const showCart=(error,status=409)=>page('Корзина',html`${picker(session,'/cart',cityNonce)}${state.notice}
-    ${cartView({cart:orderWarehouse===session.orderWarehouse?cart:priced(),kind,hidden})}`,error?status:200,error);
+  const showCart=(error,status=409)=>{
+    const view=html`<div class="shop-cart" data-cart-count="${size(session)}" data-warehouse="${session.orderWarehouse}">
+      ${error&&html`<p role="alert">${error}</p>`}
+      ${cartView({cart:cartUpdate||orderWarehouse!==session.orderWarehouse?priced():cart,kind,hidden})}</div>`;
+    if(cartUpdate)return active()?send(error?status:200,view.content):send(403);
+    return page('Корзина',html`${picker(session,'/cart',cityNonce)}${state.notice}${view}
+      ${cityNonce&&html`<script src="/cartClient.js?v=1" nonce="${cityNonce}" defer></script>`}`,error?status:200);
+  };
   if(!post&&path==='/cart'){
     const result=showCart();
     delete state.notice;
@@ -314,10 +324,12 @@ async function handle({session,orderAccess,orders,role,kind,path,post,b,snapshot
   }
   if(post&&(path==='/cart/add'||path==='/cart')){
     const add=path==='/cart/add';
-    if(!allowed(b,add?['id','results']:['action','qty','id','results']))return send(400);
+    if(!allowed(b,add?['id','results']:b.action==='accept'?['action','review']:['action','qty','id','results','expected']))return send(400);
     const results=b.results===undefined?null:catalogReturn(b.results,kind);
     if(b.results!==undefined&&(!results||!add&&!['less','more'].includes(b.action)))return send(400);
     const id=idOf(b.id),line=state.lines.get(id);
+    if(!add&&b.action!=='accept'&&(cartUpdate||b.expected!==undefined)&&(!line||String(line.qty)!==b.expected))
+      return showCart('Корзина уже изменилась. Проверьте количество.');
     if(add){
       const p=products.get(id);
       if(!p||!canBuy(snapshot,p,kind))return showCart('Фасовка недоступна. Обновите каталог.');
@@ -325,7 +337,8 @@ async function handle({session,orderAccess,orders,role,kind,path,post,b,snapshot
       const qty=(line?.qty||0)+1;
       if(!validQty(qty)||!line&&state.lines.size>=limit)return showCart('Слишком много товаров в корзине.',422);
       state.lines.set(id,rowOf(p,kind,qty));
-    }else if(b.action==='accept'&&cart.changed&&!cart.missing){
+    }else if(b.action==='accept'){
+      if(!cart.changed||cart.missing||b.review!==reviewOf(cart))return showCart('Цены или состав изменились. Проверьте корзину ещё раз.');
       for(const row of cart.rows)state.lines.get(row.id).unit=row.current;
     }else if(line&&b.action==='remove')state.lines.delete(id);
     else if(line&&['save','more','less'].includes(b.action)){
@@ -339,6 +352,7 @@ async function handle({session,orderAccess,orders,role,kind,path,post,b,snapshot
     }else return send(400);
     delete state.quote;
     storage?.save();
+    if(cartUpdate)return showCart();
     return redirect(results?results+'#product-'+id:'/cart');
   }
   if(path!=='/checkout')return send(404);

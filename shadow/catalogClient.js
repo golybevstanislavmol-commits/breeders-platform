@@ -180,12 +180,16 @@
     const section=input.closest('.dc-facet'),more=select('details',section);
     if(section.hasAttribute('data-part'))return;
     const q=normalize(input.value);
+    // The server can match a different keyboard layout or a spelling error.
+    // Local substring checks must not hide those results on refresh.
+    if(section.dataset.brand===q)return;
     let any=false;
     for(const check of all('.dc-check',section)){
       check.hidden=!normalize(select('span',check).textContent).includes(q);
       if(!check.hidden)any=true;
     }
-    select('.dc-brand-empty',section).hidden=any;
+    select('.dc-brand-empty',section).hidden=any||section.hasAttribute('data-brand');
+    if(section.hasAttribute('data-brand'))select('.dc-options',section).scrollTop=0;
     if(more){
       if(!q&&more.dataset.restore!==undefined){more.open=more.dataset.restore==='1';delete more.dataset.restore}
       if(q){more.dataset.restore??=more.open?'1':'0';more.open=true}
@@ -202,11 +206,12 @@
   }
   // The live catalogue stays in place. Only the draft in the dialog is
   // recalculated, and discarding it also restores the form used by sorting.
-  let original,preview,previewTimer;
+  let original,preview,previewTimer,shownFilters;
   function openFilters(button){
     const panel=select('.dc-sheet');
     if(!panel||panel.open)return;
     original=select('#dc-filters').cloneNode(true);
+    shownFilters=formPath(select('#dc-filters'));
     button.setAttribute('aria-expanded','true');
     panel.showModal();
     select('.dc-close',panel).focus({preventScroll:true});
@@ -240,10 +245,12 @@
     const key=focus.closest('[data-key]')?.dataset.key;
     const top=focus.getBoundingClientRect().top;
     let target;
+    const listOffsets=new Map();
     for(const group of all('.dc-filter-body>details',body)){
       const fresh=select('[data-key="'+group.dataset.key+'"]',next);
       if(!fresh)continue;
       fresh.open=group.open;
+      if(group.hasAttribute('data-list'))listOffsets.set(select('.dc-options',fresh),select('.dc-options',group).scrollTop);
       const more=select('details',group),tail=select('details',fresh);
       if(more&&tail)tail.open=more.dataset.restore===undefined?more.open:more.dataset.restore==='1';
       const search=select('[type=search]',group),replacement=select('[type=search]',fresh);
@@ -263,6 +270,7 @@
       if(focus===search)target=replacement;
     }
     body.replaceChildren(...next.children);
+    for(const [list,offset] of listOffsets)list.scrollTop=offset;
     if(replacement)findGroups(replacement);
     all('.dc-weight',body).forEach(el=>draw(el));
     if(target?.getClientRects().length){
@@ -270,10 +278,11 @@
       body.scrollTop+=target.getBoundingClientRect().top-top;
     }
   }
-  function previewFilters(form){
+  function previewFilters(form,brand){
     stopPreview();
-    let path=formPath(form);
-    for(const group of all('[data-part]',form)){
+    const selection=formPath(form);
+    let path=selection;
+    for(const group of all('[data-part],[data-brand]',form)){
       const term=select('[type=search]',group)?.value.trim();
       const {part,key}=group.dataset;
       if(term)path+='&find_'+key+'='+encodeURIComponent(term);
@@ -297,7 +306,15 @@
       try{
         const doc=await read(path,'filters',ctrl.signal);
         if(ctrl.signal.aborted)return;
-        refreshGroups(form,doc);
+        // Brand search changes options, not the selection. Leave the live
+        // input in place so a soft keyboard and caret survive an answer.
+        const fresh=brand&&shownFilters===selection&&select('[data-brand]',doc);
+        if(fresh&&fresh.dataset.key===brand.dataset.key){
+          brand.dataset.brand=fresh.dataset.brand;
+          select('.dc-options',brand).replaceWith(select('.dc-options',fresh));
+          select('.dc-brand-empty',brand).hidden=select('.dc-brand-empty',fresh).hidden;
+        }else refreshGroups(form,doc);
+        shownFilters=formPath(form);
         const result=select('.dc-apply',doc);
         label.textContent=select('span',result).textContent;
         apply.dataset.total=result.dataset.total;
@@ -616,10 +633,11 @@
     const el=event.target;
     if(el.matches('.dc-search [name=q]'))suggest(el);
     if(el.matches('.dc-facet [type=search]')){
-      const group=el.closest('[data-part]');
+      const group=el.closest('[data-part],[data-brand]');
       if(group){
-        group.dataset.part='0';
-        previewFilters(el.form);
+        if(group.hasAttribute('data-part'))group.dataset.part='0';
+        else findValues(el);
+        previewFilters(el.form,group.hasAttribute('data-brand')?group:null);
       }else findValues(el);
     }
     if(el.matches('.dc-find-facet'))findGroups(el);

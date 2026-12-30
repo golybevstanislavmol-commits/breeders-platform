@@ -96,6 +96,7 @@ test('Фильтры поверх каталога. Отмена, пересчё
     await dialog.locator('.dc-find-facet').fill('бренд');
     await dialog.locator('[data-key="brand"]>summary').click();
     await dialog.locator('input[placeholder="Поиск по брендам"]').fill('марка 11');
+    await dialog.locator(ready(12)).waitFor();
     assert.equal(await dialog.locator('.dc-check:visible').count(),1);
     await dialog.locator('.dc-check:visible').click();
     await dialog.locator(ready(1)).waitFor();
@@ -349,6 +350,117 @@ test('Каждая хлебная крошка и единственная сс�
     await activate(brand);
     await page.locator('.dc-grid').waitFor();
     assert.deepEqual(await page.locator('.dc-grid .dc-card').evaluateAll(cards=>cards.map(el=>+el.dataset.product)),[2,3]);
+    await page.close();
+  }
+});
+
+test('XML · иконки категорий, списки животных и брендов, исправление раскладки и опечаток без автовыбора',async t=>{
+  const open=await fixture(t);
+  // Use actual paths, vendor names and repeated param values from the bundled
+  // feed. Prices are synthetic and are not read from the XML.
+  const rows=['230339','230353','34100028','BS-422251','АВ1521','202336','514080',
+    'P10220','UC-005252','75250','121002','578908'].map((sku,i)=>({
+    id:i+1,sku,brand:'Старое название',name:'Товар №'+(i+1),cents:12000+i,linked:true
+  }));
+  const source=require('../catalogXml').create().enrich({source:'test',readOnly:true,expected:rows.length,rows});
+  const brands=[...new Set(source.rows.map(row=>row.xmlCatalog.vendor))];
+  const [byVendor,byParam]=['vendor','param'].map(kind=>{
+    // An explicit XML param named «Бренд» takes priority over vendor.
+    const data=structuredClone(source);
+    if(kind==='param')for(const row of data.rows){
+      const entry=row.xmlCatalog;
+      entry.features.push(['Бренд',entry.vendor]);
+      entry.vendor='Второй производитель';
+    }
+    return build(data,'test',Date.now());
+  });
+  for(const [role,width,snapshot] of [['owner',390,byVendor],['owner',1440,byParam],
+    ['breeder',390,byParam],['breeder',1440,byVendor]]){
+    const key=name=>settings(snapshot).find(field=>field.label===name).key;
+    const page=await open(snapshot,role,width);
+    const activate=el=>width===390?el.tap():el.click();
+    const dialog=page.locator('#catalog-filters');
+    const toggle=page.locator('.dc-filter-toggle');
+    const byName=name=>dialog.locator('.dc-facet[data-key="'+key(name)+'"]');
+    const brand=byName('Бренд'),animal=byName('Животное');
+    const search=brand.locator('input[placeholder="Поиск по брендам"]');
+    const labels=group=>group.locator('label.dc-check:visible');
+    const names=group=>labels(group).locator('span').allTextContents();
+    async function expand(group){
+      if(!await group.locator('.dc-options').isVisible())await activate(group.locator('summary').first());
+      await group.locator('.dc-options').waitFor();
+    }
+    async function list(group,expected){
+      await expand(group);
+      assert.equal(await group.evaluate(g=>g.hasAttribute('data-list')),true);
+      assert.equal(await group.locator('.dc-more-values,.dc-value-pages').count(),0);
+      assert.deepEqual((await names(group)).sort(),expected.slice().sort());
+      const checks=labels(group).locator('[type=checkbox]');
+      assert.equal(await checks.count(),expected.length);
+      assert.ok(await checks.evaluateAll(nodes=>nodes.every(node=>getComputedStyle(node).opacity==='1')));
+      const boxes=await labels(group).evaluateAll(all=>all.map(el=>el.getBoundingClientRect().toJSON()));
+      for(let i=1;i<boxes.length;i++){
+        assert.ok(boxes[i].top>=boxes[i-1].bottom);
+        assert.ok(Math.abs(boxes[i].left-boxes[0].left)<1);
+      }
+    }
+    async function icons(level,expected){
+      const group=dialog.locator('[data-level="'+level+'"]');
+      await expand(group);
+      assert.deepEqual((await names(group)).sort(),expected.slice().sort());
+      assert.equal(await labels(group).locator('svg:visible').count(),expected.length);
+    }
+    async function find(q,total){
+      await search.fill(q);
+      await dialog.locator(ready(total)).waitFor();
+      assert.deepEqual(await names(brand),['KLATZ!']);
+      assert.equal(await search.inputValue(),q);
+      assert.equal(await brand.locator(':checked').count(),0);
+      assert.equal(page.url(),origin+'/catalog');
+      assert.equal(await page.locator('.dc-grid .dc-card').count(),rows.length);
+    }
+    await activate(toggle);
+    await icons(0,['Корма','Наполнители','Ветаптека','Туалеты и принадлежности']);
+    await list(animal,['Для кошек','Для собак']);
+    assert.equal(await animal.locator('[type=search]').count(),0);
+    await list(brand,brands);
+    await find('лдфея',rows.length);
+    await activate(labels(brand));
+    await dialog.locator(ready(2)).waitFor();
+    await search.fill('zzzzzzz');
+    await dialog.locator(ready(2)).waitFor();
+    await brand.getByText('Бренд не найден').waitFor();
+    await search.press('Enter');
+    assert.equal(page.url(),origin+'/catalog');
+    await search.fill('');
+    await dialog.locator(ready(2)).waitFor();
+    assert.equal(await brand.locator(':checked').count(),1);
+    await activate(dialog.locator('.dc-close'));
+    await dialog.waitFor({state:'hidden'});
+    assert.equal(page.url(),origin+'/catalog');
+    await activate(toggle);
+    assert.equal(await brand.locator(':checked').count(),0);
+    assert.equal(await search.inputValue(),'');
+    await activate(labels(byName('Категория')).filter({hasText:'Корма'}));
+    await dialog.locator(ready(8)).waitFor();
+    await icons(1,['Сухие','Влажные']);
+    await expand(brand);
+    await find('klazt',8);
+    await activate(labels(brand));
+    await dialog.locator(ready(2)).waitFor();
+    await expand(animal);
+    await activate(labels(animal).filter({hasText:'Для собак'}));
+    await dialog.locator(ready(1)).waitFor();
+    assert.equal(await brand.locator(':checked').count(),1);
+    assert.ok(await dialog.evaluate(el=>el.scrollWidth<=el.clientWidth));
+    await activate(dialog.locator('.dc-apply'));
+    await page.locator('.dc-grid .dc-card:only-child[data-product="2"]').waitFor();
+    const query=new URL(page.url()).searchParams;
+    for(const name of ['Категория','Животное','Бренд'])assert.equal(query.getAll(key(name)).length,1);
+    assert.equal([...query.keys()].some(k=>k.startsWith('find_')||k.startsWith('part_')),false);
+    assert.equal(query.has('q'),false);
+    assert.match(await page.locator('.dc-grid .dc-sku').textContent(),/230353/);
+    assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
     await page.close();
   }
 });

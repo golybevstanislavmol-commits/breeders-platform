@@ -9,6 +9,7 @@ const {html,rub,tokenField,icon}=require('./view').helpers;
 const {balanceFor,gallery,cover,productName,description,countText}=require('./catalogView');
 const {detailRows}=require('./catalogPreferences');
 const {variant}=require('./catalogPhotos');
+const categoryIcon=require('./catalogCategoryIcon');
 const {staff,shopper}=require('./roles');
 const shop=require('./shop');
 const pageSize=36;
@@ -108,37 +109,41 @@ function filters(result,params,kind,stocks,buyer,draft){
     const {key,label,view,limit,hideEmpty,highlight,kind:type}=group;
     const selected=f[key]||[];
     const dept=type==='dept',branch=dept||type==='section';
+    const brand=key==='brand'||type==='vendor'||label==='Бренд';
+    const list=brand||key==='pet'||label==='Животное';
     const values=group.values.filter(v=>!hideEmpty||v.count||selected.includes(v.value));
     const on=v=>selected.includes(v.value);
     const checked=values.filter(on);
     const picked=checked.map(v=>v.label).join(', ');
     const render=({value,label,count})=>html`<label class="dc-check">
       <input type="checkbox" name="${key}" value="${value}" ${selected.includes(value)&&'checked'} ${!count&&!selected.includes(value)&&'disabled'}>
-      <span>${label}</span></label>`;
+      ${branch&&icon(categoryIcon(label),20)}<span>${label}</span></label>`;
     const slider=!xml&&key==='pack'&&view==='slider'&&weightSlider(stops,f);
     if(!slider&&!values.length)return '';
-    const paged=xml&&(values.length>250||values.reduce((n,v)=>n+v.label.length,0)>16000);
-    const term=paged?matchText(draft?.get('find_'+key)||''):'';
-    const filtered=paged?values.filter(v=>!on(v)&&matchText(v.label).includes(term)):values;
+    const paged=xml&&!list&&(values.length>250||values.reduce((n,v)=>n+v.label.length,0)>16000);
+    const term=paged||brand?matchText(draft?.get('find_'+key)||'').slice(0,90):'';
+    const filtered=brand&&term?require('./catalogBrandSearch')(values,term):
+      paged?values.filter(v=>!on(v)&&matchText(v.label).includes(term)):values;
     const pages=Math.ceil(filtered.length/valuePage);
     const page=paged?Math.max(0,Math.min(pages-1,Number.parseInt(draft?.get('part_'+key),10)||0)):0;
-    const n=!branch&&limit>0?limit:values.length;
-    const head=paged?checked.concat(filtered.slice(page*valuePage,(page+1)*valuePage)):values.slice(0,n);
-    const tail=paged?[]:values.slice(head.length);
+    const n=!branch&&!list&&limit>0?limit:values.length;
+    const head=paged?checked.concat(filtered.slice(page*valuePage,(page+1)*valuePage)):filtered.slice(0,n);
+    const tail=paged?[]:filtered.slice(head.length);
     const expanded=highlight||!!picked||!!(slider&&(f.wmin||f.wmax))||(group.expanded??(!featured&&!managed.size));
     if(slider){managed.add('wmin');managed.add('wmax')}else managed.add(key);
-    const search=key==='brand'||type==='vendor'?'Поиск по брендам':'Поиск по значениям';
-    const finder=paged||key==='brand'||values.length>10;
+    const search=brand?'Поиск по брендам':'Поиск по значениям';
+    const finder=brand||!list&&(paged||values.length>10);
     const shown=branch?(!picked||highlight):expanded;
     return html`<details class="dc-facet" data-key="${key}" ${highlight&&'data-highlight'} ${shown&&'open'}
       data-kind="${type||key}" ${branch&&html`data-level="${group.level||0}"`} ${branch&&picked&&'data-picked'}
-      ${paged&&html`data-part="${page}"`}>
-      ${branch&&picked?html`<summary><span>${picked}</span><em>Сменить</em>${icon('chevron-right',16)}</summary>`
+      ${list&&'data-list'} ${brand&&html`data-brand="${term}"`} ${paged&&html`data-part="${page}"`}>
+      ${branch&&picked?html`<summary>${icon(categoryIcon(picked),20)}<span>${picked}</span><em>Сменить</em>${icon('chevron-right',16)}</summary>`
         :heading(label,picked)}
       ${slider||html`${finder&&html`<label class="dc-find-value">${icon('search',18)}
-          <input type="search" maxlength="90" autocomplete="off" placeholder="${search}" aria-label="${key==='brand'?search:'Поиск в группе «'+label+'»'}"></label>
-        <small class="dc-brand-empty" role="status" ${(!paged||filtered.length||!term||checked.some(v=>matchText(v.label).includes(term)))&&'hidden'}>Значений не найдено</small>`}
+          <input type="search" maxlength="90" autocomplete="off" placeholder="${search}" aria-label="${brand?search:'Поиск в группе «'+label+'»'}"></label>
+        <small class="dc-brand-empty" role="status" ${(!term||filtered.length||paged&&checked.some(v=>matchText(v.label).includes(term)))&&'hidden'}>${brand?'Бренд не найден':'Значений не найдено'}</small>`}
         <div class="dc-options">
+        ${brand&&term&&checked.filter(v=>!filtered.includes(v)).map(v=>input(key,v.value))}
         ${head.map(render)}
         ${tail.length>0&&html`<details class="dc-more-values" ${tail.some(on)&&'open'}>
           <summary><span>Показать все</span><span>Свернуть</span>${icon('chevron-right',15)}</summary>

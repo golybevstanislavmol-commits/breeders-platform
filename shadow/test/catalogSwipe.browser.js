@@ -23,7 +23,7 @@ test('Фото листаются в обе стороны в плитке, сп
     variant_group:id<3?1:null,image:image(id*10),images:[image(id*10+1),image(id*10+2)]}));
   const snapshot=build({source:'test',readOnly:true,expected:rows.length,rows},'test',Date.now());
   const style=['style','shell','layout','catalog'].map(n=>readFileSync(__dirname+'/../'+n+'.css','utf8')).join('\n');
-  const origin='https://shadow.invalid',errors=[];
+  const origin='https://shadow.invalid',errors=[],opened=[];
   page.on('pageerror',e=>errors.push(e.message));
   await page.route('**/*',route=>{
     const request=route.request(),url=new URL(request.url());
@@ -33,6 +33,7 @@ test('Фото листаются в обе стороны в плитке, сп
     if(['/brand/latin.woff2','/brand/cyrillic.woff2'].includes(url.pathname))
       return route.fulfill({contentType:'font/woff2',body:readFileSync(__dirname+'/../../public/brand/montserrat/'+url.pathname.split('/').pop())});
     if(url.pathname==='/catalog'){
+      if(url.searchParams.has('id'))opened.push(url.searchParams.get('id'));
       const options={snapshot,role:'manager',profile:{role:'manager'},token:'local',query:url.searchParams};
       const mode=request.headers()['x-ll-catalog'];
       const body=mode?handle({...options,mode,send:(_,html)=>html}):catalog({...options,catalogNonce:'local'});
@@ -79,8 +80,15 @@ test('Фото листаются в обе стороны в плитке, сп
   await photo.scrollIntoViewIfNeeded();
   await swipe(1);await check(2);
   assert.equal(page.url(),origin+'/catalog');
+  // Reproduce the missing compatibility click after a swipe deterministically.
+  await page.evaluate(()=>document.addEventListener('click',event=>{
+    if(event.isTrusted&&event.target.closest('.dc-photo')){
+      event.preventDefault();event.stopImmediatePropagation();
+    }
+  },true));
   await photo.tap();
   await page.locator('.dc-detail').waitFor();
+  assert.deepEqual(opened,['2']);
   await check(2);
   await photo.scrollIntoViewIfNeeded();
   await swipe(-1);await check(0);
@@ -92,5 +100,9 @@ test('Фото листаются в обе стороны в плитке, сп
   await page.waitForFunction(()=>window.scrollY>0);
   await check(1);
   assert.equal(page.url(),origin+'/catalog');
+  await photo.scrollIntoViewIfNeeded();
+  await photo.tap();
+  await page.locator('.dc-detail').waitFor();
+  assert.deepEqual(opened,['2','1']);
   assert.deepEqual(errors,[]);
 });

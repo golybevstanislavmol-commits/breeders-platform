@@ -361,7 +361,7 @@
   root.addEventListener('pointerdown',event=>{
     swipe=swiped=null;
     if(!event.isPrimary||event.button!==0)return;
-    const point={id:event.pointerId,x:event.clientX,y:event.clientY};
+    const point={id:event.pointerId,x:event.clientX,y:event.clientY,start:event.timeStamp};
     const dot=event.target.closest('[data-image]');
     if(dot&&event.pointerType==='touch'){
       swipe={...point,dot};
@@ -377,13 +377,21 @@
   root.addEventListener('pointercancel',()=>{swipe=null});
   root.addEventListener('pointerup',event=>{
     if(!swipe||event.pointerId!==swipe.id)return;
-    const {photo,dots,dot,x,y}=swipe;
+    const {photo,dots,dot,x,y,start}=swipe;
     swipe=null;
     const dx=event.clientX-x,dy=event.clientY-y;
     // Chromium sometimes suppresses the click immediately after a fast
-    // swipe. A direct tap on a dot still selects the requested photo.
+    // swipe. Route a short tap through the normal link handler exactly
+    // once. The existing swipe guard ignores the later native click.
     if(dot){
       if(Math.hypot(dx,dy)<9)showPhoto(dot);
+      return;
+    }
+    if(event.pointerType==='touch'&&photo.matches('a[data-dc-link]')&&
+       !event.ctrlKey&&!event.metaKey&&!event.shiftKey&&!event.altKey&&
+       event.timeStamp-start<500&&Math.hypot(dx,dy)<9){
+      swiped=photo;
+      photo.click();
       return;
     }
     if(Math.abs(dx)<Math.max(Math.min(40,photo.clientWidth/3),Math.abs(dy)*1.5))return;

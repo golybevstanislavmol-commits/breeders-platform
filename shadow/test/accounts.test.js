@@ -36,8 +36,8 @@ test('В зеркале ровно шесть ролей, профиль вла�
     assert.equal(roles.allowed(role,'/account',true),false);
     assert.equal(roles.allowed(role,'/roles',true),role==='admin');
     assert.equal(roles.allowed(role,'/roles',false),role==='admin');
-    assert.equal(roles.allowed(role,'/profile',false),roles.shopper(role));
-    assert.equal(roles.allowed(role,'/profile',true),roles.shopper(role));
+    assert.equal(roles.allowed(role,'/profile',false),roles.shopper(role)||roles.manager(role));
+    assert.equal(roles.allowed(role,'/profile',true),roles.shopper(role)||roles.manager(role));
     assert.equal(roles.allowed(role,'/club',false),role==='applicant');
     assert.equal(roles.allowed(role,'/club',true),role==='applicant');
   }

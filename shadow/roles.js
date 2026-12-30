@@ -10,7 +10,8 @@ const valid=role=>typeof role==='string'&&Object.hasOwn(roles,role);
 const loginName=role=>valid(role)&&role!=='admin'?'shadow.'+role:'';
 const title=role=>valid(role)?roles[role]:'';
 const shopper=role=>role==='breeder'||role==='owner';
-const staff=role=>['admin','lead','manager'].includes(role);
+const manager=role=>role==='manager'||role==='lead';
+const staff=role=>role==='admin'||manager(role);
 const home=role=>valid(role)?({
   admin:'/account',lead:'/team',manager:'/',applicant:'/application',
   breeder:'/account',owner:'/account'
@@ -23,7 +24,7 @@ function allowed(role,path,post,query){
   if(path==='/roles')return role==='admin';
   if(path==='/account')return !post;
   if(path==='/club')return role==='applicant';
-  if(path==='/profile')return shopper(role);
+  if(path==='/profile')return shopper(role)||manager(role);
   if(!post&&path==='/')return true;
   if(query)return !post&&(staff(role)||shopper(role)&&
     (!query.has('kind')||role===query.get('kind')));
@@ -45,4 +46,4 @@ function visible(record,role){
   return !!record&&(role==='admin'||role==='lead'&&['lead','manager'].includes(record.reviewRole)||
     role==='manager'&&record.reviewRole==='manager');
 }
-module.exports={names,valid,loginName,title,shopper,staff,home,shopPaths,shortcuts,allowed,visible};
+module.exports={names,valid,loginName,title,shopper,manager,staff,home,shopPaths,shortcuts,allowed,visible};

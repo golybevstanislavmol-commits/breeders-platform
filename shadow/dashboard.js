@@ -17,7 +17,9 @@ function links(entries){
     <span><b>${name}</b>${description&&html`<small>${description}</small>`}</span>${icon('chevron-right',18)}</a>`)}</div>`;
 }
 const labels={pending:'На рассмотрении',approved:'Одобрена',rejected:'Отклонена'};
-function staff({role},store,applicationBox){
+function staff(profile,store,applicationBox){
+  const {role,defaultsSaved}=profile;
+  delete profile.defaultsSaved;
   const {recent,total,issues}=summary(store);
   const discrepancy=issues.find(i=>i.invoice);
   const latest=recent[0];
@@ -28,9 +30,10 @@ function staff({role},store,applicationBox){
     mast('/cjm','git-compare-arrows','Документы 1С','Сверка с 1С','Проверить данные сайта и 1С')):
     lead?mast('/team','users','Заказы отдела','Всего заказов · '+total,'Сводка по статусам'):
       mast('/manager/v2-orders','circle-plus','Работа с клиентом','Создать заказ','Подобрать товары и серии');
-  return html`${focus}
+  return html`${defaultsSaved&&html`<p class="ll-hint" role="status">Настройки заказов сохранены.</p>`}${focus}
     <h2>Разделы</h2>
     ${links([
+      roles.manager(role)&&['/profile','settings','Настройки заказов','Склад и менеджер 1С по умолчанию'],
       ['/','list-ordered','Общий архив','Поиск по клиенту, номеру сайта или 1С'],
       ['/applications','clipboard-list','Заявки в клуб',labels[submission?.status]||'Проверить анкеты'],
       admin&&['/team','users','Заказы отдела','Сводка по статусам'],

@@ -59,7 +59,7 @@ function pickupOptions(cfg, previous, linked) {
 }
 
 function orderFields(previous,linked,managers=[],actorId,desk) {
-  const current=previous.orderWarehouse || (linked && require('./onec/orderRouting').warehouse(previous));
+  const current=desk?.defaults?.warehouse?.id || previous.orderWarehouse || (linked && require('./onec/orderRouting').warehouse(previous));
   const available=desk?desk.warehouses.map(w=>[w.id,w.name]):stores.filter(([id])=>require('./onec/intake').warehouseFor(id));
   return html`<section class="df-box"${desk&&" data-approved-only"}>
     <h2><span>2</span>Данные заказа</h2>
@@ -69,7 +69,6 @@ function orderFields(previous,linked,managers=[],actorId,desk) {
         ${!managers.some(m=>m.id===actorId)&&html`<option value="" disabled selected>Выберите менеджера</option>`}
         ${managers.map(m=>html`<option value="${m.id}:${m.revision}" ${m.id===actorId&&'selected'}>${m.name}</option>`)}
       </select>
-      ${desk?.managerPreview&&html`<small>Выберите, в роли кого проверить заказ. После сохранения выбор останется до выхода из кабинета.</small>`}
       ${!desk&&html`<small>Укажем в заказе и счёте 1С. При первом заказе закрепим за ним клиента, если ответственного ещё нет.</small>`}
     </label>`}
     ${desk&&!managers.length&&html`<p class="df-warning">Нет менеджеров с действующей привязкой к 1С.</p>`}
@@ -79,6 +78,12 @@ function orderFields(previous,linked,managers=[],actorId,desk) {
         ${available.map(([id,name])=>html`<option value="${id}" ${current===id&&'selected'}>${name}</option>`)}
       </select>
     </label>
+    ${desk?.defaults&&html`<small class="desk-defaults">
+      <span role="status" ${desk.remember&&'data-remember'}>${desk.defaults.stale?'Склад или привязка менеджера изменились. Обновите настройки.':
+        desk.remember?'Первый выбор склада и менеджера сохраним для новых заказов.':
+        desk.defaults.first?'Склад и менеджера можно задать в профиле.':'Изменения действуют только для этого заказа.'}</span>
+      <a href="/profile" target="_blank" rel="noopener">Настройки заказов ↗</a>
+    </small>`}
     ${desk&&html`<small id="df-stock-info" data-at="${desk.inventoryAt}"></small>`}
     <small>${desk?'Склад определяет остатки и доступные серии. Пункт выдачи выбирается отдельно.':linked?'Склад зафиксирован в проведённом заказе 1С.':'Резерв оформляется на выбранном складе. Пункт выдачи и маршрут выбираются отдельно.'}</small>
   </section>`;

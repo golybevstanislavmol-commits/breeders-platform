@@ -31,10 +31,31 @@
     go(warehouse);
     warehouse.reportValidity();
   },{capture:true});
-  const managerHint=form.elements.order_manager?.parentElement.querySelector('small');
-  if(managerHint){
-    managerHint.textContent='Ответственный в 1С закрепится после сохранения заказа до выхода из кабинета.';
-    settings.append(managerHint);
+  const first=settings.querySelector('[data-remember]');
+  if(first){
+    const manager=form.elements.order_manager;
+    let saving=false;
+    async function remember(){
+      if(saving||settings.hidden||!warehouse.value||manager&&!manager.value)return;
+      saving=true;
+      first.textContent='Сохраняем выбор…';
+      try{
+        const body=new URLSearchParams({token:form.elements.token.value,action:'remember',
+          orderWarehouse:warehouse.value,order_manager:manager?.value||''});
+        const response=await fetch('/profile',{method:'POST',body,keepalive:true,redirect:'error'});
+        if(!response.ok)throw Error('defaults');
+        const {saved}=await response.json();
+        first.textContent=saved?'Первый выбор сохранён. Дальнейшие изменения действуют только для этого заказа.':
+          'В профиле уже есть настройки. Изменения действуют только для этого заказа.';
+        warehouse.removeEventListener('change',remember);
+        manager?.removeEventListener('change',remember);
+      }catch{
+        first.textContent='Не удалось сохранить выбор. Проверьте настройки в профиле.';
+        saving=false;
+      }
+    }
+    warehouse.addEventListener('change',remember);
+    manager?.addEventListener('change',remember);
   }
   const find=el('client');
   if(find){

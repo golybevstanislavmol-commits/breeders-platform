@@ -194,6 +194,7 @@ function web({store,desk,status,catalog=()=>null,audit=()=>null,inspection=()=>n
     if(link&&!roles.valid(link))return send(404);
     if(!training&&!post&&!session&&path==='/roles')return send(200,views.chooser());
     if(!session&&link)return send(200,loginPage(false,null,link));
+    if(!training&&!session&&!post&&path==='/profile')return send(200,loginPage(false,null,null,path));
     if(!session&&desk&&!training&&!post&&(roles.shortcuts.test(path)||path.startsWith(v2.base+'/new?'))){
       const resume=repeats.oldPath(path);
       return resume?send(200,loginPage(false,'manager',null,resume)):send(400);
@@ -210,7 +211,8 @@ function web({store,desk,status,catalog=()=>null,audit=()=>null,inspection=()=>n
       if(b.role!==undefined&&(training||!roles.valid(b.role)))return send(400);
       const review=b.role;
       const dest=checkout&&b.catalog==='manager'?'manager':b.catalog==='auto'?'auto':catalogRole(b.catalog);
-      const resume=dest==='manager'&&b.resume&&(b.resume===v2.base||b.resume.startsWith(v2.base+'/new?'))?repeats.oldPath(b.resume):null;
+      const resume=!dest&&!training&&b.resume==='/profile'?'/profile':
+        dest==='manager'&&b.resume&&(b.resume===v2.base||b.resume.startsWith(v2.base+'/new?'))?repeats.oldPath(b.resume):null;
       failures=failures.filter(t=>now-t<60000);
       if(failures.length+active>=12||active>=3)return send(429,loginPage(true,dest,review,resume));
       let identity;
@@ -225,6 +227,7 @@ function web({store,desk,status,catalog=()=>null,audit=()=>null,inspection=()=>n
         failures.push(now);return send(401,loginPage(true,dest,review,resume));
       }
       if(training)return enter(identity,'/');
+      if(resume==='/profile'&&roles.allowed(identity.role,resume,false))return enter(identity,resume);
       if(dest==='manager')return enter(identity,resume||v2.base);
       if(dest==='auto')return enter(identity,'/catalog');
       return enter(identity,dest?'/catalog?kind='+dest:null);
@@ -265,6 +268,13 @@ function web({store,desk,status,catalog=()=>null,audit=()=>null,inspection=()=>n
         res.setHeader('Content-Security-Policy',res.getHeader('Content-Security-Policy')+"; img-src 'self' "+imgSrc);
       }
       if(path==='/application')return require('./cabinets').application({session:profile,post,b,send,redirect,applicationBox});
+      if(path==='/profile'&&roles.manager(role)){
+        let options;
+        try{options=await desk.options()}
+        catch{return send(503,'Не удалось загрузить склады и менеджеров. Попробуйте ещё раз.','text/plain')}
+        if(session!==sessions.get(sid)||session.expires<=clock())return send(403);
+        return require('./deskDefaults').handle({session,options,store,post,b,send,redirect});
+      }
       if(['/account','/profile','/club'].includes(path)){
         return require('./dashboard').show({path,profile,post,b,store,snapshot:catalog(),applicationBox,send,
           redirect:to=>{
@@ -356,6 +366,7 @@ function web({store,desk,status,catalog=()=>null,audit=()=>null,inspection=()=>n
         }
         const options=await deskView.optionsFor(desk);
         if(!current())return send(403);
+        options.defaults=require('./deskDefaults').resolve(store,session,options);
         res.setHeader('Content-Security-Policy',res.getHeader('Content-Security-Policy')+
           "; script-src 'self'; connect-src 'self'; img-src "+imgSrc);
         return send(200,deskView.page(options,session,client,repeat));

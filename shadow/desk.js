@@ -20,12 +20,13 @@ function page(options,session,client=null,repeat=null){
   const settings=options.settings;
   const managers=options.managers||[];
   const own=managers.find(m=>m.id&&m.id===Number(session.identity?.id));
-  const pinned=session.role==='manager'?(own||session.profile?.actor):null;
+  const pinned=session.role==='manager'?own:null;
   const changing=repeat?.editVersion;
-  const actorId=pinned?.id??(changing?repeat.details.onec_manager_id:own?.id);
+  const defaults=changing?null:options.defaults;
+  const actorId=pinned?.id??(changing?repeat.details.onec_manager_id:defaults?.manager?.id??own?.id);
   session.forms.set(key,{pickup,settings,repeat:repeat?.id,editVersion:changing,subject:repeat&&client?.subject,actor:pinned?.value});
   const cfg={courier:true,slots:[],payments:['qr_cash','online'],...settings,
-    shadow:{...options,pinned,changing,managerPreview:session.role==='manager'&&!pinned},
+    shadow:{...options,pinned,changing,defaults,remember:defaults?.first&&!repeat},
     pickup:!!pickup.length,pickup_points:pickup.map(p=>p.point),pickup_locations:pickup.map(p=>({...p,enabled:true}))};
   if(!cfg.pickup)cfg.courier=true;
   return frame(html`<div class="desk-title"><h1 class="h1">${changing?'Изменить заказ':'Создать заказ'}</h1>
@@ -98,7 +99,7 @@ async function order({b,session,sid,store,desk,snapshot,checkout}){
     return {error:'Укажите пункт самовывоза или адрес доставки.'};
   if(date&&(!validDay(date)||date<moscowDay()))return {error:'Проверьте дату доставки.'};
   if(!entry.settings&&!['qr_cash','online'].includes(b.payment))return {error:'Выберите способ оплаты.'};
-  const actor=session.role==='manager'&&(entry.actor||session.profile?.actor?.value);
+  const actor=session.role==='manager'&&entry.actor;
   if(actor&&b.order_manager&&b.order_manager!==actor)return {error:'Ответственный не соответствует роли менеджера.'};
   if(!['me','other',undefined].includes(b.who))return {error:'Проверьте получателя.'};
   if((b.onec_comment||'').length>2000||(b.onec_delivery||'').length>2000)
@@ -152,12 +153,6 @@ async function order({b,session,sid,store,desk,snapshot,checkout}){
   record.id=entry.editVersion?entry.repeat:b.key;
   record.buyerSubject=selected.subject||b.subject;
   if(entry.repeat&&!entry.editVersion)record.repeatedFrom=entry.repeat;
-  if(session.role==='manager'&&verified.manager){
-    session.profile??={};
-    if(session.profile.actor&&session.profile.actor.value!==verified.manager.value)
-      return {error:'Ответственный не соответствует роли менеджера.'};
-    session.profile.actor=verified.manager;
-  }
   return {record};
 }
 async function submit(ctx){
@@ -174,7 +169,11 @@ async function submit(ctx){
     if(entry.editVersion){
       if(!store.reviseTrial(result.record,entry.editVersion))
         return {error:'Заказ уже изменён. Откройте последнюю версию и проверьте состав.'};
-    }else store.saveTrial({...result.record,reviewRole:session.role||'admin'});
+    }else{
+      const created=store.saveTrial({...result.record,reviewRole:session.role||'admin'});
+      // A submission can arrive before the first-selection request.
+      if(created&&!entry.repeat)require('./deskDefaults').rememberOrder(store,session,result.record);
+    }
     entry.done={url:base+'/'+result.record.id};
     return entry.done;
   }).finally(()=>{delete entry.pending;if(!entry.done)delete entry.digest});

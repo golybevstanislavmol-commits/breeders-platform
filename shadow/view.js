@@ -106,6 +106,7 @@ function login({error=false,training,catalogKind,review,resume}={}) {
     <div class="ll-bubble">${icon('user-round',26)}</div>
     <h1>${live?(review==='admin'?'Вход администратора':'Вход в ЛигаЛап'):'Закрытый доступ'}</h1>
     ${review&&html`<p class="catalog-destination">Кабинет · ${roles.title(review)}</p>`}
+    ${resume==='/profile'&&html`<p class="catalog-destination">Настройки профиля</p>`}
     ${catalogKind&&html`<p class="catalog-destination">${catalogKind==='manager'?'Заказ менеджера':catalogKind==='auto'?'Каталог':'Каталог · '+(catalogKind==='owner'?'Владелец':'Заводчик')}</p>`}
     ${modeBadge(training,'Учебная версия')}
     <p>${live?(local?'Введите пароль, выданный администратором теневой версии.':

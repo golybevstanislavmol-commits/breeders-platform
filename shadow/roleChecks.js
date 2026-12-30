@@ -11,7 +11,7 @@ const dashboard=require('./dashboard');
 // Nothing from this fixture is used for HTTP access. A private, disposable
 // profile store checks issuance, authentication, the inbox and revocation.
 // Do not accept a store, session, password or source lookup from the caller.
-async function isolatedAccess(){
+async function isolatedAccess(options){
   const sandbox=require('./store').openStore(':memory:',randomBytes(32).toString('base64url'));
   try{
     const admin={role:'admin',id:randomUUID(),epoch:'1'};
@@ -48,12 +48,36 @@ async function isolatedAccess(){
     cabinets.application({session:applicant,applicationBox,post:false,send:(code,body)=>{
       applicationReview=submitted&&reviewed&&code===200&&body.includes('Одобрена')&&body.includes('Менеджер');
     }});
+    // Use the current read-only directory with disposable identities. Check
+    // both freshly opened order forms and the profile after signing in again.
+    const defaults=require('./deskDefaults');
+    const orderDefaults={};
+    for(const role of ['manager','lead']){
+      const first=options.managers[0],warehouse=options.warehouses[0];
+      const other=options.managers.at(-1),alternate=options.warehouses.at(-1);
+      if(!first||!warehouse){orderDefaults[role+'Defaults']=false;continue}
+      const ctx={store:sandbox,session:{role,identity:identities.get(role),profile:{},token:randomUUID()},options};
+      const remember=(m,w,action='remember')=>defaults.handle({...ctx,post:true,
+        b:{action,token:ctx.session.token,order_manager:m.value,orderWarehouse:w.id},
+        send:(code,body)=>code===200&&JSON.parse(body).saved,redirect:path=>path==='/account'});
+      const selected=(body,m,w)=>body.includes('value="'+m.value+'" selected')&&
+        body.includes('value="'+w.id+'" selected');
+      const checkPair=(m,w)=>{
+        const prefs=defaults.resolve(sandbox,ctx.session,options);
+        const page=require('./desk').page({...options,defaults:prefs},ctx.session);
+        return selected(page,m,w)&&defaults.handle({...ctx,post:false,send:(code,body)=>code===200&&selected(body,m,w)});
+      };
+      const autosaved=remember(first,warehouse);
+      ctx.session={role,identity:await api.login(loginName(role),issued.get(role)),profile:{},token:randomUUID()};
+      orderDefaults[role+'Defaults']=autosaved&&checkPair(first,warehouse)&&
+        remember(other,alternate,'save')&&!remember(first,warehouse)&&checkPair(other,alternate);
+    }
     const manager=identities.get('manager');
     const b={action:'revoke',role:'manager',version:manager.version,token:session.token};
     const revoked=api.manage({session,post:true,b,send:()=>false,redirect:to=>to==='/roles'});
     const revocation=revoked&&!await api.current(manager)&&!await api.login(manager.id,issued.get('manager'))&&
       await api.current(identities.get('lead'));
-    return {singleRole,applicationReview,revocation};
+    return {singleRole,applicationReview,revocation,...orderDefaults};
   }finally{sandbox.close()}
 }
 
@@ -61,8 +85,8 @@ function accountPage(role,store,snapshot,token){
   const profile={role,token,personal:{entries:[],favorites:[]},favorites:[]};
   const pages={
     admin:['/roles','/team','/cjm','/applications'],
-    lead:['/team','/applications','/manager/v2-orders'],
-    manager:['/applications','/manager/v2-orders'],
+    lead:['/team','/applications','/manager/v2-orders','/profile'],
+    manager:['/applications','/manager/v2-orders','/profile'],
     applicant:['/application','/club'],
     breeder:['/profile','/catalog','/cart','/purchases'],
     owner:['/profile','/catalog','/cart','/purchases']
@@ -75,7 +99,8 @@ function accountPage(role,store,snapshot,token){
 }
 
 async function check({desk,store,snapshot,status,checkout}){
-  const token=randomUUID(),out=await isolatedAccess();
+  const options=await require('./desk').optionsFor(desk);
+  const token=randomUUID(),out=await isolatedAccess(options);
   for(const role of names)out[role+'Account']=accountPage(role,store,snapshot,token);
   const sample=store.get('100')||store.list('',1).rows[0];
   out.orderDetail=!!sample&&names.filter(staff).every(role=>{
@@ -84,7 +109,6 @@ async function check({desk,store,snapshot,status,checkout}){
     return page.includes('Заказ № '+sample.id)&&page.includes('class="ll-nav"')&&
       (role==='admin'||!page.includes('/draft')&&!page.includes('href="/cjm"'));
   });
-  const options=await require('./desk').optionsFor(desk);
   const orderPage=views.list({status,...store.list('',1),token,role:'admin'});
   out.admin=orderPage.includes('href="/cjm"')&&orderPage.includes('href="/orders/');
   cabinets.team({store,status,session:{role:'lead',token},send:(code,body)=>{

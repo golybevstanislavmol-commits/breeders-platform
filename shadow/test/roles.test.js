@@ -15,7 +15,7 @@ function fixture(t){
   store.publish({count:1,readOnly:true,source:'test'},new Date().toISOString());
   const snapshot=build({expected:1,source:'test',readOnly:true,rows:[{id:4,sku:'ABC',name:'Тест',pack:'1 кг',brand:'Тест',
     cents:11000,linked:true,onec_ref:randomUUID(),onec_pack:randomUUID(),onec_units:1}]},'test',Date.now());
-  const desk={options:async()=>({pickup:[],warehouses:[{id:'Москва',name:'Москва'}],managers:[{name:'Тест',value:'1:0'}]})};
+  const desk={options:async()=>({pickup:[],warehouses:[{id:'Москва',name:'Москва'}],managers:[{name:'Тест',id:1,revision:0,value:'1:0'}]})};
   const status={...store.status(),owner:true,readOnly:true,training:false,matched:true};
   return {store,desk,snapshot,status};
 }
@@ -178,7 +178,7 @@ test('Проверка выпуска не публикует данные кл�
   t.after(()=>checkout.close());
   const flags=await require('../roleChecks').check({...ctx,checkout});
   assert.deepEqual(Object.keys(flags).sort(),[...roles.names,...roles.names.map(role=>role+'Account'),
-    'orderDetail','ownerProfile','breederProfile','ownerPurchase','breederPurchase','ownerSupply','breederSupply','applicationReview','isolated','singleRole','revocation'].sort());
+    'managerDefaults','leadDefaults','orderDetail','ownerProfile','breederProfile','ownerPurchase','breederPurchase','ownerSupply','breederSupply','applicationReview','isolated','singleRole','revocation'].sort());
   for(const [key,v] of Object.entries(flags))assert.equal(v,true,key);
   for(const role of roles.names)assert.equal(ctx.store.profiles.get(role),null);
   assert.deepEqual(ctx.store.status().count,1);

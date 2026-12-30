@@ -50,7 +50,7 @@
         }
         if(opened&&line.querySelector('details'))line.querySelector('details').open=true;
       });
-      cart.querySelectorAll(':scope > .shop-note,:scope > [role=alert]').forEach(el=>el.remove());
+      cart.querySelectorAll(':scope > .shop-note,:scope > .shop-notice,:scope > [role=alert]').forEach(el=>el.remove());
       cart.prepend(...next.querySelectorAll(':scope > .shop-note'));
       cart.querySelector('.shop-bar>div').replaceWith(next.querySelector('.shop-bar>div'));
     }else cart.replaceChildren(...next.children);

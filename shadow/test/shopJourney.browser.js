@@ -25,7 +25,11 @@ async function shop(t){
   const desk={warehouses:[{id:'Варшавка',name:'Москва'}],availability:()=>({stocks,at:snapshot.at}),
     options:async()=>({pickup:[{point:'Варшавка',city:'Москва',address:'Тестовая, 5'}]})};
   const owner={role:'admin',id:'1',epoch:'1'};
-  const access={login:async()=>null,current:async identity=>identity.id===owner.id&&identity.epoch===owner.epoch};
+  const adminPassword=randomUUID();
+  const access={
+    login:async(phone,pw)=>phone.replace(/\D/g,'')==='79990000001'&&pw===adminPassword?owner:null,
+    current:async identity=>identity.id===owner.id&&identity.epoch===owner.epoch
+  };
   const server=web({store,catalog:()=>snapshot,status:()=>({}),access,desk});
   await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
   const origin='http://127.0.0.1:'+server.address().port;
@@ -36,7 +40,7 @@ async function shop(t){
   });
   t.after(()=>browser.close());
   const api=create({profiles:store.profiles,access,expire(){}});
-  async function login(t,role,mobile){
+  async function login(t,role,mobile,viaAdmin=false){
     const session={identity:owner,role:'admin',token:randomUUID()};
     const b={role,action:'issue',version:store.profiles.get(role)?.version||'none'};
     const html=api.manage({session,b,post:true,send:(code,body)=>{assert.equal(code,200);return body}});
@@ -47,10 +51,15 @@ async function shop(t){
     const page=await context.newPage(),errors=[];
     context.on('weberror',event=>errors.push(event.error().message));
     const press=el=>mobile?el.tap():el.click({noWaitAfter:true});
-    await page.goto(origin+'/catalog?kind='+role);
-    await page.locator('.login input[name=phone]').fill('shadow.'+role);
-    await page.locator('.login input[name=password]').fill(password);
+    await page.goto(origin+(viaAdmin?'/preview':'/catalog?kind='+role));
+    await page.locator('.login input[name=phone]').fill(viaAdmin?'+79990000001':'shadow.'+role);
+    await page.locator('.login input[name=password]').fill(viaAdmin?adminPassword:password);
     await press(page.locator('.login button'));
+    if(viaAdmin){
+      await press(page.locator('.ll-preview-roles button[value="'+role+'"]'));
+      await press(page.locator('[data-home="'+role+'"] .ll-welcome a'));
+      await page.locator('.ll-preview-bar').waitFor();
+    }
     await page.locator('.dc-grid').waitFor();
     return {page,press,errors};
   }
@@ -82,11 +91,11 @@ async function held(page,url,first,during){
   }finally{gate.resolve()}
 }
 
-test('От поиска до пробной покупки с изменением корзины',async t=>{
+test('Войти как · от поиска до пробной покупки и повтора при медленной загрузке',async t=>{
   const {origin,login}=await shop(t);
   for(const role of ['owner','breeder'])for(const mobile of [true,false]){
     await t.test(role+' · '+(mobile?'390 touch':'1440 desktop'),async t=>{
-      const {page,press,errors}=await login(t,role,mobile);
+      const {page,press,errors}=await login(t,role,mobile,true);
       const pane=id=>page.locator('[data-item="'+id+'"]:not([hidden])');
       await page.locator('.dc-search [name=q]').fill('Корм');
       await press(page.locator('.dc-search [type=submit]'));
@@ -152,6 +161,43 @@ test('От поиска до пробной покупки с изменение
       await press(page.locator('.ll-nav [data-section=cart]'));
       await page.getByText('Корзина пуста',{exact:true}).waitFor();
       assert.equal(await page.locator('.ll-cart-count').textContent(),'');
+
+      // Cold history navigation. Lock both CSS and fonts until the first
+      // hit target has appeared. Late font delivery must not move the tap.
+      const gate=Promise.withResolvers();
+      const assets=/\/(?:style\.css|brand\/\w+\.woff2)(?:\?.*)?$/;
+      await page.route(assets,async route=>{await gate.promise;await route.continue()});
+      const repeat=page.getByRole('button',{name:'Повторить заказ'});
+      await page.goto(origin+'/purchases',{waitUntil:'commit'});
+      let before;
+      try{
+        await page.locator('.ll-preview-bar').waitFor({state:'attached'});
+        await repeat.waitFor({state:'attached'});
+        before=await repeat.boundingBox();
+        assert.ok(before?.height>=44,'Кнопка повтора доступна сразу в окончательном размере');
+        // Wait through the short block period of font-display: optional.
+        await page.waitForFunction(()=>document.fonts.status==='loading');
+        await page.evaluate(()=>new Promise(resolve=>setTimeout(resolve,250)));
+      }finally{gate.resolve()}
+      await page.evaluate(()=>document.fonts.ready.then(()=>true));
+      assert.deepEqual(await repeat.boundingBox(),before,'Кнопка не уезжает после загрузки шрифта');
+      await page.unroute(assets);
+      const posted=posts.length;
+      await press(repeat);
+      await page.waitForURL(cart);
+      await totals(page,7,1700);
+      assert.equal(posts.length,posted+1);
+      assert.equal(await qty(2).inputValue(),'4');
+      assert.equal(await qty(3).inputValue(),'3');
+      assert.match(await page.locator('.shop-notice').innerText(),/2 из 2/);
+      await more(3);
+      await totals(page,8,2000);
+      assert.equal(await page.locator('.shop-notice').count(),0);
+      await press(line(3).locator('.shop-remove'));
+      await totals(page,4,800);
+      await press(line(2).locator('.shop-remove'));
+      await page.getByText('Корзина пуста',{exact:true}).waitFor();
+      assert.equal(await page.locator('.shop-notice').count(),0);
       assert.deepEqual(errors,[]);
     });
   }
@@ -191,4 +237,28 @@ test('Удаление со старым количеством в другой 
   await page.reload();
   await page.getByText('Корзина пуста',{exact:true}).waitFor();
   assert.deepEqual(errors,[]);
+});
+
+test('Уведомление о повторе исчезает при удалении единственной позиции',async t=>{
+  const {origin,login}=await shop(t);
+  for(const role of ['owner','breeder'])for(const mobile of [true,false]){
+    await t.test(role+' · '+(mobile?'390 touch':'1440 desktop'),async t=>{
+      const {page,press,errors}=await login(t,role,mobile);
+      await press(page.locator('[data-item="3"] .dc-add button'));
+      await page.locator('[data-item="3"] .dc-step').waitFor();
+      await press(page.locator('.ll-nav [data-section=cart]'));
+      await press(page.locator('.shop-buy'));
+      await press(page.getByRole('button',{name:'Подтвердить пробный заказ'}));
+      await page.waitForURL(origin+'/purchases');
+      await press(page.getByRole('button',{name:'Повторить заказ'}));
+      await page.waitForURL(origin+'/cart');
+      const notice=page.getByText(/Перенесено позиций из заказа/);
+      assert.match(await notice.innerText(),/1 из 1/);
+      await totals(page,1,300);
+      await press(page.locator('.shop-remove'));
+      await page.getByText('Корзина пуста',{exact:true}).waitFor();
+      assert.equal(await notice.count(),0);
+      assert.deepEqual(errors,[]);
+    });
+  }
 });

@@ -3,7 +3,7 @@
 // Only the catalogue, warehouses, stock snapshot and pickup list are shared.
 const http=require('node:http');
 const {once}=require('node:events');
-const {randomBytes}=require('node:crypto');
+const {randomBytes,createHash}=require('node:crypto');
 const {loginName}=require('./roles');
 const {rub}=require('./view').helpers;
 const {countText,balanceFor}=require('./catalogView');
@@ -33,7 +33,10 @@ async function check({desk,status,catalog}){
     step='setup';
     store=require('./store').openStore(':memory:',secret());
     const identity={role:'admin',id:secret(),epoch:'1'};
-    const access={login:async()=>null,current:async a=>a.id===identity.id&&a.epoch===identity.epoch};
+    // This principal belongs only to the throwaway loopback server below.
+    const adminSecret=secret();
+    const access={login:async(name,pw)=>name===identity.id&&pw===adminSecret?identity:null,
+      current:async a=>a.id===identity.id&&a.epoch===identity.epoch};
     const accounts=require('./accounts').create({access,profiles:store.profiles,expire(){}});
     app=require('./http').web({store,access,status:()=>state,catalog:()=>snapshot,
       desk:{warehouses,availability:()=>availability,options:async()=>({pickup})}});
@@ -46,11 +49,11 @@ async function check({desk,status,catalog}){
     await once(listener,'listening');
     const port=listener.address().port,origin='http://127.0.0.1:'+port;
     const signal=AbortSignal.timeout(40000);
-    async function journey(kind,mobile,password){
+    async function journey(kind,mobile,password,preview=false){
       let cookie='';
       // Direct loopback only. Never follow a redirect or return a raw response.
       async function visit(name,path,body,redirect,extra){
-        step=kind+'/'+(mobile?'mobile':'desktop')+'/'+name;
+        step=(preview?'preview/':'')+kind+'/'+(mobile?'mobile':'desktop')+'/'+name;
         const headers={origin,cookie,'x-probe':key,...extra};
         headers['sec-ch-ua-mobile']=mobile?'?1':'?0';
         headers['sec-ch-viewport-width']=mobile?'390':'1440';
@@ -66,10 +69,25 @@ async function check({desk,status,catalog}){
           cookie=res.headers['set-cookie']?.[0]?.split(';')[0];
           ensure(cookie);
         }
-        return Buffer.concat(chunks).toString();
+        const html=Buffer.concat(chunks).toString();
+        if(path==='/purchases'){
+          const css=html.match(/<style>([\s\S]*?)<\/style>/)?.[1];
+          ensure(css?.includes('.shop-repeat button')&&css.includes('font-display:optional'));
+          const digest=createHash('sha256').update(css).digest('base64');
+          ensure(res.headers['content-security-policy']?.includes("'sha256-"+digest+"'"));
+        }
+        return html;
       }
       const url='/catalog?kind='+kind;
-      await visit('login','/login',{phone:loginName(kind),password,role:kind,catalog:kind},url);
+      if(preview){
+        await visit('login','/login',{phone:identity.id,password:adminSecret,role:'admin',resume:'/preview'},'/preview');
+        const choices=await visit('choices','/preview');
+        const token=choices.match(/name="token" value="([\w-]{43})"/)?.[1];
+        ensure(token&&choices.includes('name="role" value="'+kind+'"'));
+        await visit('switch','/preview',{token,role:kind,action:'start'},'/account');
+        const home=await visit('home','/account');
+        ensure(home.includes('data-home="'+kind+'"')&&home.includes('class="ll-preview-bar"'));
+      }else await visit('login','/login',{phone:loginName(kind),password,role:kind,catalog:kind},url);
       const listing=await visit('search',url+'&q='+sku,null,null,{'x-ll-catalog':'list'});
       const token=listing.match(/name="token" value="([\w-]{43})"/)?.[1];
       const card=listing.split('data-item="'+id+'"')[1]?.split('class="dc-pane"')[0];
@@ -110,9 +128,23 @@ async function check({desk,status,catalog}){
         receipt.includes(collect?'Самовывоз · ':'Курьером · '+city)&&receipt.includes('Повторить заказ'));
       const empty=await visit('empty','/cart');
       ensure(empty.includes('Корзина пуста')&&!empty.includes('id="line-'));
+      const repeatKey=receipt.match(/name="key" value="([^"]+)"/)?.[1];
+      ensure(repeatKey);
+      await visit('repeat','/cart',{token,kind,action:'repeat',id:'1',key:repeatKey},'/cart');
+      const transferred=await visit('transferred','/cart');
+      cart(transferred,quantity);
+      ensure(/class="shop-cart"[^>]*>\s*<p class="shop-notice"[^>]*>Перенесено позиций из заказа № 1 ·\s*1 из 1/.test(transferred));
+      const update={'x-ll-cart':'update'};
+      const adjusted=await visit('adjusted','/cart',{...fields,action:'less',qty:quantity,expected:quantity},null,update);
+      cart(adjusted,quantity-1);
+      ensure(!adjusted.includes('shop-notice'));
+      const removed=await visit('removed','/cart',{...fields,action:'remove',qty:quantity-1,expected:quantity-1},null,update);
+      ensure(removed.includes('Корзина пуста')&&removed.includes('data-cart-count="0"')&&!removed.includes('shop-notice'));
+      const cleared=await visit('cleared','/cart');
+      ensure(cleared.includes('Корзина пуста')&&!cleared.includes('Перенесено позиций'));
       await visit('logout','/logout',{token},'/');
       return {sku,city,quantity,method:shipping.method,authenticated:true,search:true,stock:true,added:true,updated:true,
-        totals:true,checkout:true,receipt:true,empty:true,logout:true};
+        totals:true,checkout:true,receipt:true,empty:true,repeat:true,noticeCleared:true,logout:true};
     }
     async function both(kind){
       step=kind+'/issue';
@@ -121,7 +153,10 @@ async function check({desk,status,catalog}){
         send:(code,html)=>code===200?html:''});
       const password=issued.match(/<label>Пароль<input value="([\w-]{43})"/)?.[1];
       ensure(password);
-      return {mobile:await journey(kind,true,password),desktop:await journey(kind,false,password)};
+      const mobile=await journey(kind,true,password),desktop=await journey(kind,false,password);
+      await journey(kind,true,password,true);
+      await journey(kind,false,password,true);
+      return {mobile,desktop,preview:true};
     }
     return {ok:true,owner:await both('owner'),breeder:await both('breeder')};
   }catch{

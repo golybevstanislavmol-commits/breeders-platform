@@ -8,8 +8,7 @@ const roles=require('./roles');
 const catalogPreferences=require('./catalogPreferences');
 const repeats=require('./deskRepeat');
 const v2=require('./v2Checkout');
-const css=['style.css','shop.css','cabinets.css','shell.css','theme.css','actingView.css','history.css',
-  'layout.css','catalog.css','shopCity.css','filterAdmin.css'].map(path=>fs.readFileSync(__dirname+'/'+path,'utf8')).join('\n');
+const {css,purchasesHash}=require('./styles');
 const catalogClient=fs.readFileSync(__dirname+'/catalogClient.js','utf8');
 const brandAssets=new Map([
   ['/cartClient.js',{type:'text/javascript',body:fs.readFileSync(__dirname+'/cartClient.js')}],
@@ -99,7 +98,8 @@ function web({store,desk,history,status,catalog=()=>null,photos,audit=()=>null,i
     const sourceFilter=history&&req.method==='GET'&&req.url.match(/^\/history(?:\?source=(site|all|archive))?$/);
     const path=historyFilter?'/purchases':sourceFilter?'/':req.url,host=String(req.headers.host||'').toLowerCase();
     res.setHeader('Cache-Control','no-store, private');
-    res.setHeader('Content-Security-Policy',"default-src 'none'; style-src 'self'; font-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'");
+    const styleHash=path==='/purchases'?" 'sha256-"+purchasesHash+"'":"";
+    res.setHeader('Content-Security-Policy',"default-src 'none'; style-src 'self'"+styleHash+"; font-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'");
     // Authorise only the scripts rendered with this response. The catalogue
     // separately permits same-origin requests for its filtered fragments.
     function scriptNonce(){

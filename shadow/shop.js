@@ -300,11 +300,12 @@ async function handle({session,orderAccess,orders,role,kind,path,post,b,snapshot
   const cart=priced();
   const showCart=(error,status=409)=>{
     const view=html`<div class="shop-cart" data-cart-count="${size(session)}" data-warehouse="${session.orderWarehouse}">
+      ${!post&&path==='/cart'&&state.lines.size>0&&state.notice}
       ${error&&html`<p role="alert">${error}</p>`}
       ${cartView({cart:cartUpdate||orderWarehouse!==session.orderWarehouse?priced():cart,kind,hidden})}</div>`;
     if(cartUpdate)return active()?send(error?status:200,view.content):send(403);
-    return page('Корзина',html`${picker(session,'/cart',cityNonce)}${state.notice}${view}
-      ${cityNonce&&html`<script src="/cartClient.js?v=1" nonce="${cityNonce}" defer></script>`}`,error?status:200);
+    return page('Корзина',html`${picker(session,'/cart',cityNonce)}${view}
+      ${cityNonce&&html`<script src="/cartClient.js?v=2" nonce="${cityNonce}" defer></script>`}`,error?status:200);
   };
   if(!post&&path==='/cart'){
     const result=showCart();
@@ -351,6 +352,7 @@ async function handle({session,orderAccess,orders,role,kind,path,post,b,snapshot
       else return showCart('Укажите от 1 до 999 упаковок.',422);
     }else return send(400);
     delete state.quote;
+    delete state.notice;
     storage?.save();
     if(cartUpdate)return showCart();
     return redirect(results?results+'#product-'+id:'/cart');

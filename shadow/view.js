@@ -82,11 +82,16 @@ function activeTab(title){
   return ({'Мои заказы':'purchases','Заказы':'orders','Заказы отдела':'orders','Карточка заказа':'orders',
     'Вступление в клуб':'apply','Моя заявка':'apply','Клуб ЛигаЛап':'club','Создать заказ':'create'})[title]||'account';
 }
+// Only static, CSP-hashed application styles are trusted as markup here.
+const purchaseStyles=html`<link rel="preload" as="font" type="font/woff2" href="/brand/cyrillic.woff2" crossorigin>
+<link rel="preload" as="font" type="font/woff2" href="/brand/latin.woff2" crossorigin>
+<style>${new Markup(require('./styles').purchases)}</style>`;
+const sharedStyles=html`<link rel="stylesheet" href="/style.css">`;
 function frame(title, content, token, canCreate=false, role, count=0, active=activeTab(title), head) {
   return html`<!doctype html>
 <html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="robots" content="noindex,nofollow"><meta name="referrer" content="same-origin">
-<title>${title} · ЛигаЛап</title>${head}<link rel="stylesheet" href="/style.css"></head>
+<title>${title} · ЛигаЛап</title>${head}${title==='Мои заказы'?purchaseStyles:sharedStyles}</head>
 <body class="ll-page" data-view="${active}"><a class="skip" href="#content">К содержанию</a>
 ${header(role,token,currentSection(title,active,role),count)}
 ${token&&!role&&html`<nav class="wrap actions"><a href="/">Заказы</a><a href="/catalog">Каталог</a><a href="/cjm">Сверка CJM</a></nav>`}

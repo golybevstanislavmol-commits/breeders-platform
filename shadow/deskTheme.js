@@ -168,9 +168,14 @@
     controls[(index+controls.length+(e.key==='ArrowDown'?1:-1))%controls.length].focus();
   },true);
 
+  const highlights=new Set(document.querySelector('[data-filter-highlights]')?.dataset.filterHighlights.split(' ').filter(Boolean));
   new MutationObserver(()=>{
     const field=document.querySelector('#df-filters .brand-search');
     if(field&&!field.previousElementSibling?.matches('.dd-search'))field.before(icon('search'));
+    for(const section of document.querySelectorAll('#df-filters .df-filter-groups fieldset')){
+      const key=section.querySelector('[name]')?.name;
+      section.classList.toggle('df-highlight',highlights.has(key==='wmin'?'pack':key));
+    }
   }).observe(document.querySelector('#df-filters .df-filter-groups'),{childList:true});
 
   function decorateCart(row){

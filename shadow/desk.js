@@ -30,7 +30,7 @@ function page(options,session,client=null,repeat=null){
     shadow:{...options,working,pinned,changing,defaults,remember:defaults?.first&&!repeat},
     pickup:!!pickup.length,pickup_points:pickup.map(p=>p.point),pickup_locations:pickup.map(p=>({...p,enabled:true}))};
   if(!cfg.pickup)cfg.courier=true;
-  return frame(html`<div class="desk-title"><h1 class="h1">${changing?'Изменить заказ':'Новый заказ'}</h1>
+  return frame(html`<div class="desk-title" data-filter-highlights="${(options.filterHighlights||[]).join(' ')}"><h1 class="h1">${changing?'Изменить заказ':'Новый заказ'}</h1>
     <a href="${base}">${changing?'Новый заказ':'Начать заново'}</a></div>
     <section class="desk-check" id="desk-check" hidden aria-live="polite">
       <b>${changing?'Проверить перед изменением':'Проверить перед созданием'}</b><span></span>

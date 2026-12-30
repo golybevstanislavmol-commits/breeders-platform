@@ -31,13 +31,17 @@ const description=p=>clean(p.description).split(/\r?\n/).filter(line=>!trade.tes
 
 // POST/redirect/GET keeps the active search and page after a quantity change.
 // Only reconstruct a local catalogue path. Never redirect to a submitted URL.
-const resultKeys=new Set(['kind','q','brand','category','pet','stock','price','photo','sort','page','view']);
+const resultKeys=new Set(['kind','q','qs','fix','wmin','wmax','vml','pmin','pmax','stock','price','photo','sort','page','view']);
+const multiKeys=new Set(require('../src/catalog').FILTER_KEYS);
 function catalogReturn(search,kind){
   if(typeof search!=='string'||search.length>3450)return null;
   const params=new URLSearchParams(search);
   if(params.get('kind')!==kind)return null;
   for(const [k,v] of params){
-    if(!resultKeys.has(k)||v.length>120||params.getAll(k).length!==1)return null;
+    const custom=/^fx_[a-f0-9]{16}$/.test(k);
+    if(custom&&!/^[a-f0-9]{16}$/.test(v))return null;
+    const multi=custom||multiKeys.has(k);
+    if(!multi&&!resultKeys.has(k)||v.length>120||params.getAll(k).length>(multi?30:1))return null;
   }
   const path='/catalog?'+params.toString();
   return path.length<=3500?path:null;

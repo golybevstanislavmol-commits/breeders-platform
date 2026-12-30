@@ -244,6 +244,49 @@ async function cityCheck({snapshot,availability,role,token,pack,options,cities})
 }
 // Fixed control queries only. The private verifier never gets page content,
 // product identifiers from the mirror, or any session/identity material.
+// Exercise a different filter configuration without touching the published
+// snapshot, accounts or persistent settings. Only return flags and counts.
+function filterChecks(snapshot){
+  const search=require('./catalogSearch');
+  const rows=search.settings(snapshot);
+  const available=rows.filter(row=>row.canFilter);
+  const extra=available.filter(row=>row.key.startsWith('fx_'));
+  const sample=extra.filter(row=>row.valuesCount>1&&row.canDetail).sort((a,b)=>b.count-a.count)[0];
+  const admin=require('./filterAdmin').page({rows,token:randomUUID(),revision:'local',nonce:randomUUID()});
+  const result={settings:rows.length,available:available.length,extra:extra.length,
+    visible:rows.filter(row=>row.enabled).length,
+    editor:rows.length>0&&rows.every(r=>admin.includes('data-key="'+r.key+'"'))&&
+      names.every(role=>allowed(role,'/admin/catalog-filters',true)===(role==='admin')),
+    configured:false,detail:false,owner:false,breeder:false};
+  if(!sample)return result;
+  const {key}=sample;
+  const items=snapshot.products.filter(p=>p.features?.some(([k])=>search.featureKey(k)===key));
+  const stride=Math.max(1,Math.floor(items.length/80));
+  const isolated={...snapshot,products:items.filter((_,i)=>i%stride===0).slice(0,100)};
+  const initial=search.settings(isolated);
+  const enabled=[{key,enabled:true,highlight:true,detail:true}];
+  search.configure(isolated,enabled);
+  const listing=search.search(isolated,'owner',{});
+  const group=listing.groups[0];
+  const option=group?.key===key&&group.values.find(v=>v.count>0&&v.count<listing.total);
+  if(!option)return result;
+  const token=randomUUID();
+  for(const role of names.filter(shopper)){
+    const query=new URLSearchParams({kind:role,[key]:option.value});
+    const body=views.catalog({role,profile:{role,favorites:[]},token,snapshot:isolated,query});
+    result[role]=body.includes('<dialog id="catalog-filters"')&&body.includes('data-key="'+key+'" data-highlight')&&
+      body.includes('data-total="'+option.count+'"')&&body.includes('value="'+option.value+'" checked');
+  }
+  const product=search.search(isolated,'owner',{[key]:option.value}).list[0];
+  const details=()=>require('./catalogPreferences').detailRows(isolated,product);
+  const highlighted=details().some(r=>search.featureKey(r.label)===key&&r.highlight);
+  search.configure(isolated,[{key,enabled:false,detail:false}]);
+  result.detail=highlighted&&!details().some(r=>search.featureKey(r.label)===key);
+  result.configured=initial.some(r=>r.key===key)&&group.highlight&&
+    !search.search(isolated,'owner',{}).groups.some(g=>g.key===key)&&
+    JSON.stringify(rows)===JSON.stringify(search.settings(snapshot));
+  return result;
+}
 function desktop({snapshot,desk}){
   const availability=desk.availability?.(snapshot);
   const {handle}=require('./storefront');
@@ -268,7 +311,7 @@ function desktop({snapshot,desk}){
       grid.includes('data-image="/catalog-photo/')&&grid.includes('data-srcset="/catalog-photo/');
   });
   return {smartCount:count,cities:desk.warehouses?.length||0,manager:page.includes('dc-card')&&page.includes('dc-filters')&&!page.includes('action="/cart/add"'),
-    shoppers:site,galleries,stock:page.includes('Остатки по складам'),facets:filter.total>0&&filter.groups.length>0,
+    shoppers:site,galleries,filters:filterChecks(snapshot),stock:page.includes('Остатки по складам'),facets:filter.total>0&&filter.groups.length>0,
     manual:offer?.manualPrice===true&&offer.price===0,isolated:view('applicant',q)===''};
 }
-module.exports={check,desktop};
+module.exports={check,desktop,filterChecks};

@@ -136,9 +136,7 @@ function catalog(snapshot){
       price:cents/100,manualPrice:cents===0,sort:items.length,
       image:cover({image:details.cover,images:details.photos}),in_stock:details.in_stock};
     Object.defineProperty(item,'sold',{value:search.popularity(snapshot,id)});
-    const features=Array.isArray(details.features)?details.features.filter(pair=>Array.isArray(pair)&&
-      typeof pair[0]==='string'&&typeof pair[1]==='string'):[];
-    item.facets=C.facetsOf({...item,pet:details.pet,category:details.category,features});
+    item.facets=search.facetsOf(snapshot,item.id);
     seen.add(id);
     items.push(item);
   }
@@ -159,7 +157,7 @@ function stockOf(stocks,id){
 function products(snapshot,query,stocks){
   const params=query instanceof URLSearchParams?query:new URLSearchParams(query);
   const fields=search.fieldsFor(params);
-  const f=C.parseFilters(fields);
+  const f=search.parse(snapshot,params,fields,true);
   if(!Object.hasOwn(C.SORTS,f.sort))f.sort='popular';
   const withFacets=fields.facets==='1';
   if(fields.browse!=='1'&&f.q.length<2&&!withFacets)return {items:[],suggestions:[],total:0,next:null};

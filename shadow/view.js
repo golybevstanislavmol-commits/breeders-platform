@@ -111,6 +111,7 @@ function login({error=false,training,catalogKind,review,resume,phoneNonce,workin
     ${review&&html`<p class="catalog-destination">Кабинет · ${roles.title(review)}</p>`}
     ${resume==='/profile'&&html`<p class="catalog-destination">Настройки профиля</p>`}
     ${resume==='/preview'&&html`<p class="catalog-destination">Выбор кабинета</p>`}
+    ${resume==='/admin/catalog-filters'&&html`<p class="catalog-destination">Фильтры и характеристики каталога</p>`}
     ${resume==='/history/review'&&html`<p class="catalog-destination">Связать заказы архива с клиентами</p>`}
     ${resume==='/history/report'&&html`<p class="catalog-destination">Продажи по менеджерам</p>
       <p>Отчёт доступен только главному менеджеру и администратору.</p>`}

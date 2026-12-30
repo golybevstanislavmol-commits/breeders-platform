@@ -137,6 +137,30 @@ test('Длинный список отдаётся по 36 карточек. С�
   assert.equal((fallback.match(/data-product=/g)||[]).length,36);
   assert.ok(fallback.replaceAll('\u00a0',' ').includes(body.slice(body.indexOf('>')+1,-6)));
 });
+test('Панель возвращает только разрешённые фильтры, сохраняет выбранное значение и считает группы фасовок',()=>{
+  const {snapshot,go}=fixture('owner');
+  const {prepare,configure,featureKey}=require('../catalogSearch');
+  for(const p of snapshot.products)p.features.push(['Размер породы',p.id===3?'Крупная':'Мелкая']);
+  prepare(snapshot);
+  const key=featureKey('Размер породы');
+  configure(snapshot,[{key,enabled:true,highlight:true}]);
+  const preview=go('','filters');
+  assert.equal(preview.status,200);
+  assert.match(preview.body,/data-dc-fragment="filters"/);
+  assert.match(preview.body,/data-total="2"/);
+  assert.ok(preview.body.includes('data-key="'+key+'" data-highlight open'));
+  assert.doesNotMatch(preview.body,/dc-card|dc-grid|data-product=|fake-token|9000|onec_ref/);
+  const selected=preview.body.match(/name="fx_[a-f0-9]+" value="([a-f0-9]{16})"[^>]*>\s*<span>Мелкая/)[1];
+  const query=key+'='+selected;
+  assert.match(go(query,'filters').body,/data-total="1"/);
+  const listing=go(query).body;
+  assert.ok(listing.includes('value="'+selected+'" checked'));
+  assert.match(listing,/href="\/catalog\?kind=owner&amp;sort=popular" aria-label="Убрать фильтр Размер породы · Мелкая"/);
+  assert.equal(go('kind=breeder','filters').status,403);
+  assert.equal(go('','filters',{profile:null}).status,403);
+  configure(snapshot,[{key,enabled:false}]);
+  assert.ok(!go(query,'filters').body.includes(key));
+});
 test('Изменение ширины окна не запускает загрузку или замену каталога',()=>{
   const js=require('node:fs').readFileSync(require.resolve('../catalogClient'),'utf8');
   assert.doesNotMatch(js,/matchMedia|innerWidth|screen\.width|orientationchange|resize|X-LL-Desktop/);

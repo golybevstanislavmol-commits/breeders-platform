@@ -64,7 +64,9 @@ function synchronizer(store,env,{postgres=require('./source'),onec=require('./on
       if(postgres.readCatalog&&env.SHADOW_MODE==='mirror'){
         try{
           const report=await postgres.readCatalog(url,{ca:env.SHADOW_PG_CA,search:true});
-          catalog=require('./catalog').build(report,dbId,clock());
+          const next=require('./catalog').build(report,dbId,clock());
+          require('./catalogPreferences').restore(next,store.profiles);
+          catalog=next;
           if(photos)photos.warm(catalog).catch(()=>console.warn('Photo warmup skipped'));
         }catch{
           markStale();

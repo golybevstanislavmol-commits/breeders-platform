@@ -7,12 +7,11 @@ const {balanceFor}=require('./catalogView');
 const {stores}=require('../src/cities');
 const {cover}=require('./catalogPhotos');
 const index=require('./catalogSearchIndex');
+const catalogFacets=require('./catalogFacets');
 
 const caches=new WeakMap();
 const bounds=['wmin','wmax','vml','pmin','pmax'];
 const keys=['brand','category','pet','age','taste'];
-const cleanFeatures=features=>Array.isArray(features)?features.filter(pair=>Array.isArray(pair)&&
-  typeof pair[0]==='string'&&typeof pair[1]==='string'):[];
 function filtersFor(value){
   if(typeof value==='string'){
     try{value=JSON.parse(value)}catch{value=[]}
@@ -37,13 +36,25 @@ function prepare(snapshot,report={}){
   const options=report.search||{};
   const rows=report.rows||snapshot.products;
   const extra=(report.excluded||[]).filter(p=>p.unpriced&&p.linked);
-  const docs=[...rows,...extra].map(p=>({...p,features:cleanFeatures(p.features)}));
-  const cached={...index.create(docs,options),filters:filtersFor(options.filters),
+  const docs=[...rows,...extra].map(p=>({...p,features:catalogFacets.publicFeatures(p)}));
+  const cached={...index.create(docs,options),facets:catalogFacets.create(docs,rows.length,filtersFor(options.filters)),
     sold:options.sold||new Map(),scopes:new Map()};
   caches.set(snapshot,cached);
+  // A failed refresh marks the previous snapshot stale using a shallow
+  // copy. Reuse its layout in that read-only copy until the next refresh.
+  caches.set(snapshot.products,cached);
   return cached;
 }
-const cache=snapshot=>caches.get(snapshot)||prepare(snapshot);
+const cache=snapshot=>caches.get(snapshot)||(snapshot.stale&&caches.get(snapshot.products))||prepare(snapshot);
+const settings=snapshot=>cache(snapshot).facets.settings();
+const configure=(snapshot,rows=[])=>cache(snapshot).facets.configure(rows);
+const facetsOf=(snapshot,id)=>cache(snapshot).facets.standard.get(id);
+function parse(snapshot,params,fields,desk=false){
+  const {facets}=cache(snapshot);
+  const f=facets.parse(params,C.parseFilters(fields),desk);
+  if(desk)f.filterDefs=facets.defs;
+  return f;
+}
 function popularity(snapshot,id){
   return cache(snapshot).sold.get(id)||0;
 }
@@ -54,7 +65,7 @@ function scope(snapshot,kind){
     const list=snapshot.products.map((p,sort)=>{
       const price=!unpriced&&Number.isSafeInteger(p[kind])&&p[kind]>0?p[kind]/100:null;
       const row={...p,price,sort,variant_group:+p.variant_group>0?p.variant_group:null};
-      row.facets=C.facetsOf({...p,features:cleanFeatures(p.features)});
+      row.facets=facetsOf(snapshot,p.id);
       Object.defineProperty(row,'sold',{value:popularity(snapshot,p.id)});
       return row;
     });
@@ -63,13 +74,14 @@ function scope(snapshot,kind){
   return data.scopes.get(kind);
 }
 function groups(snapshot,facets,f){
-  return cache(snapshot).filters.filter(group=>group.enabled).map(group=>{
-    const {key,view,limit,hideEmpty}=group,counts=facets[key],def=C.FILTERS[key];
+  const {filters,defs}=cache(snapshot).facets;
+  return filters.filter(group=>group.enabled).map(group=>{
+    const {key,view,limit,hideEmpty,highlight}=group,counts=facets[key],def=defs[key];
     const keys=new Set([...counts.keys(),...f[key]]);
-    const values=C.orderValues(key,keys,counts,group).map(value=>({
+    const values=C.orderValues(key,keys,counts,group,def).map(value=>({
       value,label:def.name?.(value)||value,count:counts.get(value)||0
     }));
-    return {key,label:def.label,view,limit,hideEmpty,values};
+    return {key,label:def.label,view,limit,hideEmpty,highlight,values};
   });
 }
 function fieldsFor(query){
@@ -88,7 +100,7 @@ function select(snapshot,all,f,{withFacets=false,grouped=false,subset=all}={}){
   const data=cache(snapshot);
   function run(request,parsed,smart=false,fix=false){
     const rank=request.q&&data.rank(all,request.q);
-    const applied={...request,...(rank&&{rank}),...(grouped&&{filterDefs:C.FILTERS})};
+    const applied={...request,...(rank&&{rank}),...(grouped&&{filterDefs:data.facets.defs})};
     return {...C.filterProducts(subset,applied,{withFacets}),parsed,smart,fix,
       f:smart?{...request,qs:f.qs||f.q,fix}:request};
   }
@@ -136,7 +148,7 @@ function available(p,stock,stocks,warehouseId){
 }
 function search(snapshot,kind,query,stocks,warehouseId){
   const params=query instanceof URLSearchParams?query:new URLSearchParams(query);
-  const fields=fieldsFor(params),f=C.parseFilters(fields);
+  const fields=fieldsFor(params),f=parse(snapshot,params,fields);
   const {stock,photo,price}=fields;
   const all=scope(snapshot,kind==='owner'?'owner':'breeder');
   const rows=localized(all,stocks,warehouseId);
@@ -150,7 +162,7 @@ function search(snapshot,kind,query,stocks,warehouseId){
   // Unpriced packs cannot be the cheapest representative of a group.
   const sorted=result.f.sort==='cheap'?result.list.filter(p=>p.price!=null).concat(result.list.filter(p=>p.price==null)):result.list;
   const list=cardsFor(sorted,rows);
-  return {...result,list,total:list.length,filters:cache(snapshot).filters,stops:C.weightStops(all),
+  return {...result,list,total:list.length,filters:cache(snapshot).facets.filters,stops:C.weightStops(all),
     groups:groups(snapshot,result.facets,result.f)};
 }
 function suggest(snapshot,kind,input,stocks,warehouseId){
@@ -169,4 +181,5 @@ function suggest(snapshot,kind,input,stocks,warehouseId){
   const products=list.slice(0,6).map(p=>({...card(p),...(p.variants&&{variants:p.variants.map(card)})}));
   return {items,products,total:list.length};
 }
-module.exports={search,suggest,select,groups,fieldsFor,prepare,popularity};
+module.exports={search,suggest,select,groups,fieldsFor,prepare,popularity,parse,
+  settings,configure,facetsOf,featureKey:catalogFacets.featureKey};

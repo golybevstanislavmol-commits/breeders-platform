@@ -6,7 +6,8 @@
 const C=require('../src/catalog');
 const {stores}=require('../src/cities');
 const {html,rub,time,tokenField,icon}=require('./view').helpers;
-const {balanceFor,gallery,cover,productName,features,description,countText}=require('./catalogView');
+const {balanceFor,gallery,cover,productName,description,countText}=require('./catalogView');
+const {detailRows}=require('./catalogPreferences');
 const {variant}=require('./catalogPhotos');
 const {staff,shopper}=require('./roles');
 const shop=require('./shop');
@@ -43,6 +44,13 @@ function stateOf(kind,query,result){
   for(const key of C.FILTER_KEYS)for(const value of f[key]||[]){
     const name=C.FILTERS[key].name?.(value);
     choice(key,value,typeof name==='string'?name:value);
+  }
+  for(const group of result.groups){
+    if(!group.key.startsWith('fx_'))continue;
+    for(const value of f[group.key]||[]){
+      const item=group.values.find(option=>option.value===value);
+      if(item)choice(group.key,value,group.label+' · '+item.label);
+    }
   }
   for(const [key,,options] of extras){
     const option=options.find(([value])=>value===query.get(key));
@@ -84,8 +92,10 @@ function weightSlider(stops,f){
 function filters(result,params,kind,stocks,buyer){
   const {f,groups,stops}=result;
   const managed=new Set();
+  const featured=groups.some(group=>group.highlight);
+  const heading=(name,count)=>html`<summary><span>${name}</span>${count>0&&html`<b>${count}</b>`}${icon('chevron-right',18)}</summary>`;
   function section(group){
-    const {key,label,view,limit,hideEmpty}=group;
+    const {key,label,view,limit,hideEmpty,highlight}=group;
     const selected=f[key]||[];
     const values=group.values.filter(v=>!hideEmpty||v.count||selected.includes(v.value));
     const render=({value,label,count})=>{
@@ -96,37 +106,53 @@ function filters(result,params,kind,stocks,buyer){
     };
     const slider=key==='pack'&&view==='slider'&&weightSlider(stops,f);
     if(!slider&&!values.length)return '';
-    if(slider){managed.add('wmin');managed.add('wmax')}else managed.add(key);
     const head=limit>0?values.slice(0,limit):values,tail=values.slice(head.length);
-    return html`<section class="dc-facet" data-key="${key}">
-      <h3>${label}</h3>
-      ${slider||html`${key==='brand'&&html`<input type="search" autocomplete="off" placeholder="Поиск по брендам" aria-label="Поиск по брендам">
-        <small class="dc-brand-empty" role="status" hidden>Бренд не найден</small>`}
+    const count=selected.length+Number(!!slider&&!!(f.wmin||f.wmax));
+    const expanded=highlight||count>0||(!featured&&!managed.size);
+    if(slider){managed.add('wmin');managed.add('wmax')}else managed.add(key);
+    const search=key==='brand'?'Поиск по брендам':'Поиск по значениям';
+    return html`<details class="dc-facet" data-key="${key}" ${highlight&&'data-highlight'} ${expanded&&'open'}>
+      ${heading(label,count)}
+      ${slider||html`${(key==='brand'||values.length>7)&&html`<input type="search" autocomplete="off" placeholder="${search}" aria-label="${key==='brand'?search:'Поиск в группе «'+label+'»'}">
+        <small class="dc-brand-empty" role="status" hidden>Значений не найдено</small>`}
         <div class="${view==='chips'?'dc-tags':''}">
         ${head.map(render)}
         ${tail.length>0&&html`<details ${tail.some(v=>selected.includes(v.value))&&'open'}><summary>Ещё ${tail.length}</summary>${tail.map(render)}</details>`}
         </div>`}
-    </section>`;
+    </details>`;
   }
-  const sections=groups.map(section);
+  const sections=groups.map(section).filter(Boolean);
+  const extraCount=extras.filter(([key])=>params.has(key)).length;
   // Keep applied smart filters even if the old catalogue hides a facet.
   const hidden=['kind','q','qs','fix','vml','pmin','pmax','wmin','wmax',...C.FILTER_KEYS].filter(k=>!managed.has(k));
-  return html`<button type="button" class="dc-filter-toggle" aria-expanded="false" aria-controls="catalog-filters">${icon('sliders-horizontal',18)}<span>Фильтры</span></button>
-  <aside id="catalog-filters" class="dc-panel dc-filters" aria-label="Фильтры">
-    <div class="dc-between"><h2>Фильтры</h2><a data-dc-link href="${url(paramsOf(kind))}">Сбросить</a></div>
+  return html`<dialog id="catalog-filters" class="dc-panel dc-filters" open aria-labelledby="dc-filter-title">
+    <div class="dc-between">
+      <h2 id="dc-filter-title">Фильтры</h2>
+      <a class="dc-reset" href="${url(paramsOf(kind))}">Сбросить</a>
+      <button type="button" class="dc-close" aria-label="Закрыть фильтры">×</button>
+    </div>
     <form id="dc-filters" action="/catalog" method="get">
+      <div class="dc-filter-body">
       ${hidden.map(key=>params.getAll(key).map(value=>input(key,value)))}
+      ${groups.length>6&&html`<input class="dc-find-facet" type="search" autocomplete="off" placeholder="Найти характеристику" aria-label="Найти характеристику">
+        <small role="status" class="dc-find-empty" hidden>Характеристик не найдено</small>`}
       ${sections}
-      <details class="dc-extra" ${extras.some(([key])=>params.has(key))&&'open'}>
-        <summary>Наличие, фото и цена</summary>
+      <details class="dc-extra" data-key="extras" ${extraCount>0&&'open'}>
+        ${heading('Наличие, фото и цена',extraCount)}
         ${extras.map(([key,label,options])=>html`<label>${label}<select name="${key}">
           <option value="">Все товары</option>
           ${options.filter(([value])=>key!=='stock'||(buyer?!stores.includes(value):stocks||['yes','no'].includes(value))).map(([value,caption])=>html`<option value="${value}" ${params.get(key)===value&&'selected'}>${caption}</option>`)}
         </select></label>`)}
       </details>
-      <button class="dc-apply" type="submit">Применить фильтры</button>
+      </div>
+      <div class="dc-filter-bottom">
+        <small role="status" hidden></small>
+        <button class="dc-apply" type="submit" data-total="${result.total}" aria-live="polite">
+          <span>Показать ${number(result.total)}</span><span>Применить фильтры</span>
+        </button>
+      </div>
     </form>
-  </aside>`;
+  </dialog>`;
 }
 function searchBox(kind,q){
   return html`<div class="dc-top"><h1>Каталог</h1>
@@ -246,6 +272,7 @@ function products(ctx){
         const href=url(params);
         const eager=item.id===p.id&&priority>0&&!!cover(item);
         if(eager)priority--;
+        const attributes=detail?detailRows(snapshot,item):[];
         return html`<div class="dc-pane" data-item="${item.id}" ${item.id!==p.id&&'hidden'}>
           ${pictures(item,href,detail,Number(query.get('pic')),eager)}
           <h2>${detail?title(item):html`<a href="${href}" data-dc-link title="${title(item)}">${title(item)}</a>`}</h2>
@@ -253,7 +280,9 @@ function products(ctx){
           ${stock(item,stocks,ctx.warehouse)}
           ${actions(item,href)}
           ${detail&&html`<div class="dc-description">
-            ${features(item).length>0&&html`<h3>Характеристики</h3><dl>${features(item).map(([k,v])=>html`<dt>${k}</dt><dd>${v}</dd>`)}</dl>`}
+            ${attributes.length>0&&html`<h3>Характеристики</h3><dl>${attributes.map(({label,value,highlight})=>
+              highlight?html`<dt class="dc-highlight">${label}</dt><dd class="dc-highlight">${value}</dd>`:
+                html`<dt>${label}</dt><dd>${value}</dd>`)}</dl>`}
             ${description(item)&&html`<h3>Описание</h3><p>${description(item)}</p>`}
           </div>`}
         </div>`;
@@ -295,12 +324,15 @@ function detailView(ctx){
     <a class="dc-back" data-dc-link href="${url(params)}">← К результатам</a>
     ${p?products(ctx)({...p,variants:packs}):html`<p class="dc-panel">Эта позиция больше недоступна.</p>`}`;
 }
-function listView(ctx){
+function listView(ctx,preview=false){
   const {kind,query,snapshot,stocks,buyer}=ctx;
   if(!buyer&&!stocks&&(stores.includes(query.get('stock'))||query.get('stock')==='unknown'))query.delete('stock');
   const result=require('./catalogSearch').search(snapshot,kind,query,stocks,ctx.warehouseId);
   const {list,total,f}=result;
   const {params,chips,without}=stateOf(kind,query,result);
+  const panel=filters(result,params,kind,stocks,buyer);
+  if(preview)return panel;
+  const count=chips.filter(c=>c.key!=='q').length;
   const q=f.qs||f.q||'';
   const page=Math.min(Math.max(1,Number.parseInt(query.get('page'),10)||1),Math.max(1,Math.ceil(total/pageSize)));
   const first=(page-1)*pageSize;
@@ -310,11 +342,14 @@ function listView(ctx){
   const missing=!buyer&&q?snapshot.excluded?.filter(p=>p.sku&&p.sku.toLowerCase()===q.trim().toLowerCase()):null;
   return html`${searchBox(kind,q)}
     <div class="dc-layout">
-      ${filters(result,params,kind,stocks,buyer)}
+      ${panel}
       <section class="dc-main" aria-label="Результаты поиска">
         ${note&&html`<p class="dc-note">${f.fix?'Исправили опечатку. ':''}Подобрали фильтры по запросу.
           <a data-dc-link href="${url(paramsOf(kind,{q,qs:q}))}">Искать только по словам</a></p>`}
         <div class="dc-toolbar">
+          <button type="button" class="dc-filter-toggle" aria-expanded="false" aria-haspopup="dialog" aria-controls="catalog-filters">
+            ${icon('sliders-horizontal',18)}<span>Фильтры</span>${count>0&&html`<b>${count}</b>`}
+          </button>
           <strong>${number(total)}</strong>
           <div class="dc-chips">${chips.map(c=>html`<a data-dc-link href="${without(c)}" aria-label="Убрать фильтр ${c.label}">${c.label} ×</a>`)}</div>
           <button type="button" class="dc-view-toggle" aria-pressed="false" aria-label="Показать списком">
@@ -348,7 +383,7 @@ function render({snapshot,query=new URLSearchParams(),profile,token,role,availab
   if(buyer&&query.getAll('stock').some(v=>stores.includes(v)))query.delete('stock');
   const returnParams=new URLSearchParams(query);
   returnParams.delete('page');
-  const city=buyer&&profile&&mode!=='suggest'&&require('./shopCity').picker(profile,url(returnParams));
+  const city=buyer&&profile&&mode==='list'&&require('./shopCity').picker(profile,url(returnParams));
   if(!snapshot)return html`${city}<section class="panel"><h2>Загружаем каталог</h2>
     <p>После получения данных <a href="${url(query)}">обновите страницу</a>.</p></section>`;
   const owner=kind==='owner',unassigned=owner&&snapshot.priceState==='unassigned';
@@ -356,6 +391,7 @@ function render({snapshot,query=new URLSearchParams(),profile,token,role,availab
   const ctx={kind,token,query,snapshot,profile,priceOf,buyer,warehouse,warehouseId,readOnly:readOnly||profile?.readOnly,
     stocks:availability?.stocks instanceof Map?availability.stocks:null,detail:!!query.get('id')};
   if(mode==='suggest')return suggestions(ctx);
+  if(mode==='filters')return listView(ctx,true);
   const source=!unassigned&&(owner?snapshot.ownerLabel:snapshot.breederLabel);
   const other=new URLSearchParams(query);
   other.set('kind',owner?'breeder':'owner');
@@ -373,7 +409,7 @@ function render({snapshot,query=new URLSearchParams(),profile,token,role,availab
 function handle(options){
   const {snapshot,query,profile,token,role,send,mode}=options;
   if(!profile||profile.role!==role||!token||(!shopper(role)&&!staff(role)))return send(403);
-  if(!['list','suggest'].includes(mode))return send(400);
+  if(!['list','suggest','filters'].includes(mode))return send(400);
   if(!snapshot)return send(503);
   if(shopper(role)&&query.get('kind')&&query.get('kind')!==role)return send(403);
   return send(200,html`<div data-dc-fragment="${mode}" data-warehouse="${shopper(role)&&profile.orderWarehouse}">${render(options)}</div>`.content,'text/html');

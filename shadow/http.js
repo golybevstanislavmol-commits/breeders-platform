@@ -5,12 +5,14 @@ const fs=require('node:fs');
 const views=require('./view');
 const acting=require('./acting');
 const roles=require('./roles');
+const catalogPreferences=require('./catalogPreferences');
 const repeats=require('./deskRepeat');
 const v2=require('./v2Checkout');
 const css=['style.css','shop.css','cabinets.css','shell.css','theme.css','actingView.css','history.css',
-  'layout.css','catalog.css','shopCity.css'].map(path=>fs.readFileSync(__dirname+'/'+path,'utf8')).join('\n');
+  'layout.css','catalog.css','shopCity.css','filterAdmin.css'].map(path=>fs.readFileSync(__dirname+'/'+path,'utf8')).join('\n');
 const catalogClient=fs.readFileSync(__dirname+'/catalogClient.js','utf8');
 const brandAssets=new Map([
+  ['/filterAdminClient.js',{type:'text/javascript',body:fs.readFileSync(__dirname+'/filterAdminClient.js')}],
   ['/shopCityClient.js',{type:'text/javascript',body:fs.readFileSync(__dirname+'/shopCityClient.js')}],
   ['/brand/desktopPets.webp',{type:'image/webp',body:fs.readFileSync(__dirname+'/desktopPets.webp')}],
   ['/shadow-shell.css',{type:'text/css',body:fs.readFileSync(__dirname+'/shell.css')}],
@@ -264,7 +266,9 @@ function web({store,desk,history,status,catalog=()=>null,photos,audit=()=>null,i
       res.writeHead(200,{'Content-Type':'image/webp','Content-Length':result.bytes.length});
       return res.end(result.bytes);
     }
-    const b=post?await form(req,desk&&path===v2.base+'/new'?512*1024:checkout&&path.startsWith(v2.base+'/create/')?65536:8192):null;
+    const adminFilters=path===catalogPreferences.path&&!training;
+    const b=post?await form(req,adminFilters&&session?.role==='admin'?256*1024:
+      desk&&path===v2.base+'/new'?512*1024:checkout&&path.startsWith(v2.base+'/create/')?65536:8192):null;
     if(post&&!b)return send(400);
     const catalogRole=value=>value==='breeder'||value==='owner'?value:null;
     const query=!post&&/^\/catalog(?:\?|$)/.test(path)?new URLSearchParams(path.slice(8)):null;
@@ -276,7 +280,7 @@ function web({store,desk,history,status,catalog=()=>null,photos,audit=()=>null,i
     if(!training&&!post&&!session&&path==='/roles')return send(200,views.chooser(!!liveAccess));
     if(history&&!training&&!post&&!session&&['/history/review','/history/report'].includes(path))
       return send(200,loginPage(false,null,path==='/history/review'?'admin':null,path));
-    if(!training&&!post&&!session&&path==='/preview')return send(200,loginPage(false,null,'admin',path));
+    if(!training&&!post&&!session&&(path==='/preview'||adminFilters))return send(200,loginPage(false,null,'admin',path));
     if(!session&&link)return send(200,loginPage(false,null,link));
     if(!training&&!session&&!post&&path==='/profile')return send(200,loginPage(false,null,null,path));
     if(!session&&desk&&!training&&!post&&(roles.shortcuts.test(path)||path.startsWith(v2.base+'/new?'))){
@@ -295,7 +299,7 @@ function web({store,desk,history,status,catalog=()=>null,photos,audit=()=>null,i
       if(b.role!==undefined&&(training||!roles.valid(b.role)))return send(400);
       const review=b.role;
       const dest=checkout&&b.catalog==='manager'?'manager':b.catalog==='auto'?'auto':catalogRole(b.catalog);
-      const resume=!training&&review==='admin'&&(b.resume==='/preview'||history&&b.resume==='/history/review')?b.resume:
+      const resume=!training&&review==='admin'&&(b.resume==='/preview'||b.resume===catalogPreferences.path||history&&b.resume==='/history/review')?b.resume:
         !training&&history&&b.resume==='/history/report'?b.resume:
         !dest&&!training&&b.resume==='/profile'?'/profile':
         dest==='manager'&&b.resume&&(b.resume===v2.base||b.resume.startsWith(v2.base+'/new?'))?repeats.oldPath(b.resume):null;
@@ -314,7 +318,7 @@ function web({store,desk,history,status,catalog=()=>null,photos,audit=()=>null,i
         failures.push(now);return send(401,loginPage(true,dest,review,resume));
       }
       if(training)return enter(identity,'/');
-      if(resume==='/preview'||resume==='/history/review')return enter(identity,resume);
+      if(resume==='/preview'||resume==='/history/review'||resume===catalogPreferences.path)return enter(identity,resume);
       if(resume==='/history/report')return enter(identity,roles.allowed(identity.role,resume,false)?resume:null);
       if(resume==='/profile'&&roles.allowed(identity.role,resume,false))return enter(identity,resume);
       if(dest==='manager')return enter(identity,resume||v2.base);
@@ -354,6 +358,7 @@ function web({store,desk,history,status,catalog=()=>null,photos,audit=()=>null,i
         replace:next=>sessions.set(sid,next)});
       if(link)return role===link?redirect(roles.home(role)):send(403,'Сначала выйдите из открытого кабинета.','text/plain');
       if(!roles.allowed(role,path,post,query))return send(403,'Раздел недоступен в этом кабинете.','text/plain');
+      if(adminFilters)return catalogPreferences.handle({session,snapshot:catalog(),profiles:store.profiles,post,b,nonce:scriptNonce(),send,redirect});
       if(history&&path.startsWith('/history/'))return require('./historyView').handle({
         history,members,session,path,post,b,send,redirect,phoneNonce:scriptNonce()});
       if(path==='/roles')return accounts.manage({session,post,b,send,redirect});
@@ -384,7 +389,7 @@ function web({store,desk,history,status,catalog=()=>null,photos,audit=()=>null,i
           return send(409,'История недоступна. Обновите страницу.','text/plain');
         profile.readOnly=false;
         profile.customerName=buyer.name;
-        if(path!=='/shop-city'&&(!query||catalogMode!=='suggest')){
+        if(path!=='/shop-city'&&(!query||!['suggest','filters'].includes(catalogMode))){
           requestCatalog=catalog();
           profile.purchases=require('./history').purchases(index,uid,requestCatalog,!!session.customer);
           if(!query)profile.statistics=require('./historyView').summary(index.forUser(uid));
@@ -517,6 +522,7 @@ function web({store,desk,history,status,catalog=()=>null,photos,audit=()=>null,i
           if(!client)return send(404);
         }
         const options=await deskView.optionsFor(desk);
+        options.filterHighlights=require('./catalogSearch').settings(snapshot).filter(r=>r.enabled&&r.highlight).map(r=>r.key);
         options.working=!!(orders&&orderAccess);
         if(!current())return send(403);
         options.defaults=require('./deskDefaults').resolve(store,session,options);

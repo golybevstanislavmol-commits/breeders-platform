@@ -195,6 +195,9 @@
 .shadow-desk .df #df-product {padding-left:46px}
 .shadow-desk .df-filter-panel .df-facet .dd-search {top:22px;left:11px;width:18px;height:18px}
 .shadow-desk .df-filter-panel .brand-search {padding-left:37px}
+.shadow-desk #df-filters .df-highlight legend {
+  color:var(--accent);background:var(--soft,#e7f5ff);padding:4px 10px;border-radius:8px;font-weight:750
+}
 .shadow-desk .df #df-products .dd-step button {width:100%;min-height:44px;background:none;color:var(--accent);font-size:21px;padding:0}
 .shadow-desk .df #df-products .dd-product-price .dd-input {font-size:16px;padding:9px 7px;max-width:145px}
 .shadow-desk .df #df-products .dd-product-price .dd-input[aria-invalid=true] {border-color:#ae4110;background:#fff6f1}

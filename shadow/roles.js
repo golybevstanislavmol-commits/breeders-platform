@@ -28,7 +28,7 @@ function allowed(role,path,post,query){
   if(path==='/club')return role==='applicant';
   if(path==='/favorites')return !post&&shopper(role);
   if(path==='/profile')return shopper(role)||manager(role);
-  if(path==='/shop-city')return post&&shopper(role);
+  if(['/shop-city','/checkout/addresses/suggest','/checkout/quote'].includes(path))return post&&shopper(role);
   if(!post&&path==='/')return true;
   if(query)return !post&&(staff(role)||shopper(role)&&
     (!query.has('kind')||role===query.get('kind')));

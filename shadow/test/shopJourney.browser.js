@@ -14,7 +14,7 @@ const {web}=require('../http');
 const {create}=require('../accounts');
 const {title}=require('../roles');
 
-async function shop(t){
+async function shop(t,zones){
   const store=openStore(':memory:',randomBytes(32).toString('base64url'));
   const rows=[1,2,3,4].map(id=>({
     id,sku:'FOOD-'+id,brand:'Тест',name:id===4?'Шампунь':id===3?'Корм для кошек':'Корм для собак',
@@ -23,7 +23,10 @@ async function shop(t){
   }));
   const snapshot=build({source:'test',readOnly:true,rows,expected:rows.length},'test',Date.now());
   const stocks=new Map(rows.map(p=>[p.id,{Варшавка:p.id===3?0:20,СПБ:9}]));
+  const terms=require('../deskTerms'),settings=terms.config({courier_price:0,slots:['10:00–14:00']},{config:zones});
   const desk={warehouses:[{id:'Варшавка',name:'Москва'},{id:'СПБ',name:'Санкт-Петербург'}],availability:()=>({stocks,at:snapshot.at}),
+    terms:{settings:async()=>settings,validate:(body,goods,entry)=>terms.terms({settings,zones},body,goods,entry),
+      quote:async body=>({quote:require('../../src/delivery/engine').quote(zones,body,Number(body.goods)),ticket:'preview'})},
     options:async()=>({pickup:[{point:'Варшавка',city:'Москва',address:'Тестовая, 5'}]})};
   const owner={role:'admin',id:'1',epoch:'1'};
   const adminPassword=randomUUID();
@@ -35,7 +38,7 @@ async function shop(t){
   async function restart(){
     const port=server?.address().port||0;
     if(server)await new Promise(resolve=>{server.close(resolve);server.closeAllConnections()});
-    server=web({store,catalog:()=>snapshot,status:()=>({}),access,desk});
+    server=web({store,catalog:()=>snapshot,status:()=>({}),access,desk,suggest:async()=>({choices:[]})});
     await new Promise(resolve=>server.listen(port,'127.0.0.1',resolve));
   }
   await restart();
@@ -76,7 +79,7 @@ async function shop(t){
 const money=async el=>(await el.innerText()).replace(/\s+/gu,'');
 async function totals(page,qty,total){
   await page.locator('.ll-cart-count').getByText(String(qty),{exact:true}).waitFor({state:'attached'});
-  assert.equal(await money(page.locator('.shop-bar strong')),total+'₽');
+  assert.equal(await money(page.locator('.shop-bar strong,form[data-shop] #df-amount')),total+'₽');
   assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),'Нет горизонтальной прокрутки');
 }
 
@@ -118,6 +121,100 @@ async function checkCatalogHeader(page,mobile){
   }
   assert.equal(await header.locator('a[href="/favorites"] svg:visible,.ll-nav a:visible svg:visible').count(),4);
   assert.equal(await header.locator('.ll-who:visible,.ll-exit:visible,.dc-cart-total:visible,.dc-links form:visible').count(),0);
+}
+
+async function completeCheckout({page,origin,mobile,press}){
+  const checkout=origin+'/checkout',posts=[];
+  page.on('request',request=>{
+    if(request.url()===checkout&&request.method()==='POST')posts.push(new URLSearchParams(request.postData()));
+  });
+  const form=page.locator('form.df[data-shop]');
+  await form.waitFor();
+  assert.equal(await page.locator('form[action="/checkout"]').count(),1);
+  assert.equal(await form.locator('#df-client,#df-picker-open,#df-lots,#df-notes,#df-delivery-note,#df-points,'+
+    '[name=order_manager],[name=orderWarehouse],[name=onec_comment],[name=onec_delivery],[data-refresh-note]').count(),0);
+  assert.doesNotMatch(await form.innerText(),/Менеджер 1С|В 1С уйдёт|шаблон поля|Покупатель не выбран|Адреса клиента/);
+  const submit=form.getByRole('button',{name:/^(?:Оформить заказ|Подтвердить пробный заказ)$/});
+  assert.equal(await submit.count(),1);
+  const field=name=>form.locator('[name="'+name+'"]');
+  const values=()=>form.evaluate(f=>Array.from(new FormData(f).keys()));
+  const method=async mode=>{
+    const pickup=mode==='pickup';
+    const choice=form.locator('[name=method][value='+mode+']');
+    if(!await choice.isChecked())await press(form.locator('label:has([name=method][value='+mode+'])'));
+    assert.ok(await choice.isChecked());
+    assert.equal(await form.locator('#df-pickup').isVisible(),pickup);
+    assert.equal(await form.locator('#df-courier').isVisible(),!pickup);
+    assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+  };
+  await method('pickup');
+  assert.match(await form.locator('#df-pickup').innerText(),/Тестовая, 5/);
+  assert.ok(await form.locator('[name=point][value="0"]').isChecked());
+  await method('delivery');
+  assert.ok(!(await values()).includes('point'));
+  const address=form.locator('#df-full-address'),parse=form.locator('#df-parse-address');
+  await address.fill('Москва, ул. Тестовая');
+  await press(parse);
+  assert.match(await form.locator('#df-address-result').innerText(),/Проверьте/);
+  assert.equal(await field('street').inputValue(),'');
+  await address.fill('Москва, ул. Тестовая, д. 7, кв. 12, подъезд 2, этаж 3, домофон 007');
+  await press(parse);
+  const parts={city:'Москва',street:'ул. Тестовая, д. 7',flat:'12',entrance:'2',floor:'3',intercom:'007'};
+  for(const [name,expected] of Object.entries(parts))assert.equal(await field(name).inputValue(),expected);
+  assert.equal(await address.inputValue(),'');
+  const day=require('../../src/delivery/runs').moscowDay(1);
+  await field('date').fill(day);
+  await field('slot').selectOption('10:00–14:00');
+  await form.locator('select[name=payment]').selectOption('qr_cash');
+  await method('pickup');
+  const keys=await values();
+  for(const name of [...Object.keys(parts),'date','slot'])assert.ok(!keys.includes(name),name);
+  await method('delivery');
+  assert.equal(await field('street').inputValue(),parts.street);
+  assert.equal(await field('date').inputValue(),day);
+  assert.equal(await field('slot').inputValue(),'10:00–14:00');
+  const who=form.locator('label:has([name=who][value=other])');
+  assert.equal(await field('r_phone').isVisible(),false);
+  await press(who);
+  await field('r_name').waitFor();
+  assert.ok(await field('r_name').evaluate(el=>el.validity.valueMissing));
+  assert.ok(await field('r_phone').evaluate(el=>el.validity.valueMissing));
+  await field('r_name').fill('Тестовый получатель');
+  await field('r_phone').fill('890012');
+  assert.ok(await field('r_phone').evaluate(el=>!el.validity.valid));
+  await press(who);
+  const own=await values();
+  for(const name of ['who','r_name','r_phone'])assert.ok(!own.includes(name),name);
+  await press(who);
+  await field('r_name').fill('Тестовый получатель');
+  await field('r_phone').fill('89000000002');
+  assert.equal(await field('r_phone').inputValue(),'+7 (900) 000-00-02');
+  // Changing the city replaces the order review without losing the buyer's draft.
+  const city=page.locator('.shop-city select');
+  for(const [id,label] of [['СПБ','Санкт-Петербург'],['Варшавка','Москва']]){
+    const key=await field('key').inputValue();
+    await city.selectOption(id);
+    await page.getByRole('status').filter({hasText:label+' · Остатки обновлены'}).waitFor();
+    assert.notEqual(await field('key').inputValue(),key);
+    assert.equal(await form.locator('[name=method][value=delivery]').isChecked(),true);
+    assert.equal(await form.locator('[name=method][value=pickup]').count(),id==='СПБ'?0:1);
+    for(const [name,value] of Object.entries({...parts,date:day,slot:'10:00–14:00',r_name:'Тестовый получатель',r_phone:'+7 (900) 000-00-02'}))
+      assert.equal(await field(name).inputValue(),value,name);
+  }
+  if(!mobile)await method('pickup');
+  assert.ok(await form.evaluate(f=>f.checkValidity()));
+  assert.equal(posts.length,0);
+  const [response]=await Promise.all([page.waitForResponse(r=>r.url()===checkout&&r.request().method()==='POST',{timeout:20000}),press(submit)]);
+  assert.equal(response.status(),303);
+  await page.waitForURL(origin+'/purchases',{timeout:20000});
+  assert.equal(posts.length,1);
+  const sent=posts[0];
+  const receiving=mobile?{...parts,method:'delivery',date:day,slot:'10:00–14:00'}:{method:'pickup',point:'0'};
+  for(const [name,value] of Object.entries({...receiving,who:'other',r_name:'Тестовый получатель',payment:'qr_cash'}))
+    assert.equal(sent.get(name),value,name);
+  assert.equal(sent.get('r_phone').replace(/\D/g,''),'79000000002');
+  if(mobile)assert.equal(sent.has('point'),false);
+  else for(const name of [...Object.keys(parts),'date','slot'])assert.equal(sent.has(name),false);
 }
 
 test('Войти как · поиск, перезапуск с корзиной, пробная покупка и повтор при медленной загрузке',async t=>{
@@ -194,12 +291,7 @@ test('Войти как · поиск, перезапуск с корзиной,
         assert.equal(await money(page.locator('.shop-total strong:last-child')),'1700₽');
       }
       await composition();
-      if(mobile){
-        await press(page.locator('.shop-choices label:has([value=delivery])'));
-        await page.locator('.shop-address [name=street]').fill('Тестовая, 9');
-      }else assert.equal(await page.locator('[value=pickup]').isChecked(),true);
-      await press(page.getByRole('button',{name:'Подтвердить пробный заказ'}));
-      await page.waitForURL(origin+'/purchases',{timeout:20000});
+      await completeCheckout({page,origin,mobile,press});
       assert.equal(await page.locator('.shop-history').count(),1);
       assert.match(await page.locator('.shop-history').innerText(),mobile?/Курьером · Москва/:/Самовывоз · Москва/);
       await composition();
@@ -294,7 +386,9 @@ test('Уведомление о повторе исчезает при удал�
       await page.locator('[data-item="3"] .dc-step').waitFor();
       await press(page.locator('.ll-nav [data-section=cart]'));
       await press(page.locator('.shop-buy'));
-      await press(page.getByRole('button',{name:'Подтвердить пробный заказ'}));
+      const form=page.locator('form.df[data-shop]');
+      await press(form.locator('label:has([name=method][value=pickup])'));
+      await press(form.getByRole('button',{name:'Подтвердить пробный заказ'}));
       await page.waitForURL(origin+'/purchases');
       await press(page.getByRole('button',{name:'Повторить заказ'}));
       await page.waitForURL(origin+'/cart');
@@ -387,4 +481,36 @@ test('В корзине можно вернуть удалённые фасов�
       assert.deepEqual(errors,[]);
     });
   }
+});
+
+test('Клиент видит цену и рейсы без служебных данных маршрута. Самовывоз сбрасывает стоимость доставки',async t=>{
+  const zones={enabled:true,zones:[{active:true,id:'msk',name:'Внутренний маршрут',warehouse:'Москва',
+    include:['Казань'],price:125.25,min:100,freeFrom:2000,days:[1,4]}]};
+  const {login,origin}=await shop(t,zones);
+  const {page,press,errors}=await login(t,'owner',true);
+  await press(page.locator('[data-item="3"] .dc-add button'));
+  await page.locator('[data-item="3"] .dc-step').waitFor();
+  await page.goto(origin+'/checkout');
+  const form=page.locator('form[data-shop]');
+  const next=page.waitForResponse(r=>r.url()===origin+'/checkout/quote');
+  await form.locator('#df-full-address').fill('Казань, ул. Мира, 12, кв. 35, домофон 777');
+  await press(form.locator('#df-parse-address'));
+  const response=await next;
+  const query=new URLSearchParams(response.request().postData());
+  assert.deepEqual([...query.keys()].sort(),['city','goods','street','token']);
+  assert.doesNotMatch(query.get('street'),/кв|35|домофон|777/);
+  const {quote}=await response.json();
+  assert.equal(quote.price,125.25);
+  assert.doesNotMatch(JSON.stringify(quote),/Внутренний маршрут|warehouse|zoneId/);
+  await form.locator('.dc-days [name=date]:checked').waitFor({state:'attached'});
+  assert.equal(await money(form.locator('#df-amount')),'425,25₽');
+  const data=()=>form.evaluate(f=>Object.fromEntries(new FormData(f)));
+  assert.equal((await data()).date,quote.dates[0]);
+  assert.equal((await data()).expected_delivery,'125.25');
+  assert.equal((await data()).delivery_ticket,undefined);
+  await press(form.locator('label:has([name=method][value=pickup])'));
+  assert.equal((await data()).expected_delivery,'0');
+  assert.equal((await data()).date,undefined);
+  assert.equal(await money(form.locator('#df-amount')),'300₽');
+  assert.deepEqual(errors,[]);
 });

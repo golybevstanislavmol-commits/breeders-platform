@@ -11,6 +11,7 @@ const v2=require('./v2Checkout');
 const {css,purchasesHash}=require('./styles');
 const catalogClient=fs.readFileSync(__dirname+'/catalogClient.js','utf8');
 const brandAssets=new Map([
+  ['/shopCheckout.js',{type:'text/javascript',body:fs.readFileSync(__dirname+'/shopCheckout.js')}],
   ['/cartClient.js',{type:'text/javascript',body:fs.readFileSync(__dirname+'/cartClient.js')}],
   ['/filterAdminClient.js',{type:'text/javascript',body:fs.readFileSync(__dirname+'/filterAdminClient.js')}],
   ['/shopCityClient.js',{type:'text/javascript',body:fs.readFileSync(__dirname+'/shopCityClient.js')}],
@@ -398,6 +399,21 @@ function web({store,desk,history,status,catalog=()=>null,photos,audit=()=>null,i
         replace:next=>{sessions.set(sid,next);activeSession=next}});
       if(link)return role===link?redirect(roles.home(role)):send(403,'Сначала выйдите из открытого кабинета.','text/plain');
       if(!roles.allowed(role,path,post,query))return send(403,'Раздел недоступен в этом кабинете.','text/plain');
+      if(checkout&&post&&[v2.base+'/addresses/suggest','/checkout/addresses/suggest'].includes(path)){
+        if(Object.keys(b).some(k=>!['city','street','token'].includes(k))||
+           b.city?.length>120||b.street?.length>300)return send(422);
+        const result=await (suggest||require('./addressHints').suggest)(b,{interactive:!!desk&&secure,session});
+        if(session!==sessions.get(sid)||session.expires<=clock())return send(403);
+        return send(200,JSON.stringify(result),'application/json');
+      }
+      if(checkout&&post&&path==='/checkout/quote'){
+        if(!desk?.terms||Object.keys(b).some(key=>!['token','city','street','goods'].includes(key)))return send(422);
+        const {quote,error,ticket}=await desk.terms.quote(b);
+        if(session!==sessions.get(sid)||session.expires<=clock())return send(403);
+        if(!quote)return send(200,JSON.stringify({error}),'application/json');
+        const {matched,price,min,freeFrom,belowMinimum,dates,reason}=quote;
+        return send(200,JSON.stringify({ticket,quote:{matched,price,min,freeFrom,belowMinimum,dates,reason}}),'application/json');
+      }
       if(adminFilters)return catalogPreferences.handle({session,snapshot:catalog(),profiles:store.profiles,post,b,nonce:scriptNonce(),send,redirect});
       if(history&&path.startsWith('/history/'))return require('./historyView').handle({
         history,members,session,path,post,b,send,redirect,phoneNonce:scriptNonce()});
@@ -518,13 +534,6 @@ function web({store,desk,history,status,catalog=()=>null,photos,audit=()=>null,i
     }
     if(checkout&&!post&&/^\/(?:manager\/orders\/new|admin\/desk\/new|manager\/v2-orders\/create)\/?(?:\?|$)/.test(path))
       return !desk?redirect(v2.base):repeats.oldPath(path)?redirect(repeats.oldPath(path)):send(400);
-    if(checkout&&post&&path===v2.base+'/addresses/suggest'){
-      if(Object.keys(b).some(k=>!['city','street','token'].includes(k))||
-         b.city?.length>120||b.street?.length>300)return send(422);
-      const result=await (suggest||require('./addressHints').suggest)(b,{interactive:!!desk&&secure,session});
-      if(session!==sessions.get(sid)||session.expires<=clock())return send(403);
-      return send(200,JSON.stringify(result),'application/json');
-    }
     if(desk&&checkout&&(path===v2.base||path.startsWith(v2.base+'/'))){
       const u=new URL(path,'http://localhost'),route=u.pathname.slice(v2.base.length);
       const lookup=require('./deskLookup'),deskView=require('./desk');

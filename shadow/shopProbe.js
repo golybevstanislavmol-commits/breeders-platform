@@ -132,7 +132,7 @@ async function check({desk,status,catalog}){
       const orderKey=review.match(/name="key" value="([^"]+)"/)?.[1];
       const summary=pack.pack+' · Арт. '+sku+' · '+quantity+' × '+rub(unit);
       const total='<strong>Итого</strong><strong>'+rub(unit*quantity)+'</strong>';
-      ensure(orderKey&&review.includes('Подтвердить пробный заказ')&&review.includes(summary)&&review.includes(total));
+      ensure(orderKey&&review.includes('Подтвердить пробный заказ')&&review.includes(summary)&&review.includes(total.replace('Итого','Товары')));
       const collect=!mobile&&review.includes('value="pickup"');
       const shipping=collect?{method:'pickup',point:'0'}:{method:'delivery',city,street:'Тестовая, 1'};
       await visit('confirm','/checkout',{token,kind,key:orderKey,...shipping,payment:'qr_cash'},'/purchases');

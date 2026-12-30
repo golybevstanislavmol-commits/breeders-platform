@@ -108,12 +108,12 @@ function project({record,channel}){
   const total=goods+(fee||0);
   check(Number.isSafeInteger(total)&&total>0&&total<1e14&&Math.round(Number(record.total)*100)===total,wrongItems);
   check(['pickup','delivery'].includes(d.method)&&
-    (['qr_cash','online'].includes(d.payment)||desk&&isCustomPayment(d.payment)),wrongTerms);
+    (['qr_cash','online'].includes(d.payment)||isCustomPayment(d.payment)),wrongTerms);
   const details={version:2,method:d.method,payment:d.payment,feeCents:fee,recipientOther:!!d.recipientOther};
   if(details.recipientOther){
     details.recipientName=text(d.recipientName,120);
     details.recipientPhone=normalize(d.recipientPhone,true);
-    check(desk&&details.recipientName&&details.recipientPhone,'Проверьте данные получателя.');
+    check(details.recipientName&&details.recipientPhone,'Проверьте данные получателя.');
   }
   if(d.method==='pickup'){
     check(fee===0&&d.point&&d.point!=='shadow-pickup'&&d.pickup_location?.point===d.point,wrongTerms);
@@ -123,7 +123,7 @@ function project({record,channel}){
   }else{
     for(const [k,,max] of ADDR_FIELDS)details[k]=text(d[k],max);
     check(details.city&&details.street,'Укажите город, улицу и дом.');
-    details.date=text(d.deskDate||d.date,10);
+    details.date=text(desk&&d.deskDate||d.date,10);
     details.interval=text(d.interval,40);
     check(!details.date||validDay(details.date),wrongTerms);
   }
@@ -187,13 +187,17 @@ async function receiving(db,{details:d,goods,fee},actor,env,channel){
   }else{
     check(settings.courier&&(!d.date||d.date>=moscowDay())&&(!d.interval||
       !settings.delivery?.enabled&&settings.slots.includes(d.interval)),wrongTerms);
-    if(fee!=null){
-      if(settings.delivery?.enabled){
-        const q=require('../src/delivery/engine').quote(zones,d,goods/100);
+    if(settings.delivery?.enabled){
+      const q=require('../src/delivery/engine').quote(zones,d,goods/100);
+      if(channel==='shop')check(require('./deskTerms').offeredDate(q,d.date)&&
+        (q.matched?fee!=null:fee===null),wrongTerms);
+      if(fee!=null){
         check(q.matched&&!q.belowMinimum&&fee===Math.round(q.price*100),wrongTerms);
         d.route=q.route;
         d.zoneId=q.zoneId;
-      }else check(fee===Math.round(require('../src/checkoutFields').deliveryPrice(settings,'courier',goods/100)*100),wrongTerms);
+      }
+    }else if(fee!=null){
+      check(fee===Math.round(require('../src/checkoutFields').deliveryPrice(settings,'courier',goods/100)*100),wrongTerms);
     }
   }
   if(d.orderWarehouse){

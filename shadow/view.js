@@ -97,7 +97,7 @@ function frame(title, content, token, canCreate=false, role, count=0, active=act
 ${!embeddedHeader&&header(role,token,currentSection(title,active,role),count)}
 ${token&&!role&&html`<nav class="wrap actions"><a href="/">Заказы</a><a href="/catalog">Каталог</a><a href="/cjm">Сверка CJM</a></nav>`}
 <main id="content" class="wrap">${content}</main>
-${active!=='catalog'&&html`<footer class="wrap ll-foot">Время московское</footer>`}
+${active!=='catalog'&&!roles.shopper(role)&&html`<footer class="wrap ll-foot">Время московское</footer>`}
 </body></html>`.content;
 }
 
@@ -589,7 +589,10 @@ function currentSection(title,active,role){
   if(title==='Заказы отдела'&&role==='admin')return 'team';
   return active;
 }
-const helpers={html,frame,rub,time,orderStage,statusNames,header,nav,icon,tokenField,auditBadge,buyerOf};
+// Cross the template boundary only for the escaped, shared checkout partial.
+const customerSections=(settings,points,values)=>new Markup(String(
+  require('../src/deskForm').customerSections(settings,points,values)));
+const helpers={html,customerSections,frame,rub,time,orderStage,statusNames,header,nav,icon,tokenField,auditBadge,buyerOf};
 function catalog(options){
   const {token,canCreate,role,cartSize,catalogNonce}=options;
   const storefront=require('./storefront');

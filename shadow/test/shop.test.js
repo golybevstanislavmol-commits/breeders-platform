@@ -53,7 +53,7 @@ test('В корзине и при оформлении видны только �
     for(const path of ['/cart','/checkout']){
       const {body}=await go(path);
       assert.ok(body.includes('name="returnTo" value="'+path+'"'));
-      assert.match(body,/<script src="\/shopCityClient\.js\?v=2" nonce="city-test" defer>/);
+      assert.match(body,/<script src="\/shopCityClient\.js\?v=3" nonce="city-test" defer>/);
       const form=body.match(/<form class="shop-city"[^>]*>(.*?)<\/form>/s)[1];
       assert.doesNotMatch(form,/<button|Применить/);
       assert.match(form,/<option value="СПБ" selected>Санкт-Петербург/);

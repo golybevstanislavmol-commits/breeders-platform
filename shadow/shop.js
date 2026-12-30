@@ -1,7 +1,10 @@
 'use strict';
 const {randomUUID,createHash}=require('node:crypto');
-const {html,frame,rub,time}=require('./view').helpers;
+const {html,frame,rub,time,customerSections}=require('./view').helpers;
 const {ADDR_FIELDS}=require('../src/checkoutFields');
+const {normalize}=require('./deskPhone');
+const {moscowDay,validDay}=require('../src/delivery/runs');
+const {isCustomPayment,paymentOption}=require('../src/paymentMethods');
 const {stores}=require('../src/cities');
 const warehouseLabel=require('../src/warehouseLabel');
 const {picker,matchesPickup}=require('./shopCity');
@@ -102,12 +105,12 @@ function stockText({stock,qty,orderWarehouse},point,details=false){
   if(counts.every(n=>n==null))return unknown;
   return stores.map((store,j)=>at(store,counts[j]));
 }
-function summary(rows,total,kind,point){
+function summary(rows,total,kind,point,label='Итого'){
   return html`<ul class="shop-summary">${rows.map(p=>html`<li>${thumb(html,p)}
     <div><a href="${productUrl(kind,p.id)}">${p.name}</a>
       <small>${p.pack} · Арт. ${p.sku} · ${p.qty} × ${rub(p.unit)}</small>${stockText(p,point)}</div>
     <strong>${rub(p.qty*p.unit)}</strong></li>`)}</ul>
-    <div class="shop-total"><strong>Итого</strong><strong>${rub(total)}</strong></div>`;
+    <div class="shop-total"><strong>${label}</strong><strong>${rub(total)}</strong></div>`;
 }
 function stockNote(rows){
   const shortage=rows.reduce((n,p)=>{
@@ -191,35 +194,40 @@ async function pointsOf(desk,orderWarehouse){
   return entries.map(p=>Object.fromEntries(pickupFields.map(k=>[k,text(p[k])])))
     .filter(p=>p.point&&p.city&&matchesPickup(orderWarehouse,p));
 }
-function checkoutView({cart,kind,hidden,quote,values={},working=false}){
-  const delivery=!quote.points.length||values.method==='delivery';
-  const option=(key,label)=>html`<label><input type="radio" name="method" value="${key}"
-    ${(key==='delivery')===delivery&&'checked'}>${label}</label>`;
-  return html`<form method="post" action="/checkout" class="shop-layout" autocomplete="off">
-    ${hidden}${field('key',quote.key)}
-    ${stockNote(cart.rows)}
-    <details class="panel shop-composition">
-      <summary>Состав · ${countText(cart.rows.reduce((n,p)=>n+p.qty,0))}</summary>${summary(cart.rows,cart.total,kind)}
-    </details>
-    <section class="shop-receive">
-      <h2>Способ получения</h2>
-      <div class="shop-choices">${!!quote.points.length&&option('pickup','Самовывоз')}${option('delivery','Курьером')}</div>
-      ${!!quote.points.length&&html`<div class="shop-pickup"><label>Пункт самовывоза<select name="point">
-        ${quote.points.map((p,i)=>html`<option value="${i}" ${String(i)===values.point&&'selected'}>
-          ${[!stores.includes(p.point)&&p.point,p.city,p.address,p.hours,p.note].filter(Boolean).join(' · ')}</option>`)}
-      </select></label></div>`}
-      <div class="shop-delivery"><p>${working?'Менеджер подтвердит стоимость и дату доставки.':'Укажите вымышленный адрес для проверки.'}</p>
-        <div class="shop-address">${ADDR_FIELDS.map(([key,label,max])=>html`<label>${label}
-          <input name="${key}" maxlength="${max}" value="${values[key]??''}"></label>`)}</div>
-      </div></section>
-    <section><h2>Оплата</h2>
-      <div class="shop-choices">${Object.entries(payments).map(([key,label])=>html`<label class="shop-payment">
-        <input type="radio" name="payment" value="${key}" ${(values.payment||'qr_cash')===key&&'checked'}>${label}</label>`)}</div>
-      ${!working&&html`<p class="shop-note">Реальные платежи отключены. Товар не резервируется, заказ не передаётся в 1С.</p>`}
-    </section>
-    <a class="shop-back" href="/cart">Вернуться в корзину</a>
-    ${totalBar(cart.rows,cart.total,html`<button>${working?'Оформить заказ':'Подтвердить пробный заказ'}</button>`)}
-  </form>`;
+function checkoutView({cart,kind,hidden,quote,values={},working=false,nonce}){
+  const {settings,points,configured}=quote;
+  const count=countText(cart.rows.reduce((n,p)=>n+p.qty,0));
+  const delivery=settings.delivery?.enabled||!configured?'':require('../src/checkoutFields').deliveryPrice(settings,'courier',0);
+  const scripts=['deskPhone','checkoutAddress','deskAddress','deliveryCheckout','shopCheckout'];
+  return html`<link rel="stylesheet" href="/deskForm.css?v=25">
+    <link rel="stylesheet" href="/deliveryCheckout.css?v=2">
+    <link rel="stylesheet" href="/deskTheme.css?v=3">
+    <div class="shadow-desk">
+    <form method="post" action="/checkout" class="df" data-shop data-base="/checkout" autocomplete="off"
+      data-goods="${cart.total/100}" data-delivery="${delivery}" data-free="${settings.free_from}">
+      ${hidden}${field('key',quote.key)}${field('expected_delivery','')}
+      <div class="df-main">
+        ${stockNote(cart.rows)}
+        <details class="panel shop-composition">
+          <summary>Состав · ${count}</summary>${summary(cart.rows,cart.total,kind,null,'Товары')}
+        </details>
+        ${customerSections(settings,points,values)}
+      </div>
+      <aside class="df-box df-total">
+        <h2>Сумма заказа</h2>
+        <div aria-live="polite">
+          <div class="df-row"><span>${count}</span><b>${rub(cart.total)}</b></div>
+          <div class="df-row" id="df-delivery-cost"><span id="df-method">Доставка</span><b id="df-fee"></b></div>
+          <div class="df-row df-sum"><span id="df-caption">Итого</span><strong id="df-amount">${rub(cart.total)}</strong></div>
+        </div>
+        ${!working&&html`<small class="desk-safety">Пробный заказ без оплаты и резерва</small>`}
+        <noscript>Для расчёта доставки и оформления включите JavaScript.</noscript>
+        <button type="submit" class="df-submit" disabled>${working?'Оформить заказ':'Подтвердить пробный заказ'}</button>
+        <a class="shop-back" href="/cart">Вернуться в корзину</a>
+      </aside>
+    </form>
+    </div>
+    ${nonce&&scripts.map(name=>html`<script src="/${name}.js?v=1" nonce="${nonce}" defer></script>`)}`;
 }
 function purchasesView(history,kind,hidden){
   if(!history.length)return html`<section class="panel"><h2>Покупок пока нет</h2>
@@ -227,7 +235,9 @@ function purchasesView(history,kind,hidden){
   return html`<p>Покупки видны до выхода из кабинета или завершения сеанса.</p>
     ${history.map(r=>html`<article class="panel shop-history">
       <div class="heading"><h2>Пробный заказ № ${r.number}</h2><span class="tag ready">Создан</span></div>
-      <p>${time(r.date)} · ${r.receiving} · ${payments[r.payment]}</p>${summary(r.items,r.total,kind,r.point)}
+      <p>${time(r.date)} · ${r.receiving} · ${r.paymentLabel||payments[r.payment]}</p>
+      ${r.feeCents===null?html`<p>Стоимость доставки уточнит менеджер.</p>`:r.feeCents>0&&html`<p>Доставка · ${rub(r.feeCents)}</p>`}
+      ${summary(r.items,r.total,kind,r.point)}
       <form class="shop-repeat" method="post" action="/cart">
         ${hidden}${field('id',r.number)}${field('key',r.repeatKey)}
         <button name="action" value="repeat">Повторить заказ</button>
@@ -273,26 +283,65 @@ function repeatPurchase(state,order,snapshot,products,kind){
   return true;
 }
 const addressKeys=ADDR_FIELDS.map(([k])=>k);
+// Only project checkout fields that can be shown to a buyer. In particular
+// do not store 1C payment bindings, routing notices or disabled payment text.
+function customerSettings(raw){
+  if(!raw)return {courier:true,courier_price:null,free_from:null,courier_note:'',
+    slots:[],payments:Object.keys(payments),customPayments:[]};
+  const customPayments=(raw.customPayments||[]).filter(p=>raw.payments.includes(p.key)&&isCustomPayment(p.key))
+    .map(({key,label,hint})=>({key,label,hint}));
+  const enabled=raw.payments.filter(key=>Object.hasOwn(payments,key)||customPayments.some(p=>p.key===key));
+  if(!enabled.length)throw Error('payment_unavailable');
+  return {payments:enabled,customPayments,courier:raw.courier!==false,courier_price:raw.courier_price,
+    free_from:raw.free_from,courier_note:raw.courier_note,slots:raw.delivery?.enabled?[]:raw.slots||[],
+    ...(raw.delivery?.enabled&&{delivery:{enabled:true}})};
+}
 async function prepare(b,quote,cart,desk){
-  if(!Object.hasOwn(payments,b.payment))return {error:'Выберите способ оплаты.'};
-  const fields={method:b.method,payment:b.payment,recipient:'me',contact:'call',redeem:'0'};
+  const {settings}=quote;
+  if(!settings.payments.includes(b.payment))return {error:'Выберите способ оплаты.'};
+  if(!['me','other',undefined].includes(b.who))return {error:'Проверьте получателя.'};
+  const fields={method:b.method,payment:b.payment,recipient:b.who||'me',contact:'call',redeem:'0'};
+  if(fields.recipient==='other'){
+    const recipientPhone=normalize(b.r_phone,true),recipientName=text(b.r_name);
+    if(!recipientName||recipientName.length>120||!recipientPhone)
+      return {error:'Проверьте имя и телефон получателя, включая код страны.'};
+    Object.assign(fields,{recipientName,recipientPhone});
+  }
   for(const row of cart.rows)fields['qty_'+row.id]=String(row.qty);
-  if(b.method==='pickup'){
-    const point=/^(0|[1-9]\d{0,3})$/.test(b.point)&&quote.points[Number(b.point)];
+  const pickup=b.method==='pickup';
+  let point;
+  if(pickup){
+    point=/^(0|[1-9]\d{0,3})$/.test(b.point)&&quote.points[Number(b.point)];
     if(!point)return {error:'Выберите пункт самовывоза.'};
     const points=await pointsOf(desk,quote.orderWarehouse);
     if(!points.some(p=>pickupFields.every(k=>p[k]===point[k])))
       return {error:'Пункт самовывоза изменился. Выберите его заново.',refresh:true};
     fields.point='shadow-pickup';
-    return {fields,point:point.point,receiving:'Самовывоз · '+warehouseLabel(point.point),pickup:{city:point.city,address:point.address,hours:point.hours}};
+  }else{
+    if(b.method!=='delivery'||!settings.courier)return {error:'Выберите доступный способ получения.'};
+    for(const [name,,max] of ADDR_FIELDS){
+      fields[name]=text(b[name]);
+      if(fields[name].length>max)return {error:'Проверьте длину полей адреса.'};
+    }
+    if(!fields.city||!fields.street)return {error:'Укажите населённый пункт, улицу и дом.'};
   }
-  if(b.method!=='delivery')return {error:'Выберите способ получения.'};
-  for(const [name,,max] of ADDR_FIELDS){
-    fields[name]=text(b[name]);
-    if(fields[name].length>max)return {error:'Проверьте длину полей адреса.'};
+  const date=pickup?'':b.date||'',slot=pickup?'':b.slot||'';
+  if(date&&(!validDay(date)||date<moscowDay())||slot&&!settings.slots.includes(slot))
+    return {error:'Проверьте дату и время доставки.'};
+  let feeCents=pickup?0:null;
+  if(quote.configured){
+    const terms=await desk.terms.validate({method:pickup?'pickup':'courier',payment:b.payment,date,slot,
+      city:fields.city,street:fields.street,expected_delivery:b.expected_delivery},
+      cart.total/100,{customer:true,pickup:quote.points,settings:{revision:quote.revision}});
+    if(terms.error)return {error:terms.error};
+    fields.payment=terms.workerPayment;
+    feeCents=terms.fee==null?null:Math.round(terms.fee*100);
   }
-  if(!fields.city||!fields.street)return {error:'Укажите населённый пункт, улицу и дом.'};
-  return {fields,receiving:'Курьером · '+fields.city};
+  const total=cart.total+(feeCents??0);
+  if(!Number.isSafeInteger(total)||total<cart.total||total>=1e14)return {error:'Проверьте стоимость доставки.'};
+  return {fields,date,slot,feeCents,total,paymentLabel:quote.configured?paymentOption(settings,b.payment)[0]:payments[b.payment],
+    ...(pickup?{point:point.point,receiving:'Самовывоз · '+warehouseLabel(point.point),
+      pickup:{city:point.city,address:point.address,hours:point.hours}}:{receiving:'Курьером · '+fields.city})};
 }
 async function handle({session,orderAccess,orders,role,kind,path,post,b,snapshot,availability,checkout,desk,sid,send,redirect,current,historyFilter,cityNonce,storage,cartUpdate,catalogAction}){
   const working=!!(orderAccess&&orders);
@@ -400,7 +449,7 @@ async function handle({session,orderAccess,orders,role,kind,path,post,b,snapshot
   if(!checkout?.place)return showCart('Оформление временно недоступно.',503);
   if(cart.error)return showCart('Перед оформлением проверьте корзину.');
   const showCheckout=(quote,error,status=422)=>page('Оформление заказа',html`${picker(session,'/checkout',cityNonce)}
-    ${checkoutView({cart,kind,hidden,quote,working,values:post?b:{
+    ${checkoutView({cart,kind,hidden,quote,working,nonce:cityNonce,values:post?b:{
       city:session.personal?.city||warehouseLabel(orderWarehouse)||'Москва',street:session.personal?.street||''}})}`,error?status:200,error);
   const reviewed=quote=>state.quote===quote&&quote.orderWarehouse===session.orderWarehouse&&(!storage||storage.current());
   const expired=()=>showCart('Форма устарела. Проверьте корзину и откройте оформление заново.');
@@ -408,18 +457,26 @@ async function handle({session,orderAccess,orders,role,kind,path,post,b,snapshot
     // A simultaneous add, remove, or quantity update revokes this review,
     // even if loading the available pickup points is still in progress.
     const quote=state.quote={key:randomUUID(),orderWarehouse};
-    try{quote.points=await pointsOf(desk,orderWarehouse)}
+    try{
+      const [points,raw]=await Promise.all([pointsOf(desk,orderWarehouse),desk?.terms?.settings()]);
+      if(desk?.terms&&!raw)throw Error('missing_checkout_settings');
+      Object.assign(quote,{points,settings:customerSettings(raw),configured:!!raw,revision:raw?.revision});
+    }
     catch{
       if(state.quote===quote)delete state.quote;
       return showCart('Не удалось загрузить способы получения. Попробуйте ещё раз.',503);
     }
     if(!active())return send(403);
     if(!reviewed(quote))return redirect('/cart');
+    if(!quote.settings.courier&&!quote.points.length){
+      delete state.quote;
+      return showCart('В выбранном городе нет доступных способов получения. Выберите другой город.');
+    }
     return showCheckout(quote);
   }
-  if(!allowed(b,['key','payment','method','point',...addressKeys]))return send(400);
+  if(!allowed(b,['key','payment','method','point','expected_delivery','date','slot','who','r_name','r_phone',...addressKeys]))return send(400);
   const quote=state.quote;
-  if(!quote?.points||quote.key!==b.key||!reviewed(quote))return expired();
+  if(!quote?.points||!quote.settings||quote.key!==b.key||!reviewed(quote))return expired();
   state.busy=true;
   storage?.begin();
   try{
@@ -436,20 +493,31 @@ async function handle({session,orderAccess,orders,role,kind,path,post,b,snapshot
     if(!active())return send(403);
     if(!reviewed(quote))return expired();
     if(!order)return showCheckout(quote,problem||'Проверьте сумму и способ получения.',409);
+    const {fields,feeCents,date,slot,total,paymentLabel}=prepared;
+    const recipientOther=fields.recipient==='other';
+    if(recipientOther&&(!order.details?.recipientOther||order.details.recipientPhone!==fields.recipientPhone))
+      return showCheckout(quote,'Проверьте телефон получателя и код страны.');
     const checked=new Map(order.items?.map(p=>[p.id,p]));
-    if(order.items?.length!==cart.rows.length||Math.round(Number(order.total)*100)!==cart.total||
+    if(order.points_used||order.details?.discount||order.items?.length!==cart.rows.length||
+        Math.round(Number(order.total)*100)!==cart.total||
         cart.rows.some(p=>{
           const item=checked.get(p.id);
           return !item||item.qty!==p.qty||item.unit!==p.unit||item.sku!==p.sku||
-            item.pack!==p.pack||item.manual||item.manualPrice;
+            item.pack!==p.pack||item.manual||item.manualPrice||item.gift||item.redeemed||item.discount;
         }))return showCart('Изменился состав заказа. Проверьте корзину.');
     if(working){
       // Rebind the price simulation to the authenticated customer. Never
       // persist its placeholder phone, warehouse or synthetic shipping point.
       const id=orderAccess.identity.customerId??Number(orderAccess.customer?.subject.slice(1));
-      const record={...order,details:{...order.details,method:b.method,payment:b.payment,orderWarehouse:quote.orderWarehouse,
-        feeCents:prepared.pickup?0:null,point:prepared.point,
-        pickup_location:prepared.pickup&&{...prepared.pickup,point:prepared.point}}};
+      const details={version:order.details?.version,kind:order.details?.kind,method:b.method,
+        payment:b.payment,orderWarehouse:quote.orderWarehouse,feeCents,recipientOther};
+      if(recipientOther)Object.assign(details,{recipientName:fields.recipientName,recipientPhone:fields.recipientPhone});
+      if(prepared.pickup)Object.assign(details,{point:prepared.point,pickup_location:{...prepared.pickup,point:prepared.point}});
+      else{
+        Object.assign(details,{date,interval:slot});
+        for(const name of addressKeys)details[name]=fields[name];
+      }
+      const record={items:order.items,total:total/100,details};
       const created=await orders.submit({channel:'shop',session:orderAccess,key:b.key,buyer:{id,kind},record,snapshot});
       state.lines.clear();
       delete state.undo;
@@ -457,8 +525,8 @@ async function handle({session,orderAccess,orders,role,kind,path,post,b,snapshot
       storage?.save();
       return active()?redirect(created.path):send(403);
     }
-    state.history.unshift({number:++state.sequence,date:new Date().toISOString(),total:cart.total,
-      items:cart.rows,orderWarehouse:quote.orderWarehouse,repeatKey:randomUUID(),point:prepared.point,receiving:prepared.receiving,payment:prepared.fields.payment});
+    state.history.unshift({number:++state.sequence,date:new Date().toISOString(),total,feeCents,paymentLabel,
+      items:cart.rows,orderWarehouse:quote.orderWarehouse,repeatKey:randomUUID(),point:prepared.point,receiving:[prepared.receiving,date,slot].filter(Boolean).join(' · '),payment:b.payment});
     state.lines.clear();
     delete state.undo;
     state.showTrial=true;

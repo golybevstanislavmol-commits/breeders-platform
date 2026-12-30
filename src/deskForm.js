@@ -32,7 +32,7 @@ function buyerFields(client, previous) {
     </select></label>`;
 }
 
-function pickupOptions(cfg, previous, linked) {
+function pickupOptions(cfg, previous, linked, customer=false) {
   const points = locations(cfg);
   const hadPickup = previous.method === 'pickup';
   const old = previous.pickup_location;
@@ -41,10 +41,10 @@ function pickupOptions(cfg, previous, linked) {
   const moved = old && current && (old.address !== current.address || old.city !== current.city);
   const reselect = hadPickup && (!current || moved || (!old && current.address));
   const last = describe(previous);
-  const selected = reselect ? null : current || (points.length === 1 && points[0]);
+  const selected = customer ? points[Number(previous.pointIndex)] || points[0] : reselect ? null : current || (points.length === 1 && points[0]);
   return html`<fieldset id="df-pickup" aria-labelledby="df-warehouse-title">
     <div class="df-row"><b id="df-warehouse-title">Пункт самовывоза</b><small>Бесплатно</small></div>
-    ${reselect && html`<div class="df-repeat df-warning">
+    ${!customer && reselect && html`<div class="df-repeat df-warning">
       <b>${!current ? 'Прежний пункт самовывоза недоступен' : moved ? 'Адрес склада изменился' : 'Проверьте адрес склада'}</b>
       ${last && html`<span>В заказе · ${last}</span>`}
       <span>Уточните адрес у клиента и выберите пункт выдачи.</span>
@@ -52,7 +52,7 @@ function pickupOptions(cfg, previous, linked) {
     ${points.map((p, i) => html`<label class="df-warehouse">
       <input type="radio" name="point" value="${i}" ${linked && p.point!==previous.point && 'disabled'} data-place="${[p.city,p.address].filter(Boolean).join(', ')}" data-hours="${p.hours}" required ${p === selected && 'checked'}>
       <span class="df-location">
-        <b>${p.city}</b>
+        <b>${customer && !require('./cities').stores.includes(p.point) && p.point!==p.city && !p.point.includes(p.address||p.city) && html`${p.point} · `}${p.city}</b>
         ${p.address && html`<span>${p.address}</span>`}
         ${p.hours && html`<small>Выдача · ${p.hours}</small>`}
         ${p.note && html`<small class="df-pickup-note">${p.note}</small>`}
@@ -141,23 +141,120 @@ ${value}</textarea></label>
   </fieldset>`;
 }
 
-function form({ base, token, key, cfg, client, managers, actorId, repeat = null, edit = null }) {
+// Both order paths render the same address, recipient and payment controls.
+// Customer submissions have their own cart-backed identity and no desk notes.
+function receivingAndPayment({cfg,client,edit,repeat,previous,changing,customer=false}) {
   const {deliveryDay,deliveryCost}=edit?require('./checkout'):{};
   const methods = Object.keys(METHODS).filter(m => cfg[m]);
-  const changing=!!(cfg.shadow&&repeat?.editVersion);
-  const previous = edit?.details || repeat?.details || {};
   const paymentCfg = edit ? editPaymentConfig(cfg, previous, edit.linked || edit.bankHistory) : cfg;
   const { payments } = paymentCfg;
   const preferred = repeat && ['cash', 'qr'].includes(previous.payment) ? 'qr_cash' : previous.payment;
   const payment = preferred || payments[0];
-  const other = (!!edit||changing) && !!previous.for_other;
+  const other = (!!edit||changing||customer) && !!previous.for_other;
   const courier = !!edit && previous.method === 'courier';
-  const points = edit?.points || 0;
   const method = methods.includes(previous.method) ? previous.method : methods[0];
-  const address = previous.method === 'courier' ? previous.addr || {} : {};
+  const address = (customer || previous.method === 'courier') ? previous.addr || {} : {};
   const dynamic = cfg.courier && cfg.delivery?.enabled;
   const today = require('./delivery/runs').moscowDay();
-  const initialDate = (courier || changing && method==='courier') && previous.date >= today ? previous.date : '';
+  const initialDate = (courier || (customer||changing) && method==='courier') && previous.date >= today ? previous.date : '';
+  return html`
+      <section class="df-box"${!customer&&cfg.shadow&&" data-approved-only"}>
+        <h2><span>${customer?1:4}</span>Получение</h2>
+        ${edit && edit.address && (!previous.method || (courier && !address.street)) && html`<small class="df-warning">Адрес в заказе · ${edit.address}. Проверьте способ получения и заполните адрес по полям.</small>`}
+        ${!customer && previous.method && previous.method !== method && html`<small class="df-warning">Прежний способ получения недоступен. Согласуйте новый с клиентом.</small>`}
+        <div class="df-switch" role="radiogroup" aria-label="Способ получения">${methods.map(m => html`<label>
+          <input type="radio" name="method" value="${customer && m==='courier'?'delivery':m}" ${edit?.linked && m!==previous.method && 'disabled'} ${m === method && 'checked'}><span>${METHODS[m]}</span></label>`)}
+        </div>
+        ${cfg.pickup && pickupOptions(cfg, previous, edit?.linked, customer)}
+        ${cfg.courier && html`<fieldset id="df-courier">
+          ${!customer && html`<div id="df-addresses" role="group" aria-labelledby="df-address-title" hidden>
+            <b id="df-address-title">Адреса клиента</b>
+            <div id="df-address-list" aria-live="polite"></div>
+            <small>Проверьте адрес у клиента. Изменения сохранятся только в этом заказе.</small>
+          </div>`}
+          <div>
+            <div class="df-address-paste">
+              <label>Адрес одной строкой<input id="df-full-address" maxlength="520" autocomplete="off" placeholder="Город, улица, дом" aria-describedby="df-address-result"></label>
+              <button class="df-secondary" type="button" id="df-parse-address">Разобрать</button>
+            </div>
+            <small role="status" id="df-address-result"></small>
+          </div>
+          <div class="df-addr">
+            ${ADDR_FIELDS.map(([k, title, len], i) => html`<label>${k === 'street' ? html`<span data-street-title>${title}</span>` : title}
+              <input name="${k}" maxlength="${len}" value="${address[k]}" ${i < 2 && 'required'}></label>`)}
+          </div>
+          ${edit && !edit.notes && html`<label>Для курьера<input name="addr_note" maxlength="300" value="${courier && (previous.addr_note || address.note)}" placeholder="Как найти подъезд, код ворот"></label>`}
+          ${courier && html`<div class="df-repeat">
+            <b id="df-terms">Доставка в заказе</b>
+            <span>${[deliveryDay(previous), previous.slot, previous.delivery?.route, deliveryCost(previous)].filter(Boolean).join(' · ')}</span>
+            <label id="df-preserve" class="df-check"><input id="df-recalculate" type="checkbox">Пересчитать доставку</label>
+            <small id="df-reason" hidden>После изменения адреса или суммы товаров проверьте новые условия доставки.</small>
+          </div>`}
+          <fieldset id="df-schedule">
+          ${dynamic ? deliveryPanel(initialDate) : html`<div class="df-pair">
+            ${cfg.slots.length > 0 && html`<label>Время<select name="slot"><option value="">Любое</option>
+              ${cfg.slots.map(slot => html`<option value="${slot}" ${(courier||changing||customer) && previous.slot === slot && 'selected'}>${slot}</option>`)}
+            </select></label>`}
+          </div>`}
+          ${cfg.courier_note && html`<small>${cfg.courier_note}</small>`}
+          ${!dynamic && cfg.courier_price > 0 && cfg.free_from > 0 && html`<small>Бесплатная доставка от ${rub(cfg.free_from)}</small>`}
+          </fieldset>
+          ${(!customer || !dynamic) && html`<label>Дата доставки
+            <input type="date" name="date" data-desk-date min="${today}" value="${initialDate}" ${initialDate && 'required'}>
+            ${!customer && html`<small>Можно выбрать сегодня или любой будущий день, даже вне графика рейсов.</small>`}
+          </label>`}
+        </fieldset>`}
+        ${(!edit || !client.stopped) && html`<label class="df-check"><input type="checkbox" name="who" value="other" ${other && 'checked'}>Получит другой человек</label>
+        <fieldset id="df-other" ${!other && 'hidden disabled'}>${contacts('r_', other ? previous : {}, cfg.shadow)}</fieldset>`}
+      </section>
+      <section class="df-box"${!customer&&cfg.shadow&&" data-approved-only"}>
+        <h2><span>${customer?2:5}</span>${customer?'Оплата':'Оплата и комментарий'}</h2>
+        <label>Способ оплаты<select name="payment" required>
+          ${!payments.includes(payment) && html`<option value="" disabled selected>Выберите новый способ оплаты</option>`}
+          ${payments.map(p => {
+            const [label] = paymentOption(paymentCfg, p);
+            const note = paymentNote(p, isCustomPayment(p) ? label : undefined);
+            return html`<option value="${p}" ${!customer && html`data-receipt="${onReceipt(p)?1:0}" data-payment-note="${note}"`} ${p === payment && 'selected'}>${label}</option>`;
+          })}
+        </select></label>
+        ${edit?.linked && html`<small>Чтобы изменить способ оплаты, откройте карточку заказа.</small>`}
+        ${!edit && !cfg.shadow && html`<div id="df-points" hidden>
+          <b id="df-points-balance">Баллы покупателя</b>
+          <small id="df-points-status" role="status"></small>
+          <button type="button" class="df-link" id="df-points-retry" hidden>Обновить баланс</button>
+          <div id="df-points-controls" hidden>
+            <div class="df-row">
+              <label for="df-points-input">Списать баллов</label>
+              <button type="button" id="df-points-clear" hidden>Не списывать</button>
+            </div>
+            <div class="df-row">
+              <input type="text" inputmode="numeric" autocomplete="off" placeholder="0" name="points"
+                id="df-points-input" aria-describedby="df-points-status df-points-error">
+              <button type="button" class="df-link" id="df-points-max">Максимум</button>
+            </div>
+          </div>
+          <small id="df-points-error" class="df-warning" role="status" hidden></small>
+          <button type="button" class="df-link" id="df-points-apply" hidden></button>
+        </div>`}
+        ${!customer && comments(cfg,edit,client?.stopped,changing&&previous)}
+      </section>`;
+}
+
+function customerSections(settings,points,values) {
+  const cfg={...settings,shadow:true,pickup:points.length>0,pickup_points:points.map(p=>p.point),
+    pickup_locations:points.map(p=>({...p,enabled:true}))};
+  const previous={method:values.method==='delivery'?'courier':values.method,addr:values,
+    pointIndex:values.point,date:values.date,slot:values.slot,payment:values.payment,
+    for_other:values.who==='other',name:values.r_name,phone:values.r_phone};
+  return receivingAndPayment({cfg,previous,customer:true});
+}
+
+function form({ base, token, key, cfg, client, managers, actorId, repeat = null, edit = null }) {
+  const changing=!!(cfg.shadow&&repeat?.editVersion);
+  const previous = edit?.details || repeat?.details || {};
+  const courier = !!edit && previous.method === 'courier';
+  const points = edit?.points || 0;
+  const dynamic = cfg.courier && cfg.delivery?.enabled;
   return html`<link rel="stylesheet" href="/deskForm.css?v=25">
   <link rel="stylesheet" href="/deskLots.css?v=2">
   ${cfg.courier ? deliveryAssets(dynamic||!!cfg.shadow) : ''}
@@ -246,86 +343,7 @@ function form({ base, token, key, cfg, client, managers, actorId, repeat = null,
         <div id="df-cart"></div>
         ${!edit && !cfg.shadow && html`<div id="df-offer-gift" class="df-offer" hidden></div>`}
       </section>
-      <section class="df-box"${cfg.shadow&&" data-approved-only"}>
-        <h2><span>4</span>Получение</h2>
-        ${edit && edit.address && (!previous.method || (courier && !address.street)) && html`<small class="df-warning">Адрес в заказе · ${edit.address}. Проверьте способ получения и заполните адрес по полям.</small>`}
-        ${previous.method && previous.method !== method && html`<small class="df-warning">Прежний способ получения недоступен. Согласуйте новый с клиентом.</small>`}
-        <div class="df-switch" role="radiogroup" aria-label="Способ получения">${methods.map(m => html`<label>
-          <input type="radio" name="method" value="${m}" ${edit?.linked && m!==previous.method && 'disabled'} ${m === method && 'checked'}><span>${METHODS[m]}</span></label>`)}
-        </div>
-        ${cfg.pickup && pickupOptions(cfg, previous, edit?.linked)}
-        ${cfg.courier && html`<fieldset id="df-courier">
-          <div id="df-addresses" role="group" aria-labelledby="df-address-title" hidden>
-            <b id="df-address-title">Адреса клиента</b>
-            <div id="df-address-list" aria-live="polite"></div>
-            <small>Проверьте адрес у клиента. Изменения сохранятся только в этом заказе.</small>
-          </div>
-          <div>
-            <div class="df-address-paste">
-              <label>Адрес одной строкой<input id="df-full-address" maxlength="520" autocomplete="off" placeholder="Город, улица, дом" aria-describedby="df-address-result"></label>
-              <button class="df-secondary" type="button" id="df-parse-address">Разобрать</button>
-            </div>
-            <small role="status" id="df-address-result"></small>
-          </div>
-          <div class="df-addr">
-            ${ADDR_FIELDS.map(([k, title, len], i) => html`<label>${k === 'street' ? html`<span data-street-title>${title}</span>` : title}
-              <input name="${k}" maxlength="${len}" value="${address[k]}" ${i < 2 && 'required'}></label>`)}
-          </div>
-          ${edit && !edit.notes && html`<label>Для курьера<input name="addr_note" maxlength="300" value="${courier && (previous.addr_note || address.note)}" placeholder="Как найти подъезд, код ворот"></label>`}
-          ${courier && html`<div class="df-repeat">
-            <b id="df-terms">Доставка в заказе</b>
-            <span>${[deliveryDay(previous), previous.slot, previous.delivery?.route, deliveryCost(previous)].filter(Boolean).join(' · ')}</span>
-            <label id="df-preserve" class="df-check"><input id="df-recalculate" type="checkbox">Пересчитать доставку</label>
-            <small id="df-reason" hidden>После изменения адреса или суммы товаров проверьте новые условия доставки.</small>
-          </div>`}
-          <fieldset id="df-schedule">
-          ${dynamic ? deliveryPanel(initialDate) : html`<div class="df-pair">
-            ${cfg.slots.length > 0 && html`<label>Время<select name="slot"><option value="">Любое</option>
-              ${cfg.slots.map(slot => html`<option value="${slot}" ${(courier||changing) && previous.slot === slot && 'selected'}>${slot}</option>`)}
-            </select></label>`}
-          </div>`}
-          ${cfg.courier_note && html`<small>${cfg.courier_note}</small>`}
-          ${!dynamic && cfg.courier_price > 0 && cfg.free_from > 0 && html`<small>Бесплатная доставка от ${rub(cfg.free_from)}</small>`}
-          </fieldset>
-          <label>Дата доставки
-            <input type="date" name="date" data-desk-date min="${today}" value="${initialDate}" ${initialDate && 'required'}>
-            <small>Можно выбрать сегодня или любой будущий день, даже вне графика рейсов.</small>
-          </label>
-        </fieldset>`}
-        ${(!edit || !client.stopped) && html`<label class="df-check"><input type="checkbox" name="who" value="other" ${other && 'checked'}>Получит другой человек</label>
-        <fieldset id="df-other" ${!other && 'hidden disabled'}>${contacts('r_', other ? previous : {}, cfg.shadow)}</fieldset>`}
-      </section>
-      <section class="df-box"${cfg.shadow&&" data-approved-only"}>
-        <h2><span>5</span>Оплата и комментарий</h2>
-        <label>Способ оплаты<select name="payment" required>
-          ${!payments.includes(payment) && html`<option value="" disabled selected>Выберите новый способ оплаты</option>`}
-          ${payments.map(p => {
-            const [label] = paymentOption(paymentCfg, p);
-            const note = paymentNote(p, isCustomPayment(p) ? label : undefined);
-            return html`<option value="${p}" data-receipt="${onReceipt(p)?1:0}" data-payment-note="${note}" ${p === payment && 'selected'}>${label}</option>`;
-          })}
-        </select></label>
-        ${edit?.linked && html`<small>Чтобы изменить способ оплаты, откройте карточку заказа.</small>`}
-        ${!edit && !cfg.shadow && html`<div id="df-points" hidden>
-          <b id="df-points-balance">Баллы покупателя</b>
-          <small id="df-points-status" role="status"></small>
-          <button type="button" class="df-link" id="df-points-retry" hidden>Обновить баланс</button>
-          <div id="df-points-controls" hidden>
-            <div class="df-row">
-              <label for="df-points-input">Списать баллов</label>
-              <button type="button" id="df-points-clear" hidden>Не списывать</button>
-            </div>
-            <div class="df-row">
-              <input type="text" inputmode="numeric" autocomplete="off" placeholder="0" name="points"
-                id="df-points-input" aria-describedby="df-points-status df-points-error">
-              <button type="button" class="df-link" id="df-points-max">Максимум</button>
-            </div>
-          </div>
-          <small id="df-points-error" class="df-warning" role="status" hidden></small>
-          <button type="button" class="df-link" id="df-points-apply" hidden></button>
-        </div>`}
-        ${comments(cfg,edit,client?.stopped,changing&&previous)}
-      </section>
+      ${receivingAndPayment({cfg,client,edit,repeat,previous,changing})}
     </div>
     <aside class="df-box df-total">
       <h2>${edit ? 'Заказ № ' + edit.id : 'Сумма заказа'}</h2>
@@ -372,4 +390,4 @@ function form({ base, token, key, cfg, client, managers, actorId, repeat = null,
   <script src="/deskForm.js?v=43" defer></script>`;
 }
 
-module.exports = { form, clientForForm };
+module.exports = { form, clientForForm, customerSections };

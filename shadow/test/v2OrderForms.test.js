@@ -95,7 +95,7 @@ test('Формы магазина и отдела → штатный расчё�
     return result.rendered;
   };
   const client=await shopper(4);
-  const shipping={key:client.key,method:'pickup',point:'0',payment:'online'};
+  const shipping={key:client.key,method:'pickup',point:'0',payment:'online',who:'me',expected_delivery:'0'};
   await t.test('До переключения клиенту возвращается корзина без записи в журнал',async()=>{
     const failed=await client.go('/checkout',shipping);
     assert.equal(failed.status,409);
@@ -123,14 +123,20 @@ test('Формы магазина и отдела → штатный расчё�
     assert.equal(await count(),1);
     assert.equal((await one("SELECT state FROM v2.queue WHERE order_id=101 AND target='bank'")).state,'held');
   });
-  await t.test('Владелец. Курьер и согласование стоимости, чек только для своего профиля',async()=>{
+  await t.test('Владелец. Курьер с подтверждённым тарифом и временем, чек только для своего профиля',async()=>{
     const owner=await shopper(5);
-    const result=await owner.go('/checkout',{key:owner.key,method:'delivery',payment:'qr_cash',
-      city:'Москва',street:'Тестовая, 2',flat:'7'});
+    const form={key:owner.key,method:'delivery',payment:'qr_cash',city:'Москва',street:'Тестовая, 2',flat:'7'};
+    assert.equal((await owner.go('/checkout',form)).status,422);
+    assert.equal(await count(),1);
+    const date=require('../../src/delivery/runs').moscowDay(1);
+    const result=await owner.go('/checkout',{...form,date,slot:'9:00–14:00',who:'me',expected_delivery:'250'});
     assert.equal(result.location,'/v2/orders/'+owner.key,result.body?.match(/role="alert">([^<]+)/)?.[1]);
     const html=await checkReceipt(owner,owner.key,'KM-000102');
-    assert.match(html,/Тестовая, 2, кв. 7/);assert.match(html,/без доставки/);
+    assert.match(html,/Тестовая, 2, кв. 7/);assert.match(html,/550,15 ₽/);
+    assert.match(html,/250 ₽/);assert.match(html,/9:00–14:00/);assert.doesNotMatch(html,/без доставки/);
     const {details}=await one('SELECT details FROM v2.orders WHERE id=102');
+    assert.equal(details.date,date);
+    assert.equal(details.feeCents,25000);
     assert.equal(details.city,'Москва');
     assert.equal(details.orderWarehouse,'СПБ');
     assert.equal(details.warehouseRef,JSON.parse(env.SHADOW_PICKUP_WAREHOUSES).СПБ);
@@ -165,9 +171,14 @@ test('Формы магазина и отдела → штатный расчё�
   await t.test('Отдел. Ручное изменение существующей цены, другой получатель и оплачиваемая доставка',async()=>{
     const key=await deskOrder({lines:JSON.stringify([{id:32,sku:'22111111',qty:2,price:300.15,customPrice:'310,25'}]),
       method:'courier',city:'Москва',street:'Пример, 10',date:require('../../src/delivery/runs').moscowDay(1),
+      onec_comment:'Только отделу',onec_delivery:'Только курьеру',
       who:'other',r_name:'Доверенное лицо',r_phone:phone(10),expected_delivery:'250'});
     const page=await checkReceipt(staff,key,'KM-000104');
     assert.match(page,/Доверенное лицо/);assert.match(page,/870,5 ₽/);
+    assert.match(page,/Только отделу/);assert.match(page,/Только курьеру/);
+    const received=await checkReceipt(client,key,'KM-000104');
+    assert.match(received,/Доверенное лицо/);assert.match(received,/870,5 ₽/);
+    assert.doesNotMatch(received,/Только отделу|Только курьеру|Комментарий к заказу|Менеджер 1С/);
     assert.equal((await one('SELECT count(*)::int n FROM public.orders')).n,2);
     assert.equal((await one('SELECT price FROM public.products WHERE id=32')).price,300.15);
     assert.equal((await one("SELECT state FROM v2.queue WHERE order_id=104 AND target='onec'")).state,'held');

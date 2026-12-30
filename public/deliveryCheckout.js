@@ -303,14 +303,22 @@
       refresh();
     }
     retry.addEventListener('click', reload);
-    document.addEventListener('visibilitychange', () => {
+    function onVisibility() {
       if (!document.hidden && !form.inert && !form.dataset.sent) refresh();
-    });
+    }
+    document.addEventListener('visibilitychange', onVisibility);
     for (const input of [city, street]) {
       input.addEventListener('input', refresh);
       input.addEventListener('change', refresh);
     }
     return { sync, reload, selectedDate: () => selected,
+      destroy() {
+        document.removeEventListener('visibilitychange', onVisibility);
+        clearTimeout(timer);
+        pending?.abort();
+        pending = null;
+        closeSuggestions();
+      },
       restoreDate(value) {
         selected = value;
         if (calendar) calendar.value = value;

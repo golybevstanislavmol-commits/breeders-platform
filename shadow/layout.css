@@ -68,8 +68,6 @@
  .ll-page .shop .shop-lines form{grid-area:1/2/3/3;margin:0}
  .ll-page .shop .shop-lines .shop-stocks{margin-block:0;grid-column:1}
  .ll-page .shop .shop-bar{border-radius:16px;border:0;padding:18px 22px;background:var(--soft);margin-block:16px}
- .ll-page .shop .shop-layout{display:grid;grid-template-columns:1.4fr 1fr;column-gap:32px;align-items:start}
- .shop-layout>:not(section){grid-column:1/-1}
  .ll-page .shop .shop-history{padding:22px}
  .ll-page .shop .shop-sources{max-width:540px}
 }

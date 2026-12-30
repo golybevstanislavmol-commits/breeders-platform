@@ -118,7 +118,7 @@ test('Обычные действия покупателя из зеркала, 
   const page=await request('/account');
   assert.match(page.html,/Питомник 7/);
   await request('/shop-city',303,{token:page.token,orderWarehouse:'СПБ',returnTo:'/catalog'});
-  assert.match((await request('/catalog')).html,/<button(?=[^>]*value="СПБ")[^>]*aria-pressed="true"/);
+  assert.match((await request('/catalog')).html,/<option value="СПБ" selected>Санкт-Петербург/);
   assert.match(page.html,/Заказ № 7/);
   assert.doesNotMatch(page.html,/Создан в Shadow|Посторонний|Повторить заказ/);
   const orders=await request('/purchases');
@@ -189,11 +189,11 @@ test('Заявка, решение, корзина и избранное раб�
   const ownerToken=current;
   await enter('breeder');
   await request('/cart/add',403,{token:ownerToken,kind:'breeder',id:11});
-  assert.match((await request('/cart')).html,/<button(?=[^>]*value="Варшавка")[^>]*aria-pressed="true"/);
+  assert.match((await request('/cart')).html,/<option value="Варшавка" selected>Москва/);
   assert.doesNotMatch((await request('/cart')).html,/Корм/);
   await enter('owner');
   const body=(await request('/catalog')).html;
-  assert.match(body,/<button(?=[^>]*value="СПБ")[^>]*aria-pressed="true"/);
+  assert.match(body,/<option value="СПБ" selected>Санкт-Петербург/);
   assert.match(body,/class="dc-amount">109 ₽/);
   assert.match(body,/value="favorite" aria-pressed="true"/);
   assert.match((await request('/cart')).html,/Корм/);

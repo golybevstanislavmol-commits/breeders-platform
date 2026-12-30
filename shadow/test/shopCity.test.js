@@ -9,17 +9,11 @@ test('Выбор склада учитывает только доступные
   prepare(profile,warehouses,{city:'г. Санкт Петербург'});
   assert.equal(profile.orderWarehouse,'СПБ');
   const form=picker(profile,'/account').content;
-  assert.doesNotMatch(form,/Краснодар|<select|Применить/);
-  const buttons=form.match(/<button\b[^>]*>/g);
-  assert.equal(buttons.length,warehouses.length);
-  for(const {id} of warehouses){
-    const button=buttons.find(tag=>tag.includes('value="'+id+'"'));
-    assert.match(button,/type="submit"/);
-    assert.match(button,/name="orderWarehouse"/);
-    const active=id===profile.orderWarehouse;
-    assert.ok(button.includes('aria-pressed="'+active+'"'));
-    assert.equal(/\bdisabled\b/.test(button),active);
-  }
+  assert.doesNotMatch(form,/Краснодар|<button|Применить/);
+  assert.match(form,/<select name="orderWarehouse" aria-label="Город заказа" required>/);
+  assert.equal(form.match(/<option\b/g)?.length,warehouses.length);
+  assert.match(form,/<option value="СПБ" selected>Санкт-Петербург/);
+  assert.match(form,/<option value="Варшавка"\s*>Москва/);
   profile.personal.orderWarehouse='Варшавка';
   prepare(profile,warehouses,{city:'СПб'});
   assert.equal(profile.orderWarehouse,'Варшавка');

@@ -1,35 +1,24 @@
-/* The same city buttons work with native form submission on every shop page. */
+/* Shared by the account, catalogue, favourites, cart and checkout. */
 :is(.ll-page,#ll-catalog) form.shop-city {
-  display:flex;align-items:center;gap:12px;grid-column:1/-1;min-width:0;
-  width:100%;max-width:510px;margin:14px 0;padding:0;color:var(--deep,#052e57);
+  grid-column:1/-1;min-width:0;width:100%;max-width:365px;
+  margin:14px 0;padding:0;color:var(--deep,#052e57);
 }
-form.shop-city>span {
-  display:flex;align-items:center;gap:5px;font-size:14px;font-weight:650;
+form.shop-city label {
+  display:flex;align-items:center;gap:7px;min-width:0;
+  font-size:14px;font-weight:650;margin:0;
 }
-form.shop-city svg {color:var(--accent,#006bad)}
+form.shop-city svg {color:var(--accent,#006bad);flex:none}
+:is(.ll-page,#ll-catalog) form.shop-city select {
+  width:0;min-width:0;flex:1;max-width:none;min-height:44px;margin:0;
+  padding:7px 6px;border-radius:12px;border:1px solid #bad3e2;
+  background:#fff;color:inherit;cursor:pointer;font:inherit;font-size:16px;
+}
 .shop-city-status:empty {display:none}
 .shop-city-status {grid-column:1/-1;margin:0 0 12px;color:var(--muted);font-size:13px}
 .shop-city[inert] {opacity:.7;cursor:progress}
-.shop-cities {
-  display:flex;flex:1;min-width:0;align-items:stretch;
-  padding:3px;gap:2px;border-radius:15px;background:var(--soft,#e2f3ff);
-}
-:is(.ll-page,#ll-catalog) .shop-cities button {
-  flex:1 1 auto;min-width:0;width:auto;min-height:44px;margin:0;padding:7px 10px;
-  border:0;border-radius:12px;background:transparent;color:var(--accent,#006bad);
-  font-size:14px;line-height:1.25;font-weight:660;overflow-wrap:anywhere;
-}
-:is(.ll-page,#ll-catalog) .shop-cities button:enabled:hover {background:#fff}
-:is(.ll-page,#ll-catalog) .shop-cities button[aria-pressed="true"] {
-  background:var(--accent,#006bad);color:white;opacity:1;cursor:default;
-}
 .ll-dash #favorites .ll-event>div {min-width:0;overflow-wrap:anywhere}
 .ll-dash #favorites .dc-stock dl {display:flex;gap:8px;flex-wrap:wrap;margin:0}
 .ll-dash #favorites .dc-stock {margin-top:4px;border:none}
-@media(max-width:540px){
-  form.shop-city>span {display:none}
-  :is(.ll-page,#ll-catalog) .shop-cities button {font-size:13px;padding-inline:4px}
-}
-@media(max-width:374px){
-  :is(.ll-page,#ll-catalog) .shop-cities button {font-size:12px;padding-inline:2px}
+@media(max-width:520px){
+  form.shop-city label span {display:none}
 }

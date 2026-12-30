@@ -114,7 +114,7 @@ function show({path,profile,post,b,store,snapshot,availability,applicationBox,se
     }
     return send(200,settings(profile,data,snapshot,availability,cityNonce));
   }
-  const content=require('./home').home({profile,store,index,snapshot,applicationBox,phoneNonce});
+  const content=require('./home').home({profile,store,index,snapshot,applicationBox,phoneNonce,cityNonce});
   return send(200,frame('Мой кабинет',content,token,false,role,shop.size(profile)));
 }
 module.exports={show};

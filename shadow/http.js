@@ -404,8 +404,9 @@ function web({store,desk,history,status,catalog=()=>null,audit=()=>null,inspecti
         return require('./deskDefaults').handle({session,options,store,post,b,send,redirect});
       }
       let cityNonce;
-      if(roles.shopper(role)&&['/profile','/checkout'].includes(path)){
-        res.setHeader('Content-Security-Policy',res.getHeader('Content-Security-Policy')+"; connect-src 'self'");
+      if(roles.shopper(role)&&['/account','/cart','/cart/add','/profile','/checkout'].includes(path)){
+        if(path==='/profile'||path==='/checkout')
+          res.setHeader('Content-Security-Policy',res.getHeader('Content-Security-Policy')+"; connect-src 'self'");
         cityNonce=scriptNonce();
       }
       if(['/account','/profile','/club'].includes(path)){

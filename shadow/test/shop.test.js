@@ -38,6 +38,7 @@ function fixture(kind='owner'){
 function byCity(role){
   const f=fixture(role);
   const {session,ctx,point}=f;
+  ctx.cityNonce='city-test';
   session.warehouses=[{id:'Варшавка',name:'Москва'},{id:'СПБ',name:'Санкт-Петербург'},{id:'Краснодар',name:'Краснодар'}];
   session.orderWarehouse='СПБ';
   ctx.availability={stocks:new Map([[11,{Варшавка:89,СПБ:1,Краснодар:0}]])};
@@ -52,7 +53,10 @@ test('В корзине и при оформлении видны только �
     for(const path of ['/cart','/checkout']){
       const {body}=await go(path);
       assert.ok(body.includes('name="returnTo" value="'+path+'"'));
-      assert.match(body,/<button(?=[^>]*value="СПБ")[^>]*aria-pressed="true"[^>]*>\s*Санкт-Петербург/);
+      assert.match(body,/<script src="\/shopCityClient\.js\?v=2" nonce="city-test" defer>/);
+      const form=body.match(/<form class="shop-city"[^>]*>(.*?)<\/form>/s)[1];
+      assert.doesNotMatch(form,/<button|Применить/);
+      assert.match(form,/<option value="СПБ" selected>Санкт-Петербург/);
       assert.match(body,/Санкт-Петербург · 1 шт\. · Под обеспечение · 2 из 3 шт\./);
       assert.doesNotMatch(body,/Москва · 89 шт|Краснодар · 0 шт|По складам|Тестовый пункт/);
       if(path==='/checkout')assert.match(body,/Пункт на Невском/);

@@ -104,7 +104,8 @@ test('Шесть изолированных логинов. Доступы вы�
     await check('/shop-city',403);
     if(!roles.shopper(role))await check('/shop-city',403,change);
     else{
-      assert.match(account,/<button(?=[^>]*value="Варшавка")[^>]*aria-pressed="true"[^>]*>\s*Москва/);
+      assert.match(account,/<option value="Варшавка" selected>Москва/);
+      assert.match(account,/src="\/shopCityClient\.js\?v=2"/);
       await check('/shop-city',403,{...change,token:'wrong'});
       await check('/shop-city',422,{...change,orderWarehouse:'Москва'});
       await check('/shop-city',422,{...change,returnTo:'//example.org'});
@@ -115,9 +116,12 @@ test('Шесть изолированных логинов. Доступы вы�
       assert.equal(changed.to,'/catalog?kind='+role+'&q=XYZ&sort=cheap');
       const qty=role==='owner'?0:3;
       const result=(await check(changed.to,200)).body;
+      assert.match(result,/src="\/shopCityClient\.js\?v=2"/);
       assert.ok(result.includes('>'+qty+' шт.</dd>')&&!result.includes('>5 шт.</dd>'));
       await check('/cart/add',303,{kind:role,id:'5',token});
-      assert.ok((await check('/cart',200)).body.includes(' · '+qty+' шт.'));
+      const cart=(await check('/cart',200)).body;
+      assert.match(cart,/src="\/shopCityClient\.js\?v=2"/);
+      assert.ok(cart.includes(' · '+qty+' шт.'));
     }
     assert.ok(account.includes('data-home="'+role+'"'));
     assert.equal(account.split('class="ll-nav"').length,2);
@@ -199,11 +203,13 @@ test('Шесть изолированных логинов. Доступы вы�
     assert.match((await visit(into.to,200,null,into.cookie)).body,/class="dc-grid"/);
     assert.ok((await visit(into.to+'?basic=1',200,null,into.cookie)).body.includes('name="kind" value="'+kind+'"'));
     const saved=await visit('/profile',200,null,into.cookie);
-    assert.match(saved.body,/<script src="\/shopCityClient\.js" nonce="[\w-]+" defer>/);
-    assert.ok((await visit('/shopCityClient.js',200,null,into.cookie)).body.includes('new FormData(picker)'));
+    assert.match(saved.body,/<script src="\/shopCityClient\.js\?v=2" nonce="[\w-]+" defer>/);
+    const client=(await visit('/shopCityClient.js?v=2',200,null,into.cookie)).body;
+    assert.match(client,/addEventListener\(['"]change['"]/);
+    assert.match(client,/\.requestSubmit\(\)/);
+    assert.match(client,/new FormData\(picker\)/);
     assert.equal(saved.body.includes('Только владелец'),kind==='owner');
-    const activeCity=saved.body.match(/<button(?=[^>]*name="orderWarehouse")[^>]*aria-pressed="true"[^>]*>/)?.[0];
-    assert.equal(activeCity?.match(/value="([^"]+)"/)?.[1],kind==='owner'?'СПБ':'Краснодар');
+    assert.ok(saved.body.includes('<option value="'+(kind==='owner'?'СПБ':'Краснодар')+'" selected'));
   }
   await visit('/login',401,{...secrets.get('applicant'),catalog:'auto'});
   await visit('/login',401,{...shop,role:'admin'});

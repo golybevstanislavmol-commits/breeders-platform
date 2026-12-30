@@ -294,7 +294,7 @@ async function handle({session,orderAccess,orders,role,kind,path,post,b,snapshot
   const {orderWarehouse}=session;
   const priced=()=>priceCart(state.lines,snapshot,kind,products,availability?.stocks,session.orderWarehouse);
   const cart=priced();
-  const showCart=(error,status=409)=>page('Корзина',html`${picker(session,'/cart')}${state.notice}
+  const showCart=(error,status=409)=>page('Корзина',html`${picker(session,'/cart',cityNonce)}${state.notice}
     ${cartView({cart:orderWarehouse===session.orderWarehouse?cart:priced(),kind,hidden})}`,error?status:200,error);
   if(!post&&path==='/cart'){
     const result=showCart();

@@ -81,7 +81,7 @@ function ownOrders(profile,snapshot){
         ${tokenField(profile.token)}<input type="hidden" name="kind" value="${profile.role}">${history.repeatFields(o)}
         <button class="ll-again" name="action" value="${o.mirrored?'repeatPurchase':'repeat'}">${repeat}</button></form>`}))}</ul>`;
 }
-function home({profile,store,index,snapshot,applicationBox,phoneNonce}){
+function home({profile,store,index,snapshot,applicationBox,phoneNonce,cityNonce}){
   const {role,personal:data,defaultsSaved}=profile,staff=roles.staff(role),owner=role==='owner',admin=role==='admin';
   const saved=(staff||role==='applicant')&&applicationBox?.get();
   let shortcut,main,primary;
@@ -127,7 +127,7 @@ function home({profile,store,index,snapshot,applicationBox,phoneNonce}){
     <section class="ll-welcome"><h1>Мой кабинет</h1><p>Добрый день!</p>
       <a href="${primary[0]}">${icon(primary[1],22)} ${primary[2]}</a>
     </section>
-    ${roles.shopper(role)&&require('./shopCity').picker(profile,'/account')}
+    ${roles.shopper(role)&&require('./shopCity').picker(profile,'/account',cityNonce)}
     <div class="ll-home-columns"><section>${main}</section>
     <aside><h2>Быстрый доступ</h2>${links(shortcut)}</aside></div>
   </div>`;

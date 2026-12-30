@@ -587,6 +587,7 @@ function catalog(options){
   return frame('Каталог',html`<div id="ll-catalog">${content}</div>`,token,canCreate,role,cartSize,'catalog',
     catalogNonce&&html`<script nonce="${catalogNonce}">document.documentElement.classList.add('dc-init');
       setTimeout(()=>document.documentElement.classList.remove('dc-init'),4000)</script>
+      ${roles.shopper(role)&&require('./shopCity').client(catalogNonce)}
       <script defer src="/catalogClient.js" nonce="${catalogNonce}"></script>`);
 }
 module.exports = {login,list,detail,cjm,catalog,helpers,html,frame,chooser};

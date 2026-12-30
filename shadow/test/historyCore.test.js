@@ -27,7 +27,8 @@ function fixture(orders,rows=[]){
     epoch:2,role:'breeder',guest:false,approved:true,blocked:false};
   const data={orders,contacts:[],managers:[{id:42,name:'Ольга'}],customers:[
     main,{...main,id:12,name:'Мария Летова',phone:other,verified:[],role:'owner'},
-    {...main,id:13,guest:true},{...main,id:14,blocked:true}]};
+    {...main,id:13,guest:true,phone:'+79000000013',verified:[]},
+    {...main,id:14,blocked:true,phone:'+79000000014',verified:[]}]};
   const store={profiles:new Map(),currentOrders:()=>rows,get:id=>rows.find(r=>r.id===id)};
   return {main,data,store,index:()=>compile(data,store)};
 }
@@ -41,21 +42,25 @@ function apply(f,ref,scope,uid){
   return f.index();
 }
 const refs=(index,uid=11)=>index.forUser(uid).map(e=>e.ref);
+const purchaseRefs=(index,uid=11,preview=false)=>purchases(index,uid,null,preview).map(e=>e.ref);
 
-test('Имя, основной и дополнительный номера дают подсказку. Доступ даёт только подтверждение администратора',()=>{
+test('Единственный покупатель по основному или подтверждённому дополнительному номеру получает заказы сразу. Ручное решение принимает только админ',()=>{
   const f=fixture([archive(1),archive(2,{phones:[alternate],primary:alternate})],[site(100,{created_at:'2025-01-01T16:30:00Z'})]);
   const v=f.index();
-  assert.deepEqual(refs(v),['100']);
+  assert.deepEqual(refs(v),['100','a2','a1']);
+  assert.deepEqual(purchaseRefs(v),refs(v));
   assert.deepEqual(refs(v,12),[]);
   assert.deepEqual([...v.users.keys()],[11,12]);
   for(const ref of ['a1','a2']){
     const row=v.byId.get(ref);
     assert.deepEqual(v.candidates(row).map(u=>u.id),[11]);
-    assert.equal(row.decided,false);
+    assert.equal(row.uid,11);
+    assert.equal(row.decided,true);
+    assert.equal(row.automatic,true);
   }
   for(const term of ['№ 100','00ут-0100','8 (900) 000-00-02','Зимина елка','u11'])
     assert.deepEqual(v.search(term).map(u=>u.id),[11]);
-  assert.deepEqual(v.search('№ УТ-1'),[]);
+  assert.deepEqual(v.search('№ УТ-1').map(u=>u.id),[11]);
   assert.equal(v.list('№ УТ-1',1,'archive').total,1);
   assert.equal(v.list('№ УТ-1',1,'site').total,0);
   const b=decision(v,'a1');
@@ -69,7 +74,9 @@ test('Имя, основной и дополнительный номера да
   assert.equal(v.decide(b,admin),false);
   const next=f.index();
   assert.equal(next.decide(b,admin),false);
-  assert.deepEqual(refs(next),['100','a1']);
+  assert.deepEqual(refs(next),refs(v));
+  assert.ok(!next.byId.get('a1').automatic);
+  assert.equal(next.byId.get('a2').automatic,true);
   assert.deepEqual(next.search('№ УТ-1').map(u=>u.id),[11]);
   const state=f.store.profiles.get(key);
   assert.equal(state.revision,1);
@@ -82,17 +89,22 @@ test('Одна сверка для группы сохраняется при о
   const f=fixture([archive(1),archive(2,{name:'  АННА   Зимина ',kennel:'елка'}),
     archive(3,{name:'Другая Анна'}),archive(4,{kennel:'Другой'}),archive(5,{shared:true})]);
   let v=apply(f,'a1','group');
-  assert.deepEqual(new Set(refs(v)),new Set(['a1','a2']));
+  assert.deepEqual(new Set(refs(v)),new Set(['a1','a2','a3','a4']));
+  for(const r of ['a1','a2'])assert.ok(!v.byId.get(r).automatic);
+  for(const r of ['a3','a4'])assert.equal(v.byId.get(r).automatic,true);
   assert.equal(v.byId.get('a5').single,true);
   f.data.orders.push(archive(6),archive(7,{name:'',kennel:''}));
-  assert.deepEqual(new Set(refs(f.index())),new Set(['a1','a2','a6']));
+  v=f.index();
+  assert.deepEqual(new Set(refs(v)),new Set(['a1','a2','a3','a4','a6','a7']));
+  assert.ok(!v.byId.get('a6').automatic);
+  assert.equal(v.byId.get('a7').automatic,true);
   v=apply(f,'a2','order',null);
   assert.equal(v.byId.get('a2').decided,true);
   assert.equal(v.byId.get('a2').uid,null);
   v=apply(f,'a2','order',12);
   assert.deepEqual(refs(v,12),['a2']);
   v=apply(f,'a1','group',null);
-  assert.deepEqual(refs(v),[]);
+  assert.deepEqual(new Set(refs(v)),new Set(['a3','a4','a7']));
   assert.deepEqual(refs(v,12),['a2']);
   assert.equal(f.store.profiles.get(key).audit.length,4);
 });
@@ -127,11 +139,16 @@ test('УТ, прямой просмотр и сайт объединяются �
   assert.equal(v.duplicates,2);
   assert.equal(v.byId.get('100').manager,'Ольга');
   assert.equal(v.visible.length,2);
+  assert.deepEqual(refs(v),['100','d2']);
+  assert.deepEqual(purchaseRefs(v),refs(v));
   v=apply(f,'d2','order',12);
+  assert.deepEqual(refs(v),['100']);
   assert.deepEqual(refs(v,12),['d2']);
   f.data.orders=[archive(202,{ref:uuid(2),status:'КОтгрузке'})];
   v=f.index();
   assert.deepEqual(refs(v,12),['a202']);
+  assert.deepEqual(purchaseRefs(v,12),['a202']);
+  assert.ok(!v.byId.get('a202').automatic);
   assert.deepEqual(refs(v),['100']);
   assert.equal(v.byId.get('a202').statusLabel,'К отгрузке');
   f.data.orders.push(archive(202));
@@ -142,8 +159,11 @@ test('При совпадении строк в один московский д
   const mirrored=site(100);
   delete mirrored.related.ut;
   const f=fixture([archive(1),archive(2,{name:'Мария Летова',phones:[other],primary:other})],[mirrored]);
-  let v=apply(f,'a1');
+  let v=f.index();
+  assert.equal(v.byId.get('a1').duplicate,'100');
   assert.deepEqual(refs(v),['100']);
+  assert.deepEqual(purchaseRefs(v),['100']);
+  assert.deepEqual(purchaseRefs(v,12),['a2']);
   assert.equal(v.duplicates,1);
   assert.equal(stats(v.forUser(11)).total,10048);
   v=apply(f,'a2','order',12);
@@ -176,7 +196,8 @@ test('Клиент получает сумму и цену из истории. 
   const snapshot=build({readOnly:true,source:'test',expected:1,rows:[row]},'test',Date.now());
   const f=fixture([archive(1,{payment:{state:'partial'},note:'private',lines:[
     {...item,secret:'private'},{...item,cancelled:true}]})]);
-  const v=apply(f,'a1');
+  const v=f.index();
+  assert.equal(v.byId.get('a1').automatic,true);
   const [p]=purchases(v,11,snapshot);
   assert.equal(p.payment,'Частично оплачен');
   assert.equal(p.total,10048);
@@ -205,10 +226,12 @@ test('Синхронизация публикует целый индекс, о�
   assert.equal(service.current(),null);
   await service.refresh();
   const first=service.current();
-  assert.deepEqual(refs(first),[]);
+  assert.deepEqual(refs(first),['a1']);
+  assert.equal(first.byId.get('a1').automatic,true);
   assert.equal(first.decide(decision(first,'a1'),admin),true);
   service.changed();
   assert.deepEqual(refs(service.current()),['a1']);
+  assert.ok(!service.current().byId.get('a1').automatic);
   rows.push(site(100,{created_at:'2025-01-01T10:00:00Z'}));
   f.store.orderRevision=1;
   assert.deepEqual(refs(service.current()),['100','a1']);
@@ -244,12 +267,144 @@ test('Сотрудник видит историю гостя и может её
   assert.equal(view.users.has(10),false);
   assert.deepEqual(refs(view,10),['100']);
   assert.equal(view.candidates(view.byId.get('a1')).length,2);
+  assert.deepEqual(refs(view,11),[]);
+  assert.deepEqual(purchaseRefs(view,11),[]);
   const b={action:'link',ref:'a1',scope:'group',uid:'10',proof:view.proof(view.byId.get('a1'),'group',guest)};
   assert.equal(view.decide(b,admin),true);
   const next=f.index();
   assert.deepEqual(purchases(next,10,null),[]);
   assert.equal(purchases(next,10,null,true).length,3);
+  assert.equal(refs(next,10).length,3);
   assert.deepEqual(refs(next,11),[]);
   guest.contactId=83;
   assert.deepEqual(refs(f.index(),10),['100']);
+});
+
+test('Заказы по подтверждённым номерам объединяются по дате без повторов, отзыв номера сразу меняет историю',()=>{
+  const f=fixture([
+    archive(1,{date:'2023-04-01T12:00:00Z'}),
+    archive(2,{date:'2023-08-01T12:00:00Z',phones:[alternate],primary:alternate}),
+    archive(-3,{date:'2024-05-01T12:00:00Z'}),
+    archive(4,{date:'2023-11-01T12:00:00Z',status:'Отменён'})
+  ],[site(100)]);
+  // The main number can also appear in the verified set.
+  f.main.verified=[phone,alternate];
+  const v=f.index();
+  assert.deepEqual(refs(v),['d3','100','a4','a2','a1']);
+  for(const preview of [false,true])assert.deepEqual(purchaseRefs(v,11,preview),refs(v));
+  assert.deepEqual(refs(v,12),[]);
+  assert.deepEqual(refs(v,14),[]);
+  assert.equal(v.byId.get('a2').needsReview,false);
+  assert.deepEqual(v.search('№ УТ-2').map(u=>u.id),[11]);
+  assert.equal(stats(v.forUser(11)).total,40192);
+  assert.equal(f.store.profiles.size,0);
+  f.main.verified=[];
+  const next=f.index();
+  assert.deepEqual(refs(next),['d3','100','a4','a1']);
+  assert.deepEqual(purchaseRefs(next),refs(next));
+  assert.deepEqual(next.search('№ УТ-2'),[]);
+  assert.equal(next.byId.get('a2').uid,null);
+  assert.equal(next.byId.get('a2').decided,false);
+});
+
+test('Заказы с общим номером или несколькими телефонами не привязываются автоматически даже при явном основном номере',()=>{
+  const shared={shared:true,phones:[phone,other]};
+  const f=fixture([
+    archive(1,{...shared,primary:null}),
+    archive(2,{...shared,primary:other}),
+    archive(3,{phones:[phone],primary:alternate}),
+    archive(4,{...shared,primary:phone}),
+    archive(5,{phones:[],primary:null}),
+    archive(6,{shared:true}),
+    archive(7,{phones:[phone,alternate]}),
+    archive(8,{primary:null})
+  ]);
+  const v=f.index();
+  for(const e of v.visible){
+    assert.equal(e.uid,null);
+    assert.equal(e.decided,false);
+    assert.equal(e.needsReview,true);
+    assert.ok(!e.automatic);
+  }
+  for(const uid of [11,12]){
+    assert.deepEqual(refs(v,uid),[]);
+    assert.deepEqual(purchaseRefs(v,uid),[]);
+  }
+  const linked=apply(f,'a4','order',11);
+  assert.deepEqual(purchaseRefs(linked),['a4']);
+  assert.deepEqual(purchaseRefs(linked,12),[]);
+});
+
+test('Два подходящих профиля не получают заказ до ручного решения даже при совпадении имени покупателя',()=>{
+  const f=fixture([archive(1),archive(2,{phones:[alternate],primary:alternate})]);
+  f.data.customers[1].verified=[phone,alternate];
+  const v=f.index();
+  for(const uid of [11,12]){
+    assert.deepEqual(refs(v,uid),[]);
+    assert.deepEqual(purchaseRefs(v,uid),[]);
+  }
+  for(const e of v.visible)assert.ok(e.needsReview&&!e.decided&&e.uid===null);
+  const linked=apply(f,'a1','order',12);
+  assert.deepEqual(purchaseRefs(linked),[]);
+  assert.deepEqual(purchaseRefs(linked,12),['a1']);
+  f.data.customers[1].verified=[];
+  const next=f.index();
+  assert.deepEqual(purchaseRefs(next),['a2']);
+  assert.deepEqual(purchaseRefs(next,12),['a1']);
+});
+
+test('Конфликт с неактивным аккаунтом тоже требует проверки',()=>{
+  for(const id of [13,14]){
+    const f=fixture([archive(1)]);
+    f.data.customers.find(u=>u.id===id).phone=phone;
+    const v=f.index();
+    assert.deepEqual(purchaseRefs(v),[]);
+    assert.equal(v.byId.get('a1').needsReview,true);
+    assert.equal(v.cards.has(id),false);
+  }
+});
+
+test('Разделение, перенос и устаревшее решение исключают повторную автоматическую привязку по номеру',()=>{
+  const f=fixture([archive(1),archive(2),archive(3)]);
+  let v=apply(f,'a1','group');
+  assert.equal(refs(v).length,3);
+  v=apply(f,'a2','order',null);
+  assert.ok(!v.byId.get('a2').automatic);
+  assert.equal(purchaseRefs(v).includes('a2'),false);
+  v=apply(f,'a3','order',12);
+  assert.deepEqual(purchaseRefs(v),['a1']);
+  assert.deepEqual(purchaseRefs(v,12),['a3']);
+  f.main.epoch++;
+  f.data.customers[1].epoch++;
+  v=f.index();
+  for(const uid of [11,12]){
+    assert.deepEqual(refs(v,uid),[]);
+    assert.deepEqual(purchaseRefs(v,uid),[]);
+  }
+  for(const ref of ['a1','a3']){
+    const e=v.byId.get(ref);
+    assert.ok(e.choice&&e.needsReview&&!e.decided&&!e.automatic);
+  }
+  v=apply(f,'a1','group',null);
+  assert.deepEqual(refs(v),[]);
+  assert.deepEqual(refs(v,12),[]);
+});
+
+test('Автоматическая привязка гостю не открывает личный кабинет и не переходит новому владельцу номера',()=>{
+  const row=site(100);
+  row.order.user_id=10;
+  Object.assign(row.related.buyer,{id:10,desk_guest:true});
+  const f=fixture([archive(1)],[row]);
+  const guest={id:10,phone,guest:true,staffOnly:true,blocked:true,contactId:81};
+  f.data.customers=[guest];
+  const v=f.index();
+  assert.equal(v.byId.get('a1').automatic,true);
+  assert.deepEqual(refs(v,10),['100','a1']);
+  assert.deepEqual(purchaseRefs(v,10),[]);
+  assert.deepEqual(purchaseRefs(v,10,true),refs(v,10));
+  f.data.customers.push(f.main);
+  const conflict=f.index();
+  assert.deepEqual(refs(conflict,10),['100']);
+  assert.deepEqual(purchaseRefs(conflict,11),[]);
+  assert.equal(conflict.byId.get('a1').needsReview,true);
 });

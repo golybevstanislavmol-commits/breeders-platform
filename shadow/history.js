@@ -1,6 +1,6 @@
 'use strict';
-// A phone/name can suggest a match. Only a decision stored on the isolated
-// Shadow volume can disclose a pre-platform document to a specific user.
+// Derive unambiguous ownership on each snapshot. Manual decisions take
+// precedence, including separations and decisions awaiting revalidation.
 const {createHash}=require('node:crypto');
 const {buyerOf}=require('./v2Checkout');
 const {purchase}=require('./actingCustomer');
@@ -21,7 +21,8 @@ const registered=u=>u&&!u.guest&&!u.blocked&&u.phone&&(!u.membership||u.membersh
 const phoneSet=u=>[u.phone,...u.verified||[]].filter(Boolean);
 const names=u=>[u.name,u.kennel,u.city].map(norm).join(' ');
 const docKey=o=>hash(['order',o.ref.toLowerCase()]);
-const individual=o=>!o.primary||o.shared||o.phones.length!==1||o.phones[0]!==o.primary||!norm(o.name)&&!norm(o.kennel);
+const onePhone=o=>!!o.primary&&!o.shared&&o.phones.length===1&&o.phones[0]===o.primary&&normalize(o.primary)===o.primary;
+const individual=o=>!onePhone(o)||!norm(o.name)&&!norm(o.kennel);
 function groupKey(o){
   // No blanket grants on a shared number, an unknown person or a document
   // with several potential owners. Keep even similar names separate.
@@ -99,9 +100,14 @@ function compile(data,store,profiles=store.profiles){
     const buyer=buyerOf(row);
     if(buyer?.guest)orderedGuests.set(buyer.id,buyer.phone);
   }
+  const unavailable=new Set();
   for(const u of data.customers){
     if(registered(u))users.set(u.id,u);
-    else if(!(u.guest&&u.staffOnly&&u.phone&&orderedGuests.get(u.id)===u.phone))continue;
+    else if(!(u.guest&&u.staffOnly&&u.phone&&orderedGuests.get(u.id)===u.phone)){
+      // A competing account still exists even when it cannot sign in.
+      for(const p of phoneSet(u))unavailable.add(p);
+      continue;
+    }
     cards.set(u.id,u);
     for(const p of phoneSet(u)){
       if(!byPhone.has(p))byPhone.set(p,new Set());
@@ -133,12 +139,20 @@ function compile(data,store,profiles=store.profiles){
     const id=docKey(o),group=groupKey(o),single=individual(o);
     const override=state.orders[id];
     const choice=override||state.groups[group];
-    const u=cards.get(choice?.uid);
-    const valid=choice?.group===group&&(!choice.uid||!!u&&choice.stamp===stamp(u));
+    const chosen=cards.get(choice?.uid);
+    const valid=choice?.group===group&&(!choice.uid||!!chosen&&choice.stamp===stamp(chosen));
+    // A shared document stays ambiguous even if filtering out a courier
+    // left only one number. Never resolve by name, address or recipient.
+    const phone=onePhone(o)&&o.primary;
+    const hits=phone&&byPhone.get(phone);
+    const conflict=unavailable.has(phone)||hits?.size>1;
+    const automatic=!choice&&!conflict&&hits?.size===1;
+    const uid=automatic?hits.values().next().value.id:valid&&chosen?chosen.id:null;
+    const needsReview=!valid&&!automatic&&!!(choice||!phone||conflict);
     const statusLabel=statusOf(o),total=rubles(o.currency)?cents(o.total):null;
     const entry={origin:'archive',ref:o.id<0?'d'+(-o.id):'a'+o.id,number:o.num,order:o,lines:o.lines,date:o.date,
       manager:who,managerRef:managerKey(o.managerRef),total,statusLabel,sale:o.posted&&total>0&&statusLabel!=='Отменён',
-      id,group,single,override:!!override,choice,uid:valid&&u?u.id:null,decided:!!valid};
+      id,group,single,override:!!override,choice,uid,automatic,needsReview,decided:!!valid||automatic};
     const match=possible.get(signature(entry))?.find(e=>!paired.has(e));
     if(match){
       paired.add(match);

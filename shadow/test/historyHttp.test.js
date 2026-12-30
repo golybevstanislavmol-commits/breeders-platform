@@ -65,13 +65,24 @@ test('Общая лента и личные кабинеты. Админ под�
   await visit('/history/report',403,manager);
   await visit('/history/review',403,manager);
   await visit('/history/a1/compare',403,manager);
-  await visit('/history/review',200,admin);
+  const queue=(await visit('/history/review',200,admin)).body;
+  assert.match(queue,/Групп и отдельных документов · 0/);
+  assert.doesNotMatch(queue,/УТ-[12]/);
+  assert.match((await visit('/history/review?filter=linked&page=1',200,admin)).body,/Связан по телефону/);
   await visit('/history/a1/compare',200,admin,{q:u.phone});
-  await visit('/history/u15',200,admin);
-  for(const session of [customer,second]){
-    await visit('/history/a1',403,session);
-    assert.doesNotMatch((await visit('/purchases',200,session)).body,/УТ-1|privileged/);
-  }
+  const before=(await visit('/history/u15',200,manager)).body;
+  assert.match(before,/Заказы · 3[\s\S]*№ 100[\s\S]*УТ-2[\s\S]*УТ-1/);
+  assert.doesNotMatch((await visit('/history/u15',200,admin)).body,/Проверить совпадения/);
+  const lookup=(await visit('/clients',200,manager,{q:'№ УТ-1'})).body;
+  assert.match(lookup,/href="\/history\/u15"[\s\S]*Заказов · 3/);
+  for(const session of [customer,second])await visit('/history/a1',403,session);
+  const personal=(await visit('/purchases',200,customer)).body;
+  assert.match(personal,/Заказ № 100[\s\S]*УТ-2[\s\S]*УТ-1/);
+  assert.doesNotMatch(personal,/privileged/);
+  assert.doesNotMatch((await visit('/purchases',200,second)).body,/УТ-1|privileged/);
+  assert.deepEqual(JSON.parse((await visit('/manager/v2-orders/history',200,manager,{subject:'u15'})).body).items
+    .map(i=>i.label),['№ 100','№ УТ-2','№ УТ-1']);
+  assert.equal(store.profiles.get(require('../history').key),null);
   const decide=(scope,who)=>{
     const v=history.current();
     return {scope,ref:'a1',...(who&&{uid:who.id}),action:who?'link':'separate',proof:v.proof(v.byId.get('a1'),scope,who)};
@@ -84,8 +95,6 @@ test('Общая лента и личные кабинеты. Админ под�
   const profile=(await visit('/history/u15',200,manager)).body;
   assert.match(profile,/№ 100[\s\S]*УТ-1/);
   assert.doesNotMatch(profile,/Архив 1С|Сайт ·/);
-  const repeat=(await visit('/manager/v2-orders/history',200,manager,{subject:'u15'})).body;
-  assert.deepEqual(JSON.parse(repeat).items.map(i=>i.label),['№ 100','№ УТ-2','№ УТ-1']);
   for(const alias of ['archive','site','all']){
     const page=(await visit('/purchases?source='+alias,200,customer)).body;
     assert.match(page,/Заказ № 100[\s\S]*УТ-1/);
@@ -98,6 +107,8 @@ test('Общая лента и личные кабинеты. Админ под�
   assert.doesNotMatch((await visit('/purchases',200,customer)).body,/УТ-1/);
   assert.match((await visit('/purchases',200,second)).body,/УТ-1/);
   await visit('/history/confirm',303,admin,decide('order'));
+  assert.doesNotMatch((await visit('/purchases',200,customer)).body,/УТ-1/);
+  assert.doesNotMatch((await visit('/history/review',200,admin)).body,/УТ-1/);
   await visit('/cart',403,second,{action:'repeatPurchase',ref:'a1',kind:other.role});
   const version=store.profiles.get('history/access/15').version;
   await visit('/history/access',303,admin,{uid:15,version,action:'revoke',stamp:stamp(u)});
@@ -105,6 +116,34 @@ test('Общая лента и личные кабинеты. Админ под�
   other.epoch++;
   await history.refresh();
   await visit('/purchases',303,second);
+});
+test('Проверка оставляет спорные заказы админу и пересчитывает историю в открытых сессиях',async t=>{
+  const {history,visit,issue,u,other,admin}=await fixture(t);
+  const buyer=await issue(u),owner=await issue(other);
+  const data=history.probe(),a=data.orders[0];
+  data.orders.push({...a,id:3,num:'УТ-3',ref:randomUUID(),phones:[u.phone,other.phone],shared:true},
+    {...a,id:4,num:'УТ-4',ref:randomUUID(),primary:other.phone,phones:[other.phone]},
+    {...a,id:5,num:'УТ-5',ref:randomUUID(),primary:null,phones:[]});
+  await history.refresh();
+  const review=async()=>(await visit('/history/review',200,admin)).body;
+  const orders=async session=>(await visit('/purchases',200,session)).body;
+  const queue=await review();
+  assert.match(queue,/УТ-3/);
+  assert.match(queue,/УТ-5/);
+  assert.doesNotMatch(queue,/УТ-[124]/);
+  assert.match(await orders(buyer),/УТ-1/);
+  assert.match(await orders(owner),/УТ-4/);
+  assert.doesNotMatch(await orders(buyer),/УТ-[345]/);
+  assert.doesNotMatch(await orders(owner),/УТ-[1235]/);
+  other.verified=[u.phone];
+  await history.refresh();
+  assert.match(await review(),/УТ-[12]/);
+  for(const session of [buyer,owner])assert.doesNotMatch(await orders(session),/УТ-[1235]/);
+  const idx=history.current(),row=idx.byId.get('a3');
+  await visit('/history/confirm',303,admin,{ref:row.ref,scope:'order',uid:u.id,action:'link',proof:idx.proof(row,'order',u)});
+  assert.doesNotMatch(await review(),/УТ-3/);
+  assert.match(await orders(buyer),/УТ-3/);
+  assert.doesNotMatch(await orders(owner),/УТ-3/);
 });
 test('Статистика продаж открывается только главному менеджеру и админу, включая прямую ссылку и просмотр роли',async t=>{
   const {visit,admin}=await fixture(t);
@@ -160,6 +199,9 @@ test('Приватная проверка проходит без выдачи �
   const result=await require('../historyProbe').check(ctx);
   assert.equal(result.ok,true,JSON.stringify(result));
   assert.ok(result.clients.matched100&&result.clients.unique&&result.clients.manager&&result.clients.lead);
+  assert.deepEqual(result.clients.prior,{automatic:2,review:0,reviewGroups:0,siteProfiles:1,matched:1,orders:2,
+    earlierProfiles:1,earlier:2,registeredEarlier:1,guestEarlier:0,private:true,consistent:true,
+    byNumber:true,staff:true,shopper:true});
   assert.deepEqual(result.reportAccess,{admin:200,lead:200,manager:403,owner:403,breeder:403,applicant:403});
   assert.doesNotMatch(JSON.stringify(result),/УТ-1|790000|Тест|privileged|Корм/);
   assert.equal(ctx.store.profiles.get(require('../history').key),null);
@@ -197,6 +239,9 @@ test('Карточки гостей доступны для сверки и по
   const result=await require('../historyProbe').check(ctx);
   assert.equal(result.ok,true,JSON.stringify(result));
   assert.equal(result.guestProtected,true);
+  assert.equal(result.clients.prior.guestEarlier,1);
+  assert.equal(result.clients.prior.private,true);
+  assert.equal(result.clients.prior.shopper,true);
   assert.equal(result.manualSelection,true);
   assert.equal(result.staffOnly,1);
   assert.equal(store.profiles.get(require('../history').key),null);

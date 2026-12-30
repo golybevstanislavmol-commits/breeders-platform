@@ -97,6 +97,30 @@ test('Читаем только розничные заказы за 48 ч. Из
   }
 });
 
+test('Явный получатель без признака покупателя остаётся в заказе для сверки, включая кэш',async t=>{
+  const rows=[
+    {Комментарий:'  ПОЛУЧАТЕЛЬ — тел. +7 (900) 000-00-10, private'},
+    {ДополнительнаяИнформацияПоДоставке:'Контакт при доставке: 8 900 000 00 10'},
+    {АдресДоставки:'Контакт доставки: '+customer},
+    {ДополнительнаяИнформация:'Для связи: 900.000.00.10'},
+    {Комментарий:'Покупатель: '+customer,ДополнительнаяИнформация:'получатель: 8 (900) 000-00-10'},
+    {Комментарий:'Контакт для доставки: '+customer,АдресДоставки:'Заказчик: '+customer}
+  ].map(data=>({...base,Комментарий:'',Ref_Key:randomUUID(),...data}));
+  fake(t,{rows});
+  const reader=create(env,{clock:()=>now});
+  for(let i=0;i<2;i++){
+    const result=await reader.refresh(report());
+    assert.equal(result.direct.count,rows.length);
+    for(const [index,row] of rows.entries()){
+      const o=result.orders.find(o=>o.ref===row.Ref_Key);
+      assert.equal(o.shared,false);
+      assert.deepEqual(o.phones,[customer]);
+      assert.equal(o.primary,index<4?null:customer);
+      assert.doesNotMatch(JSON.stringify(o),/получатель|контакт|покупатель|для связи|заказчик|private/iu);
+    }
+  }
+});
+
 test('Исключения перепроверяются и на кэше. При штатном импорте остаётся одна запись с реальным ID',async t=>{
   const calls=fake(t),reader=create(env,{clock:()=>now});
   const initial=await reader.refresh(report()),first=initial.orders[0];

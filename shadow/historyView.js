@@ -4,7 +4,8 @@ const {stats,project,phoneSet}=require('./history');
 const roles=require('./roles');
 const field=(k,v)=>html`<input type="hidden" name="${k}" value="${v}">`;
 const path=e=>e.origin==='archive'?'/history/'+e.ref:'/orders/'+e.ref;
-const label=e=>e.uid?'Связан с профилем':e.decided?'Отдельно':e.choice?'Данные изменились':'Ждёт проверки';
+const label=e=>e.automatic?'Связан по телефону':e.uid?'Связан с профилем':e.decided?'Отдельно':
+  e.choice?'Данные изменились':e.needsReview?'Ждёт проверки':'Без профиля';
 const total=e=>e.total==null&&e.order?.currency?e.order.total+' '+e.order.currency:rub(e.total);
 const formatDate=new Intl.DateTimeFormat('ru-RU',{dateStyle:'medium',timeZone:'Europe/Moscow'});
 const date=v=>v&&Number.isFinite(Date.parse(v))?formatDate.format(new Date(v)):'—';
@@ -151,20 +152,19 @@ function archive(e,index,session,q){
 function review(index,token,filter,page,q){
   const groups=[];
   for(const rows of index.groups.values()){
-    const e=rows.find(v=>filter==='all'||(filter==='pending'?!v.decided:
-      filter==='linked'?v.uid:filter==='separate'?!v.uid&&v.decided:!v.decided&&index.candidates(v).length));
+    const e=rows.find(v=>filter==='all'||(filter==='linked'?v.uid:filter==='separate'?!v.uid&&v.decided:v.needsReview));
     if(e)groups.push(e);
   }
   const pages=Math.ceil(groups.length/30);
   const url=n=>'/history/review?filter='+filter+'&page='+n;
   return html`<a href="/">← Все заказы</a><h1>Связать с клиентами</h1>
-    <p>Сначала проверьте, кому принадлежит заказ. Совпадение телефона само по себе не открывает историю.</p>
+    <p>Если в заказе один телефон и он совпадает с одним профилем, заказ сразу попадает в историю клиента. Здесь можно проверить спорные случаи и исправить связь.</p>
     ${find('/history/review',token,q)}
     ${q&&html`<section class="panel"><h2>Профили</h2>${index.search(q).map(u=>html`<p><a href="/history/u${u.id}">${u.name} · ${u.phone} · ${u.guest?'Гостевая карточка':'Зарегистрирован'}</a></p>`)}
       <h2>Заказы для сверки</h2>${timeline(index.list(q,1,'archive').rows,true)}
       <a href="/history/review">Сбросить поиск</a></section>`}
     <div class="ll-h-bar"><nav aria-label="Проверка заказов">
-      ${Object.entries({matches:'Совпал номер',pending:'Без решения',linked:'Связанные',separate:'Отдельные',all:'Все'}).map(([k,name])=>
+      ${Object.entries({matches:'На проверке',linked:'Связанные',separate:'Отдельные',all:'Все'}).map(([k,name])=>
         html`<a href="/history/review?filter=${k}&amp;page=1" aria-current="${k===filter?'page':'false'}">${name}</a>`)}
     </nav></div>
     <p>Групп и отдельных документов · ${groups.length}</p>
@@ -207,7 +207,7 @@ function report(index){
 function customer(u,index,session,members,canOrder){
   const list=u.id?index.forUser(u.id):u.orders;
   const hints=u.id&&session.role==='admin'?[...index.groups.values()].map(rows=>
-    rows.find(e=>!e.decided&&index.candidates(e).includes(u))).filter(Boolean):[];
+    rows.find(e=>e.needsReview&&index.candidates(e).includes(u))).filter(Boolean):[];
   return html`<a class="back" href="/clients">← К клиентам</a>
     <div class="heading"><h1>История клиента</h1>
       ${canOrder&&html`<a class="new-order" href="/manager/v2-orders/new?subject=${u.id?'u'+u.id:u.subject}">${u.id?'Создать заказ для клиента':'Создать заявку'}</a>`}</div>
@@ -218,7 +218,7 @@ function customer(u,index,session,members,canOrder){
         ${u.guest?html`<p>Пароль гостю выдать нельзя. После регистрации сравните карточки и перенесите заказы в подтверждённый профиль.</p>`:members.panel(u,session)}
         ${hints.length>0&&html`<details class="panel"><summary>Проверить совпадения · ${hints.length}</summary>${timeline(hints,true)}</details>`}`}
     ${summary(list)}<h2>Заказы · ${list.length}</h2>
-    ${list.length?timeline(list):html`<p>У клиента пока нет подтверждённых связей с заказами.</p>`}`;
+    ${list.length?timeline(list):html`<p>Заказов пока нет.</p>`}`;
 }
 function handle({history,session,path:route,post,b,send,redirect,members,phoneNonce,clientFor,current}){
   if(!roles.staff(session.role))return send(403);
@@ -239,7 +239,7 @@ function handle({history,session,path:route,post,b,send,redirect,members,phoneNo
   }
   if(route==='/history/report'&&!post)return page('Продажи по менеджерам',report(index));
   const reviewRoute=route.match(/^\/history\/review(?:\?filter=(matches|pending|separate|linked|all)&page=([1-9]\d{0,5}))?$/);
-  if(reviewRoute)return admin?page('Связать с клиентами',review(index,token,reviewRoute[1]||'matches',Number(reviewRoute[2]||1),q)):send(403);
+  if(reviewRoute)return admin?page('Связать с клиентами',review(index,token,reviewRoute[1]==='pending'?'matches':reviewRoute[1]||'matches',Number(reviewRoute[2]||1),q)):send(403);
   const person=route.match(/^\/history\/([uc][1-9]\d{0,9})$/);
   async function profile(key){
     const find=idx=>key.startsWith('u')?idx.cards.get(Number(key.slice(1))):

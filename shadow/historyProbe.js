@@ -62,6 +62,52 @@ function managerCheck(data,live,docs,store){
       sum('total')===live.visible.reduce((n,e)=>n+(e.sale?e.total:0),0)
   };
 }
+// Inspect the published index before simulating any admin action. Return
+// only aggregate counts. A guest preview is never a personal login.
+async function previousOrders(live,directory,docs,snapshot){
+  const automatic=docs.filter(e=>e.automatic),pending=docs.filter(e=>e.needsReview);
+  const out={automatic:automatic.length,review:pending.length,reviewGroups:new Set(pending.map(e=>e.group)).size,
+    siteProfiles:0,matched:0,orders:0,earlierProfiles:0,earlier:0,registeredEarlier:0,guestEarlier:0,
+    private:true,consistent:true};
+  out.consistent=automatic.every(e=>e.uid&&!e.choice&&!e.order.shared&&e.order.phones.length===1&&
+    e.order.phones[0]===e.order.primary&&live.candidates(e).length===1&&live.forUser(e.uid).includes(e))&&
+    pending.every(e=>!e.uid&&!e.decided);
+  let sample;
+  for(const u of directory){
+    if(!u.id)continue;
+    const site=u.orders.filter(e=>e.origin==='site');
+    const preview=purchases(live,u.id,null,true),own=purchases(live,u.id,null);
+    out.private&&=preview.length===u.orders.length&&preview.every((e,i)=>e.ref===u.orders[i].ref&&
+      live.byId.get(e.ref).uid===u.id&&!live.byId.get(e.ref).needsReview)&&
+      (u.guest?!own.length:own.length===preview.length&&own.every((e,i)=>e.ref===preview[i].ref));
+    if(!site.length)continue;
+    out.siteProfiles++;
+    const old=u.orders.filter(e=>e.automatic);
+    if(!old.length)continue;
+    out.matched++;
+    out.orders+=old.length;
+    const first=Math.min(...site.map(e=>Date.parse(e.date)));
+    const before=old.filter(e=>Date.parse(e.date)<first);
+    if(!before.length)continue;
+    out.earlierProfiles++;
+    out.earlier+=before.length;
+    if(u.guest)out.guestEarlier++;
+    else out.registeredEarlier++;
+    if(!sample||sample.u.guest&&!u.guest)sample={u,e:before[0]};
+  }
+  if(sample){
+    const {u,e}=sample,role='manager',token=randomUUID(),kind=u.role||'breeder';
+    out.byNumber=require('./clients').directory(live,'№ '+e.number).some(c=>c.id===u.id);
+    out.staff=await views.handle({history:{current:()=>live},path:'/history/u'+u.id,post:false,
+      session:{role,identity:{role},token},send:(code,body)=>code===200&&body.includes('href="/history/'+e.ref+'"')&&
+        body.includes('Заказы · '+u.orders.length+'<')});
+    const session={role:kind,token,purchases:purchases(live,u.id,snapshot,!!u.guest)};
+    const {html}=require('./view').helpers;
+    out.shopper=await shop.handle({session,token,kind,role:kind,path:'/purchases',snapshot,current:()=>true,
+      send:(code,body)=>code===200&&body.includes(html`<h2>Заказ № ${e.number}</h2>`.content)});
+  }
+  return out;
+}
 async function check({history,store,snapshot,desk}){
   const data=history.probe(),live=history.current(),out={ok:false,state:history.state()};
   if(!data||!live)return out;
@@ -73,7 +119,8 @@ async function check({history,store,snapshot,desk}){
   const found=target&&clients.directory(live,'№ '+target.number).some(u=>u.id===target.uid);
   const directory=clients.directory(live);
   out.clients={count:directory.length,unique:new Set(directory.map(u=>u.subject)).size===directory.length,
-    byNumber:!!found,matched100:target?.number==='100'&&!!found};
+    byNumber:!!found,matched100:target?.number==='100'&&!!found,
+    prior:await previousOrders(live,directory,docs,snapshot)};
   for(const role of ['manager','lead']){
     const who={role,token:randomUUID()};
     out.clients[role]=await clients.handle({index:live,session:who,post:true,b:{q:'№ '+target?.number},
@@ -125,7 +172,10 @@ async function check({history,store,snapshot,desk}){
   out.details=first.search(query).some(u=>u.id===user.id)&&views.compare(e,first,token,query).content.includes('/history/confirm')&&
     views.archive(e,first,{role:'manager',token},'').content.includes('Повторить заказ')&&
     views.report(live).content.includes('Продажи по менеджерам');
-  out.closed=first.forUser(user.id).every(r=>r.origin==='site');
+  // A second profile sharing the order's phone must prevent disclosure
+  // until an administrator selects the customer.
+  const conflict=compile({...source,customers:[-1,-2].map(id=>({...user,id,phone:e.order.primary,verified:[]}))},store,new Map());
+  out.closed=[-1,-2].every(id=>conflict.forUser(id).every(r=>r.origin==='site'));
   const body=command(first,'group',true);
   out.managerDenied=!first.decide(body,{...actor,role:'manager'});
   out.linked=first.decide(body,actor)&&!first.decide(body,actor);

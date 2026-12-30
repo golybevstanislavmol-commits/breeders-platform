@@ -3,6 +3,7 @@
 // The caller passes the existing source.readOnly wrapper. A complete generation
 // comes from one MVCC snapshot. Nothing here opens a connection or stores a cache.
 const {normalize}=require('./access');
+const {labels}=require('../src/onec/commentStats');
 const {staleSql,status:paymentStatus}=require('../src/utPaymentView');
 const warehouseLabel=require('../src/warehouseLabel');
 
@@ -67,11 +68,38 @@ const profiles=mode=>`SELECT u.id,u.phone,u.name,u.kennel,u.city,u.desk_guest AS
   WHERE u.role='breeder' AND NOT u.is_admin AND u.staff_login IS NULL
     ${mode.closed?'AND u.home_closed_at IS NULL':''}`;
 
+// A lone delivery contact is a candidate for review, never proof of purchase.
+// Match the label AND that same phone in any field, including when the buyer
+// is also the recipient. The shared pattern works in JS and PostgreSQL ARE.
+const label=re=>re.source.replace(/\$$/,'').replaceAll('[:=–-]','[:=–—-]');
+const recipient=label(labels.recipient).replace('контакт при доставке',
+  'контакт(?:ное лицо)? (?:при доставке|для доставки|доставки)');
+const separator=String.raw`[\s().­‐‑‒–—―−-]*`;
+const taggedPhone=String.raw`(?:(${recipient})|(${label(labels.buyer)}))((?:[+]?7|8)?${separator}9(?:${separator}[0-9]){9}(?![0-9]))`;
+const marked=new RegExp(taggedPhone,'giu');
+function recipientOnly(fields,phone){
+  let found=false;
+  for(const field of fields)for(const [,recipient,buyer,number] of field.matchAll(marked)){
+    if('+7'+number.replace(/\D/g,'').slice(-10)!==phone)continue;
+    if(buyer)return false;
+    if(recipient)found=true;
+  }
+  return found;
+}
+// Only the flag leaves Postgres. Explicit case folding also works with C locale.
+const recipientFlag=`CASE WHEN cardinality(a.phones)=1 AND a.group_id IS NULL THEN (
+    SELECT bool_or(m[1] IS NOT NULL) AND NOT bool_or(m[2] IS NOT NULL)
+    FROM regexp_matches(translate(concat_ws('|',a.data->>'note',a.data->>'address',
+      a.data->>'delivery',a.data->>'extra'),'АБВГДЕЁЖЗИЙКЛМНОПРСТУФХЦЧШЩЪЫЬЭЮЯ',
+      'абвгдеёжзийклмнопрстуфхцчшщъыьэюя'),$role$${taggedPhone}$role$,'g') m
+    WHERE '+7'||right(regexp_replace(m[3],'[^0-9]','','g'),10)=a.phones[1]
+  ) END`;
+
 // Expose only the address book's extracted city and house for that same
 // single-phone order. A changed note invalidates its derived address. Free
 // text, unit, access codes, payment links and exchange jobs never leave PG.
 const archive=`SELECT a.id,a.ref,a.num,to_char(a.ordered,'YYYY-MM-DD"T"HH24:MI:SS')||'+03:00' AS date,
-    a.posted,a.status,a.total::text,a.currency,a.phones,a.group_id,
+    a.posted,a.status,a.total::text,a.currency,a.phones,a.group_id,${recipientFlag} AS recipient_only,
     g.phones=a.phones AND g.reviewed_at IS NOT NULL AS reviewed,
     (SELECT jsonb_object_agg(n,g.roles->>n) FROM unnest(a.phones) n
        WHERE g.roles->>n IN ('service','delivery','separate','primary','additional')) AS roles,
@@ -122,7 +150,7 @@ function buyerPhones(row,contacts){
     !['service','delivery','separate'].includes(role(n)));
   // Removing a courier must not turn the other phone into a confirmed buyer.
   const primary=shared?row.phones.filter(n=>role(n)==='primary'):phones;
-  const confirmed=!shared||row.reviewed&&row.phones.every(n=>
+  const confirmed=!shared?!row.recipient_only:row.reviewed&&row.phones.every(n=>
     ['primary','additional','service','delivery','separate'].includes(role(n)));
   return {shared,phones,primary:confirmed&&primary.length===1&&phones.includes(primary[0])?primary[0]:null};
 }
@@ -188,4 +216,4 @@ async function readHistory(read){
     return {orders,customers,contacts:[...contacts.values()],managers,blockedRefs,blockedPhones,excludedCount:mode.excluded};
   });
 }
-module.exports={readHistory};
+module.exports={readHistory,recipientOnly};

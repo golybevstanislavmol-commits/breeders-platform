@@ -53,6 +53,10 @@ async function seed(db){
       ${[order(1,[1]),order(2,[1,2],1),order(3,[1,3],2),order(4,[1,8],3),order(5),
         order(6,[2],null,{},'Отменён'),order(7,[2],null,{},'КОтгрузке',false),
         order(8,[1],null,{},'Отгружен частично'),order(9,[8]),order(10,[1]),
+        order(11,[1],null,{delivery:'ПОЛУЧАТЕЛЬ — тел. +7 (900) 000-00-01, private'}),
+        order(12,[1],null,{note:'Покупатель: '+phone(1),extra:'контакт при доставке: 8 900 000 00 01'}),
+        order(13,[1],null,{address:'контакт доставки: '+phone(1),note:'Покупатель: '+phone(2)}),
+        order(14,[1],null,{extra:'Для связи: 900.000.00.01'}),
         order(20,[1],null,{redacted:true}),order(21,[1],null,{service:[phone(1)]}),
         ...[3,4,5,6,7,9,11,12,15].map(i=>order(i+100,[i])),
         ...[30,31,32].map(i=>order(i,[1]))].join(',')};
@@ -104,7 +108,7 @@ test('Одна согласованная проекция архива, про�
   assert.equal(byUser(2).role,'owner');
   assert.equal(byUser(8).contactId,8);
   for(const n of [8,13,14,16])assert.equal(byUser(n).blocked,true);
-  assert.equal(orders.length,10);
+  assert.equal(orders.length,14);
   const doc=id=>orders.find(x=>x.id===id);
   assert.equal(doc(1).date,'2024-04-10T01:01:02+03:00');
   assert.equal(doc(1).total,100.48);
@@ -118,6 +122,13 @@ test('Одна согласованная проекция архива, про�
   assert.equal(doc(1).lines[1].cancelled,true);
   assert.equal(doc(1).lines[1].amount,null);
   assert.equal(doc(1).primary,phone(1));
+  for(const id of [11,13,14]){
+    assert.deepEqual(doc(id).phones,[phone(1)]);
+    assert.equal(doc(id).shared,false);
+    assert.equal(doc(id).primary,null);
+  }
+  assert.equal(doc(12).primary,phone(1));
+  assert.doesNotMatch(JSON.stringify(orders),/ПОЛУЧАТЕЛЬ|контакт доставки|Покупатель|Для связи/);
   assert.equal(doc(2).primary,phone(1));
   assert.equal(doc(2).shared,true);
   assert.deepEqual(doc(2).phones,[phone(1)]);

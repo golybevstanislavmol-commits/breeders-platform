@@ -14,8 +14,8 @@ function directory(index,q){
 }
 function build(index){
   const customers=[...index.cards.values()];
-  // The same person can be represented by a guest and a contact. Only an
-  // explicit contact ID is a link. Never infer a profile from a phone number.
+  // Ownership is resolved in the shared history index. Do not list a
+  // second contact for a number already represented by a profile.
   const used=new Set(customers.flatMap(phoneSet));
   const linked=new Set(customers.map(u=>u.contactId).filter(Boolean));
   const people=customers.map(u=>({...u,subject:'u'+u.id,orders:index.forUser(u.id)}));
@@ -24,7 +24,7 @@ function build(index){
   const standalone=new Map();
   for(const e of index.visible){
     const phone=e.order?.primary;
-    if(!phone||e.uid||e.choice||e.decided||used.has(phone))continue;
+    if(!phone||e.decided||e.needsReview||used.has(phone))continue;
     if(!standalone.has(phone))standalone.set(phone,[]);
     standalone.get(phone).push(e);
   }

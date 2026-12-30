@@ -7,6 +7,7 @@ const {createHash}=require('node:crypto');
 const {ref}=require('../src/onec/identity');
 const {phoneMatches}=require('../src/onec/retail');
 const {patterns,labels}=require('../src/onec/commentStats');
+const {recipientOnly}=require('./historySource');
 const {parse}=require('../public/deskAddress');
 const warehouseLabel=require('../src/warehouseLabel');
 
@@ -105,7 +106,7 @@ function streetToHouse(street){
 }
 function project(r){
   const fields=[r.Комментарий,r.АдресДоставки,r.ДополнительнаяИнформацияПоДоставке,r.ДополнительнаяИнформация]
-    .map(v=>typeof v==='string'?v:'');
+    .map(v=>typeof v==='string'?v.trim():'');
   const all=new Set(),service=new Set();
   for(const s of fields)for(const m of phoneMatches(s)){
     const phone='+7'+m[0].replace(/\D/g,'').slice(-10);
@@ -120,7 +121,8 @@ function project(r){
   const key=ref(r.Ref_Key);
   // Negative, stable temporary ID. Durable decisions use the original UUID.
   const id=-1-parseInt(createHash('sha256').update(key).digest('hex').slice(0,13),16);
-  return {version:r.DataVersion,all:[...all],service,store:ref(r.Склад_Key),currency:ref(r.Валюта_Key),
+  return {version:r.DataVersion,all:[...all],service,deliveryOnly:all.size===1&&recipientOnly(fields,[...all][0]),
+    store:ref(r.Склад_Key),currency:ref(r.Валюта_Key),
     order:{id,ref:key,num:text(r.Number),posted:true,date:date(r.Date),status:text(r.Статус),total:numeric(r.СуммаДокумента),
       shared:all.size>1,payment:null,name:text(note.match(patterns.patronymic)?.[0]||note.match(patterns.probableName)?.[0]),
       kennel:clean(note.match(/(?:питомник[ау]?|kennel|cattery)\s*[:=-]?\s*[«"“„]([^»"”\n]{2,70})[»"”]/iu)?.[1]),
@@ -335,7 +337,8 @@ function merge(report,fresh,history,stage){
     const order=doc.order;
     check(!seen.has(order.id));seen.add(order.id);
     const hidden=doc.all.some(n=>report.blockedPhones.has(n));
-    result.push({...order,...hidden?{name:'',kennel:'',city:'',street:''}:{},...manager(key),phones,primary:!order.shared&&phones.length===1?phones[0]:null,
+    result.push({...order,...hidden?{name:'',kennel:'',city:'',street:''}:{},...manager(key),phones,
+      primary:!order.shared&&!doc.deliveryOnly&&phones.length===1?phones[0]:null,
       warehouse:warehouseLabel(fresh.stores.get(doc.store)||''),currency:fresh.currencies.get(doc.currency)||'',
       lines:order.lines.map(l=>({...l,...(fresh.products.get(l.ref)||{name:'',sku:''})}))});
   }

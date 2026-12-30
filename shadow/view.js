@@ -68,7 +68,7 @@ const links={
 };
 function nav(role,active,count=0){
   if(!roles.valid(role))return html``;
-  const tabs=roles.shopper(role)?['catalog','cart','purchases','account','profile']:
+  const tabs=roles.shopper(role)?['catalog','account','purchases','cart','profile']:
     roles.staff(role)?['catalog','create','orders','account','applications',role==='admin'?'team':'profile']:['club','apply','account'];
   return html`<nav class="ll-nav" aria-label="Разделы"><div>${tabs.map(key=>{
     const [path,shape,label]=links[key];

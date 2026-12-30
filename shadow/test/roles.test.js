@@ -122,6 +122,16 @@ test('Шесть изолированных логинов. Доступы вы�
       const cart=(await check('/cart',200)).body;
       assert.match(cart,/src="\/shopCityClient\.js\?v=2"/);
       assert.ok(cart.includes(' · '+qty+' шт.'));
+      for(const [body,active] of [[account,'account'],[result,'catalog'],[cart,'cart'],[(await check('/purchases',200)).body,'purchases']]){
+        const nav=body.match(/<nav class="ll-nav"[^>]*>(.*?)<\/nav>/s)[1];
+        const tabs=Array.from(nav.matchAll(/<a href="([^"]+)" aria-current="([^"]+)" data-section="([^"]+)">.*?<\/span>([^<]+)<\/a>/gs));
+        assert.deepEqual(tabs.map(([,href,,key,label])=>[href,key,label]),[
+          ['/catalog','catalog','Каталог'],['/account','account','Кабинет'],
+          ['/purchases','purchases','Заказы'],['/cart','cart','Корзина'],
+          ['/profile','profile','Настройки']
+        ]);
+        assert.deepEqual(tabs.filter(m=>m[2]==='page').map(m=>m[3]),[active]);
+      }
     }
     assert.ok(account.includes('data-home="'+role+'"'));
     assert.equal(account.split('class="ll-nav"').length,2);

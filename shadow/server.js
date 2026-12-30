@@ -42,12 +42,13 @@ async function start(env){
   const orders=snapshot?await require('./v2Runtime').create(env):null;
   const store=openStore(file,env.SHADOW_KEY);
   const access=ownerAccess(env);
-  const sync=synchronizer(store,env,{access,snapshot});
+  const photos=require('./catalogImageCache').create({file:'/data/catalog-photos.sqlite'});
+  const sync=synchronizer(store,env,{access,snapshot,photos});
   const desk=env.SHADOW_MODE==='mirror'?require('./deskData').createDesk(env):null;
   const history=desk&&require('./historySync').create(store,env);
   const transfer=mode==='copy'?{state:'running'}:null;
   const status=transfer?()=>({...sync.status(),transfer}):sync.status;
-  const server=web({store,desk,history,liveAccess,orders,suggest:require('./addressHints').createHints({env}),
+  const server=web({store,desk,history,liveAccess,orders,photos,suggest:require('./addressHints').createHints({env}),
     catalog:sync.catalog,status,audit:sync.audit,inspection:sync.inspection,reportAccess:env.SHADOW_REPORT_ACCESS,access,training:env.SHADOW_MODE==='training',publicHost:env.RAILWAY_PUBLIC_DOMAIN});
   let stop;
   server.listen(8080,'::',()=>{
@@ -61,6 +62,7 @@ async function start(env){
     server.close();
     if(stop)await stop();
     server.closeAllConnections();
+    photos.close();
     store.close();
   }
   process.once('SIGTERM',shutdown);process.once('SIGINT',shutdown);

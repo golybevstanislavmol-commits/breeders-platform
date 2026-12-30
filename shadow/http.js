@@ -47,7 +47,7 @@ function parseDraft(b){
     typeof b.note!=='string'||b.note.length>500)return null;
   return {status:b.status,total:Number(b.total.replace(',','.')).toFixed(2),note:b.note.trim()};
 }
-function web({store,desk,history,status,catalog=()=>null,audit=()=>null,inspection=()=>null,reportAccess,access,liveAccess,orders,suggest,training=false,publicHost,clock=Date.now}){
+function web({store,desk,history,status,catalog=()=>null,photos,audit=()=>null,inspection=()=>null,reportAccess,access,liveAccess,orders,suggest,training=false,publicHost,clock=Date.now}){
   if(!access?.login||!access.current)throw Error('ACCESS');
   if(liveAccess&&(training||!liveAccess.login||!liveAccess.current))throw Error('LIVE_ACCESS');
   if(orders&&!liveAccess)throw Error('V2_ORDERS');
@@ -152,6 +152,11 @@ function web({store,desk,history,status,catalog=()=>null,audit=()=>null,inspecti
         // images. The regular readiness response never includes product data.
         const checks=require('./catalog');
         const check=req.headers['x-catalog-check'];
+        if(photos&&check==='photos'&&snapshot.readOnly&&!snapshot.stale){
+          const skus=req.headers['x-catalog-skus'];
+          if(skus!==undefined&&!/^\d{1,16}(?:,\d{1,16}){0,2}$/.test(skus))return send(400);
+          return send(200,JSON.stringify(await photos.probe(snapshot,skus?.split(','))),'application/json');
+        }
         if(history&&desk&&checkout&&check==='unified-history'){
           const state=status();
           if(!state.readOnly||!state.matched||!state.owner||snapshot.stale||!snapshot.readOnly)return send(503);
@@ -245,6 +250,20 @@ function web({store,desk,history,status,catalog=()=>null,audit=()=>null,inspecti
     for(const [sid,s] of sessions)if(s.expires<=now)sessions.delete(sid);
     const sid=(req.headers.cookie||'').split(/;\s*/).find(s=>s.startsWith(name+'='))?.slice(name.length+1);
     const session=sessions.get(sid)?.origin===origin?sessions.get(sid):null;
+    if(!post&&path.startsWith('/catalog-photo/')){
+      if(!session||!roles.staff(session.role)&&!roles.shopper(session.role))return send(403);
+      const match=path.match(/^\/catalog-photo\/([0-9a-f]{32})\/(\d{3})\.webp$/);
+      const result=match&&await photos?.get(catalog(),match[1],Number(match[2]));
+      if(!result)return send(404);
+      if(result.redirect){
+        res.setHeader('Referrer-Policy','no-referrer');
+        res.setHeader('Location',result.redirect);return send(302);
+      }
+      res.setHeader('Cache-Control','private, max-age=86400, stale-if-error=604800');
+      res.setHeader('Server-Timing','photo;desc="'+(result.hit?'cache':'resize')+'"');
+      res.writeHead(200,{'Content-Type':'image/webp','Content-Length':result.bytes.length});
+      return res.end(result.bytes);
+    }
     const b=post?await form(req,desk&&path===v2.base+'/new'?512*1024:checkout&&path.startsWith(v2.base+'/create/')?65536:8192):null;
     if(post&&!b)return send(400);
     const catalogRole=value=>value==='breeder'||value==='owner'?value:null;

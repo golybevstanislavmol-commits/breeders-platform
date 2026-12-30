@@ -5,6 +5,15 @@
   if(!root)return;
   const select=(css,el=root)=>el.querySelector(css);
   const all=(css,el=root)=>[...el.querySelectorAll(css)];
+  // Serve a public feed image if the local derivative could not be decoded.
+  function fallback(img){
+    if(!img.matches('img[data-original]')||img.dataset.failed||img.src===img.dataset.original)return;
+    img.dataset.failed='1';
+    img.removeAttribute('srcset');
+    img.src=img.dataset.original;
+  }
+  root.addEventListener('error',event=>fallback(event.target),true);
+  for(const img of all('img[data-original]'))if(img.complete&&!img.naturalWidth)fallback(img);
   let listing,asking,timer,observer,asList=false,writing=false,keyboard=-1;
   const status=document.createElement('p');
   status.className='dc-status';
@@ -166,6 +175,55 @@
       }
     }
   }
+  function showPhoto(dot){
+    if(dot.getAttribute('aria-pressed')==='true')return;
+    const gallery=dot.closest('.dc-gallery'),photo=select('.dc-photo',gallery);
+    const img=select('img',photo);
+    delete img.dataset.failed;
+    img.dataset.original=dot.dataset.original||dot.dataset.image;
+    img.fetchPriority='high';
+    if(dot.dataset.srcset)img.srcset=dot.dataset.srcset;
+    else img.removeAttribute('srcset');
+    img.src=dot.dataset.image;
+    if(photo.matches('a'))photo.href=dot.href;
+    for(const item of all('[data-image]',gallery))item.setAttribute('aria-pressed',String(item===dot));
+  }
+  // Delegated for new pages and pack changes. The browser owns vertical
+  // scrolling and pinch zoom, both of which cancel the active pointer.
+  let swipe,swiped;
+  root.addEventListener('pointerdown',event=>{
+    swipe=swiped=null;
+    if(!event.isPrimary||event.button!==0)return;
+    const point={id:event.pointerId,x:event.clientX,y:event.clientY};
+    const dot=event.target.closest('[data-image]');
+    if(dot&&event.pointerType==='touch'){
+      swipe={...point,dot};
+      return;
+    }
+    const photo=event.target.closest('.dc-photo');
+    if(!photo)return;
+    const dots=all('[data-image]',photo.closest('.dc-gallery'));
+    if(dots.length<2)return;
+    swipe={...point,photo,dots};
+    if(event.pointerType==='mouse')photo.setPointerCapture(event.pointerId);
+  });
+  root.addEventListener('pointercancel',()=>{swipe=null});
+  root.addEventListener('pointerup',event=>{
+    if(!swipe||event.pointerId!==swipe.id)return;
+    const {photo,dots,dot,x,y}=swipe;
+    swipe=null;
+    const dx=event.clientX-x,dy=event.clientY-y;
+    // Chromium sometimes suppresses the click immediately after a fast
+    // swipe. A direct tap on a dot still selects the requested photo.
+    if(dot){
+      if(Math.hypot(dx,dy)<9)showPhoto(dot);
+      return;
+    }
+    if(Math.abs(dx)<Math.max(Math.min(40,photo.clientWidth/3),Math.abs(dy)*1.5))return;
+    const current=dots.findIndex(dot=>dot.getAttribute('aria-pressed')==='true');
+    swiped=photo;
+    showPhoto(dots[(current+(dx<0?1:-1)+dots.length)%dots.length]);
+  });
   // Keep errors on-screen. Do not retry a write after a lost response.
   async function save(form,button){
     if(!button||writing)return;
@@ -230,6 +288,10 @@
     opts[keyboard].scrollIntoView({block:'nearest'});
   });
   root.addEventListener('click',event=>{
+    // Some browsers also dispatch a click when the finger is lifted.
+    if(swiped&&event.detail&&swiped.contains(event.target)){
+      swiped=null;event.preventDefault();return;
+    }
     const link=event.target.closest('a');
     let button=event.target.closest('button');
     if(link&&!event.ctrlKey&&!event.metaKey&&!event.shiftKey&&!event.altKey&&event.button===0){
@@ -248,11 +310,7 @@
       const q=select('.dc-search [name=q]');q.value='';q.focus();suggest(q);
     }
     if(button.dataset.pack)choose(button.closest('.dc-card'),button.dataset.pack);
-    if(button.dataset.image){
-      const gallery=button.closest('.dc-gallery');
-      select('.dc-photo img',gallery).src=button.dataset.image;
-      all('[data-image]',gallery).forEach(b=>b.setAttribute('aria-pressed',String(b===button)));
-    }
+    if(button.dataset.image)showPhoto(button);
   });
   function display(){
     const toggle=select('.dc-view-toggle');

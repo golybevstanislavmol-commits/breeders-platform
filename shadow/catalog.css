@@ -50,12 +50,7 @@
 @media(max-width:1023.98px){
   .dc-buyer-row{margin-bottom:8px}
   .dc-buyer-row :is(.shop-city,.dc-links){width:100%}
-  #ll-catalog .dc-links a:has(.dc-amount){
-    position:fixed;bottom:var(--nav-height);inset-inline:0;z-index:6;background:white;
-    border-top:1px solid var(--dc-line);padding:8px 16px;min-height:50px
-  }
-  .dc-links .dc-amount{margin-left:auto;font-size:15px}
-  #ll-catalog:has(.dc-amount){padding-bottom:60px}
+  .dc-links .dc-amount{font-size:14px;white-space:nowrap}
 }
 #ll-catalog .dc-links :is(a,button){display:inline-flex;align-items:center;gap:6px;color:var(--dc-accent);border:0;background:transparent;font-weight:680;padding:4px 0}
 .dc-panel{background:white;border:1px solid var(--dc-line);border-radius:18px;padding:16px}
@@ -105,12 +100,13 @@
 #ll-catalog .dc-photo{display:flex;align-items:center;justify-content:center;color:#56768f;width:100%;height:clamp(155px,12.2vw,192px);overflow:hidden}
 .dc-photo>span{display:grid;justify-items:center;gap:8px}
 .dc-photo img{display:block;width:100%;height:100%;object-fit:contain}
+.dc-gallery:has([data-image]) .dc-photo{touch-action:pan-y pinch-zoom;user-select:none;-webkit-user-select:none}
 .dc-dots{display:flex;flex-wrap:wrap;align-items:center;justify-content:center;min-height:18px}
 #ll-catalog .dc-dots :is(a,button){display:grid;place-items:center;padding:0;width:18px;height:20px;border:0;background:transparent}
 .dc-dots :is(a,button)::after{content:"";width:9px;height:9px;border:1px solid #a7bfd8;border-radius:50%}
 .dc-dots :is(a,button)[aria-pressed=true]::after,.dc-dots :is(a,button):hover::after{background:var(--dc-accent);border-color:var(--dc-accent)}
-#ll-catalog .dc-card h2{order:2;letter-spacing:-.018em;font-size:clamp(14px,1.02vw,16px);line-height:1.21;min-height:3.63em}
-#ll-catalog .dc-card h2 a{color:inherit;font-weight:710;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;overflow:hidden}
+#ll-catalog .dc-card h2{order:2;letter-spacing:-.018em;font-size:clamp(14px,1.02vw,16px);line-height:1.26;overflow-wrap:anywhere}
+#ll-catalog .dc-card h2 a{color:inherit;font-weight:710;display:block}
 .dc-packs{order:3;display:flex;gap:5px;align-items:center;flex-wrap:wrap}
 #ll-catalog .dc-packs :is(a,button){border:1px solid #bcd7eb;color:var(--dc-ink);display:inline-grid;place-items:center;text-align:center;font-size:12px;line-height:1.16;padding:5px clamp(6px,.68vw,11px);border-radius:10px;min-height:28px}
 .dc-sku{order:4;font-size:12px}
@@ -121,10 +117,26 @@
 .dc-stock .dc-in{color:#006e42;font-weight:740}
 .dc-stock .dc-supply{color:#88421b;font-size:12px}
 .dc-actions{order:6;display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:6px}
+/* Each row follows its tallest name, pack selector and stock block.
+   The flex layout above remains usable on browsers without subgrid. */
+@supports (grid-template-rows:subgrid){
+  #ll-catalog .dc-grid:not(.is-list) .dc-card{
+    display:grid;grid-row:span 6;grid-template-columns:minmax(0,1fr);grid-template-rows:subgrid
+  }
+  .dc-grid:not(.is-list) .dc-gallery{grid-row:1}
+  .dc-grid:not(.is-list) h2{grid-row:2}
+  .dc-grid:not(.is-list) .dc-packs{grid-row:3;align-content:start}
+  .dc-grid:not(.is-list) .dc-sku{grid-row:4}
+  .dc-grid:not(.is-list) .dc-stock{grid-row:5;margin-top:0}
+  .dc-grid:not(.is-list) .dc-actions{grid-row:6}
+}
+.dc-grid:not(.is-list) .dc-actions{display:grid;grid-template-columns:minmax(0,1fr) fit-content(52%)}
+.dc-grid:not(.is-list) .dc-cost{align-self:start}
+#ll-catalog .dc-grid:not(.is-list) .dc-cost strong{white-space:normal;text-wrap:balance}
 #ll-catalog .dc-cost strong{font-size:clamp(16px,1.25vw,20px);line-height:1.1;letter-spacing:-.025em;white-space:nowrap}
 #ll-catalog .dc-actions>a{font-size:13px;font-weight:560}
 .dc-cost small{font-size:11px}
-#ll-catalog .dc-add button{font-size:13px;min-height:37px;padding:8px 11px}
+#ll-catalog .dc-add button{font-size:13px;min-height:37px;padding:8px}
 .dc-step{display:flex;align-items:center;justify-content:space-between;gap:4px;min-width:95px;background:var(--dc-soft);color:var(--dc-accent);border-radius:11px}
 #ll-catalog .dc-step button{border:0;padding:5px 8px;min-height:36px;background:transparent;font-size:17px;font-weight:680}
 #ll-catalog .dc-favorite{position:absolute;top:10px;right:11px}
@@ -195,8 +207,7 @@
 }
 .dc-grid.is-list .dc-gallery{grid-column:1;grid-row:1/span 4}
 #ll-catalog .is-list .dc-photo{height:145px}
-#ll-catalog .is-list .dc-card h2{min-height:0;font-size:16px;line-height:1.3}
-#ll-catalog .is-list .dc-card h2 a{display:block}
+#ll-catalog .is-list .dc-card h2{font-size:16px;line-height:1.3}
 .dc-grid.is-list .dc-stock{margin:0;max-width:320px}
 .dc-grid.is-list .dc-actions{grid-column:3;grid-row:1/span 4;justify-content:center;flex-direction:column;gap:10px}
 .dc-grid.is-list .dc-cost{text-align:center}
@@ -259,9 +270,9 @@
   :is(.dc-ready,.dc-init) .dc-filters:not(.is-open){display:none}
   :is(.dc-ready,.dc-init) .dc-filters.is-open{max-height:min(59dvh,590px);overflow:auto;overscroll-behavior:contain}
   #ll-catalog:is(.dc-ready,.dc-init *) .dc-apply{position:sticky;bottom:0;box-shadow:0 8px 0 8px white,0 -7px 12px 4px #fff}
-  .dc-grid{grid-template-columns:repeat(3,minmax(0,1fr));gap:22px 18px}
+  .dc-grid{grid-template-columns:repeat(3,minmax(0,1fr));gap:6px 18px}
   #ll-catalog .dc-grid:not(.is-list) .dc-card{
-    padding:0;gap:6px;box-shadow:none;border:0;border-radius:0
+    padding:0;gap:6px;margin-bottom:16px;box-shadow:none;border:0;border-radius:0
   }
   #ll-catalog .dc-grid:not(.is-list) .dc-photo{aspect-ratio:1;height:auto}
   #ll-catalog .dc-grid .dc-photo{border-radius:16px;background:#f3eef9;position:relative}
@@ -273,19 +284,8 @@
   #ll-catalog .dc-grid .dc-favorite button{background:#fffffff0;border-color:transparent}
   #ll-catalog .dc-grid .dc-dots :is(a,button){width:24px;height:24px}
   .dc-grid .dc-dots:not(:has([data-image])){display:none}
-  @supports (grid-template-rows:subgrid){
-    #ll-catalog .dc-grid:not(.is-list) .dc-card{
-      display:grid;grid-row:span 6;grid-template-columns:minmax(0,1fr);grid-template-rows:subgrid
-    }
-    .dc-grid:not(.is-list) .dc-gallery{grid-row:1}
-    .dc-grid:not(.is-list) h2{grid-row:2}
-    .dc-grid:not(.is-list) .dc-packs{grid-row:3;align-content:start}
-    .dc-grid:not(.is-list) .dc-sku{grid-row:4}
-    .dc-grid:not(.is-list) .dc-stock{grid-row:5;margin-top:0}
-    .dc-grid:not(.is-list) .dc-actions{grid-row:6;align-content:space-between}
-  }
-  #ll-catalog .dc-grid .dc-card h2{font-size:15px;line-height:1.34;min-height:0;letter-spacing:-.014em}
-  #ll-catalog .dc-grid .dc-card h2 a{font-weight:660;-webkit-line-clamp:4}
+  #ll-catalog .dc-grid .dc-card h2{font-size:15px;line-height:1.34;letter-spacing:-.014em}
+  #ll-catalog .dc-grid .dc-card h2 a{font-weight:660}
   .dc-sku{font-size:12px}
   .dc-stock{font-size:12px;padding-block:6px;line-height:1.38}
   #ll-catalog .dc-stock dl{gap:2px 3px}
@@ -311,7 +311,7 @@
   .dc-extra{grid-column:1/-1}
 }
 @media(max-width:700px){
-  .dc-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:22px 12px}
+  .dc-grid{grid-template-columns:repeat(2,minmax(0,1fr));column-gap:12px}
   #ll-catalog .dc-detail{display:flex;padding:12px;align-items:stretch}
   #ll-catalog .dc-detail .dc-photo{height:auto;aspect-ratio:1;max-height:320px}
   #ll-catalog .dc-detail .dc-photo img{width:100%;height:auto;max-height:100%}
@@ -337,8 +337,9 @@
   .dc-links{font-size:12px;margin-bottom:5px}
   .dc-links form{order:1;flex-basis:100%}
   #ll-catalog .dc-links form button{justify-content:center;width:100%;background:var(--dc-soft)}
-  .dc-grid:not(.is-list) :is(.dc-add,.dc-add button,.dc-step){width:100%}
-  #ll-catalog .dc-grid:not(.is-list) .dc-actions>a{min-height:36px;display:flex;align-items:center}
+  .dc-grid:not(.is-list) .dc-actions{grid-template-columns:minmax(0,1fr);grid-template-rows:1fr auto}
+  .dc-grid:not(.is-list) .dc-add button{width:100%}
+  #ll-catalog .dc-grid:not(.is-list) .dc-actions>a{min-height:44px;display:flex;align-items:center}
   #ll-catalog .dc-option-product{display:grid;grid-template-columns:46px minmax(0,1fr);gap:5px 9px;font-size:13px}
   .dc-option-product :is(img,svg){grid-row:1/span 2;width:46px;height:54px}
   .dc-option-product b{font-size:13px;margin-left:0}

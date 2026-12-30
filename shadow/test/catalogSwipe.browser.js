@@ -1,0 +1,96 @@
+'use strict';
+
+// Optional, fully intercepted UI test: node --test test/catalogSwipe.browser.js
+const test=require('node:test');
+const assert=require('node:assert/strict');
+const {readFileSync,existsSync}=require('node:fs');
+const {chromium}=require('playwright');
+const {catalog}=require('../view');
+const {build}=require('../catalog');
+const {handle}=require('../storefront');
+
+test('Фото листаются в обе стороны в плитке, списке и карточке. Тап открывает выбранный кадр',async t=>{
+  const browser=await chromium.launch({
+    executablePath:process.env.CHROMIUM_PATH||(existsSync('/usr/bin/chromium')?'/usr/bin/chromium':undefined),
+    args:['--disable-background-networking','--host-resolver-rules=MAP * ~NOTFOUND']
+  });
+  t.after(()=>browser.close());
+  const page=await browser.newPage({hasTouch:true,isMobile:true,viewport:{width:390,height:760}});
+  page.setDefaultTimeout(4000);
+  const cdp=await page.context().newCDPSession(page);
+  const image=n=>'https://cdn.kotmatros.ru/wa-data/public/shop/products/1/2/images/'+n+'/'+n+'.970.jpg';
+  const rows=[1,2,3,4,5].map(id=>({id,sku:'SKU-'+id,name:'Корм '+id,pack:id+' кг',cents:10000,
+    variant_group:id<3?1:null,image:image(id*10),images:[image(id*10+1),image(id*10+2)]}));
+  const snapshot=build({source:'test',readOnly:true,expected:rows.length,rows},'test',Date.now());
+  const style=['style','shell','layout','catalog'].map(n=>readFileSync(__dirname+'/../'+n+'.css','utf8')).join('\n');
+  const origin='https://shadow.invalid',errors=[];
+  page.on('pageerror',e=>errors.push(e.message));
+  await page.route('**/*',route=>{
+    const request=route.request(),url=new URL(request.url());
+    if(request.resourceType()==='image')
+      return route.fulfill({contentType:'image/svg+xml',body:'<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"/>'});
+    if(url.origin!==origin)return route.abort();
+    if(['/brand/latin.woff2','/brand/cyrillic.woff2'].includes(url.pathname))
+      return route.fulfill({contentType:'font/woff2',body:readFileSync(__dirname+'/../../public/brand/montserrat/'+url.pathname.split('/').pop())});
+    if(url.pathname==='/catalog'){
+      const options={snapshot,role:'manager',profile:{role:'manager'},token:'local',query:url.searchParams};
+      const mode=request.headers()['x-ll-catalog'];
+      const body=mode?handle({...options,mode,send:(_,html)=>html}):catalog({...options,catalogNonce:'local'});
+      return route.fulfill({contentType:'text/html; charset=utf-8',body});
+    }
+    if(url.pathname==='/catalogClient.js')
+      return route.fulfill({contentType:'text/javascript',body:readFileSync(__dirname+'/../catalogClient.js')});
+    if(url.pathname==='/style.css')return route.fulfill({contentType:'text/css',body:style});
+    return route.fulfill({status:204});
+  });
+  await page.goto(origin+'/catalog');
+  await page.evaluate(()=>document.fonts.ready);
+  const card=page.locator('.dc-card:has([data-item="1"])');
+  const photo=card.locator('.dc-pane:not([hidden]) .dc-photo');
+  const dots=card.locator('.dc-pane:not([hidden]) [data-image]');
+  const swipe=async(dx,dy=0)=>{
+    const {x,y,width,height}=await photo.boundingBox();
+    const touch=(type,at)=>cdp.send('Input.dispatchTouchEvent',{type,touchPoints:at===undefined?[]:
+      [{x:x+width*(.5+dx*at),y:y+height*(.5+dy*at)}]});
+    await touch('touchStart',-.3);
+    await touch('touchMove',0);
+    await touch('touchMove',.3);
+    await touch('touchEnd');
+  };
+  const check=async i=>{
+    // TouchEnd can complete before Chromium delivers the compatibility click.
+    await dots.nth(i).and(page.locator('[aria-pressed="true"]')).waitFor();
+    assert.equal(await dots.nth(i).getAttribute('aria-pressed'),'true');
+    const img=photo.locator('img');
+    assert.equal(await img.getAttribute('src'),await dots.nth(i).getAttribute('data-image'));
+    assert.equal(await img.getAttribute('srcset'),await dots.nth(i).getAttribute('data-srcset'));
+    const original=await dots.nth(i).getAttribute('data-original');
+    if(original)assert.equal(await img.getAttribute('data-original'),original);
+  };
+  await card.locator('[data-pack="1"]').click();
+  await photo.scrollIntoViewIfNeeded();
+  await swipe(-1);await check(1);
+  await swipe(1);await check(0);
+  await dots.nth(2).tap();await check(2);
+  await page.locator('.dc-view-toggle').tap();
+  await page.locator('.dc-grid.is-list').waitFor();
+  await card.locator('[data-pack="2"]').tap();
+  await card.locator('[data-item="2"]:not([hidden])').waitFor();
+  await photo.scrollIntoViewIfNeeded();
+  await swipe(1);await check(2);
+  assert.equal(page.url(),origin+'/catalog');
+  await photo.tap();
+  await page.locator('.dc-detail').waitFor();
+  await check(2);
+  await photo.scrollIntoViewIfNeeded();
+  await swipe(-1);await check(0);
+  await swipe(1);await check(2);
+  await page.goto(origin+'/catalog');
+  await dots.nth(1).tap();
+  await check(1);
+  await swipe(0,-1);
+  await page.waitForFunction(()=>window.scrollY>0);
+  await check(1);
+  assert.equal(page.url(),origin+'/catalog');
+  assert.deepEqual(errors,[]);
+});

@@ -7,6 +7,7 @@ const C=require('../src/catalog');
 const {stores}=require('../src/cities');
 const {html,rub,time,tokenField,icon}=require('./view').helpers;
 const {balanceFor,gallery,cover,productName,features,description,countText}=require('./catalogView');
+const {variant}=require('./catalogPhotos');
 const {staff,shopper}=require('./roles');
 const shop=require('./shop');
 const pageSize=36;
@@ -163,7 +164,7 @@ function suggestions({snapshot,kind,query,priceOf,stocks,warehouse,warehouseId})
   ${products.slice(0,6).map(p=>{
     const src=cover(p),packs=variants(p),prices=packs.map(priceOf).filter(Boolean);
     return option(url(paramsOf(kind,{q,id:p.id})),html`
-      ${src?html`<img src="${src}" alt="" referrerpolicy="no-referrer">`:icon('shopping-bag',24)}
+      ${src?html`<img src="${variant(src).thumb}" data-original="${src}" decoding="async" alt="" referrerpolicy="no-referrer">`:icon('shopping-bag',24)}
       <span>${title(p)}${warehouse?packs.map(v=>{
         const {count}=balanceFor(stocks,v,warehouse.id);
         return html`<small>${label(v)} · ${count==null?'Наличие уточняется':count>0?units.format(count)+' шт.':'Под обеспечение'}</small>`;
@@ -184,16 +185,21 @@ function stock(p,stocks,warehouse){
     ${counts&&state==='no'&&html`<small class="dc-supply">Под обеспечение</small>`}
   </div>`;
 }
-function pictures(p,href,detail,pic){
-  const photos=gallery(p);
+function pictures(p,href,detail,pic,priority){
+  const photos=gallery(p).map(src=>variant(src,detail));
   const n=detail&&photos[pic-1]?pic-1:0;
-  const image=photos.length?html`<img src="${photos[n]}" loading="lazy" alt="${title(p)} · ${label(p)}" referrerpolicy="no-referrer">`:
+  const current=photos[n];
+  const sizes=detail?'(max-width: 768px) 92vw, 530px':'(max-width: 600px) 46vw, 240px';
+  const image=current?html`<img src="${current.src}" srcset="${current.srcset}" sizes="${priority?'':'auto, '}${sizes}"
+      data-original="${current.original}" alt="${title(p)} · ${label(p)}" draggable="false"
+      ${priority?html`loading="eager" fetchpriority="high"`:html`loading="lazy"`} decoding="async" referrerpolicy="no-referrer">`:
     html`<span>${icon('shopping-bag',30)}Нет фото</span>`;
   return html`<div class="dc-gallery">
-    ${detail?html`<div class="dc-photo">${image}</div>`:html`<a class="dc-photo" data-dc-link href="${href}">${image}</a>`}
+    ${detail?html`<div class="dc-photo">${image}</div>`:html`<a class="dc-photo" draggable="false" data-dc-link href="${href}">${image}</a>`}
     <div class="dc-dots" role="group" aria-label="Фотографии товара">
-      ${photos.length>1&&photos.map((src,i)=>html`<a role="button" href="${href}&amp;pic=${i+1}" data-image="${src}" aria-pressed="${String(i===n)}" aria-label="Фото ${i+1}">
-        ${detail&&html`<img loading="lazy" alt="" src="${src}" referrerpolicy="no-referrer">`}</a>`)}
+      ${photos.length>1&&photos.map((photo,i)=>html`<a role="button" href="${href}&amp;pic=${i+1}" data-image="${photo.src}"
+        data-srcset="${photo.srcset}" data-original="${photo.original}" aria-pressed="${String(i===n)}" aria-label="Фото ${i+1}">
+        ${detail&&html`<img loading="lazy" decoding="async" alt="" src="${photo.thumb}" data-original="${photo.original}" referrerpolicy="no-referrer">`}</a>`)}
     </div>
   </div>`;
 }
@@ -230,6 +236,7 @@ function products(ctx){
         !detail&&html`<a href="${href}" data-dc-link>Подробнее →</a>`}
     </div>`;
   }
+  let priority=detail?1:Number(query.get('page'))>1?0:2;
   return function card(p){
     const packs=variants(p);
     return html`<article class="dc-panel dc-card ${detail?'dc-detail':''}" data-product="${p.id}">
@@ -237,8 +244,10 @@ function products(ctx){
         const params=new URLSearchParams(query);
         params.delete('pic');params.set('kind',kind);params.set('id',item.id);
         const href=url(params);
+        const eager=item.id===p.id&&priority>0&&!!cover(item);
+        if(eager)priority--;
         return html`<div class="dc-pane" data-item="${item.id}" ${item.id!==p.id&&'hidden'}>
-          ${pictures(item,href,detail,Number(query.get('pic')))}
+          ${pictures(item,href,detail,Number(query.get('pic')),eager)}
           <h2>${detail?title(item):html`<a href="${href}" data-dc-link title="${title(item)}">${title(item)}</a>`}</h2>
           <div class="dc-sku">${[packs.length===1&&item.pack,item.sku&&'Арт. '+item.sku,detail&&item.barcode&&'Штрихкод '+item.barcode].filter(Boolean).join(' · ')}</div>
           ${stock(item,stocks,ctx.warehouse)}

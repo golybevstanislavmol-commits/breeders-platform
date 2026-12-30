@@ -67,7 +67,7 @@ test('Только проверенный администратор откры�
     assert.equal(first.status,200);
     const prompt=await first.text();
     assert.ok(prompt.includes('name="catalog" value="'+kind+'"'));
-    assert.doesNotMatch(prompt,/C-24|Курица|Оптовый|котматрос|kotmatros|₽/);
+    assert.doesNotMatch(prompt,/C-24|Курица|Оптовый|котматрос|kotmatros|catalog-photo|₽/);
     const into=await send('/login',{catalog:kind,password:'fixture'});
     assert.equal(into.status,303);assert.equal(into.headers.get('location'),dest);
     const cookie=into.headers.get('set-cookie').split(';')[0];
@@ -90,10 +90,17 @@ test('Только проверенный администратор откры�
     assert.ok(body.includes('name="kind" value="'+kind+'"'));
     assert.match(body,/data-product="11"/);
     assert.match(body,/data-item="12" hidden/);
+    const tile=body.match(/<img [^>]*loading="eager"[^>]*>/)[0];
+    const prefix=tile.match(/src="(\/catalog-photo\/[0-9a-f]{32}\/)500\.webp"/)[1];
+    assert.ok(tile.includes('data-original="'+src+'"'));
+    assert.ok(tile.includes(prefix+'360.webp 360w'));
     assert.doesNotMatch(body,/internal|not for output/);
     const card=await (await send(dest+'&id=11',null,cookie)).text();
     assert.match(card,/dc-packs/);
-    assert.ok(card.includes(src));
+    const detail=card.match(/<img [^>]*loading="eager"[^>]*>/)[0];
+    assert.ok(detail.includes('src="'+prefix+'970.webp"'));
+    assert.ok(detail.includes(prefix+'800.webp 800w'));
+    assert.ok(detail.includes('data-original="'+src+'"'));
     assert.equal((await send('/catalog-summary',null,cookie)).status,404);
     assert.equal((await send('/catalog',{kind},cookie)).status,403);
     valid=false;

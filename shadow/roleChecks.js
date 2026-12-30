@@ -155,7 +155,8 @@ async function check({desk,store,snapshot,status,checkout,index}){
     options.managers.length>0&&options.warehouses.length>0&&!/deskOffers|deskPoints|df-points|df-offer/.test(deskPage);
   for(const role of names.filter(shopper)){
     const body=views.catalog({snapshot,role,profile:{role,favorites:[]},token,query:new URLSearchParams({kind:role})});
-    out[role]=body.includes('action="/cart/add"')&&body.includes('href="/purchases"')&&
+    const nav=Array.from(body.matchAll(/data-section="(\w+)"/g),m=>m[1]).slice(0,4);
+    out[role]=nav.join(',')==='catalog,account,purchases,cart'&&body.includes('action="/cart/add"')&&body.includes('href="/purchases"')&&
       !body.includes('href="/cjm"')&&!body.includes('class="catalog-roles"');
   }
   out.isolated=names.filter(shopper).concat('applicant').every(role=>
@@ -261,8 +262,13 @@ function desktop({snapshot,desk}){
   });
   const offer=products(snapshot,{q:'34100028'},availability?.stocks).items.find(p=>p.sku==='34100028');
   const filter=products(snapshot,{q:'клатц',facets:'1'},availability?.stocks);
+  const galleries=names.filter(shopper).every(role=>{
+    const grid=view(role,q);
+    return grid.includes('srcset="/catalog-photo/')&&grid.includes('loading="eager"')&&
+      grid.includes('data-image="/catalog-photo/')&&grid.includes('data-srcset="/catalog-photo/');
+  });
   return {smartCount:count,cities:desk.warehouses?.length||0,manager:page.includes('dc-card')&&page.includes('dc-filters')&&!page.includes('action="/cart/add"'),
-    shoppers:site,stock:page.includes('Остатки по складам'),facets:filter.total>0&&filter.groups.length>0,
+    shoppers:site,galleries,stock:page.includes('Остатки по складам'),facets:filter.total>0&&filter.groups.length>0,
     manual:offer?.manualPrice===true&&offer.price===0,isolated:view('applicant',q)===''};
 }
 module.exports={check,desktop};

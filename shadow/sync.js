@@ -4,7 +4,7 @@ const {createHash}=require('node:crypto');
 
 // Separate schedules, never more than one in-flight read per source.
 // Only a completed site scan can introduce another 1C document reference.
-function synchronizer(store,env,{postgres=require('./source'),onec=require('./onec'),clock=Date.now,access,snapshot:imported}={}){
+function synchronizer(store,env,{postgres=require('./source'),onec=require('./onec'),clock=Date.now,access,snapshot:imported,photos}={}){
   const url=env.SHADOW_SOURCE_URL;
   let lastAudit=null,archive=null,archiveAt=0,catalog=null;
   const markStale=()=>{if(catalog)catalog={...catalog,stale:true}};
@@ -65,6 +65,7 @@ function synchronizer(store,env,{postgres=require('./source'),onec=require('./on
         try{
           const report=await postgres.readCatalog(url,{ca:env.SHADOW_PG_CA,search:true});
           catalog=require('./catalog').build(report,dbId,clock());
+          if(photos)photos.warm(catalog).catch(()=>console.warn('Photo warmup skipped'));
         }catch{
           markStale();
           console.warn('Shadow catalog read did not complete');

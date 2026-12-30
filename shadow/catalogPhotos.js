@@ -1,8 +1,8 @@
 'use strict';
 
-// Public originals from the legacy XML feed. Restrict CSP to the same two
-// product directories. Never fetch these URLs on the server or call V1's
-// /catalog-img endpoint, which can populate its WebP cache on demand.
+// Only these two public product directories are eligible for V2 resizing
+// and browser fallback. Never forward a browser-supplied URL to a server.
+const {createHash}=require('node:crypto');
 const roots=['trade','cdn'].map(host=>'https://'+host+'.kotmatros.ru/wa-data/public/shop/products/');
 const imgSrc=roots.join(' ');
 const file=/^((?:\d+\/)+images\/(?:\d+\/)+\d+)\.(253|400|970)\.(?:jpe?g|png|webp)$/i;
@@ -30,4 +30,16 @@ function photos(row){
 function cover(row){
   return image(row?.image)?.src||photos(row)[0]||null;
 }
-module.exports={photos,cover,imgSrc};
+const widths=[160,360,500,800,970];
+function key(src){
+  return image(src)&&createHash('sha256').update(src).digest('hex').slice(0,32);
+}
+function variant(src,detail=false){
+  const id=key(src);
+  if(!id)return null;
+  const url=w=>'/catalog-photo/'+id+'/'+w+'.webp';
+  const sizes=detail?[360,500,800,970]:[160,360,500];
+  return {src:url(detail?970:500),thumb:url(160),original:src,
+    srcset:sizes.map(w=>url(w)+' '+w+'w').join(', ')};
+}
+module.exports={photos,cover,imgSrc,key,variant,widths};

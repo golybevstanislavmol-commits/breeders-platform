@@ -89,7 +89,7 @@ function groups(snapshot,facets,f,total){
     }));
     if(['volume','mass','dims'].includes(kind)){
       const amount=item=>parseFloat(item.label.replace(',','.'));
-      values.sort((a,b)=>amount(a)-amount(b));
+      values.sort((a,b)=>amount(a)-amount(b)||a.label.localeCompare(b.label,'ru',{numeric:true}));
     }else if(xml&&limit&&selected.length){
       values.sort((a,b)=>Number(selected.includes(b.value))-Number(selected.includes(a.value)));
     }

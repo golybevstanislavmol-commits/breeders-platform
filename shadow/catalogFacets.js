@@ -19,7 +19,7 @@ const types={
   volume:'Объём',mass:'Вес',dims:'Размер пелёнки',pack:'Фасовка',brand:'Бренд',
   age:'Возраст',taste:'Вкус'
 };
-const captions={country:'Страна производства',pet:'Для кого',size:'Размер породы'};
+const captions={dims:'Размер пелёнки или коврика',country:'Страна производства',pet:'Для кого',size:'Размер породы'};
 const choices={
   pet:new Map(Object.entries({'Для кошек':'Кошки','Для собак':'Собаки','Для грызунов':'Грызуны',
     'Для хорьков':'Хорьки','Для лошадей':'Лошади','Для птиц':'Птицы',
@@ -147,7 +147,9 @@ function create(docs,visible,config){
       const parts=raw.length>240?[raw]:split(raw);
       let options=facet.byId.get(p.id);
       for(const value of parts){
-        const norm=normalized(value);
+        // One size choice for "60 × 90" and "60 × 90 см". Keep the
+        // existing IDs of explicit measurements, even across feed updates.
+        const norm=normalized(label===types.dims?value.replace(/(?: см)?$/u,' см'):value);
         if(!facet.tokens.has(norm)){
           const code=token(key+'\0'+norm);
           // Most products have a single value for a given characteristic.
@@ -184,6 +186,7 @@ function create(docs,visible,config){
     if(kind){
       const inherited=previous.get(kind==='dept'?'category':kind==='pet'?'pet':key);
       const group=base.get(key);
+      if(kind==='dims')group.label=captions.dims;
       Object.assign(group,{kind,enabled:canFilter&&(inherited?.enabled??true),view:'chips',
         order:fixed[kind]?'auto':kind==='pack'?'size':kind==='brand'&&cfg.order==='manual'?'manual':'count',
         limit:fixed[kind]?0:kind==='brand'?4:kind==='section'?2:6,hideEmpty:true});

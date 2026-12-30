@@ -115,3 +115,16 @@ test('Фоновая загрузка и кеш, при сбое или поте
   assert.equal(logs.length,7);
   assert.doesNotMatch(JSON.stringify(logs),/fixture|kotmatros/);
 });
+
+test('Размер коврика между запятыми не смешивается с количеством штук или единицами из другого поля',()=>{
+  function dims(name){
+    const xml=fixture().toString().replaceAll('Название - 45 × 60 см',name);
+    const seed=parse(Buffer.from(xml));
+    return create({seed}).enrich({rows:[{sku:'00-А2'}]}).rows[0].xmlCatalog.dims;
+  }
+  assert.equal(dims('Коврики впитывающие для животных, 60х90, 30 шт'),'60 × 90');
+  assert.equal(dims('Пелёнки, 45x60 см - 10 шт'),'45 × 60 см');
+  assert.equal(dims('Коврики, 2 x 10 шт'),undefined);
+  assert.equal(dims('Подгузники, 30х40, 12 шт'),undefined);
+  assert.equal(dims('Коврики, 40х60 мм, 10 шт'),undefined);
+});

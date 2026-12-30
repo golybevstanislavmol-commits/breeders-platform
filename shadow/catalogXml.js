@@ -22,6 +22,11 @@ function measurements(department,title){
   const result={};
   if(department==='Туалеты и принадлежности'){
     const dims=title.match(/(\d+)\s*[×xх]\s*(\d+)\s*см/iu);
+    // Luxsan writes the pad dimensions between commas, without a unit.
+    // Keep these separate from quantities such as "2 x 10 шт".
+    const mat=!dims&&/(?:коврик|пел[её]нк)/iu.test(title)&&
+      title.match(/,\s*(\d{2,3})\s*[×xх]\s*(\d{2,3})\s*(?=,\s*\d+\s*шт\.?$)/iu);
+    if(mat)result.dims=mat[1]+' × '+mat[2];
     if(dims)result.dims=dims[1]+' × '+dims[2]+' см';
   }
   if(department==='Наполнители'||department==='Нераспределенное'&&/наполнител/iu.test(title)){

@@ -218,3 +218,15 @@ test('Настройки для XML заменяют старые дубли, с
   configure(s,[]);
   assert.deepEqual(settings(s),before);
 });
+
+test('Одинаковые размеры коврика и пелёнки представлены одним фильтром',()=>{
+  const rows=['60 × 90 см','60 × 90','60 × 60'].map((dims,i)=>item(i+1,[],{
+    xmlCatalog:{department:'Туалеты и принадлежности',features:[],dims}
+  }));
+  const s=build({rows,source:'test',readOnly:true,expected:3},'test',1);
+  const selection={[dept]:value(search(s,'owner',{}),dept,'Туалеты и принадлежности')};
+  const sizes=group(search(s,'owner',selection),featureKey('Размер пелёнки'));
+  assert.equal(sizes.label,'Размер пелёнки или коврика');
+  assert.deepEqual(sizes.values.map(v=>v.count),[1,2]);
+  assert.deepEqual(search(s,'owner',{...selection,[sizes.key]:sizes.values[1].value}).list.map(p=>p.id),[1,2]);
+});

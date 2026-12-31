@@ -194,8 +194,9 @@ async function completeCheckout({page,origin,mobile,press}){
   assert.equal(await form.locator('#df-client,#df-picker-open,#df-lots,#df-notes,#df-delivery-note,#df-points,'+
     '[name=order_manager],[name=orderWarehouse],[name=onec_comment],[name=onec_delivery],[data-refresh-note]').count(),0);
   assert.doesNotMatch(await form.innerText(),/Менеджер 1С|В 1С уйдёт|шаблон поля|Покупатель не выбран|Адреса клиента/);
-  const submit=form.getByRole('button',{name:/^(?:Оформить заказ|Подтвердить пробный заказ)$/});
+  const submit=form.getByRole('button',{name:'Сохранить черновик',exact:true});
   assert.equal(await submit.count(),1);
+  assert.match(await form.innerText(),/Заказ не передаётся в обработку\. Оплаты и резерва не будет\./);
   const field=name=>form.locator('[name="'+name+'"]');
   const values=()=>form.evaluate(f=>Array.from(new FormData(f).keys()));
   const method=async mode=>{
@@ -277,7 +278,7 @@ async function completeCheckout({page,origin,mobile,press}){
   else for(const name of [...Object.keys(parts),'date','slot'])assert.equal(sent.has(name),false);
 }
 
-test('Войти как · поиск, перезапуск с корзиной, пробная покупка и повтор при медленной загрузке',async t=>{
+test('Войти как · поиск, перезапуск с корзиной, сохранение черновика и повтор при медленной загрузке',async t=>{
   const {origin,login,restart}=await shop(t);
   for(const role of ['owner','breeder'])for(const mobile of [true,false]){
     await t.test(role+' · '+(mobile?'390 touch':'1440 desktop'),async t=>{
@@ -356,6 +357,8 @@ test('Войти как · поиск, перезапуск с корзиной,
       await completeCheckout({page,origin,mobile,press});
       await checkShopHeader(page);
       assert.equal(await page.locator('.shop-history').count(),1);
+      assert.equal(await page.locator('.shop-history h2').innerText(),'Черновик заказа № 1');
+      assert.equal(await page.locator('.shop-history .tag').innerText(),'Не отправлен');
       assert.match(await page.locator('.shop-history').innerText(),mobile?/Курьером · Москва/:/Самовывоз · Москва/);
       await composition();
       await press(page.locator('.ll-nav [data-section=cart]'));
@@ -451,7 +454,7 @@ test('Уведомление о повторе исчезает при удал�
       await press(page.locator('.shop-buy'));
       const form=page.locator('form.df[data-shop]');
       await press(form.locator('label:has([name=method][value=pickup])'));
-      await press(form.getByRole('button',{name:'Подтвердить пробный заказ'}));
+      await press(form.getByRole('button',{name:'Сохранить черновик',exact:true}));
       await page.waitForURL(origin+'/purchases');
       await press(page.getByRole('button',{name:'Повторить заказ'}));
       await page.waitForURL(origin+'/cart');

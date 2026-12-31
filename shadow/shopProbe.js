@@ -186,7 +186,9 @@ async function check({desk,status,catalog}){
       const orderKey=checkoutKey(review);
       const summary=pack.pack+' · Арт. '+sku+' · '+quantity+' × '+rub(unit);
       const total='<strong>Итого</strong><strong>'+rub(unit*quantity)+'</strong>';
-      ensure(orderKey&&review.includes('Подтвердить пробный заказ')&&review.includes(summary)&&review.includes(total.replace('Итого','Товары')));
+      ensure(orderKey&&form.includes('>Сохранить черновик</button>')&&!form.includes('>Оформить заказ</button>')&&
+        form.includes('Заказ не передаётся в обработку. Оплаты и резерва не будет.')&&
+        review.includes(summary)&&review.includes(total.replace('Итого','Товары')));
       const collect=!mobile&&review.includes('value="pickup"');
       const shipping=collect?{method:'pickup',point:'0'}:{method:'delivery',...delivery,
         addr:addressId,addressVersion:version(form),
@@ -209,7 +211,7 @@ async function check({desk,status,catalog}){
         await visit('delete-address','/profile',{...remove,action:'address-delete'},'/profile#street');
       }
       const receipt=await visit('receipt','/purchases');
-      ensure(receipt.includes('Пробный заказ № 1')&&receipt.includes(summary)&&receipt.includes(total)&&
+      ensure(receipt.includes('<h2>Черновик заказа № 1</h2>')&&receipt.includes('>Не отправлен</span>')&&receipt.includes(summary)&&receipt.includes(total)&&
         receipt.includes(collect?'Самовывоз · ':'Курьером · '+city)&&receipt.includes('Повторить заказ'));
       const empty=await visit('empty','/cart');
       ensure(empty.includes('Корзина пуста')&&!empty.includes('id="line-'));

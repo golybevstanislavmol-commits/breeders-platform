@@ -222,21 +222,21 @@ function checkoutView({cart,kind,hidden,quote,values={},addresses=[],addressCity
           <div class="df-row" id="df-delivery-cost"><span id="df-method">Доставка</span><b id="df-fee"></b></div>
           <div class="df-row df-sum"><span id="df-caption">Итого</span><strong id="df-amount">${rub(cart.total)}</strong></div>
         </div>
-        ${!working&&html`<small class="desk-safety">Пробный заказ без оплаты и резерва</small>`}
+        ${!working&&html`<small class="desk-safety">Заказ не передаётся в обработку. Оплаты и резерва не будет.</small>`}
         <noscript>Для расчёта доставки и оформления включите JavaScript.</noscript>
-        <button type="submit" class="df-submit" disabled>${working?'Оформить заказ':'Подтвердить пробный заказ'}</button>
+        <button type="submit" class="df-submit" disabled>${working?'Оформить заказ':'Сохранить черновик'}</button>
         <a class="shop-back" href="/cart">Вернуться в корзину</a>
       </aside>
     </form>
     </div>
     ${nonce&&scripts.map(name=>html`<script src="/${name}.js?v=${name==='shopCheckout'?3:2}" nonce="${nonce}" defer></script>`)}`;
 }
-function purchasesView(history,kind,hidden){
-  if(!history.length)return html`<section class="panel"><h2>Покупок пока нет</h2>
-    <p>Здесь появятся ваши пробные заказы из текущего сеанса.</p><p><a href="/catalog?kind=${kind}">В каталог</a></p></section>`;
-  return html`<p>Покупки видны до выхода из кабинета или завершения сеанса.</p>
-    ${history.map(r=>html`<article class="panel shop-history">
-      <div class="heading"><h2>Пробный заказ № ${r.number}</h2><span class="tag ready">Создан</span></div>
+function purchasesView(drafts,kind,hidden){
+  if(!drafts.length)return html`<section class="panel"><h2>Покупок пока нет</h2>
+    <p><a href="/catalog?kind=${kind}">В каталог</a></p></section>`;
+  return html`<p>Черновики доступны до выхода из кабинета или завершения сеанса.</p>
+    ${drafts.map(r=>html`<article class="panel shop-history">
+      <div class="heading"><h2>${history.title(r)}</h2><span class="tag">${history.status(r)}</span></div>
       <p>${time(r.date)} · ${r.receiving} · ${r.paymentLabel||payments[r.payment]}</p>
       ${r.feeCents===null?html`<p>Стоимость доставки уточнит менеджер.</p>`:r.feeCents>0&&html`<p>Доставка · ${rub(r.feeCents)}</p>`}
       ${summary(r.items,r.total,kind,r.point)}

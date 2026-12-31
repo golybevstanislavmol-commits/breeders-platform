@@ -118,6 +118,11 @@ test('Вход открывает единый экран, поиск клиен
     assert.ok(html.includes('id="'+id+'"'),id);
   }
   assert.match(html,/class="ll-head"/);
+  assert.match(html,/<form\b[^>]* data-draft-only\b/);
+  assert.match(html,/Заказ сохранится как черновик и не поступит в обработку\./);
+  assert.match(html,/class="df-submit"[^>]*>Сохранить черновик</);
+  assert.match(html,/Комментарии сохранятся в черновике\./);
+  assert.doesNotMatch(html,/тенев|пробны|Без оплаты, резерва/i);
   assert.match(html,/href="\/manager\/v2-orders" aria-current="page"/);
   assert.doesNotMatch(html,/href="\/roles"/);
   for(const name of ['phone','r_phone']){
@@ -174,6 +179,15 @@ test('Вход открывает единый экран, поиск клиен
   assert.ok(filter.groups.some(g=>g.key==='brand'));
   const inventory=await (await visit(base+'/product-series?'+new URLSearchParams({ids:'2',store:warehouse,date:''}))).json();
   assert.equal(inventory.items[0].series[0].key,lot.key);
+});
+
+test('Рабочая форма менеджера создаёт заказ без подсказок о черновике',async()=>{
+  const options=await mockDesk().options();
+  const session={role:'manager',token:'local',identity:{id:manager.id}};
+  const html=require('../desk').page({...options,working:true},session);
+  assert.match(html,/class="df-submit"[^>]*>Создать заказ</);
+  assert.match(html,/В 1С уйдёт текст из этих полей/);
+  assert.doesNotMatch(html,/data-draft-only|черновик|тенев|пробны|не поступит в обработку/i);
 });
 
 test('Подбор возвращает серии только для своей страницы, склада и даты, без повторного запроса к источнику',async t=>{
@@ -314,7 +328,9 @@ test('Заявка до одобрения сохраняет состав бе�
   const receipt=await visit(url);
   assert.equal(receipt.status,200);
   const html=await receipt.text();
-  assert.match(html,/Заявка сохранена в теневой версии/);
+  assert.match(html,/Черновик заявки сохранён/);
+  assert.match(html,/Заказ не передан в обработку\./);
+  assert.doesNotMatch(html,/тенев|пробны|Заказ сохранится как черновик/i);
   assert.match(html,/34100028/);
   assert.doesNotMatch(html,/₽/);
   assert.equal(desk.checks.length,0);
@@ -364,7 +380,7 @@ test('При повторном выборе покупателя доступн
   assert.equal((await lookup()).items.length,1);
   const url=await saved(await visit(newPath,send));
   const list=await lookup();
-  assert.deepEqual(list.items[0],{label:'Из пробного заказа',...destination});
+  assert.deepEqual(list.items[0],{label:'Из черновика заказа',...destination});
   assert.equal(list.items.length,2);
   const repeat=await (await visit(newPath+'?repeat='+url.split('/').pop())).text();
   for(const [key,value] of Object.entries(destination))
@@ -417,6 +433,8 @@ test('Повтор с карточки и по старой ссылке зан�
   assert.doesNotMatch(result,/списание баллов|начислим|скидка/i);
   const repeat=await (await visit(base+'/new?repeat='+url.split('/').pop())).text();
   assert.match(repeat,/34100028/);
+  assert.match(repeat,/из черновика/);
+  assert.doesNotMatch(repeat,/тенев|пробны/i);
   assert.deepEqual(before,store.get('42'));
 });
 
@@ -454,12 +472,19 @@ test('Изменение обновляет только свою пробу и 
   const original={...order(f,[manual]),onec_comment:'Сохранённая заметка'};
   const url=await saved(await visit(newPath,original));
   const id=url.split('/').pop(),edit=newPath+'?edit='+id;
-  assert.match(await (await visit(url)).text(),/Изменить заказ/);
+  const receipt=await (await visit(url)).text();
+  assert.match(receipt,/Черновик заказа сохранён/);
+  assert.match(receipt,/Заказ не передан в обработку\./);
+  assert.match(receipt,/Изменить черновик/);
+  assert.doesNotMatch(receipt,/тенев|пробны|Подтверждён|· Создан|Заказ сохранится как черновик/i);
   assert.equal((await visit(newPath+'?edit=42')).status,404);
   assert.equal((await visit(edit+'&repeat=42')).status,400);
   const open=async()=>{
     const view=await (await visit(edit)).text();
     assert.match(view,/Сохранённая заметка/);
+    assert.match(view,/<form\b[^>]* data-draft-only\b/);
+    assert.match(view,/Черновик заказа · Версия 1/);
+    assert.doesNotMatch(view,/тенев|пробны/i);
     assert.match(view,/Сохранить изменения/);
     assert.match(view,/8017,25/);
     const key=view.match(/name="key" value="([^"]+)"/)[1];

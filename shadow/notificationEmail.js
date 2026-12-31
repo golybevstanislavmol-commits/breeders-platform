@@ -31,7 +31,6 @@ function field(value){
   return html`<label>Email для уведомлений <small>Необязательно</small>
     <input type="email" name="email" autocomplete="email" autocapitalize="none" spellcheck="false"
       maxlength="${limit}" value="${text}" placeholder="name@example.ru">
-    <small>Уведомления будут доступны после подтверждения email. На стенде отправка писем отключена.</small>
   </label>`;
 }
 

@@ -70,12 +70,12 @@ function ownOrders(profile,snapshot){
     return products.length?html`<span class="ll-photos">${products.map(product=>thumb(html,product))}</span>`:null;
   }
   return html`<div class="ll-order-head"><h2>Последние заказы</h2><a href="/purchases">Все заказы ${icon('chevron-right',16)}</a></div>
-    ${profile.readOnly&&html`<p class="ll-hint">Показана история заказов клиента. Корзина и избранное с рабочего сайта не переносятся.</p>`}
+    ${profile.readOnly&&html`<p class="ll-hint">Показана история заказов клиента.</p>`}
     ${!recent.length&&html`<div class="ll-first"><span class="ll-tile">${icon('package',27)}</span>
       <div><h3>Покупок пока нет</h3><p>Здесь можно будет посмотреть состав заказа и повторить покупку.</p></div></div>`}
-    <ul>${recent.map(o=>entry({title:'Заказ № '+o.number,url:'/purchases',photos:photos(o),
-      sub:[!o.mirrored&&'Теневой режим',o.receiving].filter(Boolean).join(' · '),
-      at:o.date,status:o.mirrored?o.statusLabel:'Создан в Shadow',amount:rub(o.total),
+    <ul>${recent.map(o=>entry({title:history.title(o),url:'/purchases',photos:photos(o),
+      sub:o.receiving,
+      at:o.date,status:history.status(o),amount:rub(o.total),
       action:!profile.readOnly&&(!o.mirrored||history.repeatable(profile,o))&&html`<form method="post" action="/cart">
         ${tokenField(profile.token)}<input type="hidden" name="kind" value="${profile.role}">${history.repeatFields(o)}
         <button class="ll-again" name="action" value="${o.mirrored?'repeatPurchase':'repeat'}">${repeat}</button></form>`}))}</ul>`;
@@ -100,7 +100,7 @@ function home({profile,store,index,snapshot,applicationBox,phoneNonce,cityNonce}
       profile.hasArchive&&roles.allowed(role,'/history/report',false)&&['/history/report','list-ordered','Продажи по менеджерам','По данным в заказах'],
       admin&&profile.hasArchive&&['/history/review','users','Связать с клиентами','Проверить совпадения в заказах'],
       admin&&['/cjm','git-compare-arrows','Сверка с 1С','Заказы и интеграции'],
-      admin&&['/roles','shield-check','Управление доступом','Пароли кабинетов Shadow']
+      admin&&['/roles','shield-check','Управление доступом','Пароли для входа']
     ];
   }else if(roles.shopper(role)){
     main=ownOrders(profile,snapshot);
@@ -116,11 +116,12 @@ function home({profile,store,index,snapshot,applicationBox,phoneNonce,cityNonce}
       ['/profile#notifications','settings','Уведомления','Email для заказов']
     ];
   }else{
+    const sessionOnly=applicationBox?.sessionOnly;
     primary=['/application','file-text',saved?'Моя заявка':'Заполнить анкету'];
     main=html`<h2>Вступление в клуб</h2><div class="ll-first"><span class="ll-tile">${icon(saved?'clock-3':'file-text',26)}</span>
-      <div><h3>${labels[saved?.status]||'Заявка ещё не подана'}</h3>
-      <p>${saved?[roles.title(saved.kind),saved.city].filter(Boolean).join(' · '):'Выберите, для кого покупаете, и заполните анкету. Решение появится здесь.'}</p></div></div>`;
-    shortcut=[['/application','clipboard-list','Моя заявка',saved?'Данные и решение':'Перейти к заполнению'],['/club','house','О клубе','Для владельцев и заводчиков']];
+      <div><h3>${sessionOnly&&saved?'Черновик анкеты':labels[saved?.status]||'Заявка ещё не подана'}</h3>
+      <p>${saved?[roles.title(saved.kind),saved.city].filter(Boolean).join(' · '):'Выберите, для кого покупаете, и заполните анкету.'}</p></div></div>`;
+    shortcut=[['/club','house','О клубе','Для владельцев и заводчиков']];
   }
   return html`<div class="ll-home" data-home="${role}">
     ${defaultsSaved&&html`<p class="ll-hint" role="status">Настройки заказов сохранены.</p>`}

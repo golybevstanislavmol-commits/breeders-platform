@@ -61,11 +61,11 @@ function trials(records,viewer){
     if(!groups.has(key))groups.set(key,{orders:0,drafts:0});
     groups.get(key)[row.draft?'drafts':'orders']++;
   }
-  return html`<section class="panel"><h2>Пробные заказы и заявки</h2>
-    ${rows.length?html`<p>Последние записи в теневой версии · ${rows.length}. В рабочую сводку они не входят.</p>
+  return html`<section class="panel"><h2>Черновики заказов и заявок</h2>
+    ${rows.length?html`<p>Последние записи · ${rows.length}. В статистику не входят.</p>
       <table class="cab-table"><thead><tr><th>Роль</th><th>Заказы</th><th>Заявки</th></tr></thead>
       <tbody>${Array.from(groups,([role,g])=>html`<tr><th scope="row">${role}</th><td>${g.orders}</td><td>${g.drafts}</td></tr>`)}</tbody></table>`:
-      html`<p>В теневой версии ещё нет пробных заказов или заявок.</p>`}
+      html`<p>Черновиков пока нет.</p>`}
   </section>`;
 }
 function team({store,status,session,send,index}){
@@ -78,7 +78,7 @@ function team({store,status,session,send,index}){
       <nav class="actions" aria-label="Работа с заказами"><a href="/catalog">Каталог</a>
         <a class="cab-create" href="/manager/v2-orders">Создать заказ</a></nav></div>
     ${status.source==='error'&&html`<p role="alert">Не удалось обновить заказы. ${total?'Показана последняя копия.':'Повторите проверку позже.'}</p>`}
-    <section class="stats" aria-label="Рабочие заказы">
+    <section class="stats" aria-label="Заказы">
       <div>Всего<strong>${total}</strong></div><div>В работе<strong>${active}</strong></div>
       <div>Доставлены<strong>${counts.delivered}</strong></div>
     </section>
@@ -86,10 +86,10 @@ function team({store,status,session,send,index}){
       <ul class="cab-issues">${issues.map(item=>html`<li><a href="/orders/${item.id}">
         <strong>Заказ № ${item.id}</strong><b>${item.amount}</b><span>${item.label}</span>${icon('chevron-right',18)}
       </a></li>`)}</ul></section>`}
-    <div class="cab-columns"><section class="panel"><h2>Рабочие заказы по статусам</h2>
+    <div class="cab-columns"><section class="panel"><h2>Заказы по статусам</h2>
       <dl>${Object.keys(counts).filter(k=>k!=='other'||counts[k]).map(k=>html`<dt>${labels[k]}</dt><dd>${counts[k]}</dd>`)}</dl>
     </section>${trials(store.trials(),session.role)}</div>
-    <section class="panel"><div class="heading"><h2>Последние рабочие заказы</h2><a href="/">Все заказы</a></div>
+    <section class="panel"><div class="heading"><h2>Последние заказы</h2><a href="/">Все заказы</a></div>
       ${recent.length?html`<ul class="cab-orders">${recent.map(r=>html`<li><a href="${r.path||'/orders/'+r.id}">
         <strong>№ ${r.id}</strong><span>${time(r.at)}</span><span>${r.label}</span><b>${r.amount}</b>
       </a></li>`)}</ul>`:html`<p>Пока нет заказов для показа.</p>`}
@@ -109,21 +109,21 @@ function choice(name,title,values,current){
       <span>${v}</span></label>`)}
   </div></fieldset>`;
 }
-function applicationDetails(submitted){
-  const [style,status]={
+function applicationDetails(submitted,sessionOnly=false){
+  const [style,status]=sessionOnly?['','Черновик']:{
     pending:['syncing','На рассмотрении'],approved:['ready','Одобрена'],rejected:['danger','Отклонена']
   }[submitted.status];
-  return html`<div class="heading"><h2>Пробная заявка</h2><span class="tag ${style}" role="status">${status}</span></div>
-    <ol class="ll-steps">
+  return html`<div class="heading"><h2>Анкета</h2><span class="tag ${style}" role="status">${status}</span></div>
+    ${!sessionOnly&&html`<ol class="ll-steps">
       <li>${icon('circle-check')} Анкета получена</li>
       <li>${icon(submitted.status==='pending'?'clock-3':'circle-check')} Проверка менеджером</li>
       <li>${icon(submitted.status==='pending'?'file-text':'circle-check')} Решение по заявке</li>
-    </ol>
+    </ol>`}
     <dl><dt>Роль</dt><dd>${kinds[submitted.kind]}</dd><dt>Питомцы</dt><dd>${pets[submitted.pet]}</dd>
       ${fields.filter(k=>submitted[k]).map(k=>html`<dt>${titles[k]}</dt><dd>${submitted[k]}</dd>`)}
       ${submitted.reviewer&&html`<dt>Решение принял</dt><dd>${roles.title(submitted.reviewer)}</dd>`}
     </dl>
-    <p>Заявка и решение сохраняются только в Shadow. Права и условия заказов не меняются.</p>`;
+    ${!sessionOnly&&html`<p>Решение по заявке не меняет права доступа и условия заказов.</p>`}`;
 }
 
 // The applicant and reviewers are different logins sharing the isolated inbox.
@@ -142,7 +142,7 @@ function reviewApplication({session,post,b,send,redirect,applicationBox}){
   return send(200,frame('Заявки на вступление',html`<div class="cab-application">
     <h1>Заявки на вступление</h1>
     <section class="panel">
-      ${submitted?applicationDetails(submitted):html`<p>В Shadow пока нет пробной заявки. Здесь появится анкета после подачи заявителем.</p>`}
+      ${submitted?applicationDetails(submitted):html`<p>Новых заявок пока нет.</p>`}
       ${submitted?.status==='pending'&&html`<form method="post" action="/applications">
         <input type="hidden" name="token" value="${session.token}">
         <input type="hidden" name="id" value="${submitted.id}">
@@ -158,6 +158,7 @@ function application({session,post,b,send,redirect,applicationBox,notification})
   b??={};
   if(session.role!=='applicant')return send(403);
   const submitted=applicationBox.get();
+  const sessionOnly=applicationBox.sessionOnly;
   // The inbox is shared with staff. Only the applicant's private profile
   // may hold their notification address, even while the decision is pending.
   const email=post?b.email:submitted?'':notification?notification.get():session.notificationEmail;
@@ -190,14 +191,15 @@ function application({session,post,b,send,redirect,applicationBox,notification})
   }
   const token=html`<input type="hidden" name="token" value="${session.token}">`;
   const details=submitted&&html`<section class="panel">
-    ${applicationDetails(submitted)}
-    ${submitted.status==='pending'&&html`<p>Анкета у менеджера. Решение появится на этой странице.</p>`}
+    ${applicationDetails(submitted,sessionOnly)}
+    ${!sessionOnly&&submitted.status==='pending'&&html`<p>Решение появится на этой странице.</p>`}
     <form method="post" action="/application">${token}<div class="actions">
       <button class="quiet" name="action" value="reset">Сбросить и заполнить заново</button></div></form>
   </section>`;
   return send(error?422:200,frame('Вступление в клуб',html`<div class="cab-application">
     <h1>${submitted?"Моя заявка":"Вступление в клуб"}</h1>
-    ${details||html`<p>Заполните пробную заявку вымышленными данными.</p>
+    ${sessionOnly&&html`<p>Черновик доступен до выхода из кабинета. Анкета не отправляется менеджеру.</p>`}
+    ${details||html`<p>Укажите город, вид питомца и породу.</p>
       <form class="panel" method="post" action="/application" autocomplete="off">${token}
         ${error&&html`<p role="alert">${error}</p>`}
         ${choice('kind','Кто вы?',kinds,data.kind)}
@@ -207,7 +209,7 @@ function application({session,post,b,send,redirect,applicationBox,notification})
         ${choice('pet','Питомцы',pets,data.pet)}
         <label>Породы<input name="breeds" required minlength="2" maxlength="80" value="${data.breeds}" placeholder="Бигль, корги"></label>
         ${notificationEmail.field(email)}
-        <div class="actions"><button name="action" value="submit">Подать пробную заявку</button></div>
+        <div class="actions"><button name="action" value="submit">${sessionOnly?'Сохранить черновик':'Подать заявку'}</button></div>
       </form>`}
   </div>`,session.token,false,'applicant'));
 }

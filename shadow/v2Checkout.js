@@ -57,7 +57,7 @@ function pathFor(row){
   const buyer=buyerOf(row);
   return buyer?base+'/create/'+buyer.id+'?from='+row.id:null;
 }
-function frame(content,role,token,working=false){
+function layout(content,role,token){
   const {header,favicon}=require('./view').helpers;
   const shell=role&&require('./roles').staff(role);
   return String(html`<!doctype html><html lang="ru"><head><meta charset="utf-8">
@@ -70,20 +70,24 @@ function frame(content,role,token,working=false){
     <body class="iam shadow-desk">
     ${shell?raw(header(role,token,'create').content):html`<a class="desk-back" href="/">К заказам</a>`}
     <main class="iam-page wrap" id="content">
-    ${!working&&html`<p class="desk-safety">Без оплаты, резерва и записи в 1С</p>`}
     ${content}</main>
     </body></html>`);
 }
+function frame(content,role,token,working=false){
+  return layout(working?content:html`<p class="desk-safety">Заказ сохранится как черновик и не поступит в обработку.</p>${content}`,role,token);
+}
 function receipt(order,role){
-  if(order.draft)return frame(html`<section class="panel"><h1>Заявка сохранена в теневой версии</h1>
+  const status=html`<h1 class="h1">${order.draft?'Черновик заявки сохранён':'Черновик заказа сохранён'}</h1>
+    <p>Заказ не передан в обработку.</p>`;
+  if(order.draft)return layout(html`<section class="panel">${status}
     <p>${order.buyer} · ${order.phone}</p><p>Цены рассчитаются после одобрения клиента.</p>
     ${order.items.map(i=>html`<p>${i.name} · ${i.pack} · арт. ${i.sku} · ${i.qty} шт.</p>`)}
     <a href="${base}/new?repeat=${order.id}">Оформить после одобрения</a> · <a href="${base}">Создать заказ</a></section>`,role);
   const d=order.details;
   const {lines,summary}=require('../src/v2OrdViews');
-  return frame(html`<section class="panel"><h1 class="h1">Заказ сохранён в теневой версии</h1>
+  return layout(html`<section class="panel">${status}
     ${order.version>1&&html`<p>Версия ${order.version} · Прежняя сумма ${rub(order.previousTotal)}</p>`}
-    <p>${order.buyer} · ${order.status==='confirmed'?'Подтверждён':'Создан'}</p>
+    <p>${order.buyer}</p>
     ${d.orderWarehouse&&html`<p>Склад заказа · ${require('../src/warehouseLabel')(d.orderWarehouse)}
       ${d.managerName&&html` · Менеджер 1С · ${d.managerName}`}</p>
       ${order.items.map(i=>html`<p>${i.sku} · ${i.seriesChoice?.map(l=>l.label+' × '+l.packs).join(', ')||'Автоподбор серий'}</p>`)}`}
@@ -94,7 +98,7 @@ function receipt(order,role){
     ${summary({...d,shadow:true,date:d.deskDate||d.date,comment:d.onecNotes?.delivery||d.comment,
       orderNote:d.onecNotes?.order||d.orderNote},Math.round(order.total*100),order.points_used,false)}
     <h2>${d.feeCents===null?'Без доставки':'Итого'} · ${rub(order.total)}</h2>
-    ${order.buyerSubject&&html`<a href="${base}/new?edit=${order.id}">Изменить заказ</a> · <a href="${base}/new?repeat=${order.id}">Повторить заказ</a> · `}<a href="${base}">Создать ещё заказ</a></section>`,role);
+    ${order.buyerSubject&&html`<a href="${base}/new?edit=${order.id}">Изменить черновик</a> · <a href="${base}/new?repeat=${order.id}">Повторить заказ</a> · `}<a href="${base}">Создать ещё заказ</a></section>`,role);
 }
 function checkout(){
   let worker,stamp,timer,seq=0,probe;

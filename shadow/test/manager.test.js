@@ -126,7 +126,9 @@ test('V2 in shadow uses the manager checkout and stores a single encrypted trial
   const receipt=saved.headers.get('location');
   assert.equal((await visit(url,input)).headers.get('location'),receipt);
   const page=await (await visit(receipt)).text();
-  assert.match(page,/сохранён в теневой версии/);
+  assert.match(page,/Черновик заказа сохранён/);
+  assert.match(page,/Заказ не передан в обработку\./);
+  assert.doesNotMatch(page,/тенев|пробны|Подтверждён|· Создан|Заказ сохранится как черновик/i);
   assert.match(page,/34100028/);
   assert.match(page,/Итого · 8\s017 ₽/);
   assert.equal(store.trials().length,1);

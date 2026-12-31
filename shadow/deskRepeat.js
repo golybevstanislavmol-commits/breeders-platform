@@ -193,10 +193,10 @@ async function load({store,desk,snapshot,session,id,key,archiveService}){
       if(eligible.length!==1)return {error:'Для этой заявки пока нет подтверждённого профиля. Проверьте одобрение и основной телефон клиента.'};
       card=eligible[0];
     }else if(r.buyerSubject)card=await client(store,r.buyerSubject,desk.buyers);
-    else return {error:'У старой пробы нет привязки к профилю. Выберите покупателя заново.'};
+    else return {error:'Черновик не связан с профилем клиента. Выберите покупателя заново.'};
     items=r.items;details=r.details||{};
     href=base+'/'+id;
-    label=draft?'из заявки':'из теневой версии';
+    label=draft?'из заявки':'из черновика';
   }
   if(!card||card.stopped||card.pending||key&&key!==card.subject&&key!==card.profileSubject||!Array.isArray(items))return null;
   const lines=linesOf(snapshot,items,await desk.stocks(snapshot),archive.test(id),draft);

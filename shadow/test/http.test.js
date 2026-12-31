@@ -82,7 +82,7 @@ test('Закрытая карточка, поиск, запрет внешних
   await call('/login',{password},403,'https://example.invalid');
   await call('/login',{password,phone:'+7 (000) 000-00-00'},303);
   const summary=JSON.parse(await call('/state',null,200));assert.equal(summary.count,1);
-  const list=await call('/',null,200);assert.match(list,/Учебные данные/);
+  const list=await call('/',null,200);assert.match(list,/Данные для ознакомления/);
   assert.doesNotMatch(list,/class="new-order"/);
   assert.doesNotMatch(await call('/catalog',null,200),/class="new-order"/);
   for(const path of ['/manager/v2-orders','/manager/orders/new','/admin/desk/new','/manager/v2-orders/create'])
@@ -149,7 +149,7 @@ test('Смена пароля на сайте немедленно отзыва�
   await call('/orders/1/draft',{token,action:'save',revision:1,total:'7',status:'delivered',note:''},303);
   await call('/orders/1',null,403);await call('/login',{phone,password},401);
   await call('/login',{phone,password:changed},303);
-  assert.doesNotMatch(await call('/orders/1',null,200),/Локальный результат/);
+  assert.doesNotMatch(await call('/orders/1',null,200),/Сохранённые изменения/);
   account.epoch='2';await call('/state',null,303);await call('/state',null,403);
 });
 test('Сводка готовности доступна только на внутреннем адресе без клиентских данных',async t=>{

@@ -73,7 +73,7 @@ test('Отдельная БД V2. Нумерация, доступы и атом
   }
   const save=ctx=>submit(db,ctx,env);
   await t.test('Остановка, точное совпадение KM и две готовые службы обязательны',async()=>{
-    await error(()=>save(order()),/недоступны/);
+    await error(()=>save(order()),/Оформление временно недоступно\. Заказ не отправлен\./);
     await error(()=>ledger.activate(db,{...activation,confirmedStopped:'true'}),/остановку/);
     await error(()=>ledger.activate(db,{...activation,finalNumber:'KM-000095'}),/номер KM/);
     await error(()=>ledger.activate(db,{...activation,finalNumber:'KM-100'}),/номер KM/);
@@ -81,7 +81,7 @@ test('Отдельная БД V2. Нумерация, доступы и атом
     await ledger.heartbeat(db,'onec',true);
     await error(()=>ledger.activate(db,activation),/готовности/);
     await ledger.heartbeat(db,'bank',true);
-    await error(()=>save(order()),/недоступны/);
+    await error(()=>save(order()),/Оформление временно недоступно\. Заказ не отправлен\./);
     const state=await ledger.activate(db,activation);
     assert.equal(state.enabled,true);
     assert.equal(state.lastNumber,'KM-000100');
@@ -220,14 +220,14 @@ test('Отдельная БД V2. Нумерация, доступы и атом
     assert.equal((await ledger.activate(db,activation)).lastId,previous);
     await local.query("UPDATE v2.order_consumers SET checked_at=now()-interval '91 seconds' WHERE target='bank'");
     assert.equal((await ledger.status(db)).enabled,false);
-    await error(()=>save(order()),/недоступны/);
+    await error(()=>save(order()),/Оформление временно недоступно\. Заказ не отправлен\./);
     await ledger.heartbeat(db,'bank',true);
     const ids=(await Promise.all([save(order()),save(order()),save(order())])).map(r=>r.id);
     assert.deepEqual(ids,[previous+1,previous+2,previous+3]);
     await local.query("UPDATE users SET staff_epoch=staff_epoch+1 WHERE id=2");
     await error(()=>save(order(true)),/учётной/);
     await local.query("INSERT INTO orders(id,user_id,items,address,total) VALUES(101,4,'[]','',300)");
-    await error(()=>save(order()),/недоступны/);
+    await error(()=>save(order()),/Оформление временно недоступно\. Заказ не отправлен\./);
     await error(()=>ledger.activate(db,{...activation,finalNumber:'KM-000101'}),/номер KM/);
     assert.equal((await ledger.status(db)).lastId,previous+3);
   });

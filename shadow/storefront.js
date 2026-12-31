@@ -531,7 +531,7 @@ function listView(ctx,preview=false){
         </div>
         ${missing?.length>0&&html`<aside class="dc-panel dc-excluded">
           ${missing.map(p=>html`<p>Арт. ${p.sku} · ${title(p)} · ${p.pack}
-            ${[p.active===false&&'Товар выключен на старом сайте',p.priced===false&&'На сайте нет положительной цены',p.linked===false&&'Нет связи с 1С'].filter(Boolean).join('. ')}</p>`)}
+            ${[p.active===false&&'Товар снят с продажи',p.priced===false&&'Цена не указана',p.linked===false&&'Нет связи с 1С'].filter(Boolean).join('. ')}</p>`)}
         </aside>`}
         ${page>1&&html`<a class="dc-back" data-dc-link href="${url(prev)}" rel="prev">← Предыдущие товары</a>`}
         ${total?html`<div class="dc-grid" data-page="${page}">${list.slice(first,first+pageSize).map(products(ctx,preferSaved))}</div>

@@ -459,7 +459,7 @@
     const info=el('stock-info');
     if(!info)return;
     info.textContent=at?'Остатки 1С · '+new Date(at).toLocaleString('ru-RU',{timeZone:'Europe/Moscow',
-      day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'})+' мск':'Остатки по данным старого сайта. Ожидаем обновление из 1С.';
+      day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'})+' мск':'Ждём обновления остатков из 1С.';
   }
   if(shadow){
     stamp(el('stock-info')?.dataset.at);
@@ -1387,7 +1387,8 @@
     const timeout = setTimeout(() => controller.abort(), 30000);
     submit.disabled = true;
     form.inert = true;
-    submit.textContent = edit||trialEdit ? 'Сохраняем изменения…' : 'Создаём заказ…';
+    submit.textContent = edit||trialEdit ? 'Сохраняем изменения…' : pendingBuyer() ? 'Сохраняем заявку…' :
+      form.hasAttribute('data-draft-only') ? 'Сохраняем черновик…' : 'Создаём заказ…';
     try {
       const path = edit ? form.getAttribute('action').slice(base.length) + location.search : '/new';
       const { url } = await request(path, { method: 'POST', body, signal: controller.signal });

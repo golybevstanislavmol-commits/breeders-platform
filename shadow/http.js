@@ -667,7 +667,7 @@ function web({store,desk,history,status,catalog=()=>null,photos,audit=()=>null,i
         if(u.searchParams.has('edit')){
           if(route!=='/new'||id!==null||key!==null||u.searchParams.getAll('edit').length!==1)return send(400);
           const data=await repeats.edit({store,desk,snapshot,session,id:u.searchParams.get('edit')});
-          if(!data)return send(404,'Пробный заказ недоступен для изменения.','text/plain');
+          if(!data)return send(404,'Черновик заказа недоступен для изменения.','text/plain');
           ({client,repeat}=data);
         }else if(match){
           const source=store.get(u.searchParams.get('from')),buyer=v2.buyerOf(source);

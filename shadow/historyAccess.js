@@ -31,7 +31,7 @@ function create({access,history,profiles}){
   function panel(u,session){
     const row=profiles.get(key(u.id));
     const stale=row?.hash&&(row.stamp!==stamp(u)||row.owner.id!==session.identity.id||row.owner.epoch!==session.identity.epoch);
-    return html`<details class="panel ll-h-access"><summary>Личный вход в Shadow · ${stale?'доступ устарел':row?.hash?'выдан':'закрыт'}</summary>
+    return html`<details class="panel ll-h-access"><summary>Личный вход в ЛигаЛап · ${stale?'доступ устарел':row?.hash?'выдан':'закрыт'}</summary>
       <p>Для зарегистрированного клиента после проверки личности. Покупатель увидит только заказы, связанные с его профилем. Пароль передайте лично.</p>
       <form action="/history/access" method="post">
         ${tokenField(session.token)}
@@ -61,7 +61,7 @@ function create({access,history,profiles}){
     if(b.action!=='issue'||!roles.shopper(b.role)||u.role&&b.role!==u.role)return send(400);
     const password=randomBytes(32).toString('base64url');
     profiles.set(key(u.id),{owner:{id,epoch},version:randomUUID(),stamp:stamp(u),role:b.role,hash:hash(password).toString('hex')});
-    return send(200,frame('Личный вход',html`<h1>Личный вход в Shadow</h1>
+    return send(200,frame('Личный вход',html`<h1>Личный вход в ЛигаЛап</h1>
       <section class="panel"><h2>${u.name} · ${roles.title(b.role)}</h2>
       <p>Пароль показываем один раз. Передайте его только этому покупателю. Старый пароль больше не действует.</p>
       <label>Логин<input readonly value="customer.${u.id}" autocomplete="off"></label>

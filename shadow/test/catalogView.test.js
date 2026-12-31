@@ -124,13 +124,13 @@ test('Исключённая позиция поясняется только п
   assert.deepEqual(shown(html),[]);
   assert.doesNotMatch(html,/<strong>0 товаров</);
   assert.match(html,/Арт. X-019 · Сад · Корм &lt;тест&gt; · 2 кг/);
-  assert.match(html,/Товар выключен на старом сайте. На сайте нет положительной цены. Нет связи с 1С/);
+  assert.match(html,/Товар снят с продажи. Цена не указана. Нет связи с 1С/);
   assert.doesNotMatch(html,/ничего не найдено|\d\s*₽/);
   const both=view('q=A-201',data);
   assert.deepEqual(shown(both),[11]);
   assert.doesNotMatch(both,/<strong>1 товар</);
   assert.match(both,/Нет связи с 1С/);
-  assert.doesNotMatch(both,/выключен|положительной цены/);
+  assert.doesNotMatch(both,/снят с продажи|Цена не указана/);
 });
 
 const availability={at:'2026-12-29T03:17:00Z',stocks:new Map([

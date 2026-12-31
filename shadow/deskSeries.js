@@ -216,7 +216,7 @@ window.deskLots=function({cart,dialog,form,node,button,stockSeries,totals,sizePi
       el('manual').setAttribute('aria-pressed',String(value));
       el('reset').disabled=!value;
       el('hint').textContent=value?'Укажите количество по сериям. Недостающее количество пойдёт под обеспечение.':
-        'Сначала серии с ближайшим сроком годности. Остатки по последнему снимку.';
+        'Сначала серии с ближайшим сроком годности.';
       for(const {input,preview} of inputs){
         input.hidden=!value;
         preview.hidden=value;

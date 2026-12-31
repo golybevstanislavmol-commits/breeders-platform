@@ -100,8 +100,8 @@ ${active!=='catalog'&&!roles.shopper(role)&&html`<footer class="wrap ll-foot">В
 </body></html>`.content;
 }
 
-function modeBadge(training, title) {
-  if (training===true) return html`<span class="data-mode tag warn" data-mode="training">${title} · тестовый стенд</span>`;
+function modeBadge(training) {
+  if (training===true) return html`<span class="data-mode tag warn" data-mode="training">Данные для ознакомления</span>`;
   return '';
 }
 
@@ -124,12 +124,11 @@ function login({error=false,training,catalogKind,review,resume,phoneNonce,workin
     ${resume==='/history/report'&&html`<p class="catalog-destination">Продажи по менеджерам</p>
       <p>Отчёт доступен только главному менеджеру и администратору.</p>`}
     ${catalogKind&&html`<p class="catalog-destination">${catalogKind==='manager'?'Заказ менеджера':catalogKind==='auto'?'Каталог':'Каталог · '+(catalogKind==='owner'?'Владелец':'Заводчик')}</p>`}
-    ${modeBadge(training,'Учебная версия')}
-    <p>${staff?'Войдите с рабочим логином сотрудника или привязанным телефоном и действующим паролем.':
-        live?(local?'Введите пароль тестового кабинета.':
+    ${modeBadge(training)}
+    <p>${staff?'Введите логин сотрудника или привязанный телефон и пароль.':
+        live?(local?'Введите пароль кабинета.':
         'Введите номер телефона и действующий пароль или логин и пароль кабинета.') :
-        training===true?'Введите телефон и пароль администратора тестового стенда. Здесь показаны учебные заказы.':'Войдите для сверки заказов сайта и 1С.'}</p>
-    ${working&&roles.loginName(review)&&html`<p>Для тестового входа используйте логин <code>${roles.loginName(review)}</code> и отдельный пароль.</p>`}
+        training===true?'Введите телефон и пароль администратора.':'Войдите для сверки заказов сайта и 1С.'}</p>
     <form method="post" action="/login">
       ${resume&&html`<input type="hidden" name="resume" value="${resume}">`}
       ${review&&html`<input type="hidden" name="role" value="${review}">`}
@@ -151,7 +150,7 @@ function chooser(working=false){
     breeder:'Питомник и покупки для него',owner:'Питомец, календарь ухода и покупки'};
   return frame('Кабинеты',html`<h1>Кабинеты</h1>
     ${working?html`<p><a href="/login">Войти по телефону или логину сотрудника</a>. Ваш кабинет определится автоматически.</p>`:
-      html`<p>Для каждого кабинета нужен свой логин. Доступ выдаёт администратор теневой версии.</p>`}
+      html`<p>Для каждого кабинета нужен свой логин. Доступ выдаёт администратор.</p>`}
     <div class="role-grid">${roles.names.map(key=>html`<a class="panel role-card" href="/roles/${key}">
       <b>${roles.title(key)}</b><small>${about[key]}</small><span>Войти →</span></a>`)}</div>`);
 }
@@ -199,7 +198,7 @@ function orderLink(row,manager) {
   return html`<li>${path && html`<a href="${path}" class="order-row">
     <span class="ref">Заказ № ${row.id}<small>${time(row.order.created_at)}</small></span>
     <span>${buyer.name || 'Без имени'}<small>${buyer.phone}</small></span>
-    <span>${orderStage(row.order)}<small>${row.draft ? 'Есть пробные изменения' : label(methods,row.order.details?.method)}</small></span>
+    <span>${orderStage(row.order)}<small>${row.draft ? 'Есть черновик изменений' : label(methods,row.order.details?.method)}</small></span>
     <span class="amount">${rub(netCents(row.order))}</span>
     <span>${auditBadge(row)}</span>
     <span class="updated">${time(row.changedAt)}<small>Версия ${row.revision}</small></span>
@@ -210,7 +209,7 @@ function list({status,rows,total,page=1,pageSize=30,q='',token,manager=false,tri
   const empty = q ? 'По этому запросу заказы не найдены.' :
     status.source==='waiting' ? 'Заказы появятся после подключения базы данных.' :
     status.source==='error' ? 'Не удалось прочитать заказы. Проверьте подключение к базе данных.' :
-    status.source==='syncing' ? 'Загружаем копии заказов.' : 'В этой выборке пока нет заказов.';
+    status.source==='syncing' ? 'Загружаем заказы.' : 'В этой выборке пока нет заказов.';
   const pages = Math.ceil(total/pageSize);
   const title=manager?'Создать заказ':'Заказы';
   const context=manager&&html`<input type="hidden" name="manager" value="1">`;
@@ -220,14 +219,14 @@ function list({status,rows,total,page=1,pageSize=30,q='',token,manager=false,tri
   return frame(title,html`
     <div class="heading archive-head"><div><h1>${title}</h1>
       ${manager?html`<p>Выберите клиента по его прошлому заказу.</p>`:
-        html`${modeBadge(status.training,'Учебные данные')}<p>${status.syncedAt ? 'Последняя синхронизация · '+time(status.syncedAt) : 'Данные ещё не загружены'}</p>`}</div>
+        html`${modeBadge(status.training)}<p>${status.syncedAt ? 'Последняя синхронизация · '+time(status.syncedAt) : 'Данные ещё не загружены'}</p>`}</div>
       ${!manager&&roles.staff(role)&&html`<a class="new-order" href="/manager/v2-orders">Создать заказ</a>`}
       ${!manager&&(!role||role==='admin')&&html`<div class="actions"><a href="/cjm#integrations">Проверка интеграций</a><a href="/cjm">Сверка CJM · 27 задач</a>${source('Заказы',status.source)}${source('1С',status.onec)}</div>`}
     </div>
     ${status.source==='error' && status.syncedAt && html`<p role="alert">Обновить заказы не удалось. Показаны данные последней успешной синхронизации.</p>`}
     ${status.failed > 0 && html`<p role="alert">Не удалось обновить документы 1С. Число затронутых заказов · ${status.failed}. Сведения по ним могут быть неполными или устаревшими.</p>`}
     ${recent}
-    ${trials?.length>0&&html`<details class="panel"><summary>Пробные заказы и заявки · последние ${trials.length}</summary>
+    ${trials?.length>0&&html`<details class="panel"><summary>Черновики заказов и заявок · последние ${trials.length}</summary>
       ${trials.map(r=>html`<p><a href="/manager/v2-orders/${r.id}">${r.buyer} · ${r.draft?'Заявка без цен':rub(cents(r.total))} · ${time(r.created)}</a></p>`)}</details>`}
     ${!manager&&html`<section class="stats" aria-label="Сводка">
       <div>Заказов<strong>${unified?.total??status.count}</strong></div><div>Изменений<strong>${status.changes}</strong></div>
@@ -304,7 +303,7 @@ function comparison(row) {
     ${fields([['Заказ в УТ',ut?.number || r?.ut?.number],['Итого с учётом баллов и доставки',rub(net)],
       ['Документ 1С',rub(ut?.totalCents)],['Разница (1С − сайт)',!row.failed && net != null && number(ut?.totalCents) ? rub(ut.totalCents-net) : null],
       ['Статус в УТ',ut?.status],['Отгрузка',ut?.shippingDate?.slice(0,10)],['Версия 1С',ut?.version]])}
-    ${problem&&html`<p role="alert">${reasons[problem]}. До сверки с бухгалтерией пробный допуск к оплате заблокирован.</p>`}
+    ${problem&&html`<p role="alert">${reasons[problem]}. До сверки с бухгалтерией не запрашивайте оплату.</p>`}
     ${amounts(o)?.provisional && html`<p>Стоимость доставки пока неизвестна. Итог предварительный.</p>`}
     ${!v2(o)&&!row.failed&&amounts(o)?.fee>0&&amounts(o)?.goods===ut?.totalCents&&html`<p>Сумма документа совпадает с суммой товаров. На сайте доставка учтена отдельно.</p>`}
     ${row.failed && html`<p role="alert">${ut ? 'Обновить документ 1С не удалось. Суммы и статусы приведены по последней сохранённой копии.' : 'Не удалось прочитать документ 1С. Сверка пока недоступна.'}</p>`}
@@ -328,9 +327,9 @@ function comparison(row) {
 function experiment(row,token,error) {
   const path = orderPath(row.id), value = row.draft || row.order;
   const options = ['new','confirmed','shipped','delivered','cancelled'];
-  return html`<section class="panel experiment"><h2>Пробные изменения</h2>
-    <p>Сохраняются отдельно. Старый сайт и 1С ничего не получают. Оплата и отправка сообщений отключены. При загрузке новой версии заказа пробные изменения сбросятся.</p>
-    ${row.draft && html`<div class="result"><b>Локальный результат</b>
+  return html`<section class="panel experiment"><h2>Черновик изменений</h2>
+    <p>Черновик не меняет заказ и документы 1С. При обновлении заказа черновик сбросится.</p>
+    ${row.draft && html`<div class="result"><b>Сохранённые изменения</b>
       ${fields([['Статус',label(statusNames,value.status)],['Сумма',rub(cents(value.total))],['Заметка',value.note]])}</div>`}
     ${error && html`<p role="alert">${error}</p>`}
     ${row.removed || !path ? html`<p>Изменения недоступны.</p>` : html`<form method="post" action="${path}/draft" autocomplete="off">
@@ -341,7 +340,7 @@ function experiment(row,token,error) {
       </select></label>
       <label>${v2(row.order)?'Итог в рублях после списания баллов':'Сумма товаров в рублях до списания баллов'}<input name="total" inputmode="decimal" maxlength="13" pattern="[0-9]{1,10}([.,][0-9]{1,2})?" required value="${value.total}"></label>
       <label>Заметка<textarea rows="3" maxlength="500" name="note">${row.draft?.note}</textarea></label>
-      <div class="actions"><button name="action" value="save">Сохранить пробу</button>
+      <div class="actions"><button name="action" value="save">Сохранить черновик</button>
         ${row.draft && html`<button class="quiet" name="action" value="clear" formnovalidate>Сбросить</button>`}
       </div></form>`}
   </section>`;
@@ -396,7 +395,7 @@ function invoicePanel(row,history,diagnostic){
     ${x?.state==='verified'?fields([['График заказа',rub(x.orderScheduleCents)],['График счёта',rub(x.invoiceScheduleCents)],
       ['Сумма скидок',rub(x.discountCents)],['НДС',rub(x.vatCents)],['Частичная оплата в счёте',x.partial?'Да':'Нет']]):
       html`<p>Сверка обоих графиков пока не подтверждена.</p>`}
-    <p>Счёт сам по себе не подтверждает оплату. До выяснения расхождения повторный сбор денег в пробе заблокирован.</p>
+    <p>Счёт сам по себе не подтверждает оплату. До выяснения расхождения не запрашивайте оплату повторно.</p>
   </section>`;
 }
 function detail({row,history=[],diagnostic,token,error,role,uid}) {
@@ -407,7 +406,7 @@ function detail({row,history=[],diagnostic,token,error,role,uid}) {
   return frame('Карточка заказа',html`
     <a class="back" href="/">← Все заказы</a>
     <div class="heading">
-      <div><h1>Заказ № ${row.id}</h1>${modeBadge(row.training,'Учебный заказ')}<p>Создан · ${time(o.created_at)}<br>Версия ${row.revision} · ${time(row.changedAt)}</p></div>
+      <div><h1>Заказ № ${row.id}</h1>${modeBadge(row.training)}<p>Создан · ${time(o.created_at)}<br>Версия ${row.revision} · ${time(row.changedAt)}</p></div>
       <div class="actions">${create&&html`<a href="${create}">Создать заказ для клиента</a>
       ${uid&&html`<a href="/history/u${uid}">История клиента</a>`}
       ${role==='admin'&&html`<form method="post" action="/preview">${tokenField(token)}
@@ -453,7 +452,7 @@ function archiveTask(a,id,t){
   return html`${id==='SKU-01'&&(v?.prices||[]).map(p=>html`<p>${p.number} · строк с действующим видом цены в справочнике 1С · ${p.confirmed} из ${p.lines}. Привязка к группе V2 требует отдельного подтверждения.</p>`)}
     ${movements.slice(0,3).map(m=>html`<p>${m.number} · ${m.returnDocument?'Возврат в движениях 1С. Приёмка и выплата проверяются отдельно.':m.adjustment?'Корректировка в движениях 1С. Причина требует проверки.':
       html`Сумма ${rub(m.totalCents)}, зачтено ${rub(m.paidCents)}, ${m.dueCents<0?'переплата':'остаток'} ${rub(Math.abs(m.dueCents))}. Платёжных документов · ${m.operations.length}. Это не подтверждает отдельные списания банка.`}</p>`)}
-    ${x&&html`<h3>Пример пробы · ${x.number}</h3>
+    ${x&&html`<h3>Пример расчёта · ${x.number}</h3>
       <p>Заказ на ${rub(x.totalCents)}.${id==='SKU-01'?' Цена единицы в архиве · '+rub(x.priceCents)+'.':''}
       ${id.startsWith('RET-')?' Строка · '+x.qty+' шт. на '+rub(x.amountCents)+'.':''}</p>
       <p>Условия смоделированы в копии. ${trials[id]}</p>`}`;
@@ -463,11 +462,11 @@ function historyPanel(h){
   const a=h.archive;
   return html`<section class="panel" id="history"><h2>История 11 задач</h2>
     <p>Предыдущих версий · ${h.versions}. Событий сайта · ${h.events}. Попыток оплаты · ${h.attempts}.</p>
-    ${a?.available?html`<p>Архив 1С на ${time(a.at)} · заказов ${a.scanned}, с расчётами ${a.settlements}. Для проб отобрано ${a.sample.length}.</p>`:
+    ${a?.available?html`<p>Архив 1С на ${time(a.at)} · заказов ${a.scanned}, с расчётами ${a.settlements}. Для проверки отобрано ${a.sample.length}.</p>`:
       html`<p>${a?.failed?'Ошибка чтения архива 1С.':'В этом источнике нет доступного архива 1С.'}</p>`}
     ${(h.errors>0||h.priorInvalid>0)&&html`<p role="alert">Ошибок проверки · ${h.errors}. Не разобрано версий · ${h.priorInvalid}.</p>`}
     ${registerSummary(a)}
-    <p>Раскройте задачу, чтобы увидеть примеры. Подсказки помогают искать документы. Пробы проверяют правила на копиях и не подтверждают событие в рабочей системе.</p>
+    <p>Раскройте задачу, чтобы увидеть примеры. Подсказки помогают искать документы. Результат моделирования не подтверждает, что событие произошло.</p>
     ${h.disputes.map(d=>html`<p><a href="${orderPath(d.id)}">Заказ № ${d.id}</a> · ${rub(d.order)}, счёт · ${rub(d.bill)}. Разница · ${rub(d.delta)}.</p>`)}
   </section>`;
 }
@@ -483,7 +482,7 @@ function historyTask(h,id){
     ${a?.matched?.[id]>0&&html`<p>Подтверждено в архиве 1С · ${a.matched[id]} · ${a.numbers[id].join(', ')}</p>`}
     ${a?.hints?.[id]?.count>0&&html`<p>Подсказки архива · ${a.hints[id].count} · ${a.hints[id].numbers.join(', ')}</p>`}
     ${archiveTask(a,id,t)}
-    <p>Пробы на прошлых версиях · ${t.priorRuns}. На архивных заказах · ${t.archiveRuns}.</p>`;
+    <p>Проверки прошлых версий · ${t.priorRuns}. На архивных заказах · ${t.archiveRuns}.</p>`;
 }
 function integrationPanel(r,links){
   if(!r.integrations)return '';
@@ -504,7 +503,7 @@ function integrationPanel(r,links){
   return html`<section class="panel" id="integrations"><h2>Проверка интеграций</h2>
     <p>Заказы сайта · ${r.scanned}. В каждой строке своя выборка. Проверяются копии и данные чтения 1С. Новые платежи, сообщения и изменения документов не отправляются.</p>
     <details class="panel"><summary>Пять сценариев · данные прежнего сайта</summary>
-      <p>Здесь показаны исходные данные. Изменения заказов и подтверждение доступа проверяются на отдельном тестовом стенде.</p>
+      <p>В этом отчёте доступны только исходные данные.</p>
       ${C03&&html`<p>C03 · Подтверждённых дополнительных телефонов · ${C03.extra}. Проверенных групп с дополнительным номером · ${C03.reviewed}. Группа сама по себе не даёт права на просмотр.</p>`}
       ${C08&&html`<p>C08 · Заявок на наборы · ${C08.requests}. Связаны с заказом · ${C08.linked}. Без документа выдача неизвестна.</p>`}
       ${S10&&html`<p>S10 · Акций · ${S10.offers}. Включены · ${S10.enabled}. С отдельным подарком · ${S10.gifts}. Неизвестный тип · ${S10.unknown}.</p>`}
@@ -538,7 +537,7 @@ function cjm({report:r,status,token,role}){
   const title='Сверка CJM · 27 задач';
   const links=ids=>ids.map(id=>orderPath(id)&&html`<a href="${orderPath(id)}">№ ${id}</a> `);
   const intro=html`<a class="back" href="/">← Все заказы</a>
-    <div class="heading"><h1>${title}</h1>${modeBadge(status.training,'Учебные данные')}</div>`;
+    <div class="heading"><h1>${title}</h1>${modeBadge(status.training)}</div>`;
   if(!r)return frame(title,html`${intro}<p>Сверка ещё не готова. Обновите страницу после загрузки заказов.</p>`,token,status.training===false,role);
   const all=Object.entries(r.tasks);
   const examples=all.filter(([,v])=>v.observed>0).length;
@@ -552,23 +551,23 @@ function cjm({report:r,status,token,role}){
       <div>Задач с фактами<strong>${examples} из ${all.length}</strong></div>
       <div>Задач с расхождениями<strong class="${issues?'alert':''}">${issues}</strong></div>
     </section>
-    <p>В столбце «Факты» указано число заказов с подходящими данными. В столбце «Пробы» показано, на скольких копиях проверены правила V2. Проба не подтверждает оплату, доставку сообщения или проведение документа.</p>
+    <p>В столбце «Факты» указано число заказов с подходящими данными. В столбце «Проверки» указано число проверенных копий. Расчёт не подтверждает оплату, доставку сообщения или проведение документа.</p>
     ${r.errors>0&&html`<p role="alert">Есть ошибки выполнения. Затронутые проверки требуют повтора.</p>`}
     ${r.invalid>0&&html`<p role="alert">Не удалось восстановить состав или сумму у ${r.invalid} заказов. ${links(r.invalidRows)}</p>`}
     ${r.issues.blocked>0&&html`<section class="panel"><h2>Проверить перед оплатой</h2>
-      <p>Заказов с блокировкой в пробе · ${r.issues.blocked}. Повторно прочитано из 1С · ${r.issues.rechecked}.</p>
+      <p>Заказов с возможной блокировкой · ${r.issues.blocked}. Повторно прочитано из 1С · ${r.issues.rechecked}.</p>
       ${Object.entries(r.issues.reasons).map(([name,n])=>html`<p>${require('./replay/evidence').reasons[name]} · ${n}</p>`)}
-      <p>Пробная блокировка действует только в зеркале. Статусы оплаты на сайте и документы 1С не меняются.</p>
+      <p>Сверка показывает возможные блокировки. Она не меняет статус оплаты и документы 1С.</p>
     </section>`}
     ${historyPanel(r.research)}
     <section class="panel cjm">
-      <div class="cjm-line labels"><span>Задача</span><span>Факты</span><span>Пробы</span><span>Расхождения</span></div>
+      <div class="cjm-line labels"><span>Задача</span><span>Факты</span><span>Проверки</span><span>Расхождения</span></div>
       ${all.map(([id,t])=>{
         const [name,meaning]=tasks[id],ex=r.examples[id];
         return html`<details class="cjm-row" data-task="${id}">
           <summary><span class="cjm-line">
             <span>${id} · ${name}</span><span><small>Факты</small>${t.observed}</span>
-            <span><small>Пробы</small>${t.runs}</span>
+            <span><small>Проверки</small>${t.runs}</span>
             <span class="${t.conflicts||t.errors?'alert':''}"><small>Расхождения</small>${t.errors?'Ошибка':t.conflicts||(!t.observed?'—':'0')}</span>
           </span></summary>
           <p>${meaning}</p>${historyTask(r.research,id)}
@@ -580,7 +579,7 @@ function cjm({report:r,status,token,role}){
         </details>`
       })}
     </section>
-    <p>Для сверки использована локальная копия. Внешние операции отключены. Состояние заказов могло измениться с момента проверки.</p>`,token,status.training===false,role);
+    <p>Состояние заказов могло измениться с момента сверки.</p>`,token,status.training===false,role);
 }
 function currentSection(title,active,role){
   if(title==='Заявки на вступление')return 'applications';

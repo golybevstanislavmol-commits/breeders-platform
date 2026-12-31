@@ -167,7 +167,7 @@ async function check({store,snapshot,desk,checkout}){
         result.addressRestored=!!order&&same(order.details)&&same(book.items[0]);
         const replay=await repeats.load({store:temporary,desk,snapshot,session,id:ship.key});
         result.addressRepeat=same(replay?.repeat.details.addr);
-        result.addressIsolated=!(await lookup.addresses(temporary,card.subject,desk.buyers)).items.some(a=>a.label==='Из пробного заказа');
+        result.addressIsolated=!(await lookup.addresses(temporary,card.subject,desk.buyers)).items.some(a=>a.label==='Из черновика заказа');
       }
     }finally{temporary.close()}
     result.unchanged=store.get('100')?.revision===row.revision;

@@ -119,6 +119,10 @@ function lotPicker() {
   </dialog>`;
 }
 
+function isDraftOnly(cfg) {
+  return !!cfg.shadow && !cfg.shadow.working;
+}
+
 function comments(cfg, edit, stopped, savedTrial) {
   if (edit && !edit.notes) return html`<label>Комментарий к заказу<textarea name="comment" rows="2" maxlength="1000" placeholder="О чём договорились с клиентом">${edit.comment}</textarea></label>`;
   if (edit && stopped) return '';
@@ -132,7 +136,7 @@ ${value}</textarea></label>
     <button class="df-link" type="button" data-refresh-note="${key}" aria-label="${'Восстановить шаблон поля «'+label+'»'}" hidden>Восстановить шаблон</button>
   </div>`;
   return html`<fieldset id="df-notes" data-saved="${JSON.stringify(saved)}">
-    ${cfg.shadow&&!cfg.shadow.working?html`<small>Комментарии сохранятся только в теневой версии.</small>`:
+    ${isDraftOnly(cfg)?html`<small>Комментарии сохранятся в черновике.</small>`:
       html`<small>В 1С уйдёт текст из этих полей. Можно изменить или удалить любую строку.${!edit && ' Вместо {номер} подставится номер заказа сайта.'}</small>`}
     ${box('onec_comment','Комментарий к заказу в 1С',edit?.notes?.order??savedTrial?.notes?.order)}
     ${cfg.courier && html`<fieldset id="df-delivery-note">
@@ -324,7 +328,7 @@ function form({ base, token, key, cfg, client, managers, actorId, repeat = null,
     <noscript>Для редактирования включите JavaScript в браузере.</noscript>
   </div>`}
   <form class="df" method="post" action="${base}${edit ? '/' + edit.id + '/edit' : '/new'}" autocomplete="off" data-base="${base}"
-    ${edit && 'inert'} ${cfg.shadow&&'data-shadow'} ${changing&&'data-trial-edit'}
+    ${edit && 'inert'} ${cfg.shadow&&'data-shadow'} ${isDraftOnly(cfg)&&'data-draft-only'} ${changing&&'data-trial-edit'}
     ${changing&&html`data-kennel="${previous.kennel}"`}
     data-delivery="${(dynamic||cfg.shadow&&!cfg.shadow.settings) ? '' : deliveryPrice(cfg, 'courier', 0)}" data-free="${dynamic ? '' : cfg.free_from}"
     data-client="${JSON.stringify(clientForForm(client) || null)}" data-stores="${JSON.stringify(stores)}">
@@ -346,8 +350,8 @@ function form({ base, token, key, cfg, client, managers, actorId, repeat = null,
     </div>`}
     <div class="df-main">
       ${changing?html`<div class="df-repeat">
-        <b>Пробный заказ · Версия ${repeat.editVersion}</b>
-        <span>Проверьте цены, остатки и получение. Изменится только этот заказ в теневой версии.</span>
+        <b>Черновик заказа · Версия ${repeat.editVersion}</b>
+        <span>Проверьте цены, остатки и способ получения.</span>
         <a href="${repeat.href}">Вернуться без изменений</a>
       </div>`:repeat && html`<div class="df-repeat">
         <b>Повтор заказа <a href="${repeat.href || base + '/' + repeat.id}" target="_blank" rel="noopener">${repeat.label || '№ ' + repeat.id}</a></b>
@@ -422,7 +426,7 @@ function form({ base, token, key, cfg, client, managers, actorId, repeat = null,
       ${!edit && !repeat && html`<button type="button" class="df-link" id="df-phone-conflict" aria-controls="df-buyer-lookup" hidden>Номер уже есть в базе · К покупателю ↑</button>`}
       <a id="df-verify" href="${edit ? edit.href : cfg.shadow?base:base + '?view=all&source=manager'}" target="_blank" rel="noopener" hidden>Проверить ${edit ? 'заказ' : 'список'} в новой вкладке ↗</a>
       <button type="button" id="df-add-products" aria-controls="df-picker" aria-haspopup="dialog" hidden>＋ Добавить товары</button>
-      <button type="submit" class="df-submit" disabled>${edit||changing ? 'Сохранить изменения' : 'Создать заказ'}</button>
+      <button type="submit" class="df-submit" disabled>${edit||changing ? 'Сохранить изменения' : isDraftOnly(cfg) ? 'Сохранить черновик' : 'Создать заказ'}</button>
       ${edit && html`<a class="df-cancel" href="${edit.href}">Вернуться к заказу</a>`}
     </aside>
   </form>

@@ -26,7 +26,7 @@ test('Real, waiting and training lists remain distinguishable',()=>{
   assert.match(empty,/после подключения базы/);
   assert.doesNotMatch(empty,/Учебн|\/orders\/|Покупатель/);
   const out=list({...args,status:{...status,training:true},rows:[sample],page:2,total:65,q:'Тестовый покупатель'});
-  assert.match(out,/Учебные данные/);
+  assert.match(out,/Данные для ознакомления/);
   assert.match(out,/href="\/orders\/71"/);
   assert.match(out,/02\.01\.(?:20)?26, 01:11/);
   assert.match(out,/action="\/search"/);
@@ -38,10 +38,10 @@ test('Real, waiting and training lists remain distinguishable',()=>{
 test('Order shows source identity, item, price after points, history and local draft separately',()=>{
   const row={...sample,training:true,draft:{status:'shipped',total:'425',note:'Локальная заметка'}};
   const out=detail({row,token:'session',history:[{...sample,revision:3}]}).replace(/\u00a0/g,' ');
-  for(const text of ['Учебный заказ','Подтверждён','Тестовый покупатель','9000000000','Получатель заказа','9000000001',
-    'Корм для щенков','1 250,1 ₽','1 200,1 ₽','0 ₽','1 упаковка → 2 упаковки','Версия 3','Пробные изменения','Локальная заметка','425 ₽',
+  for(const text of ['Данные для ознакомления','Подтверждён','Тестовый покупатель','9000000000','Получатель заказа','9000000001',
+    'Корм для щенков','1 250,1 ₽','1 200,1 ₽','0 ₽','1 упаковка → 2 упаковки','Версия 3','Черновик изменений','Локальная заметка','425 ₽',
     'name="token" value="session"','name="revision" value="4"','value="shipped" selected','name="action" value="save"',
-    'name="action" value="clear"','action="/orders/71/draft"','пробные изменения сбросятся']) assert.ok(out.includes(text),text);
+    'name="action" value="clear"','action="/orders/71/draft"','черновик сбросится']) assert.ok(out.includes(text),text);
   assert.doesNotMatch(out,/https?:|<script|<style/);
 });
 test('Stale and removed orders do not advertise a successful match or invite a write',()=>{
@@ -80,7 +80,7 @@ test('Login keeps the same controls and labels the data source without returning
     assert.match(out,/role="alert"/);
     assert.doesNotMatch(out,/script|alert\(1\)|input[^>]*value=/);
     if(training) {
-      assert.match(out,/data-mode="training">Учебная версия · тестовый стенд/);
+      assert.match(out,/data-mode="training">Данные для ознакомления/);
       assert.doesNotMatch(out,/основного сайта|Рабочие заказы/);
     } else {
       assert.match(out,/<h1>Вход в ЛигаЛап<\/h1>/);

@@ -41,6 +41,9 @@ function create({access,profiles,expire}){
     if(identity.role!=='applicant'&&!roles.staff(identity.role))return;
     const record=()=>read('applicant',principal(identity));
     return {
+      // Admin role switches share their own inbox. A live applicant has
+      // no staff reader for a form stored only in their personal session.
+      get sessionOnly(){return !!identity.live&&!!localBox&&!record()?.hash},
       get(){
         const row=record();
         return row?.hash?row.application:localBox?.application||null;
@@ -83,8 +86,8 @@ function create({access,profiles,expire}){
     }
     return send(200,frame('Управление доступом',html`<h1>Управление доступом</h1>
       <p><a href="/preview">Войти в кабинет без смены пароля</a></p>
-      <p>Каждый логин открывает один кабинет только в теневой версии. Смена или отзыв пароля завершит все сеансы этого логина.</p>
-      <p>У менеджеров есть доступ к рабочим заказам и контактам клиентов. Выдавайте пароли только доверенным сотрудникам.</p>
+      <p>У каждого кабинета свой логин. Смена или отзыв пароля завершит все сеансы этого логина.</p>
+      <p>У менеджеров есть доступ к заказам и контактам клиентов. Выдавайте пароли только доверенным сотрудникам.</p>
       <div class="role-grid">${local.map(role=>{
         const row=read(role,owner);
         return html`<section class="panel">

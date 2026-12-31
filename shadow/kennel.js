@@ -54,7 +54,7 @@ function page(req,res,title,body){
     .replace(/<p class="muted small">[^<]*<a href="\/app\/litters">[^<]*<\/a>\.<\/p>/g,'')
     .replace(/<a [^>]*href="\/app\/invitations\?[^"]+"[^>]*>[^<]*<\/a>/g,'');
   if(userId<0)content=content.replace(/<form method="post" action="\/app\/site\/publish">[\s\S]*?<\/form>/,
-    '<p>Для тестового аккаунта доступен только предпросмотр.</p>');
+    '<p>Для этого кабинета доступен только предпросмотр.</p>');
   res.send(String(html`<!doctype html><html lang="ru"><head>
     <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
     <title>${title} · ЛигаЛап</title>${raw(favicon.content)}

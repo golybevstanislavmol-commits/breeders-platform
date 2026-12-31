@@ -160,6 +160,25 @@ test('Корзина принимает только действующие фа
   }
 });
 
+test('Только без доступа к оформлению сохраняется черновик с предупреждением',async()=>{
+  for(const kind of ['owner','breeder'])for(const working of [true,false]){
+    const {ctx,add,go}=fixture(kind);
+    if(working)Object.assign(ctx,{orders:{},orderAccess:{}});
+    await add();
+    const {body,status}=await go('/checkout');
+    assert.equal(status,200);
+    assert.doesNotMatch(body,/пробный заказ|на стенде|теневой режим/i);
+    if(working){
+      assert.match(body,/>Оформить заказ<\/button>/);
+      assert.doesNotMatch(body,/черновик|не передаётся в обработку/i);
+    }else{
+      assert.match(body,/>Сохранить черновик<\/button>/);
+      assert.match(body,/Заказ не передаётся в обработку\. Оплаты и резерва не будет\./);
+      assert.doesNotMatch(body,/>Оформить заказ<\/button>/);
+    }
+  }
+});
+
 test('Адрес из профиля подставляется один раз и не затирает правки при ошибке',async()=>{
   const {go,session,add,review}=fixture();
   session.personal={city:'Казань',street:'Тестовая, 5'};
@@ -209,12 +228,12 @@ test('Повторная проверка состава, цены и пункт
   assert.equal(purchases[0].pickup.address,point.address);
   assert.equal(size(session,'owner'),0);
   const history=(await go('/purchases')).body;
-  assert.match(history,/Пробный заказ № 1/);
+  assert.match(history,/Черновик заказа № 1/);
   assert.match(history,/Тестовый пункт/);
   assert.doesNotMatch(history,/2147483645|70000000002|onec_/);
   ctx.kind='breeder';
   assert.equal((await go('/purchases')).status,403);
-  assert.doesNotMatch((await fixture('breeder').go('/purchases')).body,/Пробный заказ № 1/);
+  assert.doesNotMatch((await fixture('breeder').go('/purchases')).body,/Черновик заказа № 1/);
   ctx.kind='owner';
   assert.equal(last(session).total,p.owner);
   assert.ok(!JSON.stringify(last(session)).includes('identity'));
@@ -268,7 +287,7 @@ test('Настоящий изолированный V2 рассчитывает 
     assert.match(history,delivery?/Курьером · Москва/:/Самовывоз · Тестовый пункт/);
     assert.match(history,kind==='owner'?/1\s034,25 ₽/:/2\s068,5 ₽/);
   }
-  for(const {go} of Object.values(cases))assert.match((await go('/purchases')).body,/Пробный заказ № 2/);
+  for(const {go} of Object.values(cases))assert.match((await go('/purchases')).body,/Черновик заказа № 2/);
 });
 
 async function repeatForm(go){
@@ -330,7 +349,7 @@ test('Недостающие упаковки считаются по склад
     assert.doesNotMatch(body,/Под обеспечение/);
   }
   await go('/checkout',await review());
-  history=(await go('/purchases')).body.split('Пробный заказ № 1')[0];
+  history=(await go('/purchases')).body.split('Черновик заказа № 1')[0];
   assert.match(history,/Наличие уточняется/);
   assert.doesNotMatch(history,/Под обеспечение/);
 });

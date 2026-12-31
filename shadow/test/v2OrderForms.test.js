@@ -99,7 +99,7 @@ test('Формы магазина и отдела → штатный расчё�
   await t.test('До переключения клиенту возвращается корзина без записи в журнал',async()=>{
     const failed=await client.go('/checkout',shipping);
     assert.equal(failed.status,409);
-    assert.match(failed.body,/готовности обмена/);
+    assert.match(failed.body,/Оформление временно недоступно\. Заказ не отправлен\./);
     assert.equal(shop.size(client.session),1);
     assert.equal(client.session.shop.history.length,0);
     assert.equal(await count(),0);

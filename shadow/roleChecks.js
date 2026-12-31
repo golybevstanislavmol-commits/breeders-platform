@@ -9,6 +9,13 @@ const cabinets=require('./cabinets');
 const dashboard=require('./dashboard');
 const acting=require('./acting');
 
+// Inspect fixed interface wording only. Do not return HTML or customer data.
+function releaseCopy(page){
+  if(!page)return false;
+  const text=page.replace(/<(script|style)\b[^>]*>[\s\S]*?<\/\1>/gi,' ').replace(/<[^>]+>/g,' ').replace(/\s+/g,' ');
+  return !/тенев(?:ой|ая|ую) (?:верс|режим)|тестов(?:ый|ого|ом) (?:стенд|вход|кабинет)|пробн(?:ая заявк|ые изменени|ый заказ|ые заказ)|в Shadow|вымышленными данными/i.test(text);
+}
+
 // Nothing from this fixture is used for HTTP access. A private, disposable
 // profile store checks issuance, authentication, the inbox and revocation.
 // Do not accept a store, session, password or source lookup from the caller.
@@ -129,7 +136,7 @@ function accountPage(role,store,snapshot,token,index){
     owner:['/profile','/favorites','/catalog','/cart','/purchases']
   };
   return dashboard.show({path:'/account',profile,store,index,snapshot,post:false,applicationBox:{get:()=>null},
-    send:(code,body)=>code===200&&body.includes('Мой кабинет')&&pages[role].every(p=>body.includes('href="'+p+'"'))&&
+    send:(code,body)=>code===200&&releaseCopy(body)&&body.includes('Мой кабинет')&&pages[role].every(p=>body.includes('href="'+p+'"'))&&
       body.split('class="ll-nav"').length===2&&body.includes('data-home="'+role+'"')&&
       body.includes('Быстрый доступ')&&body.includes('class="ll-welcome"')&&
       (!staff(role)||!index?.visible?.length||body.includes('class="ll-order-line"'))&&
@@ -142,6 +149,10 @@ function accountPage(role,store,snapshot,token,index){
 async function check({desk,store,snapshot,status,checkout,index}){
   const options=await require('./desk').optionsFor(desk);
   const token=randomUUID(),out=await isolatedAccess(options,snapshot);
+  out.roleLogin=names.every(review=>{
+    const page=views.login({training:false,working:true,review});
+    return releaseCopy(page)&&!page.includes('shadow.')&&page.includes('name="password"');
+  });
   for(const role of names)out[role+'Account']=accountPage(role,store,snapshot,token,index);
   const sample=store.get('100')||store.list('',1).rows[0];
   // Exercise the view switch on an isolated in-memory session. Only report
@@ -172,27 +183,27 @@ async function check({desk,store,snapshot,status,checkout,index}){
   out.orderDetail=!!sample&&names.filter(staff).every(role=>{
     const page=views.detail({role,token,row:{...sample,training:false},
       history:role==='admin'?store.history(sample.id):[]});
-    return page.includes('Заказ № '+sample.id)&&page.includes('class="ll-nav"')&&
+    return releaseCopy(page)&&page.includes('Заказ № '+sample.id)&&page.includes('class="ll-nav"')&&
       (role==='admin'||!page.includes('/draft')&&!page.includes('href="/cjm"'));
   });
   const orderPage=views.list({status,...store.list('',1),token,role:'admin',phoneNonce:randomUUID()});
   out.archivePhone=out.archivePhone&&orderPage.includes('data-phone="search"')&&orderPage.includes('src="/deskPhone.js"');
-  out.admin=orderPage.includes('href="/cjm"')&&orderPage.includes('href="/orders/');
+  out.admin=releaseCopy(orderPage)&&orderPage.includes('href="/cjm"')&&orderPage.includes('href="/orders/');
   cabinets.team({store,status,session:{role:'lead',token},send:(code,body)=>{
-    out.lead=code===200&&body.includes('href="/orders/')&&!body.includes('href="/cjm"');
+    out.lead=code===200&&releaseCopy(body)&&body.includes('href="/orders/')&&!body.includes('href="/cjm"');
   }});
   cabinets.application({session:{role:'applicant',token},applicationBox:{get:()=>null},post:false,b:null,send:(code,body)=>{
-    out.applicant=code===200&&body.includes('action="/application"')&&!body.includes('href="/catalog"');
+    out.applicant=code===200&&releaseCopy(body)&&body.includes('Подать заявку')&&body.includes('action="/application"')&&!body.includes('href="/catalog"');
   }});
   const deskPage=require('./desk').page(options,{token,role:'manager'});
-  out.manager=['/deskTheme.css','/deskTheme.js','id="df-client"','id="df-picker-open"','name="orderWarehouse"','name="order_manager"',
+  out.manager=releaseCopy(deskPage)&&deskPage.includes('Сохранить черновик')&&['/deskTheme.css','/deskTheme.js','id="df-client"','id="df-picker-open"','name="orderWarehouse"','name="order_manager"',
     'id="df-lots"','id="df-full-address"'].every(key=>deskPage.includes(key))&&
     deskPage.indexOf('name="orderWarehouse"')<deskPage.indexOf('id="df-picker-open"')&&
     options.managers.length>0&&options.warehouses.length>0&&!/deskOffers|deskPoints|df-points|df-offer/.test(deskPage);
   for(const role of names.filter(shopper)){
     const body=views.catalog({snapshot,role,profile:{role,favorites:[]},token,query:new URLSearchParams({kind:role})});
     const nav=Array.from(body.matchAll(/data-section="(\w+)"/g),m=>m[1]).slice(0,5);
-    out[role]=nav.join(',')==='catalog,favorites,account,purchases,cart'&&body.includes('action="/cart/add"')&&body.includes('href="/purchases"')&&
+    out[role]=releaseCopy(body)&&nav.join(',')==='catalog,favorites,account,purchases,cart'&&body.includes('action="/cart/add"')&&body.includes('href="/purchases"')&&
       !body.includes('href="/cjm"')&&!body.includes('class="catalog-roles"');
   }
   out.isolated=names.filter(shopper).concat('applicant').every(role=>
@@ -223,7 +234,7 @@ async function check({desk,store,snapshot,status,checkout,index}){
       views.catalog({snapshot,role:kind,token,profile:session,favoritesPage:true,query:new URLSearchParams()})
         .includes('data-product="'+pack.id+'"')&&
       profile({action:'add',title:'Проверка',day:'2027-04-01'})==='/profile#records'&&
-      profile().includes('Проверка')&&profile().includes(kind==='owner'?'Календарь ухода':'Приглашённые семьи');
+      releaseCopy(profile())&&profile().includes('Проверка')&&profile().includes(kind==='owner'?'Календарь ухода':'Приглашённые семьи');
     const step=async(path,b)=>{
       let response;
       await require('./shop').handle({session,role:kind,kind,path,post:!!b,b,snapshot,availability,checkout,desk,sid:token,
@@ -240,7 +251,8 @@ async function check({desk,store,snapshot,status,checkout,index}){
     const cart=await step('/cart');
     if(empty)out[kind+'Supply']=orders.body?.includes('Под обеспечение')&&cart.body?.includes('Под обеспечение');
     out[kind+'Purchase']=add.location==='/cart'&&review.code===200&&receipt?.location==='/purchases'&&
-      orders.body?.includes('Повторить заказ')&&again?.location==='/cart'&&cart.body?.includes(pack.sku);
+      [review,orders,cart].every(res=>releaseCopy(res.body))&&review.body.includes('Сохранить черновик')&&
+      orders.body?.includes('Черновик заказа №')&&orders.body.includes('Повторить заказ')&&again?.location==='/cart'&&cart.body?.includes(pack.sku);
   }
   return Object.fromEntries(Object.entries(out).map(([key,passed])=>[key,passed===true]));
 }

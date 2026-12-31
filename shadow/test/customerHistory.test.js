@@ -35,13 +35,13 @@ function fixture(role='owner'){
   return {session,doc,site,direct,row,stocks,snapshot,p,account,cards,go,repeat};
 }
 
-for(const kind of ['owner','breeder'])test(kind+' · Все заказы в одной хронологии без источников, отдельно от проб',async()=>{
+for(const kind of ['owner','breeder'])test(kind+' · Все заказы в одной хронологии без источников, отдельно от черновиков',async()=>{
   const {session,doc,go,account,cards,row}=fixture(kind);
   const trial={number:1,repeatKey:'trial-key',date:'2026-01-01',items:doc.items,total:doc.total,payment:'online'};
   session.shop.history.push(trial);
   const all=(await go('/purchases')).body;
   assert.match(all,/Сводка заказов/);
-  assert.match(all,/Пробные заказы · 1[\s\S]*Пробный заказ № 1/);
+  assert.match(all,/Черновики заказов · 1[\s\S]*Черновик заказа № 1[\s\S]*Не отправлен/);
   assert.match(all,/Заказ № 100[\s\S]*Заказ № УТ-007[\s\S]*Заказ № УТ-003/);
   assert.match(all,/Отменён[\s\S]*Позиция отменена/);
   assert.match(all,/Корм &lt;архив&gt;/);
@@ -49,13 +49,15 @@ for(const kind of ['owner','breeder'])test(kind+' · Все заказы в од
   assert.doesNotMatch(all,/1\s270,5 ₽|<архив>|name="ref" value="d7"/);
   assert.ok(!all.includes(row.onec_ref));
   assert.equal(last(session).number,100);
+  assert.match(account(),/Черновик заказа № 1[\s\S]*Не отправлен[\s\S]*Заказ № 100[\s\S]*Доставлен/);
+  for(const body of [all,account()])assert.doesNotMatch(body,/Пробны[ей] заказ|Теневой режим|Создан в Shadow|Черновик заказа № 100/);
   for(const body of [account(),cards()])assert.match(body,/name="ref" value="100"/);
   for(const body of [all,account()])assert.doesNotMatch(body,/Источник заказа|Архив 1С|Сайт ·|\/purchases\?source=/);
   const access={orderAccess:{},orders:{recent:async()=>html`<p>Заказ № KM-111</p>`}};
   for(const filter of ['archive','site','all']){
     const body=(await go('/purchases',null,filter,access)).body;
     assert.doesNotMatch(body,/Источник заказа|Архив 1С|Сайт ·|\/purchases\?source=/);
-    assert.match(body,/Пробный заказ № 1/);
+    assert.match(body,/Черновик заказа № 1/);
     assert.match(body,/Заказ № KM-111[\s\S]*Заказ № 100[\s\S]*Заказ № УТ-007[\s\S]*Заказ № УТ-003/);
   }
   assert.deepEqual(session.purchases.map(o=>o.ref),['a3','100','d4398046511104001']);

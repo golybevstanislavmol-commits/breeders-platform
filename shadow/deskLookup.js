@@ -111,7 +111,7 @@ function addresses(store,subject,live,trialRole){
       if(!visible(order,trialRole)||order.draft||order.status==='cancelled'||order.buyerSubject!==card.subject||
         d?.method!=='delivery'||d.recipientOther||d.for_other||phone(d.buyer_phone)!==card.phone||
         phone(d.recipientPhone)!==card.phone||!d.city||!d.street)continue;
-      rows.push({label:'Из пробного заказа',...Object.fromEntries(ADDR_FIELDS.map(([k])=>[k,d[k]||'']))});
+      rows.push({label:'Из черновика заказа',...Object.fromEntries(ADDR_FIELDS.map(([k])=>[k,d[k]||'']))});
     }
     return rows;
   }

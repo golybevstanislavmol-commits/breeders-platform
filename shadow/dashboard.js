@@ -29,11 +29,7 @@ function settings(profile,data,snapshot,cityNonce,error,addressState,contact){
   const recordTitle=owner?'Календарь ухода':'Приглашённые семьи';
   const title=owner?'Мой питомец':'Мой питомник';
   return frame(title,html`<div class="ll-dash"><a href="/account">← Мой кабинет</a><h1>${title}</h1>
-    <p class="ll-hint">${profile.actingCustomer?
-      'Изменения профиля, избранное, корзина и пробные заказы сохраняются до выхода из этого кабинета в Shadow. Клиент их не увидит.':
-      profile.readOnly||profile.shop?.history?.[0]?.mirrored?
-      'Показаны доступные сведения из заказов. Данные питомцев и избранное с рабочего сайта не переносятся.':
-      'Профиль для проверки в Shadow. Сведения не передаются на рабочий сайт. Используйте вымышленные данные.'}</p>
+    ${profile.actingCustomer&&html`<p class="ll-hint">Изменения профиля, избранного, корзины и черновики заказов сохраняются до выхода из этого кабинета. Клиент их не увидит.</p>`}
     ${error&&html`<p role="alert">${error}</p>`}
     ${require('./shopCity').picker(profile,'/profile',cityNonce)}
     <form class="panel" method="post" action="/profile">${token}
@@ -51,7 +47,7 @@ function settings(profile,data,snapshot,cityNonce,error,addressState,contact){
       </form>
     </section>
     <section id="records"><h2>${recordTitle}</h2>
-      ${!owner&&html`<p>В теневой версии сохраняются только черновики. Сообщения семьям не отправляются.</p>`}
+      ${!owner&&html`<p>Приглашения сохраняются как черновики. Семьи не получают сообщений.</p>`}
       ${data.entries.map(e=>html`<form class="ll-event" method="post" action="/profile#records">
         ${token}<input type="hidden" name="id" value="${e.id}">
         <div><b>${e.title}</b><small>${owner?dateLabel(e.day)+(e.done?' · Выполнено':''):'Черновик'}</small></div>

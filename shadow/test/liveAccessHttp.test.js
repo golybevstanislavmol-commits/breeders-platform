@@ -150,8 +150,13 @@ test('Анкета и обновление истории не расширяю�
   const applicant=await login('new.user');
   await visit('/catalog',403,applicant);
   await visit('/profile',403,applicant);
+  assert.match((await visit('/application',200,applicant)).body,/Анкета не отправляется менеджеру[\s\S]*Сохранить черновик/);
   await visit('/application',303,applicant,{action:'submit',kind:'owner',pet:'dog',city:'Казань',breeds:'Колли'});
-  assert.match((await visit('/application',200,applicant)).body,/На рассмотрении/);
+  for(const path of ['/application','/account']){
+    const {body}=await visit(path,200,applicant);
+    assert.match(body,/Черновик[\s\S]*Казань/);
+    assert.doesNotMatch(body,/На рассмотрении|Анкета получена|Анкета у менеджера/);
+  }
   const buyerSession=await login(buyer.phone);
   buyer.epoch++;
   await history.refresh();
@@ -171,7 +176,7 @@ test('Вход сотрудника по рабочему логину и тел
     assert.match(body,/<input type="text" name="phone" data-phone="login"/);
     assert.match(body,/src="\/deskPhone.js"/);
     assert.doesNotMatch(body,/name="phone"[^>]*readonly/);
-    if(path==='/roles/manager')assert.match(body,/тестового входа[\s\S]*shadow.manager/);
+    assert.doesNotMatch(body,/тестов|shadow\.[a-z]+|тенев/i);
   }
   for(const name of [phone,'sales.rep']){
     const session=await visit('/login',303,null,{role:'manager',phone:name,password:'test',start:'account'});

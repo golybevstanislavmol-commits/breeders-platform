@@ -17,13 +17,13 @@ test('Email необязателен, адрес нормализуется бе
     'a'.repeat(65)+'@b.ru','x@'+'a'.repeat(64)+'.ru',max+'a'])assert.equal(parse(v),null);
 });
 
-test('Поле для уведомлений экранирует ввод и сообщает об ограничениях стенда',()=>{
+test('Поле для уведомлений экранирует ввод, адрес необязателен и нет обещания отправки',()=>{
   const text=field('"><script>alert(1)</script>').content;
   assert.match(text,/Email для уведомлений/);
   assert.match(text,/type="email" name="email"/);
   assert.match(text,/autocomplete="email"/);
-  assert.match(text,/после подтверждения/);
-  assert.match(text,/отправка писем отключена/);
+  assert.match(text,/<small>Необязательно<\/small>/);
+  assert.doesNotMatch(text,/стенд|отправка писем|будут доступны|после подтверждения/i);
   assert.doesNotMatch(text,/<script|\brequired\b|checkbox|\bchecked\b/);
   assert.equal((text.match(/<input/g)||[]).length,1);
 });

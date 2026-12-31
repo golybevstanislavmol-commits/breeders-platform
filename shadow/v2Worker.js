@@ -14,7 +14,7 @@ let db,version,manager;
 async function prepare(){
   db=await openMemory();
   manager=await one(db,`INSERT INTO users(id,name,phone,role,password_hash,referral_code)
-    VALUES(-1,'Менеджер · теневая версия','shadow-manager','manager','!','shadow-manager') RETURNING *`);
+    VALUES(-1,'Менеджер','shadow-manager','manager','!','shadow-manager') RETURNING *`);
 }
 
 // The old feed supplies the price per pack in full. Never use the cost,

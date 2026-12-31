@@ -2,6 +2,8 @@
 // Only display the projection prepared for this customer. A reference posted
 // by the browser must never be used to look up an order in a shared store.
 const {html,rub,time}=require('./view').helpers;
+const title=order=>(order.mirrored?'Заказ № ':'Черновик заказа № ')+order.number;
+const status=order=>order.mirrored?order.statusLabel:'Не отправлен';
 const stamp=r=>Date.parse(r.date)||0;
 function purchases(session){
   const rows=session.purchases===undefined?session.shop?.history:session.purchases;
@@ -64,8 +66,8 @@ function view(session,kind,snapshot,hidden,{trials,recent}={}){
   }
   function card(order){
     return html`<article class="panel shop-history">
-      <div class="heading"><div><small>${time(order.date)}</small><h2>Заказ № ${order.number}</h2></div>
-        <span class="tag">${order.statusLabel}</span></div>
+      <div class="heading"><div><small>${time(order.date)}</small><h2>${title(order)}</h2></div>
+        <span class="tag">${status(order)}</span></div>
       ${(order.receiving||order.payment)&&html`<p>${[order.receiving,order.payment].filter(Boolean).join(' · ')}</p>`}
       ${order.items.length?html`<details class="shop-composition">
         <summary>Состав заказа · ${order.items.length}</summary>
@@ -83,8 +85,8 @@ function view(session,kind,snapshot,hidden,{trials,recent}={}){
   }
   return html`${recent}${session.statistics&&html`<details class="shop-statistics">
       <summary>Статистика покупок</summary>${session.statistics}</details>`}
-    ${trials&&html`<details class="shop-trials" ${trials.open&&'open'}><summary>Пробные заказы · ${trials.count}</summary>${trials.body}</details>`}
+    ${trials&&html`<details class="shop-trials" ${trials.open&&'open'}><summary>Черновики заказов · ${trials.count}</summary>${trials.body}</details>`}
     ${rows.length?rows.map(card):!recent?.content&&html`<section class="panel"><h2>Заказов пока нет</h2>
       <p><a href="/catalog?kind=${kind}">В каталог</a></p></section>`}`;
 }
-module.exports={purchases,forRepeat,eligible,repeatable,repeatFields,productFor,replacement,view};
+module.exports={title,status,purchases,forRepeat,eligible,repeatable,repeatFields,productFor,replacement,view};

@@ -26,11 +26,11 @@ test('Главный менеджер видит сводку и разрешё�
   assert.match(html,/В работе<strong>3<\/strong>/);
   assert.match(html,/Доставлены<strong>1<\/strong>/);
   assert.match(html,/975 ₽/);
-  assert.match(html,/Последние записи в теневой версии · 3/);
+  assert.match(html,/Последние записи · 3/);
   assert.match(html,/Менеджер<\/th><td>1<\/td><td>1<\/td>/);
   assert.match(html,/Главный менеджер<\/th><td>1<\/td><td>0<\/td>/);
   assert.doesNotMatch(html,/Администратор|Роль не указана|private|\/orders\/42|<script>|\/cjm/);
-  assert.match(show('admin').html,/Последние записи в теневой версии · 6/);
+  assert.match(show('admin').html,/Последние записи · 6/);
   assert.equal(reads,1);
   store.orderRevision++;
   rows.unshift(order(48,'other'));
@@ -43,7 +43,7 @@ test('Отдел отдельно показывает сбой загрузки
   const {html}=team({store,status:{source:'error'},session:session('lead'),send});
   assert.match(html,/Не удалось обновить заказы/);
   assert.match(html,/Пока нет заказов для показа/);
-  assert.match(html,/ещё нет пробных заказов/);
+  assert.match(html,/Черновиков пока нет/);
 });
 
 const inbox=s=>({get:()=>s?.application,set:v=>{if(v)s.application=v;else delete s.application}});
@@ -98,7 +98,7 @@ test('Пробное решение видно заявителю и прове�
     ['admin','approve','approved','Одобрена','Администратор']
   ]){
     const applicant=session('applicant'),contexts=new Map([['applicant',applicant]]);
-    assert.match(review(role,contexts).html,/пока нет пробной заявки/);
+    assert.match(review(role,contexts).html,/Новых заявок пока нет/);
     form(applicant,data);
     const pending=review(role,contexts).html;
     for(const s of ['На рассмотрении','Северный луч','Бигль, корги','Казань','Заводчик','Собаки',

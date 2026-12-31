@@ -105,12 +105,18 @@ test('List and order avoid duplicated mode labels, but show stale data notices',
   assert.doesNotMatch(absent,/Обновить документ|нет связи с документом/);
 });
 
-test('Нулевая сумма документа поясняется по проведению и действующим строкам',()=>{
+test('Только администратор видит причины нулевой суммы документа и техническую сверку',()=>{
   const ut={totalCents:0,posted:false,items:[{amountCents:125010,cancelled:true}]};
-  const page=doc=>detail({role:'manager',row:{...sample,ut:doc},token:'k'});
+  const page=doc=>detail({role:'admin',row:{...sample,ut:doc},token:'k'});
+  for(const role of ['manager','lead']){
+    const body=detail({role,row:{...sample,ut,different:true},token:'k',
+      edit:{source:'site',id:'71',reason:'Сверьте документ в 1С.',block:'invoice'}});
+    assert.doesNotMatch(body,/Сверк|[сС]верить|Сверьте|Документ не проведён|Расхождение|Нет сверки|Сумма совпадает|id="reconcile"/);
+    assert.match(body,/Состав заказа/);
+  }
   assert.match(page(ut),/Все товарные строки отменены. Документ не проведён/);
   assert.match(page({...ut,items:[]}),/нет товарных строк/);
   assert.match(page({...ut,posted:true,items:[{amountCents:0}]}),/Действующие строки имеют нулевую сумму/);
   assert.match(page({...ut,deleted:true}),/помечен на удаление/);
-  assert.doesNotMatch(detail({role:'manager',row:{...sample,ut,failed:true},token:'k'}),/Все товарные строки отменены/);
+  assert.doesNotMatch(detail({role:'admin',row:{...sample,ut,failed:true},token:'k'}),/Все товарные строки отменены/);
 });

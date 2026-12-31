@@ -6,13 +6,31 @@ const {forCheckout}=require('./catalog');
 const {buyerOf,base}=require('./v2Checkout');
 const {ref,variant}=require('../src/onec/identity');
 const {visible,staff}=require('./roles');
+const actions=require('./orderActions');
+const orderLabel=e=>'№ '+require('./staffOrder').number(e);
 const {ADDR_FIELDS}=require('../src/checkoutFields');
 const site=/^[1-9]\d{0,14}$/;
 const archive=/^(?:a[1-9]\d{0,9}|d[1-9]\d{0,15})$/;
 const trial=/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/;
 const subject=/^[uc][1-9]\d{0,9}$/;
 const number=s=>typeof s==='string'&&site.test(s);
-const validRef=s=>number(s)||archive.test(s)||trial.test(s);
+const ledger=s=>s.startsWith('v2-')&&!!ref(s.slice(3))&&trial.test(s.slice(3));
+const validRef=s=>typeof s==='string'&&(number(s)||archive.test(s)||trial.test(s)||ledger(s));
+
+// A short number is only a display value. Keep the checkout key that the
+// scoped receipt already uses, including when a document has two numbers.
+function repeatRef(e){
+  if(!e||e.duplicate||!actions.canRepeat(e.lines,e.origin==='archive'))return null;
+  if(e.origin==='v2'){
+    const key=e.path?.startsWith('/v2/orders/')&&ref(e.path.slice(11));
+    return key?'v2-'+key:null;
+  }
+  if(e.origin==='draft'){
+    const key=e.path?.startsWith(base+'/')&&ref(e.path.slice(base.length+1));
+    return key||null;
+  }
+  return (e.origin==='archive'?archive.test(e.ref):e.origin==='site'&&number(e.ref))?e.ref:null;
+}
 
 function oldPath(path){
   const q=new URL(path,'http://localhost').searchParams;
@@ -32,25 +50,23 @@ function linesOf(snapshot,items,stocks,legacy=false,draft=false){
 function editorProduct({id,sku,brand,name,pack,image,price,manualPrice},stocks){
   return {id,sku,brand,name,pack,image,price,manualPrice,store_stock:stocks?.get(id),partial:true};
 }
+const matchers=new WeakMap();
 function matcher(snapshot){
+  const allowed=forCheckout(snapshot);
+  if(matchers.has(snapshot))return matchers.get(snapshot);
+  const shown=new Map(snapshot.products.map(p=>[p.id,p]));
   const current=new Map(catalog(snapshot).map(p=>[p.id,p]));
-  const packs=new Map(forCheckout(snapshot).map(p=>[p.id,p]));
+  const packs=new Map(allowed.map(p=>[p.id,p]));
   const byItem=new Map();
   for(const p of packs.values()){
     const id=ref(p.item);
     if(!byItem.has(id))byItem.set(id,[]);
     byItem.get(id).push(p);
   }
-  return function match(items,stocks,legacy=false,draft=false){
-  const lines=[],seen=new Map();
-  for(const l of items){
-    if(!l||l.cancelled)continue;
-    let qty=Number(legacy&&l.pack>0?l.pack:l.qty);
-    // Additional gifts are never paid lines when rebuilding a basket.
-    if(!legacy){
-      qty-=Number(l.offerGiftQty??l.autoGift??(l.offerGift?l.qty:0));
-      if(qty===0)continue;
-    }
+
+  // Resolve a single original line before repeat quantities are combined.
+  // Photo lookup also covers cancelled lines and never supplies a price.
+  function resolve(l,legacy,qty){
     let pack;
     if(legacy){
       const hits=(byItem.get(ref(l.ref))||[]).filter(p=>ref(l.ref)&&ref(p.item)===ref(l.ref)&&
@@ -68,23 +84,50 @@ function matcher(snapshot){
           l.packRef&&ref(l.packRef)!==ref(pack.unit)||l.variantRef&&variant(l.variantRef)!==variant(pack.variant)||
           typeof l.pack==='string'&&l.pack&&l.pack!==pack.pack))pack=null;
     }
-    const p=Number.isSafeInteger(qty)&&qty>0&&pack&&current.get(pack.id);
-    const price=legacy||draft||l.price==null||!Number.isFinite(+l.price)?null:+l.price;
-    if(p&&seen.has(p.id)){
-      const previous=seen.get(p.id);
-      previous.qty+=qty;
-      if(price!==previous.price)previous.price=null;
-      continue;
-    }
-    const line={name:l.name||l.sku||'Позиция исходного заказа',price,qty:Number.isSafeInteger(qty)?qty:0,p:null};
-    if(p){
-      line.p=editorProduct(p,stocks);
-      seen.set(p.id,line);
-    }
-    lines.push(line);
+    return pack;
   }
-  return lines;
+  function match(items,stocks,legacy=false,draft=false){
+    const lines=[],seen=new Map();
+    for(const l of items){
+      if(!l||l.cancelled)continue;
+      const qty=actions.repeatQty(l,legacy);
+      if(!qty)continue;
+      const pack=resolve(l,legacy,qty);
+      const p=Number.isSafeInteger(qty)&&qty>0&&pack&&current.get(pack.id);
+      const price=legacy||draft||l.price==null||!Number.isFinite(+l.price)?null:+l.price;
+      if(p&&seen.has(p.id)){
+        const previous=seen.get(p.id);
+        previous.qty+=qty;
+        if(price!==previous.price)previous.price=null;
+        continue;
+      }
+      const line={name:l.name||l.sku||'Позиция исходного заказа',price,qty:Number.isSafeInteger(qty)?qty:0,p:null};
+      if(p){
+        line.p=editorProduct(p,stocks);
+        seen.set(p.id,line);
+      }
+      lines.push(line);
+    }
+    return lines;
+  }
+  match.product=(l,legacy=false,staff=false)=>{
+    if(!l)return null;
+    const pack=resolve(l,legacy,legacy&&l.pack>0?+l.pack:+l.qty);
+    if(pack){
+      const product=shown.get(pack.id);
+      if(product)return product;
+      if(staff&&current.has(pack.id)&&pack.cover)return {cover:pack.cover,original:true};
+      return null;
+    }
+    // Products without a 1C binding are absent from the checkout index.
+    // Keep the same ID, article and pack checks for their public photo.
+    if(legacy||l.packKey||l.ref||l.packRef||l.variantRef||!l.sku)return null;
+    const id=Number(l.product_id??l.id);
+    const p=shown.get(id);
+    return p&&p.sku===l.sku&&(!l.pack||l.pack===p.pack)?p:null;
   };
+  matchers.set(snapshot,match);
+  return match;
 }
 
 async function receiving(d,card,store,desk,trialRole){
@@ -104,22 +147,31 @@ async function receiving(d,card,store,desk,trialRole){
   return out;
 }
 
-async function history(store,desk,key,archiveService){
+async function history(store,desk,key,archiveService,ctx){
   if(!subject.test(key))return [];
   const card=await client(store,key,desk.buyers);
   if(!card||card.stopped||card.pending)return [];
   if(archiveService){
-    const index=archiveService.current();
-    const u=index?.cards.get(Number((card.profileSubject||key).slice(1)));
+    const baseIndex=archiveService.current();
+    const u=baseIndex?.cards.get(Number((card.profileSubject||key).slice(1)));
     if(!u||'u'+u.id!==(card.profileSubject||key)||card.phone!==u.phone)return [];
-    return index.forUser(u.id).slice(0,40).map(e=>({ref:e.ref,
-      label:'№ '+e.number,day:String(e.date).slice(0,10)}));
+    const index=await require('./orderChanges').staffHistory(baseIndex,ctx&&{...ctx,store});
+    if(archiveService.current()!==baseIndex)return [];
+    const result=[];
+    for(const e of index.forUser(u.id)){
+      const id=repeatRef(e);
+      if(!id)continue;
+      result.push({ref:id,label:orderLabel(e),day:String(e.date).slice(0,10)});
+      if(result.length===40)break;
+    }
+    return result;
   }
   const recent=[];
   for(const row of store.currentOrders()){
     const u=buyerOf(row);
     if(!u||'u'+u.id!==(card.profileSubject||key)||card.phone!==u.phone||!number(String(row.id)))continue;
-    recent.push({ref:String(row.id),label:'№ '+row.id,day:String(row.order.created_at||'').slice(0,10)});
+    if(!actions.canRepeat(row.order.items))continue;
+    recent.push({ref:String(row.id),label:orderLabel({row}),day:String(row.order.created_at||'').slice(0,10)});
     if(recent.length>=20)break;
   }
   if(desk.buyers?.history)recent.push(...await desk.buyers.history(key));
@@ -206,25 +258,40 @@ async function editRecord({record:r,store,desk,snapshot,session,change}){
 }
 
 async function load({store,desk,snapshot,session,id,key,archiveService,orderAccess,orders}){
-  if(!validRef(id)||key!=null&&!subject.test(key))return null;
+  if(!staff(session?.role)||!validRef(id)||key!=null&&!subject.test(key))return null;
   let card,items,details={},label,href,draft=false;
-  if(number(id)){
+  if(ledger(id)){
+    // Re-authorize the staff member against this checkout and the original
+    // customer. Repeating is independent of the right to modify the order.
+    const state=await require('./orderChanges').load({session,orderAccess,orders},id);
+    if(!state?.canRepeat||state.record?.id!==state.id)return null;
+    const record=state.record;
+    if(!subject.test(record.buyerSubject))return null;
+    card=await client(store,record.buyerSubject,desk.buyers);
+    if(!card||card.subject!==record.buyerSubject||card.phone!==record.phone||
+        (card.profileSubject||card.subject)!=='u'+state.buyerId)return null;
+    items=record.items;
+    details=record.details;
+    href='/v2/orders/'+state.id;
+    label=orderLabel(state);
+  }else if(number(id)){
     const changes=require('./orderChanges'),source=store.get(id);
     const row=changes.access({session,orderAccess,orders})?
       changes.display(source,changes.site(store,source)):source;
     const u=buyerOf(row);
     if(!u)return null;
     card=await client(store,'u'+u.id,desk.buyers);
+    if(!card||(card.profileSubject||card.subject)!=='u'+u.id||card.phone!==u.phone)return null;
     items=row.order.items;
     details=row.order.details||{};
     href='/orders/'+id;
-    label='№ '+id;
+    label=orderLabel({row});
   }else if(archive.test(id)){
     if(!key)return null;
     if(archiveService){
       card=await client(store,key,desk.buyers);
       const index=archiveService.current(),e=index?.byId.get(id);
-      if(!e||!card||e.origin!=='archive'||e.duplicate)return null;
+      if(!card||!actions.archive(e).canRepeat)return null;
       if(e.uid){
         const u=index.cards.get(e.uid);
         if(!u||'u'+e.uid!==(card.profileSubject||card.subject)||card.phone!==u.phone)return null;
@@ -232,7 +299,7 @@ async function load({store,desk,snapshot,session,id,key,archiveService,orderAcce
       // An explicit one-off repeat by staff copies product lines only.
       // It must never bind an unconfirmed identity or copy a recipient.
       items=e.lines;
-      label='№ '+e.number;
+      label=orderLabel(e);
       href='/history/'+id;
     }else{
       const r=await desk.buyers?.archive?.(id,key);
@@ -257,8 +324,8 @@ async function load({store,desk,snapshot,session,id,key,archiveService,orderAcce
     label=draft?'из заявки':'из черновика';
   }
   if(!card||card.stopped||card.pending||key&&key!==card.subject&&key!==card.profileSubject||!Array.isArray(items))return null;
+  if(!actions.canRepeat(items,archive.test(id)))return {error:'В заказе нет позиций для повтора.'};
   const lines=linesOf(snapshot,items,await desk.stocks(snapshot),archive.test(id),draft);
-  if(!lines.length)return {error:'В заказе нет позиций для повтора.'};
   return {client:card,repeat:{id,href,label,lines,details:await receiving(details,card,store,desk,trial.test(id)?session.role:null)}};
 }
-module.exports={matcher,edit,editRecord,load,history,linesOf,oldPath,validRef};
+module.exports={matcher,edit,editRecord,load,history,linesOf,oldPath,validRef,repeatRef};

@@ -19,7 +19,8 @@ async function fixture(t){
     status:'delivered',created_at:'2025-06-02T08:00:00Z',manager_note:'privileged'}};
   store.page([row]);store.publish({count:1,readOnly:true,source:'test'},new Date().toISOString());
   const snapshot=build({readOnly:true,source:'test',expected:1,rows:[{id:25,sku:'25',name:item.name,brand:'Корм',
-    pack:'2 кг',cents:65000,linked:true,onec_ref:item.ref,onec_pack:item.packRef,onec_units:1}]},'test',Date.now());
+    pack:'2 кг',image:'https://trade.kotmatros.ru/wa-data/public/shop/products/10/11/12/images/13/13.970.jpg',
+    cents:65000,linked:true,onec_ref:item.ref,onec_pack:item.packRef,onec_units:1}]},'test',Date.now());
   const desk={stocks:async()=>new Map(),options:async()=>({warehouses:[],managers:[]}),buyers:{client:async subject=>subject==='u15'?{subject,...u}:null}};
   const history=require('../historySync').create(store,{},{
     load:async()=>data,direct:{refresh:async s=>s}});
@@ -71,18 +72,27 @@ test('Общая лента и личные кабинеты. Админ под�
   assert.match((await visit('/history/review?filter=linked&page=1',200,admin)).body,/Связан по телефону/);
   await visit('/history/a1/compare',200,admin,{q:u.phone});
   const before=(await visit('/history/u15',200,manager)).body;
-  assert.match(before,/Заказы · 3[\s\S]*№ 100[\s\S]*№ 2 ·[\s\S]*№ 1 ·/);
+  assert.match(before,/Заказы · 3[\s\S]*№ 100[\s\S]*№ 2<\/a>[\s\S]*№ 1<\/a>/);
   assert.doesNotMatch(before,/УТ-[12]/);
   assert.doesNotMatch((await visit('/history/u15',200,admin)).body,/Проверить совпадения/);
   const lookup=(await visit('/clients',200,manager,{q:'№ УТ-1'})).body;
   assert.match(lookup,/href="\/history\/u15"[\s\S]*Заказов · 3/);
   for(const session of [customer,second])await visit('/history/a1',403,session);
   const personal=(await visit('/purchases',200,customer)).body;
-  assert.match(personal,/Заказ № 100[\s\S]*УТ-2[\s\S]*УТ-1/);
-  assert.doesNotMatch(personal,/privileged/);
-  assert.doesNotMatch((await visit('/purchases',200,second)).body,/УТ-1|privileged/);
+  assert.match(personal,/Заказ № 100[\s\S]*Заказ № 2[\s\S]*Заказ № 1</);
+  assert.doesNotMatch(personal,/privileged|УТ-|Источник заказа/);
+  for(const ref of ['100','a1','a2']){
+    const url='/purchases?order='+ref;
+    assert.ok(personal.includes('href="'+url+'"'));
+    const detail=(await visit(url,200,customer)).body;
+    assert.match(detail,/class="order-card"/);
+    assert.doesNotMatch(detail,/privileged|Связать или разделить|Менеджер 1С|Изменить заказ/);
+    await visit(url,404,second);
+    await visit(url,403,manager);
+  }
+  assert.doesNotMatch((await visit('/purchases',200,second)).body,/Заказ № 1|privileged/);
   assert.deepEqual(JSON.parse((await visit('/manager/v2-orders/history',200,manager,{subject:'u15'})).body).items
-    .map(i=>i.label),['№ 100','№ УТ-2','№ УТ-1']);
+    .map(i=>i.label),['№ 2','№ 1']);
   assert.equal(store.profiles.get(require('../history').key),null);
   const decide=(scope,who)=>{
     const v=history.current();
@@ -94,21 +104,24 @@ test('Общая лента и личные кабинеты. Админ под�
   await visit('/history/confirm',303,admin,b);
   await visit('/history/confirm',409,admin,b);
   const profile=(await visit('/history/u15',200,manager)).body;
-  assert.match(profile,/№ 100[\s\S]*№ 1 ·/);
+  assert.match(profile,/№ 100[\s\S]*№ 1<\/a>/);
   assert.doesNotMatch(profile,/Архив 1С|Сайт ·/);
   for(const alias of ['archive','site','all']){
     const page=(await visit('/purchases?source='+alias,200,customer)).body;
-    assert.match(page,/Заказ № 100[\s\S]*УТ-1/);
+    assert.match(page,/Заказ № 100[\s\S]*Заказ № 1</);
     assert.doesNotMatch(page,/Источник заказа|Архив 1С|Сайт ·|\/purchases\?source=|privileged/);
-    assert.doesNotMatch((await visit('/purchases?source='+alias,200,second)).body,/Заказ № 100|УТ-1/);
+    assert.doesNotMatch((await visit('/purchases?source='+alias,200,second)).body,/Заказ № 100|Заказ № 1</);
   }
   await visit('/cart',403,second,{action:'repeatPurchase',ref:'a1',kind:other.role});
   await visit('/cart',303,customer,{action:'repeatPurchase',ref:'a1',kind:u.role});
   await visit('/history/confirm',303,admin,decide('order',other));
-  assert.doesNotMatch((await visit('/purchases',200,customer)).body,/УТ-1/);
-  assert.match((await visit('/purchases',200,second)).body,/УТ-1/);
+  await visit('/purchases?order=a1',404,customer);
+  await visit('/purchases?order=a1',200,second);
+  assert.doesNotMatch((await visit('/purchases',200,customer)).body,/Заказ № 1</);
+  assert.match((await visit('/purchases',200,second)).body,/Заказ № 1</);
   await visit('/history/confirm',303,admin,decide('order'));
-  assert.doesNotMatch((await visit('/purchases',200,customer)).body,/УТ-1/);
+  await visit('/purchases?order=a1',404,second);
+  assert.doesNotMatch((await visit('/purchases',200,customer)).body,/Заказ № 1</);
   assert.doesNotMatch((await visit('/history/review',200,admin)).body,/УТ-1/);
   await visit('/cart',403,second,{action:'repeatPurchase',ref:'a1',kind:other.role});
   const version=store.profiles.get('history/access/15').version;
@@ -132,19 +145,19 @@ test('Проверка оставляет спорные заказы админ
   assert.match(queue,/УТ-3/);
   assert.match(queue,/УТ-5/);
   assert.doesNotMatch(queue,/УТ-[124]/);
-  assert.match(await orders(buyer),/УТ-1/);
-  assert.match(await orders(owner),/УТ-4/);
-  assert.doesNotMatch(await orders(buyer),/УТ-[345]/);
-  assert.doesNotMatch(await orders(owner),/УТ-[1235]/);
+  assert.match(await orders(buyer),/Заказ № 1</);
+  assert.match(await orders(owner),/Заказ № 4/);
+  assert.doesNotMatch(await orders(buyer),/Заказ № [345]/);
+  assert.doesNotMatch(await orders(owner),/Заказ № [1235]</);
   other.verified=[u.phone];
   await history.refresh();
   assert.match(await review(),/УТ-[12]/);
-  for(const session of [buyer,owner])assert.doesNotMatch(await orders(session),/УТ-[1235]/);
+  for(const session of [buyer,owner])assert.doesNotMatch(await orders(session),/Заказ № [1235]</);
   const idx=history.current(),row=idx.byId.get('a3');
   await visit('/history/confirm',303,admin,{ref:row.ref,scope:'order',uid:u.id,action:'link',proof:idx.proof(row,'order',u)});
   assert.doesNotMatch(await review(),/УТ-3/);
-  assert.match(await orders(buyer),/УТ-3/);
-  assert.doesNotMatch(await orders(owner),/УТ-3/);
+  assert.match(await orders(buyer),/Заказ № 3/);
+  assert.doesNotMatch(await orders(owner),/Заказ № 3/);
 });
 test('Статистика продаж открывается только главному менеджеру и админу, включая прямую ссылку и просмотр роли',async t=>{
   const {visit,admin}=await fixture(t);
@@ -153,11 +166,19 @@ test('Статистика продаж открывается только гл
   assert.match(login.body,/только главному менеджеру и администратору/);
   assert.doesNotMatch(login.body,/Оборот за всё время/);
   const link='href="'+path+'"';
-  async function check(session,allowed,staff){
+  async function check(session,allowed,staff,isAdmin=false){
     const page=await visit(path,allowed?200:403,session);
     assert.equal(page.body.includes('Оборот за всё время'),allowed);
     assert.equal((await visit('/account',200,session)).body.includes(link),allowed);
+    if(!isAdmin){
+      for(const url of ['/state','/cjm','/history/review','/history/a1/compare'])await visit(url,403,session);
+    }
     if(staff){
+      const detail=(await visit('/orders/100',200,session)).body;
+      assert.equal(detail.includes('Сверка с 1С'),isAdmin);
+      const archive=(await visit('/history/a1',200,session)).body;
+      assert.equal(archive.includes('Связан по телефону'),isAdmin);
+      assert.equal(archive.includes('Связанные документы'),isAdmin);
       for(const source of ['archive','site','all']){
         const orders=(await visit('/history?source='+source,200,session)).body;
         assert.equal(orders.includes(link),allowed);
@@ -171,7 +192,7 @@ test('Статистика продаж открывается только гл
     }
     await visit(path,403,session,{action:'test'});
   }
-  await check(admin,true,true);
+  await check(admin,true,true,true);
   const adminLogin=await visit('/login',303,null,{phone:'root',password:'test',resume:path});
   assert.equal(adminLogin.to,path);
   for(const role of ['manager','lead','breeder','owner','applicant']){
@@ -193,7 +214,7 @@ test('Статистика продаж открывается только гл
     await check(session,role==='lead',true);
   }
   const restored=await visit('/preview',303,session,{action:'exit'});
-  await check(await visit(restored.to,200,restored),true,true);
+  await check(await visit(restored.to,200,restored),true,true,true);
 });
 test('Приватная проверка проходит без выдачи паролей, записей на диск и раскрытия данных',async t=>{
   const ctx=await fixture(t);
@@ -250,7 +271,7 @@ test('Карточки гостей доступны для сверки и по
   await visit('/history/confirm',303,admin,b);
   await visit('/preview',303,admin,{action:'start',subject:'u61',role:'breeder'});
   const preview=await visit('/purchases',200,admin);
-  assert.match(preview.body,/УТ-1/);
+  assert.match(preview.body,/Заказ № 1</);
   assert.match(preview.body,/repeatPurchase/);
   await visit('/cart',303,preview,{action:'repeatPurchase',ref:'a1',kind:'breeder'});
   assert.match((await visit('/cart',200,preview)).body,/Сухой корм/);
@@ -347,11 +368,32 @@ test('Самостоятельный контакт доступен сотру�
   assert.match(listing,/href="\/history\/c31"/);
   assert.doesNotMatch(listing,/history\/u15/);
   const page=(await visit('/history/c31',200,admin)).body;
-  assert.match(page,/№ 51 ·/);
+  assert.match(page,/№ 51<\/a>/);
   assert.match(page,/new\?subject=c31/);
-  assert.doesNotMatch(page,/№ 52 ·|УТ-52|name="uid"|Посмотреть кабинет|Выдать пароль/);
+  assert.doesNotMatch(page,/№ 52<\/a>|УТ-52|name="uid"|Посмотреть кабинет|Выдать пароль/);
   await visit('/history/c32',404,admin);
   await visit('/history/c33',404,admin);
   await visit('/history/c31',403,customer);
-  assert.doesNotMatch((await visit('/purchases',200,customer)).body,/УТ-51|УТ-52/);
+  assert.doesNotMatch((await visit('/purchases',200,customer)).body,/Заказ № 51|Заказ № 52/);
+});
+
+test('Одна карточка и одна сумма для покупателя и отдела, без служебных действий у покупателя',async t=>{
+  const {store,snapshot,history,visit,admin,issue,u}=await fixture(t);
+  const buyer=await issue(u),index=history.current();
+  const check=await require('../historyProbe').orderCards(index,{store,catalog:()=>snapshot});
+  assert.deepEqual(check,{cards:3,unique:3,repeat:2,editable:0,paymentChanges:0,customers:1,
+    buyerCards:3,breeder:3,owner:0,lines:2,photos:2,buyerPhotos:2,diagnostics:0,mismatch:0,errors:0});
+  for(const e of index.visible){
+    const info=require('../staffOrder').project(e,index);
+    const staff=(await visit(info.path,200,admin)).body;
+    const own=(await visit('/purchases?order='+e.ref,200,buyer)).body;
+    for(const content of [staff,own]){
+      assert.equal(content.match(/class="order-card"/g)?.length,1);
+      assert.ok(content.includes('<h1>Заказ № '+info.number+'</h1>'));
+      assert.ok(content.includes('Итого · '+require('../view').helpers.rub(info.total)));
+      assert.ok(content.includes('<dd>'+info.pay+'</dd>'));
+      assert.doesNotMatch(content,/Архив 1С|Источник заказа|Изменить оплату|Изменить заказ/);
+    }
+    assert.doesNotMatch(own,/privileged|Менеджер 1С|Связать или разделить|data-tbank-copy/);
+  }
 });

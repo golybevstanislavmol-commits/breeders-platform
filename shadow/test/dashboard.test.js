@@ -5,7 +5,7 @@ const {show}=require('../dashboard');
 const {application}=require('../cabinets');
 function fixture(role) {
   const profile={role,token:'csrf',personal:{entries:[],favorites:[]}};
-  const snapshot={products:[{id:3,sku:'sample',name:'Корм & коты',pack:'4 кг',linked:true,owner:100,breeder:100},
+  const snapshot={readOnly:true,products:[{id:3,sku:'sample',name:'Корм & коты',pack:'4 кг',linked:true,owner:100,breeder:100},
     {id:4,sku:'manual',name:'Без цены',linked:true,owner:0,breeder:0}]};
   const ctx={profile,snapshot,applicationBox:{get:()=>null},send:(code,body)=>({code,body}),redirect:to=>({to})};
   return {profile,go:(path,b)=>show({...ctx,path,post:!!b,b}),
@@ -67,7 +67,7 @@ function account(role){
     ut:{posted:true,ref:'A',totalCents:10000,invoices:[{posted:true,totalCents:11000}]}};
   const store={get:()=>row,currentOrders:()=>[row]};
   const history={origin:'archive',number:'УТ-123',ref:'a7',order:{name:'Тест <архив>'},uid:7,
-    lines:[{cancelled:false}],total:24500,date:'2025-12-01',statusLabel:'Доставлен'};
+    lines:[{qty:1,cancelled:false}],total:24500,date:'2025-12-01',statusLabel:'Доставлен'};
   const index={visible:[{row},history],cards:new Map([[7,{}]])};
   const render=()=>show({profile,path:'/account',post:false,store,index,phoneNonce:'nonce',
     applicationBox:{get:()=>({status:'pending',kind:'owner',city:'Казань'})},

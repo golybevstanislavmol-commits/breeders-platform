@@ -4,8 +4,9 @@ const {photos,cover}=require('./catalogPhotos');
 // into a storefront, readiness response or any browser payload.
 const packages=new WeakMap();
 const boxes=require('./catalogBoxes');
+const ready=snapshot=>!!snapshot?.readOnly&&!snapshot.stale&&packages.has(snapshot);
 function forCheckout(snapshot){
-  if(!snapshot?.readOnly||snapshot.stale||!packages.has(snapshot))throw Error('catalog_unavailable');
+  if(!ready(snapshot))throw Error('catalog_unavailable');
   return packages.get(snapshot);
 }
 
@@ -87,4 +88,4 @@ function skuCounts(s,query){
       illustrated:shown.filter(p=>p.cover).length+hidden.filter(p=>p.illustrated).length};
   });
 }
-module.exports={build,summary,mediaSample,skuCounts,forCheckout};
+module.exports={build,summary,mediaSample,skuCounts,forCheckout,ready};

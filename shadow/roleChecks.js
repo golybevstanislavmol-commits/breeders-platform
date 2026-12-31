@@ -236,9 +236,9 @@ async function check({desk,store,snapshot,status,checkout,index}){
         .includes('data-product="'+pack.id+'"')&&
       profile({action:'add',title:'Проверка',day:'2027-04-01'})==='/profile#records'&&
       releaseCopy(profile())&&profile().includes('Проверка')&&profile().includes(kind==='owner'?'Календарь ухода':'Приглашённые семьи');
-    const step=async(path,b)=>{
+    const step=async(path,b,purchaseRef)=>{
       let response;
-      await require('./shop').handle({session,role:kind,kind,path,post:!!b,b,snapshot,availability,checkout,desk,sid:token,
+      await require('./shop').handle({session,role:kind,kind,path,post:!!b,b,snapshot,availability,checkout,desk,sid:token,purchaseRef,
         current:()=>true,send:(code,body)=>{response={code,body}},redirect:location=>{response={location}}});
       return response;
     };
@@ -258,12 +258,14 @@ async function check({desk,store,snapshot,status,checkout,index}){
     }
     const receipt=key&&payment&&await step('/checkout',{token,kind,key,payment,...shipping});
     const orders=await step('/purchases');
-    const repeatKey=orders.body?.match(/name="key" value="([^"]+)"/)?.[1];
+    const detail=await step('/purchases',null,'t1');
+    const repeatKey=detail.body?.match(/name="key" value="([^"]+)"/)?.[1];
     const again=repeatKey&&await step('/cart',{token,kind,action:'repeat',id:'1',key:repeatKey});
     const cart=await step('/cart');
-    if(empty)out[kind+'Supply']=orders.body?.includes('Под обеспечение')&&cart.body?.includes('Под обеспечение');
+    if(empty)out[kind+'Supply']=detail.body?.includes('Под обеспечение')&&cart.body?.includes('Под обеспечение');
     out[kind+'Purchase']=add.location==='/cart'&&review.code===200&&receipt?.location==='/purchases'&&
-      [review,orders,cart].every(res=>releaseCopy(res.body))&&review.body.includes('Сохранить черновик')&&
+      [review,orders,detail,cart].every(res=>releaseCopy(res.body))&&review.body.includes('Сохранить черновик')&&
+      orders.body.includes('href="/purchases?order=t1"')&&detail.body.includes('class="order-card"')&&
       orders.body?.includes('Черновик заказа №')&&orders.body.includes('Повторить заказ')&&again?.location==='/cart'&&cart.body?.includes(pack.sku);
   }
   return Object.fromEntries(Object.entries(out).map(([key,passed])=>[key,passed===true]));

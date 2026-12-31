@@ -116,7 +116,51 @@ body:has(.ll-nav){padding-bottom:var(--nav-height)}
 .oc .oc-payment input[type=radio]{width:19px;height:19px;min-height:0;margin:0;accent-color:var(--accent);flex:none}
 .oc .oc-payment button{background:var(--accent);color:white;font:700 14px var(--ll-font);padding:10px 22px;border:0;border-radius:12px;min-height:44px;cursor:pointer}
 .oc small{display:block;margin-top:9px;color:var(--muted);font-size:13px}
-.oc .oc-log{margin-top:12px;padding:0;background:none;border:0}
-.oc .oc-log summary{cursor:pointer;color:var(--accent);font-weight:700;padding:9px 0}
-.oc .oc-log p{white-space:pre-line;margin:3px 0 10px}
 @media(max-width:540px){.oc .oc-actions>*{flex:1 1 140px}.oc .oc-button,.oc .oc-actions summary.oc-button{padding:10px 6px;font-size:13px;text-align:center}.oc .oc-payment button{width:100%}}
+
+/* Shared order detail. The amount stays adjacent to the items on narrow screens. */
+.order-card{min-width:0;overflow-wrap:anywhere;color:var(--deep)}
+.order-card :is(.oc-title,.oc-main-actions,.oc-product){display:flex;align-items:center;flex-wrap:wrap;gap:10px 16px}
+.order-card .oc-title{margin:14px 0}
+.order-card .oc-title small{display:block;margin-top:4px}
+.order-card .oc-main-actions{margin:12px 0}
+.order-card .oc-main-actions:empty{display:none}
+.order-card .oc-main-actions>*{min-width:0;margin:0}
+.order-card .oc-main-actions>details[open]{flex-basis:100%}
+.order-card .oc-main-actions summary{cursor:pointer;font-weight:670;color:var(--accent)}
+.order-card .primary,.order-card .shop-repeat button{display:inline-flex;align-items:center;justify-content:center;background:var(--accent);color:white;border-radius:12px;padding:10px 15px;min-height:44px;text-decoration:none;font-weight:670}
+.order-card .primary:hover,.order-card .shop-repeat button:hover{background:var(--deep)}
+.order-card .oc-body,.order-card .oc-side,.order-card .panel,.order-card .products li>*{min-width:0}
+.order-card .oc-product{flex-wrap:nowrap;gap:10px}
+.order-card .oc-product>div{min-width:0}
+.order-card .oc-product small{display:block;color:var(--muted);font-size:13px}
+.order-card .shop-thumb{flex:0 0 52px;width:52px;height:52px;display:grid;place-items:center}
+.order-card .shop-thumb img{height:100%;width:100%;object-fit:contain}
+.order-card .oc-total{font-size:19px;padding:12px 0;border-block:1px solid var(--line);margin-block:14px}
+.order-card dl:empty,.order-card small:empty{display:none}
+.order-card .panel h3{margin:16px 0 6px}
+.order-card .panel dd{min-width:0}
+.order-card .products li:last-child{border-bottom:0;padding-bottom:0}
+.order-card .columns .panel{order:0}
+@media(max-width:800px){
+ .order-card .columns{grid-template-columns:minmax(0,1fr);gap:0}
+ .order-card .columns>.oc-body,.order-card .columns>.oc-side{display:contents}
+ .order-card .columns .oc-body>.panel:first-child{order:-2}
+ .order-card .columns .oc-side>.panel{order:-1}
+ .order-card .oc-title{gap:6px}
+ .order-card .oc-main-actions{gap:8px 14px}
+}
+@media(max-width:560px){
+ .order-card .products li{grid-template-columns:1fr auto;gap:6px 12px}
+ .order-card .products li>.oc-product{grid-column:1/-1}
+ .order-card dl{font-size:14px;gap:8px 12px}
+ .order-card .oc-main-actions .shop-repeat{width:100%}
+}
+.order-card .oc-diagnostics>summary{cursor:pointer;color:var(--accent);font-weight:680}
+.order-card .oc-diagnostics>.panel{border:0;box-shadow:none;padding:8px 0}
+.order-card .oc-log>summary{color:var(--accent);font-weight:700;cursor:pointer}
+.order-card .oc-log p{white-space:pre-line;margin:4px 0}
+.order-card .oc-log small{color:var(--muted)}
+.order-card .oc-product .shop-thumb{width:76px;height:76px;flex-basis:76px;border-radius:10px;background:#fff;overflow:hidden}
+.order-card .oc-product .shop-thumb img{min-height:0;min-width:0}
+@media(max-width:560px){.order-card .oc-product .shop-thumb{width:66px;height:66px;flex-basis:66px}}

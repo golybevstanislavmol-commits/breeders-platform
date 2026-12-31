@@ -20,10 +20,10 @@ function details(path,error){
     <button class="quiet" type="submit">Показать состав</button>
   </form>`;
 }
-function itemsPage(path,result){
+function itemsPage(path,result,catalog){
   const back=html`<p><a href="${path}">Вернуться к оплате</a></p>`;
   if(result.status===200)return page('Заказ '+result.number,html`
-    ${products(result.items)}
+    <div class="order-card">${products(result.items,false,{snapshot:catalog?.(),publicPage:true})}</div>
     ${result.delivery>0&&html`<p>Доставка · ${rub(result.delivery)}</p>`}
     <p><strong>Итого · ${rub(result.total)}</strong></p>${back}`);
   const text={400:'Введите ровно 4 цифры.',403:'Цифры не совпали. Проверьте телефон покупателя.',
@@ -53,7 +53,7 @@ function summary(path,result,changed){
 
 // A callback only wakes up the existing worker. Query parameters from the
 // bank never confirm a payment, and order numbers alone grant no access.
-async function paymentPage({req,path,post,send,redirect,form},connect,bank){
+async function paymentPage({req,path,post,send,redirect,form,catalog},connect,bank){
   const hook=path.match(/^\/v2\/sber\/([A-Za-z0-9_-]{43})(?:\?[^#]{0,512})?$/);
   if(hook&&post){
     let length=0;
@@ -68,7 +68,7 @@ async function paymentPage({req,path,post,send,redirect,form},connect,bank){
   if(post&&(!b||Object.keys(b).length!==1))return send(400);
   if(action==='items'){
     const result=await connect(db=>bank.contents(db,key,b.digits,req.socket.remoteAddress));
-    return send(result.status,itemsPage(base,result));
+    return send(result.status,itemsPage(base,result,catalog));
   }
   if(post&&!/^[A-Za-z0-9_-]{43}$/.test(b.ticket||''))return send(400);
   // The gateway validates the bank's exact form URL against the stored bank

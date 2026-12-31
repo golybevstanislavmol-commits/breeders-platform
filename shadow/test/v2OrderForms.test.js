@@ -29,7 +29,7 @@ test('Формы магазина и отдела → штатный расчё�
     const user=await auth.login(phone(id),pass);
     const card={id,epoch:0,phone:phone(id),name:'Участник '+id,role:user.role};
     const session={token:randomUUID(),role:user.role,identity:user};
-    return {session,orderAccess:access.orderScope(session,card)};
+    return {session,card,orderAccess:access.orderScope(session,card)};
   };
   const one=async(sql,params)=>(await db.query(sql,params)).rows[0];
   const count=async()=>Number((await one('SELECT count(*) n FROM v2.orders')).n);
@@ -37,6 +37,7 @@ test('Формы магазина и отдела → штатный расчё�
   const manager={id:2,name:'Участник 2',revision:1,value:'2:1'};
   await db.exec('CREATE SCHEMA v2');
   await ledger.install(db);
+  await require('../v2Onec').install(db);
   for(const [id,role] of [[2,'manager'],[4,'breeder'],[5,'breeder']])
     await db.query(`INSERT INTO users(id,phone,name,role,password_hash,referral_code)
       VALUES($1,$2,$3,$4,$5,$6)`,[id,phone(id),'Участник '+id,role,hash,'ref'+id]);
@@ -70,27 +71,36 @@ test('Формы магазина и отдела → штатный расчё�
       const saved=await ledger.submit(db,{...ctx,packages:forCheckout(ctx.snapshot)},env);
       return {...saved,path:'/v2/orders/'+ctx.key};
     },
-    async recent(scope){return receipts.recentBlock(await receipts.recent(db,scope,env))}
+    buyerHistory:(scope,index)=>receipts.buyerHistory(db,scope,index,env)
   };
   const shopper=async id=>{
-    const {session,orderAccess}=await identity(id);
+    const {session,orderAccess,card}=await identity(id);
+    const index=require('../history').compile({customers:[card],orders:[],contacts:[],managers:[]},
+      {currentOrders:()=>[],profiles:new Map()});
     const role=session.role,sid=randomUUID();
     session.personal={orderWarehouse:role==='owner'?'СПБ':'Варшавка'};
     require('../shopCity').prepare(session,(await desk.options()).warehouses);
-    const go=(path,form)=>shop.handle({session,role,kind:role,orderAccess,orders,snapshot,desk,
-      checkout:engine,sid,current:()=>true,path,post:!!form,b:form&&{...form,kind:role,token:session.token},
-      send:(status,body)=>({status,body}),redirect:location=>({status:303,location})});
+    const go=async(path,form)=>{
+      if(path==='/purchases'||form?.action==='repeatPurchase'){
+        const merged=await orders.buyerHistory(orderAccess,index);
+        session.purchases=require('../history').purchases(merged,id,snapshot);
+      }
+      return shop.handle({session,role,kind:role,orderAccess,orders,snapshot,desk,
+        checkout:engine,sid,current:()=>true,path,post:!!form,b:form&&{...form,kind:role,token:session.token},
+        send:(status,body)=>({status,body}),redirect:location=>({status:303,location})});
+    };
     assert.equal((await go('/cart/add',{id:'32'})).location,'/cart');
     const page=await go('/checkout');
     assert.equal(page.status,200);
     const key=page.body.match(/name="key" value="([^"]+)"/)?.[1];
     assert.ok(key);
-    return {session,orderAccess,go,key};
+    return {session,orderAccess,go,key,index};
   };
-  const checkReceipt=async({session,orderAccess},key,number)=>{
-    const result=await receipts.receipt(db,orderAccess,key,env,session.token);
+  const checkReceipt=async({session,orderAccess,index},key,number)=>{
+    const result=await receipts.receipt(db,orderAccess,key,env,session.token,null,null,false,{index,session,snapshot});
     assert.equal(result?.order.number,number);
-    assert.ok(result.rendered.includes(number));
+    assert.ok(result.rendered.includes('Заказ № '+Number(number.slice(3))+'</h1>'));
+    assert.equal((result.rendered.match(/class="order-card"/g)||[]).length,1);
     assert.doesNotMatch(result.rendered,/Проверка|shadow-pickup|\+7000000000[23]/);
     return result.rendered;
   };
@@ -113,8 +123,15 @@ test('Формы магазина и отдела → штатный расчё�
     assert.equal(shop.size(client.session),0);
     const card=await checkReceipt(client,client.key,'KM-000101');
     assert.ok(card.includes(phone(4)));
+    assert.match(card,/name="ref" value="v101"/);
     assert.match(card,/300,15 ₽/);
-    assert.ok((await client.go('/purchases')).body.includes(result.location));
+    const list=(await client.go('/purchases')).body;
+    assert.ok(list.includes(result.location));
+    assert.match(list,/Заказ № 101/);
+    assert.doesNotMatch(list,/shadow-pickup|Тестовая|private-|KM-000101/);
+    assert.ok(!list.includes(phone(4))&&!list.includes(rows[1].onec_pack));
+    assert.match(list,/name="ref" value="v101"/);
+    assert.equal((await client.go('/cart',{action:'repeatPurchase',ref:'v102'})).status,403);
     const {details}=await one('SELECT details FROM v2.orders WHERE id=101');
     assert.equal(details.orderWarehouse,'Варшавка');
     assert.equal(details.warehouseRef,JSON.parse(env.SHADOW_PICKUP_WAREHOUSES).Варшавка);
@@ -142,6 +159,10 @@ test('Формы магазина и отдела → штатный расчё�
     assert.equal(details.warehouseRef,JSON.parse(env.SHADOW_PICKUP_WAREHOUSES).СПБ);
     assert.equal(details.managerRef,undefined);
     assert.equal(await receipts.receipt(db,client.orderAccess,owner.key,env),null);
+    const personal=(await owner.go('/purchases')).body;
+    assert.ok(personal.includes(result.location));
+    assert.doesNotMatch(personal,/Заказ № 101|кв. 7/);
+    assert.equal((await owner.go('/cart',{action:'repeatPurchase',ref:'v101'})).status,403);
     assert.equal((await one("SELECT state FROM v2.queue WHERE order_id=102 AND target='onec'")).state,'held');
   });
   const staff=await identity(2);
@@ -182,6 +203,13 @@ test('Формы магазина и отдела → штатный расчё�
     assert.equal((await one('SELECT count(*)::int n FROM public.orders')).n,2);
     assert.equal((await one('SELECT price FROM public.products WHERE id=32')).price,300.15);
     assert.equal((await one("SELECT state FROM v2.queue WHERE order_id=104 AND target='onec'")).state,'held');
+    assert.equal(await count(),4);
+    const list=(await client.go('/purchases')).body;
+    assert.match(list,/Заказ № 104[\s\S]*Заказ № 103[\s\S]*Заказ № 101/);
+    assert.doesNotMatch(list,/Заказ № 102|Только отделу|Только курьеру|Доверенное лицо|name="ref" value="v103"/);
+    assert.equal((await client.go('/cart',{action:'repeatPurchase',ref:'v104'})).location,'/cart');
+    assert.equal(client.session.shop.lines.get(32).qty,2);
+    assert.equal(client.session.shop.lines.get(32).unit,30015);
     assert.equal(await count(),4);
   });
 });

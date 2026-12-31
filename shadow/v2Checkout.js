@@ -76,30 +76,36 @@ function layout(content,role,token){
 function frame(content,role,token,working=false){
   return layout(working?content:html`<p class="desk-safety">Заказ сохранится как черновик и не поступит в обработку.</p>${content}`,role,token);
 }
-function receipt(order,role,token,edit){
-  const status=html`<h1 class="h1">${order.draft?'Черновик заявки сохранён':'Черновик заказа сохранён'}</h1>
-    <p>Заказ не передан в обработку.</p>`;
-  if(order.draft)return layout(html`<section class="panel">${status}
+function receipt(order,role,token,edit,index,snapshot){
+  if(order.draft)return layout(html`<section class="panel"><h1 class="h1">Черновик заявки сохранён</h1>
+    <p>Заказ не передан в обработку.</p>
     <p>${order.buyer} · ${order.phone}</p><p>Цены рассчитаются после одобрения клиента.</p>
     ${order.items.map(i=>html`<p>${i.name} · ${i.pack} · арт. ${i.sku} · ${i.qty} шт.</p>`)}
     <a href="${base}/new?repeat=${order.id}">Оформить после одобрения</a> · <a href="${base}">Создать заказ</a></section>`,role,token);
-  const d=order.details;
-  const {lines,summary}=require('../src/v2OrdViews');
-  return layout(html`<section class="panel">${status}
-    ${edit&&raw(require('./orderChangeView').actions(edit,token).content)}
+  return draftReceipt(order,role,token,edit,index,snapshot);
+}
+function draftReceipt(order,role,token,edit,index,snapshot){
+  const {html,frame}=require('./view').helpers,card=require('./orderCard');
+  const entry=require('./staffHistory').draftEntry(index,order),d=entry.row.order.details;
+  const p=require('./staffOrder').project(entry,index),hidden=!!entry.row.related.buyer.unavailable;
+  const canRepeat=edit?.canRepeat??require('./orderActions').canRepeat(order.items);
+  const actions=html`${!hidden&&order.buyerSubject&&html`${!edit&&html`<a href="${base}/new?edit=${order.id}">Изменить черновик</a>`}
+    ${canRepeat&&card.repeat(order.id)}`}<a href="${base}">Создать ещё заказ</a>`;
+  const notices=html`<p>Заказ не передан в обработку.</p>
     ${order.version>1&&html`<p>Версия ${order.version} · Прежняя сумма ${rub(order.previousTotal)}</p>`}
-    <p>${order.buyer}</p>
-    ${d.orderWarehouse&&html`<p>Склад заказа · ${require('../src/warehouseLabel')(d.orderWarehouse)}
-      ${d.managerName&&html` · Менеджер 1С · ${d.managerName}`}</p>
-      ${order.items.map(i=>html`<p>${i.sku} · ${i.seriesChoice?.map(l=>l.label+' × '+l.packs).join(', ')||'Автоподбор серий'}</p>`)}`}
-    ${d.divisionName&&html`<p>Подразделение 1С · ${d.divisionName}</p>`}
-    ${d.routingNotice&&html`<p role="status">${d.routingNotice} Подразделение не подтверждено.</p>`}
-    ${d.route&&html`<p>Маршрут · ${d.route}</p>`}
-    ${lines(order.items,false,{manager:true})}
-    ${summary({...d,shadow:true,date:d.deskDate||d.date,comment:d.onecNotes?.delivery||d.comment,
-      orderNote:d.onecNotes?.order||d.orderNote},Math.round(order.total*100),order.points_used,false)}
-    <h2>${d.feeCents===null?'Без доставки':'Итого'} · ${rub(order.total)}</h2>
-    ${order.buyerSubject&&html`${!edit&&html`<a href="${base}/new?edit=${order.id}">Изменить черновик</a> · `}<a href="${base}/new?repeat=${order.id}">Повторить заказ</a> · `}<a href="${base}">Создать ещё заказ</a></section>`,role,token);
+    ${role==='admin'&&d.routingNotice&&html`<p role="status">${d.routingNotice} Подразделение не подтверждено.</p>`}`;
+  const body=card.render({...p,address:d.address||p.address},{
+    title:'Черновик заказа сохранён',staff:true,admin:role==='admin',snapshot,actions,notices,edit:!hidden&&edit,token,unavailable:hidden,
+    items:order.items.map(i=>({...i,seriesText:d.orderWarehouse&&
+      (i.seriesChoice?.map(l=>l.label+' × '+l.packs).join(', ')||'Автоподбор серий')})),
+    delivery:[['Получатель',d.recipientName],['Телефон получателя',d.recipientPhone],
+      ['Связь',require('../src/services/v2/ship').contactsList[d.contact]],['Время',d.interval],
+      ['Желаемый день',d.desiredDate],['Пожелания',d.wish]],
+    processing:[['Подразделение 1С',d.divisionName],['Маршрут',d.route],
+      ['Комментарий к заказу',!hidden&&(d.onecNotes?.order||d.orderNote)],['Для доставки',!hidden&&(d.onecNotes?.delivery||d.comment)]],
+    goods:d.gross,fee:d.feeCents
+  });
+  return frame('Карточка заказа',body,token,false,role,0,'orders');
 }
 function checkout(){
   let worker,stamp,timer,seq=0,probe;

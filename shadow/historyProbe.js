@@ -42,7 +42,7 @@ function managerCheck(data,live,docs,store){
     page.includes(html`<h2>Оборот за всё время</h2><strong>${rub(allSales.reduce((n,e)=>n+e.total,0))}</strong>`.content);
   const session={role:'manager',token:randomUUID()};
   const exactShown=exact.filter(e=>e.manager&&views.row(e).content.includes(html`<small>${e.manager}</small>`.content)&&
-    views.archive(e,live,session,'').content.includes(html`Менеджер 1С · ${e.manager}`.content)).length;
+    views.archive(e,live,session,'').content.includes(html`<dt>Менеджер 1С</dt><dd>${e.manager}</dd>`.content)).length;
   const sum=field=>report.rows.reduce((n,r)=>n+r[field],0);
   const prior=compile({...data,orders:data.orders.map(o=>data.exactManagers?.has(o.ref)?
     {...o,managerRef:null,managerId:null,manager:''}:o)},store);
@@ -102,9 +102,12 @@ async function previousOrders(live,directory,docs,snapshot){
       session:{role,identity:{role},token},send:(code,body)=>code===200&&body.includes('href="/history/'+e.ref+'"')&&
         body.includes('Заказы · '+u.orders.length+'<')});
     const session={role:kind,token,purchases:purchases(live,u.id,snapshot,!!u.guest)};
-    const {html}=require('./view').helpers;
-    out.shopper=await shop.handle({session,token,kind,role:kind,path:'/purchases',snapshot,current:()=>true,
-      send:(code,body)=>code===200&&body.includes(html`<h2>Заказ № ${e.number}</h2>`.content)});
+    const {html}=require('./view').helpers,number=require('./staffOrder').number(e);
+    const args={session,token,kind,role:kind,path:'/purchases',snapshot,current:()=>true};
+    out.shopper=await shop.handle({...args,
+      send:(code,body)=>code===200&&body.includes(html`href="/purchases?order=${e.ref}">Заказ № ${number}</a>`.content)})&&
+      await shop.handle({...args,purchaseRef:e.ref,
+        send:(code,body)=>code===200&&body.includes('class="order-card"')&&body.includes(html`Заказ № ${number}</h1>`.content)});
   }
   return out;
 }
@@ -245,14 +248,90 @@ function staffLists(index){
       screen(orders).includes('sl-delivery')&&screen(clients).includes('sl-last')
   };
 }
-function onReady(history,status,checkChanges){
+// Run on the already loaded snapshot. Yield between batches, retain no
+// pages, and expose only aggregate counts.
+async function orderCards(base,{store,catalog,cache}){
+  const changes=require('./orderChanges'),index=changes.project(base,store);
+  const view=require('./view'),{html,rub}=view.helpers,customer=require('./customerHistory');
+  const {project}=require('./staffOrder'),{order}=require('./staffView');
+  const session={role:'manager',token:randomUUID()},paths=new Set();
+  const out={cards:0,unique:0,repeat:0,editable:0,paymentChanges:0,customers:0,
+    buyerCards:0,breeder:0,owner:0,lines:0,photos:0,buyerPhotos:0,diagnostics:0,mismatch:0,errors:0};
+  const snapshot=catalog?.(),samples=new Set();
+  const photos=page=>page.match(/class="shop-thumb"><img /g)?.length||0;
+  const diagnostics=page=>/id="(?:reconcile|invoice)"|Обмен с 1С|Сверить счёт|Сверить оплату|Сверить сумму|Проверить обмен с 1С|Проверить документ перед обработкой|Сверить отгрузку|Нет сверки/.test(page);
+  const verify=(page,p)=>page.split('class="order-card"').length===2&&
+    page.includes(html`<h1>Заказ № ${p.number}</h1>`.content)&&page.includes(html`${p.status}</span>`.content)&&
+    (p.total==null||page.includes(rub(p.total)))&&page.includes(html`<dd>${p.pay}</dd>`.content);
+  const yieldLoop=()=>new Promise(resolve=>setImmediate(resolve));
+  for(const e of index.visible){
+    try{
+      const p=require('./staffList').project(e,index,session.role),row=order(p).content;
+      const original=base.byId.get(e.ref)?.row;
+      const state=original?changes.site(store,original):require('./orderActions').archive(e);
+      const body=original?view.detail({row:{...e.row,training:false},original,edit:state?.canPay?{...state,options:[]}:state,
+        uid:e.uid,staffEntry:p,token:session.token,role:session.role,snapshot}):views.archive(e,index,session,'',snapshot).content;
+      out.lines+=e.lines.length;
+      out.photos+=photos(body);
+      if(cache&&samples.size<3){
+        const id=body.match(/src="\/catalog-photo\/([a-f0-9]{32})\/160\.webp"/)?.[1];
+        if(id)samples.add(id);
+      }
+      if(diagnostics(body)||diagnostics(row))out.diagnostics++;
+      paths.add(p.path);
+      out.cards++;
+      const edit=body.includes('?edit='),payment=body.includes('class="oc-payment"'),again=body.includes('Повторить заказ');
+      if(edit)out.editable++;
+      if(payment)out.paymentChanges++;
+      if(again)out.repeat++;
+      if(!verify(body,p)||!row.includes(html`href="${p.path}"`.content)||edit!==!!state?.canEdit||
+         payment!==!!state?.canPay||again!==!!state?.canRepeat)out.mismatch++;
+    }catch{out.errors++}
+    if((out.cards+out.errors)%30===0)await yieldLoop();
+  }
+  out.unique=paths.size;
+  for(const [uid,user] of index.users){
+    if(!index.forUser(uid).length)continue;
+    const role=user.role||'breeder';
+    if(!roles.shopper(role))continue;
+    try{
+      const records=purchases(index,uid,snapshot),own={role,token:session.token,purchases:records};
+      const list=customer.view(own,role,snapshot).content;
+      out.customers++;
+      for(const item of records){
+        const e=index.byId.get(item.ref),p=project(e,index);
+        const page=customer.card(own,item,role,snapshot).content;
+        if(!list.includes(html`href="${customer.path(item)}"`.content)||
+          e.uid!==uid||!verify(page,p)||page.includes('/manager/')||page.includes('/history/')||
+          page.includes('name="action" value="repeatPurchase"')!==!!customer.repeatable(own,item))out.mismatch++;
+        if(diagnostics(page))out.diagnostics++;
+        out.buyerCards++;
+        out.buyerPhotos+=photos(page);
+        if(user.role===role)out[role]++;
+      }
+    }catch{out.errors++}
+    await yieldLoop();
+  }
+  if(cache){
+    out.samples=samples.size;
+    out.loaded=0;
+    for(const id of samples){
+      try{if((await cache.get(snapshot,id,160))?.bytes?.length)out.loaded++}catch{out.errors++}
+    }
+  }
+  return out;
+}
+function onReady(history,status,checkChanges,options){
   let attempts=0,listed=false;
   const timer=setInterval(()=>{
     try{
       const s=status(),index=s.readOnly&&s.matched&&history.current();
       attempts++;
-      if(!index&&attempts<60)return;
+      if((!index||options&&!options.catalog()?.readOnly)&&attempts<60)return;
       if(!listed)console.log('Shadow staff lists '+JSON.stringify(index?staffLists(index):{ready:false}));
+      if(!listed&&index&&options)orderCards(index,options)
+        .then(r=>console.log('Shadow unified cards '+JSON.stringify(r)))
+        .catch(()=>console.warn('Shadow unified cards check failed'));
       listed=true;
       const probe=index&&checkChanges?.();
       if(checkChanges&&!probe&&attempts<60)return;
@@ -266,4 +345,4 @@ function onReady(history,status,checkChanges){
   timer.unref();
   return ()=>clearInterval(timer);
 }
-module.exports={check,staffLists,onReady};
+module.exports={check,staffLists,onReady,orderCards};

@@ -64,6 +64,9 @@ test('Подтверждённый покупатель, питомник, те�
   assert.equal(p.pay,'Нет данных');
   for(const q of ['ЖЕЛТЫЕ звезды','8 (900) 000-00-08','+79000000009','Мира 4','Москва Ольга'])assert.ok(matches(p,q),q);
   assert.ok(!matches(p,'9176'));
+  // A customer showing their history must not reset a staff member's search.
+  project(idx.visible[0]);
+  assert.ok(matches(p,'+79000000009'));
   const other=site({addr:null,address:'ул. Цветочная, 5, кв. 9, домофон 01',date:'2026-02-30'});
   const n=project(snapshot([other]).visible[0]);
   assert.equal(n.address,'ул. Цветочная, 5');

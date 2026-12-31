@@ -260,9 +260,18 @@ function openStore(file,secret){
         .run(seal('desk-trial/'+prior.id,saved),prior.id).changes===1;
     });
   }
-  function trials(){
-    return sql('SELECT id,data FROM desk_trials ORDER BY created DESC LIMIT 15').all()
-      .map(r=>open('desk-trial/'+r.id,r.data));
+  function readTrials(limit,include){
+    const rows=[];
+    for(const r of sql('SELECT id,data FROM desk_trials ORDER BY created DESC,rowid DESC LIMIT ?').iterate(limit)){
+      const record=open('desk-trial/'+r.id,r.data);
+      if(include(record))rows.push(record);
+    }
+    return rows;
+  }
+  const trials=()=>readTrials(15,()=>true);
+  function staffTrials(role){
+    const {staff,visible}=require('./roles');
+    return staff(role)?readTrials(-1,r=>visible(r,role)):[];
   }
   function trial(id){
     const r=sql('SELECT data FROM desk_trials WHERE id=?').get(id);
@@ -300,7 +309,7 @@ function openStore(file,secret){
     }
   };
   const sessions=require('./sessions').vault(db,{seal,open,hash});
-  return {sessions,profiles,changes,saveTrial,reviseTrial,trials,trial,customerTrials,pin,page,publish,next,reconcile,list,status,draft,bind,get:getRow,currentOrders,
+  return {sessions,profiles,changes,saveTrial,reviseTrial,trials,staffTrials,trial,customerTrials,pin,page,publish,next,reconcile,list,status,draft,bind,get:getRow,currentOrders,
     get orderRevision(){return orderRevision},clear:()=>db.exec('DELETE FROM incoming'),
     history:id=>sql('SELECT * FROM versions WHERE id=? ORDER BY version DESC LIMIT 50').all(id).map(decode),
     close:()=>db.close()};

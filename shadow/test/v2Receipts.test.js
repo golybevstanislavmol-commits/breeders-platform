@@ -7,7 +7,7 @@ const bcrypt=require('bcryptjs');
 const access=require('../liveAccess');
 const {stamp}=require('../history');
 const {install}=require('../v2Ledger');
-const {recent,receipt,recentBlock}=require('../v2Receipts');
+const {buyerHistory,staffHistory,receipt}=require('../v2Receipts');
 const {openMemory}=require('../v2Memory');
 
 test('V2. Выдача заказа только владельцу и ответственным сотрудникам',async t=>{
@@ -61,13 +61,17 @@ test('V2. Выдача заказа только владельцу и отве�
   await insert(101,key,2,4,details);
   await insert(102,other,6,5,{...details,onec_manager_id:6,buyer_phone:phone(5),recipientPhone:phone(5),
     method:'delivery',city:'Казань',street:'Пример 2'},null);
-  await insert(103,delegated,1,5,{...details,onec_manager_id:6,buyer_phone:phone(5),recipientPhone:phone(5),payment:'qr_cash'});
+  await insert(103,delegated,1,5,{...details,onec_manager_id:6,buyer_phone:phone(5),recipientPhone:phone(5),payment:'qr_cash',
+    pickup_location:{city:'Казань',address:'Пункт выдачи 5'}});
   const token='p'.repeat(43),link='https://ll-shadow-production.up.railway.app/v2/pay/'+token;
   let calls=[];
   const offer={url:link,amount:4007000,total:4008500,paid:1500,expiresAt:Date.now()+86400000};
   const bank={offer:async(client,id)=>{assert.equal(client,db);calls.push(id);return offer}};
   const load=(who,k=key,service=bank)=>receipt(db,who,k,env,'csrf_token',service,'payment-nonce');
 
+  const index=require('../history').compile({customers:[4,5].map(id=>({
+    id,phone:phone(id),role:id===4?'breeder':'owner',name:'Имя '+id
+  })),orders:[],contacts:[],managers:[]},{profiles:new Map(),currentOrders:()=>[]});
   await t.test('URL без авторизации, чужой заказ, учебные логины и подмена роли не раскрывают данные или ссылку',async()=>{
     for(const who of [null,owner,stranger,{role:'manager',identity:{id:'shadow.manager',role:'manager'}},
       {...buyer,role:'owner'},{...buyer,identity:{...buyer.identity,customerId:5}},
@@ -79,7 +83,7 @@ test('V2. Выдача заказа только владельцу и отве�
     assert.equal(await load(buyer,101),null);
     assert.equal(await load(manager,other),null);
     assert.equal(await load(author,other),null);
-    assert.deepEqual(await recent(db,null,env),[]);
+    assert.equal(await buyerHistory(db,null,index,env),index);
     assert.deepEqual(calls,[]);
   });
 
@@ -88,7 +92,8 @@ test('V2. Выдача заказа только владельцу и отве�
     assert.equal(order.total_cents,4008500);
     assert.equal(order.path,'/v2/orders/'+key);
     assert.equal(order.count,5);
-    assert.match(rendered,/KM-000101/);
+    assert.match(rendered,/<h1>Заказ № 101<\/h1>/);
+    assert.doesNotMatch(rendered,/KM-000101/);
     assert.match(rendered,/Корм &lt;для кошек&gt;/);
     assert.match(rendered,/Варшавка|Тестовая, 1/);
     assert.match(rendered,/40\s085 ₽/);
@@ -107,7 +112,7 @@ test('V2. Выдача заказа только владельцу и отве�
   await t.test('Автор заказа и назначенный сотрудник видят обработку и экранированный комментарий',async()=>{
     for(const who of [author,manager]){
       const {rendered}=await load(who);
-      assert.match(rendered,/Обмен с 1С/);
+      assert.doesNotMatch(rendered,/Обмен с 1С|Причина проверки|сверк/);
       assert.match(rendered,/только для отдела &lt;script&gt;/);
       assert.match(rendered,/Выбрано по сериям · 2 шт/);
       assert.match(rendered,/aria-current="page" data-section="orders"/);
@@ -123,6 +128,7 @@ test('V2. Выдача заказа только владельцу и отве�
   await t.test('Администратор в выбранной роли получает лишь доступные ей заказы',async()=>{
     assert.equal(await load(act('manager')),null);
     assert.equal((await load(act('manager'),delegated)).order.id,103);
+    assert.doesNotMatch((await load(act('manager'),delegated)).rendered,/Обмен с 1С|Причина проверки/);
     assert.equal((await load(act('breeder',4))).order.id,101);
     assert.equal(await load(act('breeder',4),delegated),null);
     const expired=act('breeder',4);expired.customer.stamp='stale';
@@ -151,34 +157,37 @@ test('V2. Выдача заказа только владельцу и отве�
     await db.query("UPDATE v2.queue SET state='done' WHERE order_id=101 AND target='onec'");
     await db.query("INSERT INTO v2.queue(order_id,target,state,job_key,reason) VALUES(101,'bank','done','bank/101','bank_paid')");
     const card=await load(buyer,key,null);
-    assert.match(card.rendered,/Передан в 1С/);
+    assert.match(card.rendered,/В обработке/);
+    assert.doesNotMatch(card.rendered,/Передан в 1С|Обмен с 1С|сверк/);
     assert.match(card.rendered,/Подтверждена банком/);
     assert.doesNotMatch(card.rendered,/Перейти к оплате/);
   });
 
-  await t.test('Последние заказы в обратном порядке, без персональных данных и внутренних комментариев',async()=>{
-    const list=await recent(db,owner,env);
-    assert.deepEqual(list.map(x=>x.id),[103,102]);
-    assert.equal(list[1].fee_cents,null);
-    assert.doesNotMatch(JSON.stringify(list),/Тестовая|Покупатель|только для отдела|7900000/);
-    const block=recentBlock(list).content;
+  await t.test('Единый список в обратном порядке, без чужих заказов и внутренних комментариев',async()=>{
+    const list=await buyerHistory(db,owner,index,env);
+    const rows=require('../history').purchases(list,5,null);
+    assert.deepEqual(rows.map(x=>x.ref),['v103','v102']);
+    assert.equal(rows[1].provisional,true);
+    assert.match(rows[0].address,/Пункт выдачи 5/);
+    assert.doesNotMatch(JSON.stringify(rows),/Тестовая|Покупатель|только для отдела|7900000/);
+    const block=require('../customerHistory').view({role:'owner',purchases:rows},'owner').content;
     assert.ok(block.includes('/v2/orders/'+other));
     assert.ok(!block.includes('/v2/orders/'+key));
     assert.match(block,/Без доставки/);
-    assert.equal(recentBlock([]).content,'');
-    assert.deepEqual((await recent(db,manager,env)).map(x=>x.id),[101]);
-    assert.deepEqual((await recent(db,buyer,env)).map(x=>x.id),[101]);
+    assert.deepEqual((await staffHistory(db,manager,index,env)).visible.map(x=>x.ref),['v101']);
+    assert.deepEqual((await buyerHistory(db,buyer,index,env)).visible.map(x=>x.ref),['v101']);
     await db.query('UPDATE users SET staff_epoch=staff_epoch+1 WHERE id=3');
-    assert.deepEqual(await recent(db,manager,env),[]);
+    assert.equal(await staffHistory(db,manager,index,env),index);
     assert.equal(await load(manager),null);
   });
 
-  await t.test('Причины проверки доставки и маршрут видны только сотруднику. Дата согласования видна и покупателю',async()=>{
+  await t.test('Сверка только у администратора. Сотрудник видит маршрут, покупатель — дату',async()=>{
+    const administrator=access.orderScope({identity:admin,role:'admin'});
     const route='Западный <рейс>',warehouseRef=randomUUID();
     const delivery={...details,method:'delivery',route,warehouseRef,date:'2031-11-23',requestedDate:true};
     const pending=async(id,d,fee,reason='delivery_review')=>{
       const locator=randomUUID();
-      await insert(id,locator,2,4,d,fee);
+      await insert(id,locator,2,4,{...d,onec_manager_id:1},fee);
       await db.query("UPDATE v2.queue SET state=$2,reason=$3 WHERE order_id=$1 AND target='onec'",
         [id,reason==='delivery_review'?'held':'review',reason]);
       return locator;
@@ -186,7 +195,8 @@ test('V2. Выдача заказа только владельцу и отве�
     const paid=await pending(104,delivery,32000);
     const staff=(await load(author,paid,null)).rendered;
     assert.match(staff,/Маршрут<\/dt><dd>Западный &lt;рейс&gt;/);
-    assert.match(staff,/Причина проверки[\s\S]*Желаемая дата доставки не подтверждена\. Оплата доставки требует сверки\./);
+    assert.doesNotMatch(staff,/Причина проверки|сверк|Обмен с 1С/);
+    assert.match((await load(administrator,paid,null)).rendered,/Причина проверки[\s\S]*Желаемая дата доставки не подтверждена\. Оплата доставки требует сверки\./);
     assert.doesNotMatch(staff,/Тариф доставки не подтверждён|Склад заказа не указан|delivery_review/);
     for(const who of [buyer,act('breeder',4)]){
       const {rendered,order}=await load(who,paid,null);
@@ -195,13 +205,15 @@ test('V2. Выдача заказа только владельцу и отве�
       assert.ok(!rendered.includes(warehouseRef));
     }
     const missing=await pending(105,{...delivery,requestedDate:false,date:'',warehouseRef:null,orderWarehouse:''},null);
-    const check=(await load(author,missing,null)).rendered;
+    const check=(await load(administrator,missing,null)).rendered;
+    assert.doesNotMatch((await load(author,missing,null)).rendered,/Причина проверки|Обмен с 1С/);
     assert.match(check,/Склад заказа не указан\. Дата доставки не согласована\. Тариф доставки не подтверждён\./);
     assert.doesNotMatch(check,/Оплата доставки требует сверки/);
     const unrelated=await pending(106,delivery,0,'ONEC_INTERRUPTED');
-    assert.doesNotMatch((await load(author,unrelated,null)).rendered,/Причина проверки|ONEC_INTERRUPTED/);
+    assert.doesNotMatch((await load(administrator,unrelated,null)).rendered,/Причина проверки|ONEC_INTERRUPTED/);
     const pickup=await pending(107,details,0,'ONEC_WAREHOUSE');
-    const warehouse=(await load(author,pickup,null)).rendered;
+    const warehouse=(await load(administrator,pickup,null)).rendered;
+    assert.doesNotMatch((await load(author,pickup,null)).rendered,/Проверьте привязку|Обмен с 1С/);
     assert.match(warehouse,/Проверьте привязку склада заказа/);
     assert.doesNotMatch(warehouse,/Дата доставки не согласована|ONEC_WAREHOUSE/);
   });

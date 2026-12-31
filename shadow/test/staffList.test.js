@@ -61,3 +61,91 @@ test('Список безопасно выводит адрес до дома и
  assert.ok(report.render&&report.clientSearch&&report.orderSearch&&report.filter);
  assert.doesNotMatch(JSON.stringify(report),/79000|Лесная|Лапы/);
 });
+
+test('Черновики входят в поиск, даты и пагинацию. Заявки без цен не считаются заказами',async t=>{
+ const {randomUUID,randomBytes}=require('node:crypto');
+ const store=require('../store').openStore(':memory:',randomBytes(32).toString('base64url'));
+ t.after(()=>store.close());
+ const {index}=fixture(),u=index.cards.get(1);
+ function save(extra={}){
+  const id=randomUUID();
+  assert.equal(store.saveTrial({id,reviewRole:'manager',buyerSubject:'u1',phone:u.phone,buyer:u.name,
+   items:[{name:'Корм',qty:1,unit:250000}],total:2600,
+   details:{kind:'breeder',payment:'online',method:'delivery',orderWarehouse:'Варшавка',feeCents:10000,
+     deskDate:'2031-04-29',street:'Тестовая 7',flat:'нет в списке',onec_manager_id:10},...extra}),true);
+  return id;
+ }
+ const old=save(),app=save({draft:true}),admin=save({reviewRole:'admin'}),lead=save({reviewRole:'lead'});
+ for(let i=0;i<17;i++)save();
+ assert.equal(store.trials().length,15);
+ assert.ok(!store.trials().some(r=>r.id===old));
+ const trials=store.staffTrials('admin');
+ assert.equal(trials.length,21);
+ assert.equal(store.staffTrials('lead').length,20);
+ assert.equal(store.staffTrials('manager').length,19);
+ assert.deepEqual(store.staffTrials('owner'),[]);
+ // Exercise the role check inside the list as well as in storage.
+ const run=(body={},role='manager')=>select({kind:'orders',index,trials:[...trials,trials[0]],
+   session:{...session,role},now,state:read(body,'orders')});
+ const result=run();
+ assert.equal(result.total,50);
+ assert.equal(result.counts.active,31);
+ assert.deepEqual(result.applications.map(r=>r.id),[app]);
+ assert.equal(run({page:2}).rows.length,20);
+ assert.equal(run({},'lead').total,51);
+ assert.equal(run({},'admin').total,52);
+ const filters=JSON.stringify({status:['Черновик'],warehouse:['Москва'],due:'2031-04-29',payMethod:['По ссылке']});
+ const list=run({filters,q:u.phone,scope:'mine'}).rows;
+ assert.equal(list.length,18);
+ assert.ok(list.every(r=>r.subject==='u1'&&r.pay==='Не запрошена'&&r.total===260000&&!r.active&&!r.action&&!r.number));
+ assert.equal(index.forUser(1).length,1);
+ assert.equal(index.visible.length,32);
+ const data=await handle({kind:'orders',index,trials,session,post:true,b:{filters},send:(code,body)=>body});
+ assert.equal(data.split('/manager/v2-orders/'+old).length,2);
+ assert.ok(data.includes('/manager/v2-orders/'+app));
+ assert.ok(!data.includes(admin)&&!data.includes(lead));
+ assert.doesNotMatch(data,/нет в списке|Черновики заказов и заявок|Сайт — 1С|name="source"/);
+ assert.match(data,/Заявки без цен · 1/);
+});
+
+test('Список, кабинет и сводка используют одни номера, итоги и ссылки с учётом прав',()=>{
+ const {index}=fixture(),u=index.cards.get(1);
+ const {randomUUID}=require('node:crypto');
+ const key=randomUUID(),doc=randomUUID();
+ const record={id:101,user_id:u.id,kind:u.role,status:'new',number:'KM-000101',checkout_key:key,
+   total_cents:12345,fee_cents:0,created_at:'2026-12-31T08:00:00Z',doc_ref:doc,doc_number:'00УТ-000333',
+   details:{version:2,kind:u.role,buyer_phone:u.phone,managerName:'Иван',payment:'online',feeCents:0},
+   lines:[{name:'Товар',unit:12345,qty:1}]};
+ const {merge}=require('../staffHistory');
+ const describe=row=>({...row,label:'Новый',path:'/v2/orders/'+row.checkout_key});
+ const merged=merge(index,[record,record],describe);
+ assert.equal(merged.visible.length,index.visible.length+1);
+ assert.equal(merged.forUser(u.id).length,2);
+ assert.equal(merge(merged,[record],describe).visible.length,merged.visible.length);
+ const draft=randomUUID(),hidden=randomUUID();
+ const trials=[{id:draft,created:'2027-01-01',reviewRole:'manager',buyer:'Клиент',buyerSubject:'u1',
+   phone:u.phone,items:[{qty:1}],details:{feeCents:0},total:123},
+   {id:hidden,created:'2027-01-02',reviewRole:'admin',buyer:'Скрытый клиент',total:12}];
+ const role='lead',opts={index:merged,store:{orderRevision:2},session:{role},partial:true,trials,
+   send:(code,body)=>{assert.equal(code,200);return body}};
+ const page=select({...opts,kind:'orders',state:read({},'orders')});
+ assert.equal(page.total,34);
+ const paths=['/manager/v2-orders/'+draft,'/v2/orders/'+key,'/orders/100'];
+ assert.deepEqual(page.rows.slice(0,3).map(r=>r.path),paths);
+ const cabinet=require('../dashboard').show({...opts,path:'/account',profile:{role,token:'token'}});
+ const team=require('../cabinets').team({...opts,status:{source:'ready'}});
+ for(const body of [cabinet,team]){
+  for(const path of paths)assert.equal(body.split('href="'+path+'"').length,2);
+  assert.ok(body.indexOf(paths[0])<body.indexOf(paths[1])&&body.indexOf(paths[1])<body.indexOf(paths[2]));
+  assert.match(body,/№ 101 — 333/);
+  assert.match(body,/123,45 ₽/);
+  assert.match(body,/Часть заказов временно недоступна/);
+  assert.ok(!body.includes(hidden));
+  assert.doesNotMatch(body,/Скрытый клиент|00УТ-000333|KM-000101|undefined/);
+ }
+ assert.match(cabinet,/Всего заказов · 34/);
+ assert.match(team,/Всего<strong>34<\/strong>/);
+ assert.match(team,/В работе<strong>32<\/strong>/);
+ assert.ok(cabinet.includes('/manager/v2-orders/new?repeat=v2-'+key));
+ assert.doesNotMatch(team,/Клиент 0|7900000/);
+});

@@ -11,7 +11,7 @@ const bundle=names=>sheets.filter(([name])=>!names||names.includes(name)).map(([
 const css=bundle();
 // A late font swap can wrap a title or a price and move every following
 // button between pointerdown and pointerup. Prefer the cached face here.
-const purchases=bundle(['style','shop','shell','theme','actingView','layout'])
+const purchases=bundle(['style','shop','shell','theme','actingView','layout','staffList'])
   .replaceAll('font-display:swap','font-display:optional');
 const purchasesHash=createHash('sha256').update(purchases).digest('base64');
 module.exports={css,purchases,purchasesHash};

@@ -1,6 +1,6 @@
 'use strict';
 const {randomUUID,createHash}=require('node:crypto');
-const {html,frame,rub,time,customerSections}=require('./view').helpers;
+const {html,frame,rub,customerSections}=require('./view').helpers;
 const {ADDR_FIELDS}=require('../src/checkoutFields');
 const mail=require('./notificationEmail');
 const {normalize}=require('./deskPhone');
@@ -31,7 +31,7 @@ function size(session,kind=session?.role){
 }
 function last(session){
   if(!Object.hasOwn(kinds,session?.role)||session.shop&&session.role!==session.shop.kind)return null;
-  const purchase=history.purchases(session)[0]||!session.readOnly&&session.shop?.history?.find(row=>!row.mirrored);
+  const purchase=history.purchases(session,{drafts:true})[0];
   if(!purchase)return null;
   const {number,date,total,receiving,payment,repeatKey,items}=purchase;
   return {number,date,total,receiving,payment,repeatKey,
@@ -231,22 +231,6 @@ function checkoutView({cart,kind,hidden,quote,values={},addresses=[],addressCity
     </div>
     ${nonce&&scripts.map(name=>html`<script src="/${name}.js?v=${name==='shopCheckout'?3:2}" nonce="${nonce}" defer></script>`)}`;
 }
-function purchasesView(drafts,kind,hidden){
-  if(!drafts.length)return html`<section class="panel"><h2>Покупок пока нет</h2>
-    <p><a href="/catalog?kind=${kind}">В каталог</a></p></section>`;
-  return html`<p>Черновики доступны до выхода из кабинета или завершения сеанса.</p>
-    ${drafts.map(r=>html`<article class="panel shop-history">
-      <div class="heading"><h2>${history.title(r)}</h2><span class="tag">${history.status(r)}</span></div>
-      <p>${time(r.date)} · ${r.receiving} · ${r.paymentLabel||payments[r.payment]}</p>
-      ${r.feeCents===null?html`<p>Стоимость доставки уточнит менеджер.</p>`:r.feeCents>0&&html`<p>Доставка · ${rub(r.feeCents)}</p>`}
-      ${summary(r.items,r.total,kind,r.point,r.feeCents===null?'Итого без доставки':'Итого')}
-      <form class="shop-repeat" method="post" action="/cart">
-        ${hidden}${field('id',r.number)}${field('key',r.repeatKey)}
-        <button name="action" value="repeat">Повторить заказ</button>
-        <small>Перенесём доступные товары в корзину по текущим ценам.</small>
-      </form>
-    </article>`)}`;
-}
 function allowed(b,fields){
   return Object.keys(b).every(k=>k==='token'||k==='kind'||fields.includes(k));
 }
@@ -274,7 +258,7 @@ function repeatPurchase(state,order,snapshot,products,kind){
   delete state.undo;
   if(!order.mirrored)order.repeatKey=randomUUID();
   delete state.quote;
-  state.notice=html`<p class="shop-notice" role="status">Перенесено позиций из заказа № ${order.number} ·
+  state.notice=html`<p class="shop-notice" role="status">Перенесено позиций из заказа № ${order.displayNumber||order.number} ·
     ${rows.length-skipped.length} из ${rows.length}.
     ${order.mirrored&&'Проверьте текущие цены и наличие перед оформлением.'}
     ${changed&&'Цены изменились. Проверьте новую сумму.'}
@@ -344,7 +328,7 @@ async function prepare(b,quote,cart,desk,personal){
     ...(pickup?{point:point.point,receiving:'Самовывоз · '+warehouseLabel(point.point),
       pickup:{city:point.city,address:point.address,hours:point.hours}}:{destination,receiving:'Курьером · '+fields.city})};
 }
-async function handle({session,orderAccess,orders,role,kind,path,post,b,snapshot,availability,checkout,desk,sid,send,redirect,current,cityNonce,storage,cartUpdate,catalogAction,rememberAddress,notification}){
+async function handle({session,orderAccess,orders,role,kind,path,post,b,snapshot,availability,checkout,desk,sid,send,redirect,current,cityNonce,storage,cartUpdate,catalogAction,rememberAddress,notification,purchaseRef,partial}){
   const working=!!(orderAccess&&orders);
   const active=()=>current()&&Object.hasOwn(kinds,kind)&&role===kind&&session.role===kind&&
     (!session.shop||session.shop.kind===kind);
@@ -356,13 +340,14 @@ async function handle({session,orderAccess,orders,role,kind,path,post,b,snapshot
     <div class="heading"><h1>${title}</h1></div>
     ${error&&html`<p role="alert">${error}</p>`}${content}</div>`,session.token,false,role,counts(session,snapshot,currentCart))):send(403);
   if(!post&&path==='/purchases'){
-    const trials=session.readOnly?[]:state.history.filter(row=>!row.mirrored);
-    const body=purchasesView(trials,kind,hidden);
-    const open=state.showTrial;
-    delete state.showTrial;
-    const recent=working&&await orders.recent(orderAccess);
-    return page('Мои заказы',session.purchases||state.history.some(row=>row.mirrored)?
-      history.view(session,kind,snapshot,hidden,{recent,trials:trials.length>0&&{count:trials.length,body,open}}):working?recent:body);
+    let body;
+    if(purchaseRef!=null){
+      const order=history.find(session,purchaseRef);
+      if(!order)return send(404,'Заказ не найден.','text/plain');
+      if(order.origin==='v2')return redirect(order.path);
+      body=history.card(session,order,kind,snapshot);
+    }else body=history.view(session,kind,snapshot,partial);
+    return send(200,frame('Мои заказы',body,session.token,false,role,counts(session,snapshot)));
   }
   const repeatDocument=post&&path==='/cart'&&b.action==='repeatPurchase';
   const repeating=repeatDocument||post&&path==='/cart'&&b.action==='repeat';
@@ -575,7 +560,6 @@ async function handle({session,orderAccess,orders,role,kind,path,post,b,snapshot
     remember();
     state.lines.clear();
     delete state.undo;
-    state.showTrial=true;
     delete state.quote;
     storage?.save();
     return redirect('/purchases');
@@ -594,4 +578,4 @@ function counts(session,snapshot,priced){
   }
   return {cart,total,favorites:session?.favorites?.length||0};
 }
-module.exports={handle,size,last,counts};
+module.exports={handle,size,last,counts,stockText};

@@ -2,9 +2,10 @@
 // One staff command surface. Imported copies and private trials stay in the
 // encrypted local store. Only a verified V2 order can reach the V2 writer.
 const {createHash}=require('node:crypto');
-const {paymentOption}=require('../src/paymentMethods');
+const {decide,alternatives}=require('./orderActions');
 const {configure}=require('../src/paymentSettings');
 const {amounts}=require('./amount');
+const {ref}=require('../src/onec/identity');
 const {base,buyerOf}=require('./v2Checkout');
 const roles=require('./roles');
 const {eligibility}=require('./siteEligibility');
@@ -32,33 +33,27 @@ function imported(row){
 
 function site(store,row){
   if(!row||!store.changes)return null;
-  const policy=eligibility(row);
   const local=store.changes.get(row.id);
-  if(!local&&!policy.canPay&&!policy.canEdit)
-    return {...policy,source:'site',id:row.id,reason:policy.reason};
+  const policy=eligibility(row,local);
+  policy.canRepeat=policy.canRepeat&&!!buyerOf(row);
+  if(!local&&!policy.canPay&&!policy.canEdit)return {...policy,source:'site',id:row.id};
   const original=imported(row);
   if(!original)return null;
   if(local&&local.origin!==policy.version)
-    return {source:'site',id:row.id,reason:'Исходный заказ изменился. Показана актуальная версия без локальных правок.'};
+    return {source:'site',id:row.id,canRepeat:policy.canRepeat,canPay:false,canEdit:false,
+      reason:'Исходный заказ изменился. Показана актуальная версия без локальных правок.'};
   const record=local?.record||original;
-  if(local&&policy.canEdit&&!require('../src/paymentMethods').onReceipt(record.details.payment)&&
-      record.details.payment!=='online')
-    Object.assign(policy,{canEdit:false,reason:'Для изменения состава нужна сверка предоплаты.'});
-  const version=local?.version||1,amount=Math.round(record.total*100);
-  // A newly priced delivery completes the original provisional amount.
-  if(local?.modifiedContent&&!policy.linked&&policy.canEdit&&policy.paid==null&&record.details.feeCents!=null)
-    Object.assign(policy,{canPay:true,paid:0,reason:''});
-  const due=policy.paid==null?null:amount-policy.paid;
-  return {...policy,source:'site',id:row.id,version,origin:policy.version,record,
-    history:local?.history||[],due,canPay:policy.canPay&&due>0&&record.details.feeCents!=null,
-    local:!!local,sourceRevision:row.revision,modifiedContent:!!local?.modifiedContent};
+  return {...policy,source:'site',id:row.id,version:local?.version||1,origin:policy.version,record,
+    history:local?.history||[],local:!!local,sourceRevision:row.revision,modifiedContent:!!local?.modifiedContent};
 }
 function trial(store,id,role){
   const record=store.trial(id);
   if(!roles.visible(record,role)||record.draft||!record.buyerSubject||!record.details)return null;
-  const due=Math.round(record.total*100);
-  return {source:'trial',id,version:record.version||1,record,canEdit:true,linked:false,
-    canPay:due>0&&record.details.feeCents!==null,paid:0,due,history:record.history||[]};
+  const total=Math.round(record.total*100);
+  const policy=decide({status:record.status??'new',lines:record.items,total,paid:0,due:total,
+    warehouse:record.warehouse_status||record.delivery_status?'locked':'clear',bank:!!record.payment_choice,
+    provisional:record.details.feeCents==null,block:record.details.payment_review?'check':null});
+  return {...policy,source:'trial',id,version:record.version||1,record,linked:false,history:record.history||[]};
 }
 function prepared(orders){
   const state=orders?.health?.();
@@ -79,9 +74,7 @@ async function load(ctx,key){
   if(!state)return null;
   if(!state.canPay)return state;
   const settings=await desk.terms?.settings()||configure({});
-  const options=settings.payments.filter(k=>k!==state.record.details.payment).map(key=>({
-    key,label:paymentOption(settings,key)?.[0],form:settings.onecPaymentForms?.[key]||''
-  })).filter(p=>p.label);
+  const options=alternatives(settings,state.record.details.payment);
   return {...state,options,canPay:!!options.length};
 }
 function descriptor({source,id,version,origin,linked}){
@@ -178,6 +171,14 @@ function display(row,s){
     {...row.order,details:{...row.order.details,payment:d.payment,paymentLabel:d.paymentLabel,onecPaymentForm:d.onecPaymentForm,onecNotes:d.onecNotes}};
   return {...row,order,localChange:true};
 }
+function projectEntry(entry,edit){
+  if(!edit?.local||entry?.origin!=='site'||entry.ref!==String(edit.id))return entry;
+  const row=display(entry.row,edit),order=row.order,d=order.details;
+  const reassigned=order.onec_manager_id!==entry.row.order.onec_manager_id;
+  const manager=edit.modifiedContent&&d.managerName||(!reassigned&&entry.manager)||'';
+  const managerRef=reassigned?ref(d.managerRef):entry.managerRef;
+  return {...entry,row,lines:order.items,total:amounts(order)?.total??null,manager,managerRef};
+}
 function project(index,store){
   if(!index||!store.changes)return index;
   const local=new Map();
@@ -186,12 +187,17 @@ function project(index,store){
     if(e?.origin!=='site')continue;
     const state=site(store,e.row);
     if(!state?.local)continue;
-    const row=display(e.row,state);
-    local.set(id,{...e,row,lines:row.order.items,total:amounts(row.order).total,manager:e.manager||row.order.details.managerName||''});
+    local.set(id,projectEntry(e,state));
   }
   if(!local.size)return index;
   const replace=e=>local.get(e.ref)||e;
   return {...index,byId:new Map([...index.byId,...local]),visible:index.visible.map(replace),
     forUser:uid=>index.forUser(uid).map(replace)};
 }
-module.exports={identifier,descriptor,proof,load,site,access,prepared,revise,payment,display,project};
+// All staff screens use the same per-viewer index. Its local edits and
+// authorised ledger rows must not leak into the shared customer snapshot.
+async function staffHistory(index,ctx){
+  if(!index||!ctx?.orderAccess||!roles.staff(ctx.session?.role)||!ctx.orders?.staffHistory)return index;
+  return ctx.orders.staffHistory(ctx.orderAccess,access(ctx)?project(index,ctx.store):index);
+}
+module.exports={identifier,descriptor,proof,load,site,access,prepared,revise,payment,display,projectEntry,project,staffHistory};

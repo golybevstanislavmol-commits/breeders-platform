@@ -96,10 +96,13 @@ test('В истории цены из заказов, дата, доставка
   assert.equal(history[0].total,18315);
   assert.equal(history[0].items[0].sum,8415);
   const product={id:12,sku:'001',pack:'1 кг',owner:1200000};
-  const markup=historyView(history,role,{products:[product]}).content;
-  for(const part of ['Заказ № 9','Подготовлен','&lt;script&gt;','84,15 ₽','Доставка · 99 ₽','183,15 ₽','/catalog?kind=owner&amp;id=12'])
+  const list=historyView(history,role,{products:[product]}).content;
+  assert.ok(list.includes('/purchases?order=9'));
+  const card=p=>require('../customerHistory').card({readOnly:true,role},history[0],role,{products:[p]}).content;
+  const markup=card(product);
+  for(const part of ['Заказ № 9','Подготовлен','&lt;script&gt;','84,15 ₽','Доставка</dt><dd>99 ₽','183,15 ₽','/catalog?kind=owner&amp;id=12'])
     assert.ok(markup.includes(part),part);
-  assert.doesNotMatch(markup,/<script>|<form|private|Пробный заказ|Повторить|1200000/);
+  assert.doesNotMatch(list+markup,/<script>|<form|private|Пробный заказ|Повторить|1200000/);
   for(const changed of [{sku:'другой'},{pack:'2 кг'}])
-    assert.doesNotMatch(historyView(history,role,{products:[{...product,...changed}]}).content,/href/);
+    assert.doesNotMatch(card({...product,...changed}),/href="\/catalog/);
 });

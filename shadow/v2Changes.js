@@ -4,7 +4,7 @@ const {createHash}=require('node:crypto');
 const {ref}=require('../src/onec/identity');
 const {rub}=require('../src/html');
 const {diff}=require('../src/orderAudit');
-const {paymentOption}=require('../src/paymentMethods');
+const {decide,alternatives}=require('./orderActions');
 const {paymentNotes}=require('../src/onec/paymentNotes');
 const ledger=require('./v2Ledger');
 const orders=require('./v2Orders');
@@ -88,29 +88,34 @@ async function reason(db,o,write){
   return rows.length?blocked:'';
 }
 
-async function read(db,who,key,write){
+async function read(db,who,key,write,{includeNumber=false,editable=true}={}){
   if(!who?.staff||!ref(key))return null;
-  const {ownerSQL}=require('./v2Receipts');
-  const {rows:[o]}=await db.query(`SELECT o.* FROM v2.orders o WHERE ${ownerSQL(who)}
+  const {ownerSQL,docJoin,documentsAvailable}=require('./v2Receipts');
+  // A repeat needs the same number pair as the receipt. A ledger restored
+  // before the exchange workers were installed has no document table.
+  const documents=includeNumber&&await documentsAvailable(db);
+  const {rows:[o]}=await db.query(`SELECT o.*${documents?',doc.number AS doc_number':''}
+    FROM v2.orders o ${documents?docJoin:''} WHERE ${ownerSQL(who)}
     AND o.checkout_key=$2 ${write?'FOR UPDATE OF o':'FOR SHARE OF o'}`,[who.id,key]);
   if(!o)return null;
   const {rows:events}=await db.query(`SELECT version,after_hash,created_at AS at,actor_name AS actor,label
     FROM v2.order_changes WHERE order_id=$1 ORDER BY version DESC`,[o.id]);
   const version=events[0]?.version||1,record=asRecord(o,version);
   const history=events.map(({at,actor,label})=>({at,actor,label}));
-  const issue=events.length&&events[0].after_hash!==o.request_hash?stale:await reason(db,o,write);
-  const canEdit=!issue&&o.items.length<=100,options=[];
+  const issue=!editable||includeNumber&&!documents?'Обработка заказов временно недоступна.':
+    events.length&&events[0].after_hash!==o.request_hash?stale:await reason(db,o,write);
+  let options=[];
   if(!issue&&o.fee_cents!=null){
     if(write)await db.query('SELECT pg_advisory_xact_lock_shared(915345, 1)');
     const {settings}=await require('./deskTerms').read(db);
     // The independent 1C worker accepts custom methods only for desk orders.
-    for(const key of settings.payments)if(key!==o.details.payment&&
-        (o.channel==='desk'||['qr_cash','online'].includes(key)))
-      options.push({key,label:paymentOption(settings,key)[0],form:settings.onecPaymentForms?.[key]||''});
+    options=alternatives(settings,o.details.payment,key=>o.channel==='desk'||['qr_cash','online'].includes(key));
   }
-  const model={record,version,linked:false,canEdit,canPay:options.length>0,paid:0,due:o.fee_cents==null?null:Number(o.total_cents),
-    reason:issue||(!canEdit?'В заказе больше 100 позиций. Состав закреплён.':
-      o.fee_cents==null?'Сначала уточните стоимость доставки.':''),options,history};
+  const total=Number(o.total_cents);
+  const actions=decide({status:o.status,lines:o.items,warehouse:issue?'unknown':'clear',bank:false,
+    block:issue?'processing':null,reason:issue,options,paid:0,total,due:total,provisional:o.fee_cents==null});
+  const model={...actions,record,version,linked:false,options,history,number:o.number,buyerId:o.user_id,
+    ...(o.doc_number&&{row:{ut:{number:o.doc_number}}})};
   return {o,model};
 }
 
@@ -118,10 +123,10 @@ async function read(db,who,key,write){
 async function inspect(db,who,key){
   return (await read(db,who,key,false))?.model||null;
 }
-async function load(db,scope,key,env=process.env){
+async function load(db,scope,key,env=process.env,editable=true){
   return ledger.transaction(db,async()=>{
     const who=await require('./v2Receipts').viewer(db,scope,env);
-    return inspect(db,who,key);
+    return (await read(db,who,key,false,{includeNumber:true,editable}))?.model||null;
   });
 }
 
@@ -135,7 +140,7 @@ async function save(db,ctx,env=process.env){
     check(current&&current.model.version===version,stale);
     const {o,model}=current,d=o.details;
     const payment=Object.hasOwn(ctx,'payment');
-    check(payment?model.canPay:model.canEdit,model.reason||'Изменение недоступно.');
+    check(payment?model.canPay:model.canEdit,who.role==='admin'&&model.reason||'Изменение недоступно.');
     const record=payment?model.record:ctx.record;
     const buyer=payment?{id:o.user_id,kind:o.kind,name:d.buyerName,phone:d.buyer_phone}:ctx.buyer;
     check(record?.id===key&&buyer?.id===o.user_id&&buyer.kind===o.kind&&record.buyerSubject===model.record.buyerSubject&&

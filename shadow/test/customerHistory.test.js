@@ -14,11 +14,11 @@ function fixture(role='owner'){
   const p=snapshot.products[0];
   p.breeder=118000;
   const item={id:11,qty:2,unit:90900,sku:p.sku,name:'Корм <архив>',pack:p.pack,brand:p.brand,sum:181800};
-  const doc={mirrored:true,origin:'archive',ref:'a3',number:'УТ-003',date:'2024-03-10T00:00:00Z',
+  const doc={mirrored:true,origin:'archive',ref:'a3',number:'УТ-003',displayNumber:'3',date:'2024-03-10T00:00:00Z',
     total:181800,statusLabel:'Отгружен',payment:'Карта',receiving:'Самовывоз',items:[item],
     reorder:[{p:{id:11,sku:p.sku,name:p.name,pack:p.pack,price:1},qty:2,name:item.name}]};
-  const site={...doc,origin:'site',ref:'100',number:100,date:'2025-01-10T00:00:00Z',statusLabel:'Доставлен'};
-  const direct={...doc,ref:'d4398046511104001',number:'УТ-007',date:'2024-11-10T00:00:00Z',
+  const site={...doc,origin:'site',ref:'100',number:100,displayNumber:'100',date:'2025-01-10T00:00:00Z',statusLabel:'Доставлен'};
+  const direct={...doc,ref:'d4398046511104001',number:'УТ-007',displayNumber:'7',date:'2024-11-10T00:00:00Z',
     statusLabel:'Отменён',items:[{...item,cancelled:true}],reorder:[]};
   const shop={kind:role,lines:new Map(),history:[],sequence:0};
   const session={role,token:randomUUID(),purchases:[doc,site,direct],shop,personal:{entries:[],favorites:[]},
@@ -27,7 +27,7 @@ function fixture(role='owner'){
   const ctx={session,role,kind:role,snapshot,availability:{stocks},current:()=>true,
     send:(status,body)=>({status,body}),redirect:location=>({status:303,location}),
     store:new Proxy({},{get(){assert.fail('No access to the shared order store')}})};
-  const go=(path,b,historyFilter,access)=>handle({...ctx,...access,path,post:!!b,historyFilter,
+  const go=(path,b,purchaseRef,access)=>handle({...ctx,...access,path,post:!!b,purchaseRef,
     b:b&&{token:session.token,kind:role,...b}});
   const repeat=(ref,extra={})=>go('/cart',{action:'repeatPurchase',ref,...extra});
   const account=()=>show({...ctx,path:'/account',profile:session}).body;
@@ -35,41 +35,57 @@ function fixture(role='owner'){
   return {session,doc,site,direct,row,stocks,snapshot,p,account,cards,go,repeat};
 }
 
-for(const kind of ['owner','breeder'])test(kind+' · Все заказы в одной хронологии без источников, отдельно от черновиков',async()=>{
-  const {session,doc,go,account,cards,row}=fixture(kind);
-  const trial={number:1,repeatKey:'trial-key',date:'2026-01-01',items:doc.items,total:doc.total,payment:'online'};
+for(const kind of ['owner','breeder'])test(kind+' · Все заказы и черновики в одной хронологии с единой карточкой',async()=>{
+  const {session,doc,go,account,cards,row,direct}=fixture(kind);
+  const trial={number:1,repeatKey:'trial-key',date:'2025-01-01',items:doc.items,total:doc.total,payment:'online'};
   session.shop.history.push(trial);
+  const url='/v2/orders/'+randomUUID();
+  session.purchases.push({...doc,origin:'v2',ref:'v111',number:'KM-000111',displayNumber:'111 — 735',
+    path:url,date:'2024-12-01'});
   const all=(await go('/purchases')).body;
   assert.match(all,/Сводка заказов/);
-  assert.match(all,/Черновики заказов · 1[\s\S]*Черновик заказа № 1[\s\S]*Не отправлен/);
-  assert.match(all,/Заказ № 100[\s\S]*Заказ № УТ-007[\s\S]*Заказ № УТ-003/);
-  assert.match(all,/Отменён[\s\S]*Позиция отменена/);
-  assert.match(all,/Корм &lt;архив&gt;/);
+  assert.equal((all.match(/<li class="sl-row sl-orders">/g)||[]).length,5);
+  assert.match(all,/Заказ № 100[\s\S]*Черновик заказа № 1[\s\S]*Не отправлен[\s\S]*Заказ № 111 — 735[\s\S]*Заказ № 7[\s\S]*Заказ № 3/);
+  assert.match(all,/Отменён/);
+  assert.ok(all.includes('href="'+url+'"'));
+  assert.equal((await go('/purchases',null,'v111')).location,url);
+  assert.equal((await go('/purchases',null,'v112')).status,404);
   assert.match(all,/1\s818 ₽/);
-  assert.doesNotMatch(all,/1\s270,5 ₽|<архив>|name="ref" value="d7"/);
+  assert.doesNotMatch(all,/1\s270,5 ₽|<архив>|УТ-|KM-|name="ref" value="d4398046511104001"|Черновики заказов ·/);
+  for(const ref of ['a3','100',direct.ref,'t1']){
+    assert.ok(all.includes('href="/purchases?order='+ref+'"'));
+    const {body,status}=await go('/purchases',null,ref);
+    assert.equal(status,200);
+    assert.equal((body.match(/class="order-card"/g)||[]).length,1);
+    assert.match(body,/Корм &lt;архив&gt;/);
+    assert.match(body,/1\s818 ₽/);
+    assert.doesNotMatch(body,/1\s270,5 ₽|<архив>|УТ-|KM-|Менеджер 1С|Изменить заказ/);
+    assert.ok(!body.includes(row.onec_ref));
+    if(ref===direct.ref){
+      assert.match(body,/Отменён[\s\S]*Отменено/);
+      assert.doesNotMatch(body,/repeatPurchase/);
+    }else assert.equal((body.match(/>Повторить заказ</g)||[]).length,1);
+  }
   assert.ok(!all.includes(row.onec_ref));
   assert.equal(last(session).number,100);
-  assert.match(account(),/Черновик заказа № 1[\s\S]*Не отправлен[\s\S]*Заказ № 100[\s\S]*Доставлен/);
+  assert.match(account(),/Заказ № 100[\s\S]*Доставлен[\s\S]*Черновик заказа № 1[\s\S]*Не отправлен[\s\S]*Заказ № 111 — 735/);
   for(const body of [all,account()])assert.doesNotMatch(body,/Пробны[ей] заказ|Теневой режим|Создан в Shadow|Черновик заказа № 100/);
   for(const body of [account(),cards()])assert.match(body,/name="ref" value="100"/);
   for(const body of [all,account()])assert.doesNotMatch(body,/Источник заказа|Архив 1С|Сайт ·|\/purchases\?source=/);
-  const access={orderAccess:{},orders:{recent:async()=>html`<p>Заказ № KM-111</p>`}};
-  for(const filter of ['archive','site','all']){
-    const body=(await go('/purchases',null,filter,access)).body;
-    assert.doesNotMatch(body,/Источник заказа|Архив 1С|Сайт ·|\/purchases\?source=/);
-    assert.match(body,/Черновик заказа № 1/);
-    assert.match(body,/Заказ № KM-111[\s\S]*Заказ № 100[\s\S]*Заказ № УТ-007[\s\S]*Заказ № УТ-003/);
-  }
-  assert.deepEqual(session.purchases.map(o=>o.ref),['a3','100','d4398046511104001']);
+  assert.deepEqual(session.purchases.map(o=>o.ref),['a3','100','d4398046511104001','v111']);
 });
 
-test('Новые заказы не сопровождаются сообщением о пустой истории',async()=>{
-  const {session,go}=fixture();
+test('Новые заказы и неполная выборка не сопровождаются сообщением о пустой истории',async()=>{
+  const {session,go,doc}=fixture();
+  session.purchases=[{...doc,origin:'v2',number:'KM-000111',ref:'v111',displayNumber:'111',path:'/v2/orders/'+randomUUID()}];
+  const page=(await go('/purchases')).body;
+  assert.match(page,/Заказ № 111/);
+  assert.doesNotMatch(page,/Заказов пока нет/);
   session.purchases=[];
-  const access={orderAccess:{},orders:{recent:async()=>html`<p>Заказ № KM-111</p>`}};
-  assert.doesNotMatch((await go('/purchases',null,'archive',access)).body,/Заказов пока нет/);
-  access.orders.recent=async()=>html``;
-  assert.match((await go('/purchases',null,'archive',access)).body,/Заказов пока нет/);
+  assert.match((await go('/purchases')).body,/Заказов пока нет/);
+  const partial=(await go('/purchases',null,null,{partial:true})).body;
+  assert.match(partial,/Часть заказов временно недоступна/);
+  assert.doesNotMatch(partial,/Заказов пока нет|Сводка заказов/);
 });
 
 test('Повтор сайта и обоих архивов использует текущую цену роли, ноль идёт под обеспечение',async()=>{
@@ -121,11 +137,13 @@ test('Отказ при подмене ссылки, полей, роли и т�
   assert.equal((await repeat(doc.ref)).status,503);
   snapshot.stale=false;
   session.purchases.push({...doc});
+  assert.equal((await go('/purchases',null,doc.ref)).status,404);
   assert.equal((await repeat(doc.ref)).status,403);
   session.purchases=[];
   session.shop.history=[doc];
   assert.equal((await repeat(doc.ref)).status,403);
-  assert.doesNotMatch((await go('/purchases')).body,/УТ-003/);
+  assert.doesNotMatch((await go('/purchases')).body,/href="\/purchases\?order=a3"/);
+  assert.equal((await go('/purchases',null,'a3')).status,404);
   assert.equal(last(session),null);
   assert.equal(size(session),0);
 });
@@ -134,7 +152,7 @@ test('В режиме просмотра виден состав заказа, �
   const {session,go,repeat,account,cards}=fixture();
   session.readOnly=true;
   const list=(await go('/purchases')).body;
-  assert.match(list,/УТ-003/);
+  assert.match(list,/Заказ № 3</);
   for(const body of [list,account(),cards()])assert.doesNotMatch(body,/Повторить заказ|Купить снова|repeatPurchase/);
   assert.equal((await repeat('a3')).status,403);
   assert.equal((await go('/cart/add',{id:'11'})).status,403);
@@ -146,13 +164,13 @@ test('Замена открывает каталог только с публи�
   p.brand='Клуб & Ко';
   const line={qty:1,name:'Старая фасовка',p:{id:27,manualPrice:true,brand:p.brand}};
   session.purchases=[{...doc,reorder:[line]}];
-  const body=(await go('/purchases')).body;
+  const body=(await go('/purchases',null,doc.ref)).body;
   assert.ok(body.includes('/catalog?kind=owner&amp;'+new URLSearchParams({brand:p.brand})));
   assert.doesNotMatch(body,/repeatPurchase/);
   line.p.brand='Неизвестная марка';
-  assert.doesNotMatch((await go('/purchases')).body,/Неизвестная марка|brand=/);
+  assert.doesNotMatch((await go('/purchases',null,doc.ref)).body,/Неизвестная марка|brand=/);
   snapshot.stale=true;
-  const pending=(await go('/purchases')).body;
+  const pending=(await go('/purchases',null,doc.ref)).body;
   assert.match(pending,/Обновляем каталог/);
   assert.doesNotMatch(pending,/Подобрать замену|repeatPurchase/);
 });

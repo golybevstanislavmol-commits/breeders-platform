@@ -38,7 +38,8 @@ function statusOf(o){
 }
 const payment={paid:'Оплачен',partial:'Частично оплачен',unpaid:'Не оплачен',extra:'Переплата',review:'Оплата на сверке'};
 function project(entry){
-  if(entry.origin==='site')return {...purchase(entry.row.order),ref:entry.ref,origin:'site'};
+  if(entry.origin==='site'||entry.origin==='v2')return {...purchase(entry.row.order),
+    ref:entry.ref,origin:entry.origin,...(entry.origin==='v2'&&{number:entry.number,path:entry.path})};
   const o=entry.order;
   return {mirrored:true,origin:'archive',ref:entry.ref,number:o.num,date:o.date,status:o.status,statusLabel:entry.statusLabel,
     total:entry.total,receiving:'',payment:payment[o.payment?.state]||'',
@@ -240,10 +241,30 @@ function compile(data,store,profiles=store.profiles){
   return {byId,groups,contacts,users,cards,visible,duplicates,forUser,search,matchPeople,candidates,proof,decide,list,
     direct:data.direct,managers,byManagerRef,owners:data.owners,revision:state.revision};
 }
+function customerOrder(e,match,display=require('./staffOrder').project(e)){
+  // Only copy public display fields. The full staff projection also holds
+  // contacts, internal references, comments and reconciliation data.
+  const {number,status,tone,active,due,requested,method,address,warehouse,payMethod,payLabel,pay,total,provisional}=display;
+  const d=e.row?.order?.details;
+  // A historic telephone match can establish order ownership, not the
+  // identity of a recipient. Keep their street out of the customer's view.
+  const ownAddress=d&&!d.for_other&&!d.recipientOther&&!d.recipientPhone;
+  const source=e.origin==='v2'?e.lines.filter(l=>l.id&&l.packKey):e.lines;
+  const order=project(e);
+  // Only the public product ID can cross the customer boundary. An explicit
+  // null also prevents a weaker SKU fallback if a historical pack changed.
+  if(match?.product)order.items.forEach((item,i)=>{
+    item.photoId=match.product(e.lines[i],e.origin==='archive')?.id??null;
+  });
+  return {...order,displayNumber:number,statusLabel:status,total,provisional,tone,active,due,requested,method,
+    address:method==='Самовывоз'||ownAddress?address:'',warehouse,payMethod,payLabel,pay,
+    reorder:match?match(source,null,e.origin==='archive'):[]};
+}
 function purchases(index,uid,snapshot,preview=false){
   if(!index.users.has(uid)&&!preview)return [];
   const records=index.forUser(uid);
-  const lines=snapshot?.readOnly&&!snapshot.stale?require('./deskRepeat').matcher(snapshot):null;
-  return records.map(e=>({...project(e),reorder:lines?lines(e.lines,null,e.origin==='archive'):[]}));
+  if(!records.length)return [];
+  const match=require('./catalog').ready(snapshot)?require('./deskRepeat').matcher(snapshot):null;
+  return records.map(e=>customerOrder(e,match));
 }
-module.exports={compile,stats,project,purchases,stamp,phoneSet,key};
+module.exports={compile,stats,project,purchases,customerOrder,stamp,phoneSet,key};

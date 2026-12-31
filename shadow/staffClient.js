@@ -10,7 +10,7 @@
  const short=matchMedia('(max-width:720px)');
  let request,timer,counter,delay,serial=0,leaving=false;
  function placeholder(){
-   input().placeholder=short.matches?(root.dataset.kind==='clients'?'Имя, телефон, питомник, № заказа':'№ сайта или 1С, клиент, адрес'):input().getAttribute('aria-label');
+   input().placeholder=short.matches?(root.dataset.kind==='clients'?'Имя, телефон, питомник, № заказа':'№ заказа, клиент, адрес'):input().getAttribute('aria-label');
  }
  short.addEventListener('change',placeholder);placeholder();
  function fields(){

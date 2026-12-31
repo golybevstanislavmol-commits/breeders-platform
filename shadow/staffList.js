@@ -2,6 +2,8 @@
 // Only staff-visible entries can participate in counts, search or pagination.
 const orders=require('./staffOrder');
 const assignment=require('./staffAssignment');
+const roles=require('./roles');
+const {draftEntry}=require('./staffHistory');
 const {stats}=require('./history');
 const collator=new Intl.Collator('ru',{sensitivity:'base',numeric:true});
 const cmp=(a,b)=>collator.compare(a||'',b||'');
@@ -41,14 +43,14 @@ function read(body,kind){
  if(scope==='mine')delete f.owner;
  return {sort,tab,scope,q:q.trim(),page,f};
 }
-function project(e,index){
+function project(e,index,role){
  if(!models.has(e)){
-  const p=orders.project(e,index),who=assignment.order(index,e);
-  const manager=p.manager||who?.name||'';
-  models.set(e,Object.assign(p,{manager,owner:who?.key||noManager,
+  const p=orders.project(e,index);
+  models.set(e,Object.assign(p,{owner:p.owner||noManager,
    day:dateKey(p.date),created:ms(p.date)}));
  }
- return models.get(e);
+ const p=models.get(e);
+ return role!=='admin'&&p.action!==p.operational?{...p,action:p.operational}:p;
 }
 function person(u,index){
  if(!clientStats.has(u)){
@@ -71,7 +73,19 @@ const sortBy={
   count:(a,b)=>b.sales.count-a.sales.count,high:(a,b)=>b.sales.total-a.sales.total
  }
 };
-function select({kind,index,people,session,state,now=Date.now()}){
+const newest=(a,b)=>b.created-a.created||cmp(b.number,a.number)||cmp(a.path,b.path);
+function queue(index,trials,role){
+ const applications=[],drafts=[],seen=new Set();
+ for(const r of trials||[]){
+  if(!roles.visible(r,role)||!r.id||seen.has(r.id))continue;
+  seen.add(r.id);
+  // The storage flag "draft" is reserved for applications without prices.
+  if(r.draft)applications.push(r);
+  else if(!index.byId?.has('d-'+r.id))drafts.push(draftEntry(index,r));
+ }
+ return {rows:drafts.length?index.visible.concat(drafts):index.visible,applications};
+}
+function select({kind,index,people,session,state,trials,now=Date.now()}){
  const clients=kind==='clients',config=definitions[kind],mine=assignment.current(index,session);
  const {q,f,scope,sort,tab}=state;
  const today=dateKey(new Date(now)),tomorrow=dateKey(new Date(now+86400000));
@@ -83,9 +97,9 @@ function select({kind,index,people,session,state,now=Date.now()}){
  const exact=q&&/\d/.test(q)?new Set(index.visible.filter(e=>orders.byNumber(e,q))):null;
  const onlyNumber=exact?.size||/^(?:заказ\s*[№#]|[№#]|(?:00)?ут-)/iu.test(q);
  const found=clients&&q&&!onlyNumber?new Set(index.matchPeople(q,people)):null;
- const hits=[],rows=clients?people:index.visible;
+ const hits=[],{rows,applications}=clients?{rows:people}:queue(index,trials,session.role);
  for(const row of rows){
-  const r=clients?person(row,index):project(row,index);
+  const r=clients?person(row,index):project(row,index,session.role);
   for(const k of keys){
    const v=String(r[k]||unknown);
    if(!choices[k].has(v))choices[k].set(v,k==='owner'?(r.manager||(v===noManager?noManager:'Менеджер без имени')):v);
@@ -103,16 +117,16 @@ function select({kind,index,people,session,state,now=Date.now()}){
  }
  const compare=sortBy[kind][sort];
  hits.sort((a,b)=>compare(a,b)||(clients?cmp(a.name,b.name)||cmp(a.subject,b.subject):
-   b.created-a.created||cmp(b.number,a.number)||cmp(a.path,b.path)));
+   newest(a,b)));
  const size=clients?25:30,pages=Math.ceil(hits.length/size),page=Math.min(state.page,pages||1);
- return {config,kind,state:{...state,page},counts,choices,today,tomorrow,mine,clients,pages,size,total:hits.length,
+ return {config,kind,state:{...state,page},counts,choices,today,tomorrow,mine,clients,pages,size,total:hits.length,applications,
   rows:hits.slice((page-1)*size,page*size)};
 }
 
 
 async function handle(opts){
  const {kind,index,session,post,b,send,current,clientFor,orderCards}=opts;
- if(!require('./roles').staff(session.role))return send(403);
+ if(!roles.staff(session.role))return send(403);
  const state=read(post?{...b,tab:b.pick??b.tab}:null,kind);
  if(!state)return send(422);
  if(!index){
@@ -120,7 +134,7 @@ async function handle(opts){
   return send(503,frame('Клиенты',html`<h1>Клиенты</h1><p role="status">Обновляем данные. Попробуйте снова через минуту.</p>`,session.token,false,session.role));
  }
  const people=kind==='clients'&&require('./clients').directory(index);
- const model=select({kind,index,people,session,state});
+ const model=select({kind,index,people,session,state,trials:opts.trials});
  if(post&&b.preview==='count')return send(200,JSON.stringify({total:model.total}),'application/json');
  const buyers=new Map();
  if(people&&clientFor&&model.rows.length){
@@ -133,4 +147,4 @@ async function handle(opts){
  }
  return send(200,require('./staffView').list(model,{...opts,buyers,direct:index.direct}));
 }
-module.exports={select,read,project,dateKey,handle};
+module.exports={select,read,project,dateKey,handle,queue,newest};

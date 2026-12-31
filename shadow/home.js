@@ -1,7 +1,7 @@
 'use strict';
-const {html,icon,tokenField,rub,time,orderStage,buyerOf}=require('./view').helpers;
-const {amounts}=require('./amount');
-const {summary}=require('./cabinets');
+const {html,icon,tokenField,rub,time}=require('./view').helpers;
+const {repeatRef}=require('./deskRepeat');
+const {summary,feed}=require('./cabinets');
 const roles=require('./roles');
 const history=require('./customerHistory');
 const desk=require('./v2Checkout');
@@ -24,17 +24,15 @@ const dateLabel=value=>{
 const repeat=html`${icon('rotate-ccw',18)} Повторить`;
 function entry({title,sub,url,amount,status,at,action,photos}){
   const color=/отмен|отклон/i.test(status)?'cancelled':/отгружен|доставлен/i.test(status)?'done':'waiting';
+  const caption=html`<b>${title}</b><small>${sub}</small>${photos}`;
   return html`<li class="ll-order-line">
-    <a class="ll-order-link" href="${url}"><b>${title}</b><small>${sub}</small>${photos}</a>
+    ${action?html`<a class="ll-order-link" href="${url}">${caption}</a>`:html`<div class="ll-order-link">${caption}</div>`}
     <strong>${amount}</strong><span class="ll-stage ${color}">${status}</span>
     <time title="${time(at)} МСК">${dateLabel(at)}</time>
     ${action||html`<a class="ll-more" href="${url}">Подробнее ${icon('chevron-right',15)}</a>`}
   </li>`;
 }
-function staffOrders(profile,index,store,nonce){
-  // Use the same ordered, deduplicated view as the archive. Never persist this
-  // index in a session, which can easily outlive several mirror refreshes.
-  const recent=index?.visible?.slice(0,3)??summary(store).recent.slice(0,3).map(r=>({row:store.get(r.id)}));
+function staffOrders(profile,recent,nonce){
   return html`<div class="ll-order-head"><h2>Последние заказы</h2>
     <form class="ll-find-order" action="/search" method="post" role="search" autocomplete="off">
       ${tokenField(profile.token)}<button aria-label="Найти заказ">${icon('search')}</button>
@@ -42,28 +40,21 @@ function staffOrders(profile,index,store,nonce){
     </form>${nonce&&html`<script src="/deskPhone.js" nonce="${nonce}" defer></script>`}
   </div>
   ${!recent.length&&html`<p>Здесь появятся новые заказы после обновления данных.</p>`}
-  <ul>${recent.map(e=>{
-    const url='/manager/v2-orders/new?repeat=';
-    if(e.origin==='archive'){
-      const canRepeat=e.uid&&index.cards.has(e.uid)&&e.lines.some(l=>!l.cancelled);
-      return entry({title:e.order.name||e.order.kennel||'Покупатель не указан',sub:'№ '+e.number,
-        url:'/history/'+e.ref,amount:rub(e.total),at:e.date,status:e.statusLabel,
-        action:canRepeat&&html`<a class="ll-again" href="${url+e.ref}&amp;subject=u${e.uid}">${repeat}</a>`});
-    }
-    const row=e.row;
-    if(!row||row.removed)return '';
-    const o=row.order,due=amounts(o);
-    const kind=roles.shopper(o.details?.kind)?roles.title(o.details.kind):'';
-    return entry({title:buyerOf(row).name||'Покупатель не указан',sub:'№ '+row.id+(kind?' · '+kind:''),
-      url:'/orders/'+row.id,amount:due&&!due.provisional?rub(due.total):'Уточняется',at:o.created_at,status:orderStage(o),
-      action:desk.buyerOf(row)&&o.items?.length>0&&html`<a class="ll-again" href="${url+row.id}">${repeat}</a>`});
+  <ul>${recent.map(r=>{
+    const e=r.entry,kind=e.row?.order?.details?.kind;
+    // An unlinked document still needs an explicit choice on the card.
+    const linked=e.origin==='site'?desk.buyerOf(e.row):r.subject&&(e.uid||e.contact);
+    const key=linked&&repeatRef(e);
+    const subject=e.origin==='archive'?'&subject='+r.subject:'';
+    const sub=[r.number?'№ '+r.number:'Без номера',roles.shopper(kind)&&roles.title(kind)].filter(Boolean).join(' · ');
+    return entry({title:r.name||r.kennel||'Покупатель не указан',sub,
+      url:r.path,amount:r.provisional?'Уточняется':rub(r.total),at:r.date,status:r.status,
+      action:key&&html`<a class="ll-again" href="${desk.base}/new?repeat=${key}${subject}">${repeat}</a>`});
   })}</ul>
   ${profile.role==='admin'&&require('./actingView').shortcut(profile.token)}`;
 }
-function ownOrders(profile,snapshot){
-  const real=history.purchases(profile);
-  const trials=profile.readOnly?[]:(profile.shop?.history||[]).filter(r=>!r.mirrored);
-  const recent=trials.concat(real).sort((a,b)=>Date.parse(b.date)-Date.parse(a.date)).slice(0,3);
+function ownOrders(profile,snapshot,partial){
+  const recent=history.purchases(profile,{drafts:true}).slice(0,3);
   const catalog=recent.length?new Map(snapshot?.products?.map(p=>[p.id,p])):null;
   function photos(order){
     const products=order.items.slice(0,2).map(item=>history.productFor(order,item,catalog)).filter(Boolean);
@@ -71,27 +62,26 @@ function ownOrders(profile,snapshot){
   }
   return html`<div class="ll-order-head"><h2>Последние заказы</h2><a href="/purchases">Все заказы ${icon('chevron-right',16)}</a></div>
     ${profile.readOnly&&html`<p class="ll-hint">Показана история заказов клиента.</p>`}
-    ${!recent.length&&html`<div class="ll-first"><span class="ll-tile">${icon('package',27)}</span>
+    ${!recent.length&&!partial&&html`<div class="ll-first"><span class="ll-tile">${icon('package',27)}</span>
       <div><h3>Покупок пока нет</h3><p>Здесь можно будет посмотреть состав заказа и повторить покупку.</p></div></div>`}
-    <ul>${recent.map(o=>entry({title:history.title(o),url:'/purchases',photos:photos(o),
-      sub:o.receiving,
+    <ul>${recent.map(o=>entry({title:history.title(o),url:history.path(o),photos:photos(o),
+      sub:o.method||o.receiving,
       at:o.date,status:history.status(o),amount:rub(o.total),
-      action:!profile.readOnly&&(!o.mirrored||history.repeatable(profile,o))&&html`<form method="post" action="/cart">
-        ${tokenField(profile.token)}<input type="hidden" name="kind" value="${profile.role}">${history.repeatFields(o)}
-        <button class="ll-again" name="action" value="${o.mirrored?'repeatPurchase':'repeat'}">${repeat}</button></form>`}))}</ul>`;
+      action:history.actions(profile,o,snapshot,'home')}))}</ul>`;
 }
-function home({profile,store,index,snapshot,applicationBox,phoneNonce,cityNonce}){
+function home({profile,store,index,snapshot,applicationBox,phoneNonce,cityNonce,partial,trials}){
   const {role,personal:data,defaultsSaved}=profile,staff=roles.staff(role),owner=role==='owner',admin=role==='admin';
   const saved=(staff||role==='applicant')&&applicationBox?.get();
   let shortcut,main,primary;
   if(staff){
     delete profile.defaultsSaved;
-    const team=role==='lead'||admin?summary(store,index):null;
+    const rows=feed(store,index,trials,role);
+    const team=role==='lead'||admin?summary(store,index,trials,role,rows):null;
     const mismatch=admin&&team.issues.find(i=>i.invoice);
     primary=['/manager/v2-orders','plus','Создать заказ'];
-    main=staffOrders(profile,index,store,phoneNonce);
+    main=staffOrders(profile,rows.slice(0,3),phoneNonce);
     shortcut=[
-      mismatch&&['/orders/'+mismatch.id+'#invoice','git-compare-arrows','Сверить заказ № '+mismatch.id,'Сумма счёта отличается от заказа'],
+      mismatch&&[mismatch.path+'#invoice','git-compare-arrows','Сверить заказ № '+mismatch.number,'Сумма счёта отличается от заказа'],
       ['/','package','Все заказы','Поиск по клиенту и номеру заказа'],
       ['/applications','clipboard-list','Заявки в клуб',labels[saved?.status]||'Проверить анкеты'],
       admin&&profile.hasLogistics&&['/admin/delivery','map-pin','Логистика','Зоны, тарифы, рейсы и самовывоз'],
@@ -104,7 +94,7 @@ function home({profile,store,index,snapshot,applicationBox,phoneNonce,cityNonce}
       admin&&['/roles','shield-check','Управление доступом','Пароли для входа']
     ];
   }else if(roles.shopper(role)){
-    main=ownOrders(profile,snapshot);
+    main=ownOrders(profile,snapshot,partial);
     primary=['/catalog','shopping-bag','Открыть каталог'];
     const next=data.entries.find(e=>!e.done);
     shortcut=[
@@ -125,6 +115,7 @@ function home({profile,store,index,snapshot,applicationBox,phoneNonce,cityNonce}
     shortcut=[['/club','house','О клубе','Для владельцев и заводчиков']];
   }
   return html`<div class="ll-home" data-home="${role}">
+    ${partial&&html`<p class="ll-hint" role="status">Часть заказов временно недоступна.</p>`}
     ${defaultsSaved&&html`<p class="ll-hint" role="status">Настройки заказов сохранены.</p>`}
     <section class="ll-welcome"><h1>Мой кабинет</h1><p>Добрый день!</p>
       <a href="${primary[0]}">${icon(primary[1],22)} ${primary[2]}</a>

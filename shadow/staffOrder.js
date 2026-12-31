@@ -3,6 +3,7 @@
 // A presentation of a visible history entry. Never use the shortened pair
 // as an identifier for a route, ownership decision or exchange operation.
 const {normalize}=require('./deskPhone');
+const assignment=require('./staffAssignment');
 const {orderStatus,ORDER_STATUS}=require('../src/orderStatus');
 const {paymentLabel}=require('../src/paymentMethods');
 const {currentBalance,invoiceReason}=require('./replay/evidence');
@@ -21,7 +22,7 @@ const docNo=s=>zeroes(String(s??'').trim().replace(/^(?:00)?УТ-(?=\d+$)/iu,'')
 const site=e=>e.origin==='archive'?'':siteNo(e.number??e.row?.id);
 const documentNo=e=>docNo(e.origin==='archive'?e.number||e.order?.num:e.row?.ut?.number||e.row?.related?.ut?.number);
 const number=e=>[site(e),documentNo(e)].filter(Boolean).join(' — ');
-const path=e=>e.origin==='v2'?e.path:e.origin==='archive'?'/history/'+e.ref:'/orders/'+e.ref;
+const path=e=>e.origin==='v2'||e.origin==='draft'?e.path:e.origin==='archive'?'/history/'+e.ref:'/orders/'+e.ref;
 
 function byNumber(e,q){
   const key=norm(q).replace(/^(?:заказ\s*)?[№#]?\s*/u,'');
@@ -53,8 +54,8 @@ function contactFor(index,e){
 function person(e,index){
   const r=e.row,legacy=e.order,b=r?.related?.buyer;
   if(b?.stopped||b?.unavailable||r?.removed)return {name:'Контакт недоступен',hidden:true};
-  const u=index?.cards?.get(e.uid)||(e.origin==='archive'&&contactFor(index,e));
-  const subject=u?(u.subject||'u'+u.id):'';
+  const u=index?.cards?.get(e.uid)||(e.origin==='archive'&&contactFor(index,e))||(e.origin==='draft'&&e.contact);
+  const subject=u?(u.subject||'u'+e.uid):'';
   const buyer=r?.order&&require('./view').helpers.buyerOf(r);
   return {subject,name:u?.name||legacy?.name||buyer?.name||r?.order?.details?.buyerName||'',
     kennel:u?.kennel||legacy?.kennel||b?.kennel||r?.order?.details?.kennel||'',
@@ -94,6 +95,7 @@ const bankStates={bank_paid:'Оплачен',settled_in_onec:'Оплачен',ba
   bank_check:'Проверяем платёж',awaiting_reconciliation:'До согласования'};
 const methods={online:'По ссылке',qr_cash:'QR или наличные',card:'Картой',cash:'Наличными',qr:'QR',invoice:'По счёту'};
 function settlement(e,provisional){
+  if(e.origin==='draft')return 'Не запрошена';
   if(e.origin==='archive')return from(paidStates,e.order?.payment?.state);
   if(e.origin==='v2')return from(bankStates,e.paymentReason);
   const r=e.row,related=r?.related||{},o=r?.order||{},p=related.ut_payment,bank=related.payment;
@@ -113,6 +115,7 @@ function settlement(e,provisional){
     refunded:'Оплата возвращена',partial:'Частичный возврат'},bank.state)||paidStates.review;
 }
 function stage(e){
+  if(e.origin==='draft')return {status:e.statusLabel,tone:'draft',active:false};
   const archive=e.origin==='archive',o=e.row?.order||e.order||{};
   const key=archive?o.status:orderStatus(o);
   const label=e.statusLabel||from(ORDER_STATUS,key)||'Нет данных';
@@ -123,14 +126,15 @@ function stage(e){
       (Object.hasOwn(ORDER_STATUS,key)?key:'unknown');
   return {status:label,tone,active:['new','confirmed','shipped'].includes(tone)};
 }
-function attention(e,p){
+function attention(e,p,admin){
+  if(e.origin==='draft')return '';
   const order=e.row?.order,ut=e.row?.related?.ut;
   if(order?.cancel_request_id)return 'Проверить отмену';
-  if(p.pay===paidStates.review||p.pay==='Переплата')return 'Сверить оплату';
-  if(e.row?.failed||e.exchangeState==='review'||ut?.state==='error')return 'Проверить обмен с 1С';
-  if(e.row?.different||ut?.shipment?.warning||e.row&&invoiceReason(e.row)==='amount')return 'Сверить сумму';
+  if(admin&&(p.pay===paidStates.review||p.pay==='Переплата'))return 'Сверить оплату';
+  if(admin&&(e.row?.failed||e.exchangeState==='review'||ut?.state==='error'))return 'Проверить обмен с 1С';
+  if(admin&&(e.row?.different||ut?.shipment?.warning||e.row&&invoiceReason(e.row)==='amount'))return 'Сверить сумму';
   if(!p.active)return '';
-  if(ut?.shipment?.uncertain)return 'Сверить отгрузку';
+  if(admin&&ut?.shipment?.uncertain)return 'Сверить отгрузку';
   if(order?.series_alert&&['new','confirmed'].includes(order.status)&&(!ut?.state||ut.state==='synced'))return 'Проверить серию';
   if(order?.delivery_status==='failed')return 'Проверить доставку';
   if(p.method==='Курьер'&&!p.due)return 'Назначить дату';
@@ -143,23 +147,26 @@ function attention(e,p){
 
 const searchInfo=new WeakMap();
 function project(e,index){
-  const who=person(e,index),o=e.row?.order,d=o?.details||{};
+  const who=person(e,index),o=e.row?.order,d=o?.details||{},assignee=assignment.order(index,e);
   const provisional=e.origin==='v2'?d.feeCents===null:!!o&&!!amounts(o)?.provisional;
   const payLabel=trim(d.paymentLabel)||trim(paymentLabel(d))||'Не указан';
   const p={entry:e,number:number(e),path:path(e),subject:who.subject||'',name:who.name,
     phone:who.phone||'',kennel:who.kennel||'',...stage(e),...receiving(e,who.hidden),
-    manager:e.manager||'',managerRef:e.managerRef||'',managerId:o?.onec_manager_id||d.onec_manager_id||e.order?.managerId||null,
+    owner:assignee?.key,manager:e.manager||assignee?.name||'',managerRef:e.managerRef||'',
+    managerId:o?.onec_manager_id||d.onec_manager_id||e.order?.managerId||null,
     payMethod:from(methods,d.payment)||payLabel,payLabel,pay:settlement(e,provisional)||'Нет данных',
     date:e.date,total:e.total??null,provisional};
-  p.action=attention(e,p);
-  searchInfo.set(e,who);
+  p.action=attention(e,p,true);
+  p.operational=attention(e,p,false);
+  // The same entry can also be projected for a customer without its staff directory.
+  searchInfo.set(p,who);
   return p;
 }
 
 function matches(p,q){
   const query=norm(q);
   if(!query)return true;
-  const who=searchInfo.get(p.entry),phone=normalize(query);
+  const who=searchInfo.get(p),phone=normalize(query);
   const phones=[p.phone,...who?.phones||[]].filter(Boolean);
   if(phone)return phones.some(n=>normalize(n)===phone);
   const haystack=norm([p.name,p.kennel,p.address,p.status,...who?.names||[],...phones].join(' '));

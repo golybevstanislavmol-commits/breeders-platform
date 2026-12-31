@@ -122,8 +122,11 @@ test('Обычные действия покупателя из зеркала, 
   assert.match(page.html,/Заказ № 7/);
   assert.doesNotMatch(page.html,/Создан в Shadow|Посторонний|Повторить заказ/);
   const orders=await request('/purchases');
-  assert.match(orders.html,/Пакет 7/);
-  assert.doesNotMatch(orders.html,/Пакет 8|Заказ № 8|Посторонний/);
+  assert.match(orders.html,/href="\/purchases\?order=7"/);
+  const detail=await request('/purchases?order=7');
+  assert.match(detail.html,/Пакет 7/);
+  assert.doesNotMatch(orders.html+detail.html,/Пакет 8|Заказ № 8|Посторонний/);
+  await request('/purchases?order=8',404);
   assert.match((await request('/profile')).html,/<button name="action" value="save"/);
   await request('/profile',303,{token:page.token,action:'save',name:'Новый питомник'});
   await request('/profile',303,{token:page.token,action:'favorite',id:11});

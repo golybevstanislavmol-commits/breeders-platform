@@ -23,7 +23,7 @@ function fixture(kind='owner'){
       const {id,sku,pack}=row;
       return {order:{total:input.expectedCents/100,items:[{id,sku,pack,qty:+input.fields.qty_11,unit:snapshot.products[0][ctx.kind]}]}};
     }}};
-  const go=(path,body)=>handle({...ctx,path,post:!!body,b:body&&{token:session.token,kind:ctx.kind,...body}});
+  const go=(path,body,purchaseRef)=>handle({...ctx,path,purchaseRef,post:!!body,b:body&&{token:session.token,kind:ctx.kind,...body}});
   const add=(extras={})=>go('/cart/add',{id:'11',...extras});
   const review=async()=>{
     const {body,status}=await go('/checkout');
@@ -69,7 +69,7 @@ test('В корзине и при оформлении видны только �
       assert.match(body,/Краснодар · 0 шт\. · Под обеспечение · 3 из 3 шт\./);
       assert.doesNotMatch(body,/Москва · 89 шт|Санкт-Петербург · 1 шт|name="point"|Пункт на Невском/);
     }
-    const first=(await go('/purchases')).body;
+    const first=(await go('/purchases',null,'t1')).body;
     assert.match(first,/Санкт-Петербург · 1 шт/);
     assert.doesNotMatch(first,/Краснодар/);
     assert.equal(session.shop.history[0].orderWarehouse,'СПБ');
@@ -311,7 +311,7 @@ test('Нулевой остаток разрешает оформление по
   const repeat=await repeatForm(go);
   ctx.availability.stocks.set(11,{Варшавка:3,СПБ:4,Краснодар:5});
   p.owner=62025;
-  const history=(await go('/purchases')).body;
+  const history=(await go('/purchases',null,'t1')).body;
   assert.match(history,backorder);
   assert.doesNotMatch(history,/onec_|identity|name="redeem"|name="offer"|Списать баллы/);
   assert.equal((await go('/cart',repeat)).location,'/cart');
@@ -338,7 +338,7 @@ test('Недостающие упаковки считаются по склад
     assert.doesNotMatch(body,/Краснодар [^<]*Под обеспечение/);
   }
   assert.equal((await go('/checkout',await review())).location,'/purchases');
-  let history=(await go('/purchases')).body;
+  let history=(await go('/purchases',null,'t1')).body;
   assert.match(history,/Под обеспечение · 2 из 3 шт\./);
   assert.doesNotMatch(history,/Под обеспечение · 3 из 3/);
   ctx.availability.stocks.set(11,{Варшавка:-1,СПБ:'0'});
@@ -349,7 +349,7 @@ test('Недостающие упаковки считаются по склад
     assert.doesNotMatch(body,/Под обеспечение/);
   }
   await go('/checkout',await review());
-  history=(await go('/purchases')).body.split('Черновик заказа № 1')[0];
+  history=(await go('/purchases',null,'t2')).body;
   assert.match(history,/Наличие уточняется/);
   assert.doesNotMatch(history,/Под обеспечение/);
 });

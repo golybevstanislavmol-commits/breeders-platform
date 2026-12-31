@@ -46,9 +46,9 @@ function catalogReturn(search,kind){
   const path='/catalog?'+params.toString();
   return path.length<=3500?path:null;
 }
-function thumb(html,p){
+function thumb(html,p,originalOnly=false){
   const original=cover(p);
-  const src=media.variant(original)?.thumb||original;
+  const src=originalOnly?original:media.variant(original)?.thumb||original;
   return html`<span class="shop-thumb">${src?html`<img src="${src}" loading="lazy" referrerpolicy="no-referrer" alt="">`:
     html`<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
       <path d="M3 7l9-5 9 5v10l-9 5-9-5z M3 7l9 5 9-5 M12 12v10 M7.5 4.5l9 5"/></svg>`}</span>`;

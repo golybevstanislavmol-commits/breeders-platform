@@ -83,6 +83,7 @@ test('V2 до отправки. Редактор и способ оплаты р
   const denied=params=>assert.rejects(save(params),{public:true});
   const bank=()=>one("SELECT state,reason,attempts FROM v2.queue WHERE order_id=$1 AND target='bank'",id);
   const first=await load();
+  assert.equal(first.canRepeat,true);
   assert.equal(first.canEdit,true);
   assert.equal(first.canPay,true);
   assert.equal(first.due,1603400);
@@ -98,9 +99,74 @@ test('V2 до отправки. Редактор и способ оплаты р
   await t.test('Одна карточка сотрудника выводит действия единожды, покупатель не видит редактор',async()=>{
     const card=async who=>(await require('../v2Receipts').receipt(db,who,key,env,'csrf',null,null,true)).rendered;
     const staff=await card(session);
-    for(const action of ['Изменить заказ','Изменить оплату'])assert.equal(staff.split(action).length,2);
+    for(const action of ['Изменить заказ','Изменить оплату','Повторить заказ'])assert.equal(staff.split(action).length,2);
     assert.ok(staff.includes('?edit=v2-'+key));
+    assert.ok(staff.includes('?repeat=v2-'+key));
     assert.doesNotMatch(await card(client),/Изменить заказ|Изменить оплату|История изменений|payment-method/);
+  });
+  await t.test('Повтор через v2-UUID. Общая история, права клиента, актуальные цены и неизменность исходного заказа',async()=>{
+    const repeats=require('../deskRepeat');
+    const before=await one('SELECT * FROM v2.orders WHERE id=$1',id);
+    const product={id:p.id,sku:p.sku,name:'Тест',brand:'Корм',pack:'17 кг',cents:750000,active:true,linked:true,
+      onec_ref:p.item,onec_pack:p.unit,onec_units:p.factor};
+    const snapshot=require('../catalog').build({expected:1,rows:[product],source:'test',readOnly:true},'test',Date.now());
+    const card={...buyer,role:'breeder',subject:'u4'};
+    const index=require('../history').compile({orders:[],managers:[],contacts:[],customers:[card]},
+      {profiles:new Map(),currentOrders:()=>[]});
+    const ctx={session,orderAccess:session,id:'v2-'+key,key:'u4',snapshot,archiveService:{current:()=>index},
+      desk:{stocks:async()=>new Map(),buyers:{client:async()=>card}},
+      orders:{loadChange:(who,uuid)=>changes.load(db,who,uuid,env,false),
+        staffHistory:(who,index)=>require('../v2Receipts').staffHistory(db,who,index,env)}};
+    const run=params=>repeats.load({...ctx,...params});
+    const list=()=>repeats.history({},ctx.desk,'u4',ctx.archiveService,ctx);
+    const state=await ctx.orders.loadChange(session,key);
+    assert.ok(state.canRepeat&&!state.canEdit&&!state.canPay);
+    const copy=await run();
+    assert.equal(copy.client.subject,'u4');
+    assert.equal(copy.repeat.label,'№ 101');
+    assert.equal(copy.repeat.href,'/v2/orders/'+key);
+    assert.equal(copy.repeat.id,'v2-'+key);
+    const [line]=copy.repeat.lines;
+    assert.equal(line.p.id,p.id);
+    assert.equal(line.p.price,7500);
+    assert.equal(line.qty,2);
+    assert.doesNotMatch(JSON.stringify(copy.repeat),/Исключить|seriesChoice|customPrice|onecNotes|manualPrice":true/);
+    for(const patch of [{session:client},{orderAccess:client},{orderAccess:null},{orderAccess:another},
+      {key:'u9'},{id:'v2-'+randomUUID()},{id:'v2-101'},{id:'v2-'+key+'?'},{id:'v101'}])
+      assert.equal(await run(patch),null);
+    card.phone=phone(3);
+    assert.equal(await run(),null);
+    card.phone=phone(4);
+    card.stopped=true;
+    assert.equal(await run(),null);
+    card.stopped=false;
+    assert.equal((await list())[0].ref,'v2-'+key);
+    await db.query("UPDATE v2.orders SET status='delivered' WHERE id=$1",[id]);
+    await db.query(`INSERT INTO v2.onec_documents(order_id,external,request_hash,ref,number,stage)
+      SELECT id,number,request_hash,$2,'00УТ-000123','done' FROM v2.orders WHERE id=$1`,[id,randomUUID()]);
+    const delivered=await load();
+    assert.ok(delivered.canRepeat&&!delivered.canEdit&&!delivered.canPay);
+    const completed=await run();
+    assert.equal(completed.repeat.label,'№ 101 — 123');
+    assert.equal((await list())[0].label,completed.repeat.label);
+    const receipt=await require('../v2Receipts').receipt(db,session,key,env,'csrf',null,null,true);
+    assert.match(receipt.rendered,/<h1[^>]*>Заказ № 101 — 123<\/h1>/);
+    assert.doesNotMatch(receipt.rendered,/Изменить заказ|Изменить оплату/);
+    assert.ok(receipt.rendered.includes('?repeat=v2-'+key));
+    assert.equal(index.visible.length,0);
+    await db.query('DELETE FROM v2.onec_documents WHERE order_id=$1',[id]);
+    await db.query("UPDATE v2.orders SET status='new' WHERE id=$1",[id]);
+    await db.query('ALTER TABLE v2.onec_documents RENAME TO no_documents');
+    try{
+      const legacy=await load();
+      assert.ok(legacy.canRepeat&&!legacy.canPay&&!legacy.canEdit);
+      assert.equal((await run()).repeat.label,'№ 101');
+    }finally{
+      await db.query('ALTER TABLE v2.no_documents RENAME TO onec_documents');
+    }
+    assert.deepEqual(await one('SELECT * FROM v2.orders WHERE id=$1',id),before);
+    assert.equal((await one('SELECT count(*)::int AS n FROM v2.orders')).n,1);
+    assert.equal((await one('SELECT count(*)::int AS n FROM v2.order_changes')).n,0);
   });
   await t.test('Параллельные правки, история и неизменность номера, исходной формы и менеджера',async()=>{
     const params={version:1,buyer,packages,record:structuredClone(first.record)};
@@ -209,7 +275,7 @@ test('V2 до отправки. Редактор и способ оплаты р
     assert.equal((await get(session)).version,2);
     assert.equal(await get(client),null);
     const view=await require('../v2Receipts').receipt(db,client,order.key,env,'token',null,null,true);
-    assert.ok(view.rendered.includes(accepted.number));
+    assert.ok(view.rendered.includes('Заказ № '+accepted.id));
     assert.doesNotMatch(view.rendered,/Исключить|deskEditor|Изменить заказ|Изменить оплату/);
   });
   await t.test('Сборка, запуск очереди, внешний документ и отзыв доступа блокируют старую форму',async()=>{

@@ -1,56 +1,62 @@
 'use strict';
 
-const {html,frame,time,rub,orderStage,statusNames,icon}=require('./view').helpers;
+const {html,frame,time,rub,statusNames,icon}=require('./view').helpers;
 const {randomUUID}=require('node:crypto');
 const {amounts}=require('./amount');
+const staff=require('./staffList');
 const notificationEmail=require('./notificationEmail');
 const labels={new:'Новые',confirmed:'Подтверждены',shipped:'В пути',delivered:'Доставлены',cancelled:'Отменены',other:'Другой статус'};
-const tags={...statusNames,other:'Другой статус',closed:'Закрыт'};
+const tags={...statusNames,other:'Другой статус',closed:'Закрыт',draft:'Черновик'};
+labels.draft='Черновики';
 labels.closed='Закрыты';
 Object.assign(labels,{warehouse:'Переданы на склад',to_ship:'К отгрузке',prepared:'Подготовлены',partial:'Отгружены частично',shipped:'Отгружены'});
 const roles=require('./roles');
 const summaries=new WeakMap();
 
-// Reuse only counts and public order fields. Never cache a buyer, delivery
-// address, manager note or the full encrypted archive in the presentation.
-function summary(store,index){
+// Fallback for installations without the history service. Normalise legacy
+// rows before passing them through the same projection as the main list.
+function feed(store,index,records,role){
+  const source=index||{visible:Array.from(store.currentOrders(true),row=>({row}))};
+  const {rows}=staff.queue(source,records,role),result=[];
+  for(let e of rows){
+    if(!e.origin){
+      const row=e.row,o=row?.order;
+      if(!o||row.removed||!/^[1-9]\d{0,14}$/.test(row.id))continue;
+      e={origin:'site',ref:String(row.id),row,number:String(row.id),date:o.created_at,
+        lines:o.items||[],total:amounts(o)?.total??null};
+    }
+    result.push(staff.project(e,source,role));
+  }
+  return result.sort(staff.newest);
+}
+
+// Only public order fields may be shared. A draft list is role-specific
+// and can change independently of an immutable history index.
+function summary(store,index,records,role,rows){
   const revision=store.orderRevision;
-  const cached=summaries.get(index||store);
+  const cacheable=Number.isSafeInteger(revision)&&!records?.length;
+  const cached=cacheable&&summaries.get(index||store);
   if(cached&&cached.revision===revision)return cached;
   const counts=Object.fromEntries(Object.keys(labels).map(key=>[key,0]));
   const recent=[],issues=[];
-  let total=0;
-  // The same visible index as the orders page already folds duplicate
-  // documents and sorts both kinds of orders by date.
+  let active=0;
   const stages=new Map(Object.entries(tags).map(([key,label])=>[label,key]));
-  for(const entry of index?.visible||store.currentOrders()){
-    if(entry.origin==='archive'){
-      const stage=stages.get(entry.statusLabel)||'other';
-      counts[stage]++;
-      total++;
-      if(recent.length<6)recent.push({id:entry.number,path:'/history/'+entry.ref,stage,
-        label:entry.statusLabel,at:entry.date,amount:rub(entry.total)});
-      continue;
-    }
-    const row=entry.row||entry;
-    const {id,order,removed}=row;
-    if(removed||!order||!/^[1-9]\d{0,14}$/.test(id))continue;
-    const stage=stages.get(orderStage(order))||'other';
+  rows??=feed(store,index,records,role);
+  for(const r of rows){
+    const stage=stages.get(r.status)||'other';
     counts[stage]++;
-    total++;
+    if(r.active)active++;
+    const amount=r.provisional?'Уточняется':rub(r.total);
+    if(recent.length<6)recent.push({number:r.number,path:r.path,label:r.status,at:r.date,amount});
+    const row=r.entry.row;
+    if(!row||row.pending||row.failed)continue;
     const invoice=require('./replay/evidence').invoiceReason(row)==='amount';
-    if(invoice||row.ut?.deleted||row.ut?.totalCents===0&&amounts(order)?.total>0){
-      const entry=store.get?.(id);
-      if(!entry?.pending&&!entry?.failed)issues.push({id,invoice,
-        label:invoice?'Сверить счёт':row.ut?.deleted?'Пометка на удаление':'Нулевая сумма в 1С',amount:rub(amounts(order)?.total)});
-    }
-    if(recent.length<6){
-      const due=amounts(order);
-      recent.push({id,stage,label:tags[stage],at:order.created_at,amount:due&&!due.provisional?rub(due.total):'Уточняется'});
-    }
+    if(invoice||row.ut?.deleted||row.ut?.totalCents===0&&r.total>0)
+      issues.push({number:r.number,path:r.path,invoice,amount,
+        label:invoice?'Сверить счёт':row.ut?.deleted?'Пометка на удаление':'Нулевая сумма в 1С'});
   }
-  const result={revision,counts,recent,total,issues};
-  if(Number.isSafeInteger(revision))summaries.set(index||store,result);
+  const result={revision,counts,recent,total:rows.length,active,issues};
+  if(cacheable)summaries.set(index||store,result);
   return result;
 }
 function trials(records,viewer){
@@ -62,36 +68,36 @@ function trials(records,viewer){
     groups.get(key)[row.draft?'drafts':'orders']++;
   }
   return html`<section class="panel"><h2>Черновики заказов и заявок</h2>
-    ${rows.length?html`<p>Последние записи · ${rows.length}. В статистику не входят.</p>
+    ${rows.length?html`<p>Последние записи · ${rows.length}. Не учитываются в продажах.</p>
       <table class="cab-table"><thead><tr><th>Роль</th><th>Заказы</th><th>Заявки</th></tr></thead>
       <tbody>${Array.from(groups,([role,g])=>html`<tr><th scope="row">${role}</th><td>${g.orders}</td><td>${g.drafts}</td></tr>`)}</tbody></table>`:
       html`<p>Черновиков пока нет.</p>`}
   </section>`;
 }
-function team({store,status,session,send,index}){
+function team({store,status,session,send,index,partial,trials:records}){
   if(!roles.allowed(session.role,'/team',false))return send(403);
-  const {counts,recent,total,issues}=summary(store,index);
-  const active=total-counts.delivered-counts.closed-counts.cancelled-counts.other;
+  const {counts,recent,total,active,issues}=summary(store,index,records,session.role);
   return send(200,frame('Заказы отдела',html`<div class="cab-team">
     <div class="heading"><div><h1>Заказы отдела</h1>
       <p>${roles.title(session.role)} · ${status.syncedAt?'Обновлено '+time(status.syncedAt):'Ожидаем первую загрузку'}</p></div>
       <nav class="actions" aria-label="Работа с заказами"><a href="/catalog">Каталог</a>
         <a class="cab-create" href="/manager/v2-orders">Создать заказ</a></nav></div>
     ${status.source==='error'&&html`<p role="alert">Не удалось обновить заказы. ${total?'Показана последняя копия.':'Повторите проверку позже.'}</p>`}
+    ${partial&&html`<p role="status">Часть заказов временно недоступна.</p>`}
     <section class="stats" aria-label="Заказы">
       <div>Всего<strong>${total}</strong></div><div>В работе<strong>${active}</strong></div>
       <div>Доставлены<strong>${counts.delivered}</strong></div>
     </section>
-    ${issues.length>0&&html`<section class="panel"><h2>Требуют проверки · ${issues.length}</h2>
-      <ul class="cab-issues">${issues.map(item=>html`<li><a href="/orders/${item.id}">
-        <strong>Заказ № ${item.id}</strong><b>${item.amount}</b><span>${item.label}</span>${icon('chevron-right',18)}
+    ${session.role==='admin'&&issues.length>0&&html`<section class="panel"><h2>Требуют проверки · ${issues.length}</h2>
+      <ul class="cab-issues">${issues.map(item=>html`<li><a href="${item.path}">
+        <strong>Заказ № ${item.number}</strong><b>${item.amount}</b><span>${item.label}</span>${icon('chevron-right',18)}
       </a></li>`)}</ul></section>`}
     <div class="cab-columns"><section class="panel"><h2>Заказы по статусам</h2>
       <dl>${Object.keys(counts).filter(k=>k!=='other'||counts[k]).map(k=>html`<dt>${labels[k]}</dt><dd>${counts[k]}</dd>`)}</dl>
-    </section>${trials(store.trials(),session.role)}</div>
+    </section>${trials(records||store.trials(),session.role)}</div>
     <section class="panel"><div class="heading"><h2>Последние заказы</h2><a href="/">Все заказы</a></div>
-      ${recent.length?html`<ul class="cab-orders">${recent.map(r=>html`<li><a href="${r.path||'/orders/'+r.id}">
-        <strong>№ ${r.id}</strong><span>${time(r.at)}</span><span>${r.label}</span><b>${r.amount}</b>
+      ${recent.length?html`<ul class="cab-orders">${recent.map(r=>html`<li><a href="${r.path}">
+        <strong>${r.number?'№ '+r.number:'Без номера'}</strong><span>${time(r.at)}</span><span>${r.label}</span><b>${r.amount}</b>
       </a></li>`)}</ul>`:html`<p>Пока нет заказов для показа.</p>`}
     </section>
   </div>`,session.token,false,session.role));
@@ -214,4 +220,4 @@ function application({session,post,b,send,redirect,applicationBox,notification})
   </div>`,session.token,false,'applicant'));
 }
 
-module.exports={summary,team,application,reviewApplication};
+module.exports={feed,summary,team,application,reviewApplication};

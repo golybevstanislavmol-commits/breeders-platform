@@ -1,4 +1,4 @@
-/* The two staff directories share the same toolbar, results and filter sheet. */
+/* Order rows are shared by customers and staff. */
 .ll-page:has(.sl){background:#f4f8fb}
 .ll-page .wrap:has(.sl){width:min(1380px,95%);padding:24px 0}
 .sl{--pad:22px;--edge:#dce7ef;--grey:#526b7d;--tint:#f6fafd;color:var(--deep);font-weight:510}
@@ -39,6 +39,11 @@
 .sl-tools{position:relative}
 .sl-row{display:grid;position:relative;align-items:center;gap:14px;padding:14px var(--pad);border-top:1px solid var(--edge);font-size:14px;overflow-wrap:anywhere}
 .sl-orders{grid-template-columns:1fr 1.35fr 1.28fr 1.95fr 1.02fr 1.05fr .86fr 16px}
+.sl-shopper .sl-orders{grid-template-columns:1.45fr 1.1fr 1.85fr 1.1fr 1fr 128px}
+.sl-repeat{justify-self:end}
+.sl-repeat form{margin:0}
+.sl .sl-repeat button{position:relative;min-height:44px;border-radius:11px;color:var(--accent);background:var(--soft);font-size:13px}
+.sl .sl-repeat button:hover{color:white;background:var(--accent)}
 .sl-clients{grid-template-columns:1.6fr 1.28fr 1fr 1fr 1.2fr 102px}
 .sl-row>*{min-width:0}
 .sl-labels{background:var(--tint);color:var(--grey);font-size:12px;font-weight:660;padding-block:11px}
@@ -121,6 +126,9 @@ html:has(.sl-dialog[open]){overflow:hidden}
  .sl-row{padding-block:16px;gap:9px 10px}
  .sl-orders{grid-template-columns:minmax(0,1fr) minmax(96px,40%);grid-template-areas:'id state' 'name price' 'receive receive' 'pay pay' 'alert alert'}
  .sl-orders:not(:has(.sl-warning)){grid-template-areas:'id state' 'name price' 'receive receive' 'pay pay'}
+ .sl-shopper .sl-orders:not(:has(.sl-warning)){grid-template-columns:minmax(0,1fr) minmax(114px,40%);grid-template-areas:'id state' 'receive receive' 'pay price' 'repeat repeat'}
+ .sl-repeat{grid-area:repeat}
+ .sl-repeat:empty{display:none}
  .sl-id{grid-area:id}
  .sl-id small{white-space:nowrap}
  .sl-name{grid-area:name}
@@ -149,6 +157,7 @@ html:has(.sl-dialog[open]){overflow:hidden}
  .sl-last a,.sl-person,.sl-clients .sl-target{display:inline-block;padding:5px 0;margin:-5px 0}
 }
 @media(max-width:620px){
+ .sl-shopper>h1,.sl-shopper>p{margin-inline:var(--pad)}
  .ll-page:has(.sl){background:white}
  .ll-page .wrap:has(.sl){width:100%;padding-top:6px}
  .sl-heading{padding-inline:var(--pad);margin-bottom:3px;gap:10px}

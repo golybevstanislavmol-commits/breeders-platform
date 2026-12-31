@@ -85,7 +85,9 @@ function resolve(store,subject,selectedRole){
     const row=store.get(id),current=row&&buyerOf(row);
     if(!current||identity(current)!==identity(buyer)||String(row.order.id)!==String(id))return null;
     address??=priorAddresses(row,current)[0];
-    history.push(purchase(row.order));
+    // Reuse the customer projection even while the full index is unavailable.
+    history.push(require('./history').customerOrder({origin:'site',ref:id,number:id,row,
+      date:row.order.created_at,total:amounts(row.order)?.total??null}));
   }
   return {...card,role,
     personal:{name:role==='breeder'?kennel:'',city:address?.city||card.city,street:address?.street||'',

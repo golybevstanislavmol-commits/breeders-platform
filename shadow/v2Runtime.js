@@ -88,16 +88,16 @@ async function create(env,{connect=work=>database.connect(env,work),
     const saved=await connect(db=>orderWriter.submit(db,{...ctx,packages:forCheckout(snapshot)},env));
     return {...saved,path:'/v2/orders/'+ctx.key};
   }
-  const recent=scope=>connect(async db=>receipts.recentBlock(await receipts.recent(db,scope,env)));
   const staffHistory=(scope,index)=>scope&&index?connect(db=>receipts.staffHistory(db,scope,index,env)):Promise.resolve(index);
-  const receipt=(scope,key,token,nonce)=>connect(db=>receipts.receipt(db,scope,key,env,token,last.enabled?bank:null,nonce,last.enabled));
+  const buyerHistory=(scope,index)=>scope&&index?connect(db=>receipts.buyerHistory(db,scope,index,env)):Promise.resolve(index);
+  const receipt=(scope,key,token,nonce,ctx)=>connect(db=>receipts.receipt(db,scope,key,env,token,last.enabled?bank:null,nonce,last.enabled,ctx));
   const changes=require('./v2Changes');
-  const loadChange=(scope,key)=>last.enabled?connect(db=>changes.load(db,scope,key,env)):null;
+  const loadChange=(scope,key)=>connect(db=>changes.load(db,scope,key,env,last.enabled));
   async function saveChange({snapshot,...ctx}){
     if(!last.enabled)throw Object.assign(Error('Приём изменений временно остановлен.'),{public:true});
     return connect(db=>changes.save(db,{...ctx,...(snapshot&&{packages:forCheckout(snapshot)})},env));
   }
   const payment=ctx=>last.enabled?paymentPage(ctx,connect,bank):ctx.send(404);
-  return {start,health:()=>({...last,inspection}),submit,recent,staffHistory,receipt,payment,loadChange,saveChange};
+  return {start,health:()=>({...last,inspection}),submit,staffHistory,buyerHistory,receipt,payment,loadChange,saveChange};
 }
 module.exports={create};

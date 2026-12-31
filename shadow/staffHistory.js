@@ -1,18 +1,41 @@
 'use strict';
 const {ref}=require('../src/onec/identity');
 const {normalize}=require('./deskPhone');
+const {amounts}=require('./amount');
+
+// A priced draft has no issued order number. Its place in the queue must
+// not create a sale, change customer ownership or expose it to a shopper.
+function draftEntry(index,record){
+  if(!record||record.draft)return null;
+  const {id,created,buyerSubject,items=[]}=record,d=record.details||{};
+  const phone=normalize(d.buyer_phone||record.phone);
+  const subject=typeof buyerSubject==='string'?buyerSubject:'';
+  let u;
+  if(phone&&/^u[1-9]\d{0,9}$/.test(subject))u=index?.cards?.get(Number(subject.slice(1)));
+  if(phone&&/^c[1-9]\d{0,9}$/.test(subject)&&index?.contacts?.size)
+    u=require('./clients').directory(index).find(c=>c.subject===subject||c.contactId&&'c'+c.contactId===subject);
+  const linked=u&&u.phone===phone&&(!u.role||!d.kind||u.role===d.kind);
+  const buyer=u&&!linked?{unavailable:true}:{name:record.buyer,phone,kennel:d.kennel||record.kennel};
+  // The checkout worker always returns the final amount including delivery.
+  const details={...d,version:2,date:d.deskDate||d.date,buyerName:record.buyer};
+  const order={created_at:created,items,details,total:record.total,onec_manager_id:d.onec_manager_id};
+  return {origin:'draft',ref:'d-'+id,number:'',path:'/manager/v2-orders/'+id,statusLabel:'Черновик',
+    row:{order,related:{buyer}},uid:linked?u.id:null,contact:linked&&!u.id?u:null,
+    date:created,lines:items,total:amounts(order)?.total??null,manager:d.managerName||'',
+    managerRef:ref(d.managerRef),sale:false};
+}
 
 // Build a per-viewer projection. Never append V2 records to the shared
 // snapshot: that would make them visible to other staff and to shoppers.
 function entry(index,r,summary){
-  const d=r.details,user=index.cards.get(r.user_id);
+  const d={...r.details},user=index.cards.get(r.user_id);
   const linked=user&&user.phone&&user.phone===normalize(d.buyer_phone)&&
     (!user.role||user.role===r.kind)&&(!user.blocked||user.guest&&user.staffOnly);
   const buyer=linked?{id:user.id,phone:user.phone,name:user.name||d.buyerName,city:user.city,
     desk_guest:!!user.guest}:{unavailable:true};
   if(!linked){
     // A stale or stopped buyer is not recoverable via the recipient.
-    for(const field of ['buyerName','buyer_phone','recipientPhone','recipientName','street','city'])delete d[field];
+    for(const field of ['buyerName','buyer_phone','recipientPhone','recipientName','street','city','kennel'])delete d[field];
   }
   const items=r.lines.map(l=>({...l,sum:l.unit*l.qty}));
   const total=summary.total_cents,date=new Date(r.created_at).toISOString();
@@ -30,13 +53,19 @@ function entry(index,r,summary){
 
 function merge(index,rows,summary){
   if(!rows.length)return index;
-  const additions=rows.map(r=>entry(index,r,summary(r)));
-  const byDoc=new Map();
-  for(const e of additions)if(e.row.ut)byDoc.set(e.row.ut.ref,e);
+  const additions=new Map(),byDoc=new Map();
+  for(const row of rows){
+    const e=entry(index,row,summary(row));
+    // Multiple rows from a join still represent a single order.
+    if(additions.has(e.ref))continue;
+    additions.set(e.ref,e);
+    if(e.row.ut)byDoc.set(e.row.ut.ref,e);
+  }
   // Only an exact GUID is unique across imports. A short document number,
   // day, amount or phone by itself must never collapse separate orders.
   let duplicates=index.duplicates;
   const visible=index.visible.filter(old=>{
+    if(additions.has(old.ref))return false;
     const doc=ref(old.order?.ref)||ref(old.row?.ut?.ref)||ref(old.row?.related?.ut?.ref);
     const current=doc&&byDoc.get(doc);
     if(!current)return true;
@@ -48,7 +77,7 @@ function merge(index,rows,summary){
     return false;
   });
   const byId=new Map(index.byId),byUser=new Map();
-  for(const e of additions){
+  for(const e of additions.values()){
     byId.set(e.ref,e);
     visible.push(e);
   }
@@ -59,4 +88,4 @@ function merge(index,rows,summary){
   }
   return {...index,visible,byId,duplicates,forUser:uid=>byUser.get(uid)||[]};
 }
-module.exports={merge};
+module.exports={merge,entry,draftEntry};

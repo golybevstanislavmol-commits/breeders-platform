@@ -93,7 +93,7 @@ function update({profile,data,snapshot,b}){
   else return null;
   return '/profile#records';
 }
-function show({path,profile,post,b,store,snapshot,applicationBox,send,redirect,index,phoneNonce,cityNonce,notification}){
+function show({path,profile,post,b,store,snapshot,applicationBox,send,redirect,index,phoneNonce,cityNonce,notification,partial,trials}){
   const {role,token}=profile;
   if(!roles.allowed(role,path,post))return send(403);
   if(path==='/club'){
@@ -138,7 +138,7 @@ function show({path,profile,post,b,store,snapshot,applicationBox,send,redirect,i
     }
     return send(200,render());
   }
-  const content=require('./home').home({profile,store,index,snapshot,applicationBox,phoneNonce,cityNonce});
+  const content=require('./home').home({profile,store,index,snapshot,applicationBox,phoneNonce,cityNonce,partial,trials});
   return send(200,frame('Мой кабинет',content,token,false,role,shop.counts(profile,snapshot)));
 }
 module.exports={show};

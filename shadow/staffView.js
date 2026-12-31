@@ -16,23 +16,35 @@ function identity(r,href,main=false){
     ${note(main?(hasKennel?'':r.role):phone(r.phone))}
  </div>`;
 }
-function order(r){
+function headers(kind,{shopper=false,personal=false}={}){
+ const cols=kind==='clients'?['Клиент','Телефон и город','Последний заказ','Покупки','Ответственный','']:
+   ['№ заказа',!shopper&&(personal?'Состав':'Клиент'),'Статус','Получение и склад',!shopper&&'Менеджер','Оплата','Сумма',''];
+ return html`<div class="sl-row sl-${kind} sl-labels">${cols.map((h,k)=>h!==false&&
+   html`<span class="${k===4?'sl-manager':k===6?'sl-price':''}">${h}</span>`)}</div>`;
+}
+function order(r,{shopper=false,personal=false,actions,snapshot}={}){
+ const first=personal&&r.entry.lines[0];
+ const product=first&&require('./catalog').ready(snapshot)&&require('./deskRepeat').matcher(snapshot)
+   .product(first,r.entry.origin==='archive',true);
  const receive=join([r.method,r.due?(r.requested?'На согласовании · ':'')+day(r.due):r.active||r.method?'Дата не указана':'']);
+ const title=r.title||(r.number?'№ '+r.number:'Без номера');
  return html`<li class="sl-row sl-orders">
-   <div class="sl-id"><a class="sl-target" href="${r.path}">№ ${r.number}</a>${note(time(r.date))}</div>
-   ${identity(r,r.subject&&'/history/'+r.subject)}
+   <div class="sl-id"><a class="sl-target" href="${r.path}">${title}</a>${note(time(r.date))}</div>
+   ${personal?html`<div class="sl-name">${product&&require('./catalogView').thumb(html,product,product.original)}<b>${first?.name||'Состав не сохранён'}</b>
+     ${note(r.entry.lines.length>1&&'Ещё позиций · '+(r.entry.lines.length-1))}</div>`:
+     !shopper&&identity(r,r.subject&&'/history/'+r.subject)}
    <div class="sl-state"><span class="sl-status" data-tone="${r.tone}">${r.status}</span>
-    ${r.action&&html`<small class="sl-warning">${icon('triangle-alert',14)}${r.action}</small>`}</div>
+    ${!shopper&&r.action&&html`<small class="sl-warning">${icon('triangle-alert',14)}${r.action}</small>`}</div>
    <div class="sl-delivery">
     ${receive&&html`<span>${icon('calendar-days',15)}${receive}</span>`}
     ${r.address&&html`<small class="sl-address">${icon('map-pin',15)}${r.address}</small>`}
     ${note(r.warehouse&&'Склад · '+r.warehouse)}
     ${!receive&&!r.address&&!r.warehouse&&html`<small>Нет данных о получении</small>`}
    </div>
-   <div class="sl-manager">${r.manager||'Не указан'}</div>
-   <div class="sl-pay"><span title="${r.payLabel}">${r.payMethod}</span><small class="${r.pay==='Оплачен'?'sl-paid':''}">${r.pay}</small></div>
+   ${!shopper&&html`<div class="sl-manager">${r.manager||'Не указан'}</div>`}
+   <div class="sl-pay"><span title="${r.payLabel}">${r.payMethod}</span>${r.pay&&html`<small class="${r.pay==='Оплачен'?'sl-paid':''}">${r.pay}</small>`}</div>
    <div class="sl-price">${rub(r.total)}${r.provisional&&note('Без доставки')}</div>
-   <span class="sl-chevron">${icon('chevron-right',16)}</span>
+   ${shopper?html`<div class="sl-repeat">${actions}</div>`:html`<span class="sl-chevron">${icon('chevron-right',16)}</span>`}
  </li>`;
 }
 function client(u,buyer,showDate){
@@ -94,13 +106,11 @@ function pager({state:{page},pages,total,size}){
   ${page>1&&link(page-1,'Назад')}${Array.from({length:Math.min(pages,3)},(_,i)=>link(start+i,start+i))}
   ${page<pages&&link(page+1,'Далее')}</div></nav>`;
 }
-function list(m,{buyers,session,phoneNonce,status,trials,direct,partial}){
- const {state:s,config,kind,clients,counts,rows}=m,{role,token}=session;
+function list(m,{buyers,session,phoneNonce,status,direct,partial}){
+ const {state:s,config,kind,clients,counts,rows,applications}=m,{role,token}=session;
  const title=clients?'Клиенты':'Заказы';
- const headers=clients?['Клиент','Телефон и город','Последний заказ','Покупки','Ответственный','']:
-   ['Сайт — 1С','Клиент','Статус','Получение и склад','Менеджер','Оплата','Сумма',''];
  const n=Object.values(s.f).reduce((a,x)=>a+(Array.isArray(x)?x.length:1),0);
- const prompt=clients?'Имя, телефон, питомник, город или № заказа':'№ сайта или 1С, имя, телефон, питомник или адрес';
+ const prompt=clients?'Имя, телефон, питомник, город или № заказа':'№ заказа, имя, телефон, питомник или адрес';
  const key=createHash('sha256').update(token||'').digest('hex').slice(0,20);
  return frame(title,html`<section class="sl" data-kind="${kind}" data-key="${key}">
  <form method="post" action="${clients?'/clients':'/search'}" role="search" autocomplete="off" data-page="${s.page}">
@@ -109,8 +119,8 @@ function list(m,{buyers,session,phoneNonce,status,trials,direct,partial}){
  ${(m.mine||s.scope==='mine')&&select('scope','Область просмотра',{all:'Весь отдел',mine:clients?'Мои клиенты':'Мои заказы'},s.scope)}
  ${!clients&&html`<a class="new-order" href="/manager/v2-orders">${icon('plus',19)}Создать заказ</a>`}</div>
  ${partial&&html`<p role="status">Часть заказов временно недоступна. Обновите страницу позже.</p>`}
- ${status?.source==='error'&&html`<p role="alert">Показаны данные последней успешной синхронизации.</p>`}
- ${status?.failed>0&&html`<p role="alert">Не удалось обновить документы 1С · ${status.failed}. Сведения могут быть неполными.</p>`}
+ ${role==='admin'&&status?.source==='error'&&html`<p role="alert">Показаны данные последней успешной синхронизации.</p>`}
+ ${role==='admin'&&status?.failed>0&&html`<p role="alert">Не удалось обновить документы 1С · ${status.failed}. Сведения могут быть неполными.</p>`}
  <div class="sl-panel">
   <div class="sl-tabs">${Object.entries(config.tabs).map(([k,t])=>html`<button type="submit" name="pick" value="${k}" aria-pressed="${String(s.tab===k)}">
     <span>${t}</span><b>${counts[k]}</b></button>`)}</div>
@@ -124,7 +134,7 @@ function list(m,{buyers,session,phoneNonce,status,trials,direct,partial}){
   </div>
   ${chips(m)}
   <div class="sl-count" role="status">Найдено · ${m.total}</div>
-  ${rows.length?html`<div class="sl-row sl-${kind} sl-labels">${headers.map((h,k)=>html`<span class="${k===4?'sl-manager':k===6?'sl-price':''}">${h}</span>`)}</div>
+  ${rows.length?html`${headers(kind)}
     <ul>${rows.map(r=>clients?client(r,buyers.get(r.subject),s.tab==='idle'||s.sort==='idle'):order(r))}</ul>`:
    html`<div class="sl-none"><h2>Совпадений нет</h2><p>Измените запрос или условия отбора.</p>
      ${!n&&html`<button type="button" data-all>Показать все</button>`}</div>`}
@@ -133,10 +143,10 @@ function list(m,{buyers,session,phoneNonce,status,trials,direct,partial}){
  ${drawer(m)}
  </form>
  ${!clients&&html`${require('./historyView').controls({direct},role)}
-  ${trials?.length>0&&html`<details class="panel"><summary>Черновики заказов и заявок · последние ${trials.length}</summary>
-    ${trials.map(r=>html`<p><a href="/manager/v2-orders/${r.id}">${r.buyer} · ${r.draft?'Заявка без цен':rub(Math.round(100*r.total))} · ${time(r.created)}</a></p>`)}</details>`}
+  ${applications?.length>0&&html`<details class="panel"><summary>Заявки без цен · ${applications.length}</summary>
+    ${applications.map(r=>html`<p><a href="/manager/v2-orders/${r.id}">${r.buyer} · ${time(r.created)}</a></p>`)}</details>`}
   ${role==='admin'&&html`<div class="actions"><a href="/cjm#integrations">Проверка интеграций</a><a href="/cjm">Сверка CJM</a></div>`}`}
  </section>
  ${phoneNonce&&html`<script src="/staffClient.js?v=1" nonce="${phoneNonce}" defer></script>`}`,token,false,role);
 }
-module.exports={list};
+module.exports={list,headers,order};

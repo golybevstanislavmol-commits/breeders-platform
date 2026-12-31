@@ -31,7 +31,11 @@ test('Платёжная страница на локальном HTTP. Толь
     callback:async(_,code)=>code===hook
   };
   const access={login:async()=>null,current:async()=>false};
-  const server=web({publicHost:host,store,access,liveAccess:access,status:store.status,
+  const image='https://trade.kotmatros.ru/wa-data/public/shop/products/10/11/12/images/13/13.970.jpg';
+  const snapshot=require('../catalog').build({readOnly:true,source:'test',expected:1,rows:[{
+    id:5,sku:'123',name:'Товар',image,linked:true,onec_ref:randomUUID(),onec_pack:randomUUID(),onec_units:1,cents:1
+  }]},'test',Date.now());
+  const server=web({publicHost:host,store,access,liveAccess:access,status:store.status,catalog:()=>snapshot,
     orders:{payment:ctx=>paymentPage(ctx,fn=>fn(null),bank)}});
   await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
   t.after(()=>{server.close();server.closeAllConnections();store.close()});
@@ -66,6 +70,8 @@ test('Платёжная страница на локальном HTTP. Толь
   const items=await call(path+'/items',{digits:'1234'});
   assert.equal(items.status,200);
   assert.match(items.body,/Товар &lt;Тест&gt;/);
+  assert.ok(items.body.includes('src="'+image+'" loading="lazy" referrerpolicy="no-referrer"'));
+  for(const page of [first,denied])assert.ok(!page.body.includes(image));
   assert.match(items.body,/Доставка · 3,45 ₽/);
   assert.doesNotMatch(items.body,/Цена назначена|orderId|1234/);
   assert.equal(opens,1);

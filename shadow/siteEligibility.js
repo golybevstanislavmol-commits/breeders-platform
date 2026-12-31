@@ -5,14 +5,12 @@ const {amounts}=require('./amount');
 const {currentBalance,invoiceReason}=require('./replay/evidence');
 const {validSettlement}=require('../src/onec/paymentRead');
 const {ref}=require('../src/onec/identity');
-const {orderStatus}=require('../src/orderStatus');
+const {decide}=require('./orderActions');
 const {lineCents}=require('../src/money');
 const {onReceipt}=require('../src/paymentMethods');
 
-const verify='Проверьте заказ, счёт и остаток к оплате в 1С.';
-const warehouse='Заказ передан на склад или в доставку. Изменения недоступны.';
 const protectedItems='В заказе есть скидки, подарки или списанные баллы. Состав и цены закреплены.';
-const active=status=>status==='new'||status==='confirmed';
+const prepaid=key=>!onReceipt(key)&&key!=='online';
 
 // Only version the original imported order and its evidence. A saved local
 // experiment, view or a poll timestamp does not change that baseline.
@@ -38,56 +36,53 @@ function matchingDocuments(row,total){
 
 // This gate is for a private local revision of a V1 import. It never grants
 // permission to dispatch an order, issue a link or alter a source document.
-function eligibility(row){
+function eligibility(row,local){
   row??={};
   const o=row.order,r=row.related||{},d=o?.details||{},link=r.ut,p=r.ut_payment;
-  const result={canEdit:false,canPay:false,paid:null,due:null,reason:'',
-    linked:!!(link||row.ut||p),version:version(row)};
-  const deny=(reason,block='check')=>({...result,reason,block});
+  const linked=!!(link||row.ut||p),origin=version(row);
+  // A local edit cannot clear a lock or replace the original evidence.
+  const changed=local?.origin===origin&&local.record;
+  const facts={status:o?.cancel_request_id?'cancelled':o?.status,lines:changed?.items||o?.items,
+    warehouse:o?.warehouse_status||o?.delivery_status?'locked':linked?link?.warehouse:'clear',
+    bank:!!(r.payment||r.page||r.payments?.length||o?.payment_choice)};
+  const result=extra=>({...decide({...facts,...extra}),linked,version:origin});
+  const deny=block=>result({block});
   if(!o||row.removed||String(o.id)!==String(row.id)||!o.user_id||!r.buyer||
-      String(r.buyer.id)!==String(o.user_id)||r.buyer.stopped||r.buyer.unavailable||
-      Number(d.version)===2)return deny('Заказ недоступен для изменения.','profile');
-  if(o.status==='cancelled'||o.cancel_request_id)return deny('Заказ отменён или ожидает решения об отмене.','cancelled');
-  if(o.status==='delivered')return deny('Заказ выполнен. Товары можно заказать повторно.','delivered');
-  if(!active(o.status)||!active(orderStatus(o))||o.delivery_status)return deny(warehouse,'warehouse');
-  if(r.payment||r.page||r.payments?.length||o.payment_choice)
-    return deny('Банковская операция уже запускалась. Сначала сверьте оплату с банком.','bank');
-  if(row.pending||row.failed||row.different)return deny(verify,row.pending?'pending':row.failed?'failed':'different');
-  if(d.payment_review||!d.payment||!['courier','pickup'].includes(d.method))
-    return deny(verify);
+      String(r.buyer.id)!==String(o.user_id)||r.buyer.stopped||r.buyer.unavailable)
+    return result({block:'profile',lines:[]});
+  // This legacy writer cannot revise a checkout already priced in kopecks.
+  // The same authenticated buyer can still place a new order from its lines.
+  if(Number(d.version)===2)return deny('check');
+  if(row.pending||row.failed||row.different)return deny(row.pending?'pending':row.failed?'failed':'different');
+  if(d.payment_review||!d.payment||!['courier','pickup'].includes(d.method))return deny('check');
   const money=amounts(o);
   if(!money?.total||!Array.isArray(o.items)||!o.items.length||
      !o.items.every(l=>l&&Number.isSafeInteger(l.qty)&&l.qty>0&&l.price!=null&&Number(l.price)>=0)||
-     o.items.reduce((sum,l)=>sum+lineCents(l),0)!==money.base)return deny('Сверьте состав и сумму заказа.','lines');
+     o.items.reduce((sum,l)=>sum+lineCents(l),0)!==money.base)return deny('lines');
   const protectedOrder=!!(Number(o.points_used)||d.offer||d.discount||d.applied?.length||
     o.items.some(l=>l.offerTotal!=null||l.offerGiftQty||l.gift||l.autoGift||l.redeemed||l.discount));
   const editReason=protectedOrder?protectedItems:
-    !onReceipt(d.payment)&&d.payment!=='online'?'Для изменения состава нужна сверка предоплаты.':'';
-  if(!result.linked){
-    if(money.provisional)return {...result,canEdit:!editReason,reason:editReason||'Сначала уточните стоимость доставки.'};
-    return {...result,canEdit:!editReason,canPay:true,paid:0,due:money.total,reason:editReason};
-  }
+    prepaid(d.payment)||changed&&prepaid(changed.details.payment)?'Для изменения состава нужна сверка предоплаты.':'';
+  const total=changed?Math.round(changed.total*100):money.total;
+  const provisional=changed&&local.modifiedContent?changed.details.feeCents==null:money.provisional;
+  if(!linked)return result({total,paid:0,due:total,provisional,editReason});
   const shipment=link?.shipment;
   if(!link||!p||money.provisional||shipment?.warning||shipment?.uncertain||shipment?.paymentConflict)
-    return deny(verify,!link||!p?'missing':money.provisional?'delivery':'shipment');
-  if(link.warehouse!=='clear'||shipment?.stage||shipment?.orders?.length)
-    return deny(link.warehouse==='locked'||shipment?.stage||shipment?.orders?.length?warehouse:'Состояние склада не подтверждено.',link.warehouse==='clear'||link.warehouse==='locked'?'warehouse':'unknownWarehouse');
-  if(!matchingDocuments(row,money.total))return deny(verify,
+    return deny(!link||!p?'missing':money.provisional?'delivery':'shipment');
+  if(shipment?.stage||shipment?.orders?.length)return deny('warehouse');
+  if(link.warehouse!=='clear')return deny('unknownWarehouse');
+  if(!matchingDocuments(row,money.total))return deny(
     link.version!==row.ut?.version||link.observed_version?'documentChanged':
     link.state!=='synced'||link.remote!=='КОбеспечению'?'documentStatus':'invoice');
 
-  // The imported snapshot can outlive its poll window. A verified unpaid
-  // snapshot then supports local composition only. Never advertise a live
-  // balance or allow a payment change on a stale snapshot.
+  // A verified unpaid snapshot outliving its poll window supports local
+  // composition only. Never advertise a live balance on a stale snapshot.
   const historical=p.stale===true&&p.unpaid_at_import===true&&p.state==='unpaid'&&Number(p.paid)===0;
   const evidence=historical?{...row,related:{...r,ut_payment:{...p,stale:false}}}:row;
-  const total=Number(p.total),paid=Number(p.paid),due=Number(p.due);
-  if(!p.source_version||!currentBalance(evidence)||p.closed!==false||total!==money.total||
-     !validSettlement({...p,total,paid,due}))return deny(verify,p.stale?'staleBalance':'unknownBalance');
-  if(historical)return {...result,canEdit:!editReason,
-    reason:editReason||'Состав можно изменить в копии заказа. Для смены оплаты нужна свежая сверка.'};
-  if(due<=0)return deny(due<0?'Заказ оплачен с переплатой. Сверьте расчёты.':'Заказ полностью оплачен.','paid');
-  return {...result,canPay:true,canEdit:!paid&&!editReason,paid,due,
-    reason:paid?'Часть суммы уже внесена. Изменить можно только способ оплаты остатка.':editReason};
+  const paid=Number(p.paid),due=Number(p.due);
+  if(!p.source_version||!currentBalance(evidence)||p.closed!==false||Number(p.total)!==money.total||
+     !validSettlement({...p,total:money.total,paid,due}))return deny(p.stale?'staleBalance':'unknownBalance');
+  if(paid&&total!==money.total)return deny('check');
+  return result({total,paid,due:total-paid,provisional,historical,editReason});
 }
 module.exports={eligibility};

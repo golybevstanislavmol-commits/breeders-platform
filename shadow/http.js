@@ -107,9 +107,10 @@ function web({store,desk,logistics,history,status,catalog=()=>null,photos,audit=
   }
 
   async function handle(req,res){
+    const purchaseRef=req.method==='GET'&&req.url.match(/^\/purchases\?order=([advt]?[1-9]\d{0,18})$/)?.[1];
     const historyFilter=req.method==='GET'&&req.url.match(/^\/purchases\?source=(site|all|archive)$/)?.[1];
     const sourceFilter=history&&req.method==='GET'&&req.url.match(/^\/history(?:\?source=(site|all|archive))?$/);
-    const path=historyFilter?'/purchases':sourceFilter?'/':req.url,host=String(req.headers.host||'').toLowerCase();
+    const path=historyFilter||purchaseRef?'/purchases':sourceFilter?'/':req.url,host=String(req.headers.host||'').toLowerCase();
     res.setHeader('Cache-Control','no-store, private');
     const styleHash=path==='/purchases'?" 'sha256-"+purchasesHash+"'":"";
     res.setHeader('Content-Security-Policy',"default-src 'none'; style-src 'self'"+styleHash+"; font-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'");
@@ -271,7 +272,8 @@ function web({store,desk,logistics,history,status,catalog=()=>null,photos,audit=
       res.setHeader('Referrer-Policy',pay?'strict-origin':'no-referrer');
       if(pay)res.setHeader('Content-Security-Policy',res.getHeader('Content-Security-Policy')
         .replace("form-action 'self'","form-action 'self' https://payeko.ru https://epay.sberbank.ru"));
-      return orders.payment({req,path,post,send,form,redirect});
+      productPhotos=pay&&post&&path.endsWith('/items');
+      return orders.payment({req,path,post,send,form,redirect,catalog});
     }
     const assetPath=path.replace(/\?v=\d+$/,'');
     if(sub&&!['/brand/ligalap.svg','/brand/latin.woff2','/brand/cyrillic.woff2','/favicon.ico','/shadow-shell.css','/deskPhone.js'].includes(assetPath)){
@@ -419,7 +421,8 @@ function web({store,desk,logistics,history,status,catalog=()=>null,photos,audit=
         res.setHeader('Set-Cookie',cookie(sid,maxAge));
     };
     const {role,profile}=session;
-    let requestCatalog,orderAccess=null;
+    let requestCatalog,orderAccess=null,customerData;
+    const customerProfile=()=>customerData?{...profile,...customerData}:profile;
     const catalogAction=post&&catalogMode==='action';
     const cartUpdate=post&&req.headers['x-ll-cart']==='update';
     if(site&&(cartUpdate||catalogAction))return send(400);
@@ -470,19 +473,21 @@ function web({store,desk,logistics,history,status,catalog=()=>null,photos,audit=
         return send(200,JSON.stringify({ticket,quote:{matched,price,min,freeFrom,belowMinimum,dates,reason}}),'application/json');
       }
       if(adminFilters)return catalogPreferences.handle({session,snapshot:catalog(),profiles:store.profiles,post,b,nonce:scriptNonce(),send,redirect});
+      if(/^\/(?:orders\/\d+|history\/[aduc]\d+(?:\/compare)?|manager\/v2-orders\/[0-9a-f-]{36})$/.test(path))productPhotos=true;
       const clientFor=desk&&checkout?key=>require('./deskLookup').client(store,key,desk.buyers):null;
       const staffList=roles.staff(role)&&!manager&&(path==='/clients'||history&&(!post&&path==='/'||post&&path==='/search'));
       const customerHistory=roles.staff(role)&&!post&&history&&/^\/history\/[uc][1-9]\d{0,9}$/.test(path);
       let staffIndex=null,partial=false;
-      if(staffList||customerHistory){
+      const staffHome=roles.staff(role)&&!post&&(path==='/account'||path==='/team');
+      const staffTrials=()=>checkout&&(store.staffTrials?.(role)??store.trials?.().filter(r=>roles.visible(r,role)));
+      if(staffList||customerHistory||staffHome){
         const base=history?.current();
         staffIndex=base;
         if(base&&orders?.staffHistory&&liveAccess){
           const scope=require('./liveAccess').orderScope(session);
           if(scope){
             try{
-              const index=changes.access({session,orders,orderAccess:scope})?changes.project(base,store):base;
-              staffIndex=await orders.staffHistory(scope,index);
+              staffIndex=await changes.staffHistory(base,{session,orders,store,orderAccess:scope});
             }catch{partial=true}
             if(session!==sessions.get(sid)||session.expires<=clock())return send(403);
             if(history.current()!==base)return send(409,'Обновляем историю. Обновите страницу.','text/plain');
@@ -498,18 +503,19 @@ function web({store,desk,logistics,history,status,catalog=()=>null,photos,audit=
           }
           return require('./staffList').handle({kind,index:staffIndex,session,post,b,send,phoneNonce,partial,
             clientFor,orderCards:desk?.buyers?.orderCards,status:kind==='orders'?status():null,
-            trials:kind==='orders'&&checkout&&store.trials?.().filter(r=>roles.visible(r,role)),
+            trials:kind==='orders'&&staffTrials(),
             current:()=>session===sessions.get(sid)&&session.expires>clock()&&history?.current()===base});
         }
       }
       if(history&&path.startsWith('/history/'))return require('./historyView').handle({
-        history,members,session,path,post,b,send,redirect,staffIndex,partial,phoneNonce:scriptNonce(),
+        history,members,catalog,session,path,post,b,send,redirect,staffIndex,partial,phoneNonce:scriptNonce(),
+        trials:customerHistory&&staffTrials(),
         clientFor,
         current:()=>session===sessions.get(sid)&&session.expires>clock()});
       if(path==='/roles')return accounts.manage({session,post,b,send,redirect});
       const applicationBox=accounts.applicationBox(session.identity,session.identity.live?(session.application??={}):session.application);
       if(path==='/applications')return require('./cabinets').reviewApplication({session,post,b,send,redirect,applicationBox});
-      if(path==='/team')return require('./cabinets').team({store,status:status(),session,send,index:history?.current()});
+      if(path==='/team')return require('./cabinets').team({store,status:status(),session,send,index:staffIndex,partial,trials:staffTrials()});
       profile.hasArchive=!!history;
       profile.hasLogistics=!!logistics;
       profile.hasSites=role==='breeder'&&!!kennel&&!!sites?.health().ready&&
@@ -536,7 +542,7 @@ function web({store,desk,logistics,history,status,catalog=()=>null,photos,audit=
         profile.personal=own?.version===personalVersion?own.data:{entries:[],favorites:[]};
         profile.favorites=profile.personal.favorites;
       }
-      let registered;
+      let registered,customerOrders;
       if(history&&roles.shopper(role)&&(session.customer||session.identity.customerId)){
         const index=selected?selected.index:history.current();
         const uid=selected?Number(selected.subject.slice(1)):session.identity.customerId;
@@ -547,11 +553,8 @@ function web({store,desk,logistics,history,status,catalog=()=>null,photos,audit=
           return send(409,'История недоступна. Обновите страницу.','text/plain');
         profile.readOnly=false;
         profile.customerName=buyer.name;
-        if(!site&&!cartUpdate&&!catalogAction&&path!=='/shop-city'&&(!query||!['suggest','filters'].includes(catalogMode))){
-          requestCatalog=catalog();
-          profile.purchases=require('./history').purchases(index,uid,requestCatalog,!!session.customer);
-          if(!query)profile.statistics=require('./historyView').summary(index.forUser(uid));
-        }
+        if(path==='/purchases'||path==='/account'||path==='/cart'&&b?.action==='repeatPurchase'||
+            query&&!['suggest','filters'].includes(catalogMode))customerOrders={index,uid};
       }
       if(liveAccess){
         orderAccess=require('./liveAccess').orderScope(session,registered);
@@ -567,6 +570,22 @@ function web({store,desk,logistics,history,status,catalog=()=>null,photos,audit=
       };
       const addressPage=path==='/checkout'||path==='/profile'&&(!post||b.action!=='favorite');
       const current=()=>session===sessions.get(sid)&&session.expires>clock()&&(!selected||selected.current());
+      // Keep ownership and display state request-local. Concurrent catalogue
+      // requests cannot replace the list used to authorise a repeat.
+      if(customerOrders){
+        const {index,uid}=customerOrders;
+        let visible=changes.prepared(orders)?changes.project(index,store):index;
+        if(orderAccess&&orders?.buyerHistory){
+          try{visible=await orders.buyerHistory(orderAccess,visible)}
+          catch{partial=true}
+          if(!current())return send(403);
+          if(history.current()!==index)return send(409,'Обновляем историю. Обновите страницу.','text/plain');
+        }
+        requestCatalog=catalog();
+        customerData={purchases:require('./history').purchases(visible,uid,requestCatalog,!!session.customer)};
+        if(!partial&&(path==='/purchases'||path==='/account'))
+          customerData.statistics=require('./historyView').summary(visible.forUser(uid));
+      }
       let notification;
       if(roles.shopper(role)&&addressPage||role==='applicant'&&path==='/application'){
         try{
@@ -630,8 +649,12 @@ function web({store,desk,logistics,history,status,catalog=()=>null,photos,audit=
       if(!post&&path.startsWith('/v2/orders/')){
         if(!orderAccess||!orders)return send(404);
         res.setHeader('Referrer-Policy','no-referrer');
-        const saved=await orders.receipt(orderAccess,path.slice(11),t,scriptNonce());
-        if(session!==sessions.get(sid)||session.expires<=clock())return send(403);
+        const index=history?.current(),sessionView=roles.shopper(role)?profile:null;
+        productPhotos=true;
+        const saved=await orders.receipt(orderAccess,path.slice(11),t,scriptNonce(),{
+          index,session:sessionView,snapshot:catalog()});
+        if(!current())return send(403);
+        if(index!==history?.current())return send(409);
         return saved?send(200,saved.rendered):send(404);
       }
       if(['/account','/club','/profile'].includes(path)||roles.shopPaths.has(path)){
@@ -663,8 +686,8 @@ function web({store,desk,logistics,history,status,catalog=()=>null,photos,audit=
           return send(409);
         const orders=path==='/account'&&roles.staff(role);
         const snapshot=catalog();
-        return require('./dashboard').show({path,profile,post,b,store,snapshot,applicationBox,send,cityNonce,notification,
-          index:orders&&history?.current(),phoneNonce:orders&&scriptNonce(),
+        return require('./dashboard').show({path,profile:customerProfile(),post,b,store,snapshot,applicationBox,send,cityNonce,notification,
+          index:staffIndex,partial,trials:orders&&staffTrials(),phoneNonce:orders&&scriptNonce(),
           redirect:to=>{
             if(post&&path==='/profile')savePersonal(profile.personal);
             if(inline){
@@ -681,7 +704,8 @@ function web({store,desk,logistics,history,status,catalog=()=>null,photos,audit=
           query.set('kind',kind);
         }else if(roles.shopPaths.has(path)){
           const snapshot=catalog();
-          return require('./shop').handle({session:profile,orderAccess,orders,role,kind,path,post,b,snapshot,cityNonce,
+          if(customerData)profile.shop??={kind,lines:new Map(),history:[],sequence:0};
+          return require('./shop').handle({session:customerProfile(),orderAccess,orders,role,kind,path,post,b,snapshot,cityNonce,purchaseRef,partial,
             availability:snapshot&&desk?.availability?.(snapshot),checkout,desk,sid,send,
             redirect:to=>changed(to,snapshot),current,storage,cartUpdate,catalogAction,rememberAddress,notification})
             .catch(()=>send(503,'Не удалось проверить заказ. Обновите корзину и повторите попытку.','text/plain'));
@@ -703,7 +727,10 @@ function web({store,desk,logistics,history,status,catalog=()=>null,photos,audit=
           return json(await lookup.clients(store,b,desk.buyers));
         }
         if(post&&route==='/addresses')return json(await lookup.addresses(store,b.subject,desk.buyers,orders&&orderAccess?null:role));
-        if(post&&route==='/history')return json({items:await repeats.history(store,desk,b.subject,history)});
+        if(post&&route==='/history'){
+          const items=await repeats.history(store,desk,b.subject,history,{session,orderAccess,orders});
+          return current()?json({items}):send(403);
+        }
         if(post&&route==='/quote'&&desk.terms)return json(await desk.terms.quote(b));
       }catch{return json({error:'Не удалось прочитать данные. Повторите попытку.'},503)}
       if(!post&&/^\/[0-9a-f-]{36}$/.test(route)){
@@ -711,7 +738,7 @@ function web({store,desk,logistics,history,status,catalog=()=>null,photos,audit=
         const edit=!training&&await changes.load({store,desk,orders,session,orderAccess},id);
         if(!current())return send(403);
         const record=edit?.record||store.trial(id);
-        return roles.visible(record,role)?send(200,v2.receipt(record,role,t,edit)):send(404);
+        return roles.visible(record,role)?send(200,v2.receipt(record,role,t,edit,history?.current(),catalog())):send(404);
       }
       const snapshot=catalog();
       if(!snapshot||snapshot.stale)return json({error:'Обновляем каталог. Попробуйте ещё раз.'},409);
@@ -778,7 +805,7 @@ function web({store,desk,logistics,history,status,catalog=()=>null,photos,audit=
       if(!match){
         const saved=!post&&path.match(/^\/manager\/v2-orders\/([0-9a-f-]{36})$/);
         const record=saved&&store.trial(saved[1]);
-        return roles.visible(record,role)?send(200,v2.receipt(record,role)):send(404);
+        return roles.visible(record,role)?send(200,v2.receipt(record,role,t,null,null,catalog())):send(404);
       }
       const source=store.get(match[2]),buyer=v2.buyerOf(source);
       if(!buyer||buyer.id!==Number(match[1]))return send(403);
@@ -802,7 +829,7 @@ function web({store,desk,logistics,history,status,catalog=()=>null,photos,audit=
       res.setHeader('Referrer-Policy','no-referrer');
       productPhotos=true;
       if(training&&catalogMode!==undefined)return send(403);
-      const options={query,favoritesPage,profile,token:t,canCreate:!!checkout&&roles.staff(role),role:training?null:role,
+      const options={query,favoritesPage,profile:customerProfile(),token:t,canCreate:!!checkout&&roles.staff(role),role:training?null:role,
         readOnly:!!profile?.readOnly};
       const snapshot=requestCatalog===undefined?catalog():requestCatalog;
       const availability=snapshot&&(catalogMode!=='suggest'||roles.shopper(role))&&desk?.availability?.(snapshot);
@@ -820,13 +847,12 @@ function web({store,desk,logistics,history,status,catalog=()=>null,photos,audit=
       const source=sourceFilter?.[1]||b?.source||'all';
       if(!['all','archive','site'].includes(source))return send(422);
       const result=index?index.list(q,page,'all'):store.list(q,page);
-      const recent=!q&&page===1&&orders&&orderAccess&&await orders.recent(orderAccess);
       if(session!==sessions.get(sid)||session.expires<=clock())return send(403);
       return send(200,views.list({status:status(),...result,archiveWaiting:!!history&&!manager&&!index,q,page,token:t,manager,phoneNonce:scriptNonce(),
-        recent,role:training?null:role,trials:checkout&&store.trials?.().filter(r=>roles.visible(r,role))}));
+        role:training?null:role,trials:checkout&&store.trials?.().filter(r=>roles.visible(r,role))}));
     }
     const target=path.match(/^\/orders\/([1-9]\d{0,14})(\/draft)?$/);
-    if(!target||post!==!!target[2])return send(404);
+    if(!target||post!==!!target[2]||post&&!training)return send(404);
     const id=target[1];
     const ctx={store,desk,orders,session,orderAccess};
     const edit=!training&&desk&&checkout&&changes.access(ctx)&&await changes.load(ctx,'site-'+id);
@@ -836,9 +862,8 @@ function web({store,desk,logistics,history,status,catalog=()=>null,photos,audit=
     const row=changes.display(original,edit);
     row.training=training;
     const currentIndex=history?.current(),entry=currentIndex?.byId.get(id);
-    const staffEntry=entry&&require('./staffList').project(edit?.local?
-      {...entry,row,lines:row.order.items,total:require('./amount').amounts(row.order)?.total}:entry,currentIndex);
-    const card=error=>views.detail({row,original,edit,uid:entry?.uid,staffEntry,diagnostic:role==='admin'&&inspection(original),token:t,history:role==='admin'?store.history(id):[],error,role:training?null:role});
+    const staffEntry=entry&&require('./staffOrder').project(changes.projectEntry(entry,edit),currentIndex);
+    const card=error=>views.detail({row,original,snapshot:catalog(),edit,uid:entry?.uid,staffEntry,diagnostic:role==='admin'&&inspection(original),token:t,history:role==='admin'?store.history(id):[],error,role:training?null:role});
     if(!post)return send(200,card());
     const value=b.action==='clear'?null:b.action==='save'?parseDraft(b):false;
     if(!value&&b.action!=='clear')return send(422,card('Проверьте сумму, статус и примечание.'));

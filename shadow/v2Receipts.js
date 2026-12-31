@@ -5,7 +5,8 @@ const roles=require('./roles');
 const access=require('./liveAccess');
 const {transaction}=require('./v2Ledger');
 const {ref}=require('../src/onec/identity');
-const warehouseLabel=require('../src/warehouseLabel');
+const card=require('./orderCard');
+const {products,pairs}=card;
 const path=key=>'/v2/orders/'+key;
 
 // A checkout UUID is a locator, not a capability. Revalidate both the
@@ -56,20 +57,13 @@ const docJoin=`LEFT JOIN v2.onec_documents doc ON doc.order_id=o.id AND doc.exte
 function summary(o){
   return {id:o.id,number:o.number,path:path(o.checkout_key),status:o.status,
     label:o.status==='new'&&['held','review'].includes(o.exchange_state)?'На проверке у менеджера':
-      o.status==='new'&&o.exchange_state==='done'?'Передан в 1С':
+      o.status==='new'&&o.exchange_state==='done'?'В обработке':
       Object.hasOwn(statusNames,o.status)?statusNames[o.status]:'В обработке',
     created_at:o.created_at,count:o.count,total_cents:Number(o.total_cents),fee_cents:o.fee_cents==null?null:Number(o.fee_cents)};
 }
 
-async function recent(db,scope,env=process.env){
-  if(!scope)return [];
-  return transaction(db,async()=>{
-    const who=await viewer(db,scope,env);
-    if(!who)return [];
-    const {rows}=await db.query(`SELECT ${projection} ${ordersWithExchange}
-      WHERE ${ownerSQL(who)} ORDER BY o.id DESC LIMIT 20`,params(who));
-    return rows.map(summary);
-  });
+async function documentsAvailable(db){
+  return (await db.query("SELECT to_regclass('v2.onec_documents') IS NOT NULL AS ok")).rows[0].ok;
 }
 
 // Only the data required by the staff list and the client's purchase summary.
@@ -78,41 +72,30 @@ const staffFields=['orderWarehouse','warehouseRef','managerName','managerRef','o
   'kind','buyerName','buyer_phone','method','city','street','point','date','requestedDate','route',
   'interval','kennel','recipientName','recipientPhone','recipientOther','payment','paymentLabel']
   .map(k=>`'${k}',o.details->'${k}'`).join(',');
-async function staffHistory(db,scope,index,env=process.env){
-  if(!index||!roles.staff(scope?.role))return index;
+const staffHistory=(db,scope,index,env)=>history(db,scope,index,true,env);
+const buyerHistory=(db,scope,index,env)=>history(db,scope,index,false,env);
+async function history(db,scope,index,staff,env=process.env){
+  if(!index||!(staff?roles.staff:roles.shopper)(scope?.role))return index;
   const rows=await transaction(db,async()=>{
     const who=await viewer(db,scope,env);
-    if(!who?.staff)return [];
+    if(!who||who.staff!==staff)return [];
+    // Pack identifiers are needed only to match the buyer's own repeat.
+    const documents=await documentsAvailable(db);
+    const pack=staff?'':", 'id',l->'id','packKey',l->'packKey','offerGiftQty',l->'offerGiftQty','autoGift',l->'autoGift'";
     return (await db.query(`SELECT ${orderFields},o.user_id,o.kind,q.reason AS exchange_reason,
-        doc.ref AS doc_ref,doc.number AS doc_number,
+        ${documents?'doc.ref AS doc_ref,doc.number AS doc_number,':''}
         jsonb_build_object('version',2,'feeCents',o.fee_cents,${staffFields},
           'pickup_location',jsonb_build_object('city',o.details#>'{pickup_location,city}',
             'address',o.details#>'{pickup_location,address}')) AS details,
         (SELECT jsonb_agg(jsonb_build_object('name',l->'name','sku',l->'sku',
-            'qty',l->'qty','pack',l->'pack','unit',l->'unit') ORDER BY pos)
+            'qty',l->'qty','pack',l->'pack','unit',l->'unit'${pack}) ORDER BY pos)
           FROM jsonb_array_elements(o.items) WITH ORDINALITY x(l,pos)) AS lines
-      ${ordersWithExchange} ${docJoin}
+      ${ordersWithExchange} ${documents?docJoin:''}
       WHERE ${ownerSQL(who)}`,params(who))).rows;
   });
   return require('./staffHistory').merge(index,rows,summary);
 }
 
-function recentBlock(list){
-  if(!list.length)return html``;
-  return html`<section class="panel" aria-label="Мои последние заказы"><h2>Последние заказы</h2>
-    <ul class="products">${list.map(o=>html`<li>
-      <span><a href="${o.path}">${o.number}</a><small>${time(o.created_at)} · ${o.count} шт.</small></span>
-      <span>${o.label}</span><strong>${rub(o.total_cents)}${o.fee_cents==null&&html`<small>Без доставки</small>`}</strong>
-    </li>`)}</ul></section>`;
-}
-
-function pairs(entries){
-  return html`<dl>${entries.filter(([,v])=>v!=null&&v!==''&&v!==false)
-    .map(([k,v])=>html`<dt>${k}</dt><dd>${v}</dd>`)}</dl>`;
-}
-function day(iso){
-  return /^\d{4}-\d\d-\d\d$/.test(iso)?iso.split('-').reverse().join('.'):'По согласованию';
-}
 function deliveryReview(row,fee){
   if(row.status!=='new'||!['held','review'].includes(row.exchange_state))return '';
   const d=row.details,reason=row.exchange_reason;
@@ -140,14 +123,6 @@ async function payment(db,row,bank){
     !Number.isSafeInteger(offer.expiresAt)||offer.expiresAt<=Date.now())return null;
   return offer;
 }
-function products(items,staff=false){
-  return html`<ul class="products">${items.map(l=>html`<li><span><strong>${[l.brand,l.name].filter(Boolean).join(' · ')}</strong>
-    <small>${[l.sku&&'Арт. '+l.sku,l.pack].filter(Boolean).join(' · ')}</small>
-    ${l.supply>0&&html`<small>Под обеспечение · ${l.supply} шт.</small>`}
-    ${staff&&l.seriesChoice?.length>0&&html`<small>Выбрано по сериям · ${l.seriesChoice.reduce((s,p)=>s+p.packs,0)} шт.</small>`}
-    ${staff&&l.manual&&html`<small>Цена назначена менеджером</small>`}</span>
-    <span>${l.qty} × ${rub(l.unit)}</span><strong>${rub(l.unit*l.qty)}</strong></li>`)}</ul>`;
-}
 function balance({paid,amount,expiresAt}){
   return html`${paid>0&&pairs([['Уже оплачено',rub(paid)]])}
     <div class="heading entry"><strong>К оплате</strong><strong>${rub(amount)}</strong></div>
@@ -164,51 +139,48 @@ function paymentPanel(offer,staff,nonce){
     ${staff&&html`<small role="status" data-tbank-feedback></small>
       ${nonce&&html`<script nonce="${nonce}" src="/paymentClient.js?v=1" defer></script>`}`}`;
 }
-function render(row,who,token,offer,nonce,changes){
-  const o=summary(row),d=row.details;
-  const title='Заказ '+(who.staff?'№ '+require('./staffOrder').number({
-    origin:'v2',number:o.number,row:{ut:{number:row.doc_number}}}):o.number);
-  const pickup=d.method==='pickup',point=d.pickup_location;
+function render(row,who,token,offer,nonce,changes,{index,session,snapshot}={}){
+  const o=summary(row),d=row.details,pickup=d.method==='pickup',point=d.pickup_location;
+  const entry=require('./staffHistory').entry(index||{cards:new Map()},{
+    ...row,details:{...d,version:2,feeCents:o.fee_cents},lines:row.items
+  },o);
+  const p=require('./staffOrder').project(entry,index);
+  const hidden=!!(index&&!entry.uid);
+  const title='Заказ № '+p.number;
   const address=pickup?[point?.city,point?.address].filter(Boolean).join(', ')||d.point:
     [d.city,d.street,d.flat&&'кв. '+d.flat,d.entrance&&'подъезд '+d.entrance,
       d.floor&&'этаж '+d.floor,d.intercom&&'домофон '+d.intercom].filter(Boolean).join(', ');
-  const method=d.paymentLabel||({online:'По ссылке',qr_cash:'QR или наличные при получении'})[d.payment]||'По согласованию';
-  const fee=o.fee_cents===null?'Уточнит менеджер':o.fee_cents?rub(o.fee_cents):'Бесплатно';
   const stage={queued:'В очереди',held:'Ожидает согласования',processing:'Передаём заказ',
     review:'Нужна сверка',done:'Обмен завершён',cancelled:'Обмен отменён'};
-  const body=html`<a class="back" href="${who.staff?'/':'/purchases'}">← Мои заказы</a>
-    <div class="heading"><div><h1 title="${o.number}">${title}</h1><p>Создан · ${time(o.created_at)}</p></div>
-      <span class="tag ${o.status==='cancelled'?'warn':'syncing'}">${o.label}</span></div>
-    ${changes&&require('./orderChangeView').actions(changes,token)}
-    <div class="columns"><div>
-      <section class="panel"><div class="heading"><h2>Товары</h2><strong>${o.count} шт.</strong></div>
-        ${products(row.items,who.staff)}
-      </section>
-      <section class="panel"><h2>${pickup?'Самовывоз':'Доставка курьером'}</h2>${pairs([
-        [pickup?'Пункт выдачи':'Адрес',address],[pickup?'Часы работы':d.requestedDate?'Желаемая дата · на согласовании':'Дата',pickup?point?.hours:day(d.date)],
-        ['Время',!pickup&&d.interval],['Маршрут',who.staff&&!pickup&&d.route],
-        ['Получатель',d.recipientName],['Телефон',d.recipientPhone],
-        ['Покупатель',d.recipientOther&&d.buyerName],['Телефон покупателя',d.recipientOther&&d.buyer_phone]
-      ])}${pickup&&point?.note&&html`<p>${point.note}</p>`}</section>
-      ${who.staff&&html`<section class="panel"><h2>Обработка заказа</h2>${pairs([
-        ['Причина проверки',deliveryReview(row,o.fee_cents)],['Обмен с 1С',stage[row.exchange_state]],
-        ['Склад',warehouseLabel(d.orderWarehouse)],['Менеджер 1С',d.managerName],
-        ['Питомник',d.kennel],['Комментарий к заказу',d.onecNotes?.order],['Для доставки',d.onecNotes?.delivery]
-      ])}</section>`}
-    </div><aside><section class="panel"><h2>Сумма заказа</h2>
-      ${pairs([['Товары',rub(row.goods_cents)],[pickup?'Самовывоз':'Доставка',fee],
-        ['Способ оплаты',method],['Оплата',({bank_paid:'Подтверждена банком',settled_in_onec:'Зачтена в 1С',
-          bank_pending:'Ожидается',bank_expired:'Срок оплаты истёк',bank_review:'На сверке',
-          bank_checking:'Проверяем платёж',bank_check:'Проверяем платёж',
-          awaiting_reconciliation:'Ссылка появится после согласования'})[row.payment_reason]]])}
-      <div class="entry heading"><strong>${o.fee_cents==null?'Итого без доставки':'Итого'}</strong>
-        <strong>${rub(o.total_cents)}</strong></div>
-      ${offer&&paymentPanel(offer,who.staff,nonce)}
-    </section></aside></div>`;
-  return frame(title,body,token,false,who.role,0,who.staff?'orders':'purchases');
+  let items=row.items,actions;
+  if(!hidden&&who.staff){
+    actions=html`${entry.uid&&html`<a href="/history/u${entry.uid}">История клиента</a>`}
+      ${(changes?.canRepeat??require('./orderActions').canRepeat(row.items))&&card.repeat('v2-'+row.checkout_key)}`;
+  }else if(!hidden&&session&&entry.uid===who.id){
+    const buyer=require('./customerHistory');
+    const order=require('./history').customerOrder(entry,snapshot?.readOnly&&!snapshot.stale&&
+      require('./deskRepeat').matcher(snapshot),p);
+    actions=buyer.actions(session,order,snapshot);
+    items=buyer.items(order,who.role,snapshot).map((item,i)=>({...item,supply:row.items[i].supply}));
+  }
+  const body=card.render({...p,address:address||p.address},{
+    staff:who.staff,admin:who.role==='admin',snapshot,title,items,actions,edit:!hidden&&changes,token,unavailable:hidden,
+    delivery:[['Часы работы',pickup&&point?.hours],['Время',!pickup&&d.interval],
+      ['Получатель',d.recipientName],['Телефон получателя',d.recipientPhone],
+      ['Покупатель',!who.staff&&d.recipientOther&&d.buyerName],['Телефон покупателя',!who.staff&&d.recipientOther&&d.buyer_phone]],
+    deliveryNote:pickup&&point?.note,
+    processing:[['Причина проверки',who.role==='admin'&&deliveryReview(row,o.fee_cents)],
+      ['Обмен с 1С',who.role==='admin'&&stage[row.exchange_state]],
+      ['Маршрут',!pickup&&d.route],['Комментарий к заказу',!hidden&&d.onecNotes?.order],['Для доставки',!hidden&&d.onecNotes?.delivery]],
+    goods:Number(row.goods_cents),fee:o.fee_cents,
+    settlement:({bank_paid:'Подтверждена банком',settled_in_onec:who.role==='admin'&&'Зачтена в 1С',
+      awaiting_reconciliation:'Ссылка появится после согласования'})[row.payment_reason],
+    payment:!hidden&&offer&&paymentPanel(offer,who.staff,nonce)
+  });
+  return frame(title,body,token,false,who.role,session?require('./shop').counts(session,snapshot):0,who.staff?'orders':'purchases');
 }
 
-async function receipt(db,scope,key,env=process.env,token,bank,nonce,editable=false){
+async function receipt(db,scope,key,env=process.env,token,bank,nonce,editable=false,ctx){
   if(!scope||!ref(key))return null;
   return transaction(db,async()=>{
     const who=await viewer(db,scope,env);
@@ -217,16 +189,16 @@ async function receipt(db,scope,key,env=process.env,token,bank,nonce,editable=fa
     const changes=state&&{...state,source:'ledger',id:key};
     const bind=[...params(who),key];
     // The ledger may predate installation of the independent 1C worker.
-    const documents=who.staff&&(await db.query("SELECT to_regclass('v2.onec_documents') IS NOT NULL AS ok")).rows[0].ok;
-    const {rows:[row]}=await db.query(`SELECT ${projection},o.goods_cents,o.items,o.details,q.reason AS exchange_reason
-      ${documents?',doc.number AS doc_number':''}
+    const documents=await documentsAvailable(db);
+    const {rows:[row]}=await db.query(`SELECT ${projection},o.user_id,o.kind,o.goods_cents,o.items,o.details,q.reason AS exchange_reason
+      ${documents?',doc.ref AS doc_ref,doc.number AS doc_number':''}
       ${ordersWithExchange} ${documents?docJoin:''}
       WHERE ${ownerSQL(who)} AND o.checkout_key=$${bind.length}`,bind);
     if(!row)return null;
     const offer=await payment(db,row,bank);
     // Only the rendered document may contain delivery details and a live
     // payment link. The navigation summary has no contact data or bank token.
-    return {order:summary(row),rendered:render(row,who,token,offer,nonce,changes)};
+    return {order:summary(row),rendered:render(row,who,token,offer,nonce,changes,ctx)};
   });
 }
-module.exports={receipt,recent,staffHistory,recentBlock,products,balance,ownerSQL,viewer};
+module.exports={receipt,staffHistory,buyerHistory,products,balance,ownerSQL,viewer,docJoin,documentsAvailable};

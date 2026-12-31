@@ -85,7 +85,7 @@ async function check({desk,status,catalog}){
           cookie=issued;
         }
         const html=Buffer.concat(chunks).toString();
-        if(path==='/purchases'){
+        if(path==='/purchases'||path.startsWith('/purchases?order=')){
           const css=html.match(/<style>([\s\S]*?)<\/style>/)?.[1];
           ensure(css?.includes('.shop-repeat button')&&css.includes('font-display:optional'));
           const digest=createHash('sha256').update(css).digest('base64');
@@ -210,9 +210,12 @@ async function check({desk,status,catalog}){
         ensure((await visit('confirm-deletion','/profile',{...remove,action:'address-confirm'})).includes('Удалить адрес?'));
         await visit('delete-address','/profile',{...remove,action:'address-delete'},'/profile#street');
       }
-      const receipt=await visit('receipt','/purchases');
-      ensure(receipt.includes('<h2>Черновик заказа № 1</h2>')&&receipt.includes('>Не отправлен</span>')&&receipt.includes(summary)&&
-        receipt.includes(collect?total:total.replace('Итого','Итого без доставки'))&&
+      const list=await visit('orders','/purchases');
+      ensure(list.includes('href="/purchases?order=t1">Черновик заказа № 1</a>')&&list.includes('>Не отправлен</span>'));
+      const receipt=await visit('receipt','/purchases?order=t1');
+      ensure(receipt.includes('class="order-card"')&&receipt.includes('Черновик заказа № 1</h1>')&&
+        receipt.includes('>Не отправлен</span>')&&receipt.includes('Арт. '+sku+' · '+pack.pack)&&
+        receipt.includes(quantity+' × '+rub(unit))&&receipt.includes((collect?'Итого':'Итого без доставки')+' · '+rub(unit*quantity))&&
         receipt.includes(collect?'Самовывоз · ':'Курьером · '+city)&&receipt.includes('Повторить заказ'));
       const empty=await visit('empty','/cart');
       ensure(empty.includes('Корзина пуста')&&!empty.includes('id="line-'));

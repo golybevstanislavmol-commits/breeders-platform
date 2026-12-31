@@ -63,7 +63,8 @@
     const empty=input?.querySelector('option[value=""]');
     if(empty&&!input.disabled)empty.textContent='Выберите';
   }
-  summary.append(document.querySelector('.desk-safety'));
+  const notice=document.querySelector('.desk-safety');
+  if(notice)summary.append(notice);
   el('blocked').before(check);
   const kennel=el('kennels');
   const optional=make('details','desk-kennel');
@@ -377,7 +378,8 @@
     badge.textContent=String(qty);
     store.hidden=draft;
     store.value=warehouse.value;
-    review.querySelector('small').textContent=amount(qty);
+    const partial=!draft&&!price&&el('caption').textContent==='Без доставки';
+    review.querySelector('small').textContent=amount(qty)+(partial?' · без доставки':'');
     review.querySelector('strong').textContent=draft?'Заявка без цен':price?'Нужна цена':el('amount').textContent;
     review.hidden=!rows.length;
     check.hidden=!rows.length||draft;

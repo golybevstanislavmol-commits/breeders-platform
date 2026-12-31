@@ -119,6 +119,7 @@ function login({error=false,training,catalogKind,review,resume,phoneNonce,workin
     ${resume==='/clients'&&html`<p class="catalog-destination">Клиенты</p>`}
     ${resume==='/profile'&&html`<p class="catalog-destination">Настройки профиля</p>`}
     ${resume==='/preview'&&html`<p class="catalog-destination">Выбор кабинета</p>`}
+    ${resume&&/^\/admin\/(delivery|checkout)/.test(resume)&&html`<p class="catalog-destination">Логистика · Зоны, тарифы, рейсы и самовывоз</p>`}
     ${resume==='/admin/catalog-filters'&&html`<p class="catalog-destination">Фильтры и характеристики каталога</p>`}
     ${resume==='/history/review'&&html`<p class="catalog-destination">Связать заказы с клиентами</p>`}
     ${resume==='/history/report'&&html`<p class="catalog-destination">Продажи по менеджерам</p>
@@ -603,4 +604,7 @@ function catalog(options){
       ${roles.shopper(role)&&require('./shopCity').client(catalogNonce)}
       <script defer src="/catalogClient.js" nonce="${catalogNonce}"></script>`,embedded);
 }
-module.exports = {login,list,detail,cjm,catalog,helpers,html,frame,chooser};
+function logisticsFrame(title,body,token){
+  return frame(title,new Markup(body),token,true,'admin',undefined,'account');
+}
+module.exports = {logisticsFrame,login,list,detail,cjm,catalog,helpers,html,frame,chooser};

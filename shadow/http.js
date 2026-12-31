@@ -31,15 +31,23 @@ const equal=(a,b)=>crypto.timingSafeEqual(digest(a),digest(b));
 const allowedStatuses=new Set(['new','confirmed','shipped','delivered','cancelled']);
 const hostPattern=/^(?:localhost|127\.0\.0\.1|\[::1\]|ll-shadow\.railway\.internal)(?::\d{1,5})?$/i;
 
-async function form(req,limit=8192){
-  if(!/^application\/x-www-form-urlencoded(?:;|$)/i.test(req.headers['content-type']||''))return null;
+async function form(req,limit=8192,json=false){
+  const media=json?'application/json':'application/x-www-form-urlencoded';
+  if((req.headers['content-type']||'').split(';')[0].trim().toLowerCase()!==media)return null;
   const chunks=[];let size=0;
   for await(const chunk of req){
     size+=chunk.length;
     if(size>limit)return null;
     chunks.push(chunk);
   }
-  const params=new URLSearchParams(Buffer.concat(chunks).toString('utf8'));
+  const body=Buffer.concat(chunks).toString('utf8');
+  if(json){
+    try{
+      const value=JSON.parse(body);
+      return value&&typeof value==='object'&&!Array.isArray(value)?value:null;
+    }catch{return null}
+  }
+  const params=new URLSearchParams(body);
   const result=Object.create(null);
   for(const [k,v]of params){
     if(Object.hasOwn(result,k)||v.includes('\0'))return null;
@@ -52,7 +60,7 @@ function parseDraft(b){
     typeof b.note!=='string'||b.note.length>500)return null;
   return {status:b.status,total:Number(b.total.replace(',','.')).toFixed(2),note:b.note.trim()};
 }
-function web({store,desk,history,status,catalog=()=>null,photos,audit=()=>null,inspection=()=>null,reportAccess,access,liveAccess,orders,kennel,sites,suggest,training=false,publicHost,clock=Date.now}){
+function web({store,desk,logistics,history,status,catalog=()=>null,photos,audit=()=>null,inspection=()=>null,reportAccess,access,liveAccess,orders,kennel,sites,suggest,training=false,publicHost,clock=Date.now}){
   if(!access?.login||!access.current)throw Error('ACCESS');
   if(liveAccess&&(training||!liveAccess.login||!liveAccess.current))throw Error('LIVE_ACCESS');
   if(orders&&!liveAccess)throw Error('V2_ORDERS');
@@ -165,6 +173,10 @@ function web({store,desk,history,status,catalog=()=>null,photos,audit=()=>null,i
         // images. The regular readiness response never includes product data.
         const checks=require('./catalog');
         const check=req.headers['x-catalog-check'];
+        if(logistics&&check==='logistics'){
+          const result=await logistics.probe(desk);
+          return send(200,JSON.stringify(result),'application/json');
+        }
         if(photos&&check==='photos'&&snapshot.readOnly&&!snapshot.stale){
           const skus=req.headers['x-catalog-skus'];
           if(skus!==undefined&&!/^\d{1,16}(?:,\d{1,16}){0,2}$/.test(skus))return send(400);
@@ -264,6 +276,10 @@ function web({store,desk,history,status,catalog=()=>null,photos,audit=()=>null,i
       // Third-level sites have no access to cabinet cookies, APIs or order pages.
       return kennel.handle({req,res});
     }
+    if(!sub&&!post&&logistics?.assets.has(assetPath)){
+      const asset=logistics.assets.get(assetPath);
+      return send(200,asset.body,asset.type);
+    }
     if(!post&&(brandAssets.has(assetPath)||assetPath.startsWith('/brand-logos/'))){
       const asset=brandAssets.get(assetPath)||require('./catalogBrandLogos').asset(assetPath);
       if(!asset)return send(404);
@@ -313,8 +329,12 @@ function web({store,desk,history,status,catalog=()=>null,photos,audit=()=>null,i
     if(site&&!editor&&(session?.role!=='breeder'||path.startsWith('/kennel')))return kennel.handle({req,res});
     if(editor&&!session&&!post)return send(200,loginPage(false,null,null,'/app/site'));
     const adminFilters=path===catalogPreferences.path&&!training;
-    const b=post&&!site?await form(req,adminFilters&&session?.role==='admin'?256*1024:
-      desk&&path===v2.base+'/new'?512*1024:checkout&&path.startsWith(v2.base+'/create/')?65536:8192):null;
+    const shipping=!training&&logistics?.matches(path,post);
+    if(shipping&&!post&&!session)return send(200,loginPage(false,null,'admin',path));
+    if(shipping&&(session?.role!=='admin'||session.identity.role!=='admin'||session.admin))return send(403);
+    const isJson=shipping&&path!=='/admin/checkout';
+    const b=post&&!site?await form(req,shipping?(isJson?4*1024*1024:128*1024):adminFilters&&session?.role==='admin'?256*1024:
+      desk&&path===v2.base+'/new'?512*1024:checkout&&path.startsWith(v2.base+'/create/')?65536:8192,isJson):null;
     if(post&&!site&&!b)return send(400);
     const catalogRole=value=>value==='breeder'||value==='owner'?value:null;
     const favoritesPage=!training&&!post&&path==='/favorites';
@@ -345,7 +365,7 @@ function web({store,desk,history,status,catalog=()=>null,photos,audit=()=>null,i
       if(b.role!==undefined&&(training||!roles.valid(b.role)))return send(400);
       const review=b.role;
       const dest=checkout&&b.catalog==='manager'?'manager':b.catalog==='auto'?'auto':catalogRole(b.catalog);
-      const resume=!training&&review==='admin'&&(b.resume==='/preview'||b.resume===catalogPreferences.path||history&&b.resume==='/history/review')?b.resume:
+      const resume=!training&&review==='admin'&&(logistics?.matches(b.resume)||b.resume==='/preview'||b.resume===catalogPreferences.path||history&&b.resume==='/history/review')?b.resume:
         !training&&history&&b.resume==='/history/report'?b.resume:
         !dest&&!training&&['/profile','/favorites','/app/site','/clients'].includes(b.resume)?b.resume:
         dest==='manager'&&b.resume&&(b.resume===v2.base||b.resume.startsWith(v2.base+'/new?'))?repeats.oldPath(b.resume):null;
@@ -367,7 +387,7 @@ function web({store,desk,history,status,catalog=()=>null,photos,audit=()=>null,i
         failures.push(now);return retry(401);
       }
       if(training)return enter(identity,'/');
-      if(resume==='/preview'||resume==='/history/review'||resume===catalogPreferences.path)return enter(identity,resume);
+      if(logistics?.matches(resume)||resume==='/preview'||resume==='/history/review'||resume===catalogPreferences.path)return enter(identity,resume);
       if(['/history/report','/profile','/favorites','/app/site','/clients'].includes(resume))return enter(identity,roles.allowed(identity.role,resume,false)?resume:null);
       if(dest==='manager')return enter(identity,resume||v2.base);
       if(dest==='auto')return enter(identity,'/catalog');
@@ -377,7 +397,7 @@ function web({store,desk,history,status,catalog=()=>null,photos,audit=()=>null,i
     if(!session&&query)return send(200,loginPage(false,query.get('kind')||'auto'));
     if(!session)return !post&&(path==='/'||path==='/login')?send(200,loginPage()):send(403);
     const t=session.token;
-    if(post&&!site&&(session!==sessions.get(sid)||!equal(b.token||'',t)))return send(403);
+    if(post&&!site&&(session!==sessions.get(sid)||typeof b.token!=='string'||!equal(b.token,t)))return send(403);
     if(post&&path==='/logout'){
       sessions.delete(sid);res.setHeader('Set-Cookie',cookie('',0));return redirect('/');
     }
@@ -421,6 +441,14 @@ function web({store,desk,history,status,catalog=()=>null,photos,audit=()=>null,i
         replace:next=>{sessions.set(sid,next);activeSession=next}});
       if(link)return role===link?redirect(roles.home(role)):send(403,'Сначала выйдите из открытого кабинета.','text/plain');
       if((!site||editor)&&!roles.allowed(role,path,post,query))return send(403,'Раздел недоступен в этом кабинете.','text/plain');
+      if(shipping){
+        const nonce=scriptNonce();
+        res.setHeader('Content-Security-Policy',res.getHeader('Content-Security-Policy')+"; connect-src 'self'");
+        return logistics.handle({post,path,b,session,nonce,send,redirect,suggest:suggest||require('./addressHints').suggest,
+          secure,current:()=>session===sessions.get(sid)&&session.expires>clock()});
+      }
+      if(logistics&&post&&(path===v2.base+'/quote'||path==='/checkout/quote')&&!logistics.allowed(session))
+        return send(429,JSON.stringify({error:'Подождите минуту и повторите расчёт.'}),'application/json');
       if(checkout&&post&&[v2.base+'/addresses/suggest','/checkout/addresses/suggest'].includes(path)){
         if(Object.keys(b).some(k=>!['city','street','token'].includes(k))||
            b.city?.length>120||b.street?.length>300)return send(422);
@@ -433,6 +461,9 @@ function web({store,desk,history,status,catalog=()=>null,photos,audit=()=>null,i
         const {quote,error,ticket}=await desk.terms.quote(b);
         if(session!==sessions.get(sid)||session.expires<=clock())return send(403);
         if(!quote)return send(200,JSON.stringify({error}),'application/json');
+        const warehouse=profile.shop?.quote?.orderWarehouse||profile.orderWarehouse;
+        if(warehouse&&quote.warehouse&&require('../src/warehouseLabel')(warehouse)!==quote.warehouse)
+          return send(200,JSON.stringify({error:'Для этого адреса выберите город '+quote.warehouse+'.'}),'application/json');
         const {matched,price,min,freeFrom,belowMinimum,dates,reason}=quote;
         return send(200,JSON.stringify({ticket,quote:{matched,price,min,freeFrom,belowMinimum,dates,reason}}),'application/json');
       }
@@ -452,6 +483,7 @@ function web({store,desk,history,status,catalog=()=>null,photos,audit=()=>null,i
       if(path==='/applications')return require('./cabinets').reviewApplication({session,post,b,send,redirect,applicationBox});
       if(path==='/team')return require('./cabinets').team({store,status:status(),session,send,index:history?.current()});
       profile.hasArchive=!!history;
+      profile.hasLogistics=!!logistics;
       profile.hasSites=role==='breeder'&&!!kennel&&!!sites?.health().ready&&
         (!!session.identity.live||!!session.customer||['shadow.breeder','acting.breeder'].includes(session.identity.id));
       profile.role=role;

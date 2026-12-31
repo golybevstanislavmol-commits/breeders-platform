@@ -22,7 +22,7 @@ const shortcuts=/^\/(?:manager\/orders\/new|admin\/desk\/new|manager\/v2-orders\
 function allowed(role,path,post,query){
   if(!valid(role))return false;
   if(/^\/v2\/orders\/[0-9a-f-]{36}$/.test(path))return !post&&(shopper(role)||staff(role));
-  if(path==='/roles'||path==='/admin/catalog-filters')return role==='admin';
+  if(path==='/roles'||path.startsWith('/admin/delivery')||path==='/admin/checkout'||path==='/admin/catalog-filters')return role==='admin';
   if(path==='/history/report')return !post&&(role==='lead'||role==='admin');
   if(path==='/account')return !post;
   if(path==='/club')return role==='applicant';

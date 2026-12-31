@@ -37,13 +37,25 @@ for(const alias of [null,'manager','lead'])test(
   t.after(()=>browser.close());
   const page=await browser.newPage({viewport:{width:1440,height:850},serviceWorkers:'block'});
   page.setDefaultTimeout(5000);
-  const unexpected=[],posted=[];
+  const unexpected=[],posted=[],quotes=[];
   page.on('pageerror',error=>unexpected.push(error.message));
   await page.route('**/*',route=>{
     const req=route.request(),url=new URL(req.url()),path=url.pathname;
     if(url.origin===origin){
       const document=body=>route.fulfill({contentType:'text/html; charset=utf-8',body:decorate(body)});
-      if(path===base)return document(deskPage({...options,defaults:defaults.resolve(store,session,options)},session,client));
+      if(path===base){
+        const routed=url.searchParams.has('routed');
+        const settings=routed?{...options.settings,delivery:{enabled:true}}:options.settings;
+        return document(deskPage({...options,working:routed,settings,defaults:defaults.resolve(store,session,options)},session,client));
+      }
+      if(path===base+'/addresses/suggest')return route.fulfill({json:{choices:[]}});
+      if(path===base+'/quote'){
+        const body=new URLSearchParams(req.postData());
+        quotes.push(body.get('goods'));
+        const zone={active:true,id:'msk',name:'Север',warehouse:'Москва',price:125.25,freeFrom:9000,days:[1,4]};
+        const quote=require('../../src/delivery/engine').quoteZone(zone,Number(body.get('goods')));
+        return route.fulfill({json:{quote,ticket:'preview'}});
+      }
       if(path==='/profile'){
         const post=req.method()==='POST',b=Object.fromEntries(new URLSearchParams(req.postData()||''));
         if(post&&b.token!==session.token)return route.fulfill({status:403});
@@ -132,6 +144,46 @@ for(const alias of [null,'manager','lead'])test(
   await page.goto(origin+base);
   assert.equal(await by('[name=orderWarehouse]').inputValue(),'СПБ');
   assert.equal(await by('[name=order_manager]').inputValue(),'7:1');
+  if(!alias)await t.test('У менеджера тариф и итог соответствуют складу и сумме товаров',async()=>{
+    await page.goto(origin+base+'?routed=1');
+    assert.equal(await by('[name=orderWarehouse]').inputValue(),'СПБ');
+    await by('#df-picker-open').click();
+    await by('#df-product').fill(sku.sku);
+    await by('#df-products .df-add').click();
+    await by('#df-products .dd-input').fill('8017,15');
+    await by('#df-picker-done').click();
+    await by('[name=city]').fill('Москва');
+    await by('[name=street]').fill('Мира, 12');
+    await by('.dc-status').filter({hasText:/выберите склад Москва/i}).waitFor();
+    const money=async selector=>(await by(selector).textContent()).replace(/\s+/gu,'');
+    assert.equal(await money('#df-amount'),'8017,15₽');
+    assert.equal(await by('.df-submit').isDisabled(),true);
+    assert.match(await by('.desk-review small').textContent(),/без доставки/i);
+    await by('form.df [name=orderWarehouse]').selectOption(warehouse);
+    assert.match(await by('.dc-status').textContent(),/Север/);
+    assert.equal(await money('#df-cost'),'8017,15₽');
+    assert.equal(await money('#df-fee'),'125,25₽');
+    assert.equal(await money('#df-amount'),'8142,40₽');
+    assert.equal(await money('.desk-review strong'),'8142,40₽');
+    assert.doesNotMatch(await by('.df-total').textContent(),/null/);
+    await resize(1280);
+    await by('form.df [name=orderWarehouse]').selectOption('СПБ');
+    assert.equal(await money('#df-amount'),'8017,15₽');
+    assert.equal(await by('.df-submit').isDisabled(),true);
+    await by('form.df [name=orderWarehouse]').selectOption(warehouse);
+    assert.deepEqual(quotes,['8017.15']);
+    await by('#df-cart .df-controls input').fill('2');
+    await by('#df-fee').filter({hasText:'Бесплатно'}).waitFor();
+    assert.equal(await money('#df-amount'),'16034,30₽');
+    assert.deepEqual(quotes,['8017.15','16034.3']);
+    await by('#df-cart .df-controls input').fill('1');
+    await by('.dc-status').filter({hasText:/125,25/}).waitFor();
+    assert.equal(await money('#df-amount'),'8142,40₽');
+    await by('.df-submit').click();
+    await page.waitForURL(origin+'/saved');
+    assert.equal(posted.at(-1).get('expected_delivery'),'125.25');
+    await page.goto(origin+base);
+  });
   if(!alias||alias==='lead'){
     const width=alias?1440:390;
     await resize(width);

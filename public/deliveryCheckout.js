@@ -157,7 +157,8 @@
     const city = field('city'), street = field('street');
     const closeSuggestions = localQuote?()=>{}:suggestions(city, street, refresh, fields, oneLine);
     let timer, pending, key, lastAddress, selected = panel.dataset.initialDate;
-    let state, current, calculatedAt;
+    const warehouse = localQuote && !form.hasAttribute('data-shop') ? field('orderWarehouse') : null;
+    let state, current, calculatedAt, checkWarehouse;
     // В рабочем месте дата остаётся доступна и при сохранении прежнего тарифа.
     // В заказ отправляется только значение календаря, рейсы служат подсказками.
     calendar?.addEventListener('input', () => {
@@ -187,6 +188,8 @@
     }
     function reset(text, caption) {
       current = null;
+      checkWarehouse = null;
+      days.hidden = false;
       ticket.value = '';
       days.replaceChildren();
       if (calendar) calendar.required = !!calendar.defaultValue;
@@ -202,11 +205,12 @@
         state.caption = 'Нет расчёта';
         return;
       }
-      const unknown=!!localQuote&&!q.matched;
+      const unknown=!!localQuote&&(!q.matched || q.price == null);
       const price = unknown?null:q.price ?? 0;
       const caption = unknown?'Уточнить':price ? money(price) : 'Бесплатно';
       const dates = q.matched ? q.dates.slice(0, 3) : [];
       const notes = [unknown?'Стоимость доставки нужно согласовать.':price ? 'Доставка — ' + caption + '.' : 'Доставка бесплатная.'];
+      if (warehouse && q.matched && q.route) notes.unshift('Маршрут · ' + q.route + '.');
       if (!q.matched) {
         if (/^(Укажите|Уточните) /.test(q.reason)) notes.push(q.reason);
         if (calendar && !form.hasAttribute('data-shop')) notes.push('Маршрут не найден. Дату доставки можно выбрать вручную.');
@@ -223,12 +227,28 @@
         calendar.value = selected;
         calendar.required = !!(dates.length || calendar.defaultValue);
       }
+      let lastWarehouse;
       function commit() {
+        if (warehouse) {
+          lastWarehouse = warehouse.value;
+          const label = warehouse.selectedOptions[0]?.textContent.trim();
+          const mismatch = !!(q.matched && q.warehouse && lastWarehouse && label !== q.warehouse);
+          days.hidden = mismatch;
+          if (mismatch) {
+            message('Для этого адреса выберите склад ' + q.warehouse + '.', true);
+            state = {ready:false, price:null, caption:'Проверьте склад'};
+            ticket.value = '';
+            return;
+          }
+        }
         const stale = !calendar && dates.length && !dates.includes(selected);
         message(stale ? 'Выбранная дата недоступна. Выберите другую дату. ' + text : text, !!(stale || q.belowMinimum));
         state = { ready: !stale && !q.belowMinimum, price, caption };
         ticket.value = state.ready ? result.ticket : '';
       }
+      // The address and subtotal determine the route. Reuse that quote when
+      // switching the source warehouse, but never add the wrong route's fee.
+      if (warehouse) checkWarehouse = () => { if (lastWarehouse !== warehouse.value) commit(); };
       current = result;
       calculatedAt = Date.now();
       if (!dates.length && !calendar) {
@@ -271,7 +291,10 @@
       const next = active ? place + '|' + goods : 'pickup';
       // Серверная подпись действует полчаса. При возвращении к старой форме
       // проверяем дату и сумму ещё раз, не подменяя выбор пользователя.
-      if (key === next && (!current || Date.now() - calculatedAt < 29 * 60 * 1000)) return state;
+      if (key === next && (!current || Date.now() - calculatedAt < 29 * 60 * 1000)) {
+        checkWarehouse?.();
+        return state;
+      }
       key = next;
       ticket.disabled = !active;
       clearTimeout(timer);

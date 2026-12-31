@@ -94,6 +94,7 @@ function home({profile,store,index,snapshot,applicationBox,phoneNonce,cityNonce}
       mismatch&&['/orders/'+mismatch.id+'#invoice','git-compare-arrows','Сверить заказ № '+mismatch.id,'Сумма счёта отличается от заказа'],
       ['/','package','Все заказы','Поиск по клиенту и номеру заказа'],
       ['/applications','clipboard-list','Заявки в клуб',labels[saved?.status]||'Проверить анкеты'],
+      admin&&profile.hasLogistics&&['/admin/delivery','map-pin','Логистика','Зоны, тарифы, рейсы и самовывоз'],
       admin&&['/admin/catalog-filters','sliders-horizontal','Фильтры и характеристики','Порядок, видимость и выделение в каталоге'],
       roles.manager(role)&&['/profile','settings','Настройки заказов','Склад и менеджер 1С по умолчанию'],
       team&&['/team','users','Заказы отдела','Всего заказов · '+team.total],

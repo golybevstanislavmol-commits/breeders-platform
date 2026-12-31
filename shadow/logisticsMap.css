@@ -1,0 +1,49 @@
+/* The existing forms expect the main site's color tokens. Keep overrides
+   local: checkout, catalog and account pages share the same shell. */
+#delivery-admin {
+  --soft:#edf5fa; --bg-app:#f4f8fb; --blue-soft:#dff2fc; --sky-2:#91c5e0;
+  --warn:#a13c0c; --warn-soft:#ffeae0; --green:#116246; --green-soft:#e0f4ec;
+  --accent:var(--blue);
+  min-width:0;
+}
+#delivery-admin [hidden] {display:none!important}
+#delivery-admin label, #delivery-admin label :is(input,select,textarea) {margin-top:0}
+#delivery-admin input[type=checkbox] {min-height:0; padding:0}
+#delivery-admin .da-week input {width:100%;height:100%;margin:0;cursor:pointer}
+#delivery-admin .da-switch button {overflow-wrap:normal}
+#delivery-admin .dc-filter {background:white}
+#delivery-admin .dc-filter[aria-pressed=true] {background:var(--ink)}
+#delivery-admin .da-route, #delivery-admin .dc-result {text-decoration:none}
+#delivery-admin .da-route-link {min-height:36px}
+#delivery-admin .dc-top {order:0}
+#delivery-admin .dm-apply {color:white}
+#delivery-admin .dm-apply:hover {background:#125881}
+#delivery-admin :is(.dm-canvas,#dc-map) {touch-action:none; user-select:none}
+#delivery-admin .ll-map-layer {display:block; width:100%; height:100%; cursor:grab}
+#delivery-admin .dm-edit .ll-map-layer {cursor:crosshair}
+#delivery-admin .ll-map-layer:active {cursor:grabbing}
+#delivery-admin .ll-map-controls {
+  position:absolute;right:10px;top:50%;transform:translateY(-50%);z-index:1;
+  overflow:hidden;border-radius:12px;background:white;box-shadow:0 1px 8px #10456630;
+}
+#delivery-admin .ll-map-controls button {
+  display:block;width:42px;height:42px;min-height:0;border-radius:0;
+  padding:0;background:white;color:var(--blue);font-size:24px;border:none;
+}
+#delivery-admin .ll-map-controls button + button {border-top:1px solid var(--line)}
+#delivery-admin .ll-map-controls button:hover {background:var(--soft)}
+#delivery-admin .ll-map-controls button:focus-visible {outline-offset:-3px}
+#delivery-admin :is(.da-row,.da-columns,.da-browser,.dc-dock,.da-controls)>* {min-width:0;max-width:100%}
+#delivery-admin .da-note {text-wrap:pretty}
+@media(max-width:700px) {
+  #delivery-admin .da-switch {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));border-radius:18px;gap:3px}
+  #delivery-admin .da-switch button {min-height:44px;font-size:13px;border-radius:14px}
+  #delivery-admin #dc-filters {display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}
+  #delivery-admin .dc-filter {font-size:12px;gap:4px;padding:7px;min-height:39px;line-height:1.25}
+  #delivery-admin .dc-filter b {margin-left:auto}
+  #delivery-admin #dc-day {gap:0}
+  #delivery-admin #dc-day button {padding-inline:2px;min-width:0}
+  #delivery-admin #da-save-bar {bottom:calc(76px + env(safe-area-inset-bottom))}
+  #delivery-admin .da-calendar>button {min-height:40px}
+  #delivery-admin .da-editor {gap:10px}
+}

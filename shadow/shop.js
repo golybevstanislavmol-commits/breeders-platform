@@ -239,7 +239,7 @@ function purchasesView(drafts,kind,hidden){
       <div class="heading"><h2>${history.title(r)}</h2><span class="tag">${history.status(r)}</span></div>
       <p>${time(r.date)} · ${r.receiving} · ${r.paymentLabel||payments[r.payment]}</p>
       ${r.feeCents===null?html`<p>Стоимость доставки уточнит менеджер.</p>`:r.feeCents>0&&html`<p>Доставка · ${rub(r.feeCents)}</p>`}
-      ${summary(r.items,r.total,kind,r.point)}
+      ${summary(r.items,r.total,kind,r.point,r.feeCents===null?'Итого без доставки':'Итого')}
       <form class="shop-repeat" method="post" action="/cart">
         ${hidden}${field('id',r.number)}${field('key',r.repeatKey)}
         <button name="action" value="repeat">Повторить заказ</button>
@@ -296,6 +296,7 @@ function customerSettings(raw){
   if(!enabled.length)throw Error('payment_unavailable');
   return {payments:enabled,customPayments,courier:raw.courier!==false,courier_price:raw.courier_price,
     free_from:raw.free_from,courier_note:raw.courier_note,slots:raw.delivery?.enabled?[]:raw.slots||[],
+    ...(!raw.delivery?.enabled&&Number.isInteger(raw.days)&&{days:raw.days}),
     ...(raw.delivery?.enabled&&{delivery:{enabled:true}})};
 }
 async function prepare(b,quote,cart,desk,personal){
@@ -331,7 +332,7 @@ async function prepare(b,quote,cart,desk,personal){
   let feeCents=pickup?0:null;
   if(quote.configured){
     const terms=await desk.terms.validate({method:pickup?'pickup':'courier',payment:b.payment,date,slot,
-      city:fields.city,street:fields.street,expected_delivery:b.expected_delivery},
+      city:fields.city,street:fields.street,orderWarehouse:quote.orderWarehouse,expected_delivery:b.expected_delivery},
       cart.total/100,{customer:true,pickup:quote.points,settings:{revision:quote.revision}});
     if(terms.error)return {error:terms.error};
     fields.payment=terms.workerPayment;

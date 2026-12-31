@@ -184,6 +184,7 @@
       const all = point ? [...ring, point] : ring;
       if (!all.length) return map.setCenter(center, 10);
       if (all.length === 1) return map.setCenter(all[0], 15);
+      if (map.local) return map.fit(all);
       const bounds = mapsApi.util.bounds, projection = map.options.get('projection');
       const view = bounds.getCenterAndZoom(bounds.fromPoints(all, projection), map.container.getSize(),
         projection, {margin:35});
@@ -205,12 +206,14 @@
       if (!district || destroyed) return;
       highlighted = polygons;
       if (!map) return;
+      if (map.local) return map.preview(polygons);
       for (const layer of previewLayers) map.geoObjects.remove(layer);
       previewLayers = overlay(polygons, '#00995d', 0.48, 2);
     }
 
     function select(index) {
       selected = index;
+      if (map?.local) map.select(index);
       const del = button('delete');
       del.hidden = index < 0;
       del.textContent = 'Удалить точку №' + (index + 1);
@@ -258,6 +261,7 @@
         ? 'Можно приближать и перемещать карту. Для изменения контура нажмите «Править границу».'
         : zoomIn ? 'Нажмите на нужный участок границы, чтобы приблизить его.'
         : 'Перетащите точку или нажмите на линию, чтобы добавить новую. Нажмите на точку для удаления.';
+      if (map.local) return map.handles(canEdit && !zoomIn);
       const bounds = large && canEdit && !zoomIn && map.getBounds();
       const visible = ([lon,lat]) => !large || (bounds && lon >= bounds[0][0] &&
         lon <= bounds[1][0] && lat >= bounds[0][1] && lat <= bounds[1][1]);
@@ -286,6 +290,12 @@
         button('undo').disabled = !history.length;
       }
       if (!map) return;
+      const color = problem && ring.length >= 3 ? '#c2410c' : '#1169ab';
+      const dot = !hit ? '#1169ab' : hit === 'внутри контура' ? '#12764a' : '#c2410c';
+      if (map.local) {
+        map.shape(ring, color, dot);
+        return showHandles();
+      }
       if (district) {
         // Граница района не меняется при добавлении вершин.
         for (const marker of handles.values()) map.geoObjects.remove(marker);
@@ -295,7 +305,6 @@
       shape = null;
       if (ring.length > 1) {
         const Shape = ring.length >= 3 ? mapsApi.Polygon : mapsApi.Polyline;
-        const color = problem && ring.length >= 3 ? '#c2410c' : '#1169ab';
         shape = new Shape(path(ring.map(p => p.slice())), {}, {
           interactivityModel:'default#transparent', strokeWidth:3, strokeColor:color,
           fillColor:color, fillOpacity:district ? 0.07 : 0.16,
@@ -306,7 +315,7 @@
       showHandles();
       if (point) map.geoObjects.add(new mapsApi.Placemark(point.slice(), {}, {
         preset:'islands#circleIcon', interactivityModel:'default#transparent',
-        iconColor:!hit ? '#1169ab' : hit === 'внутри контура' ? '#12764a' : '#c2410c',
+        iconColor:dot,
       }));
     }
 
@@ -323,20 +332,23 @@
 
     function addPoint(event) {
       if (detailed() && !editing) return;
-      const p = coordinates(event.get('coords'));
+      const p = coordinates(map.local ? event : event.get('coords'));
       if (p && detailed() && map.getZoom() < 13) return map.setCenter(p, 14);
       if (ring.length >= limit) return message(info('shape'), 'В контуре может быть до ' + limit + ' точек.');
       if (!p || ring.some(q => equal(q,p))) return;
       // Рядом со стороной вставляем точку между соседними вершинами, в остальных местах продолжаем контур.
-      const projection = map.options.get('projection'), zoom = map.getZoom();
-      const pixel = q => projection.toGlobalPixels(q, zoom);
+      const projection = !map.local && map.options.get('projection'), zoom = map.getZoom();
+      const pixel = map.local ? map.pixel : q => projection.toGlobalPixels(q, zoom);
       const pixels = ring.map(pixel), click = pixel(p);
-      let index = ring.length, nearest = detailed() ? 14 : 9;
+      let index = -1, nearest = detailed() ? 14 : 9;
       for (let i = 0; i < pixels.length && pixels.length >= 3; i++) {
         const d = distance(click, pixels[i], pixels[(i+1)%pixels.length]);
         if (d < nearest) { index = i + 1; nearest = d; }
       }
-      if (detailed() && index === ring.length) return;
+      if (index === -1) {
+        if (detailed()) return;
+        index = ring.length;
+      }
       commit([...ring.slice(0,index), p, ...ring.slice(index)]);
     }
 
@@ -477,7 +489,27 @@
     instances.set(element, api);
     setPolygon(options.polygon);
     const key = document.getElementById('delivery-yandex-map')?.dataset.key?.trim();
-    if (key) getMaps(key).then(start).catch(() => fallback('Не удалось загрузить Яндекс Карты. Проверьте соединение и настройки ключа для домена.'));
+    if (window.deliveryLocal) {
+      map = window.deliveryLocal.viewport(canvas, {
+        label:canvas.getAttribute('aria-label'), district, point,
+        click:editable ? addPoint : null,
+        select:index => select(selected === index ? -1 : index),
+        move(index, value) {
+          const updated = ring.slice();
+          updated[index] = coordinates(value);
+          if (updated[index] && !equal(updated[index],ring[index])) commit(updated);
+          else render();
+        },
+        viewChanged() {
+          if (!didFit) fit();
+          if (editable && editing && detailed()) showHandles();
+        },
+      });
+      button('fit').disabled = false;
+      message(info('tiles'), '');
+      fit();
+      render();
+    } else if (key) getMaps(key).then(start).catch(() => fallback('Не удалось загрузить Яндекс Карты. Проверьте соединение и настройки ключа для домена.'));
     else fallback('Для Яндекс Карт добавьте ключ JavaScript API в YANDEX_MAPS_KEY.');
     return api;
   }

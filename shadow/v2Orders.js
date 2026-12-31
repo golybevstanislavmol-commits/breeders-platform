@@ -5,7 +5,8 @@ const access=require('./liveAccess');
 const roles=require('./roles');
 const {ref,variant}=require('../src/onec/identity');
 const {validChoice}=require('../src/deskSeries');
-const {moscowDay,validDay}=require('../src/delivery/runs');
+const {validDay}=require('../src/delivery/runs');
+const {allowedDate}=require('./deskTerms');
 const {ADDR_FIELDS}=require('../src/checkoutFields');
 const {stores}=require('../src/cities');
 const {warehouseFor}=require('../src/onec/orderRouting');
@@ -159,8 +160,8 @@ async function catalog(db,items,packages){
   }
 }
 async function receiving(db,{details:d,goods,fee},actor,env,channel){
-  const row=await single(db,"SELECT value FROM public.settings WHERE key='checkout' FOR SHARE");
-  const {settings,zones}=await require('./deskTerms').read(db);
+  await db.query('SELECT pg_advisory_xact_lock_shared(915345, 1)');
+  const {settings,zones,checkout}=await require('./deskTerms').read(db);
   check(settings.payments.includes(d.payment),wrongTerms);
   d.onecPaymentForm=settings.onecPaymentForms?.[d.payment];
   d.paymentLabel=require('../src/paymentMethods').paymentOption(settings,d.payment)[0];
@@ -175,7 +176,7 @@ async function receiving(db,{details:d,goods,fee},actor,env,channel){
     d.managerRef=manager.manager_ref;
   }
   if(d.method==='pickup'){
-    const cfg=JSON.parse(row?.value||'{}');
+    const cfg=checkout;
     cfg.pickup_points=Array.isArray(cfg.pickup_points)?cfg.pickup_points.map(s=>String(s).trim()).filter(Boolean):[];
     pickup.configure(cfg);
     const point=pickup.locations(cfg).filter(x=>x.point===d.point);
@@ -186,18 +187,16 @@ async function receiving(db,{details:d,goods,fee},actor,env,channel){
       'Выберите пункт самовывоза в городе заказа.');
     if(!d.orderWarehouse&&stores.includes(d.point))d.orderWarehouse=d.point;
   }else{
-    check(settings.courier&&(!d.date||d.date>=moscowDay())&&(!d.interval||
+    check(settings.courier&&allowedDate(settings,d.date,channel==='shop')&&(!d.interval||
       !settings.delivery?.enabled&&settings.slots.includes(d.interval)),wrongTerms);
     if(settings.delivery?.enabled){
-      const q=require('../src/delivery/engine').quote(zones,d,goods/100);
-      if(channel==='shop'){
-        check(q.matched?fee!=null:fee===null,wrongTerms);
-        // Only a listed run can go straight to fulfilment. Recheck the
-        // requested date here under the current configuration, on the server.
-        if(d.date&&!q.dates.includes(d.date))d.requestedDate=true;
-      }
+      const {quote:q}=await require('./logisticsGeo').service(env).estimate(zones,d,goods/100,{cachedOnly:true});
+      check(q.matched?fee!=null:fee===null,wrongTerms);
+      // Revalidate on both channels. Dates outside the timetable are requests.
+      if(d.date&&!q.dates.includes(d.date))d.requestedDate=true;
       if(fee!=null){
-        check(q.matched&&!q.belowMinimum&&fee===Math.round(q.price*100),wrongTerms);
+        check(!q.belowMinimum&&fee===Math.round(q.price*100),wrongTerms);
+        check(!q.warehouse||require('../src/warehouseLabel')(d.orderWarehouse)===q.warehouse,wrongTerms);
         d.route=q.route;
         d.zoneId=q.zoneId;
       }

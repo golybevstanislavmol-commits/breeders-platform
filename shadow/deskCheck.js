@@ -155,7 +155,7 @@ async function check({store,snapshot,desk,checkout}){
         deskForm.page(opts,session,client,repeat);
         const destination={...address,flat:'16А',entrance:'2',floor:'5',intercom:'001К'};
         const ship={...b,...destination,key:[...session.forms.keys()].at(-1),method:'courier',
-          expected_delivery:String(quote.price??''),date:require('../src/delivery/runs').moscowDay(),
+          expected_delivery:String(quote.price??''),date:quote.dates?.[0]||require('../src/delivery/runs').moscowDay(),
           slot:result.dynamic?'':opts.settings.slots[0]||''};
         const delivered=await deskForm.submit({...ctx,b:ship,store:temporary});
         const order=temporary.trial(ship.key);

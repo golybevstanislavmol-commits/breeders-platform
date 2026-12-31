@@ -211,7 +211,8 @@ async function check({desk,status,catalog}){
         await visit('delete-address','/profile',{...remove,action:'address-delete'},'/profile#street');
       }
       const receipt=await visit('receipt','/purchases');
-      ensure(receipt.includes('<h2>Черновик заказа № 1</h2>')&&receipt.includes('>Не отправлен</span>')&&receipt.includes(summary)&&receipt.includes(total)&&
+      ensure(receipt.includes('<h2>Черновик заказа № 1</h2>')&&receipt.includes('>Не отправлен</span>')&&receipt.includes(summary)&&
+        receipt.includes(collect?total:total.replace('Итого','Итого без доставки'))&&
         receipt.includes(collect?'Самовывоз · ':'Курьером · '+city)&&receipt.includes('Повторить заказ'));
       const empty=await visit('empty','/cart');
       ensure(empty.includes('Корзина пуста')&&!empty.includes('id="line-'));

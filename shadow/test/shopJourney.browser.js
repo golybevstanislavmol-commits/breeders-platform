@@ -592,6 +592,19 @@ test('Клиент видит цену и рейсы без служебных �
   assert.equal((await data()).expected_delivery,'0');
   assert.equal((await data()).date,undefined);
   assert.equal(await money(form.locator('#df-amount')),'300₽');
+  await press(form.locator('label:has([name=method][value=delivery])'));
+  await form.locator('#df-fee').filter({hasText:'125,25'}).waitFor();
+  await page.locator('.shop-city select').selectOption('СПБ');
+  await form.locator('.dc-status').filter({hasText:'выберите город Москва'}).waitFor();
+  assert.equal((await data()).expected_delivery,'');
+  assert.equal(await money(form.locator('#df-amount')),'300₽');
+  assert.equal(await form.locator('.df-submit').isDisabled(),true);
+  assert.doesNotMatch(await form.textContent(),/Внутренний маршрут|warehouse|zoneId/);
+  await page.locator('.shop-city select').selectOption('Варшавка');
+  await form.locator('#df-fee').filter({hasText:'125,25'}).waitFor();
+  assert.equal((await data()).expected_delivery,'125.25');
+  assert.equal(await money(form.locator('#df-amount')),'425,25₽');
+  assert.equal(await form.locator('.df-submit').isDisabled(),false);
   assert.deepEqual(errors,[]);
 });
 

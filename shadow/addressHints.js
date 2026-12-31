@@ -224,4 +224,4 @@ function createHints({env=process.env,request=globalThis.fetch,clock=Date.now}={
     return result;
   };
 }
-module.exports={suggest:createHints(),createHints};
+module.exports={suggest:createHints(),createHints,address};

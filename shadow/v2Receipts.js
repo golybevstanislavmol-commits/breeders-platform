@@ -165,4 +165,4 @@ async function receipt(db,scope,key,env=process.env,token,bank,nonce){
     return {order:summary(row),rendered:render(row,who,token,offer,nonce)};
   });
 }
-module.exports={receipt,recent,recentBlock,products,balance};
+module.exports={receipt,recent,recentBlock,products,balance,ownerSQL};

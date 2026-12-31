@@ -33,9 +33,13 @@
         strokeWidth:picked ? 3.5 : row.ring ? 2 : 1.15, zIndex:id === 'mk-mkad' ? 100 : picked ? 50 : 2,
       };
     }
+    const local = window.deliveryLocal?.viewport(host, {
+      hover, choose, style, label:'Карта районов доставки',
+    });
     function fit(list) {
       if (list?.length) fitRows = list;
       const b = bounds(fitRows);
+      if (local) return local.fit(b);
       if (map && host.clientWidth) {
         map.container.fitToViewport();
         map.setBounds(b, { zoomMargin:32, preciseZoom:true, checkZoomRange:false, duration:0 });
@@ -163,9 +167,14 @@
       observer.observe(host);
     }
     return {
-      start() { window.deliveryMap.load().then(start).catch(scheme); },
+      start() { if (local) return fit(); window.deliveryMap.load().then(start).catch(scheme); },
       fit,
       render(list, picked, lines) {
+        if (local) {
+          selected = picked;
+          active = new Map(list.map(row => [row.id, row]));
+          return local.coverage(list, lines);
+        }
         parts = list.flatMap(r => r.polygons.map((poly,i) => ({ id:r.id + ':' + i, key:r.id, poly })));
         if (fallback) paths();
         selected = picked;
@@ -174,6 +183,7 @@
         draw();
       },
       mark(ids) {
+        if (local) return local.refresh();
         if (!objects) return draw();
         if (pendingDraw) return;
         for (const part of parts) {

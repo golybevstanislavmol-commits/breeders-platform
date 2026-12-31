@@ -628,7 +628,9 @@
       const task = new AbortController();
       suggesting = task;
       try {
-        const { suggestions: options } = await post('/app/delivery/suggest', { query: value }, task.signal);
+        const { suggestions: options } = root.dataset.localMap
+          ? await post('/admin/delivery/suggest', { query: value, token }, task.signal)
+          : await post('/app/delivery/suggest', { query: value }, task.signal);
         if (task.signal.aborted || query.value.trim() !== value) return;
         for (const { label } of options || []) {
           if (!label) continue;

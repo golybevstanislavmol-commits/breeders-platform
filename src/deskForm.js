@@ -222,7 +222,9 @@ function receivingAndPayment({cfg,client,edit,repeat,previous,changing,customer=
   const address = (customer || previous.method === 'courier') ? previous.addr || {} : {};
   const dynamic = cfg.courier && cfg.delivery?.enabled;
   const today = require('./delivery/runs').moscowDay();
-  const initialDate = (courier || (customer||changing) && method==='courier') && previous.date >= today ? previous.date : '';
+  const days = customer && !dynamic && Number.isInteger(cfg.days) ? require('./checkout').dayOptions(cfg) : null;
+  const initialDate = (courier || (customer||changing) && method==='courier') && previous.date >= today &&
+    (!days || days.some(day=>day.value===previous.date)) ? previous.date : '';
   return html`
       <section class="df-box"${!customer&&cfg.shadow&&" data-approved-only"}>
         <h2><span>${customer?1:4}</span>Получение</h2>
@@ -256,11 +258,12 @@ function receivingAndPayment({cfg,client,edit,repeat,previous,changing,customer=
           ${cfg.courier_note && html`<small>${cfg.courier_note}</small>`}
           ${!dynamic && cfg.courier_price > 0 && cfg.free_from > 0 && html`<small>Бесплатная доставка от ${rub(cfg.free_from)}</small>`}
           </fieldset>
-          <label>${customer?'Желаемая дата доставки':'Дата доставки'}
-            <input type="date" name="date" data-desk-date min="${today}" value="${initialDate}" ${initialDate && 'required'}>
-            ${customer ? dynamic&&html`<small>Если выберете дату вне расписания, её согласует менеджер.</small>`
+          ${days?.length===0 ? html`<small>Дату доставки согласует менеджер.</small>` : html`<label>${customer?'Желаемая дата доставки':'Дата доставки'}
+            <input type="date" name="date" data-desk-date min="${days?.[0].value || today}"${days && html` max="${days.at(-1).value}"`} value="${initialDate}" ${initialDate && !days && 'required'}>
+            ${days ? html`<small>Оставьте поле пустым, чтобы получить заказ как можно скорее.</small>`
+              : customer ? dynamic&&html`<small>Если выберете дату вне расписания, её согласует менеджер.</small>`
               : html`<small>Можно выбрать сегодня или любой будущий день, даже вне графика рейсов.</small>`}
-          </label>
+          </label>`}
         </fieldset>`}
         ${(!edit || !client.stopped) && html`<label class="df-check"><input type="checkbox" name="who" value="other" ${other && 'checked'}>Получит другой человек</label>
         <fieldset id="df-other" ${!other && 'hidden disabled'}>${contacts('r_', other ? previous : {}, cfg.shadow)}</fieldset>`}

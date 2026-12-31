@@ -32,7 +32,27 @@ async function resolve(env,snapshot,run=work=>connect(env,work)){
     const stored=open(label,record.body);
     validate(stored);
     if(op==='capture'&&keys.some(k=>(env[k]||'')!==stored[k]))throw Error('V2_SETTINGS_CHANGED');
-    return Object.fromEntries(keys.map(k=>[k,stored[k]]));
+    const result=Object.fromEntries(keys.map(k=>[k,stored[k]]));
+    // Capture only the delivery providers, independently of the original
+    // snapshot. A later startup does not require a running V1 or its database.
+    if(env.V2_DELIVERY_ACCESS==='local'){
+      const deliveryLabel='v2/delivery/1/'+snapshot.destination;
+      const names=['V2_DADATA_TOKEN','V2_YANDEX_GEOCODER_ENABLED','V2_YANDEX_GEOCODER_KEY'];
+      await db.query(`CREATE TABLE IF NOT EXISTS v2.delivery_credentials (
+        singleton boolean PRIMARY KEY CHECK(singleton), body bytea NOT NULL)`);
+      const values=Object.fromEntries(names.map(k=>[k,env[k]||'']));
+      if(names.some(k=>values[k].includes('${{')))throw Error('V2_DELIVERY_REFERENCE');
+      if(values.V2_DADATA_TOKEN||values.V2_YANDEX_GEOCODER_KEY){
+        await db.query(`INSERT INTO v2.delivery_credentials(singleton,body) VALUES(true,$1)
+          ON CONFLICT DO NOTHING`,[seal(deliveryLabel,values)]);
+      }
+      const {rows:[row]}=await db.query('SELECT body FROM v2.delivery_credentials WHERE singleton');
+      if(row){
+        const credentials=open(deliveryLabel,row.body);
+        for(const name of names)result[name]=credentials[name];
+      }
+    }
+    return result;
   });
   validate(values);
   return {...env,...values};

@@ -38,6 +38,11 @@ test('Independent deployment restores only encrypted application settings withou
   assert.equal((await settings.resolve({...env,V2_SETTINGS:'local'},snapshot,connect)).SHADOW_PHONE,original.SHADOW_PHONE);
   assert.equal(saved.V2_SBER_PASSWORD,undefined);
   assert.equal(saved.UNRELATED_SECRET,undefined);
+  const shipping={...fresh,V2_DELIVERY_ACCESS:'local'},key=randomUUID();
+  await settings.resolve({...shipping,V2_DADATA_TOKEN:key},snapshot,connect);
+  const protectedKey=(await db.query('SELECT body FROM v2.delivery_credentials')).rows[0].body;
+  assert.equal(Buffer.from(protectedKey).includes(key),false);
+  assert.equal((await settings.resolve(shipping,snapshot,connect)).V2_DADATA_TOKEN,key);
   await assert.rejects(settings.resolve(fresh,{destination:'another'},connect));
   await assert.rejects(settings.resolve({...original,SHADOW_ONEC_USER:'other'},snapshot,connect));
 });

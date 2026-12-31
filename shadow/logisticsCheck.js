@@ -1,0 +1,96 @@
+'use strict';
+// Only via Railway's private verifier, fixed public landmarks, no order
+// submission. Use counts only, never return an order, address or credential.
+const {quoteZone}=require('../src/delivery/engine');
+const runs=require('./logisticsRuns');
+
+async function inspect({desk,connect,settings,geo,page}){
+  const trace={};
+  try{
+    trace.stage='settings';
+    const state=await connect(settings);
+    const zones=state.zones,active=zones.zones.filter(z=>z.active);
+    Object.assign(trace,{enabled:zones.enabled,zones:zones.zones.length,active:active.length,
+      areas:active.reduce((n,z)=>n+(z.districts?.length||0),0),
+      polygons:active.filter(z=>z.polygon?.length).length,
+      priced:active.filter(z=>z.price>0).length,providers:geo.status});
+    trace.stage='forms';
+    const pseudo={token:'preview',nonce:'preview'};
+    const admin=page('/admin/delivery',require('./logisticsMap').render({...pseudo,
+      config:zones,revision:state.zoneRevision,status:geo.status}),pseudo.token);
+    const pickup=page('/admin/checkout',require('./logisticsPickup').render({...state,...pseudo}),pseudo.token);
+    trace.map=admin.includes('id="delivery-admin"')&&admin.includes('logisticsMapLocal.js');
+    trace.pickupForm=pickup.includes('name="courier_price"')&&pickup.includes('name="pickup_address_0"');
+    trace.stage='runs';
+    await connect(async db=>{
+      const stats=await runs.summary({db});
+      const day=stats.latestDay||stats.historicalDay||'pending';
+      const one=await runs.summary({db,day});
+      const screen=await runs.render({db,day});
+      trace.runs={active:stats.activeOrders,day,orders:one.orders,groups:one.runs,
+        historical:one.historicalOrders,rendered:screen.includes('Заказы по рейсам')};
+      const {rows:[counts]}=await db.query(`SELECT
+        count(*) FILTER(WHERE details->>'method' IN ('delivery','courier'))::int AS courier,
+        count(*) FILTER(WHERE details->>'method'='pickup')::int AS pickup,
+        count(*) FILTER(WHERE coalesce(details->>'zoneId',details#>>'{delivery,zoneId}','')<>'')::int AS zoned
+        FROM public.orders`);
+      trace.history=counts;
+      // Replay totals using the saved route, never submit a customer's address
+      // to a provider. A changed current rate does not rewrite the old order.
+      const {rows}=await db.query(`SELECT total,points_used,
+        coalesce(details->>'zoneId',details#>>'{delivery,zoneId}') AS zone,
+        jsonb_build_object('version',details->'version','gross',details->'gross','discount',details->'discount',
+          'feeCents',details->'feeCents','delivery_price',details->'delivery_price') AS details
+        FROM public.orders WHERE details->>'method' IN ('delivery','courier')
+        AND coalesce(details->>'zoneId',details#>>'{delivery,zoneId}','')<>''`);
+      const replay={compared:0,same:0,paid:0};
+      const {goods}=require('../src/delivery/runs');
+      for(const order of rows){
+        const zone=active.find(z=>z.id===order.zone),d=order.details;
+        const fee=String(d.version)==='2'?d.feeCents:d.delivery_price==null?null:Math.round(d.delivery_price*100);
+        if(!zone||!Number.isSafeInteger(fee)||!Number.isSafeInteger(goods(order)))continue;
+        replay.compared++;
+        if(fee>0)replay.paid++;
+        if(Math.round(quoteZone(zone,goods(order)/100).price*100)===fee)replay.same++;
+      }
+      trace.replay=replay;
+    });
+    trace.stage='tariffs';
+    trace.tariffs=active.every(z=>{
+      const check=goods=>{
+        const q=quoteZone(z,goods);
+        return q.price===(z.freeFrom!=null&&goods>=z.freeFrom?0:z.price??0)&&q.belowMinimum===(goods<z.min);
+      };
+      return [0,z.min,z.freeFrom].filter(v=>v!=null).every(v=>check(v)&&(!v||check(Math.round(v*100-1)/100)));
+    });
+    const {pickup:points}=await desk.options();
+    const payment=state.settings.payments[0];
+    trace.points=points.length;
+    const entry={settings:state.settings,pickup:points,customer:true};
+    const collection=await desk.terms.validate({method:'pickup',payment,expected_delivery:'0'},8017,entry);
+    trace.pickupZero=collection.fee===0;
+    trace.stage='coordinates';
+    trace.pointsCheck=[];
+    for(const query of ['55.75,37.61','55.75,37.29']){
+      const {quote:q}=await geo.check(query,zones,8017);
+      trace.pointsCheck.push(q.matched?[q.zoneId,q.price,q.dates.length]:null);
+    }
+    trace.stage='address';
+    const input={city:'Москва',street:'ул. Тверская, д. 13'};
+    const {address,quote}=await geo.estimate(zones,input,8017);
+    trace.house={source:address.source,exact:address.exact,matched:quote.matched,zone:quote.zoneId,price:quote.price,dates:quote.dates.length};
+    trace.stage='checkout';
+    const zone=active.find(z=>z.id===quote.zoneId);
+    trace.cases=[];
+    for(const goods of [...new Set([8017,zone?.min||1,zone?.freeFrom].filter(n=>n>0))]){
+      const {quote:q}=await desk.terms.quote({...input,goods:String(goods)});
+      const check=await desk.terms.validate({...input,method:'courier',payment,date:q.dates[0]||'',
+        orderWarehouse:'Варшавка',expected_delivery:String(q.price??'')},goods,entry);
+      trace.cases.push({goods,price:q.price,matched:q.matched,minimum:q.belowMinimum,
+        verified:q.belowMinimum?!!check.error:!check.error&&check.fee===q.price&&q.zoneId===quote.zoneId});
+    }
+    trace.stage='complete';
+  }catch{/* Do not copy database or provider errors into diagnostics. */}
+  return trace;
+}
+module.exports={inspect};

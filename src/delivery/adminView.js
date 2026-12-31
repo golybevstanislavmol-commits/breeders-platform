@@ -183,23 +183,33 @@ function coverage() {
   </section>`;
 }
 
-function adminView({ config, revision, token, status, mapKey = '' }) {
+const scripts = [
+  'deliveryMap.js?v=6', 'deliveryNames.js?v=1', 'deliveryDistricts.js?v=2',
+  'deliveryOverlap.js?v=1', 'vendor/polygon-clipping.umd.min.js?v=0.15.7',
+  'deliveryRings.js?v=1', 'deliveryParts.js?v=1', 'deliveryCoverageModel.js?v=4',
+  'deliverySplitEditor.js?v=1', 'deliveryAtlas.js?v=4', 'deliveryCoverage.js?v=5', 'deliveryAdmin.js?v=8',
+];
+const styles = ['deliveryAdmin.css?v=4', 'deliveryCoverage.css?v=4', 'deliveryMap.css?v=2'];
+
+function adminView({ config, revision, token, status, mapKey = '', offline = false, nonce }) {
   const ckad = ckadTemplate(), mkad = mkadTemplate();
   for (const preset of [mkad, ckad]) {
     const current = config.zones?.find(z => z.id === preset.id);
     if (JSON.stringify(current?.polygon) === JSON.stringify(preset.polygon)) delete preset.polygon;
   }
-  return html`<link rel="stylesheet" href="/deliveryAdmin.css?v=4">
-  <link rel="stylesheet" href="/deliveryCoverage.css?v=4">
-  <link rel="stylesheet" href="/deliveryMap.css?v=2">
-  <section id="delivery-admin" data-state="${JSON.stringify({ config, revision, status, ckad, mkad, ckadFile, mkadFile, regionalPlan: regionalPlan() })}" data-token="${token}">
+  const css = offline ? [...styles, 'logisticsMap.css'] : styles;
+  const js = offline ? ['logisticsMapLocal.js', ...scripts.map(src => src.split('?')[0])] : scripts;
+  const providers = [['Геосаджест', status.suggestYandex], ['Геокодер', status.yandex], ['DaData', status.dadata]];
+  if (!offline) providers.unshift(['Яндекс Карты', mapKey]);
+  return html`${css.map(url => html`<link rel="stylesheet" href="/${url}">`)}
+  <section id="delivery-admin" data-state="${JSON.stringify({ config, revision, status, ckad, mkad, ckadFile, mkadFile, regionalPlan: regionalPlan() })}" data-token="${token}"${offline && html` data-local-map="true"`}>
     <noscript>Для проверки адресов и настройки маршрутов включите JavaScript.</noscript>
     <div id="da-controls">
-      <div class="da-row da-title">
+      ${!offline && html`<div class="da-row da-title">
         <h1>Логистика</h1>
         <a href="/admin/checkout#pickup">Склады самовывоза</a>
         <a href="/admin/delivery/runs">Заказы по рейсам →</a>
-      </div>
+      </div>`}
       <div class="da-row da-header">
         <div class="da-switch" role="group" aria-label="Доставка">
           <button type="button" aria-controls="da-coverage" aria-pressed="true">Карта покрытия</button>
@@ -216,7 +226,7 @@ function adminView({ config, revision, token, status, mapKey = '' }) {
           <div class="da-row">
             <h2>Проверка адреса</h2>
             <div class="da-buttons">
-              ${[['Яндекс Карты', mapKey], ['Геосаджест', status.suggestYandex], ['Геокодер', status.yandex], ['DaData', status.dadata]].map(([name, ok]) =>
+              ${providers.map(([name, ok]) =>
                 html`<span class="da-tag ${ok ? 'da-good' : ''}">${name} · ${ok ? 'ключ задан' : 'выключен'}</span>`)}
             </div>
           </div>
@@ -323,18 +333,8 @@ function adminView({ config, revision, token, status, mapKey = '' }) {
       </div>
     </div>
   </section>
-  <script defer id="delivery-yandex-map" data-key="${mapKey}" src="/deliveryMap.js?v=6"></script>
-  <script defer src="/deliveryNames.js?v=1"></script>
-  <script defer src="/deliveryDistricts.js?v=2"></script>
-  <script defer src="/deliveryOverlap.js?v=1"></script>
-  <script defer src="/vendor/polygon-clipping.umd.min.js?v=0.15.7"></script>
-  <script defer src="/deliveryRings.js?v=1"></script>
-  <script defer src="/deliveryParts.js?v=1"></script>
-  <script defer src="/deliveryCoverageModel.js?v=4"></script>
-  <script defer src="/deliverySplitEditor.js?v=1"></script>
-  <script defer src="/deliveryAtlas.js?v=4"></script>
-  <script defer src="/deliveryCoverage.js?v=5"></script>
-  <script defer src="/deliveryAdmin.js?v=8"></script>`;
+  ${js.map(url => html`<script defer${nonce && html` nonce="${nonce}"`}${!offline && url.startsWith('deliveryMap.js?') &&
+    html` id="delivery-yandex-map" data-key="${mapKey}"`} src="/${url}"></script>`)}`;
 }
 
-module.exports = { adminView };
+module.exports = { adminView, scripts, styles };

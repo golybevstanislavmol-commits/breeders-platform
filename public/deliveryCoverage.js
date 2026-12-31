@@ -459,6 +459,7 @@
           return items.map(d => ({ ...window.unpackDistrict(d,region),group,warehouse }));
         }));
         const rows = batches.flat().sort((a,b) => collator.compare(short(a),short(b)));
+        window.deliveryLocal?.index(rows);
         catalog = model.indexDistricts(rows,plan);
         for (const [group,{codes,warehouse}] of Object.entries(directory.groups)) {
           if (codes.length > 1) region.add(new Option(group+' · '+warehouse,group));

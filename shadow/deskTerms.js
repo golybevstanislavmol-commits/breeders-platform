@@ -3,7 +3,7 @@ const {createHash}=require('node:crypto');
 const {configure}=require('../src/paymentSettings');
 const {deliveryPrice}=require('../src/checkoutFields');
 const warehouseLabel=require('../src/warehouseLabel');
-const {quote}=require('../src/delivery/engine');
+const logisticsGeo=require('./logisticsGeo');
 const {paymentOption,onReceipt}=require('../src/paymentMethods');
 const routing=require('../src/onec/orderRouting');
 const {createOnec}=require('./onec');
@@ -37,9 +37,7 @@ async function read(db){
 function compute(settings,zones,b,goods,address){
   if(b.method==='pickup')return {price:0,dates:[],matched:false};
   if(!settings.delivery?.enabled)return {price:deliveryPrice(settings,'courier',goods),dates:[],matched:true};
-  const q=quote(zones,address||{city:b.city.trim(),street:b.street.trim()},goods);
-  // Shadow cannot infer a free delivery from an address with no known route.
-  return q.matched?q:{...q,price:null};
+  return logisticsGeo.assess(zones,address||{city:b.city.trim(),street:b.street.trim()},goods);
 }
 function allowedDate(settings,date,customer){
   if(!date)return true;
@@ -71,7 +69,7 @@ function terms({settings,zones},b,goods,entry,address){
 }
 
 function create(source,env){
-  const geo=require('./logisticsGeo').service(env);
+  const geo=logisticsGeo.service(env);
   const onec=env.SHADOW_ONEC_URL&&createOnec({url:env.SHADOW_ONEC_URL,user:env.SHADOW_ONEC_USER,password:env.SHADOW_ONEC_PASSWORD});
   const config={ONEC_PICKUP_WAREHOUSES:env.SHADOW_PICKUP_WAREHOUSES};
   let expires=0,pending;

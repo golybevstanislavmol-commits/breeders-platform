@@ -19,9 +19,15 @@ function matches(path,post=false){
   if(path===main||path===checkoutPath)return true;
   if(post)return path===main+'/suggest'||path===main+'/check';
   if(path===runPath)return true;
-  if(!path.startsWith(runPath+'?day='))return false;
-  const day=path.slice(runPath.length+5);
-  return day==='pending'||validDay(day);
+  if(!path.startsWith(runPath+'?')||path.length>160)return false;
+  const params=new URLSearchParams(path.slice(runPath.length+1));
+  for(const [key,value] of params){
+    if(params.getAll(key).length!==1)return false;
+    if(key==='day'){
+      if(value&&value!=='pending'&&!validDay(value))return false;
+    }else if(!['warehouse','route'].includes(key)||!/^(?:none|[a-f0-9]{16})?$/.test(value))return false;
+  }
+  return params.size>0;
 }
 
 function page(path,content,token){
@@ -86,8 +92,10 @@ function create(env,{connect,geo=require('./logisticsGeo').service(env)}={}){
     const json=(code,data)=>send(code,JSON.stringify(data),'application/json');
     const screen=(content,code=200)=>current()?send(code,page(path,content,token)):send(403);
     if(path.startsWith(runPath)){
-      const day=path.split('?day=')[1];
-      return screen(await connect(db=>runs.render({db,day,viewerId:session.identity.id})));
+      const params=new URLSearchParams(path.split('?')[1]);
+      const day=params.has('day')?params.get('day')||'pending':undefined;
+      const warehouse=params.get('warehouse')||undefined,route=params.get('route')||undefined;
+      return screen(await connect(db=>runs.render({db,day,warehouse,route,viewerId:session.identity.id})));
     }
     if(post&&path!==main&&path!==checkoutPath){
       if(!allowed(session))return json(429,{error:'Слишком много запросов. Повторите через минуту.'});

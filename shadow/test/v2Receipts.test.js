@@ -52,7 +52,7 @@ test('V2. Выдача заказа только владельцу и отве�
   const insert=async(id,uuid,actor,uid,d,fee=0)=>{
     await db.query(`INSERT INTO v2.orders(id,number,checkout_key,request_hash,channel,actor_id,actor_role,
         acting,user_id,kind,items,details,goods_cents,fee_cents,total_cents)
-      VALUES($1,$2,$3,repeat('a',64),'desk',$4,$5,$6,$7,$8,$9,$10,4008500,$11,4008500)`,
+      VALUES($1,$2,$3,repeat('a',64),'desk',$4,$5,$6,$7,$8,$9,$10,4008500,$11,4008500+coalesce($11::bigint,0))`,
       [id,'KM-'+String(id).padStart(6,'0'),uuid,actor,actor===2?'lead':'manager',actor===1,uid,
         uid===5?'owner':'breeder',JSON.stringify([row]),d,fee]);
     await db.query("INSERT INTO v2.queue(order_id,target,state,job_key) VALUES($1,'onec','queued',$2)",
@@ -171,5 +171,38 @@ test('V2. Выдача заказа только владельцу и отве�
     await db.query('UPDATE users SET staff_epoch=staff_epoch+1 WHERE id=3');
     assert.deepEqual(await recent(db,manager,env),[]);
     assert.equal(await load(manager),null);
+  });
+
+  await t.test('Причины проверки доставки и маршрут видны только сотруднику. Дата согласования видна и покупателю',async()=>{
+    const route='Западный <рейс>',warehouseRef=randomUUID();
+    const delivery={...details,method:'delivery',route,warehouseRef,date:'2031-11-23',requestedDate:true};
+    const pending=async(id,d,fee,reason='delivery_review')=>{
+      const locator=randomUUID();
+      await insert(id,locator,2,4,d,fee);
+      await db.query("UPDATE v2.queue SET state=$2,reason=$3 WHERE order_id=$1 AND target='onec'",
+        [id,reason==='delivery_review'?'held':'review',reason]);
+      return locator;
+    };
+    const paid=await pending(104,delivery,32000);
+    const staff=(await load(author,paid,null)).rendered;
+    assert.match(staff,/Маршрут<\/dt><dd>Западный &lt;рейс&gt;/);
+    assert.match(staff,/Причина проверки[\s\S]*Желаемая дата доставки не подтверждена\. Оплата доставки требует сверки\./);
+    assert.doesNotMatch(staff,/Тариф доставки не подтверждён|Склад заказа не указан|delivery_review/);
+    for(const who of [buyer,act('breeder',4)]){
+      const {rendered,order}=await load(who,paid,null);
+      for(const body of [staff,rendered])assert.match(body,/Желаемая дата · на согласовании<\/dt><dd>23\.11\.2031/);
+      assert.doesNotMatch(rendered+JSON.stringify(order),/Причина проверки|Западный|Маршрут|требует сверки|delivery_review|warehouseRef/);
+      assert.ok(!rendered.includes(warehouseRef));
+    }
+    const missing=await pending(105,{...delivery,requestedDate:false,date:'',warehouseRef:null,orderWarehouse:''},null);
+    const check=(await load(author,missing,null)).rendered;
+    assert.match(check,/Склад заказа не указан\. Дата доставки не согласована\. Тариф доставки не подтверждён\./);
+    assert.doesNotMatch(check,/Оплата доставки требует сверки/);
+    const unrelated=await pending(106,delivery,0,'ONEC_INTERRUPTED');
+    assert.doesNotMatch((await load(author,unrelated,null)).rendered,/Причина проверки|ONEC_INTERRUPTED/);
+    const pickup=await pending(107,details,0,'ONEC_WAREHOUSE');
+    const warehouse=(await load(author,pickup,null)).rendered;
+    assert.match(warehouse,/Проверьте привязку склада заказа/);
+    assert.doesNotMatch(warehouse,/Дата доставки не согласована|ONEC_WAREHOUSE/);
   });
 });

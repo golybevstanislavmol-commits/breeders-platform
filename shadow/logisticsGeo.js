@@ -6,6 +6,10 @@ const {quote,needsFias}=require('../src/delivery/engine');
 const {address}=require('./addressHints');
 
 const providers=new WeakMap();
+function assess(zones,a,goods){
+  const q=quote(zones,a,goods);
+  return q.matched?q:{...q,price:null};
+}
 function service(env){
   if(!providers.has(env))providers.set(env,create(env));
   return providers.get(env);
@@ -40,7 +44,7 @@ function create(env,{request=fetch,clock=Date.now}={}){
     const needFias=needsFias(zones);
     const key=createHash('sha256').update(JSON.stringify([safe,needFias])).digest('hex');
     const now=clock(),found=cache.get(key);
-    if(found?.until>now)return found.pending;
+    if(found?.until>now&&(!cachedOnly||found.complete))return found.pending;
     // A final order write runs under transaction locks. It may reuse a
     // completed server-side lookup, but must never wait for an external API.
     if(cachedOnly)return geo.resolve(safe,{env:{}});
@@ -54,14 +58,14 @@ function create(env,{request=fetch,clock=Date.now}={}){
     cache.set(key,row);
     try{
       const hit=await pending;
+      row.complete=true;
       if(!hit.exact)row.until=now+5000;
       return hit;
     }finally{active--}
   }
   async function estimate(zones,input,goods,options){
     const a=await locate(input,zones,options);
-    const result=quote(zones,a,goods);
-    return {address:a,quote:result.matched?result:{...result,price:null}};
+    return {address:a,quote:assess(zones,a,goods)};
   }
   async function check(query,zones,goods,compareServices=false){
     const coords=/^(-?\d{1,2}(?:\.\d+)?)\s*[,;]\s*(-?\d{1,3}(?:\.\d+)?)$/.exec(query);
@@ -69,7 +73,7 @@ function create(env,{request=fetch,clock=Date.now}={}){
       const lat=Number(coords[1]),lon=Number(coords[2]);
       if(Math.abs(lat)>90||Math.abs(lon)>180)return {error:'Проверьте широту и долготу.'};
       const a={label:query,source:'manual',lat,lon,exact:true};
-      return {address:a,quote:quote(zones,a,goods)};
+      return {address:a,quote:assess(zones,a,goods)};
     }
     if(compareServices){
       const safe=house({street:query});
@@ -81,4 +85,4 @@ function create(env,{request=fetch,clock=Date.now}={}){
   }
   return {status,locate,estimate,check};
 }
-module.exports={service,create,house};
+module.exports={service,create,house,assess};

@@ -32,6 +32,8 @@ test('Геокодирование дома не отправляет данны
   assert.equal(free.quote.price,0);
   assert.equal((await g.estimate(config,input,999)).quote.belowMinimum,true);
   assert.equal((await g.check('55.75,37.61',config,2000)).quote.zoneId,zone.id);
+  assert.equal((await g.check('55.75,39',config,2000)).quote.price,null);
+  assert.equal((await g.check('55,37',config,2000)).quote.price,null);
   assert.equal((await g.estimate(config,{city:'Москва',street:'СЕКРЕТ Иван Иванович',lon:37.61,lat:55.75,exact:true},2000)).quote.price,null);
   assert.equal(calls.length,1);
 });
@@ -43,6 +45,9 @@ test('Админские маршруты ограничены точными а
   }
   assert.ok(!matches('/admin/delivery/runs?day=2027-02-30'));
   assert.ok(!matches('/admin/delivery/runs?day=pending&other'));
+  assert.ok(matches('/admin/delivery/runs?day=&warehouse=none&route=1234567890abcdef'));
+  assert.ok(!matches('/admin/delivery/runs?warehouse=none&warehouse=none'));
+  assert.ok(!matches('/admin/delivery/runs?day=pending&route=1234'));
   assert.ok(!matches('/admin/delivery/check'));
   assert.ok(!matches('/admin/delivery/runs',true));
   assert.throws(()=>create({SHADOW_MODE:'mirror',SHADOW_SOURCE_URL:'postgres://local:local@postgres.railway.internal/source'}));
@@ -106,4 +111,16 @@ test('Зоны и самовывоз в изолированной V2. Пров�
   assert.ok(result.pickupZero&&result.map&&result.pickupForm&&result.runs.rendered);
   assert.equal(result.cases[0].price,null);
   assert.ok(!JSON.stringify(result).includes('Тестовая'));
+  const defaults=(await require('../../src/delivery/config').load({query:async()=>({rows:[]})})).config;
+  await db.query("UPDATE public.settings SET value=$1 WHERE key='delivery_zones'",[JSON.stringify({...defaults,enabled:true})]);
+  const provider=geo.create({SHADOW_MODE:'mirror',V2_SETTINGS:'local',V2_DADATA_TOKEN:'test'},{
+    request:async()=>Response.json({suggestions:[mockAddress]})
+  });
+  const checks=await create({},{connect:fn=>fn(db),geo:provider}).probe({
+    terms:require('../deskTerms').create(fn=>fn(db),{}),options:async()=>({pickup:[{point:'Варшавка'}]})
+  });
+  assert.equal(checks.stage,'complete');
+  assert.equal(checks.runs.filters,true);
+  assert.deepEqual(checks.draft,{admin:250.75,manager:250.75,buyer:250.75,minimum:true,
+    atMinimum:250.75,belowFree:250.75,threshold:0,mismatch:true,boundary:true,outside:true,excluded:true,unchanged:true});
 });

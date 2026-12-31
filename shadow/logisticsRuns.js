@@ -2,6 +2,7 @@
 
 // A read-only projection of the imported orders and the independent V2 ledger.
 // Never recalculate routes using today's rules or read the local draft journal.
+const {createHash}=require('node:crypto');
 const {html}=require('../src/html');
 const {packSize}=require('../src/catalog');
 const warehouseLabel=require('../src/warehouseLabel');
@@ -23,19 +24,51 @@ function estimate(pack){
   return Number.isSafeInteger(grams)&&grams>0?grams:null;
 }
 
-async function load({db,day:requested,viewerId},show=false){
-  const day=requestedDay(requested);
-  const {rows:calendar}=await db.query(`SELECT day,count(*) FILTER (WHERE active)::int AS n,
+const legacyWarehouse="coalesce(o.details->>'warehouse',o.details#>>'{delivery,warehouse}',o.details->>'orderWarehouse')";
+const legacyRoute="coalesce(o.details->>'route',o.details#>>'{delivery,route}')";
+// The URL carries only stable selectors. Both the selectable labels and the
+// filtered counts come from stored runs, not the current routing directory.
+const code=value=>value?createHash('sha256').update(value).digest('hex').slice(0,16):'none';
+function selectors(calendar,options){
+  const query=new URLSearchParams(),counts=new Map();
+  const fields=['warehouse','route'].map(key=>{
+    const warehouse=key==='warehouse';
+    const choices=new Map();
+    for(const row of calendar)if(row.n)choices.set(code(row[key]),row[key]||'Не назначен');
+    const selected=options[key];
+    if(selected)query.set(key,choices.has(selected)?selected:'unavailable');
+    return html`<label>${warehouse?'Склад':'Маршрут'}
+      <select name="${key}">
+        <option value="">${warehouse?'Все склады':'Все маршруты'}</option>
+        ${selected&&!choices.has(selected)&&html`<option disabled selected>Больше недоступен</option>`}
+        ${[...choices].sort((a,b)=>a[1].localeCompare(b[1],'ru')).map(([id,label])=>html`<option value="${id}" ${id===selected&&'selected'}>${label}</option>`)}
+      </select></label>`;
+  });
+  const matches=row=>[...query].every(([key,id])=>code(row[key])===id);
+  for(const row of calendar){
+    if(!row.n||!matches(row))continue;
+    const day=validDay(row.day)?row.day:'';
+    counts.set(day,(counts.get(day)||0)+row.n);
+  }
+  const days=[...counts].map(([day,n])=>({day,n})).sort((a,b)=>a.day.localeCompare(b.day));
+  return {fields,filterQuery:query.size&&!query.has('warehouse','unavailable')&&!query.has('route','unavailable')?'&'+query.toString():'',matches,days};
+}
+
+async function load(options,show=false){
+  const {db,day:requested,viewerId}=options;
+  const day=requestedDay(requested===''?'pending':requested);
+  const {rows:calendar}=await db.query(`SELECT day,warehouse,route,count(*) FILTER (WHERE active)::int AS n,
       count(*) FILTER (WHERE historical)::int AS historical
     FROM (
-      SELECT ${dateKey} AS day,${active} AS active,true AS historical ${legacy} AND o.status<>'cancelled'
+      SELECT ${dateKey} AS day,${legacyWarehouse} AS warehouse,${legacyRoute} AS route,
+        ${active} AS active,true AS historical ${legacy} AND o.status<>'cancelled'
       UNION ALL
-      SELECT ${dateKey},true,false ${current} AND ${processing}
-    ) dates GROUP BY day ORDER BY day`);
+      SELECT ${dateKey},o.details->>'orderWarehouse',o.details->>'route',true,false ${current} AND ${processing}
+    ) dates GROUP BY day,warehouse,route ORDER BY day`);
+  for(const row of calendar)row.warehouse=warehouseLabel(row.warehouse);
+  const {fields,filterQuery,matches,days}=selectors(calendar,options);
   // Keep an invalid saved date available for correction under "Без даты".
   const dates=day?[day]:['',...calendar.filter(r=>r.day&&!validDay(r.day)).map(r=>r.day)];
-  const days=calendar.filter(r=>r.n&&validDay(r.day));
-  days.unshift({day:'',n:calendar.reduce((n,r)=>validDay(r.day)?n:n+r.n,0)});
 
   // Project only fields used in this report. An admin may open imported order
   // cards. New receipt locators and addresses follow the same scope as receipts.
@@ -47,8 +80,7 @@ async function load({db,day:requested,viewerId},show=false){
       jsonb_build_object('version',o.details->'version','delivery_price',o.details->'delivery_price',
         'gross',o.details->'gross','discount',o.details->'discount','feeCents',o.details->'feeCents',
         'interval',o.details->>'interval','slot',o.details->>'slot') AS details,
-      coalesce(o.details->>'warehouse',o.details#>>'{delivery,warehouse}',o.details->>'orderWarehouse') AS warehouse,
-      coalesce(o.details->>'route',o.details#>>'{delivery,route}') AS route,
+      ${legacyWarehouse} AS warehouse,${legacyRoute} AS route,
       coalesce(o.details->>'zoneId',o.details#>>'{delivery,zoneId}') AS zone,
       CASE WHEN $3 THEN to_jsonb(o)->>'address' END AS address,NULL AS number,NULL AS locator
     ${legacy} AND ${active} AND ${dateKey}=ANY($2::text[])
@@ -78,7 +110,7 @@ async function load({db,day:requested,viewerId},show=false){
       FROM public.products p WHERE p.id=ANY($1::integer[])`,[[...ids]]);
     for(const product of products)weights.set(product.id,product);
   }
-  return {day,days,groups:groupOrders(rows,weights,estimate),calendar};
+  return {day,days,groups:groupOrders(rows,weights,estimate).filter(matches),calendar,filters:fields,filterQuery};
 }
 
 function orderLink(order){
@@ -90,6 +122,7 @@ function orderLink(order){
 async function render(options){
   const data=await load(options,true);
   return String(renderRuns(data,{title:html`<h1>Заказы по рейсам</h1>`,orderLink,noInlineStyle:true,
+    filters:data.filters,filterQuery:data.filterQuery,
     goodsNote:'Указана стоимость товаров без доставки.',
     weightNote:'Если вес с упаковкой неизвестен, даём оценку по фасовке в граммах или килограммах.'}));
 }
@@ -100,7 +133,7 @@ async function summary({db,day:requested}){
   return {day:day||'pending',orders:groups.reduce((n,g)=>n+g.orders.length,0),
     runs:groups.filter(g=>g.route).length,grams:sum('grams'),estimatedGrams:sum('estimated'),
     missingUnits:sum('missing'),totalCents:sum('total'),activeOrders:days.reduce((n,r)=>n+r.n,0),
-    latestDay:days.at(-1).day||null,
+    latestDay:days.at(-1)?.day||null,
     historicalDay:calendar.findLast(r=>r.historical&&validDay(r.day))?.day||null,
     historicalOrders:calendar.reduce((n,r)=>n+((validDay(r.day)?r.day:'')===day?r.historical:0),0)};
 }

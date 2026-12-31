@@ -680,7 +680,7 @@
         ['Район', a.area],
         ['Координаты', a.exact ? a.lat + ', ' + a.lon : 'Без точных координат'],
         ['Склад', q.warehouse], ['Маршрут', q.route || q.reason],
-        ['Стоимость', feeLabel(q.price)],
+        ['Стоимость', q.matched ? feeLabel(q.price) : 'По согласованию'],
         ['Ближайшие даты', q.dates.length ? q.dates.map(date).join(', ') : 'По согласованию'],
       );
       details(list, rows);
@@ -714,7 +714,7 @@
     };
     details($('fees'), [
       ['Склад', q.warehouse], ['Маршрут', q.route],
-      ['Доставка', feeLabel(q.price)],
+      ['Доставка', q.matched ? feeLabel(q.price) : 'По согласованию'],
       ['Минимум', !q.matched ? '' : q.min ? rub(q.min) : 'Без ограничений'],
       ['Бесплатно от', q.freeFrom == null ? '' : rub(q.freeFrom)],
     ]);

@@ -61,12 +61,13 @@ function renderRuns({day,days,groups}, options = {}) {
   const count = groups.reduce((sum, g) => sum + g.orders.length, 0);
   const title = options.title || html`<div class="page-head"><h1>Заказы по рейсам</h1><a href="/admin/delivery">К проверке адреса</a></div>`;
   const orderLink = options.orderLink || (o => html`<a href="${v2(o)?'/manager/v2-orders/':'/admin/desk/'}${o.id}"><b>Заказ № ${o.id}</b></a>`);
-  const link = (d, label) => html`<a href="?day=${d || 'pending'}" class="btn small ${day===d?'run-selected':'ghost'}" ${day===d&&html`aria-current="date"`}>
+  const link = (d, label) => html`<a href="?day=${d || 'pending'}${options.filterQuery || ''}" class="btn small ${day===d?'run-selected':'ghost'}" ${day===d&&html`aria-current="date"`}>
     ${label} · ${days.find(r=>r.day===d)?.n||0}</a>`;
   return html`${title}
     <section class="panel">
       <form class="filters" method="get">
-        <label>День доставки <input name="day" type="date" value="${day}" required></label>
+        <label>День доставки <input name="day" type="date" value="${day}" ${(!options.filters || !!day) && 'required'}></label>
+        ${options.filters}
         <button class="btn small">Показать</button>
       </form>
       <p class="filters">${link(moscowDay(),'Сегодня')} ${link(moscowDay(1),'Завтра')} ${link('','Без даты')}

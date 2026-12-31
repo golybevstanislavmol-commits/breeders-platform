@@ -36,8 +36,9 @@ const ownerSQL=who=>who.staff?
   "(o.actor_id=$1 OR o.details->>'onec_manager_id'=$1::integer::text)":
   "o.user_id=$1 AND o.kind=$2";
 const params=who=>who.staff?[who.id]:[who.id,who.role];
+const ordersWithExchange="FROM v2.orders o LEFT JOIN v2.queue q ON q.order_id=o.id AND q.target='onec'";
 const projection=`o.id,o.number,o.checkout_key,o.created_at,o.status,o.total_cents,o.fee_cents,
-  (SELECT state FROM v2.queue WHERE order_id=o.id AND target='onec') AS exchange_state,
+  q.state AS exchange_state,
   (SELECT reason FROM v2.queue WHERE order_id=o.id AND target='bank') AS payment_reason,
   (SELECT sum((l->>'qty')::integer)::integer FROM jsonb_array_elements(o.items) l) AS count`;
 function summary(o){
@@ -53,7 +54,7 @@ async function recent(db,scope,env=process.env){
   return transaction(db,async()=>{
     const who=await viewer(db,scope,env);
     if(!who)return [];
-    const {rows}=await db.query(`SELECT ${projection} FROM v2.orders o
+    const {rows}=await db.query(`SELECT ${projection} ${ordersWithExchange}
       WHERE ${ownerSQL(who)} ORDER BY o.id DESC LIMIT 20`,params(who));
     return rows.map(summary);
   });
@@ -74,6 +75,22 @@ function pairs(entries){
 }
 function day(iso){
   return /^\d{4}-\d\d-\d\d$/.test(iso)?iso.split('-').reverse().join('.'):'По согласованию';
+}
+function deliveryReview(row,fee){
+  if(row.status!=='new'||!['held','review'].includes(row.exchange_state))return '';
+  const d=row.details,reason=row.exchange_reason;
+  const delivery=reason==='delivery_review',issues=[];
+  if(delivery&&!d.warehouseRef||reason==='ONEC_WAREHOUSE')
+    issues.push(d.orderWarehouse?'Проверьте привязку склада заказа.':'Склад заказа не указан.');
+  if(d.method==='delivery'){
+    if(delivery&&(!d.date||d.requestedDate)||reason==='ONEC_DELIVERY_DATE')
+      issues.push(d.date?'Желаемая дата доставки не подтверждена.':'Дата доставки не согласована.');
+    if(delivery||reason==='ONEC_DELIVERY_FEE'){
+      if(fee===null)issues.push('Тариф доставки не подтверждён.');
+      else if(fee>0||reason==='ONEC_DELIVERY_FEE')issues.push('Оплата доставки требует сверки.');
+    }
+  }
+  return issues.join(' ');
 }
 const authorizedLink=/^https:\/\/ll-shadow-production\.up\.railway\.app\/v2\/pay\/[A-Za-z0-9_-]{43}$/;
 async function payment(db,row,bank){
@@ -129,11 +146,13 @@ function render(row,who,token,offer,nonce){
       </section>
       <section class="panel"><h2>${pickup?'Самовывоз':'Доставка курьером'}</h2>${pairs([
         [pickup?'Пункт выдачи':'Адрес',address],[pickup?'Часы работы':d.requestedDate?'Желаемая дата · на согласовании':'Дата',pickup?point?.hours:day(d.date)],
-        ['Время',!pickup&&d.interval],['Получатель',d.recipientName],['Телефон',d.recipientPhone],
+        ['Время',!pickup&&d.interval],['Маршрут',who.staff&&!pickup&&d.route],
+        ['Получатель',d.recipientName],['Телефон',d.recipientPhone],
         ['Покупатель',d.recipientOther&&d.buyerName],['Телефон покупателя',d.recipientOther&&d.buyer_phone]
       ])}${pickup&&point?.note&&html`<p>${point.note}</p>`}</section>
       ${who.staff&&html`<section class="panel"><h2>Обработка заказа</h2>${pairs([
-        ['Обмен с 1С',stage[row.exchange]],['Склад',warehouseLabel(d.orderWarehouse)],['Менеджер 1С',d.managerName],
+        ['Причина проверки',deliveryReview(row,o.fee_cents)],['Обмен с 1С',stage[row.exchange_state]],
+        ['Склад',warehouseLabel(d.orderWarehouse)],['Менеджер 1С',d.managerName],
         ['Питомник',d.kennel],['Комментарий к заказу',d.onecNotes?.order],['Для доставки',d.onecNotes?.delivery]
       ])}</section>`}
     </div><aside><section class="panel"><h2>Сумма заказа</h2>
@@ -155,8 +174,8 @@ async function receipt(db,scope,key,env=process.env,token,bank,nonce){
     const who=await viewer(db,scope,env);
     if(!who)return null;
     const bind=[...params(who),key];
-    const {rows:[row]}=await db.query(`SELECT ${projection},o.goods_cents,o.items,o.details,q.state AS exchange
-      FROM v2.orders o LEFT JOIN v2.queue q ON q.order_id=o.id AND q.target='onec'
+    const {rows:[row]}=await db.query(`SELECT ${projection},o.goods_cents,o.items,o.details,q.reason AS exchange_reason
+      ${ordersWithExchange}
       WHERE ${ownerSQL(who)} AND o.checkout_key=$${bind.length}`,bind);
     if(!row)return null;
     const offer=await payment(db,row,bank);

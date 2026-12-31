@@ -28,7 +28,8 @@ async function inspect({desk,connect,settings,geo,page}){
       const one=await runs.summary({db,day});
       const screen=await runs.render({db,day});
       trace.runs={active:stats.activeOrders,day,orders:one.orders,groups:one.runs,
-        historical:one.historicalOrders,rendered:screen.includes('Заказы по рейсам')};
+        historical:one.historicalOrders,rendered:screen.includes('Заказы по рейсам'),
+        filters:screen.includes('name="warehouse"')&&screen.includes('name="route"')};
       const {rows:[counts]}=await db.query(`SELECT
         count(*) FILTER(WHERE details->>'method' IN ('delivery','courier'))::int AS courier,
         count(*) FILTER(WHERE details->>'method'='pickup')::int AS pickup,
@@ -88,6 +89,33 @@ async function inspect({desk,connect,settings,geo,page}){
         orderWarehouse:'Варшавка',expected_delivery:String(q.price??'')},goods,entry);
       trace.cases.push({goods,price:q.price,matched:q.matched,minimum:q.belowMinimum,
         verified:q.belowMinimum?!!check.error:!check.error&&check.fee===q.price&&q.zoneId===quote.zoneId});
+    }
+    // There are no paid live routes in the initial snapshot. Exercise
+    // unsaved tariffs on the same real polygon, without writing a setting.
+    if(zone&&zone.id==='mk-mkad'&&address.exact){
+      trace.stage='draft';
+      const {terms}=require('./deskTerms');
+      const clone=structuredClone(zones);
+      const route=clone.zones.find(z=>z.id===zone.id);
+      Object.assign(route,{min:1000,price:250.75,freeFrom:9000});
+      const draft=require('../src/delivery/config').normalize(clone);
+      const body={...input,method:'courier',orderWarehouse:'Варшавка',payment,date:quote.dates[0],
+        expected_delivery:'250.75'};
+      const check=(goods,change={},customer=true)=>terms({settings:state.settings,zones:draft},
+        {...body,...change},goods,{...entry,customer},address);
+      const adminFee=(await geo.check('Москва, ул. Тверская, д. 13',draft,8017)).quote.price;
+      const [lon,lat]=route.polygon[0];
+      const boundary=await geo.check(lat+', '+lon,zones,8017);
+      const outside=await geo.check('64.73,177.51',zones,8017);
+      const excluded=structuredClone(draft);
+      excluded.zones.find(z=>z.id===zone.id).exclude=['Москва'];
+      trace.draft={admin:adminFee,manager:check(8017,{},false).fee,buyer:check(8017).fee,
+        minimum:!!check(999.99).error,atMinimum:check(1000).fee,belowFree:check(8999.99).fee,
+        threshold:check(9000,{expected_delivery:'0'}).fee,
+        mismatch:!!check(8017,{orderWarehouse:'СПБ'}).error,
+        boundary:boundary.quote?.price===null,outside:outside.quote?.price===null,
+        excluded:require('./logisticsGeo').assess(excluded,address,8017).price===null,
+        unchanged:(await connect(settings)).revision===state.revision};
     }
     trace.stage='complete';
   }catch{/* Do not copy database or provider errors into diagnostics. */}

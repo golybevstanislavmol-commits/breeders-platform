@@ -46,7 +46,7 @@ test('Рейсы в отдельной БД V2',async t=>{
     return key;
   };
   const own=await insert(101,7,{requestedDate:true});
-  const other=await insert(102,8,{route:'Юг',zoneId:'22'}, {id:1,sku:'Z',qty:4,pack:'500 мл'},'prepared');
+  const other=await insert(102,8,{route:'Юг',zoneId:'22',orderWarehouse:'СПБ'}, {id:1,sku:'Z',qty:4,pack:'500 мл'},'prepared');
   const assigned=await insert(103,8,{onec_manager_id:7,date:later});
   await insert(104,7,{method:'pickup'});
   await insert(105,7,{},b,'delivered');
@@ -90,6 +90,30 @@ test('Рейсы в отдельной БД V2',async t=>{
     assert.ok(assignedPage.includes('/v2/orders/'+assigned));
     const anonymous=await render({db,day});
     assert.doesNotMatch(anonymous,/\/v2\/orders|Секретная/);
+  });
+  await t.test('Один фильтр по дню, складу и маршруту сохраняет выбор при переходе по календарю',async()=>{
+    const page=await render({db,day,viewerId:7});
+    const form=page.match(/<form[^>]*>[\s\S]*?<\/form>/)[0];
+    assert.equal((form.match(/<button/g)||[]).length,1);
+    assert.match(form,/name="day"[\s\S]*name="warehouse"[\s\S]*name="route"/);
+    assert.doesNotMatch(form,/Дом &lt;|Секретная|Скрытый код|79000000001/);
+    const warehouse=form.match(/value="([a-f0-9]{16})" >Москва</)[1];
+    const route=form.match(/value="([a-f0-9]{16})" >Центр &lt;1&gt;</)[1];
+    const spb=form.match(/value="([a-f0-9]{16})" >Санкт-Петербург</)[1];
+    const filtered=await render({db,day,warehouse,route,viewerId:7});
+    assert.match(filtered,/Заказов в работе — 3/);
+    assert.match(filtered,/08.01.2027 · 3/);
+    assert.match(filtered,/09.01.2027 · 1/);
+    assert.ok(filtered.includes('?day='+later+'&amp;warehouse='+warehouse+'&amp;route='+route));
+    assert.match(filtered,/selected>Центр &lt;1&gt;/);
+    assert.doesNotMatch(filtered,/KM-000102/);
+    assert.match(await render({db,day,warehouse:spb}),/Заказов в работе — 1/);
+    assert.match(await render({db,day,route,warehouse:spb}),/Заказов в работе — 0/);
+    const pending=await render({db,day:'pending',route:'none'});
+    assert.match(pending,/Заказов в работе — 1/);
+    assert.doesNotMatch(pending,/<input name="day"[^>]*required/);
+    const bad=await render({db,day,route:'<script>invalid</script>'});
+    assert.doesNotMatch(bad,/invalid|<script>|KM-00010/);
   });
   await t.test('Диагностика содержит только даты и счётчики, стоимость товаров без доставки',async()=>{
     assert.deepEqual(await summary({db,day}),{day,orders:4,runs:2,grams:4800,estimatedGrams:600,

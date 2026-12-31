@@ -32,9 +32,18 @@ async function viewer(db,scope,env){
   return {staff:false,id,role};
 }
 
-const ownerSQL=who=>who.staff?
-  "(o.actor_id=$1 OR o.details->>'onec_manager_id'=$1::integer::text)":
-  "o.user_id=$1 AND o.kind=$2";
+// A shopper checkout has no desk author. Until it has its own 1C
+// manager, use only an explicit current assignment of that account.
+// A previous assignment, a shared phone or a contact name grants nothing.
+function ownerSQL(who){
+  if(!who.staff)return 'o.user_id=$1 AND o.kind=$2';
+  const assigned=who.role==='admin'?'true':`(o.details->>'onec_manager_id' IS NULL AND
+    $1=(SELECT CASE WHEN a.result IS DISTINCT FROM 'stop' THEN a.manager END
+        FROM public.analytics_actions a WHERE a.subject='u'||o.user_id
+        ORDER BY a.id DESC LIMIT 1))`;
+  return `(o.actor_id=$1 OR o.details->>'onec_manager_id'=$1::integer::text OR
+    (o.channel='shop' AND ${assigned}))`;
+}
 const params=who=>who.staff?[who.id]:[who.id,who.role];
 const ordersWithExchange="FROM v2.orders o LEFT JOIN v2.queue q ON q.order_id=o.id AND q.target='onec'";
 const orderFields=`o.id,o.number,o.checkout_key,o.created_at,o.status,o.total_cents,o.fee_cents,

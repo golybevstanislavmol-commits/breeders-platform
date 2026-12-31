@@ -186,7 +186,7 @@ async function editRecord({record:r,store,desk,snapshot,session,change}){
   }
   const href=change?.source==='ledger'?'/v2/orders/'+id:change?.source==='site'?'/orders/'+id:base+'/'+id;
   const d=r.details,method=d.method==='delivery'?'courier':d.method;
-  const details={method,point:d.point,pickup_location:d.pickup_location,orderWarehouse:d.orderWarehouse,
+  const details={kind:d.kind,method,point:d.point,pickup_location:d.pickup_location,orderWarehouse:d.orderWarehouse,
     payment:d.payment,paymentLabel:d.paymentLabel,onecPaymentForm:d.onecPaymentForm,
     onec_manager_id:d.onec_manager_id,managerName:d.managerName,addr:d.addr||d,date:d.deskDate??d.date,slot:d.interval??d.slot,
     for_other:d.recipientOther??d.for_other,name:d.recipientName??d.name,phone:d.recipientPhone??d.phone,

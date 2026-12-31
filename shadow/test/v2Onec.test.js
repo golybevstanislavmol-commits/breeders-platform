@@ -238,6 +238,23 @@ test('Синтетические KM в изолированной очереди
     assert.deepEqual(x.order.Товары.map(t=>[t.ВариантОбеспечения,t.КоличествоУпаковок,t.Цена,t.Серия_Key]),
       [['Отгрузить',1,8017,lot],['КОбеспечению',1,8017,undefined]]);
   });
+  await t.test('Правка клиентского заказа применяется только с зарегистрированной версией сотрудника',async()=>{
+    for(const approved of [false,true]){
+      const x=fake(),o=await add({manual:true});
+      await db.query(`UPDATE v2.orders SET channel='shop',actor_role='breeder',
+        details=details||'{"deskEditor":2}'::jsonb WHERE id=$1`,[o.id]);
+      if(approved)await db.query(`INSERT INTO v2.order_changes
+        (order_id,version,before_hash,after_hash,before_cents,after_cents,actor_id,actor_name,actor_role,acting,label)
+        SELECT id,2,repeat('0',64),request_hash,total_cents,total_cents,2,'Тест','manager',false,'Серия'
+          FROM v2.orders WHERE id=$1`,[o.id]);
+      const result=await x.api.runOnce(db);
+      if(!approved){assert.equal(result.state,'review');assert.ok(!x.order);continue}
+      assert.equal(result.state,'done');
+      assert.equal(x.order.Менеджер_Key,manager);
+      assert.equal(x.order.Комментарий,'Проверка');
+      assert.equal(x.order.Товары[0].Цена,8017);
+    }
+  });
   await t.test('Курьеру передаётся существующая точка, неоднозначная не создаётся',async()=>{
     for(const ambiguous of [true,false]){
       const x=fake(),o=await add({manual:true,delivery:true});

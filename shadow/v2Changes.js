@@ -29,6 +29,8 @@ function auditRecord(r){
 }
 function changeLabel(before,after){
   const changes=diff(auditRecord(before),auditRecord(after));
+  if(!before.details?.onec_manager_id&&after.details?.onec_manager_id)
+    changes.push({label:'Менеджер 1С',from:'',to:after.details.managerName||'Назначен'});
   if((before.details?.kennel||'')!==(after.details?.kennel||''))changes.push({label:'Питомник',personal:true});
   if(before.total!==after.total&&before.total!=null&&after.total!=null&&
       !changes.some(c=>c.label==='Сумма товаров'&&c.from===rub(before.total)&&c.to===rub(after.total)))
@@ -97,7 +99,7 @@ async function read(db,who,key,write){
   const version=events[0]?.version||1,record=asRecord(o,version);
   const history=events.map(({at,actor,label})=>({at,actor,label}));
   const issue=events.length&&events[0].after_hash!==o.request_hash?stale:await reason(db,o,write);
-  const canEdit=!issue&&o.channel==='desk',options=[];
+  const canEdit=!issue&&o.items.length<=100,options=[];
   if(!issue&&o.fee_cents!=null){
     if(write)await db.query('SELECT pg_advisory_xact_lock_shared(915345, 1)');
     const {settings}=await require('./deskTerms').read(db);
@@ -107,7 +109,8 @@ async function read(db,who,key,write){
       options.push({key,label:paymentOption(settings,key)[0],form:settings.onecPaymentForms?.[key]||''});
   }
   const model={record,version,linked:false,canEdit,canPay:options.length>0,paid:0,due:o.fee_cents==null?null:Number(o.total_cents),
-    reason:issue||(o.fee_cents==null?'Сначала уточните стоимость доставки.':''),options,history};
+    reason:issue||(!canEdit?'В заказе больше 100 позиций. Состав закреплён.':
+      o.fee_cents==null?'Сначала уточните стоимость доставки.':''),options,history};
   return {o,model};
 }
 
@@ -136,7 +139,8 @@ async function save(db,ctx,env=process.env){
     const record=payment?model.record:ctx.record;
     const buyer=payment?{id:o.user_id,kind:o.kind,name:d.buyerName,phone:d.buyer_phone}:ctx.buyer;
     check(record?.id===key&&buyer?.id===o.user_id&&buyer.kind===o.kind&&record.buyerSubject===model.record.buyerSubject&&
-      record.details?.payment===d.payment&&record.details.onec_manager_id===d.onec_manager_id,
+      record.details?.payment===d.payment&&(!d.onec_manager_id&&o.channel==='shop'||
+        record.details.onec_manager_id===d.onec_manager_id),
       'Изменение покупателя, менеджера или способа оплаты в составе заказа недоступно.');
     const {actor,customer}=await orders.authorize(db,{session,channel:'desk',record,buyer},env);
     let data;
@@ -152,7 +156,14 @@ async function save(db,ctx,env=process.env){
       data=orders.project({record,channel:'desk'});
       await orders.catalog(db,data.items,ctx.packages);
       const review=await orders.receiving(db,data,actor,env,'desk');
-      check(data.details.managerRef===d.managerRef,'Привязка менеджера изменилась. Проверьте заказ.');
+      check(d.managerRef?data.details.managerRef===d.managerRef:o.channel==='shop'&&!d.onec_manager_id,
+        'Привязка менеджера изменилась. Проверьте заказ.');
+      if(o.channel==='shop'){
+        // The original shopper remains the author. Only server-validated
+        // staff changes can add manual prices, instructions and series.
+        data.details.deskEditor=actor.id;
+        if(data.details.method==='delivery'&&d.addr_note)data.details.addr_note=d.addr_note;
+      }
       orders.applyBuyer(data.details,customer);
       // Payment is a separate command. A later rename of a method cannot
       // change the label or 1C form on a composition edit.

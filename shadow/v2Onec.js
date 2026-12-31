@@ -161,7 +161,10 @@ async function rubles(read,id){
 // The original draft() loads legacy tables and global configuration. Build
 // the same retail fields from the reviewed V2 snapshot and live catalogues.
 function project(order,config){
-  const d=order.details,desk=order.channel==='desk';
+  const d=order.details;
+  const staff=order.channel==='desk'?order.actor_id:order.editor;
+  const desk=Number.isInteger(staff)&&staff>0;
+  ensure((order.channel!=='desk'||desk)&&(!d.deskEditor||desk&&order.editor===d.deskEditor),'MANAGER');
   ensure(order.status==='new'&&order.number===ledger.number(order.id)&&d.version===2&&
     d.kind===order.kind&&['pickup','delivery'].includes(d.method),'ORDER');
   ensure(d.feeCents===0&&order.fee_cents!=null&&Number(order.fee_cents)===0,'DELIVERY_FEE');
@@ -196,7 +199,7 @@ function project(order,config){
     items.push({product_id:id,price,qty,name});
   }
   ensure(products.size>0&&Number.isSafeInteger(total)&&total===Number(order.total_cents)&&total===Number(order.goods_cents),'AMOUNT');
-  const o={id:order.id,user_id:order.user_id,created_by:desk?order.actor_id:null,status:'new',items,
+  const o={id:order.id,user_id:order.user_id,created_by:desk?staff:null,status:'new',items,
     name:d.buyerName,phone:d.buyer_phone,verified:[],details,total:total/100,points_used:0};
   ensure(!require('../src/onec/intake').retailContactIssue(o),'CONTACT');
   return {o,products};
@@ -330,6 +333,12 @@ const eligible=`o.request_hash ~ '^[a-f0-9]{64}$' AND o.details->>'version'='2'
   AND o.details->>'kind'=o.kind AND NOT (o.details ?| ARRAY['preview','trial','test','draft','payment_review'])
   AND (o.channel='desk' AND o.actor_role IN ('admin','lead','manager')
     OR o.channel='shop' AND o.actor_role=o.kind AND (o.actor_id=o.user_id OR o.acting))`;
+// A customer's original channel and author never change. Accept desk
+// conditions only when the current revision and editor have a ledger entry.
+const orderProjection=`o.*,CASE WHEN o.channel='shop' AND o.details ? 'deskEditor'
+  AND EXISTS (SELECT FROM v2.order_changes latest WHERE latest.order_id=o.id AND latest.after_hash=o.request_hash)
+  THEN (SELECT h.actor_id FROM v2.order_changes h WHERE h.order_id=o.id
+    AND h.actor_id::text=o.details->>'deskEditor' ORDER BY h.version DESC LIMIT 1) END AS editor`;
 const owned=`JOIN v2.onec_documents d ON d.order_id=o.id AND d.external=o.number AND d.request_hash=o.request_hash`;
 
 async function acquire(db){
@@ -341,7 +350,7 @@ async function acquire(db){
         SELECT o.id ${source} ${owned} WHERE q.attempts>0
           AND (q.state='queued' OR q.state='processing' AND q.due_at<=clock_timestamp())
           FOR UPDATE OF q SKIP LOCKED)`);
-    const order=await first(db,`SELECT o.* ${source} WHERE ${eligible}
+    const order=await first(db,`SELECT ${orderProjection} ${source} WHERE ${eligible}
       AND o.status='new' AND q.state='queued' AND q.attempts=0 AND q.due_at<=clock_timestamp()
       AND NOT EXISTS(SELECT FROM v2.onec_documents d WHERE d.order_id=o.id)
       AND (SELECT count(*)=2 FROM v2.order_consumers WHERE ready
@@ -357,7 +366,7 @@ async function acquire(db){
 }
 function checkpoint(db,order){
   return async(stage,p={})=>ledger.transaction(db,async()=>{
-    const current=await first(db,`SELECT o.* ${source} ${owned}
+    const current=await first(db,`SELECT ${orderProjection} ${source} ${owned}
       WHERE ${eligible} AND o.id=$1 AND q.state='processing' AND q.attempts=1 AND q.due_at>clock_timestamp()
       FOR UPDATE OF q,o,d`,[order.id]);
     ensure(isDeepStrictEqual(current,order),'CHANGED');

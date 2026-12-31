@@ -80,7 +80,7 @@ function page(options,session,client=null,repeat=null){
   const working=change?change.source!=='trial':!!options.working&&!changing;
   const defaults=changing?null:options.defaults;
   const actorId=pinned?.id??(changing?repeat.details.onec_manager_id:defaults?.manager?.id??own?.id);
-  const fixed=change&&{profileSubject:repeat.profileSubject,payment:d.payment,paymentLabel:d.paymentLabel,onecPaymentForm:d.onecPaymentForm,
+  const fixed=change&&{profileSubject:repeat.profileSubject,kind:d.kind,payment:d.payment,paymentLabel:d.paymentLabel,onecPaymentForm:d.onecPaymentForm,
     manager:assigned,kennel:d.kennel,method:change.linked&&d.method,
     point:change.linked&&d.method==='pickup'&&d.point,warehouse:change.linked&&d.orderWarehouse};
   const entry={pickup,settings,repeat:repeat?.id,editVersion:changing,subject:repeat&&client?.subject,
@@ -201,7 +201,10 @@ async function order({b,session,sid,store,desk,snapshot,checkout}){
   const terms=desk.terms?await desk.terms.validate(b,expectedCents/100,entry):null;
   if(terms?.error)return terms;
   if(terms)fields.payment=terms.workerPayment;
-  const result=await checkout.place({snapshot,buyer:selected.buyer,sessionID:sid,token:session.token,fields,expectedCents,overrides,
+  // Keep the original checkout role. A later legacy purchase is not
+  // evidence of the role used to price this particular order.
+  const buyer=entry.fixed?.kind?{...selected.buyer,kind:entry.fixed.kind}:selected.buyer;
+  const result=await checkout.place({snapshot,buyer,sessionID:sid,token:session.token,fields,expectedCents,overrides,
     pickup:point&&{city:point.city,address:point.address,hours:point.hours}});
   if(!result.order)return {error:result.problem||'Обновите состав заказа.'};
   const record=result.order;
@@ -239,7 +242,7 @@ async function order({b,session,sid,store,desk,snapshot,checkout}){
   record.id=entry.editVersion?entry.repeat:b.key;
   record.buyerSubject=selected.subject||b.subject;
   if(entry.repeat&&!entry.editVersion)record.repeatedFrom=entry.repeat;
-  return {record,buyer:selected.buyer};
+  return {record,buyer};
 }
 async function submit(ctx){
   const {session,b,store,valid}=ctx,entry=session.forms?.get(b.key);

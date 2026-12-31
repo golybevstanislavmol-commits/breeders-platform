@@ -8,7 +8,7 @@ function page(title,content){
     <link rel="stylesheet" href="/style.css"><title>${title} · ЛигаЛап</title>${favicon}</head>
     <body class="ll-page">${header()}<main class="wrap"><section class="panel login">
       <h1>${title}</h1>${content}
-    </section></main></body></html>`.content;
+    </section></main>${require('./privacy').footer()}</body></html>`.content;
 }
 
 function details(path,error){

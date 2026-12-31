@@ -70,7 +70,7 @@ function layout(content,role,token){
     <body class="iam shadow-desk">
     ${shell?raw(header(role,token,'create').content):html`<a class="desk-back" href="/">К заказам</a>`}
     <main class="iam-page wrap" id="content">
-    ${content}</main>
+    ${content}</main>${raw(require('./privacy').footer().content)}
     </body></html>`);
 }
 function frame(content,role,token,working=false){

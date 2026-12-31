@@ -4,7 +4,7 @@
 // Every query runs on the independent sites connection supplied by V2.
 const {AsyncLocalStorage}=require('node:async_hooks');
 const {readFileSync}=require('node:fs');
-const {randomBytes,timingSafeEqual}=require('node:crypto');
+const {createHmac,randomBytes,timingSafeEqual}=require('node:crypto');
 const express=require('express');
 const {html,raw}=require('../src/html');
 const {brandIcons}=require('../src/brandIcons');
@@ -67,6 +67,7 @@ function page(req,res,title,body){
       ${message&&html`<p class="kennel-note" role="${message.type==='error'?'alert':'status'}">${message.text}</p>`}
       ${req.kennel.profileName&&req.path==='/app/site'&&!req.site&&content.includes('action="/app/site"')&&html`<p class="kennel-note">Название подставлено из профиля. Его можно изменить для сайта.</p>`}
       ${raw(content)}
+      <p class="muted small">${req.kennel.policy}</p>
     </main></body></html>`));
 }
 function create({connect,base,domain}){
@@ -74,6 +75,24 @@ function create({connect,base,domain}){
   const app=express(),context=new AsyncLocalStorage();
   const pool={query:(...args)=>context.getStore().query(...args)};
   const origin=new URL(base).origin;
+  const policy=html`<a href="${origin}/privacy" target="_blank" rel="noopener noreferrer"><u>Политика обработки персональных данных</u></a>`;
+  // A slug and even its visible title can be reused. Bind the form to the
+  // exact recipient shown to the visitor without exposing any account ID.
+  const formKey=randomBytes(32);
+  function inquiryConsent(s){
+    const version=require('./privacy').versions.kennel;
+    const proof=createHmac('sha256',formKey)
+      .update(JSON.stringify([version,s.id,s.user_id,s.slug,s.title])).digest('base64url');
+    return {
+      version,
+      matches:b=>b.consentVersion===version&&validToken(proof,b.consentRecipient),
+      fields:html`<input type="hidden" name="consentVersion" value="${version}">
+        <input type="hidden" name="consentRecipient" value="${proof}">`,
+      text:html`Даю <a href="${origin}/consent/kennel" target="_blank" rel="noopener noreferrer"><u>согласие на обработку персональных данных</u></a>
+        и передачу данных заявки владельцу питомника «${s.title}», чтобы он мог ответить мне.`,
+      policy
+    };
+  }
   if(domain&&!/^[a-z0-9-]+(?:\.[a-z0-9-]+)+$/.test(domain))throw Error('SITE_DOMAIN');
   const slugFor=host=>site.subdomain(host,domain,origin);
   app.disable('x-powered-by');
@@ -143,7 +162,7 @@ function create({connect,base,domain}){
   const auth=(req,res,next)=>req.user?next():res.sendStatus(403);
   const flash=(req,type,text)=>{req.session.flash={type,text}};
   site(app,{...require('../src/input'),wrap,auth,pool,flash,page,base:req=>req.kennelSub?'https://'+req.kennelSub+'.'+domain:origin,
-    pathOnly:true,domain,clubUrl:origin,telegram:null,notifyManagers:null});
+    pathOnly:true,domain,clubUrl:origin,telegram:null,notifyManagers:null,inquiryConsent});
   // A photo request owns exactly one visibility-checked SQL query.
   photos.photoRoutes(app,{query:(...args)=>connect(db=>db.query(...args))});
   app.use((req,res)=>res.sendStatus(404));
@@ -183,7 +202,7 @@ function create({connect,base,domain}){
     const nonce=randomBytes(20).toString('base64url');
     const {send,current,counts}=options;
     const profileName=breeder&&typeof local.personal?.name==='string'?local.personal.name.trim().slice(0,80):'';
-    req.kennel={userId,token,counts,role,send,current,nonce,profileName};
+    req.kennel={userId,token,counts,role,send,current,nonce,profileName,policy};
     res.setHeader('Cache-Control','private, no-store');
     res.setHeader('Content-Security-Policy',`default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'; img-src 'self'; font-src 'self'; style-src 'self' 'nonce-${nonce}'; style-src-attr 'unsafe-inline'; script-src 'nonce-${nonce}'`);
     return new Promise(resolve=>{

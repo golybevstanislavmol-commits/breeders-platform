@@ -375,7 +375,9 @@ module.exports = function siteRoutes(app, h) {
 
   // ---------- публичный сайт ----------
   const loadSite = async (req) => {
-    const s = (await pool.query('SELECT * FROM kennel_sites WHERE slug=$1', [String(req.params.slug).toLowerCase()])).rows[0];
+    // Keep the recipient stable through the consent check and insert.
+    const lock = h.inquiryConsent && req.method === 'POST' ? ' FOR SHARE' : '';
+    const s = (await pool.query('SELECT * FROM kennel_sites WHERE slug=$1' + lock, [String(req.params.slug).toLowerCase()])).rows[0];
     if (!s) return null;
     const owner = (req.club ? req.kennelOwnerId : req.user?.id) === s.user_id;
     if (!s.published && !owner) return null;
@@ -483,7 +485,7 @@ module.exports = function siteRoutes(app, h) {
     // При ошибке в форме остаются имя и контакты посетителя.
     res.set('Cache-Control', 'no-store').send(String(SV.publicApply({
       s, litters, values: { ...values, litter_id: t.kid ? null : t.litterId }, kid: t.kid, litter: t.litter,
-      flash: siteFlash(req), base: h.base(req), ...extra
+      flash: siteFlash(req), base: h.base(req), consent: h.inquiryConsent?.(s), ...extra
     })));
   };
   app.get('/k/:slug/apply', wrap(async (req, res) => {
@@ -497,6 +499,12 @@ module.exports = function siteRoutes(app, h) {
     const b = req.body;
     const to = `${s.base}/apply`;
     if (b.website2) return res.redirect(to + '?sent=1');
+    const consent = h.inquiryConsent?.(s);
+    if (consent && !consent.matches(b)) {
+      return applyPage(req, res.status(409), s, {}, { flash: { type: 'error',
+        text: 'Форма устарела. Проверьте получателя и заполните заявку заново.' } });
+    }
+    const agreed = consent ? b.consent === '1' : b.consent;
     const name = clean(b.name, 100), phone = b.phone ? normPhone(b.phone) : null, email = clean(b.email, 200);
     // ответы на вопросы анкеты
     const questions = formQuestions(s.form_fields);
@@ -511,18 +519,20 @@ module.exports = function siteRoutes(app, h) {
     const ans = (k) => (answers.find(x => x.k === k) || {}).a;
     let err = !s.apply_open ? 'Питомник сейчас не принимает заявки'
       : !name ? 'Укажите имя' : !phone && !email ? 'Оставьте телефон или почту для связи'
-      : email && !EMAIL_RE.test(email) ? 'Проверьте адрес почты' : qErr || (!b.consent ? 'Нужно согласие на обработку персональных данных' : null);
+      : email && !EMAIL_RE.test(email) ? 'Проверьте адрес почты' : qErr || (!agreed ? 'Нужно согласие на обработку персональных данных' : null);
+    if (consent && !agreed) res.status(422);
     if (!err && tooMany(req.ip)) err = 'Слишком много заявок — попробуйте позже';
     if (err) return applyPage(req, res, s, b, { flash: { type: 'error', text: err } });
     const t = await applyTarget(s, toInt(b.kid), toInt(b.litter));
     const interest = t.kid ? `${BV.kidName(t.kid)} ${t.kid.sex === 'f' ? '♀' : '♂'}, помёт ${t.kid.litter}` : t.litter ? `Помёт ${t.litter}` : clean(b.interest, 200);
     await pool.query(
-      `INSERT INTO inquiries (user_id, name, phone, email, city, interest, message, answers, want_sex, want_class, want_color, litter_id, offspring_id, kennel_id)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)`,
+      `INSERT INTO inquiries (user_id, name, phone, email, city, interest, message, answers, want_sex, want_class, want_color, litter_id, offspring_id, kennel_id
+         ${consent ? ',consent_version,consent_at,consent_kennel_title,consent_owner_id' : ''})
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14${consent ? ',$15,clock_timestamp(),$16,$1' : ''})`,
       [s.user_id, name, phone, email ? email.toLowerCase() : null, clean(b.city, 100), interest, clean(b.message, 3000),
        answers.length ? JSON.stringify(answers.map(({ q, a }) => ({ q, a }))) : null,
        SEX_OF[ans('want_sex')] || (t.kid ? t.kid.sex : null), CLASS_OF[ans('want_class')] || null, ans('want_color') || null,
-       t.litterId || null, t.kid ? t.kid.id : null, s.id]);
+       t.litterId || null, t.kid ? t.kid.id : null, s.id, ...(consent ? [consent.version, s.title] : [])]);
     const e = (v) => String(v).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
     telegram?.notifyUser(s.user_id, `📩 <b>Новая заявка — ${e(s.title)}</b>\n${e(name)}${clean(b.city, 100) ? ', ' + e(clean(b.city, 100)) : ''}\n` +
       `${[phone, email].filter(Boolean).map(e).join(' · ')}${interest ? `\nИнтересует: ${e(interest)}` : ''}` +

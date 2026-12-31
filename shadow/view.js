@@ -98,7 +98,7 @@ function frame(title, content, token, canCreate=false, role, counts, active=acti
 ${!embeddedHeader&&header(role,token,currentSection(title,active,role),counts)}
 ${token&&!role&&html`<nav class="wrap actions"><a href="/">Заказы</a><a href="/catalog">Каталог</a><a href="/cjm">Сверка CJM</a></nav>`}
 <main id="content" class="wrap">${content}</main>
-${active!=='catalog'&&!roles.shopper(role)&&html`<footer class="wrap ll-foot">Время московское</footer>`}
+${active!=='catalog'&&active!=='legal'&&!content?.content?.includes('href="/privacy"')&&require('./privacy').footer()}
 </body></html>`.content;
 }
 

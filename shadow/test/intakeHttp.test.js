@@ -6,7 +6,8 @@ const {randomBytes,randomUUID}=require('node:crypto');
 const {web}=require('../http');
 const {openStore}=require('../store');
 
-const fields={action:'submit',kind:'owner',pet:'dog',breeds:'Бигль',city:'Казань',consent:'yes'};
+const accepted={consent:'yes',consentVersion:require('../privacy').versions.club};
+const fields={action:'submit',kind:'owner',pet:'dog',breeds:'Бигль',city:'Казань',...accepted};
 const guest={...fields,name:'  Иван  Петров ',phone:'8 (900) 000-00-20',email:' IVAN@Example.Ru ',
   password:' 12345678 ',question:'  Когда мне позвонят?  '};
 async function start(t){
@@ -157,7 +158,7 @@ test('До подтверждения СМС нет ни кабинета, ни 
   assert.match(pending.body,/Когда мне позвонят/);
   assert.match(pending.body,/ivan@example.ru/);
   assert.doesNotMatch(pending.body,/12345678|name="password"|Сбросить/);
-  assert.deepEqual(submitted[0],{user:null,data:{kind:'owner',pet:'dog',city:'Казань',breeds:'Бигль',
+  assert.deepEqual(submitted[0],{user:null,data:{...accepted,kind:'owner',pet:'dog',city:'Казань',breeds:'Бигль',
     kennel:'',phone:'+79000000020',name:'Иван Петров',email:'ivan@example.ru',password:guest.password,question:'Когда мне позвонят?'}});
   await visit('/catalog',403,res);
   await visit('/applications',403,res);
@@ -338,7 +339,9 @@ test('Ранее поданную анкету можно подтвердить
   assert.doesNotMatch(s.body,/Изменить анкету|name="correction"|name="phone"|Код сверки/);
   await visit('/application',409,s,{...fields,correction:prior.id});
   await visit('/application',422,s,{action:'sendSms',phone:guest.phone});
-  const pending=await verify(await begin(s,{action:'sendSms'}));
+  await visit('/application',422,s,{action:'sendSms'});
+  await visit('/application',422,s,{action:'sendSms',...accepted,consentVersion:'old'});
+  const pending=await verify(await begin(s,{action:'sendSms',...accepted}));
   assert.ok(prior.verified_at);
   assert.equal(submitted.length,0);
   assert.equal(inbox.length,1);
@@ -346,4 +349,39 @@ test('Ранее поданную анкету можно подтвердить
   assert.match(page.body,/Изменить анкету/);
   assert.doesNotMatch(page.body,/value="sendSms"/);
   assert.match((await visit('/applications',200,reviewer)).body,/Анна/);
+});
+
+test('Политика и самостоятельные согласия открываются без входа, не затрагивают заявку и доступны из кабинета',async t=>{
+  const {visit,login,submitted}=await start(t);
+  const docs=require('../privacy');
+  assert.notEqual(docs.versions.kennel,docs.versions.club);
+  const paths=['/privacy','/consent','/consent/kennel','/privacy/rights'];
+  for(const path of paths){
+    const s=await visit(path,200);
+    assert.equal(s.cookies.size,0);
+    assert.match(s.body,/ООО «КОТМАТРОС-ДИСТРИБЬЮЦИЯ»/);
+    assert.match(s.body,/9705226010/);
+    assert.match(s.body,/1247700414917/);
+    assert.match(s.body,/vendor@kotmatros.ru/);
+    assert.doesNotMatch(s.body,/<form|<script|name="token"|action="\/logout"/);
+    for(const other of paths.filter(p=>p!==path))assert.ok(s.body.includes('href="'+other+'"'));
+    assert.equal((s.body.match(/<h1>/g)||[]).length,1);
+  }
+  assert.match(docs.render('/privacy'),/Амстердаме/);
+  assert.match(docs.render('/privacy/rights'),/отзываю согласие/);
+  assert.match(docs.render('/consent'),/СМС-центр/);
+  assert.match(docs.render('/consent/kennel'),/владельцу конкретного питомника/);
+  assert.match((await visit('/login',200)).body,/href="\/privacy"/);
+  assert.match((await login('applicant','/account')).body,/href="\/privacy"/);
+  const form=await visit('/application',200);
+  assert.equal((form.body.match(/href="\/privacy"/g)||[]).length,1);
+  assert.match(form.body,/href="\/consent" target="_blank" rel="noopener noreferrer"/);
+  assert.ok(form.body.includes('name="consentVersion" value="'+accepted.consentVersion+'"'));
+  assert.doesNotMatch(form.body,/name="consent"[^>]*checked/);
+  for(const consentVersion of ['old','',docs.versions.kennel]){
+    const rejected=await visit('/application',422,form,{...guest,consentVersion});
+    assert.match(rejected.body,/Условия обработки данных обновились/);
+    assert.doesNotMatch(rejected.body,/name="consent"[^>]*checked/);
+  }
+  assert.equal(submitted.length,0);
 });

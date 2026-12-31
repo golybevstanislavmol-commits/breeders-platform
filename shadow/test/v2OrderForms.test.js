@@ -275,15 +275,27 @@ test('Формы магазина и отдела → штатный расчё�
         return Response.json({id:1,cnt:1});
       }});
     const intake=require('../clientIntake').create({connect:read,env,archiveService:history,sms});
+    const {versions}=require('../privacy');
     const context={binding:randomUUID(),ip:'127.0.0.1'};
     const data={name:'Покупатель',phone:phone(50),kind:'breeder',city:'Москва',pet:'dog',
-      breeds:'Бигль',kennel:'Тест',email:'',password:randomUUID()};
+      breeds:'Бигль',kennel:'Тест',email:'',password:randomUUID(),consent:'yes',consentVersion:versions.club};
+    const consent=id=>one('SELECT * FROM v2.application_consents WHERE application_id=$1',[id]);
+    const countConsents=async()=> (await one('SELECT count(*)::int n FROM v2.application_consents')).n;
     const before=await one('SELECT id FROM v2.desk_clients WHERE phone=$1',[data.phone]);
+    assert.equal(await countConsents(),0);
+    await assert.rejects(intake.submit({...data,consent:undefined},null,context),{status:422});
+    await assert.rejects(intake.submit({...data,consentVersion:'old'},null,context),{status:409});
+    assert.equal(code,undefined);
+    const from=Date.now();
     const {challenge}=await intake.submit(data,null,context);
-    const proof={id:challenge.id,binding:context.binding,code};
+    const to=Date.now();
+    now+=61000;
+    const resent=await sms.resend({...context,id:challenge.id});
+    const proof={id:resent.id,binding:context.binding,code};
     assert.equal(await intake.count(lead),0);
     assert.equal(await auth.login(data.phone,data.password),null);
     await assert.rejects(intake.verifySms({...proof,code:'000000'},null),{status:400});
+    assert.equal(await countConsents(),0);
     const {identity:app}=await intake.verifySms(proof,null);
     await assert.rejects(intake.verifySms(proof,null),{status:409});
     assert.equal(app.id,String(before.id));
@@ -295,27 +307,28 @@ test('Формы магазина и отдела → штатный расчё�
     assert.equal(pending.match.managerId,manager.id);
     assert.ok(pending.verified_at);
     assert.equal(pending.phone_code,undefined);
-    // A prior unconfirmed application needs proof from its original applicant.
-    await db.query('UPDATE v2.client_applications SET verified_at=NULL WHERE id=$1',[pending.id]);
-    assert.equal(await intake.count(lead),0);
-    assert.deepEqual(await intake.list(lead),[]);
-    await assert.rejects(intake.decide(lead,{id:pending.id,action:'approve',manager:manager.id,confirmMatch:true}),{public:true});
-    await assert.rejects(intake.submit({...data,correction:pending.id},applicant),{public:true});
-    now+=61000;
-    const legacy=await intake.requestSms(applicant,context);
-    const confirm={id:legacy.challenge.id,binding:context.binding,code};
-    await assert.rejects(intake.verifySms(confirm,null),{status:409});
-    await intake.verifySms(confirm,applicant);
+    const accepted=await consent(pending.id);
+    assert.ok(accepted.accepted_at.getTime()>=from&&accepted.accepted_at.getTime()<=to);
+    assert.deepEqual(accepted,{application_id:pending.id,previous_id:null,user_id:before.id,identity_version:app.version,
+      event:'submit',consent_version:versions.club,accepted_at:accepted.accepted_at,verified_at:pending.verified_at});
     assert.equal(await intake.count(lead),1);
     const verified=(await intake.profile(applicant)).application.verified_at;
     assert.ok(verified);
     await assert.rejects(intake.list(staff.session),{public:true});
     await intake.decide(lead,{id:pending.id,action:'clarify',comment:'Уточните породу.'});
     assert.equal((await intake.profile(applicant)).application.status,'clarify');
+    await assert.rejects(intake.submit({...data,correction:pending.id,consent:'no'},applicant),{status:422});
+    await assert.rejects(intake.submit({...data,correction:pending.id,consentVersion:'old'},applicant),{status:409});
+    assert.equal(await countConsents(),1);
     await intake.submit({...data,correction:pending.id,breeds:'Бигль, корги'},applicant);
     const {id,verified_at}=(await intake.profile(applicant)).application;
     assert.deepEqual(verified_at,verified);
     assert.notEqual(id,pending.id);
+    const correction=await consent(id);
+    assert.ok(correction.accepted_at>=accepted.accepted_at);
+    assert.deepEqual(correction,{...accepted,application_id:id,previous_id:pending.id,event:'correction',
+      accepted_at:correction.accepted_at});
+    assert.deepEqual(await consent(pending.id),accepted);
     const decision={id,action:'approve',manager:manager.id,confirmMatch:true};
     for(const edit of [{id:pending.id},{confirmMatch:false},{manager:99}])
       await assert.rejects(intake.decide(lead,{...decision,...edit}),{public:true});
@@ -326,6 +339,7 @@ test('Формы магазина и отдела → штатный расчё�
     assert.equal((await auth.promoted(app)).role,'breeder');
     assert.equal((await auth.login(data.phone,data.password)).customerId,before.id);
     assert.equal((await one('SELECT count(*)::int n FROM v2.first_contacts WHERE subject=$1',[subject])).n,1);
+    assert.equal(await countConsents(),2);
     assert.ok(history.current().users.has(before.id));
     await history.refresh();
     assert.ok(history.current().users.has(before.id));

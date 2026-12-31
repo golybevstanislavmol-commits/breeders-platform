@@ -8,11 +8,13 @@ const access=require('./liveAccess');
 const calendar=require('../src/services/v2/crmCalendar');
 const {shopper}=require('./roles');
 const {ref}=require('../src/onec/identity');
+const {versions,currentConsent}=require('./privacy');
 const one=async(db,sql,args)=>(await db.query(sql,args)).rows[0];
 const check=(yes,message,extra)=>{if(!yes)throw Object.assign(Error(message),{public:true,...extra})};
 const denied='Недостаточно прав. Войдите заново.';
 const conflict='Телефон уже используется. Найдите клиента по номеру и выберите его карточку.';
 const changed='Данные заявки изменились. Обновите страницу.';
+const renew='Вернитесь к анкете и подтвердите согласие на обработку персональных данных в текущей редакции.';
 const clean=(v,n)=>typeof v==='string'&&v.length<=n&&!/[\p{Cc}\p{Cf}]/u.test(v)?v.trim():'';
 const fields='id,phone,name,city,kennel,kind,pet,breeds,status,reason,comment,question,reviewer,created_at,due_at,manager,verified_at';
 
@@ -45,7 +47,36 @@ async function install(db){
       WHERE status='pending' AND user_id IS NULL;
     CREATE UNIQUE INDEX IF NOT EXISTS applications_pending_user ON v2.client_applications(user_id)
       WHERE status='pending' AND user_id IS NOT NULL;
-    CREATE INDEX IF NOT EXISTS applications_queue ON v2.client_applications(created_at) WHERE status='pending'`);
+    CREATE INDEX IF NOT EXISTS applications_queue ON v2.client_applications(created_at) WHERE status='pending';
+    CREATE TABLE IF NOT EXISTS v2.application_consents(
+      application_id uuid PRIMARY KEY, previous_id uuid,
+      user_id integer NOT NULL, identity_version text NOT NULL,
+      event text NOT NULL CHECK(event IN ('submit','correction','legacy')),
+      consent_version text NOT NULL CHECK(length(consent_version)>0),
+      accepted_at timestamptz NOT NULL, verified_at timestamptz NOT NULL,
+      CHECK((event='correction')=(previous_id IS NOT NULL)));
+    CREATE INDEX IF NOT EXISTS application_consent_user ON v2.application_consents(user_id,accepted_at)`);
+}
+
+// Keep the server-side acceptance time with the encrypted form across SMS retries.
+// It becomes attributable to an account only after proof of phone ownership.
+function accept(data){
+  check(data?.consent==='yes',renew,{status:422});
+  check(versions.club&&data.consentVersion===versions.club,renew,{status:409});
+  return {version:versions.club,acceptedAt:Date.now()};
+}
+function requireCurrent(consent){
+  check(currentConsent(consent),renew,{status:409});
+}
+async function recordConsent(db,id,consent,event,prior=null){
+  // Application IDs change on correction. Link immutable revisions, never
+  // cascade updates to earlier evidence or invent consent for imported rows.
+  const result=await db.query(`INSERT INTO v2.application_consents
+    (application_id,previous_id,user_id,identity_version,event,consent_version,accepted_at,verified_at)
+    SELECT id,$2,user_id,identity_version,$3,$4,$5,verified_at
+      FROM v2.client_applications WHERE id=$1 AND verified_at IS NOT NULL`,
+    [id,prior,event,consent.version,new Date(consent.acceptedAt)]);
+  check(result.rowCount===1,changed);
 }
 async function staff(db,session,env,review=false){
   const scope=access.orderScope(session);
@@ -124,13 +155,14 @@ function create({connect,env,archiveService,sms}){
     return {u,existing};
   }
   async function submit(data,session,context){
+    const consent=accept(data);
     const {kind,pet}=data;
     const name=clean(data.name,120),phone=normalize(data.phone),city=clean(data.city,80),
       kennel=kind==='breeder'?clean(data.kennel,80):'',breeds=clean(data.breeds,80);
     const email=require('./notificationEmail').parse(data.email);
     check(shopper(kind)&&['cat','dog','both'].includes(pet)&&phone&&name&&city&&breeds&&
       (kind!=='breeder'||kennel)&&email!==null,'Проверьте поля заявки.');
-    const form={kind,pet,name,phone,city,kennel,breeds,email,question:clean(data.question,500)};
+    const form={kind,pet,name,phone,city,kennel,breeds,email,question:clean(data.question,500),consent};
     if(!session){
       check(typeof data.password==='string'&&data.password.trim().length>=8&&Buffer.byteLength(data.password)<=72,
         'Пароль должен содержать от 8 символов и до 72 байт.');
@@ -152,27 +184,34 @@ function create({connect,env,archiveService,sms}){
   }
   // Pending applications submitted before SMS was enabled keep their data.
   async function requestSms(session,context){
+    const consent=accept(context);
     const {u,existing}=await run(db=>current(db,session));
     check(existing&&!existing.verified_at&&['pending','clarify'].includes(existing.status),changed);
-    return {challenge:await sms.issue({...context,phone:u.phone,form:null,identity:session.identity.version})};
+    return {challenge:await sms.issue({binding:context.binding,ip:context.ip,phone:u.phone,
+      form:{legacyId:existing.id,consent},identity:session.identity.version})};
   }
   async function verifySms({id,binding,code},session){
-    return sms.verify({id,binding,code,identity:session?.identity.version??null},async(db,{phone,form})=>{
+    const identity=session?.identity.version??null;
+    return sms.verify({id,binding,code,identity},async(db,proof)=>{
+      const {phone,form}=proof;
+      requireCurrent(form?.consent);
+      check(identity===proof.identity&&identity===(session?.identity.version??null),changed);
       await db.query('SELECT pg_advisory_xact_lock(915345, 2)');
       if(session){
-        const {u,existing}=await current(db,session,form);
+        const {u,existing}=await current(db,session,form.legacyId?null:form);
         check(phone===u.phone,changed);
-        if(form){
+        if(!form.legacyId){
           check(!existing&&!form.correction,changed);
           const result=await save(db,form,u,session.identity);
           return {...result,email:form.email,contactRevision:form.contactRevision};
         }
-        check(existing&&!existing.verified_at&&['pending','clarify'].includes(existing.status),changed);
+        check(existing?.id===form.legacyId&&!existing.verified_at&&['pending','clarify'].includes(existing.status),changed);
         await db.query(`UPDATE v2.client_applications SET verified_at=clock_timestamp(),due_at=$2 WHERE id=$1`,
           [existing.id,calendar.deadline(new Date(),calendar.policy())]);
+        await recordConsent(db,existing.id,form.consent,'legacy');
         return {identity:session.identity};
       }
-      check(form?.phone===phone&&form.passwordHash&&!form.correction,changed);
+      check(form.phone===phone&&form.passwordHash&&!form.correction&&!form.legacyId,changed);
       if(await reserved(db,phone))return {};
       const prior=await one(db,`SELECT id FROM public.users WHERE desk_guest AND phone=substr($1,2)
         UNION ALL SELECT id FROM v2.desk_clients WHERE phone=$1 LIMIT 1`,[phone]);
@@ -201,6 +240,7 @@ function create({connect,env,archiveService,sms}){
         (id,user_id,epoch,identity_version,phone,name,city,kennel,kind,breeds,pet,email,verified_at,due_at,question)
         VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)`,params);
     }
+    await recordConsent(db,id,form.consent,correction?'correction':'submit',correction);
     return {identity};
   }
   async function employees(db,who){

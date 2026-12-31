@@ -45,6 +45,15 @@ async function transfer(src,dst,table){
     greatest(coalesce(max(id),0)+1,1),false) FROM ll_sites.${table}`);
   return n;
 }
+// The original snapshot did not record which consent a visitor accepted.
+// Only new submissions carry evidence. Never infer consent for older rows.
+async function consentColumns(dst){
+  await dst.query(`ALTER TABLE ll_sites.inquiries
+    ADD COLUMN IF NOT EXISTS consent_version text,
+    ADD COLUMN IF NOT EXISTS consent_at timestamptz,
+    ADD COLUMN IF NOT EXISTS consent_kennel_title text,
+    ADD COLUMN IF NOT EXISTS consent_owner_id integer`);
+}
 async function install(dst,read){
   await dst.query('BEGIN');
   try{
@@ -53,6 +62,7 @@ async function install(dst,read){
     if(prior.rows[0].present){
       const {rows:[record]}=await dst.query('SELECT counts FROM ll_sites.import_state WHERE singleton AND version=1');
       if(!record)throw Error('sites_manifest');
+      await consentColumns(dst);
       await dst.query('COMMIT');
       return record.counts;
     }
@@ -65,6 +75,7 @@ async function install(dst,read){
       INSERT INTO users(id,name,kennel,city) SELECT id,name,kennel,city FROM public.users u
       WHERE id>0 AND to_jsonb(u)->>'home_closed_at' IS NULL AND NOT desk_guest;
       ${ddl}`);
+    await consentColumns(dst);
     const counts={};
     await read(async src=>{
       const {rows:[mode]}=await src.query("SELECT current_setting('transaction_read_only') AS ro, current_setting('transaction_isolation') AS iso");

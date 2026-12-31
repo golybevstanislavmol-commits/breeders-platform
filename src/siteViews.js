@@ -583,7 +583,7 @@ function publicGallery({ s, photos, base }) {
   </div>` });
 }
 
-function publicApply({ s, litters, values: v, flash, sent, base, kid, litter }) {
+function publicApply({ s, litters, values: v, flash, sent, base, kid, litter, consent }) {
   const questions = formQuestions(s.form_fields);
   return pub({ s, base, title: 'Заявка', path: s.pathOnly ? '/apply' : '', body: html`
   <div class="k-wrap k-page k-apply">
@@ -612,7 +612,8 @@ function publicApply({ s, litters, values: v, flash, sent, base, kid, litter }) 
       ${questions.length ? html`<div class="k-qs">${questions.map(q => question(q, v))}</div>` : ''}
       <label>Расскажите о себе<textarea name="message" rows="5" maxlength="3000" placeholder="Опыт содержания, условия, кого ищете — в семью, для выставок или разведения">${v.message || ''}</textarea></label>
       <label class="k-hp" aria-hidden="true">Не заполняйте<input name="website2" tabindex="-1" autocomplete="off"></label>
-      <label class="k-check"><input type="checkbox" name="consent" value="1" required> <span>Согласен на обработку персональных данных — заводчик увидит их, чтобы связаться со мной</span></label>
+      ${consent?.fields}<label class="k-check"><input type="checkbox" name="consent" value="1" required> <span>${consent?.text || 'Согласен на обработку персональных данных — заводчик увидит их, чтобы связаться со мной'}</span></label>
+      ${consent&&html`<p class="muted small">${consent.policy}</p>`}
       <p class="muted small">Укажите телефон или почту — хотя бы одно.</p>
       <button class="k-btn">Отправить заявку</button>
       ${!s.pathOnly && require('./config').iamEnabled() && html`<p>Сообщение получит питомник. Чтобы вступить в клуб, <a href="${process.env.PUBLIC_URL}/family">подайте отдельную заявку в ЛигуЛап</a>.</p>`}

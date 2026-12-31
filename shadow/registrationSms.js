@@ -77,7 +77,14 @@ function create({env,connect,request,clock=Date.now}){
     if(!guid(input.id))return;
     const row=await one(db,`SELECT id,phone,payload,digest,created FROM v2.registration_sms
       WHERE id=$1 AND browser=$2 AND payload IS NOT NULL`,[input.id,browser]);
-    if(row)return {row,data:vault.open(label(row.id,browser),row.payload)};
+    if(!row)return;
+    const data=vault.open(label(row.id,browser),row.payload);
+    // Never reuse an old form to send another SMS after a revision change.
+    if(!require('./privacy').currentConsent(data.form?.consent)){
+      await db.query('UPDATE v2.registration_sms SET payload=NULL,digest=NULL WHERE id=$1',[row.id]);
+      return;
+    }
+    return {row,data};
   }
   async function errors(db,phone,now){
     const r=await one(db,`SELECT coalesce(sum(attempts),0) AS errors FROM v2.registration_sms

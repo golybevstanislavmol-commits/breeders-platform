@@ -8,7 +8,7 @@ const {openMemory}=require('../v2Memory');
 const env={SHADOW_KEY:randomBytes(32).toString('base64url'),V2_SMSC_LOGIN:'fixture-login',
   V2_SMSC_PASSWORD:'fixture-pass',V2_SMSC_SENDER:'fixture-sender'};
 const phone='+79000000009',binding='secret-browser-binding',ip='192.0.2.11';
-const form={name:'Тестовый клиент',passwordHash:'bcrypt-placeholder'};
+const form={consent:{version:require('../privacy').versions.club,acceptedAt:Date.now()},name:'Тестовый клиент',passwordHash:'bcrypt-placeholder'};
 const issue={phone,binding,ip,identity:null,form};
 const error=status=>({public:true,status});
 const success={ok:true,json:async()=>({cnt:1,id:42})};
@@ -116,12 +116,12 @@ test('Registration challenges in V2 with a simulated SMSC',async t=>{
   });
 
   await t.test('Session-bound pending users, cancellation, expiry and pruning',async()=>{
-    const pending={...issue,identity:'identity-v1',form:null};
+    const pending={...issue,identity:'identity-v1',form:{legacyId:'old',consent:form.consent}};
     const {id}=await service.issue(pending);
     assert.match(sent[0].body.get('mes'),/^Кот Матрос\. Код \d{6}\./);
     await assert.rejects(service.read({id,binding,identity:'identity-v2'}),error(409));
     const result=await service.verify({...pending,id,code:code()},async(_,data)=>data);
-    assert.deepEqual(result,{phone,identity:pending.identity,form:null});
+    assert.deepEqual(result,{phone,identity:pending.identity,form:pending.form});
     now+=60_000;
     const second=await service.issue(issue);
     await service.cancel({id:second.id,binding:'wrong-browser'});

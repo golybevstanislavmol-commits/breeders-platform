@@ -309,6 +309,10 @@ function web({store,desk,logistics,history,status,catalog=()=>null,photos,audit=
     if(!post&&path==='/style.css')return send(200,css,'text/css');
     if(!post&&path==='/catalogClient.js')return send(200,catalogClient,'text/javascript');
     if(sub)return send(404);
+    if(!post){
+      const document=require('./privacy').render(path);
+      if(document)return send(200,document);
+    }
     if(post&&(req.headers.origin!==origin||req.headers['sec-fetch-site']&&req.headers['sec-fetch-site']!=='same-origin'))return send(403);
     const now=clock();
     const sid=(req.headers.cookie||'').split(/;\s*/).find(s=>s.startsWith(name+'='))?.slice(name.length+1);
@@ -400,9 +404,11 @@ function web({store,desk,logistics,history,status,catalog=()=>null,photos,audit=
         const action=b?.action;
         if(post&&action==='sendSms'){
           if(!session)return send(403);
-          if(Object.keys(b).some(k=>!['action','token'].includes(k)))return send(422);
+          if(Object.keys(b).some(k=>!['action','token','consent','consentVersion'].includes(k)))return send(422);
+          if(b.consent!=='yes'||b.consentVersion!==require('./privacy').versions.club)
+            return send(422,'Откройте анкету и подтвердите согласие на обработку персональных данных.','text/plain');
           try{
-            const {challenge}=await intake.requestSms(session,{binding,ip});
+            const {challenge}=await intake.requestSms(session,{binding,ip,consent:b.consent,consentVersion:b.consentVersion});
             return current()?begin(challenge):send(403);
           }catch(e){return failure(e,409)}
         }

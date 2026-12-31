@@ -201,6 +201,24 @@ test('Покупатели V2 в браузере',async t=>{
     const input={phone:customer,name,password:secret,email,city:'Москва',breeds:'Бигль',
       question:'Как подобрать корм для бигля?',...(!mobile&&{kennel:'Мой питомник'})};
     for(const [field,value] of Object.entries(input))await form.locator('[name='+field+']').fill(value);
+    const agree=form.locator('[name=consent]');
+    assert.equal(await agree.isChecked(),false);
+    assert.equal(await form.evaluate(f=>f.checkValidity()),false);
+    for(const url of ['/consent','/privacy']){
+      const [document]=await Promise.all([applicant.waitForEvent('popup'),form.locator('a[href="'+url+'"]').click()]);
+      await document.waitForLoadState();
+      assert.equal(new URL(document.url()).pathname,url);
+      assert.equal(await document.evaluate(()=>window.opener===null),true);
+      assert.ok((await document.locator('#operator').textContent()).includes('9705226010'));
+      await fits(document);
+      await navigate(document,'.ll-legal-tabs a[href="/privacy/rights"]');
+      await fits(document);
+      await navigate(document,'.ll-legal-tabs a[href="/consent/kennel"]');
+      await fits(document);
+      await document.close();
+      assert.equal(await agree.isChecked(),false);
+      assert.equal(await form.locator('[name=name]').inputValue(),name);
+    }
     await form.locator('[name=consent]').check();
     await fits(applicant);
     const sent=sms.length;

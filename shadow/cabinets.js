@@ -5,6 +5,7 @@ const {randomUUID}=require('node:crypto');
 const {amounts}=require('./amount');
 const staff=require('./staffList');
 const notificationEmail=require('./notificationEmail');
+const privacy=require('./privacy');
 const labels={new:'Новые',confirmed:'Подтверждены',shipped:'В пути',delivered:'Доставлены',cancelled:'Отменены',other:'Другой статус'};
 const tags={...statusNames,other:'Другой статус',closed:'Закрыт',draft:'Черновик'};
 labels.draft='Черновики';
@@ -295,6 +296,7 @@ function application({session,post,b,send,redirect,applicationBox,notification,p
         <p>После подтверждения номера по СМС менеджер сможет рассмотреть анкету. Каталог откроется после активации аккаунта.</p>
         ${profileDetails(submitted,'applicant')}
         <form method="post" action="/application">${token}
+          ${privacy.checkbox()}
           <div class="actions"><button name="action" value="sendSms">Получить код по СМС</button></div>
         </form>
       </section>
@@ -324,7 +326,7 @@ function application({session,post,b,send,redirect,applicationBox,notification,p
       applicationBox.set(null);
       return redirect('/application');
     }
-    const extra=submit?['consent','question',...(!lockedName?['name']:[]),...(anonymous?['phone','password']:[])]:[];
+    const extra=submit?['consent','consentVersion','question',...(!lockedName?['name']:[]),...(anonymous?['phone','password']:[])]:[];
     if(b.action!=='submit'||fixed&&b.kind!==fixed||
       Object.keys(b).some(k=>!['action','token','kind','pet','email','correction',...fields,...extra].includes(k)))return send(422);
     if((editable||Object.hasOwn(b,'correction'))&&(!editable||b.correction!==submitted.id))
@@ -344,7 +346,8 @@ function application({session,post,b,send,redirect,applicationBox,notification,p
       error='Укажите город и породы. Для заводчика укажите питомник. Используйте от 2 до 80 символов без контактов и ссылок.';
     else if(parsed===null)error=notificationEmail.error;
     else if(submit&&b.consent!=='yes')error='Для подачи заявки нужно согласие на обработку персональных данных.';
-    else if(submit)return submit({...data,name,phone:number,email:parsed,question,
+    else if(submit&&b.consentVersion!==privacy.versions.club)error='Условия обработки данных обновились. Прочитайте их и подтвердите согласие.';
+    else if(submit)return submit({...data,name,phone:number,email:parsed,question,consent:b.consent,consentVersion:b.consentVersion,
       ...(anonymous&&{password:b.password}),...(editable&&{correction:b.correction})},notification);
     else{
       applicationBox.set({...data,id:randomUUID(),status:'pending'});
@@ -385,8 +388,7 @@ function application({session,post,b,send,redirect,applicationBox,notification,p
         ${submit&&html`<label>Вопрос в клуб <small>Необязательно</small>
           <textarea name="question" rows="2" maxlength="500" placeholder="Чем мы можем помочь?">${question}</textarea>
         </label>`}
-        ${submit&&html`<label class="cab-consent"><input type="checkbox" required name="consent" value="yes" ${b.consent==='yes'&&'checked'}>
-          Согласен на обработку персональных данных для рассмотрения заявки и связи со мной</label>`}
+        ${submit&&privacy.checkbox()}
         <div class="actions"><button name="action" value="submit">${submitLabel}</button></div>
       </form>`;
   return send(error?422:200,frame('Вступление в клуб',html`<div class="cab-application">

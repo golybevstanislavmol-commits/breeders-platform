@@ -166,3 +166,61 @@ body:has(.ll-nav){padding-bottom:var(--nav-height)}
 .order-card .oc-product .shop-thumb{width:76px;height:76px;flex-basis:76px;border-radius:10px;background:#fff;overflow:hidden}
 .order-card .oc-product .shop-thumb img{min-height:0;min-width:0}
 @media(max-width:560px){.order-card .oc-product .shop-thumb{width:66px;height:66px;flex-basis:66px}}
+
+/* Documents open separately so a reader can return to an unfinished form. */
+.ll-privacy-footer.wrap{display:flex;justify-content:center;align-items:center;gap:12px;text-align:center;
+  padding:14px 0 22px;border-top:1px solid var(--line);margin-inline:auto;max-width:100%;line-height:1.55}
+.ll-privacy-footer .ll-privacy-link,.ll-consent .ll-privacy-link{font:550 13px/1.5 var(--ll-font);color:var(--muted);
+  text-decoration:underline;text-underline-offset:3px;display:inline-block;padding:5px 0}
+.ll-page .ll-consent{display:grid;gap:4px;padding:16px 0 0;border-top:1px solid var(--line);margin:6px 0 2px}
+.ll-page .ll-consent .cab-consent{align-items:flex-start;font-size:14px;line-height:1.5;font-weight:530}
+.ll-page .ll-consent .cab-consent input{margin-top:1px}
+.ll-page .ll-consent .ll-privacy-link{margin-left:30px;justify-self:start}
+.ll-page .ll-consent a,.ll-page .ll-operator a{text-decoration:underline;text-underline-offset:3px}
+.ll-page .ll-consent a:hover,.ll-privacy-footer .ll-privacy-link:hover{color:var(--deep)}
+.ll-legal{width:min(100%,1050px);margin:0 auto 48px;display:grid;grid-template-columns:minmax(0,1fr);gap:22px;
+  font-size:15px;line-height:1.7;color:var(--ink);overflow-wrap:anywhere}
+.ll-legal-top{margin-top:14px}
+.ll-legal-meta{display:flex;align-items:center;flex-wrap:wrap;gap:6px 9px;font-size:13px;font-weight:680;color:var(--accent)}
+.ll-legal-meta span{font-size:12px;color:var(--muted);font-weight:530}
+.ll-legal .ll-legal-top h1{font-size:clamp(26px,4vw,38px);line-height:1.16;margin:14px 0 10px;text-wrap:balance;hyphens:auto}
+.ll-legal .ll-legal-top p{font-size:clamp(15px,2vw,17px);line-height:1.55;color:var(--muted);max-width:80ch}
+.ll-legal-tabs{display:grid;grid-template-columns:1fr 1fr;gap:5px;background:var(--subtle);padding:5px;border-radius:15px}
+.ll-legal-tabs :is(a,span){display:flex;align-items:center;justify-content:center;min-height:46px;padding:8px;
+  text-align:center;border-radius:11px;font-size:13px;font-weight:660;line-height:1.28;text-decoration:none;text-wrap:balance}
+.ll-legal-tabs a:hover{background:var(--soft)}
+.ll-legal-tabs [aria-current]{color:#fff;background:var(--accent)}
+.ll-legal aside{display:grid;align-self:start;gap:3px;padding:16px 20px;border:1px solid var(--line);border-radius:16px}
+.ll-legal aside strong{margin-bottom:3px}
+.ll-legal aside a{padding:7px 0;line-height:1.4;font-size:14px;font-weight:570;text-decoration:none}
+.ll-legal aside a:hover{text-decoration:underline}
+.ll-legal article{min-width:0}
+.ll-legal article section{scroll-margin-top:28px}
+.ll-legal article section+section{border-top:1px solid var(--line);padding-top:24px;margin-top:25px}
+.ll-legal article h2{font-size:clamp(20px,2.2vw,23px);line-height:1.26;margin:0 0 12px}
+.ll-legal article p+p{margin-top:12px}
+.ll-legal article blockquote,.ll-legal article .ll-location{margin:12px 0 0;padding:14px 18px;border-radius:12px;background:var(--soft);color:var(--deep)}
+.ll-legal article .ll-location{background:#fff5df;color:#704512}
+.ll-legal article .ll-operator{padding:22px;border:none;background:var(--subtle);border-radius:16px}
+.ll-legal article .ll-operator p+p{margin-top:5px}
+.ll-legal .ll-up{display:inline-block;margin-top:16px;padding-block:8px;font-size:14px}
+@media(min-width:760px){
+  .ll-legal{grid-template-columns:238px minmax(0,1fr);gap:30px clamp(32px,4vw,64px);font-size:16px}
+  .ll-legal-top,.ll-legal-tabs{grid-column:1/-1}
+  .ll-legal-top{margin-top:32px}
+  .ll-legal-meta span{margin-left:auto;font-size:13px}
+  .ll-legal-tabs{grid-template-columns:repeat(4,1fr)}
+  .ll-legal-tabs :is(a,span){font-size:14px}
+  .ll-legal aside{position:sticky;top:18px}
+}
+@media(max-width:759px){
+  .ll-legal-meta span{flex-basis:100%}
+  .ll-legal aside{display:none}
+  .ll-legal article .ll-operator{padding:16px}
+}
+@media print{
+  .ll-page[data-view=legal] :is(header,aside,.ll-legal-tabs,.ll-up,.skip){display:none}
+  .ll-page[data-view=legal] .ll-legal{display:block;font-size:11pt;margin:0}
+  .ll-legal h2{break-after:avoid}
+  .ll-legal .ll-operator{break-inside:avoid}
+}

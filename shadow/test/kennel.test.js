@@ -12,13 +12,31 @@ test('Маршруты питомников не перехватывают оп
   for(const path of ['/app/sites','/k','/p/101','/catalog','/v2/pay/abc','/app/siteX'])assert.ok(!matches(path));
 });
 
+test('Общий шаблон без настроек Shadow сохраняет исходную форму',()=>{
+  const form=String(require('../../src/siteViews').publicApply({
+    s:{base:'/k/iris',title:'Ирис',apply_open:true,slug:'iris',pathOnly:true},litters:[],values:{},base:'https://example.invalid'
+  }));
+  assert.match(form,/заводчик увидит их, чтобы связаться со мной/);
+  assert.doesNotMatch(form,/consentVersion|consentRecipient|\/consent\/kennel/);
+});
+
 test('Питомник · черновик, публикация, фото, помёт, заявка, смена питомника и закрытие',async t=>{
   const memory=await PGlite.create();
   t.after(()=>memory.close());
-  await memory.exec(`CREATE TABLE users(id int primary key,name text,kennel text,breeds text,city text);
+  await memory.exec(`CREATE SCHEMA ll_sites;
+    SET search_path=ll_sites,pg_catalog;
+    CREATE TABLE users(id int primary key,name text,kennel text,breeds text,city text);
     INSERT INTO users(id,name,kennel,city) VALUES (1,'Тест','Ирис','Москва'),(2,'Другой',null,null),(-3,'Демо',null,null);`);
   for(const name of ['kennels','offspring-and-calendar','multiple-kennels'])
     await memory.exec(readFileSync(__dirname+'/../../src/db/'+name+'.sql','utf8'));
+  // Upgrade an existing imported database twice. Do not reimport any data
+  // or ascribe consent to inquiries that predate the new form.
+  await memory.exec(`CREATE TABLE import_state(singleton boolean PRIMARY KEY,version integer,counts jsonb);
+    INSERT INTO import_state VALUES(true,1,'{}');
+    INSERT INTO inquiries(user_id,name) VALUES(2,'Прежняя заявка')`);
+  for(let i=0;i<2;i++)await require('../siteDatabase').install(memory);
+  assert.deepEqual((await memory.query(`SELECT consent_version,consent_at,consent_kennel_title,consent_owner_id
+    FROM inquiries`)).rows,[{consent_version:null,consent_at:null,consent_kennel_title:null,consent_owner_id:null}]);
   const db={async query(...args){
     const result=await memory.query(...args);
     for(const row of result.rows)if(row.b instanceof Uint8Array)row.b=Buffer.from(row.b);
@@ -56,7 +74,7 @@ test('Питомник · черновик, публикация, фото, по
         });
       });
       req.on('error',reject);
-      req.end(post?String(new URLSearchParams({name:'Тест',email:'host@example.invalid',consent:'1'})):undefined);
+      req.end(post?String(new URLSearchParams(post)):undefined);
     });
   }
   const get=async(path,user=1,status=200,role='breeder')=>{
@@ -83,6 +101,8 @@ test('Питомник · черновик, публикация, фото, по
   await post(admin,{token:'bad',title:'Ирис'},1,403);
   assert.equal(await post(admin,{title:'Ирис',slug:'iris'}),admin);
   const settings=await (await get(admin)).text();
+  assert.equal(settings.split('href="'+base+'/privacy"').length,2);
+  assert.ok(settings.includes('href="'+base+'/privacy" target="_blank" rel="noopener noreferrer"'));
   assert.match(settings,/\/k\/iris\?preview=1/);
   assert.match(settings,/https:\/\/iris\.ligalap\.ru/);
   assert.match(settings,/Предпросмотр/);
@@ -122,18 +142,55 @@ test('Питомник · черновик, публикация, фото, по
   await child('/a/1');
   await child('/l/1');
   await child('/gallery');
-  await child('/apply?kid=1');
+  function agreement(markup){
+    for(const endpoint of ['/privacy','/consent/kennel']){
+      const href='href="'+base+endpoint+'"';
+      assert.equal(markup.split(href).length,2);
+      assert.ok(markup.includes(href+' target="_blank" rel="noopener noreferrer"'));
+    }
+    assert.match(markup,/передачу данных заявки владельцу питомника «Ирис»/);
+    assert.equal((markup.match(/name="consent"/g)||[]).length,1);
+    assert.match(markup,/<input type="checkbox" name="consent" value="1" required>/);
+    const read=name=>markup.match(new RegExp('name="'+name+'" value="([^"]+)"'))[1];
+    assert.equal(read('consentVersion'),require('../privacy').versions.kennel);
+    return {consent:'1',consentVersion:read('consentVersion'),consentRecipient:read('consentRecipient')};
+  }
+  const fromChild={name:'Тест',email:'host@example.invalid',...agreement(await child('/apply?kid=1'))};
   await child(img);
   await child(img,404,'mimosa');
   for(const path of ['/kennel.css?v=6','/kennel.js?v=2','/favicon.ico?v=2','/brand/ligalap.svg?v=2','/shadow-shell.css?v=4','/deskPhone.js'])
     await child(path);
-  await child('/apply',403,'iris',true,'https://other.ligalap.ru');
-  await get(site+'/apply?kid=1',0);
-  await post(site+'/apply',{name:'Пример',email:'buyer@example.invalid',consent:'1',kid:'1'},0);
+  await child('/apply',403,'iris',fromChild,'https://other.ligalap.ru');
+  const apply=site+'/apply';
+  const values={name:'Пример',email:'buyer@example.invalid',kid:'1',
+    ...agreement(await (await get(apply+'?kid=1',0)).text())};
+  for(const consent of ['0','yes','',false])await post(apply,{...values,consent},0,422);
+  const {consent,...missing}=fromChild;
+  assert.match(await child('/apply',422,'iris',missing),/Нужно согласие/);
+  await post(apply,{...values,consentVersion:'old'},0,409);
+  await post(apply,{...values,consentRecipient:'invalid'},0,409);
+  await db.query("UPDATE kennel_sites SET title='Другой <питомник>' WHERE slug='iris'");
+  const changed=await child('/apply',409,'iris',fromChild);
+  assert.match(changed,/Проверьте получателя/);
+  assert.match(changed,/владельцу питомника «Другой &lt;питомник&gt;»/);
+  assert.doesNotMatch(changed,/host@example.invalid|<питомник>/);
+  await db.query("UPDATE kennel_sites SET title='Ирис',user_id=2 WHERE slug='iris'");
+  await post(apply,values,0,409);
+  await db.query("UPDATE kennel_sites SET user_id=1 WHERE slug='iris'");
+  assert.equal((await db.query('SELECT id FROM inquiries WHERE kennel_id=1')).rows.length,0);
+  await post(apply,values,0);
   assert.match(await (await get(admin+'/inquiries')).text(),/buyer@example.invalid/);
-  assert.equal((await db.query('SELECT offspring_id FROM inquiries')).rows[0].offspring_id,1);
-  await child('/apply',303,'iris',true);
+  assert.equal((await db.query('SELECT offspring_id FROM inquiries WHERE kennel_id=1')).rows[0].offspring_id,1);
+  await child('/apply',303,'iris',fromChild);
   assert.match(await (await get(admin+'/inquiries')).text(),/host@example.invalid/);
+  const saved=(await db.query('SELECT * FROM inquiries WHERE kennel_id=1')).rows;
+  assert.equal(saved.length,2);
+  for(const row of saved){
+    assert.equal(row.consent_version,values.consentVersion);
+    assert.equal(row.consent_kennel_title,'Ирис');
+    assert.equal(row.consent_owner_id,1);
+    assert.ok(row.consent_at>=row.created_at);
+  }
   await post(admin,{title:'Ясный день',slug:'clear-day'});
   await post(admin+'/settings',{title:'Ошибка',slug:'oops',kennelContext:'1'},1,409);
   await post(admin+'/switch',{kennel:'1'});

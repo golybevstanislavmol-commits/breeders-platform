@@ -179,3 +179,22 @@ test('Для проверки роли используется только с�
  assert.equal(orderViewer(index,who,store),null);
  assert.equal(orderViewer(index,{...who,identity:{...who.identity,id:'11',live:true}},store).key,'u11');
 });
+
+test('В клиентах ссылка ведёт к найденному заказу, без поиска — к последнему. Одинаковые номера учитываются вместе',async()=>{
+ const buyer={id:1,name:'Жанна',phone:'+79000000001',role:'breeder'};
+ const rows=[[42,19828],[43,44],[44,201]].map(([id,num],i)=>({id:String(id),
+   related:{buyer,ut:{number:'00УТ-000'+num}},order:{id,user_id:1,items:[],details:{},
+     created_at:new Date(now-i*86400000).toISOString(),total:130,status:'new'}}));
+ const index=compile({customers:[buyer],orders:[],contacts:[],managers:[]},
+   {profiles:new Map(),currentOrders:()=>rows});
+ const results=async q=>{
+   const page=await handle({kind:'clients',index,session,post:true,b:{q},send:(code,body)=>{assert.equal(code,200);return body}});
+   return Array.from(page.matchAll(/href="\/orders\/(\d+)"/g),m=>m[1]);
+ };
+ assert.deepEqual(await results('00УТ-000044'),['43']);
+ assert.deepEqual(await results('№ 44'),['43','44']);
+ assert.deepEqual(await results('КМ-44'),['44']);
+ assert.deepEqual(await results('№ 43 — 44'),['43']);
+ assert.deepEqual(await results('Жанна'),['42']);
+ assert.deepEqual(await results(''),['42']);
+});

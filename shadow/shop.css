@@ -117,3 +117,7 @@
 }
 .df[data-shop] [data-address-delete],.df[data-shop] [data-address-error] {color:#a23525}
 .df[data-shop] #df-address-editor {scroll-margin-block:95px}
+.shop-repeat-plan,.shop-repeat-missing {flex:1 0 100%;min-width:0;overflow-wrap:anywhere;font-size:.92rem}
+.shop-repeat-plan strong,.shop-repeat-plan small {display:block;margin-top:.25rem}
+.shop-repeat-missing {padding:.6rem .8rem;margin:.5rem 0;background:#fff5e6;color:#764010;border-radius:.6rem}
+.shop-repeat-missing ul {margin:.2rem 0 0;padding-left:1.2rem}

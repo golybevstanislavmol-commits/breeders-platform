@@ -585,3 +585,74 @@ test('До переключения рабочий сотрудник может
   assert.equal(store.trials().length,1);
   assert.deepEqual(store.get('42'),before);
 });
+
+test('Заявка без цен после одобрения использует новый прайс, склад и серии. Второй вкладке нельзя оформить её ещё раз',async t=>{
+  const {store,desk,login,visit,before,hidden,reprice}=await fixture(t);
+  const request=draft(await login()),other='СПБ',series={...lot,key:'2'.repeat(32),label:'Серия Петербурга'};
+  request.lines=JSON.stringify([{id:1,sku:priced.sku,qty:3},{id:2,sku:manual.sku,qty:2}]);
+  const buyer={id:29,phone:request.phone,name:request.name,kind:'breeder',city:'Санкт-Петербург'};
+  const card={subject:'u29',name:buyer.name,phone:buyer.phone,city:buyer.city};
+  let approved=false;
+  desk.buyers={
+    clients:async({full})=>({items:full===card.phone&&approved?[card]:[],conflict:approved}),
+    resolveBuyer:async subject=>approved&&subject===card.subject?{subject,buyer}:null,
+    client:async subject=>approved&&subject===card.subject?card:null
+  };
+  const url=await saved(await visit(newPath,request)),application=store.trial(request.key);
+  assert.ok(application.draft);
+  assert.deepEqual(application.items.map(l=>[l.qty,l.price,l.unit]),[[3,undefined,undefined],[2,undefined,undefined]]);
+  const receipt=await (await visit(url)).text();
+  const resume=receipt.match(/href="([^"]+)">Оформить после одобрения/)[1];
+  assert.equal((await visit(resume)).status,409);
+  assert.equal(desk.checks.length,0);
+  assert.equal(store.trials().length,1);
+  approved=true;
+  reprice();
+  const options=await desk.options(),stocks=await desk.stocks(),inventory=desk.inventory;
+  desk.options=async()=>({...options,warehouses:[...options.warehouses,{id:other,name:'Санкт-Петербург'}]});
+  stocks.get(1)[other]=5;stocks.get(2)[other]=3;
+  desk.inventory=async args=>args.store===other?
+    {items:[{id:2,sku:manual.sku,store_stock:stocks.get(2),series:[series],tracked:true}],stale:false}:inventory(args);
+  desk.validate=async input=>{
+    desk.checks.push(input);
+    const choice=input.items.find(l=>l.id===2).seriesChoice;
+    if(input.orderWarehouse!==other||choice?.[0]?.key!==series.key)return {error:'Серия недоступна.'};
+    return {orderWarehouse:other,manager,items:input.items.map(l=>l.id!==2?l:
+      {...l,seriesChoice:choice.map(c=>({...c,label:series.label}))})};
+  };
+  const first=await (await visit(resume)).text(),second=await (await visit(resume)).text();
+  assert.match(first,/из заявки/);
+  assert.match(first,/value="СПБ"/);
+  const lines=JSON.parse(first.match(/name="repeat_id"[^>]*data-lines="([^"]+)"/)[1].replaceAll('&quot;','"'));
+  assert.deepEqual(lines.map(l=>[l.qty,l.price,l.p.price]),[[3,null,1111],[2,null,0]]);
+  const lots=async store=>(await (await visit(base+'/product-series?'+new URLSearchParams({ids:'2',store,date:''}))).json()).items[0].series;
+  assert.deepEqual(await lots(warehouse),[lot]);
+  assert.deepEqual(await lots(other),[series]);
+  const save=(html,which)=>({...order({token:request.token,key:hidden(html,'key')},
+    [{...priced,price:1111,qty:3},{...manual,qty:2,seriesChoice:[{key:which.key,packs:2}]}]),
+    subject:card.subject,orderWarehouse:other,repeat_id:request.key});
+  approved=false;
+  await rejected(await visit(newPath,save(first,series)));
+  approved=true;
+  buyer.phone='+79000000019';
+  await rejected(await visit(newPath,save(first,series)));
+  buyer.phone=card.phone;
+  assert.equal(desk.checks.length,0);
+  await rejected(await visit(newPath,save(first,lot)));
+  const accepted=save(first,series),retry=save(second,series);
+  assert.notEqual(accepted.key,retry.key);
+  const [a,b]=await Promise.all([visit(newPath,accepted),visit(newPath,retry)]);
+  assert.deepEqual([a.status,b.status].sort(),[200,409]);
+  const ok=a.ok?accepted:retry,path=await saved(a.ok?a:b);
+  assert.equal(await saved(await visit(newPath,ok)),path);
+  assert.equal((await visit(resume)).status,409);
+  const result=store.trial(path.split('/').pop());
+  assert.equal(result.buyerSubject,card.subject);
+  assert.equal(result.repeatedFrom,request.key);
+  assert.equal(result.total,1111*3+8017.25*2);
+  assert.equal(result.details.orderWarehouse,other);
+  assert.deepEqual(result.items.find(l=>l.id===2).seriesChoice,[{key:series.key,label:series.label,packs:2}]);
+  assert.equal(store.trials().length,2);
+  assert.deepEqual(store.trial(request.key),application);
+  assert.deepEqual(store.get('42'),before);
+});

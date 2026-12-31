@@ -98,6 +98,8 @@ for(const alias of [null,'manager','lead'])test(
   await by('[name=method][value=pickup] + span').click();
   await by('.desk-places summary').click();
   await by('[name=point][value="0"]').check();
+  assert.equal(await by('#df-picker-open').isVisible(),true);
+  assert.equal(await by('#df-add-products').isVisible(),false);
   await by('#df-picker-open').click();
   await by('#df-product').fill(sku.sku);
   await by('#df-products .df-series').getByText(/Серия А/).waitFor();

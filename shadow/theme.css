@@ -138,3 +138,10 @@
 .ll-page form.ll-links button+button{border-top:1px solid var(--line)}
 .ll-page form.ll-links button>span:nth-child(2){flex:1}
 .ll-page form.ll-links button:hover{background:var(--subtle)}
+
+.ll-page #records .ll-event>div{min-width:0;overflow-wrap:anywhere}
+.ll-event :is([data-invite],.ll-invite,.ll-invite-status){flex:0 0 100%;min-width:0}
+.ll-page .ll-event [data-invite]{font-size:14px;min-height:44px}
+.ll-invite summary{cursor:pointer;color:var(--accent);padding:12px 0;font-weight:650}
+.ll-invite textarea{font-size:16px;line-height:1.4}
+.ll-invite-status:empty{display:none}

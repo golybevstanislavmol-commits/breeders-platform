@@ -32,6 +32,7 @@
 .cab-application dl {margin-top:1.25rem; padding-block:1rem; border-block:1px solid var(--line)}
 .cab-application :is(input,select) {display:block}
 .cab-application button {width:100%}
+.cab-application form:has(input[name="kind"][value="owner"]:checked) .cab-kennel {display:none}
 @media(max-width:48rem){
   .cab-team .cab-columns {grid-template-columns:minmax(0,1fr)}
   .cab-orders a {grid-template-columns:repeat(2,minmax(0,1fr))}

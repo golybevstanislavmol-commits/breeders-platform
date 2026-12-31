@@ -1,6 +1,5 @@
 /* Catalogue settings use one ordered list at every width. */
 .fa-admin{max-width:1100px;margin-inline:auto;--fa-grid:minmax(0,1fr) 142px minmax(300px,36%)}
-.fa-admin .fa-back{display:inline-flex;align-items:center;gap:6px;min-height:36px;text-decoration:none;margin-bottom:4px}
 .fa-admin p{line-height:1.5}
 .fa-admin .fa-success{color:#096651;display:flex;gap:8px;align-items:center;background:#e0f5ef;padding:10px 14px;border-radius:12px}
 .fa-admin fieldset{border:0;min-width:0;padding:0;margin:0}

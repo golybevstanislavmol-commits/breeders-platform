@@ -17,8 +17,8 @@ function identity(r,href,main=false){
     ${note(main?(hasKennel?'':r.role):phone(r.phone))}
  </div>`;
 }
-function headers(kind,{shopper=false,personal=false}={}){
- const cols=kind==='clients'?['Клиент','Телефон и город','Последний заказ','Покупки','Ответственный','']:
+function headers(kind,{shopper=false,personal=false,byNumber=false}={}){
+ const cols=kind==='clients'?['Клиент','Телефон и город',byNumber?'По номеру':'Последний заказ','Покупки','Ответственный','']:
    ['№ заказа',!shopper&&(personal?'Состав':'Клиент'),'Статус','Получение и склад',!shopper&&'Менеджер','Оплата','Сумма',''];
  return html`<div class="sl-row sl-${kind} sl-labels">${cols.map((h,k)=>h!==false&&
    html`<span class="${k===4?'sl-manager':k===6?'sl-price':''}">${h}</span>`)}</div>`;
@@ -51,12 +51,12 @@ function order(r,{shopper=false,personal=false,actions,snapshot}={}){
  </li>`;
 }
 function client(u,buyer,showDate){
- const last=u.orders[0],canOrder=require('./clients').available(u,buyer);
+ const orders=u.matchedOrders||u.orders.slice(0,1),canOrder=require('./clients').available(u,buyer);
  return html`<li class="sl-row sl-clients">
    ${identity(u,'/history/'+u.subject,true)}
    <div class="sl-phone">${phone(u.phone)}${note(u.city)}</div>
-   <div class="sl-last">${last?html`<a href="${path(last)}">№ ${number(last)}</a>
-     ${note(time(last.date).split(',')[0])}<small>Заказов · ${u.orders.length}</small>`:'Без заказов'}</div>
+   <div class="sl-last">${orders.length?html`${orders.map(e=>html`<a href="${path(e)}">№ ${number(e)}</a>
+     ${note(time(e.date).split(',')[0])}`)}<small>Заказов · ${u.orders.length}</small>`:'Без заказов'}</div>
    <div class="sl-sales">${u.sales.count?html`<strong>${rub(u.sales.total)}</strong><small>Покупок · ${u.sales.count}</small>
      ${showDate&&note(time(u.sales.last).split(',')[0])}`:'Нет покупок'}</div>
    <div class="sl-manager">${u.manager||'Без ответственного'}</div>
@@ -109,12 +109,14 @@ function pager({state:{page},pages,total,size}){
   ${page>1&&link(page-1,'Назад')}${Array.from({length:Math.min(pages,3)},(_,i)=>link(start+i,start+i))}
   ${page<pages&&link(page+1,'Далее')}</div></nav>`;
 }
+const listKey=token=>createHash('sha256').update(token||'').digest('hex').slice(0,20);
+const listScript=nonce=>nonce&&html`<script src="/staffClient.js?v=3" nonce="${nonce}" defer></script>`;
 function list(m,{buyers,session,phoneNonce,status,direct,partial}){
  const {state:s,config,kind,clients,counts,rows,applications}=m,{role,token}=session;
  const title=clients?'Клиенты':'Заказы';
  const n=Object.values(s.f).reduce((a,x)=>a+(Array.isArray(x)?x.length:1),0);
  const prompt=clients?'Имя, телефон, питомник, город или № заказа':'№ заказа, имя, телефон, питомник или адрес';
- const key=createHash('sha256').update(token||'').digest('hex').slice(0,20);
+ const key=listKey(token);
  return frame(title,html`<section class="sl" data-kind="${kind}" data-key="${key}">
  <form method="post" action="${clients?'/clients':'/search'}" role="search" autocomplete="off" data-page="${s.page}">
  ${tokenField(token)}<input type="hidden" name="filters" value="${JSON.stringify(s.f)}"><input type="hidden" name="tab" value="${s.tab}">
@@ -137,7 +139,7 @@ function list(m,{buyers,session,phoneNonce,status,direct,partial}){
   </div>
   ${chips(m)}
   <div class="sl-count" role="status">Найдено · ${m.total}</div>
-  ${rows.length?html`${headers(kind)}
+  ${rows.length?html`${headers(kind,{byNumber:!!rows[0].matchedOrders})}
     <ul>${rows.map(r=>clients?client(r,buyers.get(r.subject),s.tab==='idle'||s.sort==='idle'):order(r))}</ul>`:
    !clients&&s.scope==='mine'&&!m.mine?html`<div class="sl-none"><h2>Менеджер не определён</h2>
      ${session.identity?.live?html`<p>Проверьте привязку учётной записи с администратором.</p>`:
@@ -154,6 +156,6 @@ function list(m,{buyers,session,phoneNonce,status,direct,partial}){
     ${applications.map(r=>html`<p><a href="/manager/v2-orders/${r.id}">${r.buyer} · ${time(r.created)}</a></p>`)}</details>`}
   ${role==='admin'&&html`<div class="actions"><a href="/cjm#integrations">Проверка интеграций</a><a href="/cjm">Сверка CJM</a></div>`}`}
  </section>
- ${phoneNonce&&html`<script src="/staffClient.js?v=2" nonce="${phoneNonce}" defer></script>`}`,token,false,role);
+ ${listScript(phoneNonce)}`,token,false,role);
 }
-module.exports={list,headers,order};
+module.exports={list,headers,order,listKey,listScript};

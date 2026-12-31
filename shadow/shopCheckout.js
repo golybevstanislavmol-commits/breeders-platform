@@ -15,9 +15,19 @@
       // An imported address without a city is selectable only while editing.
       if (old.elements.namedItem('addr_edit')?.value === '1') radio.disabled = false;
       radio.checked = true;
+      // Only an untouched city in a blank new address follows the warehouse.
+      // A saved address, manual locality or partially entered street stays put.
+      const city = old.elements.namedItem('city');
+      const useDefault = selected === 'new' && !city.dataset.edited &&
+        (address?.city ?? city.value) === old.querySelector('[data-address-book]').dataset.city &&
+        !old.querySelector('#df-full-address')?.value.trim() &&
+        !Array.from(old.querySelectorAll('.df-addr input:not([name=city])')).some(input => input.value.trim());
       for (const input of old.querySelectorAll('#df-address-editor input[name],[name=addr_edit]')) {
         const target = form.elements.namedItem(input.name);
-        if (target) target.value = address?.[input.name] ?? input.value;
+        if (!target) continue;
+        target.value = input === city && useDefault ? form.querySelector('[data-address-book]').dataset.city :
+          address?.[input.name] ?? input.value;
+        if (input === city && city.dataset.edited) target.dataset.edited = '1';
       }
       const line = form.querySelector('#df-full-address');
       if (line) line.value = old.querySelector('#df-full-address')?.value || '';
@@ -50,11 +60,24 @@
     const address = window.checkoutAddress?.(form);
     const oneLine = window.deskAddress?.(form, address, refresh);
     const hints = window.deliveryAddress;
-    let closeHints;
+    let closeHints, updateCityNotice;
 
     const book = form.querySelector('[data-address-book]');
     if (book) {
       const editor = el('address-editor');
+      field('city').addEventListener('input', () => { field('city').dataset.edited = '1'; });
+      if (old && book.dataset.city) {
+        const notice = document.createElement('small');
+        notice.setAttribute('role', 'status');
+        el('address-title').after(notice);
+        updateCityNotice = () => {
+          const place = field('city').value.trim();
+          notice.textContent = place && place.toLowerCase() !== book.dataset.city.toLowerCase()
+            ? 'Город заказа · ' + book.dataset.city + '. В адресе указан другой населённый пункт. Проверьте доставку.' : '';
+          notice.hidden = !notice.textContent;
+        };
+        field('city').addEventListener('change', updateCityNotice);
+      }
       const actions = editor.querySelector('[data-address-actions]');
       const remove = editor.querySelector('[data-address-delete]');
       const error = editor.querySelector('[data-address-error]');
@@ -96,6 +119,7 @@
         radio.disabled = false;
         radio.checked = true;
         field('addr_edit').value = edit ? '1' : '0';
+        delete field('city').dataset.edited;
         for (const choice of book.querySelectorAll('[data-missing-city]')) choice.disabled = choice !== radio;
         for (const input of editor.querySelectorAll('input[name]')) input.value = values[input.name] || '';
         if (oneLine) {
@@ -203,6 +227,7 @@
       if (box) box.hidden = box.disabled = !enabled;
     }
     function refresh() {
+      updateCityNotice?.();
       const pickup = field('method').value === 'pickup';
       show('pickup', pickup);
       show('courier', !pickup);

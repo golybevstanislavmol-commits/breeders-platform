@@ -33,11 +33,13 @@ function entry({title,sub,url,amount,status,at,action,photos}){
   </li>`;
 }
 function staffOrders(profile,recent,nonce){
+  const {listKey,listScript}=require('./staffView');
   return html`<div class="ll-order-head"><h2>Последние заказы</h2>
-    <form class="ll-find-order" action="/search" method="post" role="search" autocomplete="off">
+    <form class="ll-find-order" data-key="${listKey(profile.token)}" action="/search" method="post" role="search" autocomplete="off">
       ${tokenField(profile.token)}<button aria-label="Найти заказ">${icon('search')}</button>
       <input type="search" name="q" data-phone="search" aria-label="Поиск заказов" maxlength="120" placeholder="Телефон, имя или № заказа">
     </form>${nonce&&html`<script src="/deskPhone.js" nonce="${nonce}" defer></script>`}
+    ${profile.hasArchive&&listScript(nonce)}
   </div>
   ${!recent.length&&html`<p>Здесь появятся новые заказы после обновления данных.</p>`}
   <ul>${recent.map(r=>{
@@ -105,7 +107,7 @@ function home({profile,store,index,snapshot,applicationBox,phoneNonce,cityNonce,
       ['/profile',owner?'paw-print':'settings',owner?'Мой питомец':'Профиль заводчика',
         [data.name,data.breed,data.city].filter(Boolean).join(' · ')||(owner?'Добавить питомца':'Добавить питомник')],
       owner?['/profile#records','calendar-days','Календарь ухода',next?next.day.split('-').reverse().join('.')+' · '+next.title:'Добавить событие']:
-        ['/profile#records','users','Приглашённые семьи','Черновики приглашений · '+data.entries.length],
+        ['/profile#records','users','Приглашённые семьи','Сохранено приглашений · '+data.entries.length],
       ['/profile#street','map-pin','Мои адреса','Адреса доставки'],
       ['/profile#notifications','settings','Уведомления','Email для заказов']
     ];

@@ -231,6 +231,14 @@ test('Шесть изолированных логинов. Доступы вы�
   await visit('/login',401,{...shop,catalog:'breeder'});
   await visit('/login',401,{...shop,phone:'shadow.manager'});
   const applicant=clients.get('applicant'),manager=clients.get('manager');
+  const invite='/application?kind=owner';
+  assert.match((await visit(invite,200)).body,/name="resume" value="\/application\?kind=owner"/);
+  assert.equal((await visit(invite,303,null,manager.cookie)).to,'/account');
+  const loginInvite=await visit('/login',303,{...secrets.get('applicant'),resume:invite});
+  assert.equal(loginInvite.to,invite);
+  const formInvite=(await visit(invite,200,null,loginInvite.cookie)).body;
+  assert.match(formInvite,/name="kind" value="owner" type="radio" required checked/);
+  assert.match(formInvite,/class="cab-kennel"/);
   await visit('/application',303,{token:applicant.token,action:'submit',kind:'owner',pet:'dog',city:'Казань',breeds:'Колли'},applicant.cookie);
   const inbox=await visit('/applications',200,null,manager.cookie);
   assert.match(inbox.body,/Колли/);

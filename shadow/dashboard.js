@@ -24,6 +24,15 @@ function club(profile,submitted){
 const dateLabel=day=>day.split('-').reverse().join('.');
 const field=(label,key,value,optional=false)=>html`<label>${label}<input id="${key}" name="${key}" value="${value}" maxlength="80" ${optional?'':'required'}></label>`;
 const customerProduct=(snapshot,id,role)=>snapshot?.products?.find(p=>p.id===id&&p.linked&&p[role]>0);
+function invitation(entry,kennel){
+  const sender=kennel?'Питомник «'+kennel+'» приглашает':'Приглашаем';
+  return html`<button type="button" data-invite hidden aria-label="Поделиться приглашением · ${entry.title}">Поделиться приглашением</button>
+    <details class="ll-invite"><summary>Текст приглашения</summary>
+      <p>${sender} вас в клуб «ЛигаЛап»! Питомец — ${entry.title}. Чтобы вступить в клуб, подайте заявку владельца питомца.</p>
+      <a href="/application?kind=owner">Ссылка на заявку для семьи</a>
+    </details>
+    <small class="ll-invite-status" role="status"></small>`;
+}
 function settings(profile,data,snapshot,cityNonce,error,addressState,contact){
   const owner=profile.role==='owner',token=tokenField(profile.token);
   const recordTitle=owner?'Календарь ухода':'Приглашённые семьи';
@@ -47,12 +56,14 @@ function settings(profile,data,snapshot,cityNonce,error,addressState,contact){
       </form>
     </section>
     <section id="records"><h2>${recordTitle}</h2>
-      ${!owner&&html`<p>Приглашения сохраняются как черновики. Семьи не получают сообщений.</p>`}
+      ${!owner&&html`<p>Сохраните приглашение и поделитесь им с семьёй. ЛигаЛап не отправляет сообщения автоматически.</p>`}
       ${data.entries.map(e=>html`<form class="ll-event" method="post" action="/profile#records">
         ${token}<input type="hidden" name="id" value="${e.id}">
-        <div><b>${e.title}</b><small>${owner?dateLabel(e.day)+(e.done?' · Выполнено':''):'Черновик'}</small></div>
+        <div><b>${e.title}</b>${owner&&html`<small>${dateLabel(e.day)+(e.done?' · Выполнено':'')}</small>`}</div>
         ${owner&&html`<button class="quiet" name="action" value="toggle">${e.done?'Вернуть':'Готово'}</button>`}
-        <button class="quiet" name="action" value="remove">Удалить</button></form>`)}
+        <button class="quiet" name="action" value="remove">Удалить</button>
+        ${!owner&&invitation(e,data.name)}</form>`)}
+      ${!owner&&data.entries.length>0&&cityNonce&&html`<script src="/invitationClient.js" nonce="${cityNonce}" defer></script>`}
       <form class="panel" method="post" action="/profile#records">${token}
         ${field(owner?'Событие':'Кличка питомца','title','')}
         ${owner&&html`<label>Дата<input name="day" type="date" required></label>`}

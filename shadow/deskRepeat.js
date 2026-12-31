@@ -259,7 +259,7 @@ async function editRecord({record:r,store,desk,snapshot,session,change}){
 
 async function load({store,desk,snapshot,session,id,key,archiveService,orderAccess,orders}){
   if(!staff(session?.role)||!validRef(id)||key!=null&&!subject.test(key))return null;
-  let card,items,details={},label,href,draft=false;
+  let card,items,details={},label,href,draft=false,application;
   if(ledger(id)){
     // Re-authorize the staff member against this checkout and the original
     // customer. Repeating is independent of the right to modify the order.
@@ -317,6 +317,8 @@ async function load({store,desk,snapshot,session,id,key,archiveService,orderAcce
         (!r.buyerSubject||[c.subject,c.profileSubject].includes(r.buyerSubject)));
       if(eligible.length!==1)return {error:'Для этой заявки пока нет подтверждённого профиля. Проверьте одобрение и основной телефон клиента.'};
       card=eligible[0];
+      application={phone:r.phone,profile:card.profileSubject||card.subject,orderKey:r.orderKey};
+      if(converted(store,id,application,card.subject))return {error:alreadyOrdered};
     }else if(r.buyerSubject)card=await client(store,r.buyerSubject,desk.buyers);
     else return {error:'Черновик не связан с профилем клиента. Выберите покупателя заново.'};
     items=r.items;details=r.details||{};
@@ -326,6 +328,14 @@ async function load({store,desk,snapshot,session,id,key,archiveService,orderAcce
   if(!card||card.stopped||card.pending||key&&key!==card.subject&&key!==card.profileSubject||!Array.isArray(items))return null;
   if(!actions.canRepeat(items,archive.test(id)))return {error:'В заказе нет позиций для повтора.'};
   const lines=linesOf(snapshot,items,await desk.stocks(snapshot),archive.test(id),draft);
-  return {client:card,repeat:{id,href,label,lines,details:await receiving(details,card,store,desk,trial.test(id)?session.role:null)}};
+  return {client:card,repeat:{id,href,label,lines,...(application&&{application}),
+    details:await receiving(details,card,store,desk,trial.test(id)?session.role:null)}};
 }
-module.exports={matcher,edit,editRecord,load,history,linesOf,oldPath,validRef,repeatRef};
+const alreadyOrdered='По этой заявке уже создан заказ. Проверьте список заказов.';
+function converted(store,id,application,subject){
+  // Older applications have no reserved order ID. Check the entire local
+  // customer history rather than the 15 most recent receipts.
+  return application.orderKey?!!store.trial(application.orderKey):
+    store.customerTrials(subject).some(r=>r.repeatedFrom===id);
+}
+module.exports={matcher,edit,editRecord,load,history,linesOf,oldPath,validRef,repeatRef,converted,alreadyOrdered};

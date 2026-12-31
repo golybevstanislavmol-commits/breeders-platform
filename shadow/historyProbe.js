@@ -34,7 +34,8 @@ function managerCheck(data,live,docs,store){
   const report=summary(live);
   const {html,rub}=require('./view').helpers;
   const page=views.report(live).content;
-  const metric=(label,value)=>page.includes(html`<dt>${label}</dt><dd>${value.toLocaleString('ru-RU')}</dd>`.content);
+  const metrics=page.replace(/<a class="ll-h-missing" [^>]*>([^<]*)<\/a>/g,'$1');
+  const metric=(label,value)=>metrics.includes(html`<dt>${label}</dt><dd>${value.toLocaleString('ru-RU')}</dd>`.content);
   const allSales=live.visible.filter(e=>e.sale);
   const assigned=live.visible.filter(e=>e.manager?.trim()&&(e.origin==='site'||e.managerRef)).length;
   const rendered=metric('С менеджером 1С',assigned)&&metric('Без менеджера',live.visible.length-assigned)&&

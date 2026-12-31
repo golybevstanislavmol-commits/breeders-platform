@@ -19,6 +19,7 @@ const brandAssets=new Map([
   ['/shopCheckout.js',{type:'text/javascript',body:fs.readFileSync(__dirname+'/shopCheckout.js')}],
   ['/cartClient.js',{type:'text/javascript',body:fs.readFileSync(__dirname+'/cartClient.js')}],
   ['/filterAdminClient.js',{type:'text/javascript',body:fs.readFileSync(__dirname+'/filterAdminClient.js')}],
+  ['/invitationClient.js',{type:'text/javascript',body:fs.readFileSync(__dirname+'/invitationClient.js')}],
   ['/shopCityClient.js',{type:'text/javascript',body:fs.readFileSync(__dirname+'/shopCityClient.js')}],
   ['/brand/desktopPets.webp',{type:'image/webp',body:fs.readFileSync(__dirname+'/desktopPets.webp')}],
   ['/shadow-shell.css',{type:'text/css',body:fs.readFileSync(__dirname+'/shell.css')}],
@@ -111,7 +112,9 @@ function web({store,desk,logistics,history,status,catalog=()=>null,photos,audit=
     const historyFilter=req.method==='GET'&&req.url.match(/^\/purchases\?source=(site|all|archive)$/)?.[1];
     const sourceFilter=history&&req.method==='GET'&&req.url.match(/^\/history(?:\?source=(site|all|archive))?$/);
     const teamOrders=req.method==='GET'&&req.url==='/?scope=all';
-    const path=historyFilter||purchaseRef?'/purchases':sourceFilter||teamOrders?'/':req.url,host=String(req.headers.host||'').toLowerCase();
+    const invitePath='/application?kind=owner';
+    const invited=!training&&req.method==='GET'&&req.url===invitePath;
+    const path=invited?'/application':historyFilter||purchaseRef?'/purchases':sourceFilter||teamOrders?'/':req.url,host=String(req.headers.host||'').toLowerCase();
     res.setHeader('Cache-Control','no-store, private');
     const styleHash=path==='/purchases'?" 'sha256-"+purchasesHash+"'":"";
     res.setHeader('Content-Security-Policy',"default-src 'none'; style-src 'self'"+styleHash+"; font-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'");
@@ -348,8 +351,10 @@ function web({store,desk,logistics,history,status,catalog=()=>null,photos,audit=
     if(query&&(path.length>3500||query.getAll('kind').length>1||(query.has('kind')&&!catalogRole(query.get('kind')))))return send(400);
     const manager=!!checkout&&(path===v2.base||!post&&path===v2.base+'/new'||post&&path==='/search'&&b.manager==='1');
     const link=!training&&!post&&path.match(/^\/roles\/([a-z]+)$/)?.[1];
+    if(invited&&!session)return send(200,loginPage(false,null,null,invitePath));
     if(link&&!roles.valid(link))return send(404);
     if(!training&&!post&&!session&&path==='/roles')return send(200,views.chooser(!!liveAccess));
+    if(history&&!training&&!post&&!session&&path.startsWith('/history/report?'))return send(200,loginPage(false,null,null,'/history/report'));
     if(history&&!training&&!post&&!session&&['/history/review','/history/report'].includes(path))
       return send(200,loginPage(false,null,path==='/history/review'?'admin':null,path));
     if(!training&&!post&&!session&&(path==='/preview'||adminFilters))return send(200,loginPage(false,null,'admin',path));
@@ -372,6 +377,7 @@ function web({store,desk,logistics,history,status,catalog=()=>null,photos,audit=
       const dest=checkout&&b.catalog==='manager'?'manager':b.catalog==='auto'?'auto':catalogRole(b.catalog);
       const resume=!training&&review==='admin'&&(logistics?.matches(b.resume)||b.resume==='/preview'||b.resume===catalogPreferences.path||history&&b.resume==='/history/review')?b.resume:
         !training&&history&&b.resume==='/history/report'?b.resume:
+        !dest&&!training&&b.resume===invitePath?invitePath:
         !dest&&!training&&['/profile','/favorites','/app/site','/clients'].includes(b.resume)?b.resume:
         dest==='manager'&&b.resume&&(b.resume===v2.base||b.resume.startsWith(v2.base+'/new?'))?repeats.oldPath(b.resume):null;
       const name=b.phone?.trim();
@@ -393,6 +399,7 @@ function web({store,desk,logistics,history,status,catalog=()=>null,photos,audit=
       }
       if(training)return enter(identity,'/');
       if(logistics?.matches(resume)||resume==='/preview'||resume==='/history/review'||resume===catalogPreferences.path)return enter(identity,resume);
+      if(resume===invitePath)return enter(identity,identity.role==='applicant'?invitePath:'/account');
       if(['/history/report','/profile','/favorites','/app/site','/clients'].includes(resume))return enter(identity,roles.allowed(identity.role,resume,false)?resume:null);
       if(dest==='manager')return enter(identity,resume||v2.base);
       if(dest==='auto')return enter(identity,'/catalog');
@@ -422,6 +429,7 @@ function web({store,desk,logistics,history,status,catalog=()=>null,photos,audit=
         res.setHeader('Set-Cookie',cookie(sid,maxAge));
     };
     const {role,profile}=session;
+    if(invited&&role!=='applicant')return redirect('/account');
     let requestCatalog,orderAccess=null,customerData;
     const customerProfile=()=>customerData?{...profile,...customerData}:profile;
     const catalogAction=post&&catalogMode==='action';
@@ -479,7 +487,7 @@ function web({store,desk,logistics,history,status,catalog=()=>null,photos,audit=
       const staffList=roles.staff(role)&&!manager&&(path==='/clients'||history&&(!post&&path==='/'||post&&path==='/search'));
       const customerHistory=roles.staff(role)&&!post&&history&&/^\/history\/[uc][1-9]\d{0,9}$/.test(path);
       let staffIndex=null,partial=false;
-      const staffHome=roles.staff(role)&&!post&&(path==='/account'||path==='/team');
+      const staffHome=roles.staff(role)&&!post&&(path==='/account'||path==='/team'||path==='/history/report'||path.startsWith('/history/report?'));
       const staffTrials=()=>checkout&&(store.staffTrials?.(role)??store.trials?.().filter(r=>roles.visible(r,role)));
       if(staffList||customerHistory||staffHome){
         const base=history?.current();
@@ -661,7 +669,7 @@ function web({store,desk,logistics,history,status,catalog=()=>null,photos,audit=
         res.setHeader('Referrer-Policy','no-referrer');
         productPhotos=true;
       }
-      if(path==='/application')return require('./cabinets').application({session:profile,post,b,send,redirect,applicationBox,notification});
+      if(path==='/application')return require('./cabinets').application({session:invited?{...profile,intended:'owner'}:profile,post,b,send,redirect,applicationBox,notification});
       if(path==='/profile'&&roles.manager(role)){
         let options;
         try{options=await desk.options()}

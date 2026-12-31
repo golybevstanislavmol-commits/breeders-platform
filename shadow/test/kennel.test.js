@@ -75,12 +75,18 @@ test('Питомник · черновик, публикация, фото, по
   await get(admin,0,403);
   await get(admin,1,403,'owner');
   assert.match(await (await get(admin)).text(),/name="token" value="form-token"/);
+  sessions[1].personal={name:'Северный луч'};
+  const prefilled=await (await get(admin)).text();
+  assert.match(prefilled,/name="title"[^>]*value="Северный луч"/);
+  assert.match(prefilled,/Название подставлено из профиля/);
+  assert.doesNotMatch(await (await get(admin,2)).text(),/Северный луч/);
   await post(admin,{token:'bad',title:'Ирис'},1,403);
   assert.equal(await post(admin,{title:'Ирис',slug:'iris'}),admin);
   const settings=await (await get(admin)).text();
   assert.match(settings,/\/k\/iris\?preview=1/);
   assert.match(settings,/https:\/\/iris\.ligalap\.ru/);
   assert.match(settings,/Предпросмотр/);
+  assert.doesNotMatch(settings,/Северный луч|Название подставлено из профиля/);
   assert.doesNotMatch(settings,/\son(click|submit|change)=/);
   assert.match(await (await get(site)).text(),/Черновик/);
   await get(site,0,404);

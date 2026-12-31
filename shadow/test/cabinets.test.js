@@ -139,3 +139,27 @@ test('Чужие и устаревшие решения, подмена поле
   assert.equal(review('manager',contexts,decision).code,409);
   assert.equal(applicant.application.status,'pending');
 });
+
+test('CJM 25. Уточнение породы сохраняет анкету и исключает повторное решение из старой вкладки',()=>{
+  const applicant=session('applicant'),contexts=new Map([['applicant',applicant]]);
+  form(applicant,{...data,email:'vet@example.org'});
+  const id=applicant.application.id;
+  const decision={action:'reject',id,reason:'breeds'};
+  assert.equal(review('lead',contexts,{...decision,reason:'unsafe'}).code,422);
+  assert.equal(review('lead',contexts,decision).code,303);
+  const editable=form(applicant).html;
+  for(const expected of ['Уточните породы','Отправить повторно','Северный луч','Казань','vet@example.org',id])assert.ok(editable.includes(expected),expected);
+  const corrected={...data,correction:id,breeds:'Корги'};
+  assert.equal(form(applicant,{...corrected,breeds:''}).code,422);
+  assert.equal(form(applicant,corrected).code,303);
+  assert.equal(form(applicant,corrected).code,409);
+  assert.equal(review('lead',contexts,decision).code,409);
+  assert.notEqual(applicant.application.id,id);
+  const pending=review('manager',contexts).html;
+  assert.equal((pending.match(/value="approve"/g)||[]).length,1);
+  assert.match(pending,/Корги/);
+  assert.doesNotMatch(pending,/vet@example|Бигль|Уточните породы питомцев\.<\/p>/);
+  const owner=session('applicant');
+  assert.equal(form(owner,{...data,kind:'owner'}).code,303);
+  assert.equal(owner.application.kennel,'');
+});

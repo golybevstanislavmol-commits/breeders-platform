@@ -115,6 +115,7 @@ function login({error=false,training,catalogKind,review,resume,phoneNonce,workin
     <div class="ll-bubble">${icon('user-round',26)}</div>
     <h1>${live?(review==='admin'?'Вход администратора':'Вход в ЛигаЛап'):'Закрытый доступ'}</h1>
     ${review&&html`<p class="catalog-destination">Кабинет · ${roles.title(review)}</p>`}
+    ${resume==='/application?kind=owner'&&html`<p class="catalog-destination">Приглашение в ЛигаЛап · Войдите, чтобы открыть анкету владельца питомца. Если у вас уже есть роль, откроется ваш кабинет.</p>`}
     ${resume==='/favorites'&&html`<p class="catalog-destination">Избранное</p>`}
     ${resume==='/clients'&&html`<p class="catalog-destination">Клиенты</p>`}
     ${resume==='/profile'&&html`<p class="catalog-destination">Настройки профиля</p>`}

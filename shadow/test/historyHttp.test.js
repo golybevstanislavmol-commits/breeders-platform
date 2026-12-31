@@ -187,6 +187,7 @@ test('Статистика продаж открывается только гл
   async function check(session,allowed,staff,isAdmin=false){
     const page=await visit(path,allowed?200:403,session);
     assert.equal(page.body.includes('Оборот за всё время'),allowed);
+    await visit(path+'?from=2024-03-01&to=2024-03-02&unassigned=1',allowed?200:403,session);
     assert.equal((await visit('/account',200,session)).body.includes(link),allowed);
     if(!isAdmin){
       for(const url of ['/state','/cjm','/history/review','/history/a1/compare'])await visit(url,403,session);
@@ -447,4 +448,96 @@ test('Фото привязано к фасовке. Чужая упаковка
     assert.equal(result.buyerLinks,otherPack?0:2);
     assert.equal(item.price,500);
   }
+});
+
+test('№ 30. Общий телефон двух профилей. Связь одного заказа, разделение и журнал решений',async t=>{
+  const {store,history,u,other,visit,admin,issue}=await fixture(t);
+  const breeder=await issue(u),owner=await issue(other);
+  const shared='+79000000003';
+  u.verified=[shared];
+  other.verified=[shared];
+  const data=history.probe();
+  function add(id,phone,shared=false){
+    data.orders.push({...data.orders[0],id,num:'УТ-'+id,ref:randomUUID(),primary:phone,phones:phone?[phone]:[],shared});
+  }
+  add(3,null);
+  add(4,u.phone,true);
+  add(5,shared);
+  add(6,shared);
+  data.orders.push({...data.orders[4],id:7}); // same document GUID
+  await history.refresh();
+  const list=async(filter,session=admin,status=200)=>(await visit('/history/review'+
+    (filter?'?filter='+filter+'&page=1':''),status,session)).body;
+  const queue=await list();
+  assert.match(queue,/На проверке · 3/);
+  assert.match(queue,/Несколько кандидатов · 1.*Один кандидат · 1.*Нет профиля · 1/);
+  assert.deepEqual(queue.match(/УТ-\d/g),['УТ-6','УТ-4','УТ-3']);
+  for(const [key,num] of [['many',6],['one',4],['none',3]]){
+    assert.deepEqual((await list(key)).match(/УТ-\d/g),['УТ-'+num]);
+    await list(key,owner,403);
+  }
+  const both=async status=>{
+    for(const actor of [breeder,owner])await visit('/purchases?order=a6',status,actor);
+  };
+  await both(404);
+  const compare=(await visit('/history/a6/compare',200,admin)).body;
+  assert.match(compare,/Найдено несколько профилей/);
+  for(const actor of [u,other])assert.match(compare,new RegExp('name="uid" value="'+actor.id+'"'));
+  const decide=actor=>{
+    const index=history.current(),entry=index.byId.get('a6');
+    return {ref:entry.ref,scope:'order',action:actor?'link':'separate',uid:actor?.id||'',proof:index.proof(entry,'order',actor)};
+  };
+  const link=decide(u);
+  await visit('/history/confirm',303,admin,link);
+  await visit('/history/confirm',409,admin,link);
+  await visit('/purchases?order=a6',200,breeder);
+  await visit('/purchases?order=a6',404,owner);
+  for(const actor of [breeder,owner])await visit('/purchases?order=a5',404,actor);
+  assert.deepEqual((await list('many')).match(/УТ-\d/g),['УТ-5']);
+  await visit('/history/confirm',303,admin,decide());
+  await both(404);
+  await visit('/history/confirm',409,admin,link);
+  const {audit}=store.profiles.get(require('../history').key);
+  assert.deepEqual(audit.map(a=>[a.scope,a.before,a.uid]),[['order',null,u.id],['order',u.id,null]]);
+  assert.ok(audit.every(a=>a.actor&&a.at&&a.target===history.current().byId.get('a6').id));
+});
+
+test('В отчёте ссылка «Без менеджера» сохраняет даты и ведёт к тем же заказам без дублей',async t=>{
+  const {admin,history,visit}=await fixture(t);
+  const data=history.probe();
+  data.orders[0].manager='Менеджер';
+  data.orders[0].managerRef=randomUUID();
+  data.orders.push({...data.orders[1],id:3});
+  await history.refresh();
+  const url='/history/report?from=2024-03-02&to=2024-03-02';
+  const page=(await visit(url,200,admin)).body;
+  assert.match(page,/Всего · 2/);
+  assert.match(page,/Оборот за период<\/h2><strong>1.000 ₽/);
+  const link=page.match(/<a class="ll-h-missing" href="([^"]+)"[^>]*>1<\/a>/)[1].replaceAll('&amp;','&');
+  assert.equal(link,url+'&unassigned=1#without');
+  const orders=(await visit(link,200,admin)).body;
+  assert.match(orders,/href="\/history\/a2"/);
+  assert.doesNotMatch(orders,/href="\/(history\/a[13]|orders\/100)"/);
+  for(const date of ['from=bad','from=2024-02-31&to=2024-03-01','from=2025-01-01&to=2024-01-01','unassigned=0','unassigned=1&unassigned=2'])
+    await visit('/history/report?'+date,400,admin);
+});
+
+test('Сводка главного использует объединённую видимость V2 и одну строку при совпадении документа',async t=>{
+  const {history,u}=await fixture(t);
+  const base=history.current();
+  const id=randomUUID();
+  const row={id:101,user_id:u.id,kind:u.role,status:'confirmed',number:'KM-000101',checkout_key:id,
+    total_cents:12345,fee_cents:0,created_at:'2024-03-02T08:00:00Z',doc_ref:base.byId.get('a1').order.ref,doc_number:'00УТ-000001',
+    details:{version:2,kind:u.role,buyer_phone:u.phone,payment:'online',feeCents:0},
+    lines:[{name:'Товар',unit:12345,qty:1}]};
+  const staffIndex=require('../staffHistory').merge(base,[row,row],r=>({...r,label:'Подтверждён',path:'/v2/orders/'+r.checkout_key}));
+  const session={role:'lead',identity:{role:'lead'},token:'test'};
+  const page=require('../historyView').handle({history,staffIndex,session,post:false,
+    path:'/history/report?from=2024-03-02&to=2024-03-02&unassigned=1',
+    send:(status,body)=>{assert.equal(status,200);return body}});
+  assert.match(page,/Оборот за период<\/h2><strong>623,45 ₽/);
+  assert.match(page,/Без менеджера 1С · 2/);
+  assert.equal(page.split('/v2/orders/'+id).length,2);
+  assert.match(page,/href="\/history\/a2"/);
+  assert.doesNotMatch(page,/href="\/(history\/a1|orders\/100)"|Сверка с 1С/);
 });

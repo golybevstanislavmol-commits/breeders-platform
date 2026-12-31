@@ -31,7 +31,7 @@ test('Общая сводка учитывает все заказы. В обо�
   assert.equal(s.archiveTotal,265050);
   assert.equal(s.rows.length,3);
   const page=report({visible}).content,body=text(page);
-  assert.match(body,/Продажи по менеджерам Заказы Всего · 6 С менеджером 1С 4 Без менеджера 2 В продажах 3 Вне продаж 3/);
+  assert.match(body,/Продажи по менеджерам .*Заказы Всего · 6 С менеджером 1С 4 Без менеджера 2 В продажах 3 Вне продаж 3/);
   assert.match(body,/Оборот за всё время 2 720,5 ₽/);
   assert.doesNotMatch(body,/сайт|архив/i);
   assert.doesNotMatch(page,/<Тестов>/);
@@ -50,4 +50,22 @@ test('Пустой отчёт показывает нулевые итоги б�
   assert.match(text(page),/Оборот за всё время 0 ₽/);
   assert.match(page,/Заказов пока нет/);
   assert.doesNotMatch(page,/<table|NaN|undefined/);
+});
+
+test('Периоды отчёта по Москве с понедельника и с первого числа, включая пограничные дни',()=>{
+  const {period,presets}=require('../historyReport');
+  const ranges=presets(Date.parse('2025-03-02T21:00:00.000Z'));
+  assert.deepEqual(ranges.map(r=>[r.from,r.to]),[
+    [undefined,undefined],['2025-03-03','2025-03-03'],['2025-02-24','2025-03-02'],
+    ['2025-03-01','2025-03-03'],['2025-02-01','2025-02-28']
+  ]);
+  const index={visible:['2025-02-23T20:59:59.999Z','2025-02-23T21:00:00.000Z','2025-03-02T20:59:59.999Z',
+    '2025-03-02T21:00:00.000Z',null].map((date,i)=>({date,total:i*100,sale:true}))};
+  const missing=[];
+  const result=summary(index,period('?from=2025-02-24&to=2025-03-02'),missing);
+  assert.equal(result.total,300);
+  assert.equal(result.sales,2);
+  assert.equal(result.orders,2);
+  assert.deepEqual(missing,index.visible.slice(1,3));
+  assert.equal(summary(index).orders,5);
 });

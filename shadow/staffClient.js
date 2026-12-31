@@ -2,6 +2,20 @@
 // The server authorises the scope and filters the entire visible history.
 // Keep the query in this tab, never in a URL or a shared browser preference.
 (()=>{
+ const lookup=document.querySelector('form.ll-find-order[data-key]');
+ if(lookup){
+   // Keep a GET in navigation history. Carry only the query across this
+   // navigation, scoped to this tab and session. Native POST is the fallback.
+   lookup.addEventListener('submit',e=>{
+     if(e.defaultPrevented)return;
+     try{
+       sessionStorage.setItem('ll-list-orders',JSON.stringify({k:lookup.dataset.key,at:Date.now(),lookup:lookup.elements.q.value}));
+     }catch{return}
+     e.preventDefault();
+     location.assign('/');
+   });
+   return;
+ }
  const root=document.querySelector('section.sl');
  if(!root)return;
  const find=s=>root.querySelector(s),all=s=>Array.from(root.querySelectorAll(s));
@@ -82,7 +96,13 @@
        placeholder();
        if(focus)find(focus)?.focus({preventScroll:true});
      }
-     if(y!=null)scrollTo(0,y);
+     if(y!=null){
+       // Wait for the restored list's line heights before scrolling near
+       // the bottom, where a shorter fallback layout would clamp y.
+       await document.fonts?.ready;
+       if(current!==serial)return;
+       scrollTo(0,y);
+     }
      save();
    }catch(e){
      if(current===serial&&e.name!=='AbortError')error('Не удалось обновить список. Проверьте условия и повторите поиск.');
@@ -177,8 +197,19 @@
  window.addEventListener('pagehide',()=>{save();stop()});
  try{
    const old=JSON.parse(sessionStorage.getItem(key));
-   if(old&&old.k===root.dataset.key&&Date.now()-old.at<1800000&&
-      (location.pathname==='/'||location.pathname==='/clients')&&
+   if(!old||old.k!==root.dataset.key||Date.now()-old.at>=1800000){
+     sessionStorage.removeItem(key);
+     return;
+   }
+   if(typeof old.lookup==='string'){
+     sessionStorage.removeItem(key);
+     if(location.pathname==='/'&&!location.search&&Date.now()-old.at<60000&&old.lookup.trim()){
+       input().value=old.lookup;
+       load({q:old.lookup},0);
+     }
+     return;
+   }
+   if((location.pathname==='/'||location.pathname==='/clients'||location.pathname==='/search')&&
       (performance.getEntriesByType('navigation')[0]?.type==='back_forward'||
        (document.referrer.startsWith(location.origin+'/')&&(root.dataset.kind==='clients'||
          /^\/(orders\/\d+|history\/[ad]\d+|v2\/orders\/[\da-f-]+|manager\/v2-orders\/[\da-f-]+)$/.test(new URL(document.referrer).pathname))))){

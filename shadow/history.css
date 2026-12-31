@@ -31,6 +31,18 @@
 .ll-history .ll-h-find small{flex-basis:100%}
 .updated.ll-h-assignee::before{content:none}
 
+.ll-h-range{display:grid;grid-template-columns:repeat(2,minmax(0,180px)) auto;align-items:end;justify-content:start;gap:10px}
+.ll-h-range label{display:grid;min-width:0;gap:4px}
+.ll-h-range input{width:100%;min-width:0;max-width:100%}
+.ll-h-range+p{font-size:13px;color:var(--muted)}
+.ll-h-missing{display:inline-block;min-width:44px;text-decoration:underline;text-underline-offset:3px}
+.ll-h-missing:after{content:' ↗'}
+.ll-history #without{scroll-margin-top:100px}
+@media(max-width:560px){
+  .ll-h-range{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .ll-h-range input{padding-inline:6px}
+  .ll-h-range button{grid-column:1/-1}
+}
 .ll-h-report{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}
 .ll-h-report .heading{align-items:baseline}
 .ll-h-report .heading strong{font-size:18px;letter-spacing:-.03em;color:var(--accent)}

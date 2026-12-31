@@ -99,7 +99,7 @@ function select({kind,index,people,session,state,trials,now=Date.now(),mine=assi
  const found=clients&&q&&!onlyNumber?new Set(index.matchPeople(q,people)):null;
  const hits=[],{rows,applications}=clients?{rows:people}:queue(index,trials,session.role);
  for(const row of rows){
-  const r=clients?person(row,index):project(row,index,session.role);
+  let r=clients?person(row,index):project(row,index,session.role);
   for(const k of keys){
    const v=String(r[k]||unknown);
    if(!choices[k].has(v))choices[k].set(v,k==='owner'?(r.manager||(v===noManager?noManager:'Менеджер без имени')):v);
@@ -107,7 +107,13 @@ function select({kind,index,people,session,state,trials,now=Date.now(),mine=assi
   if(scope==='mine'&&(!mine||mine.key!==r.owner))continue;
   if(q){
    if(onlyNumber){
-    if(clients?!row.orders.some(e=>exact?.has(e)):!exact?.has(row))continue;
+    if(clients){
+      // A site number and a 1C number can match different orders of the
+      // same customer. Keep every visible match, never mutate clientStats.
+      const matchedOrders=row.orders.filter(e=>exact?.has(e));
+      if(!matchedOrders.length)continue;
+      r={...r,matchedOrders};
+    }else if(!exact?.has(row))continue;
    }else if(clients?!found.has(row):!orders.matches(r,q))continue;
   }
   if(keys.some(k=>f[k]?.length&&!f[k].includes(String(r[k]||unknown))))continue;

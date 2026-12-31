@@ -68,6 +68,10 @@ for(const kind of ['owner','breeder'])test(kind+' · Все заказы и че
     if(ref===direct.ref){
       assert.match(body,/Отменён[\s\S]*Отменено/);
       assert.doesNotMatch(body,/repeatPurchase/);
+    }else if(ref==='t1'){
+      // This old draft has no package identity and cannot be transferred safely.
+      assert.match(body,/Нет доступных товаров для повтора/);
+      assert.doesNotMatch(body,/>Повторить заказ</);
     }else assert.equal((body.match(/>Повторить заказ</g)||[]).length,1);
   }
   assert.ok(!all.includes(row.onec_ref));
@@ -177,4 +181,31 @@ test('Замена открывает каталог только с публи�
   const pending=(await go('/purchases',null,doc.ref)).body;
   assert.match(pending,/Обновляем каталог/);
   assert.doesNotMatch(pending,/Подобрать замену|repeatPurchase/);
+});
+
+test('CJM 27. Смешанный повтор показывает итог до переноса, разделяет фасовки и допускает отмену удаления',async()=>{
+  const {session,doc,row,go}=fixture('breeder');
+  const big={...row,id:12,sku:'T-12',pack:'10 кг',cents:300000,onec_pack:randomUUID()};
+  const snapshot=build({readOnly:true,source:'test',expected:2,rows:[row,big]},'test',Date.now());
+  const open=(path,b,ref)=>go(path,b,ref,{snapshot});
+  const pack=snapshot.products.find(p=>p.id===12);
+  doc.reorder=[{...doc.reorder[0],qty:1},{p:pack,qty:1,name:row.name},
+    {p:{id:13,sku:'34100028',pack:'17 кг',manualPrice:true},qty:1,name:'Товар без цены'}];
+  for(let i=0;i<2;i++)assert.equal((await open('/cart/add',{id:'11'})).status,303);
+  const before=structuredClone(session.shop.lines);
+  const list=await open('/purchases');
+  assert.match(list.body,/Проверьте состав в заказе перед повтором · 2 из 3/);
+  const preview=(await open('/purchases',null,doc.ref)).body;
+  assert.match(preview,/Доступно для повтора · 2 из 3/);
+  assert.match(preview,/Товары в корзине после повтора · 5\s541 ₽. Доставку рассчитаем/);
+  assert.match(preview,/Не перенесём в корзину[\s\S]*34100028[\s\S]*Уточните цену у менеджера/);
+  assert.deepEqual(session.shop.lines,before);
+  assert.equal((await open('/cart',{action:'repeatPurchase',ref:doc.ref})).status,303);
+  const after=structuredClone(session.shop.lines);
+  assert.deepEqual([...after.values()].map(p=>[p.pack,p.qty]),[['3 кг',2],['10 кг',1]]);
+  assert.match((await open('/cart')).body,/5\s541 ₽/);
+  await open('/cart',{action:'remove',id:'11'});
+  const key=(await open('/cart')).body.match(/name="key" value="([^"]+)"/)[1];
+  assert.equal((await open('/cart',{action:'undo',id:'11',key})).status,303);
+  assert.deepEqual(session.shop.lines,after);
 });

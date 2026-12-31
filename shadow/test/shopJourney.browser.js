@@ -705,7 +705,7 @@ test('Адресная книга в оформлении · выбор, тар�
     assert.ok(await form.locator('.df-submit').isDisabled());
     await page.locator('.shop-city select').selectOption('СПБ');
     await page.getByRole('status').filter({hasText:'Санкт-Петербург · Остатки обновлены'}).waitFor();
-    await check(empty,'new');
+    await check({...empty,city:'Санкт-Петербург'},'new');
     await change(office);
     await field('flat').fill('55');
     await field('intercom').fill('81374');
@@ -821,4 +821,74 @@ test('Сроки годности в карточке покупателя ме�
       assert.equal(await info.locator('time').count(),1);
       assert.deepEqual(errors,[]);
     });
+});
+
+test('Другой получатель, смена города и вторая вкладка не меняют домашний адрес покупателя',async t=>{
+  const {login,origin}=await shop(t);
+  for(const role of ['owner','breeder'])for(const mobile of [true,false])await t.test(
+    role+' · '+(mobile?'390 touch':'1440 desktop'),async t=>{
+    const {page,press,errors}=await login(t,role,mobile);
+    await press(page.locator('[data-item="1"] .dc-add button'));
+    await page.locator('[data-item="1"] .dc-step').waitFor();
+    await page.goto(origin+'/checkout');
+    const form=page.locator('form.df[data-shop]'),field=name=>form.locator('[name='+name+']');
+    const change=async(id,city)=>{
+      await page.locator('.shop-city select').selectOption(id);
+      await page.getByRole('status').filter({hasText:city+' · Остатки обновлены'}).waitFor();
+    };
+    await change('СПБ','Санкт-Петербург');
+    assert.equal(await field('city').inputValue(),'Санкт-Петербург');
+    await field('city').fill('Пушкин');
+    await change('Варшавка','Москва');
+    assert.equal(await field('city').inputValue(),'Пушкин');
+    assert.match(await form.innerText(),/В адресе указан другой населённый пункт/);
+    await field('city').fill('Москва');
+    await field('city').blur();
+    assert.doesNotMatch(await form.innerText(),/В адресе указан другой населённый пункт/);
+    await page.goto(origin+'/profile#street');
+    const profile=page.locator('#street'),editor=profile.locator('.ll-address-edit');
+    await press(profile.locator('.ll-address-add summary'));
+    const home={label:'Дом',city:'Москва',street:'ул. Новая, 5',flat:'1',intercom:'005'};
+    for(const [k,v] of Object.entries(home))await editor.locator('[name='+k+']').fill(v);
+    await Promise.all([page.waitForNavigation(),press(editor.locator('[value=address-create]'))]);
+    const id=await profile.locator('.ll-address [name=id]').inputValue();
+    await page.goto(origin+'/checkout');
+    assert.equal(await form.locator('[name=addr]:checked').inputValue(),id);
+    await press(form.locator('label:has([name=who])'));
+    await field('r_name').fill('Тестовый получатель');
+    await field('r_phone').fill('89000000002');
+    await field('email').fill('buyer@example.invalid');
+    await field('comment').fill('Позвоните перед выездом');
+    const method=m=>press(form.locator('label:has([name=method][value='+m+'])'));
+    const values=()=>form.evaluate(f=>Object.fromEntries(new FormData(f)));
+    await method('pickup');
+    assert.equal((await values()).street,undefined);
+    await method('delivery');
+    const data=await values();
+    for(const [k,v] of Object.entries({addr:id,street:home.street,flat:home.flat,intercom:home.intercom,
+      who:'other',r_name:'Тестовый получатель',r_phone:'+7 (900) 000-00-02'}))assert.equal(data[k],v,k);
+    await press(form.locator('[data-edit-address]'));
+    await field('flat').fill('12');
+    await field('addr_note').fill('Только получателю');
+    const other=await page.context().newPage();
+    await other.goto(origin+'/checkout');
+    assert.equal(await other.locator('form.df [name=key]').inputValue(),data.key);
+    assert.equal(await other.locator('form.df [name=comment]').inputValue(),'');
+    assert.equal(await other.locator('form.df [name=r_name]').inputValue(),'');
+    await other.close();
+    await page.bringToFront();
+    const [order]=await Promise.all([page.waitForResponse(r=>r.url()===origin+'/checkout'&&r.request().method()==='POST',{timeout:20000}),
+      press(form.locator('.df-submit'))]);
+    assert.equal(order.status(),303);
+    const sent=new URLSearchParams(order.request().postData());
+    for(const [k,v] of Object.entries({email:data.email,comment:data.comment,r_name:data.r_name,r_phone:data.r_phone,
+      street:home.street,flat:'12',intercom:home.intercom,addr_note:'Только получателю'}))assert.equal(sent.get(k),v,k);
+    await page.waitForURL(origin+'/purchases');
+    await page.goto(origin+'/profile#street');
+    assert.equal(await profile.locator('.ll-address').count(),1);
+    await Promise.all([page.waitForNavigation(),press(profile.locator('[value=address-edit]'))]);
+    for(const [k,v] of Object.entries({...home,note:''}))assert.equal(await editor.locator('[name='+k+']').inputValue(),v,k);
+    assert.doesNotMatch(await page.locator('body').innerText(),/Тестовый получатель|Только получателю/);
+    assert.deepEqual(errors,[]);
+  });
 });

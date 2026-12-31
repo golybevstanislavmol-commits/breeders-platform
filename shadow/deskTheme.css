@@ -477,3 +477,8 @@ body.shadow-desk:has(form.df[data-shadow]) {
 .shadow-desk .df-filter-panel .brand-search {background:var(--subtle);margin-bottom:6px;padding-left:39px}
 .shadow-desk .df-filter-panel .df-facet .dd-search {top:19px;left:12px;width:18px;height:18px}
 }
+/* Keep one picker next to the order lines on all screen sizes. */
+.shadow-desk .df .df-total #df-add-products {display:none}
+.shadow-desk .df-total:has(#df-add-products:not([hidden]))::after {
+  content:"Подберите товары в разделе «Товары»";color:var(--muted);font-size:14px
+}

@@ -7,7 +7,7 @@ function fixture(role) {
   const profile={role,token:'csrf',personal:{entries:[],favorites:[]}};
   const snapshot={readOnly:true,products:[{id:3,sku:'sample',name:'Корм & коты',pack:'4 кг',linked:true,owner:100,breeder:100},
     {id:4,sku:'manual',name:'Без цены',linked:true,owner:0,breeder:0}]};
-  const ctx={profile,snapshot,applicationBox:{get:()=>null},send:(code,body)=>({code,body}),redirect:to=>({to})};
+  const ctx={profile,snapshot,cityNonce:'test-nonce',applicationBox:{get:()=>null},send:(code,body)=>({code,body}),redirect:to=>({to})};
   return {profile,go:(path,b)=>show({...ctx,path,post:!!b,b}),
     form:()=>application({...ctx,session:profile,post:false}).body};
 }
@@ -47,12 +47,18 @@ test('У владельца свой питомец, проверенные да
   post({action:'remove',id});
   assert.equal(post({action:'toggle',id}).code,422);
 });
-test('Заводчик сохраняет только черновик, действия календаря недоступны',()=>{
+test('Заводчик делится сохранённым приглашением, действия календаря недоступны',()=>{
   const {go,profile}=fixture('breeder');
   assert.equal(go('/profile',{action:'add',title:'Сима'}).to,'/profile#records');
   const id=profile.personal.entries[0].id;
-  assert.match(go('/profile').body,/Сима/);
-  assert.match(go('/account').body,/Черновики приглашений · 1/);
+  const page=go('/profile').body;
+  assert.match(page,/Сима/);
+  assert.match(go('/account').body,/Сохранено приглашений · 1/);
+  assert.match(page,/Поделиться приглашением<\/button>/);
+  assert.match(page,/href="\/application\?kind=owner"/);
+  assert.match(page,/src="\/invitationClient.js" nonce="test-nonce" defer/);
+  assert.ok(!page.match(/<details class="ll-invite">[\s\S]*?<\/details>/)[0].includes(id));
+  assert.doesNotMatch(fixture('owner').go('/profile').body,/invitationClient|Поделиться приглашением/);
   assert.doesNotMatch(go('/account').body,/Календарь ухода/);
   assert.equal(go('/profile',{action:'toggle',id}).code,422);
   assert.equal(go('/profile',{action:'remove',id}).to,'/profile#records');

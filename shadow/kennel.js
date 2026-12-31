@@ -65,6 +65,7 @@ function page(req,res,title,body){
     ${raw(header('breeder',token,'account',counts).content)}
     <main id="content" class="wrap page">
       ${message&&html`<p class="kennel-note" role="${message.type==='error'?'alert':'status'}">${message.text}</p>`}
+      ${req.kennel.profileName&&req.path==='/app/site'&&!req.site&&content.includes('action="/app/site"')&&html`<p class="kennel-note">Название подставлено из профиля. Его можно изменить для сайта.</p>`}
       ${raw(content)}
     </main></body></html>`));
 }
@@ -122,7 +123,12 @@ function create({connect,base,domain}){
           // select what to display on the site settings page.
           const user=(await db.query('SELECT id,name,kennel,city,breeds FROM users WHERE id=$1'+(post?' FOR UPDATE':''),[userId])).rows[0];
           if(!user||role!=='breeder'||current&&!current())target.sendStatus(403);
-          else req.user=user;
+          else {
+            // Prefill only the initial, private site form. Existing sites and
+            // profile data stay independent until the breeder saves a title.
+            const name=req.kennel.profileName;
+            req.user=!post&&req.path==='/app/site'&&name?{...user,kennel:name}:user;
+          }
         }
         if(!reply)await fn(req,target,next);
         if(post)await db.query('COMMIT');
@@ -176,7 +182,8 @@ function create({connect,base,domain}){
     req.session=breeder?(local.kennelSession??={}):{};
     const nonce=randomBytes(20).toString('base64url');
     const {send,current,counts}=options;
-    req.kennel={userId,token,counts,role,send,current,nonce};
+    const profileName=breeder&&typeof local.personal?.name==='string'?local.personal.name.trim().slice(0,80):'';
+    req.kennel={userId,token,counts,role,send,current,nonce,profileName};
     res.setHeader('Cache-Control','private, no-store');
     res.setHeader('Content-Security-Policy',`default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'; img-src 'self'; font-src 'self'; style-src 'self' 'nonce-${nonce}'; style-src-attr 'unsafe-inline'; script-src 'nonce-${nonce}'`);
     return new Promise(resolve=>{

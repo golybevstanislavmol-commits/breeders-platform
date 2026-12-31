@@ -141,11 +141,22 @@ function archive(e,index,session,q,snapshot){
 }
 
 function review(index,token,filter,page,q){
-  const groups=[];
+  const queue={many:[],one:[],none:[]},chosen=[];
+  const waiting=filter==='matches'||Object.hasOwn(queue,filter);
+
   for(const rows of index.groups.values()){
-    const e=rows.find(v=>filter==='all'||(filter==='linked'?v.uid:filter==='separate'?!v.uid&&v.decided:v.needsReview));
-    if(e)groups.push(e);
+    const pending=rows.find(v=>!v.duplicate&&v.needsReview);
+    if(pending){
+      const n=index.candidates(pending).length;
+      queue[n>1?'many':n?'one':'none'].push(pending);
+    }
+    if(!waiting){
+      const e=rows.find(v=>!v.duplicate&&(filter==='all'||(filter==='linked'?v.uid:!v.uid&&v.decided)));
+      if(e)chosen.push(e);
+    }
   }
+  const matches=queue.many.concat(queue.one,queue.none);
+  const groups=waiting?(filter==='matches'?matches:queue[filter]):chosen;
   const pages=Math.ceil(groups.length/30);
   const url=n=>'/history/review?filter='+filter+'&page='+n;
   return html`<a href="/">← Все заказы</a><h1>Связать с клиентами</h1>
@@ -155,31 +166,68 @@ function review(index,token,filter,page,q){
       <h2>Заказы для сверки</h2>${timeline(index.list(q,1,'archive').rows,true)}
       <a href="/history/review">Сбросить поиск</a></section>`}
     <div class="ll-h-bar"><nav aria-label="Проверка заказов">
-      ${Object.entries({matches:'На проверке',linked:'Связанные',separate:'Отдельные',all:'Все'}).map(([k,name])=>
+      ${Object.entries({matches:'На проверке · '+matches.length,linked:'Связанные',separate:'Отдельные',all:'Все'}).map(([k,name])=>
         html`<a href="/history/review?filter=${k}&amp;page=1" aria-current="${k===filter?'page':'false'}">${name}</a>`)}
     </nav></div>
+    ${waiting&&html`<div class="ll-h-bar"><nav aria-label="Совпадения по телефону">
+      ${Object.entries({many:'Несколько кандидатов',one:'Один кандидат',none:'Нет профиля'}).map(([k,name])=>
+        html`<a href="/history/review?filter=${k}&amp;page=1" aria-current="${k===filter?'page':'false'}">${name} · ${queue[k].length}</a>`)}
+    </nav></div>`}
     <p>Групп и отдельных документов · ${groups.length}</p>
     <div class="ll-h-list">${groups.slice((page-1)*30,page*30).map(e=>html`<a href="${path(e)}/compare">
       <span>${e.order.name||e.order.kennel||e.order.primary||'Без имени'}
       <small>${join([e.order.primary,e.order.city,e.order.kennel])}</small>
-      <small>№ ${e.number} · ${date(e.date)} · Заказов в группе · ${index.groups.get(e.group).length}</small></span>
+      <small>№ ${e.number} · ${date(e.date)} · Заказов в группе · ${index.groups.get(e.group).filter(v=>!v.duplicate).length}</small></span>
       <span>${label(e)}<small>Профилей · ${index.candidates(e).length}</small></span></a>`)}</div>
     ${pages>1&&html`<nav class="pager">${page>1&&html`<a href="${url(page-1)}">Назад</a>`} ${page} из ${pages} ${page<pages&&html`<a href="${url(page+1)}">Далее</a>`}</nav>`}`;
 }
-function report(index){
-  const {orders,withManager,sales,total,rows}=require('./historyReport').summary(index);
+function reportUrl({from,to},page){
+  const query=new URLSearchParams();
+  if(from){query.set('from',from);query.set('to',to)}
+  if(page)query.set('unassigned',page);
+  return '/history/report'+(query.size?'?'+query:'')+(page?'#without':'');
+}
+function missingOrders(index,entries,range,role){
+  const {headers,order}=require('./staffView'),{project}=require('./staffList');
+  const pages=Math.ceil(entries.length/30),page=Math.min(range.page,pages);
+  return html`<section id="without" class="sl"><div class="heading"><h2>Без менеджера 1С · ${entries.length}</h2>
+    <a href="${reportUrl(range)}">Скрыть заказы</a></div>
+    ${entries.length?html`<div class="sl-panel">${headers('orders')}
+      <ul>${entries.slice((page-1)*30,page*30).map(e=>order(project(e,index,role)))}</ul>
+      ${pages>1&&html`<nav class="pager">${page>1&&html`<a href="${reportUrl(range,page-1)}">Назад</a>`}
+        ${page} из ${pages} ${page<pages&&html`<a href="${reportUrl(range,page+1)}">Далее</a>`}</nav>`}
+    </div>`:html`<p>Заказов без менеджера нет.</p>`}
+  </section>`;
+}
+function report(index,range={},role,partial){
+  const {summary,presets}=require('./historyReport');
+  const missing=[];
+  const {orders,withManager,sales,total,rows}=summary(index,range,missing);
   const count=new Intl.NumberFormat('ru-RU');
-  const metric=(label,value)=>html`<div><dt>${label}</dt><dd>${count.format(value)}</dd></div>`;
+  const metric=(label,value,href)=>html`<div><dt>${label}</dt><dd>${href?
+    html`<a class="ll-h-missing" href="${href}" aria-label="Заказы без менеджера · ${value}">${count.format(value)}</a>`:count.format(value)}</dd></div>`;
+  const {from,to}=range;
+  const periods=presets(),selected=periods.find(p=>p.from===from&&p.to===to);
   return html`<a href="/">← Все заказы</a><h1>Продажи по менеджерам</h1>
+    ${partial&&html`<p role="status">Часть заказов временно недоступна. В отчёте учтены только загруженные заказы.</p>`}
+    <div class="ll-h-bar"><nav aria-label="Период отчёта">${periods.map(p=>
+      html`<a href="${reportUrl(p)}" aria-current="${selected===p?'page':'false'}">${p.name}</a>`)}</nav></div>
+    <form class="ll-h-range" action="/history/report" method="get">
+      <label>С<input type="date" name="from" value="${from}" required></label>
+      <label>По<input type="date" name="to" value="${to}" required></label>
+      <button>Показать</button>
+    </form>
+    <p>По дате заказа, обе даты включительно. Время московское.</p>
     <div class="ll-h-report">
       <section class="panel"><div class="heading"><h2>Заказы</h2><strong>Всего · ${count.format(orders)}</strong></div>
-        <dl>${metric('С менеджером 1С',withManager)}${metric('Без менеджера',orders-withManager)}
+        <dl>${metric('С менеджером 1С',withManager)}${metric('Без менеджера',missing.length,missing.length>0&&reportUrl(range,range.page||1))}
           ${metric('В продажах',sales)}${metric('Вне продаж',orders-sales)}</dl>
       </section>
-      <section class="panel"><div class="heading"><h2>Оборот за всё время</h2><strong>${rub(total)}</strong></div>
+      <section class="panel"><div class="heading"><h2>Оборот ${from?'за период':'за всё время'}</h2><strong>${rub(total)}</strong></div>
         <p>Учитываем подтверждённые, отгруженные, доставленные и проведённые заказы в рублях. Отмены и дубли исключаем.</p>
       </section>
     </div>
+    ${range.page>0&&missingOrders(index,missing,range,role)}
     <section class="panel ll-h-managers">
       <h2>Менеджеры 1С</h2>
       <p>Менеджера берём из заказа. В число заказов входят и те, которые не вошли в оборот.</p>
@@ -202,7 +250,7 @@ function customer(u,index,session,members,canOrder,trials,snapshot){
     .filter(e=>u.id?e.uid===u.id:e.contact?.subject===u.subject);
   const rows=entries.concat(drafts).map(e=>project(e,index,session.role)).sort(newest);
   const hints=u.id&&session.role==='admin'?[...index.groups.values()].map(rows=>
-    rows.find(e=>e.needsReview&&index.candidates(e).includes(u))).filter(Boolean):[];
+    rows.find(e=>!e.duplicate&&e.needsReview&&index.candidates(e).includes(u))).filter(Boolean):[];
   return html`<a class="back" href="/clients">← К клиентам</a>
     <div class="heading"><h1>История клиента</h1>
       ${canOrder&&html`<a class="new-order" href="/manager/v2-orders/new?subject=${u.id?'u'+u.id:u.subject}">${u.id?'Создать заказ для клиента':'Создать заявку'}</a>`}</div>
@@ -218,7 +266,8 @@ function customer(u,index,session,members,canOrder,trials,snapshot){
 }
 function handle({history,staffIndex,partial,trials,catalog,session,path:route,post,b,send,redirect,members,phoneNonce,clientFor,current}){
   if(!roles.staff(session.role))return send(403);
-  if(route==='/history/report'&&!roles.allowed(session.role,route,post))return send(403);
+  const reportRoute=route==='/history/report'||route.startsWith('/history/report?');
+  if(reportRoute&&!roles.allowed(session.role,'/history/report',post))return send(403);
   const admin=!session.admin&&session.role==='admin'&&session.identity.role==='admin';
   const base=history.current(),index=staffIndex||base,token=session.token;
   const page=(title,body,code=200,tab='orders')=>send(code,frame(title,html`<div class="ll-history">${body}
@@ -233,8 +282,12 @@ function handle({history,staffIndex,partial,trials,catalog,session,path:route,po
     history.changed();
     return redirect('/history/'+b.ref+'/compare');
   }
-  if(route==='/history/report'&&!post)return page('Продажи по менеджерам',report(index));
-  const reviewRoute=route.match(/^\/history\/review(?:\?filter=(matches|pending|separate|linked|all)&page=([1-9]\d{0,5}))?$/);
+  if(reportRoute){
+    const range=require('./historyReport').period(route.slice('/history/report'.length));
+    if(!range)return page('Период отчёта',html`<p role="alert">Укажите обе даты. Начальная дата должна быть не позже конечной.</p><a href="/history/report">Вернуться к отчёту</a>`,400);
+    return page('Продажи по менеджерам',report(index,range,session.role,partial));
+  }
+  const reviewRoute=route.match(/^\/history\/review(?:\?filter=(matches|pending|many|one|none|separate|linked|all)&page=([1-9]\d{0,5}))?$/);
   if(reviewRoute)return admin?page('Связать с клиентами',review(index,token,reviewRoute[1]==='pending'?'matches':reviewRoute[1]||'matches',Number(reviewRoute[2]||1),q)):send(403);
   const person=route.match(/^\/history\/([uc][1-9]\d{0,9})$/);
   async function profile(key){

@@ -1,5 +1,6 @@
 'use strict';
 const {randomUUID,createHash}=require('node:crypto');
+const {isDeepStrictEqual}=require('node:util');
 const {html,frame,rub,customerSections}=require('./view').helpers;
 const {ADDR_FIELDS}=require('../src/checkoutFields');
 const mail=require('./notificationEmail');
@@ -231,12 +232,12 @@ function checkoutView({cart,kind,hidden,quote,values={},addresses=[],addressCity
       </aside>
     </form>
     </div>
-    ${nonce&&scripts.map(name=>html`<script src="/${name}.js?v=${name==='shopCheckout'?3:2}" nonce="${nonce}" defer></script>`)}`;
+    ${nonce&&scripts.map(name=>html`<script src="/${name}.js?v=${name==='shopCheckout'?4:2}" nonce="${nonce}" defer></script>`)}`;
 }
 function allowed(b,fields){
   return Object.keys(b).every(k=>k==='token'||k==='kind'||fields.includes(k));
 }
-function repeatPurchase(state,order,snapshot,products,kind){
+function repeatPlan(state,order,snapshot,products,kind){
   const lines=new Map(state.lines),skipped=[];
   let changed=false;
   const rows=order.mirrored?order.reorder:order.items;
@@ -255,6 +256,20 @@ function repeatPurchase(state,order,snapshot,products,kind){
     // Like V1, keep the larger quantity when this SKU is already in the cart.
     lines.set(p.id,rowOf(p,kind,Math.max(line?.qty||0,row.qty)));
   }
+  return {lines,rows,skipped,changed};
+}
+function previewRepeat(session,order,snapshot){
+  if(!require('./catalog').ready(snapshot))return null;
+  const kind=session.role;
+  const state=session.shop?.kind===kind?session.shop:{lines:new Map()};
+  const products=productIndex(snapshot,state.lines,null,order);
+  const {lines,rows,skipped}=repeatPlan(state,order,snapshot,products,kind);
+  const cart=priceCart(lines,snapshot,kind,products);
+  return {count:rows.length-skipped.length,total:rows.length,skipped,
+    amount:cart.error?null:rub(cart.total),hasCart:state.lines.size>0};
+}
+function repeatPurchase(state,order,snapshot,products,kind){
+  const {lines,rows,skipped,changed}=repeatPlan(state,order,snapshot,products,kind);
   if(rows.length===skipped.length)return false;
   state.lines=lines;
   delete state.undo;
@@ -460,26 +475,34 @@ async function handle({session,orderAccess,orders,role,kind,path,post,b,snapshot
   const reviewed=quote=>state.quote===quote&&quote.orderWarehouse===session.orderWarehouse&&(!storage||storage.current());
   const expired=()=>showCart('Форма устарела. Проверьте корзину и откройте оформление заново.');
   if(!post){
-    // A simultaneous add, remove, or quantity update revokes this review,
-    // even if loading the available pickup points is still in progress.
-    const quote=state.quote={key:randomUUID(),orderWarehouse,addressVersion:session.personal?.addressVersion,
-      contactRevision:notification?.revision()};
+    // An unchanged review shared by two tabs must use a single submission key.
+    // Never store form input in the session. The submitting tab supplies it.
+    const currentReview=state.quote??={orderWarehouse};
+    const quote={orderWarehouse,addressVersion:session.personal?.addressVersion,working,
+      contactRevision:notification?.revision(),cart:reviewOf(cart)};
+    const unchanged=()=>!state.busy&&!storage?.busy()&&orderWarehouse===session.orderWarehouse&&
+      (!storage||storage.current());
     try{
       const [points,raw]=await Promise.all([pointsOf(desk,orderWarehouse),desk?.terms?.settings()]);
       if(desk?.terms&&!raw)throw Error('missing_checkout_settings');
       Object.assign(quote,{points,settings:customerSettings(raw),configured:!!raw,revision:raw?.revision});
     }
     catch{
-      if(state.quote===quote)delete state.quote;
+      if(unchanged()&&state.quote===currentReview)delete state.quote;
       return showCart('Не удалось загрузить способы получения. Попробуйте ещё раз.',503);
     }
     if(!active())return send(403);
-    if(!reviewed(quote))return redirect('/cart');
+    if(!unchanged()||!state.quote)return redirect('/cart');
+    const {key,...previous}=state.quote;
+    if(key&&isDeepStrictEqual(quote,previous))return showCheckout(state.quote);
+    // A later tab may already have fetched different terms. Do not roll them back.
+    if(state.quote!==currentReview)return redirect('/cart');
     if(!quote.settings.courier&&!quote.points.length){
       delete state.quote;
       return showCart('В выбранном городе нет доступных способов получения. Выберите другой город.');
     }
-    return showCheckout(quote);
+    state.quote={...quote,key:randomUUID()};
+    return showCheckout(state.quote);
   }
   if(!allowed(b,['key','payment','method','point','expected_delivery','date','slot','who','r_name','r_phone','email','comment',
     'addr','addr_edit','addr_label','addr_note','addressVersion',...addressKeys]))return send(400);
@@ -584,4 +607,4 @@ function counts(session,snapshot,priced){
   }
   return {cart,total,favorites:session?.favorites?.length||0};
 }
-module.exports={handle,size,last,counts,stockText};
+module.exports={handle,size,last,counts,stockText,previewRepeat};

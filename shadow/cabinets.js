@@ -106,6 +106,7 @@ function team({store,status,session,send,index,partial,trials:records}){
 const kinds={breeder:'Заводчик',owner:'Владелец'};
 const pets={cat:'Кошки',dog:'Собаки',both:'Кошки и собаки'};
 const fields=['city','kennel','breeds'];
+const clarifications={general:'Проверьте данные анкеты.',city:'Уточните город.',breeds:'Уточните породы питомцев.',pet:'Проверьте вид питомца.',kennel:'Уточните название питомника.'};
 const titles={city:'Город',kennel:'Питомник',breeds:'Породы'};
 const clean=v=>typeof v==='string'&&v.length<=80&&/^[\p{L}][\p{L} '’.,-]+$/u.test(v.trim())?v.trim().replace(/ +/g,' '):'';
 function choice(name,title,values,current){
@@ -129,6 +130,7 @@ function applicationDetails(submitted,sessionOnly=false){
       ${fields.filter(k=>submitted[k]).map(k=>html`<dt>${titles[k]}</dt><dd>${submitted[k]}</dd>`)}
       ${submitted.reviewer&&html`<dt>Решение принял</dt><dd>${roles.title(submitted.reviewer)}</dd>`}
     </dl>
+    ${submitted.status==='rejected'&&html`<p>${clarifications[submitted.reason]||clarifications.general}</p>`}
     ${!sessionOnly&&html`<p>Решение по заявке не меняет права доступа и условия заказов.</p>`}`;
 }
 
@@ -139,10 +141,12 @@ function reviewApplication({session,post,b,send,redirect,applicationBox}){
   const submitted=applicationBox.get();
   if(post){
     if(!['approve','reject'].includes(b?.action)||typeof b.id!=='string'||
-      Object.keys(b).some(k=>!['action','token','id'].includes(k)))return send(422);
+      Object.keys(b).some(k=>!['action','token','id','reason'].includes(k))||
+      b.reason!==undefined&&(typeof b.reason!=='string'||!Object.hasOwn(clarifications,b.reason)))return send(422);
     if(!submitted||submitted.id!==b.id||submitted.status!=='pending')
       return send(409,'Заявка изменилась. Обновите страницу.','text/plain');
-    applicationBox.set({...submitted,status:b.action==='approve'?'approved':'rejected',reviewer:session.role});
+    applicationBox.set({...submitted,status:b.action==='approve'?'approved':'rejected',reviewer:session.role,
+      ...(b.action==='reject'?{reason:b.reason||'general'}:{})});
     return redirect('/applications');
   }
   return send(200,frame('Заявки на вступление',html`<div class="cab-application">
@@ -152,10 +156,12 @@ function reviewApplication({session,post,b,send,redirect,applicationBox}){
       ${submitted?.status==='pending'&&html`<form method="post" action="/applications">
         <input type="hidden" name="token" value="${session.token}">
         <input type="hidden" name="id" value="${submitted.id}">
-        <div class="actions"><button name="action" value="approve">Одобрить</button>
-          <button class="quiet" name="action" value="reject">Отклонить</button></div>
+        <button name="action" value="approve">Одобрить</button>
+        <label>Что нужно уточнить при возврате?
+          <select name="reason">${Object.entries(clarifications).filter(([k])=>k!=='kennel'||submitted.kind==='breeder')
+            .map(([k,v])=>html`<option value="${k}">${v}</option>`)}</select></label>
+        <button class="quiet" name="action" value="reject">Вернуть на уточнение</button>
       </form>`}
-      <p><a href="/account">В кабинет</a></p>
     </section>
   </div>`,session.token,true,session.role));
 }
@@ -167,23 +173,27 @@ function application({session,post,b,send,redirect,applicationBox,notification})
   const sessionOnly=applicationBox.sessionOnly;
   // The inbox is shared with staff. Only the applicant's private profile
   // may hold their notification address, even while the decision is pending.
-  const email=post?b.email:submitted?'':notification?notification.get():session.notificationEmail;
+  const correcting=!sessionOnly&&submitted?.status==='rejected';
+  const email=post?b.email:submitted&&!correcting?'':notification?notification.get():session.notificationEmail;
   let error;
-  const data={kind:typeof b.kind==='string'&&Object.hasOwn(kinds,b.kind)?b.kind:'',
-    pet:typeof b.pet==='string'&&Object.hasOwn(pets,b.pet)?b.pet:''};
-  if(!post&&roles.shopper(session.intended))data.kind=session.intended;
-  for(const k of fields)data[k]=clean(b[k]);
+  const input=!post&&correcting?submitted:b;
+  const data={kind:typeof input.kind==='string'&&Object.hasOwn(kinds,input.kind)?input.kind:'',
+    pet:typeof input.pet==='string'&&Object.hasOwn(pets,input.pet)?input.pet:''};
+  if(!post&&!correcting&&roles.shopper(session.intended))data.kind=session.intended;
+  for(const k of fields)data[k]=k==='kennel'&&data.kind==='owner'?'':clean(input[k]);
   if(post){
     if(b.action==='reset'&&Object.keys(b).every(k=>['action','token'].includes(k))){
       delete session.intended;
       applicationBox.set(null);
       return redirect('/application');
     }
-    if(b.action!=='submit'||Object.keys(b).some(k=>!['action','token','kind','pet','email',...fields].includes(k)))return send(422);
-    if(submitted)return redirect('/application');
+    if(b.action!=='submit'||Object.keys(b).some(k=>!['action','token','kind','pet','email','correction',...fields].includes(k)))return send(422);
+    if((correcting||Object.hasOwn(b,'correction'))&&(!correcting||b.correction!==submitted.id))
+      return send(409,'Анкета уже изменилась. Обновите страницу.','text/plain');
+    if(submitted&&!correcting)return redirect('/application');
     const parsed=notificationEmail.parse(email);
     if(!data.kind||!data.pet)error='Выберите роль и вид питомца.';
-    else if(!data.city||!data.breeds||(!data.kennel&&(data.kind==='breeder'||b.kennel)))
+    else if(!data.city||!data.breeds||(!data.kennel&&data.kind==='breeder'))
       error='Укажите город и породы. Для заводчика укажите питомник. Используйте от 2 до 80 символов без контактов и ссылок.';
     else if(parsed===null)error=notificationEmail.error;
     else{
@@ -196,7 +206,7 @@ function application({session,post,b,send,redirect,applicationBox,notification})
     }
   }
   const token=html`<input type="hidden" name="token" value="${session.token}">`;
-  const details=submitted&&html`<section class="panel">
+  const details=submitted&&!correcting&&html`<section class="panel">
     ${applicationDetails(submitted,sessionOnly)}
     ${!sessionOnly&&submitted.status==='pending'&&html`<p>Решение появится на этой странице.</p>`}
     <form method="post" action="/application">${token}<div class="actions">
@@ -205,17 +215,19 @@ function application({session,post,b,send,redirect,applicationBox,notification})
   return send(error?422:200,frame('Вступление в клуб',html`<div class="cab-application">
     <h1>${submitted?"Моя заявка":"Вступление в клуб"}</h1>
     ${sessionOnly&&html`<p>Черновик доступен до выхода из кабинета. Анкета не отправляется менеджеру.</p>`}
+    ${correcting&&html`<p role="status">Отклонена · ${roles.title(submitted.reviewer)}. ${clarifications[submitted.reason]||clarifications.general} Исправьте анкету и отправьте её повторно.</p>`}
     ${details||html`<p>Укажите город, вид питомца и породу.</p>
       <form class="panel" method="post" action="/application" autocomplete="off">${token}
         ${error&&html`<p role="alert">${error}</p>`}
+        ${correcting&&html`<input type="hidden" name="correction" value="${submitted.id}">`}
         ${choice('kind','Кто вы?',kinds,data.kind)}
-        <label>Название питомника <small>Обязательно для заводчика</small>
-          <input name="kennel" minlength="2" maxlength="80" value="${data.kennel}" placeholder="Северная звезда"></label>
+        <label class="cab-kennel">Название питомника <small>Обязательно для заводчика</small>
+          <input name="kennel" maxlength="80" value="${data.kennel}" placeholder="Северная звезда"></label>
         <label>Город<input name="city" required minlength="2" maxlength="80" value="${data.city}" placeholder="Казань"></label>
         ${choice('pet','Питомцы',pets,data.pet)}
         <label>Породы<input name="breeds" required minlength="2" maxlength="80" value="${data.breeds}" placeholder="Бигль, корги"></label>
         ${notificationEmail.field(email)}
-        <div class="actions"><button name="action" value="submit">${sessionOnly?'Сохранить черновик':'Подать заявку'}</button></div>
+        <div class="actions"><button name="action" value="submit">${sessionOnly?'Сохранить черновик':correcting?'Отправить повторно':'Подать заявку'}</button></div>
       </form>`}
   </div>`,session.token,false,'applicant'));
 }

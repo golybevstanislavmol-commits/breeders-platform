@@ -30,7 +30,6 @@ function item(row,index,rows){
 function page({token,nonce,rows,revision,saved,error}){
   const title='Фильтры и характеристики';
   return frame(title,html`<section class="fa-admin">
-    <a class="fa-back" href="/account">${icon('arrow-left',16)} Кабинет</a>
     <h1>${title}</h1>
     <p>Выберите, где показывать характеристики. Снимите обе галочки, чтобы скрыть характеристику везде.</p>
     ${rows.some(row=>row.kind==='dept')&&html`<p>Категории и характеристики взяты из XML. Покупатель видит только значения из выбранного раздела.</p>`}

@@ -65,14 +65,25 @@ function productFor(order,item,catalog){
 function actions(session,order,snapshot,mode='card'){
   if(!order||session.readOnly||order.mirrored&&!valid(order))return '';
   const ready=snapshot?.readOnly&&!snapshot.stale;
-  if(!ready||order.mirrored&&!repeatable(session,order)){
+  const plan=ready&&mode==='card'&&(!order.mirrored||order.reorder?.length)?
+    require('./shop').previewRepeat(session,order,snapshot):null;
+  const missing=plan?.skipped.length?html`<div class="shop-repeat-missing">Не перенесём в корзину
+    <ul>${plan.skipped.map(row=>html`<li>${row.name||row.sku||'Товар'}${row.p?.pack&&html` · ${row.p.pack}`}${row.p?.sku&&html` · Арт. ${row.p.sku}`}
+      ${row.p?.manualPrice&&' · Уточните цену у менеджера'}</li>`)}</ul></div>`:'';
+  if(!ready||order.mirrored&&!repeatable(session,order)||plan?.count===0){
     if(mode!=='card')return '';
     if(!ready)return html`<p>Обновляем каталог. Повтор заказа будет доступен позже.</p>`;
     const brands=new Set(snapshot.products?.map(p=>p.brand));
-    return html`<p>Нет доступных товаров для повтора. ${replacement(session.role,brands,order.reorder)}</p>`;
+    return html`${missing}<p>Нет доступных товаров для повтора. ${replacement(session.role,brands,order.reorder)}</p>`;
   }
+  const partial=mode!=='card'&&order.mirrored&&order.reorder.some(row=>!eligible(row));
+  if(partial)return html`<small>Проверьте состав в заказе перед повтором · ${order.reorder.filter(eligible).length} из ${order.reorder.length}</small>`;
   return html`<form class="${mode==='card'?'shop-repeat':''}" method="post" action="/cart">
     ${tokenField(session.token)}<input type="hidden" name="kind" value="${session.role}">${repeatFields(order)}
+    ${plan&&html`<div class="shop-repeat-plan">Доступно для повтора · ${plan.count} из ${plan.total}
+      <strong>${plan.amount?html`Товары в корзине после повтора · ${plan.amount}. Доставку рассчитаем при оформлении.`:'Сумму нужно проверить в корзине'}</strong>
+      ${plan.hasCart&&html`<small>Для одинаковой фасовки оставим большее количество. Остальные товары в корзине сохранятся.</small>`}
+      ${missing}</div>`}
     <button class="${mode==='home'?'ll-again':''}" name="action" value="${order.mirrored?'repeatPurchase':'repeat'}">${mode==='home'?html`${icon('rotate-ccw',18)} Повторить`:'Повторить заказ'}</button>
     ${mode==='card'&&html`<small>Перенесём доступные товары в корзину по текущим ценам.</small>`}
   </form>`;

@@ -83,7 +83,7 @@ function page(options,session,client=null,repeat=null){
   const fixed=change&&{profileSubject:repeat.profileSubject,kind:d.kind,payment:d.payment,paymentLabel:d.paymentLabel,onecPaymentForm:d.onecPaymentForm,
     manager:assigned,kennel:d.kennel,method:change.linked&&d.method,
     point:change.linked&&d.method==='pickup'&&d.point,warehouse:change.linked&&d.orderWarehouse};
-  const entry={pickup,settings,repeat:repeat?.id,editVersion:changing,subject:repeat&&client?.subject,
+  const entry={pickup,settings,repeat:repeat?.id,application:repeat?.application,editVersion:changing,subject:repeat&&client?.subject,
     actor:pinned?.value,change,fixed,prepared:options.prepared===true};
   const autosave=changing&&openDraft(session,entry,repeat,client);
   if(session.forms.size>=30)session.forms.delete(session.forms.keys().next().value);
@@ -153,6 +153,12 @@ async function order({b,session,sid,store,desk,snapshot,checkout}){
   }
   if(b.expected_offer||b.points&&b.points!=='0'||b.redeem&&b.redeem!=='0')return {error:'Обновите форму заказа.'};
   const selected=b.subject==='new'?null:await lookup.resolveBuyer(store,b.subject,desk.buyers,b.name);
+  if(entry.application){
+    const profile='u'+selected?.buyer?.id;
+    if(!selected||selected.pending||(selected.subject||profile)!==entry.subject||
+       entry.application.profile!==profile||selected.buyer?.phone!==entry.application.phone)
+      return {error:'Профиль покупателя изменился. Проверьте одобрение и основной телефон клиента.'};
+  }
   const composed=compose(snapshot,b,b.subject==='new'||selected?.pending);
   if(composed.error)return composed;
   const {items,fields,expectedCents,overrides}=composed;
@@ -271,10 +277,19 @@ async function submit(ctx){
     }
     if(entry.prepared&&!require('./orderChanges').access(ctx))
       return {error:'Режим приёма заказов изменился. Откройте форму заново.'};
+    // One application can be opened in several tabs. Its checkout key is
+    // issued once, independently of each tab's form key. Ordinary repeats
+    // still create separate orders.
+    if(entry.application){
+      const repeat=require('./deskRepeat');
+      if(repeat.converted(store,entry.repeat,entry.application,entry.subject))
+        return {error:repeat.alreadyOrdered};
+      if(entry.application.orderKey)result.record.id=entry.application.orderKey;
+    }
     if(!entry.prepared&&ctx.orderAccess&&ctx.orders&&!entry.editVersion&&!result.record.draft){
       try{
         const order=await ctx.orders.submit({channel:'desk',session:ctx.orderAccess,buyer:result.buyer,
-          record:result.record,key:b.key,snapshot:ctx.snapshot});
+          record:result.record,key:entry.application?(entry.application.orderKey||entry.repeat):b.key,snapshot:ctx.snapshot});
         entry.done={url:order.path};
         if(!entry.repeat)require('./deskDefaults').rememberOrder(store,session,result.record);
         return entry.done;
@@ -285,7 +300,9 @@ async function submit(ctx){
       if(!store.reviseTrial(result.record,entry.editVersion))
         return {error:'Заказ уже изменён. Откройте последнюю версию и проверьте состав.'};
     }else{
-      const created=store.saveTrial({...result.record,reviewRole:session.role||'admin'});
+      const created=store.saveTrial({...result.record,reviewRole:session.role||'admin',
+        ...(result.record.draft&&{orderKey:randomUUID()})});
+      if(!created&&entry.application)return {error:require('./deskRepeat').alreadyOrdered};
       // A submission can arrive before the first-selection request.
       if(created&&!entry.repeat)require('./deskDefaults').rememberOrder(store,session,result.record);
     }

@@ -47,7 +47,7 @@ function ownerSQL(who){
 }
 const params=who=>who.staff?[who.id]:[who.id,who.role];
 const ordersWithExchange="FROM v2.orders o LEFT JOIN v2.queue q ON q.order_id=o.id AND q.target='onec'";
-const orderFields=`o.id,o.number,o.checkout_key,o.created_at,o.status,o.total_cents,o.fee_cents,
+const orderFields=`o.id,o.number,o.channel,o.checkout_key,o.created_at,o.status,o.total_cents,o.fee_cents,
   q.state AS exchange_state,
   (SELECT reason FROM v2.queue WHERE order_id=o.id AND target='bank') AS payment_reason`;
 const projection=`${orderFields},
@@ -69,7 +69,7 @@ async function documentsAvailable(db){
 // Only the data required by the staff list and the client's purchase summary.
 // In particular, no payment links, apartment details or technical comments.
 const staffFields=['orderWarehouse','warehouseRef','managerName','managerRef','onec_manager_id',
-  'kind','buyerName','buyer_phone','method','city','street','point','date','requestedDate','route',
+  'kind','buyerSubject','buyerName','buyer_phone','method','city','street','point','date','requestedDate','route',
   'interval','kennel','recipientName','recipientPhone','recipientOther','payment','paymentLabel']
   .map(k=>`'${k}',o.details->'${k}'`).join(',');
 const staffHistory=(db,scope,index,env)=>history(db,scope,index,true,env);
@@ -145,7 +145,7 @@ function render(row,who,token,offer,nonce,changes,{index,session,snapshot}={}){
     ...row,details:{...d,version:2,feeCents:o.fee_cents},lines:row.items
   },o);
   const p=require('./staffOrder').project(entry,index);
-  const hidden=!!(index&&!entry.uid);
+  const hidden=!!(index&&!entry.uid&&!entry.contact);
   const title='Заказ № '+p.number;
   const address=pickup?[point?.city,point?.address].filter(Boolean).join(', ')||d.point:
     [d.city,d.street,d.flat&&'кв. '+d.flat,d.entrance&&'подъезд '+d.entrance,
@@ -154,7 +154,7 @@ function render(row,who,token,offer,nonce,changes,{index,session,snapshot}={}){
     review:'Нужна сверка',done:'Обмен завершён',cancelled:'Обмен отменён'};
   let items=row.items,actions;
   if(!hidden&&who.staff){
-    actions=html`${entry.uid&&html`<a href="/history/u${entry.uid}">История клиента</a>`}
+    actions=html`${p.subject&&html`<a href="/history/${p.subject}">История клиента</a>`}
       ${(changes?.canRepeat??require('./orderActions').canRepeat(row.items))&&card.repeat('v2-'+row.checkout_key)}`;
   }else if(!hidden&&session&&entry.uid===who.id){
     const buyer=require('./customerHistory');

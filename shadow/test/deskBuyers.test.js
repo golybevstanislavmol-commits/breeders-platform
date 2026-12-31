@@ -350,3 +350,66 @@ test('Личная книга после переноса V1 в V2 сохран�
   const failed=create(work=>work({query:async()=>{throw Error('unavailable')}}));
   await assert.rejects(failed.personalAddresses(41,phone),/unavailable/);
 });
+
+test('Менеджер оформляет повтор с ценами по проведённой покупке без учётной записи',async t=>{
+  const db=await openMemory();
+  t.after(()=>db.close());
+  const phone='+79000000012',name='Покупатель без профиля',subject='c12';
+  await db.query("INSERT INTO archive_contacts(id,phone,display_name,disposition) VALUES(12,$1,$2,'customer')",[phone,name]);
+  const item=randomUUID(),unit=randomUUID(),sku='34100009';
+  const snapshot=require('../catalog').build({source:'fixture',readOnly:true,expected:1,rows:[
+    {id:1,sku,cents:41798,pack:'17 кг',name:'Корм',brand:'BOWL WOW',active:true,linked:true,onec_ref:item,onec_pack:unit,onec_units:1,priced:true}
+  ],excluded:[]},'fixture',Date.now());
+  const original={id:45388,ref:randomUUID(),num:'00УТ-019467',primary:phone,phones:[phone],name,posted:true,
+    status:'Закрыт',total:100,currency:'RUB',date:'2026-02-01T10:00:00Z',lines:[{ref:item,packRef:unit,sku,qty:3,pack:3,name:'Корм'}]};
+  const trials=[],copy={currentOrders:()=>[],profiles:new Map(),saveTrial:r=>trials.push(r)};
+  const compile=diff=>require('../history').compile({managers:[],customers:[],
+    contacts:[{id:12,name,phone,disposition:'customer'}],orders:[{...original,...diff}]},copy);
+  let index=compile({});
+  const archiveService={current:()=>index},buyers=create(source(db),archiveService);
+  assert.ok(!(await buyers.client(subject)).pending);
+  assert.ok(!(await buyers.orderCards([subject]))[0].pending);
+  assert.ok(!(await clients(copy,{phone},buyers)).items[0].pending);
+  const selected=await resolveBuyer(copy,subject,buyers);
+  assert.equal(selected.buyer.id,null);
+  assert.equal(selected.buyer.contactId,12);
+  const repeat=require('../deskRepeat'),checkout=require('../v2Checkout').checkout();
+  t.after(()=>checkout.close());
+  const desk={buyers,stocks:async()=>new Map(),validate:async({items})=>({orderWarehouse:'Варшавка',items})};
+  const point={point:'Варшавка',city:'Москва',address:'Тестовый пункт'};
+  const session={role:'manager',token:randomUUID(),forms:new Map()};
+  const ctx={store:copy,desk,session,sid:randomUUID(),snapshot,archiveService,checkout,valid:()=>true};
+  const preset=await repeat.load({...ctx,id:'a45388',key:subject});
+  assert.equal(preset.client.subject,subject);
+  assert.equal(preset.repeat.lines[0].p.price,417.98);
+  assert.equal(preset.repeat.lines[0].qty,3);
+  assert.deepEqual((await repeat.history(copy,desk,subject,archiveService)).map(e=>e.ref),['a45388']);
+  const form=require('../desk');
+  function open(){
+    form.page({pickup:[point],warehouses:[{id:point.point,name:point.city}],managers:[]},session,preset.client,preset.repeat);
+    return {key:[...session.forms.keys()].at(-1),subject,repeat_id:'a45388',method:'pickup',point:'0',
+      payment:'qr_cash',orderWarehouse:point.point,lines:JSON.stringify([{id:1,sku,qty:3,price:417.98}])};
+  }
+  const result=await form.submit({...ctx,b:open()});
+  assert.equal(result.error,undefined);
+  assert.equal(trials.length,1);
+  const record=trials[0];
+  assert.ok(!record.draft);
+  assert.equal(record.total,1253.94);
+  assert.equal(record.buyerSubject,subject);
+  assert.equal(record.details.buyer_phone,phone);
+  assert.equal(record.repeatedFrom,'a45388');
+  assert.doesNotMatch(JSON.stringify(record),/2147483644/);
+  assert.equal((await db.query('SELECT id FROM users')).rows.length,0);
+  const merge=()=>require('../staffHistory').merge(index,[{id:101,channel:'desk',user_id:null,number:'KM-101',
+    details:{...record.details,buyerSubject:subject},kind:'breeder',lines:record.items,created_at:new Date(),
+    fee_cents:0,status:'confirmed'}],()=>({total_cents:125394,path:'/v2/orders/'+randomUUID(),label:'Заказ'}));
+  assert.ok(require('../clients').contact(merge(),subject,phone).orders.some(e=>e.ref==='v101'));
+  const stale=open();
+  for(const diff of [{status:'Отменён'},{posted:false},{total:0},{shared:true,phones:[phone,'+79000000013']}]){
+    index=compile(diff);
+    assert.equal((await buyers.client(subject)).pending,true);
+  }
+  assert.match((await form.submit({...ctx,b:stale})).error,/изменились/);
+  assert.equal(trials.length,1);
+});

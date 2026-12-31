@@ -139,8 +139,18 @@ async function activate(db,{confirmedStopped,finalNumber}={}){
     const s=await status(db);
     check(s.consistent&&s.importedNumber===finalNumber,'Последний номер KM не совпадает с импортом. Повторите сверку.');
     check(s.ready,'Ожидаем подтверждение готовности обработчиков 1С и банка.');
-    if(!s.activated)await db.query(`UPDATE v2.order_cutover SET confirmed_at=clock_timestamp(),
-      imported_through=$1,last_id=$1 WHERE singleton AND confirmed_at IS NULL`,[s.importedMax]);
+    if(!s.activated){
+      // Only the first explicit cutover, with an empty ledger, can change
+      // this invariant. Startup and later confirmations do not alter orders.
+      await db.query(`ALTER TABLE v2.orders
+        ADD CONSTRAINT orders_staff_contact CHECK(user_id IS NOT NULL OR (
+          channel='desk' AND actor_role IN ('admin','lead','manager') AND kind='breeder'
+          AND coalesce(details->>'buyerSubject','') ~ '^c[1-9][0-9]{0,9}$'
+          AND coalesce(details->>'buyer_phone','') ~ '^[+]7[0-9]{10}$')),
+        ALTER COLUMN user_id DROP NOT NULL`);
+      await db.query(`UPDATE v2.order_cutover SET confirmed_at=clock_timestamp(),
+        imported_through=$1,last_id=$1 WHERE singleton AND confirmed_at IS NULL`,[s.importedMax]);
+    }
     return status(db);
   });
 }

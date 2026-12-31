@@ -381,14 +381,14 @@ test('Самостоятельный контакт доступен сотру�
   raw.orders.push({...first,id:51,ref:randomUUID(),primary:phone,phones:[phone],num:'УТ-51'},
     {...first,id:52,ref:randomUUID(),primary:null,shared:true,phones:[phone,u.phone],num:'УТ-52'});
   await history.refresh();
-  desk.buyers.client=async key=>key==='c31'?{subject:key,phone,pending:true}:null;
+  desk.buyers.client=async key=>key==='c31'?{subject:key,phone,guest:true}:null;
   const customer=await issue(u);
   const listing=(await visit('/clients',200,admin,{q:'№ УТ-51'})).body;
   assert.match(listing,/href="\/history\/c31"/);
   assert.doesNotMatch(listing,/history\/u15/);
   const page=(await visit('/history/c31',200,admin)).body;
   assert.match(page,/№ 51<\/a>/);
-  assert.match(page,/new\?subject=c31/);
+  assert.match(page,/new\?subject=c31">Создать заказ для клиента/);
   assert.doesNotMatch(page,/№ 52<\/a>|УТ-52|name="uid"|Посмотреть кабинет|Выдать пароль/);
   await visit('/history/c32',404,admin);
   await visit('/history/c33',404,admin);
@@ -396,12 +396,12 @@ test('Самостоятельный контакт доступен сотру�
   assert.doesNotMatch((await visit('/purchases',200,customer)).body,/Заказ № 51|Заказ № 52/);
 });
 
-test('Повтор у сотрудника берёт гостя из истории, сохраняет состав без цен и перепроверяет связь',async t=>{
+test('Повтор без проведённых покупок сохраняет состав без цен и перепроверяет связь',async t=>{
   const {history,store,desk,visit,admin,enter,u}=await fixture(t);
   const raw=history.probe(),phone='+79000000030',subject='c31',name='Покупатель без кабинета';
   const card={subject,phone,name,guest:true,pending:true};
   const original={...raw.orders[0],id:51,ref:randomUUID(),date:'2026-02-01T10:00:00Z',name,
-    num:'00УТ-019467',primary:phone,phones:[phone]};
+    num:'00УТ-017007',posted:false,primary:phone,phones:[phone]};
   original.lines=[...original.lines,{...original.lines[0],pack:2,qty:2}];
   raw.contacts.push({phone,name,id:31,disposition:'customer'});
   raw.orders.push(original,{...original,id:52,ref:randomUUID(),shared:true,phones:[phone,u.phone],num:'УТ-52'});
@@ -429,7 +429,7 @@ test('Повтор у сотрудника берёт гостя из истор
   await visit(link,404,manager);
   delete card.stopped;
   const opened=(await visit(link,200,manager)).body;
-  assert.match(opened,/Повтор заказа .*№ 19467/);
+  assert.match(opened,/Повтор заказа .*№ 17007/);
   assert.match(opened,/data-client="[^"]*&quot;subject&quot;:&quot;c31&quot;/);
   assert.match(opened,/data-lines="[^"]*&quot;qty&quot;:3/);
   const fields=page=>({key:page.match(/name="key" value="([\w-]+)"/)[1],subject,

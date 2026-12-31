@@ -82,6 +82,14 @@ test('Отдельная БД V2. Нумерация, доступы и атом
     await error(()=>ledger.activate(db,activation),/готовности/);
     await ledger.heartbeat(db,'bank',true);
     await error(()=>save(order()),/Оформление временно недоступно\. Заказ не отправлен\./);
+    assert.ok(!queries.some(q=>q.includes('ALTER TABLE v2.orders')));
+    const interrupted={query(sql,values){
+      if(sql.includes('UPDATE v2.order_cutover SET confirmed_at'))throw Error('interrupted');
+      return db.query(sql,values);
+    }};
+    await assert.rejects(ledger.activate(interrupted,activation),/interrupted/);
+    assert.equal((await one(`SELECT is_nullable FROM information_schema.columns
+      WHERE table_schema='v2' AND table_name='orders' AND column_name='user_id'`)).is_nullable,'NO');
     const state=await ledger.activate(db,activation);
     assert.equal(state.enabled,true);
     assert.equal(state.lastNumber,'KM-000100');
@@ -216,6 +224,61 @@ test('Отдельная БД V2. Нумерация, доступы и атом
     assert.equal(stored.details.date,date);
     assert.equal((await one("SELECT state FROM v2.queue WHERE order_id=$1 AND target='onec'",[id])).state,'held');
     await local.query("DELETE FROM settings WHERE key='delivery_zones'");
+  });
+  await t.test('Повторный покупатель без регистрации. Только сотрудник, повторная проверка при изменении и повторе',async()=>{
+    await require('../v2Bank').install(db);
+    await require('../v2Onec').install(db);
+    const changes=require('../v2Changes');
+    const c={id:31,phone:phone(31),name:'Покупатель 31',disposition:'customer'};
+    await local.query('INSERT INTO archive_contacts(id,phone,display_name,disposition) VALUES($1,$2,$3,$4)',
+      [c.id,c.phone,c.name,c.disposition]);
+    const entry={origin:'archive',sale:true,order:{num:'00УТ-019467',primary:c.phone}};
+    const index={contacts:new Map([[c.phone,c]]),cards:new Map(),forUser:()=>[],visible:[entry]};
+    let current=index;
+    const ctx=order(true);
+    ctx.record.buyerSubject='c31';
+    ctx.buyer={id:null,contactId:c.id,kind:'breeder',name:c.name,phone:c.phone};
+    ctx.archiveService={current:()=>current};
+    const {key,buyer,session,archiveService}=ctx;
+    for(const invalid of [{channel:'shop',session:order().session},{archiveService:null},
+      {buyer:{...buyer,contactId:32}},{buyer:{...buyer,phone:phone(4)}},
+      {record:{...ctx.record,buyerSubject:'u31'}}]){
+      await error(()=>save({...ctx,...invalid}),/покупателя/);
+    }
+    await local.query('INSERT INTO verified_phones(uid,phone) VALUES (4,$1)',[c.phone]);
+    await error(()=>save(ctx),/покупателя/);
+    await local.query('DELETE FROM verified_phones WHERE uid=4 AND phone=$1',[c.phone]);
+    current={...index,visible:[{...entry,sale:false}]};
+    await error(()=>save(ctx),/покупателя/);
+    current=index;
+    const {id,total_cents}=await save(ctx);
+    assert.equal(total_cents,4008500);
+    assert.equal((await save(ctx)).duplicate,true);
+    const row=await one('SELECT user_id,details FROM v2.orders WHERE id=$1',[id]);
+    assert.equal(row.user_id,null);
+    assert.equal(row.details.buyerSubject,'c31');
+    assert.equal(row.details.buyer_phone,c.phone);
+    assert.equal((await one('SELECT count(*)::int n FROM users')).n,6);
+    for(const field of ["channel='shop'","actor_role='breeder'","details=details-'buyerSubject'",
+      "details=details-'buyer_phone'","details=jsonb_set(details,'{buyerSubject}','\"u31\"')"]){
+      await assert.rejects(local.query('UPDATE v2.orders SET '+field+' WHERE id=$1',[id]),/orders_staff_contact/);
+    }
+    const update=patch=>changes.save(db,{key,session,archiveService,...patch},env);
+    const payment={payment:'online',version:1};
+    current={...index,visible:[{...entry,needsReview:true}]};
+    await error(()=>save(ctx),/покупателя/);
+    await error(()=>update(payment),/покупателя/);
+    current=index;
+    await update(payment);
+    const edit={buyer,packages,version:2,record:{...ctx.record,id:key,total:40080,
+      items:[{...ctx.record.items[0],unit:801600,cash:4008000,price:8016}],
+      details:{...ctx.record.details,payment:'online'}}};
+    await update(edit);
+    assert.equal(Number((await one('SELECT total_cents FROM v2.orders WHERE id=$1',[id])).total_cents),4008000);
+    await local.query('UPDATE archive_contacts SET phone=$1 WHERE id=31',[phone(32)]);
+    await error(()=>save(ctx),/покупателя/);
+    await error(()=>update({...edit,version:3}),/покупателя/);
+    await error(()=>update({payment:'qr_cash',version:3}),/покупателя/);
   });
   await t.test('Перезапуск не сбрасывает счётчик. Просроченный heartbeat, отзыв прав и поздний импорт блокируют новые заказы',async()=>{
     const previous=(await ledger.status(db)).lastId;

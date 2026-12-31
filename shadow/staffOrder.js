@@ -54,7 +54,7 @@ function contactFor(index,e){
 function person(e,index){
   const r=e.row,legacy=e.order,b=r?.related?.buyer;
   if(b?.stopped||b?.unavailable||r?.removed)return {name:'Контакт недоступен',hidden:true};
-  const u=index?.cards?.get(e.uid)||(e.origin==='archive'&&contactFor(index,e))||(e.origin==='draft'&&e.contact);
+  const u=index?.cards?.get(e.uid)||(e.origin==='archive'&&contactFor(index,e))||((e.origin==='draft'||e.origin==='v2')&&e.contact);
   const subject=u?(u.subject||'u'+e.uid):'';
   const buyer=r?.order&&require('./view').helpers.buyerOf(r);
   return {subject,name:u?.name||legacy?.name||buyer?.name||r?.order?.details?.buyerName||'',

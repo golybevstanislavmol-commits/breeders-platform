@@ -243,7 +243,7 @@ function report(index,range={},role,partial){
       </table>`:html`<p>Заказов пока нет.</p>`}
     </section>`;
 }
-function customer(u,index,session,members,canOrder,trials,snapshot){
+function customer(u,index,session,members,buyer,trials,snapshot){
   const entries=u.id?index.forUser(u.id):u.orders;
   const {queue,project,newest}=require('./staffList'),view=require('./staffView');
   const drafts=queue({...index,visible:[]},trials,session.role).rows
@@ -253,7 +253,7 @@ function customer(u,index,session,members,canOrder,trials,snapshot){
     rows.find(e=>!e.duplicate&&e.needsReview&&index.candidates(e).includes(u))).filter(Boolean):[];
   return html`<a class="back" href="/clients">← К клиентам</a>
     <div class="heading"><h1>История клиента</h1>
-      ${canOrder&&html`<a class="new-order" href="/manager/v2-orders/new?subject=${u.id?'u'+u.id:u.subject}">${u.id?'Создать заказ для клиента':'Создать заявку'}</a>`}</div>
+      ${buyer&&html`<a class="new-order" href="/manager/v2-orders/new?subject=${u.id?'u'+u.id:u.subject}">${buyer.pending?'Создать заявку':'Создать заказ для клиента'}</a>`}</div>
     ${identity(u)}
     ${u.id&&session.role==='admin'&&html`<form method="post" action="/preview" class="ll-h-buttons">${tokenField(session.token)}
         ${field('action','start')}${field('subject','u'+u.id)}${(u.role?[u.role]:['owner','breeder']).map(r=>
@@ -307,7 +307,7 @@ function handle({history,staffIndex,partial,trials,catalog,session,path:route,po
     const u=index===latest?initial:find(latest);
     if(!u)return send(404);
     const canOrder=require('./clients').available(u,buyer);
-    return page('История клиента',html`${partial&&html`<p role="status">Часть заказов временно недоступна.</p>`}${customer(u,latest,session,members,canOrder,trials,catalog?.())}`,200,'clients');
+    return page('История клиента',html`${partial&&html`<p role="status">Часть заказов временно недоступна.</p>`}${customer(u,latest,session,members,canOrder&&buyer,trials,catalog?.())}`,200,'clients');
   }
   if(person&&!post)return profile(person[1]);
   const detail=route.match(/^\/history\/([ad][1-9]\d{0,15})(\/compare)?$/);

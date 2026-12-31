@@ -153,12 +153,16 @@ async function history(store,desk,key,archiveService,ctx){
   if(!card||card.stopped||card.pending)return [];
   if(archiveService){
     const baseIndex=archiveService.current();
-    const u=baseIndex?.cards.get(Number((card.profileSubject||key).slice(1)));
-    if(!u||'u'+u.id!==(card.profileSubject||key)||card.phone!==u.phone)return [];
+    if(!baseIndex)return [];
+    const target=card.profileSubject||card.subject;
+    if(key!==target&&key!==card.subject)return [];
     const index=await require('./orderChanges').staffHistory(baseIndex,ctx&&{...ctx,store});
     if(archiveService.current()!==baseIndex)return [];
+    const u=target.startsWith('u')?index.cards.get(Number(target.slice(1))):
+      require('./clients').returning(index,target,card.phone);
+    if(!u||!require('./clients').available(u,card))return [];
     const result=[];
-    for(const e of index.forUser(u.id)){
+    for(const e of u.id?index.forUser(u.id):u.orders){
       const id=repeatRef(e);
       if(!id)continue;
       result.push({ref:id,label:orderLabel(e),day:String(e.date).slice(0,10)});
@@ -268,8 +272,10 @@ async function load({store,desk,snapshot,session,id,key,archiveService,orderAcce
     const record=state.record;
     if(!subject.test(record.buyerSubject))return null;
     card=await client(store,record.buyerSubject,desk.buyers);
-    if(!card||card.subject!==record.buyerSubject||card.phone!==record.phone||
-        (card.profileSubject||card.subject)!=='u'+state.buyerId)return null;
+    if(!card||card.subject!==record.buyerSubject||card.phone!==record.phone)return null;
+    if(state.buyerId===null){
+      if(card.profileSubject||!require('./clients').returning(archiveService?.current(),card.subject,card.phone))return null;
+    }else if((card.profileSubject||card.subject)!=='u'+state.buyerId)return null;
     items=record.items;
     details=record.details;
     href='/v2/orders/'+state.id;

@@ -28,7 +28,10 @@ function draftEntry(index,record){
 // Build a per-viewer projection. Never append V2 records to the shared
 // snapshot: that would make them visible to other staff and to shoppers.
 function entry(index,r,summary){
-  const d={...r.details},user=index.cards.get(r.user_id);
+  const d={...r.details};
+  const contact=r.user_id===null&&r.channel==='desk'&&
+    require('./clients').contact(index,d.buyerSubject,normalize(d.buyer_phone));
+  const user=contact||index.cards.get(r.user_id);
   const linked=user&&user.phone&&user.phone===normalize(d.buyer_phone)&&
     (!user.role||user.role===r.kind)&&(!user.blocked||user.guest&&user.staffOnly);
   const buyer=linked?{id:user.id,phone:user.phone,name:user.name||d.buyerName,city:user.city,
@@ -45,7 +48,7 @@ function entry(index,r,summary){
     onec_manager_id:d.onec_manager_id,onec_manager_ref:managerRef};
   const row={id:r.id,order,related:{buyer},ut:document?{ref:document,number:r.doc_number}:null};
   return {origin:'v2',ref:'v'+r.id,number:r.number,path:summary.path,row,
-    uid:linked?user.id:null,date,total,items,lines:items,statusLabel:summary.label,
+    uid:linked?user.id??null:null,contact:linked&&contact||null,date,total,items,lines:items,statusLabel:summary.label,
     manager:d.managerName||'',managerRef,exchangeState:r.exchange_state,
     exchangeReason:r.exchange_reason,paymentReason:r.payment_reason,
     sale:['confirmed','delivered','shipped'].includes(r.status)&&total>0&&r.fee_cents!=null};

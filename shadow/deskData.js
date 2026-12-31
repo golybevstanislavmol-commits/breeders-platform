@@ -229,10 +229,10 @@ function checkChoices(lines,rows){
   return {items};
 }
 
-function createDesk(env){
+function createDesk(env,archiveService){
   const source=work=>readOnly(env.SHADOW_SOURCE_URL,env.SHADOW_PG_CA,work);
   const terms=require('./deskTerms').create(source,env);
-  const buyers=require('./deskBuyers').create(source);
+  const buyers=require('./deskBuyers').create(source,archiveService);
   const settings={ONEC_PICKUP_WAREHOUSES:env.SHADOW_PICKUP_WAREHOUSES};
   const map=new Map(stores.map(id=>[id,ref(warehouseFor(id,settings))]).filter(([,value])=>value));
   const warehouses=[...map.keys()].map(id=>({id,name:warehouseLabel(id)}));

@@ -88,6 +88,8 @@ function page(options,session,client=null,repeat=null){
   // The existing guest application posts only the buyer and the selected
   // packs. Pin the original document and phone to the server-side form.
   if(repeat&&client?.pending)entry.pendingRepeatPhone=client.phone;
+  else if(repeat&&client?.subject?.startsWith('c')&&!client.profileSubject)
+    entry.contactPhone=client.phone;
   const autosave=changing&&openDraft(session,entry,repeat,client);
   if(session.forms.size>=30)session.forms.delete(session.forms.keys().next().value);
   session.forms.set(key,entry);
@@ -157,6 +159,14 @@ async function order({b,session,sid,store,desk,snapshot,checkout,archiveService}
   }
   if(b.expected_offer||b.points&&b.points!=='0'||b.redeem&&b.redeem!=='0')return {error:'Обновите форму заказа.'};
   const selected=b.subject==='new'?null:await lookup.resolveBuyer(store,b.subject,desk.buyers,b.name);
+  if(entry.contactPhone){
+    const index=archiveService?.current();
+    const fromArchive=/^[ad]\d+$/.test(entry.repeat);
+    if(selected?.pending||selected?.subject!==entry.subject||selected.buyer?.phone!==entry.contactPhone||
+       'c'+selected.buyer.contactId!==entry.subject||
+       fromArchive&&require('./staffOrder').contactFor(index,index?.byId.get(entry.repeat))?.subject!==entry.subject)
+      return {error:'Данные покупателя изменились. Откройте исходный заказ заново.'};
+  }
   if(entry.pendingRepeatPhone){
     const index=archiveService?.current();
     const contact=require('./staffOrder').contactFor(index,index?.byId.get(entry.repeat));
@@ -165,7 +175,7 @@ async function order({b,session,sid,store,desk,snapshot,checkout,archiveService}
       return {error:'Данные покупателя изменились. Откройте исходный заказ заново.'};
   }
   if(entry.application){
-    const profile='u'+selected?.buyer?.id;
+    const profile=selected?.buyer?.contactId?'c'+selected.buyer.contactId:'u'+selected?.buyer?.id;
     if(!selected||selected.pending||(selected.subject||profile)!==entry.subject||
        entry.application.profile!==profile||selected.buyer?.phone!==entry.application.phone)
       return {error:'Профиль покупателя изменился. Проверьте одобрение и основной телефон клиента.'};
@@ -182,7 +192,7 @@ async function order({b,session,sid,store,desk,snapshot,checkout,archiveService}
     return {record:{id:b.key,draft:true,phone,buyer,kennel:b.kennel_names,items}};
   }
   if(selected?.pending){
-    if((entry.repeat&&!entry.pendingRepeatPhone)||!selected.buyer?.phone||!selected.buyer?.name)return {error:'Проверьте данные заявки.'};
+    if((entry.repeat&&!entry.pendingRepeatPhone)||b.method||b.payment||!selected.buyer?.phone||!selected.buyer?.name)return {error:'Проверьте данные заявки.'};
     return {record:{id:b.key,draft:true,buyer:selected.buyer.name,phone:selected.buyer.phone,
       buyerSubject:b.subject,kennel:b.kennel_names,items}};
   }

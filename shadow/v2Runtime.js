@@ -17,7 +17,7 @@ function onecSettings(env){
     V2_ONEC_VAT_RATES:env.V2_ONEC_VAT_RATES||env.SHADOW_VAT_RATES};
 }
 
-async function create(env,{connect=work=>database.connect(env,work),
+async function create(env,{archiveService,connect=work=>database.connect(env,work),
   onecApi=require('./v2Onec'),bankApi=require('./v2Bank')}={}){
   if(database.mode(env)!=='v2')throw Error('V2_CONFIG');
   // The V2-only service can run indefinitely on its own DB before cutover.
@@ -85,7 +85,7 @@ async function create(env,{connect=work=>database.connect(env,work),
   }
   async function submit({snapshot,...ctx}){
     if(!last.enabled)throw Object.assign(Error('Приём заказов ещё не открыт. Состав и выбранные товары сохранены в форме.'),{public:true});
-    const saved=await connect(db=>orderWriter.submit(db,{...ctx,packages:forCheckout(snapshot)},env));
+    const saved=await connect(db=>orderWriter.submit(db,{...ctx,archiveService,packages:forCheckout(snapshot)},env));
     return {...saved,path:'/v2/orders/'+ctx.key};
   }
   const staffHistory=(scope,index)=>scope&&index?connect(db=>receipts.staffHistory(db,scope,index,env)):Promise.resolve(index);
@@ -95,7 +95,7 @@ async function create(env,{connect=work=>database.connect(env,work),
   const loadChange=(scope,key)=>connect(db=>changes.load(db,scope,key,env,last.enabled));
   async function saveChange({snapshot,...ctx}){
     if(!last.enabled)throw Object.assign(Error('Приём изменений временно остановлен.'),{public:true});
-    return connect(db=>changes.save(db,{...ctx,...(snapshot&&{packages:forCheckout(snapshot)})},env));
+    return connect(db=>changes.save(db,{...ctx,archiveService,...(snapshot&&{packages:forCheckout(snapshot)})},env));
   }
   const payment=ctx=>last.enabled?paymentPage(ctx,connect,bank):ctx.send(404);
   return {start,health:()=>({...last,inspection}),submit,staffHistory,buyerHistory,receipt,payment,loadChange,saveChange};

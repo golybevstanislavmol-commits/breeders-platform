@@ -177,6 +177,14 @@ async function handle(job){
       return {results};
     }
     await db.query("DELETE FROM ord_attempts WHERE created_at<now()-interval '2 hours'");
+    // A staff order for a verified archive contact has no login. Only the
+    // isolated checkout model needs a numeric user, never the saved order.
+    if(job.desk&&job.buyer.id===null){
+      const id=2147483644;
+      if(!Number.isSafeInteger(job.buyer.contactId)||job.buyer.contactId<1||
+        await one(db,'SELECT 1 FROM users WHERE id=$1',[id]))throw Error('desk_contact');
+      job.buyer={...job.buyer,id};
+    }
     await customer(job.buyer);
     // A manager can override an existing rate for this order only. Apply it to
     // this isolated transaction so the complete V2 calculation sees that rate.

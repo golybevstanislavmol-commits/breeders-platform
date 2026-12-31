@@ -400,7 +400,7 @@ async function dispatch(db,order,config,account,api){
 async function payment(db,order,io){
   const link=await first(db,`SELECT d.* ${source} ${owned} WHERE ${eligible} AND o.id=$1 AND q.state='done'
     AND d.stage='done' AND o.status IN ('new','confirmed','warehouse','to_ship','prepared') AND o.details->>'payment'='online'
-    AND o.request_hash=$2 AND o.total_cents=$3 AND o.user_id=$4 AND o.number=$5 AND o.fee_cents=0
+    AND o.request_hash=$2 AND o.total_cents=$3 AND o.user_id IS NOT DISTINCT FROM $4 AND o.number=$5 AND o.fee_cents=0
     AND o.items=$6::jsonb AND o.details=$7::jsonb`,
     [order.id,order.request_hash,order.total_cents,order.user_id,order.number,JSON.stringify(order.items),JSON.stringify(order.details)]);
   ensure(link?.ref&&link.invoice_ref&&order.number===ledger.number(order.id),'BINDING');

@@ -25,7 +25,7 @@ const wrongTerms='Условия получения или оплаты изме
 
 // Only the server can supply the signed-in principal and the chosen account.
 // The administrator remains the author when working under a delegated role.
-async function authorize(db,{session,channel,buyer,record},env){
+async function authorize(db,{session,channel,buyer,record,archiveService},env){
   const {identity,role,admin,customer}=session||{};
   const desk=channel==='desk';
   check(identity?.role===role&&(desk?roles.staff(role):channel==='shop'&&roles.shopper(role)),denied);
@@ -35,19 +35,26 @@ async function authorize(db,{session,channel,buyer,record},env){
   }else check(identity.live===true||role==='admin',denied);
   const actor=await access.validate(db,admin||identity,env);
   check(actor&&actor.is_admin===!!(admin||role==='admin'),denied);
-  check(positive(buyer?.id)&&roles.shopper(buyer.kind)&&buyer.kind===record?.details?.kind,wrongBuyer);
+  const contact=desk&&buyer?.id===null&&buyer.kind==='breeder'&&positive(buyer.contactId)&&
+    record?.buyerSubject==='c'+buyer.contactId;
+  check((positive(buyer?.id)||contact)&&roles.shopper(buyer.kind)&&buyer.kind===record?.details?.kind,wrongBuyer);
   if(desk){
     check(!customer,denied);
   }else{
     check(buyer.kind===role&&(admin?customer?.role===role&&customer.subject==='u'+buyer.id:
       !customer&&identity.customerId===buyer.id&&actor.id===buyer.id),wrongBuyer);
   }
-  let user=await access.validateBuyer(db,buyer.id,buyer.kind);
+  let user=contact?null:await access.validateBuyer(db,buyer.id,buyer.kind);
   if(desk){
-    const selected=await require('./deskBuyers').create(work=>work(db)).resolveBuyer(record.buyerSubject,buyer.name);
+    const selected=await require('./deskBuyers').create(work=>work(db),archiveService).resolveBuyer(record.buyerSubject,buyer.name);
     check(selected&&!selected.pending&&selected.subject===record.buyerSubject&&
       selected.buyer.id===buyer.id&&selected.buyer.phone===buyer.phone&&selected.buyer.name===buyer.name,wrongBuyer);
-    if(!user){
+    if(contact){
+      // Re-read both the live contact and purchase history, including on
+      // retries. A public account is never created for a desk-only buyer.
+      check(selected.buyer.contactId===buyer.contactId&&selected.buyer.kind===buyer.kind,wrongBuyer);
+      user=selected.buyer;
+    }else if(!user){
       // Registered but denied accounts cannot fall back to a guest lookup.
       // The guest must have an existing order and the same linked profile.
       const row=await single(db,`SELECT id FROM public.users WHERE id=$1 AND desk_guest AND NOT is_admin

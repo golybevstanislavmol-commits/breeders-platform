@@ -142,12 +142,14 @@ async function save(db,ctx,env=process.env){
     const payment=Object.hasOwn(ctx,'payment');
     check(payment?model.canPay:model.canEdit,who.role==='admin'&&model.reason||'Изменение недоступно.');
     const record=payment?model.record:ctx.record;
-    const buyer=payment?{id:o.user_id,kind:o.kind,name:d.buyerName,phone:d.buyer_phone}:ctx.buyer;
+    const buyer=payment?{id:o.user_id,kind:o.kind,name:d.buyerName,phone:d.buyer_phone,
+      ...(o.user_id===null&&{contactId:Number(d.buyerSubject.slice(1))})}:ctx.buyer;
     check(record?.id===key&&buyer?.id===o.user_id&&buyer.kind===o.kind&&record.buyerSubject===model.record.buyerSubject&&
+      (o.user_id!==null||buyer.phone===d.buyer_phone)&&
       record.details?.payment===d.payment&&(!d.onec_manager_id&&o.channel==='shop'||
         record.details.onec_manager_id===d.onec_manager_id),
       'Изменение покупателя, менеджера или способа оплаты в составе заказа недоступно.');
-    const {actor,customer}=await orders.authorize(db,{session,channel:'desk',record,buyer},env);
+    const {actor,customer}=await orders.authorize(db,{session,channel:'desk',record,buyer,archiveService:ctx.archiveService},env);
     let data;
     if(payment){
       const option=model.options.find(p=>p.key===ctx.payment);

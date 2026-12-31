@@ -83,22 +83,25 @@ const heads=`${latest} SELECT a.id,a.num,to_char(a.ordered,'DD.MM.YYYY') AS day
 const archiveOrder=`${latest} SELECT a.num,a.data->'lines' AS items
   ${archiveRows} ${owner} AND a.id=$2`;
 
-function profile(row){
+function profile(row,archiveService){
   const phone=normalize(row.phone),name=clean(row.name);
   if(!phone||!subjectOK(row.subject))return null;
-  const guest=!!row.guest,pending=guest&&!row.has_orders;
-  if(!pending&&(!Number.isSafeInteger(row.profile)||row.profile<1))return null;
+  const guest=!!row.guest;
+  const contact=guest&&row.profile==null&&require('./clients').returning(archiveService?.current(),row.subject,phone);
+  const pending=guest&&!row.has_orders&&!contact;
+  if(!pending&&!contact&&(!Number.isSafeInteger(row.profile)||row.profile<1))return null;
   const card=labels.display({subject:row.subject,name,phone,city:row.city,guest,
     kennel:row.kennel,site_titles:row.site_titles,...(pending&&{pending:true}),
     ...(row.profile&&row.subject.startsWith('c')&&{profileSubject:'u'+row.profile})});
   const buyer={name,phone,city:row.city,kind:row.kind==='owner'?'owner':'breeder'};
-  if(row.profile)buyer.id=row.profile;
+  if(contact)Object.assign(buyer,{id:null,contactId:contact.contactId});
+  else if(row.profile)buyer.id=row.profile;
   return {card,buyer};
 }
-async function select(db,subject){
+async function select(db,subject,archiveService){
   if(!subjectOK(subject))return null;
   const {rows}=await db.query(bySubject,[subject]);
-  return rows.length===1?profile(rows[0]):null;
+  return rows.length===1?profile(rows[0],archiveService):null;
 }
 
 // The first (newest) delivery wins, including an intentionally empty door
@@ -133,7 +136,8 @@ function deliveries(present,scope){
     `o.created_by IS NOT NULL OR p.guest${scope==='desk'?' OR ('+ownBook+')':''}`;
   const v2=present?`UNION ALL
     SELECT p.*,o.id,o.created_at,o.details,false AS own
-    FROM selected p JOIN v2.orders o ON o.user_id=p.uid
+    FROM selected p JOIN v2.orders o ON (o.user_id=p.uid${personal?'':`
+      OR p.uid IS NULL AND p.guest AND o.user_id IS NULL AND o.details->>'buyerSubject'=p.subject`})
     WHERE ${goodStatus}${personal?" AND o.channel='shop'":''}`:'';
   return `history AS (
     SELECT p.*,o.id,o.created_at,o.details AS d,(o.created_by IS NULL AND NOT p.guest) AS own
@@ -203,7 +207,9 @@ async function cards(db,profiles,phone){
   return visible.map(c=>({...c,hasAddresses:available.has(c.subject),
     ...(phone&&phone!==c.phone&&{alternatePhone:true})}));
 }
-function create(source){
+function create(source,archiveService){
+  const selectedProfile=row=>profile(row,archiveService);
+  const lookup=(db,subject)=>select(db,subject,archiveService);
   return {
     clients:({q,full,forceOrder,number,ids})=>source(async db=>{
       const digits=/^[+()\d\s.-]+$/.test(q)?q.replace(/\D/g,''):'';
@@ -219,7 +225,7 @@ function create(source){
       }
       if(!ids.length&&!full&&!rows.length&&/\d/.test(number)&&number.length>=4)
         ({rows}=await db.query(byArchiveNumber,[number]));
-      const items=await cards(db,rows.map(profile).filter(Boolean),full);
+      const items=await cards(db,rows.map(selectedProfile).filter(Boolean),full);
       const conflict=!!full&&(items.length>0||(await db.query(phoneInUse,[full])).rows[0].used);
       return {items,conflict};
     }),
@@ -229,14 +235,14 @@ function create(source){
       if(!keys.length||keys.length>25)return [];
       const {rows}=await db.query(`${directory}
         SELECT ${buyerFields} FROM active b WHERE b.subject=ANY($1::text[]) OR 'u'||b.profile=ANY($1::text[])`,[keys]);
-      return rows.map(profile).filter(Boolean).map(p=>p.card);
+      return rows.map(selectedProfile).filter(Boolean).map(p=>p.card);
     }),
     client:subject=>source(async db=>{
-      const selected=await select(db,subject);
+      const selected=await lookup(db,subject);
       return selected?(await cards(db,[selected]))[0]:null;
     }),
     resolveBuyer:(subject,name)=>source(async db=>{
-      const selected=await select(db,subject);
+      const selected=await lookup(db,subject);
       if(!selected)return null;
       const {card,buyer}=selected;
       if(!buyer.name){
@@ -247,7 +253,7 @@ function create(source){
       return {subject:card.subject,buyer,...(card.pending&&{pending:true})};
     }),
     addresses:(subject,local)=>source(async db=>{
-      const selected=await select(db,subject);
+      const selected=await lookup(db,subject);
       if(!selected||selected.card.pending)return {items:[]};
       const recent=await local?.(selected.card)||[];
       const saved=await book.list(addressesDB(db),selected.card.subject);
@@ -277,14 +283,14 @@ function create(source){
       return book;
     }),
     history:subject=>source(async db=>{
-      const selected=await select(db,subject);
+      const selected=await lookup(db,subject);
       if(!selected)return [];
       const {rows}=await db.query(heads,[selected.card.subject]);
       return rows.map(r=>({ref:'a'+r.id,label:'№ '+r.num,day:r.day}));
     }),
     archive:(ref,subject)=>source(async db=>{
       if(!valid(ref,/^a[1-9]\d{0,9}$/))return null;
-      const selected=await select(db,subject);
+      const selected=await lookup(db,subject);
       if(!selected)return null;
       const {rows:[doc]}=await db.query(archiveOrder,[selected.card.subject,ref.slice(1)]);
       if(!Array.isArray(doc?.items))return null;

@@ -361,13 +361,13 @@ test('Политика и самостоятельные согласия отк
     assert.equal(s.cookies.size,0);
     assert.match(s.body,/ООО «КОТМАТРОС-ДИСТРИБЬЮЦИЯ»/);
     assert.match(s.body,/9705226010/);
+    assert.doesNotMatch(s.body,/Амстердаме|До переноса в Россию|ll-location/);
     assert.match(s.body,/1247700414917/);
     assert.match(s.body,/vendor@kotmatros.ru/);
     assert.doesNotMatch(s.body,/<form|<script|name="token"|action="\/logout"/);
     for(const other of paths.filter(p=>p!==path))assert.ok(s.body.includes('href="'+other+'"'));
     assert.equal((s.body.match(/<h1>/g)||[]).length,1);
   }
-  assert.match(docs.render('/privacy'),/Амстердаме/);
   assert.match(docs.render('/privacy/rights'),/отзываю согласие/);
   assert.match(docs.render('/consent'),/СМС-центр/);
   assert.match(docs.render('/consent/kennel'),/владельцу конкретного питомника/);

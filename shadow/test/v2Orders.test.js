@@ -46,7 +46,7 @@ test('Отдельная БД V2. Нумерация, доступы и атом
     const item=randomUUID(),unit=randomUUID();
     await local.query(`INSERT INTO products(id,brand,name,sku,pack,active,price,onec_ref,onec_pack,onec_units)
       VALUES($1,'Корм','Тест',$2,'17 кг',$3,$4,$5,$6,1)`,[id,sku,cents>0,cents/100,item,unit]);
-    packages.push({id,item,sku,unit,variant:null,factor:1,cents});
+    packages.push({id,item,sku,unit,variant:null,factor:1,rawCents:cents,cents:require('../discountPrice').whole(cents)});
   }
   const auth=access.create(env,{read:fn=>fn(db)});
   const login=id=>auth.login(phone(id),'local-fixture');
@@ -100,7 +100,7 @@ test('Отдельная БД V2. Нумерация, доступы и атом
     ctx.record.details.orderNote='Позвонить заранее';
     const results=await Promise.all(Array.from({length:8},()=>save(structuredClone(ctx))));
     assert.equal(results.filter(r=>!r.duplicate).length,1);
-    assert.deepEqual(results[0],{id:101,number:'KM-000101',total_cents:60030,duplicate:false});
+    assert.deepEqual(results[0],{id:101,number:'KM-000101',total_cents:60200,duplicate:false});
     assert.ok(results.every(r=>r.id===101));
     const jobs=await local.query('SELECT target,state FROM v2.queue WHERE order_id=101 ORDER BY target');
     assert.deepEqual(jobs.rows,[{target:'bank',state:'held'},{target:'onec',state:'queued'}]);
@@ -196,7 +196,8 @@ test('Отдельная БД V2. Нумерация, доступы и атом
       c=>c.record.points_used=10,
       c=>c.record.draft=true,
       c=>c.record.items[0].discount=100,
-      c=>c.packages[1].cents++
+      c=>c.packages[1].cents++,
+      c=>c.packages[1].rawCents++
     ]){
       const invalid=structuredClone(order());
       change(invalid);

@@ -29,6 +29,7 @@ const schema=`SELECT
   EXISTS(SELECT FROM pg_catalog.pg_attribute WHERE attrelid='public.users'::regclass
     AND attname='home_closed_at' AND NOT attisdropped) AS closed,
   to_regclass('v2.client_applications') IS NOT NULL AS intake,
+  to_regclass('v2.client_credentials') IS NOT NULL AS credentials,
   to_regclass('public.iam_memberships') IS NOT NULL AS memberships,
   to_regclass('public.iam_active') IS NOT NULL AS active,
   to_regclass('public.iam_retired_phones') IS NOT NULL AS retired,
@@ -86,6 +87,19 @@ async function signup(db,key,mode,lock){
   if(u.decision)Object.assign(identity,{customerId:u.id,role:u.kind,version:identity.version+'/approved/'+u.decision});
   return {identity,user:{...u,role:'breeder',is_admin:false,desk_guest:false,intended:u.kind,canApprove:!u.decision}};
 }
+// Never modify the imported password or bump the membership version on reset.
+async function withCredential(db,mode,record,login,lock){
+  if(!record||!mode.credentials||manager(record.identity.role))return record;
+  const {identity,user}=record;
+  const {rows:[entry]}=await db.query(`SELECT revision${login?',password_hash':''}
+    FROM v2.client_credentials WHERE user_id=$1 AND phone=$2 AND epoch=$3 AND source=$4
+    ${lock?'FOR SHARE':''}`,[user.id,user.phone,user.access_epoch,identity.version.split('/')[0]]);
+  if(entry){
+    identity.passwordRevision=entry.revision;
+    if(login)user.hash=entry.password_hash;
+  }
+  return record;
+}
 async function lookup(db,key,{lock=false,owner=false}={}){
   const {rows:[mode]}=await db.query(schema);
   const login=key.login||key.phone;
@@ -102,7 +116,8 @@ async function lookup(db,key,{lock=false,owner=false}={}){
         WHERE c.decision IS NULL AND (c.phone=u.phone OR c.old_phone=u.phone))`:''}
       ${mode.retired?'AND NOT EXISTS(SELECT FROM public.iam_retired_phones p WHERE p.phone=u.phone)':''}
       LIMIT 2${lock?' FOR SHARE OF u':''}`,[login||key.id,realHash.source]);
-  if(!rows.length&&mode.intake&&!owner&&!key.login)return signup(db,key,mode,lock);
+  if(!rows.length&&mode.intake&&!owner&&!key.login)
+    return withCredential(db,mode,await signup(db,key,mode,lock),login,lock);
   if(rows.length!==1)return null;
   const user=rows[0];
   if(!validId(user.id)||!validEpoch(user.access_epoch)||!validEpoch(user.staff_epoch)||
@@ -141,13 +156,13 @@ async function lookup(db,key,{lock=false,owner=false}={}){
     }
   }
   const identity={live:true,id,role,epoch,staffEpoch,version,...(shopper(role)&&{customerId:user.id})};
-  return {identity,user};
+  return withCredential(db,mode,{identity,user},login,lock);
 }
 function same(identity,record){
   const current=record?.identity;
   return !!current&&identity.live===true&&identity.id===current.id&&identity.epoch===current.epoch&&
     identity.staffEpoch===current.staffEpoch&&identity.version===current.version&&
-    identity.role===current.role&&identity.customerId===current.customerId;
+    identity.role===current.role&&identity.customerId===current.customerId&&identity.passwordRevision===current.passwordRevision;
 }
 
 // Reserve failed attempts before async I/O, with the V1 15-minute window.
@@ -155,7 +170,7 @@ function same(identity,record){
 function limiter(clock){
   const secret=randomBytes(32),attempts=new Map();
   const digest=s=>createHmac('sha256',secret).update(s).digest('hex');
-  return (key,network)=>{
+  const reserve=(key,network)=>{
     const now=clock(),account=digest(key.login?'staff:'+key.login:key.phone);
     const address=typeof network==='string'&&network?digest(network):null;
     let logins=0,requests=0;
@@ -169,6 +184,11 @@ function limiter(clock){
     attempts.set(id,{account,address,until:now+900000});
     return ()=>attempts.delete(id);
   };
+  reserve.clear=phone=>{
+    const account=digest(phone);
+    for(const row of attempts.values())if(row.account===account)row.account=null;
+  };
+  return reserve;
 }
 function create(env,{read,clock=Date.now}={}){
   const {SHADOW_LIVE_URL:url,SHADOW_LIVE_PG_CA:ca}=env;
@@ -218,9 +238,10 @@ function create(env,{read,clock=Date.now}={}){
   async function promoted(identity){
     if(identity?.role!=='applicant'||!identity.live||!validId(identity.id))return null;
     const next=await read(async db=>(await lookup(db,{id:identity.id}))?.identity);
-    return next&&shopper(next.role)&&next.version.startsWith(identity.version+'/approved/')?next:null;
+    return next&&shopper(next.role)&&next.passwordRevision===identity.passwordRevision&&
+      next.version.startsWith(identity.version+'/approved/')?next:null;
   }
-  return {login,current,isOwner,email,promoted};
+  return {login,current,isOwner,email,promoted,resetFailures:reserve.clear};
 }
 
 // Server-only projection for order submission. The transaction revalidates
@@ -232,7 +253,8 @@ function orderScope({role,identity,admin,customer},buyer){
     const {id,epoch,staffEpoch,version,customerId}=identity;
     if(shopper(role)&&(!buyer||buyer.id!==customerId||String(customerId)!==id||buyer.guest||
        buyer.blocked||String(buyer.epoch)!==epoch||buyer.role&&buyer.role!==role))return null;
-    return {role,identity:{live:true,id,role,epoch,staffEpoch,version,...(shopper(role)&&{customerId})}};
+    return {role,identity:{live:true,id,role,epoch,staffEpoch,version,...(shopper(role)&&{customerId}),
+      ...(identity.passwordRevision&&{passwordRevision:identity.passwordRevision})}};
   }
   const root=admin||identity;
   if(root.role!=='admin'||root.live!==undefined||!validId(root.id)||root.epoch==null)return null;
@@ -275,4 +297,4 @@ async function canApprove(db,row){
   const {rows:[last]}=await db.query('SELECT result FROM public.analytics_actions WHERE subject=$1 ORDER BY id DESC LIMIT 1',['u'+u.id]);
   return last?.result!=='stop';
 }
-module.exports={create,validate,validateBuyer,orderScope,canApprove,applicantIdentity};
+module.exports={create,validate,validateBuyer,orderScope,canApprove,applicantIdentity,lookup,same};

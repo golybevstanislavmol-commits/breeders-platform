@@ -220,6 +220,7 @@
     if(!add||!Number.isSafeInteger(id)||id<1)return;
     const name=row.querySelector('.df-info>:first-child').textContent;
     const originalPrice=splitPrice(row);
+    const discount=row.querySelector('.df-discount');
     const line=()=>el('lot-'+id)?.closest('.df-item');
     const selectItem=attr(make('input','dd-select'),{type:'checkbox'});
     selectItem.setAttribute('aria-label','Включить в заказ — '+name);
@@ -247,7 +248,12 @@
       if(original)input(original,value.value);
     });
     function finish(){
-      if(value.getAttribute('aria-invalid')!=='true')actions.classList.remove('dd-editing');
+      if(value.getAttribute('aria-invalid')!=='true'){
+        const original=line()?.querySelector('.df-pricing input');
+        original?.dispatchEvent(new Event('change',{bubbles:true}));
+        if(original)value.value=original.value;
+        actions.classList.remove('dd-editing');
+      }
     }
     value.addEventListener('blur',finish);
     value.addEventListener('keydown',e=>{
@@ -281,6 +287,7 @@
       selectItem.checked=!!current;
       add.hidden=!!current;
       step.hidden=edit.hidden=value.hidden=!current;
+      if(discount)discount.hidden=!!current&&box.dataset.manual==='1';
       if(!current){
         actions.classList.remove('dd-editing');
         value.removeAttribute('aria-invalid');
@@ -296,7 +303,7 @@
       const rate=current.querySelector('.df-pricing input');
       cost.hidden=rate.disabled;
       if(rate.disabled)return;
-      const n=window.deskPrice(rate.value);
+      const n=window.deskPrice(rate.value,true);
       unit.textContent=n?money(n):'—';
       if(document.activeElement!==value)value.value=rate.value;
       value.setAttribute('aria-invalid',String(!n));
@@ -401,7 +408,7 @@
     manual.hidden=!custom.length;
     if(custom.length){
       const box=custom[0],input=box.closest('.df-item').querySelector('.df-pricing input');
-      const unit=window.deskPrice(input.value);
+      const unit=window.deskPrice(input.value,true);
       manual.textContent='Цена вручную · '+(box.dataset.sku||'товар')+(unit>0?' · '+unit.toLocaleString('ru-RU')+' ₽':'')+
         (custom.length>1?' и ещё '+(custom.length-1):'');
       manual.onclick=()=>{

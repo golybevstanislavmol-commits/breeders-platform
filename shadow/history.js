@@ -118,6 +118,15 @@ function compile(data,store,profiles=store.profiles){
       byPhone.get(p).add(u);
     }
   }
+  // Only an explicit, verified c… → u… decision can move desk history to a
+  // registered profile. Reuse the archive's competing-account checks.
+  function contactAccount(phone){
+    const matches=byPhone.get(phone);
+    if(unavailable.has(phone)||matches?.size!==1)return;
+    const [user]=matches;
+    if(user.matchedContact&&user.phone===phone&&users.has(user.id)&&
+      user.matchedContact==='c'+contacts.get(phone)?.id)return user;
+  }
   for(const row of rows){
     const o=row.order,buyer=buyerOf(row),u=cards.get(buyer?.id);
     // The current document may have been assigned in 1C after the site
@@ -247,7 +256,7 @@ function compile(data,store,profiles=store.profiles){
     return {total:found.length,rows:found.slice((page-1)*30,page*30).map(e=>e.row?store.get(e.ref):e),unified:{
       total:visible.length,source,archive:visible.filter(e=>e.origin==='archive').length,at:data.at,direct:data.direct}};
   }
-  return {byId,groups,contacts,users,cards,visible,duplicates,forUser,search,matchPeople,candidates,proof,decide,list,
+  return {byId,groups,contacts,contactAccount,users,cards,visible,duplicates,forUser,search,matchPeople,candidates,proof,decide,list,
     direct:data.direct,managers,byManagerRef,owners:data.owners,revision:state.revision};
 }
 function customerOrder(e,match,display=require('./staffOrder').project(e)){

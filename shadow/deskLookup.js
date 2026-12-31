@@ -30,8 +30,8 @@ function directory(store){
     if(!buyer)continue;
     const subject='u'+buyer.id;
     if(!customers.has(subject)){
-      const {name,phone,city}=buyer;
-      const card={subject,name,phone,city,hasAddresses:false,...(buyer.guest&&{guest:true})};
+      const {name,phone,city,kind}=buyer;
+      const card={subject,name,phone,city,kind,hasAddresses:false,...(buyer.guest&&{guest:true})};
       customers.set(subject,{card,ids:[],search:key([name,city,row.related.buyer.kennel].join(' '))});
     }
     const entry=customers.get(subject);
@@ -166,14 +166,14 @@ function stockOf(stocks,id){
   }
   return stock;
 }
-function products(snapshot,query,stocks){
+function products(snapshot,query,stocks,{allow,allMatches=false,discounts}={}){
   const params=query instanceof URLSearchParams?query:new URLSearchParams(query);
   const fields=search.fieldsFor(params);
   const f=search.parse(snapshot,params,fields,true);
   if(!Object.hasOwn(C.SORTS,f.sort))f.sort='popular';
   const withFacets=fields.facets==='1';
   if(fields.browse!=='1'&&f.q.length<2&&!withFacets)return {items:[],suggestions:[],total:0,next:null};
-  const all=catalog(snapshot);
+  const rows=catalog(snapshot),all=allow?rows.filter(allow):rows;
   const q=f.q;
   const shortcut=['brand','category','taste','age'].includes(fields.filter)&&text(fields.value).slice(0,250);
   // The picker intentionally keeps packages separate. Apply its own manual
@@ -184,21 +184,44 @@ function products(snapshot,query,stocks){
   if(fields.available){
     list=stores.includes(fields.available)?list.filter(p=>stockOf(stocks,p.id)?.[fields.available]>0):[];
   }
+  // The preview role controls ordering and range counts only. Checkout
+  // always resolves the selected buyer again before applying a discount.
+  const kind=params.get('priceKind');
+  if(discounts?.length&&['owner','breeder'].includes(kind)&&(f.pmin||f.pmax||['cheap','expensive'].includes(f.sort))){
+    list=list.map(p=>{
+      const rate=priceFor(p,discounts,kind);
+      return rate.percent?{...p,sold:p.sold,price:rate.cents/100,basePrice:p.price}:p;
+    });
+  }
   if(f.sort==='relevance')f.rank=new Map(list.map((p,i)=>[p.id,list.length-i]));
   f.q='';
   const filtered=C.filterProducts(list,f,{withFacets});
   const total=filtered.list.length;
   if(withFacets)return {total,groups:search.groups(snapshot,filtered.facets,f),stops:C.weightStops(all)};
   const offset=/^\d{1,8}$/.test(fields.offset||'')?Number(fields.offset):0;
-  const items=filtered.list.slice(offset,offset+25).map(({id,brand,name,sku,pack,image,price,manualPrice})=>({
-    id,brand,name,sku,pack,image,price,...(manualPrice&&{manualPrice:true}),store_stock:stockOf(stocks,id)
+  const items=filtered.list.slice(offset,allMatches?undefined:offset+25).map(({id,brand,name,sku,pack,image,price,basePrice,manualPrice})=>({
+    id,brand,name,sku,pack,image,price:basePrice??price,...(manualPrice&&{manualPrice:true}),store_stock:stockOf(stocks,id)
   }));
   return {items,total,next:offset+items.length<total?offset+items.length:null,
     suggestions:offset||!result.parsed?[]:suggestions(all,q,result)};
 }
-async function productPage(snapshot,params,desk){
+function priceFor(product,discounts,kind){
+  const {id,sku,pack}=product,cents=Math.round(product.price*100);
+  return discounts?.length&&cents>0&&kind?
+    require('./discountPrice').quote(discounts,{id,sku,pack,cents},kind,'desk'):{cents,percent:0};
+}
+// A picker page may be prefetched before a buyer is chosen. Send only its
+// two applicable rates and never attach them to the shared catalog snapshot.
+function withDiscounts(product,discounts){
+  if(!discounts?.length||!product||product.manualPrice)return product;
+  const breeder=priceFor(product,discounts,'breeder').percent;
+  const owner=priceFor(product,discounts,'owner').percent;
+  return breeder||owner?{...product,discountRates:{breeder,owner}}:product;
+}
+async function productPage(snapshot,params,desk,discounts){
   const live=desk.availability?.(snapshot);
-  const data=products(snapshot,params,live?.stocks||await desk.stocks(snapshot));
+  const data=products(snapshot,params,live?.stocks||await desk.stocks(snapshot),{discounts});
+  if(discounts?.length&&data.items)data.items=data.items.map(p=>withDiscounts(p,discounts));
   if(!live||!data.items?.length)return data;
   for(const p of data.items)p.partial=true;
   const store=params.get('seriesStore');
@@ -208,4 +231,4 @@ async function productPage(snapshot,params,desk){
   }
   return data;
 }
-module.exports={clients,client,addresses,resolveBuyer,products,productPage,catalog};
+module.exports={clients,client,addresses,resolveBuyer,products,productPage,catalog,priceFor,withDiscounts};

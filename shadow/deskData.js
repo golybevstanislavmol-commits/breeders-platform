@@ -290,7 +290,7 @@ function createDesk(env,archiveService,intake=false){
         if(!row||catalog&&!samePackage(pack,row))
           return {error:'Фасовка изменилась. Подберите товар заново.',productChange:{id:line.id,price:null}};
         const cents=Number(row.price_cents);
-        if(pack&&pack.cents!==cents||line.price!=null&&(!Number.isFinite(line.price)||Math.round(line.price*100)!==cents))
+        if(pack&&(pack.rawCents??pack.cents)!==cents||line.price!=null&&(!Number.isFinite(line.price)||Math.round(line.price*100)!==require('./discountPrice').whole(cents)))
           return {error:'Цена в прайсе изменилась. Обновите каталог и подберите товар заново.'};
       }
       return {rows,manager};

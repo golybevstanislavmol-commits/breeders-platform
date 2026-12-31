@@ -84,7 +84,8 @@ function priceCart(lines,snapshot,kind,products,stocks,orderWarehouse){
     missing||=!ok&&!unpriced;
     changed||=ok&&unit!==row.unit;
     const stock=ok||unpriced?balanceFor(stocks,p,orderWarehouse):null;
-    rows.push({...row,cover:ok||unpriced?p.cover:null,current:unit,stock,orderWarehouse,unpriced});
+    rows.push({...row,cover:ok||unpriced?p.cover:null,current:unit,stock,orderWarehouse,unpriced,
+      ...(ok&&p.discount&&{beforeDiscount:p.discount.before})});
     if(ok)total+=row.qty*unit;
   }
   const error=!rows.length?'Корзина пуста.':!ready(snapshot)?'Не удалось обновить каталог. Попробуйте позже.':
@@ -180,7 +181,8 @@ function cartView({cart,kind,hidden,undo}){
       <div class="shop-stocks">${cartStock(p)}</div>
       <form method="post" action="/cart">${hidden}${field('id',p.id)}${field('expected',p.qty)}
         ${p.current?html`<div>
-          <small>${p.unit!=null&&p.current!==p.unit&&html`<del>${rub(p.unit)}</del> `}${rub(p.current)} × ${p.qty}</small>
+          <small>${p.unit!=null&&p.current!==p.unit?html`<del>${rub(p.unit)}</del> `:
+            p.beforeDiscount&&html`<del>${rub(p.beforeDiscount)}</del> `}${rub(p.current)} × ${p.qty}</small>
           <strong>${rub(p.current*p.qty)}</strong></div>`:p.unpriced?html`<div class="shop-pending">Без цены<small>Цену уточнит менеджер</small></div>`:
           html`<p class="alert">Недоступно для заказа</p>`}
         <button class="shop-save" name="action" value="save">Обновить</button>

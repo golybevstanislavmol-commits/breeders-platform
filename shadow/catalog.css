@@ -473,3 +473,10 @@ dialog.dc-lightbox::backdrop{background:#112c42c9}
  #ll-catalog .dc-detail:has(.dc-units) .dc-cost strong{font-size:20px}
  #ll-catalog .dc-detail:has(.dc-units) .dc-step button{min-width:32px}
 }
+#ll-catalog .dc-cost del{color:var(--muted);font-size:14px;font-weight:570;white-space:nowrap}
+#ll-catalog .dc-cost:has(del) strong{color:#08765c}
+.dc-saving{background:#e3f6ef;color:#06634f;border-radius:6px;padding:2px 6px;font-size:13px;white-space:nowrap}
+.dc-promotion{margin-top:12px;background:#eaf8f3;border-radius:12px;padding:12px 14px;display:grid;gap:4px;line-height:1.45;letter-spacing:normal;text-transform:none}
+.dc-promotion b{font-size:15px;color:#075c49}
+.dc-promotion span{font-size:13px;color:#345951}
+@media(max-width:460px){#ll-catalog .dc-cost del,.dc-saving{font-size:12px}}

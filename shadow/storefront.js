@@ -14,6 +14,14 @@ const {staff,shopper}=require('./roles');
 const shop=require('./shop');
 const pageSize=36;
 const units=new Intl.NumberFormat('ru-RU');
+const promoDate=new Intl.DateTimeFormat('ru-RU',{timeZone:'Europe/Moscow',day:'2-digit',month:'2-digit',
+  year:'numeric',hour:'2-digit',minute:'2-digit',hourCycle:'h23'});
+function promotion({percent,name,start,end}){
+  return html`<div class="dc-promotion">
+    <b>Скидка ${percent}% · ${name}</b>
+    <span>С ${promoDate.format(start)} до ${promoDate.format(end)} МСК</span>
+  </div>`;
+}
 const input=(name,value)=>html`<input type="hidden" name="${name}" value="${value}">`;
 const storeNames=['Москва','Краснодар','СПб'];
 const extras=[
@@ -325,7 +333,8 @@ function productActions(ctx){
         <button type="button" data-unit="${box}" aria-pressed="false">${icon('package',18)}Шоубокс <small>${box} шт.</small></button>
       </div>`}
       <div class="dc-cost"><strong>${price?rub(price):'Уточнить цену'}</strong>
-        ${!!(buyer&&price&&grams&&Number.isFinite(grams))&&html`<small>${rub(Math.round(price*1000/grams))}/кг</small>`}</div>
+        ${p.discount&&html`<del data-before="${p.discount.before}">${rub(p.discount.before)}</del><b class="dc-saving">−${p.discount.percent}%</b>`}
+        ${!!(buyer&&price&&grams&&Number.isFinite(grams))&&html`<small>${rub(Math.ceil(price*10/grams)*100)}/кг</small>`}</div>
       ${allow&&html`
         <form class="dc-favorite" method="post" action="/profile">
           ${tokenField(token)}${input('id',p.id)}${input('favoriteState',has?'0':'1')}
@@ -377,7 +386,8 @@ function products(ctx,preferSaved=false){
           ${detail&&brandLink(kind,ctx.navigation.get(item.id).brand)}
           ${detail?html`<h1 tabindex="-1">${title(item)}</h1>`:html`
             <h2><a href="${href}" data-dc-link>${item.brand&&html`<b>${item.brand}</b> `}${productName(item)}</a></h2>`}
-          <div class="dc-sku">${[detail&&packs.length===1&&item.pack,item.sku&&'Арт. '+item.sku,detail&&item.barcode&&'Штрихкод '+item.barcode].filter(Boolean).join(' · ')}</div>
+          <div class="dc-sku">${[detail&&packs.length===1&&item.pack,item.sku&&'Арт. '+item.sku,detail&&item.barcode&&'Штрихкод '+item.barcode].filter(Boolean).join(' · ')}
+            ${detail&&item.discount&&promotion(item.discount)}</div>
           ${stock(item,stocks,ctx.warehouse,ctx.expiry)}
           ${actions(item)}
           ${detail&&html`<div class="dc-description">

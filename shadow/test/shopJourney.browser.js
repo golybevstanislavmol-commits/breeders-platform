@@ -73,7 +73,7 @@ async function shop(t,zones,expiryDates){
     await page.locator(start==='/favorites'?'.dc-saved':'.dc-grid').waitFor();
     return {page,press,errors};
   }
-  return {login,origin,restart};
+  return {login,origin,restart,store};
 }
 
 const money=async el=>(await el.innerText()).replace(/\s+/gu,'');
@@ -941,4 +941,48 @@ test('Другой получатель, смена города и вторая
     assert.doesNotMatch(await page.locator('body').innerText(),/Тестовый получатель|Только получателю/);
     assert.deepEqual(errors,[]);
   });
+});
+
+test('Скидки в каталоге, карточке и корзине. Проверка цены при остановке',async t=>{
+  const {login,origin,store}=await shop(t);
+  const campaign={id:randomUUID(),name:'Весенняя акция',start:Date.parse('2020-03-03T12:34+03:00'),
+    end:Date.parse('2099-09-09T16:30+03:00'),roles:['owner'],channels:['shop'],
+    percent:17,items:[{id:3,sku:'FOOD-3',pack:'10 кг'}]};
+  for(const [role,mobile] of [['owner',true],['breeder',false],['owner',false]])await t.test(
+    role+' · '+(mobile?'390 touch':'1440 desktop'),async t=>{
+      store.profiles.set('catalog/discounts/v1',{revision:1,campaigns:[{...campaign,id:randomUUID(),percent:10},campaign]});
+      const {page,press,errors}=await login(t,role,mobile);
+      const card=page.locator('[data-item="3"] .dc-cost');
+      if(role==='breeder'){
+        assert.equal(await page.locator('.dc-saving').count(),0);
+        assert.equal(await money(card.locator('strong')),'300₽');
+        return;
+      }
+      assert.equal(await money(card.locator('strong')),'249₽');
+      assert.equal(await money(card.locator('del')),'300₽');
+      assert.equal(await money(card.locator('.dc-saving')),'−17%');
+      await page.goto(origin+'/catalog?id=3');
+      const pane=page.locator('.dc-pane:not([hidden])');
+      const info=await pane.locator('.dc-promotion').innerText();
+      assert.match(info,/Скидка 17% · Весенняя акция/);
+      assert.match(info,/03.03.2020, 12:34 до 09.09.2099, 16:30 МСК/);
+      assert.equal(await money(pane.locator('.dc-cost del')),'300₽');
+      assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+      await press(pane.locator('.dc-add button'));
+      await pane.locator('.dc-step').waitFor();
+      await page.goto(origin+'/cart');
+      await totals(page,1,249);
+      assert.equal(await money(page.locator('del')),'300₽');
+      await press(page.locator('.shop-buy'));
+      await page.locator('form.df[data-shop]').waitFor();
+      await totals(page,1,249);
+      store.profiles.set('catalog/discounts/v1',{revision:2,campaigns:[{...campaign,stoppedAt:Date.now()}]});
+      await page.goto(origin+'/cart');
+      assert.equal(await money(page.locator('.shop-bar strong')),'300₽');
+      assert.equal(await page.locator('.shop-buy').count(),0);
+      await press(page.getByRole('button',{name:'Принять новые цены'}));
+      await page.locator('.shop-buy').waitFor();
+      await totals(page,1,300);
+      assert.deepEqual(errors,[]);
+    });
 });

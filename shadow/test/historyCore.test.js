@@ -207,7 +207,7 @@ test('Клиент получает сумму и цену из истории. 
   assert.equal(p.items[1].cancelled,true);
   assert.equal(p.reorder.length,1);
   assert.equal(p.reorder[0].p.id,21);
-  assert.equal(p.reorder[0].p.price,55.99);
+  assert.equal(p.reorder[0].p.price,56);
   assert.equal(p.reorder[0].qty,2);
   assert.doesNotMatch(JSON.stringify(p),/private|Примерная|Зимина|7900000|bbbbbbbb/);
   assert.deepEqual(purchases(v,12,snapshot),[]);

@@ -98,6 +98,8 @@ function home({profile,store,index,snapshot,applicationBox,phoneNonce,partial,tr
     main=staffOrders(profile,recent.slice(0,3),phoneNonce);
     shortcut=[
       mismatch&&[mismatch.path+'#invoice','git-compare-arrows','Сверить заказ № '+mismatch.number,'Сумма счёта отличается от заказа'],
+      (admin||role==='lead'&&profile.allowDiscounts!==false)&&['/admin/discounts','shopping-bag','Скидки на товары','Размер, сроки и история изменений'],
+      admin&&profile.accessReviews!=null&&['/access/reviews','shield-check','Помощь со входом · '+profile.accessReviews,'Проверить обращения клиентов'],
       ['/','package',admin?'Все заказы':'Мои заказы','Поиск по клиенту и номеру заказа'],
       profile.reviewAccess===true&&['/applications','file-text','Новые клиенты · '+(profile.applicationCount??0),'Проверить анкеты и назначить менеджера'],
       profile.taskCount!=null&&['/tasks','clipboard-list','Задачи · '+profile.taskCount,'Первый контакт с клиентами'],
@@ -132,7 +134,9 @@ function home({profile,store,index,snapshot,applicationBox,phoneNonce,partial,tr
       <p>${saved?[roles.title(saved.kind),saved.city].filter(Boolean).join(' · '):'Выберите, для кого покупаете, и заполните анкету.'}</p></div></div>`;
     shortcut=[['/club','house','О клубе','Для владельцев и заводчиков']];
   }
+  if(profile.canSetPassword)shortcut.push(['/password','shield-check','Пароль для входа','Задать или изменить пароль']);
   return html`<div class="ll-home" data-home="${role}">
+    ${profile.passwordSaved&&html`<p class="ll-hint" role="status">Пароль сохранён. На других устройствах потребуется войти заново.</p>`}
     ${partial&&html`<p class="ll-hint" role="status">Часть заказов временно недоступна.</p>`}
     ${defaultsSaved&&html`<p class="ll-hint" role="status">Настройки заказов сохранены.</p>`}
     <section class="ll-welcome"><h1>Мой кабинет</h1><p>Добрый день!</p>

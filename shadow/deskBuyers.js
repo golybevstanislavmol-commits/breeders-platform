@@ -125,10 +125,12 @@ function profile(row,archiveService){
   const contact=guest&&row.profile==null&&require('./clients').returning(archiveService?.current(),row.subject,phone);
   const pending=guest&&!row.local&&!row.has_orders&&!contact;
   if(!pending&&!contact&&(!Number.isSafeInteger(row.profile)||row.profile<1))return null;
-  const card=labels.display({subject:row.subject,name,phone,city:row.city,guest,
+  const profile=row.profile&&archiveService?.current()?.users?.get(row.profile);
+  const kind=(profile?.approved&&profile.phone===phone?profile.role:row.kind)==='owner'?'owner':'breeder';
+  const card=labels.display({subject:row.subject,name,phone,city:row.city,guest,kind,
     kennel:row.kennel,site_titles:row.site_titles,...(pending&&{pending:true}),
     ...(row.profile&&row.subject.startsWith('c')&&{profileSubject:'u'+row.profile})});
-  const buyer={name,phone,city:row.city,kind:row.kind==='owner'?'owner':'breeder'};
+  const buyer={name,phone,city:row.city,kind};
   if(contact)Object.assign(buyer,{id:null,contactId:contact.contactId});
   else if(row.profile)buyer.id=row.profile;
   if(row.local)buyer.deskCreated=true;

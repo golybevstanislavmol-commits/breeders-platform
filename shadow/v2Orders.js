@@ -152,20 +152,25 @@ function project({record,channel}){
   return {items:items.sort((a,b)=>a.id-b.id),details,goods,fee,total};
 }
 
-async function catalog(db,items,packages){
+async function catalog(db,items,packages,{activeDiscounts,kind,channel}={}){
   check(Array.isArray(packages),wrongItems);
   const packs=new Map(packages.map(p=>[p.id,p]));
   const {rows}=await db.query(`SELECT id,sku,name,brand,pack,active,(price*100)::bigint AS cents,
       onec_ref,onec_pack,onec_variant,onec_units FROM public.products
     WHERE id=ANY($1::int[]) AND onec_issue IS NULL ORDER BY id FOR SHARE`,[items.map(l=>l.id)]);
   check(rows.length===items.length,wrongItems);
+  const prices=require('./discountPrice');
+  const discounts=activeDiscounts?.()||[];
   for(const [i,l] of items.entries()){
     const p=rows[i],pack=packs.get(l.id),key=[p.onec_ref,p.onec_variant,p.onec_pack,p.onec_units].join('/');
     check(l.id===p.id&&pack&&l.sku===(p.sku||'')&&l.pack===(p.pack||'')&&
       ref(p.onec_ref)&&ref(p.onec_pack)&&variant(p.onec_variant)&&positive(p.onec_units)&&p.onec_units<=1000000&&
       l.packKey===key&&[pack.item,pack.variant,pack.unit,pack.factor].join('/')===key&&
-      pack.cents===Number(p.cents)&&l.base===pack.cents&&
+      (pack.rawCents??pack.cents)===Number(p.cents)&&pack.cents===prices.whole(Number(p.cents))&&
       (l.base>0?p.active:l.manual&&p.sku?.trim()&&![p.sku,p.name].some(v=>/архив|^\s*del[-\s]/i.test(v))),wrongItems);
+    const quoted=prices.quote(discounts,pack,kind,channel);
+    check(l.manual?l.base===pack.cents&&l.unit%100===0:l.unit===quoted.cents,wrongItems);
+    if(!l.manual&&quoted.percent)Object.assign(l,{base_price:pack.cents/100,discountPercent:quoted.percent});
     Object.assign(l,{name:p.name,brand:p.brand,price:l.unit/100});
     if(l.manual)Object.assign(l,{manualPrice:true,base_price:l.base/100});
   }
@@ -268,7 +273,7 @@ async function submit(db,ctx,env=process.env){
       check(existing.request_hash===fingerprint,'Эта форма уже использована для другого заказа. Откройте новую форму.');
       return {id:existing.id,number:existing.number,total_cents:Number(existing.total_cents),duplicate:true};
     }
-    await catalog(db,items,packages);
+    await catalog(db,items,packages,{activeDiscounts:ctx.activeDiscounts,kind:customer.kind,channel});
     const review=await receiving(db,data,actor,env,channel);
     applyBuyer(details,customer);
     const state=await status(db);

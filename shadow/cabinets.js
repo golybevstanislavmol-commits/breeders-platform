@@ -254,26 +254,27 @@ function reviewApplication({session,post,b,send,redirect,applicationBox,intake,c
 }
 
 const smsTime=new Intl.DateTimeFormat('ru-RU',{timeStyle:'medium',timeZone:'Europe/Moscow'});
-function smsChallenge({challenge,token,error,status=200,send,session}){
+function smsChallenge({challenge,token,error,status=200,send,session,signin=false}){
+  const path=signin?(session?'/password':'/access'):'/application';
   const {id,phone,expiresAt,resendAt}=challenge;
   const key=html`${tokenField(token)}<input type="hidden" name="challenge" value="${id}">`;
   return send(status,frame('Подтверждение телефона',html`<div class="cab-application cab-sms">
-    <h1>Подтвердите телефон</h1>
+    <h1>${signin?'Код из СМС':'Подтвердите телефон'}</h1>
     <section class="panel">
       <p>Отправили СМС на номер <strong>+7 ••• ••• ${phone.slice(-4)}</strong>.</p>
-      <form method="post" action="/application">${key}
+      <form method="post" action="${path}">${key}
         ${error&&html`<p role="alert" id="sms-error">${error}</p>`}
         <label>Код из СМС
           <input type="text" name="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}"
             maxlength="6" required placeholder="6 цифр" aria-describedby="${error?'sms-error sms-hint':'sms-hint'}">
         </label>
         <small id="sms-hint">Код действует до ${smsTime.format(expiresAt)} МСК. Никому его не сообщайте.</small>
-        <button name="action" value="verifySms">Подтвердить телефон</button>
+        <button name="action" value="verifySms">${signin&&!session?'Войти':'Подтвердить телефон'}</button>
       </form>
-      <form method="post" action="/application">${key}
+      <form method="post" action="${path}">${key}
         <small>Повторная отправка доступна с ${smsTime.format(resendAt)} МСК.</small>
         <button class="quiet" name="action" value="resendSms">Отправить код ещё раз</button>
-        <button class="quiet" name="action" value="cancelSms">${session?'Вернуться к анкете':'Изменить номер'}</button>
+        <button class="quiet" name="action" value="cancelSms">${session?(signin?'Отмена':'Вернуться к анкете'):'Изменить номер'}</button>
       </form>
     </section>
   </div>`,session?.token,false,session?.role,{},'apply'));
@@ -281,7 +282,7 @@ function smsChallenge({challenge,token,error,status=200,send,session}){
 
 function application({session,post,b,send,redirect,applicationBox,notification,phoneNonce}){
   b??={};
-  const {anonymous,profile,submit}=applicationBox||{};
+  const {anonymous,profile,submit,verifiedPhone}=applicationBox||{};
   if(!anonymous&&session.role!=='applicant')return send(403);
   const submitted=applicationBox.get();
   const sessionOnly=applicationBox.sessionOnly;
@@ -302,7 +303,7 @@ function application({session,post,b,send,redirect,applicationBox,notification,p
       </section>
     </div>`,session.token,false,session.role));
   }
-  const needsSms=!!submit&&!submitted;
+  const needsSms=!!submit&&!submitted&&!verifiedPhone;
   // Never display a private notification address in staff review.
   const correcting=!sessionOnly&&(submit?submitted?.status==='clarify':submitted?.status==='rejected');
   const editing=!!profile&&submitted?.status==='pending';
@@ -311,7 +312,7 @@ function application({session,post,b,send,redirect,applicationBox,notification,p
   const fixed=roles.shopper(profile?.intended)?profile.intended:profile&&submitted?.kind;
   const lockedName=profile?.name?.trim();
   const name=lockedName||(!post&&editable?submitted.name||'':b.name||'').trim().replace(/ +/g,' ');
-  const phone=profile?.phone||b.phone||'';
+  const phone=profile?.phone||verifiedPhone||b.phone||'';
   let error;
   const input=!post&&editable?submitted:b;
   const question=note(input.question);
@@ -338,9 +339,9 @@ function application({session,post,b,send,redirect,applicationBox,notification,p
     const number=submit&&require('./deskPhone').normalize(phone);
     if(submit&&(!name||name.length>120||/[<>\p{Cc}\p{Cf}]/u.test(name)))error='Укажите имя и фамилию.';
     else if(submit&&!require('../src/phones').mobile(number))error='Укажите российский мобильный номер в формате +7 (9XX) XXX-XX-XX.';
-    else if(anonymous&&(!b.password||b.password.trim().length<8))
+    else if(anonymous&&(!verifiedPhone||b.password)&&(!b.password||b.password.trim().length<8))
       error='Введите не менее 8 символов без учёта пробелов по краям.';
-    else if(anonymous&&Buffer.byteLength(b.password)>72)
+    else if(anonymous&&Buffer.byteLength(b.password||'')>72)
       error='Пароль слишком длинный. Используйте до 72 латинских или 36 русских букв.';
     else if(submit&&invalidNote(question))error='Комментарий должен содержать не более 500 символов без служебных знаков.';
     else if(!data.kind||!data.pet)error='Выберите роль и вид питомца.';
@@ -376,11 +377,11 @@ function application({session,post,b,send,redirect,applicationBox,notification,p
         ${fixed?html`${!editing&&html`<p>Роль · ${kinds[fixed]}</p>`}<input type="hidden" name="kind" value="${fixed}">`:choice('kind','Кто вы?',kinds,data.kind)}
         ${submit&&(!editing||!lockedName)&&html`<label>Имя и фамилия<input type="text" ${lockedName?'readonly':html`name="name" required autocomplete="name"`}
           value="${name}" maxlength="120"></label>`}
-        ${submit&&!editing&&html`<label>Телефон<input type="tel" ${anonymous?html`name="phone" data-phone="number" inputmode="tel" placeholder="+7 (999) 000-00-00" autocomplete="tel" required`:'readonly'}
+        ${submit&&!editing&&html`<label>${verifiedPhone?'Телефон подтверждён':'Телефон'}<input type="tel" ${anonymous&&!verifiedPhone?html`name="phone" data-phone="number" inputmode="tel" placeholder="+7 (999) 000-00-00" autocomplete="tel" required`:'readonly'}
           value="${phone}"></label>`}
         ${anonymous&&html`<label>Пароль для входа
-          <input type="password" name="password" autocomplete="new-password" minlength="8" maxlength="72" required>
-          <small>От 8 символов. После регистрации вы сможете войти по телефону и паролю.</small>
+          <input type="password" name="password" autocomplete="new-password" minlength="8" maxlength="72" ${!verifiedPhone&&'required'}>
+          <small>${verifiedPhone?'Необязательно. Можно входить по СМС.':'От 8 символов. После регистрации вы сможете войти по телефону и паролю.'}</small>
         </label>`}
         ${fixed!=='owner'&&html`<label class="cab-kennel">Название питомника <small>Обязательно для заводчика</small>
           <input name="kennel" maxlength="80" value="${data.kennel}" placeholder="Северная звезда"></label>`}

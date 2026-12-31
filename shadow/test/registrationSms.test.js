@@ -93,6 +93,64 @@ test('Registration challenges in V2 with a simulated SMSC',async t=>{
     assert.equal((await row()).digest,null);
   });
 
+  await t.test('Access and registration stay isolated on the same phone and browser',async()=>{
+    await db.query("INSERT INTO public.settings(key,value) VALUES('sms_templates',$1)",
+      [JSON.stringify({register:'Регистрация {code}',recover:'Доступ {code}'})]);
+    const access={binding,ip,purpose:'access'};
+    const proof={account:'opaque-account-binding'};
+    const send={...access,phone,form:proof};
+    await assert.rejects(service.issue({...send,purpose:'unknown'}),error(409));
+    const registration=await service.issue(issue);
+    const registrationCode=code(),reg={id:registration.id,binding,ip};
+    assert.equal(sent.at(-1).body.get('mes'),'Регистрация '+registrationCode);
+    await assert.rejects(service.issue({...send,binding:'other'}),error(429));
+    await assert.rejects(service.issue({...send,phone:'+79000000008'}),error(429));
+    now+=60_000;
+    const challenge=await service.issue(send),accessCode=code();
+    const input={...access,id:challenge.id};
+    assert.equal(sent.at(-1).body.get('mes'),'Доступ '+accessCode);
+    assert.notEqual(accessCode,registrationCode);
+    assert.ok(!Buffer.from((await row()).payload).includes(Buffer.from(proof.account)));
+    assert.deepEqual(await service.read(input),challenge);
+    for(const wrong of [{...reg,purpose:'access'},{...input,purpose:undefined},
+        {...input,binding:'other'},{...input,identity:'other'}]){
+      await assert.rejects(service.read(wrong),error(409));
+      await assert.rejects(service.resend(wrong),error(409));
+      await assert.rejects(service.verify({...wrong,code:wrong.id===reg.id?registrationCode:accessCode},assert.fail),error(409));
+      await service.cancel(wrong);
+    }
+    await assert.rejects(service.verify({...input,code:registrationCode},assert.fail),error(400));
+    await assert.rejects(service.verify({...reg,code:accessCode},assert.fail),error(400));
+    now+=60_000;
+    const next=await service.resend({...input,phone:'+79000000008',form:{account:'changed'}});
+    assert.notEqual(code(),accessCode);
+    assert.equal(sent.at(-1).body.get('mes'),'Доступ '+code());
+    assert.equal(sent.at(-1).body.get('phones'),phone.slice(1));
+    await assert.rejects(service.read(input),error(409));
+    const verify=()=>service.verify({...access,id:next.id,code:code()},async(_,data)=>data);
+    assert.deepEqual(await verify(),{phone,identity:null,form:proof});
+    await assert.rejects(verify(),error(409));
+    assert.deepEqual(await service.verify({...reg,code:registrationCode},async(_,data)=>data.form),form);
+  });
+
+  await t.test('Access supports an optional account, independent cancellation and shared attempt limits',async()=>{
+    const access={binding,ip,purpose:'access'};
+    const reg={binding,id:(await service.issue(issue)).id};
+    for(let i=0;i<3;i++)await assert.rejects(service.verify({...reg,code:'000000'},assert.fail),error(400));
+    now+=60_000;
+    const cancel={...access,id:(await service.issue({...access,phone})).id};
+    await service.cancel(cancel);
+    await assert.rejects(service.read(cancel),error(409));
+    assert.equal((await service.read(reg)).id,reg.id);
+    now+=60_000;
+    const input={...access,id:(await service.issue({...access,phone})).id,code:'000000'};
+    await assert.rejects(service.verify(input,assert.fail),error(400));
+    await assert.rejects(service.verify(input,assert.fail),error(429));
+    now+=60_000;
+    await assert.rejects(service.issue(issue),error(429));
+    await assert.rejects(service.issue({...access,phone}),error(429));
+  });
+
   await t.test('Rate limits and failed attempts survive code changes and new browsers',async()=>{
     const first=await service.issue(issue);
     const old=code();

@@ -32,7 +32,7 @@ test('Каталог группирует фасовки. В подборе ка
   for(const kind of ['breeder','owner']){
     const byCode=search(s,kind,{q:'k-1,5 КГ'});
     assert.deepEqual(ids(byCode),[1]);
-    assert.equal(byCode.list[0].price,870.5);
+    assert.equal(byCode.list[0].price,871);
     assert.deepEqual(byCode.list[0].variants.map(p=>p.id),[1,2]);
     for(const filter of [{pack:'1,5 кг'},{pmax:900},{photo:'yes',pmin:1000}]){
       const picked=search(s,kind,filter).list.find(p=>p.variant_group===3);

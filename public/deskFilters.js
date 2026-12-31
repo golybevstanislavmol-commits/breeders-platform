@@ -1,7 +1,7 @@
 'use strict';
 // Панель хранит только условия подбора. Поиск и «Показать ещё» читают один
 // набор параметров, а несохранённый выбор в окне не влияет на выдачу.
-window.deskFilters = function ({el, node, button, request, orderWarehouse, stores, change}) {
+window.deskFilters = function ({el, node, button, request, orderWarehouse, stores, priceKind, change}) {
   const dialog = document.getElementById('df-filters');
   const panel = dialog.querySelector('form');
   const groups = panel.querySelector('.df-filter-groups');
@@ -42,6 +42,8 @@ window.deskFilters = function ({el, node, button, request, orderWarehouse, store
     p.set('browse', '1');
     p.set('q', input.value.trim());
     p.set('sort', sort.value);
+    const kind=priceKind?.();
+    if (kind && (p.has('pmin') || p.has('pmax') || ['cheap','expensive'].includes(sort.value))) p.set('priceKind',kind);
     if (available.checked && orderWarehouse.value) p.set('available', orderWarehouse.value);
     return p;
   }

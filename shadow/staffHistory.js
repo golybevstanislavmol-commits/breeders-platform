@@ -29,10 +29,11 @@ function draftEntry(index,record){
 // snapshot: that would make them visible to other staff and to shoppers.
 function entry(index,r,summary){
   const d={...r.details};
-  const contact=r.user_id===null&&r.channel==='desk'&&
-    require('./clients').contact(index,d.buyerSubject,normalize(d.buyer_phone));
-  const user=contact||index.cards.get(r.user_id);
-  const linked=user&&user.phone&&user.phone===normalize(d.buyer_phone)&&
+  const phone=normalize(d.buyer_phone),deskContact=r.user_id===null&&r.channel==='desk';
+  const account=deskContact&&index.contactAccount?.(phone);
+  const contact=deskContact&&!account&&require('./clients').contact(index,d.buyerSubject,phone);
+  const user=account?account.matchedContact===d.buyerSubject&&account:contact||index.cards.get(r.user_id);
+  const linked=user&&user.phone&&user.phone===phone&&(!d.kind||d.kind===r.kind)&&
     (!user.role||user.role===r.kind)&&(!user.blocked||user.guest&&user.staffOnly);
   const buyer=linked?{id:user.id,phone:user.phone,name:user.name||d.buyerName,city:user.city,
     desk_guest:!!user.guest}:{unavailable:true};

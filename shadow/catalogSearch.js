@@ -46,6 +46,10 @@ function prepare(snapshot,report={}){
   return cached;
 }
 const cache=snapshot=>caches.get(snapshot)||(snapshot.stale&&caches.get(snapshot.products))||prepare(snapshot);
+// Share text indexes and admin filter settings but never a priced list.
+function inherit(source,copy){
+  caches.set(copy,{...cache(source),scopes:new Map()});
+}
 const settings=snapshot=>cache(snapshot).facets.settings();
 const configure=(snapshot,rows=[])=>cache(snapshot).facets.configure(rows);
 const facetsOf=(snapshot,id)=>cache(snapshot).facets.standard.get(id);
@@ -212,5 +216,5 @@ function suggest(snapshot,kind,input,stocks,warehouseId){
   const products=list.slice(0,6).map(p=>({...card(p),...(p.variants&&{variants:p.variants.map(card)})}));
   return {items,products,total:list.length};
 }
-module.exports={search,suggest,select,groups,fieldsFor,prepare,popularity,parse,productNavigation,
+module.exports={search,suggest,select,groups,fieldsFor,prepare,inherit,popularity,parse,productNavigation,
   settings,configure,facetsOf,detailFeatures,detailKey,featureKey:catalogFacets.featureKey};

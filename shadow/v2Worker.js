@@ -165,6 +165,12 @@ async function handle(job){
   if(version!==job.version){await refresh(job.rows);version=job.version}
   await db.query('BEGIN');
   try{
+    // These adjustments exist only in the isolated price calculation.
+    for(const {id,from,to} of job.desk?.overrides||[]){
+      if(!Number.isSafeInteger(to)||to<=0||!job.desk.fields['qty_'+id])throw Error('rate');
+      const r=await db.query('UPDATE sku_prices SET cents=$1 WHERE product_id=$2 AND cents=$3',[to,id,from]);
+      if(!r.rowCount)throw Error('rate_changed');
+    }
     if(job.customer){
       const result=await purchase(job);
       await db.query('ROLLBACK');
@@ -188,13 +194,6 @@ async function handle(job){
       job.buyer={...job.buyer,id};
     }
     await customer(job.buyer);
-    // A manager can override an existing rate for this order only. Apply it to
-    // this isolated transaction so the complete V2 calculation sees that rate.
-    for(const {id,from,to} of job.desk?.overrides||[]){
-      if(!Number.isSafeInteger(to)||to<=0||!job.desk.fields['qty_'+id])throw Error('rate');
-      const r=await db.query('UPDATE sku_prices SET cents=$1 WHERE product_id=$2 AND cents=$3',[to,id,from]);
-      if(!r.rowCount)throw Error('rate_changed');
-    }
     const {model,...out}=job.desk?await place(job):await run(job);
     await db.query(job.desk?'ROLLBACK':'COMMIT');
     return out;

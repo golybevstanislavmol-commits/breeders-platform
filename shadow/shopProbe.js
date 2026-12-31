@@ -18,6 +18,7 @@ async function check({desk,status,catalog}){
     const state=status(),snapshot=catalog();
     ensure(!state.training&&state.owner&&state.matched&&state.readOnly&&snapshot?.readOnly&&!snapshot.stale);
     step='catalog';
+    ensure(snapshot.products.every(p=>p.owner%100===0&&p.breeder%100===0));
     const pack=snapshot.products.find(p=>String(p.sku)===sku&&p.linked&&p.owner>0&&p.breeder>0);
     ensure(pack?.pack);
     const id=String(pack.id);
@@ -117,7 +118,7 @@ async function check({desk,status,catalog}){
           dates.every(day=>block.includes('<time datetime="'+day+'">до '+day.split('-').reverse().join('.')+'</time>')));
         expiry.checked++;
       }
-      const unit=pack[kind];
+      let unit=pack[kind];
       ensure(token&&card?.includes('Арт. '+sku)&&card.includes('action="/cart/add"')&&
         card.includes('<strong>'+rub(unit)+'</strong>')&&card.includes('<dt>'+city+'</dt>')&&
         card.includes(count.toLocaleString('ru-RU')+' шт.</dd>'));
@@ -140,6 +141,17 @@ async function check({desk,status,catalog}){
         ensure(empty.includes('data-cart-count="0"'));
       }
       const fields={token,kind,id};
+      if(!preview){
+        // Confined to this in-memory store, including the draft and repeat.
+        const campaign={id:'probe',name:'Проверка цены',start:now-60000,end:now+3600000,
+          roles:[kind],channels:['shop'],items:[{id:pack.id,pack:pack.pack,sku}],percent:17};
+        store.profiles.set('catalog/discounts/v1',{revision:1,campaigns:[campaign]});
+        const detail=await visit('discount',url+'&id='+id);
+        const price=Math.ceil(unit*83/10000)*100;
+        ensure(detail.includes('<strong>'+rub(price)+'</strong>')&&detail.includes('Скидка 17% · Проверка цены')&&
+          detail.includes('<del data-before="'+unit+'">'+rub(unit)+'</del>'));
+        unit=price;
+      }
       const added=await visit('added','/cart/add',fields,null,{'x-ll-catalog':'action'});
       ensure(added.includes('data-dc-fragment="action"')&&added.includes('data-cart-count="1"')&&
         added.includes('data-actions="'+id+'"')&&added.includes('data-cart-total="'+rub(unit)+'"'));
@@ -241,9 +253,10 @@ async function check({desk,status,catalog}){
       ensure(removed.includes('Корзина пуста')&&removed.includes('data-cart-count="0"')&&!removed.includes('shop-notice'));
       const cleared=await visit('cleared','/cart');
       ensure(cleared.includes('Корзина пуста')&&!cleared.includes('Перенесено позиций'));
+      if(!preview)store.profiles.set('catalog/discounts/v1',{revision:2,campaigns:[]});
       await visit('logout','/logout',{token},'/');
       return {sku,city,quantity,...(group&&!preview&&{group:group.boxSize,pieces:group.boxSize*2+1}),method:shipping.method,authenticated:true,resumed:true,renewed:true,search:true,stock:true,added:true,updated:true,
-        totals:true,checkout:true,addressBook:true,notificationEmail:true,receipt:true,empty:true,repeat:true,noticeCleared:true,logout:true};
+        wholePrices:true,discount:!preview,totals:true,checkout:true,addressBook:true,notificationEmail:true,receipt:true,empty:true,repeat:true,noticeCleared:true,logout:true};
     }
     async function both(kind){
       // First exercise "Войти как" without an issued account. Once issued,

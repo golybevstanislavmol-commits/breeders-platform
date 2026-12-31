@@ -87,7 +87,8 @@ async function create(env,{archiveService,store,smsRequest,connect=work=>databas
   }
   async function submit({snapshot,...ctx}){
     if(!last.enabled)throw Object.assign(Error('Приём заказов ещё не открыт. Состав и выбранные товары сохранены в форме.'),{public:true});
-    const saved=await connect(db=>orderWriter.submit(db,{...ctx,archiveService,packages:forCheckout(snapshot)},env));
+    const saved=await connect(db=>orderWriter.submit(db,{...ctx,archiveService,packages:forCheckout(snapshot),
+      activeDiscounts:()=>require('./discountPrice').active(store)},env));
     return {...saved,path:'/v2/orders/'+ctx.key};
   }
   const staffHistory=(scope,index)=>scope&&index?connect(db=>receipts.staffHistory(db,scope,index,env)):Promise.resolve(index);
@@ -97,12 +98,14 @@ async function create(env,{archiveService,store,smsRequest,connect=work=>databas
   const loadChange=(scope,key)=>connect(db=>changes.load(db,scope,key,env,last.enabled));
   async function saveChange({snapshot,...ctx}){
     if(!last.enabled)throw Object.assign(Error('Приём изменений временно остановлен.'),{public:true});
-    return connect(db=>changes.save(db,{...ctx,archiveService,...(snapshot&&{packages:forCheckout(snapshot)})},env));
+    return connect(db=>changes.save(db,{...ctx,archiveService,
+      ...(snapshot&&{packages:forCheckout(snapshot)})},env));
   }
   const payment=ctx=>last.enabled?paymentPage(ctx,connect,bank):ctx.send(404);
   const sms=registrationSms.create({connect,env,request:smsRequest});
   const intake=require('./clientIntake').create({connect,env,archiveService,sms});
   const tasks=require('./staffTasks').create({connect,env,archiveService,store});
-  return {intake,sms,tasks,start,health:()=>({...last,inspection}),submit,staffHistory,buyerHistory,receipt,payment,loadChange,saveChange};
+  const smsAccess=sms.enabled&&require('./smsAccess').create({connect,env,archiveService,sms});
+  return {intake,sms,smsAccess,tasks,start,health:()=>({...last,inspection}),submit,staffHistory,buyerHistory,receipt,payment,loadChange,saveChange};
 }
 module.exports={create};

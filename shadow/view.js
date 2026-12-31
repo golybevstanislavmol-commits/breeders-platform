@@ -109,10 +109,10 @@ function modeBadge(training) {
 
 const phoneMask = nonce => nonce && html`<script src="/deskPhone.js" nonce="${nonce}" defer></script>`;
 
-function login({error=false,training,catalogKind,review,resume,phoneNonce,working=false,identifier,intake=false}={}) {
+function login({error=false,training,catalogKind,review,resume,phoneNonce,working=false,identifier,intake=false,smsAccess=false}={}) {
   const retry=error&&identifier&&identifier.length<=80;
   const local=!working&&review&&review!=='admin',live=training===false,phoneOnly=review==='admin'||training===true;
-  const staff=working&&(roles.manager(review)||catalogKind==='manager');
+  const staff=working&&(roles.manager(review)||catalogKind==='manager'||resume==='/admin/discounts');
   return frame('Вход',html`<section class="panel login">
     <div class="ll-bubble">${icon('user-round',26)}</div>
     <h1>${live?(review==='admin'?'Вход администратора':'Вход в ЛигаЛап'):'Закрытый доступ'}</h1>
@@ -124,6 +124,8 @@ function login({error=false,training,catalogKind,review,resume,phoneNonce,workin
     ${resume==='/preview'&&html`<p class="catalog-destination">Выбор кабинета</p>`}
     ${resume&&/^\/admin\/(delivery|checkout)/.test(resume)&&html`<p class="catalog-destination">Логистика · Зоны, тарифы, рейсы и самовывоз</p>`}
     ${resume==='/admin/catalog-filters'&&html`<p class="catalog-destination">Фильтры и характеристики каталога</p>`}
+    ${resume==='/admin/discounts'&&html`<p class="catalog-destination">Скидки на товары</p>
+      <p>Управление скидками доступно администратору и главному менеджеру.</p>`}
     ${resume==='/history/review'&&html`<p class="catalog-destination">Связать заказы с клиентами</p>`}
     ${resume==='/history/report'&&html`<p class="catalog-destination">Продажи по менеджерам</p>
       <p>Отчёт доступен только главному менеджеру и администратору.</p>`}
@@ -146,6 +148,8 @@ function login({error=false,training,catalogKind,review,resume,phoneNonce,workin
       ${error&&html`<p role="alert">Войти не удалось. Проверьте логин, пароль и выбранный кабинет.</p>`}
       <button ${live&&!catalogKind&&!resume&&html`name="start" value="account"`}>Войти</button>
     </form>${!local&&phoneMask(phoneNonce)}
+    ${smsAccess&&!staff&&review!=='admin'&&html`<div class="cab-sms-entry"><strong>Уже покупали или забыли пароль?</strong>
+      <a class="quiet" href="/access">Получить доступ по СМС</a></div>`}
     ${intake&&!staff&&review!=='admin'&&html`<a class="switch-roles" href="/application">Подать заявку на вступление в клуб</a>`}
   </section>`);
 }

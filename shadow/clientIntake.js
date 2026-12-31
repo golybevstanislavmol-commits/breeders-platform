@@ -165,10 +165,15 @@ function create({connect,env,archiveService,sms}){
       (kind!=='breeder'||kennel)&&email!==null,'Проверьте поля заявки.');
     const form={kind,pet,name,phone,city,kennel,breeds,email,question:clean(data.question,500),consent};
     if(!session){
-      check(typeof data.password==='string'&&data.password.trim().length>=8&&Buffer.byteLength(data.password)<=72,
+      const verified=context?.verifiedPhone===phone;
+      check(verified&&!data.password||typeof data.password==='string'&&data.password.trim().length>=8&&Buffer.byteLength(data.password)<=72,
         'Пароль должен содержать от 8 символов и до 72 байт.');
       if(await run(db=>reserved(db,phone)))return {};
-      form.passwordHash=await require('bcryptjs').hash(data.password,11);
+      form.passwordHash=data.password?await require('bcryptjs').hash(data.password,11):'!';
+      if(verified)return run(async db=>{
+        await db.query('SELECT pg_advisory_xact_lock(915345, 2)');
+        return register(db,phone,form);
+      });
     }else{
       form.correction=data.correction;
       form.contactRevision=context?.contactRevision;
@@ -212,6 +217,11 @@ function create({connect,env,archiveService,sms}){
         await recordConsent(db,existing.id,form.consent,'legacy');
         return {identity:session.identity};
       }
+      return register(db,phone,form);
+    });
+  }
+  async function register(db,phone,form){
+      requireCurrent(form.consent);
       check(form.phone===phone&&form.passwordHash&&!form.correction&&!form.legacyId,changed);
       if(await reserved(db,phone))return {};
       const prior=await one(db,`SELECT id FROM public.users WHERE desk_guest AND phone=substr($1,2)
@@ -220,7 +230,6 @@ function create({connect,env,archiveService,sms}){
         SELECT coalesce($1::int,${nextId}),$2,$3,$4,$5,$6,$7 RETURNING id,epoch AS access_epoch`,
         [prior?.id,phone,form.passwordHash,form.name,form.city,form.kennel,form.kind]);
       return save(db,form,u,access.applicantIdentity(u.id,u.access_epoch));
-    });
   }
   async function save(db,form,u,identity,verifiedAt=new Date()){
     const {phone,name,city,kennel,kind,breeds,pet,email,question,correction}=form;
@@ -320,4 +329,4 @@ function create({connect,env,archiveService,sms}){
   }
   return {createGuest,profile,submit,requestSms,verifySms,list,count,decide};
 }
-module.exports={install,create,fromOrder};
+module.exports={install,create,fromOrder,nextId};

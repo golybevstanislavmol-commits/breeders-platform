@@ -124,7 +124,7 @@ test('Формы магазина и отдела → штатный расчё�
     const card=await checkReceipt(client,client.key,'KM-000101');
     assert.ok(card.includes(phone(4)));
     assert.match(card,/name="ref" value="v101"/);
-    assert.match(card,/300,15 ₽/);
+    assert.match(card,/301 ₽/);
     const list=(await client.go('/purchases')).body;
     assert.ok(list.includes(result.location));
     assert.match(list,/Заказ № 101/);
@@ -149,7 +149,7 @@ test('Формы магазина и отдела → штатный расчё�
     const result=await owner.go('/checkout',{...form,date,slot:'9:00–14:00',who:'me',expected_delivery:'250'});
     assert.equal(result.location,'/v2/orders/'+owner.key,result.body?.match(/role="alert">([^<]+)/)?.[1]);
     const html=await checkReceipt(owner,owner.key,'KM-000102');
-    assert.match(html,/Тестовая, 2, кв. 7/);assert.match(html,/550,15 ₽/);
+    assert.match(html,/Тестовая, 2, кв. 7/);assert.match(html,/551 ₽/);
     assert.match(html,/250 ₽/);assert.match(html,/9:00–14:00/);assert.doesNotMatch(html,/без доставки/);
     const {details}=await one('SELECT details FROM v2.orders WHERE id=102');
     assert.equal(details.date,date);
@@ -190,15 +190,15 @@ test('Формы магазина и отдела → штатный расчё�
     assert.equal(await count(),3);
   });
   await t.test('Отдел. Ручное изменение существующей цены, другой получатель и оплачиваемая доставка',async()=>{
-    const key=await deskOrder({lines:JSON.stringify([{id:32,sku:'22111111',qty:2,price:300.15,customPrice:'310,25'}]),
+    const key=await deskOrder({lines:JSON.stringify([{id:32,sku:'22111111',qty:2,price:301,customPrice:'310,25'}]),
       method:'courier',city:'Москва',street:'Пример, 10',date:require('../../src/delivery/runs').moscowDay(1),
       onec_comment:'Только отделу',onec_delivery:'Только курьеру',
       who:'other',r_name:'Доверенное лицо',r_phone:phone(10),expected_delivery:'250'});
     const page=await checkReceipt(staff,key,'KM-000104');
-    assert.match(page,/Доверенное лицо/);assert.match(page,/870,5 ₽/);
+    assert.match(page,/Доверенное лицо/);assert.match(page,/872 ₽/);
     assert.match(page,/Только отделу/);assert.match(page,/Только курьеру/);
     const received=await checkReceipt(client,key,'KM-000104');
-    assert.match(received,/Доверенное лицо/);assert.match(received,/870,5 ₽/);
+    assert.match(received,/Доверенное лицо/);assert.match(received,/872 ₽/);
     assert.doesNotMatch(received,/Только отделу|Только курьеру|Комментарий к заказу|Менеджер 1С/);
     assert.equal((await one('SELECT count(*)::int n FROM public.orders')).n,2);
     assert.equal((await one('SELECT price FROM public.products WHERE id=32')).price,300.15);
@@ -217,11 +217,11 @@ test('Формы магазина и отдела → штатный расчё�
     assert.equal((await client.go('/checkout')).status,409);
     assert.equal((await client.go('/cart',{action:'repeatPurchase',ref:'v104'})).location,'/cart');
     assert.equal(client.session.shop.lines.get(32).qty,2);
-    assert.equal(client.session.shop.lines.get(32).unit,30015);
+    assert.equal(client.session.shop.lines.get(32).unit,30100);
     assert.equal(await count(),4);
   });
   await t.test('Новый клиент в первом заказе, та же карточка при следующем выборе',async()=>{
-    const lines=JSON.stringify([{id:32,sku:'22111111',qty:2,price:300.15}]);
+    const lines=JSON.stringify([{id:32,sku:'22111111',qty:2,price:301}]);
     const key=await deskOrder({subject:'new',name:'Новый клиент',phone:phone(20),kennel_names:'Полярная звезда',lines});
     const customer=await one('SELECT * FROM v2.desk_clients WHERE phone=$1',[phone(20)]);
     assert.equal(customer.manager,2);
@@ -231,7 +231,7 @@ test('Формы магазина и отдела → штатный расчё�
     assert.equal(saved.user_id,customer.id);
     assert.equal(saved.details.buyerSubject,'u'+customer.id);
     assert.equal(saved.details.buyer_phone,phone(20));
-    assert.equal(Number(saved.total_cents),60030);
+    assert.equal(Number(saved.total_cents),60200);
     const {items,conflict}=await desk.buyers.clients({q:phone(20),full:phone(20),ids:[],number:''});
     assert.equal(conflict,true);
     assert.equal(items.length,1);

@@ -355,7 +355,7 @@ test('Новый клиент получает заказ с ценами, ду�
   assert.equal(trial.buyerSubject,undefined);
   assert.equal(trial.phone,phone);
   assert.equal(trial.details.kennel,'Питомник; Другой');
-  assert.equal(trial.total,14371.25);
+  assert.equal(trial.total,14372);
   assert.equal(desk.checks.length,1);
   assert.equal(store.trials().length,1);
   assert.deepEqual(store.get('42'),before);
@@ -398,7 +398,7 @@ test('Карточка нового клиента создаётся один �
   assert.equal(key,body.key);
   assert.equal(record.buyerSubject,'new');
   assert.equal(record.details.onec_manager_id,manager.id);
-  assert.equal(record.total,14371.25);
+  assert.equal(record.total,14372);
   assert.equal(store.trial(key).buyerSubject,'u333');
   assert.equal(submitted.length,0);
   active=true;
@@ -424,10 +424,10 @@ test('Нативная форма и расчёт V2 сохраняют смеш
   assert.equal(desk.checks.length,1);
   assert.equal(store.trials().length,1);
   const [result]=store.trials();
-  assert.equal(result.total,14371.25);
+  assert.equal(result.total,14372);
   assert.match(result.details.address,/Пример, 42/);
   const line=result.items.find(i=>i.sku===manual.sku);
-  assert.equal(line.unit,801725);
+  assert.equal(line.unit,801800);
   assert.equal(line.manual,true);
   assert.equal(line.base_price,0);
   assert.deepEqual(line.seriesChoice,[{key:lot.key,label:lot.label,packs:1}]);
@@ -534,12 +534,12 @@ test('Правка обычной цены действует только в к
   await rejected(await visit(newPath,{...body,expected_offer:'old'}));
   const url=await saved(await visit(newPath,body));
   const first=store.trial(url.split('/').pop());
-  assert.equal(first.total,12000.2);
+  assert.equal(first.total,12002);
   assert.equal(first.items[0].base_price,6354);
   assert.equal(first.items[0].manual,true);
   const again=await (await visit(base+'/new?repeat='+first.id)).text();
   assert.match(again,/6354/);
-  assert.doesNotMatch(again,/6000[.,]1|customPrice|previousPrice/);
+  assert.doesNotMatch(again,/6001|customPrice|previousPrice/);
   const next=await saved(await visit(newPath,order(await form())));
   assert.equal(store.trial(next.split('/').pop()).total,6354);
 });
@@ -577,7 +577,7 @@ test('Изменение обновляет только свою пробу и 
     assert.match(view,/Черновик заказа · Версия 1/);
     assert.doesNotMatch(view,/тенев|пробны/i);
     assert.match(view,/Сохранить изменения/);
-    assert.match(view,/8017,25/);
+    assert.match(view,/8018/);
     const key=view.match(/name="key" value="([^"]+)"/)[1];
     return {...order({token:f.token,key},[{...manual,qty:2}]),repeat_id:id};
   };
@@ -590,8 +590,8 @@ test('Изменение обновляет только свою пробу и 
   assert.equal(store.trials().length,1);
   const current=store.trial(id);
   assert.equal(current.version,2);
-  assert.equal(current.total,16034.50);
-  assert.equal(current.previousTotal,8017.25);
+  assert.equal(current.total,16036);
+  assert.equal(current.previousTotal,8018);
   assert.equal(current.buyerSubject,'u27');
   assert.deepEqual(store.get('42'),before);
 });
@@ -733,7 +733,7 @@ test('Заявка без цен после одобрения использу�
   const result=store.trial(path.split('/').pop());
   assert.equal(result.buyerSubject,card.subject);
   assert.equal(result.repeatedFrom,request.key);
-  assert.equal(result.total,1111*3+8017.25*2);
+  assert.equal(result.total,1111*3+8018*2);
   assert.equal(result.details.orderWarehouse,other);
   assert.deepEqual(result.items.find(l=>l.id===2).seriesChoice,[{key:series.key,label:series.label,packs:2}]);
   assert.equal(store.trials().length,2);

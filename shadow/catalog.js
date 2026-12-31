@@ -3,6 +3,7 @@ const {photos,cover}=require('./catalogPhotos');
 // Private data for the isolated V2 database. Never serialize 1C identities
 // into a storefront, readiness response or any browser payload.
 const packages=new WeakMap();
+const {whole}=require('./discountPrice');
 const boxes=require('./catalogBoxes');
 const ready=snapshot=>!!snapshot?.readOnly&&!snapshot.stale&&packages.has(snapshot);
 function forCheckout(snapshot){
@@ -28,7 +29,7 @@ function build(report,source,now){
       typeof pair[0]==='string'&&typeof pair[1]==='string').map(pair=>pair.slice(0,2)):[];
     const boxSize=boxes.size(row);
     return {id,brand,name,pack,sku,barcode,category,pet,description,variant_group,in_stock,features,...(boxSize&&{boxSize}),
-      cover:cover(row),photos:photos(row),breeder:cents,owner:cents,linked:row.linked===true};
+      cover:cover(row),photos:photos(row),breeder:whole(cents),owner:whole(cents),linked:row.linked===true};
   });
   const at=new Date(now).toISOString();
   const excluded=(report.excluded||[]).map(({sku,brand,name,pack,active,priced,linked,illustrated})=>
@@ -38,7 +39,7 @@ function build(report,source,now){
   const linked=r=>r.linked&&r.onec_ref&&r.onec_pack&&r.onec_units>0;
   const unpriced=(report.excluded||[]).filter(p=>p.unpriced&&linked(p));
   packages.set(snapshot,[...report.rows.filter(linked),...unpriced].map(p=>({
-    id:p.id,sku:p.sku,brand:p.brand,name:p.name,pack:p.pack,cents:Number(p.cents||0),
+    id:p.id,sku:p.sku,brand:p.brand,name:p.name,pack:p.pack,cents:whole(Number(p.cents||0)),rawCents:Number(p.cents||0),
     barcode:p.barcode,category:p.category,pet:p.pet,features:p.features,cover:cover(p),
     variant_group:p.variant_group,in_stock:p.in_stock,
     active:p.active??true,item:p.onec_ref,variant:p.onec_variant,unit:p.onec_pack,factor:p.onec_units
@@ -88,4 +89,10 @@ function skuCounts(s,query){
       illustrated:shown.filter(p=>p.cover).length+hidden.filter(p=>p.illustrated).length};
   });
 }
-module.exports={build,summary,mediaSample,skuCounts,forCheckout,ready};
+function withPrices(source,products){
+  const copy={...source,products};
+  packages.set(copy,forCheckout(source));
+  require('./catalogSearch').inherit(source,copy);
+  return copy;
+}
+module.exports={build,summary,mediaSample,skuCounts,forCheckout,ready,withPrices};

@@ -5,6 +5,8 @@ const fs=require('node:fs');
 const views=require('./view');
 const acting=require('./acting');
 const roles=require('./roles');
+const discountAdmin=require('./discountAdmin');
+const discountPrice=require('./discountPrice');
 const catalogPreferences=require('./catalogPreferences');
 const repeats=require('./deskRepeat');
 const changes=require('./orderChanges');
@@ -12,6 +14,7 @@ const v2=require('./v2Checkout');
 const {css,purchasesHash}=require('./styles');
 const catalogClient=fs.readFileSync(__dirname+'/catalogClient.js','utf8');
 const brandAssets=new Map([
+  ['/discountAdminClient.js',{type:'text/javascript',body:discountAdmin.client}],
   ['/applicationChoices.js',{type:'text/javascript',body:require('./applicationChoices').asset()}],
   ['/staffClient.js',{type:'text/javascript',body:fs.readFileSync(__dirname+'/staffClient.js')}],
   ['/paymentClient.js',{type:'text/javascript',body:fs.readFileSync(__dirname+'/../public/tbank-copy.js')}],
@@ -94,6 +97,13 @@ function web({store,desk,logistics,history,status,catalog=()=>null,photos,audit=
   const until=/^\d{13}\.[\w-]{43}$/.test(reportAccess||'')?Number(reportAccess.slice(0,13)):0;
   let failures=[],active=0;
   const intake=orders?.intake?.submit?orders.intake:null;
+  const smsAccess=intake&&orders.smsAccess;
+  const accessView=require('./smsAccessView');
+  const proofs=new Map();
+  function validProof(binding){
+    for(const [key,row] of proofs)if(row.until<=clock())proofs.delete(key);
+    return proofs.get(binding);
+  }
   const applicationKey=crypto.randomBytes(32);
   const applicationToken=id=>crypto.createHmac('sha256',applicationKey).update(id).digest('base64url');
   let recentApplications=[],submitting=0;
@@ -131,7 +141,7 @@ function web({store,desk,logistics,history,status,catalog=()=>null,photos,audit=
       return nonce;
     }
     const loginPage=(error=false,catalogKind,review,resume,identifier)=>views.login({error,training,catalogKind,review,resume,identifier,working:!!liveAccess,
-      intake:!!intake,phoneNonce:scriptNonce()});
+      intake:!!intake,smsAccess:!!smsAccess,phoneNonce:scriptNonce()});
     res.setHeader('X-Frame-Options','DENY');
     res.setHeader('Referrer-Policy','same-origin');
     res.setHeader('X-Robots-Tag','noindex, nofollow');
@@ -356,7 +366,7 @@ function web({store,desk,logistics,history,status,catalog=()=>null,photos,audit=
     const isJson=shipping&&path!=='/admin/checkout';
     const b=post&&!site?await form(req,shipping?(isJson?4*1024*1024:128*1024):adminFilters&&session?.role==='admin'?256*1024:
       desk&&(path===v2.base+'/new'||path===v2.base+'/edit-draft')?512*1024:checkout&&path.startsWith(v2.base+'/create/')?65536:
-      path==='/application'?16384:8192,isJson):null;
+      path===discountAdmin.path?512*1024:path==='/application'?16384:8192,isJson):null;
     if(post&&!site&&!b)return send(400);
     const catalogRole=value=>value==='breeder'||value==='owner'?value:null;
     const favoritesPage=!training&&!post&&path==='/favorites';
@@ -367,17 +377,18 @@ function web({store,desk,logistics,history,status,catalog=()=>null,photos,audit=
     const link=!training&&!post&&path.match(/^\/roles\/([a-z]+)$/)?.[1];
     // Both entry points use the same SMS flow after their usual CSRF checks.
     // The opaque challenge ID is useless without the original browser binding.
-    function registration(binding,csrf,current=()=>true){
-      const key=secure?'__Host-ll_registration':'ll_registration';
+    function registration(binding,csrf,current=()=>true,signin=false){
+      const key=(secure?'__Host-':'')+(signin?'ll_access':'ll_registration');
+      const destination=signin?(session?'/password':'/access'):'/application';
       const id=(req.headers.cookie||'').split(/;\s*/).find(s=>s.startsWith(key+'='))?.slice(key.length+1);
-      const input={id,binding,identity:session?.identity.version??null};
+      const input=signin?{id,binding,purpose:'access'}:{id,binding,identity:session?.identity.version??null};
       const address=secure&&req.headers['x-real-ip'];
       const ip=require('node:net').isIP(address)?address:req.socket.remoteAddress;
       const saveCookie=value=>res.appendHeader('Set-Cookie',key+'='+value+
         '; Path=/; HttpOnly; SameSite=Strict; Max-Age='+(value?600:0)+(secure?'; Secure':''));
       function begin({id}){
         saveCookie(id);
-        return redirect('/application');
+        return redirect(destination);
       }
       function existing(){
         return send(200,views.frame('Вступление в клуб',views.html`<section class="panel cab-application">
@@ -385,6 +396,11 @@ function web({store,desk,logistics,history,status,catalog=()=>null,photos,audit=
           <a href="/login">К странице входа</a></section>`));
       }
       function failure(e,status){
+        if(signin){
+          const error=e.public?e.message:'Не удалось проверить номер. Попробуйте ещё раз.';
+          return send(e.public?e.status||status:503,session?accessView.password({session,error}):
+            accessView.entry({token:csrf,nonce:scriptNonce(),phone:require('./deskPhone').normalize(b?.phone),error}));
+        }
         const message=e.public?e.message:'Не удалось обработать заявку. Попробуйте позже.';
         return send(e.public?e.status||status:503,views.frame('Заявка',views.html`<section class="panel cab-application">
           <p role="alert">${message}</p><a href="/application">Вернуться к анкете</a></section>`));
@@ -393,9 +409,15 @@ function web({store,desk,logistics,history,status,catalog=()=>null,photos,audit=
         const revision=notification?.revision();
         submitting++;
         try{
-          const result=await intake.submit(data,session||null,{binding,ip,contactRevision:revision});
+          const proof=!session&&validProof(binding);
+          const verifiedPhone=proof?.state==='new'?proof.phone:null;
+          const result=await intake.submit(data,session||null,{binding,ip,contactRevision:revision,verifiedPhone});
           if(!current())return send(403);
           if(result.challenge)return begin(result.challenge);
+          if(!session&&verifiedPhone&&result.identity){
+            proofs.delete(binding);
+            return enter(result.identity,'/application',{smsUntil:proof.until});
+          }
           if(!session)return existing();
           notification?.set(data.email,revision);
           return redirect('/application');
@@ -404,6 +426,15 @@ function web({store,desk,logistics,history,status,catalog=()=>null,photos,audit=
       }
       async function handle(notification){
         const action=b?.action;
+        if(signin&&post&&action==='sendSms'){
+          if(Object.keys(b).some(k=>!['action','token',...(!session?['phone']:[])].includes(k)))return send(422);
+          try{
+            const phone=require('./deskPhone').normalize(b.phone);
+            const challenge=await smsAccess.issue({binding,ip,phone,identity:session?.identity});
+            proofs.delete(binding);
+            return current()?begin(challenge):send(403);
+          }catch(e){return failure(e,409)}
+        }
         if(post&&action==='sendSms'){
           if(!session)return send(403);
           if(Object.keys(b).some(k=>!['action','token','consent','consentVersion'].includes(k)))return send(422);
@@ -415,7 +446,8 @@ function web({store,desk,logistics,history,status,catalog=()=>null,photos,audit=
           }catch(e){return failure(e,409)}
         }
         if(post){
-          if(!id||b.challenge!==id)return send(409,'Откройте анкету заново.','text/plain');
+          if(!id||b.challenge!==id||!['verifySms','cancelSms','resendSms'].includes(action))
+            return send(409,'Форма устарела. Обновите страницу.','text/plain');
           const allowed=['action','token','challenge'];
           if(action==='verifySms')allowed.push('code');
           if(Object.keys(b).some(k=>!allowed.includes(k)))return send(422);
@@ -429,7 +461,26 @@ function web({store,desk,logistics,history,status,catalog=()=>null,photos,audit=
           if(action==='cancelSms'){
             await orders.sms.cancel(input);
             saveCookie('');
-            return redirect('/application');
+            return redirect(signin&&session?'/account':destination);
+          }
+          if(signin){
+            const result=await smsAccess.verify({...input,code:b.code});
+            if(!current())return send(403);
+            saveCookie('');
+            const until=clock()+15*60000;
+            if(session){
+              if(!require('./liveAccess').same(session.identity,result))return send(403);
+              session.smsUntil=until;
+              return redirect('/password');
+            }
+            if(result.identity)return enter(result.identity,null,{smsUntil:until});
+            if(!['new','review'].includes(result.state))return send(403);
+            proofs.set(binding,{phone:result.phone,state:result.state,subject:result.subject,until});
+            if(result.state==='new'){
+              res.appendHeader('Set-Cookie',(secure?'__Host-':'')+'ll_registration=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0'+(secure?'; Secure':''));
+              return redirect('/application');
+            }
+            return send(200,accessView.review({token:csrf}));
           }
           const result=await intake.verifySms({id,binding,code:b.code},session||null);
           if(!current())return send(403);
@@ -443,7 +494,7 @@ function web({store,desk,logistics,history,status,catalog=()=>null,photos,audit=
         try{
           const challenge=await orders.sms.read(input);
           if(!current())return send(403);
-          if(challenge)return require('./cabinets').smsChallenge({session,challenge,token:csrf,send,
+          if(challenge)return require('./cabinets').smsChallenge({session,challenge,token:csrf,send,signin,
             status:error?(error.public?error.status||409:503):200,
             error:error&&(error.public?error.message:'Не удалось проверить код. Попробуйте ещё раз.')});
         }catch(e){
@@ -451,19 +502,20 @@ function web({store,desk,logistics,history,status,catalog=()=>null,photos,audit=
           error??=e;
         }
         saveCookie('');
-        if(!post)return redirect('/application');
+        if(!post)return redirect(destination);
         return error?failure(error,409):send(409);
       }
       return {submit,handle,active:post?['verifySms','resendSms','cancelSms','sendSms'].includes(b.action):!!id};
     }
-    if(intake&&!session&&path==='/application'){
+    if(intake&&!session&&(path==='/application'||smsAccess&&path==='/access')){
       // Public application challenges never grant an authenticated session.
       // An invitation only preselects a role.
       const key=secure?'__Host-ll_application':'ll_application';
       const prior=(req.headers.cookie||'').split(/;\s*/).find(s=>s.startsWith(key+'='))?.slice(key.length+1);
       const fresh=/^\d{13}\.[\w-]{43}$/.test(prior)&&Number(prior.slice(0,13))>now;
       const challenge=fresh?prior:(now+3600000)+'.'+token();
-      const csrf=applicationToken(challenge);
+      const signin=path==='/access';
+      const csrf=applicationToken(signin?'access/'+challenge:challenge);
       if(post){
         if(!fresh||!b.token||!equal(b.token,csrf))return send(403,'Срок действия формы истёк. Откройте заявку заново.','text/plain');
         recentApplications=recentApplications.filter(a=>now-a.at<60000);
@@ -473,12 +525,25 @@ function web({store,desk,logistics,history,status,catalog=()=>null,photos,audit=
       }else if(!fresh){
         res.setHeader('Set-Cookie',key+'='+challenge+'; Path=/; HttpOnly; SameSite=Strict; Max-Age=3600'+(secure?'; Secure':''));
       }
-      const {submit,active,handle}=registration(challenge,csrf);
+      const proof=validProof(challenge);
+      const {submit,active,handle}=registration(challenge,csrf,()=>true,signin);
+      if(signin){
+        if(post&&b.action==='review'){
+          if(proof?.state!=='review'||Object.keys(b).length!==2)return send(403);
+          await smsAccess.request(proof.phone,proof.subject);
+          proofs.delete(challenge);
+          return send(200,accessView.review({token:csrf,requested:true}));
+        }
+        if(active||post)return handle();
+        return send(200,accessView.entry({token:csrf,nonce:scriptNonce()}));
+      }
       if(active)return handle();
       return require('./cabinets').application({session:{token:csrf,intended:invited?'owner':null},
-        applicationBox:{anonymous:true,get:()=>null,submit},post,b,send,redirect,phoneNonce:scriptNonce()});
+        applicationBox:{anonymous:true,get:()=>null,submit,verifiedPhone:proof?.state==='new'&&proof.phone},
+        post,b,send,redirect,phoneNonce:scriptNonce()});
     }
     if(invited&&!session)return send(200,loginPage(false,null,null,invitePath));
+    if(!training&&!post&&!session&&path===discountAdmin.path)return send(200,loginPage(false,null,null,path));
     if(link&&!roles.valid(link))return send(404);
     if(!training&&!post&&!session&&path==='/roles')return send(200,views.chooser(!!liveAccess));
     if(history&&!training&&!post&&!session&&path.startsWith('/history/report?'))return send(200,loginPage(false,null,null,'/history/report'));
@@ -491,9 +556,9 @@ function web({store,desk,logistics,history,status,catalog=()=>null,photos,audit=
       const resume=repeats.oldPath(path);
       return resume?send(200,loginPage(false,'manager',null,resume)):send(400);
     }
-    function enter(identity,destination){
+    function enter(identity,destination,flags={}){
       const id=token(),role=identity.role,expires=clock()+sessions.ttl;
-      sessions.set(id,{origin,identity,role,token:token(),expires,profile:{}});
+      sessions.set(id,{origin,identity,role,token:token(),expires,profile:{},...flags});
       res.appendHeader('Set-Cookie',cookie(id,maxAge));
       return redirect(destination||roles.home(role));
     }
@@ -505,7 +570,7 @@ function web({store,desk,logistics,history,status,catalog=()=>null,photos,audit=
       const resume=!training&&review==='admin'&&(logistics?.matches(b.resume)||b.resume==='/preview'||b.resume===catalogPreferences.path||history&&b.resume==='/history/review')?b.resume:
         !training&&history&&b.resume==='/history/report'?b.resume:
         !dest&&!training&&b.resume===invitePath?invitePath:
-        !dest&&!training&&['/profile','/favorites','/app/site','/clients'].includes(b.resume)?b.resume:
+        !dest&&!training&&['/profile','/favorites','/app/site','/clients',discountAdmin.path].includes(b.resume)?b.resume:
         dest==='manager'&&b.resume&&(b.resume===v2.base||b.resume.startsWith(v2.base+'/new?'))?repeats.oldPath(b.resume):null;
       const name=b.phone?.trim();
       // Keep the identifier in this no-store response only. Never pass the
@@ -529,7 +594,7 @@ function web({store,desk,logistics,history,status,catalog=()=>null,photos,audit=
       if(intake&&identity.live&&identity.role==='applicant')return enter(identity,resume===invitePath?invitePath:'/application');
       if(logistics?.matches(resume)||resume==='/preview'||resume==='/history/review'||resume===catalogPreferences.path)return enter(identity,resume);
       if(resume===invitePath)return enter(identity,identity.role==='applicant'?invitePath:'/account');
-      if(['/history/report','/profile','/favorites','/app/site','/clients'].includes(resume))return enter(identity,roles.allowed(identity.role,resume,false)?resume:null);
+      if(['/history/report','/profile','/favorites','/app/site','/clients',discountAdmin.path].includes(resume))return enter(identity,roles.allowed(identity.role,resume,false)?resume:null);
       if(dest==='manager')return enter(identity,resume||v2.base);
       if(dest==='auto')return enter(identity,'/catalog');
       return enter(identity,dest?'/catalog?kind='+dest:b.start==='account'?'/account':null);
@@ -569,6 +634,9 @@ function web({store,desk,logistics,history,status,catalog=()=>null,photos,audit=
     };
     const {role,profile}=session;
     if(invited&&role!=='applicant')return redirect('/account');
+    let currentDiscounts;
+    const discounts=()=>currentDiscounts??=training?[]:discountPrice.active(store,now);
+    const pricedCatalog=()=>roles.shopper(role)?discountPrice.project(catalog(),discounts(),role):catalog();
     let requestCatalog,orderAccess=null,customerData;
     const customerProfile=()=>customerData?{...profile,...customerData}:profile;
     const catalogAction=post&&catalogMode==='action';
@@ -587,13 +655,59 @@ function web({store,desk,logistics,history,status,catalog=()=>null,photos,audit=
     const personalKey=session.identity.live?'personal/live/'+session.identity.id+'/'+role:
       session.identity.temporary?'personal/'+session.identity.id+'/'+personalVersion:
       session.identity.customerId?'personal/member/'+session.identity.customerId:'personal/'+role;
-    if(!post&&path==='/login')return redirect(training?'/':roles.home(role));
+    if(!post&&(path==='/login'||path==='/access'))return redirect(training?'/':roles.home(role));
     if(!training){
       if(session.admin)preview=session;
       if(path==='/preview')return acting.handle({session,store,history,post,b,send,redirect,
         replace:next=>{sessions.set(sid,next);activeSession=next}});
       if(link)return role===link?redirect(roles.home(role)):send(403,'Сначала выйдите из открытого кабинета.','text/plain');
       if((!site||editor)&&!roles.allowed(role,path,post,query))return send(403,'Раздел недоступен в этом кабинете.','text/plain');
+      if(path===discountAdmin.path||path.startsWith(discountAdmin.path+'/products?')){
+        if(!['admin','lead'].includes(role)||session.identity.role!==role||
+          role==='lead'&&!session.identity.live&&!session.admin)return send(403);
+        if(path!==discountAdmin.path){
+          if(post||path.length>12000)return send(400);
+          return discountAdmin.products({session,params:new URL(path,origin).searchParams,snapshot:catalog(),send});
+        }
+        productPhotos=true;
+        res.setHeader('Content-Security-Policy',res.getHeader('Content-Security-Policy')+"; connect-src 'self'");
+        const authorName=session.identity.live&&history?.current()?.managers?.get(Number(session.identity.id))?.name;
+        return discountAdmin.handle({post,session,store,b,send,redirect,snapshot:catalog(),nonce:scriptNonce(),now,authorName});
+      }
+      if(path==='/access/reviews'){
+        if(!smsAccess||session.admin||session.identity.role!=='admin')return send(403);
+        if(!post)return send(200,accessView.reviews({token:t,rows:await smsAccess.reviews()}));
+        const {guid}=require('../src/onec/identity');
+        if(guid(b.approve)&&roles.shopper(b.kind)&&Object.keys(b).length===3){
+          try{await smsAccess.approve(b.approve,b.kind,session.identity)}
+          catch(e){
+            if(e.public)return send(409,'Данные клиента изменились или истёк срок подтверждения. Проверьте обращение ещё раз.','text/plain');
+            throw e;
+          }
+        }else if(guid(b.close)&&Object.keys(b).length===2)await smsAccess.close(b.close);
+        else return send(422);
+        return redirect(path);
+      }
+      if(path==='/password'){
+        if(!smsAccess||session.admin||!session.identity.live||!require('./smsAccess').client(role))return send(403);
+        const current=()=>session===sessions.get(sid)&&session.expires>clock();
+        const recent=session.smsUntil>clock();
+        const flow=registration(sid,t,current,true);
+        if(flow.active&&!(recent&&!post))return flow.handle();
+        if(!post)return send(200,accessView.password({session,recent}));
+        if(!recent||b.action!=='save'||Object.keys(b).length!==3||session.resetting)return send(403);
+        session.resetting=true;
+        try{
+          const {identity,phone}=await smsAccess.change(session.identity,b.password);
+          liveAccess.resetFailures?.(phone);
+          if(!current())return send(403);
+          sessions.delete(sid);
+          return enter(identity,'/account',{passwordSaved:true});
+        }catch(e){
+          return send(e.public?e.status||422:503,accessView.password({session,recent,
+            error:e.public?e.message:'Не удалось изменить пароль. Попробуйте позже.'}));
+        }finally{delete session.resetting}
+      }
       if(shipping){
         const nonce=scriptNonce();
         res.setHeader('Content-Security-Policy',res.getHeader('Content-Security-Policy')+"; connect-src 'self'");
@@ -620,7 +734,7 @@ function web({store,desk,logistics,history,status,catalog=()=>null,photos,audit=
         const {matched,price,min,freeFrom,belowMinimum,dates,reason}=quote;
         return send(200,JSON.stringify({ticket,quote:{matched,price,min,freeFrom,belowMinimum,dates,reason}}),'application/json');
       }
-      if(adminFilters)return catalogPreferences.handle({session,snapshot:catalog(),profiles:store.profiles,post,b,nonce:scriptNonce(),send,redirect});
+      if(adminFilters)return catalogPreferences.handle({session,snapshot:pricedCatalog(),profiles:store.profiles,post,b,nonce:scriptNonce(),send,redirect});
       if(/^\/(?:orders\/\d+|history\/[aduc]\d+(?:\/compare)?|manager\/v2-orders\/[0-9a-f-]{36})$/.test(path))productPhotos=true;
       const clientFor=desk&&checkout?key=>require('./deskLookup').client(store,key,desk.buyers):null;
       const staffList=roles.staff(role)&&!manager&&(path==='/clients'||history&&(!post&&path==='/'||post&&path==='/search'));
@@ -693,7 +807,7 @@ function web({store,desk,logistics,history,status,catalog=()=>null,photos,audit=
       profile.token=t;
       let selected;
       if(session.customer){
-        selected=acting.customer(store,session,history,!history&&catalogMode!=='suggest'?catalog():null);
+        selected=acting.customer(store,session,history,!history&&catalogMode!=='suggest'?pricedCatalog():null);
         if(!selected)return send(409,require('./actingView').page({
           token:t,role,error:'Данные клиента изменились. Выберите клиента заново.'}));
       }else if(roles.shopper(role)){
@@ -750,7 +864,7 @@ function web({store,desk,logistics,history,status,catalog=()=>null,photos,audit=
           if(!current())return send(403);
           if(history.current()!==index)return send(409,'Обновляем историю. Обновите страницу.','text/plain');
         }
-        requestCatalog=catalog();
+        requestCatalog=pricedCatalog();
         customerData={purchases:require('./history').purchases(visible,uid,requestCatalog,!!session.customer)};
       }
       let notification;
@@ -808,7 +922,7 @@ function web({store,desk,logistics,history,status,catalog=()=>null,photos,audit=
         if(session!==sessions.get(sid)||session.expires<=clock()||selected&&!selected.current())return send(403);
         return kennel.handle({req,res,session,role,token:t,userId,profile,send,
           current:()=>session===sessions.get(sid)&&session.expires>clock()&&(!selected||selected.current()),
-          counts:editor?require('./shop').counts(profile,requestCatalog??catalog()):undefined});
+          counts:editor?require('./shop').counts(profile,requestCatalog??pricedCatalog()):undefined});
       }
       const changed=(to,snapshot)=>catalogAction?send(200,require('./storefront').action({
         snapshot,profile,role,token:t,id:b.id,detail:req.headers['x-ll-detail']==='1'
@@ -820,7 +934,7 @@ function web({store,desk,logistics,history,status,catalog=()=>null,photos,audit=
         productPhotos=true;
         if(sessionView)res.setHeader('Content-Security-Policy',res.getHeader('Content-Security-Policy')+"; connect-src 'self'");
         const saved=await orders.receipt(orderAccess,path.slice(11),t,scriptNonce(),{
-          index,session:sessionView,snapshot:catalog()});
+          index,session:sessionView,snapshot:pricedCatalog()});
         if(!current())return send(403);
         if(index!==history?.current())return send(409);
         return saved?send(200,saved.rendered):send(404);
@@ -854,8 +968,17 @@ function web({store,desk,logistics,history,status,catalog=()=>null,photos,audit=
             b.addressVersion!==profile.personal?.addressVersion||profile.shop.busy||storage?.busy()))
           return send(409);
         const staffAccount=path==='/account'&&roles.staff(role);
-        const snapshot=catalog();
+        const snapshot=pricedCatalog();
         const staffTasks=orders?.tasks,extras={};
+        if(role==='lead')extras.allowDiscounts=!!(session.identity.live||session.admin);
+        if(path==='/account'&&smsAccess&&!session.admin){
+          if(role==='admin')extras.accessReviews=await smsAccess.count();
+          if(session.identity.live&&require('./smsAccess').client(role)){
+            extras.canSetPassword=true;
+            extras.passwordSaved=!!session.passwordSaved;
+            delete session.passwordSaved;
+          }
+        }
         if(activeReviewer&&staffAccount){
           extras.reviewAccess=role!=='manager';
           if(extras.reviewAccess&&intake.count)extras.applicationCount=await intake.count(session);
@@ -885,7 +1008,7 @@ function web({store,desk,logistics,history,status,catalog=()=>null,photos,audit=
         if(query){
           query.set('kind',kind);
         }else if(roles.shopPaths.has(path)){
-          const snapshot=catalog();
+          const snapshot=pricedCatalog();
           if(customerData)profile.shop??={kind,lines:new Map(),history:[],sequence:0};
           return require('./shop').handle({session:customerProfile(),orderAccess,orders,role,kind,path,post,b,snapshot,cityNonce,purchaseRef,partial,
             availability:snapshot&&desk?.availability?.(snapshot),checkout,desk,sid,send,
@@ -920,12 +1043,12 @@ function web({store,desk,logistics,history,status,catalog=()=>null,photos,audit=
         const edit=!training&&await changes.load({store,desk,orders,session,orderAccess},id);
         if(!current())return send(403);
         const record=edit?.record||store.trial(id);
-        return roles.visible(record,role)?send(200,v2.receipt(record,role,t,edit,history?.current(),catalog())):send(404);
+        return roles.visible(record,role)?send(200,v2.receipt(record,role,t,edit,history?.current(),pricedCatalog())):send(404);
       }
-      const snapshot=catalog();
+      const snapshot=pricedCatalog();
       if(!snapshot||snapshot.stale)return json({error:'Обновляем каталог. Попробуйте ещё раз.'},409);
       try{
-        if(!post&&route==='/products')return json(await lookup.productPage(snapshot,u.searchParams,desk));
+        if(!post&&route==='/products')return json(await lookup.productPage(snapshot,u.searchParams,desk,discounts()));
         if(!post&&route==='/product-series'){
           const data=await desk.inventory(Object.fromEntries(u.searchParams));
           return data?json(data):json({error:'Проверьте склад и товары.'},400);
@@ -935,7 +1058,7 @@ function web({store,desk,logistics,history,status,catalog=()=>null,photos,audit=
           return json(data,data.error?409:200);
         }
         if(post&&route==='/new'){
-          const ctx={session,orderAccess,orders,sid,store,desk,snapshot,b,checkout,archiveService:history,valid:current};
+          const ctx={session,orderAccess,orders,sid,store,desk,snapshot,b,discounts:discounts(),checkout,archiveService:history,valid:current};
           const data=await deskView.submit({...ctx,revise:input=>changes.revise(ctx,input)});
           return json(data,data.error?409:200);
         }
@@ -975,7 +1098,7 @@ function web({store,desk,logistics,history,status,catalog=()=>null,photos,audit=
         res.setHeader('Content-Security-Policy',res.getHeader('Content-Security-Policy')+
           "; script-src 'self'; connect-src 'self'");
         productPhotos=true;
-        return send(200,deskView.page(options,session,client,repeat));
+        return send(200,deskView.page(options,session,client,repeat,discounts()));
       }catch{
         if(!post&&['','/','/new'].includes(route))return send(503,'Данные заказа временно недоступны. Обновите страницу.','text/plain');
         return json({error:'Не удалось проверить заказ. Попробуйте ещё раз.'},503);
@@ -987,13 +1110,13 @@ function web({store,desk,logistics,history,status,catalog=()=>null,photos,audit=
       if(!match){
         const saved=!post&&path.match(/^\/manager\/v2-orders\/([0-9a-f-]{36})$/);
         const record=saved&&store.trial(saved[1]);
-        return roles.visible(record,role)?send(200,v2.receipt(record,role,t,null,null,catalog())):send(404);
+        return roles.visible(record,role)?send(200,v2.receipt(record,role,t,null,null,pricedCatalog())):send(404);
       }
       const source=store.get(match[2]),buyer=v2.buyerOf(source);
       if(!buyer||buyer.id!==Number(match[1]))return send(403);
       buyer.priorAddresses=v2.priorAddresses(source,buyer);
       if(post&&!['recalc','submit','confirm','restore-gifts'].includes(b.action)&&!/^skip-gift-\d+$/.test(b.action))return send(422);
-      const snapshot=catalog();
+      const snapshot=pricedCatalog();
       if(!snapshot||snapshot.stale)return send(503,'Обновляем каталог. Попробуйте ещё раз.','text/plain');
       res.setHeader('Content-Security-Policy',res.getHeader('Content-Security-Policy')+"; script-src 'self'; connect-src 'self'");
       let result;
@@ -1013,7 +1136,7 @@ function web({store,desk,logistics,history,status,catalog=()=>null,photos,audit=
       if(training&&catalogMode!==undefined)return send(403);
       const options={query,favoritesPage,profile:customerProfile(),token:t,canCreate:!!checkout&&roles.staff(role),role:training?null:role,
         readOnly:!!profile?.readOnly};
-      const snapshot=requestCatalog===undefined?catalog():requestCatalog;
+      const snapshot=requestCatalog===undefined?pricedCatalog():requestCatalog;
       const availability=snapshot&&(catalogMode!=='suggest'||roles.shopper(role))&&desk?.availability?.(snapshot);
       if(catalogMode!==undefined)
         return require('./storefront').handle({...options,snapshot,availability,send,mode:catalogMode});

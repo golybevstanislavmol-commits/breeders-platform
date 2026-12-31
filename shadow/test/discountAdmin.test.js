@@ -1,0 +1,113 @@
+'use strict';
+const {test}=require('node:test');
+const assert=require('node:assert/strict');
+const {randomBytes}=require('node:crypto');
+const {openStore}=require('../store');
+const {build}=require('../catalog');
+const admin=require('../discountAdmin');
+const prices=require('../discountPrice');
+
+const now=Date.parse('2030-05-01T09:00:00Z');
+function catalog(){
+  const rows=Array.from({length:30},(_,n)=>({
+    id:n+1,sku:'SKU'+(n+100),name:'Сухой корм '+n,brand:n<2?'Fint':'Лапка',
+    pack:n===1?'10 кг':'1 кг',linked:true,cents:n===1?11299:11201+n,active:true,
+    onec_ref:'private-item',onec_pack:'private-pack',onec_units:1
+  }));
+  return build({rows,source:'test',readOnly:true,expected:rows.length,
+    excluded:[{...rows[0],id:31,cents:0,sku:'manual',unpriced:true}]},'test',now);
+}
+function fixture(t){
+  const store=openStore(':memory:',randomBytes(32).toString('base64url'));
+  t.after(()=>store.close());
+  const session={role:'admin',token:'token',identity:{id:1,role:'admin'}};
+  const ctx={session,store,now,snapshot:catalog(),nonce:'nonce',send:(status,body)=>({status,body}),
+    redirect:url=>({status:303,url})};
+  const post=(b,overrides)=>admin.handle({...ctx,post:true,b,...overrides});
+  const list=fields=>JSON.parse(admin.products({...ctx,params:new URLSearchParams({browse:'1',...fields})}).body);
+  const p=list({q:'SKU101'}).items[0];
+  const save={action:'save',revision:'0',id:'',name:'Майская <скидка>',percent:'12',start:'2030-05-01T12:00',
+    end:'2030-05-03T12:20',owner:'1',desk:'1',items:JSON.stringify([[p.id,p.stamp]])};
+  return {ctx,post,list,save,read:()=>admin.read(store)};
+}
+test('Подбор скидки использует фасовки и фильтры заказа, без товаров с ручной ценой',t=>{
+  const {ctx,list,post}=fixture(t);
+  const manager={...ctx,session:{role:'manager'}};
+  assert.equal(admin.handle(manager).status,403);
+  assert.equal(admin.products(manager).status,403);
+  const form=post({action:'new',revision:'0'});
+  assert.equal(form.status,200);
+  assert.match(form.body,/id="df-picker"/);
+  assert.match(form.body,/id="df-filters"/);
+  assert.match(form.body,/Покупатель увидит это название на странице товара/);
+  assert.match(form.body,/name="start" value="2030-05-01T12:00"/);
+  const first=list({});
+  assert.equal(first.total,30);
+  assert.equal(first.items.length,25);
+  assert.equal(list({offset:first.next}).items.length,5);
+  assert.equal(list({all:'1'}).items.length,30);
+  const filtered=list({brand:'Fint',all:'1'});
+  assert.equal(filtered.total,2);
+  assert.equal(filtered.items.find(p=>p.id===2).pack,'10 кг');
+  assert.deepEqual(filtered.items.map(p=>p.price),[113,113]);
+  assert.doesNotMatch(JSON.stringify(first),/private|onec_ref|onec_pack/);
+  assert.equal(list({q:'manual'}).items.length,0);
+  assert.ok(list({facets:'1'}).groups.some(g=>g.key==='brand'&&g.values.some(v=>v.label==='Fint'&&v.count===2)));
+});
+test('Версии, история с автором, область действия и управление датами в Москве',t=>{
+  const {ctx,post,save,read}=fixture(t);
+  assert.deepEqual(post(save),{status:303,url:admin.path});
+  const initial=read(),c=initial.campaigns[0];
+  assert.equal(initial.revision,1);
+  assert.equal(c.start,now);
+  assert.equal(c.stoppedAt,now);
+  assert.deepEqual(c.items,[{id:2,sku:'SKU101',pack:'10 кг'}]);
+  assert.deepEqual(c.roles,['owner']);
+  assert.deepEqual(c.channels,['desk']);
+  assert.equal(c.history.length,1);
+  assert.deepEqual(prices.active(ctx.store,now),[]);
+  const ref={id:c.id,revision:'1'};
+  const lead={session:{role:'lead',identity:{id:4,role:'lead'}},authorName:'Главный сотрудник'};
+  assert.equal(post({...ref,action:'enable'},lead).status,303);
+  assert.equal(post({...ref,action:'stop'}).status,409);
+  assert.equal(read().campaigns[0].stoppedAt,null);
+  const active=prices.active(ctx.store,now),product={...c.items[0],cents:11300};
+  assert.equal(prices.quote(active,product,'owner','desk').cents,10000);
+  assert.equal(prices.quote(active,product,'breeder','desk').percent,0);
+  assert.equal(prices.quote(active,product,'owner','shop').percent,0);
+  assert.equal(prices.quote(active,{...product,pack:'1 кг'},'owner','desk').percent,0);
+  const current=admin.handle(ctx);
+  assert.match(current.body,/Действующие · 1/);
+  assert.match(current.body,/Майская &lt;скидка&gt;/);
+  assert.match(current.body,/Главный сотрудник/);
+  assert.equal(post({...ref,revision:'2',action:'stop'},{snapshot:null}).status,303);
+  const edit={...save,id:c.id,revision:'3',start:'2030-05-02T14:45',percent:'25',enabled:'1',shop:'1',breeder:'1'};
+  assert.equal(post(edit).status,303);
+  assert.equal(post({...edit,revision:'4'}).status,303);
+  const {revision,campaigns:[updated]}=read();
+  assert.equal(revision,4);
+  assert.equal(updated.history.length,4);
+  assert.match(updated.history[0].changes.join(' '),/12% → 25%/);
+  assert.deepEqual(updated.roles,['owner','breeder']);
+  assert.deepEqual(updated.channels,['shop','desk']);
+  assert.match(admin.handle(ctx).body,/Запланированные · 1/);
+  assert.match(admin.handle({...ctx,now:updated.end}).body,/Завершённые · 1/);
+  assert.equal(post({...ref,revision:'4',action:'stop'},{now:updated.end}).status,409);
+});
+test('Проверка входных данных и точной фасовки при сохранении и повторном включении',t=>{
+  const {ctx,post,save,read}=fixture(t);
+  for(const fields of [{percent:'0'},{percent:'-10'},{percent:'100'},{percent:'50.5'},{owner:undefined},
+    {desk:'0'},{name:'  '},{items:'[]'},{start:'2030-02-30T12:00'},{end:save.start},{end:'2029-04-30T17:00'}])
+    assert.equal(post({...save,...fields}).status,422);
+  const [item]=JSON.parse(save.items);
+  for(const items of [null,[item,item],[[999,item[1]]],[[item[0],'invalid']]])
+    assert.equal(post({...save,items:JSON.stringify(items)}).status,409);
+  assert.equal(read().revision,0);
+  assert.equal(post(save).status,303);
+  const {id}=read().campaigns[0];
+  require('../deskLookup').catalog(ctx.snapshot).find(p=>p.id===2).pack='15 кг';
+  assert.equal(post({...save,id,revision:'1'}).status,409);
+  assert.equal(post({action:'enable',id,revision:'1'}).status,409);
+  assert.equal(read().revision,1);
+  assert.equal(post({action:'edit',id,revision:'1'}).status,200);
+});

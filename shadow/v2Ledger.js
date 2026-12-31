@@ -88,6 +88,7 @@ async function installChanges(db){
   await require('./clientIntake').install(db);
   await require('./staffTasks').install(db);
   await require('./registrationSms').install(db);
+  await require('./smsAccess').install(db);
   await db.query(`CREATE TABLE IF NOT EXISTS v2.order_changes (
     order_id integer NOT NULL REFERENCES v2.orders(id),
     version integer NOT NULL CHECK(version>1),

@@ -12,6 +12,9 @@ const assets=new Map(['deskLots.css','deskLots.js','checkoutAddress.js','deskNot
   [file==='style.css'?'/v2Base.css':'/'+file,{body:readFileSync(__dirname+'/../public/'+file,'utf8'),
     type:file.endsWith('.css')?'text/css':'text/javascript'}]));
 
+// Use the same integer arithmetic in the manager picker and on the server.
+assets.get('/deskPrice.js').body+='\ndeskPrice.reduce = '+require('./discountPrice').reduce.toString()+';\n';
+
 // The browser and server use the exact same pack/lot planner. Load the
 // CommonJS branch of the shared file inside a private closure. Only the
 // shadow dialog supports explicit partial allocations without a reservation.
@@ -155,8 +158,13 @@ function checkout(){
       html`<p role="alert">${result.problem}</p><a href="${base}">Вернуться к выбору клиента</a>`:
       html`<script src="/deskPhone.js" defer></script>${raw(result.form)}`)};
   }
-  const place=({snapshot,buyer,sessionID,token,fields,expectedCents,pickup,overrides,customer=false})=>
-    request(snapshot,{buyer,sessionID,token,customer,desk:{fields,expectedCents,pickup,overrides:customer?undefined:overrides}});
+  function place({snapshot,buyer,sessionID,token,fields,expectedCents,pickup,overrides,customer=false}){
+    // Customer forms can never supply a price. Apply only the adjustments in
+    // the current, server-priced catalogue, inside the rollback-only worker.
+    if(customer)overrides=snapshot.products.filter(p=>p.discount&&fields['qty_'+p.id]).map(p=>
+      ({id:p.id,from:p.discount.before,to:p[buyer.kind]}));
+    return request(snapshot,{buyer,sessionID,token,customer,desk:{fields,expectedCents,pickup,overrides}});
+  }
   return {create,place,close,verify};
 }
 module.exports={frame,checkout,assets,receipt,buyerOf,priorAddresses,pathFor,base};

@@ -569,6 +569,8 @@
     const price=select('.dc-cost',controls);
     price.setAttribute('aria-live','polite');
     select('strong',price).textContent=money(qty||unit);
+    const before=select('del[data-before]',price);
+    if(before)before.textContent=rubles.format((qty||unit)*Number(before.dataset.before)/100)+' ₽';
     const calculation=select('small',price)||price.appendChild(document.createElement('small'));
     calculation.textContent=(qty||unit)+' шт. × '+money(1);
     const add=select('.dc-add button',controls);

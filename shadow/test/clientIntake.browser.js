@@ -67,7 +67,7 @@ async function fixture(t){
   await db.query("INSERT INTO settings(key,value) VALUES('checkout',$1)",[JSON.stringify({
     courier:true,courier_price:250,pickup:true,pickup_locations:[{...point,enabled:true}]})]);
   await db.query("INSERT INTO settings(key,value) VALUES('sms_templates',$1)",
-    [JSON.stringify({register:'ЛигаЛап. Регистрация {code}'})]);
+    [JSON.stringify({register:'ЛигаЛап. Регистрация {code}',recover:'ЛигаЛап. Вход {code}'})]);
   const p=product;
   await db.query(`INSERT INTO products(id,sku,name,brand,pack,active,price,onec_ref,onec_pack,onec_units)
     VALUES($1,$2,$3,$4,$5,true,$6,$7,$8,1)`,[p.id,p.sku,p.name,p.brand,p.pack,p.cents/100,p.onec_ref,p.onec_pack]);
@@ -133,12 +133,83 @@ async function navigate(page,selector,status=200){
   const [response]=await Promise.all([page.waitForNavigation(),control.click()]);
   assert.equal(response.status(),status,'Переход '+new URL(response.url()).pathname);
 }
-async function login(page,number,password){
+async function login(page,number,password,status=200){
   await page.goto('/login');
   await page.locator('form[action="/login"] [name=phone]').fill(number);
   await page.locator('form[action="/login"] [name=password]').fill(password);
-  await navigate(page,'form[action="/login"] button');
-  assert.equal(new URL(page.url()).pathname,'/account');
+  await navigate(page,'form[action="/login"] button',status);
+  assert.equal(new URL(page.url()).pathname,status===200?'/account':'/login');
+}
+
+// Seed both an imported login and a staff-created profile. Their confirmed
+// purchases are real rows in the in-memory ledger, with no dispatch jobs.
+async function accessCustomers(one,width,password){
+  const existing=width===390?2000:3000,guest=existing+1,pending=existing+2,disputed=existing+3,fresh=existing+4;
+  const hash=require('bcryptjs').hashSync(password,4);
+  await one(`INSERT INTO public.users(id,phone,name,role,password_hash,referral_code)
+    VALUES($1,$2,'Действующий клиент','breeder',$3,$4)`,[existing,phone(existing),hash,'ref'+existing]);
+  await one('INSERT INTO public.verified_phones(uid,phone,main) VALUES($1,$2,true)',[existing,phone(existing)]);
+  await one(`INSERT INTO v2.desk_clients(id,phone,name,city,kennel,kind,manager,actor,creation_key)
+    VALUES($1,$2,'Клиент отдела','Москва','','owner',2,2,gen_random_uuid())`,[guest,phone(guest)]);
+  await one(`INSERT INTO public.iam_identity_cases(phone,reason) VALUES($1,'dispute')`,[phone(disputed)]);
+  await one(`INSERT INTO v2.client_accounts(id,phone,password_hash,name,city,kennel,kind)
+    VALUES($1,$2,'!','Ожидает проверки','Москва','','owner')`,[pending,phone(pending)]);
+  await one(`INSERT INTO v2.client_applications(id,user_id,epoch,identity_version,phone,name,city,kennel,
+      kind,breeds,pet,email,verified_at,status)
+    SELECT gen_random_uuid(),id,epoch,'signup/'||id||'/'||epoch,phone,name,city,kennel,kind,
+      'Бигль','dog','',now(),'pending' FROM v2.client_accounts WHERE id=$1`,[pending]);
+  const keys=new Map();
+  for(const [id,kind] of [[existing,'breeder'],[guest,'owner']]){
+    const key=randomUUID();
+    keys.set(id,'/v2/orders/'+key);
+    await one(`INSERT INTO v2.orders(id,number,checkout_key,request_hash,channel,actor_id,actor_role,acting,
+        user_id,kind,items,details,goods_cents,fee_cents,total_cents,status)
+      VALUES($1,$2,$3,repeat('a',64),'desk',2,'manager',false,$1,$4,$5,$6,30015,0,30015,'confirmed')`,
+      [id,require('../v2Ledger').number(id),key,kind,JSON.stringify([{name:product.name,sku:product.sku,qty:1,unit:30015}]),
+        {buyerSubject:'u'+id,buyer_phone:phone(id),kind,method:'delivery',street:'Пример, '+id,payment:'qr_cash'}]);
+  }
+  return {existing,guest,pending,disputed,fresh,keys};
+}
+
+async function smsLogin(page,number,sms,destination){
+  await page.goto('/login');
+  await navigate(page,'a[href="/access"]');
+  await page.locator('form[action="/access"] input[name=phone]').fill(number);
+  await fits(page);
+  const sent=sms.length;
+  await navigate(page,'button[value=sendSms]');
+  assert.equal(sms.length,sent+1);
+  const message=sms[sent];
+  assert.equal(message.phone,number.slice(1));
+  const code=message.text.match(/^ЛигаЛап\. Вход (\d{6})$/u)?.[1];
+  assert.ok(code,'Используется шаблон СМС для восстановления доступа');
+  const otp=page.locator('[name=code][autocomplete=one-time-code]');
+  for(const wrong of destination==='/account'?[true,false]:[false]){
+    assert.equal(new URL(page.url()).pathname,'/access');
+    const body=await page.locator('body').innerText();
+    assert.ok(!body.includes(code));
+    assert.doesNotMatch(body,/Действующий клиент|Клиент отдела|Ожидает проверки|Нужно уточнение/u);
+    assert.equal((await page.request.get('/purchases')).status(),403);
+    await otp.fill(wrong?'000000':code);
+    await navigate(page,'button[value=verifySms]',wrong?400:200);
+    if(wrong)assert.equal(await page.locator('form [role=alert]').isVisible(),true);
+    await fits(page);
+  }
+  assert.equal(new URL(page.url()).pathname,destination);
+  assert.equal(await otp.count(),0);
+  assert.equal(sms.length,sent+1);
+}
+
+async function ownPurchase(browser,expected,other){
+  assert.equal((await browser.goto('/purchases')).status(),200);
+  const links=browser.locator('.sl-shopper .sl-target');
+  assert.equal(await links.count(),1);
+  assert.equal(await links.getAttribute('href'),expected);
+  assert.equal((await browser.request.get(other)).status(),404);
+  await fits(browser);
+  await navigate(browser,links);
+  assert.ok((await browser.locator('body').innerText()).includes(product.name));
+  await fits(browser);
 }
 
 test('Покупатели V2 в браузере',async t=>{
@@ -164,7 +235,7 @@ test('Покупатели V2 в браузере',async t=>{
     await by('#df-picker-done').click();
     await by('.df-submit:enabled').waitFor();
     assert.doesNotMatch(await by('form.df').innerText(),/заявк|одобрени/iu);
-    assert.equal((await by('#df-amount').innerText()).replace(/\s/g,''),'550,15₽');
+    assert.equal((await by('#df-amount').innerText()).replace(/\s/g,''),'551₽');
     const wait=manager.waitForResponse(r=>r.request().method()==='POST'&&new URL(r.url()).pathname===base+'/new');
     await by('.df-submit').click();
     const saved=await wait;
@@ -173,7 +244,7 @@ test('Покупатели V2 в браузере',async t=>{
     const record=store.trial(new URL(manager.url()).pathname.split('/').at(-1));
     assert.equal(record.phone,customer);
     assert.equal(record.buyer,name);
-    assert.equal(+record.total,550.15);
+    assert.equal(+record.total,551);
     const card=await one('SELECT * FROM v2.desk_clients WHERE phone=$1',[customer]);
     assert.equal(card.manager,2);
     assert.equal(record.buyerSubject,'u'+card.id);
@@ -393,5 +464,114 @@ test('Покупатели V2 в браузере',async t=>{
     await manager.close();
     assert.deepEqual(errors,[]);
   });
+  for(const width of [390,1440]){
+    const {existing,guest,pending,disputed,fresh,keys}=await accessCustomers(one,width,password);
+    await history.refresh();
+    assert.equal(history.state(),'ready');
+    const scenario=(name,run)=>t.test(name+' · '+width,async s=>{
+      const open=async()=>{
+        const browser=await page(width);
+        s.after(()=>browser.close());
+        return browser;
+      };
+      const sent=sms.length;
+      await run(await open(),open);
+      assert.equal(sms.length,sent+1,'Ровно одно СМС на весь сценарий');
+      assert.deepEqual(errors,[]);
+    });
+    for(const id of [existing,guest])await scenario(
+      id===existing?'Вход по СМС и смена пароля действующего клиента':'Первый вход по заказам, история и создание пароля',
+      async(browser,open)=>{
+        const number=phone(id),other=await open();
+        if(id===existing){
+          await login(other,number,password);
+          await navigate(other,'a[href="/password"]');
+          assert.equal(await other.locator('button[value=sendSms]').isVisible(),true);
+          assert.equal(await other.locator('input[name=password]').count(),0);
+        }
+        await smsLogin(browser,number,sms,'/account');
+        const role=id===existing?'breeder':'owner';
+        assert.equal(await browser.locator('.ll-home').getAttribute('data-home'),role);
+        if(id===guest){
+          assert.deepEqual(await one(`SELECT user_id,manager,status,reviewer FROM v2.client_applications
+            WHERE phone=$1`,[number]),{user_id:id,manager:2,status:'approved',reviewer:'returning_sms'});
+          assert.equal(await one('SELECT FROM v2.application_consents WHERE user_id=$1',[id]),undefined);
+        }
+        await ownPurchase(browser,keys.get(id),keys.get(id===existing?guest:existing));
+        await browser.goto('/account');
+        await navigate(browser,'a[href="/password"]');
+        await fits(browser);
+        const secret=randomUUID();
+        await browser.locator('input[name=password]').fill(secret);
+        await navigate(browser,'button[value=save]');
+        assert.equal(new URL(browser.url()).pathname,'/account');
+        assert.equal(await browser.locator('.ll-home').getAttribute('data-home'),role);
+        if(id===existing){
+          const stale=await other.request.get('/purchases',{maxRedirects:0});
+          assert.ok([302,303,403].includes(stale.status()),'Старая сессия закрыта');
+          await login(other,number,password,401);
+          assert.equal((await other.request.get('/purchases')).status(),403);
+        }
+        await login(other,number,secret);
+        assert.equal(await other.locator('.ll-home').getAttribute('data-home'),role);
+      });
+
+    await scenario('Спорный номер позволяет только запросить помощь',async browser=>{
+      const number=phone(disputed);
+      await smsLogin(browser,number,sms,'/access');
+      assert.equal(await browser.locator('h1').innerText(),'Нужно уточнение');
+      assert.equal((await browser.request.get('/purchases')).status(),403);
+      assert.equal(await one('SELECT FROM v2.access_reviews WHERE phone=$1',[number]),undefined);
+      await navigate(browser,'button[value=review]');
+      assert.equal(await browser.locator('h1').innerText(),'Запрос принят');
+      assert.equal((await one('SELECT count(*)::int AS n FROM v2.access_reviews WHERE phone=$1',[number])).n,1);
+      assert.equal(await one('SELECT FROM v2.client_accounts WHERE phone=$1',[number]),undefined);
+      assert.equal((await browser.request.get('/account')).status(),403);
+      await fits(browser);
+    });
+
+    async function pendingOnly(browser,number){
+      assert.equal(new URL(browser.url()).pathname,'/application');
+      assert.match(await browser.locator('body').innerText(),/Телефон подтверждён/);
+      const record=await one(`SELECT count(*)::int AS n,min(status) AS status FROM v2.client_applications
+        WHERE phone=$1 AND verified_at IS NOT NULL`,[number]);
+      assert.deepEqual(record,{n:1,status:'pending'});
+      for(const path of ['/catalog','/cart','/purchases','/access/reviews']){
+        assert.equal((await browser.request.get(path)).status(),403,path);
+      }
+      await fits(browser);
+    }
+    await scenario('Вход по СМС во время рассмотрения анкеты',async browser=>{
+      const number=phone(pending);
+      await smsLogin(browser,number,sms,'/application');
+      await pendingOnly(browser,number);
+    });
+
+    await scenario('Новый клиент подаёт анкету без пароля и повторного кода',async browser=>{
+      const number=phone(fresh);
+      await smsLogin(browser,number,sms,'/application');
+      assert.equal(await one('SELECT FROM v2.client_accounts WHERE phone=$1',[number]),undefined);
+      const form=browser.locator('form[action="/application"]');
+      const tel=form.locator('input[type=tel][readonly]');
+      assert.equal((await tel.inputValue()).replace(/\D/g,''),number.slice(1));
+      assert.equal(await form.locator('[name=password]').evaluate(input=>input.required),false);
+      await form.locator('[name=kind][value=owner]').check();
+      await form.locator('[name=name]').fill('Новый покупатель');
+      await form.locator('[name=city]').fill('Москва');
+      await form.getByRole('option',{name:'Москва',exact:true}).click();
+      await form.locator('[name=pet][value=dog]').check();
+      await form.locator('[name=breeds][role=combobox]').fill('биг');
+      await form.locator('#breeds-options [role=option]').filter({hasText:'Бигль'}).first().click();
+      await form.locator('[aria-label="Удалить породу Бигль"]').waitFor();
+      assert.equal(await form.locator('[name=consent]').isChecked(),false);
+      assert.equal(await form.evaluate(f=>f.checkValidity()),false);
+      await form.locator('[name=consent]').check();
+      await navigate(browser,form.locator('button[value=submit]'));
+      await pendingOnly(browser,number);
+      assert.deepEqual(await one(`SELECT c.password_hash,k.event FROM v2.client_accounts c
+        JOIN v2.application_consents k ON k.user_id=c.id WHERE c.phone=$1`,[number]),
+        {password_hash:'!',event:'submit'});
+    });
+  }
   assert.equal((await one('SELECT count(*)::int n FROM v2.queue')).n,0);
 });

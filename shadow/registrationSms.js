@@ -13,6 +13,10 @@ const unavailable=()=>failure(503,'Не удалось отправить СМС
 const expired=()=>failure(409,'Код уже недействителен. Запросите новый код.');
 const blocked=()=>failure(429,'Слишком много неверных кодов. Попробуйте через 15 минут.');
 const one=async(db,sql,args)=>(await db.query(sql,args)).rows[0];
+function purposeOf({purpose='register'}){
+  if(purpose!=='register'&&purpose!=='access')throw expired();
+  return purpose;
+}
 
 function shadowTarget(env){
   const host='ll-shadow-production.up.railway.app';
@@ -32,6 +36,9 @@ async function install(db){
     created bigint NOT NULL, pending boolean NOT NULL DEFAULT true,
     payload bytea, digest text, attempts integer NOT NULL DEFAULT 0, failed_at bigint,
     CHECK ((payload IS NULL)=(digest IS NULL)))`);
+  // Existing challenges remain registration-only across deployments.
+  await db.query(`ALTER TABLE v2.registration_sms ADD COLUMN IF NOT EXISTS purpose text
+    NOT NULL DEFAULT 'register' CHECK (purpose IN ('register','access'))`);
 }
 
 async function prune(db,now=Date.now()){
@@ -49,7 +56,7 @@ function create({env,connect,request,clock=Date.now}){
     ((typeof request==='function'&&request!==globalThis.fetch)||shadowTarget(env));
   const vault=enabled&&cipher(env.SHADOW_KEY);
   const hash=(...parts)=>vault.hash(['registration-sms',...parts]);
-  const label=(id,browser)=>'registration-sms/'+id+'/'+browser;
+  const label=(id,browser,purpose)=>(purpose==='access'?'access-sms/':'registration-sms/')+id+'/'+browser;
   const digest=(id,browser,code)=>hash('code',id,browser,code);
 
   async function run(work){
@@ -73,14 +80,14 @@ function create({env,connect,request,clock=Date.now}){
   function info(row,phone,latest=row.created){
     return {id:row.id,phone,expiresAt:Number(row.created)+lifetime,resendAt:Number(latest)+minute};
   }
-  async function current(db,input,browser){
+  async function current(db,input,browser,purpose=purposeOf(input)){
     if(!guid(input.id))return;
-    const row=await one(db,`SELECT id,phone,payload,digest,created FROM v2.registration_sms
-      WHERE id=$1 AND browser=$2 AND payload IS NOT NULL`,[input.id,browser]);
+    const row=await one(db,`SELECT id,phone,payload,digest,created,purpose FROM v2.registration_sms
+      WHERE id=$1 AND browser=$2 AND purpose=$3 AND payload IS NOT NULL`,[input.id,browser,purpose]);
     if(!row)return;
-    const data=vault.open(label(row.id,browser),row.payload);
+    const data=vault.open(label(row.id,browser,row.purpose),row.payload);
     // Never reuse an old form to send another SMS after a revision change.
-    if(!require('./privacy').currentConsent(data.form?.consent)){
+    if(row.purpose==='register'&&!require('./privacy').currentConsent(data.form?.consent)){
       await db.query('UPDATE v2.registration_sms SET payload=NULL,digest=NULL WHERE id=$1',[row.id]);
       return;
     }
@@ -91,14 +98,15 @@ function create({env,connect,request,clock=Date.now}){
       WHERE phone=$1 AND failed_at>$2`,[phone,now-cooldown]);
     return Number(r.errors);
   }
-  async function invalidate(db,phone){
+  async function invalidate(db,phone,purpose){
     await db.query(`UPDATE v2.registration_sms SET payload=NULL,digest=NULL,pending=false
-      WHERE phone=$1 AND (payload IS NOT NULL OR pending)`,[phone]);
+      WHERE phone=$1 AND purpose=$2 AND (payload IS NOT NULL OR pending)`,[phone,purpose]);
   }
   async function send(input,repeat){
+    const purpose=purposeOf(input);
     const reserved=await run(async(db,now)=>{
       const browser=browserKey(input);
-      const prior=repeat&&await current(db,input,browser);
+      const prior=repeat&&await current(db,input,browser,purpose);
       if(repeat&&!prior)return expired();
       const data=repeat?prior.data:{phone:input.phone,identity:input.identity??null,form:input.form??null};
       if(typeof data.phone!=='string'||!mobile(data.phone))return failure(400,'Укажите мобильный номер +7 9XX XXX-XX-XX.');
@@ -110,18 +118,21 @@ function create({env,connect,request,clock=Date.now}){
           count(*) FILTER(WHERE (phone=$1 OR browser=$2) AND created>$4) AS recent
         FROM v2.registration_sms`,[phone,browser,network,now-minute]);
       if(!withinSmsLimits(limits))return failure(429,'Подождите минуту между отправками. Если исчерпан дневной лимит, попробуйте завтра.');
+      // Keep limits shared and codes distinct even with two active flows.
+      const active=(await db.query(`SELECT id,browser,digest FROM v2.registration_sms
+        WHERE phone=$1 AND digest IS NOT NULL`,[phone])).rows;
       const id=randomUUID();
       let code;
       do{code=String(randomInt(100000,1000000))}
-      while(prior&&digest(prior.row.id,browser,code)===prior.row.digest);
+      while(active.some(r=>digest(r.id,r.browser,code)===r.digest));
       // V2 excludes public from search_path. Scope the shared template loader
-      // to the registration settings on this connection only.
-      const message=await smsTemplates.message('register',code,{query:()=>db.query(
+      // to the SMS settings on this connection only.
+      const message=await smsTemplates.message(purpose==='access'?'recover':'register',code,{query:()=>db.query(
         "SELECT value::text FROM public.settings WHERE key='sms_templates'")});
-      await db.query(`INSERT INTO v2.registration_sms(id,phone,browser,network,created)
-        VALUES($1,$2,$3,$4,$5)`,[id,phone,browser,network,now]);
+      await db.query(`INSERT INTO v2.registration_sms(id,phone,browser,network,created,purpose)
+        VALUES($1,$2,$3,$4,$5,$6)`,[id,phone,browser,network,now,purpose]);
       return {id,phone,created:now,recipient:data.phone,message,
-        payload:vault.seal(label(id,browser),data),proof:digest(id,browser,code)};
+        payload:vault.seal(label(id,browser,purpose),data),proof:digest(id,browser,code)};
     });
     const {id,phone,recipient,message,created,payload,proof}=reserved;
     const accepted=await sendMessage(recipient,message,request,credentials).catch(()=>false);
@@ -131,8 +142,8 @@ function create({env,connect,request,clock=Date.now}){
       const pending=await one(db,`UPDATE v2.registration_sms SET pending=false
         WHERE id=$1 AND pending RETURNING id`,[id]);
       if(!accepted)return unavailable();
-      if(!pending||await one(db,'SELECT 1 FROM v2.registration_sms WHERE phone=$1 AND created>$2',[phone,created]))return expired();
-      await invalidate(db,phone);
+      if(!pending||await one(db,'SELECT 1 FROM v2.registration_sms WHERE phone=$1 AND created>$2 AND purpose=$3',[phone,created,purpose]))return expired();
+      await invalidate(db,phone,purpose);
       await db.query('UPDATE v2.registration_sms SET payload=$1,digest=$2 WHERE id=$3',[payload,proof,id]);
       return info(reserved,recipient);
     });
@@ -151,7 +162,7 @@ function create({env,connect,request,clock=Date.now}){
       const browser=browserKey(input);
       const record=await current(db,input,browser);
       if(record)await db.query(`UPDATE v2.registration_sms SET payload=NULL,digest=NULL,pending=false
-        WHERE phone=$1 AND browser=$2`,[record.row.phone,browser]);
+        WHERE phone=$1 AND browser=$2 AND purpose=$3`,[record.row.phone,browser,record.row.purpose]);
     });
   }
   async function verify(input,consume){
@@ -167,12 +178,12 @@ function create({env,connect,request,clock=Date.now}){
         !timingSafeEqual(Buffer.from(row.digest),Buffer.from(digest(row.id,browser,code)))){
         await db.query('UPDATE v2.registration_sms SET attempts=attempts+1,failed_at=$2 WHERE id=$1',[row.id,now]);
         if(count+1>=maxErrors){
-          await invalidate(db,row.phone);
+          await invalidate(db,row.phone,row.purpose);
           return blocked();
         }
         return failure(400,'Неверный код из СМС. Проверьте цифры.');
       }
-      await invalidate(db,row.phone);
+      await invalidate(db,row.phone,row.purpose);
       return await consume(db,data);
     });
   }

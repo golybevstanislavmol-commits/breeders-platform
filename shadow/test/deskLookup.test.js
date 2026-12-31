@@ -27,7 +27,7 @@ test('Клиент по заказу, телефону и имени · один
   const record=order(42);
   record.related.ut={number:'СПБ-007',ref:'private'};
   const s=data(t,[record,order(17),order(1,{uid:28,buyer:{name:'Тёзка',phone:'+79000000002'}})]);
-  const card={subject:'u27',name:'Семён Лапин',phone,city:'Москва',hasAddresses:true};
+  const card={subject:'u27',name:'Семён Лапин',phone,city:'Москва',kind:'owner',hasAddresses:true};
   for(const q of ['№ 42','заказ #42','17','СПБ-007','СЕМЕН лапин','Питомник Семён','8 (900) 000-00-01']){
     assert.deepEqual(clients(s,{q}).items,[card],q);
   }
@@ -96,7 +96,7 @@ test('Одна фасовка на строку, точный SKU и штрих�
   assert.equal(response.total,3);
   assert.doesNotMatch(JSON.stringify(response),/private|onec_|unsafe|internal|barcode|variant/);
   const regular=response.items.find(p=>p.id===1);
-  assert.equal(regular.price,1200.45);
+  assert.equal(regular.price,1201);
   assert.equal(regular.image,image);
   assert.deepEqual(regular.store_stock,{});
   const unknown=response.items.find(p=>p.id===2);

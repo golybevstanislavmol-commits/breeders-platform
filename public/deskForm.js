@@ -714,7 +714,7 @@
   function search(input, results, isClient, render) {
     let timer, controller;
     const picker = !isClient && window.deskFilters({
-      el, node, button, request, orderWarehouse, stores, change: () => update(true)
+      el, node, button, request, orderWarehouse, stores, priceKind: () => priceKind, change: () => update(true)
     });
     if (picker) {
       productFilters = picker;
@@ -791,7 +791,7 @@
       const index = options.indexOf(e.target) + (e.key === 'ArrowDown' ? 1 : -1);
       options[(index + options.length) % options.length].focus();
     });
-    return () => { input.value = ''; clear(); if (picker) picker.sync(); };
+    return (reset = true) => { if (reset) input.value = ''; clear(); if (picker) picker.sync(); };
   }
 
   const addressInputs = [...form.querySelectorAll('.df-addr input')];
@@ -921,7 +921,7 @@
   const loyalty = edit||shadow ? null : window.deskPoints({form, field, el, request, totals, money});
   const offers = shadow?null:window.deskOffers({form, el, node, money, cart, loyalty, saved:savedOffer});
   const notes = window.deskNotes?.(form,edit||trialEdit);
-  let selectedPhone = '', selectedName = '', buyerLookup;
+  let selectedPhone = '', selectedName = '', buyerLookup, priceKind = '';
   function selectClient(c, matched = false) {
     buyerLookup?.reset();
     selectedName = c?.name?.trim() || '';
@@ -929,7 +929,15 @@
     clearClients?.();
     error('');
     const fresh = c?.subject === 'new';
+    const previousPending=awaitingApproval;
     awaitingApproval=!!c?.pending;
+    const nextKind=shadow&&c&&!trialEdit&&!awaitingApproval?(c.kind==='owner'?'owner':'breeder'):'';
+    if (shadow && (nextKind !== priceKind || previousPending !== awaitingApproval)) {
+      priceKind=nextKind;
+      // Old cards can be kept in a closed picker. Preserve the search and
+      // filters, but do not show another customer's prices on reopening.
+      if (el('products').hasChildNodes()) clearProducts(false);
+    }
     show('pending',awaitingApproval);
     field('subject').value = c?.subject || '';
     if (!edit) field('first_phone').value = c?.firstOrder ? c.phone : '';
@@ -1029,6 +1037,11 @@
     selectClient({ subject: 'new', name: 'Новый клиент' });
   });
 
+  const discountPercent = p => priceKind && !p.manualPrice ? p.discountRates?.[priceKind] || 0 : 0;
+  function automaticPrice(p) {
+    const percent = discountPercent(p);
+    return percent ? window.deskPrice.reduce(Math.round(+p.price * 100), percent) / 100 : +p.price;
+  }
   function product(p, inCart = false) {
     const info = node('div', 'df-info');
     const name=p.brand && !p.name.toLowerCase().startsWith(p.brand.toLowerCase()) ? p.brand+' · '+p.name : p.name;
@@ -1036,13 +1049,19 @@
     const title = node(link ? 'a' : 'b', '', name);
     if (link) {
       title.className = 'ds-product';
-      title.href = shadow?'/catalog?kind=breeder&id='+p.id:'/app/product/' + p.id;
+      title.href = shadow?'/catalog?kind='+(priceKind||'breeder')+'&id='+p.id:'/app/product/' + p.id;
       title.target = '_blank';
       title.rel = 'noopener';
       title.title = 'Открыть товар в новой вкладке';
     }
     info.append(title, node('small', '',
-      [p.pack, p.sku && 'Арт. ' + p.sku, !inCart && !pendingBuyer() && (p.manualPrice?'Без цены':money(+p.price))].filter(Boolean).join(' · ')));
+      [p.pack, p.sku && 'Арт. ' + p.sku, !inCart && !pendingBuyer() && (p.manualPrice?'Без цены':money(automaticPrice(p)))].filter(Boolean).join(' · ')));
+    const percent = discountPercent(p);
+    if (percent) {
+      const badge = node('small', 'df-discount', 'Скидка ' + percent + '% · ');
+      badge.append(node('s', '', money(+p.price)));
+      info.append(badge);
+    }
     offers?.attach(info,p,inCart);
     // В снимке 1С отсутствующие строки означают ноль. Без снимка остаток по складам неизвестен.
     if (p.unavailable) {
@@ -1116,7 +1135,7 @@
 
   function unitPrice(line){
     if(pendingBuyer())return 0;
-    const amount=line.customPrice===undefined?+line.p.price:window.deskPrice(line.customPrice);
+    const amount=line.customPrice===undefined?automaticPrice(line.p):window.deskPrice(line.customPrice,shadow);
     return shadow&&!(amount>0)?null:amount;
   }
   function renderCart(focusId) {
@@ -1164,7 +1183,7 @@
           renderCart(id);
         });
         const notice = node('div', 'df-check-price');
-        const explanation = node('span', '', 'Цена за шт. изменилась с ' + money(+line.previousPrice) + ' до ' + money(+p.price) + '. Согласуйте с клиентом.');
+        const explanation = node('span', '', 'Цена за шт. изменилась с ' + money(+line.previousPrice) + ' до ' + money(automaticPrice(p)) + '. Согласуйте с клиентом.');
         explanation.id = 'df-change-' + id;
         accept.setAttribute('aria-describedby', explanation.id);
         notice.append(explanation, accept);
@@ -1191,20 +1210,25 @@
       price.required = true;
       price.setAttribute('aria-label', 'Цена за шт., ₽ — ' + title);
       const manual=shadow&&p.manualPrice;
-      const original = manual?'':String(p.price).replace('.', ',');
+      const automatic = automaticPrice(p);
+      const badge = row.querySelector('.df-discount');
+      const original = manual?'':String(automatic).replace('.', ',');
       if(pendingBuyer()){price.disabled=true;pricing.hidden=amount.hidden=true;}
       price.value = line.customPrice ?? original;
       label.append(price);
       function setPrice(value) {
         if (value === original) delete line.customPrice;
-        else line.customPrice = value;
+        else line.customPrice = shadow ? String(window.deskPrice(value,true) ?? value) : value;
         price.value = value;
         update();
         totals();
       }
-      const reset = button('Вернуть ' + money(+p.price), () => setPrice(original));
-      const warning = node('small', 'df-warning', shadow?'Укажите цену за упаковку больше нуля с точностью до копейки.':'Введите цену от 0 ₽ с точностью до копейки.');
+      const reset = button('Вернуть ' + money(automatic), () => setPrice(original));
+      const warning = node('small', 'df-warning', shadow?'Укажите цену за упаковку больше нуля.':'Введите цену от 0 ₽ с точностью до копейки.');
       price.addEventListener('input', () => setPrice(price.value));
+      if(shadow)price.addEventListener('change', () => {
+        if (line.customPrice != null) price.value = line.customPrice;
+      });
       pricing.append(label, reset, warning);
       row.append(pricing);
       const qty = node('input');
@@ -1236,7 +1260,8 @@
         price.setCustomValidity(value === null ? warning.textContent : '');
         price.setAttribute('aria-invalid', String(value === null));
         warning.hidden = value !== null;
-        reset.hidden = !!manual || value === +p.price;
+        reset.hidden = !!manual || (shadow ? line.customPrice == null : value === automatic);
+        if (badge) badge.hidden = line.customPrice != null;
         amount.textContent = amount.dataset.original = !qty.validity.valid || value === null ? '—'
           : value === 0 ? 'Подарок' : money(line.qty * Math.round(value * 100) / 100);
       }
@@ -1390,13 +1415,14 @@
     if (keep) body.set('keep_delivery', '1');
     if (field('who')) body.set('who', field('who').checked ? 'other' : 'me');
     body.set('lines', JSON.stringify([...cart.values()].map(({ p, qty, customPrice, seriesChoice }) =>
-      ({ id: p.id, qty, price: +p.price, sku: p.sku, customPrice, seriesChoice: lineSeries(seriesChoice) }))));
+      ({ id: p.id, qty, price: +p.price, sku: p.sku, customPrice, seriesChoice: lineSeries(seriesChoice),
+        ...(customPrice == null && discountPercent(p) && {discountPercent:discountPercent(p)}) }))));
     return body;
   }
-  function reviewProduct({ id, price }) {
+  function reviewProduct({ id, price, discountRates }) {
     const line = cart.get(id);
     clearProducts();
-    line.previousPrice = line.p.price;
+    line.previousPrice = automaticPrice(line.p);
     if (price == null) {
       // Заменённый артикул можно добавить вручную, только как отдельную строку.
       cart.delete(id);
@@ -1404,7 +1430,10 @@
       cart.set(id, { name: [line.p.name, line.p.pack, line.p.sku].filter(Boolean).join(' · '), qty: line.qty, price: line.previousPrice, p: null });
     } else {
       line.p.price = price;
-      if(shadow)line.p.manualPrice = price===0;
+      if(shadow){
+        line.p.manualPrice = price===0;
+        line.p.discountRates = discountRates;
+      }
     }
     renderCart(id);
   }

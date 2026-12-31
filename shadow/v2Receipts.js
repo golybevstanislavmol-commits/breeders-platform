@@ -12,7 +12,7 @@ const path=key=>'/v2/orders/'+key;
 // A checkout UUID is a locator, not a capability. Revalidate both the
 // authenticated principal and any delegated customer at read time, even if
 // the original session and the caller's precomputed scope still exist.
-async function viewer(db,scope,env){
+async function viewer(db,scope,env,index){
   if(!scope?.identity||scope.identity.role!==scope.role)return null;
   const {role,admin,customer,identity}=scope;
   if(!roles.staff(role)&&!roles.shopper(role))return null;
@@ -30,14 +30,34 @@ async function viewer(db,scope,env){
   // validateBuyer above still enforces the real, current purchasing role.
   const card={id,phone:user.phone,role,epoch:user.access_epoch};
   if(!access.orderScope(scope,card)&&!(admin&&access.orderScope(scope,{...card,role:null})))return null;
-  return {staff:false,id,role};
+  const who={staff:false,id,role};
+  // liveAccess has already authenticated the current signup decision. If
+  // a history snapshot exists, a disputed contact there must also fail closed.
+  const account=user.decision&&index?.contactAccount?.(user.phone);
+  if(user.decision&&(!index||account?.id===id&&account.role===role&&account.epoch===user.access_epoch))
+    Object.assign(who,{decision:user.decision,phone:user.phone,matchedContact:account?.matchedContact});
+  return who;
 }
+
+// The checkout still belongs to the original contact in the ledger. Recheck
+// its exact approved link at read time, including for direct receipt URLs.
+const contactOwner=`(o.user_id IS NULL AND o.channel='desk'
+  AND o.details->>'buyer_phone'=$4 AND coalesce(o.details->>'kind',o.kind)=o.kind
+  AND EXISTS(SELECT FROM v2.client_applications a
+    JOIN public.archive_contacts c ON 'c'||c.id=a.match_subject AND c.phone=a.phone
+    WHERE a.id=$3 AND a.user_id=$1 AND a.kind=$2 AND a.phone=$4
+      AND a.status='approved' AND a.verified_at IS NOT NULL AND a.subject='u'||a.user_id
+      AND a.match_subject=o.details->>'buyerSubject' AND ($5::text IS NULL OR a.match_subject=$5)
+      AND NOT c.suspect AND c.disposition IN ('pending','customer')
+      AND NOT EXISTS(SELECT FROM v2.desk_clients d WHERE d.phone=a.phone)
+      AND (SELECT result FROM public.analytics_actions WHERE subject=a.match_subject ORDER BY id DESC LIMIT 1)
+        IS DISTINCT FROM 'stop'))`;
 
 // A shopper checkout has no desk author. Until it has its own 1C
 // manager, use only an explicit current assignment of that account.
 // A previous assignment, a shared phone or a contact name grants nothing.
 function ownerSQL(who){
-  if(!who.staff)return 'o.user_id=$1 AND o.kind=$2';
+  if(!who.staff)return who.decision?`o.kind=$2 AND (o.user_id=$1 OR ${contactOwner})`:'o.user_id=$1 AND o.kind=$2';
   const assigned=who.role==='admin'?'true':`(o.details->>'onec_manager_id' IS NULL AND
     EXISTS(SELECT 1 FROM (SELECT 'u'||o.user_id AS subject) buyer
       LEFT JOIN LATERAL (SELECT manager,result FROM public.analytics_actions
@@ -49,7 +69,8 @@ function ownerSQL(who){
   return `(o.actor_id=$1 OR o.details->>'onec_manager_id'=$1::integer::text OR
     (o.channel='shop' AND ${assigned}))`;
 }
-const params=who=>who.staff?[who.id]:[who.id,who.role];
+const params=who=>who.staff?[who.id]:who.decision?
+  [who.id,who.role,who.decision,who.phone,who.matchedContact??null]:[who.id,who.role];
 const ordersWithExchange="FROM v2.orders o LEFT JOIN v2.queue q ON q.order_id=o.id AND q.target='onec'";
 const orderFields=`o.id,o.number,o.channel,o.checkout_key,o.created_at,o.status,o.total_cents,o.fee_cents,
   q.state AS exchange_state,
@@ -81,7 +102,7 @@ const buyerHistory=(db,scope,index,env)=>history(db,scope,index,false,env);
 async function history(db,scope,index,staff,env=process.env){
   if(!index||!(staff?roles.staff:roles.shopper)(scope?.role))return index;
   const rows=await transaction(db,async()=>{
-    const who=await viewer(db,scope,env);
+    const who=await viewer(db,scope,env,index);
     if(!who||who.staff!==staff)return [];
     // Keep the original pack for exact product links. Gift quantities are only needed for a repeat.
     const documents=await documentsAvailable(db);
@@ -187,7 +208,7 @@ function render(row,who,token,offer,nonce,changes,{index,session,snapshot}={}){
 async function receipt(db,scope,key,env=process.env,token,bank,nonce,editable=false,ctx){
   if(!scope||!ref(key))return null;
   return transaction(db,async()=>{
-    const who=await viewer(db,scope,env);
+    const who=await viewer(db,scope,env,ctx?.index);
     if(!who)return null;
     const state=editable&&who.staff&&await require('./v2Changes').inspect(db,who,key);
     const changes=state&&{...state,source:'ledger',id:key};

@@ -65,7 +65,7 @@ function editDraft(session,b){
   if(entry.flushed)entry.finishDraft?.();
   return {savedAt:entry.draft.savedAt};
 }
-function page(options,session,client=null,repeat=null){
+function page(options,session,client=null,repeat=null,discounts=options.discounts){
   const key=randomUUID();
   session.forms??=new Map();
   const pickup=options.pickup||[];
@@ -73,6 +73,8 @@ function page(options,session,client=null,repeat=null){
   const managers=options.managers||[];
   const own=managers.find(m=>m.id&&m.id===Number(session.identity?.id));
   const changing=repeat?.editVersion;
+  if(!changing&&repeat?.lines&&discounts?.length)
+    repeat={...repeat,lines:repeat.lines.map(l=>({...l,p:lookup.withDiscounts(l.p,discounts)}))};
   const change=repeat?.change,d=repeat?.details;
   const assigned=change&&change.source!=='trial'&&Number(d.onec_manager_id);
   const pinned=assigned?managers.find(m=>m.id===assigned)||{name:d.managerName||'Привязка недоступна'}:
@@ -107,7 +109,7 @@ function page(options,session,client=null,repeat=null){
       <button type="button">Проверить</button></div>
     <script src="/deskTheme.js?v=3" defer></script>`,session.role,session.token,working);
 }
-function compose(snapshot,b,draft){
+function compose(snapshot,b,draft,discounts,kind){
   let lines;
   try{lines=JSON.parse(b.lines)}catch{}
   if(!Array.isArray(lines)||!lines.length||lines.length>100||
@@ -123,23 +125,29 @@ function compose(snapshot,b,draft){
       items.push({id,qty,sku:p.sku,name:p.name,pack:p.pack});
       continue;
     }
-    if(l.price!==p.price)return {error:'Цена изменилась. Проверьте состав.',productChange:{id,price:p.price}};
-    let amount=p.price;
-    if(p.manualPrice||l.customPrice!=null){
-      amount=price(l.customPrice);
-      if(!amount)return {error:'Назначьте цену за упаковку · '+p.sku};
-      if(p.manualPrice)fields['manual_'+id]=l.customPrice;
-      else if(amount!==p.price)overrides.push({id,from:Math.round(p.price*100),to:Math.round(amount*100)});
+    const manual=p.manualPrice||l.customPrice!=null;
+    const quote=lookup.priceFor(p,discounts,kind),base=Math.round(p.price*100);
+    if(l.price!==p.price||!manual&&(l.discountPercent??0)!==quote.percent){
+      const {discountRates}=lookup.withDiscounts(p,discounts);
+      return {error:'Цена изменилась. Проверьте состав.',productChange:{id,price:p.price,...(discountRates&&{discountRates})}};
     }
+    let cents=quote.cents;
+    if(manual){
+      const amount=price(l.customPrice,true);
+      if(!amount)return {error:'Назначьте цену за упаковку · '+p.sku};
+      cents=Math.round(amount*100);
+      if(p.manualPrice)fields['manual_'+id]=String(amount);
+      else if(cents!==base||quote.percent)overrides.push({id,from:base,to:cents});
+    }else if(quote.percent)overrides.push({id,from:base,to:cents,percent:quote.percent});
     fields['qty_'+id]=String(qty);
-    expectedCents+=Math.round(amount*100)*qty;
+    expectedCents+=cents*qty;
     items.push({id,qty,sku:p.sku,price:p.price,seriesChoice:l.seriesChoice,
       manualRemainder:b['remainder_'+id]});
   }
   if(!Number.isSafeInteger(expectedCents)||expectedCents>=1e14)return {error:'Проверьте итоговую сумму.'};
   return {items,fields,expectedCents,overrides};
 }
-async function order({b,session,sid,store,desk,snapshot,checkout,archiveService}){
+async function order({b,session,sid,store,desk,snapshot,checkout,archiveService,discounts}){
   const entry=session.forms.get(b.key);
   const source=b.repeat_id??(entry.pendingRepeatPhone?entry.repeat:'');
   if((entry.repeat||'')!==source||entry.repeat&&b.subject!==entry.subject)
@@ -193,7 +201,8 @@ async function order({b,session,sid,store,desk,snapshot,checkout,archiveService}
        entry.application.profile!==profile||selected.buyer?.phone!==entry.application.phone)
       return {error:'Профиль покупателя изменился. Проверьте одобрение и основной телефон клиента.'};
   }
-  const composed=compose(snapshot,b,selected?.pending);
+  // Repeats use today's rates. Editing an existing order keeps its agreed prices.
+  const composed=compose(snapshot,b,selected?.pending,entry.editVersion?null:discounts,selected?.buyer?.kind);
   if(composed.error)return composed;
   const {items,fields,expectedCents,overrides}=composed;
   if((b.kennel_names||'').length>150)return {error:'Сократите название питомника.'};
@@ -254,8 +263,10 @@ async function order({b,session,sid,store,desk,snapshot,checkout,archiveService}
     const {seriesChoice:choice,shortage}=checked.get(line.id);
     const rate=overrides.find(r=>r.id===line.id);
     if(rate){
-      if(line.unit!==rate.to)return {error:'Проверьте ручную цену.'};
-      Object.assign(line,{manual:true,manualPrice:true,base_price:rate.from/100});
+      if(line.unit!==rate.to)return {error:'Проверьте цену товара.'};
+      line.base_price=rate.from/100;
+      if(rate.percent)line.discountPercent=rate.percent;
+      else Object.assign(line,{manual:true,manualPrice:true});
     }
     if(shortage)line.shortage=shortage;
     if(choice)line.seriesChoice=choice.map(({key,label,packs})=>({key,label,packs}));

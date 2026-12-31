@@ -1,0 +1,56 @@
+/* Scheduling and product selection for the shared discounts editor. */
+.da-admin {max-width:920px;margin:auto;--text:var(--ll-font);--green-soft:#e3f6ef}
+.da-admin [hidden] {display:none!important}
+.da-admin>.heading button,.da-check {display:flex;align-items:center;gap:8px}
+.da-admin>.heading+ p {font-size:14px}
+.da-admin>[role=status] {padding:12px 16px;color:#155e47;background:var(--green-soft);border-radius:12px}
+.da-group {margin-top:26px}
+.da-group .da-card h3 {margin:0;font-size:17px}
+.da-card h3 b {color:var(--accent);margin-left:6px;white-space:nowrap}
+.da-card .actions {margin-block:16px}
+.da-card details {border-top:1px solid var(--line);padding-top:14px;overflow-wrap:anywhere}
+.da-card details section {margin-top:16px;line-height:1.6}
+.da-card ul {margin-top:6px;font-size:13px;color:var(--muted)}
+.da-fields,.da-dates {display:grid;grid-template-columns:minmax(0,1fr) 145px;gap:12px 20px}
+.da-dates {grid-template-columns:repeat(2,minmax(0,1fr))}
+.da-fields label,.da-dates label {min-width:0}
+.da-dates input[type=datetime-local] {max-width:100%;appearance:none}
+.da-dates fieldset {border:none;padding:0;margin:22px 0 0;min-width:0}
+.da-dates legend {font-size:15px;font-weight:720;padding:0}
+.da-check {min-height:38px;cursor:pointer}
+.da-dates .da-check {margin:0;font-size:14px;font-weight:540}
+.da-check input,.da-admin #df-filters input[type=checkbox] {width:20px;height:20px;min-height:0;padding:0;margin:0;flex:none;accent-color:var(--accent)}
+.da-selection {margin-top:20px;padding:16px 0;border-block:1px solid var(--line);min-width:0}
+.da-selection p {font-size:13px}
+.da-selection .df {display:block;margin:0}
+.da-selection .df #df-picker-open {border:1px solid #8cbdd7;background:white;color:var(--accent);min-height:44px}
+.da-product {display:flex;align-items:center;gap:14px;padding:12px 0;color:var(--deep);font-size:14px}
+.da-product+.da-product {border-top:1px solid var(--line)}
+.da-product img {object-fit:contain;flex:none}
+.da-info {flex:1;min-width:0}
+.da-info small {font-size:13px}
+.da-price {display:flex;gap:10px;flex-wrap:wrap;align-items:baseline;margin-top:4px;font-size:16px}
+.da-price s {font-size:13px;color:var(--muted)}
+.da-price b {color:#196e54}
+.da-admin .df #df-picker-done {background:var(--accent)}
+.da-admin .df #df-products .df-found {margin:0;align-items:center}
+.da-admin .df #df-products .df-add {border:1px solid #8cbdd7;color:var(--accent)}
+.da-admin .df #df-products .df-add[aria-pressed=true] {background:var(--green-soft);color:#155e47;border-color:transparent}
+.da-admin .df-filter-panel .check,.da-admin .df-filter-panel .fchip {margin:0;cursor:pointer;display:flex;align-items:center;gap:9px}
+.da-admin .df-filter-panel .fchips {display:flex;flex-wrap:wrap;gap:6px}
+.da-admin .df-filter-panel .fchip {position:relative;border:1px solid var(--line);border-radius:10px;padding:6px 9px;font-size:13px}
+.da-admin .df-filter-panel .fchip input {position:absolute;opacity:0}
+.da-admin .df-filter-panel .fchip:focus-within {outline:2px solid var(--accent)}
+.da-admin .df-filter-panel em {font-style:normal;font-size:12px;color:var(--muted);margin-left:auto}
+.da-admin .df-filter-panel .check:has(:disabled) {opacity:.55}
+.da-admin .df-filter-panel .df-expand {background:none;color:var(--accent);padding:6px 0}
+.da-admin .df-filter-panel header {position:static}
+@media(max-width:620px){
+  .da-fields,.da-dates {grid-template-columns:minmax(0,1fr);gap:0}
+  .da-selection .df,.da-selection #df-picker-open,#da-editor button[value=save] {width:100%}
+  .da-product {gap:8px;flex-wrap:wrap}
+  .da-product img {width:40px;height:50px;align-self:flex-start}
+  .da-product .da-info {flex-basis:calc(100% - 54px)}
+  .da-product .df-add {margin-left:auto}
+  .da-admin .df-filter-panel .check {min-height:44px}
+}

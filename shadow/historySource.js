@@ -197,10 +197,12 @@ function applicationApproved(data,r,positions){
     const contact=data.contacts instanceof Map?data.contacts.get(r.phone):data.contacts?.find(c=>c.phone===r.phone);
     if(!r.verified_at||r.subject!==subject||normalize(r.phone)!==r.phone||data.stopped?.has(subject)||
        u&&(!u.guest||u.phone!==r.phone||match!==subject)||
-       match&&match!==subject&&match!=='c'+contact?.id)return false;
+       match&&match!==subject&&(!contact||match!=='c'+contact.id||contact.suspect||
+         !['pending','customer'].includes(contact.disposition)||data.stopped?.has(match)))return false;
     const card={id:r.user_id,name:clean(r.name),phone:r.phone,city:clean(r.city),kennel:clean(r.kennel),
       membership:'approved',approved:true,role:r.kind,epoch:r.epoch,verified:[],guest:false,blocked:false,
-      applicationApproved:true,convertedGuest:match===subject,confirmedMatch:!!match};
+      applicationApproved:true,convertedGuest:match===subject,confirmedMatch:!!match,
+      ...(match&&match!==subject&&{matchedContact:match})};
     if(u)data.customers[position]=card;
     else{
       positions?.set(card.id,data.customers.length);

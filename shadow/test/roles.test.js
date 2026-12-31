@@ -7,13 +7,14 @@ const {openStore}=require('../store');
 const {build}=require('../catalog');
 const roles=require('../roles');
 
-function fixture(t){
+function fixture(t,xml=false){
   const store=openStore(':memory:',randomBytes(32).toString('base64url'));
   t.after(()=>store.close());
   store.page([{id:'17',order:{id:17,user_id:42,total:1,status:'new',items:[],details:{},manager_note:'PRIVATE'},
     related:{buyer:{id:42,name:'Private buyer',phone:'+70000000007',email:'PRIVATE'}},events:[]}]);
   store.publish({count:1,readOnly:true,source:'test'},new Date().toISOString());
   const snapshot=build({expected:2,source:'test',readOnly:true,rows:[4,5].map(id=>({id,sku:id===4?'ABC':'XYZ',name:'Тест '+id,pack:'1 кг',brand:'Тест',
+    ...(xml&&{xmlCatalog:{path:['Корма','Сухие'],features:[['Животное','Кошка']],vendor:'Тест'},variant_group:1}),
     cents:11000,linked:true,onec_ref:randomUUID(),onec_pack:randomUUID(),onec_units:1}))},'test',Date.now());
   const warehouses=require('../../src/cities').stores.map(id=>({id,name:require('../../src/warehouseLabel')(id)}));
   const desk={warehouses,options:async()=>({pickup:[],warehouses,managers:[{name:'Тест',id:1,revision:0,value:'1:0'}]}),
@@ -267,4 +268,30 @@ test('Проверка выпуска не публикует данные кл�
   for(const role of roles.names.filter(roles.shopper))assert.equal(ctx.store.profiles.get('cart/personal/'+role),null);
   assert.deepEqual(ctx.store.status().count,1);
   assert.equal(ctx.store.trials().length,0);
+});
+
+test('Проверка ролей учитывает XML, склад и действующий тариф для товара под обеспечение',async t=>{
+  const ctx=fixture(t,true);
+  const {desk,snapshot,store}=ctx;
+  const checkout=require('../v2Checkout').checkout();
+  t.after(()=>checkout.close());
+  const terms=require('../deskTerms');
+  const settings=terms.config({paymentOptionsVersion:3,payments:['online'],courier_price:250,free_from:5000});
+  assert.equal(require('../catalogSearch').search(snapshot,'owner',{}).xml,true);
+  const options=await desk.options(),checked=[];
+  desk.terms={settings:async()=>settings,quote:async()=>({quote:{price:250,dates:[]}}),
+    validate:async(b,goods,entry)=>{
+      checked.push([b.method,b.expected_delivery,b.payment]);
+      return terms.terms({settings},b,goods,entry);
+    }};
+  for(const pickup of [[],[{point:'Варшавка',city:'Москва',address:'Пример, 7'}]]){
+    desk.options=async()=>({...options,pickup});
+    const flags=await require('../roleChecks').check({...ctx,checkout});
+    assert.deepEqual(Object.keys(flags).filter(k=>!flags[k]),[]);
+    assert.equal(store.trials().length,0);
+  }
+  assert.deepEqual(checked,[
+    ['courier','250','online'],['courier','250','online'],
+    ['pickup','0','online'],['pickup','0','online']
+  ]);
 });

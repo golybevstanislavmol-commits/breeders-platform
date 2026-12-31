@@ -227,6 +227,7 @@ async function check({desk,store,snapshot,status,checkout,index}){
   if(!pack)throw Error('sample');
   for(const kind of ['owner','breeder']){
     const session={role:kind,token,personal:{entries:[],favorites:[]},favorites:[]};
+    require('./shopCity').prepare(session,desk.warehouses);
     const profile=b=>dashboard.show({path:'/profile',profile:session,post:!!b,b,snapshot,
       send:(code,body)=>code===200&&body,redirect:path=>path});
     out[kind+'Profile']=profile({action:'favorite',id:String(pack.id)})==='/favorites'&&
@@ -244,7 +245,18 @@ async function check({desk,store,snapshot,status,checkout,index}){
     const add=await step('/cart/add',{token,kind,id:String(pack.id)});
     const review=await step('/checkout');
     const key=review.body?.match(/name="key" value="([^"]+)"/)?.[1];
-    const receipt=key&&await step('/checkout',{token,kind,key,method:'delivery',city:'Москва',street:'Тестовая, 1',payment:'qr_cash'});
+    // The HTTP handler prepares the city and the browser submits the quoted
+    // fee, even for free pickup. Use only the offered methods on this review.
+    const quote=session.shop.quote;
+    const payment=quote?.settings?.payments[0];
+    const shipping=quote?.points?.length?{method:'pickup',point:'0',expected_delivery:'0'}:
+      {method:'delivery',city:require('../src/warehouseLabel')(session.orderWarehouse)||'Москва',street:'Тестовая, 1'};
+    if(key&&quote?.configured&&shipping.method==='delivery'){
+      const {quote:rate}=await desk.terms.quote({...shipping,goods:String(pack[kind]/100)});
+      shipping.expected_delivery=String(rate?.price??'');
+      if(rate?.dates?.length)shipping.date=rate.dates[0];
+    }
+    const receipt=key&&payment&&await step('/checkout',{token,kind,key,payment,...shipping});
     const orders=await step('/purchases');
     const repeatKey=orders.body?.match(/name="key" value="([^"]+)"/)?.[1];
     const again=repeatKey&&await step('/cart',{token,kind,action:'repeat',id:'1',key:repeatKey});
@@ -274,7 +286,15 @@ async function cityCheck({snapshot,availability,role,token,pack,options,cities})
       redirect:to=>to,send:()=>false})!=='/cart'||saved?.orderWarehouse!==w.id)return false;
     const n=availability.stocks.get(pack.id)[w.id];
     const filtered=require('./catalogSearch').search(snapshot,role,{stock:'yes'},availability.stocks,w.id);
-    if(!filtered.list.every(p=>availability.stocks.get(p.id)?.[w.id]>0))return false;
+    // XML-only facets intentionally ignore the old stock query. Check every
+    // pack's local availability, including other sizes grouped on one card.
+    const packs=filtered.list.flatMap(p=>p.variants||[p]);
+    if(filtered.xml){
+      if(!packs.some(p=>p.id===pack.id)||!packs.every(p=>{
+        const count=availability.stocks.get(p.id)?.[w.id];
+        return p.in_stock===(Number.isSafeInteger(count)&&count>=0?count>0:null);
+      }))return false;
+    }else if(!packs.every(p=>availability.stocks.get(p.id)?.[w.id]>0))return false;
     const detail=views.catalog({snapshot,role,token,profile,availability,query:new URLSearchParams({kind:role,id})});
     const favorites=views.catalog({snapshot,role,token,profile,availability,favoritesPage:true,query:new URLSearchParams()});
     const cityList=body=>{

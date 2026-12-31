@@ -32,7 +32,7 @@ function fixture(kind='owner'){
     assert.ok(key);
     return {key,method:'pickup',point:'0',payment:'qr_cash'};
   };
-  return {ctx,session,point,purchases,snapshot,p:snapshot.products[0],go,add,review};
+  return {ctx,session,point,purchases,snapshot,p:snapshot.products[0],row,go,add,review};
 }
 
 function byCity(role){
@@ -324,6 +324,23 @@ test('Нулевой остаток разрешает оформление по
   assert.equal(purchases.length,1);
   assert.equal((await go('/checkout',await review())).location,'/purchases');
   assert.equal(purchases[1].expectedCents,124050);
+});
+
+test('При исчезновении цены повтор берёт ту же упаковку без прошлой суммы у обеих ролей',async()=>{
+  for(const kind of ['breeder','owner']){
+    const {ctx,go,add,review,session,row}=fixture(kind);
+    await add();
+    assert.equal((await go('/checkout',await review())).location,'/purchases');
+    const repeat=await repeatForm(go);
+    const replacement={...row,id:12,sku:'P-12',onec_pack:randomUUID()};
+    ctx.snapshot=build({readOnly:true,source:'fixture',expected:1,rows:[replacement],
+      excluded:[{...row,unpriced:true,cents:null}]},'fixture',Date.now());
+    assert.equal((await go('/cart',repeat)).location,'/cart');
+    const cart=(await go('/cart')).body;
+    assert.equal(session.shop.lines.get(11).unit,null);
+    assert.match(cart,/Цену уточнит менеджер/);
+    assert.doesNotMatch(cart,/1\s034,25 ₽|href="\/checkout"/);
+  }
 });
 
 test('Недостающие упаковки считаются по складу самовывоза. Отсутствие данных не означает ноль',async()=>{

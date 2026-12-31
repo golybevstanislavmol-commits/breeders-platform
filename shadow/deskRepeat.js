@@ -44,8 +44,8 @@ function oldPath(path){
   return next.size?base+'/new?'+next:base;
 }
 
-function linesOf(snapshot,items,stocks,legacy=false,draft=false){
-  return matcher(snapshot)(items,stocks,legacy,draft);
+function linesOf(snapshot,items,stocks,legacy=false){
+  return matcher(snapshot)(items,stocks,legacy);
 }
 function editorProduct({id,sku,brand,name,pack,image,price,manualPrice},stocks){
   return {id,sku,brand,name,pack,image,price,manualPrice,store_stock:stocks?.get(id),partial:true};
@@ -86,7 +86,9 @@ function matcher(snapshot){
     }
     return pack;
   }
-  function match(items,stocks,legacy=false,draft=false){
+  // A repeat takes only quantities from the source. The current pack is
+  // the sole price source. Only editRecord restores an agreed price.
+  function match(items,stocks,legacy=false){
     const lines=[],seen=new Map();
     for(const l of items){
       if(!l||l.cancelled)continue;
@@ -94,14 +96,11 @@ function matcher(snapshot){
       if(!qty)continue;
       const pack=resolve(l,legacy,qty);
       const p=Number.isSafeInteger(qty)&&qty>0&&pack&&current.get(pack.id);
-      const price=legacy||draft||l.price==null||!Number.isFinite(+l.price)?null:+l.price;
       if(p&&seen.has(p.id)){
-        const previous=seen.get(p.id);
-        previous.qty+=qty;
-        if(price!==previous.price)previous.price=null;
+        seen.get(p.id).qty+=qty;
         continue;
       }
-      const line={name:l.name||l.sku||'Позиция исходного заказа',price,qty:Number.isSafeInteger(qty)?qty:0,p:null};
+      const line={name:l.name||l.sku||'Позиция исходного заказа',price:null,qty:Number.isSafeInteger(qty)?qty:0,p:null};
       if(p){
         line.p=editorProduct(p,stocks);
         seen.set(p.id,line);
@@ -231,7 +230,6 @@ async function editRecord({record:r,store,desk,snapshot,session,change}){
     if(!Number.isSafeInteger(unit)||unit<=0)return null;
     if(was.manual||was.manualPrice||unit!==Math.round(line.p.price*100)){
       line.customPrice=String(unit/100).replace('.',',');
-      line.price=null;
     }
     if(was.seriesChoice?.length){
       const {forEditor,validChoice}=require('../src/deskSeries');
@@ -302,8 +300,8 @@ async function load({store,desk,snapshot,session,id,key,archiveService,orderAcce
         const u=index.cards.get(e.uid);
         if(!u||'u'+e.uid!==(card.profileSubject||card.subject)||card.phone!==u.phone)return null;
       }else{
-        // The same staff-only contact shown on the receipt can prefill an
-        // application. A URL parameter alone is never proof of that match.
+        // Only the matching staff contact on the receipt can prefill the
+        // form. A URL parameter alone is never proof of that match.
         contact=require('./staffOrder').contactFor(index,e);
         if(contact){
           if(key!==contact.subject||!require('./clients').available(contact,card))return null;
@@ -341,7 +339,7 @@ async function load({store,desk,snapshot,session,id,key,archiveService,orderAcce
   if(!card||card.stopped||(card.pending&&!contact)||!Array.isArray(items))return null;
   if(key&&key!==card.subject&&key!==card.profileSubject)return null;
   if(!actions.canRepeat(items,archive.test(id)))return {error:'В заказе нет позиций для повтора.'};
-  const lines=linesOf(snapshot,items,await desk.stocks(snapshot),archive.test(id),draft);
+  const lines=linesOf(snapshot,items,await desk.stocks(snapshot),archive.test(id));
   return {client:card,repeat:{id,href,label,lines,...(application&&{application}),
     details:await receiving(details,card,store,desk,trial.test(id)?session.role:null)}};
 }

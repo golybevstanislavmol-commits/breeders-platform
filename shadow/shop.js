@@ -265,13 +265,13 @@ function repeatPlan(state,order,snapshot,products,kind){
     // The server maps historical documents to today's packages. Recheck
     // their public identity and obtain prices only from this shopper's feed.
     const matched=order.mirrored?history.eligible(row)&&p&&target.sku===p.sku&&target.pack===p.pack:samePack(p,row);
-    const manual=order.mirrored&&target?.manualPrice===true&&p?.manualPrice===true;
+    const manual=p?.manualPrice===true&&(!order.mirrored||target?.manualPrice===true);
     if(!validQty(row.qty)||!matched||!manual&&(target?.manualPrice||!canBuy(snapshot,p,kind))||
         line&&!samePack(p,line)||!line&&lines.size>=limit){
       skipped.push(row);
       continue;
     }
-    changed||=!order.mirrored&&row.unit!==p[kind];
+    changed||=!order.mirrored&&!manual&&row.unit!==p[kind];
     // Like V1, keep the larger quantity when this SKU is already in the cart.
     lines.set(p.id,rowOf(p,kind,Math.max(line?.qty||0,row.qty)));
   }

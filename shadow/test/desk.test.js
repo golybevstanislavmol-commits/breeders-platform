@@ -414,7 +414,7 @@ test('При повторном выборе покупателя доступн
 });
 
 test('Повтор с карточки и по старой ссылке заново выбирает цены, адреса и серии',async t=>{
-  const {login,visit,store,before}=await fixture(t);
+  const {login,visit,store,before,reprice}=await fixture(t);
   const {html,token}=await login();
   assert.doesNotMatch(html,/deskPoints|deskOffers|df-points|df-offer|Списать баллов/);
   assert.equal((await visit(base+'/clients?info=points',{token,subject:client})).status,404);
@@ -431,7 +431,16 @@ test('Повтор с карточки и по старой ссылке зан�
   assert.match(page,/6354/);
   assert.match(page,/Тестовая, 1/);
   assert.match(page,/name="intercom"[^>]*value="private-door"/);
+  function prices(html,expected){
+    const lines=JSON.parse(html.match(/data-lines="([^"]+)"/)[1].replaceAll('&quot;','"'));
+    assert.deepEqual(lines.map(l=>[l.p.sku,l.p.price,l.p.manualPrice]),[[priced.sku,expected,false],[manual.sku,0,true]]);
+    for(const l of lines){
+      assert.equal(l.price,null);
+      for(const field of ['previousPrice','customPrice','unit','discount'])assert.ok(!Object.hasOwn(l,field),field);
+    }
+  }
   assert.doesNotMatch(page,/private-email|customPrice/);
+  prices(page,6354);
   const key=page.match(/name="key" value="([^"]+)"/)[1];
   const post={...order({token,key},[priced,manual]),repeat_id:'42'};
   await rejected(await visit(newPath,{...post,repeat_id:'43'}));
@@ -440,7 +449,10 @@ test('Повтор с карточки и по старой ссылке зан�
   const result=await (await visit(url)).text();
   assert.match(result,/Повторить заказ/);
   assert.doesNotMatch(result,/списание баллов|начислим|скидка/i);
+  reprice();
   const repeat=await (await visit(base+'/new?repeat='+url.split('/').pop())).text();
+  prices(repeat,1111);
+  prices(await (await visit(link.headers.get('location'))).text(),1111);
   assert.match(repeat,/34100028/);
   assert.match(repeat,/из черновика/);
   assert.doesNotMatch(repeat,/тенев|пробны/i);
@@ -458,6 +470,9 @@ test('Правка обычной цены действует только в к
   assert.equal(first.total,12000.2);
   assert.equal(first.items[0].base_price,6354);
   assert.equal(first.items[0].manual,true);
+  const again=await (await visit(base+'/new?repeat='+first.id)).text();
+  assert.match(again,/6354/);
+  assert.doesNotMatch(again,/6000[.,]1|customPrice|previousPrice/);
   const next=await saved(await visit(newPath,order(await form())));
   assert.equal(store.trial(next.split('/').pop()).total,6354);
 });

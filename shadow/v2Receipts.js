@@ -39,9 +39,13 @@ async function viewer(db,scope,env){
 function ownerSQL(who){
   if(!who.staff)return 'o.user_id=$1 AND o.kind=$2';
   const assigned=who.role==='admin'?'true':`(o.details->>'onec_manager_id' IS NULL AND
-    $1=(SELECT CASE WHEN a.result IS DISTINCT FROM 'stop' THEN a.manager END
-        FROM public.analytics_actions a WHERE a.subject='u'||o.user_id
-        ORDER BY a.id DESC LIMIT 1))`;
+    EXISTS(SELECT 1 FROM (SELECT 'u'||o.user_id AS subject) buyer
+      LEFT JOIN LATERAL (SELECT manager,result FROM public.analytics_actions
+        WHERE subject=buyer.subject ORDER BY id DESC LIMIT 1) old ON true
+      LEFT JOIN v2.client_assignments a ON a.subject=buyer.subject
+      LEFT JOIN v2.staff_absences x ON x.manager=coalesce(a.manager,old.manager)
+        AND ${require('./staffTasks').activeCoverage('x')}
+      WHERE old.result IS DISTINCT FROM 'stop' AND $1 IN (coalesce(a.manager,old.manager),x.substitute)))`;
   return `(o.actor_id=$1 OR o.details->>'onec_manager_id'=$1::integer::text OR
     (o.channel='shop' AND ${assigned}))`;
 }

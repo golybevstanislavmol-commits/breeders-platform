@@ -32,9 +32,25 @@
 .cab-application dl {margin-top:1.25rem; padding-block:1rem; border-block:1px solid var(--line)}
 .cab-application :is(input,select) {display:block}
 .cab-application button {width:100%}
+.cab-application .cab-consent {display:flex; align-items:center; gap:10px; cursor:pointer}
+.cab-application .cab-consent input {width:20px; height:20px; min-height:0; padding:0; margin:0; flex:none; accent-color:var(--accent)}
 .cab-application form:has(input[name="kind"][value="owner"]:checked) .cab-kennel {display:none}
+.cab-application input[readonly] {background:var(--soft); border-color:transparent; color:var(--muted)}
+.cab-phone-code {margin-top:1rem; background:var(--soft); border-radius:12px; padding:1rem; font-weight:650}
+.cab-phone-code strong {display:block; font-size:1.75rem; letter-spacing:.18em; font-variant-numeric:tabular-nums}
+.cab-question {white-space:pre-wrap; margin-top:1rem}
+.cab-question strong {display:block}
+.cab-edit[open] summary {margin-bottom:1rem}
+.ll-page .cab-application.cab-queue {max-width:64rem}
+.cab-request .cab-columns {row-gap:.75rem}
+.cab-request .ll-hint {margin-top:1rem}
+.cab-activate button {margin-top:1rem}
+.cab-activate input[name="phoneCode"]:not(:placeholder-shown) {letter-spacing:.15em}
+.cab-decision {margin-top:.75rem}
+.cab-decision summary {padding-block:.6rem}
+.cab-decision button.cab-decline {color:#a12d22}
 @media(max-width:48rem){
-  .cab-team .cab-columns {grid-template-columns:minmax(0,1fr)}
+  :is(.cab-team,.cab-request) .cab-columns {grid-template-columns:minmax(0,1fr)}
   .cab-orders a {grid-template-columns:repeat(2,minmax(0,1fr))}
   .cab-orders b {grid-column:2; grid-row:1}
   .cab-orders span {font-size:.85rem}
@@ -42,5 +58,6 @@
 }
 @media(max-width:30rem){
   .cab-application .cab-columns {grid-template-columns:minmax(0,1fr)}
+  .cab-decision .actions {flex-direction:column}
   .cab-team .actions {justify-content:space-between; width:100%}
 }

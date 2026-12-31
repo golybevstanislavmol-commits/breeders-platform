@@ -6,7 +6,7 @@
   const shadow=form.hasAttribute('data-shadow');
   const trialEdit=shadow&&form.hasAttribute('data-trial-edit');
   let awaitingApproval=false;
-  const pendingBuyer=()=>shadow&&(awaitingApproval||field('subject').value==='new');
+  const pendingBuyer=()=>shadow&&awaitingApproval;
   const field = name => form.elements.namedItem(name);
   const phoneFields = shadow ? window.deskPhone.mount(form) : null;
   const el = id => form.querySelector('#df-' + id);
@@ -953,7 +953,7 @@
     field('kennel_names').value = trialEdit ? form.dataset.kennel||'' : '';
     show('kennels', !!c && !c.stopped && !c.kennel?.trim());
     el('selected').querySelector('.df-info').replaceChildren(...clientInfo(c));
-    if(shadow&&c&&!pendingBuyer()&&!repeat&&!edit&&!c.stopped){
+    if(shadow&&c&&!fresh&&!pendingBuyer()&&!repeat&&!edit&&!c.stopped){
       const area=el('selected').querySelector('.df-info');
       const history=button('Выбрать прошлый заказ',async()=>{
         history.disabled=true;
@@ -1381,7 +1381,7 @@
     }
     if(pendingBuyer()){
       return new URLSearchParams({key:field('key').value,token:field('token').value,subject:field('subject').value,
-        name:awaitingApproval?(field('buyer_name').value||selectedName):field('name').value,phone:awaitingApproval?'':field('phone').value,kennel_names:field('kennel_names').value,
+        name:field('buyer_name').value||selectedName,phone:'',kennel_names:field('kennel_names').value,
         lines:JSON.stringify([...cart.values()].map(({p,qty})=>({id:p.id,sku:p.sku,qty})))});
     }
     body.set('expected_delivery', fee == null ? '' : String(fee));

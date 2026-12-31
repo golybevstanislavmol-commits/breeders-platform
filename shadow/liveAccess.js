@@ -28,6 +28,7 @@ function credential(value){
 const schema=`SELECT
   EXISTS(SELECT FROM pg_catalog.pg_attribute WHERE attrelid='public.users'::regclass
     AND attname='home_closed_at' AND NOT attisdropped) AS closed,
+  to_regclass('v2.client_applications') IS NOT NULL AS intake,
   to_regclass('public.iam_memberships') IS NOT NULL AS memberships,
   to_regclass('public.iam_active') IS NOT NULL AS active,
   to_regclass('public.iam_retired_phones') IS NOT NULL AS retired,
@@ -46,10 +47,11 @@ async function buyerRole(db,user,mode,lock){
       if(!member||!shopper(member.kind)||!validEpoch(member.revision)||
          active&&!validEpoch(active.epoch)||!['approved','pending','clarify','denied'].includes(member.status))return null;
       return {role:member.status==='approved'?member.kind:'applicant',
+        intended:member.kind,canApprove:['pending','clarify'].includes(member.status)&&!memberships.some(m=>m.status==='approved'),
         decision:[member.kind,member.status,member.revision,active?.epoch].join('/')};
     }
   }
-  if(user.source==='iam')return {role:'applicant',decision:'new'};
+  if(user.source==='iam')return {role:'applicant',decision:'new',canApprove:true};
   // Legacy V1 has one public customer role. Preserve the sole explicit
   // purchasing context exactly as in the history projection.
   const {rows:[row]}=await db.query(`SELECT CASE WHEN count(DISTINCT details->>'kind')=1
@@ -58,6 +60,32 @@ async function buyerRole(db,user,mode,lock){
   return {role:row?.kind||'breeder',decision:'legacy'};
 }
 
+function applicantIdentity(id,epoch){
+  return {live:true,id:String(id),epoch:String(epoch),staffEpoch:'0',role:'applicant',version:'signup/'+id+'/'+epoch};
+}
+// Independently registered accounts are never staff. Their role comes from
+// a reviewed, verified application, never from a posted role or a guest card.
+async function signup(db,key,mode,lock){
+  const {rows:[u]}=await db.query(`SELECT c.id,c.phone,c.name,c.city,c.kind,c.epoch AS access_epoch,
+      ${key.phone?'c.password_hash AS hash,':''} a.id AS decision
+    FROM v2.client_accounts c
+    LEFT JOIN v2.client_applications a ON a.user_id=c.id AND a.epoch=c.epoch AND a.phone=c.phone
+      AND a.identity_version='signup/'||c.id||'/'||c.epoch AND a.status='approved'
+      AND a.kind=c.kind AND a.verified_at IS NOT NULL AND a.subject='u'||c.id
+    WHERE ${key.phone?'c.phone':'c.id'}=$1 AND NOT EXISTS(SELECT FROM public.users u
+      WHERE (u.id=c.id OR u.phone IN (c.phone,substr(c.phone,2))) AND NOT (u.desk_guest AND
+        u.id=c.id AND u.phone=substr(c.phone,2) AND u.role='breeder' AND NOT u.is_admin))
+      AND NOT EXISTS(SELECT FROM public.verified_phones v WHERE v.phone=c.phone)
+      AND (SELECT result FROM public.analytics_actions WHERE subject='u'||c.id ORDER BY id DESC LIMIT 1)
+        IS DISTINCT FROM 'stop'
+      ${mode.cases?'AND NOT EXISTS(SELECT FROM public.iam_identity_cases x WHERE x.decision IS NULL AND (x.phone=c.phone OR x.old_phone=c.phone))':''}
+      ${mode.retired?'AND NOT EXISTS(SELECT FROM public.iam_retired_phones x WHERE x.phone=c.phone)':''}
+    ${lock?'FOR SHARE OF c':''}`,[key.phone||key.id]);
+  if(!u)return null;
+  const identity=applicantIdentity(u.id,u.access_epoch);
+  if(u.decision)Object.assign(identity,{customerId:u.id,role:u.kind,version:identity.version+'/approved/'+u.decision});
+  return {identity,user:{...u,role:'breeder',is_admin:false,desk_guest:false,intended:u.kind,canApprove:!u.decision}};
+}
 async function lookup(db,key,{lock=false,owner=false}={}){
   const {rows:[mode]}=await db.query(schema);
   const login=key.login||key.phone;
@@ -74,6 +102,7 @@ async function lookup(db,key,{lock=false,owner=false}={}){
         WHERE c.decision IS NULL AND (c.phone=u.phone OR c.old_phone=u.phone))`:''}
       ${mode.retired?'AND NOT EXISTS(SELECT FROM public.iam_retired_phones p WHERE p.phone=u.phone)':''}
       LIMIT 2${lock?' FOR SHARE OF u':''}`,[login||key.id,realHash.source]);
+  if(!rows.length&&mode.intake&&!owner&&!key.login)return signup(db,key,mode,lock);
   if(rows.length!==1)return null;
   const user=rows[0];
   if(!validId(user.id)||!validEpoch(user.access_epoch)||!validEpoch(user.staff_epoch)||
@@ -90,10 +119,27 @@ async function lookup(db,key,{lock=false,owner=false}={}){
     access=await buyerRole(db,user,mode,lock);
   }
   if(!access)return null;
-  const {role,decision}=access;
+  let {role,decision}=access;
   const id=String(user.id),epoch=String(user.access_epoch),staffEpoch=String(user.staff_epoch);
   // Bind local profile and session to this specific account and decision.
-  const version=['v1',id,epoch,staffEpoch,role,decision].join('/');
+  let version=['v1',id,epoch,staffEpoch,role,decision].join('/');
+  // Only an approval for this exact authenticated user and IAM revision
+  // can grant a purchasing role. Anonymous forms never carry a user ID.
+  if(mode.intake&&role==='applicant'){
+    user.intended=access.intended;
+    user.canApprove=!!access.canApprove;
+    if(user.canApprove){
+      const {rows:[approval]}=await db.query(`SELECT kind,id,name,city FROM v2.client_applications
+        WHERE user_id=$1 AND phone=$2 AND identity_version=$3 AND status='approved'
+        ORDER BY decided_at DESC LIMIT 1`,[id,user.phone,version]);
+      if(approval&&(!access.intended||approval.kind===access.intended)){
+        role=approval.kind;
+        version+='/approved/'+approval.id;
+        user.name=approval.name;
+        user.city=approval.city;
+      }
+    }
+  }
   const identity={live:true,id,role,epoch,staffEpoch,version,...(shopper(role)&&{customerId:user.id})};
   return {identity,user};
 }
@@ -159,10 +205,22 @@ function create(env,{read,clock=Date.now}={}){
       const {rows:[user]}=await db.query(`SELECT email FROM public.users
         WHERE id=$1 AND access_epoch=$2 AND role='breeder' AND NOT desk_guest
           AND NOT is_admin AND staff_login IS NULL`,[identity.id,identity.epoch]);
-      return user?.email||'';
+      if(user?.email)return user.email;
+      if((await db.query(schema)).rows[0].intake){
+        const {rows:[contact]}=await db.query(`SELECT email FROM v2.client_applications
+          WHERE user_id=$1 AND epoch=$2 AND (identity_version=$3 OR identity_version||'/approved/'||id=$3)
+          ORDER BY created_at DESC LIMIT 1`,[identity.id,identity.epoch,identity.version]);
+        return contact?.email||'';
+      }
+      return '';
     });
   }
-  return {login,current,isOwner,email};
+  async function promoted(identity){
+    if(identity?.role!=='applicant'||!identity.live||!validId(identity.id))return null;
+    const next=await read(async db=>(await lookup(db,{id:identity.id}))?.identity);
+    return next&&shopper(next.role)&&next.version.startsWith(identity.version+'/approved/')?next:null;
+  }
+  return {login,current,isOwner,email,promoted};
 }
 
 // Server-only projection for order submission. The transaction revalidates
@@ -209,4 +267,12 @@ async function validateBuyer(db,uid,role){
   const record=await lookup(db,{id:uid},{lock:true});
   return record?.identity.role===role?record.user:null;
 }
-module.exports={create,validate,validateBuyer,orderScope};
+async function canApprove(db,row){
+  const current=await lookup(db,{id:row.user_id},{lock:true});
+  const u=current?.user;
+  if(current?.identity?.role!=='applicant'||!u.canApprove||current.identity.version!==row.identity_version||
+    u.access_epoch!==row.epoch||u.phone!==row.phone||u.intended&&u.intended!==row.kind)return false;
+  const {rows:[last]}=await db.query('SELECT result FROM public.analytics_actions WHERE subject=$1 ORDER BY id DESC LIMIT 1',['u'+u.id]);
+  return last?.result!=='stop';
+}
+module.exports={create,validate,validateBuyer,orderScope,canApprove,applicantIdentity};

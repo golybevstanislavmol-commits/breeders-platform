@@ -17,11 +17,12 @@ async function setup(t){
     store.publish({count:2,source:'test',readOnly:true},new Date().toISOString());
   }
   publish();
-  const snapshot=build({expected:1,source:'test',readOnly:true,rows:[{id:11,sku:'S',name:'Корм',
+  const snapshot=build({expected:1,source:'test',readOnly:true,rows:[{id:11,sku:'S',name:'Корм',brand:'Тест',
     cents:10900,pack:'10 кг',linked:true,onec_ref:randomUUID(),onec_pack:randomUUID(),onec_units:1}]},'test',Date.now());
   const warehouses=[{id:'Варшавка',name:'Москва'},{id:'СПБ',name:'Санкт-Петербург'}];
   const desk={warehouses,options:async()=>({warehouses,
-    managers:[{id:1,name:'Менеджер',value:'1:0'}],pickup:[]}),stocks:async()=>new Map()};
+    managers:[{id:1,name:'Менеджер',value:'1:0'}],pickup:[]}),stocks:async()=>new Map(),
+    validate:async({items,orderWarehouse})=>({items,orderWarehouse,manager:{id:1,name:'Менеджер',revision:0}})};
   const auth={id:'25',epoch:'2'},creds={phone:'admin',password:'test'};
   const access={current:async user=>user.id===auth.id&&user.epoch===auth.epoch,
     login:async(phone,password)=>phone===creds.phone&&password===creds.password?{...auth}:null};
@@ -86,7 +87,9 @@ test('Только авторизованный администратор мо�
       assert.match((await request('/profile')).html,/value="Варшавка" selected/);
       const key=form.html.match(/name="key" value="([^"]+)"/)[1];
       const draft=await request('/manager/v2-orders/new',200,{token:current,key,subject:'new',
-        phone:'+79000000009',name:'Новый покупатель',lines:JSON.stringify([{id:11,qty:1,sku:'S'}])});
+        phone:'+79000000009',name:'Новый покупатель',order_manager:'1:0',orderWarehouse:'Варшавка',
+        method:'courier',city:'Москва',street:'Мира, 12',payment:'qr_cash',
+        lines:JSON.stringify([{id:11,qty:1,sku:'S',price:109}])});
       assert.match(JSON.parse(draft.html).url,/^\/manager\/v2-orders\//);
       assert.ok(JSON.parse((await request('/manager/v2-orders/products?browse=1')).html).items.length);
     }
@@ -100,7 +103,7 @@ test('Только авторизованный администратор мо�
   await request('/account',200,null,manager.cookie);
   assert.deepEqual(store.profiles.get('manager'),before);
   assert.deepEqual(store.trials().map(x=>x.reviewRole).sort(),['lead','manager']);
-  assert.ok(store.trials().every(x=>x.draft));
+  assert.ok(store.trials().every(x=>!x.draft&&x.total===109&&!x.buyerSubject));
 });
 
 test('Обычные действия покупателя из зеркала, смена контакта закрывает доступ',async t=>{

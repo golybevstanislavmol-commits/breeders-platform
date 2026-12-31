@@ -35,7 +35,7 @@ function allowed(role,path,post,query){
     (!query.has('kind')||role===query.get('kind')));
   if(shopPaths.has(path))return shopper(role)&&(post||path!=='/cart/add');
   if(path==='/application')return role==='applicant';
-  if(path==='/clients')return staff(role);
+  if(path==='/clients'||path==='/tasks')return staff(role);
   if(path==='/applications')return staff(role);
   if(path==='/team')return !post&&(role==='lead'||role==='admin');
   if(!staff(role))return false;

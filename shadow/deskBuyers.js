@@ -1,8 +1,7 @@
 'use strict';
 
-// These reads run only inside source.readOnly, in the same snapshot for a
-// search, contact policy and address check. No directory is persisted in
-// Shadow. Keep the source's restricted pg_catalog search_path intact.
+// Search, policy and address checks share a snapshot. Only the independent
+// V2 database has a local extension of the imported customer directory.
 const {normalize}=require('./access');
 const labels=require('../src/services/clientLabels');
 const book=require('../src/services/clientAddresses');
@@ -23,7 +22,7 @@ const addressesDB=db=>({query:(sql,params)=>db.query(qualify(sql),params)});
 // A linked guest and the corresponding archive contact share exactly one
 // canonical subject. A matching name, phone or delivery recipient is never
 // sufficient to establish that link.
-const directory=`${latest}, ${qualify(labels.buyers)}, active AS (
+const directory=intake=>`${latest}, ${qualify(labels.buyers)}, imported AS (
   SELECT b.*,coalesce(b.uid,g.id) AS profile
   FROM buyers b LEFT JOIN public.users g ON g.desk_contact_id=b.cid
   LEFT JOIN latest a ON a.subject=b.subject
@@ -33,17 +32,43 @@ const directory=`${latest}, ${qualify(labels.buyers)}, active AS (
     AND (b.cid IS NULL OR g.id IS NOT NULL OR (
       NOT EXISTS(SELECT FROM public.users p WHERE p.phone IN (b.phone,substr(b.phone,2)))
       AND NOT EXISTS(SELECT FROM public.verified_phones v WHERE v.phone=b.phone)))
+)${intake?`, activated AS (
+  SELECT c.*,a.match_subject FROM v2.client_accounts c JOIN v2.client_applications a
+    ON a.user_id=c.id AND a.phone=c.phone AND a.epoch=c.epoch AND a.kind=c.kind
+    AND a.identity_version='signup/'||c.id||'/'||c.epoch AND a.status='approved'
+    AND a.verified_at IS NOT NULL AND a.subject='u'||c.id
+)`:''}, active AS (
+  SELECT b.subject,b.phone,b.guest,b.site_titles,b.profile,b.cid,b.uid,false AS local,
+    ${intake?`coalesce(a.name,b.name) AS name,coalesce(a.city,b.city) AS city,
+    coalesce(a.kennel,b.kennel) AS kennel,a.kind AS local_kind
+  FROM imported b LEFT JOIN public.users u ON NOT b.guest AND u.id=b.profile
+  LEFT JOIN LATERAL (SELECT name,city,kennel,kind FROM v2.client_applications
+    WHERE user_id=u.id AND phone=b.phone AND epoch=u.access_epoch AND status='approved'
+    ORDER BY decided_at DESC LIMIT 1) a ON true
+  WHERE NOT EXISTS(SELECT FROM activated x WHERE x.id=b.profile OR x.match_subject=b.subject)
+  UNION ALL SELECT 'u'||c.id,c.phone,false,NULL,c.id,
+      CASE WHEN c.match_subject LIKE 'c%' THEN substr(c.match_subject,2)::int END,c.id,false,c.name,c.city,c.kennel,c.kind
+    FROM activated c LEFT JOIN latest l ON l.subject='u'||c.id
+    WHERE l.result IS DISTINCT FROM 'stop'
+  UNION ALL SELECT 'u'||c.id,c.phone,true,NULL,c.id,NULL,c.id,true,c.name,c.city,c.kennel,c.kind
+    FROM v2.desk_clients c LEFT JOIN latest l ON l.subject='u'||c.id
+    WHERE l.result IS DISTINCT FROM 'stop'
+      AND NOT EXISTS(SELECT FROM activated x WHERE x.id=c.id)
+      AND NOT EXISTS(SELECT FROM public.users u WHERE u.id=c.id OR u.phone IN (c.phone,substr(c.phone,2)))
+      AND NOT EXISTS(SELECT FROM public.verified_phones v WHERE v.phone=c.phone)
+      AND NOT EXISTS(SELECT FROM public.archive_contacts a WHERE a.phone=c.phone)`:
+    'b.name,b.city,b.kennel,NULL::text AS local_kind FROM imported b'}
 )`;
-const buyerFields=`b.subject,b.name,b.phone,b.city,b.guest,b.kennel,b.site_titles,b.profile,
+const buyerFields=`b.subject,b.name,b.phone,b.city,b.guest,b.kennel,b.site_titles,b.profile,b.local,
   EXISTS(SELECT FROM public.orders o WHERE o.user_id=b.profile) AS has_orders,
-  (SELECT o.details->>'kind' FROM public.orders o WHERE o.user_id=b.profile ORDER BY o.id DESC LIMIT 1) AS kind`;
+  coalesce(b.local_kind,(SELECT o.details->>'kind' FROM public.orders o WHERE o.user_id=b.profile ORDER BY o.id DESC LIMIT 1)) AS kind`;
 const siteNumber=`SELECT DISTINCT o.user_id FROM public.orders o
   LEFT JOIN public.ut_orders t ON t.order_id=o.id
   WHERE o.id::text=$1 OR ${labels.fold("trim(t.job->>'number')")}=$1 LIMIT 20`;
-const bySubject=`${directory} SELECT ${buyerFields} FROM active b
+const bySubject=` SELECT ${buyerFields} FROM active b
   WHERE b.subject=$1 OR 'u'||b.profile=$1 LIMIT 2`;
 const searchText=labels.fold("concat_ws(' ',b.name,b.kennel,b.city,array_to_string(b.site_titles,'; '))");
-const byQuery=`${directory}
+const byQuery=`
   SELECT ${buyerFields} FROM active b
   WHERE CASE
     WHEN cardinality($1::int[])>0 THEN b.profile=ANY($1::int[])
@@ -54,6 +79,16 @@ const byQuery=`${directory}
 const phoneInUse=`SELECT EXISTS(SELECT FROM public.users WHERE phone IN ($1,substr($1,2))
   UNION ALL SELECT FROM public.verified_phones WHERE phone=$1
   UNION ALL SELECT FROM public.archive_contacts WHERE phone=$1) AS used`;
+async function phoneUsed(db,phone,intake){
+  if((await db.query(phoneInUse,[phone])).rows[0].used)return true;
+  if(!intake)return false;
+  const {rows:[mode]}=await db.query(`SELECT to_regclass('public.iam_retired_phones') IS NOT NULL AS retired,
+    to_regclass('public.iam_identity_cases') IS NOT NULL AS cases`);
+  return (await db.query(`SELECT EXISTS(SELECT FROM v2.desk_clients WHERE phone=$1
+    UNION ALL SELECT FROM v2.client_applications WHERE phone=$1 AND status='approved'
+    ${mode.retired?'UNION ALL SELECT FROM public.iam_retired_phones WHERE phone=$1':''}
+    ${mode.cases?'UNION ALL SELECT FROM public.iam_identity_cases WHERE decision IS NULL AND (phone=$1 OR old_phone=$1)':''}) AS used`,[phone])).rows[0].used;
+}
 const primary=`CASE WHEN a.group_id IS NULL AND cardinality(a.phones)=1 THEN a.phones[1] ELSE
   (SELECT min(n) FROM unnest(a.phones) n WHERE g.roles->>n='primary' HAVING count(*)=1) END`;
 // Include archive orders only for their primary buyer. A document already
@@ -73,7 +108,7 @@ const archiveRows=`FROM public.archive_orders a LEFT JOIN public.archive_groups 
     AND EXISTS(SELECT FROM jsonb_array_elements(a.data->'lines') item
       WHERE item->>'cancelled' IS DISTINCT FROM 'true' AND (item->>'qty')::numeric>0)`;
 const owner=`AND ('c'||c.id=$1 OR 'u'||v.uid=$1)`;
-const byArchiveNumber=`${directory}, matched AS (
+const byArchiveNumber=`, matched AS (
   SELECT c.id,v.uid ${archiveRows} AND ${labels.fold('a.num')}=$1
 ) SELECT ${buyerFields} FROM active b
   WHERE EXISTS(SELECT FROM matched m WHERE b.cid=m.id OR b.uid=m.uid)
@@ -88,7 +123,7 @@ function profile(row,archiveService){
   if(!phone||!subjectOK(row.subject))return null;
   const guest=!!row.guest;
   const contact=guest&&row.profile==null&&require('./clients').returning(archiveService?.current(),row.subject,phone);
-  const pending=guest&&!row.has_orders&&!contact;
+  const pending=guest&&!row.local&&!row.has_orders&&!contact;
   if(!pending&&!contact&&(!Number.isSafeInteger(row.profile)||row.profile<1))return null;
   const card=labels.display({subject:row.subject,name,phone,city:row.city,guest,
     kennel:row.kennel,site_titles:row.site_titles,...(pending&&{pending:true}),
@@ -96,11 +131,12 @@ function profile(row,archiveService){
   const buyer={name,phone,city:row.city,kind:row.kind==='owner'?'owner':'breeder'};
   if(contact)Object.assign(buyer,{id:null,contactId:contact.contactId});
   else if(row.profile)buyer.id=row.profile;
+  if(row.local)buyer.deskCreated=true;
   return {card,buyer};
 }
-async function select(db,subject,archiveService){
+async function select(db,subject,archiveService,prefix){
   if(!subjectOK(subject))return null;
-  const {rows}=await db.query(bySubject,[subject]);
+  const {rows}=await db.query(prefix+bySubject,[subject]);
   return rows.length===1?profile(rows[0],archiveService):null;
 }
 
@@ -207,9 +243,10 @@ async function cards(db,profiles,phone){
   return visible.map(c=>({...c,hasAddresses:available.has(c.subject),
     ...(phone&&phone!==c.phone&&{alternatePhone:true})}));
 }
-function create(source,archiveService){
+function create(source,archiveService,intake=false){
+  const prefix=directory(intake);
   const selectedProfile=row=>profile(row,archiveService);
-  const lookup=(db,subject)=>select(db,subject,archiveService);
+  const lookup=(db,subject)=>select(db,subject,archiveService,prefix);
   return {
     clients:({q,full,forceOrder,number,ids})=>source(async db=>{
       const digits=/^[+()\d\s.-]+$/.test(q)?q.replace(/\D/g,''):'';
@@ -221,19 +258,19 @@ function create(source,archiveService){
         ids=result.rows.map(row=>row.user_id);
       }
       if(ids.length||full||!forceOrder&&q.length>=2&&(!digits||digits.length>=4)){
-        ({rows}=await db.query(byQuery,[ids,full||null,digits||null,labels.searchKey(q).split(' ')]));
+        ({rows}=await db.query(prefix+byQuery,[ids,full||null,digits||null,labels.searchKey(q).split(' ')]));
       }
       if(!ids.length&&!full&&!rows.length&&/\d/.test(number)&&number.length>=4)
-        ({rows}=await db.query(byArchiveNumber,[number]));
+        ({rows}=await db.query(prefix+byArchiveNumber,[number]));
       const items=await cards(db,rows.map(selectedProfile).filter(Boolean),full);
-      const conflict=!!full&&(items.length>0||(await db.query(phoneInUse,[full])).rows[0].used);
+      const conflict=!!full&&(items.length>0||await phoneUsed(db,full,intake));
       return {items,conflict};
     }),
     // Recheck only the visible directory page, in a single snapshot.
     orderCards:subjects=>source(async db=>{
       const keys=subjects.filter(subjectOK);
       if(!keys.length||keys.length>25)return [];
-      const {rows}=await db.query(`${directory}
+      const {rows}=await db.query(`${prefix}
         SELECT ${buyerFields} FROM active b WHERE b.subject=ANY($1::text[]) OR 'u'||b.profile=ANY($1::text[])`,[keys]);
       return rows.map(selectedProfile).filter(Boolean).map(p=>p.card);
     }),
@@ -302,4 +339,4 @@ function create(source,archiveService){
   };
 }
 
-module.exports={create,uniqueAddresses,addressKey};
+module.exports={create,uniqueAddresses,addressKey,phoneUsed};

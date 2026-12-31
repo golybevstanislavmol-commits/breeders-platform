@@ -197,3 +197,109 @@ test('Одна согласованная проекция архива, про�
   assert.equal(member.epoch,0);
   assert.equal(legacy.customers.find(u=>u.id===16).blocked,true);
 });
+
+test('Создание гостя и одобрение заявки сразу обновляют справочник, включая уже начатую синхронизацию',async t=>{
+  const db=await openMemory();
+  t.after(()=>db.close());
+  await seed(db);
+  await db.exec(`CREATE SCHEMA v2;
+    INSERT INTO archive_contacts(id,phone,display_name,disposition,suspect)
+      VALUES(14,'${phone(14)}','Покупатель','customer',false);
+    INSERT INTO archive_orders(id,ref,num,ordered,posted,status,total,currency,phones,group_id,data)
+      VALUES ${order(91,[14])};
+    INSERT INTO analytics_actions(subject,result,note,manager) VALUES
+      ('u26','assigned','test',NULL),('u27','assigned','test',10),('u28','stop','test',9)`);
+  await require('../clientIntake').install(db);
+  const read=async work=>{
+    await db.exec('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY; SET LOCAL search_path=pg_catalog');
+    try{return await work(db)}finally{await db.exec('ROLLBACK')}
+  };
+  const store={profiles:new Map(),currentOrders:()=>[]};
+  const started=Promise.withResolvers(),resume=Promise.withResolvers();
+  let reads=0;
+  const service=require('../historySync').create(store,{},{
+    read,direct:{async refresh(report){
+      if(++reads===2){started.resolve();await resume.promise}
+      return report;
+    }}
+  });
+  await service.refresh();
+  const before=service.current();
+  assert.equal(before.cards.has(14),false);
+  const stale=service.refresh();
+  await started.promise;
+  const add=async(id,n=id)=>(await db.query(`INSERT INTO v2.desk_clients
+      (id,phone,name,kind,city,kennel,manager,actor,creation_key)
+      VALUES ($1,$2,'Новый клиент','breeder','Казань','Котята',9,10,gen_random_uuid()) RETURNING *`,
+    [id,phone(n)])).rows[0];
+  const approve=async(id,n=id,kind='owner')=>(await db.query(`INSERT INTO v2.client_applications
+      (id,user_id,phone,name,kind,city,kennel,breeds,pet,email,epoch,identity_version,status,reviewer_id)
+      VALUES (gen_random_uuid(),$1,$2,'Новое имя',$3,'Тула','','','','private',
+        CASE WHEN $1::int IS NULL THEN NULL ELSE 0 END,'v1/'||$1::int||'/0/0/applicant/'||
+        CASE WHEN $1::int=14 THEN 'owner/pending/1/' ELSE 'new' END,
+        'approved',10) RETURNING *`,[id,phone(n),kind])).rows[0];
+  const guest=await add(25);
+  const application=await approve(14);
+  assert.equal(service.clientAdded(guest),true);
+  assert.equal(service.clientAdded(guest),false);
+  assert.equal(service.clientAdded(await add(28)),false);
+  assert.equal(service.clientAdded(await add(29,6)),false);
+  assert.equal(service.applicationApproved(await approve(null,16)),false);
+  for(const patch of [{epoch:1},{kind:'breeder'},{phone:phone(16)},{status:'pending'},{status:'rejected'},{identity_version:'old'}])
+    assert.equal(service.applicationApproved({...application,...patch}),false);
+  for(const id of [1,2,7,8,13])
+    assert.equal(service.applicationApproved(await approve(id,id,id===13?'breeder':'owner')),false);
+  assert.equal(service.applicationApproved(application),true);
+  assert.equal(service.applicationApproved(application),false);
+  assert.equal(before.cards.has(25),false);
+  assert.equal(before.owners.has('u25'),false);
+  function verify(){
+    const index=service.current(),card=index.cards.get(25);
+    assert.equal(card.deskCreated&&card.blocked&&card.guest&&card.staffOnly,true);
+    assert.equal(index.users.has(25),false);
+    assert.equal(index.owners.get('u25').id,9);
+    assert.deepEqual(index.search(phone(25)),[card]);
+    assert.equal(require('../clients').directory(index,phone(25))[0].subject,'u25');
+    assert.equal(index.cards.has(28)||index.cards.has(29),false);
+    assert.equal(index.users.get(14).name,'Новое имя');
+    assert.equal(index.users.get(14).role,'owner');
+    assert.equal(index.users.get(14).approved,true);
+    assert.equal(index.owners.get('u14').id,10);
+    assert.equal(index.byId.get('a91').needsReview,true);
+    assert.equal(index.forUser(14).length,0);
+    assert.equal(index.users.has(16),false);
+    assert.equal(index.users.has(8)||index.users.has(7)||index.users.has(13),false);
+    assert.equal(index.users.get(1).name,'Имя 1');
+    assert.equal(index.users.get(2).name,'Имя 2');
+    assert.doesNotMatch(JSON.stringify([...index.cards.values()]),/private|creation_key/);
+  }
+  verify();
+  assert.equal(reads,2);
+  resume.resolve();
+  await stale;
+  verify();
+  await add(26);
+  await add(27);
+  await service.refresh();
+  verify();
+  assert.equal(service.current().owners.has('u26'),false);
+  assert.equal(service.current().owners.get('u27').id,10);
+  assert.equal(service.probe().blockedPhones.has(phone(28)),true);
+  await db.exec(`INSERT INTO analytics_actions(subject,result,note) VALUES ('u25','stop','test');
+    UPDATE iam_memberships SET status='clarify' WHERE user_id=14;
+    INSERT INTO iam_active(user_id,kind) VALUES (14,'owner')`);
+  await service.refresh();
+  assert.equal(service.current().cards.has(25),false);
+  assert.equal(service.current().users.has(14),false);
+  await db.exec("UPDATE v2.client_applications SET identity_version='v1/14/0/0/applicant/owner/clarify/1/1' WHERE user_id=14");
+  await service.refresh();
+  assert.equal(service.current().users.get(14).approved,true);
+  await db.exec(`INSERT INTO iam_memberships(user_id,kind,status,basis) VALUES(14,'breeder','approved','test')`);
+  assert.equal(service.applicationApproved(await approve(16)),true);
+  await service.refresh();
+  assert.equal(service.current().users.has(14),false);
+  assert.equal(service.current().users.get(16).approved,true);
+  await db.exec('UPDATE users SET access_epoch=1 WHERE id=16');
+  await service.refresh();
+  assert.equal(service.current().users.has(16),false);
+});

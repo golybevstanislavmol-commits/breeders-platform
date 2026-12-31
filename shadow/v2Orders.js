@@ -46,13 +46,16 @@ async function authorize(db,{session,channel,buyer,record,archiveService},env){
   }
   let user=contact?null:await access.validateBuyer(db,buyer.id,buyer.kind);
   if(desk){
-    const selected=await require('./deskBuyers').create(work=>work(db),archiveService).resolveBuyer(record.buyerSubject,buyer.name);
+    const selected=await require('./deskBuyers').create(work=>work(db),archiveService,true).resolveBuyer(record.buyerSubject,buyer.name);
     check(selected&&!selected.pending&&selected.subject===record.buyerSubject&&
       selected.buyer.id===buyer.id&&selected.buyer.phone===buyer.phone&&selected.buyer.name===buyer.name,wrongBuyer);
     if(contact){
       // Re-read both the live contact and purchase history, including on
       // retries. A public account is never created for a desk-only buyer.
       check(selected.buyer.contactId===buyer.contactId&&selected.buyer.kind===buyer.kind,wrongBuyer);
+      user=selected.buyer;
+    }else if(selected.buyer.deskCreated){
+      check(!user&&selected.buyer.kind===buyer.kind,wrongBuyer);
       user=selected.buyer;
     }else if(!user){
       // Registered but denied accounts cannot fall back to a guest lookup.
@@ -167,6 +170,15 @@ async function catalog(db,items,packages){
     if(l.manual)Object.assign(l,{manualPrice:true,base_price:l.base/100});
   }
 }
+async function managerFor(db,d,actor){
+  const key=d.onec_manager_id;
+  const manager=await single(db,`SELECT m.manager_ref,u.name FROM public.ut_managers m JOIN public.users u ON u.id=m.uid
+    WHERE m.uid=$1 AND m.revision=$2 AND NOT u.is_admin AND NOT u.desk_guest
+    AND u.role IN ('manager','lead_manager') FOR SHARE OF m,u`,[key,d.managerRevision]);
+  check(positive(key)&&positive(d.managerRevision)&&ref(manager?.manager_ref)&&
+    (actor.is_admin||['lead_manager','lead','admin'].includes(actor.role)||actor.id===key),'Проверьте выбранного менеджера 1С и его привязку.');
+  return manager;
+}
 async function receiving(db,{details:d,goods,fee},actor,env,channel){
   await db.query('SELECT pg_advisory_xact_lock_shared(915345, 1)');
   const {settings,zones,checkout}=await require('./deskTerms').read(db);
@@ -174,12 +186,7 @@ async function receiving(db,{details:d,goods,fee},actor,env,channel){
   d.onecPaymentForm=settings.onecPaymentForms?.[d.payment];
   d.paymentLabel=require('../src/paymentMethods').paymentOption(settings,d.payment)[0];
   if(channel==='desk'){
-    const key=d.onec_manager_id;
-    const manager=await single(db,`SELECT m.manager_ref,u.name FROM public.ut_managers m JOIN public.users u ON u.id=m.uid
-      WHERE m.uid=$1 AND m.revision=$2 AND NOT u.is_admin AND NOT u.desk_guest
-      AND u.role IN ('manager','lead_manager') FOR SHARE OF m,u`,[key,d.managerRevision]);
-    check(positive(key)&&positive(d.managerRevision)&&ref(manager?.manager_ref)&&
-      (actor.is_admin||actor.role==='lead_manager'||actor.id===key),'Проверьте выбранного менеджера 1С и его привязку.');
+    const manager=await managerFor(db,d,actor);
     d.managerName=manager.name;
     d.managerRef=manager.manager_ref;
   }
@@ -235,7 +242,14 @@ async function holdBank(db,id,km){
 async function submit(db,ctx,env=process.env){
   const {session,key,channel,packages}=ctx;
   check(ref(key),'Форма заказа устарела. Откройте её заново.');
-  return transaction(db,async()=>{
+  let guest;
+  const result=await transaction(db,async()=>{
+    if(ctx.buyer?.fresh){
+      check(channel==='desk',denied);
+      guest=await require('./clientIntake').fromOrder(db,ctx,env);
+      ctx={...ctx,buyer:{id:guest.id,phone:guest.phone,name:guest.name,kind:guest.kind},
+        record:{...ctx.record,buyerSubject:'u'+guest.id}};
+    }
     const {actor,customer}=await authorize(db,ctx,env);
     const data=project(ctx);
     const {items,details,goods,fee,total}=data;
@@ -268,10 +282,13 @@ async function submit(db,ctx,env=process.env){
       VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)`,
       [id,km,key,fingerprint,channel,actor.id,session.role,acting,customer.id,customer.kind,
         JSON.stringify(items),JSON.stringify(details),goods,fee,total]);
+    await require('./staffTasks').orderPlaced(db,'u'+customer.id,id);
     await db.query(`INSERT INTO v2.queue(order_id,target,job_key,state,reason)
       VALUES($1,'onec',$2,$3,$4)`,[id,'onec/'+km,review?'held':'queued',review?'delivery_review':null]);
     if(details.payment==='online')await holdBank(db,id,km);
     return {id,number:km,total_cents:total,duplicate:false};
   });
+  if(guest)ctx.archiveService?.clientAdded?.(guest);
+  return result;
 }
-module.exports={install,status,activate,heartbeat,submit,authorize,project,catalog,receiving,applyBuyer,holdBank};
+module.exports={managerFor,install,status,activate,heartbeat,submit,authorize,project,catalog,receiving,applyBuyer,holdBank};

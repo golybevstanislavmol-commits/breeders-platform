@@ -56,7 +56,7 @@ test('Формы магазина и отдела → штатный расчё�
   }
   const snapshot=build({source:'local',readOnly:true,expected:1,rows:[rows[1]],excluded:[rows[0]]},'local',Date.now());
   const desk={
-    buyers:require('../deskBuyers').create(read),
+    buyers:require('../deskBuyers').create(read,null,true),
     terms:require('../deskTerms').create(read,env),
     options:async()=>({warehouses:[{id:'Варшавка',name:'Москва'},{id:'СПБ',name:'Санкт-Петербург'}],managers:[manager],pickup:[point]}),
     // Only the live 1C stock register is represented by synthetic values.
@@ -166,7 +166,7 @@ test('Формы магазина и отдела → штатный расчё�
     assert.equal((await one("SELECT state FROM v2.queue WHERE order_id=102 AND target='onec'")).state,'held');
   });
   const staff=await identity(2);
-  const store={profiles:new Map(),saveTrial:()=>assert.fail('Запись в пробный журнал запрещена')};
+  const store={profiles:new Map(),currentOrders:()=>[],saveTrial:()=>assert.fail('Запись в пробный журнал запрещена')};
   const deskOrder=async changes=>{
     const markup=editor.page(await editor.optionsFor(desk),staff.session);
     const key=markup.match(/name="key" value="([^"]+)"/)?.[1];
@@ -219,5 +219,89 @@ test('Формы магазина и отдела → штатный расчё�
     assert.equal(client.session.shop.lines.get(32).qty,2);
     assert.equal(client.session.shop.lines.get(32).unit,30015);
     assert.equal(await count(),4);
+  });
+  await t.test('Новый клиент в первом заказе, та же карточка при следующем выборе',async()=>{
+    const lines=JSON.stringify([{id:32,sku:'22111111',qty:2,price:300.15}]);
+    const key=await deskOrder({subject:'new',name:'Новый клиент',phone:phone(20),kennel_names:'Полярная звезда',lines});
+    const customer=await one('SELECT * FROM v2.desk_clients WHERE phone=$1',[phone(20)]);
+    assert.equal(customer.manager,2);
+    assert.equal(customer.actor,2);
+    assert.equal(customer.kennel,'Полярная звезда');
+    const saved=await one('SELECT * FROM v2.orders WHERE checkout_key=$1',[key]);
+    assert.equal(saved.user_id,customer.id);
+    assert.equal(saved.details.buyerSubject,'u'+customer.id);
+    assert.equal(saved.details.buyer_phone,phone(20));
+    assert.equal(Number(saved.total_cents),60030);
+    const {items,conflict}=await desk.buyers.clients({q:phone(20),full:phone(20),ids:[],number:''});
+    assert.equal(conflict,true);
+    assert.equal(items.length,1);
+    assert.equal(items[0].subject,saved.details.buyerSubject);
+    assert.ok(!items[0].pending);
+    assert.equal(await auth.login(phone(20),pass),null);
+    await deskOrder({subject:items[0].subject,lines});
+    assert.equal((await one('SELECT count(*)::int n FROM v2.desk_clients')).n,1);
+    assert.equal(await count(),6);
+  });
+  await t.test('Ответственный и защита от дублей при сохранении нового клиента до переключения',async()=>{
+    const intake=require('../clientIntake').create({connect:read,env});
+    const buyer={id:null,fresh:true,name:'Покупатель',kind:'breeder',phone:phone(50)};
+    const input={session:staff.orderAccess,key:randomUUID(),buyer,
+      record:{buyerSubject:'new',buyer:buyer.name,details:{buyer_phone:buyer.phone,kind:buyer.kind,
+        onec_manager_id:manager.id,managerRevision:manager.revision}}};
+    const before=await count();
+    const saved=await intake.createGuest(input);
+    assert.deepEqual(await intake.createGuest(input),saved);
+    await assert.rejects(intake.createGuest({...input,key:randomUUID()}),{phoneConflict:true});
+    await assert.rejects(intake.createGuest({...input,session:client.orderAccess}),{public:true});
+    assert.equal((await desk.buyers.client(saved.subject)).name,buyer.name);
+    assert.equal(await count(),before);
+  });
+  await t.test('Заявка на номер гостя сохраняет его карточку. Проверка, уточнение и решение однократны',async()=>{
+    await db.query(`INSERT INTO users(id,phone,name,role,password_hash,referral_code)
+      VALUES(99,$1,'Главный','lead_manager',$2,'lead_case')`,[phone(99),hash]);
+    const lead=(await identity(99)).session;
+    const history=require('../historySync').create({orderRevision:1,profiles:new Map(),currentOrders:()=>[]},env,{
+      read:async work=>{
+        await db.exec('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY; SET LOCAL search_path=pg_catalog');
+        try{return await work(db)}finally{await db.exec('ROLLBACK')}
+      },direct:{refresh:async r=>r}});
+    await history.refresh();
+    assert.equal(history.state(),'ready');
+    const intake=require('../clientIntake').create({connect:read,env,archiveService:history});
+    const data={name:'Покупатель',phone:phone(50),kind:'breeder',city:'Москва',pet:'dog',
+      breeds:'Бигль',kennel:'Тест',email:'',password:randomUUID()};
+    const before=await one('SELECT id FROM v2.desk_clients WHERE phone=$1',[data.phone]);
+    const {identity:app}=await intake.submit(data,null);
+    assert.equal(app.id,String(before.id));
+    assert.deepEqual(await intake.submit({...data,password:randomUUID()},null),{});
+    assert.deepEqual(await intake.submit({...data,phone:phone(4)},null),{});
+    const applicant={role:'applicant',identity:app};
+    const [pending]=await intake.list(lead);
+    assert.equal(pending.match.subject,'u'+before.id);
+    assert.equal(pending.match.managerId,manager.id);
+    assert.equal(pending.phone_code,undefined);
+    await assert.rejects(intake.list(staff.session),{public:true});
+    await intake.decide(lead,{id:pending.id,action:'clarify',comment:'Уточните породу.'});
+    assert.equal((await intake.profile(applicant)).application.status,'clarify');
+    await intake.submit({...data,correction:pending.id,breeds:'Бигль, корги'},applicant);
+    const {id,phoneCode}=(await intake.profile(applicant)).application;
+    assert.notEqual(id,pending.id);
+    const decision={id,phoneCode,action:'approve',manager:manager.id,confirmMatch:true};
+    for(const edit of [{id:pending.id},{phoneCode:'000000'},{confirmMatch:false},{manager:99}])
+      await assert.rejects(intake.decide(lead,{...decision,...edit}),{public:true});
+    assert.equal((await auth.login(data.phone,data.password)).role,'applicant');
+    const {subject}=await intake.decide(lead,decision);
+    await assert.rejects(intake.decide(lead,decision),{public:true});
+    assert.equal(subject,'u'+before.id);
+    assert.equal((await auth.promoted(app)).role,'breeder');
+    assert.equal((await auth.login(data.phone,data.password)).customerId,before.id);
+    assert.equal((await one('SELECT count(*)::int n FROM v2.first_contacts WHERE subject=$1',[subject])).n,1);
+    assert.ok(history.current().users.has(before.id));
+    await history.refresh();
+    assert.ok(history.current().users.has(before.id));
+    const result=await desk.buyers.clients({q:data.phone,full:data.phone,ids:[],number:''});
+    assert.equal(result.items.length,1);
+    assert.equal(result.items[0].subject,subject);
+    assert.ok(!result.items[0].guest);
   });
 });

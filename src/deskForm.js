@@ -380,7 +380,6 @@ function form({ base, token, key, cfg, client, managers, actorId, repeat = null,
           <label>Имя и фамилия для заказа<input name="buyer_name" required maxlength="120"></label>
         </fieldset>
         <fieldset id="df-new" hidden disabled>
-          ${cfg.shadow&&html`<small>Сохраним состав как заявку без цен. Оформить заказ можно после одобрения клиента.</small>`}
           ${contacts('', {}, cfg.shadow)}
           <div id="df-buyer-lookup" class="df-lookup" role="status" tabindex="-1" hidden></div>
         </fieldset>`}
@@ -453,7 +452,7 @@ function form({ base, token, key, cfg, client, managers, actorId, repeat = null,
   ${!cfg.shadow&&html`<script src="/deskOffers.js?v=1" defer></script>`}
   ${cfg.shadow && html`<script src="/deskPhone.js" defer></script>`}
   ${!edit && !repeat && html`<script src="/deskBuyerLookup.js?v=1" defer></script>`}
-  <script src="/deskForm.js?v=44" defer></script>`;
+  <script src="/deskForm.js?v=45" defer></script>`;
 }
 
 module.exports = { form, clientForForm, customerSections };

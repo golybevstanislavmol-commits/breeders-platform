@@ -61,13 +61,13 @@ const links={
   account:['/account','circle-user-round','Кабинет'],catalog:['/catalog','layout-grid','Каталог'],
   favorites:['/favorites','heart','Избранное'],cart:['/cart','shopping-basket','Корзина'],purchases:['/purchases','package','Заказы'],
   create:['/manager/v2-orders','circle-plus','Создать'],orders:['/','package','Заказы'],
-  clients:['/clients','users','Клиенты'],applications:['/applications','file-text','Заявки в клуб'],profile:['/profile','settings','Настройки'],team:['/team','users','Отдел'],
+  clients:['/clients','users','Клиенты'],tasks:['/tasks','clipboard-list','Задачи'],profile:['/profile','settings','Настройки'],team:['/team','users','Отдел'],
   club:['/club','house','Главная'],apply:['/application','file-text','Заявка']
 };
 function nav(role,active,counts={}){
   if(!roles.valid(role))return html``;
   const tabs=roles.shopper(role)?['catalog','favorites','account','purchases','cart','profile']:
-    roles.staff(role)?['catalog','create','orders','clients','account','applications',role==='admin'?'team':'profile']:['club','apply','account'];
+    roles.staff(role)?['catalog','create','orders','clients','account',...(active==='account'?[]:['tasks']),role==='admin'?'team':'profile']:['club','apply','account'];
   return html`<nav class="ll-nav" aria-label="Разделы"><div>${tabs.map(key=>{
     const [path,shape,label]=links[key];
     const cart=key==='cart';
@@ -109,7 +109,7 @@ function modeBadge(training) {
 
 const phoneMask = nonce => nonce && html`<script src="/deskPhone.js" nonce="${nonce}" defer></script>`;
 
-function login({error=false,training,catalogKind,review,resume,phoneNonce,working=false,identifier}={}) {
+function login({error=false,training,catalogKind,review,resume,phoneNonce,working=false,identifier,intake=false}={}) {
   const retry=error&&identifier&&identifier.length<=80;
   const local=!working&&review&&review!=='admin',live=training===false,phoneOnly=review==='admin'||training===true;
   const staff=working&&(roles.manager(review)||catalogKind==='manager');
@@ -146,6 +146,7 @@ function login({error=false,training,catalogKind,review,resume,phoneNonce,workin
       ${error&&html`<p role="alert">Войти не удалось. Проверьте логин, пароль и выбранный кабинет.</p>`}
       <button ${live&&!catalogKind&&!resume&&html`name="start" value="account"`}>Войти</button>
     </form>${!local&&phoneMask(phoneNonce)}
+    ${intake&&!staff&&review!=='admin'&&html`<a class="switch-roles" href="/application">Подать заявку на вступление в клуб</a>`}
     ${live&&html`<a class="switch-roles" href="/roles">Все кабинеты</a>`}</section>`);
 }
 function chooser(working=false){
@@ -575,7 +576,7 @@ function cjm({report:r,status,token,role}){
     <p>Состояние заказов могло измениться с момента сверки.</p>`,token,status.training===false,role);
 }
 function currentSection(title,active,role){
-  if(title==='Заявки на вступление')return 'applications';
+  if(title.startsWith('Задачи'))return 'tasks';
   if(title.startsWith('Настройки')||title==='Мой питомец'||title==='Мой питомник')return roles.shopper(role)?'account':'profile';
   if(title==='Заказы отдела'&&role==='admin')return 'team';
   return active;
@@ -583,7 +584,7 @@ function currentSection(title,active,role){
 // Cross the template boundary only for the escaped, shared checkout partial.
 const customerSections=(settings,points,values)=>new Markup(String(
   require('../src/deskForm').customerSections(settings,points,values)));
-const helpers={html,favicon,customerSections,frame,rub,time,orderStage,statusNames,header,nav,icon,tokenField,auditBadge,buyerOf};
+const helpers={html,favicon,phoneMask,customerSections,frame,rub,time,orderStage,statusNames,header,nav,icon,tokenField,auditBadge,buyerOf};
 function catalog(options){
   const {token,canCreate,role,catalogNonce}=options;
   const storefront=require('./storefront');

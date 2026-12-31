@@ -43,11 +43,11 @@ async function start(env){
   const kennel=sites?require('./kennel').create({connect:sites.connect,base:'https://'+env.RAILWAY_PUBLIC_DOMAIN,domain:'ligalap.ru'}):null;
   const store=openStore(file,env.SHADOW_KEY);
   const history=env.SHADOW_MODE==='mirror'?require('./historySync').create(store,env):null;
-  const orders=snapshot?await require('./v2Runtime').create(env,{archiveService:history}):null;
+  const orders=snapshot?await require('./v2Runtime').create(env,{archiveService:history,store}):null;
   const access=ownerAccess(env);
   const photos=require('./catalogImageCache').create({file:'/data/catalog-photos.sqlite'});
   const sync=synchronizer(store,env,{access,snapshot,photos});
-  const desk=history?require('./deskData').createDesk(env,history):null;
+  const desk=history?require('./deskData').createDesk(env,history,!!orders?.intake):null;
   const transfer=mode==='copy'?{state:'running'}:null;
   const status=transfer?()=>({...sync.status(),transfer}):sync.status;
   const logistics=snapshot?require('./logistics').create(env):null;

@@ -174,23 +174,22 @@ test('Разовая смена ответственного и склада о�
   assert.equal(store.trials().length,1);
 });
 
-test('Если автосохранение опоздало, настройки задаёт первый оформленный заказ. Заявка и отказ их не задают',async t=>{
+test('Если автосохранение опоздало, настройки задаёт первый оформленный заказ, включая заказ нового клиента',async t=>{
   const {store,login,issue}=await fixture(t);
   const credentials=await issue('lead');
   const user=await login(credentials);
-  const draft=await newOrder(user,spb,{subject:'new',name:'Новый покупатель',phone:'+79000000009'});
-  assert.equal(store.trial(draft).draft,true);
-  assert.deepEqual(await user.read('/profile'),empty);
-  const invalid=await newOrder(user,spb,{payment:'unknown'},409);
+  const buyer={subject:'new',name:'Новый покупатель',phone:'+79000000009'};
+  const invalid=await newOrder(user,spb,{...buyer,payment:'unknown'},409);
   assert.equal(store.trial(invalid),null);
   assert.deepEqual(await user.read(),empty);
-  const key=await newOrder(user,moscow);
+  const key=await newOrder(user,moscow,buyer);
+  assert.equal(store.trial(key).total,product.price);
   assert.equal(store.trial(key).details.orderWarehouse,moscow.orderWarehouse);
   assert.deepEqual(await user.read('/profile'),moscow);
   assert.equal(await user.remember(spb),false);
   const again=await login(credentials);
   assert.deepEqual(await again.read(),moscow);
-  assert.equal(store.trials().length,2);
+  assert.equal(store.trials().length,1);
 });
 
 test('Прямая ссылка на настройки возвращает менеджера в профиль после входа',async t=>{

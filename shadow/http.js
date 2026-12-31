@@ -92,6 +92,10 @@ function web({store,desk,logistics,history,status,catalog=()=>null,photos,audit=
   let consumed=false;
   const until=/^\d{13}\.[\w-]{43}$/.test(reportAccess||'')?Number(reportAccess.slice(0,13)):0;
   let failures=[],active=0;
+  const intake=orders?.intake?.submit?orders.intake:null;
+  const applicationKey=crypto.randomBytes(32);
+  const applicationToken=id=>crypto.createHmac('sha256',applicationKey).update(id).digest('base64url');
+  let recentApplications=[],submitting=0;
   // The private probe contains no order, account, customer or credential fields.
   function readiness(){
     const s=status();
@@ -126,7 +130,7 @@ function web({store,desk,logistics,history,status,catalog=()=>null,photos,audit=
       return nonce;
     }
     const loginPage=(error=false,catalogKind,review,resume,identifier)=>views.login({error,training,catalogKind,review,resume,identifier,working:!!liveAccess,
-      phoneNonce:scriptNonce()});
+      intake:!!intake,phoneNonce:scriptNonce()});
     res.setHeader('X-Frame-Options','DENY');
     res.setHeader('Referrer-Policy','same-origin');
     res.setHeader('X-Robots-Tag','noindex, nofollow');
@@ -351,6 +355,38 @@ function web({store,desk,logistics,history,status,catalog=()=>null,photos,audit=
     if(query&&(path.length>3500||query.getAll('kind').length>1||(query.has('kind')&&!catalogRole(query.get('kind')))))return send(400);
     const manager=!!checkout&&(path===v2.base||!post&&path===v2.base+'/new'||post&&path==='/search'&&b.manager==='1');
     const link=!training&&!post&&path.match(/^\/roles\/([a-z]+)$/)?.[1];
+    if(intake&&!session&&path==='/application'){
+      // Public application challenges never grant an authenticated session.
+      // An invitation only preselects a role.
+      const key=secure?'__Host-ll_application':'ll_application';
+      const prior=(req.headers.cookie||'').split(/;\s*/).find(s=>s.startsWith(key+'='))?.slice(key.length+1);
+      const fresh=/^\d{13}\.[\w-]{43}$/.test(prior)&&Number(prior.slice(0,13))>now;
+      const challenge=fresh?prior:(now+3600000)+'.'+token();
+      const csrf=applicationToken(challenge);
+      if(post){
+        if(!fresh||!b.token||!equal(b.token,csrf))return send(403,'Срок действия формы истёк. Откройте заявку заново.','text/plain');
+        recentApplications=recentApplications.filter(a=>now-a.at<60000);
+        if(submitting>=4||recentApplications.length>=40||recentApplications.filter(a=>a.id===csrf).length>=8)
+          return send(429,'Подождите минуту и повторите отправку.','text/plain');
+        recentApplications.push({at:now,id:csrf});
+      }else if(!fresh){
+        res.setHeader('Set-Cookie',key+'='+challenge+'; Path=/; HttpOnly; SameSite=Strict; Max-Age=3600'+(secure?'; Secure':''));
+      }
+      const submit=async data=>{
+        submitting++;
+        try{
+          const submitted=await intake.submit(data,null);
+          if(submitted?.identity)return enter(submitted.identity,'/application');
+        }catch(e){return send(e.public?422:503,e.public?e.message:'Не удалось отправить заявку. Попробуйте позже.','text/plain')}
+        finally{submitting--}
+        // Never identify a previous account or disclose its data.
+        return send(200,views.frame('Вступление в клуб',views.html`<section class="panel cab-application">
+          <h1>Спасибо за заявку!</h1><p>Если у вас уже есть кабинет, войдите с прежним паролем и проверьте статус анкеты.</p>
+          <a href="/login">К странице входа</a></section>`));
+      };
+      return require('./cabinets').application({session:{token:csrf,intended:invited?'owner':null},
+        applicationBox:{anonymous:true,get:()=>null,submit},post,b,send,redirect,phoneNonce:scriptNonce()});
+    }
     if(invited&&!session)return send(200,loginPage(false,null,null,invitePath));
     if(link&&!roles.valid(link))return send(404);
     if(!training&&!post&&!session&&path==='/roles')return send(200,views.chooser(!!liveAccess));
@@ -418,6 +454,16 @@ function web({store,desk,logistics,history,status,catalog=()=>null,photos,audit=
     catch{return send(503,'Источник данных временно недоступен.','text/plain')}
     // An older in-flight request must not invalidate the new view.
     if(session!==sessions.get(sid))return send(403);
+    if(!valid&&!post&&session.expires>clock()&&!session.admin&&session.role==='applicant'&&session.identity.live){
+      let next;
+      try{next=await liveAccess?.promoted?.(session.identity)}
+      catch{return send(503,'Источник данных временно недоступен.','text/plain')}
+      if(session!==sessions.get(sid))return send(403);
+      if(next){
+        sessions.delete(sid);
+        return enter(next,'/catalog');
+      }
+    }
     if(!valid||session.expires<=clock()){
       sessions.delete(sid);
       res.setHeader('Set-Cookie',cookie('',0));return redirect('/');
@@ -523,8 +569,34 @@ function web({store,desk,logistics,history,status,catalog=()=>null,photos,audit=
         clientFor,
         current:()=>session===sessions.get(sid)&&session.expires>clock()});
       if(path==='/roles')return accounts.manage({session,post,b,send,redirect});
-      const applicationBox=accounts.applicationBox(session.identity,session.identity.live?(session.application??={}):session.application);
-      if(path==='/applications')return require('./cabinets').reviewApplication({session,post,b,send,redirect,applicationBox});
+      const activeApplicant=intake&&role==='applicant'&&session.identity.live;
+      const activeReviewer=intake&&roles.staff(role)&&['/account','/applications'].includes(path)&&require('./liveAccess').orderScope(session);
+      if(activeReviewer&&role==='manager'&&path==='/applications')return send(403);
+      const stillOpen=()=>session===sessions.get(sid)&&session.expires>clock();
+      if(path==='/tasks'){
+        if(!orders?.tasks||!require('./liveAccess').orderScope(session))
+          return !post?redirect('/account'):send(403);
+        return orders.tasks.handle({session,post,b,send,redirect,current:stillOpen,phoneNonce:scriptNonce()});
+      }
+      let applicationBox;
+      if(activeApplicant&&['/application','/account','/club'].includes(path)){
+        let contact;
+        try{contact=await intake.profile(session)}
+        catch(e){return send(e.public?409:503,e.public?e.message:'Не удалось открыть заявку. Попробуйте позже.','text/plain')}
+        if(!stillOpen()||!contact?.phone)return send(403);
+        applicationBox={get:()=>contact.application,profile:contact,submit:async(data,notification)=>{
+          const revision=notification?.revision();
+          try{await intake.submit(data,session)}
+          catch(e){return send(e.public?409:503,e.public?e.message:'Не удалось отправить заявку. Попробуйте позже.','text/plain')}
+          if(!stillOpen())return send(403);
+          notification?.set(data.email,revision);
+          return redirect('/application');
+        }};
+      }else if(!activeReviewer){
+        applicationBox=accounts.applicationBox(session.identity,session.identity.live?(session.application??={}):session.application);
+      }
+      if(path==='/applications')return require('./cabinets').reviewApplication({session,post,b,send,redirect,applicationBox,
+        intake:activeReviewer?intake:null,current:stillOpen});
       if(path==='/team')return require('./cabinets').team({store,status:status(),session,send,index:staffIndex,partial,trials:staffTrials()});
       profile.hasArchive=!!history;
       profile.hasLogistics=!!logistics;
@@ -692,11 +764,21 @@ function web({store,desk,logistics,history,status,catalog=()=>null,photos,audit=
             review.key!==b.checkoutKey||review.addressVersion!==b.addressVersion||
             b.addressVersion!==profile.personal?.addressVersion||profile.shop.busy||storage?.busy()))
           return send(409);
-        const orders=path==='/account'&&roles.staff(role);
+        const staffAccount=path==='/account'&&roles.staff(role);
         const snapshot=catalog();
-        return require('./dashboard').show({path,profile:customerProfile(),post,b,store,snapshot,applicationBox,send,cityNonce,notification,
-          index:staffIndex,partial,trials:orders&&staffTrials(),phoneNonce:orders&&scriptNonce(),
-          orderViewer:orders&&require('./staffAssignment').orderViewer(staffIndex,session,store),
+        const staffTasks=orders?.tasks,extras={};
+        if(activeReviewer&&staffAccount){
+          extras.reviewAccess=role!=='manager';
+          if(extras.reviewAccess&&intake.count)extras.applicationCount=await intake.count(session);
+          if(staffTasks)extras.taskCount=await staffTasks.count(session);
+        }
+        if(path==='/account'&&staffTasks&&registered&&orderAccess&&roles.shopper(role))
+          extras.contact=await staffTasks.contact('u'+registered.id);
+        if(!stillOpen())return send(403);
+        const display=customerProfile();
+        const response=require('./dashboard').show({path,profile:Object.keys(extras).length?{...display,...extras}:display,post,b,store,snapshot,applicationBox,send,cityNonce,notification,
+          index:staffIndex,partial,trials:staffAccount&&staffTrials(),phoneNonce:staffAccount&&scriptNonce(),
+          orderViewer:staffAccount&&require('./staffAssignment').orderViewer(staffIndex,session,store),
           redirect:to=>{
             if(post&&path==='/profile')savePersonal(profile.personal);
             if(inline){
@@ -705,6 +787,8 @@ function web({store,desk,logistics,history,status,catalog=()=>null,photos,audit=
             }
             return changed(to,snapshot);
           }});
+        if(staffAccount)delete profile.defaultsSaved;
+        return response;
       }
       if(!roles.staff(role)){
         if(path==='/')return redirect(roles.home(role));

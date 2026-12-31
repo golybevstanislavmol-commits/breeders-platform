@@ -177,12 +177,14 @@ async function handle(job){
       return {results};
     }
     await db.query("DELETE FROM ord_attempts WHERE created_at<now()-interval '2 hours'");
-    // A staff order for a verified archive contact has no login. Only the
-    // isolated checkout model needs a numeric user, never the saved order.
+    // A fresh guest and a verified archive contact have no login. This ID
+    // exists only inside the rollback-only checkout calculation.
     if(job.desk&&job.buyer.id===null){
-      const id=2147483644;
-      if(!Number.isSafeInteger(job.buyer.contactId)||job.buyer.contactId<1||
-        await one(db,'SELECT 1 FROM users WHERE id=$1',[id]))throw Error('desk_contact');
+      const fresh=job.buyer.fresh===true;
+      const id=fresh?2147483643:2147483644;
+      const invalid=fresh?job.buyer.contactId!=null||job.buyer.kind!=='breeder':
+        !Number.isSafeInteger(job.buyer.contactId)||job.buyer.contactId<1;
+      if(invalid||await one(db,'SELECT 1 FROM users WHERE id=$1',[id]))throw Error('desk_contact');
       job.buyer={...job.buyer,id};
     }
     await customer(job.buyer);

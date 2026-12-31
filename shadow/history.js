@@ -104,13 +104,16 @@ function compile(data,store,profiles=store.profiles){
   const unavailable=new Set();
   for(const u of data.customers){
     if(registered(u))users.set(u.id,u);
-    else if(!(u.guest&&u.staffOnly&&u.phone&&orderedGuests.get(u.id)===u.phone)){
+    else if(!(u.guest&&u.staffOnly&&u.phone&&(u.deskCreated||orderedGuests.get(u.id)===u.phone))){
       // A competing account still exists even when it cannot sign in.
       for(const p of phoneSet(u))unavailable.add(p);
       continue;
     }
     cards.set(u.id,u);
     for(const p of phoneSet(u)){
+      // A newly entered phone does not prove ownership of older documents.
+      // Keep such matches available for an explicit administrator decision.
+      if(u.applicationApproved&&!u.confirmedMatch||u.deskCreated)unavailable.add(p);
       if(!byPhone.has(p))byPhone.set(p,new Set());
       byPhone.get(p).add(u);
     }
@@ -125,7 +128,7 @@ function compile(data,store,profiles=store.profiles){
     const managerRef=managerKey(live?.managerRef)||managerKey(o.onec_manager_ref)||
       managerKey(o.details?.managerRef)||managerKey(staff?.ref);
     const assignee=managerRef&&managerRef!==managerKey(staff?.ref)?byManagerRef.get(managerRef):staff;
-    const active=!!u&&buyer.phone===u.phone&&!!buyer.guest===!!u.guest;
+    const active=!!u&&buyer.phone===u.phone&&(!!buyer.guest===!!u.guest||buyer.guest&&u.convertedGuest);
     const e={origin:'site',ref:String(row.id),number:String(row.id),row,uid:active?u.id:null,date:o.created_at,
       lines:Array.isArray(o.items)?o.items.filter(Boolean):[],total:amounts(o)?.total??null,
       sale:['confirmed','delivered','shipped'].includes(o.status)&&Number(o.total)>0,

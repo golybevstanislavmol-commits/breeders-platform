@@ -43,6 +43,8 @@ const policies=mode=>`WITH latest AS (
       OR l.result='stop' OR g.result='stop' ${mode.closed?'OR u.home_closed_at IS NOT NULL':''}
   ), denied(phone) AS (
   SELECT phone FROM restricted
+  ${mode.desk?`UNION ALL SELECT c.phone FROM v2.desk_clients c JOIN latest l ON l.subject='u'||c.id
+    WHERE l.result='stop'`:''}
   UNION ALL SELECT v.phone FROM public.verified_phones v JOIN restricted r ON r.id=v.uid
   UNION ALL SELECT c.phone FROM public.archive_contacts c LEFT JOIN latest l ON l.subject='c'||c.id
     WHERE l.result='stop' OR c.suspect OR c.disposition NOT IN ('customer','pending')
@@ -51,19 +53,19 @@ const policies=mode=>`WITH latest AS (
   ${mode.cases?`UNION ALL SELECT phone FROM public.iam_identity_cases WHERE decision IS NULL
     UNION ALL SELECT old_phone FROM public.iam_identity_cases WHERE decision IS NULL`:''}
   )
-  SELECT phone,NULL::text AS subject,NULL::integer AS manager,false AS admin FROM denied
-  UNION ALL SELECT NULL,l.subject,l.manager,u.is_admin FROM latest l
+  SELECT phone,NULL::text AS subject,NULL::integer AS manager,false AS admin,false AS stopped FROM denied
+  UNION ALL SELECT NULL,l.subject,l.manager,u.is_admin,l.result='stop' FROM latest l
     LEFT JOIN public.users u ON u.id=l.manager AND NOT u.desk_guest
-    WHERE l.manager IS NOT NULL AND l.result IS DISTINCT FROM 'stop'
-      AND l.subject ~ '^[uc][1-9][0-9]{0,9}$'`;
+    WHERE l.subject ~ '^[uc][1-9][0-9]{0,9}$'`;
 const directory=`SELECT id,phone,display_name AS name,city,kennel,disposition,suspect
   FROM public.archive_contacts WHERE NOT suspect AND disposition IN ('customer','pending')`;
 // V1's role='breeder' includes owners. Order context is only a hint for a
 // preview, never an approval. An empty order history is a valid profile.
 const profiles=mode=>`SELECT u.id,u.phone,u.name,u.kennel,u.city,u.desk_guest AS guest,u.desk_contact_id AS cid,
-    u.access_epoch AS epoch,u.source='iam' AS registered_iam,v.verified,
+    u.access_epoch AS epoch,u.staff_epoch,u.source='iam' AS registered_iam,v.verified,
     ${mode.iam?`CASE WHEN m.user_id IS NULL THEN k.kind ELSE m.kind END AS kind,
-      m.status AS membership,m.user_id IS NOT NULL AS applied`:'k.kind,NULL::text AS membership,false AS applied'}
+      m.status AS membership,m.user_id IS NOT NULL AS applied,m.has_approved,m.revision,m.active_epoch`:
+      'k.kind,NULL::text AS membership,false AS applied,false AS has_approved'}
   FROM public.users u LEFT JOIN (
     SELECT user_id,CASE WHEN count(DISTINCT details->>'kind')=1 THEN min(details->>'kind') END AS kind
     FROM public.orders WHERE details->>'kind' IN ('owner','breeder') GROUP BY user_id
@@ -71,7 +73,9 @@ const profiles=mode=>`SELECT u.id,u.phone,u.name,u.kennel,u.city,u.desk_guest AS
     SELECT uid,array_agg(phone ORDER BY main DESC,phone) AS verified FROM public.verified_phones GROUP BY uid
   ) v ON v.uid=u.id
   ${mode.iam?`LEFT JOIN (
-    SELECT m.user_id,
+    SELECT m.user_id,bool_or(m.status='approved') AS has_approved,
+      max(a.epoch) AS active_epoch,
+      CASE WHEN count(*)=1 THEN min(m.revision) ELSE max(m.revision) FILTER(WHERE a.kind IS NOT NULL) END AS revision,
       CASE WHEN count(*)=1 THEN min(m.kind) ELSE max(a.kind) END AS kind,
       CASE WHEN count(*)=1 THEN min(m.status) ELSE max(m.status) FILTER(WHERE a.kind IS NOT NULL) END AS status
     FROM public.iam_memberships m LEFT JOIN public.iam_active a USING(user_id,kind) GROUP BY m.user_id
@@ -166,11 +170,65 @@ function buyerPhones(row,contacts){
   return {shared,phones,primary:confirmed&&primary.length===1&&phones.includes(primary[0])?primary[0]:null};
 }
 
+// Apply the same checks on commit and on the next read-only scan. Never
+// overwrite an assignment (including removal) with the original reviewer.
+function initialOwner(data,id,manager){
+  const subject='u'+id;
+  if(Number.isInteger(manager)&&manager>0&&!data.unassigned?.has(subject)&&!data.owners?.has(subject))
+    data.owners?.set(subject,{id:manager,admin:false});
+}
+function clientAdded(data,r,positions){
+  if(!Number.isInteger(r?.id)||r.id<=0||r.id>2147483647||!r.phone||normalize(r.phone)!==r.phone||
+    !['owner','breeder'].includes(r.kind)||data.blockedPhones?.has(r.phone)||data.stopped?.has('u'+r.id)||
+    (positions?positions.has(r.id):data.customers.some(c=>c.id===r.id)))return false;
+  positions?.set(r.id,data.customers.length);
+  data.customers.push({id:r.id,phone:r.phone,name:clean(r.name),kennel:clean(r.kennel),city:clean(r.city),
+    guest:true,staffOnly:true,blocked:true,deskCreated:true,role:r.kind,verified:[],approved:false});
+  initialOwner(data,r.id,r.manager);
+  return true;
+}
+function applicationApproved(data,r,positions){
+  if(r?.status!=='approved'||!Number.isInteger(r.user_id)||!Number.isInteger(r.epoch)||
+     !['owner','breeder'].includes(r.kind)||data.blockedPhones?.has(r.phone))return false;
+  const position=positions?positions.get(r.user_id):data.customers.findIndex(c=>c.id===r.user_id);
+  const u=data.customers[position];
+  if(r.identity_version==='signup/'+r.user_id+'/'+r.epoch){
+    const subject='u'+r.user_id,match=r.match_subject;
+    const contact=data.contacts instanceof Map?data.contacts.get(r.phone):data.contacts?.find(c=>c.phone===r.phone);
+    if(!r.verified_at||r.subject!==subject||normalize(r.phone)!==r.phone||data.stopped?.has(subject)||
+       u&&(!u.guest||u.phone!==r.phone||match!==subject)||
+       match&&match!==subject&&match!=='c'+contact?.id)return false;
+    const card={id:r.user_id,name:clean(r.name),phone:r.phone,city:clean(r.city),kennel:clean(r.kennel),
+      membership:'approved',approved:true,role:r.kind,epoch:r.epoch,verified:[],guest:false,blocked:false,
+      applicationApproved:true,convertedGuest:match===subject,confirmedMatch:!!match};
+    if(u)data.customers[position]=card;
+    else{
+      positions?.set(card.id,data.customers.length);
+      data.customers.push(card);
+    }
+    initialOwner(data,card.id,r.manager);
+    return true;
+  }
+  if(!u?.applicationVersion||u.applicationVersion!==r.identity_version||
+      u.guest||u.approved||r.phone!==u.phone||r.epoch!==u.epoch||
+      u.membership&&u.role!==r.kind)return false;
+  data.customers[position]={...u,name:clean(r.name)||u.name,city:clean(r.city)||u.city,kennel:clean(r.kennel)||u.kennel,
+    membership:'approved',approved:true,blocked:false,role:r.kind,applicationVersion:null,applicationApproved:true};
+  initialOwner(data,u.id,r.manager||r.reviewer_id);
+  return true;
+}
 async function readHistory(read){
   return read(async db=>{
     const {rows:[mode]}=await db.query(`SELECT current_setting('transaction_read_only') AS ro,
       current_setting('transaction_isolation') AS isolation,
+      CASE WHEN has_schema_privilege(to_regnamespace('v2'),'USAGE')
+        THEN has_table_privilege(to_regclass('v2.desk_clients'),'SELECT') END AS desk,
+      CASE WHEN has_schema_privilege(to_regnamespace('v2'),'USAGE')
+        THEN has_table_privilege(to_regclass('v2.client_applications'),'SELECT') END AS applications,
+      CASE WHEN has_schema_privilege(to_regnamespace('v2'),'USAGE')
+        THEN has_table_privilege(to_regclass('v2.client_assignments'),'SELECT') END AS assignments,
       to_regclass('public.iam_memberships') IS NOT NULL AND to_regclass('public.iam_active') IS NOT NULL AS iam,
+      to_regclass('public.iam_memberships') IS NULL AND to_regclass('public.iam_active') IS NULL AS legacy,
       to_regclass('public.iam_retired_phones') IS NOT NULL AS retired,
       to_regclass('public.iam_identity_cases') IS NOT NULL AS cases,
       EXISTS(SELECT FROM pg_attribute WHERE attrelid=to_regclass('public.analytics_actions')
@@ -187,9 +245,15 @@ async function readHistory(read){
       if(r.order_id!=null&&guid(r.ref))siteRefs.add(r.ref);
     });
     await scan(db,staff,r=>managers.push({id:r.id,name:clean(r.name),ref:r.ref,...(r.revision!=null&&{revision:Number(r.revision)})}));
-    const owners=mode.owners?new Map():null;
+    const owners=mode.owners?new Map():null,unassigned=new Set(),stopped=new Set();
+    const people={customers,contacts,blockedPhones,owners,unassigned,stopped};
     await scan(db,policies(mode),r=>{
-      if(r.subject){owners?.set(r.subject,{id:r.manager,admin:r.admin});return}
+      if(r.subject){
+        if(r.stopped)stopped.add(r.subject);
+        else if(r.manager!=null)owners?.set(r.subject,{id:r.manager,admin:r.admin});
+        else unassigned.add(r.subject);
+        return;
+      }
       const n=normalize(r.phone);if(n)blockedPhones.add(n);
     });
     await scan(db,directory,r=>{
@@ -201,12 +265,31 @@ async function readHistory(read){
       const phone=normalize(r.phone);
       if(!phone||blockedPhones.has(phone)||r.cid!=null&&(!r.guest||contacts.get(phone)?.id!==r.cid))return;
       const verified=r.guest?[]:(r.verified||[]).filter(n=>normalize(n)===n&&!blockedPhones.has(n));
+      const canApprove=(mode.iam||mode.legacy)&&!r.guest&&!r.has_approved&&(['pending','clarify'].includes(r.membership)||
+        !r.applied&&r.registered_iam);
+      // Match liveAccess's immutable applicant version, including the
+      // membership revision. A fresh decision voids the old approval.
+      const decision=r.applied?[r.kind,r.membership,r.revision,r.active_epoch].join('/'):'new';
       customers.push({id:r.id,phone,name:clean(r.name),kennel:clean(r.kennel),city:clean(r.city),
         guest:r.guest,contactId:r.cid,verified,role:r.kind,
+        ...(canApprove&&{applicationVersion:['v1',r.id,r.epoch,r.staff_epoch,'applicant',decision].join('/')}),
         staffOnly:!!r.guest&&!r.applied&&!r.registered_iam,
         epoch:r.epoch,membership:r.membership,approved:!r.guest&&r.membership==='approved',
         blocked:r.guest||!!(r.applied||r.registered_iam)&&r.membership!=='approved'});
     });
+    if(mode.applications||mode.desk){
+      const positions=new Map(customers.map((c,i)=>[c.id,i]));
+      if(mode.desk)await scan(db,`SELECT id,phone,kind,name,city,kennel,manager FROM v2.desk_clients c
+        WHERE NOT EXISTS(SELECT FROM public.users u WHERE u.id=c.id)`,r=>clientAdded(people,r,positions));
+      if(mode.applications)await scan(db,`SELECT user_id,phone,kind,epoch,identity_version,name,city,kennel,status,reviewer_id,
+        manager,subject,match_subject,verified_at FROM v2.client_applications a
+        WHERE user_id IS NOT NULL AND status='approved' AND (identity_version NOT LIKE 'signup/%' OR EXISTS(
+          SELECT FROM v2.client_accounts c WHERE c.id=a.user_id AND c.epoch=a.epoch AND c.phone=a.phone AND c.kind=a.kind))
+        ORDER BY decided_at DESC`,r=>applicationApproved(people,r,positions));
+      if(mode.assignments)await scan(db,'SELECT subject,manager FROM v2.client_assignments',r=>{
+        if(!stopped.has(r.subject))owners?.set(r.subject,{id:r.manager,admin:false});
+      });
+    }
     // Product names and UUIDs repeat over many years. Reuse strings within
     // this generation, with no cross-snapshot cache of products or contacts.
     const values=new Map();
@@ -235,7 +318,7 @@ async function readHistory(read){
         city,street,warehouse:uuid.test(r.warehouse)?'':intern(warehouseLabel(r.warehouse)),
         managerRef:null,managerId:null,manager:'',lines:(r.lines||[]).map(line),payment:payment(r)});
     });
-    return {orders,customers,contacts:[...contacts.values()],managers,owners,siteRefs,blockedRefs,blockedPhones,excludedCount:mode.excluded};
+    return {orders,...people,contacts:[...contacts.values()],managers,siteRefs,blockedRefs,excludedCount:mode.excluded};
   });
 }
-module.exports={readHistory,recipientOnly};
+module.exports={readHistory,recipientOnly,clientAdded,applicationApproved};

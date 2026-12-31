@@ -7,7 +7,7 @@ const history=require('./customerHistory');
 const desk=require('./v2Checkout');
 const {productUrl,thumb}=require('./catalogView');
 
-const labels={pending:'На рассмотрении',approved:'Одобрена',rejected:'Отклонена'};
+const labels={clarify:'Нужно уточнение',pending:'На рассмотрении',approved:'Одобрена',rejected:'Отклонена'};
 function links(entries){
   return html`<div class="ll-links">${entries.filter(Boolean).map(([path,shape,name,description])=>html`
     <a href="${path}"><span class="ll-tile">${icon(shape,21)}</span>
@@ -99,7 +99,9 @@ function home({profile,store,index,snapshot,applicationBox,phoneNonce,partial,tr
     shortcut=[
       mismatch&&[mismatch.path+'#invoice','git-compare-arrows','Сверить заказ № '+mismatch.number,'Сумма счёта отличается от заказа'],
       ['/','package',admin?'Все заказы':'Мои заказы','Поиск по клиенту и номеру заказа'],
-      ['/applications','clipboard-list','Заявки в клуб',labels[saved?.status]||'Проверить анкеты'],
+      profile.reviewAccess===true&&['/applications','file-text','Новые клиенты · '+(profile.applicationCount??0),'Проверить анкеты и назначить менеджера'],
+      profile.taskCount!=null&&['/tasks','clipboard-list','Задачи · '+profile.taskCount,'Первый контакт с клиентами'],
+      profile.reviewAccess==null&&['/applications','clipboard-list','Заявки в клуб',labels[saved?.status]||'Проверить анкеты'],
       admin&&profile.hasLogistics&&['/admin/delivery','map-pin','Логистика','Зоны, тарифы, рейсы и самовывоз'],
       admin&&['/admin/catalog-filters','sliders-horizontal','Фильтры и характеристики','Порядок, видимость и выделение в каталоге'],
       roles.manager(role)&&['/profile','settings','Настройки заказов','Склад и менеджер 1С по умолчанию'],
@@ -137,7 +139,10 @@ function home({profile,store,index,snapshot,applicationBox,phoneNonce,partial,tr
       <a href="${primary[0]}">${icon(primary[1],22)} ${primary[2]}</a>
     </section>
     <div class="ll-home-columns"><section>${main}</section>
-    <aside><h2>Быстрый доступ</h2>${links(shortcut)}
+    <aside>
+      ${profile.contact&&html`<h2>Ваш менеджер</h2><p>${profile.contact.name}
+        ${profile.contact.phone&&html`<br><a href="tel:${profile.contact.phone}">${profile.contact.phone}</a>`}</p>`}
+      <h2>Быстрый доступ</h2>${links(shortcut)}
       ${roles.shopper(role)&&html`<div class="ll-account-exit">
         <button class="quiet" form="ll-logout">${icon('log-out',18)} Выйти</button></div>`}</aside></div>
   </div>`;

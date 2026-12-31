@@ -85,6 +85,8 @@ async function install(db){
 // Version 1 is the original checkout. Do not alter the shape of existing
 // order rows: it is part of the fingerprint of already issued bank links.
 async function installChanges(db){
+  await require('./clientIntake').install(db);
+  await require('./staffTasks').install(db);
   await db.query(`CREATE TABLE IF NOT EXISTS v2.order_changes (
     order_id integer NOT NULL REFERENCES v2.orders(id),
     version integer NOT NULL CHECK(version>1),

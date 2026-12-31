@@ -55,8 +55,14 @@ for(const alias of [null,'manager','lead'])test(
       }
       if(path===base){
         const routed=url.searchParams.has('routed');
+        const fresh=url.searchParams.has('fresh');
         const settings=routed?{...options.settings,delivery:{enabled:true}}:options.settings;
-        return document(deskPage({...options,working:routed,settings,defaults:defaults.resolve(store,session,options)},session,client));
+        return document(deskPage({...options,working:routed||fresh,settings,defaults:defaults.resolve(store,session,options)},session,fresh?null:client));
+      }
+      if(path===base+'/clients'&&url.searchParams.get('info')==='phone'){
+        const phone=new URLSearchParams(req.postData()).get('phone');
+        const conflict=require('../deskPhone').normalize(phone)===client.phone;
+        return route.fulfill({json:{items:conflict?[client]:[],conflict}});
       }
       if(path===base+'/addresses/suggest')return route.fulfill({json:{choices:[]}});
       if(path===base+'/quote'){
@@ -79,7 +85,7 @@ for(const alias of [null,'manager','lead'])test(
       const asset=assets.get(path);
       if(asset)return route.fulfill({contentType:asset.type+'; charset=utf-8',body:asset.body});
       if(path===base+'/addresses')return route.fulfill({json:{items:[]}});
-      if(path===base+'/products')return route.fulfill({json:{items:[sku],total:1}});
+      if(path===base+'/products')return route.fulfill({json:{items:[url.searchParams.get('q')===priced.sku?priced:sku],total:1}});
       if(path===base+'/product-series')return route.fulfill({json:{items:[{...sku,series:[lot],stock:2,
         supply:true,tracked:true,limit:2,units:1,availableUnits:2},{...priced,stockOnly:true,stock:5,limit:5,units:1}]}});
       if(path===base+'/new'&&req.method()==='POST'){
@@ -227,13 +233,56 @@ for(const alias of [null,'manager','lead'])test(
     assert.ok(order.get('payment'));
     assert.deepEqual(JSON.parse(order.get('lines')),[{id:priced.id,sku:priced.sku,qty:3,price:priced.price,seriesChoice:null}]);
   });
+  if(!alias)await t.test('Нового клиента менеджер добавляет в обычном заказе с ценами, доставкой и проверкой телефона',async()=>{
+    const phone='+7 (900) 000-00-04',name='Новый клиент',kennel='Созвездие';
+    const money=async selector=>(await by(selector).innerText()).replace(/\s+/gu,'');
+    await page.goto(origin+base+'?fresh=1');
+    await resize(390);
+    await by('#df-client').fill('89000000004');
+    await by('#df-create').click();
+    assert.equal(await by('#df-new [name=phone]').inputValue(),phone);
+    await by('#df-new [name=name]').fill(name);
+    await by('.desk-kennel summary').click();
+    await by('[name=kennel_names]').fill(kennel);
+    await by('[name=orderWarehouse]').selectOption(warehouse);
+    await by('[name=city]').fill('Москва');
+    await by('[name=street]').fill('Мира, 12');
+    await by('[name=payment]').selectOption('online');
+    await by('#df-picker-open').click();
+    await by('#df-product').fill(priced.sku);
+    await by('#df-products .df-item').filter({hasText:priced.sku}).locator('.df-add').click();
+    await by('#df-picker-done').click();
+    await by('.df-submit:enabled').waitFor();
+    for(const width of [390,1440]){
+      await resize(width);
+      assert.equal(await by('[name=subject]').inputValue(),'new');
+      assert.doesNotMatch(await by('form.df').innerText(),/заявк|одобрени|Выбрать прошлый заказ/iu);
+      assert.equal(await by('.df-submit').innerText(),'Создать заказ');
+      assert.ok(await by('[name=payment]').isVisible());
+      assert.equal(await money('#df-cost'),'3428₽');
+      assert.equal(await money('#df-fee'),'300₽');
+      assert.equal(await money('#df-amount'),'3728₽');
+    }
+    await by('#df-new [name=phone]').fill(client.phone);
+    await by('#df-buyer-lookup .df-match').waitFor();
+    assert.equal(await by('.df-submit').isVisible(),false);
+    assert.equal(await by('#df-phone-conflict').isVisible(),true);
+    await by('#df-new [name=phone]').fill(phone);
+    await by('.df-submit').click();
+    await page.waitForURL(origin+'/saved');
+    const order=posted.at(-1);
+    for(const [k,v] of Object.entries({subject:'new',name,phone,kennel_names:kennel,order_manager:'7:1',
+      orderWarehouse:warehouse,method:'courier',city:'Москва',street:'Мира, 12',payment:'online',expected_delivery:'300'}))
+      assert.deepEqual(order.getAll(k),[v],k);
+    assert.deepEqual(JSON.parse(order.get('lines')),[{id:priced.id,sku:priced.sku,qty:1,price:priced.price,seriesChoice:null}]);
+  });
   if(!alias||alias==='lead'){
     if(page.url()!==origin+base)await page.goto(origin+base);
     const width=alias?1440:390;
     await resize(width);
     await t.test('Адрес после смены клиента и адреса из заказов Shadow · '+width,()=>checkAddresses(page,client));
   }
-  if(!alias)await t.test('Для нового клиента без подтверждённых покупок доступна только заявка',async()=>{
+  if(!alias)await t.test('При повторе для архивного контакта на проверке доступна только заявка',async()=>{
     await page.goto(origin+base+'/new?repeat=a701&subject='+pending.subject);
     for(const width of [390,1440]){
       await resize(width);

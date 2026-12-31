@@ -158,7 +158,20 @@ async function order({b,session,sid,store,desk,snapshot,checkout,archiveService}
       kennel_names:b.kennel_names??fixed.kennel};
   }
   if(b.expected_offer||b.points&&b.points!=='0'||b.redeem&&b.redeem!=='0')return {error:'Обновите форму заказа.'};
-  const selected=b.subject==='new'?null:await lookup.resolveBuyer(store,b.subject,desk.buyers,b.name);
+  let selected;
+  if(b.subject==='new'){
+    const phone=normalize(b.phone),name=typeof b.name==='string'&&b.name.trim();
+    if(!phone)return {error:'Проверьте телефон покупателя. Введите 10 цифр после +7.'};
+    if(!name||name.length>120||/[\p{Cc}\p{Cf}]/u.test(b.name))return {error:'Укажите имя и фамилию покупателя.'};
+    const raw=b.kennel_names??'';
+    const kennel=typeof raw==='string'&&require('../src/services/clientLabels').kennels(raw).join('; ');
+    if(typeof raw!=='string'||raw.length>150||kennel.length>150||/[\p{Cc}\p{Cf}]/u.test(raw)||raw.trim()&&!kennel)
+      return {error:'Укажите названия питомников через точку с запятой, всего до 150 символов.'};
+    if((await lookup.clients(store,{phone},desk.buyers)).conflict)
+      return {error:'Этот телефон уже есть в базе. Выберите существующего клиента.',phoneConflict:true};
+    b={...b,kennel_names:kennel};
+    selected={subject:'new',buyer:{id:null,fresh:true,kind:'breeder',name,phone,city:''}};
+  }else selected=await lookup.resolveBuyer(store,b.subject,desk.buyers,b.name);
   if(entry.contactPhone){
     const index=archiveService?.current();
     const fromArchive=/^[ad]\d+$/.test(entry.repeat);
@@ -180,17 +193,10 @@ async function order({b,session,sid,store,desk,snapshot,checkout,archiveService}
        entry.application.profile!==profile||selected.buyer?.phone!==entry.application.phone)
       return {error:'Профиль покупателя изменился. Проверьте одобрение и основной телефон клиента.'};
   }
-  const composed=compose(snapshot,b,b.subject==='new'||selected?.pending);
+  const composed=compose(snapshot,b,selected?.pending);
   if(composed.error)return composed;
   const {items,fields,expectedCents,overrides}=composed;
   if((b.kennel_names||'').length>150)return {error:'Сократите название питомника.'};
-  if(b.subject==='new'){
-    const phone=normalize(b.phone),buyer=b.name?.trim();
-    if(!phone)return {error:'Проверьте телефон покупателя. Введите 10 цифр после +7.'};
-    if(!buyer||buyer.length>120)return {error:'Укажите имя и фамилию покупателя.'};
-    if((await lookup.clients(store,{phone},desk.buyers)).conflict)return {error:'Клиент уже есть в архиве.',phoneConflict:true};
-    return {record:{id:b.key,draft:true,phone,buyer,kennel:b.kennel_names,items}};
-  }
   if(selected?.pending){
     if((entry.repeat&&!entry.pendingRepeatPhone)||b.method||b.payment||!selected.buyer?.phone||!selected.buyer?.name)return {error:'Проверьте данные заявки.'};
     return {record:{id:b.key,draft:true,buyer:selected.buyer.name,phone:selected.buyer.phone,
@@ -268,6 +274,7 @@ async function order({b,session,sid,store,desk,snapshot,checkout,archiveService}
   }
   record.id=entry.editVersion?entry.repeat:b.key;
   record.buyerSubject=selected.subject||b.subject;
+  if(buyer.fresh)Object.assign(record,{phone:buyer.phone,buyer:buyer.name});
   if(entry.repeat&&!entry.editVersion)record.repeatedFrom=entry.repeat;
   return {record,buyer};
 }
@@ -315,12 +322,27 @@ async function submit(ctx){
         if(!entry.repeat)require('./deskDefaults').rememberOrder(store,session,result.record);
         return entry.done;
       }catch(e){
-        return {error:e.public?e.message:'Не удалось подтвердить заказ. Проверьте список заказов и повторите попытку.'};
+        return {error:e.public?e.message:'Не удалось подтвердить заказ. Проверьте список заказов и повторите попытку.',
+          ...(e.phoneConflict&&{phoneConflict:true})};
       }
     }else if(entry.editVersion){
       if(!store.reviseTrial(result.record,entry.editVersion))
         return {error:'Заказ уже изменён. Откройте последнюю версию и проверьте состав.'};
     }else{
+      if(result.buyer?.fresh){
+        // Only a validated staff checkout in the independent V2 environment
+        // may create a shared customer. Preview logins keep a private copy.
+        if(entry.prepared&&ctx.orderAccess&&ctx.orders?.intake){
+          try{
+            const {subject}=await ctx.orders.intake.createGuest({session:ctx.orderAccess,
+              buyer:result.buyer,record:result.record,key:b.key});
+            result.record.buyerSubject=subject;
+          }catch(e){
+            return {error:e.public?e.message:'Не удалось создать клиента. Проверьте данные и повторите попытку.',
+              ...(e.phoneConflict&&{phoneConflict:true})};
+          }
+        }else delete result.record.buyerSubject;
+      }
       const created=store.saveTrial({...result.record,reviewRole:session.role||'admin',
         ...(result.record.draft&&{orderKey:randomUUID()})});
       if(!created&&entry.application)return {error:require('./deskRepeat').alreadyOrdered};

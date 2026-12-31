@@ -32,7 +32,7 @@ function mockDesk(){
   };
 }
 
-async function fixture(t,phone='+79000000001',active=false){
+async function fixture(t,phone='+79000000001',active=false,orders){
   const store=openStore(':memory:',randomBytes(32).toString('base64url'));
   const row={id:'42',events:[],order:{id:42,user_id:27,status:'delivered',total:'3000',items:[{product_id:1,sku:priced.sku,qty:2,price:3999},{product_id:2,sku:manual.sku,qty:1,price:8017}],
     details:{method:'courier',addr:{city:'Москва',street:'Тестовая, 1',flat:'8',intercom:'private-door'}}},
@@ -55,7 +55,7 @@ async function fixture(t,phone='+79000000001',active=false){
   const before=store.get('42');
   const server=web({store,desk,catalog:()=>snapshot,status:()=>store.status(),training:false,
     ...(active&&{liveAccess:{isOwner:()=>true,login:async()=>null,current:async()=>false},
-      orders:{health:()=>({enabled:false,confirmed:false}),submit:()=>assert.fail('Не создавать заказ при изменении')}}),
+      orders:orders||{health:()=>({enabled:false,confirmed:false}),submit:()=>assert.fail('Не создавать заказ при изменении')}}),
     access:{login:async(_,secret)=>secret==='fixture'?{id:'7',epoch:'1'}:null,current:async()=>true}});
   await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
   t.after(()=>{
@@ -96,8 +96,8 @@ async function fixture(t,phone='+79000000001',active=false){
 const order=({token,key},lines=[priced])=>({token,key,revision:'shadow',subject:client,
   order_manager:manager.value,orderWarehouse:warehouse,method:'pickup',point:'0',payment:'qr_cash',
   who:'me',points:'0',expected_delivery:'0',lines:JSON.stringify(lines)});
-const draft=({token,key})=>({token,key,subject:'new',name:'Новый покупатель',phone:'+79000000009',
-  kennel_names:'',lines:JSON.stringify([{id:2,sku:manual.sku,qty:2}])});
+const fresh=form=>({...order(form,[priced,manual]),subject:'new',name:'Новый покупатель',phone:'+79000000009',
+  kennel_names:'Питомник; питомник; Другой'});
 async function rejected(response){
   const text=await response.text();
   assert.ok([400,409].includes(response.status),response.status+' '+text.slice(0,120));
@@ -272,7 +272,7 @@ test('Незаконченный телефон с кодом +7 не наход
 
 test('Прямая отправка не сохраняет неполный или слишком длинный телефон покупателя и получателя',async t=>{
   const {store,login,visit,form,before}=await fixture(t);
-  const request=draft(await login());
+  const request=fresh(await login());
   const delivery={...order(await form()),who:'other',r_name:'Другой получатель'};
   for(const phone of ['+7 900 000-00-1','8 900 000-00-1','+790000000012','890000000012','8988888888888888888']){
     await rejected(await visit(newPath,{...request,phone}));
@@ -282,9 +282,9 @@ test('Прямая отправка не сохраняет неполный и�
   assert.deepEqual(store.get('42'),before);
 });
 
-test('Телефон из мессенджера с неразрывными пробелами и дефисами сохраняется в заявке в формате +7',async t=>{
+test('Телефон из мессенджера с неразрывными пробелами и дефисами сохраняется в заказе в формате +7',async t=>{
   const {store,login,visit}=await fixture(t);
-  const request=draft(await login());
+  const request=fresh(await login());
   await saved(await visit(newPath,{...request,phone:'8\u00a0(900) 000‑00–09'}));
   assert.equal(store.trial(request.key).phone,'+79000000009');
 });
@@ -326,25 +326,92 @@ test('Сохранение отклоняет подмену цены, поку�
   assert.deepEqual(store.get('42'),before);
 });
 
-test('Заявка до одобрения сохраняет состав без цен и не создаёт второй экземпляр при повторе',async t=>{
+test('Новый клиент получает заказ с ценами, дубль и прежняя форма без цен отклоняются',async t=>{
   const {store,desk,login,visit,before}=await fixture(t);
-  const body=draft(await login());
+  const body=fresh(await login());
+  for(const changes of [{name:' '},{name:'Клиент\nДругой'},{kennel_names:'; ;'},{kennel_names:'a'.repeat(151)},
+    {method:''},{payment:''},{lines:JSON.stringify([{...manual,customPrice:''}])}]){
+    await rejected(await visit(newPath,{...body,...changes}));
+  }
+  const {key,token,subject,name,phone}=body;
+  await rejected(await visit(newPath,{key,token,subject,name,phone,lines:JSON.stringify([{id:2,sku:manual.sku,qty:2}])}));
   const conflict=await visit(newPath,{...body,phone:'+79000000001'});
   assert.equal(conflict.status,409);
   assert.equal((await conflict.json()).phoneConflict,true);
+  assert.equal(store.trials().length,0);
   const url=await saved(await visit(newPath,body));
   assert.equal(await saved(await visit(newPath,body)),url);
   const receipt=await visit(url);
   assert.equal(receipt.status,200);
   const html=await receipt.text();
-  assert.match(html,/Черновик заявки сохранён/);
+  assert.match(html,/Черновик заказа сохранён/);
   assert.match(html,/Заказ не передан в обработку\./);
   assert.doesNotMatch(html,/тенев|пробны|Заказ сохранится как черновик/i);
   assert.match(html,/34100028/);
-  assert.doesNotMatch(html,/₽/);
-  assert.equal(desk.checks.length,0);
+  assert.match(html,/₽/);
+  assert.doesNotMatch(html,/заявк[аи] без цен|одобрени|Повторить заказ|Изменить черновик/iu);
+  const trial=store.trial(key);
+  assert.equal(trial.buyer,name);
+  assert.equal(trial.buyerSubject,undefined);
+  assert.equal(trial.phone,phone);
+  assert.equal(trial.details.kennel,'Питомник; Другой');
+  assert.equal(trial.total,14371.25);
+  assert.equal(desk.checks.length,1);
   assert.equal(store.trials().length,1);
   assert.deepEqual(store.get('42'),before);
+});
+
+test('Карточка нового клиента создаётся один раз после проверки заказа. При рабочем обмене за неё отвечает обработчик заказа',async t=>{
+  const created=[],submitted=[];
+  let active=false;
+  const conflict=Object.assign(Error('Телефон уже занят'),{public:true,phoneConflict:true});
+  const orders={
+    health:()=>({enabled:active,confirmed:active}),
+    intake:{createGuest:async({session,buyer,record,key})=>{
+      if(buyer.phone==='+79000000010')throw conflict;
+      created.push({session,buyer,key,record:structuredClone(record)});
+      return {subject:'u333'};
+    }},
+    submit:async ctx=>{
+      if(ctx.buyer.phone==='+79000000010')throw conflict;
+      submitted.push(ctx);
+      return {path:'/v2/orders/'+ctx.key};
+    }
+  };
+  const {store,login,visit,form}=await fixture(t,undefined,true,orders);
+  const body=fresh(await login());
+  for(const changes of [{orderWarehouse:'Чужой'},{payment:'bad'},{lines:JSON.stringify([{...priced,price:1}])}])
+    await rejected(await visit(newPath,{...body,...changes}));
+  const checkConflict=async input=>{
+    const failure=await visit(newPath,{...input,phone:'+79000000010'});
+    assert.equal(failure.status,409);
+    assert.deepEqual(await failure.json(),{error:conflict.message,phoneConflict:true});
+    assert.equal(store.trial(input.key),null);
+  };
+  await checkConflict(body);
+  assert.equal(created.length,0);
+  await Promise.all([visit(newPath,body).then(saved),visit(newPath,body).then(saved)]);
+  assert.equal(created.length,1);
+  const [{session,buyer,key,record}]=created;
+  assert.equal(session.role,'admin');
+  assert.deepEqual(buyer,{id:null,fresh:true,kind:'breeder',name:body.name,phone:body.phone,city:''});
+  assert.equal(key,body.key);
+  assert.equal(record.buyerSubject,'new');
+  assert.equal(record.details.onec_manager_id,manager.id);
+  assert.equal(record.total,14371.25);
+  assert.equal(store.trial(key).buyerSubject,'u333');
+  assert.equal(submitted.length,0);
+  active=true;
+  const live={...fresh(await form()),phone:'+79000000011'};
+  await checkConflict(live);
+  const response=await visit(newPath,live);
+  assert.equal(response.status,200);
+  assert.deepEqual(await response.json(),{url:'/v2/orders/'+live.key});
+  assert.equal(created.length,1);
+  assert.equal(submitted.length,1);
+  assert.equal(submitted[0].buyer.fresh,true);
+  assert.equal(submitted[0].record.buyerSubject,'new');
+  assert.equal(store.trial(live.key),null);
 });
 
 test('Нативная форма и расчёт V2 сохраняют смешанный заказ с ручной ценой один раз',async t=>{
@@ -603,8 +670,10 @@ test('До переключения рабочий сотрудник может
 
 test('Заявка без цен после одобрения использует новый прайс, склад и серии. Второй вкладке нельзя оформить её ещё раз',async t=>{
   const {store,desk,login,visit,before,hidden,reprice}=await fixture(t);
-  const request=draft(await login()),other='СПБ',series={...lot,key:'2'.repeat(32),label:'Серия Петербурга'};
-  request.lines=JSON.stringify([{id:1,sku:priced.sku,qty:3},{id:2,sku:manual.sku,qty:2}]);
+  const request=fresh(await login()),other='СПБ',series={...lot,key:'2'.repeat(32),label:'Серия Петербурга'};
+  // An application that predates direct staff checkout remains convertible.
+  store.saveTrial({id:request.key,draft:true,buyer:request.name,phone:request.phone,orderKey:randomUUID(),
+    reviewRole:'admin',items:[{id:1,sku:priced.sku,qty:3},{id:2,sku:manual.sku,qty:2}]});
   const buyer={id:29,phone:request.phone,name:request.name,kind:'breeder',city:'Санкт-Петербург'};
   const card={subject:'u29',name:buyer.name,phone:buyer.phone,city:buyer.city};
   let approved=false;
@@ -613,7 +682,7 @@ test('Заявка без цен после одобрения использу�
     resolveBuyer:async subject=>approved&&subject===card.subject?{subject,buyer}:null,
     client:async subject=>approved&&subject===card.subject?card:null
   };
-  const url=await saved(await visit(newPath,request)),application=store.trial(request.key);
+  const url=base+'/'+request.key,application=store.trial(request.key);
   assert.ok(application.draft);
   assert.deepEqual(application.items.map(l=>[l.qty,l.price,l.unit]),[[3,undefined,undefined],[2,undefined,undefined]]);
   const receipt=await (await visit(url)).text();

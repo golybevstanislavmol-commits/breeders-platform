@@ -22,7 +22,7 @@
   goods.querySelector('h2').append(countLabel);
   settings.classList.add('desk-settings');
   el('picker-open').addEventListener('click',event=>{
-    // New and pending customers can still submit an unpriced request.
+    // Only pending contacts can skip the warehouse for an unpriced request.
     if(settings.hidden||!warehouse.validity.valueMissing)return;
     event.stopImmediatePropagation();
     go(warehouse);

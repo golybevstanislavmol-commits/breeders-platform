@@ -55,7 +55,7 @@ body:has(.ll-nav){padding-bottom:var(--nav-height)}
  .ll-nav .ll-cart-total{font-size:clamp(9px,2.85vw,11.5px);letter-spacing:-.3px}
 }
 @media(max-width:1023.98px){
- .ll-nav a:is([data-section=applications],[data-section=profile],[data-section=team]){display:none}
+ .ll-nav a:is([data-section=tasks],[data-section=profile],[data-section=team]){display:none}
 }
 
 /* The same navigation is used in the V2 editor and on every role page. */

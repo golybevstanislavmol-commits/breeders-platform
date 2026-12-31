@@ -17,7 +17,7 @@ function onecSettings(env){
     V2_ONEC_VAT_RATES:env.V2_ONEC_VAT_RATES||env.SHADOW_VAT_RATES};
 }
 
-async function create(env,{archiveService,connect=work=>database.connect(env,work),
+async function create(env,{archiveService,store,connect=work=>database.connect(env,work),
   onecApi=require('./v2Onec'),bankApi=require('./v2Bank')}={}){
   if(database.mode(env)!=='v2')throw Error('V2_CONFIG');
   // The V2-only service can run indefinitely on its own DB before cutover.
@@ -98,6 +98,8 @@ async function create(env,{archiveService,connect=work=>database.connect(env,wor
     return connect(db=>changes.save(db,{...ctx,archiveService,...(snapshot&&{packages:forCheckout(snapshot)})},env));
   }
   const payment=ctx=>last.enabled?paymentPage(ctx,connect,bank):ctx.send(404);
-  return {start,health:()=>({...last,inspection}),submit,staffHistory,buyerHistory,receipt,payment,loadChange,saveChange};
+  const intake=require('./clientIntake').create({connect,env,archiveService});
+  const tasks=require('./staffTasks').create({connect,env,archiveService,store});
+  return {intake,tasks,start,health:()=>({...last,inspection}),submit,staffHistory,buyerHistory,receipt,payment,loadChange,saveChange};
 }
 module.exports={create};

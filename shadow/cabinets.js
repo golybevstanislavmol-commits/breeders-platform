@@ -1,6 +1,6 @@
 'use strict';
 
-const {html,frame,time,rub,statusNames,icon}=require('./view').helpers;
+const {html,frame,time,rub,statusNames,icon,phoneMask,tokenField}=require('./view').helpers;
 const {randomUUID}=require('node:crypto');
 const {amounts}=require('./amount');
 const staff=require('./staffList');
@@ -109,6 +109,9 @@ const fields=['city','kennel','breeds'];
 const clarifications={general:'Проверьте данные анкеты.',city:'Уточните город.',breeds:'Уточните породы питомцев.',pet:'Проверьте вид питомца.',kennel:'Уточните название питомника.'};
 const titles={city:'Город',kennel:'Питомник',breeds:'Породы'};
 const clean=v=>typeof v==='string'&&v.length<=80&&/^[\p{L}][\p{L} '’.,-]+$/u.test(v.trim())?v.trim().replace(/ +/g,' '):'';
+// Textareas post CRLF while the directory stores single-line notes.
+const note=v=>typeof v==='string'?v.replace(/[\r\n\t]+/g,' ').trim():'';
+const invalidNote=v=>v.length>500||/[\p{Cc}\p{Cf}]/u.test(v);
 function choice(name,title,values,current){
   return html`<fieldset class="ll-choice"><legend>${title}</legend><div>
     ${Object.entries(values).map(([k,v])=>html`<label>
@@ -116,28 +119,116 @@ function choice(name,title,values,current){
       <span>${v}</span></label>`)}
   </div></fieldset>`;
 }
-function applicationDetails(submitted,sessionOnly=false){
+function applicationDetails(submitted,sessionOnly=false,live=false){
   const [style,status]=sessionOnly?['','Черновик']:{
-    pending:['syncing','На рассмотрении'],approved:['ready','Одобрена'],rejected:['danger','Отклонена']
+    pending:['syncing','На рассмотрении'],approved:['ready','Одобрена'],
+    clarify:['warn','Нужно уточнение'],rejected:['danger','Отклонена']
   }[submitted.status];
   return html`<div class="heading"><h2>Анкета</h2><span class="tag ${style}" role="status">${status}</span></div>
-    ${!sessionOnly&&html`<ol class="ll-steps">
+    ${!sessionOnly&&!live&&html`<ol class="ll-steps">
       <li>${icon('circle-check')} Анкета получена</li>
       <li>${icon(submitted.status==='pending'?'clock-3':'circle-check')} Проверка менеджером</li>
       <li>${icon(submitted.status==='pending'?'file-text':'circle-check')} Решение по заявке</li>
     </ol>`}
-    <dl><dt>Роль</dt><dd>${kinds[submitted.kind]}</dd><dt>Питомцы</dt><dd>${pets[submitted.pet]}</dd>
-      ${fields.filter(k=>submitted[k]).map(k=>html`<dt>${titles[k]}</dt><dd>${submitted[k]}</dd>`)}
-      ${submitted.reviewer&&html`<dt>Решение принял</dt><dd>${roles.title(submitted.reviewer)}</dd>`}
-    </dl>
-    ${submitted.status==='rejected'&&html`<p>${clarifications[submitted.reason]||clarifications.general}</p>`}
-    ${!sessionOnly&&html`<p>Решение по заявке не меняет права доступа и условия заказов.</p>`}`;
+    ${live&&submitted.status==='pending'&&html`<p>Каталог и покупки откроются после активации. Главный менеджер позвонит вам, чтобы подтвердить номер телефона.</p>
+      ${submitted.phoneCode&&html`<div class="cab-phone-code">Код сверки анкеты<strong>${submitted.phoneCode}</strong>
+        <small>Во время звонка назовите только эти шесть цифр. Пароль и коды входа держите в секрете.</small></div>`}`}
+    ${profileDetails(submitted,live?'applicant':'preview')}
+    ${submitted.status==='rejected'&&html`<p class="ll-hint">${submitted.comment||clarifications[submitted.reason]||clarifications.general}</p>`}
+    ${!sessionOnly&&!live&&html`<p>Решение по заявке не меняет права доступа и условия заказов.</p>`}`;
 }
 
-// The applicant and reviewers are different logins sharing the isolated inbox.
-// A stale tab must never decide a replacement application after a reset.
-function reviewApplication({session,post,b,send,redirect,applicationBox}){
+function profileDetails(row,audience){
+  const live=audience!=='preview';
+  return html`<dl>${audience==='applicant'&&html`<dt>Имя</dt><dd>${row.name}</dd>`}
+    ${live&&html`<dt>Телефон</dt><dd><a href="tel:${row.phone}">${row.phone}</a></dd>`}
+    <dt>Роль</dt><dd>${kinds[row.kind]}</dd><dt>Питомцы</dt><dd>${pets[row.pet]}</dd>
+    ${fields.filter(k=>row[k]).map(k=>html`<dt>${titles[k]}</dt><dd>${row[k]}</dd>`)}
+    ${row.reviewer&&html`<dt>Решение принял</dt><dd>${roles.title(row.reviewer)}</dd>`}
+  </dl>${live&&row.question&&html`<p class="cab-question"><strong>Вопрос в клуб</strong>${row.question}</p>`}`;
+}
+
+function requestCard(row,token){
+  const {managers=[],match}=row;
+  const fixed=match?.managerId&&match.manager;
+  const subject=/^[uc][1-9]\d{0,9}$/.test(match?.subject)&&match.subject;
+  const key=html`${tokenField(token)}<input type="hidden" name="id" value="${row.id}">`;
+  const late=Date.parse(row.due_at)<Date.now();
+  return html`<article class="panel cab-request">
+    <div class="heading"><h2>${row.name}</h2>
+      ${row.due_at&&html`<span class="tag ${late?'danger':'syncing'}">${late?'Просрочено':'Рассмотреть до'} ${time(row.due_at)}</span>`}
+    </div>
+    ${row.created_at&&html`<small>Получена ${time(row.created_at)}</small>`}
+    <div class="cab-columns"><div>${profileDetails(row,'staff')}
+      ${match&&html`<aside class="ll-hint">
+        <strong>${match.ambiguous?'Нужно проверить совпадения':'Клиент с таким номером'}</strong>
+        ${subject&&html`<p><a href="/history/${subject}">${match.name||'Карточка клиента'}</a>
+          ${Number.isInteger(match.orders)&&html` · Заказов ${match.orders}`}</p>`}
+        ${match.manager&&html`<p>Ответственный · ${match.manager}</p>`}
+        ${match.ambiguous&&html`<p>Для активации нужно уточнить, кому принадлежит номер. Передайте совпадения администратору.</p>`}
+      </aside>`}
+    </div><div>
+      ${!match?.ambiguous&&html`<form method="post" action="/applications" class="cab-activate">${key}
+        ${fixed?html`<input type="hidden" name="manager" value="${match.managerId}"><p>Клиент останется у своего менеджера.</p>`:
+          html`<label>Ответственный менеджер<select name="manager" required>
+            <option value="">Выберите сотрудника</option>
+            ${managers.map(m=>html`<option value="${m.id}" ${m.id===row.manager&&'selected'}>${m.self?'Оставить себе · ':''}${m.name}</option>`)}
+          </select></label>`}
+        <label>Код сверки анкеты
+          <small>Позвоните клиенту по указанному номеру. Попросите назвать код из раздела «Моя заявка».</small>
+          <input type="text" inputmode="numeric" name="phoneCode" required pattern="[0-9]{6}" maxlength="6" placeholder="6 цифр" autocomplete="off">
+        </label>
+        ${subject&&html`<label class="cab-consent"><input name="confirmMatch" required type="checkbox" value="yes">
+          Данные сверены. Связать с найденной карточкой и её историей</label>`}
+        <button name="action" value="approve">${fixed?'Активировать аккаунт':'Активировать и назначить'}</button>
+      </form>`}
+      <details class="cab-decision"><summary>Уточнить данные или отклонить</summary>
+        <form method="post" action="/applications">${key}
+          <label>Вопрос или причина отказа
+            <small>Текст увидит клиент в кабинете.</small>
+            <textarea name="comment" maxlength="500" required rows="3"></textarea>
+          </label>
+          <div class="actions"><button class="quiet" name="action" value="clarify">Уточнить данные</button>
+            <button class="quiet cab-decline" name="action" value="reject">Отклонить</button></div>
+        </form>
+      </details>
+    </div></div>
+  </article>`;
+}
+
+// An application code is only displayed to the signed-in applicant.
+// Staff submit it for verification together with the selected manager.
+function reviewLive({session,post,b,send,redirect,intake,current}){
+  if(!['admin','lead'].includes(session.role))return send(403);
+  if(post){
+    if(!require('../src/onec/identity').guid(b.id)||!['approve','clarify','reject'].includes(b.action))return send(422);
+    const approve=b.action==='approve';
+    const allowed=approve?['manager','phoneCode','confirmMatch']:['comment'];
+    if(Object.keys(b).some(k=>!['token','id','action',...allowed].includes(k)))return send(422);
+    if(approve&&(!/^[1-9]\d{0,9}$/.test(b.manager)||!/^[0-9]{6}$/.test(b.phoneCode)||
+      b.confirmMatch!==undefined&&b.confirmMatch!=='yes'))return send(422);
+    const comment=note(b.comment);
+    if(!approve&&(!comment||invalidNote(comment)))return send(422,'Укажите вопрос или причину отказа до 500 символов.','text/plain');
+    const decision=approve?{manager:Number(b.manager),phoneCode:b.phoneCode,confirmMatch:b.confirmMatch==='yes'}:{comment};
+    return intake.decide(session,{id:b.id,action:b.action,...decision}).then(result=>{
+      if(!current())return send(403);
+      if(approve&&!/^[uc][1-9]\d{0,9}$/.test(result?.subject))return send(409);
+      return redirect(approve?'/tasks':'/applications');
+    }).catch(e=>current()?send(e.public?409:503,frame('Проверка заявки',html`<div class="cab-application">
+      <h1>Проверка заявки</h1><p role="alert">${e.public?e.message:'Не удалось проверить заявку. Повторите попытку.'}</p>
+      <a href="/applications">Вернуться к заявкам</a></div>`,session.token,true,session.role)):send(403));
+  }
+  return intake.list(session).then(rows=>current()?send(200,frame('Заявки на вступление',html`<div class="cab-application cab-queue">
+    <div class="heading"><h1>Новые клиенты</h1><span class="tag syncing">На рассмотрении · ${rows.length}</span></div>
+    ${rows.length?rows.map(row=>requestCard(row,session.token)):html`<p>Новых заявок пока нет.</p>`}
+  </div>`,session.token,true,session.role)):send(403))
+    .catch(()=>send(503,'Не удалось загрузить заявки. Обновите страницу.','text/plain'));
+}
+
+// Separately issued review logins use an isolated inbox.
+function reviewApplication({session,post,b,send,redirect,applicationBox,intake,current}){
   if(!roles.staff(session.role))return send(403);
+  if(intake)return reviewLive({session,post,b,send,redirect,intake,current});
   const submitted=applicationBox.get();
   if(post){
     if(!['approve','reject'].includes(b?.action)||typeof b.id!=='string'||
@@ -149,12 +240,13 @@ function reviewApplication({session,post,b,send,redirect,applicationBox}){
       ...(b.action==='reject'?{reason:b.reason||'general'}:{})});
     return redirect('/applications');
   }
-  return send(200,frame('Заявки на вступление',html`<div class="cab-application">
+  const render=rows=>send(200,frame('Заявки на вступление',html`<div class="cab-application">
     <h1>Заявки на вступление</h1>
-    <section class="panel">
-      ${submitted?applicationDetails(submitted):html`<p>Новых заявок пока нет.</p>`}
-      ${submitted?.status==='pending'&&html`<form method="post" action="/applications">
-        <input type="hidden" name="token" value="${session.token}">
+    ${!rows.length&&html`<p>Новых заявок пока нет.</p>`}
+    ${rows.map(submitted=>html`<section class="panel">
+      ${applicationDetails(submitted)}
+      ${submitted.status==='pending'&&html`<form method="post" action="/applications">
+        ${tokenField(session.token)}
         <input type="hidden" name="id" value="${submitted.id}">
         <button name="action" value="approve">Одобрить</button>
         <label>Что нужно уточнить при возврате?
@@ -162,40 +254,62 @@ function reviewApplication({session,post,b,send,redirect,applicationBox}){
             .map(([k,v])=>html`<option value="${k}">${v}</option>`)}</select></label>
         <button class="quiet" name="action" value="reject">Вернуть на уточнение</button>
       </form>`}
-    </section>
+    </section>`)}
   </div>`,session.token,true,session.role));
+  return render(submitted?[submitted]:[]);
 }
 
-function application({session,post,b,send,redirect,applicationBox,notification}){
+function application({session,post,b,send,redirect,applicationBox,notification,phoneNonce}){
   b??={};
-  if(session.role!=='applicant')return send(403);
+  const {anonymous,profile,submit}=applicationBox||{};
+  if(!anonymous&&session.role!=='applicant')return send(403);
   const submitted=applicationBox.get();
   const sessionOnly=applicationBox.sessionOnly;
-  // The inbox is shared with staff. Only the applicant's private profile
-  // may hold their notification address, even while the decision is pending.
-  const correcting=!sessionOnly&&submitted?.status==='rejected';
-  const email=post?b.email:submitted&&!correcting?'':notification?notification.get():session.notificationEmail;
+  // Never display a private notification address in staff review.
+  const correcting=!sessionOnly&&(submit?submitted?.status==='clarify':submitted?.status==='rejected');
+  const editing=!!profile&&submitted?.status==='pending';
+  const editable=correcting||editing;
+  const email=post?b.email:submitted&&!editable?'':notification?.get()||profile?.email||session.notificationEmail;
+  const fixed=roles.shopper(profile?.intended)?profile.intended:profile&&submitted?.kind;
+  const lockedName=profile?.name?.trim();
+  const name=lockedName||(!post&&editable?submitted.name||'':b.name||'').trim().replace(/ +/g,' ');
+  const phone=profile?.phone||b.phone||'';
   let error;
-  const input=!post&&correcting?submitted:b;
+  const input=!post&&editable?submitted:b;
+  const question=note(input.question);
   const data={kind:typeof input.kind==='string'&&Object.hasOwn(kinds,input.kind)?input.kind:'',
     pet:typeof input.pet==='string'&&Object.hasOwn(pets,input.pet)?input.pet:''};
   if(!post&&!correcting&&roles.shopper(session.intended))data.kind=session.intended;
+  if(!post&&fixed)data.kind=fixed;
   for(const k of fields)data[k]=k==='kennel'&&data.kind==='owner'?'':clean(input[k]);
   if(post){
-    if(b.action==='reset'&&Object.keys(b).every(k=>['action','token'].includes(k))){
+    if(!submit&&b.action==='reset'&&Object.keys(b).every(k=>['action','token'].includes(k))){
       delete session.intended;
       applicationBox.set(null);
       return redirect('/application');
     }
-    if(b.action!=='submit'||Object.keys(b).some(k=>!['action','token','kind','pet','email','correction',...fields].includes(k)))return send(422);
-    if((correcting||Object.hasOwn(b,'correction'))&&(!correcting||b.correction!==submitted.id))
+    const extra=submit?['consent','question',...(!lockedName?['name']:[]),...(anonymous?['phone','password']:[])]:[];
+    if(b.action!=='submit'||fixed&&b.kind!==fixed||
+      Object.keys(b).some(k=>!['action','token','kind','pet','email','correction',...fields,...extra].includes(k)))return send(422);
+    if((editable||Object.hasOwn(b,'correction'))&&(!editable||b.correction!==submitted.id))
       return send(409,'Анкета уже изменилась. Обновите страницу.','text/plain');
-    if(submitted&&!correcting)return redirect('/application');
+    if(submitted&&!editable)return redirect('/application');
     const parsed=notificationEmail.parse(email);
-    if(!data.kind||!data.pet)error='Выберите роль и вид питомца.';
+    const number=submit&&require('./deskPhone').normalize(phone);
+    if(submit&&(!name||name.length>120||/[<>\p{Cc}\p{Cf}]/u.test(name)))error='Укажите имя и фамилию.';
+    else if(submit&&!number)error='Укажите номер телефона с кодом +7 и десятью цифрами.';
+    else if(anonymous&&(!b.password||b.password.trim().length<8))
+      error='Введите не менее 8 символов без учёта пробелов по краям.';
+    else if(anonymous&&Buffer.byteLength(b.password)>72)
+      error='Пароль слишком длинный. Используйте до 72 латинских или 36 русских букв.';
+    else if(submit&&invalidNote(question))error='Введите вопрос до 500 символов без служебных знаков.';
+    else if(!data.kind||!data.pet)error='Выберите роль и вид питомца.';
     else if(!data.city||!data.breeds||(!data.kennel&&data.kind==='breeder'))
       error='Укажите город и породы. Для заводчика укажите питомник. Используйте от 2 до 80 символов без контактов и ссылок.';
     else if(parsed===null)error=notificationEmail.error;
+    else if(submit&&b.consent!=='yes')error='Для подачи заявки нужно согласие на обработку персональных данных.';
+    else if(submit)return submit({...data,name,phone:number,email:parsed,question,
+      ...(anonymous&&{password:b.password}),...(editable&&{correction:b.correction})},notification);
     else{
       applicationBox.set({...data,id:randomUUID(),status:'pending'});
       if(Object.hasOwn(b,'email')){
@@ -205,31 +319,51 @@ function application({session,post,b,send,redirect,applicationBox,notification})
       return redirect('/application');
     }
   }
-  const token=html`<input type="hidden" name="token" value="${session.token}">`;
+  const token=tokenField(session.token);
   const details=submitted&&!correcting&&html`<section class="panel">
-    ${applicationDetails(submitted,sessionOnly)}
-    ${!sessionOnly&&submitted.status==='pending'&&html`<p>Решение появится на этой странице.</p>`}
-    <form method="post" action="/application">${token}<div class="actions">
-      <button class="quiet" name="action" value="reset">Сбросить и заполнить заново</button></div></form>
+    ${applicationDetails(submitted,sessionOnly,!!submit)}
+    ${!sessionOnly&&!submit&&submitted.status==='pending'&&html`<p>Решение появится на этой странице.</p>`}
+    ${!submit&&html`<form method="post" action="/application">${token}<div class="actions">
+      <button class="quiet" name="action" value="reset">Сбросить и заполнить заново</button></div></form>`}
   </section>`;
-  return send(error?422:200,frame('Вступление в клуб',html`<div class="cab-application">
-    <h1>${submitted?"Моя заявка":"Вступление в клуб"}</h1>
-    ${sessionOnly&&html`<p>Черновик доступен до выхода из кабинета. Анкета не отправляется менеджеру.</p>`}
-    ${correcting&&html`<p role="status">Отклонена · ${roles.title(submitted.reviewer)}. ${clarifications[submitted.reason]||clarifications.general} Исправьте анкету и отправьте её повторно.</p>`}
-    ${details||html`<p>Укажите город, вид питомца и породу.</p>
+  const editor=(!details||editing)&&html`
       <form class="panel" method="post" action="/application" autocomplete="off">${token}
         ${error&&html`<p role="alert">${error}</p>`}
-        ${correcting&&html`<input type="hidden" name="correction" value="${submitted.id}">`}
-        ${choice('kind','Кто вы?',kinds,data.kind)}
-        <label class="cab-kennel">Название питомника <small>Обязательно для заводчика</small>
-          <input name="kennel" maxlength="80" value="${data.kennel}" placeholder="Северная звезда"></label>
+        ${editable&&html`<input type="hidden" name="correction" value="${submitted.id}">`}
+        ${editing&&html`<p>После сохранения появится новый код сверки.</p>`}
+        ${fixed?html`${!editing&&html`<p>Роль · ${kinds[fixed]}</p>`}<input type="hidden" name="kind" value="${fixed}">`:choice('kind','Кто вы?',kinds,data.kind)}
+        ${submit&&(!editing||!lockedName)&&html`<label>Имя и фамилия<input type="text" ${lockedName?'readonly':html`name="name" required autocomplete="name"`}
+          value="${name}" maxlength="120"></label>`}
+        ${submit&&!editing&&html`<label>Телефон<input type="tel" ${anonymous?html`name="phone" data-phone="number" inputmode="tel" placeholder="+7 (999) 000-00-00" autocomplete="tel" required`:'readonly'}
+          value="${phone}"></label>`}
+        ${anonymous&&html`<label>Пароль для входа
+          <input type="password" name="password" autocomplete="new-password" minlength="8" maxlength="72" required>
+          <small>От 8 символов. После регистрации вы сможете войти по телефону и паролю.</small>
+        </label>`}
+        ${fixed!=='owner'&&html`<label class="cab-kennel">Название питомника <small>Обязательно для заводчика</small>
+          <input name="kennel" maxlength="80" value="${data.kennel}" placeholder="Северная звезда"></label>`}
         <label>Город<input name="city" required minlength="2" maxlength="80" value="${data.city}" placeholder="Казань"></label>
         ${choice('pet','Питомцы',pets,data.pet)}
         <label>Породы<input name="breeds" required minlength="2" maxlength="80" value="${data.breeds}" placeholder="Бигль, корги"></label>
         ${notificationEmail.field(email)}
-        <div class="actions"><button name="action" value="submit">${sessionOnly?'Сохранить черновик':correcting?'Отправить повторно':'Подать заявку'}</button></div>
-      </form>`}
-  </div>`,session.token,false,'applicant'));
+        ${submit&&html`<label>Вопрос в клуб <small>Необязательно</small>
+          <textarea name="question" rows="2" maxlength="500" placeholder="Чем мы можем помочь?">${question}</textarea>
+        </label>`}
+        ${submit&&html`<label class="cab-consent"><input type="checkbox" required name="consent" value="yes" ${b.consent==='yes'&&'checked'}>
+          Согласен на обработку персональных данных для рассмотрения заявки и связи со мной</label>`}
+        <div class="actions"><button name="action" value="submit">${sessionOnly?'Сохранить черновик':correcting?'Отправить повторно':editing?'Сохранить изменения':'Подать заявку'}</button></div>
+      </form>`;
+  return send(error?422:200,frame('Вступление в клуб',html`<div class="cab-application">
+    <h1>${submitted?"Моя заявка":"Вступление в клуб"}</h1>
+    ${sessionOnly&&html`<p>Черновик доступен до выхода из кабинета. Анкета не отправляется менеджеру.</p>`}
+    ${correcting&&html`<p role="status" class="ll-hint">${submit?'Нужно уточнение':'Отклонена'} · ${roles.title(submitted.reviewer)}.
+      ${submitted.comment||clarifications[submitted.reason]||clarifications.general} Исправьте анкету и отправьте её повторно.</p>`}
+    ${details||html`${anonymous?html`<p>После отправки откроется личный кабинет. Менеджер позвонит вам для проверки анкеты. Каталог будет доступен после активации.</p>
+      <p>Уже есть кабинет? <a href="/login">Войти</a></p>`:html`<p>Укажите город, вид питомца и породу.</p>`}`}
+    ${editing?html`<details class="panel cab-edit" ${error&&'open'}>
+      <summary>Изменить анкету или задать вопрос</summary>${editor}</details>`:editor}
+    ${anonymous&&phoneMask(phoneNonce)}
+  </div>`,anonymous?undefined:session.token,false,anonymous?undefined:'applicant'));
 }
 
 module.exports={feed,summary,team,application,reviewApplication};

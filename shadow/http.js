@@ -429,11 +429,13 @@ function web({store,desk,logistics,history,status,catalog=()=>null,photos,audit=
       }catch{return retry(503)}
       finally{active--}
       // A requested destination is never an authority for granting a role.
+      const pendingShop=intake&&identity?.live&&identity.role==='applicant'&&dest!=='manager';
       if(!identity||review&&review!==identity.role||
-         dest&&!roles.staff(identity.role)&&!(roles.shopper(identity.role)&&(dest==='auto'||dest===identity.role))){
+         dest&&!pendingShop&&!roles.staff(identity.role)&&!(roles.shopper(identity.role)&&(dest==='auto'||dest===identity.role))){
         failures.push(now);return retry(401);
       }
       if(training)return enter(identity,'/');
+      if(intake&&identity.live&&identity.role==='applicant')return enter(identity,resume===invitePath?invitePath:'/application');
       if(logistics?.matches(resume)||resume==='/preview'||resume==='/history/review'||resume===catalogPreferences.path)return enter(identity,resume);
       if(resume===invitePath)return enter(identity,identity.role==='applicant'?invitePath:'/account');
       if(['/history/report','/profile','/favorites','/app/site','/clients'].includes(resume))return enter(identity,roles.allowed(identity.role,resume,false)?resume:null);
@@ -454,7 +456,7 @@ function web({store,desk,logistics,history,status,catalog=()=>null,photos,audit=
     catch{return send(503,'Источник данных временно недоступен.','text/plain')}
     // An older in-flight request must not invalidate the new view.
     if(session!==sessions.get(sid))return send(403);
-    if(!valid&&!post&&session.expires>clock()&&!session.admin&&session.role==='applicant'&&session.identity.live){
+    if(!valid&&session.expires>clock()&&!session.admin&&session.role==='applicant'&&session.identity.live){
       let next;
       try{next=await liveAccess?.promoted?.(session.identity)}
       catch{return send(503,'Источник данных временно недоступен.','text/plain')}

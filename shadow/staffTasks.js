@@ -119,7 +119,16 @@ async function record(db,who,b,at){
   check(String(t.revision)===b.revision,changed,409);
   let action=b.result,note=(b.note||'').trim(),revision=t.revision+1;
   check(note.length<=500&&!note.includes('\0'),'Сократите комментарий до 500 символов.');
-  if(b.action==='reassign'){
+  if(b.action==='exclude'||b.action==='include'){
+    check(who.role==='admin',denied,403);
+    check(t.done_at&&!t.purchased,changed,409);
+    const previous=await one(db,`SELECT action FROM v2.contact_events
+      WHERE application_id=$1 AND action IN ('exclude','include') ORDER BY revision DESC LIMIT 1`,[t.application_id]);
+    action=b.action;
+    check((previous?.action==='exclude')===(action==='include'),changed,409);
+    check(note,'Укажите причину изменения отчёта.');
+    await db.query('UPDATE v2.first_contacts SET revision=$2 WHERE application_id=$1',[t.application_id,revision]);
+  }else if(b.action==='reassign'){
     check(lead(who),denied,403);
     const staff=await managers(db),next=staff.find(m=>String(m.id)===b.manager);
     check(next&&next.id!==t.manager,'Выберите нового менеджера.');
@@ -178,6 +187,9 @@ async function board(db,who,at){
       LEFT JOIN public.users m ON m.id=a.manager LEFT JOIN public.users s ON s.id=x.substitute
     WHERE ${allowed}
     ORDER BY t.done_at DESC NULLS FIRST,t.due_at,t.application_id`,args)).rows;
+  // A corrected report never changes the customer, contact log or order.
+  // If a purchase is recorded later it always counts.
+  for(const t of tasks)t.excluded=!t.purchased&&t.events?.find(e=>['include','exclude'].includes(e.action))?.action==='exclude';
   const personal=await one(db,`SELECT n.phone FROM public.users u LEFT JOIN v2.staff_contact_numbers n ON n.manager=u.id
     WHERE ${eligible} AND u.id=$1`,[who.id]);
   const covers=(await db.query(`SELECT x.*,m.name AS owner,s.name AS replacement,x.starts_at>$2 AS planned
@@ -228,7 +240,7 @@ function create({connect,env,store,clock=Date.now,archiveService}){
         if(!post)return board(db,who,at);
         if(b.action==='cover'||b.action==='end')await assign(db,who,b,at);
         else if(b.action==='phone')await phone(db,who,b.phone);
-        else if(b.action==='result'||b.action==='reassign')subject=await record(db,who,b,at);
+        else if(['result','reassign','exclude','include'].includes(b.action))subject=await record(db,who,b,at);
         else cal.stop(400,'Неизвестное действие.');
         check(current(),denied,403);
         return subject;
@@ -325,7 +337,7 @@ function coverage({staff,covers,personal},token){
     </details>`}
   </section>`;
 }
-function card(t,staff,token){
+function card(t,staff,token,admin=false){
   const key=html`${tokenField(token)}<input type="hidden" name="task" value="${t.application_id}">
     <input type="hidden" name="revision" value="${t.revision}">`;
   const orderPath=t.ledger?t.checkout_key&&'/v2/orders/'+t.checkout_key:'/orders/'+t.purchased;
@@ -365,9 +377,18 @@ function card(t,staff,token){
         <button class="quiet" name="action" value="reassign">Передать клиента</button>
       </form>
     </details>`}
+    ${t.excluded&&html`<p>Исключена из статистики отдела</p>`}
+    ${admin&&t.done_at&&!t.purchased&&html`<details>
+      <summary>${t.excluded?'Вернуть в статистику':'Исключить из статистики'}</summary>
+      <p>Это изменит показатели отдела. Карточка клиента и история звонков сохранятся.</p>
+      <form method="post" action="/tasks" class="st-fields">${key}
+        <label>Причина<input name="note" required maxlength="500"></label>
+        <button class="quiet" name="action" value="${t.excluded?'include':'exclude'}">Подтвердить</button>
+      </form>
+    </details>`}
     ${t.events?.length>0&&html`<details><summary>История · ${t.events.length}</summary>
       ${t.events.map(e=>html`<div class="st-event">
-        <b>${results[e.action]||'Смена менеджера'}</b> · ${time(e.at)} · ${e.name}
+        <b>${results[e.action]||({include:'Возврат в статистику',exclude:'Исключение из статистики'})[e.action]||'Смена менеджера'}</b> · ${time(e.at)} · ${e.name}
         ${e.note&&html`<p>${e.note}</p>`}
       </div>`)}
     </details>`}
@@ -377,13 +398,13 @@ function page(data,session,nonce){
   const {tasks,intake,staff}=data,open=tasks.filter(t=>!t.done_at),done=tasks.filter(t=>t.done_at);
   return frame('Задачи',html`<div class="st-board">
     <h1>${staff?'Задачи отдела':'Мои задачи'}</h1>
-    ${staff&&dashboard(tasks,open,intake)}
+    ${staff&&dashboard(tasks.filter(t=>!t.excluded),open,intake)}
     ${coverage(data,session.token)}
     <h2>Первый контакт · ${open.length}</h2>
     <p>Первый звонок в течение двух рабочих часов. Если клиент не отвечает, повторите звонок в следующий рабочий день. После трёх попыток задача закроется.</p>
     ${open.length?open.map(t=>card(t,staff,session.token)):html`<div class="panel">Нет открытых задач</div>`}
     ${done.length>0&&html`<details class="st-closed"><summary>Завершённые задачи · ${done.length}</summary>
-      ${done.map(t=>card(t,staff,session.token))}</details>`}
+      ${done.map(t=>card(t,staff,session.token,session.role==='admin'))}</details>`}
   </div>`,session.token,true,session.role,{},'tasks',phoneMask(nonce));
 }
 module.exports={install,activated,orderPlaced,activeCoverage,create};

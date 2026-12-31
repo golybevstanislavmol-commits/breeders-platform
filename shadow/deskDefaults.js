@@ -59,7 +59,10 @@ function page(session,options,prefs,error){
       </label>
       ${pinned&&html`<small>Менеджер закреплён за вашей учётной записью.</small>`}
       ${!available&&html`<p role="alert">Не удалось получить доступные склады или менеджеров. Попробуйте позже.</p>`}
-      <button name="action" value="save" ${!available&&'disabled'}>Сохранить</button>
+      <div class="actions">
+        <button name="action" value="save" ${!available&&'disabled'}>Сохранить</button>
+        ${!prefs.first&&html`<button name="action" value="reset" class="quiet" formnovalidate>Сбросить выбор</button>`}
+      </div>
     </form>
     <p class="ll-hint">Для разового изменения выберите другое значение в форме заказа. Настройки профиля сохранятся.</p>
   </div>`,token,false,role);
@@ -70,7 +73,14 @@ function handle({store,session,options,post,b,send,redirect}){
   if(!post)return send(200,page(session,options,prefs));
   const remember=b.action==='remember';
   const status=(saved,code=200)=>send(code,JSON.stringify({saved}),'application/json');
-  if((!remember&&b.action!=='save')||Object.keys(b).some(k=>!['action','token','order_manager','orderWarehouse'].includes(k)))return send(422);
+  if(Object.keys(b).some(k=>!['action','token','order_manager','orderWarehouse'].includes(k)))return send(422);
+  if(b.action==='reset'){
+    if(prefs.first||!prefs.stale&&(prefs.warehouse.id!==b.orderWarehouse||
+      !prefs.pinned&&prefs.manager.value!==b.order_manager))return send(409,page(session,options,prefs,'Настройки изменились. Проверьте текущий выбор.'));
+    store.profiles.set(key(session),null);
+    return redirect('/profile');
+  }
+  if(!remember&&b.action!=='save')return send(422);
   const manager=prefs.pinned||options.managers.find(m=>m.value===b.order_manager);
   const warehouse=options.warehouses.find(w=>w.id===b.orderWarehouse);
   if(!manager||!warehouse||b.order_manager&&manager.value!==b.order_manager){

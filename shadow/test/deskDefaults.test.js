@@ -120,6 +120,12 @@ test('Первый выбор сохраняется между входами, 
   assert.deepEqual(await lead.read(),moscow);
   assert.equal(await again.remember(moscow),false);
   assert.deepEqual(await again.read('/profile'),spb);
+  const reset={token:again.token,action:'reset'};
+  await again.visit('/profile',{...reset,...moscow},409);
+  await again.visit('/profile',{...reset,...spb},303);
+  assert.deepEqual(await again.read('/profile'),empty);
+  assert.deepEqual(await lead.read('/profile'),moscow);
+  await again.save(spb);
   const replacement=await login(await issue('manager'));
   assert.deepEqual(await replacement.read(),empty);
   assert.deepEqual(await replacement.read('/profile'),empty);

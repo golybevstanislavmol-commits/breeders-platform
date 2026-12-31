@@ -94,6 +94,15 @@ test('Задачи после одобрения, замещения и конв
     assert.ok((await state()).done_at);
     assert.equal(await service.count(session[2]),0);
     assert.match((await get(4)).page,/Не дозвонились · 3 из 3/);
+    const amend={action:'exclude',task,revision:'3',note:'Внутренняя проверка'};
+    await post(4,amend,403);
+    await post(1,{...amend,note:''},422);
+    await post(1,amend);
+    await post(1,amend,409);
+    assert.match((await get(4)).page,/—<\/b>Конверсия/);
+    assert.match((await get(1)).page,/Вернуть в статистику/);
+    await post(1,{...amend,revision:'4',action:'include',note:'Повторно проверено'});
+    assert.match((await get(4)).page,/0 %<\/b>Конверсия/);
   });
   await t.test('Перенос по желанию клиента, передача и привязка заказа с пересчётом при отмене',async()=>{
     const id=await activate(6);

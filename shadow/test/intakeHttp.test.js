@@ -184,6 +184,10 @@ test('Главный проверяет код и назначает менед�
 
 test('Действующий заявитель сохраняет телефон и роль профиля и видит результат проверки в кабинете',async t=>{
   const {visit,login,submitted,inbox,account}=await start(t);
+  for(const params of [{start:'account'},{catalog:'auto'}]){
+    const {to}=await visit('/login',303,null,{phone:'applicant',password:'password',...params});
+    assert.equal(to,'/application');
+  }
   const s=await login('applicant','/application');
   assert.match(s.body,/name="name"/);
   assert.match(s.body,/type="tel" readonly/);

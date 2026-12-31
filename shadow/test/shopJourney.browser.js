@@ -287,12 +287,17 @@ test('Единая шапка магазина · кабинет, профиль
     await t.test(role+' · '+(mobile?'390 touch':'1440 desktop'),async t=>{
       const {page,press,errors}=await login(t,role,mobile);
       const header=page.locator('.ll-head');
+      const positions=()=>header.locator('.ll-brand,.shop-city,.dc-search,.ll-nav a:visible').evaluateAll(nodes=>
+        nodes.map(el=>{const {x,y,width,height}=el.getBoundingClientRect();return [x,y,width,height].map(Math.round)}));
+      let original;
       const navigate=async path=>{
         await press(header.locator('.ll-nav a[href="'+path+'"]'));
         await page.waitForURL(origin+path);
         await checkShopHeader(page);
+        if(!mobile)assert.deepEqual(await positions(),original,path);
       };
       await checkShopHeader(page);
+      original=await positions();
       await navigate('/account');
       const profile=page.locator('a[href="/profile"]:visible');
       assert.equal(await profile.count(),1);

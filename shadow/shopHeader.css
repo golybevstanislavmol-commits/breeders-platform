@@ -63,6 +63,8 @@
 :is(#ll-catalog,.ll-shop-head):not(.dc-ready,.dc-init *) .dc-clear{display:none}
 
 @media(min-width:1024px){
+  /* Keep the same search width on a short account and a long catalogue. */
+  html:has(.ll-shop-head,#ll-catalog .dc-buyer-row){scrollbar-gutter:stable}
   .ll-shop-head,.ll-page:has(#ll-catalog .ll-head){--ll-width:min(1310px,100% - 80px)}
   .ll-shop-head{--shop-width:var(--ll-width)}
   .ll-page:not(:has(.ll-shop-head)) .ll-account-exit{display:none}

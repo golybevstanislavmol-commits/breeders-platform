@@ -220,14 +220,21 @@ function staffLists(index){
   const orders=run('orders'),clients=run('clients');
   const rows=index.visible.map(e=>project(e,index));
   const count=fn=>rows.reduce((n,r)=>n+Number(!!fn(r)),0);
-  const policies=orders.rows.length?index.visible.filter(e=>e.origin==='site').map(e=>
-    require('./siteEligibility').eligibility(e.row)):[];
+  // One reason per copied site order. Only fixed codes and aggregate
+  // counts are logged, never the underlying invoice, amount or customer.
+  const policies=index.visible.filter(e=>e.origin==='site').map(e=>
+    require('./siteEligibility').eligibility(e.row));
+  const blocked={};
+  for(const p of policies)if(!p.canPay&&!p.canEdit){
+    const code=p.block||'protected';
+    blocked[code]=(blocked[code]||0)+1;
+  }
   const pair=rows.find(r=>r.number.includes(' — ')&&r.subject);
   const sample=rows.find(r=>r.due&&r.payMethod!=='Не указан'&&r.address);
   const found=pair&&run('orders',{q:'№ '+pair.number});
   const filtered=sample&&run('orders',{sort:'due',filters:JSON.stringify({due:sample.due,payMethod:[sample.payMethod]})});
   return {
-    editable:policies.filter(p=>p.canEdit).length,paymentChanges:policies.filter(p=>p.canPay).length,
+    editable:policies.filter(p=>p.canEdit).length,paymentChanges:policies.filter(p=>p.canPay).length,blocked,
     orders:orders.total,clients:clients.total,paired:count(r=>r.number.includes(' — ')),
     address:count(r=>r.address),dated:count(r=>r.due),kennel:count(r=>r.kennel),
     method:count(r=>r.payMethod!=='Не указан'),manager:count(r=>r.manager),

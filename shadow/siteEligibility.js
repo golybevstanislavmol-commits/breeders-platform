@@ -43,20 +43,22 @@ function eligibility(row){
   const o=row.order,r=row.related||{},d=o?.details||{},link=r.ut,p=r.ut_payment;
   const result={canEdit:false,canPay:false,paid:null,due:null,reason:'',
     linked:!!(link||row.ut||p),version:version(row)};
-  const deny=reason=>({...result,reason});
+  const deny=(reason,block='check')=>({...result,reason,block});
   if(!o||row.removed||String(o.id)!==String(row.id)||!o.user_id||!r.buyer||
       String(r.buyer.id)!==String(o.user_id)||r.buyer.stopped||r.buyer.unavailable||
-      Number(d.version)===2)return deny('Заказ недоступен для изменения.');
-  if(o.status==='cancelled'||o.cancel_request_id)return deny('Заказ отменён или ожидает решения об отмене.');
-  if(!active(o.status)||!active(orderStatus(o))||o.delivery_status)return deny(warehouse);
+      Number(d.version)===2)return deny('Заказ недоступен для изменения.','profile');
+  if(o.status==='cancelled'||o.cancel_request_id)return deny('Заказ отменён или ожидает решения об отмене.','cancelled');
+  if(o.status==='delivered')return deny('Заказ выполнен. Товары можно заказать повторно.','delivered');
+  if(!active(o.status)||!active(orderStatus(o))||o.delivery_status)return deny(warehouse,'warehouse');
   if(r.payment||r.page||r.payments?.length||o.payment_choice)
-    return deny('Банковская операция уже запускалась. Сначала сверьте оплату с банком.');
-  if(row.pending||row.failed||row.different||d.payment_review||!d.payment||!['courier','pickup'].includes(d.method))
+    return deny('Банковская операция уже запускалась. Сначала сверьте оплату с банком.','bank');
+  if(row.pending||row.failed||row.different)return deny(verify,row.pending?'pending':row.failed?'failed':'different');
+  if(d.payment_review||!d.payment||!['courier','pickup'].includes(d.method))
     return deny(verify);
   const money=amounts(o);
   if(!money?.total||!Array.isArray(o.items)||!o.items.length||
      !o.items.every(l=>l&&Number.isSafeInteger(l.qty)&&l.qty>0&&l.price!=null&&Number(l.price)>=0)||
-     o.items.reduce((sum,l)=>sum+lineCents(l),0)!==money.base)return deny('Сверьте состав и сумму заказа.');
+     o.items.reduce((sum,l)=>sum+lineCents(l),0)!==money.base)return deny('Сверьте состав и сумму заказа.','lines');
   const protectedOrder=!!(Number(o.points_used)||d.offer||d.discount||d.applied?.length||
     o.items.some(l=>l.offerTotal!=null||l.offerGiftQty||l.gift||l.autoGift||l.redeemed||l.discount));
   const editReason=protectedOrder?protectedItems:
@@ -67,10 +69,12 @@ function eligibility(row){
   }
   const shipment=link?.shipment;
   if(!link||!p||money.provisional||shipment?.warning||shipment?.uncertain||shipment?.paymentConflict)
-    return deny(verify);
+    return deny(verify,!link||!p?'missing':money.provisional?'delivery':'shipment');
   if(link.warehouse!=='clear'||shipment?.stage||shipment?.orders?.length)
-    return deny(link.warehouse==='locked'||shipment?.stage||shipment?.orders?.length?warehouse:'Состояние склада не подтверждено.');
-  if(!matchingDocuments(row,money.total))return deny(verify);
+    return deny(link.warehouse==='locked'||shipment?.stage||shipment?.orders?.length?warehouse:'Состояние склада не подтверждено.',link.warehouse==='clear'||link.warehouse==='locked'?'warehouse':'unknownWarehouse');
+  if(!matchingDocuments(row,money.total))return deny(verify,
+    link.version!==row.ut?.version||link.observed_version?'documentChanged':
+    link.state!=='synced'||link.remote!=='КОбеспечению'?'documentStatus':'invoice');
 
   // The imported snapshot can outlive its poll window. A verified unpaid
   // snapshot then supports local composition only. Never advertise a live
@@ -79,10 +83,10 @@ function eligibility(row){
   const evidence=historical?{...row,related:{...r,ut_payment:{...p,stale:false}}}:row;
   const total=Number(p.total),paid=Number(p.paid),due=Number(p.due);
   if(!p.source_version||!currentBalance(evidence)||p.closed!==false||total!==money.total||
-     !validSettlement({...p,total,paid,due}))return deny(verify);
+     !validSettlement({...p,total,paid,due}))return deny(verify,p.stale?'staleBalance':'unknownBalance');
   if(historical)return {...result,canEdit:!editReason,
     reason:editReason||'Состав можно изменить в копии заказа. Для смены оплаты нужна свежая сверка.'};
-  if(due<=0)return deny(due<0?'Заказ оплачен с переплатой. Сверьте расчёты.':'Заказ полностью оплачен.');
+  if(due<=0)return deny(due<0?'Заказ оплачен с переплатой. Сверьте расчёты.':'Заказ полностью оплачен.','paid');
   return {...result,canPay:true,canEdit:!paid&&!editReason,paid,due,
     reason:paid?'Часть суммы уже внесена. Изменить можно только способ оплаты остатка.':editReason};
 }

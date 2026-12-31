@@ -62,14 +62,20 @@ function productFor(order,item,catalog){
   const target=matches[0].p,p=catalog.get(target.id);
   return p&&target.sku===p.sku&&target.pack===p.pack?p:null;
 }
+function skippedItem(row){
+  // Historical item names may already include the full package label.
+  const name=String(row.name||row.sku||'Товар').trim(),{pack,sku,manualPrice}=row.p||{};
+  const showPack=pack&&!name.endsWith('('+pack+')')&&!name.endsWith(' · '+pack);
+  return html`<li>${name}${showPack&&html` · ${pack}`}${sku&&sku!==name&&html` · Арт. ${sku}`}
+    ${manualPrice&&' · Уточните цену у менеджера'}</li>`;
+}
 function actions(session,order,snapshot,mode='card'){
   if(!order||session.readOnly||order.mirrored&&!valid(order))return '';
   const ready=snapshot?.readOnly&&!snapshot.stale;
   const plan=ready&&mode==='card'&&(!order.mirrored||order.reorder?.length)?
     require('./shop').previewRepeat(session,order,snapshot):null;
   const missing=plan?.skipped.length?html`<div class="shop-repeat-missing">Не перенесём в корзину
-    <ul>${plan.skipped.map(row=>html`<li>${row.name||row.sku||'Товар'}${row.p?.pack&&html` · ${row.p.pack}`}${row.p?.sku&&html` · Арт. ${row.p.sku}`}
-      ${row.p?.manualPrice&&' · Уточните цену у менеджера'}</li>`)}</ul></div>`:'';
+    <ul>${plan.skipped.map(skippedItem)}</ul></div>`:'';
   if(!ready||order.mirrored&&!repeatable(session,order)||plan?.count===0){
     if(mode!=='card')return '';
     if(!ready)return html`<p>Обновляем каталог. Повтор заказа будет доступен позже.</p>`;

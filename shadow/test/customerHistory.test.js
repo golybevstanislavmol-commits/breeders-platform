@@ -190,7 +190,7 @@ test('CJM 27. Смешанный повтор показывает итог до
   const open=(path,b,ref)=>go(path,b,ref,{snapshot});
   const pack=snapshot.products.find(p=>p.id===12);
   doc.reorder=[{...doc.reorder[0],qty:1},{p:pack,qty:1,name:row.name},
-    {p:{id:13,sku:'34100028',pack:'17 кг',manualPrice:true},qty:1,name:'Товар без цены'}];
+    {p:{id:13,sku:'34100028',pack:'упак (шт)',manualPrice:true},qty:1,name:'Товар без цены 17 кг (упак (шт))'}];
   for(let i=0;i<2;i++)assert.equal((await open('/cart/add',{id:'11'})).status,303);
   const before=structuredClone(session.shop.lines);
   const list=await open('/purchases');
@@ -199,6 +199,7 @@ test('CJM 27. Смешанный повтор показывает итог до
   assert.match(preview,/Доступно для повтора · 2 из 3/);
   assert.match(preview,/Товары в корзине после повтора · 5\s541 ₽. Доставку рассчитаем/);
   assert.match(preview,/Не перенесём в корзину[\s\S]*34100028[\s\S]*Уточните цену у менеджера/);
+  assert.equal(preview.split('упак (шт)').length-1,1);
   assert.deepEqual(session.shop.lines,before);
   assert.equal((await open('/cart',{action:'repeatPurchase',ref:doc.ref})).status,303);
   const after=structuredClone(session.shop.lines);

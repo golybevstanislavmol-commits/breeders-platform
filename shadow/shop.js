@@ -195,7 +195,7 @@ async function pointsOf(desk,orderWarehouse){
   return entries.map(p=>Object.fromEntries(pickupFields.map(k=>[k,text(p[k])])))
     .filter(p=>p.point&&p.city&&matchesPickup(orderWarehouse,p));
 }
-function checkoutView({cart,kind,hidden,quote,values={},addresses=[],email,working=false,nonce}){
+function checkoutView({cart,kind,hidden,quote,values={},addresses=[],addressCity,email,working=false,nonce}){
   const {settings,points,configured}=quote;
   const count=countText(cart.rows.reduce((n,p)=>n+p.qty,0));
   const delivery=settings.delivery?.enabled||!configured?'':require('../src/checkoutFields').deliveryPrice(settings,'courier',0);
@@ -212,7 +212,7 @@ function checkoutView({cart,kind,hidden,quote,values={},addresses=[],email,worki
         <details class="panel shop-composition">
           <summary>Состав · ${count}</summary>${summary(cart.rows,cart.total,kind,null,'Товары')}
         </details>
-        ${customerSections({...settings,addresses},points,values)}
+        ${customerSections({...settings,addresses,addressVersion:quote.addressVersion,addressCity},points,values)}
         <section class="df-box"><h2>Контакты покупателя</h2>${mail.field(email)}</section>
       </div>
       <aside class="df-box df-total">
@@ -229,7 +229,7 @@ function checkoutView({cart,kind,hidden,quote,values={},addresses=[],email,worki
       </aside>
     </form>
     </div>
-    ${nonce&&scripts.map(name=>html`<script src="/${name}.js?v=2" nonce="${nonce}" defer></script>`)}`;
+    ${nonce&&scripts.map(name=>html`<script src="/${name}.js?v=${name==='shopCheckout'?3:2}" nonce="${nonce}" defer></script>`)}`;
 }
 function purchasesView(history,kind,hidden){
   if(!history.length)return html`<section class="panel"><h2>Покупок пока нет</h2>
@@ -298,7 +298,7 @@ function customerSettings(raw){
     free_from:raw.free_from,courier_note:raw.courier_note,slots:raw.delivery?.enabled?[]:raw.slots||[],
     ...(raw.delivery?.enabled&&{delivery:{enabled:true}})};
 }
-async function prepare(b,quote,cart,desk){
+async function prepare(b,quote,cart,desk,personal){
   const {settings}=quote;
   if(!settings.payments.includes(b.payment))return {error:'Выберите способ оплаты.'};
   if(!['me','other',undefined].includes(b.who))return {error:'Проверьте получателя.'};
@@ -311,7 +311,7 @@ async function prepare(b,quote,cart,desk){
   }
   for(const row of cart.rows)fields['qty_'+row.id]=String(row.qty);
   const pickup=b.method==='pickup';
-  let point;
+  let point,destination;
   if(pickup){
     point=/^(0|[1-9]\d{0,3})$/.test(b.point)&&quote.points[Number(b.point)];
     if(!point)return {error:'Выберите пункт самовывоза.'};
@@ -321,11 +321,9 @@ async function prepare(b,quote,cart,desk){
     fields.point='shadow-pickup';
   }else{
     if(b.method!=='delivery'||!settings.courier)return {error:'Выберите доступный способ получения.'};
-    for(const [name,,max] of ADDR_FIELDS){
-      fields[name]=text(b[name]);
-      if(fields[name].length>max)return {error:'Проверьте длину полей адреса.'};
-    }
-    if(!fields.city||!fields.street)return {error:'Укажите населённый пункт, улицу и дом.'};
+    destination=require('./shopAddresses').checkout(personal,b,quote.addressVersion);
+    if(destination.error)return destination;
+    for(const name of addressKeys)fields[name]=destination.address[name]||'';
   }
   const date=pickup?'':b.date||'',slot=pickup?'':b.slot||'';
   if(date&&(!validDay(date)||date<moscowDay())||slot&&!settings.slots.includes(slot))
@@ -343,7 +341,7 @@ async function prepare(b,quote,cart,desk){
   if(!Number.isSafeInteger(total)||total<cart.total||total>=1e14)return {error:'Проверьте стоимость доставки.'};
   return {fields,date,slot,feeCents,total,paymentLabel:quote.configured?paymentOption(settings,b.payment)[0]:payments[b.payment],
     ...(pickup?{point:point.point,receiving:'Самовывоз · '+warehouseLabel(point.point),
-      pickup:{city:point.city,address:point.address,hours:point.hours}}:{receiving:'Курьером · '+fields.city})};
+      pickup:{city:point.city,address:point.address,hours:point.hours}}:{destination,receiving:'Курьером · '+fields.city})};
 }
 async function handle({session,orderAccess,orders,role,kind,path,post,b,snapshot,availability,checkout,desk,sid,send,redirect,current,cityNonce,storage,cartUpdate,catalogAction,rememberAddress,notification}){
   const working=!!(orderAccess&&orders);
@@ -464,11 +462,13 @@ async function handle({session,orderAccess,orders,role,kind,path,post,b,snapshot
   if(path!=='/checkout')return send(404);
   if(!checkout?.place)return showCart('Оформление временно недоступно.',503);
   if(cart.error)return showCart('Перед оформлением проверьте корзину.');
-  const addresses=(session.personal?.addresses||[]).filter(a=>a.city&&a.street);
+  const addresses=session.personal?.addresses||[];
+  const addressCity=warehouseLabel(orderWarehouse)||session.personal?.city||'Москва';
+  const initial=addresses.find(a=>a.city&&a.street);
   const email=post&&b.email!==undefined?b.email:notification?.get()||'';
-  const showCheckout=(quote,error,status=422)=>page('Оформление заказа',html`${picker(session,'/checkout',cityNonce)}
-    ${checkoutView({cart,kind,hidden,quote,working,nonce:cityNonce,addresses,email,values:post?b:(addresses[0]||{
-      city:session.personal?.city||warehouseLabel(orderWarehouse)||'Москва',street:session.personal?.street||''})})}`,error?status:200,error);
+  const defaults={addr:initial?.id||'new',city:session.personal?.city||addressCity,street:session.personal?.street||''};
+  const showCheckout=(quote,error,status=422,values=post?b:defaults)=>page('Оформление заказа',html`${picker(session,'/checkout',cityNonce)}
+    ${checkoutView({cart,kind,hidden,quote,working,nonce:cityNonce,addresses,addressCity,email,values})}`,error?status:200,error);
   const reviewed=quote=>state.quote===quote&&quote.orderWarehouse===session.orderWarehouse&&(!storage||storage.current());
   const expired=()=>showCart('Форма устарела. Проверьте корзину и откройте оформление заново.');
   if(!post){
@@ -493,7 +493,8 @@ async function handle({session,orderAccess,orders,role,kind,path,post,b,snapshot
     }
     return showCheckout(quote);
   }
-  if(!allowed(b,['key','payment','method','point','expected_delivery','date','slot','who','r_name','r_phone','email',...addressKeys]))return send(400);
+  if(!allowed(b,['key','payment','method','point','expected_delivery','date','slot','who','r_name','r_phone','email',
+    'addr','addr_edit','addr_label','addr_note','addressVersion',...addressKeys]))return send(400);
   const quote=state.quote;
   if(!quote?.points||!quote.settings||quote.key!==b.key||!reviewed(quote))return expired();
   const contact=mail.parse(b.email);
@@ -501,10 +502,16 @@ async function handle({session,orderAccess,orders,role,kind,path,post,b,snapshot
   state.busy=true;
   storage?.begin();
   try{
-    const prepared=await prepare(b,quote,cart,desk);
+    const prepared=await prepare(b,quote,cart,desk,session.personal);
     if(!active())return send(403);
     if(!reviewed(quote))return expired();
     if(prepared.refresh)return showCart(prepared.error);
+    if(prepared.stale){
+      quote.addressVersion=session.personal?.addressVersion;
+      const values={...b};
+      for(const k of [...addressKeys,'addr_label','addr_note','addr_edit'])delete values[k];
+      return showCheckout(quote,prepared.error,409,{...values,...defaults});
+    }
     if(prepared.error)return showCheckout(quote,prepared.error);
     const owner=kind==='owner';
     const buyer={id:owner?2147483645:2147483646,kind,name:'Проверка',phone:owner?'+70000000002':'+70000000003',
@@ -534,8 +541,9 @@ async function handle({session,orderAccess,orders,role,kind,path,post,b,snapshot
         try{notification?.set(contact,quote.contactRevision)}
         catch{console.warn('shop_contact_save_failed')}
       }
-      if(!prepared.pickup&&!recipientOther){
-        try{rememberAddress?.(quote.addressVersion,fields)}
+      if(prepared.destination?.save&&!recipientOther){
+        const {address,id}=prepared.destination;
+        try{rememberAddress?.(quote.addressVersion,address,id)}
         catch{console.warn('shop_address_save_failed')}
       }
     };
@@ -550,6 +558,7 @@ async function handle({session,orderAccess,orders,role,kind,path,post,b,snapshot
       else{
         Object.assign(details,{date,interval:slot});
         for(const name of addressKeys)details[name]=fields[name];
+        if(prepared.destination.address.note)details.addr_note=prepared.destination.address.note;
       }
       const record={items:order.items,total:total/100,details};
       const created=await orders.submit({channel:'shop',session:orderAccess,key:b.key,buyer:{id,kind},record,snapshot});

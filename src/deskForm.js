@@ -141,19 +141,66 @@ ${value}</textarea></label>
   </fieldset>`;
 }
 
-function customerAddressBook(addresses=[]) {
-  const manage=html`<a href="/profile#street">Мои адреса</a>`;
-  if(!addresses.length)return manage;
-  const fields=addresses.map(a=>({id:String(a.id),...Object.fromEntries(ADDR_FIELDS.map(([key])=>[key,a[key]||'']))}));
-  return html`<div class="df-note" data-address-book="${JSON.stringify(fields)}">
-    <div class="df-row"><label for="df-saved-address">Адрес доставки</label>${manage}</div>
-    <select id="df-saved-address" autocomplete="off">
-      <option value="" hidden disabled>Введён вручную</option>
-      ${addresses.map((a,i)=>html`<option value="${a.id}">${[a.label||(!i&&'Основной'),a.city,a.street,
-        a.flat&&'кв. '+a.flat].filter(Boolean).join(' · ')}</option>`)}
-      <option value="new">Новый адрес</option>
-    </select>
-  </div>`;
+function addressInputs(address) {
+  return html`
+    <div>
+      <div class="df-address-paste">
+        <label>Адрес одной строкой<input id="df-full-address" maxlength="520" autocomplete="off" placeholder="Город, улица, дом" aria-describedby="df-address-result"></label>
+        <button class="df-secondary" type="button" id="df-parse-address">Разобрать</button>
+      </div>
+      <small role="status" id="df-address-result"></small>
+    </div>
+    <div class="df-addr">
+      ${ADDR_FIELDS.map(([k, title, len], i) => html`<label>${k === 'street' ? html`<span data-street-title>${title}</span>` : title}
+        <input name="${k}" maxlength="${len}" value="${address[k]}" ${i < 2 && 'required'}></label>`)}
+    </div>
+  `;
+}
+
+function customerAddressBook({addresses=[],addressVersion,addressCity},values) {
+  const selected=addresses.find(a=>a.id===values.addr);
+  const editing=!!selected&&values.addr_edit==='1';
+  const current=selected&&!editing?selected:values;
+  const saved=addresses.some(a=>a.city);
+  return html`<div class="df-note" data-address-book data-city="${addressCity}">
+    <input type="hidden" name="addressVersion" value="${addressVersion}">
+    <input type="hidden" name="addr_edit" value="${editing?'1':'0'}">
+    <b id="df-address-title">Адрес доставки</b>
+    <div class="df-destinations" role="radiogroup" aria-labelledby="df-address-title">
+      ${addresses.map((a,i)=>{
+        // The tariff calculator reads the selected row through .addr-edit.
+        const fields=Object.fromEntries(ADDR_FIELDS.map(([k])=>[k,a[k]||'']));
+        const line=[a.city,a.street,a.flat&&'кв. / офис '+a.flat,a.entrance&&'подъезд '+a.entrance,
+          a.floor&&'этаж '+a.floor].filter(Boolean).join(', ');
+        return html`<div class="addr-item">
+          <label><input type="radio" name="addr" value="${a.id}" ${a.id===selected?.id&&'checked'}
+            ${!a.city&&html`data-missing-city ${a.id!==selected?.id&&'disabled'}`}>
+            <span>${a.label&&html`<b>${a.label}</b>`}${line}
+              ${!a.city?html`<small>Уточните город</small>`:html`<small data-primary ${i>0&&'hidden'}>Основной</small>`}</span>
+          </label>
+          <button type="button" class="addr-edit" data-edit-address="${a.id}" aria-controls="df-address-editor"
+            data-a="${JSON.stringify({...fields,addr_label:a.label||'',addr_note:a.note||''})}">Изменить</button>
+        </div>`;
+      })}
+      <label class="df-new-address" ${!addresses.length&&'hidden'}>
+        <input type="radio" name="addr" value="new" ${!selected&&'checked'}>+ Новый адрес
+      </label>
+    </div>
+  </div>
+  <fieldset id="df-address-editor" ${selected&&!editing&&'hidden'}>
+    <b data-address-heading ${!editing&&'hidden'}>Изменить адрес</b>
+    <label>Название адреса<input name="addr_label" maxlength="40" placeholder="Дом, питомник или работа"
+      value="${current.addr_label??current.label}"></label>
+    ${addressInputs(current)}
+    <label>Комментарий к адресу<input name="addr_note" maxlength="300" placeholder="Например, вход со двора"
+      value="${current.addr_note??current.note}"></label>
+    <small data-address-info>Адрес сохранится после оформления заказа.</small>
+    <div class="df-row" data-address-actions ${!editing&&!saved&&'hidden'}>
+      <button type="button" class="df-link" data-address-cancel>Отмена</button>
+      <button type="button" data-address-delete ${!editing&&'hidden'}>Удалить адрес</button>
+    </div>
+    <small role="alert" data-address-error hidden></small>
+  </fieldset>`;
 }
 
 // Both order paths render the same address, recipient and payment controls.
@@ -182,23 +229,13 @@ function receivingAndPayment({cfg,client,edit,repeat,previous,changing,customer=
         </div>
         ${cfg.pickup && pickupOptions(cfg, previous, edit?.linked, customer)}
         ${cfg.courier && html`<fieldset id="df-courier">
-          ${customer && customerAddressBook(cfg.addresses)}
+          ${customer && customerAddressBook(cfg,address)}
           ${!customer && html`<div id="df-addresses" role="group" aria-labelledby="df-address-title" hidden>
             <b id="df-address-title">Адреса клиента</b>
             <div id="df-address-list" aria-live="polite"></div>
             <small>Проверьте адрес у клиента. ${cfg.shadow?'После оформления адрес покупателя можно будет выбрать снова.':'Изменения сохранятся только в этом заказе.'}</small>
           </div>`}
-          <div>
-            <div class="df-address-paste">
-              <label>Адрес одной строкой<input id="df-full-address" maxlength="520" autocomplete="off" placeholder="Город, улица, дом" aria-describedby="df-address-result"></label>
-              <button class="df-secondary" type="button" id="df-parse-address">Разобрать</button>
-            </div>
-            <small role="status" id="df-address-result"></small>
-          </div>
-          <div class="df-addr">
-            ${ADDR_FIELDS.map(([k, title, len], i) => html`<label>${k === 'street' ? html`<span data-street-title>${title}</span>` : title}
-              <input name="${k}" maxlength="${len}" value="${address[k]}" ${i < 2 && 'required'}></label>`)}
-          </div>
+          ${!customer && addressInputs(address)}
           ${edit && !edit.notes && html`<label>Для курьера<input name="addr_note" maxlength="300" value="${courier && (previous.addr_note || address.note)}" placeholder="Как найти подъезд, код ворот"></label>`}
           ${courier && html`<div class="df-repeat">
             <b id="df-terms">Доставка в заказе</b>

@@ -8,13 +8,19 @@
   // and delivery options belong to the new warehouse, even at the same index.
   function restore(form, old) {
     const address = mounted.get(old)?.();
-    const fields = old.querySelectorAll('.df-addr input');
-    if (old.querySelector('[data-address-book]') ||
-        Array.from(fields).some(f => f.value !== f.defaultValue || f.name !== 'city' && f.value)) {
-      for (const input of fields) {
+    const selected = old.querySelector('[name=addr]:checked')?.value;
+    const radio = Array.from(form.querySelectorAll('[name=addr]')).find(r => r.value === selected);
+    const sameBook = old.elements.namedItem('addressVersion')?.value === form.elements.namedItem('addressVersion')?.value;
+    if (radio && (sameBook || selected === 'new')) {
+      // An imported address without a city is selectable only while editing.
+      if (old.elements.namedItem('addr_edit')?.value === '1') radio.disabled = false;
+      radio.checked = true;
+      for (const input of old.querySelectorAll('#df-address-editor input[name],[name=addr_edit]')) {
         const target = form.elements.namedItem(input.name);
         if (target) target.value = address?.[input.name] ?? input.value;
       }
+      const line = form.querySelector('#df-full-address');
+      if (line) line.value = old.querySelector('#df-full-address')?.value || '';
     }
     const method = old.querySelector('[name=method]:checked')?.value;
     for (const radio of form.querySelectorAll('input[name=method]')) {
@@ -27,8 +33,6 @@
       else if (!to.options || Array.from(to.options).some(option => option.value === from.value && !option.disabled))
         to.value = from.value;
     }
-    const line = form.querySelector('#df-full-address');
-    if (line) line.value = old.querySelector('#df-full-address')?.value || '';
     const panel = form.querySelector('[data-delivery-checkout]');
     if (panel) panel.dataset.initialDate = form.elements.namedItem('date')?.value || '';
   }
@@ -48,34 +52,104 @@
     const hints = window.deliveryAddress;
     let closeHints;
 
-    // On validation errors and warehouse changes the fields are authoritative.
-    // Only a deliberate choice may replace the buyer's current draft.
-    const saved = el('saved-address');
-    const entries = saved && JSON.parse(saved.closest('[data-address-book]').dataset.addressBook);
-    const inputs = Array.from(form.querySelectorAll('.df-addr input'));
-    function markAddress() {
-      if (!saved) return;
-      const full = address?.read();
-      const match = entries.find(row => inputs.every(input =>
-        (full?.[input.name] ?? input.value) === row[input.name]));
-      saved.value = oneLine?.input.value ? '' : match?.id ?? (inputs.some(input => input.value) ? '' : 'new');
-    }
-    if (saved) {
-      for (const input of inputs) input.addEventListener('input', markAddress);
-      oneLine?.input.addEventListener('input', markAddress);
-      saved.addEventListener('change', () => {
-        const row = entries.find(item => item.id === saved.value);
-        if (!row && saved.value !== 'new') return;
+    const book = form.querySelector('[data-address-book]');
+    if (book) {
+      const editor = el('address-editor');
+      const actions = editor.querySelector('[data-address-actions]');
+      const remove = editor.querySelector('[data-address-delete]');
+      const error = editor.querySelector('[data-address-error]');
+      const selected = () => book.querySelector('[name=addr]:checked');
+      const row = radio => radio.closest('.addr-item');
+      const first = () => book.querySelector('.addr-item input:not([data-missing-city])');
+      const fresh = book.querySelector('[value=new]');
+      let previous = selected().matches('.addr-item input:not([data-missing-city])') ? selected() : first();
+      const entry = item => JSON.parse(item.querySelector('[data-edit-address]').dataset.a);
+      function updateNotice() {
+        editor.querySelector('[data-address-info]').textContent = field('who')?.checked ?
+          'Для другого получателя адрес останется только в этом заказе.' :
+          field('addr_edit').value === '1' ? 'Изменения сохранятся после оформления заказа.' :
+          'Адрес сохранится после оформления заказа.';
+      }
+      field('who')?.addEventListener('change', updateNotice);
+      function display() {
+        const editing = field('addr_edit').value === '1';
+        const heading = editor.querySelector('[data-address-heading]');
+        const empty = !book.querySelector('.addr-item');
+        editor.hidden = !editing && selected() !== fresh;
+        fresh.closest('label').hidden = empty;
+        heading.hidden = !editing;
+        actions.hidden = !editing && !first();
+        remove.hidden = !editing;
+        error.hidden = true;
+        updateNotice();
+        for (const button of book.querySelectorAll('[data-edit-address]')) {
+          const active = editing && row(selected()) === row(button);
+          button.setAttribute('aria-expanded', String(active));
+          button.hidden = active;
+        }
+      }
+      function choose(radio, edit = false) {
         closeHints?.();
+        const item = row(radio);
+        const values = item ? entry(item) : {city:book.dataset.city};
+        if (item && values.city) previous = radio;
+        radio.disabled = false;
+        radio.checked = true;
+        field('addr_edit').value = edit ? '1' : '0';
+        for (const choice of book.querySelectorAll('[data-missing-city]')) choice.disabled = choice !== radio;
+        for (const input of editor.querySelectorAll('input[name]')) input.value = values[input.name] || '';
         if (oneLine) {
           oneLine.input.value = '';
           oneLine.input.setCustomValidity('');
           el('address-result').textContent = '';
         }
-        for (const input of inputs) input.value = row?.[input.name] ?? '';
         address?.load();
+        display();
         refresh();
+      }
+      book.addEventListener('change', event => {
+        if (event.target.name === 'addr') choose(event.target);
       });
+      book.addEventListener('click', event => {
+        const button = event.target.closest('[data-edit-address]');
+        if (!button) return;
+        choose(row(button).querySelector('input'), true);
+        editor.querySelector('[name=street]').focus({preventScroll:true});
+        editor.scrollIntoView({block:'nearest'});
+      });
+      editor.querySelector('[data-address-cancel]').addEventListener('click', () => {
+        choose(previous?.isConnected ? previous : first() || fresh);
+        selected().focus();
+      });
+      remove.addEventListener('click', async () => {
+        const radio = selected();
+        if (form.inert || !row(radio) || !confirm('Удалить этот адрес? В оформленных заказах он сохранится.')) return;
+        const picker = document.querySelector('form.shop-city');
+        form.inert = true;
+        if (picker) picker.inert = true;
+        try {
+          const version = field('addressVersion');
+          const body = new URLSearchParams({token:field('token').value, action:'address-delete',
+            id:radio.value, addressVersion:version.value, checkoutKey:field('key').value});
+          const response = await fetch('/profile', {method:'POST',body,credentials:'same-origin',mode:'same-origin',
+            redirect:'error',cache:'no-store',headers:{Accept:'application/json'},signal:AbortSignal.timeout(15000)});
+          if (!response.ok) throw Error();
+          const result = await response.json();
+          if (!result.addressVersion) throw Error();
+          version.value = result.addressVersion;
+          row(radio).remove();
+          const next = first();
+          if (next) row(next).querySelector('[data-primary]').hidden = false;
+          choose(next || fresh);
+        } catch {
+          error.textContent = 'Не удалось подтвердить удаление. Обновите страницу и проверьте список адресов.';
+          error.hidden = false;
+        } finally {
+          form.inert = false;
+          if (picker) picker.inert = false;
+        }
+      });
+      display();
     }
 
     // Use the common address parser, combobox and tariff panel. Both requests
@@ -129,7 +203,6 @@
       if (box) box.hidden = box.disabled = !enabled;
     }
     function refresh() {
-      markAddress();
       const pickup = field('method').value === 'pickup';
       show('pickup', pickup);
       show('courier', !pickup);

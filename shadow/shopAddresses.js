@@ -5,7 +5,7 @@ const {addressKey,uniqueAddresses}=require('./deskBuyers');
 const {html,tokenField}=require('./view').helpers;
 
 const path='/profile#street';
-const fields=[['label','Название адреса',40],...ADDR_FIELDS];
+const fields=[['label','Название адреса',40],...ADDR_FIELDS,['note','Комментарий к адресу',300]];
 const limit=100;
 const required=k=>k==='city'||k==='street';
 const clean=value=>typeof value==='string'?value.trim():'';
@@ -43,14 +43,37 @@ function seed(personal,imported=[],preview=false){
   delete personal.street;
 }
 
-// A checkout may add a new personal destination, never overwrite an edit
-// or resurrect an entry removed in another tab while the order was open.
-function remember(personal,version,values){
-  if(!personal?.addresses||personal.addressVersion!==version||personal.addresses.length>=limit)return false;
-  const item=read(values);
-  if(!item||personal.addresses.some(a=>addressKey(a)===addressKey(item)))return false;
-  replace(personal,[...personal.addresses,{...item,id:randomUUID()}]);
-  return true;
+// Keep the address-book operation separate from the delivery calculator.
+// An unedited selection always uses the buyer's stored fields.
+function checkout(personal,b,version){
+  const list=personal?.addresses||[];
+  const id=b.addr&&b.addr!=='new'?b.addr:null;
+  const current=id&&list.find(a=>a.id===id);
+  if(id&&(!current||!version||version!==personal?.addressVersion||version!==b.addressVersion))
+    return {stale:true,error:'Список адресов изменился. Проверьте адрес доставки перед оформлением.'};
+  if(current&&b.addr_edit!=='1'){
+    if(!current.city)return {error:'Уточните населённый пункт в адресе доставки.'};
+    return {address:current};
+  }
+  const address=read({...b,label:b.addr_label,note:b.addr_note});
+  if(!address)return {error:'Проверьте поля адреса. Укажите населённый пункт, улицу и дом.'};
+  const duplicate=list.find(a=>a.id!==id&&addressKey(a)===addressKey(address));
+  if(duplicate&&id&&b.who!=='other')
+    return {error:'Такой адрес уже есть. Выберите его в списке или отмените изменения.'};
+  // Explicit new-address entry at an existing destination must not create
+  // another row or erase the existing label when the title was left blank.
+  if(duplicate&&b.addr==='new'&&version===b.addressVersion){
+    address.label=address.label||duplicate.label;
+    return {address,save:true,id:duplicate.id};
+  }
+  return {address,save:true,id};
+}
+
+// Commit only after the order succeeds. The profile and checkout share the
+// same duplicate, ownership and version checks, including after an await.
+function remember(personal,version,values,id){
+  if(!personal?.addresses||!version||personal.addressVersion!==version)return false;
+  return !!update(personal,{...values,id,addressVersion:version,action:id?'address-save':'address-create'}).to;
 }
 
 function update(personal,b){
@@ -128,4 +151,4 @@ function section(profile,{form,remove,error}={}){
   </section>`;
 }
 
-module.exports={seed,remember,update,section};
+module.exports={seed,checkout,remember,update,section};

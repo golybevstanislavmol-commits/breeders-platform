@@ -507,6 +507,47 @@ test('Почта покупателя сохраняется только пос
   assert.doesNotMatch((await go('/purchases')).body,/example\.invalid/i);
 });
 
+test('При оформлении адрес выбирается из личной книги, изменения записываются только с успешным заказом',async()=>{
+  const book=require('../shopAddresses');
+  const {go,ctx,session,add,review,purchases}=fixture();
+  const personal=session.personal={};
+  const home={city:'Москва',street:'Тестовая, 1',flat:'1',intercom:'22'};
+  book.seed(personal,[{...home,label:'Дом'},{...home,flat:'2',label:'Дача'}]);
+  const [first,second]=personal.addresses;
+  ctx.rememberAddress=(...args)=>book.remember(personal,...args);
+  await add();
+  const form={...await review(),method:'delivery',addressVersion:personal.addressVersion,addr:first.id};
+  const wrong={...form,addr:randomUUID(),addr_edit:'1',...home};
+  assert.equal((await go('/checkout',wrong)).status,409);
+  const edit={...form,addr_edit:'1',...home,addr_label:'Новый дом',addr_note:'Со двора',intercom:'33'};
+  assert.equal((await go('/checkout',{...edit,flat:second.flat})).status,422);
+  assert.equal((await go('/checkout',{...edit,addr_note:'я'.repeat(301)})).status,422);
+  assert.equal(purchases.length,0);
+  const place=ctx.checkout.place;
+  ctx.checkout.place=async()=>({problem:'Проверьте заказ.'});
+  assert.equal((await go('/checkout',edit)).status,409);
+  assert.equal(personal.addressVersion,form.addressVersion);
+  ctx.checkout.place=place;
+  assert.equal((await go('/checkout',edit)).status,303);
+  assert.equal(personal.addresses.length,2);
+  assert.deepEqual(personal.addresses[0],{...first,intercom:'33',label:'Новый дом',note:'Со двора'});
+  await add();
+  const saved={...form,...await review(),method:'delivery',addressVersion:personal.addressVersion};
+  assert.equal((await go('/checkout',{...saved,street:'Не из книги',intercom:'00'})).status,303);
+  assert.equal(purchases.at(-1).fields.street,home.street);
+  assert.equal(purchases.at(-1).fields.intercom,'33');
+  assert.equal(personal.addressVersion,saved.addressVersion);
+  await add();
+  const old={...edit,...await review(),method:'delivery',addressVersion:personal.addressVersion};
+  book.update(personal,{action:'address-delete',id:first.id,addressVersion:old.addressVersion});
+  const stale=await go('/checkout',old);
+  assert.equal(stale.status,409);
+  assert.doesNotMatch(stale.body,/Новый дом|Со двора/);
+  assert.ok(stale.body.includes('name="addressVersion" value="'+personal.addressVersion+'"'));
+  assert.equal((await go('/checkout',{...saved,key:old.key,addr:second.id,addressVersion:personal.addressVersion})).status,303);
+  assert.deepEqual(personal.addresses,[second]);
+});
+
 test('Старая вкладка оформления не восстанавливает удалённый из кабинета адрес',()=>{
   const book=require('../shopAddresses'),personal={};
   const home={city:'Москва',street:'Тестовая, 1',flat:'101',intercom:'123'};

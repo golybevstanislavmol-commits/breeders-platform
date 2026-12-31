@@ -122,6 +122,7 @@ function project({record,channel}){
       .map(k=>[k,text(d.pickup_location[k],500)]));
   }else{
     for(const [k,,max] of ADDR_FIELDS)details[k]=text(d[k],max);
+    if(!desk&&d.addr_note)details.addr_note=text(d.addr_note,300);
     check(details.city&&details.street,'Укажите город, улицу и дом.');
     details.date=text(desk&&d.deskDate||d.date,10);
     details.interval=text(d.interval,40);

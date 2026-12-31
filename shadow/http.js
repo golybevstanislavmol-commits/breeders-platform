@@ -534,9 +534,9 @@ function web({store,desk,history,status,catalog=()=>null,photos,audit=()=>null,i
           savePersonal(profile.personal);
         }
       }
-      const rememberAddress=(version,fields)=>{
+      const rememberAddress=(version,fields,id)=>{
         const data=latestPersonal();
-        if(require('./shopAddresses').remember(data,version,fields)){
+        if(require('./shopAddresses').remember(data,version,fields,id)){
           savePersonal(data);
           profile.personal=data;
         }
@@ -593,12 +593,24 @@ function web({store,desk,history,status,catalog=()=>null,photos,audit=()=>null,i
         cityNonce=scriptNonce();
       }
       if(['/account','/profile','/club'].includes(path)){
+        // Removing a destination from checkout uses the same profile action.
+        // Keep the current order key and all unrelated fields in the browser.
+        const inline=post&&path==='/profile'&&b.checkoutKey!==undefined;
+        const review=inline&&profile.shop?.quote;
+        if(inline&&(!roles.shopper(role)||profile.readOnly||b.action!=='address-delete'||!review||
+            review.key!==b.checkoutKey||review.addressVersion!==b.addressVersion||
+            b.addressVersion!==profile.personal?.addressVersion||profile.shop.busy||storage?.busy()))
+          return send(409);
         const orders=path==='/account'&&roles.staff(role);
         const snapshot=catalog();
         return require('./dashboard').show({path,profile,post,b,store,snapshot,applicationBox,send,cityNonce,notification,
           index:orders&&history?.current(),phoneNonce:orders&&scriptNonce(),
           redirect:to=>{
             if(post&&path==='/profile')savePersonal(profile.personal);
+            if(inline){
+              review.addressVersion=profile.personal.addressVersion;
+              return send(200,JSON.stringify({addressVersion:review.addressVersion}),'application/json');
+            }
             return changed(to,snapshot);
           }});
       }

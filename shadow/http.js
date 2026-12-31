@@ -12,6 +12,7 @@ const v2=require('./v2Checkout');
 const {css,purchasesHash}=require('./styles');
 const catalogClient=fs.readFileSync(__dirname+'/catalogClient.js','utf8');
 const brandAssets=new Map([
+  ['/applicationChoices.js',{type:'text/javascript',body:require('./applicationChoices').asset()}],
   ['/staffClient.js',{type:'text/javascript',body:fs.readFileSync(__dirname+'/staffClient.js')}],
   ['/paymentClient.js',{type:'text/javascript',body:fs.readFileSync(__dirname+'/../public/tbank-copy.js')}],
   ['/brand/ligalap.svg',{type:'image/svg+xml',body:fs.readFileSync(__dirname+'/brand/ligalap.svg')}],
@@ -354,7 +355,8 @@ function web({store,desk,logistics,history,status,catalog=()=>null,photos,audit=
     if(shipping&&(session?.role!=='admin'||session.identity.role!=='admin'||session.admin))return send(403);
     const isJson=shipping&&path!=='/admin/checkout';
     const b=post&&!site?await form(req,shipping?(isJson?4*1024*1024:128*1024):adminFilters&&session?.role==='admin'?256*1024:
-      desk&&(path===v2.base+'/new'||path===v2.base+'/edit-draft')?512*1024:checkout&&path.startsWith(v2.base+'/create/')?65536:8192,isJson):null;
+      desk&&(path===v2.base+'/new'||path===v2.base+'/edit-draft')?512*1024:checkout&&path.startsWith(v2.base+'/create/')?65536:
+      path==='/application'?16384:8192,isJson):null;
     if(post&&!site&&!b)return send(400);
     const catalogRole=value=>value==='breeder'||value==='owner'?value:null;
     const favoritesPage=!training&&!post&&path==='/favorites';
@@ -828,7 +830,8 @@ function web({store,desk,logistics,history,status,catalog=()=>null,photos,audit=
         productPhotos=true;
       }
       if(path==='/application'&&applicationBox?.verification)return applicationBox.verification(notification);
-      if(path==='/application')return require('./cabinets').application({session:invited?{...profile,intended:'owner'}:profile,post,b,send,redirect,applicationBox,notification});
+      if(path==='/application')return require('./cabinets').application({session:invited?{...profile,intended:'owner'}:profile,
+        post,b,send,redirect,applicationBox,notification,phoneNonce:scriptNonce()});
       if(path==='/profile'&&roles.manager(role)){
         let options;
         try{options=await desk.options()}

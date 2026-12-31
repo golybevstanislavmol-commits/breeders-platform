@@ -157,8 +157,9 @@ function create({connect,env,archiveService,sms}){
   async function submit(data,session,context){
     const consent=accept(data);
     const {kind,pet}=data;
-    const name=clean(data.name,120),phone=normalize(data.phone),city=clean(data.city,80),
-      kennel=kind==='breeder'?clean(data.kennel,80):'',breeds=clean(data.breeds,80);
+    const choices=require('./applicationChoices');
+    const name=clean(data.name,120),phone=normalize(data.phone),city=choices.shortText(data.city),
+      kennel=kind==='breeder'?choices.shortText(data.kennel):'',breeds=choices.breeds(data.breeds);
     const email=require('./notificationEmail').parse(data.email);
     check(shopper(kind)&&['cat','dog','both'].includes(pet)&&phone&&name&&city&&breeds&&
       (kind!=='breeder'||kennel)&&email!==null,'Проверьте поля заявки.');

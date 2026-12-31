@@ -5,6 +5,7 @@ const {randomUUID}=require('node:crypto');
 const {amounts}=require('./amount');
 const staff=require('./staffList');
 const notificationEmail=require('./notificationEmail');
+const choices=require('./applicationChoices');
 const privacy=require('./privacy');
 const labels={new:'Новые',confirmed:'Подтверждены',shipped:'В пути',delivered:'Доставлены',cancelled:'Отменены',other:'Другой статус'};
 const tags={...statusNames,other:'Другой статус',closed:'Закрыт',draft:'Черновик'};
@@ -109,7 +110,6 @@ const pets={cat:'Кошки',dog:'Собаки',both:'Кошки и собаки
 const fields=['city','kennel','breeds'];
 const clarifications={general:'Проверьте данные анкеты.',city:'Уточните город.',breeds:'Уточните породы питомцев.',pet:'Проверьте вид питомца.',kennel:'Уточните название питомника.'};
 const titles={city:'Город',kennel:'Питомник',breeds:'Породы'};
-const clean=v=>typeof v==='string'&&v.length<=80&&/^[\p{L}][\p{L} '’.,-]+$/u.test(v.trim())?v.trim().replace(/ +/g,' '):'';
 // Textareas post CRLF while the directory stores single-line notes.
 const note=v=>typeof v==='string'?v.replace(/[\r\n\t]+/g,' ').trim():'';
 const invalidNote=v=>v.length>500||/[\p{Cc}\p{Cf}]/u.test(v);
@@ -319,7 +319,9 @@ function application({session,post,b,send,redirect,applicationBox,notification,p
     pet:typeof input.pet==='string'&&Object.hasOwn(pets,input.pet)?input.pet:''};
   if(!post&&!correcting&&roles.shopper(session.intended))data.kind=session.intended;
   if(!post&&fixed)data.kind=fixed;
-  for(const k of fields)data[k]=k==='kennel'&&data.kind==='owner'?'':clean(input[k]);
+  data.city=choices.shortText(input.city);
+  data.kennel=data.kind==='owner'?'':choices.shortText(input.kennel);
+  data.breeds=choices.breeds(input.breeds);
   if(post){
     if(!submit&&b.action==='reset'&&Object.keys(b).every(k=>['action','token'].includes(k))){
       delete session.intended;
@@ -342,8 +344,9 @@ function application({session,post,b,send,redirect,applicationBox,notification,p
       error='Пароль слишком длинный. Используйте до 72 латинских или 36 русских букв.';
     else if(submit&&invalidNote(question))error='Комментарий должен содержать не более 500 символов без служебных знаков.';
     else if(!data.kind||!data.pet)error='Выберите роль и вид питомца.';
-    else if(!data.city||!data.breeds||(!data.kennel&&data.kind==='breeder'))
-      error='Укажите город и породы. Для заводчика укажите питомник. Используйте от 2 до 80 символов без контактов и ссылок.';
+    else if(!data.city||(!data.kennel&&data.kind==='breeder'))
+      error='Укажите город. Для заводчика укажите питомник. Используйте от 2 до 80 символов без контактов и ссылок.';
+    else if(!data.breeds)error='Укажите хотя бы одну породу. От 2 до 80 символов в названии, до '+choices.limit+' во всём списке.';
     else if(parsed===null)error=notificationEmail.error;
     else if(submit&&b.consent!=='yes')error='Для подачи заявки нужно согласие на обработку персональных данных.';
     else if(submit&&b.consentVersion!==privacy.versions.club)error='Условия обработки данных обновились. Прочитайте их и подтвердите согласие.';
@@ -381,9 +384,17 @@ function application({session,post,b,send,redirect,applicationBox,notification,p
         </label>`}
         ${fixed!=='owner'&&html`<label class="cab-kennel">Название питомника <small>Обязательно для заводчика</small>
           <input name="kennel" maxlength="80" value="${data.kennel}" placeholder="Северная звезда"></label>`}
-        <label>Город<input name="city" required minlength="2" maxlength="80" value="${data.city}" placeholder="Казань"></label>
+        <div class="cab-picker">
+          <label id="city-label" for="application-city">Город</label>
+          <input id="application-city" name="city" required minlength="2" maxlength="80" value="${data.city}" placeholder="Начните вводить город" autocomplete="off">
+        </div>
         ${choice('pet','Питомцы',pets,data.pet)}
-        <label>Породы<input name="breeds" required minlength="2" maxlength="80" value="${data.breeds}" placeholder="Бигль, корги"></label>
+        <div class="cab-picker">
+          <label id="breeds-label" for="application-breeds">Породы</label>
+          <small id="breeds-hint">Можно указать несколько пород или добавить свою</small>
+          <input id="application-breeds" name="breeds" required minlength="2" maxlength="${choices.limit}" value="${data.breeds}"
+            aria-describedby="breeds-hint" placeholder="Бигль, корги" autocomplete="off">
+        </div>
         ${notificationEmail.field(email)}
         ${submit&&html`<label>Комментарий <small>Необязательно</small>
           <textarea name="question" rows="2" maxlength="500">${question}</textarea>
@@ -401,6 +412,7 @@ function application({session,post,b,send,redirect,applicationBox,notification,p
     ${editing?html`<details class="panel cab-edit" ${error&&'open'}>
       <summary>Изменить анкету или оставить комментарий</summary>${editor}</details>`:editor}
     ${anonymous&&phoneMask(phoneNonce)}
+    ${editor&&phoneNonce&&html`<script src="/applicationChoices.js" nonce="${phoneNonce}" defer></script>`}
   </div>`,anonymous?undefined:session.token,false,anonymous?undefined:'applicant'));
 }
 

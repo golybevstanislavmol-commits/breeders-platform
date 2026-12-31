@@ -163,3 +163,21 @@ test('CJM 25. Уточнение породы сохраняет анкету и
   assert.equal(form(owner,{...data,kind:'owner'}).code,303);
   assert.equal(owner.application.kennel,'');
 });
+
+test('Анкета принимает свой населённый пункт и длинный список пород без повторений',()=>{
+  const s=session('applicant');
+  const city='пос. Сосновый Бор';
+  const names=['Бигль','Мейн-кун','Сибирская','Своя порода','Вельш-корги-пемброк','Британская короткошёрстная','Шелти'];
+  const expected=names.join(', ');
+  assert.ok(expected.length>80);
+  const input={...data,pet:'both',city,breeds:expected+'; бигль, Мейн кун, британская короткошерстная'};
+  const retry=form(s,{...input,email:'bad'});
+  assert.equal(retry.code,422);
+  assert.ok(retry.html.includes('value="'+expected+'"'));
+  assert.equal(form(s,input).code,303);
+  assert.equal(s.application.city,city);
+  assert.equal(s.application.breeds,expected);
+  for(const breeds of [' , ; ', 'Бигль, <script>', 'Бигль, '+ 'а'.repeat(81), 'Бигль, '.repeat(150)]){
+    assert.equal(form(session('applicant'),{...data,breeds}).code,422);
+  }
+});

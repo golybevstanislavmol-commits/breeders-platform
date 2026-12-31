@@ -198,9 +198,35 @@ test('Покупатели V2 в браузере',async t=>{
     const form=applicant.locator('form[action="/application"]');
     await form.locator('[name=kind][value='+kind+']').check();
     await form.locator('[name=pet][value=dog]').check();
-    const input={phone:customer,name,password:secret,email,city:'Москва',breeds:'Бигль',
+    const input={phone:customer,name,password:secret,email,
       question:'Как подобрать корм для бигля?',...(!mobile&&{kennel:'Мой питомник'})};
     for(const [field,value] of Object.entries(input))await form.locator('[name='+field+']').fill(value);
+    const city=form.locator('[name=city][role=combobox]'),breeds=form.locator('[name=breeds][role=combobox]');
+    const select=option=>mobile?option.tap():option.click();
+    await city.fill('моск');
+    await select(form.locator('#city-options [role=option]').filter({hasText:/^Москва/}).first());
+    assert.equal(await city.inputValue(),'Москва');
+    await breeds.fill('биг');
+    const beagle=form.locator('#breeds-options [role=option]').filter({hasText:'Бигль'}).first();
+    if(mobile)await beagle.tap();
+    else{
+      await beagle.waitFor();
+      if(!await breeds.getAttribute('aria-activedescendant'))await breeds.press('ArrowDown');
+      await breeds.press('Enter');
+    }
+    const remove=breed=>form.locator('[aria-label="Удалить породу '+breed+'"]');
+    await remove('Бигль').waitFor();
+    const custom='Своя порода';
+    const addCustom=async()=>{
+      await breeds.fill(custom);
+      await select(form.locator('#breeds-options [role=option]').filter({hasText:'Добавить «'+custom+'»'}));
+      await remove(custom).waitFor();
+    };
+    await addCustom();
+    await select(remove(custom));
+    assert.equal(await remove(custom).count(),0);
+    await addCustom();
+    assert.equal(await remove('Бигль').count(),1);
     const agree=form.locator('[name=consent]');
     assert.equal(await agree.isChecked(),false);
     assert.equal(await form.evaluate(f=>f.checkValidity()),false);
@@ -256,13 +282,19 @@ test('Покупатели V2 в браузере',async t=>{
     assert.equal(sms.length,sent+1);
     assert.equal(await otp.count(),0);
     assert.match(await applicant.locator('body').innerText(),/Телефон подтверждён/);
-    assert.ok(await one(`SELECT 1 FROM v2.client_applications a JOIN v2.client_accounts c
+    const pending=await one(`SELECT a.city,a.breeds FROM v2.client_applications a JOIN v2.client_accounts c
       ON c.id=a.user_id AND c.phone=a.phone WHERE a.phone=$1 AND a.verified_at IS NOT NULL
-      AND a.status='pending'`,[customer]));
+      AND a.status='pending'`,[customer]);
+    assert.deepEqual(pending,{city:'Москва',breeds:'Бигль, '+custom});
     await fits(applicant);
     assert.equal((await applicant.goto('/catalog')).status(),403);
     assert.equal((await applicant.goto('/cart')).status(),403);
     assert.equal((await applicant.goto('/application')).status(),200);
+    await applicant.locator('.cab-edit summary').click();
+    assert.equal(await city.inputValue(),'Москва');
+    await remove('Бигль').waitFor();
+    await remove(custom).waitFor();
+    await fits(applicant);
 
     await login(manager,phone(2),password);
     assert.equal(await manager.locator('a[href="/applications"]').count(),0);
@@ -271,6 +303,7 @@ test('Покупатели V2 в браузере',async t=>{
     await navigate(lead,'.ll-home a[href="/applications"]');
     const request=lead.locator('.cab-request').filter({hasText:name});
     assert.ok((await request.innerText()).includes(input.question));
+    assert.ok((await request.innerText()).includes(pending.breeds));
     assert.ok(!(await request.innerText()).includes(email));
     assert.equal(await request.locator('[name=phoneCode]').count(),0);
     await request.locator('select[name=manager]').selectOption(String(assigned));

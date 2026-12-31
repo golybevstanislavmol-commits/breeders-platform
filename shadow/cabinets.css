@@ -32,6 +32,30 @@
 .cab-application dl {margin-top:1.25rem; padding-block:1rem; border-block:1px solid var(--line)}
 .cab-application :is(input,select) {display:block}
 .cab-application button {width:100%}
+.cab-picker {position:relative; min-width:0}
+.cab-picker input {margin-top:.32rem; scroll-margin-block:2rem 14rem}
+.cab-options {
+  position:absolute; z-index:5; inset-inline:0; top:calc(100% + 5px);
+  max-height:min(15rem,34dvh); overflow-y:auto; overscroll-behavior:contain;
+  background:white; border:1px solid var(--line); border-radius:12px;
+  box-shadow:0 8px 22px #123d591c; padding:4px;
+}
+.cab-options li {
+  display:flex; align-items:center; justify-content:space-between; gap:8px; cursor:pointer;
+  min-height:44px; padding:9px 11px; border-radius:8px; font-weight:570;
+}
+.cab-options small {margin:0}
+.cab-options .cab-custom {color:var(--accent); font-weight:680}
+.cab-options li[aria-selected=true] {background:var(--soft); color:var(--accent)}
+@media (hover:hover) {.cab-options li:hover {background:var(--soft)}}
+.cab-breeds:not(:empty) {margin-top:8px; display:flex; flex-wrap:wrap; gap:6px}
+.cab-picker .cab-breeds button {
+  display:flex; gap:10px; align-items:center; width:auto; max-width:100%; text-align:left;
+  min-height:40px; padding:6px 12px; border-radius:20px; font-size:.86rem; font-weight:650;
+  background:var(--soft); color:var(--deep); overflow-wrap:anywhere;
+}
+.cab-breeds button::after {content:'×'; color:var(--accent); font-size:1.25rem; line-height:1}
+.cab-breeds button:hover {border-color:var(--accent)}
 .cab-application .cab-consent {display:flex; align-items:center; gap:10px; cursor:pointer}
 .cab-application .cab-consent input {width:20px; height:20px; min-height:0; padding:0; margin:0; flex:none; accent-color:var(--accent)}
 .cab-application form:has(input[name="kind"][value="owner"]:checked) .cab-kennel {display:none}

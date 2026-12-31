@@ -32,6 +32,9 @@ function fixture(t){
 }
 test('Подбор скидки использует фасовки и фильтры заказа, без товаров с ручной ценой',t=>{
   const {ctx,list,post}=fixture(t);
+  const editor=post({action:'new',revision:'0'});
+  const version=require('node:crypto').createHash('sha256').update(admin.client).digest().readUIntBE(0,6);
+  assert.ok(editor.body.includes('/discountAdminClient.js?v='+version+'"'));
   const manager={...ctx,session:{role:'manager'}};
   assert.equal(admin.handle(manager).status,403);
   assert.equal(admin.products(manager).status,403);

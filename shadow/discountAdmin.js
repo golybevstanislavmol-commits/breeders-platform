@@ -8,6 +8,11 @@ const {productPicker,productFilters}=require('../src/deskPicker');
 const lookup=require('./deskLookup');
 const {ready}=require('./catalog');
 const path='/admin/discounts';
+// Browsers cache this script for a day. Invalidate it when the picker
+// or the embedded server price formula changes, including on redeploy.
+const source=readFileSync(__dirname+'/discountAdminClient.js','utf8');
+const client=Buffer.from('('+source+')('+require('./discountPrice').reduce.toString()+');');
+const clientVersion=createHash('sha256').update(client).digest().readUIntBE(0,6);
 const key='catalog/discounts/v1';
 const roles={owner:'Владелец',breeder:'Заводчик'};
 const channels={shop:'Самостоятельная покупка',desk:'Заказ через менеджера'};
@@ -166,7 +171,7 @@ function handle({post,session,store,b,send,redirect,snapshot,nonce,authorName,no
       }):html`<p class="panel">Пока нет скидок. Создайте первую и выберите товары из каталога.</p>`}
     </section>`,token,false,session.role,0,'account',edit&&html`<link rel="stylesheet" href="/deskForm.css?v=25">
       <script src="/deskFilters.js" defer nonce="${nonce}"></script>
-      <script src="/discountAdminClient.js?v=1" defer nonce="${nonce}"></script>`));
+      <script src="/discountAdminClient.js?v=${clientVersion}" defer nonce="${nonce}"></script>`));
   }
   if(!post)return page(200);
   const fields=['token','action','revision','id'];
@@ -219,7 +224,4 @@ function handle({post,session,store,b,send,redirect,snapshot,nonce,authorName,no
   return redirect(path);
 }
 
-module.exports={path,read,handle,products,get client(){
-  const js=readFileSync(__dirname+'/discountAdminClient.js','utf8');
-  return Buffer.from('('+js+')('+require('./discountPrice').reduce.toString()+');');
-}};
+module.exports={path,read,handle,products,client};

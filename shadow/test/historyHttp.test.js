@@ -382,7 +382,15 @@ test('Одна карточка и одна сумма для покупател
   const buyer=await issue(u),index=history.current();
   const check=await require('../historyProbe').orderCards(index,{store,catalog:()=>snapshot});
   assert.deepEqual(check,{cards:3,unique:3,repeat:2,editable:0,paymentChanges:0,customers:1,
-    buyerCards:3,breeder:3,owner:0,lines:2,photos:2,buyerPhotos:2,diagnostics:0,mismatch:0,errors:0});
+    buyerCards:3,breeder:3,owner:0,lines:2,photos:2,buyerPhotos:2,noImage:0,unmatched:0,adminOnly:true,diagnostics:0,mismatch:0,errors:0});
+  const users=new Map(index.users);
+  users.set(u.id,{...u,role:null});
+  const both=await require('../historyProbe').orderCards({...index,users},{store,catalog:()=>snapshot});
+  assert.equal(both.owner,3);
+  assert.equal(both.breeder,3);
+  assert.equal(both.buyerCards,3);
+  assert.equal(both.mismatch+both.diagnostics+both.errors,0);
+  assert.equal(index.users.get(u.id).role,'breeder');
   for(const e of index.visible){
     const info=require('../staffOrder').project(e,index);
     const staff=(await visit(info.path,200,admin)).body;
@@ -395,5 +403,21 @@ test('Одна карточка и одна сумма для покупател
       assert.doesNotMatch(content,/Архив 1С|Источник заказа|Изменить оплату|Изменить заказ/);
     }
     assert.doesNotMatch(own,/privileged|Менеджер 1С|Связать или разделить|data-tbank-copy/);
+  }
+});
+test('Фото привязано к фасовке. Чужая упаковка с тем же артикулом и товар без снимка сохраняют исходную цену',async t=>{
+  const {store,history}=await fixture(t),index=history.current();
+  const item=index.byId.get('a1').lines[0];
+  for(const otherPack of [false,true]){
+    const snapshot=build({readOnly:true,source:'test',expected:1,rows:[{
+      id:25,sku:item.sku,name:item.name,pack:otherPack?'1 кг':'2 кг',linked:true,cents:81000,
+      onec_ref:item.ref,onec_pack:otherPack?randomUUID():item.packRef,onec_units:1,
+      image:otherPack?'https://trade.kotmatros.ru/wa-data/public/shop/products/10/11/12/images/13/13.970.jpg':null
+    }]},'test',Date.now());
+    const result=await require('../historyProbe').orderCards(index,{store,catalog:()=>snapshot});
+    assert.equal(result.photos+result.buyerPhotos+result.errors+result.mismatch,0);
+    assert.equal(result.noImage,otherPack?0:2);
+    assert.equal(result.unmatched,otherPack?2:0);
+    assert.equal(item.price,500);
   }
 });

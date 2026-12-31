@@ -258,8 +258,13 @@ async function orderCards(base,{store,catalog,cache}){
   const out={cards:0,unique:0,repeat:0,editable:0,paymentChanges:0,customers:0,
     buyerCards:0,breeder:0,owner:0,lines:0,photos:0,buyerPhotos:0,diagnostics:0,mismatch:0,errors:0};
   const snapshot=catalog?.(),samples=new Set();
+  const match=require('./catalog').ready(snapshot)&&repeat.matcher(snapshot);
+  const {cover}=require('./catalogView');
+  out.noImage=out.unmatched=0;
+  out.adminOnly=roles.names.every(role=>['/state','/cjm','/history/review','/history/a1/compare']
+    .every(path=>roles.allowed(role,path,false)===(role==='admin')));
   const photos=page=>page.match(/class="shop-thumb"><img /g)?.length||0;
-  const diagnostics=page=>/id="(?:reconcile|invoice)"|Обмен с 1С|Сверить счёт|Сверить оплату|Сверить сумму|Проверить обмен с 1С|Проверить документ перед обработкой|Сверить отгрузку|Нет сверки/.test(page);
+  const diagnostics=page=>/id="(?:reconcile|invoice)"|Обмен с 1С|Сверить счёт|Сверить оплату|Сверить сумму|Проверить обмен с 1С|Проверить документ перед обработкой|Сверить отгрузку|Нет сверки|Связанные документы ·|Связан по телефону|Связать или разделить/.test(page);
   const verify=(page,p)=>page.split('class="order-card"').length===2&&
     page.includes(html`<h1>Заказ № ${p.number}</h1>`.content)&&page.includes(html`${p.status}</span>`.content)&&
     (p.total==null||page.includes(rub(p.total)))&&page.includes(html`<dd>${p.pay}</dd>`.content);
@@ -272,7 +277,18 @@ async function orderCards(base,{store,catalog,cache}){
       const body=original?view.detail({row:{...e.row,training:false},original,edit:state?.canPay?{...state,options:[]}:state,
         uid:e.uid,staffEntry:p,token:session.token,role:session.role,snapshot}):views.archive(e,index,session,'',snapshot).content;
       out.lines+=e.lines.length;
-      out.photos+=photos(body);
+      const shown=photos(body);
+      out.photos+=shown;
+      if(match&&shown!==e.lines.length){
+        let illustrated=0;
+        for(const line of e.lines){
+          const product=match.product(line,e.origin==='archive',true);
+          if(!product)out.unmatched++;
+          else if(!cover(product))out.noImage++;
+          else illustrated++;
+        }
+        if(illustrated!==shown)out.mismatch++;
+      }
       if(cache&&samples.size<3){
         const id=body.match(/src="\/catalog-photo\/([a-f0-9]{32})\/160\.webp"/)?.[1];
         if(id)samples.add(id);
@@ -292,22 +308,31 @@ async function orderCards(base,{store,catalog,cache}){
   out.unique=paths.size;
   for(const [uid,user] of index.users){
     if(!index.forUser(uid).length)continue;
-    const role=user.role||'breeder';
-    if(!roles.shopper(role))continue;
+    if(user.role&&!roles.shopper(user.role))continue;
     try{
-      const records=purchases(index,uid,snapshot),own={role,token:session.token,purchases:records};
-      const list=customer.view(own,role,snapshot).content;
+      const records=purchases(index,uid,snapshot);
+      // Render only this profile's own records. With no stored role, exercise
+      // both storefront layouts in memory, without granting a role or login.
+      const kinds=user.role?[user.role]:['breeder','owner'];
       out.customers++;
-      for(const item of records){
-        const e=index.byId.get(item.ref),p=project(e,index);
-        const page=customer.card(own,item,role,snapshot).content;
-        if(!list.includes(html`href="${customer.path(item)}"`.content)||
-          e.uid!==uid||!verify(page,p)||page.includes('/manager/')||page.includes('/history/')||
-          page.includes('name="action" value="repeatPurchase"')!==!!customer.repeatable(own,item))out.mismatch++;
-        if(diagnostics(page))out.diagnostics++;
-        out.buyerCards++;
-        out.buyerPhotos+=photos(page);
-        if(user.role===role)out[role]++;
+      for(const role of kinds){
+        const own={role,token:session.token,purchases:records};
+        const pageOf=purchaseRef=>shop.handle({session:own,role,kind:role,path:'/purchases',snapshot,
+          current:()=>true,purchaseRef,send:(code,body)=>code===200?body:''});
+        const list=await pageOf();
+        for(const item of records){
+          const e=index.byId.get(item.ref),p=project(e,index);
+          const page=await pageOf(item.ref);
+          if(!list.includes(html`href="${customer.path(item)}"`.content)||
+            e.uid!==uid||!verify(page,p)||page.includes('/manager/')||page.includes('/history/')||
+            page.includes('name="action" value="repeatPurchase"')!==!!customer.repeatable(own,item))out.mismatch++;
+          if(diagnostics(page))out.diagnostics++;
+          if(role===kinds[0]){
+            out.buyerCards++;
+            out.buyerPhotos+=photos(page);
+          }
+          out[role]++;
+        }
       }
     }catch{out.errors++}
     await yieldLoop();

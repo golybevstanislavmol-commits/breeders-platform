@@ -120,3 +120,15 @@ test('Только администратор видит причины нуле
   assert.match(page({...ut,deleted:true}),/помечен на удаление/);
   assert.doesNotMatch(detail({role:'admin',row:{...sample,ut,failed:true},token:'k'}),/Все товарные строки отменены/);
 });
+
+test('Общая история идёт один раз после суммы, доставки и сверки, даже пока каталог недоступен',()=>{
+  const out=detail({role:'admin',row:{...sample,training:false},token:'session',snapshot:{readOnly:true},
+    history:[{...sample,revision:3}],edit:{history:[{actor:'Менеджер',label:'Изменено количество'}]}});
+  assert.equal(out.match(/История изменений/g)?.length,1);
+  const start=out.indexOf('История изменений');
+  for(const label of ['Сумма заказа','Покупатель и доставка','Состав заказа','Сверка с 1С'])
+    assert.ok(out.includes(label)&&out.indexOf(label)<start,label);
+  assert.ok(out.indexOf('Изменено количество')>start);
+  assert.ok(out.indexOf('Предыдущие версии копии')>start);
+  assert.doesNotMatch(out,/src="\/catalog-photo\//);
+});

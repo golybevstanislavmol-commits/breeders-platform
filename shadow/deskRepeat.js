@@ -116,7 +116,7 @@ function matcher(snapshot){
     if(pack){
       const product=shown.get(pack.id);
       if(product)return product;
-      if(staff&&current.has(pack.id)&&pack.cover)return {cover:pack.cover,original:true};
+      if(staff&&current.has(pack.id))return {cover:pack.cover,original:true};
       return null;
     }
     // Products without a 1C binding are absent from the checkout index.

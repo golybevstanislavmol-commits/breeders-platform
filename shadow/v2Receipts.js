@@ -158,7 +158,7 @@ function render(row,who,token,offer,nonce,changes,{index,session,snapshot}={}){
       ${(changes?.canRepeat??require('./orderActions').canRepeat(row.items))&&card.repeat('v2-'+row.checkout_key)}`;
   }else if(!hidden&&session&&entry.uid===who.id){
     const buyer=require('./customerHistory');
-    const order=require('./history').customerOrder(entry,snapshot?.readOnly&&!snapshot.stale&&
+    const order=require('./history').customerOrder(entry,require('./catalog').ready(snapshot)&&
       require('./deskRepeat').matcher(snapshot),p);
     actions=buyer.actions(session,order,snapshot);
     items=buyer.items(order,who.role,snapshot).map((item,i)=>({...item,supply:row.items[i].supply}));

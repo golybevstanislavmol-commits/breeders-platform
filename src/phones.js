@@ -21,10 +21,10 @@ async function send(phone,code,purpose,request=fetch,db){
  const message=await smsTemplates.message(purpose,code,db);
  return sendMessage(phone,message,request);
 }
-async function sendMessage(phone,message,request=fetch){
- const body=new URLSearchParams({login:process.env.SMSC_LOGIN,psw:process.env.SMSC_PASSWORD,
+async function sendMessage(phone,message,request=fetch,env=process.env){
+ const body=new URLSearchParams({login:env.SMSC_LOGIN,psw:env.SMSC_PASSWORD,
   phones:phone.slice(1),mes:message,fmt:'3',charset:'utf-8'});
- if(process.env.SMSC_SENDER)body.set('sender',process.env.SMSC_SENDER);
+ if(env.SMSC_SENDER)body.set('sender',env.SMSC_SENDER);
  const r=await request('https://smsc.ru/sys/send.php',{method:'POST',body,redirect:'error',signal:AbortSignal.timeout(8000)});
  if(!r.ok)return false;
  const j=await r.json();
@@ -32,6 +32,9 @@ async function sendMessage(phone,message,request=fetch){
 }
 const hash=s=>createHmac('sha256',process.env.SESSION_SECRET).update(s).digest('hex');
 const mobile=n=>/^\+79\d{9}$/.test(n);
+function withinSmsLimits(r){
+  return +r.total<200 && +r.personal<10 && +r.network<30 && +r.recent===0;
+}
 // Общий лимит SMSC для кабинета, регистрации и восстановления. Вызывать в транзакции.
 async function smsAllowed(db,phone,uid,ip){
   await db.query('SELECT pg_advisory_xact_lock(915337)');
@@ -40,8 +43,7 @@ async function smsAllowed(db,phone,uid,ip){
    count(*) FILTER(WHERE ip=$3) AS network,
    count(*) FILTER(WHERE (phone=$1 OR uid=$2) AND created>now()-interval '1 minute') AS recent
    FROM phone_challenges`,[phone,uid,hash(ip)]);
-  if(+r.total>=200 || +r.personal>=10 || +r.network>=30 || +r.recent)return;
-  return true;
+  if(withinSmsLimits(r))return true;
 }
 const history=`SELECT o.num,o.ordered::date::text AS day,o.total,o.currency,o.data->'lines' AS lines
  FROM archive_orders o LEFT JOIN archive_groups g ON g.id=o.group_id
@@ -155,4 +157,4 @@ function routes(app,{auth,wrap,page,flash,normPhone,pool,inTx,deliver=send}){
   res.redirect(base);
  }));
 }
-module.exports={routes,schema,enabled,send,sendMessage,history,mobile,hash,smsAllowed};
+module.exports={routes,schema,enabled,send,sendMessage,history,mobile,hash,smsAllowed,withinSmsLimits};

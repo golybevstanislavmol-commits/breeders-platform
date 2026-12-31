@@ -267,11 +267,25 @@ test('Формы магазина и отдела → штатный расчё�
       },direct:{refresh:async r=>r}});
     await history.refresh();
     assert.equal(history.state(),'ready');
-    const intake=require('../clientIntake').create({connect:read,env,archiveService:history});
+    let now=Date.now(),code;
+    const sms=require('../registrationSms').create({connect:read,clock:()=>now,
+      env:{...env,SHADOW_KEY:require('node:crypto').randomBytes(32).toString('base64url'),
+        V2_SMSC_LOGIN:'mock',V2_SMSC_PASSWORD:'mock'},request:async(url,{body})=>{
+        code=body.get('mes').match(/\d{6}/)[0];
+        return Response.json({id:1,cnt:1});
+      }});
+    const intake=require('../clientIntake').create({connect:read,env,archiveService:history,sms});
+    const context={binding:randomUUID(),ip:'127.0.0.1'};
     const data={name:'Покупатель',phone:phone(50),kind:'breeder',city:'Москва',pet:'dog',
       breeds:'Бигль',kennel:'Тест',email:'',password:randomUUID()};
     const before=await one('SELECT id FROM v2.desk_clients WHERE phone=$1',[data.phone]);
-    const {identity:app}=await intake.submit(data,null);
+    const {challenge}=await intake.submit(data,null,context);
+    const proof={id:challenge.id,binding:context.binding,code};
+    assert.equal(await intake.count(lead),0);
+    assert.equal(await auth.login(data.phone,data.password),null);
+    await assert.rejects(intake.verifySms({...proof,code:'000000'},null),{status:400});
+    const {identity:app}=await intake.verifySms(proof,null);
+    await assert.rejects(intake.verifySms(proof,null),{status:409});
     assert.equal(app.id,String(before.id));
     assert.deepEqual(await intake.submit({...data,password:randomUUID()},null),{});
     assert.deepEqual(await intake.submit({...data,phone:phone(4)},null),{});
@@ -279,15 +293,31 @@ test('Формы магазина и отдела → штатный расчё�
     const [pending]=await intake.list(lead);
     assert.equal(pending.match.subject,'u'+before.id);
     assert.equal(pending.match.managerId,manager.id);
+    assert.ok(pending.verified_at);
     assert.equal(pending.phone_code,undefined);
+    // A prior unconfirmed application needs proof from its original applicant.
+    await db.query('UPDATE v2.client_applications SET verified_at=NULL WHERE id=$1',[pending.id]);
+    assert.equal(await intake.count(lead),0);
+    assert.deepEqual(await intake.list(lead),[]);
+    await assert.rejects(intake.decide(lead,{id:pending.id,action:'approve',manager:manager.id,confirmMatch:true}),{public:true});
+    await assert.rejects(intake.submit({...data,correction:pending.id},applicant),{public:true});
+    now+=61000;
+    const legacy=await intake.requestSms(applicant,context);
+    const confirm={id:legacy.challenge.id,binding:context.binding,code};
+    await assert.rejects(intake.verifySms(confirm,null),{status:409});
+    await intake.verifySms(confirm,applicant);
+    assert.equal(await intake.count(lead),1);
+    const verified=(await intake.profile(applicant)).application.verified_at;
+    assert.ok(verified);
     await assert.rejects(intake.list(staff.session),{public:true});
     await intake.decide(lead,{id:pending.id,action:'clarify',comment:'Уточните породу.'});
     assert.equal((await intake.profile(applicant)).application.status,'clarify');
     await intake.submit({...data,correction:pending.id,breeds:'Бигль, корги'},applicant);
-    const {id,phoneCode}=(await intake.profile(applicant)).application;
+    const {id,verified_at}=(await intake.profile(applicant)).application;
+    assert.deepEqual(verified_at,verified);
     assert.notEqual(id,pending.id);
-    const decision={id,phoneCode,action:'approve',manager:manager.id,confirmMatch:true};
-    for(const edit of [{id:pending.id},{phoneCode:'000000'},{confirmMatch:false},{manager:99}])
+    const decision={id,action:'approve',manager:manager.id,confirmMatch:true};
+    for(const edit of [{id:pending.id},{confirmMatch:false},{manager:99}])
       await assert.rejects(intake.decide(lead,{...decision,...edit}),{public:true});
     assert.equal((await auth.login(data.phone,data.password)).role,'applicant');
     const {subject}=await intake.decide(lead,decision);

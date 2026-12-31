@@ -2,7 +2,7 @@
 
 // The V2 directory extends the imported snapshot without writing to it.
 // Staff customers have no credentials and cannot sign in with a phone.
-const {randomUUID,randomInt}=require('node:crypto');
+const {randomUUID}=require('node:crypto');
 const {normalize}=require('./deskPhone');
 const access=require('./liveAccess');
 const calendar=require('../src/services/v2/crmCalendar');
@@ -14,7 +14,7 @@ const denied='Недостаточно прав. Войдите заново.';
 const conflict='Телефон уже используется. Найдите клиента по номеру и выберите его карточку.';
 const changed='Данные заявки изменились. Обновите страницу.';
 const clean=(v,n)=>typeof v==='string'&&v.length<=n&&!/[\p{Cc}\p{Cf}]/u.test(v)?v.trim():'';
-const fields='id,phone,name,city,kennel,kind,pet,breeds,status,reason,comment,question,reviewer,created_at,due_at,manager';
+const fields='id,phone,name,city,kennel,kind,pet,breeds,status,reason,comment,question,reviewer,created_at,due_at,manager,verified_at';
 
 async function install(db){
   await db.query(`CREATE TABLE IF NOT EXISTS v2.desk_clients(
@@ -35,10 +35,11 @@ async function install(db){
     breeds text NOT NULL, pet text NOT NULL, email text NOT NULL,
     created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
     status text NOT NULL DEFAULT 'pending' CHECK(status IN ('pending','clarify','approved','rejected')),
-    phone_code text, attempts integer NOT NULL DEFAULT 0, verified_at timestamptz,
+    verified_at timestamptz,
     manager integer, due_at timestamptz, comment text, question text, match_subject text,
     reviewer_id integer, reviewer text, reason text, decided_at timestamptz, subject text,
     CHECK((user_id IS NULL)=(identity_version IS NULL) AND (user_id IS NULL)=(epoch IS NULL)));
+    ALTER TABLE v2.client_applications DROP COLUMN IF EXISTS phone_code, DROP COLUMN IF EXISTS attempts;
     CREATE UNIQUE INDEX IF NOT EXISTS applications_identity ON v2.client_applications(user_id,identity_version) WHERE status='approved';
     CREATE UNIQUE INDEX IF NOT EXISTS applications_pending_phone ON v2.client_applications(phone)
       WHERE status='pending' AND user_id IS NULL;
@@ -90,7 +91,7 @@ async function fromOrder(db,{session,buyer,record,key},env){
     city:d.method==='delivery'&&!d.recipientOther?clean(d.city,120):'',manager:d.onec_manager_id,actor:who.id,key});
 }
 
-function create({connect,env,archiveService}){
+function create({connect,env,archiveService,sms}){
   const run=work=>connect(db=>require('./v2Ledger').transaction(db,()=>work(db)));
   async function createGuest(ctx){
     const row=await run(db=>fromOrder(db,ctx,env));
@@ -100,70 +101,107 @@ function create({connect,env,archiveService}){
   async function profile(session){
     return run(async db=>{
       const u=await applicant(db,session);
-      const application=await one(db,`SELECT ${fields},email,phone_code AS "phoneCode" FROM v2.client_applications
+      const application=await one(db,`SELECT ${fields},email FROM v2.client_applications
         WHERE user_id=$1 AND phone=$2 AND identity_version=$3 ORDER BY created_at DESC LIMIT 1`,
         [u.id,u.phone,session.identity.version]);
       return {name:u.name,phone:u.phone,intended:u.intended,email:application?.email||'',application};
     });
   }
-  async function submit(data,session){
+  // A phone challenge never creates a login or a reviewable application.
+  // Recheck ownership on consumption under the same lock as desk creation.
+  const reserved=(db,phone)=>one(db,`SELECT 1 FROM public.users WHERE phone IN ($1,substr($1,2)) AND NOT desk_guest
+    UNION ALL SELECT 1 FROM public.verified_phones WHERE phone=$1
+    UNION ALL SELECT 1 FROM v2.client_accounts WHERE phone=$1 LIMIT 1`,[phone]);
+  async function current(db,session,form){
+    const u=await applicant(db,session);
+    const existing=await one(db,`SELECT id,status,verified_at FROM v2.client_applications
+      WHERE user_id=$1 AND phone=$2 AND identity_version=$3 AND epoch=$4
+      ORDER BY created_at DESC LIMIT 1 FOR UPDATE`,[u.id,u.phone,session.identity.version,u.access_epoch]);
+    if(form){
+      check(form.phone===u.phone&&(!u.name?.trim()||form.name===u.name.trim())&&(!u.intended||form.kind===u.intended),changed);
+      check(existing?existing.id===form.correction&&['pending','clarify'].includes(existing.status):!form.correction,changed);
+    }
+    return {u,existing};
+  }
+  async function submit(data,session,context){
     const {kind,pet}=data;
     const name=clean(data.name,120),phone=normalize(data.phone),city=clean(data.city,80),
       kennel=kind==='breeder'?clean(data.kennel,80):'',breeds=clean(data.breeds,80);
     const email=require('./notificationEmail').parse(data.email);
     check(shopper(kind)&&['cat','dog','both'].includes(pet)&&phone&&name&&city&&breeds&&
       (kind!=='breeder'||kennel)&&email!==null,'Проверьте поля заявки.');
-    let hash;
+    const form={kind,pet,name,phone,city,kennel,breeds,email,question:clean(data.question,500)};
     if(!session){
       check(typeof data.password==='string'&&data.password.trim().length>=8&&Buffer.byteLength(data.password)<=72,
         'Пароль должен содержать от 8 символов и до 72 байт.');
-      hash=await require('bcryptjs').hash(data.password,11);
+      if(await run(db=>reserved(db,phone)))return {};
+      form.passwordHash=await require('bcryptjs').hash(data.password,11);
+    }else{
+      form.correction=data.correction;
+      form.contactRevision=context?.contactRevision;
+      const corrected=await run(async db=>{
+        await db.query('SELECT pg_advisory_xact_lock(915345, 2)');
+        const {u,existing}=await current(db,session,form);
+        if(!existing)return;
+        check(existing.verified_at,'Сначала подтвердите номер телефона по СМС.');
+        return save(db,form,u,session.identity,existing.verified_at);
+      });
+      if(corrected)return corrected;
     }
-    return run(async db=>{
+    return {challenge:await sms.issue({...context,phone,form,identity:session?.identity.version??null})};
+  }
+  // Pending applications submitted before SMS was enabled keep their data.
+  async function requestSms(session,context){
+    const {u,existing}=await run(db=>current(db,session));
+    check(existing&&!existing.verified_at&&['pending','clarify'].includes(existing.status),changed);
+    return {challenge:await sms.issue({...context,phone:u.phone,form:null,identity:session.identity.version})};
+  }
+  async function verifySms({id,binding,code},session){
+    return sms.verify({id,binding,code,identity:session?.identity.version??null},async(db,{phone,form})=>{
       await db.query('SELECT pg_advisory_xact_lock(915345, 2)');
-      let u,identity=session?.identity;
       if(session){
-        u=await applicant(db,session);
-        check(phone===u.phone&&(!u.name?.trim()||name===u.name.trim())&&(!u.intended||kind===u.intended),changed);
-        const existing=await one(db,`SELECT id,status FROM v2.client_applications
-          WHERE user_id=$1 AND identity_version=$2 ORDER BY created_at DESC LIMIT 1 FOR UPDATE`,[u.id,identity.version]);
-        if(existing){
-          check(existing.id===data.correction&&['pending','clarify'].includes(existing.status),changed);
-          await db.query('UPDATE v2.client_accounts SET city=$2,kennel=$3 WHERE id=$1',[u.id,city,kennel]);
-        }else check(!data.correction,changed);
-      }else{
-        // No binding by name or phone alone. An existing login must be used.
-        // A guest remains a staff record until a verified approval.
-        const reserved=await one(db,`SELECT 1 FROM public.users WHERE phone IN ($1,substr($1,2)) AND NOT desk_guest
-          UNION ALL SELECT 1 FROM public.verified_phones WHERE phone=$1
-          UNION ALL SELECT 1 FROM v2.client_accounts WHERE phone=$1 LIMIT 1`,[phone]);
-        if(reserved)return {};
-        const prior=await one(db,`SELECT id FROM public.users WHERE desk_guest AND phone=substr($1,2)
-          UNION ALL SELECT id FROM v2.desk_clients WHERE phone=$1 LIMIT 1`,[phone]);
-        u=await one(db,`INSERT INTO v2.client_accounts(id,phone,password_hash,name,city,kennel,kind)
-          SELECT coalesce($1::int,${nextId}),$2,$3,$4,$5,$6,$7 RETURNING id,epoch AS access_epoch`,
-          [prior?.id,phone,hash,name,city,kennel,kind]);
-        identity=access.applicantIdentity(u.id,u.access_epoch);
+        const {u,existing}=await current(db,session,form);
+        check(phone===u.phone,changed);
+        if(form){
+          check(!existing&&!form.correction,changed);
+          const result=await save(db,form,u,session.identity);
+          return {...result,email:form.email,contactRevision:form.contactRevision};
+        }
+        check(existing&&!existing.verified_at&&['pending','clarify'].includes(existing.status),changed);
+        await db.query(`UPDATE v2.client_applications SET verified_at=clock_timestamp(),due_at=$2 WHERE id=$1`,
+          [existing.id,calendar.deadline(new Date(),calendar.policy())]);
+        return {identity:session.identity};
       }
-      const id=randomUUID(),due=calendar.deadline(new Date(),calendar.policy()),code=String(randomInt(100000,1000000));
-      const params=[id,u.id,u.access_epoch,identity.version,phone,name,city,kennel,kind,breeds,pet,email,
-        code,due,clean(data.question,500)];
-      if(data.correction){
-        check(session&&ref(data.correction),changed);
-        // Changing the revision invalidates every previously opened review.
-        const updated=await db.query(`UPDATE v2.client_applications SET id=$1,phone_code=$13,due_at=$14,
-          name=$6,city=$7,kennel=$8,kind=$9,breeds=$10,pet=$11,email=$12,question=$15,attempts=0,
-          reviewer=NULL,reviewer_id=NULL,decided_at=NULL,comment=NULL,status='pending'
-          WHERE user_id=$2 AND epoch=$3 AND identity_version=$4 AND phone=$5 AND id=$16 AND status IN ('pending','clarify')`,
-          [...params,data.correction]);
-        check(updated.rowCount===1,changed);
-      }else{
-        await db.query(`INSERT INTO v2.client_applications
-          (id,user_id,epoch,identity_version,phone,name,city,kennel,kind,breeds,pet,email,phone_code,due_at,question)
-          VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)`,params);
-      }
-      return {identity};
+      check(form?.phone===phone&&form.passwordHash&&!form.correction,changed);
+      if(await reserved(db,phone))return {};
+      const prior=await one(db,`SELECT id FROM public.users WHERE desk_guest AND phone=substr($1,2)
+        UNION ALL SELECT id FROM v2.desk_clients WHERE phone=$1 LIMIT 1`,[phone]);
+      const u=await one(db,`INSERT INTO v2.client_accounts(id,phone,password_hash,name,city,kennel,kind)
+        SELECT coalesce($1::int,${nextId}),$2,$3,$4,$5,$6,$7 RETURNING id,epoch AS access_epoch`,
+        [prior?.id,phone,form.passwordHash,form.name,form.city,form.kennel,form.kind]);
+      return save(db,form,u,access.applicantIdentity(u.id,u.access_epoch));
     });
+  }
+  async function save(db,form,u,identity,verifiedAt=new Date()){
+    const {phone,name,city,kennel,kind,breeds,pet,email,question,correction}=form;
+    const id=randomUUID(),due=calendar.deadline(new Date(),calendar.policy());
+    const params=[id,u.id,u.access_epoch,identity.version,phone,name,city,kennel,kind,breeds,pet,email,
+      verifiedAt,due,question];
+    if(correction){
+      await db.query('UPDATE v2.client_accounts SET city=$2,kennel=$3 WHERE id=$1',[u.id,city,kennel]);
+      // Changing the revision invalidates every previously opened review.
+      const updated=await db.query(`UPDATE v2.client_applications SET id=$1,verified_at=$13,due_at=$14,
+        name=$6,city=$7,kennel=$8,kind=$9,breeds=$10,pet=$11,email=$12,question=$15,
+        reviewer=NULL,reviewer_id=NULL,decided_at=NULL,comment=NULL,status='pending'
+        WHERE user_id=$2 AND epoch=$3 AND identity_version=$4 AND phone=$5 AND id=$16 AND status IN ('pending','clarify')`,
+        [...params,correction]);
+      check(updated.rowCount===1,changed);
+    }else{
+      await db.query(`INSERT INTO v2.client_applications
+        (id,user_id,epoch,identity_version,phone,name,city,kennel,kind,breeds,pet,email,verified_at,due_at,question)
+        VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)`,params);
+    }
+    return {identity};
   }
   async function employees(db,who){
     return (await db.query(`SELECT id,name,id=$1 AS self FROM public.users
@@ -183,29 +221,29 @@ function create({connect,env,archiveService}){
   async function count(session){
     return run(async db=>{
       await staff(db,session,env,true);
-      return (await one(db,"SELECT count(*)::int AS n FROM v2.client_applications WHERE status='pending'")).n;
+      return (await one(db,"SELECT count(*)::int AS n FROM v2.client_applications WHERE status='pending' AND verified_at IS NOT NULL")).n;
     });
   }
   async function list(session){
     return run(async db=>{
       const who=await staff(db,session,env,true),managers=await employees(db,who);
       const rows=(await db.query(`SELECT ${fields},user_id FROM v2.client_applications
-        WHERE status='pending' ORDER BY created_at,id LIMIT 100`)).rows;
+        WHERE status='pending' AND verified_at IS NOT NULL ORDER BY created_at,id LIMIT 100`)).rows;
       return rows.map(row=>({...row,managers,match:possible(row,managers)}));
     });
   }
-  async function decide(session,{id,action,manager,phoneCode,confirmMatch,comment}){
+  async function decide(session,{id,action,manager,confirmMatch,comment}){
     check(ref(id)&&['approve','reject','clarify'].includes(action),changed);
     const result=await run(async db=>{
       const who=await staff(db,session,env,true);
       await db.query('SELECT pg_advisory_xact_lock(915345, 2)');
-      const row=await one(db,"SELECT * FROM v2.client_applications WHERE id=$1 AND status='pending' FOR UPDATE",[id]);
+      const row=await one(db,"SELECT * FROM v2.client_applications WHERE id=$1 AND status='pending' AND verified_at IS NOT NULL FOR UPDATE",[id]);
       check(row,changed);
       if(action!=='approve'){
         const answer=clean(comment,500);
         check(answer,'Укажите вопрос или причину отказа.');
         await db.query(`UPDATE v2.client_applications SET status=$2,reviewer_id=$3,reviewer=$4,
-          decided_at=clock_timestamp(),comment=$5,phone_code=NULL WHERE id=$1`,
+          decided_at=clock_timestamp(),comment=$5 WHERE id=$1`,
           [id,action==='clarify'?'clarify':'rejected',who.id,who.role,answer]);
         return {};
       }
@@ -228,23 +266,17 @@ function create({connect,env,archiveService}){
         'Выберите действующего ответственного менеджера.');
       check(!match?.ambiguous&&(!match||confirmMatch===true),'Проверьте существующую карточку клиента.');
       check(await access.canApprove(db,row),'Проверьте действующий статус и роль клиента.');
-      check(row.attempts<5,'Запросите уточнение анкеты, чтобы получить новый код сверки.');
-      if(!row.phone_code||phoneCode!==row.phone_code){
-        await db.query('UPDATE v2.client_applications SET attempts=attempts+1 WHERE id=$1',[id]);
-        return {error:'Код сверки не совпадает. Уточните код у клиента.'};
-      }
       const subject='u'+row.user_id;
       const decision=await one(db,`UPDATE v2.client_applications SET status='approved',reviewer_id=$2,reviewer=$3,
-        manager=$4,decided_at=clock_timestamp(),verified_at=clock_timestamp(),subject=$5,match_subject=$6,phone_code=NULL
+        manager=$4,decided_at=clock_timestamp(),subject=$5,match_subject=$6
         WHERE id=$1 RETURNING user_id,epoch,identity_version,name,phone,kind,kennel,city,status,manager,reviewer_id,subject,match_subject,verified_at`,
         [id,who.id,who.role,manager,subject,match?.subject]);
       await require('./staffTasks').activated(db,{subject,manager,actor:who.id,applicationId:id});
       return {subject,decision};
     });
-    check(!result.error,result.error);
     if(result.decision)archiveService?.applicationApproved?.(result.decision);
     return result.subject?{subject:result.subject}:{};
   }
-  return {createGuest,profile,submit,list,count,decide};
+  return {createGuest,profile,submit,requestSms,verifySms,list,count,decide};
 }
 module.exports={install,create,fromOrder};

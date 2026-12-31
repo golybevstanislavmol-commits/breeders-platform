@@ -198,7 +198,7 @@ async function board(db,who,at){
     ORDER BY x.starts_at`,args)).rows;
   if(!lead(who))return {tasks,personal,covers};
   const intake=await one(db,`SELECT count(*)::integer AS pending,count(*) FILTER(WHERE due_at<$1)::integer AS overdue
-    FROM v2.client_applications WHERE status='pending'`,[at]);
+    FROM v2.client_applications WHERE status='pending' AND verified_at IS NOT NULL`,[at]);
   return {tasks,personal,covers,intake,staff:await managers(db)};
 }
 

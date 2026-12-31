@@ -1,8 +1,8 @@
 'use strict';
 
 // Optional regression: node --test test/clientIntake.browser.js
-// The real HTTP server, logs, database, queue and checkout are local. No
-// transport is started; a network guard also keeps Chromium on loopback.
+// The HTTP server, database, queue and checkout are local. SMSC requests
+// go to an in-memory inbox. Chromium only has access to loopback.
 const test=require('node:test');
 const assert=require('node:assert/strict');
 const {randomBytes,randomUUID}=require('node:crypto');
@@ -20,7 +20,7 @@ const product={id:32,sku:'22111111',cents:30015,name:'Корм',brand:'BOWL WOW'
 
 async function fixture(t){
   const db=await openMemory();
-  const store=openStore(':memory:',randomBytes(32).toString('base64url'));
+  const key=randomBytes(32).toString('base64url'),store=openStore(':memory:',key);
   let browser,server;
   t.after(async()=>{
     await browser?.close();
@@ -33,7 +33,14 @@ async function fixture(t){
   // in-memory DB. PGlite has one client so transactions must be serialized.
   const url='postgresql://test:unused@postgres-gegq.railway.internal:5432/ligalap_v2';
   const env={SHADOW_SOURCE_URL:url,SHADOW_LIVE_URL:url,SHADOW_MODE:'mirror',SHADOW_PHONE:phone(1),
+    SHADOW_KEY:key,V2_SMSC_LOGIN:'local',V2_SMSC_PASSWORD:randomUUID(),V2_SMSC_SENDER:'LigaLap',
     V2_ORDER_MODE:'prepared',SHADOW_PICKUP_WAREHOUSES:JSON.stringify({[warehouse]:randomUUID()})};
+  const sms=[];
+  async function smsRequest(url,{method,body}){
+    const fields=new URLSearchParams(body);
+    sms.push({url:String(url),method,phone:fields.get('phones'),sender:fields.get('sender'),text:fields.get('mes')});
+    return Response.json({cnt:1,id:sms.length});
+  }
   let tail=Promise.resolve();
   const connect=fn=>{
     const job=tail.then(()=>fn(db));
@@ -59,12 +66,14 @@ async function fixture(t){
     (100,5,'[]','',100,'{"kind":"owner"}')`);
   await db.query("INSERT INTO settings(key,value) VALUES('checkout',$1)",[JSON.stringify({
     courier:true,courier_price:250,pickup:true,pickup_locations:[{...point,enabled:true}]})]);
+  await db.query("INSERT INTO settings(key,value) VALUES('sms_templates',$1)",
+    [JSON.stringify({register:'ЛигаЛап. Регистрация {code}'})]);
   const p=product;
   await db.query(`INSERT INTO products(id,sku,name,brand,pack,active,price,onec_ref,onec_pack,onec_units)
     VALUES($1,$2,$3,$4,$5,true,$6,$7,$8,1)`,[p.id,p.sku,p.name,p.brand,p.pack,p.cents/100,p.onec_ref,p.onec_pack]);
   const snapshot=require('../catalog').build({source:'local',readOnly:true,expected:1,rows:[p],excluded:[]},'local',Date.now());
   const history=require('../historySync').create(store,env,{read,direct:{refresh:async report=>report}});
-  const orders=await require('../v2Runtime').create(env,{connect,archiveService:history,store});
+  const orders=await require('../v2Runtime').create(env,{connect,archiveService:history,store,smsRequest});
   await history.refresh();
   assert.equal(history.state(),'ready');
   assert.equal(orders.health().enabled,false);
@@ -111,7 +120,7 @@ async function fixture(t){
     });
     return active;
   }
-  return {page,password,history,store,errors,one:async(sql,args)=>connect(async db=>(await db.query(sql,args)).rows[0])};
+  return {page,password,history,store,errors,sms,one:async(sql,args)=>connect(async db=>(await db.query(sql,args)).rows[0])};
 }
 
 async function fits(page){
@@ -119,10 +128,10 @@ async function fits(page){
   assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),
     'Страница шире экрана '+new URL(page.url()).pathname+' '+page.viewportSize().width);
 }
-async function navigate(page,selector){
+async function navigate(page,selector,status=200){
   const control=typeof selector==='string'?page.locator(selector):selector;
   const [response]=await Promise.all([page.waitForNavigation(),control.click()]);
-  assert.equal(response.status(),200,'Переход '+new URL(response.url()).pathname);
+  assert.equal(response.status(),status,'Переход '+new URL(response.url()).pathname);
 }
 async function login(page,number,password){
   await page.goto('/login');
@@ -133,7 +142,7 @@ async function login(page,number,password){
 }
 
 test('Покупатели V2 в браузере',async t=>{
-  const {page,password,history,store,errors,one}=await fixture(t);
+  const {page,password,history,store,errors,one,sms}=await fixture(t);
   for(const width of [390,1440])await t.test('Менеджер оформляет заказ с ценами новому покупателю · '+width,async()=>{
     const manager=await page(width);
     await login(manager,phone(2),password);
@@ -170,6 +179,7 @@ test('Покупатели V2 в браузере',async t=>{
     assert.equal(record.buyerSubject,'u'+card.id);
     assert.equal(history.current().cards.get(card.id).name,name);
     assert.equal(history.current().users.has(card.id),false);
+    assert.equal(sms.length,0);
     await manager.goto(base+'/new');
     await by('#df-client').fill(customer);
     await by('#df-create').click();
@@ -178,7 +188,7 @@ test('Покупатели V2 в браузере',async t=>{
     await manager.close();
     assert.deepEqual(errors,[]);
   });
-  for(const width of [390,1440])await t.test('Анкета на сайте, активация и первый звонок · '+width,async()=>{
+  for(const width of [390,1440])await t.test('Анкета на сайте, СМС, активация и первый звонок · '+width,async()=>{
     const applicant=await page(width),lead=await page(width),manager=await page(width);
     const mobile=width===390,kind=mobile?'owner':'breeder',assigned=mobile?2:3;
     const customer=phone(width+100),name=mobile?'Владелец мобильный':'Заводчик настольный';
@@ -193,9 +203,44 @@ test('Покупатели V2 в браузере',async t=>{
     for(const [field,value] of Object.entries(input))await form.locator('[name='+field+']').fill(value);
     await form.locator('[name=consent]').check();
     await fits(applicant);
+    const sent=sms.length;
     await navigate(applicant,form.locator('button[value=submit]'));
-    const code=(await applicant.locator('.cab-phone-code strong').innerText()).trim();
-    assert.match(code,/^[0-9]{6}$/);
+    assert.equal(new URL(applicant.url()).pathname,'/application');
+    assert.equal(sms.length,sent+1);
+    const message=sms[sent];
+    assert.equal(message.url,'https://smsc.ru/sys/send.php');
+    assert.equal(message.method,'POST');
+    assert.equal(message.phone,customer.slice(1));
+    assert.equal(message.sender,'LigaLap');
+    const code=message.text.match(/^ЛигаЛап\. Регистрация (\d{6})$/u)?.[1];
+    assert.ok(code,'Используется шаблон СМС для регистрации');
+    const otp=applicant.locator('[name=code][autocomplete=one-time-code]');
+    const verify=applicant.locator('button[value=verifySms]');
+    const unregistered=async()=>{
+      assert.equal(await otp.isVisible(),true);
+      assert.equal(await one('SELECT 1 FROM v2.client_accounts WHERE phone=$1',[customer]),undefined);
+      assert.equal(await one('SELECT 1 FROM v2.client_applications WHERE phone=$1',[customer]),undefined);
+      assert.ok(!(await applicant.locator('body').innerText()).includes(code));
+    };
+    await unregistered();
+    assert.equal(await applicant.locator('button[value=cancelSms]').isVisible(),true);
+    await fits(applicant);
+    assert.equal((await applicant.reload()).status(),200);
+    await navigate(applicant,'button[value=resendSms]',429);
+    await unregistered();
+    assert.equal(sms.length,sent+1);
+    await otp.fill(code==='000000'?'000001':'000000');
+    await navigate(applicant,verify,400);
+    await unregistered();
+    assert.equal(await applicant.locator('form [role=alert]').isVisible(),true);
+    await otp.fill(code);
+    await navigate(applicant,verify);
+    assert.equal(sms.length,sent+1);
+    assert.equal(await otp.count(),0);
+    assert.match(await applicant.locator('body').innerText(),/Телефон подтверждён/);
+    assert.ok(await one(`SELECT 1 FROM v2.client_applications a JOIN v2.client_accounts c
+      ON c.id=a.user_id AND c.phone=a.phone WHERE a.phone=$1 AND a.verified_at IS NOT NULL
+      AND a.status='pending'`,[customer]));
     await fits(applicant);
     assert.equal((await applicant.goto('/catalog')).status(),403);
     assert.equal((await applicant.goto('/cart')).status(),403);
@@ -209,17 +254,15 @@ test('Покупатели V2 в браузере',async t=>{
     const request=lead.locator('.cab-request').filter({hasText:name});
     assert.ok((await request.innerText()).includes(input.question));
     assert.ok(!(await request.innerText()).includes(email));
-    assert.equal(await request.locator('[name=phoneCode]').inputValue(),'');
+    assert.equal(await request.locator('[name=phoneCode]').count(),0);
     await request.locator('select[name=manager]').selectOption(String(assigned));
-    await request.locator('[name=phoneCode]').fill(code);
     await fits(lead);
     await navigate(lead,request.locator('button[value=approve]'));
     assert.equal(new URL(lead.url()).pathname,'/tasks');
     const task=page=>page.locator('article[data-task]').filter({hasText:name});
     assert.equal(await task(lead).count(),1);
     await fits(lead);
-    const record=await one("SELECT subject,user_id,manager,phone_code FROM v2.client_applications WHERE phone=$1 AND status='approved'",[customer]);
-    assert.equal(record.phone_code,null);
+    const record=await one("SELECT subject,user_id,manager FROM v2.client_applications WHERE phone=$1 AND status='approved'",[customer]);
     assert.equal(record.manager,assigned);
     function checkProfile(){
       const index=history.current(),user=index.users.get(record.user_id);

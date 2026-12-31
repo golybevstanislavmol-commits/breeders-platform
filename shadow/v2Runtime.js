@@ -2,6 +2,7 @@
 
 const database=require('./v2Database');
 const ledger=require('./v2Ledger');
+const registrationSms=require('./registrationSms');
 const orderWriter=require('./v2Orders');
 const receipts=require('./v2Receipts');
 const {forCheckout}=require('./catalog');
@@ -17,7 +18,7 @@ function onecSettings(env){
     V2_ONEC_VAT_RATES:env.V2_ONEC_VAT_RATES||env.SHADOW_VAT_RATES};
 }
 
-async function create(env,{archiveService,store,connect=work=>database.connect(env,work),
+async function create(env,{archiveService,store,smsRequest,connect=work=>database.connect(env,work),
   onecApi=require('./v2Onec'),bankApi=require('./v2Bank')}={}){
   if(database.mode(env)!=='v2')throw Error('V2_CONFIG');
   // The V2-only service can run indefinitely on its own DB before cutover.
@@ -44,6 +45,7 @@ async function create(env,{archiveService,store,connect=work=>database.connect(e
       await onecApi.install(db);
       await bankApi.install(db);
       await ledger.installChanges(db);
+      await registrationSms.prune(db);
     });
     await report(db);
   });
@@ -98,8 +100,9 @@ async function create(env,{archiveService,store,connect=work=>database.connect(e
     return connect(db=>changes.save(db,{...ctx,archiveService,...(snapshot&&{packages:forCheckout(snapshot)})},env));
   }
   const payment=ctx=>last.enabled?paymentPage(ctx,connect,bank):ctx.send(404);
-  const intake=require('./clientIntake').create({connect,env,archiveService});
+  const sms=registrationSms.create({connect,env,request:smsRequest});
+  const intake=require('./clientIntake').create({connect,env,archiveService,sms});
   const tasks=require('./staffTasks').create({connect,env,archiveService,store});
-  return {intake,tasks,start,health:()=>({...last,inspection}),submit,staffHistory,buyerHistory,receipt,payment,loadChange,saveChange};
+  return {intake,sms,tasks,start,health:()=>({...last,inspection}),submit,staffHistory,buyerHistory,receipt,payment,loadChange,saveChange};
 }
 module.exports={create};

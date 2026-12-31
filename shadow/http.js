@@ -103,7 +103,7 @@ function web({store,desk,logistics,history,status,catalog=()=>null,photos,audit=
       mirror:!training, source:s.source, readOnly:!!s.readOnly,
       ...(s.independent&&{independent:true,importedAt:s.importedAt,accountLogin:!!liveAccess}),
       ...(s.transfer&&{transfer:s.transfer}),
-      ...(orders&&{exchange:orders.health()}),
+      ...(orders&&{exchange:orders.health(),registrationSms:!!orders.sms?.enabled}),
       ...(sites&&{sites:sites.health()}),
       owner:s.owner===true, populated:s.count>0,
       complete:!!s.syncedAt&&s.matched===true, syncedAt:s.syncedAt,
@@ -266,6 +266,10 @@ function web({store,desk,logistics,history,status,catalog=()=>null,photos,audit=
         if(!s.readOnly||!s.matched||!r||r.stamp!==s.syncedAt)return send(503);
         return send(200,JSON.stringify(require('./replay').summary(r)),'application/json');
       }
+      if(path==='/ready'&&req.headers['x-registration-check']==='smsc'&&orders?.sms?.checkAccess){
+        const authenticated=await orders.sms.checkAccess();
+        return send(200,JSON.stringify({enabled:orders.sms.enabled,authenticated}),'application/json');
+      }
       return send(200,JSON.stringify(readiness()),'application/json');
     }
     if(!secure&&publicHost)return send(403);
@@ -355,6 +359,95 @@ function web({store,desk,logistics,history,status,catalog=()=>null,photos,audit=
     if(query&&(path.length>3500||query.getAll('kind').length>1||(query.has('kind')&&!catalogRole(query.get('kind')))))return send(400);
     const manager=!!checkout&&(path===v2.base||!post&&path===v2.base+'/new'||post&&path==='/search'&&b.manager==='1');
     const link=!training&&!post&&path.match(/^\/roles\/([a-z]+)$/)?.[1];
+    // Both entry points use the same SMS flow after their usual CSRF checks.
+    // The opaque challenge ID is useless without the original browser binding.
+    function registration(binding,csrf,current=()=>true){
+      const key=secure?'__Host-ll_registration':'ll_registration';
+      const id=(req.headers.cookie||'').split(/;\s*/).find(s=>s.startsWith(key+'='))?.slice(key.length+1);
+      const input={id,binding,identity:session?.identity.version??null};
+      const address=secure&&req.headers['x-real-ip'];
+      const ip=require('node:net').isIP(address)?address:req.socket.remoteAddress;
+      const saveCookie=value=>res.appendHeader('Set-Cookie',key+'='+value+
+        '; Path=/; HttpOnly; SameSite=Strict; Max-Age='+(value?600:0)+(secure?'; Secure':''));
+      function begin({id}){
+        saveCookie(id);
+        return redirect('/application');
+      }
+      function existing(){
+        return send(200,views.frame('Вступление в клуб',views.html`<section class="panel cab-application">
+          <h1>Вход в клуб</h1><p>Если у вас уже есть кабинет, войдите с прежним паролем и проверьте статус анкеты.</p>
+          <a href="/login">К странице входа</a></section>`));
+      }
+      function failure(e,status){
+        const message=e.public?e.message:'Не удалось обработать заявку. Попробуйте позже.';
+        return send(e.public?e.status||status:503,views.frame('Заявка',views.html`<section class="panel cab-application">
+          <p role="alert">${message}</p><a href="/application">Вернуться к анкете</a></section>`));
+      }
+      async function submit(data,notification){
+        const revision=notification?.revision();
+        submitting++;
+        try{
+          const result=await intake.submit(data,session||null,{binding,ip,contactRevision:revision});
+          if(!current())return send(403);
+          if(result.challenge)return begin(result.challenge);
+          if(!session)return existing();
+          notification?.set(data.email,revision);
+          return redirect('/application');
+        }catch(e){return failure(e,session?409:422)}
+        finally{submitting--}
+      }
+      async function handle(notification){
+        const action=b?.action;
+        if(post&&action==='sendSms'){
+          if(!session)return send(403);
+          if(Object.keys(b).some(k=>!['action','token'].includes(k)))return send(422);
+          try{
+            const {challenge}=await intake.requestSms(session,{binding,ip});
+            return current()?begin(challenge):send(403);
+          }catch(e){return failure(e,409)}
+        }
+        if(post){
+          if(!id||b.challenge!==id)return send(409,'Откройте анкету заново.','text/plain');
+          const allowed=['action','token','challenge'];
+          if(action==='verifySms')allowed.push('code');
+          if(Object.keys(b).some(k=>!allowed.includes(k)))return send(422);
+        }
+        let error;
+        if(post)try{
+          if(action==='resendSms'){
+            const challenge=await orders.sms.resend({...input,ip});
+            return current()?begin(challenge):send(403);
+          }
+          if(action==='cancelSms'){
+            await orders.sms.cancel(input);
+            saveCookie('');
+            return redirect('/application');
+          }
+          const result=await intake.verifySms({id,binding,code:b.code},session||null);
+          if(!current())return send(403);
+          saveCookie('');
+          if(session){
+            if(result.contactRevision)notification?.set(result.email,result.contactRevision);
+            return redirect('/application');
+          }
+          return result.identity?enter(result.identity,'/application'):existing();
+        }catch(e){error=e}
+        try{
+          const challenge=await orders.sms.read(input);
+          if(!current())return send(403);
+          if(challenge)return require('./cabinets').smsChallenge({session,challenge,token:csrf,send,
+            status:error?(error.public?error.status||409:503):200,
+            error:error&&(error.public?error.message:'Не удалось проверить код. Попробуйте ещё раз.')});
+        }catch(e){
+          if(e.status!==409)return failure(error||e,409);
+          error??=e;
+        }
+        saveCookie('');
+        if(!post)return redirect('/application');
+        return error?failure(error,409):send(409);
+      }
+      return {submit,handle,active:post?['verifySms','resendSms','cancelSms','sendSms'].includes(b.action):!!id};
+    }
     if(intake&&!session&&path==='/application'){
       // Public application challenges never grant an authenticated session.
       // An invitation only preselects a role.
@@ -372,18 +465,8 @@ function web({store,desk,logistics,history,status,catalog=()=>null,photos,audit=
       }else if(!fresh){
         res.setHeader('Set-Cookie',key+'='+challenge+'; Path=/; HttpOnly; SameSite=Strict; Max-Age=3600'+(secure?'; Secure':''));
       }
-      const submit=async data=>{
-        submitting++;
-        try{
-          const submitted=await intake.submit(data,null);
-          if(submitted?.identity)return enter(submitted.identity,'/application');
-        }catch(e){return send(e.public?422:503,e.public?e.message:'Не удалось отправить заявку. Попробуйте позже.','text/plain')}
-        finally{submitting--}
-        // Never identify a previous account or disclose its data.
-        return send(200,views.frame('Вступление в клуб',views.html`<section class="panel cab-application">
-          <h1>Спасибо за заявку!</h1><p>Если у вас уже есть кабинет, войдите с прежним паролем и проверьте статус анкеты.</p>
-          <a href="/login">К странице входа</a></section>`));
-      };
+      const {submit,active,handle}=registration(challenge,csrf);
+      if(active)return handle();
       return require('./cabinets').application({session:{token:csrf,intended:invited?'owner':null},
         applicationBox:{anonymous:true,get:()=>null,submit},post,b,send,redirect,phoneNonce:scriptNonce()});
     }
@@ -403,7 +486,7 @@ function web({store,desk,logistics,history,status,catalog=()=>null,photos,audit=
     function enter(identity,destination){
       const id=token(),role=identity.role,expires=clock()+sessions.ttl;
       sessions.set(id,{origin,identity,role,token:token(),expires,profile:{}});
-      res.setHeader('Set-Cookie',cookie(id,maxAge));
+      res.appendHeader('Set-Cookie',cookie(id,maxAge));
       return redirect(destination||roles.home(role));
     }
     if(post&&path==='/login'){
@@ -586,14 +669,8 @@ function web({store,desk,logistics,history,status,catalog=()=>null,photos,audit=
         try{contact=await intake.profile(session)}
         catch(e){return send(e.public?409:503,e.public?e.message:'Не удалось открыть заявку. Попробуйте позже.','text/plain')}
         if(!stillOpen()||!contact?.phone)return send(403);
-        applicationBox={get:()=>contact.application,profile:contact,submit:async(data,notification)=>{
-          const revision=notification?.revision();
-          try{await intake.submit(data,session)}
-          catch(e){return send(e.public?409:503,e.public?e.message:'Не удалось отправить заявку. Попробуйте позже.','text/plain')}
-          if(!stillOpen())return send(403);
-          notification?.set(data.email,revision);
-          return redirect('/application');
-        }};
+        const {submit,active,handle}=registration(sid,session.token,stillOpen);
+        applicationBox={get:()=>contact.application,profile:contact,submit,verification:active&&handle};
       }else if(!activeReviewer){
         applicationBox=accounts.applicationBox(session.identity,session.identity.live?(session.application??={}):session.application);
       }
@@ -744,6 +821,7 @@ function web({store,desk,logistics,history,status,catalog=()=>null,photos,audit=
         res.setHeader('Referrer-Policy','no-referrer');
         productPhotos=true;
       }
+      if(path==='/application'&&applicationBox?.verification)return applicationBox.verification(notification);
       if(path==='/application')return require('./cabinets').application({session:invited?{...profile,intended:'owner'}:profile,post,b,send,redirect,applicationBox,notification});
       if(path==='/profile'&&roles.manager(role)){
         let options;

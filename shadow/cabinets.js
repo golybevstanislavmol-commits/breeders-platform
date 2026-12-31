@@ -130,9 +130,7 @@ function applicationDetails(submitted,sessionOnly=false,live=false){
       <li>${icon(submitted.status==='pending'?'clock-3':'circle-check')} Проверка менеджером</li>
       <li>${icon(submitted.status==='pending'?'file-text':'circle-check')} Решение по заявке</li>
     </ol>`}
-    ${live&&submitted.status==='pending'&&html`<p>Каталог и покупки откроются после активации. Главный менеджер позвонит вам, чтобы подтвердить номер телефона.</p>
-      ${submitted.phoneCode&&html`<div class="cab-phone-code">Код сверки анкеты<strong>${submitted.phoneCode}</strong>
-        <small>Во время звонка назовите только эти шесть цифр. Пароль и коды входа держите в секрете.</small></div>`}`}
+    ${live&&submitted.status==='pending'&&submitted.verified_at&&html`<p>Телефон подтверждён. Каталог и покупки откроются после активации аккаунта главным менеджером.</p>`}
     ${profileDetails(submitted,live?'applicant':'preview')}
     ${submitted.status==='rejected'&&html`<p class="ll-hint">${submitted.comment||clarifications[submitted.reason]||clarifications.general}</p>`}
     ${!sessionOnly&&!live&&html`<p>Решение по заявке не меняет права доступа и условия заказов.</p>`}`;
@@ -168,16 +166,13 @@ function requestCard(row,token){
         ${match.ambiguous&&html`<p>Для активации нужно уточнить, кому принадлежит номер. Передайте совпадения администратору.</p>`}
       </aside>`}
     </div><div>
-      ${!match?.ambiguous&&html`<form method="post" action="/applications" class="cab-activate">${key}
+      <p class="tag ${row.verified_at?'ready':'warn'}">${row.verified_at?'Телефон подтверждён по СМС':'Ожидаем подтверждения телефона'}</p>
+      ${row.verified_at&&!match?.ambiguous&&html`<form method="post" action="/applications" class="cab-activate">${key}
         ${fixed?html`<input type="hidden" name="manager" value="${match.managerId}"><p>Клиент останется у своего менеджера.</p>`:
           html`<label>Ответственный менеджер<select name="manager" required>
             <option value="">Выберите сотрудника</option>
             ${managers.map(m=>html`<option value="${m.id}" ${m.id===row.manager&&'selected'}>${m.self?'Оставить себе · ':''}${m.name}</option>`)}
           </select></label>`}
-        <label>Код сверки анкеты
-          <small>Позвоните клиенту по указанному номеру. Попросите назвать код из раздела «Моя заявка».</small>
-          <input type="text" inputmode="numeric" name="phoneCode" required pattern="[0-9]{6}" maxlength="6" placeholder="6 цифр" autocomplete="off">
-        </label>
         ${subject&&html`<label class="cab-consent"><input name="confirmMatch" required type="checkbox" value="yes">
           Данные сверены. Связать с найденной карточкой и её историей</label>`}
         <button name="action" value="approve">${fixed?'Активировать аккаунт':'Активировать и назначить'}</button>
@@ -196,20 +191,18 @@ function requestCard(row,token){
   </article>`;
 }
 
-// An application code is only displayed to the signed-in applicant.
-// Staff submit it for verification together with the selected manager.
 function reviewLive({session,post,b,send,redirect,intake,current}){
   if(!['admin','lead'].includes(session.role))return send(403);
   if(post){
     if(!require('../src/onec/identity').guid(b.id)||!['approve','clarify','reject'].includes(b.action))return send(422);
     const approve=b.action==='approve';
-    const allowed=approve?['manager','phoneCode','confirmMatch']:['comment'];
+    const allowed=approve?['manager','confirmMatch']:['comment'];
     if(Object.keys(b).some(k=>!['token','id','action',...allowed].includes(k)))return send(422);
-    if(approve&&(!/^[1-9]\d{0,9}$/.test(b.manager)||!/^[0-9]{6}$/.test(b.phoneCode)||
+    if(approve&&(!/^[1-9]\d{0,9}$/.test(b.manager)||
       b.confirmMatch!==undefined&&b.confirmMatch!=='yes'))return send(422);
     const comment=note(b.comment);
     if(!approve&&(!comment||invalidNote(comment)))return send(422,'Укажите вопрос или причину отказа до 500 символов.','text/plain');
-    const decision=approve?{manager:Number(b.manager),phoneCode:b.phoneCode,confirmMatch:b.confirmMatch==='yes'}:{comment};
+    const decision=approve?{manager:Number(b.manager),confirmMatch:b.confirmMatch==='yes'}:{comment};
     return intake.decide(session,{id:b.id,action:b.action,...decision}).then(result=>{
       if(!current())return send(403);
       if(approve&&!/^[uc][1-9]\d{0,9}$/.test(result?.subject))return send(409);
@@ -259,12 +252,55 @@ function reviewApplication({session,post,b,send,redirect,applicationBox,intake,c
   return render(submitted?[submitted]:[]);
 }
 
+const smsTime=new Intl.DateTimeFormat('ru-RU',{timeStyle:'medium',timeZone:'Europe/Moscow'});
+function smsChallenge({challenge,token,error,status=200,send,session}){
+  const {id,phone,expiresAt,resendAt}=challenge;
+  const key=html`${tokenField(token)}<input type="hidden" name="challenge" value="${id}">`;
+  return send(status,frame('Подтверждение телефона',html`<div class="cab-application cab-sms">
+    <h1>Подтвердите телефон</h1>
+    <section class="panel">
+      <p>Отправили СМС на номер <strong>+7 ••• ••• ${phone.slice(-4)}</strong>.</p>
+      <form method="post" action="/application">${key}
+        ${error&&html`<p role="alert" id="sms-error">${error}</p>`}
+        <label>Код из СМС
+          <input type="text" name="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}"
+            maxlength="6" required placeholder="6 цифр" aria-describedby="${error?'sms-error sms-hint':'sms-hint'}">
+        </label>
+        <small id="sms-hint">Код действует до ${smsTime.format(expiresAt)} МСК. Никому его не сообщайте.</small>
+        <button name="action" value="verifySms">Подтвердить телефон</button>
+      </form>
+      <form method="post" action="/application">${key}
+        <small>Повторная отправка доступна с ${smsTime.format(resendAt)} МСК.</small>
+        <button class="quiet" name="action" value="resendSms">Отправить код ещё раз</button>
+        <button class="quiet" name="action" value="cancelSms">${session?'Вернуться к анкете':'Изменить номер'}</button>
+      </form>
+    </section>
+  </div>`,session?.token,false,session?.role,{},'apply'));
+}
+
 function application({session,post,b,send,redirect,applicationBox,notification,phoneNonce}){
   b??={};
   const {anonymous,profile,submit}=applicationBox||{};
   if(!anonymous&&session.role!=='applicant')return send(403);
   const submitted=applicationBox.get();
   const sessionOnly=applicationBox.sessionOnly;
+  const token=tokenField(session.token);
+  // Older applications may have been sent before confirmation by SMS was available.
+  if(profile&&submitted&&!submitted.verified_at&&['pending','clarify'].includes(submitted.status)){
+    if(post)return send(409,'Сначала подтвердите номер телефона.','text/plain');
+    return send(200,frame('Моя заявка',html`<div class="cab-application">
+      <h1>Моя заявка</h1>
+      <section class="panel">
+        <h2>Подтвердите телефон</h2>
+        <p>После подтверждения номера по СМС менеджер сможет рассмотреть анкету. Каталог откроется после активации аккаунта.</p>
+        ${profileDetails(submitted,'applicant')}
+        <form method="post" action="/application">${token}
+          <div class="actions"><button name="action" value="sendSms">Получить код по СМС</button></div>
+        </form>
+      </section>
+    </div>`,session.token,false,session.role));
+  }
+  const needsSms=!!submit&&!submitted;
   // Never display a private notification address in staff review.
   const correcting=!sessionOnly&&(submit?submitted?.status==='clarify':submitted?.status==='rejected');
   const editing=!!profile&&submitted?.status==='pending';
@@ -297,7 +333,7 @@ function application({session,post,b,send,redirect,applicationBox,notification,p
     const parsed=notificationEmail.parse(email);
     const number=submit&&require('./deskPhone').normalize(phone);
     if(submit&&(!name||name.length>120||/[<>\p{Cc}\p{Cf}]/u.test(name)))error='Укажите имя и фамилию.';
-    else if(submit&&!number)error='Укажите номер телефона с кодом +7 и десятью цифрами.';
+    else if(submit&&!require('../src/phones').mobile(number))error='Укажите российский мобильный номер в формате +7 (9XX) XXX-XX-XX.';
     else if(anonymous&&(!b.password||b.password.trim().length<8))
       error='Введите не менее 8 символов без учёта пробелов по краям.';
     else if(anonymous&&Buffer.byteLength(b.password)>72)
@@ -319,18 +355,18 @@ function application({session,post,b,send,redirect,applicationBox,notification,p
       return redirect('/application');
     }
   }
-  const token=tokenField(session.token);
   const details=submitted&&!correcting&&html`<section class="panel">
     ${applicationDetails(submitted,sessionOnly,!!submit)}
     ${!sessionOnly&&!submit&&submitted.status==='pending'&&html`<p>Решение появится на этой странице.</p>`}
     ${!submit&&html`<form method="post" action="/application">${token}<div class="actions">
       <button class="quiet" name="action" value="reset">Сбросить и заполнить заново</button></div></form>`}
   </section>`;
+  const submitLabel=sessionOnly?'Сохранить черновик':needsSms?'Получить код по СМС':
+    correcting?'Отправить повторно':editing?'Сохранить изменения':'Подать заявку';
   const editor=(!details||editing)&&html`
       <form class="panel" method="post" action="/application" autocomplete="off">${token}
         ${error&&html`<p role="alert">${error}</p>`}
         ${editable&&html`<input type="hidden" name="correction" value="${submitted.id}">`}
-        ${editing&&html`<p>После сохранения появится новый код сверки.</p>`}
         ${fixed?html`${!editing&&html`<p>Роль · ${kinds[fixed]}</p>`}<input type="hidden" name="kind" value="${fixed}">`:choice('kind','Кто вы?',kinds,data.kind)}
         ${submit&&(!editing||!lockedName)&&html`<label>Имя и фамилия<input type="text" ${lockedName?'readonly':html`name="name" required autocomplete="name"`}
           value="${name}" maxlength="120"></label>`}
@@ -351,19 +387,19 @@ function application({session,post,b,send,redirect,applicationBox,notification,p
         </label>`}
         ${submit&&html`<label class="cab-consent"><input type="checkbox" required name="consent" value="yes" ${b.consent==='yes'&&'checked'}>
           Согласен на обработку персональных данных для рассмотрения заявки и связи со мной</label>`}
-        <div class="actions"><button name="action" value="submit">${sessionOnly?'Сохранить черновик':correcting?'Отправить повторно':editing?'Сохранить изменения':'Подать заявку'}</button></div>
+        <div class="actions"><button name="action" value="submit">${submitLabel}</button></div>
       </form>`;
   return send(error?422:200,frame('Вступление в клуб',html`<div class="cab-application">
     <h1>${submitted?"Моя заявка":"Вступление в клуб"}</h1>
     ${sessionOnly&&html`<p>Черновик доступен до выхода из кабинета. Анкета не отправляется менеджеру.</p>`}
     ${correcting&&html`<p role="status" class="ll-hint">${submit?'Нужно уточнение':'Отклонена'} · ${roles.title(submitted.reviewer)}.
       ${submitted.comment||clarifications[submitted.reason]||clarifications.general} Исправьте анкету и отправьте её повторно.</p>`}
-    ${details||html`${anonymous?html`<p>После отправки откроется личный кабинет. Менеджер позвонит вам для проверки анкеты. Каталог будет доступен после активации.</p>
-      <p>Уже есть кабинет? <a href="/login">Войти</a></p>`:html`<p>Укажите город, вид питомца и породу.</p>`}`}
+    ${details||(needsSms?html`<p>Заполните анкету и подтвердите телефон кодом из СМС. Каталог и покупки откроются после активации аккаунта главным менеджером.</p>
+      ${anonymous&&html`<p>Уже есть кабинет? <a href="/login">Войти</a></p>`}`:html`<p>Укажите город, вид питомца и породу.</p>`)}
     ${editing?html`<details class="panel cab-edit" ${error&&'open'}>
       <summary>Изменить анкету или задать вопрос</summary>${editor}</details>`:editor}
     ${anonymous&&phoneMask(phoneNonce)}
   </div>`,anonymous?undefined:session.token,false,anonymous?undefined:'applicant'));
 }
 
-module.exports={feed,summary,team,application,reviewApplication};
+module.exports={feed,summary,team,application,reviewApplication,smsChallenge};

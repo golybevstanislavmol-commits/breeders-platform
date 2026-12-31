@@ -36,8 +36,13 @@
 .cab-application .cab-consent input {width:20px; height:20px; min-height:0; padding:0; margin:0; flex:none; accent-color:var(--accent)}
 .cab-application form:has(input[name="kind"][value="owner"]:checked) .cab-kennel {display:none}
 .cab-application input[readonly] {background:var(--soft); border-color:transparent; color:var(--muted)}
-.cab-phone-code {margin-top:1rem; background:var(--soft); border-radius:12px; padding:1rem; font-weight:650}
-.cab-phone-code strong {display:block; font-size:1.75rem; letter-spacing:.18em; font-variant-numeric:tabular-nums}
+.ll-page .cab-application.cab-sms {max-width:29rem}
+.cab-sms form {display:grid; gap:.75rem; margin-top:1rem}
+.cab-sms :is(label,p) {margin:0}
+.cab-sms strong {white-space:nowrap}
+.cab-sms input {text-align:center; font-size:1.4rem; font-variant-numeric:tabular-nums}
+.cab-sms input:not(:placeholder-shown) {letter-spacing:.25em}
+.cab-sms [role="alert"] {color:#9f381c}
 .cab-question {white-space:pre-wrap; margin-top:1rem}
 .cab-question strong {display:block}
 .cab-edit[open] summary {margin-bottom:1rem}
@@ -45,7 +50,6 @@
 .cab-request .cab-columns {row-gap:.75rem}
 .cab-request .ll-hint {margin-top:1rem}
 .cab-activate button {margin-top:1rem}
-.cab-activate input[name="phoneCode"]:not(:placeholder-shown) {letter-spacing:.15em}
 .cab-decision {margin-top:.75rem}
 .cab-decision summary {padding-block:.6rem}
 .cab-decision button.cab-decline {color:#a12d22}

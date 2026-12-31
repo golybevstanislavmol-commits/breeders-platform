@@ -1,11 +1,10 @@
 const { createHash } = require('node:crypto');
-const { pool } = require('./db');
 const text = require('../public/smsText');
 
 const standard = 'Кот Матрос. Код {code}. Никому не сообщайте.';
 const purposes = ['register', 'recover', 'archive'];
 
-async function load(db = pool) {
+async function load(db = require('./db').pool) {
   const { rows: [row] } = await db.query("SELECT value FROM settings WHERE key='sms_templates'");
   const raw = row?.value;
   const revision = createHash('sha256').update(raw ?? '').digest('hex');
@@ -19,7 +18,7 @@ async function load(db = pool) {
 }
 
 // Сохраняем три текста вместе. Устаревшая вкладка не затрёт чужую правку.
-async function save(templates, revision, db = pool) {
+async function save(templates, revision, db = require('./db').pool) {
   if (purposes.some(key => text.error(templates[key]))) throw Error('Некорректный шаблон СМС');
   const current = await load(db);
   if (current.revision !== revision) return false;
@@ -31,7 +30,7 @@ async function save(templates, revision, db = pool) {
   return r.rowCount === 1;
 }
 
-async function message(purpose, code, db = pool) {
+async function message(purpose, code, db) {
   if (!purposes.includes(purpose) || !/^\d{6}$/.test(code)) throw Error('Проверьте назначение СМС и код');
   const { templates } = await load(db);
   return text.format(templates[purpose], code);

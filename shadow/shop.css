@@ -121,3 +121,8 @@
 .shop-repeat-plan strong,.shop-repeat-plan small {display:block;margin-top:.25rem}
 .shop-repeat-missing {padding:.6rem .8rem;margin:.5rem 0;background:#fff5e6;color:#764010;border-radius:.6rem}
 .shop-repeat-missing ul {margin:.2rem 0 0;padding-left:1.2rem}
+.shop-repeat-pending {margin:.5rem 0;background:#eaf6fc;color:#164564;border-radius:.6rem;padding:.6rem .85rem}
+.shop-repeat-pending ul {margin:.3rem 0;padding-left:1.2rem}
+.shop-pending {color:#135a7e;font-weight:700}
+.shop-pending small {display:block;font-weight:500}
+.shop-awaiting>small {line-height:1.4;color:var(--deep,#174363)}

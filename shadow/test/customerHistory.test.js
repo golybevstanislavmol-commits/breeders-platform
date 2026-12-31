@@ -186,7 +186,9 @@ test('Замена открывает каталог только с публи�
 test('CJM 27. Смешанный повтор показывает итог до переноса, разделяет фасовки и допускает отмену удаления',async()=>{
   const {session,doc,row,go}=fixture('breeder');
   const big={...row,id:12,sku:'T-12',pack:'10 кг',cents:300000,onec_pack:randomUUID()};
-  const snapshot=build({readOnly:true,source:'test',expected:2,rows:[row,big]},'test',Date.now());
+  const bag={...row,id:13,sku:'34100028',pack:'упак (шт)',unpriced:true,cents:null,
+    name:'Товар без цены 17 кг (упак (шт))',onec_pack:randomUUID()};
+  const snapshot=build({readOnly:true,source:'test',expected:2,rows:[row,big],excluded:[bag]},'test',Date.now());
   const open=(path,b,ref)=>go(path,b,ref,{snapshot});
   const pack=snapshot.products.find(p=>p.id===12);
   doc.reorder=[{...doc.reorder[0],qty:1},{p:pack,qty:1,name:row.name},
@@ -194,19 +196,56 @@ test('CJM 27. Смешанный повтор показывает итог до
   for(let i=0;i<2;i++)assert.equal((await open('/cart/add',{id:'11'})).status,303);
   const before=structuredClone(session.shop.lines);
   const list=await open('/purchases');
-  assert.match(list.body,/Проверьте состав в заказе перед повтором · 2 из 3/);
+  assert.match(list.body,/name="ref" value="a3"/);
   const preview=(await open('/purchases',null,doc.ref)).body;
-  assert.match(preview,/Доступно для повтора · 2 из 3/);
-  assert.match(preview,/Товары в корзине после повтора · 5\s541 ₽. Доставку рассчитаем/);
-  assert.match(preview,/Не перенесём в корзину[\s\S]*34100028[\s\S]*Уточните цену у менеджера/);
+  assert.match(preview,/Доступно для повтора · 3 из 3/);
+  assert.match(preview,/Сумма позиций с ценой \(2\) · 5\s541 ₽/);
+  assert.match(preview,/Добавим без цены · 1[\s\S]*34100028[\s\S]*Цену уточнит менеджер/);
+  assert.doesNotMatch(preview,/Не перенесём в корзину/);
   assert.equal(preview.split('упак (шт)').length-1,1);
   assert.deepEqual(session.shop.lines,before);
   assert.equal((await open('/cart',{action:'repeatPurchase',ref:doc.ref})).status,303);
   const after=structuredClone(session.shop.lines);
-  assert.deepEqual([...after.values()].map(p=>[p.pack,p.qty]),[['3 кг',2],['10 кг',1]]);
-  assert.match((await open('/cart')).body,/5\s541 ₽/);
-  await open('/cart',{action:'remove',id:'11'});
-  const key=(await open('/cart')).body.match(/name="key" value="([^"]+)"/)[1];
-  assert.equal((await open('/cart',{action:'undo',id:'11',key})).status,303);
-  assert.deepEqual(session.shop.lines,after);
+  assert.deepEqual([...after.values()].map(p=>[p.pack,p.qty]),[['3 кг',2],['10 кг',1],['упак (шт)',1]]);
+  const page=(await open('/cart')).body;
+  assert.match(page,/5\s541 ₽/);
+  assert.match(page,/Цену уточнит менеджер/);
+  assert.doesNotMatch(page,/href="\/checkout"|Недоступно для заказа|id=13"|\b0 ₽/);
+  assert.equal((await open('/checkout')).status,409);
+  for(const id of ['13','11']){
+    await open('/cart',{action:'remove',id});
+    const key=(await open('/cart')).body.match(/name="key" value="([^"]+)"/)[1];
+    assert.equal((await open('/cart',{action:'undo',id,key})).status,303);
+    assert.deepEqual(session.shop.lines,after);
+  }
+  await open('/cart',{action:'more',id:'13',qty:'1'});
+  assert.equal(session.shop.lines.get(13).qty,2);
+  assert.equal(session.shop.lines.get(13).unit,null);
+  await open('/cart',{action:'remove',id:'13'});
+  assert.match((await open('/cart')).body,/href="\/checkout"/);
+});
+
+test('Повтор только без цены не подставляет старую сумму и не разрешает добавить скрытый товар напрямую',async()=>{
+  for(const kind of ['owner','breeder']){
+    const {session,doc,row,go}=fixture(kind);
+    const bag={...row,id:13,sku:'34100028',pack:'17 кг',unpriced:true,cents:null,
+      name:'Мешок',onec_pack:randomUUID()};
+    const snapshot=build({readOnly:true,source:'test',expected:1,rows:[row],excluded:[bag]},'test',Date.now());
+    const open=(path,b,ref)=>go(path,b,ref,{snapshot});
+    doc.reorder=[{p:{id:13,sku:bag.sku,pack:bag.pack,manualPrice:true},name:bag.name,qty:2,price:8017}];
+    const card=(await open('/purchases',null,doc.ref)).body;
+    assert.match(card,/Доступно для повтора · 1 из 1/);
+    assert.match(card,/Добавим без цены · 1/);
+    assert.doesNotMatch(card,/8\s017 ₽|\b0 ₽|нет доступных/i);
+    assert.equal((await open('/cart/add',{id:'13'})).status,409);
+    assert.equal(size(session),0);
+    assert.equal((await open('/cart',{action:'repeatPurchase',ref:doc.ref})).status,303);
+    const page=(await open('/cart')).body;
+    assert.match(page,/Цену уточнит менеджер/);
+    assert.doesNotMatch(page,/href="\/checkout"|\b0 ₽|8\s017 ₽/);
+    assert.equal(size(session),2);
+    assert.equal((await open('/checkout',{method:'pickup'})).status,409);
+    const changed=build({readOnly:true,source:'test',expected:1,rows:[row],excluded:[{...bag,onec_pack:randomUUID()}]},'test',Date.now());
+    assert.match((await go('/cart',null,null,{snapshot:changed})).body,/Недоступно для заказа/);
+  }
 });

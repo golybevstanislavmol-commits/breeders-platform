@@ -51,6 +51,12 @@ function productIndex(snapshot,lines,addId,repeat){
   }else if(repeat)for(const row of repeat.items)ids.add(row.id);
   if(!ids.size)return index;
   const rows=new Map(snapshot.products.filter(p=>ids.has(p.id)).map(p=>[p.id,p]));
+  // A linked pack excluded from the retail feed can be repeated for a
+  // quote only when the same pack is also valid in the manager picker.
+  if(rows.size<ids.size){
+    for(const p of require('./deskLookup').catalog(snapshot))
+      if(ids.has(p.id)&&!rows.has(p.id)&&p.manualPrice)rows.set(p.id,{...p,cover:p.image});
+  }
   for(const r of forCheckout(snapshot)){
     const p=rows.get(r.id);
     if(p)index.set(r.id,{...p,identity:[r.item,r.variant,r.unit,r.factor].join('/')});
@@ -58,28 +64,34 @@ function productIndex(snapshot,lines,addId,repeat){
   return index;
 }
 function rowOf(p,kind,qty){
-  return {id:p.id,sku:p.sku,name:p.name,brand:p.brand,pack:p.pack,identity:p.identity,unit:p[kind],qty,cover:p.cover};
+  return {id:p.id,sku:p.sku,name:p.name,brand:p.brand,pack:p.pack,identity:p.identity,
+    ...(p.manualPrice?{unit:null,manualPrice:true}:{unit:p[kind]}),qty,cover:p.cover};
 }
 function samePack(p,row){
   return p&&['id','sku','pack','name','brand','identity'].every(k=>p[k]===row[k]);
 }
+function awaitingPrice(p,row){
+  return row?.manualPrice===true&&row.unit===null&&p?.manualPrice===true&&samePack(p,row);
+}
 function priceCart(lines,snapshot,kind,products,stocks,orderWarehouse){
   const rows=[];
-  let total=0,missing=false,changed=false;
+  let total=0,missing=false,changed=false,pending=0;
   for(const row of lines.values()){
     const p=products.get(row.id),ok=samePack(p,row)&&canBuy(snapshot,p,kind);
     const unit=ok?p[kind]:null;
-    missing||=!ok;
+    const unpriced=awaitingPrice(p,row);
+    if(unpriced)pending++;
+    missing||=!ok&&!unpriced;
     changed||=ok&&unit!==row.unit;
-    const stock=ok?balanceFor(stocks,p,orderWarehouse):null;
-    rows.push({...row,cover:ok?p.cover:null,current:unit,stock,orderWarehouse});
+    const stock=ok||unpriced?balanceFor(stocks,p,orderWarehouse):null;
+    rows.push({...row,cover:ok||unpriced?p.cover:null,current:unit,stock,orderWarehouse,unpriced});
     if(ok)total+=row.qty*unit;
   }
   const error=!rows.length?'Корзина пуста.':!ready(snapshot)?'Не удалось обновить каталог. Попробуйте позже.':
     missing?'Некоторые фасовки недоступны. Удалите их из корзины.':
     !Number.isSafeInteger(total)||total>=1e14?'Слишком большая сумма. Уменьшите количество упаковок.':
     changed?'Цена изменилась. Проверьте сумму перед оформлением.':'';
-  return {rows,total,error,missing,changed};
+  return {rows,total,error,missing,changed,pending};
 }
 // Keep the stock snapshot with the reviewed city, including on trial
 // receipts. Neither a courier address nor a pickup point sets this city.
@@ -159,15 +171,18 @@ function cartView({cart,kind,hidden,undo}){
   const lines=rows.size||undo?html`<section aria-label="Состав корзины"><ul class="shop-lines">${(undo?.order||[...rows.keys()]).map(id=>{
     const p=rows.get(id);
     if(!p)return undoLine(undo.removed.get(id),hidden);
+    const description=html`${thumb(html,p)}
+        <span><b>${p.brand}</b>${p.name}<small>${p.pack} · Арт. ${p.sku}</small></span>`;
     return html`
     <li class="panel" id="line-${p.id}">
-      <a class="shop-description" href="${productUrl(kind,p.id)}">${thumb(html,p)}
-        <span><b>${p.brand}</b>${p.name}<small>${p.pack} · Арт. ${p.sku}</small></span></a>
+      ${p.unpriced?html`<div class="shop-description">${description}</div>`:
+        html`<a class="shop-description" href="${productUrl(kind,p.id)}">${description}</a>`}
       <div class="shop-stocks">${cartStock(p)}</div>
       <form method="post" action="/cart">${hidden}${field('id',p.id)}${field('expected',p.qty)}
         ${p.current?html`<div>
-          <small>${p.current!==p.unit&&html`<del>${rub(p.unit)}</del> `}${rub(p.current)} × ${p.qty}</small>
-          <strong>${rub(p.current*p.qty)}</strong></div>`:html`<p class="alert">Недоступно для заказа</p>`}
+          <small>${p.unit!=null&&p.current!==p.unit&&html`<del>${rub(p.unit)}</del> `}${rub(p.current)} × ${p.qty}</small>
+          <strong>${rub(p.current*p.qty)}</strong></div>`:p.unpriced?html`<div class="shop-pending">Без цены<small>Цену уточнит менеджер</small></div>`:
+          html`<p class="alert">Недоступно для заказа</p>`}
         <button class="shop-save" name="action" value="save">Обновить</button>
         <div class="shop-step">
           <button name="action" value="less" aria-label="Уменьшить количество, арт. ${p.sku}">−</button>
@@ -185,9 +200,12 @@ function cartView({cart,kind,hidden,undo}){
     <a class="shop-more" href="/catalog?kind=${kind}">＋ Добавить товары</a>
     ${cart.error&&html`<p role="alert">${cart.error}</p>`}
     ${!cart.missing&&Number.isSafeInteger(cart.total)&&cart.total<1e14&&(!cart.error||cart.changed)&&
-      totalBar(cart.rows,cart.total,cart.changed?html`<form method="post" action="/cart">${hidden}
+      (cart.pending&&!cart.changed?html`<div class="shop-bar shop-awaiting">
+        <div>${cart.total?html`<small>Сумма позиций с ценой</small><strong>${rub(cart.total)}</strong>`:html`<strong>Без цены</strong>`}</div>
+        <small>Без цены · ${cart.pending}. Для оформления уточните цену у менеджера.</small>
+      </div>`:totalBar(cart.rows,cart.total,cart.changed?html`<form method="post" action="/cart">${hidden}
         ${field('review',reviewOf(cart))}<button name="action" value="accept">Принять новые цены</button></form>`:
-        html`<a href="/checkout" class="shop-buy" aria-label="Оформить заказ">К оформлению</a>`)}`;
+        html`<a href="/checkout" class="shop-buy" aria-label="Оформить заказ">К оформлению</a>`))}`;
 }
 const pickupFields=['point','address','city','hours','note'];
 async function pointsOf(desk,orderWarehouse){
@@ -247,7 +265,8 @@ function repeatPlan(state,order,snapshot,products,kind){
     // The server maps historical documents to today's packages. Recheck
     // their public identity and obtain prices only from this shopper's feed.
     const matched=order.mirrored?history.eligible(row)&&p&&target.sku===p.sku&&target.pack===p.pack:samePack(p,row);
-    if(!validQty(row.qty)||!matched||!canBuy(snapshot,p,kind)||
+    const manual=order.mirrored&&target?.manualPrice===true&&p?.manualPrice===true;
+    if(!validQty(row.qty)||!matched||!manual&&(target?.manualPrice||!canBuy(snapshot,p,kind))||
         line&&!samePack(p,line)||!line&&lines.size>=limit){
       skipped.push(row);
       continue;
@@ -266,7 +285,8 @@ function previewRepeat(session,order,snapshot){
   const {lines,rows,skipped}=repeatPlan(state,order,snapshot,products,kind);
   const cart=priceCart(lines,snapshot,kind,products);
   return {count:rows.length-skipped.length,total:rows.length,skipped,
-    amount:cart.error?null:rub(cart.total),hasCart:state.lines.size>0};
+    pending:cart.rows.filter(r=>r.unpriced),priced:cart.rows.length-cart.pending,
+    amount:cart.error||!cart.total?null:rub(cart.total),hasCart:state.lines.size>0};
 }
 function repeatPurchase(state,order,snapshot,products,kind){
   const {lines,rows,skipped,changed}=repeatPlan(state,order,snapshot,products,kind);
@@ -435,7 +455,7 @@ async function handle({session,orderAccess,orders,role,kind,path,post,b,snapshot
       const removed=state.undo?.removed.get(id),p=products.get(id);
       if(!removed||removed.key!==b.key||line||state.lines.size>=limit)
         return showCart('Корзина уже изменилась. Проверьте состав.');
-      if(!samePack(p,removed.line)||!canBuy(snapshot,p,kind))
+      if(!awaitingPrice(p,removed.line)&&(!samePack(p,removed.line)||!canBuy(snapshot,p,kind)))
         return showCart('Не удалось вернуть эту фасовку. Проверьте её в каталоге.');
       // Keep the reviewed unit price. A feed change requires the normal
       // price confirmation before the restored cart may be checked out.
@@ -445,7 +465,11 @@ async function handle({session,orderAccess,orders,role,kind,path,post,b,snapshot
       if(!state.undo.removed.size)delete state.undo;
     }else if(b.action==='accept'){
       if(!cart.changed||cart.missing||b.review!==reviewOf(cart))return showCart('Цены или состав изменились. Проверьте корзину ещё раз.');
-      for(const row of cart.rows)state.lines.get(row.id).unit=row.current;
+      for(const row of cart.rows)if(!row.unpriced){
+        const saved=state.lines.get(row.id);
+        saved.unit=row.current;
+        delete saved.manualPrice;
+      }
     }else if(line&&(b.action==='remove'||b.action==='save'&&b.qty==='0'))removeLine(state,line,true);
     else if(line&&['save','more','less'].includes(b.action)){
       if(!/^[1-9]\d{0,2}$/.test(b.qty))return showCart('Укажите от 1 до 999 упаковок.',422);
@@ -463,6 +487,7 @@ async function handle({session,orderAccess,orders,role,kind,path,post,b,snapshot
     return redirect(results?results+'#product-'+id:'/cart');
   }
   if(path!=='/checkout')return send(404);
+  if(cart.pending)return showCart('Для оформления нужна цена менеджера. Корзина сохранена.');
   if(!checkout?.place)return showCart('Оформление временно недоступно.',503);
   if(cart.error)return showCart('Перед оформлением проверьте корзину.');
   const addresses=session.personal?.addresses||[];
@@ -603,7 +628,7 @@ function counts(session,snapshot,priced){
   if(cart&&ready(snapshot)){
     const {lines}=session.shop;
     const quote=priced||priceCart(lines,snapshot,session.role,productIndex(snapshot,lines));
-    if(!quote.error)total=rub(quote.total);
+    if(!quote.error)total=quote.pending?(quote.total?'от '+rub(quote.total):'Без цены'):rub(quote.total);
   }
   return {cart,total,favorites:session?.favorites?.length||0};
 }

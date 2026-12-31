@@ -17,7 +17,9 @@ function canRepeat(lines,grouped=false){
 }
 // Customer rows have already been matched to the current storefront.
 function eligible(row){
-  return !!row?.p&&!row.p.manualPrice&&!row.cancelled&&Number.isSafeInteger(row.qty)&&row.qty>0&&row.qty<=999;
+  const p=row?.p;
+  return !!p&&(!p.manualPrice||p.manualPrice===true&&Number.isSafeInteger(p.id)&&!!p.sku)&&
+    !row.cancelled&&Number.isSafeInteger(row.qty)&&row.qty>0&&row.qty<=999;
 }
 
 function alternatives(settings,payment,allowed=()=>true){

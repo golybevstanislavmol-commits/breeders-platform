@@ -62,12 +62,11 @@ function productFor(order,item,catalog){
   const target=matches[0].p,p=catalog.get(target.id);
   return p&&target.sku===p.sku&&target.pack===p.pack?p:null;
 }
-function skippedItem(row){
+function repeatItem(row){
   // Historical item names may already include the full package label.
-  const name=String(row.name||row.sku||'Товар').trim(),{pack,sku,manualPrice}=row.p||{};
+  const name=String(row.name||row.sku||'Товар').trim(),{pack,sku}=row.p||row;
   const showPack=pack&&!name.endsWith('('+pack+')')&&!name.endsWith(' · '+pack);
-  return html`<li>${name}${showPack&&html` · ${pack}`}${sku&&sku!==name&&html` · Арт. ${sku}`}
-    ${manualPrice&&' · Уточните цену у менеджера'}</li>`;
+  return html`<li>${name}${showPack&&html` · ${pack}`}${sku&&sku!==name&&html` · Арт. ${sku}`}</li>`;
 }
 function actions(session,order,snapshot,mode='card'){
   if(!order||session.readOnly||order.mirrored&&!valid(order))return '';
@@ -75,7 +74,7 @@ function actions(session,order,snapshot,mode='card'){
   const plan=ready&&mode==='card'&&(!order.mirrored||order.reorder?.length)?
     require('./shop').previewRepeat(session,order,snapshot):null;
   const missing=plan?.skipped.length?html`<div class="shop-repeat-missing">Не перенесём в корзину
-    <ul>${plan.skipped.map(skippedItem)}</ul></div>`:'';
+    <ul>${plan.skipped.map(repeatItem)}</ul></div>`:'';
   if(!ready||order.mirrored&&!repeatable(session,order)||plan?.count===0){
     if(mode!=='card')return '';
     if(!ready)return html`<p>Обновляем каталог. Повтор заказа будет доступен позже.</p>`;
@@ -87,11 +86,15 @@ function actions(session,order,snapshot,mode='card'){
   return html`<form class="${mode==='card'?'shop-repeat':''}" method="post" action="/cart">
     ${tokenField(session.token)}<input type="hidden" name="kind" value="${session.role}">${repeatFields(order)}
     ${plan&&html`<div class="shop-repeat-plan">Доступно для повтора · ${plan.count} из ${plan.total}
-      <strong>${plan.amount?html`Товары в корзине после повтора · ${plan.amount}. Доставку рассчитаем при оформлении.`:'Сумму нужно проверить в корзине'}</strong>
+      ${plan.pending.length?html`
+        ${plan.amount&&html`<strong>Сумма позиций с ценой (${plan.priced}) · ${plan.amount}</strong>`}
+        <div class="shop-repeat-pending">Добавим без цены · ${plan.pending.length}
+          <ul>${plan.pending.map(repeatItem)}</ul>Цену уточнит менеджер.</div>`:
+        html`<strong>${plan.amount?html`Товары в корзине после повтора · ${plan.amount}. Доставку рассчитаем при оформлении.`:'Сумму нужно проверить в корзине'}</strong>`}
       ${plan.hasCart&&html`<small>Для одинаковой фасовки оставим большее количество. Остальные товары в корзине сохранятся.</small>`}
       ${missing}</div>`}
     <button class="${mode==='home'?'ll-again':''}" name="action" value="${order.mirrored?'repeatPurchase':'repeat'}">${mode==='home'?html`${icon('rotate-ccw',18)} Повторить`:'Повторить заказ'}</button>
-    ${mode==='card'&&html`<small>Перенесём доступные товары в корзину по текущим ценам.</small>`}
+    ${mode==='card'&&!plan?.pending.length&&html`<small>Перенесём доступные товары в корзину по текущим ценам.</small>`}
   </form>`;
 }
 function items(order,snapshot){

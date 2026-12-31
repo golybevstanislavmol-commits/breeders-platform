@@ -187,6 +187,85 @@ test('После восстановления корзины покупател�
   await visit('/checkout',200,await owner());
 });
 
+test('Повтор №100 сохраняет фасовку 34100028 без цены между сеансами и перезапусками',async t=>{
+  const dir=mkdtempSync(join(tmpdir(),'ll-saved-repeat-')),file=join(dir,'cart.sqlite');
+  const secret=randomBytes(32).toString('base64url');
+  let store,attach;
+  t.after(()=>{store?.close();rmSync(dir,{recursive:true,force:true})});
+  function restart(){
+    store?.close();
+    store=openStore(file,secret);
+    attach=require('../savedCart').create(store.profiles);
+  }
+  const regular={id:11,sku:'S-11',name:'Корм',brand:'Тест',pack:'1 кг',cents:10500,
+    linked:true,onec_ref:randomUUID(),onec_pack:randomUUID(),onec_units:1};
+  const bag={id:13,sku:'34100028',name:'Корм для кошек',brand:'BOWL WOW',pack:'17 кг',
+    linked:true,active:true,onec_ref:randomUUID(),onec_pack:randomUUID(),onec_units:1};
+  const catalog=({rows,excluded=[]})=>build({source:'test',readOnly:true,expected:rows.length,rows,excluded},'test',Date.now());
+  for(const role of ['owner','breeder']){
+    restart();
+    let snapshot=catalog({rows:[regular],excluded:[{...bag,unpriced:true}]});
+    const key='personal/'+role;
+    const account=()=>({role,identity:{version:'v1'},profile:{role,token:randomUUID()}});
+    const first=account(),second=account();
+    const visit=(user,fields,path='/cart')=>require('../shop').handle({
+      session:user.profile,role,kind:role,storage:attach(user,key),snapshot,current:()=>true,
+      path,post:!!fields,b:fields&&{token:user.profile.token,kind:role,...fields},
+      checkout:{place:()=>assert.fail('Заказ без цены не оформляется')},
+      send:(status,body)=>({status,body}),redirect:location=>({status:303,location})});
+    await visit(second);
+    first.profile.purchases=[{mirrored:true,origin:'site',ref:'100',number:100,reorder:[
+      {p:snapshot.products[0],name:regular.name,qty:1},
+      {p:{id:bag.id,sku:bag.sku,pack:bag.pack,name:bag.name,brand:bag.brand,manualPrice:true},name:bag.name,qty:2}
+    ]}];
+    assert.equal((await visit(first,{action:'repeatPurchase',ref:'100'})).location,'/cart');
+    const verify=async user=>{
+      const {body}=await visit(user);
+      assert.ok(!body.includes(bag.onec_ref));
+      const {lines}=user.profile.shop;
+      assert.equal(lines.get(11).unit,regular.cents);
+      const row=lines.get(13);
+      assert.equal(row?.sku,bag.sku);
+      assert.equal(row.identity,[bag.onec_ref,bag.onec_variant,bag.onec_pack,bag.onec_units].join('/'));
+      assert.equal(row.qty,2);
+      assert.equal(row.unit,null);
+      assert.equal(row.manualPrice,true);
+    };
+    await verify(second);
+    assert.equal((await visit(second,{action:'save',id:'13',qty:'2',unit:'1'})).status,400);
+    assert.equal((await visit(second,{action:'save',id:'11',qty:'3'})).status,303);
+    await verify(first);
+    restart();
+    const restored=account();
+    await verify(restored);
+    assert.equal(restored.profile.shop.lines.get(11).qty,3);
+    assert.equal((await visit(restored,null,'/checkout')).status,409);
+    const accept=async()=>{
+      const review=(await visit(restored)).body.match(/name="review" value="([^"]+)"/)?.[1];
+      assert.ok(review);
+      assert.equal(restored.profile.shop.lines.get(13).unit,null);
+      assert.equal((await visit(restored,{action:'accept',review})).status,303);
+    };
+    // Accepting another product's new price must leave this bag unpriced.
+    const updated={...regular,cents:11000};
+    snapshot=catalog({rows:[updated],excluded:[{...bag,unpriced:true}]});
+    await accept();
+    const other=account();
+    await visit(other);
+    assert.equal(other.profile.shop.lines.get(11).unit,updated.cents);
+    assert.equal(other.profile.shop.lines.get(13).unit,null);
+    assert.equal(other.profile.shop.lines.get(13).manualPrice,true);
+    snapshot=catalog({rows:[updated,{...bag,cents:801700}]});
+    await accept();
+    restart();
+    const confirmed=account();
+    await visit(confirmed);
+    const row=confirmed.profile.shop.lines.get(13);
+    assert.equal(row.unit,801700);
+    assert.ok(!row.manualPrice);
+  }
+});
+
 test('Два сеанса суммируют добавления и видят удаление, в том числе после перезапуска',async t=>{
   const {restart,visit,login,issue,add,check}=await fixture(t);
   const owner=await issue(await login('root'),'owner');

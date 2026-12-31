@@ -762,7 +762,7 @@ function web({store,desk,logistics,history,status,catalog=()=>null,photos,audit=
           return json(data,data.error?409:200);
         }
         if(post&&route==='/new'){
-          const ctx={session,orderAccess,orders,sid,store,desk,snapshot,b,checkout,valid:current};
+          const ctx={session,orderAccess,orders,sid,store,desk,snapshot,b,checkout,archiveService:history,valid:current};
           const data=await deskView.submit({...ctx,revise:input=>changes.revise(ctx,input)});
           return json(data,data.error?409:200);
         }

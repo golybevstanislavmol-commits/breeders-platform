@@ -40,7 +40,7 @@ function byNumber(e,q){
 // excludes reassigned numbers, duplicate profiles and ambiguous archive data.
 const contactIndex=new WeakMap();
 function contactFor(index,e){
-  if(!index?.contacts?.size||!e.order?.primary||e.needsReview||e.decided)return;
+  if(!index?.contacts?.size||e?.origin!=='archive'||!e.order?.primary||e.uid||e.duplicate||e.needsReview||e.decided)return;
   if(!contactIndex.has(index)){
     const contacts=new Map();
     for(const u of require('./clients').directory(index)){
@@ -172,4 +172,4 @@ function matches(p,q){
   const haystack=norm([p.name,p.kennel,p.address,p.status,...who?.names||[],...phones].join(' '));
   return query.split(' ').every(word=>haystack.includes(word));
 }
-module.exports={project,number,path,byNumber,matches};
+module.exports={project,number,path,byNumber,matches,contactFor};

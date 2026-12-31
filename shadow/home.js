@@ -56,7 +56,7 @@ function staffOrders(profile,recent,nonce){
   <ul>${recent.map(r=>{
     const e=r.entry,kind=e.row?.order?.details?.kind;
     // An unlinked document still needs an explicit choice on the card.
-    const linked=e.origin==='site'?desk.buyerOf(e.row):r.subject&&(e.uid||e.contact);
+    const linked=e.origin==='site'?desk.buyerOf(e.row):r.subject&&(e.origin==='archive'||e.uid||e.contact);
     const key=linked&&repeatRef(e);
     const subject=e.origin==='archive'?'&subject='+r.subject:'';
     const sub=[r.number?'№ '+r.number:'Без номера',roles.shopper(kind)&&roles.title(kind),r.manager&&'Менеджер · '+r.manager].filter(Boolean).join(' · ');

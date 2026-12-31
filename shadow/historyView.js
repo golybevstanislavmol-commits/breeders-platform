@@ -118,20 +118,20 @@ function compare(e,index,token,q,snapshot){
       </section></div>`;
 }
 function archive(e,index,session,q,snapshot){
-  const card=require('./orderCard'),o=e.order,u=index.cards.get(e.uid),group=index.groups.get(e.group);
+  const card=require('./orderCard'),o=e.order,group=index.groups.get(e.group);
   const receipt=require('./staffOrder').project(e,index),policy=require('./orderActions').archive(e);
-  const repeat=id=>card.repeat(e.ref,'u'+id);
-  const actions=html`${u&&html`<a href="/history/u${u.id}">История клиента · ${u.name||u.phone}</a>`}
+  const {subject}=receipt;
+  const actions=html`${subject&&html`<a href="/history/${subject}">История клиента · ${receipt.name||receipt.phone}</a>`}
     ${session.role==='admin'&&html`<a href="${path(e)}/compare">Связать или разделить</a>`}
-    ${policy.canRepeat&&(u?repeat(e.uid):html`<details ${q&&'open'}><summary>Повторить заказ</summary>
+    ${policy.canRepeat&&(subject?card.repeat(e.ref,subject):html`<details ${q&&'open'}><summary>Повторить заказ</summary>
       <p>Выберите покупателя только для нового заказа. Исходный заказ в его истории не появится.</p>
       ${find(path(e),session.token,q)}
-      ${q&&index.search(q).map(person=>html`<div class="ll-h-candidate">${identity(person)}${repeat(person.id)}</div>`)}
+      ${q&&index.search(q).map(person=>html`<div class="ll-h-candidate">${identity(person)}${card.repeat(e.ref,'u'+person.id)}</div>`)}
       ${q&&!index.search(q).length&&html`<p>Профиль не найден</p>`}</details>`)}`;
   return card.render(receipt,{
     staff:true,snapshot,items:project(e).items,actions,amount:total(e),
     notices:session.role==='admin'&&e.duplicate&&html`<p>Учтён в истории один раз · <a href="/orders/${e.duplicate}">Заказ № ${e.duplicate}</a></p>`,
-    extra:html`${session.role==='admin'&&html`<small>${label(e)}</small>`}${o.shared&&html`<small class="alert">Несколько номеров. Проверьте, кто покупатель и кто получатель.</small>`}`,
+    extra:html`${session.role==='admin'&&html`<small>${subject.startsWith('c')?'Гостевая карточка':label(e)}</small>`}${o.shared&&html`<small class="alert">Несколько номеров. Проверьте, кто покупатель и кто получатель.</small>`}`,
     customer:[['Другие телефоны',join(o.phones.filter(p=>p!==receipt.phone))]],
     settlement:o.payment?.state==='partial'&&html`<p>Внесено · ${rub(Math.round(o.payment.paid*100))} · Остаток · ${rub(Math.round(o.payment.due*100))}</p>`,
     below:session.role==='admin'&&group.length>1&&html`<details class="panel"><summary>Связанные документы · ${group.length}</summary>

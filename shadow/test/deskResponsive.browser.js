@@ -16,6 +16,7 @@ for(const alias of [null,'manager','lead'])test(
   async t=>{
   const warehouse='Варшавка',origin='https://shadow.invalid';
   const client={subject:'u27',name:'Тестовый клиент',city:'Москва',phone:'+70000000001',hasAddresses:false};
+  const guest={subject:'c411',name:'Клиент без кабинета',phone:'+70000000002',city:'Москва',guest:true,pending:true};
   const sku={id:2,sku:'34100028',name:'Корм для кошек',pack:'17 кг',price:0,
     manualPrice:true,store_stock:{[warehouse]:2},partial:true};
   const lot={key:'1'.repeat(32),label:'Серия А',packs:2,freeUnits:2};
@@ -43,6 +44,11 @@ for(const alias of [null,'manager','lead'])test(
     const req=route.request(),url=new URL(req.url()),path=url.pathname;
     if(url.origin===origin){
       const document=body=>route.fulfill({contentType:'text/html; charset=utf-8',body:decorate(body)});
+      if(path===base+'/new'&&req.method()==='GET'&&url.searchParams.get('repeat')==='a45388'){
+        const repeat={id:'a45388',label:'№ 19467',href:'/history/a45388',details:{},
+          lines:[{p:sku,qty:2,price:null},{p:{...sku,id:3,sku:'01210',price:3428,manualPrice:false},qty:3,price:null}]};
+        return document(deskPage(options,session,guest,repeat));
+      }
       if(path===base){
         const routed=url.searchParams.has('routed');
         const settings=routed?{...options.settings,delivery:{enabled:true}}:options.settings;
@@ -191,6 +197,28 @@ for(const alias of [null,'manager','lead'])test(
     await resize(width);
     await t.test('Адрес после смены клиента и адреса из заказов Shadow · '+width,()=>checkAddresses(page,client));
   }
+  if(!alias)await t.test('Повтор архивного заказа подставляет гостя и сохраняет только состав заявки',async()=>{
+    await page.goto(origin+base+'/new?repeat=a45388&subject='+guest.subject);
+    for(const width of [390,1440]){
+      await resize(width);
+      assert.equal(await by('[name=subject]').inputValue(),guest.subject);
+      assert.match(await by('#df-selected').innerText(),/Клиент без кабинета/);
+      assert.equal(await by('#df-find:visible, #df-change:visible, [data-approved-only]:visible').count(),0);
+      assert.equal(await by('#df-cart .df-item').count(),2);
+      assert.equal(await by('.df-submit').innerText(),'Сохранить заявку');
+      assert.match(await by('#df-pending').innerText(),/без цен/);
+      assert.match(await by('.df-main > .df-repeat').innerText(),/Повтор заказа № 19467/);
+      assert.doesNotMatch(await by('form.df').innerText(),/Цены обновлены|Сумма заказа|₽|Подарок/);
+    }
+    await by('.df-submit').click();
+    await page.waitForURL(origin+'/saved');
+    const body=posted.at(-1);
+    assert.equal(body.get('subject'),guest.subject);
+    assert.equal(body.get('name'),guest.name);
+    assert.equal(body.get('phone'),'');
+    assert.deepEqual(JSON.parse(body.get('lines')),[{id:2,sku:sku.sku,qty:2},{id:3,sku:'01210',qty:3}]);
+    for(const field of ['payment','street','r_phone','orderWarehouse','order_manager'])assert.ok(!body.has(field));
+  });
   assert.deepEqual(unexpected,[]);
 });
 

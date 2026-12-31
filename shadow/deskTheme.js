@@ -65,6 +65,14 @@
   }
   const notice=document.querySelector('.desk-safety');
   if(notice)summary.append(notice);
+  // A repeat has a fixed buyer. A guest awaiting approval can only
+  // repeat the product selection, so there are no updated prices yet.
+  if(form.elements.repeat_id&&!el('pending').hidden){
+    const hint=form.querySelector('.df-main > .df-repeat > span');
+    if(hint)hint.textContent='Проверьте состав заявки. Исходный заказ останется без изменений.';
+    summary.querySelector('h2').textContent='Состав заявки';
+    if(notice)notice.textContent='Заявка сохранится как черновик и не поступит в обработку.';
+  }
   el('blocked').before(check);
   const kennel=el('kennels');
   const optional=make('details','desk-kennel');

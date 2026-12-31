@@ -396,6 +396,73 @@ test('Самостоятельный контакт доступен сотру�
   assert.doesNotMatch((await visit('/purchases',200,customer)).body,/Заказ № 51|Заказ № 52/);
 });
 
+test('Повтор у сотрудника берёт гостя из истории, сохраняет состав без цен и перепроверяет связь',async t=>{
+  const {history,store,desk,visit,admin,enter,u}=await fixture(t);
+  const raw=history.probe(),phone='+79000000030',subject='c31',name='Покупатель без кабинета';
+  const card={subject,phone,name,guest:true,pending:true};
+  const original={...raw.orders[0],id:51,ref:randomUUID(),date:'2026-02-01T10:00:00Z',name,
+    num:'00УТ-019467',primary:phone,phones:[phone]};
+  original.lines=[...original.lines,{...original.lines[0],pack:2,qty:2}];
+  raw.contacts.push({phone,name,id:31,disposition:'customer'});
+  raw.orders.push(original,{...original,id:52,ref:randomUUID(),shared:true,phones:[phone,u.phone],num:'УТ-52'});
+  await history.refresh();
+  const service=desk.buyers;
+  service.client=async key=>key===subject?card:key==='u15'?{subject:key,...u}:null;
+  service.resolveBuyer=async key=>key===subject?{subject,pending:card.pending,buyer:{name,phone:card.phone}}:null;
+  const access=await visit('/roles',200,admin,{role:'manager',version:'none',action:'issue'});
+  const manager=await enter('shadow.manager',access.body.match(/value="([\w-]{43})" readonly autocomplete="off" spellcheck/)[1]);
+  const path='/manager/v2-orders/new',link=path+'?repeat=a51&subject='+subject;
+  for(const s of [manager,admin]){
+    const page=(await visit('/history/a51',200,s)).body;
+    assert.match(page,/href="\/history\/c31">История клиента/);
+    assert.match(page,/new\?repeat=a51&amp;subject=c31">Повторить заказ/);
+    assert.doesNotMatch(page,/Найти клиента|Выберите покупателя только/);
+  }
+  assert.match((await visit('/account',200,admin)).body,/new\?repeat=a51&amp;subject=c31/);
+  const ambiguous=(await visit('/history/a52',200,manager)).body;
+  assert.match(ambiguous,/Найти клиента/);
+  assert.doesNotMatch(ambiguous,/new\?repeat=a52&amp;subject=c31/);
+  await visit(link.replace('a51','a52'),404,manager);
+  await visit(link.replace('c31','u15'),404,manager);
+  await visit(link.replace('a51','a1'),404,manager);
+  card.stopped=true;
+  await visit(link,404,manager);
+  delete card.stopped;
+  const opened=(await visit(link,200,manager)).body;
+  assert.match(opened,/Повтор заказа .*№ 19467/);
+  assert.match(opened,/data-client="[^"]*&quot;subject&quot;:&quot;c31&quot;/);
+  assert.match(opened,/data-lines="[^"]*&quot;qty&quot;:3/);
+  const fields=page=>({key:page.match(/name="key" value="([\w-]+)"/)[1],subject,
+    lines:JSON.stringify([{id:25,sku:'25',qty:3}]),phone:'',name,kennel_names:''});
+  const b=fields(opened);
+  for(const altered of [{subject:'new'},{subject:'u15'},{repeat_id:'a52'}])
+    await visit(path,409,manager,{...b,...altered});
+  card.phone='+79000000032';
+  await visit(path,409,manager,b);
+  await visit(link,404,manager);
+  card.phone=phone;
+  card.pending=false;
+  await visit(path,409,manager,b);
+  card.pending=true;
+  const saved=JSON.parse((await visit(path,200,manager,b)).body);
+  assert.equal(saved.url,'/manager/v2-orders/'+b.key);
+  const record=store.trial(b.key);
+  assert.equal(record.draft,true);
+  assert.equal(record.buyerSubject,subject);
+  assert.equal(record.phone,phone);
+  assert.equal(record.buyer,name);
+  assert.equal(record.items[0].qty,3);
+  assert.equal(record.items[0].price,undefined);
+  assert.equal(history.current().byId.get('a51').uid,null);
+  const obsolete=fields((await visit(link,200,manager)).body);
+  const index=history.current(),e=index.byId.get('a51');
+  await visit('/history/confirm',303,admin,{scope:'order',action:'separate',ref:e.ref,proof:index.proof(e,'order')});
+  await visit(path,409,manager,obsolete);
+  await visit(link,404,manager);
+  assert.ok(!store.trial(obsolete.key));
+  assert.match((await visit('/history/a51',200,manager)).body,/Найти клиента/);
+});
+
 test('Одна карточка и одна сумма для покупателя и отдела, без служебных действий у покупателя',async t=>{
   const {store,snapshot,history,visit,admin,issue,u}=await fixture(t);
   const buyer=await issue(u),index=history.current();

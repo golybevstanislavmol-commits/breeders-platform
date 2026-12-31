@@ -85,6 +85,9 @@ function page(options,session,client=null,repeat=null){
     point:change.linked&&d.method==='pickup'&&d.point,warehouse:change.linked&&d.orderWarehouse};
   const entry={pickup,settings,repeat:repeat?.id,application:repeat?.application,editVersion:changing,subject:repeat&&client?.subject,
     actor:pinned?.value,change,fixed,prepared:options.prepared===true};
+  // The existing guest application posts only the buyer and the selected
+  // packs. Pin the original document and phone to the server-side form.
+  if(repeat&&client?.pending)entry.pendingRepeatPhone=client.phone;
   const autosave=changing&&openDraft(session,entry,repeat,client);
   if(session.forms.size>=30)session.forms.delete(session.forms.keys().next().value);
   session.forms.set(key,entry);
@@ -134,9 +137,10 @@ function compose(snapshot,b,draft){
   if(!Number.isSafeInteger(expectedCents)||expectedCents>=1e14)return {error:'Проверьте итоговую сумму.'};
   return {items,fields,expectedCents,overrides};
 }
-async function order({b,session,sid,store,desk,snapshot,checkout}){
+async function order({b,session,sid,store,desk,snapshot,checkout,archiveService}){
   const entry=session.forms.get(b.key);
-  if((entry.repeat||'')!==(b.repeat_id||'')||entry.repeat&&b.subject!==entry.subject)
+  const source=b.repeat_id??(entry.pendingRepeatPhone?entry.repeat:'');
+  if((entry.repeat||'')!==source||entry.repeat&&b.subject!==entry.subject)
     return {error:'Проверьте покупателя и исходный заказ.'};
   if(entry.change){
     const fixed=entry.fixed;
@@ -153,6 +157,13 @@ async function order({b,session,sid,store,desk,snapshot,checkout}){
   }
   if(b.expected_offer||b.points&&b.points!=='0'||b.redeem&&b.redeem!=='0')return {error:'Обновите форму заказа.'};
   const selected=b.subject==='new'?null:await lookup.resolveBuyer(store,b.subject,desk.buyers,b.name);
+  if(entry.pendingRepeatPhone){
+    const index=archiveService?.current();
+    const contact=require('./staffOrder').contactFor(index,index?.byId.get(entry.repeat));
+    if(!selected?.pending||selected.subject!==entry.subject||selected.buyer?.id||
+       selected.buyer?.phone!==entry.pendingRepeatPhone||contact?.subject!==entry.subject||contact.phone!==entry.pendingRepeatPhone)
+      return {error:'Данные покупателя изменились. Откройте исходный заказ заново.'};
+  }
   if(entry.application){
     const profile='u'+selected?.buyer?.id;
     if(!selected||selected.pending||(selected.subject||profile)!==entry.subject||
@@ -171,7 +182,7 @@ async function order({b,session,sid,store,desk,snapshot,checkout}){
     return {record:{id:b.key,draft:true,phone,buyer,kennel:b.kennel_names,items}};
   }
   if(selected?.pending){
-    if(entry.repeat||!selected.buyer?.phone||!selected.buyer?.name)return {error:'Проверьте данные заявки.'};
+    if((entry.repeat&&!entry.pendingRepeatPhone)||!selected.buyer?.phone||!selected.buyer?.name)return {error:'Проверьте данные заявки.'};
     return {record:{id:b.key,draft:true,buyer:selected.buyer.name,phone:selected.buyer.phone,
       buyerSubject:b.subject,kennel:b.kennel_names,items}};
   }

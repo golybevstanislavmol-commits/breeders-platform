@@ -121,7 +121,12 @@ async function start(t){
 
 test('До подтверждения СМС нет ни кабинета, ни заявки. Подтверждение не открывает каталог или чужой кабинет',async t=>{
   const {visit,submitted,begin,verify,inbox,advance}=await start(t);
-  assert.match((await visit('/login',200)).body,/href="\/application">Подать заявку/);
+  for(const path of ['/','/login','/roles/manager','/roles/admin']){
+    const {body}=await visit(path,200);
+    assert.doesNotMatch(body,/Все кабинеты|href="\/roles"/);
+    assert.match(body,/action="\/login"/);
+    if(path==='/'||path==='/login')assert.match(body,/href="\/application">Подать заявку/);
+  }
   const form=await visit('/application?kind=owner',200);
   assert.match(form.body,/value="owner" type="radio" required checked/);
   assert.match(form.body,/name="phone" data-phone="number"/);

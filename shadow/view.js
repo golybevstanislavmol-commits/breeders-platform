@@ -147,7 +147,7 @@ function login({error=false,training,catalogKind,review,resume,phoneNonce,workin
       <button ${live&&!catalogKind&&!resume&&html`name="start" value="account"`}>Войти</button>
     </form>${!local&&phoneMask(phoneNonce)}
     ${intake&&!staff&&review!=='admin'&&html`<a class="switch-roles" href="/application">Подать заявку на вступление в клуб</a>`}
-    ${live&&html`<a class="switch-roles" href="/roles">Все кабинеты</a>`}</section>`);
+  </section>`);
 }
 function chooser(working=false){
   const about={admin:'Доступы, архив и сверка с 1С',lead:'Сводка отдела и заказы менеджеров',
